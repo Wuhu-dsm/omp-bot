@@ -7,13 +7,18 @@
 - **应用形态**：TypeScript 桌面端应用（本地客户端）。
 - **当前集成状态**：仓库处于初始化阶段，尚未接入任何外部服务、本地数据库或操作系统原生能力。
 
-## 周边交互清单（当前）
+## 周边交互清单（已锁定选型，尚未落地接入）
+
+> 以下条目依据 [ADR-001](../adr/0001-core-tech-stack.md) 锁定边界，当前代码仓仍为绿地、尚未编写接入代码；严禁在文档或配置中写入明文密钥或 Token。
 
 | 方向 | 对象 | 协议 / 方式 | 用途 | 状态 |
 |---|---|---|---|---|
-| 外部服务 / API | 待确定 | 待确定 | 尚未引入远程接口调用 | 未接入 |
-| 本地存储 / 文件系统 | 待确定 | 待确定 | 尚未引入本地持久化方案 | 未接入 |
-| 桌面端系统能力 | 待确定 | 待确定 | 如托盘、通知、剪贴板、子进程等 | 未接入 |
+| 本地核心执行器 | 官方 `omp` / `omp.exe` 二进制 | stdio JSONL（`--mode rpc-ui` v2）+ 受限本机扩展通道（`--trusted-extension`）+ CLI `--fork` + `node-pty` 冷交接 | 会话推理、工具执行、审批、子代理/Job 与原版 TUI 兜底 | 已锁定 / 未接入 |
+| 本地服务接口 | `omp-botd`（Node 24） | `127.0.0.1` Loopback HTTP + WS / SSE（严格 Host/Origin/认证校验） | 同源服务 Electron Renderer 与本机浏览器 | 已锁定 / 未接入 |
+| 本地持久化 | OMP JSONL + `omp-bot.sqlite` | OMP 单写 JSONL（`omp-botd` 只读索引）+ SQLite WAL / Drizzle ORM | 会话历史投影、数字员工、看板、租约、审批收据与 Outbox | 已锁定 / 未接入 |
+| 桌面原生与凭证 | Electron 44/45 Main | `Tray`、`contextBridge`、`UtilityProcess`、`safeStorage`（Win DPAPI / macOS Keychain） | 托盘常驻、窗口壳能力、凭据加密存储与按 Profile 隔离分发 | 已锁定 / 未接入 |
+| 外部渠道（首期） | 飞书（Feishu） | 长连接事件监听 + OpenAPI 消息/卡片投递（经 `ConnectorGateway` + Outbox 幂等对账） | 数字员工唤醒、人机协同审批与受控外发 | 已锁定 / 未接入 |
+| 外部渠道（首期） | GitHub | GitHub API / 事件订阅与受控回写（经 `ConnectorGateway` + Outbox 幂等对账） | Issue / PR 监听、数字员工协作任务触发与受控评论/回写 | 已锁定 / 未接入 |
 
 ## 后续接入登记要求
 

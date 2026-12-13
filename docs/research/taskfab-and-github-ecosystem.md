@@ -4,7 +4,7 @@
 - 本地参照：`D:\up-v2\.codex-write-probe-20261111\task-fab - 副本`（只读）。HEAD `e1ac6da`，`2026-12-10 04:35:32 +0800`，`feat: 新增debug路由`
 - 上游仓库（README 自称）：<https://github.com/huxixx/TaskFab>
 - GitHub 数字快照：同日 GraphQL `stargazerCount` / `pushedAt`。旧 org 是否仍指向现仓库，用 `gh api repos/<old>` 的 `full_name` 核对，不是网页跳转猜测
-- 本文只记录已打开的源码、清单和 API 字段。未跑构建，未改参照仓库
+- 本文只记录已打开的源码、清单和 API 字段。未跑构建，未改参照仓库（跨会话委托专题补充见 [TaskFab 与 Orca 跨会话委托与责任转移核对记录](./taskfab-and-orca-delegation-evidence.md)，仅供后续 S2 备查）
 
 ---
 

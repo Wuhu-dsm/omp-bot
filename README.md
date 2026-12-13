@@ -13,16 +13,22 @@ omp-bot/
 ├── AGENTS.md                        # AI Agent 项目全局导航
 ├── README.md                        # 项目导引
 ├── .gitignore                       # Git 忽略规则
-└── codespec/                        # SDD 规格与设计文档目录
-    ├── service_context.md           # 系统边界与外部依赖上下文
-    ├── guidelines/
-    │   ├── coding.md                # 编码规范（基线）
-    │   └── unittest.md              # 单元测试规范（基线）
-    ├── specs/
-    │   ├── spec.md                  # 全量规格文档（基线）
-    │   └── design.md                # 全量设计文档（基线）
-    └── changes/
-        └── archives/                # 已完成变更归档（默认占位）
+└── docs/
+    ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
+    ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策与边界
+    ├── adr/
+    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7）
+    ├── codespec/                    # SDD 规格与设计文档目录
+    │   ├── service_context.md       # 系统边界与外部依赖上下文
+    │   ├── guidelines/
+    │   │   ├── coding.md            # 编码规范（基线）
+    │   │   └── unittest.md          # 单元测试规范（基线）
+    │   ├── specs/
+    │   │   ├── spec.md              # 全量规格文档（基线）
+    │   │   └── design.md            # 全量设计文档（基线）
+    │   └── changes/
+    │       └── archives/            # 已完成变更归档（默认占位）
+    └── research/                    # 底层机制、故障档案与生态调研资料
 ```
 
 ## 快速开始
@@ -32,8 +38,11 @@ omp-bot/
 ## 相关文档
 
 - [AGENTS.md](./AGENTS.md)：项目上下文、约束与文档索引
-- [全量规格](./codespec/specs/spec.md)
-- [全量设计](./codespec/specs/design.md)
-- [系统上下文](./codespec/service_context.md)
-- [编码规范](./codespec/guidelines/coding.md)
-- [单元测试规范](./codespec/guidelines/unittest.md)
+- [领域共同语言（CONTEXT）](./docs/CONTEXT.md)
+- [ADR-001：核心技术选型锁定记录](./docs/adr/0001-core-tech-stack.md)
+- [S1 OMP 桌面工作台九项决策与边界](./docs/s1-workbench-boundaries.md)
+- [全量规格](./docs/codespec/specs/spec.md)
+- [全量设计](./docs/codespec/specs/design.md)
+- [系统上下文](./docs/codespec/service_context.md)
+- [编码规范](./docs/codespec/guidelines/coding.md)
+- [单元测试规范](./docs/codespec/guidelines/unittest.md)

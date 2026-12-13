@@ -16,6 +16,10 @@ omp-bot/
 ├── .gitignore                       # Git 忽略配置
 ├── attachments/                     # Coding Agent 中间产物目录（已加入 .gitignore）
 └── docs/
+    ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
+    ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策与边界
+    ├── adr/
+    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7）
     ├── codespec/
     │   ├── service_context.md       # 周边系统与外部集成边界
     │   ├── guidelines/
@@ -23,11 +27,10 @@ omp-bot/
     │   │   └── unittest.md          # 单元测试规范
     │   ├── specs/
     │   │   ├── spec.md              # 全量功能规格与数据模型
-    │   │   └── design.md            # 全量架构设计与待决策项
+    │   │   └── design.md            # 全量架构设计与已锁定基线
     │   └── changes/
     │       └── archives/            # 已归档变更（Agent 默认不读取）
-    ├── research/                    # 底层机制与生态调研资料
-    └── *.md                         # 技术可行性、方案对比与架构取舍报告
+    └── research/                    # 底层机制、故障档案与生态调研资料
 ```
 
 ## 3. 架构与约束
@@ -63,11 +66,14 @@ omp-bot/
 
 ## 6. 文档索引
 
-| 文档 | 职责 |
+|文档|职责|
 |---|---|
-| [./README.md](./README.md) | 项目简介与快速导引 |
-| [./docs/codespec/service_context.md](./docs/codespec/service_context.md) | 外部依赖、系统边界与集成契约 |
-| [./docs/codespec/specs/spec.md](./docs/codespec/specs/spec.md) | 全量功能规格与数据模型 |
-| [./docs/codespec/specs/design.md](./docs/codespec/specs/design.md) | 全量架构设计、关键决策与待定选型 |
-| [./docs/codespec/guidelines/coding.md](./docs/codespec/guidelines/coding.md) | TypeScript 桌面端编码规范 |
-| [./docs/codespec/guidelines/unittest.md](./docs/codespec/guidelines/unittest.md) | 单元测试与验证规范 |
+|[./README.md](./README.md)|项目简介与快速导引|
+|[./docs/CONTEXT.md](./docs/CONTEXT.md)|领域共同语言（单上下文术语表）|
+|[./docs/adr/0001-core-tech-stack.md](./docs/adr/0001-core-tech-stack.md)|ADR-001：核心技术选型锁定记录（D1–D7）|
+|[./docs/s1-workbench-boundaries.md](./docs/s1-workbench-boundaries.md)|S1 OMP 桌面工作台九项决策与边界|
+|[./docs/codespec/service_context.md](./docs/codespec/service_context.md)|外部依赖、系统边界与集成契约|
+|[./docs/codespec/specs/spec.md](./docs/codespec/specs/spec.md)|全量功能规格与数据模型|
+|[./docs/codespec/specs/design.md](./docs/codespec/specs/design.md)|全量架构设计与已锁定基线|
+|[./docs/codespec/guidelines/coding.md](./docs/codespec/guidelines/coding.md)|TypeScript 桌面端编码规范|
+|[./docs/codespec/guidelines/unittest.md](./docs/codespec/guidelines/unittest.md)|单元测试与验证规范|
