@@ -4,7 +4,7 @@ TypeScript 桌面端应用。
 
 ## 当前状态
 
-仓库处于绿地架构定稿阶段（`dev` 分支），已完成 [ADR-001](./docs/adr/0001-core-tech-stack.md)（`D3-B` + `v19.6.0` 基线 + 方案二配置共用与会话隔离）与 [S1 边界](./docs/s1-workbench-boundaries.md) 定稿；应用源码、`package.json` 及可执行测试脚本尚未引入（须先通过步骤 1b 探针门禁）。
+仓库处于绿地设计推进阶段（`dev` 分支），已完成 [ADR-001](./docs/adr/0001-core-tech-stack.md)（`D3-B` + `v19.6.0` 基线 + 方案二配置共用与会话隔离）、[S1 边界](./docs/s1-workbench-boundaries.md) 定稿以及 [步骤 1b Windows 强制探针实测（P1–P5 全通过）](./docs/research/step-1b-windows-sdk-probe-report.md)；当前准备进入步骤 2（S1 原型稿定稿），应用源码与 `package.json` 尚未引入。
 
 ## 目录结构
 

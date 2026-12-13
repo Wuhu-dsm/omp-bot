@@ -2,10 +2,11 @@
 
 - **状态**：已拍板锁定（2026-12-14，锁定 `D3-B` 独立受管 Bun SDK 路线 + `v19.6.0` 首个验收基线 + 方案二「配置共用 + GUI 会话独立隔离」）
 - **适用范围**：`omp-bot` 全仓技术基线（桌面壳、双层本地运行时、OMP SDK 集成、会话隔离与互斥锁、前端栈、持久化、数字员工与外部渠道、工程化与分发）
-- **当前仓库状态**：绿地阶段，尚无应用源码、`package.json` 或可执行项目脚本；本记录**锁定技术选型、架构红线与开工前强制探针门禁（步骤 1b），探针未通过前不启动脚手架开发**。
-- **决策依据**：
+- **当前仓库状态**：绿地阶段，尚无应用源码、`package.json` 或可执行项目脚本；**步骤 1b Windows 强制探针（P1–P5）已全部实测通过**（见 [步骤 1b 实测报告](../research/step-1b-windows-sdk-probe-report.md)），当前放行进入步骤 2（S1 原型稿定稿），尚未启动脚手架代码开发。
+- **决策依据与实证记录**：
   - [S1：OMP 桌面工作台九项决策与边界](../s1-workbench-boundaries.md)（S1-02 配置共用与会话隔离、S1-05 全图形化靠齐、S1-09 固定验收基线）
   - [OMP v19.6.0 D3-B 能力靠齐、分批范围与工程边界](../research/v19.6.0-sdk-parity-and-scope.md)
+  - [步骤 1b：Windows 受管 Bun 1.4.5 与 OMP v19.6.0 SDK 强制探针实测报告（P1–P5）](../research/step-1b-windows-sdk-probe-report.md)
   - [TaskFab 数字员工与 2026 桌面 Agent 生态对照](../research/taskfab-and-github-ecosystem.md)
 
 ---
@@ -58,7 +59,9 @@
 
 ## 三、开工前强制探针门禁（步骤 1b）与架构翻转条件
 
-### 开工前必须通过的 5 项 Windows 实测探针（任一阻塞项未过即停工复议）
+### 开工前强制探针门禁（步骤 1b，P1–P5 已于 2026-12-14 全部实测通过）
+
+> 详细实测数据、打包体积与发现的 SDK 细边界见 [步骤 1b 实测报告](../research/step-1b-windows-sdk-probe-report.md)。以下 5 项已过门禁且须保留为后续 CI 契约回归基线：
 
 1. **P1 运行时与原生装配**：独立受管 Bun `>=1.4.4` 加载精确锁定的 `@oh-my-pi/pi-coding-agent@19.6.0` + `@oh-my-pi/pi-natives-win32-x64`，验证 `createAgentSession` 启动、事件订阅、取消、dispose 退出及 Windows `.node`/临时文件句柄干净释放（无 `EBUSY` 残留锁）。
 2. **P2 多工作区进程隔离与单会话互斥锁**：双工作区并发独立 Worker 验证无 `bindProcessState` 串扰；验证同一会话单写者互斥锁及锁冲突/异常场景只读降级，不出现静默双写。
