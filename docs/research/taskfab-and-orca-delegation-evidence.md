@@ -43,7 +43,7 @@
 
 1. **多入口形态与 OMP 适配边界**：
    - [Bot 快速入门](https://orca.dev/docs/bots#talk-to-it) 区分 Bot 独立对话、任意聊天 `@`、自动化与外部渠道。
-   - [Bot 引擎名单](https://github.com/stablyai/orca/blob/02d1935d3584bfd2096a9b5d5bab9310b4d0c83d/src/shared/bots/bot-agents.ts#L4-L34) 包含 `omp`；[OMP 适配](https://github.com/stablyai/orca/blob/02d1935d3584bfd2096a9b5d5bab9310b4d0c83d/src/main/acp/acp-dialects/omp-dialect.ts#L160-L195) 走 ACP 路径，**不是 `omp-bot` 路线 A+ 的实测证明**；`orca` 是管理 Bot 与会话的宿主 CLI，并非 `omp` 的内置员工命令。
+   - [Bot 引擎名单](https://github.com/stablyai/orca/blob/02d1935d3584bfd2096a9b5d5bab9310b4d0c83d/src/shared/bots/bot-agents.ts#L4-L34) 包含 `omp`；[OMP 适配](https://github.com/stablyai/orca/blob/02d1935d3584bfd2096a9b5d5bab9310b4d0c83d/src/main/acp/acp-dialects/omp-dialect.ts#L160-L195) 走 ACP 路径，**不是 `omp-bot` 路线 B（SDK）的实测证明**；`orca` 是管理 Bot 与会话的宿主 CLI，并非 `omp` 的内置员工命令。
 2. **自然语言路由与 `@` 消歧**：
    - [普通会话 `@` 上下文](https://github.com/stablyai/orca/blob/02d1935d3584bfd2096a9b5d5bab9310b4d0c83d/src/shared/bots/bot-mention-context.ts#L212-L267) 将选择绑定到目标并为当条消息提供操作说明，明确未经要求不得外发，指定会话不可达时不得偷换目标。
    - [`bot list`](https://github.com/stablyai/orca/blob/02d1935d3584bfd2096a9b5d5bab9310b4d0c83d/src/cli/bots/bot.ts#L157-L188) 返回名字、专长、暂停状态与地址。
@@ -75,9 +75,8 @@
    - 将「个人助手找人」「向员工咨询」「明确委托」「员工内部派工」「归还结果」五个动作明确拆分；
    - 普通会话可直接通过自然语言发起委托，`@` 用作消歧而非强制前缀；独立员工对话、看板、飞书与 GitHub 不因该能力相互排斥；
    - 委托本身**不自动转移整个工作区、不自动复制整段会话记录、不扩大权限**。
-2. **技术映射评估（不违背 ADR-001 红线）**：
-   - [ADR-001](../adr/0001-core-tech-stack.md) §二.1 严格限定 `--trusted-extension` 的 4 项职责，**不允许为委托给受信扩展增加第五项职责**；
-   - 桌面托管的普通 OMP 会话可评估通过 [oh-my-pi@c473a2a2 注册宿主工具（`docs/rpc.md:163`）](https://github.com/can1357/oh-my-pi/blob/c473a2a2b354b21c3a2daf8c91fe764a0f1419fc/docs/rpc.md#L163) 与 [回传协议（`docs/rpc.md:92–112`）](https://github.com/can1357/oh-my-pi/blob/c473a2a2b354b21c3a2daf8c91fe764a0f1419fc/docs/rpc.md#L92-L112) 接入；
+2. **技术映射评估（遵循 ADR-001 D3-B 红线）**：
+   - 在 [ADR-001](../adr/0001-core-tech-stack.md) 确立的 `D3-B`（独立受管 Bun SDK Worker）下，桌面托管的普通 OMP 会话可评估在 `createAgentSession` 装配层直接注入受控委托工具，指向 `omp-botd` 统一员工目录与任务持久化接口，同时严格保持单防腐层与 S2 权限隔离红线；
    - 若未来需要原版终端或其他助手也能派工，可评估由应用提供独立 CLI；二者应指向同一员工目录、调用方校验、请求去重与回执管道，不另起第二套员工运行时。
 3. **尚待用户裁决的分界线**：
    - 自主派单的授权生效范围（已撤回，待重启 S2 后再议）；

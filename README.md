@@ -4,7 +4,7 @@ TypeScript 桌面端应用。
 
 ## 当前状态
 
-仓库处于初始化阶段（`dev` 分支），已完成项目导航与 `codespec/` 文档骨架初始化；应用源码、桌面端运行框架、包管理器配置及测试脚本尚未引入。
+仓库处于绿地架构定稿阶段（`dev` 分支），已完成 [ADR-001](./docs/adr/0001-core-tech-stack.md)（`D3-B` + `v19.6.0` 基线 + 方案二配置共用与会话隔离）与 [S1 边界](./docs/s1-workbench-boundaries.md) 定稿；应用源码、`package.json` 及可执行测试脚本尚未引入（须先通过步骤 1b 探针门禁）。
 
 ## 目录结构
 
@@ -17,7 +17,7 @@ omp-bot/
     ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
     ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策与边界
     ├── adr/
-    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7）
+    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 与 v19.6.0）
     ├── codespec/                    # SDD 规格与设计文档目录
     │   ├── service_context.md       # 系统边界与外部依赖上下文
     │   ├── guidelines/
@@ -39,7 +39,7 @@ omp-bot/
 
 - [AGENTS.md](./AGENTS.md)：项目上下文、约束与文档索引
 - [领域共同语言（CONTEXT）](./docs/CONTEXT.md)
-- [ADR-001：核心技术选型锁定记录](./docs/adr/0001-core-tech-stack.md)
+- [ADR-001：核心技术选型锁定记录（D3-B）](./docs/adr/0001-core-tech-stack.md)
 - [S1 OMP 桌面工作台九项决策与边界](./docs/s1-workbench-boundaries.md)
 - [全量规格](./docs/codespec/specs/spec.md)
 - [全量设计](./docs/codespec/specs/design.md)

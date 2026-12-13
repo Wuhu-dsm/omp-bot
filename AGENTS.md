@@ -19,7 +19,7 @@ omp-bot/
     ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
     ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策与边界
     ├── adr/
-    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7）
+    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 独立受管 Bun SDK）
     ├── codespec/
     │   ├── service_context.md       # 周边系统与外部集成边界
     │   ├── guidelines/
@@ -35,8 +35,8 @@ omp-bot/
 
 ## 3. 架构与约束
 
-- **已确认约束**：使用 TypeScript 构建桌面端应用。
-- **未确定项（严禁假设为已存在）**：桌面端框架（如 Electron / Tauri 等）、包管理器、UI 框架、状态管理、构建与打包工具、测试框架及运行时依赖。
+- **已锁定目标基线（仅文档定稿，代码未落地）**：详见 [ADR-001](docs/adr/0001-core-tech-stack.md)（Electron 44/45 + Node 24 `omp-botd` + 独立受管 Bun `>=1.4.4` SDK Worker `D3-B` 锁定 `v19.6.0` + 方案二配置共用与会话隔离 + React 19 / Tailwind v4 / Zustand / TanStack Query + SQLite/Drizzle + pnpm/Biome/Vitest/Playwright/electron-builder）。
+- **未落地项（严禁假设为已存在）**：当前仓库尚无 `package.json`、`tsconfig.json`、源码目录、构建产物或可执行脚本；必须先通过 `ADR-001` §三 P1–P5 探针后再启动脚手架。
 - **文档与代码一致性要求**：
   - 不在文档中编造尚未存在于 `package.json` 或仓库中的脚本命令。
   - 引入脚手架、源码目录或核心模块后，需同步更新 `AGENTS.md` 与 `docs/codespec/` 下对应全量文档。
@@ -70,7 +70,7 @@ omp-bot/
 |---|---|
 |[./README.md](./README.md)|项目简介与快速导引|
 |[./docs/CONTEXT.md](./docs/CONTEXT.md)|领域共同语言（单上下文术语表）|
-|[./docs/adr/0001-core-tech-stack.md](./docs/adr/0001-core-tech-stack.md)|ADR-001：核心技术选型锁定记录（D1–D7）|
+|[./docs/adr/0001-core-tech-stack.md](./docs/adr/0001-core-tech-stack.md)|ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 独立受管 Bun SDK）|
 |[./docs/s1-workbench-boundaries.md](./docs/s1-workbench-boundaries.md)|S1 OMP 桌面工作台九项决策与边界|
 |[./docs/codespec/service_context.md](./docs/codespec/service_context.md)|外部依赖、系统边界与集成契约|
 |[./docs/codespec/specs/spec.md](./docs/codespec/specs/spec.md)|全量功能规格与数据模型|
