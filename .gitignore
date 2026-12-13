@@ -31,5 +31,5 @@ Thumbs.db
 !.vscode/extensions.json
 !.vscode/settings.json
 
-# Tooling temporary state
-.taskfab/init-state/
+# Coding agent intermediate artifacts
+attachments/

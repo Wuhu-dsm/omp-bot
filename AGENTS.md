@@ -1,58 +1,73 @@
 # AGENTS.md
 
-## 代码库概述
+## 1. 代码库概述
 
 - **项目名称**：`omp-bot`
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
-- **当前阶段**：绿地初始化阶段；仓库仅包含项目导引与 `codespec/` 文档骨架，尚未引入应用源码、`package.json`、`tsconfig.json` 或自动化测试脚本。
+- **当前阶段**：绿地初始化阶段；仓库包含项目导引、`docs/codespec/` 文档骨架及架构/调研文档，尚未引入应用源码、`package.json`、`tsconfig.json` 或自动化测试脚本。
 
-## 项目结构
+## 2. 项目结构
 
 ```text
 omp-bot/
 ├── AGENTS.md                        # 项目全局上下文（本文件）
 ├── README.md                        # 人类可读项目导引
 ├── .gitignore                       # Git 忽略配置
-└── codespec/
-    ├── service_context.md           # 周边系统与外部集成边界
-    ├── guidelines/
-    │   ├── coding.md                # 编码规范
-    │   └── unittest.md              # 单元测试规范
-    ├── specs/
-    │   ├── spec.md                  # 全量功能规格与数据模型
-    │   └── design.md                # 全量架构设计与待决策项
-    └── changes/
-        └── archives/                # 已归档变更（Agent 默认不读取）
+├── attachments/                     # Coding Agent 中间产物目录（已加入 .gitignore）
+└── docs/
+    ├── codespec/
+    │   ├── service_context.md       # 周边系统与外部集成边界
+    │   ├── guidelines/
+    │   │   ├── coding.md            # 编码规范
+    │   │   └── unittest.md          # 单元测试规范
+    │   ├── specs/
+    │   │   ├── spec.md              # 全量功能规格与数据模型
+    │   │   └── design.md            # 全量架构设计与待决策项
+    │   └── changes/
+    │       └── archives/            # 已归档变更（Agent 默认不读取）
+    ├── research/                    # 底层机制与生态调研资料
+    └── *.md                         # 技术可行性、方案对比与架构取舍报告
 ```
 
-## 架构与约束
+## 3. 架构与约束
 
 - **已确认约束**：使用 TypeScript 构建桌面端应用。
 - **未确定项（严禁假设为已存在）**：桌面端框架（如 Electron / Tauri 等）、包管理器、UI 框架、状态管理、构建与打包工具、测试框架及运行时依赖。
 - **文档与代码一致性要求**：
   - 不在文档中编造尚未存在于 `package.json` 或仓库中的脚本命令。
-  - 引入脚手架、源码目录或核心模块后，需同步更新 `AGENTS.md` 与 `codespec/` 下对应全量文档。
+  - 引入脚手架、源码目录或核心模块后，需同步更新 `AGENTS.md` 与 `docs/codespec/` 下对应全量文档。
   - 严禁将密钥、Token 或真实环境凭据写入仓库与文档。
 
-## 开发工作流
+## 4. 编码规范
+
+- **模块划分与单向依赖**：单文件只承担单一职责，严格遵守分层与模块单向依赖边界（入口/UI、业务编排、桌面运行时/原生桥接、持久化、类型定义分离；具体包边界待脚手架落地后同步补充），禁止循环依赖与混写。
+- **工具函数独立拆文件**：无状态、纯函数及通用辅助逻辑（脱敏、解析、校验、路径/时间/格式转换等）必须放入独立工具文件（如同域独立文件或 `utils/`），严禁揉在业务文件中；业务文件内累计超过 ~50 行或出现复用的私有 helper 应立即外提（避免把仅用一次的 3–5 行平凡语句过度拆碎）。
+- **单文件上限 400 行**：新建或重构的业务/工具/UI 文件不超过 **400 行**（推荐 150–300 行）；修改已超限旧文件时执行**只减不增**，新逻辑拆入独立子模块（测试文件与纯静态声明可适当放宽，过长测试按场景拆分）。
+- **函数粒度与复用**：单函数建议不超过 **50 行**、嵌套 **≤ 3 层**（优先 early return）；写新逻辑前优先复用既有模块，重复 2 次以上的非平凡逻辑抽为共享函数，其余通用约束见 [编码规范](docs/codespec/guidelines/coding.md)。
+- **中文注释**：模块、导出的类/函数/方法及有意义的实现边界使用简洁的中文注释，说明用途、约束或设计原因。所有 TypeScript 接口（含内部接口）的字段与成员，以及公开契约中的对象类型字段（含内联与嵌套字段），使用中文 TSDoc（`/** 中文说明 */`），便于 IDE 展示。保留既有有效说明，避免逐行复述代码。
+- **全系统中文界面展示**：所有面向用户的界面文案（桌面端主界面及后续前端模块的导航、按钮、标签页、标题、占位符、状态徽标、空态提示、弹窗、筛选器与错误提示）一律使用简洁自然的**简体中文**，禁止在界面展示英文文案；仅保留技术专有标识符（项目/品牌名 `omp-bot`、模型 ID、文件路径/文件名、数据库表名/列名、API 路径、`INSERT`/`UPDATE`/`DELETE` 等 SQL 操作词、工具名 `Read`/`Write`/`Edit`/`Bash` 与 `[REDACTED]`）。
+- **前端实景渲染截图交付**：凡涉及前端或界面视觉变更的需求，在原型定稿、PR 交付与收口验收阶段均须附带关键页面与核心状态的真实浏览器（如无头 Chrome）实景渲染截图。
+
+## 5. 开发工作流
 
 - **分支约定**：
   - `main`：稳定主分支。
   - `dev`：日常开发集成分支（当前初始化工作所在分支）。
 - **SDD 变更流程**：
-  1. 新特性或架构变更在 `codespec/changes/<变更ID>-<特性描述>/` 下维护 `proposal.md`、`delta-spec.md`、`delta-design.md`、`tasks.md`（按变更规模取用）。
+  1. 新特性或架构变更在 `docs/codespec/changes/<变更ID>-<特性描述>/` 下维护 `proposal.md`、`delta-spec.md`、`delta-design.md`、`tasks.md`（按变更规模取用）。
   2. 当前分支同一时间建议只推进一个进行中的特性目录。
-  3. 变更完成后，将特性目录移至 `codespec/changes/archives/YYYY-MM-DD-<变更ID>-<特性描述>/`，并对 `codespec/specs/spec.md`、`codespec/specs/design.md`、`codespec/service_context.md` 及本文件执行修订式更新。
-- **默认忽略路径**：`codespec/changes/archives/` 为历史归档目录，常规开发任务默认不读取。
+  3. 变更完成后，将特性目录移至 `docs/codespec/changes/archives/YYYY-MM-DD-<变更ID>-<特性描述>/`，并对 `docs/codespec/specs/spec.md`、`docs/codespec/specs/design.md`、`docs/codespec/service_context.md` 及本文件执行修订式更新。
+- **Agent 中间产物目录**：`attachments/` 专门用于存放 coding agent 产生的中间产物（如临时草稿、截图、脚本输出、中间分析文件等），已加入 `.gitignore`。所有不需纳入版本控制的中间落盘文件统一写入 `attachments/`，避免散落在仓库根目录或已跟踪目录中。
+- **默认忽略路径**：`docs/codespec/changes/archives/` 为历史归档目录，常规开发任务默认不读取；`attachments/` 为本地中间产物目录，默认不纳入 Git 追踪。
 
-## 文档索引
+## 6. 文档索引
 
 | 文档 | 职责 |
 |---|---|
 | [./README.md](./README.md) | 项目简介与快速导引 |
-| [./codespec/service_context.md](./codespec/service_context.md) | 外部依赖、系统边界与集成契约 |
-| [./codespec/specs/spec.md](./codespec/specs/spec.md) | 全量功能规格与数据模型 |
-| [./codespec/specs/design.md](./codespec/specs/design.md) | 全量架构设计、关键决策与待定选型 |
-| [./codespec/guidelines/coding.md](./codespec/guidelines/coding.md) | TypeScript 桌面端编码规范 |
-| [./codespec/guidelines/unittest.md](./codespec/guidelines/unittest.md) | 单元测试与验证规范 |
+| [./docs/codespec/service_context.md](./docs/codespec/service_context.md) | 外部依赖、系统边界与集成契约 |
+| [./docs/codespec/specs/spec.md](./docs/codespec/specs/spec.md) | 全量功能规格与数据模型 |
+| [./docs/codespec/specs/design.md](./docs/codespec/specs/design.md) | 全量架构设计、关键决策与待定选型 |
+| [./docs/codespec/guidelines/coding.md](./docs/codespec/guidelines/coding.md) | TypeScript 桌面端编码规范 |
+| [./docs/codespec/guidelines/unittest.md](./docs/codespec/guidelines/unittest.md) | 单元测试与验证规范 |
