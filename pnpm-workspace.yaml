@@ -1,6 +1,0 @@
-packages:
-  - "packages/*"
-  - "apps/*"
-allowBuilds:
-  esbuild: set this to true or false
-  koffi: set this to true or false
