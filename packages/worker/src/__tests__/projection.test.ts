@@ -88,6 +88,16 @@ it("在受管 Bun 中保全同一工具的双 30 MiB 工件，并继续发送终
   budget(agent, 65_536);
 });
 
+it("用受管 SDK 的累计索引计量，清空当前窗口不清零已发生的会话消费", () => {
+  const { cwd, env, args } = sandbox;
+  execFileSync(managedBun(), [...args, join(import.meta.dirname, "projection-context-bun.ts")], {
+    cwd,
+    env,
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+});
+
 it("详情外置后将 40,037 B 残余正文也外置；控制字符和代理对不能挤爆整帧", () => {
   const project = createProjection(artifactDir);
   const content = "z".repeat(40_037);
@@ -240,7 +250,7 @@ it("整组消息及队列外置不丢条目，也不伪造不支持的事件", (
     { messageId: expect.any(String), role: "assistant", text: "结束" },
   ]);
   budget(agent, 65_536);
-  expect(project({ type: "model_changed" }, header)).toBeUndefined();
+  expect(project({ type: "future_event" }, header)).toBeUndefined();
 });
 
 it("回合与暂停的超长正文完整回读，保持各自终态结构", () => {
@@ -302,6 +312,99 @@ it("完成的超长工具调用增量只外置参数，不转发累积消息", (
     JSON.parse(Buffer.from(readArtifact(artifactDir, toolCall.payloadRef)).toString()),
   ).toEqual(args);
   budget(event, 65_536);
+});
+
+it("实时消息使用冷历史身份，同毫秒的投递不合并且终态保持开始标识", () => {
+  const project = createProjection(artifactDir);
+  const user = { role: "user", timestamp: 100, content: "用户消息" };
+  const assistant = {
+    role: "assistant",
+    timestamp: 100,
+    content: [{ type: "text", text: "回复" }],
+  };
+  const events = [
+    project({ type: "message_start", message: user }, header),
+    project({ type: "message_end", message: { ...user } }, header),
+    project({ type: "message_start", message: { ...user } }, header),
+    project({ type: "message_end", message: { ...user } }, header),
+    project({ type: "message_start", message: assistant }, header),
+    project({ type: "message_end", message: { ...assistant, timestamp: 101 } }, header),
+    project({ type: "message_start", message: { ...assistant } }, header),
+    project({ type: "message_end", message: { ...assistant } }, header),
+    project(
+      {
+        type: "message_end",
+        message: { role: "toolResult", toolCallId: "read-1", timestamp: 100, content: "内容" },
+      },
+      header,
+    ),
+  ];
+  expect(
+    events.map((event) =>
+      event?.type === "message_start" || event?.type === "message_end"
+        ? event.message?.messageId
+        : undefined,
+    ),
+  ).toEqual([
+    "user:100",
+    "user:100",
+    "user:100:1",
+    "user:100:1",
+    "assistant:100",
+    "assistant:100",
+    "assistant:100:1",
+    "assistant:100:1",
+    "toolResult:read-1",
+  ]);
+});
+
+it("只投影工具可显示载荷，敏感结构在内联与外置前均已剔除", () => {
+  const project = createProjection(artifactDir);
+  const args = {
+    path: "file.txt",
+    get apiKey() {
+      throw Error("不得读取密钥");
+    },
+  };
+  expect(project({ type: "tool_execution_start", ...tool, args }, header)).toEqual({
+    type: "tool_execution_start",
+    ...tool,
+    args: { path: "file.txt" },
+  });
+  const long = "完整正文".repeat(12_000);
+  const result = {
+    content: [{ type: "text", text: long, providerMetadata: "provider-secret" }],
+    details: { visible: true, nested: [{ client_secret: "sdk-secret", description: "保留" }] },
+    get raw() {
+      throw Error("不得读取完整 SDK 结果");
+    },
+  };
+  const event = project({ type: "tool_execution_end", ...tool, result, isError: false }, header);
+  if (event?.type !== "tool_execution_end" || !event.artifacts?.[0])
+    throw Error("缺少工具正文工件");
+  expect(event.result?.details).toEqual({ visible: true, nested: [{ description: "保留" }] });
+  expect(JSON.parse(Buffer.from(readArtifact(artifactDir, event.artifacts[0])).toString())).toEqual(
+    [{ type: "text", text: long }],
+  );
+  budget(event, 4_096);
+});
+
+it("超长消息工件不包含非显示块、提供方签名与重放信息", () => {
+  const project = createProjection(artifactDir);
+  const text = "长正文".repeat(15_000);
+  const content = [
+    { type: "redactedThinking", data: "private-replay-object" },
+    { type: "text", text, textSignature: "private-signature" },
+    { type: "image", mimeType: "image/png", data: "AA==", providerFile: "private-file-ref" },
+  ];
+  const event = project({ type: "message_end", message: { role: "assistant", content } }, header);
+  if (event?.type !== "message_end" || !event.message?.payloadRef) throw Error("缺少消息工件");
+  expect(
+    JSON.parse(Buffer.from(readArtifact(artifactDir, event.message.payloadRef)).toString()),
+  ).toEqual([
+    { type: "text", text },
+    { type: "image", mimeType: "image/png", data: "AA==" },
+  ]);
 });
 
 describe("工件只读围栏", () => {

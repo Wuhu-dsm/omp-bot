@@ -12,6 +12,8 @@ import type { ArtifactDraft } from "./artifact-store.js";
 import { writePayload } from "./artifact-store.js";
 import type { EventBudget } from "./projection-budget.js";
 import { fitPreviews } from "./projection-budget.js";
+import { clipText } from "./projection-fields.js";
+import { displayToolPayload } from "./projection-privacy.js";
 
 type ToolType =
   "tool_execution_start" | "tool_execution_update" | "tool_execution_end" | "tool_stream_update";
@@ -49,22 +51,44 @@ export function projectTool(
   if (!isNonEmptyString(toolCallId) || !isNonEmptyString(toolName)) {
     throw new TypeError("原生工具调用缺少有效标识");
   }
+  if (
+    (raw.type === "tool_execution_start" || raw.type === "tool_execution_update") &&
+    raw.args === undefined
+  ) {
+    throw new TypeError("原生工具调用缺少参数");
+  }
+  if (
+    (raw.type === "tool_stream_update" && raw.update === undefined) ||
+    (raw.type === "tool_execution_end" &&
+      raw.isError !== undefined &&
+      typeof raw.isError !== "boolean")
+  ) {
+    throw new TypeError("原生工具结果字段无效");
+  }
   const result = toolResult(raw);
   const frame = { type: raw.type, toolCallId, toolName };
   const intent =
-    raw.type === "tool_execution_start" && raw.intent !== undefined ? { intent: raw.intent } : {};
+    raw.type === "tool_execution_start" && raw.intent !== undefined
+      ? { intent: clipText(raw.intent, 1_024) }
+      : {};
   if (!fits({ ...frame, ...intent })) throw new RangeError("工具事件的元数据超过整帧预算");
 
   const args: Slot<"message_payload"> = {
     channel: "message_payload",
-    value: "args" in raw ? raw.args : undefined,
+    value: "args" in raw ? displayToolPayload(raw.args) : undefined,
   };
   const update: Slot<"message_payload"> = {
     channel: "message_payload",
-    value: raw.type === "tool_stream_update" ? raw.update : undefined,
+    value: raw.type === "tool_stream_update" ? displayToolPayload(raw.update) : undefined,
   };
-  const content: Slot<"content"> = { channel: "content", value: result?.content };
-  const details: Slot<"details"> = { channel: "details", value: result?.details };
+  const content: Slot<"content"> = {
+    channel: "content",
+    value: result && displayToolPayload(Object.getOwnPropertyDescriptor(result, "content")?.value),
+  };
+  const details: Slot<"details"> = {
+    channel: "details",
+    value: result && displayToolPayload(Object.getOwnPropertyDescriptor(result, "details")?.value),
+  };
   const slots = [content, details, args, update];
 
   const build = (clip: Clip): ProjectedSessionEvent => {

@@ -55,6 +55,24 @@ export type ScheduleMutation =
       readonly scheduledPromptId: string;
     };
 
+/** 一次实际写入单独记账，不复用用户消息的入队回执。 */
+export interface FileIntent {
+  /** 请求控制面登记后方可落笔。 */
+  readonly type: "file_intent";
+  /** 本次写入的独立操作标识。 */
+  readonly writeId: string;
+  /** 原生已投递用户节点。 */
+  readonly turnId: string;
+  /** 已授权的工具调用标识。 */
+  readonly callId: string;
+  /** 执行器绑定的作者。 */
+  readonly actor: "main" | `task:${string}`;
+  /** 规范化的项目相对路径。 */
+  readonly path: string;
+}
+
+const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+
 /** 除原有协议外，只有可信控制面可以绑定会话或修改定时定义。 */
 export type ManagedDown =
   | DaemonToWorkerFrame
@@ -67,6 +85,12 @@ export type ManagedDown =
             readonly type: "initialize";
             /** 与本次租约一一绑定的工作目录和会话。 */
             readonly session: ManagedSession;
+          }
+        | {
+            /** 对同租约同一已登记操作的一次许可。 */
+            readonly type: "file_permit";
+            /** 真实文件写入的操作标识。 */
+            readonly writeId: string;
           }
         | (OperationIdentity & {
             /** 已持久化意图的定义修改。 */
@@ -83,6 +107,7 @@ export type ManagedUp =
       /** 仅允许从受管进程上报。 */
       readonly direction: "worker_to_daemon";
     } & (
+        | FileIntent
         | {
             /** 已通过兼容性检查且持有匹配的会话。 */
             readonly type: "ready";
@@ -150,7 +175,12 @@ export function validateManagedDown(
   value: unknown,
   context?: ExtensionUIResponseContext,
 ): ValidationResult<ManagedDown> {
-  if (!isRecord(value) || (value.type !== "initialize" && value.type !== "schedule_mutation")) {
+  if (
+    !isRecord(value) ||
+    (value.type !== "initialize" &&
+      value.type !== "schedule_mutation" &&
+      value.type !== "file_permit")
+  ) {
     return validateDaemonToWorkerFrame(value, context);
   }
   const header = validateLeaseHeader(value);
@@ -160,19 +190,24 @@ export function validateManagedDown(
       ? value.seq === 0 &&
         hasOnlyKeys(value, ...headerKeys, "session") &&
         validSession(value.session, header.value.sessionId)
-      : isOperationIdentity(value) &&
-        value.operationKind.hasSideEffect &&
-        isScheduleMutation(value.command) &&
-        value.operationKind.type === value.command.type &&
-        hasOnlyKeys(
-          value,
-          ...headerKeys,
-          "operationId",
-          "clientRequestId",
-          "targetSummary",
-          "operationKind",
-          "command",
-        );
+      : value.type === "file_permit"
+        ? hasOnlyKeys(value, ...headerKeys, "writeId") &&
+          isPositiveInt(value.seq) &&
+          typeof value.writeId === "string" &&
+          uuid.test(value.writeId)
+        : isOperationIdentity(value) &&
+          value.operationKind.hasSideEffect &&
+          isScheduleMutation(value.command) &&
+          value.operationKind.type === value.command.type &&
+          hasOnlyKeys(
+            value,
+            ...headerKeys,
+            "operationId",
+            "clientRequestId",
+            "targetSummary",
+            "operationKind",
+            "command",
+          );
   if (!valid || value.direction !== "daemon_to_worker")
     return fail("invalid_payload", "受管下行帧不合法");
   const budget = validateWireFrameBudget(value);
@@ -184,6 +219,25 @@ export function validateManagedUp(value: unknown): ValidationResult<ManagedUp> {
   if (!isRecord(value)) return fail("invalid_payload", "受管上行帧不合法");
   let valid: boolean;
   switch (value.type) {
+    case "file_intent":
+      valid =
+        hasOnlyKeys(value, ...headerKeys, "writeId", "turnId", "callId", "actor", "path") &&
+        isPositiveInt(value.seq) &&
+        typeof value.writeId === "string" &&
+        uuid.test(value.writeId) &&
+        isNonEmptyString(value.turnId) &&
+        value.turnId.length <= 256 &&
+        isNonEmptyString(value.callId) &&
+        value.callId.length <= 256 &&
+        (value.actor === "main" ||
+          (typeof value.actor === "string" &&
+            value.actor.startsWith("task:") &&
+            uuid.test(value.actor.slice(5)))) &&
+        isNonEmptyString(value.path) &&
+        value.path.length <= 2048 &&
+        !/[\\:\p{Cc}]/u.test(value.path) &&
+        value.path.split("/").every((part) => part && part !== "." && part !== "..");
+      break;
     case "ready":
       valid =
         hasOnlyKeys(value, ...headerKeys, "sessionFile", "modelId") &&

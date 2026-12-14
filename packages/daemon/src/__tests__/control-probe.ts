@@ -159,15 +159,30 @@ async function exercise() {
   // 用户输入先到：跨过一次调度周期，确认没有提前落下不可重试的投递意图。
   unlinkSync(join(cwd, "entered"));
   unlinkSync(join(cwd, "release"));
-  await schedule("必须等插话完成", Date.now() - 100);
+  await schedule("必须等插话完成", Date.now() + 500);
+  for (const type of ["steer", "follow_up"] as const) {
+    await assert.rejects(
+      plane.execute({
+        sessionId: id,
+        clientRequestId: randomUUID(),
+        command: { type, text: "不能在空闲热租约执行" },
+      }),
+      { code: "lease_conflict" },
+    );
+  }
   await plane.execute({
     sessionId: id,
     clientRequestId: randomUUID(),
-    command: { type: "steer", text: "插话占用槽位" },
+    command: { type: "send_prompt", text: "插话占用槽位" },
   });
   await until(() => existsSync(join(cwd, "entered")));
   try {
-    await delay(1100);
+    await plane.execute({
+      sessionId: id,
+      clientRequestId: randomUUID(),
+      command: { type: "steer", text: "在原回合内插话" },
+    });
+    await delay(1600);
     assert.equal(deliveries().length, 3);
   } finally {
     writeFileSync(join(cwd, "release"), "");

@@ -6,6 +6,9 @@ import { createSandbox, managedBun } from "./managed-bun.js";
 const probe = fileURLToPath(new URL("./sdk-probe.ts", import.meta.url));
 
 test.each([
+  ["workspace-live", "实时采纳未落节点拒写，真实投递后绑定正确轮次"],
+  ["workspace-break", "宽松策略仍逐次批准，外写断链与许可内替换不落笔"],
+  ["workspace-child", "子 SDK 不可递归，真实文件操作继承父轮次和写入租约"],
   ["tools", "原生只读工具、审批、流终态、MCP 和隔离密钥"],
   ["queue", "队列事件、钉住和追问落盘"],
   ["schedules", "定时持久化、准确匹配、抢占中止及严格续接"],

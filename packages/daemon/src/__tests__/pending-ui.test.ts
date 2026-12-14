@@ -58,6 +58,8 @@ describe("待答交互", () => {
     pending.consume("one", answer());
     expect(pending.list("one")).toEqual([]);
     expect(context.consumedRequestIds?.has("question")).toBe(false);
+    expect(pending.accept(cancel())).toBe(false);
+    expect(pending.context("one", "question").activeUiRequest).toBeUndefined();
     expect(pending.context("one", "question").consumedRequestIds?.has("question")).toBe(true);
     expect(() => pending.consume("one", answer())).toThrow();
     expect(() => pending.accept(open())).toThrow();

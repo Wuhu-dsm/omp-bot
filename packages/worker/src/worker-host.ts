@@ -12,7 +12,7 @@ import type {
 import { decodeLines, responseKey, WorkerChannel } from "./channel.js";
 import { preflightSharedConfig } from "./preflight.js";
 import { checkRuntime } from "./runtime-check.js";
-import type { createManagedAgent } from "./sdk-adapter.js";
+import type { createManagedAgent, ManagedAgent } from "./sdk-adapter.js";
 import { initializeSdkEnvironment } from "./sdk-environment.js";
 import type { ToolUi } from "./tool-ui.js";
 
@@ -42,8 +42,13 @@ class WorkerHost {
   receive = (raw: unknown): void => {
     const key = responseKey(raw);
     const frame = this.channel.receive(raw, key ? this.#ui?.context(key) : undefined);
+    if (!frame) return;
     if (frame.type === "heartbeat") {
       this.tick(true);
+      return;
+    }
+    if (frame.type === "file_permit") {
+      this.channel.grantPermit(frame.writeId);
       return;
     }
     if (this.#draining) throw new Error("租约正在退出");
@@ -96,8 +101,9 @@ class WorkerHost {
       import("./tool-ui.js"),
       import("./projection.js"),
     ]);
-    const project = createProjection(session.artifactDir);
-    const agent = await create(
+    let agent: ManagedAgent | undefined;
+    const project = createProjection(session.artifactDir, () => agent?.projectionContext());
+    agent = await create(
       session,
       this.channel.assertLive,
       (raw) => {
@@ -111,6 +117,7 @@ class WorkerHost {
         }
       },
       () => this.channel.send({ type: "schedules_changed" }),
+      this.channel,
     );
     this.#ui = new ToolUi(this.channel, session.artifactDir);
     await agent.setToolUIContext(this.#ui.bind(), true);

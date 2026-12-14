@@ -5,5 +5,8 @@
   "type": "module",
   "dependencies": {
     "@omp-bot/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
   }
 }

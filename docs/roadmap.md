@@ -14,7 +14,8 @@
   - ✅ 步骤 2：S1 交互细节拷打（Q1–Q5）与高保真可交互原型定稿（本地设计参考 `attachments/s1-prototype/`）
   - ✅ **`S1-M0` 已完成并归档**：Monorepo 五包骨架、6+1 套 `typescript@6.0.3` 严格编译配置、`runtime/bun-worker/package.json` 精确锁清单、AST 静态边界守卫、`@omp-bot/contracts` 三端契约与 `packages/worker` 清单/路径守卫均已落地并通过 `pnpm verify`。
   - **放行记录**：`S1-M0` 三轮代码双审结束，末轮修复经用户裁决接受，未追加复审。
-  - **当前节点**：`S1-M1` 双层运行时已归档。第 2 轮 Astra、Grok 均无残余 P0/P1，明确放行；见[验收记录](./codespec/changes/archives/2026-12-14-s1-m1-managed-runtime/validation.md)。下一步为 `S1-M2` 主工作台。
+  - **`S1-M1` 双层运行时已归档**：第 2 轮 Astra、Grok 均无残余 P0/P1，见[验收记录](./codespec/changes/archives/2026-12-14-s1-m1-managed-runtime/validation.md)。
+  - **当前节点**：`S1-M2` 主工作台已归档。Windows x64 真连桌面验收通过，第 3 轮 Astra、Grok 均无 P0/P1，明确放行；见[验收记录与六态实景](./codespec/changes/archives/2026-12-15-s1-m2-workbench/validation.md)。下一节点为 `S1-M3`。
 
 ---
 
@@ -83,7 +84,7 @@ flowchart LR
   - P1–P5 自动化回归测试全绿：外部 `~/.omp/agent/sessions/` SHA-256 树级零写入；三组锁场景（Worker 强杀、daemon 强杀且旧 Worker 存活、锁后端异常）全通过；双 30 MiB、控制字符转义与 `40,037 B` 残余工具载荷落盘后整帧 JSON UTF-8 ≤4 KiB；定时任务覆盖冷恢复崩溃、热会话新增与多条同时到期第 2 条投递后崩溃、及原会话与导入副本同时到期零重复执行；共享配置不兼容预检阻断生效；
   - 历史浏览、审 Diff、定时等待期实测活跃 Bun Worker = `0`。
 
-### S1-M2：主工作台 MVP（对话流、`36+13` 事件、锁定交互与轮次前镜像采集）
+### S1-M2：主工作台 MVP（对话流、`36+13` 事件、锁定交互与轮次前镜像采集，已完成并归档）
 
 - **依赖**：`S1-M1`
 - **核心交付**：

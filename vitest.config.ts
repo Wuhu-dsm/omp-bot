@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -11,6 +12,8 @@ export default defineConfig({
     ],
     exclude: ["**/node_modules/**", "**/dist/**", "attachments/**", "runtime/**"],
     environment: "node",
+    // 一个测试文件还可能同时启动多个真实 SDK、控制面和 Chromium 进程。
+    maxWorkers: Math.min(4, availableParallelism()),
     testTimeout: 30_000,
   },
 });

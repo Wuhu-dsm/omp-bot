@@ -36,10 +36,11 @@ export function sdkModelId(model: Model | undefined): string | null {
   return model ? formatModelStringWithRouting(model) : null;
 }
 
-/** 仅挂载本地只读工具，不发现或执行项目代码、MCP 与扩展。 */
+/** 仅挂载本地受管工具，不发现或执行项目代码、MCP 与扩展。 */
 const runtimeOptions = {
   toolNames: [...MANAGED_TOOL_NAMES],
   restrictToolNames: true,
+  allowRestrictedCustomTools: true,
   disableExtensionDiscovery: true,
   enableMCP: false,
   enableLsp: false,
@@ -69,6 +70,8 @@ function createSettingsOverrides(injection: SdkStreamInjection | undefined) {
     "retry.usageAwareFallback": false,
     "autolearn.enabled": false,
     "fetch.enabled": false,
+    "ask.notify": "off",
+    "speech.enabled": false,
     ...(injection && {
       "security.enabled": false,
       "models.offline": true,

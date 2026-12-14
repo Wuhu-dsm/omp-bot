@@ -107,6 +107,8 @@ export class LeasePipe {
     this.#nextOut++;
     if (frame.value.type === "session_command" || frame.value.type === "schedule_mutation") {
       this.#operations.add(frame.value.operationId);
+    } else if (frame.value.type === "file_permit") {
+      this.#operations.add(frame.value.writeId);
     }
     input.write(line);
   }

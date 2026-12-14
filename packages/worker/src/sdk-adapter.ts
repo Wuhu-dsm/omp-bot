@@ -1,7 +1,5 @@
 /** 受管 Worker 的 OMP SDK 边界：持久回执仅来自原生执行与落盘。 */
 import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
 import { type CreateAgentSessionResult, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import {
   type AgentSessionEvent,
@@ -17,32 +15,26 @@ import type {
   SessionCommand,
   WorkerPinReason,
 } from "@omp-bot/contracts";
+import type { ManagedWriteChannel } from "./channel.js";
 import { openManagedSession } from "./managed-storage.js";
+import { projectionContext } from "./projection-context.js";
 import { nativeScheduleId, readPromptInput, type SdkPromptInput } from "./sdk-prompt-input.js";
 import { prepareSdkSession, type SdkStreamInjection, sdkModelId } from "./sdk-session-options.js";
-import { guardManagedTool } from "./sdk-tool-policy.js";
+import { NativeTurnOwners, type PromptEvidence } from "./sdk-turn-owner.js";
+import { bindSdkUi } from "./sdk-ui.js";
+import { workspaceTaskRunner } from "./sdk-workspace-task.js";
+import { WorkspaceToolScope, workspaceTools } from "./sdk-workspace-tools.js";
+import { WorkspaceWrites } from "./workspace-writes.js";
 
 type Session = CreateAgentSessionResult["session"];
 type Prompt = Exclude<SessionCommand, { type: "abort" }>;
 type SetToolUIContext = CreateAgentSessionResult["setToolUIContext"];
 
-interface PromptEvidence {
-  /** SDK 拒绝时通知的原始提交正文。 */
-  readonly text: string;
-  /** 进入原生设置阶段或队列。 */
-  admitted: boolean;
-  /** 仅入队不表示已经运行。 */
-  queued: boolean;
-  /** 已观察到以此次提交时间标识的原生用户消息。 */
-  delivered: boolean;
-  /** SDK 已通知明确的预检拒绝。 */
-  dropped: boolean;
-  /** Worker 收到针对未结束轮次的中止指令。 */
-  aborted: boolean;
-  /** 对应原生回合最后一个助手答复的停止原因。 */
-  stop: AssistantMessage["stopReason"] | undefined;
-  /** 该回合所属的原生 run 已真正结束。 */
-  terminal: boolean;
+async function flushSession(manager: SessionManager, assertLive: () => void): Promise<void> {
+  assertLive();
+  await manager.ensureOnDisk();
+  await manager.flush();
+  assertLive();
 }
 
 /** 每个绑定会话只持有一个原生 SDK 实例及其受守卫的写者。 */
@@ -62,6 +54,8 @@ export class ManagedAgent {
     private readonly closeAuth: () => void,
     onEvent: (event: AgentSessionEvent) => void,
     private readonly onSchedules: () => void,
+    private readonly turns: NativeTurnOwners,
+    private readonly tools: WorkspaceToolScope,
     /** Worker 对应的原生 JSONL 文件。 */
     readonly sessionFile: string,
     /** 已恢复或选择的精确模型标识。 */
@@ -108,15 +102,13 @@ export class ManagedAgent {
           prop === "approve" ? trackedApprove : Reflect.get(target, prop, receiver),
       });
     }
-    this.result.setToolUIContext(tracked, hasUI);
-    // SDK 的原生 ApprovalBroker 另从 ExtensionRunner 取得 UI，不能只更新工具上下文。
-    await initializeExtensions(this.#session, {
-      mode: "rpc",
-      ...(hasUI && { uiContext: tracked }),
-      reportSendError: () => this.#session.emitNotice("error", "受管会话扩展发送失败"),
-      reportRuntimeError: () => this.#session.emitNotice("error", "受管会话扩展运行失败"),
-    });
+    await bindSdkUi(this.result, tracked, hasUI);
   };
+
+  /** 热事件的唤醒计数及用量以真实原生会话为准。 */
+  projectionContext() {
+    return projectionContext(this.result);
+  }
 
   /** 原生运行、队列、暂停、重试及人工等待均不是可回收的空闲会话。 */
   pins(): WorkerPinReason[] {
@@ -149,7 +141,10 @@ export class ManagedAgent {
           if (!prompt.terminal) prompt.aborted = true;
         }
         await this.#session.abort({ reason: USER_INTERRUPT_LABEL });
-        await this.#flush();
+        if (!this.#session.queuedMessageCount && !this.#session.hasQueuedSteering()) {
+          this.turns.clearQueue();
+        }
+        await flushSession(this.manager, this.assertLive);
         return "completed";
       case "add_schedule":
       case "cancel_schedule":
@@ -168,7 +163,7 @@ export class ManagedAgent {
     this.#session.setPromptDropped(undefined);
     try {
       await this.#session.waitForIdle();
-      await this.#flush();
+      await flushSession(this.manager, this.assertLive);
     } finally {
       try {
         await this.#session.dispose();
@@ -176,13 +171,6 @@ export class ManagedAgent {
         this.closeAuth();
       }
     }
-  }
-
-  async #flush(): Promise<void> {
-    this.assertLive();
-    await this.manager.ensureOnDisk();
-    await this.manager.flush();
-    this.assertLive();
   }
 
   async #mutateSchedule(command: ScheduleMutation): Promise<ReportedOperationStatus> {
@@ -194,7 +182,7 @@ export class ManagedAgent {
       if (id === undefined) return "failed";
       if (!scheduler.cancel(id)) return command.type === "clear_delivered" ? "completed" : "failed";
     }
-    await this.#flush();
+    await flushSession(this.manager, this.assertLive);
     this.onSchedules();
     return "completed";
   }
@@ -224,7 +212,9 @@ export class ManagedAgent {
   }
 
   #observe(event: AgentSessionEvent): void {
+    if (event.type === "turn_end" || event.type === "agent_end") this.tools.endTurn();
     if (event.type === "message_start" && event.message.role === "user") {
+      this.turns.delivered(event.message.timestamp);
       this.#owner = this.#pending.get(event.message.timestamp);
       if (this.#owner?.admitted) {
         this.#owner.delivered = true;
@@ -241,6 +231,7 @@ export class ManagedAgent {
           ? "toolUse"
           : stopReason;
     } else if (event.type === "agent_end") {
+      this.turns.endRun();
       for (const prompt of this.#pending.values()) {
         if (prompt.delivered) prompt.terminal = true;
       }
@@ -256,6 +247,10 @@ export class ManagedAgent {
     } catch {
       // 工件校验在接触原生提示队列前失败，可明确证明没有投递。
       return "failed";
+    }
+    if (command.type === "steer" || command.type === "follow_up") {
+      const queued = await this.turns.join(this.#session, input, command.type === "steer");
+      return queued ? "completed" : "failed";
     }
     if (scheduled && (this.#pending.size || !this.#canDeliver(command, input))) return "failed";
     const submittedAt = Math.max(Date.now(), this.#lastTimestamp + 1);
@@ -279,13 +274,12 @@ export class ManagedAgent {
         expandPromptTemplates: false,
         runCommands: false,
         ...(input.images && { images: input.images }),
-        ...(command.type === "steer" && { streamingBehavior: "steer" }),
-        ...(command.type === "follow_up" && { streamingBehavior: "followUp" }),
         onPromptQueued: () => {
           evidence.queued = true;
         },
         onPromptAdmitted: () => {
           evidence.admitted = true;
+          this.turns.admitted(submittedAt);
         },
       });
       if (!accepted || !evidence.admitted) return "failed";
@@ -296,7 +290,7 @@ export class ManagedAgent {
       }
       await this.#session.waitForIdle();
       if (evidence.delivered) await this.#session.waitForRunEnd();
-      await this.#flush();
+      await flushSession(this.manager, this.assertLive);
       if (evidence.aborted || evidence.stop === "aborted") return "cancelled";
       if (!evidence.delivered || !evidence.terminal || !evidence.stop) {
         throw new Error("缺少对应的原生提示或回合终态，无法证明投递结果");
@@ -311,6 +305,7 @@ export class ManagedAgent {
       }
       throw error;
     } finally {
+      if (!evidence.queued) this.turns.discard(submittedAt);
       this.#pending.delete(submittedAt);
     }
   }
@@ -322,8 +317,9 @@ export async function createManagedAgent(
   assertLive: () => void,
   onEvent: (event: AgentSessionEvent) => void,
   onSchedules: () => void,
+  channel: ManagedWriteChannel,
 ): Promise<ManagedAgent> {
-  return openSdkAgent(config, assertLive, onEvent, onSchedules);
+  return openSdkAgent(config, assertLive, onEvent, onSchedules, undefined, channel);
 }
 
 /** 创建同一原生适配器；调用方可在隔离测试中提供 SDK 流替身。 */
@@ -333,33 +329,47 @@ export async function openSdkAgent(
   onEvent: (event: AgentSessionEvent) => void,
   onSchedules: () => void,
   injection?: SdkStreamInjection,
+  channel?: ManagedWriteChannel,
 ): Promise<ManagedAgent> {
   let result: CreateAgentSessionResult | undefined;
   let manager: SessionManager | undefined;
   let closeAuth = () => injection?.authStorage.close();
   try {
-    manager = await openManagedSession(config, assertLive);
-    const prepared = await prepareSdkSession(config, manager, assertLive, injection);
+    const opened = await openManagedSession(config, assertLive);
+    manager = opened;
+    const prepared = await prepareSdkSession(config, opened, assertLive, injection);
     closeAuth = prepared.closeAuth;
     assertLive();
+    const turns = new NativeTurnOwners();
+    const scope = new WorkspaceToolScope(() => result && turns.bind(result.session, opened));
+    if (channel) {
+      const writes = new WorkspaceWrites(config, channel, assertLive);
+      const flushOwner = () => flushSession(opened, assertLive);
+      const delegate = workspaceTaskRunner(
+        prepared.options,
+        () => {
+          if (!result) throw new Error("父会话尚未绑定");
+          return result;
+        },
+        writes,
+        flushOwner,
+        injection?.streamFn,
+      );
+      Object.assign(prepared.options, workspaceTools(scope, writes, flushOwner, delegate));
+    }
     result = await createAgentSession(prepared.options);
     const { session } = result;
     const actual = sdkModelId(session.model);
     if (prepared.expectedModelId !== undefined && actual !== prepared.expectedModelId) {
       throw new SessionModelRestoreError(prepared.expectedModelId);
     }
-    const nativeToolGate = session.agent.beforeToolCall;
-    session.agent.beforeToolCall = (context, signal) =>
-      guardManagedTool(context) ?? nativeToolGate?.(context, signal);
+    scope.attach(result);
     if (injection) {
       session.agent.streamFn = injection.streamFn;
       injection.inspect?.(result);
     }
     session.disableStopTimeTodoReminders();
-    assertLive();
-    await manager.ensureOnDisk();
-    await manager.flush();
-    assertLive();
+    await flushSession(opened, assertLive);
     const file = manager.getSessionFile();
     if (!file) throw new Error("受管 SDK 会话没有 JSONL 文件");
     return new ManagedAgent(
@@ -370,6 +380,8 @@ export async function openSdkAgent(
       closeAuth,
       onEvent,
       onSchedules,
+      turns,
+      scope,
       file,
       actual,
     );

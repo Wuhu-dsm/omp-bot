@@ -13,6 +13,7 @@ import {
   IPC_MAX_CONTROL_FRAME_BYTES,
   isJsonRecord,
   isNonEmptyString,
+  isNonNegativeInt,
   isRecord,
   truncateUtf8Safe,
 } from "@omp-bot/contracts";
@@ -20,6 +21,7 @@ import { jsonBytesUpTo, normalizeInlineJson } from "./artifact-payload.js";
 import { writeArtifact, writePayload } from "./artifact-store.js";
 import type { EventBudget } from "./projection-budget.js";
 import { fitPreviews } from "./projection-budget.js";
+import { displayToolPayload } from "./projection-privacy.js";
 
 /** 一个消息的显示投影，未外置的复合正文暂存于本进程。 */
 export interface MessageView {
@@ -29,26 +31,51 @@ export interface MessageView {
   readonly body?: unknown;
 }
 
-function displayContent(content: unknown): { text?: string; body?: unknown } {
+type VisibleBlock =
+  { type: "text"; text: string } | { type: "image" | "audio"; data: string; mimeType: string };
+
+function visibleBlocks(content: readonly unknown[]): VisibleBlock[] {
+  return content.flatMap<VisibleBlock>((item) => {
+    if (!isRecord(item)) return [];
+    if (item.type === "text" && typeof item.text === "string") {
+      return [{ type: "text", text: item.text }];
+    }
+    if (
+      (item.type === "image" || item.type === "audio") &&
+      typeof item.data === "string" &&
+      typeof item.mimeType === "string"
+    ) {
+      return [{ type: item.type, data: item.data, mimeType: item.mimeType }];
+    }
+    return [];
+  });
+}
+
+function displayContent(content: unknown, needsBody: boolean): { text?: string; body?: unknown } {
   if (typeof content === "string") return { text: content };
   if (!Array.isArray(content)) return {};
-  let bytes = 0;
-  let hasImage = false;
+  const blocks: readonly unknown[] = content;
+  let remaining = IPC_MAX_CONTROL_FRAME_BYTES;
   const text: string[] = [];
-  for (const item of content as readonly unknown[]) {
-    if (!isRecord(item)) continue;
-    if (item.type === "image") hasImage = true;
-    if (item.type !== "text" || typeof item.text !== "string") continue;
-    bytes += item.text.length;
-    if (bytes > IPC_MAX_CONTROL_FRAME_BYTES) return { body: content };
-    text.push(item.text);
+  if (!needsBody) {
+    for (const item of blocks) {
+      if (!isRecord(item)) continue;
+      if (item.type === "image" || item.type === "audio") {
+        needsBody = true;
+        break;
+      }
+      if (item.type !== "text" || typeof item.text !== "string") continue;
+      // 清点的是最终显示字段，绝不读取同一块上的提供方元数据。
+      remaining -= jsonBytesUpTo(item.text, remaining) + 24;
+      if (remaining < 0) {
+        needsBody = true;
+        break;
+      }
+      text.push(item.text);
+    }
   }
-  const oversized =
-    jsonBytesUpTo(content, IPC_MAX_CONTROL_FRAME_BYTES) > IPC_MAX_CONTROL_FRAME_BYTES;
-  return {
-    ...(text.length ? { text: text.join("") } : {}),
-    ...(hasImage || oversized ? { body: content } : {}),
-  };
+  if (needsBody) return { body: visibleBlocks(blocks) };
+  return text.length ? { text: text.join("") } : {};
 }
 
 /** 保留显示文本及超长、带图复合正文；开始事件只包含头部。 */
@@ -59,23 +86,22 @@ export function summarizeMessage(
 ): MessageView {
   if (!isNonEmptyString(raw.role)) throw new TypeError("原生消息缺少有效角色");
   const head = { messageId, role: raw.role };
-  if (headerOnly) return { message: head };
+  if (headerOnly || ("display" in raw && raw.display === false)) return { message: head };
   const content: unknown =
-    "content" in raw
+    raw.role === "user" ||
+    raw.role === "assistant" ||
+    raw.role === "toolResult" ||
+    raw.role === "custom"
       ? raw.content
-      : "output" in raw
-        ? raw.output
-        : "summary" in raw
-          ? raw.summary
-          : undefined;
-  const { text, body } = displayContent(content);
+      : undefined;
   const error = raw.role === "assistant" ? raw.errorMessage : undefined;
-  // 增量终止信号只能显示诊断摘要；完整长诊断与终态正文一并保存。
-  if (typeof error === "string" && jsonBytesUpTo(error, 1_024) > 1_024) {
-    return { message: head, body: { content, errorMessage: error } };
-  }
+  // 增量终止只显示诊断摘要；完整长诊断落盘时也只能包含经过白名单筛选的正文。
+  const longError = typeof error === "string" && jsonBytesUpTo(error, 1_024) > 1_024;
+  const { text, body } = displayContent(content, longError);
+  if (longError) return { message: head, body: { content: body ?? text, errorMessage: error } };
+  const display = text ?? (body === undefined ? error : undefined);
   return {
-    message: { ...head, ...(text !== undefined ? { text } : {}) },
+    message: { ...head, ...(display !== undefined ? { text: display } : {}) },
     ...(body !== undefined ? { body } : {}),
   };
 }
@@ -143,6 +169,9 @@ export function projectDelta(
   artifactDir: string,
   fits: EventBudget,
 ): ProjectedSessionEvent {
+  if ("contentIndex" in raw && !isNonNegativeInt(raw.contentIndex)) {
+    throw new TypeError("原生助手增量的内容索引无效");
+  }
   const identity = { type: "message_update", messageId } as const;
   const build = (assistantMessageEvent: AssistantMessageDelta): ProjectedSessionEvent => ({
     ...identity,
@@ -162,6 +191,7 @@ export function projectDelta(
     case "thinking_end": {
       const { type, contentIndex } = raw;
       const text = "delta" in raw ? raw.delta : raw.content;
+      if (typeof text !== "string") throw new TypeError("原生助手增量不是文本");
       const buildText = (preview: string, payloadRef?: ArtifactRef) => {
         const common = { contentIndex, ...(payloadRef && { payloadRef }) };
         return type === "text_end" || type === "thinking_end"
@@ -177,6 +207,9 @@ export function projectDelta(
       }, fits);
     }
     case "image_end": {
+      if (raw.content.type !== "image" || typeof raw.content.data !== "string") {
+        throw new TypeError("原生助手图片增量无效");
+      }
       const imageRef = writeArtifact(
         artifactDir,
         "image_payload",
@@ -187,10 +220,16 @@ export function projectDelta(
     case "toolcall_end": {
       const { contentIndex, toolCall } = raw;
       const { id, name } = toolCall;
-      const args: unknown = toolCall.arguments;
+      if (!isNonEmptyString(id) || !isNonEmptyString(name)) {
+        throw new TypeError("原生工具调用缺少有效标识");
+      }
+      const args = displayToolPayload(toolCall.arguments);
       const type = raw.type;
-      const inline = { type, contentIndex, toolCall: { id, name, arguments: args } };
       if (!isRecord(args)) throw new TypeError("原生工具调用参数不是对象");
+      if (!fits(build({ type, contentIndex, toolCall: { id, name, arguments: {} } }))) {
+        throw new RangeError("工具调用增量的元数据超过整帧预算");
+      }
+      const inline = { type, contentIndex, toolCall: { id, name, arguments: args } };
       if (fits({ ...identity, assistantMessageEvent: inline })) {
         const normalized = normalizeInlineJson(args);
         if (!isJsonRecord(normalized)) throw new TypeError("原生工具调用参数不是对象");

@@ -47,7 +47,7 @@ export const offlineReply: StreamFn = (model) => {
 
 /** 发起一次原生读取；第二次模型请求只返回正常终态。 */
 export const readTool: StreamFn = (model, context, options) => {
-  assert.deepEqual(context.tools?.map((tool) => tool.name).sort(), ["glob", "grep", "read"]);
+  assert.deepEqual(context.tools?.map((tool) => tool.name).sort(), ["ask", "glob", "grep", "read"]);
   const last = context.messages.at(-1);
   if (last?.role === "toolResult") return offlineReply(model, context, options);
   const remote = last?.role === "user" && JSON.stringify(last.content).includes("尝试远程读取");

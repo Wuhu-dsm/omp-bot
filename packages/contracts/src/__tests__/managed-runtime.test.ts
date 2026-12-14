@@ -28,6 +28,33 @@ it("启动授权必须与首帧租约匹配，通知不夹带定时正文", () =
   expect(validateManagedUp({ ...notice, text: "不得传出" }).ok).toBe(false);
 });
 
+it("文件许可只标识写操作，作者、相对目标及轮次不可由许可帧改写", () => {
+  const writeId = "24311ea4-f894-464a-a20b-f823faef1113";
+  const permit = { ...lease, seq: 2, type: "file_permit", writeId };
+  expect(validateManagedDown(permit).ok).toBe(true);
+  expect(validateManagedDown({ ...permit, path: "a" }).ok).toBe(false);
+  const frame = {
+    ...permit,
+    direction: "worker_to_daemon",
+    type: "file_intent",
+    actor: `task:${writeId}`,
+    turnId: "turn",
+    callId: "call",
+    path: "目录/文件",
+  };
+  expect(validateManagedUp(frame).ok).toBe(true);
+  for (const change of [
+    { path: "x/../a" },
+    { path: "d:/a" },
+    { actor: "task:child" },
+    { writeId: "none" },
+    { turnId: "" },
+    { callId: "x".repeat(257) },
+    { content: "不应透传" },
+  ])
+    expect(validateManagedUp({ ...frame, ...change }).ok).toBe(false);
+});
+
 it.each([
   { type: "add_schedule", text: "检查", dueAt: 10 },
   { type: "cancel_schedule", scheduledPromptId: "1" },

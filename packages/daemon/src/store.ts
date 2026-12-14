@@ -18,6 +18,7 @@ import { ScheduleStore } from "./store-schedules.js";
 import {
   diffTable,
   leaseTable,
+  operationTable,
   publicSessionColumns,
   runtimeSchema,
   type StoreDatabase,
@@ -366,6 +367,25 @@ export class RuntimeStore {
           .values({ ...change, sessionId, turnId })
           .run();
     });
+  }
+
+  /** 按实际写入账本定位失证轮次，不清理旧版本的独立索引。 */
+  fileWriteTurnIds(sessionId: string): string[] {
+    const { targetSummary, kind, status } = operationTable;
+    return this.#db
+      .selectDistinct({
+        id: sql<string>`substr(${targetSummary}, 1, instr(${targetSummary}, ':') - 1)`,
+      })
+      .from(operationTable)
+      .where(
+        and(
+          eq(operationTable.sessionId, sessionId),
+          eq(kind, "file_write"),
+          eq(status, "completed"),
+        ),
+      )
+      .all()
+      .map((row) => row.id);
   }
 
   /** 查询同一会话/轮次已归属的净差异，不读取当前工作区。 */

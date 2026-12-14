@@ -2,19 +2,56 @@
 import { performance } from "node:perf_hooks";
 import {
   type ExtensionUIResponseContext,
+  type FileIntent,
   IPC_MAX_CONTROL_FRAME_BYTES,
   isRecord,
   type ManagedDown,
   type ManagedUp,
+  type ReportedOperationStatus,
   SequenceTracker,
   type SessionLeaseHeader,
   type SessionLeaseIdentity,
+  validateExtensionUIResponsePayload,
+  validateLeaseHeader,
   validateManagedDown,
   validateManagedUp,
+  validateWireFrameBudget,
 } from "@omp-bot/contracts";
 
 type WithoutHeader<T> = T extends SessionLeaseHeader ? Omit<T, keyof SessionLeaseHeader> : never;
 export type UpBody = WithoutHeader<ManagedUp>;
+
+/** 与提示、入队和调度回执分账的文件操作租约。 */
+export interface ManagedWriteChannel {
+  /** 当前许可的纪元，也写入冷态证据。 */
+  readonly leaseEpoch: number;
+  /** 等待控制面持久化独立写入意图。 */
+  requestPermit(intent: FileIntent): Promise<void>;
+  /** 仅可报告同租约已领取许可的操作终态。 */
+  report(writeId: string, status: ReportedOperationStatus): void;
+  /** 落笔后失去证据时必须断联，不能作为工具普通错误返回。 */
+  disconnect(): never;
+}
+
+type Permit = {
+  /** 已领取许可时为空，允许一次真实终态。 */
+  grant?: () => void;
+};
+
+function staleUiHeader(value: unknown): SessionLeaseHeader | undefined {
+  if (!isRecord(value) || value.type !== "extension_ui_response") return undefined;
+  const header = validateLeaseHeader(value);
+  const response = validateExtensionUIResponsePayload(value.response);
+  if (!header.ok || !response.ok || !validateWireFrameBudget(value).ok) return undefined;
+  const { sessionId, workerInstanceId, leaseEpoch, direction } = header.value;
+  const identity = response.value;
+  return direction === "daemon_to_worker" &&
+    sessionId === identity.sessionId &&
+    workerInstanceId === identity.workerInstanceId &&
+    leaseEpoch === identity.leaseEpoch
+    ? header.value
+    : undefined;
+}
 
 /** 以字节为界切帧，避免流中半个多字节字符或无限长行。 */
 export function decodeLines(receive: (value: unknown) => void) {
@@ -39,7 +76,8 @@ export function decodeLines(receive: (value: unknown) => void) {
 }
 
 /** 先停止授权再关闭进程。父管道关闭不能借由人的交互或 SDK 清理延迟失效。 */
-export class WorkerChannel {
+export class WorkerChannel implements ManagedWriteChannel {
+  readonly #permits = new Map<string, Permit>();
   #tracker = SequenceTracker.empty();
   #lease?: SessionLeaseIdentity;
   #next = 0;
@@ -66,9 +104,67 @@ export class WorkerChannel {
     process.exit(code);
   }
 
-  /** 校验下行包，并只在收到正确方向的连续心跳时续期。 */
-  receive(value: unknown, context?: ExtensionUIResponseContext): ManagedDown {
+  /** 当前文件操作只承诺本管道绑定的纪元。 */
+  get leaseEpoch(): number {
+    return this.lease.leaseEpoch;
+  }
+
+  /** 单次发出独立意图；许可丢失时断联并由控制面核对。 */
+  async requestPermit(intent: FileIntent): Promise<void> {
+    if (this.#permits.has(intent.writeId)) this.disconnect();
+    const permit = Promise.withResolvers<void>();
+    this.#permits.set(intent.writeId, { grant: permit.resolve });
+    const timeout = setTimeout(() => this.disconnect(), 15_000);
+    try {
+      this.send(intent);
+      await permit.promise;
+    } catch {
+      this.disconnect();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /** 校验本租约的许可只被领取一次。 */
+  grantPermit(writeId: string): void {
+    const pending = this.#permits.get(writeId);
+    if (!pending?.grant) this.disconnect();
+    const grant = pending.grant;
+    delete pending.grant;
+    grant();
+  }
+
+  /** 回执只能结算当前租约已获许可的写入；发送失败不合成终态。 */
+  report(writeId: string, status: ReportedOperationStatus): void {
+    const pending = this.#permits.get(writeId);
+    if (!pending || pending.grant) this.disconnect();
+    this.#permits.delete(writeId);
+    const { sessionId, leaseEpoch } = this.lease;
+    try {
+      this.send({
+        type: "operation_outcome",
+        outcome: { sessionId, leaseEpoch, operationId: writeId, status },
+      });
+    } catch {
+      this.disconnect();
+    }
+  }
+
+  /** 立即终止持有写权的内核。 */
+  disconnect(): never {
+    return this.stop(73);
+  }
+
+  /** 校验下行包并续期；合法迟到的撤销交互响应仅消费序号。 */
+  receive(value: unknown, context?: ExtensionUIResponseContext): ManagedDown | undefined {
     this.assertLive();
+    if (!context?.activeUiRequest) {
+      const stale = staleUiHeader(value);
+      if (stale) {
+        this.#accept(stale);
+        return undefined;
+      }
+    }
     const check = validateManagedDown(value, context);
     if (!check.ok) throw new Error(check.error.message);
     const frame = check.value;
@@ -80,11 +176,15 @@ export class WorkerChannel {
       if (!result.ok) throw new Error(result.error.message);
       this.#tracker = result.value;
     }
+    this.#accept(frame);
+    if (frame.type === "heartbeat") this.#deadline = performance.now() + 15_000;
+    return frame;
+  }
+
+  #accept(frame: SessionLeaseHeader): void {
     const result = this.#tracker.accept(frame);
     if (!result.ok) throw new Error(result.error.message);
     this.#tracker = result.value;
-    if (frame.type === "heartbeat") this.#deadline = performance.now() + 15_000;
-    return frame;
   }
 
   /** 拒绝不合法上行帧；写端长时间阻塞时切断而不囤积无界输出。 */

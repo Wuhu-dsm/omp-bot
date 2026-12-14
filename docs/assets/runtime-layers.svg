@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 652" width="980" height="652" role="img" aria-labelledby="title desc" lang="zh-CN">
-  <title id="title">omp-bot · S1-M1 技术分层架构</title>
-  <desc id="desc">宿主通过私有管道握手，本机客户端使用 HTTP 和 SSE 连接 Node 24 控制面。控制面写 SQLite 账本，按需启动 Bun Worker。只有受管 Worker 能通过 OMP SDK 写入桌面会话 JSONL。跨进程消息由共享契约校验。桌面窗口和 Web 工作台仍是骨架。</desc>
+  <title id="title">omp-bot · S1-M2 技术分层架构</title>
+  <desc id="desc">桌面工作台通过沙箱桥与 Electron 主进程接入受管控制面，另支持本机 HTTP 和 SSE。控制面写 SQLite 账本，按需启动 Bun Worker。只有受管 Worker 能通过 OMP SDK 写入桌面会话 JSONL，并为工作区写入留证。</desc>
   <style>
     svg { color-scheme: light dark; font-family: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif; }
     text { fill: #182b40; font-size: 18px; font-weight: 600; }
@@ -9,7 +9,6 @@
     .layer { font-size: 22px; }
     .num { font: bold 16px Consolas, monospace; letter-spacing: 1px; fill: #627890; }
     .box { fill: #f7f9fc; stroke: #a7b8cb; stroke-width: 1.4; }
-    .planned { stroke-dasharray: 6 5; }
     .control { fill: #eef4ff; stroke: #668ed5; }
     .worker { fill: #e9f8f4; stroke: #3c9e86; }
     .data { fill: #f8f5ff; stroke: #a197c9; }
@@ -60,14 +59,16 @@
     <rect class="box" x="428" y="12" width="260" height="80" rx="12"/>
     <text x="558" y="45">已认证客户端</text>
     <text class="note" x="558" y="71">HTTP 命令 · SSE 事件</text>
-    <rect class="box planned" x="706" y="12" width="260" height="80" rx="12"/>
+    <rect class="box" x="706" y="12" width="260" height="80" rx="12"/>
     <text x="836" y="45">桌面工作台</text>
-    <text class="note" x="836" y="71">Electron / Web · 仅骨架</text>
+    <text class="note" x="836" y="71">React · 沙箱桥 · Electron</text>
   </g>
   <path class="wire both" d="M209 96V141"/>
   <text class="line-label" x="227" y="124">私有管道握手</text>
   <path class="wire both" d="M478 96V141"/>
   <text class="line-label" x="496" y="124">127.0.0.1 · 随机端口</text>
+  <path class="wire both" d="M756 96V141"/>
+  <text class="line-label" x="774" y="124">私有进程通道</text>
 
   <rect class="box control" x="150" y="145" width="816" height="124" rx="14"/>
   <text class="control-ink" x="171" y="177">omp-botd</text>
@@ -99,7 +100,7 @@
     <text x="558" y="393">OMP SDK 19.6.0</text>
     <text class="note" x="558" y="419">配置预检 · 会话读写</text>
     <text x="836" y="393">工具与事件投影</text>
-    <text class="note" x="836" y="419">只读工具 · 审批 · 大结果外置</text>
+    <text class="note" x="836" y="419">受管工具 · 审批 · 轮次存证</text>
   </g>
   <path class="wire" d="M558 445V477"/>
   <path class="wire" d="M836 445V477"/>

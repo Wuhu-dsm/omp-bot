@@ -1,6 +1,7 @@
 /** 派发和裁决共享一份关系账本。内存中的等待者只负责通知，不是恢复依据。 */
 import { randomUUID } from "node:crypto";
 import {
+  type FileIntent,
   type ManagedDown,
   type OperationIdentity,
   type OperationLedgerRecord,
@@ -196,9 +197,37 @@ export class Operations {
     return { operationId: op.operationId, settled: promise };
   }
 
+  /** 文件许可只在独立副作用意图落盘后发放，与提示入队或完成无关。 */
+  permit({
+    sessionId,
+    leaseEpoch,
+    workerInstanceId,
+    writeId,
+    turnId,
+    path,
+  }: FileIntent & SessionLeaseIdentity): void {
+    const lease = { sessionId, leaseEpoch, workerInstanceId };
+    const op: OperationIdentity = {
+      sessionId,
+      leaseEpoch,
+      operationId: writeId,
+      clientRequestId: randomUUID(),
+      operationKind: { type: "file_write", hasSideEffect: true },
+      targetSummary: `${turnId}:${path}`,
+    };
+    this.#store.dispatch(op);
+    this.#events.publish(sessionId, {
+      type: "operation_ledger",
+      record: { ...op, status: "dispatched" },
+    });
+    this.#pool.send(lease, { type: "file_permit", writeId });
+  }
+
   /** 迟到回执只允许存证；账本层拒绝不匹配的租约或操作。 */
-  receipt(outcome: OperationOutcomePayload): void {
-    this.#settle(this.#store.receipt(outcome));
+  receipt(outcome: OperationOutcomePayload): OperationLedgerRecord {
+    const record = this.#store.receipt(outcome);
+    this.#settle(record);
+    return record;
   }
 
   /** 必须先裁决未确认操作，再允许释放槽位。 */

@@ -1,8 +1,15 @@
-/** 只保留本地只读工具，防止原生路径参数间接启动远程服务。 */
+/** 只保留原生读工具、原生提问与显式受守卫的工作区操作。 */
 import type { BeforeToolCallContext, BeforeToolCallResult } from "@oh-my-pi/pi-agent-core";
 
 /** 受管会话唯一的原生工具白名单。 */
-export const MANAGED_TOOL_NAMES: readonly string[] = Object.freeze(["read", "grep", "glob"]);
+export const MANAGED_TOOL_NAMES: readonly string[] = Object.freeze(["read", "grep", "glob", "ask"]);
+
+/** 仅由 SDK 显式注册，且由受管执行器分别证明身份和写权。 */
+export const WORKSPACE_TOOL_NAMES: readonly string[] = Object.freeze([
+  "workspace_write",
+  "workspace_delete",
+  "workspace_task",
+]);
 
 function hasExternalSource(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(hasExternalSource);
@@ -15,8 +22,8 @@ export function guardManagedTool({
   tool,
   args,
 }: BeforeToolCallContext): BeforeToolCallResult | undefined {
-  if (!MANAGED_TOOL_NAMES.includes(tool.name)) {
-    return { block: true, reason: "受管会话只允许本地只读工具" };
+  if (!MANAGED_TOOL_NAMES.includes(tool.name) && !WORKSPACE_TOOL_NAMES.includes(tool.name)) {
+    return { block: true, reason: "受管会话只允许本地读取、提问和受守卫的工作区操作" };
   }
   if (
     hasExternalSource(args.path) ||

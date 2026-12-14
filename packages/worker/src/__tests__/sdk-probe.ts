@@ -15,6 +15,7 @@ import { writeArtifact } from "../projection.js";
 import type { ManagedAgent } from "../sdk-adapter.js";
 import { createTestAgent, OFFLINE_MODEL_ID, openOfflineAgent } from "./offline-agent.js";
 import { offlineAssistant, offlineReply, readTool } from "./offline-stream.js";
+import { probeWorkspaceBreak, probeWorkspaceChild, probeWorkspaceLive } from "./workspace-probe.js";
 
 const cwd = process.cwd();
 const agentDir = process.env.PI_CODING_AGENT_DIR;
@@ -23,8 +24,8 @@ assert.equal(agentDir, join(cwd, ".omp", "agent"));
 const config: ManagedSession = {
   agentDir,
   cwd,
-  guiRoot: join(cwd, "gui"),
-  artifactDir: join(cwd, "artifacts"),
+  guiRoot: join(cwd, "managed-private", "gui"),
+  artifactDir: join(cwd, "managed-private", "artifacts"),
   sessionId: randomUUID(),
   sessionFile: null,
   modelId: null,
@@ -202,6 +203,10 @@ async function probeQueue(): Promise<void> {
     const journal = readFileSync(agent.sessionFile, "utf8");
     assert.match(journal, /当前轮次插话/);
     assert.match(journal, /稍后追问/);
+    for (const type of ["steer", "follow_up"] as const) {
+      assert.equal(await agent.execute({ type, text: "空闲时不得执行" }), "failed");
+    }
+    assert.doesNotMatch(readFileSync(agent.sessionFile, "utf8"), /空闲时不得执行/);
   } finally {
     hold.release();
     await agent.dispose();
@@ -437,6 +442,15 @@ async function probeRoute(): Promise<void> {
   );
 }
 switch (process.argv[2]) {
+  case "workspace-live":
+    await probeWorkspaceLive(config);
+    break;
+  case "workspace-break":
+    await probeWorkspaceBreak(config);
+    break;
+  case "workspace-child":
+    await probeWorkspaceChild(config);
+    break;
   case "tools":
     await probeTools();
     break;

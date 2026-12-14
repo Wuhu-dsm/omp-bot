@@ -1,4 +1,4 @@
-/** 将受管 SDK 事件变成 M0 投影，进程管道只接收已经预算好的帧。 */
+/** 将受管 SDK 事件投影到工作台，进程管道只接收已经预算好的帧。 */
 
 import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
@@ -8,10 +8,18 @@ import type {
   ProjectedSessionEvent,
   SessionLeaseHeader,
 } from "@omp-bot/contracts";
-import { isNonNegativeInt, isRecord, validateProjectedSessionEvent } from "@omp-bot/contracts";
+import {
+  isNonNegativeInt,
+  isRecord,
+  isStringArray,
+  validateProjectedSessionEvent,
+} from "@omp-bot/contracts";
 import { writePayload } from "./artifact-store.js";
 import type { EventBudget } from "./projection-budget.js";
 import { createEventBudget, fitPreviews } from "./projection-budget.js";
+import type { ProjectionContext } from "./projection-context.js";
+import { projectUsageDetail, projectWakeSources } from "./projection-context.js";
+import { boundedList } from "./projection-fields.js";
 import type { MessageView } from "./projection-messages.js";
 import {
   fitMessage,
@@ -20,23 +28,47 @@ import {
   summarizeMessage,
 } from "./projection-messages.js";
 import { queuePreview } from "./projection-queue.js";
+import { projectSessionMetadata } from "./projection-session-events.js";
 import { projectTool } from "./projection-tools.js";
 
 export { readArtifact, writeArtifact } from "./artifact-store.js";
 
-/** 会话租约内稳定关联消息快照；未实现的原生事件不产生帧或序号。 */
+/** 关联实时消息快照与冷历史，未知未来事件不产生帧或序号。 */
 export function createProjection(
   artifactDir: string,
+  readContext?: () => ProjectionContext | undefined,
 ): (raw: unknown, header: SessionLeaseHeader) => ProjectedSessionEvent | undefined {
   const prefix = randomUUID();
   const ids = new WeakMap<AgentMessage, string>();
+  const timestampCounts = new Map<string, number>();
+  const pendingUsers = new Map<number, string>();
   const refs = new Map<string, ProjectedMessage>();
   let next = 0;
   let streamingAssistant: string | undefined;
   let endedAssistant: string | undefined;
 
   function idOf(message: AgentMessage, associate?: string): string {
-    const id = ids.get(message) ?? associate ?? `${prefix}:${next++}`;
+    const known = ids.get(message) ?? associate;
+    let id: string;
+    if (known !== undefined) {
+      id = known;
+    } else if (
+      message.role === "toolResult" &&
+      typeof message.toolCallId === "string" &&
+      message.toolCallId
+    ) {
+      id = `toolResult:${message.toolCallId}`;
+    } else if (
+      (message.role === "user" || message.role === "assistant") &&
+      isNonNegativeInt(message.timestamp)
+    ) {
+      const base = `${message.role}:${message.timestamp}`;
+      const seen = timestampCounts.get(base) ?? 0;
+      timestampCounts.set(base, seen + 1);
+      id = seen === 0 ? base : `${base}:${seen}`;
+    } else {
+      id = `${prefix}:${next++}`;
+    }
     ids.set(message, id);
     return id;
   }
@@ -56,7 +88,7 @@ export function createProjection(
         return {
           type,
           ...(raw.resumedToolCallIds !== undefined
-            ? { resumedToolCallIds: raw.resumedToolCallIds }
+            ? { resumedToolCallIds: boundedList(raw.resumedToolCallIds, (id) => id) }
             : {}),
         };
       case "turn_start":
@@ -65,12 +97,27 @@ export function createProjection(
         return { type };
       case "message_start":
       case "message_end": {
-        const assistant = raw.message.role === "assistant";
+        const { message } = raw;
+        const assistant = message.role === "assistant";
+        const userTimestamp =
+          message.role === "user" && isNonNegativeInt(message.timestamp)
+            ? message.timestamp
+            : undefined;
+        const associated = assistant
+          ? streamingAssistant
+          : userTimestamp !== undefined
+            ? pendingUsers.get(userTimestamp)
+            : undefined;
         const messageView = view(
-          raw.message,
-          assistant && type === "message_end" ? streamingAssistant : undefined,
+          message,
+          type === "message_end" ? associated : undefined,
           type === "message_start",
         );
+        if (userTimestamp !== undefined) {
+          if (type === "message_start")
+            pendingUsers.set(userTimestamp, messageView.message.messageId);
+          else pendingUsers.delete(userTimestamp);
+        }
         if (assistant) {
           if (type === "message_start") streamingAssistant = messageView.message.messageId;
           else {
@@ -113,20 +160,34 @@ export function createProjection(
         );
       }
       case "agent_end": {
+        const context = readContext?.();
+        const telemetry = context?.telemetry && projectUsageDetail(context.telemetry);
+        const fields = {
+          type,
+          ...(context?.sessionUsage !== undefined && { sessionUsage: context.sessionUsage }),
+          ...(telemetry !== undefined && { telemetry }),
+        };
         const event = fitMessageGroup(
           artifactDir,
           fits,
           raw.messages.map((item) => view(item)),
-          (messages) => ({ type, messages }),
-          (messagesRef) => ({ type, messagesRef }),
+          (messages) => ({ ...fields, messages }),
+          (messagesRef) => ({ ...fields, messagesRef }),
         );
         refs.clear();
+        pendingUsers.clear();
         streamingAssistant = undefined;
         endedAssistant = undefined;
         return event;
       }
       case "agent_pause": {
-        const flags = { type, yielded: raw.yielded, awaiting: raw.awaiting };
+        const sources = readContext?.()?.wakeSources;
+        const flags = {
+          type,
+          yielded: raw.yielded,
+          awaiting: raw.awaiting,
+          ...(sources !== undefined && { wakeSources: projectWakeSources(sources) }),
+        };
         return fitMessageGroup(
           artifactDir,
           fits,
@@ -135,6 +196,8 @@ export function createProjection(
           (messagesRef) => ({ ...flags, messagesRef }),
         );
       }
+      case "irc_message":
+        return fitMessage(artifactDir, fits, view(raw.message), (message) => ({ type, message }));
       case "tool_execution_start":
       case "tool_execution_update":
       case "tool_execution_end":
@@ -142,6 +205,9 @@ export function createProjection(
         return projectTool(raw, artifactDir, fits);
       case "queue_update": {
         const { steering, followUp, liveSteered } = raw;
+        if (!isStringArray(steering) || !isStringArray(followUp)) {
+          throw new TypeError("原生队列内容不是文本列表");
+        }
         if (!isNonNegativeInt(liveSteered) || liveSteered > steering.length) {
           throw new TypeError("原生队列的已采纳插话计数无效");
         }
@@ -168,7 +234,7 @@ export function createProjection(
         );
       }
       default:
-        return undefined;
+        return projectSessionMetadata(raw);
     }
   }
 

@@ -5,6 +5,7 @@ import type { CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent/sdk";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { getAgentDbPath } from "@oh-my-pi/pi-utils";
 import type { ManagedSession } from "@omp-bot/contracts";
+import type { ManagedWriteChannel } from "../channel.js";
 import { type ManagedAgent, openSdkAgent } from "../sdk-adapter.js";
 import { offlineReply } from "./offline-stream.js";
 
@@ -19,16 +20,24 @@ export async function openOfflineAgent(
   onSchedules: () => void,
   streamFn: StreamFn,
   inspect?: (result: CreateAgentSessionResult) => void,
+  writes?: ManagedWriteChannel,
 ): Promise<ManagedAgent> {
   const authStorage = await AuthStorage.create(getAgentDbPath(config.agentDir));
   authStorage.keys.setRuntime("openai", "offline-fixture-no-network");
   authStorage.keys.setRuntime("openrouter", "offline-fixture-no-network");
-  return openSdkAgent(config, assertLive, onEvent, onSchedules, {
-    streamFn,
-    authStorage,
-    defaultModelId: OFFLINE_MODEL_ID,
-    ...(inspect && { inspect }),
-  });
+  return openSdkAgent(
+    config,
+    assertLive,
+    onEvent,
+    onSchedules,
+    {
+      streamFn,
+      authStorage,
+      defaultModelId: OFFLINE_MODEL_ID,
+      ...(inspect && { inspect }),
+    },
+    writes,
+  );
 }
 
 /** 测试专用 Worker 与生产 Worker 使用完全相同的工厂接口。 */
@@ -37,6 +46,15 @@ export async function createTestAgent(
   assertLive: () => void,
   onEvent: (event: AgentSessionEvent) => void,
   onSchedules: () => void,
+  writes?: ManagedWriteChannel,
 ): Promise<ManagedAgent> {
-  return openOfflineAgent(config, assertLive, onEvent, onSchedules, offlineReply);
+  return openOfflineAgent(
+    config,
+    assertLive,
+    onEvent,
+    onSchedules,
+    offlineReply,
+    undefined,
+    writes,
+  );
 }

@@ -12,7 +12,7 @@ import type { DuePrompt, RuntimeStore } from "./store.js";
 import type { Supervisor } from "./supervisor.js";
 
 type Task = SessionCommand | ScheduleMutation;
-type Work = { command: Task; delivery?: DuePrompt };
+type Work = { command: Task; delivery?: DuePrompt; checkAdmission?: () => void };
 
 /** 工作区首次唤醒、定时增删、清理和新回合共享同一会话临界区。 */
 export class SessionScheduler {
@@ -35,6 +35,11 @@ export class SessionScheduler {
     this.#pool = pool;
     this.#operations = operations;
     this.#session = session;
+  }
+
+  /** 包含尚在申请槽位的操作，但不把空闲热槽误判为执行中。 */
+  running(id: string): boolean {
+    return this.#reserved.has(id) || this.#pool.snapshot(id).pinReasons.length > 0;
   }
 
   /** 仅停止新唤醒，既有在途操作仍由控制面裁决。 */
@@ -76,19 +81,24 @@ export class SessionScheduler {
     const running = this.#reserved.get(id);
     const queuedInput = command.type === "steer" || command.type === "follow_up";
     // 用户回合允许插话，定时投递从等待租约到证明终态都不可被其他输入抢占。
-    // 中止始终可以越过保留位；先到的空闲插话本身占位，计时器随后只等待。
-    if (command.type === "abort" || (queuedInput && running === "send_prompt")) {
+    // 空闲热租约不是可加入的用户回合，不能借插话绕过新提示的共享目录确认。
+    if (queuedInput && running !== "send_prompt") throw busy();
+    if (command.type === "abort" || queuedInput) {
       const live = this.#pool.current(id);
       if (!live) throw busy();
-      return this.#operations.dispatch(live, requestId, command);
+      const op = this.#operations.dispatch(live, requestId, command);
+      // 排队期间运行可先结束；原生确认入队后界面才能清空提交时的草稿。
+      if (queuedInput && (await op.settled).status !== "completed")
+        throw Object.assign(new Error("原回合未接受输入"), { code: "lease_conflict" });
+      return op;
     }
     if (running) throw busy();
+    work.checkAdmission?.();
     this.#reserved.set(id, command.type);
     this.#waitingOnly.delete(id);
     try {
       const session = this.#session(id);
-      const lease = queuedInput ? this.#pool.current(id) : await this.#pool.acquire(session);
-      if (!lease) throw busy();
+      const lease = await this.#pool.acquire(session);
       if (this.#closed || this.#pool.current(id)?.workerInstanceId !== lease.workerInstanceId)
         throw busy();
       if (delivery || command.type === "clear_delivered") {
@@ -96,6 +106,8 @@ export class SessionScheduler {
         // 冷启动可能跨越取消或恢复，落意图前必须再读最新原生快照。
         this.refresh(id);
       }
+      // 热槽切换和冷启动均可能让出事件循环，不能复用先前的确认集合。
+      work.checkAdmission?.();
       const operation = this.#operations.dispatch(lease, requestId, command, delivery);
       void operation.settled.then((record) => this.#complete(lease, work, record));
       return operation;

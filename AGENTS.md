@@ -5,7 +5,7 @@
 - **项目名称**：`omp-bot`
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
-- **当前阶段**：`S1-M1` 双层运行时、会话隔离与内存闭环已归档；Node 24 控制面、受管 Bun SDK、独立 GUI 会话、SQLite 账本、HTTP/SSE 与定时调度已落地。下一步为 `S1-M2` 主工作台，见[开发路线图](docs/roadmap.md)。
+- **当前阶段**：`S1-M2` 主工作台已验收归档。Electron 45.7.0、React 工作台、受管桌面会话、锁定交互与主助手/子任务轮次存证已落地。下一节点是 `S1-M3` 工程工作流、分支保护与撤回/分叉 UI，见[开发路线图](docs/roadmap.md)。
 
 ## 2. 项目结构
 
@@ -29,14 +29,18 @@ omp-bot/
 │   ├── check-boundaries.mjs         # TS 6.0.3 Compiler API 5 类架构红线守卫
 │   ├── boundary-ast.mjs             # AST/模块闭包与中文 TSDoc 解析辅助
 │   ├── probe-runtime.mjs            # 升级差集与 Windows 内存探针
-│   └── __tests__/                   # 边界反例与 TS2591 隔离回归测试
+│   ├── build-desktop.mjs            # 构建 Main、沙箱桥和 UtilityProcess 入口
+│   ├── start-desktop.mjs            # 从启动工作目录运行 Electron
+│   ├── test-desktop.mjs             # 隔离 Electron、真实 SDK 与离线模型流
+│   ├── desktop-scenario.mjs         # 工作台实景、故障注入及退出验收
+│   └── __tests__/                   # 边界反例、TS2591 与跨宿主表单安全测试
 ├── packages/
 │   ├── contracts/                   # @omp-bot/contracts：宿主无关三端跨进程契约与纯函数校验器
-│   ├── worker/                      # @omp-bot/worker：受管 Bun SDK、预检、会话写者、事件与工件
-│   └── daemon/                      # @omp-bot/daemon：Node 24 回环服务、租约、调度、SQLite 账本
+│   ├── worker/                      # @omp-bot/worker：受管 SDK、交互、投影、文件许可与存证
+│   └── daemon/                      # @omp-bot/daemon：回环服务、租约、调度、SQLite 与桌面读模型
 ├── apps/
-│   ├── web/                         # @omp-bot/web：前端工作台渲染层骨架
-│   └── desktop/                     # @omp-bot/desktop：Electron Main 与零 Node Preload 分离骨架
+│   ├── web/                         # @omp-bot/web：React 19、Vite、会话流、锁定卡与双主题
+│   └── desktop/                     # @omp-bot/desktop：Electron Main、托盘、零 Node Preload
 ├── attachments/                     # Coding Agent 中间产物目录（已加入 .gitignore）
 └── docs/
     ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
@@ -68,9 +72,11 @@ omp-bot/
   - `pnpm typecheck`：6 套生产 `tsconfig`（排除测试）+ `tsconfig.test.json` 全量类型检查；
   - `pnpm test`：Vitest 全量单测（覆盖 `packages/**`、`apps/**`、`scripts/**`）；
   - `pnpm verify`：顺序执行上述 4 项完整门禁。
+  - `pnpm desktop`：构建并启动桌面；`pnpm test:desktop`：隔离 Electron 实景验收；加 `--native` 后需在测试窗口选择「保留未知」。首次安装 Electron 二进制见 README。
   - 首次运行前按 [README](README.md#快速开始) 分别冻结安装两条依赖轨。验证和启动须设置 `OMP_BOT_BUN` 为受管 Bun（`>=1.4.4`）绝对路径；不以系统 PATH 替代。`pnpm probe:upgrade`、`pnpm probe:memory` 为单独探针。
 - **严格包依赖边界**：`packages/contracts` 零内部/宿主依赖；`worker`/`daemon`/`web`/`desktop` 仅单向依赖 `@omp-bot/contracts`；全部 `@oh-my-pi/*` 仅在 `runtime/bun-worker/package.json` 精确锁 `"19.6.0"` 且源码仅限 `packages/worker/src/**` 导入。
 - **运行时红线**：Worker 在共享配置预检通过后才加载 SDK，独占 GUI 会话 JSONL 写入；控制面持独立锁、保存意图并独占定时唤醒，禁止原生自动计时、未知结果重投、写者退出未确认时重授及 UI 直接对账。真实 SDK 验证用隔离目录和离线模型流，禁止使用个人配置与真实密钥。
+- **工作台红线**：沙箱仅用 `window.ompDesktop.request/subscribe`；不向渲染端暴露回环凭据、原始 IPC、任意文件访问或核对裁决权。写删和委托不能携带已展开密钥。文件改动必须先绑定已持久化用户轮次，再逐次人工批准、独立文件许可、物理路径与前后像取证；无原生保护拒写，落笔后不确定则记未知。队列回执不代表落笔成功。
 - **文档与代码一致性要求**：
   - 不在文档中编造尚未存在于 `package.json` 或仓库中的脚本命令。
   - 引入脚手架、源码目录或核心模块后，需同步更新 `AGENTS.md` 与 `docs/codespec/` 下对应全量文档。

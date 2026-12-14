@@ -7,6 +7,7 @@ import type {
   OperationLedgerRecord,
   SessionLeaseIdentity,
   UiCommandEnvelope,
+  UiEventEnvelope,
   UiReconnectSnapshot,
 } from "@omp-bot/contracts";
 import { EventFeed, listenLoopback } from "./loopback.js";
@@ -22,6 +23,7 @@ import {
 import { SessionScheduler } from "./scheduler.js";
 import { RuntimeStore, readNativeSession, type SessionRow } from "./store.js";
 import { acquireLock, isConfirmedDead, Supervisor } from "./supervisor.js";
+import { indexTurnEvidence } from "./turn-evidence.js";
 
 /** 仅交由可信宿主设置；不允许经由界面命令传进程或目录选项。 */
 export interface RuntimeOptions {
@@ -35,6 +37,10 @@ export interface RuntimeOptions {
   maxActiveWorkers?: number;
   /** 由宿主指定的打包或测试入口。 */
   entry?: string;
+  /** 同源事件接收端，禁止二次分配水位。 */
+  onEvent?: (event: UiEventEnvelope) => void;
+  /** 宿主在启动前与实际投递前复查工作目录共享确认。 */
+  checkAdmission?: (value: UiCommandEnvelope) => void;
 }
 
 /** 生命周期限定到单个数据根。未获取主锁的进程不能恢复账本或运行调度器。 */
@@ -51,6 +57,7 @@ export class ControlPlane {
   readonly #unlock: () => void;
   readonly #timer: NodeJS.Timeout;
   #closing = false;
+  readonly #checkAdmission: RuntimeOptions["checkAdmission"];
 
   constructor(options: RuntimeOptions) {
     if (
@@ -66,7 +73,8 @@ export class ControlPlane {
       this.#store = new RuntimeStore(this.#roots.database);
       this.#store.adjudicate();
       this.#store.invalidateReplay();
-      this.#events = new EventFeed((id) => this.#store.nextCursor(id));
+      this.#events = new EventFeed((id) => this.#store.nextCursor(id), options.onEvent);
+      this.#checkAdmission = options.checkAdmission;
       this.#pool = new Supervisor({
         bun: options.bun,
         entry: options.entry ?? workerEntry,
@@ -107,6 +115,39 @@ export class ControlPlane {
   /** 包含启动中与未确认退出的进程。 */
   get activeWorkers(): number {
     return this.#pool.size;
+  }
+
+  /** 仅供可信宿主投影，不将路径表直接交给页面。 */
+  sessions() {
+    return this.#store.sessions();
+  }
+
+  /** 同步采样运行状态及未结束操作，含冷启动申请保留位。 */
+  activity(id: string) {
+    const worker = this.#pool.snapshot(id);
+    const orphan = this.#orphans.has(id);
+    const running = orphan || this.#scheduler.running(id);
+    return {
+      worker:
+        orphan || this.#blocked.has(id)
+          ? { ...worker, isolationState: "readonly_quarantined" as const }
+          : worker,
+      running,
+    };
+  }
+
+  /** 从本地绑定推导工件位置，不接受外来绝对路径。 */
+  artifactRoot(id: string): string {
+    return bindSession(this.#row(id), this.#roots).artifactDir;
+  }
+
+  /** 只允许读取同会话仍为未知的操作凭据。 */
+  candidate(sessionId: string, operationId: string) {
+    const record = this.#store.operation(operationId);
+    if (record?.status !== "outcome_unknown" || record.sessionId !== sessionId)
+      throw new Error("操作无需核对");
+    const late = this.#operations.late(sessionId, operationId);
+    return late ? { record, late } : { record };
   }
 
   /** 新建只登记意图，首次实际命令才允许 Worker 物化 JSONL。 */
@@ -191,8 +232,11 @@ export class ControlPlane {
     this.#row(sessionId);
     if (Buffer.byteLength(clientRequestId) > 256) throw new Error("请求标识过长");
     if (this.#operations.handleLocal(value)) {
-      if (command.type === "reconcile_outcome" && command.decision === "accept_receipt")
+      if (command.type === "reconcile_outcome" && command.decision === "accept_receipt") {
         this.#scheduler.updateCleanup(sessionId);
+        const record = this.#store.operation(command.operationId);
+        if (record) this.#indexWrite(record);
+      }
       return;
     }
     if (
@@ -201,7 +245,12 @@ export class ControlPlane {
       command.type === "steer" ||
       command.type === "send_prompt"
     ) {
-      await this.#scheduler.dispatch(sessionId, clientRequestId, { command });
+      if (command.type === "send_prompt" && this.#checkAdmission) {
+        await this.#scheduler.dispatch(sessionId, clientRequestId, {
+          command,
+          checkAdmission: () => this.#checkAdmission?.(value),
+        });
+      } else await this.#scheduler.dispatch(sessionId, clientRequestId, { command });
     }
   };
 
@@ -291,11 +340,21 @@ export class ControlPlane {
           this.#store.ready(row.sessionId, file, row.modelId ?? modelId);
         }
       }
-      if (this.#row(row.sessionId).sessionFile) this.#scheduler.refresh(row.sessionId);
+      const current = this.#row(row.sessionId);
+      if (current.sessionFile) {
+        this.#scheduler.refresh(row.sessionId);
+        indexTurnEvidence(this.#store, bindSession(current, this.#roots));
+      }
     } catch {
       // 唤醒索引不能建立时绝不使用旧索引派发，其他会话仍能继续。
       this.#blocked.add(row.sessionId);
     }
+  }
+
+  #indexWrite(record: OperationLedgerRecord): void {
+    if (record.status !== "completed" || record.operationKind.type !== "file_write") return;
+    const session = bindSession(this.#row(record.sessionId), this.#roots);
+    indexTurnEvidence(this.#store, session, record.operationId);
   }
 
   #receive(frame: ManagedUp): void {
@@ -311,8 +370,11 @@ export class ControlPlane {
       case "startup_failed":
         this.#blocked.add(id);
         return;
+      case "file_intent":
+        this.#operations.permit(frame);
+        return;
       case "operation_outcome":
-        this.#operations.receipt(frame.outcome);
+        this.#indexWrite(this.#operations.receipt(frame.outcome));
         return;
       case "worker_state":
         return;
@@ -324,8 +386,8 @@ export class ControlPlane {
         this.#events.publish(id, { type: "ui_request", request: frame.request });
         return;
       case "extension_ui_cancel":
-        this.#ui.accept(frame);
-        this.#events.publish(id, { type: "ui_cancel", cancel: frame.cancel });
+        if (this.#ui.accept(frame))
+          this.#events.publish(id, { type: "ui_cancel", cancel: frame.cancel });
         return;
       case "extension_ui_signal":
         this.#events.publish(id, { type: "ui_signal", signal: frame.signal });

@@ -7,9 +7,9 @@
 ## 1. 当前架构状态
 
 - **已锁定技术基线**：详见 [ADR-001：核心技术选型锁定记录](../../adr/0001-core-tech-stack.md)（`D1–D7`，`D3-B` 独立受管 Bun SDK + `v19.6.0` 验收基线 + 方案二配置共用与会话隔离）。
-- **已落地实现（至 `S1-M1`）**：五包单向拓扑、独立 Bun 依赖轨、6+1 套类型检查、静态守卫和三端契约。Node 24 与受管 Bun 通过私有管道通信，已落地共享配置预检、会话单写者、SQLite WAL、按需调度与 HTTP/SSE。桌面宿主和工作台仍属后续范围。
+- **已落地实现（至 `S1-M2`）**：五包单向拓扑、独立 Bun 依赖轨、6+1 套类型检查、静态守卫和三端契约。Electron 托管控制面，React 工作台通过沙箱桥接入。控制面与受管 Bun 通过私有管道通信，支持配置预检、会话单写者、SQLite WAL、按需调度、HTTP/SSE、交互恢复与文件存证。
 
-## 2. 已锁定架构选型基线（ADR-001 + Q1–Q5 + S1-M1 落地结构）
+## 2. 已锁定架构选型基线（ADR-001 + Q1–Q5 + S1-M2 落地结构）
 
 1. **桌面运行框架与进程模型（`D1-1` / `D2-R2` / `D2-M1`）**：
    - Electron 44/45 薄壳（锁定通过 Windows 安装门禁的 45 安全补丁版），**Windows x64 安装包先行**，macOS（`arm64`/`x64`）与 Linux 按同门禁后续开放。
@@ -39,10 +39,10 @@
 | `packages/contracts` | `@omp-bot/contracts` | `packages/contracts/tsconfig.json`（宿主无关，`types: []`） | 三端唯一跨进程契约与零外部依赖纯函数校验器：`src/index.ts`（出口）、`validators.ts`、`artifacts.ts`、`events.ts` / `session-events.ts` / `message-events.ts`、`extension-ui.ts`、`outcomes.ts`、`worker-lifecycle.ts`、`lease.ts`、`session-meta.ts`、`ui-protocol.ts` |
 | `packages/worker` | `@omp-bot/worker` | `packages/worker/tsconfig.json`（`ES2024` / `Bundler`） | `src/main.ts`、`worker-host.ts` 接入私有管道；`preflight-*`、`sdk-environment.ts` 先于 SDK；`managed-storage*`、`sdk-adapter.ts` 管理会话；`projection*`、`artifact-store.ts` 投影事件与工件 |
 | `packages/daemon` | `@omp-bot/daemon` | `packages/daemon/tsconfig.json`（Node 24 / `NodeNext`） | `src/main.ts`、`control.ts` 可信宿主入口；`loopback*`、`event-feed.ts` 服务客户端；`writer-lock.ts`、`supervisor.ts` 管理写者；`operations.ts`、`scheduler.ts`、`store*` 记账、唤醒与对账 |
-| `apps/web` | `@omp-bot/web` | `apps/web/tsconfig.json`（DOM / `Bundler`） | 前端工作台渲染层骨架：`src/index.ts`（`S1-M2` 落地 React 19 UI） |
-| `apps/desktop` | `@omp-bot/desktop` | `tsconfig.main.json`（Node 24）+ `tsconfig.preload.json`（DOM，`types: []`） | Electron 44/45 薄壳骨架：`src/main/index.ts`、`src/preload/bridge.d.ts`、`src/preload/index.ts` |
+| `apps/web` | `@omp-bot/web` | `apps/web/tsconfig.json`（DOM / `Bundler`） | React 19 / Vite：`src/main.tsx`、`Workspace.tsx`、`chat/` 时间线、`dialogs/` 交互与 `visual/` 双主题 |
+| `apps/desktop` | `@omp-bot/desktop` | `tsconfig.main.json`（Node 24）+ `tsconfig.preload.json`（DOM，`types: []`） | Electron 45.7.0：`src/main/` 管理窗口、托盘、宿主检查及控制面生命周期，`src/preload/index.ts` 暴露受限接口 |
 | `runtime/bun-worker` | `@omp-bot/bun-worker-runtime` | 独立目录（脱离 `pnpm-workspace.yaml`） | 主包、11 子包和 `win32-x64` 原生叶子包必需，其余 5 个平台叶子包可选；均精确锁定 `19.6.0`，不得跨依赖段重复或使用 SDK 别名。`S1-M1` 生成并锁定 `bun.lock` |
-| `scripts` | 静态架构守卫 | Node 24 ESM + `typescript@6.0.3` | `check-boundaries.mjs`、`boundary-ast.mjs` 及 `__tests__/{check-boundaries,tsconfig-isolation}.test.ts` |
+| `scripts` | 构建、静态守卫与验收 | Node 24 ESM + `typescript@6.0.3` | `check-boundaries.mjs`、`boundary-ast.mjs`、`build-desktop.mjs`、`start-desktop.mjs`、`test-desktop.mjs`、`desktop-scenario.mjs` |
 
 ### 3.2 已验证根脚本命令（`package.json`）
 
@@ -54,6 +54,9 @@
 | `pnpm test` | 执行 `vitest run` 运行 `packages/**`、`apps/**`、`scripts/**` 全部测试 |
 | `pnpm verify` | 顺序执行 `check:boundaries` + `lint` + `typecheck` + `test` 完整门禁 |
 | `pnpm daemon` | 由可信宿主以私有管道启动，握手信息不得进入普通终端或日志 |
+| `pnpm build:desktop` | Vite 构建本地页面，esbuild 分别构建 Main、Preload、控制面入口 |
+| `pnpm desktop` | 构建并启动真实工作台 |
+| `pnpm test:desktop` | 隔离的 Electron / Playwright 实景验收，`--native` 增加人工核对窗口 |
 | `pnpm probe:upgrade` | 以同一入口对比隔离的 19.0.0、19.6.0 导出与原生离线回合 |
 | `pnpm probe:memory` | Windows x64 下对比源码、预打包、`--smol` 与空闲 GC 前后进程指标 |
 
@@ -62,6 +65,14 @@
 1. 控制面持有独立 SQLite 文件锁；`node:sqlite` + Drizzle 的业务库启用 WAL。会话索引持久化来源、导入边界、路径、路由、租约代次及 PID；操作与逐条定时投递意图在同一事务提交。只索引原生 JSONL，另存差异、事件水位与迟到回执，不复制会话正文。
 2. `managed-runtime.ts` 的初始化、就绪与调度消息仅走私有管道。获得授权、通过预检后才加载 SDK。Worker 使用源码 + `--smol`，避免打包破坏原生按需线程；在安全空闲边界执行 GC。新进程预留至少 512 MiB 物理内存和 1,280 MiB 提交额度，启动中的槽逐个计入。
 3. 会话保留位串行化唤醒、定时增删和投递；普通用户回合可插话，中止不等待投递结束。投递只有在原生接纳、对应回合正常终止且持久化后才成功。重启先裁决悬挂意图、推进事件断点，遗留进程退出确认后再重扫定义，不能用锁释放代替写者退出。
+
+### 3.4 桌面与轮次存证
+
+1. **宿主**：Main 核对窗口、顶层 frame 和本地文档，禁止外部导航、新窗及通用 IPC。`contracts/src/desktop.ts` 定义类型配对的 `request` 与 `subscribe`。`daemon/src/desktop/host.ts` 通过私有通道接入；普通命令复用认证回环，事件来自同一发布点。目录授权、核对候选及原生裁决只走宿主私有通道。UtilityProcess 退出确认后方可重建，不沿用跨代确认，不重派请求。
+2. **读模型**：`connection.ts` 与 `session-reducer.ts` 按会话维护 Zustand 热态，先订阅，再取快照并丢弃旧水位。`desktop/history.ts` 缓存当前租约队列和暂停，退役后清理。TanStack Query 以会话和快照代次隔离历史，`history-page.ts` 按序列化字节限页，游标绑定消息、偏移与内容摘要。时间线用 Virtual 动态测高；队列读权威快照，不由时间线另存副本。
+3. **交互**：`tool-ui.ts` 按租约和请求 ID 消费一次，超限提示外置，批准前重验工件及原请求。问答与表单从展示时计时；其他请求由 Worker 截止。沙箱用安全字段重建控件，不执行原始 HTML。含密码控件的普通表单在 Worker 与渲染两侧拒绝；密文走独立原语。原生通知不含正文。
+4. **身份和权限**：`sdk-turn-owner.ts` 绑定持久化用户节点。插话和追问只用 `joinActiveTurn`，不可空闲发起。`sdk-workspace-tools.ts` 在 SDK 展开前捕获原参数，执行前核对脱敏边界。`sdk-workspace-task.ts` 启动内存子会话，使用 synthetic developer 提示并绑定父轮次。`sdk-workspace-policy.ts` 复核当前配置及来源世代，主子写删均不能绕过原生拒绝或一次性人审。
+5. **文件协议**：`workspace-writes.ts` 使用跨进程物理路径锁。`write-evidence.ts` 在会话私有 `turn-evidence/<writeId>/` 持柄保存意图与前后像。Worker 发 `file_intent`，控制面以 `writeId` 独立登记 `file_write` 后发 `file_permit`。许可后复核租约、授权、取消、证据、目录链及原始字节。`guarded-file.ts` 在 Windows x64 本地固定 NTFS 卷用内核事务和绑定句柄写删，禁重解析点、硬链接、私有目录及不安全降级。后像核验并封存后才回 `operation_outcome`；落笔后无法确认则断联。`runtime_turn_diffs` 只收已确认的连续证据，不用入队状态或 Git 反推。
 
 ## 4. 修订记录
 
@@ -72,3 +83,4 @@
 | 2026-12-14 | 步骤 2 原型定稿 & 路线图建立 | 回写 Q1–Q5 交互/视觉定稿、Q4 内存闭环与 [开发路线图](../../roadmap.md) |
 | 2026-12-14 | `S1-M0` 验收归档（`2026-12-14-s1-m0-workspace-scaffold`） | 合入五包 Monorepo 拓扑、6+1 套编译配置、`runtime/bun-worker` 双轨清单、TS 6.0.3 AST 守卫、模块索引与已验证根脚本 |
 | 2026-12-14 | `S1-M1` 验收归档 | 合入受管 SDK、控制面、持久化与恢复设计，见[验收记录](../changes/archives/2026-12-14-s1-m1-managed-runtime/validation.md) |
+| 2026-12-15 | `S1-M2` 验收归档 | 桌面宿主、会话投影、人工干预与文件许可，见[验收记录](../changes/archives/2026-12-15-s1-m2-workbench/validation.md) |

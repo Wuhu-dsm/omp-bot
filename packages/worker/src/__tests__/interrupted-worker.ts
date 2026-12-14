@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { runWorker } from "../worker-host.js";
 
 runWorker(async () => {
@@ -33,7 +34,19 @@ runWorker(async () => {
         if (message.includes("读取隔离样本")) return readTool(model, context, options);
         if (message.includes("第二条投递中断")) process.exit(73);
         const orphan = message.includes("原进程断联测试");
-        if (orphan || message.includes("第一条正常投递") || message.includes("插话占用槽位")) {
+        if (message.includes("插话占用槽位")) {
+          const stream = createAssistantMessageEventStream();
+          writeFileSync(join(config.cwd, "entered"), String(process.pid));
+          void (async () => {
+            const deadline = performance.now() + 10000;
+            while (!existsSync(join(config.cwd, "release")) && performance.now() < deadline)
+              await delay(30);
+            const reply = await offlineReply(model, context, options);
+            for await (const event of reply) stream.push(event);
+          })();
+          return stream;
+        }
+        if (orphan || message.includes("第一条正常投递")) {
           const gate = new Int32Array(new SharedArrayBuffer(4));
           const deadline = performance.now() + 10_000;
           writeFileSync(join(config.cwd, "entered"), String(process.pid));

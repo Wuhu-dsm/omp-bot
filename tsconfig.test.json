@@ -3,7 +3,8 @@
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2024"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
     "types": ["node", "bun"]
   },
   "exclude": ["**/node_modules/**", "**/dist/**"],
@@ -11,6 +12,8 @@
     "packages/**/__tests__/**/*.ts",
     "packages/**/*.test.ts",
     "packages/**/*.test.tsx",
+    "apps/web/src/assets.d.ts",
+    "apps/web/src/index.ts",
     "apps/**/__tests__/**/*.ts",
     "apps/**/*.test.ts",
     "apps/**/*.test.tsx",

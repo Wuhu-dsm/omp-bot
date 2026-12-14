@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [接入协议](#接入协议) · [一次提示的执行路径](#一次提示的执行路径) · [数据与写入权](#数据与写入权) · [故障与恢复](#故障与恢复) · [按问题定位源码](#按问题定位源码)
 
-本文描述 **S1-M1 已实现的运行时**。如果要了解为什么选用独立 Bun 进程，读 [ADR-001](./adr/0001-core-tech-stack.md)；如果要了解桌面壳和工作台的目标形态，读[全量设计](./codespec/specs/design.md)和[路线图](./roadmap.md)。
+本文描述 **S1-M2 已交付的桌面工作台与双层运行时**。运行方式见 [README](../README.md#快速开始)，选型见 [ADR-001](./adr/0001-core-tech-stack.md)，实景与故障验收见 [M2 验收记录](./codespec/changes/archives/2026-12-15-s1-m2-workbench/validation.md)。
 
 ## 技术分层
 
@@ -14,7 +14,7 @@
 
 | 代码位置 | 运行位置与职责 | 不由它负责 |
 |---|---|---|
-| [apps/desktop](../apps/desktop) · [apps/web](../apps/web) | 桌面主进程、沙箱 Preload 和渲染端骨架，已定义窄桥接接口 | 当前没有可启动的业务窗口；渲染层不能指定写入路径或 Worker 入口 |
+| [apps/desktop](../apps/desktop) · [apps/web](../apps/web) | Electron 45.7.0 窗口、托盘、原生核对、沙箱桥和 React 19 工作台 | 渲染层不能指定任意路径、构造核对结果或选择 Worker 入口 |
 | [packages/daemon](../packages/daemon/src/control.ts) | Node 24；`ControlPlane` 管理会话登记、回环服务、进程、账本和时钟 | 不导入 OMP SDK，不改写原生会话历史 |
 | [packages/worker](../packages/worker/src/worker-host.ts) | Bun 子进程；预检、创建或恢复 `AgentSession`、工具审批、原生落盘、事件投影 | 不决定何时唤醒，不擅自改判失联操作 |
 | [packages/contracts](../packages/contracts/src/index.ts) | 各端直接引用的 TypeScript 类型与运行时校验函数，无宿主依赖 | 不是第四个进程；类型声明不能代替认证、锁或去重 |
@@ -23,6 +23,12 @@
 仓库内部依赖只从四个消费包指向 `@omp-bot/contracts`。图中的控制面与执行层之间是**进程通信**，不是跨包导入。根 [pnpm 工作区](../pnpm-workspace.yaml) 与 [Bun 清单](../runtime/bun-worker/package.json) 分别锁定依赖；`@oh-my-pi/*` 只在受管轨声明，只有 Worker 源码可导入。边界由 [TypeScript AST 守卫](../scripts/check-boundaries.mjs) 检查。
 
 ## 接入协议
+
+### 桌面如何接入
+
+`pnpm desktop` 构建并启动 Electron Main。窗口只加载本地页面，开启沙箱和上下文隔离。Main 校验来源窗口、顶层文档及请求类型，只将允许的操作送往 [UtilityProcess 内的桌面宿主](../packages/daemon/src/desktop/host.ts)。令牌留在控制面进程，普通命令经认证回环接口提交；事件来自同一发布点，不让网页直接连接守护进程。
+
+[工作台连接](../apps/web/src/connection.ts)先订阅，再从同一水位的快照恢复待答、未知、暂停及队列，按会话去重并按帧更新。历史只读分页，正文过长时跨页拼接，锚点变化则回到首页重读。崩溃时重建渲染器；已就绪的控制面退出后，Main 确认旧进程退出再重建，旧确认失效。两条路径都不重放命令。关窗隐藏，托盘退出才等待完整停机。
 
 ### 可信宿主如何启动
 
@@ -46,7 +52,7 @@
 | `GET /events` | `sessionId`、`cursor` | SSE，重放该游标之后的事件并继续订阅；无法连续重放时返回 `409` |
 | `GET /receipt` | `sessionId`、`operationId` | 同会话、仍待核对的迟到终态证据；没有匹配记录返回 `404`，不是通用操作查询 |
 
-**回环协议不等于桌面桥接。** 通过认证的 `/commands` 支持 `reconcile_outcome`，但必须匹配当前会话的未知操作；采纳回执还须有服务端保存的匹配证据。[Preload](../apps/desktop/src/preload/index.ts) 只允许普通聊天、非特权交互答复、界面状态同步、订阅和快照，不开放人工对账或任意 IPC。控制面私有的 `initialize`、`schedule_mutation` 和 `deliver_scheduled_prompt` 也不能由回环客户端发起。
+**回环协议不等于桌面桥接。** [Preload](../apps/desktop/src/preload/index.ts) 只暴露 `window.ompDesktop.request` 和 `subscribe`，支持授权目录、会话登记、只读查询、普通聊天、非特权答复及镜像同步。桌面 `review` 只请求宿主核对，Main 从原账本获取目标并显示原生对话框。`reconcile_outcome` 不向渲染器开放；采纳还须有同一操作的匹配回执。控制面私有的 `initialize`、`schedule_mutation` 和 `deliver_scheduled_prompt` 不能由回环客户端发起。
 
 ## 一次提示的执行路径
 
@@ -98,7 +104,7 @@ sequenceDiagram
 1. [启动参数](../packages/daemon/src/runtime-paths.ts)固定 `--smol`、`--no-install`、`--no-env-file`、Bun 和 TypeScript 配置路径。启动目录是会话工作目录，不是依赖树所在目录。
 2. [配置预检](../packages/worker/src/preflight.ts)先检查版本与格式，再由 [SDK 环境初始化](../packages/worker/src/sdk-environment.ts)固定原生库位置，避免项目 `.env` 改写受管启动路径。预检失败不能让 SDK 先执行迁移。
 3. [会话存储](../packages/worker/src/managed-storage.ts)绑定独立分桶，写入前核对物理路径和写者身份。[模型恢复](../packages/worker/src/sdk-session-options.ts)核对原模型与上游路由，恢复失败不静默切换模型或创建同名替代会话。
-4. [工具策略](../packages/worker/src/sdk-tool-policy.ts)只开放本地 `read`、`grep`、`glob`，不接受远程 URI 或 UNC 输入。需要审批时，[待答表](../packages/daemon/src/pending-ui.ts)核验活租约及请求；一个客户端答复后，其他订阅者也会收到 `ui_cancel`。独立进程和工具白名单不等于操作系统沙箱。
+4. [工具策略](../packages/worker/src/sdk-tool-policy.ts)允许本地 `read`、`grep`、`glob`、`ask` 和[受管写删及委托](../packages/worker/src/sdk-workspace-tools.ts)，不接受远程 URI 或 UNC 路径。需要审批时，[待答表](../packages/daemon/src/pending-ui.ts)核验活租约及请求；一个客户端答复后，其他订阅者也会收到 `ui_cancel`。独立进程和工具白名单不等于操作系统沙箱。
 
 ## 数据与写入权
 
@@ -110,6 +116,7 @@ sequenceDiagram
 | `omp-bot.sqlite` | 控制面 | `node:sqlite` + Drizzle，WAL 模式；保存索引、操作、投递、回执和轮次差异 |
 | `locks/` | 控制面 | 独立回滚日志数据库上的排他事务；主实例和各会话分开加锁，不用业务库的 WAL 替代 |
 | `artifacts/<sessionId>/` | Worker 写外置结果；控制面也可写超长提示 | 以通道和随机 ID 定位原文，通过字节数与 SHA-256 核验 |
+| `artifacts/<sessionId>/turn-evidence/<writeId>/` | Worker | 逐笔意图、原始前后像和完成摘要；不作为普通界面工件分发 |
 | `natives/` | 受管 SDK | 与 SDK 版本对应的原生库目录，不从工作项目选择 |
 
 个人 OMP 根中的配置、认证、自定义会话路径登记和 `blobs/` 仍由 SDK 使用。隔离保证针对终端 `sessions/`，不是整个个人配置根只读。外部工具可以发现已登记路径，不要在写者运行时从外部移动或改写桌面会话。
@@ -121,7 +128,13 @@ sequenceDiagram
 - **会话位置与写者**：`runtime_sessions` 记录路径、来源、模型、游标及当前写者；`runtime_leases` 保存历次实例及双向序号。
 - **是否执行过**：`runtime_requests` 负责去重，`runtime_operations` 保存意图与裁决，`runtime_late_receipts` 保存迟到证据。是否成功以账本为准，不以对话中出现了某段文字为准。
 - **是否应唤醒**：`runtime_wakeups` 保存到期时间和指纹，正文来自 JSONL；`runtime_deliveries` 关联单次投递与操作。清理前崩溃时，已成功的投递记录仍然阻止重复发送。
-- **已采集的文件变化**：`runtime_turn_diffs` 按会话、轮次和路径保存净变化与补丁。它不是文件备份，不能代替后续工作台的回滚快照。
+- **已采集的文件变化**：`runtime_turn_diffs` 只索引可证明的净变化与补丁。原始字节以单次写入证据为准，不能从补丁、Git 或目录扫描推断作者。
+
+### 文件改动什么时候算完成
+
+[写执行器](../packages/worker/src/workspace-writes.ts)绑定已经投递并持久化的用户节点和真实调用。插话、追问入队不改变归属。子任务使用独立内存会话并继承发起轮次，不递归委托。写删路径、正文和委托说明若出现已展开的命名密钥，在生成受管审批前拒绝。
+
+原生策略允许仍需本次人审。批准后按物理目标跨进程加锁，备妥镜像和意图；控制面独立登记 `file_write` 后签发本租约许可。Worker 再核实配置、租约、取消、基线和证据，用本地 NTFS 事务和持有的句柄变更、核验并封存。每份镜像最多 16 MiB。无法证明落笔结果则断联记未知；即使提示已结束或追问已入队也不能据此补记写入成功。同轮外部插写造成的断链不合并。
 
 ### 大结果怎样跨进程传输
 

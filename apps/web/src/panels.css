@@ -1,0 +1,258 @@
+.overview,
+.detail-rail,
+.work-popover,
+.shared-dialog {
+  background: color-mix(in srgb, var(--raised) 98%, var(--bg));
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+.overview,
+.work-popover,
+.shared-dialog {
+  box-shadow: 0 12px 35px color-mix(in srgb, #07050c 24%, transparent);
+  border-radius: var(--radius);
+}
+.overview {
+  position: absolute;
+  z-index: 4;
+  right: 12px;
+  top: 62px;
+  width: min(290px, calc(100% - 24px));
+  max-height: calc(100% - 75px);
+  overflow: auto;
+  padding: 8px 12px 12px;
+}
+.overview > header,
+.detail-rail > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  min-height: 36px;
+}
+.overview h2,
+.detail-rail h2 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.overview h3,
+.detail-rail h3 {
+  margin: 9px 0 5px;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.045em;
+}
+.detail-rail {
+  flex: 0 0 var(--rail);
+  min-width: 0;
+  padding: 6px 13px 10px;
+  border-width: 0 0 0 1px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.detail-rail section + section {
+  border-top: 1px solid var(--line);
+}
+.detail-rail :where(h3) span {
+  color: var(--accent);
+  margin-inline-start: 4px;
+}
+.detail-list {
+  display: grid;
+  padding: 5px 0;
+  gap: 5px;
+  font-size: 12px;
+}
+.detail-list > div {
+  display: grid;
+  grid-template-columns: minmax(min-content, 0.65fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.detail-list dt {
+  color: var(--muted);
+}
+.detail-list dd {
+  justify-self: end;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.attention-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px;
+  border-radius: 6px;
+  text-align: left;
+}
+.attention-list button:where(:hover),
+.work-popover button:where(:hover, [aria-selected="true"], [aria-current="true"]) {
+  background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+}
+.attention-list :where(button) span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attention-list small {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.artifact-list {
+  font-size: 12px;
+}
+.artifact-list details {
+  border-bottom: 1px solid var(--line);
+  padding: 5px 0;
+}
+.artifact-list summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.artifact-list summary svg {
+  color: var(--cyan);
+  flex: none;
+}
+.artifact-list small {
+  margin-left: auto;
+  color: var(--muted);
+  font: 10px var(--mono);
+  text-align: right;
+}
+.artifact-list pre {
+  max-height: 130px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.artifact-list code {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  padding: 5px 0;
+}
+.artifact-list p {
+  color: var(--muted);
+  padding-top: 5px;
+}
+.work-popover {
+  z-index: 15;
+  padding: 6px;
+  min-width: 150px;
+  max-height: min(360px, 75vh);
+  overflow: auto;
+}
+.work-popover button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  text-align: left;
+  border-radius: 6px;
+}
+.work-popover button svg {
+  flex: none;
+  color: var(--accent);
+}
+.project-menu {
+  width: min(310px, 85vw);
+}
+.project-menu h2 {
+  padding: 3px 7px 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.project-menu small {
+  display: block;
+  font: 10px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.unknown-card {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--line));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--danger) 5%, var(--raised));
+  overflow-wrap: anywhere;
+}
+.unknown-card h2,
+.shared-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 650;
+}
+.unknown-card h2 {
+  color: var(--danger);
+}
+.unknown-card p {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.unknown-actions,
+.shared-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.unknown-actions span {
+  margin-right: auto;
+  color: var(--warning);
+  font-size: 11px;
+}
+.shared-dialog {
+  position: fixed;
+  margin: auto;
+  width: min(500px, 92vw);
+  max-height: 80vh;
+  overflow: auto;
+  padding: 18px;
+}
+.shared-dialog::backdrop {
+  background: #08060db8;
+}
+.shared-dialog h2 {
+  color: var(--warning);
+  font-size: 16px;
+}
+.shared-dialog p {
+  margin: 8px 0;
+}
+.shared-dialog ul {
+  display: grid;
+  gap: 5px;
+  max-height: 200px;
+  overflow: auto;
+}
+.shared-dialog li {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.shared-dialog code {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.warn-button {
+  border-color: color-mix(in srgb, var(--warning) 65%, var(--line));
+  color: var(--warning);
+}
+@media (max-width: 850px) {
+  .detail-rail {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: min(var(--rail), 100%);
+    z-index: 4;
+  }
+}

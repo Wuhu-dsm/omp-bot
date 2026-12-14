@@ -36,7 +36,10 @@ export class EventFeed {
   readonly #nextCursor: (id: string) => number;
 
   /** 注入按会话持久分配下一水位的回调。 */
-  constructor(nextCursor: (id: string) => number) {
+  constructor(
+    nextCursor: (id: string) => number,
+    private readonly onEvent?: (event: UiEventEnvelope) => void,
+  ) {
     this.#nextCursor = nextCursor;
   }
 
@@ -67,6 +70,7 @@ export class EventFeed {
       feed.replay.delete(oldest);
     }
     for (const subscriber of feed.subscribers) subscriber.pump();
+    this.onEvent?.(checked.value);
     return checked.value;
   }
 

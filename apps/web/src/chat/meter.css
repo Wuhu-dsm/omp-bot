@@ -1,0 +1,101 @@
+.omp-meter {
+  --meter-color: var(--cyan, #00dbe4);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 7px;
+  border: 1px solid var(--line, #32303c);
+  border-radius: 999px;
+  color: var(--muted, #a1a1aa);
+  background: color-mix(in srgb, var(--panel, #151417) 82%, transparent);
+  font:
+    11px / 1.25 ui-monospace,
+    Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.omp-meter[data-tone="warning"] {
+  --meter-color: var(--warning, #d99a28);
+}
+
+.omp-meter[data-tone="danger"] {
+  --meter-color: var(--danger, #ee5068);
+}
+
+.omp-meter[data-tone="unknown"] {
+  --meter-color: var(--muted, #a1a1aa);
+}
+
+.omp-meter:hover,
+.omp-meter[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--meter-color) 52%, var(--line, #32303c));
+}
+
+.omp-meter:focus-visible {
+  outline: 2px solid var(--accent, #9362f4);
+  outline-offset: 2px;
+}
+
+.omp-meter svg {
+  flex: none;
+  fill: none;
+  stroke-width: 1.75;
+}
+
+.omp-meter__track {
+  stroke: var(--line, #32303c);
+}
+
+.omp-meter__progress {
+  stroke: var(--meter-color);
+  stroke-linecap: round;
+}
+
+.omp-meter__cost {
+  color: var(--meter-color);
+  border-inline-start: 1px solid var(--line, #32303c);
+  padding-inline-start: 5px;
+}
+
+.omp-meter-panel {
+  z-index: 40;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 24px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  border: 1px solid var(--line, #32303c);
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: var(--text, #f4f4f5);
+  background: var(--panel, #151417);
+  box-shadow: 0 12px 42px #0004;
+  font-size: 12px;
+}
+
+.omp-meter-panel dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 7px 12px;
+}
+
+.omp-meter-panel dt {
+  color: var(--muted, #a1a1aa);
+}
+
+.omp-meter-panel dd {
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.omp-meter-panel__arrow {
+  fill: var(--panel, #151417);
+}

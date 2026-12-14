@@ -79,7 +79,7 @@ function decodeRecord(
 }
 
 /** 扫描同一个已打开的文件快照，并在头通过核验后访问历史记录。 */
-function scanNative(
+export function scanNative(
   file: string,
   expected: NativeSessionIdentity,
   visit: (entry: NativeHistoryEntry) => void,
