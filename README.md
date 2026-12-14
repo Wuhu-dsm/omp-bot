@@ -25,9 +25,7 @@
 | 操作系统 | 当前验证平台为 Windows x64，以下命令使用 PowerShell |
 | 应用运行时 | Node.js 24、pnpm 11.13.1 |
 | 执行运行时 | 独立的 Bun ≥ 1.4.4，已验证 1.4.5；需要 `bun.exe` 的绝对路径 |
-| OMP SDK | 受管依赖树精确锁定 19.6.1，无需全局安装 OMP CLI，不跟随终端版本自动切换；[升级联验与例外放行](https://github.com/Wuhu-dsm/omp-bot/issues/1#issuecomment-7710737080) |
-
-> **恢复旧会话前**：若删除了原聚合器模型并改用同名 `@host` 直连模型，请先恢复原配置，否则请求可能发往其他端点（[#2](https://github.com/Wuhu-dsm/omp-bot/issues/2)）。若账本没有模型身份且目录中存在 `x:low`、`x:low:high` 这类同名多层后缀，先核实原模型，避免误选（[#3](https://github.com/Wuhu-dsm/omp-bot/issues/3)）。
+| OMP SDK | 受管依赖树精确锁定 19.6.1，无需全局安装 OMP CLI，不跟随终端版本自动切换；[升级联验](https://github.com/Wuhu-dsm/omp-bot/issues/1#issuecomment-7710737080) |
 
 ### 2. 安装两套依赖
 

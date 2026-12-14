@@ -121,7 +121,7 @@ export async function openManagedSession(
     try {
       if (!sameStoragePath(canonicalCwd(manager.getCwd()), cwd))
         fence.refuse("SDK 恢复到了其他工作目录");
-      assertManagedModel(manager, config.modelId);
+      assertManagedModel(manager, config.modelId, config.modelIdentity);
       manager.isOwnedElsewhere(); // 真实 claim 异常直接隔离，不接受自动换 ID。
     } catch (error) {
       await manager.close().catch(() => undefined);

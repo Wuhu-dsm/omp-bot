@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  type ManagedModelIdentity,
   type OperationIdentity,
   type OperationLedgerRecord,
   type OperationOutcomePayload,
@@ -12,24 +13,41 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { readNativeHistory } from "./store-jsonl.js";
+import {
+  ensureModelIdentityColumns,
+  resolveReadyModelColumns,
+  toModelIdentityColumns,
+  toSessionRow,
+} from "./store-model-identity.js";
 import { identityPath, type NativeHistoryPage } from "./store-native-types.js";
 import { OperationStore } from "./store-operations.js";
 import { ScheduleStore } from "./store-schedules.js";
 import {
-  diffTable,
   leaseTable,
-  operationTable,
   publicSessionColumns,
   runtimeSchema,
   type StoreDatabase,
   sessionTable,
 } from "./store-schema.js";
 import { NativeScheduleCache } from "./store-snapshot-cache.js";
-import { type DuePrompt, type SessionRow, StoreError, type TurnDiffChange } from "./store-types.js";
+import { fileWriteTurnIds, listTurnDiffs, replaceTurnDiffs } from "./store-turn-diffs.js";
+import {
+  type DuePrompt,
+  type RegisterSessionInput,
+  type SessionRow,
+  StoreError,
+  type TurnDiffChange,
+} from "./store-types.js";
 
 export { readNativeSession } from "./store-jsonl.js";
 export type { NativeHistoryPage } from "./store-native-types.js";
-export type { DuePrompt, SessionRow, TurnDiffChange } from "./store-types.js";
+export type {
+  DuePrompt,
+  RegisterCopyInput,
+  RegisterSessionInput,
+  SessionRow,
+  TurnDiffChange,
+} from "./store-types.js";
 
 /** 受管运行时的同步 WAL 账本；宿主必须先持有独占锁。 */
 export class RuntimeStore {
@@ -46,6 +64,7 @@ export class RuntimeStore {
       if (mode !== "wal") throw new Error("运行时数据库无法启用 WAL");
       client.exec("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
       client.exec(runtimeSchema);
+      ensureModelIdentityColumns(client);
       this.#db = drizzle({ client });
       // 进程重开时旧管道一律不能续传，但仍保留其 PID 供宿主核验。
       this.#db.update(leaseTable).set({ active: false }).where(eq(leaseTable.active, true)).run();
@@ -64,16 +83,17 @@ export class RuntimeStore {
   }
 
   /** 首次登记受信会话；重复 ID 或文件路径不能覆盖来源与状态。 */
-  register(row: Omit<SessionRow, "leaseEpoch" | "writerPid" | "cursor">): void {
+  register(row: RegisterSessionInput): void {
     if (
       !Number.isSafeInteger(row.inheritedThrough) ||
       (row.sourceKind === "gui_native" && row.inheritedThrough !== 0)
     ) {
       throw new StoreError("invalid_payload", "继承的定时标识水位无效");
     }
+    const { modelIdentity, ...base } = row;
     const inserted = this.#db
       .insert(sessionTable)
-      .values(row)
+      .values({ ...base, ...toModelIdentityColumns(row.modelId, modelIdentity) })
       .onConflictDoNothing()
       .returning({ sessionId: sessionTable.sessionId })
       .get();
@@ -82,11 +102,12 @@ export class RuntimeStore {
 
   /** 查询一条已登记会话。 */
   session(id: string): SessionRow | undefined {
-    return this.#db
+    const row = this.#db
       .select(publicSessionColumns)
       .from(sessionTable)
       .where(eq(sessionTable.sessionId, id))
       .get();
+    return row ? toSessionRow(row) : undefined;
   }
 
   /** 查询重启恢复所需的全部会话。 */
@@ -95,7 +116,8 @@ export class RuntimeStore {
       .select(publicSessionColumns)
       .from(sessionTable)
       .orderBy(sessionTable.sessionId)
-      .all();
+      .all()
+      .map(toSessionRow);
   }
 
   /** 先持久化单调纪元及实例；若有旧 PID，调用方须已证实其退出。 */
@@ -211,7 +233,12 @@ export class RuntimeStore {
   }
 
   /** 确认注册会话唯一的原生文件及实际模型。 */
-  ready(id: string, sessionFile: string, modelId: string | null): void {
+  ready(
+    id: string,
+    sessionFile: string,
+    modelId: string | null,
+    modelIdentity: ManagedModelIdentity | null = null,
+  ): void {
     const existing = this.session(id);
     if (
       !existing ||
@@ -220,9 +247,10 @@ export class RuntimeStore {
     ) {
       throw new StoreError("lease_conflict", "就绪文件不匹配登记会话");
     }
+    const identity = resolveReadyModelColumns(existing, modelId, modelIdentity);
     this.#db
       .update(sessionTable)
-      .set({ sessionFile: existing.sessionFile ?? sessionFile, modelId })
+      .set({ sessionFile: existing.sessionFile ?? sessionFile, modelId, ...identity })
       .where(eq(sessionTable.sessionId, id))
       .run();
   }
@@ -355,46 +383,16 @@ export class RuntimeStore {
 
   /** 原子替换一轮已归属的净差异；重复路径不能部分覆盖旧索引。 */
   replaceTurnDiffs(sessionId: string, turnId: string, changes: readonly TurnDiffChange[]): void {
-    this.#db.transaction((tx) => {
-      if (!this.session(sessionId) || turnId.trim().length === 0) {
-        throw new StoreError("invalid_payload", "差异会话或轮次无效");
-      }
-      tx.delete(diffTable)
-        .where(and(eq(diffTable.sessionId, sessionId), eq(diffTable.turnId, turnId)))
-        .run();
-      for (const change of changes)
-        tx.insert(diffTable)
-          .values({ ...change, sessionId, turnId })
-          .run();
-    });
+    replaceTurnDiffs(this.#db, sessionId, turnId, changes);
   }
 
   /** 按实际写入账本定位失证轮次，不清理旧版本的独立索引。 */
   fileWriteTurnIds(sessionId: string): string[] {
-    const { targetSummary, kind, status } = operationTable;
-    return this.#db
-      .selectDistinct({
-        id: sql<string>`substr(${targetSummary}, 1, instr(${targetSummary}, ':') - 1)`,
-      })
-      .from(operationTable)
-      .where(
-        and(
-          eq(operationTable.sessionId, sessionId),
-          eq(kind, "file_write"),
-          eq(status, "completed"),
-        ),
-      )
-      .all()
-      .map((row) => row.id);
+    return fileWriteTurnIds(this.#db, sessionId);
   }
 
   /** 查询同一会话/轮次已归属的净差异，不读取当前工作区。 */
   turnDiffs(sessionId: string, turnId: string): TurnDiffChange[] {
-    return this.#db
-      .select({ path: diffTable.path, status: diffTable.status, patch: diffTable.patch })
-      .from(diffTable)
-      .where(and(eq(diffTable.sessionId, sessionId), eq(diffTable.turnId, turnId)))
-      .orderBy(diffTable.path)
-      .all();
+    return listTurnDiffs(this.#db, sessionId, turnId);
   }
 }

@@ -14,6 +14,8 @@ import {
 import { sessionHeaderFromPrefix } from "@oh-my-pi/pi-coding-agent/session/session-header-id";
 import { visitEntriesFromFileStream } from "@oh-my-pi/pi-coding-agent/session/session-loader";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
+import { formatManagedModelId, type ManagedModelIdentity } from "@omp-bot/contracts";
 import { inspectStoragePath, ManagedStorageError } from "./managed-storage-paths.js";
 
 const prefix = Buffer.allocUnsafe(4096);
@@ -94,9 +96,9 @@ export function managedModelSelector(manager: SessionManager): string | undefine
   let inferred: string | undefined;
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
-    if (entry?.type === "model_change" && entry.model) {
+    if (entry?.type === "model_change" && entry.model?.trim()) {
       const key = entry.role ?? "default";
-      if (key === "default" || key === role) models[key] ??= entry.model;
+      if (key === "default" || key === role) models[key] ??= entry.model.trim();
     } else if (
       inferred === undefined &&
       entry?.type === "message" &&
@@ -111,22 +113,55 @@ export function managedModelSelector(manager: SessionManager): string | undefine
   return getRestorableSessionModels(models, role)[0];
 }
 
-/** 只枚举可能的等级解释，兼容 model:low@host 与 model@host:low，不据此决定模型身份。 */
-export function selectorWithoutLevel(selector: string): string | undefined {
-  if (!selector.includes(":")) return;
+/** 仅剥离最外层单个思考等级后缀（兼容 model:level@host 与 model@host:level），不递归解析剩余 ID。 */
+export function splitManagedThinkingLevel(selector: string):
+  | {
+      /** 去掉最外层思考等级后的完整模型身份字符串。 */
+      base: string;
+      /** 剥离出的最外层思考等级。 */
+      level: ConfiguredThinkingLevel;
+      /** 该等级是否位于 `@upstream` 固定路由之前。 */
+      beforeRoute: boolean;
+    }
+  | undefined {
+  const slash = selector.indexOf("/");
+  if (slash <= 0 || !selector.includes(":")) return;
+  const direct = splitThinkingSuffix(selector, slash, MAX_THINKING_SUFFIX_OPTIONS);
+  if (direct.level) return { base: direct.base, level: direct.level, beforeRoute: false };
   const route = splitUpstreamRouting(selector);
-  const { base, level } = splitThinkingSuffix(
-    route?.base ?? selector,
-    -1,
-    MAX_THINKING_SUFFIX_OPTIONS,
-  );
-  if (level) return route ? `${base}@${route.upstream}` : base;
+  if (!route) return;
+  const routed = splitThinkingSuffix(route.base, slash, MAX_THINKING_SUFFIX_OPTIONS);
+  if (routed.level) {
+    return {
+      base: `${routed.base}@${route.upstream}`,
+      level: routed.level,
+      beforeRoute: true,
+    };
+  }
 }
 
-/** 这里只排除明确冲突；可能是等级的后缀与字面 ID，须由受管模型目录做最终裁决。 */
-export function assertManagedModel(manager: SessionManager, expected: string | null): void {
+/** 只枚举可能的单层等级解释，不据此决定模型身份。 */
+export function selectorWithoutLevel(selector: string): string | undefined {
+  return splitManagedThinkingLevel(selector)?.base;
+}
+
+/** 读取当前活动分支的受管模型选择器，忽略空字符串占位。 */
+export function activeManagedModelSelector(manager: SessionManager): string | undefined {
+  const local = manager.getSessionLocalModelChange()?.model?.trim();
+  return local || managedModelSelector(manager);
+}
+
+/** 这里只排除明确冲突；可能是等级的后缀、字面 ID 与固定路由，须由受管模型目录做最终裁决。 */
+export function assertManagedModel(
+  manager: SessionManager,
+  expected: string | null,
+  identity?: ManagedModelIdentity | null,
+): void {
+  if (identity && formatManagedModelId(identity) !== expected) {
+    throw new ManagedStorageError("登记的结构化模型身份与模型标识不一致");
+  }
   if (expected === null) return;
-  const saved = managedModelSelector(manager);
+  const saved = activeManagedModelSelector(manager);
   if (saved === undefined || saved === expected || selectorWithoutLevel(saved) === expected) return;
   throw new ManagedStorageError("恢复的会话模型与登记模型不一致");
 }

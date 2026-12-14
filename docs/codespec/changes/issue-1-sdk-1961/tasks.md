@@ -65,4 +65,11 @@
 | [#2 原路由的基础模型被删除](https://github.com/Wuhu-dsm/omp-bot/issues/2) | 若只剩同名 `@host` 直连字面模型，恢复可能改换请求端点。先核实并恢复原配置，不能把字符串一致视为来源一致。 |
 | [#3 无账本的嵌套等级后缀](https://github.com/Wuhu-dsm/omp-bot/issues/3) | `x:low:high` 可能对应字面模型，也可能是 `x:low` 加 `high`。恢复时可能多剥一层，误选模型。 |
 
-按用户要求分别登记并放行本地集成。上述问题仍待修复，不作双审通过或远端发布记录。
+按用户要求分别登记并放行本地集成。上述问题已于独立工作树修复并验证，详见下节。
+
+## 2026-12-15 · #2 与 #3 修复验收
+
+- **#2（区分原始模型 ID 与固定上游路由）**：在 `@omp-bot/contracts` 新增 `ManagedModelIdentity`（`provider`、`id`、`upstream`）并随 `initialize`/`ready` 校验；控制面 `runtime_sessions` 新增 `model_provider`/`model_raw_id`/`model_upstream` 列（兼容旧库自动补列、拒绝已证明身份降级或冲突覆盖）；Worker `validateManagedModel` 在恢复、就绪前及主子派发时核验结构化身份、聚合器/供应商基址与大小写不敏感遮蔽，无账本证明时仅放行内置非聚合器目录自有 `@` 行与内置聚合器固定路由。
+- **#3（单层剥离与非递归精确恢复）**：`managed-storage-journal.ts` 与 `sdk-model-selection.ts` 共享 `activeManagedModelSelector` 与 `splitManagedThinkingLevel`，剥离最外层单个思考等级后只做精确查找，绝不递归剥离剩余 ID；双解且无账本证明（含 `:low`/`:max`/`:auto`、路由前后写法及首次就绪前退出）一律拒绝并保持零派发、旧日志逐字节不变且无替代会话。
+- **独立对抗复审**：首轮识别 3 个 P1（内置非聚合器 `@` 模型兼容、`isManagedModelIdentity` 前置校验、`RuntimeStore.ready` 防止静默抹空/覆盖已证明身份）与 3 个 P2（大小写遮蔽、空临时 `model_change`、启动失败句柄释放），全部修复并补回归测试，第 2 轮定向复审 0 P0/P1 放行。
+- **全量门禁**：隔离工作树复跑 `pnpm verify`、`pnpm test:desktop`（含 SQLite 结构化模型列核对）与 `pnpm probe:upgrade` 全部通过。

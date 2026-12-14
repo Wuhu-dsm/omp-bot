@@ -68,13 +68,14 @@ export function bindSession(
   row: SessionRow,
   roots: { agentDir: string; guiRoot: string; artifacts: string },
 ): ManagedSession {
-  const { sessionId, cwd, sessionFile, modelId } = row;
+  const { sessionId, cwd, sessionFile, modelId, modelIdentity } = row;
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) throw new Error("会话标识不可用于工件索引");
   return {
     sessionId,
     cwd,
     sessionFile,
     modelId,
+    modelIdentity,
     agentDir: roots.agentDir,
     guiRoot: roots.guiRoot,
     artifactDir: join(roots.artifacts, sessionId),

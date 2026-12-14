@@ -6,7 +6,7 @@
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
 - **当前阶段**：`S1-M2` 主工作台已验收归档。Electron 45.7.0、React 工作台、受管桌面会话、锁定交互与主助手/子任务轮次存证已落地。下一节点是 `S1-M2.5` 指令中心、上下文、账户额度与基础会话控制，见[开发路线图](docs/roadmap.md)与[指令决策表](docs/codespec/specs/omp-command-parity.md)。
-- **受管基线**：`dev` 精确锁 `19.6.1`，本次按用户裁决例外放行，非双审通过。恢复歧义 [#2](https://github.com/Wuhu-dsm/omp-bot/issues/2)、[#3](https://github.com/Wuhu-dsm/omp-bot/issues/3) 尚未解决，见[联验记录](docs/codespec/changes/issue-1-sdk-1961/tasks.md)。
+- **受管基线**：`dev` 精确锁 `19.6.1`，恢复歧义 [#2](https://github.com/Wuhu-dsm/omp-bot/issues/2)、[#3](https://github.com/Wuhu-dsm/omp-bot/issues/3) 已通过结构化模型身份与单层精确恢复修复并验证，见[联验记录](docs/codespec/changes/issue-1-sdk-1961/tasks.md)。
 
 ## 2. 项目结构
 

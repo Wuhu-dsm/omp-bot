@@ -8,6 +8,7 @@ import {
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type {
+  ManagedModelIdentity,
   ManagedSession,
   ReportedOperationStatus,
   ScheduleMutation,
@@ -59,6 +60,8 @@ export class ManagedAgent {
     readonly sessionFile: string,
     /** 已恢复或选择的精确模型标识。 */
     readonly modelId: string | null,
+    /** 已恢复或选择的结构化模型身份。 */
+    readonly modelIdentity: ManagedModelIdentity | null,
   ) {
     this.#unsubscribe = this.#session.subscribe((event) => {
       this.#observe(event);
@@ -358,7 +361,7 @@ export async function openSdkAgent(
     }
     result = await createAgentSession(prepared.options);
     const { session } = result;
-    const actual = prepared.acceptModel(session.model);
+    const { modelId, modelIdentity } = prepared.acceptModel(session.model);
     scope.attach(result);
     if (injection) {
       session.agent.streamFn = injection.streamFn;
@@ -379,7 +382,8 @@ export async function openSdkAgent(
       turns,
       scope,
       file,
-      actual,
+      modelId,
+      modelIdentity,
     );
   } catch (error) {
     try {

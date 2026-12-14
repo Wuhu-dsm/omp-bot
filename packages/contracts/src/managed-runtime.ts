@@ -20,6 +20,37 @@ import {
   type ValidationResult,
 } from "./validators.js";
 
+/** 受管会话模型的结构化身份，显式区分原始模型 ID 与固定上游路由。 */
+export interface ManagedModelIdentity {
+  /** 模型所属供应商标识。 */
+  readonly provider: string;
+  /** 目录中的原始模型 ID，不含额外拼接的固定上游路由。 */
+  readonly id: string;
+  /** 聚合器固定上游路由；普通模型或未固定路由时为空。 */
+  readonly upstream: string | null;
+}
+
+/** 将结构化模型身份格式化为与原生日志一致的规范标识字符串。 */
+export function formatManagedModelId(identity: ManagedModelIdentity): string {
+  return identity.upstream
+    ? `${identity.provider}/${identity.id}@${identity.upstream}`
+    : `${identity.provider}/${identity.id}`;
+}
+
+/** 校验结构化模型身份，禁止空白控制字符与空字段。 */
+export function isManagedModelIdentity(value: unknown): value is ManagedModelIdentity {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, "provider", "id", "upstream") &&
+    isNonEmptyString(value.provider) &&
+    !/[/\s\p{Cc}]/u.test(value.provider) &&
+    isNonEmptyString(value.id) &&
+    !/[\p{Cc}]/u.test(value.id) &&
+    (value.upstream === null ||
+      (isNonEmptyString(value.upstream) && !/[\s\p{Cc}:@]/u.test(value.upstream)))
+  );
+}
+
 /** 宿主绑定的会话位置；物理路径由受管进程在写入前复核。 */
 export interface ManagedSession {
   /** GUI 会话身份。 */
@@ -36,6 +67,8 @@ export interface ManagedSession {
   readonly sessionFile: string | null;
   /** 恢复时须匹配的模型标识。 */
   readonly modelId: string | null;
+  /** 恢复时须匹配的结构化模型身份；旧数据或尚未就绪时为空。 */
+  readonly modelIdentity?: ManagedModelIdentity | null;
 }
 
 /** 定时定义的用户修改与投递成功后的内部清理具有不同的操作身份。 */
@@ -115,6 +148,8 @@ export type ManagedUp =
             readonly sessionFile: string;
             /** 本次恢复的模型标识。 */
             readonly modelId: string | null;
+            /** 本次恢复的结构化模型身份，区分原始 ID 与固定上游路由。 */
+            readonly modelIdentity?: ManagedModelIdentity | null;
           }
         | {
             /** 快照已写入，控制面应重新读取。 */
@@ -150,6 +185,16 @@ export function isScheduleMutation(value: unknown): value is ScheduleMutation {
   );
 }
 
+function validModelPair(modelId: unknown, modelIdentity: unknown): boolean {
+  if (modelId !== null && !isNonEmptyString(modelId)) return false;
+  if (modelIdentity === undefined || modelIdentity === null) return true;
+  return (
+    modelId !== null &&
+    isManagedModelIdentity(modelIdentity) &&
+    formatManagedModelId(modelIdentity) === modelId
+  );
+}
+
 function validSession(value: unknown, sessionId: string): boolean {
   return (
     isRecord(value) &&
@@ -163,10 +208,11 @@ function validSession(value: unknown, sessionId: string): boolean {
       "artifactDir",
       "sessionFile",
       "modelId",
+      "modelIdentity",
     ) &&
     [value.cwd, value.agentDir, value.guiRoot, value.artifactDir].every(isNonEmptyString) &&
     (value.sessionFile === null || isNonEmptyString(value.sessionFile)) &&
-    (value.modelId === null || isNonEmptyString(value.modelId))
+    validModelPair(value.modelId, value.modelIdentity)
   );
 }
 
@@ -240,9 +286,9 @@ export function validateManagedUp(value: unknown): ValidationResult<ManagedUp> {
       break;
     case "ready":
       valid =
-        hasOnlyKeys(value, ...headerKeys, "sessionFile", "modelId") &&
+        hasOnlyKeys(value, ...headerKeys, "sessionFile", "modelId", "modelIdentity") &&
         isNonEmptyString(value.sessionFile) &&
-        (value.modelId === null || isNonEmptyString(value.modelId));
+        validModelPair(value.modelId, value.modelIdentity);
       break;
     case "schedules_changed":
       valid = hasOnlyKeys(value, ...headerKeys);

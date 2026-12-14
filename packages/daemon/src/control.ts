@@ -21,7 +21,12 @@ import {
   workerEntry,
 } from "./runtime-paths.js";
 import { SessionScheduler } from "./scheduler.js";
-import { RuntimeStore, readNativeSession, type SessionRow } from "./store.js";
+import {
+  type RegisterCopyInput,
+  RuntimeStore,
+  readNativeSession,
+  type SessionRow,
+} from "./store.js";
 import { acquireLock, isConfirmedDead, Supervisor } from "./supervisor.js";
 import { indexTurnEvidence } from "./turn-evidence.js";
 
@@ -69,8 +74,10 @@ export class ControlPlane {
     }
     this.#roots = prepareRoots(options.dataDir, options.agentDir);
     this.#unlock = acquireLock(join(this.#roots.lockDir, "controller.sqlite"));
+    let store: RuntimeStore | undefined;
     try {
-      this.#store = new RuntimeStore(this.#roots.database);
+      store = new RuntimeStore(this.#roots.database);
+      this.#store = store;
       this.#store.adjudicate();
       this.#store.invalidateReplay();
       this.#events = new EventFeed((id) => this.#store.nextCursor(id), options.onEvent);
@@ -107,6 +114,7 @@ export class ControlPlane {
       this.#timer = setInterval(() => this.#tick(), 1000);
       this.#tick();
     } catch (error) {
+      store?.close();
       this.#unlock();
       throw error;
     }
@@ -167,12 +175,7 @@ export class ControlPlane {
   }
 
   /** 导入或分叉完成后，先永久标记继承边界，再读原生快照。 */
-  registerCopy(
-    row: Omit<
-      SessionRow,
-      "leaseEpoch" | "writerPid" | "cursor" | "schedulesReconfirmedAt" | "inheritedThrough"
-    >,
-  ): void {
+  registerCopy(row: RegisterCopyInput): void {
     if (row.sourceKind === "gui_native" || !row.sessionFile) throw new Error("缺少导入来源");
     const path = realpathSync.native(row.sessionFile);
     const candidate = findMaterialized(this.#roots.guiRoot, row.sessionId);
@@ -337,7 +340,8 @@ export class ControlPlane {
         const file = findMaterialized(this.#roots.guiRoot, row.sessionId);
         if (file) {
           const { modelId } = readNativeSession(file, row);
-          this.#store.ready(row.sessionId, file, row.modelId ?? modelId);
+          const identity = row.modelId !== null ? row.modelIdentity : null;
+          this.#store.ready(row.sessionId, file, row.modelId ?? modelId, identity);
         }
       }
       const current = this.#row(row.sessionId);
@@ -361,7 +365,7 @@ export class ControlPlane {
     const id = frame.sessionId;
     switch (frame.type) {
       case "ready":
-        this.#store.ready(id, frame.sessionFile, frame.modelId);
+        this.#store.ready(id, frame.sessionFile, frame.modelId, frame.modelIdentity ?? null);
         this.#scheduler.refresh(id);
         return;
       case "schedules_changed":

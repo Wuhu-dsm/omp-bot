@@ -55,6 +55,57 @@ it("文件许可只标识写操作，作者、相对目标及轮次不可由许�
     expect(validateManagedUp({ ...frame, ...change }).ok).toBe(false);
 });
 
+it("结构化模型身份必须与 modelId 一致，防止序列化歧义混入协议帧", () => {
+  const routed = { provider: "gateway", id: "plain", upstream: "direct" };
+  const literal = { provider: "fixture", id: "plain@local", upstream: null };
+  expect(
+    validateManagedDown({
+      ...lease,
+      type: "initialize",
+      session: { ...session, modelId: "gateway/plain@direct", modelIdentity: routed },
+    }).ok,
+  ).toBe(true);
+  expect(
+    validateManagedUp({
+      ...lease,
+      direction: "worker_to_daemon",
+      type: "ready",
+      sessionFile: "/g/s.jsonl",
+      modelId: "fixture/plain@local",
+      modelIdentity: literal,
+    }).ok,
+  ).toBe(true);
+  for (const bad of [
+    { modelId: "gateway/plain@direct", modelIdentity: literal },
+    { modelId: null, modelIdentity: routed },
+    {
+      modelId: "gateway/plain@direct",
+      modelIdentity: { provider: "gateway/sub", id: "plain", upstream: "direct" },
+    },
+    {
+      modelId: "gateway/plain@direct",
+      modelIdentity: { provider: "gateway", id: "plain", upstream: "direct:low" },
+    },
+    {
+      modelId: "gateway/plain@direct",
+      modelIdentity: { ...routed, extra: true },
+    },
+  ]) {
+    expect(
+      validateManagedDown({ ...lease, type: "initialize", session: { ...session, ...bad } }).ok,
+    ).toBe(false);
+    expect(
+      validateManagedUp({
+        ...lease,
+        direction: "worker_to_daemon",
+        type: "ready",
+        sessionFile: "/g/s.jsonl",
+        ...bad,
+      }).ok,
+    ).toBe(false);
+  }
+});
+
 it.each([
   { type: "add_schedule", text: "检查", dueAt: 10 },
   { type: "cancel_schedule", scheduledPromptId: "1" },

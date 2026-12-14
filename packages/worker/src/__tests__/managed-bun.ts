@@ -38,5 +38,10 @@ export function createSandbox() {
     `--config=${join(runtime, "bunfig.toml")}`,
     `--tsconfig-override=${join(runtime, "tsconfig.json")}`,
   ];
-  return { cwd, env, args, cleanup: () => rmSync(cwd, { recursive: true, force: true }) };
+  return {
+    cwd,
+    env,
+    args,
+    cleanup: () => rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+  };
 }

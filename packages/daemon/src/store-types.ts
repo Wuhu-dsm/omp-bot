@@ -1,4 +1,4 @@
-import type { SessionSourceKind, UiErrorCode } from "@omp-bot/contracts";
+import type { ManagedModelIdentity, SessionSourceKind, UiErrorCode } from "@omp-bot/contracts";
 
 /** 从关系索引读取的会话元数据。 */
 export type SessionRow = {
@@ -10,6 +10,8 @@ export type SessionRow = {
   sessionFile: string | null;
   /** 上次确认的模型标识。 */
   modelId: string | null;
+  /** 上次确认的结构化模型身份；旧数据或尚未就绪时为空。 */
+  modelIdentity: ManagedModelIdentity | null;
   /** 会话创建方式。 */
   sourceKind: SessionSourceKind;
   /** 导入时保留的末尾历史节点。 */
@@ -25,6 +27,21 @@ export type SessionRow = {
   /** 已持久化的最新事件游标。 */
   cursor: number;
 };
+
+/** 注册受管会话时的输入行；未提供结构化模型身份时按空值登记。 */
+export type RegisterSessionInput = Omit<
+  SessionRow,
+  "leaseEpoch" | "writerPid" | "cursor" | "modelIdentity"
+> & {
+  /** 可选的结构化模型身份。 */
+  modelIdentity?: ManagedModelIdentity | null;
+};
+
+/** 导入或分叉会话时的注册输入。 */
+export type RegisterCopyInput = Omit<
+  RegisterSessionInput,
+  "schedulesReconfirmedAt" | "inheritedThrough"
+>;
 
 /** 可候选派发的单次定时提示。 */
 export type DuePrompt = {
