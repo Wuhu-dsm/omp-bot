@@ -1,13 +1,21 @@
+import { validateWireFrameBudget } from "./artifacts.js";
 import { validateProjectedSessionEvent } from "./events.js";
 import {
   validateExtensionUICancel,
   validateExtensionUIRequest,
+  validateExtensionUIResponse,
   validateExtensionUIResponsePayload,
   validateExtensionUISignal,
   validateMirroredUiState,
 } from "./extension-ui.js";
+import { requiresActiveUiRequest } from "./extension-ui-validators.js";
 import { matchesSessionLease } from "./lease-header.js";
-import { validateOperationLedgerRecord } from "./outcomes.js";
+import type { OperationLedgerRecord } from "./outcomes.js";
+import {
+  reconcileLateOutcome,
+  validateOperationLedgerRecord,
+  validateOperationOutcome,
+} from "./outcomes.js";
 import { validateSessionCommand } from "./session-commands.js";
 import type {
   UiCommand,
@@ -16,6 +24,7 @@ import type {
   UiErrorEnvelope,
   UiEventEnvelope,
   UiProjectedEvent,
+  UiReconcileOutcomeCommand,
   UiReconnectSnapshot,
 } from "./ui-protocol.js";
 import type { ValidationResult } from "./validators.js";
@@ -26,6 +35,7 @@ import {
   isNonNegativeInt,
   isOptional,
   isRecord,
+  isValidIsoTimestamp,
   ok,
 } from "./validators.js";
 import { isWorkerIsolationState, validateWorkerLifecycleSnapshot } from "./worker-lifecycle.js";
@@ -48,19 +58,45 @@ export function validateUiCommand(value: unknown): ValidationResult<UiCommand> {
       return ok(value as unknown as UiCommand);
     }
     case "sync_ui_state":
-      return hasOnlyKeys(value, "type", "editorText", "toolsExpanded") &&
+      return hasOnlyKeys(value, "type", "editorText", "toolsExpanded", "revision") &&
         validateMirroredUiState(value).ok
         ? ok(value as unknown as UiCommand)
         : fail("invalid_payload", "界面镜像命令无效");
     case "reconcile_outcome":
-      return hasOnlyKeys(value, "type", "operationId", "decision") &&
-        isNonEmptyString(value.operationId) &&
-        (value.decision === "accept_receipt" || value.decision === "keep_unknown")
-        ? ok(value as unknown as UiCommand)
+      return isReconcileOutcome(value)
+        ? ok(value as unknown as UiReconcileOutcomeCommand)
         : fail("invalid_payload", "人工对账命令无效");
-    default:
-      return validateSessionCommand(value);
+    default: {
+      const command = validateSessionCommand(value);
+      if (!command.ok) return command;
+      return command.value.type === "deliver_scheduled_prompt"
+        ? fail("invalid_payload", "界面不能发起定时提示投递")
+        : ok(command.value);
+    }
   }
+}
+
+function isReconcileOutcome(value: Record<string, unknown>): boolean {
+  return (
+    isNonEmptyString(value.operationId) &&
+    (value.decision === "accept_receipt"
+      ? hasOnlyKeys(value, "type", "operationId", "decision", "receiptSummary") &&
+        isNonEmptyString(value.receiptSummary)
+      : value.decision === "keep_unknown" && hasOnlyKeys(value, "type", "operationId", "decision"))
+  );
+}
+
+/** 确认人工对账的目标存在且仍是未知结果。 */
+export function validateReconcileOutcomeAgainstLedger(
+  command: UiReconcileOutcomeCommand,
+  ledgerRecord: OperationLedgerRecord,
+): ValidationResult<UiReconcileOutcomeCommand> {
+  if (ledgerRecord.operationId !== command.operationId) {
+    return fail("lease_conflict", "对账命令与账本操作标识不匹配");
+  }
+  return ledgerRecord.status === "outcome_unknown"
+    ? ok(command)
+    : fail("invalid_payload", "只有未知结果可以人工对账");
 }
 
 /** 校验界面命令信封，并核对嵌套交互响应的会话归属。 */
@@ -81,12 +117,12 @@ export function validateUiCommandEnvelope(value: unknown): ValidationResult<UiCo
   return ok(value as unknown as UiCommandEnvelope);
 }
 
-/** 按认证、来源、载荷和幂等顺序核验 Loopback 入口请求。 */
+/** 核验 Loopback 入口认证、来源、幂等性、整帧预算及审批和对账依据。 */
 export function validateUiCommandIngress(
   value: unknown,
-  context: UiCommandIngressContext,
+  context?: UiCommandIngressContext,
 ): ValidationResult<UiCommandEnvelope> {
-  if (!isNonEmptyString(context.token) || context.token !== context.expectedToken) {
+  if (!isNonEmptyString(context?.token) || context.token !== context.expectedToken) {
     return fail("unauthorized_token", "缺少有效的认证令牌");
   }
   if (!isNonEmptyString(context.origin) || !context.allowedOrigins.has(context.origin)) {
@@ -94,9 +130,51 @@ export function validateUiCommandIngress(
   }
   const result = validateUiCommandEnvelope(value);
   if (!result.ok) return result;
-  return context.seenClientRequestIds.has(result.value.clientRequestId)
-    ? fail("duplicate_client_request", "客户端请求已受理")
-    : result;
+  const { command, clientRequestId, sessionId } = result.value;
+  if (context.seenClientRequestIds.has(clientRequestId)) {
+    return fail("duplicate_client_request", "客户端请求已受理");
+  }
+  const budget = validateWireFrameBudget(value);
+  if (!budget.ok) return budget;
+  if (command.type === "reconcile_outcome") {
+    const reconciliation = context.reconciliationContext;
+    if (
+      !reconciliation ||
+      reconciliation.ledgerRecord.sessionId !== sessionId ||
+      !validateReconcileOutcomeAgainstLedger(command, reconciliation.ledgerRecord).ok
+    ) {
+      return fail("outcome_unknown_blocked", "人工对账需要同会话的未知操作记录");
+    }
+    if (command.decision === "accept_receipt") {
+      const { lateReceipt } = reconciliation;
+      if (
+        !lateReceipt ||
+        !validateOperationOutcome(lateReceipt).ok ||
+        !reconcileLateOutcome(reconciliation.ledgerRecord, lateReceipt).ok
+      ) {
+        return fail("outcome_unknown_blocked", "采纳回执需要匹配操作的迟到终态回执");
+      }
+    }
+    return result;
+  }
+  if (
+    command.type !== "respond_ui" ||
+    (!context.activeUiRequest &&
+      !requiresActiveUiRequest(command.response) &&
+      !context.consumedRequestIds?.has(command.response.requestId))
+  ) {
+    return result;
+  }
+  const response = validateExtensionUIResponse(
+    context.activeUiRequest,
+    command.response,
+    context.consumedRequestIds,
+  );
+  if (!response.ok) return response;
+  if (response.value === command.response) return result;
+  const normalized = { ...result.value, command: { ...command, response: response.value } };
+  const normalizedBudget = validateWireFrameBudget(normalized);
+  return normalizedBudget.ok ? ok(normalized) : normalizedBudget;
 }
 
 /** 校验每类投影事件的具体载荷。 */
@@ -127,14 +205,6 @@ function isProjectedPayload(value: Record<string, unknown>): boolean {
   }
 }
 
-function isIsoDate(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
-    Number.isFinite(Date.parse(value))
-  );
-}
-
 /** 校验事件游标、时间、会话归属及判别载荷。 */
 export function validateUiEventEnvelope(value: unknown): ValidationResult<UiEventEnvelope> {
   if (
@@ -142,7 +212,7 @@ export function validateUiEventEnvelope(value: unknown): ValidationResult<UiEven
     !hasOnlyKeys(value, "eventCursor", "sessionId", "emittedAt", "payload") ||
     !isNonNegativeInt(value.eventCursor) ||
     !isNonEmptyString(value.sessionId) ||
-    !isIsoDate(value.emittedAt)
+    !isValidIsoTimestamp(value.emittedAt)
   ) {
     return fail("invalid_payload", "界面事件信封、游标或时间无效");
   }
@@ -157,9 +227,11 @@ export function validateUiEventEnvelope(value: unknown): ValidationResult<UiEven
         : event.type === "operation_ledger"
           ? event.record.sessionId
           : value.sessionId;
-  return sessionId === value.sessionId
-    ? ok(value as unknown as UiEventEnvelope)
-    : fail("lease_conflict", "投影事件与信封会话不匹配");
+  if (sessionId !== value.sessionId) {
+    return fail("lease_conflict", "投影事件与信封会话不匹配");
+  }
+  const budget = validateWireFrameBudget(value);
+  return budget.ok ? ok(value as unknown as UiEventEnvelope) : budget;
 }
 
 /** 界面错误码的完整清单。 */
@@ -171,6 +243,7 @@ export const UI_ERROR_CODES = Object.freeze([
   "invalid_payload",
   "outcome_unknown_blocked",
   "session_readonly_quarantined",
+  "incompatible_session_readonly",
 ] as const);
 
 /** 界面协议使用的稳定错误码。 */

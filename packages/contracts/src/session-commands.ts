@@ -7,6 +7,7 @@ import {
   isArrayOf,
   isNonEmptyString,
   isOptional,
+  isPositiveInt,
   isRecord,
   ok,
 } from "./validators.js";
@@ -29,36 +30,33 @@ type PromptCommand = {
   };
 }[PromptCommandType];
 
-/** 由界面发起且由 Worker 执行的会话命令。 */
-export type SessionCommand =
+/** 由渲染进程发起的非特权聊天命令。 */
+export type RendererChatCommand =
   | PromptCommand
   | {
       /** 中止当前轮次。 */
       readonly type: "abort";
-    }
-  | {
-      /** 切换到指定历史分支。 */
-      readonly type: "switch_branch";
-      /** 目标分支的历史条目标识。 */
-      readonly entryId: string;
-    }
-  | {
-      /** 撤回到目标历史条目。 */
-      readonly type: "rewind";
-      /** 撤回目标的历史条目标识。 */
-      readonly entryId: string;
-      /** 是否同时请求还原文件；仍需核验还原资格。 */
-      readonly restoreFiles: boolean;
-    }
-  | {
-      /** 在指定历史条目分叉为新会话。 */
-      readonly type: "fork";
-      /** 分叉起点的历史条目标识。 */
-      readonly entryId: string;
     };
 
-/** 检查可内联或外置的提示正文及图片。 */
-export function isSessionPrompt(value: Record<string, unknown>): boolean {
+/** 仅由控制面在持久化投递意图后发出的定时提示命令。 */
+export interface DeliverScheduledPromptCommand extends SessionPrompt {
+  /** 由唯一权威调度器触发的投递命令。 */
+  readonly type: "deliver_scheduled_prompt";
+  /** 持久化的定时提示标识。 */
+  readonly scheduledPromptId: string;
+  /** 定时提示投递的单调纪元。 */
+  readonly deliveryEpoch: number;
+}
+
+/** 受管 Worker 可执行的会话命令。 */
+export type SessionCommand = RendererChatCommand | DeliverScheduledPromptCommand;
+
+/** 判断执行该会话命令是否可能产生副作用。 */
+export function isSideEffectSessionCommand(command: SessionCommand): boolean {
+  return command.type !== "abort";
+}
+
+function isSessionPrompt(value: Record<string, unknown>): boolean {
   return (
     typeof value.text === "string" &&
     isOptional(value.images, (entry) =>
@@ -71,7 +69,7 @@ export function isSessionPrompt(value: Record<string, unknown>): boolean {
   );
 }
 
-/** 校验可从界面透传给 Worker 的会话命令。 */
+/** 校验 Worker 会话命令及其对应的载荷。 */
 export function validateSessionCommand(value: unknown): ValidationResult<SessionCommand> {
   return isRecord(value) && isSessionCommand(value)
     ? ok(value as unknown as SessionCommand)
@@ -86,14 +84,20 @@ function isSessionCommand(value: Record<string, unknown>): boolean {
       return hasOnlyKeys(value, "type", "text", "images", "payloadRef") && isSessionPrompt(value);
     case "abort":
       return hasOnlyKeys(value, "type");
-    case "switch_branch":
-    case "fork":
-      return hasOnlyKeys(value, "type", "entryId") && isNonEmptyString(value.entryId);
-    case "rewind":
+    case "deliver_scheduled_prompt":
       return (
-        hasOnlyKeys(value, "type", "entryId", "restoreFiles") &&
-        isNonEmptyString(value.entryId) &&
-        typeof value.restoreFiles === "boolean"
+        hasOnlyKeys(
+          value,
+          "type",
+          "scheduledPromptId",
+          "deliveryEpoch",
+          "text",
+          "images",
+          "payloadRef",
+        ) &&
+        isNonEmptyString(value.scheduledPromptId) &&
+        isPositiveInt(value.deliveryEpoch) &&
+        isSessionPrompt(value)
       );
     default:
       return false;

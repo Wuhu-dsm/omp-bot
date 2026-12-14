@@ -11,7 +11,8 @@ import {
   validateManagedRuntimeManifest,
 } from "../runtime-manifest.js";
 
-const manifest: Required<ManagedRuntimeManifest> = JSON.parse(
+const manifest: ManagedRuntimeManifest &
+  Required<Pick<ManagedRuntimeManifest, "dependencies" | "optionalDependencies">> = JSON.parse(
   readFileSync(new URL("../../../../runtime/bun-worker/package.json", import.meta.url), "utf8"),
 );
 const golden: {
@@ -96,32 +97,34 @@ describe("validateManagedRuntimeManifest", () => {
     },
   );
 
-  it.each(["@oh-my-pi/pi-wire", OMP_PRIMARY_NATIVE_LEAF])("诊断缺失的必需包 %s", (name) => {
-    const dependencies = { ...manifest.dependencies };
-    const optionalDependencies = { ...manifest.optionalDependencies };
-    delete dependencies[name];
-    delete optionalDependencies[name];
-    expect(
-      validateManagedRuntimeManifest({
-        bunVersion,
-        manifest: { dependencies, optionalDependencies },
-      }),
-    ).toEqual({
-      ok: false,
-      error: {
-        code: "missing_package",
-        packageName: name,
-        expected: "19.6.0",
-        actual: null,
-        message: `受管清单缺少必需包 ${name}`,
-      },
-    });
-  });
+  it.each([OMP_MAIN_PACKAGE, "@oh-my-pi/pi-wire", OMP_PRIMARY_NATIVE_LEAF])(
+    "必需包 %s 不可改为可选依赖",
+    (name) => {
+      const dependencies = { ...manifest.dependencies };
+      const optionalDependencies = { ...manifest.optionalDependencies, [name]: PINNED_OMP_VERSION };
+      delete dependencies[name];
+      expect(
+        validateManagedRuntimeManifest({
+          bunVersion,
+          manifest: { dependencies, optionalDependencies },
+        }),
+      ).toEqual({
+        ok: false,
+        error: {
+          code: "missing_package",
+          packageName: name,
+          expected: "19.6.0",
+          actual: null,
+          message: `受管清单的 dependencies 缺少必需包 ${name}`,
+        },
+      });
+    },
+  );
 
-  it("可选依赖中的浮动声明不能被同名精确声明掩盖", () => {
+  it("即使两个版本相同，也不允许重复声明同一个 OMP 包", () => {
     const optionalDependencies = {
       ...manifest.optionalDependencies,
-      [OMP_PRIMARY_NATIVE_LEAF]: "^19.6.0",
+      [OMP_PRIMARY_NATIVE_LEAF]: PINNED_OMP_VERSION,
     };
     expect(
       validateManagedRuntimeManifest({
@@ -130,7 +133,101 @@ describe("validateManagedRuntimeManifest", () => {
       }),
     ).toMatchObject({
       ok: false,
-      error: { code: "invalid_package_version", packageName: OMP_PRIMARY_NATIVE_LEAF },
+      error: { code: "duplicate_package", packageName: OMP_PRIMARY_NATIVE_LEAF },
+    });
+  });
+
+  it.each([
+    ["devDependencies", "^19.6.0"],
+    ["peerDependencies", "^19.6.0"],
+    ["devDependencies", "19.6.0"],
+    ["peerDependencies", "19.6.0"],
+  ])("拒绝在 %s 声明 OMP 包，不论版本为 %s", (section, version) => {
+    expect(
+      validateManagedRuntimeManifest({
+        bunVersion,
+        manifest: { ...manifest, [section]: { [OMP_MAIN_PACKAGE]: version } },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: "disallowed_dependency_section",
+        packageName: OMP_MAIN_PACKAGE,
+        actual: section,
+      },
+    });
+  });
+
+  it.each([
+    ["devDependencies", "npm:@oh-my-pi/pi-ai@latest", "disallowed_dependency_section"],
+    ["peerDependencies", "npm:@oh-my-pi/pi-ai", "disallowed_dependency_section"],
+    ["dependencies", "npm:@oh-my-pi/pi-ai@19.6.0", "disallowed_package_alias"],
+    ["optionalDependencies", "npm:@oh-my-pi/pi-ai", "disallowed_package_alias"],
+  ] as const)("拒绝在 %s 中通过非 OMP 键声明别名 %s", (section, spec, code) => {
+    expect(
+      validateManagedRuntimeManifest({
+        bunVersion,
+        manifest: { ...manifest, [section]: { ...manifest[section], sdk: spec } },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code, packageName: "@oh-my-pi/pi-ai" },
+    });
+  });
+
+  it.each(["npm:unrelated@latest", "npm:@other-scope/pi-ai@19.6.0"])(
+    "接受不指向 OMP 的别名 %s",
+    (spec) => {
+      expect(
+        validateManagedRuntimeManifest({
+          bunVersion,
+          manifest: { ...manifest, devDependencies: { sdk: spec } },
+        }),
+      ).toEqual({ ok: true });
+    },
+  );
+
+  it.each([OMP_MAIN_PACKAGE, "@oh-my-pi/pi-natives-other", "unrelated-package"])(
+    "拒绝不在原生叶子包白名单中的目标 %s",
+    (targetNativeLeaf) => {
+      expect(
+        validateManagedRuntimeManifest({ bunVersion, manifest, targetNativeLeaf }),
+      ).toMatchObject({
+        ok: false,
+        error: { code: "invalid_target_native_leaf", actual: targetNativeLeaf },
+      });
+    },
+  );
+
+  it("非首发目标允许从可选依赖移入必装依赖，但仍须锁定精确版本", () => {
+    const targetNativeLeaf = "@oh-my-pi/pi-natives-darwin-arm64";
+    const optionalDependencies = { ...manifest.optionalDependencies };
+    delete optionalDependencies[targetNativeLeaf];
+    const check = (version: string) =>
+      validateManagedRuntimeManifest({
+        bunVersion,
+        manifest: {
+          dependencies: { ...manifest.dependencies, [targetNativeLeaf]: version },
+          optionalDependencies,
+        },
+        targetNativeLeaf,
+      });
+    expect(check("19.6.0")).toEqual({ ok: true });
+    expect(check("^19.6.0")).toMatchObject({
+      ok: false,
+      error: { code: "invalid_package_version", packageName: targetNativeLeaf },
+    });
+  });
+
+  it("遗漏非首发平台包时，只有将它指定为目标才不通过", () => {
+    const targetNativeLeaf = "@oh-my-pi/pi-natives-darwin-arm64";
+    const optionalDependencies = { ...manifest.optionalDependencies };
+    delete optionalDependencies[targetNativeLeaf];
+    const input = { bunVersion, manifest: { ...manifest, optionalDependencies } };
+    expect(validateManagedRuntimeManifest(input)).toEqual({ ok: true });
+    expect(validateManagedRuntimeManifest({ ...input, targetNativeLeaf })).toMatchObject({
+      ok: false,
+      error: { code: "missing_package", packageName: targetNativeLeaf },
     });
   });
 });

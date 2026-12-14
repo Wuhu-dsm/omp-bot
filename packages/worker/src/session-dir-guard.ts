@@ -71,13 +71,20 @@ interface AbsolutePath {
 }
 
 const SEPARATORS = { win32: "\\", posix: "/" } as const;
+const WINDOWS_DEVICE_PREFIX = /^\\\\[.?]\\/;
+const WINDOWS_DRIVE_ROOT = /^[a-z]:\\/i;
+const WINDOWS_UNC_ROOT = /^\\\\([^\\]+)\\+([^\\]+)(?:\\+|$)/;
 
-/** 去掉可转换成普通路径的 Windows 扩展长度前缀，保留其他设备路径。 */
+/** 将 Windows 设备路径中的盘符与 UNC 路径转为普通路径，保留无法转换的设备路径。 */
 export function stripWindowsExtendedLengthPrefix(inputPath: string, platform: Platform): string {
-  if (platform !== "win32" || !inputPath.startsWith("\\\\?\\")) return inputPath;
+  if (platform !== "win32" || !WINDOWS_DEVICE_PREFIX.test(inputPath)) return inputPath;
   const rest = inputPath.slice(4);
-  if (/^[a-z]:/i.test(rest)) return rest;
-  return /^unc\\/i.test(rest) ? `\\\\${rest.slice(4)}` : inputPath;
+  if (WINDOWS_DRIVE_ROOT.test(rest)) return rest;
+  if (/^unc\\/i.test(rest)) {
+    const unc = `\\\\${rest.slice(4)}`;
+    if (WINDOWS_UNC_ROOT.test(unc)) return unc;
+  }
+  return inputPath;
 }
 
 function normalizeSegments(tail: string, separator: string): string[] {
@@ -97,11 +104,17 @@ function normalizeAbsolutePath(path: string, platform: Platform, label: string):
     }
     if (platform === "win32") {
       const normalized = stripWindowsExtendedLengthPrefix(path.replaceAll("/", "\\"), platform);
-      const drive = /^[a-z]:\\/i.exec(normalized);
+      if (WINDOWS_DEVICE_PREFIX.test(normalized)) {
+        throw new SessionDirBoundaryError(
+          "invalid_absolute_path",
+          `${label}不支持无法转换为盘符或 UNC 路径的 Windows 设备路径`,
+        );
+      }
+      const drive = WINDOWS_DRIVE_ROOT.exec(normalized);
       if (drive) {
         return { root: drive[0], segments: normalizeSegments(normalized.slice(3), "\\") };
       }
-      const unc = /^\\\\([^\\]+)\\+([^\\]+)(?:\\+|$)/.exec(normalized);
+      const unc = WINDOWS_UNC_ROOT.exec(normalized);
       if (unc) {
         return {
           root: `\\\\${unc[1]}\\${unc[2]}\\`,

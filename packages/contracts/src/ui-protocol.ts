@@ -3,20 +3,44 @@ import type {
   ExtensionUICancel,
   ExtensionUIRequest,
   ExtensionUIResponse,
+  ExtensionUIResponseContext,
   ExtensionUISignal,
   MirroredUiState,
 } from "./extension-ui.js";
-import type { OperationLedgerRecord, UnknownOperationLedgerRecord } from "./outcomes.js";
-import type { SessionCommand } from "./session-commands.js";
+import type {
+  OperationLedgerRecord,
+  OperationOutcomePayload,
+  UnknownOperationLedgerRecord,
+} from "./outcomes.js";
+import type { RendererChatCommand } from "./session-commands.js";
 import type { UiErrorCode } from "./ui-protocol-validators.js";
 import type { WorkerIsolationState, WorkerLifecycleSnapshot } from "./worker-lifecycle.js";
 
 /** 用户选择如何处理迟到回执，不包含自动重试行为。 */
 export type UiReconciliationDecision = "accept_receipt" | "keep_unknown";
 
+/** 用户对一项失联操作作出的对账决定。 */
+export type UiReconcileOutcomeCommand = {
+  /** 提交一次人工对账决定。 */
+  readonly type: "reconcile_outcome";
+  /** 需要核对的操作标识。 */
+  readonly operationId: string;
+} & (
+  | {
+      /** 采纳迟到回执。 */
+      readonly decision: "accept_receipt";
+      /** 人工确认的回执摘要。 */
+      readonly receiptSummary: string;
+    }
+  | {
+      /** 保留未知结果，不采纳回执。 */
+      readonly decision: "keep_unknown";
+    }
+);
+
 /** 界面允许发出的判别命令。 */
 export type UiCommand =
-  | SessionCommand
+  | RendererChatCommand
   | {
       /** 提交阻塞交互的答复。 */
       readonly type: "respond_ui";
@@ -29,14 +53,7 @@ export type UiCommand =
       /** 同步编辑草稿和折叠状态。 */
       readonly type: "sync_ui_state";
     })
-  | {
-      /** 提交一次人工对账决定。 */
-      readonly type: "reconcile_outcome";
-      /** 需要核对的操作标识。 */
-      readonly operationId: string;
-      /** 用户作出的对账决定。 */
-      readonly decision: UiReconciliationDecision;
-    };
+  | UiReconcileOutcomeCommand;
 
 /** 界面发送给本地控制面的命令信封。 */
 export interface UiCommandEnvelope {
@@ -130,7 +147,7 @@ export interface UiReconnectSnapshot {
 }
 
 /** 控制面在解析命令之前检查的 Loopback 入口信息。 */
-export interface UiCommandIngressContext {
+export interface UiCommandIngressContext extends ExtensionUIResponseContext {
   /** 从请求读出的认证令牌。 */
   readonly token?: string;
   /** 控制面预期的认证令牌。 */
@@ -141,10 +158,18 @@ export interface UiCommandIngressContext {
   readonly allowedOrigins: ReadonlySet<string>;
   /** 已受理、不可再次接收的请求标识。 */
   readonly seenClientRequestIds: ReadonlySet<string>;
+  /** 控制面从会话账本查询的对账依据；人工对账命令必须提供。 */
+  readonly reconciliationContext?: {
+    /** 待对账操作的持久化记录。 */
+    readonly ledgerRecord: OperationLedgerRecord;
+    /** 可供用户确认的迟到终态回执；采纳回执时必须提供。 */
+    readonly lateReceipt?: OperationOutcomePayload;
+  };
 }
 
 export {
   UI_ERROR_CODES,
+  validateReconcileOutcomeAgainstLedger,
   validateUiCommand,
   validateUiCommandEnvelope,
   validateUiCommandIngress,

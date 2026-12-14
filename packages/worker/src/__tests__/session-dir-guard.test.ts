@@ -74,7 +74,9 @@ describe("computeSessionBucketName", () => {
 describe("stripWindowsExtendedLengthPrefix", () => {
   it.each([
     ["\\\\?\\C:\\项目", "C:\\项目"],
+    ["\\\\.\\c:\\项目", "c:\\项目"],
     ["\\\\?\\uNc\\server\\share\\项目", "\\\\server\\share\\项目"],
+    ["\\\\.\\uNc\\server\\share\\项目", "\\\\server\\share\\项目"],
     ["\\\\?\\Volume{abc}\\项目", "\\\\?\\Volume{abc}\\项目"],
   ])("只转换有普通路径形式的 Windows 前缀：%s", (input, expected) => {
     expect(stripWindowsExtendedLengthPrefix(input, "win32")).toBe(expected);
@@ -120,7 +122,10 @@ describe("resolveGuardedGuiSessionDir", () => {
     ["\\\\?\\D:\\State\\GUI\\", "d:/state/gui"],
     ["D:\\State\\GUI\\", "\\\\?\\d:\\state\\gui\\tui\\"],
     ["\\\\?\\UNC\\Server\\Share\\TUI\\Gui", "\\\\server\\share\\tui\\"],
-  ])("忽略 Windows 大小写、尾斜杠及扩展前缀后拒绝重合或包含", (gui, tui) => {
+    ["\\\\.\\C:\\state\\gui", "C:\\state\\gui"],
+    ["\\\\.\\C:\\state\\gui\\sub", "C:\\state\\gui"],
+    ["\\\\.\\uNc\\Server\\Share\\GUI", "\\\\server\\share\\gui"],
+  ])("忽略 Windows 大小写、尾斜杠及可转换的设备前缀后拒绝重合或包含", (gui, tui) => {
     expect(() =>
       resolveGuardedGuiSessionDir({
         ...windowsBucket,
@@ -128,6 +133,28 @@ describe("resolveGuardedGuiSessionDir", () => {
         defaultTuiSessionsRoot: tui,
       }),
     ).toThrow(expect.objectContaining({ code: "overlapping_session_roots" }));
+  });
+
+  it.each([
+    "\\\\.\\PhysicalDrive0\\foo",
+    "\\\\?\\Volume{1234}\\foo",
+    "//./pipe/session",
+    "\\\\.\\UNC\\server",
+    "\\\\?\\C:relative",
+  ])("不把无法转换的 Windows 设备路径当作 UNC 根：%s", (guiSessionsRoot) => {
+    expect(() =>
+      resolveGuardedGuiSessionDir({
+        ...windowsBucket,
+        guiSessionsRoot,
+        defaultTuiSessionsRoot: "C:\\state\\tui",
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        name: "SessionDirBoundaryError",
+        code: "invalid_absolute_path",
+        message: "GUI 会话根不支持无法转换为盘符或 UNC 路径的 Windows 设备路径",
+      }),
+    );
   });
 
   it.each([

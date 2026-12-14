@@ -5,7 +5,7 @@
 - **项目名称**：`omp-bot`
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
-- **当前阶段**：`S1-M0` 工程底座与契约已完成验收并归档；仓库已具备 `pnpm` 五包 Monorepo、6+1 套严格 TypeScript 配置（`typescript@6.0.3`）、Biome `2.6.11`、Vitest `5.1.2`、TS Compiler API 静态边界守卫、`@omp-bot/contracts` 三端契约包与 `packages/worker` 清单/路径守卫纯函数；下一步进入 `S1-M1`（双层运行时与内存闭环）。
+- **当前阶段**：`S1-M0` 工程底座与契约已归档；仓库已具备 `pnpm` 五包 Monorepo、6+1 套严格 TypeScript 配置（`typescript@6.0.3`）、Biome `2.6.11`、Vitest `5.1.2`、TS Compiler API 静态边界守卫、`@omp-bot/contracts` 三端契约包与 `packages/worker` 清单/路径守卫纯函数。放行状态见[开发路线图](docs/roadmap.md)。
 
 ## 2. 项目结构
 
@@ -87,7 +87,8 @@ omp-bot/
   1. 新特性或架构变更在 `docs/codespec/changes/<变更ID>-<特性描述>/` 下维护 `proposal.md`、`delta-spec.md`、`delta-design.md`、`tasks.md`、`validation.md` 与 `state.json`（按变更规模取用）；永久真值快照放在 `docs/codespec/specs/`，不随变更归档移动。
   2. 当前分支同一时间只推进一个进行中的特性目录。
   3. **开工前跨模型复审门禁**：SDD 设计文档完成后、**启动编码前**，须派发**独立异构模型审查角色**（只读，如 `reviewer`）执行对抗式复审，重点核验上游源码真值、跨进程协议语义、架构边界红线、异常裁决与验收可判定性；凡存在 P0/P1 缺陷必须闭环修订并再次复审，**直至无残余 P0/P1 且获明确放行判定后方可开工**。
-  4. **先验证后归档**：代码实现必须先跑通全部退出验证门禁，**验证全绿后**再将变更目录移至 `docs/codespec/changes/archives/YYYY-MM-DD-<变更ID>-<特性描述>/`，同步修订 `spec.md`、`design.md`、`service_context.md`、编码/测试规范及本文件，并在归档后复跑一次验证确认永久夹具可寻址。
+  4. **里程碑代码双审（含首轮最多 3 轮）**：`pnpm verify` 通过后独立只读双审：Astra 查需求、实现、边界、测试与架构；Grok 从用户场景查遗漏、过度防御与实现、权限和维护成本。P0/P1 修复后重跑验证与双审；双方均无 P0/P1 方可推荐下一阶段。第 3 轮仍有 P0/P1 则报告用户裁决，不放行。
+  5. **先验证后归档**：代码实现必须先跑通全部退出验证门禁并通过双审放行后，再将变更目录移至 `docs/codespec/changes/archives/YYYY-MM-DD-<变更ID>-<特性描述>/`，同步修订 `spec.md`、`design.md`、`service_context.md`、编码/测试规范及本文件，并在归档后复跑一次验证确认永久夹具可寻址。
 - **Agent 中间产物目录**：`attachments/` 专门用于存放 coding agent 产生的中间产物（如临时草稿、截图、脚本输出、中间分析文件等），已加入 `.gitignore`。所有不需纳入版本控制的中间落盘文件统一写入 `attachments/`，避免散落在仓库根目录或已跟踪目录中。
 - **默认忽略路径**：`docs/codespec/changes/archives/` 为历史归档目录，常规开发任务默认不读取；`attachments/` 为本地中间产物目录，默认不纳入 Git 追踪。
 

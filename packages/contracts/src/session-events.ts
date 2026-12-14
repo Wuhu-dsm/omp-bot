@@ -52,14 +52,24 @@ interface AttemptDetails {
   readonly maxAttempts: number;
 }
 
+type PauseMessages =
+  | {
+      /** 本轮已经投影的消息，可以为空。 */
+      readonly messages: readonly ProjectedMessage[];
+      /** 超预算的整组消息引用。 */
+      readonly messagesRef?: ArtifactRef;
+    }
+  | {
+      /** 若消息已全部外置，可不提供内联消息。 */
+      readonly messages?: readonly ProjectedMessage[];
+      /** 超预算的整组消息引用。 */
+      readonly messagesRef: ArtifactRef;
+    };
+
 /** 会话扩展事件的线上载荷定义。 */
 export interface SessionExtraEventFields {
   /** 代理暂时停止而未结束会话。 */
-  readonly agent_pause: {
-    /** 本轮已经投影的消息。 */
-    readonly messages?: readonly ProjectedMessage[];
-    /** 超预算的整组消息引用。 */
-    readonly messagesRef?: ArtifactRef;
+  readonly agent_pause: PauseMessages & {
     /** 是否已让出模型轮次，由外部工作恢复。 */
     readonly yielded: boolean;
     /** 是否仅等待外部工作，不包含由会话内部已安排的继续操作。 */
@@ -207,9 +217,11 @@ export interface SessionExtraEventFields {
     readonly steering: readonly string[];
     /** 追问队列预览。 */
     readonly followUp: readonly string[];
-    /** 已被模型采纳、不可取消的前置插话数。 */
+    /** 完整队列中已被模型采纳、不可取消的前置插话数。 */
     readonly liveSteered: number;
-    /** 超预算的队列载荷引用。 */
+    /** 插话预览是否省略了完整队列中的条目。 */
+    readonly steeringTruncated?: boolean;
+    /** 外置队列载荷引用；插话预览截断时必须提供 queue_payload 引用。 */
     readonly payloadRef?: ArtifactRef;
   };
 }

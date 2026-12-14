@@ -6,6 +6,7 @@ import type {
   ExtensionUIRequest,
   ExtensionUIResponse,
   MirroredUiState,
+  RendererSafeUiResponse,
 } from "./extension-ui.js";
 import { EXTENSION_UI_BLOCKING_PRIMITIVES } from "./extension-ui-methods.js";
 import { isSessionLeaseIdentity, matchesSessionLease } from "./lease-header.js";
@@ -225,11 +226,9 @@ function isResult(primitive: unknown, result: unknown): boolean {
   }
 }
 
-/** 校验界面响应的线上形状；消费前仍须与有效原请求核对。 */
-export function validateExtensionUIResponsePayload(
-  value: unknown,
-): ValidationResult<ExtensionUIResponse> {
-  return isRequestIdentity(value) &&
+function isExtensionUIResponse(value: unknown): value is ExtensionUIResponse {
+  return (
+    isRequestIdentity(value) &&
     hasOnlyKeys(
       value,
       "requestId",
@@ -240,15 +239,39 @@ export function validateExtensionUIResponsePayload(
       "result",
     ) &&
     isResult(value.primitive, value.result)
-    ? ok(value as unknown as ExtensionUIResponse)
+  );
+}
+
+/** 校验界面响应的线上形状；消费前仍须与有效原请求核对。 */
+export function validateExtensionUIResponsePayload(
+  value: unknown,
+): ValidationResult<ExtensionUIResponse> {
+  return isExtensionUIResponse(value)
+    ? ok(value)
     : fail("invalid_payload", "扩展交互响应或载荷无效");
+}
+
+/** 校验渲染进程可提交的响应，拒绝会话授权及目录或目标授权。 */
+export function isRendererSafeUiResponse(response: unknown): response is RendererSafeUiResponse {
+  return (
+    isExtensionUIResponse(response) &&
+    (response.primitive !== "approve" ||
+      response.result.kind === "cancelled" ||
+      response.result.answer === "once" ||
+      response.result.answer === "deny")
+  );
+}
+
+/** 所有审批响应均须与活跃原请求核对。 */
+export function requiresActiveUiRequest(response: ExtensionUIResponse): boolean {
+  return response.primitive === "approve";
 }
 
 /** 核对有效原请求及消费记录；调用方须在应用成功结果前原子地消费请求。 */
 export function validateExtensionUIResponse(
   activeRequest: ExtensionUIRequest | undefined,
   response: unknown,
-  consumedRequestIds: ReadonlySet<string>,
+  consumedRequestIds?: ReadonlySet<string>,
 ): ValidationResult<ExtensionUIResponse, ExtensionUIResponseError> {
   const approval =
     activeRequest?.primitive === "approve" ||
@@ -256,7 +279,10 @@ export function validateExtensionUIResponse(
   const checked = validateExtensionUIResponsePayload(response);
   if (!checked.ok) return rejectResponse(checked.error.code, checked.error.message, approval);
   const verified = checked.value;
-  if (consumedRequestIds.has(verified.requestId)) {
+  if (approval && !consumedRequestIds) {
+    return rejectResponse("lease_conflict", "缺少审批请求的消费记录", true);
+  }
+  if (consumedRequestIds?.has(verified.requestId)) {
     return rejectResponse("ui_request_consumed", "交互请求已消费", approval);
   }
   if (
@@ -298,9 +324,28 @@ export function validateExtensionUICancel(value: unknown): ValidationResult<Exte
     : fail("invalid_payload", "扩展交互撤销信息无效");
 }
 
+/** 仅当当前和传入版本均有效且传入版本更新时才应用编辑器更新。 */
+export function shouldApplyEditorRevision(
+  currentRevision: number,
+  incomingRevision: number,
+): boolean {
+  return (
+    isNonNegativeInt(currentRevision) &&
+    isNonNegativeInt(incomingRevision) &&
+    incomingRevision > currentRevision
+  );
+}
+
 /** 校验发送给 Worker 的编辑器与折叠态镜像。 */
 export function validateMirroredUiState(value: unknown): ValidationResult<MirroredUiState> {
-  return isRecord(value) && isString(value.editorText) && isBoolean(value.toolsExpanded)
-    ? ok({ editorText: value.editorText, toolsExpanded: value.toolsExpanded })
+  return isRecord(value) &&
+    isString(value.editorText) &&
+    isBoolean(value.toolsExpanded) &&
+    isNonNegativeInt(value.revision)
+    ? ok({
+        editorText: value.editorText,
+        toolsExpanded: value.toolsExpanded,
+        revision: value.revision,
+      })
     : fail("invalid_payload", "界面镜像状态无效");
 }

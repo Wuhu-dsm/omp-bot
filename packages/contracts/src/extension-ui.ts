@@ -278,6 +278,37 @@ export type ExtensionUIResponse = {
   };
 }[ExtensionUIBlockingPrimitive];
 
+/** 渲染进程可提交的阻塞响应，不允许授予会话或目标范围权限。 */
+export type RendererSafeUiResponse =
+  | Exclude<
+      ExtensionUIResponse,
+      {
+        /** 审批响应使用下方受限的授权范围。 */
+        readonly primitive: "approve";
+      }
+    >
+  | (ExtensionUIRequestIdentity & {
+      /** 对应原请求的审批原语。 */
+      readonly primitive: "approve";
+      /** 渲染进程只能取消、拒绝或批准此次请求。 */
+      readonly result:
+        | Cancelled
+        | {
+            /** 用户提交明确的审批结果。 */
+            readonly kind: "submit";
+            /** 仅批准此次请求，或拒绝请求。 */
+            readonly answer: "once" | "deny";
+          };
+    });
+
+/** 接收阻塞响应时可用于核对的请求状态。 */
+export interface ExtensionUIResponseContext {
+  /** 当前等待响应且尚未过期或撤销的原始请求；所有审批响应均须提供。 */
+  readonly activeUiRequest?: ExtensionUIRequest;
+  /** 已消费的请求标识；审批必须提供查询结果，空集合表示确认尚未消费。 */
+  readonly consumedRequestIds?: ReadonlySet<string>;
+}
+
 /** Worker 撤回正在等待的阻塞交互。 */
 export interface ExtensionUICancel extends ExtensionUIRequestIdentity {
   /** 请求撤回原因。 */
@@ -290,11 +321,15 @@ export interface MirroredUiState {
   readonly editorText: string;
   /** 当前是否展开工具调用。 */
   readonly toolsExpanded: boolean;
+  /** 镜像版本号，从零开始递增。 */
+  readonly revision: number;
 }
 
 export type { ExtensionUISignal } from "./extension-ui-signals.js";
 export type { ExtensionUIResponseError } from "./extension-ui-validators.js";
 export {
+  isRendererSafeUiResponse,
+  shouldApplyEditorRevision,
   validateExtensionUICancel,
   validateExtensionUIRequest,
   validateExtensionUIResponse,

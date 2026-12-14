@@ -73,7 +73,7 @@ export function validateArtifactRef(value: unknown): ValidationResult<ArtifactRe
 function isSpilledToolEvent(value: unknown): boolean {
   return (
     isRecord(value) &&
-    value.type === "tool_execution_end" &&
+    (value.type === "tool_execution_end" || value.type === "tool_execution_update") &&
     Array.isArray(value.artifacts) &&
     value.artifacts.length > 0
   );

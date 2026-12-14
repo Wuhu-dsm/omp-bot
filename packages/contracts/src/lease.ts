@@ -5,33 +5,39 @@ import type {
   ExtensionUICancel,
   ExtensionUIRequest,
   ExtensionUIResponse,
+  ExtensionUIResponseContext,
   ExtensionUISignal,
   MirroredUiState,
 } from "./extension-ui.js";
 import {
   validateExtensionUICancel,
   validateExtensionUIRequest,
+  validateExtensionUIResponse,
   validateExtensionUIResponsePayload,
   validateExtensionUISignal,
   validateMirroredUiState,
 } from "./extension-ui.js";
+import { requiresActiveUiRequest } from "./extension-ui-validators.js";
 import type { SessionLeaseHeader } from "./lease-header.js";
-import {
-  isSessionLeaseIdentity,
-  matchesSessionLease,
-  validateLeaseHeader,
-} from "./lease-header.js";
+import { matchesSessionLease, validateLeaseHeader } from "./lease-header.js";
 import type { OperationIdentity, OperationOutcomePayload } from "./outcomes.js";
 import { isOperationIdentity, validateOperationOutcome } from "./outcomes.js";
-import type { SessionCommand, SessionPrompt } from "./session-commands.js";
-import { isSessionPrompt, validateSessionCommand } from "./session-commands.js";
+import type { SessionCommand } from "./session-commands.js";
+import { isSideEffectSessionCommand, validateSessionCommand } from "./session-commands.js";
 import type { ValidationResult } from "./validators.js";
-import { fail, hasOnlyKeys, isNonEmptyString, isPositiveInt, isRecord, ok } from "./validators.js";
+import { fail, hasOnlyKeys, isRecord, ok } from "./validators.js";
 import type { WorkerLifecycleSnapshot } from "./worker-lifecycle.js";
 import { validateWorkerLifecycleSnapshot } from "./worker-lifecycle.js";
 
-export type { FrameDirection, SessionLeaseHeader, SessionLeaseIdentity } from "./lease-header.js";
+export type {
+  FrameDirection,
+  SequenceTrackerState,
+  SessionLeaseHeader,
+  SessionLeaseIdentity,
+} from "./lease-header.js";
 export { SequenceTracker, validateLeaseHeader } from "./lease-header.js";
+export type { DeliverScheduledPromptCommand } from "./session-commands.js";
+export { validateSessionCommand as validateWorkerSessionCommand } from "./session-commands.js";
 
 /** 受管 Worker 发送给控制面的各类租约帧。 */
 export type WorkerToDaemonFrame = SessionLeaseHeader & {
@@ -76,18 +82,8 @@ export type WorkerToDaemonFrame = SessionLeaseHeader & {
       }
   );
 
-/** 仅由控制面在持久化投递意图后发出的定时提示命令。 */
-export interface DeliverScheduledPromptCommand extends SessionPrompt {
-  /** 由唯一权威调度器触发的投递命令。 */
-  readonly type: "deliver_scheduled_prompt";
-  /** 持久化的定时提示标识。 */
-  readonly scheduledPromptId: string;
-  /** 定时提示投递的单调纪元。 */
-  readonly deliveryEpoch: number;
-}
-
 /** 受管 Worker 可执行的会话命令。 */
-export type WorkerSessionCommand = SessionCommand | DeliverScheduledPromptCommand;
+export type WorkerSessionCommand = SessionCommand;
 
 /** 控制面发送给 Worker 的各类租约帧。 */
 export type DaemonToWorkerFrame = SessionLeaseHeader & {
@@ -123,28 +119,6 @@ export type DaemonToWorkerFrame = SessionLeaseHeader & {
         readonly type: "heartbeat";
       }
   );
-
-/** 校验 Worker 会话命令包含的定时投递标识及载荷。 */
-export function validateWorkerSessionCommand(
-  value: unknown,
-): ValidationResult<WorkerSessionCommand> {
-  if (!isRecord(value) || value.type !== "deliver_scheduled_prompt")
-    return validateSessionCommand(value);
-  return hasOnlyKeys(
-    value,
-    "type",
-    "scheduledPromptId",
-    "deliveryEpoch",
-    "text",
-    "images",
-    "payloadRef",
-  ) &&
-    isNonEmptyString(value.scheduledPromptId) &&
-    isPositiveInt(value.deliveryEpoch) &&
-    isSessionPrompt(value)
-    ? ok(value as unknown as DeliverScheduledPromptCommand)
-    : fail("invalid_payload", "定时提示投递命令无效");
-}
 
 /** 校验 Worker 到控制面的方向、载荷与整帧预算。 */
 export function validateWorkerToDaemonFrame(value: unknown): ValidationResult<WorkerToDaemonFrame> {
@@ -190,31 +164,65 @@ function isWorkerPayload(header: SessionLeaseHeader, frame: Record<string, unkno
   }
 }
 
-/** 校验控制面到 Worker 的方向、载荷与整帧预算。 */
-export function validateDaemonToWorkerFrame(value: unknown): ValidationResult<DaemonToWorkerFrame> {
+/** 校验控制面到 Worker 的方向、载荷与整帧预算；审批响应必须核对原请求。 */
+export function validateDaemonToWorkerFrame(
+  value: unknown,
+  context?: ExtensionUIResponseContext,
+): ValidationResult<DaemonToWorkerFrame> {
   const header = validateLeaseHeader(value);
   if (!header.ok) return header;
-  if (
-    !isRecord(value) ||
-    header.value.direction !== "daemon_to_worker" ||
-    !isDaemonPayload(header.value, value)
-  ) {
+  if (!isRecord(value) || header.value.direction !== "daemon_to_worker") {
     return fail("invalid_payload", "Worker 下行帧方向或载荷无效");
   }
+  if (value.type === "extension_ui_response") {
+    return validateDaemonResponseFrame(header.value, value, context);
+  }
+  if (!isDaemonPayload(value)) return fail("invalid_payload", "Worker 下行帧载荷无效");
   const budget = validateWireFrameBudget(value);
   return budget.ok ? ok(value as unknown as DaemonToWorkerFrame) : budget;
 }
 
-function isDaemonPayload(header: SessionLeaseHeader, frame: Record<string, unknown>): boolean {
+function validateDaemonResponseFrame(
+  header: SessionLeaseHeader,
+  frame: Record<string, unknown>,
+  context: ExtensionUIResponseContext | undefined,
+): ValidationResult<DaemonToWorkerFrame> {
+  const response = validateExtensionUIResponsePayload(frame.response);
+  if (!response.ok) return response;
+  if (!matchesSessionLease(header, response.value)) {
+    return fail("lease_conflict", "交互响应与 Worker 帧租约不匹配");
+  }
+  const budget = validateWireFrameBudget(frame);
+  if (!budget.ok) return budget;
+  if (
+    !context?.activeUiRequest &&
+    !requiresActiveUiRequest(response.value) &&
+    !context?.consumedRequestIds?.has(response.value.requestId)
+  ) {
+    return ok(frame as unknown as DaemonToWorkerFrame);
+  }
+  const verified = validateExtensionUIResponse(
+    context?.activeUiRequest,
+    response.value,
+    context?.consumedRequestIds,
+  );
+  if (!verified.ok) return verified;
+  if (verified.value === response.value) return ok(frame as unknown as DaemonToWorkerFrame);
+  const normalized = { ...frame, response: verified.value };
+  const normalizedBudget = validateWireFrameBudget(normalized);
+  return normalizedBudget.ok ? ok(normalized as unknown as DaemonToWorkerFrame) : normalizedBudget;
+}
+
+function isDaemonPayload(frame: Record<string, unknown>): boolean {
   switch (frame.type) {
-    case "session_command":
-      return isOperationIdentity(frame) && validateWorkerSessionCommand(frame.command).ok;
-    case "extension_ui_response":
+    case "session_command": {
+      const command = validateSessionCommand(frame.command);
       return (
-        isSessionLeaseIdentity(frame.response) &&
-        matchesSessionLease(header, frame.response) &&
-        validateExtensionUIResponsePayload(frame.response).ok
+        isOperationIdentity(frame) &&
+        command.ok &&
+        frame.operationKind.hasSideEffect === isSideEffectSessionCommand(command.value)
       );
+    }
     case "ui_state_sync":
       return validateMirroredUiState(frame.state).ok;
     case "drain_request":

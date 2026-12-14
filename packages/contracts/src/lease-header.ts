@@ -1,8 +1,11 @@
 import type { ValidationResult } from "./validators.js";
 import {
   fail,
+  hasOnlyKeys,
+  isArrayOf,
   isNonEmptyString,
   isNonNegativeInt,
+  isOptional,
   isPositiveInt,
   isRecord,
   ok,
@@ -61,13 +64,27 @@ export function validateLeaseHeader(value: unknown): ValidationResult<SessionLea
     : fail("invalid_lease_header", "租约帧头无效");
 }
 
-interface TrackedLease extends SessionLeaseIdentity {
+interface LeaseWatermark extends SessionLeaseIdentity {
   /** 是否已断连，已断连租约只保留拒收所需信息。 */
   readonly disconnected: boolean;
-  /** 此会话已经分配过的实例标识，不允许回收复用。 */
-  readonly usedWorkerInstances: ReadonlySet<string>;
   /** 各方向最后一个通过核验的序号。 */
   readonly lastSeq: Readonly<Partial<Record<FrameDirection, number>>>;
+}
+
+interface TrackedLease extends LeaseWatermark {
+  /** 此会话已经分配过的实例标识，不允许回收复用。 */
+  readonly usedWorkerInstances: ReadonlySet<string>;
+}
+
+interface PersistedLease extends LeaseWatermark {
+  /** 已分配的实例标识，持久化时以普通数组存储。 */
+  readonly usedWorkerInstances: readonly string[];
+}
+
+/** 供控制面持久化及重启恢复的序号跟踪快照。 */
+export interface SequenceTrackerState {
+  /** 各会话最后一份租约、已用实例和方向序号。 */
+  readonly leases: readonly PersistedLease[];
 }
 
 /** 不可变的传输序号跟踪器；调用者接收成功返回的新状态。 */
@@ -81,6 +98,64 @@ export class SequenceTracker {
   /** 创建尚无已注册租约的跟踪器。 */
   static empty(): SequenceTracker {
     return new SequenceTracker(new Map());
+  }
+
+  /** 恢复快照并默认将旧租约标记为失联；无效快照会抛出类型错误。 */
+  static fromState(
+    snapshot: unknown,
+    options?: {
+      /** 是否使快照中的活跃租约失效；仅在连接保持时设为 false。 */
+      readonly invalidateActiveLeases?: boolean;
+    },
+  ): SequenceTracker {
+    if (!isRecord(snapshot) || !Array.isArray(snapshot.leases)) {
+      throw new TypeError("序号跟踪快照无效");
+    }
+    const invalidateActiveLeases = options?.invalidateActiveLeases !== false;
+    const leases = new Map<string, TrackedLease>();
+    for (const entry of snapshot.leases) {
+      if (
+        !isRecord(entry) ||
+        !isSessionLeaseIdentity(entry) ||
+        typeof entry.disconnected !== "boolean" ||
+        !isRecord(entry.lastSeq) ||
+        !hasOnlyKeys(entry.lastSeq, "daemon_to_worker", "worker_to_daemon") ||
+        !isOptional(entry.lastSeq.daemon_to_worker, isNonNegativeInt) ||
+        !isOptional(entry.lastSeq.worker_to_daemon, isNonNegativeInt) ||
+        !isArrayOf(entry.usedWorkerInstances, isNonEmptyString) ||
+        leases.has(entry.sessionId)
+      ) {
+        throw new TypeError("序号跟踪快照中的租约无效");
+      }
+      const { sessionId, leaseEpoch, workerInstanceId, disconnected, lastSeq } = entry;
+      const usedWorkerInstances = new Set(entry.usedWorkerInstances);
+      if (
+        !usedWorkerInstances.has(workerInstanceId) ||
+        usedWorkerInstances.size !== entry.usedWorkerInstances.length
+      ) {
+        throw new TypeError("序号跟踪快照中的 Worker 实例历史无效");
+      }
+      leases.set(sessionId, {
+        sessionId,
+        leaseEpoch,
+        workerInstanceId,
+        disconnected: disconnected || invalidateActiveLeases,
+        lastSeq: { ...lastSeq },
+        usedWorkerInstances,
+      });
+    }
+    return new SequenceTracker(leases);
+  }
+
+  /** 导出与当前跟踪器独立且可经 JSON 序列化的快照。 */
+  exportState(): SequenceTrackerState {
+    return {
+      leases: Array.from(this.#leases.values(), (lease) => ({
+        ...lease,
+        lastSeq: { ...lease.lastSeq },
+        usedWorkerInstances: [...lease.usedWorkerInstances],
+      })),
+    };
   }
 
   /** 注册由控制面分配的租约，禁止以旧实例或旧纪元续传。 */

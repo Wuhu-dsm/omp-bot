@@ -71,6 +71,25 @@ export function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** 校验带时区的时间戳，拒绝 Date.parse 自动滚入下月的日期。 */
+export function isValidIsoTimestamp(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !isoTimestamp.test(value) ||
+    !Number.isFinite(Date.parse(value))
+  ) {
+    return false;
+  }
+  const day = Number(value.slice(8, 10));
+  if (day <= 28) return true;
+  const month = Number(value.slice(5, 7));
+  if (month !== 2) return day <= 30 || (month !== 4 && month !== 6 && month !== 9 && month !== 11);
+  const year = Number(value.slice(0, 4));
+  return day === 29 && year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
 /** 判断是否为可精确传输的非负整数。 */
 export function isNonNegativeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -86,12 +105,14 @@ export function isStringArray(value: unknown): value is readonly string[] {
   return isArrayOf(value, (entry) => typeof entry === "string");
 }
 
-/** 检查数组的每个位置（包括空洞）。 */
+/** 检查数组的每个位置，拒绝空洞。 */
 export function isArrayOf<T>(value: unknown, check: (entry: unknown) => entry is T): value is T[];
 export function isArrayOf(value: unknown, check: (entry: unknown) => boolean): boolean;
 export function isArrayOf(value: unknown, check: (entry: unknown) => boolean): boolean {
   if (!Array.isArray(value)) return false;
-  for (const entry of value) if (!check(entry)) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!(i in value) || !check(value[i])) return false;
+  }
   return true;
 }
 
@@ -114,21 +135,71 @@ export interface JsonRecord {
   readonly [key: string]: JsonValue;
 }
 
-/** 检查结构与数值能经由 JSON 往返，拒绝循环引用。 */
-export function isJsonValue(value: unknown): value is JsonValue {
-  return checkJsonValue(value, new Set());
-}
+/** JSON 载荷容器最多允许嵌套的层数。 */
+export const MAX_JSON_VALIDATION_DEPTH = 64;
 
-function checkJsonValue(value: unknown, ancestors: Set<object>): boolean {
-  if (value === null || typeof value === "boolean" || typeof value === "string") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (!(Array.isArray(value) || isRecord(value)) || ancestors.has(value)) return false;
-  ancestors.add(value);
-  const valid = Array.isArray(value)
-    ? isArrayOf(value, (item) => checkJsonValue(item, ancestors))
-    : Object.values(value).every((item) => checkJsonValue(item, ancestors));
-  ancestors.delete(value);
-  return valid;
+type JsonContainerCursor = {
+  /** 下一个待检查的位置。 */
+  index: number;
+} & (
+  | {
+      /** 当前访问的数组。 */
+      readonly array: readonly unknown[];
+    }
+  | {
+      /** 当前访问的记录。 */
+      readonly record: Record<string, unknown>;
+      /** 记录自身的可枚举键。 */
+      readonly keys: readonly string[];
+    }
+);
+
+/** 检查 JSON 值的结构和深度，拒绝循环及稀疏数组。 */
+export function isJsonValue(value: unknown): value is JsonValue {
+  let current = value;
+  let stack: JsonContainerCursor[] | undefined;
+  let ancestors: Set<object> | undefined;
+  while (true) {
+    if (current !== null && typeof current !== "boolean" && typeof current !== "string") {
+      if (typeof current === "number") {
+        if (!Number.isFinite(current)) return false;
+      } else {
+        if (!Array.isArray(current) && !isRecord(current)) return false;
+        stack ??= [];
+        ancestors ??= new Set();
+        if (stack.length === MAX_JSON_VALIDATION_DEPTH || ancestors.has(current)) return false;
+        ancestors.add(current);
+        stack.push(
+          Array.isArray(current)
+            ? { array: current, index: 0 }
+            : { record: current, keys: Object.keys(current), index: 0 },
+        );
+      }
+    }
+
+    let top = stack?.at(-1);
+    while (top) {
+      const index = top.index++;
+      if ("array" in top) {
+        if (index < top.array.length) {
+          if (!(index in top.array)) return false;
+          current = top.array[index];
+          break;
+        }
+        ancestors?.delete(top.array);
+      } else {
+        const key = top.keys[index];
+        if (key !== undefined) {
+          current = top.record[key];
+          break;
+        }
+        ancestors?.delete(top.record);
+      }
+      stack?.pop();
+      top = stack?.at(-1);
+    }
+    if (!top) return true;
+  }
 }
 
 /** 检查字符串键记录及其中的 JSON 值。 */

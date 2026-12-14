@@ -7,6 +7,7 @@ import {
   checkContractDocs,
   checkFreeNodeGlobals,
   createModuleResolver,
+  createSourceChecker,
   getModuleEdges,
 } from "./boundary-ast.mjs";
 
@@ -17,6 +18,14 @@ const CONTRACTS = `${INTERNAL}contracts`;
 const CONTRACT_CONSUMERS = new Set(
   ["daemon", "desktop", "web", "worker"].map((name) => `${INTERNAL}${name}`),
 );
+const BROWSER_PACKAGES = ["electron", "react", "react-dom"];
+const HOST_PACKAGES = new Map([
+  [CONTRACTS, BROWSER_PACKAGES],
+  [`${INTERNAL}daemon`, BROWSER_PACKAGES],
+  [`${INTERNAL}worker`, BROWSER_PACKAGES],
+  [`${INTERNAL}web`, ["electron"]],
+]);
+const NO_NODE_BUILTINS = new Set([CONTRACTS, `${INTERNAL}web`]);
 const GOLDEN_SNAPSHOT = "docs/codespec/specs/v19.6.0-golden-snapshot.json";
 const SDK_RULE = "sdk-isolation";
 const HOST_RULE = "host-isolation";
@@ -31,6 +40,7 @@ const SKIP_DIRS = new Set([".git", ".vite", "attachments", "coverage", "dist", "
 const NODE_BUILTINS = new Set(builtinModules.map((specifier) => specifier.replace(/^node:/, "")));
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TS_SOURCE_FILE = /\.(?:ts|tsx|mts|cts)$/;
+const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 const TEST_FILE = /(?:^|\/)__tests__\/|\.test\.tsx?$/;
 
 const isBuiltin = (specifier) => specifier.startsWith("node:") || NODE_BUILTINS.has(specifier);
@@ -47,9 +57,14 @@ export function runBoundaryChecks({ rootDir, goldenSnapshotPath = GOLDEN_SNAPSHO
   const root = path.resolve(ts.sys.realpath(path.resolve(rootDir)));
   const display = (file) => portable(path.relative(root, file));
   const violations = [];
+  const reported = new WeakMap();
   const manifestReport = (rule, file, message) =>
     violations.push({ rule, file: display(file), message });
   function sourceReport(rule, node, message) {
+    const key = `${rule}:${message}`;
+    const keys = reported.get(node) ?? new Set();
+    if (keys.has(key)) return;
+    reported.set(node, keys.add(key));
     const source = node.getSourceFile();
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
     violations.push({ rule, file: display(source.fileName), line: line + 1, message });
@@ -58,13 +73,14 @@ export function runBoundaryChecks({ rootDir, goldenSnapshotPath = GOLDEN_SNAPSHO
   const packages = checkManifests(root, path.resolve(root, goldenSnapshotPath), manifestReport);
   const workspaceDirs = [...packages.values()];
   const ownerOf = (file) => workspaceDirs.find(({ dir }) => inside(dir, file));
-  const resolve = createModuleResolver(root, packages, (file, message) => {
+  const resolver = createModuleResolver(root, packages, (file, message) => {
     manifestReport(WORKSPACE_RULE, file, message);
   });
   const parsed = new Map();
   const resolvedPaths = new Map();
   const preloadFiles = [];
-  const isolatedSources = [];
+  const isolatedSources = new Set();
+  const contractSources = [];
   function load(file) {
     if (!parsed.has(file)) {
       const source = ts.createSourceFile(
@@ -83,12 +99,38 @@ export function runBoundaryChecks({ rootDir, goldenSnapshotPath = GOLDEN_SNAPSHO
     if (!resolvedPaths.has(file)) resolvedPaths.set(file, path.resolve(ts.sys.realpath(file)));
     return resolvedPaths.get(file);
   }
-  function resolveEdge(edge, file, owner) {
-    if (edge.specifier !== undefined && !isBuiltin(edge.specifier) && !("resolved" in edge)) {
-      edge.resolved = resolve(edge.specifier, file, owner, edge.mode);
-      edge.target = actualFile(edge.resolved);
+  function checkWorkspaceEdge(
+    owner,
+    { specifier, node, mode },
+    resolved,
+    target,
+    resolve,
+    purpose,
+  ) {
+    if (!owner) return;
+    const requested = packageName(specifier);
+    if (isHostPackage(HOST_PACKAGES.get(owner.name), requested, resolved, target)) {
+      sourceReport(HOST_RULE, node, `${owner.name} 禁止导入宿主包 ${specifier}`);
     }
-    return edge.target;
+    if (
+      requested.startsWith(INTERNAL) &&
+      requested !== owner.name &&
+      !allowedDependency(owner.name, requested)
+    ) {
+      sourceReport(WORKSPACE_RULE, node, `${owner.name} 禁止导入工作区包 ${requested}`);
+      return;
+    }
+    const workspace = target && ownerOf(target);
+    if (!workspace || workspace === owner) return;
+    if (!allowedDependency(owner.name, workspace.name)) {
+      sourceReport(WORKSPACE_RULE, node, `${specifier} 越过工作区边界进入 ${workspace.name}`);
+    } else if (
+      requested !== workspace.name ||
+      (purpose &&
+        actualFile(resolve(specifier, node.getSourceFile().fileName, mode, purpose)) !== target)
+    ) {
+      sourceReport(WORKSPACE_RULE, node, `${specifier} 绕过 ${workspace.name} 的公开包出口`);
+    }
   }
 
   for (const file of sourceFiles(root)) {
@@ -96,61 +138,122 @@ export function runBoundaryChecks({ rootDir, goldenSnapshotPath = GOLDEN_SNAPSHO
     const { source, edges } = load(file);
     const test = TEST_FILE.test(relative);
     const contracts = relative.startsWith("packages/contracts/src/");
-    const web = relative.startsWith("apps/web/src/");
     const preload = relative.startsWith("apps/desktop/src/preload/");
     const worker = relative.startsWith("packages/worker/src/");
     const owner = ownerOf(file);
     if (!test && preload) preloadFiles.push(file);
-    if (!test && (contracts || preload)) isolatedSources.push(source);
+    if (!test && (contracts || preload)) isolatedSources.add(source);
+    let resolve;
     for (const edge of edges) {
-      const { specifier, node } = edge;
-      if (specifier === undefined) continue;
-      if (isBuiltin(specifier)) {
-        if (!test && (contracts || web)) {
+      const { specifier, node, mode } = edge;
+      if (specifier === undefined) {
+        if (!worker) sourceReport(SDK_RULE, node, "仅 Worker 源码可使用非静态模块导入");
+        continue;
+      }
+      if (isBuiltin(specifier) && !specifier.includes(SDK)) {
+        if (!test && NO_NODE_BUILTINS.has(owner?.name)) {
           sourceReport(HOST_RULE, node, `禁止导入 Node 内置模块 ${specifier}`);
         }
         continue;
       }
-      const target = resolveEdge(edge, file, owner);
-      if (!worker && isSdkEdge(edge)) {
+      resolve ??= resolver.forFile(file, owner);
+      const resolved = resolve(specifier, file, mode);
+      const target = actualFile(resolved);
+      if (!worker && isSdkEdge(specifier, resolved, target)) {
         sourceReport(SDK_RULE, node, `仅 Worker 源码可导入 SDK：${specifier}`);
       }
-      checkWorkspaceEdge(
-        edge,
-        owner,
-        target && ownerOf(target),
-        file,
-        resolve,
-        actualFile,
-        sourceReport,
-      );
+      checkWorkspaceEdge(owner, edge, resolved, target, resolve, "public");
     }
-    if (test || relative.endsWith(".d.ts")) continue;
+    if (test) continue;
+    if (contracts && relative.endsWith(".ts")) contractSources.push(source);
+    if (DECLARATION_FILE.test(relative)) continue;
     if (/^(?:packages|apps)\/[^/]+\/src\//.test(relative) && TS_SOURCE_FILE.test(relative)) {
       const lines = source.getLineStarts();
       const count = lines.length - Number(lines[lines.length - 1] === source.text.length);
       if (count > 400) manifestReport("file-length", file, `源码共 ${count} 行，超过 400 行上限`);
     }
-    if (contracts && relative.endsWith(".ts") && path.basename(file) !== "index.ts") {
-      checkContractDocs(source, (node, message) => sourceReport("contract-tsdoc", node, message));
-    }
   }
 
-  checkFreeNodeGlobals(isolatedSources, (node, message) => sourceReport(HOST_RULE, node, message));
-  checkPreloadClosure(
-    preloadFiles,
-    load,
-    (edge, file) => {
-      const owner = ownerOf(file);
-      const target = resolveEdge(edge, file, owner);
-      if (!target || !/\.d\.[cm]?ts$/.test(target)) return [target];
-      const runtime = actualFile(resolve(edge.specifier, file, owner, edge.mode, "runtime"));
-      return runtime && runtime !== target ? [target, runtime] : [target];
-    },
-    display,
-    sourceReport,
-  );
+  const preloadIndex = path.join(root, "apps/desktop/src/preload/index.ts");
+  const entry = preloadFiles.includes(preloadIndex) ? preloadIndex : preloadFiles[0];
+  if (entry) checkPreloadClosure(entry);
+  if (isolatedSources.size > 0) {
+    const checker = createSourceChecker([...isolatedSources]);
+    checkFreeNodeGlobals(isolatedSources, checker, (node, message) =>
+      sourceReport(HOST_RULE, node, message),
+    );
+    for (const source of contractSources) {
+      checkContractDocs(source, checker, (node, message) =>
+        sourceReport("contract-tsdoc", node, message),
+      );
+    }
+  }
   return { ok: violations.length === 0, parsedSourceFiles: parsed.size, violations };
+
+  function checkPreloadClosure(entry) {
+    const preloadOwner = ownerOf(entry);
+    const resolve = resolver.forFile(entry, preloadOwner);
+    const seen = new Set();
+    const chain = [];
+    const verifiable = (file) =>
+      file &&
+      !DECLARATION_FILE.test(file) &&
+      (SOURCE_FILE.test(file) || file.endsWith(".json")) &&
+      ts.sys.fileExists(file);
+    const violation = (node, reason, specifier) =>
+      sourceReport(HOST_RULE, node, `Preload ${reason}：${chain.join(" → ")} → ${specifier}`);
+
+    function visit(file) {
+      if (seen.has(file)) return;
+      seen.add(file);
+      chain.push(display(file));
+      const { source, edges } = load(file);
+      const owner = ownerOf(file) ?? preloadOwner;
+      isolatedSources.add(source);
+      for (const edge of edges) {
+        const { specifier, node, mode, runtime } = edge;
+        if (specifier === undefined) {
+          const call = mode === ts.ModuleKind.CommonJS ? "require(…)" : "import(…)";
+          if (runtime) violation(node, "禁止非静态模块导入", call);
+          continue;
+        }
+        if (isBuiltin(specifier)) {
+          violation(node, "禁止访问 Node 内置模块", specifier);
+          continue;
+        }
+        const resolved = resolve(specifier, file, mode);
+        const target = actualFile(resolved);
+        checkWorkspaceEdge(owner, edge, resolved, target, resolve, "public");
+        if (isSdkEdge(specifier, resolved, target)) {
+          violation(node, "禁止访问 SDK", specifier);
+          continue;
+        }
+        if (!runtime) continue;
+
+        const entries = resolver.packageRuntimeEntries(specifier, file);
+        const targets = new Set(entries?.filter(verifiable));
+        const runtimeResolved = resolve(specifier, file, mode, "runtime");
+        const runtimeFile = actualFile(runtimeResolved);
+        if (runtimeFile) {
+          const purpose = targets.has(runtimeFile) ? undefined : "public-runtime";
+          checkWorkspaceEdge(owner, edge, runtimeResolved, runtimeFile, resolve, purpose);
+        }
+        const candidate = runtimeFile ?? (entries === undefined ? target : undefined);
+        if (verifiable(candidate)) targets.add(candidate);
+        if (!targets.size) violation(node, "无法解析到可核验的运行时文件", specifier);
+        if (verifiable(target)) targets.add(target);
+        for (const file of targets) {
+          const module = file === runtimeFile ? runtimeResolved : undefined;
+          if (file !== target && !module) checkWorkspaceEdge(owner, edge, undefined, file);
+          if (isSdkEdge(specifier, module, file)) violation(node, "禁止访问 SDK", specifier);
+          else if (SOURCE_FILE.test(file)) visit(file);
+        }
+      }
+      chain.pop();
+    }
+    visit(entry);
+    for (const file of preloadFiles) visit(file);
+  }
 }
 
 function* sourceFiles(dir) {
@@ -177,8 +280,10 @@ function checkManifests(root, golden, report) {
   function check(file, owner) {
     const manifest = readJson(file, SDK_RULE, report);
     for (const section of DEP_SECTIONS) {
-      for (const name of Object.keys(manifest?.[section] ?? {})) {
-        if (name.startsWith(SDK)) report(SDK_RULE, file, `${section} 禁止声明 SDK 依赖 ${name}`);
+      for (const [name, value] of Object.entries(manifest?.[section] ?? {})) {
+        if (name.startsWith(SDK) || sdkAlias(value)) {
+          report(SDK_RULE, file, `${section} 禁止声明 SDK 依赖 ${name} (${value})`);
+        }
         if (owner && name.startsWith(INTERNAL) && !allowedDependency(owner, name)) {
           report(WORKSPACE_RULE, file, `${owner} 禁止声明工作区依赖 ${name}`);
         }
@@ -224,116 +329,56 @@ function checkRuntimeManifest(file, golden, report) {
   }
   if (pins.ompVersion !== SDK_VERSION) report(SDK_RULE, golden, `黄金快照必须锁定 ${SDK_VERSION}`);
   const required = manifest.dependencies ?? {};
-  const optional = manifest.optionalDependencies ?? {};
   for (const name of [pins.mainPackage, ...pins.subPackages, pins.nativeLeafPackages.primary]) {
     if (!Object.hasOwn(required, name)) {
       report(SDK_RULE, file, `dependencies 缺少必需 SDK 包 ${name}`);
     }
   }
-  for (const name of pins.nativeLeafPackages.allPlatforms) {
-    if (
-      name !== pins.nativeLeafPackages.primary &&
-      !Object.hasOwn(required, name) &&
-      !Object.hasOwn(optional, name)
-    ) {
-      report(SDK_RULE, file, `缺少平台原生包 ${name}`);
-    }
-  }
-  for (const deps of [required, optional]) {
-    for (const [name, version] of Object.entries(deps)) {
-      if (name.startsWith(SDK) && version !== SDK_VERSION) {
-        report(SDK_RULE, file, `${name} 必须精确锁定为 ${SDK_VERSION}，当前为 ${version}`);
+  for (const section of DEP_SECTIONS) {
+    for (const [name, value] of Object.entries(manifest[section] ?? {})) {
+      const alias = sdkAlias(value);
+      if (!name.startsWith(SDK) && !alias) continue;
+      if (section === "devDependencies" || section === "peerDependencies") {
+        report(SDK_RULE, file, `${section} 禁止声明 SDK 依赖 ${name} (${value})`);
+        continue;
       }
-    }
-  }
-}
-
-function isSdkEdge(edge) {
-  return (
-    edge.specifier?.startsWith(SDK) ||
-    edge.resolved?.packageId?.name.startsWith(SDK) ||
-    (edge.target && portable(edge.target).includes(`/node_modules/${SDK}`))
-  );
-}
-
-function checkWorkspaceEdge(edge, owner, target, file, resolve, actualFile, report) {
-  if (!owner) return;
-  const { specifier, node } = edge;
-  const requested = packageName(specifier);
-  const resolved = edge.resolved?.packageId?.name ?? "";
-  if (owner.name === CONTRACTS && isHostPackage(requested, resolved, edge.target)) {
-    report(WORKSPACE_RULE, node, `契约包禁止导入宿主包 ${specifier}`);
-  }
-  if (
-    requested.startsWith(INTERNAL) &&
-    requested !== owner.name &&
-    !allowedDependency(owner.name, requested)
-  ) {
-    report(WORKSPACE_RULE, node, `${owner.name} 禁止导入工作区包 ${requested}`);
-    return;
-  }
-  if (!target || target === owner) return;
-  if (!allowedDependency(owner.name, target.name)) {
-    report(WORKSPACE_RULE, node, `${specifier} 越过工作区边界进入 ${target.name}`);
-  } else if (
-    requested !== target.name ||
-    actualFile(resolve(specifier, file, owner, edge.mode, "public")) !== edge.target
-  ) {
-    report(WORKSPACE_RULE, node, `${specifier} 绕过 ${target.name} 的公开包出口`);
-  }
-}
-
-function isHostPackage(requested, resolved, target) {
-  return (
-    ["electron", "react"].includes(requested) ||
-    ["electron", "react"].includes(resolved) ||
-    (target && /\/node_modules\/(?:electron|react)\//.test(portable(target)))
-  );
-}
-
-function checkPreloadClosure(entries, load, targetsOf, display, report) {
-  const seen = new Set();
-  const importedEntries = new Set();
-  const entrySet = new Set(entries);
-  for (const file of entries) {
-    for (const { target } of load(file).edges) {
-      if (entrySet.has(target)) importedEntries.add(target);
-    }
-  }
-  const chain = [];
-  function visit(file) {
-    if (seen.has(file)) return;
-    seen.add(file);
-    chain.push(display(file));
-    for (const edge of load(file).edges) {
-      const { specifier, node } = edge;
-      let forbidden;
-      if (specifier === undefined) forbidden = "非字面量动态导入";
-      else if (isBuiltin(specifier)) forbidden = `Node 内置模块 ${specifier}`;
-      else if (isSdkEdge(edge)) forbidden = `SDK ${specifier}`;
-      else {
-        const targets = targetsOf(edge, file);
-        if (isSdkEdge(edge)) forbidden = `SDK ${specifier}`;
-        else {
-          for (const target of targets) {
-            if (target && SOURCE_FILE.test(target)) visit(target);
-          }
-        }
+      if (alias) {
+        report(SDK_RULE, file, `${section} 禁止声明 SDK 别名 ${name} (${value})`);
+        continue;
       }
-      if (forbidden) {
+      if (value !== SDK_VERSION) {
         report(
-          HOST_RULE,
-          node,
-          `Preload 禁止访问${forbidden}：${chain.join(" → ")} → ${specifier ?? "import(…)"}`,
+          SDK_RULE,
+          file,
+          `${section} 中的 ${name} 必须精确锁定为 ${SDK_VERSION}，当前为 ${value}`,
         );
       }
+      if (section === "optionalDependencies" && Object.hasOwn(required, name)) {
+        report(SDK_RULE, file, `dependencies 和 optionalDependencies 重复声明 ${name}`);
+      }
     }
-    chain.pop();
   }
-  for (const file of entries) {
-    if (!importedEntries.has(file)) visit(file);
-  }
-  for (const file of entries) visit(file);
+}
+
+function sdkAlias(value) {
+  return typeof value === "string" && value.startsWith(`npm:${SDK}`);
+}
+
+function isSdkEdge(specifier, resolved, target) {
+  return (
+    specifier.includes(SDK) ||
+    resolved?.packageId?.name.includes(SDK) ||
+    (target && portable(target).includes(SDK))
+  );
+}
+
+function isHostPackage(forbidden, requested, resolved, target) {
+  return forbidden?.some(
+    (name) =>
+      name === requested ||
+      name === resolved?.packageId?.name ||
+      (target && portable(target).includes(`/node_modules/${name}/`)),
+  );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

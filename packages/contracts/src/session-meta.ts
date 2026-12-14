@@ -1,5 +1,5 @@
 import type { ValidationResult } from "./validators.js";
-import { fail, isNonEmptyString, isRecord, ok } from "./validators.js";
+import { fail, isNonEmptyString, isRecord, isValidIsoTimestamp, ok } from "./validators.js";
 import type { WorkerIsolationState } from "./worker-lifecycle.js";
 
 /** GUI 会话创建来源。 */
@@ -11,8 +11,16 @@ export type InheritedSchedulesPolicy = "disabled_until_reconfirmed";
 export type GuiSessionMeta = {
   /** GUI 会话标识。 */
   readonly sessionId: string;
+  /** 已规范化的工作目录。 */
+  readonly canonicalCwd: string;
+  /** 工作目录在会话存储中的编码目录名。 */
+  readonly encodedDirName: string;
+  /** 最近使用的模型标识；尚未选定时为空。 */
+  readonly modelId: string | null;
   /** 继承定时任务的默认激活策略。 */
   readonly inheritedSchedulesPolicy: InheritedSchedulesPolicy;
+  /** 用户重新确认继承定时任务的 ISO 8601 时间；未确认时省略或为空。 */
+  readonly schedulesReconfirmedAt?: string | null;
 } & (
   | {
       /** 来自终端的导入会话。 */
@@ -52,17 +60,21 @@ export interface FileRestoreContext {
   readonly isolationState: WorkerIsolationState;
 }
 
-/** 校验来源、继承策略及导入边界。 */
+/** 校验会话目录、模型、来源及持久化的定时任务状态。 */
 export function validateGuiSessionMeta(value: unknown): ValidationResult<GuiSessionMeta> {
   return isRecord(value) &&
     isNonEmptyString(value.sessionId) &&
+    isNonEmptyString(value.canonicalCwd) &&
+    isNonEmptyString(value.encodedDirName) &&
+    (value.modelId === null || isNonEmptyString(value.modelId)) &&
+    (value.schedulesReconfirmedAt == null || isValidIsoTimestamp(value.schedulesReconfirmedAt)) &&
     value.inheritedSchedulesPolicy === "disabled_until_reconfirmed" &&
     (value.sourceKind === "imported_from_tui"
       ? isNonEmptyString(value.importBoundaryEntryId)
       : (value.sourceKind === "gui_native" || value.sourceKind === "forked_from_gui") &&
         value.importBoundaryEntryId === undefined)
     ? ok(value as unknown as GuiSessionMeta)
-    : fail("invalid_payload", "会话来源、导入边界或继承策略无效");
+    : fail("invalid_payload", "会话元数据无效");
 }
 
 /** 检查文件还原资格，不访问实际文件或历史存储。 */
@@ -75,9 +87,6 @@ export function checkFileRestoreEligibility(context: FileRestoreContext): FileRe
 }
 
 /** 导入及分叉会话须经用户重新确认才可激活继承定时任务。 */
-export function shouldAutoActivateInheritedSchedules(
-  meta: GuiSessionMeta,
-  reconfirmed = false,
-): boolean {
-  return meta.sourceKind === "gui_native" || reconfirmed;
+export function shouldAutoActivateInheritedSchedules(meta: GuiSessionMeta): boolean {
+  return meta.sourceKind === "gui_native" || isValidIsoTimestamp(meta.schedulesReconfirmedAt);
 }

@@ -1,5 +1,12 @@
 import type { ValidationResult } from "./validators.js";
-import { fail, isNonEmptyString, isRecord, isStringArray, ok } from "./validators.js";
+import {
+  fail,
+  isNonEmptyString,
+  isNonNegativeInt,
+  isRecord,
+  isStringArray,
+  ok,
+} from "./validators.js";
 
 /** Worker 发出的单向界面更新，不需要界面回执。 */
 export type ExtensionUISignal =
@@ -36,6 +43,8 @@ export type ExtensionUISignal =
       readonly type: "setEditorText" | "pasteToEditor";
       /** 要替换或粘贴的文本。 */
       readonly text: string;
+      /** 生成更新时所依据的编辑器镜像版本。 */
+      readonly revision: number;
     }
   | {
       /** 更新或移除纯文本挂件。 */
@@ -79,7 +88,7 @@ function isSignalPayload(value: Record<string, unknown>): boolean {
       return typeof value.title === "string";
     case "setEditorText":
     case "pasteToEditor":
-      return typeof value.text === "string";
+      return typeof value.text === "string" && isNonNegativeInt(value.revision);
     case "setWidget":
       return (
         isNonEmptyString(value.key) &&

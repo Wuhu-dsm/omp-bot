@@ -93,6 +93,24 @@ interface ToolArgs {
   readonly argsRef?: ArtifactRef;
 }
 
+/** 工具执行结果只允许外置正文与详情。 */
+export type ToolResultArtifactRef = ArtifactRef & {
+  /** 被外置的工具结果通道。 */
+  readonly channel: "content" | "details";
+};
+
+/** 会话累计令牌用量和成本。 */
+export interface SessionUsage {
+  /** 当前上下文的令牌数。 */
+  readonly contextTokens: number;
+  /** 当前模型的上下文令牌上限。 */
+  readonly contextLimit: number;
+  /** 会话累计令牌数。 */
+  readonly totalTokens: number;
+  /** 会话累计美元成本。 */
+  readonly totalCostUsd: number;
+}
+
 /** 可独立外置正文与详情的工具结果摘要。 */
 export interface ProjectedToolResult {
   /** 未外置的工具结果正文或短摘要。 */
@@ -113,6 +131,8 @@ interface AgentEventFields {
     readonly telemetry?: JsonRecord;
     /** 本次执行的覆盖摘要。 */
     readonly coverage?: JsonRecord;
+    /** 执行结束时的会话累计用量。 */
+    readonly sessionUsage?: SessionUsage;
   };
   /** 轮次开始，不携带额外字段。 */
   readonly turn_start: object;
@@ -144,7 +164,7 @@ interface AgentEventFields {
       /** 可内联的部分结果。 */
       readonly partialResult?: ProjectedToolResult;
       /** 不能内联的部分结果引用。 */
-      readonly artifacts?: readonly ArtifactRef[];
+      readonly artifacts?: readonly ToolResultArtifactRef[];
     };
   /** 工具流式输出片段。 */
   readonly tool_stream_update: ToolIdentity & {
@@ -160,7 +180,7 @@ interface AgentEventFields {
     /** 工具执行是否产生错误。 */
     readonly isError?: boolean;
     /** 外置的结果工件。 */
-    readonly artifacts?: readonly ArtifactRef[];
+    readonly artifacts?: readonly ToolResultArtifactRef[];
   };
 }
 

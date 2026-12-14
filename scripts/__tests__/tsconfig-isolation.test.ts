@@ -70,23 +70,22 @@ describe("生产 TypeScript 宿主隔离", () => {
     withProject(preload, (root) => {
       const dir = path.join(root, preload.dir);
       const file = path.join(dir, "index.ts");
-      writeFileSync(
-        path.join(dir, "electron-bridge.d.ts"),
-        [
-          'declare module "electron" {',
-          "  export const contextBridge: {",
-          "    exposeInMainWorld(name: string, api: Readonly<Record<string, string>>): void;",
-          "  };",
-          "}",
-        ].join("\n"),
-      );
+      copyFileSync(path.resolve(preload.dir, "bridge.d.ts"), path.join(dir, "bridge.d.ts"));
+      const configFile = path.join(root, preload.config);
+      const { config, error } = ts.readConfigFile(configFile, ts.sys.readFile);
+      expect(error).toBeUndefined();
+      config.compilerOptions.paths = {
+        "@omp-bot/contracts": [path.resolve(contracts.dir, "index.ts")],
+      };
+      writeFileSync(configFile, JSON.stringify(config));
       writeFileSync(
         file,
         [
-          'import { contextBridge } from "electron";',
-          'contextBridge.exposeInMainWorld("api", { value: "ok" });',
+          'import type { NarrowContextBridge, OmpDesktopBridge } from "./bridge.js";',
+          'export const expose = (bridge: NarrowContextBridge, api: OmpDesktopBridge) => bridge.exposeInMainWorld("api", api);',
           "void Buffer;",
           "void process;",
+          'export type { RendererChatCommand } from "@omp-bot/contracts";',
         ].join("\n"),
       );
       const parsed = parseProject(root, preload);

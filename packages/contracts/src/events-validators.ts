@@ -1,4 +1,4 @@
-import { isArtifactList, isArtifactRef } from "./artifacts.js";
+import { isArtifactRef } from "./artifacts.js";
 import type { ProjectedSessionEvent } from "./events.js";
 import { isProjectedMessage, validateAssistantMessageDelta } from "./message-events.js";
 import { isSessionExtraEvent } from "./session-events-validators.js";
@@ -10,6 +10,7 @@ import {
   isJsonRecord,
   isJsonValue,
   isNonEmptyString,
+  isNonNegativeInt,
   isOptional,
   isRecord,
   isStringArray,
@@ -37,6 +38,19 @@ function isToolResult(value: unknown): boolean {
   );
 }
 
+function isSessionUsage(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, "contextTokens", "contextLimit", "totalTokens", "totalCostUsd") &&
+    isNonNegativeInt(value.contextTokens) &&
+    isNonNegativeInt(value.contextLimit) &&
+    isNonNegativeInt(value.totalTokens) &&
+    typeof value.totalCostUsd === "number" &&
+    Number.isFinite(value.totalCostUsd) &&
+    value.totalCostUsd >= 0
+  );
+}
+
 function isMessageProjection(value: Record<string, unknown>): boolean {
   return (
     (value.message !== undefined || value.payloadRef !== undefined) &&
@@ -54,12 +68,21 @@ function isCoreEvent(value: Record<string, unknown>): boolean {
       );
     case "agent_end":
       return (
-        hasOnlyKeys(value, "type", "messages", "messagesRef", "telemetry", "coverage") &&
+        hasOnlyKeys(
+          value,
+          "type",
+          "messages",
+          "messagesRef",
+          "telemetry",
+          "coverage",
+          "sessionUsage",
+        ) &&
         (value.messages !== undefined || value.messagesRef !== undefined) &&
         isOptional(value.messages, isMessageList) &&
         isOptional(value.messagesRef, isMessageRef) &&
         isOptional(value.telemetry, isJsonRecord) &&
-        isOptional(value.coverage, isJsonRecord)
+        isOptional(value.coverage, isJsonRecord) &&
+        isOptional(value.sessionUsage, isSessionUsage)
       );
     case "turn_start":
       return hasOnlyKeys(value, "type");
@@ -99,12 +122,25 @@ function hasToolArgs(value: Record<string, unknown>): boolean {
   );
 }
 
+function isToolArtifactList(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > 2) return false;
+  let content = false;
+  let details = false;
+  for (const artifact of value) {
+    if (!isArtifactRef(artifact)) return false;
+    if (artifact.channel === "content" && !content) content = true;
+    else if (artifact.channel === "details" && !details) details = true;
+    else return false;
+  }
+  return true;
+}
+
 function hasToolResult(value: Record<string, unknown>, field: "result" | "partialResult"): boolean {
   return (
     (value[field] !== undefined ||
       (Array.isArray(value.artifacts) && value.artifacts.length > 0)) &&
     isOptional(value[field], isToolResult) &&
-    isOptional(value.artifacts, isArtifactList)
+    isOptional(value.artifacts, isToolArtifactList)
   );
 }
 

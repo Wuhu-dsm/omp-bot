@@ -146,6 +146,7 @@ describe("v19.6.0 黄金契约", () => {
       type: "agent_pause",
       yielded,
       awaiting,
+      messages: [],
       wakeSources: { jobs: ["job"], agents: [], queued: false },
     };
     expect(validateProjectedSessionEvent(roundTrip(event)).ok).toBe(true);
@@ -158,6 +159,22 @@ describe("v19.6.0 黄金契约", () => {
     ).toBe(false);
   });
 
+  it("代理暂停必须有内联消息或有效的外置消息引用", () => {
+    const paused = { type: "agent_pause", yielded: false, awaiting: true };
+    expect(validateProjectedSessionEvent(paused)).toMatchObject({
+      ok: false,
+      error: { code: "invalid_payload" },
+    });
+    expect(validateProjectedSessionEvent({ ...paused, messages: [] }).ok).toBe(true);
+    expect(
+      validateProjectedSessionEvent({
+        ...paused,
+        messagesRef: { ...image, channel: "message_payload" },
+      }).ok,
+    ).toBe(true);
+    expect(validateProjectedSessionEvent({ ...paused, messagesRef: image }).ok).toBe(false);
+  });
+
   it("验证已采纳插话的边界", () => {
     const queue = { type: "queue_update", steering: ["插话"], followUp: ["追问"] };
     for (const liveSteered of [0, 1])
@@ -167,6 +184,38 @@ describe("v19.6.0 黄金契约", () => {
     expect(validateProjectedSessionEvent({ ...queue, liveSteered: 1, steering: [1] }).ok).toBe(
       false,
     );
+    expect(
+      validateProjectedSessionEvent({ ...queue, liveSteered: 2, steeringTruncated: true }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
+    expect(
+      validateProjectedSessionEvent({
+        ...queue,
+        liveSteered: 2,
+        steeringTruncated: true,
+        payloadRef: { ...image, channel: "queue_payload" },
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateProjectedSessionEvent({ ...queue, liveSteered: 2, steeringTruncated: false }).ok,
+    ).toBe(false);
+    expect(
+      validateProjectedSessionEvent({ ...queue, liveSteered: 1, steeringTruncated: "true" }).ok,
+    ).toBe(false);
+    expect(
+      validateProjectedSessionEvent({
+        ...queue,
+        liveSteered: 2,
+        payloadRef: { ...image, channel: "queue_payload" },
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateProjectedSessionEvent({
+        ...queue,
+        liveSteered: 2,
+        steeringTruncated: true,
+        payloadRef: image,
+      }).ok,
+    ).toBe(false);
   });
 
   it("区分切换后备模型与后备模型成功", () => {
@@ -182,7 +231,7 @@ describe("v19.6.0 黄金契约", () => {
     expect(validateProjectedSessionEvent(roundTrip(succeeded)).ok).toBe(true);
     expect(validateProjectedSessionEvent({ ...applied, type: succeeded.type }).ok).toBe(false);
     expect(validateProjectedSessionEvent({ ...succeeded, type: applied.type }).ok).toBe(false);
-    expect(validateProjectedSessionEvent({ ...succeeded, to: "b" }).ok).toBe(false);
+    expect(validateProjectedSessionEvent({ ...succeeded, model: 1, to: "b" }).ok).toBe(false);
   });
 
   it("校验缓存预热开始和所有合法结束结果", () => {
@@ -207,6 +256,50 @@ describe("v19.6.0 黄金契约", () => {
       validateProjectedSessionEvent({ ...details, type: "cache_warming_end", outcome: "success" })
         .ok,
     ).toBe(false);
+  });
+
+  it("代理结束可携带有类型的会话用量，拒绝无效数值", () => {
+    const sessionUsage = {
+      contextTokens: 512,
+      contextLimit: 100_000,
+      totalTokens: 924,
+      totalCostUsd: 0.42,
+    };
+    const end = { type: "agent_end", messages: [], sessionUsage } satisfies ProjectedSessionEvent;
+    expect(validateProjectedSessionEvent(roundTrip(end))).toEqual({ ok: true, value: end });
+    for (const invalid of [
+      { contextTokens: -1 },
+      { contextLimit: undefined },
+      { totalTokens: 1.5 },
+      { totalCostUsd: "0.42" },
+      { totalCostUsd: Infinity },
+    ]) {
+      expect(
+        validateProjectedSessionEvent({ ...end, sessionUsage: { ...sessionUsage, ...invalid } }),
+      ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
+    }
+  });
+
+  it("有界校验 JSON 工具参数，拒绝深层、循环和稀疏数组", () => {
+    const event = { type: "tool_execution_start", toolCallId: "call", toolName: "tool" };
+    let args: unknown = null;
+    for (let i = 0; i < 64; i++) args = [args];
+    expect(validateProjectedSessionEvent({ ...event, args }).ok).toBe(true);
+    expect(validateProjectedSessionEvent({ ...event, args: [args] })).toMatchObject({
+      ok: false,
+      error: { code: "invalid_payload" },
+    });
+    for (let i = 64; i < 5000; i++) args = [args];
+    const circular = { self: {} };
+    circular.self = circular;
+    for (const invalid of [args, circular, Array<unknown>(3)]) {
+      expect(validateProjectedSessionEvent({ ...event, args: invalid })).toMatchObject({
+        ok: false,
+        error: { code: "invalid_payload" },
+      });
+    }
+    const shared = { key: ["值"] };
+    expect(validateProjectedSessionEvent({ ...event, args: [shared, shared] }).ok).toBe(true);
   });
 
   it("只接受消息增量，拒绝外层消息快照及内层 partial", () => {

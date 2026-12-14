@@ -4,7 +4,7 @@ TypeScript 桌面端应用。
 
 ## 当前状态
 
-仓库已完成 **`S1-M0`（Monorepo 工程底座、TS 6.0.3 AST 边界守卫与 `@omp-bot/contracts` 三端契约）** 并通过全量验证归档（`dev` 分支），准备进入 **`S1-M1`（双层运行时、会话隔离与内存闭环）**。全周期进度见 [开发路线图](./docs/roadmap.md)。
+**`S1-M0`（Monorepo 工程底座、TS 6.0.3 AST 边界守卫与 `@omp-bot/contracts` 三端契约）** 已在 `dev` 分支归档。阶段放行状态与后续计划见[开发路线图](./docs/roadmap.md)。
 
 ## 目录结构
 

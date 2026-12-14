@@ -1,3 +1,5 @@
+import type { SessionCommand } from "./session-commands.js";
+import { isSideEffectSessionCommand } from "./session-commands.js";
 import type { ValidationResult } from "./validators.js";
 import { fail, isNonEmptyString, isOptional, isPositiveInt, isRecord, ok } from "./validators.js";
 
@@ -140,6 +142,47 @@ export function adjudicateDisconnectOutcomes(
       ? { ...record, status: "outcome_unknown", autoRetryForbidden: true, reason }
       : { ...record, status: "cancelled", reason };
   });
+}
+
+/** 命令再次派发的判定结果。 */
+export interface RedispatchDecision {
+  /** 当前可以再次派发命令。 */
+  readonly allowed: boolean;
+  /** 阻止派发的未对账操作标识。 */
+  readonly blockingOperationIds: readonly string[];
+}
+
+/** 检查同一会话中尚未对账的操作是否阻止命令派发。 */
+export function canRedispatchCommand({
+  sessionId,
+  operationId,
+  command,
+  pendingUnknown,
+  blockWholeSessionOnUnknown,
+}: {
+  /** 待派发命令所属的会话。 */
+  readonly sessionId: string;
+  /** 待派发命令对应的操作标识。 */
+  readonly operationId: string;
+  /** 即将派发的会话命令。 */
+  readonly command: SessionCommand;
+  /** 用于检查未对账操作的账本记录。 */
+  readonly pendingUnknown: readonly OperationLedgerRecord[];
+  /** 是否因本会话存在任意未知操作而阻止副作用命令派发。 */
+  readonly blockWholeSessionOnUnknown?: boolean;
+}): RedispatchDecision {
+  if (!isSideEffectSessionCommand(command)) return { allowed: true, blockingOperationIds: [] };
+  const blockingOperationIds: string[] = [];
+  for (const record of pendingUnknown) {
+    if (
+      record.sessionId === sessionId &&
+      record.status === "outcome_unknown" &&
+      (blockWholeSessionOnUnknown === true || record.operationId === operationId)
+    ) {
+      blockingOperationIds.push(record.operationId);
+    }
+  }
+  return { allowed: blockingOperationIds.length === 0, blockingOperationIds };
 }
 
 /** 仅为关联一致的未知结果生成待人工确认的对账候选。 */

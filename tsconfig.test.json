@@ -14,6 +14,7 @@
     "apps/**/*.test.ts",
     "apps/**/*.test.tsx",
     "scripts/__tests__/**/*.ts",
+    "scripts/__tests__/**/*.tsx",
     "vitest.config.ts"
   ]
 }

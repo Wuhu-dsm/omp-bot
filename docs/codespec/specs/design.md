@@ -5,7 +5,7 @@
 ## 1. 当前架构状态
 
 - **已锁定技术基线**：详见 [ADR-001：核心技术选型锁定记录](../../adr/0001-core-tech-stack.md)（`D1–D7`，`D3-B` 独立受管 Bun SDK + `v19.6.0` 验收基线 + 方案二配置共用与会话隔离）。
-- **已落地实现（`S1-M0` 已验收归档）**：已完成 Monorepo 五包单向拓扑、`runtime/bun-worker/package.json` 独立受管 Bun 轨清单、锁定 `typescript@6.0.3` 的 6 套生产 + 1 套测试 `tsconfig`、Biome `2.6.11`、Vitest `5.1.2`、基于 TS Compiler API 的 5 类静态架构守卫、`@omp-bot/contracts` 全量三端契约包及 `packages/worker` 清单/分桶纯函数（`pnpm verify` 全绿，151 项单元测试通过）；准备进入 `S1-M1` 双层运行时研发。
+- **已落地实现（`S1-M0` 已归档）**：Monorepo 五包单向拓扑、独立受管 Bun 清单、6 套生产 + 1 套测试 `tsconfig`、静态架构守卫、三端契约及清单/分桶纯函数。M0 只验证离线契约；`S1-M1` 接入真实运行时、进程通信和持久化。
 
 ## 2. 已锁定架构选型基线（ADR-001 + Q1–Q5 + S1-M0 落地结构）
 
@@ -26,6 +26,7 @@
    - 锁定 **`typescript@6.0.3`**、Biome `2.6.11`、Vitest `5.1.2`、`pnpm@11.13.1`；
    - 6 套生产 `tsconfig` 全部排除测试目录，另配 `tsconfig.test.json`；Desktop Main（Node 24 / `NodeNext`）与 Preload（DOM / `Bundler` / `types: []` + 窄 `bridge.d.ts`）彻底分离；
    - `scripts/check-boundaries.mjs` 复用 TS 6.0.3 Compiler API 自动核验 5 类红线：SDK 隔离与 `"19.6.0"` 精确锁（对照 `docs/codespec/specs/v19.6.0-golden-snapshot.json`）、Preload 完整可达闭包零 Node 内置与零 Node 全局自由标识符、包单向依赖、单文件 ≤400 行、契约中文 TSDoc。
+   - Preload 按入口编译配置追踪共享模块、路径别名及条件导出的运行时分支，对可达依赖同样执行工作区边界检查。编译隔离夹具引用真实桥接声明和契约，避免替身声明掩盖类型泄漏。
 
 ## 3. 已落地模块索引与工作区脚本
 
@@ -38,7 +39,7 @@
 | `packages/daemon` | `@omp-bot/daemon` | `packages/daemon/tsconfig.json`（Node 24 / `NodeNext`） | Node 24 `omp-botd` 控制面骨架：`src/index.ts`（`S1-M1` 落地 HTTP/WS、SQLite、独立 OS 锁与单调度源） |
 | `apps/web` | `@omp-bot/web` | `apps/web/tsconfig.json`（DOM / `Bundler`） | 前端工作台渲染层骨架：`src/index.ts`（`S1-M2` 落地 React 19 UI） |
 | `apps/desktop` | `@omp-bot/desktop` | `tsconfig.main.json`（Node 24）+ `tsconfig.preload.json`（DOM，`types: []`） | Electron 44/45 薄壳骨架：`src/main/index.ts`、`src/preload/bridge.d.ts`、`src/preload/index.ts` |
-| `runtime/bun-worker` | `@omp-bot/bun-worker-runtime` | 独立目录（脱离 `pnpm-workspace.yaml`） | `package.json` 唯一精确锁定 `@oh-my-pi/*@19.6.0`（主包 + 11 子包 + 6 平台 `.node` 叶子包）；`S1-M1` 生成并锁定 `bun.lock` |
+| `runtime/bun-worker` | `@omp-bot/bun-worker-runtime` | 独立目录（脱离 `pnpm-workspace.yaml`） | 主包、11 子包和 `win32-x64` 原生叶子包必需，其余 5 个平台叶子包可选；均精确锁定 `19.6.0`，不得跨依赖段重复或使用 SDK 别名。`S1-M1` 生成并锁定 `bun.lock` |
 | `scripts` | 静态架构守卫 | Node 24 ESM + `typescript@6.0.3` | `check-boundaries.mjs`、`boundary-ast.mjs` 及 `__tests__/{check-boundaries,tsconfig-isolation}.test.ts` |
 
 ### 3.2 已验证根脚本命令（`package.json`）
