@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-particles="vivid" data-shimmer="on">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>omp-bot — 浅色主页 5 套粒子与配色实验室</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      .lab-canvas {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none;
+        z-index: 0;
+      }
+      .lab-switcher-bar {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 90;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 8px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.88);
+        backdrop-filter: blur(18px);
+        border: 1px solid rgba(15, 23, 42, 0.12);
+        box-shadow: 0 10px 34px rgba(15, 23, 42, 0.10);
+        max-width: calc(100vw - 24px);
+        overflow-x: auto;
+      }
+      .lab-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 99px;
+        font-size: 12px;
+        font-weight: 500;
+        color: #475569;
+        white-space: nowrap;
+        transition: all 0.16s ease;
+      }
+      .lab-tab:hover { background: rgba(15, 23, 42, 0.05); color: #0f172a; }
+      .lab-tab.active {
+        background: #0f172a;
+        color: #ffffff;
+        box-shadow: 0 3px 10px rgba(15, 23, 42, 0.2);
+      }
+      .lab-swatch {
+        width: 10px;
+        height: 10px;
+        border-radius: 99px;
+        display: inline-block;
+        flex-shrink: 0;
+      }
+      .lab-caption {
+        position: fixed;
+        bottom: 14px;
+        right: 18px;
+        z-index: 50;
+        max-width: 360px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.84);
+        backdrop-filter: blur(16px);
+        border: 1px solid rgba(15, 23, 42, 0.10);
+        box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+        font-size: 12px;
+        color: #475569;
+        line-height: 1.55;
+      }
+      .lab-caption strong { color: #0f172a; display: block; margin-bottom: 3px; font-size: 12.5px; }
+      .lab-back-link {
+        padding: 5px 10px;
+        border-radius: 99px;
+        font-size: 11.5px;
+        color: #64748b;
+        border: 1px solid rgba(15, 23, 42, 0.10);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .lab-back-link:hover { color: #0f172a; background: rgba(15, 23, 42, 0.04); }
+      .lab-shell {
+        position: relative;
+        z-index: 2;
+        display: grid;
+        grid-template-columns: 248px minmax(0, 1fr);
+        height: 100vh;
+        padding-top: 2px;
+      }
+      .lab-composer-shell {
+        border-radius: 18px;
+        padding: 1.5px;
+        transition: background 0.3s, box-shadow 0.3s;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="labBgCanvas" class="lab-canvas" aria-hidden="true"></canvas>
+    <div class="top-prism-beam" id="labTopBeam" aria-hidden="true"></div>
+
+    <!-- 顶部 5 方案实时切换栏 -->
+    <nav class="lab-switcher-bar" id="labSwitcher" aria-label="浅色动效配色方案切换">
+      <button class="lab-tab active" data-scheme="A">
+        <span class="lab-swatch" style="background:linear-gradient(135deg,#ec4899,#8b5cf6,#06b6d4)"></span>
+        <span>A · 极光丝绸光棱</span>
+      </button>
+      <button class="lab-tab" data-scheme="B">
+        <span class="lab-swatch" style="background:linear-gradient(135deg,#0ea5e9,#38bdf8,#94a3b8)"></span>
+        <span>B · 冰川钛银流场</span>
+      </button>
+      <button class="lab-tab" data-scheme="C">
+        <span class="lab-swatch" style="background:linear-gradient(135deg,#0f172a,#64748b,#cbd5e1)"></span>
+        <span>C · 墨韵素描星轨</span>
+      </button>
+      <button class="lab-tab" data-scheme="D">
+        <span class="lab-swatch" style="background:linear-gradient(135deg,#f59e0b,#fb7185,#818cf8)"></span>
+        <span>D · 晨曦琥珀琉璃</span>
+      </button>
+      <button class="lab-tab" data-scheme="E">
+        <span class="lab-swatch" style="background:radial-gradient(circle,#9362f4,#e2e8f0)"></span>
+        <span>E · 纯静光晕无颗粒</span>
+      </button>
+      <a class="lab-back-link" href="./index.html">← 返回主原型</a>
+    </nav>
+
+    <div class="lab-shell">
+      <!-- 复用真实浅色左侧栏结构 -->
+      <aside class="sidebar">
+        <div class="sidebar-top">
+          <div class="brand-btn">
+            <span class="pi-logo-wrap">
+              <svg viewBox="0 0 64 64" width="22" height="22">
+                <defs>
+                  <linearGradient id="labLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#F84FCC" />
+                    <stop offset="50%" stop-color="#9362F4" />
+                    <stop offset="100%" stop-color="#00DBE4" />
+                  </linearGradient>
+                </defs>
+                <path fill="url(#labLogoGrad)" d="M9 13h46v9h-9v33h-9V22h-9v16h-9V22H9z" />
+                <rect x="19" y="39" width="9" height="3" fill="url(#labLogoGrad)" opacity="0.65" />
+                <rect x="19" y="43" width="9" height="2.5" fill="url(#labLogoGrad)" opacity="0.32" />
+              </svg>
+            </span>
+            <span class="brand-name">omp-bot</span>
+            <span class="brand-ver mono">v19.6</span>
+          </div>
+        </div>
+        <div class="sidebar-primary">
+          <div class="new-chat-row">
+            <button class="nav-pill primary-new-btn active"><span class="nav-ico">＋</span><span>新建会话</span></button>
+            <button class="icon-btn import-btn">⤓</button>
+          </div>
+          <button class="nav-pill"><span class="nav-ico">◷</span><span>定时任务</span><span class="nav-badge mono">3 · 0核</span></button>
+          <button class="nav-pill"><span class="nav-ico">❖</span><span>扩展与能力</span><span class="nav-badge mono">4 MCP</span></button>
+          <button class="nav-pill"><span class="nav-ico">◈</span><span>事件与能力图鉴</span><span class="nav-badge mono prism-tag">36+13</span></button>
+        </div>
+        <div class="sidebar-scroll">
+          <div class="tree-section-label"><span>置顶</span><span class="mono">3</span></div>
+          <button class="session-item"><span class="pulse-dot prism"></span><span class="session-title">全链路流式与子代理协作</span><span class="session-time mono">刚刚</span></button>
+          <button class="session-item"><span class="pulse-dot amber"></span><span class="session-title">制定单会话写锁与定时唤醒计划</span><span class="session-time mono">3 分钟前</span></button>
+          <button class="session-item"><span class="pulse-dot amber"></span><span class="session-title">支付风控重构（锁定问题卡）</span><span class="session-time mono">6 分钟前</span></button>
+          <div class="tree-section-label"><span>项目</span><span class="mono">2</span></div>
+          <div class="project-head"><span>▾</span><span>📁 omp-bot</span><span class="project-branch-mini mono">dev</span></div>
+          <button class="session-item nested"><span class="pulse-dot prism"></span><span class="session-title">全链路流式与子代理协作</span><span class="session-time mono">刚刚</span></button>
+          <button class="session-item nested"><span class="pulse-dot idle"></span><span class="session-title">历史排障：Windows 句柄释放</span><span class="import-tag">导入</span></button>
+          <div class="project-head"><span>▾</span><span>📁 orange-bots</span><span class="project-branch-mini mono">main</span></div>
+          <button class="session-item nested"><span class="pulse-dot emerald"></span><span class="session-title">飞书长连接事件去重与对账</span><span class="session-time mono">昨天</span></button>
+        </div>
+        <div class="sidebar-footer">
+          <div class="worker-pill"><span class="pulse-dot cyan"></span><span>1 活跃内核 · 297 MiB</span><span class="worker-pill-sub mono">上限 3</span></div>
+          <div class="nav-pill"><span class="nav-ico">⚙</span><span>设置</span></div>
+        </div>
+      </aside>
+
+      <!-- 主舞台：真实浅色新建会话构图 -->
+      <main class="main-stage">
+        <div class="welcome-stage" style="padding-top:68px">
+          <div class="pi-sculpture-stage">
+            <canvas id="piLabCanvas" class="pi-hero-canvas" aria-label="赛博粒子反射 π 标识"></canvas>
+            <div class="pi-sculpture-wordmark mono">omp-bot</div>
+          </div>
+
+          <div class="new-session-controls">
+            <span class="chip-select">📁 omp-bot ▾</span>
+            <span class="chip-select mono">🌿 dev ▾</span>
+            <div class="seg-pill">
+              <span class="seg-opt active">在当前目录启动</span>
+              <span class="seg-opt">新建 Git 工作树</span>
+            </div>
+            <span class="micro-btn">⤓ 从终端导入历史会话</span>
+          </div>
+
+          <div class="composer-wrap" style="width:100%;max-width:700px">
+            <div class="lab-composer-shell" id="labComposerShell">
+              <div class="composer-inner">
+                <textarea class="composer-input" placeholder="输入开发任务，@ 引用文件或上下文，键入 / 唤起命令菜单（/plan、/btw、/goal、/schedule…）"></textarea>
+                <div class="composer-bar">
+                  <div class="composer-left">
+                    <span class="icon-btn sm">＋</span>
+                    <span class="perm-label">自动放行</span>
+                  </div>
+                  <div class="composer-right">
+                    <span class="model-meta"><span class="mono">claude-opus-4-7</span> <em class="think-accent" id="labThinkAccent">深度思考</em></span>
+                    <button class="send-prism-btn" id="labSendBtn">↑</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="composer-telemetry-bar mono">
+              <div class="telemetry-left">
+                <span class="ctx-meter"><span class="ctx-meter-fill" style="width:30%"></span></span>
+                <span>上下文 <strong>61.2K</strong> / 200K (30.6%) · 缓存命中 86%</span>
+              </div>
+              <div class="telemetry-right">
+                <span>本会话累计 <strong>148.6K</strong> tokens</span>
+                <span class="tele-sep">·</span>
+                <span class="cost-val" id="labCostVal">$1.42</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div class="lab-caption" id="labCaption"></div>
+
+    <script src="./light-lab.js"></script>
+  </body>
+</html>

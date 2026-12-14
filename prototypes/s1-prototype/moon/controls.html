@@ -1,0 +1,62 @@
+<!-- 任务只分空闲与运行中。点击触发的月冕是一次性动效，不改变任务状态。 -->
+<nav id="moonBar" aria-label="任务状态预览">
+  <div class="moon-hint" aria-live="polite"></div>
+  <div class="moon-tools">
+    <button data-state="idle" title="预览空闲状态（1）"><i>1</i>空闲</button>
+    <button data-state="running" title="预览运行中状态（2）"><i>2</i>运行中</button>
+    <span class="separator"></span>
+    <button id="moonPause" title="暂停月面（空格）" aria-label="暂停月面"><svg viewBox="0 0 20 20"><path d="M7 5v10m6-10v10"/></svg></button>
+    <button id="moonTune" title="调节月面" aria-label="调节月面" popovertarget="moonStudio"><svg viewBox="0 0 20 20"><path d="M3 6h3m4 0h7M3 14h7m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg></button>
+    <button id="moonHide" title="隐藏预览栏（H）" aria-label="隐藏预览栏"><svg viewBox="0 0 20 20"><path d="m5 8 5 5 5-5"/></svg></button>
+  </div>
+</nav>
+<button id="moonRestore" hidden title="显示预览栏（H）" aria-label="显示预览栏"><svg viewBox="0 0 20 20"><path d="m5 12 5-5 5 5"/></svg></button>
+<section id="moonStudio" popover aria-label="月面参数">
+  <div class="moon-title"><strong>月面参数</strong><button id="moonReset">恢复默认</button></div>
+  <label>辉光<input type="range" min="35" max="145" value="100" id="bloom"><output>100%</output></label>
+  <label>起伏<input type="range" min="30" max="150" value="100" id="relief"><output>100%</output></label>
+  <label>流速<input type="range" min="20" max="175" value="100" id="rate"><output>100%</output></label>
+  <div>色谱<input type="color" value="#20e6ff" aria-label="电青"><input type="color" value="#9362ff" aria-label="蓝紫"><input type="color" value="#ff48bd" aria-label="品红"></div>
+  <div>月尘种子<button data-seed="-1" aria-label="上一组">−</button><input id="moonSeed" type="number" min="1" max="999999" value="1960" aria-label="种子"><button data-seed="1" aria-label="下一组">＋</button><button data-seed="0">随机</button></div>
+  <div><button id="moonDemo">触发主坑动效</button><button id="moonSave">保存月面图</button></div>
+  <small>地形素材：<a href="https://svs.gsfc.nasa.gov/4720/" rel="noopener" target="_blank">NASA’s Scientific Visualization Studio</a><br>叠加程序生成的环形山，非实测复原。</small>
+</section>
+<style>
+  #moonBar, #moonRestore, #moonStudio { position:fixed; z-index:35; left:50%; transform:translateX(-50%); bottom:20px; color:#d5d4e0; font:12px/1.5 var(--font-sans); }
+  .moon-hint { text-align:center; font-size:11.5px; letter-spacing:.04em; margin:0 auto 9px; color:#d9d7e4; text-shadow:0 1px 4px #000,0 0 10px #000,0 0 20px #000; }
+  .moon-tools,#moonRestore,#moonStudio { background:rgba(15,14,24,.93); border:1px solid #ffffff24; backdrop-filter:blur(18px); box-shadow:0 6px 26px #0006,inset 0 1px #ffffff08; border-radius:14px; padding:5px; }
+  .moon-tools, .moon-tools button, #moonStudio>div,#moonStudio label { display:flex; align-items:center; gap:3px; white-space:nowrap; }
+  .moon-tools button, #moonStudio button { height:31px; padding:0 8px; justify-content:center; border-radius:9px; gap:7px; }
+  .moon-tools i { font:11px var(--font-mono); color:#9895ae; }
+  .moon-tools button:hover,#moonStudio button:hover,#moonRestore:hover { background-color:#ffffff0e; color:white; }
+  .moon-tools [aria-pressed=true] { background:#9362f42b; color:#fff; box-shadow:inset 0 0 0 1px #bd9aff47; }
+  .moon-tools [aria-pressed=true] i { color:#7aedff; }
+  .moon-tools .separator { height:16px; border-left:1px solid #ffffff26; margin:0 3px; }
+  #moonBar svg,#moonRestore svg { display:block; width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
+  #moonRestore { bottom:0; padding:5px 24px; opacity:0; border-radius:9px 9px 0 0; }
+  html[data-frozen] * { animation-play-state:paused !important; }
+  #moonRestore:hover, #moonRestore:focus-visible { opacity:1; }
+  #moonStudio { top:auto; bottom:98px; width:280px; max-height:calc(100dvh - 122px); padding:14px 17px; margin:0; }
+  #moonStudio>div,#moonStudio label { justify-content:space-between; gap:9px; height:36px; }
+  #moonStudio input { accent-color:#ad8fff; cursor:pointer; }
+  #moonStudio input[type=range] { width:145px; }
+  #moonStudio input[type=color], #moonStudio input[type=number], #moonStudio button { background:#ffffff0a; border:1px solid #ffffff16; border-radius:7px; height:26px; }
+  #moonStudio input[type=number] { width:64px; text-align:center; appearance:textfield; }
+  #moonStudio input[type=number]::-webkit-inner-spin-button { appearance:none; }
+  #moonStudio output { font:11px var(--font-mono); min-width:33px; text-align:right; }
+  #moonStudio small { display:block; color:#a6a2bb; padding-top:10px; font-size:10.5px; }
+  #moonStudio a { color:#b6b8df; }
+  #moonBar[hidden],#moonRestore[hidden],body:not(:has(.welcome-stage)) :is(#moonBar,#moonRestore), html:not([data-theme=dark]) :is(#moonBar,#moonRestore),html[data-particles=off] :is(#moonBar,#moonRestore) {display:none}
+  @media(max-height:665px) { #moonBar { bottom:8px; } .moon-hint { display:none; } .pi-hero-canvas { width:min(43vh,540px); } #moonStudio { bottom:62px; } }
+  @media(max-width:1100px) { .app-shell.dock-closed { grid-template-columns:0 minmax(0,1fr) 0; } .dock-closed .sidebar {visibility:hidden} .welcome-stage .composer-wrap {max-width:72vw !important} .new-session-controls {max-width:70vw;} }
+  @media(max-width:720px) { .welcome-stage {padding:0 14px 54px} .stage-header {padding-inline:12px} .header-right .os-toast-pill,.header-left .wt-chip,.new-session-controls .seg-pill,.new-session-controls .micro-btn, .composer-bar .model-meta { display:none; } .new-session-controls,.welcome-stage .composer-wrap {width:100%;max-width:100% !important} .new-session-controls {flex-wrap:nowrap} .new-session-controls select { min-width:0; } .pi-hero-canvas {width:min(86vw,420px)} .moon-tools {gap:0} .moon-tools button { padding:0 7px; font-size:12px; } .moon-tools i { display:none; } .moon-hint {font-size:10px} }
+  @media(max-width:1100px) {
+    .app-shell { transition:none; grid-template-rows:minmax(0,1fr) }
+    .dock-closed .sidebar { min-height:0; overflow:hidden }
+  }
+  @media(max-width:720px) and (min-height:640px) {
+    .welcome-stage {padding-bottom:24vh}
+    .pi-hero-canvas {width:min(82vw,45vh)}
+    .new-session-controls {justify-content:center}
+  }
+</style>
