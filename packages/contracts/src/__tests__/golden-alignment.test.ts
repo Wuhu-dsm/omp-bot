@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import golden from "../../../../docs/codespec/specs/v19.6.0-golden-snapshot.json" with {
+import golden from "../../../../docs/codespec/specs/v19.6.1-golden-snapshot.json" with {
   type: "json",
 };
 import type { ArtifactRef, ExtensionUIRequest, ProjectedSessionEvent } from "../index.js";
@@ -48,10 +48,10 @@ const groups = [
     2,
   ],
   [
-    "省略项",
+    "可选且不直接实现",
     EXTENSION_UI_OPTIONAL_OMITTED_S1,
     extension.optionalOmittedInS1.map(({ method }) => method),
-    1,
+    2,
   ],
   [
     "划出项",
@@ -102,7 +102,7 @@ const ask: ExtensionUIRequest = {
   ],
 };
 
-describe("v19.6.0 黄金契约", () => {
+describe("v19.6.1 黄金契约", () => {
   it.each(groups)("%s与快照双向零差集", (_name, actual, expected, count) => {
     const actualSet = new Set<string>(actual);
     const expectedSet = new Set<string>(expected);
@@ -346,6 +346,16 @@ describe("v19.6.0 黄金契约", () => {
 });
 
 describe("扩展交互语义", () => {
+  it("搜索助手只使用已有原语，不接受独立的搜索选择请求", () => {
+    const title = "选择候选";
+    expect(
+      validateExtensionUIRequest({ ...lease, primitive: "searchSelect", title }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "invalid_payload" },
+    });
+  });
+
   it("问答转聊天没有载荷；超时仍能提交推荐答案", () => {
     expect(validateExtensionUIRequest(roundTrip(ask)).ok).toBe(true);
     for (const result of [

@@ -8,7 +8,9 @@ const probe = fileURLToPath(new URL("./sdk-probe.ts", import.meta.url));
 test.each([
   ["workspace-live", "实时采纳未落节点拒写，真实投递后绑定正确轮次"],
   ["workspace-break", "宽松策略仍逐次批准，外写断链与许可内替换不落笔"],
-  ["workspace-child", "子 SDK 不可递归，真实文件操作继承父轮次和写入租约"],
+  ["workspace-child", "可用异模预设不改变子模型、审批、父轮次或后续父分支"],
+  ["workspace-auto", "自动等级已按父轮选为高时，合成委托不会退回模型默认等级"],
+  ["workspace-inherit", "历史显式继承不指定等级，子任务不得重选模型默认等级"],
   ["tools", "原生只读工具、审批、流终态、MCP 和隔离密钥"],
   ["queue", "队列事件、钉住和追问落盘"],
   ["schedules", "定时持久化、准确匹配、抢占中止及严格续接"],

@@ -27,6 +27,12 @@ import {
   moveManagedSession,
   openManagedSession,
 } from "../managed-storage.js";
+import {
+  activeModel,
+  assertActiveBranch,
+  confirmGuiFork,
+  recordStorageBranches,
+} from "./managed-storage-branch-fixture.js";
 
 const root = process.cwd();
 const guiRoot = join(root, "managed sessions");
@@ -292,8 +298,7 @@ async function qualifyWindowsStorage(): Promise<void> {
   const old = fileOf(session);
   assert.equal(dirname(old), sessionDirForCwd(ws, guiRoot));
   assert.equal(basename(dirname(old)), "-tmp-Primary Workspace");
-  session.appendModelChange("mock/default-role");
-  session.appendModelChange("mock/provider-test", "smol");
+  const prelude = recordStorageBranches(session);
   const spill = await session.saveArtifact("原生工件");
   assert.ok(spill);
   await session.flush();
@@ -306,11 +311,10 @@ async function qualifyWindowsStorage(): Promise<void> {
     ManagedStorageError,
   );
   assert.equal(readFileSync(old, "utf8"), bytes);
-  const resumed = await openManagedSession(
-    { ...config("main"), modelId: "mock/provider-test" },
-    live,
-  );
+  const resumed = await openManagedSession({ ...config("main"), modelId: activeModel }, live);
   assert.equal(fileOf(resumed), old);
+  assert.equal(readFileSync(old, "utf8"), bytes);
+  assertActiveBranch(resumed, prelude);
   await moveManagedSession(resumed, linked);
   const moved = fileOf(resumed);
   assert.equal(existsSync(old), false);
@@ -323,9 +327,15 @@ async function qualifyWindowsStorage(): Promise<void> {
   assert.equal(readFileSync(join(moved.slice(0, -6), "local", `${spill}.log`), "utf8"), "原生工件");
   await resumed.close();
 
-  const movedOpen = await openManagedSession(config("main", linked, moved), live);
+  const movedOpen = await openManagedSession(
+    { ...config("main", linked, moved), modelId: activeModel },
+    live,
+  );
   assert.equal(movedOpen.getCwd(), linked);
+  assertActiveBranch(movedOpen, prelude);
   await movedOpen.close();
+
+  await confirmGuiFork(config("fresh-fork"), moved, prelude, spill, live);
   const fork = await forkManagedSession(config("fresh-import"), external, live);
   const forkFile = fileOf(fork);
   assert.equal(fork.getHeader()?.parentSession, "external-probe");

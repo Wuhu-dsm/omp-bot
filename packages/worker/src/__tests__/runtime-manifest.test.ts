@@ -26,7 +26,7 @@ const golden: {
   };
 } = JSON.parse(
   readFileSync(
-    new URL("../../../../docs/codespec/specs/v19.6.0-golden-snapshot.json", import.meta.url),
+    new URL("../../../../docs/codespec/specs/v19.6.1-golden-snapshot.json", import.meta.url),
     "utf8",
   ),
 );
@@ -80,7 +80,7 @@ describe("validateManagedRuntimeManifest", () => {
     },
   );
 
-  it.each(["19.6.1", "^19.6.0", "~19.6.0", "*", "latest"])(
+  it.each(["19.6.0", "19.6.2", "^19.6.1", "~19.6.1", "*", "latest"])(
     "拒绝未精确锁定的 OMP 版本 %s",
     (version) => {
       const dependencies = { ...manifest.dependencies, [OMP_MAIN_PACKAGE]: version };
@@ -89,9 +89,9 @@ describe("validateManagedRuntimeManifest", () => {
         error: {
           code: "invalid_package_version",
           packageName: OMP_MAIN_PACKAGE,
-          expected: "19.6.0",
+          expected: "19.6.1",
           actual: version,
-          message: `受管清单中的 ${OMP_MAIN_PACKAGE} 必须精确锁定为 19.6.0`,
+          message: `受管清单中的 ${OMP_MAIN_PACKAGE} 必须精确锁定为 19.6.1`,
         },
       });
     },
@@ -113,7 +113,7 @@ describe("validateManagedRuntimeManifest", () => {
         error: {
           code: "missing_package",
           packageName: name,
-          expected: "19.6.0",
+          expected: "19.6.1",
           actual: null,
           message: `受管清单的 dependencies 缺少必需包 ${name}`,
         },
@@ -138,10 +138,10 @@ describe("validateManagedRuntimeManifest", () => {
   });
 
   it.each([
-    ["devDependencies", "^19.6.0"],
-    ["peerDependencies", "^19.6.0"],
-    ["devDependencies", "19.6.0"],
-    ["peerDependencies", "19.6.0"],
+    ["devDependencies", "^19.6.1"],
+    ["peerDependencies", "^19.6.1"],
+    ["devDependencies", "19.6.1"],
+    ["peerDependencies", "19.6.1"],
   ])("拒绝在 %s 声明 OMP 包，不论版本为 %s", (section, version) => {
     expect(
       validateManagedRuntimeManifest({
@@ -161,7 +161,7 @@ describe("validateManagedRuntimeManifest", () => {
   it.each([
     ["devDependencies", "npm:@oh-my-pi/pi-ai@latest", "disallowed_dependency_section"],
     ["peerDependencies", "npm:@oh-my-pi/pi-ai", "disallowed_dependency_section"],
-    ["dependencies", "npm:@oh-my-pi/pi-ai@19.6.0", "disallowed_package_alias"],
+    ["dependencies", "npm:@oh-my-pi/pi-ai@19.6.1", "disallowed_package_alias"],
     ["optionalDependencies", "npm:@oh-my-pi/pi-ai", "disallowed_package_alias"],
   ] as const)("拒绝在 %s 中通过非 OMP 键声明别名 %s", (section, spec, code) => {
     expect(
@@ -212,8 +212,8 @@ describe("validateManagedRuntimeManifest", () => {
         },
         targetNativeLeaf,
       });
-    expect(check("19.6.0")).toEqual({ ok: true });
-    expect(check("^19.6.0")).toMatchObject({
+    expect(check("19.6.1")).toEqual({ ok: true });
+    expect(check("^19.6.1")).toMatchObject({
       ok: false,
       error: { code: "invalid_package_version", packageName: targetNativeLeaf },
     });

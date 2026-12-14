@@ -3,6 +3,7 @@ import { basename, dirname } from "node:path";
 import {
   FileSessionStorage,
   SessionFileMissingError,
+  type SessionLine,
   type SessionStorageWriteOptions,
   type SessionStorageWriter,
   SessionWriteConflictError,
@@ -91,7 +92,7 @@ export class ManagedFileStorage extends FileSessionStorage {
 
   override writeLinesSync(
     file: string,
-    lines: readonly string[],
+    lines: readonly SessionLine[],
     options?: SessionStorageWriteOptions,
   ): void {
     this.fence.journal(file, true);
@@ -117,7 +118,7 @@ export class ManagedFileStorage extends FileSessionStorage {
 
   override async writeLinesAtomic(
     file: string,
-    lines: readonly string[],
+    lines: readonly SessionLine[],
     options?: WriteTextAtomicOptions,
   ): Promise<void> {
     this.fence.journal(file, true);

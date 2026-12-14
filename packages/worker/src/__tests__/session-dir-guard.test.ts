@@ -20,7 +20,7 @@ const golden: {
   };
 } = JSON.parse(
   readFileSync(
-    new URL("../../../../docs/codespec/specs/v19.6.0-golden-snapshot.json", import.meta.url),
+    new URL("../../../../docs/codespec/specs/v19.6.1-golden-snapshot.json", import.meta.url),
     "utf8",
   ),
 );

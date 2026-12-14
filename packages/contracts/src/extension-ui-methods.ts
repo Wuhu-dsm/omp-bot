@@ -25,8 +25,11 @@ export const EXTENSION_UI_SYNC_MIRRORED_GETTERS = Object.freeze([
   "getEditorText",
   "getToolsExpanded",
 ] as const);
-/** 第一阶段明确不提供的可选方法。 */
-export const EXTENSION_UI_OPTIONAL_OMITTED_S1 = Object.freeze(["openTerminal"] as const);
+/** 桌面宿主不直接实现的可选方法；上游搜索助手可通过已有的 select / input 原语降级。 */
+export const EXTENSION_UI_OPTIONAL_OMITTED_S1 = Object.freeze([
+  "openTerminal",
+  "searchSelect",
+] as const);
 /** 仅由终端界面实现的方法。 */
 export const EXTENSION_UI_TUI_OUT_OF_SCOPE = Object.freeze([
   "custom",

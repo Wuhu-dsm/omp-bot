@@ -18,13 +18,21 @@ const projectJson = join(plain.project, ".omp/settings.json");
 mkdirSync(plain.agent);
 mkdirSync(dirname(projectYaml));
 
-for (const version of ["1.0.0", "19.5.999", "19.6.0\r\n", "19.6.0-rc.1+native", "19.6.0+native"]) {
+for (const version of [
+  "1.0.0",
+  "19.5.999",
+  "19.6.0",
+  "19.6.1\r\n",
+  "19.6.1-rc.1+native",
+  "19.6.1+native",
+]) {
   writeFileSync(marker, version);
   verify(plain);
 }
 for (const version of [
   "20.0.0-rc.1",
-  "19.6.1",
+  "19.6.2",
+  "19.6.2-rc.1",
   "19.7.0",
   "999999999999999999999999.0.0",
   "",
@@ -49,8 +57,14 @@ writeFileSync(globalYaml, 'startup:\n  changelogMode: "off"\n');
 writeFileSync(projectYaml, 'edit:\n  mode: "replace"\n');
 writeFileSync(projectJson, '{"defaultProvider":"fixture"}');
 verify(plain);
-writeFileSync(globalYaml, "lastChangelogVersion: 19.7.0\n");
+for (const version of ["19.6.0", "19.6.1"]) {
+  writeFileSync(globalYaml, `lastChangelogVersion: ${version}\n`);
+  verify(plain);
+}
+writeFileSync(globalYaml, "lastChangelogVersion: 19.6.2\n");
 verify(plain, /config\.yaml.*高于/);
+writeFileSync(globalYaml, "lastChangelogVersion: 19.06.1\n");
+verify(plain, /config\.yaml.*格式无效/);
 writeFileSync(globalYaml, "{}\n");
 
 for (const [file, content, error] of [

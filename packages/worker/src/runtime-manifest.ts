@@ -1,7 +1,7 @@
 /** 受管 Bun 的最低版本。 */
 export const MANAGED_BUN_MIN_VERSION = "1.4.4";
 /** 受管 OMP 依赖统一锁定的版本。 */
-export const PINNED_OMP_VERSION = "19.6.0";
+export const PINNED_OMP_VERSION = "19.6.1";
 /** OMP SDK 主包。 */
 export const OMP_MAIN_PACKAGE = "@oh-my-pi/pi-coding-agent";
 /** 黄金快照中的全部同版本子包。 */

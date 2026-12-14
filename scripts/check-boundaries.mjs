@@ -12,7 +12,7 @@ import {
 } from "./boundary-ast.mjs";
 
 const SDK = "@oh-my-pi/";
-const SDK_VERSION = "19.6.0";
+const SDK_VERSION = "19.6.1";
 const INTERNAL = "@omp-bot/";
 const CONTRACTS = `${INTERNAL}contracts`;
 const CONTRACT_CONSUMERS = new Set(
@@ -26,7 +26,7 @@ const HOST_PACKAGES = new Map([
   [`${INTERNAL}web`, ["electron"]],
 ]);
 const NO_NODE_BUILTINS = new Set([CONTRACTS, `${INTERNAL}web`]);
-const GOLDEN_SNAPSHOT = "docs/codespec/specs/v19.6.0-golden-snapshot.json";
+const GOLDEN_SNAPSHOT = `docs/codespec/specs/v${SDK_VERSION}-golden-snapshot.json`;
 const SDK_RULE = "sdk-isolation";
 const HOST_RULE = "host-isolation";
 const WORKSPACE_RULE = "workspace-dependencies";

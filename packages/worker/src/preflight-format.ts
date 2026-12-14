@@ -1,10 +1,11 @@
 /** 仅检查锁定 OMP 配置的语法和兼容形状，不调用上游迁移器。 */
 import { JSONC, YAML } from "bun";
+import { PINNED_OMP_VERSION } from "./runtime-manifest.js";
 
 // 预发行版与同号正式版或旧版兼容；构建元数据不参与比较。
 const semver =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*))?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/;
-const lockedVersion = [19, 6, 0];
+const lockedVersion = PINNED_OMP_VERSION.split(".").map(Number);
 const explicitVersionKeys = ["version", "schemaVersion", "schema_version", "$schema"];
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -24,7 +25,7 @@ export function checkChangelogVersion(value: unknown): void {
   }
   for (const [index, maximum] of lockedVersion.entries()) {
     const version = Number(match[index + 1]);
-    if (version > maximum) throw new Error("变更日志版本高于受管版本 19.6.0");
+    if (version > maximum) throw new Error(`变更日志版本高于受管版本 ${PINNED_OMP_VERSION}`);
     if (version < maximum) return;
   }
 }

@@ -12,6 +12,14 @@ import { offlineReply } from "./offline-stream.js";
 /** 测试使用的静态目录模型；永远不访问它的真实服务。 */
 export const OFFLINE_MODEL_ID = "openai/gpt-4o-mini";
 
+/** 隔离的真实认证库只注入进程内测试凭据，不干预会话的角色或预设选择。 */
+export async function offlineAuth(agentDir: string): Promise<AuthStorage> {
+  const authStorage = await AuthStorage.create(getAgentDbPath(agentDir));
+  authStorage.keys.setRuntime("openai", "offline-fixture-no-network");
+  authStorage.keys.setRuntime("openrouter", "offline-fixture-no-network");
+  return authStorage;
+}
+
 /** 使用专用流和隔离凭据运行同一个受管适配器。 */
 export async function openOfflineAgent(
   config: ManagedSession,
@@ -22,9 +30,7 @@ export async function openOfflineAgent(
   inspect?: (result: CreateAgentSessionResult) => void,
   writes?: ManagedWriteChannel,
 ): Promise<ManagedAgent> {
-  const authStorage = await AuthStorage.create(getAgentDbPath(config.agentDir));
-  authStorage.keys.setRuntime("openai", "offline-fixture-no-network");
-  authStorage.keys.setRuntime("openrouter", "offline-fixture-no-network");
+  const authStorage = await offlineAuth(config.agentDir);
   return openSdkAgent(
     config,
     assertLive,

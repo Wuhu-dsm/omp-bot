@@ -3,6 +3,7 @@
     "paths": {
       "@oh-my-pi/pi-utils/*": ["./node_modules/@oh-my-pi/pi-utils/src/*.ts"],
       "@oh-my-pi/pi-agent-core/*": ["./node_modules/@oh-my-pi/pi-agent-core/src/*.ts"],
+      "@oh-my-pi/pi-catalog/*": ["./node_modules/@oh-my-pi/pi-catalog/src/*.ts"],
       "@oh-my-pi/pi-coding-agent/*": ["./node_modules/@oh-my-pi/pi-coding-agent/src/*.ts"],
       "@oh-my-pi/*": ["./node_modules/@oh-my-pi/*"]
     }

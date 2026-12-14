@@ -6,7 +6,6 @@ import {
   PromptDroppedError,
 } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionModelRestoreError } from "@oh-my-pi/pi-coding-agent/session/model-restore-error";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type {
   ManagedSession,
@@ -19,7 +18,7 @@ import type { ManagedWriteChannel } from "./channel.js";
 import { openManagedSession } from "./managed-storage.js";
 import { projectionContext } from "./projection-context.js";
 import { nativeScheduleId, readPromptInput, type SdkPromptInput } from "./sdk-prompt-input.js";
-import { prepareSdkSession, type SdkStreamInjection, sdkModelId } from "./sdk-session-options.js";
+import { prepareSdkSession, type SdkStreamInjection } from "./sdk-session-options.js";
 import { NativeTurnOwners, type PromptEvidence } from "./sdk-turn-owner.js";
 import { bindSdkUi } from "./sdk-ui.js";
 import { workspaceTaskRunner } from "./sdk-workspace-task.js";
@@ -359,10 +358,7 @@ export async function openSdkAgent(
     }
     result = await createAgentSession(prepared.options);
     const { session } = result;
-    const actual = sdkModelId(session.model);
-    if (prepared.expectedModelId !== undefined && actual !== prepared.expectedModelId) {
-      throw new SessionModelRestoreError(prepared.expectedModelId);
-    }
+    const actual = prepared.acceptModel(session.model);
     scope.attach(result);
     if (injection) {
       session.agent.streamFn = injection.streamFn;

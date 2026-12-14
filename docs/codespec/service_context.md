@@ -5,7 +5,7 @@
 ## 系统定位
 
 - **应用形态**：TypeScript 桌面端应用（本地客户端）。
-- **当前集成状态**：`S1-M2` 已接通 Windows x64 桌面、Node 控制面、受管 Bun、真实 OMP SDK 19.6.0 与 SQLite。普通开发终端与外部渠道尚未接入。
+- **当前集成状态**：`S1-M2` 已接通 Windows x64 桌面、Node 控制面、受管 Bun、真实 OMP SDK 与 SQLite。受管版本由 19.6.0 升级至 19.6.1，`dev` 例外放行，联验与遗留风险见 [Issue #1](https://github.com/Wuhu-dsm/omp-bot/issues/1#issuecomment-7710737080)。普通开发终端与外部渠道尚未接入。
 
 ## 周边交互清单
 
@@ -13,7 +13,7 @@
 
 | 方向 | 对象 | 协议 / 方式 | 负责模块 | 状态 |
 |---|---|---|---|---|
-| 本地核心执行器 | 受管 Bun（`>=1.4.4`）与 `@oh-my-pi/pi-coding-agent@19.6.0` | 独立子进程私有管道，按会话、租约代次、实例和方向从 0 编序；分级整帧预算与工件外置 | `packages/worker` + `runtime/bun-worker`，契约在 `packages/contracts` | 已落地（`S1-M1`） |
+| 本地核心执行器 | 受管 Bun（`>=1.4.4`）与 `@oh-my-pi/pi-coding-agent@19.6.1` | 独立子进程私有管道，按会话、租约代次、实例和方向从 0 编序；分级整帧预算与工件外置 | `packages/worker` + `runtime/bun-worker`，契约在 `packages/contracts` | 已落地（`S1-M1`） |
 | 开发终端 | 本机 Shell（`node-pty` + `xterm.js`） | 独立本地 PTY 会话（仅普通开发终端，不承担 GUI→TUI 切换） | `packages/daemon` + `apps/web` | 已锁定 / 待 `S1-M3` |
 | 本地服务接口 | `omp-botd`（Node 24） | `127.0.0.1` HTTP + SSE，严格校验 `Host`、`Origin` 和临时令牌。`POST /commands`；`GET /receipt`、`/events`、`/snapshot`，事件断档返回 409 要求重取快照 | `packages/daemon`、`packages/contracts` | 已落地（`S1-M1`） |
 | 本地持久化 | GUI 独立 JSONL + 共享 `~/.omp/agent/` + `omp-bot.sqlite` | Worker 独占会话写权；控制面持独立锁，确认 PID 退出，维护只读索引、投递和对账记录；SQLite WAL / Drizzle ORM | `packages/worker`、`packages/daemon` | 已落地（`S1-M1`） |

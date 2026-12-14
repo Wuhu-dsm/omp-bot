@@ -25,7 +25,9 @@
 | 操作系统 | 当前验证平台为 Windows x64，以下命令使用 PowerShell |
 | 应用运行时 | Node.js 24、pnpm 11.13.1 |
 | 执行运行时 | 独立的 Bun ≥ 1.4.4，已验证 1.4.5；需要 `bun.exe` 的绝对路径 |
-| OMP SDK | 已由受管依赖树锁定为 19.6.0，无需全局安装 OMP CLI |
+| OMP SDK | 受管依赖树精确锁定 19.6.1，无需全局安装 OMP CLI，不跟随终端版本自动切换；[升级联验与例外放行](https://github.com/Wuhu-dsm/omp-bot/issues/1#issuecomment-7710737080) |
+
+> **恢复旧会话前**：若删除了原聚合器模型并改用同名 `@host` 直连模型，请先恢复原配置，否则请求可能发往其他端点（[#2](https://github.com/Wuhu-dsm/omp-bot/issues/2)）。若账本没有模型身份且目录中存在 `x:low`、`x:low:high` 这类同名多层后缀，先核实原模型，避免误选（[#3](https://github.com/Wuhu-dsm/omp-bot/issues/3)）。
 
 ### 2. 安装两套依赖
 
@@ -93,7 +95,7 @@ pnpm verify
 | `pnpm typecheck` | 六套生产配置和一套测试配置的 TypeScript 严格检查 |
 | `pnpm test` | 运行 Vitest 单元测试及真实进程集成测试 |
 | `pnpm probe:memory` | 单独测量 Windows 下源码与预打包、`--smol`、空闲 GC 对内存的影响 |
-| `pnpm probe:upgrade` | 单独对比 SDK 19.0.0 与 19.6.0；默认下载旧版，也可用 `OMP_BOT_PROBE_DIR` 指向已安装旧版的独立目录 |
+| `pnpm probe:upgrade` | 对比 19.6.0 → 19.6.1 的导出、离线续接和旧缓存拒绝；默认从 Git 提交 `f9ca5cf` 取旧清单和锁并临时冻结安装。浅克隆或离线时用 `OMP_BOT_PROBE_DIR` 指向已安装 19.6.0 的独立运行时目录 |
 
 ## 常见问题
 

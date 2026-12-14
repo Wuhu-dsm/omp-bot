@@ -12,6 +12,9 @@
       "@oh-my-pi/pi-agent-core/*": [
         "../../runtime/bun-worker/node_modules/@oh-my-pi/pi-agent-core/dist/types/*.d.ts"
       ],
+      "@oh-my-pi/pi-catalog/*": [
+        "../../runtime/bun-worker/node_modules/@oh-my-pi/pi-catalog/dist/types/*.d.ts"
+      ],
       "@oh-my-pi/pi-coding-agent/*": [
         "../../runtime/bun-worker/node_modules/@oh-my-pi/pi-coding-agent/dist/types/*.d.ts"
       ],

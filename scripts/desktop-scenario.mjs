@@ -98,6 +98,12 @@ export async function exerciseWorkbench({ app, page, db, project, output }) {
     .waitFor();
   const id = await current();
   assert(id);
+  const sessionRow = db.prepare(
+    "SELECT model_id, session_file FROM runtime_sessions WHERE session_id=?",
+  );
+  const initial = sessionRow.get(id);
+  assert.equal(initial.model_id, "openai/gpt-5");
+  assert(initial.session_file);
   await shot("03-stream");
   await send("请优先说明草稿恢复。", "插话");
   await history
@@ -237,7 +243,15 @@ export async function exerciseWorkbench({ app, page, db, project, output }) {
   assert.equal(count(), attempts + 1);
   assert.equal(await settled("send_prompt"), "completed");
   assert.equal(status("file_write"), "outcome_unknown");
-  console.log("追问入队与落笔分账、未知结果重连不重投、独立新请求通过");
+  assert.deepEqual(sessionRow.get(id), initial, "断线后必须恢复原文件与预设模型");
+  const presets = readFileSync(initial.session_file, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((entry) => entry.type === "model_preset");
+  assert.equal(presets.length, 1, "冷恢复不能重复绑定已记录的预设");
+  assert.equal(presets[0].preset, "work");
+  console.log("默认预设、追问入队与落笔分账、未知结果重连不重投、独立新请求通过");
 
   await end();
   await send("持续输出，等待控制面重建。");
