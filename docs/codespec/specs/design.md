@@ -2,12 +2,14 @@
 
 > 面向 AI Agent 与开发者的精简架构基线。本文件仅描述已落地实现或已确认锁定的架构基线，不臆测未实现模块。
 
+查阅当前代码请从[技术分层架构与实现](../../architecture.md)进入，内含运行时分层图、命令时序、数据写入权与故障恢复路径。下文的已锁定选型还包含后续里程碑，不能视作全部已实现。
+
 ## 1. 当前架构状态
 
 - **已锁定技术基线**：详见 [ADR-001：核心技术选型锁定记录](../../adr/0001-core-tech-stack.md)（`D1–D7`，`D3-B` 独立受管 Bun SDK + `v19.6.0` 验收基线 + 方案二配置共用与会话隔离）。
-- **已落地实现（`S1-M0` 已归档）**：Monorepo 五包单向拓扑、独立受管 Bun 清单、6 套生产 + 1 套测试 `tsconfig`、静态架构守卫、三端契约及清单/分桶纯函数。M0 只验证离线契约；`S1-M1` 接入真实运行时、进程通信和持久化。
+- **已落地实现（至 `S1-M1`）**：五包单向拓扑、独立 Bun 依赖轨、6+1 套类型检查、静态守卫和三端契约。Node 24 与受管 Bun 通过私有管道通信，已落地共享配置预检、会话单写者、SQLite WAL、按需调度与 HTTP/SSE。桌面宿主和工作台仍属后续范围。
 
-## 2. 已锁定架构选型基线（ADR-001 + Q1–Q5 + S1-M0 落地结构）
+## 2. 已锁定架构选型基线（ADR-001 + Q1–Q5 + S1-M1 落地结构）
 
 1. **桌面运行框架与进程模型（`D1-1` / `D2-R2` / `D2-M1`）**：
    - Electron 44/45 薄壳（锁定通过 Windows 安装门禁的 45 安全补丁版），**Windows x64 安装包先行**，macOS（`arm64`/`x64`）与 Linux 按同门禁后续开放。
@@ -35,8 +37,8 @@
 | 模块路径 | 包名 / 角色 | 编译配置 | 核心职责与入口 |
 |---|---|---|---|
 | `packages/contracts` | `@omp-bot/contracts` | `packages/contracts/tsconfig.json`（宿主无关，`types: []`） | 三端唯一跨进程契约与零外部依赖纯函数校验器：`src/index.ts`（出口）、`validators.ts`、`artifacts.ts`、`events.ts` / `session-events.ts` / `message-events.ts`、`extension-ui.ts`、`outcomes.ts`、`worker-lifecycle.ts`、`lease.ts`、`session-meta.ts`、`ui-protocol.ts` |
-| `packages/worker` | `@omp-bot/worker` | `packages/worker/tsconfig.json`（`ES2024` / `Bundler`） | 唯一允许导入 `@oh-my-pi/*` 的受管 Bun 防腐层：`src/runtime-manifest.ts`（受管清单自检）、`src/session-dir-guard.ts`（规范化分桶与必填双根守卫）、`src/index.ts`（`S1-M1` 接入真实 SDK） |
-| `packages/daemon` | `@omp-bot/daemon` | `packages/daemon/tsconfig.json`（Node 24 / `NodeNext`） | Node 24 `omp-botd` 控制面骨架：`src/index.ts`（`S1-M1` 落地 HTTP/WS、SQLite、独立 OS 锁与单调度源） |
+| `packages/worker` | `@omp-bot/worker` | `packages/worker/tsconfig.json`（`ES2024` / `Bundler`） | `src/main.ts`、`worker-host.ts` 接入私有管道；`preflight-*`、`sdk-environment.ts` 先于 SDK；`managed-storage*`、`sdk-adapter.ts` 管理会话；`projection*`、`artifact-store.ts` 投影事件与工件 |
+| `packages/daemon` | `@omp-bot/daemon` | `packages/daemon/tsconfig.json`（Node 24 / `NodeNext`） | `src/main.ts`、`control.ts` 可信宿主入口；`loopback*`、`event-feed.ts` 服务客户端；`writer-lock.ts`、`supervisor.ts` 管理写者；`operations.ts`、`scheduler.ts`、`store*` 记账、唤醒与对账 |
 | `apps/web` | `@omp-bot/web` | `apps/web/tsconfig.json`（DOM / `Bundler`） | 前端工作台渲染层骨架：`src/index.ts`（`S1-M2` 落地 React 19 UI） |
 | `apps/desktop` | `@omp-bot/desktop` | `tsconfig.main.json`（Node 24）+ `tsconfig.preload.json`（DOM，`types: []`） | Electron 44/45 薄壳骨架：`src/main/index.ts`、`src/preload/bridge.d.ts`、`src/preload/index.ts` |
 | `runtime/bun-worker` | `@omp-bot/bun-worker-runtime` | 独立目录（脱离 `pnpm-workspace.yaml`） | 主包、11 子包和 `win32-x64` 原生叶子包必需，其余 5 个平台叶子包可选；均精确锁定 `19.6.0`，不得跨依赖段重复或使用 SDK 别名。`S1-M1` 生成并锁定 `bun.lock` |
@@ -51,6 +53,15 @@
 | `pnpm typecheck` | 逐一校验全部 6 套生产 `tsconfig` 与 `tsconfig.test.json` |
 | `pnpm test` | 执行 `vitest run` 运行 `packages/**`、`apps/**`、`scripts/**` 全部测试 |
 | `pnpm verify` | 顺序执行 `check:boundaries` + `lint` + `typecheck` + `test` 完整门禁 |
+| `pnpm daemon` | 由可信宿主以私有管道启动，握手信息不得进入普通终端或日志 |
+| `pnpm probe:upgrade` | 以同一入口对比隔离的 19.0.0、19.6.0 导出与原生离线回合 |
+| `pnpm probe:memory` | Windows x64 下对比源码、预打包、`--smol` 与空闲 GC 前后进程指标 |
+
+### 3.3 运行时边界与恢复
+
+1. 控制面持有独立 SQLite 文件锁；`node:sqlite` + Drizzle 的业务库启用 WAL。会话索引持久化来源、导入边界、路径、路由、租约代次及 PID；操作与逐条定时投递意图在同一事务提交。只索引原生 JSONL，另存差异、事件水位与迟到回执，不复制会话正文。
+2. `managed-runtime.ts` 的初始化、就绪与调度消息仅走私有管道。获得授权、通过预检后才加载 SDK。Worker 使用源码 + `--smol`，避免打包破坏原生按需线程；在安全空闲边界执行 GC。新进程预留至少 512 MiB 物理内存和 1,280 MiB 提交额度，启动中的槽逐个计入。
+3. 会话保留位串行化唤醒、定时增删和投递；普通用户回合可插话，中止不等待投递结束。投递只有在原生接纳、对应回合正常终止且持久化后才成功。重启先裁决悬挂意图、推进事件断点，遗留进程退出确认后再重扫定义，不能用锁释放代替写者退出。
 
 ## 4. 修订记录
 
@@ -60,3 +71,4 @@
 | 2026-12-14 | `ADR-001` 定稿（`D3-B` + 方案二） | 锁定 `D1–D7` 全套技术选型、首个验收基线 `v19.6.0`、方案二会话隔离与 P1–P5 前置探针门禁 |
 | 2026-12-14 | 步骤 2 原型定稿 & 路线图建立 | 回写 Q1–Q5 交互/视觉定稿、Q4 内存闭环与 [开发路线图](../../roadmap.md) |
 | 2026-12-14 | `S1-M0` 验收归档（`2026-12-14-s1-m0-workspace-scaffold`） | 合入五包 Monorepo 拓扑、6+1 套编译配置、`runtime/bun-worker` 双轨清单、TS 6.0.3 AST 守卫、模块索引与已验证根脚本 |
+| 2026-12-14 | `S1-M1` 验收归档 | 合入受管 SDK、控制面、持久化与恢复设计，见[验收记录](../changes/archives/2026-12-14-s1-m1-managed-runtime/validation.md) |

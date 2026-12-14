@@ -1,11 +1,12 @@
 {
-  "extends": "./tsconfig.base.json",
+  "extends": "./packages/worker/tsconfig.json",
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "lib": ["ES2024"],
-    "types": ["node"]
+    "types": ["node", "bun"]
   },
+  "exclude": ["**/node_modules/**", "**/dist/**"],
   "include": [
     "packages/**/__tests__/**/*.ts",
     "packages/**/*.test.ts",

@@ -6,7 +6,7 @@
 
 - **项目名称**：`omp-bot`
 - **产品形态**：TypeScript 桌面端应用（OMP 开发工作台）
-- **当前版本阶段**：`S1-M0`（Monorepo 脚手架、静态边界守卫与三端跨进程契约）已归档。阶段放行状态以[开发路线图](../../roadmap.md)为准。
+- **当前版本阶段**：`S1-M1` 双层运行时已归档。阶段放行状态以[开发路线图](../../roadmap.md)为准。
 
 ## 2. 已实现能力清单
 
@@ -16,8 +16,10 @@
 | **S1-M0** | 基于 `typescript@6.0.3` Compiler API 的 5 类静态架构守卫 | `scripts/check-boundaries.mjs`、`scripts/boundary-ast.mjs` | ✅ 已通过守卫与编译隔离测试 |
 | **S1-M0** | `@omp-bot/contracts` 三端跨进程契约与纯函数校验器 | `packages/contracts/src/**`（对照永久快照 `docs/codespec/specs/v19.6.0-golden-snapshot.json`） | ✅ 已通过契约与黄金差集测试 |
 | **S1-M0** | 受管运行时清单自检与规范化路径分桶守卫纯函数 | `packages/worker/src/{runtime-manifest,session-dir-guard}.ts` | ✅ 已通过清单测试与 9 组路径黄金向量 |
+| **S1-M1** | 共享配置预检、独立会话写入、真实 SDK 对话与工具投影 | `packages/worker/src`、`runtime/bun-worker` | 已通过隔离进程验证 |
+| **S1-M1** | 本机 HTTP/SSE、租约、操作与投递账本、按需唤醒 | `packages/daemon/src`、`packages/contracts/src/managed-runtime.ts` | 已通过重启、故障与并发验证 |
 
-## 3. 已合入业务与契约规格（S1-M0 基线）
+## 3. 已合入业务与契约规格（至 S1-M1）
 
 ### 3.1 工作区模块边界、受管清单与编码红线
 
@@ -49,9 +51,16 @@
 1. 规范化分桶纯函数接收已规范化 `canonicalCwd`/`canonicalHomeDir`/`canonicalTempDir` 与**必填** `guiSessionsRoot` / `defaultTuiSessionsRoot`，逐字节对齐 `session-paths.ts:96–175` 9 组 Windows/POSIX 黄金向量，并拒绝双根重合/包含或 `..` 路径穿越（真实 FS `realpath`/junction 守卫在 `S1-M1` 写入前叠加执行）。
 2. 会话元数据记录 `canonicalCwd`、`encodedDirName`、`modelId` 与来源 `gui_native | imported_from_tui | forked_from_gui`。导入与历史分叉默认 `inheritedSchedulesPolicy = "disabled_until_reconfirmed"`，只有用户重新确认并持久化有效的 `schedulesReconfirmedAt` 才能激活继承任务。导入边界节点及之前无桌面快照，禁止还原文件（`pre_import_no_snapshot`）。
 
+### 3.4 受管运行时与写入裁决
+
+- 配置、认证数据库或模型格式不兼容时，在导入 SDK 前拒绝启动，不允许自动迁移。GUI 会话使用独立物理根；恢复必须匹配原会话、项目和模型路由，无法证明时不另建会话。仅开放 `read`、`grep`、`glob` 工具。审批限定当前活请求的一次答复，拒绝、取消或断线不能升级权限。
+- 只有控制面能授予写租约。应用锁、会话锁与写者存活证明分离；锁后端失效、旧进程未确认退出时不可写。默认最多 3 个活动槽，含启动中和遗留进程；按可用物理内存及 Windows 提交余量同时准入。只保留一个安全空闲热槽，30 秒回收。冷历史、轮次差异和单纯等待定时均不要求驻留 Worker。
+- 副作用先记意图再发命令。重复请求不重复执行；断联时在途操作记 `outcome_unknown`，后到证据不覆盖裁决，须可信宿主核对。事件断档或重启时客户端重新取得完整快照，按水位续接。工具结果的 `content`、`details` 同时纳入 4 KiB 整帧上限，禁止以内层字段大小代替最终 JSON 字节数。
+- 原生定时定义仅由 Worker 添加或取消。控制面按会话、定时 ID 与投递代次唯一记账；忙则等待，每条单独投递。成功且账本落地才清理定义，崩溃不重投、不连带丢弃后续到期项。导入或分叉继承的定义须显式重新确认，不能和原会话同时触发。
+
 ## 4. 待续里程碑基线索引
 
-- **全周期路线图**：[docs/roadmap.md](../../roadmap.md)（下一步：`S1-M1` 双层运行时、非 OMP 独立 OS 锁、`/schedule` 单调度源与内存闭环）
+- **全周期路线图**：[docs/roadmap.md](../../roadmap.md)（下一步：`S1-M2` 主工作台、实时对话与单轮文件前镜像）
 - **S1 业务边界与 Q1–Q5 原型定稿**：[docs/s1-workbench-boundaries.md](../../s1-workbench-boundaries.md)
 - **能力靠齐与排期清单**：[docs/research/v19.6.0-sdk-parity-and-scope.md](../../research/v19.6.0-sdk-parity-and-scope.md)
 - **领域共同语言**：[docs/CONTEXT.md](../../CONTEXT.md)
@@ -63,3 +72,4 @@
 | 2026-12-13 | 仓库初始化（`dev`） | 建立 `omp-bot` 初始规格基线，确认项目定位为 TypeScript 桌面端应用 |
 | 2026-12-14 | S1 原型定稿 & 路线图建立 | 索引已锁定的 S1 业务边界、Q1–Q5 原型定稿与路线图 |
 | 2026-12-14 | `S1-M0` 验收归档（`2026-12-14-s1-m0-workspace-scaffold`） | 合入五包边界、AST 静态守卫、`v19.6.0` 36+13+8 三端契约、分级整帧预算、操作裁决、四态机与规范化分桶守卫已实现规格 |
+| 2026-12-14 | `S1-M1` 验收归档 | 受管会话、单写者、回环重连、定时投递与资源准入 |

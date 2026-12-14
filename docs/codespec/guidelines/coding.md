@@ -1,6 +1,6 @@
 # 编码规范（Coding Guidelines）
 
-> 面向 `omp-bot`（TypeScript 桌面端应用）的工程编码规范，已同步 `S1-M0` 落地的实际工具链与静态门禁。
+> 面向 `omp-bot`（TypeScript 桌面端应用）的工程编码规范，已同步至 `S1-M1`。
 
 ## 1. TypeScript 基础原则
 
@@ -17,6 +17,9 @@
 - **Preload 与宿主无关包零 Node 红线**：`apps/desktop/src/preload/**`（完整可达依赖闭包）、`packages/contracts/src/**` 与 `apps/web/src/**` 严禁导入 Node 内置模块，且 Preload 与 `contracts` 严禁引用 Node 全局自由标识符（`Buffer`、`process` 等）。
 - **单文件上限 400 行**：`{packages,apps}/*/src/**/*.{ts,tsx,mts,cts}` 下所有非测试、非 `*.d.ts` 源码单文件不超过 400 行；无状态纯函数独立拆文件。
 - **敏感凭据与跨平台**：严禁将密钥、Token 或真实隐私路径写入代码/测试/文档；路径与子进程逻辑显式兼容 Windows 与 POSIX。
+
+- **受管运行时**：使用 `OMP_BOT_BUN` 绝对路径和独立 `bun.lock`，不回退系统 Bun，不自动安装 SDK。首次 SDK 导入必须晚于配置预检和受管环境初始化。写入前验证物理归属，拒绝越界、别名和写者身份不明的路径。
+- **跨进程副作用**：控制面先记意图再派发；Worker 不启动原生定时器。未确认退出不得重授，已发但无终态不得自动重试。通信按最终序列化 UTF-8 整帧计费，投影失败不得报成功，原文与凭证不得进入日志。
 
 ## 3. 代码检查工具链（已验证可用）
 

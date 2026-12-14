@@ -13,7 +13,8 @@
   - ✅ 步骤 1b：Windows 受管 Bun `1.4.5` + `v19.6.0` SDK 强制探针 `P1–P5` 全通过
   - ✅ 步骤 2：S1 交互细节拷打（Q1–Q5）与高保真可交互原型定稿（本地设计参考 `attachments/s1-prototype/`）
   - ✅ **`S1-M0` 已完成并归档**：Monorepo 五包骨架、6+1 套 `typescript@6.0.3` 严格编译配置、`runtime/bun-worker/package.json` 精确锁清单、AST 静态边界守卫、`@omp-bot/contracts` 三端契约与 `packages/worker` 清单/路径守卫均已落地并通过 `pnpm verify`。
-  - **当前节点**：`S1-M0` 归档后补充代码双审已达三轮上限，末轮审批消费校验修复待用户裁决；`S1-M1` 尚未放行。
+  - **放行记录**：`S1-M0` 三轮代码双审结束，末轮修复经用户裁决接受，未追加复审。
+  - **当前节点**：`S1-M1` 双层运行时已归档。第 2 轮 Astra、Grok 均无残余 P0/P1，明确放行；见[验收记录](./codespec/changes/archives/2026-12-14-s1-m1-managed-runtime/validation.md)。下一步为 `S1-M2` 主工作台。
 
 ---
 
@@ -61,7 +62,7 @@ flowchart LR
   - 全仓 `check:boundaries`、Biome `lint`、五宿主 `typecheck` 与全量 Vitest（含 `scripts/__tests__` 边界反例与黄金快照差集）全绿，冷跑总耗时 ≤15 秒；
   - 按 [代码双审规则](../AGENTS.md#5-开发工作流) 放行后，同步全量 `spec.md`、`design.md`、`service_context.md`、`coding.md`、`unittest.md`、`AGENTS.md`、`README.md` 并归档变更。
 
-### S1-M1：双层运行时、会话隔离与内存闭环
+### S1-M1：双层运行时、会话隔离与内存闭环（已完成并归档）
 
 - **依赖**：`S1-M0`
 - **核心交付**：

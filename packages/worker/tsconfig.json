@@ -4,7 +4,19 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "lib": ["ES2024"],
-    "types": []
+    "types": ["bun"],
+    "paths": {
+      "@oh-my-pi/pi-utils/*": [
+        "../../runtime/bun-worker/node_modules/@oh-my-pi/pi-utils/dist/types/*.d.ts"
+      ],
+      "@oh-my-pi/pi-agent-core/*": [
+        "../../runtime/bun-worker/node_modules/@oh-my-pi/pi-agent-core/dist/types/*.d.ts"
+      ],
+      "@oh-my-pi/pi-coding-agent/*": [
+        "../../runtime/bun-worker/node_modules/@oh-my-pi/pi-coding-agent/dist/types/*.d.ts"
+      ],
+      "@oh-my-pi/*": ["../../runtime/bun-worker/node_modules/@oh-my-pi/*"]
+    }
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/__tests__/**", "src/**/*.test.ts", "src/**/*.test.tsx"]

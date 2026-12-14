@@ -12,11 +12,16 @@
     "lint": "biome check .",
     "typecheck": "tsc -p packages/contracts/tsconfig.json && tsc -p packages/worker/tsconfig.json && tsc -p packages/daemon/tsconfig.json && tsc -p apps/web/tsconfig.json && tsc -p apps/desktop/tsconfig.main.json && tsc -p apps/desktop/tsconfig.preload.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
+    "daemon": "node --import tsx packages/daemon/src/main.ts",
+    "probe:memory": "node --import tsx scripts/probe-runtime.mjs memory",
+    "probe:upgrade": "node scripts/probe-runtime.mjs upgrade",
     "verify": "pnpm check:boundaries && pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@types/bun": "1.4.5",
     "@types/node": "24.19.5",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

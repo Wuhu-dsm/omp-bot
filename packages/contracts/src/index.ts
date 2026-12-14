@@ -2,6 +2,7 @@ export * from "./artifacts.js";
 export * from "./events.js";
 export * from "./extension-ui.js";
 export * from "./lease.js";
+export * from "./managed-runtime.js";
 export * from "./outcomes.js";
 export type { RendererChatCommand, SessionCommand, SessionPrompt } from "./session-commands.js";
 export { isSideEffectSessionCommand } from "./session-commands.js";

@@ -1,0 +1,211 @@
+/** 受管进程专用协议。初始化和定时修改不属于渲染端可请求的会话命令。 */
+import { validateWireFrameBudget } from "./artifacts.js";
+import type { ExtensionUIResponseContext } from "./extension-ui.js";
+import {
+  type DaemonToWorkerFrame,
+  type SessionLeaseHeader,
+  validateDaemonToWorkerFrame,
+  validateLeaseHeader,
+  validateWorkerToDaemonFrame,
+  type WorkerToDaemonFrame,
+} from "./lease.js";
+import { isOperationIdentity, type OperationIdentity } from "./outcomes.js";
+import {
+  fail,
+  hasOnlyKeys,
+  isNonEmptyString,
+  isPositiveInt,
+  isRecord,
+  ok,
+  type ValidationResult,
+} from "./validators.js";
+
+/** 宿主绑定的会话位置；物理路径由受管进程在写入前复核。 */
+export interface ManagedSession {
+  /** GUI 会话身份。 */
+  readonly sessionId: string;
+  /** 规范化工作目录。 */
+  readonly cwd: string;
+  /** 共用的个人配置根。 */
+  readonly agentDir: string;
+  /** 工作台独立会话根。 */
+  readonly guiRoot: string;
+  /** 当前会话的私有工件目录。 */
+  readonly artifactDir: string;
+  /** 恢复文件；仅新建时为空。 */
+  readonly sessionFile: string | null;
+  /** 恢复时须匹配的模型标识。 */
+  readonly modelId: string | null;
+}
+
+/** 定时定义的用户修改与投递成功后的内部清理具有不同的操作身份。 */
+export type ScheduleMutation =
+  | {
+      /** 新增一次性提醒。 */
+      readonly type: "add_schedule";
+      /** 到期发送的提示。 */
+      readonly text: string;
+      /** 到期时间戳，单位为毫秒。 */
+      readonly dueAt: number;
+    }
+  | {
+      /** 删除待发定义或清理已确认投递的定义。 */
+      readonly type: "cancel_schedule" | "clear_delivered";
+      /** 原生会话内的十进制编号。 */
+      readonly scheduledPromptId: string;
+    };
+
+/** 除原有协议外，只有可信控制面可以绑定会话或修改定时定义。 */
+export type ManagedDown =
+  | DaemonToWorkerFrame
+  | (SessionLeaseHeader & {
+      /** 仅允许从控制面下发。 */
+      readonly direction: "daemon_to_worker";
+    } & (
+        | {
+            /** 持久化写者身份后才允许发送的首帧。 */
+            readonly type: "initialize";
+            /** 与本次租约一一绑定的工作目录和会话。 */
+            readonly session: ManagedSession;
+          }
+        | (OperationIdentity & {
+            /** 已持久化意图的定义修改。 */
+            readonly type: "schedule_mutation";
+            /** 交由原生调度存储执行的操作。 */
+            readonly command: ScheduleMutation;
+          })
+      ));
+
+/** 受管运行时的启动回执与只读索引失效通知。 */
+export type ManagedUp =
+  | WorkerToDaemonFrame
+  | (SessionLeaseHeader & {
+      /** 仅允许从受管进程上报。 */
+      readonly direction: "worker_to_daemon";
+    } & (
+        | {
+            /** 已通过兼容性检查且持有匹配的会话。 */
+            readonly type: "ready";
+            /** 实际持久化的会话文件。 */
+            readonly sessionFile: string;
+            /** 本次恢复的模型标识。 */
+            readonly modelId: string | null;
+          }
+        | {
+            /** 快照已写入，控制面应重新读取。 */
+            readonly type: "schedules_changed";
+          }
+        | {
+            /** 不得继续派发本租约的操作。 */
+            readonly type: "startup_failed";
+            /** 不泄露本机路径或配置内容的阻断原因。 */
+            readonly code: "incompatible_session_readonly" | "session_readonly_quarantined";
+          }
+      ));
+
+const headerKeys = ["type", "sessionId", "leaseEpoch", "workerInstanceId", "direction", "seq"];
+
+/** 只接纳原生调度器可以无损表示的编号和时间。 */
+export function isScheduleMutation(value: unknown): value is ScheduleMutation {
+  if (!isRecord(value)) return false;
+  if (value.type === "add_schedule") {
+    return (
+      hasOnlyKeys(value, "type", "text", "dueAt") &&
+      isNonEmptyString(value.text) &&
+      isPositiveInt(value.dueAt) &&
+      value.dueAt <= 8_640_000_000_000_000
+    );
+  }
+  return (
+    (value.type === "cancel_schedule" || value.type === "clear_delivered") &&
+    hasOnlyKeys(value, "type", "scheduledPromptId") &&
+    typeof value.scheduledPromptId === "string" &&
+    /^[1-9]\d*$/.test(value.scheduledPromptId) &&
+    isPositiveInt(Number(value.scheduledPromptId))
+  );
+}
+
+function validSession(value: unknown, sessionId: string): boolean {
+  return (
+    isRecord(value) &&
+    value.sessionId === sessionId &&
+    hasOnlyKeys(
+      value,
+      "sessionId",
+      "cwd",
+      "agentDir",
+      "guiRoot",
+      "artifactDir",
+      "sessionFile",
+      "modelId",
+    ) &&
+    [value.cwd, value.agentDir, value.guiRoot, value.artifactDir].every(isNonEmptyString) &&
+    (value.sessionFile === null || isNonEmptyString(value.sessionFile)) &&
+    (value.modelId === null || isNonEmptyString(value.modelId))
+  );
+}
+
+/** 原有命令仍由原校验器核验审批上下文，不从扩展入口绕过。 */
+export function validateManagedDown(
+  value: unknown,
+  context?: ExtensionUIResponseContext,
+): ValidationResult<ManagedDown> {
+  if (!isRecord(value) || (value.type !== "initialize" && value.type !== "schedule_mutation")) {
+    return validateDaemonToWorkerFrame(value, context);
+  }
+  const header = validateLeaseHeader(value);
+  if (!header.ok) return header;
+  const valid =
+    value.type === "initialize"
+      ? value.seq === 0 &&
+        hasOnlyKeys(value, ...headerKeys, "session") &&
+        validSession(value.session, header.value.sessionId)
+      : isOperationIdentity(value) &&
+        value.operationKind.hasSideEffect &&
+        isScheduleMutation(value.command) &&
+        value.operationKind.type === value.command.type &&
+        hasOnlyKeys(
+          value,
+          ...headerKeys,
+          "operationId",
+          "clientRequestId",
+          "targetSummary",
+          "operationKind",
+          "command",
+        );
+  if (!valid || value.direction !== "daemon_to_worker")
+    return fail("invalid_payload", "受管下行帧不合法");
+  const budget = validateWireFrameBudget(value);
+  return budget.ok ? ok(value as unknown as ManagedDown) : budget;
+}
+
+/** 校验绑定与索引通知帧，业务回执继续使用原租约契约。 */
+export function validateManagedUp(value: unknown): ValidationResult<ManagedUp> {
+  if (!isRecord(value)) return fail("invalid_payload", "受管上行帧不合法");
+  let valid: boolean;
+  switch (value.type) {
+    case "ready":
+      valid =
+        hasOnlyKeys(value, ...headerKeys, "sessionFile", "modelId") &&
+        isNonEmptyString(value.sessionFile) &&
+        (value.modelId === null || isNonEmptyString(value.modelId));
+      break;
+    case "schedules_changed":
+      valid = hasOnlyKeys(value, ...headerKeys);
+      break;
+    case "startup_failed":
+      valid =
+        hasOnlyKeys(value, ...headerKeys, "code") &&
+        (value.code === "incompatible_session_readonly" ||
+          value.code === "session_readonly_quarantined");
+      break;
+    default:
+      return validateWorkerToDaemonFrame(value);
+  }
+  const header = validateLeaseHeader(value);
+  if (!header.ok) return header;
+  if (!valid || value.direction !== "worker_to_daemon")
+    return fail("invalid_payload", "受管上行帧不合法");
+  const budget = validateWireFrameBudget(value);
+  return budget.ok ? ok(value as unknown as ManagedUp) : budget;
+}

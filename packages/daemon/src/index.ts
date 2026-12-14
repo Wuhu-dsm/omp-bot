@@ -1,12 +1,13 @@
 import type {
-  DaemonToWorkerFrame,
+  ManagedDown,
+  ManagedUp,
   UiCommandEnvelope,
   UiErrorEnvelope,
   UiEventEnvelope,
   UiReconnectSnapshot,
-  WorkerToDaemonFrame,
 } from "@omp-bot/contracts";
 
+export { ControlPlane, type RuntimeOptions } from "./control.js";
 /** 本地控制面的宿主描述。 */
 export const DAEMON_DESCRIPTOR = {
   /** 本地控制面进程名。 */
@@ -18,8 +19,8 @@ export const DAEMON_DESCRIPTOR = {
 } as const;
 
 /** 控制面从 UI 或受管 Worker 接收的消息。 */
-export type DaemonInboundMessage = UiCommandEnvelope | WorkerToDaemonFrame;
+export type DaemonInboundMessage = UiCommandEnvelope | ManagedUp;
 
 /** 控制面向 UI 或受管 Worker 发出的消息。 */
 export type DaemonOutboundMessage =
-  UiEventEnvelope | UiErrorEnvelope | UiReconnectSnapshot | DaemonToWorkerFrame;
+  UiEventEnvelope | UiErrorEnvelope | UiReconnectSnapshot | ManagedDown;

@@ -5,7 +5,7 @@
 - **项目名称**：`omp-bot`
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
-- **当前阶段**：`S1-M0` 工程底座与契约已归档；仓库已具备 `pnpm` 五包 Monorepo、6+1 套严格 TypeScript 配置（`typescript@6.0.3`）、Biome `2.6.11`、Vitest `5.1.2`、TS Compiler API 静态边界守卫、`@omp-bot/contracts` 三端契约包与 `packages/worker` 清单/路径守卫纯函数。放行状态见[开发路线图](docs/roadmap.md)。
+- **当前阶段**：`S1-M1` 双层运行时、会话隔离与内存闭环已归档；Node 24 控制面、受管 Bun SDK、独立 GUI 会话、SQLite 账本、HTTP/SSE 与定时调度已落地。下一步为 `S1-M2` 主工作台，见[开发路线图](docs/roadmap.md)。
 
 ## 2. 项目结构
 
@@ -21,21 +21,27 @@ omp-bot/
 ├── vitest.config.ts                 # Vitest 5.1.2 配置（覆盖 packages/apps/scripts）
 ├── runtime/
 │   └── bun-worker/
-│       └── package.json             # 独立受管 Bun 轨唯一清单（精确锁 @oh-my-pi/*@19.6.0）
+│       ├── package.json             # 独立受管 Bun 轨唯一清单（精确锁 @oh-my-pi/*@19.6.0）
+│       ├── bun.lock                 # 受管依赖树，使用独立 Bun 冻结安装
+│       ├── bunfig.toml              # 运行配置
+│       └── tsconfig.json            # 受管解析配置
 ├── scripts/
 │   ├── check-boundaries.mjs         # TS 6.0.3 Compiler API 5 类架构红线守卫
 │   ├── boundary-ast.mjs             # AST/模块闭包与中文 TSDoc 解析辅助
+│   ├── probe-runtime.mjs            # 升级差集与 Windows 内存探针
 │   └── __tests__/                   # 边界反例与 TS2591 隔离回归测试
 ├── packages/
 │   ├── contracts/                   # @omp-bot/contracts：宿主无关三端跨进程契约与纯函数校验器
-│   ├── worker/                      # @omp-bot/worker：受管 Bun SDK 唯一防腐层（清单与分桶守卫）
-│   └── daemon/                      # @omp-bot/daemon：Node 24 omp-botd 控制面骨架
+│   ├── worker/                      # @omp-bot/worker：受管 Bun SDK、预检、会话写者、事件与工件
+│   └── daemon/                      # @omp-bot/daemon：Node 24 回环服务、租约、调度、SQLite 账本
 ├── apps/
 │   ├── web/                         # @omp-bot/web：前端工作台渲染层骨架
 │   └── desktop/                     # @omp-bot/desktop：Electron Main 与零 Node Preload 分离骨架
 ├── attachments/                     # Coding Agent 中间产物目录（已加入 .gitignore）
 └── docs/
     ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
+    ├── architecture.md              # 当前技术分层、进程协议、存储与恢复路径
+    ├── assets/runtime-layers.svg    # README 与实现文档共用的技术分层图
     ├── roadmap.md                   # 全周期开发路线图（S1-M0✅ → S1-M1..M5 → S2 → S3）
     ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策、边界与 Q1–Q5 原型定稿
     ├── adr/
@@ -62,7 +68,9 @@ omp-bot/
   - `pnpm typecheck`：6 套生产 `tsconfig`（排除测试）+ `tsconfig.test.json` 全量类型检查；
   - `pnpm test`：Vitest 全量单测（覆盖 `packages/**`、`apps/**`、`scripts/**`）；
   - `pnpm verify`：顺序执行上述 4 项完整门禁。
-- **严格包依赖边界**：`packages/contracts` 零内部/宿主依赖；`worker`/`daemon`/`web`/`desktop` 仅单向依赖 `@omp-bot/contracts`；全部 `@oh-my-pi/*` 仅在 `runtime/bun-worker/package.json` 精确锁 `"19.6.0"` 且源码仅限 `packages/worker/src/**` 导入；真实运行时、SQLite、Electron 业务窗口与打包尚待 `S1-M1 ～ S1-M5` 落地。
+  - 首次运行前按 [README](README.md#快速开始) 分别冻结安装两条依赖轨。验证和启动须设置 `OMP_BOT_BUN` 为受管 Bun（`>=1.4.4`）绝对路径；不以系统 PATH 替代。`pnpm probe:upgrade`、`pnpm probe:memory` 为单独探针。
+- **严格包依赖边界**：`packages/contracts` 零内部/宿主依赖；`worker`/`daemon`/`web`/`desktop` 仅单向依赖 `@omp-bot/contracts`；全部 `@oh-my-pi/*` 仅在 `runtime/bun-worker/package.json` 精确锁 `"19.6.0"` 且源码仅限 `packages/worker/src/**` 导入。
+- **运行时红线**：Worker 在共享配置预检通过后才加载 SDK，独占 GUI 会话 JSONL 写入；控制面持独立锁、保存意图并独占定时唤醒，禁止原生自动计时、未知结果重投、写者退出未确认时重授及 UI 直接对账。真实 SDK 验证用隔离目录和离线模型流，禁止使用个人配置与真实密钥。
 - **文档与代码一致性要求**：
   - 不在文档中编造尚未存在于 `package.json` 或仓库中的脚本命令。
   - 引入脚手架、源码目录或核心模块后，需同步更新 `AGENTS.md` 与 `docs/codespec/` 下对应全量文档。
@@ -97,6 +105,7 @@ omp-bot/
 |文档|职责|
 |---|---|
 |[./README.md](./README.md)|项目简介与快速导引|
+|[./docs/architecture.md](./docs/architecture.md)|当前实现、分层图、关键流程、源码与验证入口|
 |[./docs/CONTEXT.md](./docs/CONTEXT.md)|领域共同语言（单上下文术语表）|
 |[./docs/roadmap.md](./docs/roadmap.md)|全周期开发路线图（`S1-M0 ～ S1-M5` → `S2` → `S3`）|
 |[./docs/adr/0001-core-tech-stack.md](./docs/adr/0001-core-tech-stack.md)|ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 独立受管 Bun SDK）|

@@ -10,6 +10,8 @@
     }
   },
   "dependencies": {
-    "@omp-bot/contracts": "workspace:*"
+    "@omp-bot/contracts": "workspace:*",
+    "drizzle-orm": "1.0.0-beta.22",
+    "koffi": "3.5.0"
   }
 }
