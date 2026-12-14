@@ -1,0 +1,267 @@
+import * as fs from "node:fs/promises";
+import { createRequire } from "node:module";
+import * as path from "node:path";
+
+/** 官方编译排除的按需向量嵌入重型依赖（源自上游 compile-binary.ts）。 */
+const COMPILED_EXTERNAL_DEPENDENCIES = [
+  "@huggingface/transformers",
+  "fastembed",
+  "onnxruntime-node",
+];
+
+/** 构建产物与编译性能元信息。 */
+export interface WorkerBuildManifest {
+  /** 编译完成时间（ISO 字符串）。 */
+  builtAt: string;
+  /** 编译使用的 Bun 版本号。 */
+  bunVersion: string;
+  /** 目标编译平台。 */
+  target: string;
+  /** 锁定的 @oh-my-pi/pi-coding-agent 版本号。 */
+  ompVersion: string;
+  /** 嵌入压缩级别（zstd level）。 */
+  zstdLevel: number;
+  /** 本次是否命中本地 zstd 压缩缓存。 */
+  zstdCacheHit: boolean;
+  /** 输出可执行文件相对路径。 */
+  outfile: string;
+  /** 原始 .node 原生插件字节数。 */
+  nativeAddonRawBytes: number;
+  /** zstd 压缩后的 .node 字节数。 */
+  nativeAddonZstdBytes: number;
+  /** 最终单文件可执行程序字节数。 */
+  exeBytes: number;
+  /** zstd 压缩或读取缓存耗时（毫秒）。 */
+  zstdCompressMs: number;
+  /** Bun.build --compile 耗时（毫秒）。 */
+  bunBuildMs: number;
+  /** 总构建耗时（毫秒）。 */
+  totalBuildMs: number;
+}
+
+/**
+ * 为上游 legacy-pi-compat.ts 动态引用的虚拟模块 omp-legacy-pi-modules 提供轻量桩，
+ * 避免将全套 TUI painter 与旧版 Pi 兼容图拉入非 TUI 桌面 Worker 二进制。
+ */
+function createLegacyPiStubPlugin(): Bun.BunPlugin {
+  return {
+    name: "omp-legacy-pi-modules-stub",
+    setup(build) {
+      build.onResolve({ filter: /^omp-legacy-pi-modules$/ }, () => ({
+        path: "omp-legacy-pi-modules",
+        namespace: "omp-virtual",
+      }));
+      build.onLoad({ filter: /.*/, namespace: "omp-virtual" }, () => ({
+        contents: "export const BUNDLED_PI_MODULE_LOADERS = Object.freeze({});",
+        loader: "js",
+      }));
+    },
+  };
+}
+
+/** 校验当前运行的 Bun 版本是否满足 >= 1.4.4。 */
+function assertMinBunVersion(current: string): void {
+  const parts = current.split(".").map((n) => Number.parseInt(n, 10));
+  const [major = 0, minor = 0, patch = 0] = parts;
+  const ok =
+    major > 1 ||
+    (major === 1 && minor > 4) ||
+    (major === 1 && minor === 4 && patch >= 4);
+  if (!ok) {
+    throw new Error(
+      `当前 Bun 版本为 ${current}，OMP 19.6.1 要求 Bun >= 1.4.4（请使用 ~/.bun/bin/bun.exe）`,
+    );
+  }
+}
+
+/** 生成用于 Bun.build({ files }) 内存覆写的原生插件嵌入清单。 */
+async function buildEmbeddedNativeFiles(
+  workerDir: string,
+  cacheDir: string,
+  zstdLevel: number,
+): Promise<{
+  /** 传给 Bun.build({ files }) 的虚拟文件映射。 */
+  files: Record<string, string | Uint8Array>;
+  /** 锁定版本号。 */
+  version: string;
+  /** 原始 .node 体积。 */
+  rawBytes: number;
+  /** 压缩后体积。 */
+  zstdBytes: number;
+  /** 压缩耗时。 */
+  compressMs: number;
+  /** 是否命中缓存。 */
+  cacheHit: boolean;
+}> {
+  const workerReq = createRequire(path.join(workerDir, "package.json"));
+  const nativesPkgPath = workerReq.resolve("@oh-my-pi/pi-natives/package.json");
+  const nativesPkg = JSON.parse(await fs.readFile(nativesPkgPath, "utf-8")) as {
+    version: string;
+  };
+  const nativeDir = await fs.realpath(
+    path.join(path.dirname(nativesPkgPath), "native"),
+  );
+
+  const leafPkgPath = workerReq.resolve(
+    "@oh-my-pi/pi-natives-win32-x64/package.json",
+  );
+  const filename = "pi_natives.win32-x64.node";
+  const addonPath = path.join(path.dirname(leafPkgPath), filename);
+  const addonBytes = await fs.readFile(addonPath);
+
+  // 校验官方版本哨兵，避免误打包版本漂移的原生插件
+  const sentinelPath = path.join(nativeDir, "version-sentinel.js");
+  const sentinel = (await import(sentinelPath)) as {
+    containsVersionStamp: (buf: Buffer, version: string) => boolean;
+    containsLegacyVersionSentinel: (buf: Buffer, version: string) => boolean;
+  };
+  if (
+    !sentinel.containsVersionStamp(addonBytes, nativesPkg.version) &&
+    !sentinel.containsLegacyVersionSentinel(addonBytes, nativesPkg.version)
+  ) {
+    throw new Error(
+      `原生插件 ${addonPath} 版本哨兵与 ${nativesPkg.version} 不匹配`,
+    );
+  }
+
+  const hash = Bun.hash.xxHash64(addonBytes).toString(16).padStart(16, "0");
+  await fs.mkdir(cacheDir, { recursive: true });
+  const cacheFile = path.join(
+    cacheDir,
+    `${filename}-${nativesPkg.version}-${hash}-z${zstdLevel}.zst`,
+  );
+
+  const t0 = performance.now();
+  let zstdFrame: Uint8Array;
+  let cacheHit = false;
+  try {
+    zstdFrame = new Uint8Array(await fs.readFile(cacheFile));
+    cacheHit = true;
+  } catch {
+    zstdFrame = await Bun.zstdCompress(addonBytes, { level: zstdLevel });
+    await fs.writeFile(cacheFile, zstdFrame);
+  }
+  const compressMs = Math.round(performance.now() - t0);
+
+  const manifestJs = `import zstdPath from ${JSON.stringify(`./${filename}.zst`)} with { type: "file" };
+
+export const embeddedAddon = {
+  platformTag: "win32-x64",
+  version: ${JSON.stringify(nativesPkg.version)},
+  file: {
+    filename: ${JSON.stringify(filename)},
+    size: ${addonBytes.byteLength},
+    hash: ${JSON.stringify(hash)},
+    zstdPath,
+  },
+};
+`;
+
+  return {
+    files: {
+      [path.join(nativeDir, `${filename}.zst`)]: zstdFrame,
+      [path.join(nativeDir, "embedded-addon.js")]: manifestJs,
+    },
+    version: nativesPkg.version,
+    rawBytes: addonBytes.byteLength,
+    zstdBytes: zstdFrame.byteLength,
+    compressMs,
+    cacheHit,
+  };
+}
+
+/** 解析命令行可选 zstd 压缩等级参数（默认 19 对齐上游发布配置）。 */
+function parseZstdLevel(argv: string[]): number {
+  const idx = argv.indexOf("--zstd-level");
+  if (idx === -1) {
+    return 19;
+  }
+  const parsed = Number.parseInt(argv[idx + 1] ?? "", 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 22) {
+    throw new Error("非法的 --zstd-level 参数（范围 1..22）");
+  }
+  return parsed;
+}
+
+/** 编译 Windows x64 单文件受管 Worker 可执行程序。 */
+async function buildWorker(): Promise<void> {
+  assertMinBunVersion(Bun.version);
+  const totalStart = performance.now();
+  const zstdLevel = parseZstdLevel(process.argv.slice(2));
+
+  const repoRoot = path.resolve(import.meta.dir, "..");
+  const workerDir = path.join(repoRoot, "packages", "worker");
+  const outDir = path.join(repoRoot, "dist", "worker");
+  const cacheDir = path.join(outDir, ".cache");
+  const outfile = path.join(outDir, "omp-bot-worker.exe");
+  await fs.mkdir(outDir, { recursive: true });
+
+  console.log(`[build-worker] Bun ${Bun.version} | 准备官方 pi_natives (zstd level=${zstdLevel})...`);
+  const embedded = await buildEmbeddedNativeFiles(workerDir, cacheDir, zstdLevel);
+  console.log(
+    `[build-worker] 原生插件 ${(embedded.rawBytes / 1024 / 1024).toFixed(2)} MiB -> ${(embedded.zstdBytes / 1024 / 1024).toFixed(2)} MiB (${embedded.compressMs} ms, cacheHit=${embedded.cacheHit})`,
+  );
+
+  const buildStart = performance.now();
+  const target = "bun-windows-x64-baseline";
+  const result = await Bun.build({
+    entrypoints: [path.join(workerDir, "src", "main.ts")],
+    root: repoRoot,
+    external: [...COMPILED_EXTERNAL_DEPENDENCIES],
+    files: embedded.files,
+    plugins: [createLegacyPiStubPlugin()],
+    define: {
+      "process.env.PI_COMPILED": JSON.stringify("true"),
+    },
+    format: "esm",
+    bytecode: true,
+    splitting: true,
+    naming: { chunk: "chunks/[dir]/[name]-[hash].[ext]" },
+    minify: { identifiers: false, keepNames: true },
+    compile: {
+      target,
+      outfile,
+      autoloadBunfig: false,
+      autoloadDotenv: false,
+      autoloadTsconfig: false,
+      autoloadPackageJson: false,
+    },
+    throw: false,
+  });
+  const bunBuildMs = Math.round(performance.now() - buildStart);
+
+  if (!result.success) {
+    const detail = result.logs.map((log) => log.message).join("\n");
+    throw new Error(`Bun.build 编译失败：\n${detail}`);
+  }
+
+  const stat = await fs.stat(outfile);
+  const totalBuildMs = Math.round(performance.now() - totalStart);
+  const manifest: WorkerBuildManifest = {
+    builtAt: new Date().toISOString(),
+    bunVersion: Bun.version,
+    target,
+    ompVersion: embedded.version,
+    zstdLevel,
+    zstdCacheHit: embedded.cacheHit,
+    outfile: path.relative(repoRoot, outfile).replace(/\\/g, "/"),
+    nativeAddonRawBytes: embedded.rawBytes,
+    nativeAddonZstdBytes: embedded.zstdBytes,
+    exeBytes: stat.size,
+    zstdCompressMs: embedded.compressMs,
+    bunBuildMs,
+    totalBuildMs,
+  };
+
+  await fs.writeFile(
+    path.join(outDir, "build-manifest.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    "utf-8",
+  );
+
+  console.log(
+    `[build-worker] 编译成功 -> ${manifest.outfile} (${(stat.size / 1024 / 1024).toFixed(2)} MiB, Bun编译 ${bunBuildMs} ms, 总耗时 ${totalBuildMs} ms)`,
+  );
+}
+
+await buildWorker();

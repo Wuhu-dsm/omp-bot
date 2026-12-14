@@ -1,0 +1,134 @@
+import { describe, expect, it } from "bun:test";
+import * as crypto from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+  FrameDecoder,
+  PROTOCOL_VERSION,
+  encodeFrame,
+  type DecodedFrame,
+  type SessionStateSnapshot,
+} from "@omp-bot/protocol";
+import type { SdkSessionController } from "../adapter/sdk-types.ts";
+import { WorkerDispatcher } from "../bridge/dispatcher.ts";
+import { WorkerPipeServer } from "../bridge/pipe-server.ts";
+import { consumeOneTimeToken, verifyOneTimeToken } from "../bridge/token-auth.ts";
+
+/** 用于测试桥接层的模拟会话控制器。 */
+function createMockController(): SdkSessionController {
+  let state: SessionStateSnapshot = {
+    initialized: false,
+    sessionId: null,
+    sessionFile: null,
+    provider: null,
+    modelId: null,
+    isStreaming: false,
+    eventCount: 0,
+  };
+  return {
+    async initSession(params) {
+      state = {
+        ...state,
+        initialized: true,
+        sessionId: "mock-session-1",
+        provider: params.provider ?? "mock",
+        modelId: params.modelId ?? "mock-model",
+      };
+      return state;
+    },
+    async prompt() {},
+    async abort() {},
+    getState() {
+      return state;
+    },
+    async dispose() {},
+  };
+}
+
+describe("Worker 桥接与鉴权单元验证", () => {
+  it("应一次性读取并删除令牌文件且恒定时间校验通过", async () => {
+    const tmpFile = path.join(os.tmpdir(), `omp-m0-tok-${crypto.randomUUID()}.txt`);
+    await fs.writeFile(tmpFile, "tok-abc-123\n", "utf-8");
+
+    const loaded = await consumeOneTimeToken(tmpFile);
+    expect(loaded).toBe("tok-abc-123");
+    expect(verifyOneTimeToken(loaded, "tok-abc-123")).toBe(true);
+    expect(verifyOneTimeToken(loaded, "tok-wrong")).toBe(false);
+    await expect(fs.access(tmpFile)).rejects.toThrow();
+  });
+
+  it("应在 Named Pipe / UDS 上完成握手与两阶段命令回执", async () => {
+    const id = crypto.randomUUID();
+    const pipePath =
+      process.platform === "win32"
+        ? `\\\\.\\pipe\\omp-bot-test-${id}`
+        : path.join(os.tmpdir(), `omp-bot-test-${id}.sock`);
+    const token = crypto.randomBytes(16).toString("hex");
+
+    let dispatcher: WorkerDispatcher | null = null;
+    const server = new WorkerPipeServer({
+      pipePath,
+      expectedToken: token,
+      runtimeEpoch: 1,
+      ompVersion: "19.6.1-test",
+      cwd: process.cwd(),
+      nativeInfo: { loaded: true, nativesDir: null, detail: "mock" },
+      onRequest: (reqId, body) => dispatcher?.handleRequest(reqId, body),
+      onUiResponse: (reqId, body) => dispatcher?.handleUiResponse(reqId, body),
+      onDisconnect: () => {},
+    });
+    dispatcher = new WorkerDispatcher({
+      controller: createMockController(),
+      sendFrame: (kind, body, extra) => server.sendFrame(kind, body, extra),
+      onShutdown: async () => {
+        await server.close();
+      },
+    });
+
+    await server.start();
+    const received: DecodedFrame[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      const socket = net.createConnection(pipePath, () => {
+        socket.write(
+          encodeFrame(
+            { kind: "hello", timestamp: Date.now() },
+            { token, clientName: "unit-test", protocolVersion: PROTOCOL_VERSION },
+          ),
+        );
+      });
+
+      const decoder = new FrameDecoder();
+      socket.on("data", (chunk: Buffer) => {
+        const frames = decoder.push(
+          new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+        );
+        for (const frame of frames) {
+          received.push(frame);
+          if (frame.header.kind === "hello_ack") {
+            socket.write(
+              encodeFrame(
+                { kind: "request", requestId: "req-ping", timestamp: Date.now() },
+                { command: "ping" },
+              ),
+            );
+          }
+          if (frame.header.kind === "result" && frame.header.requestId === "req-ping") {
+            socket.end();
+            resolve();
+          }
+        }
+      });
+      socket.on("error", reject);
+    });
+
+    await server.close();
+    expect(received.map((f) => f.header.kind)).toEqual([
+      "hello_ack",
+      "accepted",
+      "result",
+    ]);
+  });
+});

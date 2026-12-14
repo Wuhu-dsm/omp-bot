@@ -3,6 +3,7 @@ node_modules/
 runtime/bun-worker/node_modules/
 .pnpm-store/
 .vite/
+.bun-cache/
 
 # Build & TypeScript outputs
 dist/

@@ -1,15 +1,15 @@
 {
   "name": "@omp-bot/worker",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
-    }
-  },
   "dependencies": {
-    "@omp-bot/contracts": "workspace:*"
+    "@omp-bot/protocol": "workspace:*",
+    "@oh-my-pi/pi-coding-agent": "19.6.1",
+    "@oh-my-pi/pi-agent-core": "19.6.1",
+    "@oh-my-pi/pi-ai": "19.6.1",
+    "@oh-my-pi/pi-natives": "19.6.1",
+    "@oh-my-pi/pi-natives-win32-x64": "19.6.1",
+    "@oh-my-pi/pi-utils": "19.6.1"
   }
 }
