@@ -78,9 +78,10 @@
 
 ## 4. 待续里程碑基线索引
 
-- **全周期路线图**：[docs/roadmap.md](../../roadmap.md)（下一步：`S1-M3` 工程工作流、分支保护与撤回/分叉 UI）
+- **全周期路线图**：[docs/roadmap.md](../../roadmap.md)（下一步：`S1-M2.5` 指令中心、上下文、账户额度与基础会话控制）
+- **指令范围与交互**：[OMP 内置指令与桌面交互决策表](./omp-command-parity.md)（目标范围与验收归属，不代表已实现）
 - **S1 业务边界与 Q1–Q5 原型定稿**：[docs/s1-workbench-boundaries.md](../../s1-workbench-boundaries.md)
-- **能力靠齐与排期清单**：[docs/research/v19.6.0-sdk-parity-and-scope.md](../../research/v19.6.0-sdk-parity-and-scope.md)
+- **SDK 接点与原始调研**：[docs/research/v19.6.0-sdk-parity-and-scope.md](../../research/v19.6.0-sdk-parity-and-scope.md)
 - **领域共同语言**：[docs/CONTEXT.md](../../CONTEXT.md)
 
 ## 5. 修订记录
