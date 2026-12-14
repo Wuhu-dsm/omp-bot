@@ -1,6 +1,6 @@
 # S1：OMP 桌面工作台九项决策与边界确认
 
-- **状态**：S1 产品边界、`v19.6.0` 分批范围、**步骤 1b Windows 探针（P1–P5）** 与 **步骤 2 交互/视觉原型（Q1–Q5）** 均已定稿（2026-12-14）；全周期里程碑见 [开发路线图](./roadmap.md)，当前已建立首个 SDD 变更设计 [`s1-m0-workspace-scaffold`](./codespec/changes/s1-m0-workspace-scaffold/proposal.md)，尚未引入应用源码
+- **状态**：S1 产品边界、`v19.6.0` 分批范围、**步骤 1b Windows 探针（P1–P5）**、**步骤 2 交互/视觉原型（Q1–Q5）** 与 **`S1-M0` 工程底座与跨进程契约** 均已落地验收（2026-12-14）；全周期里程碑见 [开发路线图](./roadmap.md)，当前准备进入 **`S1-M1`**
 - **技术基线**：继承 [ADR-001](./adr/0001-core-tech-stack.md)（`D1–D7`，锁定 `D2-R2`、`D3-B`、`D7-2` 与首个验收基线 **`v19.6.0`**）
 - **能力与内存规划**：[OMP v19.6.0 D3-B 能力靠齐、分批范围与工程边界](./research/v19.6.0-sdk-parity-and-scope.md) · [多会话 Worker 内存与架构闭环规划](./research/multi-session-worker-memory-and-architecture.md)
 - **领域共同语言**：[CONTEXT.md](./CONTEXT.md)

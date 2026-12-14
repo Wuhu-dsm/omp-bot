@@ -1,25 +1,25 @@
 # Service Context（系统上下文）
 
-> 维护以 `omp-bot` 代码仓为中心的外部系统交互边界与运行环境依赖。本文件仅记录已验证事实，未接入的依赖保持待定。
+> 维护以 `omp-bot` 代码仓为中心的外部系统交互边界与运行环境依赖。本文件仅记录已验证事实或已锁定选型边界，未接入实现清晰标注状态。
 
 ## 系统定位
 
 - **应用形态**：TypeScript 桌面端应用（本地客户端）。
-- **当前集成状态**：仓库处于初始化阶段，尚未接入任何外部服务、本地数据库或操作系统原生能力。
+- **当前集成状态**：已完成 `S1-M0` 工作区脚手架、三端跨进程契约（`@omp-bot/contracts`）、静态架构边界守卫与独立受管 Bun 清单（`runtime/bun-worker/package.json`）；真实进程通信、SQLite 持久化、Electron 窗口与外部渠道接入将在 `S1-M1 ～ S2` 依次落地。
 
-## 周边交互清单（已锁定选型，尚未落地接入）
+## 周边交互清单
 
-> 以下条目依据 [ADR-001](../adr/0001-core-tech-stack.md) 锁定边界，当前代码仓仍为绿地、尚未编写接入代码；严禁在文档或配置中写入明文密钥或 Token。
+> 严禁在文档、代码或配置中写入明文密钥或 Token。
 
-| 方向 | 对象 | 协议 / 方式 | 用途 | 状态 |
+| 方向 | 对象 | 协议 / 方式 | 负责模块 | 状态 |
 |---|---|---|---|---|
-| 本地核心执行器 | 受管 Bun（`>=1.4.4`）`omp-runtime-worker` + 精确锁版本 `@oh-my-pi/pi-coding-agent@19.6.0` SDK（含 `@oh-my-pi/pi-natives-*`） | 独立子进程本机私有 IPC（带身份校验、epoch、事件序号与前置大结果工件化） | 会话推理、工具执行、原生审批、定时/密钥/登录/MCP/子代理/Job 及工作台内置控制器 | 已锁定 / 未接入 |
-| 开发终端 | 本机 Shell（`node-pty` + `xterm.js`） | 独立本地 PTY 会话 | S1-01 日常测试、构建与 Git 命令验证（不承担 GUI→TUI 切换） | 已锁定 / 未接入 |
-| 本地服务接口 | `omp-botd`（Node 24） | `127.0.0.1` Loopback HTTP + WS / SSE（严格 Host/Origin/认证校验） | 同源服务 Electron Renderer 与本机浏览器 | 已锁定 / 未接入 |
-| 本地持久化 | GUI 独立会话目录 JSONL + 共享 `agentDir` 配置 + `omp-bot.sqlite` | 受管 SDK Worker 独占 GUI 独立会话目录写权（`omp-botd` 持单会话互斥锁 + 只读索引）+ SQLite WAL / Drizzle ORM | 隔离会话历史投影、轮次文件快照、数字员工、看板、租约、审批收据与 Outbox | 已锁定 / 未接入 |
-| 桌面原生与凭证 | Electron 44/45 Main | `Tray`、`contextBridge`、`UtilityProcess`、`safeStorage`（Win DPAPI / macOS Keychain） | 托盘常驻、窗口壳能力、凭据加密存储与按 Profile 隔离分发 | 已锁定 / 未接入 |
-| 外部渠道（首期） | 飞书（Feishu） | 长连接事件监听 + OpenAPI 消息/卡片投递（经 `ConnectorGateway` + Outbox 幂等对账） | 数字员工唤醒、人机协同审批与受控外发 | 已锁定 / 未接入 |
-| 外部渠道（首期） | GitHub | GitHub API / 事件订阅与受控回写（经 `ConnectorGateway` + Outbox 幂等对账） | Issue / PR 监听、数字员工协作任务触发与受控评论/回写 | 已锁定 / 未接入 |
+| 本地核心执行器 | 受管 Bun（`>=1.4.4`）`omp-runtime-worker` + 精确锁版本 `@oh-my-pi/pi-coding-agent@19.6.0`（含 11 子包与平台 `.node` 叶子包） | 独立子进程本机私有 IPC（定向 `(sessionId, leaseEpoch, workerInstanceId, direction)` 从 `0` 起步序号、断连新租约重建、分级整帧 JSON 预算与 6 通道通用外置） | `packages/worker` + `runtime/bun-worker`（契约定义于 `packages/contracts`） | 契约与离线清单已落地（`S1-M0`） / 真实运行待 `S1-M1` |
+| 开发终端 | 本机 Shell（`node-pty` + `xterm.js`） | 独立本地 PTY 会话（仅普通开发终端，不承担 GUI→TUI 切换） | `packages/daemon` + `apps/web` | 已锁定 / 待 `S1-M3` |
+| 本地服务接口 | `omp-botd`（Node 24） | `127.0.0.1` Loopback HTTP + WS/SSE（严格 `Host`/`Origin`/令牌校验、判别联合 `UiCommand`/`UiProjectedEvent`、`eventCursor` 断线重连快照） | `packages/daemon`（契约定义于 `packages/contracts/src/ui-protocol.ts`） | 契约已落地（`S1-M0`） / 服务端待 `S1-M1` |
+| 本地持久化 | GUI 独立会话目录 JSONL + 共享 `~/.omp/agent/` 配置 + `omp-bot.sqlite` | 受管 Worker 独占 GUI 独立会话目录写权（`omp-botd` 持独立非 OMP OS 锁 + Worker 写者存活证明 + 只读索引）+ SQLite WAL / Drizzle ORM | `packages/worker/src/session-dir-guard.ts` + `packages/daemon` | 规范化分桶守卫已落地（`S1-M0`） / 真实存储与物理守卫待 `S1-M1` |
+| 桌面原生与凭证 | Electron 44/45 Main & Sandbox Preload | `Tray`、窄 `contextBridge` 桥接、`UtilityProcess`、`safeStorage`（Win DPAPI / macOS Keychain） | `apps/desktop`（`tsconfig.main.json` 与 `tsconfig.preload.json` 严格分离） | 沙箱骨架与隔离门禁已落地（`S1-M0`） / 真实壳待 `S1-M2` |
+| 外部渠道（首期） | 飞书（Feishu） | 长连接事件监听 + OpenAPI 消息/卡片投递（经 `ConnectorGateway` + Outbox 幂等对账） | `packages/daemon`（`S2`） | 已锁定 / 待 `S2` |
+| 外部渠道（首期） | GitHub | GitHub API / 事件订阅与受控回写（经 `ConnectorGateway` + Outbox 幂等对账） | `packages/daemon`（`S2`） | 已锁定 / 待 `S2` |
 
 ## 后续接入登记要求
 

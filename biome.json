@@ -1,0 +1,38 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "files": {
+    "includes": [
+      "packages/**",
+      "apps/**",
+      "scripts/**",
+      "runtime/bun-worker/package.json",
+      "package.json",
+      "tsconfig.base.json",
+      "tsconfig.test.json",
+      "biome.json",
+      "vitest.config.ts",
+      "!**/node_modules",
+      "!**/dist",
+      "!**/coverage",
+      "!attachments"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
+  }
+}

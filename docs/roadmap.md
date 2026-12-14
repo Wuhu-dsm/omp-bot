@@ -12,7 +12,8 @@
   - ✅ 步骤 0：架构选型与 S1 产品边界锁定（`ADR-001`、`S1-01 ～ S1-09`、`CONTEXT.md`）
   - ✅ 步骤 1b：Windows 受管 Bun `1.4.5` + `v19.6.0` SDK 强制探针 `P1–P5` 全通过
   - ✅ 步骤 2：S1 交互细节拷打（Q1–Q5）与高保真可交互原型定稿（本地设计参考 `attachments/s1-prototype/`）
-  - 🚧 **当前节点**：首个 SDD 变更包 [`s1-m0-workspace-scaffold`](./codespec/changes/s1-m0-workspace-scaffold/proposal.md) 已完成跨模型审查修订，复审通过后启动 `S1-M0` 脚手架编码
+  - ✅ **`S1-M0` 已完成并归档**：Monorepo 五包骨架、6+1 套 `typescript@6.0.3` 严格编译配置、`runtime/bun-worker/package.json` 精确锁清单、AST 静态边界守卫、`@omp-bot/contracts` 三端契约与 `packages/worker` 清单/路径守卫均已落地并通过 `pnpm verify`（151 项单元测试全绿，冷跑 11.14s ≤ 15s）
+  - 🚧 **当前节点**：准备进入 **`S1-M1`（双层运行时、非 OMP 独立 OS 锁、`/schedule` 单调度源与内存闭环）** SDD 设计与跨模型复审
 
 ---
 
@@ -43,9 +44,9 @@ flowchart LR
 
 ## 二、S1：OMP 开发工作台（Windows x64 先行，锁定 `v19.6.0`）
 
-### S1-M0：Monorepo 脚手架、工具链与核心契约
+### S1-M0：Monorepo 脚手架、工具链与核心契约（✅ 已完成并归档）
 
-- **SDD 变更包**：[`docs/codespec/changes/s1-m0-workspace-scaffold/`](./codespec/changes/s1-m0-workspace-scaffold/proposal.md) · **永久真值快照**：[`docs/codespec/specs/v19.6.0-golden-snapshot.json`](./codespec/specs/v19.6.0-golden-snapshot.json)
+- **状态**：✅ 已完成验收并归档至 `docs/codespec/changes/archives/2026-12-14-s1-m0-workspace-scaffold/`，规格与设计已合入全量 [`spec.md`](./codespec/specs/spec.md) / [`design.md`](./codespec/specs/design.md) · **永久真值快照**：[`docs/codespec/specs/v19.6.0-golden-snapshot.json`](./codespec/specs/v19.6.0-golden-snapshot.json)
 - **核心交付**：
   1. `pnpm` Workspace 五包骨架：`packages/contracts`、`packages/worker`、`packages/daemon`、`apps/web`、`apps/desktop`（Electron Main 与 Preload 拆分为两套独立编译配置）；外加独立受管 Bun 轨清单 `runtime/bun-worker/package.json`（精确锁死 `"19.6.0"` 主包、11 子包与平台 `.node` 叶子包，避免与根 `pnpm` Node 依赖树冲突）；
   2. 锁定支持 Compiler API 的 **`typescript@6.0.3`** + **6 套独立生产 `tsconfig`**（1 套宿主无关 `contracts` + 5 套实际宿主，生产配置均排除测试，另配 `tsconfig.test.json`）、Biome 与 Vitest（覆盖 `packages/**`、`apps/**`、`scripts/**`）；

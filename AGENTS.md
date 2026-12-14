@@ -5,7 +5,7 @@
 - **项目名称**：`omp-bot`
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
-- **当前阶段**：绿地设计就绪阶段；已完成 `ADR-001`、`S1` 九项决策与 Q1–Q5 原型定稿、步骤 1b 探针（P1–P5）、[开发路线图](docs/roadmap.md) 及首个 SDD 变更设计 [`s1-m0-workspace-scaffold`](docs/codespec/changes/s1-m0-workspace-scaffold/proposal.md)，尚未引入应用源码、`package.json`、`tsconfig.json` 或自动化测试脚本。
+- **当前阶段**：`S1-M0` 工程底座与契约已完成验收并归档；仓库已具备 `pnpm` 五包 Monorepo、6+1 套严格 TypeScript 配置（`typescript@6.0.3`）、Biome `2.6.11`、Vitest `5.1.2`、TS Compiler API 静态边界守卫、`@omp-bot/contracts` 三端契约包与 `packages/worker` 清单/路径守卫纯函数；下一步进入 `S1-M1`（双层运行时与内存闭环）。
 
 ## 2. 项目结构
 
@@ -13,33 +13,56 @@
 omp-bot/
 ├── AGENTS.md                        # 项目全局上下文（本文件）
 ├── README.md                        # 人类可读项目导引
-├── .gitignore                       # Git 忽略配置
+├── package.json                     # 根 workspace 配置与验证脚本（pnpm@11.13.1）
+├── pnpm-workspace.yaml              # packages/*, apps/*（不含 runtime/bun-worker）
+├── tsconfig.base.json               # TypeScript 6.0.3 严格编译基线
+├── tsconfig.test.json               # 测试文件专用编译配置
+├── biome.json                       # Biome 2.6.11 格式与静态规则
+├── vitest.config.ts                 # Vitest 5.1.2 配置（覆盖 packages/apps/scripts）
+├── runtime/
+│   └── bun-worker/
+│       └── package.json             # 独立受管 Bun 轨唯一清单（精确锁 @oh-my-pi/*@19.6.0）
+├── scripts/
+│   ├── check-boundaries.mjs         # TS 6.0.3 Compiler API 5 类架构红线守卫
+│   ├── boundary-ast.mjs             # AST/模块闭包与中文 TSDoc 解析辅助
+│   └── __tests__/                   # 边界反例与 TS2591 隔离回归测试
+├── packages/
+│   ├── contracts/                   # @omp-bot/contracts：宿主无关三端跨进程契约与纯函数校验器
+│   ├── worker/                      # @omp-bot/worker：受管 Bun SDK 唯一防腐层（清单与分桶守卫）
+│   └── daemon/                      # @omp-bot/daemon：Node 24 omp-botd 控制面骨架
+├── apps/
+│   ├── web/                         # @omp-bot/web：前端工作台渲染层骨架
+│   └── desktop/                     # @omp-bot/desktop：Electron Main 与零 Node Preload 分离骨架
 ├── attachments/                     # Coding Agent 中间产物目录（已加入 .gitignore）
 └── docs/
     ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
-    ├── roadmap.md                   # 全周期开发路线图（S1-M0..M5 → S2 → S3）
+    ├── roadmap.md                   # 全周期开发路线图（S1-M0✅ → S1-M1..M5 → S2 → S3）
     ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策、边界与 Q1–Q5 原型定稿
     ├── adr/
-    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 独立受管 Bun SDK）
+    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7）
     ├── codespec/
     │   ├── service_context.md       # 周边系统与外部集成边界
     │   ├── guidelines/
-    │   │   ├── coding.md            # 编码规范
-    │   │   └── unittest.md          # 单元测试规范
+    │   │   ├── coding.md            # 编码规范（已同步实际工具链）
+    │   │   └── unittest.md          # 单元测试规范（已同步 Vitest）
     │   ├── specs/
     │   │   ├── spec.md              # 全量功能规格与数据模型
-    │   │   ├── design.md            # 全量架构设计与已锁定基线
+    │   │   ├── design.md            # 全量架构设计与已落地模块索引
     │   │   └── v19.6.0-golden-snapshot.json  # v19.6.0 (f8e5b80a) 永久真值快照
     │   └── changes/
-    │       ├── s1-m0-workspace-scaffold/  # 当前进行中的 SDD 变更（S1-M0 脚手架与契约）
     │       └── archives/            # 已归档变更（Agent 默认不读取）
     └── research/                    # 底层机制、故障档案与生态调研资料
 ```
 
 ## 3. 架构与约束
 
-- **已锁定目标基线（仅文档定稿，代码未落地）**：详见 [ADR-001](docs/adr/0001-core-tech-stack.md)（Electron 44/45 + Node 24 `omp-botd` + 独立受管 Bun `>=1.4.4` SDK Worker `D3-B` 锁定 `v19.6.0` + 方案二配置共用与会话隔离 + React 19 / Tailwind v4 / Zustand / TanStack Query + SQLite/Drizzle + pnpm/Biome/Vitest/Playwright/electron-builder）。
-- **未落地项（严禁假设为已存在）**：当前仓库尚无 `package.json`、`tsconfig.json`、源码目录、构建产物或可执行脚本（步骤 1b 探针 P1–P5 与步骤 2 原型稿均已定稿，首个变更 `s1-m0-workspace-scaffold` 处于设计完成待开工状态）。
+- **已落地工具链与验证命令**（根目录执行）：
+  - `pnpm check:boundaries`：TS 6.0.3 AST 架构边界、`"19.6.0"` 精确锁、Preload 闭包与零 Node 全局、单向依赖、400 行上限与契约中文 TSDoc 检查；
+  - `pnpm lint`：Biome 格式与代码质量检查；
+  - `pnpm typecheck`：6 套生产 `tsconfig`（排除测试）+ `tsconfig.test.json` 全量类型检查；
+  - `pnpm test`：Vitest 全量单测（覆盖 `packages/**`、`apps/**`、`scripts/**`）；
+  - `pnpm verify`：顺序执行上述 4 项完整门禁。
+- **严格包依赖边界**：`packages/contracts` 零内部/宿主依赖；`worker`/`daemon`/`web`/`desktop` 仅单向依赖 `@omp-bot/contracts`；全部 `@oh-my-pi/*` 仅在 `runtime/bun-worker/package.json` 精确锁 `"19.6.0"` 且源码仅限 `packages/worker/src/**` 导入；真实运行时、SQLite、Electron 业务窗口与打包尚待 `S1-M1 ～ S1-M5` 落地。
 - **文档与代码一致性要求**：
   - 不在文档中编造尚未存在于 `package.json` 或仓库中的脚本命令。
   - 引入脚手架、源码目录或核心模块后，需同步更新 `AGENTS.md` 与 `docs/codespec/` 下对应全量文档。

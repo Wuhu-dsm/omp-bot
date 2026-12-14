@@ -4,7 +4,7 @@ TypeScript 桌面端应用。
 
 ## 当前状态
 
-仓库处于绿地设计就绪阶段（`dev` 分支），已完成 [ADR-001](./docs/adr/0001-core-tech-stack.md)（`D3-B` + `v19.6.0` 基线 + 方案二配置共用与会话隔离）、[S1 边界与 Q1–Q5 原型定稿](./docs/s1-workbench-boundaries.md)、[步骤 1b Windows 强制探针实测（P1–P5 全通过）](./docs/research/step-1b-windows-sdk-probe-report.md) 以及 [全周期开发路线图](./docs/roadmap.md)；当前已建立首个 SDD 变更 [`s1-m0-workspace-scaffold`](./docs/codespec/changes/s1-m0-workspace-scaffold/proposal.md)，应用源码与 `package.json` 尚未引入。
+仓库已完成 **`S1-M0`（Monorepo 工程底座、TS 6.0.3 AST 边界守卫与 `@omp-bot/contracts` 三端契约）** 并通过全量验证归档（`dev` 分支），准备进入 **`S1-M1`（双层运行时、会话隔离与内存闭环）**。全周期进度见 [开发路线图](./docs/roadmap.md)。
 
 ## 目录结构
 
@@ -12,30 +12,36 @@ TypeScript 桌面端应用。
 omp-bot/
 ├── AGENTS.md                        # AI Agent 项目全局导航
 ├── README.md                        # 项目导引
-├── .gitignore                       # Git 忽略规则
-└── docs/
-    ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
-    ├── roadmap.md                   # 全周期开发路线图（S1-M0..M5 → S2 → S3）
-    ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策、边界与 Q1–Q5 原型定稿
-    ├── adr/
-    │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 与 v19.6.0）
-    ├── codespec/                    # SDD 规格与设计文档目录
-    │   ├── service_context.md       # 系统边界与外部依赖上下文
-    │   ├── guidelines/
-    │   │   ├── coding.md            # 编码规范（基线）
-    │   │   └── unittest.md          # 单元测试规范（基线）
-    │   ├── specs/
-    │   │   ├── spec.md              # 全量规格文档（基线）
-    │   │   └── design.md            # 全量设计文档（基线）
-    │   └── changes/
-    │       ├── s1-m0-workspace-scaffold/  # 当前进行中变更（S1-M0 脚手架与契约）
-    │       └── archives/            # 已完成变更归档（默认占位）
-    └── research/                    # 底层机制、故障档案与生态调研资料
+├── package.json                     # 根 workspace 配置与脚本（pnpm@11.13.1）
+├── pnpm-workspace.yaml              # packages/*, apps/*
+├── tsconfig.base.json               # TypeScript 6.0.3 严格编译基线
+├── tsconfig.test.json               # 测试编译配置
+├── biome.json                       # Biome 2.6.11 规则配置
+├── vitest.config.ts                 # Vitest 5.1.2 测试配置
+├── runtime/bun-worker/package.json  # 独立受管 Bun 轨精确锁定清单（19.6.0）
+├── scripts/                         # 静态架构边界守卫与隔离测试
+├── packages/
+│   ├── contracts/                   # @omp-bot/contracts（三端跨进程契约与纯函数校验器）
+│   ├── worker/                      # @omp-bot/worker（受管 Bun SDK 防腐层与路径守卫）
+│   └── daemon/                      # @omp-bot/daemon（Node 24 omp-botd 控制面骨架）
+├── apps/
+│   ├── web/                         # @omp-bot/web（前端工作台渲染层骨架）
+│   └── desktop/                     # @omp-bot/desktop（Electron Main 与 Preload 分离骨架）
+└── docs/                            # 架构、规格、路线图与调研文档
 ```
 
 ## 快速开始
 
-> 当前仓库尚未初始化 `package.json` 或桌面端脚手架，暂无可执行的安装、启动、构建或测试命令。引入脚手架后，请同步更新本节与 [AGENTS.md](./AGENTS.md)。
+前置环境：Node `>=24.0.0`、`pnpm@11.13.1`。
+
+```bash
+pnpm install            # 安装工作区依赖
+pnpm verify             # 全链路门禁：边界守卫 + Biome + 6+1 类型检查 + Vitest 全量单测
+pnpm check:boundaries   # 仅运行 TS 6.0.3 AST 架构边界守卫
+pnpm lint               # 仅运行 Biome 检查
+pnpm typecheck          # 仅运行全仓 6 套生产 + 测试 TypeScript 严格检查
+pnpm test               # 仅运行 Vitest 全量单元测试
+```
 
 ## 相关文档
 

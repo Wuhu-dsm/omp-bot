@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2024"],
+    "types": ["node"]
+  },
+  "include": [
+    "packages/**/__tests__/**/*.ts",
+    "packages/**/*.test.ts",
+    "packages/**/*.test.tsx",
+    "apps/**/__tests__/**/*.ts",
+    "apps/**/*.test.ts",
+    "apps/**/*.test.tsx",
+    "scripts/__tests__/**/*.ts",
+    "vitest.config.ts"
+  ]
+}
