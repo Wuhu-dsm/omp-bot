@@ -1,6 +1,11 @@
 /** 预读会话日志，拒绝上游会跳过或自动修复的损坏。 */
 import { closeSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { basename, join } from "node:path";
+import {
+  MAX_THINKING_SUFFIX_OPTIONS,
+  splitThinkingSuffix,
+  splitUpstreamRouting,
+} from "@oh-my-pi/pi-coding-agent/config/model-selector";
 import { getRestorableSessionModels } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import {
   CURRENT_SESSION_VERSION,
@@ -82,8 +87,7 @@ export async function inspectManagedJournal(file: string): Promise<SessionHeader
 }
 
 /** 仅扫描模型恢复所需的分支元数据，不构造整个对话上下文。 */
-export function assertManagedModel(manager: SessionManager, expected: string | null): void {
-  if (expected === null) return;
+export function managedModelSelector(manager: SessionManager): string | undefined {
   const branch = manager.getModelBranchView();
   const role = manager.getLastModelChangeRole();
   const models: Record<string, string> = Object.create(null);
@@ -104,9 +108,27 @@ export function assertManagedModel(manager: SessionManager, expected: string | n
     if (models.default && (!role || models[role])) break;
   }
   if (models.default === undefined && inferred !== undefined) models.default = inferred;
-  const persisted = getRestorableSessionModels(models, role)[0];
-  if (persisted !== undefined && persisted !== expected)
-    throw new ManagedStorageError("恢复的会话模型与登记模型不一致");
+  return getRestorableSessionModels(models, role)[0];
+}
+
+/** 只枚举可能的等级解释，兼容 model:low@host 与 model@host:low，不据此决定模型身份。 */
+export function selectorWithoutLevel(selector: string): string | undefined {
+  if (!selector.includes(":")) return;
+  const route = splitUpstreamRouting(selector);
+  const { base, level } = splitThinkingSuffix(
+    route?.base ?? selector,
+    -1,
+    MAX_THINKING_SUFFIX_OPTIONS,
+  );
+  if (level) return route ? `${base}@${route.upstream}` : base;
+}
+
+/** 这里只排除明确冲突；可能是等级的后缀与字面 ID，须由受管模型目录做最终裁决。 */
+export function assertManagedModel(manager: SessionManager, expected: string | null): void {
+  if (expected === null) return;
+  const saved = managedModelSelector(manager);
+  if (saved === undefined || saved === expected || selectorWithoutLevel(saved) === expected) return;
+  throw new ManagedStorageError("恢复的会话模型与登记模型不一致");
 }
 
 /** 使用原生文件名契约，检查路径归属与 ID 完整匹配。 */

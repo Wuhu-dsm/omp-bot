@@ -1,4 +1,4 @@
-/** 用真实 OMP 19.6.0 在新沙箱生成共享目录，不连接供应商。 */
+/** 用受管 OMP 在新沙箱生成共享目录，不连接供应商。 */
 
 import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";

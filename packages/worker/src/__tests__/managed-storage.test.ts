@@ -10,6 +10,19 @@ import { createSandbox, managedBun } from "./managed-bun.js";
 
 const exec = promisify(execFile);
 const probe = fileURLToPath(new URL("./managed-storage-probe.ts", import.meta.url));
+const rewriteProbe = fileURLToPath(new URL("./managed-storage-rewrite-probe.ts", import.meta.url));
+const coldProbe = fileURLToPath(
+  new URL("../../../daemon/src/__tests__/store-native-cold-probe.ts", import.meta.url),
+);
+
+it("C：原生同步与原子改写保留混合字节，并在发布点拒绝越权", async () => {
+  const { cwd, env, args, cleanup } = createSandbox();
+  try {
+    await exec(managedBun(), [...args, rewriteProbe], { cwd, env, timeout: 15_000 });
+  } finally {
+    cleanup();
+  }
+}, 20_000);
 
 function sha256Tree(dir: string): [string, string][] {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -26,7 +39,7 @@ function sha256Tree(dir: string): [string, string][] {
     .sort(([a], [b]) => a.localeCompare(b));
 }
 
-it("P5：真实会话创建、恢复、工作树移动、分叉及异常不改动外部日志", async () => {
+it("P5：真实会话恢复、移动和分叉可冷读，且不会改动外部日志", async () => {
   const { cwd, env, args, cleanup } = createSandbox();
   try {
     const agent = join(cwd, ".omp", "agent");
@@ -56,6 +69,7 @@ it("P5：真实会话创建、恢复、工作树移动、分叉及异常不改�
         maxBuffer: 1024 * 1024,
       });
     await launch();
+    await exec(process.execPath, ["--import", "tsx", coldProbe], { cwd, env, timeout: 8_000 });
     for (const id of ["parallel-first", "parallel-second"]) mkdirSync(join(cwd, id));
     const parallel = await Promise.allSettled([
       launch("parallel-first"),

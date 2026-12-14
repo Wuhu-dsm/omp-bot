@@ -449,7 +449,9 @@ switch (process.argv[2]) {
     await probeWorkspaceBreak(config);
     break;
   case "workspace-child":
-    await probeWorkspaceChild(config);
+  case "workspace-auto":
+  case "workspace-inherit":
+    await probeWorkspaceChild(config, process.argv[2]);
     break;
   case "tools":
     await probeTools();

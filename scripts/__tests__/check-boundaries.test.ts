@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error Node CLI 源文件未生成声明文件。
 import { runBoundaryChecks } from "../check-boundaries.mjs";
 
-const snapshotFile = "docs/codespec/specs/v19.6.0-golden-snapshot.json";
+const snapshotFile = "docs/codespec/specs/v19.6.1-golden-snapshot.json";
 const golden = readFileSync(path.resolve(snapshotFile), "utf8");
 const { pinnedPackages: pins } = JSON.parse(golden) as {
   pinnedPackages: {
@@ -52,13 +52,13 @@ function runtimeManifest() {
     dependencies: Object.fromEntries(
       [pins.mainPackage, ...pins.subPackages, pins.nativeLeafPackages.primary].map((name) => [
         name,
-        "19.6.0",
+        "19.6.1",
       ]),
     ),
     optionalDependencies: Object.fromEntries(
       pins.nativeLeafPackages.allPlatforms
         .filter((name) => name !== pins.nativeLeafPackages.primary)
-        .map((name) => [name, "19.6.0"]),
+        .map((name) => [name, "19.6.1"]),
     ),
   };
 }
@@ -177,11 +177,11 @@ describe("静态工作区边界", () => {
     const worker = "packages/worker/package.json";
     json(worker, {
       name: "@omp-bot/worker",
-      dependencies: { [pins.mainPackage]: "19.6.0" },
-      devDependencies: { [pins.mainPackage]: "19.6.0" },
-      peerDependencies: { [pins.mainPackage]: "19.6.0" },
+      dependencies: { [pins.mainPackage]: "19.6.1" },
+      devDependencies: { [pins.mainPackage]: "19.6.1" },
+      peerDependencies: { [pins.mainPackage]: "19.6.1" },
     });
-    json("package.json", { optionalDependencies: { sdk: `npm:${pins.mainPackage}@19.6.0` } });
+    json("package.json", { optionalDependencies: { sdk: `npm:${pins.mainPackage}@19.6.1` } });
     expect(check().violations).toMatchObject([
       {
         rule: "sdk-isolation",
@@ -200,7 +200,7 @@ describe("静态工作区边界", () => {
     expect(check().violations).toEqual([]);
 
     delete manifest.dependencies[pins.nativeLeafPackages.primary];
-    manifest.optionalDependencies[pins.nativeLeafPackages.primary] = "19.6.0";
+    manifest.optionalDependencies[pins.nativeLeafPackages.primary] = "19.6.1";
     json(runtime, manifest);
     expect(check().violations).toMatchObject([
       {
@@ -215,7 +215,7 @@ describe("静态工作区边界", () => {
 
   it("受管清单也禁止精确锁版或未指定版本的 SDK 别名", () => {
     const manifest = runtimeManifest();
-    manifest.dependencies.sdk = "npm:@oh-my-pi/pi-ai@19.6.0";
+    manifest.dependencies.sdk = "npm:@oh-my-pi/pi-ai@19.6.1";
     manifest.optionalDependencies.otherSdk = "npm:@oh-my-pi/pi-ai";
     json(runtime, manifest);
     expect(check().violations).toMatchObject([
@@ -226,22 +226,22 @@ describe("静态工作区边界", () => {
 
   it("拒绝运行时清单中的浮动版本、错误别名、禁用依赖段和重复原生包", () => {
     const manifest = runtimeManifest();
-    manifest.dependencies[pins.mainPackage] = "^19.6.0";
-    manifest.optionalDependencies[pins.nativeLeafPackages.primary] = "19.6.0";
+    manifest.dependencies[pins.mainPackage] = "^19.6.1";
+    manifest.optionalDependencies[pins.nativeLeafPackages.primary] = "19.6.1";
     manifest.optionalDependencies.wrongAlias = "npm:@oh-my-pi/pi-ai@19.5.0";
     json(runtime, {
       ...manifest,
       devDependencies: { "@oh-my-pi/pi-ai": "latest" },
-      peerDependencies: { sdk: "npm:@oh-my-pi/pi-ai@^19.6.0" },
+      peerDependencies: { sdk: "npm:@oh-my-pi/pi-ai@^19.6.1" },
     });
     const violations = check().violations;
     for (const match of [
-      "^19.6.0",
+      "^19.6.1",
       "npm:@oh-my-pi/pi-ai@19.5.0",
       "devDependencies 禁止",
       "latest",
       "peerDependencies 禁止",
-      "npm:@oh-my-pi/pi-ai@^19.6.0",
+      "npm:@oh-my-pi/pi-ai@^19.6.1",
       `重复声明 ${pins.nativeLeafPackages.primary}`,
     ]) {
       expect(violations).toContainEqual({

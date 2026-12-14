@@ -21,7 +21,12 @@ import {
 import { readArtifact } from "./artifact-store.js";
 import type { WorkerChannel } from "./channel.js";
 import { hasPasswordControl } from "./tool-ui-form-policy.js";
-import { makeWireRequest, type ToolUiDraft, uiPayloadBudget } from "./tool-ui-requests.js";
+import {
+  makeWireRequest,
+  selectChoices,
+  type ToolUiDraft,
+  uiPayloadBudget,
+} from "./tool-ui-requests.js";
 import { askResult, formResult, matchesToolAnswer } from "./tool-ui-results.js";
 
 type Channel = Pick<WorkerChannel, "lease" | "header" | "send">;
@@ -59,16 +64,14 @@ export class ToolUi {
     ui.supportsEditor = true;
     ui.timeoutStartsOnPresentation = true;
     ui.select = async (title, options, dialog) => {
-      const selections = options.map((option) =>
-        typeof option === "string" ? option : { ...option },
-      );
+      const choices = selectChoices(options);
       const answer = await this.#request(
-        { primitive: "select", title, options: selections },
+        { primitive: "select", title, options: choices.options },
         dialog,
       );
-      return answer?.primitive === "select" && answer.result.kind === "submit"
-        ? answer.result.value
-        : undefined;
+      if (answer?.primitive !== "select" || answer.result.kind !== "submit") return;
+      const { value } = answer.result;
+      return choices.originals?.get(value) ?? value;
     };
     ui.confirm = async (title, message, dialog) => {
       const answer = await this.#request({ primitive: "confirm", title, message }, dialog);

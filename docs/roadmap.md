@@ -3,7 +3,7 @@
 - **状态**：已确认基线并完成跨模型对抗复核修订（2026-12-14）
 - **适用范围**：`omp-bot` 全生命周期阶段切分（`S1-M0 ～ S1-M5` → `S2` → `S3`）、里程碑依赖、范围边界与退出验收门禁
 - **上位基线**：
-  - [ADR-001：核心技术选型锁定记录（D1–D7）](./adr/0001-core-tech-stack.md)（`D3-B` 无补丁官方 Bun SDK + `v19.6.0` 验收基线 + 方案二配置共用与会话隔离）
+  - [ADR-001：核心技术选型锁定记录（D1–D7）](./adr/0001-core-tech-stack.md)（`D3-B` 无补丁官方 Bun SDK + `v19.6.0` 首个验收基线、[19.6.1 受管升级](https://github.com/Wuhu-dsm/omp-bot/issues/1) + 方案二配置共用与会话隔离）
   - [S1：OMP 桌面工作台九项决策与边界确认](./s1-workbench-boundaries.md)（含 Q1–Q5 交互与视觉定稿）
   - [OMP v19.6.0 能力靠齐、分批范围与工程边界](./research/v19.6.0-sdk-parity-and-scope.md)
   - [步骤 1b：Windows 受管 Bun 1.4.5 与 OMP v19.6.0 SDK 强制探针实测报告（P1–P5）](./research/step-1b-windows-sdk-probe-report.md)
@@ -34,7 +34,7 @@ flowchart LR
 
 ### 全局不可违背红线（贯穿所有里程碑）
 
-1. **单一防腐层与精确锁版本**：`@oh-my-pi/pi-coding-agent@19.6.0`、11 个同版本子包及平台 `.node` 叶子包严格封闭在受管 Bun 运行时目录（`runtime/bun-worker/`）与 `packages/worker` 单一防腐层内，禁止进入 Electron Main、Preload、Node 控制面 `omp-botd` 或前端包；严禁 Fork/Patch 上游 OMP。
+1. **单一防腐层与精确锁版本**：`@oh-my-pi/pi-coding-agent@19.6.1`、11 个同版本子包及平台 `.node` 叶子包严格封闭在受管 Bun 运行时目录（`runtime/bun-worker/`）与 `packages/worker` 单一防腐层内，禁止进入 Electron Main、Preload、Node 控制面 `omp-botd` 或前端包；严禁 Fork/Patch 上游 OMP。
 2. **会话独立隔离、应用锁与写者存活分离**：共用 `~/.omp/agent/` 配置，GUI 会话严格写入 `<guiSessionsRoot>/<encodedDirName>`（禁用 `createEmptySessionFile`，显式绑定 `/move`/`/wt` 目标目录，写入前执行物理路径 + `realpath`/junction 校验），保证外部 TUI 默认目录零写入；`omp-botd` 使用独立、非 OMP 的 OS 锁机制并将应用锁与 Worker 写者存活证明分离——锁后端异常或旧 Worker 退出未经确认时必须 fail-closed 降级只读，绝不重授写权。
 3. **未知不盲重放与分级整帧预算防 OOM**：`omp-botd` 派发副作用命令前持久化操作意图（`operationId` + `clientRequestId`），Worker 异常断连时由 `omp-botd` 裁定未确认操作为 `outcome_unknown`（`autoRetryForbidden: true`）并交人工核对，迟到回执走对账；SDK 原始事件与线上投影 DTO 严格分层（`message_update` 线上仅发增量不重复传完整 `partial`），所有通道均支持通用 `ArtifactRef` 外置：常规控制/投影帧最终序列化 JSON UTF-8 上限 ≤ `64 KiB`（超限自动外置），工具大结果落盘后的事件帧按最终 JSON UTF-8 字节动态裁剪预览并严格 ≤ `4 KiB`。
 4. **全简体中文与实景截图门禁**：所有面向用户的界面文案采用简洁自然的简体中文（仅保留 `AGENTS.md` 允许的技术专有标识符）；凡涉及 UI 视觉与交互的里程碑均须附真实浏览器实景截图验收。
@@ -44,7 +44,9 @@ flowchart LR
 
 ---
 
-## 二、S1：OMP 开发工作台（Windows x64 先行，锁定 `v19.6.0`）
+## 二、S1：OMP 开发工作台（Windows x64 先行，dev 受管基线 `v19.6.1`）
+
+`19.6.1` 经用户裁决例外合入，保留两项冷恢复风险：[来源替换](https://github.com/Wuhu-dsm/omp-bot/issues/2)、[嵌套等级后缀](https://github.com/Wuhu-dsm/omp-bot/issues/3)。见[联验记录](codespec/changes/issue-1-sdk-1961/tasks.md)。
 
 ### S1-M0：Monorepo 脚手架、工具链与核心契约（✅ 已完成并归档）
 
@@ -139,7 +141,7 @@ flowchart LR
 
 - **依赖**：`S1-M4`
 - **核心交付**：
-  1. `electron-builder` Windows x64 NSIS 安装包构建，实现应用轨与受管运行时资源轨（Bun `>=1.4.4` + `runtime/bun-worker` 锁版本 `19.6.0` + `pi-natives-win32-x64`）独立校验与回滚机制；
+  1. `electron-builder` Windows x64 NSIS 安装包构建，实现应用轨与受管运行时资源轨（Bun `>=1.4.4` + `runtime/bun-worker` 锁版本 `19.6.1` + `pi-natives-win32-x64`）独立校验与回滚机制；
   2. 干净 Windows x64 环境冷装冒烟：安装 → 首次启动 → 关窗留托盘后台继续执行 → 彻底退出零僵尸子进程与零文件句柄锁；
   3. 长会话与并发内存压测：50 条历史会话切换、3 活跃 Worker 并行 + 空闲回落验证、大历史滚动 Renderer 堆稳定与 `render-process-gone` 恢复演练；
   4. 归档 S1 全部变更目录至 `docs/codespec/changes/archives/`，修订更新全量 `spec.md`、`design.md`、`service_context.md` 与 `AGENTS.md`。

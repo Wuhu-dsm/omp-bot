@@ -1,6 +1,8 @@
 /** 子任务是真实内存 SDK 会话；它不持有独立租约，不发现任何第三方工具。 */
 import { randomUUID } from "node:crypto";
 import type { StreamFn } from "@oh-my-pi/pi-agent-core";
+import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
 import {
   type CreateAgentSessionOptions,
   type CreateAgentSessionResult,
@@ -8,7 +10,6 @@ import {
 } from "@oh-my-pi/pi-coding-agent/sdk";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { sdkModelId } from "./sdk-session-options.js";
 import { bindSdkUi } from "./sdk-ui.js";
 import {
   type DelegateWorkspaceTask,
@@ -37,7 +38,8 @@ export function workspaceTaskRunner(
     const model = parent.model;
     if (!model) throw new Error("子任务需要父会话已有的模型");
     const usageOwner = { sessionId: parent.sessionId, parentId: call.owner.turnId };
-    const actor = `task:${randomUUID()}` as const;
+    const taskId = randomUUID();
+    const actor = `task:${taskId}` as const;
     const cwd = parentOptions.cwd;
     const manager = SessionManager.inMemory(cwd);
     manager.adoptArtifactManager(parent.sessionManager.getArtifactManager());
@@ -55,6 +57,12 @@ export function workspaceTaskRunner(
     try {
       const result = await createAgentSession({
         ...parentOptions,
+        // 合成委托不重新分类。没有有效等级也要显式继承，否则 SDK 会重选模型默认值。
+        thinkingLevel: parent.thinkingLevel ?? ThinkingLevel.Inherit,
+        // 只设 taskDepth 仍会注册成 Main，并在退出时注销父会话的进程身份。
+        agentId: taskId,
+        parentTaskPrefix: taskId,
+        expectedAgentRef: null,
         model: { ...model, maxTokens: Math.min(model.maxTokens ?? 4096, 4096) },
         modelRegistry: parent.modelRegistry,
         sessionManager: manager,
@@ -64,13 +72,13 @@ export function workspaceTaskRunner(
         assertDispatchModel(next) {
           signal.throwIfAborted();
           parentOptions.assertDispatchModel?.(next);
-          if (sdkModelId(next) !== sdkModelId(model) || ++requests > taskRequests) {
+          if (!routedModelsAreEqual(next, model) || ++requests > taskRequests) {
             throw new Error("子任务超出允许的模型或请求次数");
           }
         },
       });
       child = result.session;
-      if (sdkModelId(child.model) !== sdkModelId(model)) throw new Error("子任务未使用父会话模型");
+      if (!routedModelsAreEqual(child.model, model)) throw new Error("子任务未使用父会话模型");
       if (streamFn) child.agent.streamFn = streamFn;
       child.disableStopTimeTodoReminders();
       scope.attach(result);

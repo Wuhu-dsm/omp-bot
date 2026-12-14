@@ -97,7 +97,7 @@
   <text class="mono" x="945" y="352" text-anchor="end">packages/worker</text>
   <path class="split" d="M449 365H945M697 376V428"/>
   <g text-anchor="middle">
-    <text x="558" y="393">OMP SDK 19.6.0</text>
+    <text x="558" y="393">OMP SDK 19.6.1</text>
     <text class="note" x="558" y="419">配置预检 · 会话读写</text>
     <text x="836" y="393">工具与事件投影</text>
     <text class="note" x="836" y="419">受管工具 · 审批 · 轮次存证</text>

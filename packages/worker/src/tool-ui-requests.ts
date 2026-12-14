@@ -1,4 +1,5 @@
 /** 外置完整原请求；线上占位保留原语、身份、时限和审批范围。 */
+import type { ExtensionUISelectItem } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import {
   type ExtensionUIRequest,
   IPC_MAX_CONTROL_FRAME_BYTES,
@@ -14,6 +15,32 @@ type Draft<T> = T extends ExtensionUIRequest
 
 /** Worker 对接 SDK 的请求正文，不从调用者取得租约字段。 */
 export type ToolUiDraft = Draft<ExtensionUIRequest>;
+
+function labelOf(item: ExtensionUISelectItem): string {
+  return typeof item === "string" ? item : item.label;
+}
+
+/** 下行也受整帧预算限制。超长标签完整展示在描述中，只回传本卡内不重名的短标签。 */
+export function selectChoices(items: readonly ExtensionUISelectItem[]) {
+  let used: Set<string> | undefined;
+  let originals: Map<string, string> | undefined;
+  let next = 1;
+  const options = items.map((item) => {
+    const label = labelOf(item);
+    // 最坏每个 UTF-16 码元转义为六字节；短标签无需额外序列化。
+    const budget = IPC_MAX_CONTROL_FRAME_BYTES / 2;
+    if (label.length * 6 + 2 <= budget || Buffer.byteLength(JSON.stringify(label)) <= budget)
+      return typeof item === "string" ? item : { ...item };
+    used ??= new Set(items.map(labelOf));
+    let short = `选项 ${next++}`;
+    while (used.has(short)) short = `选项 ${next++}`;
+    originals ??= new Map();
+    originals.set(short, label);
+    const detail = typeof item === "string" ? undefined : item.description;
+    return { label: short, description: detail ? `${label}\n${detail}` : label };
+  });
+  return { options, originals };
+}
 
 /** 按 IPC 与较长的 UI 事件信封预算发布请求；失败时不创建可批准的卡片。 */
 export function makeWireRequest(

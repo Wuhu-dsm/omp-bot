@@ -5,7 +5,14 @@ import { join } from "node:path";
 import type { StreamFn } from "@oh-my-pi/pi-agent-core";
 import { type AssistantMessage, createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
 import { createNoOpUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/noop-ui-context";
+import {
+  AgentRegistry,
+  type CreateAgentSessionResult,
+  MAIN_AGENT_ID,
+} from "@oh-my-pi/pi-coding-agent/sdk";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { operatorTitleText } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { parseEffort } from "@oh-my-pi/pi-coding-agent/thinking/levels";
 import {
   type FileIntent,
   isTurnWriteEvidence,
@@ -14,7 +21,8 @@ import {
   TURN_EVIDENCE_DIR,
 } from "@omp-bot/contracts";
 import type { ManagedWriteChannel } from "../channel.js";
-import { openOfflineAgent } from "./offline-agent.js";
+import { openManagedSession } from "../managed-storage.js";
+import { OFFLINE_MODEL_ID, openOfflineAgent } from "./offline-agent.js";
 import { offlineAssistant, offlineReply } from "./offline-stream.js";
 
 function emitWrite(
@@ -221,13 +229,68 @@ export async function probeWorkspaceBreak(config: ManagedSession): Promise<void>
   }
 }
 
-/** 子任务真实使用第二个原生 SDK，继承批准和租约，但不能递归委托。 */
-export async function probeWorkspaceChild(config: ManagedSession): Promise<void> {
+/** 有可用的异模预设时，真实子 SDK 仍受父模型、轮次及原审批边界约束。 */
+export async function probeWorkspaceChild(
+  config: ManagedSession,
+  scenario: "workspace-child" | "workspace-auto" | "workspace-inherit",
+): Promise<void> {
+  const auto = scenario === "workspace-auto";
+  const inherit = scenario === "workspace-inherit";
+  const parentModel = "openai/gpt-5";
+  const alternateModel = OFFLINE_MODEL_ID;
+  const preset = "子任务异模预设";
+  const configFile = join(config.agentDir, "config.yml");
+  const source = JSON.stringify({
+    modelRoles: { default: parentModel },
+    modelPreset: preset,
+    modelPresets: {
+      [preset]: {
+        modelRoles: { default: alternateModel },
+        defaultThinkingLevel: auto ? "auto" : "high",
+      },
+    },
+  });
+  writeFileSync(configFile, source);
+  writeFileSync(
+    join(config.agentDir, "models.yml"),
+    `providers:
+  openai:
+    modelOverrides:
+      gpt-5:
+        thinking:
+          mode: effort
+          efforts: [low, medium, high]
+          defaultLevel: medium
+`,
+  );
+  const expected = inherit ? undefined : parseEffort(auto ? "high" : "low");
+  assert(inherit || expected);
+  const previous = await openManagedSession(config, () => {});
+  const sessionFile = previous.getSessionFile();
+  try {
+    assert(sessionFile);
+    previous.appendModelChange(inherit ? `${parentModel}:inherit` : parentModel);
+    if (!auto && !inherit) previous.appendThinkingLevelChange(expected);
+    await previous.flush();
+  } finally {
+    await previous.close();
+  }
+  const registry = AgentRegistry.global();
+  const keyword = auto ? "ultrathink " : "";
+  const parentPrompt = `${keyword}委托并检查文件写入`;
+  const childPrompt = "工作区子任务离线请求";
+  const followup = `${keyword}在父会话继续答复，不再委托`;
+  const path = "委托产物.txt";
+  const target = join(config.cwd, path);
+  const content = "子任务实际写入\n";
   const intents: FileIntent[] = [];
   const outcomes: ReportedOperationStatus[] = [];
+  let approvals = 0;
   const channel: ManagedWriteChannel = {
     leaseEpoch: 3,
     async requestPermit(intent) {
+      assert.equal(approvals, 1);
+      assert(!existsSync(target), "独立文件许可前不应落笔");
       intents.push(intent);
     },
     report(_id, status) {
@@ -237,28 +300,62 @@ export async function probeWorkspaceChild(config: ManagedSession): Promise<void>
       assert.fail("子任务确定的写入不应断联");
     },
   };
-  let enteredChild = false;
+  const dispatched: [string, string][] = [];
   const streamFn: StreamFn = (model, context, options) => {
+    const identity = `${model.provider}/${model.id}`;
+    assert.equal(registry.get(MAIN_AGENT_ID)?.session, native, "委托不能覆盖父会话注册");
+    assert.equal(options?.reasoning, expected, "主子派发应使用当前父轮有效等级");
+    if (auto) assert.equal(native?.autoResolvedThinkingLevel(), expected);
     const last = context.messages.at(-1);
-    if (last?.role !== "user" && last?.role !== "developer") {
+    if (last?.role === "toolResult") {
+      dispatched.push([last.toolCallId, identity]);
+      assert(!last.isError, JSON.stringify(last.content));
       return offlineReply(model, context, options);
     }
+    assert(last?.role === "user" || last?.role === "developer");
+    const input = JSON.stringify(last.content);
+    if (last.role === "user" && input.includes(followup)) {
+      dispatched.push([followup, identity]);
+      assert(context.tools?.some(({ name }) => name === "workspace_task"));
+      assert(
+        !context.messages.some(
+          (entry) =>
+            (entry.role === "developer" && JSON.stringify(entry.content).includes(childPrompt)) ||
+            (entry.role === "toolResult" && entry.toolCallId === "child-write"),
+        ),
+      );
+      return offlineReply(model, context, options);
+    }
+
     const stream = createAssistantMessageEventStream();
     const message = offlineAssistant(model, "toolUse");
     stream.push({ type: "start", partial: message });
-    if (JSON.stringify(last.content).includes("工作区子任务离线请求")) {
-      assert.equal(last.role, "developer");
-      enteredChild = true;
-      const shown = context.tools?.map(({ name }) => name) ?? [];
-      assert(shown.includes("workspace_write") && shown.includes("ask"));
-      assert(!shown.includes("workspace_task") && !shown.includes("task"));
-      emitWrite(stream, message, "child-write", "委托产物.txt", "子任务实际写入\n");
+    if (last.role === "developer" && input.includes(childPrompt)) {
+      dispatched.push([childPrompt, identity]);
+      assert(registry.list().some((ref) => ref.id !== MAIN_AGENT_ID && ref.session !== null));
+      assert(
+        !context.messages.some(
+          (entry) => entry.role === "user" && JSON.stringify(entry.content).includes(parentPrompt),
+        ),
+      );
+      assert.deepEqual(context.tools?.map(({ name }) => name).sort(), [
+        "ask",
+        "glob",
+        "grep",
+        "read",
+        "workspace_delete",
+        "workspace_write",
+      ]);
+      emitWrite(stream, message, "child-write", path, content);
     } else {
+      assert.equal(last.role, "user");
+      assert(input.includes(parentPrompt));
+      dispatched.push([parentPrompt, identity]);
       const call = {
         type: "toolCall" as const,
         id: "parent-delegate",
         name: "workspace_task",
-        arguments: { prompt: "工作区子任务离线请求" },
+        arguments: { prompt: childPrompt },
       };
       message.content.push(call);
       stream.push({ type: "toolcall_start", contentIndex: 0, partial: message });
@@ -267,36 +364,76 @@ export async function probeWorkspaceChild(config: ManagedSession): Promise<void>
     }
     return stream;
   };
+  let native: CreateAgentSessionResult["session"] | undefined;
   const events: AgentSessionEvent[] = [];
   const agent = await openOfflineAgent(
-    config,
+    { ...config, modelId: parentModel, sessionFile },
     () => {},
     (event) => events.push(event),
     () => {},
     streamFn,
-    undefined,
+    ({ session }) => {
+      native = session;
+    },
     channel,
   );
   try {
+    assert(native);
+    const manager = native.sessionManager;
+    assert.equal(agent.modelId, parentModel);
+    assert.equal(native.model?.thinking?.defaultLevel, "medium");
+    assert.equal(native.configuredThinkingLevel(), auto ? "auto" : expected);
+    const priorRefs = registry.list().map(({ id }) => id);
+    assert.deepEqual(manager.getModelPreset(), { preset });
+    assert.equal(native.settings.getModelRole("default"), alternateModel);
+    assert(
+      native.modelRegistry
+        .getAvailable()
+        .some(({ provider, id }) => `${provider}/${id}` === alternateModel),
+      "异模预设必须指向当前注册表中有权限可用的模型",
+    );
+    const startupLeaf = manager.getLeafId();
+    const presets = manager.getEntries().filter(({ type }) => type === "model_preset");
     await agent.setToolUIContext(
       {
         ...createNoOpUIContext(() => false),
         approve: async ({ full }) => {
-          assert.match(full, /子任务实际写入/);
+          assert(full.includes(target) && full.includes(content.trimEnd()));
+          assert.equal(intents.length, 0);
+          assert(!existsSync(target), "人工批准前不应落笔");
+          approvals++;
           return "once";
         },
       },
       true,
     );
-    assert.equal(
-      await agent.execute({ type: "send_prompt", text: "委托并检查文件写入" }),
-      "completed",
+    assert.equal(await agent.execute({ type: "send_prompt", text: parentPrompt }), "completed");
+    const delegation = events.find(
+      (event) => event.type === "tool_execution_end" && event.toolCallId === "parent-delegate",
     );
     assert(
-      enteredChild,
-      JSON.stringify(events.filter((event) => event.type === "tool_execution_end")),
+      delegation?.type === "tool_execution_end" && !delegation.isError,
+      JSON.stringify(delegation),
     );
+    assert.equal(registry.get(MAIN_AGENT_ID)?.session, native);
+    assert.deepEqual(
+      registry.list().map(({ id }) => id),
+      priorRefs,
+      "子任务退出后不得残留注册",
+    );
+    const firstBranch = manager.getBranch().map(({ id }) => id);
+    assert(startupLeaf && firstBranch.includes(startupLeaf));
+    assert.equal(await agent.execute({ type: "send_prompt", text: followup }), "completed");
+    assert.deepEqual(dispatched, [
+      [parentPrompt, parentModel],
+      [childPrompt, parentModel],
+      ["child-write", parentModel],
+      ["parent-delegate", parentModel],
+      [followup, parentModel],
+    ]);
+    assert.equal(approvals, 1);
     assert.deepEqual(outcomes, ["completed"]);
+    assert.equal(intents.length, 1);
     const intent = intents[0];
     assert(intent);
     assert.match(intent.actor, /^task:.+/);
@@ -310,16 +447,46 @@ export async function probeWorkspaceChild(config: ManagedSession): Promise<void>
     assert.equal(proof.leaseEpoch, 3);
     assert.equal(proof.parentCallId, "parent-delegate");
     assert.equal(proof.callId, "child-write");
-    assert.equal(readFileSync(join(config.cwd, "委托产物.txt"), "utf8"), "子任务实际写入\n");
+    assert.equal(proof.turnId, intent.turnId);
+    assert.equal(proof.actor, intent.actor);
+    assert.equal(readFileSync(target, "utf8"), content);
+
+    // 子用量挂在真实父轮次，但不能成为活动分支的一环，也不携带子消息。
+    const branch = manager.getBranch();
+    assert.deepEqual(
+      branch.slice(0, firstBranch.length).map(({ id }) => id),
+      firstBranch,
+    );
+    const users = branch
+      .filter((entry) => entry.type === "message")
+      .filter(({ message }) => message.role === "user");
+    assert.deepEqual(
+      users.map(({ message }) => operatorTitleText(message)),
+      [parentPrompt, followup],
+    );
+    assert.equal(users[0]?.id, proof.turnId);
+    assert(branch.every(({ type }) => type !== "model_usage"));
+    const entries = manager.getEntries();
+    const usage = entries
+      .filter((entry) => entry.type === "model_usage")
+      .filter(({ purpose }) => purpose === "omp-bot:workspace-task");
+    assert.deepEqual(
+      usage.map(({ parentId, provider, model }) => [parentId, `${provider}/${model}`]),
+      [
+        [proof.turnId, parentModel],
+        [proof.turnId, parentModel],
+      ],
+    );
+    assert.deepEqual(
+      entries.filter(({ type }) => type === "model_preset"),
+      presets,
+    );
+    assert.deepEqual(manager.getModelPreset(), { preset });
+    assert.equal(native.settings.getModelRole("default"), alternateModel);
+    assert.equal(readFileSync(configFile, "utf8"), source);
     const journal = readFileSync(agent.sessionFile, "utf8");
     assert(journal.includes('"purpose":"omp-bot:workspace-task"'));
-    assert(
-      journal
-        .split("\n")
-        .some(
-          (line) => line.includes(`"id":"${proof.turnId}"`) && line.includes("委托并检查文件写入"),
-        ),
-    );
+    assert(!journal.includes('"toolCallId":"child-write"'));
   } finally {
     await agent.dispose();
   }

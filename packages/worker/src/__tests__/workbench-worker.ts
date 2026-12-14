@@ -71,10 +71,12 @@ function interruptReceipt(channel: ManagedWriteChannel): ManagedWriteChannel {
 runWorker(async () => {
   assert(process.env.NODE_ENV === "test" && process.env.HOME === process.env.USERPROFILE);
   // Worker 的模块加载顺序也是验收项：共享配置预检通过后才能加载任何 SDK 实现。
-  const { openOfflineAgent } = await import("./offline-agent.js");
+  const { offlineAuth } = await import("./offline-agent.js");
+  const { openSdkAgent } = await import("../sdk-adapter.js");
   const { offlineAssistant, offlineReply } = await import("./offline-stream.js");
   const { createAssistantMessageEventStream } = await import("@oh-my-pi/pi-ai");
   const streamFn: StreamFn = (model, context, options) => {
+    assert.equal(`${model.provider}/${model.id}`, "openai/gpt-5", "主子会话必须保持预设模型");
     const last = context.messages.at(-1);
     const input =
       last?.role === "user" || last?.role === "developer" ? JSON.stringify(last.content) : "";
@@ -119,15 +121,15 @@ runWorker(async () => {
     })();
     return stream;
   };
-  return (config, guard, events, schedules, writes) => {
+  return async (config, guard, events, schedules, writes) => {
     assert(writes);
-    return openOfflineAgent(
+    // 不注入测试默认模型，验证桌面未指定模型时的真实预设选择和冷恢复。
+    return openSdkAgent(
       config,
       guard,
       events,
       schedules,
-      streamFn,
-      undefined,
+      { streamFn, authStorage: await offlineAuth(config.agentDir) },
       interruptReceipt(writes),
     );
   };

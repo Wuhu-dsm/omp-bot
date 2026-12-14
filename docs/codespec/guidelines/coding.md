@@ -13,7 +13,7 @@
 ## 2. 模块边界与桌面端红线
 
 - **五包单向依赖**：`packages/contracts` 零内部与宿主依赖；`packages/worker`、`packages/daemon`、`apps/web`、`apps/desktop` 仅单向依赖 `@omp-bot/contracts`，严禁相对路径或别名跨包逃逸。
-- **SDK 唯一防腐层**：全部 `@oh-my-pi/*` 依赖仅声明于 `runtime/bun-worker/package.json`（精确锁 `"19.6.0"`），源码仅允许在 `packages/worker/src/**` 中导入。
+- **SDK 唯一防腐层**：全部 `@oh-my-pi/*` 依赖仅声明于 `runtime/bun-worker/package.json`（精确锁 `"19.6.1"`），源码仅允许在 `packages/worker/src/**` 中导入。
 - **Preload 与宿主无关包零 Node 红线**：`apps/desktop/src/preload/**`（完整可达依赖闭包）、`packages/contracts/src/**` 与 `apps/web/src/**` 严禁导入 Node 内置模块，且 Preload 与 `contracts` 严禁引用 Node 全局自由标识符（`Buffer`、`process` 等）。
 - **单文件上限 400 行**：`{packages,apps}/*/src/**/*.{ts,tsx,mts,cts}` 下所有非测试、非 `*.d.ts` 源码单文件不超过 400 行；无状态纯函数独立拆文件。
 - **敏感凭据与跨平台**：严禁将密钥、Token 或真实隐私路径写入代码/测试/文档；路径与子进程逻辑显式兼容 Windows 与 POSIX。

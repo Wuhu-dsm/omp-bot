@@ -23,7 +23,18 @@ writeFileSync(join(project, "变更记录.txt"), "原始发布说明。\n");
 // 隔离账号处于原生自动许可模式；受管工具仍必须每次请求审批。
 writeFileSync(
   join(agentDir, "config.yml"),
-  "tools:\n  approvalMode: yolo\n  approval:\n    workspace_write: allow\n",
+  `modelRoles:
+  default: openai/gpt-4o-mini
+modelPreset: work
+modelPresets:
+  work:
+    modelRoles:
+      default: openai/gpt-5
+tools:
+  approvalMode: yolo
+  approval:
+    workspace_write: allow
+`,
 );
 const env = {
   HOME: root,

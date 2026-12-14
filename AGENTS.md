@@ -6,6 +6,7 @@
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
 - **当前阶段**：`S1-M2` 主工作台已验收归档。Electron 45.7.0、React 工作台、受管桌面会话、锁定交互与主助手/子任务轮次存证已落地。下一节点是 `S1-M3` 工程工作流、分支保护与撤回/分叉 UI，见[开发路线图](docs/roadmap.md)。
+- **受管基线**：`dev` 精确锁 `19.6.1`，本次按用户裁决例外放行，非双审通过。恢复歧义 [#2](https://github.com/Wuhu-dsm/omp-bot/issues/2)、[#3](https://github.com/Wuhu-dsm/omp-bot/issues/3) 尚未解决，见[联验记录](docs/codespec/changes/issue-1-sdk-1961/tasks.md)。
 
 ## 2. 项目结构
 
@@ -21,7 +22,7 @@ omp-bot/
 ├── vitest.config.ts                 # Vitest 5.1.2 配置（覆盖 packages/apps/scripts）
 ├── runtime/
 │   └── bun-worker/
-│       ├── package.json             # 独立受管 Bun 轨唯一清单（精确锁 @oh-my-pi/*@19.6.0）
+│       ├── package.json             # 独立受管 Bun 轨唯一清单（精确锁 @oh-my-pi/*@19.6.1）
 │       ├── bun.lock                 # 受管依赖树，使用独立 Bun 冻结安装
 │       ├── bunfig.toml              # 运行配置
 │       └── tsconfig.json            # 受管解析配置
@@ -58,7 +59,8 @@ omp-bot/
     │   ├── specs/
     │   │   ├── spec.md              # 全量功能规格与数据模型
     │   │   ├── design.md            # 全量架构设计与已落地模块索引
-    │   │   └── v19.6.0-golden-snapshot.json  # v19.6.0 (f8e5b80a) 永久真值快照
+    │   │   ├── v19.6.0-golden-snapshot.json  # 首版验收快照 (f8e5b80a)
+    │   │   └── v19.6.1-golden-snapshot.json  # 当前受管快照 (5ab17fa1)
     │   └── changes/
     │       └── archives/            # 已归档变更（Agent 默认不读取）
     └── research/                    # 底层机制、故障档案与生态调研资料
@@ -67,14 +69,14 @@ omp-bot/
 ## 3. 架构与约束
 
 - **已落地工具链与验证命令**（根目录执行）：
-  - `pnpm check:boundaries`：TS 6.0.3 AST 架构边界、`"19.6.0"` 精确锁、Preload 闭包与零 Node 全局、单向依赖、400 行上限与契约中文 TSDoc 检查；
+  - `pnpm check:boundaries`：TS 6.0.3 AST 架构边界、`"19.6.1"` 精确锁、Preload 闭包与零 Node 全局、单向依赖、400 行上限与契约中文 TSDoc 检查；
   - `pnpm lint`：Biome 格式与代码质量检查；
   - `pnpm typecheck`：6 套生产 `tsconfig`（排除测试）+ `tsconfig.test.json` 全量类型检查；
   - `pnpm test`：Vitest 全量单测（覆盖 `packages/**`、`apps/**`、`scripts/**`）；
   - `pnpm verify`：顺序执行上述 4 项完整门禁。
   - `pnpm desktop`：构建并启动桌面；`pnpm test:desktop`：隔离 Electron 实景验收；加 `--native` 后需在测试窗口选择「保留未知」。首次安装 Electron 二进制见 README。
   - 首次运行前按 [README](README.md#快速开始) 分别冻结安装两条依赖轨。验证和启动须设置 `OMP_BOT_BUN` 为受管 Bun（`>=1.4.4`）绝对路径；不以系统 PATH 替代。`pnpm probe:upgrade`、`pnpm probe:memory` 为单独探针。
-- **严格包依赖边界**：`packages/contracts` 零内部/宿主依赖；`worker`/`daemon`/`web`/`desktop` 仅单向依赖 `@omp-bot/contracts`；全部 `@oh-my-pi/*` 仅在 `runtime/bun-worker/package.json` 精确锁 `"19.6.0"` 且源码仅限 `packages/worker/src/**` 导入。
+- **严格包依赖边界**：`packages/contracts` 零内部/宿主依赖；`worker`/`daemon`/`web`/`desktop` 仅单向依赖 `@omp-bot/contracts`；全部 `@oh-my-pi/*` 仅在 `runtime/bun-worker/package.json` 精确锁 `"19.6.1"` 且源码仅限 `packages/worker/src/**` 导入。
 - **运行时红线**：Worker 在共享配置预检通过后才加载 SDK，独占 GUI 会话 JSONL 写入；控制面持独立锁、保存意图并独占定时唤醒，禁止原生自动计时、未知结果重投、写者退出未确认时重授及 UI 直接对账。真实 SDK 验证用隔离目录和离线模型流，禁止使用个人配置与真实密钥。
 - **工作台红线**：沙箱仅用 `window.ompDesktop.request/subscribe`；不向渲染端暴露回环凭据、原始 IPC、任意文件访问或核对裁决权。写删和委托不能携带已展开密钥。文件改动必须先绑定已持久化用户轮次，再逐次人工批准、独立文件许可、物理路径与前后像取证；无原生保护拒写，落笔后不确定则记未知。队列回执不代表落笔成功。
 - **文档与代码一致性要求**：

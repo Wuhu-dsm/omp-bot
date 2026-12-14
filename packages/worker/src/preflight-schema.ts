@@ -1,4 +1,4 @@
-/** 锁定 OMP 19.6.0 的兼容模式；不得把缺失模式交给 SDK 推断或回填。 */
+/** 锁定 OMP 19.6.1 的兼容模式；不得把缺失模式交给 SDK 推断或回填。 */
 import type { Database } from "bun:sqlite";
 
 const agentTables = {

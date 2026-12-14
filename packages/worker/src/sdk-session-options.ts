@@ -2,11 +2,8 @@
 import { join } from "node:path";
 import type { StreamFn } from "@oh-my-pi/pi-agent-core";
 import type { AuthStorage, Model } from "@oh-my-pi/pi-ai";
+import { startupSessionModelPreset } from "@oh-my-pi/pi-coding-agent/config/model-presets";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import {
-  formatModelStringWithRouting,
-  resolveSessionModelSelector,
-} from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import {
   type CreateAgentSessionOptions,
@@ -14,9 +11,9 @@ import {
   discoverAuthStorage,
 } from "@oh-my-pi/pi-coding-agent/sdk";
 import { SessionModelRestoreError } from "@oh-my-pi/pi-coding-agent/session/model-restore-error";
-import { getRestorableSessionModels } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type { ManagedSession } from "@omp-bot/contracts";
+import { resolveManagedModel, sdkModelId } from "./sdk-model-selection.js";
 import { MANAGED_TOOL_NAMES } from "./sdk-tool-policy.js";
 
 /** 受真实 SDK 支持的离线流注入；只由测试入口提供。 */
@@ -26,14 +23,11 @@ export interface SdkStreamInjection {
   /** 离线凭据服务，交由适配器关闭。 */
   authStorage: AuthStorage;
   /** 只对没有选过模型的新会话使用的测试模型。 */
-  defaultModelId: string;
+  defaultModelId?: string;
+  /** 压缩和排队验收走真实配置，其他离线探针保持关闭。 */
+  enableCompaction?: boolean;
   /** 返回适配器前从测试探针读取原生 SDK 接点。 */
   inspect?: (result: CreateAgentSessionResult) => void;
-}
-
-/** 与上游 model_change 使用同一规范身份，保留聚合模型的 @upstream 固定路由。 */
-export function sdkModelId(model: Model | undefined): string | null {
-  return model ? formatModelStringWithRouting(model) : null;
 }
 
 /** 仅挂载本地受管工具，不发现或执行项目代码、MCP 与扩展。 */
@@ -76,7 +70,7 @@ function createSettingsOverrides(injection: SdkStreamInjection | undefined) {
       "security.enabled": false,
       "models.offline": true,
       "retry.enabled": false,
-      "compaction.enabled": false,
+      ...(!injection.enableCompaction && { "compaction.enabled": false }),
     }),
   };
 }
@@ -90,67 +84,56 @@ export async function prepareSdkSession(
 ): Promise<{
   /** 传给真实 SDK 的配置。 */
   options: CreateAgentSessionOptions;
-  /** 落盘和上行必须使用的模型标识；undefined 表示允许 SDK 选择默认模型。 */
-  expectedModelId: string | undefined;
+  /** 在就绪前核对真实模型、固定派发身份并补记本分支首次采用的预设。 */
+  acceptModel: (model: Model | undefined) => string | null;
   /** 释放显式构造的凭据服务。 */
   closeAuth: () => void;
 }> {
   const { cwd, agentDir, modelId } = config;
-  const context = manager.buildSessionContext();
-  const saved =
-    manager.getSessionLocalModelChange()?.model ??
-    getRestorableSessionModels(context.models, manager.getLastModelChangeRole())[0];
-  const selector = saved ?? modelId ?? injection?.defaultModelId;
+  // 只绑定本会话的内存层，项目预设仍由上游按来源区分路由和授权。
   const settings = (await Settings.init({ cwd, agentDir })).overlay(
     createSettingsOverrides(injection),
   );
   assertLive();
-  const options: CreateAgentSessionOptions = {
-    ...runtimeOptions,
-    cwd,
-    agentDir,
-    settings,
-    sessionManager: manager,
-    assertDispatchModel: assertLive,
-  };
-  if (!selector) return { options, expectedModelId: undefined, closeAuth: () => {} };
-
+  const recorded = manager.getModelPreset();
+  const preset = startupSessionModelPreset(settings, recorded, undefined);
+  if (preset) settings.setSessionModelPreset(preset);
   const auth = injection?.authStorage ?? (await discoverAuthStorage(agentDir, { settings, cwd }));
   try {
     assertLive();
     const modelRegistry = new ModelRegistry(auth, join(agentDir, "models.yml"), { settings });
-    const hydrateStartupModelCaches = modelRegistry.createStartupModelCacheHydrator();
-    const provider = selector.split("/", 1)[0];
-    await hydrateStartupModelCaches(provider ? new Set([provider]) : undefined);
-    await modelRegistry.refreshRuntimeProviders("offline");
-    const resolved = resolveSessionModelSelector(modelRegistry, selector);
-    const actual = sdkModelId(resolved?.model);
-    if (
-      !resolved ||
-      !actual ||
-      (modelId && actual !== modelId) ||
-      (!saved && actual !== selector)
-    ) {
-      throw new SessionModelRestoreError(selector);
-    }
+    const selection = await resolveManagedModel(
+      manager,
+      modelRegistry,
+      settings,
+      modelId,
+      injection?.defaultModelId,
+    );
     assertLive();
+    let expected: string | null | undefined = selection.expected;
+    const checkModel = (model: Model | undefined) => {
+      assertLive();
+      const actual = model ? sdkModelId(model, modelRegistry) : null;
+      if (expected !== undefined && actual !== expected) {
+        throw new SessionModelRestoreError(expected ?? "未配置模型");
+      }
+      return actual;
+    };
     return {
       options: {
-        ...options,
-        modelRegistry,
-        hydrateStartupModelCaches,
-        model: resolved.model,
-        ...(!context.configuredThinkingLevel &&
-          !context.thinkingLevel &&
-          resolved.thinkingLevel && {
-            thinkingLevel: resolved.thinkingLevel,
-          }),
-        assertDispatchModel: (model) => {
-          assertLive();
-          if (sdkModelId(model) !== actual) throw new SessionModelRestoreError(actual);
-        },
+        ...runtimeOptions,
+        cwd,
+        agentDir,
+        settings,
+        sessionManager: manager,
+        ...selection.options,
+        assertDispatchModel: checkModel,
       },
-      expectedModelId: actual,
+      acceptModel(model) {
+        expected = checkModel(model);
+        if (recorded === undefined && preset) manager.appendModelPreset(preset);
+        return expected;
+      },
       closeAuth: () => auth.close(),
     };
   } catch (error) {
