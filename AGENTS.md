@@ -5,7 +5,7 @@
 - **项目名称**：`omp-bot`
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
-- **当前阶段**：`S1-M2` 主工作台已验收归档。Electron 45.7.0、React 工作台、受管桌面会话、锁定交互与主助手/子任务轮次存证已落地。下一节点是 `S1-M3` 工程工作流、分支保护与撤回/分叉 UI，见[开发路线图](docs/roadmap.md)。
+- **当前阶段**：`S1-M2` 主工作台已验收归档。Electron 45.7.0、React 工作台、受管桌面会话、锁定交互与主助手/子任务轮次存证已落地。下一节点是 `S1-M2.5` 指令中心、上下文、账户额度与基础会话控制，见[开发路线图](docs/roadmap.md)与[指令决策表](docs/codespec/specs/omp-command-parity.md)。
 
 ## 2. 项目结构
 
@@ -57,6 +57,7 @@ omp-bot/
     │   │   └── unittest.md          # 单元测试规范（已同步 Vitest）
     │   ├── specs/
     │   │   ├── spec.md              # 全量功能规格与数据模型
+    │   │   ├── omp-command-parity.md # 95 个内置指令的范围、桌面交互与验收归属
     │   │   ├── design.md            # 全量架构设计与已落地模块索引
     │   │   └── v19.6.0-golden-snapshot.json  # v19.6.0 (f8e5b80a) 永久真值快照
     │   └── changes/
@@ -135,5 +136,6 @@ omp-bot/
 |[./docs/codespec/service_context.md](./docs/codespec/service_context.md)|外部依赖、系统边界与集成契约|
 |[./docs/codespec/specs/spec.md](./docs/codespec/specs/spec.md)|全量功能规格与数据模型|
 |[./docs/codespec/specs/design.md](./docs/codespec/specs/design.md)|全量架构设计与已锁定基线|
+|[./docs/codespec/specs/omp-command-parity.md](./docs/codespec/specs/omp-command-parity.md)|内置指令逐项取舍、入口与验收归属|
 |[./docs/codespec/guidelines/coding.md](./docs/codespec/guidelines/coding.md)|TypeScript 桌面端编码规范|
 |[./docs/codespec/guidelines/unittest.md](./docs/codespec/guidelines/unittest.md)|单元测试与验证规范|

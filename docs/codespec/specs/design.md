@@ -17,10 +17,10 @@
 2. **OMP 核心集成方案与会话隔离（`D3-B` + 方案二）**：
    - **双轨依赖隔离**：应用轨由根 `pnpm`（`pnpm@11.13.1`）管理；受管 Bun 轨由独立目录 `runtime/bun-worker/package.json`（物理脱离 `pnpm-workspace.yaml`）唯一精确锁定 `@oh-my-pi/pi-coding-agent@19.6.0`、11 个同版本子包及平台 `.node` 叶子包，全部 SDK 导入封闭在 `packages/worker` 单一防腐层内；严禁 Fork/Patch 上游 OMP。
    - **配置共用 + GUI 会话独立隔离**：共用 `~/.omp/agent/` 配置，GUI 会话强制写入 `<guiSessionsRoot>/<encodedDirName>`（禁用 `createEmptySessionFile` 并显式绑定 `/move`/`/wt` 目标目录，写入前叠加物理 `realpath`/junction 守卫）；`omp-botd` 独占 `/schedule` 定时触发权（Worker 禁调原生 `scheduledPrompts.start()`，每次投递经 `deliver_scheduled_prompt` 意图围栏），外部终端导入与历史分叉默认停用继承的定时任务。
-   - 能力分层与避坑基线见 [v19.6.0 D3-B 能力靠齐、分批范围与工程边界](../../research/v19.6.0-sdk-parity-and-scope.md)。
+   - SDK 接点与工程边界见[原始调研](../../research/v19.6.0-sdk-parity-and-scope.md)；产品范围、交互和排期以[指令与桌面交互决策表](./omp-command-parity.md)为准。
 3. **UI 技术栈、交互定稿与视觉基线（`D4-1` + Q1–Q5 原型定稿）**：
    - React 19 + Vite + Tailwind CSS v4 + Radix UI / shadcn；Zustand + TanStack Query + TanStack Virtual + CodeMirror 6 + xterm.js（仅普通开发终端，不设 GUI→TUI 切换）+ React Flow。全系统简体中文，变更交付真实浏览器截图。
-   - 单主会话 Antigravity 三栏形态（无底部面板）；深色采用 OMP 曜石黑（`#070708`）+ 顶部 2px 流光光束 + 半透磨砂框体 + 全工作台（欢迎页与对话页）WebGL2 月面地形与 28k 外层星尘（含 2D 像素弧回退：**空闲态**支持悬停探照灯与点击月冕爆发/震荡冲击波，**运行态**切为等高测绘与扫掠脉冲波并支持点击扫描波，编辑框聚焦柔化辉光与流速），浅色采用 **方案 E · 纯静光晕无颗粒**；新建会话居中展示赛博粒子 + 湿镜反射 **π 雕塑 Logo**；编辑框外框 1.5px 棱镜流光配纯净磨砂内芯，常规指令由 `/` 面板唤起，模式开启以底栏图标胶囊标识，底栏右侧内置 **款式 1 · 环形微仪（Orbital Ring，三色棱镜渐变环）**；`ExtensionUIContext` 8 类阻塞交互卡与 `/plan` 的 `实施此计划？` 锁定在编辑框正上方。
+   - 单主会话 Antigravity 三栏形态（无底部面板）；深色采用 OMP 曜石黑（`#070708`）+ 顶部 2px 流光光束 + 半透磨砂框体 + 全工作台（欢迎页与对话页）WebGL2 月面地形与 28k 外层星尘（含 2D 像素弧回退：**空闲态**支持悬停探照灯与点击月冕爆发/震荡冲击波，**运行态**切为等高测绘与扫掠脉冲波并支持点击扫描波，编辑框聚焦柔化辉光与流速），浅色采用 **方案 E · 纯静光晕无颗粒**；新建会话居中展示赛博粒子 + 湿镜反射 **π 雕塑 Logo**；编辑框外框 1.5px 棱镜流光配纯净磨砂内芯，原生控件优先，仅指定操作由 `/` 面板唤起，模式开启以底栏图标胶囊标识，底栏右侧内置 **款式 1 · 环形微仪（Orbital Ring，三色棱镜渐变环）**；`ExtensionUIContext` 8 类阻塞交互卡与 `/plan` 的 `实施此计划？` 锁定在编辑框正上方。
 4. **核心领域划分、内存闭环与持久化（`D5-1` / `D6-P1` / `D6-C2` / Q4）**：
    - **内存闭环**：历史浏览/审查/微调/普通终端与 `/schedule` 等待期保持 `0` 活跃 Bun Worker；活跃会话按 `cold → starting → hot → draining` 治理（配合独立 `exitConfirmed` 与 `readonly_quarantined` 隔离态）+ 30–60 秒安全休眠 + 双维度准入控制（默认并发上限 3，可配）。
    - **持久化与数字员工**：受管 Worker 独占 GUI 独立会话目录 JSONL 写权；应用与数字员工数据使用 `omp-bot.sqlite`（WAL + Drizzle ORM）纯关系表（禁 `payload_json` 双写）；凭据经 Electron `safeStorage` 隔离存储；`S1` → `S2`（数字员工三层模型 + 飞书长连接/GitHub 渠道）→ `S3`（多端分发）。
