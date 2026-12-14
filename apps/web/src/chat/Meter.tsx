@@ -59,6 +59,7 @@ export function Meter({ usage }: MeterProps) {
   const timer = useRef<number | undefined>(undefined);
   const anchor = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const prismId = useId();
   useEffect(() => () => clearTimeout(timer.current), []);
   const open = preview || pinned;
   const ratio = contextRatio(usage);
@@ -107,6 +108,13 @@ export function Meter({ usage }: MeterProps) {
           }}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <defs>
+              <linearGradient id={prismId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#f84fcc" />
+                <stop offset="55%" stopColor="#9362f4" />
+                <stop offset="100%" stopColor="#00dbe4" />
+              </linearGradient>
+            </defs>
             <circle className="omp-meter__track" cx="8" cy="8" r="6" />
             {cap > 0 && (
               <circle
@@ -115,6 +123,7 @@ export function Meter({ usage }: MeterProps) {
                 cy="8"
                 r="6"
                 pathLength="100"
+                stroke={tone === "normal" ? `url(#${prismId})` : undefined}
                 strokeDasharray={`${cap} 100`}
                 transform="rotate(-90 8 8)"
               />

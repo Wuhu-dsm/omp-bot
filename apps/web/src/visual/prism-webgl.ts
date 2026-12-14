@@ -1,4 +1,5 @@
 import { seededRandom } from "./canvas-loop.js";
+import { attachMoonResources } from "./moon-scene.js";
 import type { PrismRenderer } from "./prism-scene.js";
 import {
   prismCloudFragment,
@@ -67,7 +68,10 @@ function selectPass(gl: WebGL2RenderingContext, program: WebGLProgram) {
 }
 
 /** 初始化两路预乘透明度渲染；任何分配或编译失败都释放已取得的资源。 */
-export function createWebglPrism(canvas: HTMLCanvasElement): PrismRenderer | undefined {
+export function createWebglPrism(
+  canvas: HTMLCanvasElement,
+  onMoonReady: () => void = () => {},
+): PrismRenderer | undefined {
   const gl = canvas.getContext("webgl2", {
     alpha: true,
     antialias: false,
@@ -77,8 +81,10 @@ export function createWebglPrism(canvas: HTMLCanvasElement): PrismRenderer | und
   const cloud = link(gl, prismCloudVertex, prismCloudFragment);
   const dust = cloud && link(gl, prismDustVertex, prismDustFragment);
   const buffer = dust && gl.createBuffer();
+  let moonResources: ReturnType<typeof attachMoonResources> | undefined;
   const unbindProgram = gl.useProgram.bind(gl, null);
   const dispose = () => {
+    moonResources?.dispose();
     unbindProgram();
     if (buffer) gl.deleteBuffer(buffer);
     if (dust) gl.deleteProgram(dust);
@@ -90,6 +96,7 @@ export function createWebglPrism(canvas: HTMLCanvasElement): PrismRenderer | und
     return;
   }
   attachDust(gl, dust, buffer);
+  moonResources = attachMoonResources(gl, cloud, dust, onMoonReady);
   if (gl.getError() !== gl.NO_ERROR) {
     dispose();
     return;
@@ -102,7 +109,7 @@ export function createWebglPrism(canvas: HTMLCanvasElement): PrismRenderer | und
   gl.enable(gl.BLEND);
   return {
     animated: true,
-    draw(width, height, arc, time, dpr, welcome) {
+    draw(width, height, arc, time, dpr, welcome, moon) {
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -110,17 +117,27 @@ export function createWebglPrism(canvas: HTMLCanvasElement): PrismRenderer | und
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
 
+      const useMoon = Boolean(moon?.ready);
+      const clock = moon ? moon.time : time;
       const intensity = welcome ? 1 : 0.86;
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const cloudViewport = selectCloud(arc.x, arc.y, arc.radius, arc.scale, time);
+      const cloudViewport = selectCloud(arc.x, arc.y, arc.radius, arc.scale, clock);
       gl.uniform4f(cloudViewport, width, height, dpr, intensity);
+      if (moon) moonResources.feedCloud(useMoon, moon);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
       gl.blendFunc(gl.ONE, gl.ONE);
-      const dustViewport = selectDust(arc.x, arc.y, arc.radius, arc.scale, time);
+      const dustViewport = selectDust(arc.x, arc.y, arc.radius, arc.scale, clock);
       gl.uniform4f(dustViewport, width, height, dpr, intensity);
       gl.uniform1f(reach, (welcome ? 920 : 1080) * arc.scale);
+      if (moon) moonResources.feedCorona(false, moon);
       gl.drawArrays(gl.POINTS, 0, particleCount);
+
+      if (moon && moonResources.shouldDrawCorona(useMoon, moon)) {
+        moonResources.feedCorona(true, moon);
+        gl.drawArrays(gl.POINTS, 0, particleCount);
+        moonResources.feedCorona(false, moon);
+      }
     },
     dispose,
   };

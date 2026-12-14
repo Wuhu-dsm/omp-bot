@@ -19,6 +19,12 @@ export function App({ connection }: { connection: WorkbenchConnection }) {
     selected ? state.views.get(selected)?.title : undefined,
   );
   const offline = useStore(connection.store, (state) => state.offline);
+  const selectedRunning = useStore(connection.store, (state) =>
+    selected ? state.views.get(selected)?.running : undefined,
+  );
+  const anyLiveRunning = useStore(connection.store, (state) =>
+    [...state.views.values()].some((view) => view.running),
+  );
   const [light, setLight] = useState(() => readPreference<string>("theme", "dark") === "light");
   const [overview, setOverview] = useState(false);
   const [detail, setDetail] = useState(false);
@@ -37,6 +43,9 @@ export function App({ connection }: { connection: WorkbenchConnection }) {
     session?.cwd === workspace.project?.cwd
       ? workspace.project?.branch
       : activeProject.data?.branch;
+  const anyRunning =
+    anyLiveRunning || (list.data?.sessions.some((entry) => entry.running) ?? false);
+  const moonRunning = selected ? Boolean(selectedRunning ?? session?.running) : anyRunning;
   const needsAttention = list.data?.sessions.find((entry) => entry.pendingCount > 0);
   const title = selected ? (currentTitle ?? (session ? sessionName(session) : "会话")) : "新建会话";
 
@@ -47,7 +56,7 @@ export function App({ connection }: { connection: WorkbenchConnection }) {
 
   return (
     <>
-      <Backdrop light={light} welcome={!selected} />
+      <Backdrop light={light} welcome={!selected} running={moonRunning} />
       <div className="workbench-shell">
         <Sidebar
           connection={connection}

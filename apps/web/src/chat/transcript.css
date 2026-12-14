@@ -50,10 +50,13 @@
 }
 
 .omp-chat-message[data-user="true"] {
-  margin-inline-start: min(11%, 70px);
+  width: fit-content;
+  max-width: min(86%, 640px);
+  margin-inline-start: auto;
   border: 1px solid var(--line, #363340);
   border-radius: 15px;
-  background: color-mix(in srgb, var(--raised, #17161d) 92%, transparent);
+  background: color-mix(in srgb, var(--raised, #17161d) 86%, transparent);
+  backdrop-filter: blur(12px);
   padding: 9px 14px;
 }
 
@@ -79,11 +82,11 @@
   height: 22px;
   border: 1px solid var(--line, #363340);
   border-radius: 7px;
-  color: var(--accent, #9362f4);
-  font:
-    600 13px / 1 ui-monospace,
-    Consolas,
-    monospace;
+  background-color: var(--raised);
+  background-image: var(--prism);
+  background-clip: text;
+  color: transparent;
+  font: 700 13px / 1 var(--mono, ui-monospace, Consolas, monospace);
 }
 
 .omp-chat-text,
@@ -129,7 +132,8 @@
 .omp-chat-thinking {
   border: 1px solid var(--line, #363340);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--panel, #151417) 92%, transparent);
+  background: color-mix(in srgb, var(--panel, #151417) 88%, transparent);
+  backdrop-filter: blur(12px);
   padding: 6px 9px;
   color: var(--accent, #9362f4);
   font-size: 12px;
@@ -147,7 +151,8 @@
   padding: 9px 12px;
   border: 1px solid color-mix(in srgb, var(--card-tone) 28%, var(--line, #363340));
   border-radius: 12px;
-  background: color-mix(in srgb, var(--panel, #151417) 91%, transparent);
+  background: color-mix(in srgb, var(--panel, #151417) 86%, transparent);
+  backdrop-filter: blur(12px);
   font-size: 12px;
   line-height: 1.53;
 }

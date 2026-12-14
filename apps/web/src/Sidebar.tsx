@@ -1,6 +1,6 @@
 import type { DesktopList, DesktopSession } from "@omp-bot/contracts";
 import { ChevronDown, Folder, Moon, Pin, Plus, Search, Sun } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { WorkbenchConnection } from "./connection.js";
@@ -22,6 +22,7 @@ const noSessions: readonly DesktopSession[] = [];
 
 /** 三个分区按同一会话身份定位，不以索引位置构造会话。 */
 export function Sidebar({ list, connection, light, toggleTheme }: SidebarProps) {
+  const logoGradId = useId();
   const [text, setText] = useState("");
   const [pins, setPins] = useState<readonly string[]>(() => readPreference("pins", []));
   const sessions = list?.sessions ?? noSessions;
@@ -57,10 +58,43 @@ export function Sidebar({ list, connection, light, toggleTheme }: SidebarProps) 
   return (
     <aside className="sidebar" aria-label="工作台侧栏">
       <div className="brand-row">
-        <span className="brand-mark" aria-hidden="true">
-          π
-        </span>
-        <strong>omp-bot</strong>
+        <button
+          type="button"
+          className="brand-btn"
+          onClick={() => connection.select(null)}
+          title="回到新建会话欢迎页"
+        >
+          <span className="pi-logo-wrap" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true">
+              <defs>
+                <linearGradient id={logoGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#F84FCC" />
+                  <stop offset="50%" stopColor="#9362F4" />
+                  <stop offset="100%" stopColor="#00DBE4" />
+                </linearGradient>
+              </defs>
+              <path fill={`url(#${logoGradId})`} d="M9 13h46v9h-9v33h-9V22h-9v16h-9V22H9z" />
+              <rect
+                x="19"
+                y="39"
+                width="9"
+                height="3"
+                fill={`url(#${logoGradId})`}
+                opacity="0.65"
+              />
+              <rect
+                x="19"
+                y="43"
+                width="9"
+                height="2.5"
+                fill={`url(#${logoGradId})`}
+                opacity="0.32"
+              />
+            </svg>
+            <span className="pi-shine-sweep" />
+          </span>
+          <strong>omp-bot</strong>
+        </button>
         <button
           type="button"
           className="icon-button theme-button"

@@ -8,12 +8,29 @@
   padding-top: 2px;
 }
 .workbench-shell::before {
-  position: absolute;
+  position: fixed;
+  z-index: 60;
   inset: 0 0 auto;
   height: 2px;
   content: "";
-  background: var(--prism);
-  opacity: 0.8;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #f84fcc 22%,
+    #9362f4 50%,
+    #00dbe4 78%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  opacity: 0.92;
+  pointer-events: none;
+  animation: prismSlide 7s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench-shell::before,
+  .pi-shine-sweep {
+    animation: none;
+  }
 }
 .workbench-body {
   position: relative;
@@ -27,30 +44,54 @@
   flex-direction: column;
   min-height: 0;
   gap: 10px;
-  padding: 14px 11px 10px;
+  padding: 12px 10px 10px;
   border-right: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  backdrop-filter: blur(14px);
 }
 .brand-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   min-height: 34px;
-  padding: 0 7px;
+  padding: 0 4px;
 }
-.brand-row strong {
-  letter-spacing: -0.016em;
-  font-weight: 650;
+.brand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
 }
-.brand-mark {
-  display: block;
-  font-family: var(--mono);
-  font-size: 25px;
-  line-height: 1;
-  font-weight: 800;
-  background: linear-gradient(152deg, #fc78d2 10%, #9564ff 40%, #4addf1 80%);
-  color: transparent;
-  background-clip: text;
+.brand-btn:hover {
+  background: color-mix(in srgb, var(--raised), var(--accent) 10%);
+}
+.brand-btn strong {
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+.pi-logo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.pi-shine-sweep {
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(
+    120deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 65%
+  );
+  transform: translateX(-140%);
+  pointer-events: none;
+  animation: logoShine 5.5s ease-in-out infinite;
 }
 .theme-button {
   margin-inline-start: auto;
@@ -232,10 +273,11 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 50px;
-  padding: 0 15px;
+  min-height: 46px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 95%, var(--bg));
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(10px);
 }
 .topbar h1,
 .top-project {

@@ -106,28 +106,55 @@
 }
 .composer {
   position: relative;
+  border-radius: 19px;
+  padding: 1.5px;
+  background: var(--line);
+  transition: box-shadow 0.25s;
+}
+.composer[data-accented="true"],
+.composer:focus-within {
+  background: transparent;
+  box-shadow: 0 8px 30px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.composer[data-accented="true"]::before,
+.composer:focus-within::before {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  content: "";
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--shimmer-angle),
+    #f84fcc 0deg,
+    #9362f4 120deg,
+    #00dbe4 240deg,
+    #f84fcc 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: rotateShimmer 7s linear infinite;
+}
+.composer-inner {
+  position: relative;
   display: grid;
   gap: 6px;
-  border: 1px solid var(--line);
-  border-radius: 19px;
+  border-radius: 17.5px;
   padding: 12px 14px 10px;
-  background: color-mix(in srgb, var(--raised) 97%, var(--bg));
+  background: color-mix(in srgb, var(--raised) 88%, transparent);
+  backdrop-filter: blur(18px);
 }
-.composer[data-accented="true"] {
-  border-color: transparent;
-  background:
-    linear-gradient(
-      111deg,
-      color-mix(in srgb, var(--raised), #00dbe4 11%),
-      var(--raised) 48%,
-      color-mix(in srgb, var(--raised), #f84fcc 9%)
-    )
-    padding-box,
-    var(--prism) border-box;
-  box-shadow: 0 8px 32px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+@media (prefers-reduced-motion: reduce) {
+  .composer[data-accented="true"]::before,
+  .composer:focus-within::before {
+    animation: none;
+  }
 }
 .composer textarea {
   display: block;
@@ -177,12 +204,12 @@
   display: grid;
   flex: 0 0 auto;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  background: linear-gradient(132deg, #c72cb8, #7746db 53%, #006f9e);
+  background: var(--prism);
   color: white;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: 0 2px 14px rgba(248, 79, 204, 0.35);
 }
 .send-button:where(:not(:disabled)):hover {
   filter: brightness(1.22);
@@ -281,7 +308,7 @@
   .model-name {
     display: none;
   }
-  .composer {
+  .composer-inner {
     padding-inline: 8px;
   }
   .composer-bottom {

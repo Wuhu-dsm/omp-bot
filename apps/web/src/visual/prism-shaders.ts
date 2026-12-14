@@ -1,3 +1,5 @@
+import { moonEjectGlsl, moonSurfaceGlsl } from "./moon-shaders.js";
+
 /** 全屏三角形无需单独上传顶点；片元以实际像素为坐标。 */
 export const prismCloudVertex = `#version 300 es
 void main() {
@@ -25,8 +27,14 @@ float hashF(uvec2 p, uint salt) {
 }
 float bell(float x) { return exp(-x * x); }
 
+${moonSurfaceGlsl}
+
 void main() {
   vec2 px = vec2(gl_FragCoord.x, uViewport.y - gl_FragCoord.y);
+  if (uMoon) {
+    fragColor = vec4(lunar(px) * uViewport.w, uViewport.w);
+    return;
+  }
   uvec2 cell = uvec2(floor(px * 0.5));
   vec2 cPos = vec2(cell) * 2.0 + 1.0;
   vec2 rel = cPos - uArc.xy;
@@ -103,7 +111,13 @@ uniform vec4 uArc;
 uniform float uTime;
 uniform float uMaxReach;
 
+${moonEjectGlsl}
+
 void main() {
+  if (uCorona) {
+    eject(uArc.xy, uArc.z);
+    return;
+  }
   float driftAngle = (aSeed.w - 0.5) * 0.025 * sin(uTime * 0.35 + aSeed.x * 18.0);
   float theta = mix(-2.85, -1.62, aSeed.x) + driftAngle;
   float radialBase = max((1.0 - pow(max(0.0001, aSeed.y), 0.3333)) * uMaxReach, 10.0 * uArc.w);

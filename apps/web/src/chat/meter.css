@@ -53,6 +53,9 @@
 .omp-meter__progress {
   stroke: var(--meter-color);
   stroke-linecap: round;
+  transition:
+    stroke-dashoffset 0.35s ease,
+    stroke 0.25s;
 }
 
 .omp-meter__cost {
@@ -71,8 +74,9 @@
   border-radius: 14px;
   padding: 12px 14px;
   color: var(--text, #f4f4f5);
-  background: var(--panel, #151417);
-  box-shadow: 0 12px 42px #0004;
+  background: color-mix(in srgb, var(--panel, #151417) 94%, transparent);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 14px 44px #0005;
   font-size: 12px;
 }
 

@@ -2,7 +2,8 @@
 .detail-rail,
 .work-popover,
 .shared-dialog {
-  background: color-mix(in srgb, var(--raised) 98%, var(--bg));
+  background: color-mix(in srgb, var(--raised) 86%, transparent);
+  backdrop-filter: blur(16px);
   color: var(--text);
   border: 1px solid var(--line);
 }

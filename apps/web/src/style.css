@@ -3,46 +3,53 @@
 @import "./stage.css";
 @import "./panels.css";
 
+@property --shimmer-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
 :root {
   color-scheme: dark;
-  --bg: #09090b;
-  --panel: #0d0d10;
-  --raised: #17171d;
-  --text: #f2eff6;
-  --muted: #a5a0b1;
-  --line: #28242e;
+  --bg: #070708;
+  --panel: #0b0b0e;
+  --raised: #111116;
+  --text: #f4f4f7;
+  --muted: #a4a4b3;
+  --line: rgba(255, 255, 255, 0.1);
   --accent: #b998ff;
-  --cyan: #5de6ef;
+  --cyan: #00dbe4;
   --danger: #ff7897;
-  --warning: #f4bb63;
-  --success: #78d7a1;
-  --prism: linear-gradient(112deg, #00dbe4, #9362f4 53%, #f84fcc);
-  --mono: "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace;
-  --sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-  --sidebar: 267px;
+  --warning: #f59e0b;
+  --success: #4ade80;
+  --prism: linear-gradient(135deg, #f84fcc 0%, #9362f4 50%, #00dbe4 100%);
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --sans: "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --sidebar: 256px;
   --rail: 285px;
-  --stage: 810px;
-  --radius: 15px;
+  --stage: 760px;
+  --radius: 14px;
   font-family: var(--sans);
   color: var(--text);
   background: var(--bg);
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 13.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #fff;
-  --panel: #f6f6f8;
-  --raised: #fff;
-  --text: #211d28;
-  --muted: #625b6c;
-  --line: #e2dce9;
+  --bg: #ffffff;
+  --panel: #f7f7f9;
+  --raised: #ffffff;
+  --text: #0a0a0c;
+  --muted: #525260;
+  --line: rgba(10, 10, 16, 0.11);
   --accent: #7044bd;
-  --cyan: #007983;
-  --danger: #a42048;
-  --warning: #885112;
-  --success: #236a46;
+  --cyan: #0891b2;
+  --danger: #be123c;
+  --warning: #b45309;
+  --success: #15803d;
 }
 
 html,
@@ -84,6 +91,55 @@ textarea:focus-visible,
 code,
 time {
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+@keyframes rotateShimmer {
+  to {
+    --shimmer-angle: 360deg;
+  }
+}
+@keyframes prismSlide {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+@keyframes logoShine {
+  0%,
+  72% {
+    transform: translateX(-140%);
+  }
+  90%,
+  100% {
+    transform: translateX(160%);
+  }
+}
+@keyframes pulseGlow {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
 }
 ::selection {
   background: color-mix(in srgb, var(--accent) 34%, transparent);
@@ -135,7 +191,17 @@ button.pill:not(:disabled):hover,
 }
 .status-dot[data-tone="accent"],
 .status-dot[data-tone="cyan"] {
-  box-shadow: 0 0 11px currentColor;
+  box-shadow: 0 0 10px currentColor;
+}
+.status-dot[data-tone="accent"],
+.status-dot[data-tone="warning"] {
+  animation: pulseGlow 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-dot[data-tone="accent"],
+  .status-dot[data-tone="warning"] {
+    animation: none;
+  }
 }
 [data-tone="danger"] {
   color: var(--danger);

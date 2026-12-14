@@ -126,123 +126,131 @@ export function Composer({
       data-accented={view.running || id === welcomeEditorId}
       aria-label="会话编辑器"
     >
-      {suggestions.length > 0 && (
-        <div className="slash-menu work-popover" id={root} role="listbox" aria-label="可用命令">
-          {suggestions.map((command, index) => (
-            <button
-              type="button"
-              role="option"
-              aria-selected={index === current}
-              id={`${root}-${index}`}
-              key={command.key}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => choose(command.action)}
-            >
-              <command.icon size={15} />
-              <span>{command.label}</span>
-              <code>{command.key}</code>
-            </button>
-          ))}
-        </div>
-      )}
-      <textarea
-        ref={textarea}
-        aria-label="输入提示"
-        aria-autocomplete="list"
-        aria-controls={suggestions.length ? root : undefined}
-        aria-activedescendant={suggestions.length ? `${root}-${current}` : undefined}
-        rows={2}
-        value={editorText}
-        placeholder={
-          view.running
-            ? "输入补充提示，或键入 / 选择发送模式…"
-            : "输入开发任务，或键入 / 查看可用命令…"
-        }
-        onCompositionStart={() => {
-          editing.current = true;
-        }}
-        onCompositionEnd={() => {
-          editing.current = false;
-        }}
-        onKeyDown={keyboard}
-        onSelect={({ currentTarget }) =>
-          connection.trackSelection(id, [currentTarget.selectionStart, currentTarget.selectionEnd])
-        }
-        onChange={({ currentTarget }) => {
-          connection.trackSelection(id, [currentTarget.selectionStart, currentTarget.selectionEnd]);
-          connection.edit(id, { editorText: currentTarget.value });
-          setCursor(0);
-          setMenuDismissed(false);
-        }}
-      />
-      <div className="composer-bottom">
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="打开命令菜单"
-          title="打开命令菜单"
-          disabled={!enabled || !!editorText}
-          onClick={() => {
-            connection.edit(id, { editorText: "/" });
-            setMenuDismissed(false);
-            setCursor(0);
-            textarea.current?.focus();
+      <div className="composer-inner">
+        {suggestions.length > 0 && (
+          <div className="slash-menu work-popover" id={root} role="listbox" aria-label="可用命令">
+            {suggestions.map((command, index) => (
+              <button
+                type="button"
+                role="option"
+                aria-selected={index === current}
+                id={`${root}-${index}`}
+                key={command.key}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(command.action)}
+              >
+                <command.icon size={15} />
+                <span>{command.label}</span>
+                <code>{command.key}</code>
+              </button>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={textarea}
+          aria-label="输入提示"
+          aria-autocomplete="list"
+          aria-controls={suggestions.length ? root : undefined}
+          aria-activedescendant={suggestions.length ? `${root}-${current}` : undefined}
+          rows={2}
+          value={editorText}
+          placeholder={
+            view.running
+              ? "输入补充提示，或键入 / 选择发送模式…"
+              : "输入开发任务，或键入 / 查看可用命令…"
+          }
+          onCompositionStart={() => {
+            editing.current = true;
           }}
-        >
-          <Terminal size={15} />
-        </button>
-        {view.running && view.mode !== "standard" && (
-          <button
-            type="button"
-            className="mode-pill pill"
-            title="退出当前发送模式"
-            onClick={() => connection.setMode(id, "standard")}
-          >
-            {view.mode === "steer" ? <Zap size={13} /> : <CornerDownRight size={13} />}
-            {view.mode === "steer" ? "插话模式" : "追问模式"}
-          </button>
-        )}
-        <div className="composer-spacer" />
-        <Meter usage={usage} />
-        {model && (
-          <span className="model-name" title={model}>
-            {model}
-          </span>
-        )}
-        {view.running && (
-          <button
-            type="button"
-            className="icon-button stop-button"
-            aria-label="中止"
-            title="中止"
-            onClick={abort}
-            disabled={!enabled || busy}
-          >
-            <Square size={15} />
-          </button>
-        )}
-        {view.running && (
+          onCompositionEnd={() => {
+            editing.current = false;
+          }}
+          onKeyDown={keyboard}
+          onSelect={({ currentTarget }) =>
+            connection.trackSelection(id, [
+              currentTarget.selectionStart,
+              currentTarget.selectionEnd,
+            ])
+          }
+          onChange={({ currentTarget }) => {
+            connection.trackSelection(id, [
+              currentTarget.selectionStart,
+              currentTarget.selectionEnd,
+            ]);
+            connection.edit(id, { editorText: currentTarget.value });
+            setCursor(0);
+            setMenuDismissed(false);
+          }}
+        />
+        <div className="composer-bottom">
           <button
             type="button"
             className="icon-button"
-            aria-label={type === "steer" ? "排队追问" : "插话"}
-            title={type === "steer" ? "排队追问" : "插话"}
-            disabled={!enabled || busy || !editorText.trim()}
-            onClick={() => submit(type === "steer" ? "follow_up" : "steer")}
+            aria-label="打开命令菜单"
+            title="打开命令菜单"
+            disabled={!enabled || !!editorText}
+            onClick={() => {
+              connection.edit(id, { editorText: "/" });
+              setMenuDismissed(false);
+              setCursor(0);
+              textarea.current?.focus();
+            }}
           >
-            {type === "steer" ? <CornerDownRight size={16} /> : <Zap size={16} />}
+            <Terminal size={15} />
           </button>
-        )}
-        <button
-          type="button"
-          className="send-button"
-          aria-label={label}
-          title={label}
-          disabled={!enabled || busy || !editorText.trim()}
-          onClick={() => submit()}
-        >
-          <ArrowUp size={19} />
-        </button>
+          {view.running && view.mode !== "standard" && (
+            <button
+              type="button"
+              className="mode-pill pill"
+              title="退出当前发送模式"
+              onClick={() => connection.setMode(id, "standard")}
+            >
+              {view.mode === "steer" ? <Zap size={13} /> : <CornerDownRight size={13} />}
+              {view.mode === "steer" ? "插话模式" : "追问模式"}
+            </button>
+          )}
+          <div className="composer-spacer" />
+          <Meter usage={usage} />
+          {model && (
+            <span className="model-name" title={model}>
+              {model}
+            </span>
+          )}
+          {view.running && (
+            <button
+              type="button"
+              className="icon-button stop-button"
+              aria-label="中止"
+              title="中止"
+              onClick={abort}
+              disabled={!enabled || busy}
+            >
+              <Square size={15} />
+            </button>
+          )}
+          {view.running && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={type === "steer" ? "排队追问" : "插话"}
+              title={type === "steer" ? "排队追问" : "插话"}
+              disabled={!enabled || busy || !editorText.trim()}
+              onClick={() => submit(type === "steer" ? "follow_up" : "steer")}
+            >
+              {type === "steer" ? <CornerDownRight size={16} /> : <Zap size={16} />}
+            </button>
+          )}
+          <button
+            type="button"
+            className="send-button"
+            aria-label={label}
+            title={label}
+            disabled={!enabled || busy || !editorText.trim()}
+            onClick={() => submit()}
+          >
+            <ArrowUp size={19} />
+          </button>
+        </div>
       </div>
     </section>
   );
