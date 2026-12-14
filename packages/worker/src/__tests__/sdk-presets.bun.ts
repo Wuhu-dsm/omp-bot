@@ -103,7 +103,12 @@ async function open(config = fresh()) {
   );
   assert(native);
   const { session } = native;
-  const resume = { ...config, sessionFile: agent.sessionFile, modelId: agent.modelId };
+  const resume = {
+    ...config,
+    sessionFile: agent.sessionFile,
+    modelId: agent.modelId,
+    modelIdentity: agent.modelIdentity,
+  };
   return { agent, session, resume, settings: session.settings, dispatched };
 }
 
@@ -248,12 +253,25 @@ async function routedLevels() {
     await assert.rejects(open({ ...shadow, modelId }), SessionModelRestoreError);
     assert.deepEqual(readFileSync(shadow.sessionFile), original);
   }
+  const ordinaryLegacy = await modelOnly("fixture/plain@local");
+  const ordinaryLegacyBytes = readFileSync(ordinaryLegacy.sessionFile);
+  await assert.rejects(
+    open({ ...ordinaryLegacy, modelId: "fixture/plain@local" }),
+    SessionModelRestoreError,
+  );
+  assert.deepEqual(readFileSync(ordinaryLegacy.sessionFile), ordinaryLegacyBytes);
   const ordinary = await open({
-    ...(await modelOnly("fixture/plain@local")),
+    ...ordinaryLegacy,
     modelId: "fixture/plain@local",
+    modelIdentity: { provider: "fixture", id: "plain@local", upstream: null },
   });
   try {
     assert.equal(ordinary.agent.modelId, "fixture/plain@local");
+    assert.deepEqual(ordinary.agent.modelIdentity, {
+      provider: "fixture",
+      id: "plain@local",
+      upstream: null,
+    });
   } finally {
     await ordinary.agent.dispose();
   }
@@ -281,7 +299,10 @@ async function literalPreset() {
   await configure({ modelRoles: { default: "fixture/plain" } });
   // 首次刷盘后、ready 到达前退出，控制面没有可靠的模型 ID，不能猜成基础模型。
   const bytes = readFileSync(first.resume.sessionFile);
-  await assert.rejects(open({ ...first.resume, modelId: null }), SessionModelRestoreError);
+  await assert.rejects(
+    open({ ...first.resume, modelId: null, modelIdentity: null }),
+    SessionModelRestoreError,
+  );
   assert.deepEqual(readFileSync(first.resume.sessionFile), bytes);
   const resumed = await open(first.resume);
   try {

@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type {
   OperationIdentity,
   OperationOutcomePayload,
@@ -530,5 +531,92 @@ describe("RuntimeStore", () => {
     expect(recovered.turnDiffs(defaultId, "side")).toEqual([]);
     expect(recovered.session(defaultId)?.writerPid).toBeNull();
     expect(readFileSync(file)).toEqual(before);
+  });
+
+  it("持久化结构化模型身份、升级旧账本并拒绝残缺或矛盾列", () => {
+    const file = register();
+    const db = current();
+    const routed = { provider: "gateway", id: "plain", upstream: "direct" } as const;
+    db.ready(defaultId, file, "gateway/plain@direct", routed);
+    expect(db.session(defaultId)?.modelIdentity).toEqual(routed);
+    // 已证明的结构化身份不得被无身份 ready 静默抹空，也不得被矛盾身份覆盖。
+    db.ready(defaultId, file, "gateway/plain@direct");
+    expect(db.session(defaultId)?.modelIdentity).toEqual(routed);
+    expect(() =>
+      db.ready(defaultId, file, "gateway/plain@direct", {
+        provider: "gateway",
+        id: "plain@direct",
+        upstream: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      db.ready(defaultId, file, "openai/gpt-5", {
+        provider: "openai",
+        id: "gpt-5",
+        upstream: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      db.ready(defaultId, file, "gateway/plain@direct", {
+        provider: "fixture",
+        id: "plain@direct",
+        upstream: null,
+      }),
+    ).toThrow();
+    const recovered = reopen();
+    expect(recovered.session(defaultId)?.modelIdentity).toEqual(routed);
+
+    // 模拟升级前的旧 SQLite 表结构（无 model_provider / model_raw_id / model_upstream 列）。
+    const legacyDb = join(dir, "legacy.sqlite");
+    const raw = new DatabaseSync(legacyDb);
+    try {
+      raw.exec(`
+        CREATE TABLE runtime_sessions (
+          session_id TEXT NOT NULL PRIMARY KEY,
+          cwd TEXT NOT NULL,
+          session_file TEXT UNIQUE,
+          model_id TEXT,
+          source_kind TEXT NOT NULL,
+          import_boundary_entry_id TEXT,
+          inherited_through INTEGER NOT NULL,
+          schedules_reconfirmed_at TEXT,
+          lease_epoch INTEGER NOT NULL DEFAULT 0,
+          writer_pid INTEGER,
+          cursor INTEGER NOT NULL DEFAULT 0,
+          schedule_indexed INTEGER NOT NULL DEFAULT 0,
+          next_schedule_id INTEGER
+        ) STRICT;
+        INSERT INTO runtime_sessions(
+          session_id, cwd, session_file, model_id, source_kind, inherited_through
+        ) VALUES ('legacy-row', '${dir.replaceAll("'", "''")}', NULL, 'gateway/plain@direct', 'gui_native', 0);
+      `);
+    } finally {
+      raw.close();
+    }
+    const migrated = new RuntimeStore(legacyDb);
+    try {
+      expect(migrated.session("legacy-row")?.modelId).toBe("gateway/plain@direct");
+      expect(migrated.session("legacy-row")?.modelIdentity).toBeNull();
+      migrated.ready("legacy-row", file, "gateway/plain@direct", routed);
+      expect(migrated.session("legacy-row")?.modelIdentity).toEqual(routed);
+    } finally {
+      migrated.close();
+    }
+
+    // 账本行中出现残缺或与 model_id 冲突的结构化列时必须拒绝冷读。
+    const corrupt = new DatabaseSync(legacyDb);
+    try {
+      corrupt.exec(
+        "UPDATE runtime_sessions SET model_upstream = 'other' WHERE session_id = 'legacy-row'",
+      );
+    } finally {
+      corrupt.close();
+    }
+    const reopenedCorrupt = new RuntimeStore(legacyDb);
+    try {
+      expect(() => reopenedCorrupt.session("legacy-row")).toThrow();
+    } finally {
+      reopenedCorrupt.close();
+    }
   });
 });

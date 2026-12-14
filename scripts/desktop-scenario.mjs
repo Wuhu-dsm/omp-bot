@@ -99,10 +99,13 @@ export async function exerciseWorkbench({ app, page, db, project, output }) {
   const id = await current();
   assert(id);
   const sessionRow = db.prepare(
-    "SELECT model_id, session_file FROM runtime_sessions WHERE session_id=?",
+    "SELECT model_id, model_provider, model_raw_id, model_upstream, session_file FROM runtime_sessions WHERE session_id=?",
   );
   const initial = sessionRow.get(id);
   assert.equal(initial.model_id, "openai/gpt-5");
+  assert.equal(initial.model_provider, "openai");
+  assert.equal(initial.model_raw_id, "gpt-5");
+  assert.equal(initial.model_upstream, null);
   assert(initial.session_file);
   await shot("03-stream");
   await send("请优先说明草稿恢复。", "插话");

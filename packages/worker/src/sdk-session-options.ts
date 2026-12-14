@@ -12,8 +12,16 @@ import {
 } from "@oh-my-pi/pi-coding-agent/sdk";
 import { SessionModelRestoreError } from "@oh-my-pi/pi-coding-agent/session/model-restore-error";
 import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ManagedSession } from "@omp-bot/contracts";
-import { resolveManagedModel, sdkModelId } from "./sdk-model-selection.js";
+import {
+  formatManagedModelId,
+  type ManagedModelIdentity,
+  type ManagedSession,
+} from "@omp-bot/contracts";
+import {
+  resolveManagedModel,
+  sameModelIdentity,
+  validateManagedModel,
+} from "./sdk-model-selection.js";
 import { MANAGED_TOOL_NAMES } from "./sdk-tool-policy.js";
 
 /** 受真实 SDK 支持的离线流注入；只由测试入口提供。 */
@@ -85,11 +93,16 @@ export async function prepareSdkSession(
   /** 传给真实 SDK 的配置。 */
   options: CreateAgentSessionOptions;
   /** 在就绪前核对真实模型、固定派发身份并补记本分支首次采用的预设。 */
-  acceptModel: (model: Model | undefined) => string | null;
+  acceptModel: (model: Model | undefined) => {
+    /** 规范化模型标识字符串。 */
+    modelId: string | null;
+    /** 区分原始 ID 与固定上游的结构化身份。 */
+    modelIdentity: ManagedModelIdentity | null;
+  };
   /** 释放显式构造的凭据服务。 */
   closeAuth: () => void;
 }> {
-  const { cwd, agentDir, modelId } = config;
+  const { cwd, agentDir, modelId, modelIdentity = null } = config;
   // 只绑定本会话的内存层，项目预设仍由上游按来源区分路由和授权。
   const settings = (await Settings.init({ cwd, agentDir })).overlay(
     createSettingsOverrides(injection),
@@ -107,14 +120,30 @@ export async function prepareSdkSession(
       modelRegistry,
       settings,
       modelId,
+      modelIdentity,
       injection?.defaultModelId,
     );
     assertLive();
     let expected: string | null | undefined = selection.expected;
+    let expectedIdentity: ManagedModelIdentity | null | undefined = selection.expectedIdentity;
     const checkModel = (model: Model | undefined) => {
       assertLive();
-      const actual = model ? sdkModelId(model, modelRegistry) : null;
-      if (expected !== undefined && actual !== expected) {
+      const actual = model
+        ? validateManagedModel(model, modelRegistry, {
+            restoring: false,
+            ledgerIdentity: expectedIdentity ?? null,
+          })
+        : null;
+      if (expectedIdentity !== undefined) {
+        const matched =
+          actual === null || expectedIdentity === null
+            ? actual === expectedIdentity
+            : sameModelIdentity(actual, expectedIdentity);
+        if (!matched) throw new SessionModelRestoreError(expected ?? "未配置模型");
+      } else if (
+        expected !== undefined &&
+        (actual ? formatManagedModelId(actual) : null) !== expected
+      ) {
         throw new SessionModelRestoreError(expected ?? "未配置模型");
       }
       return actual;
@@ -130,9 +159,11 @@ export async function prepareSdkSession(
         assertDispatchModel: checkModel,
       },
       acceptModel(model) {
-        expected = checkModel(model);
+        const accepted = checkModel(model);
+        expectedIdentity = accepted;
+        expected = accepted ? formatManagedModelId(accepted) : null;
         if (recorded === undefined && preset) manager.appendModelPreset(preset);
-        return expected;
+        return { modelId: expected, modelIdentity: accepted };
       },
       closeAuth: () => auth.close(),
     };

@@ -122,7 +122,12 @@ class WorkerHost {
     this.#ui = new ToolUi(this.channel, session.artifactDir);
     await agent.setToolUIContext(this.#ui.bind(), true);
     this.#agent = agent;
-    this.channel.send({ type: "ready", sessionFile: agent.sessionFile, modelId: agent.modelId });
+    this.channel.send({
+      type: "ready",
+      sessionFile: agent.sessionFile,
+      modelId: agent.modelId,
+      modelIdentity: agent.modelIdentity,
+    });
     this.tick();
   }
 
