@@ -1,8 +1,8 @@
 # S1：OMP 桌面工作台九项决策与边界确认
 
-- **状态**：S1 产品边界与 `v19.6.0` 分批范围已锁定（2026-12-14）；**步骤 1b Windows 受管 Bun `1.4.5` 与 OMP `v19.6.0` SDK 强制探针（P1–P5）已全部实测通过**（见 [步骤 1b 实测报告](./research/step-1b-windows-sdk-probe-report.md)），当前放行进入 **步骤 2（S1 原型稿与实景截图定稿）**
+- **状态**：S1 产品边界、`v19.6.0` 分批范围、**步骤 1b Windows 探针（P1–P5）** 与 **步骤 2 交互/视觉原型（Q1–Q5）** 均已定稿（2026-12-14）；全周期里程碑见 [开发路线图](./roadmap.md)，当前已建立首个 SDD 变更设计 [`s1-m0-workspace-scaffold`](./codespec/changes/s1-m0-workspace-scaffold/proposal.md)，尚未引入应用源码
 - **技术基线**：继承 [ADR-001](./adr/0001-core-tech-stack.md)（`D1–D7`，锁定 `D2-R2`、`D3-B`、`D7-2` 与首个验收基线 **`v19.6.0`**）
-- **能力与排期清单**：[OMP v19.6.0 D3-B 能力靠齐、分批范围与工程边界](./research/v19.6.0-sdk-parity-and-scope.md)
+- **能力与内存规划**：[OMP v19.6.0 D3-B 能力靠齐、分批范围与工程边界](./research/v19.6.0-sdk-parity-and-scope.md) · [多会话 Worker 内存与架构闭环规划](./research/multi-session-worker-memory-and-architecture.md)
 - **领域共同语言**：[CONTEXT.md](./CONTEXT.md)
 - **当前仓库实现状态**：[全量规格文档（Spec）](./codespec/specs/spec.md) §2–3 仍无已实现功能与正式业务基线。本文严格区分「已确认产品边界」「已核对外部行为」与「未证明工程问题」，不宣称任何功能已实现或探针已通过。
 - **阶段范围**：当前仅对齐 **S1 OMP 桌面工作台**（主角为本人与真实 OMP）。S2 数字员工访谈已暂停：早期第 1–3 问已确认的授权与委托边界保留在本文附录，原第 4 问（自主派单授权范围）已撤回且未选定任何范围；TaskFab 与 Orca 的跨会话委托核对材料归入 [docs/research/taskfab-and-orca-delegation-evidence.md](./research/taskfab-and-orca-delegation-evidence.md)，仅供后续备查，**不构成 S1 验收前提**。
@@ -171,7 +171,22 @@
 
 ---
 
-## 四、三栏事实边界（核验门槛）
+## 四、S1 交互布局、内存闭环与视觉定稿（Q1–Q5 与原型定稿）
+
+在步骤 1b 探针通过后，围绕工作台信息架构、多 Worker 内存治理与视觉体系完成了 Q1–Q5 拷打与可交互原型确认（本地设计原型参考 `attachments/s1-prototype/`，位于 `.gitignore` 忽略目录，不构成应用源码），以下结论作为 S1 界面与运行时的正式设计输入：
+
+| 议题 | 已定稿方案 | 关键约束与交互细节 |
+|---|---|---|
+| **Q1 主区会话形态** | **单主会话视图**（Codex 桌面端形态） | 主区始终聚焦当前选中会话；其余并行会话通过左侧栏状态光点/角标（运行中、待审批、已完成）与系统原生通知切换，不做多标签页或主区双会话分屏 |
+| **Q2 工作台布局与右侧面板** | **Antigravity 三栏布局，无底部面板** | 左侧栏（置顶/项目直达会话/左下内核状态胶囊与设置）+ 中区对话舞台 + 右侧可折叠全高停靠栏及右上悬浮「概览」浮卡；右侧集成「变更审查」（未提交/分支/会话改动三视角，Git 暂存/丢弃/提交写操作严格仅限「未提交」视角）、「文件微调」（CodeMirror 6）、「开发终端」（`node-pty` + `xterm.js`，不承担 GUI→TUI 切换）、「旁路快问（`/btw`）」、「子代理」与「计划」 |
+| **Q3 高保真原生控制面收纳** | **左栏高频入口 + 统一设置弹窗 + `/` 面板** | 左侧顶栏设 `+ 新建会话`（附终端导入入口）、`定时任务`、`扩展与能力`；左下统一「设置」弹窗收纳外观、模型与 `/login`、`/secrets`、生效配置（S1-08）与内核并发上限；`/btw`、`/plan`、`/goal` 等全部指令经编辑框 `/` 面板手动唤起，不堆砌外置快捷按钮 |
+| **Q4 多会话内存闭环架构** | **读写分离 + `/schedule` 下沉 + 4 态休眠 + 准入控制** | 详见 [多会话 Worker 内存规划](./research/multi-session-worker-memory-and-architecture.md)：历史浏览/Diff/微调/普通终端 = `0` Bun Worker；`/schedule` 等待期下沉 Node `omp-botd` 索引（等待期 = `0` Bun Worker）；活跃会话按 `Cold → Starting → Hot → Draining` 治理，安全空闲 30–60 秒休眠回收（全局至多保留 1 个空闲热槽），双维度资源准入默认上限 `3` 活跃 Worker（可配）；IPC 按 `sessionId + leaseEpoch + workerInstanceId` 租约建模以兼容未来上游作用域多路复用 |
+| **Q5 双主题视觉与关键组件** | **深色 `omp.sh` 粒子流光 + 浅色方案 E 纯静光晕 + 款式 1 环形微仪** | **深色模式**：OMP 曜石黑 + 全工作台 WebGL2 GPU 粒子弧浪（含 2D 回退）+ 棱镜流光（`#F84FCC → #9362F4 → #00DBE4`）；<br>**浅色模式**：采用**方案 E · 纯静光晕无颗粒**（纯白画布 + 柔和透明极光光晕，不铺背景颗粒墙）；<br>**新建会话欢迎页**：去冗长标语，居中展示赛博粒子 + 湿镜反射立体 **π 雕塑 Logo**（双主题同源适配）+ 项目/分支/工作树启动条；<br>**编辑框与模式/用量**：任意模式开启（`/plan`/`/goal`/`/loop`/`/vibe`/`/precise`/`/pause`）在编辑框底栏显示图标胶囊；底栏右侧内置 **款式 1 · 环形微仪（Orbital Ring）**（16px 进度环 + 上下文 % + 本会话累计消费 `$`，悬停/点击浮现窗口/缓存/累计输入输出 Token 与子代理/顾问明细，70%+ 琥珀、85%+ 警示红）；<br>**四类核心高保真交互**：`/btw <问题>` 唤起右侧独立旁路抽屉；子代理进度同步展示于主区折叠行与悬浮「概览」浮卡；`/plan` 以结构化计划卡（逐段批注）+ 底部锁定 `实施此计划？` 呈现；`ExtensionUIContext` 人工问题/审批卡独立于聊天滚动区锁定在编辑框正上方 |
+| **全量事件契约对齐** | **`36` 顶层 + `13` 子事件 + `8` 阻塞交互原语** | 严格对齐 `v19.6.0`（`f8e5b80a`）`AgentEvent`（11 项）+ `agent-session-events.ts`（25 项）= **36 种顶层事件**、`message_update` 下 **13 种 `AssistantMessageEvent` 子事件**与 **`ExtensionUIContext` 8 类阻塞交互原语**（`select`/`confirm`/`input`/`askDialog`/`formDialog`/`declinableFormDialog`/`approve`/`editor`）及非阻塞 UI 信号；严禁混淆 `agent_pause { messages, yielded, awaiting }`（运行未结束的模型循环暂停态）与 `ExtensionUIContext`（人工审批/提问） |
+
+---
+
+## 五、三栏事实边界（核验门槛）
 
 为避免把产品目标错写成已实现功能或已验证技术结论，以下三类事实在后续规格、设计与评审中必须严格分栏：
 
@@ -190,7 +205,7 @@
 
 ### 3. 仍待工程实现的未证明问题（严禁提前宣称达标）
 - **TUI 编排控制器完整复现与回归**：`interactive-mode.ts` 对应控制器（首批 `/plan`、`/btw`；收口 `/goal`、`/vibe`、`/precise`、`/loop`、`/tan`、`/omfg`、`/cleanse`、`/pause`）需逐项在桌面控制面实现并随基线版本验收；
-- **多 Worker 内存与生命周期治理**：实测单 Bun Worker 常驻 RSS 约 `362–434 MiB`（原生 `.node` 占 `157.8 MiB`），需在生产实现中验证并发 Worker 上限与空闲 LRU 回收；
+- **多 Worker 内存瘦身微探针与准入实测**：Q4 组合闭环架构已锁定，其中「杠杆 B」单 Worker 瘦身（`bun build` 预打包单文件 Worker × `--smol` × 空闲 `Bun.gc(true)` 2×2 实测对比）及双维度准入控制器须在 `S1-M1` 阶段实测量化并落地；
 - **Electron 真实打包与托盘/更新实测**：`electron-builder` NSIS 安装包、双轨独立校验回滚与 `preload` 沙箱门禁须在脚手架落地后实测；
 - **复杂编辑与还原的可恢复性**：共享目录并行场景下跨工具与子任务的改动归属判定、跨目录/跨盘符修改的权限与还原边界、以及大文件差异的可恢复性；
 - **核对边界澄清**：异常断连后 `outcome_unknown` 的人工核对要求，**不等于**在 S1 新增一个跨会话审批中心。

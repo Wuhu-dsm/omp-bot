@@ -2,7 +2,7 @@
 
 - **状态**：已拍板锁定（2026-12-14，锁定 `D3-B` 独立受管 Bun SDK 路线 + `v19.6.0` 首个验收基线 + 方案二「配置共用 + GUI 会话独立隔离」）
 - **适用范围**：`omp-bot` 全仓技术基线（桌面壳、双层本地运行时、OMP SDK 集成、会话隔离与互斥锁、前端栈、持久化、数字员工与外部渠道、工程化与分发）
-- **当前仓库状态**：绿地阶段，尚无应用源码、`package.json` 或可执行项目脚本；**步骤 1b Windows 强制探针（P1–P5）已全部实测通过**（见 [步骤 1b 实测报告](../research/step-1b-windows-sdk-probe-report.md)），当前放行进入步骤 2（S1 原型稿定稿），尚未启动脚手架代码开发。
+- **当前仓库状态**：绿地阶段，尚无应用源码、`package.json` 或可执行项目脚本；**步骤 1b Windows 强制探针（P1–P5）**与 **步骤 2 S1 交互/视觉原型（Q1–Q5）**均已定稿，已建立 [全周期开发路线图](../roadmap.md) 与首个 SDD 变更设计 [`s1-m0-workspace-scaffold`](../codespec/changes/s1-m0-workspace-scaffold/proposal.md)，待确认后启动 `S1-M0` 脚手架代码开发。
 - **决策依据与实证记录**：
   - [S1：OMP 桌面工作台九项决策与边界](../s1-workbench-boundaries.md)（S1-02 配置共用与会话隔离、S1-05 全图形化靠齐、S1-09 固定验收基线）
   - [OMP v19.6.0 D3-B 能力靠齐、分批范围与工程边界](../research/v19.6.0-sdk-parity-and-scope.md)

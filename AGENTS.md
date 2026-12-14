@@ -5,7 +5,7 @@
 - **项目名称**：`omp-bot`
 - **项目定位**：TypeScript 桌面端应用
 - **远程仓库**：`https://github.com/Wuhu-dsm/omp-bot`
-- **当前阶段**：绿地初始化阶段；仓库包含项目导引、`docs/codespec/` 文档骨架及架构/调研文档，尚未引入应用源码、`package.json`、`tsconfig.json` 或自动化测试脚本。
+- **当前阶段**：绿地设计就绪阶段；已完成 `ADR-001`、`S1` 九项决策与 Q1–Q5 原型定稿、步骤 1b 探针（P1–P5）、[开发路线图](docs/roadmap.md) 及首个 SDD 变更设计 [`s1-m0-workspace-scaffold`](docs/codespec/changes/s1-m0-workspace-scaffold/proposal.md)，尚未引入应用源码、`package.json`、`tsconfig.json` 或自动化测试脚本。
 
 ## 2. 项目结构
 
@@ -17,7 +17,8 @@ omp-bot/
 ├── attachments/                     # Coding Agent 中间产物目录（已加入 .gitignore）
 └── docs/
     ├── CONTEXT.md                   # 领域共同语言（单上下文术语表）
-    ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策与边界
+    ├── roadmap.md                   # 全周期开发路线图（S1-M0..M5 → S2 → S3）
+    ├── s1-workbench-boundaries.md   # S1 OMP 桌面工作台九项决策、边界与 Q1–Q5 原型定稿
     ├── adr/
     │   └── 0001-core-tech-stack.md  # ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 独立受管 Bun SDK）
     ├── codespec/
@@ -27,8 +28,10 @@ omp-bot/
     │   │   └── unittest.md          # 单元测试规范
     │   ├── specs/
     │   │   ├── spec.md              # 全量功能规格与数据模型
-    │   │   └── design.md            # 全量架构设计与已锁定基线
+    │   │   ├── design.md            # 全量架构设计与已锁定基线
+    │   │   └── v19.6.0-golden-snapshot.json  # v19.6.0 (f8e5b80a) 永久真值快照
     │   └── changes/
+    │       ├── s1-m0-workspace-scaffold/  # 当前进行中的 SDD 变更（S1-M0 脚手架与契约）
     │       └── archives/            # 已归档变更（Agent 默认不读取）
     └── research/                    # 底层机制、故障档案与生态调研资料
 ```
@@ -36,7 +39,7 @@ omp-bot/
 ## 3. 架构与约束
 
 - **已锁定目标基线（仅文档定稿，代码未落地）**：详见 [ADR-001](docs/adr/0001-core-tech-stack.md)（Electron 44/45 + Node 24 `omp-botd` + 独立受管 Bun `>=1.4.4` SDK Worker `D3-B` 锁定 `v19.6.0` + 方案二配置共用与会话隔离 + React 19 / Tailwind v4 / Zustand / TanStack Query + SQLite/Drizzle + pnpm/Biome/Vitest/Playwright/electron-builder）。
-- **未落地项（严禁假设为已存在）**：当前仓库尚无 `package.json`、`tsconfig.json`、源码目录、构建产物或可执行脚本（`ADR-001` §三 P1–P5 探针已于 2026-12-14 全部实测通过，详见 [步骤 1b 实测报告](docs/research/step-1b-windows-sdk-probe-report.md)，当前处于步骤 2 原型稿定稿前夕）。
+- **未落地项（严禁假设为已存在）**：当前仓库尚无 `package.json`、`tsconfig.json`、源码目录、构建产物或可执行脚本（步骤 1b 探针 P1–P5 与步骤 2 原型稿均已定稿，首个变更 `s1-m0-workspace-scaffold` 处于设计完成待开工状态）。
 - **文档与代码一致性要求**：
   - 不在文档中编造尚未存在于 `package.json` 或仓库中的脚本命令。
   - 引入脚手架、源码目录或核心模块后，需同步更新 `AGENTS.md` 与 `docs/codespec/` 下对应全量文档。
@@ -58,9 +61,10 @@ omp-bot/
   - `main`：稳定主分支。
   - `dev`：日常开发集成分支（当前初始化工作所在分支）。
 - **SDD 变更流程**：
-  1. 新特性或架构变更在 `docs/codespec/changes/<变更ID>-<特性描述>/` 下维护 `proposal.md`、`delta-spec.md`、`delta-design.md`、`tasks.md`（按变更规模取用）。
-  2. 当前分支同一时间建议只推进一个进行中的特性目录。
-  3. 变更完成后，将特性目录移至 `docs/codespec/changes/archives/YYYY-MM-DD-<变更ID>-<特性描述>/`，并对 `docs/codespec/specs/spec.md`、`docs/codespec/specs/design.md`、`docs/codespec/service_context.md` 及本文件执行修订式更新。
+  1. 新特性或架构变更在 `docs/codespec/changes/<变更ID>-<特性描述>/` 下维护 `proposal.md`、`delta-spec.md`、`delta-design.md`、`tasks.md`、`validation.md` 与 `state.json`（按变更规模取用）；永久真值快照放在 `docs/codespec/specs/`，不随变更归档移动。
+  2. 当前分支同一时间只推进一个进行中的特性目录。
+  3. **开工前跨模型复审门禁**：SDD 设计文档完成后、**启动编码前**，须派发**独立异构模型审查角色**（只读，如 `reviewer`）执行对抗式复审，重点核验上游源码真值、跨进程协议语义、架构边界红线、异常裁决与验收可判定性；凡存在 P0/P1 缺陷必须闭环修订并再次复审，**直至无残余 P0/P1 且获明确放行判定后方可开工**。
+  4. **先验证后归档**：代码实现必须先跑通全部退出验证门禁，**验证全绿后**再将变更目录移至 `docs/codespec/changes/archives/YYYY-MM-DD-<变更ID>-<特性描述>/`，同步修订 `spec.md`、`design.md`、`service_context.md`、编码/测试规范及本文件，并在归档后复跑一次验证确认永久夹具可寻址。
 - **Agent 中间产物目录**：`attachments/` 专门用于存放 coding agent 产生的中间产物（如临时草稿、截图、脚本输出、中间分析文件等），已加入 `.gitignore`。所有不需纳入版本控制的中间落盘文件统一写入 `attachments/`，避免散落在仓库根目录或已跟踪目录中。
 - **默认忽略路径**：`docs/codespec/changes/archives/` 为历史归档目录，常规开发任务默认不读取；`attachments/` 为本地中间产物目录，默认不纳入 Git 追踪。
 
@@ -70,8 +74,9 @@ omp-bot/
 |---|---|
 |[./README.md](./README.md)|项目简介与快速导引|
 |[./docs/CONTEXT.md](./docs/CONTEXT.md)|领域共同语言（单上下文术语表）|
+|[./docs/roadmap.md](./docs/roadmap.md)|全周期开发路线图（`S1-M0 ～ S1-M5` → `S2` → `S3`）|
 |[./docs/adr/0001-core-tech-stack.md](./docs/adr/0001-core-tech-stack.md)|ADR-001：核心技术选型锁定记录（D1–D7，锁定 D3-B 独立受管 Bun SDK）|
-|[./docs/s1-workbench-boundaries.md](./docs/s1-workbench-boundaries.md)|S1 OMP 桌面工作台九项决策与边界|
+|[./docs/s1-workbench-boundaries.md](./docs/s1-workbench-boundaries.md)|S1 OMP 桌面工作台九项决策、边界与 Q1–Q5 原型定稿|
 |[./docs/codespec/service_context.md](./docs/codespec/service_context.md)|外部依赖、系统边界与集成契约|
 |[./docs/codespec/specs/spec.md](./docs/codespec/specs/spec.md)|全量功能规格与数据模型|
 |[./docs/codespec/specs/design.md](./docs/codespec/specs/design.md)|全量架构设计与已锁定基线|
