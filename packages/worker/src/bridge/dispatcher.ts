@@ -108,11 +108,16 @@ export class WorkerDispatcher {
     const accepted: AcceptedBody = { command };
     this.sendFrame("accepted", accepted, { requestId });
 
-    // 探活、状态查询与中断命令不进串行队列，避免流式生成期间被阻塞
+    // 探活、只读查询、中断以及带流式投递策略的 steer/followUp 不进串行阻塞队列
+    const isStreamingPrompt =
+      command === "session.prompt" &&
+      typeof body.params?.streamingBehavior === "string";
     if (
       command === "ping" ||
       command === "session.get_state" ||
-      command === "session.abort"
+      command === "session.list_models" ||
+      command === "session.abort" ||
+      isStreamingPrompt
     ) {
       void this.executeCommand(requestId, command, body.params);
       return;
@@ -157,6 +162,9 @@ export class WorkerDispatcher {
           break;
         case "session.get_state":
           data = this.controller.getState();
+          break;
+        case "session.list_models":
+          data = await this.controller.listModels();
           break;
         case "runtime.shutdown": {
           const okResult: ResultBody = {

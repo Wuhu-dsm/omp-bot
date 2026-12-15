@@ -75,13 +75,14 @@ export interface HelloAckBody {
   capabilities: string[];
 }
 
-/** M0 支持的最小命令名称联合类型。 */
+/** M1 支持的命令名称联合类型。 */
 export type WorkerCommandName =
   | "ping"
   | "session.init"
   | "session.prompt"
   | "session.abort"
   | "session.get_state"
+  | "session.list_models"
   | "runtime.shutdown";
 
 /** 初始化会话命令参数。 */
@@ -92,8 +93,26 @@ export interface SessionInitParams {
   modelId?: string;
   /** 可选系统提示词附加说明。 */
   appendSystemPrompt?: string;
-  /** 是否以内存临时会话运行（true 表示不落盘 JSONL）。 */
+  /** 是否以内存临时会话运行（true 表示不落盘 JSONL；未传且未指定 sessionPath 时默认为 true）。 */
   ephemeral?: boolean;
+  /** 恢复已有持久化会话的绝对 JSONL 路径（传入时优先打开已有会话）。 */
+  sessionPath?: string;
+  /** 是否优先使用离线模型目录加速启动，默认 true（仅当目标模型未命中时联网回补）。 */
+  deferProviderRefresh?: boolean;
+}
+
+/** 可用模型摘要信息（session.list_models 返回元素）。 */
+export interface ModelSummary {
+  /** 模型所属供应商 ID。 */
+  provider: string;
+  /** 模型唯一标识符。 */
+  id: string;
+  /** 面向展示的模型名称。 */
+  name: string;
+  /** 是否支持思考推理能力。 */
+  reasoning: boolean;
+  /** 模型上下文窗口大小（Token 数）。 */
+  contextWindow: number;
 }
 
 /** 发起对话提示词命令参数。 */

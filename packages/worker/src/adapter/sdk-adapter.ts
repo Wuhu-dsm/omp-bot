@@ -10,6 +10,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent";
 import type {
   EventBody,
+  ModelSummary,
   SessionInitParams,
   SessionPromptParams,
   SessionStateSnapshot,
@@ -136,6 +137,8 @@ export class OmpSdkAdapter implements SdkSessionController {
   private readonly config: AdapterConfig;
   /** 底层活跃的 AgentSession 实例。 */
   private session: AgentSession | null = null;
+  /** 当前模型注册表引用（供 listModels 直接复用）。 */
+  private modelRegistry: ModelRegistry | null = null;
   /** 取消会话事件监听函数。 */
   private unsubscribe: (() => void) | null = null;
   /** 已转发协议事件计数。 */
@@ -162,13 +165,19 @@ export class OmpSdkAdapter implements SdkSessionController {
       ? path.join(this.config.agentDir, "models.yml")
       : undefined;
     const modelRegistry = new ModelRegistry(authStorage, modelsPath);
-    await modelRegistry.refresh();
-    await modelRegistry.refreshRuntimeProviders();
+    const deferRefresh = params.deferProviderRefresh !== false;
+    await modelRegistry.refresh(deferRefresh ? "offline" : "online-if-uncached");
 
-    const selectedModel =
+    let selectedModel =
       params.provider && params.modelId
         ? modelRegistry.find(params.provider, params.modelId)
         : undefined;
+
+    // 离线目录未命中指定动态模型时，仅对目标供应商执行单次在线回补
+    if (params.provider && params.modelId && !selectedModel && deferRefresh) {
+      await modelRegistry.refreshProvider(params.provider, "online-if-uncached");
+      selectedModel = modelRegistry.find(params.provider, params.modelId);
+    }
 
     if (params.provider && params.modelId && !selectedModel) {
       throw new Error(
@@ -176,10 +185,18 @@ export class OmpSdkAdapter implements SdkSessionController {
       );
     }
 
-    const sessionManager =
-      params.ephemeral !== false
-        ? SessionManager.inMemory(this.config.cwd)
-        : SessionManager.create(this.config.cwd);
+    let sessionManager: SessionManager;
+    if (params.sessionPath) {
+      sessionManager = await SessionManager.open(params.sessionPath);
+    } else if (params.ephemeral !== false) {
+      sessionManager = SessionManager.inMemory(this.config.cwd);
+    } else {
+      const sessionDir = await SessionManager.getDefaultSessionDirAsync(
+        this.config.cwd,
+        this.config.agentDir,
+      );
+      sessionManager = SessionManager.create(this.config.cwd, sessionDir);
+    }
 
     const created = await createAgentSession({
       cwd: this.config.cwd,
@@ -195,9 +212,14 @@ export class OmpSdkAdapter implements SdkSessionController {
       cacheWarming: "off",
     });
 
+    if (deferRefresh) {
+      modelRegistry.refreshInBackground("online-if-uncached");
+    }
+
     const uiContext = createProtocolUiContext(this.config.onUiRequest);
     created.setToolUIContext(uiContext, true);
 
+    this.modelRegistry = modelRegistry;
     this.session = created.session;
     this.eventCount = 0;
     this.unsubscribe = created.session.subscribe((rawEvent) => {
@@ -252,11 +274,32 @@ export class OmpSdkAdapter implements SdkSessionController {
     };
   }
 
+  public async listModels(): Promise<ModelSummary[]> {
+    let registry = this.modelRegistry;
+    if (!registry) {
+      const authStorage = await discoverAuthStorage(this.config.agentDir);
+      const modelsPath = this.config.agentDir
+        ? path.join(this.config.agentDir, "models.yml")
+        : undefined;
+      registry = new ModelRegistry(authStorage, modelsPath);
+      await registry.refresh("offline");
+      this.modelRegistry = registry;
+    }
+    return registry.getAvailable().map((m) => ({
+      provider: m.provider,
+      id: m.id,
+      name: m.name ?? m.id,
+      reasoning: Boolean(m.reasoning),
+      contextWindow: m.contextWindow ?? 0,
+    }));
+  }
+
   public async dispose(): Promise<void> {
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
+    this.modelRegistry = null;
     if (this.session) {
       const target = this.session;
       this.session = null;

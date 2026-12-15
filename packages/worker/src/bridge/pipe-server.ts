@@ -34,6 +34,10 @@ export interface PipeServerOptions {
   onUiResponse: (requestId: string, body: UiResponseBody) => void;
   /** 当前活跃客户端断开连接时的回调。 */
   onDisconnect: () => void;
+  /** 初始握手超时未接入客户端时的回调（防止宿主崩溃导致 Worker 永驻）。 */
+  onHandshakeTimeout?: () => void;
+  /** 初始握手超时时长（毫秒，默认 20 秒；传入 0 禁用）。 */
+  handshakeTimeoutMs?: number;
 }
 
 /**
@@ -49,6 +53,8 @@ export class WorkerPipeServer {
   private activeSocket: net.Socket | null = null;
   /** 令牌是否已被首条合法连接消费。 */
   private tokenConsumed = false;
+  /** 等待首个合法客户端完成握手的超时定时器。 */
+  private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
 
   public constructor(options: PipeServerOptions) {
     this.options = options;
@@ -74,6 +80,15 @@ export class WorkerPipeServer {
 
     if (process.platform !== "win32") {
       await fs.chmod(this.options.pipePath, 0o600).catch(() => {});
+    }
+
+    const timeoutMs = this.options.handshakeTimeoutMs ?? 20_000;
+    if (timeoutMs > 0 && this.options.onHandshakeTimeout) {
+      this.handshakeTimer = setTimeout(() => {
+        if (!this.tokenConsumed) {
+          this.options.onHandshakeTimeout?.();
+        }
+      }, timeoutMs);
     }
   }
 
@@ -107,6 +122,10 @@ export class WorkerPipeServer {
 
   /** 优雅关闭活跃连接与监听管道。 */
   public async close(): Promise<void> {
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
+    }
     if (this.activeSocket && !this.activeSocket.destroyed) {
       await new Promise<void>((resolve) => {
         this.activeSocket?.end(() => resolve());
@@ -183,6 +202,10 @@ export class WorkerPipeServer {
     }
 
     this.tokenConsumed = true;
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
+    }
     this.activeSocket = socket;
 
     const ack: HelloAckBody = {
@@ -198,6 +221,7 @@ export class WorkerPipeServer {
         "session.prompt",
         "session.abort",
         "session.get_state",
+        "session.list_models",
         "runtime.shutdown",
       ],
     };

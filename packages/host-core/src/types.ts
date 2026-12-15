@@ -1,0 +1,258 @@
+import type {
+  EventBody,
+  ModelSummary,
+  SessionInitParams,
+  SessionPromptParams,
+  SessionStateSnapshot,
+  UiRequestBody,
+  UiResponseBody,
+} from "@omp-bot/protocol";
+
+/** 控制面结构化错误码枚举。 */
+export type HostErrorCode =
+  | "TAB_NOT_FOUND"
+  | "SESSION_LOCKED"
+  | "WORKER_START_FAILED"
+  | "WORKER_DISCONNECTED"
+  | "WORKER_CRASHED_UNKNOWN_OUTCOME"
+  | "COMMAND_TIMEOUT"
+  | "COMMAND_FAILED";
+
+/** 携带机器可读错误码的控制面异常类型。 */
+export class HostError extends Error {
+  /** 结构化错误码。 */
+  public readonly code: HostErrorCode;
+  /** 关联的 Tab 标识（如适用）。 */
+  public readonly tabId?: string;
+  /** 关联的运行时纪元编号（如适用）。 */
+  public readonly runtimeEpoch?: number;
+
+  public constructor(
+    code: HostErrorCode,
+    message: string,
+    extra?: {
+      /** 关联 Tab ID。 */
+      tabId?: string;
+      /** 关联运行时纪元。 */
+      runtimeEpoch?: number;
+    },
+  ) {
+    super(message);
+    this.name = "HostError";
+    this.code = code;
+    this.tabId = extra?.tabId;
+    this.runtimeEpoch = extra?.runtimeEpoch;
+  }
+}
+
+/** 单个 Tab 槽位的运行时状态。 */
+export type TabStatus =
+  | "asleep"
+  | "starting"
+  | "ready"
+  | "crashed"
+  | "disposed";
+
+/** 注册新 Tab 槽位的输入参数。 */
+export interface RegisterTabInput {
+  /** 可选自定义 Tab ID（省略时自动生成）。 */
+  tabId?: string;
+  /** 该 Tab 绑定的目标工作区绝对路径。 */
+  cwd: string;
+  /** 可选初始关联的持久化会话路径。 */
+  sessionPath?: string;
+  /** 是否延迟拉起 Worker 进程（默认 true，0 进程注册）。 */
+  deferStart?: boolean;
+}
+
+/** 对外暴露的 Tab 槽位描述符快照。 */
+export interface TabDescriptor {
+  /** Tab 唯一标识。 */
+  tabId: string;
+  /** 绑定的目标工作区路径。 */
+  cwd: string;
+  /** 当前运行态状态。 */
+  status: TabStatus;
+  /** 单调递增运行时纪元号（每次启动 Worker 递增）。 */
+  runtimeEpoch: number;
+  /** 当前活跃 Worker 进程 PID（休眠或未启动时为 null）。 */
+  pid: number | null;
+  /** 当前绑定的持久化会话路径（内存会话或未初始化时为 null）。 */
+  sessionPath: string | null;
+  /** 是否正在流式生成回复。 */
+  isStreaming: boolean;
+  /** 最近一次活跃交互的时间戳（毫秒）。 */
+  lastActiveAt: number;
+}
+
+/** 受管 Worker 启动配置（支持编译单文件或开发源码直跑）。 */
+export interface WorkerLaunchConfig {
+  /** 编译后的 Worker 可执行文件路径（如 dist/worker/omp-bot-worker.exe）。 */
+  workerExecutable: string;
+  /** 可选附加前置参数（例如开发期传 ["packages/worker/src/main.ts"] 配合 bun 路径）。 */
+  workerPrefixArgs?: string[];
+  /** 可选独立 Agent 配置目录（省略则共享本机 ~/.omp/agent）。 */
+  agentDir?: string;
+  /** 可选独立原生插件缓存目录（映射至 PI_NATIVES_DIR）。 */
+  nativesDir?: string;
+  /** 临时令牌文件存放目录（默认 os.tmpdir()）。 */
+  tempDir?: string;
+  /** 活跃 Worker 软上限（默认 6；超限时仅休眠完全空闲的 LRU Tab）。 */
+  maxActiveWorkers?: number;
+  /** 空闲自动休眠阈值（毫秒，默认 10 分钟；设为 0 禁用定时休眠）。 */
+  idleSleepMs?: number;
+  /** 空闲巡检周期（毫秒，默认 60 秒）。 */
+  idleCheckIntervalMs?: number;
+  /** Worker 启动握手超时时长（毫秒，默认 30 秒）。 */
+  startupTimeoutMs?: number;
+}
+
+/** 控制面向外统一推送的事件联合体。 */
+export type HostControlEvent =
+  | {
+      /** Tab 状态变更事件。 */
+      kind: "tab_status";
+      /** 目标 Tab 标识。 */
+      tabId: string;
+      /** 变更后的 Tab 描述符快照。 */
+      tab: TabDescriptor;
+    }
+  | {
+      /** Worker 异常崩溃或管道意外中断事件。 */
+      kind: "tab_crashed";
+      /** 目标 Tab 标识。 */
+      tabId: string;
+      /** 崩溃时的运行时纪元号。 */
+      runtimeEpoch: number;
+      /** 退出码（若已捕获）。 */
+      exitCode: number | null;
+      /** 故障说明。 */
+      reason: string;
+    }
+  | {
+      /** 来自底层活跃会话的实时流式事件。 */
+      kind: "session_event";
+      /** 来源 Tab 标识。 */
+      tabId: string;
+      /** 来源运行时纪元号。 */
+      runtimeEpoch: number;
+      /** 协议层事件负载。 */
+      event: EventBody;
+    }
+  | {
+      /** 来自活跃会话的双向 UI 交互请求（经 F-UI-ORIGIN 登记）。 */
+      kind: "ui_request";
+      /** 来源 Tab 标识。 */
+      tabId: string;
+      /** 来源运行时纪元号。 */
+      runtimeEpoch: number;
+      /** 全局唯一 UI 请求 ID（回复时原样传回 respondUi）。 */
+      requestId: string;
+      /** UI 交互请求体。 */
+      request: UiRequestBody;
+    };
+
+/** 冷态历史会话目录查询过滤条件。 */
+export interface ColdSessionQuery {
+  /** 可选按目标工作目录精确过滤。 */
+  cwd?: string;
+  /** 最大返回条数（默认 100）。 */
+  limit?: number;
+}
+
+/** 冷态历史会话列表摘要条目。 */
+export interface ColdSessionSummary {
+  /** 会话唯一标识（来自 session 头）。 */
+  sessionId: string;
+  /** 会话文件绝对路径。 */
+  sessionPath: string;
+  /** 会话绑定的工作区目录。 */
+  cwd: string;
+  /** 会话标题（兼容 v3 标题槽、header.title 与 title_change）。 */
+  title: string;
+  /** 会话创建时间（ISO 字符串）。 */
+  createdAt: string;
+  /** 文件最后修改时间戳（毫秒）。 */
+  updatedAtMs: number;
+  /** 文件物理字节大小。 */
+  sizeBytes: number;
+}
+
+/** 冷态历史检索命中结果。 */
+export interface ColdSearchHit {
+  /** 命中的会话摘要。 */
+  session: ColdSessionSummary;
+  /** 命中来源类型（元数据或正文）。 */
+  matchSource: "metadata" | "transcript";
+  /** 围绕关键词截取的文本摘录。 */
+  snippet: string;
+}
+
+/** 冷态历史正文单条对话记录。 */
+export interface ColdTranscriptEntry {
+  /** 条目唯一 ID（若存在）。 */
+  entryId?: string;
+  /** 发言角色（user / assistant）。 */
+  role: "user" | "assistant";
+  /** 提取后的纯文本内容。 */
+  text: string;
+  /** 条目时间戳（ISO 字符串，若存在）。 */
+  timestamp?: string;
+}
+
+/** 面向桌面壳（Electron IPC）及未来远端传输的统一控制面接口。 */
+export interface HostControlFacade {
+  /** 注册一个 Tab 槽位（默认 deferStart 懒启动）。 */
+  registerTab(input: RegisterTabInput): TabDescriptor;
+  /** 显式激活 Tab 并拉起受管 Worker 进程。 */
+  activateTab(tabId: string): Promise<TabDescriptor>;
+  /** 主动优雅休眠指定 Tab，释放底层 OS 进程与内存。 */
+  sleepTab(tabId: string): Promise<void>;
+  /** 关闭并销毁指定 Tab（释放进程与写者锁）。 */
+  closeTab(tabId: string): Promise<void>;
+  /** 获取全部已注册 Tab 的快照列表。 */
+  listTabs(): TabDescriptor[];
+  /** 获取当前处于运行/启动中的活跃 Worker 数量。 */
+  getActiveWorkerCount(): number;
+
+  /** 初始化或恢复指定 Tab 的 AgentSession（自动按需激活 Worker 并校验 F-OWN 锁）。 */
+  initSession(
+    tabId: string,
+    params: SessionInitParams,
+  ): Promise<SessionStateSnapshot>;
+  /** 向指定 Tab 发起一轮对话。 */
+  sendPrompt(
+    tabId: string,
+    params: SessionPromptParams,
+  ): Promise<{
+    /** 该轮对话是否完成。 */
+    completed: boolean;
+  }>;
+  /** 中断指定 Tab 当前流式输出。 */
+  abortSession(tabId: string): Promise<{
+    /** 是否触发中断。 */
+    aborted: boolean;
+  }>;
+  /** 查询指定 Tab 的实时会话状态。 */
+  getSessionState(tabId: string): Promise<SessionStateSnapshot>;
+  /** 查询指定 Tab 当前可用模型摘要列表。 */
+  listModels(tabId: string): Promise<ModelSummary[]>;
+
+  /** 回复跨 Tab UI 交互请求（校验 F-UI-ORIGIN 归属与 runtimeEpoch）。 */
+  respondUi(requestId: string, response: UiResponseBody): boolean;
+
+  /** 冷态列出历史会话摘要（0 Worker 启动）。 */
+  listColdSessions(query?: ColdSessionQuery): Promise<ColdSessionSummary[]>;
+  /** 冷态搜索历史会话（元数据 + 缓存提取纯对话正文，0 Worker 启动）。 */
+  searchColdSessions(query: string, limit?: number): Promise<ColdSearchHit[]>;
+  /** 冷态读取指定会话的对话正文条目（0 Worker 启动）。 */
+  readColdTranscript(
+    sessionPath: string,
+    limit?: number,
+  ): Promise<ColdTranscriptEntry[]>;
+
+  /** 订阅控制面统一事件流，返回退订函数。 */
+  subscribe(listener: (event: HostControlEvent) => void): () => void;
+  /** 释放控制面全部活跃 Worker 与定时器。 */
+  dispose(): Promise<void>;
+}

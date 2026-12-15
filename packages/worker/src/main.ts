@@ -4,6 +4,7 @@ import {
   getOmpVersion,
   probeNativeRuntime,
 } from "./adapter/sdk-adapter.ts";
+import { maybeDispatchInternalWorker } from "./adapter/worker-host.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
 import { WorkerPipeServer } from "./bridge/pipe-server.ts";
 import { consumeOneTimeToken } from "./bridge/token-auth.ts";
@@ -58,6 +59,7 @@ function parseCliArgs(argv: string[]): WorkerCliArgs {
 /** Worker 进程主入口。 */
 async function main(): Promise<void> {
   const args = parseCliArgs(process.argv.slice(2));
+  process.chdir(args.cwd);
   const expectedToken = await consumeOneTimeToken(args.tokenFile);
   const nativeInfo = probeNativeRuntime();
 
@@ -106,6 +108,9 @@ async function main(): Promise<void> {
     onDisconnect: () => {
       void shutdown();
     },
+    onHandshakeTimeout: () => {
+      void shutdown();
+    },
   });
 
   dispatcher = new WorkerDispatcher({
@@ -130,8 +135,17 @@ async function main(): Promise<void> {
   );
 }
 
-main().catch((err) => {
-  const message = err instanceof Error ? err.stack ?? err.message : String(err);
-  process.stderr.write(`[omp-bot-worker] 启动失败：${message}\n`);
-  process.exit(1);
-});
+const internalWorkerRun = maybeDispatchInternalWorker();
+if (internalWorkerRun) {
+  internalWorkerRun.catch((err) => {
+    const message = err instanceof Error ? err.stack ?? err.message : String(err);
+    process.stderr.write(`[omp-bot-worker] 内部 Worker 失败：${message}\n`);
+    process.exit(1);
+  });
+} else {
+  main().catch((err) => {
+    const message = err instanceof Error ? err.stack ?? err.message : String(err);
+    process.stderr.write(`[omp-bot-worker] 启动失败：${message}\n`);
+    process.exit(1);
+  });
+}

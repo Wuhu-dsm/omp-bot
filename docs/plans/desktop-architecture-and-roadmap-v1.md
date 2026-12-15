@@ -49,19 +49,17 @@ flowchart TB
     end
 
     subgraph L2["Layer 2: 桌面宿主与控制面 (Transport 抽象与外设解耦)"]
-        Facade["ClientFacade + Transport 抽象 (桌面 IPC / 未来 WebSocket)"]
-        Pool["SessionProcessPool (1 活跃会话 = 1 进程 / deferStart / WarmSpare / F-OWN 写者锁 / F-UI-ORIGIN 回源)"]
-        Ledger["轻量化 CommandLedger (单调 runtimeEpoch / 两阶段回执 / 断线 outcome_unknown 围栏)"]
-        Cold["ColdReadService (SQLite FTS5 全文搜索 / 会话目录 / stats.db — 冷态不启 Worker)"]
+        Facade["HostControlFacade (统一控制面接口，直接对接桌面 IPC / 未来 WebSocket)"]
+        Pool["SessionProcessPool (1 活跃会话 = 1 进程 / deferStart / idleSleepMs / 软上限 LRU / F-OWN / F-UI-ORIGIN)"]
+        Cold["ColdReadService (两层 sessions 16KiB 头部缓存 + 纯对话文本缓存检索 — 冷态不启 Worker)"]
         Ext["零内核桌面外设 (Git & PR / 文件树 / Time Travel 快照 / 定时调度 / 受管 WebView)"]
         Facade --> Pool
-        Facade --> Ledger
         Facade --> Cold
         Facade --> Ext
     end
 
     subgraph L3["Layer 3: 自有强类型协议 (@app/protocol 单一真相源)"]
-        Proto["Windows Named Pipe (SID ACL) / POSIX UDS (0600) + 4B 长度前缀帧 + 能力清单握手"]
+        Proto["Windows Named Pipe / POSIX UDS (0600) + 4B 长度前缀帧 + 192-bit 一次性令牌握手"]
     end
 
     subgraph L4["Layer 4: 受管编译单文件 Worker (Bun.build --compile, bytecode: true)"]
@@ -78,9 +76,8 @@ flowchart TB
         Patch -.->|"仅暴露底层原语钩子"| SDK
     end
 
-    UI -->|"抽象 ClientFacade"| Facade
+    UI -->|"统一门面"| Facade
     Pool <-->|"强类型帧"| Proto
-    Ledger <--> Proto
     Proto <--> Bridge
 ```
 
@@ -163,12 +160,12 @@ flowchart LR
 - 完成 `scripts/build-worker.ts`（`Bun.build --compile` + `bytecode: true` + 嵌入/装载官方 `pi-natives-win32-x64` + `PI_NATIVES_DIR` 隔离 + 3 项重依赖 `external`）；
 - **验收**：无本机 Bun 环境的 Windows x64 实机跑通单文件 Worker 握手、`.node` 哨兵校验与真实模型流式响应。
 
-#### M1：多会话控制面、账本与冷态只读层（第 2–3 周 · 0 补丁）
-- `SessionProcessPool`：1 活跃会话 = 1 Worker OS 进程、`deferStart` 懒启动、`F-OWN` 跨 Tab 会话独占锁、`F-UI-ORIGIN` 弹窗回源路由、Windows Job Object 进程树收容；
-- 轻量化 `CommandLedger`：单调 `runtimeEpoch`、两阶段回执与断线 `outcome_unknown` 围栏；
-- `ColdReadService`：默认共享 `~/.omp/`（支持环境变量目录隔离开关），扫描 `sessions/**/*.jsonl(.gz)` + `node:sqlite` FTS5 增量全文搜索 + `stats.db` 只读摘要；
-- 固化 `Transport` 与 `ClientFacade` 抽象接口（首期实现 Electron IPC）；
-- **验收**：双工作区并发流式运行零 `skill://`/`rule://`/`cwd` 串台；冷态浏览 100 会话时 Worker 数为 0；强杀 Worker 后零孤儿进程且正确进入 `outcome_unknown`。
+#### M1：精简多会话控制面与冷态只读层（第 2–3 周 · 0 补丁）
+- `SessionProcessPool`：1 活跃会话 = 1 Worker OS 进程、`deferStart` 懒启动、`idleSleepMs` 空闲自动休眠、`maxActiveWorkers` 软上限 LRU、内置 `F-OWN` 写者独占锁与 `F-UI-ORIGIN` 弹窗回源路由、跨平台进程树清理（`taskkill /t /f` / POSIX 进程组 + Worker 20s 初始握手超时）；
+- 故障隔离与结构化错误：保留 `runtimeEpoch` + `accepted` 标记，断连/崩溃以 `WORKER_CRASHED_UNKNOWN_OUTCOME` / `WORKER_DISCONNECTED` reject 并推 `tab_crashed` 事件（砍掉冗余独立账本表）；
+- `ColdReadService`：默认共享 `~/.omp/agent/`（支持隔离 `agentDir`），两层扫描 `sessions/<bucket>/*.jsonl` + 16 KiB 头部缓存 + 提取纯对话文本缓存精准检索（0 Worker 启动，砍掉中文 2 字 0 命中的 FTS5 与无用 `.jsonl.gz`）；
+- `HostControlFacade`：本身即传输边界，直接暴露给后续 Electron IPC 与 WebSocket；
+- **验收**：双工作区并发流式运行零 `skill://`/`rule://`/`cwd` 串台；冷态浏览/搜索 50 会话时 Worker 数为 0；强杀 Worker 后零孤儿进程且正确抛出 `WORKER_CRASHED_UNKNOWN_OUTCOME`；离线 `session.init` 显著提速。
 
 #### M2：核心桌面工作台闭环（Alpha 版，第 4–6 周 · 0 补丁）
 - **前置放行门禁（硬契约）**：进入 M2 编码前，必须先审阅 `prototypes/` 既有原型稿并完成用户采访，逐项确认本阶段对话流、侧边栏、输入器（Composer）、Top 12 工具卡片（含官方 Computer Use 卡片）、审批/Ask/HTML 表单弹窗与模型切换的**原型图、UI 视觉规范与交互动效**，获明确放行后方可编写前端代码；
@@ -209,7 +206,7 @@ flowchart LR
 
 #### M5：IDE 级工作台外设 + 内嵌受管浏览器（4–6 周）
 - **前置放行门禁（硬契约）**：进入 M5 前必须完成 Git/PR 面板、文件浏览器与预览、Time Travel 快照、多窗口/分屏及内嵌受管 WebView 面板的**原型图、UI 与交互确认**并获放行；
-- **零内核外设**：Git/Diff/GitHub/GitLab 面板（Desktop 直调 CLI）、工作区文件树与多格式预览（CodeMirror 6 / PDF / 图片 / 表格）、Time Travel 工作区快照（Worker 工具前后钩子回调宿主）、多窗口/分屏布局、Windows 专用 `WarmSpare` 热备池（新开会话 < 500ms）；
+- **零内核外设**：Git/Diff/GitHub/GitLab 面板（Desktop 直调 CLI）、工作区文件树与多格式预览（CodeMirror 6 / PDF / 图片 / 表格）、Time Travel 工作区快照（Worker 工具前后钩子回调宿主）、多窗口/分屏布局（注：因 M0/M1 实测冷启+离线初始化已达 ~500ms，已彻底移除 `WarmSpare` 热备池）；
 - **内嵌受管浏览器（已确认放到 Phase 3）**：追加 1 个极薄 TS patch（`tools/browser/relay/kind.ts` `setHostedRelay`），让 Agent 内置 `browser` 工具直控 Electron `WebContentsView` + CDP 调试桥接。
 
 #### M6：自动化调度、远端部署与多端生态（持续演进）
@@ -228,6 +225,6 @@ flowchart LR
 | OMP 常规升级闭环耗时 | Phase 1 ≤ 30 分钟；Phase 2+ ≤ 2 小时 | `upgrade-omp.ts` + `SdkAdapter` 契约单测 + 实机冒烟 |
 | `bun patch` 规模红线 | ≤ 10 个 TS 文件 / < 600 行 diff / 0 行 Rust | CI 静态校验 |
 | 冷态历史首屏与资源 | 0 活跃 Worker 进程，侧边栏 < 100 ms | `ColdReadService` + `deferStart` 压测 |
-| 活跃会话冷启速度 | Phase 1 < 2–3s（`bytecode: true`）；Phase 3 < 500ms（`WarmSpare`） | Windows x64 实机基准 |
+| 活跃会话冷启速度 | 冷启握手 **~210 ms** + 离线 `session.init` **~300 ms**（全冷启 **~500 ms**，无需 `WarmSpare`） | Windows x64 实机基准 |
 | 多工作区并发隔离 | 0 跨项目 `skill://`/`rule://`/`cwd`/环境变量泄漏 | 双 `cwd` 并发集成测试 |
-| 崩溃与退出清理 | 强杀 Worker 后 0 残留子进程，主进程与其他 Tab 零受影响 | Windows Job Object 故障注入测试 |
+| 崩溃与退出清理 | 强杀 Worker 后 0 残留子进程，主进程与其他 Tab 零受影响 | 跨平台进程树清理 + 故障注入测试 |

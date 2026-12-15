@@ -1,5 +1,6 @@
 import type {
   EventBody,
+  ModelSummary,
   SessionInitParams,
   SessionPromptParams,
   SessionStateSnapshot,
@@ -29,6 +30,8 @@ export interface SdkSessionController {
   abort(): Promise<void>;
   /** 获取当前会话状态快照。 */
   getState(): SessionStateSnapshot;
+  /** 返回当前可用的模型摘要列表。 */
+  listModels(): Promise<ModelSummary[]>;
   /** 释放底层会话与相关后台资源。 */
   dispose(): Promise<void>;
 }

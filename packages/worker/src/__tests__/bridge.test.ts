@@ -43,6 +43,9 @@ function createMockController(): SdkSessionController {
     getState() {
       return state;
     },
+    async listModels() {
+      return [];
+    },
     async dispose() {},
   };
 }

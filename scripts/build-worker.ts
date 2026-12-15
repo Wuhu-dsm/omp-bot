@@ -74,10 +74,71 @@ function assertMinBunVersion(current: string): void {
   }
 }
 
+/** 跨平台单文件编译目标映射项。 */
+interface PlatformBuildSpec {
+  /** 平台架构短标识（如 win32-x64）。 */
+  platformTag: string;
+  /** Bun.build --compile 目标名（ARM64 无 -baseline 后缀）。 */
+  compileTarget: Bun.Build.CompileTarget;
+  /** 输出可执行文件后缀（Windows 为 .exe，其余为空）。 */
+  exeExt: string;
+}
+
+/** 支持的 6 个官方预编译平台映射表。 */
+const PLATFORM_BUILD_SPECS: Record<string, PlatformBuildSpec> = {
+  "win32-x64": {
+    platformTag: "win32-x64",
+    compileTarget: "bun-windows-x64-baseline",
+    exeExt: ".exe",
+  },
+  "win32-arm64": {
+    platformTag: "win32-arm64",
+    compileTarget: "bun-windows-arm64" as Bun.Build.CompileTarget,
+    exeExt: ".exe",
+  },
+  "darwin-arm64": {
+    platformTag: "darwin-arm64",
+    compileTarget: "bun-darwin-arm64",
+    exeExt: "",
+  },
+  "darwin-x64": {
+    platformTag: "darwin-x64",
+    compileTarget: "bun-darwin-x64-baseline",
+    exeExt: "",
+  },
+  "linux-x64": {
+    platformTag: "linux-x64",
+    compileTarget: "bun-linux-x64-baseline",
+    exeExt: "",
+  },
+  "linux-arm64": {
+    platformTag: "linux-arm64",
+    compileTarget: "bun-linux-arm64",
+    exeExt: "",
+  },
+};
+
+/** 解析目标平台标识（默认当前宿主机 platform-arch）。 */
+function resolvePlatformSpec(argv: string[]): PlatformBuildSpec {
+  const idx = argv.indexOf("--platform");
+  const key =
+    idx !== -1 && argv[idx + 1]
+      ? argv[idx + 1]!
+      : `${process.platform}-${process.arch}`;
+  const spec = PLATFORM_BUILD_SPECS[key];
+  if (!spec) {
+    throw new Error(
+      `不支持的编译平台：${key}（支持：${Object.keys(PLATFORM_BUILD_SPECS).join(", ")}）`,
+    );
+  }
+  return spec;
+}
+
 /** 生成用于 Bun.build({ files }) 内存覆写的原生插件嵌入清单。 */
 async function buildEmbeddedNativeFiles(
   workerDir: string,
   cacheDir: string,
+  spec: PlatformBuildSpec,
   zstdLevel: number,
 ): Promise<{
   /** 传给 Bun.build({ files }) 的虚拟文件映射。 */
@@ -102,10 +163,12 @@ async function buildEmbeddedNativeFiles(
     path.join(path.dirname(nativesPkgPath), "native"),
   );
 
-  const leafPkgPath = workerReq.resolve(
-    "@oh-my-pi/pi-natives-win32-x64/package.json",
+  // 通过 @oh-my-pi/pi-natives 自身的 optionalDependencies 解析当前平台叶包
+  const nativesReq = createRequire(nativesPkgPath);
+  const leafPkgPath = nativesReq.resolve(
+    `@oh-my-pi/pi-natives-${spec.platformTag}/package.json`,
   );
-  const filename = "pi_natives.win32-x64.node";
+  const filename = `pi_natives.${spec.platformTag}.node`;
   const addonPath = path.join(path.dirname(leafPkgPath), filename);
   const addonBytes = await fs.readFile(addonPath);
 
@@ -146,7 +209,7 @@ async function buildEmbeddedNativeFiles(
   const manifestJs = `import zstdPath from ${JSON.stringify(`./${filename}.zst`)} with { type: "file" };
 
 export const embeddedAddon = {
-  platformTag: "win32-x64",
+  platformTag: ${JSON.stringify(spec.platformTag)},
   version: ${JSON.stringify(nativesPkg.version)},
   file: {
     filename: ${JSON.stringify(filename)},
@@ -183,27 +246,36 @@ function parseZstdLevel(argv: string[]): number {
   return parsed;
 }
 
-/** 编译 Windows x64 单文件受管 Worker 可执行程序。 */
+/** 编译当前或指定平台的单文件受管 Worker 可执行程序。 */
 async function buildWorker(): Promise<void> {
   assertMinBunVersion(Bun.version);
   const totalStart = performance.now();
-  const zstdLevel = parseZstdLevel(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const zstdLevel = parseZstdLevel(argv);
+  const spec = resolvePlatformSpec(argv);
 
   const repoRoot = path.resolve(import.meta.dir, "..");
   const workerDir = path.join(repoRoot, "packages", "worker");
   const outDir = path.join(repoRoot, "dist", "worker");
   const cacheDir = path.join(outDir, ".cache");
-  const outfile = path.join(outDir, "omp-bot-worker.exe");
+  const outfile = path.join(outDir, `omp-bot-worker${spec.exeExt}`);
   await fs.mkdir(outDir, { recursive: true });
 
-  console.log(`[build-worker] Bun ${Bun.version} | 准备官方 pi_natives (zstd level=${zstdLevel})...`);
-  const embedded = await buildEmbeddedNativeFiles(workerDir, cacheDir, zstdLevel);
+  console.log(
+    `[build-worker] Bun ${Bun.version} | 平台 ${spec.platformTag} | 准备官方 pi_natives (zstd level=${zstdLevel})...`,
+  );
+  const embedded = await buildEmbeddedNativeFiles(
+    workerDir,
+    cacheDir,
+    spec,
+    zstdLevel,
+  );
   console.log(
     `[build-worker] 原生插件 ${(embedded.rawBytes / 1024 / 1024).toFixed(2)} MiB -> ${(embedded.zstdBytes / 1024 / 1024).toFixed(2)} MiB (${embedded.compressMs} ms, cacheHit=${embedded.cacheHit})`,
   );
 
   const buildStart = performance.now();
-  const target = "bun-windows-x64-baseline";
+  const target = spec.compileTarget;
   const result = await Bun.build({
     entrypoints: [path.join(workerDir, "src", "main.ts")],
     root: repoRoot,

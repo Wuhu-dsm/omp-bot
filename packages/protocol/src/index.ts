@@ -8,6 +8,7 @@ export {
   type FrameKind,
   type HelloAckBody,
   type HelloRequestBody,
+  type ModelSummary,
   type NativeRuntimeInfo,
   type RequestBody,
   type ResultBody,

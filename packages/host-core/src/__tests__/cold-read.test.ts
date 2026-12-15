@@ -1,0 +1,100 @@
+import { describe, expect, it } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { ColdReadService } from "../cold-read.ts";
+
+describe("ColdReadService 冷态历史读取与精准检索", () => {
+  it("应正确解析 v3 title 槽与 title_change、忽略子代理嵌套目录并精准命中中英文检索", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cold-test-"));
+    try {
+      const bucketA = path.join(tmpRoot, "sessions", "proj-a");
+      const subagentDir = path.join(bucketA, "subagents");
+      await fs.mkdir(subagentDir, { recursive: true });
+
+      // 合法 v3 会话：首行 title 固定槽 + 第二行 session 头 + 后续 title_change + 中英文正文
+      const sessionA = path.join(bucketA, "2026-12-15_sess-a.jsonl");
+      const linesA = [
+        JSON.stringify({
+          type: "title",
+          v: 1,
+          title: "初始标题槽",
+          updatedAt: "2026-12-15T01:00:00Z",
+          pad: "   ",
+        }),
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: "sess-a",
+          cwd: "D:\\work\\alpha",
+          title: "旧头标题",
+          timestamp: "2026-12-15T01:00:00Z",
+        }),
+        JSON.stringify({
+          type: "title_change",
+          title: "支付网关重构方案",
+          timestamp: "2026-12-15T01:05:00Z",
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m1",
+          timestamp: "2026-12-15T01:01:00Z",
+          message: { role: "user", content: "帮我排查缓存击穿与 NamedPipe 超时" },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m2",
+          timestamp: "2026-12-15T01:02:00Z",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "建议加入分布式互斥锁避免击穿。" }],
+          },
+        }),
+      ].join("\n");
+      await fs.writeFile(sessionA, `${linesA}\n`, "utf-8");
+
+      // 子代理目录中的干扰会话：必须被两层扫描严格忽略
+      const nestedSub = path.join(subagentDir, "sub-1.jsonl");
+      await fs.writeFile(
+        nestedSub,
+        `${JSON.stringify({
+          type: "session",
+          version: 3,
+          id: "sub-ignored",
+          cwd: "D:\\work\\alpha",
+          title: "不应出现的子代理会话",
+          timestamp: "2026-12-15T02:00:00Z",
+        })}\n`,
+        "utf-8",
+      );
+
+      const service = new ColdReadService(tmpRoot);
+      const list = await service.listSessions();
+
+      expect(list).toHaveLength(1);
+      expect(list[0]?.sessionId).toBe("sess-a");
+      expect(list[0]?.title).toBe("支付网关重构方案");
+
+      // 2 字中文与英文子串均须精准命中
+      const zhHits = await service.searchSessions("缓存");
+      expect(zhHits).toHaveLength(1);
+      expect(zhHits[0]?.matchSource).toBe("transcript");
+      expect(zhHits[0]?.snippet).toContain("缓存击穿");
+
+      const enHits = await service.searchSessions("namedpipe");
+      expect(enHits).toHaveLength(1);
+      expect(enHits[0]?.session.sessionId).toBe("sess-a");
+
+      const metaHits = await service.searchSessions("支付");
+      expect(metaHits).toHaveLength(1);
+      expect(metaHits[0]?.matchSource).toBe("metadata");
+
+      const transcript = await service.readTranscript(sessionA);
+      expect(transcript).toHaveLength(2);
+      expect(transcript[0]?.role).toBe("user");
+      expect(transcript[1]?.role).toBe("assistant");
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+});

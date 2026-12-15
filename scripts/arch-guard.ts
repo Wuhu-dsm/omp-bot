@@ -36,6 +36,7 @@ async function runArchGuard(): Promise<void> {
   const targets = [
     ...(await collectTsFiles(path.join(repoRoot, "packages", "protocol", "src"))),
     ...(await collectTsFiles(path.join(repoRoot, "packages", "worker", "src"))),
+    ...(await collectTsFiles(path.join(repoRoot, "packages", "host-core", "src"))),
     ...(await collectTsFiles(path.join(repoRoot, "scripts"))),
   ];
 
@@ -60,6 +61,15 @@ async function runArchGuard(): Promise<void> {
         violations.push({
           file: rel,
           reason: "@omp-bot/protocol 禁止依赖 @oh-my-pi/* 或其他工作区业务包",
+        });
+      }
+    }
+
+    if (rel.startsWith("packages/host-core/")) {
+      if (/from\s+["']@omp-bot\/worker/.test(content)) {
+        violations.push({
+          file: rel,
+          reason: "@omp-bot/host-core 禁止反向依赖 @omp-bot/worker",
         });
       }
     }
