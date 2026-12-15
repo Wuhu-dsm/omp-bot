@@ -10,7 +10,6 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
 
-  const LEVELS = ["低", "中", "高", "极高"];
   const MODEL_GROUPS = [
     {
       provider: "Anthropic",
@@ -47,9 +46,10 @@
           pinned: true,
           workerStatus: "ready",
           pid: 29412,
+          used: 5102,
           model: "claude-sonnet-4-6",
           thinking: 1,
-          pendingBanner: null,
+
           snippet: "通过 worker-host.ts 在入口同步前缀挂载 installWorkerInbox 解决租约超时",
         },
         {
@@ -62,7 +62,7 @@
           pid: null,
           model: "gemini-3.5-flash-lite",
           thinking: 1,
-          pendingBanner: null,
+
           snippet: "严格只扫 sessions/<bucket>/*.jsonl 前 16 KiB 头部缓存，0 Worker 启动",
         },
         {
@@ -75,7 +75,7 @@
           pid: null,
           model: "claude-sonnet-4-6",
           thinking: 1,
-          pendingBanner: null,
+
           snippet: "统一表面、文字、描边、状态灯与浮层卡片视觉规范",
         },
       ],
@@ -96,87 +96,27 @@
           pid: 45832,
           model: "claude-opus-4-7",
           thinking: 2,
-          pendingBanner: "payment-core / 支付风控网关幂等键迁移 等待你的确认",
+
           snippet: "等待审批执行迁移校验脚本并输出幂等冲突报告",
         },
       ],
     },
   ];
 
+  const preferences = window.createSettingsPreferences("omp-bot.m2-s1.prototype.v1", patch => {
+    if (patch.theme) applyTheme();
+    if (patch.sendKey || patch.mode) composer.refreshSendKey();
+    renderStatusBar();
+  }, showToast);
   const state = {
-    theme: "dark",
+    get theme() { return preferences.prefs.theme; },
     scene: "welcome", // "welcome" | "chat"
-    sidebarCollapsed: false,
+    sidebarCollapsed: matchMedia("(max-width: 850px)").matches,
     hoveredSessionId: null,
     openMenuSessionId: null,
-    activeWorkspaceId: "ws-omp",
     activeSessionId: "sess-1",
-    modelId: "claude-sonnet-4-6",
-    thinkingLevel: 1,
-    sendKey: "enter", // "enter" | "ctrl_enter"
-    runningSendMode: "steer", // "steer" | "follow_up"
-    streaming: true,
-    modelMenuOpen: false,
-    flyoutModelId: "claude-sonnet-4-6",
-    queue: [
-      { id: "q-1", mode: "steer", text: "顺便检查一下 packages/worker/src/main.ts 是否超过 400 行上限" },
-    ],
-    pendingUi: {
-      kind: "approve",
-      title: "允许执行本地命令？",
-      risk: "Bash 执行 · 需确认",
-      command: "bun run build:worker && bun run verify:m1",
-      cwd: "D:\\AI-STUDY\\omp-bot",
-    },
-    blocks: [
-      {
-        id: "b-1",
-        kind: "user",
-        text: "帮我检查 Windows 编译态下 verify:m1 报 Session lease claim timed out 的原因并修复。",
-      },
-      {
-        id: "b-2",
-        kind: "thinking",
-        durationSec: 4,
-        collapsed: true,
-        text: "查看 lease-client.ts 发现 Windows 平台在创建持久化会话时会通过 workerHostEntry() 派生 __omp_worker_session_lease 线程；若未声明入口并在首个 await 前调用 installWorkerInbox，子线程会丢失 init 消息导致 10 秒超时。",
-      },
-      {
-        id: "b-3",
-        kind: "tool",
-        name: "Read",
-        intent: "packages/worker/src/main.ts",
-        status: "done",
-        collapsed: true,
-        args: '{ "path": "packages/worker/src/main.ts", "limit": 140 }',
-        output: "1: import * as path from \"node:path\";\n...\n137: main().catch(...);",
-      },
-      {
-        id: "b-4",
-        kind: "tool",
-        name: "Bash",
-        intent: "bun run verify:m1（修复前复现）",
-        status: "error",
-        collapsed: false,
-        args: '{ "command": "bun run verify:m1" }',
-        output: "HostError [WORKER_COMMAND_FAILED]: Session lease claim timed out (10000ms)\n  at LeaseBridge.request (lease-client.ts:109)",
-      },
-      {
-        id: "b-5",
-        kind: "tool",
-        name: "Edit",
-        intent: "packages/worker/src/adapter/worker-host.ts",
-        status: "running",
-        collapsed: true,
-        args: '{ "path": "packages/worker/src/adapter/worker-host.ts" }',
-        output: "正在写入同步前缀派发逻辑并挂载 installWorkerInbox(parentPort)…",
-      },
-      {
-        id: "b-6",
-        kind: "text",
-        text: "已定位根因：Windows 单文件编译态下 `SessionManager.create()` 会派生内部租约线程 `__omp_worker_session_lease`。现已在 `packages/worker/src/adapter/worker-host.ts` 补齐同步前缀派发与 `installWorkerInbox`，待确认后重新编译并复测 `verify:m1`。",
-      },
-    ],
+    get sendKey() { return preferences.prefs.sendKey; },
+    get runningSendMode() { return preferences.prefs.mode; },
   };
 
   function findSession(id) {
@@ -187,12 +127,43 @@
     return { ws: WORKSPACES[0], session: WORKSPACES[0].sessions[0] };
   }
 
-  function findModel(id) {
-    for (const g of MODEL_GROUPS) {
-      const m = g.models.find((x) => x.id === id);
-      if (m) return { provider: g.provider, ...m };
+  const preview = JSON.parse($("previewData").textContent);
+  const catalog = preview.models ?? MODEL_GROUPS.flatMap(({ provider, models }) =>
+    models.map(m => ({ ...m, provider, reasoning: true, contextWindow: 200000 })));
+  const models = window.createOmpModels(catalog);
+  const targets = window.createOmpTargets(WORKSPACES, preview, showToast, () => {
+    renderHeader();
+    const current = document.querySelector(".cp-targets");
+    if (current) {
+      current.outerHTML = targets.markup();
+      targets.bind($("stageBody"));
+      $("welcomeInput").focus();
     }
-    return { provider: "Anthropic", id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", defaultLevel: 1 };
+  });
+  const composer = window.createOmpComposer({ state, models, targets, submit, stop });
+  const conversations = window.createOmpConversations(state, WORKSPACES, window.ompDockSamples, findSession);
+  const dock = window.createOmpDock({ composer, conversations, showToast, indicators, renderAll });
+  const overlays = window.OmpPickers;
+  const narrow = matchMedia("(max-width: 850px)");
+  narrow.onchange = () => {
+    state.sidebarCollapsed = narrow.matches;
+    renderHeader();
+  };
+
+  function stop() {
+    conversations.stop();
+    dock.refresh();
+    $("chatInput").focus({ preventScroll: true });
+  }
+
+  function submit(message) {
+    const created = conversations.submit(message, targets);
+    if (created === false) return false;
+    if (created) {
+      composer.inherit(created);
+      renderAll();
+    } else dock.refresh();
+    $("chatInput").focus({ preventScroll: true });
   }
 
   function showToast(msg) {
@@ -218,15 +189,22 @@
   }
 
   function renderHeader() {
+    $("sidebar").inert = state.sidebarCollapsed;
     $("m2Shell").classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
     $("sidebarToggleIcon").innerHTML = state.sidebarCollapsed ? ICON_SIDEBAR_CLOSED : ICON_SIDEBAR_OPEN;
     $("sidebarToggleBtn").title = state.sidebarCollapsed ? "展开左侧栏 (Ctrl+B)" : "收起左侧栏 (Ctrl+B)";
 
+    updateToggle();
     if (state.scene === "welcome") {
-      const ws = WORKSPACES.find((w) => w.id === state.activeWorkspaceId) || WORKSPACES[0];
+      const ws = targets.project;
+      $("headerBreadcrumb").title = ws.cwd;
       $("headerBreadcrumb").innerHTML = `<span>${esc(ws.name)}</span><span class="m2-crumb-sep">/</span><span class="m2-crumb-title">新建会话</span>`;
     } else {
       const { ws, session } = findSession(state.activeSessionId);
+      const target = session.target;
+      $("headerBreadcrumb").title = target
+        ? [target.host, ws.cwd, target.tree || target.branch, target.isolated && "新工作树"].filter(Boolean).join(" · ")
+        : ws.cwd;
       $("headerBreadcrumb").innerHTML = `<span>${esc(ws.name)}</span><span class="m2-crumb-sep">/</span><span class="m2-crumb-title">${esc(session.title)}</span>`;
     }
   }
@@ -249,7 +227,7 @@
     '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.2h10M6 4.2V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.2M4.3 4.2l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3"/></svg>';
 
   function lampKind(s) {
-    if (s.pendingBanner) return { cls: "attention", label: "等待你的确认" };
+    if (conversations.waiting(s.id)) return { cls: "attention", label: "等待处理" };
     if (s.workerStatus === "ready") return { cls: "active", label: "运行中（独立进程）" };
     return { cls: "idle", label: "冷态休眠（0 进程）" };
   }
@@ -279,7 +257,7 @@
       const { ws, session } = findSession(state.openMenuSessionId);
       if (row && session) {
         const rect = row.getBoundingClientRect();
-        const isActive = session.workerStatus === "ready";
+        const isActive = session.workerStatus === "ready" && !conversations.busy(session.id);
         menuLayer.innerHTML = `
           <div class="m2-action-menu" style="left:${Math.min(rect.right - 22, 252)}px;top:${Math.min(rect.bottom + 4, window.innerHeight - 230)}px">
             <button type="button" class="m2-menu-item" data-act="rename">${ICON_PENCIL}<span>重命名</span></button>
@@ -295,7 +273,7 @@
             e.stopPropagation();
             const act = btn.dataset.act;
             if (act === "pin") session.pinned = !session.pinned;
-            else if (act === "sleep") {
+            else if (act === "sleep" && !conversations.busy(session.id)) {
               session.workerStatus = "asleep";
               session.pid = null;
               showToast(`已休眠「${ws.name}」会话内核`);
@@ -326,16 +304,46 @@
     }
   }
 
+  // 状态栏只传递只读展示所需的会话字段。
+  const resources = window.mountResourcePanel($("workerPoolBtn"), () => window.resourceSample(
+    WORKSPACES.flatMap(ws => ws.sessions.map(s => ({
+      title: s.title, project: ws.name, pid: s.pid,
+      status: s.workerStatus === "asleep" ? "asleep" : conversations.waiting(s.id) ? "pending"
+        : conversations.busy(s.id) ? "running" : "ready",
+    }))),
+  ));
+
   function renderStatusBar() {
-    const all = WORKSPACES.flatMap((w) => w.sessions);
-    const activeCount = all.filter((s) => s.workerStatus === "ready").length;
-    const idleCount = all.length - activeCount;
-    $("sbKernelText").textContent = `内核 ${activeCount} / 6`;
-    $("sbIdleText").textContent = `冷态 ${idleCount}`;
-    $("sbActiveLamp").className = `status-lamp ${activeCount > 0 ? "active" : "idle"}`;
+    resources.refresh();
     const keyTxt = state.sendKey === "ctrl_enter" ? "Ctrl+Enter 发送" : "Enter 发送";
     const modeTxt = state.runningSendMode === "steer" ? "插话模式" : "排队模式";
     $("sbSendModeText").textContent = `${keyTxt} · ${modeTxt}`;
+  }
+
+  function updateToggle() {
+    const attention = state.sidebarCollapsed && WORKSPACES.some(ws => ws.sessions.some(s => conversations.background(s.id)));
+    const toggle = $("sidebarToggleBtn");
+    toggle.toggleAttribute("data-pending", attention);
+    toggle.setAttribute("aria-label", attention ? "展开左侧栏，有后台请求待处理" : "收起或展开左侧栏");
+  }
+
+  // 后台状态只修改现有灯点和资源快照，不替换当前会话、侧栏节点或选区。
+  function indicators() {
+    updateToggle();
+    for (const row of $("sidebarTree").querySelectorAll("[data-session-row]")) {
+      const lamp = lampKind(findSession(row.dataset.sessionRow).session);
+      const node = row.querySelector(".status-lamp");
+      node.className = "status-lamp " + lamp.cls;
+      node.title = lamp.label;
+      node.setAttribute("aria-label", lamp.label);
+    }
+    for (const ws of WORKSPACES) {
+      const button = $("sidebarTree").querySelector(`[data-toggle-ws="${ws.id}"]`);
+      const pending = ws.collapsed && ws.sessions.some(s => !s.pinned && conversations.waiting(s.id));
+      button?.toggleAttribute("data-pending", pending);
+      button?.setAttribute("aria-label", ws.name + (pending ? "，有请求待处理" : ""));
+    }
+    resources.refresh();
   }
 
   function renderSidebar() {
@@ -362,6 +370,7 @@
 
     $("sidebarTree").innerHTML = `${pinnedHtml}${projHtml}`;
 
+    indicators();
     $("sidebarTree").querySelectorAll("[data-toggle-ws]").forEach((btn) => {
       btn.onclick = () => {
         const ws = WORKSPACES.find((w) => w.id === btn.dataset.toggleWs);
@@ -378,7 +387,15 @@
         state.hoveredSessionId = null;
         state.scene = "chat";
         state.activeSessionId = id;
+        if (narrow.matches) state.sidebarCollapsed = true;
         renderAll();
+      };
+      row.onkeydown = e => {
+        if (e.target === row && ["Enter", " "].includes(e.key)) {
+          e.preventDefault();
+          row.click();
+          $("chatInput").focus({ preventScroll: true });
+        }
       };
       row.onmouseenter = () => {
         if (!state.openMenuSessionId) {
@@ -406,297 +423,27 @@
     renderOverlays();
   }
 
-  function renderModelTriggerLabel() {
-    const m = findModel(state.modelId);
-    return `<span class="mono">${esc(m.name)}</span><span class="wt-chip">思考:${LEVELS[state.thinkingLevel]}</span><span class="faint">▾</span>`;
-  }
-
   function renderWelcome() {
-    const sendHint = state.sendKey === "ctrl_enter" ? "Ctrl+Enter 发送" : "Enter 发送";
     $("stageBody").innerHTML = `
       <div class="welcome-stage" id="welcomeStage">
         <div class="pi-sculpture-stage">
           <canvas id="piHeroCanvas" class="pi-hero-canvas" aria-label="omp-bot π 雕塑"></canvas>
-          <div class="pi-sculpture-wordmark mono">omp-bot</div>
+          <div class="pi-sculpture-wordmark">omp-bot</div>
         </div>
-        <div class="m2-welcome-workspace">
-          <select class="chip-select" id="welcomeWsSel" aria-label="选择工作区目录">
-            ${WORKSPACES.map(
-              (w) => `<option value="${w.id}" ${w.id === state.activeWorkspaceId ? "selected" : ""}>📁 ${esc(w.name)} (${esc(w.cwd)})</option>`,
-            ).join("")}
-          </select>
-          <button class="micro-btn" id="welcomePickDirBtn">＋ 选择其他目录…</button>
-        </div>
-        <div class="composer-wrap" style="width:100%;max-width:720px">
-          <div class="composer-shell shimmer-armed">
-            <div class="composer-inner">
-              <textarea class="composer-input" id="welcomeInput" placeholder="输入开发任务，发送后按需启动独立编译内核（${sendHint}，Shift+Enter 换行）…"></textarea>
-              <div class="composer-bar">
-                <div class="composer-left">
-                  <span class="dim" style="font-size:11.5px">冷态待命 · 首条消息拉起独立进程</span>
-                </div>
-                <div class="composer-right">
-                  <button class="model-trigger" id="modelTrigger">${renderModelTriggerLabel()}</button>
-                  <button class="send-prism-btn" id="welcomeSendBtn" title="发送并启动会话">↑</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <div class="cp-slot" id="draftSlot"></div>
       </div>`;
-
-    $("welcomeWsSel").onchange = (e) => {
-      state.activeWorkspaceId = e.target.value;
-      renderHeader();
-    };
-    $("welcomePickDirBtn").onclick = () => showToast("正式版将调用 Electron 原生目录选择弹窗");
-    $("welcomeSendBtn").onclick = () => {
-      state.scene = "chat";
-      renderAll();
-    };
-    $("modelTrigger").onclick = () => toggleModelMenu();
+    composer.mount($("draftSlot"));
     window.OmpPiSculpture?.mount?.($("piHeroCanvas"));
   }
 
-  function renderBlock(blk) {
-    if (blk.kind === "user") {
-      return `<div class="turn-user"><div class="user-bubble">${esc(blk.text)}</div></div>`;
-    }
-    if (blk.kind === "thinking") {
-      const open = !blk.collapsed;
-      return `
-        <div class="thinking-box collapsible-card" data-open="${open}">
-          <button type="button" class="collapsible-head" data-toggle-blk="${blk.id}">
-            <span class="mono" style="color:var(--prism-violet)">✦ 思考过程 · ${blk.durationSec} 秒</span>
-            <span class="faint collapse-hint">${open ? "点击收起" : "点击展开推演"}</span>
-          </button>
-          <div class="collapsible-body"><div class="collapsible-inner"><div class="thinking-body dim">${esc(blk.text)}</div></div></div>
-        </div>`;
-    }
-    if (blk.kind === "tool") {
-      const open = !blk.collapsed;
-      const isErr = blk.status === "error";
-      const isRun = blk.status === "running";
-      const pill = isRun
-        ? '<span class="tool-live-pill"><span class="pulse-dot cyan"></span><span class="mono">执行中</span></span>'
-        : isErr
-          ? '<span class="tool-err-dot">!</span>'
-          : '<span class="sub-done-check" style="width:14px;height:14px;font-size:9px">✓</span>';
-      return `
-        <div class="tool-stream-card collapsible-card ${isRun ? "is-streaming" : isErr ? "is-error" : "is-settled"}" data-open="${open}">
-          <button type="button" class="tool-card-summary collapsible-head" data-toggle-blk="${blk.id}">
-            ${pill}
-            <span class="mono tool-badge">${esc(blk.name)}</span>
-            <span class="tool-intent-txt">${esc(blk.intent)}</span>
-            <span class="faint mono collapse-hint" style="margin-left:auto;font-size:11px">${open ? "收起" : isErr ? "查看报错" : "展开输出"}</span>
-          </button>
-          <div class="collapsible-body">
-            <div class="collapsible-inner">
-              <div class="tool-card-body">
-                <div class="tool-args mono dim">${esc(blk.args)}</div>
-                <pre class="tool-output-box mono ${isErr ? "is-error-text" : ""}">${esc(blk.output)}</pre>
-              </div>
-            </div>
-          </div>
-        </div>`;
-    }
-    return `<div class="assistant-prose">${esc(blk.text).replace(/`([^`]+)`/g, "<code>$1</code>")}</div>`;
-  }
-
   function renderChat() {
-    const sendHint = state.sendKey === "ctrl_enter" ? "Ctrl+Enter 发送" : "Enter 发送";
-    const modeLabel = state.runningSendMode === "steer" ? "插话 (Steer)" : "排队 (Follow-up)";
-
-    const pinnedHtml = state.pendingUi
-      ? `
-        <div class="pinned-dock">
-          <div class="pinned-card approve-dock-card dock-rise-in">
-            <div class="pinned-card-head">
-              <strong>${esc(state.pendingUi.title)}</strong>
-              <span class="risk-tag">${esc(state.pendingUi.risk)}</span>
-            </div>
-            <div class="approval-cmd mono">${esc(state.pendingUi.command)}</div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <span class="dim mono" style="font-size:11.5px">目录：${esc(state.pendingUi.cwd)}</span>
-              <div class="approval-btns">
-                <button class="btn btn-prism sm-btn" id="approveYesBtn">允许本次执行</button>
-                <button class="btn sm-btn" id="approveSessionBtn">本会话放行</button>
-                <button class="btn btn-danger sm-btn" id="approveNoBtn">拒绝</button>
-              </div>
-            </div>
-          </div>
-        </div>`
-      : "";
-
-    const queueHtml = state.queue.length
-      ? `<div class="m2-queue-strip">
-          ${state.queue
-            .map(
-              (item) => `
-            <div class="m2-queue-pill">
-              <span class="m2-queue-badge">${item.mode === "steer" ? "插话队列" : "排队续跑"}</span>
-              <span class="m2-queue-text">${esc(item.text)}</span>
-              <button class="micro-btn" data-cancel-queue="${item.id}">撤回</button>
-            </div>`,
-            )
-            .join("")}
-        </div>`
-      : "";
-
-    $("stageBody").innerHTML = `
-      <div class="m2-chat-layout">
-        <div class="m2-chat-scroll">
-          <div class="m2-chat-inner">
-            <div class="assistant-head live-session-head">
-              <span class="pi-avatar">π</span>
-              <span>omp-bot · <strong class="mono">6.4s</strong></span>
-              <span class="wt-chip">${state.pendingUi ? "等待确认" : state.streaming ? "运行中" : "已就绪"}</span>
-            </div>
-            ${state.blocks.map(renderBlock).join("")}
-            <div class="m2-turn-metrics mono">
-              <span>本轮耗时 6.4s</span>
-              <span>输入 4,210 / 输出 892 tokens</span>
-              <span>估算 \$0.018</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="m2-composer-zone">
-          <div class="m2-composer-center">
-            ${pinnedHtml}
-            ${queueHtml}
-            <div class="composer-shell ${state.streaming ? "shimmer-armed" : ""}">
-              <div class="composer-inner">
-                <textarea class="composer-input" id="chatInput" placeholder="运行中发送默认走 ${modeLabel}（${sendHint}，空输入按 Esc 中断）…"></textarea>
-                <div class="composer-bar">
-                  <div class="composer-left">
-                    <span class="wt-chip">${state.streaming ? `运行中 · 默认${modeLabel}` : "空闲就绪"}</span>
-                  </div>
-                  <div class="composer-right">
-                    <button class="model-trigger" id="modelTrigger">${renderModelTriggerLabel()}</button>
-                    ${state.streaming ? '<button class="micro-btn" id="stopRunBtn">■ 停止</button>' : ""}
-                    <button class="send-prism-btn" id="sendChatBtn" title="发送">↑</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>`;
-
-    $("stageBody").querySelectorAll("[data-toggle-blk]").forEach((btn) => {
-      btn.onclick = () => {
-        const blk = state.blocks.find((b) => b.id === btn.dataset.toggleBlk);
-        if (blk) {
-          blk.collapsed = !blk.collapsed;
-          renderChat();
-        }
-      };
-    });
-    $("stageBody").querySelectorAll("[data-cancel-queue]").forEach((btn) => {
-      btn.onclick = () => {
-        state.queue = state.queue.filter((q) => q.id !== btn.dataset.cancelQueue);
-        renderChat();
-      };
-    });
-    const approveYes = $("approveYesBtn");
-    if (approveYes) {
-      approveYes.onclick = () => {
-        state.pendingUi = null;
-        showToast("已允许执行，指令结果回传至受管 Worker");
-        renderChat();
-      };
-      $("approveSessionBtn").onclick = approveYes.onclick;
-      $("approveNoBtn").onclick = () => {
-        state.pendingUi = null;
-        showToast("已拒绝执行");
-        renderChat();
-      };
-    }
-    const stopBtn = $("stopRunBtn");
-    if (stopBtn) {
-      stopBtn.onclick = () => {
-        state.streaming = false;
-        showToast("已发送中止指令");
-        renderChat();
-      };
-    }
-    $("modelTrigger").onclick = () => toggleModelMenu();
-  }
-
-  function closeModelMenu() {
-    document.getElementById("m2ModelMenu")?.remove();
-    document.getElementById("m2ModelFlyout")?.remove();
-    state.modelMenuOpen = false;
-  }
-
-  function toggleModelMenu(forceOpen) {
-    const want = forceOpen ?? !state.modelMenuOpen;
-    closeModelMenu();
-    if (!want) return;
-    state.modelMenuOpen = true;
-
-    const trigger = $("modelTrigger");
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-
-    const menu = document.createElement("div");
-    menu.id = "m2ModelMenu";
-    menu.className = "model-popup";
-    menu.style.right = `${Math.max(16, window.innerWidth - rect.right)}px`;
-    menu.style.bottom = `${window.innerHeight - rect.top + 8}px`;
-    menu.innerHTML = `
-      <input id="modelSearch" type="search" placeholder="搜索模型或 Provider…" />
-      <div id="modelList">
-        ${MODEL_GROUPS.map(
-          (g) => `
-          <section>
-            <h4>${esc(g.provider)}</h4>
-            ${g.models
-              .map(
-                (m) => `
-              <div class="model-row ${m.id === state.flyoutModelId ? "preview" : ""}">
-                <button type="button" data-model="${m.id}" aria-pressed="${m.id === state.modelId}"><span>${esc(m.name)}</span></button>
-                <button type="button" data-expand="${m.id}" aria-expanded="${m.id === state.flyoutModelId}">▸</button>
-              </div>`,
-              )
-              .join("")}
-          </section>`,
-        ).join("")}
-      </div>`;
-    document.body.appendChild(menu);
-
-    const fly = document.createElement("div");
-    fly.id = "m2ModelFlyout";
-    fly.className = "effort-menu";
-    const mRect = menu.getBoundingClientRect();
-    fly.style.left = `${Math.max(12, mRect.left - 196)}px`;
-    fly.style.bottom = `${window.innerHeight - rect.top + 110}px`;
-    fly.innerHTML = `
-      <div class="effort-heading">思考强度</div>
-      ${LEVELS.map(
-        (lv, idx) => `<button type="button" data-pick-level="${idx}" aria-pressed="${idx === state.thinkingLevel}"><span>${lv}</span><span>${idx === state.thinkingLevel ? "✓" : ""}</span></button>`,
-      ).join("")}`;
-    document.body.appendChild(fly);
-
-    menu.querySelectorAll("[data-model]").forEach((btn) => {
-      btn.onclick = () => {
-        state.modelId = btn.dataset.model;
-        state.flyoutModelId = state.modelId;
-        closeModelMenu();
-        renderAll();
-      };
-    });
-    fly.querySelectorAll("[data-pick-level]").forEach((btn) => {
-      btn.onclick = () => {
-        state.thinkingLevel = Number(btn.dataset.pickLevel);
-        closeModelMenu();
-        renderAll();
-      };
-    });
+    window.OmpPiSculpture?.unmount?.();
+    dock.mount(findSession(state.activeSessionId).session);
   }
 
   function openModal(html) {
+    resources.close();
+    overlays.close();
     $("modalShell").innerHTML = html;
     $("modalBackdrop").classList.remove("hidden");
   }
@@ -751,70 +498,18 @@
     renderHits();
   }
 
-  function openSettingsModal() {
-    openModal(`
-      <div class="dialog-form">
-        <div class="m2-modal-head">
-          <strong>M2-S1 工作台设置</strong>
-          <button class="icon-btn sm" id="closeModalBtn">✕</button>
-        </div>
-        <div class="m2-setting-row">
-          <div>
-            <div class="m2-setting-title">外观主题</div>
-            <div class="m2-setting-desc">深色曜石（保留欢迎页月面粒子）或浅色纯白画布</div>
-          </div>
-          <div class="seg-pill">
-            <button class="seg-opt ${state.theme === "dark" ? "active" : ""}" data-set-theme="dark">深色</button>
-            <button class="seg-opt ${state.theme === "light" ? "active" : ""}" data-set-theme="light">浅色</button>
-          </div>
-        </div>
-        <div class="m2-setting-row">
-          <div>
-            <div class="m2-setting-title">消息发送快捷键</div>
-            <div class="m2-setting-desc">IME 中文输入法组字期间自动屏蔽误发送</div>
-          </div>
-          <div class="seg-pill">
-            <button class="seg-opt ${state.sendKey === "enter" ? "active" : ""}" data-set-key="enter">Enter 发送</button>
-            <button class="seg-opt ${state.sendKey === "ctrl_enter" ? "active" : ""}" data-set-key="ctrl_enter">Ctrl+Enter</button>
-          </div>
-        </div>
-        <div class="m2-setting-row">
-          <div>
-            <div class="m2-setting-title">运行中再次发送默认模式</div>
-            <div class="m2-setting-desc">模型流式输出期间再发消息时，插话引导或排队等本轮结束</div>
-          </div>
-          <div class="seg-pill">
-            <button class="seg-opt ${state.runningSendMode === "steer" ? "active" : ""}" data-set-mode="steer">插话 (Steer)</button>
-            <button class="seg-opt ${state.runningSendMode === "follow_up" ? "active" : ""}" data-set-mode="follow_up">排队 (Follow-up)</button>
-          </div>
-        </div>
-      </div>`);
-    $("closeModalBtn").onclick = closeModal;
-    $("modalShell").querySelectorAll("[data-set-theme]").forEach((b) => {
-      b.onclick = () => {
-        state.theme = b.dataset.setTheme;
-        applyTheme();
-        openSettingsModal();
-      };
-    });
-    $("modalShell").querySelectorAll("[data-set-key]").forEach((b) => {
-      b.onclick = () => {
-        state.sendKey = b.dataset.setKey;
-        renderAll();
-        openSettingsModal();
-      };
-    });
-    $("modalShell").querySelectorAll("[data-set-mode]").forEach((b) => {
-      b.onclick = () => {
-        state.runningSendMode = b.dataset.setMode;
-        renderAll();
-        openSettingsModal();
-      };
-    });
-  }
+  const settings = window.bindOmpSettings({
+    preferences, narrow,
+    beforeOpen() {
+      resources.close();
+      overlays.close();
+      closeModal();
+    },
+  });
 
   function renderAll() {
-    closeModelMenu();
+    dock.leave();
+    overlays.close();
     applyTheme();
     renderHeader();
     renderSidebar();
@@ -823,55 +518,27 @@
   }
 
   $("brandHomeBtn").onclick = () => {
+    if (narrow.matches) state.sidebarCollapsed = true;
     state.scene = "welcome";
     renderAll();
   };
   $("sidebarToggleBtn").onclick = () => {
+    overlays.close();
     state.sidebarCollapsed = !state.sidebarCollapsed;
     renderHeader();
   };
+  $("mainStage").addEventListener("pointerdown", () => {
+    if (narrow.matches && !state.sidebarCollapsed) $("sidebarToggleBtn").click();
+  });
   $("newChatBtn").onclick = () => {
-    state.scene = "welcome";
-    renderAll();
+    $("brandHomeBtn").click();
+    $("welcomeInput").focus();
   };
-  $("addWorkspaceBtn").onclick = () => showToast("正式版将打开原生目录选择器添加工作区");
+  $("addWorkspaceBtn").onclick = () => {
+    $("brandHomeBtn").click();
+    targets.pick();
+  };
   $("searchBtn").onclick = () => openSearchModal();
-  $("themeToggleBtn").onclick = () => {
-    state.theme = state.theme === "dark" ? "light" : "dark";
-    applyTheme();
-  };
-  function openPoolModal() {
-    const items = WORKSPACES.flatMap((ws) => ws.sessions.map((s) => ({ ws, s })));
-    openModal(`
-      <div class="dialog-form">
-        <div class="m2-modal-head">
-          <strong>活跃内核状态（上限 6 · 空闲 10 分钟自动休眠）</strong>
-          <button class="icon-btn sm" id="closeModalBtn">✕</button>
-        </div>
-        <div>
-          ${items
-            .map(
-              ({ ws, s }) => `
-            <div class="m2-pool-row">
-              <div style="min-width:0;flex:1">
-                <div style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</div>
-                <div class="faint mono" style="font-size:11px">${esc(ws.name)} · ${s.workerStatus === "ready" ? `运行中 (PID ${s.pid})` : "已休眠（0 进程）"}</div>
-              </div>
-              ${s.workerStatus === "ready" ? '<button class="micro-btn" data-sleep-btn="1">手动休眠</button>' : '<span class="faint" style="font-size:11px">冷态</span>'}
-            </div>`,
-            )
-            .join("")}
-        </div>
-      </div>`);
-    $("closeModalBtn").onclick = closeModal;
-    $("modalShell").querySelectorAll("[data-sleep-btn]").forEach((b) => {
-      b.onclick = () => showToast("空闲会话已回收 OS 进程，下次发消息时自动唤醒");
-    });
-  }
-
-  $("openSettingsBtn").onclick = () => openSettingsModal();
-  $("sbSendModeBtn").onclick = () => openSettingsModal();
-  $("workerPoolBtn").onclick = () => openPoolModal();
   document.addEventListener("click", () => {
     if (state.openMenuSessionId) {
       state.openMenuSessionId = null;
@@ -882,32 +549,40 @@
     if (e.target === $("modalBackdrop")) closeModal();
   };
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
+      settings.close();
       openSearchModal();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+      e.preventDefault();
+      settings.open("theme");
+    } else if (settings.visible()) {
+      return;
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      state.sidebarCollapsed = !state.sidebarCollapsed;
-      renderHeader();
+      $("sidebarToggleBtn").click();
     } else if (e.key === "Escape") {
+      state.openMenuSessionId = null;
+      renderOverlays();
       closeModal();
-      closeModelMenu();
+      overlays.close();
     }
   });
 
-  // 支持 URL 查询参数固定实景截图状态（在首帧应用主题，避免亮暗切换过渡灰帧）
+  // 截图与演示在首帧应用场景和主题。
   const params = new URLSearchParams(location.search);
-  if (params.get("theme") === "light") {
-    state.theme = "light";
-    document.documentElement.dataset.theme = "light";
-  }
+  if (["light", "dark"].includes(params.get("theme"))) preferences.prefs.theme = params.get("theme");
   if (params.get("scene") === "chat") state.scene = "chat";
+  if (params.get("review") === "dock" || preview.review === "dock") {
+    window.bindDockReview({ state, conversations, dock, showToast, indicators, renderHeader, renderSidebar }, params);
+  }
   if (params.get("collapsed") === "1") state.sidebarCollapsed = true;
   if (params.get("hover")) state.hoveredSessionId = params.get("hover");
   if (params.get("menu")) state.openMenuSessionId = params.get("menu");
   renderAll();
-  if (params.get("modelMenu") === "1") toggleModelMenu(true);
-  if (params.get("modal") === "settings") openSettingsModal();
+  if (params.get("modelMenu") === "1") $("modelTrigger").click();
+  if (params.get("modal") === "settings") settings.open();
   if (params.get("modal") === "search") openSearchModal("租约");
-  if (params.get("modal") === "pool") openPoolModal();
+  if (params.get("modal") === "pool") resources.open();
 })();

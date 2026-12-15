@@ -1,0 +1,73 @@
+/* Markdown 正文、代码语法和复制按钮。配色在切换主题时原位更新。 */
+.stream-stage {
+  --syntax-keyword: #8241a1;
+  --syntax-call: #345db5;
+  --syntax-literal: #9d4c10;
+  --syntax-string: #087452;
+  --syntax-note: #636e82;
+}
+[data-theme=dark] .stream-stage {
+  --syntax-keyword: #c9a1fc;
+  --syntax-call: #83c8ff;
+  --syntax-literal: #f2b878;
+  --syntax-string: #83d6af;
+  --syntax-note: #939aaf;
+}
+.stream-prose :where(p, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, pre) { margin: 0; }
+.stream-prose > * + * { margin-top: 12px; }
+.stream-prose :is(ul,ol) { padding-left: 23px; }
+.stream-prose li::marker { color: var(--stream-secondary); }
+.stream-prose li + li { margin-top: 5px; }
+.stream-prose li:empty { display: none; }
+.stream-prose strong { font-weight: 600; }
+.stream-prose :is(h1,h2,h3,h4,h5,h6) { font-size: 1.08em; font-weight: 600; line-height: 1.5; }
+.stream-prose h1 { font-size: 1.35em; }
+.stream-prose h2 { font-size: 1.2em; }
+.stream-prose a { color: var(--syntax-call); text-underline-offset: 3px; }
+.stream-prose blockquote { padding-left: 14px; border-left: 3px solid var(--border-control); color: var(--ink-secondary); }
+.stream-table { overflow-x: auto; }
+.stream-table:not(:has(tr:not([hidden]))) { display: none; }
+.stream-prose table { border-collapse: collapse; width: 100%; font-size: var(--text-md); }
+.stream-prose th, .stream-prose td { padding: 6px 12px; text-align: left; border: 1px solid var(--border-control); }
+.stream-prose th { background: var(--surface-chrome); }
+.stream-prose code { font-family: var(--stream-mono); }
+.stream-prose :not(pre) > code {
+  padding: 2px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-control);
+  font-size: .9em;
+}
+.stream-snippet {
+  margin-block: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-chrome);
+}
+.stream-file {
+  min-height: 37px;
+  padding: 0 7px 0 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--stream-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.stream-file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stream-file .stream-copy { margin-left: auto; flex: none; font-size: var(--text-xs); }
+.stream-snippet pre {
+  padding: 13px 16px 15px;
+  overflow-x: auto;
+  white-space: pre;
+  font: 400 13.5px/1.62 var(--stream-mono);
+  font-variant-ligatures: none;
+  tab-size: 2;
+}
+:is(.stream-snippet,.tool-syntax) :is(.hljs-keyword,.hljs-selector-tag,.hljs-doctag,.hljs-meta,.hljs-operator) { color: var(--syntax-keyword); }
+:is(.stream-snippet,.tool-syntax) :is(.hljs-title,.hljs-name,.hljs-type,.hljs-built_in,.hljs-attr,.hljs-selector-class,.hljs-attribute) { color: var(--syntax-call); }
+:is(.stream-snippet,.tool-syntax) :is(.hljs-string,.hljs-addition,.hljs-template-tag,.hljs-regexp) { color: var(--syntax-string); }
+:is(.stream-snippet,.tool-syntax) :is(.hljs-literal,.hljs-number,.hljs-symbol,.hljs-variable,.hljs-bullet,.hljs-deletion) { color: var(--syntax-literal); }
+:is(.stream-snippet,.tool-syntax) :is(.hljs-comment,.hljs-quote) { color: var(--syntax-note); }
+@container (max-width: 640px) {
+  .stream-snippet pre { padding: 12px; }
+  .stream-file { padding-inline: 12px 4px; }
+}

@@ -1,0 +1,118 @@
+/* 两张缩略卡只使用各自主题的表面与文字色。顶部细线和发送点延续工作台标识。 */
+.settings-panel {
+  --settings-prism: linear-gradient(105deg, var(--prism-pink), var(--prism-violet) 50%, var(--prism-cyan));
+}
+.settings-mini, .settings-demo {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-control);
+  display: grid;
+  pointer-events: none;
+  user-select: none;
+}
+.settings-mini::before, .settings-demo::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--settings-prism);
+  opacity: .68;
+}
+.settings-mini {
+  grid-template-columns: 23% minmax(0, 1fr);
+  border-radius: var(--radius-sm);
+  height: clamp(78px, 16cqw, 110px);
+  color: var(--ink-primary);
+}
+.settings-mini-nav, .settings-demo-nav {
+  border-right: 1px solid var(--border-hairline);
+  background: var(--surface-chrome);
+}
+.settings-mini-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 10%;
+  padding: 10px 14% 6px;
+}
+.settings-mini-nav svg { margin: 0 0 2px -2px; }
+.settings-mini i { display: block; background: currentColor; opacity: .17; border-radius: 4px; height: 4px; }
+.settings-mini-nav i:nth-of-type(2) { width: 77%; }
+.settings-mini-nav i:last-child { width: 88%; }
+.settings-mini-chat {
+  display: flex;
+  flex-direction: column;
+  padding: 13px 10% 9px;
+  gap: 8%;
+}
+.settings-mini-chat b {
+  margin: 0 0 2% auto;
+  width: 43%;
+  height: 20%;
+  border-radius: 12px;
+  background: var(--surface-control);
+}
+.settings-mini-chat i:first-of-type { width: 82%; }
+.settings-mini-chat i:last-of-type { width: 56%; }
+.settings-mini-chat > span {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  margin-top: auto;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  height: 28%;
+  padding-right: 4px;
+  background: var(--surface-chrome);
+}
+.settings-mini-chat svg, .settings-demo-chat svg {
+  background: var(--settings-prism);
+  color: white;
+  border-radius: 50%;
+}
+
+/* 放大的只读预览直接继承主题切换结果，不复制、存储或挂载真实对话。 */
+.settings-demo {
+  grid-template-columns: 24% minmax(0, 1fr);
+  min-height: 214px;
+  font-size: var(--text-sm);
+  border-radius: var(--radius-xl);
+}
+.settings-demo-nav { padding: 14px 9px; }
+.settings-demo-nav span, .settings-demo-chat > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-demo-nav span { padding: 5px 8px; font-size: var(--text-xs); }
+.settings-demo-nav span:first-child { font-size: var(--text-base); font-weight: 500; }
+.settings-demo-nav span:nth-of-type(2) { background: var(--surface-selected); border-radius: 7px; }
+.settings-demo-nav small { display: block; margin: 12px 8px 5px; color: var(--ink-muted); }
+.settings-demo-nav i { width: 6px; height: 6px; border-radius: 50%; background: var(--status-active); }
+.settings-demo-chat { display: flex; flex-direction: column; padding: 24px 7% 18px; gap: 20px; }
+.settings-demo-chat > span {
+  align-self: flex-end;
+  padding: 9px 14px;
+  border-radius: 16px;
+  background: var(--surface-control);
+}
+.settings-demo-chat > div {
+  margin-top: auto;
+  padding: 10px 12px;
+  justify-content: space-between;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-control);
+  color: var(--ink-muted);
+  background: var(--surface-popover);
+}
+.settings-demo-chat svg { padding: 3px; }
+@container (max-width: 500px) {
+  .settings-mini-nav { padding: 8px 14%; }
+  .settings-mini-nav svg { width: 10px; }
+  .settings-mini-chat { padding: 10px 9% 7px; }
+  .settings-mini-chat svg { width: 8px; height: 8px; }
+  .settings-mini i { height: 3px; }
+  .settings-demo { grid-template-columns: 1fr; }
+  .settings-demo-nav { display: none; }
+  .settings-demo-chat { padding: 18px 14px; }
+}

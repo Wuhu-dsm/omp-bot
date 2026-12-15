@@ -147,7 +147,7 @@
     last = moving ? now : 0;
     if (!moving) return;
     const k = 1-Math.exp(-dt*8);
-    const editing = Boolean(document.activeElement.closest('.composer-shell textarea'));
+    const editing = Boolean(document.activeElement.closest('.composer-wrap textarea, .composer-shell textarea'));
     focus += (Number(editing)-focus)*k;
     proximity += (Number(aiming && !editing)-proximity)*k;
     x += (targetX-x)*k; y += (targetY-y)*k;
@@ -198,7 +198,8 @@
   }
 
   const relief = new Image();
-  relief.src = './moon/relief.png';
+  // 两版原型共用脚本，纹理路径以脚本目录为准。
+  relief.src = new URL('./moon/relief.png', document.currentScript.src || document.baseURI).href;
   async function initialize() {
     await relief.decode();
     surface = program(vertex,fragment,['Running','Mouse','Shimmer','Probe','Studio','Dyes']);

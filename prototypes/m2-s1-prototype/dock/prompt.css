@@ -1,0 +1,261 @@
+/* 单题和审批共享末行。多题独立放置整组提交动作，长列表仅滚动可选项。 */
+#dockRequest:has(.qa-card) { min-height: 142px; }
+#dockRequest:has(.is-folded) { min-height: 0; flex-shrink: 0; }
+.qa-card {
+  --row-h: 33px;
+  --row-inset: 8px;
+  --key-size: 18px;
+  --qa-active: color-mix(in srgb, var(--ink-primary) 6.3%, var(--dk-panel));
+  --qa-submit: #6544cf;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(460px, 57dvh);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-control);
+  border-radius: 22px;
+  padding: 6px 7px 7px;
+  color: var(--ink-primary);
+  background: var(--dk-panel);
+  box-shadow: var(--dk-shadow);
+  font: 400 15px/1.52 var(--dk-face);
+  font-variant-numeric: tabular-nums;
+  animation: dk-enter .19s cubic-bezier(.2,.76,.25,1);
+}
+[data-theme=dark] .qa-card {
+  --qa-active: color-mix(in srgb, var(--ink-primary) 8.5%, var(--dk-panel));
+  --qa-submit: #7953dc;
+}
+#dockRequest .qa-card:focus { outline: 0; }
+.qa-head, .qa-heading, .qa-pager, .qa-tools, .qa-row, .qa-write, .qa-custom, .qa-bottom, .qa-actions, .qa-commit {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.qa-head {
+  flex: none;
+  gap: 8px;
+  min-height: 38px;
+  padding: 2px 2px 6px var(--row-inset);
+}
+.qa-symbol { flex: none; position: relative; display: grid; color: var(--ink-secondary); }
+[data-prompt=approval] .qa-symbol { color: var(--ink-primary); }
+.qa-symbol::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--prism-violet);
+  box-shadow: 0 0 0 2px var(--dk-panel);
+}
+.qa-heading { gap: 9px; flex: 1; }
+.qa-heading h3 {
+  margin: 0;
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: .005em;
+  text-wrap: balance;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+.qa-tag, .dk-badge {
+  font-size: 12px;
+  padding: 1px 7px;
+  color: var(--ink-secondary);
+  border-radius: 20px;
+  background: var(--surface-selected);
+  flex: none;
+}
+.qa-tools, .qa-pager { flex: none; gap: 2px; }
+.qa-pager { margin-right: 10px; }
+.qa-pager span { font-size: 13px; min-width: 28px; text-align: center; color: var(--ink-secondary); }
+.qa-tools .dk-icon { border-radius: 50%; }
+.qa-tools [data-fold] svg { transition: transform .16s ease; }
+.qa-tools [aria-expanded=false] svg { transform: rotate(180deg); }
+.qa-card.is-folded { padding-block: 4px; border-radius: 16px; }
+.is-folded .qa-head { padding-block: 0; min-height: 32px; }
+.is-folded h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa-window {
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  --above: 0px;
+  --below: 0px;
+}
+.qa-window[data-above] { --above: 12px; }
+.qa-window[data-below] { --below: 14px; }
+.qa-window[data-rail]::after {
+  content: "";
+  position: absolute;
+  top: var(--qa-top);
+  right: 0;
+  width: 3px;
+  height: var(--qa-height);
+  background: color-mix(in srgb, var(--ink-secondary) 36%, transparent);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.qa-window[data-rail] .qa-scroll { margin-right: 6px; }
+.qa-scroll {
+  mask-image: linear-gradient(transparent, black var(--above), black calc(100% - var(--below)), transparent);
+  min-height: 0;
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block: 4px;
+}
+.qa-code {
+  display: block;
+  border-radius: 11px;
+  margin: 0 4px 12px;
+  padding: 6px 11px;
+  background: color-mix(in srgb, var(--surface-control) 72%, var(--dk-panel));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 400 13.5px/20px var(--font-mono);
+  user-select: text;
+}
+[data-theme=dark] .qa-code { background: var(--surface-canvas); }
+.qa-list { display: grid; gap: 2px; }
+.qa-row, .qa-write {
+  flex: 1;
+  width: 100%;
+  min-height: var(--row-h);
+  text-align: left;
+  border-radius: 13px;
+  gap: 8px;
+  color: var(--ink-secondary);
+  font-size: inherit;
+  transition: background-color .14s, box-shadow .14s;
+}
+.qa-row { padding: 4px var(--row-inset); }
+.qa-row:hover, .qa-write:hover { background: var(--surface-hover); color: var(--ink-primary); }
+.qa-row[aria-pressed=true], .qa-write:has([aria-pressed=true]) {
+  color: var(--ink-primary);
+  background: var(--qa-active);
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+}
+.qa-key {
+  flex: none;
+  width: var(--key-size);
+  height: var(--key-size);
+  display: inline-grid;
+  place-items: center;
+  border-radius: 5px;
+  font: 500 12.5px/1 var(--dk-face);
+  background: color-mix(in srgb, var(--ink-primary) 7%, transparent);
+  color: var(--ink-secondary);
+}
+.qa-row[aria-pressed=true] .qa-key { color: var(--ink-primary); }
+.qa-label { overflow-wrap: anywhere; }
+.qa-label b { font-weight: 600; color: var(--ink-primary); }
+.qa-recommend { margin-inline: -.45em .16em; }
+.qa-row > svg { flex: none; margin-left: auto; margin-right: 3px; color: var(--dk-accent); }
+.qa-row[aria-pressed=false] > svg { visibility: hidden; }
+.qa-bottom { gap: 8px; flex: none; margin-top: 2px; }
+.qa-write { gap: 0; padding-right: 3px; }
+.qa-custom {
+  flex: none;
+  gap: 8px;
+  align-self: stretch;
+  padding-inline: var(--row-inset) 0;
+  border-radius: 10px;
+  color: var(--ink-primary);
+}
+[data-prompt=approval] .qa-custom { padding-right: 4px; }
+.qa-write textarea {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0 4px 0 8px;
+  max-height: min(88px, 12vh);
+  min-height: 22px;
+  resize: none;
+  border: none;
+  font: inherit;
+  line-height: 22px;
+  color: var(--ink-primary);
+  scrollbar-width: thin;
+}
+[data-prompt=approval] .qa-write textarea { padding-left: 0; }
+.qa-write textarea::placeholder { color: var(--cp-muted); opacity: .92; }
+.qa-write:has(textarea:focus) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--prism-violet) 55%, transparent); }
+#dockRequest .qa-write textarea:focus { outline: 0; }
+.qa-actions { gap: 6px; justify-content: flex-end; flex: none; }
+.qa-actions button { min-height: 32px; border-radius: 50px; padding: 3px 11px; font-size: 15px; }
+.qa-actions [data-skip] { color: var(--dk-subtle); }
+.qa-actions [data-skip]:hover { background: var(--surface-hover); color: var(--ink-primary); }
+.qa-actions .qa-commit {
+  justify-content: center;
+  gap: 6px;
+  min-width: 84px;
+  padding-inline: 16px 12px;
+  font-weight: 500;
+  color: white;
+  background: var(--qa-submit);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+.qa-actions .qa-commit:disabled {
+  opacity: 1;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--qa-submit) 62%, var(--dk-panel));
+}
+[data-theme=dark] .qa-actions .qa-commit:disabled {
+  background: color-mix(in srgb, var(--qa-submit) 46%, var(--dk-panel));
+  color: #d9cff9;
+}
+.qa-commit svg { opacity: .64; }
+.qa-commit:enabled:hover { filter: brightness(1.09); }
+.qa-commit:enabled:active { filter: brightness(.92); }
+.qa-card:not([data-pages="1"]) .qa-bottom { flex-direction: column; align-items: stretch; gap: 8px; }
+.qa-next { animation: qa-next .16s ease-out; }
+.qa-prev { animation: qa-prev .16s ease-out; }
+@keyframes qa-next { from { opacity: .35; transform: translateX(6px); } }
+@keyframes qa-prev { from { opacity: .35; transform: translateX(-6px); } }
+@media (hover:hover) and (min-height: 661px) {
+  [data-prompt=approval]:not(:hover, :has(:focus-visible), .is-folded) [data-fold] { opacity: 0; }
+}
+@media (max-height: 660px) {
+  .qa-card { --row-h: 29px; padding-block: 4px; font-size: 14px; border-radius: 18px; }
+  .qa-head { min-height: 32px; padding-block: 0 3px; }
+  .qa-heading { min-height: 24px; }
+  .qa-row { padding-block: 3px; }
+  .qa-list { gap: 1px; }
+  .qa-code { margin-bottom: 7px; padding-block: 4px; }
+  .qa-actions button { min-height: 29px; font-size: 14px; }
+  .qa-actions .qa-commit { min-width: 74px; }
+  .qa-write textarea { max-height: 44px; }
+}
+@container dock (max-width: 560px) {
+  .qa-card { --row-inset: 6px; font-size: 14px; border-radius: 18px; }
+  .qa-head { gap: 6px; padding-right: 0; }
+  .qa-heading { gap: 4px; }
+  .qa-bottom { flex-direction: column; align-items: stretch; gap: 5px; }
+  .qa-tools { gap: 0; }
+  .qa-pager { margin-right: 2px; }
+  .qa-card:not([data-pages="1"]):not(.is-folded) .qa-head { flex-wrap: wrap; row-gap: 1px; }
+  .qa-card:not([data-pages="1"]):not(.is-folded) .qa-heading { flex-basis: calc(100% - 26px); }
+  .qa-card:not([data-pages="1"]):not(.is-folded) .qa-tools { margin-left: auto; }
+  .qa-label { font-size: 13.5px; }
+  .qa-tools .dk-icon { width: 26px; }
+  .qa-pager .dk-icon { height: 24px; }
+  .qa-actions button { font-size: 13px; }
+  #dockRequest:has(.qa-card:not(.is-folded)) { min-height: 168px; }
+  #dockRequest:has(.qa-card:not([data-pages="1"],.is-folded)) { min-height: 205px; }
+}
+@container dock (max-width: 360px) {
+  #dockRequest:has([data-prompt=approval]:not(.is-folded)) { min-height: 190px; }
+  .qa-card:not([data-pages="1"],.is-folded) .qa-heading { min-height: 43px; }
+  .qa-code { font-size: 12.5px; }
+  .qa-label { font-size: 13px; }
+  .qa-row { gap: 6px; }
+  .qa-row > svg { margin-right: 0; width: 13px; }
+  .qa-recommend { font-size: 12px; }
+}

@@ -10,11 +10,32 @@
 
 ```text
 omp-bot/
-├── AGENTS.md                        # 项目全局上下文（本文件）
-├── .gitignore                       # Git 忽略规则
+├── docs/
+│   ├── plans/                       # 桌面端架构与里程碑
+│   └── specs/                       # M0、M1、M2-S1 工作台规格、交互评审和双主题规范
+├── packages/
+│   ├── protocol/                    # 进程间协议与类型
+│   ├── worker/                      # 受管 Worker 与 SDK 适配
+│   └── host-core/                   # 会话控制面与历史冷读
+├── scripts/                         # 构建、架构检查和里程碑验证
 └── prototypes/
-    └── s1-prototype/                # S1 桌面工作台高保真交互原型（含 moon/ 月面实验源码）
+    ├── s1-prototype/                # 初版工作台与共用月面资源
+    ├── m2-s1-prototype/             # 工作台、共享输入器、队列和停驻交互
+    └── m2-s1-review/                # 对话流、工具卡片、搜索、资源占用与设置
 ```
+
+[M2-S1 工作台](docs/specs/m2-s1-desktop-workbench.md)的九项原型与交互已全部通过。按[评审索引](docs/specs/m2-s1-review/README.md)复现各场景。正式桌面端与真实 Worker 的联调另行验收。
+
+在仓库根目录运行以下命令。
+
+| 用途 | 命令 |
+|---|---|
+| 生成离线工作台 | `bun prototypes/m2-s1-prototype/preview.mjs` |
+| 生成第 9 项审批与提问演示 | `bun prototypes/m2-s1-prototype/preview.mjs --dock` |
+| 原型状态回归 | `bun test prototypes/m2-s1-prototype/tests` |
+| 仓库检查 | `bun run arch:guard`、`bun run typecheck`、`bun run test` |
+
+预览默认使用样例，单文件输出至 `out/m2-s1/`。加 `--local` 会嵌入本机仓库与模型摘要，仅供本机预览。检查 WebGL2 月面时打开生成的 `omp-bot-demo.html`。直接双击源码目录的 `index.html` 时，Chrome 可能限制本地纹理读取并显示静态月面。
 
 ## 3. 编码规范
 - **模块划分与单向依赖**：单文件只承担单一职责，严格遵守分层与模块单向依赖边界（入口/UI、业务编排、桌面运行时/原生桥接、持久化、类型定义分离；具体包边界待脚手架落地后同步补充），禁止循环依赖与混写。

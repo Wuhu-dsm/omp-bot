@@ -168,11 +168,12 @@ flowchart LR
 - **验收**：双工作区并发流式运行零 `skill://`/`rule://`/`cwd` 串台；冷态浏览/搜索 50 会话时 Worker 数为 0；强杀 Worker 后零孤儿进程且正确抛出 `WORKER_CRASHED_UNKNOWN_OUTCOME`；离线 `session.init` 显著提速。
 
 #### M2：核心桌面工作台闭环（Alpha 版，第 4–6 周 · 0 补丁）
-- **前置放行门禁（硬契约）**：进入 M2 编码前，必须先审阅 `prototypes/` 既有原型稿并完成用户采访，逐项确认本阶段对话流、侧边栏、输入器（Composer）、Top 12 工具卡片（含官方 Computer Use 卡片）、审批/Ask/HTML 表单弹窗与模型切换的**原型图、UI 视觉规范与交互动效**，获明确放行后方可编写前端代码；
-- 虚拟滚动对话流、32ms 事件批处理、增量 Markdown/Diff/KaTeX/Mermaid、Thinking 计时折叠、单轮耗时/Token/费用；
+- **原型与交互评审**　2026-12-16，[M2-S1 工作台](../specs/m2-s1-desktop-workbench.md)九项原型与交互全部通过，可按已确认范围实现。后续切片按需单独评审，确认当期视觉与交互后再编写对应前端代码。
+- 通用组件采用 shadcn/ui（Radix UI 版），按[双主题规范](../specs/ui-design-tokens.md)封装 Tooltip、轻消息（Sonner）、菜单和弹窗。
+- 虚拟滚动对话流、32ms 事件批处理、[Streamdown 增量 Markdown](../specs/m2-s1-review/stream.md)、Diff、Thinking 计时折叠、单轮耗时/Token/费用。KaTeX 和 Mermaid 留待 M2-S2。
 - 多行原子 Composer（图片粘贴、大文本折叠芯片、冷态 `@` 文件补全）、Steer/Follow-up/队列撤回与中断、`!`/`!!` 本地 Bash 快捷执行、前端 95 条 Slash 路由拦截表（44 条 TUI-only 命令防透传 LLM）；
 - Top 12 工具卡片（`read` 连续分组/`write`/`edit`/`apply_patch`/`bash`/`grep`/`glob`/`ast_grep`/`lsp`/`task`/`todo`/`ask`/`web_search` + **官方 `computer` 截图与状态卡**）+ 通用兜底卡；
-- 审批弹窗（Phase 1 先用 `tool_call` 事件队列过渡）、Rich Ask、HTML `<form>` & `<booldeck>`（含 `declinableFormDialog`）、模型/思考档位切换、支持 `secret: true` 掩码的 OAuth 登录；
+- [审批与提问](../specs/m2-s1-review/dock.md)在输入器上方逐项停驻，授权范围与答题方式由请求来源提供。支持表单、模型与思考档位切换。OAuth 登录与 `secret: true` 掩码留待 M2-S2。
 - **Phase 1 出口门禁**：Windows x64 日常连续 3 天真实编码稳定运行；实测模拟升级一次 `@oh-my-pi/*` 小版本总耗时 **≤ 30 分钟**。
 
 ---

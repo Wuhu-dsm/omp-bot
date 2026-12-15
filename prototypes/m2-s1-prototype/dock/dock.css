@@ -1,0 +1,221 @@
+/* 共享输入器的宽度和主题表面。面板压缩时优先保留对话与输入框。 */
+.m2-chat-layout {
+  --dk-subtle: color-mix(in srgb, var(--ink-secondary) 76%, var(--ink-muted));
+  --dk-accent: color-mix(in srgb, var(--prism-violet) 70%, var(--ink-primary));
+  --dk-edge: color-mix(in srgb, var(--ink-primary) 12%, transparent);
+  --dk-pad: clamp(12px, 3vw, 32px);
+  --dk-shadow: 0 1px 2px rgb(20 24 35 / 5%), 0 8px 24px -10px rgb(20 24 35 / 9%);
+  --dk-panel: var(--surface-popover);
+  --dk-face: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", var(--font-sans);
+  background: var(--surface-canvas);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font: 400 14px/1.55 var(--dk-face);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme=dark] .m2-chat-layout {
+  --dk-shadow: 0 3px 18px -6px rgb(0 0 0 / 32%);
+}
+.m2-chat-layout [hidden], #dockDemo[hidden], #dockQueue[hidden], #dockRequest[hidden] { display: none; }
+.m2-chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  overflow-anchor: none;
+  padding: clamp(18px, 4vh, 36px) var(--dk-pad) 22px;
+  user-select: text;
+}
+.m2-chat-scroll:focus { outline: none; }
+.m2-chat-scroll {
+  mask-image: linear-gradient(black calc(100% - 12px), transparent);
+}
+.m2-chat-inner, #dockProgress { max-width: var(--cp-width); margin-inline: auto; }
+.m2-chat-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 19px;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.68;
+}
+.m2-chat-inner .turn-user { max-width: 80%; margin-bottom: 13px; }
+.m2-chat-inner .user-bubble {
+  padding: 12px 17px;
+  font: inherit;
+  line-height: 1.58;
+  border: 1px solid var(--border-control);
+  border-radius: 21px;
+  background: var(--surface-popover);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%), 0 9px 26px -10px rgb(26 30 49 / 11%);
+}
+[data-theme=dark] .m2-chat-inner .user-bubble { background: var(--surface-control); }
+.dk-prose { white-space: pre-wrap; }
+.dk-prose code {
+  font: 13.5px/1.6 var(--font-mono);
+  background: var(--surface-hover);
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+.dk-log summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--dk-subtle);
+  font-size: 14px;
+}
+.dk-log summary:hover { color: var(--ink-primary); }
+.dk-log time { white-space: nowrap; font-size: 13px; }
+.dk-log[open] summary > svg { transform: rotate(90deg); }
+.dk-log pre {
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  font: 13px/1.6 var(--font-mono);
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  margin: 8px 0 0;
+}
+#dockProgress { margin-top: 18px; color: var(--dk-subtle); font-size: 13px; }
+.dk-live::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 8px 1px 2px;
+  border-radius: 50%;
+  background: var(--status-active);
+  animation: dk-breathe 1.45s ease-in-out infinite alternate;
+}
+.m2-composer-zone { min-height: 0; padding: 0 var(--dk-pad) 14px; }
+.m2-composer-center {
+  width: 100%;
+  max-width: var(--cp-width);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: max(185px, calc(100dvh - 78px - clamp(62px, 21vh, 222px)));
+}
+.m2-composer-center .cp-slot { flex: none; }
+.dk-panels {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: -9px -10px 0;
+  padding: 9px 10px 7px;
+  container: dock / inline-size;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.dk-panels:not(:has(section:not([hidden]))) { display: none; }
+:where(.dk-panels) :is(button, select, input, textarea) { font: inherit; }
+.dk-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--dk-subtle);
+  border-radius: 8px;
+}
+.dk-icon:enabled:hover { background: var(--surface-hover); color: var(--ink-primary); }
+.dk-icon:enabled:active { background: var(--surface-selected); }
+.dk-icon:focus-visible { outline: 2px solid var(--prism-violet); outline-offset: -2px; }
+.dk-panels button, #dockDemo, #dockDemoMenu button {
+  transition: background-color .14s, color .14s, opacity .14s;
+}
+:is(.dk-panels, #dockDemoMenu, .dk-log) :focus-visible, #dockDemo:focus-visible {
+  outline: 2px solid var(--prism-violet);
+  outline-offset: -2px;
+}
+.dk-panels button:disabled, #dockDemoMenu button:disabled { cursor: default; opacity: .46; }
+#sidebarToggleBtn { position: relative; }
+:is(#sidebarToggleBtn, .m2-proj-head)[data-pending]::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-attention);
+  box-shadow: 0 0 0 2px var(--surface-chrome);
+}
+#sidebarToggleBtn[data-pending]::after { position: absolute; top: 3px; right: 2px; }
+.m2-proj-head[data-pending]::after { margin-left: auto; }
+#dockDemo {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 7px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+#dockDemoMenu {
+  position: fixed;
+  margin: 0;
+  inset: 40px 12px auto auto;
+  width: min(308px, 96vw);
+  max-height: calc(100dvh - 54px);
+  border-radius: 15px;
+  border: 1px solid var(--border-control);
+  padding: 6px;
+  background: var(--surface-popover);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-popover);
+  scrollbar-width: thin;
+}
+#dockDemoMenu section { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; }
+#dockDemoMenu section + section { border-top: 1px solid var(--border-hairline); margin-top: 5px; }
+#dockDemoMenu h4 { grid-column: span 2; color: var(--ink-secondary); margin: 8px 10px 2px; font-size: 12px; font-weight: 400; }
+#dockDemoMenu button { padding: 7px 10px; font-size: 13px; border-radius: 8px; text-align: left; }
+#dockDemoMenu button[data-current] { background: var(--surface-selected); }
+#dockDemo:hover, #dockDemoMenu button:hover:enabled { background: var(--surface-hover); }
+@keyframes dk-breathe { from { opacity: .45; } to { opacity: 1; box-shadow: 0 0 0 3px var(--status-active-halo); } }
+@media (max-width: 850px) {
+  .m2-chat-layout { --dk-pad: 14px; }
+  .m2-titlebar:has(#dockDemo) { grid-template-columns: auto minmax(0,1fr) auto; }
+  .m2-titlebar-center span:first-child { flex-shrink: 0; }
+  .m2-chat-inner .turn-user { max-width: 90%; }
+}
+@media (max-width: 550px) {
+  .m2-chat-layout { --dk-pad: 10px; }
+  #dockDemo span, .m2-titlebar-right:has(#dockDemo:not([hidden])) .m2-win-controls { display: none; }
+}
+@media (max-height: 660px) {
+  .m2-chat-inner { gap: 11px; }
+  .dk-prose { line-height: 1.55; }
+  .m2-chat-inner .turn-user { margin-bottom: 4px; }
+  .m2-chat-scroll { padding-block: 14px; }
+  .m2-composer-zone { padding-bottom: 9px; }
+  .dk-panels { gap: 6px; padding-bottom: 5px; }
+  .m2-chat-layout .cp-editor textarea { max-height: 72px; }
+  .m2-composer-center:has(.cp-files:not(:empty)) {
+    max-height: calc(100dvh - 143px);
+  }
+  .m2-composer-center:has(.cp-files:not(:empty)) textarea#chatInput { max-height: 48px; }
+}
+@media (max-height: 510px) {
+  .m2-composer-center, .m2-composer-center:has(.cp-files:not(:empty)) { max-height: calc(100dvh - 123px); }
+  .m2-chat-scroll { mask-image: linear-gradient(transparent, black 10px, black calc(100% - 10px), transparent); }
+  .m2-chat-layout .cp-editor textarea#chatInput { max-height: 44px; min-height: 24px; line-height: 22px; }
+  .m2-composer-center .cp-editor { padding-block: 8px 6px; }
+  .m2-composer-center .cp-bar { margin-top: 2px; }
+  /* 短窗将附件和草稿并排，给队列与审批按钮留出一整行。 */
+  .m2-composer-center .cp-editor:has(.cp-files:not(:empty)) {
+    padding-block: 7px;
+    display: grid;
+    grid-template-columns: minmax(0, 32%) minmax(0, 1fr);
+    align-items: center;
+  }
+  .m2-composer-center .cp-files:not(:empty) { margin: 0 4px; scrollbar-width: thin; }
+  .m2-composer-center .cp-files:not(:empty) ~ .cp-bar { grid-column: 1 / -1; }
+  .m2-composer-center .cp-files:not(:empty) ~ textarea#chatInput { min-width: 0; max-height: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dk-live::before, .dk-panels * { animation: none !important; transition: none !important; }
+}

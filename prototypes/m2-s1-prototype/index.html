@@ -3,12 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>omp-bot — M2-S1 桌面工作台原型（待放行确认）</title>
+    <title>omp-bot · M2-S1 桌面工作台原型</title>
     <link rel="stylesheet" href="../s1-prototype/styles.css" />
     <link rel="stylesheet" href="../s1-prototype/interaction.css" />
     <link rel="stylesheet" href="../s1-prototype/cards.css" />
-    <link rel="stylesheet" href="../s1-prototype/models.css" />
     <link rel="stylesheet" href="./m2-s1.css" />
+    <link rel="stylesheet" href="./composer.css" />
+    <link rel="stylesheet" href="./pickers.css" />
+    <link rel="stylesheet" href="./model-menu.css" />
+    <link rel="stylesheet" href="../m2-s1-review/pool/pool.css" />
+    <link rel="stylesheet" href="./settings-host.css" />
+    <link rel="stylesheet" href="../m2-s1-review/settings/settings.css" />
+    <link rel="stylesheet" href="../m2-s1-review/settings/controls.css" />
+    <link rel="stylesheet" href="../m2-s1-review/settings/preview.css" />
+    <link rel="stylesheet" href="./dock/dock.css" />
+    <link rel="stylesheet" href="./dock/request.css" />
+    <link rel="stylesheet" href="./dock/prompt.css" />
+    <link rel="stylesheet" href="./dock/history.css" />
+    <link rel="stylesheet" href="./dock/queue.css" />
   </head>
   <body>
     <canvas id="particleCanvas" class="global-particle-canvas" aria-hidden="true"></canvas>
@@ -108,18 +120,10 @@
         </main>
       </div>
 
-      <!-- 全局底部状态栏（贯穿全宽，承载内核池与快捷状态，对齐设计 Token 契约） -->
+      <!-- 全局底部状态栏（贯穿全宽，承载应用内存与快捷状态，对齐设计 Token 契约） -->
       <footer class="m2-statusbar" id="statusBar" aria-label="全局状态栏">
         <div class="m2-sb-left">
-          <button class="m2-sb-item" id="workerPoolBtn" title="点击查看活跃内核列表与手动休眠">
-            <span class="status-lamp active" id="sbActiveLamp"></span>
-            <span class="mono" id="sbKernelText">内核 2 / 6</span>
-          </button>
-          <span class="m2-sb-sep" aria-hidden="true"></span>
-          <span class="m2-sb-item static" title="冷态只读历史会话（占 0 OS 进程）">
-            <span class="status-lamp idle"></span>
-            <span class="mono" id="sbIdleText">冷态 2</span>
-          </span>
+          <button class="m2-sb-item" id="workerPoolBtn" aria-label="资源占用"></button>
         </div>
         <div class="m2-sb-right">
           <button class="m2-sb-item" id="sbSendModeBtn" title="点击调整发送快捷键与运行中模式">
@@ -137,11 +141,35 @@
       <div class="modal-shell" id="modalShell" role="dialog" aria-modal="true"></div>
     </div>
 
+    <dialog id="overlay" aria-label="设置"></dialog>
     <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
     <script src="../s1-prototype/moon/shaders.js"></script>
     <script src="../s1-prototype/particles.js"></script>
     <script src="../s1-prototype/pi-sculpture.js"></script>
+    <script type="application/json" id="previewData">{}</script>
+    <script src="./pickers.js"></script>
+    <script src="./targets.js"></script>
+    <script src="./model-menu.js"></script>
+    <script src="./composer.js"></script>
+    <script src="./conversations.js"></script>
+    <script src="../m2-s1-review/pool/resource-data.js"></script>
+    <script src="../m2-s1-review/pool/pool.js"></script>
+    <script src="../m2-s1-review/icons.js"></script>
+    <script src="../m2-s1-review/settings/catalog.js"></script>
+    <script src="../m2-s1-review/settings/preferences.js"></script>
+    <script src="../m2-s1-review/settings/controls.js"></script>
+    <script src="../m2-s1-review/settings/settings.js"></script>
+    <script src="./settings-host.js"></script>
+    <script src="./dock/samples.js"></script>
+    <script src="./dock/answers.js"></script>
+    <script src="./dock/format.js"></script>
+    <script src="./dock/prompt.js"></script>
+    <script src="./dock/history.js"></script>
+    <script src="./dock/queue.js"></script>
+    <script src="./dock/request.js"></script>
+    <script src="./dock/view.js"></script>
+    <script src="./dock/review.js"></script>
     <script src="./m2-s1.js"></script>
   </body>
 </html>

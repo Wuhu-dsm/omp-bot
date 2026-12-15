@@ -1,0 +1,75 @@
+/* 等待提示与已完成的回答沿用对话流正文基线。 */
+#dockProgress.dk-waiting {
+  padding-inline: 8px;
+  margin-top: 6px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.m2-chat-inner:has(> .turn-user:last-child) + #dockProgress.dk-waiting { margin-top: 28px; }
+.dk-waiting span { display: block; margin-top: 12px; }
+.dk-result summary { padding-inline: 8px; font-size: 15px; }
+.dk-result-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  font: 13.5px/20px var(--font-mono);
+  margin-top: 6px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+.dk-result-code > span { color: var(--dk-subtle); }
+.dk-result-code code { font: inherit; white-space: pre-wrap; }
+.dk-result small, .dk-result p { font-size: 13px; color: var(--ink-secondary); }
+.dk-result .dk-exit { display: inline-flex; margin-left: auto; gap: 4px; align-items: center; }
+.dk-exit[data-success=true] svg { color: #139962; }
+.dk-exit[data-success=false] svg { color: var(--status-error); }
+.dk-cmd { color: #c02c58; }
+.dk-str { color: #517604; }
+.dk-op { color: #9f6315; }
+[data-theme=dark] .dk-cmd { color: #ff91b3; }
+[data-theme=dark] .dk-str { color: #b2d988; }
+[data-theme=dark] .dk-op { color: #efbd73; }
+.dk-receipt { font-size: 15px; line-height: 1.55; }
+.dk-receipt section {
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  background: var(--surface-canvas);
+  overflow: hidden;
+}
+.dk-receipt header {
+  padding: 6px 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.dk-receipt header svg { color: var(--dk-subtle); }
+.dk-receipt dl, .dk-receipt dt, .dk-receipt dd { margin: 0; }
+.dk-receipt dl > div { padding: 10px 11px; border-top: 1px solid var(--border-hairline); }
+.dk-receipt dd { color: var(--ink-secondary); margin-top: 4px; white-space: pre-wrap; }
+.dk-receipt .dk-unanswered { color: var(--dk-subtle); }
+.dk-receipt p { color: var(--ink-secondary); margin: 5px 10px; }
+.dk-receipt-actions { display: flex; gap: 0; align-items: center; margin-top: 23px; margin-left: 4px; }
+.dk-receipt-actions .dk-icon { color: var(--ink-secondary); }
+.dk-receipt-actions [aria-pressed=true] { color: var(--dk-accent); background: var(--surface-hover); }
+.dk-receipt-actions time { font-size: 12.5px; color: var(--dk-subtle); margin-left: 6px; }
+@media (max-height: 660px) {
+  .m2-chat-inner:has(> .turn-user:last-child) + #dockProgress.dk-waiting { margin-top: 12px; }
+  #dockProgress.dk-waiting { font-size: 14px; }
+  .dk-waiting span { margin-top: 5px; }
+}
+@media (max-height: 510px) {
+  #dockProgress.dk-waiting {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    margin-top: 12px;
+    font-size: 13px;
+  }
+  #dockProgress.dk-waiting div { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+  #dockProgress.dk-waiting span { flex: none; margin: 0; }
+}

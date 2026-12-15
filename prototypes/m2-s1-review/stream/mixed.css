@@ -1,0 +1,26 @@
+/* 正文沿阅读基线连续排列，工具与思考只占用各自出现的位置。 */
+.mixed-flow article + article,
+.mixed-flow .tool-row + article { padding-top: 16px; }
+/* 本例的两列表格在流式写入时保留场景列的宽度。 */
+.mixed-flow table { table-layout: fixed; }
+.mixed-flow th:first-child { width: 25%; }
+@container (max-width: 480px) {
+  .mixed-flow th:first-child { width: 7em; }
+}
+.mixed-flow article + .tool-row { margin-top: 10px; }
+.mixed-flow article + .tool-row[inert] { margin-top: 0; }
+.mixed-thinking { margin: 10px 0 0 6px; }
+.mixed-wait { display: flex; gap: 4px; padding: 14px 0 0 8px; }
+.mixed-wait i { width: 4px; height: 4px; border-radius: 50%; background: var(--ink-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  /* 在工具行快收起时再淡入新段落，避免文字跟着收起动作大幅位移。 */
+  .stream-turn[data-stage=answer] .tool-row[inert] + article:last-child {
+    animation: stream-enter .15s .15s ease-out backwards;
+  }
+  .tool-row { animation: stream-enter .16s ease-out; transition: margin-top .2s ease, grid-template-rows .2s ease, opacity .14s ease; }
+  .is-playing .mixed-wait i {
+    animation: stream-breathe .6s ease-in-out alternate infinite;
+  }
+  .mixed-wait i:nth-child(2) { animation-delay: .16s; }
+  .mixed-wait i:nth-child(3) { animation-delay: .32s; }
+}
