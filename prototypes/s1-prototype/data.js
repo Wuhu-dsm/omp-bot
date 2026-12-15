@@ -408,33 +408,8 @@ window.OMP_PROTO_DATA = {
     },
     session: {
       label: "会话改动",
-      desc: "沿桌面会话轮次独立追踪的净变化，不依赖 Git，严格隔离 Git 暂存与提交写操作",
+      desc: "会话快照 · 只读演示。行数为文件总改动，下方展示关键片段。",
       allowGitWrite: false,
-      turnFilter: {
-        turnIndex: 1,
-        promptExcerpt: "实现单会话互斥写锁与 ≥256 KiB 大结果前置工件化，并启动双子代理核验。",
-      },
-      files: [
-        {
-          path: "src/daemon/session-lock.ts",
-          add: 28,
-          del: 6,
-          lines: [
-            { ln: 16, t: "add", c: "  private leases = new Map<string, LeaseRecord>();" },
-            { ln: 19, t: "add", c: "    const lock = FileLock.tryAcquire(this.lockPath(sessionId));" },
-            { ln: 20, t: "add", c: "    if (!lock.acquired) return { mode: 'readonly', reason: 'held_elsewhere' };" },
-          ],
-        },
-        {
-          path: "src/worker/artifact-spiller.ts",
-          add: 14,
-          del: 6,
-          lines: [
-            { ln: 43, t: "add", c: "  // 同时拦截 content 与 details，避免 30 MiB 载荷击穿 IPC 帧" },
-            { ln: 44, t: "add", c: "  const bounded = spillOversizedFields(result, 256 * 1024);" },
-          ],
-        },
-      ],
     },
   },
 

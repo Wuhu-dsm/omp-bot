@@ -1,0 +1,37 @@
+/* 标签轨道与动作区分开。指示线、焦点圈都绘制在轨道内部。 */
+.dock-tabs {
+  position: relative; min-width: 0; flex: 1; height: 100%; display: flex;
+  gap: 3px; align-items: center; scrollbar-width: none; overflow: auto hidden; overscroll-behavior-x: contain;
+}
+.dock-tabs::-webkit-scrollbar { display: none; }
+.dock-page, .dock-tab, [data-close-tab] { display: flex; align-items: center; }
+.dock-page { position: relative; height: 36px; border-radius: 9px; flex: none; color: var(--fg-dim); padding-right: 3px; }
+.dock-page:hover, .dock-page.active { color: var(--fg); background: var(--bg-hover); }
+.dock-page.active::after {
+  content: ''; position: absolute; inset: auto 7px 0; height: 2px;
+  background: var(--prism-grad-h); border-radius: 3px; pointer-events: none;
+}
+.dock-tab { height: 100%; padding: 0 6px 0 9px; gap: 6px; font-size: 12px; border-radius: 8px; }
+.dock-tab span, .dock-items :is(span,small) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-tab span { max-width: min(122px, 32vw); }
+.dock-page svg, .dock-start svg {
+  flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linejoin: round; stroke-linecap: round;
+}
+.dock-page [data-close-tab] { width: 23px; height: 24px; border-radius: 6px; justify-content: center; color: var(--fg-dim); }
+.dock-page [data-close-tab]:hover { background: var(--bg-active); color: var(--fg); }
+.dock-page button:focus-visible { outline-offset: -2px; }
+.dock-home { display: flex; flex: 1; min-height: 0; padding: 28px clamp(16px,2.3vw,42px); overflow-y: auto; }
+.dock-start { margin: auto; width: min(100%, 550px); font-size: 13px; padding-bottom: min(10dvh, 84px); }
+.dock-find { display: flex; align-items: center; background: var(--bg-active); gap: 9px; color: var(--fg-dim); padding: 0 15px; border-radius: 24px; height: 44px; }
+.dock-find svg { width: 17px; height: 17px; }
+.dock-find:focus-within { box-shadow: 0 0 0 1px var(--prism-violet); }
+.dock-find input { min-width: 0; flex: 1; border: none; background: transparent; outline: none; color: var(--fg); }
+.dock-find input::placeholder { color: var(--fg-dim); }
+.dock-start h3 { font-size: 12px; font-weight: 500; color: var(--fg-dim); margin: 25px 0 12px; }
+.dock-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(100%,84px),1fr)); }
+.dock-tiles button { display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; height: 82px; background: var(--bg-hover); border-radius: 14px; padding: 14px; }
+.dock-tiles svg { width: 18px; height: 18px; }
+.dock-items button { width: 100%; display: flex; align-items: center; text-align: left; gap: 9px; padding: 12px 6px; border-bottom: 1px solid var(--rule); }
+.dock-items small { margin-left: auto; flex-shrink: 2; max-width: 40%; color: var(--fg-dim); font-size: 11.5px; }
+.dock-start button:hover { background: var(--bg-active); }
+.dock-start button:hover svg { color: var(--prism-cyan-ink); }

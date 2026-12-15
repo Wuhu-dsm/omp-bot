@@ -1,6 +1,5 @@
-// 月面实验：地平线与外层星尘沿用原稿的球心、半径与统一时钟。
+// 月面、地平线和星尘共用球心、半径与时钟，离线实验也使用这一份材质。
 uniform highp sampler2D uRelief;
-uniform bool uMoon;
 uniform bool uRunning;
 uniform vec4 uProbe;    // 指针、靠近程度、编辑衰减
 uniform vec3 uImpact;   // 碰撞中心和经过秒数
@@ -23,7 +22,8 @@ float valueAt(float t) {
 // 反投影到月面弧长坐标。越靠近地平线，圆形撞击坑被压得越扁。
 vec2 projectMoon(vec2 delta, float r, vec2 pole) {
   float a = atan(delta.y,delta.x) - atan(pole.y,pole.x);
-  return vec2(a*length(pole), (acos(min(1.,length(delta)/r))-acos(length(pole)/r))*r);
+  // 略放宽低掠角的纵深，保留近侧坑唇与远侧阶梯壁之间的暗部。
+  return vec2(a*length(pole), (acos(min(1.,length(delta)/r))-acos(length(pole)/r))*r*.78);
 }
 
 // 沿视线由近及远找首个交点；近侧坑唇遮住坑底，避免深坑像叠加的椭圆贴纸。
@@ -165,6 +165,8 @@ vec3 lunar(vec2 px) {
     float ambient = .066+.029*occ+basin*(.032+.205*bounce);
     body += mix(pink,violet,.29+.52*basin)*ambient*fill*(.26+.85*grain*blink)*(.61+.53*slopeFade);
     body += frost*basin*(.052+.26*fleck)*bounce*fill;
+    // 坑缘接受冷色侧光，保留原有坑底地照光，避免细颗粒淹没主坑轮廓。
+    body += mix(violet,frost,.58)*crest*(.16+.34*light)*(.46+.54*grain)*smoothstep(8.,60.,depth);
     if (lamp>.002) body += lamp*landingLight(px,q,uv,z,gradient,meridian,unit,grain,fleck);
     if (burst) body += impactWave(uv-drift-hit,shade,grain,hash,fleck);
   } else {

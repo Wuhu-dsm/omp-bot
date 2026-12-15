@@ -11,6 +11,11 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./interaction.css" />
+    <link rel="stylesheet" href="./cards.css" />
+    <link rel="stylesheet" href="./models.css" />
+    <link rel="stylesheet" href="./dock.css" />
+    <link rel="stylesheet" href="./split-view.css" />
   </head>
   <body>
     <!-- 全工作台现象级 WebGL2 粒子波画布（复刻 omp.sh 像素级弧线云 + 28,000 GPU 喷溅星尘，横贯三栏） -->
@@ -95,17 +100,21 @@
         </div>
       </aside>
 
+      <button class="nav-scrim" id="navScrim" aria-label="关闭会话列表"></button>
+      <div id="leftSplitter" class="splitter" role="separator" tabindex="0" aria-orientation="vertical"
+        aria-controls="sidebar" aria-label="调整导航栏宽度" title="拖动调整导航栏，双击还原" hidden></div>
       <!-- 中央主工作区（纵向 100% 贯通，无底部面板） -->
       <main class="main-stage" id="mainStage">
         <!-- 顶栏面包屑与右侧控制 -->
         <header class="stage-header" id="stageHeader">
+          <button class="icon-btn" id="navToggle" aria-controls="sidebar" aria-label="打开会话列表" aria-expanded="false">☰</button>
           <div class="header-left" id="headerBreadcrumb"></div>
           <div class="header-right">
             <button class="os-toast-pill hidden" id="pendingBannerBtn" title="S1-06：不抢当前焦点，点击定位至待处理会话">
               <span class="pulse-dot amber"></span>
               <span id="pendingBannerText">「支付风控重构」等待你的确认</span>
             </button>
-            <button class="icon-btn" id="replayStreamBtn" title="从零重演当前场景流式执行">▶</button>
+            <button class="micro-btn" id="replayStreamBtn">重新演示</button>
             <button class="icon-btn" id="overviewBtn" title="打开 / 收起右上悬浮概览卡（含子代理、旁路快问、产物）">▤</button>
             <button class="icon-btn" id="toggleDockBtn" title="展开 / 收起右侧通高抽屉面板">◫</button>
           </div>
@@ -114,7 +123,7 @@
         <!-- 右上悬浮「概览」浮卡（对齐 IMG4 / IMG5：概览 + 运行中子代理 + 旁路快问 + 会话产物） -->
         <div class="overview-popover hidden" id="overviewPopover" role="dialog" aria-label="当前会话概览"></div>
 
-        <!-- 轻量演播控制器微胶囊（平时隐藏，演播/暂停时悬浮右上角不占正文高度） -->
+        <!-- 演播控制与会话记录各占一行，避免遮挡首条消息。 -->
         <div class="playback-pill hidden" id="playbackPill" role="region" aria-label="流式场景演播控制"></div>
 
         <!-- 主内容承载区（聊天滚动区 + 锁定在输入区上方的独立交互区 + 纯净输入编辑区） -->
@@ -122,10 +131,13 @@
       </main>
 
       <!-- 右侧通高一体化抽屉面板（承载变更审查 / 文件微调 / 开发终端 / 旁路快问 / 子代理详情 / 计划全文） -->
+      <div id="rightSplitter" class="splitter" role="separator" tabindex="0" aria-orientation="vertical"
+        aria-controls="rightDock" aria-label="调整右侧工作区宽度" title="拖动调整工作区，双击还原" hidden></div>
       <aside class="right-dock" id="rightDock" aria-label="右侧辅助工作区">
         <div class="dock-tabs-bar">
-          <div class="dock-tabs" id="dockTabs"></div>
+          <div class="dock-tabs" id="dockTabs" role="group" aria-label="已打开的标签"></div>
           <div class="dock-actions">
+            <button class="icon-btn sm" id="dockAddBtn" title="打开文件或工具" aria-label="打开文件或工具">＋</button>
             <button class="icon-btn sm" id="dockExpandBtn" title="宽屏 / 常规宽度切换">⤢</button>
             <button class="icon-btn sm" id="dockCloseBtn" title="收起右侧抽屉">✕</button>
           </div>
@@ -143,12 +155,23 @@
     <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
     <script src="./data.js"></script>
+    <script src="./turn-snapshots.js"></script>
     <script src="./scenarios.js"></script>
+    <script src="./moon/shaders.js"></script>
     <script src="./particles.js"></script>
     <script src="./pi-sculpture.js"></script>
     <script src="./views-chat.js"></script>
+    <script src="./views-turn.js"></script>
     <script src="./views-panels.js"></script>
+    <script src="./playback.js"></script>
+    <script src="./decisions.js"></script>
+    <script src="./workspace.js"></script>
+    <script src="./review.js"></script>
+    <script src="./navigation.js"></script>
     <script src="./stream-engine.js"></script>
+    <script src="./model-picker.js"></script>
+    <script src="./dock.js"></script>
+    <script src="./split-view.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

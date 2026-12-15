@@ -120,7 +120,12 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   image-rendering: pixelated;
   transition: opacity 0.35s ease;
 }
-html[data-particles="off"] .global-particle-canvas { opacity: 0; }
+html[data-theme="dark"]:not([data-particles="off"]) .global-particle-canvas:not([data-live]) {
+  background: url("./moon/idle.webp") right center / cover no-repeat;
+  image-rendering: auto;
+}
+html[data-particles="subtle"] .global-particle-canvas:not([data-live]) { opacity: .45; }
+html[data-particles="off"] .global-particle-canvas, html[data-theme="light"] .global-particle-canvas { visibility: hidden; }
 
 /* 顶部 2px 四态语义流光光束（空闲 / 运行 / 冷青唤醒 / 琥珀红人工阻塞） */
 .top-prism-beam {
@@ -169,16 +174,12 @@ html[data-shimmer="on"][data-run-state="unknown"] .top-prism-beam {
   position: relative;
   z-index: 2;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr) 470px;
+  grid-template-columns: var(--nav-width, 248px) minmax(0, 1fr) var(--dock-width, 0px);
   height: 100vh;
   padding-top: 2px;
-  transition: grid-template-columns 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.app-shell.dock-closed {
-  grid-template-columns: 248px minmax(0, 1fr) 0px;
-}
-.app-shell.dock-wide {
-  grid-template-columns: 248px minmax(360px, 0.85fr) minmax(560px, 1.15fr);
+.app-shell.dock-overlay {
+  grid-template-columns: var(--nav-width) minmax(0, 1fr) 0;
 }
 
 /* ================= 左侧导航栏（半透磨砂曜石/云白，让底层星尘隐约穿透） ================= */
@@ -1044,30 +1045,7 @@ html[data-shimmer="on"] .composer-shell.shimmer-armed {
   justify-content: space-between;
   gap: 6px;
 }
-.dock-tabs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
-.dock-tabs::-webkit-scrollbar { display: none; }
 .dock-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.dock-tab {
-  position: relative;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  color: var(--fg-dim);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.dock-tab:hover { background: var(--bg-hover); color: var(--fg); }
-.dock-tab.active { color: var(--fg); font-weight: 500; background: var(--bg-hover); }
-.dock-tab.active::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: -6px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--prism-grad-h);
-}
 .dock-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
 .dock-toolbar {
@@ -1727,8 +1705,6 @@ html[data-shimmer="on"] .composer-shell.shimmer-armed {
 }
 .mode-active-pill:hover { border-color: var(--prism-pink); }
 .mode-x { font-size: 12px; color: var(--fg-faint); margin-left: 2px; }
-.model-meta { font-size: 12px; color: var(--fg-dim); display: inline-flex; align-items: center; gap: 6px; }
-.think-accent { font-style: normal; color: var(--prism-violet); font-weight: 500; }
 
 .worktree-log-card {
   border: 1px solid var(--rule);
@@ -1775,56 +1751,6 @@ html[data-shimmer="on"] .composer-shell.shimmer-armed {
   text-shadow: 0 1px 10px color-mix(in srgb, var(--bg) 90%, transparent);
 }
 
-/* 已锁定款式 1：编辑框底栏内置「环形微仪（Orbital Ring）」与悬停/点击光学明细卡 */
-.ring-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px 3px 6px;
-  border-radius: 99px;
-  border: 1px solid var(--rule);
-  background: var(--bg-elev-2);
-  font-size: 11px;
-  color: var(--fg-dim);
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: border-color 0.16s, color 0.16s;
-}
-.ring-pill:hover, .ring-pill.pin-pop { border-color: rgba(147, 98, 244, 0.55); color: var(--fg); }
-.ring-svg { width: 15px; height: 15px; transform: rotate(-90deg); display: block; flex-shrink: 0; }
-.ring-track { fill: none; stroke: var(--rule-strong); stroke-width: 2.2; }
-.ring-prog { fill: none; stroke-width: 2.2; stroke-linecap: round; transition: stroke-dashoffset 0.35s ease, stroke 0.25s; }
-.ring-sep { opacity: 0.4; }
-.ring-cost { color: var(--prism-cyan-ink); font-weight: 600; }
-.ring-pill.warn .ring-cost { color: var(--amber); }
-.ring-pill.danger .ring-cost { color: var(--crimson); }
-.ring-popover {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  right: 0;
-  width: 276px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-elev) 96%, transparent);
-  backdrop-filter: blur(18px);
-  border: 1px solid var(--rule-strong);
-  box-shadow: var(--popover-shadow);
-  font-size: 11.5px;
-  color: var(--fg-dim);
-  text-align: left;
-  white-space: normal;
-  opacity: 0;
-  transform: translateY(4px);
-  pointer-events: none;
-  transition: opacity 0.16s, transform 0.16s;
-  z-index: 40;
-}
-.ring-pill:hover .ring-popover,
-.ring-pill.pin-pop .ring-popover { opacity: 1; transform: translateY(0); pointer-events: auto; }
-.pop-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; }
-.pop-row strong { color: var(--fg); }
-.pop-sub { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule); font-size: 10.5px; line-height: 1.45; }
 /* 细滚动条打磨 */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }

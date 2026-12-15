@@ -14,7 +14,9 @@ window.OmpPanelViews = {
 
   /* 对齐 IMG4 / IMG5：右上悬浮「概览」浮卡——集中展示 概览 + 运行中子代理 + 旁路快问 + 会话产物 */
   renderFloatingOverview(state, DATA, runtime) {
-    const subs = runtime && runtime.subagents && runtime.subagents.length ? runtime.subagents : DATA.subagents;
+    const subs = runtime.subagents;
+    const artifacts = DATA.artifacts.filter((a) => runtime.blocks.some((b) => a.kind === "plan" ? b.kind === "plan_doc" : b.spill));
+    const diff = runtime.blocks.find((b) => b.kind === "turn_diff");
     return `
       <div class="overview-section">
         <div class="overview-title">
@@ -24,12 +26,11 @@ window.OmpPanelViews = {
         <button class="overview-item" data-ov-tab="review">
           <span class="ov-ico">±</span>
           <span>变更审查</span>
-          <span class="diff-stat mono"><em class="add">+42</em> <em class="del">-12</em></span>
+          ${diff ? `<span class="diff-stat mono"><em class="add">+${diff.add}</em> <em class="del">-${diff.del}</em></span>` : ""}
         </button>
         <button class="overview-item" data-ov-tab="editor">
           <span class="ov-ico">✎</span>
           <span>文件微调</span>
-          <span class="faint mono">3 文件</span>
         </button>
         <button class="overview-item" data-ov-tab="terminal">
           <span class="ov-ico">&gt;_</span>
@@ -73,7 +74,7 @@ window.OmpPanelViews = {
             (sq) => `
           <button class="overview-item" data-ov-btw="${sq.id}">
             <span class="ov-ico">💬</span>
-            <span class="ov-ellipsis">${sq.title}</span>
+            <span class="ov-ellipsis">${this.escapeHtml(sq.title)}</span>
           </button>`,
           )
           .join("")}
@@ -82,9 +83,9 @@ window.OmpPanelViews = {
       <div class="overview-section">
         <div class="overview-subhead">
           <span>会话产物</span>
-          <span class="mono">${DATA.artifacts.length}</span>
+          <span class="mono">${artifacts.length}</span>
         </div>
-        ${DATA.artifacts
+        ${artifacts
           .map(
             (art) => `
           <button class="overview-item" data-ov-artifact="${art.id}">
@@ -147,8 +148,9 @@ window.OmpPanelViews = {
 
   /* 子代理实时详情抽屉（点击悬浮概览卡或聊天内联子代理打开） */
   renderDockSubagent(state, DATA, runtime) {
-    const subs = runtime && runtime.subagents && runtime.subagents.length ? runtime.subagents : DATA.subagents;
+    const subs = runtime.subagents;
     const sub = subs.find((s) => s.id === state.activeSubagentId) || subs[0];
+    if (!sub) return `<div class="dock-scroll dim">当前会话暂无子代理。</div>`;
     return `
       <div class="dock-toolbar">
         <div style="display:flex;align-items:center;gap:7px;min-width:0">
@@ -180,7 +182,7 @@ window.OmpPanelViews = {
             (item) => `
           <button class="card-row" style="width:100%;text-align:left;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg-elev)" data-switch-subagent="${item.id}">
             <span>${this.escapeHtml(item.name)}</span>
-            <span class="wt-chip mono">${item.status === "running" ? "运行中" : "已完成"}</span>
+            <span class="wt-chip mono">${item.status === "running" ? "运行中" : item.status === "stopped" ? "已中止" : "已完成"}</span>
           </button>`,
           )
           .join("")}
@@ -194,7 +196,7 @@ window.OmpPanelViews = {
           <div class="page-head">
             <div>
               <h2 class="page-title">v19.6.0 全量事件与能力对齐图鉴</h2>
-              <div class="dim">逐项核对 <code>AgentSessionEvent</code>、<code>AgentEvent</code>、<code>AssistantMessageEvent</code> 与 <code>ExtensionUIContext</code> 源码定义；点击任意条目直达实景 Case。</div>
+              <div class="dim">选择事件查看对应演示。遇到人工确认时，演播会停下等待你的决定。</div>
             </div>
             <button class="btn btn-prism" id="jumpLiveStreamBtn">▶ 回到主会话演播</button>
           </div>
@@ -242,13 +244,13 @@ window.OmpPanelViews = {
           <div class="card">
             ${DATA.schedules
               .map(
-                (s) => `
+                (s, index) => `
               <div class="card-row">
                 <div>
-                  <div style="font-weight:500">${s.title}</div>
+                  <div style="font-weight:500">${this.escapeHtml(s.title)}</div>
                   <div class="dim" style="font-size:12px">${s.session} · <span class="mono">${s.trigger}</span></div>
                 </div>
-                <span class="wt-chip mono">${s.state}</span>
+                <button class="micro-btn" data-entry="${index}">${s.state === "已暂停" ? "已暂停 · 恢复" : "等待中 · 暂停"}</button>
               </div>`,
               )
               .join("")}
@@ -271,13 +273,13 @@ window.OmpPanelViews = {
           <div class="card">
             ${DATA.mcpServers
               .map(
-                (m) => `
+                (m, index) => `
               <div class="card-row">
                 <div>
-                  <div style="font-weight:500">${m.name} <span class="wt-chip mono">${m.transport}</span> ${m.shared ? `<span class="wt-chip mono">mcp.shared</span>` : ""}</div>
+                  <div style="font-weight:500">${this.escapeHtml(m.name)} <span class="wt-chip mono">${m.transport}</span> ${m.shared ? `<span class="wt-chip mono">mcp.shared</span>` : ""}</div>
                   <div class="dim" style="font-size:12px">${m.auth} · ${m.tools} 个工具</div>
                 </div>
-                <button class="btn">${m.enabled ? "已启用" : "去 OAuth 授权"}</button>
+                <button class="btn" data-entry="${index}">${m.enabled ? "已启用 · 停用" : m.auth === "待 OAuth 登录" ? "查看授权" : "启用"}</button>
               </div>`,
               )
               .join("")}
@@ -289,8 +291,8 @@ window.OmpPanelViews = {
       </div>`;
   },
 
-  renderDockReview(state, DATA) {
-    const view = DATA.reviewViews[state.reviewView];
+  renderDockReview(state, view) {
+    const total = (key) => view.files.reduce((sum, f) => sum + f[key], 0);
     return `
       <div class="dock-toolbar">
         <div style="display:flex;align-items:center;gap:6px">
@@ -299,16 +301,16 @@ window.OmpPanelViews = {
             <option value="branch" ${state.reviewView === "branch" ? "selected" : ""}>分支（相对 main）</option>
             <option value="session" ${state.reviewView === "session" ? "selected" : ""}>会话改动（按轮次）</option>
           </select>
-          <span class="diff-stat mono"><em class="add">+42</em> <em class="del">-12</em></span>
+          <span class="diff-stat mono"><em class="add">+${total("add")}</em> <em class="del">-${total("del")}</em></span>
         </div>
         ${view.allowGitWrite ? `<button class="btn btn-prism" id="gitCommitBtn">一键提交</button>` : `<span class="wt-chip">只读审查视图</span>`}
       </div>
       <div class="dock-scroll">
-        <div class="dim" style="font-size:11.5px">${view.desc}</div>
+        <div class="dim" style="font-size:11.5px">${view.desc}${view.files.length ? "" : " · 暂无改动"}</div>
         ${
-          state.reviewView === "session" && state.turnFilterActive
+          state.reviewView === "session" && state.turnFilterActive && view.diff
             ? `<div class="card" style="padding:9px 11px;display:flex;justify-content:space-between;align-items:center;gap:8px;border-color:rgba(147,98,244,0.5)">
-                <div style="font-size:12px"><strong>仅看第 1 轮改动：</strong><span class="dim">${view.turnFilter.promptExcerpt}</span></div>
+                <div style="font-size:12px"><strong>第 ${view.turnFilter.turnIndex} 轮改动：</strong><span class="dim">${this.escapeHtml(view.turnFilter.promptExcerpt)}</span></div>
                 <button class="micro-btn" id="clearTurnFilterBtn">清除过滤</button>
               </div>`
             : ""
@@ -321,11 +323,12 @@ window.OmpPanelViews = {
               <span class="mono" style="font-weight:500">${f.path}</span>
               <div style="display:flex;align-items:center;gap:5px">
                 <span class="diff-stat mono"><em class="add">+${f.add}</em> <em class="del">-${f.del}</em></span>
-                <button class="micro-btn" data-edit-file="${f.path}">微调</button>
+                ${view.allowGitWrite ? `<button class="micro-btn" data-edit-file="${f.path}">微调</button>` : ""}
                 ${view.allowGitWrite ? `<button class="micro-btn" data-stage-file="${f.path}">${f.staged ? "取消暂存" : "暂存"}</button><button class="micro-btn" data-discard-file="${f.path}">丢弃</button>` : ""}
               </div>
             </div>
             <div class="diff-lines">
+              ${f.lines.length ? "" : '<div class="dim">仅记录变更统计，无逐行快照</div>'}
               ${f.lines
                 .map(
                   (l) =>
@@ -351,38 +354,25 @@ window.OmpPanelViews = {
       <textarea class="editor-area" id="codeEditorArea">${this.escapeHtml(state.editorContent)}</textarea>`;
   },
 
-  renderDockTerminal() {
-    return `
-      <div class="dock-toolbar">
-        <span class="mono" style="font-size:12px">PowerShell · D:\\workspace\\omp-bot</span>
-        <span class="wt-chip">普通开发终端</span>
-      </div>
+  renderDockTerminal(session, files) {
+    return `<div class="dock-toolbar"><span class="mono">${this.escapeHtml(session.cwd)}</span><span class="wt-chip">终端记录 · 只读演示</span></div>
       <div class="terminal-box">
-        <div class="term-dim">Windows PowerShell — omp-bot 内置开发终端（用于测试 / 构建 / Git，独立于会话执行）</div>
-        <br/>
-        <div><span class="term-prompt">PS D:\\workspace\\omp-bot&gt;</span> pnpm --filter @omp-bot/daemon test session-lock</div>
-        <div class="term-ok"> ✓ src/daemon/__tests__/session-lock.test.ts (6 tests) 184ms</div>
-        <div class="term-ok">   ✓ Windows FileLock 独占写锁严格互斥</div>
-        <div class="term-ok">   ✓ 异常锁状态 fail-closed 降级只读</div>
-        <div class="term-ok">   ✓ TerminateProcess 强杀后 0ms 自动释放并续写合法 JSONL</div>
-        <br/>
-        <div><span class="term-prompt">PS D:\\workspace\\omp-bot&gt;</span> git status -sb</div>
-        <div>## dev...origin/dev</div>
-        <div>M  src/daemon/session-lock.ts</div>
-        <div> M src/worker/artifact-spiller.ts</div>
-        <br/>
-        <div><span class="term-prompt">PS D:\\workspace\\omp-bot&gt;</span> <span style="color:#f84fcc">█</span></div>
+        <div><span class="term-prompt">PowerShell &gt;</span> git status -sb</div>
+        <div>## ${this.escapeHtml(session.branch)}</div>
+        ${files.map((f) => `<div>${f.staged ? "M " : " M"} ${this.escapeHtml(f.path)}</div>`).join("")}
       </div>`;
   },
 
-  renderDockPlan(state, DATA) {
+  renderDockPlan(state, plan, canApprove) {
+    if (!plan) return '<div class="dock-scroll dim">本会话暂无计划。可用 /plan 打开计划演示。</div>';
     return `
       <div class="dock-toolbar">
         <span style="font-weight:500">计划审阅（local://PLAN.md）</span>
-        <button class="btn btn-prism" id="approvePlanFromDockBtn">实施此计划</button>
+        ${canApprove ? `<button class="btn btn-prism" id="approvePlanFromDockBtn">实施此计划</button>` : ""}
       </div>
       <div class="dock-scroll">
-        ${DATA.planBlocks
+        ${plan.revision ? `<div class="plan-note">修订要求：${this.escapeHtml(plan.revision)}</div>` : ""}
+        ${plan.blocks
           .map(
             (b) => `
           <div class="plan-block">
@@ -391,7 +381,7 @@ window.OmpPanelViews = {
               <button class="micro-btn" data-add-note="${b.id}">＋ 批注</button>
             </div>
             <div class="dim" style="font-size:12px">${b.body}</div>
-            ${state.planNotes[b.id] ? `<div class="plan-note">${state.planNotes[b.id]}</div>` : ""}
+            ${state.planNotes[b.id] ? `<div class="plan-note">${this.escapeHtml(state.planNotes[b.id])}</div>` : ""}
           </div>`,
           )
           .join("")}

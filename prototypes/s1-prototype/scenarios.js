@@ -6,7 +6,7 @@ window.OMP_SCENARIOS = {
   /* 1. 单轮全流式：thinking -> toolcall -> tool_execution -> image_end -> text_delta -> turn_diff */
   "sc-basic": {
     id: "sc-basic",
-    title: "单轮流式：思考、工具与图表产出",
+    title: "流式输出与性能图表",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "检查 Windows 下 Worker 启动耗时与事件投影吞吐，给出一份性能对比图和修复补丁。" },
@@ -14,7 +14,7 @@ window.OMP_SCENARIOS = {
       {
         type: "thinking",
         id: "th-basic-1",
-        stageLabel: "thinking_delta 深度推演",
+        stageLabel: "分析启动与投影耗时",
         durationSec: 1.6,
         text: "1. 先定位 startup-probe.ts 与 projection-budget.ts 的热路径；\n2. 用 Bun 实测冷启动与 10k 事件投影耗时，避免渲染进程重排；\n3. 生成 SVG 延迟分布图并通过 image_end 写入对话流。",
       },
@@ -50,7 +50,7 @@ window.OMP_SCENARIOS = {
         type: "image",
         id: "img-basic-1",
         stageLabel: "image_end 图表产物预览",
-        title: "Worker 启动与 10K 事件投影延迟对比（image_end）",
+        title: "Worker 启动与 10K 事件投影延迟对比",
         caption: "冷启动 412ms · 帧窗口合批后投影耗时从 184.6ms 降至 46.2ms",
         svgKind: "latency",
       },
@@ -61,7 +61,7 @@ window.OMP_SCENARIOS = {
         keyframe: true,
         text: "已完成冷启动与投影吞吐基准测试，核心结论如下：\n\n1. **冷启动达标**：独立 Bun 1.4.5 运行轨实测 **412 ms**，满足点击即起要求；\n2. **投影合批优化**：在 `projection-budget.ts` 开启 16 ms 帧窗口合并后，10,000 条流式事件处理耗时由 `184.6 ms` 降至 **`46.2 ms`**，渲染帧率稳定在 60 fps；\n3. 增量补丁已写入本轮快照，可点击下方进入变更审查核对。",
       },
-      { type: "turn_diff", turnNum: 1, filesCount: 2, add: 31, del: 9 },
+      window.OMP_TURN_DIFFS.basic,
       { type: "telemetry", contextUsed: 31400, totalTokens: "39.8K", totalCost: "$0.34", cacheHitPct: 90 },
       { type: "agent_end" },
     ],
@@ -70,7 +70,7 @@ window.OMP_SCENARIOS = {
   /* 2. 并发子代理 + agent_pause 静候唤醒 + irc_message + /btw 推荐提示 */
   "sc-subagents": {
     id: "sc-subagents",
-    title: "并发子代理、agent_pause 与旁路快问",
+    title: "子代理与旁路快问",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "实现应用级单会话互斥锁与 ≥256 KiB 前置工件化，并派两个子代理分别核验 Windows 强杀释放与 36+13 事件契约。" },
@@ -170,7 +170,7 @@ window.OMP_SCENARIOS = {
         keyframe: true,
         text: "两个子代理已全部完成并经 `irc_message` 唤醒主回合：\n\n- **LockVerifier**：6/6 Windows `FileLock` 强杀接管测例通过，句柄 0 ms 释放；\n- **ArchReviewer**：36 顶层 + 13 子事件及 `outcome_unknown` 红线已核验无误。\n\n你可以在任意时刻直接在输入区尝试 **插话 / 排队**，或键入 `/btw 问题` 在右侧抽屉独立提问。",
       },
-      { type: "turn_diff", turnNum: 1, filesCount: 2, add: 42, del: 12 },
+      window.OMP_TURN_DIFFS.subagents,
       { type: "telemetry", contextUsed: 74500, totalTokens: "163.2K", totalCost: "$1.58", cacheHitPct: 87 },
       { type: "agent_end" },
     ],
@@ -179,7 +179,7 @@ window.OMP_SCENARIOS = {
   /* 3. 计划流式生成 -> 锁定确认实施 -> goal_updated + todo_reminder/auto_clear */
   "sc-plan": {
     id: "sc-plan",
-    title: "计划流式生成与分阶段执行 (/plan)",
+    title: "计划审阅与执行",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "先制定一份 S1 单会话写锁、30 MiB 前置工件化与 /schedule 0 内核定时唤醒的实现计划，确认后再动手。" },
@@ -251,7 +251,7 @@ window.OMP_SCENARIOS = {
         id: "txt-plan-done",
         text: "计划 3 个阶段已全部实施完成，`todo_auto_clear` 已将已完成清单自动归档清空，本轮文件改动快照已记录。",
       },
-      { type: "turn_diff", turnNum: 2, filesCount: 2, add: 42, del: 12 },
+      window.OMP_TURN_DIFFS.plan,
       { type: "telemetry", contextUsed: 51200, totalTokens: "74.6K", totalCost: "$0.67", cacheHitPct: 84 },
       { type: "agent_end" },
     ],
@@ -260,7 +260,7 @@ window.OMP_SCENARIOS = {
   /* 4. 流式途中阻塞：askDialog -> formDialog -> approve + 后台会话不抢焦点提醒 */
   "sc-approval": {
     id: "sc-approval",
-    title: "流式阻塞接管：提问、表单与审批",
+    title: "提问、表单与审批",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "在独立工作树 feat/risk-guard 重构支付回调幂等校验，涉及取舍问我，跑迁移前让我审批。" },
@@ -279,7 +279,7 @@ window.OMP_SCENARIOS = {
       {
         type: "text",
         id: "txt-app-1",
-        text: "我已核对 SQLite WAL 账本表结构。在落代码前有两项关键参数需要你确认（采用停驻区交互，不随聊天滚动丢失）。",
+        text: "已核对 SQLite 账本结构。请先选择幂等策略，再确认演习参数。只有你批准后才会执行迁移演习。",
       },
       {
         type: "extension_ui",
@@ -349,7 +349,7 @@ window.OMP_SCENARIOS = {
         id: "txt-app-done",
         text: "三次人工确认均已落盘回执，迁移演习已顺利通过（退出码 0）。",
       },
-      { type: "turn_diff", turnNum: 1, filesCount: 1, add: 24, del: 4 },
+      window.OMP_TURN_DIFFS.approval,
       { type: "telemetry", contextUsed: 91200, totalTokens: "204.8K", totalCost: "$0.94", cacheHitPct: 91 },
       { type: "agent_end" },
     ],
@@ -358,7 +358,7 @@ window.OMP_SCENARIOS = {
   /* 5. TTSR 规则拦截回溯改写 + >=256 KiB 实时字节攀升坍缩工件卡 */
   "sc-ttsr-spill": {
     id: "sc-ttsr-spill",
-    title: "TTSR 回溯改写与 256 KiB 工件坍缩",
+    title: "回溯改写与工件",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "生成独立会话初始化代码并做 30 MiB 大输出压测，验证 IPC 帧不会 OOM。" },
@@ -366,7 +366,7 @@ window.OMP_SCENARIOS = {
       {
         type: "ttsr_intercept",
         id: "ttsr-1",
-        stageLabel: "ttsr_triggered 违规吐字回溯拦截",
+        stageLabel: "已拦截不合规片段，正在改写",
         keyframe: true,
         badStreamText: "const file = await SessionManager.createEmptySessionFile(defaultDir); // fallback to ~/.omp",
         rule: "no-default-session-fallback",
@@ -405,7 +405,7 @@ window.OMP_SCENARIOS = {
   /* 6. 429 限流退避倒计时 + 模型热降级 + auto_compaction 压缩 + 环形微仪回落 */
   "sc-retry-compact": {
     id: "sc-retry-compact",
-    title: "429 退避降级与上下文自动压缩",
+    title: "限流与上下文压缩",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "继续全仓回归扫描，如果主模型限流则自动退避降级，并在接近上下文上限时执行自动压缩。" },
@@ -425,11 +425,11 @@ window.OMP_SCENARIOS = {
       {
         type: "retry_fallback",
         id: "rf-1",
-        stageLabel: "auto_retry_start 倒计时 → 模型热降级",
+        stageLabel: "请求受限，准备切换备用模型",
         keyframe: true,
         fromModel: "claude-opus-4-7",
         toModel: "claude-sonnet-4-6",
-        toThinking: "已回退降级",
+        toThinking: "标准思考",
         reason: "HTTP 429 rate_limit_exceeded（第 2/3 次指数退避）",
         countdownSec: 2.4,
       },
@@ -437,7 +437,7 @@ window.OMP_SCENARIOS = {
       {
         type: "compaction",
         id: "cmp-1",
-        stageLabel: "auto_compaction 扫描压缩 & 环形微仪回落",
+        stageLabel: "正在压缩上下文",
         keyframe: true,
         beforeTokens: "184K",
         afterTokens: "61K",
@@ -457,7 +457,7 @@ window.OMP_SCENARIOS = {
   /* 7. /loop 受控迭代循环 + /advisor 审阅顾问同步与费用递增 */
   "sc-loop-advisor": {
     id: "sc-loop-advisor",
-    title: "受控循环 (/loop) 与审阅顾问同步",
+    title: "循环与顾问审阅",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "/loop 3 --until \"vitest exit 0\" 持续修复并发锁边界并同步审阅顾问复核。" },
@@ -513,7 +513,7 @@ window.OMP_SCENARIOS = {
   /* 8. 途中人工中止 (aborted) & 断连失联核对 (outcome_unknown) */
   "sc-abort-unknown": {
     id: "sc-abort-unknown",
-    title: "途中中止与断连冻结 (outcome_unknown)",
+    title: "中止与断连核对",
     autoPlayOnEnter: true,
     steps: [
       { type: "user_msg", turnNum: 1, text: "更新 .omp/config.yml 并发配额并跑一遍桌面端清理脚本。" },
@@ -545,7 +545,7 @@ window.OMP_SCENARIOS = {
       {
         type: "text",
         id: "txt-unk-after",
-        text: "已收到你对磁盘实际状态的确认回执，写保护已解除；本轮没有自动重放任何写入命令。你也可以随时点击顶部 `▶` 重播并在中途点击底栏红色 `■` 按钮直接体验 `error: aborted` 途中刹停效果。",
+        text: "已记录核对结果并解除写保护。未重放写入命令。",
       },
       { type: "telemetry", contextUsed: 38200, totalTokens: "74.1K", totalCost: "$0.56", cacheHitPct: 81 },
       { type: "agent_end" },
@@ -555,7 +555,7 @@ window.OMP_SCENARIOS = {
   /* 9. 终端导入历史对照 */
   "sc-imported": {
     id: "sc-imported",
-    title: "历史排障：Windows 文件句柄释放",
+    title: "句柄释放排障",
     autoPlayOnEnter: false,
     steps: [
       { type: "user_msg", turnNum: 1, preImport: true, text: "排查一下 Windows 11 下 Worker dispose 退出后临时目录为什么偶发 EBUSY 锁文件。" },
@@ -572,7 +572,7 @@ window.OMP_SCENARIOS = {
         id: "txt-imp-2",
         text: "已补充 `rmtree` 零延迟清理断言，原外部终端会话文件字节保持 100% 未改动。",
       },
-      { type: "turn_diff", turnNum: 2, filesCount: 1, add: 19, del: 2 },
+      window.OMP_TURN_DIFFS.imported,
       { type: "agent_end" },
     ],
   },
@@ -580,7 +580,7 @@ window.OMP_SCENARIOS = {
   /* 10. orange-bots 次项目历史会话 */
   "sc-ob-done": {
     id: "sc-ob-done",
-    title: "飞书长连接事件去重与 Outbox 对账",
+    title: "飞书事件去重与对账",
     autoPlayOnEnter: false,
     steps: [
       { type: "user_msg", turnNum: 1, text: "核查飞书 WebSocket 重连期间事件幂等键是否会有重复入队。" },
@@ -589,7 +589,7 @@ window.OMP_SCENARIOS = {
         id: "txt-ob-1",
         text: "已验证基于 `event_id` 唯一索引 + Outbox 状态机去重，重连重复投递率 0%。",
       },
-      { type: "turn_diff", turnNum: 1, filesCount: 1, add: 15, del: 3 },
+      window.OMP_TURN_DIFFS.outbox,
       { type: "agent_end" },
     ],
   },

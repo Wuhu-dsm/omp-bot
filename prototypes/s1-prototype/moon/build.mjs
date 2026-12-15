@@ -1,57 +1,30 @@
-/** 在现有原型的两道 GPU 渲染之间插入实验分支，内联原始界面和地形，双击即可离线比较。 */
+/** 将同一套 GLSL 分发给本地静态工作台和可单文件离线打开的调色台。 */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 
-const root = path.dirname(fileURLToPath(import.meta.url));
-const read = name => readFileSync(path.join(root,name),'utf8');
-const atlas = readFileSync(path.join(root,'relief.png')).toString('base64');
-let engine = read('../particles.js');
-function insert(anchor, replacement) {
-  if (!engine.includes(anchor)) throw Error('原型渲染入口已改变：'+anchor);
-  engine = engine.replace(anchor, () => replacement);
-}
-const terrain = read('surface.glsl').replace('#include "lighting.glsl"', () => read('lighting.glsl'));
-insert('      // 深色：忠实复刻',terrain+'\n      // 深色：忠实复刻');
-insert('        // 2x2 像素级点阵',`        if (uMoon) {
-          fragColor=vec4(lunar(px)*uIntensity,uIntensity);
-          return;
-        }
-        // 2x2 像素级点阵`);
-insert('      uniform float uDpr;',`      uniform float uDpr;
-      uniform vec3 uImpact;
-      uniform bool uCorona;
-      uniform vec2 uAnchor;
-      ${read('ejecta.glsl')}`);
-insert('        // 覆盖整个工作台对角线',`        if (uCorona) { eject(center,radius); return; }
-        // 覆盖整个工作台对角线`);
-insert('      function resizeGL() {',`      const moon = Moon.bind(gl,bgProg,ptProg);
-      function resizeGL() {
-        Moon.resize();`);
-insert('const elapsed = ((now || performance.now()) - startTime) * 0.001;', 'const elapsed = Moon.clock(now || performance.now());');
-insert('        gl.drawArrays(gl.TRIANGLES, 0, 6);',`        moon.terrain(isHero && !isLight);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);`);
-insert('          gl.drawArrays(gl.POINTS, 0, PARTICLE_COUNT);',`          gl.drawArrays(gl.POINTS, 0, PARTICLE_COUNT);
-          moon.dust(isHero,PARTICLE_COUNT);`);
-insert('        renderGL(now);','        if (Moon.tick()) renderGL(now);');
-insert('        if (level === "off") return;',`        if (level === "off") { Moon.clock(now || performance.now()); return; }`);
-const lab = read('lab.js').replace('{{RELIEF}}',atlas);
-const base = read('../index.html');
-const output = base.replace(/<title>[\s\S]*?<link rel="stylesheet" href="\.\/styles.css" \/>/,
-    () => `<title>omp-bot · 深色月面实验</title>\n<style>${read('../styles.css')}</style>`)
-  .replace(/<script src="\.\/([\w-]+\.js)"><\/script>/g, (_,file)=>{
-    let source=file==='particles.js' ? `${lab}\n${engine}` : read('../'+file);
-    if (file==='pi-sculpture.js') {
-      source=source.replace('const startTs = performance.now();','let lastFrame = -1;')
-        .replace('const t = (now - startTs) * 0.001;', `const t = Moon.time();
-        if (lastFrame===t) { rafId=requestAnimationFrame(render); return; }
-        lastFrame = t;`);
+const file = name => new URL(name, import.meta.url);
+const read = name => readFileSync(file(name), 'utf8');
+const data = (name, mime) => `data:image/${mime};base64,${readFileSync(file(name)).toString('base64')}`;
+const surface = read('surface.glsl').replace('#include "lighting.glsl"', () => read('lighting.glsl'));
+const source = { surface, ejecta: read('ejecta.glsl') };
+writeFileSync(file('shaders.js'), `// 由 moon/build.mjs 从月面材质源文件生成。\nwindow.OmpMoonShaders = ${JSON.stringify(source, null, 2)};\n`);
+
+const html = read('../index.html')
+  .replace(/<title>[\s\S]*?(?=<link rel="stylesheet" href="\.\/styles.css")/, '<title>omp-bot · 深色月面实验</title>\n')
+  .replace(/<link rel="stylesheet" href="\.\/([\w-]+\.css)" \/>/g, (_, name) => `<style>${read('../'+name)}</style>`)
+  .replace('./moon/idle.webp', () => data('idle.webp','webp'))
+  .replace(/<script src="\.\/([\w/-]+\.js)"><\/script>/g, (_, name) => {
+    const moon = name === 'particles.js';
+    let script = read('../'+name);
+    if (moon) script = read('lab.js')+'\n'+script.replace('./moon/relief.png', () => data('relief.png','png'));
+    if (name === 'pi-sculpture.js') {
+      script = script.replace('const startTs = performance.now();','let lastFrame = -1;')
+        .replace('const t = (now - startTs) * 0.001;', `const t = window.OmpParticles.time;
+          if (lastFrame===t) { rafId=requestAnimationFrame(render); return; }
+          lastFrame = t;`);
     }
-    return (file==='particles.js' ? read('controls.html') : '')+'\n<script>\n'+source.replace(/<\/script/gi,'<\\/script')+'\n</script>';
-  }).replace('</body>',`<script>
+    return (moon ? read('controls.html') : '')+'\n<script>\n'+script.replace(/<\/script/gi,'<\\/script')+'\n</script>';
+  })
+  .replace('</body>', `<script>
     OmpProtoAPI.setState({navMode:'new',newLocationMode:'worktree',collapsedProjects:{'omp-bot':true},overviewOpen:false});
-    if (OmpParticles.backend!=='webgl2-28k') {
-      document.querySelector('#moonBar').textContent='月面预览需要 WebGL2，请开启浏览器的图形加速。';
-    }
   </script>\n</body>`);
-writeFileSync(path.join(root,'../moon-lab.html'),output);
+writeFileSync(file('../moon-lab.html'),html);

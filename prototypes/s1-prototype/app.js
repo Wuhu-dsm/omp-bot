@@ -16,7 +16,8 @@
     activeSessionId: "sess-basic",
     dockOpen: false,
     dockWide: false,
-    dockTab: "review",        // review | editor | terminal | btw | subagent | plan
+    dockTab: "",              // 没有选中标签时显示打开页
+    dockPages: [],
     overviewOpen: false,      // 聊天中默认收起避免遮挡演播，可随时点开
     playbackBarHidden: false,
     reviewView: "uncommitted",
@@ -26,11 +27,11 @@
     slashOpen: false,
     slashActiveIdx: 0,
     activeMode: null,         // null | plan | goal | loop | vibe | precise | pause
-    ringPopoverOpen: false,
-    selectedQuestionOpt: 1,
-    customQuestionText: "",
-    sideQuestions: DATA.initialSideQuestions.map((q) => ({ ...q, followUps: [...(q.followUps || [])] })),
-    activeBtwId: "btw-1",
+    welcomeModel: { model: "claude-opus-4-7", thinking: "深度思考" },
+    welcomeDraft: "",
+    sideQuestions: [],
+    activeBtwId: null,
+    scrollTop: 0,
     activeSubagentId: "sub-arch",
     newProjectId: "omp-bot",
     newBranch: "dev",
@@ -40,9 +41,8 @@
       queuedMessages: "queue", // "queue" (Follow-up) | "steer" (Send Immediately)
       sendKey: "enter",        // "enter" | "ctrl_enter"
     },
-    editorFile: "src/daemon/session-lock.ts",
-    editorContent: `import { FileLock } from "@oh-my-pi/pi-natives";\n\n/** 单会话独占写锁：防止多窗口与异常重连并发写同一 JSONL */\nexport class SessionWriteLock {\n  private leases = new Map<string, { leaseEpoch: number }>();\n  private epoch = 0;\n\n  async acquire(sessionId: string) {\n    const lock = FileLock.tryAcquire(this.lockPath(sessionId));\n    if (!lock.acquired) {\n      return { mode: "readonly" as const, reason: "held_elsewhere" };\n    }\n    const leaseEpoch = ++this.epoch;\n    this.leases.set(sessionId, { leaseEpoch });\n    return { mode: "readwrite" as const, leaseEpoch };\n  }\n}\n`,
-    planNotes: { p1: DATA.planBlocks[0].note, p2: "", p3: "" },
+    editorFile: "",
+    planNotes: {},
     collapsedProjects: {},
   };
 
@@ -52,7 +52,7 @@
     const el = document.createElement("div");
     el.className = "toast-item";
     el.textContent = msg;
-    $("toastStack").appendChild(el);
+    $("toastStack").replaceChildren(el);
     setTimeout(() => el.remove(), 2800);
   }
 
@@ -73,6 +73,15 @@
     onToast: showToast,
   });
 
+  const ui = { state, DATA, engine, findSession, switchSession, renderAll, renderStageBody, renderRightDock, openModal, closeModal, showToast };
+  const workspace = window.createOmpWorkspace({ ...ui, SCENARIOS, updateChatColumn });
+  const review = window.createOmpReview(ui);
+  const dock = window.createOmpDock({ ...ui, review });
+  const splitView = window.createOmpSplitView(state);
+  const picker = window.createOmpModelPicker(ui);
+  const navigation = window.createOmpNavigation({ ...ui, review });
+  let returnFocus;
+
   function applyThemeAndRunState() {
     const rt = engine.getRuntime(state.activeSessionId);
     const runState = state.navMode === "chat" ? rt.runState : "idle";
@@ -86,7 +95,8 @@
   }
 
   let scrollRafId = null;
-  let lastUserScrollUpAt = 0;
+  let lastUserScrollUpAt = -Infinity;
+  const chatViewport = new ResizeObserver(() => scheduleSmoothScroll(true));
 
   function scheduleSmoothScroll(instant = false) {
     const sc = $("chatScroll");
@@ -105,15 +115,12 @@
       const cur = $("chatScroll");
       if (!cur || !state.scrollPinned) return;
       const target = Math.max(0, cur.scrollHeight - cur.clientHeight);
-      const diff = target - cur.scrollTop;
-      if (Math.abs(diff) <= 1.2) {
-        cur.scrollTop = target;
-        updateScrollLatestPill();
-        return;
-      }
-      cur.scrollTop += diff * 0.24;
+      const top = cur.scrollTop;
+      const step = (target - top) * 0.24;
+      // 步长不足一像素时直接贴底，避免滚动量被取整后逐帧空转。
+      cur.scrollTop = step < 1 ? target : top + step;
       updateScrollLatestPill();
-      scrollRafId = requestAnimationFrame(chase);
+      if (step >= 1) scrollRafId = requestAnimationFrame(chase);
     };
     scrollRafId = requestAnimationFrame(chase);
   }
@@ -184,6 +191,11 @@
     if (state.navMode !== "chat") return;
 
     const chatMounted = Boolean($("chatColumn"));
+    if (info.reason === "jump" || info.reason === "aborted") {
+      renderStageBody();
+      if (state.dockOpen) renderRightDock();
+      return;
+    }
     if (!chatMounted) {
       renderStageBody();
       return;
@@ -203,25 +215,13 @@
     updateChatColumn();
     updatePinnedDock();
     updateComposerTelemetryAndChrome();
-    if (state.dockOpen && state.dockTab === "subagent") renderRightDock();
+    if (state.dockOpen && (["subagent", "plan", "review"].includes(state.dockTab) || info.reason === "blocked")) renderRightDock();
     syncScrollIfPinned();
   }
 
   function switchSession(sessId, forceReplay = false) {
-    const { session } = findSession(sessId);
-    state.activeSessionId = sessId;
-    state.navMode = "chat";
-    state.activeMode = session.activeMode || null;
-    state.composerText = "";
-    state.slashOpen = false;
-    state.scrollPinned = true;
-    state.playbackBarHidden = false;
-    if (forceReplay) {
-      engine.startOrResume(sessId, true);
-    } else {
-      engine.enterSession(sessId);
-    }
-    renderAll();
+    navigation.sidebar(false);
+    workspace.changeSession(sessId, forceReplay);
   }
 
   function renderSidebar() {
@@ -236,11 +236,11 @@
     let html = `<div class="tree-section-label"><span>置顶场景</span><span class="mono">${pinned.length}</span></div>`;
     pinned.forEach((s) => { html += renderSessionRow(s, false); });
 
-    html += `<div class="tree-section-label"><span>项目与全部场景</span><span class="mono">${DATA.projects.length}</span></div>`;
+    html += `<div class="tree-section-label"><span>其他会话</span><span class="mono">${DATA.projects.length} 个项目</span></div>`;
     DATA.projects.forEach((p) => {
       const collapsed = Boolean(state.collapsedProjects[p.id]);
       html += `<button class="project-head" data-toggle-project="${p.id}"><span>${collapsed ? "▸" : "▾"}</span><span>📁 ${p.name}</span><span class="project-branch-mini mono">${p.branch}</span></button>`;
-      if (!collapsed) p.sessions.forEach((s) => { html += renderSessionRow(s, true); });
+      if (!collapsed) p.sessions.forEach((s) => { if (!s.pinned) html += renderSessionRow(s, true); });
     });
 
     $("sidebarTree").innerHTML = html;
@@ -264,17 +264,17 @@
         ? "prism"
         : rt.runState === "pause"
           ? "cyan"
-          : rt.runState === "pending" || rt.runState === "unknown" || s.status === "pending"
+          : rt.pendingUi
             ? "amber"
             : rt.playback === "done" || s.status === "done"
               ? "emerald"
               : "idle";
     return `
-      <button class="session-item ${nested ? "nested" : ""} ${active ? "active" : ""}" data-session-id="${s.id}">
+      <button class="session-item ${nested ? "nested" : ""} ${active ? "active" : ""}" data-session-id="${s.id}" title="${ChatViews.esc(s.title)}" ${active ? 'aria-current="page"' : ""}>
         <span class="pulse-dot ${dot}"></span>
-        <span class="session-title">${s.title}</span>
+        <span class="session-title">${ChatViews.esc(rt.scenario.title)}</span>
         ${s.importedFromTerminal ? `<span class="import-tag">导入</span>` : ""}
-        <span class="session-time mono">${s.time}</span>
+        <span class="session-time">${rt.pendingUi ? "待处理" : rt.playback === "paused" ? "已暂停" : rt.playback === "playing" && !active ? "待续播" : s.time}</span>
       </button>`;
   }
 
@@ -289,30 +289,26 @@
     };
     $("headerBreadcrumb").innerHTML =
       titles[state.navMode] ||
-      `<span class="crumb-proj">${project.name}</span><span class="crumb-sep">/</span><span class="crumb-title">${session.title}</span><span class="wt-chip mono">${session.branch}${session.worktree ? " · " + session.worktree : ""}</span>${session.importedFromTerminal ? `<span class="wt-chip">终端只读导入</span>` : ""}`;
+      `<span class="crumb-proj">${project.name}</span><span class="crumb-sep">/</span><span class="crumb-title" title="${ChatViews.esc(session.title)}">${ChatViews.esc(session.title)}</span><span class="wt-chip mono">${session.branch}${session.worktree ? " · " + session.worktree : ""}</span>${session.importedFromTerminal ? `<span class="wt-chip">终端只读导入</span>` : ""}`;
 
-    // S1-06 后台不抢焦点提醒：优先显示运行触发的后台待处理，或者待决的 sess-approval
+    const waiting = DATA.projects.flatMap((p) => p.sessions).find((s) =>
+      (state.navMode !== "chat" || s.id !== state.activeSessionId) && engine.getRuntime(s.id).pendingUi);
     const bg = rt.backgroundPending;
-    const approvalRt = engine.getRuntime("sess-approval");
-    const showApprovalReminder =
-      !(state.navMode === "chat" && state.activeSessionId === "sess-approval") &&
-      approvalRt.playback !== "done" &&
-      (bg || approvalRt.runState === "pending");
-
-    const bannerEl = $("pendingBannerBtn");
-    if (bg && state.activeSessionId !== bg.targetSessionId) {
-      $("pendingBannerText").textContent = bg.label;
-      bannerEl.dataset.targetSess = bg.targetSessionId;
-      bannerEl.classList.remove("hidden");
-    } else if (showApprovalReminder) {
-      $("pendingBannerText").textContent = "「流式阻塞接管」等待你的确认";
-      bannerEl.dataset.targetSess = "sess-approval";
-      bannerEl.classList.remove("hidden");
-    } else {
-      bannerEl.classList.add("hidden");
+    const target = waiting || (bg && !engine.getRuntime(bg.targetSessionId).hasInitialized && findSession(bg.targetSessionId).session);
+    const banner = $("pendingBannerBtn");
+    banner.classList.toggle("hidden", !target);
+    if (target) {
+      $("pendingBannerText").textContent = waiting ? `${engine.getRuntime(target.id).scenario.title} · 待处理` : bg.label;
+      banner.title = $("pendingBannerText").textContent;
+      banner.setAttribute("aria-label", banner.title);
+      banner.dataset.targetSess = target.id;
     }
-
+    for (const id of ["replayStreamBtn", "toggleDockBtn", "overviewBtn"]) {
+      $(id).classList.toggle("hidden", state.navMode !== "chat" || (id === "replayStreamBtn" && Boolean(session.snapshot)));
+    }
     $("toggleDockBtn").classList.toggle("active", state.dockOpen);
+    $("toggleDockBtn").setAttribute("aria-expanded", String(state.dockOpen));
+    $("toggleDockBtn").title = state.dockOpen ? "收起右侧工作区" : "打开右侧工作区";
     $("overviewBtn").classList.toggle("active", state.overviewOpen && state.navMode === "chat");
 
     const ovEl = $("overviewPopover");
@@ -335,8 +331,11 @@
         b.onclick = () => {
           state.dockOpen = true;
           state.overviewOpen = false;
-          state.dockTab = b.dataset.ovArtifact === "art-plan" ? "plan" : "review";
-          renderAll();
+          if (b.dataset.ovArtifact === "art-spill") {
+            state.dockOpen = false;
+            renderAll();
+            workspace.artifact();
+          } else { state.dockTab = "plan"; renderAll(); }
         };
       });
       const goCap = $("ovGoCapBtn");
@@ -345,43 +344,7 @@
   }
 
   function renderPlaybackPill() {
-    const pill = $("playbackPill");
-    if (!pill) return;
-    if (state.navMode !== "chat" || state.playbackBarHidden) {
-      pill.classList.add("hidden");
-      return;
-    }
-    const rt = engine.getRuntime(state.activeSessionId);
-    const isVisible = rt.playback === "playing" || rt.playback === "paused" || rt.playback === "blocked";
-    if (!isVisible) {
-      pill.classList.add("hidden");
-      return;
-    }
-    const spd = engine.getSpeed();
-    pill.classList.remove("hidden");
-    pill.innerHTML = `
-      <span class="pb-stage">${ChatViews.esc(rt.stageLabel)}</span>
-      <span class="pb-sep">|</span>
-      <button class="pb-btn" id="pbPlayPauseBtn" title="${rt.playback === "playing" ? "暂停演播" : "继续演播"}">${rt.playback === "playing" ? "⏸" : "▶"}</button>
-      <div class="pb-speeds">
-        ${[0.5, 1, 2].map((x) => `<button class="pb-spd ${spd === x ? "active" : ""}" data-pb-spd="${x}">${x}x</button>`).join("")}
-      </div>
-      <button class="pb-btn" id="pbNextKeyframeBtn" title="跳至下一关键转折点">⏭ 节点</button>
-      <button class="pb-btn" id="pbEndBtn" title="直接查看本场景完整终态">终态</button>
-      <button class="pb-btn" id="pbRestartBtn" title="从零重演当前场景">↺</button>
-      <button class="pb-btn" id="pbCloseBtn" title="收起悬浮演播条">✕</button>`;
-
-    $("pbPlayPauseBtn").onclick = () => {
-      if (rt.playback === "blocked") showToast("当前正在等待停驻区人工响应，请先点击下方操作卡");
-      else engine.togglePlayPause();
-    };
-    pill.querySelectorAll("[data-pb-spd]").forEach((b) => {
-      b.onclick = () => engine.setSpeed(Number(b.dataset.pbSpd));
-    });
-    $("pbNextKeyframeBtn").onclick = () => engine.jumpNextKeyframe();
-    $("pbEndBtn").onclick = () => engine.jumpToEnd();
-    $("pbRestartBtn").onclick = () => engine.startOrResume(state.activeSessionId, true);
-    $("pbCloseBtn").onclick = () => { state.playbackBarHidden = true; pill.classList.add("hidden"); };
+    window.renderOmpPlayback(state, engine, () => switchSession(state.activeSessionId, true));
   }
 
   function htmlToElement(html) {
@@ -406,7 +369,7 @@
     if (blk.kind === "thinking") {
       const titleSpan = head?.querySelector("span:first-child");
       if (titleSpan) {
-        titleSpan.textContent = blk.streaming ? "✦ 深度思考中…" : `✦ 思考过程（thinking_end · ${blk.durationSec}s）`;
+        titleSpan.textContent = blk.streaming ? "✦ 深度思考中…" : `✦ 思考过程 · ${blk.durationSec} 秒`;
       }
       const bodyText = el.querySelector(`[data-block-text="${blk.id}"]`);
       if (bodyText && !blk.streaming) {
@@ -515,6 +478,8 @@
   function computeComposerActionMeta(rt) {
     const isBusy = rt.playback === "playing" || rt.playback === "paused";
     const hasText = state.composerText.trim().length > 0;
+    if (rt.pendingUi) return { kind: "blocked", icon: "↑", cls: "send-prism-btn", title: "请先处理上方待办" };
+    if (hasText && state.composerText.startsWith("/")) return { kind: "command", icon: "↑", cls: "send-prism-btn", title: "执行命令" };
     if (isBusy && !hasText) {
       return { kind: "stop", icon: "■", cls: "send-prism-btn morph-stop", title: "中止当前执行 (Esc)" };
     }
@@ -545,63 +510,29 @@
       actionBtn.textContent = meta.icon;
       actionBtn.title = meta.title;
       actionBtn.dataset.actionKind = meta.kind;
+      actionBtn.disabled = Boolean(rt.pendingUi) || (meta.kind === "send" && !state.composerText.trim());
+      actionBtn.setAttribute("aria-label", meta.title);
+      $("chatInput").placeholder = rt.pendingUi ? "可先写草稿，处理上方待办后再发送" : activeModeMeta?.placeholder || "输入消息，按 / 选择命令…";
     }
 
-    const mm = $("composerModelMeta");
-    if (mm) {
-      mm.innerHTML = `<span class="mono">${ChatViews.esc(rt.model)}</span> <em class="think-accent">${ChatViews.esc(rt.thinking)}</em>`;
-    }
-
-    const ringBtn = $("composerRingBtn");
-    if (ringBtn) {
-      const tel = rt.telemetry;
-      const ctxPct = Math.min(100, Math.round((tel.contextUsed / tel.contextMax) * 1000) / 10);
-      const ctxPctInt = Math.round(ctxPct);
-      const ctxUsedStr = `${(tel.contextUsed / 1000).toFixed(1)}K`;
-      const ctxMaxStr = `${Math.round(tel.contextMax / 1000)}K`;
-      const ctxLevel = ctxPct >= 90 ? "danger" : ctxPct >= 75 ? "warn" : "normal";
-      const ringCirc = 2 * Math.PI * 6;
-      const ringOffset = (ringCirc * (1 - ctxPct / 100)).toFixed(2);
-      const ringStroke = ctxLevel === "danger" ? "#f43f5e" : ctxLevel === "warn" ? "#f59e0b" : "url(#ringPrismGrad)";
-      ringBtn.className = `ring-pill mono ${ctxLevel} ${state.ringPopoverOpen ? "pin-pop" : ""}`;
-      const prog = ringBtn.querySelector(".ring-prog");
-      if (prog) {
-        prog.setAttribute("stroke", ringStroke);
-        prog.setAttribute("stroke-dashoffset", ringOffset);
-      }
-      const pctEl = ringBtn.querySelector("[data-ring-pct]");
-      const costEl = ringBtn.querySelector("[data-ring-cost]");
-      const popEl = ringBtn.querySelector(".ring-popover");
-      if (pctEl) pctEl.textContent = `${ctxPctInt}%`;
-      if (costEl) costEl.textContent = tel.totalCost;
-      if (popEl) {
-        popEl.innerHTML = `
-          <div class="pop-row"><span>当前上下文窗口</span><strong>${ctxUsedStr} / ${ctxMaxStr} (${ctxPct}%)</strong></div>
-          <div class="pop-row"><span>Prompt Cache 命中</span><strong>${tel.cacheHitPct}%</strong></div>
-          <div class="pop-row"><span>本会话累计 Token</span><strong>${tel.totalTokens}</strong></div>
-          <div class="pop-row"><span>本会话累计花费</span><strong class="ring-cost">${tel.totalCost}</strong></div>
-          ${tel.breakdown ? `<div class="pop-sub dim">${tel.breakdown}</div>` : ""}`;
-      }
-    }
+    picker.update();
   }
 
   function renderStageBody() {
+    picker.close();
+    chatViewport.disconnect();
     window.OmpParticles?.setMode(state.navMode === "new" ? "hero" : "workbench");
     window.OmpPiSculpture?.unmount();
     if (state.navMode === "new") {
       $("stageBody").innerHTML = ChatViews.renderWelcome(state, DATA);
       window.OmpPiSculpture?.mount($("piHeroCanvas"));
       bindWelcomeEvents();
+      picker.update();
       return;
     }
-    if (state.navMode === "schedule") {
-      $("stageBody").innerHTML = PanelViews.renderSchedulePage(DATA);
-      $("newScheduleBtn").onclick = () => showToast("已写入原生 PromptScheduler 快照并交由控制面托管定时唤醒");
-      return;
-    }
-    if (state.navMode === "capabilities") {
-      $("stageBody").innerHTML = PanelViews.renderCapabilitiesPage(DATA);
-      $("addMcpBtn").onclick = () => showToast("已打开 MCP 服务器配置与被动 OAuth 授权引导");
+    if (state.navMode === "schedule" || state.navMode === "capabilities") {
+      $("stageBody").innerHTML = state.navMode === "schedule" ? PanelViews.renderSchedulePage(DATA) : PanelViews.renderCapabilitiesPage(DATA);
+      navigation.auxiliary(state.navMode);
       return;
     }
     if (state.navMode === "events") {
@@ -616,20 +547,7 @@
     const { session } = findSession(state.activeSessionId);
     const rt = engine.getRuntime(state.activeSessionId);
     const activeModeMeta = state.activeMode ? DATA.modes[state.activeMode] : null;
-    const sendKeyHint = state.settings.sendKey === "ctrl_enter" ? "Ctrl+Enter 发送" : "Enter 发送";
-    const queueLabel = state.settings.queuedMessages === "steer" ? "运行中输入=立即插话" : "运行中输入=排队追问";
-    const placeholder = activeModeMeta
-      ? activeModeMeta.placeholder
-      : `输入指令（${sendKeyHint} · ${queueLabel}），键入 / 唤起命令（如 /btw 问题）…`;
-
     const shiftClass = !state.dockOpen && state.overviewOpen ? "with-floating-overview" : "";
-    const tel = rt.telemetry;
-    const ctxPct = Math.min(100, Math.round((tel.contextUsed / tel.contextMax) * 1000) / 10);
-    const ctxPctInt = Math.round(ctxPct);
-    const ctxLevel = ctxPct >= 90 ? "danger" : ctxPct >= 75 ? "warn" : "normal";
-    const ringCirc = 2 * Math.PI * 6;
-    const ringOffset = (ringCirc * (1 - ctxPct / 100)).toFixed(2);
-    const ringStroke = ctxLevel === "danger" ? "#f43f5e" : ctxLevel === "warn" ? "#f59e0b" : "url(#ringPrismGrad)";
     const actionMeta = computeComposerActionMeta(rt);
     const isBusy = rt.playback === "playing" || rt.playback === "paused";
 
@@ -649,7 +567,7 @@
           <div class="slash-popover hidden" id="slashPopover"></div>
           <div class="composer-shell ${activeModeMeta || isBusy ? "shimmer-armed" : ""}" id="composerShell" data-running="${isBusy ? "true" : "false"}">
             <div class="composer-inner">
-              <textarea class="composer-input" id="chatInput" placeholder="${placeholder}">${PanelViews.escapeHtml(state.composerText)}</textarea>
+              <textarea class="composer-input" id="chatInput" aria-label="会话消息">${PanelViews.escapeHtml(state.composerText)}</textarea>
               <div class="composer-bar">
                 <div class="composer-left">
                   <button class="icon-btn sm" id="attachBtn" title="附加文件、图片或上下文">＋</button>
@@ -666,24 +584,7 @@
                   }
                 </div>
                 <div class="composer-right">
-                  <button class="ring-pill mono ${ctxLevel} ${state.ringPopoverOpen ? "pin-pop" : ""}" id="composerRingBtn" type="button" aria-label="查看本会话上下文与累计费用">
-                    <svg class="ring-svg" viewBox="0 0 16 16" aria-hidden="true">
-                      <defs>
-                        <linearGradient id="ringPrismGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                          <stop offset="0%" stop-color="#f84fcc" />
-                          <stop offset="55%" stop-color="#9362f4" />
-                          <stop offset="100%" stop-color="#00dbe4" />
-                        </linearGradient>
-                      </defs>
-                      <circle class="ring-track" cx="8" cy="8" r="6" />
-                      <circle class="ring-prog" cx="8" cy="8" r="6" stroke="${ringStroke}" stroke-dasharray="${ringCirc.toFixed(2)}" stroke-dashoffset="${ringOffset}" />
-                    </svg>
-                    <span data-ring-pct>${ctxPctInt}%</span>
-                    <span class="ring-sep">·</span>
-                    <span class="ring-cost" data-ring-cost>${tel.totalCost}</span>
-                    <div class="ring-popover"></div>
-                  </button>
-                  <span class="model-meta" id="composerModelMeta"><span class="mono">${rt.model}</span> <em class="think-accent">${rt.thinking}</em></span>
+                  <button class="model-trigger" id="modelTrigger" aria-haspopup="dialog" aria-expanded="false"></button>
                   <button class="${actionMeta.cls}" id="chatActionBtn" data-action-kind="${actionMeta.kind}" title="${actionMeta.title}">${actionMeta.icon}</button>
                 </div>
               </div>
@@ -704,7 +605,8 @@
     bindPinnedDockEvents();
     bindComposerAndScrollEvents();
     updateSlashMenu();
-    scheduleSmoothScroll(true);
+    if (!state.scrollPinned) $("chatScroll").scrollTop = state.scrollTop;
+    chatViewport.observe($("chatScroll"));
   }
 
   function updateSlashMenu() {
@@ -716,7 +618,7 @@
     const isBtwTyping = /^\/btw(\s+.*)?$/i.test(val);
     if (btwHint) btwHint.classList.toggle("hidden", !isBtwTyping);
 
-    if (!val.startsWith("/") || (val.includes(" ") && !isBtwTyping)) {
+    if (engine.getRuntime(state.activeSessionId).pendingUi || !val.startsWith("/") || val.includes(" ")) {
       state.slashOpen = false;
       pop.classList.add("hidden");
       return;
@@ -744,11 +646,9 @@
       )
       .join("");
 
+    pop.querySelector(".active")?.scrollIntoView({ block: "nearest" });
     pop.querySelectorAll("[data-pick-slash]").forEach((btn) => {
-      btn.onmousedown = (e) => {
-        e.preventDefault();
-        executeSlashCommand(btn.dataset.pickSlash);
-      };
+      btn.onclick = () => executeSlashCommand(btn.dataset.pickSlash);
     });
   }
 
@@ -759,9 +659,8 @@
     targetObj.streaming = true;
 
     function frame(now) {
-      if (state.dockTab !== "btw" || state.activeBtwId !== sq.id) {
-        targetObj.answer = fullAnswer;
-        if ("a" in targetObj) targetObj.a = fullAnswer;
+      if (!state.dockOpen || state.dockTab !== "btw" || state.activeBtwId !== sq.id) {
+        targetObj["a" in targetObj ? "a" : "answer"] = fullAnswer;
         targetObj.streaming = false;
         return;
       }
@@ -776,24 +675,18 @@
         if ("a" in targetObj) targetObj.a = fullAnswer.slice(0, pos);
 
         // 原位更新旁路文本节点，避免每秒重建右侧抽屉输入框
-        const ansEl = $("btwAnswerBody");
-        if (ansEl && "answer" in targetObj) {
-          ansEl.innerHTML = PanelViews.formatInlineMd(targetObj.answer) + (pos < fullAnswer.length ? `<span class="stream-caret"></span>` : "");
-        } else {
-          renderRightDock();
-        }
+        const ansEl = targetObj === sq ? $("btwAnswerBody") : document.querySelector(`[data-btw-follow="${sq.followUps.indexOf(targetObj)}"]`);
+        if (ansEl) ansEl.innerHTML = PanelViews.formatInlineMd(fullAnswer.slice(0, pos)) + (pos < fullAnswer.length ? `<span class="stream-caret"></span>` : "");
       }
-      if (pos >= fullAnswer.length) {
-        targetObj.streaming = false;
-        renderRightDock();
-      } else {
-        requestAnimationFrame(frame);
-      }
+      if (pos >= fullAnswer.length) targetObj.streaming = false;
+      else requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
   }
 
   function executeSlashCommand(cmd, argText = "") {
+    if (engine.getRuntime(state.activeSessionId).pendingUi) return;
+    if (!DATA.slashCommands.some((item) => item.cmd === cmd)) { showToast("未找到这条命令，输入 / 查看可用命令"); return; }
     if (cmd === "btw") {
       if (!argText.trim()) {
         state.composerText = "/btw ";
@@ -811,6 +704,7 @@
         id: newId,
         title: cleanQ.length > 14 ? cleanQ.slice(0, 14) + "…" : cleanQ,
         sourceTurn: session.title,
+        originId: engine.getRuntime(session.id).blocks.findLast((b) => b.kind === "user")?.id,
         question: cleanQ,
         answer: "",
         streaming: true,
@@ -833,8 +727,17 @@
       state.activeMode = cmd;
       state.composerText = "";
       state.slashOpen = false;
-      if (cmd === "plan") {
-        switchSession("sess-plan", true);
+      if (cmd === "plan" || cmd === "loop") {
+        state.activeMode = null;
+        switchSession(cmd === "plan" ? "sess-plan" : "sess-loop-advisor", true);
+        return;
+      }
+      if (cmd === "pause") {
+        if (engine.getRuntime(state.activeSessionId).playback !== "playing") { state.activeMode = null; renderAll(); showToast("当前没有正在演播的任务"); return; }
+        engine.pausePlayback();
+        state.activeMode = null;
+        state.playbackBarHidden = false;
+        renderAll();
         return;
       }
       renderAll();
@@ -847,7 +750,12 @@
     if (cmd === "schedule") { state.navMode = "schedule"; state.dockOpen = false; }
     else if (cmd === "mcp") { state.navMode = "capabilities"; state.dockOpen = false; }
     else if (cmd === "secrets") { state.settingsTab = "secrets"; openSettingsModal(); }
-    else if (cmd === "compact") { showToast("已触发 manual_compaction：上下文释放至 54K tokens"); }
+    else if (cmd === "compact") {
+      const rt = engine.getRuntime(state.activeSessionId);
+      const before = rt.telemetry.contextUsed;
+      rt.telemetry.contextUsed = Math.round(before * 0.6);
+      rt.blocks.push({ id: `manual-${rt.blocks.length}`, kind: "notice", code: "手动压缩", text: `上下文已由 ${before} 降至 ${rt.telemetry.contextUsed} 个词元` });
+    }
     else if (cmd === "wt") { state.navMode = "new"; state.newLocationMode = "worktree"; state.dockOpen = false; }
     renderAll();
   }
@@ -855,6 +763,7 @@
   function handleComposerSubmit() {
     const rt = engine.getRuntime(state.activeSessionId);
     const meta = computeComposerActionMeta(rt);
+    if (rt.pendingUi) { document.querySelector(".pinned-card")?.focus(); return; }
     if (meta.kind === "stop") {
       engine.abortCurrentRun();
       return;
@@ -877,25 +786,13 @@
     engine.submitUserMessage(raw);
   }
 
-  function launchFromWelcome() {
-    const inp = $("welcomeInput");
-    const txt = (inp?.value || "").trim() || "检查 Windows 下 Worker 启动耗时与事件投影吞吐，给出一份性能对比图和修复补丁。";
-    const stage = $("welcomeStage");
-    if (stage) stage.classList.add("leaving");
-    setTimeout(() => {
-      state.navMode = "chat";
-      state.activeSessionId = "sess-basic";
-      state.scrollPinned = true;
-      state.playbackBarHidden = false;
-      engine.resetAllRuntimeForWelcomeLaunch("sess-basic", txt);
-      renderAll();
-      showToast("已按需拉起受管 Worker（~0.4s）并开始流式执行");
-    }, 240);
-  }
-
   function bindWelcomeEvents() {
     const proj = DATA.projects.find((p) => p.id === state.newProjectId) || DATA.projects[0];
-    $("newProjSel").onchange = (e) => { state.newProjectId = e.target.value; renderStageBody(); };
+    $("newProjSel").onchange = (e) => {
+      state.newProjectId = e.target.value;
+      state.newBranch = DATA.projects.find((p) => p.id === state.newProjectId).branch;
+      renderStageBody();
+    };
     $("newBranchSel").onchange = (e) => {
       if (proj.runningCount > 0 && state.newLocationMode === "shared" && e.target.value !== proj.branch) {
         showToast("当前目录有活跃会话占用 dev 分支，已按 S1-04 保护目录并引导新建独立工作树");
@@ -908,9 +805,12 @@
     const sw = $("switchToWtBtn");
     if (sw) sw.onclick = () => { state.newLocationMode = "worktree"; renderStageBody(); };
     $("welcomeImportBtn").onclick = openImportModal;
-    $("welcomeSendBtn").onclick = launchFromWelcome;
+    $("welcomeSendBtn").onclick = workspace.launch;
     const wi = $("welcomeInput");
+    $("welcomeAttachBtn").onclick = () => workspace.attach(wi);
     if (wi) {
+      wi.oninput = () => { state.welcomeDraft = wi.value; $("welcomeSendBtn").disabled = !wi.value.trim(); };
+      wi.oninput();
       wi.onkeydown = (e) => {
         if (e.isComposing) return;
         const trigger =
@@ -919,7 +819,7 @@
             : e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey;
         if (trigger) {
           e.preventDefault();
-          launchFromWelcome();
+          workspace.launch();
         }
       };
     }
@@ -936,87 +836,46 @@
         card.dataset.open = nextOpen ? "true" : "false";
         head.setAttribute("aria-expanded", nextOpen ? "true" : "false");
         engine.togglePinBlock(card.dataset.blockId, nextOpen);
+        if (nextOpen && card.dataset.collapsible === "turn_diff") scheduleSmoothScroll(true);
         const hint = card.querySelector(".collapse-hint");
-        if (hint) {
-          hint.textContent = card.dataset.collapsible === "thinking"
-            ? (nextOpen ? "点击收起" : "点击展开推演")
-            : (nextOpen ? "收起" : "展开输出");
-        }
+        if (hint) hint.textContent = card.dataset.collapsible === "thinking"
+          ? (nextOpen ? "点击收起" : "点击展开推演")
+          : (nextOpen ? "收起" : "展开输出");
       };
     });
     col.querySelectorAll("[data-open-subagent]").forEach((b) => {
       b.onclick = () => { state.activeSubagentId = b.dataset.openSubagent; state.dockOpen = true; state.overviewOpen = false; state.dockTab = "subagent"; renderAll(); };
     });
-    col.querySelectorAll("[data-jump-turn-review]").forEach((b) => {
-      b.onclick = () => { state.dockOpen = true; state.overviewOpen = false; state.dockTab = "review"; state.reviewView = "session"; state.turnFilterActive = true; renderAll(); showToast("已定位至右侧「变更审查 → 会话改动」"); };
+    col.querySelectorAll("[data-jump-turn-review], [data-turn-file]").forEach((b) => { b.onclick = review.openTurn; });
+    col.querySelectorAll("[data-rewind]").forEach((b) => {
+      b.onclick = () => openRewindModal(b.dataset.rewind === "pre-import", Number(b.closest(".turn-user")?.querySelector("[data-fork]").dataset.fork) || col.querySelectorAll(".turn-user").length);
     });
-    col.querySelectorAll("[data-rewind]").forEach((b) => { b.onclick = () => openRewindModal(b.dataset.rewind === "pre-import"); });
     col.querySelectorAll("[data-fork]").forEach((b) => { b.onclick = () => openForkModal(Number(b.dataset.fork)); });
     col.querySelectorAll("[data-replay-curr]").forEach((b) => { b.onclick = () => engine.startOrResume(state.activeSessionId, true); });
-    col.querySelectorAll("[data-inspect-artifact]").forEach((b) => { b.onclick = () => showToast("已分页拉取 artifact://sha256:9f4a82c1 前 4 KB（Renderer 零膨胀）"); });
-    col.querySelectorAll("[data-verify-sha]").forEach((b) => { b.onclick = () => showToast("SHA-256 校验通过：9f4a82c1…7e02"); });
-    col.querySelectorAll("[data-inline-plan-note]").forEach((b) => {
-      b.onclick = () => { state.planNotes[b.dataset.inlinePlanNote] = "已批注：请确保异常断连标 outcome_unknown，严禁自动重放定时任务。"; updateChatColumn(); };
-    });
-    const cp = $("copyPlanBtn"); if (cp) cp.onclick = () => showToast("已复制计划 Markdown（local://PLAN.md）");
+    col.querySelectorAll("[data-inspect-artifact]").forEach((b) => { b.onclick = workspace.artifact; });
+    col.querySelectorAll("[data-inline-plan-note]").forEach((b) => { b.onclick = () => workspace.annotate(b.dataset.inlinePlanNote); });
+    const cp = $("copyPlanBtn"); if (cp) cp.onclick = workspace.copyPlan;
     const ep = $("expandPlanDockBtn"); if (ep) ep.onclick = () => { state.dockOpen = true; state.overviewOpen = false; state.dockTab = "plan"; renderAll(); };
   }
 
   function bindPinnedDockEvents() {
-    const wrap = $("pinnedDockWrap");
-    if (!wrap) return;
-    const bindClick = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-
-    wrap.querySelectorAll("[data-drop-followup]").forEach((b) => {
-      b.onclick = () => engine.dropFollowUp(b.dataset.dropFollowup);
-    });
-    wrap.querySelectorAll("[data-promote-followup]").forEach((b) => {
-      b.onclick = () => engine.promoteFollowUpToSteer(b.dataset.promoteFollowup);
-    });
-    wrap.querySelectorAll("[data-q-opt]").forEach((b) => {
-      b.onclick = () => { state.selectedQuestionOpt = Number(b.dataset.qOpt); updatePinnedDock(); };
-    });
-
-    bindClick("sendQuestionBtn", () => {
-      const custom = ($("customQuestionInput")?.value || "").trim();
-      const summary = custom ? `自定义回复：「${custom}」` : `askDialog 选择方案 #${state.selectedQuestionOpt}`;
-      engine.resolvePendingUi({ summary });
-    });
-    bindClick("skipQuestionBtn", () => engine.resolvePendingUi({ summary: "askDialog 已跳过（采用推荐默认）" }));
-    bindClick("skipQuestionBtn2", () => engine.resolvePendingUi({ summary: "askDialog 已跳过（采用推荐默认）" }));
-
-    bindClick("submitFormBtn", () => engine.resolvePendingUi({ summary: "formDialog 参数已提交：72h · dry-run · SHA-256 严格去重" }));
-    bindClick("declineFormBtn", () => engine.resolvePendingUi({ summary: "formDialog 已拒绝填写，交由模型保守处理" }));
-    bindClick("declineFormBtn2", () => engine.resolvePendingUi({ summary: "formDialog 已拒绝填写，交由模型保守处理" }));
-
-    bindClick("approveYesBtn", () => engine.resolvePendingUi({ summary: "approve 已放行：允许本次执行" }));
-    bindClick("approveSessionBtn", () => engine.resolvePendingUi({ summary: "approve 已放行：本会话同类命令自动放行" }));
-    bindClick("approveNoBtn", () => engine.resolvePendingUi({ summary: "approve 已拒绝该写入命令，模型改走只读方案" }));
-    bindClick("approveNoteBtn", () => engine.resolvePendingUi({ summary: "approve 已附意见退回：补充回滚校验后再提审" }));
-
-    bindClick("confirmExecPlanBtn", () => engine.resolvePendingUi({ summary: "已批准实施计划，进入 3 阶段执行" }));
-    bindClick("skipPlanBtn", () => engine.resolvePendingUi({ summary: "暂缓实施计划（仅保留文档）" }));
-    bindClick("sendPlanReviseBtn", () => {
-      const val = ($("planReviseInput")?.value || "").trim();
-      engine.resolvePendingUi({ summary: val ? `计划修订意见：「${val}」` : "已请求按修订意见调整计划" });
-    });
-    const planRevInp = $("planReviseInput");
-    if (planRevInp) {
-      planRevInp.onkeydown = (e) => {
-        if (e.key === "Enter" && planRevInp.value.trim()) {
-          engine.resolvePendingUi({ summary: `计划修订意见：「${planRevInp.value.trim()}」` });
-        }
-      };
-    }
-
-    bindClick("inspectUnknownDiffBtn", () => { state.dockOpen = true; state.overviewOpen = false; state.dockTab = "review"; state.reviewView = "uncommitted"; renderAll(); });
-    bindClick("resolveUnknownOkBtn", () => engine.resolvePendingUi({ summary: "已人工核对磁盘状态，解除 outcome_unknown 写保护并继续" }));
+    window.bindOmpDecisions({ engine, state, renderAll, showToast, requestText: workspace.requestText });
+    if (engine.getRuntime(state.activeSessionId).pendingUi) updateSlashMenu();
   }
 
   function bindComposerAndScrollEvents() {
     const sc = $("chatScroll");
     if (sc) {
-      // 仅识别真实的用户上滑意图（滚轮向上 / 触摸 / 键盘上翻），绝不因 DOM 增量长高误判脱锁
+      sc.tabIndex = 0;
+      sc.setAttribute("aria-label", "会话记录");
+      sc.addEventListener("keydown", (event) => {
+        if (["PageUp", "Home", "ArrowUp"].includes(event.key)) {
+          lastUserScrollUpAt = performance.now();
+          state.scrollPinned = false;
+        }
+      });
+      sc.addEventListener("touchmove", () => { lastUserScrollUpAt = performance.now(); }, { passive: true });
+      // 仅识别真实的用户上滑意图，绝不因增量长高误判脱锁。
       sc.addEventListener(
         "wheel",
         (e) => {
@@ -1035,10 +894,13 @@
         },
         { passive: true },
       );
-      sc.addEventListener("pointerdown", () => {
-        lastUserScrollUpAt = performance.now();
+      lastUserScrollUpAt = -Infinity;
+      sc.addEventListener("pointerdown", (e) => {
+        if (e.target === sc) lastUserScrollUpAt = performance.now();
       }, { passive: true });
       sc.onscroll = () => {
+        if (!sc.isConnected) return;
+        state.scrollTop = sc.scrollTop;
         const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
         if (dist <= 28) {
           state.scrollPinned = true;
@@ -1058,9 +920,8 @@
     }
 
     const bindClick = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-    bindClick("attachBtn", () => showToast("可附加本地文件、图片或上下文引用（@）"));
+    bindClick("attachBtn", () => workspace.attach($("chatInput")));
     bindClick("exitActiveModeBtn", () => { state.activeMode = null; renderStageBody(); showToast("已退出当前模式"); });
-    bindClick("composerRingBtn", () => { state.ringPopoverOpen = !state.ringPopoverOpen; $("composerRingBtn")?.classList.toggle("pin-pop", state.ringPopoverOpen); });
     bindClick("chatActionBtn", handleComposerSubmit);
 
     const inp = $("chatInput");
@@ -1084,13 +945,9 @@
         }
         if (e.key === "Escape") {
           if (state.slashOpen) {
+            e.preventDefault();
             state.slashOpen = false;
             $("slashPopover").classList.add("hidden");
-            return;
-          }
-          const rt = engine.getRuntime(state.activeSessionId);
-          if ((rt.playback === "playing" || rt.playback === "paused") && !state.composerText.trim()) {
-            engine.abortCurrentRun();
             return;
           }
         }
@@ -1101,6 +958,7 @@
 
         if (isSendTrigger) {
           e.preventDefault();
+          if (!state.composerText.trim()) return;
           if (state.slashOpen && !state.composerText.includes(" ")) {
             const activeItem = $("slashPopover").querySelector(".slash-item.active");
             if (activeItem) {
@@ -1115,51 +973,42 @@
   }
 
   function renderRightDock() {
-    $("appShell").classList.toggle("dock-closed", !state.dockOpen);
-    $("appShell").classList.toggle("dock-wide", state.dockOpen && state.dockWide);
+    splitView.sync();
+    if (!state.dockOpen) {
+      $("dockContent").replaceChildren();
+      return;
+    }
 
     const rt = engine.getRuntime(state.activeSessionId);
     const sq = state.sideQuestions.find((q) => q.id === state.activeBtwId) || state.sideQuestions[0];
-    const tabs = [
-      { id: "review", label: "审查", badge: "+42" },
-      { id: "editor", label: "微调" },
-      { id: "terminal", label: "终端" },
-      { id: "btw", label: sq ? `旁路:${sq.title.slice(0, 4)}` : "旁路" },
-      { id: "subagent", label: "子代理", badge: rt.subagents.some((s) => s.status === "running") ? "●" : "" },
-      { id: "plan", label: "计划" },
-    ];
-    $("dockTabs").innerHTML = tabs
-      .map((t) => `<button class="dock-tab ${state.dockTab === t.id ? "active" : ""}" data-dock-tab="${t.id}">${t.label}${t.badge ? ` <span class="mono faint">${t.badge}</span>` : ""}</button>`)
-      .join("");
-    $("dockTabs").querySelectorAll("[data-dock-tab]").forEach((b) => {
-      b.onclick = () => { state.dockTab = b.dataset.dockTab; renderRightDock(); };
-    });
-
-    if (state.dockTab === "review") {
-      $("dockContent").innerHTML = PanelViews.renderDockReview(state, DATA);
-      $("reviewViewSel").onchange = (e) => { state.reviewView = e.target.value; renderRightDock(); };
-      const c = $("clearTurnFilterBtn"); if (c) c.onclick = () => { state.turnFilterActive = false; renderRightDock(); };
-      const cm = $("gitCommitBtn"); if (cm) cm.onclick = () => showToast("已提交未提交视图中已暂存的变更（S1-07）");
-      $("dockContent").querySelectorAll("[data-edit-file]").forEach((b) => { b.onclick = () => { state.editorFile = b.dataset.editFile; state.dockTab = "editor"; renderRightDock(); }; });
-      $("dockContent").querySelectorAll("[data-stage-file]").forEach((b) => { b.onclick = () => showToast(`已切换 ${b.dataset.stageFile} 暂存状态`); });
-      $("dockContent").querySelectorAll("[data-discard-file]").forEach((b) => { b.onclick = () => showToast(`已提示确认丢弃工作区修改：${b.dataset.discardFile}`); });
-    } else if (state.dockTab === "editor") {
-      $("dockContent").innerHTML = PanelViews.renderDockEditor(state);
-      $("backToDiffBtn").onclick = () => { state.dockTab = "review"; renderRightDock(); };
-      $("saveFileBtn").onclick = () => { state.editorContent = $("codeEditorArea").value; showToast(`已保存 ${state.editorFile}`); };
+    if (!dock.render(rt)) return;
+    if (state.dockTab === "review" || state.dockTab === "editor") {
+      review.render();
     } else if (state.dockTab === "terminal") {
-      $("dockContent").innerHTML = PanelViews.renderDockTerminal();
+      $("dockContent").innerHTML = PanelViews.renderDockTerminal(findSession(state.activeSessionId).session, review.files());
     } else if (state.dockTab === "btw") {
       $("dockContent").innerHTML = PanelViews.renderDockBtw(state);
       const jumpBtn = $("jumpBtwOriginBtn");
-      if (jumpBtn) jumpBtn.onclick = () => showToast("已高亮定位回原对话发起轮次");
+      if (jumpBtn) jumpBtn.onclick = () => {
+        state.dockOpen = false;
+        renderAll();
+        state.scrollPinned = false;
+        const node = $("chatColumn").querySelector(`[data-block-id="${sq.originId || "u-0"}"]`);
+        if (node) { node.scrollIntoView({ block: "center" }); node.querySelector("button")?.focus({ preventScroll: true }); }
+        else showToast("原轮次已不在当前记录中");
+      };
       const newBtn = $("newBtwHintBtn");
-      if (newBtn) newBtn.onclick = () => { state.composerText = "/btw "; renderStageBody(); $("chatInput")?.focus(); };
+      if (newBtn) newBtn.onclick = () => {
+        if (state.composerText.trim()) { showToast("请先处理输入区的草稿"); return; }
+        state.composerText = "/btw ";
+        state.dockOpen = false;
+        renderAll();
+        $("chatInput")?.focus();
+      };
       const delBtn = $("deleteBtwBtn");
       if (delBtn) delBtn.onclick = () => {
         state.sideQuestions = state.sideQuestions.filter((q) => q.id !== state.activeBtwId);
-        state.activeBtwId = state.sideQuestions[0]?.id || "";
-        renderRightDock();
+        dock.closeCurrent();
       };
       const sendFollow = () => {
         const inp = $("btwFollowUpInput");
@@ -1169,25 +1018,33 @@
         if (target) {
           const item = { q: txt, a: "", streaming: true };
           target.followUps.push(item);
+          target.draft = "";
           renderRightDock();
+          $("btwFollowUpInput").focus();
+          const sc = document.querySelector(".btw-drawer-body");
+          sc.scrollTop = sc.scrollHeight;
           streamBtwText(target, `旁路追问已流式响应：「${txt}」——全程隔离在独立旁路线程，主会话上下文零污染。`, item);
         }
       };
       const fBtn = $("sendBtwFollowUpBtn");
       if (fBtn) fBtn.onclick = sendFollow;
       const fInp = $("btwFollowUpInput");
-      if (fInp) fInp.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendFollow(); } };
+      if (fInp) {
+        fInp.value = sq.draft || "";
+        fInp.oninput = () => { sq.draft = fInp.value; };
+        fInp.onkeydown = (e) => { if (!e.isComposing && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendFollow(); } };
+      }
     } else if (state.dockTab === "subagent") {
       $("dockContent").innerHTML = PanelViews.renderDockSubagent(state, DATA, rt);
       $("dockContent").querySelectorAll("[data-switch-subagent]").forEach((b) => {
         b.onclick = () => { state.activeSubagentId = b.dataset.switchSubagent; renderRightDock(); };
       });
     } else {
-      $("dockContent").innerHTML = PanelViews.renderDockPlan(state, DATA);
+      $("dockContent").innerHTML = PanelViews.renderDockPlan(state, rt.blocks.find((b) => b.kind === "plan_doc"), rt.pendingUi?.kind === "plan_confirm");
       const ap = $("approvePlanFromDockBtn");
-      if (ap) ap.onclick = () => { engine.resolvePendingUi({ summary: "已在右侧审阅抽屉批准实施计划" }); };
+      if (ap) ap.onclick = () => $("confirmExecPlanBtn").click();
       $("dockContent").querySelectorAll("[data-add-note]").forEach((btn) => {
-        btn.onclick = () => { state.planNotes[btn.dataset.addNote] = "批注：请确保异常断连标 outcome_unknown，严禁自动重放定时任务。"; renderRightDock(); };
+        btn.onclick = () => workspace.annotate(btn.dataset.addNote);
       });
     }
   }
@@ -1195,11 +1052,20 @@
   function openModal(html, compact = false) {
     $("modalShell").classList.toggle("compact", compact);
     $("modalShell").innerHTML = html;
+    if ($("modalBackdrop").classList.contains("hidden")) returnFocus = document.activeElement;
     $("modalBackdrop").classList.remove("hidden");
+    $("appShell").inert = true;
+    $("modalShell").querySelector("button:not([disabled]), input, textarea")?.focus();
   }
-  function closeModal() { $("modalBackdrop").classList.add("hidden"); }
+  function closeModal() {
+    $("modalBackdrop").classList.add("hidden");
+    $("appShell").inert = false;
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    returnFocus = null;
+  }
 
-  function openRewindModal(isPreImport) {
+  function openRewindModal(isPreImport, turn = 1) {
+    if (engine.getRuntime(state.activeSessionId).pendingUi) { showToast("请先处理当前待办"); return; }
     openModal(
       `<div style="padding:18px 20px;display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -1208,8 +1074,7 @@
         </div>
         <div class="dim" style="font-size:12.5px">保留此消息之前的对话状态，回退本消息及其所有后续轮次。不重写 Git 历史，不撤销外部命令副作用。</div>
         <div class="card" style="padding:10px 12px;font-size:12px">
-          <div style="font-weight:500;margin-bottom:6px">受影响文件（2 个）</div>
-          <div class="mono dim">• src/daemon/session-lock.ts (+28 -6)<br/>• src/worker/artifact-spiller.ts (+14 -6)</div>
+          <div>将撤回第 ${turn} 轮及之后的对话。原型只演示快照选择，不修改实际文件。</div>
         </div>
         <label style="display:flex;align-items:flex-start;gap:8px;font-size:12.5px;${isPreImport ? "opacity:0.55;cursor:not-allowed" : "cursor:pointer"}">
           <input type="checkbox" ${isPreImport ? "disabled" : "checked"} style="margin-top:3px" />
@@ -1228,7 +1093,13 @@
     );
     $("closeModalBtn").onclick = closeModal;
     $("cancelRewindBtn").onclick = closeModal;
-    $("confirmRewindBtn").onclick = () => { closeModal(); showToast(isPreImport ? "已撤回对话上下文（磁盘未改动）" : "已按 OMP 活动节点撤回对话并还原文件"); };
+    $("confirmRewindBtn").onclick = () => {
+      const restore = $("modalShell").querySelector("input").checked;
+      closeModal();
+      engine.rewind(turn);
+      renderAll();
+      showToast(restore ? "已撤回并移除本轮演示快照" : "已撤回对话，工作区不变");
+    };
   }
 
   function openForkModal(turnNum) {
@@ -1254,7 +1125,11 @@
     );
     $("closeModalBtn").onclick = closeModal;
     $("cancelForkBtn").onclick = closeModal;
-    $("confirmForkBtn").onclick = () => { closeModal(); showToast("已在 GUI 独立会话目录生成分叉新会话"); };
+    $("confirmForkBtn").onclick = () => {
+      const ownTree = $("modalShell").querySelectorAll("input")[1].checked;
+      closeModal();
+      workspace.fork(turnNum, ownTree);
+    };
   }
 
   function openImportModal() {
@@ -1279,7 +1154,7 @@
       true,
     );
     $("closeModalBtn").onclick = closeModal;
-    $("doImportBtn").onclick = () => { closeModal(); switchSession("sess-imported"); showToast("已只读拷贝至 GUI 独立目录并生成全新 sessionId"); };
+    $("doImportBtn").onclick = () => { closeModal(); switchSession("sess-imported"); showToast("已打开只读导入示例，原文件不受影响"); };
   }
 
   function openWorkerPoolModal() {
@@ -1304,7 +1179,7 @@
 
   function openSettingsModal() {
     const tabs = [
-      { id: "input", label: "输入与队列 (Input Box)" },
+      { id: "input", label: "输入与队列" },
       { id: "appearance", label: "外观与粒子流光" },
       { id: "models", label: "模型与登录 (/login)" },
       { id: "secrets", label: "密钥管理 (/secrets)" },
@@ -1314,21 +1189,21 @@
     let body = "";
     if (state.settingsTab === "input") {
       body = `
-        <h3 style="margin:0">Input Box（输入与运行中队列行为）</h3>
+        <h3 style="margin:0">输入与队列</h3>
         <div class="card">
           <div class="card-row">
             <div>
-              <strong>Queued messages</strong>
-              <div class="dim" style="font-size:12px">设置任务运行期间发送新消息的默认行为：排队追问（Follow-up）或立即插话（Steer）</div>
+              <strong>运行中发送消息</strong>
+              <div class="dim" style="font-size:12px">等本轮结束再发送，或立即改变执行方向。</div>
             </div>
             <div class="seg-pill">
-              <button class="seg-opt ${state.settings.queuedMessages === "queue" ? "active" : ""}" data-set-queued="queue">Queue</button>
-              <button class="seg-opt ${state.settings.queuedMessages === "steer" ? "active" : ""}" data-set-queued="steer">Send Immediately</button>
+              <button class="seg-opt ${state.settings.queuedMessages === "queue" ? "active" : ""}" data-set-queued="queue">排队追问</button>
+              <button class="seg-opt ${state.settings.queuedMessages === "steer" ? "active" : ""}" data-set-queued="steer">立即插话</button>
             </div>
           </div>
           <div class="card-row">
             <div>
-              <strong>Send message</strong>
+              <strong>发送快捷键</strong>
               <div class="dim" style="font-size:12px">选择在聊天输入编辑框中触发发送消息的快捷键</div>
             </div>
             <div class="seg-pill">
@@ -1337,7 +1212,7 @@
             </div>
           </div>
         </div>
-        <div class="dim" style="font-size:12px">说明：当前底栏使用「变形主动作键」—— 运行且空草稿时显示 <code>■ 中止</code>，输入内容后严格按上方 <strong>Queued messages</strong> 设置切换为 <code>↳ 排队</code> 或 <code>⚡ 插话</code>。</div>`;
+        <div class="dim" style="font-size:12px">运行时，空草稿显示停止按钮。输入内容后，按钮会变为排队或插话。按 Shift+Enter 换行。</div>`;
     } else if (state.settingsTab === "appearance") {
       body = `
         <h3 style="margin:0">外观与全工作台 GPU 粒子流光</h3>
@@ -1350,7 +1225,7 @@
             </div>
           </div>
           <div class="card-row">
-            <div><strong>背景粒子与浅色光晕</strong><div class="dim" style="font-size:12px">深色全工作台 28,000 颗粒子波；浅色采用「纯静光晕无颗粒」</div></div>
+            <div><strong>月面与星尘</strong><div class="dim" style="font-size:12px">深色显示月面与 28,000 颗星尘，浅色仅保留静态光晕。</div></div>
             <div class="seg-pill">
               <button class="seg-opt ${state.particles === "vivid" ? "active" : ""}" data-set-particles="vivid">现象级</button>
               <button class="seg-opt ${state.particles === "subtle" ? "active" : ""}" data-set-particles="subtle">克制</button>
@@ -1372,7 +1247,7 @@
         <div class="card">
           <div class="card-row"><span><strong>Anthropic (Claude)</strong> · OAuth 已连接</span><span class="wt-chip mono">[REDACTED]</span></div>
           <div class="card-row"><span><strong>OpenAI Codex</strong> · OAuth 已连接</span><span class="wt-chip mono">[REDACTED]</span></div>
-          <div class="card-row"><span><strong>Google Gemini / Vertex</strong> · 未登录</span><button class="btn">OAuth 登录</button></div>
+          <div class="card-row"><span><strong>Google Gemini / Vertex</strong> · 未登录</span><span class="dim">演示不发起授权</span></div>
         </div>`;
     } else if (state.settingsTab === "secrets") {
       body = `
@@ -1390,7 +1265,7 @@
         </div>
         <div class="card">
           <div class="card-row"><span>全局配置文件</span><span class="mono dim">~/.omp/agent/config.yml</span></div>
-          <div class="card-row"><span>项目覆盖文件</span><button class="micro-btn">在轻量编辑器打开 .omp/config.yml</button></div>
+          <div class="card-row"><span>项目覆盖文件</span><span class="mono dim">.omp/config.yml</span></div>
         </div>`;
     } else {
       body = `
@@ -1426,7 +1301,7 @@
         state.settings.queuedMessages = b.dataset.setQueued;
         openSettingsModal();
         renderStageBody();
-        showToast(state.settings.queuedMessages === "steer" ? "运行中输入将默认立即插话 (Steer)" : "运行中输入将默认排队追问 (Follow-up)");
+        showToast(state.settings.queuedMessages === "steer" ? "运行中发送将立即插话" : "运行中发送将排队追问");
       };
     });
     $("modalShell").querySelectorAll("[data-set-sendkey]").forEach((b) => {
@@ -1457,19 +1332,9 @@
   $("navEventsBtn").onclick = () => { state.navMode = "events"; state.dockOpen = false; state.overviewOpen = false; renderAll(); };
   $("openSettingsBtn").onclick = () => { state.settingsTab = "input"; openSettingsModal(); };
   $("workerPoolBtn").onclick = openWorkerPoolModal;
-  $("searchBtn").onclick = () => showToast("快捷键 Ctrl+K 可全局检索项目、会话与文件路径");
-  $("replayStreamBtn").onclick = () => {
-    state.playbackBarHidden = false;
-    switchSession(state.activeSessionId, true);
-  };
-  $("overviewBtn").onclick = () => { state.overviewOpen = !state.overviewOpen; renderHeaderAndOverview(); renderStageBody(); };
-  $("toggleDockBtn").onclick = () => {
-    state.dockOpen = !state.dockOpen;
-    state.overviewOpen = !state.dockOpen;
-    renderAll();
-  };
-  $("dockCloseBtn").onclick = () => { state.dockOpen = false; state.overviewOpen = true; renderAll(); };
-  $("dockExpandBtn").onclick = () => { state.dockWide = !state.dockWide; renderRightDock(); };
+  navigation.bind();
+  $("overviewBtn").onclick = () => { state.overviewOpen = !state.overviewOpen; state.dockOpen = false; renderAll(); };
+  $("toggleDockBtn").onclick = () => { state.dockOpen = !state.dockOpen; state.overviewOpen = false; renderAll(); };
   $("pendingBannerBtn").onclick = () => switchSession($("pendingBannerBtn").dataset.targetSess || "sess-approval");
   $("modalBackdrop").onclick = (e) => { if (e.target === $("modalBackdrop")) closeModal(); };
 

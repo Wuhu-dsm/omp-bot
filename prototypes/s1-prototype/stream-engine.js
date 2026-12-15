@@ -9,7 +9,6 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
   let activeSessionId = "sess-basic";
   let timerId = null;
   let rafId = null;
-  let tickTimerId = null;
   let elapsedIntervalId = null;
   let runGen = 0;
 
@@ -57,7 +56,6 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
     runGen++;
     if (timerId) { clearTimeout(timerId); timerId = null; }
     if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
-    if (tickTimerId) { clearInterval(tickTimerId); tickTimerId = null; }
     if (elapsedIntervalId) { clearInterval(elapsedIntervalId); elapsedIntervalId = null; }
   }
 
@@ -305,12 +303,13 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
         rt.backgroundPending = { targetSessionId: step.targetSessionId, label: step.label };
         break;
       case "extension_ui":
-        rt.pendingUi = { kind: step.kind, payload: step.payload, stepIdx: rt.stepIdx };
+        rt.pendingUi = { kind: step.kind, payload: step.payload, draft: {} };
+        rt.stageLabel = { ask: "选择方案 · 1/3", form: "确认参数 · 2/3", approve: "审批命令 · 3/3", plan_confirm: "等待确认计划", outcome_unknown: "已冻结 · 请核对磁盘" }[step.kind];
         rt.playback = "blocked";
         rt.runState = step.kind === "outcome_unknown" ? "unknown" : "pending";
         break;
       case "turn_diff":
-        rt.blocks.push({ id: `td-${rt.stepIdx}`, kind: "turn_diff", turnNum: step.turnNum, filesCount: step.filesCount, add: step.add, del: step.del });
+        rt.blocks.push({ ...step, id: `td-${rt.stepIdx}`, kind: step.type, cwd: findSessionMeta(rt.sessionId).session.cwd });
         break;
       case "telemetry":
         rt.telemetry = { ...rt.telemetry, ...step };
@@ -320,6 +319,7 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
         break;
       case "agent_end":
         collapsePreviousActive(rt, null);
+        rt.queue.liveSteered = [];
         rt.activeBlockId = null;
         rt.playback = "done";
         rt.runState = "idle";
@@ -348,7 +348,7 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
     }
 
     const step = rt.scenario.steps[rt.stepIdx];
-    if (step.stageLabel) rt.stageLabel = step.stageLabel;
+    rt.stageLabel = step.stageLabel || step.intent || ({ thinking: "正在思考", text: "正在回复", image: "正在生成图表", turn_diff: "正在整理变更" })[step.type] || rt.stageLabel;
 
     const advance = (waitMs = 220) => {
       if (myGen !== runGen || rt.playback !== "playing") return;
@@ -665,9 +665,7 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
 
   function startOrResume(sessionId, restart = false) {
     activeSessionId = sessionId;
-    if (restart) {
-      runtimes.set(sessionId, createEmptyRuntime(sessionId));
-    }
+    if (restart && !getRuntime(sessionId).pendingUi) runtimes.set(sessionId, createEmptyRuntime(sessionId));
     const rt = getRuntime(sessionId);
     clearTimers();
     rt.hasInitialized = true;
@@ -694,6 +692,13 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
     const rt = getRuntime(sessionId);
     clearTimers();
     if (!rt.hasInitialized) {
+      const snapshot = findSessionMeta(sessionId).session.snapshot;
+      if (snapshot) {
+        Object.assign(rt, structuredClone(snapshot), { hasInitialized: true, playback: "done", stageLabel: "已分叉" });
+        syncSessionSummaryStatus(rt);
+        onUpdate({ reason: "enter", sessionId });
+        return;
+      }
       if (rt.scenario.autoPlayOnEnter) {
         startOrResume(sessionId, true);
         return;
@@ -742,97 +747,26 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
     onUpdate({ reason: "speed", sessionId: activeSessionId });
   }
 
-  function jumpNextKeyframe() {
-    const rt = getRuntime(activeSessionId);
-    clearTimers();
-    if (rt.playback === "blocked") {
-      onToast("当前正停在人工阻塞卡，请先处理停驻区交互");
-      return;
-    }
-    while (rt.stepIdx < rt.scenario.steps.length) {
-      const step = rt.scenario.steps[rt.stepIdx];
-      applyStepInstant(rt, step);
-      rt.stepIdx += 1;
-      if (step.type === "extension_ui" || step.keyframe) break;
-    }
-    if (rt.playback !== "blocked" && rt.stepIdx >= rt.scenario.steps.length) {
-      rt.playback = "done";
-      rt.runState = "idle";
-    } else if (rt.playback !== "blocked") {
-      rt.playback = "paused";
-      rt.stageLabel = rt.scenario.steps[rt.stepIdx - 1]?.stageLabel || "已跳至关键节点";
-    }
-    syncSessionSummaryStatus(rt);
-    onUpdate({ reason: "jump", sessionId: activeSessionId });
-  }
-
-  function jumpToEnd() {
-    const rt = getRuntime(activeSessionId);
-    clearTimers();
-    if (rt.pendingUi) {
-      resolvePendingUi({ autoResolved: true, summary: "已按默认推荐自动结算" }, true);
-    }
-    while (rt.stepIdx < rt.scenario.steps.length) {
-      const step = rt.scenario.steps[rt.stepIdx];
-      applyStepInstant(rt, step);
-      rt.stepIdx += 1;
-      if (step.type === "extension_ui") {
-        resolvePendingUi({ autoResolved: true, summary: "已按默认推荐完成核对" }, true);
-      }
-    }
-    rt.playback = "done";
-    rt.runState = "idle";
-    rt.stageLabel = "演播已直达终态";
-    syncSessionSummaryStatus(rt);
-    onUpdate({ reason: "done", sessionId: activeSessionId });
-  }
-
-  function resolvePendingUi(resolution, silent = false) {
-    const rt = getRuntime(activeSessionId);
-    if (!rt.pendingUi) return;
-    const { kind } = rt.pendingUi;
-    rt.pendingUi = null;
-    rt.blocks.push({
-      id: `rcpt-${Date.now()}`,
-      kind: "receipt",
-      uiKind: kind,
-      summary: resolution.summary || "已确认",
-    });
-    if (!silent) {
-      rt.playback = "playing";
-      rt.runState = "running";
-      rt.stageLabel = "收到回执，继续执行";
+  const playback = window.createOmpPlayback({
+    current: () => getRuntime(activeSessionId),
+    clearTimers, applyStepInstant, consume: finishTurnOrConsumeFollowUp,
+    publish(rt, reason) {
+      syncSessionSummaryStatus(rt);
+      onUpdate({ reason, sessionId: rt.sessionId });
+    },
+    run(rt) {
       syncSessionSummaryStatus(rt);
       ensureElapsedTicker(rt);
-      onUpdate({ reason: "resolved", sessionId: activeSessionId });
+      onUpdate({ reason: "resolved", sessionId: rt.sessionId });
       runNextStep(rt);
-    }
-  }
-
-  function abortCurrentRun() {
-    const rt = getRuntime(activeSessionId);
-    if (rt.playback !== "playing" && rt.playback !== "paused") return;
-    clearTimers();
-    for (const blk of rt.blocks) {
-      if (blk.streaming) blk.streaming = false;
-    }
-    rt.blocks.push({
-      id: `aborted-${Date.now()}`,
-      kind: "aborted",
-      message: "已收到用户中止请求（error: aborted），保留当前半截输出，随时可续跑或撤回。",
-    });
-    rt.playback = "aborted";
-    rt.runState = "idle";
-    rt.stageLabel = "已人工中止";
-    syncSessionSummaryStatus(rt);
-    onUpdate({ reason: "aborted", sessionId: activeSessionId });
-    onToast("已优雅中止当前任务并保留在途输出");
-  }
+    },
+  });
 
   function submitUserMessage(text, options = {}) {
     const clean = text.trim();
     if (!clean) return;
     const rt = getRuntime(activeSessionId);
+    if (rt.pendingUi) return;
     const settings = getSettings();
     const isBusy = rt.playback === "playing" || rt.playback === "paused";
 
@@ -841,13 +775,13 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
       if (mode === "steer") {
         clearTimers();
         for (const blk of rt.blocks) if (blk.streaming) blk.streaming = false;
-        rt.queue.liveSteered.push({ id: `st-${Date.now()}`, text: clean });
-        onToast("⚡ 已立即插话（Steer）并切换执行方向");
+        rt.queue.liveSteered = [{ id: `st-${Date.now()}`, text: clean }];
+        onToast("已插话，按新指令继续");
         appendDynamicFollowUpTurn(rt, clean, "插话改向");
       } else {
         rt.queue.followUp.push({ id: `fu-${Date.now()}`, text: clean });
         onUpdate({ reason: "queue", sessionId: activeSessionId });
-        onToast("↳ 已加入排队追问（Follow-up），当前回合结束后自动投递");
+        onToast("已排队，本轮结束后自动发送");
       }
       return;
     }
@@ -864,7 +798,7 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
   function promoteFollowUpToSteer(id) {
     const rt = getRuntime(activeSessionId);
     const item = rt.queue.followUp.find((q) => q.id === id);
-    if (!item) return;
+    if (!item || rt.pendingUi) return;
     rt.queue.followUp = rt.queue.followUp.filter((q) => q.id !== id);
     submitUserMessage(item.text, { forceMode: "steer" });
   }
@@ -877,18 +811,6 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
     if (blk) blk.collapsed = !isOpen;
   }
 
-  function resetAllRuntimeForWelcomeLaunch(sessionId, promptText) {
-    activeSessionId = sessionId;
-    const rt = createEmptyRuntime(sessionId);
-    rt.hasInitialized = true;
-    rt.scenario = {
-      ...rt.scenario,
-      steps: rt.scenario.steps.map((st, i) => (i === 0 && st.type === "user_msg" ? { ...st, text: promptText } : st)),
-    };
-    runtimes.set(sessionId, rt);
-    startOrResume(sessionId, false);
-  }
-
   return {
     getRuntime,
     getSpeed: () => speed,
@@ -898,14 +820,10 @@ window.createOmpStreamEngine = function createOmpStreamEngine({ DATA, SCENARIOS,
     pausePlayback,
     resumePlayback,
     togglePlayPause,
-    jumpNextKeyframe,
-    jumpToEnd,
-    resolvePendingUi,
-    abortCurrentRun,
+    ...playback,
     submitUserMessage,
     dropFollowUp,
     promoteFollowUpToSteer,
     togglePinBlock,
-    resetAllRuntimeForWelcomeLaunch,
   };
 };

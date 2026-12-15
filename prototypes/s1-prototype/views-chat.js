@@ -6,7 +6,7 @@ window.OmpChatViews = {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   },
 
   formatRichText(str) {
@@ -74,23 +74,14 @@ window.OmpChatViews = {
         <div class="composer-wrap" style="width:100%;max-width:720px">
           <div class="composer-shell shimmer-armed">
             <div class="composer-inner">
-              <textarea class="composer-input" id="welcomeInput" placeholder="输入开发任务（${sendKeyHint}），@ 引用文件或上下文，键入 / 唤起命令菜单…"></textarea>
+              <textarea class="composer-input" id="welcomeInput" placeholder="描述开发任务，${sendKeyHint}…" aria-label="新会话任务">${this.esc(state.welcomeDraft)}</textarea>
               <div class="composer-bar">
                 <div class="composer-left">
                   <button class="icon-btn sm" id="welcomeAttachBtn" title="附加文件或上下文">＋</button>
                   <span class="perm-label">自动放行</span>
                 </div>
                 <div class="composer-right">
-                  <span class="ring-pill mono" title="新会话上下文 0 / 200K · 累计 0 tokens · $0.00">
-                    <svg class="ring-svg" viewBox="0 0 16 16">
-                      <circle class="ring-track" cx="8" cy="8" r="6" />
-                      <circle class="ring-prog" cx="8" cy="8" r="6" stroke="var(--prism-violet)" stroke-dasharray="37.70" stroke-dashoffset="36.90" />
-                    </svg>
-                    <span>0%</span>
-                    <span class="ring-sep">·</span>
-                    <span class="ring-cost">$0.00</span>
-                  </span>
-                  <span class="model-meta"><span class="mono">claude-opus-4-7</span> <em class="think-accent">深度思考</em></span>
+                  <button class="model-trigger" id="modelTrigger" aria-haspopup="dialog" aria-expanded="false"></button>
                   <button class="send-prism-btn" id="welcomeSendBtn" title="发送并按需拉起受管 Worker (${sendKeyHint})">↑</button>
                 </div>
               </div>
@@ -105,7 +96,7 @@ window.OmpChatViews = {
       return `
         <div class="turn-empty-hint" data-empty-hint="1">
           <span class="pulse-dot prism"></span>
-          <span>正在连接受管 Worker 并初始化事件流…</span>
+          <span>${rt.playback === "done" ? "已撤回，在下方输入新的指令" : "正在准备会话…"}</span>
         </div>`;
     }
 
@@ -119,11 +110,11 @@ window.OmpChatViews = {
       ? `<div class="assistant-head live-session-head" data-live-head="1">
            <span class="pi-avatar">π</span>
            <span>omp-bot · <strong class="mono" data-elapsed-el>${rt.elapsedSec}s</strong></span>
-           <span class="wt-chip mono" data-stage-el>${this.esc(rt.stageLabel)}</span>
+           <span class="wt-chip" data-stage-el>${rt.pendingUi ? "待处理" : rt.playback === "paused" ? "已暂停" : "演示中"}</span>
          </div>`
       : `<div class="assistant-head live-session-head" data-live-head="1">
            <span class="pi-avatar">π</span>
-           <span>omp-bot · ${rt.playback === "aborted" ? "已人工中止" : "已完成"}</span>
+           <span>omp-bot · ${this.esc(rt.stageLabel)}</span>
            <span class="wt-chip mono" data-stage-el>${rt.elapsedSec > 0 ? rt.elapsedSec + "s" : "已归档"}</span>
          </div>`;
   },
@@ -139,14 +130,16 @@ window.OmpChatViews = {
     if (blk.kind === "text") return `text:${blk.streaming ? 1 : 0}`;
     if (blk.kind === "subagents") return `sub:${rt.subagents.map((s) => `${s.id}:${s.status}:${s.log.length}:${s.elapsed}`).join("|")}`;
     if (blk.kind === "agent_pause") return `pause:${blk.resolved ? 1 : 0}`;
+    if (blk.interrupted) return "interrupted";
     if (blk.kind === "ttsr") return `ttsr:${blk.phase}`;
     if (blk.kind === "retry") return `retry:${blk.phase}`;
     if (blk.kind === "compaction") return `cmp:${blk.phase}`;
-    if (blk.kind === "plan_doc") return `plan:${JSON.stringify(rt.sessionId)}`;
+    if (blk.kind === "plan_doc") return `plan:${blk.revision || ""}:${blk.noteVersion || 0}`;
     return blk.kind;
   },
 
   _renderBlock(blk, state, rt, DATA) {
+    if (blk.interrupted) return `<div class="event-pill-bar" data-block-id="${blk.id}">已中止 · ${this.esc(blk.goodReplacementText || blk.badStreamText || blk.reason || "压缩未完成")}</div>`;
     switch (blk.kind) {
       case "user":
         return `
@@ -166,7 +159,7 @@ window.OmpChatViews = {
         return `
           <div class="thinking-box collapsible-card turn-enter ${blk.streaming ? "is-streaming" : ""}" data-block-id="${blk.id}" data-collapsible="thinking" data-open="${isOpen ? "true" : "false"}">
             <button type="button" class="collapsible-head" aria-expanded="${isOpen ? "true" : "false"}">
-              <span class="mono" style="color:var(--prism-violet)">✦ ${blk.streaming ? "深度思考中…" : `思考过程（thinking_end · ${blk.durationSec}s）`}</span>
+              <span class="mono" style="color:var(--prism-violet)">✦ ${blk.streaming ? "深度思考中…" : `思考过程 · ${blk.durationSec} 秒`}</span>
               <span class="faint collapse-hint">${isOpen ? "点击收起" : "点击展开推演"}</span>
             </button>
             <div class="collapsible-body">
@@ -187,8 +180,7 @@ window.OmpChatViews = {
               </div>
               <div class="dim mono" style="font-size:11px">${this.esc(blk.spill.sha)} · ${this.esc(blk.spill.preview)}</div>
               <div style="display:flex;gap:6px">
-                <button class="micro-btn" data-inspect-artifact="${blk.id}">分页查看前 4 KB</button>
-                <button class="micro-btn" data-verify-sha="${blk.id}">校验 SHA-256</button>
+                <button class="micro-btn" data-inspect-artifact="${blk.id}">查看输出与摘要</button>
               </div>
             </div>`;
         }
@@ -222,7 +214,7 @@ window.OmpChatViews = {
           <div class="image-artifact-card turn-enter" data-block-id="${blk.id}">
             <div class="image-card-head">
               <span class="mono" style="color:var(--prism-cyan-ink);font-weight:600">▣ ${this.esc(blk.title)}</span>
-              <span class="wt-chip mono">image_end</span>
+              <span class="wt-chip mono">性能图表</span>
             </div>
             <svg viewBox="0 0 420 112" class="bench-chart-svg" role="img" aria-label="投影延迟对比图表">
               <text x="12" y="26" fill="currentColor" font-size="11" opacity="0.72">合批前 10k 事件投影</text>
@@ -264,7 +256,7 @@ window.OmpChatViews = {
                   </div>
                   <span class="dim mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${this.esc(sub.log[sub.log.length - 1] || sub.summary)}</span>
                 </div>
-                <span class="faint mono" style="font-size:11px;margin-left:auto">${sub.status === "running" ? "运行中 · " + sub.elapsed : "已完成 · " + sub.elapsed}</span>
+                <span class="faint mono" style="font-size:11px;margin-left:auto">${sub.status === "running" ? "运行中" : sub.status === "stopped" ? "已中止" : "已完成"} · ${sub.elapsed}</span>
               </button>`,
               )
               .join("")}
@@ -326,14 +318,14 @@ window.OmpChatViews = {
         if (blk.phase === "done") {
           return `
             <div class="event-pill-bar turn-enter" data-block-id="${blk.id}">
-              <span class="mono" style="color:var(--amber);font-weight:600">↻ retry_fallback_applied → model_changed</span>
+              <span class="mono" style="color:var(--amber);font-weight:600">已切换备用模型</span>
               <span class="dim">主模型 <code>${this.esc(blk.fromModel)}</code> 限流，已平滑降级切换至 <code>${this.esc(blk.toModel)}</code> 并续跑成功。</span>
             </div>`;
         }
         return `
           <div class="retry-live-card turn-enter" data-block-id="${blk.id}">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <span class="mono" style="color:var(--amber);font-weight:600">↻ auto_retry_start · ${this.esc(blk.reason)}</span>
+              <span class="mono" style="color:var(--amber);font-weight:600">正在退避 · ${this.esc(blk.reason)}</span>
               <span class="mono" style="font-weight:600" data-retry-sec="${blk.id}">${blk.remainingSec.toFixed(1)}s 后自动回退</span>
             </div>
             <div class="retry-track"><div class="retry-fill" data-retry-fill="${blk.id}" style="width:${pct}%"></div></div>
@@ -367,6 +359,7 @@ window.OmpChatViews = {
               </div>
             </div>
             <h2 class="plan-doc-title">${this.esc(blk.title)}</h2>
+            ${blk.revision ? `<div class="plan-note">修订要求：${this.esc(blk.revision)}</div>` : ""}
             ${blk.blocks
               .map(
                 (b) => `
@@ -424,8 +417,8 @@ window.OmpChatViews = {
       case "receipt":
         return `
           <div class="settled-receipt turn-enter" data-block-id="${blk.id}">
-            <span class="sub-done-check" style="width:15px;height:15px;font-size:9px">✓</span>
-            <span><strong>已决回执：</strong>${this.esc(blk.summary)}</span>
+            <span class="mono">${blk.stopped ? "■" : "✓"}</span>
+            <span>${this.esc(blk.summary)}</span>
           </div>`;
 
       case "aborted":
@@ -434,7 +427,7 @@ window.OmpChatViews = {
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               <span style="color:var(--diff-del-fg);font-weight:600">■ 执行已人工中止（error: aborted）</span>
               <div style="display:flex;gap:6px">
-                <button class="micro-btn" data-replay-curr="1">↺ 重新运行本轮</button>
+                <button class="micro-btn" data-replay-curr="1">↺ 重新演示</button>
                 <button class="micro-btn" data-rewind="normal">↺ 撤回到此轮前</button>
               </div>
             </div>
@@ -442,11 +435,7 @@ window.OmpChatViews = {
           </div>`;
 
       case "turn_diff":
-        return `
-          <div class="turn-diff-bar turn-enter" data-block-id="${blk.id}">
-            <span>第 ${blk.turnNum} 轮改动 <strong>${blk.filesCount}</strong> 个文件 <span class="diff-stat mono"><em class="add">+${blk.add}</em> <em class="del">-${blk.del}</em></span> · 已记录桌面轮次快照</span>
-            <button class="review-jump-btn" data-jump-turn-review="${blk.turnNum}">审查本轮改动 →</button>
-          </div>`;
+        return window.renderOmpTurnDiff(blk);
 
       case "divider":
         return `
@@ -466,7 +455,7 @@ window.OmpChatViews = {
     if (rt.queue.liveSteered.length > 0 || rt.queue.followUp.length > 0) {
       parts.push(`
         <div class="queue-strip">
-          <span class="mono" style="color:var(--prism-violet);font-weight:600">queue_update</span>
+          <span class="mono" style="color:var(--prism-violet);font-weight:600">消息队列</span>
           ${rt.queue.liveSteered.map((s) => `<span class="wt-chip queue-absorbed">⚡ 已吸收插话：「${this.esc(s.text)}」</span>`).join("")}
           ${rt.queue.followUp
             .map(
@@ -489,7 +478,7 @@ window.OmpChatViews = {
           <div class="pinned-card plan-exec-card dock-rise-in">
             <div class="pinned-card-head">
               <strong>${this.esc(payload.title)}</strong>
-              <button class="icon-btn sm" id="skipPlanBtn" title="暂不执行">✕</button>
+              <button class="micro-btn" id="skipPlanBtn">暂不执行</button>
             </div>
             <button class="plan-yes-row" id="confirmExecPlanBtn">
               <span class="plan-radio-dot"></span>
@@ -506,15 +495,15 @@ window.OmpChatViews = {
         parts.push(`
           <div class="pinned-card question-dock-card dock-rise-in">
             <div class="pinned-card-head">
-              <span class="dim" style="display:inline-flex;align-items:center;gap:6px"><span class="q-badge">?</span> <span>问题（ExtensionUIContext.askDialog）</span></span>
-              <button class="icon-btn sm" id="skipQuestionBtn" title="跳过问题">✕</button>
+              <span class="decision-title"><span class="decision-step">1 / 3</span>选择方案或自定义回复</span>
+              <button class="icon-btn sm" id="skipQuestionBtn" title="跳过并采用推荐方案">✕</button>
             </div>
             <div class="question-prompt-title">${this.esc(payload.prompt)}</div>
             <div class="question-option-list">
               ${payload.options
                 .map(
                   (txt, i) => `
-                <button class="question-option-row ${state.selectedQuestionOpt === i + 1 ? "selected" : ""}" data-q-opt="${i + 1}">
+                <button class="question-option-row" data-q-opt="${i + 1}">
                   <span class="q-num mono">${i + 1}</span>
                   <span>${this.esc(txt)}</span>
                 </button>`,
@@ -523,8 +512,8 @@ window.OmpChatViews = {
             </div>
             <div class="pinned-freeform-row">
               <span class="faint">✎</span>
-              <input class="pinned-text-input" id="customQuestionInput" placeholder="或自行撰写回复…" value="${this.esc(state.customQuestionText || "")}" />
-              <button class="btn sm-btn" id="skipQuestionBtn2">跳过</button>
+              <input class="pinned-text-input" id="customQuestionInput" placeholder="自定义回复…" />
+              <button class="btn sm-btn" id="skipQuestionBtn2">用推荐方案</button>
               <button class="btn btn-prism sm-btn" id="sendQuestionBtn">发送</button>
             </div>
           </div>`);
@@ -532,7 +521,7 @@ window.OmpChatViews = {
         parts.push(`
           <div class="pinned-card question-dock-card dock-rise-in">
             <div class="pinned-card-head">
-              <span style="font-weight:600">☷ ${this.esc(payload.title)}</span>
+              <span class="decision-title"><span class="decision-step">2 / 3</span>确认迁移演习参数</span>
               <button class="icon-btn sm" id="declineFormBtn" title="拒填并退回">✕</button>
             </div>
             <div class="form-grid">
@@ -557,9 +546,10 @@ window.OmpChatViews = {
         parts.push(`
           <div class="pinned-card approve-dock-card dock-rise-in">
             <div class="pinned-card-head">
-              <span style="font-weight:600">⚠ 工具执行审批（ExtensionUIContext.approve）</span>
+              <span class="decision-title"><span class="decision-step">3 / 3</span>允许执行迁移演习？</span>
               <span class="risk-tag">${this.esc(payload.risk)}</span>
             </div>
+            <div class="dim">${this.esc(rt.parameters)}</div>
             <div class="approval-cmd">${this.esc(payload.command)}</div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               <span class="dim mono" style="font-size:11.5px">目录：${this.esc(payload.cwd)}</span>
@@ -575,28 +565,18 @@ window.OmpChatViews = {
         parts.push(`
           <div class="pinned-card unknown-dock-card dock-rise-in">
             <div class="pinned-card-head">
-              <span style="color:var(--diff-del-fg);font-weight:600">⛔ 结果不明人工核对（outcome_unknown · ADR-001 §二.2 红线）</span>
+              <span style="color:var(--diff-del-fg);font-weight:600">连接中断，写入结果待确认</span>
               <span class="risk-tag" style="color:var(--diff-del-fg);border-color:rgba(244,63,94,0.45)">严禁自动重放写操作</span>
             </div>
             <div class="dim" style="font-size:12px">
               <code>${this.esc(payload.command)}</code>（租约 <span class="mono">epoch=${payload.leaseEpoch}</span>）：${this.esc(payload.reason)}
             </div>
             <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
-              <button class="btn sm-btn" id="inspectUnknownDiffBtn">打开右侧变更审查核对磁盘</button>
-              <button class="btn btn-prism sm-btn" id="resolveUnknownOkBtn">我已核对磁盘，标记已确认并继续</button>
+              <button class="btn sm-btn" id="inspectUnknownDiffBtn">查看磁盘变更</button>
+              <button class="btn btn-prism sm-btn" id="resolveUnknownOkBtn">已核对，解除写保护</button>
             </div>
           </div>`);
       }
-    } else if (rt.playback === "playing") {
-      // 运行中轻量状态浮标（不抢焦点）
-      const dotClass = rt.runState === "pause" ? "cyan" : "prism";
-      parts.push(`
-        <div class="working-pill-float">
-          <span class="pulse-dot ${dotClass}"></span>
-          <span class="mono" data-elapsed-el>${rt.elapsedSec}s</span>
-          <span class="faint">·</span>
-          <span>${this.esc(rt.stageLabel)}</span>
-        </div>`);
     }
 
     if (!parts.length) return "";
