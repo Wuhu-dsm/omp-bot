@@ -4,7 +4,9 @@
 
 ## 怎样使用
 
-在仓库根运行 `bun run verify:desktop:prompts`：只列出每组的输入文件、逐轮原话和用户操作，不打开窗口、不读取模型配置。完整题面以 [prompt-cases.mjs](../../apps/desktop/e2e/prompt-cases.mjs) 为准；编号每次生成，程序和手工走查共用同一份题面。
+手工发送直接打开[桌面端提示词](../prompts/README.md)，逐条复制，无需命令、变量替换或查看测试代码。手工版使用固定示例编号，读文件的两组使用[样例项目](../prompts/样例项目/)。
+
+在仓库根运行 `bun run verify:desktop:prompts` 只预览自动化本次生成的题面和操作，不打开窗口、不读取模型配置。自动化从同一份 Markdown 按场景标识读取 `text` 代码块作为消息，不发送操作说明；无语言标记的块是换版文件内容或拒绝说明。自动化对样例和消息中的同一编号做一致的随机替换，判据与审批策略单独维护在 [prompt-cases.mjs](../../apps/desktop/e2e/prompt-cases.mjs)。
 
 运行实测前用 Bun ≥ 1.4.4 执行 `bun run build:worker` 和 `bun run build:desktop`。`bun run verify:desktop:prompts --live` 使用真实模型，可能产生费用；附加场景名可单跑，如 `bun run verify:desktop:prompts --live sync`。沿用 `verify:desktop:live` 的本机 `OMP_BOT_AGENT_DIR`、`OMP_M0_PROVIDER` 和 `OMP_M0_MODEL_ID`。不得用离线结果替代。
 
