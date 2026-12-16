@@ -113,22 +113,21 @@ export const contracts = {
   '04-mixed-flow': {
     notes: '同样的两段正文与执行顺序；成功组默认收起，失败组默认展开。用时、项目路径和终态用量来自各自运行。',
     elements: [mixedBubble, firstProse, groupTitle('success-group', `${mixedTitle}[aria-expanded=false]`),
-      groupTitle('failure-group', `${mixedTitle}:has(strong:visible)`),
-      same('failure-count', `${mixedTitle} > strong:not([hidden])`, { match: ['height', 'fontSize', 'color'] }),
+      groupTitle('failure-group', `${mixedTitle}[aria-expanded=true]`),
       same('failed-command', `${commandRow('bash', 'error')} .tool-summary`, { match: ['x', 'height', 'fontSize'] })],
     regions: [region('first-prose', .24, [0, 0, 540, 26]), region('success-group', .24, [0, 0, 360, 33]),
       region('failure-group', .24, [0, 0, 360, 33])],
     order: ['bubble', 'success-group', 'first-prose', 'failure-group', 'failed-command'],
   },
   '04-mixed-expanded': {
-    notes: '点开成功组显示目录、文件片段、代码结构与命令；失败组手动收起后仍保留计数。',
+    notes: '点开成功组显示目录、文件片段、代码结构与命令；失败组手动收起后只保留标题。',
     elements: [mixedBubble, firstProse, same('sentence', firstProse.selector, {
       textBounds: true, match: ['x', 'width', 'height', 'fontSize', 'color'],
     }), groupTitle('success-group', `${mixedTitle}[aria-expanded=true]`),
       readLine('first-tool', readRow),
-      same('failure-count', `${mixedTitle}[aria-expanded=false] > strong:not([hidden])`, { match: ['height', 'fontSize', 'color'] })],
+      groupTitle('failure-group', `${mixedTitle}[aria-expanded=false]`)],
     regions: [region('sentence', .24), region('first-tool', .24, [0, 0, 280, 26])],
-    order: ['bubble', 'success-group', 'first-tool', 'first-prose', 'failure-count'],
+    order: ['bubble', 'success-group', 'first-tool', 'first-prose', 'failure-group'],
   },
   '05-tools-read-rows': {
     notes: '同一组显示目录、最短可区分的同名文件、结构、分段和网页；网页走回环 HTTP，具体主机和错误输出不同。',
