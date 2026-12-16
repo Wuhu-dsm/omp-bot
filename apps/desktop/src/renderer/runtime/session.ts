@@ -4,6 +4,7 @@ import type { Desktop, HostControlEvent } from '../../shared/desktop';
 import type { Answer, Chat, Draft, Request, Turn, UiResponseBody, Workbench } from '../model';
 import { message } from '../components/ui';
 import { reduceEvents } from './reduce';
+import { isBlockingRequest, settledNotice } from './attention';
 
 interface Run {
   /** 中止包括尚在初始化的首条命令。 */ stopped: boolean;
@@ -102,9 +103,10 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (ev.kind === 'ui_request') {
       if (ev.request.fireAndForget) {
         if (ev.request.method === 'notify' && ev.request.message) message.info(ev.request.message);
-      } else if (run && !run.stopped) {
+      } else if (run && !run.stopped && isBlockingRequest(ev) && !chat.requests.some(req => req.requestId === ev.requestId)) {
         flush(id, run);
         change(id, { requests: [...chat.requests, ev] });
+        if (!chat.requests.length) get().notifySession(id, 'request');
       }
       return;
     }
@@ -176,6 +178,10 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       update(id, t => ({ ...t, ended: t.ended ?? Date.now(), progress: undefined,
         error: run.stopped ? '已停止' : t.error }));
       change(id, { running: false, requests: [] });
+      // 下一条排队消息会同步追加新轮，先结算当前主请求。
+      const final = find(id);
+      const kind = settledNotice(run.stopped, final.blocked, final.turns!.at(-1)?.error);
+      if (kind) get().notifySession(id, kind);
       next(id);
     }
   }

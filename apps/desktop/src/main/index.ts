@@ -21,6 +21,7 @@ async function start() {
   if (!existsSync(workerExecutable)) throw new Error('未找到会话内核，请先运行 bun run build:worker');
   const host = createHostControlFacade({ agentDir, workerExecutable });
   Menu.setApplicationMenu(null);
+  if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId(process.execPath);
   const win = new BrowserWindow({
     title: 'omp-bot', width: 1392, height: 900, minWidth: 320, minHeight: 420,
     frame: false, show: false, focusable: !hidden, skipTaskbar: hidden, backgroundColor: '#070708',
@@ -34,11 +35,11 @@ async function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  const unsubscribe = bindDesktop(win, host, agentDir);
-  bindWindowLifecycle(win, () => {
+  const lifecycle = bindWindowLifecycle(win, () => {
     unsubscribe();
     return host.dispose();
   });
+  const unsubscribe = bindDesktop(win, host, agentDir, lifecycle);
   await win.loadFile(join(app.getAppPath(), 'dist/renderer/index.html'));
 }
 

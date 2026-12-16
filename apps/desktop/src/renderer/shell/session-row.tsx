@@ -85,6 +85,7 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
     <HoverCard.Trigger asChild>
       <div ref={row} className={`m2-session-row${chat.pinned ? ' is-pinned' : ''}${active ? ' active' : ''}${hoverOpen ? ' is-hovered' : ''}${menuOpen ? ' menu-open' : ''}`}
         data-session-row={chat.id} data-session-editing={editing ? '' : undefined} role={editing ? undefined : 'button'} tabIndex={editing ? -1 : 0} aria-current={active || undefined}
+        data-unread={chat.unread ? '' : undefined} aria-label={chat.unread && !editing ? `${chat.title}，有未读消息，${status}` : undefined}
         onClick={() => { if (!editing) go(chat.id, false); }}
         onKeyDown={event => {
           if (!editing && event.target === event.currentTarget && !event.nativeEvent.isComposing && (event.key === 'Enter' || event.key === ' ')) {
@@ -108,6 +109,7 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
             requestAnimationFrame(() => row.current?.focus());
           }} /> : <>
           <span className="m2-session-title">{chat.title}</span>
+          {chat.unread && <span className="session-unread" aria-hidden="true" />}
           <span className="m2-session-time">{recent(chat.updated, now)}</span>
         </>}
         <DropdownMenu.Root modal={false} open={menuOpen} onOpenChange={open => {

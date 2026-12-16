@@ -5,6 +5,8 @@ import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostContro
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
 
 export type Mode = 'steer' | 'followUp';
+/** 系统通知只接受事件类型，文案由主进程决定。 */
+export type SessionNotice = 'complete' | 'failed' | 'review' | 'request';
 export interface Preferences {
   /** 工作台配色。 */
   theme: 'dark' | 'light';
@@ -24,6 +26,8 @@ export interface Preferences {
   pinned: string[];
   /** 仅从列表隐藏，不删除文件。 */
   hidden: string[];
+  /** 存在未读回复的会话文件路径，不保存临时标识。 */
+  unread: string[];
 }
 export interface Repository {
   /** 分支或游离提交。 */
@@ -67,6 +71,10 @@ export interface Desktop {
     /** 关闭到系统托盘，保留工作台和运行中的任务。 */ close(): Promise<void>;
     /** 查询最大化状态。 */ isMaximized(): Promise<boolean>;
     /** 监听窗口状态。 */ onMaximized(cb: (maximized: boolean) => void): () => void;
+    /** 主窗口当前可见、未最小化且聚焦。 */ isForeground(): Promise<boolean>;
+    /** 只推送前台状态变化。 */ onForeground(cb: (value: boolean) => void): () => void;
+    /** 派发会话通知，传空值撤回。 */ setSessionNotice(tabId: string, kind: SessionNotice | null): Promise<void>;
+    /** 点击仍有效的通知时定位会话。 */ onSessionNoticeClick(cb: (tabId: string) => void): () => void;
   };
   /** 冷态阅读，不启动内核。 */
   cold: {

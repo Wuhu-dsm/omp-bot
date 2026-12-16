@@ -5,7 +5,7 @@ import type { Preferences } from '../shared/desktop';
 /** 在主进程串行合并小型配置，原子替换避免关窗时留下半份 JSON。 */
 export function openPreferences(path: string) {
   const current: Preferences = {
-    theme: 'dark', sendKey: 'enter', mode: 'steer', workspaces: [], titles: {}, pinned: [], hidden: [],
+    theme: 'dark', sendKey: 'enter', mode: 'steer', workspaces: [], titles: {}, pinned: [], hidden: [], unread: [],
     ...existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {},
   };
   function save(patch: Partial<Preferences>) {

@@ -16,6 +16,7 @@
     "verify:desktop:entries": "node apps/desktop/e2e/entries.mjs",
     "verify:desktop:sidebar": "node apps/desktop/e2e/sidebar.mjs",
     "verify:desktop:tray": "node apps/desktop/e2e/tray.mjs",
+    "verify:desktop:notifications": "node apps/desktop/e2e/notifications.mjs",
     "verify:desktop:history": "node apps/desktop/e2e/history.mjs",
     "verify:desktop:read": "node apps/desktop/e2e/read-preview.mjs",
     "verify:desktop:image": "node apps/desktop/e2e/image-generation.mjs",

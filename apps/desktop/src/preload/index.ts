@@ -31,6 +31,10 @@ const desktop: Desktop = {
     close: () => call('window:close'),
     isMaximized: () => call('window:isMaximized'),
     onMaximized: cb => listen('window:maximized', cb),
+    isForeground: () => call('window:isForeground'),
+    onForeground: cb => listen('window:foreground', cb),
+    setSessionNotice: (id, kind) => call('window:setSessionNotice', id, kind),
+    onSessionNoticeClick: cb => listen('window:sessionNoticeClick', cb),
   },
   workspace: {
     current: () => call('workspace:current'),

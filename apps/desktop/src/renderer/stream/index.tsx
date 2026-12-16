@@ -24,6 +24,9 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const scroll = useRef<HTMLDivElement>(null);
   const turns = chat.turns ?? noTurns;
   const openChat = useWorkbench(s => s.open);
+  const report = useWorkbench(s => s.reportReading);
+  const unobstructed = useWorkbench(s => s.foreground && !s.modal && !s.preview);
+  const jump = useWorkbench(s => s.jumpToLatest === chat.id);
   const [saved] = useState<ReadingState>(() => positions.get(chat.id) ?? { offset: 0, follow: true, measurements: [], turns: new Map() });
   const [pinned, setPinned] = useState(saved.follow);
   const needsInitialEnd = useRef(saved.follow);
@@ -54,12 +57,40 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   });
   const items = virtual.getVirtualItems();
   const hasItems = items.length > 0;
+  const latestMounted = items.at(-1)?.index === turns.length - 1;
+  const totalSize = virtual.getTotalSize();
+  const toBottom = useCallback(() => {
+    saved.follow = true;
+    virtual.scrollToEnd();
+    setPinned(true);
+  }, [saved, virtual]);
 
   useLayoutEffect(() => {
-    if (!hasItems || !needsInitialEnd.current) return;
+    if (!hasItems || !(needsInitialEnd.current || jump)) return;
     needsInitialEnd.current = false;
-    virtual.scrollToEnd();
-  }, [hasItems, virtual]);
+    toBottom();
+    if (jump) useWorkbench.setState({ jumpToLatest: undefined });
+  }, [hasItems, jump, toBottom]);
+
+  // 跟随中的增高无需重复上报。前台或遮挡改变后，即使没有滚动事件也重新确认。
+  const reported = useRef(false);
+  useLayoutEffect(() => { reported.current = false; }, [unobstructed]);
+  const confirmBottom = useCallback(() => {
+    const area = scroll.current;
+    if (reported.current || !area || !saved.follow || !latestMounted) return;
+    if (!area.clientHeight || area.scrollHeight - area.scrollTop - area.clientHeight > endThreshold) return;
+    reported.current = true;
+    report(chat.id, true);
+  }, [chat.id, latestMounted, saved, report]);
+
+  // 滚动意图不代表末行已经显示。虚拟行挂载和尺寸校正可能分两帧提交。
+  useLayoutEffect(() => {
+    if (!latestMounted || !saved.follow || reported.current) return;
+    confirmBottom();
+    if (reported.current) return;
+    const frame = requestAnimationFrame(confirmBottom);
+    return () => cancelAnimationFrame(frame);
+  }, [confirmBottom, latestMounted, totalSize, pinned, unobstructed, saved]);
   useLayoutEffect(() => {
     const element = scroll.current;
     return () => {
@@ -80,11 +111,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
     return view;
   }
 
-  const toBottom = () => {
-    saved.follow = true;
-    virtual.scrollToEnd();
-    setPinned(true);
-  };
+  const bottomLabel = chat.unread ? '查看新消息' : '回到底部';
   const currentTurn = turns.at(-1);
   return <div className={`stream-stage stream-reader desktop-stream${currentTurn && currentTurn.ended === undefined ? ' is-playing' : ''}`}>
     <div className="stream-scroll" ref={scroll} tabIndex={0} aria-label="对话记录"
@@ -100,10 +127,18 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
         const area = event.currentTarget;
         // Chromium 可能先交付旧滚动的回执，再通知视口变高或变矮。此时不能用新高度取消跟随。
         if (saved.follow && virtual.scrollRect?.height !== area.offsetHeight) return;
-        saved.follow = area.scrollHeight - area.scrollTop - area.clientHeight <= endThreshold;
-        setPinned(saved.follow);
+        const follow = area.scrollHeight - area.scrollTop - area.clientHeight <= endThreshold;
+        if (saved.follow !== follow) {
+          saved.follow = follow;
+          setPinned(follow);
+          if (!follow) {
+            reported.current = false;
+            report(chat.id, false);
+          }
+        }
+        if (follow) confirmBottom();
       }}>
-      {turns.length ? <div className="stream-column desktop-stream-virtual" style={{ height: virtual.getTotalSize() }}>
+      {turns.length ? <div className="stream-column desktop-stream-virtual" style={{ height: totalSize }}>
         {items.map(item => {
           const turn = turns[item.index];
           return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className="desktop-stream-item"
@@ -115,7 +150,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
       </div> : <p className="desktop-stream-empty">{chat.turns ? '还没有消息' : '正在读取对话…'}</p>}
     </div>
     {chat.source && <button type="button" className="stream-parent" onClick={() => openChat(chat.source)}><ArrowLeft size={15} />返回来源</button>}
-    {!pinned && <button type="button" className="stream-bottom" aria-label="回到底部" onClick={toBottom}><ArrowDown size={15} /><span>回到底部</span></button>}
+    {!pinned && <button type="button" className="stream-bottom" aria-label={bottomLabel} onClick={toBottom}><ArrowDown size={15} /><span>{bottomLabel}</span></button>}
   </div>;
 }
 

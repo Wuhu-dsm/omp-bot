@@ -94,6 +94,26 @@
 }
 .sidebar-conversations .m2-session-row { padding-left: 10px; }
 
+/* 紫点单独占位，不进入标题渐隐区或时间与菜单的切换区。 */
+.m2-session-row[data-unread] .m2-session-title { color: var(--ink-primary); font-weight: 600; }
+.session-unread, #sidebarToggleBtn[data-unread]::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--prism-violet);
+}
+.m2-session-row .session-unread { width: 7px; height: 7px; margin-left: 6px; }
+.m2-proj-head .session-unread { margin-left: auto; }
+.m2-proj-head[data-unread][data-pending]::after { flex: none; margin-left: 0; }
+#sidebarToggleBtn[data-unread]::before {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  right: 2px;
+  box-shadow: 0 0 0 2px var(--surface-chrome);
+}
+
 .m2-session-row:focus-within .m2-session-time { display: none; }
 .m2-session-row:focus-within .m2-session-more { display: inline-flex; }
 .m2-session-row[data-session-editing] .m2-session-more { display: none; }

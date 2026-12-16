@@ -12,6 +12,8 @@ import { openInBrowser } from './file-browser';
 import { PreviewFiles } from './preview-files';
 import { installPages } from './preview-pages';
 import { sampleResources } from './resources';
+import { createSessionNotices } from './session-notices';
+import type { WindowLifecycle } from './window-lifecycle';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
 type Handlers = {
@@ -22,7 +24,9 @@ type Handlers = {
 };
 
 /** 为单窗口安装控制面并返回退订函数。 */
-export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDir: string) {
+export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDir: string,
+  lifecycle: WindowLifecycle) {
+  const notices = createSessionNotices(win, lifecycle.show);
   const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
   const directories = new Set([process.cwd(), ...prefs.current.workspaces]);
   const sessions = new Map<string, string>();
@@ -61,12 +65,17 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       minimize: async () => win.minimize(),
       toggleMaximize: async () => win.isMaximized() ? win.unmaximize() : win.maximize(),
       close: async () => win.close(), isMaximized: async () => win.isMaximized(),
+      isForeground: async () => lifecycle.isForeground(),
+      setSessionNotice: async (id, kind) => notices.set(id, kind),
     },
     prefs: {
       get: async () => prefs.current,
       update: async patch => {
         const clean: Partial<Preferences> = {};
         if (patch.recentProject) clean.recentProject = checkedDirectory(patch.recentProject);
+        if (Array.isArray(patch.unread) && patch.unread.every(path => typeof path === 'string')) {
+          clean.unread = [...new Set(patch.unread)];
+        }
         const { defaultModel } = patch;
         if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
           clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
@@ -192,7 +201,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   }
   win.on('maximize', () => win.webContents.send('window:maximized', true));
   win.on('unmaximize', () => win.webContents.send('window:maximized', false));
-  return host.subscribe(event => {
+  const unsubscribe = host.subscribe(event => {
     if (event.kind === 'ui_request' && !event.request.fireAndForget) {
       awaiting.set(event.requestId, { tabId: event.tabId, epoch: event.runtimeEpoch });
     } else if (event.kind === 'tab_status' || (event.kind === 'session_event' && event.event.type === 'agent_end')) {
@@ -207,4 +216,8 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     }
     if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
   });
+  return () => {
+    unsubscribe();
+    notices.dispose();
+  };
 }

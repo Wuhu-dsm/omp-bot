@@ -4,6 +4,7 @@ import type { Desktop } from '../shared/desktop';
 import { message } from './components/ui';
 import { newChatModel, noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
 import { createRuntime } from './runtime/session';
+import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
 
 /** 窗口挂载前由 boot 绑定唯一客户端。 */
@@ -26,9 +27,10 @@ export async function boot(client: Desktop) {
   for (const session of history) if (session.cwd) directories.add(session.cwd);
   const projects = Array.from(directories, project);
   const initial = projects.find(p => p.cwd === prefs.recentProject) ?? projects[0];
+  const unread = new Set(prefs.unread);
   const chats: Chat[] = history.filter(s => !prefs.hidden.includes(s.sessionPath)).map(s => ({
     ...project(s.cwd), id: s.sessionPath, path: s.sessionPath, title: prefs.titles[s.sessionPath] || s.title,
-    pinned: prefs.pinned.includes(s.sessionPath), updated: s.updatedAtMs,
+    pinned: prefs.pinned.includes(s.sessionPath), unread: unread.has(s.sessionPath), updated: s.updatedAtMs,
     requests: [], queue: [], running: false, paused: false, draft: blank(),
   }));
   const narrow = matchMedia('(max-width: 850px)');
@@ -37,14 +39,26 @@ export async function boot(client: Desktop) {
     // 首发握手或未发送的分支尚无历史路径，改名等路径绑定后再写入偏好。
     const pendingTitles = new Map<string, string>();
     function change(id: string, patch: Partial<Chat>) {
+      const previous = patch.path || patch.unread !== undefined || patch.requests ? find(id) : undefined;
       set(s => ({ chats: s.chats.map(c => c.id === id ? { ...c, ...patch } : c) }));
-      if (patch.path) {
-        const title = pendingTitles.get(id);
-        if (title) {
-          pendingTitles.delete(id);
-          void save({ titles: { ...get().prefs.titles, [patch.path]: title } });
-        }
+      if (!previous) return;
+      if (previous.requests.length && patch.requests?.length === 0) void client.window.setSessionNotice(id, null);
+      const path = patch.path ?? previous.path;
+      if (!path) return;
+      const bound = !previous.path && patch.path;
+      const title = bound && pendingTitles.get(id);
+      const marked = patch.unread ?? previous.unread;
+      const markChanged = bound ? marked : marked !== previous.unread;
+      if (!title && !markChanged) return;
+      // 多个会话可能交错结算；始终合并刚刚提交的偏好，而非发送时的快照。
+      const { titles, unread } = get().prefs;
+      const changes: Partial<Preferences> = {};
+      if (title) {
+        pendingTitles.delete(id);
+        changes.titles = { ...titles, [path]: title };
       }
+      if (markChanged) changes.unread = marked ? [...unread, path] : unread.filter(item => item !== path);
+      void save(changes);
     }
     let saving = 0;
     async function save(patch: Partial<Omit<Preferences, 'workspaces'>>) {
@@ -87,7 +101,7 @@ export async function boot(client: Desktop) {
       }
     }
     return {
-      client, prefs, chats, projects, project: initial, repo: null,
+      client, prefs, chats, projects, project: initial, repo: null, foreground: false,
       welcome: blank(newChatModel(models, prefs.defaultModel)), models, collapsed: narrow.matches,
       async pickDirectory(mode) {
         const cwd = await client.workspace.pickDirectory();
@@ -117,8 +131,27 @@ export async function boot(client: Desktop) {
         }
         void select(target, parked ?? welcome);
       },
+      reportReading(id, atBottom) {
+        const state = get();
+        if (state.active !== id) return;
+        const reading = atBottom ? id : undefined;
+        if (state.reading !== reading) set({ reading });
+        if (!atBottom || !isViewing(get(), id)) return;
+        const chat = find(id);
+        if (chat.unread) change(id, { unread: false });
+        if (chat.unread || chat.requests.length || chat.blocked === 'unknown') {
+          void client.window.setSessionNotice(id, null);
+        }
+      },
+      notifySession(id, kind) {
+        const chat = find(id);
+        if (!chat || isViewing(get(), id)) return;
+        if (!chat.unread && (kind === 'complete' || kind === 'failed')) change(id, { unread: true });
+        void client.window.setSessionNotice(id, kind);
+      },
       async open(id) {
-        set({ active: id, preview: undefined, modal: undefined, collapsed: narrow.matches || get().collapsed });
+        set(s => ({ active: id, reading: id === s.active ? s.reading : undefined, jumpToLatest: undefined,
+          preview: undefined, modal: undefined, collapsed: narrow.matches || s.collapsed }));
         if (!id) return;
         const chat = find(id);
         remember(chat.cwd);
@@ -156,7 +189,11 @@ export async function boot(client: Desktop) {
           }
           pendingTitles.delete(id);
           set({ chats });
-          if (path) await save({ hidden: [...prefs.hidden, path] });
+          void client.window.setSessionNotice(id, null);
+          if (path) {
+            const { hidden, unread } = get().prefs;
+            await save({ hidden: [...hidden, path], unread: unread.filter(item => item !== path) });
+          }
         } else if (action === 'rename' && title?.trim()) {
           const name = title.trim();
           change(id, { title: name });
@@ -241,6 +278,24 @@ export async function boot(client: Desktop) {
       },
     };
   });
+  // 先订阅再查询；启动期间的推送比异步查询返回的快照更新。
+  let initialForeground = true;
+  const offForeground = client.window.onForeground(foreground => {
+    initialForeground = false;
+    useWorkbench.setState({ foreground });
+  });
+  const offClick = client.window.onSessionNoticeClick(id => {
+    const state = useWorkbench.getState();
+    if (!state.chats.some(chat => chat.id === id)) return;
+    state.open(id);
+    useWorkbench.setState({ jumpToLatest: id });
+  });
+  window.addEventListener('pagehide', () => {
+    offForeground();
+    offClick();
+  }, { once: true });
+  const foreground = await client.window.isForeground();
+  if (initialForeground) useWorkbench.setState({ foreground });
   const state = useWorkbench.getState();
   document.documentElement.dataset.theme = state.prefs.theme;
   state.choose(state.project);

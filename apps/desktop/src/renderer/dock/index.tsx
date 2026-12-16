@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { message } from '../components/ui';
 import type { Chat, Request } from '../model';
 import { useWorkbench } from '../store';
+import { isBlockingRequest } from '../runtime/attention';
 import { parsePrompt } from './answers';
 import type { Reply } from './controls';
 import { FieldsCard, Protection } from './fields';
@@ -49,7 +50,7 @@ function CurrentRequest({ request }: { /** 当前队首请求。 */ request: Req
 
 /** 渲染当前会话的停驻面板，不改变聊天输入器的焦点。 */
 export function Dock({ chat }: { /** 当前处于前台的会话。 */ chat: Chat }) {
-  const request = chat.requests.find(({ request }) => !request.fireAndForget && request.method !== 'notify' && request.method !== 'setStatus');
+  const request = chat.requests.find(isBlockingRequest);
   const key = chat.blocked ? `${chat.id}:${chat.blocked}` : request ? `${request.tabId}:${request.runtimeEpoch}:${request.requestId}` : undefined;
   const panels = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

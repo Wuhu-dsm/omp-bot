@@ -50,6 +50,8 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
   const active = useWorkbench(s => s.active);
   const interactive = !collapsed && !modal;
   const temporaryFolded = folded.has(noProject.cwd);
+  const temporaryPending = temporaryFolded && temporary.some(awaiting);
+  const temporaryUnread = temporaryFolded && temporary.some(chat => chat.unread);
 
   // 只在切换或首发时展开归属组，后台增量不能打断用户主动折叠。
   useEffect(() => {
@@ -102,11 +104,14 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
         const { cwd, name } = project;
         const isFolded = folded.has(cwd);
         const pending = isFolded && chats.some(awaiting);
+        const unread = isFolded && chats.some(chat => chat.unread);
         return <div className="m2-proj-group" key={cwd}>
           <div className="sidebar-group-head">
             <button type="button" className="m2-proj-head" data-toggle-ws={cwd} data-pending={pending ? '' : undefined}
-              aria-expanded={!isFolded} aria-label={pending ? `${name}，有请求待处理` : name} title={cwd} onClick={() => toggle(cwd)}>
+              data-unread={unread ? '' : undefined} aria-expanded={!isFolded} title={cwd} onClick={() => toggle(cwd)}
+              aria-label={`${name}${pending ? '，有请求待处理' : ''}${unread ? '，有未读消息' : ''}`}>
               <Folder size={14} aria-hidden="true" /><span>{name}</span>
+              {unread && <span className="session-unread" aria-hidden="true" />}
             </button>
             <button type="button" className="sidebar-create" aria-label={`在${name}中新建会话`} title={`在 ${cwd} 中新建会话`}
               onClick={() => newChat(project)}><Plus size={15} aria-hidden="true" /></button>
@@ -116,10 +121,13 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
       })}
       <section className="sidebar-conversations" aria-label="无项目会话">
         <div className="sidebar-group-head">
-          <button type="button" className="m2-sec-label" aria-expanded={!temporaryFolded} onClick={() => toggle(noProject.cwd)}>
+          <button type="button" className="m2-sec-label" aria-expanded={!temporaryFolded} onClick={() => toggle(noProject.cwd)}
+            data-unread={temporaryUnread ? '' : undefined}
+            aria-label={`会话${temporaryPending ? '，有请求待处理' : ''}${temporaryUnread ? '，有未读消息' : ''}`}>
             会话
             {temporaryFolded ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-            {temporaryFolded && temporary.some(awaiting) && <span className="status-lamp attention" aria-label="有请求待处理" />}
+            {temporaryPending && <span className="status-lamp attention" aria-hidden="true" />}
+            {temporaryUnread && <span className="session-unread" aria-hidden="true" />}
           </button>
           <button type="button" className="sidebar-create" aria-label="新建临时会话" title="新建临时会话（不选项目）"
             onClick={() => newChat(noProject)}><Plus size={15} aria-hidden="true" /></button>

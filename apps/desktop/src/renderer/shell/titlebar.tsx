@@ -20,6 +20,7 @@ export function Titlebar({ home, toggle, search }: TitlebarProps) {
   const fallback = useWorkbench(s => s.project);
   const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
   const collapsed = useWorkbench(s => s.collapsed);
+  const unread = useWorkbench(s => s.collapsed && s.chats.some(item => item.unread));
   const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
   const target = chat ?? fallback;
   const [maximized, setMaximized] = useState(false);
@@ -50,7 +51,8 @@ export function Titlebar({ home, toggle, search }: TitlebarProps) {
         </span>
       </button></Tooltip>
       <Tooltip text={collapsed ? '展开左侧栏' : '收起左侧栏'} shortcut="Ctrl+B"><button type="button" className="m2-tb-icon" id="sidebarToggleBtn" aria-controls="sidebar" aria-expanded={!collapsed}
-        aria-label={pending ? '展开左侧栏，有后台请求待处理' : '收起或展开左侧栏'} data-pending={pending ? '' : undefined} onClick={toggle}>
+        aria-label={`${collapsed ? '展开' : '收起'}左侧栏${pending ? '，有后台请求待处理' : ''}${unread ? '，有未读消息' : ''}`}
+        data-unread={unread ? '' : undefined} data-pending={pending ? '' : undefined} onClick={toggle}>
         <span id="sidebarToggleIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.35">
           <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
           {collapsed ? <line x1="6.5" y1="2.5" x2="6.5" y2="13.5" /> : <path d="M3.8 2.5H6.5V13.5H3.8A1.8 1.8 0 0 1 2 11.7V4.3A1.8 1.8 0 0 1 3.8 2.5Z" fill="currentColor" stroke="none" />}

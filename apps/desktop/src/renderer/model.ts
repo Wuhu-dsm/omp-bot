@@ -1,7 +1,7 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
 import type { FileReference } from '../shared/file-reference';
 import type { AnswerRow, ModelSummary, SessionInitParams, SessionPromptParams, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
-import type { Desktop, HostControlEvent, Mode, Preferences, Repository, TabDescriptor } from '../shared/desktop';
+import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
@@ -99,7 +99,8 @@ export interface Chat extends Project {
   /** 最后活跃毫秒。 */ updated: number;
   /** 是否置顶。 */ pinned: boolean;
   /** 宿主快照。 */ tab?: TabDescriptor;
-  /** 未读冷历史不创建数组。 */ turns?: Turn[];
+  /** 有尚未查看的回复，与历史是否加载无关。 */ unread?: boolean;
+  /** 未加载冷历史时不创建数组。 */ turns?: Turn[];
   /** 表示投递、启动中或运行中。 */ running: boolean;
   /** 等待用户交互。 */ requests: Request[];
   /** 待发队列。 */ queue: Pending[];
@@ -119,6 +120,11 @@ export interface Workbench {
   /** 偏好快照。 */ prefs: Preferences;
   /** 偏好保存错误。 */ saveError?: string;
   /** 当前会话，空为欢迎页。 */ active?: string;
+  /** 主窗口是否在前台。 */ foreground: boolean;
+  /** 已确认主流显示到底的当前会话。 */ reading?: string;
+  /** 点击通知后待消费的末项定位目标。 */ jumpToLatest?: string;
+  /** 主对话流报告实际阅读位置。 */ reportReading(id: string, atBottom: boolean): void;
+  /** 仅对用户未查看的会话派发实时提醒。 */ notifySession(id: string, kind: SessionNotice): void;
   /** 会话导航列表。 */ chats: Chat[];
   /** 已知项目。 */ projects: Project[];
   /** 欢迎页目标。 */ project: Project;
