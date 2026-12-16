@@ -1,34 +1,21 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import type {
-  EventBody,
-  ModelSummary,
-  SessionInitParams,
-  SessionPromptParams,
-  SessionStateSnapshot,
-  UiRequestBody,
-  UiResponseBody,
+  EventBody, HostJobRef, ModelSummary, SessionCancelJobResult, SessionCapabilitiesSnapshot,
+  SessionInitParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
+  SessionPromptParams, SessionStateSnapshot, UiRequestBody, UiResponseBody,
 } from "@omp-bot/protocol";
 import {
-  PoolCoordinationState,
-  createInitialTabSlot,
-  isSlotSafeToAutoSleep,
-  pickLruIdleCandidate,
-  resolveWakeInitParams,
-  toTabDescriptor,
-  type TabSlot,
+  PoolCoordinationState, createInitialTabSlot, isSlotSafeToAutoSleep,
+  pickLruIdleCandidate, resolveWakeInitParams, toTabDescriptor, type TabSlot,
 } from "./pool-guards.ts";
 import {
-  spawnManagedWorker,
-  stopManagedWorker,
-  type RunningWorker,
-} from "./process-tree.ts";
+  executeCancelSessionJob, queryInspectSessionJob, querySessionCapabilities, querySessionJobs,
+} from "./pool-queries.ts";
+import { spawnManagedWorker, stopManagedWorker, type RunningWorker } from "./process-tree.ts";
 import {
-  HostError,
-  type HostControlEvent,
-  type RegisterTabInput,
-  type TabDescriptor,
-  type WorkerLaunchConfig,
+  HostError, type HostControlEvent, type RegisterTabInput,
+  type TabDescriptor, type WorkerLaunchConfig,
 } from "./types.ts";
 
 /** 默认最大活跃 Worker 软上限。 */
@@ -73,17 +60,13 @@ export class SessionProcessPool {
     }
     const cwd = path.resolve(input.cwd);
     const sessionPath = input.sessionPath ? path.resolve(input.sessionPath) : null;
-    if (sessionPath) {
-      this.guards.claimSessionOwner(tabId, sessionPath);
-    }
+    if (sessionPath) this.guards.claimSessionOwner(tabId, sessionPath);
 
     const slot = createInitialTabSlot(tabId, cwd, sessionPath);
     this.tabs.set(tabId, slot);
     const snapshot = toTabDescriptor(slot);
     this.emit({ kind: "tab_status", tabId, tab: snapshot });
-    if (input.deferStart === false) {
-      void this.activateTab(tabId).catch(() => {});
-    }
+    if (input.deferStart === false) void this.activateTab(tabId).catch(() => {});
     return snapshot;
   }
 
@@ -201,16 +184,32 @@ export class SessionProcessPool {
     return worker.client.call<ModelSummary[]>("session.list_models");
   }
 
+  /** 只读查询指定 Tab 的能力诊断快照（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
+  public getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot> {
+    return querySessionCapabilities(this.requireTab(tabId));
+  }
+
+  /** 只读列出指定 Tab 的后台作业列表（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
+  public listSessionJobs(tabId: string, params?: SessionListJobsParams): Promise<SessionJobsListResult> {
+    return querySessionJobs(this.requireTab(tabId), params);
+  }
+
+  /** 按作业引用按需查询单条作业详情（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
+  public inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult> {
+    return queryInspectSessionJob(this.requireTab(ref.tabId), ref);
+  }
+
+  /** 按作业引用取消单条后台作业（冷态直返未激活，不拉起 Worker）。 */
+  public cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult> {
+    return executeCancelSessionJob(this.requireTab(ref.tabId), ref);
+  }
+
   /** F-UI-ORIGIN：将 UI 交互答复精准回发给原 Tab 及原纪元 Worker。 */
   public respondUi(requestId: string, response: UiResponseBody): boolean {
     const origin = this.guards.takeUiOrigin(requestId);
-    if (!origin) {
-      return false;
-    }
+    if (!origin) return false;
     const slot = this.tabs.get(origin.tabId);
-    if (!slot?.worker || slot.runtimeEpoch !== origin.runtimeEpoch || slot.status !== "ready") {
-      return false;
-    }
+    if (!slot?.worker || slot.runtimeEpoch !== origin.runtimeEpoch || slot.status !== "ready") return false;
     slot.lastActiveAt = Date.now();
     return slot.worker.client.sendUiResponse(requestId, response);
   }
@@ -223,9 +222,7 @@ export class SessionProcessPool {
 
   /** 停止巡检定时器并优雅关闭全部活跃 Worker。 */
   public async dispose(): Promise<void> {
-    if (this.idleTimer) {
-      clearInterval(this.idleTimer);
-    }
+    if (this.idleTimer) clearInterval(this.idleTimer);
     await Promise.all(Array.from(this.tabs.keys(), (id) => this.closeTab(id)));
     this.guards.clearAll();
   }
@@ -235,18 +232,12 @@ export class SessionProcessPool {
     slot: TabSlot,
     autoRestoreSession: boolean,
   ): Promise<RunningWorker> {
-    if (slot.worker && slot.status === "ready") {
-      return slot.worker;
-    }
-    if (slot.startingPromise) {
-      return slot.startingPromise;
-    }
+    if (slot.worker && slot.status === "ready") return slot.worker;
+    if (slot.startingPromise) return slot.startingPromise;
     const limit = this.config.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS;
     if (limit > 0 && this.getActiveWorkerCount() >= limit) {
       const victim = pickLruIdleCandidate(this.tabs.values(), slot.tabId, this.guards);
-      if (victim) {
-        await this.sleepTab(victim.tabId);
-      }
+      if (victim) await this.sleepTab(victim.tabId);
     }
 
     slot.runtimeEpoch += 1;

@@ -1,0 +1,55 @@
+/** 桌面轮结算与历史回看自定义条目协议定义。 */
+import type { EventBody, SessionPromptParams } from "./types.ts";
+
+/** SDK 自定义条目类型，不进入模型上下文。 */
+export const DESKTOP_TURN = "omp-bot.turn.v1";
+
+/** 已提交的单行问答或审批回执。 */
+export interface AnswerRow {
+  /** 题目或审批标题。 */
+  title: string;
+  /** 答案、拒绝或跳过说明。 */
+  text: string;
+  /** 被审批的操作，独立于实际执行结果。 */
+  operation?: string;
+}
+
+/** 桌面与冷历史共享的单轮结算事实。 */
+export interface TurnSettlement {
+  /** 该轮在 SDK 日志中的首条用户消息。 */
+  anchorId: string;
+  /** 桌面提交时间。 */
+  started: number;
+  /** SDK 完成本轮的时间。 */
+  ended: number;
+  /** SDK 当前窗口占用，缺失时不从计费用量推测。 */
+  context?: {
+    /** 实际模型。 */
+    modelId: string;
+    /** 实际供应商。 */
+    provider: string;
+    /** SDK 报告的占用词元。 */
+    tokens: number;
+    /** SDK 报告的上下文容量。 */
+    contextWindow: number;
+  };
+}
+
+/** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */
+export interface RecordedTurn extends TurnSettlement {
+  /** 本轮实际策略，仅用于恢复选择，不能作为操作已批准的凭据。 */
+  permission?: SessionPromptParams["permission"];
+  /** 按到达顺序保存工具边界和回执；不记录增量、推理和未决授权。 */
+  activities: {
+    /** 此前已有的可见正文和插话数量。 */
+    after: number;
+    /** 工具边界或答复的时间戳。 */
+    at: number;
+    /** 已脱敏工具开始与结束事件。 */
+    event?: EventBody;
+    /** 已回显的问答或审批。 */
+    rows?: AnswerRow[];
+  }[];
+  /** 仅记录真实停止，不根据残缺输出推断成功。 */
+  stopped?: boolean;
+}

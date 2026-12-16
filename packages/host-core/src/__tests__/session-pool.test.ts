@@ -158,4 +158,64 @@ describe("SessionProcessPool 控制面核心能力", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     }
   });
+
+  it("冷态能力与作业查询应直接返回 inactive 且保持 0 Worker，旧 Worker 缺能力应拒绝并返回 VERSION_MISMATCH", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cap-test-"));
+    const cwd = path.join(tmpRoot, "proj");
+    await fs.mkdir(cwd, { recursive: true });
+
+    const facade = createHostControlFacade({
+      workerExecutable: process.execPath,
+      workerPrefixArgs: [MOCK_WORKER_SCRIPT],
+      agentDir: tmpRoot,
+      tempDir: tmpRoot,
+      idleSleepMs: 0,
+    });
+
+    try {
+      facade.registerTab({ tabId: "cold-1", cwd, deferStart: true });
+      const capCold = await facade.getSessionCapabilities("cold-1");
+      const jobsCold = await facade.listSessionJobs("cold-1");
+      const inspectCold = await facade.inspectSessionJob({
+        tabId: "cold-1",
+        runtimeEpoch: 1,
+        sessionInstanceId: "si-1",
+        ownerId: "owner-1",
+        jobId: "job-1",
+        generation: 1,
+      });
+      const cancelCold = await facade.cancelSessionJob({
+        tabId: "cold-1",
+        runtimeEpoch: 1,
+        sessionInstanceId: "si-1",
+        ownerId: "owner-1",
+        jobId: "job-1",
+        generation: 1,
+      });
+      expect(capCold.status).toBe("inactive");
+      expect(jobsCold.status).toBe("inactive");
+      expect(inspectCold.status).toBe("inactive");
+      expect(cancelCold.outcome).toBe("inactive");
+      expect(facade.getActiveWorkerCount()).toBe(0);
+
+      // 激活仅声明 M1 能力的旧 mock Worker：旧纪元引用返回 not_found，新能力命令返回 VERSION_MISMATCH
+      const active = await facade.activateTab("cold-1");
+      expect(active.runtimeEpoch).toBe(1);
+      const staleInspect = await facade.inspectSessionJob({
+        tabId: "cold-1",
+        runtimeEpoch: 99,
+        sessionInstanceId: "si-1",
+        ownerId: "owner-1",
+        jobId: "job-1",
+        generation: 1,
+      });
+      expect(staleInspect.status).toBe("not_found");
+      await expect(facade.getSessionCapabilities("cold-1")).rejects.toMatchObject({
+        code: "VERSION_MISMATCH",
+      });
+    } finally {
+      await facade.dispose();
+      await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    }
+  });
 });

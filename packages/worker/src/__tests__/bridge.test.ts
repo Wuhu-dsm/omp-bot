@@ -5,7 +5,9 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  DESKTOP_POLICY_VERSION,
   FrameDecoder,
+  M2_S15_REQUIRED_CAPABILITIES,
   PROTOCOL_VERSION,
   encodeFrame,
   type DecodedFrame,
@@ -45,6 +47,37 @@ function createMockController(): SdkSessionController {
     },
     async listModels() {
       return [];
+    },
+    getCapabilities() {
+      return {
+        status: state.initialized ? "ready" : "uninitialized",
+        sessionId: state.sessionId,
+        sessionInstanceId: state.initialized ? "mock-si-1" : null,
+        policyVersion: DESKTOP_POLICY_VERSION,
+        ompVersion: "19.6.1",
+        provider: state.provider,
+        modelId: state.modelId,
+        capabilities: [],
+        denials: [],
+      };
+    },
+    listJobs() {
+      return {
+        status: state.initialized ? "ready" : "uninitialized",
+        sessionInstanceId: state.initialized ? "mock-si-1" : null,
+        running: [],
+        recent: [],
+        summary: { known: state.initialized, running: 0, pendingDelivery: 0 },
+      };
+    },
+    inspectJob() {
+      return { status: state.initialized ? "not_found" : "uninitialized" };
+    },
+    cancelJob() {
+      return { outcome: state.initialized ? "not_found" : "uninitialized" };
+    },
+    async trySleepIfIdle() {
+      return { outcome: "sleeping" };
     },
     async dispose() {},
   };
@@ -160,5 +193,50 @@ describe("Worker 桥接与鉴权单元验证", () => {
       "accepted",
       "result",
     ]);
+  });
+
+  it("能力查询、作业列表与条件休眠不排在长 prompt 后，且 busy 不触发停机", async () => {
+    const promptHold = Promise.withResolvers<void>();
+    const results = new Map<string, any>();
+    let shutdownCount = 0;
+    const api = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        async prompt() {
+          await promptHold.promise;
+          return true;
+        },
+        async trySleepIfIdle() {
+          return {
+            outcome: "busy",
+            reasons: ["streaming", "running_jobs"],
+            jobs: { known: true, running: 1, pendingDelivery: 0 },
+          };
+        },
+      },
+      sendFrame(kind, body, extra) {
+        if (kind === "result" && extra?.requestId) results.set(extra.requestId, body);
+      },
+      onShutdown: async () => {
+        shutdownCount += 1;
+      },
+    });
+
+    api.handleRequest("p1", { command: "session.prompt", params: { message: "长任务" } });
+    api.handleRequest("c1", { command: "session.get_capabilities" });
+    api.handleRequest("j1", { command: "session.list_jobs", params: { recentLimit: 5 } });
+    api.handleRequest("s1", { command: "runtime.sleep_if_idle" });
+    await Bun.sleep(20);
+
+    expect(results.get("p1")).toBeUndefined();
+    expect(results.get("c1")).toMatchObject({ ok: true, data: { status: "uninitialized", policyVersion: DESKTOP_POLICY_VERSION } });
+    expect(results.get("j1")).toMatchObject({ ok: true, data: { status: "uninitialized", running: [], recent: [] } });
+    expect(results.get("s1")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["streaming", "running_jobs"] } });
+    expect(shutdownCount).toBe(0);
+    expect(M2_S15_REQUIRED_CAPABILITIES).toContain("runtime.sleep_if_idle");
+
+    promptHold.resolve();
+    await Bun.sleep(20);
+    expect(results.get("p1")).toMatchObject({ ok: true, data: { completed: true } });
   });
 });

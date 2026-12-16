@@ -1,8 +1,14 @@
 import type {
   EventBody,
+  HostJobRef,
   ModelSummary,
   RecordedTurn,
+  SessionCancelJobResult,
+  SessionCapabilitiesSnapshot,
   SessionInitParams,
+  SessionJobInspectionResult,
+  SessionJobsListResult,
+  SessionListJobsParams,
   SessionPromptParams,
   SessionStateSnapshot,
   UiRequestBody,
@@ -13,6 +19,8 @@ import type {
 export type HostErrorCode =
   | "TAB_NOT_FOUND"
   | "SESSION_LOCKED"
+  | "TAB_BUSY"
+  | "VERSION_MISMATCH"
   | "WORKER_START_FAILED"
   | "WORKER_DISCONNECTED"
   | "WORKER_CRASHED_UNKNOWN_OUTCOME"
@@ -254,6 +262,17 @@ export interface HostControlFacade {
   getSessionState(tabId: string): Promise<SessionStateSnapshot>;
   /** 查询指定 Tab 当前可用模型摘要列表。 */
   listModels(tabId: string): Promise<ModelSummary[]>;
+  /** 只读查询指定 Tab 的能力诊断快照（冷态返回 inactive，不拉起 Worker）。 */
+  getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot>;
+  /** 只读列出指定 Tab 的后台作业列表（冷态返回 inactive，不拉起 Worker）。 */
+  listSessionJobs(
+    tabId: string,
+    params?: SessionListJobsParams,
+  ): Promise<SessionJobsListResult>;
+  /** 按作业引用按需查询单条作业详情（核对 Tab 与纪元，不拉起 Worker）。 */
+  inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;
+  /** 按作业引用取消当前所有者范围内的单条后台作业（不拉起 Worker）。 */
+  cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult>;
 
   /** 回复跨 Tab UI 交互请求（校验 F-UI-ORIGIN 归属与 runtimeEpoch）。 */
   respondUi(requestId: string, response: UiResponseBody): boolean;

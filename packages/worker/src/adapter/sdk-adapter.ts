@@ -1,23 +1,19 @@
+import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
 import { setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { DesktopRecording, branchSession } from "./desktop-history.ts";
 import {
-  ModelRegistry,
-  SessionManager,
-  Settings,
-  VERSION as OMP_VERSION,
-  createAgentSession,
-  discoverAuthStorage,
-  type AgentSession,
+  ModelRegistry, SessionManager, Settings, VERSION as OMP_VERSION,
+  createAgentSession, discoverAuthStorage, type AgentSession,
 } from "@oh-my-pi/pi-coding-agent";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
 import type {
-  ModelSummary,
-  SessionInitParams,
-  SessionPromptParams,
-  SessionStateSnapshot,
+  ModelSummary, RuntimeSleepIfIdleResult, SessionCancelJobParams, SessionCancelJobResult,
+  SessionCapabilitiesSnapshot, SessionInitParams, SessionInspectJobParams,
+  SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
+  SessionPromptParams, SessionStateSnapshot,
 } from "@omp-bot/protocol";
 import { probeNativeRuntime } from "./native-check.ts";
 import type { AdapterConfig, SdkSessionController } from "./sdk-types.ts";
@@ -25,6 +21,10 @@ import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText, SessionEvents } from "./session-events.ts";
 import { bindRunnerUi, DESKTOP_TOOLS, SessionToolPolicy } from "./session-tools.ts";
 import { desktopImageTool, IMAGE_TOOL_NAME } from "./image-generation.ts";
+import {
+  cancelSessionJob, evaluateSleepIfIdle, inspectSessionJob, listSessionJobs,
+  readCapabilitiesSnapshot, readJobsSummary, readServicesSummary,
+} from "./session-diagnostics.ts";
 
 /** 桌面档位映射到 SDK 使用的 Effort 品牌类型。 */
 const THINKING_LEVELS = {
@@ -50,6 +50,8 @@ export class OmpSdkAdapter implements SdkSessionController {
   private readonly config: AdapterConfig;
   /** 底层活跃的 AgentSession 实例。 */
   private session: AgentSession | null = null;
+  /** 本次会话实例唯一标识（重建同一 sessionId 时随之变更）。 */
+  private sessionInstanceId: string | null = null;
   /** 当前模型注册表引用（供 listModels 直接复用）。 */
   private modelRegistry: ModelRegistry | null = null;
   /** 取消会话事件监听函数。 */
@@ -77,12 +79,8 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (config.agentDir) setAgentDir(config.agentDir);
   }
 
-  public async initSession(
-    params: SessionInitParams,
-  ): Promise<SessionStateSnapshot> {
-    if (this.primary || this.events?.active || this.stopping) {
-      throw new Error("请先停止运行中的会话");
-    }
+  public async initSession(params: SessionInitParams): Promise<SessionStateSnapshot> {
+    if (this.primary || this.events?.active || this.stopping) throw new Error("请先停止运行中的会话");
     if (this.session) await this.dispose();
 
     // 非 TUI 宿主关闭 PTY；SDK 自行读取调用者设置的 PI_NO_TITLE。
@@ -90,17 +88,14 @@ export class OmpSdkAdapter implements SdkSessionController {
     process.env.PI_NOTIFICATIONS = "off";
 
     const authStorage = await discoverAuthStorage(this.config.agentDir);
-    const modelsPath = this.config.agentDir
-      ? path.join(this.config.agentDir, "models.yml")
-      : undefined;
+    const modelsPath = this.config.agentDir ? path.join(this.config.agentDir, "models.yml") : undefined;
     const modelRegistry = new ModelRegistry(authStorage, modelsPath);
     const deferRefresh = params.deferProviderRefresh !== false;
     await modelRegistry.refresh(deferRefresh ? "offline" : "online-if-uncached");
 
-    let selectedModel =
-      params.provider && params.modelId
-        ? modelRegistry.find(params.provider, params.modelId)
-        : undefined;
+    let selectedModel = params.provider && params.modelId
+      ? modelRegistry.find(params.provider, params.modelId)
+      : undefined;
 
     // 离线目录未命中指定动态模型时，仅对目标供应商执行单次在线回补
     if (params.provider && params.modelId && !selectedModel && deferRefresh) {
@@ -109,9 +104,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     }
 
     if (params.provider && params.modelId && !selectedModel) {
-      throw new Error(
-        `未在模型注册表中找到目标模型：${params.provider}/${params.modelId}`,
-      );
+      throw new Error(`未在模型注册表中找到目标模型：${params.provider}/${params.modelId}`);
     }
 
     let sessionManager: SessionManager;
@@ -120,10 +113,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     } else if (params.ephemeral !== false) {
       sessionManager = SessionManager.inMemory(this.config.cwd);
     } else {
-      const sessionDir = await SessionManager.getDefaultSessionDirAsync(
-        this.config.cwd,
-        this.config.agentDir,
-      );
+      const sessionDir = await SessionManager.getDefaultSessionDirAsync(this.config.cwd, this.config.agentDir);
       sessionManager = params.fork
         ? await branchSession(params.fork, this.config.cwd, sessionDir)
         : SessionManager.create(this.config.cwd, sessionDir);
@@ -182,6 +172,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     await toolPolicy.apply("yolo", true);
     this.modelRegistry = modelRegistry;
     this.session = session;
+    this.sessionInstanceId = `si-${crypto.randomUUID()}`;
     this.toolPolicy = toolPolicy;
     this.requestedThinking = undefined;
     this.eventCount = 0;
@@ -331,45 +322,50 @@ export class OmpSdkAdapter implements SdkSessionController {
   public getState(): SessionStateSnapshot {
     if (!this.session) {
       return {
-        initialized: false,
-        sessionId: null,
-        sessionFile: null,
-        provider: null,
-        modelId: null,
-        isStreaming: false,
-        eventCount: this.eventCount,
+        initialized: false, sessionId: null, sessionInstanceId: null, sessionFile: null,
+        provider: null, modelId: null, isStreaming: false, eventCount: this.eventCount,
+        jobs: { known: false, running: 0, pendingDelivery: 0 },
+        services: readServicesSummary(null),
       };
     }
-
     const model = this.session.model;
     return {
-      initialized: true,
-      sessionId: this.session.sessionId,
-      sessionFile: this.session.sessionFile ?? null,
-      provider: model?.provider ?? null,
-      modelId: model?.id ?? null,
-      isStreaming: this.session.isStreaming || this.events?.active === true,
-      eventCount: this.eventCount,
+      initialized: true, sessionId: this.session.sessionId, sessionInstanceId: this.sessionInstanceId,
+      sessionFile: this.session.sessionFile ?? null, provider: model?.provider ?? null,
+      modelId: model?.id ?? null, isStreaming: this.session.isStreaming || this.events?.active === true,
+      eventCount: this.eventCount, jobs: readJobsSummary(this.session),
+      services: readServicesSummary(this.session),
     };
+  }
+
+  public getCapabilities(): SessionCapabilitiesSnapshot {
+    return readCapabilitiesSnapshot(this.session, this.sessionInstanceId, OMP_VERSION);
+  }
+  public listJobs(params?: SessionListJobsParams): SessionJobsListResult {
+    return listSessionJobs(this.session, this.sessionInstanceId, params);
+  }
+  public inspectJob(params: SessionInspectJobParams): SessionJobInspectionResult {
+    return inspectSessionJob(this.session, this.sessionInstanceId, params);
+  }
+  public cancelJob(params: SessionCancelJobParams): SessionCancelJobResult {
+    return cancelSessionJob(this.session, this.sessionInstanceId, params);
+  }
+  public async trySleepIfIdle(): Promise<RuntimeSleepIfIdleResult> {
+    return evaluateSleepIfIdle(this.session, Boolean(this.primary || this.events?.active || this.stopping));
   }
 
   public async listModels(): Promise<ModelSummary[]> {
     let registry = this.modelRegistry;
     if (!registry) {
       const authStorage = await discoverAuthStorage(this.config.agentDir);
-      const modelsPath = this.config.agentDir
-        ? path.join(this.config.agentDir, "models.yml")
-        : undefined;
+      const modelsPath = this.config.agentDir ? path.join(this.config.agentDir, "models.yml") : undefined;
       registry = new ModelRegistry(authStorage, modelsPath);
       await registry.refresh("offline");
       this.modelRegistry = registry;
     }
     return registry.getAvailable().map((m) => ({
-      provider: m.provider,
-      id: m.id,
-      name: m.name ?? m.id,
-      reasoning: Boolean(m.reasoning),
-      contextWindow: m.contextWindow ?? 0,
+      provider: m.provider, id: m.id, name: m.name ?? m.id,
+      reasoning: Boolean(m.reasoning), contextWindow: m.contextWindow ?? 0,
     }));
   }
 
@@ -386,6 +382,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (this.session) {
       const target = this.session;
       this.session = null;
+      this.sessionInstanceId = null;
       await target.dispose();
     }
   }

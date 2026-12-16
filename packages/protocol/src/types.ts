@@ -1,4 +1,13 @@
+import type { SessionJobsSummary, SessionServicesSummary } from "./jobs.ts";
 import type { ReadFacts } from "./read.ts";
+import type { AnswerRow, TurnSettlement } from "./recording.ts";
+
+export {
+  DESKTOP_TURN,
+  type AnswerRow,
+  type RecordedTurn,
+  type TurnSettlement,
+} from "./recording.ts";
 
 /** 协议版本号，用于宿主与 Worker 握手协商。 */
 export const PROTOCOL_VERSION = 1;
@@ -77,7 +86,7 @@ export interface HelloAckBody {
   capabilities: string[];
 }
 
-/** M1 支持的命令名称联合类型。 */
+/** Worker 协议支持的命令名称联合类型（含 M1 既有与 M2-S1.5 冻结契约）。 */
 export type WorkerCommandName =
   | "ping"
   | "session.init"
@@ -85,6 +94,11 @@ export type WorkerCommandName =
   | "session.abort"
   | "session.get_state"
   | "session.list_models"
+  | "session.get_capabilities"
+  | "session.list_jobs"
+  | "session.inspect_job"
+  | "session.cancel_job"
+  | "runtime.sleep_if_idle"
   | "runtime.shutdown";
 
 /** 初始化会话命令参数。 */
@@ -170,12 +184,14 @@ export interface ResultBody<TData = unknown> {
   message?: string;
 }
 
-/** 会话运行状态快照（session.get_state 返回结构）。 */
+/** 会话运行状态快照（session.init / session.get_state 返回结构）。 */
 export interface SessionStateSnapshot {
   /** 会话是否已初始化。 */
   initialized: boolean;
   /** 会话唯一标识（未初始化时为 null）。 */
   sessionId: string | null;
+  /** 本次会话实例唯一标识（重建同一 sessionId 时随之变更）。 */
+  sessionInstanceId?: string | null;
   /** 会话持久化文件路径（内存会话或未初始化时为 null）。 */
   sessionFile: string | null;
   /** 当前模型供应商 ID。 */
@@ -186,6 +202,10 @@ export interface SessionStateSnapshot {
   isStreaming: boolean;
   /** 已累计事件总数。 */
   eventCount: number;
+  /** 当前会话全树后台作业摘要快照（M2-S1.5 新增）。 */
+  jobs?: SessionJobsSummary;
+  /** 当前 Worker 独立保活命名服务摘要快照（M2-S1.5 新增）。 */
+  services?: SessionServicesSummary;
 }
 
 /** Worker 推送的实时会话事件类型。 */
@@ -201,6 +221,8 @@ export type WorkerEventType =
   | "turn_end"
   | "agent_end"
   | "session_title"
+  | "jobs_changed"
+  | "services_changed"
   | "notice";
 
 /** 消息结束时的桌面展示内容。 */
@@ -258,44 +280,6 @@ export interface ToolEventPayload {
   };
 }
 
-/** 已提交的单行问答或审批回执。 */
-export interface AnswerRow {
-  /** 题目或审批标题。 */ title: string;
-  /** 答案、拒绝或跳过说明。 */ text: string;
-  /** 被审批的操作，独立于实际执行结果。 */ operation?: string;
-}
-
-/** 桌面与冷历史共享的单轮结算事实。 */
-export interface TurnSettlement {
-  /** 该轮在 SDK 日志中的首条用户消息。 */ anchorId: string;
-  /** 桌面提交时间。 */ started: number;
-  /** SDK 完成本轮的时间。 */ ended: number;
-  /** SDK 当前窗口占用，缺失时不从计费用量推测。 */
-  context?: {
-    /** 实际模型。 */ modelId: string;
-    /** 实际供应商。 */ provider: string;
-    /** SDK 报告的占用词元。 */ tokens: number;
-    /** SDK 报告的上下文容量。 */ contextWindow: number;
-  };
-}
-
-/** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */
-export interface RecordedTurn extends TurnSettlement {
-  /** 本轮实际策略，仅用于恢复选择，不能作为操作已批准的凭据。 */
-  permission?: SessionPromptParams["permission"];
-  /** 按到达顺序保存工具边界和回执；不记录增量、推理和未决授权。 */
-  activities: {
-    /** 此前已有的可见正文和插话数量。 */ after: number;
-    /** 工具边界或答复的时间戳。 */ at: number;
-    /** 已脱敏工具开始与结束事件。 */ event?: EventBody;
-    /** 已回显的问答或审批。 */ rows?: AnswerRow[];
-  }[];
-  /** 仅记录真实停止，不根据残缺输出推断成功。 */ stopped?: boolean;
-}
-
-/** SDK 自定义条目类型，不进入模型上下文。 */
-export const DESKTOP_TURN = "omp-bot.turn.v1";
-
 /** 实时事件帧体。 */
 export interface EventBody {
   /** 事件类型标识。 */ type: WorkerEventType;
@@ -316,6 +300,10 @@ export interface EventBody {
   isError?: boolean;
   /** 整轮结束时的持久化锚点、计时和上下文窗口。 */
   settlement?: TurnSettlement;
+  /** 后台作业全树摘要全量快照（适用于 jobs_changed，按纪元和 seq 替换）。 */
+  jobs?: SessionJobsSummary;
+  /** 命名服务独立保活摘要全量快照（适用于 services_changed，按纪元和 seq 替换）。 */
+  services?: SessionServicesSummary;
   /** 会话标题（session_title）或附加提示文本（notice）。 */
   message?: string;
 }

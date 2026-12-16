@@ -5,7 +5,12 @@ import type {
   FrameKind,
   RequestBody,
   ResultBody,
+  RuntimeSleepIfIdleParams,
+  RuntimeSleepIfIdleResult,
+  SessionCancelJobParams,
   SessionInitParams,
+  SessionInspectJobParams,
+  SessionListJobsParams,
   SessionPromptParams,
   UiRequestBody,
   UiResponseBody,
@@ -122,7 +127,7 @@ export class WorkerDispatcher {
     }
     if (command === "runtime.shutdown") this.shuttingDown = true;
 
-    // 探活、只读查询、中断以及带流式投递策略的 steer/followUp 不进串行阻塞队列
+    // 探活、只读查询、作业控制、条件休眠、中断以及带流式投递策略的 steer/followUp 不进串行阻塞队列
     const isStreamingPrompt =
       command === "session.prompt" &&
       typeof body.params?.streamingBehavior === "string";
@@ -130,7 +135,12 @@ export class WorkerDispatcher {
       command === "ping" ||
       command === "session.get_state" ||
       command === "session.list_models" ||
+      command === "session.get_capabilities" ||
+      command === "session.list_jobs" ||
+      command === "session.inspect_job" ||
+      command === "session.cancel_job" ||
       command === "session.abort" ||
+      command === "runtime.sleep_if_idle" ||
       command === "runtime.shutdown" ||
       isStreamingPrompt
     ) {
@@ -185,6 +195,42 @@ export class WorkerDispatcher {
         case "session.list_models":
           data = await this.controller.listModels();
           break;
+        case "session.get_capabilities":
+          data = this.controller.getCapabilities();
+          break;
+        case "session.list_jobs":
+          data = this.controller.listJobs(params as SessionListJobsParams | undefined);
+          break;
+        case "session.inspect_job": {
+          const inspectParams = params as unknown as SessionInspectJobParams;
+          if (!inspectParams?.ref) throw new Error("session.inspect_job 缺少作业引用 ref");
+          data = this.controller.inspectJob(inspectParams);
+          break;
+        }
+        case "session.cancel_job": {
+          const cancelParams = params as unknown as SessionCancelJobParams;
+          if (!cancelParams?.ref) throw new Error("session.cancel_job 缺少作业引用 ref");
+          data = this.controller.cancelJob(cancelParams);
+          break;
+        }
+        case "runtime.sleep_if_idle": {
+          if (this.pendingUi.size > 0) {
+            const busyResult: RuntimeSleepIfIdleResult = { outcome: "busy", reasons: ["pending_ui"] };
+            data = busyResult;
+            break;
+          }
+          const decision = await this.controller.trySleepIfIdle(
+            params as RuntimeSleepIfIdleParams | undefined,
+          );
+          if (decision.outcome !== "sleeping") {
+            data = decision;
+            break;
+          }
+          this.shuttingDown = true;
+          this.sendFrame("result", { ok: true, command, data: decision } satisfies ResultBody, { requestId });
+          await this.onShutdown();
+          return;
+        }
         case "runtime.shutdown": {
           const okResult: ResultBody = {
             ok: true,

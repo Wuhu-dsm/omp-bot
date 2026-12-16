@@ -1,6 +1,12 @@
 import type {
+  HostJobRef,
   ModelSummary,
+  SessionCancelJobResult,
+  SessionCapabilitiesSnapshot,
   SessionInitParams,
+  SessionJobInspectionResult,
+  SessionJobsListResult,
+  SessionListJobsParams,
   SessionPromptParams,
   SessionStateSnapshot,
   UiResponseBody,
@@ -74,6 +80,21 @@ export function createHostControlFacade(
     },
     listModels(tabId: string): Promise<ModelSummary[]> {
       return pool.listModels(tabId);
+    },
+    getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot> {
+      return pool.getSessionCapabilities(tabId);
+    },
+    listSessionJobs(
+      tabId: string,
+      params?: SessionListJobsParams,
+    ): Promise<SessionJobsListResult> {
+      return pool.listSessionJobs(tabId, params);
+    },
+    inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult> {
+      return pool.inspectSessionJob(ref);
+    },
+    cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult> {
+      return pool.cancelSessionJob(ref);
     },
     respondUi(requestId: string, response: UiResponseBody): boolean {
       return pool.respondUi(requestId, response);

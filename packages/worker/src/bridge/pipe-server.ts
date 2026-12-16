@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import {
   FrameDecoder,
+  M1_WORKER_CAPABILITIES,
   PROTOCOL_VERSION,
   encodeFrame,
   type DecodedFrame,
@@ -39,6 +40,8 @@ export interface PipeServerOptions {
   onHandshakeTimeout?: () => void;
   /** 初始握手超时时长（毫秒，默认 20 秒；传入 0 禁用）。 */
   handshakeTimeoutMs?: number;
+  /** 可选自定义声明的握手能力列表（默认仅声明已完整验收的 M1 稳定能力集）。 */
+  capabilities?: readonly string[];
 }
 
 /**
@@ -218,15 +221,7 @@ export class WorkerPipeServer {
       pid: process.pid,
       cwd: this.options.cwd,
       nativeInfo: this.options.nativeInfo,
-      capabilities: [
-        "ping",
-        "session.init",
-        "session.prompt",
-        "session.abort",
-        "session.get_state",
-        "session.list_models",
-        "runtime.shutdown",
-      ],
+      capabilities: [...(this.options.capabilities ?? M1_WORKER_CAPABILITIES)],
     };
     this.sendFrame("hello_ack", ack);
     return true;
