@@ -125,7 +125,8 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   const { latest, recent } = activeTools(tools);
   const { text, failures } = groupSummary(tools, live);
   const open = choice ?? (single || failures > 0);
-  const rows = open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
+  // 仅未操作的组显示自动预览；手动收起优先于运行和失败状态。
+  const rows = choice === false ? [] : open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
   const thought = !pending && progress?.kind === 'thinking' ? progress : undefined;
   const thoughtKey = thought && `${thought.id}:${thought.started}`;
   const summary = thought && splitSummary(thought.text, !!thought.summary);
@@ -193,7 +194,7 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
       {rows.map(tool => <ToolRow key={tool.id} tool={tool} chatId={chatId} visible live={live}
         shortName={names.get(tool.id)} disclosures={memory.disclosures} />)}
     </div>}
-    {thought && summary && (summary.body || (summary.heading && clipped)) &&
+    {choice !== false && thought && summary && (summary.body || (summary.heading && clipped)) &&
       <ThoughtRow key={thoughtKey} thought={thought} memory={memory} title={title} body={summary.body}
         clipped={!!summary.heading && clipped} />}
   </div>;
