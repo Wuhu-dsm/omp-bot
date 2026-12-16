@@ -5,6 +5,7 @@ import type { Ref } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { providerScope } from '../provider-scope';
 import { useWorkbench } from '../store';
+import { ProviderAvatar } from './provider-avatar';
 import { ProviderAccounts, ProviderMethods, ProviderModels, ProviderSearch } from './provider-details';
 import { useProviderDetails, useProviderDirectory } from './provider-directory';
 import { matchesProviderBrand, providerLabel } from './provider-filters';
@@ -35,11 +36,11 @@ function BrandCards({ brands, query, search, configured, choose }: {
       {visible.map(brand => {
         const online = brand.entries.some(entry => !entry.unavailable);
         const added = brand.entries.some(entry => configured.has(entry.target));
-        const [initial] = brand.title;
+        const name = providerLabel(brand.title);
         return <li key={brand.title}><button type="button" className="provider-brand"
           data-provider-brand={brand.title} data-provider-focus={`brand:${brand.title}`} onClick={() => choose(brand.title)}>
-          <span className="provider-brand-mark" aria-hidden="true">{initial?.toUpperCase()}</span>
-          <span className="provider-row-text"><strong>{providerLabel(brand.title)}</strong>
+          <ProviderAvatar icon={brand.icon} name={name} />
+          <span className="provider-row-text"><strong>{name}</strong>
             <span className="provider-note">{brand.entries.length === 1 ? brand.entries[0]?.method : `${brand.entries.length} 种接入方式`}</span>
             {(!online || added) && <span className="provider-note">{!online ? '接入暂不可用' : '已配置 · 可继续添加'}</span>}
           </span><ChevronRight size={15} aria-hidden="true" />
@@ -215,6 +216,7 @@ function ProviderWorkspace({ scope, navigation }: { scope: ProviderScope; naviga
             data-provider-configured={item.id} data-provider-focus={`configured:${item.id}`}
             aria-current={detailId === item.id ? 'true' : undefined} disabled={busy || inLogin}
             onClick={() => select(item.id)}>
+            <ProviderAvatar icon={item.icon} name={providerLabel(item.name)} />
             <span className="provider-row-text"><strong>{providerLabel(item.name)}</strong>
               <span className="provider-note">{item.sources.join(' · ')}</span>
             </span>

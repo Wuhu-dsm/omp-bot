@@ -11,10 +11,12 @@ export interface ProviderLogin {
 }
 export interface ProviderBrand {
   /** 品牌标题。 */ title: string;
+  /** 本地品牌标识、图标名或 PNG 缩略图数据地址。 */ icon?: string;
   /** 原生顺序的接入方式。 */ entries: ProviderLogin[];
 }
 export interface ConfiguredProvider {
   /** 实际供应商。 */ id: string;
+  /** 已解析的头像，不含文件路径或远程地址。 */ icon?: string;
   /** 显示名称。 */ name: string;
   /** 可叠加的中文来源。 */ sources: string[];
   /** 是否具有可用模型，不表示已实测。 */ available: boolean;

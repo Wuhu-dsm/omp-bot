@@ -6,6 +6,7 @@ import type { ProviderCatalog, WorkerCommandName } from '@omp-bot/protocol';
 import { createDesktopModelRegistry, modelSummary } from './model-options.ts';
 import { providerDirectory, providerDetail } from './provider-directory.ts';
 import { providerExtensions, registerProviderExtensions } from './provider-extensions.ts';
+import { applyProviderIcons } from './provider-icons.ts';
 import { ProviderLoginFlow, logoutProvider } from './provider-login.ts';
 
 /** 遵循 SDK 的环境配置档和目录优先级。 */
@@ -60,6 +61,7 @@ export class ProviderService {
       if (!entry.unavailable) this.logins.add(entry.id);
     }
     for (const item of directory.configured) this.targets.add(item.id);
+    await applyProviderIcons(directory, registry.modelsConfigPath());
     const failures = online && registry.getDiscoveryFailures({ runtimeOnly: false }).some(row => !id || row.provider === id);
     const warning = extensionError ? '已授权的插件加载失败，请检查文件或撤销授权。'
       : directory.warning ?? (failures || this.failed ? '模型刷新失败，当前显示上次结果。' : undefined);

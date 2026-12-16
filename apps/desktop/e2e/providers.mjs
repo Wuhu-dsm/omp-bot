@@ -78,9 +78,27 @@ async function exercise(win, server, config, original, configure) {
   await click('.settings-close');
   await configure();
   await settings();
-  await click('[data-provider-add]');
-  await find('[data-provider-brand]').first().waitFor();
-  await shot('add');
+  async function checkAvatars(name) {
+    await click('[data-provider-add]');
+    const cards = find('[data-provider-brand]');
+    await cards.first().waitFor();
+    const icons = cards.locator('.provider-avatar img');
+    assert.equal(await icons.count(), await cards.count());
+    assert.equal(await find('[data-provider-brand=OpenAI] img').getAttribute('src'), './provider-logos/openai.svg');
+    assert.equal(await find('[data-provider-configured=atlas] .provider-avatar').innerText(), 'A');
+    assert.equal(await find('[data-provider-configured=orion] .provider-avatar svg').count(), 1);
+    assert.match(await find('[data-provider-configured=nova] img').getAttribute('src'), /^data:image\/png;base64,/);
+    assert.equal(await find('[data-provider-configured=vega] img').getAttribute('src'), './provider-logos/gemini.svg');
+    await find('.provider-avatar img').evaluateAll(images => Promise.all(images.map(async image => {
+      await image.decode();
+      if (!/^(file:|data:image\/png;)/.test(image.src)) throw new Error('头像未使用本地资源');
+    })));
+    assert.equal(await icons.count(), await cards.count());
+    assert.equal((await cards.first().locator('.provider-avatar').boundingBox()).width, 30);
+    assert.equal((await find(`${provider} .provider-avatar`).boundingBox()).width, 18);
+    await shot(name);
+  }
+  await checkAvatars('add');
   await start('kimi-code');
   await find('[data-provider-step=waiting] [data-provider-link=open]').waitFor();
   await find('.provider-code').getByText('DEMO-ONLY').waitFor();
@@ -122,6 +140,8 @@ async function exercise(win, server, config, original, configure) {
   await click('.settings-close');
   await click('#themeToggleBtn');
   await settings();
+  await checkAvatars('add-other-theme');
+  await page.keyboard.press('Escape');
   await click(provider);
   await account.waitFor();
   await shot('other-theme');
@@ -169,7 +189,12 @@ try {
   const { providers: { localtest } } = JSON.parse(await readFile(path, 'utf8'));
   delete localtest.apiKey;
   await rm(path);
-  const configure = () => writeFile(path, JSON.stringify({ providers: { tavily: { ...localtest, auth: 'oauth' } } }));
+  await writeFile(join(agent, 'nova.png'), await readFile('apps/desktop/public/provider-logos/gigachat.png'));
+  const gateway = { baseUrl: localtest.baseUrl };
+  const configure = () => writeFile(path, JSON.stringify({
+    providers: { tavily: { ...localtest, auth: 'oauth' }, atlas: gateway, orion: gateway, nova: gateway, vega: gateway },
+    providerIcons: { atlas: 'missing.png', orion: 'cpu', nova: 'nova.png', vega: 'provider:gemini' },
+  }));
   const win = await openWindow(root, workspace, output);
   try { await exercise(win, server, config, await readFile(config, 'utf8'), configure); }
   finally { await win.close(); }
