@@ -46,14 +46,14 @@ let win;
 async function external({ app, page }) {
   const screenshot = join(output, 'browser.png');
   await rm(screenshot, { force: true });
-  await app.evaluate(({ app }, { profile, screenshot, expected }) => {
+  await app.evaluate((_, { profile, screenshot, expected }) => {
     const api = process.getBuiltinModule('node:child_process').ChildProcess.prototype;
     const original = api.spawn;
     const result = Promise.withResolvers();
     globalThis.externalDone = result.promise;
     const timeout = setTimeout(() => result.reject(new Error('未收到浏览器退出事件')), 12000);
     api.spawn = function (options) {
-      if (!/\b(?:chrome|msedge|brave)\.exe$/i.test(options.file) || options.args.at(-1) !== expected || app.isPackaged) {
+      if (!/\b(?:chrome|msedge|brave)\.exe$/i.test(options.file) || options.args.at(-1) !== expected || !process.defaultApp) {
         result.reject(new Error(`浏览器目标不符合离屏验收要求：${options.file} ${options.args.at(-1)}`));
         throw new Error('禁止前台打开');
       }

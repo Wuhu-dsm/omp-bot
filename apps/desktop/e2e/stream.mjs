@@ -163,6 +163,16 @@ async function active(win) {
   assert.deepEqual(await rows.locator('.tool-title').allInnerTexts(), [intent, '确认运行目录']);
   assert.equal(events.filter(e => e.event?.type === 'tool_end' && !e.event.isError).length, 2);
   await shot('continued');
+  // 默认预览的两条不是手动收起后的保留项；再次展开也应恢复同段思考。
+  await title.click();
+  await title.press('Space');
+  assert.equal(await title.getAttribute('aria-expanded'), 'false');
+  assert.equal(await rows.count(), 0);
+  assert.equal(await thinking.isVisible(), false);
+  await title.press('Enter');
+  assert.deepEqual(await rows.locator('.tool-title').allInnerTexts(), [intent, '确认运行目录']);
+  await turn.locator('.stream-thought').filter({ hasText: '正在整理两次检查的结果。' }).waitFor();
+  await title.click();
   await page.locator('#sendChatBtn[data-action=stop]').click();
   await settled(page, '已停止');
   assert.equal(await thinking.count(), 0);
