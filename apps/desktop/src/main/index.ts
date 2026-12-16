@@ -39,7 +39,7 @@ async function start() {
     unsubscribe();
     return host.dispose();
   });
-  const unsubscribe = bindDesktop(win, host, agentDir, lifecycle);
+  const unsubscribe = bindDesktop(win, host, agentDir, lifecycle, workerExecutable);
   await win.loadFile(join(app.getAppPath(), 'dist/renderer/index.html'));
 }
 

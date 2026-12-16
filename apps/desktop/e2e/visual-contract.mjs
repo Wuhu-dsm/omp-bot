@@ -87,7 +87,7 @@ export const contracts = {
     })], anchor: 'left', regions: [region('branch-heading', .19)],
   },
   '03-model-picker': {
-    notes: '原型示例模型与隔离供应商不同，低/极高滑轨按实际圆端对齐；高档光点动效按统一减少动态设置采样。',
+    notes: '正式端增加关闭、自动和手动模式，固定档取自模型。滑轨首末档对齐圆端，高档光点按统一减少动态设置采样。',
     elements: [...popup('.cp-menu-models', 328, '#modelTrigger'), same('track', '.cp-track', {
       match: ['width', 'height', 'backgroundColor', 'borderRadius'],
     }), same('knob', '.cp-knob', { match: ['width', 'height', 'borderRadius'] })],

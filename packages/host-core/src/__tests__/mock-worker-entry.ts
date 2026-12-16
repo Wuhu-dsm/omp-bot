@@ -151,7 +151,8 @@ async function main(): Promise<void> {
           send("result", {
             ok: true,
             command: req.command,
-            data: [{ provider: "mock", id: "mock-1", name: "Mock 1", reasoning: false, contextWindow: 128000 }],
+            data: [{ provider: "mock", id: "mock-1", name: "Mock 1", reasoning: false,
+              efforts: [], speeds: [], contextWindow: 128000 }],
           }, reqId);
         } else if (req.command === "session.context_preview") {
           const data = preview && req.params?.anchorId === preview.anchorId ? { text: preview.text } : null;

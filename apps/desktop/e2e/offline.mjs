@@ -22,6 +22,13 @@ async function appearance({ page, shot, app }, workspace) {
   await $('#projectSearch').fill('验收项目');
   await $('.cp-list').getByText('验收项目', { exact: true }).click();
   await $('#modelTrigger').click();
+  assert.deepEqual(await $('.cp-stops button').allInnerTexts(), ['低', '高', '最大']);
+  assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '高');
+  await $('[data-mode=off]').click();
+  assert.equal(await $('#effortSlider').count(), 0);
+  await $('[data-mode=auto]').click();
+  assert.equal(await $('#modelTrigger .cp-detail').innerText(), '自动');
+  await $('[data-mode=manual]').click();
   await $('#effortSlider').press('Home');
   const edge = async side => {
     const offset = await $('.cp-track').evaluate(async (el, side) => {
@@ -63,11 +70,13 @@ async function appearance({ page, shot, app }, workspace) {
   assert.equal(await $('#effortSlider').count(), 0);
   await $('#currentModel').click();
   await $('#modelList [data-model="offline-chat"]').click();
-  assert.equal(await $('#effortSlider').inputValue(), '3');
+  assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '最大');
   await $('#effortSlider').press('Home');
   await $('.cp-track:not(.has-flow)').waitFor();
   await edge('left');
   await $('#resetEffort').click();
+  assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '高');
+  await $('#effortSlider').press('End');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+,');
   await $('#overlay[open] input[name=sendKey]').first().waitFor({ state: 'attached' });
@@ -126,6 +135,7 @@ export async function offline(win, provider, workspace) {
   const { queue, calls } = provider;
   await appearance(win, workspace);
   const title = '离线读取核验';
+  provider.unavailableEfforts.add('high');
   provider.titleQueue.push({ parts: [`<title>${title}</title>`] });
   queue.push({ parts: ['开始核对。'], tool: 'read', args: { path: 'probe.txt' } },
     { parts: ['中文检索命中。\n\n', '```ts\n', 'const answer = 42;\n', '```\n\n', '![外部图片](https://example.invalid/remote) <b>不执行</b>'] });
@@ -133,6 +143,12 @@ export async function offline(win, provider, workspace) {
   await settled(page, '中文检索命中');
   await page.getByText(title, { exact: true }).and($('.m2-session-title')).waitFor();
   assert.ok(JSON.stringify(calls[1].messages).includes('离线随机量'));
+  assert.equal(calls[0].reasoning_effort, 'max');
+  assert.equal(calls[1].reasoning_effort, 'max');
+  await $('#modelTrigger').click();
+  assert.deepEqual(await $('.cp-stops button').allInnerTexts(), ['低', '最大']);
+  await page.keyboard.press('Escape');
+  provider.unavailableEfforts.clear();
   assert.equal(await $('.stream-prose img, .stream-prose b').count(), 0);
   assert.equal(await $('.stream-footer').count(), 1);
   await $('.stream-snippet .desktop-syntax-token').first().waitFor();

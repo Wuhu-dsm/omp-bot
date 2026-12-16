@@ -1,11 +1,11 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
+import type { Choices } from './model-options';
 import type { FileReference } from '../shared/file-reference';
 import type { AnswerRow, MessageEndPayload, ModelSummary, SessionInitParams, SessionPromptParams, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
-export type Level = 'low' | 'medium' | 'high' | 'xhigh';
 export type Setting = 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {
   /** 目录名。 */ name: string;
@@ -24,7 +24,7 @@ export interface Draft {
   /** 正文。 */ text: string;
   /** 用户主动附加的本机路径。 */ files: string[];
   /** 当前模型。 */ model?: ModelSummary;
-  /** 按 provider/id 记忆的等级。 */ levels: Record<string, Level>;
+  /** 每个提供商和模型独立的思考模式、手动位置与速度。 */ choices: Choices;
   /** 工具能力选择。 */ permission: Permission;
   /** 输入框选区。 */ selection?: [number, number, 'forward' | 'backward' | 'none'];
 }

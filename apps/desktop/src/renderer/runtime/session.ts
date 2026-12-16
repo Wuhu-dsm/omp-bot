@@ -4,6 +4,7 @@ import type { Desktop, HostControlEvent } from '../../shared/desktop';
 import type { Answer, Chat, Draft, Request, Turn, UiResponseBody, Workbench } from '../model';
 import { message } from '../components/ui';
 import { reduceEvents } from './reduce';
+import { currentModel, selectedOptions } from '../model-options';
 import { isBlockingRequest, settledNotice } from './attention';
 
 interface Run {
@@ -14,12 +15,12 @@ interface Run {
   /** 合批窗口。 */ timer?: number;
 }
 
-function prompt(draft: Draft): SessionPromptParams {
-  const { provider, id, reasoning } = draft.model!;
+function prompt(draft: Draft, models: Workbench['models']): SessionPromptParams {
+  const model = currentModel(models, draft.model)!;
   const files = draft.files.map(path => `附件路径：${path}`);
   return {
-    message: [draft.text.trim(), ...files].filter(Boolean).join('\n'), provider, modelId: id,
-    thinkingLevel: reasoning ? draft.levels[`${provider}/${id}`] ?? 'medium' : undefined,
+    message: [draft.text.trim(), ...files].filter(Boolean).join('\n'), provider: model.provider, modelId: model.id,
+    ...selectedOptions(model, draft.choices),
     permission: draft.permission,
   };
 }
@@ -71,7 +72,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (!item) return;
     run.steering = true;
     change(id, { queue: chat.queue.filter(p => p !== item) });
-    const params = prompt(item);
+    const params = prompt(item, get().models);
     try {
       await host.sendPrompt(id, { ...params, streamingBehavior: 'steer' });
       if (runs.get(id) === run) {
@@ -118,6 +119,12 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     }
     if (!run) return;
     if (event.type === 'notice') {
+      const revised = event.modelUpdate;
+      if (revised) {
+        const models = get().models;
+        const index = models.findIndex(m => m.provider === revised.provider && m.id === revised.id);
+        if (index !== -1) publishModels(models.with(index, revised));
+      }
       if (event.message) message.warning(event.message);
       return;
     }
@@ -144,7 +151,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     const chat = find(id);
     const run: Run = { stopped: false, submitted: false, steering: false, batch: [] };
     runs.set(id, run);
-    const params = prompt(draft);
+    const params = prompt(draft, get().models);
     const started = Date.now();
     const turn = { id: crypto.randomUUID(), started, user: params.message, blocks: [] };
     change(id, { running: true, updated: started, turns: [...chat.turns!, turn] });
@@ -155,7 +162,13 @@ export function createRuntime(client: Desktop, get: () => Workbench,
           fork: chat.fork && { ...chat.fork, title: chat.title } });
         if (chat.fork) change(id, { fork: undefined });
         const models = await host.listModels(id);
-        if (models.length) publishModels(models);
+        if (models.length) {
+          publishModels(models);
+          // 以热态能力复核本条提交快照，不能让旧目录的过期选择透传。
+          const { thinkingLevel, modelSpeed } = selectedOptions(currentModel(models, draft.model)!, draft.choices);
+          params.thinkingLevel = thinkingLevel;
+          params.modelSpeed = modelSpeed;
+        }
       }
       if (run.stopped) return;
       run.submitted = true;

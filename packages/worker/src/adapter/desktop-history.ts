@@ -17,7 +17,7 @@ export class DesktopRecording {
   private ended?: number;
 
   constructor(private readonly session: AgentSession, private readonly started: number,
-    private readonly permission: SessionPromptParams["permission"]) {
+    private readonly permission: SessionPromptParams["permission"], private readonly selection: RecordedTurn["selection"]) {
     this.first = session.sessionManager.getEntriesView().length;
   }
 
@@ -75,7 +75,7 @@ export class DesktopRecording {
       anchorId, started: this.started, ended: this.ended, context: sampled?.context,
     };
     manager.appendCustomEntry(DESKTOP_TURN, {
-      ...settlement, permission: this.permission, activities: this.activities, stopped: stopped || undefined,
+      ...settlement, permission: this.permission, selection: this.selection, activities: this.activities, stopped: stopped || undefined,
     } satisfies RecordedTurn);
     await manager.flush();
     return { event: { type: "agent_end", settlement }, preview: sampled?.preview };

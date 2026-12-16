@@ -1,16 +1,12 @@
 /** 同一模型浮层切换等级与列表，调档状态按真实提供商及模型标识隔离。 */
-import { Asterisk, Box, Check, ChevronLeft, ChevronRight, RotateCcw, Sparkle } from 'lucide-react';
+import { Asterisk, Box, Check, ChevronLeft, ChevronRight, Sparkle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
-import type { Draft, Level, ModelSummary } from '../model';
+import type { ModelSummary } from '../model';
+import { modelKey, selectedOptions, type Choices } from '../model-options';
+import { ModelControls, modelDetail } from './model-controls';
 import { useWorkbench } from '../store';
 import { Down, Filter, Picker } from './picker';
 import type { Menus } from './picker';
-
-const levels = ['low', 'medium', 'high', 'xhigh'] as const;
-const names = ['低', '中', '高', '极高'];
-const defaultLevel = 'medium';
-const keyFor = (model: ModelSummary) => `${model.provider}/${model.id}`;
 
 function Mark({ model }: { /** 真实模型摘要。 */ model: ModelSummary }) {
   const id = model.id.toLowerCase();
@@ -21,19 +17,19 @@ function Mark({ model }: { /** 真实模型摘要。 */ model: ModelSummary }) {
 
 interface ModelPickerProps {
   /** 已选择或默认的真实模型。 */ model?: ModelSummary;
-  /** 当前草稿保存的推理等级。 */ remembered: Draft['levels'];
+  /** 当前草稿保存的模型选择。 */ choices: Choices;
   /** 输入器的弹层状态。 */ menus: Menus;
 }
 
 /** 先进入等级设置，由当前模型一行进入同锚点的模型目录。 */
-export function ModelPicker({ model, remembered, menus }: ModelPickerProps) {
+export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
   const models = useWorkbench((state) => state.models);
   const [list, showList] = useState(false);
   const current = useRef<HTMLButtonElement>(null);
   const focusCurrent = useRef(false);
-  const id = model && keyFor(model);
-  const level = id ? (remembered[id] ?? defaultLevel) : defaultLevel;
-  const index = levels.indexOf(level);
+  const id = model && modelKey(model);
+  const options = model ? selectedOptions(model, choices) : {};
+  const detail = model && modelDetail(model, options);
   useLayoutEffect(() => {
     if (!list && focusCurrent.current) {
       focusCurrent.current = false;
@@ -49,7 +45,7 @@ export function ModelPicker({ model, remembered, menus }: ModelPickerProps) {
     onEscape={(event) => { if (list) { event.preventDefault(); back(); } }}
     trigger={<>
       {model && <Mark model={model} />}<span className="cp-label">{model?.name ?? '无可用模型'}</span>
-      {model?.reasoning && <span className="cp-detail">{names[index]}</span>}<Down />
+      {detail && <span className="cp-detail">{detail}</span>}<Down />
     </>}>
     {() => list ? <ModelList models={models} current={id} back={back} choose={(next) => {
       useWorkbench.getState().chooseModel(next);
@@ -60,46 +56,12 @@ export function ModelPicker({ model, remembered, menus }: ModelPickerProps) {
         <Mark model={model} /><span className="cp-label">{model.name}</span><span className="cp-provider">{model.provider}</span>
         <ChevronRight className="cp-icon cp-next" aria-hidden="true" />
       </button>
-      {model.reasoning ? <Effort index={index} change={(next) => useWorkbench.getState().edit({ levels: { ...remembered, [id]: next } })} /> :
-        <p className="cp-no-effort">当前模型不支持调整思考等级</p>}
+      <ModelControls model={model} choices={choices} options={options} />
     </> : <>
       <p className="cp-no-effort">没有可用的当前模型</p>
       {models.length > 0 && <button type="button" id="currentModel" onClick={() => showList(true)}>选择模型<ChevronRight className="cp-icon cp-next" aria-hidden="true" /></button>}
     </>}
   </Picker>;
-}
-
-function Effort({ index, change }: { /** 当前等级序号。 */ index: number; /** 更新等级。 */ change(next: Level): void }) {
-  const slider = useRef<HTMLInputElement>(null);
-  const track = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (index < 2) return;
-    for (const animation of track.current?.getAnimations({ subtree: true }) ?? []) {
-      if (animation instanceof CSSAnimation && animation.animationName === 'cp-flow') animation.updatePlaybackRate(index === 3 ? 1.5 : 1);
-    }
-  }, [index]);
-  const select = (next: Level) => {
-    change(next);
-    slider.current?.focus({ preventScroll: true });
-  };
-  return <div className="cp-level">
-    <div className="cp-level-head"><span id="effortTitle">思考等级</span>
-      <button type="button" id="resetEffort" aria-label="恢复默认等级" title="恢复默认等级"
-        disabled={levels[index] === defaultLevel} onClick={() => select(defaultLevel)}><RotateCcw className="cp-icon" aria-hidden="true" /></button>
-    </div>
-    <div className="cp-scale">
-      <div ref={track} className={`cp-track${index >= 2 ? ' has-flow' : ''}`} aria-hidden="true"
-        style={{ '--ratio': index / (levels.length - 1) } as CSSProperties}>
-        <div className="cp-fill" /><div className="cp-points">{levels.map((key, i) => <i key={key} className={i < index ? 'filled' : undefined} />)}</div>
-        <div className="cp-knob" />
-      </div>
-      <input id="effortSlider" ref={slider} type="range" min={0} max={levels.length - 1} step={1}
-        aria-labelledby="effortTitle" aria-valuetext={names[index]} value={index} data-cp-autofocus
-        onChange={(event) => change(levels[event.currentTarget.valueAsNumber]!)} />
-      <div className="cp-stops">{levels.map((key, i) => <button type="button" key={key} tabIndex={-1}
-        data-level={i} aria-pressed={i === index} onClick={() => select(key)}>{names[i]}</button>)}</div>
-    </div>
-  </div>;
 }
 
 interface ListProps {
@@ -158,7 +120,7 @@ function ModelList({ models, current, back, choose }: ListProps) {
     <div className="cp-list" role="tabpanel" id="modelList" aria-labelledby={`provider-${providerIndex}`} ref={panel}
       style={{ height: Math.min(324, Math.max(42, models.length * 36)) }}>
       {matches.length ? matches.map((model) => {
-        const key = keyFor(model);
+        const key = modelKey(model);
         return <button key={key} type="button" data-model={model.id} data-provider={model.provider}
           title={`${model.provider} · ${model.id}`} aria-pressed={current === key} onClick={() => choose(model)}>
           <Mark model={model} /><span className="cp-label">{model.name}</span>

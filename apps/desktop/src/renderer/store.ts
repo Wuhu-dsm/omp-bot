@@ -3,6 +3,7 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { Desktop } from '../shared/desktop';
 import { message } from './components/ui';
 import { newChatModel, noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
+import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
 import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
@@ -15,7 +16,7 @@ function project(cwd: string): Project {
 }
 
 function blank(model?: ModelSummary): Draft {
-  return { model, levels: {}, permission: 'yolo', files: [], text: '' };
+  return { model, choices: {}, permission: 'yolo', files: [], text: '' };
 }
 
 /** 加载本地数据后一次构建窗口快照，不以演示数据过渡。 */
@@ -119,7 +120,7 @@ export async function boot(client: Desktop) {
         }
         const draft = state.welcome;
         if (hasContent(draft)) drafts.set(state.project.cwd, draft);
-        const welcome = drafts.get(next.cwd) ?? { ...blank(), levels: draft.levels };
+        const welcome = drafts.get(next.cwd) ?? { ...blank(), choices: draft.choices };
         void select(next, welcome);
       },
       choose(target) {
@@ -163,11 +164,14 @@ export async function boot(client: Desktop) {
         if (!entries || !current || current.turns) return;
         const { draft } = current;
         const models = get().models;
-        const latest = entries.findLast(e => e.modelId);
-        const model = latest && models.find(m => m.id === latest.modelId && m.provider === latest.provider);
+        const latest = entries.findLast(e => e.modelId || e.recording?.selection);
+        const selection = latest?.recording?.selection;
+        const model = latest && models.find(m => m.id === (selection?.id ?? latest.modelId) &&
+          m.provider === (selection?.provider ?? latest.provider));
         const permission = entries.findLast(e => e.recording?.permission)?.recording?.permission;
         change(id, { turns: historyTurns(entries), draft: { ...draft,
           model: draft.model ?? model ?? models[0],
+          choices: { ...choicesFromHistory(entries), ...draft.choices },
           permission: permission && chat.draft.permission === draft.permission ? permission : draft.permission,
         } });
       },
@@ -220,10 +224,10 @@ export async function boot(client: Desktop) {
         const s = get();
         let chat = find();
         const current = chat?.draft ?? s.welcome;
-        const model = current.model ?? s.models[0];
+        const model = currentModel(s.models, current.model);
         if (chat?.blocked || !model || (!current.text.trim() && !current.files.length)) return;
         if (chat && !chat.turns) return void message.info('正在读取会话，请稍候');
-        const draft = current.model ? current : { ...current, model };
+        const draft = current.model === model ? current : { ...current, model };
         const clear = { ...draft, files: [], text: '', selection: undefined };
         if (!chat) {
           remember(s.project.cwd);
@@ -272,7 +276,8 @@ export async function boot(client: Desktop) {
         const title = `分支 · ${source.title}`;
         const branch: Chat = { ...project(source.cwd), id, turns, source: source.id, pinned: false, title,
           fork: { sourcePath, anchorId, answerIndex, title },
-          draft: blank(source.draft.model), updated: Date.now(), queue: [], requests: [], running: false, paused: false };
+          draft: { ...blank(source.draft.model), choices: source.draft.choices },
+          updated: Date.now(), queue: [], requests: [], running: false, paused: false };
         set({ chats: [branch, ...get().chats] });
         get().open(id);
       },

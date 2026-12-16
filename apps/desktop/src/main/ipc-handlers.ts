@@ -25,7 +25,7 @@ type Handlers = {
 
 /** 为单窗口安装控制面并返回退订函数。 */
 export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDir: string,
-  lifecycle: WindowLifecycle) {
+  lifecycle: WindowLifecycle, workerExecutable: string) {
   const notices = createSessionNotices(win, lifecycle.show);
   const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
   const directories = new Set([process.cwd(), ...prefs.current.workspaces]);
@@ -144,7 +144,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         });
         return result.canceled ? null : result.filePath;
       }),
-      models: async () => coldModels(agentDir),
+      models: () => coldModels(workerExecutable, agentDir),
     },
     host: {
       registerTab: register,

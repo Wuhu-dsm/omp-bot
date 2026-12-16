@@ -11,7 +11,7 @@
 | 工程与隔离 | 只有三个包，根工作区和检查未含 apps；浏览器原型有模拟进程、场景菜单和本地样例 | 新增 apps/desktop，Electron 主进程唯一持有 HostControlFacade；生产入口不挂演示器。沙箱预加载只暴露定型操作。扩展架构守卫、编译和验证入口。 |
 | 协议 | 工作台摘要写 sendCommand、worker_event 和三参 respondUi；M1 实为命名方法、session_event 和二参 respondUi | 服从可执行协议；前端携带 tabId、epoch、requestId，主进程核对路由后调用二参方法。模型 SSE 仅 SDK 消费，沿用二进制管道，不再开桌面 HTTP 端口。 |
 | 顶栏、侧栏、状态栏 | 原型窗控、复制、隐藏、重命名、休眠均非系统动作；指标均为样例 | 保留 38/268/26px、2px 棱镜、三态灯、悬停卡与分组菜单。窗控、目录、剪贴板、空闲休眠和进程采样接真实系统；标题、置顶、隐藏为用户视图偏好，不改写外部历史。 |
-| 首屏和输入器 | 原型默认写死目标和模型；listModels 会激活 Worker；本机 workbuddy 仅有动态模型，models.yml 无静态列表，7863 的 /v1/models 与 models.db 均有目录 | 冷态只投影已配置供应商的 YAML 和缓存摘要，活跃后用 session.list_models；绝不下发密钥。默认本机，可选普通目录、已有工作树或无项目。分支和新工作树选择不偷偷 checkout 或创建，未实际切换的目标不冒充当前目录；不新增远程或权限授予。使用已确认的月面、π、单面板模型与四档滑轨，附件仅用户选择的文件。 |
+| 首屏和输入器 | 静态配置不包含所有动态模型，单凭推理标志不能推断档位 | 冷态离线读取 omp 已配置的可用模型，不启动会话内核；活跃后用 session.list_models。两者只返回公开摘要，绝不下发密钥。默认本机，可选普通目录、已有工作树或无项目。分支和新工作树选择不偷偷 checkout 或创建，未实际切换的目标不冒充当前目录；不新增远程或权限授予。使用已确认的月面、π、单面板模型与动态滑轨，附件仅用户选择的文件。 |
 | 真实请求 | SDK 默认内存，现有参数不能落实思考等级、热切模型；事件摘要会丢失败原因、用量和工具进度 | 首发显式持久化，续发用同一会话；提供商、模型、推理档位传到 SDK，限制工具能力不能靠提示词。消息终态补足用量、错误，工具事件投影真实结果与可得快照；不猜测费用或退出码。 |
 | 对话和工具 | 原型时钟回放、静态 Markdown 包、工具样本与正式端不一致；冷读只有纯文本 | 32ms 合批、真实事件驱动，React 虚拟滚动，Streamdown + 本地 Shiki，xterm.js 只读输出。工具按调用 ID 保序，正文恢复时折叠，整轮完成仅一次结算。历史从真实 JSONL 冷读；反馈、分支仅保留已评审窗口内语义，不伪造上游分支服务。 |
 | 队列与停驻 | 原型手工推进；协议没有撤销已投递消息，适配层仅有普通交互；审批档位、多题不能凭文案推断 | 仅本地未投递项可编辑、撤回和换时机；阻塞时禁止越过队首。普通确认仅布尔值，复合问题使用来源明确的结构。按白名单重建表单，不运行来源脚本。停止使未决答复失效、暂停队列。 |
@@ -81,7 +81,9 @@
 
 - [混合分组增量原型已核准](m2-s1-review/stream.md)：发送时启动整轮时钟。Worker 在实时事件内按消息和块标识传递可见思考文字及可选摘要标记，结束时完整文字替换增量。只认块标记，不按供应商猜测；不传签名、密文、隐藏思考。渲染端保留当前块的开始、类型、正文和结束状态。摘要用整轮时钟，普通可见思考独立收起并计本段。`narration` 作为正文，实时与冷读同序。空白不切段，结束帧补文不重复。
 
-- 输入：`{tabId,cwd,sessionPath?}`，`session.init{ephemeral:false,provider,modelId,sessionPath?}`，`session.prompt{message,provider,modelId,thinkingLevel?,streamingBehavior?}`。输出：`tab_status(asleep→starting→ready)`、初始化快照与目录；SDK SSE→`session_event{tabId,runtimeEpoch,event}`。一个 `agent_start` 到 `agent_end` 跨多个 `turn_end`，`message_delta` 的 `text` 追加正文，`thinking`、`thinking_end` 和 `tool_call` 驱动临时进度，`message_end` 仅补缺失正文及真实用量，不重复追加。`session_title` 可在结算后到达。
+- 输入：`{tabId,cwd,sessionPath?}`，`session.init{ephemeral:false,provider,modelId,sessionPath?}`，`session.prompt{message,provider,modelId,thinkingLevel?,modelSpeed?,streamingBehavior?}`。输出：`tab_status(asleep→starting→ready)`、初始化快照与目录；SDK SSE→`session_event{tabId,runtimeEpoch,event}`。一个 `agent_start` 到 `agent_end` 跨多个 `turn_end`，`message_delta` 的 `text` 追加正文，`thinking`、`thinking_end` 和 `tool_call` 驱动临时进度，`message_end` 仅补缺失正文及真实用量，不重复追加。`session_title` 可在结算后到达。
+- [模型面板](m2-s1-desktop-workbench.md)的固定档、默认选择、可用速度和极速回落均来自同版 omp。Worker 按目标模型校验和应用 `off`、`auto`、具体等级及原生速度，不接受不支持的组合或在插话中改变选择。桌面记录仅保存提供商、模型与选择，不保存推理内容。验收覆盖冷热目录、切换、重开、无推理、稀疏档、自动/关闭和真实 WorkBuddy、Codex Astra 出站字段；区分本地选择、协议映射及服务端结果。
+- 同一会话按最近一次交给选择器的原生目录切换模型。后台发现不得在用户点选与请求之间替换所选模型的能力；下次显式读取目录时再更新。Codex 不接受完全关闭时，在关闭模式下说明 omp 实际请求最低档。验收检查同一会话跨提供商切换、连续变档的 `configuration_update` 和恢复标准速度后服务等级的撤销。
 - 边界：worker/adapter 唯一接触 SDK，host 拥有进程和写者锁，renderer/Zustand 按会话隔离草稿、档位和事件批；冷历史和当前输出共用 MarkdownBody。正文 840px，用户靠右，手动上滚解除吸底，回到底部恢复。禁原始 HTML 与远程图片，复制区分代码与 Markdown。
 - DoD：真实模型可选可发；Enter、Ctrl+Enter、换行、组字、附件及单键停止正确。终态只结算一次，跨工具正文不丢不重，模型错误可见、能继续对话。
 

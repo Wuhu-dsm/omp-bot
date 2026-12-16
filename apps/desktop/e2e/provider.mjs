@@ -11,6 +11,7 @@ export async function offlineProvider(agentDir) {
   const calls = [];
   const titleQueue = [];
   const titleCalls = [];
+  const unavailableEfforts = new Set();
   const model = 'offline-chat';
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') {
@@ -31,6 +32,10 @@ export async function offlineProvider(agentDir) {
     if (title) {
       titleCalls.push(body);
       step = titleQueue.shift() ?? { parts: ['<title>整理会话主题</title>'] };
+    } else if (probe && unavailableEfforts.has(body.reasoning_effort)) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: '此档暂不可用' } }));
+      return;
     } else if (tinyTitle || probe) {
       step = { parts: [tinyTitle ? '<title/>' : '成功'] };
     } else {
@@ -83,8 +88,10 @@ export async function offlineProvider(agentDir) {
   await writeFile(join(agentDir, 'config.yml'), 'retry:\n  enabled: false\ntitle:\n  icons: boring\n');
   await writeFile(join(agentDir, 'models.yml'), JSON.stringify({ providers: { localtest: {
     api: 'openai-completions', baseUrl, apiKey: 'offline-test-only', authHeader: true,
-    models: [{ id: model, name: '离线模型', reasoning: true, contextWindow: 64000, maxTokens: 4096 },
+    models: [{ id: model, name: '离线模型', reasoning: true, contextWindow: 64000, maxTokens: 4096,
+      thinking: { mode: 'effort', efforts: ['low', 'high', 'max'], defaultLevel: 'high' },
+      compat: { supportsReasoningEffort: true, reasoningEffortMap: { low: 'low', high: 'high', max: 'max' } } },
       { id: 'offline-fast', name: '快速模型', reasoning: false, contextWindow: 32000, maxTokens: 4096 }],
   } } }));
-  return { queue, calls, titleQueue, titleCalls, close() { server.closeAllConnections(); server.close(); } };
+  return { queue, calls, titleQueue, titleCalls, unavailableEfforts, close() { server.closeAllConnections(); server.close(); } };
 }

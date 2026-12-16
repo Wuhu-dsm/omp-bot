@@ -1,4 +1,5 @@
 import type { ContextSnapshot } from "./context.ts";
+import type { ModelOptions, ModelSummary } from "./models.ts";
 import type { ReadFacts } from "./read.ts";
 
 /** 协议版本号，用于宿主与 Worker 握手协商。 */
@@ -112,22 +113,8 @@ export interface SessionInitParams {
   deferProviderRefresh?: boolean;
 }
 
-/** 可用模型摘要信息（session.list_models 返回元素）。 */
-export interface ModelSummary {
-  /** 模型所属供应商 ID。 */
-  provider: string;
-  /** 模型唯一标识符。 */
-  id: string;
-  /** 面向展示的模型名称。 */
-  name: string;
-  /** 是否支持思考推理能力。 */
-  reasoning: boolean;
-  /** 模型上下文窗口大小（Token 数）。 */
-  contextWindow: number;
-}
-
 /** 发起对话提示词命令参数。 */
-export interface SessionPromptParams {
+export interface SessionPromptParams extends ModelOptions {
   /** 用户输入的文本消息。 */
   message: string;
   /** 当模型正在流式输出时的投递策略。 */
@@ -136,8 +123,6 @@ export interface SessionPromptParams {
   provider?: string;
   /** 本轮选择的模型 ID；与 provider 一同指定。 */
   modelId?: string;
-  /** 本轮请求的推理档位，实际支持范围由模型决定。 */
-  thinkingLevel?: "low" | "medium" | "high" | "xhigh";
   /** 本轮本地工具审批策略；新会话默认免审批，显式拒绝仍优先。 */
   permission?: "yolo" | "always-ask-cached";
   /** 桌面提交时间（毫秒），含首次启动耗时；插话不另开结算。 */
@@ -280,6 +265,8 @@ export interface TurnSettlement {
 
 /** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */
 export interface RecordedTurn extends TurnSettlement {
+  /** 恢复本轮模型选择，而非自动模式本轮推断出的具体档位。 */
+  selection?: Pick<ModelSummary, "provider" | "id"> & ModelOptions;
   /** 本轮实际策略，仅用于恢复选择，不能作为操作已批准的凭据。 */
   permission?: SessionPromptParams["permission"];
   /** 按到达顺序保存工具边界和回执；不记录增量、推理和未决授权。 */
@@ -315,6 +302,8 @@ export interface EventBody {
   isError?: boolean;
   /** 整轮结束时的持久化锚点、计时和上下文窗口。 */
   settlement?: TurnSettlement;
+  /** 原生请求探测完成后的单模型能力修订（notice）。 */
+  modelUpdate?: ModelSummary;
   /** 会话标题（session_title）或附加提示文本（notice）。 */
   message?: string;
 }

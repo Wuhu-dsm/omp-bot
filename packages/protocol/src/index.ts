@@ -13,7 +13,6 @@ export {
   type HelloAckBody,
   type HelloRequestBody,
   type MessageEndPayload,
-  type ModelSummary,
   type NativeRuntimeInfo,
   type RequestBody,
   type ResultBody,
@@ -30,6 +29,7 @@ export {
   type WorkerCommandName,
   type WorkerEventType,
 } from "./types.ts";
+export type { Effort, ModelOptions, ModelSpeed, ModelSummary } from "./models.ts";
 export { FrameDecoder, encodeFrame } from "./frame-codec.ts";
 export type { CacheUsage, ContextCategory, ContextPreviewPage, ContextPreviewQuery, ContextSnapshot } from "./context.ts";
 export type { ReadFacts, ReadRange, ReadResult, ReadSource } from "./read.ts";
