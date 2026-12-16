@@ -49,7 +49,7 @@ async function checkFiles(dir) {
   }
 }
 
-async function exercise(win, server, config, original) {
+async function exercise(win, server, config, original, configure) {
   const { page, app, shot } = win;
   page.setDefaultTimeout(25000);
   const find = selector => page.locator(selector);
@@ -72,6 +72,11 @@ async function exercise(win, server, config, original) {
     await find('[data-provider-brand]').first().click();
     await click(`[data-provider-login="${id}"]`);
   }
+  await click('#modelTrigger');
+  await click('#manageProviders');
+  await find('[data-provider-page=add] [data-provider-brand]').first().waitFor();
+  await click('.settings-close');
+  await configure();
   await settings();
   await click('[data-provider-add]');
   await find('[data-provider-brand]').first().waitFor();
@@ -163,9 +168,10 @@ try {
   const path = join(agent, 'models.yml');
   const { providers: { localtest } } = JSON.parse(await readFile(path, 'utf8'));
   delete localtest.apiKey;
-  await writeFile(path, JSON.stringify({ providers: { tavily: { ...localtest, auth: 'oauth' } } }));
+  await rm(path);
+  const configure = () => writeFile(path, JSON.stringify({ providers: { tavily: { ...localtest, auth: 'oauth' } } }));
   const win = await openWindow(root, workspace, output);
-  try { await exercise(win, server, config, await readFile(config, 'utf8')); }
+  try { await exercise(win, server, config, await readFile(config, 'utf8'), configure); }
   finally { await win.close(); }
   await checkFiles(root);
   console.log('角色配置、脱敏和双主题窄窗通过，截图：', output);

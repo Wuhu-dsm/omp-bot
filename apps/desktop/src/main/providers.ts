@@ -9,6 +9,7 @@ interface View {
   /** 宿主已核验的工作区。 */ cwd: string;
   /** 允许回收尚未完成握手的进程。 */ worker: Promise<RunningWorker>;
   /** 本次可访问的对象。 */ catalog?: ProviderCatalog;
+  /** 写入凭据后不再向输入器发布写入前的模型快照。 */ invalidated?: boolean;
   /** 最近展示过的账号，不能从页面猜测编号。 */ accounts: Map<string, ProviderDetail>;
 }
 interface Operation {
@@ -124,7 +125,10 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
       if (step.result) {
         clearTimeout(op.timer);
         operation = undefined;
-        if (!['failed', 'unsaved', 'cancelled'].includes(step.result)) await changed();
+        if (!['failed', 'unsaved', 'cancelled'].includes(step.result)) {
+          op.view.invalidated = true;
+          await changed();
+        }
       }
       return { ...display, link: !!(url || launchUrl) };
     } catch {
@@ -182,7 +186,10 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
       const { client } = await view.worker;
       try {
         return await client.call<ProviderLogout>('providers.logout', { id, credentialId, remote });
-      } finally { await changed(); }
+      } finally {
+        view.invalidated = true;
+        await changed();
+      }
     },
     async trust(scope, path, enabled) {
       const view = await active(scope);
@@ -203,7 +210,7 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
   };
   async function models(scope: ProviderScope) {
     const cwd = await workspace(scope);
-    if (current?.cwd === cwd && current.catalog) return current.catalog.models;
+    if (current?.cwd === cwd && current.catalog && !current.invalidated) return current.catalog.models;
     if (!paths(cwd).length) return coldModels(workerExecutable, agentDir, cwd);
     const { worker } = spawn(cwd);
     const instance = await worker;

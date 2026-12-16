@@ -217,7 +217,11 @@
   .provider-configured { border-inline-end: 0; }
   .provider-list-link { display: inline-flex; }
   .provider-body { padding-inline: 12px; }
-  .provider-header { padding-block: 12px; padding-inline-start: 12px; gap: 8px; }
+  .provider-header { padding-block: 12px; padding-inline-start: 12px; gap: 8px; align-items: center; }
+  .provider-header-info { display: contents; }
+  .provider-header h2 { margin-inline-end: auto; }
+  .provider-header p { order: 1; width: 100%; margin-top: 0; }
+  .provider-location { max-height: 3.2em; overflow: auto; }
   .provider-notices { margin-inline: 12px; }
 }
 @media (max-width: 720px) {

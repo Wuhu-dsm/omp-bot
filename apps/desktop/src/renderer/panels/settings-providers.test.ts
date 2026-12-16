@@ -1,6 +1,6 @@
 import type { ProviderBrand, ProviderModel } from '@omp-bot/protocol';
 import { expect, test } from 'bun:test';
-import { matchesProviderBrand, matchesProviderModel } from './provider-filters';
+import { matchesProviderBrand, matchesProviderModel, providerLabel } from './provider-filters';
 import { searchGroups } from './search-data';
 import { findSettings, settingsDestination } from './settings-catalog';
 
@@ -19,6 +19,14 @@ test('品牌查询可找到别名入口及未启用的项目插件', () => {
   ];
   expect(brands.filter(brand => matchesProviderBrand(brand, 'native-device')).map(brand => brand.title)).toEqual(['甲']);
   expect(brands.filter(brand => matchesProviderBrand(brand, '项目插件')).map(brand => brand.title)).toEqual(['乙']);
+});
+
+test('接入方式的原生名称与中文说明都可检索', () => {
+  const name = 'Anthropic (Claude Pro/Max, 1-year token)';
+  const brand = { title: 'Anthropic', entries: [{ name, id: 'anthropic-long-lived', target: 'anthropic', source: '内置', method: '浏览器授权' }] };
+  expect(providerLabel(name)).toContain('一年期令牌');
+  expect(matchesProviderBrand(brand, '一年期')).toBe(true);
+  expect(matchesProviderBrand(brand, '1-year')).toBe(true);
 });
 
 test('模型搜索不漏掉不可用的非对话模型，并准确区分可用和不可用', () => {

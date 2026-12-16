@@ -2,7 +2,7 @@ import type { ProviderAccount, ProviderDetail, ProviderLogin } from '@omp-bot/pr
 import { KeyRound, LogOut, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import type { ProviderDetailView } from './provider-directory';
-import { matchesProviderModel } from './provider-filters';
+import { matchesProviderModel, providerLabel } from './provider-filters';
 
 const states: Record<ProviderDetail['state'], string> = {
   ready: '模型目录已就绪。',
@@ -146,12 +146,12 @@ export function ProviderMethods({ entries, start, busy, configured }: {
     {entries.length ? <ul className="provider-box provider-rows" aria-label="接入方式">
       {entries.map(entry => <li key={entry.id}>
         <div className="provider-row-text">
-          <strong>{entry.name}</strong><span className="provider-note">{entry.method} · {entry.source}</span>
+          <strong>{providerLabel(entry.name)}</strong><span className="provider-note">{entry.method} · {entry.source}</span>
           {entry.unavailable && <span className="provider-note">{entry.unavailable}</span>}
         </div>
         <button type="button" className="provider-button" data-provider-login={entry.id} data-provider-focus={`login:${entry.id}`}
           data-primary={entries.length === 1}
-          aria-label={`${configured.has(entry.target) ? '添加账号' : '接入'} ${entry.name}`} disabled={busy || !!entry.unavailable}
+          aria-label={`${configured.has(entry.target) ? '添加账号' : '接入'} ${providerLabel(entry.name)}`} disabled={busy || !!entry.unavailable}
           onClick={() => start(entry)}>{configured.has(entry.target) ? '添加账号' : '开始接入'}</button>
       </li>)}
     </ul> : <p className="provider-note">该接入方式已不在当前项目中，请返回重新选择。</p>}

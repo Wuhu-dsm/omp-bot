@@ -7,7 +7,7 @@ import { providerScope } from '../provider-scope';
 import { useWorkbench } from '../store';
 import { ProviderAccounts, ProviderMethods, ProviderModels, ProviderSearch } from './provider-details';
 import { useProviderDetails, useProviderDirectory } from './provider-directory';
-import { matchesProviderBrand } from './provider-filters';
+import { matchesProviderBrand, providerLabel } from './provider-filters';
 import { ProviderLoginFlow, providerLoginResults, useProviderLogin } from './provider-login';
 import './provider-settings.css';
 
@@ -39,7 +39,7 @@ function BrandCards({ brands, query, search, configured, choose }: {
         return <li key={brand.title}><button type="button" className="provider-brand"
           data-provider-brand={brand.title} data-provider-focus={`brand:${brand.title}`} onClick={() => choose(brand.title)}>
           <span className="provider-brand-mark" aria-hidden="true">{initial?.toUpperCase()}</span>
-          <span className="provider-row-text"><strong>{brand.title}</strong>
+          <span className="provider-row-text"><strong>{providerLabel(brand.title)}</strong>
             <span className="provider-note">{brand.entries.length === 1 ? brand.entries[0]?.method : `${brand.entries.length} 种接入方式`}</span>
             {(!online || added) && <span className="provider-note">{!online ? '接入暂不可用' : '已配置 · 可继续添加'}</span>}
           </span><ChevronRight size={15} aria-hidden="true" />
@@ -215,7 +215,7 @@ function ProviderWorkspace({ scope, navigation }: { scope: ProviderScope; naviga
             data-provider-configured={item.id} data-provider-focus={`configured:${item.id}`}
             aria-current={detailId === item.id ? 'true' : undefined} disabled={busy || inLogin}
             onClick={() => select(item.id)}>
-            <span className="provider-row-text"><strong>{item.name}</strong>
+            <span className="provider-row-text"><strong>{providerLabel(item.name)}</strong>
               <span className="provider-note">{item.sources.join(' · ')}</span>
             </span>
             <span className="provider-tag">{item.available ? '模型可用' : '暂无可用'}</span>
@@ -228,7 +228,7 @@ function ProviderWorkspace({ scope, navigation }: { scope: ProviderScope; naviga
             {frameBack && <button type="button" className="provider-button provider-back" data-provider-back onClick={back}>
               <ArrowLeft size={16} />{inLogin && !login.step?.result ? '取消登录' : '返回'}
             </button>}
-            <h3 ref={heading} tabIndex={-1}>{subtitle}</h3>
+            <h3 ref={heading} tabIndex={-1}>{subtitle && providerLabel(subtitle)}</h3>
             {page === 'add' && !frameBack && !!configured.length && <button type="button" className="provider-button provider-list-link"
               data-provider-focus="configured-list" onClick={() => enter({ page: 'configured' })}>已配置供应商</button>}
           </div>
