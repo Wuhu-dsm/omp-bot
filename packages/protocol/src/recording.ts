@@ -1,5 +1,6 @@
 /** 桌面轮结算与历史回看自定义条目协议定义。 */
 import type { EventBody, SessionPromptParams } from "./types.ts";
+import type { RecordedJobOutcome } from "./jobs.ts";
 
 /** SDK 自定义条目类型，不进入模型上下文。 */
 export const DESKTOP_TURN = "omp-bot.turn.v1";
@@ -50,6 +51,8 @@ export interface RecordedTurn extends TurnSettlement {
     /** 已回显的问答或审批。 */
     rows?: AnswerRow[];
   }[];
+  /** 本轮启动过的后台作业；未知状态只由同一分支的后续终态补全。 */
+  jobs?: RecordedJobOutcome[];
   /** 仅记录真实停止，不根据残缺输出推断成功。 */
   stopped?: boolean;
 }

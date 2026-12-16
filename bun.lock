@@ -68,6 +68,9 @@
   "trustedDependencies": [
     "electron",
   ],
+  "patchedDependencies": {
+    "@oh-my-pi/pi-coding-agent@19.6.1": "patches/@oh-my-pi%2Fpi-coding-agent@19.6.1.patch",
+  },
   "overrides": {
     "@types/node": "24.19.5",
   },

@@ -30,6 +30,31 @@ function generated(...images: NonNullable<ToolEventPayload['image']>[]): EventBo
 
 const mustNotChoose = async () => { throw new Error('不应打开文件选择器'); };
 
+test('Eval 的多图引用只在收到成功终态的窗口可按需读取，不能用生成或 Read 字段替代', () => withSnapshots(async (root, window) => {
+  const first = await store(root, png, 'image/png');
+  const second = await store(root, gif, 'image/gif');
+  const otherWindow = new PreviewImages(root);
+  const payload = { evalImages: [first.image, second.image] };
+  const event = { type: 'tool_end', toolName: 'eval', payload } satisfies EventBody;
+  for (const rejected of [
+    { ...event, type: 'tool_update' as const },
+    { ...event, isError: true },
+    { ...event, toolName: 'read' },
+    { ...event, toolName: 'generate_image' },
+    { ...event, payload: { ...payload, denied: true } },
+    { ...event, payload: { image: first.image, generatedImages: [second.image] } },
+  ]) window.record(rejected);
+  expect(await window.load(first.image.ref)).toBeNull();
+  expect(await window.load(second.image.ref)).toBeNull();
+  window.record(event);
+  for (const { image } of [first, second]) {
+    const bytes = image.mimeType === 'image/png' ? png : gif;
+    expect(await window.load(image.ref)).toBe(`data:${image.mimeType};base64,${bytes.toString('base64')}`);
+    expect(await otherWindow.load(image.ref)).toBeNull();
+    await expect(window.save(image.ref, mustNotChoose)).rejects.toThrow('无权');
+  }
+}));
+
 test('同一快照库的窗口不共享授权，只有成功的生成结果同时授予读取和保存', () => withSnapshots(async (root, window) => {
   const first = await store(root, png, 'image/png');
   const second = await store(root, gif, 'image/gif');

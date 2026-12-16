@@ -26,10 +26,13 @@
     "verify:desktop:visual": "node apps/desktop/e2e/visual.mjs",
     "verify:desktop:tools": "node apps/desktop/e2e/live-tools.mjs --live",
     "verify:desktop:stress": "node apps/desktop/e2e/stress.mjs",
-    "test": "bun test packages/protocol/src/__tests__ packages/worker/src/__tests__ packages/host-core/src/__tests__ apps/desktop/src",
+    "test": "bun test packages/protocol/src/__tests__ packages/worker/src packages/host-core/src/__tests__ apps/desktop/src",
     "typecheck": "bun x tsc -p tsconfig.base.json --noEmit",
     "verify:m0": "bun scripts/verify-m0.ts",
-    "verify:m1": "bun scripts/verify-m1.ts"
+    "verify:m1": "bun scripts/verify-m1.ts",
+    "verify:s15:upgrade": "bun --no-env-file scripts/verify-s15-upgrade.mjs",
+    "verify:s15:jobs": "bun --no-env-file scripts/verify-s15-jobs.mjs",
+    "verify:s15:live": "bun --no-env-file packages/worker/src/adapter/verification/desktop.mjs jobs-live"
   },
   "trustedDependencies": ["electron"],
   "overrides": {
@@ -40,5 +43,8 @@
     "@omp-bot/protocol": "workspace:*",
     "@types/bun": "^1.3.5",
     "typescript": "^5.9.3"
+  },
+  "patchedDependencies": {
+    "@oh-my-pi/pi-coding-agent@19.6.1": "patches/@oh-my-pi%2Fpi-coding-agent@19.6.1.patch"
   }
 }

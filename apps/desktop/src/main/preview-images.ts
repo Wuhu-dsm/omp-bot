@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import type { EventBody, ToolEventPayload } from '@omp-bot/protocol';
+import type { EventBody, ToolEventPayload, ToolImageRef } from '@omp-bot/protocol';
 
 const referencePrefix = 'blob:sha256:';
 const maxImageBytes = 20 * 1024 * 1024;
@@ -75,10 +75,12 @@ export class PreviewImages {
       this.grant(payload.image, false);
     } else if (event.toolName === 'generate_image' && Array.isArray(payload.generatedImages)) {
       for (const image of payload.generatedImages) this.grant(image, true);
+    } else if (event.toolName === 'eval' && Array.isArray(payload.evalImages)) {
+      for (const image of payload.evalImages) this.grant(image, false);
     }
   }
 
-  private grant(image: ToolEventPayload['image'], generated: boolean) {
+  private grant(image: ToolImageRef | undefined, generated: boolean) {
     if (typeof image?.ref !== 'string' || !/^blob:sha256:[0-9a-f]{64}$/.test(image.ref)) return;
     if (typeof image.mimeType !== 'string' || !Object.hasOwn(formats, image.mimeType)) return;
     if (generated || !this.grants.get(image.ref)?.generated) {

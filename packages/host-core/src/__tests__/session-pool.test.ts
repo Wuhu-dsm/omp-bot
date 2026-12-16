@@ -13,18 +13,26 @@ const MOCK_WORKER_SCRIPT = path.resolve(
 
 describe("SessionProcessPool 控制面核心能力", () => {
   it("握手尚未完成时退出也回收正在启动的内核", async () => {
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-start-close-"));
     const facade = createHostControlFacade({
       workerExecutable: process.execPath,
       workerPrefixArgs: [MOCK_WORKER_SCRIPT],
+      agentDir: cwd,
+      tempDir: cwd,
       idleSleepMs: 0,
     });
-    const tab = facade.registerTab({ cwd: os.tmpdir() });
-    const starting = facade.activateTab(tab.tabId);
-    const closing = facade.dispose();
-    const { pid } = await starting;
-    await closing;
-    expect(pid).toBeGreaterThan(0);
-    expect(isProcessAlive(pid!)).toBe(false);
+    try {
+      const tab = facade.registerTab({ cwd });
+      const starting = facade.activateTab(tab.tabId);
+      const closing = facade.dispose();
+      const { pid } = await starting;
+      await closing;
+      expect(pid).toBeGreaterThan(0);
+      expect(isProcessAlive(pid!)).toBe(false);
+    } finally {
+      await facade.dispose();
+      await fs.rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("应支持 deferStart、F-OWN 写者锁、F-UI-ORIGIN 回源、LRU 软上限与崩溃故障隔离", async () => {
@@ -103,11 +111,27 @@ describe("SessionProcessPool 控制面核心能力", () => {
       const t1Pid = t1Before.pid!;
       expect(t1Pid).toBeGreaterThan(0);
 
+      const entered = Promise.withResolvers<void>();
+      const unsubEntered = facade.subscribe((ev) => {
+        if (ev.kind === "session_event" && ev.tabId === "t1" && ev.event.type === "agent_start") entered.resolve();
+      });
       const crashErrPromise = facade
         .sendPrompt("t1", { message: "HOLD_FOREVER" })
         .then(() => null, (err) => err);
-      await Bun.sleep(80);
-      await forceKillProcessTree(t1Pid);
+      const reaped = Promise.withResolvers<void>();
+      const unsubReaped = facade.subscribe((ev) => {
+        if (ev.kind === "tab_status" && ev.tabId === "t1" && ev.tab.status === "crashed" && ev.tab.pid === null) {
+          reaped.resolve();
+        }
+      });
+      try {
+        await entered.promise;
+        await forceKillProcessTree(t1Pid);
+        await reaped.promise;
+      } finally {
+        unsubReaped();
+        unsubEntered();
+      }
 
       const crashErr = await crashErrPromise;
       expect(crashErr).toBeInstanceOf(HostError);
@@ -169,6 +193,7 @@ describe("SessionProcessPool 控制面核心能力", () => {
       workerPrefixArgs: [MOCK_WORKER_SCRIPT],
       agentDir: tmpRoot,
       tempDir: tmpRoot,
+      requireS15: false,
       idleSleepMs: 0,
     });
 

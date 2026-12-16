@@ -1,0 +1,1460 @@
+{
+  "static": {
+    "installedVersion": "19.6.1",
+    "declaredVersion": "19.6.1",
+    "lockDeclaredVersion": "19.6.1",
+    "lockResolution": "@oh-my-pi/pi-coding-agent@19.6.1",
+    "lockIntegrity": "sha512-V1Rt54wIFQGTuUFptZcKeOS/8uHLVDoUSEpl4MFX2ULFAgiB5xJn/B2i47a2FeIB9/YJd3LVRTc9cyBfqr3hTw==",
+    "patch": {
+      "path": "patches/@oh-my-pi%2Fpi-coding-agent@19.6.1.patch",
+      "changed": 98,
+      "sha256": "4c020c42626cb36678ede9077b7cd320f0cff3fc6f1fe158ba4af3e11b1a6e72",
+      "files": {
+        "package.json": {
+          "added": 7,
+          "removed": 0,
+          "sha256": "3f12923ec3c0bda2ab50a12b327546a531ad28784da828c970d94b38e302b3e1"
+        },
+        "src/exec/shell-job-controller.ts": {
+          "added": 3,
+          "removed": 1,
+          "sha256": "f2c6579146c88d3e20e4633f1b74b4f937b514e9b7bb5b8c505e06327f3d1fff"
+        },
+        "src/launch/services.ts": {
+          "added": 68,
+          "removed": 0,
+          "sha256": "9ac3b902d61fde3ff615ce65dc2c95fdcfbd3129c4ef67f842d7f3840c16bcdb"
+        },
+        "src/prompts/tools/wait.md": {
+          "added": 1,
+          "removed": 1,
+          "sha256": "71342d02c5963dd24940cfa958baccec9aa0e92484162e090eef4b125fb13da2"
+        },
+        "src/sdk.ts": {
+          "added": 10,
+          "removed": 7,
+          "sha256": "580bb03bc65d0457c3dc7b86be3d6fcda113f99cef88f964c1aa4c50b529278b"
+        }
+      }
+    },
+    "selectors": {
+      "native": {
+        "__omp_worker_auto_update": "fc604a19d16f1434274834812da3cd8ee0509adf484798e9c6129463653aba49",
+        "__omp_worker_computer": "88308026fca8ed233fd7aa721367f60689606b719fe5bc24ce9d76422c69c366",
+        "__omp_worker_daemon": "e58415ccb780cef5707052641afc0e2d39da10485b33dcd592e65d8a32a73bfc",
+        "__omp_worker_js_eval": "31fb170543fbe270319842b0e346c2ab04840f40f8d6b526a96962678b7b54be",
+        "__omp_worker_js_eval_process": "f3710d7f637cfb67c239cd27b9e3ba2fda5039dfbf0c9f5aee3bf47b6d12e875",
+        "__omp_worker_judgment_cache": "233f13edd2a226fbea1e8d7a4dc51f975aee3ba2bf18faff9034182fb3553a7b",
+        "__omp_worker_mnemopi_embed": "b279ca951be3395df48d988e4b68d089b57840a42b46841b8ea79706bdd8af19",
+        "__omp_worker_mnemopi_store": "9e1af8f9c13e76edfdb99e6ef9a56ec8139c128135b400345d38060e4a744cee",
+        "__omp_worker_parent_watchdog": "804e592546d129ebeac630b68c081907a95ff7c529d4ccdd2b3b5e3c18dd69a2",
+        "__omp_worker_session_lease": "d50459dd04c0de399655a6f9ce529e14620671f4fbade49cbf8ad44e95be3dad",
+        "__omp_worker_shell_process": "6c99fef666144f6429c9059bd281e4612d7117c4876871c11a56a15c045b7e8d",
+        "__omp_worker_stats_activity": "5b891e75f552548bc25f33130966eeced9be87dff9226fcb6cc4363936f169c4",
+        "__omp_worker_stats_spotlight": "6daccb58004231e58bea04d36e907c1adf88e56b7793dd645a1a58a8aee9acba",
+        "__omp_worker_stats_sync": "6daccb58004231e58bea04d36e907c1adf88e56b7793dd645a1a58a8aee9acba",
+        "__omp_worker_stt": "57d240f92a0f862080fb9a48e8fee3c6f8ed624ccb34a0e52f16492094db01b8",
+        "__omp_worker_subagent": "6a4359a0b2221d68c5301821d57fccc4cb855104a00baa355d5a6e86f57e782e",
+        "__omp_worker_tab": "9485828760102001d6d61d60aeca81e75d6716a5ba0dc46c3ed4b7c26e239241",
+        "__omp_worker_tiny_inference": "7e92bc9cddeb032eb43b441fabe2a7f4d080a50c8245c58f8369ca5c47f13c8e",
+        "__omp_worker_transcript_index": "767bbed703b2b14567ad6af4edc9c6e9e6ad8931fb9b6cc05aad4a25ef09513b",
+        "__omp_worker_tts": "51dd29b0548771d0968dee7bd53882ce8e6305f0f5a871cb0ec3c5f629fe3e8d"
+      },
+      "desktop": {
+        "__omp_worker_auto_update": {
+          "status": "excluded"
+        },
+        "__omp_worker_computer": {
+          "status": "dispatched",
+          "route": "7baaa2b8346ef068ae5851d8b5f5c3132f2649ea0051f9037992c94ebeaceb00"
+        },
+        "__omp_worker_daemon": {
+          "status": "dispatched",
+          "route": "5cf5ddc962ba7ea8f759499f1f0ae004ce9bda676eee9005d03e9a892827a192"
+        },
+        "__omp_worker_js_eval": {
+          "status": "dispatched",
+          "route": "8331ca9db13799ff938e02730fabbd069c11208d042cc29edd3ca66f40726580"
+        },
+        "__omp_worker_js_eval_process": {
+          "status": "dispatched",
+          "route": "1138b78be5c84b90861978f10676cd76e604a78266ab6420f880e24497d45cfa"
+        },
+        "__omp_worker_judgment_cache": {
+          "status": "dispatched",
+          "route": "bdcfe027247d5bfc7cc01661720c1cc8799985832d733031ba1b1bd5661c34d0"
+        },
+        "__omp_worker_mnemopi_embed": {
+          "status": "excluded"
+        },
+        "__omp_worker_mnemopi_store": {
+          "status": "excluded"
+        },
+        "__omp_worker_parent_watchdog": {
+          "status": "dispatched",
+          "route": "660ad3e425e12c1a9e1bde95c2faefe3939f8517a24cd020da07e453cd17d2b4"
+        },
+        "__omp_worker_session_lease": {
+          "status": "dispatched",
+          "route": "9bfccd20deba91bbf34389f5d92835bc2865581e234c62a7834c6970a15ab8a2"
+        },
+        "__omp_worker_shell_process": {
+          "status": "dispatched",
+          "route": "6b60c0cde9c2d661826e336823aa77ad078f87efa96916d31ee57ff398135a43"
+        },
+        "__omp_worker_stats_activity": {
+          "status": "excluded"
+        },
+        "__omp_worker_stats_spotlight": {
+          "status": "excluded"
+        },
+        "__omp_worker_stats_sync": {
+          "status": "excluded"
+        },
+        "__omp_worker_stt": {
+          "status": "excluded"
+        },
+        "__omp_worker_subagent": {
+          "status": "dispatched",
+          "route": "e0bc73b884409f85f1ff4014c5f6164696129202a38d030fa57a0698656a0ec0"
+        },
+        "__omp_worker_tab": {
+          "status": "dispatched",
+          "route": "1e09d5c4a8cc9f92d3be688dc6cf7dd7ffab8c2935e8f5eceb85d055aa5f58f9"
+        },
+        "__omp_worker_tiny_inference": {
+          "status": "dispatched",
+          "route": "842af3dfe16bb7da212fc28204bb08ed57f9dfc280437467a29fb7ed594f3d2f"
+        },
+        "__omp_worker_transcript_index": {
+          "status": "dispatched",
+          "route": "51b47225cba8bdfceae0cb2ecd10afa76734ec662d62bb30e6edf2ff311f299a"
+        },
+        "__omp_worker_tts": {
+          "status": "dispatched",
+          "route": "80dff61fec6ad1ce878068862295116bbea322ff17a9b3f868cf06b9941feaaf"
+        }
+      },
+      "dispatch": "b9ac0ed0a77fc80fc86d733ba4fc890a7a49fdc3352edde2068d1d1a1aa7b778"
+    }
+  },
+  "selectorDisposition": {
+    "__omp_worker_auto_update": "excluded",
+    "__omp_worker_computer": "added",
+    "__omp_worker_daemon": "added",
+    "__omp_worker_js_eval": "existing",
+    "__omp_worker_js_eval_process": "added",
+    "__omp_worker_judgment_cache": "added",
+    "__omp_worker_mnemopi_embed": "excluded",
+    "__omp_worker_mnemopi_store": "excluded",
+    "__omp_worker_parent_watchdog": "added",
+    "__omp_worker_session_lease": "existing",
+    "__omp_worker_shell_process": "existing",
+    "__omp_worker_stats_activity": "excluded",
+    "__omp_worker_stats_spotlight": "excluded",
+    "__omp_worker_stats_sync": "excluded",
+    "__omp_worker_stt": "excluded",
+    "__omp_worker_subagent": "added",
+    "__omp_worker_tab": "conditional",
+    "__omp_worker_tiny_inference": "conditional",
+    "__omp_worker_transcript_index": "existing",
+    "__omp_worker_tts": "conditional"
+  },
+  "runtime": {
+    "sdkVersion": "19.6.1",
+    "protocol": {
+      "version": 1,
+      "policy": "m2-s1.5.v1",
+      "requiredCommands": [
+        "ping",
+        "session.init",
+        "session.prompt",
+        "session.abort",
+        "session.get_state",
+        "session.list_models",
+        "runtime.shutdown",
+        "session.get_capabilities",
+        "session.list_jobs",
+        "session.inspect_job",
+        "session.cancel_job",
+        "runtime.sleep_if_idle"
+      ]
+    },
+    "nativeCatalog": {
+      "builtin": [
+        "read",
+        "bash",
+        "edit",
+        "ast_grep",
+        "ast_edit",
+        "ask",
+        "debug",
+        "eval",
+        "github",
+        "gitlab",
+        "glob",
+        "grep",
+        "find",
+        "lsp",
+        "checkpoint",
+        "rewind",
+        "context_notes",
+        "new_context",
+        "security_scan",
+        "task",
+        "wait",
+        "todo",
+        "web_search",
+        "write",
+        "memory_edit",
+        "retain",
+        "recall",
+        "reflect",
+        "learn",
+        "manage_skill"
+      ],
+      "hidden": [
+        "yield",
+        "goal",
+        "think",
+        "video_read"
+      ],
+      "help": {
+        "read": {
+          "defaultState": "on",
+          "summarySha256": "210361d2379a97ffbcaab32044b6682be979250730c27a5ca5292551db12977d"
+        },
+        "edit": {
+          "defaultState": "on",
+          "summarySha256": "3689f54fba21c505b67b78b2cae13c243b2f9541150302f7cb4595ef139ef93f"
+        },
+        "write": {
+          "defaultState": "on",
+          "summarySha256": "b29a2552b08fc6afff15e7d9e6276beeaa33e59f3fa298a999c6e8115b487d7a"
+        },
+        "bash": {
+          "defaultState": "on",
+          "summarySha256": "c4ef8dee095e6bd38d20e7c5c8c873ca8458561694786bd98baf874f7c426625"
+        },
+        "grep": {
+          "defaultState": "on",
+          "summarySha256": "37fca18882705f6f5a30e27a71fa90992eb0f12859b122012dbb143cdf26018f"
+        },
+        "glob": {
+          "defaultState": "on",
+          "summarySha256": "160dee7ce3639e52710b4d9638849572b43076ea3a5aa1a6a38124f76ac8fa3e"
+        },
+        "find": {
+          "defaultState": "detected",
+          "detectedWhen": "a native judge model is available",
+          "summarySha256": "47bb8629b1649f21dc1081ffe9296d9432e2458ccc8dd814f2e8f6ac3fc9643b"
+        },
+        "eval": {
+          "defaultState": "on",
+          "summarySha256": "909a4f858954eb46ae022b94abc72467718fd8ce84ef06d6c62155dd7b004f59"
+        },
+        "task": {
+          "defaultState": "on",
+          "summarySha256": "7ba33c847b49b9be557237e474df2fb3573a2304d4fbc055f3c3f9b57a837a0d"
+        },
+        "wait": {
+          "defaultState": "on",
+          "summarySha256": "9961cbec30fd60471141f249633ac56d7db0a58d36232fd66179c00670f58095"
+        },
+        "todo": {
+          "defaultState": "on",
+          "summarySha256": "7c7ae3b9d0de0073b0c70655e21436fe94d4991d83b93dc9e85c2dc447b8b96e"
+        },
+        "ask": {
+          "defaultState": "on",
+          "summarySha256": "b421f5954aa0bb0ade0c6503611ba55b02c9b334c839757ced66a00b50c8fc6c"
+        },
+        "web_search": {
+          "defaultState": "on",
+          "summarySha256": "0d3d9dd6d2ebd697f7068a644d1b72767a7b04309e333fa432fbadc536c46491"
+        },
+        "lsp": {
+          "defaultState": "on",
+          "summarySha256": "d807a3925c6ec1e0bd66d3cab105e0465ed0a67242db816b268c40e935efb8fe"
+        },
+        "ast_edit": {
+          "defaultState": "on",
+          "summarySha256": "de9ef14f8797ef9372ce1bdc8fffdbb75d157b340a15e9b61d140d343d9d569a"
+        },
+        "debug": {
+          "defaultState": "on",
+          "summarySha256": "92c8505c95554402b25aa66720d03b4495aa27212eba02ac0880a902e660ed0c"
+        },
+        "ast_grep": {
+          "defaultState": "off",
+          "summarySha256": "0c99e9d72abc2d50bd7ff6367d9949272742169cf94b2faabb861a9e91562bd5"
+        },
+        "github": {
+          "defaultState": "off",
+          "summarySha256": "bcb7a57079bbd09fe59c651ba3e2c0c41fb7bbf0e1718f39d464fec8912ad8ea"
+        },
+        "gitlab": {
+          "defaultState": "off",
+          "summarySha256": "45a6699c2c7d7b3e24f4bf769ba7396b104d247ac348ba4eabd652dd8098062a"
+        },
+        "checkpoint": {
+          "defaultState": "off",
+          "summarySha256": "49ca0e92379c5808adf981bf7fd0a419da95daf9aa4121ecd808319527ac505f"
+        },
+        "rewind": {
+          "defaultState": "off",
+          "summarySha256": "0181bd2b04cae115b89de455f2530530d583494f76356b9877a714583bed2777"
+        },
+        "context_notes": {
+          "defaultState": "off",
+          "summarySha256": "72f909969534c71555f4747c15b6bf9699c5806124a4e64c2e64fbb316fabc6a"
+        },
+        "new_context": {
+          "defaultState": "off",
+          "summarySha256": "9eed5136843e70168d4b29d42bca2a95e8849b6393dc0c16fc8676bc290d0236"
+        },
+        "retain": {
+          "defaultState": "off",
+          "summarySha256": "48888d83b2af7e7a38c1defa86a2511473f0bf636f3f9a6f14141d4874175785"
+        },
+        "recall": {
+          "defaultState": "off",
+          "summarySha256": "f79b887006820481407e201bb1e21df556ff20c5fa1a4bf3107b5b68bfcd8831"
+        },
+        "reflect": {
+          "defaultState": "off",
+          "summarySha256": "b21af9b35db2e5b71e364d50a792ecdc96b2cbd44b064d7da3edbc8e945b8b60"
+        },
+        "memory_edit": {
+          "defaultState": "off",
+          "summarySha256": "f2cdd4ecc8c245d858adf0a2313eb369adcb34160f6ff76861bf15e83d55d187"
+        },
+        "learn": {
+          "defaultState": "off",
+          "summarySha256": "faeda6fd708a720186c58216e719cfd4a01e47e4a425ee7e5fbe6bd099a40be3"
+        },
+        "manage_skill": {
+          "defaultState": "off",
+          "summarySha256": "20959daa8c2aa2643e7cf79206e2c341fe6b60cd989463f048bd7e8eaa0ee007"
+        },
+        "security_scan": {
+          "defaultState": "off",
+          "summarySha256": "05056b1927ae66bce67d5a9b5b76f3121c31397ad2a30ae5ddedc4bb0c0c32fe"
+        }
+      }
+    },
+    "settings": {
+      "archive.enabled": {
+        "id": "archive.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "ask.enabled": {
+        "id": "ask.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "astEdit.enabled": {
+        "id": "astEdit.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "astGrep.enabled": {
+        "id": "astGrep.enabled",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "async.maxJobs": {
+        "id": "async.maxJobs",
+        "type": "number",
+        "default": 100,
+        "values": null,
+        "env": null,
+        "protocolDefault": [
+          "rpc"
+        ]
+      },
+      "async.widgets": {
+        "id": "async.widgets",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "bash.enabled": {
+        "id": "bash.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "browser.enabled": {
+        "id": "browser.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "commit.enabled": {
+        "id": "commit.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "computer.enabled": {
+        "id": "computer.enabled",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "eval.autoProvision": {
+        "id": "eval.autoProvision",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "eval.js": {
+        "id": "eval.js",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": "PI_JS",
+        "protocolDefault": []
+      },
+      "eval.py": {
+        "id": "eval.py",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": "PI_PY",
+        "protocolDefault": []
+      },
+      "eval.tools.enabled": {
+        "id": "eval.tools.enabled",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "find.enabled": {
+        "id": "find.enabled",
+        "type": "enum",
+        "default": "auto",
+        "values": [
+          "auto",
+          "on",
+          "off"
+        ],
+        "env": null,
+        "protocolDefault": []
+      },
+      "generate_image.enabled": {
+        "id": "generate_image.enabled",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "glob.enabled": {
+        "id": "glob.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "grep.enabled": {
+        "id": "grep.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "launch.enabled": {
+        "id": "launch.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "launch.ownerNotifications": {
+        "id": "launch.ownerNotifications",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "launch.persist": {
+        "id": "launch.persist",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "lsp.enabled": {
+        "id": "lsp.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "magicKeywords.enabled": {
+        "id": "magicKeywords.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "mcp.evalNamespaces": {
+        "id": "mcp.evalNamespaces",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "memory.backend": {
+        "id": "memory.backend",
+        "type": "enum",
+        "default": "off",
+        "values": [
+          "off",
+          "local",
+          "hindsight",
+          "mnemopi",
+          "sharpshooter"
+        ],
+        "env": null,
+        "protocolDefault": [
+          "rpc",
+          "acp"
+        ]
+      },
+      "ratchet.enabled": {
+        "id": "ratchet.enabled",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "speechgen.enabled": {
+        "id": "speechgen.enabled",
+        "type": "boolean",
+        "default": false,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "task.workerThreads": {
+        "id": "task.workerThreads",
+        "type": "number",
+        "default": 4,
+        "values": null,
+        "env": null,
+        "protocolDefault": [
+          "rpc",
+          "acp"
+        ]
+      },
+      "title.refreshAfterPrompts": {
+        "id": "title.refreshAfterPrompts",
+        "type": "number",
+        "default": 0,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "title.refreshOnReplan": {
+        "id": "title.refreshOnReplan",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "todo.enabled": {
+        "id": "todo.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "tools.approvalMode": {
+        "id": "tools.approvalMode",
+        "type": "enum",
+        "default": "yolo",
+        "values": [
+          "always-ask",
+          "always-ask-cached",
+          "write",
+          "yolo"
+        ],
+        "env": null,
+        "protocolDefault": []
+      },
+      "tools.commands": {
+        "id": "tools.commands",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "tools.commandDocs": {
+        "id": "tools.commandDocs",
+        "type": "enum",
+        "default": "catalog",
+        "values": [
+          "inline",
+          "builtins",
+          "catalog"
+        ],
+        "env": null,
+        "protocolDefault": []
+      },
+      "tools.intentTracing": {
+        "id": "tools.intentTracing",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": "PI_INTENT_TRACING",
+        "protocolDefault": []
+      },
+      "tools.maxTimeout": {
+        "id": "tools.maxTimeout",
+        "type": "number",
+        "default": 0,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "wait.idleTimeout": {
+        "id": "wait.idleTimeout",
+        "type": "string",
+        "default": "ladder",
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      },
+      "web_search.enabled": {
+        "id": "web_search.enabled",
+        "type": "boolean",
+        "default": true,
+        "values": null,
+        "env": null,
+        "protocolDefault": []
+      }
+    },
+    "magic": {
+      "encoding": "UTF-16",
+      "keywords": [
+        {
+          "id": "ultrathink",
+          "word": "ultrathink",
+          "requires": [],
+          "setting": {
+            "id": "magicKeywords.ultrathink",
+            "type": "boolean",
+            "default": true,
+            "values": null,
+            "env": null,
+            "protocolDefault": []
+          }
+        },
+        {
+          "id": "chillax",
+          "word": "chillax",
+          "requires": [],
+          "setting": {
+            "id": "magicKeywords.chillax",
+            "type": "boolean",
+            "default": true,
+            "values": null,
+            "env": null,
+            "protocolDefault": []
+          }
+        },
+        {
+          "id": "orchestrate",
+          "word": "orchestrate",
+          "requires": [
+            "task"
+          ],
+          "setting": {
+            "id": "magicKeywords.orchestrate",
+            "type": "boolean",
+            "default": true,
+            "values": null,
+            "env": null,
+            "protocolDefault": []
+          }
+        },
+        {
+          "id": "workflow",
+          "word": "workflowz",
+          "requires": [
+            "task",
+            "eval"
+          ],
+          "setting": {
+            "id": "magicKeywords.workflow",
+            "type": "boolean",
+            "default": true,
+            "values": null,
+            "env": null,
+            "protocolDefault": []
+          }
+        },
+        {
+          "id": "jevify",
+          "word": "jevify",
+          "requires": [
+            "eval"
+          ],
+          "setting": {
+            "id": "magicKeywords.jevify",
+            "type": "boolean",
+            "default": true,
+            "values": null,
+            "env": null,
+            "protocolDefault": []
+          }
+        }
+      ],
+      "matches": [
+        {
+          "text": "😀请 ultrathink！再说 ultrathink。",
+          "ranges": [
+            {
+              "from": 4,
+              "to": 14,
+              "word": "ultrathink"
+            },
+            {
+              "from": 18,
+              "to": 28,
+              "word": "ultrathink"
+            }
+          ],
+          "contains": [
+            "ultrathink"
+          ]
+        },
+        {
+          "text": "🧪“chillax”，jevify; orchestrate: workflowz.",
+          "ranges": [
+            {
+              "from": 3,
+              "to": 10,
+              "word": "chillax"
+            },
+            {
+              "from": 12,
+              "to": 18,
+              "word": "jevify"
+            },
+            {
+              "from": 20,
+              "to": 31,
+              "word": "orchestrate"
+            },
+            {
+              "from": 33,
+              "to": 42,
+              "word": "workflowz"
+            }
+          ],
+          "contains": [
+            "chillax",
+            "orchestrate",
+            "workflowz",
+            "jevify"
+          ]
+        },
+        {
+          "text": "`🧪 chillax` 后 chillax",
+          "ranges": [
+            {
+              "from": 15,
+              "to": 22,
+              "word": "chillax"
+            }
+          ],
+          "contains": [
+            "chillax"
+          ]
+        },
+        {
+          "text": "请ultrathink",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "ultrathink请",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "UltraThink",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "ultrathink.ts",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "ultrathink()",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "`ultrathink`",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "```txt\nultrathink\n```",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "~~~txt\nultrathink\n~~~",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "<div>ultrathink</div>",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "<tag a=\"ultrathink\">ultrathink</tag>",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "src/ultrathink",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "src\\ultrathink",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "ultrathink/foo",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "x::ultrathink",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "ultrathink_id",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "my-ultrathink",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "ultrathink2",
+          "ranges": [],
+          "contains": []
+        },
+        {
+          "text": "workFlowz",
+          "ranges": [],
+          "contains": []
+        }
+      ]
+    },
+    "catalogs": {
+      "restricted": {
+        "registered": {
+          "read": {
+            "source": "builtin",
+            "origin": "<builtin:read>",
+            "wireName": "read"
+          },
+          "bash": {
+            "source": "builtin",
+            "origin": "<builtin:bash>",
+            "wireName": "bash"
+          },
+          "edit": {
+            "source": "builtin",
+            "origin": "<builtin:edit>",
+            "wireName": "edit"
+          },
+          "ast_grep": {
+            "source": "builtin",
+            "origin": "<builtin:ast_grep>",
+            "wireName": "ast_grep"
+          },
+          "ast_edit": {
+            "source": "builtin",
+            "origin": "<builtin:ast_edit>",
+            "wireName": "ast_edit"
+          },
+          "ask": {
+            "source": "builtin",
+            "origin": "<builtin:ask>",
+            "wireName": "ask"
+          },
+          "eval": {
+            "source": "builtin",
+            "origin": "<builtin:eval>",
+            "wireName": "eval"
+          },
+          "glob": {
+            "source": "builtin",
+            "origin": "<builtin:glob>",
+            "wireName": "glob"
+          },
+          "grep": {
+            "source": "builtin",
+            "origin": "<builtin:grep>",
+            "wireName": "grep"
+          },
+          "lsp": {
+            "source": "builtin",
+            "origin": "<builtin:lsp>",
+            "wireName": "lsp"
+          },
+          "wait": {
+            "source": "builtin",
+            "origin": "<builtin:wait>",
+            "wireName": "wait"
+          },
+          "todo": {
+            "source": "builtin",
+            "origin": "<builtin:todo>",
+            "wireName": "todo"
+          },
+          "write": {
+            "source": "builtin",
+            "origin": "<builtin:write>",
+            "wireName": "write"
+          },
+          "generate_image": {
+            "source": "extension",
+            "origin": "<extension:generate_image>",
+            "wireName": "generate_image"
+          }
+        },
+        "top": [
+          "read",
+          "bash",
+          "edit",
+          "ast_grep",
+          "ast_edit",
+          "ask",
+          "eval",
+          "glob",
+          "grep",
+          "lsp",
+          "wait",
+          "todo",
+          "write",
+          "generate_image"
+        ],
+        "mounted": [],
+        "bridge": [
+          "read",
+          "bash",
+          "edit",
+          "ast_grep",
+          "ast_edit",
+          "ask",
+          "eval",
+          "glob",
+          "grep",
+          "lsp",
+          "wait",
+          "todo",
+          "write",
+          "generate_image"
+        ],
+        "advertisedBridge": [
+          "read",
+          "bash",
+          "edit",
+          "ast_grep",
+          "ast_edit",
+          "ask",
+          "eval",
+          "glob",
+          "grep",
+          "lsp",
+          "wait",
+          "todo",
+          "write",
+          "generate_image"
+        ],
+        "preludes": [],
+        "advertisedPreludes": []
+      },
+      "disabled": {
+        "registered": {
+          "read": {
+            "source": "builtin",
+            "origin": "<builtin:read>",
+            "wireName": "read"
+          },
+          "bash": {
+            "source": "builtin",
+            "origin": "<builtin:bash>",
+            "wireName": "bash"
+          },
+          "edit": {
+            "source": "builtin",
+            "origin": "<builtin:edit>",
+            "wireName": "edit"
+          },
+          "ast_grep": {
+            "source": "builtin",
+            "origin": "<builtin:ast_grep>",
+            "wireName": "ast_grep"
+          },
+          "ast_edit": {
+            "source": "builtin",
+            "origin": "<builtin:ast_edit>",
+            "wireName": "ast_edit"
+          },
+          "grep": {
+            "source": "builtin",
+            "origin": "<builtin:grep>",
+            "wireName": "grep"
+          },
+          "wait": {
+            "source": "builtin",
+            "origin": "<builtin:wait>",
+            "wireName": "wait"
+          },
+          "write": {
+            "source": "builtin",
+            "origin": "<builtin:write>",
+            "wireName": "write"
+          }
+        },
+        "top": [
+          "read",
+          "bash",
+          "edit",
+          "ast_grep",
+          "ast_edit",
+          "grep",
+          "wait",
+          "write"
+        ],
+        "mounted": [],
+        "bridge": [
+          "read",
+          "bash",
+          "edit",
+          "ast_grep",
+          "ast_edit",
+          "grep",
+          "wait",
+          "write"
+        ],
+        "advertisedBridge": [
+          "read",
+          "bash",
+          "edit",
+          "ast_grep",
+          "ast_edit",
+          "grep",
+          "wait",
+          "write"
+        ],
+        "preludes": [],
+        "advertisedPreludes": []
+      },
+      "archiveOnly": {
+        "registered": {
+          "read": {
+            "source": "builtin",
+            "origin": "<builtin:read>",
+            "wireName": "read"
+          },
+          "eval": {
+            "source": "builtin",
+            "origin": "<builtin:eval>",
+            "wireName": "eval"
+          },
+          "wait": {
+            "source": "builtin",
+            "origin": "<builtin:wait>",
+            "wireName": "wait"
+          }
+        },
+        "top": [
+          "read",
+          "eval",
+          "wait"
+        ],
+        "mounted": [],
+        "bridge": [
+          "read",
+          "eval",
+          "wait"
+        ],
+        "advertisedBridge": [
+          "read",
+          "eval",
+          "wait"
+        ],
+        "preludes": [
+          "archive"
+        ],
+        "advertisedPreludes": [
+          "archive"
+        ]
+      },
+      "mounted": {
+        "registered": {
+          "read": {
+            "source": "builtin",
+            "origin": "<builtin:read>",
+            "wireName": "read"
+          },
+          "bash": {
+            "source": "builtin",
+            "origin": "<builtin:bash>",
+            "wireName": "bash"
+          },
+          "ast_grep": {
+            "source": "builtin",
+            "origin": "<builtin:ast_grep>",
+            "wireName": "ast_grep"
+          },
+          "wait": {
+            "source": "builtin",
+            "origin": "<builtin:wait>",
+            "wireName": "wait"
+          },
+          "resolve": {
+            "source": "builtin",
+            "origin": "<builtin:resolve>",
+            "wireName": "resolve"
+          },
+          "reject": {
+            "source": "builtin",
+            "origin": "<builtin:reject>",
+            "wireName": "reject"
+          },
+          "propose": {
+            "source": "builtin",
+            "origin": "<builtin:propose>",
+            "wireName": "propose"
+          },
+          "report_issue": {
+            "source": "builtin",
+            "origin": "<builtin:report_issue>",
+            "wireName": "report_issue"
+          },
+          "goal": {
+            "source": "builtin",
+            "origin": "<builtin:goal>",
+            "wireName": "goal"
+          },
+          "init_experiment": {
+            "source": "extension",
+            "origin": "<extension:init_experiment>",
+            "wireName": "init_experiment"
+          },
+          "run_experiment": {
+            "source": "extension",
+            "origin": "<extension:run_experiment>",
+            "wireName": "run_experiment"
+          },
+          "log_experiment": {
+            "source": "extension",
+            "origin": "<extension:log_experiment>",
+            "wireName": "log_experiment"
+          },
+          "update_notes": {
+            "source": "extension",
+            "origin": "<extension:update_notes>",
+            "wireName": "update_notes"
+          }
+        },
+        "top": [
+          "read",
+          "bash",
+          "wait"
+        ],
+        "mounted": [
+          "ast_grep"
+        ],
+        "bridge": [
+          "read",
+          "bash",
+          "wait",
+          "ast_grep"
+        ],
+        "advertisedBridge": [
+          "read",
+          "bash",
+          "wait",
+          "ast_grep"
+        ],
+        "preludes": [],
+        "advertisedPreludes": [],
+        "wire": {
+          "tools": [
+            "read",
+            "bash",
+            "wait"
+          ],
+          "helpDelivered": true,
+          "requests": 2
+        }
+      }
+    },
+    "surfaces": {
+      "session": [
+        "getAllToolInfos",
+        "getActiveToolNames",
+        "getToolByName",
+        "hasBuiltInTool",
+        "getMountedToolCommandNames",
+        "getEvalBridgeToolNames",
+        "getAdvertisedEvalToolNames",
+        "getEvalPreludes",
+        "getAdvertisedEvalPreludes",
+        "getAsyncJobSnapshot",
+        "getAsyncJobTree",
+        "inspectAsyncJob",
+        "cancelAsyncJob",
+        "setClientBridge"
+      ],
+      "manager": [
+        "onJobsChanged",
+        "onDeliverySettled",
+        "getAllJobs",
+        "getRunningJobs",
+        "getDeliveryState",
+        "freezeProjectJobs",
+        "thawProjectJobs",
+        "getJob",
+        "register"
+      ],
+      "yieldQueue": [
+        "enqueue",
+        "enqueueWithReceipt"
+      ],
+      "shell": [
+        "terminate"
+      ],
+      "router": [
+        "getHandler",
+        "normalize",
+        "split",
+        "writeTarget",
+        "register"
+      ],
+      "proc": [
+        "locate",
+        "write"
+      ],
+      "procWriteTier": "function",
+      "leases": [
+        "snapshot",
+        "refresh",
+        "releaseSessionServiceLeases"
+      ],
+      "initialDelivery": [
+        "delivering",
+        "nextRetryAt",
+        "pendingJobIds",
+        "queued"
+      ]
+    },
+    "wire": {
+      "declarations": {
+        "read": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "0b4e3c5bfcc2386df5361787a046f4d04b485d000fc5f517c238cac5503051e2",
+          "descriptionSha256": "751408cb3dd07fee394608cffcd37bda521781376e5a2c6f6f7162d3495b768d"
+        },
+        "bash": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "a0df9aedb30037ee266a447a60141d5c41b2c18fe2faba674f3078c8a218ac20",
+          "descriptionSha256": "e7f61e3175a27848f1527d174e87dbad7a594ea8a2dd24adec489a6b404772d4"
+        },
+        "edit": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "cde6628215a6e2fe7726f688ad32d0511eb75f9989884867cdf98b13464db369",
+          "descriptionSha256": "ff942948a0915f7a24ab0dd1b726395b5ad58c7c49a461b067503d3c2184714f"
+        },
+        "ast_grep": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "9bcce87bdf66203d7f9ae1fd0c7707db818085bc685a79aaf8523d4355f3401d",
+          "descriptionSha256": "a8e377162f635e0af75d57d1abc997546249b069f461d5a42a19b687da385802"
+        },
+        "ast_edit": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "475a8f609de582af4039b31476ea2f95754db337a8184c9d8f5a63b71c8ebad5",
+          "descriptionSha256": "ecc35924bfe72bf744426c47edd6a0e68d8c3b2bf98b28e9be3f56c074553e60"
+        },
+        "ask": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "d0b40f584973fc22aec9e7e155f375959a2854d9f90872216e5c87d3122d8406",
+          "descriptionSha256": "86d538d53b06c56777e2c4bf5b4c24748d4a3cefc9cbb10396e92103a10a4167"
+        },
+        "eval": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "dd95335fd8afdc423f0971f1a6eb983106404e437f1c456424100d3811d958e5",
+          "descriptionSha256": "8a4c6b6daf33501b10a1542d8053710729625d3d3164ef1b0f9797c219439f58"
+        },
+        "glob": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "fe661a8e379b39854451c9eb891c9bf1fda440f24d65e3dd1862be7e59eb76ad",
+          "descriptionSha256": "56958a93c91083e30c03eeaefd17ac53b229898c36701abfeceaee76be033bb4"
+        },
+        "grep": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "af1d58cd88fe5f8776b3776f4c7965238c2fdd9a52573103de15e41a363feec4",
+          "descriptionSha256": "5639670a2ad2185e1fd346b1e5c72259e15908f8610c66fca2dbfa57e30ed386"
+        },
+        "lsp": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "60c68147e1b8b5e7f6f3527da38aa75923fdc900b4e7918b2b232c31aee9267b",
+          "descriptionSha256": "0c888f8051f1e47328b5df0451cb781245e65f1c6b8eb7bc63048902acd04a83"
+        },
+        "wait": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "a6556d87ead286a1110a4c70eb2acd591df133cdc0c3763ba06b3d78e6104c3a",
+          "descriptionSha256": "d5449057055b863a13a367e429cb4c2db5ed8c6294392f08b08b59668b6fd09e"
+        },
+        "todo": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "49af30b9cb466ff5b686a92c7dd25ddbd557fcaf333f8c745bcbbd3aa35846cb",
+          "descriptionSha256": "de16767cf575cb9d89ceb0d2532cc740c4232b4ff848616ba357d50b9f419c37"
+        },
+        "write": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "6cf5f0361d2f12d6b1b8af972555826f64779023327a26904471e578fd874efb",
+          "descriptionSha256": "eb825657ca3552a0114f869096abbf9dfc4b0addfab7f442ef874dac7ddf8c30"
+        },
+        "generate_image": {
+          "type": "function",
+          "flags": {},
+          "schemaSha256": "fe394a921de9a5bf53e9f950963fa14efaf8ce92fceb004d812fd20abbaf129e",
+          "descriptionSha256": "83d6503721f91c6572e8c4970791ee14f49581c4ccf1896d9438709203135ce9"
+        }
+      },
+      "turns": {
+        "held": 4,
+        "passive": 2,
+        "deniedStop": 2,
+        "readOutput": 2
+      },
+      "held": {
+        "holdsRun": true,
+        "waitResultDelivered": true,
+        "duplicateResult": false
+      },
+      "passive": {
+        "holdsRun": false,
+        "deniedStopKeptRunning": true,
+        "idleWakeRequests": 0,
+        "laterRead": true
+      },
+      "approvals": [
+        {
+          "tool": "write",
+          "scopes": [
+            "once",
+            "deny"
+          ]
+        }
+      ],
+      "titleRequests": 0
+    },
+    "threads": {
+      "threshold": 9,
+      "allowed": [
+        {
+          "inFlight": 8,
+          "max": 4,
+          "slots": 0
+        },
+        {
+          "inFlight": 9,
+          "max": 0,
+          "slots": 0
+        },
+        {
+          "inFlight": 9,
+          "max": 4,
+          "slots": 1
+        },
+        {
+          "inFlight": 18,
+          "max": 4,
+          "slots": 2
+        },
+        {
+          "inFlight": 18,
+          "max": 1,
+          "slots": 1
+        }
+      ]
+    }
+  }
+}

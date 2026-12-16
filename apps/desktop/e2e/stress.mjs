@@ -124,7 +124,8 @@ async function closeWindow() {
       await delay(100);
       remaining = remaining.filter(pidAlive);
     }
-    report.exit = { workerPids: [...pids], electronPids: [...electronPids], remaining, startedWorkers: pids.size,
+    const workerPids = [...new Set([...report.samples.flatMap(sample => sample.released), ...pids])];
+    report.exit = { workerPids, electronPids: [...electronPids], remaining, startedWorkers: win.startups.length,
       rendererErrors: rendererErrors.length, atMs: elapsed() };
     assert.deepEqual(remaining, [], '桌面退出后存在 PID 残留');
   }

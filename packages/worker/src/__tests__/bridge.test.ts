@@ -195,6 +195,39 @@ describe("Worker 桥接与鉴权单元验证", () => {
     ]);
   });
 
+  it("旧纪元不能请求停机，已受理的初始化和待答交互均阻止条件休眠", async () => {
+    const results = new Map<string, unknown>();
+    let shutdownCount = 0;
+    const initialized = Promise.withResolvers<void>();
+    const api = new WorkerDispatcher({
+      runtimeEpoch: 4,
+      controller: createMockController(),
+      sendFrame(kind, body, extra) {
+        if (kind !== "result" || !extra?.requestId) return;
+        results.set(extra.requestId, body);
+        if (extra.requestId === "init") initialized.resolve();
+      },
+      onShutdown: async () => { shutdownCount++; },
+    });
+    api.handleRequest("stale", { command: "runtime.sleep_if_idle", params: { expectedRuntimeEpoch: 3 } });
+    expect(results.get("stale")).toMatchObject({ ok: false, errorCode: "STALE_EPOCH" });
+    api.handleRequest("init", { command: "session.init", params: {} });
+    api.handleRequest("queued", { command: "runtime.sleep_if_idle", params: { expectedRuntimeEpoch: 4 } });
+    expect(results.get("queued")).toMatchObject({ data: { outcome: "busy", reasons: ["pending_command"] } });
+    await initialized.promise;
+    const pending = api.requestUi({ method: "confirm", title: "是否继续？" });
+    api.handleRequest("pending", { command: "runtime.sleep_if_idle" });
+    expect(results.get("pending")).toMatchObject({ data: { outcome: "busy", reasons: ["pending_ui"] } });
+    expect(shutdownCount).toBe(0);
+    api.cancelAllPendingUi();
+    expect(await pending).toMatchObject({ cancelled: true });
+    api.handleRequest("sleep", { command: "runtime.sleep_if_idle", params: { expectedRuntimeEpoch: 4 } });
+    await Promise.resolve();
+    expect(results.get("sleep")).toMatchObject({ ok: true, data: { outcome: "sleeping" } });
+    expect(shutdownCount).toBe(1);
+    api.handleRequest("late", { command: "session.init", params: {} });
+    expect(results.get("late")).toMatchObject({ ok: false, errorCode: "WORKER_SHUTTING_DOWN" });
+  });
   it("能力查询、作业列表与条件休眠不排在长 prompt 后，且 busy 不触发停机", async () => {
     const promptHold = Promise.withResolvers<void>();
     const results = new Map<string, any>();
@@ -231,12 +264,16 @@ describe("Worker 桥接与鉴权单元验证", () => {
     expect(results.get("p1")).toBeUndefined();
     expect(results.get("c1")).toMatchObject({ ok: true, data: { status: "uninitialized", policyVersion: DESKTOP_POLICY_VERSION } });
     expect(results.get("j1")).toMatchObject({ ok: true, data: { status: "uninitialized", running: [], recent: [] } });
-    expect(results.get("s1")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["streaming", "running_jobs"] } });
+    expect(results.get("s1")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["pending_command"] } });
     expect(shutdownCount).toBe(0);
     expect(M2_S15_REQUIRED_CAPABILITIES).toContain("runtime.sleep_if_idle");
 
     promptHold.resolve();
     await Bun.sleep(20);
     expect(results.get("p1")).toMatchObject({ ok: true, data: { completed: true } });
+    api.handleRequest("s2", { command: "runtime.sleep_if_idle" });
+    await Promise.resolve();
+    expect(results.get("s2")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["streaming", "running_jobs"] } });
+    expect(shutdownCount).toBe(0);
   });
 });

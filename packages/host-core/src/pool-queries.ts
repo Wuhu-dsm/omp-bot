@@ -11,6 +11,7 @@ import {
   type WorkerJobRef,
 } from "@omp-bot/protocol";
 import type { TabSlot } from "./pool-guards.ts";
+import { waitForSleepDecision } from "./pool-lifecycle.ts";
 import { HostError } from "./types.ts";
 
 /** 从 HostJobRef 剥离宿主路由字段，得到发往 Worker 的 WorkerJobRef。 */
@@ -35,11 +36,18 @@ function assertWorkerCapability(slot: TabSlot, command: WorkerCommandName): void
   }
 }
 
+/** 校验宿主附加的纪元与当前会话实例；SDK 仍复核所有者和作业代次。 */
+function targetsCurrentSession(slot: TabSlot, ref: HostJobRef): boolean {
+  return slot.tabId === ref.tabId && slot.runtimeEpoch === ref.runtimeEpoch &&
+    (slot.sessionInstanceId === null || slot.sessionInstanceId === ref.sessionInstanceId);
+}
+
 /** 只读查询 Tab 能力快照；无活动 Worker 时直接返回未激活，不拉起进程、不续空闲计时。 */
 export async function querySessionCapabilities(
   slot: TabSlot,
 ): Promise<SessionCapabilitiesSnapshot> {
-  if (!slot.worker || slot.status !== "ready") {
+  if (slot.sleeping) await waitForSleepDecision(slot);
+  if (!slot.worker || slot.status !== "ready" || slot.closing) {
     return {
       status: "inactive",
       sessionId: null,
@@ -61,7 +69,8 @@ export async function querySessionJobs(
   slot: TabSlot,
   params?: SessionListJobsParams,
 ): Promise<SessionJobsListResult> {
-  if (!slot.worker || slot.status !== "ready") {
+  if (slot.sleeping) await waitForSleepDecision(slot);
+  if (!slot.worker || slot.status !== "ready" || slot.closing) {
     return {
       status: "inactive",
       sessionInstanceId: null,
@@ -82,10 +91,11 @@ export async function queryInspectSessionJob(
   slot: TabSlot,
   ref: HostJobRef,
 ): Promise<SessionJobInspectionResult> {
-  if (!slot.worker || slot.status !== "ready") {
+  if (slot.sleeping) await waitForSleepDecision(slot);
+  if (!slot.worker || slot.status !== "ready" || slot.closing) {
     return { status: "inactive" };
   }
-  if (slot.runtimeEpoch !== ref.runtimeEpoch) {
+  if (!targetsCurrentSession(slot, ref)) {
     return { status: "not_found" };
   }
   assertWorkerCapability(slot, "session.inspect_job");
@@ -99,10 +109,11 @@ export async function executeCancelSessionJob(
   slot: TabSlot,
   ref: HostJobRef,
 ): Promise<SessionCancelJobResult> {
-  if (!slot.worker || slot.status !== "ready") {
+  if (slot.sleeping) await waitForSleepDecision(slot);
+  if (!slot.worker || slot.status !== "ready" || slot.closing) {
     return { outcome: "inactive" };
   }
-  if (slot.runtimeEpoch !== ref.runtimeEpoch) {
+  if (!targetsCurrentSession(slot, ref)) {
     return { outcome: "not_found" };
   }
   assertWorkerCapability(slot, "session.cancel_job");

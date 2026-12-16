@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { M1_WORKER_CAPABILITIES } from "@omp-bot/protocol";
 import {
   OmpSdkAdapter,
   getOmpVersion,
@@ -21,6 +22,8 @@ interface WorkerCliArgs {
   runtimeEpoch: number;
   /** 可选独立 Agent 配置目录。 */
   agentDir?: string;
+  /** 由成对升级的宿主显式启用，旧客户端仍走原能力集。 */
+  requireS15: boolean;
 }
 
 /** 解析 CLI 启动参数，缺失必填参数时直接抛出中文错误。 */
@@ -53,7 +56,7 @@ function parseCliArgs(argv: string[]): WorkerCliArgs {
 
   const agentDirRaw = map.get("--agent-dir");
   const agentDir = agentDirRaw ? path.resolve(agentDirRaw) : undefined;
-  return { pipePath, tokenFile, cwd, runtimeEpoch, agentDir };
+  return { pipePath, tokenFile, cwd, runtimeEpoch, agentDir, requireS15: map.get("--require-s15") === "true" };
 }
 
 /** Worker 进程主入口。 */
@@ -70,6 +73,7 @@ async function main(): Promise<void> {
   const adapter = new OmpSdkAdapter({
     cwd: args.cwd,
     agentDir: args.agentDir,
+    requireS15: args.requireS15,
     onEvent: (event) => {
       dispatcher?.emitEvent(event);
     },
@@ -101,6 +105,7 @@ async function main(): Promise<void> {
     ompVersion: getOmpVersion(),
     cwd: args.cwd,
     nativeInfo,
+    capabilities: args.requireS15 ? undefined : M1_WORKER_CAPABILITIES,
     onRequest: (requestId, body) => {
       dispatcher?.handleRequest(requestId, body);
     },
@@ -116,6 +121,7 @@ async function main(): Promise<void> {
   });
 
   dispatcher = new WorkerDispatcher({
+    runtimeEpoch: args.runtimeEpoch,
     controller: adapter,
     sendFrame: (kind, body, extra) => {
       pipeServer?.sendFrame(kind, body, extra);

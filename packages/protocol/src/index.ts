@@ -58,6 +58,7 @@ export {
   type SessionPromptParams,
   type SessionStateSnapshot,
   type ToolEventPayload,
+  type ToolImageRef,
   type ToolSnapshot,
   type UiFormAnswer,
   type UiQuestion,

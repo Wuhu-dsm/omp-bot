@@ -5,19 +5,17 @@ import {
   type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody,
 } from "@omp-bot/protocol";
 import { redactSdkText } from "./session-events.ts";
+import type { JobHistory } from "./job-history.ts";
 
 /** 收集已脱敏的终态事件。正文以 SDK 消息为准，活动用正文和插话的个数定位。 */
 export class DesktopRecording {
   private readonly activities: RecordedTurn["activities"] = [];
-  private readonly first: number;
   private seenUser = false;
   private after = 0;
   private ended?: number;
 
   constructor(private readonly session: AgentSession, private readonly started: number,
-    private readonly permission: SessionPromptParams["permission"]) {
-    this.first = session.sessionManager.getEntriesView().length;
-  }
+    private readonly permission: SessionPromptParams["permission"]) {}
 
   /** 推理、增量和 UI 请求本身不持久化；只保留可回看的边界。 */
   public observe(event: EventBody): void {
@@ -52,18 +50,10 @@ export class DesktopRecording {
   }
 
   /** SDK 写完原始消息后再落回看条目。先持久化再发结算，分支按钮出现时锚点一定可读。 */
-  public async finish(stopped: boolean): Promise<EventBody | undefined> {
+  public async finish(stopped: boolean, history: JobHistory): Promise<EventBody | undefined> {
     if (this.ended === undefined) return;
     const manager = this.session.sessionManager;
-    const entries = manager.getEntriesView();
-    let anchorId: string | undefined;
-    for (let i = this.first; i < entries.length; i++) {
-      const entry = entries[i];
-      if (entry.type === "message" && entry.message.role === "user") {
-        anchorId = entry.id;
-        break;
-      }
-    }
+    const anchorId = history.anchorId;
     if (!anchorId) return { type: "agent_end" };
     const model = this.session.model;
     const usage = this.session.getContextUsage();
@@ -74,6 +64,7 @@ export class DesktopRecording {
     };
     manager.appendCustomEntry(DESKTOP_TURN, {
       ...settlement, permission: this.permission, activities: this.activities, stopped: stopped || undefined,
+      jobs: history.settle(),
     } satisfies RecordedTurn);
     await manager.flush();
     return { type: "agent_end", settlement };

@@ -251,6 +251,12 @@ export interface ToolSnapshot {
   /** 单段读取的末行。 */ end?: number;
 }
 
+/** SDK 按内容寻址的图片快照，不包含工作区路径或图像字节。 */
+export interface ToolImageRef {
+  /** SDK Blob 引用。 */ ref: string;
+  /** 图片的实际媒体类型。 */ mimeType: string;
+}
+
 /** 工具进度或结束事件的桌面展示内容。 */
 export interface ToolEventPayload {
   /** 与磁盘授权分离的当次读取事实。 */
@@ -271,13 +277,12 @@ export interface ToolEventPayload {
   rangeIssue?: "summary" | "unverified" | {
     /** 当时允许保存的最大全文字节数。 */ limitBytes: number;
   };
-  /** 生成工具按结果顺序返回的图片，管道和历史不传二进制或临时文件路径。 */
-  generatedImages?: NonNullable<ToolEventPayload["image"]>[];
-  /** 读取时的图片，管道和桌面历史只传 SDK 内容引用。 */
-  image?: {
-    /** SDK 按内容寻址的图片引用，不是工作区路径。 */ ref: string;
-    /** 图片的实际媒体类型。 */ mimeType: string;
-  };
+  /** 生成工具按结果顺序返回的图片。 */
+  generatedImages?: ToolImageRef[];
+  /** 成功的 Eval 调用按 SDK 结果顺序返回的图片，仅供按需读取。 */
+  evalImages?: ToolImageRef[];
+  /** 读取时的图片。 */
+  image?: ToolImageRef;
 }
 
 /** 实时事件帧体。 */

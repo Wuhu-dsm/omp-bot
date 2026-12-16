@@ -1,6 +1,7 @@
 /** M2-S1.5 只读能力诊断、作业投影、单项取消与条件休眠判定辅助模块。 */
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
-import { cfgLaunchEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { holdsOwnerRun } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import { jobCalls, reportedExit } from "./job-history.ts";
 import {
   DESKTOP_POLICY_VERSION,
   type AsyncJobOrigin,
@@ -29,6 +30,9 @@ import { redactSdkText } from "./session-events.ts";
 const MAX_INSPECT_OUTPUT_CHARS = 16_384;
 /** list_jobs 默认返回的最近结束作业条数。 */
 const DEFAULT_RECENT_JOB_LIMIT = 10;
+
+// SDK 的淘汰记录没有代次；只把本实例确实签发过的引用判为过期。
+const issued = new WeakMap<AgentSession, Map<string, number>>();
 
 /** 将 SDK 工具来源映射为协议能力来源分类。 */
 function mapToolSource(name: string, rawSource: string | undefined): CapabilitySource {
@@ -131,25 +135,7 @@ export function readJobsSummary(session: AgentSession | null): SessionJobsSummar
   if (!session || !manager) {
     return { known: false, running: 0, pendingDelivery: 0 };
   }
-  const tree = session.getAsyncJobTree({ recentLimit: 0 });
-  const delivery = manager.getDeliveryState();
-  return {
-    known: true,
-    running: tree ? tree.running.length : manager.getRunningJobs().length,
-    pendingDelivery: delivery.queued,
-  };
-}
-
-/** 读取当前 Worker 命名服务保活摘要（在单元 D 完成独立保活观测前，仅禁用态可确定已知为空）。 */
-export function readServicesSummary(session: AgentSession | null): SessionServicesSummary {
-  if (!session) {
-    return { known: true, starting: 0, heldLeases: 0 };
-  }
-  const launchEnabled = cfgLaunchEnabled.get(session.settings);
-  if (!launchEnabled) {
-    return { known: true, starting: 0, heldLeases: 0 };
-  }
-  return { known: false, starting: 0, heldLeases: 0 };
+  return { known: true, running: manager.getRunningJobs().length, pendingDelivery: manager.getDeliveryState().queued };
 }
 
 /** 将 SDK 快照条目与底层作业对象投影为脱敏的协议作业条目。 */
@@ -189,7 +175,8 @@ function projectJobItem(
     label: sanitize(item.label),
     startedAt: item.startTime,
     endedAt: item.endTime,
-    holdsRun: raw ? raw.holdsRun !== false && raw.request === undefined : false,
+    holdsRun: raw ? holdsOwnerRun(raw) : false,
+    toolCallId: raw && jobCalls.get(raw),
     pendingDelivery: pendingIds.has(item.id),
     resultConsumed: manager?.isJobResultConsumed?.(item.id) === true,
     originOwnerId: item.agentId && item.agentId !== ownerId ? item.agentId : undefined,
@@ -223,6 +210,14 @@ export function listSessionJobs(
   const pendingIds = new Set(delivery?.pendingJobIds ?? []);
   const running = (tree?.running ?? []).map((item) => projectJobItem(session, sessionInstanceId, item, pendingIds));
   const recent = (tree?.recent ?? []).map((item) => projectJobItem(session, sessionInstanceId, item, pendingIds));
+  let refs = issued.get(session);
+  if (!refs) issued.set(session, refs = new Map());
+  const manager = session.asyncJobManager;
+  for (const id of refs.keys()) {
+    if (!manager?.getJob(id) && !manager?.getEvictedJob(id)) refs.delete(id);
+  }
+  for (const { ref } of running) refs.set(ref.jobId, ref.generation);
+  for (const { ref } of recent) refs.set(ref.jobId, ref.generation);
   return {
     status: "ready",
     sessionInstanceId,
@@ -246,9 +241,14 @@ function resolveLiveJob(
   const manager = session.asyncJobManager;
   if (!manager) return { state: "not_found" };
   const raw = manager.getJob(ref.jobId);
-  if (!raw) return { state: "not_found" };
-  if (raw.generation !== ref.generation) return { state: "expired" };
-  if (raw.ownerId && raw.ownerId !== ref.ownerId) return { state: "not_found" };
+  if (!raw) {
+    const old = manager.getEvictedJob(ref.jobId);
+    const expired = old?.reason === "expired" && (old.ownerId ?? session.sessionId) === ref.ownerId &&
+      issued.get(session)?.get(ref.jobId) === ref.generation;
+    return { state: expired ? "expired" : "not_found" };
+  }
+  if ((raw.ownerId ?? session.sessionId) !== ref.ownerId || raw.foreground) return { state: "not_found" };
+  if (raw.generation !== ref.generation) return { state: "not_found" };
   return { state: "ok" };
 }
 
@@ -266,9 +266,15 @@ export function inspectSessionJob(
   if (!inspection) return { status: "not_found" };
 
   const sanitize = (text: string) => redactSdkText(text, session);
-  const rawOutput = inspection.output ? sanitize(inspection.output) : undefined;
-  const outputTruncated = rawOutput !== undefined && rawOutput.length > MAX_INSPECT_OUTPUT_CHARS;
-  const outputTail = outputTruncated ? rawOutput.slice(-MAX_INSPECT_OUTPUT_CHARS) : rawOutput;
+  const manager = session.asyncJobManager!;
+  const job = manager.getJob(params.ref.jobId)!;
+  const item = projectJobItem(session, sessionInstanceId, job, new Set(manager.getDeliveryState().pendingJobIds));
+  // Shell 派生的 inspection.output 是控制器状态行。实际输出在独立流的已保存尾部。
+  const tail = job.resultTail;
+  const output = tail ? tail.lines.join("\n") + (tail.fragment ?? "") : inspection.output;
+  const rawOutput = output === undefined ? undefined : sanitize(output);
+  const outputTruncated = (tail?.from ?? 1) > 1 || (rawOutput !== undefined && rawOutput.length > MAX_INSPECT_OUTPUT_CHARS);
+  const outputTail = rawOutput?.slice(-MAX_INSPECT_OUTPUT_CHARS);
 
   const outputSources: JobOutputSourceRef[] = [];
   if (inspection.artifactId) {
@@ -285,10 +291,11 @@ export function inspectSessionJob(
   return {
     status: "ok",
     ref: params.ref,
-    commandSummary: inspection.command ? sanitize(inspection.command) : undefined,
+    item,
+    commandSummary: inspection.command ? sanitize(inspection.command).slice(0, 1024) : undefined,
     cwd: inspection.cwd ? sanitize(inspection.cwd) : undefined,
     pids: inspection.pids ? [...inspection.pids] : undefined,
-    exitCode: inspection.exitCode,
+    exitCode: reportedExit(job, inspection.exitCode),
     outputTail,
     outputTruncated: rawOutput !== undefined ? outputTruncated : undefined,
     outputSources: outputSources.length > 0 ? outputSources : undefined,
@@ -306,7 +313,7 @@ export function cancelSessionJob(
   if (check.state !== "ok") return { outcome: check.state };
 
   const raw = session.asyncJobManager?.getJob(params.ref.jobId);
-  if (!raw) return { outcome: "not_found" };
+  if (!raw || raw.ownerId !== session.getAgentId()) return { outcome: "not_found" };
   if (raw.status !== "running") {
     return {
       outcome: "already_settled",
@@ -330,9 +337,9 @@ export function cancelSessionJob(
 export function evaluateSleepIfIdle(
   session: AgentSession | null,
   isBusyStreaming: boolean,
+  services: SessionServicesSummary = { known: !session, starting: 0, heldLeases: 0 },
 ): RuntimeSleepIfIdleResult {
   const jobs = session ? readJobsSummary(session) : { known: true, running: 0, pendingDelivery: 0 };
-  const services = readServicesSummary(session);
   const reasons: SleepBusyReason[] = [];
   if (isBusyStreaming || session?.isStreaming || session?.isRunActive) {
     reasons.push("streaming");

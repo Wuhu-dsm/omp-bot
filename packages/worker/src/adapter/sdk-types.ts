@@ -23,6 +23,8 @@ export interface AdapterConfig {
   cwd: string;
   /** 可选独立 Agent 配置目录（未传则复用默认 ~/.omp/agent）。 */
   agentDir?: string;
+  /** 仅在宿主明确要求整组新能力时启用候选策略。 */
+  requireS15?: boolean;
   /** 事件推送回调。 */
   onEvent: (event: EventBody) => void;
   /** 双向 UI 交互请求回调。 */

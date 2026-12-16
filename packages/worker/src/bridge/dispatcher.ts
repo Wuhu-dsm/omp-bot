@@ -32,6 +32,8 @@ export type FrameSender = (
 
 /** 调度器依赖注入参数。 */
 export interface DispatcherOptions {
+  /** 所在进程的运行纪元，条件休眠不得跨纪元。 */
+  runtimeEpoch?: number;
   /** 会话控制器实例（由 SdkAdapter 实现）。 */
   controller: SdkSessionController;
   /** 发送协议帧的回调。 */
@@ -61,9 +63,15 @@ export class WorkerDispatcher {
   private eventSeq = 0;
   /** 已经受理停机后不再派发其他命令。 */
   private shuttingDown = false;
+  /** 包含刚受理但尚未进入串行队列的命令，防止休眠越过初始化或投递。 */
+  private inFlight = 0;
+  /** SDK 冻结期间不并发执行新命令；宿主在得到裁决后才发下一条。 */
+  private deciding = false;
+  private readonly runtimeEpoch?: number;
 
   public constructor(options: DispatcherOptions) {
     this.controller = options.controller;
+    this.runtimeEpoch = options.runtimeEpoch;
     this.sendFrame = options.sendFrame;
     this.onShutdown = options.onShutdown;
   }
@@ -76,7 +84,7 @@ export class WorkerDispatcher {
 
   /** 发起一条 UI 交互请求并等待宿主回复（fireAndForget 直接返回）。 */
   public requestUi(request: UiRequestBody, signal?: AbortSignal): Promise<UiResponseBody> {
-    if (signal?.aborted) return Promise.resolve({ cancelled: true });
+    if (signal?.aborted || this.shuttingDown || this.deciding) return Promise.resolve({ cancelled: true });
     const requestId = `ui-${crypto.randomUUID()}`;
     if (request.fireAndForget) {
       this.sendFrame("ui_request", request, { requestId });
@@ -125,7 +133,24 @@ export class WorkerDispatcher {
       this.sendFrame("result", { command, ok: false, errorCode: "WORKER_SHUTTING_DOWN", message: "工作进程正在关闭" } satisfies ResultBody, { requestId });
       return;
     }
+    if (command === "runtime.sleep_if_idle") {
+      const expected = body.params?.expectedRuntimeEpoch;
+      if (expected !== undefined && expected !== this.runtimeEpoch) {
+        this.sendFrame("result", { command, ok: false, errorCode: "STALE_EPOCH", message: "会话进程已更换" } satisfies ResultBody, { requestId });
+        return;
+      }
+      if (this.pendingUi.size || this.inFlight || this.deciding) {
+        const data: RuntimeSleepIfIdleResult = { outcome: "busy", reasons: [this.pendingUi.size ? "pending_ui" : "pending_command"] };
+        this.sendFrame("result", { command, ok: true, data } satisfies ResultBody, { requestId });
+        return;
+      }
+      this.deciding = true;
+    } else if (this.deciding) {
+      this.sendFrame("result", { command, ok: false, errorCode: "TAB_BUSY", message: "正在判定会话能否休眠" } satisfies ResultBody, { requestId });
+      return;
+    }
     if (command === "runtime.shutdown") this.shuttingDown = true;
+    this.inFlight++;
 
     // 探活、只读查询、作业控制、条件休眠、中断以及带流式投递策略的 steer/followUp 不进串行阻塞队列
     const isStreamingPrompt =
@@ -214,11 +239,6 @@ export class WorkerDispatcher {
           break;
         }
         case "runtime.sleep_if_idle": {
-          if (this.pendingUi.size > 0) {
-            const busyResult: RuntimeSleepIfIdleResult = { outcome: "busy", reasons: ["pending_ui"] };
-            data = busyResult;
-            break;
-          }
           const decision = await this.controller.trySleepIfIdle(
             params as RuntimeSleepIfIdleParams | undefined,
           );
@@ -256,6 +276,9 @@ export class WorkerDispatcher {
         message,
       };
       this.sendFrame("result", result, { requestId });
+    } finally {
+      this.inFlight--;
+      if (command === "runtime.sleep_if_idle") this.deciding = false;
     }
   }
 }

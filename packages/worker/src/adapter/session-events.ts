@@ -9,7 +9,8 @@ import { captureWrite, projectSnapshot, type WriteBaseline } from "./tool-snapsh
 import { projectReadResult } from "./read-result.ts";
 import { cleanReadText, readRequest } from "./read-routes.ts";
 import { isToolDenial } from "./approval-scope.ts";
-import { generatedImageRefs, imageDimensions, IMAGE_GENERATION_FAILED, IMAGE_TOOL_NAME } from "./image-generation.ts";
+import { imageDimensions, IMAGE_GENERATION_FAILED, IMAGE_TOOL_NAME } from "./image-generation.ts";
+import { imageRefs } from "./image-refs.ts";
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
@@ -198,7 +199,7 @@ export class SessionEvents {
         const isError = raw.isError === true || sdkResult?.isError === true;
         if (toolName === IMAGE_TOOL_NAME) {
           const event = { type: "tool_end", toolCallId, toolName, isError } as const;
-          if (!isError) return { ...event, payload: { generatedImages: generatedImageRefs(sdkResult?.content, this.session) } };
+          if (!isError) return { ...event, payload: { generatedImages: imageRefs(sdkResult?.content, this.session) } };
           const output = textContent(sdkResult?.content) ?? (typeof result === "string" ? result : undefined);
           if (isToolDenial(output, toolName)) return { ...event, payload: { denied: true } };
           const cancelled = output?.startsWith("Aborted: ") || object(sdkResult?.details)?.source === "interrupt_skipped";
@@ -216,6 +217,10 @@ export class SessionEvents {
         if (toolName === "read") {
           projectReadResult(payload, path, sdkResult, isError, this.session, sanitize);
           return { type: "tool_end", toolCallId, toolName, payload, isError };
+        }
+        if (toolName === "eval" && !isError) {
+          const images = imageRefs(sdkResult?.content, this.session);
+          if (images) payload.evalImages = images;
         }
         const snapshot = !isError && projectSnapshot(toolName, sdkResult?.details, baseline);
         if (snapshot) payload.snapshot = {

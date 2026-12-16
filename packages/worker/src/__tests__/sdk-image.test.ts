@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import type { ToolEventPayload, UiRequestBody } from "@omp-bot/protocol";
-import { bindApprovalScope } from "../adapter/approval-scope.ts";
+import { ApprovalScope } from "../adapter/approval-scope.ts";
 import { SessionEvents } from "../adapter/session-events.ts";
 import { createProtocolUiContext } from "../adapter/ui-bridge.ts";
 
@@ -17,6 +17,46 @@ const args = { subject: privateToken, aspect_ratio: "3:2", image_size: "1536x102
 const failure = (text: string) => ({
   type: "tool_execution_end" as const, toolCallId, toolName, isError: true,
   result: { content: [{ type: "text", text }], details: { imagePaths: [privatePath] } },
+});
+
+it("只为成功 Eval 终态的原生图片块生成有序内容引用", () => {
+  const bytes = Buffer.from(imageData, "base64");
+  const pngRef = `blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  const session = { sessionManager: { putBlobSync(data: Buffer) {
+    expect(data).toEqual(bytes);
+    return { ref: pngRef };
+  } } } as NonNullable<ConstructorParameters<typeof SessionEvents>[1]>;
+  const events = new SessionEvents(".", session);
+  const call = { toolName: "eval", toolCallId: "eval-call" };
+  const result = {
+    content: [
+      { type: "image", data: reference, mimeType: "image/jpeg" },
+      { type: "text", text: "单元输出" },
+      { type: "image", data: imageData, mimeType: "image/png" },
+      { type: "image", data: reference, mimeType: "image/jpeg" },
+    ],
+    details: { images: [{ type: "image", data: reference, mimeType: "image/gif" }] },
+  };
+  const terminal = { type: "tool_execution_end" as const, ...call, result };
+  const projected = events.map(terminal);
+  expect(projected?.payload).toEqual({
+    text: "单元输出",
+    exitCode: undefined,
+    evalImages: [{ ref: reference, mimeType: "image/jpeg" },
+      { ref: pngRef, mimeType: "image/png" }, { ref: reference, mimeType: "image/jpeg" }],
+  });
+  expect(JSON.stringify(projected)).not.toContain(imageData);
+
+  const notMedia = [
+    events.map({ type: "tool_execution_update", ...call, args: {}, partialResult: result }),
+    events.map({ ...terminal, isError: true }),
+    events.map({ ...terminal, toolName: "bash" }),
+    events.map({ ...terminal, result: { ...result, content: [{ type: "text", text: "只返回文字" }] } }),
+  ];
+  for (const event of notMedia) {
+    expect(event?.payload).not.toHaveProperty("evalImages");
+    expect(JSON.stringify(event)).not.toContain(imageData);
+  }
 });
 
 describe("SDK 生图的桌面边界", () => {
@@ -71,13 +111,16 @@ describe("SDK 生图的桌面边界", () => {
       return { cancelled: false, value: "拒绝", alternative: "改用不含参考图的方案" };
     }, text => text);
     const tool = {
+      name: toolName,
       async execute(_id: string, _args: typeof args) {
         const answer = await ui.approve?.({ compact: "GenerateImage", full: `Allow tool: generate_image\nArguments: ${JSON.stringify(args)}` });
         if (answer === "deny") throw new Error("Tool call denied by user: generate_image");
       },
     };
-    const session = { sessionManager: { getCwd: () => "." }, getToolByName: () => tool, messages: [] };
-    bindApprovalScope(session as unknown as Parameters<typeof bindApprovalScope>[0], [toolName]);
+    const session = { sessionId: "image-session", sessionManager: { getCwd: () => "." }, getToolByName: () => tool, messages: [] };
+    const scope = new ApprovalScope();
+    scope.bind(session as unknown as Parameters<ApprovalScope["bind"]>[0], ui,
+      [tool as unknown as Parameters<ApprovalScope["bind"]>[2][number]]);
     await expect(tool.execute(toolCallId, args)).rejects.toThrow("用户建议：改用不含参考图的方案");
     expect(requests[0]).toMatchObject({ title: "允许生成图片？", message: "画幅：3:2\n尺寸：1536x1024\n使用 1 张参考图",
       meta: { approval: true, toolName, toolCallId, scopes: ["once", "deny"] } });

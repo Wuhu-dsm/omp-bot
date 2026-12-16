@@ -2,6 +2,7 @@ import type {
   EventBody,
   HostJobRef,
   ModelSummary,
+  RecordedJobOutcome,
   RecordedTurn,
   SessionCancelJobResult,
   SessionCapabilitiesSnapshot,
@@ -114,6 +115,8 @@ export interface WorkerLaunchConfig {
   idleCheckIntervalMs?: number;
   /** Worker 启动握手超时时长（毫秒，默认 30 秒）。 */
   startupTimeoutMs?: number;
+  /** 默认要求 M2-S1.5 完整握手能力；仅成对回滚时显式传 false。 */
+  requireS15?: boolean;
 }
 
 /** 控制面向外统一推送的事件联合体。 */
@@ -201,6 +204,8 @@ export interface ColdSearchHit {
 export interface ColdTranscriptEntry {
   /** 仅在本轮首条用户消息上挂载，普通外部历史没有回看元数据。 */
   recording?: RecordedTurn;
+  /** 只有作业证据、没有整轮结算时挂在首条用户消息上。已结算轮沿用 recording.jobs。 */
+  jobs?: RecordedJobOutcome[];
   /** 同一桌面轮覆盖的连续消息数，含中途插话。 */
   messageCount?: number;
   /** 条目唯一 ID（若存在）。 */

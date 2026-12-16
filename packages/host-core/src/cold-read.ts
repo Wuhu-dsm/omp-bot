@@ -1,7 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { DESKTOP_TURN, type RecordedTurn } from "@omp-bot/protocol";
+import { DESKTOP_JOB, DESKTOP_TURN, type RecordedTurn } from "@omp-bot/protocol";
+import { RecordedJobs } from "./recorded-jobs.ts";
 import { normalizeLockPath } from "./process-tree.ts";
 import { RecordedImages } from "./recorded-images.ts";
 import type {
@@ -36,12 +37,8 @@ interface CachedTranscriptText {
 
 /** 助手分块与实时增量一样直接相连；用户的独立内容项按行分隔。 */
 function extractContentText(content: unknown, separator = "\n"): string {
-  if (typeof content === "string") {
-    return content;
-  }
-  if (!Array.isArray(content)) {
-    return "";
-  }
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
   const parts: string[] = [];
   for (const item of content) {
     if (item?.type === "text" && typeof item.text === "string") parts.push(item.text);
@@ -190,6 +187,7 @@ export class ColdReadService {
     const raw = await fs.readFile(sessionPath, "utf-8");
     const entries: ColdTranscriptEntry[] = [];
     const images = new RecordedImages();
+    const jobs = raw.includes(DESKTOP_JOB) ? new RecordedJobs() : undefined;
 
     for (const line of raw.split(/\r?\n/)) {
       const trimmed = line.trim();
@@ -202,14 +200,18 @@ export class ColdReadService {
       } catch {
         continue;
       }
+      jobs?.observe(parsed);
       if (parsed.type === "custom" && parsed.customType === DESKTOP_TURN) {
         const record = parsed.data as RecordedTurn;
         if (!record?.anchorId || !Array.isArray(record.activities)) continue;
         const first = entries.findLastIndex(e => e.entryId === record.anchorId && e.role === "user");
         if (first < 0) continue;
         images.restore(record);
-        entries[first].recording = record;
-        entries[first].messageCount = entries.length - first;
+        if (jobs) jobs.bind(entries[first], record, entries.length - first, parsed.id);
+        else {
+          entries[first].recording = record;
+          entries[first].messageCount = entries.length - first;
+        }
         continue;
       }
       if (parsed.type !== "message" || !parsed.message || typeof parsed.message !== "object") {
@@ -240,6 +242,7 @@ export class ColdReadService {
       });
     }
 
+    jobs?.merge(entries);
     if (limit && limit > 0 && entries.length > limit) {
       return entries.slice(-limit);
     }
@@ -359,12 +362,7 @@ export class ColdReadService {
       const toRead = Math.min(size, SESSION_HEADER_READ_BYTES);
       const buf = Buffer.allocUnsafe(toRead);
       const { bytesRead } = await handle.read(buf, 0, toRead, 0);
-      const summary = parseSessionHeaderChunk(
-        buf.subarray(0, bytesRead).toString("utf-8"),
-        filePath,
-        mtimeMs,
-        size,
-      );
+      const summary = parseSessionHeaderChunk(buf.toString("utf-8", 0, bytesRead), filePath, mtimeMs, size);
       this.metaCache.set(filePath, { mtimeMs, size, summary });
       return summary;
     } catch {

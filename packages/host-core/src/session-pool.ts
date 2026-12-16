@@ -1,18 +1,18 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import type {
-  EventBody, HostJobRef, ModelSummary, SessionCancelJobResult, SessionCapabilitiesSnapshot,
+  HostJobRef, ModelSummary, SessionCancelJobResult, SessionCapabilitiesSnapshot,
   SessionInitParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
-  SessionPromptParams, SessionStateSnapshot, UiRequestBody, UiResponseBody,
+  SessionPromptParams, SessionStateSnapshot, UiResponseBody,
 } from "@omp-bot/protocol";
 import {
-  PoolCoordinationState, createInitialTabSlot, isSlotSafeToAutoSleep,
-  pickLruIdleCandidate, resolveWakeInitParams, toTabDescriptor, type TabSlot,
+  PoolCoordinationState, createInitialTabSlot, isSlotSafeToAutoSleep, lruIdleCandidates,
+  toTabDescriptor, type TabSlot,
 } from "./pool-guards.ts";
+import { bindSessionFile, callSessionState, PoolLifecycle, waitForSleepDecision } from "./pool-lifecycle.ts";
 import {
   executeCancelSessionJob, queryInspectSessionJob, querySessionCapabilities, querySessionJobs,
 } from "./pool-queries.ts";
-import { spawnManagedWorker, stopManagedWorker, type RunningWorker } from "./process-tree.ts";
 import {
   HostError, type HostControlEvent, type RegisterTabInput,
   type TabDescriptor, type WorkerLaunchConfig,
@@ -35,13 +35,19 @@ export class SessionProcessPool {
   private readonly tabs = new Map<string, TabSlot>();
   /** 写者独占锁与跨 Tab UI 路由状态。 */
   private readonly guards = new PoolCoordinationState();
+  /** Worker 生命周期与跨纪元回源。 */
+  private readonly lifecycle: PoolLifecycle;
   /** 控制面事件监听集合。 */
   private readonly listeners = new Set<(event: HostControlEvent) => void>();
   /** 空闲自动休眠定时器。 */
   private readonly idleTimer: ReturnType<typeof setInterval> | null;
 
   public constructor(config: WorkerLaunchConfig) {
-    this.config = config;
+    this.config = { ...config, requireS15: config.requireS15 !== false };
+    this.lifecycle = new PoolLifecycle(this.config, this.guards, (slot) => {
+      const limit = config.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS;
+      if (limit > 0 && this.getActiveWorkerCount() > limit) return this.makeRoom(slot);
+    }, (event) => this.emit(event));
     const idleSleepMs = config.idleSleepMs ?? DEFAULT_IDLE_SLEEP_MS;
     const checkMs = config.idleCheckIntervalMs ?? DEFAULT_IDLE_CHECK_INTERVAL_MS;
     if (idleSleepMs > 0) {
@@ -72,42 +78,23 @@ export class SessionProcessPool {
 
   /** 显式激活 Tab（若已休眠则按需拉起独立 Worker 进程并恢复会话）。 */
   public async activateTab(tabId: string): Promise<TabDescriptor> {
-    const slot = this.touchTab(tabId);
-    await this.ensureWorkerRunning(slot, true);
-    return toTabDescriptor(slot);
+    return this.runTabOperation(tabId, async (slot) => {
+      await this.lifecycle.getWorker(slot, true);
+      return toTabDescriptor(slot);
+    });
   }
 
   /** 优雅休眠指定 Tab，彻底释放其 OS 进程与内存。 */
   public async sleepTab(tabId: string): Promise<void> {
-    await this.stopSlot(this.requireTab(tabId), "asleep");
+    await this.lifecycle.sleep(this.requireTab(tabId));
   }
 
   /** 关闭并销毁 Tab，释放全部进程与写者锁。 */
   public async closeTab(tabId: string): Promise<void> {
     const slot = this.tabs.get(tabId);
     if (!slot) return;
-    await this.stopSlot(slot, "disposed");
-    this.tabs.delete(tabId);
-  }
-
-  /** 内部统一停机流程：释放 Worker 进程、UI 归属与 F-OWN 锁并迁移至目标态。 */
-  private async stopSlot(slot: TabSlot, nextStatus: "asleep" | "disposed"): Promise<void> {
-    slot.stoppingExplicitly = true;
-    // 关窗也可能发生在握手期间；等在途启动交接进程后再统一回收。
-    if (slot.startingPromise) await Promise.allSettled([slot.startingPromise]);
-    const worker = slot.worker;
-    slot.worker = null;
-    slot.startingPromise = null;
-    slot.isStreaming = false;
-    this.guards.clearTabUiOrigins(slot.tabId);
-    this.guards.releaseTabSessionOwner(slot.tabId);
-    try {
-      if (worker) await stopManagedWorker(worker);
-    } finally {
-      slot.stoppingExplicitly = false;
-      slot.status = nextStatus;
-      this.emitTabStatus(slot);
-    }
+    await this.lifecycle.close(slot);
+    if (this.tabs.get(tabId) === slot) this.tabs.delete(tabId);
   }
 
   /** 返回全部已注册 Tab 的快照。 */
@@ -126,62 +113,71 @@ export class SessionProcessPool {
 
   /** 初始化或恢复指定 Tab 的 AgentSession（首个 await 前同步抢占 F-OWN 锁）。 */
   public async initSession(tabId: string, params: SessionInitParams): Promise<SessionStateSnapshot> {
-    const slot = this.touchTab(tabId);
-    const requestedPath = params.sessionPath ? path.resolve(params.sessionPath) : null;
-    const prevPath = slot.sessionPath;
-    if (requestedPath) this.guards.claimSessionOwner(tabId, requestedPath);
-
-    try {
-      const worker = await this.ensureWorkerRunning(slot, false);
-      const state = await worker.client.call<SessionStateSnapshot>(
-        "session.init",
-        params as unknown as Record<string, unknown>,
-      );
-      slot.ephemeral = !state.sessionFile && params.ephemeral !== false;
-      slot.lastInitParams = { ...params };
-      this.bindSessionFile(slot, state.sessionFile);
-      this.emitTabStatus(slot);
-      return state;
-    } catch (err) {
-      if (requestedPath && requestedPath !== prevPath) {
-        this.guards.releaseTabSessionOwner(tabId);
-        if (prevPath) this.guards.claimSessionOwner(tabId, prevPath);
+    return this.runTabOperation(tabId, async (slot) => {
+      if (slot.initializing) throw new HostError("TAB_BUSY", "会话正在初始化", { tabId });
+      const requestedPath = params.sessionPath ? path.resolve(params.sessionPath) : null;
+      if (requestedPath) this.guards.claimSessionOwner(tabId, requestedPath);
+      slot.initializing = true;
+      try {
+        const worker = await this.lifecycle.getWorker(slot, false);
+        this.assertOpen(slot);
+        const state = await callSessionState(slot, worker, "session.init", params);
+        this.assertOpen(slot);
+        if (slot.worker !== worker || slot.status !== "ready") {
+          throw new HostError("WORKER_DISCONNECTED", "Worker 初始化后已断开连接", { tabId });
+        }
+        bindSessionFile(slot, this.guards, state.sessionFile);
+        slot.ephemeral = !state.sessionFile && params.ephemeral !== false;
+        slot.hasMemoryContent = false;
+        slot.lastInitParams = { ...params };
+        this.emitTabStatus(slot);
+        return state;
+      } catch (err) {
+        if (slot.status === "ready" && !slot.closing) {
+          this.guards.releaseTabSessionOwner(tabId, slot.sessionPath);
+        }
+        throw err;
+      } finally {
+        slot.initializing = false;
       }
-      throw err;
-    }
+    });
   }
 
   /** 向指定 Tab 发送对话提示词。 */
   public async sendPrompt(tabId: string, params: SessionPromptParams): Promise<{ /** 该轮对话是否执行完成。 */ completed: boolean }> {
-    const slot = this.touchTab(tabId);
-    const worker = await this.ensureWorkerRunning(slot, true);
-    if (slot.ephemeral) slot.hasMemoryContent = true;
-    const res = await worker.client.call<{ completed: boolean }>(
-      "session.prompt",
-      params as unknown as Record<string, unknown>,
-    );
-    slot.lastActiveAt = Date.now();
-    return res;
+    return this.runTabOperation(tabId, async (slot) => {
+      const worker = await this.lifecycle.getWorker(slot, true);
+      this.assertOpen(slot);
+      if (slot.ephemeral) slot.hasMemoryContent = true;
+      return worker.client.call<{ completed: boolean }>("session.prompt", params as unknown as Record<string, unknown>);
+    });
   }
 
   /** 中断指定 Tab 当前流式输出。 */
   public async abortSession(tabId: string): Promise<{ /** 是否触发中断。 */ aborted: boolean }> {
-    const slot = this.touchTab(tabId);
-    if (!slot.worker) return { aborted: false };
-    this.guards.clearTabUiOrigins(tabId);
-    return slot.worker.client.call<{ aborted: boolean }>("session.abort");
+    return this.runTabOperation(tabId, async (slot) => {
+      if (!slot.worker) return { aborted: false };
+      this.guards.clearTabUiOrigins(tabId);
+      return slot.worker.client.call<{ aborted: boolean }>("session.abort");
+    });
   }
 
   /** 获取指定 Tab 的实时会话状态快照。 */
   public async getSessionState(tabId: string): Promise<SessionStateSnapshot> {
-    const worker = await this.ensureWorkerRunning(this.touchTab(tabId), true);
-    return worker.client.call<SessionStateSnapshot>("session.get_state");
+    return this.runTabOperation(tabId, async (slot) => {
+      const worker = await this.lifecycle.getWorker(slot, true);
+      this.assertOpen(slot);
+      return callSessionState(slot, worker, "session.get_state");
+    }, false);
   }
 
   /** 查询指定 Tab 当前可用模型摘要列表。 */
   public async listModels(tabId: string): Promise<ModelSummary[]> {
-    const worker = await this.ensureWorkerRunning(this.touchTab(tabId), false);
-    return worker.client.call<ModelSummary[]>("session.list_models");
+    return this.runTabOperation(tabId, async (slot) => {
+      const worker = await this.lifecycle.getWorker(slot, false);
+      this.assertOpen(slot);
+      return worker.client.call<ModelSummary[]>("session.list_models");
+    });
   }
 
   /** 只读查询指定 Tab 的能力诊断快照（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
@@ -209,7 +205,8 @@ export class SessionProcessPool {
     const origin = this.guards.takeUiOrigin(requestId);
     if (!origin) return false;
     const slot = this.tabs.get(origin.tabId);
-    if (!slot?.worker || slot.runtimeEpoch !== origin.runtimeEpoch || slot.status !== "ready") return false;
+    if (!slot?.worker || slot.closing || slot.runtimeEpoch !== origin.runtimeEpoch ||
+        (slot.status !== "ready" && slot.status !== "starting")) return false;
     slot.lastActiveAt = Date.now();
     return slot.worker.client.sendUiResponse(requestId, response);
   }
@@ -227,140 +224,49 @@ export class SessionProcessPool {
     this.guards.clearAll();
   }
 
-  /** 确保指定 Tab 的 Worker 进程已运行；必要时按懒落盘校验恢复会话。 */
-  private async ensureWorkerRunning(
-    slot: TabSlot,
-    autoRestoreSession: boolean,
-  ): Promise<RunningWorker> {
-    if (slot.worker && slot.status === "ready") return slot.worker;
-    if (slot.startingPromise) return slot.startingPromise;
-    const limit = this.config.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS;
-    if (limit > 0 && this.getActiveWorkerCount() >= limit) {
-      const victim = pickLruIdleCandidate(this.tabs.values(), slot.tabId, this.guards);
-      if (victim) await this.sleepTab(victim.tabId);
-    }
-
-    slot.runtimeEpoch += 1;
-    const epoch = slot.runtimeEpoch;
-    slot.status = "starting";
-    this.emitTabStatus(slot);
-
-    const startPromise = this.launchAndRestore(slot, epoch, autoRestoreSession);
-    slot.startingPromise = startPromise;
-    try {
-      return await startPromise;
-    } catch (err) {
-      slot.status = "crashed";
-      slot.worker = null;
-      this.emitTabStatus(slot);
-      throw err;
-    } finally {
-      if (slot.startingPromise === startPromise) {
-        slot.startingPromise = null;
+  /** 当首选候选在 Worker 内判忙时尝试下一个；全忙则软放行。 */
+  private async makeRoom(exclude: TabSlot): Promise<void> {
+    const candidates = lruIdleCandidates(this.tabs.values(), exclude, this.guards, this.config.requireS15 === true);
+    for (const candidate of candidates) {
+      try {
+        await this.lifecycle.sleep(candidate);
+        return;
+      } catch {
+        // 回收失败不应让另一个 Tab 无法开机；不要向忙碌 Worker 降级发送 shutdown。
       }
     }
   }
 
-  /** 拉起 Worker 并按需执行休眠唤醒后的会话恢复。 */
-  private async launchAndRestore(
-    slot: TabSlot,
-    epoch: number,
-    autoRestoreSession: boolean,
-  ): Promise<RunningWorker> {
-    const worker = await spawnManagedWorker({
-      config: this.config,
-      tabId: slot.tabId,
-      cwd: slot.cwd,
-      runtimeEpoch: epoch,
-      onEvent: (ev) => this.handleWorkerEvent(slot, epoch, ev),
-      onUiRequest: (reqId, req) => this.handleWorkerUi(slot, epoch, reqId, req),
-      onUnexpectedExit: (code, reason) =>
-        this.handleUnexpectedExit(slot, epoch, code, reason),
-    });
-    slot.worker = worker;
-    slot.status = "ready";
-    slot.lastActiveAt = Date.now();
-    this.emitTabStatus(slot);
-
-    if (autoRestoreSession && (slot.sessionPath || slot.lastInitParams)) {
-      const params = await resolveWakeInitParams(slot, this.guards);
-      const state = await worker.client.call<SessionStateSnapshot>(
-        "session.init",
-        params as unknown as Record<string, unknown>,
-      );
-      this.bindSessionFile(slot, state.sessionFile);
-    }
-    return worker;
-  }
-
-  /** 同步更新 Tab 的会话路径与 F-OWN 占有状态。 */
-  private bindSessionFile(slot: TabSlot, sessionFile: string | null): void {
-    if (sessionFile) {
-      const resolved = path.resolve(sessionFile);
-      this.guards.claimSessionOwner(slot.tabId, resolved);
-      slot.sessionPath = resolved;
-    } else {
-      this.guards.releaseTabSessionOwner(slot.tabId);
-      slot.sessionPath = null;
-    }
-  }
-
-  /** 定时扫描并休眠超时空闲的活跃 Tab。 */
-  private async sweepIdleTabs(idleSleepMs: number): Promise<void> {
+  /** 定时扫描并休眠超时空闲的活跃 Tab，各槽位独立裁决。 */
+  private sweepIdleTabs(idleSleepMs: number): void {
     const now = Date.now();
     for (const slot of this.tabs.values()) {
-      if (isSlotSafeToAutoSleep(slot, this.guards) && now - slot.lastActiveAt >= idleSleepMs) {
-        await this.sleepTab(slot.tabId).catch(() => {});
+      if (isSlotSafeToAutoSleep(slot, this.guards, this.config.requireS15 === true) &&
+          now - slot.lastActiveAt >= idleSleepMs) {
+        void this.lifecycle.sleep(slot).catch(() => {});
       }
     }
   }
 
-  /** 转发 Worker 实时事件并维护流式状态标记。 */
-  private handleWorkerEvent(slot: TabSlot, epoch: number, event: EventBody): void {
-    if (slot.runtimeEpoch !== epoch) {
-      return;
-    }
-    // 拟题可以晚于对话结束，不应延长空闲内核的生命周期。
-    if (event.type !== "session_title") slot.lastActiveAt = Date.now();
-    if (event.type === "agent_start") {
-      slot.isStreaming = true;
-    } else if (event.type === "agent_end") {
-      slot.isStreaming = false;
-      this.guards.clearTabUiOrigins(slot.tabId);
-    }
-    this.emit({ kind: "session_event", tabId: slot.tabId, runtimeEpoch: epoch, event });
-  }
-
-  /** 登记跨 Tab UI 请求归属并向外广播。 */
-  private handleWorkerUi(slot: TabSlot, epoch: number, requestId: string, request: UiRequestBody): void {
-    if (slot.runtimeEpoch !== epoch) {
-      return;
-    }
-    if (!request.fireAndForget) {
-      this.guards.registerUiOrigin(requestId, slot.tabId, epoch);
-    }
-    this.emit({ kind: "ui_request", tabId: slot.tabId, runtimeEpoch: epoch, requestId, request });
-  }
-
-  /** 处理 Worker 意外崩溃/断连：清锁、清 UI 归属、标记 crashed 并广播事件。 */
-  private handleUnexpectedExit(slot: TabSlot, epoch: number, exitCode: number | null, reason: string): void {
-    if (slot.stoppingExplicitly || slot.runtimeEpoch !== epoch) {
-      return;
-    }
-    slot.worker = null;
-    slot.isStreaming = false;
-    slot.status = "crashed";
-    this.guards.clearTabUiOrigins(slot.tabId);
-    this.guards.releaseTabSessionOwner(slot.tabId);
-    this.emit({ kind: "tab_crashed", tabId: slot.tabId, runtimeEpoch: epoch, exitCode, reason });
-    this.emitTabStatus(slot);
-  }
-
-  /** 获取 Tab 并刷新最近活动时间戳。 */
-  private touchTab(tabId: string): TabSlot {
+  /** 派发前同步占位；休眠期间新命令只在裁决后派发一次，只读状态不续空闲计时。 */
+  private async runTabOperation<T>(tabId: string, run: (slot: TabSlot) => Promise<T>, touch = true): Promise<T> {
     const slot = this.requireTab(tabId);
-    slot.lastActiveAt = Date.now();
-    return slot;
+    this.assertOpen(slot);
+    slot.operations += 1;
+    if (touch) slot.lastActiveAt = Date.now();
+    try {
+      if (slot.sleeping) await waitForSleepDecision(slot);
+      if (slot.retiring) await slot.retiring;
+      this.assertOpen(slot);
+      return await run(slot);
+    } finally {
+      slot.operations -= 1;
+      if (touch) slot.lastActiveAt = Date.now();
+    }
+  }
+
+  private assertOpen(slot: TabSlot): void {
+    if (slot.closing) throw new HostError("TAB_NOT_FOUND", `目标 Tab 正在关闭：${slot.tabId}`, { tabId: slot.tabId });
   }
 
   /** 获取已存在的 Tab 槽位，否则抛出 TAB_NOT_FOUND。 */
