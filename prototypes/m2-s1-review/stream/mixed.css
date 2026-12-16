@@ -11,7 +11,6 @@
 .mixed-flow button.mixed-title:is(:hover, :focus-visible) time { color: var(--ink-primary); }
 .mixed-title span { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
 
-.mixed-title strong { color: var(--status-error); font-size: var(--text-sm); font-weight: 500; }
 .mixed-title:disabled { cursor: default; }
 .mixed-title:disabled svg { visibility: hidden; }
 .mixed-flow time { color: var(--ink-muted); font-size: var(--text-sm); }

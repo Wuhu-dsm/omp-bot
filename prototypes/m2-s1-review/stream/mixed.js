@@ -40,14 +40,13 @@ window.streamMixed = (() => {
     node.className = 'mixed-group';
     node.id = id;
     node.innerHTML = `<button class="mixed-title stream-toggle" aria-controls="${id}-list" aria-expanded="false">
-      <span></span><strong hidden></strong><time></time>${icon('chevron-right', 15)}</button>
+      <span></span><time></time>${icon('chevron-right', 15)}</button>
       <div class="mixed-list" id="${id}-list"></div><div class="mixed-thought" hidden>
       <button class="stream-toggle" aria-expanded="false"><span></span> <time></time>${icon('chevron-right', 14)}</button>
       <div></div></div>`;
     flow.append(node);
     const head = node.querySelector('.mixed-title');
     const label = head.querySelector('span');
-    const failure = head.querySelector('strong');
     const clock = head.querySelector('time');
     const list = node.querySelector('.mixed-list');
     const thought = node.querySelector('.mixed-thought');
@@ -70,8 +69,6 @@ window.streamMixed = (() => {
       head.title = title;
       head.disabled = !items.length;
       clock.hidden = closed;
-      failure.hidden = !failed.length;
-      failure.textContent = failed.length ? `${failed.length} 次失败` : '';
       head.setAttribute('aria-expanded', String(full));
       list.classList.toggle('is-full', full && !single);
       const recent = items.filter(item => item.end !== undefined).sort((a,b) => b.end - a.end).slice(0,2);
