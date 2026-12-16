@@ -7,12 +7,15 @@ function operation(record: Partial<Tool>): Tool {
   return { id: 'step', name: 'bash', args: {}, started: 0, status: 'success', output: '', ...record };
 }
 
-test('有效中文意图可作标题，跳过长英文、代码和换行意图', () => {
-  const tool = operation({ intent: 'Check project environment', args: { i: '核对 SDK 依赖', command: 'bun --version' } });
-  expect(safeIntent(tool)).toBe('核对 SDK 依赖');
+test('英文意图优先于备用字段，长标题、中英混排与标点不影响显示', () => {
+  const intent = 'Check project environment: package.json and end-to-end tests';
+  const tool = operation({ intent, args: { i: '核对 SDK 依赖', command: 'bun --version' } });
+  expect(toolInfo(tool)).toMatchObject({ detail: intent, verb: '' });
+  for (const key of ['i', 'summary', 'title', 'description']) {
+    expect(safeIntent(operation({ args: { [key]: '  Verify UI 布局 (v2.1)  ' } }))).toBe('Verify UI 布局 (v2.1)');
+  }
   const code = operation({ name: 'eval', intent: '核对环境\n读取配置', args: { title: '核对当前环境', code: 'print(42)' } });
   expect(safeIntent(code)).toBe('核对当前环境');
-  expect(safeIntent(operation({ intent: '核对'.repeat(25) }))).toBeUndefined();
 });
 
 test('命令、代码、地址、参数与未知工具名称不作常显标题', () => {
@@ -24,6 +27,9 @@ test('命令、代码、地址、参数与未知工具名称不作常显标题',
   expect(toolInfo(grep).detail).toBe('内容');
   const unknown = operation({ name: 'VendorOperation', intent: '检查 https://example.org/?key=secret' });
   expect(toolInfo(unknown).detail).toBe('工具调用');
+  expect(safeIntent(operation({ intent: 'Check https://example.org' }))).toBeUndefined();
+  expect(safeIntent(operation({ intent: 'Read /private/config' }))).toBeUndefined();
+  expect(safeIntent(operation({ intent: 'Show\u202ecommand' }))).toBeUndefined();
 });
 
 test('非零退出码按失败呈现，不覆盖进度中的运行状态', () => {

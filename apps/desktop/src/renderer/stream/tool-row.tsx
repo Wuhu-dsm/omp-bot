@@ -99,8 +99,8 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
       {fileResult && <button type="button" className="desktop-file-result"
         aria-expanded={open} aria-controls={detailId} onClick={toggle}>{open ? '收起结果' : '查看结果'}</button>}
     </div> : <button type="button" className="tool-summary" aria-expanded={open} aria-controls={detailId}
-      title={`${verb} ${info.detail}`} onClick={toggle}>
-      <span className="tool-verb">{verb}</span>{icon}<span className="tool-title">{info.detail}</span>
+      title={verb ? `${verb} ${info.detail}` : info.detail} onClick={toggle}>
+      {verb && <span className="tool-verb">{verb}</span>}{icon}<span className="tool-title">{info.detail}</span>
       <ChevronRight size={14} aria-hidden="true" />{activity}
       {!running && <span className="tool-exit" aria-label={exit ? `${statusText}，${exit}` : statusText}>
         {failed ? <CircleAlert size={15} aria-hidden="true" /> : !unfinished && <Check size={15} aria-hidden="true" />}

@@ -7,7 +7,7 @@ const labels = {
   read: ['正在读取', '已读取', '读取失败', ''],
   write: ['正在写入', '已写入', '写入失败', ''],
   edit: ['正在编辑', '已编辑', '编辑失败', ''],
-  bash: ['正在运行', '已运行', '运行失败', '终端命令'],
+  bash: ['正在运行', '', '运行失败', '终端命令'],
   eval: ['正在执行', '已执行', '执行失败', '代码'],
   grep: ['正在搜索', '已搜索', '搜索失败', '内容'],
   find: ['正在查找', '已查找', '查找失败', '文件'],
@@ -28,11 +28,11 @@ export function arg(tool: Tool, ...keys: string[]) {
   return '';
 }
 
-/** 只接受单行简短中文意图；不把命令、代码或其余入参当标题。 */
+/** 意图不按语言或字数过滤；地址、控制字符和执行参数不能成为常显标题。 */
 export function safeIntent(tool: Tool): string | undefined {
   function eligible(value: string | undefined) {
     const text = value?.trim();
-    if (!text || text.length > 40 || !/^[\p{Script=Han}][\p{Script=Han}a-z\d ，、（）·]*$/iu.test(text)) return;
+    if (!text || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>\\|`$=;{}]|:\/\/|(?:^|\s)(?:\.{0,2}|~)\/\S/u.test(text)) return;
     for (const key in tool.args) {
       const argument = tool.args[key];
       if (intentKeys.includes(key) || typeof argument !== 'string') continue;

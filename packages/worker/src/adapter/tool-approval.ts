@@ -62,7 +62,7 @@ export async function approveTool(
   const text = isImage ? imageApprovalDetails(args) : details(sanitize(prompt.full), !!prompt.grants?.some(grant => grant.scope === "folder"));
   const command = name === "bash" ? (typeof args?.command === "string" ? sanitize(args.command) : /^命令：(.+)$/s.exec(text)?.[1]) : undefined;
   const message = !text || (command && text === `命令：${command}`) ? undefined : text;
-  const intent = !isImage && call?.intent && /\p{Script=Han}/u.test(call.intent) ? sanitize(call.intent).replace(/[？?。]$/, "") : undefined;
+  const intent = !isImage && call?.intent ? sanitize(call.intent).trim().replace(/[？?。]$/, "") : undefined;
   const action = actions[name] ?? (name ? `使用工具 ${sanitize(name)}` : "执行此操作");
   const path = isImage ? undefined : typeof args?.path === "string" ? sanitize(args.path) : /^(?:路径|文件)：([^\n]+)/.exec(text)?.[1];
   const target = command ?? path ?? (name === "eval" && typeof args?.code === "string"

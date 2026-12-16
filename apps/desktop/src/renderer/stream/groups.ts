@@ -158,16 +158,18 @@ export function actionTitle(tool: Tool, short?: string) {
       : name === 'read' && tool.read?.source === 'batch' ? '已批量读取' : verb;
     return short ? `${label} ${short}` : label;
   }
+  if (name === 'bash' && state === 'success') return detail;
   const intent = safeIntent(tool);
   if (intent) return (state === 'running' ? '' : state === 'error' ? '执行失败：' : '已完成：') + intent;
   return `${verb}${detail}`;
 }
 
-/** 优先识别独立标题；首句被视觉截短时，完整文字仍由标题控件保留。 */
-export function splitSummary(value: string) {
+/** 只在服务商明示摘要时提取普通首句；公开思考自带的独立标题不依赖该标记。 */
+export function splitSummary(value: string, marked: boolean) {
   const text = value.trim();
-  const title = /^(?:#{1,6}\s+([^\n]+)|\*\*([^\n]+?)\*\*)(?:\s+|$)/.exec(text);
-  if (title) return { heading: title[1] ?? title[2], body: text.slice(title[0].length).trim() };
+  const title = /^(?:#{1,6}[ \t]+([^\r\n]+)|\*\*([^\r\n]+?)\*\*)(?:\s+|$)/.exec(text);
+  if (title) return { heading: (title[1] ?? title[2]).trim(), body: text.slice(title[0].length).trim() };
+  if (!marked || !text) return { heading: '', body: text ? value : '' };
   const first = /^[\s\S]*?(?:[。！？!?]|\.(?=\s|$)|\n|$)/.exec(text)![0];
   return { heading: first.trim(), body: text.slice(first.length).trim() };
 }

@@ -62,13 +62,14 @@ function redactArgs(value: unknown, sanitize: (text: string) => string): unknown
   return copy ?? value;
 }
 
-/** 展示中文错误摘要，不把上游响应体或堆栈作为界面提示。 */
+/** 只展示脱敏的首行说明；按响应体边界截断，不用语言判断错误是否可读。 */
 export function assistantError(error: string | undefined, sanitize: (text: string) => string): string {
   if (error?.includes("stream closed before a finish_reason")) return "模型连接中断，回复不完整";
-  const summary = error ? sanitize(error).split(/\r?\n/, 1)[0]?.replace(/ \(type=\w+\)$/, "").slice(0, 512) : "";
-  if (summary && /\p{Script=Han}/u.test(summary)) return `模型请求失败：${summary}`;
-  const status = summary?.match(/^\d{3}\b/)?.[0];
-  return status ? `模型请求失败（${status}）` : "模型请求失败";
+  if (!error) return "模型请求失败";
+  const summary = sanitize(error).split(/[\r\n{]|<(?=[!/?a-z])|\[(?=\s*["{\]])/i, 1)[0]
+    .trim().replace(/ \(type=\w+\)$/, "").slice(0, 512);
+  if (/^\d{3}$/.test(summary)) return `模型请求失败（${summary}）`;
+  return summary ? `模型请求失败：${summary}` : "模型请求失败";
 }
 
 function toolOutput(raw: unknown, name: string, sanitize: (text: string) => string): ToolEventPayload {

@@ -12,7 +12,11 @@ export interface TurnViewState {
   /** 已结束轮次的执行记录是否可见。 */ historyOpen: boolean;
   /** 由用户明确设置过的组开合状态。 */ groups: Map<string, boolean>;
   /** 上翻检查时保留组内阅读位置；贴底时不用记。 */ offsets: Map<string, number>;
-  /** 展开中的公开思考块标识，不含正文。 */ thought?: string;
+  /** 仅记住当前思考段的手动选择，不保留文字。 */
+  thought?: {
+    /** 本段标识。 */ key: string;
+    /** 是否展开。 */ open: boolean;
+  };
   /** 显式修改的工具详情展开状态。 */ disclosures: Map<string, boolean>;
   /** 本窗口内曾经实时渲染，保留 Markdown 的增量节点结构。 */ live: boolean;
 }
@@ -30,20 +34,62 @@ const Clock = memo(function Clock({ start, end }: {
   return <time>{Math.max(0, Math.floor(((end ?? now) - start) / 1000))} 秒</time>;
 });
 
+/** 只跟随本段的新增内容；上翻阅读或主动展开完整标题时不抢回底部。 */
+function ThoughtContent({ id, text, heading, summary }: {
+  /** 思考行的收展目标。 */ id: string;
+  /** 服务商标记的公开摘要。 */ summary?: boolean;
+  /** 收起时不挂载正文。 */ text?: string;
+  /** 用户主动展开的摘要标题。 */ heading?: string;
+}) {
+  const content = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const expanded = Boolean(heading);
+  // 首句没写完时标题也会逐帧增长，只有从收起变为展开才回到开头。
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const area = content.current!;
+    area.scrollTop = 0;
+    following.current = area.scrollHeight <= area.clientHeight + 4;
+  }, [expanded]);
+  useLayoutEffect(() => {
+    const area = content.current!;
+    if (area.hidden) following.current = true;
+    else if (following.current) area.scrollTop = area.scrollHeight;
+  }, [text, heading]);
+
+  return <div ref={content} id={id} className="stream-thought" hidden={!text && !heading}
+    role="region" aria-label={summary ? '思考摘要' : '思考内容'} tabIndex={0} onScroll={event => {
+      const area = event.currentTarget;
+      following.current = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
+    }}>
+    {heading && <div>{heading}</div>}{text}
+  </div>;
+}
+
 type Thought = Extract<Turn['progress'], { kind: 'thinking' }>;
-function ThoughtRow({ thought, memory }: {
+function ThoughtRow({ thought, title, body, clipped, memory }: {
   /** 本次可见思考。 */ thought: Thought;
+  /** 与活动组共用的标题。 */ title: string;
+  /** 去除摘要标题后的内容。 */ body: string;
+  /** 组头无法显示完整标题。 */ clipped: boolean;
   /** 只保留当前段是否打开，不保存文字。 */ memory: TurnViewState;
 }) {
   const id = useId();
   const key = `${thought.id}:${thought.started}`;
-  const [open, setOpen] = useState(memory.thought === key);
-  return <div className="mixed-thought">
-    <button className="stream-thinking stream-toggle" aria-expanded={open} aria-controls={id} onClick={() => {
-      memory.thought = open ? undefined : key;
-      setOpen(!open);
-    }}>思考中 <Clock start={thought.started} end={thought.ended} /><ChevronRight size={14} /></button>
-    <div className="stream-thought" id={id} hidden={!open}>{open && thought.text}</div>
+  const [choice, setChoice] = useState(memory.thought?.key === key ? memory.thought.open : undefined);
+  // 摘要标记可能在末帧才到达，不能覆盖用户已经做出的选择。
+  const open = choice ?? Boolean(thought.summary && body);
+  return <div className={thought.summary ? 'mixed-thought mixed-summary' : 'mixed-thought'}>
+    <button type="button" className={body ? 'stream-thinking stream-toggle' : 'stream-toggle'} title={title}
+      aria-expanded={open} aria-controls={id} onClick={() => {
+        memory.thought = { key, open: !open };
+        setChoice(!open);
+      }}>
+      {body ? <><span>{title}</span>
+        <Clock start={thought.started} end={thought.ended} /></> : open ? '收起标题' : '展开完整标题'}
+      <ChevronRight size={14} />
+    </button>
+    <ThoughtContent id={id} summary={thought.summary} text={open ? body : undefined} heading={open && clipped ? title : undefined} />
   </div>;
 }
 
@@ -74,7 +120,6 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   const label = useRef<HTMLSpanElement>(null);
   const [choice, setChoice] = useState(() => memory.groups.get(id));
   const [clipped, setClipped] = useState(false);
-  const [showHeading, setShowHeading] = useState(false);
   const active = started !== undefined;
   const single = !active && tools.length === 1;
   const { latest, recent } = activeTools(tools);
@@ -82,7 +127,8 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   const open = choice ?? failures > 0;
   const rows = single || open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
   const thought = !pending && progress?.kind === 'thinking' ? progress : undefined;
-  const summary = thought?.summary && thought.text.trim() ? splitSummary(thought.text) : undefined;
+  const thoughtKey = thought && `${thought.id}:${thought.started}`;
+  const summary = thought && splitSummary(thought.text, !!thought.summary);
   const title = !active ? text : pending ? '等待你的答复' : thought ? summary?.heading || '思考中'
     : latest ? actionTitle(latest, names.get(latest.id)) : progress?.kind === 'tool' ? preparing(progress.name) : '工作中';
   const hint = !id && !thought && !pending ? progress?.kind === 'tool' ? ' stream-preparing' : ' stream-waiting' : '';
@@ -113,14 +159,13 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
 
   useLayoutEffect(() => {
     const span = label.current;
-    if (!summary || !span) return;
+    if (!summary?.heading || !span) return;
     const measure = () => setClipped(span.scrollWidth > span.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(span);
     return () => observer.disconnect();
   }, [summary?.heading]);
-  useEffect(() => setShowHeading(false), [thought?.started, thought?.id]);
 
   const heading = <><span ref={label}>{title}</span>{active && <Clock start={started} />}
     {failures > 0 && <strong>{failures} 次失败</strong>}</>;
@@ -144,11 +189,8 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
       {rows.map(tool => <ToolRow key={tool.id} tool={tool} chatId={chatId} visible live={live}
         shortName={names.get(tool.id)} disclosures={memory.disclosures} />)}
     </div>}
-    {summary ? (summary.body || clipped) && <div className="mixed-thought mixed-summary">
-      {clipped && <button className="stream-toggle" aria-expanded={showHeading} onClick={() => setShowHeading(!showHeading)}>
-        {showHeading ? '收起标题' : '展开完整标题'}<ChevronRight size={14} /></button>}
-      {clipped && showHeading && <div>{summary.heading}</div>}
-      {summary.body && <div>{summary.body}</div>}
-    </div> : thought?.text.trim() && <ThoughtRow key={`${thought.id}:${thought.started}`} thought={thought} memory={memory} />}
+    {thought && summary && (summary.body || (summary.heading && clipped)) &&
+      <ThoughtRow key={thoughtKey} thought={thought} memory={memory} title={title} body={summary.body}
+        clipped={!!summary.heading && clipped} />}
   </div>;
 }
