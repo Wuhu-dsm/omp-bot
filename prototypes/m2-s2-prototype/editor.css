@@ -9,6 +9,15 @@
 #editor footer button { padding: 7px 15px; }
 #editor footer .primary { background: var(--cta); color: #fff; font-weight: 600; }
 #editor footer .primary:hover { filter: brightness(1.08); }
+#editor footer .secondary { margin-right: auto; color: var(--active-ink); }
+#editor .remove-definition .primary { background: #bd3038; }
+#editor .definition-path { display: block; padding: 10px 12px; background: var(--soft); border-radius: 8px; margin-bottom: 16px; font-size: 13px; overflow-wrap: anywhere; }
+#editor textarea { line-height: 1.65; }
+#editor form[inert] footer button { opacity: .62; }
+@media (max-width: 440px) {
+  #editor form footer { gap: 3px; padding-inline: 12px; flex-wrap: wrap; }
+  #editor form footer button { font-size: 13px; padding-inline: 9px; }
+}
 #problem { color: var(--status-error); padding: 0 22px 12px; font-size: 13px; overflow-wrap: anywhere; }
 .form-fields, .picker-body { padding: 2px 23px 20px; overflow: auto; }
 .form-fields label, #editor fieldset { display: block; font-weight: 550; }

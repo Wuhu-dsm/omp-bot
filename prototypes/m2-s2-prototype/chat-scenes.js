@@ -1,8 +1,8 @@
 /* 桌面研发评审用的本地事件样例。路径用于解释任务，不读取仓库、不执行命令。 */
 
-export const sceneNames = ['live', 'approval', 'done', 'failed'];
+export const sceneNames = ['live', 'approval', 'done', 'failed', 'tree'];
 export const demoQuestion = '梳理桌面工作台从启动到首屏可输入的链路，找出值得优先验证的环节。先给证据和验证方案，不改代码。';
-export const demoOpening = '我会开三个子代理并行梳理桌面工作台的启动链路，分别核对窗口启动、首屏渲染和回归覆盖，再把证据汇成一条可验证的时间线。';
+export const demoOpening = '样例中，三位子代理并行核对窗口启动、首屏渲染和回归覆盖，再把证据汇成一条可验证的时间线。';
 
 /** 每个角色的样例任务、探索记录、阶段性汇报和结果。 */
 export const cast = {
@@ -41,19 +41,86 @@ export const cast = {
     report: '最小矩阵是**冷启动、恢复会话**两条路径，每条只测窗口展示和输入可用。现有 Worker 握手用时保留，不代替首屏指标。',
     result: '验收范围限定在 **隔离目录、离屏窗口、一次输入**，不运行整套、不接真实模型。',
   },
+  timing: {
+    name: '测点校对员', short: '测点校对', seed: 4, model: 'deepseek-v4-flash', effort: '中',
+    task: '校对窗口展示与首条可用输入的样例测点。',
+    assignment: '请从窗口侧向渲染侧校对测点，保留待确认的差异。',
+    result: '校对完成。窗口展示和输入可用必须分别记录。',
+  },
+  bridge: {
+    name: '桥接复核员', short: '桥接复核', seed: 5, model: 'gpt-oss-120b', effort: '中',
+    task: '复核样例中的桥接状态；本项的作业随后移交主会话。',
+    assignment: '请单独复核桥接响应，不从窗口显示推算响应时间。',
+    result: '桥接作业已在移交后独立完成。',
+  },
+  preflight: {
+    name: '采样预检员', short: '采样预检', seed: 2, model: 'deepseek-v4-flash', effort: '中',
+    task: '准备第三层采样的评审分支。',
+  },
 };
 
-const launch = key => [{ kind: 'start', key }, { kind: 'message', key, from: 'parent', text: cast[key].assignment }];
+const launch = key => [{ kind: 'start', key, batch: 'parallel' }, { kind: 'message', key, from: 'parent', text: cast[key].assignment }];
 const explore = key => ({ kind: 'action', key, title: cast[key].action, text: cast[key].actionBody });
 const report = key => ({ kind: 'message', key, from: 'child', text: cast[key].report, open: key === 'research' });
 const finish = (key, status = 'done', text = cast[key].result) => ({ kind: 'finish', key, status, text });
 const request = (key, command, purpose, output) => ({ kind: 'request', key, command, purpose, output });
 const merge = text => [{ kind: 'prose', text }, { kind: 'settled' }];
 
+const retry = (key, attempt, wait, reason) => ({ kind: 'retry', key, attempt, limit: 2, wait, reason });
+const exhausted = (key, reason) => ({ kind: 'retry-failed', key, attempt: 2, limit: 2, reason });
+const tool = (title, text) => ({ kind: 'main-tool', title, text });
+const renderedTimeout = '样例事件源连续超时，地址与凭据未记录。';
+
+/** 树场景故意重叠两个普通工具组、多个派发和两种作业归属。 */
+function treeBeats() {
+  const assignment = key => ({ kind: 'message', key, from: 'parent', text: cast[key].assignment });
+  const recovered = { kind: 'retry-recovered', key: 'timing', attempt: 1, limit: 2, reason: '请求恢复，继续核对样例测点。' };
+  const timingDone = finish('timing');
+  const progress = report('research');
+  const timingRequest = request('timing', 'git diff --stat -- apps/desktop/src/main', '确认窗口测点样例所涉及的文件范围。', '样例输出：变动限制在窗口测点。');
+  const otherRequest = request('render', 'git diff --stat -- apps/desktop/src/renderer', '核对首屏挂载样例的范围。', '样例输出：变动限制在渲染挂载。');
+  return [
+    [
+      { kind: 'prose', text: '这组本地样例允许两级派发，不会更改设置。先梳理启动和首屏，再分开复核回归路径。' },
+      tool('Read', '读取启动路径的样例摘要。'),
+      { kind: 'group', batch: 'survey' }, { kind: 'start', key: 'research', batch: 'survey' }, { kind: 'start', key: 'render', batch: 'survey' },
+      tool('Bash', '整理测点的样例输入。'), tool('Write', '记录样例结论（未写入文件）。'),
+      { kind: 'group', batch: 'coverage' }, { kind: 'start', key: 'verify', batch: 'coverage' },
+      { kind: 'group', batch: 'restore' }, { kind: 'start', key: 'verify-again', role: 'verify', batch: 'restore', task: '单独核对恢复会话的验收路径。' },
+      assignment('research'), assignment('render'), assignment('verify'),
+      { kind: 'message', key: 'verify-again', from: 'parent', text: '另开一项任务，只核对会话恢复的验收路径。' },
+    ],
+    [
+      { kind: 'group', key: 'research', batch: 'measure' },
+      { kind: 'start', key: 'timing', parent: 'research', batch: 'measure' },
+      { kind: 'start', key: 'bridge', parent: 'research', batch: 'measure' },
+      assignment('timing'), assignment('bridge'),
+      { kind: 'tool', key: 'timing', title: 'Read · 测点样例', text: '仅核对子代理的测点样例，不计入主会话普通工具。' },
+      { kind: 'handoff', key: 'bridge', text: '作业已移交主会话；派发者不变，停止派发者不会停止这个作业。' },
+    ],
+    [
+      progress, retry('timing', 1, 6, '样例服务短暂不可用，地址已省略。'),
+      retry('render', 1, 8, '等待首屏事件超时，地址已省略。'),
+    ],
+    [
+      progress, recovered, retry('render', 2, 12, '样例事件仍未到达，地址已省略。'),
+      finish('verify'), { kind: 'committed', key: 'verify-again', text: cast.verify.result },
+      { kind: 'group', key: 'timing', batch: 'precheck' },
+      { kind: 'finish', key: 'preflight', parent: 'timing', batch: 'precheck', beforeStart: true, status: 'failed', text: '已达到样例的两级深度上限，未启动任务。' },
+    ],
+    [timingRequest, otherRequest],
+    [timingDone, exhausted('render', renderedTimeout), finish('render', 'failed', '重试已耗尽，首屏挂载保持未验证。'), finish('verify-again', 'done', cast.verify.result)],
+    [finish('research'), finish('bridge')],
+    // 迟到的审批、重试与重复完成不会复活已经结束的实例。
+    [{ ...timingRequest }, { ...recovered }, { ...timingDone }, { kind: 'settled' }],
+  ];
+}
+
 /** 运行、审批和终态共用同一组事件。单步只推进一个可读的节拍。 */
 export function sampleBeats(scene) {
+  if (scene === 'tree') return treeBeats();
   const opening = [
-    [{ kind: 'prose', text: demoOpening }, { kind: 'group' }, ...launch('research')],
+    [{ kind: 'prose', text: demoOpening }, { kind: 'group', batch: 'parallel' }, ...launch('research')],
     [...launch('render'), ...launch('verify')],
     [explore('research'), explore('render'), explore('verify')],
     [report('research'), { kind: 'prose', text: '窗口侧先确认了一个关键分界。首屏渲染和回归覆盖还在核对，等它们回来再把测点串起来。' }],
@@ -64,7 +131,9 @@ export function sampleBeats(scene) {
     request('verify', 'git diff --stat -- apps/desktop/e2e', '确认离屏验收目录的变动范围，再挑选回归入口。', '样例输出：改动范围限于桌面离屏验收目录。'),
   ], [report('render'), finish('render')], [report('verify'), finish('verify')], [finish('research')], conclusion];
   if (scene === 'failed') return [...opening,
-    [finish('render', 'failed', '未收到渲染端样例事件，无法核对首屏挂载。此任务没有执行构建或启动桌面。')],
+    [retry('render', 1, 8, '等待首屏事件超时，地址已省略。')],
+    [retry('render', 2, 12, '样例事件仍未到达，地址已省略。')],
+    [exhausted('render', renderedTimeout), finish('render', 'failed', '未收到渲染端样例事件，无法核对首屏挂载。此任务没有执行构建或启动桌面。')],
     [report('verify'), finish('verify')], [finish('research')],
     merge('启动边界和回归范围可以先确认；**首屏挂载一项缺证据**，保持未验证。下次只补采隔离环境的渲染端事件。'),
   ];

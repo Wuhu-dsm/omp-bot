@@ -83,15 +83,16 @@ async function update(change) {
   dialog.setAttribute('aria-busy', 'true');
   try {
     const next = await request(change);
+    if (change.type === 'generate') return next.draft;
     const previous = data;
     data = next;
     const created = change.type === 'create';
-    if (created) filter.value = '';
+    if (created || change.type === 'delete') filter.value = '';
     $('location').textContent = data.context.demo ? '隔离样例 · 本机' : `实际配置 · ${data.context.project}`;
     const y = body.scrollTop;
     const focus = document.activeElement;
     choose(tab, created ? change.identifier : active, created);
-    if (previous && !created) body.scrollTop = y;
+    if (previous && !created && change.type !== 'delete') body.scrollTop = y;
     if (focus?.dataset.action) {
       const selector = `[data-action="${focus.dataset.action}"]` + (focus.hasAttribute('data-level') ? `[data-level="${focus.dataset.level}"]` : '');
       body.querySelector(selector)?.focus({ preventScroll: true });
@@ -174,7 +175,7 @@ export function setupSettings(onTab) {
         const value = level ? `${base}:${level}` : base === original ? null : base;
         return await update({ type: 'override', property: 'model', name: active, value });
       }
-      if (['model','prewalk','advisor','bind'].includes(action)) edit(action, scope);
+      if (['model','prewalk','advisor','bind','edit','delete'].includes(action)) edit(action, scope);
     } catch (error) { say(error.message, true); }
   };
   return async name => {

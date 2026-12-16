@@ -50,6 +50,10 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }
 .power::after { content: ''; position: absolute; left: 3px; top: 3px; width: 17px; height: 17px; background: white; border-radius: 100%; transition: transform .18s; box-shadow: 0 1px 3px #0002; }
 .power[aria-checked=true]::after { transform: translateX(18px); }
 .purpose { color: var(--ink-secondary); margin: 16px 0 24px; }
+.definition-actions { display: flex; gap: 10px; margin: -11px 0 17px; }
+#preferences .definition-actions button { color: var(--ink-secondary); padding: 5px 11px; font-size: 13px; }
+#preferences .definition-actions [data-action=edit] { border: 1px solid var(--field); }
+#preferences .definition-actions [data-action=delete] { color: var(--status-error); }
 .properties { border-top: 1px solid var(--border-control); }
 .property { display: grid; grid-template-columns: 30% minmax(0,1fr); gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--border-hairline); min-height: 62px; }
 .property b, .prompt-caption b { font-size: 14.5px; font-weight: 600; }

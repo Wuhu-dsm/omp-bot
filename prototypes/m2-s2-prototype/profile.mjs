@@ -46,11 +46,13 @@ async function seed(cwd, agentDir) {
 /** 使用指定的两个配置根须显式传参，不从当前终端的个人配置推断。 */
 export async function prepareProfile() {
   const { values } = parseArgs({ options: { project: { type: 'string' }, 'agent-dir': { type: 'string' },
-    port: { type: 'string', default: '0' } } });
+    'allow-generation': { type: 'boolean', default: false }, port: { type: 'string', default: '0' } } });
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口无效');
   if (!!values.project !== !!values['agent-dir']) throw new Error('请同时指定 --project 和 --agent-dir。');
   const demo = !values.project;
+  const allowGeneration = values['allow-generation'];
+  if (demo && allowGeneration) throw new Error('隔离样例不允许调用模型，请显式指定可信的项目和全局配置根。');
   const home = resolve(import.meta.dir, '../../out/m2-s2/profile');
   const cwd = resolve(values.project || join(home, 'omp-bot'));
   const agentDir = resolve(values['agent-dir'] || join(home, '.omp/agent'));
@@ -66,5 +68,5 @@ export async function prepareProfile() {
     XDG_CACHE_HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: home,
     PI_CODING_AGENT_DIR: agentDir, PI_NO_PTY: '1', PI_NOTIFICATIONS: 'off' });
   process.chdir(cwd);
-  return { cwd, agentDir, port, context: { demo, project: basename(cwd) } };
+  return { cwd, agentDir, port, allowGeneration, context: { demo, project: basename(cwd), allowGeneration } };
 }

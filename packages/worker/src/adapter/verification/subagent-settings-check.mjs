@@ -1,6 +1,6 @@
 /** 以两个隔离配置层与多个 Bun 进程验收原生设置写入、回读和重启。 */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -10,6 +10,11 @@ const second = `${provider}/reason-fixture`;
 const shared = 'shared-agent';
 const projectOnly = 'project-agent';
 const globalOnly = 'global-agent';
+const legacy = 'old-agent';
+const removable = 'remove-alone';
+const edit = ({ name, source: scope, definition }, whenToUse, systemPrompt) =>
+  ({ type: 'edit', name, scope, revision: definition.revision, whenToUse, systemPrompt });
+const remove = ({ name, source: scope, definition }) => ({ type: 'delete', name, scope, revision: definition?.revision });
 const create = (scope, identifier, systemPrompt) => ({ type: 'create', scope, identifier,
   whenToUse: '检查本地设置。', systemPrompt });
 const role = (role, scope, value) => ({ type: 'role', role, scope, value });
@@ -30,7 +35,10 @@ async function child(phase, root) {
   const request = await openSubagentSettings({ cwd, agentDir });
   if (phase === 'linked') {
     await assert.rejects(request(role('smol', 'project', second)), /配置链接指向所选范围之外/);
+    await assert.rejects(request({ type: 'delete', name: 'outside-agent', scope: 'project', revision: '未授权' }),
+      /配置链接指向所选范围之外/);
     assert.equal(await readFile(join(root, 'outside', 'config.yml'), 'utf8'), '# 不可修改\n');
+    assert.match(await readFile(join(root, 'outside', 'agents', 'outside-agent.md'), 'utf8'), /链接外部定义/);
     console.log('子代理设置 linked：通过');
     return;
   }
@@ -40,6 +48,26 @@ async function child(phase, root) {
     assert.equal(agent(result, shared).systemPrompt.trim(), '全局定义');
     assert.equal(agent(result, 'task').advisorOverride, 'on');
     console.log('子代理设置 other-project：通过');
+    return;
+  }
+  if (phase === 'inherited' || phase === 'nearer') {
+    const result = await request(read);
+    const found = agent(result, shared);
+    assert.equal(found.source, 'project');
+    if (phase === 'inherited') {
+      assert.equal(found.filePath, join(root, 'project', '.omp', 'agents', `${shared}.md`));
+      assert.equal(found.definition, undefined);
+      await assert.rejects(request({ type: 'delete', name: shared, scope: 'project', revision: '未授权' }),
+        /可修改|不能编辑或删除|已变化/);
+    } else {
+      assert.equal(found.definition.path, join(cwd, '.omp', 'agents', 'nearer-file.md'));
+      assert.equal(found.definition.fallback, 'user');
+      assert.equal(agent(result, projectOnly).source, 'user');
+      const updated = await request(edit(found, '更近的项目用途', '更近的项目新提示'));
+      assert.equal(agent(updated, shared).systemPrompt, '更近的项目新提示');
+    }
+    assert.match(await readFile(join(root, 'project', '.omp', 'agents', `${shared}.md`), 'utf8'), /项目定义/);
+    console.log(`子代理设置 ${phase}：通过`);
     return;
   }
   const expectPersisted = async () => {
@@ -63,6 +91,7 @@ async function child(phase, root) {
   };
   if (phase === 'write') {
     const initial = await request(read);
+    await assert.rejects(request({ type: 'generate', description: '测试离线不调用模型', allowGeneration: true }), /未启用模型生成/);
     assert.deepEqual(initial.models.map(m => `${m.provider}/${m.id}`).sort(), [first, second]);
     assert.equal(JSON.stringify(initial).includes('fixture-private-key'), false);
     assert.equal(binding(initial, 'smol').source, 'default');
@@ -143,6 +172,62 @@ async function child(phase, root) {
     assert.equal(agent(result, globalOnly).source, 'user');
     assert.equal(agent(result, projectOnly).source, 'project');
     assert.equal(binding(result, 'smol').resolved, second);
+  } else if (phase === 'definitions') {
+    const initial = await request(read);
+    const builtin = agent(initial, 'task');
+    assert.equal(builtin.definition, undefined);
+    await assert.rejects(request({ ...remove(builtin), scope: 'project', revision: '未授权' }),
+      /可修改|不能编辑或删除|已变化/);
+    const original = agent(initial, legacy);
+    assert.equal(original.definition.path, join(agentDir, 'agents', 'legacy-name.md'));
+    // 仅打开编辑或删除确认不写文件；无效编辑也不能改变原文件。
+    const before = await readFile(original.filePath, 'utf8');
+    assert.equal(agent(await request(read), legacy).definition.revision, original.definition.revision);
+    await assert.rejects(request(edit(original, '新用途', ' ')), /系统提示词/);
+    assert.equal(await readFile(original.filePath, 'utf8'), before);
+    const changed = await request(edit(original, '全局新用途\n第二行', '全局新提示'));
+    assert.equal(agent(changed, legacy).description, '全局新用途\n第二行');
+    assert.equal(agent(changed, legacy).systemPrompt, '全局新提示');
+    assert.match(await readFile(original.filePath, 'utf8'), /tools: \[Read\] # 工具声明\nextra: \{ key: 42 \} # 未声明字段/);
+    await assert.rejects(request(remove(original)), /已变化/);
+    const changing = agent(changed, projectOnly);
+    await appendFile(changing.filePath, '\n外部编辑\n');
+    await assert.rejects(request(edit(changing, '不可覆盖外部修改', '不应落盘')), /已变化/);
+    assert.match(await readFile(changing.filePath, 'utf8'), /外部编辑/);
+    await request(toggle(shared, true));
+    const withOverride = await request(override(shared, 'model', first));
+    const local = agent(withOverride, shared);
+    assert.equal(local.definition.fallback, 'user');
+    await assert.rejects(request({ ...remove(local), scope: 'user' }), /已变化/);
+    const afterDelete = await request(remove(local));
+    assert.equal(agent(afterDelete, shared).source, 'user');
+    assert.equal(agent(afterDelete, shared).systemPrompt, '全局定义');
+    assert.equal(agent(afterDelete, shared).disabled, true);
+    assert.equal(agent(afterDelete, shared).overrideModel, first);
+    await assert.rejects(readFile(local.filePath, 'utf8'), { code: 'ENOENT' });
+    await Bun.write(join(cwd, '.omp', 'agents', 'local-builtin.md'),
+      '---\nname: task\ndescription: 暂时遮蔽内置定义\n---\n\n本地任务\n');
+    const localBuiltin = agent(await request(read), 'task');
+    assert.equal(localBuiltin.definition.fallback, 'bundled');
+    assert.equal(agent(await request(remove(localBuiltin)), 'task').source, 'bundled');
+    const created = await request(create('project', removable, '临时定义'));
+    assert.equal(agent(created, removable).definition.fallback, undefined);
+    const gone = await request(remove(agent(created, removable)));
+    assert.equal(gone.agents.some(item => item.name === removable), false);
+  } else if (phase === 'definitions-restart' || phase === 'other-after') {
+    const result = await request(read);
+    assert.equal(agent(result, legacy).description, '全局新用途\n第二行');
+    assert.equal(agent(result, legacy).systemPrompt, '全局新提示');
+    const remaining = agent(result, shared);
+    assert.equal(remaining.source, 'user');
+    assert.equal(remaining.systemPrompt, '全局定义');
+    assert.equal(remaining.disabled, true);
+    assert.equal(remaining.overrideModel, first);
+    assert.equal(agent(result, 'task').source, 'bundled');
+    assert.equal(result.agents.some(item => item.name === removable), false);
+    const projectAgent = agent(result, projectOnly);
+    assert.equal(projectAgent.source, phase === 'definitions-restart' ? 'project' : 'user');
+    assert.equal(projectAgent.systemPrompt.includes('外部编辑'), phase === 'definitions-restart');
   }
   console.log(`子代理设置 ${phase}：通过`);
 }
@@ -165,24 +250,35 @@ async function verify() {
     const other = join(root, 'other-project');
     const linked = join(root, 'linked-project');
     const outside = join(root, 'outside');
+    const childProject = join(cwd, 'child');
+    const nearer = join(cwd, 'nearer');
     const model = (id, reasoning) => ({ id, reasoning, input: ['text'], contextWindow: 64_000, maxTokens: 2048,
       ...(reasoning && { thinking: { mode: 'effort', efforts: ['low', 'high'], defaultLevel: 'low' } }) });
     const agentDir = env.PI_CODING_AGENT_DIR;
     const plugin = join(root, 'plugin');
-    await Promise.all([join(cwd, '.omp'), other, linked, outside].map(path => mkdir(path, { recursive: true })));
+    await Promise.all([join(cwd, '.omp'), other, linked, outside, childProject, nearer]
+      .map(path => mkdir(path, { recursive: true })));
     await symlink(outside, join(linked, '.omp'), process.platform === 'win32' ? 'junction' : 'dir');
-    // 只预置离线目录和待发现的外部样例；评审界面的任何写入均走 SDK。
+    // 只预置隔离样例；评审写入由设置入口执行。
     await Promise.all([
       Bun.write(join(agentDir, 'models.yml'), Bun.YAML.stringify({ providers: { [provider]: {
         api: 'openai-completions', baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'fixture-private-key',
         models: [model('fast-fixture', false), model('reason-fixture', true)],
       } } })),
-      Bun.write(join(agentDir, 'agents', 'legacy-name.md'), '---\nname: old-agent\ndescription: 存量定义\n---\n\n旧提示\n'),
+      Bun.write(join(agentDir, 'agents', 'legacy-name.md'),
+        '---\nname: old-agent\ndescription: >-\n  存量定义\n  跨行描述\ntools: [Read] # 工具声明\nextra: { key: 42 } # 未声明字段\n---\n\n旧提示\n'),
+      Bun.write(join(nearer, '.omp', 'agents', 'nearer-file.md'),
+        '---\nname: shared-agent\ndescription: 更近的定义\n---\n\n更近的项目提示\n'),
+      Bun.write(join(outside, 'agents', 'outside-agent.md'),
+        '---\nname: outside-agent\ndescription: 链接外部定义\n---\n\n不可修改\n'),
       Bun.write(join(cwd, '.omp', 'config.yml'), Bun.YAML.stringify({ extensions: [plugin], task: { agentAdvisor: { task: 'off' } } })),
       Bun.write(join(plugin, 'agents', 'outside-plugin.md'), '---\nname: outside-plugin\ndescription: 不读取插件\n---\n\n插件提示\n'),
       Bun.write(join(outside, 'config.yml'), '# 不可修改\n'),
     ]);
-    for (const [phase, workDir] of [['linked', linked], ['write', cwd], ['other-project', other], ['clear', cwd], ['restart', cwd]]) {
+    for (const [phase, workDir] of [
+      ['linked', linked], ['write', cwd], ['other-project', other], ['inherited', childProject], ['nearer', nearer],
+      ['clear', cwd], ['restart', cwd], ['definitions', cwd], ['definitions-restart', cwd], ['other-after', other],
+    ]) {
       const run = Bun.spawn([process.execPath, '--no-env-file', import.meta.path, phase, root],
         { env, cwd: workDir, stdout: 'inherit', stderr: 'inherit', timeout: 20_000, windowsHide: true });
       assert.equal(await run.exited, 0, `隔离进程 ${phase} 失败`);

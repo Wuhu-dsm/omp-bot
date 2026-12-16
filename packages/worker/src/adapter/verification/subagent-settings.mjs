@@ -1,4 +1,5 @@
-/** 评审进程内复用 /agents 与 /model 的原生读写；不启动会话或调用模型。 */
+/** 评审进程内复用 /agents 与 /model；只有显式授权的草稿请求才启动生成会话。 */
+import { parseAgentDraft, validNewAgentId } from '../subagent-draft.ts';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -6,7 +7,6 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 const roles = ['smol', 'slow', 'task', 'advisor'];
 const invalidInput = '设置请求无效。';
 const duplicateAgent = '此范围内已有同名子代理，未覆盖原定义。';
-const identifierPattern = /^[a-z0-9]+(?:-[a-z0-9]+){1,5}$/;
 const overrideKeys = {
   model: ['agentModelOverrides', 'overrideModel'],
   prewalk: ['agentPrewalk', 'prewalkOverride'],
@@ -65,7 +65,7 @@ function agentSummary(hub, agent) {
 }
 
 /** 在导入 SDK 前校验进程隔离；目录参数只由原型宿主提供，不可由页面指定。 */
-export async function openSubagentSettings({ cwd, agentDir }) {
+export async function openSubagentSettings({ cwd, agentDir, allowGeneration = false }) {
   const env = process.env;
   if (![cwd, agentDir, env.HOME, env.USERPROFILE, env.PI_CODING_AGENT_DIR].every(path => path && isAbsolute(path)) ||
       relative(resolve(env.HOME), resolve(env.USERPROFILE)) || relative(resolve(env.HOME), homedir()) ||
@@ -73,15 +73,16 @@ export async function openSubagentSettings({ cwd, agentDir }) {
     throw new SettingsError('子代理设置必须在独立的原型进程和配置目录中打开。');
   }
   try {
-    return await openNativeSettings(await realpath(cwd), await realpath(agentDir));
+    return await openNativeSettings(await realpath(cwd), await realpath(agentDir), allowGeneration);
   } catch (error) {
     if (error instanceof SettingsError) throw error;
     throw new SettingsError('无法打开原生子代理设置，请检查所选配置目录。');
   }
 }
 
-async function openNativeSettings(cwd, agentDir) {
-  const [dirs, sdk, authSdk, capability, config, configValues, agents, discovery, fields, selectors, browser, { modelSummary }] =
+async function openNativeSettings(cwd, agentDir, allowGeneration) {
+  const [dirs, sdk, authSdk, capability, config, configValues, agents, discovery, fields, selectors, browser,
+    { modelSummary }, { createDefinitionStore, DefinitionError }, { refreshAgentDiscovery }] =
     await Promise.all([
       import('@oh-my-pi/pi-utils/dirs'),
       import('@oh-my-pi/pi-coding-agent'),
@@ -95,6 +96,8 @@ async function openNativeSettings(cwd, agentDir) {
       import('@oh-my-pi/pi-coding-agent/config/model-resolver'),
       import('@oh-my-pi/pi-coding-agent/modes/view-model/overlays/model-browser'),
       import('../model-options.ts'),
+      import('../subagent-definitions.ts'),
+      import('@oh-my-pi/pi-coding-agent/task/index'),
     ]);
   dirs.setAgentDir(agentDir);
   configValues.setCommandConfigValuesEnabled(false);
@@ -104,6 +107,7 @@ async function openNativeSettings(cwd, agentDir) {
   const scope = { cwd, agentDir };
   const projectDir = dirs.getProjectAgentDir(cwd);
   const modelPath = join(agentDir, 'models.yml');
+  const definitions = createDefinitionStore(cwd, agentDir);
   async function checkConfigPaths() {
     const projectAgents = config.findAllNearestProjectConfigDirs('agents', cwd)[0]?.path;
     await Promise.all([
@@ -113,6 +117,17 @@ async function openNativeSettings(cwd, agentDir) {
       checkDefinitions(agentDir, join(agentDir, 'agents')),
       projectAgents && checkDefinitions(dirname(dirname(projectAgents)), projectAgents),
     ]);
+  }
+
+  // /agents 生成前会无参刷新。只读已配置的模型，不额外向其他供应商发探测请求。
+  class ReviewModelRegistry extends sdk.ModelRegistry {
+    refresh(_strategy, options) { return super.refresh('offline', options); }
+
+    // 只有草稿会话会选定模型。未验证的思考档位由供应商自行决定，避免额外计费的探测。
+    async refreshSelectedModelMetadata(model) {
+      return model.thinking?.unverified || model.thinking?.dialectUnverified
+        ? { ...model, thinking: undefined, reasoning: false } : model;
+    }
   }
 
   let native;
@@ -125,8 +140,8 @@ async function openNativeSettings(cwd, agentDir) {
       // 显式走本地认证存储，不连接 SDK 可选的认证代理。
       const auth = await authSdk.AuthStorage.create(dirs.getAgentDbPath(agentDir));
       try {
-        const registry = new sdk.ModelRegistry(auth, modelPath, {
-          settings, fetch: () => Promise.reject(new Error('评审进程禁止访问网络。')),
+        const registry = new ReviewModelRegistry(auth, modelPath, {
+          settings, fetch: () => Promise.reject(new Error('评审禁止联网发现模型。')),
         });
         const hub = agents.createAgentsHubDeps(cwd, settings, registry, () => extensionRoots);
         native = { settings, auth, registry, hub };
@@ -143,11 +158,13 @@ async function openNativeSettings(cwd, agentDir) {
     return native;
   }
 
-  function snapshot({ settings, registry, hub }, discovered) {
+  async function snapshot({ settings, registry, hub }, discovered) {
     const current = browser.buildSessionModelScope(hub.browserSource, registry, []);
     if (current.error) throw new SettingsError('模型配置加载失败。');
     return {
-      agents: discovered.map(agent => agentSummary(hub, agent)),
+      agents: await Promise.all(discovered.map(async agent => ({
+        ...agentSummary(hub, agent), definition: await definitions.describe(agent),
+      }))),
       models: current.items.map(({ model }) => modelSummary(model, settings, registry.modelsDbPath)),
       roles: roles.map(id => {
         const assignment = current.roles[id];
@@ -187,7 +204,7 @@ async function openNativeSettings(cwd, agentDir) {
   async function create(hub, change) {
     if (change.scope !== 'project' && change.scope !== 'user') throw new SettingsError(invalidInput);
     const identifier = text(change.identifier, '请填写子代理标识。');
-    if (!identifierPattern.test(identifier) || identifier.length > 80) {
+    if (!validNewAgentId(identifier)) {
       throw new SettingsError('子代理标识请用连字符连接 2 至 6 组小写字母或数字，最长 80 个字符。');
     }
     const whenToUse = text(change.whenToUse, '请填写适用场景。');
@@ -267,15 +284,58 @@ async function openNativeSettings(cwd, agentDir) {
     }
   }
 
+  async function generate({ hub, settings }, change) {
+    if (!allowGeneration) throw new SettingsError('未启用模型生成，请手动填写。');
+    const description = text(change.description, '请先描述子代理的职责。');
+    if (description.length > 8000) throw new SettingsError('职责描述过长，请精简至 8000 字以内。');
+    // 特殊工具不受 toolNames 控制，仅在本次草稿会话关闭，不持久化到共享配置。
+    const { cfgDevAutoqa } = await import('@oh-my-pi/pi-coding-agent/tools/settings');
+    cfgDevAutoqa.override(settings, false);
+    let raw;
+    try {
+      raw = await hub.generateAgent(description, () => {});
+    } catch {
+      throw new SettingsError('未能生成草稿，请检查可用模型与连接，或改为手动填写。');
+    } finally {
+      cfgDevAutoqa.clearOverride(settings);
+    }
+    const draft = parseAgentDraft(raw);
+    if (!draft) throw new SettingsError('模型返回的草稿格式不符合要求，请重新生成或手动填写。');
+    return { draft };
+  }
+
+  async function changeDefinition(state, change, discovered) {
+    const selected = discovered.find(agent => agent.name === change.name);
+    if (!selected) throw new SettingsError('原定义已变化，请重新发现配置。');
+    await definitions.change(selected, change);
+    let result;
+    try {
+      await refreshAgentDiscovery(cwd, extensionRoots);
+      result = await snapshot(state, await state.hub.loadAgents());
+    } catch {
+      throw new SettingsError('原文件已变更，但重新发现失败。请关闭编辑并重新读取，不要重复提交。');
+    }
+    const current = result.agents.find(agent => agent.name === change.name);
+    if (change.type === 'delete') {
+      const source = { user: '全局', bundled: '内置', project: '项目' }[current?.source];
+      result.notice = source ? `已删除原定义，当前使用同名${source}定义。` : `已删除 ${change.name}，不再注册。`;
+    } else if (current?.filePath !== selected.filePath || current?.source !== selected.source) {
+      result.notice = '已修改原文件，但该定义未生效，请重新发现配置。';
+    }
+    return result;
+  }
+
   // 宿主逐项串行调用；始终重新发现，返回 SDK 真实读取的生效状态。
   async function apply(state, change, discovered) {
+    if (change.type === 'generate') return generate(state, change);
+    if (change.type === 'edit' || change.type === 'delete') return changeDefinition(state, change, discovered);
     let identifier;
     if (change.type === 'create') {
       identifier = await create(state.hub, change);
     } else if (change.type !== 'read') {
       await persist(state, change, discovered);
     }
-    const result = snapshot(state, change.type === 'read' ? discovered : await state.hub.loadAgents());
+    const result = await snapshot(state, change.type === 'read' ? discovered : await state.hub.loadAgents());
     if (change.type === 'create') {
       const created = result.agents.find(agent => agent.name === identifier);
       if (!created) throw new SettingsError('子代理已保存，但未能从原生发现结果中回读。');
@@ -290,7 +350,7 @@ async function openNativeSettings(cwd, agentDir) {
   }
 
   return async function request(change) {
-    if (!change || !['read', 'create', 'toggle', 'override', 'role'].includes(change.type)) {
+    if (!change || !['read', 'generate', 'create', 'edit', 'delete', 'toggle', 'override', 'role'].includes(change.type)) {
       throw new SettingsError(invalidInput);
     }
     let state, discovered;
@@ -304,7 +364,7 @@ async function openNativeSettings(cwd, agentDir) {
     try {
       return await apply(state, change, discovered);
     } catch (error) {
-      if (error instanceof SettingsError) throw error;
+      if (error instanceof SettingsError || error instanceof DefinitionError) throw error;
       throw new SettingsError('无法完成设置操作，请检查所选配置目录。');
     }
   };

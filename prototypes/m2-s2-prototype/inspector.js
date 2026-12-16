@@ -92,8 +92,10 @@ function agentView(agent, data) {
     const label = saved === 'on' ? '开启' : saved === 'off' ? '关闭' : saved || `默认 · ${agent[prop] || '关闭'}`;
     return row(properties[prop], `<div class="value-line">${pick(prop, label, 'wide', `aria-label="选择${properties[prop]}"`)}${saved ? reset(prop) : ''}</div>`);
   }).join('');
+  const manage = agent.definition ? `<div class="definition-actions">
+    <button data-action="edit">${icon('edit', 14)}编辑定义</button><button data-action="delete">删除定义</button></div>` : '';
   return head(flower(name, 57), name, `${sources[source]}${file ? ` · ${file}` : ' · OMP'}`, control) +
-    `<p class="purpose">${esc(description || agent.description)}</p><section class="properties">` +
+    `<p class="purpose">${esc(description || agent.description)}</p>${manage}<section class="properties">` +
     row('模型', `<div class="value-line">${pick('model', model, model.startsWith('@') ? 'role-pick' : '', 'aria-label="选择代理模型"')}
       ${current && model.startsWith('@') ? `<span class="resolution" title="${esc(resolved)}">${esc(current.id)}</span>` : ''}
       ${overrideModel ? reset('model') : ''}</div>${!current ? hint('当前目录未解析出可用模型') : ''}`, overrideModel ? '全局覆盖' : '沿用定义') +
@@ -102,7 +104,7 @@ function agentView(agent, data) {
         `<button data-action="effort" data-level="${level}" aria-pressed="${(preferred.effort || '') === level}">${levelNames[level] || '默认'}</button>`).join('')}</div>`,
     !preferred.effort && levelNames[effort] ? `定义：${levelNames[effort]}` : '') + extras +
     row('工具', tools ? tags(tools) : '<small>沿用原生工具范围</small>', '定义声明') +
-    `</section><div class="prompt-caption"><b>系统提示词</b><span>只读</span></div><pre class="instructions" tabindex="0">${esc(agent.systemPrompt)}</pre>
+    `</section><div class="prompt-caption"><b>系统提示词</b><span>${agent.definition ? '来自定义文件' : '只读'}</span></div><pre class="instructions" tabindex="0">${esc(agent.systemPrompt)}</pre>
     ${hint('启停与覆盖写入全局配置，项目设置优先。更改从下次派发起生效。')}`;
 }
 

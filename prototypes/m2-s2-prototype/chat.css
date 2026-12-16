@@ -1,3 +1,5 @@
+@import url("./chat-collaboration.css");
+
 /* 主对话保留 840px 阅读节奏；细轨承载双向消息，右栏只在宽窗占位。 */
 .s2-chat {
   --chat-width: 840px;

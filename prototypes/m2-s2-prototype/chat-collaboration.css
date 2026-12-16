@@ -1,0 +1,45 @@
+/* 树的层级线沿用动态记录的细轨，停止确认样式不外溢至设置。 */
+.s2-chat .chat-tree-row { display: flex; align-items: center; gap: 2px; }
+.s2-chat .chat-tree-row > .chat-agent-button { flex: 1; min-width: 0; }
+.s2-chat .chat-branch-toggle { width: 22px; }
+.s2-chat .chat-branch-toggle svg { transition: transform .16s; }
+.s2-chat .chat-branch-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.s2-chat .chat-roster-group .chat-tree-branch {
+  margin-inline-start: 11px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border-control);
+}
+.s2-chat .chat-roster-name .chat-parent-clue { color: var(--ink-secondary); }
+.s2-chat [data-chat-group] .chat-batch-status { white-space: normal; }
+.s2-chat .chat-event-list .chat-row-status[data-status] { white-space: normal; }
+.s2-chat .chat-batch-reason, .s2-chat .chat-detail-start small {
+  display: block; font-size: 11px; color: var(--chat-muted);
+}
+.s2-chat :is([data-status="retry"], [data-status="stopping"], .chat-approval-held) { color: var(--status-attention); }
+.s2-chat .chat-approval-held { margin: 6px 0 0; font-size: 12px; }
+.s2-chat .chat-detail-timeline [data-chat-group] > .chat-disclosure-toggle .chat-disclosure-label { flex: 0 1 auto; }
+.s2-chat .chat-stop-action {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 5px 8px;
+  border: 1px solid var(--border-control); border-radius: 7px; color: var(--status-error); font-size: 12px;
+}
+.s2-chat :is(.chat-stop-action, .chat-play-actions button)[aria-disabled="true"] { color: var(--chat-muted); cursor: default; }
+.s2-chat :is(.chat-stop-action, .chat-play-actions button)[aria-disabled="true"]:hover { background: none; }
+.s2-chat .chat-stop-dialog {
+  width: min(400px, calc(100% - 32px)); padding: 17px 19px 14px; border-radius: 12px;
+  background: var(--panel, var(--surface-canvas)); color: var(--ink-primary);
+}
+.s2-chat .chat-stop-dialog h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.s2-chat .chat-stop-dialog p { margin: 6px 0 15px; font-size: 13px; color: var(--ink-secondary); }
+.s2-chat .chat-stop-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.s2-chat .chat-stop-actions button {
+  padding: 5px 10px; border: 1px solid var(--border-control); border-radius: 7px; font-size: 12px;
+}
+.s2-chat .chat-stop-actions .chat-stop-confirm {
+  color: var(--status-error); background: color-mix(in srgb, var(--status-error) 9%, transparent);
+  border-color: color-mix(in srgb, var(--status-error) 30%, var(--border-control));
+}
+@media (max-width: 460px) {
+  .s2-chat .chat-roster-group .chat-tree-branch { margin-inline-start: 8px; padding-inline-start: 8px; }
+  .s2-chat .chat-tree-branch .chat-row-status { white-space: normal; flex: 0 1 auto; text-align: end; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .s2-chat .chat-branch-toggle svg { transition: none; }
+}

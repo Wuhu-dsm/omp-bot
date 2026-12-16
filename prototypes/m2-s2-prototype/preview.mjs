@@ -24,7 +24,7 @@ async function configure(request) {
   return Response.json({ ...await result, context: profile.context }, { headers });
 }
 
-const server = Bun.serve({ hostname: '127.0.0.1', port: profile.port, maxRequestBodySize: 256 * 1024,
+const server = Bun.serve({ hostname: '127.0.0.1', port: profile.port, maxRequestBodySize: 256 * 1024, idleTimeout: 120,
   async fetch(request, host) {
     const url = new URL(request.url);
     const denied = () => new Response(null, { status: 403 });
@@ -47,3 +47,4 @@ const server = Bun.serve({ hostname: '127.0.0.1', port: profile.port, maxRequest
 });
 console.log(`子代理交互评审：${server.url.href}`);
 console.log(profile.context.demo ? '对话为演示，设置写入隔离样例。' : '对话为演示，设置写入指定的项目与全局目录。');
+if (profile.allowGeneration) console.log('已允许主动生成代理草稿，生成时将调用所选配置中的模型。');

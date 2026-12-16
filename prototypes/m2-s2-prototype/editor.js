@@ -5,22 +5,73 @@ import { modelKey, properties, roles, selection, selectedModel } from './inspect
 const dialog = document.getElementById('editor');
 const title = (heading, subhead) => `<header><div><h2 id="editor-heading">${esc(heading)}</h2><p>${esc(subhead)}</p></div>
   <button type="button" data-cancel aria-label="关闭编辑">${icon('x', 18)}</button></header>`;
-const actions = label => `<div id="problem" role="alert" hidden></div><footer>
+const actions = (label, extra = '') => `<div id="problem" role="alert" hidden></div><footer>${extra}
   <button type="button" data-cancel>取消</button><button class="primary" type="submit">${label}</button></footer>`;
 
-function newAgent(form, data) {
-  form.innerHTML = `${title('新建子代理', '保存为 OMP 代理定义，命令行与桌面共用。')}
-    <div class="form-fields">
-      <fieldset><legend>保存位置</legend><div class="scopes">
-        <label><input type="radio" name="scope" value="project" checked>${icon('folder', 17)}当前项目</label>
-        <label><input type="radio" name="scope" value="user">${icon('user', 17)}全局</label>
-      </div></fieldset>
-      <label>代理标识<input autocomplete="off" spellcheck="false" name="identifier" placeholder="例如：test-reviewer" required maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+){1,5}" title="用连字符连接 2 至 6 组小写字母或数字"></label>
+const scopes = `<fieldset><legend>保存位置</legend><div class="scopes">
+  <label><input type="radio" name="scope" value="project" checked>${icon('folder', 17)}当前项目</label>
+  <label><input type="radio" name="scope" value="user">${icon('user', 17)}全局</label>
+</div></fieldset>`;
+
+function definitionFields(whenToUse = '', prompt = '') {
+  return `<label>适用场景<textarea rows="3" name="whenToUse" placeholder="说明主代理何时应派发这个任务" required>${esc(whenToUse)}</textarea></label>
+    <label>系统提示词<textarea rows="7" name="systemPrompt" placeholder="描述职责、工作边界和期望的输出格式…" required>${esc(prompt)}</textarea></label>`;
+}
+
+function manageAgent(form, action, agent) {
+  const { name, source, definition: { path, revision, fallback } } = agent;
+  const request = { type: action, name, scope: source, revision };
+  const sourceLabel = source === 'project' ? '当前项目' : '全局';
+  if (action === 'delete') {
+    const next = fallback ? `删除后将使用同名的${fallback === 'user' ? '全局' : '内置'}定义。` : '删除后将不再注册此代理。';
+    form.className = 'remove-definition';
+    form.innerHTML = `${title(`删除 ${name} 的定义？`, `仅删除${sourceLabel}中的这个文件，无法撤销。`)}
+      <div class="form-fields"><code class="definition-path">${esc(path)}</code>${next}
+        <p class="setting-note">不清除历史、启停和模型覆盖，也不会停止正在执行的任务。</p></div>${actions('确认删除')}`;
+    form.querySelector('footer [data-cancel]').focus();
+    return () => request;
+  }
+  form.innerHTML = `${title(`编辑定义 · ${name}`, `${sourceLabel} · ${path}`)}
+    <div class="form-fields">${definitionFields(agent.description, agent.systemPrompt)}
+      <p class="setting-note">仅更新用途和提示词，保留原有工具与派发范围。下次派发起生效。</p></div>${actions('保存更改')}`;
+  form.elements.whenToUse.focus();
+  return () => ({ ...request, ...Object.fromEntries(new FormData(form)) });
+}
+
+/** 描述、草稿和文件分离。切换范围只影响最终保存，不重发生成请求。 */
+function describeAgent(form, data) {
+  const enabled = data.context.allowGeneration;
+  form.innerHTML = `${title('新建子代理', '描述你要委派的工作，再复核并保存代理定义。')}
+    <div class="form-fields">${scopes}
+      <label>职责描述<textarea name="description" rows="6" placeholder="例如：审查本次代码改动，优先报告可复现的回归，并标注文件和行号。" required maxlength="8000"></textarea></label>
+      <p class="setting-note">${enabled ? '生成时会将描述发送给已配置的模型，可能产生费用。按 Ctrl + 回车生成，回车换行。'
+        : '当前为离线模式，不会调用模型。可直接手动填写定义。'}</p>
+    </div>${actions('生成草稿', '<button type="button" class="secondary" data-manual>手动填写</button>')}`;
+  const submit = form.querySelector('[type=submit]');
+  const input = form.elements.description;
+  const update = () => { submit.disabled = !enabled || !input.value.trim(); };
+  input.oninput = update;
+  input.onkeydown = event => {
+    if (!event.isComposing && (event.ctrlKey || event.metaKey) && ['Enter', 'q'].includes(event.key)) {
+      event.preventDefault();
+      if (!submit.disabled) form.requestSubmit(submit);
+    }
+  };
+  update();
+  input.focus();
+  return () => ({ type: 'generate', description: input.value });
+}
+
+function newAgent(form, data, layer, draft, description) {
+  const extra = draft ? '<button type="button" class="secondary" data-regenerate>重新生成</button>' : '';
+  form.innerHTML = `${title(draft ? '复核子代理草稿' : '手动新建子代理', '确认后保存为 OMP 代理定义，命令行与桌面共用。')}
+    <div class="form-fields">${scopes}
+      <label>代理标识<input autocomplete="off" spellcheck="false" name="identifier" value="${esc(draft?.identifier)}" placeholder="例如：test-reviewer" required maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+){1,5}" title="用连字符连接 2 至 6 组小写字母或数字"></label>
       <small class="save-path"></small>
-      <label>适用场景<textarea rows="2" name="whenToUse" placeholder="说明主代理何时应派发这个任务" required maxlength="2000"></textarea></label>
-      <label>系统提示词<textarea rows="5" name="systemPrompt" placeholder="描述职责、工作边界和期望的输出格式…" required maxlength="40000"></textarea></label>
-    </div>${actions('创建子代理')}`;
+      ${definitionFields(draft?.whenToUse, draft?.systemPrompt ?? description)}
+    </div>${actions('创建子代理', extra)}`;
   const { scope, identifier } = form.elements;
+  scope.value = layer;
   const update = () => {
     const match = data.agents.find(a => a.name === identifier.value);
     const path = scope.value === 'project' ? `${data.context.project}/.omp/agents` : '全局配置目录/agents';
@@ -35,7 +86,8 @@ function newAgent(form, data) {
   form.oninput = update;
   update();
   identifier.focus();
-  return () => ({ type: 'create', ...Object.fromEntries(new FormData(form)) });
+  return button => button?.hasAttribute('data-regenerate') ? { type: 'generate', description }
+    : { type: 'create', ...Object.fromEntries(new FormData(form)) };
 }
 
 function picker(form, action, active, scope, data) {
@@ -120,23 +172,42 @@ export function openEditor(action, active, scope, data, save) {
   const form = document.createElement('form');
   dialog.replaceChildren(form);
   dialog.showModal();
-  const change = action === 'create' ? newAgent(form, data) : picker(form, action, active, scope, data);
+  let change;
+  if (action === 'create') change = describeAgent(form, data);
+  else if (action === 'edit' || action === 'delete') change = manageAgent(form, action, data.agents.find(a => a.name === active));
+  else change = picker(form, action, active, scope, data);
   dialog.oncancel = event => { if (form.inert) event.preventDefault(); };
-  form.onclick = event => { if (event.target.closest('[data-cancel]')) dialog.close(); };
-  form.onsubmit = async event => {
-    event.preventDefault();
-    if (form.inert) return;
-    const problem = form.querySelector('#problem');
-    problem.hidden = true;
-    form.inert = true;
-    try {
-      await save(change());
-      dialog.close();
-    } catch (error) {
-      form.inert = false;
-      problem.textContent = error.message;
-      problem.hidden = false;
-      form.querySelector('input:not([type=radio])').focus();
+  form.onclick = event => {
+    if (event.target.closest('[data-cancel]')) dialog.close();
+    if (event.target.closest('[data-regenerate]')) submit(event.target);
+    if (event.target.closest('[data-manual]')) {
+      change = newAgent(form, data, form.elements.scope.value, null, form.elements.description.value);
     }
   };
+  form.onsubmit = event => {
+    event.preventDefault();
+    submit(event.submitter);
+  };
+  async function submit(button) {
+    if (form.inert) return;
+    const request = change(button);
+    const problem = form.querySelector('#problem');
+    const label = button?.textContent;
+    problem.hidden = true;
+    form.inert = true;
+    if (request.type === 'generate' && button) button.textContent = '正在生成…';
+    try {
+      const draft = await save(request);
+      if (request.type === 'generate') {
+        form.inert = false;
+        change = newAgent(form, data, form.elements.scope.value, draft, request.description);
+      } else dialog.close();
+    } catch (error) {
+      form.inert = false;
+      if (button) button.textContent = label;
+      problem.textContent = error.message;
+      problem.hidden = false;
+      form.querySelector('input:not([type=radio]),textarea,footer [data-cancel]')?.focus();
+    }
+  }
 }
