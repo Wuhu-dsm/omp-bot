@@ -10,9 +10,8 @@
 .desktop-stream .mixed-flow .mixed-title { justify-content: flex-start; }
 .desktop-stream .mixed-title > span { flex: 0 1 auto; }
 .desktop-stream .mixed-title > time { margin: 0; }
-.desktop-stream .mixed-title > :is(strong, svg) { margin-inline-start: auto; }
-.desktop-stream .mixed-title > strong + svg { margin-inline-start: 0; }
-.desktop-stream .mixed-title :is(time, strong, svg) { flex: none; white-space: nowrap; }
+.desktop-stream .mixed-title > svg { margin-inline-start: auto; }
+.desktop-stream .mixed-title :is(time, svg) { flex: none; white-space: nowrap; }
 .desktop-stream .mixed-title:focus-visible { outline: 2px solid var(--stream-accent); }
 .desktop-stream .mixed-group .mixed-title:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 .desktop-stream .mixed-thought { overflow-wrap: anywhere; }
