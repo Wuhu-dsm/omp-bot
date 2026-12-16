@@ -16,7 +16,7 @@ const evalCode = String.raw`const { normalizePath } = await import("./src/worksp
 for (const path of ["D:\\", "D:\\demo\\"]) {
   console.log(path, "→", normalizePath(path));
 }`;
-const failure = '1 次失败';
+const failureCount = /\d+\s*次失败/;
 const read = path => ({ tool: 'read', args: { path } });
 const bash = (command, intent) => ({ tool: 'bash', args: { command }, intent });
 const reply = text => ({ parts: [text] });
@@ -159,7 +159,7 @@ async function mixedCases({ p, r, matrix, capture, provider, sample }) {
       await visibleSteps(first, []);
       assert.equal(await title(second).getAttribute('aria-expanded'), 'true');
       assert.equal(await title(second).locator('span').innerText(), '修改了 1 个文件，执行了 1 条命令');
-      await title(second).locator('strong:visible').filter({ hasText: failure }).waitFor();
+      assert.doesNotMatch(await title(second).innerText(), failureCount);
       await visibleSteps(second, ['edit:done', 'bash:error', 'bash:done']);
     }
     await Promise.all([r, p].map(top));
@@ -167,7 +167,7 @@ async function mixedCases({ p, r, matrix, capture, provider, sample }) {
     for (const turn of turns) {
       const [first, second] = [groups(turn).first(), groups(turn).last()];
       await toggle(title(second), false);
-      await title(second).locator('strong:visible').filter({ hasText: failure }).waitFor();
+      assert.doesNotMatch(await title(second).innerText(), failureCount);
       await visibleSteps(second, []);
       await toggle(title(first), true);
       await visibleSteps(first, ['read:done', 'read:done', 'read:done', 'bash:done', 'read:done']);
@@ -228,7 +228,7 @@ async function toolsCases({ p, r, matrix, capture, provider, sample, workspace }
       assert.equal(await prose(turn).count(), tools.messages.length);
       await toggle(duration(turn), true);
       assert.equal(await groups(turn).count(), 2);
-      await title(first).locator('strong:visible').filter({ hasText: failure }).waitFor();
+      assert.doesNotMatch(await title(first).innerText(), failureCount);
       assert.equal(await title(first).getAttribute('aria-expanded'), 'true');
       assert.equal(await title(second).getAttribute('aria-expanded'), 'false');
       await visibleSteps(first, [...Array(6).fill('read:done'), 'eval:done', 'write:done', 'bash:error']);

@@ -171,8 +171,7 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
     return () => observer.disconnect();
   }, [summary?.heading]);
 
-  const heading = <><span ref={label}>{title}</span>{active && <Clock start={started} />}
-    {failures > 0 && <strong>{failures} 次失败</strong>}</>;
+  const heading = <><span ref={label}>{title}</span>{active && <Clock start={started} />}</>;
   return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
     {id ? <Tooltip text={path || title}>
       <button type="button" className="mixed-title stream-toggle" data-active={loading ? 'true' : undefined}

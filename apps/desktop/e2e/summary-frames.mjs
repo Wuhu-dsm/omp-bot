@@ -25,7 +25,7 @@ const firstProse = '交付范围与说明一致。接下来检查本地运行状
 const finalProse = '本地检查重试通过，原失败记录仍可回看。';
 const failIntent = '检查本地运行状态';
 const retryIntent = '重试本地运行检查';
-const failureCount = '1 次失败';
+const failureCount = /\d+\s*次失败/;
 const read = (file, intent) => ({ tool: 'read', args: { path: `${file}:1:raw` }, intent });
 const bash = (command, intent) => ({ tool: 'bash', args: { command }, intent });
 
@@ -68,7 +68,7 @@ async function checkKeyboard(page, group, wide) {
   }
   await assertFocused(title);
   assert.equal(await title.getAttribute('aria-expanded'), 'false');
-  assert.equal(await title.locator('strong').innerText(), failureCount);
+  assert.doesNotMatch(await title.innerText(), failureCount);
   await page.keyboard.press('Enter');
   await group.locator(`${rowSelector}[data-state=error]`).waitFor();
   assert.equal(await title.getAttribute('aria-expanded'), 'true');
@@ -159,7 +159,7 @@ async function capture(win, name, size, gates) {
   await retry.waitFor();
   await failure.waitFor();
   assert.equal(await groups.count(), 2);
-  assert.equal(await nextTitle.locator('strong').innerText(), failureCount);
+  assert.doesNotMatch(await nextTitle.innerText(), failureCount);
   assert.equal(await failure.locator('.tool-title').innerText(), failIntent);
   assert.equal(await retry.locator('.tool-title').innerText(), retryIntent);
   assert.equal(await next.locator(`${rowSelector}[data-state=error]`).count(), 1);
@@ -179,7 +179,7 @@ async function capture(win, name, size, gates) {
   await duration.click();
   await failure.waitFor();
   assert.equal(await firstTitle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await firstTitle.locator('strong').count(), 0);
+  assert.doesNotMatch(await firstTitle.innerText(), failureCount);
   assert.equal(await nextTitle.getAttribute('aria-expanded'), 'true');
   assert.deepEqual(await next.locator(rowSelector).evaluateAll(rows => rows.map(row => [row.dataset.tool, row.dataset.state])),
     [['read', 'done'], ['bash', 'error'], ['bash', 'done']]);
