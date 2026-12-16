@@ -27,6 +27,7 @@
     "verify:desktop:permissions": "node apps/desktop/e2e/permission.mjs",
     "verify:desktop:visual": "node apps/desktop/e2e/visual.mjs",
     "verify:desktop:tools": "node apps/desktop/e2e/live-tools.mjs --live",
+    "verify:desktop:prompts": "node apps/desktop/e2e/prompt-scenarios.mjs",
     "verify:desktop:stress": "node apps/desktop/e2e/stress.mjs",
     "test": "bun test packages/protocol/src/__tests__ packages/worker/src packages/host-core/src/__tests__ apps/desktop/src",
     "typecheck": "bun x tsc -p tsconfig.base.json --noEmit",
