@@ -1,10 +1,16 @@
 /** 设置目录供面板导航、面板内搜索和全局搜索共同消费。 */
-import { Keyboard, Moon, Send, Sun } from 'lucide-react';
+import { Boxes, Keyboard, Moon, Send, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Preferences, Setting } from '../model';
 
 export type PreferenceKey = 'theme' | 'mode' | 'sendKey';
-export type SettingsPage = 'general' | 'appearance' | 'shortcuts';
+export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | 'providers';
+
+export const providerSetting = {
+  title: '模型设置', summary: '管理供应商、账号和模型目录。',
+  keywords: ['供应商', '提供商', '账号', '授权', 'API 密钥', '模型目录', 'provider', 'model'],
+  icon: Boxes,
+};
 
 type Choice<V> = {
   /** 与宿主一致的值。 */ value: V;
@@ -44,7 +50,7 @@ export const bindings = {
   dismiss: { label: '关闭弹窗', keys: 'Esc' },
 };
 
-type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview';
+type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | 'providers';
 export interface SettingsGroup {
   /** 分组名称。 */ label: string;
   /** 渲染顺序及设置条目标识。 */ items: readonly SettingItem[];
@@ -64,6 +70,9 @@ export const settingsPages: Record<SettingsPage, Page> = {
   appearance: { title: '外观', summary: '选择工作台主题，预览对话和侧栏的显示效果。', groups: [
     themes, { label: '工作台预览', items: ['preview'] },
   ] },
+  providers: { title: providerSetting.title, summary: providerSetting.summary, groups: [
+    { label: providerSetting.title, items: ['providers'] },
+  ] },
   shortcuts: { title: '快捷键', summary: '设置消息发送键，查看常用的键盘操作。', groups: [
     { label: '对话', items: ['sendKey', 'newline'] },
     { label: '工作台', items: ['search', 'sidebar', 'settings', 'find', 'dismiss'] },
@@ -72,7 +81,7 @@ export const settingsPages: Record<SettingsPage, Page> = {
 
 /** 分类链接进入对应页面，偏好链接在常规页定位选中项。 */
 export function settingsDestination(setting: Setting): SettingsPage {
-  return setting === 'shortcuts' || setting === 'appearance' ? setting : 'general';
+  return setting === 'shortcuts' || setting === 'appearance' || setting === 'providers' ? setting : 'general';
 }
 
 /** 生成与当前分类相同版式的搜索结果，跨分类复用的控件只出现一次。 */
@@ -84,7 +93,8 @@ export function findSettings(query: string): SettingsGroup[] {
       for (const item of group.items) {
         if (seen.has(item) || item === 'allKeys') continue;
         const fields = [page.title, group.label];
-        if (item === 'preview') fields.push('工作台预览');
+        if (item === 'providers') fields.push(providerSetting.summary, ...providerSetting.keywords);
+        else if (item === 'preview') fields.push('工作台预览');
         else if (item === 'theme' || item === 'mode' || item === 'sendKey') {
           const entry = preferences[item];
           fields.push(entry.label, entry.hint ?? '', ...entry.choices.map(option => option.label));

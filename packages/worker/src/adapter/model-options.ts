@@ -10,7 +10,7 @@ import { setCommandConfigValuesEnabled } from '@oh-my-pi/pi-coding-agent/config/
 import { MODEL_SPEED_TIERS, supportedModelSpeeds } from '@oh-my-pi/pi-coding-agent/config/service-tier';
 import { cfgDefaultThinkingLevel, cfgTiers } from '@oh-my-pi/pi-coding-agent/session/settings';
 import { newSessionThinkingLevel, parseConfiguredThinkingLevel, resolveThinkingLevelForModel } from '@oh-my-pi/pi-coding-agent/thinking/levels';
-import { setAgentDir } from '@oh-my-pi/pi-utils/dirs';
+import { getAgentDir, setAgentDir } from '@oh-my-pi/pi-utils/dirs';
 import type { EventBody, ModelOptions, ModelSummary } from '@omp-bot/protocol';
 
 // omp 的速度后缀允许回落；面板只接纳同一模型能直接执行的选项。
@@ -88,14 +88,14 @@ export function capabilityNotice(session: AgentSession, registry: ModelRegistry,
 }
 
 /** 会话与只读目录共用同一份原生认证和模型配置。离线 CLI 不重试连接认证代理。 */
-export async function createDesktopModelRegistry(settings: Settings, agentDir?: string, retryUnreachableBroker?: boolean) {
+export async function createDesktopModelRegistry(settings: Settings, agentDir?: string, retryUnreachableBroker?: boolean, Registry = ModelRegistry) {
   const auth = await discoverAuthStorage(agentDir, { settings, retryUnreachableBroker });
-  return new ModelRegistry(auth, agentDir && join(agentDir, 'models.yml'), { settings });
+  return new Registry(auth, agentDir && join(agentDir, 'models.yml'), { settings });
 }
 
 /** 独立的离线查询入口：不创建会话、工具、管道或后台刷新，不运行配置中的命令。 */
 export async function offlineModelCatalog(agentDir: string) {
-  setAgentDir(agentDir);
+  if (getAgentDir() !== agentDir) setAgentDir(agentDir);
   setCommandConfigValuesEnabled(false);
   const settings = await Settings.loadReadOnly({ agentDir, cwd: process.cwd() });
   const registry = await createDesktopModelRegistry(settings, agentDir, false);

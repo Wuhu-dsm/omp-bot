@@ -1,7 +1,7 @@
 /** Electron 唯一窗口持有会话池；退出前先停止订阅、回收全部内核。 */
 import { app, BrowserWindow, dialog, Menu, protocol } from 'electron';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { desktopDirectory } from './catalog';
 import { join, resolve } from 'node:path';
 import { createHostControlFacade } from '@omp-bot/host-core';
 import { bindDesktop } from './ipc-handlers';
@@ -16,10 +16,10 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'omp-page', privileges: { standa
 async function start() {
   await app.whenReady();
   const appIcon = join(app.getAppPath(), 'assets', 'omp-bot.ico');
-  const agentDir = process.env.OMP_BOT_AGENT_DIR || join(homedir(), '.omp', 'agent');
   const executable = process.platform === 'win32' ? 'omp-bot-worker.exe' : 'omp-bot-worker';
   const workerExecutable = resolve(app.getAppPath(), '../../dist/worker', executable);
   if (!existsSync(workerExecutable)) throw new Error('未找到会话内核，请先运行 bun run build:worker');
+  const agentDir = await desktopDirectory(workerExecutable);
   const host = createHostControlFacade({ agentDir, workerExecutable });
   Menu.setApplicationMenu(null);
   if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'omp-bot' : process.execPath);
@@ -38,8 +38,7 @@ async function start() {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   const lifecycle = bindWindowLifecycle(win, () => {
-    unsubscribe();
-    return host.dispose();
+    return unsubscribe().finally(() => host.dispose());
   });
   const unsubscribe = bindDesktop(win, host, agentDir, lifecycle, workerExecutable);
   await win.loadFile(join(app.getAppPath(), 'dist/renderer/index.html'));

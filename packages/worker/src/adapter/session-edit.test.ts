@@ -63,6 +63,70 @@ function modelResponse(): Response {
   ].join("\n\n"), { headers: { "Content-Type": "text/event-stream" } });
 }
 
+it("同 ID 更换端点与凭据后只影响下一轮，移除模型时不落盘也不改选", () => inWorkerProcess("同 ID 更换端点", async root => {
+  const provider = "refresh-fixture";
+  const modelId = "rewrite-model";
+  const selection = { provider, modelId };
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const requests: Array<{ target: string; key: string | null }> = [];
+  let sentNewKeyToOldEndpoint = false;
+  function endpoint(target: string) {
+    return Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+      if (request.method !== "POST") return Response.json({ data: [{ id: modelId }] });
+      const body = await request.json() as { messages?: { role: string; content: unknown }[] };
+      const text = textContent(body.messages?.findLast(message => message.role === "user")?.content) ?? "";
+      const key = request.headers.get("Authorization");
+      sentNewKeyToOldEndpoint ||= target === "old" && key === "Bearer new-test-key";
+      // 后台拟题会引用原消息；区分它的包装文本与聊天消息。
+      if (!text.includes("<user>") && !text.includes("<chat>") && /等待中的首轮|应当发往新端点|不可发送/.test(text)) {
+        requests.push({ target, key });
+        if (text.includes("等待中的首轮")) { started.resolve(); await release.promise; }
+      }
+      return modelResponse();
+    } });
+  }
+  const original = endpoint("old");
+  const fresh = endpoint("new");
+  const modelsPath = join(root, "models.yml");
+  const configure = (url: URL, apiKey: string) => Bun.write(modelsPath, JSON.stringify({ providers: { [provider]: {
+    api: "openai-completions", apiKey, baseUrl: `${url.origin}/v1`, models: [{ id: modelId, name: modelId }],
+  } } }));
+  await configure(original.url, "old-test-key");
+  await Bun.write(join(root, "config.yml"), JSON.stringify({ retry: { enabled: false }, rules: { enabled: false }, skills: { enabled: false } }));
+  const adapter = new OmpSdkAdapter({ cwd: root, agentDir: root, onUiRequest: async () => ({ cancelled: true }), onEvent() {} });
+  try {
+    const state = await adapter.initSession({ ...selection, ephemeral: false, deferProviderRefresh: false });
+    const first = adapter.prompt({ ...selection, message: "等待中的首轮" });
+    await started.promise;
+    await configure(fresh.url, "new-test-key");
+    adapter.invalidateModels();
+    expect(adapter.getState().isStreaming).toBe(true);
+    release.resolve();
+    await expect(first).resolves.toBe(true);
+    const read = () => diskJournal(state.sessionFile!);
+    const changes = () => read().filter(entry => entry.type === "model_change");
+    const previous = changes();
+    await expect(adapter.prompt({ message: "应当发往新端点" })).resolves.toBe(true);
+    expect(changes()).toEqual(previous);
+    expect(requests).toEqual([{ target: "old", key: "Bearer old-test-key" }, { target: "new", key: "Bearer new-test-key" }]);
+
+    await Bun.write(modelsPath, "{}");
+    adapter.invalidateModels();
+    expect((await adapter.listModels()).some(model => model.provider === provider)).toBe(false);
+    const messages = () => read().filter(entry => entry.type === "message" || entry.type === "model_change");
+    const journal = messages();
+    await expect(adapter.prompt({ ...selection, message: "不可发送" })).rejects.toThrow("请重新选择模型");
+    expect(messages()).toEqual(journal);
+    expect(requests).toHaveLength(2);
+    expect(sentNewKeyToOldEndpoint).toBe(false);
+  } finally {
+    release.resolve();
+    try { await adapter.dispose(); }
+    finally { await Promise.all([original.stop(true), fresh.stop(true)]); }
+  }
+}), 10_000);
+
 describe("Worker 同文件改发", () => {
   it("按全部消息的物理序号迁移，不接受变过空白的快照或工具消息", () => withDirectory(async root => {
     const filename = join(root, "legacy.jsonl");

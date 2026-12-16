@@ -4,11 +4,12 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { HostError, type HostControlFacade } from '@omp-bot/host-core';
 import type { Desktop, Preferences, Registration } from '../shared/desktop';
-import { coldModels, repository } from './catalog';
+import { repository } from './catalog';
+import { createProviders } from './providers';
 import { deleteSessionFile } from './delete-session';
 import { openPreferences } from './preferences';
 import { PreviewImages } from './preview-images';
-import { recordReferences } from '@omp-bot/protocol';
+import { recordReferences, type ProviderScope } from '@omp-bot/protocol';
 import { openInBrowser } from './file-browser';
 import { PreviewFiles } from './preview-files';
 import { installPages } from './preview-pages';
@@ -47,6 +48,11 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     if (!directories.has(path)) throw new Error('请先添加该工作区');
     return path;
   };
+  let temporary: Promise<string> | undefined;
+  function temporaryWorkspace() {
+    temporary ??= mkdir(scratch, { recursive: true }).then(() => mkdtemp(join(scratch, 'chat-')));
+    return temporary;
+  }
   async function register({ cwd, tabId, sessionPath }: Registration) {
     let workspace: string;
     if (sessionPath) {
@@ -56,12 +62,24 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       }
       workspace = indexed;
     } else if (cwd === '') {
-      await mkdir(scratch, { recursive: true });
-      workspace = await mkdtemp(join(scratch, 'chat-'));
+      const selected = temporaryWorkspace();
+      temporary = undefined;
+      workspace = await selected;
     } else workspace = checkedDirectory(cwd);
     return host.registerTab({ cwd: workspace, tabId, sessionPath });
   }
+  async function resolveWorkspace({ cwd, tabId, sessionPath }: ProviderScope) {
+    const tab = tabId && host.listTabs().find(item => item.tabId === tabId);
+    const known = tab ? tab.cwd : sessionPath ? sessions.get(sessionPath)?.cwd : undefined;
+    if (tabId || sessionPath) {
+      if (!known || (cwd ? resolve(cwd) !== known : !unassigned(known))) throw new Error('会话工作区无效');
+      return known;
+    }
+    return cwd !== '' ? checkedDirectory(cwd) : temporaryWorkspace();
+  }
+  const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace);
   const actions: Handlers = {
+    providers: providers.actions,
     window: {
       minimize: async () => win.minimize(),
       toggleMaximize: async () => win.isMaximized() ? win.unmaximize() : win.maximize(),
@@ -161,7 +179,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         });
         return result.canceled ? null : result.filePath;
       }),
-      models: () => coldModels(workerExecutable, agentDir),
+      models: scope => providers.models(scope ?? { cwd: process.cwd() }),
     },
     host: {
       registerTab: register,
@@ -181,7 +199,8 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
             throw new Error('分支来源不属于该工作区');
           }
         }
-        const state = await host.initSession(id, { provider, modelId, ephemeral: false, sessionPath: tab.sessionPath ?? undefined, fork });
+        const state = await host.initSession(id, { provider, modelId, ephemeral: false, sessionPath: tab.sessionPath ?? undefined,
+          fork, trustedProviders: providers.paths(tab.cwd) });
         if (state.sessionFile && state.sessionId) {
           sessions.set(state.sessionFile, { cwd: tab.cwd, sessionId: state.sessionId });
           files.session(id, tab.cwd, state.sessionFile, state.sessionId);
@@ -205,7 +224,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       const channel = `${group}:${name}`;
       const handle = async (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, ...args: unknown[]) => {
         try {
-          if (event.senderFrame !== win.webContents.mainFrame) throw new Error('无权访问工作台');
+          if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('无权访问工作台');
           return { value: await invoke(...args) };
         } catch (err) {
           const code = err instanceof HostError ? err.code : 'DESKTOP_ERROR';
@@ -242,5 +261,6 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   return () => {
     unsubscribe();
     notices.dispose();
+    return providers.dispose();
   };
 }

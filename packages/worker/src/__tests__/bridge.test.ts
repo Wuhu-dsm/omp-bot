@@ -12,6 +12,7 @@ import {
   PROTOCOL_VERSION,
   encodeFrame,
   type DecodedFrame,
+  type RequestBody,
   type SessionStateSnapshot,
 } from "@omp-bot/protocol";
 import { EditResultUnknown, type SdkSessionController } from "../adapter/sdk-types.ts";
@@ -49,6 +50,7 @@ function createMockController(): SdkSessionController {
     async listModels() {
       return [];
     },
+    invalidateModels() {},
     previewContext: () => null,
     getCapabilities() {
       return {
@@ -129,6 +131,49 @@ describe("Worker 桥接与鉴权单元验证", () => {
     api.handleRequest("stop", { command: "session.abort" });
     api.handleUiResponse(id, { cancelled: false, value: { answers: [["接受"]] } });
     expect(await completed.promise).toMatchObject({ ok: true, data: { completed: false } });
+  });
+
+  it("模型失效在当前轮等待答复期间即生效，下一轮使用新版本", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const results = new Map<string, (body: unknown) => void>();
+    const revisions: number[] = [];
+    let revision = 0;
+    const dispatcher = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        invalidateModels() { revision++; },
+        async prompt(params) {
+          revisions.push(revision);
+          if (params.message === "首轮") {
+            started.resolve();
+            await release.promise;
+          }
+          return true;
+        },
+      },
+      sendFrame(kind, body, options) {
+        if (kind === "result") results.get(options!.requestId!)?.(body);
+      },
+      onShutdown: async () => {},
+    });
+    const submit = (id: string, body: RequestBody) => {
+      const result = Promise.withResolvers<unknown>();
+      results.set(id, result.resolve);
+      dispatcher.handleRequest(id, body);
+      return result.promise;
+    };
+
+    const first = submit("first", { command: "session.prompt", params: { message: "首轮" } });
+    await started.promise;
+    expect(await submit("refresh", { command: "session.invalidate_models" })).toMatchObject({ ok: true });
+    const next = submit("next", { command: "session.prompt", params: { message: "下一轮" } });
+    expect(revisions).toEqual([0]);
+    release.resolve();
+    const completion = { ok: true, data: { completed: true } };
+    await expect(first).resolves.toMatchObject(completion);
+    await expect(next).resolves.toMatchObject(completion);
+    expect(revisions).toEqual([0, 1]);
   });
 
   it("即刻拒绝排队改发，且未知落盘不按普通失败回执", async () => {

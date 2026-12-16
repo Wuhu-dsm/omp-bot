@@ -1,14 +1,14 @@
 import * as crypto from "node:crypto";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { applyOptions, capabilityNotice, createDesktopModelRegistry, modelSummary, resolveOptions, resolveRequestedModel } from "./model-options.ts";
-import { setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { applyOptions, capabilityNotice, resolveOptions } from "./model-options.ts";
+import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { DesktopRecording } from "./desktop-history.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
 import {
-  Settings, VERSION as OMP_VERSION, type AgentSession, type ExtensionUIContext, type ModelRegistry,
+  VERSION as OMP_VERSION, type AgentSession, type ExtensionUIContext,
 } from "@oh-my-pi/pi-coding-agent";
 import { openDesktopSession } from "./session-bootstrap.ts";
 import { SessionRuntime } from "./session-runtime.ts";
+import { SessionModels } from "./session-models.ts";
 import { targetEntryId } from "./session-entry-target.ts";
 import { assertEditIdle, SessionEdit } from "./session-edit.ts";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
@@ -42,10 +42,8 @@ export class OmpSdkAdapter implements SdkSessionController {
   private session: AgentSession | null = null;
   /** 本次会话实例唯一标识（重建同一 sessionId 时随之变更）。 */
   private sessionInstanceId: string | null = null;
-  /** 当前模型注册表引用（供 listModels 直接复用）。 */
-  private modelRegistry: ModelRegistry | null = null;
-  /** 与上一次 listModels 同一批原生对象；后台发现会替换注册表中的能力。 */
-  private offered: readonly Model[] = [];
+  /** 活会话的原生模型目录与失效策略。 */
+  private readonly models = new SessionModels();
   /** 取消会话事件监听函数。 */
   private unsubscribe: (() => void) | null = null;
   /** 已转发协议事件计数。 */
@@ -80,7 +78,7 @@ export class OmpSdkAdapter implements SdkSessionController {
   public constructor(config: AdapterConfig) {
     this.config = config;
     // 一个 Worker 只服务一个配置根；SDK 分叉重算目录、缓存与制品也必须使用这一路径。
-    if (config.agentDir) setAgentDir(config.agentDir);
+    if (config.agentDir && getAgentDir() !== config.agentDir) setAgentDir(config.agentDir);
   }
 
   /** 建立独立的 SDK 实例，绑定审批、作业、服务及协议事件。 */
@@ -88,7 +86,8 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (this.primary || this.events?.active || this.stopping) throw new Error("请先停止运行中的会话");
     if (this.session) await this.dispose();
 
-    const { created, session, toolPolicy, sessionManager, modelRegistry, migratedUsers } = await openDesktopSession(this.config, params);
+    const { created, session, toolPolicy, sessionManager, modelRegistry, migratedUsers, unavailableModel } =
+      await openDesktopSession(this.config, params);
     const ui = createProtocolUiContext(async (request, signal) => {
       if (!request.fireAndForget && (!this.primary || this.session !== session || this.stopping ||
           this.edit && !await this.edit.canInteract())) return { cancelled: true };
@@ -110,7 +109,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     }
     this.runtime = runtime;
     this.ui = ui;
-    this.modelRegistry = modelRegistry;
+    this.models.open(session, modelRegistry, unavailableModel);
     this.session = session;
     this.writeProtected = false;
     this.migratedUsers = migratedUsers;
@@ -157,7 +156,8 @@ export class OmpSdkAdapter implements SdkSessionController {
     while (this.primary && !this.events?.active) await this.primary;
     if (this.writeProtected) throw new EditResultUnknown();
     if (generation !== this.generation) return false;
-    const { session, modelRegistry, toolPolicy, runtime, ui } = this;
+    const { session, models, toolPolicy, runtime, ui } = this;
+    const modelRegistry = models.registry;
     if (!session || !modelRegistry || !toolPolicy || !runtime || !ui) throw new Error("会话尚未初始化");
     if (this.stopping) throw new Error("会话正在停止，请稍后发送");
     const { provider, modelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
@@ -193,19 +193,17 @@ export class OmpSdkAdapter implements SdkSessionController {
     }
     try {
       if (!queued) {
-        const model = switchModel && provider && modelId
-          ? await resolveRequestedModel(modelRegistry, this.offered, provider, modelId) : session.model;
+        const model = await models.resolve(session, modelRegistry, provider, modelId);
         if (generation !== this.generation) return false;
-        if (!model) throw new Error("没有可用的当前模型");
         const selection: ModelOptions = {
           thinkingLevel: wantsModel ? thinkingLevel : thinkingLevel ?? this.requested.thinkingLevel,
           modelSpeed: wantsModel ? modelSpeed : modelSpeed ?? this.requested.modelSpeed,
         };
         const next = resolveOptions(model, selection, modelRegistry.modelsDbPath);
         selection.thinkingLevel = next.level;
-        if (switchModel) await session.setModel(model);
+        const switched = await models.apply(session, model);
         if (generation !== this.generation) return false;
-        applyOptions(session, next, this.requested, switchModel);
+        applyOptions(session, next, this.requested, switched);
         this.requested = selection;
         await toolPolicy.apply(permission);
         if (generation !== this.generation) return false;
@@ -321,7 +319,7 @@ export class OmpSdkAdapter implements SdkSessionController {
         services: { known: true, starting: 0, heldLeases: 0 },
       };
     }
-    const model = this.session.model;
+    const model = this.models.current(this.session);
     return {
       initialized: true, sessionId: this.session.sessionId, sessionInstanceId: this.sessionInstanceId,
       sessionFile: this.session.sessionFile ?? null, provider: model?.provider ?? null,
@@ -356,17 +354,14 @@ export class OmpSdkAdapter implements SdkSessionController {
     return this.runtime.sleep();
   }
 
+  /** 仅标记注册表失效，当前轮及其插话继续使用原配置。 */
+  public invalidateModels(): void {
+    this.models.invalidate();
+  }
+
   /** 用当前会话的设置生成可用模型摘要，未初始化时只读取离线目录。 */
-  public async listModels(): Promise<ModelSummary[]> {
-    const settings = this.session?.settings ?? await Settings.loadReadOnly(this.config);
-    let registry = this.modelRegistry;
-    if (!registry) {
-      registry = await createDesktopModelRegistry(settings, this.config.agentDir);
-      await registry.refresh("offline");
-      this.modelRegistry = registry;
-    }
-    this.offered = registry.getAvailable();
-    return this.offered.map(model => modelSummary(model, settings, registry.modelsDbPath));
+  public listModels(): Promise<ModelSummary[]> {
+    return this.models.list(this.config, this.session, Boolean(this.primary || this.events?.active || this.stopping || this.session?.isStreaming));
   }
 
   /** 丢弃过期预览和监听，等待作业记录及服务租约收尾。 */
@@ -377,8 +372,6 @@ export class OmpSdkAdapter implements SdkSessionController {
       this.unsubscribe();
       this.unsubscribe = null;
     }
-    this.modelRegistry = null;
-    this.offered = [];
     this.events?.stopWaiting();
     this.events = undefined;
     this.ui = undefined;
@@ -390,8 +383,10 @@ export class OmpSdkAdapter implements SdkSessionController {
       this.session = null;
       this.runtime = undefined;
       this.sessionInstanceId = null;
-      try { await runtime?.close(); }
-      finally { await target.dispose(); }
+      await this.models.close(async () => {
+        try { await runtime?.close(); }
+        finally { await target.dispose(); }
+      });
     }
   }
 }

@@ -7,6 +7,7 @@ import {
 } from "./adapter/sdk-adapter.ts";
 import { maybeDispatchInternalWorker } from "./adapter/worker-host.ts";
 import { offlineModelCatalog } from "./adapter/model-options.ts";
+import { desktopAgentDir, ProviderService } from "./adapter/provider-service.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
 import { WorkerPipeServer } from "./bridge/pipe-server.ts";
 import { consumeOneTimeToken } from "./bridge/token-auth.ts";
@@ -63,15 +64,43 @@ function parseCliArgs(argv: string[]): WorkerCliArgs {
 /** Worker 进程主入口。 */
 async function main(): Promise<void> {
   // 同一二进制的单次元数据查询，不启动会话服务；标准输出只含脱敏摘要。
+  if (process.argv[2] === "--agent-directory" && process.argv.length === 3) {
+    process.stdout.write(JSON.stringify(desktopAgentDir()), () => process.exit(0));
+    return;
+  }
   if (process.argv[2] === "--model-catalog" && process.argv.length === 4) {
     const models = await offlineModelCatalog(path.resolve(process.argv[3]!));
     process.stdout.write(JSON.stringify(models), () => process.exit(0));
     return;
   }
-  const args = parseCliArgs(process.argv.slice(2));
+  const providersOnly = process.argv[2] === "--providers";
+  const args = parseCliArgs(process.argv.slice(providersOnly ? 3 : 2));
   process.chdir(args.cwd);
   const expectedToken = await consumeOneTimeToken(args.tokenFile);
   const nativeInfo = probeNativeRuntime();
+  if (providersOnly) {
+    const service = new ProviderService(args.agentDir ?? desktopAgentDir(), args.cwd);
+    const shutdown = () => {
+      service.cancel();
+      process.exit(0);
+    };
+    const server = new WorkerPipeServer({
+      ...args, nativeInfo, expectedToken, ompVersion: getOmpVersion(), capabilities: ["providers"],
+      onDisconnect: shutdown, onHandshakeTimeout: shutdown,
+      onUiResponse: shutdown,
+      onRequest: (requestId, { command, params }) => {
+        server.sendFrame("accepted", { command }, { requestId });
+        void service.request(command, params).then(data => {
+          server.sendFrame("result", { command, ok: true, data }, { requestId });
+        }).catch(() => {
+          server.sendFrame("result", { command, ok: false, message: "供应商操作失败，请检查配置和认证服务" }, { requestId });
+        });
+      },
+    });
+    await server.start();
+    process.stdout.write('{"ready":true}\n');
+    return;
+  }
 
   let pipeServer: WorkerPipeServer | null = null;
   let dispatcher: WorkerDispatcher | null = null;

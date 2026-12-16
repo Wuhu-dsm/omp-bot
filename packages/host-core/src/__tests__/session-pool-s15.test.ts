@@ -62,6 +62,57 @@ it.each([
   }, mockCase);
 });
 
+it("热目录失效不等待本轮的工具答复，也不启动冷会话", async () => {
+  await scoped(async (host, cwd) => {
+    host.registerTab({ tabId: "cold", cwd });
+    host.registerTab({ tabId: "a", cwd });
+    await host.initSession("a", {});
+    expect((await host.listModels("a"))[0].id).toBe("mock-1");
+    const asking = nextEvent(host, event => event.kind === "ui_request");
+    const main = host.sendPrompt("a", { message: "TRIGGER_UI" });
+    const ui = await asking;
+    await host.invalidateModels();
+    const count = host.getActiveWorkerCount();
+    const models = await host.listModels("a");
+    const answered = ui.kind === "ui_request" && host.respondUi(ui.requestId, { cancelled: false });
+    expect(count).toBe(1);
+    expect(models[0].id).toBe("mock-2");
+    expect(answered).toBe(true);
+    expect((await main).completed).toBe(true);
+  });
+});
+
+it("插件变更保留未交付轮次并在工作区内回收旧进程，仅以最新授权恢复", async () => {
+  await scoped(async (host, cwd) => {
+    const oldPlugin = path.join(cwd, "retired-provider.ts");
+    const latestPlugin = path.join(cwd, "new-provider.ts");
+    const other = path.join(cwd, "other");
+    await fs.mkdir(other);
+    for (const [tabId, workspace] of [["a", cwd], ["outside", other], ["cold", cwd]]) {
+      host.registerTab({ tabId, cwd: workspace });
+    }
+    await host.initSession("a", { ephemeral: false, trustedProviders: [oldPlugin] });
+    await host.initSession("outside", { ephemeral: false, trustedProviders: [oldPlugin] });
+    const oldEpoch = host.listTabs().find(tab => tab.tabId === "a")?.runtimeEpoch;
+    const asking = nextEvent(host, event => event.kind === "ui_request" && event.tabId === "a");
+    const main = host.sendPrompt("a", { message: "TRIGGER_UI" });
+    const ui = await asking;
+    await host.invalidateModels(cwd, []);
+    await host.invalidateModels(cwd, [latestPlugin]);
+    expect(host.getActiveWorkerCount()).toBe(2);
+    await expect(host.sendPrompt("a", { message: "不向旧插件发送新请求" })).rejects.toMatchObject({ code: "TAB_BUSY" });
+    expect((await host.listModels("outside")).some(model => model.provider === "retired-provider")).toBe(true);
+    expect(ui.kind === "ui_request" && host.respondUi(ui.requestId, { cancelled: false })).toBe(true);
+    expect((await main).completed).toBe(true);
+    const models = await host.listModels("a");
+    expect(models.map(model => model.provider)).toEqual(["mock", "new-provider"]);
+    expect(host.listTabs().find(tab => tab.tabId === "a")?.runtimeEpoch).toBe((oldEpoch ?? 0) + 1);
+    expect(host.listTabs().find(tab => tab.tabId === "cold")).toMatchObject({ status: "asleep", runtimeEpoch: 0 });
+    await host.initSession("cold", { ephemeral: false, trustedProviders: [oldPlugin] });
+    expect((await host.listModels("cold")).map(model => model.provider)).toEqual(["mock", "new-provider"]);
+  });
+});
+
 it("旧内核仍能普通发送，但改发不能静默变成追加", async () => {
   await scoped(async (host, cwd) => {
     host.registerTab({ tabId: "a", cwd });

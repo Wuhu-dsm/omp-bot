@@ -81,6 +81,7 @@ export function createHostControlFacade(
     listModels(tabId: string): Promise<ModelSummary[]> {
       return pool.listModels(tabId);
     },
+    invalidateModels: (cwd, trustedProviders) => pool.invalidateModels(cwd, trustedProviders),
     previewContext: (tabId, query) => pool.previewContext(tabId, query),
     getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot> {
       return pool.getSessionCapabilities(tabId);

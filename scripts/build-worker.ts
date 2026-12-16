@@ -41,24 +41,11 @@ export interface WorkerBuildManifest {
   totalBuildMs: number;
 }
 
-/**
- * 为上游 legacy-pi-compat.ts 动态引用的虚拟模块 omp-legacy-pi-modules 提供轻量桩，
- * 避免将全套 TUI painter 与旧版 Pi 兼容图拉入非 TUI 桌面 Worker 二进制。
- */
-function createLegacyPiStubPlugin(): Bun.BunPlugin {
-  return {
-    name: "omp-legacy-pi-modules-stub",
-    setup(build) {
-      build.onResolve({ filter: /^omp-legacy-pi-modules$/ }, () => ({
-        path: "omp-legacy-pi-modules",
-        namespace: "omp-virtual",
-      }));
-      build.onLoad({ filter: /.*/, namespace: "omp-virtual" }, () => ({
-        contents: "export const BUNDLED_PI_MODULE_LOADERS = Object.freeze({});",
-        loader: "js",
-      }));
-    },
-  };
+/** 使用锁定版 SDK 的惰性模块表，让编译产物和源码共享扩展导入语义。 */
+async function extensionImports(workerDir: string): Promise<Bun.BunPlugin> {
+  const generator = path.join(workerDir, "node_modules/@oh-my-pi/pi-coding-agent/scripts/legacy-pi-virtual-module.ts");
+  const { createLegacyPiVirtualModulePlugin } = await import(generator);
+  return createLegacyPiVirtualModulePlugin();
 }
 
 /** 校验当前运行的 Bun 版本是否满足 >= 1.4.4。 */
@@ -285,12 +272,13 @@ async function buildWorker(): Promise<void> {
   const crossVolume = process.platform === "win32" && path.parse(temp).root.toLowerCase() !== path.parse(outputRoot).root.toLowerCase();
   const stage = crossVolume ? await fs.mkdtemp(path.join(temp, "omp-worker-")) : undefined;
   const compiled = stage ? path.join(stage, path.basename(outfile)) : outfile;
+  const extensionPlugin = await extensionImports(workerDir);
   const compile = () => Bun.build({
     entrypoints: [path.join(workerDir, "src", "main.ts")],
     root: repoRoot,
     external: [...COMPILED_EXTERNAL_DEPENDENCIES],
     files: embedded.files,
-    plugins: [createLegacyPiStubPlugin(), createWorkerNativeBuildPlugin()],
+    plugins: [extensionPlugin, createWorkerNativeBuildPlugin()],
     define: {
       "process.env.PI_COMPILED": JSON.stringify("true"),
     },

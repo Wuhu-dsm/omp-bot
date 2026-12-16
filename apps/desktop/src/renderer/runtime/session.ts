@@ -4,6 +4,7 @@ import type { Desktop, HostControlEvent } from '../../shared/desktop';
 import type { Answer, Chat, Draft, MessageEdit, Request, Turn, UiResponseBody, Workbench } from '../model';
 import { message } from '../components/ui';
 import { currentModel, selectedOptions } from '../model-options';
+import type { WorkspaceModels } from '../provider-scope';
 import { isBlockingRequest, settledNotice } from './attention';
 import { bindMigration, commitEdit, reconcilePath } from './edit';
 import { historyTurns, reduceEvents } from './reduce';
@@ -17,10 +18,11 @@ interface Run {
   /** 一次交付一条插话。 */ steering: boolean;
   /** 当前帧尚未渲染的增量。 */ batch: EventBody[];
   /** 合批窗口。 */ timer?: number;
+  /** 本轮开始时捕获的项目和目录版本。 */ publish(models: Workbench['models']): void;
 }
 
-function prompt(draft: Draft, models: Workbench['models'], editedText?: string) {
-  const model = currentModel(models, draft.model)!;
+function prompt(draft: Draft, editedText?: string) {
+  const model = draft.model!;
   // 改发原样提交独立编辑稿，不继承输入器里的正文或附件。
   const text = editedText ?? [draft.text.trim(), ...draft.files.map(path => `附件路径：${path}`)].filter(Boolean).join('\n');
   return {
@@ -32,7 +34,7 @@ function prompt(draft: Draft, models: Workbench['models'], editedText?: string) 
 
 /** 统一处理宿主事件和命令回执，不依赖当前可见的会话投递。 */
 export function createRuntime(client: Desktop, get: () => Workbench,
-  change: (id: string, patch: Partial<Chat>) => void, publishModels: (models: Workbench['models']) => void,
+  change: (id: string, patch: Partial<Chat>) => void, catalogs: WorkspaceModels,
   applyTitle: (id: string, title: string) => void) {
   const { host } = client;
   const runs = new Map<string, Run>();
@@ -63,12 +65,21 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     change(id, { turns, requests });
   }
 
-  function next(id: string) {
+  async function next(id: string) {
     const chat = find(id);
     if (chat.running || chat.editing || chat.blocked || chat.paused || chat.requests.length || !chat.queue.length) return;
+    const models = await catalogs.read(chat);
+    const latest = find(id);
+    if (!latest || latest.queue !== chat.queue || latest.running || latest.paused || latest.blocked || latest.editing || latest.requests.length) return;
     const [item, ...queue] = chat.queue;
+    const model = currentModel(models, item.model);
+    if (!model) {
+      change(id, { paused: true });
+      message.warning('待发消息的模型已不可用，请恢复供应商或撤回后重新选模');
+      return;
+    }
     change(id, { queue });
-    void start(id, item);
+    void start(id, { ...item, model }, undefined, item);
   }
 
   async function steer(id: string, run: Run) {
@@ -78,7 +89,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (!item) return;
     run.steering = true;
     change(id, { queue: chat.queue.filter(p => p !== item) });
-    const params = prompt(item, get().models);
+    const params = prompt(item);
     try {
       await host.sendPrompt(id, { ...params, streamingBehavior: 'steer' });
     } catch (error) {
@@ -135,10 +146,10 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     }
     if (event.type === 'notice') {
       const revised = event.modelUpdate;
-      if (revised) {
+      if (revised && get().active === id) {
         const models = get().models;
         const index = models.findIndex(m => m.provider === revised.provider && m.id === revised.id);
-        if (index !== -1) publishModels(models.with(index, revised));
+        if (index !== -1) run.publish(models.with(index, revised));
       }
       if (event.message) message.warning(event.message);
       return;
@@ -181,12 +192,12 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     change(id, reconcilePath(find(id), historyTurns(entries)));
   }
 
-  async function start(id: string, draft: Draft, editing?: MessageEdit) {
+  async function start(id: string, draft: Draft, editing?: MessageEdit, queued?: Chat['queue'][number]) {
     const chat = find(id);
-    const params = prompt(draft, get().models, editing?.text);
+    const params = prompt(draft, editing?.text);
     const started = Date.now();
     const turn: Turn = { id: crypto.randomUUID(), started, user: params.message, blocks: [] };
-    const run: Run = { stopped: false, submitted: false, steering: false, batch: [], users: 0,
+    const run: Run = { stopped: false, submitted: false, steering: false, batch: [], users: 0, publish: catalogs.capture(chat),
       pending: editing && turn, reconcile: editing?.blockIndex !== undefined || chat.fork?.answerIndex !== undefined };
     runs.set(id, run);
     change(id, editing ? { running: true } : { running: true, updated: started, turns: [...chat.turns!, turn] });
@@ -200,9 +211,11 @@ export function createRuntime(client: Desktop, get: () => Workbench,
           ...state.migratedUsers && bindMigration(current, state.migratedUsers) });
         const models = await host.listModels(id);
         if (models.length) {
-          publishModels(models);
+          run.publish(models);
           // 以热态能力复核本条提交快照，不能让旧目录的过期选择透传。
-          const { thinkingLevel, modelSpeed } = selectedOptions(currentModel(models, draft.model)!, draft.choices);
+          const resolved = currentModel(models, draft.model);
+          if (!resolved) throw new Error('模型已不可用，请重新选择');
+          const { thinkingLevel, modelSpeed } = selectedOptions(resolved, draft.choices);
           params.thinkingLevel = thinkingLevel;
           params.modelSpeed = modelSpeed;
         }
@@ -220,7 +233,9 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       const failed = find(id);
       const unknown = detail.includes('WORKER_CRASHED_UNKNOWN_OUTCOME') || detail.includes('EDIT_RESULT_UNKNOWN');
       const offline = detail.includes('WORKER_DISCONNECTED');
-      change(id, { blocked: unknown ? 'unknown' : offline ? 'offline' : failed.blocked, paused: !!failed.queue.length });
+      const retained = queued && !unknown && (!run.submitted || /TAB_BUSY|请重新选择/.test(detail));
+      change(id, { blocked: unknown ? 'unknown' : offline ? 'offline' : failed.blocked,
+        ...(retained ? { queue: [queued, ...failed.queue] } : {}), paused: !!retained || !!failed.queue.length });
       if (run.pending) {
         if (!unknown && !offline && !run.stopped) message.error(`改发失败：${detail.replace(/^\w+: /, '')}`);
       } else {

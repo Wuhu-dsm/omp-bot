@@ -25,6 +25,20 @@ async function call(channel: string, ...args: unknown[]) {
 }
 
 const desktop: Desktop = {
+  providers: {
+    catalog: scope => call('providers:catalog', scope),
+    detail: (scope, id) => call('providers:detail', scope, id),
+    refresh: (scope, id) => call('providers:refresh', scope, id),
+    login: (scope, id, operation) => call('providers:login', scope, id, operation),
+    next: operation => call('providers:next', operation),
+    answer: (operation, question, value) => call('providers:answer', operation, question, value),
+    link: (operation, action) => call('providers:link', operation, action),
+    cancel: operation => call('providers:cancel', operation),
+    logout: (scope, id, credentialId, remote) => call('providers:logout', scope, id, credentialId, remote),
+    trust: (scope, path, enabled) => call('providers:trust', scope, path, enabled),
+    close: scope => call('providers:close', scope),
+    onChange: cb => listen('providers:change', cb),
+  },
   window: {
     minimize: () => call('window:minimize'),
     toggleMaximize: () => call('window:toggleMaximize'),
@@ -60,7 +74,7 @@ const desktop: Desktop = {
     readImage: ref => call('cold:readImage', ref),
 
     saveImage: ref => call('cold:saveImage', ref),
-    models: () => call('cold:models'),
+    models: scope => call('cold:models', scope),
   },
   host: {
     registerTab: input => call('host:registerTab', input),

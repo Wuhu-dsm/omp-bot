@@ -3,7 +3,7 @@ import { FileText, Folder, Layers, MessageSquare, Moon, PanelLeft, Settings, Sun
 import type { LucideIcon } from 'lucide-react';
 import type { ColdSearchHit } from '../../shared/desktop';
 import type { Chat, Preview, Project } from '../model';
-import { preferenceKeys, preferences } from './settings-catalog';
+import { preferenceKeys, preferences, providerSetting } from './settings-catalog';
 import type { PreferenceKey } from './settings-catalog';
 
 export const scopes = {
@@ -35,7 +35,7 @@ export type SearchRow = Row & (
   | { /** 结果类型。 */ kind: 'files'; /** 原始文件工具快照。 */ preview: Preview; /** 规范化文件路径。 */ path: string }
   | { /** 结果类型。 */ kind: 'projects'; /** 项目筛选标识。 */ project: string }
   | { /** 结果类型。 */ kind: 'actions'; /** 操作标识。 */ action: SearchAction }
-  | { /** 结果类型。 */ kind: 'settings'; /** 设置定位标识。 */ setting: PreferenceKey }
+  | { /** 结果类型。 */ kind: 'settings'; /** 设置定位标识。 */ setting: PreferenceKey | 'providers' }
 );
 
 export interface SearchGroup {
@@ -215,12 +215,17 @@ export function searchGroups(input: SearchInput): SearchGroup[] {
       return defaultView ? rows.slice(0, limits.actions) : rows.filter(item => found(item.title) || found(item.keys));
     },
     settings() {
-      return preferenceKeys.flatMap(setting => {
+      const rows = preferenceKeys.flatMap<SearchRow>(setting => {
         const { label, hint, icon, choices } = preferences[setting];
         const detail = choices.map(choice => choice.label).join(' / ');
         return found(label) || found(detail) || found(hint) ? [{ kind: 'settings', setting,
           id: `setting:${setting}`, title: label, detail, icon }] : [];
       });
+      const { title, summary, keywords, icon } = providerSetting;
+      if (found(title) || found(summary) || keywords.some(found)) {
+        rows.push({ kind: 'settings', setting: 'providers', id: 'setting:providers', title, detail: summary, icon });
+      }
+      return rows;
     },
   };
   const order = scope !== 'all' ? [scope] : defaultView ? recentKinds : project ? ['sessions', 'files'] as const : searchableKinds;

@@ -178,6 +178,7 @@ export class WorkerDispatcher {
       command === "ping" ||
       command === "session.get_state" ||
       command === "session.list_models" ||
+      command === "session.invalidate_models" ||
       command === "session.context_preview" ||
       command === "session.get_capabilities" ||
       command === "session.list_jobs" ||
@@ -238,6 +239,9 @@ export class WorkerDispatcher {
           break;
         case "session.list_models":
           data = await this.controller.listModels();
+          break;
+        case "session.invalidate_models":
+          this.controller.invalidateModels();
           break;
         case "session.context_preview":
           data = this.controller.previewContext(params);

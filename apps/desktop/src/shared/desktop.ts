@@ -1,7 +1,7 @@
 /** 主进程和沙箱共享的最小可序列化接口。 */
 import type { FileTarget, LocalFile } from './local-file';
 import type {
-  ContextPreviewPage, ContextPreviewQuery, ModelSummary, SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody,
+  ContextPreviewPage, ContextPreviewQuery, ModelSummary, ProviderApi, ProviderScope, SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
@@ -66,6 +66,8 @@ export interface Registration {
   sessionPath?: string;
 }
 export interface Desktop {
+  /** 不依赖聊天会话的供应商设置。 */
+  providers: ProviderApi;
   /** 自绘窗口控制。 */
   window: {
     /** 最小化。 */ minimize(): Promise<void>;
@@ -88,7 +90,7 @@ export interface Desktop {
 
     /** 仅解析窗口已收到的图片快照；已清理时返回空。 */ readImage(ref: string): Promise<string | null>;
     /** 另存本窗口获准的生成图片；取消返回假，无效或保存失败时拒绝。 */ saveImage(ref: string): Promise<boolean>;
-    /** 仅可公开的模型字段。 */ models(): Promise<ModelSummary[]>;
+    /** 仅可公开的模型字段。 */ models(scope?: ProviderScope): Promise<ModelSummary[]>;
   };
   /** 工作目录选择和资源查询。 */
   workspace: {

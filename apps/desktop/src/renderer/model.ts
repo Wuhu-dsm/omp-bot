@@ -9,7 +9,8 @@ import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionN
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
-export type Setting = 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
+export type Setting = 'providers'
+  | 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {
   /** 目录名。 */ name: string;
   /** 完整路径，未选项目为空。 */ cwd: string;

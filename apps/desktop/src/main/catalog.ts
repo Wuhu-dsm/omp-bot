@@ -8,10 +8,17 @@ import type { Repository } from '../shared/desktop';
 
 const execute = promisify(execFile);
 
+/** 桌面显式覆盖优先，否则只让 SDK 解析一次当前配置档。 */
+export async function desktopDirectory(executable: string) {
+  if (process.env.OMP_BOT_AGENT_DIR) return resolve(process.env.OMP_BOT_AGENT_DIR);
+  const { stdout } = await execute(executable, ['--agent-directory'], { windowsHide: true, timeout: 30_000 });
+  return resolve(JSON.parse(stdout));
+}
+
 /** 复用离线注册表以覆盖登录后发现的提供商；不创建会话、Tab 或常驻内核。 */
-export async function coldModels(executable: string, agentDir: string): Promise<ModelSummary[]> {
+export async function coldModels(executable: string, agentDir: string, cwd: string): Promise<ModelSummary[]> {
   const { stdout } = await execute(executable, ['--model-catalog', agentDir], {
-    windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 30_000,
+    cwd, windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: 30_000,
   });
   return JSON.parse(stdout);
 }

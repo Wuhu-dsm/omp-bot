@@ -16,6 +16,7 @@ import { bindSessionFile, callSessionState, PoolLifecycle, waitForSleepDecision 
 import {
   executeCancelSessionJob, queryInspectSessionJob, querySessionCapabilities, querySessionJobs,
 } from "./pool-queries.ts";
+import { normalizeLockPath, type RunningWorker } from "./process-tree.ts";
 import {
   HostError, type HostControlEvent, type RegisterTabInput,
   type TabDescriptor, type WorkerLaunchConfig,
@@ -36,6 +37,8 @@ export class SessionProcessPool {
   private readonly config: WorkerLaunchConfig;
   /** 全部已注册 Tab 槽位映射。 */
   private readonly tabs = new Map<string, TabSlot>();
+  /** 本次启动按工作区确认的插件路径。 */
+  private readonly trustedWorkspaces = new Map<string, string[]>();
   /** 写者独占锁与跨 Tab UI 路由状态。 */
   private readonly guards = new PoolCoordinationState();
   /** Worker 生命周期与跨纪元回源。 */
@@ -67,6 +70,7 @@ export class SessionProcessPool {
     const sessionPath = input.sessionPath ? path.resolve(input.sessionPath) : null;
     if (sessionPath) this.guards.claimSessionOwner(tabId, sessionPath);
     const slot = createInitialTabSlot(tabId, cwd, sessionPath);
+    slot.trustedProviders = this.trustedWorkspaces.get(normalizeLockPath(cwd));
     this.tabs.set(tabId, slot);
     const snapshot = toTabDescriptor(slot);
     this.emit({ kind: "tab_status", tabId, tab: snapshot });
@@ -117,9 +121,9 @@ export class SessionProcessPool {
       if (requestedPath) this.guards.claimSessionOwner(tabId, requestedPath);
       slot.initializing = true;
       try {
-        const worker = await this.lifecycle.getWorker(slot, false);
-        this.assertOpen(slot);
-        const state = await callSessionState(slot, worker, "session.init", params);
+        const worker = await this.getModelWorker(slot, false);
+        const init = slot.trustedProviders ? { ...params, trustedProviders: slot.trustedProviders } : params;
+        const state = await callSessionState(slot, worker, "session.init", init);
         this.assertOpen(slot);
         if (slot.worker !== worker || slot.status !== "ready") {
           throw new HostError("WORKER_DISCONNECTED", "Worker 初始化后已断开连接", { tabId });
@@ -128,7 +132,7 @@ export class SessionProcessPool {
         slot.previewAnchor = undefined;
         slot.ephemeral = !state.sessionFile && params.ephemeral !== false;
         slot.hasMemoryContent = false;
-        slot.lastInitParams = { ...params };
+        slot.lastInitParams = { ...init };
         this.emitTabStatus(slot);
         return state;
       } catch (err) {
@@ -139,14 +143,13 @@ export class SessionProcessPool {
       } finally {
         slot.initializing = false;
       }
-    });
+    }, true, true);
   }
 
   /** 向指定 Tab 发送对话提示词。 */
   public async sendPrompt(tabId: string, params: SessionPromptParams): Promise<{ /** 该轮对话是否执行完成。 */ completed: boolean }> {
     return this.runTabOperation(tabId, async (slot) => {
-      const worker = await this.lifecycle.getWorker(slot, true);
-      this.assertOpen(slot);
+      const worker = await this.getModelWorker(slot, true);
       if (params.editTarget !== undefined) {
         if (!worker.client.helloAck?.capabilities.includes(PROMPT_EDIT_CAPABILITY)) {
           throw new HostError("VERSION_MISMATCH", "当前内核不支持编辑已发送的消息，请升级后重试", { tabId });
@@ -158,7 +161,7 @@ export class SessionProcessPool {
       }
       if (slot.ephemeral) slot.hasMemoryContent = true;
       return worker.client.call<{ completed: boolean }>("session.prompt", params as unknown as Record<string, unknown>);
-    });
+    }, true, true);
   }
 
   /** 中断指定 Tab 当前流式输出。 */
@@ -182,10 +185,31 @@ export class SessionProcessPool {
   /** 查询指定 Tab 当前可用模型摘要列表。 */
   public async listModels(tabId: string): Promise<ModelSummary[]> {
     return this.runTabOperation(tabId, async (slot) => {
-      const worker = await this.lifecycle.getWorker(slot, false);
-      this.assertOpen(slot);
+      const worker = await this.getModelWorker(slot, true);
       return worker.client.call<ModelSummary[]>("session.list_models");
-    });
+    }, true, true);
+  }
+
+  /** 标记热会话的模型目录，插件变更则按原空闲条件回收单个工作区的进程。 */
+  public async invalidateModels(cwd?: string, trustedProviders?: string[]): Promise<void> {
+    const workspace = cwd === undefined ? undefined : normalizeLockPath(cwd);
+    const approved = workspace !== undefined && trustedProviders !== undefined ? [...trustedProviders] : undefined;
+    if (workspace !== undefined && approved) this.trustedWorkspaces.set(workspace, approved);
+    const pending: Promise<void>[] = [];
+    for (const slot of this.tabs.values()) {
+      if (slot.closing || (workspace !== undefined && normalizeLockPath(slot.cwd) !== workspace)) continue;
+      if (approved) {
+        slot.trustedProviders = approved;
+        const recycle = this.lifecycle.recycleProviders(slot);
+        if (recycle) pending.push(recycle);
+      } else {
+        slot.modelRevision = (slot.modelRevision ?? 0) + 1;
+        if (slot.worker && slot.status === "ready" && !slot.sleeping) {
+          pending.push(this.notifyModels(slot, slot.worker));
+        }
+      }
+    }
+    await Promise.all(pending);
   }
 
   /** 只读查询指定 Tab 的能力诊断快照（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
@@ -261,10 +285,40 @@ export class SessionProcessPool {
     }
   }
 
-  /** 派发前同步占位；休眠期间新命令只在裁决后派发一次，只读状态不续空闲计时。 */
-  private async runTabOperation<T>(tabId: string, run: (slot: TabSlot) => Promise<T>, touch = true): Promise<T> {
+  private async getModelWorker(slot: TabSlot, restore: boolean): Promise<RunningWorker> {
+    this.assertCurrentProviders(slot);
+    const worker = await this.lifecycle.getWorker(slot, restore);
+    await this.notifyModels(slot, worker);
+    this.assertOpen(slot);
+    this.assertCurrentProviders(slot);
+    return worker;
+  }
+
+  private assertCurrentProviders(slot: TabSlot): void {
+    if (slot.worker && slot.workerTrustedProviders !== slot.trustedProviders) {
+      throw new HostError("TAB_BUSY", "供应商插件已变更，请等待会话及后台作业结束后重试", { tabId: slot.tabId });
+    }
+  }
+
+  private async notifyModels(slot: TabSlot, worker: RunningWorker): Promise<void> {
+    while (slot.workerModelRevision !== slot.modelRevision) {
+      if (!slot.modelInvalidating) {
+        const revision = slot.modelRevision;
+        slot.modelInvalidating = worker.client.call("session.invalidate_models").then(() => {
+          slot.workerModelRevision = revision;
+        }).finally(() => { slot.modelInvalidating = undefined; });
+      }
+      await slot.modelInvalidating;
+    }
+  }
+
+  /** 派发前同步占位；需要当前插件的命令不得越过进程回收屏障。 */
+  private async runTabOperation<T>(
+    tabId: string, run: (slot: TabSlot) => Promise<T>, touch = true, usesModels = false,
+  ): Promise<T> {
     const slot = this.requireTab(tabId);
     this.assertOpen(slot);
+    if (usesModels) void this.lifecycle.recycleProviders(slot)?.catch(() => {});
     slot.operations += 1;
     if (touch) slot.lastActiveAt = Date.now();
     try {
@@ -275,6 +329,7 @@ export class SessionProcessPool {
     } finally {
       slot.operations -= 1;
       if (touch) slot.lastActiveAt = Date.now();
+      void this.lifecycle.recycleProviders(slot)?.catch(() => {});
     }
   }
 

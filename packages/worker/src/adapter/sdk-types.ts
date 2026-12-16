@@ -51,6 +51,8 @@ export interface SdkSessionController {
   getState(): SessionStateSnapshot;
   /** 返回当前可用的模型摘要列表。 */
   listModels(): Promise<ModelSummary[]>;
+  /** 标记凭据、模型设置及选择缓存失效，不打断当前请求。 */
+  invalidateModels(): void;
   /** 从最近已结算的上下文查询脱敏分页，不唤醒会话。 */
   previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null;
   /** 只读获取当前会话的能力、入口与拒绝原因快照（不触发初始化或模型请求）。 */

@@ -90,6 +90,9 @@ export interface HelloAckBody {
 /** Worker 协议支持的命令名称联合类型（含 M1 既有与 M2-S1.5 冻结契约）。 */
 export type WorkerCommandName =
   | "ping"
+  | "providers.catalog" | "providers.detail" | "providers.refresh"
+  | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout"
+  | "session.invalidate_models"
   | "session.init"
   | "session.prompt"
   | "session.abort"
@@ -105,6 +108,7 @@ export type WorkerCommandName =
 
 /** 初始化会话命令参数。 */
 export interface SessionInitParams {
+  /** 主进程逐文件核准的供应商插件，禁止从渲染器透传。 */ trustedProviders?: string[];
   /** 目标模型供应商 ID（如 workbuddy）。 */ provider?: string;
   /** 目标模型 ID（如 cn:deepseek-v4-flash）。 */ modelId?: string;
   /** 可选系统提示词附加说明。 */ appendSystemPrompt?: string;

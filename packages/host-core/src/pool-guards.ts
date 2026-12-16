@@ -27,6 +27,16 @@ export interface TabSlot {
   hasMemoryContent: boolean;
   /** 最近一次 initSession 的参数（供休眠唤醒后重建未落盘会话）。 */
   lastInitParams: SessionInitParams | null;
+  /** 工作区最近核准的插件路径；未通知变更时采用初始化参数。 */
+  trustedProviders?: string[];
+  /** 本纪元采用的授权清单引用。 */
+  workerTrustedProviders?: string[];
+  /** 当前配置及活进程已收到的模型失效版本。 */
+  modelRevision?: number;
+  /** 本纪元已收到的模型失效版本。 */
+  workerModelRevision?: number;
+  /** 正在向当前 Worker 发送的失效通知。 */
+  modelInvalidating?: Promise<void>;
   /** 是否正在流式输出。 */
   isStreaming: boolean;
   /** 最近一次交互时间戳（毫秒）。 */
@@ -256,6 +266,7 @@ export async function resolveWakeInitParams(
   const base: SessionInitParams = slot.lastInitParams
     ? { ...slot.lastInitParams }
     : { ephemeral: false };
+  if (slot.trustedProviders) base.trustedProviders = slot.trustedProviders;
 
   if (!slot.sessionPath) {
     return base;
@@ -266,6 +277,10 @@ export async function resolveWakeInitParams(
     .catch(() => false);
   if (existsOnDisk) {
     guards.claimSessionOwner(slot.tabId, slot.sessionPath);
+    // 已落盘的历史记录拥有最新模型和分支，不能重放首次初始化参数覆盖它们。
+    delete base.provider;
+    delete base.modelId;
+    delete base.fork;
     return { ...base, sessionPath: slot.sessionPath, ephemeral: false };
   }
   delete base.sessionPath;

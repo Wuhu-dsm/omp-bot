@@ -276,6 +276,8 @@ export interface HostControlFacade {
   getSessionState(tabId: string): Promise<SessionStateSnapshot>;
   /** 查询指定 Tab 当前可用模型摘要列表。 */
   listModels(tabId: string): Promise<ModelSummary[]>;
+  /** 通知活跃会话重读模型；传入插件清单时只替换指定工作区的 Worker，不唤醒冷会话。 */
+  invalidateModels(cwd?: string, trustedProviders?: string[]): Promise<void>;
   /** 只读取已就绪 Tab 的最近结算预览，不启动 Worker。 */
   previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
   /** 只读查询指定 Tab 的能力诊断快照（冷态返回 inactive，不拉起 Worker）。 */

@@ -13,6 +13,8 @@ const SHUTDOWN_GRACE_MS = 3_000;
 
 /** 拉起单个受管 Worker 实例所需的上下文参数。 */
 export interface SpawnWorkerInput {
+  /** 独立配置进程，不建立聊天会话。 */
+  providersOnly?: boolean;
   /** 全局启动配置。 */
   config: WorkerLaunchConfig;
   /** 归属 Tab ID。 */
@@ -105,6 +107,7 @@ export async function spawnManagedWorker(
 
   const args = [
     ...(input.config.workerPrefixArgs ?? []),
+    ...(input.providersOnly ? ["--providers"] : []),
     "--pipe",
     pipePath,
     "--token-file",
@@ -135,11 +138,12 @@ export async function spawnManagedWorker(
   const timeoutMs = input.config.startupTimeoutMs ?? 30_000;
   let stderrTail = "";
   child.stderr?.on("data", (d: Buffer) => {
-    stderrTail = (stderrTail + d.toString("utf-8")).slice(-2000);
+    if (!input.providersOnly) stderrTail = (stderrTail + d.toString("utf-8")).slice(-2000);
   });
 
   try {
     await waitForWorkerReady(child, timeoutMs, () => stderrTail, input);
+    child.stdout?.resume();
 
     let notified = false;
     const notifyUnexpected = (exitCode: number | null, reason: string): void => {

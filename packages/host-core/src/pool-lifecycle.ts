@@ -3,7 +3,7 @@ import * as path from "node:path";
 import type { EventBody, RuntimeSleepIfIdleResult, SessionInitParams, SessionStateSnapshot, UiRequestBody } from "@omp-bot/protocol";
 import {
   applySessionState, applySummaries, getSleepBlocker, recordWorkerEvent,
-  resolveWakeInitParams, toTabDescriptor, type PoolCoordinationState, type TabSlot,
+  isSlotSafeToAutoSleep, resolveWakeInitParams, toTabDescriptor, type PoolCoordinationState, type TabSlot,
 } from "./pool-guards.ts";
 import { reapManagedWorker, spawnManagedWorker, stopManagedWorker, type RunningWorker } from "./process-tree.ts";
 import { HostError, type HostControlEvent, type WorkerLaunchConfig } from "./types.ts";
@@ -12,9 +12,13 @@ import { HostError, type HostControlEvent, type WorkerLaunchConfig } from "./typ
 const CLOSE_DURING_SLEEP_MS = 3_000;
 
 /** 等待正在进行的休眠；Worker 若判忙，继续使用原进程与路由。 */
-export async function waitForSleepDecision(slot: TabSlot): Promise<void> {
+export function waitForSleepDecision(slot: TabSlot): Promise<void> {
+  return waitForSleepDecisionAfter(slot.sleeping);
+}
+
+async function waitForSleepDecisionAfter(sleeping: Promise<void> | null): Promise<void> {
   try {
-    await slot.sleeping;
+    await sleeping;
   } catch (err) {
     if (!(err instanceof HostError) || err.code !== "TAB_BUSY") throw err;
   }
@@ -87,6 +91,13 @@ export class PoolLifecycle {
     return slot.sleeping;
   }
 
+  /** 仅在空闲时按原休眠协议回收旧插件进程；忙碌状态由后一轮活动再次裁决。 */
+  public recycleProviders(slot: TabSlot): Promise<void> | undefined {
+    if (slot.workerTrustedProviders === slot.trustedProviders ||
+        !isSlotSafeToAutoSleep(slot, this.guards, this.config.requireS15 === true)) return;
+    return waitForSleepDecisionAfter(this.sleep(slot));
+  }
+
   /** 明确关闭阻止新派发，等待启动或休眠裁决后统一收尾。 */
   public close(slot: TabSlot): Promise<void> {
     slot.closing ??= Promise.resolve().then(async () => {
@@ -106,6 +117,8 @@ export class PoolLifecycle {
 
   private async launch(slot: TabSlot, restore: boolean): Promise<RunningWorker> {
     const epoch = ++slot.runtimeEpoch;
+    slot.workerTrustedProviders = slot.trustedProviders;
+    slot.workerModelRevision = slot.modelRevision;
     slot.status = "starting";
     this.emitStatus(slot);
     try {
@@ -162,6 +175,9 @@ export class PoolLifecycle {
     if (slot.runtimeEpoch !== epoch || !slot.worker || slot.status === "crashed" || slot.closing) return;
     recordWorkerEvent(slot, event, this.guards);
     this.emit({ kind: "session_event", tabId: slot.tabId, runtimeEpoch: epoch, event });
+    if (event.type === "agent_end" || event.type === "jobs_changed" || event.type === "services_changed") {
+      void this.recycleProviders(slot)?.catch(() => {});
+    }
   }
 
   private onUi(slot: TabSlot, epoch: number, requestId: string, request: UiRequestBody): void {

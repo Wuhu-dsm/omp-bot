@@ -5,6 +5,7 @@ import { message } from './components/ui';
 import { newChatModel, noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
 import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
+import { WorkspaceModels } from './provider-scope';
 import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
 import { canEdit, messageEdit } from './runtime/edit';
@@ -22,13 +23,15 @@ function blank(model?: ModelSummary): Draft {
 
 /** 加载本地数据后一次构建窗口快照，不以演示数据过渡。 */
 export async function boot(client: Desktop) {
-  const [prefs, current, history, models] = await Promise.all([
-    client.prefs.get(), client.workspace.current(), client.cold.listSessions(), client.cold.models(),
+  const [prefs, current, history] = await Promise.all([
+    client.prefs.get(), client.workspace.current(), client.cold.listSessions(),
   ]);
   const directories = new Set([current, ...prefs.workspaces]);
   for (const session of history) if (session.cwd) directories.add(session.cwd);
   const projects = Array.from(directories, project);
   const initial = projects.find(p => p.cwd === prefs.recentProject) ?? projects[0];
+  const models = await client.cold.models({ cwd: initial.cwd }).catch(() => []);
+  const catalogs = new WorkspaceModels(initial.cwd, models, () => useWorkbench.getState(), patch => useWorkbench.setState(patch));
   const unread = new Set(prefs.unread);
   const chats: Chat[] = history.filter(s => !prefs.hidden.includes(s.sessionPath)).map(s => ({
     ...project(s.cwd), id: s.sessionPath, path: s.sessionPath, title: prefs.titles[s.sessionPath] || s.title,
@@ -75,9 +78,7 @@ export async function boot(client: Desktop) {
         message.error(saveError);
       }
     }
-    const runtime = createRuntime(client, get, change, models => set(s => ({
-      models, welcome: { ...s.welcome, model: newChatModel(models, s.prefs.defaultModel) },
-    })), (id, title) => {
+    const runtime = createRuntime(client, get, change, catalogs, (id, title) => {
       const chat = find(id);
       if (pendingTitles.has(id) || (chat.path && get().prefs.titles[chat.path])) return;
       change(id, { title });
@@ -158,20 +159,19 @@ export async function boot(client: Desktop) {
         const chat = find(id);
         remember(chat.cwd);
         if (chat.turns || !chat.path) return;
-        const entries = await client.cold.readTranscript(chat.path).catch(() => {
+        const [entries, models] = await Promise.all([client.cold.readTranscript(chat.path).catch(() => {
           message.error('无法读取会话记录，请检查文件是否仍在原位置');
-        });
+        }), catalogs.read(chat)]);
         const current = find(id);
         if (!entries || !current || current.turns) return;
         const { draft } = current;
-        const models = get().models;
         const latest = entries.findLast(e => e.modelId || e.recording?.selection);
         const selection = latest?.recording?.selection;
         const model = latest && models.find(m => m.id === (selection?.id ?? latest.modelId) &&
           m.provider === (selection?.provider ?? latest.provider));
         const permission = entries.findLast(e => e.recording?.permission)?.recording?.permission;
         change(id, { turns: historyTurns(entries), draft: { ...draft,
-          model: draft.model ?? model ?? models[0],
+          model: draft.model ?? (latest ? model : models[0]),
           choices: { ...choicesFromHistory(entries), ...draft.choices },
           permission: permission && chat.draft.permission === draft.permission ? permission : draft.permission,
         } });
@@ -345,6 +345,11 @@ export async function boot(client: Desktop) {
     };
   });
   // 先订阅再查询；启动期间的推送比异步查询返回的快照更新。
+  const offModels = client.providers.onChange(version => void catalogs.sync(version));
+  const offScope = useWorkbench.subscribe((state, previous) => {
+    if (state.active !== previous.active || state.project !== previous.project ||
+        (!state.project.cwd && state.chats !== previous.chats)) void catalogs.sync();
+  });
   let initialForeground = true;
   const offForeground = client.window.onForeground(foreground => {
     initialForeground = false;
@@ -359,11 +364,13 @@ export async function boot(client: Desktop) {
   window.addEventListener('pagehide', () => {
     offForeground();
     offClick();
+    offModels();
+    offScope();
   }, { once: true });
   const foreground = await client.window.isForeground();
   if (initialForeground) useWorkbench.setState({ foreground });
   const state = useWorkbench.getState();
   document.documentElement.dataset.theme = state.prefs.theme;
   state.choose(state.project);
-  if (!models.length) message.warning('未找到可用模型，请先配置本机模型目录');
+  if (!models.length) message.warning('暂无可用模型，请在模型设置中添加或刷新供应商');
 }

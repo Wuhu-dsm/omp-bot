@@ -54,6 +54,8 @@ async function main(): Promise<void> {
   let seq = 0;
   let sleepMode = "";
   let cancelled = false;
+  let trustedProviders: string[] = [];
+  let modelVersion = 1;
   const job = (): SessionJobItem => ({
     ref: { sessionInstanceId: sessionInstanceId!, ownerId: "owner", jobId: "job", generation: 1 },
     type: "bash", origin: "shellChild", status: "running", queued: false, label: "fixture",
@@ -150,6 +152,7 @@ async function main(): Promise<void> {
               await waitGate("init.release");
             }
             initialized = true;
+            trustedProviders = params.trustedProviders ?? [];
             preview = undefined;
             sessionId = "mock-sess";
             sessionInstanceId = crypto.randomUUID();
@@ -263,12 +266,18 @@ async function main(): Promise<void> {
               server.close(() => process.exit(0));
             }
           })();
+        } else if (req.command === "session.invalidate_models") {
+          modelVersion++;
+          ok(undefined);
         } else if (req.command === "session.list_models") {
           send("result", {
             ok: true,
             command: req.command,
-            data: [{ provider: "mock", id: "mock-1", name: "Mock 1", reasoning: false,
-              efforts: [], speeds: [], contextWindow: 128000 }],
+            data: [{ provider: "mock", id: `mock-${modelVersion}`, name: "Mock 1", reasoning: false,
+              efforts: [], speeds: [], contextWindow: 128000 }, ...trustedProviders.map(file => ({
+                provider: path.basename(file, ".ts"), id: "plugin-model", name: "Plugin Model", reasoning: false,
+                efforts: [], speeds: [], contextWindow: 128000,
+              }))],
           }, reqId);
         } else if (req.command === "session.context_preview") {
           const data = preview && req.params?.anchorId === preview.anchorId ? { text: preview.text } : null;

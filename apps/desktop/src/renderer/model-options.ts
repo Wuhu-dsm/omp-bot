@@ -12,7 +12,7 @@ export function modelKey({ provider, id }: Identity) {
 
 /** 同一身份优先使用刷新后的摘要；不替用户切换到无关模型。 */
 export function currentModel(models: ModelSummary[], model?: ModelSummary) {
-  return model ? models.find(m => m.id === model.id && m.provider === model.provider) ?? model : models[0];
+  return model && models.find(m => m.id === model.id && m.provider === model.provider);
 }
 
 /** 历史只记选择，不复制模型目录；同一模型的后一次选择覆盖前一次。 */

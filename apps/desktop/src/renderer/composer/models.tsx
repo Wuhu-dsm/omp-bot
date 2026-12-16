@@ -44,10 +44,10 @@ export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
     kind="models" menus={menus} className={list ? 'is-list' : undefined} onOpen={() => showList(false)}
     onEscape={(event) => { if (list) { event.preventDefault(); back(); } }}
     trigger={<>
-      {model && <Mark model={model} />}<span className="cp-label">{model?.name ?? '无可用模型'}</span>
+      {model && <Mark model={model} />}<span className="cp-label">{model?.name ?? (models.length ? '请重新选择模型' : '无可用模型')}</span>
       {detail && <span className="cp-detail">{detail}</span>}<Down />
     </>}>
-    {() => list ? <ModelList models={models} current={id} back={back} choose={(next) => {
+    {close => <>{list ? <ModelList models={models} current={id} back={back} choose={(next) => {
       useWorkbench.getState().chooseModel(next);
       back();
     }} /> : model && id ? <>
@@ -60,6 +60,10 @@ export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
     </> : <>
       <p className="cp-no-effort">没有可用的当前模型</p>
       {models.length > 0 && <button type="button" id="currentModel" onClick={() => showList(true)}>选择模型<ChevronRight className="cp-icon cp-next" aria-hidden="true" /></button>}
+    </>}
+      <button type="button" id="manageProviders" onClick={() => { close(); useWorkbench.getState().show('providers'); }}>
+        管理供应商<ChevronRight className="cp-icon cp-next" aria-hidden="true" />
+      </button>
     </>}
   </Picker>;
 }

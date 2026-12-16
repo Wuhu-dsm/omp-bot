@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { Preferences, Setting } from '../model';
 import { useWorkbench } from '../store';
+import { ProviderSettings } from './provider-settings';
+import type { ProviderSettingsHandle } from './provider-settings';
 import { bindings, findSettings, preferences, settingsDestination, settingsPages } from './settings-catalog';
 import type { PreferenceKey, SettingsGroup, SettingsPage } from './settings-catalog';
 
@@ -81,6 +83,10 @@ function SettingsGroups({ groups, navigate }: {
         return <button key={item} type="button" className="settings-link" onClick={() => navigate('shortcuts', true)}>
           查看全部快捷键<ChevronRight size={15} />
         </button>;
+      case 'providers':
+        return <button key={item} type="button" className="settings-link" onClick={() => navigate('providers')}>
+          管理供应商<ChevronRight size={15} />
+        </button>;
       default: {
         const { label, keys } = bindings[item];
         return <div key={item} className="settings-row settings-binding" tabIndex={-1}>
@@ -106,14 +112,16 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
   const input = useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const providers = useRef<ProviderSettingsHandle>(null);
   const composing = useRef(false);
   const category = settingsPages[page];
+  const providerPage = page === 'providers' && !query;
   const groups = useMemo(() => query ? findSettings(query) : category.groups, [query, category]);
   const count = groups.reduce((sum, group) => sum + group.items.length, 0);
 
   function locate(name?: PreferenceKey) {
     const target = list.current?.querySelector<HTMLElement>(name ? `input[name="${name}"]:checked`
-      : 'input:checked, .settings-binding, .settings-demo, .settings-reset');
+      : 'input:checked, .settings-binding, .settings-demo, .settings-link, .settings-reset');
     if (!target) return;
     target.focus({ preventScroll: true, focusVisible: true });
     (target.closest('.settings-row, label') ?? target).scrollIntoView({ block: 'nearest' });
@@ -142,6 +150,7 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented) return;
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
       if (event.key === 'Escape') event.preventDefault();
       return;
@@ -153,6 +162,8 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
     } else if (event.key === 'Escape' && text) {
       event.preventDefault();
       clear();
+    } else if (event.key === 'Escape' && providers.current?.back()) {
+      event.preventDefault();
     } else if (event.target === input.current && event.key === 'Enter') {
       event.preventDefault();
       locate();
@@ -186,7 +197,7 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
     </aside>
     <div className="settings-main">
       {saveError && <div className="settings-warning" role="status"><CircleAlert size={16} />{saveError}</div>}
-      <div className="settings-scroll" ref={scroll}>
+      {providerPage ? <ProviderSettings ref={providers} /> : <div className="settings-scroll" ref={scroll}>
         <div className="settings-content">
           <header><h2>{query ? '搜索结果' : category.title}</h2>
             <p aria-live="polite">{!query ? category.summary : count ? `找到 ${count} 项相关设置` : '没有匹配的设置，试试其他关键词。'}</p>
@@ -196,7 +207,7 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
               : <button type="button" className="settings-reset" onClick={clear}>清除搜索</button>}
           </div>
         </div>
-      </div>
+      </div>}
     </div>
     <button type="button" className="settings-close" aria-label="关闭设置" title="关闭设置"
       onClick={() => show()}><X size={21} /></button>

@@ -7,6 +7,7 @@ export {
   isProcessAlive,
   normalizeLockPath,
   spawnManagedWorker,
+  reapManagedWorker,
   stopManagedWorker,
   type RunningWorker,
   type SpawnWorkerInput,
