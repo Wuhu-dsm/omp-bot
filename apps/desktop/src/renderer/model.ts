@@ -1,6 +1,6 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
 import type { FileReference } from '../shared/file-reference';
-import type { AnswerRow, ModelSummary, SessionInitParams, SessionPromptParams, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
+import type { AnswerRow, MessageEndPayload, ModelSummary, SessionInitParams, SessionPromptParams, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
@@ -88,10 +88,20 @@ export interface Turn {
   /** 当前消息在连续正文中的起始偏移。 */ messageOffset?: number;
   /** 本轮累计收到的有效工具终态数。 */ completions?: number;
   /** 终态提示。 */ error?: string;
-  /** 本轮真实用量。 */ usage?: { /** 输入词元。 */ input: number; /** 输出词元。 */ output: number; /** 美元估计。 */ cost?: number };
+  /** 本轮已知用量，耗时只累加 SDK 消息的模型请求耗时。 */ usage?: MessageEndPayload['usage'];
+  /** 当前模型请求未结算，或本轮有消息没有可靠词元数。 */ usageCoverage?: 'pending' | 'incomplete';
   /** 窗口内的评价。 */ vote?: 'up' | 'down';
   /** 按块序号保存的独立问答评价。 */ answerVotes?: Record<number, 'up' | 'down' | undefined>;
 }
+/** 本轮平均生成速度；沿用 SDK 的 100 毫秒统计下限，不使用整轮墙钟。 */
+export function generationRate(turn: Turn): number | undefined {
+  if (turn.usageCoverage || !turn.usage) return;
+  const { output, durationMs } = turn.usage;
+  if (!Number.isSafeInteger(output) || output <= 0 || durationMs === undefined ||
+    !Number.isFinite(durationMs) || durationMs < 100) return;
+  return output * 1000 / durationMs;
+}
+
 export interface Chat extends Project {
   /** 会话标识。 */ id: string;
   /** 显示标题。 */ title: string;

@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
 import { setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { DesktopRecording, branchSession } from "./desktop-history.ts";
+import type { ReadContextPreview } from "./context-preview.ts";
 import {
   ModelRegistry,
   SessionManager,
@@ -14,6 +15,7 @@ import {
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
 import type {
+  ContextPreviewPage,
   ModelSummary,
   SessionInitParams,
   SessionPromptParams,
@@ -62,6 +64,8 @@ export class OmpSdkAdapter implements SdkSessionController {
   private events: SessionEvents | undefined;
   /** 仅桌面主请求拥有记录，插话与答复归入同一轮。 */
   private recording?: DesktopRecording;
+  /** 最近已结算的上下文预览；重新初始化或销毁时丢弃。 */
+  private readContext?: ReadContextPreview;
   /** 正在交付的首条消息或运行等候；排队消息不拥有此标志。 */
   private primary: Promise<void> | undefined;
   /** 阻止跨过模型切换、会话切换和停止边界投递新消息。 */
@@ -77,9 +81,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (config.agentDir) setAgentDir(config.agentDir);
   }
 
-  public async initSession(
-    params: SessionInitParams,
-  ): Promise<SessionStateSnapshot> {
+  public async initSession(params: SessionInitParams): Promise<SessionStateSnapshot> {
     if (this.primary || this.events?.active || this.stopping) {
       throw new Error("请先停止运行中的会话");
     }
@@ -160,9 +162,7 @@ export class OmpSdkAdapter implements SdkSessionController {
       cacheWarming: "off",
     });
 
-    if (deferRefresh) {
-      modelRegistry.refreshInBackground("online-if-uncached");
-    }
+    if (deferRefresh) modelRegistry.refreshInBackground("online-if-uncached");
 
     const session = created.session;
     const ui = createProtocolUiContext(async (request, signal) => {
@@ -203,7 +203,6 @@ export class OmpSdkAdapter implements SdkSessionController {
       this.config.onEvent({ type: "session_title", message: redactSdkText(title, session) });
     });
     this.unsubscribe = () => { unsubscribeTitle(); unsubscribeEvents(); };
-
     return this.getState();
   }
 
@@ -293,8 +292,9 @@ export class OmpSdkAdapter implements SdkSessionController {
             if (this.stopping) await session.waitForIdle();
             const end = await recording.finish(generation !== this.generation);
             if (end) {
+              if (this.session === session && end.event.settlement) this.readContext = end.preview;
               this.eventCount++;
-              this.config.onEvent(end);
+              this.config.onEvent(end.event);
             }
           }
         } catch (error) {
@@ -326,6 +326,11 @@ export class OmpSdkAdapter implements SdkSessionController {
     } finally {
       if (this.stopping === stop) this.stopping = undefined;
     }
+  }
+
+  /** 仅查询当前会话已经结算的快照，不调用 SDK 的提示词或文件接口。 */
+  public previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null {
+    return this.readContext?.(query) ?? null;
   }
 
   public getState(): SessionStateSnapshot {
@@ -375,6 +380,7 @@ export class OmpSdkAdapter implements SdkSessionController {
 
   public async dispose(): Promise<void> {
     this.generation++;
+    this.readContext = undefined;
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;

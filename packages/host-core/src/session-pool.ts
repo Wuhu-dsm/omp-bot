@@ -1,6 +1,8 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import type {
+  ContextPreviewPage,
+  ContextPreviewQuery,
   EventBody,
   ModelSummary,
   SessionInitParams,
@@ -9,6 +11,7 @@ import type {
   UiRequestBody,
   UiResponseBody,
 } from "@omp-bot/protocol";
+import { readLiveContextPreview } from "./context-preview.ts";
 import {
   PoolCoordinationState,
   createInitialTabSlot,
@@ -51,7 +54,7 @@ export class SessionProcessPool {
   /** 控制面事件监听集合。 */
   private readonly listeners = new Set<(event: HostControlEvent) => void>();
   /** 空闲自动休眠定时器。 */
-  private readonly idleTimer: ReturnType<typeof setInterval> | null;
+  private readonly idleTimer?: ReturnType<typeof setInterval>;
 
   public constructor(config: WorkerLaunchConfig) {
     this.config = config;
@@ -60,23 +63,16 @@ export class SessionProcessPool {
     if (idleSleepMs > 0) {
       this.idleTimer = setInterval(() => void this.sweepIdleTabs(idleSleepMs), checkMs);
       this.idleTimer.unref?.();
-    } else {
-      this.idleTimer = null;
     }
   }
 
   /** 注册一个新 Tab 槽位（默认 deferStart=true，不立即拉起 Worker）。 */
   public registerTab(input: RegisterTabInput): TabDescriptor {
     const tabId = input.tabId?.trim() || `tab-${crypto.randomUUID().slice(0, 8)}`;
-    if (this.tabs.has(tabId)) {
-      throw new HostError("COMMAND_FAILED", `Tab 已存在：${tabId}`, { tabId });
-    }
+    if (this.tabs.has(tabId)) throw new HostError("COMMAND_FAILED", `Tab 已存在：${tabId}`, { tabId });
     const cwd = path.resolve(input.cwd);
     const sessionPath = input.sessionPath ? path.resolve(input.sessionPath) : null;
-    if (sessionPath) {
-      this.guards.claimSessionOwner(tabId, sessionPath);
-    }
-
+    if (sessionPath) this.guards.claimSessionOwner(tabId, sessionPath);
     const slot = createInitialTabSlot(tabId, cwd, sessionPath);
     this.tabs.set(tabId, slot);
     const snapshot = toTabDescriptor(slot);
@@ -154,6 +150,7 @@ export class SessionProcessPool {
         "session.init",
         params as unknown as Record<string, unknown>,
       );
+      slot.previewAnchor = undefined;
       slot.ephemeral = !state.sessionFile && params.ephemeral !== false;
       slot.lastInitParams = { ...params };
       this.bindSessionFile(slot, state.sessionFile);
@@ -201,12 +198,15 @@ export class SessionProcessPool {
     return worker.client.call<ModelSummary[]>("session.list_models");
   }
 
+  /** 不访问冷历史，也不为预览激活 Tab。 */
+  public previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null> {
+    return readLiveContextPreview(this.tabs.get(tabId), query);
+  }
+
   /** F-UI-ORIGIN：将 UI 交互答复精准回发给原 Tab 及原纪元 Worker。 */
   public respondUi(requestId: string, response: UiResponseBody): boolean {
     const origin = this.guards.takeUiOrigin(requestId);
-    if (!origin) {
-      return false;
-    }
+    if (!origin) return false;
     const slot = this.tabs.get(origin.tabId);
     if (!slot?.worker || slot.runtimeEpoch !== origin.runtimeEpoch || slot.status !== "ready") {
       return false;
@@ -223,9 +223,7 @@ export class SessionProcessPool {
 
   /** 停止巡检定时器并优雅关闭全部活跃 Worker。 */
   public async dispose(): Promise<void> {
-    if (this.idleTimer) {
-      clearInterval(this.idleTimer);
-    }
+    clearInterval(this.idleTimer);
     await Promise.all(Array.from(this.tabs.keys(), (id) => this.closeTab(id)));
     this.guards.clearAll();
   }
@@ -235,12 +233,8 @@ export class SessionProcessPool {
     slot: TabSlot,
     autoRestoreSession: boolean,
   ): Promise<RunningWorker> {
-    if (slot.worker && slot.status === "ready") {
-      return slot.worker;
-    }
-    if (slot.startingPromise) {
-      return slot.startingPromise;
-    }
+    if (slot.worker && slot.status === "ready") return slot.worker;
+    if (slot.startingPromise) return slot.startingPromise;
     const limit = this.config.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS;
     if (limit > 0 && this.getActiveWorkerCount() >= limit) {
       const victim = pickLruIdleCandidate(this.tabs.values(), slot.tabId, this.guards);
@@ -252,6 +246,7 @@ export class SessionProcessPool {
     slot.runtimeEpoch += 1;
     const epoch = slot.runtimeEpoch;
     slot.status = "starting";
+    slot.previewAnchor = undefined;
     this.emitTabStatus(slot);
 
     const startPromise = this.launchAndRestore(slot, epoch, autoRestoreSession);
@@ -326,14 +321,13 @@ export class SessionProcessPool {
 
   /** 转发 Worker 实时事件并维护流式状态标记。 */
   private handleWorkerEvent(slot: TabSlot, epoch: number, event: EventBody): void {
-    if (slot.runtimeEpoch !== epoch) {
-      return;
-    }
+    if (slot.runtimeEpoch !== epoch) return;
     // 拟题可以晚于对话结束，不应延长空闲内核的生命周期。
     if (event.type !== "session_title") slot.lastActiveAt = Date.now();
     if (event.type === "agent_start") {
       slot.isStreaming = true;
     } else if (event.type === "agent_end") {
+      if (event.settlement) slot.previewAnchor = event.settlement.anchorId;
       slot.isStreaming = false;
       this.guards.clearTabUiOrigins(slot.tabId);
     }

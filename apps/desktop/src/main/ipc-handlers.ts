@@ -169,6 +169,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       sendPrompt: async (id, params) => { await host.sendPrompt(id, params); },
       abortSession: async id => { await host.abortSession(id); },
       listModels: id => host.listModels(id),
+      previewContext: (id, query) => host.previewContext(id, query),
       respondUi: async (id, epoch, requestId, response) => {
         const route = awaiting.get(requestId);
         if (route?.tabId !== id || route.epoch !== epoch) return false;

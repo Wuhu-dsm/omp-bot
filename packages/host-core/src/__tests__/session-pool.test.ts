@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { ContextPreviewQuery } from "@omp-bot/protocol";
 import { createHostControlFacade } from "../host-facade.ts";
 import { forceKillProcessTree, isProcessAlive } from "../process-tree.ts";
 import { HostError, type HostControlEvent } from "../types.ts";
@@ -12,6 +13,44 @@ const MOCK_WORKER_SCRIPT = path.resolve(
 );
 
 describe("SessionProcessPool 控制面核心能力", () => {
+  it("上下文预览不唤醒冷会话，不串 Tab，也不交付新结算后的旧回执", async () => {
+    const facade = createHostControlFacade({
+      workerExecutable: process.execPath,
+      workerPrefixArgs: [MOCK_WORKER_SCRIPT],
+      idleSleepMs: 0,
+    });
+    const query: ContextPreviewQuery = { anchorId: "settled-甲", category: "assistant-messages", entry: 0, offset: 0 };
+    try {
+      facade.registerTab({ tabId: "a", cwd: os.tmpdir() });
+      facade.registerTab({ tabId: "b", cwd: os.tmpdir() });
+      expect(await facade.previewContext("a", query)).toBeNull();
+      expect(await facade.previewContext("missing", query)).toBeNull();
+      expect(facade.getActiveWorkerCount()).toBe(0);
+      await facade.initSession("a", { ephemeral: true });
+      await facade.sendPrompt("a", { message: "甲", startedAt: Date.now() });
+      expect(await facade.previewContext("a", query)).toEqual({ text: "甲" });
+      expect(await facade.previewContext("a", { ...query, offset: -1 })).toBeNull();
+      expect(await facade.previewContext("a", { ...query, category: "__proto__" as ContextPreviewQuery["category"] })).toBeNull();
+      expect(await facade.previewContext("a", { ...query, entry: 0.25 })).toBeNull();
+      await facade.initSession("b", { ephemeral: true });
+      await facade.sendPrompt("b", { message: "乙", startedAt: Date.now() });
+      expect(await facade.previewContext("b", query)).toBeNull();
+
+      const late = facade.previewContext("a", { ...query, offset: 1 });
+      await facade.sendPrompt("a", { message: "丙", startedAt: Date.now() });
+      expect(await late).toBeNull();
+      const latest = { ...query, anchorId: "settled-丙" };
+      expect(await facade.previewContext("a", latest)).toEqual({ text: "丙" });
+      await facade.sleepTab("a");
+      expect(await facade.previewContext("a", latest)).toBeNull();
+      expect(facade.getActiveWorkerCount()).toBe(1);
+      await facade.activateTab("a");
+      expect(await facade.previewContext("a", latest)).toBeNull();
+    } finally {
+      await facade.dispose();
+    }
+  });
+
   it("握手尚未完成时退出也回收正在启动的内核", async () => {
     const facade = createHostControlFacade({
       workerExecutable: process.execPath,

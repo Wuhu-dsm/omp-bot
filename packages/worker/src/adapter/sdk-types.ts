@@ -1,4 +1,5 @@
 import type {
+  ContextPreviewPage,
   EventBody,
   ModelSummary,
   SessionInitParams,
@@ -32,6 +33,8 @@ export interface SdkSessionController {
   getState(): SessionStateSnapshot;
   /** 返回当前可用的模型摘要列表。 */
   listModels(): Promise<ModelSummary[]>;
+  /** 从最近已结算的上下文查询脱敏分页，不唤醒会话。 */
+  previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null;
   /** 释放底层会话与相关后台资源。 */
   dispose(): Promise<void>;
 }

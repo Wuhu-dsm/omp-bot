@@ -6,6 +6,9 @@ import type { UiRequestBody } from "@omp-bot/protocol";
 import { SessionEvents } from "../adapter/session-events.ts";
 import { createProtocolUiContext } from "../adapter/ui-bridge.ts";
 
+type Update = Extract<Parameters<SessionEvents["map"]>[0], { type: "message_update" }>;
+type AssistantMessage = Extract<Update["assistantMessageEvent"], { type: "thinking_start" }>["partial"];
+
 function inTemp(run: (cwd: string) => void): void {
   const cwd = mkdtempSync(join(tmpdir(), "omp-worker-"));
   try { run(cwd); } finally { rmSync(cwd, { recursive: true, force: true }); }
@@ -17,15 +20,13 @@ describe("SDK 桌面投影", () => {
     const thought = { type: "thinking" as const, thinking: "公开摘要", thinkingSignature: "内部签名" };
     const hidden = { type: "redactedThinking" as const, data: "不可见密文" };
     const narration = { ...thought, thinking: "用户说明", narration: true };
-    type Update = Extract<Parameters<SessionEvents["map"]>[0], { type: "message_update" }>;
-    type Message = Extract<Update["assistantMessageEvent"], { type: "thinking_start" }>["partial"];
-    const message: Message = {
+    const message: AssistantMessage = {
       role: "assistant", content: [hidden, thought, narration], api: "openai-responses", provider: "openai",
-      model: "fixture", stopReason: "stop", timestamp: 1,
+      model: "fixture", stopReason: "stop", timestamp: 1, duration: 63.5,
       usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
     };
-    const frame = (type: "thinking_start" | "thinking_end", block: Message["content"][number], content = "") => {
+    const frame = (type: "thinking_start" | "thinking_end", block: AssistantMessage["content"][number], content = "") => {
       const partial = { ...message, content: [hidden, block] };
       return api.map({ type: "message_update", message: partial, assistantMessageEvent: { type, partial, contentIndex: 1, content } });
     };
@@ -36,8 +37,26 @@ describe("SDK 桌面投影", () => {
     expect(late).toMatchObject({ deltaKind: "thinking_end", thinkingSummary: true, thinkingId: 1, delta: "公开摘要" });
     expect(frame("thinking_end", narration)).toMatchObject({ deltaKind: "text", delta: "用户说明" });
     const end = api.map({ type: "message_end", message });
-    expect(end?.payload).toMatchObject({ text: "用户说明", usage: { input: 1, output: 2 } });
+    expect(end?.payload).toMatchObject({ text: "用户说明", usage: { input: 1, output: 2, durationMs: 63.5 } });
     expect(JSON.stringify([late, end])).not.toMatch(/内部签名|不可见密文/);
+  });
+
+  it("纯工具消息保留模型耗时，不能用首字耗时或完成时间代替缺失计量", () => {
+    const api = new SessionEvents(".");
+    const message: AssistantMessage = {
+      role: "assistant", content: [{ type: "toolCall", id: "a", name: "read", arguments: {} }],
+      api: "openai-responses", provider: "openai", model: "fixture", stopReason: "toolUse",
+      timestamp: 1000, completedAt: 8000, ttft: 200, duration: 45.5,
+      usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    };
+    const project = (duration?: number, output = message.usage.output) => api.map({ type: "message_end",
+      message: { ...message, duration, usage: { ...message.usage, output } } })?.payload;
+    expect(project(message.duration)).toEqual({ text: "", usage: { input: 10, output: 2, durationMs: 45.5, cost: 0 } });
+    for (const duration of [undefined, 0, -10, Infinity, NaN]) {
+      expect(project(duration)).toEqual({ text: "", usage: { input: 10, output: 2, cost: 0 } });
+    }
+    expect(project(message.duration, -1)).toEqual({ text: "" });
   });
 
   it("用实际选择值、隐藏字段和自填答案提交 SDK 表单", async () => {

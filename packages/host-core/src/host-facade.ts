@@ -75,6 +75,7 @@ export function createHostControlFacade(
     listModels(tabId: string): Promise<ModelSummary[]> {
       return pool.listModels(tabId);
     },
+    previewContext: (tabId, query) => pool.previewContext(tabId, query),
     respondUi(requestId: string, response: UiResponseBody): boolean {
       return pool.respondUi(requestId, response);
     },

@@ -8,6 +8,7 @@ import { openWindow, send, settled, assertFlow } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { offline } from './offline.mjs';
 import { addColdProject, coldNavigation } from './navigation.mjs';
+import { checkGrid, checkTimer, compareRate, inspectEntries, narrowUsage, windowStats } from './usage.mjs';
 
 const live = process.argv.includes('--live');
 const root = await mkdtemp(join(tmpdir(), 'omp-desktop-'));
@@ -21,6 +22,7 @@ const files = ['probe.txt', 'second.txt'];
 let stub;
 let streamed;
 let metrics;
+let continuedMetrics;
 let rendered;
 let context;
 let contextText;
@@ -76,16 +78,24 @@ async function defaultModel({ page, shot }, name) {
 }
 
 /** 核对视图、Worker 和 SDK 落盘记录，报告只保留用量数字。 */
-async function windowUsage({ page, shot }, name) {
+async function windowUsage(win, name, mode) {
+  const { page, shot } = win;
   await page.locator('#contextTrigger').click();
   const panel = page.locator('.cp-usage');
-  const text = await panel.innerText();
+  const text = await windowStats(panel);
+  await checkGrid(panel, context);
   assert.ok(text.includes(`${context.tokens.toLocaleString('zh-CN')} / ${context.contextWindow.toLocaleString('zh-CN')}`));
   for (const [id, tokens] of Object.entries(context.categories)) {
     if (tokens > 0) assert.equal(await panel.locator(`[data-segment="${id}"] td`).first().innerText(), tokens.toLocaleString('zh-CN'));
   }
   assert.ok(text.includes('上轮缓存命中') && text.includes('会话缓存命中'));
   await shot(name);
+  if (mode === 'preview') await inspectEntries(win, ids);
+  if (mode === 'cold') {
+    assert.equal(await panel.locator('button, [data-openable]').count(), 0);
+    await panel.getByText('会话未运行，仅显示统计').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.ompDesktop.host.listTabs()), []);
+  }
   await page.keyboard.press('Escape');
   return text;
 }
@@ -121,6 +131,7 @@ async function real(win) {
   await send(page, prompt);
   const working = page.locator('.stream-turn[data-stage=work] .stream-waiting');
   await working.getByText('工作中', { exact: true }).waitFor();
+  await checkTimer(working.getByText('工作中', { exact: true }));
   await shot('working', true);
   // 取真实增量已经呈现、尚未结算的一帧，不能把一次性渲染当作流式输出。
   const partial = await page.waitForFunction(() => {
@@ -147,7 +158,7 @@ async function real(win) {
   await shot('answer');
   assert.equal(await working.count(), 0);
   context = events.findLast(e => e.event?.type === 'agent_end').event.settlement.context;
-  contextText = await windowUsage(win, 'context-dark');
+  contextText = await windowUsage(win, 'context-dark', 'preview');
   rendered = await visibleReply(page);
   const text = rendered.text.join('');
   assert.ok(text.length > (await partial.jsonValue()).length, '生成截图应早于最终正文');
@@ -175,6 +186,7 @@ async function real(win) {
   await page.locator('.pv-close').click();
   await page.locator('#themeToggleBtn').click();
   await shot('answer-light');
+  await narrowUsage(win);
   // 在已有会话里切换，再打开同项目欢迎页，不能沿用旧的欢迎草稿模型。
   await page.locator('#modelTrigger').click();
   await page.locator('#currentModel').click();
@@ -232,7 +244,7 @@ async function reopen(win, sessionPath) {
     assert.equal(entries.filter(e => e.role === 'assistant').map(e => e.text).join(''), streamed, '冷读原文与增量不符');
     assert.deepEqual(await visibleReply(page), rendered);
     assert.equal(await page.locator('.stream-metrics').innerText(), metrics);
-    assert.equal(await windowUsage(win, 'context-reopened-light'), contextText);
+    assert.equal(await windowUsage(win, 'context-reopened-light', 'cold'), contextText);
     await send(page, '请仅依据刚才的对话，不使用工具。原样输出下面一行 Markdown，只有末尾的问号替换成第一个文件的完整校验值：\n分支 `origin/dev`，目录 `D:\\AI-STUDY\\omp-bot`，文件 `probe.txt`，校验值 ?');
     await settled(page, ids[0], 90000);
     assert.equal(await page.locator('.stream-error').count(), 0);
@@ -247,6 +259,7 @@ async function reopen(win, sessionPath) {
     await page.locator('.pv-close').click();
     context = win.events.findLast(e => e.event?.type === 'agent_end').event.settlement.context;
     await windowUsage(win, 'context-continued');
+    continuedMetrics = await page.locator('.stream-turn[data-latest] .stream-metrics').innerText();
   } else {
     stub.queue.push({ parts: ['冷读续写完成'] });
     await send(page, '继续上一段对话', 'Control+Enter');
@@ -265,6 +278,7 @@ try {
     assert.equal(assistant.at(-1).model, model);
     assert.equal(assistant.at(-1).provider, provider);
     compareUsage(assistant);
+    first.report.generation = compareRate(assistant, metrics);
     const reply = assistant.at(-1).content.filter(block => block.type === 'text').map(block => block.text).join('');
     assert.ok(ids.every(value => reply.includes(value)));
     const persisted = assistant.flatMap(m => m.content.filter(b => b.type === 'text').map(b => b.text)).join('');
@@ -281,8 +295,10 @@ try {
   assert.ok(current.slice(previous.length).includes(live ? ids[0] : '冷读续写完成'));
   const proof = { ...first.report, coldWorkers: 0, sameFile: true, persisted: true, remainingWorkers: 0, pageErrors: 0 };
   if (live) {
-    compareUsage(current.trim().split(/\r?\n/).map(line => JSON.parse(line).message).filter(m => m?.role === 'assistant'));
-    Object.assign(proof, { continuedContext: context, defaultAfterRestart: true, prosePreview: files[0] });
+    const messages = current.trim().split(/\r?\n/).map(line => JSON.parse(line).message).filter(m => m?.role === 'assistant');
+    compareUsage(messages);
+    const continuedGeneration = compareRate(messages.slice(assistant.length), continuedMetrics);
+    Object.assign(proof, { continuedContext: context, continuedGeneration, defaultAfterRestart: true, prosePreview: files[0] });
   }
   await rm(join(output, 'failure.png'), { force: true });
   await writeFile(join(output, 'result.json'), JSON.stringify(proof, null, 2));

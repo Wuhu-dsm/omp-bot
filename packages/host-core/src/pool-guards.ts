@@ -13,6 +13,8 @@ export interface TabSlot {
   status: TabStatus;
   /** 单调递增运行时纪元。 */
   runtimeEpoch: number;
+  /** 本内核最近一次已广播的结算锚点，不保留预览内容。 */
+  previewAnchor?: string;
   /** 当前绑定的持久化会话路径（未落盘或内存态时可为 null）。 */
   sessionPath: string | null;
   /** 是否为显式内存会话。 */

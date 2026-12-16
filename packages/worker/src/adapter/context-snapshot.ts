@@ -3,6 +3,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { buildSessionContextView } from "@oh-my-pi/pi-coding-agent/session/context-view";
 import type { ContextViewData } from "@oh-my-pi/pi-coding-agent/session/context-view-model";
 import type { CacheUsage, ContextCategory, ContextSnapshot } from "@omp-bot/protocol";
+import { createContextPreview } from "./context-preview.ts";
 
 /** 与 /context 一样按最大余数法分摊已用量；不引入终端面板及其渲染依赖。 */
 function allocate(categories: ContextViewData["categories"], used: number) {
@@ -41,14 +42,15 @@ function cacheUsage(session: AgentSession, anchorId: string) {
   return { lastCache, sessionCache: total > 0 ? { read, total } : undefined };
 }
 
-/** 复用 OMP 的消息回放权重和窗口口径，视图条目及其原文不离开 Worker。 */
-export function contextSnapshot(session: AgentSession, anchorId: string): ContextSnapshot | undefined {
+/** 只采样一次，结算统计与内核内的预览使用同一份视图。 */
+export function contextSnapshot(session: AgentSession, anchorId: string) {
   const model = session.model;
   if (!model) return;
   const { breakdown, categories } = buildSessionContextView(session);
-  return {
+  const context: ContextSnapshot = {
     provider: model.provider, modelId: model.id, tokens: breakdown.usedTokens, contextWindow: breakdown.contextWindow,
     categories: allocate(categories, breakdown.usedTokens), reserve: breakdown.autoCompactBufferTokens,
     compactions: session.sessionManager.getCompactionCount(), ...cacheUsage(session, anchorId),
   };
+  return { context, preview: createContextPreview(anchorId, categories, session) };
 }

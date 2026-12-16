@@ -225,6 +225,7 @@ export class WorkerPipeServer {
         "session.abort",
         "session.get_state",
         "session.list_models",
+        "session.context_preview",
         "runtime.shutdown",
       ],
     };

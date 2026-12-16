@@ -86,6 +86,7 @@ export type WorkerCommandName =
   | "session.abort"
   | "session.get_state"
   | "session.list_models"
+  | "session.context_preview"
   | "runtime.shutdown";
 
 /** 初始化会话命令参数。 */
@@ -214,6 +215,8 @@ export interface MessageEndPayload {
     input: number;
     /** 输出词元数。 */
     output: number;
+    /** SDK 记录的本次模型请求耗时（毫秒），不含工具执行和等待审批。 */
+    durationMs?: number;
     /** SDK 报告的美元费用。 */
     cost?: number;
   };

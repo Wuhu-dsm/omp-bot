@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { summaryFrames } from './summary-frames.mjs';
+import { checkTimer } from './usage.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-stream-'));
 const workspace = join(root, '验收项目');
@@ -65,6 +66,7 @@ async function active(win) {
   const label = waiting.getByText('工作中', { exact: true });
   await label.waitFor();
   assert.equal(await waiting.locator('time').count(), 1);
+  await checkTimer(label);
   assert.ok(await label.evaluate(el => el.getAnimations().some(a => a.playState === 'running')));
   await shot('working', true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -82,6 +84,7 @@ async function active(win) {
   await rows.first().waitFor();
   const title = turn.locator('.mixed-title');
   assert.equal(await title.locator('span').innerText(), '思考中');
+  await checkTimer(title.locator('span'));
   assert.equal(await title.locator('time').count(), 1);
   assert.equal(await thinking.locator('time').count(), 1);
   assert.equal(await thinking.getAttribute('aria-expanded'), 'false');

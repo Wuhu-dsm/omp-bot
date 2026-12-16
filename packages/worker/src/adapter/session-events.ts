@@ -154,9 +154,11 @@ export class SessionEvents {
         if (message.role !== "assistant" && message.role !== "user") return undefined;
         const payload: MessageEndPayload = { text: sanitize(textContent(message.content) ?? "") };
         if (message.role === "assistant") {
-          const { usage, stopReason, errorMessage } = message;
-          if (usage && Number.isFinite(usage.input) && Number.isFinite(usage.output)) {
+          const { usage, duration, stopReason, errorMessage } = message;
+          if (usage && Number.isSafeInteger(usage.input) && usage.input >= 0 &&
+            Number.isSafeInteger(usage.output) && usage.output >= 0) {
             payload.usage = { input: usage.input, output: usage.output,
+              ...(typeof duration === "number" && Number.isFinite(duration) && duration > 0 && { durationMs: duration }),
               cost: Number.isFinite(usage.cost?.total) ? usage.cost.total : undefined };
           }
           if (stopReason === "error") payload.error = assistantError(errorMessage, sanitize);

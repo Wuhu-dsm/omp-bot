@@ -5,6 +5,36 @@ import * as path from "node:path";
 import { ColdReadService } from "../cold-read.ts";
 
 describe("ColdReadService 冷态历史读取与精准检索", () => {
+  it("只使用助手消息的 SDK 耗时，保留无正文和缺失计量的助手消息", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cold-duration-"));
+    try {
+      const file = path.join(root, "duration.jsonl");
+      const usage = { input: 12, output: 3, cost: { total: 0.01 } };
+      const assistant = { role: "assistant", usage, timestamp: 1000, completedAt: 7000, ttft: 200 };
+      const messages = [
+        { role: "user", content: "查看文件", usage, duration: 700 },
+        { ...assistant, content: [{ type: "toolCall", id: "a", name: "read", arguments: {} }], duration: 48.5 },
+        { role: "toolResult", toolCallId: "a", duration: 2000, usage },
+        { ...assistant, content: "部分内容", stopReason: "aborted", duration: 680 },
+        { ...assistant, content: "无耗时", duration: -100 },
+        { ...assistant, content: "耗时不是数字", duration: "500" },
+        { ...assistant, content: "", duration: 500, usage: { ...usage, output: null } },
+      ];
+      await fs.writeFile(file, messages.map(message => JSON.stringify({ type: "message", message })).join("\n"));
+      const entries = await new ColdReadService(root).readTranscript(file);
+      expect(entries.map(({ text, outcome, usage }) => [text, outcome, usage])).toEqual([
+        ["查看文件", undefined, undefined],
+        ["", undefined, { input: 12, output: 3, cost: 0.01, durationMs: 48.5 }],
+        ["部分内容", "aborted", { input: 12, output: 3, cost: 0.01, durationMs: 680 }],
+        ["无耗时", undefined, { input: 12, output: 3, cost: 0.01 }],
+        ["耗时不是数字", undefined, { input: 12, output: 3, cost: 0.01 }],
+        ["", undefined, undefined],
+      ]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("旧版 Read 只按同轮调用 ID 恢复已有图片，不跨轮套用或暴露原始消息", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-read-image-"));
     try {

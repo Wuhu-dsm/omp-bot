@@ -2,6 +2,27 @@
 export type ContextCategory = "system-prompt" | "instruction-files" | "skills" | "built-in-tools" | "custom-tools"
   | "user-messages" | "assistant-messages" | "assistant-thinking" | "tool-calls" | "tool-output";
 
+/** 仅读取仍驻留在本会话内核中的上一轮快照。 */
+export interface ContextPreviewQuery {
+  /** 结算锚点，过期时不替换为其他轮次。 */ anchorId: string;
+  /** 对应概览中的分类。 */ category: ContextCategory;
+  /** 类内条目下标；不指定时列出条目摘要。 */ entry?: number;
+  /** 列表的起始下标或脱敏正文的 UTF-16 偏移。 */ offset: number;
+}
+
+/** 只经主动查询传递，不属于可持久化的结算事件。 */
+export type ContextPreviewPage = {
+  /** 本页条目，按 SDK 顺序。 */ entries: {
+    /** 条目标题。 */ label: string;
+    /** 分摊前的独立词元估算，共享计量时省略。 */ tokens?: number;
+    /** 脱敏文本的开头。 */ preview: string;
+  }[];
+  /** 本类条目总数。 */ total: number;
+} | {
+  /** 本页脱敏纯文本。 */ text: string;
+  /** 还有正文时下一页的起始偏移。 */ next?: number;
+};
+
 /** 按词元加权的输入缓存命中率，分母不含模型输出。 */
 export interface CacheUsage {
   /** 从缓存中读取的词元数。 */ read: number;

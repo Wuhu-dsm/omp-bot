@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { historyTurns, reduceEvents } from './reduce';
-import type { Turn } from '../model';
+import { generationRate, type Turn } from '../model';
 
 const first: Turn = { id: 'r', user: '看看这个项目', started: 100, blocks: [] };
 
@@ -163,6 +163,88 @@ test('上游重试成功后不再显示中间失败提示', () => {
   ], 300);
   expect(retried.error).toBeUndefined();
   expect(retried.blocks).toEqual([{ kind: 'text', text: '已恢复' }]);
+});
+
+test('实时与冷读的平均速度含无正文的工具调用和重试，只计模型时间', () => {
+  const tool = { input: 10, output: 4, durationMs: 62.5, cost: 0.01 };
+  const rejection = { input: 0, output: 0, durationMs: 900, cost: 0 };
+  const retry = { input: 30, output: 0, durationMs: 40, cost: 0.02 };
+  const reply = { input: 40, output: 21, durationMs: 397.5, cost: 0.03 };
+  const start = { type: 'tool_start', toolName: 'read', toolCallId: 'a' } as const;
+  const end = { type: 'tool_end', toolName: 'read', toolCallId: 'a' } as const;
+  const active = reduceEvents(first, [
+    { type: 'message_end', role: 'assistant', payload: { text: '', usage: tool } }, start,
+  ], 200);
+  const live = reduceEvents(active, [
+    end, { type: 'turn_end' },
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_end', role: 'assistant', payload: { error: '无计量的拒绝' } },
+    { type: 'message_end', role: 'assistant', payload: { error: '未计费的拒绝', usage: rejection } },
+    { type: 'message_end', role: 'assistant', payload: { error: '连接中断', usage: retry } },
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_end', role: 'assistant', payload: { text: '已恢复', usage: reply } },
+    { type: 'agent_end' },
+  ], 40_100);
+  const [cold] = historyTurns([
+    { role: 'user', text: first.user, messageCount: 6, recording: { anchorId: 'r', started: 100, ended: 40_100,
+      activities: [{ at: 200, after: 0, event: start }, { at: 39_500, after: 0, event: end }] } },
+    { role: 'assistant', text: '', usage: tool },
+    { role: 'assistant', text: '', outcome: 'error' },
+    { role: 'assistant', text: '', outcome: 'error', usage: rejection },
+    { role: 'assistant', text: '', outcome: 'error', usage: retry },
+    { role: 'assistant', text: '已恢复', usage: reply },
+  ]);
+  expect(live.error).toBeUndefined();
+  expect(cold.error).toBeUndefined();
+  expect(live.usage).toMatchObject({ input: 80, output: 25, durationMs: 500, cost: 0.06 });
+  expect(cold.usage).toEqual(live.usage);
+  expect(generationRate(live)).toBe(50);
+  expect(generationRate(cold)).toBe(50);
+});
+
+test('不足 100 毫秒或零输出不报速度，下限按全轮模型耗时合计', () => {
+  const record = (output: number, durationMs: number) => ({
+    type: 'message_end', role: 'assistant', payload: { usage: { input: 7, output, durationMs } },
+  } as const);
+  const brief = reduceEvents(first, [record(4, 45), record(6, 54)], 1000);
+  expect(generationRate(brief)).toBeUndefined();
+  const enough = reduceEvents(brief, [record(0, 1)], 1100);
+  expect(generationRate(enough)).toBe(100);
+  const noOutput = reduceEvents(first, [record(0, 200)], 1000);
+  expect(generationRate(noOutput)).toBeUndefined();
+});
+
+test('中途缺词元、缺耗时或消息只到增量时不以已知子集冒充整轮', () => {
+  const measured = { input: 10, output: 20, durationMs: 200 };
+  const untimed = { input: 12, output: 3 };
+  for (const missing of [undefined, untimed]) {
+    for (const usages of [[missing, measured], [measured, missing]]) {
+      const live = reduceEvents(first, usages.map(usage => ({
+        type: 'message_end', role: 'assistant', payload: { usage },
+      })), 1000);
+      const [cold] = historyTurns([{ role: 'user', text: first.user },
+        ...usages.map(usage => ({ role: 'assistant' as const, text: '部分内容', usage }))]);
+      expect(live.usage?.output).toBe(missing ? 23 : 20);
+      expect(live.usage).toEqual(cold.usage);
+      expect(generationRate(live)).toBeUndefined();
+      expect(generationRate(cold)).toBeUndefined();
+    }
+  }
+  const partial = reduceEvents(first, [
+    { type: 'message_end', role: 'assistant', payload: { usage: measured } },
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_delta', deltaKind: 'text', delta: '只收到一部分' },
+  ], 1000);
+  const interrupted = reduceEvents(partial, [{ type: 'agent_end' }], 1100);
+  expect(interrupted.blocks).toEqual([{ kind: 'text', text: '只收到一部分' }]);
+  expect(generationRate(interrupted)).toBeUndefined();
+  const recovered = reduceEvents(partial, [
+    { type: 'message_end', role: 'assistant', payload: { text: '', error: '连接中断' } },
+    { type: 'message_end', role: 'assistant', payload: { text: '已恢复', usage: measured } },
+    { type: 'agent_end' },
+  ], 1500);
+  expect(recovered.error).toBeUndefined();
+  expect(generationRate(recovered)).toBeUndefined();
 });
 
 test('冷读保留无正文工具用量和中止状态，不把断连时的提问标记成完成', () => {

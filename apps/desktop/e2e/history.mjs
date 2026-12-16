@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
+import { windowStats } from './usage.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-history-'));
 const workspace = join(root, '启动目录');
@@ -39,7 +40,7 @@ async function run(action) {
 
 async function meter(page) {
   await page.locator('#contextTrigger').click();
-  const text = await page.locator('.cp-usage').innerText();
+  const text = await windowStats(page.locator('.cp-usage'));
   await page.keyboard.press('Escape');
   return text;
 }

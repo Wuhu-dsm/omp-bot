@@ -1,5 +1,8 @@
 import type {
+  ContextPreviewPage,
+  ContextPreviewQuery,
   EventBody,
+  MessageEndPayload,
   ModelSummary,
   RecordedTurn,
   SessionInitParams,
@@ -207,12 +210,8 @@ export interface ColdTranscriptEntry {
   provider?: string;
   /** 历史回复实际使用的模型。 */
   modelId?: string;
-  /** 回复费用及词元，不包含推理内容。 */
-  usage?: {
-    /** 输入词元。 */ input: number;
-    /** 输出词元。 */ output: number;
-    /** 预估美元费用。 */ cost?: number;
-  };
+  /** 与实时消息同口径的词元、模型请求耗时及费用，不包含推理内容。 */
+  usage?: MessageEndPayload["usage"];
   /** 条目时间戳（ISO 字符串，若存在）。 */
   timestamp?: string;
 }
@@ -254,6 +253,8 @@ export interface HostControlFacade {
   getSessionState(tabId: string): Promise<SessionStateSnapshot>;
   /** 查询指定 Tab 当前可用模型摘要列表。 */
   listModels(tabId: string): Promise<ModelSummary[]>;
+  /** 只读取已就绪 Tab 的最近结算预览，不启动 Worker。 */
+  previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
 
   /** 回复跨 Tab UI 交互请求（校验 F-UI-ORIGIN 归属与 runtimeEpoch）。 */
   respondUi(requestId: string, response: UiResponseBody): boolean;

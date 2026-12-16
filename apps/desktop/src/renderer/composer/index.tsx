@@ -45,9 +45,12 @@ export function Composer() {
   const PermissionIcon = permission.icon;
   // 计费用量可能叠加了同一段前缀；窗口占用只使用同一模型最近一次 SDK 快照。
   const turns = chat?.turns;
-  const context = turns?.at(chat?.running && turns.at(-1)?.ended === undefined ? -2 : -1)?.context;
+  const settled = turns?.at(chat?.running && turns.at(-1)?.ended === undefined ? -2 : -1);
+  const context = settled?.context;
   const usage = context && context.provider === model?.provider && context.modelId === model.id ? context : undefined;
   const limit = usage?.contextWindow || model?.contextWindow || 0;
+  const source = usage?.categories && settled?.anchorId && chat?.tab?.status === 'ready'
+    ? { id: chat.id, anchorId: settled.anchorId } : undefined;
 
   useLayoutEffect(() => {
     setMenu(null);
@@ -150,7 +153,8 @@ export function Composer() {
               }} />;
           })}
         </Picker>
-        <ContextPicker usage={usage} limit={limit} menus={menus} />
+        <ContextPicker key={source ? `${source.id}:${source.anchorId}` : 'cold'} source={source}
+          usage={usage} limit={limit} menus={menus} />
         <Tooltip text={hint} shortcut={allowed ? shortcut : undefined}>
           <button type="button" id={active ? 'sendChatBtn' : 'welcomeSendBtn'} className="cp-send" disabled={!allowed}
             data-action={action} aria-label={hint} onClick={(event) => { if (event.detail < 2) execute(); }}>

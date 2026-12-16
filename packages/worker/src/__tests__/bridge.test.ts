@@ -46,6 +46,7 @@ function createMockController(): SdkSessionController {
     async listModels() {
       return [];
     },
+    previewContext: () => null,
     async dispose() {},
   };
 }
@@ -62,8 +63,9 @@ describe("Worker 桥接与鉴权单元验证", () => {
     await expect(fs.access(tmpFile)).rejects.toThrow();
   });
 
-  it("有待答问卷的对话可被停止，迟到回复不会答到下一题", async () => {
+  it("有待答问卷时仍可预览已结算内容、停止本轮，迟到回复不会答到下一题", async () => {
     const asked = Promise.withResolvers<string>();
+    const preview = Promise.withResolvers<unknown>();
     const completed = Promise.withResolvers<unknown>();
     const api: WorkerDispatcher = new WorkerDispatcher({
       controller: {
@@ -73,9 +75,11 @@ describe("Worker 桥接与鉴权单元验证", () => {
           return !result.cancelled;
         },
         async abort() { return true; },
+        previewContext: query => query?.anchorId === "settled" ? { text: "上一轮" } : null,
       },
       sendFrame(kind, body, extra) {
         if (kind === "ui_request") asked.resolve(extra!.requestId!);
+        if (kind === "result" && extra?.requestId === "preview") preview.resolve(body);
         if (kind === "result" && extra?.requestId === "prompt") {
           completed.resolve(body);
         }
@@ -84,6 +88,10 @@ describe("Worker 桥接与鉴权单元验证", () => {
     });
     api.handleRequest("prompt", { command: "session.prompt", params: { message: "开始" } });
     const id = await asked.promise;
+    api.handleRequest("preview", { command: "session.context_preview", params: {
+      anchorId: "settled", category: "assistant-messages", entry: 0, offset: 0,
+    } });
+    expect(await preview.promise).toMatchObject({ ok: true, data: { text: "上一轮" } });
     api.handleRequest("stop", { command: "session.abort" });
     api.handleUiResponse(id, { cancelled: false, value: { answers: [["接受"]] } });
     expect(await completed.promise).toMatchObject({ ok: true, data: { completed: false } });

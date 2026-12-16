@@ -37,6 +37,8 @@ async function main(): Promise<void> {
   let sessionId: string | null = null;
   let initialized = false;
   let isStreaming = false;
+  let preview: { anchorId: string; text: string } | undefined;
+  let releasePreview: (() => void) | undefined;
   const pendingUi = new Map<string, (res: UiResponseBody) => void>();
 
   let activeSocket: net.Socket | null = null;
@@ -75,7 +77,8 @@ async function main(): Promise<void> {
             pid: process.pid,
             cwd,
             nativeInfo: { loaded: true, nativesDir: null, detail: "mock" },
-            capabilities: ["ping", "session.init", "session.prompt", "session.abort", "session.get_state", "session.list_models", "runtime.shutdown"],
+            capabilities: ["ping", "session.init", "session.prompt", "session.abort", "session.get_state",
+              "session.list_models", "session.context_preview", "runtime.shutdown"],
           });
           continue;
         }
@@ -99,6 +102,7 @@ async function main(): Promise<void> {
         } else if (req.command === "session.init") {
           const params = (req.params ?? {}) as SessionInitParams;
           initialized = true;
+          preview = undefined;
           sessionId = "mock-sess";
           sessionFile = params.sessionPath ?? (params.ephemeral === false ? path.join(cwd, `lazy-${crypto.randomUUID().slice(0, 6)}.jsonl`) : null);
           const snap: SessionStateSnapshot = {
@@ -128,7 +132,13 @@ async function main(): Promise<void> {
           } else {
             send("event", { type: "agent_start" });
             send("event", { type: "message_delta", role: "assistant", deltaKind: "text", delta: `echo:${msg}` });
-            send("event", { type: "agent_end" });
+            const started = req.params?.startedAt;
+            if (typeof started === "number") {
+              preview = { anchorId: `settled-${msg}`, text: msg };
+              send("event", { type: "agent_end", settlement: { anchorId: preview.anchorId, started, ended: Date.now() } });
+              releasePreview?.();
+              releasePreview = undefined;
+            } else send("event", { type: "agent_end" });
             send("result", { ok: true, command: req.command, data: { completed: true } }, reqId);
           }
         } else if (req.command === "session.get_state") {
@@ -143,6 +153,12 @@ async function main(): Promise<void> {
             command: req.command,
             data: [{ provider: "mock", id: "mock-1", name: "Mock 1", reasoning: false, contextWindow: 128000 }],
           }, reqId);
+        } else if (req.command === "session.context_preview") {
+          const data = preview && req.params?.anchorId === preview.anchorId ? { text: preview.text } : null;
+          const reply = () => send("result", { ok: true, command: req.command, data }, reqId);
+          // 允许测试明确地把旧查询的回执推迟到下一次结算之后。
+          if (req.params?.offset === 1) releasePreview = reply;
+          else reply();
         } else if (req.command === "runtime.shutdown") {
           send("result", { ok: true, command: req.command, data: { shuttingDown: true } }, reqId);
           server.close(() => process.exit(0));

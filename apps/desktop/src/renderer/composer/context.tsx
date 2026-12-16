@@ -1,23 +1,11 @@
-/** 只展示本模型最近一次结算。窗口构成与输入缓存使用各自的分母。 */
+/** 本模型最近一次结算的窗口与缓存统计。切换分类不重新估算窗口。 */
+import { ChevronRight } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CacheUsage, ContextCategory, ContextSnapshot } from '@omp-bot/protocol';
 import { Picker, type Menus } from './picker';
+import { cellCount, contextMap, count, share, type Segment } from './context-map';
+import { ContextPreview, type PreviewSource } from './context-preview';
 import './context.css';
-
-const labels = {
-  'user-messages': '用户与开发者消息', 'assistant-messages': '助手回复', 'assistant-thinking': '助手思考',
-  'tool-calls': '工具调用', 'tool-output': '工具输出', 'built-in-tools': '内置工具定义', 'custom-tools': '自定义工具定义',
-  'system-prompt': '系统提示', 'instruction-files': '指令文件', skills: '技能',
-} satisfies Record<ContextCategory, string>;
-const keys = Object.keys(labels) as ContextCategory[];
-const count = new Intl.NumberFormat('zh-CN').format;
-
-function share(part: number, total: number) {
-  if (!total) return '未知';
-  const value = Math.round(part / total * 1000) / 10;
-  if (!value && part > 0) return '<0.1%';
-  if (value === 100 && part < total) return '>99.9%';
-  return `${value}%`;
-}
 
 function Cache({ label, usage }: {
   /** 命中的统计范围。 */ label: string;
@@ -28,59 +16,104 @@ function Cache({ label, usage }: {
   </div>;
 }
 
-function Breakdown({ usage, limit }: {
+function category(part: Segment) {
+  return part.id !== 'used' && part.id !== 'free' && part.id !== 'reserve' && part.tokens > 0 ? part.id : undefined;
+}
+
+interface OverviewProps {
   /** 上轮窗口与缓存统计。 */ usage: ContextSnapshot;
   /** 当前模型窗口容量。 */ limit: number;
-}) {
-  const { tokens, categories, reserve = 0, compactions } = usage;
-  const used = categories ? keys.filter(key => categories[key]) : [];
-  const free = Math.max(0, limit - tokens - reserve);
-  function row(id: string, title: string, amount: number) {
-    return <tr key={id} data-segment={id}><th scope="row">{title}</th><td>{count(amount)}</td><td>{share(amount, limit)}</td></tr>;
+  /** 冷态没有读取入口。 */ open?: (key: ContextCategory) => void;
+}
+
+function Breakdown({ usage, limit, open }: OverviewProps) {
+  const { tokens, categories, compactions } = usage;
+  const { cells, used, free, buffer } = useMemo(() => contextMap(usage, limit), [usage, limit]);
+  const [hover, highlight] = useState<Segment>();
+  function row(part: Segment) {
+    const key = open && category(part);
+    return <tr key={part.id} data-segment={part.id} data-lit={hover === part || undefined}
+      onMouseEnter={() => highlight(part)} onMouseLeave={() => highlight(undefined)}>
+      <th scope="row">{key ? <button type="button" onClick={() => open!(key)} onFocus={() => highlight(part)}
+        onBlur={() => highlight(undefined)}>{part.label}<ChevronRight size={13} /></button> : part.label}</th>
+      <td>{count(part.tokens)}</td><td>{share(part.tokens, limit)}</td>
+    </tr>;
   }
   return <>
     <div className="cp-window-head"><b>已用 {share(tokens, limit)}</b>
       <span>{count(tokens)} / {limit ? count(limit) : '未知'} 词元</span></div>
-    {limit > 0 && <div className="cp-window-bar" aria-hidden="true">
-      {categories ? used.map(key => <i key={key} data-segment={key} style={{ flexGrow: categories[key] }} />)
-        : <i style={{ flexGrow: tokens }} />}
-      <i data-segment="free" style={{ flexGrow: free }} />
-      {reserve > 0 && <i data-segment="reserve" style={{ flexGrow: reserve }} />}
-    </div>}
+    <div className="cp-distribution">
+      {limit > 0 && <div className="cp-window-map">
+        <div className="cp-cells" aria-hidden="true" onMouseLeave={() => highlight(undefined)}>
+          {cells.map(({ owner, start, end, full }, index) => {
+            const key = open && category(owner);
+            // 不足一格的小分类仍可从表格定位它所在的格子。
+            const lit = hover && hover.tokens > 0 && hover.start < end && hover.end > start;
+            return <i key={index} data-segment={owner.id} data-partial={!full || undefined} data-lit={lit || undefined}
+              data-openable={key ? '' : undefined} title={`第 ${index + 1} 格 · ${owner.label}`}
+              onMouseEnter={() => highlight(owner)} onClick={key ? () => open!(key) : undefined} />;
+          })}
+        </div>
+        <div className="cp-cell-hint">{hover ? `${hover.label} · ${count(hover.tokens)} 词元` :
+          `每格约 ${count(Math.round(limit / cellCount))} 词元`}</div>
+      </div>}
+      <table aria-label="上下文分类占用">
+        <thead><tr><th>分类（估算）</th><th>词元</th><th>占窗口</th></tr></thead>
+        <tbody>{categories ? used.map(row) : <tr><td colSpan={3}>此记录没有分类明细</td></tr>}</tbody>
+        {limit > 0 && <tfoot>{buffer.tokens > 0 && row(buffer)}{row(free)}</tfoot>}
+      </table>
+    </div>
     <div className="cp-cache">
       <Cache label="上轮缓存命中" usage={usage.lastCache} />
       <Cache label="会话缓存命中" usage={usage.sessionCache} />
     </div>
-    <table aria-label="上下文分类占用">
-      <thead><tr><th>分类（估算）</th><th>词元</th><th>占窗口</th></tr></thead>
-      <tbody>{categories ? used.map(key => row(key, labels[key], categories[key]!)) :
-        <tr><td colSpan={3}>此记录没有分类明细</td></tr>}</tbody>
-      {limit > 0 && <tfoot>
-        {reserve > 0 && row('reserve', '自动压缩预留', reserve)}
-        {row('free', '可用空间', free)}
-      </tfoot>}
-    </table>
-    <small>截至上轮结束，不含草稿{compactions ? ` · 已压缩 ${compactions} 次` : ''}</small>
+    <small>截至上轮结束，不含草稿{compactions ? ` · 已压缩 ${compactions} 次` : ''}
+      {categories && <span>{open ? '点击分类可预览内容' : '会话未运行，仅显示统计'}</span>}
+    </small>
   </>;
 }
 
-/** 圆环始终显示窗口比例，展开时才构建明细。 */
-export function ContextPicker({ usage, limit, menus }: {
+interface ContextProps {
   /** 当前模型已结算的数据。 */ usage?: ContextSnapshot;
   /** 无快照时取模型目录容量。 */ limit: number;
   /** 输入器浮层状态。 */ menus: Menus;
-}) {
+  /** 仍由本会话内核持有的结算快照。 */ source?: PreviewSource;
+}
+
+/** 圆环始终显示窗口比例，展开时才构建明细。 */
+export function ContextPicker({ usage, limit, menus, source }: ContextProps) {
   const percent = usage && limit ? Math.min(100, usage.tokens / limit * 100) : 0;
+  const [selected, select] = useState<ContextCategory>();
+  const [entry, read] = useState<number>();
+  const panel = useRef<HTMLDivElement>(null);
+  const restore = useRef<ContextCategory>(undefined);
+  const preview = selected && source;
+  useLayoutEffect(() => {
+    if (!preview && restore.current) {
+      panel.current?.querySelector<HTMLButtonElement>(`[data-segment="${restore.current}"] button`)?.focus();
+      restore.current = undefined;
+    }
+  }, [preview]);
+  function back() {
+    if (entry !== undefined) read(undefined);
+    else {
+      restore.current = selected;
+      select(undefined);
+    }
+  }
   return <Picker kind="context" id="contextTrigger" label="查看上下文" alignEnd menus={menus}
+    className={usage ? 'has-snapshot' : undefined} onOpen={() => { select(undefined); read(undefined); }}
+    onEscape={event => { if (preview) { event.preventDefault(); back(); } }}
     hint={usage && limit ? `上下文占用 ${share(usage.tokens, limit)}` : '暂无上下文用量'} trigger={
       <svg className="cp-meter" viewBox="0 0 20 20" aria-hidden="true">
         <circle cx="10" cy="10" r="7.3" /><circle cx="10" cy="10" r="7.3" pathLength="100" strokeDasharray={`${percent} 100`} />
       </svg>}>
-    {() => <div className="cp-usage" tabIndex={0} data-cp-autofocus role="region" aria-label="上下文用量">
-      {usage ? <Breakdown usage={usage} limit={limit} /> : <>
-        <strong>上下文用量<span>暂无数据</span></strong>
-        <small>{limit ? `窗口容量 ${count(limit)} 词元 · ` : ''}本轮结束后由内核报告</small>
-      </>}
+    {() => <div ref={panel} className="cp-usage" tabIndex={0} data-cp-autofocus role="region" aria-label="上下文用量">
+      {preview && selected ? <ContextPreview {...preview} category={selected} entry={entry} open={read} back={back} /> :
+        usage ? <Breakdown usage={usage} limit={limit} open={source ? select : undefined} /> : <>
+          <strong>上下文用量<span>暂无数据</span></strong>
+          <small>{limit ? `窗口容量 ${count(limit)} 词元 · ` : ''}本轮结束后由内核报告</small>
+        </>}
     </div>}
   </Picker>;
 }

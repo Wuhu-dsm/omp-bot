@@ -5,6 +5,7 @@ import {
   type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody,
 } from "@omp-bot/protocol";
 import { contextSnapshot } from "./context-snapshot.ts";
+import type { ReadContextPreview } from "./context-preview.ts";
 import { redactSdkText } from "./session-events.ts";
 
 /** 收集已脱敏的终态事件。正文以 SDK 消息为准，活动用正文和插话的个数定位。 */
@@ -52,8 +53,11 @@ export class DesktopRecording {
     })) });
   }
 
-  /** SDK 写完原始消息后再落回看条目。先持久化再发结算，分支按钮出现时锚点一定可读。 */
-  public async finish(stopped: boolean): Promise<EventBody | undefined> {
+  /** SDK 写完原始消息后再落回看条目。预览只与结算事件一起交给进程内调用方。 */
+  public async finish(stopped: boolean): Promise<{
+    /** 可向桌面发送的结算事件。 */ event: EventBody;
+    /** 只在内核内持有的预览读取函数。 */ preview?: ReadContextPreview;
+  } | undefined> {
     if (this.ended === undefined) return;
     const manager = this.session.sessionManager;
     const entries = manager.getEntriesView();
@@ -65,15 +69,16 @@ export class DesktopRecording {
         break;
       }
     }
-    if (!anchorId) return { type: "agent_end" };
+    if (!anchorId) return { event: { type: "agent_end" } };
+    const sampled = contextSnapshot(this.session, anchorId);
     const settlement: TurnSettlement = {
-      anchorId, started: this.started, ended: this.ended, context: contextSnapshot(this.session, anchorId),
+      anchorId, started: this.started, ended: this.ended, context: sampled?.context,
     };
     manager.appendCustomEntry(DESKTOP_TURN, {
       ...settlement, permission: this.permission, activities: this.activities, stopped: stopped || undefined,
     } satisfies RecordedTurn);
     await manager.flush();
-    return { type: "agent_end", settlement };
+    return { event: { type: "agent_end", settlement }, preview: sampled?.preview };
   }
 }
 

@@ -68,6 +68,7 @@ const desktop: Desktop = {
     sendPrompt: (id, params) => call('host:sendPrompt', id, params),
     abortSession: id => call('host:abortSession', id),
     listModels: id => call('host:listModels', id),
+    previewContext: (id, query) => call('host:previewContext', id, query),
     respondUi: (id, epoch, key, value) => call('host:respondUi', id, epoch, key, value),
     onEvent: cb => listen('host:event', cb),
   },

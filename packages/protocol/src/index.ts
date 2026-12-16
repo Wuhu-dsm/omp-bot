@@ -31,5 +31,5 @@ export {
   type WorkerEventType,
 } from "./types.ts";
 export { FrameDecoder, encodeFrame } from "./frame-codec.ts";
-export type { CacheUsage, ContextCategory, ContextSnapshot } from "./context.ts";
+export type { CacheUsage, ContextCategory, ContextPreviewPage, ContextPreviewQuery, ContextSnapshot } from "./context.ts";
 export type { ReadFacts, ReadRange, ReadResult, ReadSource } from "./read.ts";

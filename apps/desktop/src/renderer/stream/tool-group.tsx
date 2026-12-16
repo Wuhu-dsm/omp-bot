@@ -122,8 +122,8 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   }, [summary?.heading]);
   useEffect(() => setShowHeading(false), [thought?.started, thought?.id]);
 
-  const heading = <><span ref={label}>{title}</span>{failures > 0 && <strong>{failures} 次失败</strong>}
-    {active && <Clock start={started} />}</>;
+  const heading = <><span ref={label}>{title}</span>{active && <Clock start={started} />}
+    {failures > 0 && <strong>{failures} 次失败</strong>}</>;
   return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
     {!single && (id ? <Tooltip text={path || title}>
       <button type="button" className="mixed-title stream-toggle" aria-controls={listId}

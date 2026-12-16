@@ -5,13 +5,25 @@ import type { Turn } from '../model';
 
 type Payload = ToolEventPayload & Partial<MessageEndPayload>;
 
-function accumulate(turn: Turn, usage: Turn['usage']) {
-  if (!usage) return;
+function accumulate(turn: Turn, usage: Turn['usage'], emptyError = false) {
+  if (turn.usageCoverage === 'pending') turn.usageCoverage = undefined;
+  // 没有产出或计费用量的空拒绝不算生成样本；残缺正文或有计费的重试仍参与统计。
+  if (emptyError && (!usage || (usage.input === 0 && usage.output === 0 && (usage.cost ?? 0) === 0))) return;
+  if (!usage) {
+    turn.usageCoverage = 'incomplete';
+    return;
+  }
   const prior = turn.usage;
   turn.usage = prior ? {
     input: prior.input + usage.input, output: prior.output + usage.output,
+    ...(prior.durationMs !== undefined && usage.durationMs !== undefined && { durationMs: prior.durationMs + usage.durationMs }),
     cost: prior.cost === undefined || usage.cost === undefined ? undefined : prior.cost + usage.cost,
   } : usage;
+}
+
+function restoreAssistant(turn: Turn, { usage, outcome, text }: ColdTranscriptEntry) {
+  accumulate(turn, usage, outcome === 'error' && !text.trim());
+  turn.error = outcome === 'error' ? '模型请求失败' : outcome === 'aborted' ? '已停止' : undefined;
 }
 
 /** 从冷读消息重建静态轮次，保留原始 Markdown 与换行。 */
@@ -40,10 +52,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
           turn.blocks.push({ kind: message.role === 'user' ? 'user' : 'text', text: message.text });
           after++;
         }
-        if (message.role === 'assistant') {
-          accumulate(turn, message.usage);
-          turn.error = message.outcome === 'error' ? '模型请求失败' : message.outcome === 'aborted' ? '已停止' : undefined;
-        }
+        if (message.role === 'assistant') restoreAssistant(turn, message);
       }
       i--;
       if (record.stopped) turn.error = '已停止';
@@ -58,9 +67,8 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
     if (entry.role === 'assistant') {
       turn.anchorId = entry.entryId;
       if (entry.text.trim()) turn.blocks.push({ kind: 'text', text: entry.text });
-      turn.error = entry.outcome === 'error' ? '模型请求失败' : entry.outcome === 'aborted' ? '已停止' : undefined;
       turn.ended = time;
-      accumulate(turn, entry.usage);
+      restoreAssistant(turn, entry);
     }
   }
   for (const turn of turns) {
@@ -137,21 +145,28 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         break;
       case 'message_start':
         // 新消息可以复用块序号；没有新进展时保留上一段的标题。
-        if (event.role === 'assistant') turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
+        if (event.role === 'assistant') {
+          turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
+          if (turn.usageCoverage !== 'incomplete') turn.usageCoverage = 'pending';
+        }
         break;
       case 'message_delta':
         if (event.deltaKind === 'thinking' || event.deltaKind === 'thinking_end') updateThought(turn, event, now);
         else if (event.deltaKind === 'tool_call') turn.progress = { kind: 'tool', name: event.toolName };
         else if (event.delta) appendDelta(turn, event.delta);
         break;
-      case 'message_end':
+      case 'message_end': {
         if (event.role !== 'assistant') break;
+        const emptyError = !!data?.error && !data.text?.trim();
+        const draft = emptyError && turn.messageBlock !== undefined ? blocks[turn.messageBlock] : undefined;
+        accumulate(turn, data?.usage, emptyError &&
+          !(draft?.kind === 'text' && /\S/.test(draft.text.slice(turn.messageOffset ?? 0))));
         finishText(turn, data?.text);
         if (data?.error) turn.progress = undefined;
         // 同一轮重试可能成功，终态以最新一次模型消息为准。
         turn.error = data?.error;
-        accumulate(turn, data?.usage);
         break;
+      }
       case 'tool_start':
         turn.progress = undefined;
         blocks.push({ kind: 'tool', tool: { id: event.toolCallId!, name: event.toolName!, intent: event.intent,

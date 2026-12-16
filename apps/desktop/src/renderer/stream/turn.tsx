@@ -1,6 +1,6 @@
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { ChevronRight, CircleAlert, GitFork, ListChecks, ThumbsDown, ThumbsUp } from 'lucide-react';
-import type { Answer, Turn } from '../model';
+import { generationRate, type Answer, type Turn } from '../model';
 import { useWorkbench } from '../store';
 import { MarkdownBody } from '../components/markdown';
 import { CopyButton } from '../components/markdown/copy';
@@ -11,7 +11,9 @@ import { segments, shortNames } from './groups';
 import { GeneratedImage } from './generated-image';
 
 const number = new Intl.NumberFormat('zh-CN');
+const perSecond = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
 const dollars = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 8 });
+const rateDescription = '生成速度（含首字等待，不含工具执行或审批等待）';
 
 /** 问答操作以此处为截止点，不把后续工具或正文混进问答副本。 */
 function AnswerRows({ rows, turn, index }: {
@@ -45,6 +47,8 @@ function AnswerRows({ rows, turn, index }: {
 function Receipt({ turn, hasText }: { /** 完整轮次与真用量。 */ turn: Turn; /** 存在可复制的助手原文。 */ hasText: boolean }) {
   const fork = useWorkbench(s => s.fork);
   const vote = useWorkbench(s => s.vote);
+  const rate = generationRate(turn);
+  const formattedRate = rate === undefined ? undefined : perSecond.format(rate);
   return <footer className="stream-footer">
     {(hasText || turn.blocks.some(b => b.kind === 'tool' && b.tool.generatedImages?.length)) && <div className="stream-actions" role="group" aria-label="回复操作">
       {hasText && <CopyButton label="复制回复" kind="reply" text={() => turn.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []).join('\n\n')} />}
@@ -57,6 +61,8 @@ function Receipt({ turn, hasText }: { /** 完整轮次与真用量。 */ turn: T
     </div>}
     {turn.usage && <div className="stream-metrics">
       <span>输入 {number.format(turn.usage.input)} 词元</span><span>输出 {number.format(turn.usage.output)} 词元</span>
+      {formattedRate !== undefined && <span data-rate={formattedRate} role="group"
+        aria-label={rateDescription} title={rateDescription}>{formattedRate} 词元/秒</span>}
       {turn.usage.cost !== undefined && <span>预估 {dollars.format(turn.usage.cost)}</span>}
     </div>}
   </footer>;

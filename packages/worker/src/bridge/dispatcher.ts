@@ -130,6 +130,7 @@ export class WorkerDispatcher {
       command === "ping" ||
       command === "session.get_state" ||
       command === "session.list_models" ||
+      command === "session.context_preview" ||
       command === "session.abort" ||
       command === "runtime.shutdown" ||
       isStreamingPrompt
@@ -185,6 +186,9 @@ export class WorkerDispatcher {
         case "session.list_models":
           data = await this.controller.listModels();
           break;
+        case "session.context_preview":
+          data = this.controller.previewContext(params);
+          break;
         case "runtime.shutdown": {
           const okResult: ResultBody = {
             ok: true,
@@ -202,7 +206,9 @@ export class WorkerDispatcher {
       const result: ResultBody = { ok: true, command, data };
       this.sendFrame("result", result, { requestId });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      // 上游脱敏或预览失败的异常不应携带正在检查的源文。
+      const message = command === "session.context_preview" ? "无法读取上下文预览"
+        : err instanceof Error ? err.message : String(err);
       const result: ResultBody = {
         ok: false,
         command,

@@ -1,6 +1,8 @@
 /** 主进程和沙箱共享的最小可序列化接口。 */
 import type { FileTarget, LocalFile } from './local-file';
-import type { ModelSummary, SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody } from '@omp-bot/protocol';
+import type {
+  ContextPreviewPage, ContextPreviewQuery, ModelSummary, SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody,
+} from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
 
@@ -113,6 +115,8 @@ export interface Desktop {
     /** 发送或插话。 */ sendPrompt(id: string, params: SessionPromptParams): Promise<void>;
     /** 停止当前轮。 */ abortSession(id: string): Promise<void>;
     /** 活跃模型。 */ listModels(id: string): Promise<ModelSummary[]>;
+    /** 分页查看当前内核中最近已结算的上下文，缺失或过期返回空值。 */
+    previewContext(id: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
     /** 按归属回传答复。 */ respondUi(id: string, epoch: number, requestId: string, response: UiResponseBody): Promise<boolean>;
     /** 实时推送。 */ onEvent(cb: (event: HostControlEvent) => void): () => void;
   };

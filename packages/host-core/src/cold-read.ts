@@ -216,7 +216,7 @@ export class ColdReadService {
         continue;
       }
       const msg = parsed.message as {
-        role?: unknown; content?: unknown; model?: string; provider?: string; stopReason?: string;
+        role?: unknown; content?: unknown; model?: string; provider?: string; stopReason?: string; duration?: number;
         usage?: { input: number; output: number; cost?: { total?: number } };
       };
       if (msg.role !== "user" && msg.role !== "assistant") {
@@ -225,8 +225,9 @@ export class ColdReadService {
       }
       const text = extractContentText(msg.content, msg.role === "assistant" ? "" : "\n");
       const outcome = msg.stopReason === "aborted" || msg.stopReason === "error" ? msg.stopReason : undefined;
-      // 纯工具调用也有模型用量；只保留结算数据，不返回推理和工具参数。
-      if (!text.trim() && (msg.role !== "assistant" || (!msg.usage && !outcome))) continue;
+      // 无正文的助手消息也参与计量，包括纯工具调用和计量缺失；不返回推理或工具参数。
+      if (msg.role === "user" && !text.trim()) continue;
+      const { usage, duration } = msg;
       entries.push({
         outcome,
         entryId: typeof parsed.id === "string" ? parsed.id : undefined,
@@ -234,7 +235,12 @@ export class ColdReadService {
         text,
         provider: msg.provider,
         modelId: msg.model,
-        usage: msg.usage && { input: msg.usage.input, output: msg.usage.output, cost: msg.usage.cost?.total },
+        usage: msg.role === "assistant" && usage && Number.isSafeInteger(usage.input) && usage.input >= 0 &&
+          Number.isSafeInteger(usage.output) && usage.output >= 0 ? {
+            input: usage.input, output: usage.output,
+            ...(typeof duration === "number" && Number.isFinite(duration) && duration > 0 && { durationMs: duration }),
+            cost: Number.isFinite(usage.cost?.total) ? usage.cost?.total : undefined,
+          } : undefined,
         timestamp:
           typeof parsed.timestamp === "string" ? parsed.timestamp : undefined,
       });
