@@ -38,7 +38,8 @@ async function assertRail(page, side) {
     const k = document.querySelector('.cp-knob')?.getBoundingClientRect();
     return t && k && Math.abs(Math.abs(k.left + k.width / 2 - t[side]) - t.height / 2) <= 1;
   }, side);
-  assert.equal(await page.locator('#effortSlider').inputValue(), side === 'left' ? '0' : '3');
+  const slider = page.locator('#effortSlider');
+  assert.equal(await slider.inputValue(), await slider.getAttribute(side === 'left' ? 'min' : 'max'));
 }
 
 /** 截取九项评审和模型、权限、预览等子状态；每项均分别执行明暗和窄窗。 */

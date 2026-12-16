@@ -7,6 +7,7 @@ import type { Draft, Permission } from '../model';
 import { useWorkbench } from '../store';
 import { ContextPicker } from './context';
 import { ModelPicker } from './models';
+import { currentModel } from '../model-options';
 import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
 import { Targets } from './targets';
@@ -29,7 +30,8 @@ export function Composer() {
   const draftCwd = useWorkbench((state) => state.project.cwd);
   const chat = useWorkbench((state) => state.chats.find((item) => item.id === state.active));
   const draft = useWorkbench((state) => state.chats.find((item) => item.id === state.active)?.draft ?? state.welcome);
-  const model = useWorkbench((state) => draft.model ?? state.models[0]);
+  const models = useWorkbench((state) => state.models);
+  const model = currentModel(models, draft.model);
   const sendKey = useWorkbench((state) => state.prefs.sendKey);
   const mode = useWorkbench((state) => state.prefs.mode);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -137,7 +139,7 @@ export function Composer() {
         }} />
         <Tooltip text="添加文件"><button id="attachBtn" type="button" className="cp-control" aria-label="添加文件"
           onClick={() => filesInput.current?.click()}><Plus className="cp-icon" aria-hidden="true" /></button></Tooltip>
-        <ModelPicker model={model} remembered={draft.levels} menus={menus} />
+        <ModelPicker model={model} choices={draft.choices} menus={menus} />
         <div className="cp-space" />
         <Picker kind="permissions" id="permissionTrigger" label="选择权限" hint={permission.name} alignEnd menus={menus}
           trigger={<><PermissionIcon className="cp-icon" aria-hidden="true" /><span className="cp-label">{permission.name}</span><Down /></>}>

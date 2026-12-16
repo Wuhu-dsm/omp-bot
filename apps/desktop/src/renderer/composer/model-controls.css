@@ -1,0 +1,34 @@
+/* 等宽分段与模型供应商标签共用明暗表面，滑轨继续对齐两端圆心。 */
+.cp-level .cp-level-head { gap: 8px; }
+.cp-level-head > span { flex: none; }
+.cp-level .cp-segments {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-md);
+  background: var(--tab-base);
+}
+.cp-menu .cp-segments button {
+  min-height: 26px;
+  border-radius: 7px;
+  padding: 2px 0;
+  flex: 1;
+  justify-content: center;
+  font-size: var(--text-sm);
+  color: var(--cp-muted);
+}
+.cp-menu .cp-segments button[aria-pressed=true] {
+  color: var(--level-ink);
+  background: var(--tab-selected);
+  box-shadow: var(--level-shadow);
+  font-weight: 500;
+}
+.cp-level .cp-scale { margin-top: 9px; }
+.cp-option-note {
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  margin: 5px 0 2px;
+}

@@ -3,10 +3,12 @@ import { newChatModel, type ModelSummary } from './model';
 
 const first: ModelSummary = {
   provider: 'local', id: 'balanced', name: '本机均衡', reasoning: false, contextWindow: 32000,
+  efforts: [], speeds: [],
 };
 const sameId: ModelSummary = { ...first, id: 'fast', name: '本机快速' };
 const preferred: ModelSummary = {
   provider: 'remote', id: 'fast', name: '远程快速', reasoning: true, contextWindow: 64000,
+  efforts: ['low', 'high'], defaultLevel: 'high', speeds: [],
 };
 const selection = { provider: 'remote', id: 'fast' };
 

@@ -5,6 +5,7 @@ import {
   probeNativeRuntime,
 } from "./adapter/sdk-adapter.ts";
 import { maybeDispatchInternalWorker } from "./adapter/worker-host.ts";
+import { offlineModelCatalog } from "./adapter/model-options.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
 import { WorkerPipeServer } from "./bridge/pipe-server.ts";
 import { consumeOneTimeToken } from "./bridge/token-auth.ts";
@@ -58,6 +59,12 @@ function parseCliArgs(argv: string[]): WorkerCliArgs {
 
 /** Worker 进程主入口。 */
 async function main(): Promise<void> {
+  // 同一二进制的单次元数据查询，不启动会话服务；标准输出只含脱敏摘要。
+  if (process.argv[2] === "--model-catalog" && process.argv.length === 4) {
+    const models = await offlineModelCatalog(path.resolve(process.argv[3]!));
+    process.stdout.write(JSON.stringify(models), () => process.exit(0));
+    return;
+  }
   const args = parseCliArgs(process.argv.slice(2));
   process.chdir(args.cwd);
   const expectedToken = await consumeOneTimeToken(args.tokenFile);

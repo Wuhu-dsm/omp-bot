@@ -1,5 +1,6 @@
 import * as path from "node:path";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+import type { Model } from "@oh-my-pi/pi-ai";
+import { applyOptions, modelSummary, resolveOptions } from "./model-options.ts";
 import { setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { DesktopRecording, branchSession } from "./desktop-history.ts";
 import {
@@ -14,6 +15,7 @@ import {
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
 import type {
+  ModelOptions,
   ModelSummary,
   SessionInitParams,
   SessionPromptParams,
@@ -25,14 +27,6 @@ import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText, SessionEvents } from "./session-events.ts";
 import { bindRunnerUi, DESKTOP_TOOLS, SessionToolPolicy } from "./session-tools.ts";
 import { desktopImageTool, IMAGE_TOOL_NAME } from "./image-generation.ts";
-
-/** 桌面档位映射到 SDK 使用的 Effort 品牌类型。 */
-const THINKING_LEVELS = {
-  low: ThinkingLevel.Low,
-  medium: ThinkingLevel.Medium,
-  high: ThinkingLevel.High,
-  xhigh: ThinkingLevel.XHigh,
-} as const;
 
 /** 返回当前绑定的 @oh-my-pi/pi-coding-agent 版本号。 */
 export function getOmpVersion(): string {
@@ -52,6 +46,8 @@ export class OmpSdkAdapter implements SdkSessionController {
   private session: AgentSession | null = null;
   /** 当前模型注册表引用（供 listModels 直接复用）。 */
   private modelRegistry: ModelRegistry | null = null;
+  /** 与上一次 listModels 同一批原生对象；后台发现会替换注册表中的能力。 */
+  private offered: readonly Model[] = [];
   /** 取消会话事件监听函数。 */
   private unsubscribe: (() => void) | null = null;
   /** 已转发协议事件计数。 */
@@ -68,8 +64,8 @@ export class OmpSdkAdapter implements SdkSessionController {
   private generation = 0;
   /** 等待进行中的中止流程，不与下一轮重叠。 */
   private stopping: Promise<void> | undefined;
-  /** 本轮请求使用的档位，允许 SDK 将其钳制到模型的有效范围。 */
-  private requestedThinking: SessionPromptParams["thinkingLevel"];
+  /** 插话比较用户选择，而非自动思考本轮分配的实际档位。 */
+  private requested: ModelOptions = {};
 
   public constructor(config: AdapterConfig) {
     this.config = config;
@@ -89,11 +85,11 @@ export class OmpSdkAdapter implements SdkSessionController {
     process.env.PI_NO_PTY = "1";
     process.env.PI_NOTIFICATIONS = "off";
 
-    const authStorage = await discoverAuthStorage(this.config.agentDir);
-    const modelsPath = this.config.agentDir
-      ? path.join(this.config.agentDir, "models.yml")
-      : undefined;
-    const modelRegistry = new ModelRegistry(authStorage, modelsPath);
+    const defaults = await Settings.init({ cwd: this.config.cwd, agentDir: this.config.agentDir });
+    const settings = await defaults.cloneForCwd(this.config.cwd);
+    const authStorage = await discoverAuthStorage(this.config.agentDir, { settings });
+    const modelsPath = this.config.agentDir ? path.join(this.config.agentDir, "models.yml") : undefined;
+    const modelRegistry = new ModelRegistry(authStorage, modelsPath, { settings });
     const deferRefresh = params.deferProviderRefresh !== false;
     await modelRegistry.refresh(deferRefresh ? "offline" : "online-if-uncached");
 
@@ -129,8 +125,6 @@ export class OmpSdkAdapter implements SdkSessionController {
         : SessionManager.create(this.config.cwd, sessionDir);
     }
 
-    const defaults = await Settings.init({ cwd: this.config.cwd, agentDir: this.config.agentDir });
-    const settings = await defaults.cloneForCwd(this.config.cwd);
     // 只为未命名的新会话拟题，不因重新规划或后续提示词改写标题。
     cfgTitleRefreshOnReplan.override(settings, false);
     cfgTitleRefreshAfterPrompts.override(settings, 0);
@@ -183,7 +177,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.modelRegistry = modelRegistry;
     this.session = session;
     this.toolPolicy = toolPolicy;
-    this.requestedThinking = undefined;
+    this.requested = {};
     this.eventCount = 0;
     const events = new SessionEvents(session.sessionManager.getCwd(), session);
     this.events = events;
@@ -216,11 +210,8 @@ export class OmpSdkAdapter implements SdkSessionController {
     const { session, modelRegistry, toolPolicy } = this;
     if (!session || !modelRegistry || !toolPolicy) throw new Error("会话尚未初始化");
     if (this.stopping) throw new Error("会话正在停止，请稍后发送");
-    const { provider, modelId, thinkingLevel, streamingBehavior } = params;
+    const { provider, modelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
     if (Boolean(provider) !== Boolean(modelId)) throw new Error("必须同时指定模型和提供商");
-    if (thinkingLevel !== undefined && !Object.hasOwn(THINKING_LEVELS, thinkingLevel)) {
-      throw new Error("无效的思考等级");
-    }
     if (params.permission !== undefined && !["yolo", "always-ask-cached"].includes(params.permission)) {
       throw new Error("无效的工具权限");
     }
@@ -229,11 +220,12 @@ export class OmpSdkAdapter implements SdkSessionController {
     const queued = busy && streamingBehavior !== undefined;
     const switchModel = wantsModel && (session.model?.provider !== provider || session.model?.id !== modelId);
     const permission = params.permission ?? (queued ? toolPolicy.mode : "yolo");
-    const changeThinking = thinkingLevel !== this.requestedThinking && (wantsModel || thinkingLevel !== undefined);
     if (busy) {
       if (!queued) throw new Error("会话正在运行，请选择插话或排队");
-      if (switchModel || changeThinking || permission !== toolPolicy.mode) {
-        throw new Error("请在当前轮结束后切换模型、思考等级或工具权限");
+      if (switchModel || permission !== toolPolicy.mode ||
+          ((wantsModel || thinkingLevel !== undefined) && thinkingLevel !== this.requested.thinkingLevel) ||
+          ((wantsModel || modelSpeed !== undefined) && modelSpeed !== this.requested.modelSpeed)) {
+        throw new Error("请在当前轮结束后切换模型、思考等级、响应速度或工具权限");
       }
     }
 
@@ -242,26 +234,31 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (primary) this.primary = primary.promise;
     try {
       if (!queued) {
+        let model = session.model;
         if (switchModel && provider && modelId) {
-          let model = modelRegistry.find(provider, modelId);
+          model = this.offered.find(item => item.provider === provider && item.id === modelId)
+            ?? modelRegistry.find(provider, modelId);
           if (!model) {
             await modelRegistry.refreshProvider(provider, "online-if-uncached");
             model = modelRegistry.find(provider, modelId);
           }
           if (generation !== this.generation) return false;
           if (!model) throw new Error(`未在模型注册表中找到目标模型：${provider}/${modelId}`);
-          await session.setModel(model);
         }
+        if (!model) throw new Error("没有可用的当前模型");
+        const selection = {
+          provider: model.provider, id: model.id,
+          thinkingLevel: wantsModel ? thinkingLevel : thinkingLevel ?? this.requested.thinkingLevel,
+          modelSpeed: wantsModel ? modelSpeed : modelSpeed ?? this.requested.modelSpeed,
+        };
+        const next = resolveOptions(model, selection);
+        if (switchModel) await session.setModel(model);
         if (generation !== this.generation) return false;
-        if (switchModel || changeThinking || thinkingLevel !== undefined) {
-          session.setThinkingLevel(thinkingLevel === undefined
-            ? session.model?.thinking?.defaultLevel
-            : THINKING_LEVELS[thinkingLevel]);
-          this.requestedThinking = thinkingLevel;
-        }
+        applyOptions(session, next, this.requested, switchModel);
+        this.requested = selection;
         await toolPolicy.apply(permission);
         if (generation !== this.generation) return false;
-        if (params.startedAt !== undefined) this.recording = new DesktopRecording(session, params.startedAt, permission);
+        if (params.startedAt !== undefined) this.recording = new DesktopRecording(session, params.startedAt, permission, selection);
       }
 
       const forwarded = await session.prompt(params.message, {
@@ -275,6 +272,15 @@ export class OmpSdkAdapter implements SdkSessionController {
 
       await this.events?.settled;
       await session.waitForIdle();
+      const active = session.model;
+      if (active?.thinking?.unverified || active?.thinking?.dialectUnverified) {
+        const modelUpdate = modelSummary(active, session.settings, modelRegistry.modelsDbPath);
+        const adjusted = thinkingLevel && thinkingLevel !== "off" && thinkingLevel !== "auto" &&
+          !modelUpdate.efforts.includes(thinkingLevel);
+        this.eventCount++;
+        this.config.onEvent({ type: "notice", modelUpdate,
+          message: adjusted ? "本轮所选档位未通过探测，omp 已按可用档位调整。" : undefined });
+      }
       const final = session.getLastAssistantMessage();
       if (final && final !== previous) {
         if (final.stopReason === "error") throw new Error(assistantError(final.errorMessage, text => redactSdkText(text, session)));
@@ -354,23 +360,17 @@ export class OmpSdkAdapter implements SdkSessionController {
   }
 
   public async listModels(): Promise<ModelSummary[]> {
+    const settings = this.session?.settings ?? await Settings.loadReadOnly(this.config);
     let registry = this.modelRegistry;
     if (!registry) {
-      const authStorage = await discoverAuthStorage(this.config.agentDir);
-      const modelsPath = this.config.agentDir
-        ? path.join(this.config.agentDir, "models.yml")
-        : undefined;
-      registry = new ModelRegistry(authStorage, modelsPath);
+      const authStorage = await discoverAuthStorage(this.config.agentDir, { settings });
+      const modelsPath = this.config.agentDir ? path.join(this.config.agentDir, "models.yml") : undefined;
+      registry = new ModelRegistry(authStorage, modelsPath, { settings });
       await registry.refresh("offline");
       this.modelRegistry = registry;
     }
-    return registry.getAvailable().map((m) => ({
-      provider: m.provider,
-      id: m.id,
-      name: m.name ?? m.id,
-      reasoning: Boolean(m.reasoning),
-      contextWindow: m.contextWindow ?? 0,
-    }));
+    this.offered = registry.getAvailable();
+    return this.offered.map(model => modelSummary(model, settings, registry.modelsDbPath));
   }
 
   public async dispose(): Promise<void> {
@@ -380,6 +380,7 @@ export class OmpSdkAdapter implements SdkSessionController {
       this.unsubscribe = null;
     }
     this.modelRegistry = null;
+    this.offered = [];
     this.events?.stopWaiting();
     this.events = undefined;
     this.toolPolicy = undefined;
