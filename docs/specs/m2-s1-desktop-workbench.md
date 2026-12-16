@@ -73,6 +73,7 @@
 
 ### 1.2 明确留待 M2-S2 及后续里程碑的内容（本切片不做）
 - ❌ 连续读取分组、跨文件变更审阅、`computer` 截图卡、`ast_grep`/`lsp`/`task`/`todo`/`web_search` 等专项卡留 **M2-S2**。单次写入和编辑的只读差异预览属于本项。
+- **M2-S2**：[子代理与模型配置](../plans/desktop-architecture-and-roadmap-v1.md#m2-s2-子代理与模型配置)随 `task` 接入一并交付。M2-S1 输入器只选择当前会话的模型与思考等级，不修改子代理配置。
 - ❌ KaTeX / Mermaid 渲染、图片粘贴、大文本折叠芯片、冷态 `@` 文件补全、`!`/`!!` 本地 Bash、95 条 Slash 路由拦截表、OAuth 登录弹窗 → 留 **M2-S2**；
 - ❌ 右侧抽屉、交互 Bash PTY（`xterm.js`）、Plan Mode 审批流、Settings 全量 Schema 中心、Session Tree/Fork/Rewind、Git/文件树/WebView → 留 **M3–M5**。
 

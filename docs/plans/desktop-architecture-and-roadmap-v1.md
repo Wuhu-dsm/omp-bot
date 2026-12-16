@@ -176,6 +176,15 @@ flowchart LR
 - [审批与提问](../specs/m2-s1-review/dock.md)在输入器上方逐项停驻，授权范围与答题方式由请求来源提供。支持表单、模型与思考档位切换。OAuth 登录与 `secret: true` 掩码留待 M2-S2。
 - **Phase 1 出口门禁**：Windows x64 日常连续 3 天真实编码稳定运行；实测模拟升级一次 `@oh-my-pi/*` 小版本总耗时 **≤ 30 分钟**。
 
+##### M2-S2 子代理与模型配置
+
+桌面端接入 `task` 时，同步交付子代理模型配置和任务卡片。M2-S1 的会话模型选择范围不变；新增界面与交互在 M2-S2 编码前单独评审。
+
+- **模型角色**：可为 `@smol`、`@slow`、`@task` 等子代理使用的角色指定模型。修改角色时，引用它的子代理随之更新，直接指定模型的子代理不受影响。
+- **按子代理配置**：`scout`、`reviewer`、`task`、`security-reviewer` 等可分别引用角色（如 `scout → @smol`、`reviewer → @slow`）或直接指定模型，并按模型能力设置思考等级。恢复默认只清除该子代理的覆盖项，沿用 OMP 原生选择规则。
+- **配置归属**：Worker 通过 OMP SDK 读取、保存和重置配置，与命令行共用，不另存桌面副本。变更从下次派发起生效，不切换运行中的子任务或主会话模型。
+- **验收**：同一会话并发派发探索与审查任务，核对实际请求的模型和思考等级。覆盖角色改绑、单个子代理直接指定、恢复默认及重启后与命令行配置一致。
+
 ---
 
 ### Phase 2：满血 `omp tui` 业务能力对标版（6–8 周，M3–M4）
@@ -183,6 +192,7 @@ flowchart LR
 #### M3：Worker 满血编排层 + 5–8 个极薄 TS `bun patch` + 交互 Bash PTY（第 7–10 周）
 - **前置放行门禁（硬契约）**：涉及前端 `xterm.js` 交互终端抽屉与并发 `toolCallId` 工具气泡内嵌审批卡的部分，编码前必须完成原型与交互采访并获放行；
 - **`WorkflowOrchestrator`（零内核修改）**：补齐 Plan Mode 全闭环（审阅/批注/批准压缩执行/打回/切换模型）、Vibe / Precise / Goal & Guided Goal / Loop、BTW / Tan / OMFG / Cleanse、Pause 全局暂停闸门、Schedule 定时提示、Python Eval (`$`/`$$`)、热态 7 域 `@` Mention 与 Slash 动态参数补全；
+- **工作流专用模型**：复用 M2-S2 的角色配置，随工作流接入对应角色，优先支持 Plan 的 `@plan`。验收规划、批准执行和退出时的实际用模，确认规划模型不覆盖主会话与子代理的默认配置；
 - **极薄 TS `bun patch`（≤ 8 文件 / < 500 行 / 零 Rust）**：
   1. `tools/context.ts` + `extensions/wrapper.ts` + `extensions/runner.ts`：`ToolUiFactory`、审批附 `toolCallId`、审批结果观察钩子；
   2. `extensions/wrapper.ts`：`observeNestedToolCalls` 嵌套子工具透视；
@@ -194,7 +204,8 @@ flowchart LR
 #### M4：全量管理中心、38 工具精修与跨平台补齐（第 11–14 周 · v1.0 RC）
 - **前置放行门禁（硬契约）**：进入 M4 前必须基于 `prototypes/` 完成用户采访，逐项定稿 Settings 中心、Model Hub、Usage/Context 看板、Session Tree/Fork/Rewind、Agent Hub、扩展管理中心及新增工具精修卡片的**原型图、UI 与交互规范**并获放行；
 - 动态 Schema Settings 中心（消费官方 `orderedSettings()`，剔除 `tuiOnly` 噪音，提供简体中文覆盖）；
-- Model Hub（供应商/API Key/Secrets 隐码与粘贴密钥拦截/模型角色/模型预设/采样覆盖）+ Usage 限流配额/重置积分/Context 构成看板；
+- **Model Hub**：统一管理 M2-S2 的子代理配置与 M3 的工作流模型，保留已有绑定和思考等级，无需重新配置。补齐全量模型角色、模型预设、采样覆盖、供应商与 API Key 管理、Secrets 隐码与粘贴密钥拦截；
+- Usage 限流配额/重置积分/Context 构成看板；
 - 可视化 Session Tree / Fork / Rewind / Handoff / 外源会话导入（Claude/Codex/AGY）/ HTML 导出；
 - Agent Hub（主/子 Agent 树与 DAG、定向 Steer/Cancel/Revive）+ Skills / Hooks / MCP / Plugins / Marketplace / Memory / Security 管理中心；
 - 补齐 38 个内置工具精修卡片（ShellViz 管道轨迹、PR/Issue 卡片、Memory/Debug/Autoresearch 等）；
