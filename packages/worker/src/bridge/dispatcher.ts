@@ -35,11 +35,8 @@ export interface DispatcherOptions {
   onShutdown: () => Promise<void>;
 }
 
-/** 待决 UI 交互 Promise 句柄。 */
-interface PendingUiRequest {
-  /** 收到宿主响应时的完成回调。 */
-  resolve: (response: UiResponseBody) => void;
-}
+/** 结束交互并释放当前请求关联。 */
+type FinishUiRequest = (response: UiResponseBody) => void;
 
 /**
  * 负责命令两阶段回执（accepted -> result）、UI 请求关联与事件推送调度。
@@ -52,11 +49,13 @@ export class WorkerDispatcher {
   /** 优雅停机回调。 */
   private readonly onShutdown: () => Promise<void>;
   /** 在途 UI 请求映射表（requestId -> Promise 回调）。 */
-  private readonly pendingUi = new Map<string, PendingUiRequest>();
+  private readonly pendingUi = new Map<string, FinishUiRequest>();
   /** 串行命令队列尾指针（abort 与 ping 绕过该队列）。 */
   private serialQueue: Promise<void> = Promise.resolve();
   /** 单调递增事件序号。 */
   private eventSeq = 0;
+  /** 已经受理停机后不再派发其他命令。 */
+  private shuttingDown = false;
 
   public constructor(options: DispatcherOptions) {
     this.controller = options.controller;
@@ -71,34 +70,44 @@ export class WorkerDispatcher {
   }
 
   /** 发起一条 UI 交互请求并等待宿主回复（fireAndForget 直接返回）。 */
-  public requestUi(request: UiRequestBody): Promise<UiResponseBody> {
+  public requestUi(request: UiRequestBody, signal?: AbortSignal): Promise<UiResponseBody> {
+    if (signal?.aborted) return Promise.resolve({ cancelled: true });
     const requestId = `ui-${crypto.randomUUID()}`;
     if (request.fireAndForget) {
       this.sendFrame("ui_request", request, { requestId });
       return Promise.resolve({ cancelled: false });
     }
 
-    return new Promise<UiResponseBody>((resolve) => {
-      this.pendingUi.set(requestId, { resolve });
+    const { promise, resolve, reject } = Promise.withResolvers<UiResponseBody>();
+    const cleanup = () => {
+      signal?.removeEventListener("abort", cancel);
+      this.pendingUi.delete(requestId);
+    };
+    const finish = (response: UiResponseBody) => {
+      cleanup();
+      resolve(response);
+    };
+    const cancel = () => finish({ cancelled: true });
+    this.pendingUi.set(requestId, finish);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
       this.sendFrame("ui_request", request, { requestId });
-    });
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+    return promise;
   }
 
   /** 处理宿主回传的 UI 交互响应帧。 */
   public handleUiResponse(requestId: string, body: UiResponseBody): void {
-    const pending = this.pendingUi.get(requestId);
-    if (!pending) {
-      return;
-    }
-    this.pendingUi.delete(requestId);
-    pending.resolve(body);
+    this.pendingUi.get(requestId)?.(body);
   }
 
   /** 当连接断开时自动取消全部未决 UI 请求，防止会话永久挂起。 */
   public cancelAllPendingUi(): void {
-    for (const [requestId, pending] of this.pendingUi) {
-      this.pendingUi.delete(requestId);
-      pending.resolve({ cancelled: true });
+    for (const finish of this.pendingUi.values()) {
+      finish({ cancelled: true });
     }
   }
 
@@ -107,6 +116,11 @@ export class WorkerDispatcher {
     const command = body.command;
     const accepted: AcceptedBody = { command };
     this.sendFrame("accepted", accepted, { requestId });
+    if (this.shuttingDown) {
+      this.sendFrame("result", { command, ok: false, errorCode: "WORKER_SHUTTING_DOWN", message: "工作进程正在关闭" } satisfies ResultBody, { requestId });
+      return;
+    }
+    if (command === "runtime.shutdown") this.shuttingDown = true;
 
     // 探活、只读查询、中断以及带流式投递策略的 steer/followUp 不进串行阻塞队列
     const isStreamingPrompt =
@@ -117,6 +131,7 @@ export class WorkerDispatcher {
       command === "session.get_state" ||
       command === "session.list_models" ||
       command === "session.abort" ||
+      command === "runtime.shutdown" ||
       isStreamingPrompt
     ) {
       void this.executeCommand(requestId, command, body.params);
@@ -137,6 +152,9 @@ export class WorkerDispatcher {
     params?: Record<string, unknown>,
   ): Promise<void> {
     try {
+      if (this.shuttingDown && command !== "runtime.shutdown") {
+        throw new Error("工作进程正在关闭");
+      }
       let data: unknown;
       switch (command) {
         case "ping":
@@ -152,14 +170,15 @@ export class WorkerDispatcher {
           if (!promptParams || typeof promptParams.message !== "string") {
             throw new Error("session.prompt 缺少字符串参数 message");
           }
-          await this.controller.prompt(promptParams);
-          data = { completed: true };
+          data = { completed: await this.controller.prompt(promptParams) };
           break;
         }
-        case "session.abort":
-          await this.controller.abort();
-          data = { aborted: true };
+        case "session.abort": {
+          const abort = this.controller.abort();
+          this.cancelAllPendingUi();
+          data = { aborted: await abort };
           break;
+        }
         case "session.get_state":
           data = this.controller.getState();
           break;

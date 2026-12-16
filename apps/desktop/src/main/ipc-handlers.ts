@@ -1,0 +1,166 @@
+/** 只有主窗口的主帧可调用已注册操作。路径权限来自目录选择器、当前目录和宿主索引。 */
+import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
+import { mkdir, mkdtemp } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { HostError, type HostControlFacade } from '@omp-bot/host-core';
+import type { Desktop, Preferences, Registration } from '../shared/desktop';
+import { coldModels, repository } from './catalog';
+import { openPreferences } from './preferences';
+import { sampleResources } from './resources';
+
+/** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
+type Handlers = {
+  [Group in keyof Desktop]: {
+    [Method in keyof Desktop[Group] as Desktop[Group][Method] extends (...args: never[]) => Promise<unknown>
+      ? Method : never]: Desktop[Group][Method];
+  }
+};
+
+/** 为单窗口安装控制面并返回退订函数。 */
+export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDir: string) {
+  const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
+  const directories = new Set([process.cwd(), ...prefs.current.workspaces]);
+  const sessions = new Map<string, string>();
+  const awaiting = new Map<string, { tabId: string; epoch: number }>();
+  // 无项目不是启动目录的别名。以应用数据目录中的独立子目录承接相对路径，退出不删用户文件。
+  const scratch = join(app.getPath('userData'), 'workspaces');
+  const unassigned = (cwd: string) => dirname(cwd) === scratch && basename(cwd).startsWith('chat-');
+  function displayProject<T extends { cwd: string }>(session: T) {
+    return unassigned(session.cwd) ? { ...session, cwd: '' } : session;
+  }
+  const checkedDirectory = (cwd: string) => {
+    if (!cwd) throw new Error('请先选择工作区');
+    const path = resolve(cwd);
+    if (!directories.has(path)) throw new Error('请先添加该工作区');
+    return path;
+  };
+  async function register({ cwd, tabId, sessionPath }: Registration) {
+    let workspace: string;
+    if (sessionPath) {
+      const indexed = sessions.get(sessionPath);
+      if (!indexed || (cwd ? checkedDirectory(cwd) !== indexed : !unassigned(indexed))) {
+        throw new Error('会话不属于该工作区');
+      }
+      workspace = indexed;
+    } else if (cwd === '') {
+      await mkdir(scratch, { recursive: true });
+      workspace = await mkdtemp(join(scratch, 'chat-'));
+    } else workspace = checkedDirectory(cwd);
+    return host.registerTab({ cwd: workspace, tabId, sessionPath });
+  }
+  const actions: Handlers = {
+    window: {
+      minimize: async () => win.minimize(),
+      toggleMaximize: async () => win.isMaximized() ? win.unmaximize() : win.maximize(),
+      close: async () => win.close(), isMaximized: async () => win.isMaximized(),
+    },
+    prefs: {
+      get: async () => prefs.current,
+      update: async patch => {
+        const clean: Partial<Preferences> = {};
+        if (patch.recentProject) clean.recentProject = checkedDirectory(patch.recentProject);
+        for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
+          if (key in patch) Object.assign(clean, { [key]: patch[key] });
+        }
+        prefs.save(clean);
+      },
+    },
+    workspace: {
+      current: async () => process.cwd(),
+      pickDirectory: async () => {
+        const result = await dialog.showOpenDialog(win, { title: '添加工作区', properties: ['openDirectory'] });
+        if (result.canceled) return null;
+        const cwd = resolve(result.filePaths[0]);
+        directories.add(cwd);
+        if (!prefs.current.workspaces.includes(cwd)) prefs.save({ workspaces: [cwd, ...prefs.current.workspaces] });
+        return cwd;
+      },
+      repository: async cwd => {
+        const repo = await repository(checkedDirectory(cwd));
+        for (const tree of repo?.trees ?? []) directories.add(tree.cwd);
+        return repo;
+      },
+      resources: () => sampleResources(host.listTabs()),
+    },
+    cold: {
+      listSessions: async () => {
+        const list = await host.listColdSessions({ limit: 0 });
+        for (const { cwd, sessionPath } of list) {
+          if (!unassigned(cwd)) directories.add(resolve(cwd));
+          sessions.set(sessionPath, resolve(cwd));
+        }
+        return list.map(displayProject);
+      },
+      searchSessions: async query => (await host.searchColdSessions(query, sessions.size))
+        .map(hit => ({ ...hit, session: displayProject(hit.session) })),
+      readTranscript: async path => {
+        if (!sessions.has(path)) throw new Error('该会话不在本地历史中');
+        return host.readColdTranscript(path);
+      },
+      models: async () => coldModels(agentDir),
+    },
+    host: {
+      registerTab: register,
+      activateTab: id => host.activateTab(id),
+      listTabs: async () => host.listTabs(),
+      sleepTab: async id => {
+        if (host.listTabs().find(t => t.tabId === id)?.isStreaming) throw new Error('请先停止当前任务');
+        await host.sleepTab(id);
+      },
+      closeTab: id => host.closeTab(id),
+      initSession: async (id, { provider, modelId, fork }) => {
+        const tab = host.listTabs().find(t => t.tabId === id);
+        if (!tab) throw new Error('请先登记会话');
+        if (fork) {
+          const source = sessions.get(fork.sourcePath);
+          if (tab.sessionPath || !source || (source !== tab.cwd && !(unassigned(source) && unassigned(tab.cwd)))) {
+            throw new Error('分支来源不属于该工作区');
+          }
+        }
+        return host.initSession(id, { provider, modelId, ephemeral: false, sessionPath: tab.sessionPath ?? undefined, fork });
+      },
+      sendPrompt: async (id, params) => { await host.sendPrompt(id, params); },
+      abortSession: async id => { await host.abortSession(id); },
+      listModels: id => host.listModels(id),
+      respondUi: async (id, epoch, requestId, response) => {
+        const route = awaiting.get(requestId);
+        if (route?.tabId !== id || route.epoch !== epoch) return false;
+        awaiting.delete(requestId);
+        return host.respondUi(requestId, response);
+      },
+    },
+  };
+  for (const [group, methods] of Object.entries(actions)) {
+    for (const [name, invoke] of Object.entries(methods)) {
+      const channel = `${group}:${name}`;
+      const handle = async (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, ...args: unknown[]) => {
+        try {
+          if (event.senderFrame !== win.webContents.mainFrame) throw new Error('无权访问工作台');
+          return { value: await invoke(...args) };
+        } catch (err) {
+          const code = err instanceof HostError ? err.code : 'DESKTOP_ERROR';
+          const message = err instanceof Error ? err.message : '工作台操作失败';
+          return { error: { code, message } };
+        }
+      };
+      // invoke 的响应可越过已发出的 host:event。主请求与插话同样走有序消息，防止提前清理本轮。
+      if (channel === 'host:sendPrompt') {
+        ipcMain.on(channel, async (event, seq: number, ...args) => {
+          const result = await handle(event, ...args);
+          if (!event.sender.isDestroyed()) event.reply(`host:promptResult:${seq}`, result);
+        });
+      } else ipcMain.handle(channel, handle);
+    }
+  }
+  win.on('maximize', () => win.webContents.send('window:maximized', true));
+  win.on('unmaximize', () => win.webContents.send('window:maximized', false));
+  return host.subscribe(event => {
+    if (event.kind === 'ui_request' && !event.request.fireAndForget) {
+      awaiting.set(event.requestId, { tabId: event.tabId, epoch: event.runtimeEpoch });
+    } else if (event.kind === 'tab_status' || (event.kind === 'session_event' && event.event.type === 'agent_end')) {
+      for (const [key, origin] of awaiting) if (origin.tabId === event.tabId) awaiting.delete(key);
+    }
+    if (event.kind === 'tab_status' && event.tab.sessionPath) sessions.set(event.tab.sessionPath, event.tab.cwd);
+    if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
+  });
+}

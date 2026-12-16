@@ -1,6 +1,7 @@
 import type {
   EventBody,
   ModelSummary,
+  RecordedTurn,
   SessionInitParams,
   SessionPromptParams,
   SessionStateSnapshot,
@@ -190,12 +191,28 @@ export interface ColdSearchHit {
 
 /** 冷态历史正文单条对话记录。 */
 export interface ColdTranscriptEntry {
+  /** 仅在本轮首条用户消息上挂载，普通外部历史没有回看元数据。 */
+  recording?: RecordedTurn;
+  /** 同一桌面轮覆盖的连续消息数，含中途插话。 */
+  messageCount?: number;
   /** 条目唯一 ID（若存在）。 */
   entryId?: string;
   /** 发言角色（user / assistant）。 */
   role: "user" | "assistant";
   /** 提取后的纯文本内容。 */
   text: string;
+  /** 只传递已知异常终态，不暴露供应商的原始错误详情。 */
+  outcome?: "error" | "aborted";
+  /** 历史回复实际使用的提供商。 */
+  provider?: string;
+  /** 历史回复实际使用的模型。 */
+  modelId?: string;
+  /** 回复费用及词元，不包含推理内容。 */
+  usage?: {
+    /** 输入词元。 */ input: number;
+    /** 输出词元。 */ output: number;
+    /** 预估美元费用。 */ cost?: number;
+  };
   /** 条目时间戳（ISO 字符串，若存在）。 */
   timestamp?: string;
 }

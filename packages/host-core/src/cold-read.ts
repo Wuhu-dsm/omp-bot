@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DESKTOP_TURN, type RecordedTurn } from "@omp-bot/protocol";
 import { normalizeLockPath } from "./process-tree.ts";
 import type {
   ColdSearchHit,
@@ -32,8 +33,8 @@ interface CachedTranscriptText {
   plainText: string;
 }
 
-/** 从 message.content 中提取纯文本内容。 */
-function extractContentText(content: unknown): string {
+/** 助手分块与实时增量一样直接相连；用户的独立内容项按行分隔。 */
+function extractContentText(content: unknown, separator = "\n"): string {
   if (typeof content === "string") {
     return content;
   }
@@ -51,7 +52,7 @@ function extractContentText(content: unknown): string {
       parts.push((item as { text: string }).text);
     }
   }
-  return parts.join("\n");
+  return parts.join(separator);
 }
 
 /** 从前 16 KiB 头部内容解析 OMP v1–v3 会话摘要（兼容首行 title 固定槽与 title_change）。 */
@@ -64,6 +65,7 @@ function parseSessionHeaderChunk(
   const lines = chunkText.split(/\r?\n/);
   let slotTitle = "";
   let latestTitleChange = "";
+  let firstQuestion = "";
   let header: {
     id?: string;
     cwd?: string;
@@ -86,7 +88,10 @@ function parseSessionHeaderChunk(
     }
 
     const type = parsed.type;
-    if (type === "title" && typeof parsed.title === "string") {
+    if (type === "message" && !firstQuestion) {
+      const msg = parsed.message as { role?: string; content?: unknown };
+      if (msg?.role === "user") firstQuestion = extractContentText(msg.content).trim().split("\n")[0].slice(0, 80);
+    } else if (type === "title" && typeof parsed.title === "string") {
       slotTitle = parsed.title.trim();
     } else if (type === "session" && !header) {
       header = {
@@ -110,6 +115,7 @@ function parseSessionHeaderChunk(
     latestTitleChange ||
     slotTitle ||
     header.title ||
+    firstQuestion ||
     path.basename(sessionPath, ".jsonl");
 
   return {
@@ -181,7 +187,7 @@ export class ColdReadService {
     return limit > 0 ? summaries.slice(0, limit) : summaries;
   }
 
-  /** 冷态读取指定会话文件的 user/assistant 纯对话正文条目。 */
+  /** 冷态读取对话和桌面回看投影，不读取用户工作文件或执行工具。 */
   public async readTranscript(
     sessionPath: string,
     limit?: number,
@@ -200,21 +206,37 @@ export class ColdReadService {
       } catch {
         continue;
       }
+      if (parsed.type === "custom" && parsed.customType === DESKTOP_TURN) {
+        const record = parsed.data as RecordedTurn;
+        if (!record?.anchorId || !Array.isArray(record.activities)) continue;
+        const first = entries.findLastIndex(e => e.entryId === record.anchorId && e.role === "user");
+        if (first < 0) continue;
+        entries[first].recording = record;
+        entries[first].messageCount = entries.length - first;
+        continue;
+      }
       if (parsed.type !== "message" || !parsed.message || typeof parsed.message !== "object") {
         continue;
       }
-      const msg = parsed.message as { role?: unknown; content?: unknown };
+      const msg = parsed.message as {
+        role?: unknown; content?: unknown; model?: string; provider?: string; stopReason?: string;
+        usage?: { input: number; output: number; cost?: { total?: number } };
+      };
       if (msg.role !== "user" && msg.role !== "assistant") {
         continue;
       }
-      const text = extractContentText(msg.content).trim();
-      if (!text) {
-        continue;
-      }
+      const text = extractContentText(msg.content, msg.role === "assistant" ? "" : "\n");
+      const outcome = msg.stopReason === "aborted" || msg.stopReason === "error" ? msg.stopReason : undefined;
+      // 纯工具调用也有模型用量；只保留结算数据，不返回推理和工具参数。
+      if (!text.trim() && (msg.role !== "assistant" || (!msg.usage && !outcome))) continue;
       entries.push({
+        outcome,
         entryId: typeof parsed.id === "string" ? parsed.id : undefined,
         role: msg.role,
         text,
+        provider: msg.provider,
+        modelId: msg.model,
+        usage: msg.usage && { input: msg.usage.input, output: msg.usage.output, cost: msg.usage.cost?.total },
         timestamp:
           typeof parsed.timestamp === "string" ? parsed.timestamp : undefined,
       });

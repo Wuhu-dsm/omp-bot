@@ -3,15 +3,30 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ],
   "scripts": {
     "arch:guard": "bun scripts/arch-guard.ts",
     "build:worker": "bun scripts/build-worker.ts",
-    "test": "bun test packages/protocol/src/__tests__ packages/worker/src/__tests__ packages/host-core/src/__tests__",
+    "build:desktop": "bun scripts/build-desktop.ts",
+    "desktop": "bun run build:desktop && node apps/desktop/launch.mjs",
+    "verify:desktop": "node apps/desktop/e2e/verify.mjs",
+    "verify:desktop:live": "node apps/desktop/e2e/verify.mjs --live",
+    "verify:desktop:entries": "node apps/desktop/e2e/entries.mjs",
+    "verify:desktop:history": "node apps/desktop/e2e/history.mjs",
+    "verify:desktop:permissions": "node apps/desktop/e2e/permission.mjs",
+    "verify:desktop:visual": "node apps/desktop/e2e/visual.mjs",
+    "verify:desktop:tools": "node apps/desktop/e2e/live-tools.mjs --live",
+    "verify:desktop:stress": "node apps/desktop/e2e/stress.mjs",
+    "test": "bun test packages/protocol/src/__tests__ packages/worker/src/__tests__ packages/host-core/src/__tests__ apps/desktop/src",
     "typecheck": "bun x tsc -p tsconfig.base.json --noEmit",
     "verify:m0": "bun scripts/verify-m0.ts",
     "verify:m1": "bun scripts/verify-m1.ts"
+  },
+  "trustedDependencies": ["electron"],
+  "overrides": {
+    "@types/node": "24.19.5"
   },
   "devDependencies": {
     "@omp-bot/host-core": "workspace:*",

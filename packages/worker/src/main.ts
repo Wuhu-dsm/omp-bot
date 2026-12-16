@@ -73,11 +73,11 @@ async function main(): Promise<void> {
     onEvent: (event) => {
       dispatcher?.emitEvent(event);
     },
-    onUiRequest: (request) => {
-      if (!dispatcher) {
+    onUiRequest: (request, signal) => {
+      if (!dispatcher || shuttingDown) {
         return Promise.resolve({ cancelled: true });
       }
-      return dispatcher.requestUi(request);
+      return dispatcher.requestUi(request, signal);
     },
   });
 
@@ -86,7 +86,9 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
+    const abort = adapter.abort();
     dispatcher?.cancelAllPendingUi();
+    await abort.catch(() => {});
     await adapter.dispose().catch(() => {});
     await pipeServer?.close().catch(() => {});
     process.exit(0);

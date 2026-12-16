@@ -1,0 +1,121 @@
+/** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
+import type { AnswerRow, ModelSummary, SessionInitParams, SessionPromptParams, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
+import type { Desktop, HostControlEvent, Mode, Preferences, Repository, TabDescriptor } from '../shared/desktop';
+export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
+export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
+export type Permission = NonNullable<SessionPromptParams['permission']>;
+export type Level = 'low' | 'medium' | 'high' | 'xhigh';
+export type Setting = 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
+export interface Project {
+  /** 目录名。 */ name: string;
+  /** 完整路径，未选项目为空。 */ cwd: string;
+}
+
+/** 临时会话只在宿主登记时分配真实工作目录。 */
+export const noProject: Project = { cwd: '', name: '临时会话' };
+
+export interface Draft {
+  /** 正文。 */ text: string;
+  /** 用户主动附加的本机路径。 */ files: string[];
+  /** 当前模型。 */ model?: ModelSummary;
+  /** 按 provider/id 记忆的等级。 */ levels: Record<string, Level>;
+  /** 工具能力选择。 */ permission: Permission;
+  /** 输入框选区。 */ selection?: [number, number, 'forward' | 'backward' | 'none'];
+}
+export interface Pending extends Draft {
+  /** 本地未交付消息标识。 */ id: string;
+  /** 投递策略。 */ mode: Mode;
+}
+export interface Snapshot {
+  /** 工具返回的文件路径。 */ path: string;
+  /** 操作之后或读取时的内容。 */ text: string;
+  /** 修改前内容，仅变更时存在。 */ before?: string;
+  /** 读取起始行。 */ start?: number;
+  /** 读取结束行。 */ end?: number;
+}
+export interface Tool {
+  /** 调用标识。 */ id: string;
+  /** 工具名。 */ name: string;
+  /** 原始入参。 */ args: Record<string, unknown>;
+  /** 工具可见输出。 */ output: string;
+  /** 执行状态。 */ status: 'running' | 'success' | 'error';
+  /** 调用时间。 */ started: number;
+  /** 结束时间。 */ ended?: number;
+  /** 实际退出码。 */ exitCode?: number;
+  /** 文件操作快照。 */ snapshot?: Snapshot;
+}
+export type Answer = AnswerRow;
+export type Block =
+  | { /** 文本段落。 */ kind: 'text'; /** 原始正文。 */ text: string }
+  | { /** 活动行。 */ kind: 'tool'; /** 单次调用。 */ tool: Tool }
+  | { /** 问答记录。 */ kind: 'answers'; /** 回显内容。 */ rows: Answer[] }
+  | { /** 运行中补充。 */ kind: 'user'; /** 补充原文。 */ text: string };
+export interface Turn {
+  /** 稳定轮标识。 */ id: string;
+  /** SDK 记录中的分叉锚点，不用窗口生成的随机标识定位历史。 */ anchorId?: string;
+  /** 本轮结束时内核实际报告的上下文。 */ context?: TurnSettlement['context'];
+  /** 用户原文。 */ user: string;
+  /** 时间顺序的执行与正文。 */ blocks: Block[];
+  /** 开始时间戳。 */ started: number;
+  /** 整轮完成时间。 */ ended?: number;
+  /** 正在思考的起始时间。 */ thinking?: number;
+  /** 终态提示。 */ error?: string;
+  /** 本轮真实用量。 */ usage?: { /** 输入词元。 */ input: number; /** 输出词元。 */ output: number; /** 美元估计。 */ cost?: number };
+  /** 窗口内的评价。 */ vote?: 'up' | 'down';
+  /** 按块序号保存的独立问答评价。 */ answerVotes?: Record<number, 'up' | 'down' | undefined>;
+}
+export interface Chat extends Project {
+  /** 会话标识。 */ id: string;
+  /** 显示标题。 */ title: string;
+  /** 持久化路径。 */ path?: string;
+  /** 最后活跃毫秒。 */ updated: number;
+  /** 是否置顶。 */ pinned: boolean;
+  /** 宿主快照。 */ tab?: TabDescriptor;
+  /** 未读冷历史不创建数组。 */ turns?: Turn[];
+  /** 表示投递、启动中或运行中。 */ running: boolean;
+  /** 等待用户交互。 */ requests: Request[];
+  /** 待发队列。 */ queue: Pending[];
+  /** 需手动恢复。 */ paused: boolean;
+  /** 写保护。 */ blocked?: 'offline' | 'unknown';
+  /** 独立草稿。 */ draft: Draft;
+  /** 尚未落盘的分叉位置；隐藏来源只移除导航，不丢失锚点。 */ fork?: SessionInitParams['fork'];
+  /** 只在本窗口保留的分支来源。 */ source?: string;
+}
+export interface Preview {
+  /** 所属会话。 */ chatId: string;
+  /** 只读文件。 */ snapshot: Snapshot;
+  /** 是否查看差异。 */ diff: boolean;
+}
+export interface Workbench {
+  /** 受限客户端。 */ client: Desktop;
+  /** 偏好快照。 */ prefs: Preferences;
+  /** 偏好保存错误。 */ saveError?: string;
+  /** 当前会话，空为欢迎页。 */ active?: string;
+  /** 会话导航列表。 */ chats: Chat[];
+  /** 已知项目。 */ projects: Project[];
+  /** 欢迎页目标。 */ project: Project;
+  /** 当前仓库信息。 */ repo: Repository | null;
+  /** 欢迎页草稿。 */ welcome: Draft;
+  /** 模型摘要。 */ models: ModelSummary[];
+  /** 收起侧栏。 */ collapsed: boolean;
+  /** 弹窗状态。 */ modal?: 'search' | Setting;
+  /** 只读预览。 */ preview?: Preview;
+  /** 从侧栏添加项目，或为当前草稿改选本机目录。 */ pickDirectory(mode: 'new' | 'retarget'): Promise<void>;
+  /** 打开指定目标的草稿；省略目标时沿用最近项目。 */ newChat(target?: Project): void;
+  /** 在输入器中主动改选当前草稿的目标。 */ choose(project: Project): void;
+  /** 进入冷历史、已开会话或欢迎页。 */ open(id?: string): void;
+  /** 设置覆盖层。 */ show(modal?: 'search' | Setting): void;
+  /** 侧栏显示控制。 */ collapse(value: boolean): void;
+  /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences, 'theme' | 'mode' | 'sendKey'>>): void;
+  /** 会话操作。 */ manage(id: string, action: 'pin' | 'rename' | 'sleep' | 'hide', title?: string): void;
+  /** 更新当前草稿。 */ edit(patch: Partial<Draft>): void;
+  /** 提交当前草稿。 */ submit(): void;
+  /** 停止本轮。 */ stop(): void;
+  /** 修改或撤回单个待发项。 */ pending(id: string, patch?: Partial<Pending>): void;
+  /** 手动继续。 */ resume(): void;
+  /** 断连后显式重连。 */ reconnect(): void;
+  /** 回传当前卡片。 */ respond(req: Request, response: UiResponseBody, rows: Answer[]): Promise<boolean>;
+  /** 展示只读文件。 */ inspect(preview?: Preview): void;
+  /** 从完整轮或指定问答记录分出本地副本。 */ fork(turnId: string, through?: number): void;
+  /** 评价整轮回复或单组问答。 */ vote(turnId: string, value: 'up' | 'down', answerIndex?: number): void;
+}

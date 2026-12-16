@@ -1,0 +1,48 @@
+/* 正文使用评审样式；高亮与手动复制共享工作台主题。 */
+.desktop-markdown > [data-streamdown] { display: block; }
+.desktop-markdown > div > * + * { margin-top: 12px; }
+.desktop-markdown :where(ul:not([class*="task"]), ol) { list-style: revert; }
+/* Streamdown 的 py-1 会在评审稿的相邻列表项间距之外再叠加两次内边距。 */
+.desktop-markdown li { padding-block: 0; }
+.desktop-markdown .stream-table th,
+.desktop-markdown .stream-table td { max-width: 36ch; overflow-wrap: anywhere; }
+.desktop-markdown .stream-snippet pre { scrollbar-width: thin; }
+.desktop-markdown .stream-snippet code { font: inherit; }
+.desktop-md-image { color: var(--ink-secondary); }
+.desktop-syntax-token { color: var(--syntax-light, inherit); }
+[data-theme=dark] .desktop-syntax-token { color: var(--syntax-dark, inherit); }
+
+.desktop-copy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: color-mix(in srgb, var(--ink-primary) 20%, transparent);
+}
+.desktop-copy-dialog {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 61;
+  width: min(520px, calc(100% - 32px));
+  padding: 18px;
+  border: 1px solid var(--border-popover);
+  border-radius: var(--radius-xl);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink-primary);
+}
+.desktop-copy-dialog h2 { margin: 0; font-size: var(--text-md); font-weight: 600; }
+.desktop-copy-dialog p { margin: 8px 0; color: var(--ink-secondary); font-size: var(--text-sm); }
+.desktop-copy-dialog textarea {
+  display: block;
+  width: 100%;
+  min-height: 132px;
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-chrome);
+  font: var(--text-sm)/1.55 var(--font-mono);
+}
+.desktop-copy-close { position: absolute; inset: 10px 10px auto auto; padding: 5px; border-radius: var(--radius-sm); }
+.desktop-copy-close:hover { background: var(--surface-hover); }

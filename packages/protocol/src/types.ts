@@ -97,6 +97,13 @@ export interface SessionInitParams {
   ephemeral?: boolean;
   /** 恢复已有持久化会话的绝对 JSONL 路径（传入时优先打开已有会话）。 */
   sessionPath?: string;
+  /** 首次续写分支时，由宿主核准来源并创建新文件。 */
+  fork?: {
+    /** 已索引的来源会话文件。 */ sourcePath: string;
+    /** 桌面轮首条用户消息标识，旧记录使用末条助手消息标识。 */ anchorId: string;
+    /** 仅继承到本轮第几个问答（从零开始，不含审批）。 */ answerIndex?: number;
+    /** 独立会话的初始标题。 */ title: string;
+  };
   /** 是否优先使用离线模型目录加速启动，默认 true（仅当目标模型未命中时联网回补）。 */
   deferProviderRefresh?: boolean;
 }
@@ -121,6 +128,16 @@ export interface SessionPromptParams {
   message: string;
   /** 当模型正在流式输出时的投递策略。 */
   streamingBehavior?: "steer" | "followUp";
+  /** 本轮选择的模型供应商；与 modelId 一同指定。 */
+  provider?: string;
+  /** 本轮选择的模型 ID；与 provider 一同指定。 */
+  modelId?: string;
+  /** 本轮请求的推理档位，实际支持范围由模型决定。 */
+  thinkingLevel?: "low" | "medium" | "high" | "xhigh";
+  /** 本轮本地工具审批策略；新会话默认免审批，显式拒绝仍优先。 */
+  permission?: "yolo" | "always-ask-cached";
+  /** 桌面提交时间（毫秒），含首次启动耗时；插话不另开结算。 */
+  startedAt?: number;
 }
 
 /** 命令请求帧体。 */
@@ -183,24 +200,109 @@ export type WorkerEventType =
   | "agent_end"
   | "notice";
 
+/** 消息结束时的桌面展示内容。 */
+export interface MessageEndPayload {
+  /** 正文，不包含推理内容。 */
+  text: string;
+  /** SDK 报告的用量；没有计量时不填。 */
+  usage?: {
+    /** 输入词元数。 */
+    input: number;
+    /** 输出词元数。 */
+    output: number;
+    /** SDK 报告的美元费用。 */
+    cost?: number;
+  };
+  /** 已脱敏的失败原因。 */
+  error?: string;
+}
+
+/** 用于工具预览的只读文本快照。 */
+export interface ToolSnapshot {
+  /** 操作实际指向的文件路径。 */
+  path: string;
+  /** 读取时或改动后的内容。 */
+  text: string;
+  /** 改动前内容，新建文件为空字符串。 */
+  before?: string;
+  /** 本次实际读取的首行（从 1 开始）。 */
+  start?: number;
+  /** 本次实际读取的末行。 */
+  end?: number;
+}
+
+/** 工具进度或结束事件的桌面展示内容。 */
+export interface ToolEventPayload {
+  /** 用户未批准本次调用，工具没有执行。 */
+  denied?: true;
+  /** 当前可见的累计输出。 */
+  text?: string;
+  /** 相对于上一事件追加的输出。 */
+  delta?: string;
+  /** SDK 报告的实际退出码。 */
+  exitCode?: number;
+  /** 可获得的文件操作快照。 */
+  snapshot?: ToolSnapshot;
+}
+
+/** 已提交的单行问答或审批回执。 */
+export interface AnswerRow {
+  /** 题目或审批标题。 */ title: string;
+  /** 答案、拒绝或跳过说明。 */ text: string;
+  /** 被审批的操作，独立于实际执行结果。 */ operation?: string;
+}
+
+/** 桌面与冷历史共享的单轮结算事实。 */
+export interface TurnSettlement {
+  /** 该轮在 SDK 日志中的首条用户消息。 */ anchorId: string;
+  /** 桌面提交时间。 */ started: number;
+  /** SDK 完成本轮的时间。 */ ended: number;
+  /** SDK 当前窗口占用，缺失时不从计费用量推测。 */
+  context?: {
+    /** 实际模型。 */ modelId: string;
+    /** 实际供应商。 */ provider: string;
+    /** SDK 报告的占用词元。 */ tokens: number;
+    /** SDK 报告的上下文容量。 */ contextWindow: number;
+  };
+}
+
+/** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */
+export interface RecordedTurn extends TurnSettlement {
+  /** 本轮实际策略，仅用于恢复选择，不能作为操作已批准的凭据。 */
+  permission?: SessionPromptParams["permission"];
+  /** 按到达顺序保存工具边界和回执；不记录增量、推理和未决授权。 */
+  activities: {
+    /** 此前已有的可见正文和插话数量。 */ after: number;
+    /** 工具边界或答复的时间戳。 */ at: number;
+    /** 已脱敏工具开始与结束事件。 */ event?: EventBody;
+    /** 已回显的问答或审批。 */ rows?: AnswerRow[];
+  }[];
+  /** 仅记录真实停止，不根据残缺输出推断成功。 */ stopped?: boolean;
+}
+
+/** SDK 自定义条目类型，不进入模型上下文。 */
+export const DESKTOP_TURN = "omp-bot.turn.v1";
+
 /** 实时事件帧体。 */
 export interface EventBody {
   /** 事件类型标识。 */
   type: WorkerEventType;
   /** 消息角色或分类标签（如 assistant / toolResult）。 */
   role?: string;
-  /** 增量文本或思考内容（适用于 message_delta）。 */
+  /** 正文增量（适用于 message_delta）。 */
   delta?: string;
-  /** 增量通道类型（正文或思考过程）。 */
+  /** 增量通道类型；思考开始只发标记，不携带内容。 */
   deltaKind?: "text" | "thinking";
   /** 工具调用唯一 ID（适用于 tool_* 事件）。 */
   toolCallId?: string;
   /** 工具名称（适用于 tool_* 事件）。 */
   toolName?: string;
-  /** 工具调用入参或摘要载荷。 */
+  /** tool_start 的工具入参，或对应事件的 MessageEndPayload / ToolEventPayload。 */
   payload?: unknown;
   /** 工具执行是否报错（适用于 tool_end）。 */
   isError?: boolean;
+  /** 整轮结束时的持久化锚点、计时和上下文窗口。 */
+  settlement?: TurnSettlement;
   /** 附加提示文本（适用于 notice）。 */
   message?: string;
 }
@@ -215,6 +317,26 @@ export type UiRequestMethod =
   | "notify"
   | "setStatus";
 
+/** SDK 表单中的可答题目，按原控件顺序呈现。 */
+export interface UiQuestion {
+  /** 题目标题。 */
+  title: string;
+  /** 可见选项，不包含自填入口。 */
+  options: string[];
+  /** 是否允许选择多个答案。 */
+  multi?: boolean;
+  /** 推荐项下标，从 0 开始；不表示用户已作答。 */
+  recommended?: number;
+  /** 是否允许填写其他答案。 */
+  custom?: boolean;
+}
+
+/** 结构化问卷的提交值。 */
+export interface UiFormAnswer {
+  /** 每题对应的选项文案或自填答案；未答的题为 []。 */
+  answers: string[][];
+}
+
 /** Worker 发往宿主的 UI 交互请求帧体。 */
 export interface UiRequestBody {
   /** UI 交互方法名。 */
@@ -227,8 +349,23 @@ export interface UiRequestBody {
   options?: string[];
   /** 是否为只发不收的单向通知。 */
   fireAndForget?: boolean;
-  /** 扩展元数据（如 secret / approval 标记）。 */
-  meta?: Record<string, unknown>;
+  /** 扩展元数据。 */
+  meta?: Record<string, unknown> & {
+    /** 是否请求本次操作批准。 */
+    approval?: boolean;
+    /** 审批所对应的本地工具。 */
+    toolName?: string;
+    /** 与选项一一对应的有效授权范围。 */
+    scopes?: readonly ("once" | "session" | "always" | "deny")[];
+    /** 会话与长期选项旁展示的脱敏目标，不是授权凭据。 */
+    target?: string;
+    /** 是否接受拒绝时填写的替代做法。 */
+    alternative?: boolean;
+    /** 是否应遮蔽文本输入。 */
+    secret?: boolean;
+    /** 结构化问卷，存在时不渲染 HTML。 */
+    questions?: UiQuestion[];
+  };
 }
 
 /** 宿主回传给 Worker 的 UI 交互响应帧体。 */
@@ -237,4 +374,8 @@ export interface UiResponseBody {
   cancelled: boolean;
   /** 用户选择或输入的结果值。 */
   value?: unknown;
+  /** 仅在明确拒绝时随工具结果交给助手的替代做法。 */
+  alternative?: string;
+  /** 仅用于回看，不能替代 value 授权，也不包含秘密输入。 */
+  receipt?: AnswerRow[];
 }

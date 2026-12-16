@@ -1,0 +1,114 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { ArrowDown, ArrowLeft } from 'lucide-react';
+import type { Chat, Turn } from '../model';
+import { useWorkbench } from '../store';
+import { TurnView, type TurnViewState } from './turn';
+import './stream.css';
+
+export { FilePreview } from './file-preview';
+
+interface ReadingState {
+  /** 最后阅读的像素位置。 */ offset: number;
+  /** 位于底部时重新进入会话继续跟随。 */ follow: boolean;
+  /** 仅保留实测虚拟行的尺寸。 */ measurements: VirtualItem<string>[];
+  /** 手动展开状态独立于虚拟行挂载。 */ turns: Map<string, TurnViewState>;
+}
+
+const positions = new Map<string, ReadingState>();
+const noTurns: Turn[] = [];
+const endThreshold = 5;
+
+function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const turns = chat.turns ?? noTurns;
+  const openChat = useWorkbench(s => s.open);
+  const [saved] = useState<ReadingState>(() => positions.get(chat.id) ?? { offset: 0, follow: true, measurements: [], turns: new Map() });
+  const [pinned, setPinned] = useState(saved.follow);
+  const needsInitialEnd = useRef(saved.follow);
+  // 状态更新只替换现有轮次对象；轮标识不变，也不必重算所有历史行。
+  const currentTurns = useRef(turns);
+  currentTurns.current = turns;
+  const itemKey = useCallback((index: number) => currentTurns.current[index].id, []);
+  const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement, string>({
+    count: turns.length,
+    getScrollElement: () => scroll.current,
+    getItemKey: itemKey,
+    estimateSize: () => 320,
+    overscan: 3,
+    gap: 54,
+    paddingStart: 36,
+    paddingEnd: 36,
+    anchorTo: 'end',
+    followOnAppend: true,
+    scrollEndThreshold: endThreshold,
+    initialOffset: saved.offset,
+    initialMeasurementsCache: saved.measurements,
+  });
+  const items = virtual.getVirtualItems();
+  const hasItems = items.length > 0;
+
+  useLayoutEffect(() => {
+    if (!hasItems || !needsInitialEnd.current) return;
+    needsInitialEnd.current = false;
+    virtual.scrollToEnd();
+  }, [hasItems, virtual]);
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    return () => {
+      if (!element) return;
+      saved.offset = element.scrollTop;
+      saved.follow = element.scrollHeight - element.scrollTop - element.clientHeight <= endThreshold;
+      saved.measurements = virtual.takeSnapshot();
+      positions.set(chat.id, saved);
+    };
+  }, [chat.id, virtual, saved]);
+
+  function remember(turn: Turn) {
+    let view = saved.turns.get(turn.id);
+    if (!view) {
+      view = { historyOpen: false, workOpen: true, disclosures: new Map(), live: turn.ended === undefined };
+      saved.turns.set(turn.id, view);
+    }
+    return view;
+  }
+
+  const toBottom = () => {
+    virtual.scrollToEnd();
+    setPinned(true);
+  };
+  const currentTurn = turns.at(-1);
+  return <div className={`stream-stage stream-reader desktop-stream${currentTurn && currentTurn.ended === undefined ? ' is-playing' : ''}`}>
+    <div className="stream-scroll" ref={scroll} tabIndex={0} aria-label="对话记录"
+      onKeyDown={event => {
+        // 原生平滑翻页会被虚拟行重测打断。首尾跳转交给持有高度缓存的虚拟列表。
+        if (event.target !== event.currentTarget || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+        if (event.key !== 'Home' && event.key !== 'End') return;
+        event.preventDefault();
+        if (event.key === 'Home') virtual.scrollToOffset(0, { behavior: 'instant' });
+        else toBottom();
+      }}
+      onScroll={event => {
+        const area = event.currentTarget;
+        setPinned(area.scrollHeight - area.scrollTop - area.clientHeight <= endThreshold);
+      }}>
+      {turns.length ? <div className="stream-column desktop-stream-virtual" style={{ height: virtual.getTotalSize() }}>
+        {items.map(item => {
+          const turn = turns[item.index];
+          return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className="desktop-stream-item"
+            style={{ top: item.start }}>
+            <TurnView chatId={chat.id} turn={turn} memory={remember(turn)}
+              pending={item.index === turns.length - 1 && chat.requests.length > 0} latest={item.index === turns.length - 1} />
+          </div>;
+        })}
+      </div> : <p className="desktop-stream-empty">{chat.turns ? '还没有消息' : '正在读取对话…'}</p>}
+    </div>
+    {chat.source && <button type="button" className="stream-parent" onClick={() => openChat(chat.source)}><ArrowLeft size={15} />返回来源</button>}
+    {!pinned && <button type="button" className="stream-bottom" aria-label="回到底部" onClick={toBottom}><ArrowDown size={15} /><span>回到底部</span></button>}
+  </div>;
+}
+
+/** 会话切换时保存独立阅读位置，主题和面板切换不重挂载。 */
+export function ChatStream({ chat }: { /** 正在阅读的会话。 */ chat: Chat }) {
+  return <Stream key={chat.id} chat={chat} />;
+}

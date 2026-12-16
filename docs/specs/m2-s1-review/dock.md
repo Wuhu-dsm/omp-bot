@@ -23,7 +23,7 @@
 
 - 会话按 `tabId` 隔离队列、草稿、未决请求及写保护。请求按 `runtimeEpoch` 和 `requestId` 识别。后台提示由未决状态派生，打开会话不会消耗请求。单向 `notify` 和 `setStatus` 不进入待答列表。
 - [M1 控制面](../../../packages/host-core/src/session-pool.ts)以 `ui_request` 传递来源，`respondUi(requestId, response)` 在宿主内部校验来源会话和运行时纪元。返回值只表示是否成功发出答复，不代表操作执行成功。
-- [交互适配器](../../../packages/worker/src/adapter/ui-bridge.ts)的 `confirm` 返回布尔值，`select`、`input`、`editor` 返回字符串，`form` 返回字段对象。第二版由样例显式提供审批范围、替代指令、问卷页和多选能力。正式接入需要由来源明确提供对应结构，不能给普通确认添加权限，也不能把多题答案压入单选字符串。
+- [交互适配器](../../../packages/worker/src/adapter/ui-bridge.ts)的 `confirm` 返回布尔值，`select`、`input`、`editor` 返回字符串，`form` 返回字段对象。正式工具审批遵循[常规工具审批卡](../m1-s1-desktop-delivery.md)：Worker 明示范围和目标，界面按原选项答复，只有选中拒绝才附带非空的 `alternative`。拒绝说明随工具结果送达助手，不从回显中提取。不能给普通确认添加权限，也不能把多题答案压入单选字符串。
 - [命令协议](../../../packages/protocol/src/types.ts)的发送策略为 `steer`、`followUp`。目前没有按消息标识撤回已交付消息的接口。原型仅演示本地待发项撤回，不承诺撤回已受理操作。仅 `WORKER_CRASHED_UNKNOWN_OUTCOME` 表示已受理且结果未知，不能将每次断连都标作写入已发生。
 
 ## 验收场景

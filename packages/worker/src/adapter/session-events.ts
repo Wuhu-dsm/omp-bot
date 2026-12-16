@@ -1,0 +1,179 @@
+import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
+import { obfuscateToolArguments } from "@oh-my-pi/pi-coding-agent/secrets/message-transform";
+import type { EvalToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/eval";
+import {
+  redactSensitiveCredentials, withCredentialRedaction,
+} from "@oh-my-pi/pi-ai/providers/transform-messages";
+import type { EventBody, MessageEndPayload, ToolEventPayload } from "@omp-bot/protocol";
+import { captureWrite, projectSnapshot, type WriteBaseline } from "./tool-snapshot.ts";
+import { isToolDenial } from "./approval-scope.ts";
+
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
+}
+
+function textContent(content: unknown): string | undefined {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return undefined;
+  let text: string | undefined;
+  for (const item of content) {
+    if (item?.type === "text" && typeof item.text === "string") text = (text ?? "") + item.text;
+  }
+  return text;
+}
+
+/** 统一在 IPC 边界使用 SDK 的秘密映射和凭证脱敏，不改动 SDK 记录。 */
+export function redactSdkText(text: string, session?: AgentSession): string {
+  const scrubbed = session?.obfuscator?.obfuscate(text) ?? text;
+  return withCredentialRedaction(true, () => redactSensitiveCredentials(scrubbed))
+    .replace(/(\b(?:authorization\s*["']?\s*[:=]\s*["']?(?:bearer\s+)?|(?:api[_-]?key|password|access[_-]?token)\s*["']?\s*[:=]\s*["']?))[^\s,;"']+/gi, "$1[REDACTED]");
+}
+
+/** 保留工具参数结构，只在确有敏感字段时复制相关分支。 */
+function redactArgs(value: unknown, sanitize: (text: string) => string): unknown {
+  if (typeof value === "string") return sanitize(value);
+  if (Array.isArray(value)) {
+    let copy: unknown[] | undefined;
+    for (const [i, item] of value.entries()) {
+      const clean = redactArgs(item, sanitize);
+      if (clean !== item) (copy ??= value.slice())[i] = clean;
+    }
+    return copy ?? value;
+  }
+  const fields = object(value);
+  if (!fields) return value;
+  let copy: Record<string, unknown> | undefined;
+  for (const key of Object.keys(fields)) {
+    const original = fields[key];
+    const clean = original && /^(?:authorization|x[-_]?api[-_]?key|api[-_]?key|password|secret|access[-_]?token)$/i.test(key)
+      ? "[REDACTED]"
+      : redactArgs(original, sanitize);
+    if (clean !== original) {
+      copy ??= { ...fields };
+      Object.defineProperty(copy, key, { value: clean, enumerable: true, configurable: true, writable: true });
+    }
+  }
+  return copy ?? value;
+}
+
+/** 展示中文错误摘要，不把上游响应体或堆栈作为界面提示。 */
+export function assistantError(error: string | undefined, sanitize: (text: string) => string): string {
+  if (error?.includes("stream closed before a finish_reason")) return "模型连接中断，回复不完整";
+  const summary = error ? sanitize(error).split(/\r?\n/, 1)[0]?.replace(/ \(type=\w+\)$/, "").slice(0, 512) : "";
+  if (summary && /\p{Script=Han}/u.test(summary)) return `模型请求失败：${summary}`;
+  const status = summary?.match(/^\d{3}\b/)?.[0];
+  return status ? `模型请求失败（${status}）` : "模型请求失败";
+}
+
+function toolOutput(raw: unknown, name: string, sanitize: (text: string) => string): ToolEventPayload {
+  const result = object(raw);
+  const details = object(result?.details);
+  const text = textContent(result?.content) ?? (typeof raw === "string" ? raw : undefined);
+  const cells = name === "eval" ? (details as EvalToolDetails | undefined)?.cells : undefined;
+  const exitCode = details?.exitCode ?? (cells?.length === 1 ? cells[0]?.exitCode : undefined);
+  return {
+    text: text === undefined ? undefined : sanitize(text),
+    exitCode: typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined,
+  };
+}
+
+/** 将真实事件投影为桌面可显示的有限字段；一个 SDK 运行只发一对开始/结束。 */
+export class SessionEvents {
+  /** 同一运行中的 SDK 可能暂停并重新发出开始事件。 */
+  private runEnd: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  /** 本轮写入操作的原文件，只保留到对应工具结束。 */
+  private readonly writes = new Map<string, WriteBaseline>();
+
+  constructor(private readonly cwd: string, private readonly session?: AgentSession) {}
+
+  /** 当前是否仍有后台作业或模型可以推动本轮。 */
+  public get active(): boolean { return this.runEnd !== undefined; }
+
+  /** 等待 SDK 的运行结束，而非仅等待当前模型循环停止。 */
+  public get settled(): Promise<void> | undefined { return this.runEnd?.promise; }
+
+  /** 显式停止时释放命令等待，运行状态仍只由 SDK 事件结束。 */
+  public stopWaiting(): void { this.runEnd?.resolve(); }
+
+  /** 保持工具调用 ID、终态和正文顺序，不传递推理或整个 SDK 对象。 */
+  public map(raw: AgentSessionEvent): EventBody | undefined {
+    const sanitize = (text: string) => redactSdkText(text, this.session);
+    switch (raw.type) {
+      case "agent_start":
+        if (this.active) return undefined;
+        this.runEnd = Promise.withResolvers<void>();
+        return { type: "agent_start" };
+      case "agent_end":
+        this.runEnd?.resolve();
+        this.runEnd = undefined;
+        this.writes.clear();
+        return { type: "agent_end" };
+      case "turn_start":
+      case "turn_end":
+        return { type: raw.type };
+      case "message_start":
+        return raw.message.role === "assistant" || raw.message.role === "user"
+          ? { type: "message_start", role: raw.message.role } : undefined;
+      case "message_update": {
+        const update = raw.assistantMessageEvent;
+        if (update.type === "thinking_start") return { type: "message_delta", role: "assistant", deltaKind: "thinking" };
+        if (update.type === "text_delta" && update.delta) {
+          return { type: "message_delta", role: "assistant", deltaKind: "text", delta: sanitize(update.delta) };
+        }
+        return undefined;
+      }
+      case "message_end": {
+        const message = raw.message;
+        if (message.role !== "assistant" && message.role !== "user") return undefined;
+        const payload: MessageEndPayload = { text: sanitize(textContent(message.content) ?? "") };
+        if (message.role === "assistant") {
+          const { usage, stopReason, errorMessage } = message;
+          if (usage && Number.isFinite(usage.input) && Number.isFinite(usage.output)) {
+            payload.usage = { input: usage.input, output: usage.output,
+              cost: Number.isFinite(usage.cost?.total) ? usage.cost.total : undefined };
+          }
+          if (stopReason === "error") payload.error = assistantError(errorMessage, sanitize);
+        }
+        return { type: "message_end", role: message.role, payload };
+      }
+      case "tool_execution_start": {
+        const { toolCallId, toolName, args } = raw;
+        const obfuscator = this.session?.obfuscator;
+        const fields = object(args);
+        const safeArgs = fields && obfuscator ? obfuscateToolArguments(obfuscator, fields) : args;
+        const payload = redactArgs(safeArgs, sanitize);
+        if (toolName === "write") {
+          const baseline = captureWrite(this.cwd, args);
+          if (baseline) this.writes.set(toolCallId, baseline);
+        }
+        return { type: "tool_start", toolCallId, toolName, payload };
+      }
+      case "tool_execution_update": {
+        const { toolCallId, toolName, partialResult } = raw;
+        return { type: "tool_update", toolCallId, toolName, payload: toolOutput(partialResult, toolName, sanitize) };
+      }
+      case "tool_execution_end": {
+        const { toolCallId, toolName, result } = raw;
+        const isError = raw.isError === true || object(result)?.isError === true;
+        const payload = toolOutput(result, toolName, sanitize);
+        const snapshot = !isError && projectSnapshot(toolName, object(result)?.details, this.writes.get(toolCallId));
+        this.writes.delete(toolCallId);
+        // SDK 在实际执行前以此错误结束未通过审批的调用。只投影终态，不据此授权。
+        if (isError && isToolDenial(payload.text, toolName)) {
+          return { type: "tool_end", toolCallId, toolName, isError, payload: { denied: true } };
+        }
+        if (snapshot) payload.snapshot = {
+          ...snapshot, path: sanitize(snapshot.path), text: sanitize(snapshot.text),
+          before: snapshot.before === undefined ? undefined : sanitize(snapshot.before),
+        };
+        return { type: "tool_end", toolCallId, toolName, payload, isError };
+      }
+      case "auto_retry_start":
+        return { type: "notice", message: `模型请求重试 ${raw.attempt}/${raw.maxAttempts}` };
+      case "notice":
+        return { type: "notice", message: sanitize(raw.message) };
+      default:
+        return undefined;
+    }
+  }
+}

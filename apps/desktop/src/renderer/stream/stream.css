@@ -1,0 +1,69 @@
+/* 复用评审资产，只补虚拟列表、正式面板布局和真实状态。 */
+.stream-stage.desktop-stream { flex: 1; min-height: 0; min-width: 0; height: auto; }
+.desktop-stream .stream-scroll { flex: 1; min-width: 0; }
+.desktop-stream .desktop-stream-virtual { position: relative; padding-block: 0; box-sizing: content-box; }
+.desktop-stream .desktop-stream-item { position: absolute; inset-inline: 26px; }
+.desktop-stream .stream-turn:not([data-latest]) { min-height: 0; }
+.desktop-stream .stream-turn[data-latest] { min-height: max(0px, calc(100cqh - 72px)); }
+.desktop-stream .desktop-stream-receipt:empty { pointer-events: none; }
+.desktop-stream .stream-fold[inert] { visibility: hidden; }
+.desktop-stream .stream-plan li > span { overflow-wrap: anywhere; min-width: 0; }
+.desktop-stream .stream-plan li[data-state=error] i { border: 0; color: var(--status-error); }
+.desktop-stream .stream-plan li[data-state=error] svg { display: block; }
+.desktop-stream :is(.stream-answers, .dk-result) { margin: 12px 0; }
+.desktop-stream .dk-result-code { max-height: 180px; overflow: auto; }
+.desktop-stream .stream-error {
+  display: flex; gap: 8px; align-items: baseline; margin: 8px 0; color: var(--status-error);
+  white-space: pre-wrap; font-size: var(--text-sm);
+}
+.desktop-stream .stream-error svg { flex: none; align-self: start; margin-top: 3px; }
+.desktop-stream .stream-steer { margin-block: 12px; }
+.desktop-stream .desktop-stream-empty { margin: 44px 20px; text-align: center; color: var(--ink-muted); }
+.desktop-stream .stream-user { user-select: text; }
+.desktop-stream .desktop-tool-path { display: inline-flex; align-items: center; }
+.desktop-stream .tool-file svg, .desktop-stream .tool-summary svg { flex-shrink: 0; }
+.desktop-stream .tool-problem { min-width: 0; margin-inline-start: 4px; }
+.desktop-stream .tool-problem > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-stream .desktop-file-result { height: 30px; flex: none; padding-inline: 4px; }
+.desktop-stream .tool-toolbar > span { min-width: 0; }
+.desktop-stream .stream-actions button::after { content: none; }
+.desktop-stream .stream-bottom { z-index: 1; }
+.desktop-stream .stream-notice { margin: 0; }
+.desktop-stream .mixed-flow > .tool-row { min-width: 0; }
+/* 首段之前只有已收起的工具时，正文起点与无工具的冷读历史一致。 */
+.desktop-stream .mixed-flow > .tool-row[inert] + .desktop-markdown:first-of-type { padding-top: 0; }
+.desktop-stream [data-tool]:not([data-tool=bash]) .tool-input code::before { content: none; }
+
+/* 原型的预览与正文同属主区容器；预览栏自身宽度只控制自动换行。 */
+.desktop-chat { container-type: inline-size; }
+.desktop-file-preview {
+  --stream-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace;
+  --stream-secondary: color-mix(in srgb, var(--ink-secondary) 72%, var(--ink-muted));
+  --tool-accent: color-mix(in srgb, var(--prism-violet) 78%, var(--ink-primary));
+  --tool-good: color-mix(in srgb, var(--status-success) 90%, var(--ink-primary));
+  --tool-bad: color-mix(in srgb, var(--status-error) 90%, var(--ink-primary));
+  --tool-blue: var(--syntax-call, var(--status-active));
+  --tool-green: var(--status-success);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+.desktop-file-preview.is-overlay { z-index: 4; }
+.desktop-file-preview button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0;
+  padding: 4px 8px; border-radius: var(--radius-sm); color: var(--stream-secondary); user-select: none;
+}
+.desktop-file-preview button:hover, .desktop-file-preview button:focus-visible { background: var(--surface-hover); color: var(--ink-primary); }
+.desktop-file-preview .tool-icon { width: 28px; height: 28px; padding: 0; flex: none; }
+.desktop-file-preview .pv-actions button[aria-pressed=true] { background: var(--surface-selected); color: var(--ink-primary); }
+.desktop-file-preview .pv-actions button[data-feedback=ok] { color: var(--status-success); }
+.desktop-file-preview .pv-path svg { flex: none; }
+.desktop-file-preview .pv-modes button[data-mode] { padding-inline: 3px; border-radius: 0; }
+.desktop-file-preview .desktop-preview-empty { margin: 16px; font: var(--text-sm)/1.5 var(--font-sans); color: var(--ink-muted); }
+.pv-resize:hover::after, .pv-resize:focus-visible::after, .pv-dragging .pv-resize::after { background: var(--prism-violet); }
+@container (max-width: 640px) { .desktop-stream .desktop-stream-item { inset-inline: 12px; } }
+@container (max-width: 500px) {
+  .desktop-stream .tool-problem > span { max-width: 12ch; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .desktop-stream .mixed-flow > .desktop-markdown { animation: stream-enter .16s ease-out; }
+}

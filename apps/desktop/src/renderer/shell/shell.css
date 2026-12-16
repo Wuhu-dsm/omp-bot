@@ -1,0 +1,57 @@
+/* 标题栏空白和面包屑交由系统处理拖拽与双击，交互控件保留点击。 */
+#titlebar { -webkit-app-region: drag; app-region: drag; }
+#titlebar button { -webkit-app-region: no-drag; app-region: no-drag; }
+
+/* 折叠与新建分开命中，悬停时不改变标题可用宽度。 */
+.sidebar-group-head { display: flex; align-items: center; padding-right: 4px; border-radius: var(--r-sm); }
+.sidebar-group-head .m2-proj-head { min-width: 0; flex: 1; }
+/* 项目名命中时由整行绘制底色，移入加号后只高亮按钮。 */
+.sidebar-group-head:has(.m2-proj-head:hover) { background: var(--surface-hover); }
+.sidebar-group-head .m2-proj-head:hover { background: transparent; }
+.sidebar-create {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--ink-muted);
+}
+.sidebar-create:hover { background: var(--surface-selected); color: var(--ink-primary); }
+.sidebar-conversations .m2-sec-label:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+.sidebar-group-head button:focus-visible { outline: 2px solid var(--prism-violet); outline-offset: -2px; }
+@media (hover: hover) {
+  .m2-proj-group .sidebar-group-head:not(:hover, :focus-within) .sidebar-create { opacity: 0; }
+}
+.sidebar-conversations { margin-top: 10px; }
+.sidebar-conversations .m2-sec-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+}
+.sidebar-conversations .m2-session-row { padding-left: 10px; }
+
+.m2-session-row:focus-within .m2-session-time { display: none; }
+.m2-session-row:focus-within .m2-session-more { display: inline-flex; }
+.m2-session-row[data-session-editing] .m2-session-more { display: none; }
+.m2-session-edit {
+  min-width: 0;
+  flex: 1;
+  margin-left: 9px;
+  padding: 3px 5px;
+  border: 1px solid var(--border-popover);
+  border-radius: var(--r-xs);
+  background: var(--surface-popover);
+  color: var(--ink-primary);
+  font: inherit;
+}
+/* Radix 的浮层容器定位，内容必须参与其尺寸计算。 */
+#hoverCardLayer .m2-hover-bubble, #actionMenuLayer .m2-action-menu { position: relative; }
+.m2-hover-lamp { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+.m2-menu-item[data-highlighted] { background: var(--surface-hover); outline: none; }

@@ -47,7 +47,11 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
           timestamp: "2026-12-15T01:02:00Z",
           message: {
             role: "assistant",
-            content: [{ type: "text", text: "建议加入分布式互斥锁避免击穿。" }],
+            content: [
+              { type: "text", text: "建议加入分布式**互" },
+              { type: "thinking", thinking: "不展示" },
+              { type: "text", text: "斥锁**避免击穿。\n" },
+            ],
           },
         }),
       ].join("\n");
@@ -93,6 +97,8 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
       expect(transcript).toHaveLength(2);
       expect(transcript[0]?.role).toBe("user");
       expect(transcript[1]?.role).toBe("assistant");
+      expect(transcript[1]?.text).toBe("建议加入分布式**互斥锁**避免击穿。\n");
+      expect((await service.searchSessions("互斥锁"))[0]?.session.sessionId).toBe("sess-a");
     } finally {
       await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     }

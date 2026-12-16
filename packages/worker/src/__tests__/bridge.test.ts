@@ -38,8 +38,8 @@ function createMockController(): SdkSessionController {
       };
       return state;
     },
-    async prompt() {},
-    async abort() {},
+    async prompt() { return true; },
+    async abort() { return false; },
     getState() {
       return state;
     },
@@ -60,6 +60,33 @@ describe("Worker 桥接与鉴权单元验证", () => {
     expect(verifyOneTimeToken(loaded, "tok-abc-123")).toBe(true);
     expect(verifyOneTimeToken(loaded, "tok-wrong")).toBe(false);
     await expect(fs.access(tmpFile)).rejects.toThrow();
+  });
+
+  it("有待答问卷的对话可被停止，迟到回复不会答到下一题", async () => {
+    const asked = Promise.withResolvers<string>();
+    const completed = Promise.withResolvers<unknown>();
+    const api: WorkerDispatcher = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        async prompt() {
+          const result = await api.requestUi({ method: "form" });
+          return !result.cancelled;
+        },
+        async abort() { return true; },
+      },
+      sendFrame(kind, body, extra) {
+        if (kind === "ui_request") asked.resolve(extra!.requestId!);
+        if (kind === "result" && extra?.requestId === "prompt") {
+          completed.resolve(body);
+        }
+      },
+      onShutdown: async () => {},
+    });
+    api.handleRequest("prompt", { command: "session.prompt", params: { message: "开始" } });
+    const id = await asked.promise;
+    api.handleRequest("stop", { command: "session.abort" });
+    api.handleUiResponse(id, { cancelled: false, value: { answers: [["接受"]] } });
+    expect(await completed.promise).toMatchObject({ ok: true, data: { completed: false } });
   });
 
   it("应在 Named Pipe / UDS 上完成握手与两阶段命令回执", async () => {

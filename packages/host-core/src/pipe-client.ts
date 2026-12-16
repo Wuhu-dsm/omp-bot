@@ -119,7 +119,8 @@ export class WorkerPipeClient {
   public async call<TData = unknown>(
     command: WorkerCommandName,
     params?: Record<string, unknown>,
-    timeoutMs = 120_000,
+    // 对话包含工具与人工停驻，完成、停止或断连才是终态。
+    timeoutMs = command === "session.prompt" ? 0 : 120_000,
   ): Promise<TData> {
     if (this.socket.destroyed || !this.socket.writable) {
       throw new HostError("WORKER_DISCONNECTED", `管道已关闭，无法发送 ${command}`, {
@@ -130,7 +131,7 @@ export class WorkerPipeClient {
 
     const requestId = `req-${crypto.randomUUID()}`;
     const result = await new Promise<ResultBody>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timeoutMs > 0 ? setTimeout(() => {
         const item = this.pending.get(requestId);
         this.pending.delete(requestId);
         reject(
@@ -140,7 +141,7 @@ export class WorkerPipeClient {
             { tabId: this.callbacks.tabId, runtimeEpoch: this.callbacks.runtimeEpoch },
           ),
         );
-      }, timeoutMs);
+      }, timeoutMs) : undefined;
 
       const entry: PendingCall = {
         command,

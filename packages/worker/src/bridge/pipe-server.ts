@@ -1,3 +1,4 @@
+import type { EventEmitter } from "node:events";
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import {
@@ -70,9 +71,11 @@ export class WorkerPipeServer {
       const server = net.createServer((socket) => {
         this.handleConnection(socket);
       });
-      server.once("error", reject);
+      // 某些 Node 类型版本丢失 net.Server 继承的监听器声明。
+      const listeners = server as net.Server & Pick<EventEmitter, "once" | "off">;
+      listeners.once("error", reject);
       server.listen(this.options.pipePath, () => {
-        server.off("error", reject);
+        listeners.off("error", reject);
         this.server = server;
         resolve();
       });

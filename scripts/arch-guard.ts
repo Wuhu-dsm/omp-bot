@@ -1,5 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { isBuiltin } from "node:module";
+import ts from "typescript";
 
 /** 单文件物理行数硬上限（业务/工具/脚本）。 */
 const MAX_SOURCE_LINES = 400;
@@ -12,7 +14,7 @@ interface GuardViolation {
   reason: string;
 }
 
-/** 递归收集目录下所有 .ts 源码文件。 */
+/** 递归收集目录下的 TypeScript 与 React 源码。 */
 async function collectTsFiles(rootDir: string): Promise<string[]> {
   const result: string[] = [];
   const entries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
@@ -23,7 +25,7 @@ async function collectTsFiles(rootDir: string): Promise<string[]> {
     const fullPath = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
       result.push(...(await collectTsFiles(fullPath)));
-    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+    } else if (entry.isFile() && /\.tsx?$/.test(entry.name)) {
       result.push(fullPath);
     }
   }
@@ -38,6 +40,7 @@ async function runArchGuard(): Promise<void> {
     ...(await collectTsFiles(path.join(repoRoot, "packages", "worker", "src"))),
     ...(await collectTsFiles(path.join(repoRoot, "packages", "host-core", "src"))),
     ...(await collectTsFiles(path.join(repoRoot, "scripts"))),
+    ...(await collectTsFiles(path.join(repoRoot, "apps", "desktop", "src"))),
   ];
 
   const violations: GuardViolation[] = [];
@@ -74,6 +77,20 @@ async function runArchGuard(): Promise<void> {
       }
     }
 
+    if (rel.startsWith("apps/desktop/src/")) {
+      const main = rel.includes("/main/");
+      const renderer = rel.includes("/renderer/");
+      for (const { fileName: specifier } of ts.preProcessFile(content, true, true).importedFiles) {
+        if (isTest && specifier === "bun:test") continue;
+        const target = path.resolve(path.dirname(fullPath), specifier).replace(/\\/g, "/");
+        if (specifier.startsWith("@oh-my-pi/") || specifier.startsWith("@omp-bot/worker") ||
+            (!main && specifier.startsWith("@omp-bot/host-core")) ||
+            (renderer && (isBuiltin(specifier) || specifier === "electron" ||
+              /\/(?:main|preload|host-core|worker)\//.test(target)))) {
+          violations.push({ file: rel, reason: `桌面分层禁止导入 ${specifier}` });
+        }
+      }
+    }
     const allowOmpImport =
       rel.startsWith("packages/worker/src/adapter/") ||
       rel === "scripts/build-worker.ts";
@@ -95,7 +112,7 @@ async function runArchGuard(): Promise<void> {
   }
 
   console.log(
-    `[arch-guard] 通过（扫描 ${targets.length} 个 TS 文件，0 项违规）`,
+    `[arch-guard] 通过（扫描 ${targets.length} 个 TS/TSX 文件，0 项违规）`,
   );
 }
 

@@ -110,6 +110,8 @@ export class SessionProcessPool {
   /** 内部统一停机流程：释放 Worker 进程、UI 归属与 F-OWN 锁并迁移至目标态。 */
   private async stopSlot(slot: TabSlot, nextStatus: "asleep" | "disposed"): Promise<void> {
     slot.stoppingExplicitly = true;
+    // 关窗也可能发生在握手期间；等在途启动交接进程后再统一回收。
+    if (slot.startingPromise) await Promise.allSettled([slot.startingPromise]);
     const worker = slot.worker;
     slot.worker = null;
     slot.startingPromise = null;
@@ -183,6 +185,7 @@ export class SessionProcessPool {
   public async abortSession(tabId: string): Promise<{ /** 是否触发中断。 */ aborted: boolean }> {
     const slot = this.touchTab(tabId);
     if (!slot.worker) return { aborted: false };
+    this.guards.clearTabUiOrigins(tabId);
     return slot.worker.client.call<{ aborted: boolean }>("session.abort");
   }
 
@@ -331,6 +334,7 @@ export class SessionProcessPool {
       slot.isStreaming = true;
     } else if (event.type === "agent_end") {
       slot.isStreaming = false;
+      this.guards.clearTabUiOrigins(slot.tabId);
     }
     this.emit({ kind: "session_event", tabId: slot.tabId, runtimeEpoch: epoch, event });
   }

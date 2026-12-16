@@ -12,6 +12,21 @@ const MOCK_WORKER_SCRIPT = path.resolve(
 );
 
 describe("SessionProcessPool 控制面核心能力", () => {
+  it("握手尚未完成时退出也回收正在启动的内核", async () => {
+    const facade = createHostControlFacade({
+      workerExecutable: process.execPath,
+      workerPrefixArgs: [MOCK_WORKER_SCRIPT],
+      idleSleepMs: 0,
+    });
+    const tab = facade.registerTab({ cwd: os.tmpdir() });
+    const starting = facade.activateTab(tab.tabId);
+    const closing = facade.dispose();
+    const { pid } = await starting;
+    await closing;
+    expect(pid).toBeGreaterThan(0);
+    expect(isProcessAlive(pid!)).toBe(false);
+  });
+
   it("应支持 deferStart、F-OWN 写者锁、F-UI-ORIGIN 回源、LRU 软上限与崩溃故障隔离", async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-pool-test-"));
     const cwdA = path.join(tmpRoot, "proj-a");

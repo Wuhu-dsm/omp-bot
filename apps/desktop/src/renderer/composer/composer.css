@@ -1,0 +1,13 @@
+/* 浮层定位由 Radix 管理；复用原型的尺寸、对齐与主题。 */
+.cp-menu[data-state] {
+  position: relative;
+  max-height: var(--radix-popover-content-available-height);
+}
+.cp-menu .cp-list { min-height: 0; }
+.cp-menu button:disabled { opacity: .57; cursor: default; }
+.cp-menu button:disabled:hover { background: transparent; color: var(--ink-secondary); }
+.cp-editor textarea { field-sizing: content; }
+.cp-bar #attachmentInput[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cp-wrap *, .cp-menu * { transition: none !important; }
+}

@@ -1,0 +1,89 @@
+/** 自绘标题栏将窗口生命周期委托给原生桥接。 */
+import { useEffect, useState } from 'react';
+import { Tooltip } from '../components/ui';
+import { useWorkbench } from '../store';
+
+interface TitlebarProps {
+  /** 欢迎页入口。 */
+  home(): void;
+  /** 切换侧栏。 */
+  toggle(): void;
+  /** 打开全局搜索。 */
+  search(): void;
+}
+
+/** 保留独立于窗口控件的标题栏拖动与系统双击区域。 */
+export function Titlebar({ home, toggle, search }: TitlebarProps) {
+  const native = useWorkbench(s => s.client.window);
+  const theme = useWorkbench(s => s.prefs.theme);
+  const prefer = useWorkbench(s => s.prefer);
+  const fallback = useWorkbench(s => s.project);
+  const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
+  const collapsed = useWorkbench(s => s.collapsed);
+  const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
+  const target = chat ?? fallback;
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    // 先接收状态推送，避免首个异步查询覆盖刚刚发生的最大化。
+    let initial = true;
+    const off = native.onMaximized(value => { initial = false; setMaximized(value); });
+    void native.isMaximized().then(value => { if (initial) setMaximized(value); });
+    return () => { initial = false; off(); };
+  }, [native]);
+
+  return <header className="m2-titlebar" id="titlebar">
+    <div className="m2-titlebar-left">
+      <Tooltip text="返回欢迎页"><button type="button" className="m2-tb-brand" id="brandHomeBtn" aria-label="返回欢迎页" onClick={home}>
+        <span className="pi-logo-wrap" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="18" height="18" className="pi-svg">
+            <defs>
+              <linearGradient id="m2PrismGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#F84FCC" /><stop offset="50%" stopColor="#9362F4" /><stop offset="100%" stopColor="#00DBE4" />
+              </linearGradient>
+            </defs>
+            <path fill="url(#m2PrismGrad)" d="M9 13h46v9h-9v33h-9V22h-9v16h-9V22H9z" />
+            <rect x="19" y="39" width="9" height="3" fill="url(#m2PrismGrad)" opacity="0.65" />
+            <rect x="19" y="43" width="9" height="2.5" fill="url(#m2PrismGrad)" opacity="0.32" />
+          </svg>
+          <span className="pi-shine-sweep" />
+        </span>
+      </button></Tooltip>
+      <Tooltip text={collapsed ? '展开左侧栏' : '收起左侧栏'} shortcut="Ctrl+B"><button type="button" className="m2-tb-icon" id="sidebarToggleBtn" aria-controls="sidebar" aria-expanded={!collapsed}
+        aria-label={pending ? '展开左侧栏，有后台请求待处理' : '收起或展开左侧栏'} data-pending={pending ? '' : undefined} onClick={toggle}>
+        <span id="sidebarToggleIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.35">
+          <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+          {collapsed ? <line x1="6.5" y1="2.5" x2="6.5" y2="13.5" /> : <path d="M3.8 2.5H6.5V13.5H3.8A1.8 1.8 0 0 1 2 11.7V4.3A1.8 1.8 0 0 1 3.8 2.5Z" fill="currentColor" stroke="none" />}
+        </svg></span>
+      </button></Tooltip>
+      <Tooltip text="全局搜索会话" shortcut="Ctrl+K"><button type="button" className="m2-tb-icon" id="searchBtn" aria-label="全局搜索会话" onClick={search}>
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+          <circle cx="7.2" cy="7.2" r="4.6" /><line x1="10.8" y1="10.8" x2="13.8" y2="13.8" />
+        </svg>
+      </button></Tooltip>
+    </div>
+    <div className="m2-titlebar-center" id="headerBreadcrumb" title={target.cwd}>
+      <span>{target.name || '无项目'}</span><span className="m2-crumb-sep">/</span><span className="m2-crumb-title">{chat?.title ?? '新建会话'}</span>
+    </div>
+    <div className="m2-titlebar-right">
+      <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className="m2-tb-icon" id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
+        <span id="themeIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+          {theme === 'dark' ? <><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" /></> : <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7Z" />}
+        </svg></span>
+      </button></Tooltip>
+      <div className="m2-win-controls" aria-label="窗口控制">
+        <button type="button" className="win-ctl-btn" title="最小化" aria-label="最小化" onClick={() => void native.minimize()}>
+          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><line x1="1.5" y1="6" x2="10.5" y2="6" /></svg>
+        </button>
+        <button type="button" className="win-ctl-btn" title={maximized ? '还原窗口' : '最大化'} aria-label={maximized ? '还原窗口' : '最大化'} onClick={() => void native.toggleMaximize()}>
+          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.15" aria-hidden="true">
+            {maximized ? <><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" /><path d="M3.8 3.5V2.4c0-.4.3-.7.7-.7h5.1c.4 0 .7.3.7.7v5.1c0 .4-.3.7-.7.7H8.5" /></> : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8" />}
+          </svg>
+        </button>
+        <button type="button" className="win-ctl-btn close" title="关闭" aria-label="关闭" onClick={() => void native.close()}>
+          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true"><path d="m2.2 2.2 7.6 7.6m0-7.6-7.6 7.6" /></svg>
+        </button>
+      </div>
+    </div>
+  </header>;
+}

@@ -1,0 +1,101 @@
+/** 设置目录供面板导航、面板内搜索和全局搜索共同消费。 */
+import { Keyboard, Moon, Send, Sun } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import type { Preferences, Setting } from '../model';
+
+export type PreferenceKey = 'theme' | 'mode' | 'sendKey';
+export type SettingsPage = 'general' | 'appearance' | 'shortcuts';
+
+type Choice<V> = {
+  /** 与宿主一致的值。 */ value: V;
+  /** 用户可见名称。 */ label: string;
+  /** 主题卡片图标。 */ icon?: LucideIcon;
+};
+
+type PreferenceEntry<K extends PreferenceKey> = {
+  /** 设置名称。 */ label: string;
+  /** 设置图标。 */ icon: LucideIcon;
+  /** 控件说明。 */ hint?: string;
+  /** 可选项及其名称。 */ choices: readonly Choice<Preferences[K]>[];
+};
+
+export const preferences: { [K in PreferenceKey]: PreferenceEntry<K> } = {
+  theme: {
+    label: '外观主题', icon: Sun,
+    choices: [{ value: 'light', label: '浅色', icon: Sun }, { value: 'dark', label: '深色', icon: Moon }],
+  },
+  mode: {
+    label: '运行中发送', icon: Send, hint: '插话在本轮生效，排队在本轮结束后发送。',
+    choices: [{ value: 'steer', label: '插话' }, { value: 'followUp', label: '排队' }],
+  },
+  sendKey: {
+    label: '发送快捷键', icon: Keyboard, hint: '按 Shift+Enter 可以换行。',
+    choices: [{ value: 'enter', label: 'Enter' }, { value: 'ctrl_enter', label: 'Ctrl+Enter' }],
+  },
+};
+
+export const preferenceKeys = ['theme', 'mode', 'sendKey'] as const;
+export const bindings = {
+  newline: { label: '插入换行', keys: 'Shift+Enter' },
+  search: { label: '全局搜索', keys: 'Ctrl+K' },
+  sidebar: { label: '切换左侧栏', keys: 'Ctrl+B' },
+  settings: { label: '打开设置', keys: 'Ctrl+,' },
+  find: { label: '在设置中搜索', keys: 'Ctrl+F' },
+  dismiss: { label: '关闭弹窗', keys: 'Esc' },
+};
+
+type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview';
+export interface SettingsGroup {
+  /** 分组名称。 */ label: string;
+  /** 渲染顺序及设置条目标识。 */ items: readonly SettingItem[];
+}
+
+type Page = {
+  /** 分类名称。 */ title: string;
+  /** 分类说明。 */ summary: string;
+  /** 按版式分组的条目。 */ groups: readonly SettingsGroup[];
+};
+
+const themes: SettingsGroup = { label: preferences.theme.label, items: ['theme'] };
+export const settingsPages: Record<SettingsPage, Page> = {
+  general: { title: '常规', summary: '调整工作台外观和消息发送方式。', groups: [
+    themes, { label: '输入框', items: ['mode', 'sendKey', 'allKeys'] },
+  ] },
+  appearance: { title: '外观', summary: '选择工作台主题，预览对话和侧栏的显示效果。', groups: [
+    themes, { label: '工作台预览', items: ['preview'] },
+  ] },
+  shortcuts: { title: '快捷键', summary: '设置消息发送键，查看常用的键盘操作。', groups: [
+    { label: '对话', items: ['sendKey', 'newline'] },
+    { label: '工作台', items: ['search', 'sidebar', 'settings', 'find', 'dismiss'] },
+  ] },
+};
+
+/** 分类链接进入对应页面，偏好链接在常规页定位选中项。 */
+export function settingsDestination(setting: Setting): SettingsPage {
+  return setting === 'shortcuts' || setting === 'appearance' ? setting : 'general';
+}
+
+/** 生成与当前分类相同版式的搜索结果，跨分类复用的控件只出现一次。 */
+export function findSettings(query: string): SettingsGroup[] {
+  const seen = new Set<SettingItem>();
+  const groups = new Map<string, SettingItem[]>();
+  for (const page of Object.values(settingsPages)) {
+    for (const group of page.groups) {
+      for (const item of group.items) {
+        if (seen.has(item) || item === 'allKeys') continue;
+        const fields = [page.title, group.label];
+        if (item === 'preview') fields.push('工作台预览');
+        else if (item === 'theme' || item === 'mode' || item === 'sendKey') {
+          const entry = preferences[item];
+          fields.push(entry.label, entry.hint ?? '', ...entry.choices.map(option => option.label));
+        } else fields.push(bindings[item].label, bindings[item].keys);
+        if (!fields.some(value => value.toLowerCase().includes(query))) continue;
+        seen.add(item);
+        const items = groups.get(group.label);
+        if (items) items.push(item);
+        else groups.set(group.label, [item]);
+      }
+    }
+  }
+  return Array.from(groups, ([label, items]) => ({ label, items }));
+}

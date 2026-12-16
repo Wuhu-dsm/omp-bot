@@ -17,17 +17,17 @@ export interface AdapterConfig {
   /** 事件推送回调。 */
   onEvent: (event: EventBody) => void;
   /** 双向 UI 交互请求回调。 */
-  onUiRequest: (request: UiRequestBody) => Promise<UiResponseBody>;
+  onUiRequest: (request: UiRequestBody, signal?: AbortSignal) => Promise<UiResponseBody>;
 }
 
 /** 适配器对外暴露的纯业务会话操控句柄。 */
 export interface SdkSessionController {
   /** 初始化底层 AgentSession 并解析模型。 */
   initSession(params: SessionInitParams): Promise<SessionStateSnapshot>;
-  /** 发起一轮对话并等待流式执行结束。 */
-  prompt(params: SessionPromptParams): Promise<void>;
-  /** 中断当前进行中的回复。 */
-  abort(): Promise<void>;
+  /** 直接发起并等待一轮对话，或投递到正在运行的轮次。返回是否结束而非仅排队。 */
+  prompt(params: SessionPromptParams): Promise<boolean>;
+  /** 中断当前回复，返回是否有运行被中断。 */
+  abort(): Promise<boolean>;
   /** 获取当前会话状态快照。 */
   getState(): SessionStateSnapshot;
   /** 返回当前可用的模型摘要列表。 */

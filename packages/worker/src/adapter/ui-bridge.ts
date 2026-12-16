@@ -1,10 +1,13 @@
-import type {
-  ExtensionUIContext,
-} from "@oh-my-pi/pi-coding-agent";
+import {
+  getExtensionUISelectOptionLabel,
+  type ExtensionUIContext,
+} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import type { UiRequestBody, UiResponseBody } from "@omp-bot/protocol";
+import { projectAskForm } from "./ask-form.ts";
+import { approveTool } from "./tool-approval.ts";
 
 /** 宿主 UI 请求桥接回调签名。 */
-export type UiRequestSender = (request: UiRequestBody) => Promise<UiResponseBody>;
+export type UiRequestSender = (request: UiRequestBody, signal?: AbortSignal) => Promise<UiResponseBody>;
 
 /** 空主题占位对象（M0 非 TUI 模式不依赖终端主题渲染）。 */
 const NOOP_THEME = new Proxy(
@@ -28,6 +31,7 @@ const NOOP_THEME = new Proxy(
  */
 export function createProtocolUiContext(
   sendRequest: UiRequestSender,
+  sanitize: (text: string) => string,
 ): ExtensionUIContext {
   const notifyFireAndForget = (request: UiRequestBody): void => {
     void sendRequest({ ...request, fireAndForget: true }).catch(() => {
@@ -39,78 +43,57 @@ export function createProtocolUiContext(
     supportsEditor: true,
     theme: NOOP_THEME,
 
-    async select(
-      title: string,
-      options: readonly string[],
-      opts?: Record<string, unknown>,
-    ): Promise<string | undefined> {
+    async select(title, options, opts) {
+      const labels = options.map(getExtensionUISelectOptionLabel);
+      const shown = labels.map(sanitize);
       const res = await sendRequest({
-        method: "select",
-        title,
-        options: [...options],
-        meta: opts ? { approval: Boolean(opts.approval) } : undefined,
-      });
-      if (res.cancelled || typeof res.value !== "string") {
-        return undefined;
-      }
-      return res.value;
+        method: "select", title: sanitize(title), options: shown,
+        meta: opts?.approval ? { approval: true } : undefined,
+      }, opts?.signal);
+      return !res.cancelled && typeof res.value === "string" ? labels[shown.indexOf(res.value)] : undefined;
     },
 
-    async confirm(title: string, message: string): Promise<boolean> {
+    async confirm(title, message, opts) {
       const res = await sendRequest({
-        method: "confirm",
-        title,
-        message,
-      });
-      return !res.cancelled && Boolean(res.value);
+        method: "confirm", title: sanitize(title), message: sanitize(message),
+      }, opts?.signal);
+      return !res.cancelled && res.value === true;
     },
 
-    async input(
-      title: string,
-      placeholder?: string,
-      opts?: Record<string, unknown>,
-    ): Promise<string | undefined> {
-      const res = await sendRequest({
-        method: "input",
-        title,
-        message: placeholder,
-        meta: opts ? { secret: Boolean(opts.secret) } : undefined,
-      });
-      if (res.cancelled || typeof res.value !== "string") {
-        return undefined;
-      }
-      return res.value;
+    approve(prompt, opts) {
+      return approveTool(prompt, sendRequest, sanitize, opts?.signal);
     },
 
-    async editor(title: string, prefill?: string): Promise<string | undefined> {
+    async input(title, placeholder, opts) {
       const res = await sendRequest({
-        method: "editor",
-        title,
-        message: prefill,
-      });
-      if (res.cancelled || typeof res.value !== "string") {
-        return undefined;
-      }
-      return res.value;
+        method: "input", title: sanitize(title), message: placeholder === undefined ? undefined : sanitize(placeholder),
+        meta: opts?.secret ? { secret: true } : undefined,
+      }, opts?.signal);
+      return !res.cancelled && typeof res.value === "string" ? res.value : undefined;
     },
 
-    async formDialog(
-      html: string,
-    ): Promise<Record<string, unknown> | undefined> {
+    async editor(title, prefill, opts) {
       const res = await sendRequest({
-        method: "form",
-        message: html,
-      });
-      if (res.cancelled || !res.value || typeof res.value !== "object") {
-        return undefined;
-      }
-      return res.value as Record<string, unknown>;
+        method: "editor", title: sanitize(title), message: prefill === undefined ? undefined : sanitize(prefill),
+      }, opts?.signal);
+      return !res.cancelled && typeof res.value === "string" ? res.value : undefined;
     },
 
-    notify(message: string, type?: string): void {
+    async formDialog(html, opts) {
+      const form = projectAskForm(html, sanitize);
+      if (!form?.questions.length) return undefined;
+      const res = await sendRequest({
+        method: "form", title: "需要你的回答", meta: { questions: form.questions },
+      }, opts?.signal);
+      if (res.cancelled) return undefined;
+      const data = form.decode(res.value);
+      return data === undefined ? undefined : { data };
+    },
+
+    notify(message, type) {
       notifyFireAndForget({
         method: "notify",
-        message,
+        message: sanitize(message),
         meta: { level: type ?? "info" },
       });
     },
@@ -118,8 +101,8 @@ export function createProtocolUiContext(
     setStatus(key: string, text?: string): void {
       notifyFireAndForget({
         method: "setStatus",
-        title: key,
-        message: text,
+        title: sanitize(key),
+        message: text === undefined ? undefined : sanitize(text),
       });
     },
 
@@ -177,7 +160,7 @@ export function createProtocolUiContext(
       return undefined;
     },
 
-    setTheme() {
+    async setTheme() {
       return { success: false, error: "桌面协议模式不支持终端主题切换" };
     },
 
@@ -186,5 +169,5 @@ export function createProtocolUiContext(
     },
 
     setToolsExpanded() {},
-  } as unknown as ExtensionUIContext;
+  };
 }
