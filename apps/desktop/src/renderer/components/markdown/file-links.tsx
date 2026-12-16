@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Chat } from '../../model';
 import type { ExtraProps } from 'streamdown';
-import { fileReference, plainReferences, type FileReference } from '../../../shared/file-reference';
+import { fileReference, plainReferences, protocolReference, type FileReference } from '@omp-bot/protocol';
 import { useWorkbench } from '../../store';
 import { FileMark } from '../../stream/file-mark';
 import { openFilePreview, usePreviewRoute } from '../../stream/preview-origin';
@@ -83,7 +83,7 @@ export function FileLinkSession({ chat, children }: {
   /** 仅包含该会话的消息。 */ children: ReactNode;
 }) {
   const route = usePreviewRoute(chat.id);
-  const batch = useMemo(() => fileBatch(chat.id, route), [chat.id, route, chat.running]);
+  const batch = useMemo(() => fileBatch(chat.id, route), [chat.id, route, chat.running, chat.path]);
   return <FileSession.Provider value={batch}>{children}</FileSession.Provider>;
 }
 
@@ -105,14 +105,18 @@ export function MarkdownFile({ node, children }: ExtraProps & { /** 原文或链
   const { dataLine, dataLast, dataNamed } = node!.properties;
   const line = typeof dataLine === 'number' ? dataLine : undefined;
   const last = typeof dataLast === 'number' ? dataLast : undefined;
-  const { name, language } = fileInfo(path);
-  const label = line ? `${name}:${line}${last ? `–${last}` : ''}` : name;
+  const protocol = protocolReference(path);
+  const info = fileInfo(protocol ? protocol.target : path);
+  const language = info.language || (protocol && protocol.scheme !== 'local' ? 'md' : '');
+  const label = line ? `${info.name}:${line}${last ? `–${last}` : ''}` : info.name;
+  const customLabel = dataNamed && children && !(typeof children === 'string' && protocolReference(children.trim()));
+  const accessible = customLabel && typeof children === 'string' ? children : label;
   return <Tooltip text={path}>
-    <button type="button" className="md-file-link" aria-label={`预览 ${dataNamed && typeof children === 'string' ? children : label}`}
+    <button type="button" className="md-file-link" aria-label={`预览 ${accessible}`}
       aria-current={selected || undefined} onClick={event => {
         openFilePreview({ chatId: batch.chatId, snapshot: { path, start: line, end: last }, diff: false }, event.currentTarget);
       }}>
-      <FileMark language={language} /><span>{dataNamed && children ? children : label}</span>
+      <FileMark language={language} /><span>{customLabel ? children : label}</span>
     </button>
   </Tooltip>;
 }

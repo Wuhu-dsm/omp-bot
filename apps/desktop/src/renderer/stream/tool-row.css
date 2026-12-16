@@ -11,6 +11,8 @@
 .desktop-stream .tool-target > :nth-child(2) { flex: none; max-inline-size: 100%; }
 .desktop-stream .tool-row .tool-file[aria-disabled=true] { cursor: default; }
 .desktop-stream .tool-row .tool-file[aria-disabled=true]:hover:not(:focus-visible) { background: transparent; }
+.desktop-stream .tool-summary > .tool-chevron { color: inherit; margin-right: 0; }
+.desktop-stream .tool-row[data-state=running] .tool-summary .tool-title { color: var(--ink-primary); }
 .desktop-stream .tool-row[data-state=error] .tool-read :is(.tool-mark, .tool-verb, .tool-range),
 .desktop-stream .tool-row[data-state=error] .tool-summary .tool-verb { color: var(--tool-bad); }
 .desktop-stream .tool-row[data-state=unfinished] .tool-exit { color: var(--stream-secondary); }

@@ -75,6 +75,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
   const statusText = failed ? '失败' : unfinished ? '未完成' : '成功';
   const exit = tool.exitCode === undefined ? undefined : `退出码 ${tool.exitCode}`;
   const verb = unfinished ? info.verb.slice('正在'.length) : info.verb;
+  const summaryVerb = info.hasIntent ? '' : verb;
 
   return <div>
     {file && name ? <div className="tool-file-row">
@@ -99,9 +100,9 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
       {fileResult && <button type="button" className="desktop-file-result"
         aria-expanded={open} aria-controls={detailId} onClick={toggle}>{open ? '收起结果' : '查看结果'}</button>}
     </div> : <button type="button" className="tool-summary" aria-expanded={open} aria-controls={detailId}
-      title={verb ? `${verb} ${info.detail}` : info.detail} onClick={toggle}>
-      {verb && <span className="tool-verb">{verb}</span>}{icon}<span className="tool-title">{info.detail}</span>
-      <ChevronRight size={14} aria-hidden="true" />{activity}
+      title={summaryVerb ? `${summaryVerb} ${info.detail}` : info.detail} onClick={toggle}>
+      {summaryVerb && <span className="tool-verb">{summaryVerb}</span>}{!info.hasIntent && icon}<span className="tool-title">{info.detail}</span>
+      <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />{activity}
       {!running && <span className="tool-exit" aria-label={exit ? `${statusText}，${exit}` : statusText}>
         {failed ? <CircleAlert size={15} aria-hidden="true" /> : !unfinished && <Check size={15} aria-hidden="true" />}
         {exit && (failed || unfinished) ? `${statusText}，${exit}` : exit ?? statusText}

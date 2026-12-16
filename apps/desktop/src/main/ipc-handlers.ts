@@ -8,7 +8,7 @@ import { coldModels, repository } from './catalog';
 import { deleteSessionFile } from './delete-session';
 import { openPreferences } from './preferences';
 import { PreviewImages } from './preview-images';
-import { recordReferences } from '../shared/file-reference';
+import { recordReferences } from '@omp-bot/protocol';
 import { openInBrowser } from './file-browser';
 import { PreviewFiles } from './preview-files';
 import { installPages } from './preview-pages';
@@ -30,7 +30,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   const notices = createSessionNotices(win, lifecycle.show);
   const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
   const directories = new Set([process.cwd(), ...prefs.current.workspaces]);
-  const sessions = new Map<string, string>();
+  const sessions = new Map<string, { cwd: string; sessionId?: string }>();
   const images = new PreviewImages(agentDir);
   const files = new PreviewFiles();
   const pages = installPages(win);
@@ -50,7 +50,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   async function register({ cwd, tabId, sessionPath }: Registration) {
     let workspace: string;
     if (sessionPath) {
-      const indexed = sessions.get(sessionPath);
+      const indexed = sessions.get(sessionPath)?.cwd;
       if (!indexed || (cwd ? checkedDirectory(cwd) !== indexed : !unassigned(indexed))) {
         throw new Error('会话不属于该工作区');
       }
@@ -116,22 +116,23 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     cold: {
       listSessions: async () => {
         const list = await host.listColdSessions({ limit: 0 });
-        for (const { cwd, sessionPath } of list) {
+        for (const { cwd, sessionPath, sessionId } of list) {
           if (!unassigned(cwd)) directories.add(resolve(cwd));
-          sessions.set(sessionPath, resolve(cwd));
+          sessions.set(sessionPath, { cwd: resolve(cwd), sessionId });
         }
         return list.map(displayProject);
       },
       searchSessions: async query => (await host.searchColdSessions(query, sessions.size))
         .map(hit => ({ ...hit, session: displayProject(hit.session) })),
       readTranscript: async path => {
-        const cwd = sessions.get(path);
-        if (!cwd) throw new Error('该会话不在本地历史中');
+        const indexed = sessions.get(path);
+        if (!indexed) throw new Error('该会话不在本地历史中');
         const entries = await host.readColdTranscript(path);
-        const session = files.session(path, cwd);
+        const session = files.session(path, indexed.cwd, path, indexed.sessionId);
         for (const entry of entries) {
           if (entry.role === 'assistant') recordReferences(entry.text, session.paths);
           if (!entry.recording) continue;
+          session.bindLinks(entry.recording.linkedFiles);
           for (const item of entry.recording.activities) if (item.event) {
             images.record(item.event);
             session.record(item.event);
@@ -175,12 +176,17 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         const tab = host.listTabs().find(t => t.tabId === id);
         if (!tab) throw new Error('请先登记会话');
         if (fork) {
-          const source = sessions.get(fork.sourcePath);
+          const source = sessions.get(fork.sourcePath)?.cwd;
           if (tab.sessionPath || !source || (source !== tab.cwd && !(unassigned(source) && unassigned(tab.cwd)))) {
             throw new Error('分支来源不属于该工作区');
           }
         }
-        return host.initSession(id, { provider, modelId, ephemeral: false, sessionPath: tab.sessionPath ?? undefined, fork });
+        const state = await host.initSession(id, { provider, modelId, ephemeral: false, sessionPath: tab.sessionPath ?? undefined, fork });
+        if (state.sessionFile && state.sessionId) {
+          sessions.set(state.sessionFile, { cwd: tab.cwd, sessionId: state.sessionId });
+          files.session(id, tab.cwd, state.sessionFile, state.sessionId);
+        }
+        return state;
       },
       sendPrompt: async (id, params) => { await host.sendPrompt(id, params); },
       abortSession: async id => { await host.abortSession(id); },
@@ -225,7 +231,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       for (const [key, origin] of awaiting) if (origin.tabId === event.tabId) awaiting.delete(key);
     }
     if (event.kind === 'tab_status') {
-      if (event.tab.sessionPath) sessions.set(event.tab.sessionPath, event.tab.cwd);
+      if (event.tab.sessionPath && !sessions.has(event.tab.sessionPath)) sessions.set(event.tab.sessionPath, { cwd: event.tab.cwd });
       files.session(event.tabId, event.tab.cwd, event.tab.sessionPath);
     } else if (event.kind === 'session_event') {
       images.record(event.event);

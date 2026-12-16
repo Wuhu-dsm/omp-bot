@@ -31,6 +31,11 @@ export interface TurnSettlement {
   ended: number;
   /** SDK 当前窗口占用，缺失时不从计费用量推测。 */
   context?: ContextSnapshot;
+  /** 本轮助手正文中由 SDK 确认的可链接协议地址及对应本机文件；不含文件内容。 */
+  linkedFiles?: {
+    /** 正文中的协议地址，不含行定位。 */ uri: string;
+    /** 解析时普通文件的真实路径，打开前仍需核验。 */ path: string;
+  }[];
 }
 
 /** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */

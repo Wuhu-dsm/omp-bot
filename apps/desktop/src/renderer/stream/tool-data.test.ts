@@ -10,7 +10,9 @@ function operation(record: Partial<Tool>): Tool {
 test('英文意图优先于备用字段，长标题、中英混排与标点不影响显示', () => {
   const intent = 'Check project environment: package.json and end-to-end tests';
   const tool = operation({ intent, args: { i: '核对 SDK 依赖', command: 'bun --version' } });
-  expect(toolInfo(tool)).toMatchObject({ detail: intent, verb: '' });
+  expect(toolInfo(tool)).toMatchObject({ detail: intent, verb: '', hasIntent: true });
+  expect(toolInfo(operation({ name: 'glob', status: 'running', intent: 'Checking existing local artifacts' })))
+    .toMatchObject({ detail: 'Checking existing local artifacts', hasIntent: true });
   for (const key of ['i', 'summary', 'title', 'description']) {
     expect(safeIntent(operation({ args: { [key]: '  Verify UI 布局 (v2.1)  ' } }))).toBe('Verify UI 布局 (v2.1)');
   }
@@ -20,13 +22,13 @@ test('英文意图优先于备用字段，长标题、中英混排与标点不�
 
 test('命令、代码、地址、参数与未知工具名称不作常显标题', () => {
   const command = operation({ intent: 'printf 中文', args: { command: 'printf 中文' } });
-  expect(toolInfo(command)).toMatchObject({ detail: '终端命令', input: 'printf 中文' });
+  expect(toolInfo(command)).toMatchObject({ detail: '终端命令', input: 'printf 中文', hasIntent: false });
   const evalTool = operation({ name: 'eval', args: { code: 'print(21 * 2)', title: 'print(21 * 2)' } });
-  expect(toolInfo(evalTool)).toMatchObject({ detail: '代码', input: 'print(21 * 2)' });
+  expect(toolInfo(evalTool)).toMatchObject({ detail: '代码', input: 'print(21 * 2)', hasIntent: false });
   const grep = operation({ name: 'grep', args: { i: '项目配置', pattern: '项目配置' } });
-  expect(toolInfo(grep).detail).toBe('内容');
+  expect(toolInfo(grep)).toMatchObject({ detail: '内容', hasIntent: false });
   const unknown = operation({ name: 'VendorOperation', intent: '检查 https://example.org/?key=secret' });
-  expect(toolInfo(unknown).detail).toBe('工具调用');
+  expect(toolInfo(unknown)).toMatchObject({ detail: '工具调用', hasIntent: false });
   expect(safeIntent(operation({ intent: 'Check https://example.org' }))).toBeUndefined();
   expect(safeIntent(operation({ intent: 'Read /private/config' }))).toBeUndefined();
   expect(safeIntent(operation({ intent: 'Show\u202ecommand' }))).toBeUndefined();

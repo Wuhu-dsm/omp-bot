@@ -73,3 +73,4 @@ export type { Effort, ModelOptions, ModelSpeed, ModelSummary } from "./models.ts
 export { FrameDecoder, encodeFrame } from "./frame-codec.ts";
 export type { CacheUsage, ContextCategory, ContextPreviewPage, ContextPreviewQuery, ContextSnapshot } from "./context.ts";
 export type { ReadFacts, ReadRange, ReadResult, ReadSource } from "./read.ts";
+export { fileReference, plainReferences, protocolReference, recordReferences, type FileReference } from "./file-reference.ts";

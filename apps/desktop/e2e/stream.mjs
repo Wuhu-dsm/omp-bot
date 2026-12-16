@@ -31,7 +31,9 @@ async function checkBash(row) {
   assert.equal(await button.getAttribute('aria-expanded'), 'false');
   assert.equal(await row.locator('.tool-title').innerText(), intent);
   assert.equal(await button.getAttribute('title'), intent);
-  assert.doesNotMatch(await row.innerText(), /已运行|printf|desktop-result/);
+  assert.equal(await button.locator('.tool-verb').count(), 0);
+  assert.equal(await button.locator('> svg').count(), 1, '带意图的工具摘要只保留折叠箭头');
+  assert.doesNotMatch(await row.innerText(), /已运行|已执行|正在运行|printf|desktop-result/);
   assert.match(await row.locator('.tool-exit').getAttribute('aria-label'), /^成功/);
   await button.click();
   await row.locator('.tool-output').filter({ hasText: 'desktop-result' }).waitFor();
@@ -51,12 +53,12 @@ async function thoughtFrames({ page, app, shot }, state) {
       await checkTitleMotion(thinking, { active: true });
       const layout = await thinking.evaluate(el => {
         const tool = el.closest('.mixed-group').querySelector('.tool-summary');
-        const icon = tool.querySelector('svg');
+        const lead = tool.firstElementChild;
         const label = el.querySelector('span');
         const dots = el.querySelector('.omp-think-dots').getBoundingClientRect();
         const time = el.querySelector('time');
         return {
-          aligned: label.getBoundingClientRect().left === icon.getBoundingClientRect().left,
+          aligned: label.getBoundingClientRect().left === lead.getBoundingClientRect().left,
           sameSize: [label, time].every(item => getComputedStyle(item).fontSize === getComputedStyle(tool.querySelector('.tool-title')).fontSize),
           sameHeight: el.offsetHeight === tool.offsetHeight,
           trailingDots: dots.left > label.getBoundingClientRect().right && dots.right < time.getBoundingClientRect().left,
@@ -181,6 +183,10 @@ async function active(win) {
   const running = turn.locator('[data-tool=bash][data-state=running]:not([inert])');
   await running.waitFor();
   assert.equal(await running.locator('.tool-summary').getAttribute('aria-expanded'), 'false');
+  assert.equal(await running.locator('.tool-summary .tool-verb').count(), 0);
+  assert.equal(await running.locator('.tool-summary > svg').count(), 1);
+  assert.equal(await running.locator('.tool-title').innerText(), '核对工具输出');
+  assert.doesNotMatch(await running.innerText(), /正在运行|正在执行/);
   assert.equal(await title.locator('span').innerText(), '核对工具输出');
   await checkTitleMotion(title, { active: true });
   assert.equal(await rows.count(), 1);

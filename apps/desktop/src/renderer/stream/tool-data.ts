@@ -58,6 +58,7 @@ export interface ToolInfo {
   /** 当次调用留存的目标路径。 */ path: string;
   /** 当次调用留存的命令或代码，只在详情显示。 */ input: string;
   /** 安全意图或中文工具标题。 */ detail: string;
+  /** 当前操作行是否直接展示安全意图。 */ hasIntent: boolean;
 }
 
 /** 保留单次调用的真实入参、状态和安全标题，退出码非零也属于失败。 */
@@ -70,9 +71,10 @@ export function toolInfo(tool: Tool): ToolInfo {
   const words = Object.hasOwn(labels, name) ? labels[name as keyof typeof labels] : fallback;
   const path = name === 'read' ? readTarget(tool) : tool.snapshot?.path ?? arg(tool, 'path', 'file_path', 'filePath');
   const input = name === 'bash' ? arg(tool, 'command') : name === 'eval' ? arg(tool, 'code') : '';
+  const intent = name === 'read' || name === 'write' || name === 'edit' ? undefined : safeIntent(tool);
   const detail = name === 'read' || name === 'write' || name === 'edit' ? path || '文件'
-    : safeIntent(tool) ?? words[3];
-  return { name, state, verb: words[index], path, input, detail };
+    : intent ?? words[3];
+  return { name, state, verb: words[index], path, input, detail, hasIntent: Boolean(intent) };
 }
 
 /** 文件行、悬停说明和右侧预览共用同一份读取原因，不从文件名或当前磁盘反推。 */

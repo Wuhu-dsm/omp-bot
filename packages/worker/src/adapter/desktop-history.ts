@@ -1,9 +1,11 @@
 /** 桌面回看信息作为 SDK 自定义条目附在本轮之后，不进入模型消息，也不另开 JSONL 写者。 */
 import { SessionManager, type AgentSession } from "@oh-my-pi/pi-coding-agent";
+import { realpath, stat } from "node:fs/promises";
+import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
 import {
-  DESKTOP_TURN, type EventBody, type MessageEndPayload, type RecordedTurn, type SessionInitParams,
+  DESKTOP_TURN, protocolReference, recordReferences, type EventBody, type MessageEndPayload, type RecordedTurn, type SessionInitParams,
   type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody,
 } from "@omp-bot/protocol";
 import { contextSnapshot } from "./context-snapshot.ts";
@@ -11,9 +13,33 @@ import type { ReadContextPreview } from "./context-preview.ts";
 import { redactSdkText, textContent } from "./session-events.ts";
 import type { JobHistory } from "./job-history.ts";
 
+/** 只定位 SDK 明确允许链接的本机资源；缺失引用不能使本轮结算失败。 */
+async function linkedFiles(session: AgentSession, refs: Set<string>): Promise<TurnSettlement["linkedFiles"]> {
+  const router = InternalUrlRouter.instance();
+  const files: NonNullable<TurnSettlement["linkedFiles"]> = [];
+  for (const uri of refs) {
+    const ref = protocolReference(uri);
+    if (!ref || ref.scheme === "local" || !router.spec(ref.scheme)?.linkable) continue;
+    try {
+      const target = await router.locate(uri, {
+        cwd: session.sessionManager.getCwd(), sessionId: session.sessionId, sessionFile: session.sessionFile,
+        sessionStorage: session.sessionManager.getStorage(), settings: session.settings,
+        skills: session.skills, containSkillPaths: true,
+      });
+      if (!target || /^[\\/]{2}/.test(target)) continue;
+      const path = await realpath(target);
+      if ((await stat(path)).isFile() && redactSdkText(path, session) === path) files.push({ uri, path });
+    } catch {
+      // 未加载的技能、失效的代理输出等继续按正文显示。
+    }
+  }
+  return files.length ? files : undefined;
+}
+
 /** 收集已脱敏的终态事件。正文以 SDK 消息为准，活动用正文和插话的个数定位。 */
 export class DesktopRecording {
   private readonly activities: RecordedTurn["activities"] = [];
+  private references?: Set<string>;
   private seenUser = false;
   private after = 0;
   private ended?: number;
@@ -33,7 +59,12 @@ export class DesktopRecording {
       case "message_end": {
         const message = event.payload as MessageEndPayload;
         if (event.role === "user" && !this.seenUser) this.seenUser = true;
-        else if (message.text?.trim()) this.after++;
+        else if (message.text?.trim()) {
+          this.after++;
+          if (event.role === "assistant" && /(?:skill|rule|agent|memory|omp|history):\/\//i.test(message.text)) {
+            recordReferences(message.text, this.references ??= new Set());
+          }
+        }
         break;
       }
       case "tool_start":
@@ -78,6 +109,7 @@ export class DesktopRecording {
     const settlement: TurnSettlement = {
       anchorId, userEntryIds, started: this.started, ended: this.ended, context: sampled?.context,
     };
+    if (this.references) settlement.linkedFiles = await linkedFiles(this.session, this.references);
     const jobs = history.settle();
     const settlementId = manager.appendCustomEntry(DESKTOP_TURN, {
       ...settlement, permission: this.permission, selection: this.selection, activities: this.activities,

@@ -33,6 +33,8 @@ const plans = join(workspace, 'docs', 'plans');
 const workspaceLabel = String.raw`D:\AI-STUDY\omp-bot`;
 const answer = `已完成，页面位于 \`${html}\`，可以直接预览。\n\n` +
   '无需联网加载 Three.js 或字体，也不依赖 Node.js 和 `Vue.js`。\n\n' +
+  '已创建空文件 `local://temp .txt`（0 字节），不存在的 `local://temp.txt` 保持代码样式。\n\n' +
+  '参考 `skill://night-sky/guide.md`，未安装 `skill://absent/guide.md`。\n\n' +
   '配套文件：[观测手记](./temp.txt)、`夜航 计划/valley.svg`、`观测.bin`。\n\n' +
   '项目文件：package.json、src/index.ts:42。备用路径：./missing.txt、./folder.js、[未生成的附件](./missing.txt)。按 `B` 切换显示。' +
   `\n\n分支 \`origin/dev\`，工作区 \`${workspaceLabel}\`，观测计划：docs/plans/foo.md#L2-L3，构建说明：\`Makefile\`。\n\n` +
@@ -82,11 +84,17 @@ async function checkReferences(page) {
   await pane.getByRole('button', { name: '定位到第 2–3 行', exact: true }).waitFor();
   await pane.locator('.pv-row').filter({ hasText: '核对山谷高度' }).waitFor();
   assert.equal(await pane.locator('.pv-path').getAttribute('title'), join(plans, 'foo.md'));
+  await page.getByRole('button', { name: '预览 temp .txt', exact: true }).click();
+  await pane.getByText('空文件', { exact: true }).waitFor();
+  assert.equal(await pane.locator('.pv-path strong').innerText(), 'temp .txt');
+  await page.getByRole('button', { name: '预览 guide.md', exact: true }).click();
+  await pane.locator('.pv-row').filter({ hasText: '观星指南正文' }).waitFor();
 }
 
-async function checkFiles(page) {
+async function checkFiles(page, streaming = false) {
   const prose = page.locator('.desktop-markdown');
-  const expected = ['index.html', '观测手记', 'valley.svg', '观测.bin', 'package.json', 'index.ts:42', 'foo.md:2–3', 'Makefile'];
+  const expected = ['index.html', 'temp .txt', '观测手记', 'valley.svg', '观测.bin', 'package.json', 'index.ts:42', 'foo.md:2–3', 'Makefile'];
+  if (!streaming) expected.splice(2, 0, 'guide.md');
   const links = prose.locator('.md-file-link');
   await links.nth(expected.length - 1).waitFor();
   assert.deepEqual(await links.allTextContents(), expected);
@@ -94,16 +102,21 @@ async function checkFiles(page) {
   assert.ok(text.includes('无需联网加载 Three.js 或字体') && text.includes('Node.js'));
   assert.ok(text.includes('./missing.txt') && text.includes('未生成的附件') && text.includes('./folder.js'));
   await prose.locator('code').filter({ hasText: /^Vue\.js$/ }).waitFor();
+  await prose.locator('code').filter({ hasText: /^local:\/\/temp\.txt$/ }).waitFor();
 }
 
 async function checkLive({ page, shot, app }) {
   provider.titleQueue.push({ parts: ['<title>整理山谷观星手记</title>'] });
   const finish = Promise.withResolvers();
-  provider.queue.push({ tool: 'read', args: { path: 'temp.txt' } }, { parts: [answer.slice(0, 17), answer.slice(17), finish.promise] });
+  provider.queue.push(
+    { tool: 'read', args: { path: 'temp.txt' } },
+    { tool: 'write', args: { path: 'local://temp .txt', content: '' } },
+    { parts: [answer.slice(0, 17), answer.slice(17), finish.promise] },
+  );
   try {
     await send(page, '整理观星手记，给我网页和配套文件。');
     await page.locator('.desktop-markdown[data-streaming] .md-file-link').filter({ hasText: 'index.ts:42' }).waitFor();
-    await checkFiles(page);
+    await checkFiles(page, true);
   } finally { finish.resolve(''); }
   await settled(page, '可以直接预览');
   const file = name => page.locator('.md-file-link').getByText(name, { exact: true });
@@ -155,7 +168,8 @@ async function checkLive({ page, shot, app }) {
   await pane.locator('.pv-row').filter({ hasText: '山谷观星记录' }).waitFor();
   await shot('text');
   await page.locator('.stream-duration').click();
-  await page.locator('.tool-file').click();
+  await page.locator('.mixed-title').click();
+  await page.locator('.tool-file.tool-read').click();
   await pane.getByText('原始观测记录', { exact: true }).waitFor();
   await file('valley.svg').click();
   await pane.locator('img').evaluate(img => img.decode());
@@ -186,6 +200,10 @@ try {
     writeFile(join(folder, 'view.js'), `document.querySelector('button').onclick = function () { this.textContent = '已记录' }`),
     writeFile(note, '原始观测记录'), writeFile(join(workspace, '观测.bin'), Buffer.from([0, 255, 128])),
     writeFile(join(plans, 'foo.md'), '# 观测计划\n核对山谷高度\n记录日落时间\n'), writeFile(join(workspace, 'Makefile'), 'observe:\n\t@echo 山谷')]);
+  const skill = join(workspace, '.omp', 'skills', 'night-sky');
+  await mkdir(skill, { recursive: true });
+  await writeFile(join(skill, 'SKILL.md'), '---\nname: night-sky\ndescription: 查阅本地观星指南\n---\n参见 guide.md。');
+  await writeFile(join(skill, 'guide.md'), '观星指南正文');
   provider = await offlineProvider(agent);
   win = await openWindow(root, workspace, output);
   await checkLive(win);

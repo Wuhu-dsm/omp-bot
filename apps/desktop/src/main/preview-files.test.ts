@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import type { EventBody, ReadFacts, ToolEventPayload } from '@omp-bot/protocol';
-import { fileReference, plainReferences, recordReferences } from '../shared/file-reference';
+import { fileReference, plainReferences, recordReferences } from '@omp-bot/protocol';
 import { PreviewFiles } from './preview-files';
 
 test('回复中的 Windows 路径、行号与本地链接不吞掉标点或混淆网址', () => {
@@ -64,6 +64,85 @@ test('批量识别只返回本会话的真实文件，技术名不设黑名单�
     await expect(files.read({ chatId: 'live', path: 'package.json' })).rejects.toThrow();
     files.record('live', { type: 'tool_end', toolName: 'bash' });
     expect(await files.existing('history', paths)).toEqual(['Three.js', './entry.ts', page]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('受支持的只读协议文件按会话根解析并隔离，缺失、越界和非协议均不升级', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'omp-protocol-files-'));
+  try {
+    const cwd = join(root, 'ws');
+    const agentDir = join(root, 'agent');
+    const sessionA = join(agentDir, 'sessions', 'a.jsonl');
+    const sessionB = join(agentDir, 'sessions', 'b.jsonl');
+    const localA = join(agentDir, 'sessions', 'a', 'local');
+    const skillDir = join(cwd, '.omp', 'skills', 'tdd');
+    const ruleDir = join(agentDir, 'rules');
+    await Promise.all([
+      mkdir(join(localA, 'plans'), { recursive: true }),
+      mkdir(skillDir, { recursive: true }),
+      mkdir(ruleDir, { recursive: true }),
+    ]);
+    await Promise.all([
+      writeFile(sessionA, '{"type":"session","id":"sess-a"}\n'),
+      writeFile(sessionB, '{"type":"session","id":"sess-b"}\n'),
+      writeFile(join(localA, 'temp .txt'), ''),
+      writeFile(join(localA, 'plans', 'note.md'), '第一行\n第二行\n第三行\n'),
+      writeFile(join(agentDir, 'sessions', 'a', 'scout-1.md'), '# 子代理结果\n'),
+      writeFile(join(skillDir, 'SKILL.md'), '# TDD Skill\n'),
+      writeFile(join(ruleDir, 'ts-style.md'), '# TS Rule\n'),
+      writeFile(join(root, 'outside.txt'), 'secret'),
+    ]);
+
+    expect(fileReference('local://temp .txt')).toEqual({ path: 'local://temp .txt' });
+    expect(fileReference('local:/temp .txt')).toEqual({ path: 'local://temp .txt' });
+    expect(fileReference('local://plans/note.md:raw:2-3')).toEqual({ path: 'local://plans/note.md', start: 2, end: 3 });
+    expect(fileReference('local://temp%20.txt', true)).toEqual({ path: 'local://temp .txt' });
+    expect(fileReference('local://temp%2520.txt', true)?.path).toBe('local://temp%20.txt');
+    expect(fileReference('local://plans/note.md:2-3:raw')).toEqual({ path: 'local://plans/note.md', start: 2, end: 3 });
+    expect(fileReference('local://%2e%2e/outside.txt')).toBeUndefined();
+    expect(fileReference('local://%5c%5chost%5cfile')).toBeUndefined();
+    expect(fileReference('local://')).toBeUndefined();
+    expect(fileReference('local://plans/')).toBeUndefined();
+    expect(fileReference('ssh://host/etc/passwd')).toBeUndefined();
+    expect(fileReference('mcp://server/item')).toBeUndefined();
+
+    const files = new PreviewFiles();
+    const a = files.session('tab-a', cwd, sessionA);
+    const b = files.session('tab-b', cwd, sessionB);
+    const reply = '已创建 `local://temp .txt`，另见 local://plans/note.md:2-3、`local://temp.txt`、`local://../outside.txt`、' +
+      '`skill://tdd`、`rule://ts-style`、`agent://scout-1`、`agent://all`。';
+    recordReferences(reply, a.paths);
+    recordReferences('`local://temp .txt`', b.paths);
+    expect(await files.existing('tab-a', ['skill://tdd', 'rule://ts-style', 'agent://scout-1'])).toEqual([]);
+    a.bindLinks([
+      { uri: 'skill://tdd', path: join(skillDir, 'SKILL.md') },
+      { uri: 'rule://ts-style', path: join(ruleDir, 'ts-style.md') },
+      { uri: 'agent://scout-1', path: join(agentDir, 'sessions', 'a', 'scout-1.md') },
+      { uri: 'skill://unmentioned', path: join(root, 'outside.txt') },
+    ]);
+    expect(await files.existing('tab-a', ['skill://unmentioned'])).toEqual([]);
+
+    const candidates = [
+      'local://temp .txt', 'local://plans/note.md', 'local://temp.txt', 'local://../outside.txt',
+      'skill://tdd', 'rule://ts-style', 'agent://scout-1', 'agent://all',
+    ];
+    expect(await files.existing('tab-a', candidates)).toEqual([
+      'local://temp .txt', 'local://plans/note.md', 'skill://tdd', 'rule://ts-style', 'agent://scout-1',
+    ]);
+    expect(await files.existing(sessionA, candidates)).toEqual([
+      'local://temp .txt', 'local://plans/note.md', 'skill://tdd', 'rule://ts-style', 'agent://scout-1',
+    ]);
+    expect(await files.existing('tab-b', ['local://temp .txt'])).toEqual([]);
+
+    expect(await files.read({ chatId: 'tab-a', path: 'local://temp .txt' })).toMatchObject({ kind: 'text', text: '', size: 0 });
+    expect(await files.read({ chatId: 'tab-a', path: 'skill://tdd' })).toMatchObject({ kind: 'text', text: '# TDD Skill\n' });
+    expect(await files.read({ chatId: 'tab-a', path: 'rule://ts-style' })).toMatchObject({ kind: 'text', text: '# TS Rule\n' });
+    expect(await files.read({ chatId: 'tab-a', path: 'agent://scout-1' })).toMatchObject({ kind: 'text', text: '# 子代理结果\n' });
+    await expect(files.read({ chatId: 'tab-a', path: 'local://temp.txt' })).rejects.toThrow();
+    await expect(files.read({ chatId: 'tab-a', path: 'local://../outside.txt' })).rejects.toThrow();
+    files.session('tab-a', cwd, sessionB);
+    expect(await files.existing('tab-a', candidates)).toEqual([]);
+    expect(await files.existing(sessionA, ['local://temp .txt'])).toEqual(['local://temp .txt']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

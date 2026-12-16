@@ -1,6 +1,6 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
 import type { Choices } from './model-options';
-import type { FileReference } from '../shared/file-reference';
+import type { FileReference } from '@omp-bot/protocol';
 import type {
   AnswerRow, MessageEndPayload, ModelSummary, SessionInitParams, SessionJobsSummary, SessionPromptParams,
   ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody, UserEntryTarget,

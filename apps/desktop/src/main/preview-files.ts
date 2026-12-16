@@ -1,8 +1,8 @@
 /** 文件权限随窗口和会话持有。只记路径，用户打开正文引用时才读取文件。 */
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, resolve } from 'node:path';
-import type { EventBody, MessageEndPayload, ToolEventPayload } from '@omp-bot/protocol';
-import { recordReferences } from '../shared/file-reference';
+import { tmpdir } from 'node:os';
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { protocolReference, recordReferences, type EventBody, type MessageEndPayload, type ToolEventPayload, type TurnSettlement } from '@omp-bot/protocol';
 import type { FileTarget, LocalFile } from '../shared/local-file';
 
 const media: Readonly<Record<string, string>> = {
@@ -47,10 +47,34 @@ class SessionFiles {
   private partialPaths?: Set<string>;
   private readonly checks = new Map<string, Promise<boolean>>();
   private expires = 0;
+  private links?: Map<string, string>;
+  private localRoot?: string;
+  sessionPath?: string;
 
   constructor(readonly cwd: string) {}
 
+  /** 与 SDK resolveLocalRoot 保持一致，长路径使用宿主已知的会话 ID，不重读日志。 */
+  bindSession(path: string, id?: string) {
+    this.sessionPath = path;
+    if (this.localRoot || !path.endsWith('.jsonl')) return;
+    const root = resolve(path.slice(0, -'.jsonl'.length), 'local');
+    if (process.platform !== 'win32' || root.length < 180) this.localRoot = root;
+    else if (id && id !== '.' && id !== '..') this.localRoot = resolve(tmpdir(), 'omp-local', id.replace(/[^a-zA-Z0-9_.-]/g, '_'));
+    this.checks.clear();
+  }
+
+  /** 定位结果不能替代正文授权；实际访问时仍检查路径和文件类型。 */
+  bindLinks(links: TurnSettlement['linkedFiles']) {
+    if (!Array.isArray(links)) return;
+    for (const link of links) {
+      if (typeof link?.path !== 'string' || !isAbsolute(link.path) || !localPath(link.path)) continue;
+      (this.links ??= new Map()).set(link.uri, link.path);
+      this.checks.delete(link.uri);
+    }
+  }
+
   record(event: EventBody) {
+    if (event.type === 'agent_end') this.bindLinks(event.settlement?.linkedFiles);
     if (event.type === 'agent_start' || event.type === 'tool_end' || event.type === 'agent_end') this.checks.clear();
     if (event.type === 'message_delta' && event.deltaKind === 'text') {
       this.partial += event.delta ?? '';
@@ -66,31 +90,52 @@ class SessionFiles {
     }
   }
 
-  resolve(path: string) {
-    if (!this.paths.has(path)) {
-      if (!this.partial) return;
-      if (!this.partialPaths) {
-        this.partialPaths = new Set();
-        recordReferences(this.partial, this.partialPaths);
-      }
-      if (!this.partialPaths.has(path)) return;
+  private authorized(path: string) {
+    if (this.paths.has(path)) return true;
+    if (!this.partial) return false;
+    if (!this.partialPaths) {
+      this.partialPaths = new Set();
+      recordReferences(this.partial, this.partialPaths);
     }
-    if (localPath(path)) return resolve(this.cwd, path);
+    return this.partialPaths.has(path);
+  }
+
+  async locate(path: string) {
+    if (!this.authorized(path)) throw new Error('该文件不在当前会话的本地引用中');
+    const ref = protocolReference(path);
+    if (ref?.scheme === 'local') {
+      const root = this.localRoot;
+      if (!root || !localPath(ref.target) || isAbsolute(ref.target) || ref.target.split(/[\\/]/).includes('..')) {
+        throw new Error('无效的会话文件路径');
+      }
+      const file = await locateFile(resolve(root, ref.target));
+      const rel = relative(await realpath(root), file.path);
+      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error('文件超出会话目录');
+      return file;
+    }
+    if (ref) {
+      const target = this.links?.get(path);
+      if (!target) throw new Error('未找到该协议对应的文件');
+      const file = await locateFile(target);
+      if (relative(target, file.path)) throw new Error('文件位置已改变');
+      return file;
+    }
+    if (!localPath(path)) throw new Error('该文件不在当前会话的本地引用中');
+    return locateFile(resolve(this.cwd, path));
   }
 
   /** 同一批及并发请求共享检查；点击预览永远不依赖缓存。 */
   exists(path: string) {
-    const target = this.resolve(path);
-    if (!target) return false;
+    if (!this.authorized(path)) return false;
     const now = Date.now();
     if (now >= this.expires) {
       this.checks.clear();
       this.expires = now + 5000;
     }
-    let check = this.checks.get(target);
+    let check = this.checks.get(path);
     if (!check) {
-      check = locateFile(target).then(() => true, () => false);
-      this.checks.set(target, check);
+      check = this.locate(path).then(() => true, () => false);
+      this.checks.set(path, check);
     }
     return check;
   }
@@ -115,10 +160,14 @@ async function locateFile(target: string) {
 export class PreviewFiles {
   private readonly sessions = new Map<string, SessionFiles>();
 
-  /** 已有历史唤醒后仍允许打开前面各轮的文件。 */
-  session(id: string, cwd: string, sessionPath?: string | null) {
-    let files = this.sessions.get(id) ?? (sessionPath ? this.sessions.get(sessionPath) : undefined);
+  /** 已有历史唤醒后仍允许打开前面各轮的文件；切换日志时不复用旧会话授权。 */
+  session(id: string, cwd: string, sessionPath?: string | null, sessionId?: string) {
+    let files = this.sessions.get(id);
+    if (sessionPath && files?.sessionPath !== sessionPath) {
+      files = this.sessions.get(sessionPath) ?? (files?.sessionPath ? undefined : files);
+    }
     if (!files || files.cwd !== cwd) files = new SessionFiles(cwd);
+    if (sessionPath) files.bindSession(sessionPath, sessionId);
     this.sessions.set(id, files);
     if (sessionPath) this.sessions.set(sessionPath, files);
     return files;
@@ -147,9 +196,7 @@ export class PreviewFiles {
   async locate({ chatId, path }: FileTarget) {
     const session = this.sessions.get(chatId);
     if (!session) throw new Error('会话不可用');
-    const target = session.resolve(path);
-    if (!target) throw new Error('该文件不在当前会话的本地引用中');
-    return locateFile(target);
+    return session.locate(path);
   }
 
   /** 文本必须能完整解码；限制字节和行数，避免在预览区创建过多行节点。 */
