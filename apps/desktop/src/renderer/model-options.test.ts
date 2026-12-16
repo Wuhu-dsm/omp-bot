@@ -6,7 +6,7 @@ import { choicesFromHistory, modelKey, selectedOptions } from './model-options';
 
 const model: ModelSummary = {
   provider: 'one', id: 'shared', name: '同名模型', contextWindow: 4096,
-  reasoning: true, efforts: ['low', 'max', 'persistent'], defaultLevel: 'max', speeds: ['std', 'fast'],
+  reasoning: true, supportsOff: true, efforts: ['low', 'max', 'persistent'], defaultLevel: 'max', speeds: ['std', 'fast'],
 };
 
 test('按提供商隔离，保留关闭、自动和持续，撤销已下架的档位和速度', () => {
@@ -18,6 +18,12 @@ test('按提供商隔离，保留关闭、自动和持续，撤销已下架的�
   }
   expect(selectedOptions(model, { [modelKey(model)]: { thinkingLevel: 'medium', modelSpeed: 'ultrafast' } }))
     .toEqual({ thinkingLevel: 'max' });
+});
+
+test('历史选择不能让已经隐藏的关闭、极速或未验证档位重新生效', () => {
+  const choices = { [modelKey(model)]: { thinkingLevel: 'off', modelSpeed: 'ultrafast' } } as const;
+  expect(selectedOptions({ ...model, supportsOff: false }, choices)).toEqual({ thinkingLevel: 'max' });
+  expect(selectedOptions({ ...model, efforts: [], speeds: [] }, choices)).toEqual({});
 });
 
 test('历史恢复保留各模型最后一次选择，不用本轮自动判定值覆盖自动模式', () => {

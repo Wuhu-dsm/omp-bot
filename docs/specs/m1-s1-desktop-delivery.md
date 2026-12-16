@@ -82,8 +82,8 @@
 - [混合分组增量原型已核准](m2-s1-review/stream.md)：发送时启动整轮时钟。Worker 在实时事件内按消息和块标识传递可见思考文字及可选摘要标记，结束时完整文字替换增量。只认块标记，不按供应商猜测；不传签名、密文、隐藏思考。渲染端保留当前块的开始、类型、正文和结束状态。摘要用整轮时钟，普通可见思考独立收起并计本段。`narration` 作为正文，实时与冷读同序。空白不切段，结束帧补文不重复。
 
 - 输入：`{tabId,cwd,sessionPath?}`，`session.init{ephemeral:false,provider,modelId,sessionPath?}`，`session.prompt{message,provider,modelId,thinkingLevel?,modelSpeed?,streamingBehavior?}`。输出：`tab_status(asleep→starting→ready)`、初始化快照与目录；SDK SSE→`session_event{tabId,runtimeEpoch,event}`。一个 `agent_start` 到 `agent_end` 跨多个 `turn_end`，`message_delta` 的 `text` 追加正文，`thinking`、`thinking_end` 和 `tool_call` 驱动临时进度，`message_end` 仅补缺失正文及真实用量，不重复追加。`session_title` 可在结算后到达。
-- [模型面板](m2-s1-desktop-workbench.md)的固定档、默认选择、可用速度和极速回落均来自同版 omp。Worker 按目标模型校验和应用 `off`、`auto`、具体等级及原生速度，不接受不支持的组合或在插话中改变选择。桌面记录仅保存提供商、模型与选择，不保存推理内容。验收覆盖冷热目录、切换、重开、无推理、稀疏档、自动/关闭和真实 WorkBuddy、Codex Astra 出站字段；区分本地选择、协议映射及服务端结果。
-- 同一会话按最近一次交给选择器的原生目录切换模型。后台发现不得在用户点选与请求之间替换所选模型的能力；下次显式读取目录时再更新。Codex 不接受完全关闭时，在关闭模式下说明 omp 实际请求最低档。验收检查同一会话跨提供商切换、连续变档的 `configuration_update` 和恢复标准速度后服务等级的撤销。
+- [模型面板](m2-s1-desktop-workbench.md)的冷热目录、选择校验和发送共用可实际执行的能力。模型未确认的推测档位、实际转最低档的关闭、实际转快速的极速均不可选；有速度声明时按声明收窄。未验证模型首轮使用 omp 默认，返回后按有效探测结果更新。桌面记录仅保存提供商、模型与选择，不保存推理内容。
+- 同一会话按最近一次交给选择器的原生目录切换模型；后台发现不得在点选与请求之间替换该模型的能力。插话不改变选择。验收检查无推理、稀疏档、自动、真正关闭、跨提供商切换、旧选择失效、WorkBuddy 探测、Codex Astra 连续变档的 `configuration_update` 和恢复标准速度后服务等级的撤销。
 - 边界：worker/adapter 唯一接触 SDK，host 拥有进程和写者锁，renderer/Zustand 按会话隔离草稿、档位和事件批；冷历史和当前输出共用 MarkdownBody。正文 840px，用户靠右，手动上滚解除吸底，回到底部恢复。禁原始 HTML 与远程图片，复制区分代码与 Markdown。
 - DoD：真实模型可选可发；Enter、Ctrl+Enter、换行、组字、附件及单键停止正确。终态只结算一次，跨工具正文不丢不重，模型错误可见、能继续对话。
 

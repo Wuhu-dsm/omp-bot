@@ -51,7 +51,7 @@ export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
       useWorkbench.getState().chooseModel(next);
       back();
     }} /> : model && id ? <>
-      <button type="button" id="currentModel" ref={current} data-cp-autofocus={!model.reasoning ? '' : undefined}
+      <button type="button" id="currentModel" ref={current} data-cp-autofocus={!model.efforts.length ? '' : undefined}
         title={`${model.provider} · ${model.name}`} aria-label={`切换模型，当前为 ${model.name}`} onClick={() => showList(true)}>
         <Mark model={model} /><span className="cp-label">{model.name}</span><span className="cp-provider">{model.provider}</span>
         <ChevronRight className="cp-icon cp-next" aria-hidden="true" />

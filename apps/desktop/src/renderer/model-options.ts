@@ -32,9 +32,9 @@ export function selectedOptions(model: ModelSummary, choices: Choices): ModelOpt
   const choice = choices[modelKey(model)];
   const level = choice?.thinkingLevel;
   const options: ModelOptions = {};
-  if (model.reasoning) {
-    options.thinkingLevel = level === 'off' || level === 'auto' || (level && model.efforts.includes(level))
-      ? level : model.defaultLevel;
+  if (model.efforts.length) {
+    const allowed = level === 'off' ? model.supportsOff : level === 'auto' || (level && model.efforts.includes(level));
+    options.thinkingLevel = allowed ? level : model.defaultLevel;
   }
   if (choice?.modelSpeed && model.speeds.includes(choice.modelSpeed)) options.modelSpeed = choice.modelSpeed;
   return options;

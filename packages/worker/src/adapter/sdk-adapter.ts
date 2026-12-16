@@ -250,7 +250,7 @@ export class OmpSdkAdapter implements SdkSessionController {
           thinkingLevel: wantsModel ? thinkingLevel : thinkingLevel ?? this.requested.thinkingLevel,
           modelSpeed: wantsModel ? modelSpeed : modelSpeed ?? this.requested.modelSpeed,
         };
-        const next = resolveOptions(model, selection);
+        const next = resolveOptions(model, selection, modelRegistry.modelsDbPath);
         if (switchModel) await session.setModel(model);
         if (generation !== this.generation) return false;
         applyOptions(session, next, this.requested, switchModel);

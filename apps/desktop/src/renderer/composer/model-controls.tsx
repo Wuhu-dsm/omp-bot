@@ -14,11 +14,11 @@ const modes = { off: '关闭', auto: '自动', manual: '手动' };
 const speeds = { std: '标准', slow: '慢速', fast: '快速', ultrafast: '极速' };
 const speedOrder: ModelSpeed[] = ['std', 'slow', 'fast', 'ultrafast'];
 
-/** 工具栏和面板共用名称，极速回落时不在工具栏宣称已提至极速。 */
+/** 工具栏只回显当前模型允许的选择，标准速度不加后缀。 */
 export function modelDetail(model: ModelSummary, options: ModelOptions) {
   const speed = options.modelSpeed ?? model.defaultSpeed;
   const effort = options.thinkingLevel;
-  return [effort && levels[effort], speed && speed !== 'std' && speeds[speed === 'ultrafast' && model.ultrafastFallback ? 'fast' : speed]]
+  return [effort && levels[effort], speed && speed !== 'std' && speeds[speed]]
     .filter(Boolean).join(' · ');
 }
 
@@ -43,12 +43,12 @@ export function ModelControls({ model, choices, options }: ControlsProps) {
     ...options, thinkingLevel: next, manual: next === 'auto' || next === 'off' ? fixed ?? remembered : next,
   });
   return <>
-    {model.reasoning ? <div className="cp-level">
+    {efforts.length > 0 && <div className="cp-level">
       <div className="cp-level-head">
         <span id="effortTitle">思考模式</span>
         <div className="cp-segments" role="group" aria-labelledby="effortTitle">
           {(['off', 'auto', 'manual'] as const).map(value => {
-            if (value === 'manual' && !manual) return null;
+            if (value === 'off' && !model.supportsOff) return null;
             const active = value === 'manual' ? !!fixed : level === value;
             return <button key={value} type="button" aria-pressed={active} data-mode={value}
               data-cp-autofocus={active && (!fixed || efforts.length < 2) ? '' : undefined}
@@ -62,10 +62,7 @@ export function ModelControls({ model, choices, options }: ControlsProps) {
       </div>
       {fixed && (efforts.length > 1 ? <Rail efforts={efforts} level={fixed} change={change} />
         : <p className="cp-option-note">固定等级：{levels[fixed]}</p>)}
-      {fixed && model.inferredEfforts && <p className="cp-option-note">档位由 omp 推断，提供商未明确声明。</p>}
-      {fixed && model.partialEfforts && <p className="cp-option-note">部分档位未响应，暂时只显示已验证的档位。</p>}
-      {level === 'off' && model.offUsesMinimum && <p className="cp-option-note">此模型无法完全关闭思考，omp 将请求最低档。</p>}
-    </div> : <p className="cp-no-effort">当前模型不支持调整思考等级</p>}
+    </div>}
     {model.speeds.length > 1 && <div className="cp-level">
       <div className="cp-level-head">
         <span id="speedTitle">响应速度</span>
@@ -75,7 +72,6 @@ export function ModelControls({ model, choices, options }: ControlsProps) {
               onClick={() => update({ ...choices[key], modelSpeed: value })}>{speeds[value]}</button>)}
         </div>
       </div>
-      {model.ultrafastFallback && <p className="cp-option-note">此模型不支持极速，选择后按快速发送。</p>}
     </div>}
   </>;
 }

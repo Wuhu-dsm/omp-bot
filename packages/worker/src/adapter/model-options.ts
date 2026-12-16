@@ -2,8 +2,8 @@
 import { join } from 'node:path';
 import type { Model } from '@oh-my-pi/pi-ai';
 import type { ResolvedThinkingLevel } from '@oh-my-pi/pi-agent-core/thinking';
-import { serviceTierFamily, shouldSendServiceTier } from '@oh-my-pi/pi-ai/types';
-import { getSupportedEfforts } from '@oh-my-pi/pi-catalog/model-thinking';
+import { resolveModelServiceTier, serviceTierFamily, shouldSendServiceTier } from '@oh-my-pi/pi-ai/types';
+import { defaultSupportedEffort, getSupportedEfforts, withoutUnverifiedThinking } from '@oh-my-pi/pi-catalog/model-thinking';
 import { applyThinkingCapability, readThinkingCapability } from '@oh-my-pi/pi-catalog/thinking-capability';
 import { ModelRegistry, Settings, discoverAuthStorage, type AgentSession } from '@oh-my-pi/pi-coding-agent';
 import { setCommandConfigValuesEnabled } from '@oh-my-pi/pi-coding-agent/config/resolve-config-value';
@@ -13,8 +13,48 @@ import { newSessionThinkingLevel, parseConfiguredThinkingLevel, resolveThinkingL
 import { setAgentDir } from '@oh-my-pi/pi-utils/dirs';
 import type { EventBody, ModelOptions, ModelSummary } from '@omp-bot/protocol';
 
-function isCodex(model: Model): model is Model<'openai-codex-responses'> {
-  return model.api === 'openai-codex-responses';
+// omp 的速度后缀允许回落；面板只接纳同一模型能直接执行的选项。
+function availableSpeeds(model: Model) {
+  const speeds = supportedModelSpeeds(model).filter(speed => {
+    if (speed === 'std') return true;
+    const tier = MODEL_SPEED_TIERS[speed];
+    if (model.serviceTiers && !model.serviceTiers.includes(tier)) return false;
+    // Codex 的 flex 总能序列化，但只有模型声明了才表示有慢速通道。
+    if (model.api === 'openai-codex-responses' && speed === 'slow') return !!model.serviceTiers;
+    return speed !== 'ultrafast' || shouldSendServiceTier('ultrafast', model);
+  });
+  return speeds.length > 1 ? speeds : [];
+}
+
+function configuredTier(model: Model, settings: Settings, speeds?: ModelSummary['speeds']) {
+  const tier = resolveModelServiceTier(cfgTiers.get(settings), model);
+  if (tier === 'ultrafast' || tier === 'priority' || tier === 'flex') {
+    return (speeds ?? availableSpeeds(model)).some(speed => MODEL_SPEED_TIERS[speed] === tier) ? tier : undefined;
+  }
+  return tier;
+}
+
+function canDisable(model: Model) {
+  const { thinking, compat } = model;
+  if (!thinking || model.api === 'google-interactions') return false;
+  if (thinking.requiresEffort && !thinking.suppressWhenOff) return false;
+  if (thinking.effortRouting?.off || thinking.suppressWhenOff) return true;
+  if (compat && 'reasoningDisableMode' in compat) {
+    if (model.api === 'openai-codex-responses') return compat.reasoningDisableMode === 'none-effort';
+    return compat.reasoningDisableMode !== 'lowest-effort';
+  }
+  return true;
+}
+
+/** 只用声明或探测确认的档位，保留 SDK 原始对象供首轮探测和缓存过期后重试。 */
+function thinkingControls(source: Model, dbPath?: string) {
+  const learned = source.thinking?.unverified || source.thinking?.dialectUnverified
+    ? readThinkingCapability(source, dbPath) : undefined;
+  const model = withoutUnverifiedThinking(learned ? applyThinkingCapability(source, learned) : source);
+  const efforts = getSupportedEfforts(model);
+  const supportsOff = efforts.length > 0 && canDisable(model) &&
+    (!model.thinking?.dialectUnverified || !!learned?.disable && learned.disable.mode !== 'none');
+  return { model, efforts, supportsOff };
 }
 
 function initialLevel(model: Model, settings: Settings) {
@@ -25,22 +65,15 @@ function initialLevel(model: Model, settings: Settings) {
 
 /** 仅校准显示，不覆盖 SDK 的原始模型；部分探测过期后仍由原生请求重新发现。 */
 export function modelSummary(source: Model, settings: Settings, dbPath?: string): ModelSummary {
-  const learned = source.thinking?.unverified || source.thinking?.dialectUnverified
-    ? readThinkingCapability(source, dbPath) : undefined;
-  const model = learned ? applyThinkingCapability(source, learned) : source;
-  const speeds = supportedModelSpeeds(model);
-  const family = serviceTierFamily(model);
-  const tier = family && cfgTiers.get(settings)[family];
+  const { model, efforts, supportsOff } = thinkingControls(source, dbPath);
+  const speeds = availableSpeeds(model);
+  const tier = configuredTier(model, settings, speeds);
+  const level = efforts.length ? initialLevel(model, settings) : undefined;
   return {
     provider: model.provider, id: model.id, name: model.name ?? model.id, contextWindow: model.contextWindow ?? 0,
-    reasoning: Boolean(model.reasoning), efforts: getSupportedEfforts(model),
-    defaultLevel: model.reasoning ? initialLevel(model, settings) : undefined,
-    inferredEfforts: model.thinking?.unverified || undefined,
-    partialEfforts: learned?.enable?.partial || undefined,
-    offUsesMinimum: isCodex(model) && !!model.thinking?.efforts.length &&
-      model.compat.reasoningDisableMode !== 'none-effort' || undefined,
-    speeds, defaultSpeed: speeds.find(speed => MODEL_SPEED_TIERS[speed] === (tier ?? 'none')),
-    ultrafastFallback: speeds.includes('ultrafast') && !shouldSendServiceTier('ultrafast', model) || undefined,
+    reasoning: Boolean(model.reasoning), efforts, supportsOff,
+    defaultLevel: level === 'off' && !supportsOff ? defaultSupportedEffort(model) : level ?? efforts[0],
+    speeds, defaultSpeed: speeds.length ? speeds.find(speed => MODEL_SPEED_TIERS[speed] === tier) ?? 'std' : undefined,
   };
 }
 
@@ -73,12 +106,17 @@ interface NativeOptions {
 }
 
 /** 在切换模型前校验完整选择，防止 SDK 静默钳制到别的档位或留下部分修改。 */
-export function resolveOptions(model: Model, options: ModelOptions): NativeOptions {
+export function resolveOptions(model: Model, options: ModelOptions, dbPath?: string): NativeOptions {
   const { thinkingLevel, modelSpeed } = options;
-  const level = thinkingLevel === 'off' || thinkingLevel === 'auto' ? thinkingLevel
-    : getSupportedEfforts(model).find(value => value === thinkingLevel);
-  if (thinkingLevel !== undefined && (!model.reasoning || !level)) throw new Error('当前模型不支持所选思考等级');
-  if (modelSpeed !== undefined && !supportedModelSpeeds(model).includes(modelSpeed)) {
+  let level: NativeOptions['level'];
+  if (thinkingLevel !== undefined) {
+    const { efforts, supportsOff } = thinkingControls(model, dbPath);
+    if (thinkingLevel === 'off' && supportsOff) level = 'off';
+    else if (thinkingLevel === 'auto' && efforts.length) level = 'auto';
+    else level = efforts.find(value => value === thinkingLevel);
+    if (!level) throw new Error('当前模型不支持所选思考等级');
+  }
+  if (modelSpeed !== undefined && !availableSpeeds(model).includes(modelSpeed)) {
     throw new Error('当前模型不支持所选响应速度');
   }
   return { level, modelSpeed };
@@ -96,8 +134,11 @@ export function applyOptions(session: AgentSession, next: NativeOptions, previou
     if ((switched || previous.modelSpeed !== next.modelSpeed) && !session.setModelSpeed(next.modelSpeed)) {
       throw new Error('无法启用所选响应速度');
     }
-  } else if (switched || previous.modelSpeed !== undefined) {
+  } else {
     const family = serviceTierFamily(model);
-    if (family) session.setServiceTierFamily(family, cfgTiers.get(session.settings)[family]);
+    if (family) {
+      const tier = configuredTier(model, session.settings);
+      if (session.serviceTierByFamily[family] !== tier) session.setServiceTierFamily(family, tier);
+    }
   }
 }

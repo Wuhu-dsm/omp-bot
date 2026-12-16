@@ -91,7 +91,10 @@ export async function offlineProvider(agentDir) {
     models: [{ id: model, name: '离线模型', reasoning: true, contextWindow: 64000, maxTokens: 4096,
       thinking: { mode: 'effort', efforts: ['low', 'high', 'max'], defaultLevel: 'high' },
       compat: { supportsReasoningEffort: true, reasoningEffortMap: { low: 'low', high: 'high', max: 'max' } } },
-      { id: 'offline-fast', name: '快速模型', reasoning: false, contextWindow: 32000, maxTokens: 4096 }],
+      { id: 'offline-fast', name: '快速模型', reasoning: false, contextWindow: 32000, maxTokens: 4096 },
+      { id: 'gpt-5.4', name: '兼容中转模型', reasoning: true, contextWindow: 64000, maxTokens: 4096,
+        thinking: { mode: 'effort', efforts: ['low', 'high'] },
+        compat: { supportsReasoningEffort: true, reasoningDisableMode: 'none-effort' } }],
   } } }));
   return { queue, calls, titleQueue, titleCalls, unavailableEfforts, close() { server.closeAllConnections(); server.close(); } };
 }

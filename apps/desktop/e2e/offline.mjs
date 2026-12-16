@@ -24,8 +24,7 @@ async function appearance({ page, shot, app }, workspace) {
   await $('#modelTrigger').click();
   assert.deepEqual(await $('.cp-stops button').allInnerTexts(), ['低', '高', '最大']);
   assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '高');
-  await $('[data-mode=off]').click();
-  assert.equal(await $('#effortSlider').count(), 0);
+  assert.equal(await $('[data-mode=off], [data-speed]').count(), 0);
   await $('[data-mode=auto]').click();
   assert.equal(await $('#modelTrigger .cp-detail').innerText(), '自动');
   await $('[data-mode=manual]').click();
@@ -67,7 +66,15 @@ async function appearance({ page, shot, app }, workspace) {
   await $('#provider-1').click();
   assert.equal(await $('#modelSearch').inputValue(), 'offline-fast');
   await $('#modelList [data-model="offline-fast"]').click();
+  assert.equal(await $('.cp-level, .cp-no-effort, #modelTrigger .cp-detail').count(), 0);
+  await $('#currentModel').click();
+  await $('#modelList [data-model="gpt-5.4"]').click();
+  // 中转支持快速但没有极速通道；不能把回落别名作为第四个速度。
+  assert.deepEqual(await $('[data-speed]').allInnerTexts(), ['标准', '慢速', '快速']);
+  await $('[data-mode=off]').click();
   assert.equal(await $('#effortSlider').count(), 0);
+  await $('[data-speed=fast]').click();
+  assert.equal(await $('#modelTrigger .cp-detail').innerText(), '关闭 · 快速');
   await $('#currentModel').click();
   await $('#modelList [data-model="offline-chat"]').click();
   assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '最大');

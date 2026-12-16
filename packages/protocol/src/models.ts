@@ -19,24 +19,18 @@ export interface ModelSummary {
   id: string;
   /** 面向展示的模型名称。 */
   name: string;
-  /** 原生选择器是否允许关闭或自动推理。 */
+  /** 原生模型具备推理能力，不代表有可选档位。 */
   reasoning: boolean;
   /** 固定档位，保持模型声明的顺序，允许为空。 */
   efforts: readonly Effort[];
   /** 当前设置和模型共同决定的新会话选择。 */
   defaultLevel?: ModelOptions['thinkingLevel'];
-  /** 能力由原生目录推断，供应商未明确声明。 */
-  inferredEfforts?: boolean;
-  /** 仅部分探测已完成，本次列出临时有效的档位。 */
-  partialEfforts?: boolean;
-  /** 关闭思考时原生请求仍须指定最低档。 */
-  offUsesMinimum?: boolean;
-  /** 可用的速度选择，含可回落的原生选项。 */
+  /** 关闭可真正禁用思考，不会映射为最低档。 */
+  supportsOff?: boolean;
+  /** 可实际执行的速度选择，不含回落别名。 */
   speeds: readonly ModelSpeed[];
   /** 未指定速度时原生配置对应的选项。 */
   defaultSpeed?: ModelSpeed;
-  /** 极速选择只会请求快速服务。 */
-  ultrafastFallback?: boolean;
   /** 模型上下文窗口大小（词元数）。 */
   contextWindow: number;
 }
