@@ -40,7 +40,7 @@ function flipSidebar() {
 }
 
 function keyboard(event: KeyboardEvent, closeMenu: () => void) {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector('[data-delete-dialog]')) return;
   const key = event.key.toLowerCase();
   const cmd = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   const state = useWorkbench.getState();

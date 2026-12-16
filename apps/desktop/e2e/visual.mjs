@@ -179,6 +179,10 @@ async function runner(win, server, output, report) {
     const name = `${scene}-${frame.narrow ? 'narrow' : 'wide'}-${color}`;
     const folder = join(output, name);
     await mkdir(folder);
+    const chatSurface = new URL(prototype.url()).searchParams.get('surface') === 'moon';
+    if (chatSurface && color === 'dark') {
+      await Promise.all([prototype, product].map(page => page.locator('#particleCanvas[data-live]').waitFor()));
+    }
     await Promise.all([ready(prototype), ready(product)]);
     const reference = join(folder, 'prototype.png');
     const production = join(folder, 'desktop.png');
@@ -199,7 +203,9 @@ async function runner(win, server, output, report) {
       item.rendering = { prototype: a, desktop: b };
       if (a.dpr !== 1 || b.dpr !== 1) item.problems.push(`设备像素比不是 1：${a.dpr} / ${b.dpr}`);
       if (a.overflow || b.overflow) item.problems.push('文档溢出视口');
-      if (scene === '03-welcome' && (a.moon !== b.moon || a.moonTime !== b.moonTime)) item.problems.push('月面渲染方式或时相不同');
+      if ((scene === '03-welcome' || chatSurface) && (a.moon !== b.moon || a.moonTime !== b.moonTime)) {
+        item.problems.push('月面渲染方式或时相不同');
+      }
       const regions = [];
       try {
         const [ref, prod] = await Promise.all([

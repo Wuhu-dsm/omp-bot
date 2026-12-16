@@ -77,12 +77,15 @@ export interface Desktop {
     /** 只推送前台状态变化。 */ onForeground(cb: (value: boolean) => void): () => void;
     /** 派发会话通知，传空值撤回。 */ setSessionNotice(tabId: string, kind: SessionNotice | null): Promise<void>;
     /** 点击仍有效的通知时定位会话。 */ onSessionNoticeClick(cb: (tabId: string) => void): () => void;
+    /** 将纯文本写入系统剪贴板。 */ copyText(text: string): Promise<void>;
   };
   /** 冷态阅读，不启动内核。 */
   cold: {
     /** 全部历史。 */ listSessions(): Promise<ColdSessionSummary[]>;
     /** 正文与元信息检索。 */ searchSessions(query: string): Promise<ColdSearchHit[]>;
     /** 已索引的历史记录。 */ readTranscript(path: string): Promise<ColdTranscriptEntry[]>;
+    /** 永久删除本地已索引会话文件。 */ deleteSession(path: string): Promise<void>;
+
     /** 仅解析窗口已收到的图片快照；已清理时返回空。 */ readImage(ref: string): Promise<string | null>;
     /** 另存本窗口获准的生成图片；取消返回假，无效或保存失败时拒绝。 */ saveImage(ref: string): Promise<boolean>;
     /** 仅可公开的模型字段。 */ models(): Promise<ModelSummary[]>;

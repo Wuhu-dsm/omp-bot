@@ -132,3 +132,58 @@
 #hoverCardLayer .m2-hover-bubble, #actionMenuLayer .m2-action-menu { position: relative; }
 .m2-hover-lamp { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
 .m2-menu-item[data-highlighted] { background: var(--surface-hover); outline: none; }
+
+.desktop-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgb(15 23 42 / 26%);
+}
+html[data-theme=dark] .desktop-confirm-overlay {
+  background: rgb(0 0 0 / 58%);
+}
+.desktop-confirm-dialog {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 91;
+  width: min(420px, calc(100% - 32px));
+  padding: 18px 20px;
+  border: 1px solid var(--border-popover);
+  border-radius: var(--radius-xl);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink-primary);
+}
+.desktop-confirm-dialog h2 { margin: 0 24px 0 0; font-size: var(--text-md); font-weight: 600; line-height: 1.45; }
+.desktop-confirm-dialog p { margin: 10px 0 0; color: var(--ink-secondary); font-size: var(--text-sm); line-height: 1.55; word-break: break-word; }
+.desktop-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.desktop-confirm-cancel,
+.desktop-confirm-danger {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition: background-color .12s, opacity .12s;
+}
+.desktop-confirm-cancel {
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--ink-primary);
+}
+.desktop-confirm-cancel:hover:not(:disabled) { background: var(--surface-control-hover); }
+.desktop-confirm-danger {
+  border: 1px solid transparent;
+  background: var(--status-error);
+  color: #fff;
+}
+html[data-theme=dark] .desktop-confirm-danger {
+  background: color-mix(in srgb, var(--status-error) 74%, #9f1239);
+}
+.desktop-confirm-danger:hover:not(:disabled) { opacity: .9; }
+
+.desktop-confirm-cancel:focus-visible,
+.desktop-confirm-danger:focus-visible { outline: 2px solid var(--prism-violet); outline-offset: 2px; }
+.desktop-confirm-cancel:disabled,
+.desktop-confirm-danger:disabled { opacity: .55; cursor: default; }

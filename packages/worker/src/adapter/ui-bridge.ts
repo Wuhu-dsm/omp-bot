@@ -39,7 +39,8 @@ export function createProtocolUiContext(
     });
   };
 
-  return {
+  // SDK 会把方法包装进计时 UI；闭包保留原桥接身份，不比较代理对象的 this。
+  const ui: ExtensionUIContext = {
     supportsEditor: true,
     theme: NOOP_THEME,
 
@@ -61,7 +62,7 @@ export function createProtocolUiContext(
     },
 
     approve(prompt, opts) {
-      return approveTool(prompt, sendRequest, sanitize, opts?.signal);
+      return approveTool(ui, prompt, sendRequest, sanitize, opts?.signal);
     },
 
     async input(title, placeholder, opts) {
@@ -170,4 +171,5 @@ export function createProtocolUiContext(
 
     setToolsExpanded() {},
   };
+  return ui;
 }

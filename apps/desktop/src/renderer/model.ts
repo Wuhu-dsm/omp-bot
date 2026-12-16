@@ -1,7 +1,10 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
 import type { Choices } from './model-options';
 import type { FileReference } from '../shared/file-reference';
-import type { AnswerRow, MessageEndPayload, ModelSummary, SessionInitParams, SessionPromptParams, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
+import type {
+  AnswerRow, MessageEndPayload, ModelSummary, SessionInitParams, SessionJobsSummary, SessionPromptParams,
+  ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody, UserEntryTarget,
+} from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
@@ -62,10 +65,16 @@ export type Block =
   | { /** 文本段落。 */ kind: 'text'; /** 原始正文。 */ text: string }
   | { /** 活动行。 */ kind: 'tool'; /** 单次调用。 */ tool: Tool }
   | { /** 问答记录。 */ kind: 'answers'; /** 回显内容。 */ rows: Answer[] }
-  | { /** 运行中补充。 */ kind: 'user'; /** 补充原文。 */ text: string };
+  | {
+      /** 运行中补充。 */ kind: 'user';
+      /** 补充原文。 */ text: string;
+      /** 已送达的插话在活动路径上的位置。 */ userEntry?: UserEntryTarget;
+    };
 export interface Turn {
   /** 稳定轮标识。 */ id: string;
   /** SDK 记录中的分叉锚点，不用窗口生成的随机标识定位历史。 */ anchorId?: string;
+  /** 对应这条路径的桌面结算标识。 */ settlementId?: string;
+  /** 轮首用户请求的真实位置，与旧记录的助手分叉点不同。 */ userEntry?: UserEntryTarget;
   /** 本轮结束时内核实际报告的上下文。 */ context?: TurnSettlement['context'];
   /** 用户原文。 */ user: string;
   /** 时间顺序的执行与正文。 */ blocks: Block[];
@@ -102,6 +111,13 @@ export function generationRate(turn: Turn): number | undefined {
   return output * 1000 / durationMs;
 }
 
+/** 只有编辑成功提交或主动取消才释放，与输入器和待发项相互独立。 */
+export interface MessageEdit {
+  /** 会话内稳定轮标识。 */ turnId: string;
+  /** 编辑插话时的回看位置，轮首省略。 */ blockIndex?: number;
+  /** 只能用这份真实历史定位提交，不能以视图位置寻址。 */ target: UserEntryTarget;
+  /** 保留换行及空格的编辑稿。 */ text: string;
+}
 export interface Chat extends Project {
   /** 会话标识。 */ id: string;
   /** 显示标题。 */ title: string;
@@ -117,6 +133,8 @@ export interface Chat extends Project {
   /** 需手动恢复。 */ paused: boolean;
   /** 写保护。 */ blocked?: 'offline' | 'unknown';
   /** 独立草稿。 */ draft: Draft;
+  /** 原位编辑中的历史用户消息。 */ editing?: MessageEdit;
+  /** 当前内核纪元的作业状态，非当前会话也持续更新。 */ jobs?: SessionJobsSummary;
   /** 尚未落盘的分叉位置；隐藏来源只移除导航，不丢失锚点。 */ fork?: SessionInitParams['fork'];
   /** 只在本窗口保留的分支来源。 */ source?: string;
 }
@@ -151,10 +169,14 @@ export interface Workbench {
   /** 设置覆盖层。 */ show(modal?: 'search' | Setting): void;
   /** 侧栏显示控制。 */ collapse(value: boolean): void;
   /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences, 'theme' | 'mode' | 'sendKey'>>): void;
-  /** 会话操作。 */ manage(id: string, action: 'pin' | 'rename' | 'sleep' | 'hide', title?: string): void;
+  /** 会话操作；返回操作是否成功。 */ manage(id: string, action: 'pin' | 'rename' | 'sleep' | 'hide' | 'delete', title?: string): Promise<boolean>;
   /** 更新当前草稿的非模型字段。 */ edit(patch: Partial<Omit<Draft, 'model'>>): void;
   /** 手动切换当前模型，同时记作新会话默认。 */ chooseModel(model: ModelSummary): void;
   /** 提交当前草稿。 */ submit(): void;
+  /** 在轮首或已送达插话处打开独立编辑稿。 */ beginEdit(turnId: string, blockIndex?: number): void;
+  /** 仅修改历史编辑稿。 */ changeEdit(text: string): void;
+  /** 放弃编辑，不提交请求。 */ cancelEdit(): void;
+  /** 仅在本会话空闲时改发。 */ sendEdit(): void;
   /** 停止本轮。 */ stop(): void;
   /** 修改或撤回单个待发项。 */ pending(id: string, patch?: Partial<Pending>): void;
   /** 手动继续。 */ resume(): void;

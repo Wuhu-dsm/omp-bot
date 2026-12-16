@@ -56,9 +56,10 @@ export async function offlineProvider(agentDir) {
       ...(finish_reason ? { usage: step.usage ?? { prompt_tokens: 42, completion_tokens: 9, total_tokens: 51 } } : {}),
     }) + '\n\n');
     send({ role: 'assistant' });
-    for (const reasoning_content of step.thinking ?? []) send({ reasoning_content });
+    for await (const reasoning_content of step.thinking ?? []) send({ reasoning_content });
     if (step.waitAfterThinking) await step.waitAfterThinking;
-    for (const content of step.parts ?? []) {
+    // 允许按渲染帧放行下一段，避免靠延时猜测围栏、列表等中间状态。
+    for await (const content of step.parts ?? []) {
       send({ content });
       await delay(65);
     }

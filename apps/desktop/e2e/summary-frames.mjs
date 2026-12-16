@@ -18,7 +18,8 @@ const files = {
 };
 const [checklist, notes, runbook] = Object.keys(files);
 const summaryTitle = '交付范围已确认。';
-const summaryBody = '已读取交付清单和复核说明。接下来核对本地运行环境，并保留两次检查的结果。';
+const summaryBody = ['已读取交付清单和复核说明。接下来核对本地运行环境，并保留两次检查的结果。',
+  ...Array.from({ length: 10 }, (_, i) => `第 ${i + 1} 项：核对交付记录与运行约定。`)].join('\n');
 const firstProse = '交付范围与说明一致。接下来检查本地运行状态。';
 const finalProse = '本地检查重试通过，原失败记录仍可回看。';
 const failIntent = '检查本地运行状态';
@@ -114,6 +115,9 @@ async function capture(win, name, size, gates) {
   const toggle = summary.locator('.stream-thinking');
   assert.equal(await toggle.locator('span').innerText(), summaryTitle);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.ok(await body.evaluate(el => el.clientHeight < el.scrollHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 1));
+  await body.press('Home');
+  await page.waitForFunction(el => el.scrollTop === 0, await body.elementHandle());
   assert.equal(await firstTitle.locator('time').count(), 1);
   assert.equal(await toggle.locator('time').count(), 1);
   assert.ok(Number.parseFloat(await firstTitle.locator('time').innerText()) >= waitingTime, '摘要到达不重置累计用时');
@@ -195,6 +199,41 @@ async function capture(win, name, size, gates) {
   assert.deepEqual(bashResults.map(event => event.payload?.exitCode ?? 0), [7, 0]);
 }
 
+/** 首句尚未断句时，后续增量仍属于标题，不能反复执行展开时的置顶。 */
+async function growingHeading(page, provider) {
+  const [next, last, finish] = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const start = '正在按交付清单核对各目录下的运行记录，'.repeat(36);
+  const middle = '接下来检查复核说明，'.repeat(16);
+  const tail = '最后汇总检查结果，'.repeat(16);
+  provider.queue.push([{ text: '继续核对。' }, { summary: start + middle + tail, after: finish.promise,
+    summaryDeltas: [start, next.promise, last.promise] }, { text: '复核完成。' }]);
+  try {
+    await send(page, '继续核对运行记录');
+    const turn = page.locator(latest);
+    await turn.getByRole('button', { name: '展开完整标题' }).click();
+    const body = turn.getByRole('region', { name: '思考摘要' });
+    const area = await body.elementHandle();
+    assert.equal(await body.evaluate(el => el.scrollTop), 0);
+    await body.press('PageDown');
+    await page.waitForFunction(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight < el.scrollHeight, area);
+    next.resolve(middle);
+    await body.filter({ hasText: '接下来检查复核说明' }).waitFor();
+    assert.ok(await body.evaluate(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight < el.scrollHeight));
+    await body.press('End');
+    const atEnd = el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+    await page.waitForFunction(atEnd, area);
+    last.resolve(tail);
+    await body.filter({ hasText: '最后汇总检查结果' }).waitFor();
+    await page.waitForFunction(atEnd, area);
+    finish.resolve();
+    await settled(page, '复核完成。');
+  } finally {
+    next.resolve(middle);
+    last.resolve(tail);
+    finish.resolve();
+  }
+}
+
 /** 逐一运行四种真实窗口组合，使用各自的配置、会话和临时工作区。 */
 export async function summaryFrames() {
   const root = await mkdtemp(join(tmpdir(), 'omp-summary-frames-'));
@@ -235,6 +274,7 @@ export async function summaryFrames() {
           assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
           await capture(win, name, size, gates);
           assert.deepEqual(provider.sentDeltas.splice(0), streamed ? [`${summaryTitle}\n\n`, summaryBody] : []);
+          if (streamed && size.width === 680) await growingHeading(page, provider);
           assert.equal(provider.queue.length, 0);
           await win.close();
         } catch (error) {

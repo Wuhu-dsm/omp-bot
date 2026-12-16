@@ -11,7 +11,8 @@ const categories: Record<ContextCategory, true> = {
 /** 白名单校验并绑定原 Tab 的快照锚点；内核或结算变化时不交付迟到的页面。 */
 export async function readLiveContextPreview(slot: TabSlot | undefined,
   query: ContextPreviewQuery): Promise<ContextPreviewPage | null> {
-  if (!slot?.worker || slot.status !== "ready" || slot.stoppingExplicitly || !query || typeof query !== "object") return null;
+  if (!slot?.worker || slot.status !== "ready" || slot.closing || slot.sleeping || slot.initializing ||
+      !query || typeof query !== "object") return null;
   const worker = slot.worker;
   const { anchorId, category, offset, entry } = query;
   if (typeof anchorId !== "string" || !anchorId || slot.previewAnchor !== anchorId ||
@@ -20,7 +21,8 @@ export async function readLiveContextPreview(slot: TabSlot | undefined,
       (entry !== undefined && (!Number.isSafeInteger(entry) || entry < 0))) return null;
   try {
     const page = await worker.client.call<ContextPreviewPage | null>("session.context_preview", { anchorId, category, offset, entry });
-    return slot.worker === worker && slot.status === "ready" && slot.previewAnchor === anchorId && !slot.stoppingExplicitly
+    return slot.worker === worker && slot.status === "ready" && slot.previewAnchor === anchorId &&
+      !slot.closing && !slot.sleeping && !slot.initializing
       ? page : null;
   } catch (error) {
     // 查询没有写入副作用，断线时不出现「结果未知」核对流程。

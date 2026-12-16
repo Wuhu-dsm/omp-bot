@@ -1,34 +1,31 @@
-import * as path from "node:path";
+import * as crypto from "node:crypto";
 import type { Model } from "@oh-my-pi/pi-ai";
-import { applyOptions, capabilityNotice, modelSummary, resolveOptions } from "./model-options.ts";
+import { applyOptions, capabilityNotice, createDesktopModelRegistry, modelSummary, resolveOptions, resolveRequestedModel } from "./model-options.ts";
 import { setAgentDir } from "@oh-my-pi/pi-utils/dirs";
-import { DesktopRecording, branchSession } from "./desktop-history.ts";
+import { DesktopRecording } from "./desktop-history.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
 import {
-  ModelRegistry,
-  SessionManager,
-  Settings,
-  VERSION as OMP_VERSION,
-  createAgentSession,
-  discoverAuthStorage,
-  type AgentSession,
+  Settings, VERSION as OMP_VERSION, type AgentSession, type ExtensionUIContext, type ModelRegistry,
 } from "@oh-my-pi/pi-coding-agent";
+import { openDesktopSession } from "./session-bootstrap.ts";
+import { SessionRuntime } from "./session-runtime.ts";
+import { targetEntryId } from "./session-entry-target.ts";
+import { assertEditIdle, SessionEdit } from "./session-edit.ts";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
-import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
 import type {
-  ContextPreviewPage,
-  ModelSummary,
-  ModelOptions,
-  SessionInitParams,
-  SessionPromptParams,
-  SessionStateSnapshot,
+  ContextPreviewPage, EventBody, ModelOptions, ModelSummary, RuntimeSleepIfIdleResult, SessionCancelJobParams,
+  SessionCancelJobResult, SessionCapabilitiesSnapshot, SessionInitParams, SessionInspectJobParams,
+  SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams, SessionPromptParams, SessionStateSnapshot,
 } from "@omp-bot/protocol";
 import { probeNativeRuntime } from "./native-check.ts";
-import type { AdapterConfig, SdkSessionController } from "./sdk-types.ts";
+import { EditResultUnknown, type AdapterConfig, type SdkSessionController } from "./sdk-types.ts";
 import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText, SessionEvents } from "./session-events.ts";
-import { bindRunnerUi, DESKTOP_TOOLS, SessionToolPolicy } from "./session-tools.ts";
-import { desktopImageTool, IMAGE_TOOL_NAME } from "./image-generation.ts";
+import type { SessionToolPolicy } from "./session-tools.ts";
+import {
+  cancelSessionJob, evaluateSleepIfIdle, inspectSessionJob, listSessionJobs,
+  readCapabilitiesSnapshot, readJobsSummary,
+} from "./session-diagnostics.ts";
 
 /** 返回当前绑定的 @oh-my-pi/pi-coding-agent 版本号。 */
 export function getOmpVersion(): string {
@@ -37,15 +34,14 @@ export function getOmpVersion(): string {
 
 export { probeNativeRuntime };
 
-/**
- * 官方 @oh-my-pi/pi-coding-agent SDK 防腐适配层实现。
- * 全仓只有 adapter/ 目录允许直接接触上游 SDK，确保版本升级影响面收敛。
- */
+/** 仅 adapter/ 直接接触上游 SDK，集中处理版本升级影响。 */
 export class OmpSdkAdapter implements SdkSessionController {
   /** 外部注入的适配配置。 */
   private readonly config: AdapterConfig;
   /** 底层活跃的 AgentSession 实例。 */
   private session: AgentSession | null = null;
+  /** 本次会话实例唯一标识（重建同一 sessionId 时随之变更）。 */
+  private sessionInstanceId: string | null = null;
   /** 当前模型注册表引用（供 listModels 直接复用）。 */
   private modelRegistry: ModelRegistry | null = null;
   /** 与上一次 listModels 同一批原生对象；后台发现会替换注册表中的能力。 */
@@ -56,12 +52,22 @@ export class OmpSdkAdapter implements SdkSessionController {
   private eventCount = 0;
   /** 当前套用的 SDK 工具能力和审批约束。 */
   private toolPolicy: SessionToolPolicy | undefined;
+  /** 与本会话实例同生共灭的作业与租约观察器。 */
+  private runtime?: SessionRuntime;
+  /** 保留原 UI 桥，供模型切换和目录重建后核对实例。 */
+  private ui?: ExtensionUIContext;
   /** 当前 SDK 运行的事件投影。 */
   private events: SessionEvents | undefined;
   /** 仅桌面主请求拥有记录，插话与答复归入同一轮。 */
   private recording?: DesktopRecording;
-  /** 最近已结算的上下文预览；重新初始化或销毁时丢弃。 */
+  /** 最近已结算的上下文预览；改发提交、重新初始化或销毁时丢弃。 */
   private readContext?: ReadContextPreview;
+  /** 改发前隔离新轮，写入不确定时只允许重新初始化当前实例。 */
+  private edit?: SessionEdit;
+  /** 无法确认改发是否落盘时，阻止继续写入。 */
+  private writeProtected = false;
+  /** 仅用于当前实例内从旧日志迁移出的稳定用户条目标识。 */
+  private migratedUsers?: SessionStateSnapshot["migratedUsers"];
   /** 正在交付的首条消息或运行等候；排队消息不拥有此标志。 */
   private primary: Promise<void> | undefined;
   /** 阻止跨过模型切换、会话切换和停止边界投递新消息。 */
@@ -77,139 +83,89 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (config.agentDir) setAgentDir(config.agentDir);
   }
 
+  /** 建立独立的 SDK 实例，绑定审批、作业、服务及协议事件。 */
   public async initSession(params: SessionInitParams): Promise<SessionStateSnapshot> {
-    if (this.primary || this.events?.active || this.stopping) {
-      throw new Error("请先停止运行中的会话");
-    }
+    if (this.primary || this.events?.active || this.stopping) throw new Error("请先停止运行中的会话");
     if (this.session) await this.dispose();
 
-    // 非 TUI 宿主关闭 PTY；SDK 自行读取调用者设置的 PI_NO_TITLE。
-    process.env.PI_NO_PTY = "1";
-    process.env.PI_NOTIFICATIONS = "off";
-
-    const defaults = await Settings.init({ cwd: this.config.cwd, agentDir: this.config.agentDir });
-    const settings = await defaults.cloneForCwd(this.config.cwd);
-    const authStorage = await discoverAuthStorage(this.config.agentDir, { settings });
-    const modelsPath = this.config.agentDir ? path.join(this.config.agentDir, "models.yml") : undefined;
-    const modelRegistry = new ModelRegistry(authStorage, modelsPath, { settings });
-    const deferRefresh = params.deferProviderRefresh !== false;
-    await modelRegistry.refresh(deferRefresh ? "offline" : "online-if-uncached");
-
-    let selectedModel =
-      params.provider && params.modelId
-        ? modelRegistry.find(params.provider, params.modelId)
-        : undefined;
-
-    // 离线目录未命中指定动态模型时，仅对目标供应商执行单次在线回补
-    if (params.provider && params.modelId && !selectedModel && deferRefresh) {
-      await modelRegistry.refreshProvider(params.provider, "online-if-uncached");
-      selectedModel = modelRegistry.find(params.provider, params.modelId);
-    }
-
-    if (params.provider && params.modelId && !selectedModel) {
-      throw new Error(
-        `未在模型注册表中找到目标模型：${params.provider}/${params.modelId}`,
-      );
-    }
-
-    let sessionManager: SessionManager;
-    if (params.sessionPath) {
-      sessionManager = await SessionManager.open(params.sessionPath);
-    } else if (params.ephemeral !== false) {
-      sessionManager = SessionManager.inMemory(this.config.cwd);
-    } else {
-      const sessionDir = await SessionManager.getDefaultSessionDirAsync(
-        this.config.cwd,
-        this.config.agentDir,
-      );
-      sessionManager = params.fork
-        ? await branchSession(params.fork, this.config.cwd, sessionDir)
-        : SessionManager.create(this.config.cwd, sessionDir);
-    }
-
-    // 只为未命名的新会话拟题，不因重新规划或后续提示词改写标题。
-    cfgTitleRefreshOnReplan.override(settings, false);
-    cfgTitleRefreshAfterPrompts.override(settings, 0);
-    const toolPolicy = new SessionToolPolicy(settings);
-    const imageTool = desktopImageTool(settings);
-    const created = await createAgentSession({
-      cwd: this.config.cwd,
-      agentDir: this.config.agentDir,
-      settings,
-      autoTitle: !params.sessionPath && !params.fork,
-      authStorage,
-      modelRegistry,
-      model: selectedModel,
-      sessionManager,
-      appendSystemPrompt: params.appendSystemPrompt,
-      hasUI: true,
-      enableMCP: false,
-      enableLsp: false,
-      toolNames: imageTool ? DESKTOP_TOOLS : DESKTOP_TOOLS.filter(name => name !== IMAGE_TOOL_NAME),
-      restrictToolNames: true,
-      // SDK 的设置驱动注册在受限会话不运行，只通过显式入口加入原生生图工具。
-      allowRestrictedCustomTools: imageTool !== undefined,
-      customTools: imageTool && [imageTool],
-      autoApprove: false,
-      disableModelFallback: true,
-      disableServerSideFallback: true,
-      cacheWarming: "off",
-    });
-
-    if (deferRefresh) modelRegistry.refreshInBackground("online-if-uncached");
-
-    const session = created.session;
+    const { created, session, toolPolicy, sessionManager, modelRegistry, migratedUsers } = await openDesktopSession(this.config, params);
     const ui = createProtocolUiContext(async (request, signal) => {
+      if (!request.fireAndForget && (!this.primary || this.session !== session || this.stopping ||
+          this.edit && !await this.edit.canInteract())) return { cancelled: true };
       const recording = this.recording;
       const response = await this.config.onUiRequest(request, signal);
       recording?.answered(request, response);
       return response;
     }, text => redactSdkText(text, session));
     created.setToolUIContext(ui, true);
-    bindRunnerUi(session, ui);
-
-    if (selectedModel && (selectedModel.provider !== session.model?.provider || selectedModel.id !== session.model.id)) {
-      await session.dispose();
-      throw new Error(`无法启用指定模型：${selectedModel.provider}/${selectedModel.id}`);
+    const runtime = new SessionRuntime(session, this.emit);
+    try {
+      await toolPolicy.apply("yolo", true);
+      await toolPolicy.bind(session, ui);
+    } catch (error) {
+      toolPolicy.dispose();
+      try { await runtime.close(); }
+      finally { await session.dispose(); }
+      throw error;
     }
-
-    await toolPolicy.apply("yolo", true);
+    this.runtime = runtime;
+    this.ui = ui;
     this.modelRegistry = modelRegistry;
     this.session = session;
+    this.writeProtected = false;
+    this.migratedUsers = migratedUsers;
+    this.sessionInstanceId = `si-${crypto.randomUUID()}`;
     this.toolPolicy = toolPolicy;
     this.requested = {};
     this.eventCount = 0;
     const events = new SessionEvents(session.sessionManager.getCwd(), session);
     this.events = events;
     const unsubscribeEvents = session.subscribe(rawEvent => {
+      runtime.observe(rawEvent);
       const mapped = events.map(rawEvent);
       if (!mapped) return;
       this.recording?.observe(mapped);
       if (this.recording && mapped.type === "agent_end") return;
-      this.eventCount++;
-      this.config.onEvent(mapped);
+      if (this.edit) this.edit.forward(mapped);
+      else this.emit(mapped);
     });
     // 标题在 SDK 落盘后通知，不加入某一轮的消息与执行记录。
     const unsubscribeTitle = sessionManager.onSessionNameChanged(() => {
       const title = sessionManager.getSessionName();
       if (!title) return;
-      this.eventCount++;
-      this.config.onEvent({ type: "session_title", message: redactSdkText(title, session) });
+      this.emit({ type: "session_title", message: redactSdkText(title, session) });
     });
     this.unsubscribe = () => { unsubscribeTitle(); unsubscribeEvents(); };
-    return this.getState();
+
+    return migratedUsers ? { ...this.getState(), migratedUsers } : this.getState();
   }
+
+  private readonly emit = (event: EventBody): void => {
+    if (event.type === "edit_committed") this.readContext = undefined;
+    this.eventCount++;
+    this.config.onEvent(event);
+  };
 
   /** 应用真实模型和工具设置，再让 SDK 决定直接运行或队列投递。 */
   public async prompt(params: SessionPromptParams): Promise<boolean> {
-    // agent_end 已送达、上一命令仍在落盘时，让下一轮等待 SDK 收尾。
+    const { editTarget } = params;
+    if (this.writeProtected) throw new EditResultUnknown();
+    if (this.edit && !this.edit.committed) throw new Error("正在改发，请稍后发送");
+    if (editTarget !== undefined && this.primary) throw new Error("会话正在运行，不能编辑并重发");
+    // 普通新轮可以等待上一轮落盘；改发只能立即独占空闲会话。
     const generation = this.generation;
     while (this.primary && !this.events?.active) await this.primary;
+    if (this.writeProtected) throw new EditResultUnknown();
     if (generation !== this.generation) return false;
-    const { session, modelRegistry, toolPolicy } = this;
-    if (!session || !modelRegistry || !toolPolicy) throw new Error("会话尚未初始化");
+    const { session, modelRegistry, toolPolicy, runtime, ui } = this;
+    if (!session || !modelRegistry || !toolPolicy || !runtime || !ui) throw new Error("会话尚未初始化");
     if (this.stopping) throw new Error("会话正在停止，请稍后发送");
     const { provider, modelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
+    if (editTarget !== undefined) {
+      if (streamingBehavior !== undefined) throw new Error("改发不能用于插话或排队");
+      if (!params.message.trim()) throw new Error("消息不能为空");
+      assertEditIdle(session, Boolean(this.events?.active || this.stopping), runtime.history.writing);
+    }
     if (Boolean(provider) !== Boolean(modelId)) throw new Error("必须同时指定模型和提供商");
     if (params.permission !== undefined && !["yolo", "always-ask-cached"].includes(params.permission)) {
       throw new Error("无效的工具权限");
@@ -228,25 +184,20 @@ export class OmpSdkAdapter implements SdkSessionController {
       }
     }
 
-    const previous = queued ? undefined : session.getLastAssistantMessage();
+    const edit = editTarget === undefined ? undefined : new SessionEdit(session, targetEntryId(editTarget, this.migratedUsers), this.emit);
     const primary = queued ? undefined : Promise.withResolvers<void>();
-    if (primary) this.primary = primary.promise;
+    if (primary) {
+      this.primary = primary.promise;
+      this.edit = edit;
+      if (!edit) runtime.begin(params.startedAt !== undefined);
+    }
     try {
       if (!queued) {
-        let model = session.model;
-        if (switchModel && provider && modelId) {
-          model = this.offered.find(item => item.provider === provider && item.id === modelId)
-            ?? modelRegistry.find(provider, modelId);
-          if (!model) {
-            await modelRegistry.refreshProvider(provider, "online-if-uncached");
-            model = modelRegistry.find(provider, modelId);
-          }
-          if (generation !== this.generation) return false;
-          if (!model) throw new Error(`未在模型注册表中找到目标模型：${provider}/${modelId}`);
-        }
+        const model = switchModel && provider && modelId
+          ? await resolveRequestedModel(modelRegistry, this.offered, provider, modelId) : session.model;
+        if (generation !== this.generation) return false;
         if (!model) throw new Error("没有可用的当前模型");
-        const selection = {
-          provider: model.provider, id: model.id,
+        const selection: ModelOptions = {
           thinkingLevel: wantsModel ? thinkingLevel : thinkingLevel ?? this.requested.thinkingLevel,
           modelSpeed: wantsModel ? modelSpeed : modelSpeed ?? this.requested.modelSpeed,
         };
@@ -258,25 +209,42 @@ export class OmpSdkAdapter implements SdkSessionController {
         this.requested = selection;
         await toolPolicy.apply(permission);
         if (generation !== this.generation) return false;
-        if (params.startedAt !== undefined) this.recording = new DesktopRecording(session, params.startedAt, permission, selection);
       }
-
+      await toolPolicy.bind(session, ui);
+      if (generation !== this.generation) return false;
+      if (edit) {
+        const recheck = () => {
+          if (generation !== this.generation) throw new Error("改发已停止");
+          assertEditIdle(session, Boolean(this.events?.active || this.stopping), runtime.history.writing);
+        };
+        recheck();
+        await edit.navigate(recheck);
+        if (generation !== this.generation) return false;
+        runtime.begin(params.startedAt !== undefined);
+      }
+      if (!queued && params.startedAt !== undefined) {
+        const model = session.model!;
+        this.recording = new DesktopRecording(session, params.startedAt, permission, {
+          provider: model.provider, id: model.id, ...this.requested,
+        });
+      }
+      const previous = queued ? undefined : session.getLastAssistantMessage();
       const forwarded = await session.prompt(params.message, {
         streamingBehavior,
         throwOnDrop: true,
         // 文本输入不会隐式触发本地扩展命令或改变工作台授权。
         runCommands: false,
+        expandPromptTemplates: edit ? false : undefined,
+        richText: edit?.literalInput(params.message),
       });
-      if (!forwarded) return true;
+      if (!forwarded && !edit) return true;
       if (queued || generation !== this.generation) return false;
 
       await this.events?.settled;
       await session.waitForIdle();
+      if (edit && !await edit.canInteract()) throw new Error("改发消息未写入");
       const notice = capabilityNotice(session, modelRegistry, thinkingLevel);
-      if (notice) {
-        this.eventCount++;
-        this.config.onEvent(notice);
-      }
+      if (notice) this.emit(notice);
       const final = session.getLastAssistantMessage();
       if (final && final !== previous) {
         if (final.stopReason === "error") throw new Error(assistantError(final.errorMessage, text => redactSdkText(text, session)));
@@ -290,21 +258,26 @@ export class OmpSdkAdapter implements SdkSessionController {
       if (primary) {
         const recording = this.recording;
         try {
-          if (recording) {
-            // 中止时 prompt 会先返回。等 SDK 发出本轮终态再结算，不能等反向依赖 primary 的宿主回执。
-            if (this.stopping) await session.waitForIdle();
-            const end = await recording.finish(generation !== this.generation);
+          await edit?.finish();
+          if (recording && (!edit || edit.committed)) {
+            // 中止时 prompt 会先返回；要等 SDK 终态，而不能等反向依赖 primary 的宿主回执。
+            if (!edit && this.stopping) await session.waitForIdle();
+            const end = await recording.finish(generation !== this.generation, runtime.history);
             if (end) {
               if (this.session === session && end.event.settlement) this.readContext = end.preview;
-              this.eventCount++;
-              this.config.onEvent(end.event);
+              this.emit(end.event);
             }
           }
         } catch (error) {
-          this.config.onEvent({ type: "agent_end" });
+          if (error instanceof EditResultUnknown) {
+            this.writeProtected = true;
+            throw error;
+          }
+          this.emit({ type: "agent_end" });
           throw new Error(`无法保存执行记录：${redactSdkText(String(error), session)}`);
         } finally {
           this.recording = undefined;
+          this.edit = undefined;
           this.primary = undefined;
           primary.resolve();
         }
@@ -319,7 +292,9 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.generation++;
     this.events?.stopWaiting();
     const stop = this.stopping ?? (async () => {
+      this.runtime?.stopTurn();
       await session.abort({ reason: USER_INTERRUPT_LABEL });
+      this.runtime?.stopTurn();
       await this.primary;
     })();
     this.stopping = stop;
@@ -336,38 +311,57 @@ export class OmpSdkAdapter implements SdkSessionController {
     return this.readContext?.(query) ?? null;
   }
 
+  /** 读取当前会话身份、活动及作业/服务摘要。 */
   public getState(): SessionStateSnapshot {
     if (!this.session) {
       return {
-        initialized: false,
-        sessionId: null,
-        sessionFile: null,
-        provider: null,
-        modelId: null,
-        isStreaming: false,
-        eventCount: this.eventCount,
+        initialized: false, sessionId: null, sessionInstanceId: null, sessionFile: null,
+        provider: null, modelId: null, isStreaming: false, eventCount: this.eventCount,
+        jobs: { known: true, running: 0, pendingDelivery: 0 },
+        services: { known: true, starting: 0, heldLeases: 0 },
       };
     }
-
     const model = this.session.model;
     return {
-      initialized: true,
-      sessionId: this.session.sessionId,
-      sessionFile: this.session.sessionFile ?? null,
-      provider: model?.provider ?? null,
-      modelId: model?.id ?? null,
-      isStreaming: this.session.isStreaming || this.events?.active === true,
-      eventCount: this.eventCount,
+      initialized: true, sessionId: this.session.sessionId, sessionInstanceId: this.sessionInstanceId,
+      sessionFile: this.session.sessionFile ?? null, provider: model?.provider ?? null,
+      modelId: model?.id ?? null, isStreaming: this.session.isStreaming,
+      eventCount: this.eventCount, jobs: readJobsSummary(this.session),
+      services: this.runtime!.services,
     };
   }
 
+  /** 读取原生工具能力及桌面策略拒绝原因。 */
+  public getCapabilities(): SessionCapabilitiesSnapshot {
+    const snapshot = readCapabilitiesSnapshot(this.session, this.sessionInstanceId, OMP_VERSION);
+    if (snapshot.status === "ready" && this.toolPolicy) snapshot.denials = this.toolPolicy.denials(snapshot.capabilities);
+    return snapshot;
+  }
+  /** 按当前实例读取作业摘要和有限的近期记录。 */
+  public listJobs(params?: SessionListJobsParams): SessionJobsListResult {
+    return listSessionJobs(this.session, this.sessionInstanceId, params);
+  }
+  /** 查询指定作业详情，不消费结果。 */
+  public inspectJob(params: SessionInspectJobParams): SessionJobInspectionResult {
+    return inspectSessionJob(this.session, this.sessionInstanceId, params);
+  }
+  /** 仅在当前实例的所有者范围内取消指定作业。 */
+  public cancelJob(params: SessionCancelJobParams): SessionCancelJobResult {
+    return cancelSessionJob(this.session, this.sessionInstanceId, params);
+  }
+  /** 冻结前核对 SDK 运行、作业、待交付和租约状态。 */
+  public async trySleepIfIdle(): Promise<RuntimeSleepIfIdleResult> {
+    const busy = Boolean(this.primary || this.events?.active || this.stopping);
+    if (busy || !this.runtime) return evaluateSleepIfIdle(this.session, busy, this.runtime?.services);
+    return this.runtime.sleep();
+  }
+
+  /** 用当前会话的设置生成可用模型摘要，未初始化时只读取离线目录。 */
   public async listModels(): Promise<ModelSummary[]> {
     const settings = this.session?.settings ?? await Settings.loadReadOnly(this.config);
     let registry = this.modelRegistry;
     if (!registry) {
-      const authStorage = await discoverAuthStorage(this.config.agentDir, { settings });
-      const modelsPath = this.config.agentDir ? path.join(this.config.agentDir, "models.yml") : undefined;
-      registry = new ModelRegistry(authStorage, modelsPath, { settings });
+      registry = await createDesktopModelRegistry(settings, this.config.agentDir);
       await registry.refresh("offline");
       this.modelRegistry = registry;
     }
@@ -375,6 +369,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     return this.offered.map(model => modelSummary(model, settings, registry.modelsDbPath));
   }
 
+  /** 丢弃过期预览和监听，等待作业记录及服务租约收尾。 */
   public async dispose(): Promise<void> {
     this.generation++;
     this.readContext = undefined;
@@ -386,11 +381,17 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.offered = [];
     this.events?.stopWaiting();
     this.events = undefined;
+    this.ui = undefined;
+    this.toolPolicy?.dispose();
     this.toolPolicy = undefined;
     if (this.session) {
       const target = this.session;
+      const runtime = this.runtime;
       this.session = null;
-      await target.dispose();
+      this.runtime = undefined;
+      this.sessionInstanceId = null;
+      try { await runtime?.close(); }
+      finally { await target.dispose(); }
     }
   }
 }

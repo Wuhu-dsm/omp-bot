@@ -118,6 +118,33 @@ body {
 @keyframes rv-pulse { 50% { opacity: .55; } }
 :is(.rv-top, .rv-sidebar, .rv-status) button:hover { background: var(--surface-hover); color: var(--ink-primary); }
 
+/* 可选的工作台阅读表面。样例和工具行仍由独立评审页绘制。 */
+[data-surface=moon] #particleCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: -1;
+  background: url("../s1-prototype/moon/idle.webp") right center / cover no-repeat;
+}
+[data-surface=moon] #particleCanvas[data-live] { background: none; image-rendering: pixelated; }
+[data-surface=moon][data-theme=light] #particleCanvas { visibility: hidden; }
+[data-surface=moon] .stream-stage {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  --stream-bubble: #f1f3f7;
+}
+[data-surface=moon][data-theme=dark] .stream-stage {
+  background: linear-gradient(90deg, rgb(7 7 8 / 28%), rgb(7 7 8 / 14%) 48%, transparent 78%);
+  --stream-bubble: rgb(26 28 38 / 78%);
+}
+[data-surface=moon][data-theme=dark] .stream-user { backdrop-filter: blur(12px); }
+[data-surface=moon][data-theme=dark] :is(.stream-prose, .mixed-title, .tool-row, .mixed-thought, .stream-head, .stream-footer) {
+  text-shadow: 0 0 2px #06070b, 0 1px 4px #06070b, 0 1px 10px rgb(6 7 11 / 72%);
+}
+[data-surface=moon][data-theme=dark] :is(.tool-detail, .stream-snippet, .stream-table) { text-shadow: none; }
+
 /* 管理和设置沿用相同的弹窗边距与关闭热区。 */
 .rv-dialog-head { display: flex; align-items: center; gap: 9px; padding: 18px 20px 14px 24px; }
 .rv-dialog-head h2 { font-size: var(--text-md); font-weight: 600; margin: 0; }

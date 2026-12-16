@@ -5,13 +5,16 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  DESKTOP_POLICY_VERSION,
   FrameDecoder,
+  M2_S15_REQUIRED_CAPABILITIES,
+  PROMPT_EDIT_CAPABILITY,
   PROTOCOL_VERSION,
   encodeFrame,
   type DecodedFrame,
   type SessionStateSnapshot,
 } from "@omp-bot/protocol";
-import type { SdkSessionController } from "../adapter/sdk-types.ts";
+import { EditResultUnknown, type SdkSessionController } from "../adapter/sdk-types.ts";
 import { WorkerDispatcher } from "../bridge/dispatcher.ts";
 import { WorkerPipeServer } from "../bridge/pipe-server.ts";
 import { consumeOneTimeToken, verifyOneTimeToken } from "../bridge/token-auth.ts";
@@ -47,6 +50,37 @@ function createMockController(): SdkSessionController {
       return [];
     },
     previewContext: () => null,
+    getCapabilities() {
+      return {
+        status: state.initialized ? "ready" : "uninitialized",
+        sessionId: state.sessionId,
+        sessionInstanceId: state.initialized ? "mock-si-1" : null,
+        policyVersion: DESKTOP_POLICY_VERSION,
+        ompVersion: "19.6.1",
+        provider: state.provider,
+        modelId: state.modelId,
+        capabilities: [],
+        denials: [],
+      };
+    },
+    listJobs() {
+      return {
+        status: state.initialized ? "ready" : "uninitialized",
+        sessionInstanceId: state.initialized ? "mock-si-1" : null,
+        running: [],
+        recent: [],
+        summary: { known: state.initialized, running: 0, pendingDelivery: 0 },
+      };
+    },
+    inspectJob() {
+      return { status: state.initialized ? "not_found" : "uninitialized" };
+    },
+    cancelJob() {
+      return { outcome: state.initialized ? "not_found" : "uninitialized" };
+    },
+    async trySleepIfIdle() {
+      return { outcome: "sleeping" };
+    },
     async dispose() {},
   };
 }
@@ -95,6 +129,39 @@ describe("Worker 桥接与鉴权单元验证", () => {
     api.handleRequest("stop", { command: "session.abort" });
     api.handleUiResponse(id, { cancelled: false, value: { answers: [["接受"]] } });
     expect(await completed.promise).toMatchObject({ ok: true, data: { completed: false } });
+  });
+
+  it("即刻拒绝排队改发，且未知落盘不按普通失败回执", async () => {
+    const previous = Promise.withResolvers<void>();
+    const done = Promise.withResolvers<void>();
+    const uncertain = Promise.withResolvers<unknown>();
+    const replies = new Map<string, unknown>();
+    const api = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        async prompt(params) {
+          if (params.editTarget) throw new EditResultUnknown();
+          await previous.promise;
+          return true;
+        },
+      },
+      sendFrame(kind, body, extra) {
+        if (kind !== "result" || !extra?.requestId) return;
+        replies.set(extra.requestId, body);
+        if (extra.requestId === "previous") done.resolve();
+        if (extra.requestId === "unknown") uncertain.resolve(body);
+      },
+      onShutdown: async () => {},
+    });
+    api.handleRequest("previous", { command: "session.prompt", params: { message: "运行" } });
+    api.handleRequest("busy", { command: "session.prompt", params: { message: "改发", editTarget: "id" } });
+    api.handleRequest("invalid", { command: "session.prompt", params: { message: "改发", editTarget: "id", streamingBehavior: "steer" } });
+    expect(replies.get("busy")).toMatchObject({ ok: false, errorCode: "TAB_BUSY" });
+    expect(replies.get("invalid")).toMatchObject({ ok: false, errorCode: "COMMAND_FAILED" });
+    previous.resolve();
+    await done.promise;
+    api.handleRequest("unknown", { command: "session.prompt", params: { message: "改发", editTarget: "id" } });
+    expect(await uncertain.promise).toMatchObject({ ok: false, errorCode: "EDIT_RESULT_UNKNOWN" });
   });
 
   it("应在 Named Pipe / UDS 上完成握手与两阶段命令回执", async () => {
@@ -163,10 +230,96 @@ describe("Worker 桥接与鉴权单元验证", () => {
     });
 
     await server.close();
+    expect(received[0]?.body).toMatchObject({ capabilities: expect.arrayContaining([
+      "session.context_preview", "session.list_jobs", "runtime.sleep_if_idle", PROMPT_EDIT_CAPABILITY,
+    ]) });
     expect(received.map((f) => f.header.kind)).toEqual([
       "hello_ack",
       "accepted",
       "result",
     ]);
+  });
+
+  it("旧纪元不能请求停机，已受理的初始化和待答交互均阻止条件休眠", async () => {
+    const results = new Map<string, unknown>();
+    let shutdownCount = 0;
+    const initialized = Promise.withResolvers<void>();
+    const api = new WorkerDispatcher({
+      runtimeEpoch: 4,
+      controller: createMockController(),
+      sendFrame(kind, body, extra) {
+        if (kind !== "result" || !extra?.requestId) return;
+        results.set(extra.requestId, body);
+        if (extra.requestId === "init") initialized.resolve();
+      },
+      onShutdown: async () => { shutdownCount++; },
+    });
+    api.handleRequest("stale", { command: "runtime.sleep_if_idle", params: { expectedRuntimeEpoch: 3 } });
+    expect(results.get("stale")).toMatchObject({ ok: false, errorCode: "STALE_EPOCH" });
+    api.handleRequest("init", { command: "session.init", params: {} });
+    api.handleRequest("queued", { command: "runtime.sleep_if_idle", params: { expectedRuntimeEpoch: 4 } });
+    expect(results.get("queued")).toMatchObject({ data: { outcome: "busy", reasons: ["pending_command"] } });
+    await initialized.promise;
+    const pending = api.requestUi({ method: "confirm", title: "是否继续？" });
+    api.handleRequest("pending", { command: "runtime.sleep_if_idle" });
+    expect(results.get("pending")).toMatchObject({ data: { outcome: "busy", reasons: ["pending_ui"] } });
+    expect(shutdownCount).toBe(0);
+    api.cancelAllPendingUi();
+    expect(await pending).toMatchObject({ cancelled: true });
+    api.handleRequest("sleep", { command: "runtime.sleep_if_idle", params: { expectedRuntimeEpoch: 4 } });
+    await Promise.resolve();
+    expect(results.get("sleep")).toMatchObject({ ok: true, data: { outcome: "sleeping" } });
+    expect(shutdownCount).toBe(1);
+    api.handleRequest("late", { command: "session.init", params: {} });
+    expect(results.get("late")).toMatchObject({ ok: false, errorCode: "WORKER_SHUTTING_DOWN" });
+  });
+
+  it("能力查询、作业列表与条件休眠不排在长 prompt 后，且 busy 不触发停机", async () => {
+    const promptHold = Promise.withResolvers<void>();
+    const results = new Map<string, any>();
+    let shutdownCount = 0;
+    const api = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        async prompt() {
+          await promptHold.promise;
+          return true;
+        },
+        async trySleepIfIdle() {
+          return {
+            outcome: "busy",
+            reasons: ["streaming", "running_jobs"],
+            jobs: { known: true, running: 1, pendingDelivery: 0 },
+          };
+        },
+      },
+      sendFrame(kind, body, extra) {
+        if (kind === "result" && extra?.requestId) results.set(extra.requestId, body);
+      },
+      onShutdown: async () => {
+        shutdownCount += 1;
+      },
+    });
+
+    api.handleRequest("p1", { command: "session.prompt", params: { message: "长任务" } });
+    api.handleRequest("c1", { command: "session.get_capabilities" });
+    api.handleRequest("j1", { command: "session.list_jobs", params: { recentLimit: 5 } });
+    api.handleRequest("s1", { command: "runtime.sleep_if_idle" });
+    await Bun.sleep(20);
+
+    expect(results.get("p1")).toBeUndefined();
+    expect(results.get("c1")).toMatchObject({ ok: true, data: { status: "uninitialized", policyVersion: DESKTOP_POLICY_VERSION } });
+    expect(results.get("j1")).toMatchObject({ ok: true, data: { status: "uninitialized", running: [], recent: [] } });
+    expect(results.get("s1")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["pending_command"] } });
+    expect(shutdownCount).toBe(0);
+    expect(M2_S15_REQUIRED_CAPABILITIES).toContain("runtime.sleep_if_idle");
+
+    promptHold.resolve();
+    await Bun.sleep(20);
+    expect(results.get("p1")).toMatchObject({ ok: true, data: { completed: true } });
+    api.handleRequest("s2", { command: "runtime.sleep_if_idle" });
+    await Promise.resolve();
+    expect(results.get("s2")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["streaming", "running_jobs"] } });
+    expect(shutdownCount).toBe(0);
   });
 });

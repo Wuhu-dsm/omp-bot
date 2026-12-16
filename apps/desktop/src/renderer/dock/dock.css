@@ -1,6 +1,7 @@
 /* 请求逻辑的边界不增加布局层级，维持原型的卡内滚动与高度。 */
 .dk-current { display: contents; }
 .qa-write textarea { field-sizing: content; }
+.dk-resume:disabled { opacity: .55; cursor: default; }
 .qa-message:not(.qa-code) {
   color: var(--ink-secondary);
   margin: 0 8px 6px;

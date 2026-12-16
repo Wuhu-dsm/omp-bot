@@ -10,6 +10,7 @@ import { ModelPicker } from './models';
 import { currentModel } from '../model-options';
 import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
+import { isSendKey } from './send-key';
 import { Targets } from './targets';
 import './composer.css';
 
@@ -39,8 +40,8 @@ export function Composer() {
   const [menu, setMenu] = useState<PickerKind | null>(null);
   const menus = { current: menu, set: setMenu };
   const content = hasContent(draft);
-  const action = !chat?.running || chat.blocked ? 'send' : content ? mode : 'stop';
-  const allowed = action === 'stop' || (!chat?.blocked && content && Boolean(model));
+  const action = !chat?.running || chat.blocked ? 'send' : content && !chat.editing ? mode : 'stop';
+  const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && Boolean(model));
   const shortcut = action === 'stop' ? 'Esc' : sendKey === 'ctrl_enter' ? 'Ctrl+Enter' : 'Enter';
   const hint = chat?.blocked ? '连接恢复后可发送' : actions[action];
   const permission = permissions[draft.permission];
@@ -72,7 +73,7 @@ export function Composer() {
       if (target instanceof Element && target !== input.current &&
           target.closest('input, textarea, select, [contenteditable=true], .dk-panels')) return;
       const current = state.chats.find((item) => item.id === state.active);
-      if (!current?.running || current.blocked || hasContent(current.draft)) return;
+      if (!current?.running || current.blocked || (!current.editing && hasContent(current.draft))) return;
       event.preventDefault();
       state.stop();
     };
@@ -85,14 +86,11 @@ export function Composer() {
     const state = useWorkbench.getState();
     if (state.active !== active) return;
     if (action === 'stop') state.stop();
-    else {
-      state.submit();
-    }
+    else state.submit();
   }
 
   function typeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter' ||
-        event.shiftKey || event.altKey || (sendKey === 'ctrl_enter') !== (event.ctrlKey || event.metaKey)) return;
+    if (!isSendKey(event, sendKey)) return;
     event.preventDefault();
     if (!event.repeat && action !== 'stop') execute();
   }

@@ -2,8 +2,10 @@ import * as crypto from "node:crypto";
 import * as net from "node:net";
 import {
   FrameDecoder,
+  M2_S15_REQUIRED_CAPABILITIES,
   PROTOCOL_VERSION,
   encodeFrame,
+  type AcceptedBody,
   type DecodedFrame,
   type EventBody,
   type HelloAckBody,
@@ -14,13 +16,16 @@ import {
 } from "@omp-bot/protocol";
 import { HostError } from "./types.ts";
 
+/** M2-S1.5 交付清单锁定的 SDK 版本。 */
+const S15_OMP_VERSION = "19.6.1";
+
 /** 在途命令等待句柄。 */
 interface PendingCall {
   /** 命令名称。 */
   command: WorkerCommandName;
   /** Worker 是否已回传 accepted 受理帧。 */
   accepted: boolean;
-  /** 终态完成回调。 */
+  /** 终态完成回调（按帧顺序应用快照后再完成命令）。 */
   resolve: (result: ResultBody) => void;
   /** 异常拒绝回调。 */
   reject: (err: Error) => void;
@@ -32,6 +37,8 @@ export interface PipeClientCallbacks {
   tabId: string;
   /** 当前运行时纪元号。 */
   runtimeEpoch: number;
+  /** 是否按 M2-S1.5 候选契约核对握手与后续帧。 */
+  requireS15?: boolean;
   /** 收到实时会话事件时的回调。 */
   onEvent: (event: EventBody) => void;
   /** 收到双向 UI 请求时的回调。 */
@@ -58,13 +65,21 @@ export class WorkerPipeClient {
   public helloAck: HelloAckBody | null = null;
   /** 握手阶段临时拦截器。 */
   private onHandshakeFrame: ((frame: DecodedFrame) => void) | null = null;
-  /** 是否为主动调用 close() 关闭。 */
-  private closedByHost = false;
+  /** 握手期间断连时立即完成握手失败。 */
+  private onHandshakeClose: ((reason: string) => void) | null = null;
+  /** 当前纪元已接收的最大事件序号。 */
+  private eventSeq = 0;
+  /** 已主动关闭或已通知断连，不再路由帧。 */
+  private closed = false;
 
   private constructor(socket: net.Socket, callbacks: PipeClientCallbacks) {
     this.socket = socket;
     this.callbacks = callbacks;
     socket.on("data", (chunk: Buffer) => this.handleChunk(chunk));
+    socket.on("end", () => {
+      this.handleSocketClose("Worker 已关闭管道写端");
+      socket.destroy();
+    });
     socket.on("close", () => this.handleSocketClose("底层通信管道已断开"));
     socket.on("error", (err: Error) => {
       this.handleSocketClose(`管道错误：${err.message}`);
@@ -80,6 +95,7 @@ export class WorkerPipeClient {
   ): Promise<WorkerPipeClient> {
     const socket = await new Promise<net.Socket>((resolve, reject) => {
       const timer = setTimeout(() => {
+        sock.destroy();
         reject(
           new HostError(
             "WORKER_START_FAILED",
@@ -106,13 +122,23 @@ export class WorkerPipeClient {
     });
 
     const client = new WorkerPipeClient(socket, callbacks);
-    await client.performHandshake(token, timeoutMs);
-    return client;
+    try {
+      await client.performHandshake(token, timeoutMs);
+      return client;
+    } catch (err) {
+      client.close();
+      throw err;
+    }
   }
 
   /** 返回当前尚未结束的在途命令数量。 */
   public get pendingCount(): number {
     return this.pending.size;
+  }
+
+  /** 当前管道仍可发送命令。 */
+  public get connected(): boolean {
+    return !this.closed && !this.socket.destroyed && this.socket.writable;
   }
 
   /** 发送命令并等待终态结果，失败或断连时抛出结构化 HostError。 */
@@ -121,8 +147,9 @@ export class WorkerPipeClient {
     params?: Record<string, unknown>,
     // 对话包含工具与人工停驻，完成、停止或断连才是终态。
     timeoutMs = command === "session.prompt" ? 0 : 120_000,
+    onSuccess?: (data: TData) => void,
   ): Promise<TData> {
-    if (this.socket.destroyed || !this.socket.writable) {
+    if (!this.connected) {
       throw new HostError("WORKER_DISCONNECTED", `管道已关闭，无法发送 ${command}`, {
         tabId: this.callbacks.tabId,
         runtimeEpoch: this.callbacks.runtimeEpoch,
@@ -130,6 +157,10 @@ export class WorkerPipeClient {
     }
 
     const requestId = `req-${crypto.randomUUID()}`;
+    const bytes = encodeFrame(
+      { kind: "request", requestId, runtimeEpoch: this.callbacks.runtimeEpoch, timestamp: Date.now() },
+      { command, params },
+    );
     const result = await new Promise<ResultBody>((resolve, reject) => {
       const timer = timeoutMs > 0 ? setTimeout(() => {
         const item = this.pending.get(requestId);
@@ -148,6 +179,14 @@ export class WorkerPipeClient {
         accepted: false,
         resolve: (res) => {
           clearTimeout(timer);
+          if (res.ok && onSuccess) {
+            try {
+              onSuccess(res.data as TData);
+            } catch (err) {
+              reject(err);
+              return;
+            }
+          }
           resolve(res);
         },
         reject: (err) => {
@@ -157,22 +196,12 @@ export class WorkerPipeClient {
       };
 
       this.pending.set(requestId, entry);
-      this.socket.write(
-        encodeFrame(
-          {
-            kind: "request",
-            requestId,
-            runtimeEpoch: this.callbacks.runtimeEpoch,
-            timestamp: Date.now(),
-          },
-          { command, params },
-        ),
-      );
+      this.socket.write(bytes);
     });
 
     if (!result.ok) {
       throw new HostError(
-        "COMMAND_FAILED",
+        result.errorCode === "EDIT_RESULT_UNKNOWN" ? "EDIT_RESULT_UNKNOWN" : "COMMAND_FAILED",
         result.message ?? `命令 ${command} 执行失败`,
         { tabId: this.callbacks.tabId, runtimeEpoch: this.callbacks.runtimeEpoch },
       );
@@ -182,7 +211,7 @@ export class WorkerPipeClient {
 
   /** 回传 UI 交互结果帧给 Worker。 */
   public sendUiResponse(requestId: string, response: UiResponseBody): boolean {
-    if (this.socket.destroyed || !this.socket.writable) {
+    if (!this.connected) {
       return false;
     }
     this.socket.write(
@@ -201,33 +230,49 @@ export class WorkerPipeClient {
 
   /** 主动关闭连接（不触发意外崩溃回调）。 */
   public close(): void {
-    this.closedByHost = true;
-    if (!this.socket.destroyed) {
-      this.socket.end();
-    }
+    this.handleSocketClose("宿主已关闭管道", false);
+    this.socket.destroy();
   }
 
   /** 发送 hello 帧并等待 hello_ack。 */
   private performHandshake(token: string, timeoutMs: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.onHandshakeFrame = null;
-        reject(
-          new HostError(
-            "WORKER_START_FAILED",
-            `等待 hello_ack 握手超时（${timeoutMs} ms）`,
-            { tabId: this.callbacks.tabId, runtimeEpoch: this.callbacks.runtimeEpoch },
-          ),
-        );
-      }, timeoutMs);
-
-      this.onHandshakeFrame = (frame) => {
-        if (frame.header.kind !== "hello_ack") {
-          return;
-        }
+      const context = { tabId: this.callbacks.tabId, runtimeEpoch: this.callbacks.runtimeEpoch };
+      const timer = setTimeout(() => fail(`等待 hello_ack 握手超时（${timeoutMs} ms）`), timeoutMs);
+      const cleanup = () => {
         clearTimeout(timer);
         this.onHandshakeFrame = null;
-        this.helloAck = frame.body as HelloAckBody;
+        this.onHandshakeClose = null;
+      };
+      const fail = (reason: string) => {
+        cleanup();
+        reject(new HostError("WORKER_START_FAILED", reason, context));
+      };
+      this.onHandshakeClose = fail;
+      this.onHandshakeFrame = (frame) => {
+        cleanup();
+        const ack = frame.body as Partial<HelloAckBody> | null;
+        const candidate = this.callbacks.requireS15;
+        const missing = candidate ? M2_S15_REQUIRED_CAPABILITIES.filter(
+          (command) => !Array.isArray(ack?.capabilities) || !ack.capabilities.includes(command),
+        ) : [];
+        let mismatch: string | undefined;
+        if (frame.header.kind !== "hello_ack" || ack?.protocolVersion !== PROTOCOL_VERSION) {
+          mismatch = `协议版本应为 ${PROTOCOL_VERSION}`;
+        } else if (ack.runtimeEpoch !== context.runtimeEpoch || !this.matchesEpoch(frame)) {
+          mismatch = "运行纪元不一致";
+        } else if (candidate && ack.ompVersion !== S15_OMP_VERSION) {
+          mismatch = `SDK 版本应为 ${S15_OMP_VERSION}`;
+        } else if (missing.length) {
+          mismatch = `缺少必需命令：${missing.join("、")}`;
+        }
+        if (mismatch) {
+          this.closed = true;
+          this.socket.destroy();
+          reject(new HostError("VERSION_MISMATCH", `Worker 握手不匹配：${mismatch}`, context));
+          return;
+        }
+        this.helloAck = ack as HelloAckBody;
         resolve();
       };
 
@@ -259,12 +304,19 @@ export class WorkerPipeClient {
     }
 
     for (const frame of frames) {
+      if (this.closed) break;
       if (this.onHandshakeFrame) {
         this.onHandshakeFrame(frame);
         continue;
       }
-      this.dispatchFrame(frame);
+      if (this.matchesEpoch(frame)) this.dispatchFrame(frame);
     }
+  }
+
+  /** 仅纯 M1 兼容省略帧头纪元；显式写错的纪元始终拒绝。 */
+  private matchesEpoch(frame: DecodedFrame): boolean {
+    return frame.header.runtimeEpoch === this.callbacks.runtimeEpoch ||
+      (!this.callbacks.requireS15 && frame.header.runtimeEpoch === undefined);
   }
 
   /** 路由已握手的协议帧。 */
@@ -273,22 +325,31 @@ export class WorkerPipeClient {
     switch (frame.header.kind) {
       case "accepted": {
         const entry = this.pending.get(reqId);
-        if (entry) {
+        if (entry && entry.command === (frame.body as AcceptedBody).command) {
           entry.accepted = true;
         }
         break;
       }
       case "result": {
         const entry = this.pending.get(reqId);
-        if (entry) {
+        const result = frame.body as ResultBody;
+        if (entry && entry.command === result.command) {
           this.pending.delete(reqId);
-          entry.resolve(frame.body as ResultBody);
+          entry.resolve(result);
         }
         break;
       }
-      case "event":
+      case "event": {
+        const { seq } = frame.header;
+        if (seq === undefined) {
+          if (this.callbacks.requireS15) break;
+        } else {
+          if (seq <= this.eventSeq) break;
+          this.eventSeq = seq;
+        }
         this.callbacks.onEvent(frame.body as EventBody);
         break;
+      }
       case "ui_request":
         if (reqId) {
           this.callbacks.onUiRequest(reqId, frame.body as UiRequestBody);
@@ -300,7 +361,11 @@ export class WorkerPipeClient {
   }
 
   /** 统一收尾断开事件，按 accepted 状态区分错误码。 */
-  private handleSocketClose(reason: string): void {
+  private handleSocketClose(reason: string, unexpected = true): void {
+    if (this.closed) return;
+    this.closed = true;
+    const duringHandshake = this.onHandshakeClose;
+    duringHandshake?.(reason);
     if (this.pending.size > 0) {
       for (const [reqId, entry] of this.pending) {
         this.pending.delete(reqId);
@@ -320,9 +385,6 @@ export class WorkerPipeClient {
       }
     }
 
-    if (!this.closedByHost) {
-      this.closedByHost = true;
-      this.callbacks.onClose(reason);
-    }
+    if (unexpected && !duringHandshake) this.callbacks.onClose(reason);
   }
 }

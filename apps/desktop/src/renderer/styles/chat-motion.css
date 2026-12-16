@@ -1,0 +1,181 @@
+/* 仅用于正式对话区；评审页与文件预览沿用各自的画布和交互。 */
+.desktop-chat,
+.desktop-chat .m2-chat-layout,
+.desktop-chat .desktop-stream {
+  font-family: var(--font-sans);
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+.desktop-chat .desktop-stream {
+  --omp-tool-ok: #16a34a;
+  --tool-row-height: 34px;
+  --omp-sweep-strength: 16%;
+  --omp-shimmer-peak: var(--ink-faint);
+  --tool-good: var(--omp-tool-ok);
+}
+html[data-theme=dark] .desktop-chat .desktop-stream {
+  --omp-tool-ok: #4ade80;
+  --omp-sweep-strength: 21%;
+  --omp-shimmer-peak: var(--ink-primary);
+  background: transparent;
+}
+
+/* 左侧阅读区柔化星尘，右侧露出月缘；静态首帧和 WebGL 共用这层合成。 */
+html[data-theme=dark] .desktop-chat .m2-chat-layout {
+  background: linear-gradient(90deg, rgb(7 7 8 / 28%), rgb(7 7 8 / 14%) 48%, transparent 78%);
+}
+html[data-theme=dark] .desktop-chat :is(.stream-user, .user-message-editor) {
+  background: rgb(26 28 38 / 78%);
+  border-color: var(--border-control);
+  backdrop-filter: blur(12px);
+}
+html[data-theme=dark] .desktop-stream :is(.stream-prose, .mixed-title, .tool-row, .mixed-thought, .stream-head, .stream-footer) {
+  text-shadow: 0 0 2px #06070b, 0 1px 4px #06070b, 0 1px 10px rgb(6 7 11 / 72%);
+}
+html[data-theme=dark] .desktop-chat :is(.tool-detail, .stream-table, .dk-card, .qa-card, #dockQueue, .dk-receipt section, .dk-result-code, .cp-wrap) {
+  background: color-mix(in srgb, var(--surface-popover) 82%, transparent);
+  backdrop-filter: blur(16px);
+}
+html[data-theme=dark] .desktop-stream :is(.tool-detail, .stream-snippet, .stream-table) { text-shadow: none; }
+html[data-theme=light] .desktop-chat :is(.stream-user, .user-message-editor) {
+  background: #f1f3f7;
+  border-color: rgb(15 23 42 / 8.5%);
+}
+html[data-theme=light] .desktop-chat :is(.dk-card, .qa-card, #dockQueue, .dk-receipt section) {
+  background: color-mix(in srgb, var(--surface-popover) 90%, transparent);
+  backdrop-filter: blur(10px);
+}
+html[data-theme=light] .desktop-chat .cp-wrap {
+  background: color-mix(in srgb, var(--surface-chrome) 92%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+/* Read 直接返回文件行，写入和命令另有详情容器。只让摘要承载光带。 */
+.desktop-stream .tool-row :is(.tool-file-row, .tool-summary) {
+  min-height: var(--tool-row-height);
+  border: 0;
+}
+.desktop-stream .tool-row :is(.tool-changes, .tool-exit) {
+  flex: none;
+  white-space: nowrap;
+  animation: none;
+}
+.desktop-stream .tool-row[data-state=running] :is(.tool-file-row, .tool-summary) {
+  position: relative;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--surface-hover);
+}
+/* 替换评审稿的文字扫光和转圈，读屏与点击热区不变。 */
+.desktop-stream .tool-row[data-state=running] .tool-verb {
+  background: none;
+  color: var(--ink-primary);
+  animation: none;
+}
+.desktop-stream .tool-row .tool-activity {
+  width: 6px;
+  height: 6px;
+  margin-inline: 6px;
+  border: 0;
+  background: var(--status-active);
+  box-shadow: 0 0 0 3px var(--status-active-halo);
+  animation: none;
+}
+
+.desktop-stream .omp-think-dots {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  font-style: normal;
+}
+.desktop-stream .omp-think-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  color: var(--prism-violet);
+  background: currentColor;
+}
+.desktop-stream .omp-think-dots i:nth-child(2) { color: var(--prism-pink); }
+.desktop-stream .omp-think-dots i:nth-child(3) { color: var(--prism-cyan); }
+html[data-theme=dark] .desktop-stream .omp-think-dots i {
+  box-shadow: 0 0 7px color-mix(in srgb, currentColor 52%, transparent);
+}
+
+/* Streamdown 的根是普通 div。只取末块的最后一条文字，避免列表、引文重复绘制。 */
+.desktop-markdown[data-streaming] > div :is(p, h1, h2, h3, h4, h5, h6, li):last-child:not(
+  :is(ul, ol, blockquote, li):not(:last-child) *, .stream-table *, .stream-snippet *,
+  li:has(> :is(p, ul, ol, blockquote, pre, .stream-snippet, .stream-table):last-child)
+)::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-inline-start: 4px;
+  border-radius: 2px;
+  vertical-align: -2.5px;
+  background: linear-gradient(135deg, var(--prism-pink), var(--prism-violet), var(--prism-cyan));
+  animation: var(--omp-caret, none);
+}
+
+/* 仅播放中的轮次启用动画。暂停、待审批和减少动态效果均保留静态标志。 */
+@media (prefers-reduced-motion: no-preference) {
+  .desktop-stream.is-playing { --omp-caret: omp-caret-blink .9s steps(2, start) infinite; }
+  /* 工作中、工具准备和思考共用文字扫光，秒数保持静态。 */
+  .desktop-stream.is-playing :is(.mixed-title, .stream-thinking)[data-active] > span {
+    background: linear-gradient(
+      105deg,
+      var(--stream-secondary) 0%,
+      var(--stream-secondary) 36%,
+      var(--omp-shimmer-peak) 50%,
+      var(--stream-secondary) 64%,
+      var(--stream-secondary) 100%
+    ) 100% 0 / 260% 100% repeat-x;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    text-shadow: none;
+    animation: omp-title-shimmer 2.1s linear infinite;
+  }
+  .desktop-stream.is-playing .omp-think-dots i { animation: omp-dot-bounce 1.2s ease-in-out infinite; }
+  .desktop-stream.is-playing .omp-think-dots i:nth-child(2) { animation-delay: .16s; }
+  .desktop-stream.is-playing .omp-think-dots i:nth-child(3) { animation-delay: .32s; }
+  .desktop-stream.is-playing .tool-row[data-state=running] .tool-activity {
+    animation: omp-tool-pulse 1.3s ease-in-out infinite;
+  }
+  .desktop-stream.is-playing .tool-row[data-state=running] :is(.tool-file-row, .tool-summary)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 42%;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent,
+      color-mix(in srgb, var(--prism-cyan) var(--omp-sweep-strength), transparent),
+      color-mix(in srgb, var(--prism-violet) 14%, transparent),
+      color-mix(in srgb, var(--prism-pink) 8%, transparent), transparent);
+    animation: omp-tool-sweep 1.65s linear infinite;
+  }
+}
+@keyframes omp-dot-bounce {
+  0%, 80%, 100% { opacity: .3; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2.5px); }
+}
+@keyframes omp-tool-sweep {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(260%); }
+}
+@keyframes omp-tool-pulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+@keyframes omp-title-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+@keyframes omp-caret-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: .15; } }
+@media (forced-colors: active) {
+  .desktop-stream.is-playing :is(.mixed-title, .stream-thinking)[data-active] > span {
+    background: none;
+    color: CanvasText;
+    animation: none;
+  }
+}
+

@@ -15,7 +15,7 @@ const views = new Map<string, QueueDraft>();
 
 /** 展示并操作尚未投递的消息；已暂停项需明确点击继续。 */
 export function Queue({ chat }: { /** 当前会话的队列状态。 */ chat: Chat }) {
-  const { id, queue, paused, blocked } = chat;
+  const { id, queue, paused, blocked, editing } = chat;
   const [draft, setDraft] = useState<QueueDraft>(() => views.get(id) ?? { text: '', scroll: 0 });
   const list = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
@@ -59,7 +59,7 @@ export function Queue({ chat }: { /** 当前会话的队列状态。 */ chat: Ch
           <strong>待发消息</strong><span className="dk-badge">{count}</span><span className="dk-count">{paused ? '已暂停' : timing}</span>
           <ChevronDown size={15} aria-hidden="true" />
         </button>
-        {paused && !blocked && <button type="button" className="dk-resume" data-queue="resume" onClick={(event) => {
+        {paused && !blocked && <button type="button" className="dk-resume" data-queue="resume" disabled={Boolean(editing)} onClick={(event) => {
           if (event.detail < 2) useWorkbench.getState().resume();
         }}>继续发送</button>}
       </div>

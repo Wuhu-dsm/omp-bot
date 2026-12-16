@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { send, settled, assertFlow } from './desktop.mjs';
+import { checkReply, checkSettled } from './chat-motion.mjs';
 
 const ask = { tool: 'ask', args: { html: '<form><fieldset><legend>选择项目语言</legend><label><input type="radio" name="language" value="ts">TypeScript</label><label><input type="radio" name="language" value="js">JavaScript</label></fieldset><fieldset><legend>选择回归范围</legend><label><input type="checkbox" name="scope" value="unit">单元测试</label><label><input type="checkbox" name="scope" value="ui">界面检查</label></fieldset></form>' } };
 
@@ -144,8 +145,8 @@ export async function offline(win, provider, workspace) {
   const title = '离线读取核验';
   provider.unavailableEfforts.add('high');
   provider.titleQueue.push({ parts: [`<title>${title}</title>`] });
-  queue.push({ parts: ['开始核对。'], tool: 'read', args: { path: 'probe.txt' } },
-    { parts: ['中文检索命中。\n\n', '```ts\n', 'const answer = 42;\n', '```\n\n', '![外部图片](https://example.invalid/remote) <b>不执行</b>'] });
+  const parts = ['中文检索命中。\n\n', '```ts\n', 'const answer = 42;\n', '```\n\n', '![外部图片](https://example.invalid/remote) <b>不执行</b>'];
+  queue.push({ parts: ['开始核对。'], tool: 'read', args: { path: 'probe.txt' } }, { parts });
   await send(page, '离线检查读取', 'Control+Enter');
   await settled(page, '中文检索命中');
   await page.getByText(title, { exact: true }).and($('.m2-session-title')).waitFor();
@@ -156,10 +157,7 @@ export async function offline(win, provider, workspace) {
   assert.deepEqual(await $('.cp-stops button').allInnerTexts(), ['低', '最大']);
   await page.keyboard.press('Escape');
   provider.unavailableEfforts.clear();
-  assert.equal(await $('.stream-prose img, .stream-prose b').count(), 0);
-  assert.equal(await $('.stream-footer').count(), 1);
-  await $('.stream-snippet .desktop-syntax-token').first().waitFor();
-  assert.equal(await $('.stream-snippet code').textContent(), 'const answer = 42;');
+  await checkReply(win, parts);
   await $('.stream-duration').click();
   await $('.tool-row[data-tool=read] button.tool-file').first().click();
   await $('.pv-panel').waitFor();
@@ -316,6 +314,7 @@ export async function offline(win, provider, workspace) {
   await failed.locator('.tool-summary[aria-expanded=false]').click();
   await failed.locator('.tool-output').filter({ hasText: '检查未通过' }).waitFor();
   assert.equal(await failed.locator('.tool-exit').innerText(), '失败，退出码 7');
+  await checkSettled($('.stream-turn[data-latest]'));
   await shot('command-error');
 
   queue.push({ parts: ['接收插话', ...Array(12).fill('。')] }, { parts: ['已处理插话'] });
@@ -363,6 +362,7 @@ export async function offline(win, provider, workspace) {
   await $('#chatInput').press('Escape');
   await $('#dockQueue').getByText('已暂停').waitFor();
   await settled(page, '已停止');
+  await checkSettled($('.stream-turn[data-latest]'));
   await $('[data-queue=resume]').click();
   await settled(page, '暂停后手动续发成功');
   assert.ok(JSON.stringify(calls.at(-1).messages).includes('请继续'));

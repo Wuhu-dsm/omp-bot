@@ -241,7 +241,7 @@
   .stream-fold { transition: grid-template-rows .2s ease, opacity .14s ease; }
   .stream-actions button:hover::after { transition: visibility .1s .25s; }
   .is-playing [data-state=running] i { animation: stream-spin .95s ease-in-out infinite; }
-  .is-playing .stream-thinking span { animation: stream-breathe .95s ease-in-out alternate infinite; }
+  .is-playing .stream-thinking[role=status] span { animation: stream-breathe .95s ease-in-out alternate infinite; }
   .stream-turn:has(.stream-replay) :is(.stream-thinking, .stream-event, .stream-footer, .stream-prose > *) {
     animation: stream-enter .18s ease-out;
   }

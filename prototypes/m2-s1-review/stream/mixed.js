@@ -63,20 +63,20 @@ window.streamMixed = (() => {
     function render() {
       const running = items.filter(item => item.row.dataset.state === 'running');
       const failed = items.filter(item => item.row.dataset.state === 'error');
-      const full = manual ?? (failed.length > 0);
-      const title = closed ? counts(items) : thinking ? thinking.heading || '思考中' : action(running.at(-1) || items.at(-1));
+      const single = closed && items.length === 1;
+      const full = manual ?? (single || failed.length > 0);
+      const title = closed ? counts(items) || '执行记录' : thinking ? thinking.heading || '思考中' : action(running.at(-1) || items.at(-1));
       label.textContent = title;
       head.title = title;
-      head.hidden = closed && items.length === 1;
       head.disabled = !items.length;
       clock.hidden = closed;
       failure.hidden = !failed.length;
       failure.textContent = failed.length ? `${failed.length} 次失败` : '';
       head.setAttribute('aria-expanded', String(full));
-      list.classList.toggle('is-full', full);
+      list.classList.toggle('is-full', full && !single);
       const recent = items.filter(item => item.end !== undefined).sort((a,b) => b.end - a.end).slice(0,2);
       for (const item of items) {
-        item.row.hidden = !full && !head.hidden && !running.includes(item) && (closed || !recent.includes(item));
+        item.row.hidden = !full && !running.includes(item) && (closed || !recent.includes(item));
       }
       if (full && failed.length && !revealed && !node.hidden) {
         revealed = true;

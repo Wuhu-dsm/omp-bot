@@ -1,6 +1,8 @@
 import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { createWorkerNativeBuildPlugin } from "../packages/worker/src/adapter/worker-native-build.ts";
 
 /** 官方编译排除的按需向量嵌入重型依赖（源自上游 compile-binary.ts）。 */
 const COMPILED_EXTERNAL_DEPENDENCIES = [
@@ -256,10 +258,12 @@ async function buildWorker(): Promise<void> {
 
   const repoRoot = path.resolve(import.meta.dir, "..");
   const workerDir = path.join(repoRoot, "packages", "worker");
-  const outDir = path.join(repoRoot, "dist", "worker");
-  const cacheDir = path.join(outDir, ".cache");
-  const outfile = path.join(outDir, `omp-bot-worker${spec.exeExt}`);
+  const outputIndex = argv.indexOf("--out-dir");
+  const outDir = outputIndex < 0 ? path.join(repoRoot, "dist", "worker") : path.resolve(argv[outputIndex + 1]);
+  const cacheDir = path.join(repoRoot, "dist", "worker", ".cache");
   await fs.mkdir(outDir, { recursive: true });
+  const outputRoot = await fs.realpath(outDir);
+  const outfile = path.join(outputRoot, `omp-bot-worker${spec.exeExt}`);
 
   console.log(
     `[build-worker] Bun ${Bun.version} | 平台 ${spec.platformTag} | 准备官方 pi_natives (zstd level=${zstdLevel})...`,
@@ -276,12 +280,17 @@ async function buildWorker(): Promise<void> {
 
   const buildStart = performance.now();
   const target = spec.compileTarget;
-  const result = await Bun.build({
+  // Windows 上 Bun 把临时可执行文件移到另一盘符时会返回 EPERM，并可能留下半成品。
+  const temp = path.resolve(tmpdir());
+  const crossVolume = process.platform === "win32" && path.parse(temp).root.toLowerCase() !== path.parse(outputRoot).root.toLowerCase();
+  const stage = crossVolume ? await fs.mkdtemp(path.join(temp, "omp-worker-")) : undefined;
+  const compiled = stage ? path.join(stage, path.basename(outfile)) : outfile;
+  const compile = () => Bun.build({
     entrypoints: [path.join(workerDir, "src", "main.ts")],
     root: repoRoot,
     external: [...COMPILED_EXTERNAL_DEPENDENCIES],
     files: embedded.files,
-    plugins: [createLegacyPiStubPlugin()],
+    plugins: [createLegacyPiStubPlugin(), createWorkerNativeBuildPlugin()],
     define: {
       "process.env.PI_COMPILED": JSON.stringify("true"),
     },
@@ -292,7 +301,7 @@ async function buildWorker(): Promise<void> {
     minify: { identifiers: false, keepNames: true },
     compile: {
       target,
-      outfile,
+      outfile: compiled,
       autoloadBunfig: false,
       autoloadDotenv: false,
       autoloadTsconfig: false,
@@ -300,11 +309,25 @@ async function buildWorker(): Promise<void> {
     },
     throw: false,
   });
-  const bunBuildMs = Math.round(performance.now() - buildStart);
-
-  if (!result.success) {
-    const detail = result.logs.map((log) => log.message).join("\n");
-    throw new Error(`Bun.build 编译失败：\n${detail}`);
+  let bunBuildMs: number;
+  try {
+    const result = await compile();
+    bunBuildMs = Math.round(performance.now() - buildStart);
+    if (!result.success) {
+      const detail = result.logs.map((log) => log.message).join("\n");
+      throw new Error(`Bun.build 编译失败：\n${detail}`);
+    }
+    if (stage) {
+      const pending = `${outfile}.${process.pid}.tmp`;
+      try {
+        await fs.copyFile(compiled, pending);
+        await fs.rename(pending, outfile);
+      } finally {
+        await fs.rm(pending, { force: true });
+      }
+    }
+  } finally {
+    if (stage) await fs.rm(stage, { recursive: true, force: true });
   }
 
   const stat = await fs.stat(outfile);
@@ -316,7 +339,7 @@ async function buildWorker(): Promise<void> {
     ompVersion: embedded.version,
     zstdLevel,
     zstdCacheHit: embedded.cacheHit,
-    outfile: path.relative(repoRoot, outfile).replace(/\\/g, "/"),
+    outfile: path.relative(repoRoot, path.join(outDir, path.basename(outfile))).replace(/\\/g, "/"),
     nativeAddonRawBytes: embedded.rawBytes,
     nativeAddonZstdBytes: embedded.zstdBytes,
     exeBytes: stat.size,

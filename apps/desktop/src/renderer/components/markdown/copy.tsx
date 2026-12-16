@@ -10,6 +10,15 @@ interface CopyProps {
   /** 在图标旁显示操作名。 */ showLabel?: boolean;
 }
 
+/** 优先通过桌面主进程原生写入系统剪贴板；非桌面环境回退到浏览器剪贴板接口。 */
+export async function writeClipboardText(value: string) {
+  if (typeof window !== 'undefined' && window.ompDesktop?.window?.copyText) {
+    await window.ompDesktop.window.copyText(value);
+    return;
+  }
+  await navigator.clipboard.writeText(value);
+}
+
 /** 只复制调用方提供的原文。剪贴板不可用时选中原文，供手动复制。 */
 export function CopyButton({ label, text, className, kind, showLabel }: CopyProps) {
   const [copied, setCopied] = useState(false);
@@ -22,7 +31,7 @@ export function CopyButton({ label, text, className, kind, showLabel }: CopyProp
   async function copy() {
     const value = text();
     try {
-      await navigator.clipboard.writeText(value);
+      await writeClipboardText(value);
     } catch {
       if (trigger.current) setManual(value);
       return;

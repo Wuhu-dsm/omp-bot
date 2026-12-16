@@ -34,6 +34,9 @@ const Clock = memo(function Clock({ start, end }: {
   return <time>{Math.max(0, Math.floor(((end ?? now) - start) / 1000))} 秒</time>;
 });
 
+/** 纯装饰，不改变标题文本、读屏名称或计时节点。 */
+const prismDots = <em className="omp-think-dots" aria-hidden="true"><i /><i /><i /></em>;
+
 /** 只跟随本段的新增内容；上翻阅读或主动展开完整标题时不抢回底部。 */
 function ThoughtContent({ id, text, heading, summary }: {
   /** 思考行的收展目标。 */ id: string;
@@ -79,13 +82,15 @@ function ThoughtRow({ thought, title, body, clipped, memory }: {
   const [choice, setChoice] = useState(memory.thought?.key === key ? memory.thought.open : undefined);
   // 摘要标记可能在末帧才到达，不能覆盖用户已经做出的选择。
   const open = choice ?? Boolean(thought.summary && body);
+  const active = thought.ended === undefined;
   return <div className={thought.summary ? 'mixed-thought mixed-summary' : 'mixed-thought'}>
-    <button type="button" className={body ? 'stream-thinking stream-toggle' : 'stream-toggle'} title={title}
+    <button type="button" className={body ? 'stream-thinking stream-toggle' : 'stream-toggle'}
+      data-active={body && active ? 'true' : undefined} title={title}
       aria-expanded={open} aria-controls={id} onClick={() => {
         memory.thought = { key, open: !open };
         setChoice(!open);
       }}>
-      {body ? <><span>{title}</span>
+      {body ? <><span>{title}</span>{active && prismDots}
         <Clock start={thought.started} end={thought.ended} /></> : open ? '收起标题' : '展开完整标题'}
       <ChevronRight size={14} />
     </button>
@@ -121,11 +126,12 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   const [choice, setChoice] = useState(() => memory.groups.get(id));
   const [clipped, setClipped] = useState(false);
   const active = started !== undefined;
+  const loading = active && !pending;
   const single = !active && tools.length === 1;
   const { latest, recent } = activeTools(tools);
   const { text, failures } = groupSummary(tools, live);
-  const open = choice ?? failures > 0;
-  const rows = single || open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
+  const open = choice ?? (single || failures > 0);
+  const rows = open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
   const thought = !pending && progress?.kind === 'thinking' ? progress : undefined;
   const thoughtKey = thought && `${thought.id}:${thought.started}`;
   const summary = thought && splitSummary(thought.text, !!thought.summary);
@@ -150,7 +156,10 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
     else if (failures && !revealed.current && choice === undefined) {
       const row = area.querySelector<HTMLElement>('[data-state=error]');
       if (row) {
-        area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - 34;
+        // 窗口足够高才保留上一项，避免挤掉失败行或从展开的详情中间起滚。
+        const previous = row.previousElementSibling;
+        const first = previous && previous.clientHeight + row.clientHeight <= area.clientHeight ? previous : row;
+        area.scrollTop += first.getBoundingClientRect().top - area.getBoundingClientRect().top;
         revealed.current = true;
         following.current = false;
       }
@@ -167,17 +176,18 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
     return () => observer.disconnect();
   }, [summary?.heading]);
 
-  const heading = <><span ref={label}>{title}</span>{active && <Clock start={started} />}
+  const heading = <>{active && prismDots}<span ref={label}>{title}</span>{active && <Clock start={started} />}
     {failures > 0 && <strong>{failures} 次失败</strong>}</>;
   return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
-    {!single && (id ? <Tooltip text={path || title}>
-      <button type="button" className="mixed-title stream-toggle" aria-controls={listId}
-        aria-expanded={open} onClick={() => {
+    {id ? <Tooltip text={path || title}>
+      <button type="button" className="mixed-title stream-toggle" data-active={loading ? 'true' : undefined}
+        aria-controls={listId} aria-expanded={open} onClick={() => {
           memory.groups.set(id, !open);
           setChoice(!open);
         }}>{heading}<ChevronRight size={15} /></button>
       </Tooltip>
-      : <div className={'mixed-title' + hint} role="status" title={title}>{heading}</div>)}
+      : <div className={'mixed-title' + hint} data-active={loading ? 'true' : undefined} role="status" title={title}>{heading}</div>}
+
     {id && <div ref={list} className={`mixed-list${open && !single ? ' is-full' : ''}`} id={listId}
       onScroll={event => {
         if (!open) return;

@@ -5,13 +5,18 @@ import type {
   FrameKind,
   RequestBody,
   ResultBody,
+  RuntimeSleepIfIdleParams,
+  RuntimeSleepIfIdleResult,
+  SessionCancelJobParams,
   SessionInitParams,
+  SessionInspectJobParams,
+  SessionListJobsParams,
   SessionPromptParams,
   UiRequestBody,
   UiResponseBody,
   WorkerCommandName,
 } from "@omp-bot/protocol";
-import type { SdkSessionController } from "../adapter/sdk-types.ts";
+import { EditResultUnknown, type SdkSessionController } from "../adapter/sdk-types.ts";
 
 /** 向当前活跃连接发送协议帧的底层回调。 */
 export type FrameSender = (
@@ -27,6 +32,8 @@ export type FrameSender = (
 
 /** 调度器依赖注入参数。 */
 export interface DispatcherOptions {
+  /** 所在进程的运行纪元，条件休眠不得跨纪元。 */
+  runtimeEpoch?: number;
   /** 会话控制器实例（由 SdkAdapter 实现）。 */
   controller: SdkSessionController;
   /** 发送协议帧的回调。 */
@@ -56,22 +63,33 @@ export class WorkerDispatcher {
   private eventSeq = 0;
   /** 已经受理停机后不再派发其他命令。 */
   private shuttingDown = false;
+  /** 包含刚受理但尚未进入串行队列的命令，防止休眠越过初始化或投递。 */
+  private inFlight = 0;
+  /** 已受理但可能仍在等待入口的写请求。改发不得排在任何一个写请求之后。 */
+  private pendingWrites = 0;
+  /** 新路径落盘前，不接纳同会话其他输入。 */
+  private editing = false;
+  /** SDK 冻结期间不并发执行新命令；宿主在得到裁决后才发下一条。 */
+  private deciding = false;
+  private readonly runtimeEpoch?: number;
 
   public constructor(options: DispatcherOptions) {
     this.controller = options.controller;
+    this.runtimeEpoch = options.runtimeEpoch;
     this.sendFrame = options.sendFrame;
     this.onShutdown = options.onShutdown;
   }
 
   /** 推送一条实时事件给宿主。 */
   public emitEvent(event: EventBody): void {
+    if (event.type === "edit_committed") this.editing = false;
     this.eventSeq += 1;
     this.sendFrame("event", event, { seq: this.eventSeq });
   }
 
   /** 发起一条 UI 交互请求并等待宿主回复（fireAndForget 直接返回）。 */
   public requestUi(request: UiRequestBody, signal?: AbortSignal): Promise<UiResponseBody> {
-    if (signal?.aborted) return Promise.resolve({ cancelled: true });
+    if (signal?.aborted || this.shuttingDown || this.deciding) return Promise.resolve({ cancelled: true });
     const requestId = `ui-${crypto.randomUUID()}`;
     if (request.fireAndForget) {
       this.sendFrame("ui_request", request, { requestId });
@@ -120,9 +138,39 @@ export class WorkerDispatcher {
       this.sendFrame("result", { command, ok: false, errorCode: "WORKER_SHUTTING_DOWN", message: "工作进程正在关闭" } satisfies ResultBody, { requestId });
       return;
     }
+    if (command === "runtime.sleep_if_idle") {
+      const expected = body.params?.expectedRuntimeEpoch;
+      if (expected !== undefined && expected !== this.runtimeEpoch) {
+        this.sendFrame("result", { command, ok: false, errorCode: "STALE_EPOCH", message: "会话进程已更换" } satisfies ResultBody, { requestId });
+        return;
+      }
+      if (this.pendingUi.size || this.inFlight || this.deciding) {
+        const data: RuntimeSleepIfIdleResult = { outcome: "busy", reasons: [this.pendingUi.size ? "pending_ui" : "pending_command"] };
+        this.sendFrame("result", { command, ok: true, data } satisfies ResultBody, { requestId });
+        return;
+      }
+      this.deciding = true;
+    } else if (this.deciding) {
+      this.sendFrame("result", { command, ok: false, errorCode: "TAB_BUSY", message: "正在判定会话能否休眠" } satisfies ResultBody, { requestId });
+      return;
+    }
+    const edit = command === "session.prompt" && body.params?.editTarget !== undefined;
+    const writes = command === "session.init" || command === "session.prompt" || command === "session.abort";
+    if (edit && body.params?.streamingBehavior !== undefined) {
+      this.sendFrame("result", { command, ok: false, errorCode: "COMMAND_FAILED", message: "改发不能用于插话或排队" } satisfies ResultBody, { requestId });
+      return;
+    }
+    if ((edit && (this.pendingWrites || this.pendingUi.size)) ||
+        (this.editing && (command === "session.prompt" || command === "session.init"))) {
+      this.sendFrame("result", { command, ok: false, errorCode: "TAB_BUSY", message: "会话正在运行，不能接纳这次改发或投递" } satisfies ResultBody, { requestId });
+      return;
+    }
     if (command === "runtime.shutdown") this.shuttingDown = true;
+    if (edit) this.editing = true;
+    if (writes) this.pendingWrites++;
+    this.inFlight++;
 
-    // 探活、只读查询、中断以及带流式投递策略的 steer/followUp 不进串行阻塞队列
+    // 探活、只读查询、作业控制、条件休眠、中断以及带流式投递策略的 steer/followUp 不进串行阻塞队列
     const isStreamingPrompt =
       command === "session.prompt" &&
       typeof body.params?.streamingBehavior === "string";
@@ -131,9 +179,14 @@ export class WorkerDispatcher {
       command === "session.get_state" ||
       command === "session.list_models" ||
       command === "session.context_preview" ||
+      command === "session.get_capabilities" ||
+      command === "session.list_jobs" ||
+      command === "session.inspect_job" ||
+      command === "session.cancel_job" ||
       command === "session.abort" ||
+      command === "runtime.sleep_if_idle" ||
       command === "runtime.shutdown" ||
-      isStreamingPrompt
+      isStreamingPrompt || edit
     ) {
       void this.executeCommand(requestId, command, body.params);
       return;
@@ -189,6 +242,37 @@ export class WorkerDispatcher {
         case "session.context_preview":
           data = this.controller.previewContext(params);
           break;
+        case "session.get_capabilities":
+          data = this.controller.getCapabilities();
+          break;
+        case "session.list_jobs":
+          data = this.controller.listJobs(params as SessionListJobsParams | undefined);
+          break;
+        case "session.inspect_job": {
+          const inspectParams = params as unknown as SessionInspectJobParams;
+          if (!inspectParams?.ref) throw new Error("session.inspect_job 缺少作业引用 ref");
+          data = this.controller.inspectJob(inspectParams);
+          break;
+        }
+        case "session.cancel_job": {
+          const cancelParams = params as unknown as SessionCancelJobParams;
+          if (!cancelParams?.ref) throw new Error("session.cancel_job 缺少作业引用 ref");
+          data = this.controller.cancelJob(cancelParams);
+          break;
+        }
+        case "runtime.sleep_if_idle": {
+          const decision = await this.controller.trySleepIfIdle(
+            params as RuntimeSleepIfIdleParams | undefined,
+          );
+          if (decision.outcome !== "sleeping") {
+            data = decision;
+            break;
+          }
+          this.shuttingDown = true;
+          this.sendFrame("result", { ok: true, command, data: decision } satisfies ResultBody, { requestId });
+          await this.onShutdown();
+          return;
+        }
         case "runtime.shutdown": {
           const okResult: ResultBody = {
             ok: true,
@@ -212,10 +296,15 @@ export class WorkerDispatcher {
       const result: ResultBody = {
         ok: false,
         command,
-        errorCode: "COMMAND_FAILED",
+        errorCode: err instanceof EditResultUnknown ? "EDIT_RESULT_UNKNOWN" : "COMMAND_FAILED",
         message,
       };
       this.sendFrame("result", result, { requestId });
+    } finally {
+      this.inFlight--;
+      if (command === "session.init" || command === "session.prompt" || command === "session.abort") this.pendingWrites--;
+      if (command === "session.prompt" && params?.editTarget !== undefined) this.editing = false;
+      if (command === "runtime.sleep_if_idle") this.deciding = false;
     }
   }
 }

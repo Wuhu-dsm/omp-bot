@@ -22,7 +22,7 @@ async function start() {
   if (!existsSync(workerExecutable)) throw new Error('未找到会话内核，请先运行 bun run build:worker');
   const host = createHostControlFacade({ agentDir, workerExecutable });
   Menu.setApplicationMenu(null);
-  if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId(process.execPath);
+  if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'omp-bot' : process.execPath);
   const win = new BrowserWindow({
     title: 'omp-bot', width: 1392, height: 900, minWidth: 320, minHeight: 420,
     icon: appIcon,

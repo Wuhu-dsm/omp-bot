@@ -97,11 +97,9 @@ vec3 lunar(vec2 px) {
   float mote = salt(px,3163u);
   float spark = .72+.28*cos(t*1.8+62.*mote);
   vec3 frost = mix(cyan,vec3(1.),.54);
-  vec3 rimTint = mix(cyan, violet, .1);
-  vec3 air = rimTint * (.145*exp(-abs(edge)*.037)+.18*exp(-abs(edge)*.14))*(.68+glint);
-  air += violet * .045*exp(-abs(edge)*.012);
-  air += mix(frost,vec3(1.),glint) * bell((edge-.64)/1.27)*(.88+.52*glint);
-  sky += (mote>.989 ? .064*spark : .0)*mix(cyan,vec3(1.),mote);
+  vec3 air = prismPollution(px,edge,theta,glint,t);
+  float starHue = .5+.5*cos(theta*3.1-t*.15);
+  sky += (mote>.985 ? .095*spark : .0)*mix(mix(cyan,pink,starHue),vec3(1.),.48);
   vec2 pole = uRes*uAnchor-center;
   if (lamp>.002) air += lamp*lightShaft(px,unit,mote);
   if (burst) air += corona(q,pole,radius,unit,depth,mote);
@@ -134,7 +132,7 @@ vec3 lunar(vec2 px) {
   float light = (1.-occ)*sat(lambert*1.87);
   float slopeLight = smoothstep(.12,.81,length(gradient));
   float floorFill = smoothstep(-25.,-2.,z);
-  float shade = .10+.18*floorFill+.80*light;
+  float shade = .14+.20*floorFill+.86*light;
   float crest = smoothstep(3.8,13.,z);
   float cyanEdge = exp(-depth*.041);
   float slopeFade = .14+.99*exp(-depth*.0042);
@@ -152,21 +150,21 @@ vec3 lunar(vec2 px) {
     // 地照光从主光反方向照亮坑底。低洼处保留颗粒与中央峰，而不是把黑位整体抬灰。
     float basin = 1.-smoothstep(-25.,-2.,z);
     float bounce = sat(dot(normalize(vec3(-gradient,1.)),vec3(.56,.71,.43)));
-    float reflectance = .086+.79*shade+.19*crest;
+    float reflectance = .11+.84*shade+.22*crest;
     vec3 dust = mix(hue, mix(frost,vec3(1.,.73,.97),.72),sat((highlight-.79)*1.36));
     dust = mix(dust,cyan,cyanEdge*.83);
-    body = dust*reflectance*roll*(.14+.93*grain*blink)*slopeFade;
-    body += (.42*fleck+.046)*highlight*frost;
+    body = dust*reflectance*roll*(.16+.95*grain*blink)*slopeFade;
+    body += (.48*fleck+.056)*highlight*frost;
     // 保留原稿大面积品红颗粒，让灰尘遮住细碎沟壑，但不填平大坑的暗部。
-    float veil = smoothstep(-18.,-.3,z) * (.83-.34*occ);
-    body += pink*(.08+.27*grain+.07*pulse*light)*slopeFade*veil;
+    float veil = smoothstep(-18.,-.3,z) * (.85-.34*occ);
+    body += pink*(.09+.29*grain+.08*pulse*light)*slopeFade*veil;
     // 主坑内壁遮住部分地照光，沿半径平滑过渡到坑唇；不压低外侧月面和探照灯。
-    float fill = mix(.34,1.,smoothstep(100.,148.,length(uv)));
-    float ambient = .066+.029*occ+basin*(.032+.205*bounce);
-    body += mix(pink,violet,.29+.52*basin)*ambient*fill*(.26+.85*grain*blink)*(.61+.53*slopeFade);
-    body += frost*basin*(.052+.26*fleck)*bounce*fill;
+    float fill = mix(.38,1.,smoothstep(100.,148.,length(uv)));
+    float ambient = .082+.035*occ+basin*(.042+.245*bounce);
+    body += mix(pink,violet,.29+.52*basin)*ambient*fill*(.28+.86*grain*blink)*(.65+.52*slopeFade);
+    body += frost*basin*(.064+.29*fleck)*bounce*fill;
     // 坑缘接受冷色侧光，保留原有坑底地照光，避免细颗粒淹没主坑轮廓。
-    body += mix(violet,frost,.58)*crest*(.16+.34*light)*(.46+.54*grain)*smoothstep(8.,60.,depth);
+    body += mix(violet,frost,.58)*crest*(.20+.38*light)*(.48+.52*grain)*smoothstep(8.,60.,depth);
     if (lamp>.002) body += lamp*landingLight(px,q,uv,z,gradient,meridian,unit,grain,fleck);
     if (burst) body += impactWave(uv-drift-hit,shade,grain,hash,fleck);
   } else {
@@ -192,11 +190,11 @@ vec3 lunar(vec2 px) {
     body += mix(cyan,pink,hash)*fleck*(.08+.42*highlight);
   }
   body += plume*vec3(1.,.65,1.)*(.18+.69*grain);
-  body = mix(body, mix(violet,cyan,.82)*(.27+.53*grain*blink+.21*glint), .91*exp(-depth*.077));
-  body += (pink*.068+violet*.04)*exp(-depth*.012);
+  body = mix(body, mix(violet,cyan,.82)*(.31+.56*grain*blink+.24*glint), .91*exp(-depth*.075));
+  body += (pink*.098+violet*.065)*exp(-depth*.010);
   // 高光按峰值压缩，避免三通道独立截断把品红矿尘漂成白色。
   float peak = max(body.r,max(body.g,body.b));
   body /= 1.+.71*max(0.,peak-.88);
-  float edgeFade = 1.-.34*smoothstep(.78,1.19,length(px/uRes-vec2(.38,.24)));
+  float edgeFade = 1.-.18*smoothstep(.82,1.25,length(px/uRes-vec2(.38,.24)));
   return sky + (body*edgeFade+air)*uStudio.y;
 }

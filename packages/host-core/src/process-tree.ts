@@ -6,6 +6,10 @@ import * as path from "node:path";
 import type { EventBody, UiRequestBody } from "@omp-bot/protocol";
 import { WorkerPipeClient } from "./pipe-client.ts";
 import { HostError, type WorkerLaunchConfig } from "./types.ts";
+import { forceKillWindowsTree } from "./windows-process-tree.ts";
+
+/** 优雅关停及断连后允许 Worker 自行清理的时间。 */
+const SHUTDOWN_GRACE_MS = 3_000;
 
 /** 拉起单个受管 Worker 实例所需的上下文参数。 */
 export interface SpawnWorkerInput {
@@ -67,19 +71,9 @@ export function isProcessAlive(pid: number): boolean {
 
 /** 按平台强制终止 Worker 及其子进程树。 */
 export async function forceKillProcessTree(pid: number): Promise<void> {
-  if (!isProcessAlive(pid)) {
-    return;
-  }
-
+  if (!Number.isInteger(pid) || pid <= 0) return;
   if (process.platform === "win32") {
-    await new Promise<void>((resolve) => {
-      const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      killer.once("exit", () => resolve());
-      killer.once("error", () => resolve());
-    });
+    await forceKillWindowsTree(pid);
     return;
   }
 
@@ -123,6 +117,7 @@ export async function spawnManagedWorker(
   if (input.config.agentDir) {
     args.push("--agent-dir", input.config.agentDir);
   }
+  if (input.config.requireS15) args.push("--require-s15", "true");
 
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (input.config.nativesDir) {
@@ -161,6 +156,7 @@ export async function spawnManagedWorker(
       {
         tabId: input.tabId,
         runtimeEpoch: input.runtimeEpoch,
+        requireS15: input.config.requireS15,
         onEvent: input.onEvent,
         onUiRequest: input.onUiRequest,
         onClose: (reason) => notifyUnexpected(child.exitCode, reason),
@@ -168,17 +164,20 @@ export async function spawnManagedWorker(
       timeoutMs,
     );
 
-    child.once("exit", (code) => {
-      notifyUnexpected(code, `Worker 进程退出（code=${code}）`);
-    });
-
-    const pid = child.pid ?? client.helloAck?.pid ?? 0;
-    return { child, pid, client, pipePath };
+    if (!client.connected || hasExited(child)) {
+      client.close();
+      throw new HostError("WORKER_START_FAILED", "Worker 握手后已断开连接", {
+        tabId: input.tabId, runtimeEpoch: input.runtimeEpoch,
+      });
+    }
+    // 由管道先处理已到达的 accepted/result，不能用 OS 退出抢先覆盖回执。
+    return { child, pid: child.pid!, client, pipePath };
   } catch (err) {
     await fs.rm(tokenFile, { force: true }).catch(() => {});
-    if (child.pid) {
-      await forceKillProcessTree(child.pid);
+    if (child.pid && !hasExited(child)) {
+      await finishWorkerExit(child, child.pid);
     }
+    await clearSocketFile(pipePath);
     throw err;
   }
 }
@@ -192,6 +191,7 @@ function waitForWorkerReady(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
+      cleanup();
       reject(
         new HostError(
           "WORKER_START_FAILED",
@@ -242,34 +242,59 @@ function waitForWorkerReady(
   });
 }
 
-/** 优雅关闭 Worker（超时 3 秒后按平台强杀整棵进程树）。 */
+/** 明确退出：先请求 Worker 自行清理作业、释放服务租约，再等待真正退出。 */
 export async function stopManagedWorker(worker: RunningWorker): Promise<void> {
-  const exitPromise = new Promise<void>((resolve) => {
-    if (worker.child.exitCode !== null || !isProcessAlive(worker.pid)) {
-      resolve();
+  if (worker.client.connected) {
+    await worker.client.call("runtime.shutdown", undefined, SHUTDOWN_GRACE_MS).catch(() => {});
+  }
+  await reapManagedWorker(worker);
+}
+
+/** 条件休眠已获准或管道已断开：只收尾进程，不再发送停机命令。 */
+export async function reapManagedWorker(worker: RunningWorker): Promise<void> {
+  worker.client.close();
+  await finishWorkerExit(worker.child, worker.pid);
+  await clearSocketFile(worker.pipePath);
+}
+
+function hasExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+async function finishWorkerExit(child: ChildProcess, pid: number): Promise<void> {
+  if (!hasExited(child)) {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const onExit = () => resolve(true);
+    const timer = setTimeout(() => resolve(false), SHUTDOWN_GRACE_MS);
+    child.once("exit", onExit);
+    const reaped = await promise;
+    clearTimeout(timer);
+    child.off("exit", onExit);
+    if (!reaped) {
+      await forceKillProcessTree(pid);
+      if (!hasExited(child)) {
+        const exit = Promise.withResolvers<void>();
+        child.once("exit", exit.resolve);
+        await exit.promise;
+      }
       return;
     }
-    worker.child.once("exit", () => resolve());
-  });
-
-  try {
-    await worker.client.call("runtime.shutdown", undefined, 3_000);
-  } catch {
-    // 优雅停机失败时交由后续强杀兜底
-  } finally {
-    worker.client.close();
   }
-
-  const exitedCleanly = await Promise.race([
-    exitPromise.then(() => true),
-    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3_000)),
-  ]);
-
-  if (!exitedCleanly && worker.pid > 0) {
-    await forceKillProcessTree(worker.pid);
+  // 异常退出可能留下普通子进程，按旧父 PID（POSIX 进程组）收尾。
+  if (child.exitCode !== 0) {
+    if (process.platform === "win32") await forceKillWindowsTree(pid, true);
+    else {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+      }
+    }
   }
+}
 
+async function clearSocketFile(pipePath: string): Promise<void> {
   if (process.platform !== "win32") {
-    await fs.rm(worker.pipePath, { force: true }).catch(() => {});
+    await fs.rm(pipePath, { force: true }).catch(() => {});
   }
 }

@@ -108,7 +108,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
   await send(p, prompt);
   await settled(p, 'read_text');
   assert.match(await latest(p).locator('.stream-prose').innerText(), /复用缓存/);
-  await matrix(`${review}#stream`, async () => {
+  await matrix(`${review}?surface=moon#stream`, async () => {
     for (const page of [r, p]) {
       await page.locator('.stream-scroll').press('Control+Home');
       await page.locator('.stream-turn').first().getByText(prompt, { exact: true }).waitFor();

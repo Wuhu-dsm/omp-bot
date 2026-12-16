@@ -1,10 +1,11 @@
 /** 只有主窗口的主帧可调用已注册操作。路径权限来自目录选择器、当前目录和宿主索引。 */
-import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { HostError, type HostControlFacade } from '@omp-bot/host-core';
 import type { Desktop, Preferences, Registration } from '../shared/desktop';
 import { coldModels, repository } from './catalog';
+import { deleteSessionFile } from './delete-session';
 import { openPreferences } from './preferences';
 import { PreviewImages } from './preview-images';
 import { recordReferences } from '../shared/file-reference';
@@ -67,6 +68,10 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       close: async () => win.close(), isMaximized: async () => win.isMaximized(),
       isForeground: async () => lifecycle.isForeground(),
       setSessionNotice: async (id, kind) => notices.set(id, kind),
+      copyText: async text => {
+        if (typeof text !== 'string') throw new Error('待复制内容无效');
+        await clipboard.writeText(text);
+      },
     },
     prefs: {
       get: async () => prefs.current,
@@ -133,7 +138,17 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         }
         return entries;
       },
+      deleteSession: async path => {
+        if (!sessions.has(path)) throw new Error('该会话不在本地历史中');
+        const target = resolve(path);
+        const owner = host.listTabs().find(tab => tab.sessionPath && resolve(tab.sessionPath) === target);
+        if (owner?.isStreaming) throw new Error('请先停止当前任务');
+        if (owner) await host.closeTab(owner.tabId);
+        await deleteSessionFile(agentDir, target);
+        sessions.delete(path);
+      },
       readImage: ref => images.load(ref),
+
       saveImage: ref => images.save(ref, async extensions => {
         const result = await dialog.showSaveDialog(win, {
           title: '保存生成的图片',

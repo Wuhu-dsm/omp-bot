@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { send, settled } from './desktop.mjs';
 
-const review = 'm2-s1-review/index.html';
+const review = 'm2-s1-review/index.html?surface=moon';
 const originalPath = 'src/workspace/path.ts';
 const testsPath = 'tests/workspace-path.test.ts';
 const testCommand = `bun test ${testsPath}`;

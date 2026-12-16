@@ -1,6 +1,20 @@
 /** 独立原型评审容器。页面只交换会话快照与意图，不相互引用内部节点。 */
 (() => {
   const $ = id => document.getElementById(id);
+  // 默认评审页不创建 WebGL 上下文；亮月入口只替换承载样例的阅读表面。
+  if (new URLSearchParams(location.search).get("surface") === "moon") {
+    document.documentElement.dataset.surface = "moon";
+    const canvas = document.createElement("canvas");
+    canvas.id = "particleCanvas";
+    canvas.setAttribute("aria-hidden", "true");
+    document.body.prepend(canvas);
+    for (const file of ["moon/shaders.js", "particles.js"]) {
+      const script = document.createElement("script");
+      script.async = false;
+      script.src = `../s1-prototype/${file}`;
+      document.head.append(script);
+    }
+  }
   const icon = window.reviewIcon;
   const sessions = window.reviewSessions;
   const resources = window.mountResourcePanel($("pool"), () => window.resourceSample(sessions), syncRoute);
@@ -38,6 +52,7 @@
 
   function applyPrefs() {
     document.documentElement.dataset.theme = prefs.theme;
+    window.OmpParticles?.redraw();
     $("theme").innerHTML = icon(prefs.theme === "dark" ? "sun" : "moon");
     $("preferences").textContent = (prefs.sendKey === "enter" ? "Enter" : "Ctrl+Enter") +
       " 发送 · " + (prefs.mode === "steer" ? "插话" : "排队") + "模式";

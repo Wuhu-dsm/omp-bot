@@ -1,71 +1,104 @@
-/** 为桌面审批关联真实工具调用；权限裁决、强制询问和工具执行仍由 SDK 完成。 */
+/** 用实际的执行器、会话和 UI 标识关联审批，不以模型文本或最近一次调用猜测身份。 */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
+import type { AgentTool } from "@oh-my-pi/pi-agent-core";
+import type { AgentSession, ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 import { resolveToolCallIntent } from "@oh-my-pi/pi-coding-agent/job-widgets/intent";
-import { getApprovalGrants } from "@oh-my-pi/pi-coding-agent/tools/approval-cache";
+import { AstEditScope, bindCodeToolPolicy } from "./ast-edit-scope.ts";
 
-interface Invocation {
-  /** 本次调用所属的真实会话。 */ session: AgentSession;
-  /** 与模型发出的工具块对应的标识。 */ id: string;
-  /** 已注册的工具名。 */ name: string;
-  /** 进入审批执行器的参数，不从展示文本反推。 */ args: Record<string, unknown>;
-  /** 用户主动拒绝时希望交给助手的替代做法。 */ alternative?: string;
+export interface ApprovalInvocation {
+  /** 真实 SDK 会话。 */ readonly session: AgentSession;
+  /** 当前执行实例。 */ readonly tool: AgentTool;
+  /** SDK 调用标识。 */ readonly id: string;
+  /** 嵌套时由 SDK 提供的外层调用，不继承外层的授权。 */ readonly parentId?: string;
+  /** 进入原生审批执行器的参数。 */ readonly args: Record<string, unknown>;
+  /** 此调用仍能执行或答复。 */ live(): boolean;
+  /** 将替代建议只附加到本次拒绝的模型结果。 */ deny(text: string): void;
 }
 
-// approve 只收到展示摘要，不携带调用 ID。并行工具不能共享一个“当前命令”槽位。
-const executing = new AsyncLocalStorage<Invocation>();
+interface ActiveInvocation extends ApprovalInvocation {
+  /** 使用该 UI 发起的答复才属于当前执行。 */ readonly ui: ExtensionUIContext;
+}
+const execution = new AsyncLocalStorage<ActiveInvocation>();
 const advice = "\n用户建议：";
 
-/** 只认 SDK 拒绝终态和该终态附带的说明，不把普通失败投影为拒绝。 */
+/** 只认 SDK 拒绝终态和本次拒绝说明，不把执行错误投影为拒绝。 */
 export function isToolDenial(text: string | undefined, name: string): boolean {
   const denial = `Tool call denied by user: ${name}`;
   return text === denial || text?.startsWith(denial + advice) === true;
 }
 
-/** 在当前会话注册的执行入口外关联参数，保留原审批执行器及其接收者。 */
-export function bindApprovalScope(session: AgentSession, names: readonly string[]): void {
-  for (const name of names) {
-    const tool = session.getToolByName(name);
-    if (!tool) continue;
-    const execute = tool.execute;
-    tool.execute = async function (id, args, signal, update, context) {
-      const call: Invocation = { session, id, name, args: args as Record<string, unknown> };
-      try {
-        return await executing.run(call, () => execute.call(this, id, args, signal, update, context));
-      } catch (error) {
-        // 拒绝说明属于这一次工具结果，不能作为新的用户消息插入后续轮次。
-        if (call.alternative && error instanceof Error && isToolDenial(error.message, name)) {
-          throw new Error(error.message + advice + call.alternative);
+/** 同一策略只包裹每个真实实例一次，停用后连迟到的答复也不能复用。 */
+export class ApprovalScope {
+  readonly #bound = new WeakSet<AgentTool>();
+  readonly #edits = new AstEditScope();
+  #session?: AgentSession;
+  #ui?: ExtensionUIContext;
+
+  /** 保存本会话有效执行器并在真正进入 SDK 执行器时关联调用。 */
+  public bind(session: AgentSession, ui: ExtensionUIContext, tools: readonly AgentTool[]): void {
+    this.#session = session;
+    this.#ui = ui;
+    const scope = this;
+    for (const tool of tools) {
+      if (this.#bound.has(tool)) continue;
+      bindCodeToolPolicy(session, tool);
+      this.#bound.add(tool);
+      const execute = tool.execute;
+      if (tool.name === "ast_edit") this.#edits.bind(session);
+      tool.execute = async function (id, args, signal, update, context) {
+        const boundUi = scope.#ui;
+        const sessionId = session.sessionId;
+        const valid = (): boolean => scope.#session === session && scope.#ui === boundUi &&
+          session.sessionId === sessionId && session.getToolByName(tool.name) === tool && !signal?.aborted;
+        if (!boundUi || !valid()) throw new Error(`工具执行实例已经失效：${tool.name}`);
+        let active = true;
+        let alternative: string | undefined;
+        // Eval 工具桥在 SDK 运行时附加此字段，公开 AgentToolContext 没有声明它。
+        const parentId = context && "parentToolCallId" in context && typeof context.parentToolCallId === "string"
+          ? context.parentToolCallId : undefined;
+        const call: ActiveInvocation = {
+          session, ui: boundUi, tool, id, parentId,
+          args: args as Record<string, unknown>,
+          live: () => active && valid(),
+          deny(text) { alternative = text; },
+        };
+        try {
+          return await execution.run(call, async () => {
+            const run = () => execute.call(this, id, args, signal, update, context);
+            if (tool.name === "ast_edit") return scope.#edits.apply(call, run);
+            const result = await run();
+            // SDK 的搜索后端也可能把请求失败作为普通文本结果返回。
+            if (tool.name === "web_search" && result.details?.error) return { ...result, isError: true };
+            return result;
+          });
+        } catch (error) {
+          if (alternative && error instanceof Error && isToolDenial(error.message, tool.name)) {
+            throw new Error(error.message + advice + alternative);
+          }
+          throw error;
+        } finally {
+          active = false;
         }
-        throw error;
-      }
-    };
+      };
+    }
+  }
+
+  /** 撤销旧会话的权限上下文；保留实例包装以拒绝迟到执行。 */
+  public dispose(): void {
+    this.#edits.dispose();
+    this.#session = undefined;
+    this.#ui = undefined;
   }
 }
 
-/** 只在对应调用栈内取原始参数，避免嵌套工具借用外层调用的身份。 */
-export function approvalInvocation(name: string) {
-  const call = executing.getStore();
-  if (!call || call.name !== name) return;
-  const { session, id, args } = call;
-  const cwd = session.sessionManager.getCwd();
-  return {
-    /** 调用标识仅用于归并审批与对应的执行行。 */
-    id, args, cwd,
-    intent: resolveToolCallIntent(session.messages, id),
-    deny(text: string) { call.alternative = text; },
-    // SDK 的工具级 session 会覆盖不同参数；改用同一授权库的独立精确键，命中也只答复 once。
-    exactGrant() {
-      const grants = getApprovalGrants(session.settings.getAgentDir(), session.sessionManager.getSessionId());
-      const operation = name === "bash" ? [args.command, args.pty, args.name, args.ready, args.notify, args.timeout] :
-        name === "eval" ? [args.language, args.code, args.reset, args.timeout] : args;
-      const targets = session.getToolByName(name)?.approvalCacheTargets?.(args);
-      const key = "omp-bot:call:" + createHash("sha256").update(JSON.stringify([cwd, name, operation, targets])).digest("hex");
-      return {
-        approved: grants.present([key]).has(key),
-        remember(always: boolean) { grants.record(key, name, always ? "global" : "session"); },
-      };
-    },
-  };
+/** 只在已有真实调用的栈内读取身份，没有 ID 的嵌套辅助不得借用外层身份。 */
+export function approvalInvocation(name: string, ui?: ExtensionUIContext): ApprovalInvocation | undefined {
+  const call = execution.getStore();
+  if (!call?.id || !call.live() || call.tool.name !== name || (ui && call.ui !== ui)) return;
+  return call;
+}
+
+/** 原生对话中的意图只用于显示，嵌套调用不借用父工具的意图。 */
+export function approvalIntent(call: ApprovalInvocation): string | undefined {
+  return call.parentId ? undefined : resolveToolCallIntent(call.session.messages, call.id);
 }

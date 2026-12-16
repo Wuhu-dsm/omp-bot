@@ -104,13 +104,17 @@ window.ompDockSamples = (() => {
   function example(count) {
     return {
       streaming: true,
+      statusText: "深度思考中… 正在推演帧调度与验证策略",
       queue: queue.slice(0, count).map(([mode, text, files], i) => ({ id: "sample-" + i, kind: "user", mode, text, files })),
       blocks: [
-        { kind: "user", text: "帮我排查 Windows 单文件模式下的租约超时。先复现问题，修复后再跑一遍验证。" },
-        { kind: "text", text: "我会先核对启动顺序，看看租约线程有没有收到第一条消息。" },
+        { kind: "user", text: "帮我排查 Windows 单文件模式下的租约超时，并检查双主题渲染管线切态抖动。" },
+        { kind: "text", text: "已定位到租约注册顺序与离屏纹理切态波动，正在按模块收敛状态更新并复测：" },
+        { kind: "tool", status: "done", name: "Read", arg: "packages/worker/src/worker-host.ts" },
+        { kind: "tool", status: "done", name: "Edit", arg: "renderer/theme/tokens.css", diff: "+18 -6" },
+        { kind: "tool", status: "running", name: "Bash", arg: "bun run verify:m1" },
         { kind: "log", title: "复现租约超时并检查启动顺序", duration: "10.4 秒",
           output: "$ bun run verify:m1\nSession lease claim timed out (10000ms)" },
-        { kind: "text", text: "租约线程在注册监听之前就收到了初始化消息，导致主进程一直等不到回执。\n\n已调整 \`worker-host.ts\` 的注册顺序。接下来需要重新编译，再用 \`verify:m1\` 复测。" },
+        { kind: "text", streaming: true, text: "租约线程在注册监听之前就收到了初始化消息，导致主进程一直等不到回执。\n\n已调整 `worker-host.ts` 的注册顺序，正在同步双主题着色器参数并校验 `verify:m1` 回归结果" },
       ],
     };
   }
