@@ -42,7 +42,7 @@ window.streamMixed = (() => {
     node.innerHTML = `<button class="mixed-title stream-toggle" aria-controls="${id}-list" aria-expanded="false">
       <span></span><strong hidden></strong><time></time>${icon('chevron-right', 15)}</button>
       <div class="mixed-list" id="${id}-list"></div><div class="mixed-thought" hidden>
-      <button class="stream-toggle" aria-expanded="false">思考中 <time></time>${icon('chevron-right', 14)}</button>
+      <button class="stream-toggle" aria-expanded="false"><span></span> <time></time>${icon('chevron-right', 14)}</button>
       <div></div></div>`;
     flow.append(node);
     const head = node.querySelector('.mixed-title');
@@ -84,9 +84,9 @@ window.streamMixed = (() => {
       }
       thought.hidden = !thinking?.text;
       if (thinking?.text) {
-        toggle.hidden = Boolean(thinking.heading);
+        toggle.querySelector('span').textContent = title;
         body.textContent = thinking.text;
-        body.hidden = !toggle.hidden && toggle.getAttribute('aria-expanded') !== 'true';
+        body.hidden = toggle.getAttribute('aria-expanded') !== 'true';
       }
     }
     function think(event) {
@@ -99,7 +99,7 @@ window.streamMixed = (() => {
       tick(elapsed) {
         const value = seconds(elapsed);
         if (clock.textContent !== value) clock.textContent = value;
-        if (thinking && !thought.hidden && !toggle.hidden) {
+        if (thinking && !thought.hidden) {
           const time = toggle.querySelector('time');
           const duration = seconds(elapsed - thinking.at);
           if (time.textContent !== duration) time.textContent = duration;

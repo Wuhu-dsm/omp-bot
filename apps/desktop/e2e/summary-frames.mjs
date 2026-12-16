@@ -18,8 +18,9 @@ const files = {
 };
 const [checklist, notes, runbook] = Object.keys(files);
 const summaryTitle = '交付范围已确认。';
-const summaryBody = ['已读取交付清单和复核说明。接下来核对本地运行环境，并保留两次检查的结果。',
-  ...Array.from({ length: 10 }, (_, i) => `第 ${i + 1} 项：核对交付记录与运行约定。`)].join('\n');
+const summaryLead = '已读取交付清单和复核说明。接下来核对本地运行环境，并保留两次检查的结果。';
+const summaryTail = Array.from({ length: 10 }, (_, i) => `\n第 ${i + 1} 项：核对交付记录与运行约定。`).join('');
+const summaryBody = summaryLead + summaryTail;
 const firstProse = '交付范围与说明一致。接下来检查本地运行状态。';
 const finalProse = '本地检查重试通过，原失败记录仍可回看。';
 const failIntent = '检查本地运行状态';
@@ -77,7 +78,7 @@ async function checkKeyboard(page, group, wide) {
 /** 按节点状态推进各帧，不靠固定延时或注入会话数据。 */
 async function capture(win, name, size, gates) {
   const { page, shot, events } = win;
-  const { publish, prose, mixed, answer } = gates;
+  const { publish, more, prose, mixed, answer } = gates;
   const turn = page.locator(latest);
   const groups = turn.locator(groupSelector);
   const first = groups.first();
@@ -109,11 +110,24 @@ async function capture(win, name, size, gates) {
   publish.resolve();
   await firstTitle.getByText(summaryTitle, { exact: true }).waitFor();
   const body = summary.getByRole('region', { name: '思考摘要' });
+  const toggle = summary.locator('.stream-thinking');
+  await toggle.waitFor();
+  assert.equal(await toggle.locator('span').innerText(), summaryTitle);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.ok(await body.isHidden());
+  await frame('summary-collapsed');
+  if (more) {
+    const dots = toggle.locator('.omp-think-dots');
+    await dots.waitFor();
+    more.resolve(summaryTail);
+    await dots.waitFor({ state: 'detached' });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.ok(await body.isHidden());
+  }
+  await toggle.press('Enter');
   await body.filter({ hasText: summaryBody }).waitFor();
   assert.equal(await first.getAttribute('data-group'), groupId);
   assert.equal(await body.textContent(), summaryBody);
-  const toggle = summary.locator('.stream-thinking');
-  assert.equal(await toggle.locator('span').innerText(), summaryTitle);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   assert.ok(await body.evaluate(el => el.clientHeight < el.scrollHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 1));
   await body.press('Home');
@@ -252,12 +266,14 @@ export async function summaryFrames() {
           writeFile(join(workspace, file), content))]);
         const gates = Object.fromEntries(['publish', 'prose', 'mixed', 'answer'].map(key => [key, Promise.withResolvers()]));
         const streamed = theme === 'dark';
+        if (streamed) gates.more = Promise.withResolvers();
+        const firstDelta = `${summaryTitle}\n\n${summaryLead}`;
         provider.queue.push(
           [read(checklist, '读取交付清单')],
           [read(notes, '查看复核说明')],
           // SDK 可在重试前缓冲开始帧。首个 reasoning 项没有可显示文字，后续项才发布摘要。
           [{ text: ' ' }, { summary: '' }, { summary: `${summaryTitle}\n\n${summaryBody}`, open: gates.publish.promise, after: gates.prose.promise,
-            summaryDeltas: streamed ? [`${summaryTitle}\n\n`, summaryBody] : undefined },
+            summaryDeltas: streamed ? [firstDelta, gates.more.promise] : undefined },
           { text: firstProse, after: gates.mixed.promise }, read(runbook, '查看运行约定')],
           [bash("printf '本地检查失败\\n'; exit 7", failIntent)],
           [bash("printf '本地检查通过\\n'", retryIntent)],
@@ -273,7 +289,7 @@ export async function summaryFrames() {
           await page.locator(`html[data-theme=${theme}]`).waitFor({ state: 'attached' });
           assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
           await capture(win, name, size, gates);
-          assert.deepEqual(provider.sentDeltas.splice(0), streamed ? [`${summaryTitle}\n\n`, summaryBody] : []);
+          assert.deepEqual(provider.sentDeltas.splice(0), streamed ? [firstDelta, summaryTail] : []);
           if (streamed && size.width === 680) await growingHeading(page, provider);
           assert.equal(provider.queue.length, 0);
           await win.close();

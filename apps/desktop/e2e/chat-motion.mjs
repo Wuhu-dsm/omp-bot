@@ -6,8 +6,12 @@ import { send, settled } from './desktop.mjs';
 
 /** 第一行标题统一弱化灰字与常规字重；进行中一律流光扫光，秒数与箭头紧贴标题。 */
 export async function checkTitleMotion(title, { active, playing = true, reduced = false }) {
-  const info = await title.evaluate(el => {
+  const info = await title.evaluate(async el => {
     const span = el.querySelector('span');
+    // 切换减少动态效果时仍有极短的颜色过渡，读取流光退出后的实际文字颜色。
+    for (const animation of span.getAnimations()) {
+      if (animation instanceof CSSTransition && animation.transitionProperty === 'color') await animation.finished;
+    }
     const time = el.querySelector('time');
     const chevron = el.querySelector('svg');
     const stage = el.closest('.desktop-stream');
@@ -23,6 +27,7 @@ export async function checkTitleMotion(title, { active, playing = true, reduced 
     const gap = tail ? tail.getBoundingClientRect().left - spanRect.right : 0;
     return {
       dataActive: el.dataset.active ?? null,
+      headerDots: el.matches('.mixed-title') && !!el.querySelector('.omp-think-dots'),
       fontWeight: style.fontWeight,
       animationName: style.animationName,
       color: style.color,
@@ -32,6 +37,7 @@ export async function checkTitleMotion(title, { active, playing = true, reduced 
     };
   });
   assert.equal(info.fontWeight, '400');
+  assert.equal(info.headerDots, false, '第一行组头不显示三色点');
   assert.equal(info.dataActive, active ? 'true' : null);
   assert.ok(info.gap < 120, `秒数或箭头未紧贴标题，间距=${info.gap}`);
   if (active && playing && !reduced) {
@@ -213,10 +219,10 @@ export async function markdownFrames(win, provider) {
   provider.queue.push({ waitFor: wait.promise, parts: gates.map(g => g.promise), hold: true });
   await send(page, '把目录检查结果整理成一份简短说明，列出复核步骤。');
   const waiting = turn.locator('.stream-waiting');
-  await checkDots(waiting);
+  await checkTitleMotion(waiting, { active: true });
   await shot('waiting');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await checkDots(waiting, true);
+  await checkTitleMotion(waiting, { active: true, reduced: true });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   wait.resolve();
   // 只观测计算后的空内容伪元素，不能让两个重叠光标或围栏外的光标漏检。

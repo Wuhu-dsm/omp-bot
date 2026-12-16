@@ -12,11 +12,7 @@ export interface TurnViewState {
   /** 已结束轮次的执行记录是否可见。 */ historyOpen: boolean;
   /** 由用户明确设置过的组开合状态。 */ groups: Map<string, boolean>;
   /** 上翻检查时保留组内阅读位置；贴底时不用记。 */ offsets: Map<string, number>;
-  /** 仅记住当前思考段的手动选择，不保留文字。 */
-  thought?: {
-    /** 本段标识。 */ key: string;
-    /** 是否展开。 */ open: boolean;
-  };
+  /** 仅记住手动展开的思考段标识，不保留文字。 */ openThoughtKey?: string;
   /** 显式修改的工具详情展开状态。 */ disclosures: Map<string, boolean>;
   /** 本窗口内曾经实时渲染，保留 Markdown 的增量节点结构。 */ live: boolean;
 }
@@ -79,16 +75,14 @@ function ThoughtRow({ thought, title, body, clipped, memory }: {
 }) {
   const id = useId();
   const key = `${thought.id}:${thought.started}`;
-  const [choice, setChoice] = useState(memory.thought?.key === key ? memory.thought.open : undefined);
-  // 摘要标记可能在末帧才到达，不能覆盖用户已经做出的选择。
-  const open = choice ?? Boolean(thought.summary && body);
+  const [open, setOpen] = useState(memory.openThoughtKey === key);
   const active = thought.ended === undefined;
   return <div className={thought.summary ? 'mixed-thought mixed-summary' : 'mixed-thought'}>
     <button type="button" className={body ? 'stream-thinking stream-toggle' : 'stream-toggle'}
       data-active={body && active ? 'true' : undefined} title={title}
       aria-expanded={open} aria-controls={id} onClick={() => {
-        memory.thought = { key, open: !open };
-        setChoice(!open);
+        memory.openThoughtKey = open ? undefined : key;
+        setOpen(!open);
       }}>
       {body ? <><span>{title}</span>{active && prismDots}
         <Clock start={thought.started} end={thought.ended} /></> : open ? '收起标题' : '展开完整标题'}
@@ -176,7 +170,7 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
     return () => observer.disconnect();
   }, [summary?.heading]);
 
-  const heading = <>{active && prismDots}<span ref={label}>{title}</span>{active && <Clock start={started} />}
+  const heading = <><span ref={label}>{title}</span>{active && <Clock start={started} />}
     {failures > 0 && <strong>{failures} 次失败</strong>}</>;
   return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
     {id ? <Tooltip text={path || title}>

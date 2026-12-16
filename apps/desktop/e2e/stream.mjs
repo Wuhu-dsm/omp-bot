@@ -101,7 +101,6 @@ async function active(win) {
   assert.equal(await waiting.count(), 0);
   await turn.locator('.stream-preparing').waitFor({ timeout: 3000 });
   assert.equal(events.filter(e => e.event?.type === 'tool_start').length, 0);
-  await checkDots(turn.locator('.stream-preparing'));
   await checkTitleMotion(turn.locator('.stream-preparing'), { active: true });
   assert.equal(await turn.locator('.desktop-markdown[data-streaming]').count(), 0);
   await shot('preparing');
@@ -114,7 +113,6 @@ async function active(win) {
   await checkTimer(title.locator('span'));
   assert.equal(await title.locator('time').count(), 1);
   assert.equal(await thinking.locator('time').count(), 1);
-  await checkDots(title);
   await checkTitleMotion(title, { active: true });
   await checkDots(thinking);
   await page.emulateMedia({ reducedMotion: 'reduce' });
