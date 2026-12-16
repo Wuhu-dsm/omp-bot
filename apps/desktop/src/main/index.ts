@@ -15,6 +15,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'omp-page', privileges: { standa
 
 async function start() {
   await app.whenReady();
+  const appIcon = join(app.getAppPath(), 'assets', 'omp-bot.ico');
   const agentDir = process.env.OMP_BOT_AGENT_DIR || join(homedir(), '.omp', 'agent');
   const executable = process.platform === 'win32' ? 'omp-bot-worker.exe' : 'omp-bot-worker';
   const workerExecutable = resolve(app.getAppPath(), '../../dist/worker', executable);
@@ -24,6 +25,7 @@ async function start() {
   if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId(process.execPath);
   const win = new BrowserWindow({
     title: 'omp-bot', width: 1392, height: 900, minWidth: 320, minHeight: 420,
+    icon: appIcon,
     frame: false, show: false, focusable: !hidden, skipTaskbar: hidden, backgroundColor: '#070708',
     webPreferences: {
       // 仅隐藏原生窗口时 Chromium 仍会降到每秒一帧，离屏渲染才能正常采集过渡与流式状态。
