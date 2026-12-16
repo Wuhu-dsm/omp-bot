@@ -3,9 +3,10 @@ import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcri
 import { cfgToolsApprovalMode, cfgToolsIntentTracing } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import type { SessionPromptParams } from "@omp-bot/protocol";
 import { bindApprovalScope } from "./approval-scope.ts";
+import { IMAGE_TOOL_NAME } from "./image-generation.ts";
 
-/** 桌面只对本地工具开放能力，不引入项目扩展或外部工具。 */
-export const DESKTOP_TOOLS = ["read", "grep", "find", "ls", "ask", "write", "edit", "bash", "eval", "todo"];
+/** 只开放桌面明确支持的 SDK 工具，不发现项目扩展或外部工具。 */
+export const DESKTOP_TOOLS = ["read", "grep", "find", "ls", "ask", "write", "edit", "bash", "eval", "todo", IMAGE_TOOL_NAME];
 
 type Permission = NonNullable<SessionPromptParams["permission"]>;
 

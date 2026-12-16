@@ -8,9 +8,16 @@ import { parse } from 'yaml';
 import type { ModelSummary } from '@omp-bot/protocol';
 import type { Repository } from '../shared/desktop';
 
+interface CatalogModel extends ModelSummary {
+  /** SDK 目录中的模型用途，旧聊天条目未标明。 */
+  kind?: string;
+  /** 可覆盖供应商默认接口。 */
+  api?: string;
+}
+
 interface Provider {
   /** 用户显式配置的模型。 */
-  models?: ModelSummary[];
+  models?: CatalogModel[];
 }
 
 /** 合并已配置提供商的最近缓存及显式条目，绝不触发在线刷新。 */
@@ -26,9 +33,14 @@ export function coldModels(agentDir: string): ModelSummary[] {
     const models = new Map<string, ModelSummary>();
     for (const [provider, config] of Object.entries(providers)) {
       const row = latest?.get(provider, provider);
-      const cached: ModelSummary[] = row ? JSON.parse(String(row.models)) : [];
+      const cached: CatalogModel[] = row ? JSON.parse(String(row.models)) : [];
       for (const m of cached.concat(config.models ?? [])) {
         const key = `${provider}/${m.id}`;
+        // 图片模型由 SDK 的 image 角色挑选，不能当成首轮对话模型。
+        if (m.kind === 'image' || m.api === 'openai-images') {
+          models.delete(key);
+          continue;
+        }
         const prior = models.get(key);
         models.set(key, {
           provider, id: m.id, name: m.name || prior?.name || m.id,

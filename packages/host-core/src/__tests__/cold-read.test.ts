@@ -5,6 +5,29 @@ import * as path from "node:path";
 import { ColdReadService } from "../cold-read.ts";
 
 describe("ColdReadService 冷态历史读取与精准检索", () => {
+  it("旧版 Read 只按同轮调用 ID 恢复已有图片，不跨轮套用或暴露原始消息", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-read-image-"));
+    try {
+      const file = path.join(root, "read.jsonl");
+      const ref = `blob:sha256:${"a".repeat(64)}`;
+      const turn = (id: string) => [
+        { type: "message", id, message: { role: "user", content: "查看" } },
+        ...(id === "first" ? [{ type: "message", message: { role: "toolResult", toolCallId: "r", toolName: "read",
+          content: [{ type: "text", text: "不展示的原始消息" }, { type: "image", data: ref, mimeType: "image/png" }] } }] : []),
+        { type: "custom", customType: "omp-bot.turn.v1", data: { anchorId: id, activities: [
+          { event: { type: "tool_end", toolCallId: "r", toolName: "read", payload: { text: "图片" } } },
+        ] } },
+      ];
+      await fs.writeFile(file, [...turn("first"), ...turn("second")].map(line => JSON.stringify(line)).join("\n"));
+      const entries = await new ColdReadService(root).readTranscript(file);
+      expect(entries.map(entry => entry.recording?.activities[0].event?.payload)).toEqual([
+        { text: "图片", image: { ref, mimeType: "image/png" } }, { text: "图片" },
+      ]);
+      expect(JSON.stringify(entries)).not.toContain("不展示的原始消息");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
   it("应正确解析 v3 title 槽与 title_change、忽略子代理嵌套目录并精准命中中英文检索", async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cold-test-"));
     try {

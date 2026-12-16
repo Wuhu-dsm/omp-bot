@@ -123,6 +123,18 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         if (event.type === 'tool_end') {
           tool.status = event.isError ? 'error' : 'success';
           tool.ended = now;
+          if (!event.isError && data?.generatedImages) tool.generatedImages = data.generatedImages;
+          // 新旧记录均按同一入口打开。没有可核验的全文时只展示这次调用实际留下的结果。
+          if (!tool.snapshot && tool.name.toLowerCase() === 'read') {
+            const path = data?.readPath ?? tool.args.path ?? tool.args.file_path ?? tool.args.filePath;
+            if (typeof path === 'string' && path) {
+              tool.snapshot = { path, text: tool.output, result: true };
+              if (!event.isError) {
+                tool.snapshot.image = data?.image;
+                tool.snapshot.rangeIssue = data?.rangeIssue;
+              }
+            }
+          }
         }
         blocks[index] = { kind: 'tool', tool };
         break;

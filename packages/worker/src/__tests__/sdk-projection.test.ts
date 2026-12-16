@@ -132,7 +132,25 @@ describe("SDK 桌面投影", () => {
     } } };
     expect(events.map(page)?.payload).toMatchObject({ snapshot: { path, start: 2, end: 2 } });
     writeFileSync(path, "甲\n另一版\n末行\n");
-    expect(events.map(readEvent)?.payload).not.toHaveProperty("snapshot");
+    const changed = events.map(readEvent)?.payload;
+    expect(changed).not.toHaveProperty("snapshot");
+    expect(changed).toMatchObject({ rangeIssue: "unverified", text: "新文" });
+  }));
+
+  it("全文上限含边界，超限提示与明确的摘要区分", () => inTemp(cwd => {
+    const path = join(cwd, "large.txt");
+    const events = new SessionEvents(cwd);
+    const limit = 256 * 1024;
+    const read = (fileSize: number, summary = false) => events.map({
+      type: "tool_execution_end", toolName: "read", toolCallId: "r",
+      result: { details: { resolvedPath: path, fileSize, displayContent: { text: "A", startLine: 1 },
+        summary: summary ? { lines: 1, elidedSpans: 1, elidedLines: 1 } : undefined } },
+    })?.payload;
+    writeFileSync(path, "A\n" + "B".repeat(limit - 2));
+    expect(read(limit)).toMatchObject({ snapshot: { path, start: 1, end: 1 } });
+    writeFileSync(path, "A\n" + "B".repeat(limit - 1));
+    expect(read(limit + 1)).toMatchObject({ rangeIssue: { limitBytes: limit }, text: "A" });
+    expect(read(limit + 1, true)).toMatchObject({ rangeIssue: "summary" });
   }));
 
   it("运行恢复不重复开启对话，工具参数中的凭证不会进入管道", async () => {

@@ -51,7 +51,8 @@ export function approvalInvocation(name: string) {
   const { session, id, args } = call;
   const cwd = session.sessionManager.getCwd();
   return {
-    args, cwd,
+    /** 调用标识仅用于归并审批与对应的执行行。 */
+    id, args, cwd,
     intent: resolveToolCallIntent(session.messages, id),
     deny(text: string) { call.alternative = text; },
     // SDK 的工具级 session 会覆盖不同参数；改用同一授权库的独立精确键，命中也只答复 once。

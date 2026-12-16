@@ -5,6 +5,7 @@ import { DesktopRecording, branchSession } from "./desktop-history.ts";
 import {
   ModelRegistry,
   SessionManager,
+  Settings,
   VERSION as OMP_VERSION,
   createAgentSession,
   discoverAuthStorage,
@@ -22,6 +23,7 @@ import type { AdapterConfig, SdkSessionController } from "./sdk-types.ts";
 import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText, SessionEvents } from "./session-events.ts";
 import { bindRunnerUi, DESKTOP_TOOLS, SessionToolPolicy } from "./session-tools.ts";
+import { desktopImageTool, IMAGE_TOOL_NAME } from "./image-generation.ts";
 
 /** 桌面档位映射到 SDK 使用的 Effort 品牌类型。 */
 const THINKING_LEVELS = {
@@ -127,7 +129,11 @@ export class OmpSdkAdapter implements SdkSessionController {
         : SessionManager.create(this.config.cwd, sessionDir);
     }
 
+    const defaults = await Settings.init({ cwd: this.config.cwd, agentDir: this.config.agentDir });
+    const settings = await defaults.cloneForCwd(this.config.cwd);
+    const imageTool = desktopImageTool(settings);
     const created = await createAgentSession({
+      settings,
       cwd: this.config.cwd,
       agentDir: this.config.agentDir,
       authStorage,
@@ -138,8 +144,11 @@ export class OmpSdkAdapter implements SdkSessionController {
       hasUI: true,
       enableMCP: false,
       enableLsp: false,
-      toolNames: DESKTOP_TOOLS,
+      toolNames: imageTool ? DESKTOP_TOOLS : DESKTOP_TOOLS.filter(name => name !== IMAGE_TOOL_NAME),
       restrictToolNames: true,
+      // SDK 的设置驱动注册在受限会话不运行，只通过显式入口加入原生生图工具。
+      allowRestrictedCustomTools: imageTool !== undefined,
+      customTools: imageTool && [imageTool],
       autoApprove: false,
       disableModelFallback: true,
       disableServerSideFallback: true,

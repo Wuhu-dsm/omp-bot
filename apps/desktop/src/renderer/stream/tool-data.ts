@@ -32,6 +32,14 @@ export function toolInfo(tool: Tool) {
   return { name, state, verb, path, input, detail: detail || tool.name };
 }
 
+/** 文件行、悬停说明和右侧预览共用同一份读取原因，不从文件名或当前磁盘反推。 */
+export function readRangeHint(issue: Snapshot['rangeIssue']) {
+  if (!issue) return;
+  if (issue === 'summary') return { label: '仅摘要', detail: '本次只返回了摘要，无法定位原文行号。' };
+  if (issue === 'unverified') return { label: '行号未核实', detail: '未能核对原文，无法定位行号。' };
+  return { label: '超出快照上限', detail: `文件超过 ${issue.limitBytes / 1024} KiB，未保存全文，无法定位行号。` };
+}
+
 /** 计时始终由事件真实时间戳计算。 */
 export function elapsed(start: number, end: number) {
   return `${(Math.max(0, end - start) / 1000).toFixed(1)} 秒`;

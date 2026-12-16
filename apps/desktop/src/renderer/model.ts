@@ -1,5 +1,5 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
-import type { AnswerRow, ModelSummary, SessionInitParams, SessionPromptParams, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
+import type { AnswerRow, ModelSummary, SessionInitParams, SessionPromptParams, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
@@ -26,12 +26,12 @@ export interface Pending extends Draft {
   /** 本地未交付消息标识。 */ id: string;
   /** 投递策略。 */ mode: Mode;
 }
-export interface Snapshot {
-  /** 工具返回的文件路径。 */ path: string;
-  /** 操作之后或读取时的内容。 */ text: string;
-  /** 修改前内容，仅变更时存在。 */ before?: string;
-  /** 读取起始行。 */ start?: number;
-  /** 读取结束行。 */ end?: number;
+/** 与完整原文区分：读取结果可能只有摘要、图片或错误说明。 */
+export interface Snapshot extends ToolSnapshot {
+  /** 展示实际工具结果，不添加源文件行号。 */ result?: true;
+  /** 按需打开的图片快照。 */ image?: ToolEventPayload['image'];
+  /** 读取时未能定位原文行号的原因。 */ rangeIssue?: ToolEventPayload['rangeIssue'];
+  /** 打开生成图时复用已加载的图像；仅当前预览持有，不写入轮次。 */ generatedSrc?: string;
 }
 export interface Tool {
   /** 调用标识。 */ id: string;
@@ -43,6 +43,7 @@ export interface Tool {
   /** 结束时间。 */ ended?: number;
   /** 实际退出码。 */ exitCode?: number;
   /** 文件操作快照。 */ snapshot?: Snapshot;
+  /** 生图结果按原顺序显示，正文和历史都只存引用。 */ generatedImages?: ToolEventPayload['generatedImages'];
 }
 export type Answer = AnswerRow;
 export type Block =

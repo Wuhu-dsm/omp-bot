@@ -2,10 +2,12 @@
 import type { ExtensionApprovalAnswer, ExtensionApprovalPrompt } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import type { UiRequestBody, UiResponseBody } from "@omp-bot/protocol";
 import { approvalInvocation } from "./approval-scope.ts";
+import { imageDimensions, IMAGE_TOOL_NAME } from "./image-generation.ts";
 
 const actions: Record<string, string> = {
   bash: "运行这条命令", eval: "执行这段代码", read: "读取文件", write: "写入文件", edit: "编辑文件",
   grep: "搜索内容", find: "查找文件", ls: "列出目录", ask: "提问", todo: "更新任务",
+  [IMAGE_TOOL_NAME]: "生成图片",
 };
 const fields: Record<string, string> = {
   Reason: "原因", Path: "路径", File: "文件", Content: "写入内容",
@@ -30,6 +32,16 @@ function details(full: string, offersFolder: boolean): string {
     .replace(/^\n/, "");
 }
 
+/** 生图审批说明是否使用参考图，不传供应商请求参数、提示词原文或图片路径。 */
+function imageApprovalDetails(args?: Record<string, unknown>): string {
+  const { aspect_ratio, image_size } = imageDimensions(args);
+  const lines: string[] = [];
+  if (aspect_ratio) lines.push(`画幅：${aspect_ratio}`);
+  if (image_size) lines.push(`尺寸：${image_size}`);
+  if (Array.isArray(args?.input) && args.input.length) lines.push(`使用 ${args.input.length} 张参考图`);
+  return lines.join("\n");
+}
+
 /** 普通文件使用 SDK 的原生精确目标；命令、代码和目录操作只能记住本次调用。 */
 export async function approveTool(
   prompt: ExtensionApprovalPrompt,
@@ -45,18 +57,20 @@ export async function approveTool(
   if (exact?.approved) return "once";
 
   const scopes = file || exact ? regular : perCall;
-  const text = details(sanitize(prompt.full), !!prompt.grants?.some(grant => grant.scope === "folder"));
   const args = call?.args;
+  const isImage = name === IMAGE_TOOL_NAME;
+  const text = isImage ? imageApprovalDetails(args) : details(sanitize(prompt.full), !!prompt.grants?.some(grant => grant.scope === "folder"));
   const command = name === "bash" ? (typeof args?.command === "string" ? sanitize(args.command) : /^命令：(.+)$/s.exec(text)?.[1]) : undefined;
-  const message = command && text === `命令：${command}` ? undefined : text;
-  const intent = call?.intent && /\p{Script=Han}/u.test(call.intent) ? sanitize(call.intent).replace(/[？?。]$/, "") : undefined;
+  const message = !text || (command && text === `命令：${command}`) ? undefined : text;
+  const intent = !isImage && call?.intent && /\p{Script=Han}/u.test(call.intent) ? sanitize(call.intent).replace(/[？?。]$/, "") : undefined;
   const action = actions[name] ?? (name ? `使用工具 ${sanitize(name)}` : "执行此操作");
-  const path = typeof args?.path === "string" ? sanitize(args.path) : /^(?:路径|文件)：([^\n]+)/.exec(text)?.[1];
+  const path = isImage ? undefined : typeof args?.path === "string" ? sanitize(args.path) : /^(?:路径|文件)：([^\n]+)/.exec(text)?.[1];
   const target = command ?? path ?? (name === "eval" && typeof args?.code === "string"
     ? `${args.language === "py" ? "Python" : "JavaScript"}：${sanitize(args.code)}` : action);
   const response = await send({
     method: "select", title: `允许${intent || action}？`, message, options: scopes.map(scope => labels[scope]),
-    meta: { approval: true, toolName: name, command, target, cwd: call && sanitize(call.cwd), scopes, alternative: true },
+    meta: { approval: true, toolName: name, toolCallId: call?.id, command, target,
+      cwd: !isImage && call ? sanitize(call.cwd) : undefined, scopes, alternative: true },
   }, signal);
   if (response.cancelled || signal?.aborted) return "deny";
   const choice = scopes.find(scope => labels[scope] === response.value);

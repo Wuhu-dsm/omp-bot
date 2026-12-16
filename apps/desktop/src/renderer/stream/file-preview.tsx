@@ -7,8 +7,10 @@ import { fileInfo } from '../components/markdown/syntax';
 import { Tooltip } from '../components/ui';
 import { FileMark } from './file-mark';
 import { PreviewCode, previewText } from './preview-code';
+import { ReadResult } from './read-result';
+import { SaveImage } from './generated-image';
 import { forgetPreviewOrigin, hasPreviewOrigin, restorePreviewFocus } from './preview-origin';
-import { snapshotDiff } from './tool-data';
+import { readRangeHint, snapshotDiff } from './tool-data';
 
 const compactWidth = 800;
 const minPane = 380;
@@ -56,6 +58,8 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
   const change = snapshot.before === undefined ? undefined : snapshotDiff(snapshot);
   const { name, directory, language } = fileInfo(snapshot.path);
   const line = snapshot.start;
+  const hint = readRangeHint(snapshot.rangeIssue);
+  const showCode = !snapshot.image && (!snapshot.result || snapshot.text);
   const range = line === undefined ? undefined : `第 ${line}${snapshot.end !== undefined && snapshot.end !== line ? `–${snapshot.end}` : ''} 行`;
 
   useLayoutEffect(() => {
@@ -74,7 +78,8 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
     const element = panel.current;
     const layout = element?.parentElement?.querySelector<HTMLElement>('.m2-chat-layout');
     if (!overlay || !layout || !element) return;
-    if (layout.contains(document.activeElement)) element.querySelector<HTMLElement>('.pv-close')?.focus({ preventScroll: true });
+    // 聚焦内容可直接滚动；聚焦关闭按钮会弹出提示层，截走第一次 Esc。
+    if (layout.contains(document.activeElement)) element.querySelector<HTMLElement>('.pv-code, .pv-result')?.focus({ preventScroll: true });
     layout.inert = true;
     return () => { layout.inert = false; };
   }, [overlay]);
@@ -82,7 +87,7 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
   useEffect(() => {
     const element = panel.current;
     if (!hasPreviewOrigin(snapshot) && !element?.contains(document.activeElement)) {
-      element?.querySelector<HTMLElement>('.pv-code')?.focus({ preventScroll: true });
+      element?.querySelector<HTMLElement>('.pv-code, .pv-result')?.focus({ preventScroll: true });
     }
     return () => forgetPreviewOrigin(snapshot);
   }, [snapshot]);
@@ -138,8 +143,12 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
           <Directory directory={directory} chatId={chatId} /><FileMark language={language} /><strong>{name}</strong>
         </div>
         <div className="pv-actions">
-          <PreviewAction label="自动换行" action="wrap" pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={15} /></PreviewAction>
-          <CopyButton label={diff ? '复制差异' : '复制文件内容'} text={() => previewText(snapshot, diff)} className="tool-icon" kind="preview" />
+          {showCode && <>
+            <PreviewAction label="自动换行" action="wrap" pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={15} /></PreviewAction>
+            <CopyButton label={diff ? '复制差异' : snapshot.result ? '复制读取结果' : '复制文件内容'}
+              text={() => previewText(snapshot, diff)} className="tool-icon" kind="preview" />
+          </>}
+          {snapshot.generatedSrc && snapshot.image && <SaveImage reference={snapshot.image.ref} />}
           <PreviewAction label={expanded ? '恢复分栏' : '展开预览'} action="expand" hidden={compact}
             pressed={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</PreviewAction>
           <PreviewAction label="关闭预览" action="close" onClick={close}><X size={15} /></PreviewAction>
@@ -154,13 +163,15 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
           <div className="pv-stats" aria-label={`新增 ${change.added} 行，删除 ${change.removed} 行`}>
             <span className="tool-add">+{change.added}</span><span className="tool-remove">-{change.removed}</span>
           </div>
-        </> : <span>{range ? '读取范围' : '文件快照'}</span>}
+        </> : <span>{range ? '读取范围' : snapshot.image ? '图片快照' : snapshot.result ? '读取结果' : '文件快照'}</span>}
+        {hint && <span className="pv-range-note">{hint.detail}</span>}
         {(range || (diff && change && (change.added > 0 || change.removed > 0))) && <button type="button" className="pv-jump"
           onClick={() => setJump(n => n + 1)} title={range ? `定位到${range}` : '定位到本次变更'}>
           <LocateFixed size={14} />{range ?? '定位到变更'}
         </button>}
       </div>
-      <PreviewCode snapshot={snapshot} diff={diff} name={name} language={language} wrap={wrap} jump={jump} />
+      {snapshot.result ? <ReadResult snapshot={snapshot} name={name} wrap={wrap} />
+        : <PreviewCode snapshot={snapshot} diff={diff} name={name} language={language} wrap={wrap} jump={jump} />}
     </aside>
   </>;
 }

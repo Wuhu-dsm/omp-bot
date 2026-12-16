@@ -5,8 +5,9 @@ import {
   redactSensitiveCredentials, withCredentialRedaction,
 } from "@oh-my-pi/pi-ai/providers/transform-messages";
 import type { EventBody, MessageEndPayload, ToolEventPayload } from "@omp-bot/protocol";
-import { captureWrite, projectSnapshot, type WriteBaseline } from "./tool-snapshot.ts";
+import { captureWrite, projectReadResult, projectSnapshot, type WriteBaseline } from "./tool-snapshot.ts";
 import { isToolDenial } from "./approval-scope.ts";
+import { generatedImageRefs, imageDimensions, IMAGE_GENERATION_FAILED, IMAGE_TOOL_NAME } from "./image-generation.ts";
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
@@ -138,6 +139,9 @@ export class SessionEvents {
       }
       case "tool_execution_start": {
         const { toolCallId, toolName, args } = raw;
+        if (toolName === IMAGE_TOOL_NAME) {
+          return { type: "tool_start", toolCallId, toolName, payload: imageDimensions(args) };
+        }
         const obfuscator = this.session?.obfuscator;
         const fields = object(args);
         const safeArgs = fields && obfuscator ? obfuscateToolArguments(obfuscator, fields) : args;
@@ -150,13 +154,24 @@ export class SessionEvents {
       }
       case "tool_execution_update": {
         const { toolCallId, toolName, partialResult } = raw;
+        // 生图工具没有可报告的进度，不把部分结果误作用户可见输出。
+        if (toolName === IMAGE_TOOL_NAME) return undefined;
         return { type: "tool_update", toolCallId, toolName, payload: toolOutput(partialResult, toolName, sanitize) };
       }
       case "tool_execution_end": {
         const { toolCallId, toolName, result } = raw;
-        const isError = raw.isError === true || object(result)?.isError === true;
+        const sdkResult = object(result);
+        const isError = raw.isError === true || sdkResult?.isError === true;
+        if (toolName === IMAGE_TOOL_NAME) {
+          const event = { type: "tool_end", toolCallId, toolName, isError } as const;
+          if (!isError) return { ...event, payload: { generatedImages: generatedImageRefs(sdkResult?.content, this.session) } };
+          const output = textContent(sdkResult?.content) ?? (typeof result === "string" ? result : undefined);
+          if (isToolDenial(output, toolName)) return { ...event, payload: { denied: true } };
+          const cancelled = output?.startsWith("Aborted: ") || object(sdkResult?.details)?.source === "interrupt_skipped";
+          return { ...event, payload: { text: cancelled ? "已停止生成图片" : IMAGE_GENERATION_FAILED } };
+        }
         const payload = toolOutput(result, toolName, sanitize);
-        const snapshot = !isError && projectSnapshot(toolName, object(result)?.details, this.writes.get(toolCallId));
+        const snapshot = !isError && projectSnapshot(toolName, sdkResult?.details, this.writes.get(toolCallId));
         this.writes.delete(toolCallId);
         // SDK 在实际执行前以此错误结束未通过审批的调用。只投影终态，不据此授权。
         if (isError && isToolDenial(payload.text, toolName)) {
@@ -166,6 +181,9 @@ export class SessionEvents {
           ...snapshot, path: sanitize(snapshot.path), text: sanitize(snapshot.text),
           before: snapshot.before === undefined ? undefined : sanitize(snapshot.before),
         };
+        if (!isError && !snapshot && toolName === "read" && result) {
+          projectReadResult(payload, result, this.session, sanitize);
+        }
         return { type: "tool_end", toolCallId, toolName, payload, isError };
       }
       case "auto_retry_start":

@@ -6,6 +6,7 @@ import { HostError, type HostControlFacade } from '@omp-bot/host-core';
 import type { Desktop, Preferences, Registration } from '../shared/desktop';
 import { coldModels, repository } from './catalog';
 import { openPreferences } from './preferences';
+import { PreviewImages } from './preview-images';
 import { sampleResources } from './resources';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
@@ -21,6 +22,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
   const directories = new Set([process.cwd(), ...prefs.current.workspaces]);
   const sessions = new Map<string, string>();
+  const images = new PreviewImages(agentDir);
   const awaiting = new Map<string, { tabId: string; epoch: number }>();
   // 无项目不是启动目录的别名。以应用数据目录中的独立子目录承接相对路径，退出不删用户文件。
   const scratch = join(app.getPath('userData'), 'workspaces');
@@ -95,8 +97,24 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         .map(hit => ({ ...hit, session: displayProject(hit.session) })),
       readTranscript: async path => {
         if (!sessions.has(path)) throw new Error('该会话不在本地历史中');
-        return host.readColdTranscript(path);
+        const entries = await host.readColdTranscript(path);
+        for (const entry of entries) {
+          if (!entry.recording) continue;
+          for (const item of entry.recording.activities) if (item.event) images.record(item.event);
+        }
+        return entries;
       },
+      readImage: ref => images.load(ref),
+      saveImage: ref => images.save(ref, async extensions => {
+        const result = await dialog.showSaveDialog(win, {
+          title: '保存生成的图片',
+          defaultPath: `生成图片.${extensions[0]}`,
+          buttonLabel: '保存',
+          filters: [{ name: '图片', extensions: [...extensions] }],
+          properties: ['showOverwriteConfirmation'],
+        });
+        return result.canceled ? null : result.filePath;
+      }),
       models: async () => coldModels(agentDir),
     },
     host: {
@@ -161,6 +179,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       for (const [key, origin] of awaiting) if (origin.tabId === event.tabId) awaiting.delete(key);
     }
     if (event.kind === 'tab_status' && event.tab.sessionPath) sessions.set(event.tab.sessionPath, event.tab.cwd);
+    if (event.kind === 'session_event') images.record(event.event);
     if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
   });
 }

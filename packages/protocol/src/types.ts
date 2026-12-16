@@ -243,6 +243,19 @@ export interface ToolEventPayload {
   exitCode?: number;
   /** 可获得的文件操作快照。 */
   snapshot?: ToolSnapshot;
+  /** 无完整文本快照时，SDK 确认的实际读取路径。 */
+  readPath?: string;
+  /** 无法定位文本行的原因；按实际读取时的限制解释历史记录。 */
+  rangeIssue?: "summary" | "unverified" | {
+    /** 当时允许保存的最大全文字节数。 */ limitBytes: number;
+  };
+  /** 生成工具按结果顺序返回的图片，管道和历史不传二进制或临时文件路径。 */
+  generatedImages?: NonNullable<ToolEventPayload["image"]>[];
+  /** 读取时的图片，管道和桌面历史只传 SDK 内容引用。 */
+  image?: {
+    /** SDK 按内容寻址的图片引用，不是工作区路径。 */ ref: string;
+    /** 图片的实际媒体类型。 */ mimeType: string;
+  };
 }
 
 /** 已提交的单行问答或审批回执。 */
@@ -353,8 +366,10 @@ export interface UiRequestBody {
   meta?: Record<string, unknown> & {
     /** 是否请求本次操作批准。 */
     approval?: boolean;
-    /** 审批所对应的本地工具。 */
+    /** 审批所对应的工具。 */
     toolName?: string;
+    /** 所属调用标识，并行执行时只停驻对应的活动。 */
+    toolCallId?: string;
     /** 与选项一一对应的有效授权范围。 */
     scopes?: readonly ("once" | "session" | "always" | "deny")[];
     /** 会话与长期选项旁展示的脱敏目标，不是授权凭据。 */

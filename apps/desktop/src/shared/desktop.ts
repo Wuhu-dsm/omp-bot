@@ -70,6 +70,8 @@ export interface Desktop {
     /** 全部历史。 */ listSessions(): Promise<ColdSessionSummary[]>;
     /** 正文与元信息检索。 */ searchSessions(query: string): Promise<ColdSearchHit[]>;
     /** 已索引的历史记录。 */ readTranscript(path: string): Promise<ColdTranscriptEntry[]>;
+    /** 仅解析窗口已收到的图片快照；已清理时返回空。 */ readImage(ref: string): Promise<string | null>;
+    /** 另存本窗口获准的生成图片；取消返回假，无效或保存失败时拒绝。 */ saveImage(ref: string): Promise<boolean>;
     /** 仅可公开的模型字段。 */ models(): Promise<ModelSummary[]>;
   };
   /** 工作目录选择和资源查询。 */

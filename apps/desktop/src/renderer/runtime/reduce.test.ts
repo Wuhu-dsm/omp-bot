@@ -33,6 +33,42 @@ test('并行工具逆序结束，原位置回看；完成消息不重复正文�
   expect(JSON.stringify(done)).not.toContain('不可展示');
 });
 
+test('没有全文的 Read 保留实际返回值，旧记录、失败和空输出都有文件入口', () => {
+  const run = reduceEvents(first, [
+    { type: 'tool_start', toolName: 'read', toolCallId: 'a', payload: { path: '子目录/图像.jpg' } },
+    { type: 'tool_start', toolName: 'read', toolCallId: 'b', payload: { path: '数据.dat' } },
+    { type: 'tool_start', toolName: 'read', toolCallId: 'c', payload: { path: '大文件.txt:2' } },
+    { type: 'tool_end', toolCallId: 'c', payload: { readPath: '/项目/大文件.txt', text: '节选' } },
+    { type: 'tool_end', toolCallId: 'a', isError: true, payload: { text: '文件丢失' } },
+    { type: 'tool_end', toolCallId: 'b', payload: {} },
+  ], 120);
+  expect(run.blocks).toMatchObject([
+    { tool: { status: 'error', snapshot: { path: '子目录/图像.jpg', text: '文件丢失', result: true } } },
+    { tool: { snapshot: { path: '数据.dat', text: '', result: true } } },
+    { tool: { snapshot: { path: '/项目/大文件.txt', text: '节选', result: true } } },
+  ]);
+});
+
+test('并行生图按调用位置保留多张结果，失败调用不复用图片，冷读不重放进度', () => {
+  const images = [{ ref: 'a', mimeType: 'image/png' }, { ref: 'b', mimeType: 'image/webp' }];
+  const events = [
+    { type: 'tool_start', toolName: 'generate_image', toolCallId: 'a' },
+    { type: 'tool_start', toolName: 'generate_image', toolCallId: 'b' },
+    { type: 'tool_end', toolName: 'generate_image', toolCallId: 'b', isError: true, payload: { text: '生成失败' } },
+    { type: 'tool_end', toolName: 'generate_image', toolCallId: 'a', payload: { generatedImages: images } },
+  ] as const;
+  const live = reduceEvents(first, [...events, { type: 'agent_end' }], 130);
+  const [cold] = historyTurns([{
+    role: 'user', text: first.user, messageCount: 1,
+    recording: { anchorId: 'r', started: 100, ended: 130, activities: events.map(event => ({ event, at: 130, after: 0 })) },
+  }]);
+  expect(cold.blocks).toEqual(live.blocks);
+  expect(live.blocks).toMatchObject([
+    { kind: 'tool', tool: { id: 'a', status: 'success', generatedImages: images } },
+    { kind: 'tool', tool: { id: 'b', status: 'error', output: '生成失败' } },
+  ]);
+});
+
 test('仅移除没有获准执行的活动，保留审批回显和并行工具的真实错误', () => {
   const rows = [{ title: '工具审批', text: '已拒绝', operation: '写入文件' }];
   const active = reduceEvents(first, [

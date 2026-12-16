@@ -8,6 +8,7 @@ import { fileInfo } from '../components/markdown/syntax';
 import { Tooltip } from '../components/ui';
 import { elapsed, toolInfo } from './tool-data';
 import { ToolRow } from './tool-row';
+import { GeneratedImage } from './generated-image';
 
 export interface TurnViewState {
   /** 完成后的执行记录是否展开。 */ historyOpen: boolean;
@@ -79,8 +80,8 @@ function Receipt({ turn, hasText }: { /** 完整轮次与真用量。 */ turn: T
   const fork = useWorkbench(s => s.fork);
   const vote = useWorkbench(s => s.vote);
   return <footer className="stream-footer">
-    {hasText && <div className="stream-actions" role="group" aria-label="回复操作">
-      <CopyButton label="复制回复" kind="reply" text={() => turn.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []).join('\n\n')} />
+    {(hasText || turn.blocks.some(b => b.kind === 'tool' && b.tool.generatedImages?.length)) && <div className="stream-actions" role="group" aria-label="回复操作">
+      {hasText && <CopyButton label="复制回复" kind="reply" text={() => turn.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []).join('\n\n')} />}
       <Tooltip text="点赞"><button type="button" data-action="like" aria-label="点赞" aria-pressed={turn.vote === 'up'}
         onClick={() => vote(turn.id, 'up')}><ThumbsUp size={16} /></button></Tooltip>
       <Tooltip text="点踩"><button type="button" data-action="dislike" aria-label="点踩" aria-pressed={turn.vote === 'down'}
@@ -115,12 +116,14 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
   const finished = ended !== undefined;
   const lastText = turn.blocks.findLastIndex(block => block.kind === 'text' && block.text.length > 0);
   const hasText = lastText >= 0;
-  const tools = turn.blocks.filter((block): block is Activity => block.kind === 'tool');
+  // 图片是回复的一部分，不放入可折叠的执行区。
+  const hasGeneration = turn.blocks.some(block => block.kind === 'tool' && block.tool.name === 'generate_image');
+  const tools = turn.blocks.filter((block): block is Activity => block.kind === 'tool' && block.tool.name !== 'generate_image');
   const current = tools.findLast(block => block.tool.status === 'running') ?? tools.at(-1);
-  const stage = finished ? 'done' : hasText ? 'answer' : 'work';
+  const stage = finished ? 'done' : hasText || hasGeneration ? 'answer' : 'work';
   const progress = stage === 'work';
   const duration = finished && turn.started > 0 && ended > turn.started ? `用时 ${elapsed(turn.started, ended)}` : undefined;
-  const receipt = hasText || turn.usage;
+  const receipt = hasText || hasGeneration || turn.usage;
 
   function toggle(key: 'workOpen' | 'historyOpen') {
     memory[key] = !memory[key];
@@ -144,7 +147,7 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
         {finished && (tools.length ? <Tooltip text={history ? '收起执行记录' : '查看执行记录'}>
           <button type="button" className="stream-duration" aria-controls={flowId} aria-expanded={history}
             onClick={() => toggle('historyOpen')}>{duration ? <time>{duration}</time> : <span>执行记录</span>}<ChevronRight size={14} /></button>
-        </Tooltip> : duration && <time>{duration}</time>)}
+        </Tooltip> : duration && !hasGeneration && <time>{duration}</time>)}
       </div>}
     <div id={workId} className="stream-fold stream-plan" inert={!progress || !work}>
       <div>{progress && work && tools.length > 0 && <ol aria-label="任务进度">{tools.map(({ tool }) => {
@@ -161,6 +164,10 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
       {turn.blocks.map((block, index) => {
         switch (block.kind) {
           case 'tool':
+            if (block.tool.name === 'generate_image') {
+              return <GeneratedImage key={block.tool.id} chatId={chatId} tool={block.tool}
+                finished={finished} stopped={turn.error === '已停止'} />;
+            }
             return <ToolRow key={block.tool.id} chatId={chatId} tool={block.tool} live={!finished}
               disclosures={memory.disclosures} visible={finished ? history : progress ? work : index > lastText} />;
           case 'text':

@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { DESKTOP_TURN, type RecordedTurn } from "@omp-bot/protocol";
 import { normalizeLockPath } from "./process-tree.ts";
+import { RecordedImages } from "./recorded-images.ts";
 import type {
   ColdSearchHit,
   ColdSessionQuery,
@@ -194,6 +195,7 @@ export class ColdReadService {
   ): Promise<ColdTranscriptEntry[]> {
     const raw = await fs.readFile(sessionPath, "utf-8");
     const entries: ColdTranscriptEntry[] = [];
+    const images = new RecordedImages();
 
     for (const line of raw.split(/\r?\n/)) {
       const trimmed = line.trim();
@@ -211,6 +213,7 @@ export class ColdReadService {
         if (!record?.anchorId || !Array.isArray(record.activities)) continue;
         const first = entries.findLastIndex(e => e.entryId === record.anchorId && e.role === "user");
         if (first < 0) continue;
+        images.restore(record);
         entries[first].recording = record;
         entries[first].messageCount = entries.length - first;
         continue;
@@ -223,6 +226,7 @@ export class ColdReadService {
         usage?: { input: number; output: number; cost?: { total?: number } };
       };
       if (msg.role !== "user" && msg.role !== "assistant") {
+        if (msg.role === "toolResult") images.observe(msg);
         continue;
       }
       const text = extractContentText(msg.content, msg.role === "assistant" ? "" : "\n");

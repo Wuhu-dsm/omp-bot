@@ -15,6 +15,8 @@
     "verify:desktop:live": "node apps/desktop/e2e/verify.mjs --live",
     "verify:desktop:entries": "node apps/desktop/e2e/entries.mjs",
     "verify:desktop:history": "node apps/desktop/e2e/history.mjs",
+    "verify:desktop:read": "node apps/desktop/e2e/read-preview.mjs",
+    "verify:desktop:image": "node apps/desktop/e2e/image-generation.mjs",
     "verify:desktop:permissions": "node apps/desktop/e2e/permission.mjs",
     "verify:desktop:visual": "node apps/desktop/e2e/visual.mjs",
     "verify:desktop:tools": "node apps/desktop/e2e/live-tools.mjs --live",

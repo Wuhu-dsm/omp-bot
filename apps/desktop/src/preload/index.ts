@@ -46,6 +46,8 @@ const desktop: Desktop = {
     listSessions: () => call('cold:listSessions'),
     searchSessions: query => call('cold:searchSessions', query),
     readTranscript: path => call('cold:readTranscript', path),
+    readImage: ref => call('cold:readImage', ref),
+    saveImage: ref => call('cold:saveImage', ref),
     models: () => call('cold:models'),
   },
   host: {
