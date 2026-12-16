@@ -1,6 +1,6 @@
 /** 关闭窗口只收起工作台。应用退出才结束订阅并等待会话内核回收。 */
 import { app, Menu, Tray, type BrowserWindow } from 'electron';
-import { join } from 'node:path';
+import { appIcon, appName } from './app-identity';
 
 /** 托盘与会话通知共享主窗口的恢复和前台判定。 */
 export interface WindowLifecycle {
@@ -55,8 +55,8 @@ export function bindWindowLifecycle(win: BrowserWindow, dispose: () => Promise<v
     // 离屏窗口只切换合成帧，保留同一份原生菜单供 CDP 调用，不占用系统通知区域。
     Menu.setApplicationMenu(menu);
   } else {
-    tray = new Tray(join(app.getAppPath(), 'assets', 'omp-bot.ico'));
-    tray.setToolTip('omp-bot');
+    tray = new Tray(appIcon);
+    tray.setToolTip(appName);
     tray.setContextMenu(menu);
     tray.on('click', show);
     win.once('ready-to-show', show);

@@ -1,6 +1,7 @@
 /** 系统只收到固定文案，会话标识仅保留在本进程的点击路由中。 */
 import { Notification, type BrowserWindow } from 'electron';
 import type { SessionNotice } from '../shared/desktop';
+import { appIcon, appName } from './app-identity';
 
 const bodies: Record<SessionNotice, string> = {
   complete: '回复已完成',
@@ -32,7 +33,11 @@ export function createSessionNotices(win: BrowserWindow, show: () => void) {
     if (kind === null) return;
     try {
       if (!offscreen && !Notification.isSupported()) return;
-      const notice = new Notification({ title: 'omp-bot', body: bodies[kind] });
+      // 由系统决定默认提示音与勿扰策略，避免应用再响一次。
+      const notice = new Notification({
+        title: appName, body: bodies[kind], icon: appIcon, silent: false,
+        sound: process.platform === 'darwin' ? 'default' : undefined,
+      });
       const release = () => active.get(tabId) === notice && active.delete(tabId);
       notice.on('close', details => {
         // Windows 横幅超时后，通知中心仍可点击这一实例。
