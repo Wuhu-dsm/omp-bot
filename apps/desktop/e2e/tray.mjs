@@ -1,8 +1,8 @@
 /** 实际的关闭按钮、原生菜单和 Worker。离屏窗口用停止与恢复绘制代替显示系统窗口。 */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 
@@ -19,18 +19,24 @@ async function verify({ app, page, shot, pids }) {
     return [windows.length, win.id, win.webContents.id, win.isVisible(), win.isFocused(), win.webContents.isPainting()];
   });
   if (process.platform === 'win32') {
-    const identity = await app.evaluate(({ app, nativeImage, shell }) => {
+    const identity = await app.evaluate(({ app, shell }) => {
       const link = shell.readShortcutLink(`${app.getPath('userData')}\\omp-bot.lnk`);
-      return { link, name: app.getName(), appPath: app.getAppPath(), executable: process.execPath,
-        loaded: !nativeImage.createFromPath(link.icon).isEmpty() };
+      return { link, name: app.getName(), appPath: app.getAppPath(), executable: process.execPath };
     });
+    assert.equal(basename(identity.executable), 'omp-bot.exe');
     assert.equal(identity.name, 'omp-bot');
     assert.equal(identity.link.appUserModelId, identity.name);
     assert.equal(identity.link.target, identity.executable);
     assert.equal(identity.link.args, `"${identity.appPath}"`);
     assert.equal(identity.link.icon, join(identity.appPath, 'assets', 'omp-bot.ico'));
     assert.equal(identity.link.iconIndex, 0);
-    assert.ok(identity.loaded, 'Windows 必须能够加载任务栏和托盘图标');
+    // app.getFileIcon 可能只返回文件类型图标；直接校验运行程序内的每档主图标。
+    const { Data, NtExecutable, NtExecutableResource, Resource } = await import('resedit');
+    const { entries } = NtExecutableResource.from(NtExecutable.from(await readFile(identity.executable)));
+    const [group] = Resource.IconGroupEntry.fromEntries(entries);
+    const expected = Data.IconFile.from(await readFile(identity.link.icon)).icons;
+    assert.deepEqual(group.getIconItemsFromEntries(entries).map(icon => icon.isRaw() ? icon.bin : icon.generate()),
+      expected.map(({ data }) => data.isRaw() ? data.bin : data.generate()), '运行程序主图标必须与工作台一致');
   }
   const initial = await observe();
   assert.deepEqual(initial.slice(3), [false, false, true]);

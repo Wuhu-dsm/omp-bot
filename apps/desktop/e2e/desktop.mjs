@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { _electron } from 'playwright-core';
-import electron from 'electron';
+import { desktopExecutable } from '../runtime.mjs';
 
 const desktop = resolve(import.meta.dirname, '..');
 
@@ -17,7 +17,7 @@ export async function openWindow(root, workspace, output, pick = false, { switch
   delete env.OPENAI_API_KEY;
   delete env.OPENAI_API_BASE;
   delete env.OPENAI_BASE_URL;
-  const app = await _electron.launch({ executablePath: electron, cwd: pick ? root : workspace,
+  const app = await _electron.launch({ executablePath: desktopExecutable, cwd: pick ? root : workspace,
     args: [`--user-data-dir=${join(root, 'profile')}`, ...switches, desktop], env, timeout: 20000 });
   const errors = [];
   const page = await app.firstWindow();

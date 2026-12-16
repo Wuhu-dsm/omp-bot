@@ -10,7 +10,8 @@ export const appIcon = join(app.getAppPath(), 'assets', 'omp-bot.ico');
 export function bindTaskbar(win: BrowserWindow) {
   if (process.platform !== 'win32') return;
   const target = process.execPath;
-  const args = app.isPackaged ? '' : `"${app.getAppPath()}"`;
+  // 本地宿主改名后也会被判断为已打包；默认加载器仍需工作台目录参数。
+  const args = process.defaultApp ? `"${app.getAppPath()}"` : '';
   win.setAppDetails({
     appId: appName, appIconPath: appIcon, relaunchDisplayName: appName,
     relaunchCommand: args ? `"${target}" ${args}` : `"${target}"`,
