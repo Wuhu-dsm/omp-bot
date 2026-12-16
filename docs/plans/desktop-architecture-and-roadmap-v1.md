@@ -1,6 +1,7 @@
 # 桌面端技术架构定型与 v1 迭代路线图
 
-> **文档状态**：项目初期推荐基线（Living Document — 架构与实现方式随实测成本与可维护性灵活演进，非强卡契约）  
+> **当前进度**：M1 控制面已验收；M2-S1 原型与交互 9/9 通过，正式桌面交付按独立门禁验收。下一切片为 **M2-S1.5：SDK 原生能力对齐与工具准入**，已拆解，尚未实施。M2-S2 在其通过后接入专项交互。  
+> **M2-S1.5**：[审计依据](../research/m2-s1.5-sdk-capability-audit.md) · [技术规格](../specs/m2-s1.5-sdk-capabilities.md) · [执行顺序与进度](m2-s1.5-delivery.md)  
 > **前置调研依据**：[omp-rpc-ui-vs-tui-research-report.md](../research/omp-rpc-ui-vs-tui-research-report.md)（100% 外部源码实证：`can1357/oh-my-pi@5aef6af1`、`nornzach/oh-my-pi-gui@8797580d`、`the-snowpear/omp-studio@be472b3d`）
 
 ---
@@ -21,7 +22,7 @@
 
 | 决策项 | 已确认结论 | 对落地的直接约束 |
 |---|---|---|
-| **1. 首发目标平台** | **先跑通 Windows x64** | Phase 1 聚焦 Windows x64（Named Pipe SID ACL + Windows Job Object + `bun-windows-x64-baseline` + `pi-natives-win32-x64`）快速闭环，Phase 2/3 再扩展 macOS / Linux 三端 CI |
+| **1. 首发目标平台** | **先跑通 Windows x64** | Phase 1 沿用 [M1 实测方案](../specs/m1-host-control-plane.md)：Named Pipe 一次性令牌、进程树回收、`bun-windows-x64-baseline` 与 `pi-natives-win32-x64`；Phase 2/3 再扩展 macOS / Linux 三端 CI |
 | **2. `~/.omp/` 数据目录策略** | **默认共享本机 `~/.omp/`，保留隔离目录开关** | 生产默认与命令行 `omp` 会话/配置/凭据完全互通；开发与自动化测试通过独立环境变量目录隔离，避免污染本机真实会话 |
 | **3. 交互式 `bash (pty: true)` 终端抽屉** | **需要（纳入 Phase 2 / M3）** | 在 Phase 2（M3）引入 `headlessPtyRunner` 极薄 TS `bun patch`，前端接入 `xterm.js` 抽屉承接交互式命令行（不承载 TUI 界面） |
 | **4. 内嵌受管浏览器（WebView 接管）** | **放到 Phase 3（M5）** | Phase 1–2 保持零浏览器内核补丁；Phase 3（M5）再引入 `setHostedRelay` 极薄 TS 补丁，使 Agent 内置 `browser` 工具直控 Electron `WebContentsView` |
@@ -29,7 +30,7 @@
 ### 1.4 区分「研发硬契约」与「可演进架构参考原则」
 
 - **研发硬契约（不可跳过）**：
-  - **前端原型与交互先行契约（编码放行硬门禁）**：凡涉及前端 UI 的里程碑（`M2`、`M3` 终端抽屉、`M4`、`M5`、`M6`），进入编码前**必须**以仓库 `prototypes/` 原型稿为基线，主动对用户开展交互式采访，逐项敲定本阶段涉及的**原型图、页面 UI 与具体交互效果**并获明确确认；**未完成原型与交互定稿前，一律不予放行编写前端代码**。
+  - **前端原型与交互先行**：只在即将进入涉及界面的切片时，以 `prototypes/` 为基线逐项确认当期原型、视觉与交互；未经明确确认不得编写对应前端代码。M2-S1.5 是纯底座切片，不提前采访 M2-S2，也不借用 M2-S1 的放行范围。
 
 - **初期架构参考原则（非强卡契约，按实测成本与可维护性动态调整）**：
   > 当前处于项目初期，下文中的五层架构、通信协议、打包形态与里程碑拆分为**现阶段性价比最优的推荐基线**，而非锁死不变的强约束。落地过程中如实测发现某项方案的开发/适配成本过高，或上游 OMP 提供了更简洁的原生能力，应以「**真实工程成本 + 长期可维护性**」为第一准则灵活修正。
@@ -50,7 +51,7 @@ flowchart TB
 
     subgraph L2["Layer 2: 桌面宿主与控制面 (Transport 抽象与外设解耦)"]
         Facade["HostControlFacade (统一控制面接口，直接对接桌面 IPC / 未来 WebSocket)"]
-        Pool["SessionProcessPool (1 活跃会话 = 1 进程 / deferStart / idleSleepMs / 软上限 LRU / F-OWN / F-UI-ORIGIN)"]
+        Pool["SessionProcessPool (1 活跃会话 = 1 进程 / 懒启动 / 作业感知休眠与 LRU / 写者锁 / UI 回源)"]
         Cold["ColdReadService (两层 sessions 16KiB 头部缓存 + 纯对话文本缓存检索 — 冷态不启 Worker)"]
         Ext["零内核桌面外设 (Git & PR / 文件树 / Time Travel 快照 / 定时调度 / 受管 WebView)"]
         Facade --> Pool
@@ -65,7 +66,7 @@ flowchart TB
     subgraph L4["Layer 4: 受管编译单文件 Worker (Bun.build --compile, bytecode: true)"]
         Bridge["BridgeServer (双向命令 / 事件 / UI 请求 / HostTools / HostURIs)"]
         Orch["WorkflowOrchestrator (Plan / Vibe / Precise / Goal / Loop / BTW / Tan / OMFG / Cleanse / Pause / Schedule)"]
-        Adapter["SdkAdapter 防腐层 (全仓唯一 import @oh-my-pi/* 的边界)"]
+        Adapter["SdkAdapter (SDK 原生发现 / 桌面准入 / 审批与结果投影 / 后台作业)"]
         Bridge --> Orch --> Adapter
     end
 
@@ -92,9 +93,11 @@ packages/
 │       ├── adapter/      # SdkAdapter 防腐层（全仓唯一 import "@oh-my-pi/*"）
 │       ├── orchestrator/ # WorkflowOrchestrator（Plan/Vibe/Precise/Goal/Loop/BTW/Pause/Schedule）
 │       └── bridge/       # Named Pipe / UDS Server、UI 回调桥、HostTools/HostURIs
-├── host-core/            # 平台无关控制面：SessionProcessPool、CommandLedger、ColdReadService(FTS5)、ClientFacade
-├── desktop/              # Electron 主进程：WindowManager、IPC Transport、JobObject、Git/Files/TimeTravel/WebView/Scheduler
-└── renderer/             # React 19 纯表现层（零 Node/Electron 特权，只认 ClientFacade）
+└── host-core/            # 平台无关控制面：进程池、作业感知休眠、冷读、HostControlFacade
+apps/desktop/src/
+├── main/                 # Electron 主进程：窗口、具名 IPC、资源授权与桌面外设
+├── preload/              # 隔离预加载桥，只暴露定型操作
+└── renderer/             # React 19 纯表现层（零 Node/Electron 特权）
 scripts/
 ├── build-worker.ts       # Bun.build --compile 单文件打包 + 官方 pi-natives 装配（Windows x64 首发）
 ├── upgrade-omp.ts        # 12 包锁步提版 + patch 命中检查 + Settings/Tools Schema Diff
@@ -104,7 +107,7 @@ scripts/
 ### 2.2 面向未来拓展的 4 个预留扩展点
 1. **Transport 抽象**：渲染层只认 `ClientFacade`，不耦合 `window.electronAPI`；后续拓展局域网 Web / Mobile 或 SSH/WSL 远端工作区时，仅替换传输层即可零改动复用全部 UI。
 2. **`HostTools` / `HostURIs` / 工具生命周期 Hook**：Worker 启动时支持宿主动态注册工具、虚拟文件协议与工具执行前后回调，后续叠加 Time Travel 快照、本地知识库、自主多 Bot 协作均为插件式增量开发。
-3. **可插拔 Tool Renderer + 动态 Schema Settings**：未适配的新工具走结构化通用卡片，新设置项由 `orderedSettings()` Schema 自动渲染，保证上游新增特性不阻塞升级。
+3. **工具准入与呈现分离**：SDK 决定原生候选和运行条件，Worker 决定桌面能否承接。只有已通过权限、执行和回看验收的工具才能用通用卡片；上游新增工具默认不开放。新设置项在 M4 按 `orderedSettings()` 分类接入。
 4. **单文件零依赖 Worker 产物**：天然支持后续零环境依赖投放至 WSL 2 或 SSH 远端 Linux/macOS/Windows 宿主机。
 
 ---
@@ -122,11 +125,13 @@ scripts/
 
 ### 3.2 标准化 5 步 OMP 版本升级 SOP（目标：双周/月度跟稳定 Release，单次 ≤ 30m–2h）
 
+以下是目标流程，`scripts/upgrade-omp.ts` 尚未落地。M2-S1.5 先交付能力差异检查，M2-S2 收口时计时验证完整升级与回滚。
+
 1. **锁步提版与补丁收敛（5–10 分钟）**：运行 `scripts/upgrade-omp.ts` 批量将 12 个 `@oh-my-pi/*` 包及目标平台 `pi-natives` 升级至新稳定 Release 并执行 `bun install`；核查 `bun patch` 命中状态，**凡上游已原生合入的钩子直接删除对应补丁**。
 2. **`SdkAdapter` 单点类型与契约门禁（5 分钟）**：运行 `tsc --noEmit` + `SdkAdapter` 契约单测（覆盖会话/分支/压缩、Settings Schema、ModelRegistry、Plan/Vibe/Loop 原语、Approval/Ask/Form、Computer Use、MCP/Skills），所有上游签名变化收敛在单一目录修复。
-3. **Schema 与工具增量 Diff（5 分钟）**：自动比对新旧 `orderedSettings()`、内置工具列表与 `SessionEntry` 类型；前端由通用卡片 + Schema 表单自动兜底，仅按需同步冷态索引字段。
-4. **零 Rust 单文件编译与 Windows 实机冒烟（10–15 分钟，CI 自动）**：拉取新版官方预编译 `pi-natives`，执行 `Bun.build --compile`，实跑冒烟校验（握手 → `.node` 版本哨兵通过 → `createAgentSession` → 真实流式输出 → 审批回调 → `PI_NATIVES_DIR` 隔离 → Job Object 退出零孤儿）。
-5. **版本解耦与秒级回滚**：宿主与 Worker 握手校验 `protocolVersion` / `ompVersion`；若新内核出现严重回退，回滚锁定上一版本重出单文件 Worker 即可止血。
+3. **Schema 与能力差异（5 分钟）**：比对 `orderedSettings()`、`SessionEntry` 和 [M2-S1.5 能力基线](m2-s1.5-delivery.md)：工具来源、顶层声明、Bash 挂载、Eval 桥与扩展、内部进程入口。新增项先分类，越权暴露或既有能力消失阻断升级。
+4. **零 Rust 单文件编译与 Windows 实机冒烟（10–15 分钟，CI 自动）**：拉取新版官方预编译 `pi-natives`，执行 `Bun.build --compile`，实跑冒烟校验（握手 → `.node` 版本哨兵通过 → 内部线程首帧 → `createAgentSession` → 真实流式输出 → 审批回调 → `PI_NATIVES_DIR` 隔离 → 后台作业交付与进程树退出零残留）。
+5. **版本校验与回滚**：握手校验协议版本、必需的命令能力及交付清单中的 SDK 版本。仅在协议兼容时单独回退 Worker；否则成对回退宿主和 Worker，不回写配置或历史。
 
 ---
 
@@ -134,9 +139,11 @@ scripts/
 
 ```mermaid
 flowchart LR
-    subgraph P1["Phase 1: Windows x64 零补丁骨架闭环 (4–6 周)"]
-        M0["M0 (1周)<br/>Win x64 单文件编译 Worker<br/>+ Named Pipe 握手"] --> M1["M1 (1.5–2周)<br/>多会话进程池 + CommandLedger<br/>+ 冷态 FTS5 只读层"]
-        M1 --> M2["M2 (2–3周)<br/>核心工作台 Alpha<br/>+ 官方 Computer Use"]
+    subgraph P1["Phase 1: Windows x64 零补丁闭环"]
+        M0["M0<br/>单文件 Worker 与握手"] --> M1["M1<br/>进程池与冷读"]
+        M1 --> S1["M2-S1<br/>核心对话工作台"]
+        S1 --> S15["M2-S1.5<br/>SDK 能力对齐与准入"]
+        S15 --> S2["M2-S2<br/>子代理、Computer 与专项交互"]
     end
 
     subgraph P2["Phase 2: 满血业务能力对标 (6–8 周)"]
@@ -147,11 +154,13 @@ flowchart LR
         M5["M5 (4–6周)<br/>Git/文件/TimeTravel<br/>+ WebView 浏览器接管"] --> M6["M6 (持续)<br/>定时调度 / SSH·WSL<br/>/ 局域网 Web 多端"]
     end
 
-    M2 -->|"门禁: Win x64 零补丁稳定 + <=30m 模拟升版"| M3
+    S2 -->|"门禁: Win x64 零补丁稳定 + ≤30 分钟模拟升版"| M3
     M4 -->|"门禁: 满血业务 1:1 对标 + Patch<=8文件零Rust"| M5
 ```
 
-### Phase 1：Windows x64 零补丁骨架闭环（4–6 周，M0–M2）
+### Phase 1：Windows x64 零补丁骨架闭环（M0–M2）
+
+新增 M2-S1.5 后取消原「第 6 周结束 M2」的假设。后续工期从各自前置门禁通过起算，按 Windows x64、SDK 无需补丁估算，不把技术验证或原型通过计作功能交付。
 
 #### M0：工程骨架与 Windows x64 编译 Worker（第 1 周 · 0 补丁）
 - 搭建 Monorepo 包边界与 `scripts/arch-guard.ts` 依赖守卫；
@@ -167,18 +176,38 @@ flowchart LR
 - `HostControlFacade`：本身即传输边界，直接暴露给后续 Electron IPC 与 WebSocket；
 - **验收**：双工作区并发流式运行零 `skill://`/`rule://`/`cwd` 串台；冷态浏览/搜索 50 会话时 Worker 数为 0；强杀 Worker 后零孤儿进程且正确抛出 `WORKER_CRASHED_UNKNOWN_OUTCOME`；离线 `session.init` 显著提速。
 
-#### M2：核心桌面工作台闭环（Alpha 版，第 4–6 周 · 0 补丁）
-- **原型与交互评审**　2026-12-16，[M2-S1 工作台](../specs/m2-s1-desktop-workbench.md)九项原型与交互全部通过，可按已确认范围实现。后续切片按需单独评审，确认当期视觉与交互后再编写对应前端代码。
-- 通用组件采用 shadcn/ui（Radix UI 版），按[双主题规范](../specs/ui-design-tokens.md)封装 Tooltip、轻消息（Sonner）、菜单和弹窗。
-- 虚拟滚动对话流、32ms 事件批处理、[Streamdown 增量 Markdown](../specs/m2-s1-review/stream.md)、Diff、Thinking 计时折叠、单轮耗时/Token/费用。KaTeX 和 Mermaid 留待 M2-S2。
-- 多行原子 Composer（图片粘贴、大文本折叠芯片、冷态 `@` 文件补全）、Steer/Follow-up/队列撤回与中断、`!`/`!!` 本地 Bash 快捷执行、前端 95 条 Slash 路由拦截表（44 条 TUI-only 命令防透传 LLM）；
-- Top 12 工具卡片（`read` 连续分组/`write`/`edit`/`apply_patch`/`bash`/`grep`/`glob`/`ast_grep`/`lsp`/`task`/`todo`/`ask`/`web_search` + **官方 `computer` 截图与状态卡**）+ 通用兜底卡；
-- [审批与提问](../specs/m2-s1-review/dock.md)在输入器上方逐项停驻，授权范围与答题方式由请求来源提供。支持表单、模型与思考档位切换。OAuth 登录与 `secret: true` 掩码留待 M2-S2。
-- **Phase 1 出口门禁**：Windows x64 日常连续 3 天真实编码稳定运行；实测模拟升级一次 `@oh-my-pi/*` 小版本总耗时 **≤ 30 分钟**。
+#### M2：核心桌面工作台闭环（Alpha 版 · 0 补丁）
+
+| 切片 | 当前状态与排期 | 交付边界 | 转序条件 |
+|---|---|---|---|
+| M2-S1 工作台 | 九项交互已确认，正式端按原契约收口 | 主会话、基础工具、队列与审批、冷重开 | 可复现真实桌面基线，既有回归与本次增量分账 |
+| **M2-S1.5 SDK 能力对齐** | **下一步，预估 1–2 周** | 协议、Worker、宿主控制面；不新增前端 | [实施计划](m2-s1.5-delivery.md) A–G 全部通过，工具与权限差异可解释 |
+| M2-S2 专项交互 | 待前置验收，预估 2–3 周 | 子代理及模型角色、Computer、专项卡、输入与工作树 | 当期原型逐项放行，真实桌面闭环和 Phase 1 门禁通过 |
+
+##### M2-S1 已确认范围
+
+- [工作台规格](../specs/m2-s1-desktop-workbench.md)与[九项评审](../specs/m2-s1-review/README.md)定义界面；[正式接线与增量回归](../specs/m1-s1-desktop-delivery.md)沿用 M1-S1 / M1-S1.1 交付编号，不另算一个里程碑。
+- 按[双主题规范](../specs/ui-design-tokens.md)复用 shadcn/ui、Streamdown、32 ms 批处理与虚拟滚动。保留主会话模型与思考等级、插话/队列/停止、[审批与提问](../specs/m2-s1-review/dock.md)、读取与差异预览、Bash 只读输出、Eval 文本结果和图片生成。
+- M2-S1 的 Python/JS Eval 已有执行路径；`todo` 已在工具策略内。二者不在后续阶段重复计为首次接入。
+
+##### M2-S1.5 SDK 原生能力对齐与工具准入
+
+- **P0 · 放开前**：建立同版本、同配置的能力基线；收拢工具来源、Eval 内部委派与会话准入，补编译态派发、并发审批及脱敏回看。普通后台作业与 [Bash 命名服务](../specs/m2-s1.5-sdk-capabilities.md#51-bash-命名服务的独立保活条件p0)分别验收休眠、LRU 和退出；作业数为零不代表可以回收进程。不能仅把 `restrictToolNames` 改成 `false`。
+- **P1 · 有条件开放**：目录用 `read`、文件名用 `glob`、语义用 `find`；按 SDK 设置接入只读 LSP、AST 与联网搜索。验证受控 Eval 扩展、工具选择提示和版本差异检查。执行成功与专项卡片分开验收。
+- 以[技术规格](../specs/m2-s1.5-sdk-capabilities.md)和[实施计划](m2-s1.5-delivery.md)为准。需要新交互的能力只做底座验证，禁止提前对用户开放；零补丁无法满足准入时，阻塞对应门禁并单独决策。
+
+##### M2-S2 专项交互与集成顺序
+
+1. **子代理**：一起交付 `task`、`wait`、Eval 委派、父子审批与任务卡、角色设置。对照实际派发模型，见下节。
+2. **官方 Computer Use 与工具卡**：接入 Eval `computer` 的用户授权、可停止执行、截图与状态回看，不假设存在同名顶层工具。补齐连续读取分组、跨文件审阅、`apply_patch` 结果及 `grep`、`glob`、`ast_grep`、`lsp`、`todo`、`web_search` 等专项展示；保留通用行。
+3. **输入与账号**：KaTeX、Mermaid、图片粘贴、大文本折叠、冷态 `@` 文件补全、`!`/`!!` 本地 Bash、Slash 路由（原调研 95 条，其中 44 条 TUI-only，按锁定版复核，禁止不支持的命令透传模型）、OAuth 和 `secret: true` 掩码。
+4. **本地工作树**：新建和安全清理，完整 Git 面板仍在 M5。各项只在即将实施时评审本项交互。
+
+**Phase 1 出口门禁**：M2-S2 各项通过真实桌面联调并提交关键状态实景截图；Windows x64 连续 3 天真实编码稳定运行，零补丁，模拟一次 `@oh-my-pi/*` 小版本升级总耗时 **≤ 30 分钟**。M2-S1.5 的差异检查不能替代升级演练。
 
 ##### M2-S2 子代理与模型配置
 
-桌面端接入 `task` 时，同步交付子代理模型配置和任务卡片。M2-S1 的会话模型选择范围不变；新增界面与交互在 M2-S2 编码前单独评审。
+桌面端接入 `task` 时，同步交付子代理模型配置和任务卡片。M2-S1 的会话模型选择范围不变；新增界面与交互在 M2-S2 编码前单独评审。`task` 与 Eval `agent()` / `workpool()` 共用派发策略，子代理工具依角色和授权收窄，不能因入口不同扩大权限。
 
 - **模型角色**：可为 `@smol`、`@slow`、`@task` 等子代理使用的角色指定模型。修改角色时，引用它的子代理随之更新，直接指定模型的子代理不受影响。
 - **按子代理配置**：`scout`、`reviewer`、`task`、`security-reviewer` 等可分别引用角色（如 `scout → @smol`、`reviewer → @slow`）或直接指定模型，并按模型能力设置思考等级。恢复默认只清除该子代理的覆盖项，沿用 OMP 原生选择规则。
@@ -189,9 +218,10 @@ flowchart LR
 
 ### Phase 2：满血 `omp tui` 业务能力对标版（6–8 周，M3–M4）
 
-#### M3：Worker 满血编排层 + 5–8 个极薄 TS `bun patch` + 交互 Bash PTY（第 7–10 周）
+#### M3：Worker 工作流编排与交互 Bash PTY（预计 3–4 周）
+- 沿用 M2-S1.5 准入和作业所有权，分模式启停 `propose`、`goal` 等能力。区分交互 PTY 和已有只读终端；模型回退、缓存预热与后台通知分别评估，不随工具扩容自动改变。
 - **前置放行门禁（硬契约）**：涉及前端 `xterm.js` 交互终端抽屉与并发 `toolCallId` 工具气泡内嵌审批卡的部分，编码前必须完成原型与交互采访并获放行；
-- **`WorkflowOrchestrator`（零内核修改）**：补齐 Plan Mode 全闭环（审阅/批注/批准压缩执行/打回/切换模型）、Vibe / Precise / Goal & Guided Goal / Loop、BTW / Tan / OMFG / Cleanse、Pause 全局暂停闸门、Schedule 定时提示、Python Eval (`$`/`$$`)、热态 7 域 `@` Mention 与 Slash 动态参数补全；
+- **`WorkflowOrchestrator`（零内核修改）**：补齐 Plan Mode 全闭环（审阅/批注/批准压缩执行/打回/切换模型）、Vibe / Precise / Goal & Guided Goal / Loop、BTW / Tan / OMFG / Cleanse、Pause 全局暂停闸门、Schedule 定时提示、Python Eval 快捷输入 (`$`/`$$`)、热态 7 域 `@` Mention 与 Slash 动态参数补全；
 - **工作流专用模型**：复用 M2-S2 的角色配置，随工作流接入对应角色，优先支持 Plan 的 `@plan`。验收规划、批准执行和退出时的实际用模，确认规划模型不覆盖主会话与子代理的默认配置；
 - **极薄 TS `bun patch`（≤ 8 文件 / < 500 行 / 零 Rust）**：
   1. `tools/context.ts` + `extensions/wrapper.ts` + `extensions/runner.ts`：`ToolUiFactory`、审批附 `toolCallId`、审批结果观察钩子；
@@ -201,13 +231,13 @@ flowchart LR
   5. `sdk.ts`：单独放开 `renderBlocks` 与按需 Chat 会话截断；
 - 同步将通用钩子向上游 `can1357/oh-my-pi` 提交正交 PR，持续瘦身补丁。
 
-#### M4：全量管理中心、38 工具精修与跨平台补齐（第 11–14 周 · v1.0 RC）
+#### M4：全量管理中心、38 工具精修与跨平台补齐（预计 3–4 周 · v1.0 RC）
 - **前置放行门禁（硬契约）**：进入 M4 前必须基于 `prototypes/` 完成用户采访，逐项定稿 Settings 中心、Model Hub、Usage/Context 看板、Session Tree/Fork/Rewind、Agent Hub、扩展管理中心及新增工具精修卡片的**原型图、UI 与交互规范**并获放行；
 - 动态 Schema Settings 中心（消费官方 `orderedSettings()`，剔除 `tuiOnly` 噪音，提供简体中文覆盖）；
 - **Model Hub**：统一管理 M2-S2 的子代理配置与 M3 的工作流模型，保留已有绑定和思考等级，无需重新配置。补齐全量模型角色、模型预设、采样覆盖、供应商与 API Key 管理、Secrets 隐码与粘贴密钥拦截；
 - Usage 限流配额/重置积分/Context 构成看板；
 - 可视化 Session Tree / Fork / Rewind / Handoff / 外源会话导入（Claude/Codex/AGY）/ HTML 导出；
-- Agent Hub（主/子 Agent 树与 DAG、定向 Steer/Cancel/Revive）+ Skills / Hooks / MCP / Plugins / Marketplace / Memory / Security 管理中心；
+- Agent Hub（主/子 Agent 树与 DAG、定向 Steer/Cancel/Revive）+ Skills / Hooks / MCP / Plugins / Marketplace / Memory / Security 管理中心；按来源授权与撤销动态工具、自动学习、`cfg://` 配置写入，验证旧会话不能沿用已撤销权限；
 - 补齐 38 个内置工具精修卡片（ShellViz 管道轨迹、PR/Issue 卡片、Memory/Debug/Autoresearch 等）；
 - 扩展 macOS（arm64/x64）与 Linux（x64）单文件 Worker 构建与实机冒烟 CI；
 - **Phase 2 出口门禁**：非 TUI 满血业务 100% 对标；`bun patch` ≤ 8 文件零 Rust；常规升级耗时 ≤ 2 小时。

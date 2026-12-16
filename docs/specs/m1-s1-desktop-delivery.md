@@ -2,6 +2,8 @@
 
 本次交付编号 M1-S1 指在 [M1 控制面](m1-host-control-plane.md) 上完成首条真实桌面链路，对应路线图中已获 9/9 放行的 [M2-S1 工作台](m2-s1-desktop-workbench.md)，不重编号或重做 M1。以下是正式接线契约，界面细节以[九项评审](m2-s1-review/README.md)、[工作台原型](../../prototypes/m2-s1-prototype/index.html)、[双主题规范](ui-design-tokens.md)为准。
 
+> **后续交接**：本规格与 M1-S1.1 增量是 [M2-S1.5](m2-s1.5-sdk-capabilities.md) 的桌面回归基线。工具集合由新切片统一准入，保留本规格的双档审批、拒绝说明、读写快照、图片引用、单轮结算与旧历史兼容。新能力的实施状态只在[交付计划](../plans/m2-s1.5-delivery.md)维护，不追改原验收记录。
+
 ## 1. 编码前偏差审计与裁决
 
 | 区域 | 仓库现状与冲突 | 裁决 |
