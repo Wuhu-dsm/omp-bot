@@ -126,11 +126,12 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   const [choice, setChoice] = useState(() => memory.groups.get(id));
   const [clipped, setClipped] = useState(false);
   const active = started !== undefined;
+  const loading = active && !pending;
   const single = !active && tools.length === 1;
   const { latest, recent } = activeTools(tools);
   const { text, failures } = groupSummary(tools, live);
-  const open = choice ?? failures > 0;
-  const rows = single || open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
+  const open = choice ?? (single || failures > 0);
+  const rows = open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
   const thought = !pending && progress?.kind === 'thinking' ? progress : undefined;
   const thoughtKey = thought && `${thought.id}:${thought.started}`;
   const summary = thought && splitSummary(thought.text, !!thought.summary);
@@ -155,7 +156,10 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
     else if (failures && !revealed.current && choice === undefined) {
       const row = area.querySelector<HTMLElement>('[data-state=error]');
       if (row) {
-        area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - 34;
+        // 窗口足够高才保留上一项，避免挤掉失败行或从展开的详情中间起滚。
+        const previous = row.previousElementSibling;
+        const first = previous && previous.clientHeight + row.clientHeight <= area.clientHeight ? previous : row;
+        area.scrollTop += first.getBoundingClientRect().top - area.getBoundingClientRect().top;
         revealed.current = true;
         following.current = false;
       }
@@ -172,17 +176,18 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
     return () => observer.disconnect();
   }, [summary?.heading]);
 
-  const heading = <><span ref={label}>{title}</span>{failures > 0 && <strong>{failures} 次失败</strong>}
+  const heading = <>{active && prismDots}<span ref={label}>{title}</span>{failures > 0 && <strong>{failures} 次失败</strong>}
     {active && <Clock start={started} />}</>;
   return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
-    {!single && (id ? <Tooltip text={path || title}>
-      <button type="button" className="mixed-title stream-toggle" aria-controls={listId}
-        aria-expanded={open} onClick={() => {
+    {id ? <Tooltip text={path || title}>
+      <button type="button" className="mixed-title stream-toggle" data-active={loading ? 'true' : undefined}
+        aria-controls={listId} aria-expanded={open} onClick={() => {
           memory.groups.set(id, !open);
           setChoice(!open);
         }}>{heading}<ChevronRight size={15} /></button>
       </Tooltip>
-      : <div className={'mixed-title' + hint} role="status" title={title}>{heading}</div>)}
+      : <div className={'mixed-title' + hint} data-active={loading ? 'true' : undefined} role="status" title={title}>{heading}</div>}
+
     {id && <div ref={list} className={`mixed-list${open && !single ? ' is-full' : ''}`} id={listId}
       onScroll={event => {
         if (!open) return;

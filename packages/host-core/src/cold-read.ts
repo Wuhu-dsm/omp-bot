@@ -1,10 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { DESKTOP_JOB, DESKTOP_TURN, type RecordedTurn } from "@omp-bot/protocol";
-import { RecordedJobs } from "./recorded-jobs.ts";
+import { projectTranscript, readTranscriptText } from "./cold-transcript.ts";
 import { normalizeLockPath } from "./process-tree.ts";
-import { RecordedImages } from "./recorded-images.ts";
 import type {
   ColdSearchHit,
   ColdSessionQuery,
@@ -35,21 +33,6 @@ interface CachedTranscriptText {
   plainText: string;
 }
 
-/** 助手分块与实时增量一样直接相连；用户的独立内容项按行分隔。 */
-function extractContentText(content: unknown, separator = "\n"): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const item of content) {
-    if (item?.type === "text" && typeof item.text === "string") parts.push(item.text);
-    // 只有 SDK 明示面向用户的叙述属于正文，摘要、模型思考和签名都不进入冷历史。
-    else if (!separator && item?.type === "thinking" && item.narration === true && typeof item.thinking === "string") {
-      parts.push(item.thinking);
-    }
-  }
-  return parts.join(separator);
-}
-
 /** 从前 16 KiB 头部内容解析 OMP v1–v3 会话摘要（兼容首行 title 固定槽与 title_change）。 */
 function parseSessionHeaderChunk(
   chunkText: string,
@@ -62,7 +45,6 @@ function parseSessionHeaderChunk(
   let slotUpdatedAt = 0;
   let latestTitleChange = "";
   let titleChangedAt = 0;
-  let firstQuestion = "";
   let header: {
     id?: string;
     cwd?: string;
@@ -82,11 +64,8 @@ function parseSessionHeaderChunk(
       continue;
     }
 
-    const type = parsed.type;
-    if (type === "message" && !firstQuestion) {
-      const msg = parsed.message as { role?: string; content?: unknown };
-      if (msg?.role === "user") firstQuestion = extractContentText(msg.content).trim().split("\n")[0].slice(0, 80);
-    } else if (type === "title" && typeof parsed.title === "string") {
+    const type = parsed?.type;
+    if (type === "title" && typeof parsed.title === "string") {
       slotTitle = parsed.title.trim();
       slotUpdatedAt = typeof parsed.updatedAt === "string" ? Date.parse(parsed.updatedAt) || 0 : 0;
     } else if (type === "session" && !header) {
@@ -108,7 +87,7 @@ function parseSessionHeaderChunk(
 
   // 固定槽随改名更新；较新的日志条目可能位于头部读取窗口之外。
   const title = (slotUpdatedAt > titleChangedAt && slotTitle) || latestTitleChange || slotTitle ||
-    header.title || firstQuestion || path.basename(sessionPath, ".jsonl");
+    header.title || "";
 
   return {
     sessionId: header.id,
@@ -137,8 +116,8 @@ function buildSnippet(text: string, lowerQuery: string): string {
 
 /**
  * 冷态只读会话服务（0 Worker 启动）：
- * 严格两层扫描 sessions/<bucket>/*.jsonl，16 KiB 头部增量缓存，
- * 并基于提取后的纯对话文本缓存提供毫秒级中英文精准检索。
+ * 严格两层扫描 sessions/<bucket>/*.jsonl；独立标题只读 16 KiB 头部，
+ * 无独立标题的首问及正文搜索只使用活动路径。
  */
 export class ColdReadService {
   /** 会话根目录（默认 ~/.omp/agent/sessions）。 */
@@ -184,69 +163,7 @@ export class ColdReadService {
     sessionPath: string,
     limit?: number,
   ): Promise<ColdTranscriptEntry[]> {
-    const raw = await fs.readFile(sessionPath, "utf-8");
-    const entries: ColdTranscriptEntry[] = [];
-    const images = new RecordedImages();
-    const jobs = raw.includes(DESKTOP_JOB) ? new RecordedJobs() : undefined;
-
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        continue;
-      }
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      jobs?.observe(parsed);
-      if (parsed.type === "custom" && parsed.customType === DESKTOP_TURN) {
-        const record = parsed.data as RecordedTurn;
-        if (!record?.anchorId || !Array.isArray(record.activities)) continue;
-        const first = entries.findLastIndex(e => e.entryId === record.anchorId && e.role === "user");
-        if (first < 0) continue;
-        images.restore(record);
-        if (jobs) jobs.bind(entries[first], record, entries.length - first, parsed.id);
-        else {
-          entries[first].recording = record;
-          entries[first].messageCount = entries.length - first;
-        }
-        continue;
-      }
-      if (parsed.type !== "message" || !parsed.message || typeof parsed.message !== "object") {
-        continue;
-      }
-      const msg = parsed.message as {
-        role?: unknown; content?: unknown; model?: string; provider?: string; stopReason?: string;
-        usage?: { input: number; output: number; cost?: { total?: number } };
-      };
-      if (msg.role !== "user" && msg.role !== "assistant") {
-        if (msg.role === "toolResult") images.observe(msg);
-        continue;
-      }
-      const text = extractContentText(msg.content, msg.role === "assistant" ? "" : "\n");
-      const outcome = msg.stopReason === "aborted" || msg.stopReason === "error" ? msg.stopReason : undefined;
-      // 纯工具调用也有模型用量；只保留结算数据，不返回推理和工具参数。
-      if (!text.trim() && (msg.role !== "assistant" || (!msg.usage && !outcome))) continue;
-      entries.push({
-        outcome,
-        entryId: typeof parsed.id === "string" ? parsed.id : undefined,
-        role: msg.role,
-        text,
-        provider: msg.provider,
-        modelId: msg.model,
-        usage: msg.usage && { input: msg.usage.input, output: msg.usage.output, cost: msg.usage.cost?.total },
-        timestamp:
-          typeof parsed.timestamp === "string" ? parsed.timestamp : undefined,
-      });
-    }
-
-    jobs?.merge(entries);
-    if (limit && limit > 0 && entries.length > limit) {
-      return entries.slice(-limit);
-    }
-    return entries;
+    return projectTranscript(await fs.readFile(sessionPath, "utf-8"), limit);
   }
 
   /**
@@ -362,7 +279,12 @@ export class ColdReadService {
       const toRead = Math.min(size, SESSION_HEADER_READ_BYTES);
       const buf = Buffer.allocUnsafe(toRead);
       const { bytesRead } = await handle.read(buf, 0, toRead, 0);
-      const summary = parseSessionHeaderChunk(buf.toString("utf-8", 0, bytesRead), filePath, mtimeMs, size);
+      const header = buf.toString("utf-8", 0, bytesRead);
+      const summary = parseSessionHeaderChunk(header, filePath, mtimeMs, size);
+      if (summary && !summary.title) {
+        const raw = bytesRead === size ? header : await fs.readFile(filePath, "utf-8");
+        summary.title = readTranscriptText(raw, "firstQuestion") || path.basename(filePath, ".jsonl");
+      }
       this.metaCache.set(filePath, { mtimeMs, size, summary });
       return summary;
     } catch {
@@ -383,8 +305,7 @@ export class ColdReadService {
       return cached.plainText;
     }
 
-    const entries = await this.readTranscript(filePath);
-    const plainText = entries.map((e) => e.text).join("\n");
+    const plainText = readTranscriptText(await fs.readFile(filePath, "utf-8"));
     this.textCache.set(filePath, { mtimeMs, size, plainText });
     return plainText;
   }

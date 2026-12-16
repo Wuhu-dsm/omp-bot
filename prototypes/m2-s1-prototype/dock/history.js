@@ -42,9 +42,25 @@ window.ompDockHistory = (() => {
       ${ending ? `<p>${ending}</p>` : ""}${actions}</article>`;
   }
 
+  /** 三色棱镜错峰弹跳等待圆点 */
+  const PRISM_DOTS = '<span class="omp-think-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+
+  /** 无边框工具执行摘要行（完成态绿勾 / 运行态扫光） */
+  function toolRow(item, index) {
+    const running = item.status === "running";
+    const diff = item.diff ? `<span class="omp-tool-diff">${esc(item.diff)}</span>` : "";
+    const dur = item.duration ? `<time class="omp-tool-time">${esc(item.duration)}</time>` : "";
+    return `<div class="omp-tool-row${running ? " is-running" : ""}" data-tool-index="${index}" data-tool-status="${item.status}">
+      <span class="omp-tool-mark" aria-hidden="true">${item.status === "done" ? "✓" : "●"}</span>
+      <span class="omp-tool-name">${esc(item.name || "Bash")}</span>
+      <span class="omp-tool-arg">${esc(item.arg || "")}</span>${diff}${dur}
+    </div>`;
+  }
+
   function render(item, index) {
     if (item.kind === "answers") return receipt(item, index);
     if (item.kind === "decision") return decision(item);
+    if (item.kind === "tool") return toolRow(item, index);
     if (item.kind === "user") {
       const files = (item.files || []).map(f => `<span class="cp-sent-file">${fileIcon("file")}${esc(f)}</span>`);
       return `<div class="turn-user"><div class="user-bubble">${esc(item.text)}${files.join("")}</div></div>`;
@@ -52,10 +68,17 @@ window.ompDockHistory = (() => {
     if (item.kind === "log") return `<details class="dk-log">
       <summary>${esc(item.title)}<time>${esc(item.duration)}</time>${icon("chevron-right", 14)}</summary>
       <pre>${esc(item.output)}</pre></details>`;
-    return `<div class="dk-prose">${esc(item.text).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")}</div>`;
+    return `<div class="dk-prose${item.streaming ? " is-streaming" : ""}">${esc(item.text).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")}</div>`;
   }
 
   function syncActions(root, run) {
+    const active = run.streaming && !run.blocked && !run.requests.length;
+    root.closest(".m2-chat-layout").dataset.streaming = String(active);
+    for (const row of root.querySelectorAll(".omp-tool-row.is-running")) {
+      const index = Number(row.dataset.toolIndex);
+      const item = run.blocks[index];
+      if (item.status !== "running") row.outerHTML = toolRow(item, index);
+    }
     for (const actions of root.querySelectorAll(".dk-receipt-actions[hidden]")) {
       const index = Number(actions.closest("[data-receipt]").dataset.receipt);
       if (run.blocks[index].ended) actions.hidden = false;
@@ -101,10 +124,15 @@ window.ompDockHistory = (() => {
     if (pending) {
       const title = pending.summary || (pending.questions ? `正在询问 ${pending.questions.length} 个问题` : pending.title);
       root.className = "dk-waiting";
-      root.innerHTML = `<div>${esc(title)}</div><span>${pending.scopes ? "等待你确认…" : "等待你回答…"}</span>`;
+      root.innerHTML = `<div>${esc(title)}</div><span class="omp-wait-line">${PRISM_DOTS}<span>${pending.scopes ? "等待你确认…" : "等待你回答…"}</span></span>`;
     } else {
-      root.classList.toggle("dk-live", run.streaming && !run.blocked);
-      root.textContent = [run.notice, run.streaming && "运行中"].filter(Boolean).join(" · ");
+      const live = Boolean(run.streaming && !run.blocked);
+      if (live) {
+        const text = [run.notice, run.statusText || "运行中"].filter(Boolean).join(" · ");
+        root.innerHTML = `<span class="omp-live-line">${PRISM_DOTS}<span>${esc(text)}</span></span>`;
+      } else {
+        root.textContent = run.notice || "";
+      }
     }
   }
   return { render, bind, syncActions, progress };

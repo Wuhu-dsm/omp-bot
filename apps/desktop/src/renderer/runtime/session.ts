@@ -1,26 +1,30 @@
 /** 每个会话只有一个主请求。待发项在交付前归窗口所有，命令失败不得自动重放。 */
-import type { EventBody, SessionPromptParams } from '@omp-bot/protocol';
+import type { EventBody, MessageEndPayload, SessionPromptParams } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent } from '../../shared/desktop';
-import type { Answer, Chat, Draft, Request, Turn, UiResponseBody, Workbench } from '../model';
+import type { Answer, Chat, Draft, MessageEdit, Request, Turn, UiResponseBody, Workbench } from '../model';
 import { message } from '../components/ui';
-import { reduceEvents } from './reduce';
+import { bindMigration, commitEdit, reconcilePath } from './edit';
+import { historyTurns, reduceEvents } from './reduce';
 
 interface Run {
   /** 中止包括尚在初始化的首条命令。 */ stopped: boolean;
   /** 正在等待命令回执。 */ submitted: boolean;
+  /** 未收到改发写入确认前，新事件不能覆盖原画面。 */ pending?: Turn;
+  /** 已从 SDK 实际交付的主消息及插话数。 */ users: number;
+  /** 交付与落盘边界不一致时重新读取活动路径。 */ reconcile?: boolean;
   /** 一次交付一条插话。 */ steering: boolean;
   /** 当前帧尚未渲染的增量。 */ batch: EventBody[];
   /** 合批窗口。 */ timer?: number;
 }
 
-function prompt(draft: Draft): SessionPromptParams {
+function prompt(draft: Draft, editedText?: string) {
   const { provider, id, reasoning } = draft.model!;
-  const files = draft.files.map(path => `附件路径：${path}`);
+  const text = editedText ?? [draft.text, ...draft.files.map(path => `附件路径：${path}`)].filter(Boolean).join('\n');
   return {
-    message: [draft.text.trim(), ...files].filter(Boolean).join('\n'), provider, modelId: id,
+    message: text, provider, modelId: id,
     thinkingLevel: reasoning ? draft.levels[`${provider}/${id}`] ?? 'medium' : undefined,
     permission: draft.permission,
-  };
+  } satisfies SessionPromptParams;
 }
 
 /** 统一处理宿主事件和命令回执，不依赖当前可见的会话投递。 */
@@ -39,6 +43,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
   }
 
   function flush(id: string, run: Run) {
+    if (run.pending) return;
     window.clearTimeout(run.timer);
     run.timer = undefined;
     if (run.batch.length) {
@@ -57,7 +62,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
 
   function next(id: string) {
     const chat = find(id);
-    if (chat.running || chat.blocked || chat.paused || chat.requests.length || !chat.queue.length) return;
+    if (chat.running || chat.editing || chat.blocked || chat.paused || chat.requests.length || !chat.queue.length) return;
     const [item, ...queue] = chat.queue;
     change(id, { queue });
     void start(id, item);
@@ -65,7 +70,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
 
   async function steer(id: string, run: Run) {
     const chat = find(id);
-    if (run.steering || run.stopped || chat.blocked || chat.requests.length || chat.paused) return;
+    if (run.pending || run.steering || run.stopped || chat.blocked || chat.requests.length || chat.paused) return;
     const item = chat.queue.find(p => p.mode === 'steer');
     if (!item) return;
     run.steering = true;
@@ -73,10 +78,6 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     const params = prompt(item);
     try {
       await host.sendPrompt(id, { ...params, streamingBehavior: 'steer' });
-      if (runs.get(id) === run) {
-        flush(id, run);
-        update(id, t => ({ ...t, progress: undefined, blocks: [...t.blocks, { kind: 'user', text: params.message }] }));
-      }
     } catch (error) {
       change(id, { queue: [item, ...find(id).queue], paused: true });
       message.error(`插话未送达，待发消息已暂停：${(error as Error).message}`);
@@ -90,7 +91,8 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     const chat = find(id);
     if (!chat) return;
     if (ev.kind === 'tab_status') {
-      change(id, { tab: ev.tab, path: ev.tab.sessionPath ?? chat.path });
+      const jobs = ev.tab.runtimeEpoch === chat.tab?.runtimeEpoch && ev.tab.status === 'ready' ? chat.jobs : undefined;
+      change(id, { tab: ev.tab, path: ev.tab.sessionPath ?? chat.path, jobs });
       return;
     }
     if (ev.runtimeEpoch !== chat.tab?.runtimeEpoch) return;
@@ -114,14 +116,37 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       if (event.message) applyTitle(id, event.message);
       return;
     }
+    if (event.type === 'jobs_changed') {
+      change(id, { jobs: event.jobs });
+      return;
+    }
     if (!run) return;
+    if (event.type === 'edit_committed') {
+      if (!run.pending || !event.userEntryId) return;
+      change(id, commitEdit(chat, run.pending, event));
+      run.pending = undefined;
+      if (get().preview?.chatId === id) get().inspect();
+      flush(id, run);
+      return;
+    }
     if (event.type === 'notice') {
       if (event.message) message.warning(event.message);
       return;
     }
     if (event.type === 'turn_end' || event.type === 'agent_start') return;
     if (event.type === 'turn_start') void steer(id, run);
+    // steer 的命令回执只表示入队；用户消息事件才给出实际交付位置。
+    if (event.type === 'message_end' && event.role === 'user') {
+      if (run.users++ > 0) {
+        const text = (event.payload as MessageEndPayload).text;
+        flush(id, run);
+        if (text?.trim()) update(id, t => ({ ...t, progress: undefined, blocks: [...t.blocks, { kind: 'user', text }] }));
+        else run.reconcile = true;
+      }
+      return;
+    }
     run.batch.push(event);
+    if (run.pending) return;
     if (event.type === 'message_start' || event.type === 'message_delta' || event.type === 'tool_update') {
       run.timer ??= window.setTimeout(() => {
         flush(id, run);
@@ -132,49 +157,74 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     flush(id, run);
     if (event.type === 'tool_end') void steer(id, run);
     if (event.type === 'agent_end') {
+      const ids = event.settlement?.userEntryIds;
+      if (ids && ids.length !== run.users) run.reconcile = true;
       change(id, { requests: [] });
     }
   }
   const unsubscribe = host.onEvent(receive);
   window.addEventListener('pagehide', unsubscribe, { once: true });
 
-  async function start(id: string, draft: Draft) {
+  async function reloadPath(id: string) {
+    const path = find(id).path!;
+    const entries = await client.cold.readTranscript(path);
+    change(id, reconcilePath(find(id), historyTurns(entries)));
+  }
+
+  async function start(id: string, draft: Draft, editing?: MessageEdit) {
     const chat = find(id);
-    const run: Run = { stopped: false, submitted: false, steering: false, batch: [] };
-    runs.set(id, run);
-    const params = prompt(draft);
+    const params = prompt(draft, editing?.text);
     const started = Date.now();
-    const turn = { id: crypto.randomUUID(), started, user: params.message, blocks: [] };
-    change(id, { running: true, updated: started, turns: [...chat.turns!, turn] });
+    const turn: Turn = { id: crypto.randomUUID(), started, user: params.message, blocks: [] };
+    const run: Run = { stopped: false, submitted: false, steering: false, batch: [], users: 0,
+      pending: editing && turn, reconcile: editing?.blockIndex !== undefined || chat.fork?.answerIndex !== undefined };
+    runs.set(id, run);
+    change(id, editing ? { running: true } : { running: true, updated: started, turns: [...chat.turns!, turn] });
     try {
       if (!chat.tab) await host.registerTab({ tabId: id, cwd: chat.cwd, sessionPath: chat.path });
       if (chat.tab?.status !== 'ready' || !chat.tab.sessionPath) {
-        await host.initSession(id, { provider: params.provider, modelId: params.modelId, ephemeral: false,
+        const state = await host.initSession(id, { provider: params.provider, modelId: params.modelId, ephemeral: false,
           fork: chat.fork && { ...chat.fork, title: chat.title } });
-        if (chat.fork) change(id, { fork: undefined });
+        const current = find(id);
+        change(id, { fork: undefined, jobs: current.jobs ?? state.jobs,
+          ...state.migratedUsers && bindMigration(current, state.migratedUsers) });
         const models = await host.listModels(id);
         if (models.length) publishModels(models);
       }
       if (run.stopped) return;
       run.submitted = true;
-      await host.sendPrompt(id, { ...params, startedAt: started });
+      const request = { ...params, startedAt: started };
+      await host.sendPrompt(id, editing ? { ...request, editTarget: editing.target } : request);
       flush(id, run);
-      if (find(id).turns!.at(-1)?.error) change(id, { paused: !!find(id).queue.length });
+      if (run.pending && !run.stopped) throw new Error('未能确认修改已写入');
+      if (!run.pending && find(id).turns!.at(-1)?.error) change(id, { paused: !!find(id).queue.length });
     } catch (err) {
       flush(id, run);
       const detail = (err as Error).message;
       const failed = find(id);
-      const unknown = detail.includes('WORKER_CRASHED_UNKNOWN_OUTCOME');
+      const unknown = detail.includes('WORKER_CRASHED_UNKNOWN_OUTCOME') || detail.includes('EDIT_RESULT_UNKNOWN');
       const offline = detail.includes('WORKER_DISCONNECTED');
-      const error = unknown ? '连接中断，操作结果未知，请核对后再继续' : offline ? '内核连接已断开'
-        : failed.turns!.at(-1)?.error ?? `本轮失败：${detail.replace(/^\w+: /, '')}`;
       change(id, { blocked: unknown ? 'unknown' : offline ? 'offline' : failed.blocked, paused: !!failed.queue.length });
-      update(id, t => ({ ...t, error }));
+      if (run.pending) {
+        if (!unknown && !offline && !run.stopped) message.error(`改发失败：${detail.replace(/^\w+: /, '')}`);
+      } else {
+        const error = unknown ? '操作结果未知，请核对后再继续' : offline ? '内核连接已断开'
+          : failed.turns!.at(-1)?.error ?? `本轮失败：${detail.replace(/^\w+: /, '')}`;
+        update(id, t => ({ ...t, error }));
+      }
     } finally {
       flush(id, run);
       runs.delete(id);
-      update(id, t => ({ ...t, ended: t.ended ?? Date.now(), progress: undefined,
+      if (!run.pending) update(id, t => ({ ...t, ended: t.ended ?? Date.now(), progress: undefined,
         error: run.stopped ? '已停止' : t.error }));
+      const current = find(id);
+      if (current.path && ((run.reconcile && !run.pending) || (editing && current.blocked === 'unknown'))) {
+        try { await reloadPath(id); }
+        catch {
+          change(id, { blocked: 'unknown' });
+          message.error('无法核对会话记录，请检查本地历史');
+        }
+      }
       change(id, { running: false, requests: [] });
       next(id);
     }
@@ -223,13 +273,20 @@ export function createRuntime(client: Desktop, get: () => Workbench,
   async function reconnect() {
     const { id, blocked, running } = find();
     if (!blocked || running) return;
-    await host.activateTab(id);
-    change(id, { blocked: undefined });
+    try {
+      // 写者仍在线但无法确认落盘时，只能经空闲裁决回收，不能复用旧的内存路径。
+      if (blocked === 'unknown' && find(id).tab?.status === 'ready') await host.sleepTab(id);
+      await host.activateTab(id);
+      if (blocked === 'unknown' && find(id).path) await reloadPath(id);
+      change(id, { blocked: undefined });
+    } catch (error) {
+      message.error(`未能恢复会话：${(error as Error).message.replace(/^\w+: /, '')}`);
+    }
   }
 
   function resume() {
     const chat = find();
-    if (chat.blocked) return;
+    if (chat.blocked || chat.editing) return;
     change(chat.id, { paused: false });
     next(chat.id);
   }

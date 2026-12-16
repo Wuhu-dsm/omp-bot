@@ -5,6 +5,7 @@ import { message } from './components/ui';
 import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
 import { createRuntime } from './runtime/session';
 import { historyTurns } from './runtime/reduce';
+import { canEdit, messageEdit } from './runtime/edit';
 
 /** 窗口挂载前由 boot 绑定唯一客户端。 */
 export let useWorkbench: UseBoundStore<StoreApi<Workbench>>;
@@ -137,12 +138,18 @@ export async function boot(client: Desktop) {
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       async manage(id, action, title) {
         const chat = find(id);
-        const path = chat.path;
+        if (!chat) return false;
+        const path = chat.path ?? chat.tab?.sessionPath;
         const prefs = get().prefs;
         if (action === 'sleep') {
           if (!chat.running && !chat.requests.length) await client.host.sleepTab(id);
-        } else if (action === 'hide') {
-          if (chat.running || chat.requests.length) return void message.warning('请先停止当前任务');
+          return true;
+        }
+        if (action === 'hide') {
+          if (chat.running || chat.requests.length) {
+            message.warning('请先停止当前任务');
+            return false;
+          }
           if (chat.tab) await client.host.closeTab(id);
           if (get().active === id) get().open();
           // 分支保留自己的记录和草稿，但不能再跳转到已隐藏的会话。
@@ -153,16 +160,56 @@ export async function boot(client: Desktop) {
           pendingTitles.delete(id);
           set({ chats });
           if (path) await save({ hidden: [...prefs.hidden, path] });
-        } else if (action === 'rename' && title?.trim()) {
+          return true;
+        }
+        if (action === 'delete') {
+          if (chat.running || chat.requests.length) {
+            message.warning('请先停止当前任务');
+            return false;
+          }
+          try {
+            if (chat.tab) await client.host.closeTab(id);
+            if (path) await client.cold.deleteSession(path);
+          } catch (err) {
+            message.error(err instanceof Error ? err.message : '无法删除会话');
+            return false;
+          }
+          if (get().active === id) get().open();
+          const chats: Chat[] = [];
+          for (const item of get().chats) {
+            if (item.id !== id) chats.push(item.source === id ? { ...item, source: undefined } : item);
+          }
+          pendingTitles.delete(id);
+          set({ chats });
+          if (path) {
+            const patch: Partial<Omit<Preferences, 'workspaces'>> = {};
+            if (path in prefs.titles) {
+              const titles = { ...prefs.titles };
+              delete titles[path];
+              patch.titles = titles;
+            }
+            if (prefs.pinned.includes(path)) patch.pinned = prefs.pinned.filter(p => p !== path);
+            if (prefs.hidden.includes(path)) patch.hidden = prefs.hidden.filter(p => p !== path);
+            if (Object.keys(patch).length) await save(patch);
+          }
+          message.success('已永久删除会话');
+          return true;
+        }
+        if (action === 'rename' && title?.trim()) {
           const name = title.trim();
           change(id, { title: name });
           if (path) await save({ titles: { ...prefs.titles, [path]: name } });
           else pendingTitles.set(id, name);
-        } else if (action === 'pin') {
+          return true;
+        }
+        if (action === 'pin') {
           change(id, { pinned: !chat.pinned });
           if (path) await save({ pinned: chat.pinned ? prefs.pinned.filter(p => p !== path) : [path, ...prefs.pinned] });
+          return true;
         }
+        return false;
       },
+
       edit(patch) {
         const chat = find();
         if (chat) change(chat.id, { draft: { ...chat.draft, ...patch } });
@@ -172,7 +219,7 @@ export async function boot(client: Desktop) {
         const s = get();
         let chat = find();
         const draft = chat?.draft ?? s.welcome;
-        if (chat?.blocked || !draft.model || (!draft.text.trim() && !draft.files.length)) return;
+        if (chat?.editing || chat?.blocked || !draft.model || (!draft.text.trim() && !draft.files.length)) return;
         if (chat && !chat.turns) return void message.info('正在读取会话，请稍候');
         const clear = { ...draft, files: [], text: '', selection: undefined };
         if (!chat) {
@@ -187,6 +234,28 @@ export async function boot(client: Desktop) {
         if (chat.running || chat.requests.length) {
           change(chat.id, { queue: [...chat.queue, { ...draft, id: crypto.randomUUID(), mode: s.prefs.mode }] });
         } else void runtime.start(chat.id, draft);
+      },
+      beginEdit(turnId, blockIndex) {
+        const chat = find();
+        if (!chat || chat.editing || !canEdit(chat)) return;
+        const editing = messageEdit(chat, turnId, blockIndex);
+        if (!editing) return void message.error('无法定位原消息，请重新打开会话核对');
+        change(chat.id, { editing });
+      },
+      changeEdit(text) {
+        const chat = find();
+        if (chat?.editing && !chat.running) change(chat.id, { editing: { ...chat.editing, text } });
+      },
+      cancelEdit() {
+        const chat = find();
+        if (chat?.editing && !chat.running) change(chat.id, { editing: undefined });
+      },
+      sendEdit() {
+        const chat = find();
+        if (!chat?.editing?.text.trim() || !canEdit(chat)) return;
+        const model = chat.draft.model ?? get().models[0];
+        if (!model) return void message.error('请先选择可用模型');
+        void runtime.start(chat.id, { ...chat.draft, model }, chat.editing);
       },
       stop: runtime.stop, respond: runtime.respond, resume: runtime.resume, reconnect: runtime.reconnect,
       pending(id, patch) {
@@ -221,7 +290,7 @@ export async function boot(client: Desktop) {
         }
         const title = `分支 · ${source.title}`;
         const branch: Chat = { ...project(source.cwd), id, turns, source: source.id, pinned: false, title,
-          fork: { sourcePath, anchorId, answerIndex, title },
+          fork: { sourcePath, anchorId, settlementId: last.settlementId, answerIndex, title },
           draft: blank(source.draft.model), updated: Date.now(), queue: [], requests: [], running: false, paused: false };
         set({ chats: [branch, ...get().chats] });
         get().open(id);

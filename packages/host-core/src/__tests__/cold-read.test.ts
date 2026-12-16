@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -20,6 +21,7 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
       ];
       await fs.writeFile(file, [...turn("first"), ...turn("second")].map(line => JSON.stringify(line)).join("\n"));
       const entries = await new ColdReadService(root).readTranscript(file);
+      expect(entries.map(entry => entry.entryId)).toEqual(["first", "second"]);
       expect(entries.map(entry => entry.recording?.activities[0].event?.payload)).toEqual([
         { text: "图片", image: { ref, mimeType: "image/png" } }, { text: "图片" },
       ]);
@@ -135,6 +137,124 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
       expect((await service.searchSessions("风控"))[0]?.matchSource).toBe("metadata");
     } finally {
       await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  it("中间轮改发保留活动祖先及用量，先投影再截取，对旧正文搜索缓存失效", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-edit-search-"));
+    try {
+      const bucket = path.join(root, "sessions", "project");
+      await fs.mkdir(bucket, { recursive: true });
+      const file = path.join(bucket, "session.jsonl");
+      const reader = new ColdReadService(root);
+      const message = (id: string, parentId: string | null, role: string, content: string) => ({
+        type: "message", id, parentId, message: { role, content,
+          usage: role === "assistant" ? { input: 1, output: 2 } : undefined },
+      });
+      const append = (rows: object[]) => fs.appendFile(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+      await append([
+        { type: "session", version: 3, id: "indexed", cwd: "D:\\work\\燕山项目", title: "独立标题" },
+        message("a", null, "user", "重复提问"),
+        { type: "model_change", id: "model", parentId: "a" },
+        message("a-response", "model", "assistant", "保留答复"),
+        message("b", "a-response", "user", "旧问题"),
+        message("b-response", "b", "assistant", "独有的旧答复"),
+        message("c", "b-response", "user", "旧后续"),
+      ]);
+      expect((await reader.searchSessions("旧答复"))[0]?.matchSource).toBe("transcript");
+
+      await append([
+        message("b-replacement", "a-response", "user", "重复提问"),
+        message("new-response", "b-replacement", "assistant", "新路径答复"),
+        { type: "model_usage", id: "late-usage", parentId: "c", activeLeafId: "new-response" },
+      ]);
+      await fs.appendFile(file, '{"type":"message",');
+      const entries = await reader.readTranscript(file);
+      expect(entries.map(({ entryId, text }) => [entryId, text])).toEqual([
+        ["a", "重复提问"], ["a-response", "保留答复"], ["b-replacement", "重复提问"], ["new-response", "新路径答复"],
+      ]);
+      expect(entries[1].usage).toEqual({ input: 1, output: 2 });
+      expect((await reader.readTranscript(file, 2)).map(entry => entry.entryId)).toEqual(["b-replacement", "new-response"]);
+      expect(await reader.searchSessions("旧答复")).toEqual([]);
+      expect(await reader.searchSessions("旧后续")).toEqual([]);
+      expect((await reader.searchSessions("新路径"))[0]?.snippet).toContain("保留答复");
+      expect((await reader.searchSessions("独立标题"))[0]?.matchSource).toBe("metadata");
+      expect((await reader.searchSessions("燕山项目"))[0]?.matchSource).toBe("metadata");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("空活动叶不回落旧根；多根和失效叶指针遵循 SDK 回放顺序", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-edit-leaf-"));
+    try {
+      const bucket = path.join(root, "sessions", "project");
+      await fs.mkdir(bucket, { recursive: true });
+      const file = path.join(bucket, "session.jsonl");
+      const reader = new ColdReadService(root);
+      const append = (rows: object[]) => fs.appendFile(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+      await append([
+        { type: "session", version: 3, id: "roots", cwd: "D:\\work\\app" },
+        { type: "message", id: "old", parentId: null, message: { role: "user", content: "旧根首问" } },
+      ]);
+      expect((await reader.searchSessions("旧根首问"))[0]?.session.title).toBe("旧根首问");
+
+      await append([{ type: "custom", id: "clear", parentId: "old", activeLeafId: null }]);
+      expect(await reader.readTranscript(file)).toEqual([]);
+      expect(await reader.searchSessions("旧根首问")).toEqual([]);
+
+      await append([
+        // 追加顺序不是阅读顺序，祖先必须按父链找到。
+        { type: "message", id: "answer", parentId: "new", message: { role: "assistant", content: "新根回答" } },
+        { type: "message", id: "new", parentId: null, message: { role: "user", content: "替换首问" } },
+        { type: "custom", id: "select-answer", parentId: "old", activeLeafId: "answer" },
+      ]);
+      expect((await reader.readTranscript(file)).map(entry => entry.entryId)).toEqual(["new", "answer"]);
+      expect((await reader.listSessions())[0]?.title).toBe("替换首问");
+      expect(await reader.searchSessions("旧根首问")).toEqual([]);
+
+      await append([{ type: "custom", id: "dangling", parentId: "old", activeLeafId: "removed-leaf" }]);
+      expect((await reader.readTranscript(file)).map(entry => entry.entryId)).toEqual(["new"]);
+      expect(await reader.searchSessions("新根回答")).toEqual([]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("旧日志编辑目标按完整原文哈希和物理消息序号定位同文消息", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-edit-legacy-"));
+    try {
+      const file = path.join(root, "session.jsonl");
+      const reader = new ColdReadService(root);
+      const content = " \t重复正文  \n下一行 ";
+      const user = { type: "message", message: { role: "user", content } };
+      const raw = "\ufeff" + [
+        JSON.stringify({ type: "session", version: 1, id: "legacy", cwd: "D:\\work\\app" }),
+        " ",
+        `  ${JSON.stringify(user)} \t`,
+        JSON.stringify({ type: "custom_message", content: "不是消息节点" }),
+        JSON.stringify({ type: "message", message: { role: "assistant", content: "回复" } }),
+        JSON.stringify({ type: "message", message: { role: "toolResult", content: "不可见工具结果" } }),
+        JSON.stringify({ type: "message", message: { role: "user", content: "  " } }),
+        JSON.stringify(user),
+        '{"type":"message",',
+      ].join("\r\n");
+      await fs.writeFile(file, raw);
+      const snapshot = createHash("sha256").update(raw).digest("hex");
+      const entries = await reader.readTranscript(file);
+      expect(entries.map(entry => entry.text)).toEqual([content, "回复", content]);
+      expect(entries.map(entry => entry.legacyTarget)).toEqual([
+        { snapshot, messageIndex: 0 }, undefined, { snapshot, messageIndex: 4 },
+      ]);
+      expect(await fs.readFile(file, "utf-8")).toBe(raw);
+
+      const changed = raw + "\r\n \t";
+      await fs.writeFile(file, changed);
+      expect((await reader.readTranscript(file, 1))[0]?.legacyTarget).toEqual({
+        snapshot: createHash("sha256").update(changed).digest("hex"), messageIndex: 4,
+      });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
 });

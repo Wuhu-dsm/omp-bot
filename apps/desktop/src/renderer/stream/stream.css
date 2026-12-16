@@ -31,9 +31,50 @@
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm);
 }
 .desktop-stream .stream-error svg { flex: none; align-self: start; margin-top: 3px; }
-.desktop-stream .stream-steer { margin-block: 12px; }
 .desktop-stream .desktop-stream-empty { margin: 44px 20px; text-align: center; color: var(--ink-muted); }
-.desktop-stream .stream-user { user-select: text; }
+.desktop-stream .user-message {
+  position: relative;
+  width: fit-content;
+  min-width: 52px;
+  max-width: 80%;
+  margin: 0 0 12px auto;
+  padding-block-end: 24px; /* 给操作预留固定位置，不覆盖相邻回复。 */
+}
+.desktop-stream .stream-turn:not([data-stage=work]):has(.stream-head) > .user-message { margin-block-end: 0; }
+.desktop-stream .user-message[data-inserted] { margin-block: 12px 0; }
+.desktop-stream .stream-turn .user-message > .stream-user.user-bubble { margin: 0 0 0 auto; max-width: 100%; }
+.desktop-stream .user-message > .user-message-actions {
+  position: absolute; inset-inline-end: 0; inset-block-end: 0;
+  display: flex; gap: 4px;
+  opacity: 0; pointer-events: none;
+}
+.desktop-stream .user-message:is(:hover, :focus-within) > .user-message-actions { opacity: 1; pointer-events: auto; }
+.desktop-stream .user-message-actions button { inline-size: 24px; block-size: 24px; padding: 0; }
+.desktop-stream .user-message-actions button[data-feedback=ok] { color: var(--status-success); }
+
+.desktop-stream .user-message[data-editing] { width: 100%; max-width: none; padding-block-end: 0; scroll-margin-block: 12px; }
+.desktop-stream .user-message-editor {
+  padding: 12px 16px 8px;
+  border: 1px solid var(--border-control);
+  border-radius: 21px;
+  background: var(--stream-bubble);
+  box-shadow: var(--stream-shadow);
+}
+.desktop-stream .user-message-editor:focus-within { outline: 1px solid var(--stream-accent); }
+.desktop-stream .user-message-editor textarea {
+  display: block; inline-size: 100%; min-block-size: 3lh; max-block-size: min(16lh, max(3lh, 40cqh));
+  field-sizing: content; padding: 0; border: 0; background: none; outline: none;
+  line-height: 1.58; resize: none; overflow: auto; overscroll-behavior: contain;
+}
+.desktop-stream .user-edit-actions { display: flex; align-items: center; gap: 4px; margin-block-start: 8px; min-height: 32px; }
+.desktop-stream .user-edit-actions .user-message-actions { position: relative; margin-inline-end: auto; }
+.desktop-stream .user-edit-actions > button { padding-inline: 12px; }
+.desktop-stream .user-edit-actions button[type=submit] { background: var(--surface-control); color: var(--ink-primary); }
+.desktop-stream .user-edit-actions button[type=submit]:enabled:is(:hover, :focus-visible) { background: var(--surface-control-hover); }
+.desktop-stream .user-edit-actions button:disabled { opacity: .55; cursor: default; }
+@media (hover: none) {
+  .desktop-stream .user-message-actions { opacity: 1; pointer-events: auto; }
+}
 .desktop-stream .desktop-tool-path { display: inline-flex; align-items: center; }
 .desktop-stream .tool-file svg, .desktop-stream .tool-summary svg { flex-shrink: 0; }
 .desktop-stream .tool-problem { min-width: 0; margin-inline-start: 4px; }
@@ -44,6 +85,19 @@
 .desktop-stream .stream-bottom { z-index: 1; }
 .desktop-stream .stream-notice { margin: 0; }
 .desktop-stream .mixed-list > .tool-row { min-width: 0; }
+/* 先取能放下的整行数，再让滚轮、键盘和贴底共用同一组停靠点。 */
+.desktop-stream .mixed-list.is-full {
+  max-height: max(var(--tool-row-height), round(down, 40cqh, var(--tool-row-height)));
+  scroll-snap-type: y mandatory;
+}
+.desktop-stream .mixed-list.is-full > .tool-row {
+  scroll-snap-align: start;
+  scroll-margin-block: 0;
+}
+/* 详情高度补到下一行边界，避免贴底时把前面的摘要截成半行。 */
+.desktop-stream .mixed-list.is-full .tool-slide:not([inert]) {
+  block-size: calc-size(auto, round(up, size, var(--tool-row-height)));
+}
 .desktop-stream [data-tool]:not([data-tool=bash]) .tool-input code::before { content: none; }
 
 /* 原型的预览与正文同属主区容器；预览栏自身宽度只控制自动换行。 */
@@ -90,7 +144,11 @@
 }
 .desktop-file-preview .pv-file-info strong { color: var(--ink-primary); font-size: var(--text-md); }
 .pv-resize:hover::after, .pv-resize:focus-visible::after, .pv-dragging .pv-resize::after { background: var(--prism-violet); }
-@container (max-width: 640px) { .desktop-stream .desktop-stream-item { inset-inline: 12px; } }
+@container (max-width: 640px) {
+  .desktop-stream .desktop-stream-item { inset-inline: 12px; }
+  .desktop-stream .user-message { max-width: 92%; margin-block-end: 4px; }
+  .desktop-stream .user-message-editor { padding-inline: 12px; }
+}
 @container (max-width: 500px) {
   .desktop-stream .tool-problem > span { max-width: 12ch; }
 }

@@ -6,6 +6,8 @@ import { DesktopRecording } from "./desktop-history.ts";
 import { ModelRegistry, VERSION as OMP_VERSION, discoverAuthStorage, type AgentSession, type ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 import { openDesktopSession } from "./session-bootstrap.ts";
 import { SessionRuntime } from "./session-runtime.ts";
+import { targetEntryId } from "./session-entry-target.ts";
+import { SessionEdit } from "./session-edit.ts";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import type {
   EventBody, ModelSummary, RuntimeSleepIfIdleResult, SessionCancelJobParams, SessionCancelJobResult,
@@ -14,7 +16,7 @@ import type {
   SessionPromptParams, SessionStateSnapshot,
 } from "@omp-bot/protocol";
 import { probeNativeRuntime } from "./native-check.ts";
-import type { AdapterConfig, SdkSessionController } from "./sdk-types.ts";
+import { EditResultUnknown, type AdapterConfig, type SdkSessionController } from "./sdk-types.ts";
 import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText, SessionEvents } from "./session-events.ts";
 import type { SessionToolPolicy } from "./session-tools.ts";
@@ -65,6 +67,10 @@ export class OmpSdkAdapter implements SdkSessionController {
   private events: SessionEvents | undefined;
   /** 仅桌面主请求拥有记录，插话与答复归入同一轮。 */
   private recording?: DesktopRecording;
+  /** 改发前隔离新轮，写入不确定时只允许重新初始化当前实例。 */
+  private edit?: SessionEdit;
+  private writeProtected = false;
+  private migratedUsers?: SessionStateSnapshot["migratedUsers"];
   /** 正在交付的首条消息或运行等候；排队消息不拥有此标志。 */
   private primary: Promise<void> | undefined;
   /** 阻止跨过模型切换、会话切换和停止边界投递新消息。 */
@@ -84,20 +90,17 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (this.primary || this.events?.active || this.stopping) throw new Error("请先停止运行中的会话");
     if (this.session) await this.dispose();
 
-    const { created, session, toolPolicy, sessionManager, modelRegistry } = await openDesktopSession(this.config, params);
+    const { created, session, toolPolicy, sessionManager, modelRegistry, migratedUsers } = await openDesktopSession(this.config, params);
     const ui = createProtocolUiContext(async (request, signal) => {
-      if (!request.fireAndForget && (!this.primary || this.session !== session || this.stopping)) return { cancelled: true };
+      if (!request.fireAndForget && (!this.primary || this.session !== session || this.stopping ||
+          this.edit && !await this.edit.canInteract())) return { cancelled: true };
       const recording = this.recording;
       const response = await this.config.onUiRequest(request, signal);
       recording?.answered(request, response);
       return response;
     }, text => redactSdkText(text, session));
     created.setToolUIContext(ui, true);
-    const emit = (event: EventBody) => {
-      this.eventCount++;
-      this.config.onEvent(event);
-    };
-    const runtime = new SessionRuntime(session, emit);
+    const runtime = new SessionRuntime(session, this.emit);
     try {
       await toolPolicy.apply("yolo", true);
       await toolPolicy.bind(session, ui);
@@ -111,6 +114,8 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.ui = ui;
     this.modelRegistry = modelRegistry;
     this.session = session;
+    this.writeProtected = false;
+    this.migratedUsers = migratedUsers;
     this.sessionInstanceId = `si-${crypto.randomUUID()}`;
     this.toolPolicy = toolPolicy;
     this.requestedThinking = undefined;
@@ -123,29 +128,57 @@ export class OmpSdkAdapter implements SdkSessionController {
       if (!mapped) return;
       this.recording?.observe(mapped);
       if (this.recording && mapped.type === "agent_end") return;
-      emit(mapped);
+      if (this.edit) this.edit.forward(mapped);
+      else this.emit(mapped);
     });
     // 标题在 SDK 落盘后通知，不加入某一轮的消息与执行记录。
     const unsubscribeTitle = sessionManager.onSessionNameChanged(() => {
       const title = sessionManager.getSessionName();
       if (!title) return;
-      emit({ type: "session_title", message: redactSdkText(title, session) });
+      this.emit({ type: "session_title", message: redactSdkText(title, session) });
     });
     this.unsubscribe = () => { unsubscribeTitle(); unsubscribeEvents(); };
 
-    return this.getState();
+    return migratedUsers ? { ...this.getState(), migratedUsers } : this.getState();
+  }
+
+  private readonly emit = (event: EventBody): void => {
+    this.eventCount++;
+    this.config.onEvent(event);
+  };
+
+  private assertEditIdle(session: AgentSession): void {
+    const jobs = readJobsSummary(session);
+    const input = session.getQueuedMessages();
+    if (this.events?.active || session.isRunActive || session.isBusyForSnapshot || session.isAborting ||
+        this.stopping || session.queuedMessageCount || input.steering.length || input.followUp.length) {
+      throw new Error("会话正在运行，不能编辑并重发");
+    }
+    if (!jobs.known || jobs.running || jobs.pendingDelivery || this.runtime?.history.writing) {
+      throw new Error("请等后台作业结束并完成交付后再改发");
+    }
   }
 
   /** 应用真实模型和工具设置，再让 SDK 决定直接运行或队列投递。 */
   public async prompt(params: SessionPromptParams): Promise<boolean> {
-    // agent_end 已送达、上一命令仍在落盘时，让下一轮等待 SDK 收尾。
+    const { editTarget } = params;
+    if (this.writeProtected) throw new EditResultUnknown();
+    if (this.edit && !this.edit.committed) throw new Error("正在改发，请稍后发送");
+    if (editTarget !== undefined && this.primary) throw new Error("会话正在运行，不能编辑并重发");
+    // 普通新轮可以等待上一轮落盘；改发只能立即独占空闲会话。
     const generation = this.generation;
     while (this.primary && !this.events?.active) await this.primary;
+    if (this.writeProtected) throw new EditResultUnknown();
     if (generation !== this.generation) return false;
     const { session, modelRegistry, toolPolicy } = this;
     if (!session || !modelRegistry || !toolPolicy) throw new Error("会话尚未初始化");
     if (this.stopping) throw new Error("会话正在停止，请稍后发送");
     const { provider, modelId, thinkingLevel, streamingBehavior } = params;
+    if (editTarget !== undefined) {
+      if (streamingBehavior !== undefined) throw new Error("改发不能用于插话或排队");
+      if (!params.message.trim()) throw new Error("消息不能为空");
+      this.assertEditIdle(session);
+    }
     if (Boolean(provider) !== Boolean(modelId)) throw new Error("必须同时指定模型和提供商");
     if (thinkingLevel !== undefined && !Object.hasOwn(THINKING_LEVELS, thinkingLevel)) {
       throw new Error("无效的思考等级");
@@ -166,12 +199,12 @@ export class OmpSdkAdapter implements SdkSessionController {
       }
     }
 
-    const previous = queued ? undefined : session.getLastAssistantMessage();
+    const edit = editTarget === undefined ? undefined : new SessionEdit(session, targetEntryId(editTarget, this.migratedUsers), this.emit);
     const primary = queued ? undefined : Promise.withResolvers<void>();
     if (primary) {
       this.primary = primary.promise;
-      // 模型查找期间也能收到停止；受理即切换归属，不能取消前一轮的仅观察作业。
-      this.runtime!.begin(params.startedAt !== undefined);
+      this.edit = edit;
+      if (!edit) this.runtime!.begin(params.startedAt !== undefined);
     }
     try {
       if (!queued) {
@@ -194,22 +227,35 @@ export class OmpSdkAdapter implements SdkSessionController {
         }
         await toolPolicy.apply(permission);
         if (generation !== this.generation) return false;
-        if (params.startedAt !== undefined) this.recording = new DesktopRecording(session, params.startedAt, permission);
       }
       await toolPolicy.bind(session, this.ui!);
       if (generation !== this.generation) return false;
-
+      if (edit) {
+        if (!session.model) throw new Error("未启用可发送的模型");
+        this.assertEditIdle(session);
+        await edit.navigate(() => {
+          if (generation !== this.generation) throw new Error("改发已停止");
+          this.assertEditIdle(session);
+        });
+        if (generation !== this.generation) return false;
+        this.runtime!.begin(params.startedAt !== undefined);
+      }
+      if (!queued && params.startedAt !== undefined) this.recording = new DesktopRecording(session, params.startedAt, permission);
+      const previous = queued ? undefined : session.getLastAssistantMessage();
       const forwarded = await session.prompt(params.message, {
         streamingBehavior,
         throwOnDrop: true,
         // 文本输入不会隐式触发本地扩展命令或改变工作台授权。
         runCommands: false,
+        expandPromptTemplates: edit ? false : undefined,
+        richText: edit?.literalInput(params.message),
       });
-      if (!forwarded) return true;
+      if (!forwarded && !edit) return true;
       if (queued || generation !== this.generation) return false;
 
       await this.events?.settled;
       await session.waitForIdle();
+      if (edit && !await edit.canInteract()) throw new Error("改发消息未写入");
       const final = session.getLastAssistantMessage();
       if (final && final !== previous) {
         if (final.stopReason === "error") throw new Error(assistantError(final.errorMessage, text => redactSdkText(text, session)));
@@ -223,20 +269,23 @@ export class OmpSdkAdapter implements SdkSessionController {
       if (primary) {
         const recording = this.recording;
         try {
-          if (recording) {
-            // 中止时 prompt 会先返回。等 SDK 发出本轮终态再结算，不能等反向依赖 primary 的宿主回执。
-            if (this.stopping) await session.waitForIdle();
+          await edit?.finish();
+          if (recording && (!edit || edit.committed)) {
+            // 中止时 prompt 会先返回，等 SDK 发出本轮终态再结算。
+            if (!edit && this.stopping) await session.waitForIdle();
             const end = await recording.finish(generation !== this.generation, this.runtime!.history);
-            if (end) {
-              this.eventCount++;
-              this.config.onEvent(end);
-            }
+            if (end) this.emit(end);
           }
         } catch (error) {
-          this.config.onEvent({ type: "agent_end" });
+          if (error instanceof EditResultUnknown) {
+            this.writeProtected = true;
+            throw error;
+          }
+          this.emit({ type: "agent_end" });
           throw new Error(`无法保存执行记录：${redactSdkText(String(error), session)}`);
         } finally {
           this.recording = undefined;
+          this.edit = undefined;
           this.primary = undefined;
           primary.resolve();
         }

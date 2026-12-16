@@ -49,7 +49,7 @@ interface MarkdownProps {
 
 /** 渲染离线正文；禁止原始 HTML，只保留 Markdown 图片的替代文字。 */
 export const MarkdownBody = memo(function MarkdownBody({ text, streaming = false, live = false }: MarkdownProps) {
-  return <article className="stream-prose desktop-markdown">
+  return <article className="stream-prose desktop-markdown" data-streaming={streaming ? 'true' : undefined}>
     <Streaming.Provider value={streaming}>
       <Streamdown mode={live || streaming ? 'streaming' : 'static'} isAnimating={streaming}
         parseIncompleteMarkdown={streaming} remarkRehypeOptions={noRawHtml} rehypePlugins={filePlugins}

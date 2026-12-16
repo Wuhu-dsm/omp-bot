@@ -1,0 +1,225 @@
+import { describe, expect, it } from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent";
+import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import { parseSessionEntries } from "@oh-my-pi/pi-coding-agent/session/session-loader";
+import { resolveSessionLeafId, type SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import { DESKTOP_TURN, type EventBody, type RecordedTurn } from "@omp-bot/protocol";
+import { branchSession } from "./desktop-history.ts";
+import { OmpSdkAdapter } from "./sdk-adapter.ts";
+import { EditResultUnknown } from "./sdk-types.ts";
+import { openDesktopSession } from "./session-bootstrap.ts";
+import { SessionEdit } from "./session-edit.ts";
+import { openExistingSession, targetEntryId } from "./session-entry-target.ts";
+import { textContent } from "./session-events.ts";
+
+const user = (content: string) => ({ role: "user" as const, content, timestamp: Date.now() });
+function assistant(text: string): AssistantMessage {
+  return { role: "assistant", content: [{ type: "text", text }], timestamp: Date.now(),
+    provider: "rewrite-fixture", model: "rewrite-model", api: "openai-completions", stopReason: "stop",
+    usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+}
+const toolResult = (id: string) => ({ role: "toolResult" as const, toolCallId: id, toolName: "ask",
+  content: [{ type: "text" as const, text: `真实结果 ${id}` }], isError: false, timestamp: Date.now() });
+const tools = (id: string, after: number): RecordedTurn["activities"] => [
+  { after, at: 1, event: { type: "tool_start", toolCallId: id, toolName: "ask" } },
+  { after, at: 2, rows: [{ title: "所选选项", text: id }] },
+  { after, at: 3, event: { type: "tool_end", toolCallId: id, toolName: "ask" } },
+];
+
+async function withDirectory(run: (root: string) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "omp-edit-worker-"));
+  try { await run(root); }
+  finally { await rm(root, { recursive: true, force: true }); }
+}
+
+async function inWorkerProcess(pattern: string, run: (root: string) => Promise<void>): Promise<void> {
+  const isolated = process.env.OMP_EDIT_WORKER_TEST_ROOT;
+  if (isolated) return run(isolated);
+  // SDK 的模型库和历史库跟进程同寿命，Windows 上须让测试 Worker 退出后才能清理。
+  await withDirectory(async root => {
+    const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "--test-name-pattern", pattern], {
+      env: { ...process.env, OMP_EDIT_WORKER_TEST_ROOT: root },
+    });
+    if (child.exitCode !== 0) throw new Error(child.stderr.toString() + child.stdout.toString());
+  });
+}
+
+function diskJournal(file: string): SessionEntry[] {
+  return parseSessionEntries(readFileSync(file, "utf8")).filter(entry => entry.type !== "session");
+}
+
+function modelResponse(): Response {
+  const chunk = { id: "edit-completion", object: "chat.completion.chunk", created: 1, model: "rewrite-model" };
+  return new Response([
+    `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: "新回答" }, finish_reason: null }] })}`,
+    `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}`,
+    "data: [DONE]", "",
+  ].join("\n\n"), { headers: { "Content-Type": "text/event-stream" } });
+}
+
+describe("Worker 同文件改发", () => {
+  it("按全部消息的物理序号迁移，不接受变过空白的快照或工具消息", () => withDirectory(async root => {
+    const filename = join(root, "legacy.jsonl");
+    const raw = [
+      { type: "session", version: 1, id: randomUUID(), timestamp: new Date().toISOString(), cwd: root },
+      { type: "message", message: user("同文") },
+      { type: "model_change", provider: "rewrite-fixture", modelId: "rewrite-model" },
+      { type: "message", message: toolResult("first") },
+      { type: "message", message: user("同文") },
+    ].map(entry => JSON.stringify(entry)).join("\r\n") + "\r\n  \r\n{断尾";
+    await Bun.write(filename, raw);
+    const { sessionManager, migratedUsers } = await openExistingSession(filename);
+    try {
+      const migrated = sessionManager.getEntriesView().filter(entry => entry.type === "message");
+      const snapshot = createHash("sha256").update(raw).digest("hex");
+      expect(targetEntryId({ snapshot, messageIndex: 0 }, migratedUsers)).toBe(migrated[0].id);
+      expect(targetEntryId({ snapshot, messageIndex: 2 }, migratedUsers)).toBe(migrated[2].id);
+      expect(targetEntryId({ snapshot, messageIndex: 1 }, migratedUsers)).toBeUndefined();
+      // 改动中间行尾空白，保持坏尾行。不能把文本相同的另一条补成目标。
+      const changedWhitespace = createHash("sha256").update(raw.replace("  \r\n", " \r\n")).digest("hex");
+      expect(targetEntryId({ snapshot: changedWhitespace, messageIndex: 2 }, migratedUsers)).toBeUndefined();
+    } finally {
+      await sessionManager.close();
+    }
+  }));
+
+  it("提交事件晚于真实 SDK 落盘且早于新轮，改首条重复文本不会发送原分支", () => inWorkerProcess("提交事件晚于", async root => {
+    const provider = "rewrite-fixture";
+    const modelId = "rewrite-model";
+    const requests: string[][] = [];
+    const replacement = "替换首条 @notes.txt 和 \\@literal，联系 dev@example.org";
+    const contents = "不能因改发而附带的本地内容";
+    await Bun.write(join(root, "notes.txt"), contents);
+    let readAttachment = false;
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+      if (request.method !== "POST") return Response.json({ data: [{ id: modelId }] });
+      const body = await request.json() as { messages: { role: string; content: unknown }[] };
+      if (JSON.stringify(body.messages).includes(contents)) readAttachment = true;
+      const users = body.messages.filter(message => message.role === "user").map(message => textContent(message.content) ?? "");
+      if (users.some(text => /替换首条|重复旧输入|落盘后失败|拒绝离支/.test(text))) requests.push(users);
+      if (users.some(text => text.endsWith("落盘后失败"))) {
+        return Response.json({ error: { message: "服务拒绝请求" } }, { status: 400 });
+      }
+      return modelResponse();
+    } });
+    const source = SessionManager.create(root, root);
+    const first = source.appendMessage(user("重复旧输入"));
+    source.appendMessage(assistant("旧回答一"));
+    const second = source.appendMessage(user("重复旧输入"));
+    source.appendMessage(assistant("旧回答二"));
+    const file = source.getSessionFile()!;
+    await source.flush();
+    await source.close();
+    await Bun.write(join(root, "models.yml"), JSON.stringify({ providers: { [provider]: {
+      api: "openai-completions", apiKey: "local-unit-fixture", baseUrl: `${server.url.origin}/v1`,
+      models: [{ id: modelId, name: modelId }],
+    } } }));
+    await Bun.write(join(root, "config.yml"), JSON.stringify({ retry: { enabled: false }, rules: { enabled: false }, skills: { enabled: false } }));
+    const events: EventBody[] = [];
+    let atCommit: SessionEntry[] | undefined;
+    const adapter = new OmpSdkAdapter({ cwd: root, agentDir: root, onUiRequest: async () => ({ cancelled: true }),
+      onEvent(event) {
+        events.push(event);
+        if (event.type === "edit_committed") atCommit = diskJournal(file);
+      },
+    });
+    try {
+      const before = await adapter.initSession({ sessionPath: file, provider, modelId });
+      await expect(adapter.prompt({ message: replacement, editTarget: first, startedAt: 123 })).resolves.toBe(true);
+      const commit = events.findIndex(event => event.type === "edit_committed");
+      const firstNew = events.findIndex(event => event.type === "agent_start" || event.type === "message_start");
+      expect(commit).toBeGreaterThanOrEqual(0);
+      expect(firstNew).toBeGreaterThan(commit);
+      const newId = events[commit].userEntryId;
+      expect(atCommit?.find(entry => entry.id === newId)).toMatchObject({ type: "message", message: { role: "user" } });
+      expect(requests).toEqual([[expect.stringContaining(replacement)]]);
+      expect(readAttachment).toBe(false);
+      expect(atCommit?.some(entry => entry.type === "message" && entry.message.role === "fileMention")).toBe(false);
+      expect(requests[0][0]).not.toContain("重复旧输入");
+      const end = events.findLast(event => event.type === "agent_end")?.settlement;
+      expect(end).toMatchObject({ userEntryIds: [newId], anchorId: newId });
+      expect(resolveSessionLeafId(diskJournal(file))).toBe(end?.settlementId!);
+      expect(diskJournal(file).some(entry => entry.id === second)).toBe(true);
+      await expect(adapter.prompt({ message: "拒绝离支", editTarget: second })).rejects.toThrow("当前对话路径");
+      expect(requests).toHaveLength(1);
+      await expect(adapter.prompt({ message: "落盘后失败", editTarget: newId!, startedAt: 456 })).rejects.toThrow();
+      const failureId = events.findLast(event => event.type === "edit_committed")?.userEntryId;
+      expect(failureId).toBeDefined();
+      expect(failureId).not.toBe(newId);
+      const active = await SessionManager.open(file);
+      try {
+        const userIds = active.getBranchView().filter(entry => entry.type === "message" && entry.message.role === "user").map(entry => entry.id);
+        expect(userIds).toEqual([failureId!]);
+      } finally { await active.close(); }
+      expect(adapter.getState().sessionId).toBe(before.sessionId);
+    } finally {
+      await adapter.dispose();
+      await server.stop(true);
+    }
+  }));
+
+  it("保留插话前已完成的工具与问答；写入前失败恢复旧叶，未知写入不回滚", () => inWorkerProcess("保留插话前", async root => {
+    const source = SessionManager.create(root, root);
+    const anchor = source.appendMessage(user("开头"));
+    source.appendMessage(assistant("已完成部分"));
+    source.appendMessage(toolResult("保留"));
+    const steer = source.appendMessage(user("原插话"));
+    source.appendMessage(assistant("被舍弃部分"));
+    source.appendMessage(toolResult("舍弃"));
+    const oldMarker = source.appendCustomEntry(DESKTOP_TURN, { anchorId: anchor, started: 5, ended: 90,
+      activities: [...tools("保留", 1), ...tools("舍弃", 3)], stopped: true } satisfies RecordedTurn);
+    const file = source.getSessionFile()!;
+    await source.flush();
+    await source.close();
+    const { session } = await openDesktopSession({ cwd: root, agentDir: root,
+      onUiRequest: async () => ({ cancelled: true }), onEvent: () => {},
+    }, { sessionPath: file });
+    const manager = session.sessionManager;
+    const events: EventBody[] = [];
+    try {
+      const failed = new SessionEdit(session, steer, event => events.push(event));
+      await failed.navigate(() => {});
+      manager.appendCustomMessageEntry("准备阶段的隐藏上下文", "准备内容", false);
+      await manager.flush();
+      expect(resolveSessionLeafId(diskJournal(file))).toBe(oldMarker);
+      failed.forward({ type: "agent_start" });
+      await failed.finish();
+      expect(events).toEqual([]);
+      expect(manager.getBranchView().some(entry => entry.id === oldMarker)).toBe(true);
+      expect(resolveSessionLeafId(diskJournal(file))).toBe(manager.getLeafId());
+      expect(session.messages.some(message => message.role === "user" && textContent(message.content) === "原插话")).toBe(true);
+
+      const unknown = new SessionEdit(session, steer, event => events.push(event));
+      await unknown.navigate(() => {});
+      const partial = manager.getBranchView().at(-1)!;
+      expect(partial).toMatchObject({ type: "custom", data: { anchorId: anchor, partial: true,
+        userEntryIds: [anchor], started: 5, ended: 5, activities: tools("保留", 1) } });
+      const flush = manager.flush;
+      const failure = new Error("写入未确认");
+      manager.flush = async () => { throw failure; };
+      const newId = manager.appendMessage(user("新插话"));
+      unknown.forward({ type: "agent_start" });
+      try { await expect(unknown.finish()).rejects.toBeInstanceOf(EditResultUnknown); }
+      finally { manager.flush = flush; }
+      expect(events).toEqual([]);
+      expect(manager.getBranchView().some(entry => entry.id === oldMarker)).toBe(false);
+      expect(manager.getLeafId()).toBe(newId);
+      await manager.flush();
+
+      await expect(branchSession({ sourcePath: file, anchorId: anchor, answerIndex: 1, title: "不应取旧分支" }, root, root))
+        .rejects.toThrow("无法定位所选问答");
+      const fork = await branchSession({ sourcePath: file, anchorId: anchor, settlementId: partial.id, answerIndex: 0, title: "截取问答" }, root, root);
+      try {
+        expect(fork.getBranchView().some(entry => entry.type === "message" && entry.message.role === "toolResult" &&
+          entry.message.toolCallId === "保留")).toBe(true);
+        expect(fork.getBranchView().some(entry => entry.id === newId || entry.id === steer)).toBe(false);
+      } finally { await fork.close(); }
+    } finally { await session.dispose(); }
+  }));
+});

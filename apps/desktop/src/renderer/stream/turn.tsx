@@ -1,6 +1,6 @@
 import { memo, useId, useMemo, useState } from 'react';
 import { ChevronRight, CircleAlert, GitFork, ListChecks, ThumbsDown, ThumbsUp } from 'lucide-react';
-import type { Answer, Turn } from '../model';
+import type { Answer, Chat, Turn } from '../model';
 import { useWorkbench } from '../store';
 import { MarkdownBody } from '../components/markdown';
 import { CopyButton } from '../components/markdown/copy';
@@ -9,6 +9,7 @@ import { elapsed } from './tool-data';
 import { ToolGroup, type TurnViewState } from './tool-group';
 import { segments, shortNames } from './groups';
 import { GeneratedImage } from './generated-image';
+import { UserMessage } from './user-message';
 
 const number = new Intl.NumberFormat('zh-CN');
 const dollars = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 8 });
@@ -68,10 +69,14 @@ interface Props {
   /** 实时投影中有等待交互。 */ pending: boolean;
   /** 是否为时间线最新的一轮。 */ latest: boolean;
   /** 虚拟行卸载不重置本轮手动操作。 */ memory: TurnViewState;
+  /** 是否能打开新的历史编辑。 */ editable: boolean;
+  /** 仅属于本轮的历史编辑稿。 */ editing?: Chat['editing'];
+  /** 当前编辑能否提交。 */ editReady: boolean;
+  /** 当前编辑正在等待写入回执。 */ editSubmitting: boolean;
 }
 
 /** 同一轮的正文、工具和结算共用原位时间线。 */
-export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, memory }: Props) {
+export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, memory, editable, editing, editReady, editSubmitting }: Props) {
   const [history, setHistory] = useState(memory.historyOpen);
   const flowId = useId();
   const ended = turn.ended;
@@ -89,7 +94,8 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
     (pending || !last || turn.progress && !(last.block.kind === 'tool' && last.block.tool.status === 'running'));
 
   return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
-    {turn.user && <div className="stream-user">{turn.user}</div>}
+    {turn.user && <UserMessage turnId={turn.id} text={turn.user} editable={editable && Boolean(turn.userEntry)}
+      draft={editing?.blockIndex === undefined ? editing?.text : undefined} ready={editReady} submitting={editSubmitting} />}
     {finished && <div className="stream-head desktop-stream-receipt">
       {hasTools ? <Tooltip text={history ? '收起执行记录' : '查看执行记录'}>
         <button type="button" className="stream-duration" aria-controls={flowId} aria-expanded={history}
@@ -112,9 +118,11 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
           case 'tool': return <GeneratedImage key={block.tool.id} chatId={chatId} tool={block.tool}
             finished={finished} stopped={turn.error === '已停止'} />;
           case 'text': return <MarkdownBody key={index} text={block.text} live={memory.live}
-            streaming={!finished && !turn.progress && part === last} />;
+            streaming={!finished && !pending && !turn.progress && !turn.error && part === last} />;
           case 'answers': return <AnswerRows key={index} rows={block.rows} turn={turn} index={index} />;
-          case 'user': return <div className="stream-user stream-steer" key={index}>{block.text}</div>;
+          case 'user': return <UserMessage key={index} turnId={turn.id} blockIndex={index} text={block.text}
+            editable={editable && Boolean(block.userEntry)} draft={editing?.blockIndex === index ? editing.text : undefined}
+            ready={editReady} submitting={editSubmitting} />;
         }
       })}
       {prompt && <ToolGroup chatId={chatId} tools={[]} names={names} memory={memory} live

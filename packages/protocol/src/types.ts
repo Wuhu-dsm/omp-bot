@@ -103,20 +103,16 @@ export type WorkerCommandName =
 
 /** 初始化会话命令参数。 */
 export interface SessionInitParams {
-  /** 目标模型供应商 ID（如 workbuddy）。 */
-  provider?: string;
-  /** 目标模型 ID（如 cn:deepseek-v4-flash）。 */
-  modelId?: string;
-  /** 可选系统提示词附加说明。 */
-  appendSystemPrompt?: string;
-  /** 是否以内存临时会话运行（true 表示不落盘 JSONL；未传且未指定 sessionPath 时默认为 true）。 */
-  ephemeral?: boolean;
-  /** 恢复已有持久化会话的绝对 JSONL 路径（传入时优先打开已有会话）。 */
-  sessionPath?: string;
+  /** 目标模型供应商 ID（如 workbuddy）。 */ provider?: string;
+  /** 目标模型 ID（如 cn:deepseek-v4-flash）。 */ modelId?: string;
+  /** 可选系统提示词附加说明。 */ appendSystemPrompt?: string;
+  /** 是否临时运行，不落盘；未传且未指定 sessionPath 时默认为 true。 */ ephemeral?: boolean;
+  /** 优先打开已有持久化会话的绝对 JSONL 路径。 */ sessionPath?: string;
   /** 首次续写分支时，由宿主核准来源并创建新文件。 */
   fork?: {
     /** 已索引的来源会话文件。 */ sourcePath: string;
     /** 桌面轮首条用户消息标识，旧记录使用末条助手消息标识。 */ anchorId: string;
+    /** 指定继承的桌面结算条目，同轮首可能有多条路径。 */ settlementId?: string;
     /** 仅继承到本轮第几个问答（从零开始，不含审批）。 */ answerIndex?: number;
     /** 独立会话的初始标题。 */ title: string;
   };
@@ -126,35 +122,37 @@ export interface SessionInitParams {
 
 /** 可用模型摘要信息（session.list_models 返回元素）。 */
 export interface ModelSummary {
-  /** 模型所属供应商 ID。 */
-  provider: string;
-  /** 模型唯一标识符。 */
-  id: string;
-  /** 面向展示的模型名称。 */
-  name: string;
-  /** 是否支持思考推理能力。 */
-  reasoning: boolean;
-  /** 模型上下文窗口大小（Token 数）。 */
-  contextWindow: number;
+  /** 模型所属供应商 ID。 */ provider: string;
+  /** 模型唯一标识符。 */ id: string;
+  /** 面向展示的模型名称。 */ name: string;
+  /** 是否支持思考推理能力。 */ reasoning: boolean;
+  /** 模型上下文窗口大小（Token 数）。 */ contextWindow: number;
 }
 
-/** 发起对话提示词命令参数。 */
-export interface SessionPromptParams {
-  /** 用户输入的文本消息。 */
-  message: string;
-  /** 当模型正在流式输出时的投递策略。 */
-  streamingBehavior?: "steer" | "followUp";
-  /** 本轮选择的模型供应商；与 modelId 一同指定。 */
-  provider?: string;
-  /** 本轮选择的模型 ID；与 provider 一同指定。 */
-  modelId?: string;
-  /** 本轮请求的推理档位，实际支持范围由模型决定。 */
-  thinkingLevel?: "low" | "medium" | "high" | "xhigh";
-  /** 本轮本地工具审批策略；新会话默认免审批，显式拒绝仍优先。 */
-  permission?: "yolo" | "always-ask-cached";
-  /** 桌面提交时间（毫秒），含首次启动耗时；插话不另开结算。 */
-  startedAt?: number;
-}
+/** 已索引的用户条目标识；无索引旧日志只能凭完整快照与原消息序号迁移。 */
+export type UserEntryTarget = string | {
+  /** 迁移前原始日志的 SHA-256 十六进制摘要。 */ snapshot: string;
+  /** 全部 message 条目中的序号（从零开始，包含工具消息）。 */ messageIndex: number;
+};
+
+/** 改发是独占主请求，不能作为插话或后续排队消息交付。 */
+export type SessionPromptParams = {
+  /** 用户输入的文本消息。 */ message: string;
+  /** 本轮选择的模型供应商；与 modelId 一同指定。 */ provider?: string;
+  /** 本轮选择的模型 ID；与 provider 一同指定。 */ modelId?: string;
+  /** 本轮请求的推理档位，实际支持范围由模型决定。 */ thinkingLevel?: "low" | "medium" | "high" | "xhigh";
+  /** 本轮本地工具审批策略；新会话默认免审批，显式拒绝仍优先。 */ permission?: "yolo" | "always-ask-cached";
+  /** 桌面提交时间（毫秒），含首次启动耗时；插话不另开结算。 */ startedAt?: number;
+} & (
+  | {
+    /** 当模型正在流式输出时的投递策略。 */ streamingBehavior?: "steer" | "followUp";
+    /** 普通投递不切换历史。 */ editTarget?: never;
+  }
+  | {
+    /** 改发必须独占主请求。 */ streamingBehavior?: never;
+    /** 当前活动路径中要替换的用户条目。 */ editTarget: UserEntryTarget;
+  }
+);
 
 /** 命令请求帧体。 */
 export interface RequestBody {
@@ -186,22 +184,23 @@ export interface ResultBody<TData = unknown> {
 
 /** 会话运行状态快照（session.init / session.get_state 返回结构）。 */
 export interface SessionStateSnapshot {
-  /** 会话是否已初始化。 */
-  initialized: boolean;
-  /** 会话唯一标识（未初始化时为 null）。 */
-  sessionId: string | null;
-  /** 本次会话实例唯一标识（重建同一 sessionId 时随之变更）。 */
-  sessionInstanceId?: string | null;
-  /** 会话持久化文件路径（内存会话或未初始化时为 null）。 */
-  sessionFile: string | null;
-  /** 当前模型供应商 ID。 */
-  provider: string | null;
-  /** 当前模型 ID。 */
-  modelId: string | null;
-  /** 是否正在流式生成回复。 */
-  isStreaming: boolean;
-  /** 已累计事件总数。 */
-  eventCount: number;
+  /** 会话是否已初始化。 */ initialized: boolean;
+  /** 会话唯一标识（未初始化时为 null）。 */ sessionId: string | null;
+  /** 本次会话实例唯一标识（重建同一 sessionId 时随之变更）。 */ sessionInstanceId?: string | null;
+  /** 会话持久化文件路径（内存会话或未初始化时为 null）。 */ sessionFile: string | null;
+  /** 当前模型供应商 ID。 */ provider: string | null;
+  /** 当前模型 ID。 */ modelId: string | null;
+  /** 是否正在流式生成回复。 */ isStreaming: boolean;
+  /** 已累计事件总数。 */ eventCount: number;
+  /** 仅打开无索引日志时返回；让仍在窗口内的旧气泡获得迁移后的真实定位。 */
+  migratedUsers?: {
+    /** 打开前与冷读相同的完整日志摘要。 */ snapshot: string;
+    /** 只返回迁移时确认为用户请求的条目。 */
+    entries: {
+      /** 原始 message 序号，包含工具消息。 */ messageIndex: number;
+      /** 新分配的 SDK 条目标识。 */ entryId: string;
+    }[];
+  };
   /** 当前会话全树后台作业摘要快照（M2-S1.5 新增）。 */
   jobs?: SessionJobsSummary;
   /** 当前 Worker 独立保活命名服务摘要快照（M2-S1.5 新增）。 */
@@ -210,6 +209,7 @@ export interface SessionStateSnapshot {
 
 /** Worker 推送的实时会话事件类型。 */
 export type WorkerEventType =
+  | "edit_committed"
   | "agent_start"
   | "turn_start"
   | "message_start"
@@ -303,6 +303,8 @@ export interface EventBody {
   payload?: unknown;
   /** 工具执行是否报错（适用于 tool_end）。 */
   isError?: boolean;
+  /** 改发提交时新写入的用户条目标识。 */ userEntryId?: string;
+  /** 改发插话时保留的前半轮桌面记录标识。 */ partialSettlementId?: string;
   /** 整轮结束时的持久化锚点、计时和上下文窗口。 */
   settlement?: TurnSettlement;
   /** 后台作业全树摘要全量快照（适用于 jobs_changed，按纪元和 seq 替换）。 */

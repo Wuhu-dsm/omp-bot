@@ -2,6 +2,7 @@ export {
   DESKTOP_POLICY_VERSION,
   M1_WORKER_CAPABILITIES,
   M2_S15_REQUIRED_CAPABILITIES,
+  PROMPT_EDIT_CAPABILITY,
   type CapabilityAdvertisedState,
   type CapabilityDenial,
   type CapabilityItem,
@@ -65,6 +66,7 @@ export {
   type UiRequestBody,
   type UiRequestMethod,
   type UiResponseBody,
+  type UserEntryTarget,
   type WorkerCommandName,
   type WorkerEventType,
 } from "./types.ts";

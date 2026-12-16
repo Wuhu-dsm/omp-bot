@@ -31,6 +31,7 @@ const desktop: Desktop = {
     close: () => call('window:close'),
     isMaximized: () => call('window:isMaximized'),
     onMaximized: cb => listen('window:maximized', cb),
+    copyText: text => call('window:copyText', text),
   },
   workspace: {
     current: () => call('workspace:current'),
@@ -50,7 +51,9 @@ const desktop: Desktop = {
     listSessions: () => call('cold:listSessions'),
     searchSessions: query => call('cold:searchSessions', query),
     readTranscript: path => call('cold:readTranscript', path),
+    deleteSession: path => call('cold:deleteSession', path),
     readImage: ref => call('cold:readImage', ref),
+
     saveImage: ref => call('cold:saveImage', ref),
     models: () => call('cold:models'),
   },

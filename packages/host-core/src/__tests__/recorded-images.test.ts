@@ -17,8 +17,8 @@ function replay(payload: ToolEventPayload, result: object) {
     anchorId: "turn", started: 0, ended: 1,
     activities: [{ after: 0, at: 1, event: { type: "tool_end", toolName: "read", toolCallId: "read", payload } }],
   };
-  images.observe({ toolName: "read", toolCallId: "read", content: [imageBlock(first)], ...result });
-  images.restore(record);
+  images.observe({ toolName: "read", toolCallId: "read", content: [imageBlock(first)], ...result }, 1);
+  images.restore(record, 0);
   return (record.activities[0].event?.payload as ToolEventPayload).image;
 }
 
@@ -63,6 +63,38 @@ test("冷读保留 Eval 终态的有序引用，不从 SDK 消息取回图片字
     expect(cold?.[0]?.event?.payload).toEqual({ text: "旧输出" });
     expect(cold?.[1]?.event?.payload).toEqual({ evalImages });
     expect(JSON.stringify(transcript)).not.toContain(inlineData);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("工具 ID 重用时，不能从离支图片或前一个未结算轮补图", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "s15-branch-image-"));
+  try {
+    const file = join(dir, "session.jsonl");
+    const user = (id: string, parentId: string | null) => ({
+      type: "message", id, parentId, message: { role: "user", content: "请求" },
+    });
+    const tool = (id: string, parentId: string, value: typeof first) => ({
+      type: "message", id, parentId, message: {
+        role: "toolResult", toolName: "read", toolCallId: "same-read", content: [imageBlock(value)],
+      },
+    });
+    const marker = (id: string, parentId: string) => ({
+      type: "custom", id, parentId, customType: DESKTOP_TURN,
+      data: { anchorId: "u", started: 0, ended: 2, activities: [
+        { after: 0, at: 1, event: { type: "tool_end", toolName: "read", toolCallId: "same-read", payload: { text: "读取结果" } } },
+      ] } satisfies RecordedTurn,
+    });
+    const rows = [user("earlier", null), tool("earlier-read", "earlier", first), user("u", "earlier-read"),
+      tool("abandoned-read", "u", second), marker("abandoned-turn", "abandoned-read"), marker("active-turn", "u")];
+    const read = async () => {
+      await writeFile(file, rows.map(row => JSON.stringify(row)).join("\n"));
+      return (await new ColdReadService(dir).readTranscript(file))[1]?.recording?.activities[0]?.event?.payload;
+    };
+    expect(await read()).toEqual({ text: "读取结果" });
+    rows.push(tool("active-read", "u", first), marker("active-with-picture", "active-read"));
+    expect(await read()).toEqual({ text: "读取结果", image: first });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -3,12 +3,19 @@ import type { RecordedTurn, ToolEventPayload } from "@omp-bot/protocol";
 
 type Image = NonNullable<ToolEventPayload["image"]>;
 
+interface ImageEvidence {
+  /** SDK 已外置的图片引用。 */
+  image: Image;
+  /** 当时已经写入的可见消息数量。 */
+  after: number;
+}
+
 /** 不跨轮复用工具 ID，不转发工具的原始内容或参数。 */
 export class RecordedImages {
-  private readonly images = new Map<string, Image>();
+  private readonly images = new Map<string, ImageEvidence>();
 
   /** 只接收 SDK 已外置的图片，不保留内联二进制。 */
-  observe(message: unknown) {
+  observe(message: unknown, after: number) {
     const msg = message as {
       toolName?: string; toolCallId?: string; isError?: boolean; content?: unknown;
       details?: { displayReadTargets?: unknown };
@@ -23,17 +30,18 @@ export class RecordedImages {
         typeof item.mimeType !== "string") return;
       image = { ref: item.data, mimeType: item.mimeType };
     }
-    if (image) this.images.set(msg.toolCallId, image);
+    if (image) this.images.set(msg.toolCallId, { image, after });
   }
 
-  /** 只补旧记录；新记录以当次 Worker 写入的结果为准。 */
-  restore(record: RecordedTurn) {
+  /** 只从锚点之后补旧记录；新记录以当次 Worker 写入的结果为准。 */
+  restore(record: RecordedTurn, anchor: number) {
     if (!this.images.size) return;
     for (const { event } of record.activities) {
       if (event?.type !== "tool_end" || event.toolName !== "read" || !event.toolCallId || event.isError) continue;
-      const image = this.images.get(event.toolCallId);
+      const evidence = this.images.get(event.toolCallId);
       const payload = event.payload as ToolEventPayload | undefined;
-      if (image && payload && !payload.read && !payload.denied && !payload.snapshot && !payload.image) payload.image = image;
+      if (evidence && evidence.after > anchor && payload && !payload.read && !payload.denied &&
+        !payload.snapshot && !payload.image) payload.image = evidence.image;
     }
     this.images.clear();
   }

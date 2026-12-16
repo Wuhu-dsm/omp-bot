@@ -62,6 +62,21 @@ it.each([
   }, mockCase);
 });
 
+it("旧内核仍能普通发送，但改发不能静默变成追加", async () => {
+  await scoped(async (host, cwd) => {
+    host.registerTab({ tabId: "a", cwd });
+    await host.initSession("a", { ephemeral: false });
+    const deltas: string[] = [];
+    host.subscribe(ev => {
+      if (ev.kind === "session_event" && ev.event.delta) deltas.push(ev.event.delta);
+    });
+    await expect(host.sendPrompt("a", { message: "替换", editTarget: "user-1" }))
+      .rejects.toMatchObject({ code: "VERSION_MISMATCH", message: expect.stringContaining("不支持编辑") });
+    await host.sendPrompt("a", { message: "普通发送" });
+    expect(deltas).toEqual(["echo:普通发送"]);
+  });
+});
+
 it("候选 Worker 未建会话但确认无作业和服务时可以休眠", async () => {
   await scoped(async (host, cwd) => {
     const tab = host.registerTab({ cwd });

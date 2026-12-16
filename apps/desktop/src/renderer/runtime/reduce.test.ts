@@ -92,6 +92,44 @@ test('同消息末帧可补叙述，插话、空白消息、回执和实际读�
     { kind: 'user', text: '插话' }, { kind: 'answers' }, { kind: 'text', text: '说明。结论' }]);
 });
 
+test('同文用户条目按交付顺序独立定位，结算锚点和旧记录助手锚点不作编辑目标', () => {
+  const user = { kind: 'user', text: '再来' } as const;
+  const blocks = [user, { kind: 'text', text: '继续' } as const, user];
+  const settlement = { anchorId: 'main', settlementId: 'record', started: 100, ended: 200,
+    userEntryIds: ['main', 'firstSteer', 'secondSteer'] };
+  const done = reduceEvents({ ...first, user: '再来', blocks }, [{ type: 'agent_end', settlement }], 200);
+  expect(done).toMatchObject({ userEntry: 'main', settlementId: 'record', blocks: [
+    { userEntry: 'firstSteer' }, { kind: 'text' }, { userEntry: 'secondSteer' },
+  ] });
+  const [old, current] = historyTurns([
+    { role: 'user', text: '再来', entryId: 'old' },
+    { role: 'assistant', text: '旧回答', entryId: 'assistant' },
+    { role: 'user', text: '再来', entryId: 'main', settlementId: 'record', messageCount: 4,
+      recording: { ...settlement, activities: [] } },
+    { role: 'user', text: '再来', entryId: 'firstSteer' },
+    { role: 'assistant', text: '继续' },
+    { role: 'user', text: '再来', entryId: 'secondSteer' },
+  ]);
+  expect(old).toMatchObject({ userEntry: 'old', anchorId: 'assistant' });
+  expect(current).toMatchObject({ userEntry: done.userEntry, settlementId: done.settlementId, blocks: done.blocks });
+  const mismatch = reduceEvents({ ...first, blocks: [user] }, [{ type: 'agent_end', settlement }], 200);
+  expect(mismatch.blocks[0]).not.toHaveProperty('userEntry');
+});
+
+test('无索引用户保留原始快照定位，插话前的半轮不显示旧结算费用或错误', () => {
+  const legacyTarget = { snapshot: 'abc', messageIndex: 2 };
+  const [legacy, prefix] = historyTurns([
+    { role: 'user', text: '旧请求', legacyTarget },
+    { role: 'user', text: '执行', entryId: 'start', messageCount: 2, settlementId: 'partial',
+      recording: { anchorId: 'start', started: 100, ended: 100, partial: true, activities: [] } },
+    { role: 'assistant', text: '已读取', usage: { input: 11, output: 22 }, outcome: 'error' },
+  ]);
+  expect(legacy.userEntry).toEqual(legacyTarget);
+  expect(prefix).toMatchObject({ settlementId: 'partial', blocks: [{ kind: 'text', text: '已读取' }] });
+  expect(prefix.usage).toBeUndefined();
+  expect(prefix.error).toBeUndefined();
+});
+
 test('没有全文的 Read 保留实际返回值，旧记录、失败和空输出都有文件入口', () => {
   const run = reduceEvents(first, [
     { type: 'tool_start', toolName: 'read', toolCallId: 'a', payload: { path: '子目录/图像.jpg' } },

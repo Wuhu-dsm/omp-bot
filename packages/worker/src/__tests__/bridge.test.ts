@@ -13,7 +13,7 @@ import {
   type DecodedFrame,
   type SessionStateSnapshot,
 } from "@omp-bot/protocol";
-import type { SdkSessionController } from "../adapter/sdk-types.ts";
+import { EditResultUnknown, type SdkSessionController } from "../adapter/sdk-types.ts";
 import { WorkerDispatcher } from "../bridge/dispatcher.ts";
 import { WorkerPipeServer } from "../bridge/pipe-server.ts";
 import { consumeOneTimeToken, verifyOneTimeToken } from "../bridge/token-auth.ts";
@@ -122,6 +122,39 @@ describe("Worker 桥接与鉴权单元验证", () => {
     expect(await completed.promise).toMatchObject({ ok: true, data: { completed: false } });
   });
 
+  it("即刻拒绝排队改发，且未知落盘不按普通失败回执", async () => {
+    const previous = Promise.withResolvers<void>();
+    const done = Promise.withResolvers<void>();
+    const uncertain = Promise.withResolvers<unknown>();
+    const replies = new Map<string, unknown>();
+    const api = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        async prompt(params) {
+          if (params.editTarget) throw new EditResultUnknown();
+          await previous.promise;
+          return true;
+        },
+      },
+      sendFrame(kind, body, extra) {
+        if (kind !== "result" || !extra?.requestId) return;
+        replies.set(extra.requestId, body);
+        if (extra.requestId === "previous") done.resolve();
+        if (extra.requestId === "unknown") uncertain.resolve(body);
+      },
+      onShutdown: async () => {},
+    });
+    api.handleRequest("previous", { command: "session.prompt", params: { message: "运行" } });
+    api.handleRequest("busy", { command: "session.prompt", params: { message: "改发", editTarget: "id" } });
+    api.handleRequest("invalid", { command: "session.prompt", params: { message: "改发", editTarget: "id", streamingBehavior: "steer" } });
+    expect(replies.get("busy")).toMatchObject({ ok: false, errorCode: "TAB_BUSY" });
+    expect(replies.get("invalid")).toMatchObject({ ok: false, errorCode: "COMMAND_FAILED" });
+    previous.resolve();
+    await done.promise;
+    api.handleRequest("unknown", { command: "session.prompt", params: { message: "改发", editTarget: "id" } });
+    expect(await uncertain.promise).toMatchObject({ ok: false, errorCode: "EDIT_RESULT_UNKNOWN" });
+  });
+
   it("应在 Named Pipe / UDS 上完成握手与两阶段命令回执", async () => {
     const id = crypto.randomUUID();
     const pipePath =
@@ -228,6 +261,7 @@ describe("Worker 桥接与鉴权单元验证", () => {
     api.handleRequest("late", { command: "session.init", params: {} });
     expect(results.get("late")).toMatchObject({ ok: false, errorCode: "WORKER_SHUTTING_DOWN" });
   });
+
   it("能力查询、作业列表与条件休眠不排在长 prompt 后，且 busy 不触发停机", async () => {
     const promptHold = Promise.withResolvers<void>();
     const results = new Map<string, any>();

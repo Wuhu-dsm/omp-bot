@@ -71,9 +71,6 @@ export class JobHistory {
     this.current = record ? { cursor: this.session.sessionManager.getEntriesView().length, snapshots: new Set() } : {};
   }
 
-  /** 真实 SDK 用户消息既是早期证据的锚点，也是正常结算的同一锚点。 */
-  public get anchorId(): string | undefined { return this.findAnchor(this.current); }
-
   /** 确认停止请求只影响本轮作业。 */
   public owns(job: AsyncJob): boolean { return this.evidence.get(job)?.origin === this.current; }
 

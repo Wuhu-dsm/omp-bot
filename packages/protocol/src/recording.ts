@@ -19,6 +19,10 @@ export interface AnswerRow {
 export interface TurnSettlement {
   /** 该轮在 SDK 日志中的首条用户消息。 */
   anchorId: string;
+  /** 已写入的桌面结算条目，仅回传给调用方，不等同于轮首。 */
+  settlementId?: string;
+  /** 这一轮在活动路径上的主请求及各次插话，按实际交付顺序。 */
+  userEntryIds?: string[];
   /** 桌面提交时间。 */
   started: number;
   /** SDK 完成本轮的时间。 */
@@ -38,6 +42,8 @@ export interface TurnSettlement {
 
 /** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */
 export interface RecordedTurn extends TurnSettlement {
+  /** 从插话前截下的回看片段，不继承整轮用量和终态。 */
+  partial?: true;
   /** 本轮实际策略，仅用于恢复选择，不能作为操作已批准的凭据。 */
   permission?: SessionPromptParams["permission"];
   /** 按到达顺序保存工具边界和回执；不记录增量、推理和未决授权。 */

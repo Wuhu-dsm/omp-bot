@@ -1,0 +1,230 @@
+/* 对话区共用字体、月面磨砂与棱镜动效。 */
+
+:root {
+  --omp-tool-ok: #16a34a;
+  --omp-tool-sweep: linear-gradient(90deg, transparent, rgba(6, 182, 212, 0.16), rgba(147, 98, 244, 0.1), transparent);
+}
+
+html[data-theme="dark"] {
+  --omp-tool-ok: #4ade80;
+  --omp-tool-sweep: linear-gradient(90deg, transparent, rgba(0, 219, 228, 0.2), rgba(147, 98, 244, 0.14), transparent);
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 聊天页画布透明，透出月缘的三段棱镜霞光。 */
+.m2-chat-layout {
+  text-rendering: geometricPrecision;
+}
+
+/* 深色曜石：柔和半透磨砂容器 + 微妙字底护影，兼顾亮月透出与正文可读性 */
+html[data-theme="dark"] .m2-chat-inner .user-bubble {
+  background: color-mix(in srgb, #1a1c26 78%, transparent);
+  border-color: rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(12px);
+}
+html[data-theme="dark"] .m2-chat-layout :is(.dk-prose, .omp-tool-row, #dockProgress, .dk-log summary) {
+  text-shadow: 0 0 2px #06070b, 0 1px 4px #06070b, 0 1px 10px rgb(6 7 11 / 72%);
+}
+html[data-theme="dark"] .m2-chat-layout :is(.dk-log pre, .dk-result-code, .dk-receipt section) {
+  background: color-mix(in srgb, var(--surface-popover) 78%, transparent);
+  backdrop-filter: blur(12px);
+}
+html[data-theme="dark"] .m2-chat-layout :is(.dk-card, .qa-card, #dockQueue, .cp-wrap) {
+  background: color-mix(in srgb, var(--surface-popover) 82%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+/* 浅色保留纯白画布，以浅灰气泡区分层次。 */
+html[data-theme="light"] .m2-chat-inner .user-bubble {
+  background: color-mix(in srgb, #f1f3f7 90%, transparent);
+  border-color: rgba(15, 23, 42, 0.085);
+  backdrop-filter: blur(8px);
+}
+html[data-theme="light"] .m2-chat-layout :is(.dk-card, .qa-card, #dockQueue, .dk-receipt section) {
+  background: color-mix(in srgb, #ffffff 90%, transparent);
+  backdrop-filter: blur(10px);
+}
+html[data-theme="light"] .m2-chat-layout :is(.dk-log pre, .dk-result-code) {
+  background: color-mix(in srgb, #f8f9fc 88%, transparent);
+  backdrop-filter: blur(8px);
+}
+html[data-theme="light"] .m2-chat-layout .cp-wrap {
+  background: color-mix(in srgb, var(--surface-chrome) 92%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+/* ================= 无边框工具行与运行态棱镜扫光 ================= */
+.omp-tool-row {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 9px 3px 4px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  transition: background-color 0.16s ease;
+}
+.omp-tool-row + .omp-tool-row { margin-top: -13px; }
+.omp-tool-row:hover { background: var(--surface-hover); }
+
+.omp-tool-mark {
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--omp-tool-ok);
+}
+.omp-tool-row[data-tool-status="unfinished"] .omp-tool-mark { color: var(--ink-muted); }
+.omp-tool-row.is-running .omp-tool-mark {
+  color: var(--status-active);
+  animation: ompToolPulse 1.3s ease-in-out infinite;
+}
+.omp-tool-name {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+.omp-tool-arg {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.omp-tool-diff {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--omp-tool-ok);
+}
+.omp-tool-time {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ink-faint);
+}
+
+.omp-tool-row.is-running {
+  background: var(--surface-hover);
+}
+.omp-tool-row.is-running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: var(--omp-tool-sweep);
+  pointer-events: none;
+  animation: ompToolSweep 1.65s linear infinite;
+}
+.m2-chat-layout[data-streaming="false"] .omp-tool-row.is-running {
+  background: transparent;
+}
+.m2-chat-layout[data-streaming="false"] .omp-tool-row.is-running::after {
+  display: none;
+}
+.m2-chat-layout[data-streaming="false"] .omp-tool-row.is-running .omp-tool-mark {
+  animation: none;
+  color: var(--ink-muted);
+}
+
+/* ================= 三色棱镜错峰弹跳等待圆点 ================= */
+.omp-live-line,
+.omp-wait-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.omp-think-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.omp-think-dots i {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: #9362f4;
+  animation: ompDotBounce 1.2s ease-in-out infinite;
+}
+.omp-think-dots i:nth-child(2) {
+  background: #f84fcc;
+  animation-delay: 0.16s;
+}
+.omp-think-dots i:nth-child(3) {
+  background: #00dbe4;
+  animation-delay: 0.32s;
+}
+html[data-theme="dark"] .omp-think-dots i {
+  box-shadow: 0 0 7px rgba(147, 98, 244, 0.55);
+}
+html[data-theme="dark"] .omp-think-dots i:nth-child(2) {
+  box-shadow: 0 0 7px rgba(248, 79, 204, 0.52);
+}
+html[data-theme="dark"] .omp-think-dots i:nth-child(3) {
+  box-shadow: 0 0 7px rgba(0, 219, 228, 0.52);
+}
+
+/* ================= 三段棱镜闪烁流式光标 ================= */
+.m2-chat-layout[data-streaming="true"] .dk-prose.is-streaming:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  border-radius: 2px;
+  background: linear-gradient(135deg, #f84fcc 0%, #9362f4 50%, #00dbe4 100%);
+  vertical-align: -2.5px;
+  margin-left: 4px;
+  animation: ompCaretBlink 0.9s steps(2, start) infinite;
+}
+html[data-theme="dark"] .dk-prose.is-streaming::after {
+  box-shadow: 0 0 10px rgba(147, 98, 244, 0.45);
+}
+
+@keyframes ompDotBounce {
+  0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2.5px); }
+}
+@keyframes ompCaretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.15; }
+}
+@keyframes ompToolSweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+@keyframes ompToolPulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+@media (max-height: 660px) {
+  .omp-tool-row + .omp-tool-row { margin-top: -6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omp-think-dots i,
+  .dk-prose.is-streaming::after,
+  .omp-tool-row.is-running::after,
+  .omp-tool-row.is-running .omp-tool-mark {
+    animation: none !important;
+  }
+}

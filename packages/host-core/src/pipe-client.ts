@@ -201,7 +201,7 @@ export class WorkerPipeClient {
 
     if (!result.ok) {
       throw new HostError(
-        "COMMAND_FAILED",
+        result.errorCode === "EDIT_RESULT_UNKNOWN" ? "EDIT_RESULT_UNKNOWN" : "COMMAND_FAILED",
         result.message ?? `命令 ${command} 执行失败`,
         { tabId: this.callbacks.tabId, runtimeEpoch: this.callbacks.runtimeEpoch },
       );

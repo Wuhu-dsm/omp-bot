@@ -17,6 +17,13 @@ import type {
   UiResponseBody,
 } from "@omp-bot/protocol";
 
+/** 改发持久化结果不确定，不能将其作为可直接重试的普通命令失败。 */
+export class EditResultUnknown extends Error {
+  constructor(cause?: unknown) {
+    super("无法确认改发结果，请重新读取会话记录", { cause });
+  }
+}
+
 /** 适配器初始化配置（由 Bridge 传入，不包含任何上游 SDK 类型）。 */
 export interface AdapterConfig {
   /** 会话工作目录（绝对路径）。 */

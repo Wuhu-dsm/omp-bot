@@ -6,7 +6,7 @@
   line-height: 1.6;
 }
 .m2-chat-inner:has(> .turn-user:last-child) + #dockProgress.dk-waiting { margin-top: 28px; }
-.dk-waiting span { display: block; margin-top: 12px; }
+.dk-waiting > .omp-wait-line { display: inline-flex; margin-top: 10px; color: var(--dk-subtle); }
 .dk-result summary { padding-inline: 8px; font-size: 15px; }
 .dk-result-code {
   display: flex;
@@ -60,7 +60,7 @@
 @media (max-height: 660px) {
   .m2-chat-inner:has(> .turn-user:last-child) + #dockProgress.dk-waiting { margin-top: 12px; }
   #dockProgress.dk-waiting { font-size: 14px; }
-  .dk-waiting span { margin-top: 5px; }
+  .dk-waiting > .omp-wait-line { margin-top: 5px; }
 }
 @media (max-height: 510px) {
   #dockProgress.dk-waiting {
@@ -71,5 +71,5 @@
     font-size: 13px;
   }
   #dockProgress.dk-waiting div { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-  #dockProgress.dk-waiting span { flex: none; margin: 0; }
+  #dockProgress.dk-waiting > .omp-wait-line { flex: none; margin: 0; }
 }

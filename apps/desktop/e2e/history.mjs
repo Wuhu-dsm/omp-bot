@@ -1,11 +1,14 @@
 /** 真实桌面、受管 Worker 和 SDK；仅模型响应由离线端点控制。 */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
+import { checkCopy, withClipboardRestore } from './chat-motion.mjs';
 import { offlineProvider } from './provider.mjs';
+
 
 const root = await mkdtemp(join(tmpdir(), 'omp-history-'));
 const workspace = join(root, '启动目录');
@@ -82,12 +85,30 @@ async function first({ page, shot, events }) {
   await send(page, '来源首轮');
   await settled(page, early);
   await page.getByText(sourceTitle, { exact: true }).and(page.locator('.m2-crumb-title')).waitFor();
-  stub.queue.push(ask, { parts: [later] });
+  const resume = Promise.withResolvers();
+  stub.queue.push(ask, { waitFor: resume.promise, parts: [later] });
   await send(page, '请提问后给出结论');
   await page.locator('.qa-card [data-pick]').first().click();
-  await page.locator('.qa-commit').click();
+  const title = page.locator(`${last} .mixed-group > .mixed-title`);
+  const question = page.locator(`${last} [data-tool=ask][data-state=done]`);
+  try {
+    await page.locator('.qa-commit').click();
+    await page.locator(`${last} .stream-answers dd`).getByText('海蓝').waitFor();
+    await question.waitFor();
+    assert.ok(await title.isVisible(), '回执断组后单条提问上方仍须有标题');
+    assert.equal(await title.locator('span').innerText(), '发起了 1 次提问');
+    assert.equal(await title.getAttribute('aria-expanded'), 'true');
+    await title.press('Space');
+    await question.waitFor({ state: 'detached' });
+    await page.locator(`${last} .stream-answers dd`).getByText('海蓝').waitFor();
+  } finally { resume.resolve(); }
   await settled(page, later);
-  await page.locator(`${last} .stream-answers dd`).getByText('海蓝').waitFor();
+  const history = page.locator(`${last} .stream-duration`);
+  await history.click();
+  assert.equal(await title.getAttribute('aria-expanded'), 'false');
+  await title.press('Enter');
+  await question.waitFor();
+  await history.click();
   duration = await page.locator(`${last} .stream-head time`).innerText();
   const settlement = events.findLast(e => e.event?.type === 'agent_end').event.settlement;
   assert.ok(settlement.context?.tokens > 0 && settlement.context.contextWindow === 64000);
@@ -133,6 +154,11 @@ async function second({ page, shot }) {
   await page.locator('[data-session-row]').getByText(sourceTitle, { exact: true }).click();
   await page.locator(`${last} .stream-answers dd`).filter({ hasText: '海蓝' }).waitFor();
   assert.equal(await page.locator(`${last} .stream-head time`).innerText(), duration);
+  const history = page.locator(`${last} .stream-duration`);
+  await history.click();
+  await page.locator(`${last} .mixed-title[aria-expanded=true]`).filter({ hasText: '发起了 1 次提问' }).waitFor();
+  await page.locator(`${last} [data-tool=ask]`).waitFor();
+  await history.click();
   assert.equal(await meter(page), context);
   assert.equal((await tabs(page)).length, 1);
   assert.equal(await page.locator('.qa-card').count(), 0);
@@ -180,7 +206,8 @@ async function second({ page, shot }) {
   console.log('工具快照不随磁盘变化、耗时与用量、两种分支请求和来源隐藏通过');
 }
 
-async function third({ page, shot }) {
+async function third(win) {
+  const { page, app, shot } = win;
   await page.keyboard.press('Control+k');
   await page.locator('.search-input').fill('从答案续写成功');
   await page.locator('.search-row mark').first().waitFor();
@@ -197,6 +224,72 @@ async function third({ page, shot }) {
   await shot('continued');
   assert.ok((await readFile(fullBranch, 'utf8')).includes(onlyFork));
   assert.equal(stub.queue.length, 0);
+
+  // 验证真实复制按钮（回复、代码块与会话路径）均直写系统剪贴板，不再弹出手动复制。
+  const expectedReply = '```cpp\nint main() { return 42; }\n```\n\n```emacs-lisp\n(defun answer () 42)\n```\n\n高亮完成';
+  const expectedCode = 'int main() { return 42; }';
+  await withClipboardRestore(app, [expectedReply, expectedCode, answerBranch], async () => {
+    await checkCopy(win, 'reply', expectedReply);
+    await checkCopy(win, 'code', expectedCode);
+    const activeRow = page.locator('[data-session-row][aria-current=true]');
+    await activeRow.hover();
+    await activeRow.locator('[data-session-more]').click();
+    await page.locator('[data-act=copy]').click();
+    await page.getByText('已复制会话路径').waitFor();
+    assert.equal(await app.evaluate(async ({ clipboard }) => await clipboard.readText()), answerBranch);
+  });
+
+  // 验证「从列表隐藏」为普通样式、新增红色「删除」经二次确认后永久删除磁盘 .jsonl 文件。
+  const activeRow = page.locator('[data-session-row][aria-current=true]');
+  await activeRow.hover();
+  await activeRow.locator('[data-session-more]').click();
+  await page.locator('[data-act=delete]').waitFor();
+  const styles = await page.evaluate(() => {
+    const hide = document.querySelector('[data-act=hide]');
+    const del = document.querySelector('[data-act=delete]');
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--status-error)';
+    document.body.append(probe);
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      hideDanger: hide.classList.contains('danger'),
+      hideColor: getComputedStyle(hide).color,
+      delDanger: del.classList.contains('danger'),
+      delColor: getComputedStyle(del).color,
+      danger,
+    };
+  });
+  assert.equal(styles.hideDanger, false);
+  assert.notEqual(styles.hideColor, styles.danger);
+  assert.equal(styles.delDanger, true);
+  assert.equal(styles.delColor, styles.danger);
+  await shot('session-menu-dark');
+
+  await page.locator('[data-act=delete]').click();
+  const dialog = page.locator('[data-delete-dialog]');
+  await dialog.waitFor();
+  assert.ok(await dialog.locator('.desktop-confirm-cancel').evaluate(el => el === document.activeElement), '默认应聚焦取消按钮');
+  await shot('delete-dialog-dark');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.ok(existsSync(answerBranch), '取消删除时磁盘会话文件必须保留');
+
+  await page.locator('#themeToggleBtn').click();
+  await page.locator('html[data-theme=light]').waitFor();
+  await activeRow.hover();
+  await activeRow.locator('[data-session-more]').click();
+  await page.locator('[data-act=delete]').waitFor();
+  await shot('session-menu-light');
+  await page.locator('[data-act=delete]').click();
+  await dialog.waitFor();
+  await shot('delete-dialog-light');
+  await dialog.locator('[data-confirm-delete]').click();
+  await dialog.waitFor({ state: 'detached' });
+  await page.locator('#welcomeInput').waitFor();
+  assert.equal(existsSync(answerBranch), false, '确认永久删除后磁盘 .jsonl 文件必须被删除');
+  assert.ok(existsSync(fullBranch), '其他会话文件不受影响');
+  assert.deepEqual(await tabs(page), []);
 }
 
 try {

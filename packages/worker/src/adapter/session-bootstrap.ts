@@ -7,9 +7,10 @@ import { ModelRegistry, SessionManager, Settings, createAgentSession, discoverAu
 import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
 import { cfgAsyncWidgets, cfgLaunchEnabled, cfgSpeechgenEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { cfgMemoryBackend } from "@oh-my-pi/pi-coding-agent/memory-backend/settings";
-import type { SessionInitParams } from "@omp-bot/protocol";
+import type { SessionInitParams, SessionStateSnapshot } from "@omp-bot/protocol";
 import { authorizeArchive } from "./archive-scope.ts";
 import { branchSession } from "./desktop-history.ts";
+import { openExistingSession } from "./session-entry-target.ts";
 import { desktopImageTool } from "./image-generation.ts";
 import type { AdapterConfig } from "./sdk-types.ts";
 import { SessionToolPolicy } from "./session-tools.ts";
@@ -46,7 +47,8 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
   if (provider && modelId && !selectedModel) throw new Error(`未在模型注册表中找到目标模型：${provider}/${modelId}`);
 
   let sessionManager: SessionManager;
-  if (params.sessionPath) sessionManager = await SessionManager.open(params.sessionPath);
+  let migratedUsers: SessionStateSnapshot["migratedUsers"];
+  if (params.sessionPath) ({ sessionManager, migratedUsers } = await openExistingSession(params.sessionPath));
   else if (params.ephemeral !== false) sessionManager = SessionManager.inMemory(cwd);
   else {
     const dir = await SessionManager.getDefaultSessionDirAsync(cwd, agentDir);
@@ -79,5 +81,5 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
     throw new Error(`无法启用指定模型：${provider}/${modelId}`);
   }
   if (deferRefresh) modelRegistry.refreshInBackground("online-if-uncached");
-  return { created, session, modelRegistry, toolPolicy, sessionManager };
+  return { created, session, modelRegistry, toolPolicy, sessionManager, migratedUsers };
 }

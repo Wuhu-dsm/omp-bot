@@ -65,12 +65,15 @@ export interface Desktop {
     /** 关闭到系统托盘，保留工作台和运行中的任务。 */ close(): Promise<void>;
     /** 查询最大化状态。 */ isMaximized(): Promise<boolean>;
     /** 监听窗口状态。 */ onMaximized(cb: (maximized: boolean) => void): () => void;
+    /** 将纯文本写入系统剪贴板。 */ copyText(text: string): Promise<void>;
   };
   /** 冷态阅读，不启动内核。 */
   cold: {
     /** 全部历史。 */ listSessions(): Promise<ColdSessionSummary[]>;
     /** 正文与元信息检索。 */ searchSessions(query: string): Promise<ColdSearchHit[]>;
     /** 已索引的历史记录。 */ readTranscript(path: string): Promise<ColdTranscriptEntry[]>;
+    /** 永久删除本地已索引会话文件。 */ deleteSession(path: string): Promise<void>;
+
     /** 仅解析窗口已收到的图片快照；已清理时返回空。 */ readImage(ref: string): Promise<string | null>;
     /** 另存本窗口获准的生成图片；取消返回假，无效或保存失败时拒绝。 */ saveImage(ref: string): Promise<boolean>;
     /** 仅可公开的模型字段。 */ models(): Promise<ModelSummary[]>;

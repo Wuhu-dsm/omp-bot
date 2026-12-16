@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
+import { PROMPT_EDIT_CAPABILITY } from "@omp-bot/protocol";
 import type {
   HostJobRef, ModelSummary, SessionCancelJobResult, SessionCapabilitiesSnapshot,
   SessionInitParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
@@ -148,6 +149,15 @@ export class SessionProcessPool {
     return this.runTabOperation(tabId, async (slot) => {
       const worker = await this.lifecycle.getWorker(slot, true);
       this.assertOpen(slot);
+      if (params.editTarget !== undefined) {
+        if (!worker.client.helloAck?.capabilities.includes(PROMPT_EDIT_CAPABILITY)) {
+          throw new HostError("VERSION_MISMATCH", "当前内核不支持编辑已发送的消息，请升级后重试", { tabId });
+        }
+        if (slot.initializing || slot.isStreaming || this.guards.hasPendingUi(tabId) ||
+            !slot.jobs?.known || slot.jobs.running || slot.jobs.pendingDelivery) {
+          throw new HostError("TAB_BUSY", "会话尚未空闲，不能编辑已发送的消息", { tabId });
+        }
+      }
       if (slot.ephemeral) slot.hasMemoryContent = true;
       return worker.client.call<{ completed: boolean }>("session.prompt", params as unknown as Record<string, unknown>);
     });

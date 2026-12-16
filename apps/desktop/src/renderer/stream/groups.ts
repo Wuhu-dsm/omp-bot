@@ -82,7 +82,7 @@ export function shortNames(blocks: Block[]) {
 const counts = {
   directory: '浏览了 # 个目录', file: '读取了 # 个文件', change: '修改了 # 个文件', web: '查看了 # 个网页',
   resource: '查看了 # 个资源', search: '搜索了 # 次', bash: '执行了 # 条命令', eval: '执行了 # 次代码',
-  batch: '批量读取 # 次', other: '调用了 # 次工具', unfinished: '# 次未完成', running: '# 次执行中',
+  ask: '发起了 # 次提问', batch: '批量读取 # 次', other: '调用了 # 次工具', unfinished: '# 次未完成', running: '# 次执行中',
 };
 
 type Category = keyof typeof counts;
@@ -99,7 +99,7 @@ function category(tool: Tool, live: boolean): Category {
     }
     case 'ls': return 'directory';
     case 'write': case 'edit': return 'change';
-    case 'bash': case 'eval': return tool.name;
+    case 'bash': case 'eval': case 'ask': return tool.name;
     case 'grep': case 'find': return 'search';
     default: return 'other';
   }

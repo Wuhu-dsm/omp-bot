@@ -98,3 +98,24 @@ vec3 impactWave(vec2 offset, float shade, float grain, float hash, float fleck) 
   emission += mix(uDyes[1],uDyes[2],.49)*afterglow*.18;
   return emission*life*(.32+.64*shade)*(.24+.81*grain+.43*fleck);
 }
+
+// 沿月缘向深空弥散的三段棱镜光污染：青/紫/品红宽幅散射霞光，并温和避让中央阅读区。
+vec3 prismPollution(vec2 px, float edge, float theta, float glint, float t) {
+  vec3 cyan = uDyes[0], violet = uDyes[1], pink = uDyes[2];
+  vec3 frost = mix(cyan,vec3(1.),.54);
+  vec3 rimTint = mix(cyan,violet,.18);
+  float dEdge = abs(edge);
+  float outDist = max(0.,-edge);
+  float outMask = 1.-smoothstep(-18.,38.,edge);
+  float band = .5+.5*sin(theta*2.4+t*.22);
+  float drift = .5+.5*cos(theta*3.7-t*.18+.9);
+  float wave = .76+.24*sin(theta*5.2-t*.32+outDist*.007);
+  vec2 uv = px/uRes;
+  float proseGuard = 1.-.38*(1.-smoothstep(.30,.76,uv.x))*(1.-smoothstep(.10,.94,uv.y));
+  vec3 air = rimTint*(.22*exp(-dEdge*.030)+.25*exp(-dEdge*.125))*(.78+glint);
+  air += mix(frost,vec3(1.),glint)*bell((edge-.64)/1.32)*(1.02+.58*glint);
+  vec3 nearPlume = mix(cyan,violet,band)*.165*exp(-outDist*.0075)*wave;
+  vec3 farGlow = mix(violet,pink,drift)*.125*exp(-outDist*.0034)*(.80+.20*sin(theta*2.1+t*.19));
+  vec3 prismVeil = mix(pink,cyan,band*drift)*.058*exp(-outDist*.0019);
+  return air+(nearPlume+farGlow+prismVeil)*outMask*proseGuard;
+}

@@ -16,7 +16,8 @@ function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
 }
 
-function textContent(content: unknown): string | undefined {
+/** 与实时正文投影使用同一可见文本边界，包含 SDK 的叙述段。 */
+export function textContent(content: unknown): string | undefined {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return undefined;
   let text: string | undefined;

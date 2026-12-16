@@ -176,7 +176,7 @@ export function searchGroups(input: SearchInput): SearchGroup[] {
       const rows: SearchRow[] = [];
       for (const chat of chats) {
         if (project && pathKey(chat.cwd) !== project) continue;
-        const snippet = query && (bodyMatch(chat.turns, query) || (chat.path && cold.get(pathKey(chat.path))));
+        const snippet = query && (chat.turns ? bodyMatch(chat.turns, query) : chat.path && cold.get(pathKey(chat.path)));
         if (query && !found(chat.title) && !found(chat.name) && !found(chat.cwd) && !snippet) continue;
         const detail = !project ? (query && !found(chat.name) && found(chat.cwd) ? chat.cwd : chat.name) : undefined;
         rows.push({ kind: 'sessions', chatId: chat.id, id: `session:${chat.id}`, title: chat.title,

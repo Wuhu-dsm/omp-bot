@@ -1,13 +1,6 @@
 /** 只在当前分支合并作业证据，不把历史当作授权或可执行指令。 */
-import { DESKTOP_JOB, type RecordedJobOutcome, type RecordedTurn } from "@omp-bot/protocol";
+import type { RecordedJobOutcome } from "@omp-bot/protocol";
 import type { ColdTranscriptEntry } from "./types.ts";
-
-interface Marker {
-  id: unknown;
-  entry: ColdTranscriptEntry;
-  record: RecordedTurn;
-  count: number;
-}
 
 /** 同一作业允许补齐调用身份或推进到有时间依据的终态，不覆盖已知终态。 */
 function combine(original: RecordedJobOutcome, next: RecordedJobOutcome): RecordedJobOutcome {
@@ -20,47 +13,23 @@ function combine(original: RecordedJobOutcome, next: RecordedJobOutcome): Record
   return row.toolCallId === toolCallId ? row : { ...row, toolCallId };
 }
 
-/** 以活跃父子链为准；没有分支信息的旧结算条目保持原有顺序。 */
+/** 接收已沿活动父链投影的事实，不单独解释分支关系。 */
 export class RecordedJobs {
-  private readonly parents = new Map<string, string | null>();
-  private readonly turns: Marker[] = [];
-  private readonly evidence: { id: string; job: RecordedJobOutcome }[] = [];
-  private leaf?: string;
+  private readonly evidence: RecordedJobOutcome[] = [];
 
-  /** 头部、标题槽和截断行不属于 SDK 父子链。 */
-  public observe(entry: Record<string, unknown>): void {
-    const { id, parentId } = entry;
-    if (typeof id !== "string" || (typeof parentId !== "string" && parentId !== null)) return;
-    this.leaf = id;
-    this.parents.set(id, parentId);
-    if (entry.type !== "custom" || entry.customType !== DESKTOP_JOB) return;
-    const job = entry.data as RecordedJobOutcome;
-    if (job?.anchorId && job.jobId && Number.isInteger(job.generation)) this.evidence.push({ id, job });
+  /** 收集当前活动路径上的独立启动及终态证据。 */
+  public observe(data: unknown): void {
+    const job = data as RecordedJobOutcome | undefined;
+    if (job?.anchorId && job.jobId && Number.isInteger(job.generation)) this.evidence.push(job);
   }
 
-  /** 等到读完分支关系，再将真实结算附到用户锚点。 */
-  public bind(entry: ColdTranscriptEntry, record: RecordedTurn, count: number, id: unknown): void {
-    this.turns.push({ id, entry, record, count });
-  }
-
-  /** 启动证据可以独立于结算标记；无终态不猜测，且不能借用兄弟分支结果。 */
-  public merge(entries: ColdTranscriptEntry[]): void {
-    const visible = new Set<string>();
-    for (let id = this.leaf; id && !visible.has(id); id = this.parents.get(id) ?? undefined) visible.add(id);
-    for (const { id, entry, record, count } of this.turns) {
-      if (typeof id === "string" && this.parents.has(id) && !visible.has(id)) continue;
-      entry.recording = record;
-      entry.messageCount = count;
-    }
-    if (!this.evidence.length) return;
-    const anchors = new Map<string, ColdTranscriptEntry>();
-    for (const entry of entries) {
-      if (entry.role === "user" && entry.entryId && visible.has(entry.entryId)) anchors.set(entry.entryId, entry);
-    }
-    for (const { id, job } of this.evidence) {
-      if (!visible.has(id)) continue;
-      const entry = anchors.get(job.anchorId);
-      if (!entry) continue;
+  /** 等到结算绑定后补全作业；改发插话保留的前缀不恢复旧轮作业。 */
+  public merge(entries: ColdTranscriptEntry[], anchors: ReadonlyMap<string, number>): void {
+    for (const job of this.evidence) {
+      const indexOfAnchor = anchors.get(job.anchorId);
+      if (indexOfAnchor === undefined) continue;
+      const entry = entries[indexOfAnchor];
+      if (entry.recording?.partial) continue;
       const target = entry.recording ?? entry;
       const jobs = target.jobs;
       const index = jobs?.findIndex(row => row.jobId === job.jobId && row.generation === job.generation) ?? -1;

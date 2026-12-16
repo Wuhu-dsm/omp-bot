@@ -25,6 +25,7 @@ export type HostErrorCode =
   | "WORKER_START_FAILED"
   | "WORKER_DISCONNECTED"
   | "WORKER_CRASHED_UNKNOWN_OUTCOME"
+  | "EDIT_RESULT_UNKNOWN"
   | "COMMAND_TIMEOUT"
   | "COMMAND_FAILED";
 
@@ -210,6 +211,15 @@ export interface ColdTranscriptEntry {
   messageCount?: number;
   /** 条目唯一 ID（若存在）。 */
   entryId?: string;
+  /** 未索引旧日志的用户定位，提交时按原始快照交给 SDK 迁移。 */
+  legacyTarget?: {
+    /** 原始 UTF-8 日志的 SHA-256 十六进制摘要，包含全部空白。 */
+    snapshot: string;
+    /** 从零开始的消息序号，工具等不可见消息也占位。 */
+    messageIndex: number;
+  };
+  /** 本轮录制所在活动路径上的 SDK 结算条目 ID。 */
+  settlementId?: string;
   /** 发言角色（user / assistant）。 */
   role: "user" | "assistant";
   /** 提取后的纯文本内容。 */

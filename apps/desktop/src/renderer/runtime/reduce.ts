@@ -23,6 +23,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
     if (entry.recording && entry.messageCount) {
       const record = entry.recording;
       const turn: Turn = { id: record.anchorId, anchorId: record.anchorId, user: entry.text, blocks: [],
+        userEntry: entry.entryId ?? entry.legacyTarget, settlementId: entry.settlementId,
         started: record.started, ended: record.ended, context: record.context };
       let cursor = 0;
       let after = 0;
@@ -37,10 +38,12 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
         if (i === end) break;
         const message = entries[i];
         if (message.text.trim()) {
-          turn.blocks.push({ kind: message.role === 'user' ? 'user' : 'text', text: message.text });
+          turn.blocks.push(message.role === 'user'
+            ? { kind: 'user', text: message.text, userEntry: message.entryId ?? message.legacyTarget }
+            : { kind: 'text', text: message.text });
           after++;
         }
-        if (message.role === 'assistant') {
+        if (!record.partial && message.role === 'assistant') {
           accumulate(turn, message.usage);
           turn.error = message.outcome === 'error' ? '模型请求失败' : message.outcome === 'aborted' ? '已停止' : undefined;
         }
@@ -52,7 +55,8 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
     }
     if (entry.role === 'user' || !turns.length) {
       turns.push({ id: entry.entryId ?? String(turns.length), started: time, ended: time,
-        user: entry.role === 'user' ? entry.text : '', blocks: [] });
+        user: entry.role === 'user' ? entry.text : '', blocks: [],
+        userEntry: entry.role === 'user' ? entry.entryId ?? entry.legacyTarget : undefined });
     }
     const turn = turns.at(-1)!;
     if (entry.role === 'assistant') {
@@ -199,8 +203,22 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         break;
       }
       case 'agent_end':
-        if (event.settlement) Object.assign(turn, event.settlement);
-        else turn.ended = now;
+        if (event.settlement) {
+          const { userEntryIds, ...facts } = event.settlement;
+          Object.assign(turn, facts);
+          if (userEntryIds?.length) {
+            turn.userEntry = userEntryIds[0];
+            let index = 1;
+            for (const block of blocks) if (block.kind === 'user') index++;
+            // 仅按实际送达顺序绑定；条数不符时由请求层从活动路径恢复。
+            if (index === userEntryIds.length) {
+              for (let i = blocks.length - 1; i >= 0 && index > 1; i--) {
+                const block = blocks[i];
+                if (block.kind === 'user') blocks[i] = { ...block, userEntry: userEntryIds[--index] };
+              }
+            }
+          }
+        } else turn.ended = now;
         turn.progress = turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
         break;
     }

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { withClipboardRestore } from './chat-motion.mjs';
 
 /** 另一个项目包含同词记录，供第二次开窗时与 SDK 写入的会话交叉筛选。 */
 export async function addColdProject(root, agent) {
@@ -19,7 +20,7 @@ export async function addColdProject(root, agent) {
 }
 
 /** 从真实窗口完成搜索、设置定位、会话操作和分支跳转，确认不改写外部历史。 */
-export async function coldNavigation({ page, shot, pids }, fixture) {
+export async function coldNavigation({ page, app, shot, pids }, fixture) {
   const $ = selector => page.locator(selector);
   const input = $('.search-input');
   await page.keyboard.press('Control+k');
@@ -71,7 +72,36 @@ export async function coldNavigation({ page, shot, pids }, fixture) {
   await $('#chatInput').fill('留在分支的草稿');
   await pinned.hover();
   await pinned.locator('[data-session-more]').click();
+  const menuColors = await page.evaluate(() => {
+    const hide = document.querySelector('[data-act=hide]');
+    const del = document.querySelector('[data-act=delete]');
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--status-error)';
+    document.body.append(probe);
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      hideDanger: hide.classList.contains('danger'),
+      hideColor: getComputedStyle(hide).color,
+      delDanger: del.classList.contains('danger'),
+      delColor: getComputedStyle(del).color,
+      danger,
+    };
+  });
+  assert.equal(menuColors.hideDanger, false, '从列表隐藏不应使用危险红样式');
+  assert.notEqual(menuColors.hideColor, menuColors.danger);
+  assert.equal(menuColors.delDanger, true, '删除菜单项必须使用危险红样式');
+  assert.equal(menuColors.delColor, menuColors.danger);
+  await withClipboardRestore(app, [fixture.path], async () => {
+    await $('[data-act=copy]').click();
+    await page.getByText('已复制会话路径').waitFor();
+    assert.equal(await app.evaluate(async ({ clipboard }) => await clipboard.readText()), fixture.path);
+
+  });
+  await pinned.hover();
+  await pinned.locator('[data-session-more]').click();
   await $('[data-act=hide]').click();
+
   await pinned.waitFor({ state: 'detached' });
   assert.equal(await $('.stream-parent').count(), 0);
   assert.equal(await $('#chatInput').inputValue(), '留在分支的草稿');

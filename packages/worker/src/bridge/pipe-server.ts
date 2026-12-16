@@ -4,6 +4,7 @@ import * as net from "node:net";
 import {
   FrameDecoder,
   M2_S15_REQUIRED_CAPABILITIES,
+  PROMPT_EDIT_CAPABILITY,
   PROTOCOL_VERSION,
   encodeFrame,
   type DecodedFrame,
@@ -223,7 +224,8 @@ export class WorkerPipeServer {
       pid: process.pid,
       cwd: this.options.cwd,
       nativeInfo: this.options.nativeInfo,
-      capabilities: [...(this.options.capabilities ?? M2_S15_REQUIRED_CAPABILITIES)],
+      capabilities: this.options.capabilities ? [...this.options.capabilities]
+        : [...M2_S15_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY],
     };
     this.sendFrame("hello_ack", ack);
     return true;

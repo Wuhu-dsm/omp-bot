@@ -1,9 +1,11 @@
 /** 会话行、悬停详情及原地编辑只展示工作台的真实会话。 */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { writeClipboardText } from '../components/markdown/copy';
 import { DropdownMenu, HoverCard, message } from '../components/ui';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
+import { DeleteSessionDialog } from './delete-session-dialog';
 
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
 const dateTime = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -69,7 +71,8 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
   const manage = useWorkbench(s => s.manage);
   const [hovered, setHovered] = useState(false);
   const [editing, setEditing] = useState(false);
-  const selected = useRef<'rename' | 'pin' | 'hide'>(undefined);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const selected = useRef<'rename' | 'pin' | 'hide' | 'delete'>(undefined);
   const row = useRef<HTMLDivElement>(null);
   const [kind, status] = lamp(chat);
   const menuOpen = interactive && menu === chat.id;
@@ -81,7 +84,7 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
     if (hovered && (!interactive || menu)) setHovered(false);
   }, [hovered, interactive, menu]);
 
-  return <HoverCard.Root open={hoverOpen} openDelay={0} closeDelay={0} onOpenChange={open => setHovered(open && interactive && !menu && !editing)}>
+  return <><HoverCard.Root open={hoverOpen} openDelay={0} closeDelay={0} onOpenChange={open => setHovered(open && interactive && !menu && !editing)}>
     <HoverCard.Trigger asChild>
       <div ref={row} className={`m2-session-row${chat.pinned ? ' is-pinned' : ''}${active ? ' active' : ''}${hoverOpen ? ' is-hovered' : ''}${menuOpen ? ' menu-open' : ''}`}
         data-session-row={chat.id} data-session-editing={editing ? '' : undefined} role={editing ? undefined : 'button'} tabIndex={editing ? -1 : 0} aria-current={active || undefined}
@@ -126,7 +129,7 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
                 if (!action) return;
                 selected.current = undefined;
                 event.preventDefault();
-                if (action !== 'rename') restoreRowFocus(action === 'pin' ? chat.id : undefined);
+                if (action !== 'rename' && action !== 'delete') restoreRowFocus(action === 'pin' ? chat.id : undefined);
               }}>
               <DropdownMenu.Item className="m2-menu-item" data-act="rename" onSelect={() => {
                 selected.current = 'rename';
@@ -140,17 +143,27 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
               </DropdownMenu.Item>
               {(path || canSleep) && <DropdownMenu.Separator className="m2-menu-sep" />}
               {path && <DropdownMenu.Item className="m2-menu-item" data-act="copy" onSelect={() => {
-                void navigator.clipboard.writeText(path).then(() => message.success('已复制会话路径'), () => message.error('无法复制会话路径'));
+                void writeClipboardText(path).then(() => message.success('已复制会话路径'), () => message.error('无法复制会话路径'));
               }}><SessionIcon><rect x="5.5" y="5.5" width="7.5" height="8" rx="1.5" /><path d="M3.5 10.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h5.5a1 1 0 0 1 1 1v.5" /></SessionIcon><span>复制会话路径</span></DropdownMenu.Item>}
               {canSleep && <DropdownMenu.Item className="m2-menu-item" data-act="sleep" onSelect={() => manage(chat.id, 'sleep')}>
                 <SessionIcon><path d="M12.4 9.7A5 5 0 0 1 6.3 3.6a5.1 5.1 0 1 0 6.1 6.1Z" /></SessionIcon><span>休眠内核释放内存</span>
               </DropdownMenu.Item>}
               <DropdownMenu.Separator className="m2-menu-sep" />
-              <DropdownMenu.Item className="m2-menu-item danger" data-act="hide" onSelect={() => {
+              <DropdownMenu.Item className="m2-menu-item" data-act="hide" onSelect={() => {
                 selected.current = 'hide';
-                manage(chat.id, 'hide');
+                void manage(chat.id, 'hide');
               }}>
-                <SessionIcon><path d="M3 4.2h10M6 4.2V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.2M4.3 4.2l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" /></SessionIcon><span>从列表隐藏</span>
+                <SessionIcon><path d="M2.2 2.2l11.6 11.6M6.5 6.5a2.1 2.1 0 0 0 3 3M4.4 4.5C2.9 5.5 1.9 7 1.6 8c.7 2.2 3.1 4.2 6.4 4.2 1.2 0 2.3-.3 3.2-.8M6.5 3.9c.5-.1 1-.2 1.5-.2 3.3 0 5.7 2 6.4 4.3-.3.9-.9 1.8-1.7 2.5" /></SessionIcon><span>从列表隐藏</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item className="m2-menu-item danger" data-act="delete" onSelect={() => {
+                if (chat.running || chat.requests.length) {
+                  message.warning('请先停止当前任务');
+                  return;
+                }
+                selected.current = 'delete';
+                setConfirmDelete(true);
+              }}>
+                <SessionIcon><path d="M3 4.2h10M6 4.2V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.2M4.3 4.2l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" /></SessionIcon><span>删除</span>
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
@@ -166,5 +179,20 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
         </div>
       </HoverCard.Content>
     </HoverCard.Portal>
-  </HoverCard.Root>;
+  </HoverCard.Root>
+  {confirmDelete && <DeleteSessionDialog open title={chat.title} persisted={Boolean(path)}
+    onCancel={() => {
+      setConfirmDelete(false);
+      requestAnimationFrame(() => row.current?.focus());
+    }}
+    onConfirm={async () => {
+      const ok = Boolean(await manage(chat.id, 'delete'));
+      if (ok) {
+        setConfirmDelete(false);
+        restoreRowFocus();
+      }
+      return ok;
+    }} />}
+  </>;
 }
+
