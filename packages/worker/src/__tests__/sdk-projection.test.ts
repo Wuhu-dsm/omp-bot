@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UiRequestBody } from "@omp-bot/protocol";
 import { ApprovalScope } from "../adapter/approval-scope.ts";
-import { SessionEvents } from "../adapter/session-events.ts";
+import { assistantError, redactSdkText, SessionEvents } from "../adapter/session-events.ts";
 import { createProtocolUiContext } from "../adapter/ui-bridge.ts";
 
 function inTemp(run: (cwd: string) => void): void {
@@ -226,6 +226,16 @@ describe("SDK 桌面投影", () => {
       result: { content: [{ type: "text", text }] } } as const;
     expect(events.map({ ...end, isError: true })?.payload).toEqual({ denied: true });
     expect(events.map({ ...end, isError: false })?.payload).toMatchObject({ text });
+  });
+
+  it("模型错误保留英文首行和状态码，不带凭证、响应体或堆栈", () => {
+    expect(assistantError("429 Rate limit exceeded (type=rate_limit_error)\n    at send()", redactSdkText))
+      .toBe("模型请求失败：429 Rate limit exceeded");
+    expect(assistantError("Invalid api_key=test-value", redactSdkText)).toBe("模型请求失败：Invalid api_key=[REDACTED]");
+    expect(assistantError('502 {"error":"internal"}', redactSdkText)).toBe("模型请求失败（502）");
+    expect(assistantError("<html>Internal error</html>", redactSdkText)).toBe("模型请求失败");
+    expect(assistantError("请求超时", redactSdkText)).toBe("模型请求失败：请求超时");
+    expect(assistantError(undefined, redactSdkText)).toBe("模型请求失败");
   });
 
   it("工具意图独立于执行参数脱敏，不把摘要混入命令", () => {

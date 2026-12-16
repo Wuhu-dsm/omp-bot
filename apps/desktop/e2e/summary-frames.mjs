@@ -107,13 +107,22 @@ async function capture(win, name, size, gates) {
 
   publish.resolve();
   await firstTitle.getByText(summaryTitle, { exact: true }).waitFor();
-  await summary.getByText(summaryBody, { exact: true }).waitFor();
+  const body = summary.getByRole('region', { name: '思考摘要' });
+  await body.filter({ hasText: summaryBody }).waitFor();
   assert.equal(await first.getAttribute('data-group'), groupId);
-  assert.equal((await summary.innerText()).trim(), summaryBody);
-  assert.equal(await first.locator('time').count(), 1, '服务商摘要不另起一份计时');
+  assert.equal(await body.textContent(), summaryBody);
+  const toggle = summary.locator('.stream-thinking');
+  assert.equal(await toggle.locator('span').innerText(), summaryTitle);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await firstTitle.locator('time').count(), 1);
+  assert.equal(await toggle.locator('time').count(), 1);
   assert.ok(Number.parseFloat(await firstTitle.locator('time').innerText()) >= waitingTime, '摘要到达不重置累计用时');
-  assert.equal(await turn.locator('.stream-thinking, .stream-prose').count(), 0);
+  assert.equal(await turn.locator('.stream-prose').count(), 0);
   await frame('summary');
+  await toggle.click();
+  await body.waitFor({ state: 'hidden' });
+  assert.equal(await toggle.locator('span').innerText(), summaryTitle);
+  assert.equal(await firstTitle.locator('span').innerText(), summaryTitle);
 
   prose.resolve();
   const visibleProse = turn.locator('.stream-prose').filter({ hasText: firstProse });

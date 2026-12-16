@@ -74,7 +74,7 @@ export async function approveTool(
     : stop?.kind === "job" ? `当前会话作业：${sanitize(stop.id)}`
     : !text || (command && text === `命令：${command}`) ? undefined : text;
   const rawIntent = !stop && !isImage ? approvalIntent(call) : undefined;
-  const intent = rawIntent && /\p{Script=Han}/u.test(rawIntent) ? sanitize(rawIntent).replace(/[？?。]$/, "") : undefined;
+  const intent = rawIntent && sanitize(rawIntent).trim().replace(/[？?。]$/, "");
   const action = stop?.kind === "service" ? "停止这个项目服务" : stop ? "取消这个作业" :
     toolAction(name) ?? `使用工具 ${sanitize(name)}`;
   const path = isImage ? undefined : typeof args?.path === "string" ? sanitize(args.path) : /^(?:路径|文件)：([^\n]+)/.exec(text)?.[1];

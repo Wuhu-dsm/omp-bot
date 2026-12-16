@@ -11,13 +11,24 @@
 .desktop-stream .mixed-title:focus-visible { outline: 2px solid var(--stream-accent); }
 .desktop-stream .mixed-group .mixed-title:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 .desktop-stream .mixed-thought { overflow-wrap: anywhere; }
-.desktop-stream .mixed-thought .stream-thinking { display: flex; gap: 8px; }
-.desktop-stream .stream-thought { font-size: var(--text-sm); }
+.desktop-stream .mixed-thought:has(.stream-thinking) { padding-block: 0; }
+.desktop-stream .mixed-thought .stream-thinking {
+  display: flex; max-width: 100%; min-height: var(--tool-row-height); gap: 7px; margin: 0; padding: 0 6px 0 0;
+  font-size: inherit; line-height: 1.55;
+}
+.desktop-stream .stream-thinking > :is(span, time) { font-size: inherit; margin: 0; }
+.desktop-stream .stream-thinking > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-stream .stream-thinking > :is(time, svg) { flex: none; }
+.desktop-stream .stream-thought {
+  max-block-size: min(8lh, 30cqh);
+  overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin;
+}
+.desktop-stream .mixed-thought:not(.mixed-summary) .stream-thought { font-size: var(--text-sm); }
 .desktop-stream :is(.stream-answers, .dk-result) { margin: 12px 0; }
 .desktop-stream .dk-result-code { max-height: 180px; overflow: auto; }
 .desktop-stream .stream-error {
   display: flex; gap: 8px; align-items: baseline; margin: 8px 0; color: var(--status-error);
-  white-space: pre-wrap; font-size: var(--text-sm);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm);
 }
 .desktop-stream .stream-error svg { flex: none; align-self: start; margin-top: 3px; }
 .desktop-stream .stream-steer { margin-block: 12px; }

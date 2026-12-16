@@ -56,7 +56,8 @@
 
 ### Slice 3 · 真模型首发、连续生成与整轮结算
 
-- [混合分组增量原型已核准](m2-s1-review/stream.md)：发送时启动整轮时钟。Worker 在实时事件内按消息和块标识传递可见思考文字及可选摘要标记，结束时完整文字替换增量。只认块标记，不按供应商猜测；不传签名、密文、隐藏思考。渲染端保留当前块的开始、类型、正文和结束状态。摘要用整轮时钟，普通可见思考独立收起并计本段。`narration` 作为正文，实时与冷读同序。空白不切段，结束帧补文不重复。
+- [混合分组增量原型已核准](m2-s1-review/stream.md)：发送时启动整轮时钟。Worker 在实时事件内按消息和块标识传递可见思考文字及可选摘要标记，结束时完整文字替换增量。只认块标记，不按供应商猜测；不传签名、密文、隐藏思考。渲染端保留当前块的开始、类型、正文和结束状态。组头与有内容的思考行共用独立标题或已标记摘要的首句，分别计整轮和本段用时。`narration` 作为正文，实时与冷读同序。空白不切段，结束帧补文不重复。
+- Worker 向桌面提供的审批意图与模型错误摘要不按语言过滤。审批保留实际目标及权限范围，模型错误只显示脱敏后的首行说明，不透传响应体和堆栈。界面固定文案和无内容时的提示仍用简体中文。
 
 - 输入：`{tabId,cwd,sessionPath?}`，`session.init{ephemeral:false,provider,modelId,sessionPath?}`，`session.prompt{message,provider,modelId,thinkingLevel?,streamingBehavior?}`。输出：`tab_status(asleep→starting→ready)`、初始化快照与目录；SDK SSE→`session_event{tabId,runtimeEpoch,event}`。一个 `agent_start` 到 `agent_end` 跨多个 `turn_end`，`message_delta` 的 `text` 追加正文，`thinking`、`thinking_end` 和 `tool_call` 驱动临时进度，`message_end` 仅补缺失正文及真实用量，不重复追加。`session_title` 可在结算后到达。
 - 边界：worker/adapter 唯一接触 SDK，host 拥有进程和写者锁，renderer/Zustand 按会话隔离草稿、档位和事件批；冷历史和当前输出共用 MarkdownBody。正文 840px，用户靠右，手动上滚解除吸底，回到底部恢复。禁原始 HTML 与远程图片，复制区分代码与 Markdown。
@@ -176,7 +177,7 @@ flowchart LR
 - 本轮尚未结束时，正文不是完成信号。正文后开始生成工具参数就应有进度，实际执行时原位显示工具行，后续思考、空白增量和中间回复不能让仍在执行的工具消失。仅保留时间线内的一份工具记录，不再另列带框进度清单。结束或停止后从用时入口回看实际执行记录。
 - 长正文后出现审批卡或待发区时，原先贴底的视口仍须看得见最新工具行；收起后继续跟随思考和正文。手动上滚阅读时，停驻区或窗口改变高度不抢回底部。
 - 思考结束停表，保留本阶段已到的公开摘要，下一实际进度、正文、停止、失败或整轮结束时撤下。不混入正文、复制内容和桌面回放。
-- Bash 行默认收起（含运行、成功、失败和冷重开），摘要用对应调用的 `i` 意图，不含命令；缺失时用简短中文动作。展开才展示完整命令与实际结果，手动开合不随输出更新重置。审批卡仍展示待批准的真实命令。
+- Bash 行默认收起（含运行、成功、失败和冷重开），摘要用对应调用的 `i` 意图，不限语言，不含命令；缺失时用「终端命令」。成功行和对应活动组头都不加成功前缀，保留行尾结果。展开才展示完整命令与实际结果，手动开合不随输出更新重置。审批卡仍展示待批准的真实命令。
 - 用 `bun run verify:desktop:title`、`bun run verify:desktop:moon`、`bun run verify:desktop:stream` 分别验收标题、背景和连续调用。离屏验收覆盖正文后分段生成参数、工具执行后继续思考及停止、同轮连续工具、手动展开与冷重开，核对屏幕内容和真实 Worker 事件。
 
 使用 Bun ≥ 1.4.4，依次执行 `bun run build:worker`、`bun run build:desktop`。保留原有 `verify:desktop`、`verify:desktop:live`；新增 `bun run verify:desktop:history`、`bun run verify:desktop:permissions`、`bun run verify:desktop:visual`、`bun run verify:desktop:tools` 和 `bun run verify:desktop:stress`，证据在 `out/m1-s1.1/`。其中 `tools` 和 `live` 需要可用的真实供应商，会产生模型费用。

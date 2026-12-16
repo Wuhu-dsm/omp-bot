@@ -76,10 +76,22 @@ test('同名仅保留最短父路径，结构与分段共用目标，读写、�
   expect(actionTitle({ ...call('run', 'bash'), intent: 'echo private', args: { command: 'echo private' } })).not.toContain('private');
 });
 
-test('服务商独立标题或首句不在正文重复，长首句不丢尾部', () => {
-  expect(splitSummary('**核对**\n下一步。')).toEqual({ heading: '核对', body: '下一步。' });
-  expect(splitSummary('## 查看目录\n\n保留。')).toEqual({ heading: '查看目录', body: '保留。' });
-  expect(splitSummary('一句话。')).toEqual({ heading: '一句话。', body: '' });
+test('Bash 成功组头只用意图或安全目标，失败与其他工具仍有状态', () => {
+  const bash = { ...call('b', 'bash'), intent: 'Check desktop build' };
+  expect(actionTitle(bash)).toBe(bash.intent);
+  expect(actionTitle(call('b', 'bash'))).toBe('终端命令');
+  expect(actionTitle({ ...bash, exitCode: 7 })).toBe('执行失败：Check desktop build');
+  expect(actionTitle({ ...bash, name: 'eval' })).toBe('已完成：Check desktop build');
+});
+
+test('公开思考只提取独立标题，普通首句仅在服务商标记为摘要时提升', () => {
+  expect(splitSummary('**Inspecting changes**\r\n\r\n下一步。', false)).toEqual({ heading: 'Inspecting changes', body: '下一步。' });
+  expect(splitSummary('## 查看目录\n\n保留。', true)).toEqual({ heading: '查看目录', body: '保留。' });
+  const text = 'Checking package.json. Next step.';
+  expect(splitSummary(text, false)).toEqual({ heading: '', body: text });
+  expect(splitSummary(text, true)).toEqual({ heading: 'Checking package.json.', body: 'Next step.' });
+  expect(splitSummary('一句话。', true)).toEqual({ heading: '一句话。', body: '' });
+  expect(splitSummary('  \n', false)).toEqual({ heading: '', body: '' });
   const sentence = '很长'.repeat(80) + '末尾。';
-  expect(splitSummary(sentence + '其余内容')).toEqual({ heading: sentence, body: '其余内容' });
+  expect(splitSummary(sentence + '其余内容', true)).toEqual({ heading: sentence, body: '其余内容' });
 });

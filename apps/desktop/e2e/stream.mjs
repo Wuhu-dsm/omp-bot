@@ -15,7 +15,8 @@ const beforeArgs = Promise.withResolvers();
 const afterThinking = Promise.withResolvers();
 const nextArgs = Promise.withResolvers();
 const reply = Promise.withResolvers();
-const intent = '检查本地环境';
+const intent = 'Check project environment';
+const heading = 'Inspecting the desktop build';
 const command = 'printf "desktop-result\\n"';
 const summary = '已取得环境信息，正在核对输出。';
 const latest = '.stream-turn[data-latest]';
@@ -27,7 +28,9 @@ async function checkBash(row) {
   const button = row.locator('.tool-summary');
   assert.equal(await button.getAttribute('aria-expanded'), 'false');
   assert.equal(await row.locator('.tool-title').innerText(), intent);
-  assert.doesNotMatch(await row.innerText(), /printf|desktop-result/);
+  assert.equal(await button.getAttribute('title'), intent);
+  assert.doesNotMatch(await row.innerText(), /已运行|printf|desktop-result/);
+  assert.match(await row.locator('.tool-exit').getAttribute('aria-label'), /^成功/);
   await button.click();
   await row.locator('.tool-output').filter({ hasText: 'desktop-result' }).waitFor();
   assert.equal(await row.locator('.tool-input code').textContent(), command);
@@ -54,7 +57,7 @@ async function active(win) {
   const thinking = turn.locator('.stream-thinking');
   provider.queue.push(
     { parts: ['先检查本地环境。'], tool: 'bash', args: { command }, intent, waitForArgs: beforeArgs.promise },
-    { thinking: ['已取得环境信息，', '正在核对输出。'], waitAfterThinking: afterThinking.promise,
+    { thinking: ['**Inspecting ', 'the desktop build**\n\n已取得环境信息，', '正在核对输出。'], waitAfterThinking: afterThinking.promise,
       parts: ['\n\n'], tool: 'bash', intent: '确认运行目录', args: { command: 'printf "directory-ok\\n"' }, waitForArgs: nextArgs.promise },
     { thinking: ['正在整理两次检查的结果。'], hold: true },
   );
@@ -67,14 +70,17 @@ async function active(win) {
   await thinking.waitFor();
   await rows.first().waitFor();
   const title = turn.locator('.mixed-title');
-  assert.equal(await title.locator('span').innerText(), '思考中');
+  await title.getByText(heading, { exact: true }).waitFor();
+  assert.equal(await thinking.locator('span').innerText(), heading);
   assert.equal(await title.locator('time').count(), 1);
   assert.equal(await thinking.locator('time').count(), 1);
   assert.equal(await thinking.getAttribute('aria-expanded'), 'false');
   assert.ok(!(await turn.innerText()).includes(summary));
   await thoughtFrames(win, 'thought');
   await thinking.press('Enter');
-  await turn.locator('.stream-thought').filter({ hasText: summary }).waitFor();
+  const detail = turn.getByRole('region', { name: '思考内容' });
+  await detail.filter({ hasText: summary }).waitFor();
+  assert.equal(await detail.textContent(), summary);
   assert.equal(await title.getAttribute('aria-expanded'), 'false');
   await thoughtFrames(win, 'expanded');
   assert.ok(await thinking.evaluate(el => el.getBoundingClientRect().top >=
@@ -90,13 +96,18 @@ async function active(win) {
   await rows.first().locator('.tool-output').filter({ hasText: 'desktop-result' }).waitFor();
   afterThinking.resolve();
   await thinking.waitFor({ state: 'hidden' });
-  await title.filter({ hasText: `已完成：${intent}` }).waitFor();
+  await title.getByText(intent, { exact: true }).waitFor();
   assert.equal(await turn.locator('.stream-preparing, .stream-waiting').count(), 0);
   assert.equal(await rows.count(), 1, '空白不是新正文，不得折叠执行行');
   assert.equal(await rows.first().locator('.tool-summary').getAttribute('aria-expanded'), 'true');
   await rows.first().locator('.tool-summary').click();
+  // 离开刚刚切回的会话和命令行，避免悬浮提示挡住成功组头。
+  await page.mouse.move(10, 15);
+  await shot('bash-success');
   nextArgs.resolve();
   await thinking.waitFor();
+  assert.equal(await title.locator('span').innerText(), '思考中');
+  assert.equal(await thinking.locator('span').innerText(), '思考中');
   assert.equal(await thinking.getAttribute('aria-expanded'), 'false');
   await thinking.click();
   await turn.locator('.stream-thought').filter({ hasText: '正在整理两次检查的结果。' }).waitFor();
@@ -157,6 +168,7 @@ async function longAnswer({ page, shot, app }) {
   await inView(turn.locator('.stream-preparing'));
   start.resolve();
   await page.locator('.qa-card[data-prompt=approval]').waitFor();
+  assert.equal(await page.locator('#dockTitle').innerText(), `允许${intent}？`);
   await inView(turn.locator(visible));
   await shot('approval');
   await page.locator('.qa-commit').click();
@@ -195,6 +207,10 @@ try {
   assert.equal(win.pids.size, 0);
   await win.shot('reopened');
   await longAnswer(win);
+  provider.queue.push({ error: 'Request exceeds context window' });
+  await send(page, '检查模型错误提示');
+  await settled(page, 'Request exceeds context window');
+  await win.shot('english-error');
   await win.close();
   win = undefined;
   console.log('正文后工具参数、连续调用、思考切换、停止回看、Bash 意图与冷重开通过');
