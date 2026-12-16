@@ -5,6 +5,10 @@ export interface FileReference {
   /** 结束行（含）。 */ end?: number;
 }
 
+// 只凭最后一段的文件名特征识别，斜杠本身也会出现在分支名和目录中。
+const fileSuffix = /\.[\p{L}][\p{L}\p{N}_+-]*$/u;
+const extensionlessFile = /^(?:Dockerfile|Makefile|LICENSE|README)$/i;
+
 /** 链接目标按 URI 解码；代码中的百分号、井号和空格属于文件名。 */
 export function fileReference(raw: string, link = false): FileReference | undefined {
   let path = raw.trim();
@@ -21,20 +25,22 @@ export function fileReference(raw: string, link = false): FileReference | undefi
   }
   if (!path || path.length > 4096 || /[\x00-\x1f<>"|?*`]|^[\\/]{2}|[\\/]$/.test(path)) return;
   const rest = path.replace(/^[a-z]:[\\/]/i, '');
-  if (!rest || rest.includes(':') || /(?:^|[\\/])\.{1,2}$/.test(rest)) return;
-  if (!link && !/[\\/]/.test(path) && !/^(?:[\p{L}\p{N}_.@+() -]*\.[\p{L}][\p{L}\p{N}_+-]*|Dockerfile|Makefile|LICENSE|README)$/iu.test(path)) return;
+  if (!rest || rest.includes(':')) return;
+  const separator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const name = path.slice(separator + 1);
+  if (!fileSuffix.test(name) && !extensionlessFile.test(name)) return;
+  if (!link && separator < 0 && !/^[\p{L}\p{N}_.@+() -]+$/u.test(name)) return;
   if (!link && /(?:\s[\\/]|[\\/]\s|^(?:cd|cat|ls|rm|git|bun|npm|node|python|sh|bash)\s)/i.test(path)) return;
   return { path, start: location ? Number(location[1] ?? location[3]) : undefined, end: location?.[2] ? Number(location[2]) : undefined };
 }
 
-// 普通文本中的单独文件名仅匹配常用后缀，避免把域名和小数当文件；有分隔符或定界符时不限制后缀。
-const plain = /(?<![\w@.:/\\-])(?:(?:[a-z]:[\\/]|\.{0,2}[\\/]|[\w.-]+[\\/])[^\s<>"'`|?*，。、；：！？（）【】《》“”‘’()[\]{},;]+|[\w.-]+\.(?:html?|txt|md|json|ya?ml|csv|log|pdf|png|jpe?g|webp|svg|gif|zip|docx?|xlsx?|pptx?|[cm]?[jt]sx?|css|py|rs|go|java|cpp)(?![\w./\\]))/gi;
+// 普通文本中的单独文件名只匹配常用后缀；路径候选统一交给文件名规则，连同行号一起解析。
+const plain = /(?<![\w@.:/\\-])(?:(?:[a-z]:[\\/]|\.{0,2}[\\/]|[\w.-]+[\\/])[^\s<>"'`|?*，。、；：！？（）【】《》“”‘’()[\]{},;]+|[\w.-]+\.(?:html?|txt|md|json|ya?ml|csv|log|pdf|png|jpe?g|webp|svg|gif|zip|docx?|xlsx?|pptx?|[cm]?[jt]sx?|css|py|rs|go|java|cpp)(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?![\w./\\]))/gi;
 
 /** 在自然语言中保留路径两侧的标点与空白。 */
 export function* plainReferences(text: string) {
   for (const match of text.matchAll(plain)) {
     const raw = match[0].replace(/[.!]+$/, '');
-    if (!/\.[\p{L}\d_+-]+(?:(?::\d+){1,2}|#L\d+(?:-L?\d+)?)?$/iu.test(raw)) continue;
     const ref = fileReference(raw);
     if (ref) yield { index: match.index, length: raw.length, ref };
   }

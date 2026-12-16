@@ -16,6 +16,8 @@ export interface Preferences {
   workspaces: string[];
   /** 最近使用的项目，仅从已知目录中恢复，不能据此授予访问权限。 */
   recentProject?: string;
+  /** 上次手动点选的模型身份；新会话从当前目录解析模型摘要。 */
+  defaultModel?: Pick<ModelSummary, 'provider' | 'id'>;
   /** 按会话文件路径保存别名。 */
   titles: Record<string, string>;
   /** 置顶的会话路径。 */

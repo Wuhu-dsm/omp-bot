@@ -15,6 +15,11 @@ export interface Project {
 /** 临时会话只在宿主登记时分配真实工作目录。 */
 export const noProject: Project = { cwd: '', name: '临时会话' };
 
+/** 只从当前可用目录取新会话的模型；回退不改写用户偏好。 */
+export function newChatModel(models: ModelSummary[], preferred: Preferences['defaultModel']): ModelSummary | undefined {
+  return (preferred && models.find(m => m.provider === preferred.provider && m.id === preferred.id)) ?? models[0];
+}
+
 export interface Draft {
   /** 正文。 */ text: string;
   /** 用户主动附加的本机路径。 */ files: string[];
@@ -131,7 +136,8 @@ export interface Workbench {
   /** 侧栏显示控制。 */ collapse(value: boolean): void;
   /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences, 'theme' | 'mode' | 'sendKey'>>): void;
   /** 会话操作。 */ manage(id: string, action: 'pin' | 'rename' | 'sleep' | 'hide', title?: string): void;
-  /** 更新当前草稿。 */ edit(patch: Partial<Draft>): void;
+  /** 更新当前草稿的非模型字段。 */ edit(patch: Partial<Omit<Draft, 'model'>>): void;
+  /** 手动切换当前模型，同时记作新会话默认。 */ chooseModel(model: ModelSummary): void;
   /** 提交当前草稿。 */ submit(): void;
   /** 停止本轮。 */ stop(): void;
   /** 修改或撤回单个待发项。 */ pending(id: string, patch?: Partial<Pending>): void;

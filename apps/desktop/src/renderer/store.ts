@@ -2,7 +2,7 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { Desktop } from '../shared/desktop';
 import { message } from './components/ui';
-import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
+import { newChatModel, noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
 import { createRuntime } from './runtime/session';
 import { historyTurns } from './runtime/reduce';
 
@@ -29,7 +29,7 @@ export async function boot(client: Desktop) {
   const chats: Chat[] = history.filter(s => !prefs.hidden.includes(s.sessionPath)).map(s => ({
     ...project(s.cwd), id: s.sessionPath, path: s.sessionPath, title: prefs.titles[s.sessionPath] || s.title,
     pinned: prefs.pinned.includes(s.sessionPath), updated: s.updatedAtMs,
-    requests: [], queue: [], running: false, paused: false, draft: blank(models[0]),
+    requests: [], queue: [], running: false, paused: false, draft: blank(),
   }));
   const narrow = matchMedia('(max-width: 850px)');
   useWorkbench = create<Workbench>()((set, get) => {
@@ -59,7 +59,9 @@ export async function boot(client: Desktop) {
         message.error(saveError);
       }
     }
-    const runtime = createRuntime(client, get, change, models => set({ models }), (id, title) => {
+    const runtime = createRuntime(client, get, change, models => set(s => ({
+      models, welcome: { ...s.welcome, model: newChatModel(models, s.prefs.defaultModel) },
+    })), (id, title) => {
       const chat = find(id);
       if (pendingTitles.has(id) || (chat.path && get().prefs.titles[chat.path])) return;
       change(id, { title });
@@ -71,10 +73,10 @@ export async function boot(client: Desktop) {
       if (cwd && cwd !== (get().prefs.recentProject ?? current)) void save({ recentProject: cwd });
     }
     async function select(target: Project, welcome: Draft) {
-      const known = get().projects;
+      const { projects: known, welcome: currentDraft } = get();
       drafts.delete(target.cwd);
-      set({ project: target, welcome, repo: null, projects: !target.cwd || known.some(p => p.cwd === target.cwd)
-        ? known : [target, ...known] });
+      set({ project: target, welcome: { ...welcome, model: currentDraft.model }, repo: null,
+        projects: !target.cwd || known.some(p => p.cwd === target.cwd) ? known : [target, ...known] });
       if (!target.cwd) return;
       remember(target.cwd);
       try {
@@ -86,7 +88,7 @@ export async function boot(client: Desktop) {
     }
     return {
       client, prefs, chats, projects, project: initial, repo: null,
-      welcome: blank(models[0]), models, collapsed: narrow.matches,
+      welcome: blank(newChatModel(models, prefs.defaultModel)), models, collapsed: narrow.matches,
       async pickDirectory(mode) {
         const cwd = await client.workspace.pickDirectory();
         if (!cwd) return;
@@ -103,7 +105,7 @@ export async function boot(client: Desktop) {
         }
         const draft = state.welcome;
         if (hasContent(draft)) drafts.set(state.project.cwd, draft);
-        const welcome = drafts.get(next.cwd) ?? { ...blank(draft.model), levels: draft.levels };
+        const welcome = drafts.get(next.cwd) ?? { ...blank(), levels: draft.levels };
         void select(next, welcome);
       },
       choose(target) {
@@ -124,13 +126,15 @@ export async function boot(client: Desktop) {
         const entries = await client.cold.readTranscript(chat.path).catch(() => {
           message.error('无法读取会话记录，请检查文件是否仍在原位置');
         });
-        if (!entries || !find(id) || find(id).turns) return;
+        const current = find(id);
+        if (!entries || !current || current.turns) return;
+        const { draft } = current;
+        const models = get().models;
         const latest = entries.findLast(e => e.modelId);
-        const model = latest && get().models.find(m => m.id === latest.modelId && m.provider === latest.provider);
-        const draft = find(id).draft;
+        const model = latest && models.find(m => m.id === latest.modelId && m.provider === latest.provider);
         const permission = entries.findLast(e => e.recording?.permission)?.recording?.permission;
         change(id, { turns: historyTurns(entries), draft: { ...draft,
-          model: model && chat.draft.model === draft.model ? model : draft.model,
+          model: draft.model ?? model ?? models[0],
           permission: permission && chat.draft.permission === draft.permission ? permission : draft.permission,
         } });
       },
@@ -168,12 +172,21 @@ export async function boot(client: Desktop) {
         if (chat) change(chat.id, { draft: { ...chat.draft, ...patch } });
         else set({ welcome: { ...get().welcome, ...patch } });
       },
+      chooseModel(model) {
+        const chat = find();
+        if (chat) change(chat.id, { draft: { ...chat.draft, model } });
+        set(s => ({ welcome: { ...s.welcome, model } }));
+        const { provider, id } = model;
+        void save({ defaultModel: { provider, id } });
+      },
       submit() {
         const s = get();
         let chat = find();
-        const draft = chat?.draft ?? s.welcome;
-        if (chat?.blocked || !draft.model || (!draft.text.trim() && !draft.files.length)) return;
+        const current = chat?.draft ?? s.welcome;
+        const model = current.model ?? s.models[0];
+        if (chat?.blocked || !model || (!current.text.trim() && !current.files.length)) return;
         if (chat && !chat.turns) return void message.info('正在读取会话，请稍候');
+        const draft = current.model ? current : { ...current, model };
         const clear = { ...draft, files: [], text: '', selection: undefined };
         if (!chat) {
           remember(s.project.cwd);

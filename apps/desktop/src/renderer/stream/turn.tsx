@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useState } from 'react';
+import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { ChevronRight, CircleAlert, GitFork, ListChecks, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type { Answer, Turn } from '../model';
 import { useWorkbench } from '../store';
@@ -81,12 +81,15 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
   const last = parts.at(-1);
   const hasTools = parts.some(part => part.kind === 'group');
   const hasText = parts.some(part => part.kind === 'reply' && part.block.kind === 'text');
-  const hasGeneration = parts.some(part => part.kind === 'reply' && part.block.kind === 'tool');
+  const hasGeneration = parts.some(part => part.kind === 'group' && part.image?.generatedImages?.length);
   const stage = finished ? 'done' : hasText || hasGeneration ? 'answer' : 'work';
   const duration = finished && turn.started > 0 && ended > turn.started ? `用时 ${elapsed(turn.started, ended)}` : undefined;
   const receipt = hasText || hasGeneration || turn.usage;
-  const prompt = !finished && !turn.error && last?.kind !== 'group' &&
-    (pending || !last || turn.progress && !(last.block.kind === 'tool' && last.block.tool.status === 'running'));
+  // 审批回执可能排在调用后方，获准后生成中的组仍持有整轮计时。
+  const tail = last?.kind === 'reply' && last.block.kind === 'answers' ? parts.at(-2) : last;
+  const activeGroup = tail?.kind === 'group' && (tail.image ? tail.image.status === 'running' : tail === last) ? tail : undefined;
+  const prompt = !finished && !turn.error && !activeGroup &&
+    (pending || !last || turn.progress && (last.kind === 'reply' || turn.progress.kind !== 'waiting'));
 
   return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     {turn.user && <div className="stream-user">{turn.user}</div>}
@@ -96,21 +99,22 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
           onClick={() => { memory.historyOpen = !history; setHistory(!history); }}>
           {duration ? <time>{duration}</time> : <span>执行记录</span>}<ChevronRight size={14} />
         </button>
-      </Tooltip> : duration && !hasGeneration && <time>{duration}</time>}
+      </Tooltip> : duration && <time>{duration}</time>}
     </div>}
     <div id={flowId} className="mixed-flow" tabIndex={-1}>
       {parts.map(part => {
         if (part.kind === 'group') {
-          if (finished && !history) return null;
-          const active = !finished && part === last;
-          return <ToolGroup key={`group:${part.id}`} chatId={chatId} tools={part.tools} names={names}
-            memory={memory} live={!finished} started={active ? turn.started : undefined}
-            progress={active ? turn.progress : undefined} pending={active && pending} />;
+          const active = !finished && part === activeGroup;
+          return <Fragment key={`group:${part.id}`}>
+            {(!finished || history) && <ToolGroup chatId={chatId} tools={part.tools} names={names}
+              memory={memory} live={!finished} started={active ? turn.started : undefined}
+              progress={active ? turn.progress : undefined} pending={active && pending} />}
+            {part.image && <GeneratedImage key={part.image.id} chatId={chatId} tool={part.image}
+              finished={finished} stopped={turn.error === '已停止'} />}
+          </Fragment>;
         }
         const { block, index } = part;
         switch (block.kind) {
-          case 'tool': return <GeneratedImage key={block.tool.id} chatId={chatId} tool={block.tool}
-            finished={finished} stopped={turn.error === '已停止'} />;
           case 'text': return <MarkdownBody key={index} text={block.text} live={memory.live}
             streaming={!finished && !turn.progress && part === last} />;
           case 'answers': return <AnswerRows key={index} rows={block.rows} turn={turn} index={index} />;

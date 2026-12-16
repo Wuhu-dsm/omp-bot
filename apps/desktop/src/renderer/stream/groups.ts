@@ -4,13 +4,14 @@ import { safeIntent, toolInfo } from './tool-data';
 import { shortReadTarget, withDirectorySlash } from './read-target';
 
 interface Group {
-  /** 执行记录不含生成图片。 */ kind: 'group';
+  /** 一组连续执行的工具。 */ kind: 'group';
   /** 首条实际调用的标识。 */ id: string;
   /** 同一段内的全部调用。 */ tools: Tool[];
+  /** 末项生图的展示位置独立于执行记录的开合。 */ image?: Tool;
 }
 interface Reply {
-  /** 助手正文、插话、回执和生成图。 */ kind: 'reply';
-  /** 原始块，不拆开一份回执。 */ block: Block;
+  /** 助手正文、插话和回执。 */ kind: 'reply';
+  /** 原始块，不拆开一份回执。 */ block: Exclude<Block, { kind: 'tool' }>;
   /** 分支、投票、复制的原始位置。 */ index: number;
 }
 
@@ -19,11 +20,20 @@ export function segments(blocks: Block[]) {
   const parts: (Group | Reply)[] = [];
   for (const [index, block] of blocks.entries()) {
     if (block.kind === 'text' && !/\S/.test(block.text)) continue;
-    if (block.kind === 'tool' && block.tool.name !== 'generate_image') {
-      const last = parts.at(-1);
-      if (last?.kind === 'group') last.tools.push(block.tool);
-      else parts.push({ kind: 'group', id: block.tool.id, tools: [block.tool] });
-    } else parts.push({ kind: 'reply', block, index });
+    if (block.kind !== 'tool') {
+      parts.push({ kind: 'reply', block, index });
+      continue;
+    }
+    // 生图调用归入前组，结果占位留在组后；后续工具不能穿过这张图。
+    const last = parts.at(-1);
+    let group: Group;
+    if (last?.kind === 'group' && !last.image) group = last;
+    else {
+      group = { kind: 'group', id: block.tool.id, tools: [] };
+      parts.push(group);
+    }
+    group.tools.push(block.tool);
+    if (block.tool.name === 'generate_image') group.image = block.tool;
   }
   return parts;
 }
@@ -82,7 +92,7 @@ export function shortNames(blocks: Block[]) {
 const counts = {
   directory: '浏览了 # 个目录', file: '读取了 # 个文件', change: '修改了 # 个文件', web: '查看了 # 个网页',
   resource: '查看了 # 个资源', search: '搜索了 # 次', bash: '执行了 # 条命令', eval: '执行了 # 次代码',
-  batch: '批量读取 # 次', other: '调用了 # 次工具', unfinished: '# 次未完成', running: '# 次执行中',
+  batch: '批量读取 # 次', image: '生成图片 # 次', other: '调用了 # 次工具', unfinished: '# 次未完成', running: '# 次执行中',
 };
 
 type Category = keyof typeof counts;
@@ -98,6 +108,7 @@ function category(tool: Tool, live: boolean): Category {
       return source || (tool.snapshot && !tool.snapshot.result) ? 'file' : 'other';
     }
     case 'ls': return 'directory';
+    case 'generate_image': return 'image';
     case 'write': case 'edit': return 'change';
     case 'bash': case 'eval': return tool.name;
     case 'grep': case 'find': return 'search';
@@ -141,6 +152,7 @@ export function activeTools(tools: Tool[]) {
 /** 动作标题与详情分离，不从命令或代码拼装意图。 */
 export function actionTitle(tool: Tool, short?: string) {
   const { name, state, verb, detail } = toolInfo(tool);
+  if (name === 'generate_image') return state === 'error' ? '图片生成失败' : `${verb}图片`;
   if (name === 'read' || name === 'write' || name === 'edit' || name === 'ls') {
     const label = name === 'read' && tool.read?.source === 'directory' ? '已浏览目录'
       : name === 'read' && tool.read?.source === 'batch' ? '已批量读取' : verb;

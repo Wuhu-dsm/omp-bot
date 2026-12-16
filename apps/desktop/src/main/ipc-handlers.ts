@@ -67,6 +67,10 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       update: async patch => {
         const clean: Partial<Preferences> = {};
         if (patch.recentProject) clean.recentProject = checkedDirectory(patch.recentProject);
+        const { defaultModel } = patch;
+        if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
+          clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
+        }
         for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
           if (key in patch) Object.assign(clean, { [key]: patch[key] });
         }

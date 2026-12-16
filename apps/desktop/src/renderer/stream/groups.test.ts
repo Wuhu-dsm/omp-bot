@@ -29,9 +29,31 @@ test('Bash、Read、Write 连续执行；跳过空白、子轮及拒绝；补文
     row(call('img', 'generate_image')), row(call('last'))];
   const parts = segments(blocks);
   expect(parts.map(part => part.kind === 'group' ? part.tools.map(t => t.id) : part.index)).toEqual([
-    ['b', 'r', 'w'], 4, ['next'], 6, ['s'], 8, ['u'], 10, ['v'], 12, ['last'],
+    ['b', 'r', 'w'], 4, ['next'], 6, ['s'], 8, ['u'], 10, ['v', 'img'], ['last'],
   ]);
   expect(parts[0]).toMatchObject({ id: 'b', tools: [{ status: 'error' }, { status: 'running' }, { status: 'running' }] });
+});
+
+test('技能读取、思考与生图共用标题和组；成图独立于记录，后续执行另起一组', () => {
+  const input = reduceEvents(turn, [
+    { type: 'tool_start', toolName: 'read', toolCallId: 'guide', payload: { path: 'skill://image_generation' } },
+    { type: 'tool_end', toolName: 'read', toolCallId: 'guide' },
+    { type: 'message_delta', deltaKind: 'thinking', thinkingSummary: true, delta: '确定构图。' },
+    { type: 'tool_start', toolName: 'generate_image', toolCallId: 'art', intent: '绘制月面' },
+  ], 10);
+  const [group] = segments(input.blocks);
+  if (group.kind !== 'group' || !group.image) throw new Error('没有在原工具组中生成图片');
+  expect(group.id).toBe('guide');
+  expect(input.progress).toBeUndefined();
+  expect(actionTitle(activeTools(group.tools).latest!)).toBe('正在生成图片');
+  const images = [{ ref: 'moon', mimeType: 'image/png' }];
+  const done = reduceEvents(input, [
+    { type: 'tool_end', toolName: 'generate_image', toolCallId: 'art', payload: { generatedImages: images } },
+    { type: 'tool_start', toolName: 'read', toolCallId: 'after' },
+  ], 20);
+  expect(segments(done.blocks)).toMatchObject([
+    { id: 'guide', image: { generatedImages: images }, tools: [{ id: 'guide' }, { id: 'art' }] }, { id: 'after' },
+  ]);
 });
 
 test('并发逆序、非零退出与重试：标题不被旧输出夺走，最近两项按终态挑选并按开始顺序排回', () => {

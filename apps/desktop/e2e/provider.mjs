@@ -48,7 +48,7 @@ export async function offlineProvider(agentDir) {
     const send = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({
       id, model, created: Math.floor(Date.now() / 1000), object: 'chat.completion.chunk',
       choices: [{ index: 0, finish_reason, delta }],
-      ...(finish_reason ? { usage: { prompt_tokens: 42, completion_tokens: 9, total_tokens: 51 } } : {}),
+      ...(finish_reason ? { usage: step.usage ?? { prompt_tokens: 42, completion_tokens: 9, total_tokens: 51 } } : {}),
     }) + '\n\n');
     send({ role: 'assistant' });
     for (const reasoning_content of step.thinking ?? []) send({ reasoning_content });

@@ -4,6 +4,7 @@ import {
   DESKTOP_TURN, type EventBody, type MessageEndPayload, type RecordedTurn, type SessionInitParams,
   type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody,
 } from "@omp-bot/protocol";
+import { contextSnapshot } from "./context-snapshot.ts";
 import { redactSdkText } from "./session-events.ts";
 
 /** 收集已脱敏的终态事件。正文以 SDK 消息为准，活动用正文和插话的个数定位。 */
@@ -65,12 +66,8 @@ export class DesktopRecording {
       }
     }
     if (!anchorId) return { type: "agent_end" };
-    const model = this.session.model;
-    const usage = this.session.getContextUsage();
     const settlement: TurnSettlement = {
-      anchorId, started: this.started, ended: this.ended,
-      context: model && usage && { provider: model.provider, modelId: model.id,
-        tokens: usage.tokens, contextWindow: usage.contextWindow },
+      anchorId, started: this.started, ended: this.ended, context: contextSnapshot(this.session, anchorId),
     };
     manager.appendCustomEntry(DESKTOP_TURN, {
       ...settlement, permission: this.permission, activities: this.activities, stopped: stopped || undefined,

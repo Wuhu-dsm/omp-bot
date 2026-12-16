@@ -29,6 +29,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function setup() {
   await Promise.all([workspace, agent, output, join(root, 'natives')].map(path => mkdir(path, { recursive: true })));
+  await writeFile(join(workspace, '构图.txt'), '竖版 2:3 水彩插画，一只穿蓝色宇航服的小白兔坐在金色月牙船上，漂流在靛蓝星空中。');
   if (live) {
     const source = process.env.OMP_BOT_AGENT_DIR || join(homedir(), '.omp', 'agent');
     // 连同 WAL 做一致性快照。凭据交给 SDK 自行解析，不输出、不进入工作区。
@@ -126,6 +127,7 @@ async function saveAndPreview({ app, page, shot }, turn, img) {
 async function generate(win) {
   const { page, events, shot } = win;
   let request;
+  const thought = Promise.withResolvers();
   if (live) {
     const model = process.env.OMP_M0_MODEL_ID || 'cn:deepseek-v4-flash';
     const vendor = process.env.OMP_M0_PROVIDER || 'workbuddy';
@@ -137,15 +139,29 @@ async function generate(win) {
   } else {
     assert.ok(await page.evaluate(async () => !(await window.ompDesktop.cold.models()).some(m => m.id === 'moon-image')));
     request = gate();
-    provider.queue.push({ parts: ['我会用冷色调表现月面的弧线。'], tool, args: { subject: '青紫色的月面', aspect_ratio: '16:9' } },
+    provider.queue.push({ parts: ['我会用冷色调表现月面的弧线。'], tool: 'read', args: { path: '构图.txt' } },
+      { thinking: ['确定月面构图。'], waitAfterThinking: thought.promise, tool, args: { subject: '青紫色的月面', aspect_ratio: '16:9' } },
       { tool: 'read', args: { path: refName } }, { parts: ['月面插图已生成。'] });
   }
   await page.locator('#themeToggleBtn').click();
-  await send(page, live ? '请直接调用一次 generate_image 画一张竖版 2:3 的水彩插画：一只穿蓝色宇航服的小白兔坐在金色月牙船上，漂流在靛蓝星空中。不要用其他工具，完成后只回复一句中文，不要附路径或链接。' : '生成一张青紫色的月面插图，再核对一下月面参考图。');
+  await send(page, live ? '先用 read 读取项目里的构图.txt，紧接着按文件要求调用一次 generate_image 生成插画。两次调用之间不要输出正文，不要使用其他工具。生成后只回复一句中文，不要附路径或链接。' : '生成一张青紫色的月面插图，再核对一下月面参考图。');
   const turn = page.locator(latest);
+  const group = turn.locator('.mixed-group').first();
+  const heading = group.locator('button.mixed-title');
+  if (!live) {
+    await group.locator('.stream-thinking[aria-expanded=false]').waitFor();
+    await group.locator('[data-tool=read]').waitFor();
+    await shot('before-generation');
+    thought.resolve();
+  }
   const tile = turn.locator('.image-progress');
   await tile.or(page.locator(`${latest}[data-stage=done]`)).first().waitFor({ timeout });
   assert.ok(await tile.isVisible(), '模型未进入生成图片状态');
+  assert.equal(await heading.locator('span').innerText(), '正在生成图片');
+  assert.equal(await heading.locator('time').count(), 1);
+  assert.equal(await turn.locator('.mixed-thought, .mixed-prompt, .stream-duration').count(), 0);
+  assert.deepEqual(await group.locator('.tool-row').evaluateAll(rows => rows.map(row => row.dataset.tool)), ['read', tool]);
+  assert.ok(await tile.evaluate(el => el.closest('.generated-image').previousElementSibling.matches('.mixed-group')));
   const size = await tile.boundingBox();
   assert.deepEqual([size.width, size.height], [204, 204]);
   const timed = tile.locator('time').filter({ hasText: /^[1-9]\d* 秒$/ });
@@ -169,13 +185,15 @@ async function generate(win) {
   assert.match(image.ref, /^blob:sha256:[a-f0-9]{64}$/);
   assert.ok(JSON.stringify(ends[0]).length < 1500);
   const img = await picture(turn);
-  if (!live) {
-    const toggle = turn.locator('.stream-duration');
-    await toggle.click();
-    await turn.locator('[data-tool=read]:not([inert])').waitFor();
-    await toggle.click();
-    assert.ok(await img.isVisible());
-  }
+  const toggle = turn.locator('.stream-duration');
+  await toggle.click();
+  await heading.click();
+  assert.deepEqual(await group.locator('.tool-row').evaluateAll(rows => rows.map(row => row.dataset.tool)), ['read', tool]);
+  if (!live) await turn.locator('.mixed-group').last().locator('[data-tool=read]').waitFor();
+  assert.equal(await turn.locator('.image-open').count(), 1);
+  await shot('tool-history');
+  await toggle.click();
+  assert.ok(await img.isVisible());
   await img.hover();
   await shot('finished-dark');
   await page.locator('#themeToggleBtn').click();
@@ -209,6 +227,9 @@ async function boundaries({ page, shot, events }) {
   await card.locator('[data-pick][aria-pressed=true] .qa-label').filter({ hasText: /^仅允许这一次$/ }).waitFor();
   await card.locator('.qa-commit').click();
   await turn.locator('.image-progress').waitFor();
+  await turn.locator('.mixed-group .mixed-title time').waitFor();
+  assert.equal(await turn.locator('.mixed-group .mixed-title span').innerText(), '正在生成图片');
+  assert.equal(await turn.locator('.mixed-prompt').count(), 0);
   const request = await edit.received.promise;
   assert.equal(request.url, '/v1/images/edits');
   assert.ok(request.body.images[0].image_url.startsWith('data:image/webp;base64,'));
@@ -238,7 +259,14 @@ try {
   await run(async win => {
     const { app, page, shot } = win;
     await page.locator('[data-session-row]').first().click();
+    // 离开侧栏再操作正文，否则长标题的会话悬浮卡会遮住「用时」。
+    await page.mouse.move(3, 3);
     const img = await picture(page.locator(latest));
+    await page.locator(`${latest} .stream-duration`).click();
+    await page.locator(`${latest} .mixed-title`).first().click();
+    assert.equal(await page.locator(`${latest} .tool-row[data-tool=generate_image][data-state=done]`).count(), 1);
+    assert.equal(await page.locator(`${latest} .image-progress, ${latest} .mixed-thought`).count(), 0);
+    await page.locator(`${latest} .stream-duration`).click();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(680, 680));
     await img.click();
     await page.locator('.pv-panel.is-overlay .pv-image img').waitFor();
@@ -255,6 +283,9 @@ try {
     });
   }
   await rm(join(output, 'failure.png'), { force: true });
+  await writeFile(join(output, 'result.json'), JSON.stringify({
+    live, tools: ['read', tool], savedImage: image.ref, preview: true, coldToolHistory: true,
+  }, null, 2));
   console.log('通过：生成、预览、保存与冷读。证据', output);
 } finally {
   server?.closeAllConnections();

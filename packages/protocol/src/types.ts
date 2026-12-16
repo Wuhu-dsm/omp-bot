@@ -1,3 +1,4 @@
+import type { ContextSnapshot } from "./context.ts";
 import type { ReadFacts } from "./read.ts";
 
 /** 协议版本号，用于宿主与 Worker 握手协商。 */
@@ -271,12 +272,7 @@ export interface TurnSettlement {
   /** 桌面提交时间。 */ started: number;
   /** SDK 完成本轮的时间。 */ ended: number;
   /** SDK 当前窗口占用，缺失时不从计费用量推测。 */
-  context?: {
-    /** 实际模型。 */ modelId: string;
-    /** 实际供应商。 */ provider: string;
-    /** SDK 报告的占用词元。 */ tokens: number;
-    /** SDK 报告的上下文容量。 */ contextWindow: number;
-  };
+  context?: ContextSnapshot;
 }
 
 /** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */

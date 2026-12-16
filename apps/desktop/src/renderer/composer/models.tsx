@@ -52,7 +52,7 @@ export function ModelPicker({ model, remembered, menus }: ModelPickerProps) {
       {model?.reasoning && <span className="cp-detail">{names[index]}</span>}<Down />
     </>}>
     {() => list ? <ModelList models={models} current={id} back={back} choose={(next) => {
-      useWorkbench.getState().edit({ model: next });
+      useWorkbench.getState().chooseModel(next);
       back();
     }} /> : model && id ? <>
       <button type="button" id="currentModel" ref={current} data-cp-autofocus={!model.reasoning ? '' : undefined}

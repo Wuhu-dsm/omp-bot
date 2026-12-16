@@ -1,6 +1,6 @@
 /** 分组只管理显隐，每个工具保留独立的详情与预览入口。 */
 import { memo, useEffect, useId, useState } from 'react';
-import { Braces, Check, ChevronRight, CircleAlert, Search, Terminal as TerminalIcon } from 'lucide-react';
+import { Braces, Check, ChevronRight, CircleAlert, ImageIcon, Search, Terminal as TerminalIcon } from 'lucide-react';
 import type { Tool } from '../model';
 import { useWorkbench } from '../store';
 import { CopyButton } from '../components/markdown/copy';
@@ -124,6 +124,18 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
   </div>;
 }
 
+/** 只呈现画幅和调用状态，原始提示词和成图不复制到工具详情。 */
+function ImageRow({ tool, status }: {
+  /** 生图调用。 */ tool: Tool;
+  /** 实时或回看状态。 */ status: ToolRowStatus;
+}) {
+  const size = arg(tool, 'aspect_ratio', 'image_size');
+  const label = status === 'running' ? '画幅' : status === 'done' ? '图片生成完成' : status === 'error' ? '图片生成失败' : '图片生成未完成';
+  return <div className="image-caption"><ImageIcon size={16} aria-hidden="true" />{label}
+    {(size || status === 'running') && <span>{size || '默认'}</span>}
+  </div>;
+}
+
 /** 单次调用保留原位置，丢失终态的记录不会显示为成功或继续计时。 */
 export const ToolRow = memo(function ToolRow(props: Props) {
   const { chatId, tool, live, visible, shortName } = props;
@@ -131,7 +143,8 @@ export const ToolRow = memo(function ToolRow(props: Props) {
   const status: ToolRowStatus = info.state === 'running' ? live ? 'running' : 'unfinished' : info.state === 'error' ? 'error' : 'done';
   return <div className="tool-row stream-fold" data-call={tool.id} data-tool={info.name}
     data-state={status} aria-busy={status === 'running'} inert={!visible}>
-    {info.name === 'read' ? <ReadRow chatId={chatId} tool={tool} status={status} shortName={shortName} />
+    {info.name === 'generate_image' ? <ImageRow tool={tool} status={status} />
+      : info.name === 'read' ? <ReadRow chatId={chatId} tool={tool} status={status} shortName={shortName} />
       : <OperationRow {...props} info={info} status={status} />}
   </div>;
 });

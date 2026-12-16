@@ -7,6 +7,16 @@
 .desktop-stream .stream-turn[data-latest] { min-height: max(0px, calc(100cqh - 72px)); }
 .desktop-stream .desktop-stream-receipt:empty { pointer-events: none; }
 .desktop-stream .mixed-prompt .mixed-title { display: flex; align-items: center; }
+/* 扫光仅覆盖三个字，不让整轮时钟跟着变暗。 */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .desktop-stream .stream-waiting > span {
+    flex: none; margin-right: auto;
+    background: linear-gradient(105deg, var(--ink-secondary) 30%, var(--ink-primary) 50%, var(--ink-secondary) 70%) 100% 0 / 260% 100%;
+    background-clip: text; color: transparent;
+    animation: stream-working 1.65s ease-in-out infinite;
+  }
+}
+@keyframes stream-working { to { background-position: 0 0; } }
 .desktop-stream .mixed-title :is(time, strong, svg) { flex: none; white-space: nowrap; }
 .desktop-stream .mixed-title:focus-visible { outline: 2px solid var(--stream-accent); }
 .desktop-stream .mixed-group .mixed-title:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }

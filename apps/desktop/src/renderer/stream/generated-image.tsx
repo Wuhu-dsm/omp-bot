@@ -6,7 +6,7 @@ import { useWorkbench } from '../store';
 import { message, Tooltip } from '../components/ui';
 import { openFilePreview } from './preview-origin';
 import { useSnapshotImage } from './read-result';
-import { arg, elapsed } from './tool-data';
+import { elapsed } from './tool-data';
 import './generated-image.css';
 
 type Picture = NonNullable<Tool['generatedImages']>[number];
@@ -80,12 +80,10 @@ export const GeneratedImage = memo(function GeneratedImage({ chatId, tool, finis
   if (tool.status === 'error' || (finished && running)) return <div className="stream-error" role="status">
     <CircleAlert size={16} />{tool.output || '图片生成已中断'}
   </div>;
-  const description = running ? arg(tool, 'aspect_ratio', 'image_size')
-    : tool.ended !== undefined ? `用时 ${elapsed(tool.started, tool.ended)}` : '';
-  return <div className="generated-image" data-call={tool.id} data-tool="generate_image" aria-busy={running}>
-    <div className="image-caption" role="status"><ImageIcon size={17} />{running ? '正在生成图片' : '已生成图片'}
-      {description && <span>{description}</span>}
-    </div>
+  return <div className="generated-image" aria-busy={running}>
+    {!running && <div className="image-caption" role="status"><ImageIcon size={17} />已生成图片
+      {tool.ended !== undefined && <span>用时 {elapsed(tool.started, tool.ended)}</span>}
+    </div>}
     {running ? <Progress started={tool.started} /> : tool.generatedImages?.length ? tool.generatedImages.map((image, i) =>
       <Result key={`${i}:${image.ref}`} chatId={chatId} image={image} index={i + 1} reveal={reveal} />)
       : <div className="image-unavailable">图片快照不可用</div>}

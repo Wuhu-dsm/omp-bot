@@ -5,6 +5,7 @@ import type { KeyboardEvent } from 'react';
 import { message, Tooltip } from '../components/ui';
 import type { Draft, Permission } from '../model';
 import { useWorkbench } from '../store';
+import { ContextPicker } from './context';
 import { ModelPicker } from './models';
 import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
@@ -47,7 +48,6 @@ export function Composer() {
   const context = turns?.at(chat?.running && turns.at(-1)?.ended === undefined ? -2 : -1)?.context;
   const usage = context && context.provider === model?.provider && context.modelId === model.id ? context : undefined;
   const limit = usage?.contextWindow || model?.contextWindow || 0;
-  const percent = usage && limit ? Math.min(100, Math.round(usage.tokens / limit * 100)) : undefined;
 
   useLayoutEffect(() => {
     setMenu(null);
@@ -81,7 +81,6 @@ export function Composer() {
     if (state.active !== active) return;
     if (action === 'stop') state.stop();
     else {
-      if (!draft.model && model) state.edit({ model });
       state.submit();
     }
   }
@@ -151,17 +150,7 @@ export function Composer() {
               }} />;
           })}
         </Picker>
-        <Picker kind="context" id="contextTrigger" label="查看上下文" alignEnd menus={menus}
-          hint={percent !== undefined ? `上下文占用 ${percent}%` : '暂无上下文用量'} trigger={
-            <svg className="cp-meter" viewBox="0 0 20 20" aria-hidden="true">
-              <circle cx="10" cy="10" r="7.3" /><circle cx="10" cy="10" r="7.3" pathLength="100" strokeDasharray={`${percent ?? 0} 100`} />
-            </svg>}>
-          {() => <div className="cp-usage"><strong>上下文用量<span>{percent !== undefined ? `${percent}%` : '暂无数据'}</span></strong>
-            <progress max={100} value={percent ?? 0} aria-label="上下文用量" />
-            {usage ? usage.tokens.toLocaleString('zh-CN') : '未知'} / {limit ? limit.toLocaleString('zh-CN') : '未知'} 词元
-            <small>{usage ? '截至上轮结束，不含未发送的内容' : '本轮结束后由内核报告'}</small>
-          </div>}
-        </Picker>
+        <ContextPicker usage={usage} limit={limit} menus={menus} />
         <Tooltip text={hint} shortcut={allowed ? shortcut : undefined}>
           <button type="button" id={active ? 'sendChatBtn' : 'welcomeSendBtn'} className="cp-send" disabled={!allowed}
             data-action={action} aria-label={hint} onClick={(event) => { if (event.detail < 2) execute(); }}>

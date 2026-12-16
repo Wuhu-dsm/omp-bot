@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import type { EventBody, ReadFacts, ToolEventPayload } from '@omp-bot/protocol';
-import { fileReference, recordReferences } from '../shared/file-reference';
+import { fileReference, plainReferences, recordReferences } from '../shared/file-reference';
 import { PreviewFiles } from './preview-files';
 
 test('回复中的 Windows 路径、行号与本地链接不吞掉标点或混淆网址', () => {
@@ -22,6 +22,23 @@ test('回复中的 Windows 路径、行号与本地链接不吞掉标点或混�
     'file://host/share/a.md', '//host/share/a.md', String.raw`\\server\share\file.txt`, 'javascript:run()', 'test.txt:secret']) {
     expect(fileReference(raw)).toBeUndefined();
   }
+});
+
+test('分支和工作区保留原文，只有明确的文件及其行号可被识别和登记', () => {
+  const root = String.raw`D:\AI-STUDY\omp-bot`;
+  const path = 'docs/plans/foo.md';
+  const text = `\`origin/dev\`、\`${root}\`、[工作区](${root})、origin/dev 和 ${root}。` +
+    `方案：${path}#L2-L3；\`Makefile\`；说明在 [指南](docs/README)。`;
+  for (const reference of ['origin/dev', 'origin/release/v1.2', root, './docs', 'file:///D:/AI-STUDY/omp-bot', 'docs/archive.v1/']) {
+    expect(fileReference(reference)).toBeUndefined();
+    expect(fileReference(reference, true)).toBeUndefined();
+  }
+  expect([...plainReferences(`origin/dev、${root}、详见${path}#L2-L3、./文档/README、foo.md:7。`)].map(match => match.ref)).toEqual([
+    { path, start: 2, end: 3 }, { path: './文档/README' }, { path: 'foo.md', start: 7 },
+  ]);
+  const paths = new Set<string>();
+  recordReferences(text, paths);
+  expect(paths).toEqual(new Set([path, 'Makefile', 'docs/README']));
 });
 
 test('实时、冷读和工具引用按会话隔离，同名文件不串目录；拒绝未登记目标、目录和设备', async () => {
@@ -47,9 +64,12 @@ test('实时、冷读和工具引用按会话隔离，同名文件不串目录�
     files.record('b', { type: 'tool_end', toolName: 'write', payload: { snapshot: { path, text: '旧内容' } } });
     expect(await files.read({ chatId: 'b', path })).toMatchObject({ text: '来自 b' });
     const cold = files.session('history', root);
-    recordReferences('`a/说明.txt`、`./b`、`nul.txt`、`empty.dat`、`long.log`、`binary.bin`', cold.paths);
+    await mkdir(join(root, '目录.txt'));
+    recordReferences('`a/说明.txt`、`origin/dev`、`./b`、`目录.txt`、`nul.txt`、`empty.dat`、`long.log`、`binary.bin`', cold.paths);
     const read = (path: string) => files.read({ chatId: 'history', path });
-    await expect(read('./b')).rejects.toThrow('目录');
+    expect(await read('a/说明.txt')).toMatchObject({ kind: 'text', text: '来自 a' });
+    await expect(read('./b')).rejects.toThrow('当前会话');
+    await expect(read('目录.txt')).rejects.toThrow('目录');
     await expect(read('nul.txt')).rejects.toThrow('当前会话');
     await expect(read('b/说明.txt')).rejects.toThrow('当前会话');
     await writeFile(join(root, 'empty.dat'), '');

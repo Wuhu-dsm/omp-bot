@@ -52,14 +52,28 @@ async function active(win) {
   const turn = page.locator(latest);
   const rows = turn.locator(visible);
   const thinking = turn.locator('.stream-thinking');
+  const beforeText = Promise.withResolvers();
   provider.queue.push(
-    { parts: ['先检查本地环境。'], tool: 'bash', args: { command }, intent, waitForArgs: beforeArgs.promise },
+    { parts: ['先检查本地环境。'], tool: 'bash', args: { command }, intent, waitFor: beforeText.promise, waitForArgs: beforeArgs.promise },
     { thinking: ['已取得环境信息，', '正在核对输出。'], waitAfterThinking: afterThinking.promise,
       parts: ['\n\n'], tool: 'bash', intent: '确认运行目录', args: { command: 'printf "directory-ok\\n"' }, waitForArgs: nextArgs.promise },
     { thinking: ['正在整理两次检查的结果。'], hold: true },
   );
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await send(page, '检查本地环境并说明结果');
+  const waiting = turn.locator('.stream-waiting');
+  const label = waiting.getByText('工作中', { exact: true });
+  await label.waitFor();
+  assert.equal(await waiting.locator('time').count(), 1);
+  assert.ok(await label.evaluate(el => el.getAnimations().some(a => a.playState === 'running')));
+  await shot('working', true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await label.evaluate(el => el.getAnimations().length), 0);
+  assert.ok(await label.isVisible());
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  beforeText.resolve();
   await turn.locator('.stream-prose').filter({ hasText: '先检查本地环境。' }).waitFor();
+  assert.equal(await waiting.count(), 0);
   await turn.locator('.stream-preparing').waitFor({ timeout: 3000 });
   assert.equal(events.filter(e => e.event?.type === 'tool_start').length, 0);
   await shot('preparing');

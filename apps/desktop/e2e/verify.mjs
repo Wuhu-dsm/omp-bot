@@ -22,6 +22,8 @@ let stub;
 let streamed;
 let metrics;
 let rendered;
+let context;
+let contextText;
 
 async function setup() {
   await Promise.all([agent, workspace, output, join(root, 'natives')].map(path => mkdir(path, { recursive: true })));
@@ -61,6 +63,49 @@ async function visibleReply(page) {
   });
 }
 
+/** 从模型目录的当前选中项核对身份，不只比较可能重名的按钮文案。 */
+async function defaultModel({ page, shot }, name) {
+  await page.locator('#modelTrigger').click();
+  await page.locator('#currentModel').click();
+  const selected = page.locator('#modelList [aria-pressed=true]');
+  assert.equal(await selected.getAttribute('data-provider'), provider);
+  assert.equal(await selected.getAttribute('data-model'), model);
+  await shot(name);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+}
+
+/** 核对视图、Worker 和 SDK 落盘记录，报告只保留用量数字。 */
+async function windowUsage({ page, shot }, name) {
+  await page.locator('#contextTrigger').click();
+  const panel = page.locator('.cp-usage');
+  const text = await panel.innerText();
+  assert.ok(text.includes(`${context.tokens.toLocaleString('zh-CN')} / ${context.contextWindow.toLocaleString('zh-CN')}`));
+  for (const [id, tokens] of Object.entries(context.categories)) {
+    if (tokens > 0) assert.equal(await panel.locator(`[data-segment="${id}"] td`).first().innerText(), tokens.toLocaleString('zh-CN'));
+  }
+  assert.ok(text.includes('上轮缓存命中') && text.includes('会话缓存命中'));
+  await shot(name);
+  await page.keyboard.press('Escape');
+  return text;
+}
+
+function compareUsage(assistant) {
+  const totals = { read: 0, total: 0 };
+  let latest;
+  for (const { usage } of assistant) {
+    latest = { read: usage.cacheRead, total: usage.input + usage.cacheRead + usage.cacheWrite };
+    totals.read += latest.read;
+    totals.total += latest.total;
+  }
+  assert.deepEqual(context.lastCache, latest);
+  assert.deepEqual(context.sessionCache, totals);
+  assert.equal(Object.values(context.categories).reduce((a, b) => a + b, 0), context.tokens);
+  for (const id of ['system-prompt', 'user-messages', 'assistant-messages', 'tool-calls', 'tool-output']) {
+    assert.ok(context.categories[id] > 0, `缺少分类 ${id}`);
+  }
+}
+
 async function real(win) {
   const { page, events, shot } = win;
   await shot('welcome-dark');
@@ -74,8 +119,9 @@ async function real(win) {
   // 工具折叠和首段淡入合计约 300ms，短回答可能在此之前完整到达。用有正文的任务观测生成中间帧。
   const prompt = '请依次分别调用两次 read 工具，先读取 probe.txt，再读取 second.txt。不要用其他工具。读取后用中文回复：先写 Markdown 标题「## 读取结果」，再按文件顺序逐行列出文件名与各自的完整校验值（用行内代码）。然后用三个自然段分别说明读取顺序、如何逐字核对、校验值不一致时如何排查，每段约 150 个汉字。';
   await send(page, prompt);
-  await page.locator('.stream-turn[data-stage=work]').waitFor();
-  await shot('working');
+  const working = page.locator('.stream-turn[data-stage=work] .stream-waiting');
+  await working.getByText('工作中', { exact: true }).waitFor();
+  await shot('working', true);
   // 取真实增量已经呈现、尚未结算的一帧，不能把一次性渲染当作流式输出。
   const partial = await page.waitForFunction(() => {
     const turn = document.querySelector('.stream-turn[data-latest]');
@@ -99,6 +145,9 @@ async function real(win) {
   assert.equal(await page.locator('.stream-footer .stream-metrics').count(), 1);
   assert.equal(await page.locator('.stream-thinking, .stream-toggle, .stream-error').count(), 0);
   await shot('answer');
+  assert.equal(await working.count(), 0);
+  context = events.findLast(e => e.event?.type === 'agent_end').event.settlement.context;
+  contextText = await windowUsage(win, 'context-dark');
   rendered = await visibleReply(page);
   const text = rendered.text.join('');
   assert.ok(text.length > (await partial.jsonValue()).length, '生成截图应早于最终正文');
@@ -126,13 +175,31 @@ async function real(win) {
   await page.locator('.pv-close').click();
   await page.locator('#themeToggleBtn').click();
   await shot('answer-light');
-  return { provider, model, ...report, streamedInView: true };
+  // 在已有会话里切换，再打开同项目欢迎页，不能沿用旧的欢迎草稿模型。
+  await page.locator('#modelTrigger').click();
+  await page.locator('#currentModel').click();
+  const alternative = page.locator('#modelList [aria-pressed=false]').first();
+  const other = await alternative.getAttribute('data-model');
+  const vendor = await alternative.getAttribute('data-provider');
+  await alternative.click();
+  await page.keyboard.press('Escape');
+  await page.locator('#newChatBtn').click();
+  await page.locator('#modelTrigger').click();
+  await page.locator('#currentModel').click();
+  const chosen = page.locator('#modelList [aria-pressed=true]');
+  assert.equal(await chosen.getAttribute('data-model'), other);
+  assert.equal(await chosen.getAttribute('data-provider'), vendor);
+  await shot('new-chat-selected');
+  await page.locator(`#modelList [data-provider="${provider}"][data-model="${model}"]`).click();
+  await page.keyboard.press('Escape');
+  return { provider, model, ...report, streamedInView: true, newChatModel: { provider: vendor, id: other }, context };
 }
 
 async function reopen(win, sessionPath) {
   const { page, shot } = win;
   assert.equal(await page.locator('html').getAttribute('data-theme'), live ? 'light' : 'dark');
   if (!live) assert.match(await page.locator('#sbSendModeText').innerText(), /Ctrl\+Enter.*排队/);
+  if (live) await defaultModel(win, 'default-after-restart');
   await page.keyboard.press('Control+k');
   const query = live ? '读取结果' : '中文检索命中';
   await page.locator('.search-input').fill(query);
@@ -165,10 +232,21 @@ async function reopen(win, sessionPath) {
     assert.equal(entries.filter(e => e.role === 'assistant').map(e => e.text).join(''), streamed, '冷读原文与增量不符');
     assert.deepEqual(await visibleReply(page), rendered);
     assert.equal(await page.locator('.stream-metrics').innerText(), metrics);
-    await send(page, '请仅依据刚才的对话，不使用工具，只输出第一个文件的完整校验值。');
+    assert.equal(await windowUsage(win, 'context-reopened-light'), contextText);
+    await send(page, '请仅依据刚才的对话，不使用工具。原样输出下面一行 Markdown，只有末尾的问号替换成第一个文件的完整校验值：\n分支 `origin/dev`，目录 `D:\\AI-STUDY\\omp-bot`，文件 `probe.txt`，校验值 ?');
     await settled(page, ids[0], 90000);
     assert.equal(await page.locator('.stream-error').count(), 0);
     assert.ok(!win.events.some(e => e.event?.payload?.error || e.event?.type === 'notice' || e.event?.type === 'tool_start'));
+    const prose = page.locator('.stream-turn[data-latest] .stream-prose');
+    assert.ok((await prose.innerText()).includes('origin/dev'));
+    assert.ok((await prose.innerText()).includes('D:\\AI-STUDY\\omp-bot'));
+    assert.deepEqual(await prose.locator('.md-file-link').allTextContents(), ['probe.txt']);
+    await prose.locator('.md-file-link').click();
+    await page.locator('.pv-panel .pv-row').filter({ hasText: ids[0] }).waitFor();
+    await shot('prose-preview');
+    await page.locator('.pv-close').click();
+    context = win.events.findLast(e => e.event?.type === 'agent_end').event.settlement.context;
+    await windowUsage(win, 'context-continued');
   } else {
     stub.queue.push({ parts: ['冷读续写完成'] });
     await send(page, '继续上一段对话', 'Control+Enter');
@@ -186,6 +264,7 @@ try {
   if (live) {
     assert.equal(assistant.at(-1).model, model);
     assert.equal(assistant.at(-1).provider, provider);
+    compareUsage(assistant);
     const reply = assistant.at(-1).content.filter(block => block.type === 'text').map(block => block.text).join('');
     assert.ok(ids.every(value => reply.includes(value)));
     const persisted = assistant.flatMap(m => m.content.filter(b => b.type === 'text').map(b => b.text)).join('');
@@ -201,6 +280,10 @@ try {
   assert.ok(current.startsWith(previous), '原会话应保留完整的历史前缀');
   assert.ok(current.slice(previous.length).includes(live ? ids[0] : '冷读续写完成'));
   const proof = { ...first.report, coldWorkers: 0, sameFile: true, persisted: true, remainingWorkers: 0, pageErrors: 0 };
+  if (live) {
+    compareUsage(current.trim().split(/\r?\n/).map(line => JSON.parse(line).message).filter(m => m?.role === 'assistant'));
+    Object.assign(proof, { continuedContext: context, defaultAfterRestart: true, prosePreview: files[0] });
+  }
   await rm(join(output, 'failure.png'), { force: true });
   await writeFile(join(output, 'result.json'), JSON.stringify(proof, null, 2));
   console.log(`通过：${live ? '真实模型' : '离线'}，冷读 0 内核，原路径续写，证据 ${output}`);

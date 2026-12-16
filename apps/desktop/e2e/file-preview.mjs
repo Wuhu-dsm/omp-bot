@@ -27,7 +27,11 @@ const source = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>�
 <button>标记为已观测</button></main><script src="view.js"></script></html>`;
 const css = `body{margin:0;background:#f9f5ee;color:#192d49;font:16px system-ui}main{max-width:660px;margin:auto;padding:5% 7%}header,section{display:flex;align-items:center;justify-content:space-between}header{font-weight:650;letter-spacing:2px}small,p,section{color:#635e66;font-weight:400;letter-spacing:0}img{width:100%;margin:6% 0 1%;border-radius:14px}h1{margin:16px 0 4px;font:700 32px serif}p{margin:10px 0 22px}section{padding:18px 0;border-block:1px solid #d8ccbd;font-size:13px}b{display:block;color:#192d49;font-size:22px;margin-top:4px}button{margin-top:24px;background:#192d49;color:white;padding:12px 22px;border:0;font:inherit;border-radius:24px}`;
 const note = join(workspace, 'temp.txt');
-const answer = `已完成，页面位于 \`${html}\`，可以直接预览。\n\n配套文件：\n\n- 观测记录：[temp.txt](./temp.txt)\n- 山谷插图：\`夜航 计划/valley.svg\`\n- 数据归档：\`观测.bin\`\n\n备用路径：./missing.txt。按 \`B\` 切换显示。`;
+const plans = join(workspace, 'docs', 'plans');
+const workspaceLabel = String.raw`D:\AI-STUDY\omp-bot`;
+const answer = `已完成，页面位于 \`${html}\`，可以直接预览。\n\n配套文件：\n\n- 观测记录：[temp.txt](./temp.txt)\n- 山谷插图：\`夜航 计划/valley.svg\`\n- 数据归档：\`观测.bin\`\n\n备用路径：./missing.txt。按 \`B\` 切换显示。` +
+  `\n\n分支 \`origin/dev\`，工作区 \`${workspaceLabel}\`，观测计划：docs/plans/foo.md#L2-L3，构建说明：\`Makefile\`。\n\n` +
+  '[远程参考](https://example.org/remote.md)\n\n```text\nexample/code-only.txt\n```';
 let provider;
 let win;
 
@@ -60,6 +64,23 @@ async function external({ app, page }) {
   assert.equal(png.toString('ascii', 1, 4), 'PNG');
 }
 
+async function checkReferences(page) {
+  const prose = page.locator('.desktop-markdown');
+  await prose.getByText('origin/dev', { exact: true }).waitFor();
+  await prose.getByText(workspaceLabel, { exact: true }).waitFor();
+  await prose.getByRole('link', { name: '远程参考', exact: true }).waitFor();
+  await prose.getByLabel('代码', { exact: true }).getByText('example/code-only.txt', { exact: true }).waitFor();
+  assert.deepEqual(await page.locator('.md-file-link').allTextContents(),
+    ['index.html', 'temp.txt', 'valley.svg', '观测.bin', 'missing.txt', 'foo.md:2–3', 'Makefile']);
+  const pane = page.getByLabel('文件预览', { exact: true });
+  await page.getByRole('button', { name: '预览 Makefile', exact: true }).click();
+  await pane.locator('.pv-row').filter({ hasText: 'observe:' }).waitFor();
+  await page.getByRole('button', { name: '预览 foo.md:2–3', exact: true }).click();
+  await pane.getByRole('button', { name: '定位到第 2–3 行', exact: true }).waitFor();
+  await pane.locator('.pv-row').filter({ hasText: '核对山谷高度' }).waitFor();
+  assert.equal(await pane.locator('.pv-path').getAttribute('title'), join(plans, 'foo.md'));
+}
+
 async function checkLive({ page, shot, app }) {
   provider.titleQueue.push({ parts: ['<title>整理山谷观星手记</title>'] });
   provider.queue.push({ tool: 'read', args: { path: 'temp.txt' } }, { parts: [answer.slice(0, 17), answer.slice(17)] });
@@ -67,7 +88,8 @@ async function checkLive({ page, shot, app }) {
   await settled(page, '可以直接预览');
   const file = name => page.locator('.md-file-link').getByText(name, { exact: true });
   const pane = page.getByLabel('文件预览', { exact: true });
-  assert.deepEqual(await page.locator('.md-file-link').allTextContents(), ['index.html', 'temp.txt', 'valley.svg', '观测.bin', 'missing.txt']);
+  await checkReferences(page);
+  await shot('mixed-references');
   await file('index.html').click();
   const frame = page.frameLocator('iframe[title=网页预览]');
   const button = frame.getByRole('button');
@@ -130,10 +152,11 @@ async function checkLive({ page, shot, app }) {
 }
 
 try {
-  await Promise.all([folder, agent, output, join(root, 'natives')].map(path => mkdir(path, { recursive: true })));
+  await Promise.all([folder, plans, agent, output, join(root, 'natives')].map(path => mkdir(path, { recursive: true })));
   await Promise.all([writeFile(html, source), writeFile(join(folder, 'theme.css'), css), writeFile(join(folder, 'valley.svg'), graphic),
     writeFile(join(folder, 'view.js'), `document.querySelector('button').onclick = function () { this.textContent = '已记录' }`),
-    writeFile(note, '原始观测记录'), writeFile(join(workspace, '观测.bin'), Buffer.from([0, 255, 128]))]);
+    writeFile(note, '原始观测记录'), writeFile(join(workspace, '观测.bin'), Buffer.from([0, 255, 128])),
+    writeFile(join(plans, 'foo.md'), '# 观测计划\n核对山谷高度\n记录日落时间\n'), writeFile(join(workspace, 'Makefile'), 'observe:\n\t@echo 山谷')]);
   provider = await offlineProvider(agent);
   win = await openWindow(root, workspace, output);
   await checkLive(win);
@@ -141,6 +164,8 @@ try {
   win = await openWindow(root, workspace, output);
   const { page } = win;
   await page.locator('[data-session-row]').click();
+  await checkReferences(page);
+  await win.shot('cold-mixed-references');
   await page.getByRole('button', { name: '预览 index.html' }).press('Space');
   await page.frameLocator('.pv-web').getByText('暮色落入山谷').waitFor();
   await page.locator('#newChatBtn').click();

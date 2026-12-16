@@ -1,0 +1,40 @@
+/* 浮层高度跟随输入器上方的可用空间；窄窗仍能用键盘查看末行。 */
+.cp-menu.cp-menu-context { width: min(376px, 100vw - 20px); }
+.cp-menu-context .cp-usage {
+  min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  color: var(--ink-secondary); font-variant-numeric: tabular-nums; user-select: text;
+  outline: none; padding: 10px 12px;
+}
+.cp-window-head, .cp-cache { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cp-usage b { color: var(--ink-primary); font-weight: 600; }
+.cp-window-head b { font-size: 16px; }
+.cp-window-bar { display: flex; height: 9px; border-radius: 5px; overflow: hidden; margin: 12px 0 14px; }
+.cp-window-bar i { flex-basis: 0; background: var(--part, var(--prism-violet)); }
+.cp-cache { padding-bottom: 12px; border-bottom: 1px solid var(--border-hairline); }
+.cp-cache > div:last-child { text-align: right; }
+.cp-cache b { margin-left: 7px; font-size: var(--text-md); }
+.cp-cache span, .cp-usage small { display: block; font-size: var(--text-xs); color: var(--cp-muted); }
+.cp-usage small { margin-top: 7px; }
+.cp-usage table { width: 100%; border-collapse: collapse; font-size: inherit; }
+.cp-usage :is(th, td) { text-align: right; font-weight: 400; padding: 3px 0; }
+.cp-usage th:first-child, .cp-usage td:first-child { text-align: left; }
+.cp-usage thead th { padding: 9px 0 5px; color: var(--cp-muted); font-size: var(--text-xs); }
+.cp-usage td:nth-child(2) { color: var(--ink-primary); }
+.cp-usage tfoot { border-top: 1px solid var(--border-hairline); }
+.cp-usage tbody tr:last-child > * { padding-bottom: 8px; }
+.cp-usage tfoot tr:first-child > * { padding-top: 8px; }
+.cp-usage [data-segment] th::before {
+  content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 9px; background: var(--part);
+}
+.cp-usage [data-segment=user-messages] { --part: #528bf5; }
+.cp-usage [data-segment=assistant-messages] { --part: var(--prism-violet); }
+.cp-usage [data-segment=assistant-thinking] { --part: #cf7dc6; }
+.cp-usage [data-segment=tool-calls] { --part: #f2784b; }
+.cp-usage [data-segment=tool-output] { --part: var(--status-attention); }
+.cp-usage [data-segment=built-in-tools] { --part: #229cae; }
+.cp-usage [data-segment=custom-tools] { --part: var(--status-active); }
+.cp-usage [data-segment=system-prompt] { --part: #778ba7; }
+.cp-usage [data-segment=instruction-files] { --part: var(--status-success); }
+.cp-usage [data-segment=skills] { --part: #b4a04f; }
+.cp-usage [data-segment=reserve] { --part: color-mix(in srgb, var(--ink-primary) 35%, transparent); }
+.cp-usage [data-segment=free] { --part: color-mix(in srgb, var(--ink-primary) 11%, transparent); }

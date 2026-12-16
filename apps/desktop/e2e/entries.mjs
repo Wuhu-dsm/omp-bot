@@ -1,7 +1,7 @@
 /** 正式窗口与真实 Worker 验收：从三个入口首发，对照侧栏归属、工作目录和冷读历史。 */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
@@ -15,6 +15,8 @@ const agent = join(root, 'agent');
 const output = resolve(import.meta.dirname, '../../../out/m1-s1.1/entries');
 const attachment = join(workspace, '草稿.txt');
 const titles = { project: '项目目录整理', temporary: '阅读笔记汇总', recent: '本地分支核对', moved: '启动项目归档' };
+const models = { 'offline-chat': '离线模型', 'offline-fast': '快速模型' };
+const preferred = { provider: 'localtest', id: 'offline-fast' };
 const tabs = page => page.evaluate(() => window.ompDesktop.host.listTabs());
 let provider;
 let scratch;
@@ -46,6 +48,18 @@ async function target(page, name) {
   assert.equal(await page.locator('#projectTrigger').innerText(), name);
   if (name === '对照项目') await page.locator('#branchTrigger').getByText('dev').waitFor();
   else assert.equal(await page.locator('#branchTrigger').count(), 0);
+}
+
+async function shownModel(page, id) {
+  await page.locator('#modelTrigger').getByText(models[id], { exact: true }).waitFor();
+}
+
+async function chooseModel(page, id) {
+  await page.locator('#modelTrigger').click();
+  await page.locator('#currentModel').click();
+  await page.locator(`[data-provider=localtest][data-model="${id}"]`).click();
+  await page.keyboard.press('Escape');
+  await shownModel(page, id);
 }
 
 async function submit(page, group, question, reply, title) {
@@ -93,6 +107,7 @@ async function projectHover(app, shot, group, name) {
 async function firstLaunch({ page, shot, app }, { top, input, scratch: group, create, first, second }) {
   await top.click();
   await target(page, '启动项目');
+  await shownModel(page, 'offline-chat');
   assert.equal(await group.locator('[data-session-row]').count(), 0);
   await input.fill('启动项目的草稿');
   await page.locator('#attachmentInput').setInputFiles(attachment);
@@ -112,13 +127,16 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   assert.equal(await input.inputValue(), '');
   assert.equal(await page.locator('[data-remove]').count(), 0);
   await input.fill('整理项目目录');
+  await chooseModel(page, 'offline-fast');
   await projectHover(app, shot, second, 'project-dark');
   await create.click();
   await target(page, '不选项目');
+  await shownModel(page, 'offline-fast');
   assert.equal(await input.inputValue(), '');
   await first.locator('.m2-proj-head').hover();
   await first.locator('.sidebar-create').click();
   await target(page, '启动项目');
+  await shownModel(page, 'offline-fast');
   assert.equal(await input.inputValue(), '启动项目的草稿');
   assert.deepEqual(await selection(), range);
   assert.equal(await page.locator('[data-remove]').innerText(), '草稿.txt');
@@ -137,9 +155,11 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   assert.equal(await head.getAttribute('aria-expanded'), 'true');
 
   await page.locator('#chatInput').fill('项目中的后续问题');
+  await chooseModel(page, 'offline-chat');
   await group.getByRole('button', { name: '会话', exact: true }).click();
   await create.click();
   await target(page, '不选项目');
+  await shownModel(page, 'offline-chat');
   await page.locator('#themeToggleBtn').click();
   await shot('temporary-light');
   const temporary = await submit(page, group, '今天的阅读笔记', '已整理阅读笔记', titles.temporary);
@@ -152,8 +172,14 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   assert.equal(await row.count(), 0);
   await pinned.press('Alt+Shift+p');
   await row.getByText(titles.temporary).waitFor();
+  await second.getByText(titles.project, { exact: true }).click();
+  await shownModel(page, 'offline-chat');
+  await chooseModel(page, 'offline-fast');
+  await row.click();
+  await shownModel(page, 'offline-chat');
   await top.click();
   await target(page, '对照项目');
+  await shownModel(page, 'offline-fast');
   await projectHover(app, shot, second, 'recent-light');
   const recent = await submit(page, second, '检查本地分支', '当前分支已核对', titles.recent);
   assert.equal(recent.cwd, other);
@@ -185,12 +211,18 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
 async function reopen({ page, shot }, { top, scratch: group, first, second }) {
   await top.click();
   await target(page, '对照项目');
+  await shownModel(page, 'offline-fast');
   assert.deepEqual(await page.locator('.m2-proj-head').allInnerTexts(), ['启动项目', '对照项目']);
   assert.deepEqual(await first.locator('.m2-session-title').allInnerTexts(), [titles.moved]);
   assert.deepEqual((await second.locator('.m2-session-title').allInnerTexts()).sort(), [titles.project, titles.recent, '离线对照'].sort());
   assert.deepEqual(await group.locator('.m2-session-title').allInnerTexts(), [titles.temporary]);
   await group.getByText(titles.temporary).click();
   await page.locator('.stream-prose').getByText('已整理阅读笔记').waitFor();
+  await shownModel(page, 'offline-chat');
+  await page.locator('#modelTrigger').click();
+  await page.locator('#effortSlider').press('Home');
+  assert.equal(await page.locator('#effortSlider').getAttribute('aria-valuetext'), '低');
+  await page.keyboard.press('Escape');
   assert.deepEqual(await tabs(page), []);
   await page.locator('#themeToggleBtn').click();
   await shot('reopened-dark');
@@ -200,7 +232,11 @@ async function reopen({ page, shot }, { top, scratch: group, first, second }) {
   const [resumed] = await tabs(page);
   assert.equal(resumed.cwd, scratch.cwd);
   assert.equal(resumed.sessionPath, scratch.sessionPath);
-  console.log('重开后最近项目、临时会话分组、零内核冷读及原目录续写通过');
+  await top.click();
+  await target(page, '对照项目');
+  await shownModel(page, 'offline-fast');
+  await submit(page, second, '重开后新建', '使用上次手动选择', '重开后新建');
+  console.log('重开、冷读、原目录续写及新会话默认模型通过');
 }
 
 try {
@@ -210,8 +246,12 @@ try {
   await writeFile(attachment, '仅启动项目使用');
   provider = await offlineProvider(agent);
   await run(firstLaunch);
+  const prefs = join(root, 'profile', 'preferences.json');
+  assert.deepEqual(JSON.parse(await readFile(prefs, 'utf8')).defaultModel, preferred);
   await run(reopen);
-  assert.equal(provider.calls.length, 5);
+  assert.deepEqual(JSON.parse(await readFile(prefs, 'utf8')).defaultModel, preferred);
+  assert.deepEqual(provider.calls.map(call => call.model),
+    ['offline-fast', 'offline-chat', 'offline-fast', 'offline-fast', 'offline-chat', 'offline-fast']);
   await rm(join(output, 'failure.png'), { force: true });
   console.log(`三入口离屏验收通过：${output}`);
 } finally {

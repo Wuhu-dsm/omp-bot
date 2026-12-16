@@ -53,7 +53,7 @@ function checkPrefix(includeAnswer) {
   assert.ok(!history.includes(excluded), '后续来源消息泄漏到分支');
 }
 
-async function first({ page, shot, events }) {
+async function first({ page, shot, events, app }) {
   await page.locator('#projectTrigger').click();
   await page.locator('[data-choice=none]').click();
   for (const [i, value] of scratch.entries()) {
@@ -82,7 +82,11 @@ async function first({ page, shot, events }) {
   await send(page, '来源首轮');
   await settled(page, early);
   await page.getByText(sourceTitle, { exact: true }).and(page.locator('.m2-crumb-title')).waitFor();
-  stub.queue.push(ask, { parts: [later] });
+  // 不同输入长度和缓存率，区分最后一次请求、整轮相加和会话加权。
+  stub.queue.push(
+    { ...ask, usage: { prompt_tokens: 20000, prompt_tokens_details: { cached_tokens: 5000 }, completion_tokens: 9, total_tokens: 20009 } },
+    { parts: [later], usage: { prompt_tokens: 30000, prompt_tokens_details: { cached_tokens: 22500 }, completion_tokens: 9, total_tokens: 30009 } },
+  );
   await send(page, '请提问后给出结论');
   await page.locator('.qa-card [data-pick]').first().click();
   await page.locator('.qa-commit').click();
@@ -95,7 +99,12 @@ async function first({ page, shot, events }) {
   context = await meter(page);
   assert.ok(context.includes(`${windowTokens.toLocaleString('zh-CN')} / 64,000`),
     `窗口与结算不一致：${context}，${JSON.stringify(settlement.context)}`);
-  assert.notEqual(windowTokens, 102, '窗口占用不能叠加两次模型计费');
+  assert.ok(windowTokens < 50000, '窗口占用不能叠加两次模型计费');
+  assert.deepEqual(settlement.context.lastCache, { read: 22500, total: 30000 });
+  assert.deepEqual(settlement.context.sessionCache, { read: 27500, total: 50042 });
+  assert.match(context, /上轮缓存命中\s*75%/);
+  assert.match(context, /会话缓存命中\s*55%/);
+  assert.equal(Object.values(settlement.context.categories).reduce((a, b) => a + b, 0), windowTokens);
   await page.locator('#chatInput').fill('尚未发送'.repeat(120));
   assert.equal(await meter(page), context);
   await page.locator('#chatInput').fill('');
@@ -110,6 +119,14 @@ async function first({ page, shot, events }) {
   await page.keyboard.press('Escape');
   await page.locator('#contextTrigger').click();
   await shot('context');
+  await page.keyboard.press('Escape');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(450, 430));
+  await page.locator('#contextTrigger').click();
+  const panel = page.locator('.cp-usage');
+  assert.ok(await panel.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth));
+  await panel.press('End');
+  await page.waitForFunction(() => document.querySelector('.cp-usage').scrollTop > 0);
+  await shot('context-narrow');
   await page.keyboard.press('Escape');
   source = (await tabs(page)).at(-1).sessionPath;
   console.log('两份无项目文件、启动目录保护、上下文窗口和模型切换通过');

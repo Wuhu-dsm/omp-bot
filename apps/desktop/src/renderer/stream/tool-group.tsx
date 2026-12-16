@@ -84,7 +84,7 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   const thought = !pending && progress?.kind === 'thinking' ? progress : undefined;
   const summary = thought?.summary && thought.text.trim() ? splitSummary(thought.text) : undefined;
   const title = !active ? text : pending ? '等待你的答复' : thought ? summary?.heading || '思考中'
-    : latest ? actionTitle(latest, names.get(latest.id)) : progress?.kind === 'tool' ? preparing(progress.name) : '等待回复';
+    : latest ? actionTitle(latest, names.get(latest.id)) : progress?.kind === 'tool' ? preparing(progress.name) : '工作中';
   const hint = !id && !thought && !pending ? progress?.kind === 'tool' ? ' stream-preparing' : ' stream-waiting' : '';
   const following = useRef(!memory.offsets.has(id));
   const revealed = useRef(memory.offsets.has(id));
