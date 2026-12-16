@@ -49,7 +49,13 @@ async function observed(win, offset, predicate) {
   const deadline = Date.now() + 5000;
   do {
     const events = win.events.slice(offset);
-    check(!events.some(e => e.kind === 'tab_crashed' || e.event?.type === 'notice' || e.event?.payload?.error), '内核崩溃、模型错误或重试');
+    for (const { kind, event } of events) {
+      check(kind !== 'tab_crashed', '内核崩溃');
+      check(!event?.payload?.error, '内核返回模型错误');
+      if (event?.type !== 'notice') continue;
+      // 原生档位探测在结算时更新当前模型的选择器；重试和普通告警没有 modelUpdate。
+      check(event.modelUpdate?.provider === provider && event.modelUpdate.id === model, '模型重试、其他通知或非当前模型的能力更新');
+    }
     if (predicate(events)) return events;
     await delay(25);
   } while (Date.now() < deadline);
@@ -163,6 +169,7 @@ async function exercise(win, state, step, record, shot) {
   record.phase = '桌面结算';
   await page.locator('#sendChatBtn[data-action=send]').waitFor();
   const events = await observed(win, offset, rows => eventsOf(rows, 'agent_end').length);
+  record.modelUpdates = eventsOf(events, 'notice').length;
   check(eventsOf(events, 'agent_start').length === 1 && eventsOf(events, 'agent_end').length === 1
     && !await turn.locator('.stream-error').count(), '没有唯一正常整轮结算');
   const tab = await currentTab(page, state);
