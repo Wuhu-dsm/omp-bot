@@ -1,0 +1,125 @@
+/** 文件权限随窗口和会话持有。只记路径，用户打开正文引用时才读取文件。 */
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { extname, resolve } from 'node:path';
+import type { EventBody, MessageEndPayload, ToolEventPayload } from '@omp-bot/protocol';
+import { recordReferences } from '../shared/file-reference';
+import type { FileTarget, LocalFile } from '../shared/local-file';
+
+const media: Readonly<Record<string, string>> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+  '.avif': 'image/avif', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+};
+const textLimit = 1024 * 1024;
+const mediaLimit = 20 * textLimit;
+
+/** 展示目标和旧版 readPath 都不是本地文件授权。 */
+function toolFile(event: EventBody): string | undefined {
+  if (event.type !== 'tool_end' || event.isError) return;
+  const payload = event.payload as ToolEventPayload | undefined;
+  if (!payload || payload.denied) return;
+  if (event.toolName === 'write' || event.toolName === 'edit') return payload.snapshot?.path;
+  if (event.toolName !== 'read') return;
+
+  const { read, snapshot, readPath } = payload;
+  if (!read) return snapshot?.path;
+  if (read.source !== 'file') return;
+  switch (read.result) {
+    case 'text':
+    case 'full':
+    case 'lines':
+    case 'empty':
+    case 'partial':
+      return snapshot?.path;
+    case 'image':
+    case 'imageInfo':
+    case 'audio':
+    case 'video':
+      return readPath;
+  }
+}
+
+/** 同一消息的增量只暂存到消息结束；只有用户在生成中点击时才提前解析。 */
+class SessionFiles {
+  readonly paths = new Set<string>();
+  private partial = '';
+
+  constructor(readonly cwd: string) {}
+
+  record(event: EventBody) {
+    if (event.type === 'message_delta' && event.deltaKind === 'text') {
+      this.partial += event.delta ?? '';
+    } else if ((event.type === 'message_end' && event.role === 'assistant') || event.type === 'agent_end') {
+      const text = event.type === 'message_end' && (event.payload as MessageEndPayload | undefined)?.text;
+      recordReferences(text || this.partial, this.paths);
+      this.partial = '';
+    } else {
+      const path = toolFile(event);
+      if (path) this.paths.add(path);
+    }
+  }
+
+  resolve(path: string) {
+    if (!this.paths.has(path) && this.partial) recordReferences(this.partial, this.paths);
+    if (!this.paths.has(path) || !localPath(path)) throw new Error('该文件不在当前会话的本地引用中');
+    return resolve(this.cwd, path);
+  }
+}
+
+/** 拒绝网络共享、设备名、协议地址和 Windows 备用数据流。 */
+function localPath(path: string) {
+  return path && !/^[\\/]{2}|[\x00-\x1f]|(?:^|[\\/])(?:con|prn|aux|nul|com\d|lpt\d)(?:[. ]|$)/i.test(path)
+    && !path.replace(/^[a-z]:[\\/]/i, '').includes(':');
+}
+
+/** 冷历史和实时事件共用登记表，窗口销毁后不保留任何文件能力。 */
+export class PreviewFiles {
+  private readonly sessions = new Map<string, SessionFiles>();
+
+  /** 已有历史唤醒后仍允许打开前面各轮的文件。 */
+  session(id: string, cwd: string, sessionPath?: string | null) {
+    let files = this.sessions.get(id) ?? (sessionPath ? this.sessions.get(sessionPath) : undefined);
+    if (!files || files.cwd !== cwd) files = new SessionFiles(cwd);
+    this.sessions.set(id, files);
+    if (sessionPath) this.sessions.set(sessionPath, files);
+    return files;
+  }
+
+  /** 不扫描后台目录；事件只归入已登记的会话。 */
+  record(id: string, event: EventBody) {
+    this.sessions.get(id)?.record(event);
+  }
+
+  /** 浏览器打开时重新确认原文件仍然存在，不从渲染器接收可执行地址。 */
+  async locate({ chatId, path }: FileTarget) {
+    const target = this.sessions.get(chatId)?.resolve(path);
+    if (!target) throw new Error('会话不可用');
+    const file = await realpath(target);
+    if (!localPath(file)) throw new Error('仅支持本地文件');
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error('请选择文件而不是目录');
+    return { path: file, size: info.size };
+  }
+
+  /** 文本必须能完整解码；限制字节和行数，避免在预览区创建过多行节点。 */
+  async read(target: FileTarget): Promise<LocalFile> {
+    const file = await this.locate(target);
+    const mime = media[extname(file.path).toLowerCase()];
+    if (file.size > (mime ? mediaLimit : textLimit)) return { ...file, kind: 'large' };
+    const bytes = await readFile(file.path);
+    if (mime) {
+      const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : 'video';
+      return { ...file, kind, src: `data:${mime};base64,${bytes.toString('base64')}` };
+    }
+    const encoding = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le'
+      : bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : 'utf-8';
+    let text;
+    try { text = new TextDecoder(encoding, { fatal: true }).decode(bytes); }
+    catch { return { ...file, kind: 'binary' }; }
+    if (/[\x00-\x08\x0e-\x1f]/.test(text)) return { ...file, kind: 'binary' };
+    let lines = 1;
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10 && ++lines > 12000) return { ...file, kind: 'large' };
+    return { ...file, kind: 'text', text };
+  }
+}

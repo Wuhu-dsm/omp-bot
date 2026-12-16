@@ -114,7 +114,7 @@ async function closeWindow() {
   try {
     await win.close();
   } catch (error) {
-    fail('关窗', error);
+    fail('退出应用', error);
     if (!page.isClosed()) await app.close();
   } finally {
     const tracked = [...new Set([...electronPids, ...pids])];

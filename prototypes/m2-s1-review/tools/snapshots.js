@@ -123,5 +123,16 @@ describe("工作区路径", () => {
       const metaHits = await service.searchSessions("支付");
       expect(metaHits).toHaveLength(1);
       expect(metaHits[0]?.matchSource).toBe("metadata");`, 79, 90, 79);
-  return { original: file(path, original, 3, 6), workspace, manifest, edit, write, source, tests };
+  const docs = { path: 'docs', short: 'docs/', category: '浏览了 # 个目录', result: 'workspace.md\nspecs/\nplans/', directory: true };
+  const outline = { path, suffix: '的代码结构', note: '本次返回结构概览，省略了 3 段，共 5 行。',
+    result: original.split('\n').filter(line => line.startsWith('export ')).join('\n') };
+  const segments = { ...file(path, original, 3, 6), ranges: [[3, 6], [9, 12]] };
+  const worker = { ...manifest, path: 'packages/worker/package.json', short: 'worker/package.json',
+    from: 1, to: manifest.rows.length, suffix: `全文（${manifest.rows.length} 行）` };
+  const desktop = { path: 'apps/desktop/package.json', short: 'desktop/package.json', suffix: '的内容',
+    result: '{\n  "name": "@omp-bot/desktop",\n  "private": true\n}', note: '本次未能核对源文件行号。' };
+  const web = { path: 'https://example.org', short: 'example.org', suffix: '的网页', category: '查看了 # 个网页',
+    result: '示例域名\n此域名供文档举例使用。', web: true };
+  return { original: file(path, original, 3, 6), workspace, manifest, edit, write, source, tests,
+    docs, outline, segments, worker, desktop, web };
 })();

@@ -80,7 +80,7 @@ export function Titlebar({ home, toggle, search }: TitlebarProps) {
             {maximized ? <><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" /><path d="M3.8 3.5V2.4c0-.4.3-.7.7-.7h5.1c.4 0 .7.3.7.7v5.1c0 .4-.3.7-.7.7H8.5" /></> : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8" />}
           </svg>
         </button>
-        <button type="button" className="win-ctl-btn close" title="关闭" aria-label="关闭" onClick={() => void native.close()}>
+        <button type="button" className="win-ctl-btn close" title="关闭到系统托盘" aria-label="关闭到系统托盘" onClick={() => void native.close()}>
           <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true"><path d="m2.2 2.2 7.6 7.6m0-7.6-7.6 7.6" /></svg>
         </button>
       </div>

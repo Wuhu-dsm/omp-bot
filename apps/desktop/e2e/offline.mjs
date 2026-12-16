@@ -125,10 +125,13 @@ export async function offline(win, provider, workspace) {
   const $ = selector => page.locator(selector);
   const { queue, calls } = provider;
   await appearance(win, workspace);
+  const title = '离线读取核验';
+  provider.titleQueue.push({ parts: [`<title>${title}</title>`] });
   queue.push({ parts: ['开始核对。'], tool: 'read', args: { path: 'probe.txt' } },
     { parts: ['中文检索命中。\n\n', '```ts\n', 'const answer = 42;\n', '```\n\n', '![外部图片](https://example.invalid/remote) <b>不执行</b>'] });
   await send(page, '离线检查读取', 'Control+Enter');
   await settled(page, '中文检索命中');
+  await page.getByText(title, { exact: true }).and($('.m2-session-title')).waitFor();
   assert.ok(JSON.stringify(calls[1].messages).includes('离线随机量'));
   assert.equal(await $('.stream-prose img, .stream-prose b').count(), 0);
   assert.equal(await $('.stream-footer').count(), 1);
@@ -248,7 +251,8 @@ export async function offline(win, provider, workspace) {
   await $('.pv-row[data-mark=remove]').filter({ hasText: '验收已写入' }).waitFor();
   await $('.pv-close').click();
   const shell = $('.stream-turn[data-latest] .tool-row[data-tool=bash]');
-  await shell.locator('.tool-summary').click();
+  assert.equal(await shell.locator('.tool-title').innerText(), '检验桌面交互');
+  await shell.locator('.tool-summary[aria-expanded=false]').click();
   await shell.locator('.tool-output').filter({ hasText: 'terminal-ok' }).waitFor();
   await shot('command');
   const decisions = $('.stream-turn[data-latest] .dk-result');
@@ -286,8 +290,9 @@ export async function offline(win, provider, workspace) {
   await settled(page, '已报告执行失败');
   await $('.stream-turn[data-latest] .stream-duration').click();
   const failed = $('.stream-turn[data-latest] .tool-row[data-tool=bash][data-state=error]');
+  await failed.locator('.tool-summary[aria-expanded=false]').click();
   await failed.locator('.tool-output').filter({ hasText: '检查未通过' }).waitFor();
-  assert.equal(await failed.locator('.tool-exit').innerText(), 'Exit 7');
+  assert.equal(await failed.locator('.tool-exit').innerText(), '失败，退出码 7');
   await shot('command-error');
 
   queue.push({ parts: ['接收插话', ...Array(12).fill('。')] }, { parts: ['已处理插话'] });
@@ -313,8 +318,8 @@ export async function offline(win, provider, workspace) {
   assert.equal(selected[0], 'welcomeInput');
   assert.notEqual(selected[2], selected[3]);
   background.resolve();
-  const group = $('.m2-proj-group').filter({ hasText: '离线检查读取' });
-  const original = $('[data-session-row]').filter({ hasText: /^离线检查读取/ });
+  const original = $('[data-session-row]').filter({ has: page.getByText(title, { exact: true }) });
+  const group = $('.m2-proj-group').filter({ has: original });
   await original.locator('.status-lamp.attention').waitFor();
   assert.deepEqual(await editing(), selected);
   await group.locator('.m2-proj-head').click();

@@ -9,6 +9,17 @@
 .desktop-markdown .stream-snippet pre { scrollbar-width: thin; }
 .desktop-markdown .stream-snippet code { font: inherit; }
 .desktop-md-image { color: var(--ink-secondary); }
+.desktop-markdown .md-file-link {
+  display: inline-flex; align-items: center; max-width: 100%; gap: 4px; padding: 0 2px;
+  color: var(--syntax-call); font: inherit; font-weight: 500; vertical-align: bottom;
+  border-radius: var(--radius-xs); cursor: pointer; user-select: text;
+}
+.desktop-markdown .md-file-link svg { flex: none; }
+.desktop-markdown .md-file-link span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.desktop-markdown .md-file-link:is(:hover, :focus-visible, [aria-current]) {
+  background: color-mix(in srgb, var(--syntax-call) 11%, transparent);
+}
+.desktop-markdown .md-file-link:is(:hover, :focus-visible) span { text-decoration: underline; text-underline-offset: 3px; }
 .desktop-syntax-token { color: var(--syntax-light, inherit); }
 [data-theme=dark] .desktop-syntax-token { color: var(--syntax-dark, inherit); }
 

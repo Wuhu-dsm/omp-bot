@@ -33,6 +33,65 @@ test('并行工具逆序结束，原位置回看；完成消息不重复正文�
   expect(JSON.stringify(done)).not.toContain('不可展示');
 });
 
+test('正文后的思考按增量拼接，显式结束停表，切到工具和停止清除临时内容', () => {
+  const active = reduceEvents(first, [
+    { type: 'message_delta', deltaKind: 'text', delta: '先检查。' },
+    { type: 'message_delta', deltaKind: 'thinking' },
+    { type: 'message_delta', deltaKind: 'thinking', delta: '核对' },
+  ], 120);
+  const more = reduceEvents(active, [{ type: 'message_delta', deltaKind: 'thinking', delta: '结果' }], 180);
+  expect(active.progress).toMatchObject({ text: '核对' });
+  expect(more.progress).toEqual({ kind: 'thinking', started: 120, text: '核对结果' });
+  expect(more.blocks).toEqual([{ kind: 'text', text: '先检查。' }]);
+  expect(reduceEvents(more, [{ type: 'message_delta', deltaKind: 'thinking_end' }], 210).progress)
+    .toMatchObject({ ended: 210, text: '核对结果' });
+  expect(reduceEvents(more, [{ type: 'agent_end' }], 220).progress).toBeUndefined();
+  const preparing = reduceEvents(more, [{ type: 'message_delta', deltaKind: 'tool_call', toolName: 'bash' }], 240);
+  expect(preparing.progress).toMatchObject({ kind: 'tool', name: 'bash' });
+  const running = reduceEvents(preparing, [
+    { type: 'tool_start', toolName: 'bash', toolCallId: 'cmd', intent: '检查依赖', payload: { command: 'ls' } },
+  ], 260);
+  expect(running.progress).toBeUndefined();
+  expect(running.blocks.at(-1)).toMatchObject({ kind: 'tool', tool: { intent: '检查依赖' } });
+});
+
+test('思考空等待、末帧补文及定性、延迟和重复帧不打乱新标题', () => {
+  const start = { type: 'message_delta', deltaKind: 'thinking', thinkingId: 1 } as const;
+  const waiting = reduceEvents(first, [start], 130);
+  expect(waiting.progress).toEqual({ kind: 'thinking', started: 130, text: '', id: 1 });
+  const end = { ...start, deltaKind: 'thinking_end', thinkingSummary: true, delta: '只在结束时到达。' } as const;
+  const only = reduceEvents(waiting, [end], 180);
+  expect(only.progress).toMatchObject({ summary: true, started: 130, ended: 180, text: end.delta });
+  const early = reduceEvents(waiting, [{ ...start, delta: end.delta, thinkingSummary: false }], 150);
+  expect(reduceEvents(early, [end], 180).progress).toEqual(only.progress);
+  const late = reduceEvents(only, [end, { type: 'message_delta', delta: '  ' }, { type: 'turn_end' }], 200);
+  expect(late.progress).toEqual(only.progress);
+  const newMessage = reduceEvents(late, [{ type: 'message_start', role: 'assistant' }, { ...start, delta: '新消息' }], 220);
+  expect(newMessage.progress).toEqual({ kind: 'thinking', id: 1, started: 220, text: '新消息' });
+  const next = reduceEvents(late, [{ ...start, thinkingId: 2, delta: '下一段' }, end], 230);
+  expect(next.progress).toMatchObject({ started: 230, text: '下一段' });
+  expect(reduceEvents(next, [{ type: 'message_delta', delta: '开始正文' }, end], 250).progress).toBeUndefined();
+  expect(reduceEvents(next, [{ type: 'message_end', role: 'assistant', payload: { error: '已中断' } }, end], 250).progress).toBeUndefined();
+});
+
+test('同消息末帧可补叙述，插话、空白消息、回执和实际读取在冷读时保持原序', () => {
+  const live = reduceEvents(first, [{ type: 'message_delta', delta: '结论' },
+    { type: 'message_end', role: 'assistant', payload: { text: '说明。结论' } }], 110);
+  expect(live.blocks).toEqual([{ kind: 'text', text: '说明。结论' }]);
+  const read = { source: 'directory', result: 'directory', target: 'docs' };
+  const [turn] = historyTurns([
+    { role: 'user', text: '原请求', recording: { anchorId: 'r', started: 100, ended: 180, activities: [
+      { at: 102, after: 0, event: { type: 'tool_start', toolName: 'read', toolCallId: 'd' } },
+      { at: 140, after: 1, rows: [{ title: '批准', text: '同意', operation: '写入' }] },
+      { at: 150, after: 2, event: { type: 'tool_end', toolName: 'read', toolCallId: 'd', payload: { read, text: '清单' } } },
+    ] }, messageCount: 4 },
+    { role: 'assistant', text: ' \n', usage: { input: 2, output: 1 } },
+    { role: 'user', text: '插话' }, { role: 'assistant', text: '说明。结论' },
+  ]);
+  expect(turn.blocks).toMatchObject([{ kind: 'tool', tool: { read, snapshot: { result: true, read, text: '清单' } } },
+    { kind: 'user', text: '插话' }, { kind: 'answers' }, { kind: 'text', text: '说明。结论' }]);
+});
+
 test('没有全文的 Read 保留实际返回值，旧记录、失败和空输出都有文件入口', () => {
   const run = reduceEvents(first, [
     { type: 'tool_start', toolName: 'read', toolCallId: 'a', payload: { path: '子目录/图像.jpg' } },

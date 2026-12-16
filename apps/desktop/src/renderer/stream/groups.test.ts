@@ -1,0 +1,85 @@
+import { expect, test } from 'bun:test';
+import type { Block, Tool, Turn } from '../model';
+import { reduceEvents } from '../runtime/reduce';
+import { actionTitle, activeTools, groupSummary, segments, shortNames, splitSummary } from './groups';
+
+function call(id: string, name = 'read', path = 'a.ts'): Tool {
+  return { id, name, started: 1, args: { path }, status: 'success', output: '',
+    read: name === 'read' ? { source: 'file', target: path } : undefined };
+}
+function row(tool: Tool): Block { return { kind: 'tool', tool }; }
+const turn: Turn = { id: 'round', user: '检查', started: 1, blocks: [] };
+
+test('Bash、Read、Write 连续执行；跳过空白、子轮及拒绝；补文、插话、回执和生成图原位断组', () => {
+  const result = reduceEvents(turn, [
+    { type: 'tool_start', toolName: 'bash', toolCallId: 'b' },
+    { type: 'message_delta', delta: ' \n ' }, { type: 'message_end', role: 'assistant', payload: { text: '\n' } },
+    { type: 'turn_end' }, { type: 'turn_start' }, { type: 'message_delta', deltaKind: 'thinking' },
+    { type: 'tool_start', toolName: 'read', toolCallId: 'r' },
+    { type: 'tool_start', toolName: 'write', toolCallId: 'deny' },
+    { type: 'tool_end', toolCallId: 'deny', payload: { denied: true } },
+    { type: 'tool_start', toolName: 'write', toolCallId: 'w' },
+    { type: 'message_end', role: 'assistant', payload: { text: '正文' } },
+    { type: 'tool_start', toolName: 'read', toolCallId: 'next' },
+    { type: 'tool_end', toolCallId: 'b', payload: { exitCode: 3 } },
+  ], 10);
+  const blocks = [...result.blocks, { kind: 'user', text: '补充' } as const, row(call('s')),
+    { kind: 'answers' as const, rows: [{ title: '问', text: '答' }] }, row(call('u')),
+    { kind: 'answers' as const, rows: [{ title: '审批', text: '允许', operation: '读取' }] }, row(call('v')),
+    row(call('img', 'generate_image')), row(call('last'))];
+  const parts = segments(blocks);
+  expect(parts.map(part => part.kind === 'group' ? part.tools.map(t => t.id) : part.index)).toEqual([
+    ['b', 'r', 'w'], 4, ['next'], 6, ['s'], 8, ['u'], 10, ['v'], 12, ['last'],
+  ]);
+  expect(parts[0]).toMatchObject({ id: 'b', tools: [{ status: 'error' }, { status: 'running' }, { status: 'running' }] });
+});
+
+test('并发逆序、非零退出与重试：标题不被旧输出夺走，最近两项按终态挑选并按开始顺序排回', () => {
+  const live = reduceEvents(turn, [
+    ...['a', 'b', 'c', 'd', 'e'].map(id => ({ type: 'tool_start' as const, toolCallId: id, toolName: 'bash' })),
+    { type: 'tool_end', toolCallId: 'd', payload: { exitCode: 0 } },
+    { type: 'tool_end', toolCallId: 'c', payload: { exitCode: 0 } },
+    { type: 'tool_end', toolCallId: 'a', payload: { exitCode: 7 } },
+    { type: 'tool_update', toolCallId: 'b', payload: { delta: '迟到' } },
+  ], 10);
+  const [part] = segments(live.blocks);
+  if (part.kind !== 'group') throw new Error('缺少工具组');
+  expect(activeTools(part.tools).latest?.id).toBe('e');
+  expect(activeTools(part.tools).recent.map(t => t.id)).toEqual(['a', 'b', 'c', 'e']);
+  expect(groupSummary(part.tools, false)).toEqual({ text: '2 次未完成，执行了 2 条命令', failures: 1 });
+  const [done] = segments(reduceEvents(live, [
+    { type: 'tool_end', toolCallId: 'e' }, { type: 'tool_end', toolCallId: 'b' },
+  ], 20).blocks);
+  if (done.kind !== 'group') throw new Error('缺少工具组');
+  expect(activeTools(done.tools).latest?.id).toBe('b');
+  expect(groupSummary(done.tools, false)).toEqual({ text: '执行了 4 条命令', failures: 1 });
+});
+
+test('同名仅保留最短父路径，结构与分段共用目标，读写、目录、批量和来源各自计数', () => {
+  const tools: Tool[] = [
+    { ...call('folder'), read: { source: 'directory', target: 'C:\\root\\docs' } },
+    call('1', 'read', 'C:\\root\\host\\lib\\package.json'), call('2', 'read', 'C:/root/worker/lib/package.json'),
+    call('3', 'read', 'C:/root/app/package.json'),
+    { ...call('4'), read: { source: 'file', target: 'a.ts', result: 'code' } },
+    { ...call('5'), read: { source: 'file', target: 'a.ts', result: 'lines', ranges: [{ start: 1, end: 2 }] } },
+    call('6', 'write'), call('7', 'edit'),
+    { ...call('8'), read: { source: 'batch', targets: ['a.ts', 'b.ts'] } },
+    { ...call('9'), read: { source: 'web', target: 'https://example.org/a/b', result: 'html' } },
+    { ...call('10'), read: { source: 'git', target: 'git://status', result: 'resource' } },
+  ];
+  const names = shortNames(tools.map(row));
+  expect([...names.values()]).toEqual(['docs/', 'host/lib/package.json', 'worker/lib/package.json', 'app/package.json',
+    'a.ts', 'a.ts', 'a.ts', 'a.ts', 'example.org/b', 'git://status']);
+  expect(groupSummary(tools, false).text).toBe('浏览了 1 个目录，读取了 4 个文件，修改了 1 个文件，批量读取 1 次，查看了 1 个网页，查看了 1 个资源');
+  expect(actionTitle({ ...call('run'), status: 'running' }, 'a.ts')).toBe('正在读取 a.ts');
+  expect(actionTitle({ ...call('run', 'bash'), status: 'running', intent: '检查依赖' })).toBe('检查依赖');
+  expect(actionTitle({ ...call('run', 'bash'), intent: 'echo private', args: { command: 'echo private' } })).not.toContain('private');
+});
+
+test('服务商独立标题或首句不在正文重复，长首句不丢尾部', () => {
+  expect(splitSummary('**核对**\n下一步。')).toEqual({ heading: '核对', body: '下一步。' });
+  expect(splitSummary('## 查看目录\n\n保留。')).toEqual({ heading: '查看目录', body: '保留。' });
+  expect(splitSummary('一句话。')).toEqual({ heading: '一句话。', body: '' });
+  const sentence = '很长'.repeat(80) + '末尾。';
+  expect(splitSummary(sentence + '其余内容')).toEqual({ heading: sentence, body: '其余内容' });
+});

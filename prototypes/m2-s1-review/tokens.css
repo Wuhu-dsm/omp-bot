@@ -22,7 +22,8 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --surface-canvas: #070708;
+  --stream-canvas: #070708;
+  --surface-canvas: var(--stream-canvas);
   --surface-chrome: #0b0c10;
   --surface-control: #161820;
   --surface-control-hover: #1e202b;

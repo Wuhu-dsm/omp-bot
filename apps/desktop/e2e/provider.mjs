@@ -9,6 +9,8 @@ import { join } from 'node:path';
 export async function offlineProvider(agentDir) {
   const queue = [];
   const calls = [];
+  const titleQueue = [];
+  const titleCalls = [];
   const model = 'offline-chat';
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') {
@@ -20,10 +22,21 @@ export async function offlineProvider(agentDir) {
     req.setEncoding('utf8');
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
-    // SDK 探测推理格式时只发一条用户消息，不应消耗实际 Agent 的工具步骤。
+    // 旁路拟题和推理探测不消耗主对话的工具步骤。
+    const title = JSON.stringify(body.messages.at(-1).content).includes('<title-request>');
+    const tinyTitle = !body.tools?.length && body.messages.some(m =>
+      m.role === 'system' && JSON.stringify(m.content).includes('<title>'));
     const probe = !body.tools?.length && body.messages?.length === 1 && body.messages[0].role === 'user';
-    const step = probe ? { parts: ['成功'] } : queue.shift();
-    if (!probe) calls.push(body);
+    let step;
+    if (title) {
+      titleCalls.push(body);
+      step = titleQueue.shift() ?? { parts: ['<title>整理会话主题</title>'] };
+    } else if (tinyTitle || probe) {
+      step = { parts: [tinyTitle ? '<title/>' : '成功'] };
+    } else {
+      calls.push(body);
+      step = queue.shift();
+    }
     if (!step || step.error) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: step?.error ?? '没有匹配的回归步骤' } }));
@@ -38,6 +51,8 @@ export async function offlineProvider(agentDir) {
       ...(finish_reason ? { usage: { prompt_tokens: 42, completion_tokens: 9, total_tokens: 51 } } : {}),
     }) + '\n\n');
     send({ role: 'assistant' });
+    for (const reasoning_content of step.thinking ?? []) send({ reasoning_content });
+    if (step.waitAfterThinking) await step.waitAfterThinking;
     for (const content of step.parts ?? []) {
       send({ content });
       await delay(65);
@@ -50,7 +65,13 @@ export async function offlineProvider(agentDir) {
       const schema = body.tools?.find(t => t.function.name === name)?.function.parameters;
       if (!schema) console.error('未提供工具', name, body.tools?.map(t => t.function.name));
       if (schema?.properties?.i) args.i = step.intent ?? '检验桌面交互';
-      send({ tool_calls: [{ index: 0, id: `call_${calls.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+      const json = JSON.stringify(args);
+      send({ tool_calls: [{ index: 0, id: `call_${calls.length}`, type: 'function',
+        function: { name, arguments: step.waitForArgs ? '{' : json } }] });
+      if (step.waitForArgs) {
+        await step.waitForArgs;
+        send({ tool_calls: [{ index: 0, function: { arguments: json.slice(1) } }] });
+      }
     }
     send({}, step.tool ? 'tool_calls' : 'stop');
     res.end('data: [DONE]\n\n');
@@ -59,11 +80,11 @@ export async function offlineProvider(agentDir) {
   await once(server, 'listening');
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
   // 截断响应必须原样到达桌面，不能在桩上消耗后续场景的响应。
-  await writeFile(join(agentDir, 'config.yml'), 'retry:\n  enabled: false\n');
+  await writeFile(join(agentDir, 'config.yml'), 'retry:\n  enabled: false\ntitle:\n  icons: boring\n');
   await writeFile(join(agentDir, 'models.yml'), JSON.stringify({ providers: { localtest: {
     api: 'openai-completions', baseUrl, apiKey: 'offline-test-only', authHeader: true,
     models: [{ id: model, name: '离线模型', reasoning: true, contextWindow: 64000, maxTokens: 4096 },
       { id: 'offline-fast', name: '快速模型', reasoning: false, contextWindow: 32000, maxTokens: 4096 }],
   } } }));
-  return { queue, calls, close() { server.closeAllConnections(); server.close(); } };
+  return { queue, calls, titleQueue, titleCalls, close() { server.closeAllConnections(); server.close(); } };
 }

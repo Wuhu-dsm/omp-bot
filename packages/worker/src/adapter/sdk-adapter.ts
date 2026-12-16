@@ -12,6 +12,7 @@ import {
   type AgentSession,
 } from "@oh-my-pi/pi-coding-agent";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
+import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
 import type {
   ModelSummary,
   SessionInitParams,
@@ -84,9 +85,8 @@ export class OmpSdkAdapter implements SdkSessionController {
     }
     if (this.session) await this.dispose();
 
-    // 非 TUI 宿主显式关闭 PTY 与自动标题，避免干扰通道或触发额外模型请求
+    // 非 TUI 宿主关闭 PTY；SDK 自行读取调用者设置的 PI_NO_TITLE。
     process.env.PI_NO_PTY = "1";
-    process.env.PI_NO_TITLE = "1";
     process.env.PI_NOTIFICATIONS = "off";
 
     const authStorage = await discoverAuthStorage(this.config.agentDir);
@@ -131,11 +131,16 @@ export class OmpSdkAdapter implements SdkSessionController {
 
     const defaults = await Settings.init({ cwd: this.config.cwd, agentDir: this.config.agentDir });
     const settings = await defaults.cloneForCwd(this.config.cwd);
+    // 只为未命名的新会话拟题，不因重新规划或后续提示词改写标题。
+    cfgTitleRefreshOnReplan.override(settings, false);
+    cfgTitleRefreshAfterPrompts.override(settings, 0);
+    const toolPolicy = new SessionToolPolicy(settings);
     const imageTool = desktopImageTool(settings);
     const created = await createAgentSession({
-      settings,
       cwd: this.config.cwd,
       agentDir: this.config.agentDir,
+      settings,
+      autoTitle: !params.sessionPath && !params.fork,
       authStorage,
       modelRegistry,
       model: selectedModel,
@@ -174,7 +179,6 @@ export class OmpSdkAdapter implements SdkSessionController {
       throw new Error(`无法启用指定模型：${selectedModel.provider}/${selectedModel.id}`);
     }
 
-    const toolPolicy = new SessionToolPolicy(session);
     await toolPolicy.apply("yolo", true);
     this.modelRegistry = modelRegistry;
     this.session = session;
@@ -183,7 +187,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.eventCount = 0;
     const events = new SessionEvents(session.sessionManager.getCwd(), session);
     this.events = events;
-    this.unsubscribe = session.subscribe(rawEvent => {
+    const unsubscribeEvents = session.subscribe(rawEvent => {
       const mapped = events.map(rawEvent);
       if (!mapped) return;
       this.recording?.observe(mapped);
@@ -191,6 +195,14 @@ export class OmpSdkAdapter implements SdkSessionController {
       this.eventCount++;
       this.config.onEvent(mapped);
     });
+    // 标题在 SDK 落盘后通知，不加入某一轮的消息与执行记录。
+    const unsubscribeTitle = sessionManager.onSessionNameChanged(() => {
+      const title = sessionManager.getSessionName();
+      if (!title) return;
+      this.eventCount++;
+      this.config.onEvent({ type: "session_title", message: redactSdkText(title, session) });
+    });
+    this.unsubscribe = () => { unsubscribeTitle(); unsubscribeEvents(); };
 
     return this.getState();
   }
@@ -275,9 +287,10 @@ export class OmpSdkAdapter implements SdkSessionController {
     } finally {
       if (primary) {
         const recording = this.recording;
-        this.recording = undefined;
         try {
           if (recording) {
+            // 中止时 prompt 会先返回。等 SDK 发出本轮终态再结算，不能等反向依赖 primary 的宿主回执。
+            if (this.stopping) await session.waitForIdle();
             const end = await recording.finish(generation !== this.generation);
             if (end) {
               this.eventCount++;
@@ -288,6 +301,7 @@ export class OmpSdkAdapter implements SdkSessionController {
           this.config.onEvent({ type: "agent_end" });
           throw new Error(`无法保存执行记录：${redactSdkText(String(error), session)}`);
         } finally {
+          this.recording = undefined;
           this.primary = undefined;
           primary.resolve();
         }

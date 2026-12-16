@@ -25,7 +25,8 @@ function prompt(draft: Draft): SessionPromptParams {
 
 /** 统一处理宿主事件和命令回执，不依赖当前可见的会话投递。 */
 export function createRuntime(client: Desktop, get: () => Workbench,
-  change: (id: string, patch: Partial<Chat>) => void, publishModels: (models: Workbench['models']) => void) {
+  change: (id: string, patch: Partial<Chat>) => void, publishModels: (models: Workbench['models']) => void,
+  applyTitle: (id: string, title: string) => void) {
   const { host } = client;
   const runs = new Map<string, Run>();
   const sending = new Set<string>();
@@ -50,7 +51,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
   function answer(id: string, requests: Request[], rows: Answer[]) {
     const turns = find(id).turns!.slice();
     const turn = turns.at(-1)!;
-    if (rows.length) turns[turns.length - 1] = { ...turn, blocks: [...turn.blocks, { kind: 'answers', rows }] };
+    if (rows.length) turns[turns.length - 1] = { ...turn, progress: undefined, blocks: [...turn.blocks, { kind: 'answers', rows }] };
     change(id, { turns, requests });
   }
 
@@ -74,7 +75,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       await host.sendPrompt(id, { ...params, streamingBehavior: 'steer' });
       if (runs.get(id) === run) {
         flush(id, run);
-        update(id, t => ({ ...t, blocks: [...t.blocks, { kind: 'user', text: params.message }] }));
+        update(id, t => ({ ...t, progress: undefined, blocks: [...t.blocks, { kind: 'user', text: params.message }] }));
       }
     } catch (error) {
       change(id, { queue: [item, ...find(id).queue], paused: true });
@@ -107,19 +108,21 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       }
       return;
     }
-    if (!run) return;
     const event = ev.event;
+    // 拟题独立于主请求，结束后或切到其他会话也要更新原会话。
+    if (event.type === 'session_title') {
+      if (event.message) applyTitle(id, event.message);
+      return;
+    }
+    if (!run) return;
     if (event.type === 'notice') {
       if (event.message) message.warning(event.message);
       return;
     }
-    if (event.type === 'turn_end' || event.type === 'message_start' || event.type === 'agent_start') return;
-    if (event.type === 'turn_start') {
-      void steer(id, run);
-      return;
-    }
+    if (event.type === 'turn_end' || event.type === 'agent_start') return;
+    if (event.type === 'turn_start') void steer(id, run);
     run.batch.push(event);
-    if (event.type === 'message_delta' || event.type === 'tool_update') {
+    if (event.type === 'message_start' || event.type === 'message_delta' || event.type === 'tool_update') {
       run.timer ??= window.setTimeout(() => {
         flush(id, run);
         if (find(id).queue.length) void steer(id, run);
@@ -170,7 +173,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     } finally {
       flush(id, run);
       runs.delete(id);
-      update(id, t => ({ ...t, ended: t.ended ?? Date.now(), thinking: undefined,
+      update(id, t => ({ ...t, ended: t.ended ?? Date.now(), progress: undefined,
         error: run.stopped ? '已停止' : t.error }));
       change(id, { running: false, requests: [] });
       next(id);

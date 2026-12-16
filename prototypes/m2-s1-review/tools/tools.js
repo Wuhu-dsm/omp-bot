@@ -1,4 +1,4 @@
-/** 工具卡片评审与普通会话使用同一条对话流。入口首次展示已展开的完整执行记录。 */
+/** 点用时回看读取矩阵、失败命令、差异及复测。 */
 window.makeToolSample = () => {
   const files = window.reviewSnapshots;
   const timeline = window.reviewTimeline(
@@ -8,12 +8,12 @@ window.makeToolSample = () => {
       '旧逻辑把 `D:\\` 截成了 `D:`。我会先保留根路径，再处理末尾的分隔符。',
       '已修复根目录无法打开的问题。**4 项回归测试全部通过**，覆盖盘符根目录、共享目录和两种普通目录。',
     ],
-    { input: '2,436', output: '728', cost: '0.012', reviewTools: true },
+    { input: '2,436', output: '728', cost: '0.012' },
   );
   timeline.message(0, 0, 450, 1720);
-  timeline.tool('rules', 'read', 1720, 3060, { file: files.workspace });
-  timeline.tool('source', 'read', 1980, 3270, { file: files.original });
-  timeline.tool('config', 'read', 2240, 2940, { file: files.manifest });
+  ['docs', 'worker', 'desktop', 'outline', 'segments', 'web'].forEach((key, i) => {
+    timeline.tool(key, 'read', 1720 + 180 * i, 2750 + 110 * i, { file: files[key] });
+  });
   timeline.endTurn(3390);
   timeline.tool('compare', 'eval', 3730, 5460, {
     title: '对比两种路径的解析结果',

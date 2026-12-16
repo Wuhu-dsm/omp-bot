@@ -13,6 +13,8 @@ const agent = join(root, 'agent');
 const output = resolve(import.meta.dirname, '../../../out/m1-s1.1/history');
 const token = () => randomBytes(8).toString('hex');
 const scratch = [token(), token()];
+const scratchTitles = ['独立工作区记录甲', '独立工作区记录乙'];
+const sourceTitle = '来源分支归档';
 const [early, choice, later, excluded, onlyFork] = Array.from({ length: 5 }, token);
 const file = 'record.txt';
 const tabs = page => page.evaluate(() => window.ompDesktop.host.listTabs());
@@ -57,9 +59,11 @@ async function first({ page, shot, events }) {
   for (const [i, value] of scratch.entries()) {
     if (i) await page.getByRole('button', { name: '新建临时会话' }).click();
     assert.match(await page.locator('#permissionTrigger').innerText(), /免审批/);
+    stub.titleQueue.push({ parts: [`<title>${scratchTitles[i]}</title>`] });
     stub.queue.push({ tool: 'write', args: { path: file, content: value } }, { parts: [`独立写入完成${i}`] });
     await send(page, `自主记录${i}`);
     await settled(page, `独立写入完成${i}`);
+    await page.getByText(scratchTitles[i], { exact: true }).and(page.locator('.m2-crumb-title')).waitFor();
   }
   folders = (await tabs(page)).map(t => t.cwd);
   assert.equal(new Set(folders).size, 2);
@@ -73,9 +77,11 @@ async function first({ page, shot, events }) {
   await page.locator('#newChatBtn').click();
   await page.locator('#projectTrigger').click();
   await page.locator('.cp-list').getByText('启动目录', { exact: true }).click();
+  stub.titleQueue.push({ parts: [`<title>${sourceTitle}</title>`] });
   stub.queue.push({ parts: [early] });
   await send(page, '来源首轮');
   await settled(page, early);
+  await page.getByText(sourceTitle, { exact: true }).and(page.locator('.m2-crumb-title')).waitFor();
   stub.queue.push(ask, { parts: [later] });
   await send(page, '请提问后给出结论');
   await page.locator('.qa-card [data-pick]').first().click();
@@ -112,7 +118,7 @@ async function first({ page, shot, events }) {
 async function second({ page, shot }) {
   const group = page.getByRole('region', { name: '无项目会话' });
   assert.equal(await group.locator('[data-session-row]').count(), 2);
-  await group.locator('.m2-session-title').filter({ hasText: /^自主记录0$/ }).click();
+  await group.getByText(scratchTitles[0], { exact: true }).click();
   await page.locator(`${last} .stream-duration`).click();
   await page.locator(`${last} [data-tool=write] button.tool-file`).click();
   await page.locator('.pv-panel').getByText(scratch[0], { exact: false }).first().waitFor();
@@ -124,7 +130,7 @@ async function second({ page, shot }) {
   await settled(page, '原目录续读完成');
   assert.equal((await tabs(page))[0].cwd, folders[0]);
   assert.ok(stub.calls.at(-1).messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes('磁盘已另存')));
-  await page.locator('.m2-session-title').filter({ hasText: /^来源首轮$/ }).click();
+  await page.locator('[data-session-row]').getByText(sourceTitle, { exact: true }).click();
   await page.locator(`${last} .stream-answers dd`).filter({ hasText: '海蓝' }).waitFor();
   assert.equal(await page.locator(`${last} .stream-head time`).innerText(), duration);
   assert.equal(await meter(page), context);
@@ -150,7 +156,7 @@ async function second({ page, shot }) {
   await page.locator('.stream-parent').click();
   await selected.getByLabel('从问答处分支').click();
   await page.locator('.stream-parent').waitFor();
-  const row = page.locator('[data-session-row]').filter({ has: page.getByText('来源首轮', { exact: true }) });
+  const row = page.locator('[data-session-row]').filter({ has: page.getByText(sourceTitle, { exact: true }) });
   await row.hover();
   await row.locator('[data-session-more]').click();
   await page.locator('[data-act=hide]').click();

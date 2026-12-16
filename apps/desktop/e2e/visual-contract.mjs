@@ -14,10 +14,36 @@ const input = [same('composer', '.cp-wrap', { expected: { borderRadius: '24px', 
 const dockRadius = ({ height }) => height <= 660 ? '18px' : '22px';
 const status = same('status', '#statusBar', { expected: { height: 26, x: 0, bottom: ({ height }) => height,
   width: ({ width }) => width }, match: ['backgroundColor'] });
-const preview = [same('pane', '.pv-panel', { expected: { right: ({ width }) => width,
+const preview = [same('pane', '.pv-panel:visible', { expected: { right: ({ width }) => width,
   position: ({ narrow }) => narrow ? 'absolute' : 'static' }, match: ['x', 'y', 'width', 'height'] }),
-  same('preview-header', '.pv-head', { match: ['height', 'backgroundColor'] }),
-  same('preview-code', '.pv-row:is([data-mark=add], [data-mark=focus])', { match: ['height', 'fontSize'] })];
+  same('preview-header', '.pv-panel:visible .pv-head', { match: ['height', 'backgroundColor'] }),
+  same('preview-modes', '.pv-panel:visible .pv-modes', { match: ['width', 'fontSize'] })];
+const previewRow = (name, mark) => same(name, `.pv-panel:visible .pv-row[data-mark=${mark}]`, {
+  match: ['height', 'fontSize', 'backgroundColor'],
+});
+const previewResult = same('preview-result', { prototype: '.pv-panel:visible .pv-code', desktop: '.pv-panel:visible .pv-result' }, {
+  match: ['width', 'fontSize'],
+});
+const mixedFlow = '.mixed-flow';
+const mixedGroup = `${mixedFlow} > .mixed-group:not([hidden], [inert])`;
+const mixedTitle = `${mixedGroup} > .mixed-title`;
+const mixedRow = `${mixedGroup} > .mixed-list > .tool-row:not([hidden], [inert])`;
+const readRow = `${mixedRow}[data-tool=read] .tool-file-row`;
+const commandRow = (tool, state) => `${mixedRow}[data-tool=${tool}][data-state=${state}]`;
+const mixedBubble = same('bubble', { prototype: '.stream-user', desktop: '.stream-turn[data-latest] .stream-user' }, {
+  expected: { borderRadius: '21px' }, match: ['right', 'fontSize'],
+});
+const firstProse = same('first-prose', `${mixedFlow} > .stream-prose`, { match: ['x', 'width', 'fontSize'] });
+const groupTitle = (name, selector) => same(name, selector, {
+  expected: { height: 34 }, match: ['x', 'width', 'fontSize', 'color'],
+});
+const readLine = (name, selector) => same(name, selector, {
+  expected: { height: 34 }, match: ['x', 'fontSize'],
+});
+const commandDetail = (name, selector) => [
+  same(name, `${selector} .tool-slide:not([inert]) .tool-detail`, { match: ['borderRadius', 'borderTopWidth'] }),
+  same(`${name}-bar`, `${selector} .tool-slide:not([inert]) .tool-toolbar`, { match: ['height', 'fontSize'] }),
+];
 
 /** 裁剪只定义附加评分区：全窗差图与全窗统计始终使用所有像素。 */
 export const contracts = {
@@ -85,38 +111,72 @@ export const contracts = {
     regions: [region('bubble', .16), region('prose', .20, [0, 0, 650, 78])],
   },
   '04-mixed-flow': {
-    notes: '同样的三段正文与两次本地读取；实际执行无副作用的输出命令，工具时长、图标和终态用量不同。',
-    elements: [same('bubble', { prototype: '.stream-user', desktop: '.stream-turn[data-latest] .stream-user' }, {
-      expected: { borderRadius: '21px' }, match: ['right', 'fontSize'],
-    }), same('first-prose', { prototype: '.mixed-flow > .stream-prose', desktop: '.stream-turn[data-latest] .mixed-flow > .stream-prose' }, {
-      match: ['x', 'width', 'fontSize'],
-    }), same('first-tool', { prototype: '.mixed-flow .tool-row:not([inert]) .tool-file-row',
-      desktop: '.stream-turn[data-latest] .tool-row:not([inert]) .tool-file-row' }, { match: ['x', 'fontSize'] })],
-    regions: [region('first-prose', .24, [0, 0, 540, 26]), region('first-tool', .24, [0, 0, 280, 26])],
-    order: ['bubble', 'first-prose', 'first-tool'],
+    notes: '同样的两段正文与执行顺序；成功组默认收起，失败组默认展开。用时、项目路径和终态用量来自各自运行。',
+    elements: [mixedBubble, firstProse, groupTitle('success-group', `${mixedTitle}[aria-expanded=false]`),
+      groupTitle('failure-group', `${mixedTitle}:has(strong:visible)`),
+      same('failure-count', `${mixedTitle} > strong:not([hidden])`, { match: ['height', 'fontSize', 'color'] }),
+      same('failed-command', `${commandRow('bash', 'error')} .tool-summary`, { match: ['x', 'height', 'fontSize'] })],
+    regions: [region('first-prose', .24, [0, 0, 540, 26]), region('success-group', .24, [0, 0, 360, 33]),
+      region('failure-group', .24, [0, 0, 360, 33])],
+    order: ['bubble', 'success-group', 'first-prose', 'failure-group', 'failed-command'],
+  },
+  '04-mixed-expanded': {
+    notes: '点开成功组显示目录、文件片段、代码结构与命令；失败组手动收起后仍保留计数。',
+    elements: [mixedBubble, firstProse, same('sentence', firstProse.selector, {
+      textBounds: true, match: ['x', 'width', 'height', 'fontSize', 'color'],
+    }), groupTitle('success-group', `${mixedTitle}[aria-expanded=true]`),
+      readLine('first-tool', readRow),
+      same('failure-count', `${mixedTitle}[aria-expanded=false] > strong:not([hidden])`, { match: ['height', 'fontSize', 'color'] })],
+    regions: [region('sentence', .24), region('first-tool', .24, [0, 0, 280, 26])],
+    order: ['bubble', 'success-group', 'first-tool', 'first-prose', 'failure-count'],
+  },
+  '05-tools-read-rows': {
+    notes: '同一组显示目录、最短可区分的同名文件、结构、分段和网页；网页走回环 HTTP，具体主机和错误输出不同。',
+    elements: [firstProse, groupTitle('read-group', `${mixedTitle}[aria-expanded=true]`),
+      readLine('directory', `${readRow}:has(.tool-name:has-text("docs/"))`),
+      readLine('full-file', `${readRow}:has(.tool-name:has-text("worker/package.json"))`),
+      readLine('unverified-file', `${readRow}:has(.tool-name:has-text("desktop/package.json"))`),
+      readLine('structure', `${readRow}:has(.tool-range:text-is(\"的代码结构\"))`)],
+    regions: [region('directory', .24, [0, 0, 280, 26]), region('full-file', .24, [0, 0, 300, 26]),
+      region('unverified-file', .24, [0, 0, 300, 26]), region('structure', .24, [0, 0, 300, 26])],
+    order: ['first-prose', 'read-group', 'directory', 'full-file', 'unverified-file', 'structure'],
+  },
+  '05-tools-directory': {
+    notes: '打开 docs/ 的当次清单；真实目录格式与样例文本不同，也不产生源文件行号和定位按钮。',
+    elements: [...preview, previewResult], regions: [region('preview-header', .23)],
+    order: ['preview-header', 'preview-modes', 'preview-result'],
+  },
+  '05-tools-structure': {
+    notes: '同一文件的结构返回与正文片段分开。源代码长度、省略统计和结构渲染的文本格式来自各自夹具。',
+    elements: [...preview, previewResult], regions: [region('preview-header', .23)],
+    order: ['preview-header', 'preview-modes', 'preview-result'],
   },
   '05-tools-file': {
-    notes: '按原型内容读取临时项目中的同名文件；高亮引擎、路径和行号文本不同。检查预览栏几何、表头和定位行背景。',
-    elements: preview, regions: [region('preview-header', .23), region('preview-code', .22, [0, 0, 300, 21])],
+    notes: '按原型内容读取同名文件的两个已核实范围，仅点亮两段真实源行；正式端另显示请求选择器。',
+    elements: [...preview, previewRow('preview-code', 'focus'),
+      same('second-range', '.pv-panel:visible .pv-row[data-line=\"9\"][data-mark=focus]', { match: ['height', 'fontSize', 'backgroundColor'] })],
+    // 两段分别比较完整的横向标记（含行号、代码与右侧底色），语法引擎不同，逐行原文另行核对。
+    regions: [region('preview-header', .23), region('preview-code', .22), region('second-range', .22)],
   },
   '05-tools-diff': {
     notes: '在隔离目录按原型示例写入文件；高亮引擎不同，检查新增行底色、分栏/覆盖和预览表头。',
-    elements: preview, regions: [region('preview-header', .23), region('preview-code', .22, [0, 0, 300, 21])],
+    elements: [...preview, previewRow('preview-code', 'add')],
+    regions: [region('preview-header', .23), region('preview-code', .22, [0, 0, 300, 21])],
   },
   '05-tools-edit': {
     notes: '在隔离目录重现同一处一行改四行的 TypeScript 变更。比较预览框、表头、增删色层。',
-    elements: preview, regions: [region('preview-header', .23), region('preview-code', .22, [0, 0, 300, 21])],
+    elements: [...preview, previewRow('preview-code', 'add'), previewRow('removed-line', 'remove')],
+    regions: [region('preview-header', .23), region('preview-code', .22, [0, 0, 300, 21]),
+      region('removed-line', .22, [0, 0, 300, 21])],
   },
   '05-tools-terminal': {
-    notes: '比较同类 Bash 展开后的外框与工具条。计时、ANSI 内容、命令和项目路径不同。',
-    elements: [same('terminal', '.tool-row[data-tool=bash] .tool-detail', { match: ['borderRadius', 'borderTopWidth'] }),
-      same('terminal-bar', '.tool-row[data-tool=bash] .tool-toolbar', { match: ['height', 'fontSize'] })],
+    notes: '展开同一条非零退出的 Bash 命令并检查真实失败结果；Bun 的版本、原生输出和项目路径不同。',
+    elements: commandDetail('terminal', commandRow('bash', 'error')),
     regions: [region('terminal-bar', .22, [0, 0, 360, 32])],
   },
   '05-tools-eval': {
-    notes: '原型做路径解析示意，正式执行隔离的纯计算 21 × 2。对比代码工具详情样式而非结果文字。',
-    elements: [same('eval', '.tool-row[data-tool=eval] .tool-detail', { match: ['borderRadius', 'borderTopWidth'] }),
-      same('eval-bar', '.tool-row[data-tool=eval] .tool-toolbar', { match: ['height', 'fontSize'] })],
+    notes: '实际执行相同的两种 Windows 路径解析，对比独立展开后的 Eval 详情及工具条。',
+    elements: commandDetail('eval', commandRow('eval', 'done')),
     regions: [region('eval-bar', .22, [0, 0, 360, 32])],
   },
   '06-search': {

@@ -6,10 +6,13 @@
 .desktop-stream .stream-turn:not([data-latest]) { min-height: 0; }
 .desktop-stream .stream-turn[data-latest] { min-height: max(0px, calc(100cqh - 72px)); }
 .desktop-stream .desktop-stream-receipt:empty { pointer-events: none; }
-.desktop-stream .stream-fold[inert] { visibility: hidden; }
-.desktop-stream .stream-plan li > span { overflow-wrap: anywhere; min-width: 0; }
-.desktop-stream .stream-plan li[data-state=error] i { border: 0; color: var(--status-error); }
-.desktop-stream .stream-plan li[data-state=error] svg { display: block; }
+.desktop-stream .mixed-prompt .mixed-title { display: flex; align-items: center; }
+.desktop-stream .mixed-title :is(time, strong, svg) { flex: none; white-space: nowrap; }
+.desktop-stream .mixed-title:focus-visible { outline: 2px solid var(--stream-accent); }
+.desktop-stream .mixed-group .mixed-title:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
+.desktop-stream .mixed-thought { overflow-wrap: anywhere; }
+.desktop-stream .mixed-thought .stream-thinking { display: flex; gap: 8px; }
+.desktop-stream .stream-thought { font-size: var(--text-sm); }
 .desktop-stream :is(.stream-answers, .dk-result) { margin: 12px 0; }
 .desktop-stream .dk-result-code { max-height: 180px; overflow: auto; }
 .desktop-stream .stream-error {
@@ -21,10 +24,6 @@
 .desktop-stream .desktop-stream-empty { margin: 44px 20px; text-align: center; color: var(--ink-muted); }
 .desktop-stream .stream-user { user-select: text; }
 .desktop-stream .desktop-tool-path { display: inline-flex; align-items: center; }
-.desktop-stream .tool-range-note {
-  display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: 8px;
-  white-space: nowrap; color: var(--stream-secondary); font-size: var(--text-xs); font-weight: 400;
-}
 .desktop-stream .tool-file svg, .desktop-stream .tool-summary svg { flex-shrink: 0; }
 .desktop-stream .tool-problem { min-width: 0; margin-inline-start: 4px; }
 .desktop-stream .tool-problem > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -33,9 +32,7 @@
 .desktop-stream .stream-actions button::after { content: none; }
 .desktop-stream .stream-bottom { z-index: 1; }
 .desktop-stream .stream-notice { margin: 0; }
-.desktop-stream .mixed-flow > .tool-row { min-width: 0; }
-/* 首段之前只有已收起的工具时，正文起点与无工具的冷读历史一致。 */
-.desktop-stream .mixed-flow > .tool-row[inert] + .desktop-markdown:first-of-type { padding-top: 0; }
+.desktop-stream .mixed-list > .tool-row { min-width: 0; }
 .desktop-stream [data-tool]:not([data-tool=bash]) .tool-input code::before { content: none; }
 
 /* 原型的预览与正文同属主区容器；预览栏自身宽度只控制自动换行。 */
@@ -60,6 +57,7 @@
 .desktop-file-preview .tool-icon { width: 28px; height: 28px; padding: 0; flex: none; }
 .desktop-file-preview .pv-actions button[aria-pressed=true] { background: var(--surface-selected); color: var(--ink-primary); }
 .desktop-file-preview .pv-actions button[data-feedback=ok] { color: var(--status-success); }
+.desktop-file-preview .pv-path { flex: 1; }
 .desktop-file-preview .pv-path svg { flex: none; }
 .desktop-file-preview .pv-modes button[data-mode] { padding-inline: 3px; border-radius: 0; }
 .desktop-file-preview .pv-modes:has(.pv-range-note) > :first-child { flex: none; }
@@ -70,7 +68,16 @@
 }
 .desktop-file-preview .pv-result.pv-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .desktop-file-preview .pv-image { display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.desktop-file-preview .pv-image img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.desktop-file-preview .pv-image :is(img, video, audio) { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.desktop-file-preview .pv-browser { margin-left: auto; font-size: var(--text-sm); white-space: nowrap; color: var(--ink-primary); }
+.desktop-file-preview .pv-jump + .pv-browser { margin-left: 0; }
+.desktop-file-preview .pv-web { width: 100%; height: 100%; border: 0; background: white; }
+.desktop-file-preview .pv-web[hidden] { display: none; }
+.desktop-file-preview .pv-file-info {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 20px; text-align: center; overflow-wrap: anywhere; color: var(--ink-secondary);
+}
+.desktop-file-preview .pv-file-info strong { color: var(--ink-primary); font-size: var(--text-md); }
 .pv-resize:hover::after, .pv-resize:focus-visible::after, .pv-dragging .pv-resize::after { background: var(--prism-violet); }
 @container (max-width: 640px) { .desktop-stream .desktop-stream-item { inset-inline: 12px; } }
 @container (max-width: 500px) {

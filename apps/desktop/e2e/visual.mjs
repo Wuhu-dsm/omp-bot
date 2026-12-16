@@ -89,12 +89,15 @@ async function viewport(page, { width, height }) {
 // 不操作被比较页面的状态、样式或时钟，只读坐标和最终 computedStyle。
 async function measure(page, elements, side) {
   const out = {};
-  for (const { name, selector } of elements) {
-    out[name] = await page.locator(typeof selector === 'string' ? selector : selector[side]).filter({ visible: true }).first().evaluate((node, styles) => {
-      const { x, y, width, height, right, bottom } = node.getBoundingClientRect();
+  for (const { name, selector, textBounds } of elements) {
+    out[name] = await page.locator(typeof selector === 'string' ? selector : selector[side]).filter({ visible: true }).first().evaluate((node, { styles, textBounds }) => {
+      // 同文段落按实际文字墨迹区计分，行尾空白中的月面由整窗差图覆盖。
+      const target = textBounds ? document.createRange() : node;
+      if (textBounds) target.selectNodeContents(node.querySelector('p') ?? node);
+      const { x, y, width, height, right, bottom } = target.getBoundingClientRect();
       const css = getComputedStyle(node);
       return { x, y, width, height, right, bottom, ...Object.fromEntries(styles.map(key => [key, css[key]])) };
-    }, styles, { timeout: 2200 });
+    }, { styles, textBounds }, { timeout: 2200 });
   }
   return out;
 }
@@ -248,7 +251,8 @@ try {
   provider = await offlineProvider(agent);
   // 两端均从首帧起减少动态，防止先启动的桌面月面已前进数帧才暂停。1 CSS 像素对应 1 设备像素。
   win = await openWindow(root, workspace, output, false, { media, initialSize: sizes[0], switches: [
-    '--force-device-scale-factor=1', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    // 月面合成层只支持灰阶抗锯齿，避免原型的纯色画布额外启用彩色子像素渲染。
+    '--force-device-scale-factor=1', '--disable-lcd-text', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
     '--disable-background-timer-throttling',
   ] });
   visual = await runner(win, server, output, report);

@@ -2,6 +2,63 @@
 #titlebar { -webkit-app-region: drag; app-region: drag; }
 #titlebar button { -webkit-app-region: no-drag; app-region: no-drag; }
 
+/* 只对开合比例做过渡，拖拽和窗口缩放不滞后于指针。 */
+@property --sidebar-open {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+@media (width > 850px) {
+  #m2Shell {
+    position: relative;
+    grid-template-columns: calc(var(--session-width) * var(--sidebar-open)) minmax(0, 1fr);
+    transition-property: --sidebar-open;
+  }
+  .m2-shell.sidebar-collapsed { --sidebar-open: 0; }
+  .m2-window:has(.m2-shell:not(.sidebar-collapsed)) .m2-titlebar {
+    grid-template-columns: var(--session-width) minmax(0, 1fr) auto;
+  }
+}
+
+/* 命中区向主区延伸，左侧滚动条仍可拖动。 */
+.sidebar-resize {
+  position: absolute;
+  grid-area: 1 / 2 / 2 / 3;
+  inset: 0 auto 0 -2px;
+  width: 10px;
+  z-index: 16;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.sidebar-collapsed .sidebar-resize { display: none; }
+@media (max-width: 850px) { .sidebar-resize { display: none; } }
+.m2-shell:has(.sidebar-resize[data-measure]) { cursor: col-resize; user-select: none; }
+.sidebar-resize:is(:hover, :focus-visible, [data-measure])::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 1px;
+  width: 2px;
+  background: linear-gradient(var(--prism-pink), var(--prism-violet), var(--prism-cyan));
+  box-shadow: var(--prism-glow);
+}
+.sidebar-resize[data-measure]::after {
+  content: attr(data-measure);
+  position: absolute;
+  inset: 12px auto auto 14px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+  background: var(--surface-popover);
+  border: 1px solid var(--border-popover);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-popover);
+}
+
 /* 折叠与新建分开命中，悬停时不改变标题可用宽度。 */
 .sidebar-group-head { display: flex; align-items: center; padding-right: 4px; border-radius: var(--r-sm); }
 .sidebar-group-head .m2-proj-head { min-width: 0; flex: 1; }

@@ -1,13 +1,17 @@
 /** Electron 唯一窗口持有会话池；退出前先停止订阅、回收全部内核。 */
-import { app, BrowserWindow, dialog, Menu } from 'electron';
+import { app, BrowserWindow, dialog, Menu, protocol } from 'electron';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHostControlFacade } from '@omp-bot/host-core';
 import { bindDesktop } from './ipc-handlers';
+import { bindWindowLifecycle } from './window-lifecycle';
 
 // CDP 回归仍渲染正式页面，但从创建到关闭都不显示或激活系统窗口。
 const hidden = process.env.OMP_BOT_E2E_HIDDEN === '1';
+
+// 每次预览使用不同的主机名；标准协议使网页的相对资源仍受同源与内容策略约束。
+protocol.registerSchemesAsPrivileged([{ scheme: 'omp-page', privileges: { standard: true, secure: true } }]);
 
 async function start() {
   await app.whenReady();
@@ -31,16 +35,10 @@ async function start() {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   const unsubscribe = bindDesktop(win, host, agentDir);
-  let closing = false;
-  win.on('close', event => {
-    event.preventDefault();
-    if (closing) return;
-    closing = true;
+  bindWindowLifecycle(win, () => {
     unsubscribe();
-    void host.dispose().finally(() => win.destroy());
+    return host.dispose();
   });
-  win.webContents.on('render-process-gone', () => win.close());
-  if (!hidden) win.once('ready-to-show', () => win.show());
   await win.loadFile(join(app.getAppPath(), 'dist/renderer/index.html'));
 }
 

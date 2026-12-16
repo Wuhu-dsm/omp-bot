@@ -1,7 +1,10 @@
-/** 混合轮次按事件追加正文和工具。同一请求只有一个完成入口和一组回复操作。 */
+/** 按正文切分评审样例。保留行节点，回看和局部开合互不改变。 */
 window.streamMixed = (() => {
   const icon = window.reviewIcon;
   const md = window.streamMarkdown;
+  const seconds = ms => `${Math.floor(ms / 1000)} 秒`;
+  const category = { read: '读取了 # 个文件', write: '修改了 # 个文件', edit: '修改了 # 个文件',
+    bash: '执行了 # 条命令', eval: '执行了 # 次代码' };
 
   function markup(turn) {
     return `<div class="stream-head">
@@ -9,109 +12,185 @@ window.streamMixed = (() => {
         <time>用时 ${turn.seconds} 秒</time>${icon('chevron-right', 14)}
       </button>
       <button class="stream-replay">${icon('replay', 14)}重新播放</button>
-    </div>
-    <div class="mixed-flow"></div>
-    <div class="stream-thinking mixed-thinking" role="status" hidden><span>思考中</span><time></time></div>
-    <div class="mixed-wait" role="status" aria-label="等待下一段回复" hidden><i></i><i></i><i></i></div>`;
+    </div><div class="mixed-flow"></div>`;
   }
 
-  /** 时钟只投递到期事件，单条消息和模型子轮结束均不能触发整轮结算。 */
+  function counts(items) {
+    const sets = new Map();
+    for (const { event, row } of items) {
+      if (row.dataset.state !== 'done') continue;
+      const file = event.payload.file;
+      const key = file?.category || category[event.toolName];
+      if (!sets.has(key)) sets.set(key, new Set());
+      sets.get(key).add(file?.path || event.toolCallId);
+    }
+    return Array.from(sets, ([key, values]) => key.replace('#', values.size)).join('，');
+  }
+
+  function action(item) {
+    if (!item) return '等待回复';
+    const { file, summary, title } = item.event.payload;
+    if (file) return item.row.querySelector('.tool-verb').textContent + ' ' + (file.short || window.toolSurface.fileInfo(file.path).name);
+    const verb = { running: '', error: '执行失败：', done: '已完成：' }[item.row.dataset.state];
+    return verb + (summary || title);
+  }
+
+  function group(flow, id) {
+    const node = document.createElement('div');
+    node.className = 'mixed-group';
+    node.id = id;
+    node.innerHTML = `<button class="mixed-title stream-toggle" aria-controls="${id}-list" aria-expanded="false">
+      <span></span><strong hidden></strong><time></time>${icon('chevron-right', 15)}</button>
+      <div class="mixed-list" id="${id}-list"></div><div class="mixed-thought" hidden>
+      <button class="stream-toggle" aria-expanded="false">思考中 <time></time>${icon('chevron-right', 14)}</button>
+      <div></div></div>`;
+    flow.append(node);
+    const head = node.querySelector('.mixed-title');
+    const label = head.querySelector('span');
+    const failure = head.querySelector('strong');
+    const clock = head.querySelector('time');
+    const list = node.querySelector('.mixed-list');
+    const thought = node.querySelector('.mixed-thought');
+    const toggle = thought.querySelector('button');
+    const body = thought.querySelector('div');
+    const items = [];
+    let manual, thinking, closed = false, revealed = false;
+    head.onclick = () => { manual = head.getAttribute('aria-expanded') !== 'true'; render(); };
+    toggle.onclick = () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute('aria-expanded', String(!body.hidden));
+    };
+    function render() {
+      const running = items.filter(item => item.row.dataset.state === 'running');
+      const failed = items.filter(item => item.row.dataset.state === 'error');
+      const full = manual ?? (failed.length > 0);
+      const title = closed ? counts(items) : thinking ? thinking.heading || '思考中' : action(running.at(-1) || items.at(-1));
+      label.textContent = title;
+      head.title = title;
+      head.hidden = closed && items.length === 1;
+      head.disabled = !items.length;
+      clock.hidden = closed;
+      failure.hidden = !failed.length;
+      failure.textContent = failed.length ? `${failed.length} 次失败` : '';
+      head.setAttribute('aria-expanded', String(full));
+      list.classList.toggle('is-full', full);
+      const recent = items.filter(item => item.end !== undefined).sort((a,b) => b.end - a.end).slice(0,2);
+      for (const item of items) {
+        item.row.hidden = !full && !head.hidden && !running.includes(item) && (closed || !recent.includes(item));
+      }
+      if (full && failed.length && !revealed && !node.hidden) {
+        revealed = true;
+        list.scrollTop += failed[0].row.getBoundingClientRect().top - list.getBoundingClientRect().top - 34;
+      }
+      thought.hidden = !thinking?.text;
+      if (thinking?.text) {
+        toggle.hidden = Boolean(thinking.heading);
+        body.textContent = thinking.text;
+        body.hidden = !toggle.hidden && toggle.getAttribute('aria-expanded') !== 'true';
+      }
+    }
+    function think(event) {
+      thinking = event;
+      toggle.setAttribute('aria-expanded', 'false');
+      render();
+    }
+    return { node, list, items, render, think,
+      close() { closed = true; if (!items.length) node.remove(); else think(null); },
+      tick(elapsed) {
+        const value = seconds(elapsed);
+        if (clock.textContent !== value) clock.textContent = value;
+        if (thinking && !thought.hidden && !toggle.hidden) {
+          const time = toggle.querySelector('time');
+          const duration = seconds(elapsed - thinking.at);
+          if (time.textContent !== duration) time.textContent = duration;
+        }
+      },
+    };
+  }
+
+  /** 只投递已到达的事件，模型子轮不参与结算。 */
   function bind(section, turn, restart, autoplay, showPreview) {
     const flow = section.querySelector('.mixed-flow');
     const receipt = section.querySelector('.stream-duration');
-    const replay = section.querySelector('.stream-replay');
     const footer = section.querySelector('footer');
-    const thinking = section.querySelector('.mixed-thinking');
-    const clock = thinking.querySelector('time');
-    const waiting = section.querySelector('.mixed-wait');
     const calls = new Map();
-    let cursor = 0;
-    let initialHistory = Boolean(turn.reviewTools);
-    let messageIndex;
-    let current;
-    let segmentStart;
-    let waitingSince;
-
-    function status(stage, at) {
-      section.dataset.stage = stage;
-      thinking.hidden = stage !== 'thinking';
-      waiting.hidden = true;
-      if (stage === 'thinking') segmentStart = at;
-      waitingSince = stage === 'waiting' ? at : null;
+    const groups = [];
+    let cursor = 0, current, active, messageIndex;
+    function ensure() {
+      if (!active) {
+        active = group(flow, `segment-${section.dataset.turn}-${groups.length}`);
+        groups.push(active);
+      }
+      return active;
     }
-    function fold(tool, closed) {
-      if (closed) tool.stopReplay?.();
-      if (closed && tool.row.contains(document.activeElement)) replay.focus({ preventScroll: true });
-      tool.row.inert = closed;
+    function cut() {
+      active?.close();
+      active = null;
     }
     function history(show) {
       receipt.setAttribute('aria-expanded', String(show));
       receipt.title = show ? '收起执行记录' : '查看执行记录';
-      for (const tool of calls.values()) fold(tool, !show);
+      for (const entry of groups) {
+        entry.node.hidden = !show;
+        if (show) entry.render();
+        else entry.items.forEach(tool => tool.stopReplay?.());
+      }
     }
     receipt.onclick = () => history(receipt.getAttribute('aria-expanded') !== 'true');
-
     function disposeCalls() {
       for (const tool of calls.values()) tool.dispose?.();
       calls.clear();
+      groups.length = 0;
     }
-    function begin() {
-      disposeCalls();
-      flow.replaceChildren();
-      receipt.hidden = footer.hidden = true;
-      messageIndex = -1;
-      current = null;
-      history(false);
-      status('waiting', 0);
-    }
-
     function appendText(delta) {
       if (!current) {
-        // 后续正文到达时只折叠已结束的工具，保留所有在先的正文节点和选区。
-        for (const tool of calls.values()) {
-          if (tool.row.dataset.state !== 'running') fold(tool, true);
-        }
+        if (!delta.trim()) return;
+        cut();
         const article = document.createElement('article');
         article.className = 'stream-prose';
         const source = turn.messages[messageIndex];
         article.innerHTML = md.render(source);
         flow.append(article);
         current = { length: 0, total: source.length, reveal: md.prepare(article) };
-        status('answer');
+        section.dataset.stage = 'answer';
       }
       current.length += delta.length;
       current.reveal(Math.min(1, current.length / current.total));
     }
-
     function receive(event) {
       switch (event.type) {
         case 'agent_start':
-          begin();
+          disposeCalls();
+          flow.replaceChildren();
+          receipt.hidden = footer.hidden = true;
+          messageIndex = -1;
+          active = current = null;
+          section.dataset.stage = 'waiting';
+          ensure().render();
           break;
         case 'message_start':
-          if (event.role !== 'assistant') break;
           messageIndex++;
           current = null;
           break;
         case 'message_delta':
-          if (event.role !== 'assistant') break;
           if (event.deltaKind === 'thinking') {
-            if (thinking.hidden) status('thinking', event.at);
-          } else if (event.deltaKind === 'text' && event.delta) appendText(event.delta);
+            section.dataset.stage = 'thinking';
+            ensure().think(event);
+          } else if (event.deltaKind === 'text') appendText(event.delta);
           break;
         case 'message_end':
-          if (event.role !== 'assistant') break;
-          // 完整快照只用于补齐无增量的消息，不能再追加一次已显示的正文。
           if (!current && event.payload?.text) appendText(event.payload.text);
           current?.reveal(1);
-          status('waiting', event.at);
           break;
         case 'tool_start': {
+          const owner = ensure();
           const id = 'mixed-' + section.dataset.turn + '-' + calls.size;
-          const tool = window.toolRows.create(flow, event, id, showPreview);
+          const tool = window.toolRows.create(owner.list, event, id, showPreview);
+          Object.assign(tool, { event, owner });
+          owner.items.push(tool);
           calls.set(event.toolCallId, tool);
-          if (turn.reviewTools && !initialHistory && event.toolName === 'bash') tool.open(true);
-          status('tool');
+          owner.think(null);
+          section.dataset.stage = 'tool';
           break;
         }
         case 'tool_update': {
@@ -120,42 +199,30 @@ window.streamMixed = (() => {
           else if (event.payload?.text !== undefined) tool.update?.(event.payload.text);
           break;
         }
-        case 'tool_end':
-          // 初次还原历史时不触发失败自动展开，避免折叠前闪现终端。
-          calls.get(event.toolCallId).settle(event, !initialHistory);
-          if (![...calls.values()].some(tool => tool.row.dataset.state === 'running')) {
-            status('waiting', event.at);
-          }
+        case 'tool_end': {
+          const tool = calls.get(event.toolCallId);
+          tool.end = event.at;
+          tool.settle(event, false);
+          tool.owner.render();
           break;
+        }
         case 'agent_end':
-          for (const tool of calls.values()) tool.open?.(false);
-          history(initialHistory);
-          receipt.setAttribute('aria-controls', [...calls.values()].map(tool => tool.row.id).join(' '));
-          receipt.hidden = footer.hidden = false;
-          status('done');
+          cut();
+          history(false);
+          receipt.setAttribute('aria-controls', groups.filter(g => g.items.length).map(g => g.node.id).join(' '));
+          receipt.hidden = !calls.size;
+          footer.hidden = false;
+          section.dataset.stage = 'done';
           break;
-        // turn_end 只结束一次模型调用。无文本的工具进度只维持运行态。
       }
     }
-
     function paint(elapsed) {
       while (cursor < turn.events.length && turn.events[cursor].at <= elapsed) receive(turn.events[cursor++]);
-      for (const tool of calls.values()) {
-        if (tool.row.dataset.state === 'running') tool.clock?.(elapsed);
-      }
-      if (!thinking.hidden) {
-        const value = `${((elapsed - segmentStart) / 1000).toFixed(1)} 秒`;
-        if (clock.textContent !== value) clock.textContent = value;
-      }
-      waiting.hidden = waitingSince === null || elapsed - waitingSince < 500;
+      for (const tool of calls.values()) if (tool.end === undefined) tool.clock?.(elapsed);
+      active?.tick(elapsed);
     }
-    const stop = window.bindStreamReplay(section, turn.seconds * 1000, () => {
-      cursor = 0;
-      initialHistory = false;
-      restart();
-    }, paint, autoplay);
+    const stop = window.bindStreamReplay(section, turn.seconds * 1000, () => { cursor = 0; restart(); }, paint, autoplay);
     return () => { stop(); disposeCalls(); };
   }
-
   return { markup, bind };
 })();

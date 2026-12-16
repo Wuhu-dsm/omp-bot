@@ -1,0 +1,16 @@
+/* 动作和范围保留阅读节奏；缩窄时先压缩目标中部。 */
+.desktop-stream .tool-read .tool-range {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-inline-size: 64%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desktop-stream .tool-row .tool-target { display: inline-flex; min-width: 0; }
+.desktop-stream .tool-target > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.desktop-stream .tool-target > :nth-child(2) { flex: none; max-inline-size: 100%; }
+.desktop-stream .tool-row .tool-file[aria-disabled=true] { cursor: default; }
+.desktop-stream .tool-row .tool-file[aria-disabled=true]:hover:not(:focus-visible) { background: transparent; }
+.desktop-stream .tool-row[data-state=error] .tool-read :is(.tool-mark, .tool-verb, .tool-range),
+.desktop-stream .tool-row[data-state=error] .tool-summary .tool-verb { color: var(--tool-bad); }
+.desktop-stream .tool-row[data-state=unfinished] .tool-exit { color: var(--stream-secondary); }

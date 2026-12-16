@@ -15,18 +15,15 @@ export class SessionToolPolicy {
   /** 当前轮实际使用的档位，用于拒绝在运行中切换权限。 */
   public mode: Permission = "yolo";
 
-  /** SDK 默认不请求工具意图；用户明确设置时尊重其选择。 */
-  private readonly useApprovalIntent: boolean;
-
-  constructor(private readonly session: Pick<AgentSession, "settings">) {
-    this.useApprovalIntent = !cfgToolsIntentTracing.isConfigured(session.settings);
+  constructor(private readonly settings: AgentSession["settings"]) {
+    // SDK 构造时就会确定工具参数声明。两种审批模式均需意图，保留用户显式选择。
+    if (!cfgToolsIntentTracing.isConfigured(settings)) cfgToolsIntentTracing.override(settings, true);
   }
 
   /** 在交付本轮消息前切换档位，不覆盖工具规则和受限目录。 */
   public async apply(mode: Permission, initialize = false): Promise<void> {
     if (this.mode === mode && !initialize) return;
-    cfgToolsApprovalMode.override(this.session.settings, mode);
-    if (this.useApprovalIntent) cfgToolsIntentTracing.override(this.session.settings, mode === "always-ask-cached");
+    cfgToolsApprovalMode.override(this.settings, mode);
     this.mode = mode;
   }
 }

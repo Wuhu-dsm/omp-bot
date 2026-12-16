@@ -1,0 +1,24 @@
+/* 读取详情沿用分栏的信息色；分段较多时只横向滚动定位区。 */
+.desktop-file-preview .pv-read-modes { flex-wrap: wrap; gap: 0 10px; }
+.desktop-file-preview .pv-read-modes > :first-child { flex: none; }
+.desktop-file-preview .pv-read-modes .pv-range-note { min-width: 0; overflow-wrap: anywhere; }
+.desktop-file-preview .pv-read-modes > .pv-jumps {
+  gap: 2px; min-width: 0; max-width: 100%; margin-left: auto; overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.desktop-file-preview .pv-jumps .pv-jump { flex: none; margin-left: 0; white-space: nowrap; }
+.desktop-file-preview .pv-read-modes > .pv-read-facts {
+  flex: 1 0 100%; flex-wrap: wrap; gap: 2px 12px; min-width: 0; padding-block: 4px;
+  font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere;
+}
+.desktop-file-preview .pv-read-facts code { font-family: var(--stream-mono); }
+.desktop-file-preview .pv-read-modes:has(.pv-read-facts) > .pv-jumps { min-height: 30px; }
+.desktop-file-preview .pv-read-modes:has(.pv-read-facts) { padding-top: 4px; }
+.desktop-file-preview .pv-read-text { margin: 0; font: inherit; white-space: pre; }
+.desktop-file-preview .pv-wrap .pv-read-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.desktop-file-preview .pv-read-image { display: grid; place-items: center; margin-top: 12px; }
+.desktop-file-preview .pv-read-image img { display: block; max-width: 100%; max-height: 48vh; object-fit: contain; }
+.desktop-file-preview .pv-read-targets {
+  margin-bottom: 6px; font: var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere;
+}
+.desktop-file-preview .pv-read-targets ol { margin: 4px 0 12px; padding-inline-start: 24px; font-family: var(--stream-mono); }

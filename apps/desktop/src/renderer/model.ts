@@ -1,4 +1,5 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
+import type { FileReference } from '../shared/file-reference';
 import type { AnswerRow, ModelSummary, SessionInitParams, SessionPromptParams, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
@@ -28,6 +29,9 @@ export interface Pending extends Draft {
 }
 /** 与完整原文区分：读取结果可能只有摘要、图片或错误说明。 */
 export interface Snapshot extends ToolSnapshot {
+  /** 当次读取的安全来源与实际结果，旧快照可能缺失。 */ read?: ToolEventPayload['read'];
+  /** 本次失败，文本缺失时不能显示为空文件。 */ failed?: true;
+  /** 此次事件有可由主进程复核的本地授权路径。 */ localPath?: string;
   /** 展示实际工具结果，不添加源文件行号。 */ result?: true;
   /** 按需打开的图片快照。 */ image?: ToolEventPayload['image'];
   /** 读取时未能定位原文行号的原因。 */ rangeIssue?: ToolEventPayload['rangeIssue'];
@@ -36,7 +40,10 @@ export interface Snapshot extends ToolSnapshot {
 export interface Tool {
   /** 调用标识。 */ id: string;
   /** 工具名。 */ name: string;
-  /** 原始入参。 */ args: Record<string, unknown>;
+  /** SDK 在派发前从参数中提取的简短意图。 */ intent?: string;
+  /** 可见的脱敏入参。 */ args: Record<string, unknown>;
+  /** 开始时的安全来源，结束后替换为真实读取事实。 */ read?: ToolEventPayload['read'];
+  /** 同一批内也能区分工具结束的先后。 */ completion?: number;
   /** 工具可见输出。 */ output: string;
   /** 执行状态。 */ status: 'running' | 'success' | 'error';
   /** 调用时间。 */ started: number;
@@ -59,7 +66,22 @@ export interface Turn {
   /** 时间顺序的执行与正文。 */ blocks: Block[];
   /** 开始时间戳。 */ started: number;
   /** 整轮完成时间。 */ ended?: number;
-  /** 正在思考的起始时间。 */ thinking?: number;
+  /** 当前模型的临时进度，不混入正文与冷历史。 */
+  progress?:
+    | {
+        /** 公开思考阶段。 */ kind: 'thinking';
+        /** 本段开始时间戳。 */ started: number;
+        /** 结束后保持本段用时。 */ ended?: number;
+        /** 当前消息内的块序号。 */ id?: number;
+        /** 仅 SDK 明示时按摘要显示。 */ summary?: boolean;
+        /** 可见文字。 */ text: string;
+      }
+    | { /** 正在生成参数，还未执行。 */ kind: 'tool'; /** 若已知，显示工具名。 */ name?: string }
+    | { /** 上个工具已结束，正在等下一次模型响应。 */ kind: 'waiting' };
+  /** 当前消息已接收的最后思考块，防止旧块迟到抢回标题。 */ thinkingThrough?: number;
+  /** 当前消息已追加的文本块下标，供末帧补文使用。 */ messageBlock?: number;
+  /** 当前消息在连续正文中的起始偏移。 */ messageOffset?: number;
+  /** 本轮累计收到的有效工具终态数。 */ completions?: number;
   /** 终态提示。 */ error?: string;
   /** 本轮真实用量。 */ usage?: { /** 输入词元。 */ input: number; /** 输出词元。 */ output: number; /** 美元估计。 */ cost?: number };
   /** 窗口内的评价。 */ vote?: 'up' | 'down';
@@ -84,7 +106,7 @@ export interface Chat extends Project {
 }
 export interface Preview {
   /** 所属会话。 */ chatId: string;
-  /** 只读文件。 */ snapshot: Snapshot;
+  /** 工具快照或按需读取的正文引用；对象身份同时标识焦点来源。 */ snapshot: Snapshot | FileReference;
   /** 是否查看差异。 */ diff: boolean;
 }
 export interface Workbench {

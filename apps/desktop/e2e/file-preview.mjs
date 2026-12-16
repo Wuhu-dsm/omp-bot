@@ -1,0 +1,158 @@
+/** 离屏正式桌面：实时消息、冷重开、工具快照、隔离网页和本机浏览器。 */
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { openWindow, send, settled } from './desktop.mjs';
+import { offlineProvider } from './provider.mjs';
+
+const root = await mkdtemp(join(tmpdir(), 'omp-preview-'));
+const workspace = join(root, '观测手记');
+const agent = join(root, 'agent');
+const folder = join(workspace, '夜航 计划');
+const html = join(folder, 'index.html');
+const output = resolve(import.meta.dirname, '../../../out/m1-s1.1/file-preview');
+const graphic = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#182b53"/><stop offset=".7" stop-color="#ab7492"/><stop offset="1" stop-color="#f8ae82"/></linearGradient></defs>
+<rect width="600" height="300" fill="url(#sky)"/><circle cx="406" cy="115" r="52" fill="#ffe8c5"/>
+<path d="M0 181L63 136 114 156 205 97 324 187 419 146 533 199 600 163V300H0" fill="#454567"/>
+<path d="M0 139L130 201 171 172 272 215 365 178 423 199 557 141 600 158V300H0" fill="#232e4f"/>
+<path d="M0 193Q231 288 600 179V300H0" fill="#101e37"/><path d="M0 253Q295 307 600 259V300H0" fill="#192d49"/>
+<g fill="#fff"><circle cx="86" cy="78" r="2"/><circle cx="277" cy="46" r="2"/><circle cx="172" cy="39" r="1"/><circle cx="530" cy="72" r="2"/><circle cx="320" cy="96" r="1"/></g></svg>`;
+const source = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>山谷观星手记</title>
+<link rel="stylesheet" href="theme.css"><main><header>夜航计划 <small>十二月 · 观星手记</small></header>
+<img src="valley.svg" alt="日落山谷"><h1>暮色落入山谷</h1><p>日落后，沿着山脊寻找第一颗亮星。</p>
+<section><div>日落<b>17:46</b></div><div>月升<b>19:12</b></div><div>观测窗口<b>20:30</b></div></section>
+<button>标记为已观测</button></main><script src="view.js"></script></html>`;
+const css = `body{margin:0;background:#f9f5ee;color:#192d49;font:16px system-ui}main{max-width:660px;margin:auto;padding:5% 7%}header,section{display:flex;align-items:center;justify-content:space-between}header{font-weight:650;letter-spacing:2px}small,p,section{color:#635e66;font-weight:400;letter-spacing:0}img{width:100%;margin:6% 0 1%;border-radius:14px}h1{margin:16px 0 4px;font:700 32px serif}p{margin:10px 0 22px}section{padding:18px 0;border-block:1px solid #d8ccbd;font-size:13px}b{display:block;color:#192d49;font-size:22px;margin-top:4px}button{margin-top:24px;background:#192d49;color:white;padding:12px 22px;border:0;font:inherit;border-radius:24px}`;
+const note = join(workspace, 'temp.txt');
+const answer = `已完成，页面位于 \`${html}\`，可以直接预览。\n\n配套文件：\n\n- 观测记录：[temp.txt](./temp.txt)\n- 山谷插图：\`夜航 计划/valley.svg\`\n- 数据归档：\`观测.bin\`\n\n备用路径：./missing.txt。按 \`B\` 切换显示。`;
+let provider;
+let win;
+
+// 不替换浏览器或目标 URL，只在进程启动边界强制 Chromium 离屏并隔离测试目录。
+async function external({ app, page }) {
+  const screenshot = join(output, 'browser.png');
+  await rm(screenshot, { force: true });
+  await app.evaluate(({ app }, { profile, screenshot, expected }) => {
+    const api = process.getBuiltinModule('node:child_process').ChildProcess.prototype;
+    const original = api.spawn;
+    const result = Promise.withResolvers();
+    globalThis.externalDone = result.promise;
+    const timeout = setTimeout(() => result.reject(new Error('未收到浏览器退出事件')), 12000);
+    api.spawn = function (options) {
+      if (!/\b(?:chrome|msedge|brave)\.exe$/i.test(options.file) || options.args.at(-1) !== expected || app.isPackaged) {
+        result.reject(new Error(`浏览器目标不符合离屏验收要求：${options.file} ${options.args.at(-1)}`));
+        throw new Error('禁止前台打开');
+      }
+      options.args.splice(1, 0, '--headless=new', '--no-first-run', '--disable-background-networking',
+        `--user-data-dir=${profile}`, `--screenshot=${screenshot}`, '--window-size=800,800');
+      this.once('exit', code => { clearTimeout(timeout); result.resolve(code); });
+      this.once('error', result.reject);
+      return original.call(this, options);
+    };
+  }, { profile: join(root, 'browser'), screenshot, expected: pathToFileURL(html).href });
+  await page.getByRole('button', { name: '在浏览器中打开', exact: true }).click();
+  const code = await app.evaluate(() => globalThis.externalDone);
+  assert.equal(code, 0);
+  const png = await readFile(screenshot);
+  assert.equal(png.toString('ascii', 1, 4), 'PNG');
+}
+
+async function checkLive({ page, shot, app }) {
+  provider.titleQueue.push({ parts: ['<title>整理山谷观星手记</title>'] });
+  provider.queue.push({ tool: 'read', args: { path: 'temp.txt' } }, { parts: [answer.slice(0, 17), answer.slice(17)] });
+  await send(page, '整理观星手记，给我网页和配套文件。');
+  await settled(page, '可以直接预览');
+  const file = name => page.locator('.md-file-link').getByText(name, { exact: true });
+  const pane = page.getByLabel('文件预览', { exact: true });
+  assert.deepEqual(await page.locator('.md-file-link').allTextContents(), ['index.html', 'temp.txt', 'valley.svg', '观测.bin', 'missing.txt']);
+  await file('index.html').click();
+  const frame = page.frameLocator('iframe[title=网页预览]');
+  const button = frame.getByRole('button');
+  await button.waitFor();
+  assert.equal(await button.evaluate(el => typeof el.ownerDocument.defaultView.ompDesktop), 'undefined');
+  assert.equal(await frame.locator('img').evaluate(img => img.naturalWidth > 0), true);
+  assert.equal(await frame.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(249, 245, 238)');
+  assert.equal(await page.locator('.pv-path').getAttribute('title'), html);
+  await shot('web');
+  const frameRect = await page.locator('.pv-web').boundingBox();
+  const point = await button.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  const x = frameRect.x + point.x, y = frameRect.y + point.y;
+  assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [x, y]), 'IFRAME');
+  // 离屏窗口的跨进程网页有独立的输入坐标系，从子帧会话发送真实的鼠标按下与释放。
+  const child = page.frames().find(f => f.url().startsWith('omp-page:'));
+  const session = await page.context().newCDPSession(child);
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await session.send('Input.dispatchMouseEvent', { ...point, type, button: 'left', clickCount: 1 });
+  }
+  await session.detach();
+  await frame.getByText('已记录').waitFor({ timeout: 2000 });
+  await pane.getByText('源码', { exact: true }).click();
+  await pane.locator('.pv-code').filter({ hasText: '山谷观星手记' }).waitFor();
+  await shot('source');
+  await pane.getByText('网页', { exact: true }).click();
+  await frame.getByText('已记录').waitFor();
+  await external(win);
+  await button.press('Enter');
+  await page.keyboard.press('Escape');
+  await pane.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.md-file-link:focus').textContent(), 'index.html');
+  await writeFile(note, '山谷观星记录\n\n日期：12 月 16 日\n位置：西侧山脊\n天气：晴，微风\n\n17:46  日落，山谷进入暮色。\n19:12  月亮从山脊升起。\n20:30  北侧天空清晰，适合观星。');
+  await page.locator('#themeToggleBtn').click();
+  await page.getByRole('button', { name: '预览 temp.txt', exact: true }).press('Enter');
+  await pane.locator('.pv-row').filter({ hasText: '山谷观星记录' }).waitFor();
+  await shot('text');
+  await page.locator('.stream-duration').click();
+  await page.locator('.tool-file').click();
+  await pane.getByText('原始观测记录', { exact: true }).waitFor();
+  await file('valley.svg').click();
+  await pane.locator('img').evaluate(img => img.decode());
+  await shot('image');
+  await file('观测.bin').click();
+  await pane.getByText('暂不支持预览此格式').waitFor();
+  await file('missing.txt').click();
+  await pane.getByText('无法读取文件', { exact: false }).waitFor();
+  assert.equal(await pane.locator('.pv-browser').count(), 0);
+  await file('index.html').click();
+  await frame.getByText('标记为已观测').waitFor();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(430, 710));
+  await page.locator('.pv-panel.is-overlay').waitFor();
+  assert.ok(await pane.locator('.pv-path strong').evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shot('narrow');
+  await page.keyboard.press('Escape');
+  await pane.waitFor({ state: 'hidden' });
+}
+
+try {
+  await Promise.all([folder, agent, output, join(root, 'natives')].map(path => mkdir(path, { recursive: true })));
+  await Promise.all([writeFile(html, source), writeFile(join(folder, 'theme.css'), css), writeFile(join(folder, 'valley.svg'), graphic),
+    writeFile(join(folder, 'view.js'), `document.querySelector('button').onclick = function () { this.textContent = '已记录' }`),
+    writeFile(note, '原始观测记录'), writeFile(join(workspace, '观测.bin'), Buffer.from([0, 255, 128]))]);
+  provider = await offlineProvider(agent);
+  win = await openWindow(root, workspace, output);
+  await checkLive(win);
+  await win.close();
+  win = await openWindow(root, workspace, output);
+  const { page } = win;
+  await page.locator('[data-session-row]').click();
+  await page.getByRole('button', { name: '预览 index.html' }).press('Space');
+  await page.frameLocator('.pv-web').getByText('暮色落入山谷').waitFor();
+  await page.locator('#newChatBtn').click();
+  await page.locator('.pv-panel').waitFor({ state: 'detached' });
+  assert.equal(win.pids.size, 0);
+  await win.close();
+  win = undefined;
+  console.log('实时路径与冷重开、网页交互和源码、默认浏览器、快照隔离、文本、图片、二进制、缺失文件、窄窗与返回焦点通过');
+} catch (error) {
+  if (win) await win.failure(error);
+  throw error;
+} finally {
+  provider?.close();
+  await rm(root, { recursive: true, force: true, maxRetries: 4 });
+}

@@ -27,18 +27,30 @@ function ImageContent({ reference, name }: {
 }
 
 /** 复用文件预览的定位、布局、全屏和关闭操作。 */
-export function ReadResult({ snapshot, name, wrap }: {
+export function ReadResult({ snapshot, text, name, wrap }: {
   /** 本次读取的真实返回值。 */ snapshot: Snapshot;
+  /** 可展示并复制的同一份返回文本。 */ text: string;
   /** 文件名。 */ name: string;
   /** 长行自动换行。 */ wrap: boolean;
 }) {
-  const text = useRef<HTMLPreElement>(null);
-  useLayoutEffect(() => { text.current?.scrollTo(0, 0); }, [snapshot]);
-  if (snapshot.image) return <div className="pv-result pv-image" tabIndex={0} role="region" aria-label="图片预览">
-    {snapshot.generatedSrc ? <img alt={name} src={snapshot.generatedSrc} draggable={false} />
-      : <ImageContent key={snapshot.image.ref} reference={snapshot.image.ref} name={name} />}
+  const region = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { region.current?.scrollTo(0, 0); }, [snapshot]);
+  const targets = snapshot.read?.targets;
+  const hasText = Boolean(text.trim());
+  const image = snapshot.image && !snapshot.failed ? snapshot.generatedSrc
+    ? <img alt={name} src={snapshot.generatedSrc} draggable={false} />
+    : <ImageContent key={snapshot.image.ref} reference={snapshot.image.ref} name={name} />
+    : undefined;
+  const imageOnly = Boolean(image && !hasText);
+  return <div ref={region} className={`pv-result${imageOnly ? ' pv-image' : wrap ? ' pv-wrap' : ''}`}
+    tabIndex={0} role="region" aria-label={imageOnly ? '图片预览' : `${name} 读取结果`}>
+    {targets?.length ? <div className="pv-read-targets">
+      <strong>本次请求的目标</strong>
+      <ol>{targets.map((target, index) => <li key={index}>{target}</li>)}</ol>
+      <strong>合并返回</strong>
+    </div> : null}
+    {!imageOnly && (hasText ? <pre className="pv-read-text">{text}</pre>
+      : <p className="desktop-preview-empty">{snapshot.failed ? '未返回错误详情' : snapshot.read?.result === 'empty' ? '空文件' : '没有可预览的内容'}</p>)}
+    {imageOnly ? image : image && <div className="pv-read-image">{image}</div>}
   </div>;
-  return <pre ref={text} className={`pv-result${wrap ? ' pv-wrap' : ''}`} tabIndex={0} aria-label={`${name} 读取结果`}>
-    {snapshot.text || <span className="desktop-preview-empty">没有可预览的内容</span>}
-  </pre>;
 }

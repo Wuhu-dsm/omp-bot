@@ -37,12 +37,14 @@ export async function openWindow(root, workspace, output, pick = false, { switch
   async function close() {
     if (!page.isClosed()) {
       const closed = once(app.process(), 'exit', { signal: AbortSignal.timeout(12000) });
-      await page.locator('.win-ctl-btn.close').click();
+      // 关窗只驻留；离屏验收调用与托盘相同的原生退出菜单项。
+      if (pick) await app.close();
+      else await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('quit').click());
       await closed;
     }
     for (const pid of pids) assert.throws(() => process.kill(pid, 0), `未回收的内核 ${pid}`);
     assert.deepEqual(errors, []);
-    console.log(`关闭后 ${pids.size} 个内核均已退出，页面错误 0`);
+    console.log(`退出后 ${pids.size} 个内核均已回收，页面错误 0`);
   }
   async function failure(error) {
     console.error('桌面验收失败：', error.message, errors, '事件末尾：', events.slice(-8).map(e =>

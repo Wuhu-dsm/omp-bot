@@ -22,10 +22,12 @@ export class DesktopRecording {
   /** 推理、增量和 UI 请求本身不持久化；只保留可回看的边界。 */
   public observe(event: EventBody): void {
     switch (event.type) {
-      case "message_end":
+      case "message_end": {
+        const message = event.payload as MessageEndPayload;
         if (event.role === "user" && !this.seenUser) this.seenUser = true;
-        else if ((event.payload as MessageEndPayload).text) this.after++;
+        else if (message.text?.trim()) this.after++;
         break;
+      }
       case "tool_start":
       case "tool_end":
         this.activities.push({ after: this.after, at: Date.now(), event });

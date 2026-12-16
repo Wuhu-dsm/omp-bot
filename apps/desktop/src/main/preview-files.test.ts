@@ -1,0 +1,130 @@
+import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import type { EventBody, ReadFacts, ToolEventPayload } from '@omp-bot/protocol';
+import { fileReference, recordReferences } from '../shared/file-reference';
+import { PreviewFiles } from './preview-files';
+
+test('回复中的 Windows 路径、行号与本地链接不吞掉标点或混淆网址', () => {
+  const path = String.raw`C:\Users\Administrator\Downloads\PS5\index.html`;
+  const paths = new Set<string>();
+  recordReferences(`页面位于 \`${path}\`，说明在 [说明](docs/%E4%B8%AD%E6%96%87%20A.md#L2)。另见 src/index.ts:42。`, paths);
+  expect(paths.has(path)).toBe(true);
+  expect(paths.has('docs/中文 A.md')).toBe(true);
+  expect(paths.has('src/index.ts')).toBe(true);
+  expect(fileReference('夜航 计划/valley.svg')?.path).toBe('夜航 计划/valley.svg');
+  expect(fileReference('test file.txt')?.path).toBe('test file.txt');
+  expect(fileReference('file:///C:/PS%205/index.html')?.path).toBe('C:/PS 5/index.html');
+  expect(fileReference('src/a.ts#L4-L9')).toMatchObject({ path: 'src/a.ts', start: 4, end: 9 });
+  for (const raw of ['prefers-reduced-motion', 'B', '1.25', 'https://example.org/a.html', 'mailto:a@b.com',
+    'file://host/share/a.md', '//host/share/a.md', String.raw`\\server\share\file.txt`, 'javascript:run()', 'test.txt:secret']) {
+    expect(fileReference(raw)).toBeUndefined();
+  }
+});
+
+test('实时、冷读和工具引用按会话隔离，同名文件不串目录；拒绝未登记目标、目录和设备', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'omp-files-'));
+  try {
+    const files = new PreviewFiles();
+    const path = '说明.txt';
+    const target = { chatId: 'a', path };
+    for (const id of ['a', 'b']) {
+      const cwd = join(root, id);
+      await mkdir(cwd);
+      await writeFile(join(cwd, path), `来自 ${id}`);
+      files.session(id, cwd);
+    }
+    const other = join(root, '额外 # 页面.html');
+    await writeFile(other, '<h1>外部文件</h1>');
+    files.record('a', { type: 'message_delta', deltaKind: 'text', delta: '已生成 `说明' });
+    files.record('a', { type: 'message_delta', deltaKind: 'text', delta: '.txt`。' });
+    expect(await files.read(target)).toMatchObject({ kind: 'text', text: '来自 a' });
+    files.record('a', { type: 'message_end', role: 'assistant', payload: { text: `已生成 \`说明.txt\`。[网页](${pathToFileURL(other).href})` } });
+    expect(await files.read({ ...target, path: fileReference(pathToFileURL(other).href)!.path })).toMatchObject({ text: '<h1>外部文件</h1>' });
+    await expect(files.read({ chatId: 'b', path })).rejects.toThrow('当前会话');
+    files.record('b', { type: 'tool_end', toolName: 'write', payload: { snapshot: { path, text: '旧内容' } } });
+    expect(await files.read({ chatId: 'b', path })).toMatchObject({ text: '来自 b' });
+    const cold = files.session('history', root);
+    recordReferences('`a/说明.txt`、`./b`、`nul.txt`、`empty.dat`、`long.log`、`binary.bin`', cold.paths);
+    const read = (path: string) => files.read({ chatId: 'history', path });
+    await expect(read('./b')).rejects.toThrow('目录');
+    await expect(read('nul.txt')).rejects.toThrow('当前会话');
+    await expect(read('b/说明.txt')).rejects.toThrow('当前会话');
+    await writeFile(join(root, 'empty.dat'), '');
+    await writeFile(join(root, 'long.log'), '行\n'.repeat(12001));
+    await writeFile(join(root, 'binary.bin'), Buffer.from([0, 1, 2, 3]));
+    expect(await read('empty.dat')).toMatchObject({ kind: 'text', text: '' });
+    expect(await read('long.log')).toMatchObject({ kind: 'large' });
+    expect(await read('binary.bin')).toMatchObject({ kind: 'binary', size: 4 });
+    await rm(join(root, 'a', path));
+    await expect(files.locate(target)).rejects.toThrow();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('实时和冷读只登记成功的普通本地读取凭据及写入、编辑快照', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'omp-read-grants-'));
+  try {
+    const files = new PreviewFiles();
+    const cold = 'history';
+    const live = 'tab';
+    const path = '原文.txt';
+    const media = '音频.wav';
+    const target = '展示目标.txt';
+    const text = '磁盘正文';
+    await Promise.all([writeFile(join(cwd, path), text), writeFile(join(cwd, media), 'WAVE'),
+      writeFile(join(cwd, target), '不授权')]);
+    const snapshot = { path, text: '当次快照' };
+    const local: ReadFacts = { source: 'file', result: 'lines', target };
+    const read = (payload: ToolEventPayload): EventBody => ({ type: 'tool_end', toolName: 'read', payload });
+    const history = files.session(cold, cwd);
+    history.record(read({ snapshot }));
+    files.session(live, cwd, cold);
+    expect(await files.read({ chatId: live, path })).toMatchObject({ text });
+    files.record(live, read({ read: { source: 'file', result: 'audio', target }, readPath: media }));
+    expect(await files.read({ chatId: cold, path: media })).toMatchObject({ kind: 'audio' });
+
+    for (const [name, event, allowed] of [
+      ['本地快照', read({ read: local, snapshot }), path],
+      ['仅展示目标', read({ read: local }), undefined],
+      ['旧版无快照', read({ readPath: path }), undefined],
+      ['非媒体也无快照', read({ read: local, readPath: path }), undefined],
+      ['工具更新', { ...read({ read: local, snapshot }), type: 'tool_update' }, undefined],
+      ['读取失败', { ...read({ read: local, snapshot }), isError: true }, undefined],
+      ['读取拒绝', read({ read: local, snapshot, denied: true }), undefined],
+      ['其他工具', { ...read({ snapshot }), toolName: 'bash' }, undefined],
+      ['写入快照', { ...read({ snapshot }), toolName: 'write' }, path],
+      ['编辑快照', { ...read({ snapshot }), toolName: 'edit' }, path],
+      ['编辑失败', { ...read({ snapshot }), toolName: 'edit', isError: true }, undefined],
+      ['写入拒绝', { ...read({ snapshot, denied: true }), toolName: 'write' }, undefined],
+    ] as const satisfies readonly (readonly [string, EventBody, string | undefined])[]) {
+      files.session(name, cwd);
+      files.record(name, event);
+      if (allowed) expect(await files.read({ chatId: name, path: allowed })).toMatchObject({ text });
+      else await expect(files.read({ chatId: name, path })).rejects.toThrow('当前会话');
+      await expect(files.read({ chatId: name, path: target })).rejects.toThrow('当前会话');
+    }
+
+    for (const facts of [
+      { source: 'batch', result: 'batch' },
+      { source: 'file', result: 'batch' },
+      { source: 'local', result: 'image' },
+      { source: 'directory', result: 'directory' },
+      { source: 'archive', result: 'member' },
+      { source: 'file', result: 'filter' },
+      { source: 'file', result: 'answer' },
+      { source: 'file', result: 'screenshot' },
+      { source: 'file', result: 'frame' },
+      { source: 'file', result: 'error' },
+      { source: 'file', result: 'unknown' },
+      { source: 'file' },
+    ] satisfies ReadFacts[]) {
+      const chatId = `${facts.source}/${facts.result}`;
+      files.session(chatId, cwd).record(read({ read: { ...facts, target }, snapshot, readPath: media }));
+      for (const denied of [path, media, target]) {
+        await expect(files.read({ chatId, path: denied })).rejects.toThrow('当前会话');
+      }
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

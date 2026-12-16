@@ -8,13 +8,14 @@ import { useWorkbench } from '../store';
 import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
 import { Titlebar } from './titlebar';
+import { WindowLayout } from './window-layout';
 import './shell.css';
 
 const narrow = window.matchMedia('(max-width: 850px)');
 
 function setCollapsed(value: boolean) {
   // 先归还焦点，避免聚焦元素滞留在 inert 树内。
-  if (value && document.activeElement?.closest('#sidebar')) document.getElementById('sidebarToggleBtn')?.focus();
+  if (value && document.activeElement?.closest('#sidebar, .sidebar-resize')) document.getElementById('sidebarToggleBtn')?.focus();
   const state = useWorkbench.getState();
   if (state.collapsed !== value) state.collapse(value);
 }
@@ -104,28 +105,25 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
   return <>
     <Moon />
     <div className="top-prism-beam" aria-hidden="true" />
-    <div className="m2-window" id="m2Window">
-      <Titlebar home={() => { dismissNarrowSidebar(); useWorkbench.getState().open(); }}
-        toggle={flipSidebar} search={() => show('search')} />
-      <div className={`m2-shell${collapsed ? ' sidebar-collapsed' : ''}`} id="m2Shell">
-        <Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
-          addWorkspace={() => { dismissNarrowSidebar(); void useWorkbench.getState().pickDirectory('new'); }} settings={() => show('general')}
-          go={(id, fromKeyboard) => {
-            dismissNarrowSidebar();
-            useWorkbench.getState().open(id);
-            if (fromKeyboard) requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
-          }} />
-        <main className="main-stage m2-main" id="mainStage" onPointerDown={dismissNarrowSidebar}>
-          <div className="stage-body" id="stageBody">
-            {active ? children : <div className="welcome-stage" id="welcomeStage">
-              <Sculpture />
-              <div className="cp-slot" id="draftSlot">{children}</div>
-            </div>}
-          </div>
-        </main>
-      </div>
-      <Statusbar />
-    </div>
+    <WindowLayout collapsed={collapsed} statusbar={<Statusbar />}
+      titlebar={<Titlebar home={() => { dismissNarrowSidebar(); useWorkbench.getState().open(); }}
+        toggle={flipSidebar} search={() => show('search')} />}
+      sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
+        addWorkspace={() => { dismissNarrowSidebar(); void useWorkbench.getState().pickDirectory('new'); }} settings={() => show('general')}
+        go={(id, fromKeyboard) => {
+          dismissNarrowSidebar();
+          useWorkbench.getState().open(id);
+          if (fromKeyboard) requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
+        }} />}>
+      <main className="main-stage m2-main" id="mainStage" onPointerDown={dismissNarrowSidebar}>
+        <div className="stage-body" id="stageBody">
+          {active ? children : <div className="welcome-stage" id="welcomeStage">
+            <Sculpture />
+            <div className="cp-slot" id="draftSlot">{children}</div>
+          </div>}
+        </div>
+      </main>
+    </WindowLayout>
     <div id="hoverCardLayer" ref={setHoverLayer} />
     <div id="actionMenuLayer" ref={setMenuLayer} />
   </>;

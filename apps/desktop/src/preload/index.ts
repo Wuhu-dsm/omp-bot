@@ -38,6 +38,10 @@ const desktop: Desktop = {
     repository: cwd => call('workspace:repository', cwd),
     resources: () => call('workspace:resources'),
     filePath: file => webUtils.getPathForFile(file),
+    previewFile: target => call('workspace:previewFile', target),
+    openInBrowser: target => call('workspace:openInBrowser', target),
+    mountPage: (html, target) => call('workspace:mountPage', html, target),
+    releasePage: url => call('workspace:releasePage', url),
   },
   prefs: {
     get: () => call('prefs:get'), update: patch => call('prefs:update', patch),

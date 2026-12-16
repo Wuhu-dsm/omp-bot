@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, X } from 'lucide-react';
+import { Check, Copy, Link2, X } from 'lucide-react';
 import { Dialog, Tooltip } from '../ui';
 
 interface CopyProps {
@@ -38,7 +38,7 @@ export function CopyButton({ label, text, className, kind, showLabel }: CopyProp
     <Tooltip text={name}>
       <button ref={trigger} type="button" className={className} data-copy={kind}
         data-feedback={copied ? 'ok' : undefined} aria-label={name} onClick={copy}>
-        {copied ? <Check size={15} /> : <Copy size={15} />}{showLabel && name}
+        {copied ? <Check size={15} /> : kind === 'path' ? <Link2 size={15} /> : <Copy size={15} />}{showLabel && name}
       </button>
     </Tooltip>
     {copied && <span className="stream-notice" role="status">已复制</span>}

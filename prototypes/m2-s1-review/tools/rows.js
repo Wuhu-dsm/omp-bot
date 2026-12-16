@@ -9,6 +9,27 @@ window.toolRows = (() => {
     eval: ['正在执行', '已执行', '已执行'],
   };
   const activity = '<span class="tool-activity" aria-hidden="true"></span>';
+  /** 读取句子本身是预览入口，目标和结果分开排版。 */
+  function readRow(row, file, show) {
+    const info = fileInfo(file.path);
+    const mark = file.directory ? icon('folder', 16) : file.web ? icon('panels', 16) : info.mark;
+    const ranges = file.ranges || [[file.from, file.to]];
+    const suffix = file.directory ? '' : file.suffix || `的第 ${ranges.map(([a,b]) => a === b ? a : a + '–' + b).join('、')} 行`;
+    const title = file.path + (file.note ? ' · ' + file.note : '');
+    row.innerHTML = `<div class="tool-file-row"><button class="tool-file tool-read" title="${escape(title)}">
+      ${mark}<span class="tool-verb"></span><span class="tool-name">${escape(file.short || info.name)}</span>
+      <span class="tool-range"></span></button>${activity}</div>`;
+    const target = row.querySelector('button');
+    target.onclick = () => show(file, 'file', target);
+    return { state(status) {
+      target.disabled = status === 'running';
+      if (status !== 'done') return;
+      row.querySelector('.tool-verb').textContent = file.directory ? '浏览了目录' : file.note && file.suffix === '的代码结构'
+        ? '浏览了' : file.web || file.result ? '查看了' : '读取了';
+      row.querySelector('.tool-range').textContent = suffix;
+    } };
+  }
+
   function fileRow(row, file, show) {
     const { name, mark, language } = fileInfo(file.path);
     const path = escape(file.path);
@@ -123,7 +144,7 @@ window.toolRows = (() => {
           exit.replaceChildren();
           open(false);
         } else {
-          const label = Number.isInteger(result.exitCode) ? 'Exit ' + result.exitCode : failed ? '失败' : '成功';
+          const label = Number.isInteger(result.exitCode) ? (failed ? '失败，' : '') + '退出码 ' + result.exitCode : failed ? '失败' : '成功';
           exit.setAttribute('aria-label', (failed ? '失败' : '成功') + (Number.isInteger(result.exitCode) ? '，' + label : ''));
           exit.innerHTML = icon(failed ? 'failed' : 'check', 15) + label;
           if (failed && revealError) open(true);
@@ -143,7 +164,8 @@ window.toolRows = (() => {
     row.className = 'tool-row stream-fold';
     row.dataset.call = event.toolCallId;
     row.dataset.tool = event.toolName;
-    const view = event.payload.file ? fileRow(row, event.payload.file, show) : commandRow(row, event);
+    const view = event.toolName === 'read' && parent.classList.contains('mixed-list') ? readRow(row, event.payload.file, show)
+      : event.payload.file ? fileRow(row, event.payload.file, show) : commandRow(row, event);
     const verb = row.querySelector('.tool-verb');
     const labels = verbs[event.toolName];
     function state(name, payload, at, revealError) {

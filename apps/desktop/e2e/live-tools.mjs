@@ -42,8 +42,14 @@ function checkStart(events, step) {
   const calls = terminalType(events, 'tool_start');
   requireCheck(calls.length === 1, '本轮必须有且只有一次实际工具调用');
   const call = calls[0];
+  let args = call.event.payload;
+  if (step.name === 'read') {
+    const { read, ...params } = args;
+    requireCheck(read?.source === 'file' && read.target === params.path && !read.result, '读取开始事件的来源并非指定文件');
+    args = params;
+  }
   requireCheck(call.event.toolName === step.name && typeof call.event.toolCallId === 'string'
-    && /^[a-z0-9._:-]{1,128}$/i.test(call.event.toolCallId) && step.check(call.event.payload),
+    && /^[a-z0-9._:-]{1,128}$/i.test(call.event.toolCallId) && step.check(args),
     '实际工具名或参数在本次验收白名单之外');
   return call;
 }
@@ -154,7 +160,7 @@ async function exercise(win, step, state, proof, shot) {
     proof.steps.push(record);
     await shot(`${step.id}-request`);
     if (step.approval === 'pending') {
-      requireCheck(await card.isVisible(), '关窗前审批请求已经消失');
+      requireCheck(await card.isVisible(), '退出前审批请求已经消失');
       record.outcome = 'pending-at-close';
       return tab.sessionPath;
     }
@@ -241,8 +247,8 @@ async function main() {
       path = await exercise(win, step, { workspace, agent, expected }, proof, shot);
     }
     requireCheck(terminalType(win.events, 'tool_start').length === fixture.steps.length
-      && terminalType(win.events, 'tool_end').length === fixture.steps.length - 1, '关窗前工具调用总量不符');
-    phase = '在实际审批未决时关窗';
+      && terminalType(win.events, 'tool_end').length === fixture.steps.length - 1, '退出前工具调用总量不符');
+    phase = '在实际审批未决时退出应用';
     const workers = win.pids.size;
     requireCheck(workers > 0, '没有记录到真实 Worker');
     await win.close();

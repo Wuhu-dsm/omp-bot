@@ -44,13 +44,10 @@ function extractContentText(content: unknown, separator = "\n"): string {
   }
   const parts: string[] = [];
   for (const item of content) {
-    if (
-      item &&
-      typeof item === "object" &&
-      (item as { type?: unknown }).type === "text" &&
-      typeof (item as { text?: unknown }).text === "string"
-    ) {
-      parts.push((item as { text: string }).text);
+    if (item?.type === "text" && typeof item.text === "string") parts.push(item.text);
+    // 只有 SDK 明示面向用户的叙述属于正文，摘要、模型思考和签名都不进入冷历史。
+    else if (!separator && item?.type === "thinking" && item.narration === true && typeof item.thinking === "string") {
+      parts.push(item.thinking);
     }
   }
   return parts.join(separator);
@@ -65,7 +62,9 @@ function parseSessionHeaderChunk(
 ): ColdSessionSummary | null {
   const lines = chunkText.split(/\r?\n/);
   let slotTitle = "";
+  let slotUpdatedAt = 0;
   let latestTitleChange = "";
+  let titleChangedAt = 0;
   let firstQuestion = "";
   let header: {
     id?: string;
@@ -77,9 +76,7 @@ function parseSessionHeaderChunk(
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line) {
-      continue;
-    }
+    if (!line) continue;
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(line) as Record<string, unknown>;
@@ -94,6 +91,7 @@ function parseSessionHeaderChunk(
       if (msg?.role === "user") firstQuestion = extractContentText(msg.content).trim().split("\n")[0].slice(0, 80);
     } else if (type === "title" && typeof parsed.title === "string") {
       slotTitle = parsed.title.trim();
+      slotUpdatedAt = typeof parsed.updatedAt === "string" ? Date.parse(parsed.updatedAt) || 0 : 0;
     } else if (type === "session" && !header) {
       header = {
         id: typeof parsed.id === "string" ? parsed.id : undefined,
@@ -105,19 +103,15 @@ function parseSessionHeaderChunk(
       };
     } else if (type === "title_change" && typeof parsed.title === "string") {
       latestTitleChange = parsed.title.trim();
+      titleChangedAt = typeof parsed.timestamp === "string" ? Date.parse(parsed.timestamp) || 0 : 0;
     }
   }
 
-  if (!header?.id || !header.cwd) {
-    return null;
-  }
+  if (!header?.id || !header.cwd) return null;
 
-  const title =
-    latestTitleChange ||
-    slotTitle ||
-    header.title ||
-    firstQuestion ||
-    path.basename(sessionPath, ".jsonl");
+  // 固定槽随改名更新；较新的日志条目可能位于头部读取窗口之外。
+  const title = (slotUpdatedAt > titleChangedAt && slotTitle) || latestTitleChange || slotTitle ||
+    header.title || firstQuestion || path.basename(sessionPath, ".jsonl");
 
   return {
     sessionId: header.id,

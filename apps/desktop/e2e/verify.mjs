@@ -83,7 +83,8 @@ async function real(win) {
     if (turn?.dataset.stage !== 'answer') return;
     const prose = turn.querySelector('.stream-prose h2')?.closest('.stream-prose');
     if (!prose?.innerText.includes('probe.txt') || getComputedStyle(prose).opacity !== '1') return;
-    if (turn.querySelector('.stream-footer, .stream-thinking, .stream-toggle, .stream-duration, .tool-row:not([inert])')) return;
+    if (turn.querySelector('.stream-footer, .stream-thinking, .stream-duration, .tool-row:not([inert])')) return;
+    if (!turn.querySelector('.mixed-title[aria-expanded=false]')?.innerText.includes('读取了 2 个文件')) return;
     return prose.innerText;
   }, undefined, { timeout: 120000 });
   // 在帧已采集、尚未编码写盘时检查终态。不能把截图传输和写盘耗时算到模型生成时间里。
@@ -114,7 +115,8 @@ async function real(win) {
   metrics = await page.locator('.stream-metrics').innerText();
   assert.equal(reads.length, 2);
   await page.locator('.stream-duration').click();
-  const buttons = page.locator('.tool-row[data-tool=read]:not([inert]) button.tool-file');
+  await page.locator('.mixed-title[aria-expanded=false]').filter({ hasText: '读取了 2 个文件' }).click();
+  const buttons = page.locator('.tool-row[data-tool=read]:visible button.tool-file');
   await buttons.nth(1).waitFor();
   assert.deepEqual(await buttons.locator('.tool-name').allTextContents(), files);
   await shot('tools');

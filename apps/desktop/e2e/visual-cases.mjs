@@ -1,8 +1,9 @@
 /** 由桌面真实键鼠与隔离 SDK 触发场景；HTTP 测试模型只固定文本及工具调用。 */
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { send, settled } from './desktop.mjs';
+import { visualToolCases } from './visual-tool-cases.mjs';
 
 const workbench = 'm2-s1-prototype/index.html';
 const review = 'm2-s1-review/index.html';
@@ -29,18 +30,6 @@ async function dismiss(page, selector) {
   await page.locator(selector).waitFor({ state: 'hidden' });
 }
 
-async function expand(page, selector) {
-  const button = page.locator(selector).first();
-  if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
-  assert.equal(await button.getAttribute('aria-expanded'), 'true');
-}
-
-async function viewTool(page, name, selector) {
-  const button = page.locator(`.tool-row[data-tool=${name}]:not([inert]) ${selector}`).first();
-  await button.click();
-  await page.locator('.pv-panel').waitFor();
-}
-
 async function assertRail(page, side) {
   const track = page.locator('.cp-track');
   await track.waitFor();
@@ -50,52 +39,6 @@ async function assertRail(page, side) {
     return t && k && Math.abs(Math.abs(k.left + k.width / 2 - t[side]) - t.height / 2) <= 1;
   }, side);
   assert.equal(await page.locator('#effortSlider').inputValue(), side === 'left' ? '0' : '3');
-}
-
-async function previewMode(page, narrow) {
-  await page.locator(narrow ? '.pv-panel.is-overlay' : '.pv-resize').waitFor();
-  assert.equal(await page.locator('.pv-panel').evaluate(node => node.classList.contains('is-overlay')), narrow);
-}
-
-async function execution(page, name, evidence) {
-  const selector = `.tool-row[data-tool=${name}]:not([inert])`;
-  const row = page.locator(selector).first();
-  await expand(page, `${selector} .tool-summary`);
-  await row.locator('.tool-output').filter({ hasText: evidence }).waitFor();
-  // 真实滚动展开后的工具详情，使窄窗也能看到整个表头。
-  await row.locator('.tool-toolbar').scrollIntoViewIfNeeded();
-}
-
-/** 复用原型文本和文件内容作为输入，路径和命令由夹具固定，原型中的脚本、命令一律不执行。 */
-async function examples(page, workspace) {
-  const data = await page.evaluate(() => {
-    const { original, edit, write, workspace, source, tests } = window.reviewSnapshots;
-    const lines = f => f.rows.map(row => row.code).join('\n');
-    const mixed = window.makeMixedSample(window.reviewSessions.find(s => s.id === 'mixed'));
-    const tools = window.makeToolSample();
-    return {
-      mixed: { question: mixed.question, messages: mixed.messages },
-      tools: { question: tools.question, messages: tools.messages },
-      original: lines(original), workspace: lines(workspace), source: lines(source), tests: lines(tests),
-      written: lines(write), before: lines({ rows: edit.rows.filter(row => row.op === '-') }),
-      after: lines({ rows: edit.rows.filter(row => row.op === '+') }),
-    };
-  });
-  await Promise.all(['src/workspace', 'docs', 'tests'].map(path => mkdir(join(workspace, path), { recursive: true })));
-  await Promise.all([
-    writeFile(join(workspace, 'src/workspace/path.ts'), data.original + '\n'),
-    writeFile(join(workspace, 'docs/workspace.md'), data.workspace + '\n'),
-    writeFile(join(workspace, 'cold-read.ts'), '\n'.repeat(356) + data.source + '\n'),
-    writeFile(join(workspace, 'cold-read.test.ts'), '\n'.repeat(78) + data.tests + '\n'),
-  ]);
-  return data;
-}
-
-async function freshChat(page) {
-  const button = page.locator('#newChatBtn');
-  if (!await button.isVisible()) await page.locator('#sidebarToggleBtn').click();
-  await button.click();
-  await page.locator('#welcomeInput').waitFor();
 }
 
 /** 截取九项评审和模型、权限、预览等子状态；每项均分别执行明暗和窄窗。 */
@@ -160,7 +103,6 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
     const { question, answer } = window.streamTurns.samples(window.reviewSessions[0])[0];
     return { question, answer };
   });
-  const sample = await examples(r, workspace);
   provider.queue.push({ parts: answer.split(/(?<=\n\n)/) });
   await send(p, prompt);
   await settled(p, 'read_text');
@@ -219,82 +161,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
     await dismiss(p, '.pool-panel');
   });
 
-  await freshChat(p);
-  const { mixed, tools, before, after, written } = sample;
-  provider.queue.push(
-    { parts: [mixed.messages[0]], tool: 'read', args: { path: 'cold-read.ts:358-372:raw' } },
-    { tool: 'read', args: { path: 'cold-read.test.ts:79-90:raw' } },
-    { parts: [mixed.messages[1]], tool: 'bash', args: { command: 'printf "visual-probe-ok\\n"' } },
-    { parts: [mixed.messages[2]] });
-  await send(p, mixed.question, 'button');
-  await settled(p, '仍可能读到旧正文');
-  await expand(p, '.stream-turn[data-latest] .stream-duration');
-  await matrix(`${review}#mixed`, async () => {
-    // 混合评审自带真实回放时钟。只运行一次公开回放，四组截图均在到达相同终态后采集。
-    await r.locator('.stream-turn[data-stage=done]').waitFor({ timeout: 30000 });
-    await expand(r, '.stream-duration');
-    await r.locator('.stream-scroll').press('Control+Home');
-    await p.locator('.stream-scroll').press('Control+Home');
-    await Promise.all([p, r].map(page => page.waitForFunction(() => document.querySelector('.stream-scroll').scrollTop === 0)));
-    for (const page of [r, p]) {
-      const turn = page === p ? latest(p) : r.locator('.stream-turn');
-      assert.ok(await turn.locator('.mixed-flow > .stream-prose').count() >= 2);
-      assert.equal(await turn.locator('.stream-footer').count(), 1);
-    }
-    await capture('04-mixed-flow');
-  }, { keepPrototype: true });
-
-  await freshChat(p);
-  provider.queue.push(
-    { parts: [tools.messages[0]], tool: 'read', args: { path: 'docs/workspace.md:7-11:raw' } },
-    { tool: 'read', args: { path: 'src/workspace/path.ts:3-6:raw' } },
-    { tool: 'eval', args: { language: 'js', code: 'print(21 * 2)', title: '计算乘积' } },
-    { tool: 'write', args: { path: 'tests/workspace-path.test.ts', content: written + '\n' } },
-    { parts: [tools.messages[1]], tool: 'edit', args: {
-      input: `@@:open src/workspace/path.ts\n@@:find\n${before}\n@@:rep\n${after}` } },
-    { tool: 'bash', args: { command: 'printf "visual-terminal-ok\\n"' } },
-    { parts: [tools.messages[2]] });
-  await send(p, tools.question, 'button');
-  await settled(p, '已修复根目录');
-  assert.equal(await readFile(join(workspace, 'src/workspace/path.ts'), 'utf8'), sample.original.replace(before, after) + '\n');
-  assert.equal(await readFile(join(workspace, 'tests/workspace-path.test.ts'), 'utf8'), written + '\n');
-  await expand(p, '.stream-turn[data-latest] .stream-duration');
-  await matrix(`${review}#tools`, async ({ narrow }) => {
-    await expand(r, '.stream-duration');
-    for (const page of [r, p]) {
-      await viewTool(page, 'read', '.tool-file');
-      await previewMode(page, narrow);
-      await page.locator('.pv-row[data-mark=focus]').first().waitFor();
-      assert.equal(await page.locator('.pv-row[data-mark=focus]').count(), 5);
-      assert.equal((await page.locator('.pv-path > div').innerText()).trim(), 'docs');
-    }
-    await p.locator('.pv-panel').getByText('Windows 根目录', { exact: false }).first().waitFor();
-    await capture('05-tools-file');
-    for (const page of [r, p]) {
-      await page.locator('.pv-close').click();
-      await viewTool(page, 'write', '.tool-changes');
-      await previewMode(page, narrow);
-      await page.locator('.pv-row[data-mark=add]').first().waitFor();
-    }
-    await p.locator('.pv-row[data-mark=add]').filter({ hasText: '保留盘符根目录' }).waitFor();
-    await capture('05-tools-diff');
-    for (const page of [r, p]) {
-      await page.locator('.pv-close').click();
-      await viewTool(page, 'edit', '.tool-changes');
-      await previewMode(page, narrow);
-      await page.locator('.pv-row[data-mark=remove]').first().waitFor();
-    }
-    await p.locator('.pv-row[data-mark=remove]').filter({ hasText: before.trim() }).waitFor();
-    await p.locator('.pv-row[data-mark=add]').filter({ hasText: 'return root + trimmed;' }).waitFor();
-    await capture('05-tools-edit');
-    for (const page of [r, p]) {
-      await page.locator('.pv-close').click();
-      await execution(page, 'bash', page === p ? 'visual-terminal-ok' : '项');
-    }
-    await capture('05-tools-terminal');
-    for (const page of [r, p]) await execution(page, 'eval', page === p ? '42' : '→');
-    await capture('05-tools-eval');
-  });
+  await visualToolCases({ product: p, prototype: r, matrix, capture, provider, workspace });
 
   await picker(p, 'permissionTrigger', '.cp-menu-permissions');
   await choose(p, 'always-ask-cached').click();

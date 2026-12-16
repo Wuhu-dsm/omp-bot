@@ -1,4 +1,5 @@
 /** 主进程和沙箱共享的最小可序列化接口。 */
+import type { FileTarget, LocalFile } from './local-file';
 import type { ModelSummary, SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
@@ -61,7 +62,7 @@ export interface Desktop {
   window: {
     /** 最小化。 */ minimize(): Promise<void>;
     /** 切换最大化。 */ toggleMaximize(): Promise<void>;
-    /** 请求优雅退出。 */ close(): Promise<void>;
+    /** 关闭到系统托盘，保留工作台和运行中的任务。 */ close(): Promise<void>;
     /** 查询最大化状态。 */ isMaximized(): Promise<boolean>;
     /** 监听窗口状态。 */ onMaximized(cb: (maximized: boolean) => void): () => void;
   };
@@ -81,6 +82,10 @@ export interface Desktop {
     /** 查询本机仓库，普通目录返回空。 */ repository(cwd: string): Promise<Repository | null>;
     /** 当前进程内存快照。 */ resources(): Promise<Resources>;
     /** 获取用户主动选取的附件路径。 */ filePath(file: File): string;
+    /** 打开本会话中出现的文件，不启动内核。 */ previewFile(target: FileTarget): Promise<LocalFile>;
+    /** 在默认浏览器中打开磁盘文件。 */ openInBrowser(target: FileTarget): Promise<void>;
+    /** 注册临时网页，历史快照不授予静态资源目录。 */ mountPage(html: string, target?: FileTarget): Promise<string>;
+    /** 撤销临时网页来源。 */ releasePage(url: string): Promise<void>;
   };
   /** 本机偏好。 */
   prefs: {

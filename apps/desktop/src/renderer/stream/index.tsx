@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { observeElementRect, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowLeft } from 'lucide-react';
 import type { Chat, Turn } from '../model';
 import { useWorkbench } from '../store';
-import { TurnView, type TurnViewState } from './turn';
+import { TurnView } from './turn';
+import type { TurnViewState } from './tool-group';
 import './stream.css';
 
 export { FilePreview } from './file-preview';
@@ -33,6 +34,12 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const virtual = useVirtualizer<HTMLDivElement, HTMLDivElement, string>({
     count: turns.length,
     getScrollElement: () => scroll.current,
+    // 审批卡会先挤小视口，再改变行高。按挤压前的跟随状态对齐，避免把布局变化当成手动上滚。
+    observeElementRect: (list, update) => observeElementRect(list, rect => {
+      const follow = saved.follow && list.scrollRect && list.scrollRect.height !== rect.height;
+      update(rect);
+      if (follow) list.scrollToEnd();
+    }),
     getItemKey: itemKey,
     estimateSize: () => 320,
     overscan: 3,
@@ -67,13 +74,14 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   function remember(turn: Turn) {
     let view = saved.turns.get(turn.id);
     if (!view) {
-      view = { historyOpen: false, workOpen: true, disclosures: new Map(), live: turn.ended === undefined };
+      view = { historyOpen: false, groups: new Map(), offsets: new Map(), disclosures: new Map(), live: turn.ended === undefined };
       saved.turns.set(turn.id, view);
     }
     return view;
   }
 
   const toBottom = () => {
+    saved.follow = true;
     virtual.scrollToEnd();
     setPinned(true);
   };
@@ -90,7 +98,10 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
       }}
       onScroll={event => {
         const area = event.currentTarget;
-        setPinned(area.scrollHeight - area.scrollTop - area.clientHeight <= endThreshold);
+        // Chromium 可能先交付旧滚动的回执，再通知视口变高或变矮。此时不能用新高度取消跟随。
+        if (saved.follow && virtual.scrollRect?.height !== area.offsetHeight) return;
+        saved.follow = area.scrollHeight - area.scrollTop - area.clientHeight <= endThreshold;
+        setPinned(saved.follow);
       }}>
       {turns.length ? <div className="stream-column desktop-stream-virtual" style={{ height: virtual.getTotalSize() }}>
         {items.map(item => {

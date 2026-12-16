@@ -43,5 +43,8 @@ window.reviewTimeline = (question, messages, usage) => {
     events.sort((a, b) => a.at - b.at);
     return { question, answer: messages.join('\n\n'), messages, events, seconds: at / 1000, ...usage };
   }
-  return { message, tool, endTurn, finish };
+  function think(at, text, heading) {
+    event(at, 'message_delta', { role: 'assistant', deltaKind: 'thinking', text, heading });
+  }
+  return { message, tool, think, endTurn, finish };
 };

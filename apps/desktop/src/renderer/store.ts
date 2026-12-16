@@ -34,8 +34,17 @@ export async function boot(client: Desktop) {
   const narrow = matchMedia('(max-width: 850px)');
   useWorkbench = create<Workbench>()((set, get) => {
     const find = (id = get().active) => get().chats.find(c => c.id === id)!;
+    // 首发握手或未发送的分支尚无历史路径，改名等路径绑定后再写入偏好。
+    const pendingTitles = new Map<string, string>();
     function change(id: string, patch: Partial<Chat>) {
       set(s => ({ chats: s.chats.map(c => c.id === id ? { ...c, ...patch } : c) }));
+      if (patch.path) {
+        const title = pendingTitles.get(id);
+        if (title) {
+          pendingTitles.delete(id);
+          void save({ titles: { ...get().prefs.titles, [patch.path]: title } });
+        }
+      }
     }
     let saving = 0;
     async function save(patch: Partial<Omit<Preferences, 'workspaces'>>) {
@@ -50,7 +59,11 @@ export async function boot(client: Desktop) {
         message.error(saveError);
       }
     }
-    const runtime = createRuntime(client, get, change, models => set({ models }));
+    const runtime = createRuntime(client, get, change, models => set({ models }), (id, title) => {
+      const chat = find(id);
+      if (pendingTitles.has(id) || (chat.path && get().prefs.titles[chat.path])) return;
+      change(id, { title });
+    });
     // 只暂存未发送的内容，不创建空会话，也不把附件带到另一个入口。
     const drafts = new Map<string, Draft>();
     const hasContent = (draft: Draft) => Boolean(draft.text || draft.files.length);
@@ -137,11 +150,14 @@ export async function boot(client: Desktop) {
           for (const item of get().chats) {
             if (item.id !== id) chats.push(item.source === id ? { ...item, source: undefined } : item);
           }
+          pendingTitles.delete(id);
           set({ chats });
           if (path) await save({ hidden: [...prefs.hidden, path] });
         } else if (action === 'rename' && title?.trim()) {
-          change(id, { title: title.trim() });
-          if (path) await save({ titles: { ...prefs.titles, [path]: title.trim() } });
+          const name = title.trim();
+          change(id, { title: name });
+          if (path) await save({ titles: { ...prefs.titles, [path]: name } });
+          else pendingTitles.set(id, name);
         } else if (action === 'pin') {
           change(id, { pinned: !chat.pinned });
           if (path) await save({ pinned: chat.pinned ? prefs.pinned.filter(p => p !== path) : [path, ...prefs.pinned] });

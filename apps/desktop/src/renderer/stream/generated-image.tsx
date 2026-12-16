@@ -4,7 +4,7 @@ import { CircleAlert, Clock3, Download, ImageIcon, Maximize2 } from 'lucide-reac
 import type { Tool } from '../model';
 import { useWorkbench } from '../store';
 import { message, Tooltip } from '../components/ui';
-import { openToolPreview } from './preview-origin';
+import { openFilePreview } from './preview-origin';
 import { useSnapshotImage } from './read-result';
 import { arg, elapsed } from './tool-data';
 import './generated-image.css';
@@ -50,7 +50,7 @@ function Result({ image, chatId, index, reveal }: {
   if (!src) return <div className="image-unavailable" role="status">{src === null ? '图片快照不可用' : '正在加载图片…'}</div>;
   const path = `生成图片-${index}.${image.mimeType.slice(6)}`;
   function preview(anchor: HTMLButtonElement) {
-    openToolPreview({ chatId, diff: false, snapshot: { path, text: '', image, result: true, generatedSrc: src! } }, anchor);
+    openFilePreview({ chatId, diff: false, snapshot: { path, text: '', image, result: true, generatedSrc: src! } }, anchor);
   }
   return <div className="image-result" data-reveal={reveal || undefined}>
     <button type="button" className="image-open" aria-label={`预览${path}`} onClick={e => preview(e.currentTarget)}>

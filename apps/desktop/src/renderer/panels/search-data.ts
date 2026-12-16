@@ -114,6 +114,7 @@ export function indexFiles(chats: readonly Chat[]): FileRecord[] {
       for (const block of turn.blocks) {
         if (block.kind !== 'tool' || !block.tool.snapshot) continue;
         const snapshot = block.tool.snapshot;
+        if (snapshot.failed || (snapshot.read && snapshot.read.source !== 'file')) continue;
         const path = snapshot.path.replaceAll('\\', '/');
         const absolute = /^(?:\/|[a-z]:)/i.test(path);
         const absolutePath = chat.cwd && !absolute ? `${chat.cwd.replace(/[\\/]$/, '')}/${path.replace(/^\.\//, '')}` : path;

@@ -1,13 +1,23 @@
+/** 工具摘要只用脱敏后的短意图，原始执行参数留在单次详情。 */
 import { diffLines, type Change } from 'diff';
 import type { Snapshot, Tool } from '../model';
+import { readTarget } from './read-target';
 
 const labels = {
-  read: ['正在读取', '已读取', '读取失败'],
-  write: ['正在写入', '已写入', '写入失败'],
-  edit: ['正在编辑', '已编辑', '编辑失败'],
-  bash: ['正在运行', '已运行', '运行失败'],
-  eval: ['正在执行', '已执行', '执行失败'],
+  read: ['正在读取', '已读取', '读取失败', ''],
+  write: ['正在写入', '已写入', '写入失败', ''],
+  edit: ['正在编辑', '已编辑', '编辑失败', ''],
+  bash: ['正在运行', '已运行', '运行失败', '终端命令'],
+  eval: ['正在执行', '已执行', '执行失败', '代码'],
+  grep: ['正在搜索', '已搜索', '搜索失败', '内容'],
+  find: ['正在查找', '已查找', '查找失败', '文件'],
+  ls: ['正在浏览', '已浏览', '浏览失败', '目录'],
+  ask: ['正在提问', '已提问', '提问失败', '用户问答'],
+  todo: ['正在更新', '已更新', '更新失败', '任务清单'],
+  generate_image: ['正在生成', '已生成', '生成失败', '图片'],
 } as const;
+const fallback = ['正在执行', '已执行', '执行失败', '工具调用'] as const;
+const intentKeys = ['i', 'summary', 'title', 'description'];
 
 /** 从实际工具入参读取简短文本，不把缺失字段转换为空路径或伪输出。 */
 export function arg(tool: Tool, ...keys: string[]) {
@@ -18,26 +28,67 @@ export function arg(tool: Tool, ...keys: string[]) {
   return '';
 }
 
-/** 文件和命令使用同一组中文动作，保留未知工具的真实名称。 */
-export function toolInfo(tool: Tool) {
+/** 只接受单行简短中文意图；不把命令、代码或其余入参当标题。 */
+export function safeIntent(tool: Tool): string | undefined {
+  function eligible(value: string | undefined) {
+    const text = value?.trim();
+    if (!text || text.length > 40 || !/^[\p{Script=Han}][\p{Script=Han}a-z\d ，、（）·]*$/iu.test(text)) return;
+    for (const key in tool.args) {
+      const argument = tool.args[key];
+      if (intentKeys.includes(key) || typeof argument !== 'string') continue;
+      if (key === 'command' || key === 'code' ? argument.includes(text) : argument.trim() === text) return;
+    }
+    return text;
+  }
+  const intent = eligible(tool.intent);
+  if (intent) return intent;
+  for (const key of intentKeys) {
+    const intent = eligible(arg(tool, key));
+    if (intent) return intent;
+  }
+}
+
+/** 同时反映调用结果与整轮是否仍在运行。 */
+export type ToolRowStatus = 'running' | 'unfinished' | 'error' | 'done';
+
+export interface ToolInfo {
+  /** 规范化的工具名。 */ name: string;
+  /** 当次调用状态，不含轮次信息。 */ state: Tool['status'];
+  /** 对应状态的中文动作。 */ verb: string;
+  /** 当次调用留存的目标路径。 */ path: string;
+  /** 当次调用留存的命令或代码，只在详情显示。 */ input: string;
+  /** 安全意图或中文工具标题。 */ detail: string;
+}
+
+/** 保留单次调用的真实入参、状态和安全标题，退出码非零也属于失败。 */
+export function toolInfo(tool: Tool): ToolInfo {
   const name = tool.name.toLowerCase();
-  const state = tool.status === 'success' && tool.exitCode !== undefined && tool.exitCode !== 0 ? 'error' : tool.status;
+  const invalid = tool.snapshot?.failed || (tool.read ?? tool.snapshot?.read)?.result === 'error'
+    || (tool.exitCode !== undefined && tool.exitCode !== 0);
+  const state = tool.status === 'success' && invalid ? 'error' : tool.status;
   const index = state === 'running' ? 0 : state === 'success' ? 1 : 2;
-  const verb = Object.hasOwn(labels, name) ? labels[name as keyof typeof labels][index]
-    : ['正在执行', '已执行', '执行失败'][index];
-  const path = tool.snapshot?.path ?? arg(tool, 'path', 'file_path', 'filePath');
+  const words = Object.hasOwn(labels, name) ? labels[name as keyof typeof labels] : fallback;
+  const path = name === 'read' ? readTarget(tool) : tool.snapshot?.path ?? arg(tool, 'path', 'file_path', 'filePath');
   const input = name === 'bash' ? arg(tool, 'command') : name === 'eval' ? arg(tool, 'code') : '';
-  const detail = name === 'read' || name === 'write' || name === 'edit' ? path
-    : arg(tool, 'summary', 'title', 'description') || input.split('\n', 1)[0];
-  return { name, state, verb, path, input, detail: detail || tool.name };
+  const detail = name === 'read' || name === 'write' || name === 'edit' ? path || '文件'
+    : safeIntent(tool) ?? words[3];
+  return { name, state, verb: words[index], path, input, detail };
 }
 
 /** 文件行、悬停说明和右侧预览共用同一份读取原因，不从文件名或当前磁盘反推。 */
-export function readRangeHint(issue: Snapshot['rangeIssue']) {
-  if (!issue) return;
-  if (issue === 'summary') return { label: '仅摘要', detail: '本次只返回了摘要，无法定位原文行号。' };
-  if (issue === 'unverified') return { label: '行号未核实', detail: '未能核对原文，无法定位行号。' };
-  return { label: '超出快照上限', detail: `文件超过 ${issue.limitBytes / 1024} KiB，未保存全文，无法定位行号。` };
+export function readRangeHint(issue: Snapshot['rangeIssue'], read?: Snapshot['read']): { /** 本次返回的说明。 */ detail: string } | undefined {
+  const truncated = read?.truncated ? '本次返回的内容已截断。' : '';
+  if (issue === 'summary' || read?.result === 'structure' || read?.result === 'code') {
+    const segments = read?.elidedSpans;
+    const lines = read?.elidedLines;
+    const omitted = segments !== undefined && lines !== undefined ? `，省略了 ${segments} 段，共 ${lines} 行`
+      : segments !== undefined ? `，省略了 ${segments} 段`
+      : lines !== undefined ? `，省略了 ${lines} 行` : '';
+    return { detail: `本次返回结构概览${omitted}。${truncated}` };
+  }
+  if (issue === 'unverified') return { detail: `未能核对原文，无法定位行号。${truncated}` };
+  if (issue) return { detail: `文件超过 ${issue.limitBytes / 1024} KiB，未保存全文，无法定位行号。${truncated}` };
+  if (truncated) return { detail: truncated };
 }
 
 /** 计时始终由事件真实时间戳计算。 */

@@ -9,8 +9,8 @@ window.reviewSessions = [
     body: "已修复根目录无法打开的问题。4 项工作区路径回归测试全部通过。",
   },
   {
-    id: "mixed", title: "验证搜索缓存失效条件", project: "omp-bot", updated: "5 分钟", status: "asleep",
-    body: "我先对照搜索实现和现有测试，确认什么时候需要重新读取会话正文。",
+    id: "mixed", title: "检查盘符根目录识别", project: "omp-bot", updated: "5 分钟", status: "asleep",
+    body: "检查工作区路径处理，修复盘符根目录打不开的问题，再跑一下回归测试。",
   },
   {
     id: "sync", title: "核对跨端同步进度", project: "notes-desktop", updated: "6 分钟", status: "running", pid: 16012,

@@ -38,6 +38,13 @@
 }
 .desktop-chat { display: flex; position: relative; width: 100%; height: 100%; min-height: 0; }
 .desktop-chat .m2-chat-layout { min-width: 0; flex: 1; }
+/* 会话和工具预览用主画布底色，不继承欢迎页的面板色。 */
+html[data-theme=dark] .desktop-chat { --surface-canvas: var(--stream-canvas); }
+/* 正文与输入区共用一层曜石遮罩，让深色会话里的月面柔和可见；静态首帧同样透出。 */
+html[data-theme=dark] .desktop-chat .m2-chat-layout {
+  background-color: color-mix(in srgb, var(--surface-canvas) 55%, transparent);
+}
+html[data-theme=dark] .desktop-chat .desktop-stream { background-color: transparent; }
 .desktop-error { color: var(--status-error); font-size: var(--text-sm); margin: 8px auto; }
 .desktop-tip, [data-sonner-toaster] [data-sonner-toast].desktop-message {
   z-index: 200; color: var(--popover-foreground); background: var(--popover);

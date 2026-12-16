@@ -1,3 +1,5 @@
+import type { ReadFacts } from "./read.ts";
+
 /** 协议版本号，用于宿主与 Worker 握手协商。 */
 export const PROTOCOL_VERSION = 1;
 
@@ -198,6 +200,7 @@ export type WorkerEventType =
   | "tool_end"
   | "turn_end"
   | "agent_end"
+  | "session_title"
   | "notice";
 
 /** 消息结束时的桌面展示内容。 */
@@ -219,20 +222,17 @@ export interface MessageEndPayload {
 
 /** 用于工具预览的只读文本快照。 */
 export interface ToolSnapshot {
-  /** 操作实际指向的文件路径。 */
-  path: string;
-  /** 读取时或改动后的内容。 */
-  text: string;
-  /** 改动前内容，新建文件为空字符串。 */
-  before?: string;
-  /** 本次实际读取的首行（从 1 开始）。 */
-  start?: number;
-  /** 本次实际读取的末行。 */
-  end?: number;
+  /** 操作实际指向的文件路径。 */ path: string;
+  /** 读取时或改动后的内容。 */ text: string;
+  /** 改动前内容，新建文件为空字符串。 */ before?: string;
+  /** 单段读取的首行（从 1 开始）。 */ start?: number;
+  /** 单段读取的末行。 */ end?: number;
 }
 
 /** 工具进度或结束事件的桌面展示内容。 */
 export interface ToolEventPayload {
+  /** 与磁盘授权分离的当次读取事实。 */
+  read?: ReadFacts;
   /** 用户未批准本次调用，工具没有执行。 */
   denied?: true;
   /** 当前可见的累计输出。 */
@@ -298,14 +298,14 @@ export const DESKTOP_TURN = "omp-bot.turn.v1";
 
 /** 实时事件帧体。 */
 export interface EventBody {
-  /** 事件类型标识。 */
-  type: WorkerEventType;
-  /** 消息角色或分类标签（如 assistant / toolResult）。 */
-  role?: string;
-  /** 正文增量（适用于 message_delta）。 */
-  delta?: string;
-  /** 增量通道类型；思考开始只发标记，不携带内容。 */
-  deltaKind?: "text" | "thinking";
+  /** 事件类型标识。 */ type: WorkerEventType;
+  /** 消息角色或分类标签（如 assistant / toolResult）。 */ role?: string;
+  /** 可见正文或思考增量；思考结束帧携带完整快照，不含签名和密文。 */ delta?: string;
+  /** 思考和参数生成仅作实时提示。 */ deltaKind?: "text" | "thinking" | "thinking_end" | "tool_call";
+  /** 当前消息内的公开思考块序号。 */ thinkingId?: number;
+  /** 仅 SDK 明示为真时才作为服务商摘要。 */ thinkingSummary?: boolean;
+  /** SDK 从工具参数 i 分离的脱敏意图，不属于执行参数。 */
+  intent?: string;
   /** 工具调用唯一 ID（适用于 tool_* 事件）。 */
   toolCallId?: string;
   /** 工具名称（适用于 tool_* 事件）。 */
@@ -316,7 +316,7 @@ export interface EventBody {
   isError?: boolean;
   /** 整轮结束时的持久化锚点、计时和上下文窗口。 */
   settlement?: TurnSettlement;
-  /** 附加提示文本（适用于 notice）。 */
+  /** 会话标题（session_title）或附加提示文本（notice）。 */
   message?: string;
 }
 

@@ -329,7 +329,8 @@ export class SessionProcessPool {
     if (slot.runtimeEpoch !== epoch) {
       return;
     }
-    slot.lastActiveAt = Date.now();
+    // 拟题可以晚于对话结束，不应延长空闲内核的生命周期。
+    if (event.type !== "session_title") slot.lastActiveAt = Date.now();
     if (event.type === "agent_start") {
       slot.isStreaming = true;
     } else if (event.type === "agent_end") {

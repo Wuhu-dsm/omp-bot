@@ -68,8 +68,12 @@ export class PreviewImages {
     if (event.type !== 'tool_end' || event.isError) return;
     const payload = event.payload as ToolEventPayload | undefined;
     if (!payload || payload.denied) return;
-    if (event.toolName === 'read') this.grant(payload.image, false);
-    else if (event.toolName === 'generate_image' && Array.isArray(payload.generatedImages)) {
+    if (event.toolName === 'read') {
+      const { read } = payload;
+      // 图片引用与磁盘文件权限独立；批量的单张图不代表整个结果。
+      if (read?.source === 'batch' || read?.result === 'batch' || read?.result === 'error') return;
+      this.grant(payload.image, false);
+    } else if (event.toolName === 'generate_image' && Array.isArray(payload.generatedImages)) {
       for (const image of payload.generatedImages) this.grant(image, true);
     }
   }

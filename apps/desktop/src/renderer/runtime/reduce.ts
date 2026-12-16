@@ -36,7 +36,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
         }
         if (i === end) break;
         const message = entries[i];
-        if (message.text) {
+        if (message.text.trim()) {
           turn.blocks.push({ kind: message.role === 'user' ? 'user' : 'text', text: message.text });
           after++;
         }
@@ -57,7 +57,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
     const turn = turns.at(-1)!;
     if (entry.role === 'assistant') {
       turn.anchorId = entry.entryId;
-      if (entry.text) turn.blocks.push({ kind: 'text', text: entry.text });
+      if (entry.text.trim()) turn.blocks.push({ kind: 'text', text: entry.text });
       turn.error = entry.outcome === 'error' ? '模型请求失败' : entry.outcome === 'aborted' ? '已停止' : undefined;
       turn.ended = time;
       accumulate(turn, entry.usage);
@@ -77,33 +77,86 @@ export function reduceEvents(previous: Turn, events: EventBody[], now: number): 
   return turn;
 }
 
+/** 同一块末帧按快照替换；切到正文、参数或新块后不接受旧块迟到的内容。 */
+function updateThought(turn: Turn, event: EventBody, now: number) {
+  const id = event.thinkingId;
+  const previous = turn.progress?.kind === 'thinking' ? turn.progress : undefined;
+  const prior = previous?.id === id && (id === undefined || turn.thinkingThrough === id) ? previous : undefined;
+  if (id !== undefined) {
+    if (turn.thinkingThrough !== undefined && id <= turn.thinkingThrough && (!prior || prior.ended !== undefined)) return;
+    turn.thinkingThrough = id;
+  }
+  const end = event.deltaKind === 'thinking_end';
+  const summary = event.thinkingSummary ?? prior?.summary;
+  const text = end ? event.delta ?? prior?.text ?? '' : (prior?.text ?? '') + (event.delta ?? '');
+  turn.progress = { kind: 'thinking', started: prior?.started ?? now, text,
+    ...(id !== undefined && { id }), ...(summary !== undefined && { summary }), ...(end && { ended: prior?.ended ?? now }) };
+}
+
+/** 记录当前消息在正文里的偏移，末帧可能补回没有发送增量的叙述。 */
+function appendDelta(turn: Turn, text: string) {
+  const blocks = turn.blocks;
+  const last = blocks.at(-1);
+  if (/\S/.test(text)) turn.progress = undefined;
+  if (last?.kind === 'text') {
+    if (turn.messageBlock === undefined) turn.messageOffset = last.text.length;
+    blocks[blocks.length - 1] = { kind: 'text', text: last.text + text };
+  } else {
+    turn.messageOffset = 0;
+    blocks.push({ kind: 'text', text });
+  }
+  turn.messageBlock = blocks.length - 1;
+}
+
+function finishText(turn: Turn, text?: string) {
+  const index = turn.messageBlock;
+  if (text?.trim()) {
+    const block = index === undefined ? undefined : turn.blocks[index];
+    if (index !== undefined && block?.kind === 'text') {
+      const offset = turn.messageOffset ?? 0;
+      const shown = block.text.slice(offset);
+      if (text !== shown && text.length >= shown.length) {
+        turn.blocks[index] = { kind: 'text', text: block.text.slice(0, offset) + text };
+        turn.progress = undefined;
+      }
+    } else {
+      turn.progress = undefined;
+      turn.blocks.push({ kind: 'text', text });
+    }
+  }
+  turn.messageBlock = turn.messageOffset = undefined;
+}
+
 /** 仅操作本次新建的块数组，实时更新与历史回放共用工具终态规则。 */
 function applyEvent(turn: Turn, event: EventBody, now: number) {
     const blocks = turn.blocks;
     const data = event.payload as Payload | undefined;
-    const last = blocks.at(-1);
     switch (event.type) {
+      case 'turn_start':
+        turn.progress ??= { kind: 'waiting' };
+        break;
+      case 'message_start':
+        // 新消息可以复用块序号；没有新进展时保留上一段的标题。
+        if (event.role === 'assistant') turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
+        break;
       case 'message_delta':
-        if (event.deltaKind === 'thinking') {
-          turn.thinking ??= now;
-        } else if (event.delta) {
-          turn.thinking = undefined;
-          if (last?.kind === 'text') blocks[blocks.length - 1] = { kind: 'text', text: last.text + event.delta };
-          else blocks.push({ kind: 'text', text: event.delta });
-        }
+        if (event.deltaKind === 'thinking' || event.deltaKind === 'thinking_end') updateThought(turn, event, now);
+        else if (event.deltaKind === 'tool_call') turn.progress = { kind: 'tool', name: event.toolName };
+        else if (event.delta) appendDelta(turn, event.delta);
         break;
       case 'message_end':
         if (event.role !== 'assistant') break;
-        turn.thinking = undefined;
-        if (data?.text && last?.kind !== 'text') blocks.push({ kind: 'text', text: data.text });
+        finishText(turn, data?.text);
+        if (data?.error) turn.progress = undefined;
         // 同一轮重试可能成功，终态以最新一次模型消息为准。
         turn.error = data?.error;
         accumulate(turn, data?.usage);
         break;
       case 'tool_start':
-        turn.thinking = undefined;
-        blocks.push({ kind: 'tool', tool: { id: event.toolCallId!, name: event.toolName!,
-          args: (event.payload ?? {}) as Record<string, unknown>, output: '', started: now, status: 'running' } });
+        turn.progress = undefined;
+        blocks.push({ kind: 'tool', tool: { id: event.toolCallId!, name: event.toolName!, intent: event.intent,
+          args: (event.payload ?? {}) as Record<string, unknown>, read: event.toolName === 'read' ? data?.read : undefined,
+          output: '', started: now, status: 'running' } });
         break;
       case 'tool_update':
       case 'tool_end': {
@@ -113,6 +166,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         if (data?.denied) {
           // 未执行的调用只有审批记录，不额外生成一条“执行失败”。
           blocks.splice(index, 1);
+          if (turn.messageBlock !== undefined && turn.messageBlock > index) turn.messageBlock--;
           break;
         }
         const tool = { ...block.tool };
@@ -121,19 +175,24 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         if (data?.snapshot) tool.snapshot = data.snapshot;
         if (data?.exitCode !== undefined) tool.exitCode = data.exitCode;
         if (event.type === 'tool_end') {
-          tool.status = event.isError ? 'error' : 'success';
+          tool.status = event.isError || (tool.exitCode !== undefined && tool.exitCode !== 0) ? 'error' : 'success';
           tool.ended = now;
+          turn.completions = tool.completion = (turn.completions ?? 0) + 1;
           if (!event.isError && data?.generatedImages) tool.generatedImages = data.generatedImages;
           // 新旧记录均按同一入口打开。没有可核验的全文时只展示这次调用实际留下的结果。
-          if (!tool.snapshot && tool.name.toLowerCase() === 'read') {
-            const path = data?.readPath ?? tool.args.path ?? tool.args.file_path ?? tool.args.filePath;
-            if (typeof path === 'string' && path) {
-              tool.snapshot = { path, text: tool.output, result: true };
-              if (!event.isError) {
-                tool.snapshot.image = data?.image;
-                tool.snapshot.rangeIssue = data?.rangeIssue;
-              }
-            }
+          if (tool.name.toLowerCase() === 'read') {
+            const read = tool.read = data?.read ?? tool.read;
+            const path = read?.target ?? data?.readPath ?? tool.args.path ?? tool.args.file_path ?? tool.args.filePath;
+            const failed = tool.status === 'error';
+            const file = !failed && (!read || read.source === 'file');
+            const media = read?.result === 'image' || read?.result === 'imageInfo' || read?.result === 'audio' || read?.result === 'video';
+            const localPath = file ? tool.snapshot?.path ?? (media ? data?.readPath : undefined) : undefined;
+            if (tool.snapshot && file) tool.snapshot = { ...tool.snapshot, read, localPath };
+            else tool.snapshot = {
+              path: read?.targets ? '批量读取' : typeof path === 'string' ? path : '',
+              text: tool.output, result: true, read, localPath, failed: failed || undefined,
+              image: !failed && !read?.targets ? data?.image : undefined, rangeIssue: failed ? undefined : data?.rangeIssue,
+            };
           }
         }
         blocks[index] = { kind: 'tool', tool };
@@ -142,7 +201,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
       case 'agent_end':
         if (event.settlement) Object.assign(turn, event.settlement);
         else turn.ended = now;
-        turn.thinking = undefined;
+        turn.progress = turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
         break;
     }
 }

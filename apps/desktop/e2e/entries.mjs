@@ -14,6 +14,7 @@ const other = join(root, '对照项目');
 const agent = join(root, 'agent');
 const output = resolve(import.meta.dirname, '../../../out/m1-s1.1/entries');
 const attachment = join(workspace, '草稿.txt');
+const titles = { project: '项目目录整理', temporary: '阅读笔记汇总', recent: '本地分支核对', moved: '启动项目归档' };
 const tabs = page => page.evaluate(() => window.ompDesktop.host.listTabs());
 let provider;
 let scratch;
@@ -47,9 +48,10 @@ async function target(page, name) {
   else assert.equal(await page.locator('#branchTrigger').count(), 0);
 }
 
-async function submit(page, group, title, reply) {
+async function submit(page, group, question, reply, title) {
+  provider.titleQueue.push({ parts: [`<title>${title}</title>`] });
   provider.queue.push({ parts: [reply] });
-  await send(page, title);
+  await send(page, question);
   await settled(page, reply);
   const row = group.locator('[data-session-row][aria-current=true]');
   await row.getByText(title, { exact: true }).waitFor();
@@ -130,7 +132,7 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   await head.click();
   assert.deepEqual(await page.locator('#sidebarTree .m2-session-title').allInnerTexts(), ['离线对照'], '首发前只有原有冷历史');
   await head.click();
-  const projectTab = await submit(page, second, '整理项目目录', '目录整理完成');
+  const projectTab = await submit(page, second, '整理项目目录', '目录整理完成', titles.project);
   assert.equal(projectTab.cwd, other);
   assert.equal(await head.getAttribute('aria-expanded'), 'true');
 
@@ -140,20 +142,20 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   await target(page, '不选项目');
   await page.locator('#themeToggleBtn').click();
   await shot('temporary-light');
-  const temporary = await submit(page, group, '今天的阅读笔记', '已整理阅读笔记');
+  const temporary = await submit(page, group, '今天的阅读笔记', '已整理阅读笔记', titles.temporary);
   assert.ok(temporary.cwd.startsWith(join(root, 'profile', 'workspaces') + sep));
   scratch = temporary;
   const row = group.locator('[data-session-row]');
   await row.press('Alt+Shift+p');
   const pinned = page.locator('.m2-session-row.is-pinned');
-  await pinned.getByText('今天的阅读笔记').waitFor();
+  await pinned.getByText(titles.temporary).waitFor();
   assert.equal(await row.count(), 0);
   await pinned.press('Alt+Shift+p');
-  await row.getByText('今天的阅读笔记').waitFor();
+  await row.getByText(titles.temporary).waitFor();
   await top.click();
   await target(page, '对照项目');
   await projectHover(app, shot, second, 'recent-light');
-  const recent = await submit(page, second, '检查本地分支', '当前分支已核对');
+  const recent = await submit(page, second, '检查本地分支', '当前分支已核对', titles.recent);
   assert.equal(recent.cwd, other);
   assert.notEqual(recent.sessionPath, projectTab.sessionPath);
 
@@ -162,9 +164,9 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   await page.locator('#projectTrigger').click();
   await page.locator('.cp-list').getByText('启动项目', { exact: true }).click();
   assert.equal(await input.inputValue(), '发送前改选项目');
-  const moved = await submit(page, first, '发送前改选项目', '目标已切换');
+  const moved = await submit(page, first, '发送前改选项目', '目标已切换', titles.moved);
   assert.equal(moved.cwd, workspace);
-  await second.getByText('整理项目目录', { exact: true }).click();
+  await second.getByText(titles.project, { exact: true }).click();
   assert.equal(await page.locator('#chatInput').inputValue(), '项目中的后续问题');
   await row.click();
   await page.locator('.stream-prose').getByText('已整理阅读笔记').waitFor();
@@ -184,10 +186,10 @@ async function reopen({ page, shot }, { top, scratch: group, first, second }) {
   await top.click();
   await target(page, '对照项目');
   assert.deepEqual(await page.locator('.m2-proj-head').allInnerTexts(), ['启动项目', '对照项目']);
-  assert.deepEqual(await first.locator('.m2-session-title').allInnerTexts(), ['发送前改选项目']);
-  assert.deepEqual((await second.locator('.m2-session-title').allInnerTexts()).sort(), ['整理项目目录', '检查本地分支', '离线对照'].sort());
-  assert.deepEqual(await group.locator('.m2-session-title').allInnerTexts(), ['今天的阅读笔记']);
-  await group.getByText('今天的阅读笔记').click();
+  assert.deepEqual(await first.locator('.m2-session-title').allInnerTexts(), [titles.moved]);
+  assert.deepEqual((await second.locator('.m2-session-title').allInnerTexts()).sort(), [titles.project, titles.recent, '离线对照'].sort());
+  assert.deepEqual(await group.locator('.m2-session-title').allInnerTexts(), [titles.temporary]);
+  await group.getByText(titles.temporary).click();
   await page.locator('.stream-prose').getByText('已整理阅读笔记').waitFor();
   assert.deepEqual(await tabs(page), []);
   await page.locator('#themeToggleBtn').click();

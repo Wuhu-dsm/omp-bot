@@ -112,7 +112,7 @@ export async function inspectTurn(page, step, turn, record, shot) {
     }
     const text = pane.locator('.pv-code[data-mode="file"] .pv-row code').first();
     requireCheck(sameText(await text.innerText(), step.snapshot.text), '文件快照不是此调用时的原文');
-    if (step.name === 'read') requireCheck(await tool.locator('.tool-range').innerText() === '#L1', '读取快照未保留实际行范围');
+    if (step.name === 'read') requireCheck(await tool.locator('.tool-range').innerText() === '全文（1 行）', '未标明单行文件的全文覆盖');
     await shot(`${step.id}-snapshot`);
     await pane.getByRole('button', { name: '关闭预览' }).click();
   } else if (step.displayedOutput) {

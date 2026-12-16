@@ -72,8 +72,10 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
             role: "assistant",
             content: [
               { type: "text", text: "建议加入分布式**互" },
-              { type: "thinking", thinking: "不展示" },
-              { type: "text", text: "斥锁**避免击穿。\n" },
+              { type: "thinking", thinking: "不展示", summary: true },
+              { type: "redactedThinking", data: "私密" },
+              { type: "thinking", thinking: "斥锁**", narration: true, thinkingSignature: "签名" },
+              { type: "text", text: "避免击穿。\n" },
             ],
           },
         }),
@@ -122,6 +124,15 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
       expect(transcript[1]?.role).toBe("assistant");
       expect(transcript[1]?.text).toBe("建议加入分布式**互斥锁**避免击穿。\n");
       expect((await service.searchSessions("互斥锁"))[0]?.session.sessionId).toBe("sess-a");
+
+      // 日志增长超过头部读取窗口后，较新的固定槽仍应覆盖窗口内的旧改名。
+      const body = `${linesA.split("\n").slice(1).join("\n")}\n`;
+      const slot = JSON.stringify({ type: "title", v: 1, title: "归档风控复盘", updatedAt: "2026-12-15T01:08:00.000Z", pad: "" });
+      const largeMessage = JSON.stringify({ type: "message", message: { role: "assistant", content: "长".repeat(8000) } });
+      const renamed = JSON.stringify({ type: "title_change", title: "归档风控复盘", timestamp: "2026-12-15T01:08:00.000Z" });
+      await fs.writeFile(sessionA, `${slot}\n${body}${largeMessage}\n${renamed}\n`, "utf-8");
+      expect((await service.listSessions())[0]?.title).toBe("归档风控复盘");
+      expect((await service.searchSessions("风控"))[0]?.matchSource).toBe("metadata");
     } finally {
       await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     }

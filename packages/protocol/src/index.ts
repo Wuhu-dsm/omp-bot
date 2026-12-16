@@ -31,3 +31,4 @@ export {
   type WorkerEventType,
 } from "./types.ts";
 export { FrameDecoder, encodeFrame } from "./frame-codec.ts";
+export type { ReadFacts, ReadRange, ReadResult, ReadSource } from "./read.ts";

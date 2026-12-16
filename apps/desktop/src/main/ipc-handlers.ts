@@ -7,6 +7,10 @@ import type { Desktop, Preferences, Registration } from '../shared/desktop';
 import { coldModels, repository } from './catalog';
 import { openPreferences } from './preferences';
 import { PreviewImages } from './preview-images';
+import { recordReferences } from '../shared/file-reference';
+import { openInBrowser } from './file-browser';
+import { PreviewFiles } from './preview-files';
+import { installPages } from './preview-pages';
 import { sampleResources } from './resources';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
@@ -23,6 +27,8 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   const directories = new Set([process.cwd(), ...prefs.current.workspaces]);
   const sessions = new Map<string, string>();
   const images = new PreviewImages(agentDir);
+  const files = new PreviewFiles();
+  const pages = installPages(win);
   const awaiting = new Map<string, { tabId: string; epoch: number }>();
   // 无项目不是启动目录的别名。以应用数据目录中的独立子目录承接相对路径，退出不删用户文件。
   const scratch = join(app.getPath('userData'), 'workspaces');
@@ -83,6 +89,10 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         return repo;
       },
       resources: () => sampleResources(host.listTabs()),
+      previewFile: target => files.read(target),
+      openInBrowser: async target => openInBrowser((await files.locate(target)).path),
+      mountPage: async (html, target) => pages.mount(html, target ? (await files.locate(target)).path : undefined),
+      releasePage: async url => pages.release(url),
     },
     cold: {
       listSessions: async () => {
@@ -96,11 +106,17 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       searchSessions: async query => (await host.searchColdSessions(query, sessions.size))
         .map(hit => ({ ...hit, session: displayProject(hit.session) })),
       readTranscript: async path => {
-        if (!sessions.has(path)) throw new Error('该会话不在本地历史中');
+        const cwd = sessions.get(path);
+        if (!cwd) throw new Error('该会话不在本地历史中');
         const entries = await host.readColdTranscript(path);
+        const session = files.session(path, cwd);
         for (const entry of entries) {
+          if (entry.role === 'assistant') recordReferences(entry.text, session.paths);
           if (!entry.recording) continue;
-          for (const item of entry.recording.activities) if (item.event) images.record(item.event);
+          for (const item of entry.recording.activities) if (item.event) {
+            images.record(item.event);
+            session.record(item.event);
+          }
         }
         return entries;
       },
@@ -178,8 +194,13 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     } else if (event.kind === 'tab_status' || (event.kind === 'session_event' && event.event.type === 'agent_end')) {
       for (const [key, origin] of awaiting) if (origin.tabId === event.tabId) awaiting.delete(key);
     }
-    if (event.kind === 'tab_status' && event.tab.sessionPath) sessions.set(event.tab.sessionPath, event.tab.cwd);
-    if (event.kind === 'session_event') images.record(event.event);
+    if (event.kind === 'tab_status') {
+      if (event.tab.sessionPath) sessions.set(event.tab.sessionPath, event.tab.cwd);
+      files.session(event.tabId, event.tab.cwd, event.tab.sessionPath);
+    } else if (event.kind === 'session_event') {
+      images.record(event.event);
+      files.record(event.tabId, event.event);
+    }
     if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
   });
 }

@@ -1,12 +1,13 @@
 import { createContext, memo, useContext, type ComponentProps } from 'react';
 import { Streamdown, useIsCodeFenceIncomplete, type ExtraProps, type StreamdownProps } from 'streamdown';
 import { CopyButton } from './copy';
+import { localFileLinks, MarkdownFile } from './file-links';
 import { HighlightedText } from './syntax';
 import './markdown.css';
 
 const Streaming = createContext(false);
 const noRawHtml = { allowDangerousHtml: false };
-const noRehype: NonNullable<StreamdownProps['rehypePlugins']> = [];
+const filePlugins: NonNullable<StreamdownProps['rehypePlugins']> = [localFileLinks];
 
 /** Streamdown 解析围栏，复制只使用 AST 中的代码文本，不包含语言或装饰。 */
 function CodeFence({ node, children }: ComponentProps<'pre'> & ExtraProps) {
@@ -33,6 +34,7 @@ function CodeFence({ node, children }: ComponentProps<'pre'> & ExtraProps) {
 
 const components = {
   pre: CodeFence,
+  button: MarkdownFile,
   img: ({ alt }: ComponentProps<'img'>) => <span className="desktop-md-image">{alt || '图片'}</span>,
   a: ({ href, children, title }: ComponentProps<'a'>) => href && /^(https?:\/\/|mailto:)/i.test(href)
     ? <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
@@ -50,7 +52,7 @@ export const MarkdownBody = memo(function MarkdownBody({ text, streaming = false
   return <article className="stream-prose desktop-markdown">
     <Streaming.Provider value={streaming}>
       <Streamdown mode={live || streaming ? 'streaming' : 'static'} isAnimating={streaming}
-        parseIncompleteMarkdown={streaming} remarkRehypeOptions={noRawHtml} rehypePlugins={noRehype}
+        parseIncompleteMarkdown={streaming} remarkRehypeOptions={noRawHtml} rehypePlugins={filePlugins}
         skipHtml components={components} controls={false} lineNumbers={false} dir="auto">
         {text}
       </Streamdown>

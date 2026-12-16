@@ -94,7 +94,10 @@ window.mountToolPreview = (stage, position, rememberFile) => {
       reader.querySelector('.stream-scroll').focus({ preventScroll: true });
       return;
     }
-    const anchor = button.closest('[inert]') ? reader.querySelector('.stream-duration:not([hidden]), .stream-replay') : button;
+    const group = button.closest('.mixed-group');
+    const anchor = button.getClientRects().length && !button.closest('[inert]') ? button
+      : group && !group.hidden ? group.querySelector('.mixed-title')
+      : button.closest('.stream-turn')?.querySelector('.stream-duration:not([hidden])') || reader.querySelector('.stream-scroll');
     if (anchor?.isConnected && !anchor.hidden) {
       anchor.focus({ preventScroll: true });
       anchor.scrollIntoView({ block: 'nearest' });
@@ -110,14 +113,21 @@ window.mountToolPreview = (stage, position, rememberFile) => {
   /** 加减号和行号使用独立标记，复制内容由原始行生成。 */
   function renderCode(file, diff, language) {
     const view = panel.querySelector('.pv-code');
+    if (file.result !== undefined) {
+      view.textContent = file.result;
+      view.style.whiteSpace = 'pre-wrap';
+      view.style.padding = '16px';
+      return file.result;
+    }
+    const ranges = file.ranges || [[file.from, file.to]];
     const rows = file.rows.filter(r => diff || r.line);
     view.dataset.mode = diff ? 'diff' : 'file';
     const hasOld = diff && rows.some(r => r.oldLine);
     const lines = rows.map(({ code, line, oldLine, op }) => {
       const mark = diff ? op === '+' ? 'add' : op === '-' ? 'remove' : ''
-        : !file.added && line >= file.from && line <= file.to ? 'focus' : '';
+        : !file.added && ranges.some(([a,b]) => line >= a && line <= b) ? 'focus' : '';
       const num = n => `<span class="pv-line" aria-hidden="true">${n ?? ''}</span>`;
-      return `<div class="pv-row" data-mark="${mark}">
+      return `<div class="pv-row" data-line="${line}" data-mark="${mark}">
         ${hasOld ? num(oldLine) : ''}${num(line)}
         ${diff ? `<span class="pv-sign" aria-hidden="true">${op || ''}</span>` : ''}
         <code>${highlight(code, language)}</code>
@@ -133,9 +143,9 @@ window.mountToolPreview = (stage, position, rememberFile) => {
       `@@ -${oldSize ? 1 : 0},${oldSize} +1,${newSize} @@`, text,
     ].join('\n');
   }
-  function locate() {
+  function locate(line) {
     const view = panel.querySelector('.pv-code');
-    const first = view.querySelector('.pv-row:not([data-mark=""])');
+    const first = view.querySelector(line ? `[data-line="${line}"]` : '.pv-row:not([data-mark=""])');
     if (first) view.scrollTop += first.getBoundingClientRect().top - view.getBoundingClientRect().top - 60;
     view.scrollLeft = 0;
   }
@@ -145,7 +155,8 @@ window.mountToolPreview = (stage, position, rememberFile) => {
     const { name, mark, language } = fileInfo(file.path);
     const dir = file.path.slice(0, -name.length).split('/').filter(Boolean);
     const path = dir.map(s => escape(s) + ' ' + icon('chevron-right', 12)).join(' ');
-    const range = `第 ${file.from}${file.to === file.from ? '' : '–' + file.to} 行`;
+    const jumps = file.result !== undefined ? '' : (file.ranges || [[file.from, file.to]]).map(([a,b]) =>
+      `<button class="pv-jump" data-start="${a}">${icon('locate', 14)}第 ${a}${a === b ? '' : '–' + b} 行</button>`).join('');
     panel.innerHTML = `<div class="pv-head">
       <div class="pv-path" data-language="${escape(language)}" title="${escape(file.path)}">
         <div>${path}</div>${mark}<strong>${escape(name)}</strong>
@@ -163,8 +174,8 @@ window.mountToolPreview = (stage, position, rememberFile) => {
         <button data-mode="diff" aria-pressed="${diff}">差异</button>
       </div>
       <div class="pv-stats"><span class="tool-add">+${file.added}</span>
-      <span class="tool-remove">-${file.removed}</span></div>` : '<span>读取范围</span>'}
-      <button class="pv-jump" title="定位到${range}">${icon('locate', 14)}${range}</button>
+      <span class="tool-remove">-${file.removed}</span></div>` : `<span>${escape(file.note || (jumps ? '读取范围' : '读取结果'))}</span>`}
+      ${jumps}
     </div>
     <div class="pv-code tool-syntax" tabindex="0" role="region" aria-label="${escape(name)} ${diff ? '差异' : '文件内容'}"></div>`;
     const view = panel.querySelector('.pv-code');
@@ -175,7 +186,7 @@ window.mountToolPreview = (stage, position, rememberFile) => {
     exit.classList.add('pv-close');
     const source = renderCode(file, diff, language);
     copy(panel.querySelector('[data-copy]'), () => source);
-    panel.querySelector('.pv-jump').onclick = locate;
+    for (const jump of panel.querySelectorAll('.pv-jump')) jump.onclick = () => locate(jump.dataset.start);
     fit.onclick = () => { wrap = !view.classList.contains('pv-wrap'); wrapping(); };
     expand.onclick = () => {
       expanded = !expanded;
@@ -196,13 +207,13 @@ window.mountToolPreview = (stage, position, rememberFile) => {
     });
     layout();
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(locate);
+    frame = requestAnimationFrame(() => locate());
   }
 
   function show(file, mode, button) {
     position.hold();
     unselect();
-    rememberFile?.(file);
+    if (file.rows) rememberFile?.(file);
     button?.setAttribute('aria-current', 'true');
     current = { file, mode, button };
     panel.hidden = false;

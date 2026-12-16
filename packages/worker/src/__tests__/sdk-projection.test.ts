@@ -12,6 +12,34 @@ function inTemp(run: (cwd: string) => void): void {
 }
 
 describe("SDK 桌面投影", () => {
+  it("仅投影公开思考，结束保留完整快照和迟到的类型，叙述归正文", () => {
+    const api = new SessionEvents(".");
+    const thought = { type: "thinking" as const, thinking: "公开摘要", thinkingSignature: "内部签名" };
+    const hidden = { type: "redactedThinking" as const, data: "不可见密文" };
+    const narration = { ...thought, thinking: "用户说明", narration: true };
+    type Update = Extract<Parameters<SessionEvents["map"]>[0], { type: "message_update" }>;
+    type Message = Extract<Update["assistantMessageEvent"], { type: "thinking_start" }>["partial"];
+    const message: Message = {
+      role: "assistant", content: [hidden, thought, narration], api: "openai-responses", provider: "openai",
+      model: "fixture", stopReason: "stop", timestamp: 1,
+      usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    };
+    const frame = (type: "thinking_start" | "thinking_end", block: Message["content"][number], content = "") => {
+      const partial = { ...message, content: [hidden, block] };
+      return api.map({ type: "message_update", message: partial, assistantMessageEvent: { type, partial, contentIndex: 1, content } });
+    };
+    expect(frame("thinking_start", hidden)).toBeUndefined();
+    expect(frame("thinking_end", hidden, "不可见密文")).toBeUndefined();
+    expect(frame("thinking_start", thought)).toMatchObject({ deltaKind: "thinking", thinkingId: 1, delta: undefined });
+    const late = frame("thinking_end", { ...thought, summary: true });
+    expect(late).toMatchObject({ deltaKind: "thinking_end", thinkingSummary: true, thinkingId: 1, delta: "公开摘要" });
+    expect(frame("thinking_end", narration)).toMatchObject({ deltaKind: "text", delta: "用户说明" });
+    const end = api.map({ type: "message_end", message });
+    expect(end?.payload).toMatchObject({ text: "用户说明", usage: { input: 1, output: 2 } });
+    expect(JSON.stringify([late, end])).not.toMatch(/内部签名|不可见密文/);
+  });
+
   it("用实际选择值、隐藏字段和自填答案提交 SDK 表单", async () => {
     const replies: UiRequestBody[] = [];
     const ui = createProtocolUiContext(async request => {
@@ -177,6 +205,13 @@ describe("SDK 桌面投影", () => {
     expect(events.map({ ...end, isError: false })?.payload).toMatchObject({ text });
   });
 
+  it("工具意图独立于执行参数脱敏，不把摘要混入命令", () => {
+    const events = new SessionEvents(process.cwd());
+    const start = events.map({ type: "tool_execution_start", toolCallId: "b", toolName: "bash",
+      intent: "检查 api_key=test-value", args: { command: "printf ok" } });
+    expect(start?.intent).toBe("检查 api_key=[REDACTED]");
+    expect(start?.payload).toEqual({ command: "printf ok" });
+  });
   it("流式命令保留输出且不推测退出码；结束时保留真实的 0", () => {
     const events = new SessionEvents(process.cwd());
     const update = events.map({ type: "tool_execution_update", toolCallId: "b", toolName: "bash", args: {},

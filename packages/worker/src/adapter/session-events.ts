@@ -5,7 +5,9 @@ import {
   redactSensitiveCredentials, withCredentialRedaction,
 } from "@oh-my-pi/pi-ai/providers/transform-messages";
 import type { EventBody, MessageEndPayload, ToolEventPayload } from "@omp-bot/protocol";
-import { captureWrite, projectReadResult, projectSnapshot, type WriteBaseline } from "./tool-snapshot.ts";
+import { captureWrite, projectSnapshot, type WriteBaseline } from "./tool-snapshot.ts";
+import { projectReadResult } from "./read-result.ts";
+import { cleanReadText, readRequest } from "./read-routes.ts";
 import { isToolDenial } from "./approval-scope.ts";
 import { generatedImageRefs, imageDimensions, IMAGE_GENERATION_FAILED, IMAGE_TOOL_NAME } from "./image-generation.ts";
 
@@ -19,6 +21,9 @@ function textContent(content: unknown): string | undefined {
   let text: string | undefined;
   for (const item of content) {
     if (item?.type === "text" && typeof item.text === "string") text = (text ?? "") + item.text;
+    else if (item?.type === "thinking" && item.narration === true && typeof item.thinking === "string") {
+      text = (text ?? "") + item.thinking;
+    }
   }
   return text;
 }
@@ -84,6 +89,8 @@ export class SessionEvents {
   private runEnd: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   /** 本轮写入操作的原文件，只保留到对应工具结束。 */
   private readonly writes = new Map<string, WriteBaseline>();
+  /** 请求只保留到同次终态，供 SDK 证据区分来源及选择器，不直接写入记录。 */
+  private readonly reads = new Map<string, string>();
 
   constructor(private readonly cwd: string, private readonly session?: AgentSession) {}
 
@@ -96,7 +103,7 @@ export class SessionEvents {
   /** 显式停止时释放命令等待，运行状态仍只由 SDK 事件结束。 */
   public stopWaiting(): void { this.runEnd?.resolve(); }
 
-  /** 保持工具调用 ID、终态和正文顺序，不传递推理或整个 SDK 对象。 */
+  /** 保持调用与正文顺序，仅投影可显示的增量，不透传 SDK 对象。 */
   public map(raw: AgentSessionEvent): EventBody | undefined {
     const sanitize = (text: string) => redactSdkText(text, this.session);
     switch (raw.type) {
@@ -108,6 +115,7 @@ export class SessionEvents {
         this.runEnd?.resolve();
         this.runEnd = undefined;
         this.writes.clear();
+        this.reads.clear();
         return { type: "agent_end" };
       case "turn_start":
       case "turn_end":
@@ -117,7 +125,25 @@ export class SessionEvents {
           ? { type: "message_start", role: raw.message.role } : undefined;
       case "message_update": {
         const update = raw.assistantMessageEvent;
-        if (update.type === "thinking_start") return { type: "message_delta", role: "assistant", deltaKind: "thinking" };
+        if (update.type === "thinking_start" || update.type === "thinking_delta" || update.type === "thinking_end") {
+          const block = update.partial.content[update.contentIndex];
+          if (block?.type !== "thinking") return;
+          const end = update.type === "thinking_end";
+          // 叙述可能到末帧才定性，统一按完整正文块投递，避免先追加再重复结算。
+          if (block.narration) {
+            if (!end) return;
+            return { type: "message_delta", role: "assistant", deltaKind: "text", delta: sanitize(update.content || block.thinking) };
+          }
+          const value = end ? update.content || block.thinking : update.type === "thinking_delta" ? update.delta : undefined;
+          return { type: "message_delta", role: "assistant", deltaKind: end ? "thinking_end" : "thinking",
+            thinkingId: update.contentIndex, thinkingSummary: block.summary, delta: value ? sanitize(value) : undefined };
+        }
+        if (update.type === "toolcall_start") {
+          // 参数可能流式生成很久，只预告名称。实际工具行必须等执行事件，避免记录未执行的调用。
+          const call = update.partial.content[update.contentIndex];
+          return { type: "message_delta", role: "assistant", deltaKind: "tool_call",
+            toolName: call?.type === "toolCall" ? call.name : undefined };
+        }
         if (update.type === "text_delta" && update.delta) {
           return { type: "message_delta", role: "assistant", deltaKind: "text", delta: sanitize(update.delta) };
         }
@@ -144,19 +170,27 @@ export class SessionEvents {
         }
         const obfuscator = this.session?.obfuscator;
         const fields = object(args);
+        if (toolName === "read") {
+          const path = typeof fields?.path === "string" ? fields.path : undefined;
+          if (path) this.reads.set(toolCallId, path);
+          const read = readRequest(path, sanitize);
+          return { type: "tool_start", toolCallId, toolName, payload: { read, path: read.target } };
+        }
         const safeArgs = fields && obfuscator ? obfuscateToolArguments(obfuscator, fields) : args;
         const payload = redactArgs(safeArgs, sanitize);
         if (toolName === "write") {
           const baseline = captureWrite(this.cwd, args);
           if (baseline) this.writes.set(toolCallId, baseline);
         }
-        return { type: "tool_start", toolCallId, toolName, payload };
+        return { type: "tool_start", toolCallId, toolName, payload, intent: raw.intent && sanitize(raw.intent) };
       }
       case "tool_execution_update": {
         const { toolCallId, toolName, partialResult } = raw;
         // 生图工具没有可报告的进度，不把部分结果误作用户可见输出。
         if (toolName === IMAGE_TOOL_NAME) return undefined;
-        return { type: "tool_update", toolCallId, toolName, payload: toolOutput(partialResult, toolName, sanitize) };
+        const payload = toolOutput(partialResult, toolName, sanitize);
+        if (toolName === "read" && payload.text) payload.text = cleanReadText(payload.text, this.reads.get(toolCallId));
+        return { type: "tool_update", toolCallId, toolName, payload };
       }
       case "tool_execution_end": {
         const { toolCallId, toolName, result } = raw;
@@ -171,19 +205,23 @@ export class SessionEvents {
           return { ...event, payload: { text: cancelled ? "已停止生成图片" : IMAGE_GENERATION_FAILED } };
         }
         const payload = toolOutput(result, toolName, sanitize);
-        const snapshot = !isError && projectSnapshot(toolName, sdkResult?.details, this.writes.get(toolCallId));
+        const path = this.reads.get(toolCallId);
+        this.reads.delete(toolCallId);
+        const baseline = this.writes.get(toolCallId);
         this.writes.delete(toolCallId);
         // SDK 在实际执行前以此错误结束未通过审批的调用。只投影终态，不据此授权。
         if (isError && isToolDenial(payload.text, toolName)) {
           return { type: "tool_end", toolCallId, toolName, isError, payload: { denied: true } };
         }
+        if (toolName === "read") {
+          projectReadResult(payload, path, sdkResult, isError, this.session, sanitize);
+          return { type: "tool_end", toolCallId, toolName, payload, isError };
+        }
+        const snapshot = !isError && projectSnapshot(toolName, sdkResult?.details, baseline);
         if (snapshot) payload.snapshot = {
           ...snapshot, path: sanitize(snapshot.path), text: sanitize(snapshot.text),
           before: snapshot.before === undefined ? undefined : sanitize(snapshot.before),
         };
-        if (!isError && !snapshot && toolName === "read" && result) {
-          projectReadResult(payload, result, this.session, sanitize);
-        }
         return { type: "tool_end", toolCallId, toolName, payload, isError };
       }
       case "auto_retry_start":

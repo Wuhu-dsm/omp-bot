@@ -59,6 +59,34 @@ test('同一快照库的窗口不共享授权，只有成功的生成结果同�
   expect(await history.load(second.image.ref)).toBe(`data:image/gif;base64,${gif.toString('base64')}`);
 }));
 
+test('读取图片只授权明确返回的内容引用，非本地单图可以查看但批量不授予权限', () => withSnapshots(async (root, window) => {
+  const { path, image } = await store(root, png, 'image/png');
+  const valid: ToolEventPayload = { read: { source: 'attachment', result: 'image', target: 'attachment://moon' }, image };
+  const read = (payload: ToolEventPayload): EventBody => ({ type: 'tool_end', toolName: 'read', payload });
+  for (const event of [
+    read({ read: { source: 'file', result: 'image', target: image.ref }, readPath: path }),
+    read({ read: { source: 'file', result: 'image' }, image: { ...image, ref: path } }),
+    read({ read: { source: 'batch', result: 'batch' }, image }),
+    read({ read: { source: 'batch' }, image }),
+    read({ read: { source: 'file', result: 'batch' }, image }),
+    read({ read: { source: 'file', result: 'error' }, image }),
+    read({ ...valid, denied: true }),
+    { ...read(valid), isError: true },
+  ]) window.record(event);
+  expect(await window.load(image.ref)).toBeNull();
+  expect(await window.load(path)).toBeNull();
+
+  window.record(read(valid));
+  expect(await window.load(image.ref)).toBe(`data:image/png;base64,${png.toString('base64')}`);
+  await expect(window.save(image.ref, mustNotChoose)).rejects.toThrow('无权');
+
+  window.record(generated(image));
+  window.record(read(valid));
+  const saved = join(root, '生成.png');
+  expect(await window.save(image.ref, async () => saved)).toBe(true);
+  expect(await readFile(saved)).toEqual(png);
+}));
+
 test('篡改摘要、伪报媒体类型、快照丢失或超限时不返回数据、不选择路径', () => withSnapshots(async (root, window) => {
   const pngBlob = await store(root, png, 'image/png');
   const gifBlob = await store(root, gif, 'image/png');
