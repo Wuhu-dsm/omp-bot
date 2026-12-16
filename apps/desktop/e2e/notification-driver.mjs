@@ -92,7 +92,8 @@ export async function observe(win, provider, report) {
     else if (index) await page.locator('#newChatBtn').click();
     provider.titleQueue.push({ parts: [`<title>${titles[index]}</title>`] });
     provider.queue.push({ parts: [reply] });
-    await send(page, prompt);
+    // 切换项目会重载模型；点击会等待按钮可用，避免在禁用期丢失首条消息。
+    await send(page, prompt, 'button');
     // 列表符号由 Markdown 渲染为节点，使用末段可见正文确认结算。
     await settled(page, reply.split('\n').at(-1));
     await current(index);
