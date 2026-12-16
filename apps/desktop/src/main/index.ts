@@ -6,6 +6,10 @@ import { join, resolve } from 'node:path';
 import { createHostControlFacade } from '@omp-bot/host-core';
 import { bindDesktop } from './ipc-handlers';
 import { bindWindowLifecycle } from './window-lifecycle';
+import { appIcon, appName, bindTaskbar } from './app-identity';
+
+app.setName(appName);
+if (process.platform === 'win32') app.setAppUserModelId(appName);
 
 // CDP 回归仍渲染正式页面，但从创建到关闭都不显示或激活系统窗口。
 const hidden = process.env.OMP_BOT_E2E_HIDDEN === '1';
@@ -15,16 +19,14 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'omp-page', privileges: { standa
 
 async function start() {
   await app.whenReady();
-  const appIcon = join(app.getAppPath(), 'assets', 'omp-bot.ico');
   const executable = process.platform === 'win32' ? 'omp-bot-worker.exe' : 'omp-bot-worker';
   const workerExecutable = resolve(app.getAppPath(), '../../dist/worker', executable);
   if (!existsSync(workerExecutable)) throw new Error('未找到会话内核，请先运行 bun run build:worker');
   const agentDir = await desktopDirectory(workerExecutable);
   const host = createHostControlFacade({ agentDir, workerExecutable });
   Menu.setApplicationMenu(null);
-  if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'omp-bot' : process.execPath);
   const win = new BrowserWindow({
-    title: 'omp-bot', width: 1392, height: 900, minWidth: 320, minHeight: 420,
+    title: appName, width: 1392, height: 900, minWidth: 320, minHeight: 420,
     icon: appIcon,
     frame: false, show: false, focusable: !hidden, skipTaskbar: hidden, backgroundColor: '#070708',
     webPreferences: {
@@ -34,6 +36,7 @@ async function start() {
       contextIsolation: true, nodeIntegration: false, webviewTag: false,
     },
   });
+  bindTaskbar(win);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));

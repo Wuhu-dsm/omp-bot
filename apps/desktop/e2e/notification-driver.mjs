@@ -8,6 +8,7 @@ export const titles = ['梳理发布清单', '整理会议纪要', '复查目录
 /** 每个窗口独立计数，记录中只写入已与固定文案比对过的字段。 */
 export async function observe(win, provider, report) {
   const { app, page } = win;
+  assert.equal(await app.evaluate(({ app }) => app.getName()), 'omp-bot');
   const original = await app.evaluate(({ BrowserWindow }) => {
     const [w] = BrowserWindow.getAllWindows();
     return [w.id, w.webContents.id];
@@ -55,9 +56,9 @@ export async function observe(win, provider, report) {
     const notices = await inbox.evaluate(async (box, { start, end }) => {
       await box.until(end);
       return box.records.slice(start).map(({ notification, native, hidden }) =>
-        [notification.title, notification.body, native, hidden]);
+        [notification.title, notification.body, notification.silent, native, hidden]);
     }, { start: count, end: count + bodies.length });
-    assert.deepEqual(notices, bodies.map(body => ['omp-bot', body, true, true]), scenario);
+    assert.deepEqual(notices, bodies.map(body => ['omp-bot', body, false, true, true]), scenario);
     await checkWindow(painting);
     const start = count;
     count += bodies.length;

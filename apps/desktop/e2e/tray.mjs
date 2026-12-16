@@ -19,9 +19,18 @@ async function verify({ app, page, shot, pids }) {
     return [windows.length, win.id, win.webContents.id, win.isVisible(), win.isFocused(), win.webContents.isPainting()];
   });
   if (process.platform === 'win32') {
-    const loaded = await app.evaluate(({ app, nativeImage }) =>
-      !nativeImage.createFromPath(`${app.getAppPath()}/assets/omp-bot.ico`).isEmpty());
-    assert.ok(loaded, 'Windows 必须能够加载托盘图标');
+    const identity = await app.evaluate(({ app, nativeImage, shell }) => {
+      const link = shell.readShortcutLink(`${app.getPath('userData')}\\omp-bot.lnk`);
+      return { link, name: app.getName(), appPath: app.getAppPath(), executable: process.execPath,
+        loaded: !nativeImage.createFromPath(link.icon).isEmpty() };
+    });
+    assert.equal(identity.name, 'omp-bot');
+    assert.equal(identity.link.appUserModelId, identity.name);
+    assert.equal(identity.link.target, identity.executable);
+    assert.equal(identity.link.args, `"${identity.appPath}"`);
+    assert.equal(identity.link.icon, join(identity.appPath, 'assets', 'omp-bot.ico'));
+    assert.equal(identity.link.iconIndex, 0);
+    assert.ok(identity.loaded, 'Windows 必须能够加载任务栏和托盘图标');
   }
   const initial = await observe();
   assert.deepEqual(initial.slice(3), [false, false, true]);

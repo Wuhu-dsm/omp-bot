@@ -64,26 +64,47 @@ export async function checkDots(label, reduced = false) {
 /** 检查真实工具行几何和动画，减少动态时保留执行点而不播放扫光。 */
 export async function checkRunning({ page, shot }, row, name = 'running', reducedShot) {
   const summary = row.locator('.tool-summary, .tool-file-row');
-  const inspect = () => summary.evaluate(el => {
-    const band = getComputedStyle(el, '::after');
-    const lamp = getComputedStyle(el.closest('.tool-row').querySelector('.tool-activity'));
-    // 测布局框，不把入场变换带来的浮点误差当作行高变化。
-    return [el.offsetHeight, getComputedStyle(el).borderTopWidth,
-      lamp.display !== 'none', lamp.animationName, band.animationName, band.pointerEvents];
-  });
-  assert.deepEqual(await inspect(), [34, '0px', true, 'omp-tool-pulse', 'omp-tool-sweep', 'none']);
-  // 取光带穿过摘要中部的一帧，不改写动画时钟。
+  async function inspect(reduced) {
+    const { frame, labels } = await summary.evaluate(async el => {
+      // 减少动态仍有极短的颜色过渡，等文字恢复后再判断是否可见。
+      await Promise.allSettled(el.getAnimations({ subtree: true })
+        .filter(a => a instanceof CSSTransition && a.transitionProperty === 'color').map(a => a.finished));
+      const row = getComputedStyle(el);
+      const lamp = getComputedStyle(el.querySelector('.tool-activity'));
+      const labels = [...el.querySelectorAll('.tool-verb, .tool-target, .tool-title')].map(node => {
+        const style = getComputedStyle(node);
+        return [style.animationName, style.backgroundClip, style.backgroundImage, style.color];
+      });
+      return { frame: [el.offsetHeight, row.borderTopWidth, row.backgroundColor, row.backgroundImage,
+        getComputedStyle(el, '::after').content, lamp.display !== 'none', lamp.animationName], labels };
+    });
+    assert.deepEqual(frame, [34, '0px', 'rgba(0, 0, 0, 0)', 'none', 'none', true, reduced ? 'none' : 'omp-tool-pulse']);
+    assert.ok(labels.length);
+    for (const [animation, clip, image, color] of labels) {
+      if (reduced) {
+        assert.equal(animation, 'none');
+        assert.equal(image, 'none');
+        assert.notEqual(color, 'rgba(0, 0, 0, 0)');
+      } else {
+        assert.equal(animation, 'omp-tool-sweep');
+        assert.equal(clip, 'text');
+        assert.equal(color, 'rgba(0, 0, 0, 0)');
+        assert.match(image, /linear-gradient/);
+      }
+    }
+  }
+  await inspect(false);
+  // 取光带穿过目标或意图文字中部的一帧，不改写动画时钟。
   await page.waitForFunction(el => {
-    const band = getComputedStyle(el, '::after');
-    const left = new DOMMatrixReadOnly(band.transform).m41;
+    const label = el.querySelector('.tool-target, .tool-title') ?? el.querySelector('.tool-verb');
+    const x = parseFloat(getComputedStyle(label).backgroundPositionX);
     const bounds = el.getBoundingClientRect();
     const area = el.closest('.stream-scroll').getBoundingClientRect();
-    return bounds.top >= area.top && bounds.bottom <= area.bottom &&
-      left > el.clientWidth * .03 && left < el.clientWidth * .32;
-  }, await summary.elementHandle(), { timeout: 1800 });
+    return bounds.top >= area.top && bounds.bottom <= area.bottom && x > 35 && x < 65;
+  }, await summary.elementHandle(), { timeout: 2000 });
   await shot(name, true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.deepEqual((await inspect()).slice(0, 5), [34, '0px', true, 'none', 'none']);
+  await inspect(true);
   if (reducedShot) await shot(reducedShot);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 }
