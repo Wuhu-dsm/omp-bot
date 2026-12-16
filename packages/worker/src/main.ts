@@ -8,6 +8,7 @@ import {
 import { maybeDispatchInternalWorker } from "./adapter/worker-host.ts";
 import { offlineModelCatalog } from "./adapter/model-options.ts";
 import { desktopAgentDir, ProviderService } from "./adapter/provider-service.ts";
+import { readProviderUsage } from "./adapter/provider-usage.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
 import { WorkerPipeServer } from "./bridge/pipe-server.ts";
 import { consumeOneTimeToken } from "./bridge/token-auth.ts";
@@ -74,26 +75,34 @@ async function main(): Promise<void> {
     return;
   }
   const providersOnly = process.argv[2] === "--providers";
-  const args = parseCliArgs(process.argv.slice(providersOnly ? 3 : 2));
+  const usageOnly = process.argv[2] === "--provider-usage";
+  const settingsOnly = providersOnly || usageOnly;
+  const args = parseCliArgs(process.argv.slice(settingsOnly ? 3 : 2));
   process.chdir(args.cwd);
   const expectedToken = await consumeOneTimeToken(args.tokenFile);
   const nativeInfo = probeNativeRuntime();
-  if (providersOnly) {
-    const service = new ProviderService(args.agentDir ?? desktopAgentDir(), args.cwd);
+  if (settingsOnly) {
+    const agentDir = args.agentDir ?? desktopAgentDir();
+    const service = providersOnly ? new ProviderService(agentDir, args.cwd) : undefined;
     const shutdown = () => {
-      service.cancel();
+      service?.cancel();
       process.exit(0);
     };
     const server = new WorkerPipeServer({
-      ...args, nativeInfo, expectedToken, ompVersion: getOmpVersion(), capabilities: ["providers"],
+      ...args, nativeInfo, expectedToken, ompVersion: getOmpVersion(),
+      capabilities: [usageOnly ? "providers.usage" : "providers"],
       onDisconnect: shutdown, onHandshakeTimeout: shutdown,
       onUiResponse: shutdown,
       onRequest: (requestId, { command, params }) => {
         server.sendFrame("accepted", { command }, { requestId });
-        void service.request(command, params).then(data => {
+        const request = service ? service.request(command, params)
+          : command === "providers.usage" ? readProviderUsage(agentDir, args.cwd, params)
+          : Promise.reject(new Error("此管道只允许查询剩余用量"));
+        void request.then(data => {
           server.sendFrame("result", { command, ok: true, data }, { requestId });
         }).catch(() => {
-          server.sendFrame("result", { command, ok: false, message: "供应商操作失败，请检查配置和认证服务" }, { requestId });
+          server.sendFrame("result", { command, ok: false, message: usageOnly
+            ? "无法读取剩余用量，请检查配置和认证服务" : "供应商操作失败，请检查配置和认证服务" }, { requestId });
         });
       },
     });

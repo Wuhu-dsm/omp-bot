@@ -11,8 +11,28 @@ export interface ProviderDetailView {
   /** 读取或联网刷新失败，旧模型仅作参考。 */ failed?: boolean;
 }
 
+export interface ProviderSettingsHandle {
+  /** 有上一层时返回，并指示是否处理了按键。 */ back(): boolean;
+}
+
+export interface ProviderDirectory {
+  /** 当前离线快照。 */ catalog?: ProviderCatalog;
+  /** 正在重新读取快照。 */ reading: boolean;
+  /** 当前离线快照读取失败。 */ readFailed: boolean;
+  /** 每次接受新快照后重新读取所需详情。 */ revision: number;
+  /** 有配置变更等待结算。 */ busy: boolean;
+  /** 当前操作的提示。 */ notice?: ProviderNotice;
+  /** 仍需重试联网发现的目标。 */ failedRefresh?: ReadonlySet<string>;
+  /** 设置操作的提示。 */ setNotice(notice?: ProviderNotice): void;
+  /** 离线重读配置和凭据。 */ read(): Promise<void>;
+  /** 按当前范围尝试联网发现。 */ refresh(id?: string): Promise<void>;
+  /** 退出主进程复核过的账号。 */ logout(id: string, credentialId: number, remote: boolean): Promise<boolean>;
+  /** 由主进程确认插件授权。 */ trust(path: string, enabled: boolean): Promise<boolean>;
+  /** 保存登录后的发现失败标记。 */ recordRefreshFailure(id: string, failed: boolean): void;
+}
+
 /** 记录当前配置面的只读结果，离开工作区时不接收旧请求的回复。 */
-export function useProviderDirectory(api: ProviderApi, scope: ProviderScope) {
+export function useProviderDirectory(api: ProviderApi, scope: ProviderScope): ProviderDirectory {
   const [catalog, setCatalog] = useState<ProviderCatalog>();
   const [reading, setReading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
@@ -91,17 +111,13 @@ export function useProviderDirectory(api: ProviderApi, scope: ProviderScope) {
   }
 
   async function refresh(id?: string) {
-    if (!catalog) {
-      await read();
-      return;
-    }
     await change(async () => {
       try {
         return await api.refresh(scope, id);
       } catch (error) {
         if (active.current) {
           if (id) recordRefreshFailure(id, true);
-          else setFailedRefresh(new Set([
+          else if (catalog) setFailedRefresh(new Set([
             ...catalog.configured.map(item => item.id),
             ...catalog.brands.flatMap(brand => brand.entries.map(entry => entry.target)),
           ]));
@@ -120,7 +136,7 @@ export function useProviderDirectory(api: ProviderApi, scope: ProviderScope) {
       const text = result.removed ? '已移除这个账号的本地凭据。' : '未移除本地凭据。';
       setNotice({ error: !result.removed || result.remoteFailed,
         text: text + (result.remoteFailed ? '远端注销失败。' : '') + (result.remaining ? '其他账号或认证来源仍有效。' : '') });
-    }, { error: true, text: '退出失败。请刷新后重新核对账号。' });
+    }, { error: true, text: '退出失败。请重新核对账号后再试。' });
     void read();
     return ok;
   }
@@ -139,19 +155,30 @@ export function useProviderDetails(api: ProviderApi, scope: ProviderScope, targe
   useEffect(() => {
     if (paused || !targets.length) return;
     let current = true;
-    for (const id of targets) {
-      void api.detail(scope, id).then(detail => {
+    // 完整目录可能有许多内置目标。分批读取，不挤占后续配置操作或切换工作区。
+    const batchSize = 12;
+    async function load() {
+      for (let offset = 0; current && offset < targets.length; offset += batchSize) {
+        const results = await Promise.allSettled(targets.slice(offset, offset + batchSize).map(id => api.detail(scope, id)));
         if (!current) return;
         setViews(previous => {
-          const old = previous.get(id)?.detail;
-          return new Map(previous).set(id, { detail: detail.state === 'failed' && !detail.models.length && old?.models.length
-            ? { ...detail, models: old.models } : detail });
+          const next = new Map(previous);
+          for (let i = 0; i < results.length; i++) {
+            const id = targets[offset + i]!;
+            const result = results[i]!;
+            const old = previous.get(id)?.detail;
+            if (result.status === 'rejected') next.set(id, { detail: old, failed: true });
+            else {
+              const detail = result.value;
+              next.set(id, { detail: detail.state === 'failed' && !detail.models.length && old?.models.length
+                ? { ...detail, models: old.models } : detail });
+            }
+          }
+          return next;
         });
-      }, () => {
-        if (!current) return;
-        setViews(previous => new Map(previous).set(id, { detail: previous.get(id)?.detail, failed: true }));
-      });
+      }
     }
+    void load();
     return () => { current = false; };
   }, [api, scope, targets, revision, paused]);
   return views;

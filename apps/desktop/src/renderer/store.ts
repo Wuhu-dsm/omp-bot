@@ -372,5 +372,5 @@ export async function boot(client: Desktop) {
   const state = useWorkbench.getState();
   document.documentElement.dataset.theme = state.prefs.theme;
   state.choose(state.project);
-  if (!models.length) message.warning('暂无可用模型，请在模型设置中添加或刷新供应商');
+  if (!state.models.length) message.warning('暂无可用模型，请登录供应商或刷新模型目录');
 }

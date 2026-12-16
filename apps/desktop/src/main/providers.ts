@@ -4,6 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { reapManagedWorker, spawnManagedWorker, type HostControlFacade, type RunningWorker } from '@omp-bot/host-core';
 import type { PrivateProviderStep, ProviderApi, ProviderCatalog, ProviderDetail, ProviderLogout, ProviderScope } from '@omp-bot/protocol';
 import { coldModels } from './catalog';
+import { createProviderUsage } from './provider-usage';
 
 interface View {
   /** 宿主已核验的工作区。 */ cwd: string;
@@ -33,13 +34,16 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
   agentDir: string, workspace: (scope: ProviderScope) => Promise<string>) {
   let current: View | undefined;
   let operation: Operation | undefined;
+  let pendingLogin: { /** 在核验工作区前认领的操作标识。 */ id: string } | undefined;
   let version = 0;
   let generation = 0;
   const trusted = new Map<string, string[]>();
   const paths = (cwd: string) => trusted.get(cwd) ?? [];
-  const stale = () => new Error('操作已结束，请重新打开模型设置');
+  const usage = createProviderUsage({ workerExecutable, agentDir }, workspace, paths);
+  const stale = () => new Error('操作已结束，请重新打开设置');
 
-  async function changed(cwd?: string) {
+  async function changed(cwd?: string, invalidateUsage = true) {
+    if (invalidateUsage) usage.invalidate(cwd);
     const next = ++version;
     await host.invalidateModels(cwd, cwd ? paths(cwd) : undefined);
     if (!win.webContents.isDestroyed()) win.webContents.send('providers:change', next);
@@ -60,6 +64,7 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
     ++generation;
     current = undefined;
     operation = undefined;
+    pendingLogin = undefined;
     if (login) clearTimeout(login.timer);
     if (!view) return;
     const worker = await view.worker.catch(() => undefined);
@@ -97,7 +102,7 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
         if (detail.models.length) view.accounts.set(key, { ...detail, accounts: [] });
       }
       if (proposed) trusted.set(cwd, proposed);
-      await changed(proposed ? cwd : undefined);
+      await changed(proposed ? cwd : undefined, online || proposed !== undefined);
       return catalog;
     } catch {
       if (current === view) current = previous;
@@ -138,6 +143,7 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
   }
   const actions: Omit<ProviderApi, 'onChange'> = {
     catalog: scope => load(scope),
+    usage: usage.query,
     refresh: (scope, id) => load(scope, true, id),
     async detail(scope, id) {
       const view = await active(scope, id);
@@ -150,11 +156,17 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
       return detail;
     },
     async login(scope, id, key) {
-      const view = await active(scope);
-      if (operation || typeof key !== 'string' || !key || key.length > 128 ||
-        !view.catalog!.brands.some(group => group.entries.some(item => item.id === id && !item.unavailable))) throw stale();
-      operation = { id: key, view, waiting: false, timer: setTimeout(() => { void dispose(); }, 15 * 60_000) };
-      return next(key, id);
+      if (operation || pendingLogin || typeof key !== 'string' || !key || key.length > 128) throw stale();
+      const pending = pendingLogin = { id: key };
+      try {
+        const view = await active(scope);
+        if (pendingLogin !== pending ||
+          !view.catalog!.brands.some(group => group.entries.some(item => item.id === id && !item.unavailable))) throw stale();
+        operation = { id: key, view, waiting: false, timer: setTimeout(() => { void dispose(); }, 15 * 60_000) };
+        return next(key, id);
+      } finally {
+        if (pendingLogin === pending) pendingLogin = undefined;
+      }
     },
     next: key => next(key),
     async answer(key, question, value) {
@@ -173,6 +185,10 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
       else throw stale();
     },
     async cancel(key) {
+      if (pendingLogin?.id === key && !operation) {
+        pendingLogin = undefined;
+        return;
+      }
       check(key);
       await dispose();
     },
@@ -218,7 +234,10 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
       return (await instance.client.call<ProviderCatalog>('providers.catalog', { paths: paths(cwd) })).models;
     } finally { await reapManagedWorker(instance); }
   }
-  win.webContents.on('did-start-loading', () => { void dispose(); });
-  win.on('hide', () => { if (operation) void dispose(); });
-  return { actions, paths, models, dispose };
+  async function disposeWindow() {
+    await Promise.all([dispose(), usage.dispose()]);
+  }
+  win.webContents.on('did-start-loading', () => { void disposeWindow(); });
+  win.on('hide', () => { if (operation || pendingLogin) void dispose(); });
+  return { actions, paths, models, dispose: disposeWindow };
 }

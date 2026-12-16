@@ -25,7 +25,12 @@ export function matchesProviderBrand({ title, entries }: ProviderBrand, query: s
   return title.toLowerCase().includes(query) || entries.some(entry => entry.name.toLowerCase().includes(query)
     || providerLabel(entry.name).toLowerCase().includes(query)
     || entry.id.toLowerCase().includes(query) || entry.target.toLowerCase().includes(query)
-    || entry.source.toLowerCase().includes(query) || entry.method.toLowerCase().includes(query));
+    || entry.method.toLowerCase().includes(query));
+}
+
+/** 内置本地服务不出现在设置目录，但不改变实际模型选项。 */
+export function visibleProvider(id: string) {
+  return id !== 'local' && id !== 'web';
 }
 
 /** 使用名称、标识、类型和可用状态查找模型，不限制模型种类。 */

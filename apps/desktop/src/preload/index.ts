@@ -27,6 +27,7 @@ async function call(channel: string, ...args: unknown[]) {
 const desktop: Desktop = {
   providers: {
     catalog: scope => call('providers:catalog', scope),
+    usage: (scope, refresh) => call('providers:usage', scope, refresh),
     detail: (scope, id) => call('providers:detail', scope, id),
     refresh: (scope, id) => call('providers:refresh', scope, id),
     login: (scope, id, operation) => call('providers:login', scope, id, operation),

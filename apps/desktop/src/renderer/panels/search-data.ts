@@ -3,7 +3,7 @@ import { FileText, Folder, Layers, MessageSquare, Moon, PanelLeft, Settings, Sun
 import type { LucideIcon } from 'lucide-react';
 import type { ColdSearchHit } from '../../shared/desktop';
 import type { Chat, Preview, Project } from '../model';
-import { preferenceKeys, preferences, providerSetting } from './settings-catalog';
+import { directorySettings, preferenceKeys, preferences } from './settings-catalog';
 import type { PreferenceKey } from './settings-catalog';
 
 export const scopes = {
@@ -35,7 +35,7 @@ export type SearchRow = Row & (
   | { /** 结果类型。 */ kind: 'files'; /** 原始文件工具快照。 */ preview: Preview; /** 规范化文件路径。 */ path: string }
   | { /** 结果类型。 */ kind: 'projects'; /** 项目筛选标识。 */ project: string }
   | { /** 结果类型。 */ kind: 'actions'; /** 操作标识。 */ action: SearchAction }
-  | { /** 结果类型。 */ kind: 'settings'; /** 设置定位标识。 */ setting: PreferenceKey | 'providers' }
+  | { /** 结果类型。 */ kind: 'settings'; /** 设置定位标识。 */ setting: PreferenceKey | keyof typeof directorySettings }
 );
 
 export interface SearchGroup {
@@ -75,6 +75,7 @@ const recent = { actions: '快捷操作', sessions: '最近会话', files: '最�
 const limits = { actions: 2, sessions: 5, files: 2 };
 const recentKinds = ['actions', 'sessions', 'files'] as const;
 const searchableKinds = ['sessions', 'files', 'projects', 'actions', 'settings'] as const;
+const settingsDirectories = Object.keys(directorySettings) as (keyof typeof directorySettings)[];
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
 
 /** 只有会话和文件具有可限定的项目归属。 */
@@ -221,9 +222,11 @@ export function searchGroups(input: SearchInput): SearchGroup[] {
         return found(label) || found(detail) || found(hint) ? [{ kind: 'settings', setting,
           id: `setting:${setting}`, title: label, detail, icon }] : [];
       });
-      const { title, summary, keywords, icon } = providerSetting;
-      if (found(title) || found(summary) || keywords.some(found)) {
-        rows.push({ kind: 'settings', setting: 'providers', id: 'setting:providers', title, detail: summary, icon });
+      for (const setting of settingsDirectories) {
+        const { title, summary, keywords, icon } = directorySettings[setting];
+        if (found(title) || found(summary) || keywords.some(found)) {
+          rows.push({ kind: 'settings', setting, id: `setting:${setting}`, title, detail: summary, icon });
+        }
       }
       return rows;
     },

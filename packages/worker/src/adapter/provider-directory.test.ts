@@ -89,7 +89,10 @@ test('已配置目录包含存储、配置、运行时、免密和插件来源�
       } }, pluginSource);
       const { configured, brands } = providerDirectory(registry, settings, [pluginId]);
       const byId = new Map(configured.map(entry => [entry.id, entry]));
-      expect(byId.get('anthropic')).toMatchObject({ available: false, sources: ['账号登录'] });
+      expect(byId.get('anthropic')).toMatchObject({ signedIn: true, available: false, sources: ['账号登录'] });
+      expect(byId.get('lm-studio')?.signedIn).toBe(true);
+      expect(byId.get('deepseek')?.signedIn).toBe(false);
+      expect(byId.get('fixture-keyless')?.signedIn).toBe(false);
       expect(byId.has('anthropic-long-lived')).toBe(false);
       expect(byId.get('lm-studio')?.sources).toContain('免密');
       expect(byId.get('lm-studio')?.sources).not.toContain('密钥');

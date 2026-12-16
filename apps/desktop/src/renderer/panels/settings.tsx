@@ -5,7 +5,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import type { Preferences, Setting } from '../model';
 import { useWorkbench } from '../store';
 import { ProviderSettings } from './provider-settings';
-import type { ProviderSettingsHandle } from './provider-settings';
+import type { ProviderSettingsHandle } from './provider-directory';
 import { bindings, findSettings, preferences, settingsDestination, settingsPages } from './settings-catalog';
 import type { PreferenceKey, SettingsGroup, SettingsPage } from './settings-catalog';
 
@@ -84,8 +84,9 @@ function SettingsGroups({ groups, navigate }: {
           查看全部快捷键<ChevronRight size={15} />
         </button>;
       case 'providers':
-        return <button key={item} type="button" className="settings-link" onClick={() => navigate('providers')}>
-          管理供应商<ChevronRight size={15} />
+      case 'modelCatalog':
+        return <button key={item} type="button" className="settings-link" onClick={() => navigate(item)}>
+          {item === 'providers' ? '管理供应商' : '浏览模型目录'}<ChevronRight size={15} />
         </button>;
       default: {
         const { label, keys } = bindings[item];
@@ -115,7 +116,7 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
   const providers = useRef<ProviderSettingsHandle>(null);
   const composing = useRef(false);
   const category = settingsPages[page];
-  const providerPage = page === 'providers' && !query;
+  const directoryPage = !query && (page === 'providers' || page === 'modelCatalog') ? page : undefined;
   const groups = useMemo(() => query ? findSettings(query) : category.groups, [query, category]);
   const count = groups.reduce((sum, group) => sum + group.items.length, 0);
 
@@ -196,8 +197,8 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
       <div className="settings-brand"><Pi size={20} />omp-bot</div>
     </aside>
     <div className="settings-main">
-      {saveError && <div className="settings-warning" role="status"><CircleAlert size={16} />{saveError}</div>}
-      {providerPage ? <ProviderSettings ref={providers} /> : <div className="settings-scroll" ref={scroll}>
+      {!directoryPage && saveError && <div className="settings-warning" role="status"><CircleAlert size={16} />{saveError}</div>}
+      {directoryPage ? <ProviderSettings page={directoryPage} ref={providers} /> : <div className="settings-scroll" ref={scroll}>
         <div className="settings-content">
           <header><h2>{query ? '搜索结果' : category.title}</h2>
             <p aria-live="polite">{!query ? category.summary : count ? `找到 ${count} 项相关设置` : '没有匹配的设置，试试其他关键词。'}</p>

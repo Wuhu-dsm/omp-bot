@@ -90,7 +90,7 @@ export interface HelloAckBody {
 /** Worker 协议支持的命令名称联合类型（含 M1 既有与 M2-S1.5 冻结契约）。 */
 export type WorkerCommandName =
   | "ping"
-  | "providers.catalog" | "providers.detail" | "providers.refresh"
+  | "providers.catalog" | "providers.detail" | "providers.refresh" | "providers.usage"
   | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout"
   | "session.invalidate_models"
   | "session.init"

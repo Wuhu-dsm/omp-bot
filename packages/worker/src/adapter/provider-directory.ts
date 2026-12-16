@@ -129,7 +129,7 @@ export function providerDirectory(registry: ModelRegistry, settings: Settings, p
     if (discovered) sources.add('模型发现');
     configured.push({
       id, name: providerConnectedName(id) ?? nativeNames.get(id) ?? id,
-      sources: [...sources], available: hasAvailable,
+      sources: [...sources], signedIn: !!saved, available: hasAvailable,
     });
   }
   configured.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id));

@@ -1,270 +1,277 @@
-import type { ConfiguredProvider, ProviderBrand, ProviderLogin, ProviderScope, ProviderStep } from '@omp-bot/protocol';
-import { ArrowLeft, ChevronRight, Plus, RefreshCw, Shield } from 'lucide-react';
+/** 供应商页只消费 OMP 原生登录菜单和实际存储账号。 */
+import type { ProviderApi, ProviderBrand, ProviderLogin, ProviderScope, ProviderStep } from '@omp-bot/protocol';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Ref } from 'react';
+import type { KeyboardEvent, Ref } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { providerScope } from '../provider-scope';
 import { useWorkbench } from '../store';
+import { ModelCatalog } from './model-catalog';
 import { ProviderAvatar } from './provider-avatar';
-import { ProviderAccounts, ProviderMethods, ProviderModels, ProviderSearch } from './provider-details';
+import { ProviderAccounts, ProviderSearch } from './provider-details';
 import { useProviderDetails, useProviderDirectory } from './provider-directory';
-import { matchesProviderBrand, providerLabel } from './provider-filters';
+import type { ProviderDirectory, ProviderSettingsHandle } from './provider-directory';
+import { matchesProviderBrand, providerLabel, visibleProvider } from './provider-filters';
 import { ProviderLoginFlow, providerLoginResults, useProviderLogin } from './provider-login';
+import type { ProviderLoginSession } from './provider-login';
 import './provider-settings.css';
 
-type Route = { page: 'home' | 'configured' | 'add' | 'plugins' }
-  | { page: 'detail'; id: string }
-  | { page: 'brand'; title: string; target?: string }
-  | { page: 'login'; entry: ProviderLogin };
-type Frame = { route: Route; scroll: number; focus?: string };
-const root: Frame = { route: { page: 'home' }, scroll: 0 };
+type Route = { /** 原生菜单。 */ page: 'list' }
+  | { /** 原生接入方式。 */ page: 'methods'; /** 选择器标题。 */ title: string; /** 有序入口标识。 */ ids: readonly string[];
+    /** 从账号页重新登录，不再转入账号页。 */ adding?: boolean }
+  | { /** 受管账号。 */ page: 'accounts'; /** 实际存储目标。 */ id: string }
+  | { /** 原生授权步骤。 */ page: 'login'; /** SDK 入口。 */ entry: ProviderLogin };
+type Frame = { /** 页面路由。 */ route: Route; /** 滚动位置。 */ scroll: number; /** 返回时聚焦的控件。 */ focus?: string };
+const root: Frame = { route: { page: 'list' }, scroll: 0 };
 const noEntries: readonly ProviderLogin[] = [];
-const noConfigured: readonly ConfiguredProvider[] = [];
-const serviceIcons = new Map([['local', 'server'], ['web', 'globe']]);
 
-function BrandCards({ brands, query, search, configured, choose }: {
-  brands: readonly ProviderBrand[];
-  query: string;
-  search(value: string): void;
-  configured: ReadonlySet<string>;
-  choose(title: string): void;
+function loginMethod(entry: ProviderLogin) {
+  return entry.source === '插件' ? '原生接入' : entry.method;
+}
+
+function menuKeys(event: KeyboardEvent<HTMLElement>) {
+  if (event.nativeEvent.isComposing || event.keyCode === 229 || !(event.target instanceof HTMLElement)) return;
+  const { key, target } = event;
+  const row = target.closest('[data-provider-option]');
+  const search = target.getAttribute('role') === 'searchbox';
+  const choices = target.matches('[data-provider-method-heading]');
+  if (!(row || search || choices) || (key !== 'ArrowDown' && key !== 'ArrowUp' && !((search || choices) && key === 'Enter'))) return;
+  event.preventDefault();
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-provider-option]:not([aria-disabled=true])'));
+  const current = row ? rows.indexOf(row as HTMLButtonElement) : -1;
+  const next = key === 'ArrowUp' ? (current < 0 ? rows.length - 1 : current - 1) : current + 1;
+  if (key === 'Enter') rows[0]?.click();
+  else rows[next]?.focus();
+}
+
+/** 供应商与模型页共用当前工作区的离线目录和独立的配置管道。 */
+export function ProviderSettings({ page, ref }: {
+  /** 当前设置分类。 */ page: 'providers' | 'modelCatalog';
+  /** 设置面板的 Esc 返回入口。 */ ref: Ref<ProviderSettingsHandle>;
 }) {
-  const needle = query.trim().toLowerCase();
-  const visible = needle ? brands.filter(brand => matchesProviderBrand(brand, needle)) : brands;
-  return <>
-    <ProviderSearch label="搜索供应商" value={query} change={search} />
-    {visible.length ? <ul className="provider-brands" aria-label="供应商品牌">
-      {visible.map(brand => {
-        const online = brand.entries.some(entry => !entry.unavailable);
-        const added = brand.entries.some(entry => configured.has(entry.target));
-        const name = providerLabel(brand.title);
-        return <li key={brand.title}><button type="button" className="provider-brand"
-          data-provider-brand={brand.title} data-provider-focus={`brand:${brand.title}`} onClick={() => choose(brand.title)}>
-          <ProviderAvatar icon={brand.icon} name={name} />
-          <span className="provider-row-text"><strong>{name}</strong>
-            <span className="provider-note">{brand.entries.length === 1 ? brand.entries[0]?.method : `${brand.entries.length} 种接入方式`}</span>
-            {(!online || added) && <span className="provider-note">{!online ? '接入暂不可用' : '已配置 · 可继续添加'}</span>}
-          </span><ChevronRight size={15} aria-hidden="true" />
-        </button></li>;
-      })}
-    </ul> : <p className="provider-note">{needle ? '没有匹配的供应商。' : '当前没有可列出的登录入口。'}</p>}
-  </>;
-}
-
-export interface ProviderSettingsHandle {
-  /** 有上一层时返回，并指示是否处理了按键。 */ back(): boolean;
-}
-
-/** 设置独立于聊天会话；每个实际工作区拥有独立的目录、流程和搜索状态。 */
-export function ProviderSettings({ ref }: { /** 设置面板的 Esc 返回入口。 */ ref: Ref<ProviderSettingsHandle> }) {
   const scope = useWorkbench(useShallow(providerScope));
-  return <ProviderWorkspace key={JSON.stringify([scope.cwd, scope.tabId, scope.sessionPath])} scope={scope} navigation={ref} />;
+  const api = useWorkbench(state => state.client.providers);
+  return <ProviderWorkspace key={JSON.stringify([scope.cwd, scope.tabId, scope.sessionPath])} {...{ page, scope, api }} navigation={ref} />;
 }
 
-function ProviderWorkspace({ scope, navigation }: { scope: ProviderScope; navigation: Ref<ProviderSettingsHandle> }) {
-  const api = useWorkbench(state => state.client.providers);
+function ProviderWorkspace({ page, scope, api, navigation }: {
+  /** 当前设置分类。 */ page: 'providers' | 'modelCatalog';
+  /** 宿主核验过的设置上下文。 */ scope: ProviderScope;
+  /** 受限的供应商设置接口。 */ api: ProviderApi;
+  /** 设置面板的 Esc 返回入口。 */ navigation: Ref<ProviderSettingsHandle>;
+}) {
   const directory = useProviderDirectory(api, scope);
   const login = useProviderLogin(api, scope);
-  const { catalog, notice } = directory;
+  const { cancel } = login;
+  const { read, setNotice } = directory;
+  useLayoutEffect(() => {
+    setNotice(undefined);
+    if (page === 'modelCatalog') void cancel(() => { void read(); });
+  }, [page, cancel, read, setNotice]);
+  const busy = directory.busy || directory.reading || login.cancelling || login.running;
+  return page === 'providers' ? <ProviderAuth {...{ scope, api, directory, login, navigation, busy }} />
+    : <ModelCatalog {...{ scope, api, directory, navigation, busy }} />;
+}
+
+function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
+  /** 当前工作区。 */ scope: ProviderScope;
+  /** 受限的供应商设置接口。 */ api: ProviderApi;
+  /** 当前工作区的目录。 */ directory: ProviderDirectory;
+  /** 唯一活跃的授权流程。 */ login: ProviderLoginSession;
+  /** 设置面板的 Esc 返回入口。 */ navigation: Ref<ProviderSettingsHandle>;
+  /** 当前有未完成的认证或配置操作。 */ busy: boolean;
+}) {
+  const { catalog, notice, readFailed } = directory;
   const [stack, setStack] = useState<Frame[]>([root]);
   const frame = stack[stack.length - 1]!;
   const { route } = frame;
-  const [selected, setSelected] = useState<string>();
   const [query, setQuery] = useState('');
-  const [queries, setQueries] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [account, setAccount] = useState<number>();
-  const element = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const configuredList = useRef<HTMLElement>(null);
-  const configured = catalog?.configured ?? noConfigured;
-  const ids = useMemo(() => new Set(configured.map(item => item.id)), [configured]);
-  const firstConfigured = configured.find(item => item.id !== 'local' && item.id !== 'web');
-  const page = route.page === 'home' ? !catalog ? 'loading' : firstConfigured ? 'configured' : 'add' : route.page;
-  const shownId = selected && ids.has(selected) ? selected : firstConfigured?.id ?? configured[0]?.id;
-  const detailId = route.page === 'detail' ? route.id : page === 'configured' ? shownId : undefined;
-  const detail = configured.find(item => item.id === detailId);
-  const { entries, title } = useMemo(() => {
-    if (route.page === 'brand') {
-      if (route.target) return { title: route.title, entries: catalog?.brands.flatMap(brand =>
-        brand.entries.filter(entry => entry.target === route.target)) ?? noEntries };
-      const brand = catalog?.brands.find(brand => brand.title === route.title);
-      return { title: route.title, entries: brand?.entries ?? noEntries };
+  const menu = useMemo(() => {
+    const brands: ProviderBrand[] = [];
+    const entries = new Map<string, ProviderLogin>();
+    const targets = new Set<string>();
+    for (const brand of catalog?.brands ?? []) {
+      const visible = brand.entries.filter(entry => visibleProvider(entry.id) && visibleProvider(entry.target));
+      if (!visible.length) continue;
+      brands.push(visible.length === brand.entries.length ? brand : { ...brand, entries: visible });
+      for (const entry of visible) {
+        entries.set(entry.id, entry);
+        targets.add(entry.target);
+      }
     }
-    return { entries: noEntries, title: undefined };
-  }, [catalog, route]);
-  const targets = useMemo(() => detailId ? [detailId] : [...new Set(entries.map(entry => entry.target))], [detailId, entries]);
-  const busy = directory.busy || directory.reading || login.cancelling;
+    const configured = new Map<string, NonNullable<typeof catalog>['configured'][number]>();
+    for (const item of catalog?.configured ?? []) {
+      if (visibleProvider(item.id)) configured.set(item.id, item);
+    }
+    return { brands, entries, targets, configured };
+  }, [catalog]);
+  const needle = query.trim().toLowerCase();
+  const brands = !needle ? menu.brands : menu.brands.filter(brand => matchesProviderBrand(brand, needle));
+  const extra = [...menu.configured.values()].filter(item => item.signedIn && !menu.targets.has(item.id)
+    && (!needle || item.id.toLowerCase().includes(needle) || item.name.toLowerCase().includes(needle)));
+  const accountId = route.page === 'accounts' ? route.id : undefined;
+  const targets = useMemo(() => accountId && (menu.targets.has(accountId) || menu.configured.has(accountId)) ? [accountId] : [], [accountId, menu]);
   const views = useProviderDetails(api, scope, targets, directory.revision, busy);
-  const detailEntries = useMemo(() => detailId ? catalog?.brands.flatMap(brand =>
-    brand.entries.filter(entry => entry.target === detailId)) ?? noEntries : noEntries, [catalog, detailId]);
-  const inLogin = route.page === 'login';
+  const accountMethods = useMemo(() => accountId ? [...menu.entries.values()].filter(entry => entry.target === accountId)
+    : noEntries, [accountId, menu]);
+  const methodEntries = route.page === 'methods' ? route.ids.flatMap(id => menu.entries.get(id) ?? []) : noEntries;
 
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = frame.scroll;
-    const focus = frame.focus ? element.current?.querySelector<HTMLElement>(`[data-provider-focus="${CSS.escape(frame.focus)}"]`) : undefined;
-    if (focus?.checkVisibility()) focus.focus({ preventScroll: true });
-    else if (frame !== root) {
-      const target = heading.current?.checkVisibility() ? heading.current : configuredList.current;
-      target?.focus({ preventScroll: true });
-    }
+    const target = frame.focus ? body.current?.querySelector<HTMLElement>(`[data-provider-focus="${CSS.escape(frame.focus)}"]`) : null;
+    if (target?.checkVisibility()) target.focus({ preventScroll: true });
+    else if (frame !== root) heading.current?.focus({ preventScroll: true });
   }, [frame]);
 
-  function currentFrame(): Frame {
-    return { route: route.page === 'home' && page === 'add' ? { page: 'add' } : route,
-      scroll: body.current?.scrollTop ?? 0, focus: (document.activeElement as HTMLElement | null)?.dataset.providerFocus };
-  }
-
-  function enter(next: Route) {
+  function enter(next: Route, focus?: string) {
+    const previous = { route, scroll: body.current?.scrollTop ?? 0, focus };
     setAccount(undefined);
-    const previous = currentFrame();
+    directory.setNotice(undefined);
     setStack(current => [...current.slice(0, -1), previous, { route: next, scroll: 0 }]);
   }
 
-  function select(id: string, saved = false) {
-    if (!saved && route.page === 'detail' && route.id === id) return;
-    setAccount(undefined);
-    setSelected(id);
-    const previous = page === 'configured' ? currentFrame() : { ...root, route: { page: 'configured' } as const };
-    const detailPage: Frame = { route: { page: 'detail', id }, scroll: 0 };
-    setStack(current => [
-      ...(page === 'configured' ? current.slice(0, -1) : []),
-      { ...previous, focus: `configured:${id}` }, detailPage,
-    ]);
-  }
-
-  function chooseAccount(id?: number) {
+  function pickAccount(id?: number) {
     setAccount(id);
     if (id === undefined && account !== undefined) {
-      requestAnimationFrame(() => element.current?.querySelector<HTMLButtonElement>(`[data-provider-logout="${account}"]`)
+      requestAnimationFrame(() => body.current?.querySelector<HTMLButtonElement>(`[data-provider-logout="${account}"]`)
         ?.focus({ preventScroll: true }));
     }
   }
 
   function back() {
     if (account !== undefined) {
-      if (!busy) chooseAccount();
+      if (!busy) pickAccount();
       return true;
     }
-    if (stack.length < 2) return false;
-    if (inLogin) void login.cancel(() => { void directory.read(); });
+    if (stack.length === 1) return false;
+    if (route.page === 'login') void login.cancel(() => { void directory.read(); });
+    directory.setNotice(undefined);
     setStack(current => current.slice(0, -1));
     return true;
   }
   useImperativeHandle(navigation, () => ({ back }));
 
   function start(entry: ProviderLogin) {
-    directory.setNotice(undefined);
     void login.start(entry.id, (step: ProviderStep) => {
       void directory.read();
-      if (!step.result) return;
-      if (step.result === 'saved' || step.result === 'refreshFailed' || step.result === 'accessOff') {
+      const result = step.result;
+      if (result === 'saved' || result === 'refreshFailed' || result === 'accessOff') {
         const target = step.target ?? entry.target;
-        directory.setNotice({ ...providerLoginResults[step.result], text: step.message || providerLoginResults[step.result].text });
-        directory.recordRefreshFailure(target, step.result === 'refreshFailed');
-        select(target, true);
-      } else if (step.result === 'cancelled') {
-        setStack(current => current.length > 1 ? current.slice(0, -1) : current);
+        directory.setNotice({ ...providerLoginResults[result], text: step.message || providerLoginResults[result].text });
+        directory.recordRefreshFailure(target, result === 'refreshFailed');
+        setStack(current => {
+          const previous = current[current.length - 2];
+          if (previous?.route.page === 'accounts' && previous.route.id === target) return current.slice(0, -1);
+          if (previous?.route.page === 'methods' && previous.route.adding) {
+            const accounts = current[current.length - 3];
+            if (accounts?.route.page === 'accounts' && accounts.route.id === target) return current.slice(0, -2);
+          }
+          return [...current.slice(0, -1), { route: { page: 'accounts', id: target }, scroll: 0 }];
+        });
+      } else if (result === 'cancelled') {
+        setStack(current => current.slice(0, -1));
       }
     });
   }
 
-  function models(id: string) {
-    return <ProviderModels key={id} id={id} view={views.get(id)} query={queries.get(id) ?? ''} busy={busy}
-      failed={directory.failedRefresh?.has(id) ?? false}
-      search={value => setQueries(current => new Map(current).set(id, value))}
-      refresh={() => { void directory.refresh(id); }} />;
+  function chooseMethod(entry: ProviderLogin, focus: string, adding = false) {
+    if (busy) return;
+    if (!adding && menu.configured.get(entry.target)?.signedIn) enter({ page: 'accounts', id: entry.target }, focus);
+    else if (!entry.unavailable) {
+      enter({ page: 'login', entry }, focus);
+      start(entry);
+    }
   }
 
-  const subtitle = page === 'add' ? '添加供应商' : route.page === 'brand' ? title : route.page === 'login' ? route.entry.name
-    : page === 'plugins' ? '扩展插件' : detail?.name ?? detailId ?? '已配置供应商';
-  const frameBack = stack.length > 1;
+  function chooseBrand(brand: ProviderBrand, focus: string) {
+    if (busy) return;
+    const first = brand.entries[0]!;
+    if (brand.entries.length === 1) chooseMethod(first, focus);
+    else if (menu.configured.get(first.target)?.signedIn && brand.entries.every(entry => entry.target === first.target)) {
+      enter({ page: 'accounts', id: first.target }, focus);
+    } else enter({ page: 'methods', title: brand.title, ids: brand.entries.map(entry => entry.id) }, focus);
+  }
 
-  return <section className="provider-settings" ref={element} data-provider-settings data-provider-page={page}>
-    <header className="provider-header">
-      <div className="provider-header-info">
-        <h2>模型设置</h2>
-        <p>与 OMP 共用供应商、账号和模型目录。</p>
-        {catalog && <p className="provider-location">配置位置 <code>{catalog.agentDir}</code></p>}
-      </div>
-      <div className="provider-actions">
-        {!!catalog?.plugins.length && <button type="button" className="provider-button" data-provider-focus="plugins"
-          disabled={busy || inLogin || page === 'plugins'} onClick={() => enter({ page: 'plugins' })}>
-          <Shield size={15} />扩展插件
-        </button>}
-        <button type="button" className="provider-button" data-provider-refresh disabled={busy || inLogin || (!catalog && directory.reading)}
-          onClick={() => { void directory.refresh(); }}><RefreshCw size={15} />刷新</button>
-        <button type="button" className="provider-button" data-primary="true" data-provider-add data-provider-focus="add"
-          disabled={!catalog || busy || inLogin || page === 'add'} onClick={() => enter({ page: 'add' })}>
-          <Plus size={16} />添加供应商
+  const title = route.page === 'accounts' ? menu.configured.get(route.id)?.name ?? route.id
+    : route.page === 'login' ? route.entry.name : route.page === 'methods' ? route.title : undefined;
+  return <section className="provider-settings" data-provider-settings data-provider-page={route.page} aria-busy={busy}>
+    <header className="provider-header"><h2>供应商</h2></header>
+    {notice && <div className="provider-notices" role="status"><p data-error={!!notice.error}>{notice.text}</p></div>}
+    <div className="provider-body" ref={body} onKeyDown={menuKeys}>
+      {title && <div className="provider-page-heading">
+        <button type="button" className="provider-button provider-back" data-provider-back onClick={back}>
+          <ArrowLeft size={16} />{route.page === 'login' && !login.step?.result ? '取消登录' : '返回'}
         </button>
-      </div>
-    </header>
-    {(catalog?.warning || directory.readFailed || notice) && <div className="provider-notices" aria-live="polite">
-      {catalog?.warning && <p>{catalog.warning}</p>}
-      {directory.readFailed && <p>未能读取供应商配置。请选择刷新重试。</p>}
-      {notice && <p data-error={!!notice.error}>{notice.text}</p>}
-    </div>}
-    <div className="provider-split">
-      <nav className="provider-configured" ref={configuredList} aria-label="已配置供应商" tabIndex={-1}>
-        <div className="provider-section-heading">
-          <h3>已配置供应商</h3>
-          {page === 'configured' && frameBack && <button type="button" className="provider-button provider-list-link"
-            data-provider-back onClick={back}><ArrowLeft size={16} />返回</button>}
-        </div>
-        {configured.length ? <ul>
-          {configured.map(item => <li key={item.id}><button type="button" className="provider-configured-row"
-            data-provider-configured={item.id} data-provider-focus={`configured:${item.id}`}
-            aria-current={detailId === item.id ? 'true' : undefined} disabled={busy || inLogin}
-            onClick={() => select(item.id)}>
-            <ProviderAvatar icon={item.icon ?? serviceIcons.get(item.id)} name={providerLabel(item.name)} />
-            <span className="provider-row-text"><strong>{providerLabel(item.name)}</strong>
-              <span className="provider-note">{item.sources.join(' · ')}</span>
-            </span>
-            <span className="provider-tag">{item.available ? '模型可用' : '暂无可用'}</span>
-          </button></li>)}
-        </ul> : <p className="provider-note">{catalog ? '还没有配置供应商。' : directory.readFailed ? '未能读取目录。' : '正在读取…'}</p>}
-      </nav>
-      <div className="provider-body" ref={body}>
-        {page === 'loading' ? <p className="provider-note" role="status">{directory.reading ? '正在读取供应商配置…' : '刷新后重试读取供应商。'}</p> : <>
-          <div className="provider-section-heading provider-page-heading">
-            {frameBack && <button type="button" className="provider-button provider-back" data-provider-back onClick={back}>
-              <ArrowLeft size={16} />{inLogin && !login.step?.result ? '取消登录' : '返回'}
-            </button>}
-            <h3 ref={heading} tabIndex={-1}>{subtitle && providerLabel(subtitle)}</h3>
-            {page === 'add' && !frameBack && !!configured.length && <button type="button" className="provider-button provider-list-link"
-              data-provider-focus="configured-list" onClick={() => enter({ page: 'configured' })}>已配置供应商</button>}
-          </div>
-          {page === 'add' && catalog && <BrandCards brands={catalog.brands} query={query} search={setQuery} configured={ids}
-            choose={title => enter({ page: 'brand', title })} />}
-          {route.page === 'brand' && <>
-            <ProviderMethods entries={entries} configured={ids} busy={busy}
-              start={entry => { enter({ page: 'login', entry }); start(entry); }} />
-            {targets.map(models)}
-          </>}
-          {route.page === 'login' && <ProviderLoginFlow key={login.step?.operation ?? route.entry.id} api={api} step={login.step}
-            retry={busy ? undefined : () => start(route.entry)} />}
-          {detailId && <>
-            {detail?.sources.length ? <p className="provider-note">当前来源：{detail.sources.join(' · ')}</p> : null}
-            <ProviderAccounts view={views.get(detailId)} methods={detailEntries}
-              add={() => enter({ page: 'brand', title: detail?.name ?? detailId, target: detailId })}
-              busy={busy} pending={account} select={chooseAccount} logout={({ credentialId }, remote) => {
-                void directory.logout(detailId, credentialId, remote).then(ok => { if (ok) chooseAccount(); });
-              }} />
-            {models(detailId)}
-          </>}
-          {page === 'plugins' && <section className="provider-section">
-            <p className="provider-note">插件可在本机执行代码。只为信任的文件授权，仅对当前工作区和本次启动有效。</p>
-            <ul className="provider-box provider-rows" aria-label="候选插件">
-              {catalog?.plugins.map(plugin => <li key={plugin.path}>
-                <div className="provider-row-text"><code>{plugin.path}</code><span className="provider-note">{plugin.trusted ? '本次已授权' : '未授权'}</span></div>
-                <button type="button" className="provider-button" data-provider-trust={plugin.path} disabled={busy}
-                  onClick={() => { void directory.trust(plugin.path, !plugin.trusted); }}>{plugin.trusted ? '撤销授权' : '授权插件'}</button>
-              </li>)}
-            </ul>
-          </section>}
-        </>}
-      </div>
+        <h3 ref={heading} tabIndex={-1} title={providerLabel(title)} data-provider-method-heading={route.page === 'methods' ? '' : undefined}>
+          {providerLabel(title)}
+        </h3>
+      </div>}
+      {route.page === 'list' && <>
+        <ProviderSearch label="搜索供应商" value={query} change={setQuery} />
+        {readFailed && <p className="provider-read-status" role="status">未能读取登录入口。<button type="button"
+          className="provider-button" disabled={busy} onClick={() => { void directory.read(); }}>重试</button></p>}
+        {catalog ? <ul className="provider-menu" aria-label="登录供应商">
+          {brands.map(brand => {
+            const name = providerLabel(brand.title);
+            const first = brand.entries[0]!;
+            const signedIn = brand.entries.some(entry => menu.configured.get(entry.target)?.signedIn);
+            const single = brand.entries.length === 1;
+            const disabled = !signedIn && brand.entries.every(entry => entry.unavailable);
+            const method = single ? loginMethod(first) : `${brand.entries.length} 种登录方式`;
+            const focus = `brand:${brand.title}`;
+            return <li key={focus}><button className="provider-option" type="button" aria-disabled={disabled || undefined}
+              data-provider-option data-provider-brand={brand.title} data-provider-target={single ? first.target : undefined} data-provider-focus={focus}
+              onClick={() => { if (!disabled) chooseBrand(brand, focus); }}>
+              <ProviderAvatar icon={brand.icon} name={name} /><strong title={name}>{name}</strong>
+              <span className="provider-option-method" title={disabled ? first.unavailable : method}>
+                {disabled ? '暂不可登录' : method}</span>
+              {signedIn && <span className="provider-signed-in">已登录</span>}
+              <ChevronRight size={14} aria-hidden="true" />
+            </button></li>;
+          })}
+          {extra.map(item => {
+            const name = providerLabel(item.name);
+            const focus = `account:${item.id}`;
+            return <li key={focus}><button className="provider-option" type="button" data-provider-option data-provider-focus={focus}
+              onClick={() => { if (!busy) enter({ page: 'accounts', id: item.id }, focus); }}>
+              <ProviderAvatar icon={item.icon} name={name} /><strong title={name}>{name}</strong>
+              <span className="provider-signed-in">已登录</span><ChevronRight size={14} aria-hidden="true" />
+            </button></li>;
+          })}
+        </ul> : !readFailed && <p className="provider-read-status" role="status">正在读取登录入口…</p>}
+        {catalog && !brands.length && !extra.length && <p className="provider-read-status" role="status">
+          {needle ? '没有匹配的供应商。' : '没有可显示的登录入口。'}</p>}
+      </>}
+      {route.page === 'methods' && (methodEntries.length ? <ul className="provider-menu" aria-label="登录方式">
+        {methodEntries.map(entry => {
+          const { id } = entry;
+          const name = providerLabel(entry.name);
+          const signedIn = menu.configured.get(entry.target)?.signedIn;
+          const disabled = !!entry.unavailable && (route.adding || !signedIn);
+          const focus = `login:${id}`;
+          return <li key={id}><button className="provider-option" type="button" data-provider-option data-provider-login={id}
+            aria-disabled={disabled || undefined} data-provider-focus={focus} onClick={() => chooseMethod(entry, focus, route.adding)}>
+            <strong title={name}>{name}</strong>
+            <span className="provider-option-method" title={entry.unavailable}>{entry.unavailable ? '暂不可登录' : loginMethod(entry)}</span>
+            {signedIn && <span className="provider-signed-in">已登录</span>}
+            <ChevronRight size={14} aria-hidden="true" />
+          </button></li>;
+        })}
+      </ul> : <p className="provider-read-status" role="status">登录方式已不在当前列表中，请返回重新选择。</p>)}
+      {route.page === 'login' && <ProviderLoginFlow key={login.step?.operation ?? route.entry.id} api={api} step={login.step}
+        retry={busy ? undefined : () => start(route.entry)} />}
+      {accountId && <ProviderAccounts view={views.get(accountId)} absent={!targets.length && !busy}
+        canAdd={accountMethods.some(entry => !entry.unavailable)}
+        add={() => {
+          if (busy) return;
+          if (accountMethods.length === 1) chooseMethod(accountMethods[0]!, 'add-account', true);
+          else enter({ page: 'methods', title: '选择登录方式', ids: accountMethods.map(entry => entry.id), adding: true }, 'add-account');
+        }} busy={busy} pending={account} select={pickAccount} logout={({ credentialId }, remote) => {
+          void directory.logout(accountId, credentialId, remote).then(ok => { if (ok) pickAccount(); });
+        }} />}
     </div>
   </section>;
 }

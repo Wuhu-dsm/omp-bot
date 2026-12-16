@@ -1,16 +1,18 @@
 /** 设置目录供面板导航、面板内搜索和全局搜索共同消费。 */
-import { Boxes, Keyboard, Moon, Send, Sun } from 'lucide-react';
+import { Boxes, Keyboard, KeyRound, Moon, Send, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Preferences, Setting } from '../model';
 
 export type PreferenceKey = 'theme' | 'mode' | 'sendKey';
-export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | 'providers';
+export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | 'providers' | 'modelCatalog';
 
-export const providerSetting = {
-  title: '模型设置', summary: '管理供应商、账号和模型目录。',
-  keywords: ['供应商', '提供商', '账号', '授权', 'API 密钥', '模型目录', 'provider', 'model'],
-  icon: Boxes,
-};
+/** 每个独立目录的设置标题和搜索词，两处搜索共用。 */
+export const directorySettings = {
+  providers: { title: '供应商', summary: '登录供应商或退出账号。',
+    keywords: ['提供商', '账号', '授权', 'API 密钥', 'provider'], icon: KeyRound },
+  modelCatalog: { title: '模型', summary: '查找模型、刷新目录或管理扩展插件。',
+    keywords: ['模型目录', '图片', '语音', '向量', '扩展插件', 'model'], icon: Boxes },
+} as const;
 
 type Choice<V> = {
   /** 与宿主一致的值。 */ value: V;
@@ -50,7 +52,7 @@ export const bindings = {
   dismiss: { label: '关闭弹窗', keys: 'Esc' },
 };
 
-type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | 'providers';
+type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | keyof typeof directorySettings;
 export interface SettingsGroup {
   /** 分组名称。 */ label: string;
   /** 渲染顺序及设置条目标识。 */ items: readonly SettingItem[];
@@ -70,9 +72,8 @@ export const settingsPages: Record<SettingsPage, Page> = {
   appearance: { title: '外观', summary: '选择工作台主题，预览对话和侧栏的显示效果。', groups: [
     themes, { label: '工作台预览', items: ['preview'] },
   ] },
-  providers: { title: providerSetting.title, summary: providerSetting.summary, groups: [
-    { label: providerSetting.title, items: ['providers'] },
-  ] },
+  providers: { ...directorySettings.providers, groups: [{ label: directorySettings.providers.title, items: ['providers'] }] },
+  modelCatalog: { ...directorySettings.modelCatalog, groups: [{ label: directorySettings.modelCatalog.title, items: ['modelCatalog'] }] },
   shortcuts: { title: '快捷键', summary: '设置消息发送键，查看常用的键盘操作。', groups: [
     { label: '对话', items: ['sendKey', 'newline'] },
     { label: '工作台', items: ['search', 'sidebar', 'settings', 'find', 'dismiss'] },
@@ -81,7 +82,7 @@ export const settingsPages: Record<SettingsPage, Page> = {
 
 /** 分类链接进入对应页面，偏好链接在常规页定位选中项。 */
 export function settingsDestination(setting: Setting): SettingsPage {
-  return setting === 'shortcuts' || setting === 'appearance' || setting === 'providers' ? setting : 'general';
+  return setting in settingsPages ? setting as SettingsPage : 'general';
 }
 
 /** 生成与当前分类相同版式的搜索结果，跨分类复用的控件只出现一次。 */
@@ -93,7 +94,7 @@ export function findSettings(query: string): SettingsGroup[] {
       for (const item of group.items) {
         if (seen.has(item) || item === 'allKeys') continue;
         const fields = [page.title, group.label];
-        if (item === 'providers') fields.push(providerSetting.summary, ...providerSetting.keywords);
+        if (item === 'providers' || item === 'modelCatalog') fields.push(directorySettings[item].summary, ...directorySettings[item].keywords);
         else if (item === 'preview') fields.push('工作台预览');
         else if (item === 'theme' || item === 'mode' || item === 'sendKey') {
           const entry = preferences[item];

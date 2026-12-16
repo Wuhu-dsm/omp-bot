@@ -1,6 +1,6 @@
 import type { ProviderApi, ProviderQuestion, ProviderScope, ProviderStep } from '@omp-bot/protocol';
 import { Copy, ExternalLink } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 export const providerLoginResults = {
@@ -12,9 +12,18 @@ export const providerLoginResults = {
   cancelled: { text: '已取消登录。' },
 };
 
+export interface ProviderLoginSession {
+  /** 当前步骤，启动和取消时清空。 */ step?: ProviderStep;
+  /** 当前正在和原生流程交互。 */ running: boolean;
+  /** 等待主进程回收取消的流程。 */ cancelling: boolean;
+  /** 启动流程，终态交给当前页面处理。 */ start(id: string, complete: (result: ProviderStep) => void): Promise<void>;
+  /** 放弃此流程，回收后按实际存储状态重读。 */ cancel(settled: () => void): Promise<void>;
+}
+
 /** 一次只消费一个原生登录流程，返回后丢弃所有迟到状态。 */
-export function useProviderLogin(api: ProviderApi, scope: ProviderScope) {
+export function useProviderLogin(api: ProviderApi, scope: ProviderScope): ProviderLoginSession {
   const [step, setStep] = useState<ProviderStep>();
+  const [running, setRunning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const operation = useRef<string>(undefined);
   const active = useRef(false);
@@ -34,12 +43,14 @@ export function useProviderLogin(api: ProviderApi, scope: ProviderScope) {
     if (operation.current || cancellingRef.current) return;
     const token = crypto.randomUUID();
     operation.current = token;
+    setRunning(true);
     setStep(undefined);
     try {
       let snapshot = await api.login(scope, id, token);
       while (operation.current === token) {
         if (snapshot.result) {
           operation.current = undefined;
+          setRunning(false);
           setStep(snapshot);
           complete(snapshot);
           return;
@@ -52,16 +63,18 @@ export function useProviderLogin(api: ProviderApi, scope: ProviderScope) {
       await api.cancel(token).catch(() => {});
       if (operation.current !== token) return;
       operation.current = undefined;
+      setRunning(false);
       const result: ProviderStep = { operation: token, result: 'failed', message: providerLoginResults.failed.text };
       setStep(result);
       complete(result);
     }
   }
 
-  async function cancel(settled: () => void) {
+  const cancel = useCallback(async (settled: () => void) => {
     const token = operation.current;
     operation.current = undefined;
     setStep(undefined);
+    setRunning(false);
     if (!token) return;
     cancellingRef.current = true;
     setCancelling(true);
@@ -76,9 +89,9 @@ export function useProviderLogin(api: ProviderApi, scope: ProviderScope) {
         settled();
       }
     }
-  }
+  }, [api]);
 
-  return { step, start, cancel, cancelling };
+  return { step, start, cancel, running, cancelling };
 }
 
 function Question({ api, operation, question }: {

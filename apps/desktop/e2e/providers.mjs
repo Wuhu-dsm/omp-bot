@@ -54,9 +54,20 @@ async function exercise(win, server, config, original, configure) {
   page.setDefaultTimeout(25000);
   const find = selector => page.locator(selector);
   const click = selector => find(selector).click();
-  const search = page.getByRole('searchbox', { name: '搜索供应商' });
-  const account = find('[data-provider-logout]');
-  const provider = '[data-provider-configured=tavily]';
+  const auth = find('[data-provider-settings]');
+  const authReady = find('[data-provider-settings][aria-busy=false]');
+  const list = find('[data-provider-page=list]');
+  const brands = list.locator('[data-provider-brand]');
+  const search = auth.getByRole('searchbox', { name: '搜索供应商' });
+  const account = auth.locator('[data-provider-logout]');
+  const supplier = '[data-provider-target=tavily]';
+  const model = find('[data-model-catalog]');
+  const section = model.locator('[data-provider-models=tavily]');
+  const modelSearch = model.getByRole('searchbox', { name: '搜索模型' });
+  const supplierFilter = model.getByRole('combobox', { name: '按供应商筛选' });
+  const typeFilter = model.getByRole('combobox', { name: '按类型筛选' });
+  const state = section.locator('[data-provider-state]');
+  const refresh = model.getByRole('button', { name: '刷新目录' });
   const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
     const window = BrowserWindow.getAllWindows()[0];
     if (window.isVisible()) throw new Error('验收窗口必须保持隐藏');
@@ -65,52 +76,72 @@ async function exercise(win, server, config, original, configure) {
   async function settings() {
     await click('#modelTrigger');
     await click('#manageProviders');
-    await find('[data-provider-add]:enabled').waitFor();
+    await brands.first().waitFor();
+    await authReady.waitFor();
   }
-  async function start(id) {
-    await search.fill(id);
-    await find('[data-provider-brand]').first().click();
-    await click(`[data-provider-login="${id}"]`);
+  async function filterTavily() {
+    await supplierFilter.selectOption('tavily');
+    await section.locator('[data-provider-state]:not([data-provider-state=loading])').waitFor();
   }
-  await click('#modelTrigger');
-  await click('#manageProviders');
-  await find('[data-provider-page=add] [data-provider-brand]').first().waitFor();
-  await click('.settings-close');
-  await configure();
-  await settings();
   async function checkAvatars(name) {
-    await click('[data-provider-add]');
-    const cards = find('[data-provider-brand]');
-    await cards.first().waitFor();
-    const icons = cards.locator('.provider-avatar img');
-    assert.equal(await icons.count(), await cards.count());
+    await search.fill('');
     assert.equal(await find('[data-provider-brand=OpenAI] img').getAttribute('src'), './provider-logos/openai.svg');
-    assert.equal(await find('[data-provider-configured=atlas] .provider-avatar').innerText(), 'A');
-    assert.equal(await find('[data-provider-configured=orion] .provider-avatar svg').count(), 1);
-    assert.equal(await find('[data-provider-configured=local] .provider-avatar svg, [data-provider-configured=web] .provider-avatar svg').count(), 2);
-    assert.match(await find('[data-provider-configured=nova] img').getAttribute('src'), /^data:image\/png;base64,/);
-    assert.equal(await find('[data-provider-configured=vega] img').getAttribute('src'), './provider-logos/gemini.svg');
-    await find('.provider-avatar img').evaluateAll(images => Promise.all(images.map(async image => {
+    await brands.locator('img').evaluateAll(images => Promise.all(images.map(async image => {
       await image.decode();
       if (!/^(file:|data:image\/png;)/.test(image.src)) throw new Error('头像未使用本地资源');
     })));
-    assert.equal(await icons.count(), await cards.count());
-    assert.equal((await cards.first().locator('.provider-avatar').boundingBox()).width, 30);
-    assert.equal((await find(`${provider} .provider-avatar`).boundingBox()).width, 18);
     await shot(name);
   }
+  async function verifyAuthOnly() {
+    assert.equal(await auth.getByRole('heading', { name: '供应商', exact: true }).count(), 1);
+    assert.equal(await auth.getByRole('list', { name: '登录供应商' }).count(), 1);
+    assert.equal(await auth.getByRole('button', { name: /刷新|扩展插件/ }).count(), 0);
+    assert.doesNotMatch(await auth.innerText(), /配置位置|当前来源|模型目录|isolated-provider\.ts/);
+    assert.equal(await auth.locator('[data-provider-brand="local"], [data-provider-brand="web"]').count(), 0);
+  }
+  await settings();
+  await verifyAuthOnly();
+  await click('.settings-close');
+  await configure();
+  await settings();
+  await verifyAuthOnly();
   await checkAvatars('add');
-  await start('kimi-code');
-  await find('[data-provider-step=waiting] [data-provider-link=open]').waitFor();
-  await find('.provider-code').getByText('DEMO-ONLY').waitFor();
+  const openAi = list.locator('[data-provider-brand=OpenAI]');
+  const body = list.locator('.provider-body');
+  await openAi.scrollIntoViewIfNeeded();
+  const scroll = await body.evaluate(element => element.scrollTop);
+  await openAi.click();
+  await auth.getByRole('list', { name: '登录方式' }).waitFor();
+  assert.equal(await auth.locator('[data-provider-login=openai-codex]').count(), 1);
+  assert.equal(await auth.locator('[data-provider-login=openai-codex-device]').count(), 1);
+  await shot('methods');
+  await page.keyboard.press('Escape');
+  assert(await openAi.evaluate(row => row === document.activeElement));
+  assert.equal(await body.evaluate(element => element.scrollTop), scroll);
+  await search.fill('kimi-code');
+  await search.press('ArrowDown');
+  const kimi = brands.first();
+  assert(await kimi.evaluate(row => row === document.activeElement));
+  await kimi.press('Enter');
+  const kimiMethod = auth.locator('[data-provider-login="kimi-code"]');
+  const kimiRoute = await auth.getAttribute('data-provider-page');
+  if (kimiRoute === 'methods') await kimiMethod.click();
+  await auth.locator('[data-provider-step=waiting] [data-provider-link=open]').waitFor();
+  await auth.locator('.provider-code').getByText('DEMO-ONLY').waitFor();
   await shot('waiting');
   await page.keyboard.press('Escape');
-  await find('[data-provider-login="kimi-code"]:enabled').waitFor();
-  await page.keyboard.press('Escape');
+  if (kimiRoute === 'methods') {
+    assert(await kimiMethod.evaluate(row => row === document.activeElement));
+    await page.keyboard.press('Escape');
+  }
   assert.equal(await search.inputValue(), 'kimi-code');
-  await start('tavily');
-  const field = find('[data-provider-answer]');
+  assert(await kimi.evaluate(row => row === document.activeElement));
+  await authReady.waitFor();
+  await search.fill('tavily');
+  await search.press('Enter');
+  const field = auth.locator('[data-provider-answer]');
   await field.waitFor();
+  assert.equal(await auth.locator('[data-provider-login]').count(), 0);
   assert.equal(await field.getAttribute('type'), 'password');
   await field.fill(secret);
   await click('[data-provider-submit]');
@@ -119,41 +150,92 @@ async function exercise(win, server, config, original, configure) {
   assert(!(await find('body').innerText()).includes(secret));
   assert.deepEqual(await page.evaluate(() => window.ompDesktop.host.listTabs()), []);
   await shot('detail');
+  await page.keyboard.press('Escape');
+  assert.equal(await search.inputValue(), 'tavily');
+  await list.locator(supplier).getByText('已登录').waitFor();
+  // 设置内搜索与全局搜索分别是真实的模型页入口。
+  await page.getByRole('textbox', { name: '搜索设置' }).fill('模型目录');
+  await page.getByRole('button', { name: '浏览模型目录' }).click();
+  await model.waitFor();
+  assert.equal(await auth.count(), 0);
+  await model.locator('[data-provider-models=atlas] .provider-avatar').getByText('A', { exact: true }).waitFor();
+  assert.equal(await model.locator('[data-provider-models=orion] .provider-avatar svg').count(), 1);
+  assert.match(await model.locator('[data-provider-models=nova] img').getAttribute('src'), /^data:image\/png;base64,/);
+  assert.equal(await model.locator('[data-provider-models=vega] img').getAttribute('src'), './provider-logos/gemini.svg');
+  assert.equal(await model.locator('[data-provider-models=local], [data-provider-models=web]').count(), 0);
+  const extension = model.getByRole('button', { name: '扩展插件', exact: true });
+  await filterTavily();
+  await typeFilter.selectOption({ label: '图片生成' });
+  const image = section.locator('[data-provider-model=offline-image]');
+  await image.waitFor();
+  assert.equal(await section.locator('[data-provider-model=offline-chat]').count(), 0);
+  assert.equal(await model.locator('[data-provider-models]:not([data-provider-models=tavily])').count(), 0);
+  await modelSearch.fill('离线绘图');
+  await image.waitFor();
+  await modelSearch.fill('不匹配的模型');
+  await model.getByText('没有匹配的模型。').waitFor();
+  await modelSearch.fill('offline-image');
+  await image.waitFor();
+  await shot('models');
+  await extension.click();
+  await model.getByRole('list', { name: '候选插件' }).getByText(/isolated-provider\.ts/).waitFor();
+  assert.equal(await model.getByText('未授权', { exact: true }).count(), 1);
+  await shot('plugins');
+  await page.keyboard.press('Escape');
+  await image.waitFor();
+  assert.equal(await modelSearch.inputValue(), 'offline-image');
+  await modelSearch.fill('');
+  await typeFilter.selectOption('');
   // 原生命令不带供应商时只枚举已存账号；auth-broker list 仅列登录方法。
   const removed = await terminal(['auth-broker', 'logout'], /tavily/i, '1');
   assert.match(removed, /Logged out of tavily/i);
-  await click('[data-provider-refresh-target=tavily]');
-  await account.waitFor({ state: 'detached' });
+  await refresh.click();
+  await section.locator('[data-provider-state=unauthorized]').waitFor();
+  await click('[data-page=providers]');
+  await list.locator(supplier).waitFor();
+  assert.equal(await list.locator(supplier).getByText('已登录').count(), 0);
   console.log('桌面登录 → OMP 重开识别并退出 → 桌面刷新确认');
   const saved = await terminal(['auth-broker', 'login', 'tavily'], /key.*:\s*$/i, secret);
   assert.match(saved, /Credentials saved/);
-  await click('[data-provider-refresh-target=tavily]');
-  await account.waitFor();
-  await find('[data-provider-model=offline-chat]').waitFor();
+  await click('[data-page=modelCatalog]');
+  await filterTavily();
+  await refresh.click();
+  await section.locator('[data-provider-model=offline-chat]').getByText('可用', { exact: true }).waitFor();
   assert.equal(await readFile(config, 'utf8'), original);
   await writeFile(config, `${original}auth:\n  broker:\n    url: http://127.0.0.1:1\n    token: isolated-test\n`);
-  await click('[data-provider-refresh-target=tavily]');
-  await find('[data-provider-state=failed]').waitFor();
+  await refresh.click();
+  await section.locator('[data-provider-state=failed]').waitFor();
+  await section.locator('[data-provider-model=offline-chat]').getByText('上次可用', { exact: true }).waitFor();
   await shot('retry');
   await writeFile(config, original);
-  await click('[data-provider-refresh-target=tavily]');
-  await find('[data-provider-state]:not([data-provider-state=failed]):not([data-provider-state=loading])').waitFor();
+  await refresh.click();
+  await section.locator('[data-provider-state]:not([data-provider-state=failed]):not([data-provider-state=loading])').waitFor();
+  assert.doesNotMatch(await state.innerText(), /失败/);
   await click('.settings-close');
   await click('#themeToggleBtn');
-  await settings();
+  await click('#searchBtn');
+  await page.getByRole('combobox', { name: '搜索内容' }).fill('模型目录');
+  await page.getByRole('option', { name: /模型/ }).click();
+  await filterTavily();
+  await shot('models-other-theme');
+  await click('[data-page=providers]');
   await checkAvatars('add-other-theme');
-  await page.keyboard.press('Escape');
-  await click(provider);
+  await list.locator(supplier).click();
   await account.waitFor();
   await shot('other-theme');
   await resize(470, 704);
   await account.waitFor();
   await shot('narrow');
-  await click('[data-provider-add]');
+  await page.keyboard.press('Escape');
   await find('[data-provider-brand=OpenAI] img').waitFor();
-  assert(await find('.provider-brands').evaluate(list => list.scrollWidth <= list.clientWidth));
+  const [first, second] = await Promise.all([brands.nth(0).boundingBox(), brands.nth(1).boundingBox()]);
+  assert(first.y < second.y && first.x === second.x, '供应商保留单列');
   await shot('add-narrow');
-  assert(await find('[data-provider-settings]').evaluate(element => element.scrollWidth <= element.clientWidth));
+  assert(await body.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await click('[data-page=modelCatalog]');
+  await filterTavily();
+  await shot('models-narrow');
+  assert(await model.locator('.provider-body').evaluate(element => element.scrollWidth <= element.clientWidth));
   await resize(1392, 900);
   await click('.settings-close');
   await click('#modelTrigger');
@@ -165,7 +247,7 @@ async function exercise(win, server, config, original, configure) {
   await settled(page, '供应商请求完成');
   assert.equal(server.calls[0].model, 'offline-chat');
   await settings();
-  await click(provider);
+  await list.locator(supplier).click();
   await account.click();
   await find('[data-provider-logout-confirm]').getByText('确认退出').click();
   await account.waitFor({ state: 'detached' });
@@ -176,7 +258,7 @@ async function exercise(win, server, config, original, configure) {
   console.log('OMP 登录 → 桌面刷新、选模、真实请求 → 桌面退出 → OMP 确认无凭据');
 }
 
-await Promise.all([agent, workspace, output, join(root, 'natives')].map(path => mkdir(path, { recursive: true })));
+await Promise.all([agent, workspace, output, join(root, 'natives'), join(agent, 'extensions')].map(path => mkdir(path, { recursive: true })));
 const server = await offlineProvider(agent);
 const authorization = createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'application/json' });
@@ -196,6 +278,10 @@ try {
   await rm(path);
   await writeFile(join(agent, 'nova.png'), await readFile('apps/desktop/public/provider-logos/gigachat.png'));
   const gateway = { baseUrl: localtest.baseUrl };
+  localtest.models.push({ id: 'offline-image', kind: 'image', api: 'openai-images', name: '离线绘图模型' });
+  const extension = join(agent, 'extensions', 'isolated-provider.ts');
+  const marker = join(root, 'extension-executed');
+  await writeFile(extension, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'executed');\nexport default function () {}`);
   const configure = () => writeFile(path, JSON.stringify({
     providers: { tavily: { ...localtest, auth: 'oauth' }, atlas: gateway, orion: gateway, nova: gateway, vega: gateway },
     providerIcons: { atlas: 'missing.png', orion: 'cpu', nova: 'nova.png', vega: 'provider:gemini' },
@@ -203,8 +289,9 @@ try {
   const win = await openWindow(root, workspace, output);
   try { await exercise(win, server, config, await readFile(config, 'utf8'), configure); }
   finally { await win.close(); }
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
   await checkFiles(root);
-  console.log('角色配置、脱敏和双主题窄窗通过，截图：', output);
+  console.log('供应商、模型目录、脱敏和双主题窄窗通过，截图：', output);
 } finally {
   authorization.closeAllConnections();
   authorization.close();

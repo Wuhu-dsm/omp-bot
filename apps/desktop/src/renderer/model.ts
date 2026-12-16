@@ -9,7 +9,7 @@ import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionN
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
-export type Setting = 'providers'
+export type Setting = 'providers' | 'modelCatalog'
   | 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {
   /** 目录名。 */ name: string;
@@ -169,7 +169,7 @@ export interface Workbench {
   /** 进入冷历史、已开会话或欢迎页。 */ open(id?: string): void;
   /** 设置覆盖层。 */ show(modal?: 'search' | Setting): void;
   /** 侧栏显示控制。 */ collapse(value: boolean): void;
-  /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences, 'theme' | 'mode' | 'sendKey'>>): void;
+  /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences, 'theme' | 'mode' | 'sendKey' | 'hiddenUsageProviders'>>): void;
   /** 会话操作；返回操作是否成功。 */ manage(id: string, action: 'pin' | 'rename' | 'sleep' | 'hide' | 'delete', title?: string): Promise<boolean>;
   /** 更新当前草稿的非模型字段。 */ edit(patch: Partial<Omit<Draft, 'model'>>): void;
   /** 手动切换当前模型，同时记作新会话默认。 */ chooseModel(model: ModelSummary): void;

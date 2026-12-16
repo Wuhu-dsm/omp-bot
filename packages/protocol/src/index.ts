@@ -73,6 +73,7 @@ export type { Effort, ModelOptions, ModelSpeed, ModelSummary } from "./models.ts
 export type {
   ConfiguredProvider, PrivateProviderStep, ProviderAccount, ProviderApi, ProviderBrand, ProviderCatalog,
   ProviderDetail, ProviderLogin, ProviderLogout, ProviderModel, ProviderQuestion, ProviderScope, ProviderStep,
+  ProviderUsage, ProviderUsageLimit, ProviderUsageSnapshot,
 } from "./providers.ts";
 export { FrameDecoder, encodeFrame } from "./frame-codec.ts";
 export type { CacheUsage, ContextCategory, ContextPreviewPage, ContextPreviewQuery, ContextSnapshot } from "./context.ts";

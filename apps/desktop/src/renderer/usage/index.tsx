@@ -1,0 +1,89 @@
+/** 全局底栏的原生额度，与单轮消耗、上下文窗口统计分开。 */
+import type { ProviderScope, ProviderUsage } from '@omp-bot/protocol';
+import { ArrowUpDown, Check, RefreshCw, SlidersHorizontal, TriangleAlert } from 'lucide-react';
+import { useMemo, useState, type RefObject } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { ProviderAvatar } from '../panels/provider-avatar';
+import { providerScope } from '../provider-scope';
+import { useWorkbench } from '../store';
+import { reading, tightest } from './amounts';
+import { UsageList } from './list';
+import { useUsage } from './use-usage';
+import './usage.css';
+
+interface BarProps {
+  /** 允许从底栏任意位置右键打开选择菜单。 */ choices: RefObject<HTMLDivElement | null>;
+}
+
+/** 按项目、冷会话或临时标签隔离展示，避免闪现上一范围的账号。 */
+export function ProviderUsageBar({ choices }: BarProps) {
+  const scope = useWorkbench(useShallow(providerScope));
+  return <UsageWorkspace key={JSON.stringify([scope.cwd, scope.tabId, scope.sessionPath])} scope={scope} choices={choices} />;
+}
+
+const allVisible: string[] = [];
+
+function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核验的范围。 */ scope: ProviderScope }) {
+  const { rows, busy, failed, refresh } = useUsage(scope);
+  const hidden = useWorkbench(s => s.prefs.hiddenUsageProviders ?? allVisible);
+  const prefer = useWorkbench(s => s.prefer);
+  const [open, setOpen] = useState(false);
+  const [used, setUsed] = useState(false);
+  const [detailed, setDetailed] = useState(false);
+  const summaries = useMemo(() => rows.flatMap(provider => {
+    if (hidden.includes(provider.id)) return [];
+    const limit = tightest(provider);
+    return limit ? [{ provider, limit }] : [];
+  }), [rows, hidden]);
+  const retry = failed ? '用量刷新失败，点击重试' : '刷新使用量';
+  const refreshButton = <button type="button" className="quota-refresh" disabled={busy} title={retry} aria-label={retry} onClick={refresh}>
+    {failed ? <TriangleAlert size={15} /> : <RefreshCw size={14} />}
+  </button>;
+
+  function toggle(provider: ProviderUsage) {
+    prefer({ hiddenUsageProviders: hidden.includes(provider.id)
+      ? hidden.filter(id => id !== provider.id) : [...hidden, provider.id] });
+  }
+
+  return <>
+    {(!!rows.length || failed) && <div className="quota-strip">
+      <button type="button" className="m2-sb-item quota-button" popoverTarget="quota-view" aria-expanded={open}
+        aria-label="供应商使用量" title="查看使用量，右键选择底栏展示项">
+        {summaries.length ? <>剩余<span className="quota-values">
+          {summaries.map(({ provider, limit }) => <span key={provider.id} data-quota={provider.id}
+            title={`${provider.name} · ${limit.label} · 剩余 ${reading(limit, false)}`}>
+            <ProviderAvatar icon={provider.icon} name={provider.name} />{reading(limit, false)}
+          </span>)}
+        </span></> : '使用量'}
+      </button>
+      {refreshButton}
+    </div>}
+    <section id="quota-view" className="quota-panel" popover="auto" aria-label="供应商使用量" onToggle={event => {
+      if (event.target === event.currentTarget) setOpen(event.newState === 'open');
+    }}>
+      <header><h2>使用量</h2>{refreshButton}
+        <button type="button" onClick={() => setUsed(!used)} aria-label={used ? '切换为剩余' : '切换为已用'}>
+          {used ? '已用' : '剩余'}<ArrowUpDown size={13} />
+        </button>
+        <button type="button" popoverTarget="quota-choices" title="选择底栏展示项" aria-label="选择底栏展示项"><SlidersHorizontal size={15} /></button>
+      </header>
+      <div className="quota-tabs">
+        <button type="button" aria-pressed={detailed} onClick={() => setDetailed(true)}>详细</button>
+        <button type="button" aria-pressed={!detailed} onClick={() => setDetailed(false)}>精简</button>
+      </div>
+      {failed && <p role="status">{rows.length ? '刷新失败，显示上次结果' : '未能读取使用量，请重试'}</p>}
+      {!rows.length && !failed && <p role="status">{busy ? '正在查询…' : '暂无可查询的使用量'}</p>}
+      {open && <UsageList rows={rows} used={used} detailed={detailed} />}
+    </section>
+    <div id="quota-choices" className="quota-panel quota-choices" popover="auto" ref={choices} role="group" aria-label="底栏用量展示项">
+      {rows.map(provider => <button type="button" role="checkbox" key={provider.id} aria-checked={!hidden.includes(provider.id)}
+        onClick={() => toggle(provider)}>
+        <Check size={15} /><ProviderAvatar icon={provider.icon} name={provider.name} />
+        <span title={provider.name}>{provider.name}</span>使用量
+      </button>)}
+      {!rows.length && <button type="button" disabled={busy} onClick={refresh}>
+        <RefreshCw size={14} />{busy ? '正在查询…' : failed ? '重试查询使用量' : '查询供应商使用量'}
+      </button>}
+    </div>
+  </>;
+}

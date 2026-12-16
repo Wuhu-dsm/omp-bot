@@ -15,6 +15,8 @@ const SHUTDOWN_GRACE_MS = 3_000;
 export interface SpawnWorkerInput {
   /** 独立配置进程，不建立聊天会话。 */
   providersOnly?: boolean;
+  /** 独立只读用量进程，不挂接配置或聊天操作。 */
+  usageOnly?: boolean;
   /** 全局启动配置。 */
   config: WorkerLaunchConfig;
   /** 归属 Tab ID。 */
@@ -107,7 +109,7 @@ export async function spawnManagedWorker(
 
   const args = [
     ...(input.config.workerPrefixArgs ?? []),
-    ...(input.providersOnly ? ["--providers"] : []),
+    ...(input.usageOnly ? ["--provider-usage"] : input.providersOnly ? ["--providers"] : []),
     "--pipe",
     pipePath,
     "--token-file",
@@ -138,7 +140,7 @@ export async function spawnManagedWorker(
   const timeoutMs = input.config.startupTimeoutMs ?? 30_000;
   let stderrTail = "";
   child.stderr?.on("data", (d: Buffer) => {
-    if (!input.providersOnly) stderrTail = (stderrTail + d.toString("utf-8")).slice(-2000);
+    if (!input.providersOnly && !input.usageOnly) stderrTail = (stderrTail + d.toString("utf-8")).slice(-2000);
   });
 
   try {

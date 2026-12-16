@@ -19,6 +19,7 @@ export interface ConfiguredProvider {
   /** 已解析的头像，不含文件路径或远程地址。 */ icon?: string;
   /** 显示名称。 */ name: string;
   /** 可叠加的中文来源。 */ sources: string[];
+  /** 原生认证存储中有该目标的账号，不把环境变量或发现结果算作登录。 */ signedIn?: boolean;
   /** 是否具有可用模型，不表示已实测。 */ available: boolean;
 }
 export interface ProviderAccount {
@@ -77,8 +78,53 @@ export interface ProviderScope {
   /** 已注册的标签。 */ tabId?: string;
   /** 已索引的会话。 */ sessionPath?: string;
 }
+/** 原生额度的一行，不含上游作用域标识或原始响应。 */
+export interface ProviderUsageLimit {
+  /** 额度名称，包含适用的周期。 */ label: string;
+  /** 已用比例，以 0–100 表示。 */ usedPercent?: number;
+  /** 剩余比例，以 0–100 表示。 */ remainingPercent?: number;
+  /** 已用数量。 */ used?: number;
+  /** 剩余数量或余额。 */ remaining?: number;
+  /** 数量上限。 */ limit?: number;
+  /** 已本地化的数量单位。 */ unit?: string;
+  /** 额度重置时间，Unix 毫秒。 */ resetsAt?: number;
+  /** 滚动额度下次恢复时间，Unix 毫秒。 */ restoresAt?: number;
+  /** 原生额度到期时间，Unix 毫秒。 */ expiresAt?: number;
+  /** 模型或路由共享同一份额度。 */ shared?: boolean;
+  /** 模型消费构成，不是独立额度。 */
+  shares?: { /** 原生模型标识。 */ modelId: string; /** 占已用量的比例，0–100。 */ usedPercent: number }[];
+}
+
+/** 供应商额度快照；账号仅用供应商内序号和可展示的套餐名称区分。 */
+export interface ProviderUsage {
+  /** 原生供应商标识。 */ id: string;
+  /** 本地品牌名称。 */ name: string;
+  /** 本地品牌标识、图标名或 PNG 缩略图。 */ icon?: string;
+  /** 该供应商已报告用量的账号。 */
+  accounts: {
+    /** 脱敏展示名称。 */ label: string;
+    /** 原生报告时间，Unix 毫秒。 */ updatedAt: number;
+    /** 全部原生额度。 */ limits: ProviderUsageLimit[];
+    /** 原生保存的重置次数，仅展示；不包含兑换标识。 */
+    resets?: {
+      /** 已存次数。 */ available: number;
+      /** 当前可用次数。 */ redeemable?: number;
+      /** 最临近到期时间，Unix 毫秒。 */ expiresAt?: number;
+      /** 冷却结束时间，Unix 毫秒。 */ restoresAt?: number;
+    };
+  }[];
+}
+
+/** 同一工作区、同一凭据版本的只读用量。 */
+export interface ProviderUsageSnapshot {
+  /** 如实有用量的供应商。 */ providers: ProviderUsage[];
+  /** 原生后台刷新间隔；关闭时为 null。 */ intervalMs: number | null;
+  /** 仅在已知获取失败时标记；缺少报告不等于失败。 */ status?: 'failed';
+}
+
 export interface ProviderApi {
   /** 重读离线配置。 */ catalog(scope: ProviderScope): Promise<ProviderCatalog>;
+  /** 读取原生额度；显式刷新按原生约束尝试联网。 */ usage(scope: ProviderScope, refresh?: boolean): Promise<ProviderUsageSnapshot>;
   /** 获取单个目标的全部模型。 */ detail(scope: ProviderScope, id: string): Promise<ProviderDetail>;
   /** 重新加载并联网发现目标。 */ refresh(scope: ProviderScope, id?: string): Promise<ProviderCatalog>;
   /** 开始登录，返回首个状态。 */ login(scope: ProviderScope, id: string, operation: string): Promise<ProviderStep>;

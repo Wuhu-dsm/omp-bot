@@ -99,6 +99,10 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         if (Array.isArray(patch.unread) && patch.unread.every(path => typeof path === 'string')) {
           clean.unread = [...new Set(patch.unread)];
         }
+        const hidden = patch.hiddenUsageProviders;
+        if (Array.isArray(hidden) && hidden.every(id => typeof id === 'string')) {
+          clean.hiddenUsageProviders = [...new Set(hidden)];
+        }
         const { defaultModel } = patch;
         if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
           clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };

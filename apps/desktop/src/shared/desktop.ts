@@ -22,6 +22,8 @@ export interface Preferences {
   recentProject?: string;
   /** 上次手动点选的模型身份；新会话从当前目录解析模型摘要。 */
   defaultModel?: Pick<ModelSummary, 'provider' | 'id'>;
+  /** 底栏取消勾选的供应商，不保存账号或额度。 */
+  hiddenUsageProviders?: string[];
   /** 按会话文件路径保存别名。 */
   titles: Record<string, string>;
   /** 置顶的会话路径。 */
