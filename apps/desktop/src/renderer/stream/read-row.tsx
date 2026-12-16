@@ -54,10 +54,12 @@ export function ReadRow({ chatId, tool, status, shortName }: {
   const current = useWorkbench(s => !!snapshot && s.preview?.snapshot === snapshot && s.preview.chatId === chatId && !s.preview.diff);
   const Mark = readIcon(label);
   const language = Mark ? undefined : fileInfo(label.target).language;
+  // 旧记录没有来源字段，仅凭当次文件快照区分文件和普通返回文本。
+  const source = label.source ?? (snapshot && (!snapshot.result || snapshot.image || snapshot.rangeIssue) ? 'file' : undefined);
 
   return <div className="tool-file-row">
     <Tooltip text={label.description}>
-      <button type="button" className="tool-file tool-read" data-language={language} aria-label={label.description}
+      <button type="button" className="tool-file tool-read" data-source={source} data-language={language} aria-label={label.description}
         aria-current={current || undefined} aria-disabled={!canPreview || undefined}
         onClick={event => { if (canPreview) openFilePreview({ chatId, snapshot, diff: false }, event.currentTarget); }}>
         {Mark ? <Mark className="tool-mark" size={16} aria-hidden="true" /> : <FileMark language={language ?? ''} />}

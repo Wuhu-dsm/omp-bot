@@ -20,6 +20,7 @@ window.toolRows = (() => {
       ${mark}<span class="tool-verb"></span><span class="tool-name">${escape(file.short || info.name)}</span>
       <span class="tool-range"></span></button>${activity}</div>`;
     const target = row.querySelector('button');
+    target.dataset.source = file.directory ? 'directory' : file.web ? 'web' : 'file';
     target.onclick = () => show(file, 'file', target);
     return { state(status) {
       target.disabled = status === 'running';

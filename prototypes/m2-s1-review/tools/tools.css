@@ -1,4 +1,4 @@
-/* 摘要和正文共用阅读基线。彩色仅用于文件类型、增删和运行结果。 */
+/* 摘要和正文共用阅读基线。 */
 .stream-stage {
   --tool-good: color-mix(in srgb, var(--status-success) 90%, var(--ink-primary));
   --tool-bad: color-mix(in srgb, var(--status-error) 90%, var(--ink-primary));
@@ -119,7 +119,8 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  overscroll-behavior: contain;
+  /* 纵向到边界后由浏览器继续滚动工具列表或对话。 */
+  overscroll-behavior-x: contain;
   tab-size: 2;
   font: 400 13px/1.6 var(--stream-mono);
   font-variant-ligatures: none;

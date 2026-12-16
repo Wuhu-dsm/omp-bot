@@ -17,13 +17,16 @@
 .mixed-flow time { color: var(--ink-muted); font-size: var(--text-sm); }
 .mixed-flow .stream-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
 .mixed-list { padding-left: 16px; }
-.mixed-list.is-full { max-height: 40cqh; overflow: auto; overscroll-behavior: contain; }
+.mixed-list.is-full { max-height: 40cqh; overflow: auto; overscroll-behavior-x: contain; }
 .mixed-flow .tool-file-row, .mixed-flow .tool-execution { padding-inline: 0; }
 .mixed-flow .tool-verb { padding-left: 0; }
 .mixed-flow .tool-row .tool-read { height: 34px; padding: 0; min-width: 0; gap: 5px; font-weight: 400; }
 .mixed-flow .tool-read .tool-range { margin: 0; }
 .mixed-flow .tool-read .tool-mark { color: var(--ink-secondary); }
 .mixed-flow .tool-read .tool-name { color: var(--ink-primary); margin: 0; font-weight: 500; }
+.mixed-flow [data-state=done] .tool-read[data-source=file] .tool-name {
+  color: color-mix(in srgb, var(--prism-pink) 50%, var(--ink-primary));
+}
 .mixed-flow .tool-read .tool-verb { margin: 0; }
 .mixed-flow .tool-read[title]:focus-visible::after {
   content: attr(title); position: absolute; bottom: 10px; left: 14px; max-width: 90%; z-index: 2;
