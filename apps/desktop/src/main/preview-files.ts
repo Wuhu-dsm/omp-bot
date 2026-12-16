@@ -40,20 +40,26 @@ function toolFile(event: EventBody): string | undefined {
   }
 }
 
-/** 同一消息的增量只暂存到消息结束；只有用户在生成中点击时才提前解析。 */
+/** 生成中的路径只授权当前文本，不能把半截文件名永久登记到会话。 */
 class SessionFiles {
   readonly paths = new Set<string>();
   private partial = '';
+  private partialPaths?: Set<string>;
+  private readonly checks = new Map<string, Promise<boolean>>();
+  private expires = 0;
 
   constructor(readonly cwd: string) {}
 
   record(event: EventBody) {
+    if (event.type === 'agent_start' || event.type === 'tool_end' || event.type === 'agent_end') this.checks.clear();
     if (event.type === 'message_delta' && event.deltaKind === 'text') {
       this.partial += event.delta ?? '';
+      this.partialPaths = undefined;
     } else if ((event.type === 'message_end' && event.role === 'assistant') || event.type === 'agent_end') {
       const text = event.type === 'message_end' && (event.payload as MessageEndPayload | undefined)?.text;
       recordReferences(text || this.partial, this.paths);
       this.partial = '';
+      this.partialPaths = undefined;
     } else {
       const path = toolFile(event);
       if (path) this.paths.add(path);
@@ -61,9 +67,32 @@ class SessionFiles {
   }
 
   resolve(path: string) {
-    if (!this.paths.has(path) && this.partial) recordReferences(this.partial, this.paths);
-    if (!this.paths.has(path) || !localPath(path)) throw new Error('该文件不在当前会话的本地引用中');
-    return resolve(this.cwd, path);
+    if (!this.paths.has(path)) {
+      if (!this.partial) return;
+      if (!this.partialPaths) {
+        this.partialPaths = new Set();
+        recordReferences(this.partial, this.partialPaths);
+      }
+      if (!this.partialPaths.has(path)) return;
+    }
+    if (localPath(path)) return resolve(this.cwd, path);
+  }
+
+  /** 同一批及并发请求共享检查；点击预览永远不依赖缓存。 */
+  exists(path: string) {
+    const target = this.resolve(path);
+    if (!target) return false;
+    const now = Date.now();
+    if (now >= this.expires) {
+      this.checks.clear();
+      this.expires = now + 5000;
+    }
+    let check = this.checks.get(target);
+    if (!check) {
+      check = locateFile(target).then(() => true, () => false);
+      this.checks.set(target, check);
+    }
+    return check;
   }
 }
 
@@ -71,6 +100,15 @@ class SessionFiles {
 function localPath(path: string) {
   return path && !/^[\\/]{2}|[\x00-\x1f]|(?:^|[\\/])(?:con|prn|aux|nul|com\d|lpt\d)(?:[. ]|$)/i.test(path)
     && !path.replace(/^[a-z]:[\\/]/i, '').includes(':');
+}
+
+/** 识别和打开共用同一套磁盘检查，均不读取内容。 */
+async function locateFile(target: string) {
+  const file = await realpath(target);
+  if (!localPath(file)) throw new Error('仅支持本地文件');
+  const info = await stat(file);
+  if (!info.isFile()) throw new Error('请选择文件而不是目录');
+  return { path: file, size: info.size };
 }
 
 /** 冷历史和实时事件共用登记表，窗口销毁后不保留任何文件能力。 */
@@ -91,15 +129,27 @@ export class PreviewFiles {
     this.sessions.get(id)?.record(event);
   }
 
+  /** 只回传原候选，不暴露真实路径；长回复按批限制并行磁盘操作。 */
+  async existing(chatId: string, paths: string[]): Promise<string[]> {
+    const session = this.sessions.get(chatId);
+    if (!session || !Array.isArray(paths)) return [];
+    const found: string[] = [];
+    const candidates = [...new Set(paths)];
+    for (let i = 0; i < candidates.length; i += 32) {
+      const batch = candidates.slice(i, i + 32);
+      const present = await Promise.all(batch.map(path => session.exists(path)));
+      batch.forEach((path, index) => { if (present[index]) found.push(path); });
+    }
+    return found;
+  }
+
   /** 浏览器打开时重新确认原文件仍然存在，不从渲染器接收可执行地址。 */
   async locate({ chatId, path }: FileTarget) {
-    const target = this.sessions.get(chatId)?.resolve(path);
-    if (!target) throw new Error('会话不可用');
-    const file = await realpath(target);
-    if (!localPath(file)) throw new Error('仅支持本地文件');
-    const info = await stat(file);
-    if (!info.isFile()) throw new Error('请选择文件而不是目录');
-    return { path: file, size: info.size };
+    const session = this.sessions.get(chatId);
+    if (!session) throw new Error('会话不可用');
+    const target = session.resolve(path);
+    if (!target) throw new Error('该文件不在当前会话的本地引用中');
+    return locateFile(target);
   }
 
   /** 文本必须能完整解码；限制字节和行数，避免在预览区创建过多行节点。 */

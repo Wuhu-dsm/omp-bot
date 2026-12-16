@@ -107,6 +107,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         return repo;
       },
       resources: () => sampleResources(host.listTabs()),
+      existingFiles: (chatId, paths) => files.existing(chatId, paths),
       previewFile: target => files.read(target),
       openInBrowser: async target => openInBrowser((await files.locate(target)).path),
       mountPage: async (html, target) => pages.mount(html, target ? (await files.locate(target)).path : undefined),

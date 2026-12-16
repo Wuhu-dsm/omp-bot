@@ -1,6 +1,14 @@
 import type { Preview } from '../model';
 import { useWorkbench } from '../store';
 
+/** 未落盘的分支与来源会话共用文件授权，检查与实际打开必须使用相同路由。 */
+export function usePreviewRoute(chatId: string) {
+  return useWorkbench(s => {
+    const chat = s.chats.find(c => c.id === chatId);
+    return !chat?.tab && chat?.fork ? chat.fork.sourcePath : chatId;
+  });
+}
+
 interface Origin {
   /** 仅对应当次预览，不跨快照归焦。 */ snapshot: Preview['snapshot'];
   /** 直接归焦时保留原按钮。 */ anchor: HTMLButtonElement;

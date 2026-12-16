@@ -4,14 +4,12 @@ import { File, FileWarning } from 'lucide-react';
 import type { FileTarget, LocalFile } from '../../shared/local-file';
 import type { Preview, Snapshot } from '../model';
 import { useWorkbench } from '../store';
+import { usePreviewRoute } from './preview-origin';
 
 /** 以来源对象而非文件名区分每次点击，包括重新打开同一路径。 */
 export function usePreviewContent({ chatId, snapshot: source }: Preview) {
   const workspace = useWorkbench(s => s.client.workspace);
-  const route = useWorkbench(s => {
-    const chat = s.chats.find(c => c.id === chatId);
-    return !chat?.tab && chat?.fork ? chat.fork.sourcePath : chatId;
-  });
+  const route = usePreviewRoute(chatId);
   const target = useMemo(() => ({ chatId: route, path: source.path }), [route, source]);
   const [loaded, setLoaded] = useState<{ target: FileTarget; file: LocalFile | null }>();
   const local = !('text' in source);

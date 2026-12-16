@@ -252,6 +252,7 @@ async function reopen(win, sessionPath) {
     const prose = page.locator('.stream-turn[data-latest] .stream-prose');
     assert.ok((await prose.innerText()).includes('origin/dev'));
     assert.ok((await prose.innerText()).includes('D:\\AI-STUDY\\omp-bot'));
+    await prose.getByRole('button', { name: '预览 probe.txt', exact: true }).waitFor();
     assert.deepEqual(await prose.locator('.md-file-link').allTextContents(), ['probe.txt']);
     await prose.locator('.md-file-link').click();
     await page.locator('.pv-panel .pv-row').filter({ hasText: ids[0] }).waitFor();

@@ -97,6 +97,7 @@ export interface Desktop {
     /** 查询本机仓库，普通目录返回空。 */ repository(cwd: string): Promise<Repository | null>;
     /** 当前进程内存快照。 */ resources(): Promise<Resources>;
     /** 获取用户主动选取的附件路径。 */ filePath(file: File): string;
+    /** 仅返回本会话已登记且确实存在的普通文件引用。 */ existingFiles(chatId: string, paths: string[]): Promise<string[]>;
     /** 打开本会话中出现的文件，不启动内核。 */ previewFile(target: FileTarget): Promise<LocalFile>;
     /** 在默认浏览器中打开磁盘文件。 */ openInBrowser(target: FileTarget): Promise<void>;
     /** 注册临时网页，历史快照不授予静态资源目录。 */ mountPage(html: string, target?: FileTarget): Promise<string>;

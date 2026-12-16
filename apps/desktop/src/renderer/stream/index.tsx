@@ -4,6 +4,7 @@ import { ArrowDown, ArrowLeft } from 'lucide-react';
 import type { Chat, Turn } from '../model';
 import { canEdit } from '../runtime/edit';
 import { useWorkbench } from '../store';
+import { FileLinkSession } from '../components/markdown/file-links';
 import { TurnView } from './turn';
 import type { TurnViewState } from './tool-group';
 import './stream.css';
@@ -190,5 +191,5 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
 
 /** 会话切换时保存独立阅读位置，主题和面板切换不重挂载。 */
 export function ChatStream({ chat }: { /** 正在阅读的会话。 */ chat: Chat }) {
-  return <Stream key={chat.id} chat={chat} />;
+  return <FileLinkSession key={chat.id} chat={chat}><Stream chat={chat} /></FileLinkSession>;
 }

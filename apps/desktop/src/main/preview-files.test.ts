@@ -41,6 +41,49 @@ test('分支和工作区保留原文，只有明确的文件及其行号可被�
   expect(paths).toEqual(new Set([path, 'Makefile', 'docs/README']));
 });
 
+test('批量识别只返回本会话的真实文件，技术名不设黑名单，工具完成后复核命中和未命中', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'omp-references-'));
+  try {
+    const files = new PreviewFiles();
+    const other = join(root, '另一会话');
+    const page = join(root, '离线演示.html');
+    await Promise.all([mkdir(other), mkdir(join(root, 'folder.js')), writeFile(page, ''),
+      writeFile(join(root, 'package.json'), '{}'), writeFile(join(root, 'private.txt'), ''),
+      writeFile(join(root, 'entry.ts'), 'export {};')]);
+    await writeFile(join(other, 'Three.js'), '真实文件');
+    const live = files.session('live', root, 'history');
+    recordReferences(`Three.js、Node.js、\`Vue.js\`、package.json、folder.js、\`nul.txt\`、./entry.ts:42、\`${page}\``, live.paths);
+    recordReferences('Three.js、package.json', files.session('other', other).paths);
+    const paths = ['Three.js', 'Node.js', 'Vue.js', 'folder.js', 'private.txt', 'nul.txt', 'package.json',
+      'package.json', './entry.ts', page];
+    expect(await files.existing('unknown', paths)).toEqual([]);
+    expect(await files.existing('live', paths)).toEqual(['package.json', './entry.ts', page]);
+    expect(await files.existing('other', paths)).toEqual(['Three.js']);
+    await writeFile(join(root, 'Three.js'), '新文件');
+    await rm(join(root, 'package.json'));
+    await expect(files.read({ chatId: 'live', path: 'package.json' })).rejects.toThrow();
+    files.record('live', { type: 'tool_end', toolName: 'bash' });
+    expect(await files.existing('history', paths)).toEqual(['Three.js', './entry.ts', page]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('流式识别不把半截路径永久授权，完整路径按最终回复登记', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'omp-partial-'));
+  try {
+    const files = new PreviewFiles();
+    files.session('chat', root);
+    await Promise.all(['view.js', 'view.jsx'].map(path => writeFile(join(root, path), path)));
+    const check = () => files.existing('chat', ['view.js', 'view.jsx']);
+    files.record('chat', { type: 'message_delta', deltaKind: 'text', delta: '查看 view.js' });
+    expect(await check()).toEqual(['view.js']);
+    files.record('chat', { type: 'message_delta', deltaKind: 'text', delta: 'x。' });
+    expect(await check()).toEqual(['view.jsx']);
+    files.record('chat', { type: 'message_end', role: 'assistant' });
+    expect(await check()).toEqual(['view.jsx']);
+    await expect(files.read({ chatId: 'chat', path: 'view.js' })).rejects.toThrow('当前会话');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('实时、冷读和工具引用按会话隔离，同名文件不串目录；拒绝未登记目标、目录和设备', async () => {
   const root = await mkdtemp(join(tmpdir(), 'omp-files-'));
   try {
