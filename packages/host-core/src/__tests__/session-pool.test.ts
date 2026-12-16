@@ -26,7 +26,8 @@ describe("SessionProcessPool 控制面核心能力", () => {
       expect(await facade.previewContext("a", query)).toBeNull();
       expect(await facade.previewContext("missing", query)).toBeNull();
       expect(facade.getActiveWorkerCount()).toBe(0);
-      await facade.initSession("a", { ephemeral: true });
+      // 有内容的纯内存会话禁止休眠；用可恢复会话验证跨纪元预览失效。
+      await facade.initSession("a", { ephemeral: false });
       await facade.sendPrompt("a", { message: "甲", startedAt: Date.now() });
       expect(await facade.previewContext("a", query)).toEqual({ text: "甲" });
       expect(await facade.previewContext("a", { ...query, offset: -1 })).toBeNull();
@@ -52,18 +53,26 @@ describe("SessionProcessPool 控制面核心能力", () => {
   });
 
   it("握手尚未完成时退出也回收正在启动的内核", async () => {
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-start-close-"));
     const facade = createHostControlFacade({
       workerExecutable: process.execPath,
       workerPrefixArgs: [MOCK_WORKER_SCRIPT],
+      agentDir: cwd,
+      tempDir: cwd,
       idleSleepMs: 0,
     });
-    const tab = facade.registerTab({ cwd: os.tmpdir() });
-    const starting = facade.activateTab(tab.tabId);
-    const closing = facade.dispose();
-    const { pid } = await starting;
-    await closing;
-    expect(pid).toBeGreaterThan(0);
-    expect(isProcessAlive(pid!)).toBe(false);
+    try {
+      const tab = facade.registerTab({ cwd });
+      const starting = facade.activateTab(tab.tabId);
+      const closing = facade.dispose();
+      const { pid } = await starting;
+      await closing;
+      expect(pid).toBeGreaterThan(0);
+      expect(isProcessAlive(pid!)).toBe(false);
+    } finally {
+      await facade.dispose();
+      await fs.rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("应支持 deferStart、F-OWN 写者锁、F-UI-ORIGIN 回源、LRU 软上限与崩溃故障隔离", async () => {
@@ -142,11 +151,27 @@ describe("SessionProcessPool 控制面核心能力", () => {
       const t1Pid = t1Before.pid!;
       expect(t1Pid).toBeGreaterThan(0);
 
+      const entered = Promise.withResolvers<void>();
+      const unsubEntered = facade.subscribe((ev) => {
+        if (ev.kind === "session_event" && ev.tabId === "t1" && ev.event.type === "agent_start") entered.resolve();
+      });
       const crashErrPromise = facade
         .sendPrompt("t1", { message: "HOLD_FOREVER" })
         .then(() => null, (err) => err);
-      await Bun.sleep(80);
-      await forceKillProcessTree(t1Pid);
+      const reaped = Promise.withResolvers<void>();
+      const unsubReaped = facade.subscribe((ev) => {
+        if (ev.kind === "tab_status" && ev.tabId === "t1" && ev.tab.status === "crashed" && ev.tab.pid === null) {
+          reaped.resolve();
+        }
+      });
+      try {
+        await entered.promise;
+        await forceKillProcessTree(t1Pid);
+        await reaped.promise;
+      } finally {
+        unsubReaped();
+        unsubEntered();
+      }
 
       const crashErr = await crashErrPromise;
       expect(crashErr).toBeInstanceOf(HostError);
@@ -192,6 +217,67 @@ describe("SessionProcessPool 控制面核心能力", () => {
       const woken = await facade.activateTab("idle-1");
       expect(woken.status).toBe("ready");
       expect(woken.runtimeEpoch).toBe(2);
+    } finally {
+      await facade.dispose();
+      await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  it("冷态能力与作业查询应直接返回 inactive 且保持 0 Worker，旧 Worker 缺能力应拒绝并返回 VERSION_MISMATCH", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cap-test-"));
+    const cwd = path.join(tmpRoot, "proj");
+    await fs.mkdir(cwd, { recursive: true });
+
+    const facade = createHostControlFacade({
+      workerExecutable: process.execPath,
+      workerPrefixArgs: [MOCK_WORKER_SCRIPT],
+      agentDir: tmpRoot,
+      tempDir: tmpRoot,
+      requireS15: false,
+      idleSleepMs: 0,
+    });
+
+    try {
+      facade.registerTab({ tabId: "cold-1", cwd, deferStart: true });
+      const capCold = await facade.getSessionCapabilities("cold-1");
+      const jobsCold = await facade.listSessionJobs("cold-1");
+      const inspectCold = await facade.inspectSessionJob({
+        tabId: "cold-1",
+        runtimeEpoch: 1,
+        sessionInstanceId: "si-1",
+        ownerId: "owner-1",
+        jobId: "job-1",
+        generation: 1,
+      });
+      const cancelCold = await facade.cancelSessionJob({
+        tabId: "cold-1",
+        runtimeEpoch: 1,
+        sessionInstanceId: "si-1",
+        ownerId: "owner-1",
+        jobId: "job-1",
+        generation: 1,
+      });
+      expect(capCold.status).toBe("inactive");
+      expect(jobsCold.status).toBe("inactive");
+      expect(inspectCold.status).toBe("inactive");
+      expect(cancelCold.outcome).toBe("inactive");
+      expect(facade.getActiveWorkerCount()).toBe(0);
+
+      // 激活仅声明 M1 能力的旧 mock Worker：旧纪元引用返回 not_found，新能力命令返回 VERSION_MISMATCH
+      const active = await facade.activateTab("cold-1");
+      expect(active.runtimeEpoch).toBe(1);
+      const staleInspect = await facade.inspectSessionJob({
+        tabId: "cold-1",
+        runtimeEpoch: 99,
+        sessionInstanceId: "si-1",
+        ownerId: "owner-1",
+        jobId: "job-1",
+        generation: 1,
+      });
+      expect(staleInspect.status).toBe("not_found");
+      await expect(facade.getSessionCapabilities("cold-1")).rejects.toMatchObject({
+        code: "VERSION_MISMATCH",
+      });
     } finally {
       await facade.dispose();
       await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});

@@ -1,24 +1,30 @@
 /** 桌面回看信息作为 SDK 自定义条目附在本轮之后，不进入模型消息，也不另开 JSONL 写者。 */
 import { SessionManager, type AgentSession } from "@oh-my-pi/pi-coding-agent";
+import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
 import {
   DESKTOP_TURN, type EventBody, type MessageEndPayload, type RecordedTurn, type SessionInitParams,
   type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody,
 } from "@omp-bot/protocol";
 import { contextSnapshot } from "./context-snapshot.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
-import { redactSdkText } from "./session-events.ts";
+import { redactSdkText, textContent } from "./session-events.ts";
+import type { JobHistory } from "./job-history.ts";
 
 /** 收集已脱敏的终态事件。正文以 SDK 消息为准，活动用正文和插话的个数定位。 */
 export class DesktopRecording {
   private readonly activities: RecordedTurn["activities"] = [];
-  private readonly first: number;
   private seenUser = false;
   private after = 0;
   private ended?: number;
+  private readonly previousLeaf: string | null;
+  private readonly cursor: number;
 
   constructor(private readonly session: AgentSession, private readonly started: number,
     private readonly permission: SessionPromptParams["permission"], private readonly selection: RecordedTurn["selection"]) {
-    this.first = session.sessionManager.getEntriesView().length;
+    const manager = session.sessionManager;
+    this.previousLeaf = manager.getLeafId();
+    this.cursor = manager.getEntriesView().length;
   }
 
   /** 推理、增量和 UI 请求本身不持久化；只保留可回看的边界。 */
@@ -53,48 +59,136 @@ export class DesktopRecording {
     })) });
   }
 
-  /** SDK 写完原始消息后再落回看条目。预览只与结算事件一起交给进程内调用方。 */
-  public async finish(stopped: boolean): Promise<{
+  /** 先持久化再发结算；只有内核持有预览，历史条目只保存统计。 */
+  public async finish(stopped: boolean, history: JobHistory): Promise<{
     /** 可向桌面发送的结算事件。 */ event: EventBody;
     /** 只在内核内持有的预览读取函数。 */ preview?: ReadContextPreview;
   } | undefined> {
     if (this.ended === undefined) return;
     const manager = this.session.sessionManager;
-    const entries = manager.getEntriesView();
-    let anchorId: string | undefined;
-    for (let i = this.first; i < entries.length; i++) {
-      const entry = entries[i];
-      if (entry.type === "message" && entry.message.role === "user") {
-        anchorId = entry.id;
-        break;
-      }
-    }
+    const branch = manager.getBranchView();
+    const boundary = this.previousLeaf === null ? 0 : branch.findIndex(e => e.id === this.previousLeaf) + 1;
+    // SDK 工具切树时，不能误把换入的已有祖先当成本轮新输入。
+    const written = boundary === 0 && this.cursor > 0
+      ? new Set(manager.getEntriesView().slice(this.cursor).map(e => e.id)) : undefined;
+    const userEntryIds = userIds(branch, boundary, branch.length, written);
+    const anchorId = userEntryIds[0];
     if (!anchorId) return { event: { type: "agent_end" } };
     const sampled = contextSnapshot(this.session, anchorId);
     const settlement: TurnSettlement = {
-      anchorId, started: this.started, ended: this.ended, context: sampled?.context,
+      anchorId, userEntryIds, started: this.started, ended: this.ended, context: sampled?.context,
     };
-    manager.appendCustomEntry(DESKTOP_TURN, {
-      ...settlement, permission: this.permission, selection: this.selection, activities: this.activities, stopped: stopped || undefined,
+    const jobs = history.settle();
+    const settlementId = manager.appendCustomEntry(DESKTOP_TURN, {
+      ...settlement, permission: this.permission, selection: this.selection, activities: this.activities,
+      stopped: stopped || undefined, jobs: jobs?.[0]?.anchorId === anchorId ? jobs : undefined,
     } satisfies RecordedTurn);
     await manager.flush();
-    return { event: { type: "agent_end", settlement }, preview: sampled?.preview };
+    return { event: { type: "agent_end", settlement: { ...settlement, settlementId } }, preview: sampled?.preview };
   }
+}
+
+/** 用户条目以 SDK 实际的活动路径及写入顺序为准，不匹配文案或时间。 */
+function userIds(entries: readonly SessionEntry[], start: number, end: number, written?: ReadonlySet<string>): string[] {
+  const ids: string[] = [];
+  for (let i = start; i < end; i++) {
+    const entry = entries[i];
+    if (entry.type === "message" && entry.message.role === "user" && (!written || written.has(entry.id))) ids.push(entry.id);
+  }
+  return ids;
+}
+
+function desktopTurn(entry: SessionEntry | undefined): RecordedTurn | undefined {
+  if (entry?.type !== "custom" || entry.customType !== DESKTOP_TURN) return;
+  const record = entry.data as RecordedTurn | undefined;
+  if (record?.anchorId && Array.isArray(record.activities)) return record;
+}
+
+/** 导航前取得待裁剪结算；这里只查目标所处的当前路径，不读取兄弟分支。 */
+export function insertionRecord(branch: readonly SessionEntry[], targetIndex: number): RecordedTurn | undefined {
+  for (let i = targetIndex + 1; i < branch.length; i++) {
+    const record = desktopTurn(branch[i]);
+    if (!record) continue;
+    const anchor = branch.findIndex(entry => entry.id === record.anchorId);
+    if (anchor === targetIndex) return;
+    if (anchor >= 0 && anchor < targetIndex) return record;
+  }
+}
+
+/** 仅写入 SDK 导航后仍存在的半轮边界，不继承被截轮的状态、计费或作业。 */
+export function retainInsertionPrefix(manager: SessionManager, record: RecordedTurn, oldLeaf: string): string | undefined {
+  const branch = manager.getBranchView();
+  const anchor = branch.findIndex(entry => entry.id === record.anchorId);
+  if (anchor < 0) return;
+  const toolResults = new Set<string>();
+  let visible = 0;
+  for (let i = anchor + 1; i < branch.length; i++) {
+    const entry = branch[i];
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "toolResult") toolResults.add(message.toolCallId);
+    else if ((message.role === "user" || message.role === "assistant") && textContent(message.content)?.trim()) visible++;
+  }
+  const open = new Set<string>();
+  let retainedOpen = 0;
+  const activities: RecordedTurn["activities"] = [];
+  for (const activity of record.activities) {
+    const event = activity.event;
+    const toolId = event?.toolCallId;
+    const retainedTool = toolId !== undefined && toolResults.has(toolId);
+    if (event?.type === "tool_start" && toolId && !open.has(toolId)) {
+      open.add(toolId);
+      if (retainedTool) retainedOpen++;
+    }
+    if (event?.type === "tool_end" && toolId && open.delete(toolId) && retainedTool) retainedOpen--;
+    if (retainedTool) activities.push(activity.after <= visible ? activity : { ...activity, after: visible });
+    else if (activity.rows && activity.after <= visible && (!open.size || retainedOpen)) activities.push(activity);
+  }
+  const id = generateId({ has: candidate => manager.getEntry(candidate) !== undefined });
+  // 先作为离支条目写入。即使在新用户落盘前断线，半轮记录本身也不会切换冷读叶。
+  manager.ingestReplicatedEntry({
+    id, type: "custom", customType: DESKTOP_TURN, parentId: manager.getLeafId(),
+    activeLeafId: oldLeaf, timestamp: new Date().toISOString(),
+    data: { anchorId: record.anchorId, userEntryIds: userIds(branch, anchor, branch.length),
+      started: record.started, ended: record.started, activities, partial: true } satisfies RecordedTurn,
+  });
+  manager.branch(id);
+  return id;
 }
 
 /** 只取截止点所在的祖先链；整轮取桌面结算条目，旧历史直接以助手消息为截止点。 */
 export async function branchSession(fork: NonNullable<SessionInitParams["fork"]>, cwd: string, dir: string) {
   const manager = await SessionManager.open(fork.sourcePath, dir, undefined, { throwIfMissing: true, suppressBreadcrumb: true });
+  try {
+    const { leaf, partial } = forkPoint(manager, fork);
+    if (manager.getCwd() !== cwd) manager.setCwdWithoutRelocation(cwd);
+    if (!manager.createBranchedSession(leaf, { trigger: "fork" })) throw new Error("无法创建独立分支文件");
+    if (partial) manager.appendCustomEntry(DESKTOP_TURN, partial);
+    await manager.setSessionName(fork.title, "user");
+    await manager.flush();
+    return manager;
+  } catch (error) {
+    await manager.close();
+    throw error;
+  }
+}
+
+function forkPoint(manager: SessionManager, fork: NonNullable<SessionInitParams["fork"]>) {
   const anchor = manager.getEntry(fork.anchorId);
   if (anchor?.type !== "message") throw new Error("无法定位分支来源消息");
-  const entries = manager.getEntriesView();
-  const marker = entries.find(e => e.type === "custom" && e.customType === DESKTOP_TURN &&
-    (e.data as RecordedTurn).anchorId === fork.anchorId);
+  const marker = fork.settlementId === undefined
+    ? manager.getBranchView().findLast(entry => desktopTurn(entry)?.anchorId === fork.anchorId)
+    : manager.getEntry(fork.settlementId);
+  const record = desktopTurn(marker);
+  const entries = marker && manager.getBranch(marker.id);
+  const anchorIndex = entries?.indexOf(anchor) ?? -1;
+  if ((marker && (record?.anchorId !== fork.anchorId || anchorIndex < 0)) || (!marker && fork.settlementId !== undefined)) {
+    throw new Error("无法定位分支结算记录");
+  }
   let leaf = marker?.id ?? anchor.id;
   let partial: RecordedTurn | undefined;
   if (fork.answerIndex !== undefined) {
-    if (marker?.type !== "custom") throw new Error("无法定位分支问答记录");
-    const record = marker.data as RecordedTurn;
+    if (!record || !entries) throw new Error("无法定位分支问答记录");
     let index = 0;
     const cut = record.activities.findIndex(a => a.rows && a.rows[0]?.operation === undefined && index++ === fork.answerIndex);
     if (cut < 0) throw new Error("无法定位所选问答");
@@ -102,21 +196,16 @@ export async function branchSession(fork: NonNullable<SessionInitParams["fork"]>
     const activities = record.activities.slice(0, cut + 1);
     const call = activities.findLast(a => a.event?.type === "tool_start" && a.event.toolName === "ask")?.event;
     if (!call) throw new Error("没有可继承的问答调用");
-    const start = entries.indexOf(anchor);
-    const result = entries.findIndex((e, i) => i > start && e.type === "message" && e.message.role === "toolResult" &&
+    const result = entries.findIndex((e, i) => i > anchorIndex && e.type === "message" && e.message.role === "toolResult" &&
       e.message.toolCallId === call.toolCallId);
-    if (result < 0 || result >= entries.indexOf(marker)) throw new Error("没有可继承的问答结果");
+    if (result < 0) throw new Error("没有可继承的问答结果");
     leaf = entries[result].id;
     const end = record.activities.find(a => a.event?.type === "tool_end" && a.event.toolCallId === call.toolCallId);
     if (end && !activities.includes(end)) activities.push(end);
-    partial = { anchorId: record.anchorId, started: record.started, ended: record.ended, activities };
+    partial = { anchorId: record.anchorId, userEntryIds: userIds(entries, anchorIndex, result + 1),
+      started: record.started, ended: record.started, activities, partial: true };
   } else if (!marker && anchor.message.role !== "assistant") {
     throw new Error("分支来源尚未完成结算");
   }
-  if (manager.getCwd() !== cwd) manager.setCwdWithoutRelocation(cwd);
-  if (!manager.createBranchedSession(leaf, { trigger: "fork" })) throw new Error("无法创建独立分支文件");
-  if (partial) manager.appendCustomEntry(DESKTOP_TURN, partial);
-  await manager.setSessionName(fork.title, "user");
-  await manager.flush();
-  return manager;
+  return { leaf, partial };
 }

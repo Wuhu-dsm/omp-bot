@@ -3,9 +3,16 @@ import type {
   ContextPreviewQuery,
   EventBody,
   MessageEndPayload,
+  HostJobRef,
   ModelSummary,
+  RecordedJobOutcome,
   RecordedTurn,
+  SessionCancelJobResult,
+  SessionCapabilitiesSnapshot,
   SessionInitParams,
+  SessionJobInspectionResult,
+  SessionJobsListResult,
+  SessionListJobsParams,
   SessionPromptParams,
   SessionStateSnapshot,
   UiRequestBody,
@@ -16,9 +23,12 @@ import type {
 export type HostErrorCode =
   | "TAB_NOT_FOUND"
   | "SESSION_LOCKED"
+  | "TAB_BUSY"
+  | "VERSION_MISMATCH"
   | "WORKER_START_FAILED"
   | "WORKER_DISCONNECTED"
   | "WORKER_CRASHED_UNKNOWN_OUTCOME"
+  | "EDIT_RESULT_UNKNOWN"
   | "COMMAND_TIMEOUT"
   | "COMMAND_FAILED";
 
@@ -109,6 +119,8 @@ export interface WorkerLaunchConfig {
   idleCheckIntervalMs?: number;
   /** Worker 启动握手超时时长（毫秒，默认 30 秒）。 */
   startupTimeoutMs?: number;
+  /** 默认要求 M2-S1.5 完整握手能力；仅成对回滚时显式传 false。 */
+  requireS15?: boolean;
 }
 
 /** 控制面向外统一推送的事件联合体。 */
@@ -196,10 +208,21 @@ export interface ColdSearchHit {
 export interface ColdTranscriptEntry {
   /** 仅在本轮首条用户消息上挂载，普通外部历史没有回看元数据。 */
   recording?: RecordedTurn;
+  /** 只有作业证据、没有整轮结算时挂在首条用户消息上。已结算轮沿用 recording.jobs。 */
+  jobs?: RecordedJobOutcome[];
   /** 同一桌面轮覆盖的连续消息数，含中途插话。 */
   messageCount?: number;
   /** 条目唯一 ID（若存在）。 */
   entryId?: string;
+  /** 未索引旧日志的用户定位，提交时按原始快照交给 SDK 迁移。 */
+  legacyTarget?: {
+    /** 原始 UTF-8 日志的 SHA-256 十六进制摘要，包含全部空白。 */
+    snapshot: string;
+    /** 从零开始的消息序号，工具等不可见消息也占位。 */
+    messageIndex: number;
+  };
+  /** 本轮录制所在活动路径上的 SDK 结算条目 ID。 */
+  settlementId?: string;
   /** 发言角色（user / assistant）。 */
   role: "user" | "assistant";
   /** 提取后的纯文本内容。 */
@@ -255,6 +278,17 @@ export interface HostControlFacade {
   listModels(tabId: string): Promise<ModelSummary[]>;
   /** 只读取已就绪 Tab 的最近结算预览，不启动 Worker。 */
   previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
+  /** 只读查询指定 Tab 的能力诊断快照（冷态返回 inactive，不拉起 Worker）。 */
+  getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot>;
+  /** 只读列出指定 Tab 的后台作业列表（冷态返回 inactive，不拉起 Worker）。 */
+  listSessionJobs(
+    tabId: string,
+    params?: SessionListJobsParams,
+  ): Promise<SessionJobsListResult>;
+  /** 按作业引用按需查询单条作业详情（核对 Tab 与纪元，不拉起 Worker）。 */
+  inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;
+  /** 按作业引用取消当前所有者范围内的单条后台作业（不拉起 Worker）。 */
+  cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult>;
 
   /** 回复跨 Tab UI 交互请求（校验 F-UI-ORIGIN 归属与 runtimeEpoch）。 */
   respondUi(requestId: string, response: UiResponseBody): boolean;

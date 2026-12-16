@@ -87,15 +87,30 @@ export function capabilityNotice(session: AgentSession, registry: ModelRegistry,
     message: adjusted ? '本轮所选档位未通过探测，omp 已按可用档位调整。' : undefined };
 }
 
+/** 会话与只读目录共用同一份原生认证和模型配置。离线 CLI 不重试连接认证代理。 */
+export async function createDesktopModelRegistry(settings: Settings, agentDir?: string, retryUnreachableBroker?: boolean) {
+  const auth = await discoverAuthStorage(agentDir, { settings, retryUnreachableBroker });
+  return new ModelRegistry(auth, agentDir && join(agentDir, 'models.yml'), { settings });
+}
+
 /** 独立的离线查询入口：不创建会话、工具、管道或后台刷新，不运行配置中的命令。 */
 export async function offlineModelCatalog(agentDir: string) {
   setAgentDir(agentDir);
   setCommandConfigValuesEnabled(false);
   const settings = await Settings.loadReadOnly({ agentDir, cwd: process.cwd() });
-  const auth = await discoverAuthStorage(agentDir, { settings, retryUnreachableBroker: false });
-  const registry = new ModelRegistry(auth, join(agentDir, 'models.yml'), { settings });
+  const registry = await createDesktopModelRegistry(settings, agentDir, false);
   await registry.refresh('offline');
   return registry.getAvailable().map(model => modelSummary(model, settings, registry.modelsDbPath));
+}
+
+/** 优先用面板实际提供的原生模型；离线注册表未命中时只补查目标供应商。 */
+export async function resolveRequestedModel(registry: ModelRegistry, offered: readonly Model[], provider: string, id: string): Promise<Model> {
+  const known = offered.find(model => model.provider === provider && model.id === id) ?? registry.find(provider, id);
+  if (known) return known;
+  await registry.refreshProvider(provider, 'online-if-uncached');
+  const model = registry.find(provider, id);
+  if (!model) throw new Error(`未在模型注册表中找到目标模型：${provider}/${id}`);
+  return model;
 }
 
 interface NativeOptions {

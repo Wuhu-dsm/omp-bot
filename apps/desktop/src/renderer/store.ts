@@ -7,6 +7,7 @@ import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
 import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
+import { canEdit, messageEdit } from './runtime/edit';
 
 /** 窗口挂载前由 boot 绑定唯一客户端。 */
 export let useWorkbench: UseBoundStore<StoreApi<Workbench>>;
@@ -178,15 +179,32 @@ export async function boot(client: Desktop) {
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       async manage(id, action, title) {
         const chat = find(id);
-        const path = chat.path;
+        if (!chat) return false;
+        const path = chat.path ?? chat.tab?.sessionPath;
         const prefs = get().prefs;
-        if (action === 'sleep') {
-          if (!chat.running && !chat.requests.length) await client.host.sleepTab(id);
-        } else if (action === 'hide') {
-          if (chat.running || chat.requests.length) return void message.warning('请先停止当前任务');
-          if (chat.tab) await client.host.closeTab(id);
+        if (action === 'sleep' || action === 'hide' || action === 'delete') {
+          if (chat.running || chat.requests.length) {
+            message.warning('请先停止当前任务');
+            return false;
+          }
+          try {
+            if (action === 'sleep') {
+              await client.host.sleepTab(id);
+              return true;
+            }
+            if (chat.tab) {
+              await client.host.closeTab(id);
+              change(id, { tab: undefined, jobs: undefined });
+            }
+            if (action === 'delete' && path) await client.cold.deleteSession(path);
+          } catch (err) {
+            const label = { sleep: '休眠内核', hide: '隐藏会话', delete: '删除会话' }[action];
+            message.error(`无法${label}：${(err as Error).message}`);
+            return false;
+          }
           if (get().active === id) get().open();
-          // 分支保留自己的记录和草稿，但不能再跳转到已隐藏的会话。
+          else if (get().preview?.chatId === id) get().inspect();
+          // 分支的记录和草稿独立保留，只移除指向原会话的导航。
           const chats: Chat[] = [];
           for (const item of get().chats) {
             if (item.id !== id) chats.push(item.source === id ? { ...item, source: undefined } : item);
@@ -195,19 +213,39 @@ export async function boot(client: Desktop) {
           set({ chats });
           void client.window.setSessionNotice(id, null);
           if (path) {
-            const { hidden, unread } = get().prefs;
-            await save({ hidden: [...hidden, path], unread: unread.filter(item => item !== path) });
+            // 等待宿主完成操作期间，其他会话仍可能更新偏好。
+            const { hidden, unread, pinned, titles } = get().prefs;
+            const patch: Partial<Preferences> = {};
+            if (unread.includes(path)) patch.unread = unread.filter(item => item !== path);
+            if (action === 'hide') patch.hidden = [...hidden, path];
+            else {
+              if (path in titles) {
+                patch.titles = { ...titles };
+                delete patch.titles[path];
+              }
+              if (pinned.includes(path)) patch.pinned = pinned.filter(item => item !== path);
+              if (hidden.includes(path)) patch.hidden = hidden.filter(item => item !== path);
+            }
+            if (Object.keys(patch).length) await save(patch);
           }
-        } else if (action === 'rename' && title?.trim()) {
+          if (action === 'delete') message.success('已永久删除会话');
+          return true;
+        }
+        if (action === 'rename' && title?.trim()) {
           const name = title.trim();
           change(id, { title: name });
           if (path) await save({ titles: { ...prefs.titles, [path]: name } });
           else pendingTitles.set(id, name);
-        } else if (action === 'pin') {
+          return true;
+        }
+        if (action === 'pin') {
           change(id, { pinned: !chat.pinned });
           if (path) await save({ pinned: chat.pinned ? prefs.pinned.filter(p => p !== path) : [path, ...prefs.pinned] });
+          return true;
         }
+        return false;
       },
+
       edit(patch) {
         const chat = find();
         if (chat) change(chat.id, { draft: { ...chat.draft, ...patch } });
@@ -225,7 +263,7 @@ export async function boot(client: Desktop) {
         let chat = find();
         const current = chat?.draft ?? s.welcome;
         const model = currentModel(s.models, current.model);
-        if (chat?.blocked || !model || (!current.text.trim() && !current.files.length)) return;
+        if (chat?.editing || chat?.blocked || !model || (!current.text.trim() && !current.files.length)) return;
         if (chat && !chat.turns) return void message.info('正在读取会话，请稍候');
         const draft = current.model === model ? current : { ...current, model };
         const clear = { ...draft, files: [], text: '', selection: undefined };
@@ -241,6 +279,29 @@ export async function boot(client: Desktop) {
         if (chat.running || chat.requests.length) {
           change(chat.id, { queue: [...chat.queue, { ...draft, id: crypto.randomUUID(), mode: s.prefs.mode }] });
         } else void runtime.start(chat.id, draft);
+      },
+      beginEdit(turnId, blockIndex) {
+        const chat = find();
+        if (!chat || chat.editing || !canEdit(chat)) return;
+        const editing = messageEdit(chat, turnId, blockIndex);
+        if (!editing) return void message.error('无法定位原消息，请重新打开会话核对');
+        change(chat.id, { editing });
+      },
+      changeEdit(text) {
+        const chat = find();
+        if (chat?.editing && !chat.running) change(chat.id, { editing: { ...chat.editing, text } });
+      },
+      cancelEdit() {
+        const chat = find();
+        if (chat?.editing && !chat.running) change(chat.id, { editing: undefined });
+      },
+      sendEdit() {
+        const chat = find();
+        if (!chat?.editing?.text.trim() || !canEdit(chat)) return;
+        const { draft, editing } = chat;
+        const model = currentModel(get().models, draft.model);
+        if (!model) return void message.error('请先选择可用模型');
+        void runtime.start(chat.id, draft.model === model ? draft : { ...draft, model }, editing);
       },
       stop: runtime.stop, respond: runtime.respond, resume: runtime.resume, reconnect: runtime.reconnect,
       pending(id, patch) {
@@ -271,11 +332,11 @@ export async function boot(client: Desktop) {
         if (through !== undefined) {
           const blocks = last.blocks.slice(0, through + 1);
           answerIndex = blocks.filter(b => b.kind === 'answers' && b.rows[0].operation === undefined).length - 1;
-          turns[turns.length - 1] = { ...last, blocks, context: undefined, usage: undefined, error: undefined };
+          turns[turns.length - 1] = { ...last, blocks, context: undefined, usage: undefined, usageCoverage: undefined, error: undefined };
         }
         const title = `分支 · ${source.title}`;
         const branch: Chat = { ...project(source.cwd), id, turns, source: source.id, pinned: false, title,
-          fork: { sourcePath, anchorId, answerIndex, title },
+          fork: { sourcePath, anchorId, settlementId: last.settlementId, answerIndex, title },
           draft: { ...blank(source.draft.model), choices: source.draft.choices },
           updated: Date.now(), queue: [], requests: [], running: false, paused: false };
         set({ chats: [branch, ...get().chats] });

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UiRequestBody } from "@omp-bot/protocol";
+import { ApprovalScope } from "../adapter/approval-scope.ts";
 import { assistantError, redactSdkText, SessionEvents } from "../adapter/session-events.ts";
 import { createProtocolUiContext } from "../adapter/ui-bridge.ts";
 
@@ -12,6 +13,24 @@ type AssistantMessage = Extract<Update["assistantMessageEvent"], { type: "thinki
 function inTemp(run: (cwd: string) => void): void {
   const cwd = mkdtempSync(join(tmpdir(), "omp-worker-"));
   try { run(cwd); } finally { rmSync(cwd, { recursive: true, force: true }); }
+}
+
+/** 提供真实实例绑定，使这些断言确实经过有身份的桌面答复分支。 */
+function bindApprovalCase(ui: Parameters<ApprovalScope["bind"]>[1], name: string, args: Record<string, unknown> = {}, intent?: string) {
+  type Prompt = Parameters<NonNullable<typeof ui.approve>>[0];
+  let next: Prompt;
+  const tool = { name, execute: async (_id: string, _args: Record<string, unknown>) => ui.approve?.(next) };
+  const session = { sessionId: "approval-projection", sessionManager: { getCwd: () => "." }, getToolByName: () => tool,
+    messages: [] as unknown[] };
+  const scope = new ApprovalScope();
+  scope.bind(session as unknown as Parameters<ApprovalScope["bind"]>[0], ui,
+    [tool as unknown as Parameters<ApprovalScope["bind"]>[2][number]]);
+  return (prompt: Prompt) => {
+    next = prompt;
+    const id = crypto.randomUUID();
+    if (intent) session.messages[0] = { role: "assistant", content: [{ type: "toolCall", id, intent }] };
+    return tool.execute(id, args);
+  };
 }
 
 describe("SDK 桌面投影", () => {
@@ -93,15 +112,19 @@ describe("SDK 桌面投影", () => {
       { cancelled: false, value: "仅允许这一次" },
     ];
     const ui = createProtocolUiContext(async () => responses.shift()!, text => text);
-    const prompt = { full: "申请写入", compact: "写入" };
+    const approve = bindApprovalCase(ui, "write", { path: "log.txt" });
+    const prompt = { full: "Allow tool: write\nPath: log.txt", compact: "写入" };
+    // 即使来的是允许选项，在工具调用之外也不能开出授权或消费 UI 答复。
     expect(await ui.approve?.(prompt)).toBe("deny");
+    expect(responses).toHaveLength(5);
+    expect(await approve(prompt)).toBe("deny");
     const withGrant = {
       ...prompt, grants: [{ scope: "target" as const, label: "Approve File", alwaysLabel: "Always Approve File" }],
     };
-    expect(await ui.approve?.(withGrant)).toBe("deny");
-    expect(await ui.approve?.(withGrant)).toBe("deny");
-    expect(await ui.approve?.(withGrant)).toBe("deny");
-    expect(await ui.approve?.(withGrant)).toBe("once");
+    expect(await approve(withGrant)).toBe("deny");
+    expect(await approve(withGrant)).toBe("deny");
+    expect(await approve(withGrant)).toBe("deny");
+    expect(await approve(withGrant)).toBe("once");
   });
 
   it("文件三种时效都只针对当前目标，不把目录选项或伪造的工具级授权交给 SDK", async () => {
@@ -121,10 +144,11 @@ describe("SDK 桌面投影", () => {
         { scope: "target" as const, label: "Approve File", alwaysLabel: "Always Approve File" },
       ],
     };
-    expect(await ui.approve?.(file)).toEqual({ grant: "target", always: false });
-    expect(await ui.approve?.(file)).toEqual({ grant: "target", always: true });
-    expect(await ui.approve?.(file)).toBe("deny");
-    expect(await ui.approve?.(file)).toBe("deny");
+    const approve = bindApprovalCase(ui, "write", { path: "~/隐私目录/notes.txt" });
+    expect(await approve(file)).toEqual({ grant: "target", always: false });
+    expect(await approve(file)).toEqual({ grant: "target", always: true });
+    expect(await approve(file)).toBe("deny");
+    expect(await approve(file)).toBe("deny");
   });
 
   it("强制逐次确认不能伪造长期授权，仍允许拒绝并提供说明", async () => {
@@ -133,7 +157,20 @@ describe("SDK 桌面投影", () => {
       expect(request.meta).toMatchObject({ scopes: ["once", "deny"], alternative: true });
       return { cancelled: false, value: "始终允许" };
     }, text => text);
-    expect(await ui.approve?.({ full: "Allow tool: bash\nCommand: printf ok", compact: "命令" })).toBe("deny");
+    const approve = bindApprovalCase(ui, "bash", { command: "printf ok" });
+    expect(await approve({ full: "Allow tool: bash\nCommand: printf ok", compact: "命令" })).toBe("deny");
+  });
+
+  it("审批使用非中文意图拟题，但回显的审批目标仍是实际命令", async () => {
+    const requests: UiRequestBody[] = [];
+    const ui = createProtocolUiContext(async request => {
+      requests.push(request);
+      return { cancelled: false, value: "仅允许这一次" };
+    }, text => text);
+    const command = "printf ok";
+    const approve = bindApprovalCase(ui, "bash", { command }, "Check the command output?");
+    expect(await approve({ full: `Allow tool: bash\nCommand: ${command}`, compact: "执行" })).toBe("once");
+    expect(requests[0]).toMatchObject({ title: "允许Check the command output？", meta: { command, target: command } });
   });
 
   it("审批只翻译标题字段，不改写同名的命令行或文件正文", async () => {
@@ -141,7 +178,8 @@ describe("SDK 桌面投影", () => {
       expect(request.message).toBe("路径：log.txt\n写入内容：\nCommand: text\nPath: foo");
       return { cancelled: true };
     }, text => text);
-    await ui.approve?.({ full: "Allow tool: write\nPath: log.txt\nContent:\nCommand: text\nPath: foo", compact: "写入" });
+    const approve = bindApprovalCase(ui, "write", { path: "log.txt" });
+    await approve({ full: "Allow tool: write\nPath: log.txt\nContent:\nCommand: text\nPath: foo", compact: "写入" });
   });
 
   it("移除目录授权附录，保留正文中的同名行", async () => {
@@ -150,10 +188,13 @@ describe("SDK 桌面投影", () => {
       messages.push(request.message);
       return { cancelled: true };
     }, text => text);
-    await ui.approve?.({ compact: "写入", grants: [
+    const write = bindApprovalCase(ui, "write", { path: "src/a" });
+    await write({ compact: "写入", grants: [
       { scope: "folder", label: "Approve Directory: src", alwaysLabel: "Always Approve Directory: src" },
+      { scope: "target", label: "Approve File", alwaysLabel: "Always Approve File" },
     ], full: "Allow tool: write\nPath: src/a\nContent:\nFolder: orig\nFolder: src — 2 entries (1 folder, 1 file)\n  - a\n  … 1 more" });
-    await ui.approve?.({ compact: "计算", full: "Allow tool: eval\nLanguage: javascript\nCode:\nprint(42)" });
+    const evalTool = bindApprovalCase(ui, "eval", { language: "js", code: "print(42)" });
+    await evalTool({ compact: "计算", full: "Allow tool: eval\nLanguage: javascript\nCode:\nprint(42)" });
     expect(messages).toEqual([
       "路径：src/a\n写入内容：\nFolder: orig",
       "语言：javascript\n代码：\nprint(42)",

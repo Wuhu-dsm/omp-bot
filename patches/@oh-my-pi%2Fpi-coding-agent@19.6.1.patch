@@ -1,0 +1,206 @@
+diff --git a/package.json b/package.json
+index 1c8198261aff2d33609e7aa7a32e3bc3ec03d689..cf57088189df3a77e68f419731b43cc4df3c4cec 100644
+--- a/package.json
++++ b/package.json
+@@ -209,6 +209,13 @@
+ 			"types": "./dist/types/exa/*.d.ts",
+ 			"import": "./src/exa/*.ts"
+ 		},
++		"./daemon/*": { "types": "./dist/types/daemon/*.d.ts", "import": "./src/daemon/*.ts" },
++		"./launch/*": { "types": "./dist/types/launch/*.d.ts", "import": "./src/launch/*.ts" },
++		"./judgment/*": { "types": "./dist/types/judgment/*.d.ts", "import": "./src/judgment/*.ts" },
++		"./subprocess/*": { "types": "./dist/types/subprocess/*.d.ts", "import": "./src/subprocess/*.ts" },
++		"./thread/*": { "types": "./dist/types/thread/*.d.ts", "import": "./src/thread/*.ts" },
++		"./tools/computer/*": { "types": "./dist/types/tools/computer/*.d.ts", "import": "./src/tools/computer/*.ts" },
++		"./tools/browser/*": { "types": "./dist/types/tools/browser/*.d.ts", "import": "./src/tools/browser/*.ts" },
+ 		"./exec/*": {
+ 			"types": "./dist/types/exec/*.d.ts",
+ 			"import": "./src/exec/*.ts"
+diff --git a/src/exec/shell-job-controller.ts b/src/exec/shell-job-controller.ts
+index 64ad86d39809b261ad32141fe603ab17bade01f5..cbeffed073b0d94bf36ddabee8685ccf8d373d0a 100644
+--- a/src/exec/shell-job-controller.ts
++++ b/src/exec/shell-job-controller.ts
+@@ -100,8 +100,10 @@ export interface PublishedShellJob {
+ 
+ export function shellJobNotice(jobs: readonly PublishedShellJob[], interactive: boolean): string {
+ 	const now = Date.now();
++	const template = interactive || jobs[0]?.observeOnly ? bashPromoted :
++		bashPromoted.replace("These jobs do not keep your final answer open.", "These jobs keep the run open; results auto-deliver.");
+ 	return prompt
+-		.render(bashPromoted, {
++		.render(template, {
+ 			jobs: jobs.map(({ id, label, pid, streams, deadlineAt }) => ({
+ 				id,
+ 				label: sanitizeText(label),
+diff --git a/src/launch/services.ts b/src/launch/services.ts
+index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502aa32b17fd 100644
+--- a/src/launch/services.ts
++++ b/src/launch/services.ts
+@@ -16,6 +16,7 @@ import {
+ 	type DaemonResult,
+ 	type ProcSpec,
+ 	projectScope,
++	scopeKey, type OpenRequest, type OpenResult,
+ 	type UnitPolicy,
+ 	type UnitScope,
+ 	type UnitSnapshot,
+@@ -176,6 +177,70 @@ function notifyListeners(session: ToolSession): void {
+ 	for (const listener of serviceState(session).listeners) listener();
+ }
+ 
++const monitors = new WeakMap<object, SessionServiceLeases>(), monitor = (s: ToolSession) => monitors.get(s.getAgentSession?.() ?? s);
++const slot = (u: OpenRequest) => `${scopeKey(u.scope)}:${u.key}`;
++const held = (u: UnitSnapshot) => u.policy.hold === "leases" && (!TERMINAL_STATES[u.state] || u.exitReason === "restarting");
++/** 宿主按会话显式订阅。只保存本连接取得的租约，不从项目总数猜测所有者。 */
++export class SessionServiceLeases {
++	#leases = new Map<string, { ref: OpenRequest; id?: string; lease?: string; unknown?: boolean }>();
++	#starting = 0; frozen = false; #off?: () => void; #drained?: PromiseWithResolvers<void>;
++	constructor(session: object, private changed: () => void) { monitors.set(session, this); }
++	snapshot() { return { known: !this.#leases.values().some(v => v.unknown), starting: this.#starting, heldLeases: this.#leases.size }; }
++	start() {
++		if (this.frozen) throw new ToolError("Service starts are frozen");
++		this.#starting++; this.changed();
++		return { [Symbol.dispose]: () => { if (!--this.#starting) this.#drained?.resolve(); this.changed(); } };
++	}
++	async open(session: ToolSession, op: OpenRequest, signal?: AbortSignal): Promise<OpenResult> {
++		const client = await untilAborted(signal, daemonClient); subscribe(session, client);
++		this.#off ??= client.onUnit(({ unit, removed }) => {
++			if (unit.kind !== SERVICE_KIND || this.#leases.get(slot(unit))?.id !== unit.id) return;
++			if (removed) { this.#leases.delete(slot(unit)); this.changed(); }
++			else if (!held(unit)) void this.refresh();
++		});
++		if (op.lease === false) return client.open(op, signal);
++		const { kind, scope, key, owner } = op, ref = { kind, scope, key, owner, label: `${key} · ${crypto.randomUUID()}`, awaitReady: false };
++		try {
++			const result = await client.open({ ...op, label: ref.label }, signal);
++			if (result.lease && held(result.unit)) this.#leases.set(slot(op), { ref, id: result.unit.id, lease: result.lease });
++			else if (result.lease) await client.release(result.lease);
++			return result;
++		} catch (error) {
++			if (error instanceof DaemonTimeoutError || (error instanceof Error && error.message === "Daemon connection closed"))
++				this.#leases.set(slot(op), { ref, unknown: true });
++			throw error;
++		} finally { await this.refresh(); }
++	}
++	async refresh(reconnect = false) {
++		await Promise.all(Array.from(this.#leases, async ([key, row]) => {
++			if (reconnect) { row.lease = undefined; row.unknown = true; this.changed(); }
++			try {
++				const client = await daemonClient();
++				const { unit } = await client.request({ op: "describe", unit: row.ref }).catch(async error => {
++					if (row.id) throw error;
++					return { unit: (await client.request({ op: "list", kind: SERVICE_KIND, scope: row.ref.scope })).units.find(u => u.key === row.ref.key) };
++				});
++				if (this.#leases.get(key) !== row) return;
++				if (!unit || !held(unit) || unit.label !== row.ref.label || (row.id && row.id !== unit.id)) {
++					if (row.lease) await client.release(row.lease);
++					if (this.#leases.get(key) === row) this.#leases.delete(key);
++				} else if (!row.lease) {
++					row.id = unit.id; const next = await client.open(row.ref);
++					if (!row.lease && next.unit.id === row.id && this.#leases.get(key) === row && held(next.unit)) row.lease = next.lease;
++					else if (next.lease) await client.release(next.lease);
++				}
++				row.unknown = !row.lease;
++			} catch { row.unknown = true; }
++			this.changed();
++		}));
++	}
++	async releaseSessionServiceLeases() {
++		this.frozen = true;
++		if (this.#starting) await (this.#drained ??= Promise.withResolvers<void>()).promise;
++		this.#off?.(); const rows = [...this.#leases.values()]; this.#leases.clear(); this.changed();
++		await Promise.all(rows.map(async row => { if (row.lease) await (await daemonClient()).release(row.lease); }));
++	}
++}
+ function subscribe(session: ToolSession, client: DaemonClient): void {
+ 	const owner = serviceOwner(session);
+ 	if (!owner) return;
+@@ -207,6 +272,7 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
+ 	});
+ 	// Leases died with the old connection: retake them before the units' idle grace runs out.
+ 	const unsubscribeReconnect = client.onReconnect(() => {
++		if (monitor(session)) return void monitor(session)!.refresh(true);
+ 		for (const [key, service] of serviceState(session).owned) {
+ 			if (!service.leased) continue;
+ 			client
+@@ -273,6 +339,7 @@ async function request<O extends DaemonOp>(
+ 	operation: O,
+ 	signal?: AbortSignal,
+ ): Promise<DaemonResult<O["op"]>> {
++	if (operation.op === "open" && monitor(session)) return monitor(session)!.open(session, operation, signal) as Promise<DaemonResult<O["op"]>>;
+ 	// The first connect (and daemon spawn) is shared: a caller's abort leaves it running for the others.
+ 	const client = await untilAborted(signal, daemonClient);
+ 	subscribe(session, client);
+@@ -434,6 +501,7 @@ export async function startService(
+ 		}
+ 	}
+ 	if (params.notify) compileNotifyPattern(params.notify);
++	using start = monitor(session)?.start();
+ 	const scope = await sessionScope(session);
+ 	const shell = session.settings.getShellConfig();
+ 	// The service is a shell process: the bash tool's shell, with omp's utilities and the mounts
+diff --git a/src/prompts/tools/wait.md b/src/prompts/tools/wait.md
+index a0c1d561254700f736ae9238aa69262c7d8906df..667026a29c8b1eef0c7422b1e6250f9b6a3660b2 100644
+--- a/src/prompts/tools/wait.md
++++ b/src/prompts/tools/wait.md
+@@ -18,4 +18,4 @@ Nothing you started running and no answer owed? Returns at once; so does a wait
+ {% else %}
+ - A wait returned with nothing new and nothing else is left? Call `wait` right away with no other tool call: it then blocks up to {{longest}} on your jobs/services.
+ {% endif %}
+-{% if externalHost %}Need a shell child's result before your final answer? `wait` now; it will not keep the run open.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
++{% if externalHost %}Check the shell receipt: results auto-deliver for jobs that keep the run open. For observe-only children (including jobs without a finite timeout), `wait` before your final answer if you need the result.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
+diff --git a/src/sdk.ts b/src/sdk.ts
+index 8252d481ebe562871fbee6b7c843a76d69239895..331c8c31e5efb4e9f2f84fecae5d16b8944c403c 100644
+--- a/src/sdk.ts
++++ b/src/sdk.ts
+@@ -1028,6 +1028,8 @@ export interface CreateAgentSessionOptions {
+ 	mountedToolNames?: string[];
+ 	/** Limit the session to explicitly supplied tool names, without discovered extras. */
+ 	restrictToolNames?: boolean;
++	/** 受限会话明确放行的内置 Eval 前奏；缺省全部禁用。 */
++	allowedEvalPreludes?: readonly string[];
+ 	/**
+ 	 * Permit only caller-supplied SDK custom tools inside a restricted session.
+ 	 * They must still be named in {@link toolNames}; discovered extensions, MCP,
+@@ -3178,33 +3180,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 		// oxlint-disable-next-line prefer-const -- captured by getEvalPreludes before assignment
+ 		let mcpNamespaces: MCPEvalNamespaceCatalog | undefined;
+ 		let initialEvalBoundToolNames: readonly string[] = [];
++		const allowsPrelude = (name: string) => !restrictToolNames || options.allowedEvalPreludes?.includes(name);
+ 		const getEvalPreludes = (): readonly EvalPreludeDefinition[] => {
+-			if (restrictToolNames || !toolRegistry.has("eval") || !activeToolNames.has("eval")) return [];
++			if ((restrictToolNames && !options.allowedEvalPreludes?.length) || !toolRegistry.has("eval") || !activeToolNames.has("eval")) return [];
+ 			const builtins: EvalPreludeDefinition[] = [];
+-			if (cfgBrowserEnabled.get(settings)) {
++			if (allowsPrelude("browser") && cfgBrowserEnabled.get(settings)) {
+ 				browserPrelude ??= createBrowserPrelude(toolSession);
+ 				builtins.push(browserPrelude);
+ 			}
+-			if (cfgComputerEnabled.get(settings)) {
++			if (allowsPrelude("computer") && cfgComputerEnabled.get(settings)) {
+ 				if (!computerPrelude) {
+ 					const { createComputerPrelude } = require("./tools/computer") as typeof import("./tools/computer");
+ 					computerPrelude = createComputerPrelude(toolSession);
+ 				}
+ 				builtins.push(computerPrelude);
+ 			}
+-			if (cfgRatchetEnabled.get(settings)) {
++			if (allowsPrelude("ratchet") && cfgRatchetEnabled.get(settings)) {
+ 				ratchetPrelude ??= createRatchetPrelude(toolSession);
+ 				builtins.push(ratchetPrelude);
+ 			}
+-			if (cfgArchiveEnabled.get(settings)) {
++			if (allowsPrelude("archive") && cfgArchiveEnabled.get(settings)) {
+ 				archivePrelude ??= createArchivePrelude(toolSession);
+ 				builtins.push(archivePrelude);
+ 			}
+-			if (cfgCommitEnabled.get(settings)) {
++			if (allowsPrelude("commit") && cfgCommitEnabled.get(settings)) {
+ 				commitPrelude ??= createCommitPrelude(toolSession);
+ 				builtins.push(commitPrelude);
+ 			}
+-			if (cfgDisasmBackend.get(settings) !== undefined) {
++			if (allowsPrelude("dsm") && cfgDisasmBackend.get(settings) !== undefined) {
+ 				dsmPrelude ??= createDsmPrelude(toolSession);
+ 				builtins.push(dsmPrelude);
+ 			}

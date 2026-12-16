@@ -55,13 +55,19 @@ window.createOmpConversations = function createOmpConversations(state, WORKSPACE
   }
 
   // 工具回复和整轮结束是两个事件。待发消息延后本轮结束时，回显保留在原处。
-  function completeAnswer(run) {
+  function completeAnswer(run, stopped = false) {
     const answer = run.blocks.findLast(item => item.kind === "answers");
     if (answer) answer.ended = true;
+    // 旧样例不随下一轮恢复播放，停止也不能冒充执行成功。
+    run.statusText = "";
+    for (const item of run.blocks) {
+      if (item.kind === "tool" && item.status === "running") item.status = stopped ? "unfinished" : "done";
+      if (item.kind === "text" && item.streaming) item.streaming = false;
+    }
   }
 
   function stop(run = activeRun(), record = true) {
-    if (record) completeAnswer(run);
+    if (record) completeAnswer(run, true);
     const request = run.requests[0];
     run.streaming = false;
     run.notice = "已停止";
@@ -159,7 +165,7 @@ window.createOmpConversations = function createOmpConversations(state, WORKSPACE
     Object.assign(session, { workerStatus: "ready", pid: 29412, title: scenario?.title || originalTitle });
     stop(run, false);
     Object.assign(run, {
-      sample: nameKey, notice: "", streaming: true, paused: false,
+      sample: nameKey, notice: "", statusText: "", streaming: true, paused: false,
       expanded: undefined, queuePosition: 0, editing: null, openLogs: [], position: undefined,
     });
     if (scenario) {
@@ -172,7 +178,7 @@ window.createOmpConversations = function createOmpConversations(state, WORKSPACE
     Object.assign(run, samples.example({ one: 1, four: 4 }[nameKey] || 0));
     if (nameKey !== "running") ask(run, samples.requests[nameKey] ? nameKey : "confirm");
   }
-  scene("one");
+  scene("running");
 
   /** 从指定回答分出本地会话，不复制来源的未决请求、待发消息或草稿。 */
   function fork(item) {

@@ -35,6 +35,7 @@ const desktop: Desktop = {
     onForeground: cb => listen('window:foreground', cb),
     setSessionNotice: (id, kind) => call('window:setSessionNotice', id, kind),
     onSessionNoticeClick: cb => listen('window:sessionNoticeClick', cb),
+    copyText: text => call('window:copyText', text),
   },
   workspace: {
     current: () => call('workspace:current'),
@@ -54,7 +55,9 @@ const desktop: Desktop = {
     listSessions: () => call('cold:listSessions'),
     searchSessions: query => call('cold:searchSessions', query),
     readTranscript: path => call('cold:readTranscript', path),
+    deleteSession: path => call('cold:deleteSession', path),
     readImage: ref => call('cold:readImage', ref),
+
     saveImage: ref => call('cold:saveImage', ref),
     models: () => call('cold:models'),
   },

@@ -3,7 +3,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import type { ReadToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/read";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils";
 import type { ToolEventPayload } from "@omp-bot/protocol";
-import { generatedImageRefs } from "./image-generation.ts";
+import { imageRefs } from "./image-refs.ts";
 import { classifyRead, cleanReadText } from "./read-routes.ts";
 import { captureRead, localImageBytes } from "./tool-snapshot.ts";
 
@@ -42,7 +42,7 @@ export function projectReadResult(payload: ToolEventPayload, path: string | unde
     else captureRead(payload, facts, details, text => cleanReadText(sanitize(text)));
   }
   if (image) {
-    payload.image = generatedImageRefs([image], session)?.[0];
+    payload.image = imageRefs([image], session)?.[0];
   } else if (session && details?.mediaPath && facts.result !== "answer" && !details.displayContent) {
     // 纯文本模型只收到图片信息。右栏可展示 SDK 已确认的本地原图，但标题不能声称返回了图像块。
     const bytes = localImageBytes(details, facts);

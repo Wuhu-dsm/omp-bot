@@ -41,6 +41,7 @@ export function pidAlive(pid) {
 export function sessionRounds(win, stub, agent, workspace, runId, report) {
   const { page, events, pids } = win;
   const sessions = [];
+  const released = new Set();
   const prefix = `压测标记${runId}`;
   const routedText = new RegExp(`^${prefix}会(\\d+)轮`);
   const current = page.locator('[data-session-row][aria-current=true]');
@@ -68,8 +69,19 @@ export function sessionRounds(win, stub, agent, workspace, runId, report) {
     assert.equal(expected.size, active.length, '两个会话共享 Worker PID');
     assert.ok(tabs.every(t => t.status === 'ready' ? t.pid > 0 : t.status === 'asleep' && t.pid === null),
       '发现非预期 Worker 状态');
-    for (const pid of expected) assert.ok(pidAlive(pid), `活动 Worker ${pid} 已退出`);
-    for (const pid of pids) if (!expected.has(pid)) assert.ok(!pidAlive(pid), `残留 Worker ${pid}`);
+    for (const pid of expected) {
+      assert.ok(pidAlive(pid), `活动 Worker ${pid} 已退出`);
+      assert.ok(pids.has(pid), `缺少 Worker ${pid} 的启动事件`);
+      released.delete(pid);
+    }
+    // 已证实 ESRCH 的实例不再属于退出时待查的 PID，Windows 可把同号分配给无关进程。
+    // 若本窗口又启动了同号内核，真实 tab_status 会重新加入 pids。
+    for (const pid of pids) {
+      if (expected.has(pid)) continue;
+      assert.ok(!pidAlive(pid), `残留 Worker ${pid}`);
+      released.add(pid);
+      pids.delete(pid);
+    }
     for (; auditedEvents < events.length; auditedEvents++) {
       const record = events[auditedEvents];
       assert.notEqual(record.kind, 'tab_crashed', '收到 Worker 异常退出事件');
@@ -79,7 +91,7 @@ export function sessionRounds(win, stub, agent, workspace, runId, report) {
       const marker = typeof text === 'string' && routedText.exec(text);
       if (marker) assert.equal(record.tabId, sessions[Number(marker[1]) - 1]?.id, 'Worker 事件标记与会话路由不符');
     }
-    return { active: [...expected], released: [...pids].filter(pid => !expected.has(pid)) };
+    return { active: [...expected], released: [...released] };
   }
 
   async function auditDisk() {

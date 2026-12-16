@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { observeElementRect, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowLeft } from 'lucide-react';
 import type { Chat, Turn } from '../model';
+import { canEdit } from '../runtime/edit';
 import { useWorkbench } from '../store';
 import { TurnView } from './turn';
 import type { TurnViewState } from './tool-group';
@@ -14,11 +15,15 @@ interface ReadingState {
   /** 位于底部时重新进入会话继续跟随。 */ follow: boolean;
   /** 仅保留实测虚拟行的尺寸。 */ measurements: VirtualItem<string>[];
   /** 手动展开状态独立于虚拟行挂载。 */ turns: Map<string, TurnViewState>;
+  /** 最后一次已显示的轮数。 */ count: number;
+  /** 最后一次已显示的尾轮标识。 */ tail?: string;
+  /** 上次实测时可能占用编辑框高度的轮次。 */ editor?: string;
 }
 
 const positions = new Map<string, ReadingState>();
 const noTurns: Turn[] = [];
 const endThreshold = 5;
+const estimate = 320;
 
 function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const scroll = useRef<HTMLDivElement>(null);
@@ -27,9 +32,12 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const report = useWorkbench(s => s.reportReading);
   const unobstructed = useWorkbench(s => s.foreground && !s.modal && !s.preview);
   const jump = useWorkbench(s => s.jumpToLatest === chat.id);
-  const [saved] = useState<ReadingState>(() => positions.get(chat.id) ?? { offset: 0, follow: true, measurements: [], turns: new Map() });
+  const [saved] = useState<ReadingState>(() => positions.get(chat.id) ?? { offset: 0, follow: true, measurements: [], turns: new Map(), count: 0 });
   const [pinned, setPinned] = useState(saved.follow);
   const needsInitialEnd = useRef(saved.follow);
+  const currentTurn = turns.at(-1);
+  const editor = chat.editing?.turnId;
+  const idle = canEdit(chat);
   // 状态更新只替换现有轮次对象；轮标识不变，也不必重算所有历史行。
   const currentTurns = useRef(turns);
   currentTurns.current = turns;
@@ -44,7 +52,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
       if (follow) list.scrollToEnd();
     }),
     getItemKey: itemKey,
-    estimateSize: () => 320,
+    estimateSize: () => estimate,
     overscan: 3,
     gap: 54,
     paddingStart: 36,
@@ -66,11 +74,34 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   }, [saved, virtual]);
 
   useLayoutEffect(() => {
+    if (turns === noTurns) return;
+    const previousEditor = saved.editor;
+    // 改发插话会保留旧轮的前半段；跟随新写入的尾轮而不是这一段。
+    if (previousEditor && !editor && currentTurn && currentTurn.id !== saved.tail) needsInitialEnd.current = true;
+    const rewritten = saved.tail !== undefined && turns[saved.count - 1]?.id !== saved.tail;
+    saved.count = turns.length;
+    saved.tail = currentTurn?.id;
+    saved.editor = editor;
+    if (rewritten) {
+      const ids = new Set(turns.map(turn => turn.id));
+      for (const id of saved.turns.keys()) if (!ids.has(id)) saved.turns.delete(id);
+      for (const id of virtual.itemSizeCache.keys()) if (!ids.has(id)) virtual.itemSizeCache.delete(id);
+      saved.measurements = saved.measurements.filter(({ key }) => ids.has(key));
+    }
+    if (previousEditor && previousEditor !== editor) {
+      const index = turns.findIndex(turn => turn.id === previousEditor);
+      if (index !== -1) {
+        // 保留的半轮不沿用展开编辑框时的高度；离屏时回到估值，挂载后再实测。
+        const item = virtual.elementsCache.get(previousEditor);
+        virtual.resizeItem(index, item?.isConnected ? item.offsetHeight : estimate);
+        if (!item?.isConnected) virtual.itemSizeCache.delete(previousEditor);
+      }
+    }
     if (!hasItems || !(needsInitialEnd.current || jump)) return;
     needsInitialEnd.current = false;
     toBottom();
     if (jump) useWorkbench.setState({ jumpToLatest: undefined });
-  }, [hasItems, jump, toBottom]);
+  }, [turns, currentTurn?.id, editor, hasItems, saved, virtual, jump, toBottom]);
 
   // 跟随中的增高无需重复上报。前台或遮挡改变后，即使没有滚动事件也重新确认。
   const reported = useRef(false);
@@ -112,8 +143,9 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   }
 
   const bottomLabel = chat.unread ? '查看新消息' : '回到底部';
-  const currentTurn = turns.at(-1);
-  return <div className={`stream-stage stream-reader desktop-stream${currentTurn && currentTurn.ended === undefined ? ' is-playing' : ''}`}>
+  // 请求停驻时保留轮次计时，但不播放动效。
+  const playing = currentTurn && currentTurn.ended === undefined && !chat.blocked && !chat.paused && !chat.requests.length;
+  return <div className={`stream-stage stream-reader desktop-stream${playing ? ' is-playing' : ''}`}>
     <div className="stream-scroll" ref={scroll} tabIndex={0} aria-label="对话记录"
       onKeyDown={event => {
         // 原生平滑翻页会被虚拟行重测打断。首尾跳转交给持有高度缓存的虚拟列表。
@@ -141,16 +173,18 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
       {turns.length ? <div className="stream-column desktop-stream-virtual" style={{ height: totalSize }}>
         {items.map(item => {
           const turn = turns[item.index];
+          const editing = editor === turn.id ? chat.editing : undefined;
           return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className="desktop-stream-item"
             style={{ top: item.start }}>
-            <TurnView chatId={chat.id} turn={turn} memory={remember(turn)}
+            <TurnView chatId={chat.id} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
+              editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running}
               pending={item.index === turns.length - 1 && chat.requests.length > 0} latest={item.index === turns.length - 1} />
           </div>;
         })}
       </div> : <p className="desktop-stream-empty">{chat.turns ? '还没有消息' : '正在读取对话…'}</p>}
     </div>
     {chat.source && <button type="button" className="stream-parent" onClick={() => openChat(chat.source)}><ArrowLeft size={15} />返回来源</button>}
-    {!pinned && <button type="button" className="stream-bottom" aria-label={bottomLabel} onClick={toBottom}><ArrowDown size={15} /><span>{bottomLabel}</span></button>}
+    {!pinned && !editor && <button type="button" className="stream-bottom" aria-label={bottomLabel} onClick={toBottom}><ArrowDown size={15} /><span>{bottomLabel}</span></button>}
   </div>;
 }
 

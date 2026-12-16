@@ -3,6 +3,8 @@ import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import {
   FrameDecoder,
+  M2_S15_REQUIRED_CAPABILITIES,
+  PROMPT_EDIT_CAPABILITY,
   PROTOCOL_VERSION,
   encodeFrame,
   type DecodedFrame,
@@ -39,6 +41,8 @@ export interface PipeServerOptions {
   onHandshakeTimeout?: () => void;
   /** 初始握手超时时长（毫秒，默认 20 秒；传入 0 禁用）。 */
   handshakeTimeoutMs?: number;
+  /** 默认声明完整控制面能力；旧宿主启动的兼容实例显式声明 M1。 */
+  capabilities?: readonly string[];
 }
 
 /**
@@ -198,6 +202,8 @@ export class WorkerPipeServer {
     const body = frame.body as Partial<HelloRequestBody> | null;
     if (
       !body ||
+      body.protocolVersion !== PROTOCOL_VERSION ||
+      (frame.header.runtimeEpoch !== undefined && frame.header.runtimeEpoch !== this.options.runtimeEpoch) ||
       typeof body.token !== "string" ||
       !verifyOneTimeToken(this.options.expectedToken, body.token)
     ) {
@@ -218,16 +224,8 @@ export class WorkerPipeServer {
       pid: process.pid,
       cwd: this.options.cwd,
       nativeInfo: this.options.nativeInfo,
-      capabilities: [
-        "ping",
-        "session.init",
-        "session.prompt",
-        "session.abort",
-        "session.get_state",
-        "session.list_models",
-        "session.context_preview",
-        "runtime.shutdown",
-      ],
+      capabilities: this.options.capabilities ? [...this.options.capabilities]
+        : [...M2_S15_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY],
     };
     this.sendFrame("hello_ack", ack);
     return true;
@@ -235,6 +233,7 @@ export class WorkerPipeServer {
 
   /** 路由已鉴权的业务请求或 UI 响应帧。 */
   private routeAuthenticatedFrame(frame: DecodedFrame): void {
+    if (frame.header.runtimeEpoch !== undefined && frame.header.runtimeEpoch !== this.options.runtimeEpoch) return;
     const requestId = frame.header.requestId ?? "";
     if (frame.header.kind === "request" && requestId) {
       this.options.onRequest(requestId, frame.body as RequestBody);

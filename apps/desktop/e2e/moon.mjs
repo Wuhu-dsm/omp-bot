@@ -87,8 +87,8 @@ async function verify(backend, switches) {
     const returned = await inspect(win, `${prefix}-new-chat`, backend);
     assert.ok(welcome.tint > .25 && returned.tint > .25, '启动和返回新会话的右侧应有清晰可见的月面');
     assert.ok(light.white > .99, '浅色会话应保留白底且不显示深色月面');
-    assert.ok(session.tint > .15, '深色会话正文后方仍应看见月面，而不是纯黑');
-    assert.ok(session.chroma < welcome.chroma * .8, '会话月面应比欢迎页柔和');
+    assert.ok(session.tint > .25, '深色会话正文后方应保留清晰明亮的月面与棱镜光污染');
+    assert.ok(session.chroma >= welcome.chroma * .65, '深色会话月面不应过度压暗，应保留鲜明棱镜光晕');
     if (narrow) assert.ok(narrow.tint > .1, '窄窗恢复深色后应重新绘出月面');
     await win.close();
     win = undefined;

@@ -8,7 +8,7 @@
   const count = 28000;
   let ready = false, frame = 0, last = 0, time = 1.25;
   let hero = false, running = false, task = 'idle', hitTime = -10;
-  let cx, cy, radius, scale, anchorX, anchorY, dpr;
+  let cx, cy, radius, scale, anchorX = .86, anchorY = .45, dpr;
   let mouseX = .68, mouseY = .55, pointerX = mouseX, pointerY = mouseY;
   let x = .86, y = .45, targetX = x, targetY = y, hitX = x, hitY = y;
   let aiming = false, proximity = 0, focus = 0;
@@ -19,6 +19,7 @@
   }
   function impact(u = anchorX, v = anchorY) {
     hitX = u; hitY = v; hitTime = time;
+    redraw();
   }
   window.OmpParticles = {
     get backend() { return ready ? 'webgl2-moon-28k' : 'moon-poster'; },
@@ -81,9 +82,9 @@
     float fade = clamp(1.-h/(uMaxReach*1.18),.10,1.);
     float offset = (theta-(-2.42+mod(uTime*.14,1.35)))/.18;
     float sweep = exp(-offset*offset);
-    vAlpha = fade*twinkle*(.42+aSeed.z*.58+sweep*.45)*uIntensity*.96;
-    vHue = clamp(aSeed.z*.75+sweep*.4,0.,1.);
-    gl_PointSize = (1.05+aSeed.z*1.45+sweep*.9)*uDpr;
+    vAlpha = fade*twinkle*(.48+aSeed.z*.62+sweep*.55)*uIntensity*1.06;
+    vHue = clamp(aSeed.z*.82+sweep*.35,0.,1.);
+    gl_PointSize = (1.12+aSeed.z*1.52+sweep*.95)*uDpr;
   }`;
   const dustFragment = `#version 300 es
   precision highp float;
@@ -92,8 +93,9 @@
   void main() {
     float d = length(gl_PointCoord-.5);
     if (d>.5) discard;
-    vec3 cyan = vec3(.22,.90,.98);
-    vec3 col = vHue<.55 ? mix(vec3(.98,.98,1.),cyan,vHue/.55) : mix(cyan,vec3(.98,.35,.82),(vHue-.55)/.45);
+    vec3 cyan = vec3(.06,.86,.92), violet = vec3(.58,.38,.96), pink = vec3(.97,.31,.80);
+    vec3 col = vHue<.48 ? mix(vec3(.96,.98,1.),cyan,vHue/.48)
+      : vHue<.76 ? mix(cyan,violet,(vHue-.48)/.28) : mix(violet,pink,(vHue-.76)/.24);
     float a = clamp(vAlpha*(1.-smoothstep(.08,.5,d)),0.,1.);
     fragColor = vec4(col*a,a);
   }`;
@@ -152,7 +154,7 @@
     proximity += (Number(aiming && !editing)-proximity)*k;
     x += (targetX-x)*k; y += (targetY-y)*k;
     mouseX += (pointerX-mouseX)*.05; mouseY += (pointerY-mouseY)*.05;
-    time += dt*(lab?.rate ?? 1)*(1-.71*focus);
+    time += dt*(lab?.rate ?? 1)*(1-.35*focus);
   }
   let surface, dust;
   function use(p, intensity) {
@@ -170,14 +172,15 @@
     const scan = studio ? studio.running : task === 'running';
     if (scan !== running) { running = scan; hitTime = -10; }
     advance(now,moving);
-    const intensity = root.dataset.particles === 'subtle' ? .45 : hero ? 1 : .86;
+    // 聊天页月面保持清晰通透，编辑输入框时仅轻微柔暗（16%），避免暗沉。
+    const intensity = root.dataset.particles === 'subtle' ? .55 : hero ? 1.08 : 1.04;
     gl.disable(gl.BLEND);
     use(surface,intensity);
     gl.uniform1i(surface.Running,running);
     gl.uniform2f(surface.Mouse,mouseX,mouseY);
     gl.uniform1f(surface.Shimmer,moving ? 1 : 0);
     gl.uniform4f(surface.Probe,x,y,proximity,focus);
-    gl.uniform3f(surface.Studio,studio?.seed ?? 1960,(studio?.intensity ?? 1)*(1-.44*focus),studio?.relief ?? 1);
+    gl.uniform3f(surface.Studio,studio?.seed ?? 1960,(studio?.intensity ?? 1)*(1-.16*focus),studio?.relief ?? 1);
     gl.uniform3fv(surface.Dyes,studio?.palette ?? palette);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.BLEND);
@@ -185,7 +188,7 @@
     use(dust,intensity);
     const ox = cx+(mouseX-.5)*26*scale, oy = cy+(mouseY-.5)*18*scale;
     gl.uniform4f(dust.Arc,ox,oy,Math.hypot(ox-.58*canvas.width,oy-.68*canvas.height),scale);
-    gl.uniform1f(dust.MaxReach,(hero ? 920 : 1080)*scale);
+    gl.uniform1f(dust.MaxReach,(hero ? 1040 : 1220)*scale);
     gl.uniform1i(dust.Corona,0);
     gl.drawArrays(gl.POINTS,0,count);
     if (!running && time-hitTime>.36 && time-hitTime<4.15) {

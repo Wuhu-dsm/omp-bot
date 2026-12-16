@@ -1,7 +1,7 @@
 # 桌面端技术架构定型与 v1 迭代路线图
 
-> **当前进度**：M1 控制面已验收；M2-S1 原型与交互 9/9 通过，正式桌面交付按独立门禁验收。下一切片为 **M2-S1.5：SDK 原生能力对齐与工具准入**，已拆解，尚未实施。M2-S2 在其通过后接入专项交互。  
-> **M2-S1.5**：[审计依据](../research/m2-s1.5-sdk-capability-audit.md) · [技术规格](../specs/m2-s1.5-sdk-capabilities.md) · [执行顺序与进度](m2-s1.5-delivery.md)  
+> **当前进度**：M1 控制面已验收；M2-S1 原型与交互 9/9 通过，正式桌面交付按独立门禁验收。**M2-S1.5：SDK 原生能力对齐与工具准入** 已通过 [A–G 验收](m2-s1.5-delivery.md)。下一阶段 M2-S2 按当期原型与交互确认后再进入前端实现。
+> **M2-S1.5**：[审计依据](../research/m2-s1.5-sdk-capability-audit.md) · [单元 A 实证与裁决](../research/m2-s1.5-unit-a-baseline-and-feasibility.md) · [技术规格](../specs/m2-s1.5-sdk-capabilities.md) · [执行顺序与进度](m2-s1.5-delivery.md)  
 > **前置调研依据**：[omp-rpc-ui-vs-tui-research-report.md](../research/omp-rpc-ui-vs-tui-research-report.md)（100% 外部源码实证：`can1357/oh-my-pi@5aef6af1`、`nornzach/oh-my-pi-gui@8797580d`、`the-snowpear/omp-studio@be472b3d`）
 
 ---
@@ -35,7 +35,7 @@
 - **初期架构参考原则（非强卡契约，按实测成本与可维护性动态调整）**：
   > 当前处于项目初期，下文中的五层架构、通信协议、打包形态与里程碑拆分为**现阶段性价比最优的推荐基线**，而非锁死不变的强约束。落地过程中如实测发现某项方案的开发/适配成本过高，或上游 OMP 提供了更简洁的原生能力，应以「**真实工程成本 + 长期可维护性**」为第一准则灵活修正。
   1. **尽量不碰 Rust 代码**：优先复用官方预编译 `@oh-my-pi/pi-natives-*` `.node` 二进制（含官方 Computer Use / VCS / 搜索原生加速），规避 6 平台 Rust 交叉编译维护税。
-  2. **克制使用 `bun patch`**：优先零补丁；确需补齐底层钩子时控制规模（参考阈值 ≤ 10 个 TS 文件、< 600 行 diff），补丁只开钩子不写业务逻辑，并优先跟踪/推动上游原生能力替代。
+  2. **克制使用 `bun patch`**：优先零补丁；确需补齐桌面宿主专属底层钩子时在本仓受控维护极薄 TS 补丁（参考阈值 ≤ 10 个 TS 文件、< 600 行 diff，零 Rust），补丁只开原语钩子与修宿主文案边界、不写业务逻辑，且不因桌面专属问题向上游强推 TUI 无关 PR。
   3. **集中隔离上游依赖（`SdkAdapter`）**：尽量将 `@oh-my-pi/*` 导入收拢在单一适配层，降低上游升级波及面。
   4. **按实际需要平衡进程隔离与冷态成本**：活跃多工作区写路径优先保持 OS 进程隔离（规避上游 11 处全局单例与 `process.chdir()` 串台），冷态历史浏览优先走轻量只读路径。
 
@@ -72,7 +72,7 @@ flowchart TB
 
     subgraph L5["Layer 5: 官方核心 + 极薄零 Rust 接缝"]
         SDK["官方 @oh-my-pi/pi-coding-agent (精确锁版本) + 官方预编译 pi-natives (含官方 Computer Use)"]
-        Patch["bun patch 极薄 TS 钩子集 (Phase 1 为 0; Phase 2 约 5–8 文件, 零 Rust)"]
+        Patch["bun patch 极薄 TS 钩子集 (M0–M2-S1 为 0; M2-S1.5 起 ~5 文件 <100 行; Phase 2 累计 ≤8–10 文件, 零 Rust)"]
         Adapter --> SDK
         Patch -.->|"仅暴露底层原语钩子"| SDK
     end
@@ -123,9 +123,9 @@ scripts/
 | **3. 隐性编译与运行时约束** | ① 构建机 `bun >= 1.4.4`（终端用户免装）；<br>② 必须 `external` 排外 3 项重依赖：`@huggingface/transformers`、`fastembed`、`onnxruntime-node`；<br>③ 注入 `PI_COMPILED="true"`、关闭 `autoloadDotenv/Bunfig/Tsconfig/PackageJson`、启动显式隔离 `PI_NATIVES_DIR`（防 Windows 静默复制 150 MB DLL 到 `~/.omp/natives/`）；<br>④ 按需兼容 `createLegacyPiVirtualModulePlugin`、`export-viewer` 与 `relay-extension` | 源自上游 `compile-binary.ts` 实证；若后期用到内嵌 Puppeteer 路径需核对上游根级 `patchedDependencies` |
 | **4. `~/.omp/` 磁盘数据契约** | `~/.omp/agent/sessions/**/*.jsonl(.gz)`、`config.yml`、`models.yml`、`agent.db`、`stats.db` | 配置/模型/MCP/Skills 读写走 Worker 调官方 API，不手写解析器；宿主冷读层仅读会话目录与建 FTS5 索引 |
 
-### 3.2 标准化 5 步 OMP 版本升级 SOP（目标：双周/月度跟稳定 Release，单次 ≤ 30m–2h）
+### 3.2 标准化 5 步 OMP 版本升级 SOP（后续规划）
 
-以下是目标流程，`scripts/upgrade-omp.ts` 尚未落地。M2-S1.5 先交付能力差异检查，M2-S2 收口时计时验证完整升级与回滚。
+以下是目标流程。M2-S1.5 已交付能力差异检查和成对回滚验证；`scripts/upgrade-omp.ts` 与完整升版演练列入[后续规划](#后续规划升级自动化与长期稳定性)。
 
 1. **锁步提版与补丁收敛（5–10 分钟）**：运行 `scripts/upgrade-omp.ts` 批量将 12 个 `@oh-my-pi/*` 包及目标平台 `pi-natives` 升级至新稳定 Release 并执行 `bun install`；核查 `bun patch` 命中状态，**凡上游已原生合入的钩子直接删除对应补丁**。
 2. **`SdkAdapter` 单点类型与契约门禁（5 分钟）**：运行 `tsc --noEmit` + `SdkAdapter` 契约单测（覆盖会话/分支/压缩、Settings Schema、ModelRegistry、Plan/Vibe/Loop 原语、Approval/Ask/Form、Computer Use、MCP/Skills），所有上游签名变化收敛在单一目录修复。
@@ -139,7 +139,7 @@ scripts/
 
 ```mermaid
 flowchart LR
-    subgraph P1["Phase 1: Windows x64 零补丁闭环"]
+    subgraph P1["Phase 1: Windows x64 核心闭环（极薄 TS Patch 零 Rust）"]
         M0["M0<br/>单文件 Worker 与握手"] --> M1["M1<br/>进程池与冷读"]
         M1 --> S1["M2-S1<br/>核心对话工作台"]
         S1 --> S15["M2-S1.5<br/>SDK 能力对齐与准入"]
@@ -147,20 +147,20 @@ flowchart LR
     end
 
     subgraph P2["Phase 2: 满血业务能力对标 (6–8 周)"]
-        M3["M3 (3–4周)<br/>满血编排层 + 5–8 TS Patch<br/>+ xterm 交互 Bash PTY"] --> M4["M4 (3–4周)<br/>全量管理中心 + 38 工具卡<br/>+ macOS/Linux 三端补齐"]
+        M3["M3 (3–4周)<br/>满血编排层 + 极薄 TS Patch<br/>+ xterm 交互 Bash PTY"] --> M4["M4 (3–4周)<br/>全量管理中心 + 38 工具卡<br/>+ macOS/Linux 三端补齐"]
     end
 
     subgraph P3["Phase 3: 高阶外设与生态拓展 (持续迭代)"]
         M5["M5 (4–6周)<br/>Git/文件/TimeTravel<br/>+ WebView 浏览器接管"] --> M6["M6 (持续)<br/>定时调度 / SSH·WSL<br/>/ 局域网 Web 多端"]
     end
 
-    S2 -->|"门禁: Win x64 零补丁稳定 + ≤30 分钟模拟升版"| M3
-    M4 -->|"门禁: 满血业务 1:1 对标 + Patch<=8文件零Rust"| M5
+    S2 -->|"门禁: Windows x64 桌面联调通过，极薄 TS 补丁、零 Rust"| M3
+    M4 -->|"门禁: 满血业务 1:1 对标 + Patch<=10文件零Rust"| M5
 ```
 
-### Phase 1：Windows x64 零补丁骨架闭环（M0–M2）
+### Phase 1：Windows x64 骨架闭环（M0–M2）
 
-新增 M2-S1.5 后取消原「第 6 周结束 M2」的假设。后续工期从各自前置门禁通过起算，按 Windows x64、SDK 无需补丁估算，不把技术验证或原型通过计作功能交付。
+新增 M2-S1.5 后取消原「第 6 周结束 M2」的假设。M0–M2-S1 保持 0 补丁；M2-S1.5 经单元 A 实测裁决，批准在本仓引入极薄私有 TS `bun patch`（仅限 3 项已定型原语钩子与内部导出补齐，≤ 5 文件 / < 100 行，零 Rust，不向上游提 PR）。后续工期从各自前置门禁通过起算，不把技术验证或原型通过计作功能交付。
 
 #### M0：工程骨架与 Windows x64 编译 Worker（第 1 周 · 0 补丁）
 - 搭建 Monorepo 包边界与 `scripts/arch-guard.ts` 依赖守卫；
@@ -176,13 +176,13 @@ flowchart LR
 - `HostControlFacade`：本身即传输边界，直接暴露给后续 Electron IPC 与 WebSocket；
 - **验收**：双工作区并发流式运行零 `skill://`/`rule://`/`cwd` 串台；冷态浏览/搜索 50 会话时 Worker 数为 0；强杀 Worker 后零孤儿进程且正确抛出 `WORKER_CRASHED_UNKNOWN_OUTCOME`；离线 `session.init` 显著提速。
 
-#### M2：核心桌面工作台闭环（Alpha 版 · 0 补丁）
+#### M2：核心桌面工作台闭环（Alpha 版 · 极薄 TS Patch 零 Rust）
 
 | 切片 | 当前状态与排期 | 交付边界 | 转序条件 |
 |---|---|---|---|
 | M2-S1 工作台 | 九项交互已确认，正式端按原契约收口 | 主会话、基础工具、队列与审批、冷重开 | 可复现真实桌面基线，既有回归与本次增量分账 |
-| **M2-S1.5 SDK 能力对齐** | **下一步，A 验证后重估** | 协议、Worker、宿主控制面，含后台执行、等待和作业管理接口；不新增前端 | [实施计划](m2-s1.5-delivery.md) A–G 全部通过，工具与权限差异可解释 |
-| M2-S2 专项交互 | 待前置验收，按新增交互重估 | 子代理及模型角色、魔法关键词与彩虹流光、后台作业管理、Computer、专项卡、输入与工作树 | 当期原型逐项放行，真实桌面闭环和 Phase 1 门禁通过 |
+| **M2-S1.5 SDK 能力对齐** | **已验收（7/7）** | 协议、Worker、宿主控制面，含后台执行、等待、命名服务保活、受控 Eval 扩展和作业管理接口；不新增前端 | [实施计划](m2-s1.5-delivery.md) A–G 全部通过，工具与权限差异可解释 |
+| M2-S2 专项交互 | 前置已通过，待当期原型与交互确认 | 子代理及模型角色、魔法关键词与彩虹流光、后台作业管理、Computer、专项卡、输入与工作树 | 当期原型逐项放行，真实桌面闭环和 Phase 1 门禁通过 |
 
 ##### M2-S1 已确认范围
 
@@ -196,7 +196,7 @@ flowchart LR
 - **P0 · [后台作业](../specs/m2-s1.5-sdk-capabilities.md#5-后台作业与休眠)**：独立接入 `wait` 与受控 `proc://`，不开放 `task`。保留 `externalHost`，验证长 Bash / Eval、有限期限与仅观察派生作业的暂停、恢复、结果消费和停止。普通作业与 [Bash 命名服务](../specs/m2-s1.5-sdk-capabilities.md#51-bash-命名服务的独立保活条件p0)分别验收休眠、LRU 和退出；作业数为零不代表可以回收进程。
 - **P1 · 有条件开放**：交付宿主作业列表、详情和单项取消，验证 `notify`、终态回看及关闭模型生成组件后的请求计数。目录用 `read`、文件名用 `glob`、语义用 `find`；按 SDK 设置接入只读 LSP、AST 与联网搜索。验证受控 Eval 扩展、工具选择提示和版本差异检查。执行成功与专项卡片分开验收。
 - **P1 · [魔法关键词](../specs/m2-s1.5-sdk-capabilities.md#34-魔法关键词p1)**：核对原生开关、匹配、工具依赖、隐藏提示与实际思考档位。先验会话行为，不改输入器，不提前开放子代理。
-- 以[技术规格](../specs/m2-s1.5-sdk-capabilities.md)和[实施计划](m2-s1.5-delivery.md)为准。需要新交互的能力只做底座验证，禁止提前对用户开放；零补丁无法满足准入时，阻塞对应门禁并单独决策。
+- 以[技术规格](../specs/m2-s1.5-sdk-capabilities.md)和[实施计划](m2-s1.5-delivery.md)为准。需要新交互的能力只做底座验证，禁止提前对用户开放；单元 A 实证缺失的 3 项原语控制点及内部导出已拍板采用本仓极薄 TS `bun patch`（≤ 5 文件 / < 100 行，零 Rust，不向上游提 PR）。
 
 ##### M2-S2 专项交互与集成顺序
 
@@ -207,7 +207,7 @@ flowchart LR
 5. **输入与账号**：KaTeX、Mermaid、图片粘贴、大文本折叠、冷态 `@` 文件补全、`!`/`!!` 本地 Bash、Slash 路由（原调研 95 条，其中 44 条 TUI-only，按锁定版复核，禁止不支持的命令透传模型）、OAuth 和 `secret: true` 掩码。
 6. **本地工作树**：新建和安全清理，完整 Git 面板仍在 M5。各项只在即将实施时评审本项交互。
 
-**Phase 1 出口门禁**：M2-S2 各项通过真实桌面联调并提交关键状态实景截图；Windows x64 连续 3 天真实编码稳定运行，零补丁，模拟一次 `@oh-my-pi/*` 小版本升级总耗时 **≤ 30 分钟**。M2-S1.5 的差异检查不能替代升级演练。
+**Phase 1 出口门禁**：M2-S2 各项通过 Windows x64 真实桌面联调并提交关键状态实景截图；本仓 TS `bun patch` 控制在极薄原语边界内（零 Rust）。[升级自动化与长期稳定性验收](#后续规划升级自动化与长期稳定性)不作为 M2 收口或进入 M3 的前置条件。
 
 ##### M2-S2 子代理与模型配置
 
@@ -283,11 +283,18 @@ flowchart LR
 
 ---
 
+### 后续规划：升级自动化与长期稳定性
+
+两项均未完成，M2 之后单独排期，保留现有差异检查、真实模型回归和进程回收测试。
+
+- **升级自动化**：实施第 3.2 节的锁步升级脚本，模拟一次 `@oh-my-pi/*` 小版本升级，计时覆盖补丁校验、能力差异检查、编译与实机冒烟，目标 **≤ 30 分钟**；另验配套回滚。现有同版检查不能替代升版演练。
+- **长期稳定性**：在 Windows x64 连续 3 天真实编码，记录崩溃、资源占用、空闲回收、唤醒续写和退出残留。短时压力测试不抵扣连续运行时间。
+
 ## 5. 关键工程 SLO 与验收指标
 
 | 指标 | 目标值 | 验证方式 |
 |---|---|---|
-| OMP 常规升级闭环耗时 | Phase 1 ≤ 30 分钟；Phase 2+ ≤ 2 小时 | `upgrade-omp.ts` + `SdkAdapter` 契约单测 + 实机冒烟 |
+| OMP 常规升级闭环耗时 | Phase 2+ ≤ 2 小时；小版本演练另见[后续规划](#后续规划升级自动化与长期稳定性) | `upgrade-omp.ts` + `SdkAdapter` 契约单测 + 实机冒烟 |
 | `bun patch` 规模红线 | ≤ 10 个 TS 文件 / < 600 行 diff / 0 行 Rust | CI 静态校验 |
 | 冷态历史首屏与资源 | 0 活跃 Worker 进程，侧边栏 < 100 ms | `ColdReadService` + `deferStart` 压测 |
 | 活跃会话冷启速度 | 冷启握手 **~210 ms** + 离线 `session.init` **~300 ms**（全冷启 **~500 ms**，无需 `WarmSpare`） | Windows x64 实机基准 |

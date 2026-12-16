@@ -7,6 +7,7 @@ import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { summaryFrames } from './summary-frames.mjs';
 import { checkTimer } from './usage.mjs';
+import { checkDots, checkRunning, checkSettled, checkTitleMotion, markdownFrames, readFrames } from './chat-motion.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-stream-'));
 const workspace = join(root, '验收项目');
@@ -46,6 +47,22 @@ async function thoughtFrames({ page, app, shot }, state) {
       if (await page.locator('html').getAttribute('data-theme') !== theme) await page.locator('#themeToggleBtn').click();
       await page.locator(`html[data-theme=${theme}]`).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const thinking = page.locator(`${latest} .stream-thinking`);
+      await checkTitleMotion(thinking, { active: true });
+      const layout = await thinking.evaluate(el => {
+        const tool = el.closest('.mixed-group').querySelector('.tool-summary');
+        const icon = tool.querySelector('svg');
+        const label = el.querySelector('span');
+        const dots = el.querySelector('.omp-think-dots').getBoundingClientRect();
+        const time = el.querySelector('time');
+        return {
+          aligned: label.getBoundingClientRect().left === icon.getBoundingClientRect().left,
+          sameSize: [label, time].every(item => getComputedStyle(item).fontSize === getComputedStyle(tool.querySelector('.tool-title')).fontSize),
+          sameHeight: el.offsetHeight === tool.offsetHeight,
+          trailingDots: dots.left > label.getBoundingClientRect().right && dots.right < time.getBoundingClientRect().left,
+        };
+      });
+      assert.deepEqual(layout, { aligned: true, sameSize: true, sameHeight: true, trailingDots: true });
       await shot(`${width}-${theme}-${state}`);
     }
   }
@@ -73,7 +90,10 @@ async function active(win) {
   assert.ok(await label.evaluate(el => el.getAnimations().some(a => a.playState === 'running')));
   await shot('working', true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await label.evaluate(el => el.getAnimations().length), 0);
+  // 减少动态会触发极短的颜色过渡；流光必须立即停止，颜色在下一帧落定。
+  assert.equal(await label.evaluate(el => getComputedStyle(el).animationName), 'none');
+  await page.waitForFunction(el => el.getAnimations().length === 0, await label.elementHandle(), { timeout: 1000 });
+  await checkTitleMotion(waiting, { active: true, reduced: true });
   assert.ok(await label.isVisible());
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   beforeText.resolve();
@@ -81,6 +101,9 @@ async function active(win) {
   assert.equal(await waiting.count(), 0);
   await turn.locator('.stream-preparing').waitFor({ timeout: 3000 });
   assert.equal(events.filter(e => e.event?.type === 'tool_start').length, 0);
+  await checkDots(turn.locator('.stream-preparing'));
+  await checkTitleMotion(turn.locator('.stream-preparing'), { active: true });
+  assert.equal(await turn.locator('.desktop-markdown[data-streaming]').count(), 0);
   await shot('preparing');
   beforeArgs.resolve();
   await thinking.waitFor();
@@ -91,6 +114,13 @@ async function active(win) {
   await checkTimer(title.locator('span'));
   assert.equal(await title.locator('time').count(), 1);
   assert.equal(await thinking.locator('time').count(), 1);
+  await checkDots(title);
+  await checkTitleMotion(title, { active: true });
+  await checkDots(thinking);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await checkDots(thinking, true);
+  await checkTitleMotion(thinking, { active: true, reduced: true });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   assert.equal(await thinking.getAttribute('aria-expanded'), 'false');
   assert.ok(!(await turn.innerText()).includes(summary));
   await thoughtFrames(win, 'thought');
@@ -114,6 +144,7 @@ async function active(win) {
   afterThinking.resolve();
   await thinking.waitFor({ state: 'hidden' });
   await title.getByText(intent, { exact: true }).waitFor();
+  await checkTitleMotion(title, { active: true });
   assert.equal(await turn.locator('.stream-preparing, .stream-waiting').count(), 0);
   assert.equal(await rows.count(), 1, '空白不是新正文，不得折叠执行行');
   assert.equal(await rows.first().locator('.tool-summary').getAttribute('aria-expanded'), 'true');
@@ -126,6 +157,7 @@ async function active(win) {
   assert.equal(await title.locator('span').innerText(), '思考中');
   assert.equal(await thinking.locator('span').innerText(), '思考中');
   assert.equal(await thinking.getAttribute('aria-expanded'), 'false');
+  await shot('thought-rows');
   await thinking.click();
   await turn.locator('.stream-thought').filter({ hasText: '正在整理两次检查的结果。' }).waitFor();
   assert.deepEqual(await rows.locator('.tool-title').allInnerTexts(), [intent, '确认运行目录']);
@@ -136,10 +168,13 @@ async function active(win) {
   assert.equal(await thinking.count(), 0);
   assert.ok(events.find(e => e.event?.type === 'agent_end')?.event.settlement?.anchorId, '停止后缺少可回看的持久化锚点');
   await turn.locator('.stream-duration').click();
-  await turn.locator('.mixed-title[aria-expanded=false]').filter({ hasText: '执行了 2 条命令' }).press('Enter');
+  const settledTitle = turn.locator('.mixed-title[aria-expanded=false]').filter({ hasText: '执行了 2 条命令' });
+  await checkTitleMotion(settledTitle, { active: false, playing: false });
+  await settledTitle.press('Enter');
   await rows.last().waitFor();
   assert.equal(await rows.count(), 2);
   assert.doesNotMatch(await turn.innerText(), /正在整理|正在核对|printf/);
+  await checkSettled(turn);
   await shot('stopped');
 
   provider.queue.push({ tool: 'bash', intent: '核对工具输出', args: { command: 'printf "ok\\n"; sleep 2' } },
@@ -149,13 +184,106 @@ async function active(win) {
   await running.waitFor();
   assert.equal(await running.locator('.tool-summary').getAttribute('aria-expanded'), 'false');
   assert.equal(await title.locator('span').innerText(), '核对工具输出');
+  await checkTitleMotion(title, { active: true });
   assert.equal(await rows.count(), 1);
-  await shot('running');
+  await checkRunning(win, running);
+  // 运行中点击菜单「删除」应提示先停止，不弹出删除确认框。
+  const currentRow = page.locator('[data-session-row][aria-current=true]');
+  await currentRow.hover();
+  await currentRow.locator('[data-session-more]').click();
+  await page.locator('[data-act=delete]').click();
+  await page.getByText('请先停止当前任务').waitFor();
+  assert.equal(await page.locator('[data-delete-dialog]').count(), 0);
   await thinking.click();
   await turn.locator('.stream-thought').filter({ hasText: '核对成功。' }).waitFor();
   reply.resolve();
   await settled(page, '检查通过。');
+  await checkSettled(turn);
   assert.equal(await page.locator('.stream-thinking, .stream-preparing').count(), 0);
+}
+
+/** 按实际可见的摘要边界判定，详情本身可以比整个滚动区高。 */
+async function checkWholeRows(list, atBottom) {
+  const result = await list.evaluate(area => {
+    const { top, bottom } = area.getBoundingClientRect();
+    const rows = [...area.querySelectorAll('.tool-summary, .tool-file-row')].map(row => row.getBoundingClientRect());
+    const visible = rows.filter(row => row.bottom > top + .5 && row.top < bottom - .5);
+    return {
+      overflow: area.scrollHeight > area.clientHeight,
+      partial: visible.filter(row => row.top < top - .5 || row.bottom > bottom + .5).length,
+      bottom: area.scrollHeight - area.clientHeight - area.scrollTop < 1,
+      first: visible[0]?.top - top,
+    };
+  });
+  assert.deepEqual(result, { overflow: true, partial: 0, bottom: atBottom, first: 0 });
+}
+
+/** 同时滚动工具和思考，验证追加、暂停跟随、恢复跟随和独立停表。 */
+async function scrollFrames({ page, app, shot }) {
+  const turn = page.locator(latest);
+  const thinking = turn.locator('.stream-thinking');
+  const list = turn.locator('.mixed-list.is-full');
+  const content = turn.getByRole('region', { name: '思考内容' });
+  const [more, last, end, answer] = Array.from({ length: 4 }, () => Promise.withResolvers());
+  const tasks = ['项目目录', '本地配置', '依赖版本', '任务清单', '构建目录', '文件权限', '运行日志', '输出格式', '检查结果'];
+  const notes = tasks.map(name => `已核对${name}。\n记录与本次运行结果一致。`).join('\n');
+  provider.queue.push(...tasks.map(name => ({ tool: 'bash', intent: `检查${name}`, args: { command: 'printf "ok\\n"' } })),
+    { thinking: [notes, more.promise, last.promise], waitAfterThinking: end.promise, parts: ['\n', answer.promise] });
+  await send(page, '核对本地项目的检查记录');
+  await thinking.waitFor();
+  await turn.locator('.mixed-title').click();
+  await checkWholeRows(list, true);
+  await shot('tool-rows-bottom');
+  const bottom = await list.evaluate(el => el.scrollTop);
+  await list.hover({ position: { x: 6, y: 10 } });
+  await page.mouse.wheel(0, -83);
+  await page.waitForFunction(([el, before]) => el.scrollTop < before && el.scrollTop % el.firstElementChild.clientHeight === 0,
+    [await list.elementHandle(), bottom]);
+  await checkWholeRows(list, false);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(680, 600));
+  await page.waitForFunction(() => innerWidth === 680);
+  await checkWholeRows(list, false);
+  await thinking.click();
+  const region = await content.elementHandle();
+  const atEnd = el => el.scrollHeight > el.clientHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+  await page.waitForFunction(atEnd, region);
+  assert.ok(await content.evaluate(el => el.clientHeight <= .3 * el.closest('.desktop-stream').clientHeight + 1 &&
+    el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) * 8 + 1));
+  await shot('thought-scroll');
+  const positions = () => turn.evaluate(el => ['.stream-scroll', '.mixed-list', '.stream-thinking'].map(selector =>
+    (el.closest(selector) ?? el.querySelector(selector)).getBoundingClientRect().top));
+  const before = await positions();
+  await content.press('Home');
+  await page.waitForFunction(el => el.scrollTop === 0, region);
+  more.resolve('\n正在汇总所有检查结果。');
+  await content.filter({ hasText: '正在汇总所有检查结果。' }).waitFor();
+  assert.equal(await content.evaluate(el => el.scrollTop), 0);
+  assert.deepEqual(await positions(), before);
+  await checkWholeRows(list, false);
+  await content.press('End');
+  await page.waitForFunction(atEnd, region);
+  last.resolve('\n已汇总完成。\n正在确认最终结论。');
+  await content.filter({ hasText: '正在确认最终结论。' }).waitFor();
+  await page.waitForFunction(atEnd, region);
+  end.resolve();
+  await thinking.locator('.omp-think-dots').waitFor({ state: 'detached' });
+  await checkTitleMotion(thinking, { active: false });
+  await checkTitleMotion(turn.locator('.mixed-title'), { active: true });
+  await shot('thought-finished');
+  await thinking.press('Enter');
+  await content.waitFor({ state: 'hidden' });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800));
+  await page.waitForFunction(() => innerWidth === 1280);
+  const command = list.locator('.tool-summary').last();
+  await command.click();
+  await list.locator('.tool-output').filter({ hasText: 'ok' }).waitFor();
+  await list.hover({ position: { x: 6, y: 10 } });
+  await page.mouse.wheel(0, 900);
+  await page.waitForFunction(atEnd, await list.elementHandle());
+  await shot('tool-rows-detail');
+  await checkWholeRows(list, true);
+  answer.resolve('项目检查记录已核对。');
+  await settled(page, '项目检查记录已核对。');
 }
 
 /** 不能只检查 DOM 存在；停驻区变高时，最新执行行仍须在视口内。 */
@@ -187,7 +315,10 @@ async function longAnswer({ page, shot, app }) {
   await page.locator('.qa-card[data-prompt=approval]').waitFor();
   assert.equal(await page.locator('#dockTitle').innerText(), `允许${intent}？`);
   await inView(turn.locator(visible));
+  assert.equal(await turn.locator('.tool-activity').evaluate(el => getComputedStyle(el).animationName), 'none');
+  await checkTitleMotion(turn.locator('.mixed-title'), { active: false, playing: false });
   await shot('approval');
+
   await page.locator('.qa-commit').click();
   await inView(turn.locator('.stream-thinking'));
   await turn.locator('.stream-thinking').click();
@@ -223,7 +354,10 @@ try {
   assert.equal(await page.locator('.stream-thinking, .stream-preparing').count(), 0);
   assert.equal(win.pids.size, 0);
   await win.shot('reopened');
+  await readFrames(win, provider);
+  await scrollFrames(win);
   await longAnswer(win);
+  await markdownFrames(win, provider);
   provider.queue.push({ error: 'Request exceeds context window' });
   await send(page, '检查模型错误提示');
   await settled(page, 'Request exceeds context window');

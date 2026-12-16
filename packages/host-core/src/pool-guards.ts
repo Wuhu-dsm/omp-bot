@@ -1,5 +1,9 @@
 import * as fs from "node:fs/promises";
-import type { SessionInitParams } from "@omp-bot/protocol";
+import {
+  M1_WORKER_CAPABILITIES,
+  type EventBody, type SessionInitParams, type SessionJobsSummary, type SessionServicesSummary,
+  type SessionStateSnapshot, type SleepBusyReason,
+} from "@omp-bot/protocol";
 import { normalizeLockPath, type RunningWorker } from "./process-tree.ts";
 import { HostError, type TabDescriptor, type TabStatus } from "./types.ts";
 
@@ -31,8 +35,29 @@ export interface TabSlot {
   worker: RunningWorker | null;
   /** 进行中的启动 Promise（防重入并发 spawn）。 */
   startingPromise: Promise<RunningWorker> | null;
-  /** 当前是否处于主动休眠/关闭流程。 */
-  stoppingExplicitly: boolean;
+  /** 休眠裁决与进程退出屏障（命令不越过休眠请求）。 */
+  sleeping: Promise<void> | null;
+  /** 显式关闭屏障；设置后不再接收新命令。 */
+  closing: Promise<void> | null;
+  /** 异常断连后的进程清理屏障。 */
+  retiring: Promise<void> | null;
+  /** 休眠裁决期间收到的断连信息，待回执决定如何处理。 */
+  deferredExit: {
+    /** 子进程退出码（未知时为空）。 */
+    exitCode: number | null;
+    /** 管道关闭原因。 */
+    reason: string;
+  } | null;
+  /** 已保留派发权但尚未完成的会话操作数量。 */
+  operations: number;
+  /** 是否已有显式初始化正在更换会话及写者锁。 */
+  initializing: boolean;
+  /** 当前实例标识；尚未收到权威状态时为空。 */
+  sessionInstanceId: string | null;
+  /** 当前纪元的后台作业全量摘要。 */
+  jobs?: SessionJobsSummary;
+  /** 当前纪元独立的命名服务全量摘要。 */
+  services?: SessionServicesSummary;
 }
 
 /** UI 请求归属记录（F-UI-ORIGIN）。 */
@@ -77,14 +102,14 @@ export class PoolCoordinationState {
         { tabId },
       );
     }
-    this.releaseTabSessionOwner(tabId);
     this.sessionOwners.set(key, tabId);
   }
 
-  /** 释放指定 Tab 持有的全部会话文件锁。 */
-  public releaseTabSessionOwner(tabId: string): void {
+  /** 释放指定 Tab 持有的会话文件锁，可保留当前写入路径。 */
+  public releaseTabSessionOwner(tabId: string, keepPath?: string | null): void {
+    const keepKey = keepPath ? normalizeLockPath(keepPath) : null;
     for (const [key, owner] of this.sessionOwners) {
-      if (owner === tabId) {
+      if (owner === tabId && key !== keepKey) {
         this.sessionOwners.delete(key);
       }
     }
@@ -134,39 +159,93 @@ export class PoolCoordinationState {
   }
 }
 
-/** 判断某 Tab 当前是否处于可安全自动休眠的完全空闲状态。 */
-export function isSlotSafeToAutoSleep(
-  slot: TabSlot,
-  guards: PoolCoordinationState,
-): boolean {
-  if (!slot.worker || slot.status !== "ready" || slot.isStreaming) {
-    return false;
-  }
-  if (slot.worker.client.pendingCount > 0) {
-    return false;
-  }
-  if (slot.ephemeral && slot.hasMemoryContent) {
-    return false;
-  }
-  return !guards.hasPendingUi(slot.tabId);
+/** 宿主休眠预筛选；任何未知或未完全结束的状态都不当作空闲。 */
+export function getSleepBlocker(
+  slot: TabSlot, guards: PoolCoordinationState, requireS15: boolean,
+): SleepBusyReason | "memory_content" | undefined {
+  if (slot.closing || slot.retiring) return "shutting_down";
+  if (slot.startingPromise || slot.operations || slot.worker?.client.pendingCount) return "pending_command";
+  if (slot.isStreaming) return "streaming";
+  if (slot.ephemeral && slot.hasMemoryContent) return "memory_content";
+  if (guards.hasPendingUi(slot.tabId)) return "pending_ui";
+  if (requireS15) return jobsBlocker(slot.jobs) ?? servicesBlocker(slot.services);
+  // 只对纯 M1 握手启用旧休眠策略，不能向混配 Worker 无条件发送 shutdown。
+  const caps = slot.worker?.client.helloAck?.capabilities;
+  if (caps?.some((command) => !M1_WORKER_CAPABILITIES.some((m1) => m1 === command))) return "jobs_unknown";
+  return (slot.jobs ? jobsBlocker(slot.jobs) : undefined) ??
+    (slot.services ? servicesBlocker(slot.services) : undefined);
 }
 
-/** 从活跃 Tab 中挑选最久未活动的完全空闲淘汰候选；若全忙返回 null（软放行）。 */
-export function pickLruIdleCandidate(
-  tabs: Iterable<TabSlot>,
-  excludeTabId: string,
-  guards: PoolCoordinationState,
-): TabSlot | null {
-  let candidate: TabSlot | null = null;
-  for (const slot of tabs) {
-    if (slot.tabId === excludeTabId || !isSlotSafeToAutoSleep(slot, guards)) {
-      continue;
-    }
-    if (!candidate || slot.lastActiveAt < candidate.lastActiveAt) {
-      candidate = slot;
-    }
+function jobsBlocker(jobs?: SessionJobsSummary): SleepBusyReason | undefined {
+  if (!jobs?.known) return "jobs_unknown";
+  if (jobs.running > 0) return "running_jobs";
+  if (jobs.pendingDelivery > 0) return "pending_delivery";
+}
+
+function servicesBlocker(services?: SessionServicesSummary): SleepBusyReason | undefined {
+  if (!services?.known) return "services_unknown";
+  if (services.starting > 0) return "services_starting";
+  if (services.heldLeases > 0) return "services_held";
+}
+
+/** 消费当前纪元的状态快照，最后一类阻塞解除后重新计时。 */
+export function applySummaries(
+  slot: TabSlot, summaries: Pick<SessionStateSnapshot, "jobs" | "services">,
+): void {
+  if ("jobs" in summaries) {
+    if (jobsBlocker(slot.jobs) && !jobsBlocker(summaries.jobs)) slot.lastActiveAt = Date.now();
+    slot.jobs = summaries.jobs;
   }
-  return candidate;
+  if ("services" in summaries) {
+    if (servicesBlocker(slot.services) && !servicesBlocker(summaries.services)) slot.lastActiveAt = Date.now();
+    slot.services = summaries.services;
+  }
+}
+
+/** 同步应用状态快照，缺失字段不继承旧实例状态。 */
+export function applySessionState(slot: TabSlot, state: SessionStateSnapshot): void {
+  slot.sessionInstanceId = state.sessionInstanceId ?? null;
+  slot.isStreaming = state.isStreaming;
+  applySummaries(slot, { jobs: state.jobs, services: state.services });
+}
+
+/** 记录当前帧所反映的活动，异步拟题和未改变繁忙状态的摘要不续期。 */
+export function recordWorkerEvent(slot: TabSlot, event: EventBody, guards: PoolCoordinationState): void {
+  if (event.type === "jobs_changed") {
+    applySummaries(slot, { jobs: event.jobs });
+  } else if (event.type === "services_changed") {
+    applySummaries(slot, { services: event.services });
+  } else if (event.type !== "session_title") {
+    slot.lastActiveAt = Date.now();
+  }
+  if (event.type === "agent_start") {
+    slot.isStreaming = true;
+  } else if (event.type === "edit_committed") {
+    // 切换活动路径后，原路径的预览即使迟到也不能再交付。
+    slot.previewAnchor = undefined;
+  } else if (event.type === "agent_end") {
+    if (event.settlement) slot.previewAnchor = event.settlement.anchorId;
+    slot.isStreaming = false;
+    guards.clearTabUiOrigins(slot.tabId);
+  }
+}
+
+/** 判断活进程能否成为休眠候选。 */
+export function isSlotSafeToAutoSleep(
+  slot: TabSlot, guards: PoolCoordinationState, requireS15: boolean,
+): boolean {
+  return !!slot.worker && slot.status === "ready" && !slot.sleeping && !getSleepBlocker(slot, guards, requireS15);
+}
+
+/** 按最近使用时间从旧到新收集 LRU 候选，繁忙者保留原进程。 */
+export function lruIdleCandidates(
+  tabs: Iterable<TabSlot>, exclude: TabSlot, guards: PoolCoordinationState, requireS15: boolean,
+): TabSlot[] {
+  const candidates = [];
+  for (const slot of tabs) {
+    if (slot !== exclude && isSlotSafeToAutoSleep(slot, guards, requireS15)) candidates.push(slot);
+  }
+  return candidates.sort((a, b) => a.lastActiveAt - b.lastActiveAt);
 }
 
 /** 唤醒休眠 Tab 前按懒落盘校验构造会话恢复参数（防止对未落盘空会话误调用 open）。 */
@@ -212,6 +291,12 @@ export function createInitialTabSlot(
     lastActiveAt: Date.now(),
     worker: null,
     startingPromise: null,
-    stoppingExplicitly: false,
+    sleeping: null,
+    closing: null,
+    retiring: null,
+    deferredExit: null,
+    operations: 0,
+    initializing: false,
+    sessionInstanceId: null,
   };
 }

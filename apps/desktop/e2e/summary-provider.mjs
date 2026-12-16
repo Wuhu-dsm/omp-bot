@@ -30,7 +30,7 @@ async function stream(res, response, items, sentDeltas) {
       if (summaryDeltas) {
         const partKey = { ...key, summary_index: 0 };
         send('response.reasoning_summary_part.added', { ...partKey, part: summaryPart('') });
-        for (const delta of summaryDeltas) {
+        for await (const delta of summaryDeltas) {
           send('response.reasoning_summary_text.delta', { ...partKey, delta });
           sentDeltas.push(delta);
         }
