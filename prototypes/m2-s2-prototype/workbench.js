@@ -1,12 +1,13 @@
 /** 评审控制与产品交互分离。深链保留场景和主题，不携带配置或消息正文。 */
 import { mountChat } from './chat.js';
 import { icon, gradients } from './ui.js';
+import { avatarSymbols } from './avatars.js';
 import { setupSettings } from './settings.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const scene = $('scene');
-document.querySelector('.swatches defs').innerHTML = gradients();
+document.querySelector('.swatches defs').innerHTML = gradients() + avatarSymbols();
 for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(el.dataset.icon, el.dataset.icon === 'brand' ? 23 : 17);
 
 function update(key, value) {

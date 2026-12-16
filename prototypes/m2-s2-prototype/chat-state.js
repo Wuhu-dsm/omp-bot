@@ -1,4 +1,5 @@
 import { cast, demoQuestion, sampleBeats, sceneNames } from './chat-scenes.js';
+import { avatarDeck } from './avatars.js';
 
 /** 样例日志只记录接受的事件；两个阅读面共用父子消息 ID。 */
 export function createChatDemo(scene, replay = false) {
@@ -8,6 +9,7 @@ export function createChatDemo(scene, replay = false) {
     replies: [], stops: [], cursor: 0, beats: [], running: false,
   };
   const instance = key => `${state.round}-${key}`;
+  const drawAvatar = avatarDeck();
   let seen;
 
   function append(entry) {
@@ -18,7 +20,7 @@ export function createChatDemo(scene, replay = false) {
       const parentId = entry.parent ? instance(entry.parent) : null;
       if (parentId && state.agents.get(parentId)?.status !== 'running') return;
       const role = entry.role ?? entry.key;
-      agent = { ...cast[role], id: agentId, key: entry.key, role, round: state.round,
+      agent = { ...cast[role], id: agentId, key: entry.key, role, round: state.round, avatar: drawAvatar(),
         batchId: instance(entry.batch), parentId, ownerId: parentId, status: 'running',
         task: entry.task ?? cast[role].task, start: entry.beforeStart ? null : state.clock };
       state.agents.set(agentId, agent);

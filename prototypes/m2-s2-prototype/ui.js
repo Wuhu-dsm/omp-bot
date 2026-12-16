@@ -1,4 +1,4 @@
-/** 同一任务在对话、动态及设置中使用稳定的风车标识。 */
+/** 工作台线性图标与模型角色的风车标识。 */
 const paths = {
   plus: 'M12 5v14M5 12h14', users: 'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8.5 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8ZM16 3a4 4 0 0 1 0 7m1 4q5 1 5 6',
   maximize: 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6', minimize: 'M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6',
@@ -19,23 +19,20 @@ export function icon(name, size = 16) {
 
 const colors = [ ['#8ce8ff','#319dfe','#2251c9'], ['#95f3bc','#35c384','#108067'], ['#ffdb93','#ff9749','#dc552b'],
   ['#b4c8ff','#687afa','#4841cb'], ['#dabaff','#a077fb','#7c30c7'], ['#f9c0ed','#f478ba','#cb366e'] ];
-const ids = ['research-notes','code-audit','release-writer','reviewer','scout','task','sonic','security-reviewer'];
 const blades = [
   'M16 16V1Q16 0 17 1L24 8V16Z', 'M16 16Q4 7 15 1Q25 1 16 16Z',
   'M16 16 11 5 16 1 21 6Z', 'M16 16 9 4Q22 -1 23 8Z', 'M16 16 13 6Q16 -2 20 5L21 12Z',
 ];
 
 /** 颜色和叶片同时变化，选中与状态由文字另行表达。 */
-export function flower(seed, size = 18) {
-  let index = typeof seed === 'number' ? seed : ids.indexOf(seed);
-  if (index < 0) index = Array.from(String(seed)).reduce((hash, ch) => (hash * 31 + ch.codePointAt(0)) >>> 0, 0);
+export function flower(index, size = 18) {
   const n = index % blades.length;
   const count = [4, 5, 8, 4, 6][n];
   return `<svg class="pinwheel" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 32 32">${Array.from({ length: count }, (_, i) =>
     `<path d="${blades[n]}" transform="rotate(${i * 360 / count} 16 16)" fill="url(#blade-${index % colors.length})"/>`).join('')}</svg>`;
 }
 
-/** 渐变只定义一次，同一批任务的各次出现可共用。 */
+/** 工作台和模型角色共用的渐变只定义一次。 */
 export function gradients() {
   return `<linearGradient id="prism"><stop stop-color="#f84fcc"/><stop offset=".5" stop-color="#9362f4"/><stop offset="1" stop-color="#00dbe4"/></linearGradient>` +
     colors.map(([light, mid, deep], i) => `<linearGradient id="blade-${i}" x1="80%" y1="0" x2="15%" y2="100%"><stop stop-color="${light}"/><stop offset=".57" stop-color="${mid}"/><stop offset="1" stop-color="${deep}"/></linearGradient>`).join('');

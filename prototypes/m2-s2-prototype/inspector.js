@@ -1,5 +1,14 @@
 /** 只展示 SDK 返回的有效定义和解析结果，定义、用户覆盖与本次模型分开。 */
 import { icon, flower, esc } from './ui.js';
+import { avatar, avatarDeck } from './avatars.js';
+
+// 编辑、筛选和重新读取配置不应让同一份定义换头像。
+const definitions = new Map();
+const draw = avatarDeck();
+function portrait(name, size) {
+  if (!definitions.has(name)) definitions.set(name, draw());
+  return avatar(definitions.get(name), size);
+}
 
 export const levelNames = { off: '关闭', auto: '自动', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大', persistent: '持续' };
 export const roles = { smol: '快速探索', slow: '深入分析', task: '通用任务', advisor: '审阅顾问' };
@@ -48,7 +57,7 @@ function references(role, data) {
 export function groups(tab, data) {
   if (tab === 'agents') return Object.entries(sources).map(([key, title]) => ({ title, mark: sourceIcon[key],
     rows: data.agents.filter(a => a.source === key).map(agent => ({ id: agent.name, label: agent.name,
-      meta: [agent.description, agent.overrideModel, agent.resolved, agent.model?.join(' ')], symbol: flower(agent.name, 22), disabled: agent.disabled })) }));
+      meta: [agent.description, agent.overrideModel, agent.resolved, agent.model?.join(' ')], symbol: portrait(agent.name, 24), disabled: agent.disabled })) }));
   const providers = new Map();
   for (const model of data.models) {
     if (!providers.has(model.provider)) providers.set(model.provider, []);
@@ -94,7 +103,7 @@ function agentView(agent, data) {
   }).join('');
   const manage = agent.definition ? `<div class="definition-actions">
     <button data-action="edit">${icon('edit', 14)}编辑定义</button><button data-action="delete">删除定义</button></div>` : '';
-  return head(flower(name, 57), name, `${sources[source]}${file ? ` · ${file}` : ' · OMP'}`, control) +
+  return head(portrait(name, 56), name, `${sources[source]}${file ? ` · ${file}` : ' · OMP'}`, control) +
     `<p class="purpose">${esc(description || agent.description)}</p>${manage}<section class="properties">` +
     row('模型', `<div class="value-line">${pick('model', model, model.startsWith('@') ? 'role-pick' : '', 'aria-label="选择代理模型"')}
       ${current && model.startsWith('@') ? `<span class="resolution" title="${esc(resolved)}">${esc(current.id)}</span>` : ''}
@@ -118,7 +127,7 @@ function roleView(role, data) {
     ${['project', 'global'].map(scope => row(scope === 'project' ? '当前项目' : '全局', pick('bind', role[scope] || '未指定', 'wide', `data-scope="${scope}"`),
       scope === 'project' ? esc(data.context.project) : '所有项目')).join('')}</section>
     <div class="prompt-caption"><b>引用此角色的代理</b><span>${agents.length}</span></div>
-    ${agents.map(a => `<button class="reference" data-action="agent" data-name="${esc(a.name)}">${flower(a.name, 20)}${esc(a.name)}<small>${sources[a.source]}</small>${icon('chevron-right', 15)}</button>`).join('') || hint('当前没有代理直接引用此角色。')}
+    ${agents.map(a => `<button class="reference" data-action="agent" data-name="${esc(a.name)}">${portrait(a.name, 24)}${esc(a.name)}<small>${sources[a.source]}</small>${icon('chevron-right', 15)}</button>`).join('') || hint('当前没有代理直接引用此角色。')}
     ${hint('修改角色不会切换主会话，也不会打断已派发的任务。')}`;
 }
 

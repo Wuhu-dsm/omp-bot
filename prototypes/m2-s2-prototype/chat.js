@@ -1,17 +1,8 @@
-import { esc, flower, icon } from './ui.js';
-import { activeDescendants, canReceive, canStop, createChatDemo, durationLabel, isActive, stoppingByOwner } from './chat-state.js';
+import { esc, icon } from './ui.js';
+import { avatar } from './avatars.js';
+import { bindComposer, composer } from './chat-composer.js';
+import { activeDescendants, canStop, createChatDemo, stoppingByOwner } from './chat-state.js';
 import { iconButton, renderApproval, renderDetail, renderPlayback, renderRoster, renderTranscript } from './chat-view.js';
-
-function composer(channel) {
-  const detail = channel === 'agent';
-  const label = detail ? '子代理补充' : '主会话消息';
-  return `<form class="chat-composer${detail ? ' chat-agent-composer' : ''}" data-composer="${channel}">
-    <label class="chat-sr-only" for="chat-${channel}-draft">${label}</label>
-    <textarea id="chat-${channel}-draft" data-focus="${channel}-draft" rows="2" aria-describedby="chat-${channel}-hint"></textarea>
-    <div class="chat-composer-bar">${detail ? '' : `<button type="button" class="chat-model-entry" data-chat-action="models" data-focus="models">${icon('cpu', 14)}<span>样例模型</span>${icon('chevron-down', 12)}</button>`}
-      <span class="chat-compose-hint" id="chat-${channel}-hint"></span><button type="submit" class="chat-send" data-focus="${channel}-send"></button>
-    </div></form>`;
-}
 
 /** 挂载独立的评审聊天，不连接模型、Worker 或宿主工具。 */
 export function mountChat(root) {
@@ -59,9 +50,7 @@ export function mountChat(root) {
   const aside = root.querySelector('.chat-aside');
   const agentDock = root.querySelector('.chat-aside-dock');
   const stopDialog = root.querySelector('.chat-stop-dialog');
-  const forms = Object.fromEntries(Array.from(root.querySelectorAll('form'), form => [form.dataset.composer, {
-    form, input: form.querySelector('textarea'), send: form.querySelector('[type="submit"]'), hint: form.querySelector('.chat-compose-hint'),
-  }]));
+  const forms = Object.fromEntries(Array.from(root.querySelectorAll('form'), form => [form.dataset.composer, bindComposer(form)]));
   const focusAt = key => key && root.querySelector(`[data-focus="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 
   function patch(el, html) {
@@ -76,24 +65,6 @@ export function mountChat(root) {
     for (const node of el.querySelectorAll('[data-message-scroll]')) node.scrollTop = scroll.get(node.dataset.messageScroll) ?? 0;
     focusAt(active);
     if (selectionRange && el.contains(document.activeElement)) document.activeElement.setSelectionRange(...selectionRange);
-  }
-
-  function syncComposer(channel, enabled, hint) {
-    const { form, send, input, hint: label } = forms[channel];
-    const stop = channel === 'main' && state.running && !input.value.trim();
-    const action = stop ? '停止整轮' : channel === 'main' ? '发送主会话消息' : '发送给当前子代理';
-    const glyph = stop ? 'stop' : 'arrow-up';
-    if (send.title !== action) {
-      send.title = action;
-      send.setAttribute('aria-label', action);
-      send.innerHTML = icon(glyph, 17);
-    }
-    send.dataset.stop = String(stop);
-    send.disabled = !enabled || !stop && !input.value.trim();
-    send.hidden = channel === 'agent' && !enabled;
-    input.readOnly = !enabled;
-    if (label.textContent !== hint) label.textContent = hint;
-    form.dataset.readonly = String(!enabled);
   }
 
   function render(follow = false) {
@@ -117,22 +88,15 @@ export function mountChat(root) {
     patch(slots.playback, renderPlayback(state, playing, playbackHadFocus));
     patch(slots.approval, renderApproval(state, selection, alternative));
     patch(slots.queue, state.queued.length ? `<details class="chat-queue"><summary>${state.queued.length} 条主会话消息待发送 · 确认结束后继续</summary><ol>${state.queued.map(text => `<li class="chat-plain">${esc(text)}</li>`).join('')}</ol></details>` : '');
-    forms.main.input.placeholder = state.pending.length ? '补充主会话，确认处理后发送…' : '继续补充主会话…';
-    syncComposer('main', true, 'Enter 发送 · Shift+Enter 换行');
+    forms.main.sync(state);
     if (view) {
       const agent = state.agents.get(view);
-      const leading = agent ? iconButton('back', 'arrow-left', '返回子代理列表') + flower(agent.seed, 20) : icon('users', 19);
-      const elapsed = agent?.start != null ? `<span class="chat-elapsed" title="本地样例用时">${icon('clock', 13)}${durationLabel((agent.end ?? state.clock) - agent.start)}</span>` : '';
+      const leading = agent ? iconButton('back', 'arrow-left', '返回子代理列表') + avatar(agent.avatar, 28) : icon('users', 19);
       const controls = iconButton('expand', expanded ? 'minimize' : 'maximize', expanded ? '还原子代理面板' : '放大子代理面板', `aria-pressed="${expanded}"`) + iconButton('close', 'x', '收起子代理面板');
-      patch(slots.asideHeader, `${leading}<h2>${agent ? agent.name : '子代理'}</h2>${elapsed}<div class="chat-aside-controls">${controls}</div>`);
+      patch(slots.asideHeader, `${leading}<h2>${agent ? agent.name : '子代理'}</h2><div class="chat-aside-controls">${controls}</div>`);
       patch(slots.asideBody, agent ? renderDetail(state, agent, toggles) : renderRoster(state, toggles));
       agentDock.hidden = !agent;
-      if (agent) {
-        const enabled = canReceive(state, agent.id);
-        const stopping = stoppingByOwner(state, agent.id);
-        forms.agent.input.placeholder = enabled ? `补充给${agent.name}…` : stopping ? '正在处理停止，不接收补充' : isActive(agent) ? '确认处理后可补充' : '任务已结束，只读';
-        syncComposer('agent', enabled, enabled ? '仅发送给此子代理' : stopping ? '等待停止结果' : isActive(agent) ? '请回到主输入器处理确认' : '保留历史记录，不接收新消息');
-      }
+      if (agent) forms.agent.sync(state, agent);
     }
     if (playbackHadFocus && state.pending.length && !stopDialog.open && !main.inert && !stoppingByOwner(state, state.pending[0].agentId)) {
       focusAt('approval-allow');
@@ -225,11 +189,8 @@ export function mountChat(root) {
   function submit(channel) {
     const { input } = forms[channel];
     const text = input.value.trim();
-    if (!text && channel === 'main' && state.running) {
-      state.stop();
-      playing = false;
-    } else if (!text) return;
-    else if (channel === 'agent') {
+    if (!text) return;
+    if (channel === 'agent') {
       if (!state.sendAgent(view, text)) return;
       drafts.delete(view);
       input.value = '';
@@ -247,7 +208,14 @@ export function mountChat(root) {
     const button = event.target.closest('[data-chat-action]');
     if (!button || button.getAttribute('aria-disabled') === 'true') return;
     const { chatAction: action, id, focus } = button.dataset;
-    if (action === 'stop-agent') return stopAgent(id);
+    if (action === 'stop') {
+      if (event.detail > 1) return;
+      if (button.form.dataset.composer === 'agent') return stopAgent(view);
+      state.stop();
+      playing = false;
+      render(true);
+      return schedule();
+    }
     if (action === 'cancel-stop') return stopDialog.close();
     if (action === 'confirm-stop') {
       stopDialog.close();
@@ -285,11 +253,7 @@ export function mountChat(root) {
   });
   root.addEventListener('input', event => {
     if (event.target.matches('.chat-alternative')) alternative = event.target.value;
-    if (event.target === forms.main.input) syncComposer('main', true, forms.main.hint.textContent);
-    if (event.target === forms.agent.input) {
-      drafts.set(view, event.target.value);
-      syncComposer('agent', canReceive(state, view), forms.agent.hint.textContent);
-    }
+    if (event.target === forms.agent.input) drafts.set(view, event.target.value);
   });
   root.addEventListener('submit', event => {
     event.preventDefault();
@@ -297,6 +261,7 @@ export function mountChat(root) {
   });
   root.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || stopDialog.contains(event.target)) return;
+    if (event.key === 'Escape' && agentDock.querySelector(':popover-open')) return;
     if (event.key === 'Escape' && view && aside.contains(event.target)) {
       event.preventDefault();
       show('');

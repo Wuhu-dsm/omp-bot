@@ -9,6 +9,7 @@ const root = import.meta.dir;
 const route = '/prototypes/m2-s2-prototype/';
 const files = new Map([
   ['/prototypes/m2-s1-review/tokens.css', '../m2-s1-review/tokens.css'],
+  ['/prototypes/m2-s1-prototype/composer.css', '../m2-s1-prototype/composer.css'],
   ['/prototypes/m2-s1-review/icons.js', '../m2-s1-review/icons.js'],
   ['/prototypes/s1-prototype/moon/idle.webp', '../s1-prototype/moon/idle.webp'],
 ]);

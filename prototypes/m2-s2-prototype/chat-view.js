@@ -1,5 +1,6 @@
-import { esc, flower, icon } from './ui.js';
-import { agentStatus, canStop, clockLabel, decisionLabels, durationLabel, isActive, statusLabels, stoppingByOwner } from './chat-state.js';
+import { esc, icon } from './ui.js';
+import { avatar } from './avatars.js';
+import { agentStatus, clockLabel, decisionLabels, durationLabel, isActive, statusLabels, stoppingByOwner } from './chat-state.js';
 
 /** 只渲染样例需要的 Markdown 段落、行内代码和加粗；用户输入始终是纯文本。 */
 function markdown(text) {
@@ -58,11 +59,11 @@ function taskGroup(state, batch, toggles) {
     const label = groupEventLabel(event);
     const status = event.status ?? (event.kind === 'retry-failed' ? 'failed' : event.kind === 'retry' ? 'retry' : 'running');
     const reason = event.reason ?? (event.beforeStart ? event.text : '');
-    return `<li>${agentButton(agent, `${agent.name} · ${label}，打开动态`, `${flower(agent.seed, 16)}<span>${agent.name}${reason ? `<small class="chat-batch-reason">${reason}</small>` : ''}</span><span class="chat-row-status" data-status="${status}">${label}</span><time>${clockLabel(event.time)}</time>`, '', event.id)}</li>`;
+    return `<li>${agentButton(agent, `${agent.name} · ${label}，打开动态`, `${avatar(agent.avatar, 20)}<span>${agent.name}${reason ? `<small class="chat-batch-reason">${reason}</small>` : ''}</span><span class="chat-row-status" data-status="${status}">${label}</span><time>${clockLabel(event.time)}</time>`, '', event.id)}</li>`;
   }).join('')}</ol>`;
   const key = `group-${batch.batchId}`;
   return disclosure(key, `<span class="chat-batch-names">${names}</span><span class="chat-batch-status">${summary}</span>`,
-    `<span class="chat-batch-flowers">${agents.slice(0, 3).map(a => flower(a.seed, 15)).join('')}</span>`,
+    `<span class="chat-batch-avatars">${agents.slice(0, 3).map(a => avatar(a.avatar, 20)).join('')}</span>`,
     toggles.get(key) ?? false, roster, `data-chat-group="${batch.batchId}"`);
 }
 
@@ -75,10 +76,13 @@ function message(event, agent, pane, toggles, parent, childOfView = false) {
     (inbound ? `来自 ${name} 的消息` : `发给 ${name} 的${event.userNote ? '补充' : '消息'}`);
   const key = `${pane}-${event.id}`;
   const open = toggles.get(key) ?? (detail || Boolean(event.open));
-  const body = () => `<div class="chat-markdown chat-message-scroll" data-message-scroll="${key}" data-focus="${key}-body" tabindex="0" role="region" aria-label="消息正文">${event.userNote ? `<p class="chat-plain">${esc(event.text)}</p>` : markdown(event.text)}</div>` +
-    (!detail || childOfView ? agentButton(agent, `打开${agent.name}的动态`, `${icon('locate', 13)}<span>查看子代理</span>`, 'chat-text-action', `${pane}-${event.id}`) : '');
-  return disclosure(key, label, icon(inbound ? 'message' : 'arrow-up', 16), open, body,
-    `data-chat-message="${event.id}" data-direction="${inbound ? 'in' : 'out'}"`, detail ? `<time>${clockLabel(event.time)}</time>` : '');
+  const ownTurn = detail && !childOfView;
+  const style = ownTurn ? (inbound ? 'chat-user-bubble' : 'chat-narration') : '';
+  const body = () => `<div class="chat-markdown chat-message-scroll ${style}" data-message-scroll="${key}" data-focus="${key}-body" tabindex="0" role="region" aria-label="消息正文">${event.userNote ? `<p class="chat-plain">${esc(event.text)}</p>` : markdown(event.text)}</div>` +
+    (ownTurn ? '' : agentButton(agent, `打开${agent.name}的动态`, `${icon('locate', 13)}<span>查看子代理</span>`, 'chat-text-action', key));
+  return disclosure(key, label, ownTurn ? '' : icon(inbound ? 'message' : 'arrow-up', 16), open, body,
+    `data-chat-message="${event.id}" data-direction="${inbound ? 'in' : 'out'}"${ownTurn ? ' data-chat-turn' : ''}`,
+    detail ? `<time>${clockLabel(event.time)}</time>` : '');
 }
 
 function record(event, pane, toggles, title, glyph, status = '') {
@@ -93,6 +97,11 @@ function receipt(event, agent, pane) {
   return `<div class="chat-receipt" data-decision="${event.choice}">${icon('shield', 15)}<div><strong>${decisionLabels[event.choice]}</strong>${pane === 'main' ? `<span> · ${agent.name}</span>` : ''}<code>${esc(event.command)}</code>${alternative}</div></div>`;
 }
 
+/** 主会话的正文和子代理的最终答复使用相同的段落和代码样式。 */
+function narration(event) {
+  return `<div class="chat-markdown chat-narration" data-event="${event.id}">${markdown(event.text)}</div>`;
+}
+
 /** 普通工具只合并相邻主会话工具；任何派发都是独立边界。 */
 export function renderTranscript(state, toggles) {
   let html = '';
@@ -101,7 +110,7 @@ export function renderTranscript(state, toggles) {
     const agent = state.agents.get(event.agentId);
     switch (event.kind) {
       case 'user': html += `<div class="chat-user-line" data-event="${event.id}"><p class="chat-user-bubble chat-plain">${esc(event.text)}</p></div>`; break;
-      case 'prose': html += `<div class="chat-markdown chat-narration" data-event="${event.id}">${markdown(event.text)}</div>`; break;
+      case 'prose': html += narration(event); break;
       case 'main-tool': {
         const tools = [event];
         while (state.events[i + 1]?.kind === 'main-tool') tools.push(state.events[++i]);
@@ -137,7 +146,7 @@ function treeRows(state, group, toggles) {
         `${status === 'done' ? '' : `${label} · `}${age < 60 ? '刚刚' : `${Math.floor(age / 60)} 分钟前`}`;
       const parent = agent.parentId && !present.has(agent.parentId) ? state.agents.get(agent.parentId) : null;
       const clue = parent ? `<small class="chat-parent-clue">上级：${parent.name}</small>` : '';
-      const row = agentButton(agent, `${agent.name}，${label}，打开动态：${agent.task}`, `${flower(agent.seed, 20)}<span class="chat-roster-name"><strong>${agent.name}</strong><small title="${agent.task}">${agent.task}</small>${clue}</span><span class="chat-row-status" data-status="${status}" title="${clockLabel(agent.end ?? agent.start)}">${trailing}</span>${icon('chevron-right', 13)}`);
+      const row = agentButton(agent, `${agent.name}，${label}，打开动态：${agent.task}`, `${avatar(agent.avatar, 32)}<span class="chat-roster-name"><strong>${agent.name}</strong><small title="${agent.task}">${agent.task}</small>${clue}</span><span class="chat-row-status" data-status="${status}" title="${clockLabel(agent.end ?? agent.start)}">${trailing}</span>${icon('chevron-right', 13)}`);
       const children = branches.get(agent.id);
       if (!children) return `<li>${row}</li>`;
       const key = `branch-${agent.id}`;
@@ -157,7 +166,6 @@ export function renderRoster(state, toggles) {
 
 /** 详情保留该实例的执行历史与它派发的子任务，不提供第二个授权入口。 */
 export function renderDetail(state, agent, toggles) {
-  const status = agentStatus(state, agent);
   const parent = state.agents.get(agent.parentId);
   const timeline = [];
   for (const event of state.events) {
@@ -169,7 +177,6 @@ export function renderDetail(state, agent, toggles) {
     const line = (glyph, text, kind = '') => `<div class="chat-detail-start" data-status="${kind}">${icon(glyph, 16)}<span>${text}</span><time>${clockLabel(event.time)}</time></div>`;
     switch (event.kind) {
       case 'group': timeline.push(taskGroup(state, event, toggles)); break;
-      case 'start': timeline.push(`<div class="chat-detail-start">${flower(agent.seed, 16)}<span>开始工作</span><time>${clockLabel(event.time)}</time></div>`); break;
       case 'message': timeline.push(message(event, agent, 'detail', toggles, parent)); break;
       case 'action': timeline.push(record(event, 'detail', toggles, event.title, 'search')); break;
       case 'request': timeline.push(`<div class="chat-detail-request">${icon('shield', 16)}<span>请求命令确认</span><time>${clockLabel(event.time)}</time></div>`); break;
@@ -180,16 +187,14 @@ export function renderDetail(state, agent, toggles) {
       case 'stop-request': timeline.push(line('stop', '已请求停止此代理，等待结果')); break;
       case 'retry': case 'retry-recovered': case 'retry-failed':
         timeline.push(line('refresh', `${retryLabel(event)}<small>${event.reason}</small>`, event.kind === 'retry-failed' ? 'failed' : event.kind === 'retry' ? 'retry' : '')); break;
-      case 'finish': timeline.push(event.beforeStart ? line('alert', `未启动 · ${event.text}`, 'failed') :
-        record(event, 'detail', toggles, `${statusLabels[event.status]} · 任务结果`, event.status === 'done' ? 'check' : 'alert', event.status)); break;
+      case 'finish':
+        timeline.push(event.status === 'done' ? narration(event) :
+          line(event.status === 'stopped' ? 'stop' : 'alert', `${event.beforeStart ? '未启动 · ' : ''}${esc(event.text)}`, event.status));
+        break;
     }
   }
   const pending = state.pending.some(req => req.agentId === agent.id) ? `<button type="button" class="chat-locate-approval" data-chat-action="locate-approval" data-focus="locate-approval">${icon('locate', 15)}到主输入器查看待确认请求${icon('chevron-right', 13)}</button>` : '';
-  const stop = isActive(agent) || state.batches.get(agent.batchId).some(event => event.agentId === agent.id && event.kind === 'stop-request') ?
-    `<button type="button" class="chat-stop-action" data-chat-action="stop-agent" data-id="${agent.id}" data-focus="stop-agent" aria-disabled="${!canStop(state, agent.id)}">${icon('stop', 14)}${isActive(agent) ? (canStop(state, agent.id) ? '停止此代理' : '停止处理中') : statusLabels[status]}</button>` : '';
-  const owner = parent ? `<div><dt>派发者</dt><dd>${parent.name}</dd></div>${agent.ownerId !== parent.id ? '<div><dt>作业归属</dt><dd>已移交主会话</dd></div>' : ''}` : '';
-  return `<div class="chat-detail-meta"><div class="chat-detail-task"><span>当前任务</span><p>${agent.task}</p></div><dl><div><dt>样例模型</dt><dd>${agent.model}</dd></div><div><dt>思考等级</dt><dd>${agent.effort}</dd></div><div><dt>状态</dt><dd data-status="${status}">${agent.start === null ? '未启动' : statusLabels[status]}</dd></div>${owner}</dl>${stop}</div>
-    <div class="chat-detail-section"><h3>动态记录</h3><div class="chat-detail-timeline">${timeline.join('')}</div>${pending}</div>`;
+  return `<div class="chat-detail-timeline">${timeline.join('')}${pending}</div>`;
 }
 
 /** 审批卡只见队首；停止影响内的已存在请求等实际结果再失效。 */
@@ -200,7 +205,7 @@ export function renderApproval(state, selection, alternative) {
   const blocked = stoppingByOwner(state, request.agentId);
   return `<section class="chat-approval-card" aria-label="命令审批" data-request="${request.id}" data-focus="approval-panel" tabindex="-1">
     <div class="chat-approval-heading">${icon('terminal', 17)}<strong>命令审批</strong><span class="chat-approval-count">${state.pending.length} 项待处理</span></div>
-    <div class="chat-approval-origin">${flower(agent.seed, 14)}${agentButton(agent, `查看请求来源${agent.name}`, agent.name, 'chat-text-action', request.id)}<span> · ${request.purpose}</span></div>
+    <div class="chat-approval-origin">${avatar(agent.avatar, 18)}${agentButton(agent, `查看请求来源${agent.name}`, agent.name, 'chat-text-action', request.id)}<span> · ${request.purpose}</span></div>
     <code class="chat-command">${esc(request.command)}</code>
     ${blocked ? '<p class="chat-approval-held">正在处理停止。此请求暂不能授权。</p>' : `<div class="chat-approval-bottom"><fieldset><legend class="chat-sr-only">授权选择</legend>
       <label><input type="radio" name="chat-approval-choice" value="allow" data-focus="approval-allow" ${selection === 'allow' ? 'checked' : ''}>同意本次</label>

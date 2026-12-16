@@ -15,13 +15,8 @@
 }
 .s2-chat :is([data-status="retry"], [data-status="stopping"], .chat-approval-held) { color: var(--status-attention); }
 .s2-chat .chat-approval-held { margin: 6px 0 0; font-size: 12px; }
-.s2-chat .chat-detail-timeline [data-chat-group] > .chat-disclosure-toggle .chat-disclosure-label { flex: 0 1 auto; }
-.s2-chat .chat-stop-action {
-  display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 5px 8px;
-  border: 1px solid var(--border-control); border-radius: 7px; color: var(--status-error); font-size: 12px;
-}
-.s2-chat :is(.chat-stop-action, .chat-play-actions button)[aria-disabled="true"] { color: var(--chat-muted); cursor: default; }
-.s2-chat :is(.chat-stop-action, .chat-play-actions button)[aria-disabled="true"]:hover { background: none; }
+.s2-chat .chat-play-actions button[aria-disabled="true"] { color: var(--chat-muted); cursor: default; }
+.s2-chat .chat-play-actions button[aria-disabled="true"]:hover { background: none; }
 .s2-chat .chat-stop-dialog {
   width: min(400px, calc(100% - 32px)); padding: 17px 19px 14px; border-radius: 12px;
   background: var(--panel, var(--surface-canvas)); color: var(--ink-primary);

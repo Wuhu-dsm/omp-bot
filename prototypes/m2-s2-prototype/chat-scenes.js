@@ -7,9 +7,9 @@ export const demoOpening = '样例中，三位子代理并行核对窗口启动�
 /** 每个角色的样例任务、探索记录、阶段性汇报和结果。 */
 export const cast = {
   research: {
-    name: '启动链路研究员', short: '启动链路', seed: 0, model: 'deepseek-v4-pro', effort: '高',
+    name: '启动链路研究员', short: '启动链路', model: 'deepseek-v4-pro', effort: '高',
     task: '追踪窗口创建、恢复和首屏可交互之间的边界。',
-    assignment: '请从 `apps/desktop/src/main` 核对窗口创建与首次展示的路径。**只梳理启动边界**，区分窗口已显示和输入器可用，不改代码。',
+    assignment: '从 `apps/desktop/src/main` 入手，区分窗口已显示和输入器可用。**只梳理，不改代码。**',
     action: '核对窗口生命周期',
     actionBody: '沿 `apps/desktop/src/main/index.ts` 找到 `window-lifecycle.ts`，记录 Electron 就绪到窗口生命周期分支的交接点。保留窗口恢复与冷启动的区别。',
     report: `初步结论：**窗口已显示，不等于工作台可交互。** 以 \`apps/desktop/src/main/window-lifecycle.ts\` 为窗口侧的定位点，输入器就绪应由渲染端单独记一笔。
@@ -24,7 +24,7 @@ export const cast = {
     result: '启动边界已梳理。保留 **窗口创建、首次展示、输入器可用** 三个测点；把窗口恢复排除在冷启动样本外。',
   },
   render: {
-    name: '首屏渲染分析员', short: '首屏渲染', seed: 3, model: 'gpt-oss-120b', effort: '中',
+    name: '首屏渲染分析员', short: '首屏渲染', model: 'gpt-oss-120b', effort: '中',
     task: '区分渲染挂载、会话恢复与输入器变为可编辑。',
     assignment: '请从 `apps/desktop/src/renderer/index.tsx` 往下追。标记页面挂载和输入就绪可能分开的环节，不做构建。',
     action: '定位渲染入口与输入器',
@@ -33,7 +33,7 @@ export const cast = {
     result: '渲染侧采用 **首次挂载、输入器可编辑** 两个独立标记，并对空白工作台和恢复会话分别采样。',
   },
   verify: {
-    name: '回归覆盖分析员', short: '回归覆盖', seed: 1, model: 'deepseek-v4-flash', effort: '中',
+    name: '回归覆盖分析员', short: '回归覆盖', model: 'deepseek-v4-flash', effort: '中',
     task: '挑出可复用的离屏验收路径，并给出最小验证矩阵。',
     assignment: '请查看 `apps/desktop/e2e` 的现有离屏入口。只列窄验证范围，**不启动桌面、不跑全套**。',
     action: '盘点离屏入口',
@@ -42,24 +42,25 @@ export const cast = {
     result: '验收范围限定在 **隔离目录、离屏窗口、一次输入**，不运行整套、不接真实模型。',
   },
   timing: {
-    name: '测点校对员', short: '测点校对', seed: 4, model: 'deepseek-v4-flash', effort: '中',
+    name: '测点校对员', short: '测点校对', model: 'deepseek-v4-flash', effort: '中',
     task: '校对窗口展示与首条可用输入的样例测点。',
     assignment: '请从窗口侧向渲染侧校对测点，保留待确认的差异。',
     result: '校对完成。窗口展示和输入可用必须分别记录。',
   },
   bridge: {
-    name: '桥接复核员', short: '桥接复核', seed: 5, model: 'gpt-oss-120b', effort: '中',
+    name: '桥接复核员', short: '桥接复核', model: 'gpt-oss-120b', effort: '中',
     task: '复核样例中的桥接状态；本项的作业随后移交主会话。',
     assignment: '请单独复核桥接响应，不从窗口显示推算响应时间。',
     result: '桥接作业已在移交后独立完成。',
   },
   preflight: {
-    name: '采样预检员', short: '采样预检', seed: 2, model: 'deepseek-v4-flash', effort: '中',
+    name: '采样预检员', short: '采样预检', model: 'deepseek-v4-flash', effort: '中',
     task: '准备第三层采样的评审分支。',
   },
 };
 
-const launch = key => [{ kind: 'start', key, batch: 'parallel' }, { kind: 'message', key, from: 'parent', text: cast[key].assignment }];
+const assignment = key => ({ kind: 'message', key, from: 'parent', text: `${cast[key].task}${cast[key].assignment}` });
+const launch = key => [{ kind: 'start', key, batch: 'parallel' }, assignment(key)];
 const explore = key => ({ kind: 'action', key, title: cast[key].action, text: cast[key].actionBody });
 const report = key => ({ kind: 'message', key, from: 'child', text: cast[key].report, open: key === 'research' });
 const finish = (key, status = 'done', text = cast[key].result) => ({ kind: 'finish', key, status, text });
@@ -73,7 +74,7 @@ const renderedTimeout = '样例事件源连续超时，地址与凭据未记录�
 
 /** 树场景故意重叠两个普通工具组、多个派发和两种作业归属。 */
 function treeBeats() {
-  const assignment = key => ({ kind: 'message', key, from: 'parent', text: cast[key].assignment });
+  const restoreTask = '单独核对恢复会话的验收路径。';
   const recovered = { kind: 'retry-recovered', key: 'timing', attempt: 1, limit: 2, reason: '请求恢复，继续核对样例测点。' };
   const timingDone = finish('timing');
   const progress = report('research');
@@ -86,9 +87,9 @@ function treeBeats() {
       { kind: 'group', batch: 'survey' }, { kind: 'start', key: 'research', batch: 'survey' }, { kind: 'start', key: 'render', batch: 'survey' },
       tool('Bash', '整理测点的样例输入。'), tool('Write', '记录样例结论（未写入文件）。'),
       { kind: 'group', batch: 'coverage' }, { kind: 'start', key: 'verify', batch: 'coverage' },
-      { kind: 'group', batch: 'restore' }, { kind: 'start', key: 'verify-again', role: 'verify', batch: 'restore', task: '单独核对恢复会话的验收路径。' },
+      { kind: 'group', batch: 'restore' }, { kind: 'start', key: 'verify-again', role: 'verify', batch: 'restore', task: restoreTask },
       assignment('research'), assignment('render'), assignment('verify'),
-      { kind: 'message', key: 'verify-again', from: 'parent', text: '另开一项任务，只核对会话恢复的验收路径。' },
+      { kind: 'message', key: 'verify-again', from: 'parent', text: restoreTask },
     ],
     [
       { kind: 'group', key: 'research', batch: 'measure' },

@@ -12,6 +12,23 @@ function status(state, key) {
   return state.agents.get(`1-${key}`).status;
 }
 
+test('同名派发有各自的头像和首条委派，跨轮再分配不改变历史', () => {
+  const state = createChatDemo('tree');
+  const original = [...state.agents.values()].map(agent => [agent.id, agent.avatar]);
+  for (const agent of state.agents.values()) {
+    const first = state.events.find(event => event.agentId === agent.id && event.kind === 'message');
+    expect(first.from).toBe('parent');
+    expect(first.text).toStartWith(agent.task);
+  }
+  state.stop();
+  state.sendMain('再来一轮');
+  state.step();
+  const faces = [...state.agents.values()].map(agent => agent.avatar);
+  expect(new Set(faces.slice(0, 10)).size).toBe(10);
+  expect(faces.slice(10).every(face => faces.slice(0, 10).includes(face))).toBe(true);
+  for (const [id, face] of original) expect(state.agents.get(id).avatar).toBe(face);
+});
+
 test('单停只请求所选实例：审批随实际归属逐个结算，已移交下级继续', () => {
   const state = approvals();
   const [timing, render] = state.pending;
