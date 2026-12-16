@@ -1,0 +1,40 @@
+/* 二级编辑使用原生模态焦点边界，不把未保存的选择映射到有效配置。 */
+#editor { width: min(510px, 95vw); border-radius: 17px; max-height: 95dvh; }
+#editor::backdrop { backdrop-filter: none; }
+#editor form { display: flex; flex-direction: column; max-height: 94dvh; }
+#editor header { display: flex; align-items: flex-start; justify-content: space-between; padding: 23px 23px 15px; gap: 12px; }
+#editor header p { margin: 5px 0 0; font-size: 13px; color: var(--ink-secondary); overflow-wrap: anywhere; }
+#editor h2 { font-size: 19px; margin: 0; font-weight: 650; }
+#editor footer { border-top: 1px solid var(--border-hairline); padding: 14px 22px; display: flex; justify-content: flex-end; gap: 9px; }
+#editor footer button { padding: 7px 15px; }
+#editor footer .primary { background: var(--cta); color: #fff; font-weight: 600; }
+#editor footer .primary:hover { filter: brightness(1.08); }
+#problem { color: var(--status-error); padding: 0 22px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.form-fields, .picker-body { padding: 2px 23px 20px; overflow: auto; }
+.form-fields label, #editor fieldset { display: block; font-weight: 550; }
+#editor form input:is([type=text],:not([type])), #editor textarea {
+  display: block; width: 100%; margin-top: 7px; padding: 9px 11px;
+  border-radius: 8px; border: 1px solid var(--field); font-weight: 400; background: var(--panel);
+}
+#editor textarea { resize: vertical; min-height: 60px; }
+#editor fieldset { margin: 0 0 15px; padding: 0; border: 0; }
+#editor legend { padding: 0; }
+#editor input[type=radio] { accent-color: var(--accent); }
+#editor .scopes { display: flex; gap: 10px; margin-top: 6px; }
+#editor .scopes label { flex: 1; display: flex; align-items: center; justify-content: center; padding: 9px; gap: 8px; border-radius: 9px; border: 1px solid var(--field); cursor: pointer; }
+.scopes input, .pick-list input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#editor .scopes label:has(:checked), #editor .pick-list label:has(:checked) { color: var(--active-ink); background: var(--accent-wash); border-color: var(--accent); }
+#editor label:has(input[type=radio]:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.save-path { display: block; margin: 6px 0 15px; overflow-wrap: anywhere; }
+.form-fields > label + label { margin-top: 14px; }
+.picker-body { display: flex; flex-direction: column; min-height: 0; }
+#editor .finder { margin: 1px 2px; flex: none; }
+.pick-list { margin-top: 12px; max-height: clamp(108px, 41dvh, 340px); min-height: 70px; overflow: auto; padding: 0 4px 0 0; }
+.pick-list label, .expression { display: flex; align-items: center; gap: 10px; font-size: 13.5px; cursor: pointer; }
+.pick-list label { min-height: 37px; padding: 6px 10px; border-radius: 7px; margin-bottom: 1px; }
+.pick-list label:hover { background: var(--surface-hover); }
+.pick-list label span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.pick-list label small { margin-left: auto; max-width: 40%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.pick-list label:not(:has(:checked)) svg:last-child { visibility: hidden; }
+.pick-list > small { display: block; padding: 10px 10px 5px; }
+.expression { border-top: 1px solid var(--border-hairline); margin-top: 9px; padding-top: 12px; }
