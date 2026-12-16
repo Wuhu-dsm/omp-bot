@@ -54,7 +54,7 @@ function thinkingControls(source: Model, dbPath?: string) {
   const efforts = getSupportedEfforts(model);
   const supportsOff = efforts.length > 0 && canDisable(model) &&
     (!model.thinking?.dialectUnverified || !!learned?.disable && learned.disable.mode !== 'none');
-  return { model, efforts, supportsOff };
+  return { model, efforts, supportsOff, pendingProbe: source.thinking?.unverified && !learned?.enable };
 }
 
 function initialLevel(model: Model, settings: Settings) {
@@ -110,11 +110,12 @@ export function resolveOptions(model: Model, options: ModelOptions, dbPath?: str
   const { thinkingLevel, modelSpeed } = options;
   let level: NativeOptions['level'];
   if (thinkingLevel !== undefined) {
-    const { efforts, supportsOff } = thinkingControls(model, dbPath);
+    const { efforts, supportsOff, pendingProbe } = thinkingControls(model, dbPath);
     if (thinkingLevel === 'off' && supportsOff) level = 'off';
     else if (thinkingLevel === 'auto' && efforts.length) level = 'auto';
     else level = efforts.find(value => value === thinkingLevel);
-    if (!level) throw new Error('当前模型不支持所选思考等级');
+    // 临时证据可能在面板打开后到期。丢弃旧选择，放行原生默认请求才能重新探测。
+    if (!level && !pendingProbe) throw new Error('当前模型不支持所选思考等级');
   }
   if (modelSpeed !== undefined && !availableSpeeds(model).includes(modelSpeed)) {
     throw new Error('当前模型不支持所选响应速度');
