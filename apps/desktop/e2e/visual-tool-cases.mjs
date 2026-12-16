@@ -170,6 +170,7 @@ async function mixedCases({ p, r, matrix, capture, provider, sample }) {
       assert.doesNotMatch(await title(second).innerText(), failureCount);
       await visibleSteps(second, []);
       await toggle(title(first), true);
+      if (turn === turns[1]) await toggle(first.locator('[data-read-bundle] > button'), true);
       await visibleSteps(first, ['read:done', 'read:done', 'read:done', 'bash:done', 'read:done']);
       await labels(first, [['docs/', ''], ['package.json', '的第 5–8 行'], ['path.ts', '的代码结构'], ['path.ts', '的第 3–6、9–12 行']]);
     }
@@ -231,6 +232,9 @@ async function toolsCases({ p, r, matrix, capture, provider, sample, workspace }
       assert.doesNotMatch(await title(first).innerText(), failureCount);
       assert.equal(await title(first).getAttribute('aria-expanded'), 'true');
       assert.equal(await title(second).getAttribute('aria-expanded'), 'false');
+      if (desktop) {
+        for (const bundle of await first.locator('[data-read-bundle] > button').all()) await toggle(bundle, true);
+      }
       await visibleSteps(first, [...Array(6).fill('read:done'), 'eval:done', 'write:done', 'bash:error']);
       await visibleSteps(second, []);
       await labels(first, [['docs/', ''], ['worker/package.json', '全文（13 行）'], ['desktop/package.json', '的内容'],

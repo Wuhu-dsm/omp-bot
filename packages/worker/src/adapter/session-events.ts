@@ -5,12 +5,14 @@ import {
   redactSensitiveCredentials, withCredentialRedaction,
 } from "@oh-my-pi/pi-ai/providers/transform-messages";
 import type { EventBody, MessageEndPayload, ToolEventPayload } from "@omp-bot/protocol";
-import { captureWrite, projectSnapshot, type WriteBaseline } from "./tool-snapshot.ts";
+import { captureWrite, projectWriteSnapshot, type WriteBaseline } from "./tool-snapshot.ts";
+import { projectSpecialized } from "./specialized-results.ts";
 import { projectReadResult } from "./read-result.ts";
 import { cleanReadText, readRequest } from "./read-routes.ts";
 import { isToolDenial } from "./approval-scope.ts";
 import { imageDimensions, IMAGE_GENERATION_FAILED, IMAGE_TOOL_NAME } from "./image-generation.ts";
 import { imageRefs } from "./image-refs.ts";
+import type { ComputerTrace } from "./computer-trace.ts";
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
@@ -38,7 +40,7 @@ export function redactSdkText(text: string, session?: AgentSession): string {
 }
 
 /** 保留工具参数结构，只在确有敏感字段时复制相关分支。 */
-function redactArgs(value: unknown, sanitize: (text: string) => string): unknown {
+export function redactArgs(value: unknown, sanitize: (text: string) => string): unknown {
   if (typeof value === "string") return sanitize(value);
   if (Array.isArray(value)) {
     let copy: unknown[] | undefined;
@@ -95,7 +97,7 @@ export class SessionEvents {
   /** 请求只保留到同次终态，供 SDK 证据区分来源及选择器，不直接写入记录。 */
   private readonly reads = new Map<string, string>();
 
-  constructor(private readonly cwd: string, private readonly session?: AgentSession) {}
+  constructor(private readonly cwd: string, private readonly session?: AgentSession, private readonly computer?: ComputerTrace) {}
 
   /** 当前是否仍有后台作业或模型可以推动本轮。 */
   public get active(): boolean { return this.runEnd !== undefined; }
@@ -119,6 +121,7 @@ export class SessionEvents {
         this.runEnd = undefined;
         this.writes.clear();
         this.reads.clear();
+        this.computer?.clear();
         return { type: "agent_end" };
       case "turn_start":
       case "turn_end":
@@ -170,6 +173,7 @@ export class SessionEvents {
       }
       case "tool_execution_start": {
         const { toolCallId, toolName, args } = raw;
+        if (toolName === "eval") this.computer?.start(toolCallId);
         if (toolName === IMAGE_TOOL_NAME) {
           return { type: "tool_start", toolCallId, toolName, payload: imageDimensions(args) };
         }
@@ -216,22 +220,25 @@ export class SessionEvents {
         this.writes.delete(toolCallId);
         // SDK 在实际执行前以此错误结束未通过审批的调用。只投影终态，不据此授权。
         if (isError && isToolDenial(payload.text, toolName)) {
-          return { type: "tool_end", toolCallId, toolName, isError, payload: { denied: true } };
+          const denied: ToolEventPayload = { denied: true };
+          if (toolName === "eval") this.computer?.finish(toolCallId, undefined, true, denied);
+          return { type: "tool_end", toolCallId, toolName, isError, payload: denied };
         }
         if (toolName === "read") {
           projectReadResult(payload, path, sdkResult, isError, this.session, sanitize);
           return { type: "tool_end", toolCallId, toolName, payload, isError };
         }
-        if (toolName === "eval" && !isError) {
-          const images = imageRefs(sdkResult?.content, this.session);
-          if (images) payload.evalImages = images;
+        if (toolName === "eval") {
+          if (this.computer) this.computer.finish(toolCallId, sdkResult?.content, isError, payload);
+          else if (!isError) {
+            const images = imageRefs(sdkResult?.content, this.session);
+            if (images) payload.evalImages = images;
+          }
         }
-        const snapshot = !isError && projectSnapshot(toolName, sdkResult?.details, baseline);
-        if (snapshot) payload.snapshot = {
-          ...snapshot, path: sanitize(snapshot.path), text: sanitize(snapshot.text),
-          before: snapshot.before === undefined ? undefined : sanitize(snapshot.before),
-        };
-        return { type: "tool_end", toolCallId, toolName, payload, isError };
+        const details = sdkResult?.details;
+        if (!isError && toolName === "write") projectWriteSnapshot(payload, details, baseline, sanitize);
+        const specializedError = projectSpecialized(payload, toolName, details, isError, sanitize);
+        return { type: "tool_end", toolCallId, toolName, payload, isError: isError || specializedError };
       }
       case "auto_retry_start":
         return { type: "notice", message: `模型请求重试 ${raw.attempt}/${raw.maxAttempts}` };

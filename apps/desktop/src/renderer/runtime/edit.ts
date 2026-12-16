@@ -43,7 +43,7 @@ export function commitEdit(chat: Chat, next: Turn, event: EventBody): Partial<Ch
   const turns = source.slice(0, index);
   if (blockIndex !== undefined) {
     const { id, userEntry, user, started, anchorId, blocks } = source[index];
-    turns.push({ id, userEntry, user, started, ended: started, anchorId,
+    turns.push({ id, userEntry, user, started, ended: started, anchorId, replayed: true,
       settlementId: event.partialSettlementId, blocks: blocks.slice(0, blockIndex) });
   }
   turns.push({ ...next, userEntry: event.userEntryId });

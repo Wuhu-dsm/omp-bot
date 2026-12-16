@@ -139,8 +139,11 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   await shownModel(page, 'offline-fast');
   assert.equal(await input.inputValue(), '启动项目的草稿');
   assert.deepEqual(await selection(), range);
-  assert.equal(await page.locator('[data-remove]').innerText(), '草稿.txt');
-  await page.locator('[data-remove]').click();
+  const card = page.locator('[data-asset-name]');
+  await card.getByText('草稿.txt', { exact: true }).waitFor();
+  await card.getByText('文档', { exact: true }).waitFor();
+  await card.hover();
+  await card.getByRole('button', { name: '移除 草稿.txt' }).click();
   await input.fill('');
   await head.hover();
   await plus.click();

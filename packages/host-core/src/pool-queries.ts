@@ -2,6 +2,7 @@
 import {
   DESKTOP_POLICY_VERSION,
   type HostJobRef,
+  type ServiceDirectory, type ServiceItem, type ServiceStopResult,
   type SessionCancelJobResult,
   type SessionCapabilitiesSnapshot,
   type SessionJobInspectionResult,
@@ -84,6 +85,31 @@ export async function querySessionJobs(
     "session.list_jobs",
     params as unknown as Record<string, unknown>,
   );
+}
+
+/** 服务的查询与控制均不唤醒会话，也不跨过休眠边界复用旧引用。 */
+function currentServiceClient(slot: TabSlot, epoch: number) {
+  if (slot.runtimeEpoch !== epoch || slot.sleeping || slot.closing || slot.status !== "ready") return;
+  return slot.worker?.client;
+}
+
+/** 查询途中重建的会话不能继续使用老实例的结果。 */
+export async function queryProjectServices(slot: TabSlot, epoch: number): Promise<ServiceDirectory> {
+  const client = currentServiceClient(slot, epoch);
+  if (client) {
+    assertWorkerCapability(slot, "session.list_services");
+    const result = await client.call<ServiceDirectory>("session.list_services");
+    if (currentServiceClient(slot, epoch) === client) return result;
+  }
+  return { status: "inactive", items: [] };
+}
+
+/** 同步核对目标后直接交原 Worker，绝不按名称降级。 */
+export async function executeStopService(slot: TabSlot, epoch: number, item: ServiceItem): Promise<ServiceStopResult> {
+  const client = currentServiceClient(slot, epoch);
+  if (!client) return { outcome: "inactive" };
+  assertWorkerCapability(slot, "session.stop_service");
+  return client.call<ServiceStopResult>("session.stop_service", { item });
 }
 
 /** 按 HostJobRef 只读查询单条作业详情；核对 runtimeEpoch，冷态返回 inactive、旧纪元返回 not_found。 */

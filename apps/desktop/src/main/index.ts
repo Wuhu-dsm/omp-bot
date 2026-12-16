@@ -23,7 +23,7 @@ async function start() {
   const workerExecutable = resolve(app.getAppPath(), '../../dist/worker', executable);
   if (!existsSync(workerExecutable)) throw new Error('未找到会话内核，请先运行 bun run build:worker');
   const agentDir = await desktopDirectory(workerExecutable);
-  const host = createHostControlFacade({ agentDir, workerExecutable });
+  const host = createHostControlFacade({ agentDir, workerExecutable, requireS2: true });
   Menu.setApplicationMenu(null);
   const win = new BrowserWindow({
     title: appName, width: 1392, height: 900, minWidth: 320, minHeight: 420,
@@ -40,9 +40,7 @@ async function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  const lifecycle = bindWindowLifecycle(win, () => {
-    return unsubscribe().finally(() => host.dispose());
-  });
+  const lifecycle = bindWindowLifecycle(win, () => unsubscribe());
   const unsubscribe = bindDesktop(win, host, agentDir, lifecycle, workerExecutable);
   await win.loadFile(join(app.getAppPath(), 'dist/renderer/index.html'));
 }

@@ -10,6 +10,9 @@ import { ToolGroup, type TurnViewState } from './tool-group';
 import { segments, shortNames } from './groups';
 import { GeneratedImage } from './generated-image';
 import { UserMessage } from './user-message';
+import { InputRecords, ShellRecord } from './input-record';
+import { AgentMessage, AgentReceipt, BatchCard } from '../subagents/timeline';
+import { agentKey, turnCollaboration } from '../subagents/model';
 
 const number = new Intl.NumberFormat('zh-CN');
 const perSecond = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
@@ -79,16 +82,23 @@ interface Props {
   /** 仅属于本轮的历史编辑稿。 */ editing?: Chat['editing'];
   /** 当前编辑能否提交。 */ editReady: boolean;
   /** 当前编辑正在等待写入回执。 */ editSubmitting: boolean;
+  /** 手动展开读取段时不跟随虚拟列表尾端。 */ preserveReadPosition?(group: HTMLDivElement): void;
 }
 
 /** 同一轮的正文、工具和结算共用原位时间线。 */
-export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, memory, editable, editing, editReady, editSubmitting }: Props) {
-  const [history, setHistory] = useState(memory.historyOpen);
+export const TurnView = memo(function TurnView({
+  chatId, turn, pending, latest, memory, editable, editing, editReady, editSubmitting, preserveReadPosition,
+}: Props) {
+  const [historyChoice, setHistory] = useState(memory.historyOpen);
   const flowId = useId();
   const ended = turn.ended;
   const finished = ended !== undefined;
   const parts = useMemo(() => segments(turn.blocks), [turn.blocks]);
   const names = useMemo(() => shortNames(turn.blocks), [turn.blocks]);
+  // 实时查看中的读取段在结算后仍保持可见；显式收起执行记录或工具组优先。
+  const history = historyChoice ?? Boolean(finished && memory.readBundles?.size && parts.some(part =>
+    part.kind === 'group' && memory.groups.get(part.id) !== false && part.tools.some(tool => memory.readBundles?.get(tool.id))));
+  const agents = turnCollaboration(turn);
   const last = parts.at(-1);
   const hasTools = parts.some(part => part.kind === 'group');
   const hasText = parts.some(part => part.kind === 'reply' && part.block.kind === 'text');
@@ -102,7 +112,11 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
   const prompt = !finished && !turn.error && !activeGroup &&
     (pending || !last || turn.progress && (last.kind === 'reply' || turn.progress.kind !== 'waiting'));
 
+  if (turn.localShell) return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
+    <ShellRecord fact={turn.localShell} error={turn.error} />
+  </section>;
   return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
+    {turn.inputs && <InputRecords inputs={turn.inputs} target={turn.userEntry} />}
     {turn.user && <UserMessage turnId={turn.id} text={turn.user} editable={editable && Boolean(turn.userEntry)}
       draft={editing?.blockIndex === undefined ? editing?.text : undefined} ready={editReady} submitting={editSubmitting} />}
     {finished && <div className="stream-head desktop-stream-receipt">
@@ -119,7 +133,7 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
           const active = !finished && part === activeGroup;
           return <Fragment key={`group:${part.id}`}>
             {(!finished || history) && <ToolGroup chatId={chatId} tools={part.tools} names={names}
-              memory={memory} live={!finished} started={active ? turn.started : undefined}
+              memory={memory} live={!finished} started={active ? turn.started : undefined} preserveReadPosition={preserveReadPosition}
               progress={active ? turn.progress : undefined} pending={active && pending} />}
             {part.image && <GeneratedImage key={part.image.id} chatId={chatId} tool={part.image}
               finished={finished} stopped={turn.error === '已停止'} />}
@@ -128,11 +142,24 @@ export const TurnView = memo(function TurnView({ chatId, turn, pending, latest, 
         const { block, index } = part;
         switch (block.kind) {
           case 'text': return <MarkdownBody key={index} text={block.text} live={memory.live}
-            streaming={!finished && !pending && !turn.progress && !turn.error && part === last} />;
-          case 'answers': return <AnswerRows key={index} rows={block.rows} turn={turn} index={index} />;
-          case 'user': return <UserMessage key={index} turnId={turn.id} blockIndex={index} text={block.text}
-            editable={editable && Boolean(block.userEntry)} draft={editing?.blockIndex === index ? editing.text : undefined}
-            ready={editReady} submitting={editSubmitting} />;
+            streaming={!finished && !pending && !turn.progress && !turn.error && index === turn.messageBlock} />;
+          case 'answers': return block.origin
+            ? <AgentReceipt key={index} origin={block.origin} rows={block.rows} showOrigin />
+            : <AnswerRows key={index} rows={block.rows} turn={turn} index={index} />;
+          case 'subagent-batch': {
+            const batch = agents.batches.get(block.batchId);
+            return batch && <BatchCard key={`subagent:${batch.id}`} batch={batch} memory={memory} />;
+          }
+          case 'subagent-event': {
+            const { event } = block;
+            const agent = agents.agents.get(agentKey(event.turnId, event.agentId));
+            return agent && <AgentMessage key={`subagent-message:${event.id}`} event={event} agent={agent} side="main" memory={memory} />;
+          }
+          case 'user': return <Fragment key={index}>
+            {turn.inputs && <InputRecords inputs={turn.inputs} target={block.userEntry} />}
+            <UserMessage turnId={turn.id} blockIndex={index} text={block.text}
+              editable={editable && Boolean(block.userEntry)} draft={editing?.blockIndex === index ? editing.text : undefined}
+              ready={editReady} submitting={editSubmitting} /></Fragment>;
         }
       })}
       {prompt && <ToolGroup chatId={chatId} tools={[]} names={names} memory={memory} live

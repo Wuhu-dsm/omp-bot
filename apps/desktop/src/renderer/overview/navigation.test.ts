@@ -1,0 +1,33 @@
+import { expect, test } from 'bun:test';
+import { initialNavigation, isNarrowWorkspace, navigateWorkspace, workspaceLayout } from './navigation';
+
+test('宽窗默认显示综合摘要；窄窗只有主动打开时才请求摘要', () => {
+  const state = initialNavigation();
+  expect(workspaceLayout(state, isNarrowWorkspace(830), true)).toMatchObject({ overview: true, display: 'overview', covered: false });
+  expect(workspaceLayout(state, isNarrowWorkspace(829), true)).toMatchObject({ overview: false, display: undefined, covered: false });
+  const opened = navigateWorkspace(state, { type: 'overview', open: true });
+  expect(workspaceLayout(opened, true, true)).toMatchObject({ overview: true, display: 'overview', covered: false });
+});
+
+test('从窄窗打开具体详情后，关闭返回原概览；预览遮挡或失焦停止展示请求但保留详情', () => {
+  const shown = navigateWorkspace(initialNavigation(), { type: 'overview', open: true });
+  const jobs = navigateWorkspace(shown, { type: 'open', drawer: 'jobs', fromOverview: true });
+  expect(workspaceLayout(jobs, true, true)).toMatchObject({ overview: false, display: 'full', covered: true });
+  expect(workspaceLayout(jobs, true, false)).toMatchObject({ overview: false, display: undefined, covered: true });
+  const restored = navigateWorkspace(jobs, { type: 'close', drawer: 'jobs' });
+  expect(workspaceLayout(restored, true, true)).toMatchObject({ overview: true, display: 'overview', covered: false });
+});
+
+test('宽窗可以从详情切换抽屉；迟到的关闭和放大事件不影响新抽屉', () => {
+  const jobs = navigateWorkspace(initialNavigation(), { type: 'open', drawer: 'jobs', fromOverview: true });
+  expect(workspaceLayout(jobs, false, true)).toMatchObject({ overview: false, display: 'full', covered: false });
+  const browsing = navigateWorkspace(jobs, { type: 'overview', open: true });
+  expect(workspaceLayout(browsing, false, true)).toMatchObject({ overview: true, display: 'full', covered: false });
+  const review = navigateWorkspace(browsing, { type: 'open', drawer: 'review', fromOverview: true });
+  const stillReview = navigateWorkspace(navigateWorkspace(review, { type: 'close', drawer: 'jobs' }),
+    { type: 'expand', drawer: 'jobs', expanded: true });
+  expect(stillReview.drawer).toBe('review');
+  expect(workspaceLayout(stillReview, false, true)).toMatchObject({ overview: false, display: undefined, covered: false });
+  const expanded = navigateWorkspace(stillReview, { type: 'expand', drawer: 'review', expanded: true });
+  expect(workspaceLayout(expanded, false, true)).toMatchObject({ overview: false, display: undefined, covered: true });
+});

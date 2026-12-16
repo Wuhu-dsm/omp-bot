@@ -31,7 +31,7 @@ function newChat(target?: Project) {
   requestAnimationFrame(() => document.getElementById('welcomeInput')?.focus({ preventScroll: true }));
 }
 
-function show(panel: 'search' | 'general' | 'sendKey') {
+function show(panel: 'search' | 'general' | 'sendKey' | 'agents' | 'models') {
   dismissNarrowSidebar();
   useWorkbench.getState().show(panel);
 }
@@ -113,7 +113,7 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
     <div className="top-prism-beam" aria-hidden="true" />
     <WindowLayout collapsed={collapsed} statusbar={<Statusbar />}
       titlebar={<Titlebar home={() => { dismissNarrowSidebar(); useWorkbench.getState().open(); }}
-        toggle={flipSidebar} search={() => show('search')} />}
+        toggle={flipSidebar} search={() => show('search')} configure={show} />}
       sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
         addWorkspace={() => { dismissNarrowSidebar(); void useWorkbench.getState().pickDirectory('new'); }} settings={() => show('general')}
         go={(id, fromKeyboard) => {

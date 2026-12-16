@@ -11,6 +11,7 @@ import type { ModelRegistry, Settings } from '@oh-my-pi/pi-coding-agent';
 import { cfgDisabledProviders } from '@oh-my-pi/pi-coding-agent/config/model-settings';
 import { ModelsConfigFile } from '@oh-my-pi/pi-coding-agent/config/models-config';
 import type { ProviderAccount, ProviderBrand, ProviderCatalog, ProviderDetail } from '@omp-bot/protocol';
+import { modelCatalogSnapshot } from './model-options.ts';
 
 const sourceNames: Record<CredentialOriginKind, string> = {
   oauth: '账号登录', api_key: '密钥', env: '环境变量', config: '配置文件', runtime: '运行时',
@@ -79,8 +80,8 @@ function keylessMarker(row: StoredAuthCredential): boolean {
   return row.credential.type === 'api_key' && login?.kind === 'api-key' && !!login.emptyFallback && row.credential.key === login.emptyFallback;
 }
 
-/** 合并已配置的原生目标；无凭据的内置目录仅在添加或详情中浏览。 */
-export function providerDirectory(registry: ModelRegistry, settings: Settings, pluginIds: readonly string[]): Pick<ProviderCatalog, 'configured' | 'brands' | 'warning'> {
+/** 合并已配置的原生目标及其输入器目录；无凭据的内置目录仅在添加或详情中浏览。 */
+export function providerDirectory(registry: ModelRegistry, settings: Settings, pluginIds: readonly string[]): Omit<ProviderCatalog, 'agentDir' | 'plugins'> {
   const { credentials, keys } = registry.authStorage;
   const entries = getOAuthProviders();
   const nativeNames = new Map(entries.map(entry => [entry.id, entry.name]));
@@ -137,6 +138,7 @@ export function providerDirectory(registry: ModelRegistry, settings: Settings, p
   if (registry.getError()) warnings.push('模型配置文件含有未能加载的内容，请检查 models.yml。');
   if (registry.getDiscoveryFailures({ runtimeOnly: false }).length) warnings.push('部分供应商的模型刷新失败。');
   return {
+    ...modelCatalogSnapshot(registry, settings),
     configured,
     brands: listBrands(entries, new Set(cfgDisabledProviders.get(settings)), registry),
     ...(warnings.length ? { warning: warnings.join(' ') } : {}),

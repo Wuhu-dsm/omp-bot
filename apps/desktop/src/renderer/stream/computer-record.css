@@ -1,0 +1,43 @@
+/* 桌面工具时间线内的一道窄轨，颜色随工作台双主题切换。 */
+.computer-record {
+  margin: 2px 8px 8px 21px;
+  padding-inline-start: 11px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--stream-secondary) 28%, transparent);
+  color: var(--stream-secondary);
+  font-size: var(--text-sm);
+  min-inline-size: 0;
+}
+.computer-head, .computer-disclosure, .computer-heading, .computer-stop, .computer-timestamp, .computer-photo-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.computer-head { flex-wrap: wrap; justify-content: space-between; min-block-size: 26px; }
+.computer-disclosure, .computer-stop {
+  color: inherit; background: transparent; border: 0; padding: 3px 5px; font: inherit; cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.computer-disclosure:hover, .computer-stop:hover { color: var(--ink-primary); background: color-mix(in srgb, currentColor 8%, transparent); }
+.computer-disclosure[aria-expanded=true] > svg:last-child { rotate: 90deg; }
+.computer-count { color: var(--ink-muted); }
+.computer-stop { color: var(--tool-bad); }
+.computer-entries, .computer-pictures { list-style: none; margin: 0; padding: 0; }
+.computer-entry { margin: 2px 0 4px; }
+.computer-timestamp { flex-wrap: wrap; gap: 3px 9px; }
+.computer-timestamp strong { font-weight: 600; }
+.computer-timestamp time { font-size: .85em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-muted); }
+.computer-entry:is([data-computer-status=failed], [data-computer-status=denied]) strong { color: var(--tool-bad); }
+.computer-entry:is([data-computer-status=running], [data-computer-status=awaiting]) strong { color: var(--tool-blue); }
+.computer-fact { font-size: .91em; }
+.computer-pictures { display: flex; flex-wrap: wrap; gap: 5px; margin-block-start: 4px; }
+.computer-shot {
+  position: relative; display: block; padding: 0; cursor: zoom-in; color: white;
+  border: 1px solid color-mix(in srgb, var(--stream-secondary) 26%, transparent);
+  border-radius: var(--radius-sm); overflow: hidden; background: color-mix(in srgb, var(--stream-secondary) 10%, transparent);
+  inline-size: min(6.5rem, 100%); block-size: 3.5rem;
+}
+.computer-shot img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
+.computer-shot svg { position: absolute; inset: auto 2px 2px auto; background: #0009; padding: 2px; border-radius: 3px; }
+.computer-picture { min-inline-size: 0; }
+.computer-photo-placeholder { font-size: .9em; min-block-size: 2rem; }
+.computer-record button:focus-visible { outline: 2px solid var(--tool-blue); outline-offset: 2px; }

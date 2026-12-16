@@ -1,6 +1,10 @@
 /** 把活动父链投影为桌面可回看内容；正文检索不解析回看工具、图片或作业。 */
 import { createHash } from "node:crypto";
-import { DESKTOP_JOB, DESKTOP_TURN, type RecordedTurn } from "@omp-bot/protocol";
+import {
+  DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN,
+  type LocalShellFact, type RecordedTurn, type SubagentEvent,
+} from "@omp-bot/protocol";
+import { RecordedSubagents } from "./recorded-subagents.ts";
 import { RecordedImages } from "./recorded-images.ts";
 import { RecordedJobs } from "./recorded-jobs.ts";
 import { readSessionPath } from "./session-path.ts";
@@ -63,15 +67,41 @@ export function readTranscriptText(raw: string, mode: "plainText" | "firstQuesti
   return lines?.join("\n") ?? "";
 }
 
+/** 仅读 Worker 持久化的脱敏字段，不以原生 Bash 正文补全缺失记录。 */
+function localShellFact(data: unknown): LocalShellFact | undefined {
+  const shell = data as LocalShellFact | undefined;
+  if (!shell) return;
+  const { id, mode, cwd, command, started, status, output, ended, exitCode, truncated } = shell;
+  if (typeof id !== "string" || !id || (mode !== "context" && mode !== "private") ||
+      (status !== "succeeded" && status !== "failed" && status !== "stopped") ||
+      !Number.isFinite(started) || !Number.isFinite(ended) ||
+      typeof cwd !== "string" || typeof command !== "string" || typeof output !== "string") return;
+  return {
+    id, mode, cwd, command, started, status, output, ended,
+    ...(typeof exitCode === "number" && Number.isSafeInteger(exitCode) && { exitCode }),
+    ...(truncated === true && { truncated }),
+  };
+}
+
 /** 按活动路径绑定用户定位、回看快照及终态，最后才截取所需消息。 */
 export function projectTranscript(raw: string, limit?: number): ColdTranscriptEntry[] {
   const { rows, unindexed } = readSessionPath(raw);
   const entries: ColdTranscriptEntry[] = [];
   const anchors = new Map<string, number>();
   let jobs: RecordedJobs | undefined;
+  let agents: RecordedSubagents | undefined;
   let images: RecordedImages | undefined;
   let snapshot: string | undefined;
   for (const row of rows) {
+    if (row.type === "custom" && row.customType === DESKTOP_LOCAL_SHELL) {
+      const localShell = localShellFact(row.data);
+      if (localShell) entries.push({ role: "localShell", text: "", entryId: row.id, localShell });
+      continue;
+    }
+    if (row.type === "custom" && row.customType === DESKTOP_SUBAGENT) {
+      agents?.append(row.data as SubagentEvent);
+      continue;
+    }
     if (row.type === "custom" && row.customType === DESKTOP_JOB) {
       (jobs ??= new RecordedJobs()).observe(row.data);
       continue;
@@ -81,7 +111,9 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
       if (!record?.anchorId || !Array.isArray(record.activities)) continue;
       const first = anchors.get(record.anchorId);
       if (first === undefined) continue;
-      images?.restore(record, first);
+      if (record.turnId || record.activities.length) (agents ??= new RecordedSubagents()).bind(record, entries.length - first - 1);
+      // 首轮缺少原生结果时也必须撤下未核实的图片，不能跳过验证。
+      if (images || record.activities.length) (images ??= new RecordedImages()).restore(record, first);
       const anchor = entries[first];
       anchor.recording = record;
       anchor.messageCount = entries.length - first;

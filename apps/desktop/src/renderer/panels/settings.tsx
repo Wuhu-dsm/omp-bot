@@ -1,9 +1,10 @@
-/** 工作台偏好面板：导航与检索留在本地，三项偏好始终由工作台状态控制。 */
+/** 工作台偏好面板：导航与检索留在本地，偏好始终由工作台状态控制。 */
 import { ArrowUp, Check, ChevronRight, CircleAlert, Folder, Pi, Search, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { Preferences, Setting } from '../model';
 import { useWorkbench } from '../store';
+import { ComputerControl } from './computer-settings';
 import { ProviderSettings } from './provider-settings';
 import type { ProviderSettingsHandle } from './provider-directory';
 import { bindings, findSettings, preferences, settingsDestination, settingsPages } from './settings-catalog';
@@ -61,6 +62,7 @@ function SettingsGroups({ groups, navigate }: {
   const theme = useWorkbench(state => state.prefs.theme);
   const mode = useWorkbench(state => state.prefs.mode);
   const sendKey = useWorkbench(state => state.prefs.sendKey);
+  const computer = useWorkbench(state => state.prefs.computer);
   const prefer = useWorkbench(state => state.prefer);
 
   function control(item: SettingsGroup['items'][number]) {
@@ -77,6 +79,9 @@ function SettingsGroups({ groups, navigate }: {
         return <Choice key={item} name={item} value={mode} pick={value => prefer({ mode: value })} />;
       case 'sendKey':
         return <Choice key={item} name={item} value={sendKey} pick={value => prefer({ sendKey: value })} />;
+      case 'computerAccess':
+      case 'computerTakeover':
+        return <ComputerControl key={item} item={item} computer={computer} change={value => prefer({ computer: value })} />;
       case 'preview':
         return <ThemePreview key={item} />;
       case 'allKeys':
@@ -122,10 +127,10 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
 
   function locate(name?: PreferenceKey) {
     const target = list.current?.querySelector<HTMLElement>(name ? `input[name="${name}"]:checked`
-      : 'input:checked, .settings-binding, .settings-demo, .settings-link, .settings-reset');
+      : '[role="switch"], input:checked, .settings-binding, .settings-demo, .settings-link, .settings-reset');
     if (!target) return;
     target.focus({ preventScroll: true, focusVisible: true });
-    (target.closest('.settings-row, label') ?? target).scrollIntoView({ block: 'nearest' });
+    (target.closest('.settings-row, .computer-access, label') ?? target).scrollIntoView({ block: 'nearest' });
   }
 
   useLayoutEffect(() => {
@@ -193,6 +198,8 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
         <div>设置</div>
         {(Object.keys(settingsPages) as SettingsPage[]).map(id => <button key={id} type="button" data-page={id}
           aria-current={!query && page === id ? 'page' : undefined} onClick={() => navigate(id)}>{settingsPages[id].title}</button>)}
+        <button type="button" data-page="models" onClick={() => show('models')}>模型角色</button>
+        <button type="button" data-page="agents" onClick={() => show('agents')}>子代理</button>
       </nav>
       <div className="settings-brand"><Pi size={20} />omp-bot</div>
     </aside>

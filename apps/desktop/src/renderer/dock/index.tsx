@@ -4,6 +4,9 @@ import { message } from '../components/ui';
 import type { Chat, Request } from '../model';
 import { useWorkbench } from '../store';
 import { isBlockingRequest } from '../runtime/attention';
+import { AgentAvatar } from '../subagents/avatar';
+import { useSubagents } from '../subagents/context';
+import { agentKey } from '../subagents/model';
 import { parsePrompt } from './answers';
 import type { Reply } from './controls';
 import { FieldsCard, Protection } from './fields';
@@ -17,8 +20,12 @@ function CurrentRequest({ request }: { /** 当前队首请求。 */ request: Req
   const [busy, setBusy] = useState(() => pendingReplies.has(request));
   const prompt = useMemo(() => parsePrompt(request.request), [request]);
   const body = useRef<HTMLDivElement>(null);
+  const navigation = useSubagents();
+  const origin = request.request.meta?.subagent;
+  const agent = origin && navigation?.view.agents.get(agentKey(origin.turnId, origin.agentId));
+  const stopping = Boolean(agent && navigation?.stopping(agent));
   const reply: Reply = (response, rows) => {
-    if (pendingReplies.has(request)) return;
+    if (pendingReplies.has(request) || (agent && navigation?.stopping(agent))) return;
     const state = useWorkbench.getState();
     const chat = state.chats.find((item) => item.id === request.tabId);
     const head = chat?.requests[0];
@@ -30,6 +37,8 @@ function CurrentRequest({ request }: { /** 当前队首请求。 */ request: Req
     setBusy(true);
     const wasFocused = body.current?.contains(document.activeElement);
     const settle = () => {
+      pendingReplies.delete(request);
+      setBusy(false);
       if (!wasFocused) return;
       requestAnimationFrame(() => {
         if (useWorkbench.getState().active !== request.tabId || document.activeElement !== document.body) return;
@@ -43,8 +52,14 @@ function CurrentRequest({ request }: { /** 当前队首请求。 */ request: Req
     });
   };
   return <div className="dk-current" ref={body}>
-    {prompt ? <PromptCard request={request} prompt={prompt} busy={busy} reply={reply} /> :
-      <FieldsCard request={request} busy={busy} reply={reply} />}
+    {origin && <div className="dk-subagent-source" data-subagent-origin={origin.agentId} data-subagent-turn={origin.turnId}>
+      <AgentAvatar avatar={agent?.avatar} size={18} />
+      {agent ? <button type="button" aria-label={`查看请求来源${agent.name}`} data-subagent-open={`approval:${request.requestId}`}
+        onClick={event => navigation?.open(agent.key, event.currentTarget)}>{agent.name}</button> : <span>{origin.name}</span>}
+      <small>{stopping ? '正在停止，此请求暂不能授权' : '子代理请求'}</small>
+    </div>}
+    {prompt ? <PromptCard request={request} prompt={prompt} busy={busy || stopping} reply={reply} /> :
+      <FieldsCard request={request} busy={busy || stopping} reply={reply} />}
   </div>;
 }
 
@@ -58,7 +73,7 @@ export function Dock({ chat }: { /** 当前处于前台的会话。 */ chat: Cha
     if (element && key) element.scrollTop = 0;
   }, [key]);
   return <div className="dk-panels" ref={panels}>
-    <section id="dockRequest" aria-label="当前请求" hidden={!key}>
+    <section id="dockRequest" aria-label="当前请求" tabIndex={-1} hidden={!key}>
       {chat.blocked ? <Protection key={key} blocked={chat.blocked} /> : request && <CurrentRequest key={key} request={request} />}
     </section>
     <Queue key={chat.id} chat={chat} />

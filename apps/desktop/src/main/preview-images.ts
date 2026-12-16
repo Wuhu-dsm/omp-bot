@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, open, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import type { EventBody, ToolEventPayload, ToolImageRef } from '@omp-bot/protocol';
+import type { EvalImageScope } from '../shared/desktop';
 
 const referencePrefix = 'blob:sha256:';
 const maxImageBytes = 20 * 1024 * 1024;
@@ -60,11 +61,12 @@ const formats: Record<string, ImageFormat> = {
 /** 与窗口同寿命；只索引授权和类型，不缓存图像内容。 */
 export class PreviewImages {
   private readonly grants = new Map<string, ImageGrant>();
+  private readonly evalGrants = new Map<string, Map<string, Map<string, ImageGrant>>>();
 
   constructor(private readonly agentDir: string) {}
 
   /** 实时事件和冷读记录经过同一授权边界。 */
-  record(event: EventBody) {
+  record(event: EventBody, session?: string) {
     if (event.type !== 'tool_end' || event.isError) return;
     const payload = event.payload as ToolEventPayload | undefined;
     if (!payload || payload.denied) return;
@@ -75,22 +77,31 @@ export class PreviewImages {
       this.grant(payload.image, false);
     } else if (event.toolName === 'generate_image' && Array.isArray(payload.generatedImages)) {
       for (const image of payload.generatedImages) this.grant(image, true);
-    } else if (event.toolName === 'eval' && Array.isArray(payload.evalImages)) {
-      for (const image of payload.evalImages) this.grant(image, false);
+    } else if (event.toolName === 'eval' && session && event.toolCallId && Array.isArray(payload.evalImages) &&
+      !(Array.isArray(payload.computer) && payload.computer.some(activity => activity?.capture === 'protected'))) {
+      let calls = this.evalGrants.get(session);
+      if (!calls) this.evalGrants.set(session, calls = new Map());
+      const allowed = new Map<string, ImageGrant>();
+      for (const image of payload.evalImages) this.grant(image, false, allowed);
+      calls.set(event.toolCallId, allowed);
     }
   }
 
-  private grant(image: ToolImageRef | undefined, generated: boolean) {
+  /** 删除会话后不保留其 Eval 授权。 */
+  clearEval(session: string): void { this.evalGrants.delete(session); }
+
+  private grant(image: ToolImageRef | undefined, generated: boolean, target = this.grants) {
     if (typeof image?.ref !== 'string' || !/^blob:sha256:[0-9a-f]{64}$/.test(image.ref)) return;
     if (typeof image.mimeType !== 'string' || !Object.hasOwn(formats, image.mimeType)) return;
-    if (generated || !this.grants.get(image.ref)?.generated) {
-      this.grants.set(image.ref, { mime: image.mimeType, format: formats[image.mimeType], generated });
+    if (generated || !target.get(image.ref)?.generated) {
+      target.set(image.ref, { mime: image.mimeType, format: formats[image.mimeType], generated });
     }
   }
 
   /** 缺失、替换、超出 SDK 图片上限的快照均不可用，不回退到工作文件。 */
-  async load(ref: string): Promise<string | null> {
-    const grant = this.grants.get(ref);
+  async load(ref: string, scope?: EvalImageScope): Promise<string | null> {
+    const grant = scope === undefined ? this.grants.get(ref)
+      : scope && this.evalGrants.get(scope.session)?.get(scope.callId)?.get(ref);
     if (!grant) return null;
     const bytes = await this.readVerified(ref, grant.format);
     return bytes ? `data:${grant.mime};base64,${bytes.toString('base64')}` : null;

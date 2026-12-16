@@ -1,6 +1,7 @@
 /** 搜索与设置复用同一个原生对话框；切换面板期间保留原工作台焦点。 */
 import { useLayoutEffect, useRef } from 'react';
 import { useWorkbench } from '../store';
+import { AgentSettingsPanel } from './agent-settings';
 import { SearchPanel } from './search';
 import { SettingsPanel } from './settings';
 import './panels.css';
@@ -33,13 +34,19 @@ export function Panels() {
   }, [visible]);
 
   return <dialog id="overlay" ref={dialog} aria-label={modal === 'search' ? '全局搜索' : '设置'}
-    onCancel={event => { event.preventDefault(); show(); }}
+    onCancel={event => {
+      event.preventDefault();
+      if (!event.currentTarget.querySelector('[data-settings-write-pending]')) show();
+    }}
     onPointerDown={event => { borderPress.current = event.target === event.currentTarget; }}
     onClick={event => {
-      if (!borderPress.current || event.target !== event.currentTarget) return;
+      if (!borderPress.current || event.target !== event.currentTarget ||
+        event.currentTarget.querySelector('[data-settings-write-pending]')) return;
       const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
       if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) show();
     }}>
-    {modal === 'search' ? <SearchPanel /> : modal ? <SettingsPanel key={modal} setting={modal} /> : null}
+    {modal === 'search' ? <SearchPanel />
+      : modal === 'models' || modal === 'agents' ? <AgentSettingsPanel key={modal} setting={modal} />
+        : modal ? <SettingsPanel key={modal} setting={modal} /> : null}
   </dialog>;
 }

@@ -2,10 +2,12 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { Desktop } from '../shared/desktop';
 import { message } from './components/ui';
-import { newChatModel, noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
+import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
 import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
+import { bindSubmit } from './runtime/submit';
 import { WorkspaceModels } from './provider-scope';
+import { worktreeActions } from './worktree-actions';
 import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
 import { canEdit, messageEdit } from './runtime/edit';
@@ -30,8 +32,7 @@ export async function boot(client: Desktop) {
   for (const session of history) if (session.cwd) directories.add(session.cwd);
   const projects = Array.from(directories, project);
   const initial = projects.find(p => p.cwd === prefs.recentProject) ?? projects[0];
-  const models = await client.cold.models({ cwd: initial.cwd }).catch(() => []);
-  const catalogs = new WorkspaceModels(initial.cwd, models, () => useWorkbench.getState(), patch => useWorkbench.setState(patch));
+  const catalogs = new WorkspaceModels(() => useWorkbench.getState(), patch => useWorkbench.setState(patch));
   const unread = new Set(prefs.unread);
   const chats: Chat[] = history.filter(s => !prefs.hidden.includes(s.sessionPath)).map(s => ({
     ...project(s.cwd), id: s.sessionPath, path: s.sessionPath, title: prefs.titles[s.sessionPath] || s.title,
@@ -44,7 +45,8 @@ export async function boot(client: Desktop) {
     // 首发握手或未发送的分支尚无历史路径，改名等路径绑定后再写入偏好。
     const pendingTitles = new Map<string, string>();
     function change(id: string, patch: Partial<Chat>) {
-      const previous = patch.path || patch.unread !== undefined || patch.requests ? find(id) : undefined;
+      const previous = patch.tab || patch.path || patch.unread !== undefined || patch.requests ? find(id) : undefined;
+      if (patch.tab && previous && !previous.cwd && !previous.path && !previous.tab) catalogs.attachTemporary(id);
       set(s => ({ chats: s.chats.map(c => c.id === id ? { ...c, ...patch } : c) }));
       if (!previous) return;
       if (previous.requests.length && patch.requests?.length === 0) void client.window.setSessionNotice(id, null);
@@ -67,6 +69,16 @@ export async function boot(client: Desktop) {
     }
     let saving = 0;
     async function save(patch: Partial<Omit<Preferences, 'workspaces'>>) {
+      // 涉及电脑控制时只展示宿主已经确认的偏好，不能先把界面变成“已关闭”。
+      if (patch.computer) {
+        try {
+          await client.prefs.update(patch);
+          set({ prefs: { ...get().prefs, computer: patch.computer }, saveError: undefined });
+        } catch {
+          message.error('未能确认电脑操作设置，请先停止进行中的操作，再重新设置。');
+        }
+        return;
+      }
       const version = ++saving;
       set({ prefs: { ...get().prefs, ...patch } });
       try {
@@ -85,6 +97,7 @@ export async function boot(client: Desktop) {
     });
     // 只暂存未发送的内容，不创建空会话，也不把附件带到另一个入口。
     const drafts = new Map<string, Draft>();
+    const trees = worktreeActions({ get, set, change, client, drafts, project });
     const hasContent = (draft: Draft) => Boolean(draft.text || draft.files.length);
     function remember(cwd: string) {
       if (cwd && cwd !== (get().prefs.recentProject ?? current)) void save({ recentProject: cwd });
@@ -92,7 +105,7 @@ export async function boot(client: Desktop) {
     async function select(target: Project, welcome: Draft) {
       const { projects: known, welcome: currentDraft } = get();
       drafts.delete(target.cwd);
-      set({ project: target, welcome: { ...welcome, model: currentDraft.model }, repo: null,
+      set({ project: target, welcome: { ...welcome, model: currentDraft.model }, repo: null, worktree: undefined,
         projects: !target.cwd || known.some(p => p.cwd === target.cwd) ? known : [target, ...known] });
       if (!target.cwd) return;
       remember(target.cwd);
@@ -104,8 +117,8 @@ export async function boot(client: Desktop) {
       }
     }
     return {
-      client, prefs, chats, projects, project: initial, repo: null, foreground: false,
-      welcome: blank(newChatModel(models, prefs.defaultModel)), models, collapsed: narrow.matches,
+      ...trees.actions, client, prefs, chats, projects, project: initial, repo: null, foreground: false,
+      welcome: blank(), models: [], magicKeywords: [], collapsed: narrow.matches,
       async pickDirectory(mode) {
         const cwd = await client.workspace.pickDirectory();
         if (!cwd) return;
@@ -114,6 +127,7 @@ export async function boot(client: Desktop) {
       },
       newChat(target) {
         const state = get();
+        if (state.worktreeBusy) return;
         const next = target ?? state.projects.find(p => p.cwd === state.prefs.recentProject) ?? projects[0];
         state.open();
         if (next.cwd === state.project.cwd) {
@@ -126,6 +140,7 @@ export async function boot(client: Desktop) {
         void select(next, welcome);
       },
       choose(target) {
+        if (get().worktreeBusy) return;
         const { welcome } = get();
         const parked = drafts.get(target.cwd);
         if (parked && hasContent(welcome)) {
@@ -153,6 +168,7 @@ export async function boot(client: Desktop) {
         void client.window.setSessionNotice(id, kind);
       },
       async open(id) {
+        if (get().worktreeBusy) return;
         set(s => ({ active: id, reading: id === s.active ? s.reading : undefined, jumpToLatest: undefined,
           preview: undefined, modal: undefined, collapsed: narrow.matches || s.collapsed }));
         if (!id) return;
@@ -178,6 +194,7 @@ export async function boot(client: Desktop) {
       },
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       async manage(id, action, title) {
+        if (get().worktreeBusy) return false;
         const chat = find(id);
         if (!chat) return false;
         const path = chat.path ?? chat.tab?.sessionPath;
@@ -247,6 +264,7 @@ export async function boot(client: Desktop) {
       },
 
       edit(patch) {
+        if (get().worktreeBusy) return;
         const chat = find();
         if (chat) change(chat.id, { draft: { ...chat.draft, ...patch } });
         else set({ welcome: { ...get().welcome, ...patch } });
@@ -258,28 +276,7 @@ export async function boot(client: Desktop) {
         const { provider, id } = model;
         void save({ defaultModel: { provider, id } });
       },
-      submit() {
-        const s = get();
-        let chat = find();
-        const current = chat?.draft ?? s.welcome;
-        const model = currentModel(s.models, current.model);
-        if (chat?.editing || chat?.blocked || !model || (!current.text.trim() && !current.files.length)) return;
-        if (chat && !chat.turns) return void message.info('正在读取会话，请稍候');
-        const draft = current.model === model ? current : { ...current, model };
-        const clear = { ...draft, files: [], text: '', selection: undefined };
-        if (!chat) {
-          remember(s.project.cwd);
-          const id = crypto.randomUUID();
-          chat = { ...s.project, id, title: (draft.text.trim().split('\n')[0] || draft.files.join('、')).slice(0, 80),
-            pinned: false, updated: Date.now(), turns: [], draft: clear, requests: [], queue: [],
-            running: false, paused: false };
-          set({ chats: [chat, ...s.chats], active: id, welcome: { ...clear, permission: 'yolo' }, collapsed: narrow.matches || s.collapsed });
-          requestAnimationFrame(() => document.getElementById('chatInput')?.focus());
-        } else change(chat.id, { draft: clear });
-        if (chat.running || chat.requests.length) {
-          change(chat.id, { queue: [...chat.queue, { ...draft, id: crypto.randomUUID(), mode: s.prefs.mode }] });
-        } else void runtime.start(chat.id, draft);
-      },
+      submit: bindSubmit({ get, set, change, remember, start: runtime.start, firstSend: trees.firstSend, narrow }),
       beginEdit(turnId, blockIndex) {
         const chat = find();
         if (!chat || chat.editing || !canEdit(chat)) return;
@@ -298,6 +295,7 @@ export async function boot(client: Desktop) {
       sendEdit() {
         const chat = find();
         if (!chat?.editing?.text.trim() || !canEdit(chat)) return;
+        if (chat.editing.text.trimStart().startsWith('/')) return void message.info('请从主输入框执行快捷操作');
         const { draft, editing } = chat;
         const model = currentModel(get().models, draft.model);
         if (!model) return void message.error('请先选择可用模型');
@@ -323,7 +321,8 @@ export async function boot(client: Desktop) {
         const source = find();
         const id = crypto.randomUUID();
         const turns = source.turns!.slice(0, source.turns!.findIndex(t => t.id === turnId) + 1)
-          .map(t => t.vote || t.answerVotes ? { ...t, vote: undefined, answerVotes: undefined } : t);
+          .map(t => t.vote || t.answerVotes || t.workerTurnId || t.blocks.some(b => b.kind === 'subagent-event')
+            ? { ...t, vote: undefined, answerVotes: undefined, replayed: true as const } : t);
         const last = turns.at(-1)!;
         const sourcePath = source.path ?? source.fork?.sourcePath;
         const anchorId = last.anchorId;
@@ -348,7 +347,7 @@ export async function boot(client: Desktop) {
   const offModels = client.providers.onChange(version => void catalogs.sync(version));
   const offScope = useWorkbench.subscribe((state, previous) => {
     if (state.active !== previous.active || state.project !== previous.project ||
-        (!state.project.cwd && state.chats !== previous.chats)) void catalogs.sync();
+        ((state.active || !state.project.cwd) && state.chats !== previous.chats)) void catalogs.sync();
   });
   let initialForeground = true;
   const offForeground = client.window.onForeground(foreground => {
@@ -367,7 +366,7 @@ export async function boot(client: Desktop) {
     offModels();
     offScope();
   }, { once: true });
-  const foreground = await client.window.isForeground();
+  const [, foreground] = await Promise.all([catalogs.sync(), client.window.isForeground()]);
   if (initialForeground) useWorkbench.setState({ foreground });
   const state = useWorkbench.getState();
   document.documentElement.dataset.theme = state.prefs.theme;

@@ -28,12 +28,12 @@ await isolated(import.meta.path, 'model-switch-stop', async root => {
     const switching = adapter.prompt({ provider: 'localtest', modelId: 'offline-fast', message: '不会发送', startedAt: Date.now() });
     assert.equal(await adapter.abort(), true);
     assert.equal(await switching, false);
-    assert.equal(adapter.inspectJob({ ref: running.ref }).item.status, 'running');
+    assert.equal((await adapter.inspectJob({ ref: running.ref })).item.status, 'running');
     process.kill(pid, 0);
     await probe.signal('release');
     const end = Date.now() + 8000;
     while (adapter.listJobs().running.length && Date.now() < end) await Bun.sleep(30);
-    const final = adapter.inspectJob({ ref: running.ref });
+    const final = await adapter.inspectJob({ ref: running.ref });
     assert.equal(final.item.status, 'completed');
     assert.equal(final.exitCode, 0);
     assert.deepEqual(await probe.launches(), [pid]);

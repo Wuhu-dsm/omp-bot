@@ -143,6 +143,12 @@ export class PoolCoordinationState {
     return origin;
   }
 
+  /** 子任务停止时，只撤销同一来源的那一项请求。 */
+  public withdrawUi(slot: TabSlot, requestId: string): void {
+    const origin = this.uiOrigins.get(requestId);
+    if (origin?.tabId === slot.tabId && origin.runtimeEpoch === slot.runtimeEpoch) this.uiOrigins.delete(requestId);
+  }
+
   /** 判断指定 Tab 是否仍有未答复的挂起 UI 请求。 */
   public hasPendingUi(tabId: string): boolean {
     for (const origin of this.uiOrigins.values()) {
@@ -228,7 +234,11 @@ export function recordWorkerEvent(slot: TabSlot, event: EventBody, guards: PoolC
   } else if (event.type !== "session_title") {
     slot.lastActiveAt = Date.now();
   }
-  if (event.type === "agent_start") {
+  if (event.type === "ui_cancelled" && event.requestId) {
+    guards.withdrawUi(slot, event.requestId);
+  } else if (event.type === "local_shell" && event.localShell) {
+    slot.isStreaming = event.localShell.status === "running";
+  } else if (event.type === "agent_start") {
     slot.isStreaming = true;
   } else if (event.type === "edit_committed") {
     // 切换活动路径后，原路径的预览即使迟到也不能再交付。

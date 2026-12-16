@@ -1,7 +1,7 @@
 /** 共用输入器弹层：贴靠触发器，保留菜单内键盘操作和原位归焦。 */
 import { Check, ChevronDown, Search } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
 import { Popover, Tooltip } from '../components/ui';
 
 export type PickerKind = 'host' | 'projects' | 'branches' | 'models' | 'permissions' | 'context';
@@ -20,17 +20,19 @@ interface PickerProps {
   /** 面板可优先处理 Esc，如列表回到等级。 */ onEscape?: (event: KeyboardEvent | globalThis.KeyboardEvent) => void;
   /** 面板当前的附加样式。 */ className?: string;
   /** 工具按钮内容。 */ trigger: ReactNode;
+  /** 透传触发器的状态，不改变其名称或原有交互。 */
+  triggerProps?: Pick<ComponentPropsWithoutRef<'button'>, 'disabled' | 'aria-description'> & { [attribute: `data-${string}`]: string | undefined };
   /** 面板内容及提交后关闭的回调。 */ children: (close: () => void) => ReactNode;
 }
 
 /** 在原型上浮位置呈现受控的非模态弹层。 */
-export function Picker({ id, label, hint, kind, menus, alignEnd, onOpen, onEscape, className, trigger, children }: PickerProps) {
+export function Picker({ id, label, hint, kind, menus, alignEnd, onOpen, onEscape, className, trigger, triggerProps, children }: PickerProps) {
   return <Popover.Root open={menus.current === kind} onOpenChange={(open) => {
     if (open) onOpen?.();
     if (open || menus.current === kind) menus.set(open ? kind : null);
   }}>
     <Tooltip text={hint ?? label}>
-      <Popover.Trigger asChild><button type="button" className="cp-control" id={id} aria-label={label}>{trigger}</button></Popover.Trigger>
+      <Popover.Trigger asChild><button type="button" className="cp-control" id={id} aria-label={label} {...triggerProps}>{trigger}</button></Popover.Trigger>
     </Tooltip>
     <Popover.Portal>
       <Popover.Content className={`cp-menu cp-menu-${kind}${className ? ` ${className}` : ''}`}

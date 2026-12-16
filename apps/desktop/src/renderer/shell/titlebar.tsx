@@ -10,10 +10,12 @@ interface TitlebarProps {
   toggle(): void;
   /** 打开全局搜索。 */
   search(): void;
+  /** 直达当前目录的原生角色与代理设置。 */
+  configure(page: 'agents' | 'models'): void;
 }
 
 /** 保留独立于窗口控件的标题栏拖动与系统双击区域。 */
-export function Titlebar({ home, toggle, search }: TitlebarProps) {
+export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
   const native = useWorkbench(s => s.client.window);
   const theme = useWorkbench(s => s.prefs.theme);
   const prefer = useWorkbench(s => s.prefer);
@@ -68,6 +70,24 @@ export function Titlebar({ home, toggle, search }: TitlebarProps) {
       <span>{target.name || '无项目'}</span><span className="m2-crumb-sep">/</span><span className="m2-crumb-title">{chat?.title ?? '新建会话'}</span>
     </div>
     <div className="m2-titlebar-right">
+      <div className="agent-shortcuts">
+        <Tooltip text="模型角色"><button type="button" className="m2-tb-icon" aria-label="模型角色"
+          aria-haspopup="dialog" onClick={() => configure('models')}>
+          <svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.4"
+            strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+            <path d="M2 6 9 2l7 4-7 4z" />
+            <path d="m2 9 7 4 7-4m-14 3 7 4 7-4" />
+          </svg>
+        </button></Tooltip>
+        <Tooltip text="子代理设置"><button type="button" className="m2-tb-icon" aria-label="子代理设置"
+          aria-haspopup="dialog" onClick={() => configure('agents')}>
+          <svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.35"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M9 2v3M5 5h8v2h2v6h-2v2H5v-2H3V7h2zM1 9v2m16-2v2" />
+            <path d="M7 9v2m4-2v2" strokeWidth="1.9" />
+          </svg>
+        </button></Tooltip>
+      </div>
       <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className="m2-tb-icon" id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
         <span id="themeIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
           {theme === 'dark' ? <><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" /></> : <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7Z" />}

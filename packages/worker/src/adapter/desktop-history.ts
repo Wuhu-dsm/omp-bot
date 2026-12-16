@@ -6,12 +6,12 @@ import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-ent
 import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
 import {
   DESKTOP_TURN, protocolReference, recordReferences, type EventBody, type MessageEndPayload, type RecordedTurn, type SessionInitParams,
-  type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody,
+  type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody, type InputReceipt,
 } from "@omp-bot/protocol";
 import { contextSnapshot } from "./context-snapshot.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
 import { redactSdkText, textContent } from "./session-events.ts";
-import type { JobHistory } from "./job-history.ts";
+import { agentSnapshot, type JobHistory } from "./job-history.ts";
 
 /** 只定位 SDK 明确允许链接的本机资源；缺失引用不能使本轮结算失败。 */
 async function linkedFiles(session: AgentSession, refs: Set<string>): Promise<TurnSettlement["linkedFiles"]> {
@@ -41,16 +41,33 @@ export class DesktopRecording {
   private readonly activities: RecordedTurn["activities"] = [];
   private references?: Set<string>;
   private seenUser = false;
+  private submitted = 0;
+  private attachments?: Map<number, InputReceipt[]>;
   private after = 0;
   private ended?: number;
   private readonly previousLeaf: string | null;
   private readonly cursor: number;
 
   constructor(private readonly session: AgentSession, private readonly started: number,
-    private readonly permission: SessionPromptParams["permission"], private readonly selection: RecordedTurn["selection"]) {
+    private readonly permission: SessionPromptParams["permission"], private readonly selection: RecordedTurn["selection"],
+    private turnId?: string) {
     const manager = session.sessionManager;
     this.previousLeaf = manager.getLeafId();
     this.cursor = manager.getEntriesView().length;
+  }
+
+  /** 结算一经挂上父链，后续事实只能独立追记。 */
+  public owns(turnId: string): boolean { return turnId === this.turnId; }
+
+  /** 会话内主消息、插话依交付顺序落盘；失败入队不占用用户位置。 */
+  public submit(items?: InputReceipt[]) {
+    const index = this.submitted++;
+    if (items?.length) (this.attachments ??= new Map()).set(index, items);
+    return () => {
+      if (this.submitted !== index + 1) return;
+      this.attachments?.delete(index);
+      this.submitted--;
+    };
   }
 
   /** 推理、增量和 UI 请求本身不持久化；只保留可回看的边界。 */
@@ -65,6 +82,13 @@ export class DesktopRecording {
             recordReferences(message.text, this.references ??= new Set());
           }
         }
+        break;
+      }
+      case "subagent": {
+        const fact = event.subagent;
+        if (fact && this.owns(fact.turnId)) this.activities.push({
+          after: this.after, at: fact.at, event: { type: "subagent", subagent: agentSnapshot(fact) },
+        });
         break;
       }
       case "tool_start":
@@ -85,9 +109,15 @@ export class DesktopRecording {
     })) : undefined);
     if (!rows?.length) return;
     const clean = (s: string) => redactSdkText(s, this.session);
-    this.activities.push({ after: this.after, at: Date.now(), rows: rows.map(row => ({
-      title: clean(row.title), text: clean(row.text), operation: row.operation === undefined ? undefined : clean(row.operation),
-    })) });
+    const origin = request.meta?.subagent;
+    if (origin && !this.owns(origin.turnId)) return;
+    this.activities.push({ after: this.after, at: Date.now(),
+      subagent: origin && { agentId: origin.agentId, turnId: origin.turnId, name: clean(origin.name) },
+      toolCallId: request.meta?.toolCallId,
+      rows: rows.map(row => ({
+        title: clean(row.title), text: clean(row.text), operation: row.operation === undefined ? undefined : clean(row.operation),
+      })),
+    });
   }
 
   /** 先持久化再发结算；只有内核持有预览，历史条目只保存统计。 */
@@ -109,12 +139,19 @@ export class DesktopRecording {
     const settlement: TurnSettlement = {
       anchorId, userEntryIds, started: this.started, ended: this.ended, context: sampled?.context,
     };
+    if (this.attachments?.size) {
+      for (const [index, items] of this.attachments) {
+        const entryId = userEntryIds[index];
+        if (entryId) (settlement.inputs ??= []).push({ entryId, items });
+      }
+    }
     if (this.references) settlement.linkedFiles = await linkedFiles(this.session, this.references);
     const jobs = history.settle();
     const settlementId = manager.appendCustomEntry(DESKTOP_TURN, {
-      ...settlement, permission: this.permission, selection: this.selection, activities: this.activities,
+      ...settlement, turnId: this.turnId, permission: this.permission, selection: this.selection, activities: this.activities,
       stopped: stopped || undefined, jobs: jobs?.[0]?.anchorId === anchorId ? jobs : undefined,
     } satisfies RecordedTurn);
+    this.turnId = undefined;
     await manager.flush();
     return { event: { type: "agent_end", settlement: { ...settlement, settlementId } }, preview: sampled?.preview };
   }
@@ -166,7 +203,7 @@ export function retainInsertionPrefix(manager: SessionManager, record: RecordedT
   const activities: RecordedTurn["activities"] = [];
   for (const activity of record.activities) {
     const event = activity.event;
-    const toolId = event?.toolCallId;
+    const toolId = event?.subagent?.toolCallId ?? event?.toolCallId;
     const retainedTool = toolId !== undefined && toolResults.has(toolId);
     if (event?.type === "tool_start" && toolId && !open.has(toolId)) {
       open.add(toolId);
@@ -177,11 +214,13 @@ export function retainInsertionPrefix(manager: SessionManager, record: RecordedT
     else if (activity.rows && activity.after <= visible && (!open.size || retainedOpen)) activities.push(activity);
   }
   const id = generateId({ has: candidate => manager.getEntry(candidate) !== undefined });
+  const userEntryIds = userIds(branch, anchor, branch.length);
   // 先作为离支条目写入。即使在新用户落盘前断线，半轮记录本身也不会切换冷读叶。
   manager.ingestReplicatedEntry({
     id, type: "custom", customType: DESKTOP_TURN, parentId: manager.getLeafId(),
     activeLeafId: oldLeaf, timestamp: new Date().toISOString(),
-    data: { anchorId: record.anchorId, userEntryIds: userIds(branch, anchor, branch.length),
+    data: { anchorId: record.anchorId, userEntryIds,
+      inputs: record.inputs?.filter(input => userEntryIds.includes(input.entryId)),
       started: record.started, ended: record.started, activities, partial: true } satisfies RecordedTurn,
   });
   manager.branch(id);

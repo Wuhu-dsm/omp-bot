@@ -19,7 +19,7 @@ function toolFile(event: EventBody): string | undefined {
   if (event.type !== 'tool_end' || event.isError) return;
   const payload = event.payload as ToolEventPayload | undefined;
   if (!payload || payload.denied) return;
-  if (event.toolName === 'write' || event.toolName === 'edit') return payload.snapshot?.path;
+  if (event.toolName === 'write' || event.toolName === 'edit' || event.toolName === 'apply_patch') return payload.snapshot?.path;
   if (event.toolName !== 'read') return;
 
   const { read, snapshot, readPath } = payload;
@@ -87,6 +87,12 @@ class SessionFiles {
     } else {
       const path = toolFile(event);
       if (path) this.paths.add(path);
+      if (event.type === 'tool_end' && !event.isError && (event.toolName === 'edit' || event.toolName === 'apply_patch')) {
+        const payload = event.payload as ToolEventPayload | undefined;
+        if (!payload?.denied && Array.isArray(payload?.snapshots)) {
+          for (const snapshot of payload.snapshots) if (typeof snapshot?.path === 'string') this.paths.add(snapshot.path);
+        }
+      }
     }
   }
 

@@ -4,7 +4,7 @@ import { copyFile, mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { PrivateProviderStep, ProviderCatalog, ProviderDetail, ProviderLogout } from '@omp-bot/protocol';
+import type { OfflineCatalog, PrivateProviderStep, ProviderCatalog, ProviderDetail, ProviderLogout } from '@omp-bot/protocol';
 import { spawnManagedWorker, reapManagedWorker } from '../process-tree.ts';
 
 const entry = resolve(import.meta.dir, '../../../worker/src/main.ts');
@@ -27,6 +27,52 @@ test('SDK 按原生环境选择配置档，显式目录不会串用默认凭据'
   expect(await directory({ PI_PROFILE: 'legacy' })).toContain('legacy');
   expect(await directory({ OMP_PROFILE: '', PI_PROFILE: 'unused' })).not.toContain('unused');
 }, 20000);
+
+test('冷目录随工作区开关返回原生词形和色谱，不加载会话或联网发现', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'offline-catalog-'));
+  const agentDir = join(root, 'agent');
+  const empty = join(root, 'temporary');
+  const cwd = join(root, 'project');
+  const config = join(cwd, '.omp', 'config.yml');
+  let hits = 0;
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
+    hits++;
+    return Response.json({ data: [] });
+  } });
+  async function read(scope: string): Promise<OfflineCatalog> {
+    const child = Bun.spawn([...program, '--model-catalog', agentDir], { cwd: scope, stdout: 'pipe', stderr: 'pipe' });
+    const [stdout, stderr, exit] = await Promise.all([
+      new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+    ]);
+    expect(exit, stderr).toBe(0);
+    return JSON.parse(stdout);
+  }
+  try {
+    await Promise.all([mkdir(agentDir), mkdir(empty), mkdir(join(cwd, '.omp'), { recursive: true })]);
+    await writeFile(join(agentDir, 'config.yml'), 'magicKeywords:\n  jevify: false\n');
+    await writeFile(join(agentDir, 'models.yml'), Bun.YAML.stringify({ providers: {
+      'local-discovery': { auth: 'none', api: 'openai-completions', baseUrl: `${server.url.origin}/v1`,
+        discovery: { type: 'openai-models-list' } },
+      'local-static': { auth: 'none', api: 'openai-completions', baseUrl: `${server.url.origin}/v1`,
+        models: [{ id: 'local-chat' }] },
+    } }));
+    await writeFile(config, 'magicKeywords:\n  workflow: false\n');
+    const catalog = await read(cwd);
+    expect(catalog.models).toContainEqual(expect.objectContaining({ provider: 'local-static', id: 'local-chat' }));
+    expect(catalog.magicKeywords).toEqual([
+      { word: 'ultrathink', hue: [0, 330] }, { word: 'chillax', hue: [180, 235], lightness: [62, 45] },
+      { word: 'orchestrate', hue: [150, 280] },
+    ]);
+    expect((await read(empty)).magicKeywords).toContainEqual({ word: 'workflowz', hue: [30, 150] });
+    await writeFile(config, 'magicKeywords:\n  enabled: false\n');
+    expect((await read(cwd)).magicKeywords).toEqual([]);
+    expect((await readdir(agentDir)).includes('sessions')).toBe(false);
+    expect(hits).toBe(0);
+  } finally {
+    await server.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+}, 15000);
 
 test('独立配置管道拒绝聊天命令、错配答复和重复登录，跨进程只复用同一根的凭据', async () => {
   const root = await mkdtemp(join(tmpdir(), 'provider-pipe-'));
@@ -117,12 +163,15 @@ test('实际 Worker 导入授权插件的 SDK 依赖，登录与会话请求使�
     const extensions = join(cwd, '.omp', 'extensions');
     await mkdir(extensions, { recursive: true });
     await mkdir(agentDir);
+    await writeFile(join(cwd, '.omp', 'config.yml'), 'magicKeywords:\n  workflow: false\n');
+    const expectedWords = ['ultrathink', 'chillax', 'orchestrate', 'jevify'];
     await writeFile(join(cwd, 'endpoint'), `${server.url.origin}/v1`);
     await copyFile(resolve(import.meta.dir, '../../../worker/src/adapter/fixtures/desktop-provider.mjs'), join(extensions, 'provider.ts'));
     const scan = await start(true);
     const paths: string[] = [];
     try {
       const catalog = await scan.client.call<ProviderCatalog>('providers.catalog', { paths });
+      expect(catalog.magicKeywords.map(keyword => keyword.word)).toEqual(expectedWords);
       expect(await Bun.file(marker).exists()).toBe(false);
       const candidate = catalog.plugins.find(entry => entry.path.endsWith('provider.ts'));
       expect(candidate?.trusted).toBe(false);
@@ -131,6 +180,7 @@ test('实际 Worker 导入授权插件的 SDK 依赖，登录与会话请求使�
     const settings = await start(true);
     try {
       const catalog = await settings.client.call<ProviderCatalog>('providers.catalog', { paths });
+      expect(catalog.magicKeywords.map(keyword => keyword.word)).toEqual(expectedWords);
       expect(catalog.brands.some(group => group.entries.some(entry => entry.id === id))).toBe(true);
       const operation = randomUUID();
       let step = await settings.client.call<PrivateProviderStep>('providers.login', { operation, id });

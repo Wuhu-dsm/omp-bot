@@ -1,0 +1,63 @@
+/* 像现有选单一样贴靠输入器；主题只来自工作台色板。 */
+.cp-editor:has(.input-actions) { position: relative; }
+.input-actions {
+  position: absolute;
+  z-index: 12;
+  inset-inline-start: 0;
+  inset-block-end: calc(100% + 8px);
+  inline-size: min(100%, 37rem);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-block-size: min(22rem, 44dvh);
+  overflow: hidden;
+  color: var(--ink-primary);
+  background: var(--surface-popover);
+  border: 1px solid var(--border-popover);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  font: 400 var(--text-sm)/1.45 var(--font-sans);
+  text-shadow: none;
+}
+.input-actions > header, .input-actions > footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 11px;
+  color: var(--ink-secondary);
+}
+.input-actions > header { border-block-end: 1px solid var(--border-hairline); }
+.input-actions > header > span { display: flex; align-items: center; gap: 7px; color: var(--ink-primary); font-weight: 600; }
+.input-actions > header > span > svg { color: var(--prism-violet); }
+.input-actions > footer { flex-wrap: wrap; justify-content: flex-start; border-block-start: 1px solid var(--border-hairline); }
+.input-actions > footer kbd { font: inherit; color: var(--ink-primary); }
+.input-actions-list { overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+.input-actions-list:empty { display: none; }
+.input-actions:has(.input-actions-list:empty) { grid-template-rows: auto auto; }
+.input-actions [role=option] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  min-block-size: 34px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.input-actions [role=option]:hover { background: var(--surface-hover); }
+.input-actions [role=option][aria-selected=true] {
+  background: color-mix(in srgb, var(--prism-violet) 15%, var(--surface-popover));
+  box-shadow: inset 2px 0 var(--prism-violet);
+}
+.input-action-id, .input-action-path { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.input-action-id { font-weight: 600; }
+.input-action-id small { margin-inline-start: 6px; font-family: inherit; font-weight: 400; }
+.input-action-label { min-inline-size: 0; overflow-wrap: anywhere; }
+.input-action-tags { margin-inline-start: auto; flex: none; display: flex; gap: 4px; }
+.input-action-tags small { border-radius: 4px; padding-inline: 4px; background: var(--surface-hover); }
+.input-actions small { color: var(--ink-secondary); }
+.input-actions-list svg { flex: none; color: var(--ink-secondary); }
+@media (max-width: 575px) {
+  .input-actions [role=option][data-slash-name] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+  .input-action-label { grid-row: 2; }
+  .input-action-tags { grid-column: 2; grid-row: 1; }
+}

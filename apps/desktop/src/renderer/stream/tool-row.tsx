@@ -11,6 +11,8 @@ import { FileMark } from './file-mark';
 import { ToolOutput } from './tool-output';
 import { openFilePreview } from './preview-origin';
 import { ReadRow } from './read-row';
+import { ComputerRecord } from './computer-record';
+import { isSpecialized, SpecializedRecord } from './specialized';
 import { ToolTarget } from './tool-target';
 import './tool-row.css';
 
@@ -146,6 +148,8 @@ export const ToolRow = memo(function ToolRow(props: Props) {
     data-state={status} aria-busy={status === 'running'} inert={!visible}>
     {info.name === 'generate_image' ? <ImageRow tool={tool} status={status} />
       : info.name === 'read' ? <ReadRow chatId={chatId} tool={tool} status={status} shortName={shortName} />
+      : isSpecialized(tool) ? <SpecializedRecord {...props} status={status} />
       : <OperationRow {...props} info={info} status={status} />}
+    {info.name === 'eval' && (tool.computer?.length || tool.evalImages?.length) ? <ComputerRecord {...props} /> : null}
   </div>;
 });

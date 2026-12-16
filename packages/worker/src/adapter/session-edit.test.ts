@@ -9,7 +9,8 @@ import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { parseSessionEntries } from "@oh-my-pi/pi-coding-agent/session/session-loader";
 import { resolveSessionLeafId, type SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { DESKTOP_TURN, type EventBody, type RecordedTurn } from "@omp-bot/protocol";
-import { branchSession } from "./desktop-history.ts";
+import { branchSession, DesktopRecording } from "./desktop-history.ts";
+import { JobHistory } from "./job-history.ts";
 import { OmpSdkAdapter } from "./sdk-adapter.ts";
 import { EditResultUnknown } from "./sdk-types.ts";
 import { openDesktopSession } from "./session-bootstrap.ts";
@@ -240,6 +241,42 @@ describe("Worker 同文件改发", () => {
       await adapter.dispose();
       await server.stop(true);
     }
+  }));
+
+  it("委派回执保留来源与头像，敏感输入不落盘，跨轮消息独立追记", () => inWorkerProcess("委派回执", async root => {
+    const { session } = await openDesktopSession({ cwd: root, agentDir: root,
+      onUiRequest: async () => ({ cancelled: true }), onEvent: () => {},
+    }, { ephemeral: false });
+    const history = new JobHistory(session);
+    const manager = session.sessionManager;
+    const file = manager.getSessionFile()!;
+    try {
+      history.begin(true);
+      const capture = new DesktopRecording(session, 1, "always-ask-cached", undefined, "t1");
+      const origin = { turnId: "t1", agentId: "a", name: "审阅" };
+      const start = { ...origin, at: 1, id: "a1", kind: "start", batchId: "b1", avatar: 9, canControl: true } as const;
+      const anchor = manager.appendMessage(user("委派"));
+      capture.observe({ type: "subagent", subagent: start });
+      capture.answered({ method: "confirm", meta: { subagent: origin, toolCallId: "call" } },
+        { cancelled: false, receipt: [{ title: "写入", text: "拒绝", operation: "写入文件" }] });
+      capture.answered({ method: "input", meta: { subagent: origin, secret: true } },
+        { cancelled: false, receipt: [{ title: "密钥", text: "不得记录" }] });
+      manager.appendMessage(assistant("已派发"));
+      capture.observe({ type: "agent_end" });
+      await capture.finish(false, history);
+      manager.appendMessage(user("新轮"));
+      history.appendSubagent({ ...start, id: "a2", at: 5, kind: "finish", status: "done", text: "上一轮已完成" });
+      await history.close();
+      const journal = diskJournal(file).filter(entry => entry.type === "custom");
+      expect(journal).toMatchObject([
+        { customType: DESKTOP_TURN, data: { anchorId: anchor, turnId: "t1", activities: [
+          { after: 0, event: { type: "subagent", subagent: { turnId: "t1", avatar: 9 } } },
+          { after: 0, subagent: origin, toolCallId: "call", rows: [{ title: "写入", text: "拒绝" }] },
+        ] } },
+        { customType: "omp-bot.subagent.v1", data: { turnId: "t1", id: "a2", text: "上一轮已完成" } },
+      ]);
+      expect(JSON.stringify(journal)).not.toMatch(/不得记录|canControl/);
+    } finally { await session.dispose(); }
   }));
 
   it("保留插话前已完成的工具与问答；写入前失败恢复旧叶，未知写入不回滚", () => inWorkerProcess("保留插话前", async root => {

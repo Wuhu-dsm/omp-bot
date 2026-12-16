@@ -1,0 +1,191 @@
+/** 输入上方的一行附件：用实际视口翻页，不把发送控件卷入滚动。 */
+import { Check, ChevronLeft, ChevronRight, ClipboardCopy, File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet,
+  FileText, FileVideo, Folder, Plus, X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { ClipboardEvent, KeyboardEvent } from 'react';
+import type { ComposerAsset, InputFile } from '../../../shared/input';
+import { DropdownMenu, Tooltip } from '../../components/ui';
+import { attachmentPage } from './layout';
+
+export type PasteAsset = Extract<ComposerAsset, { kind: 'paste' }>;
+
+const fileTypes = [
+  { icon: FileText, label: '文档', pattern: /\.(pdf|docx?|md|rtf|txt|odt|pptx?)$/i, tone: 'violet' },
+  { icon: FileSpreadsheet, label: '表格', pattern: /\.(csv|tsv|xlsx?|ods)$/i, tone: 'mint' },
+  { icon: FileArchive, label: '压缩文件', pattern: /\.(zip|7z|rar|tgz|gz|tar)$/i, tone: 'amber' },
+  { icon: FileCode, label: '代码或配置', pattern: /\.(json|ya?ml|toml|[cm]?[jt]sx?|css|html?|py|rs|go|java|[ch](pp)?|sh|ps1|sql|xml)$/i, tone: 'blue' },
+];
+const media = {
+  image: { icon: FileImage, label: '图片', tone: 'violet' },
+  audio: { icon: FileAudio, label: '音频', tone: 'mint' },
+  video: { icon: FileVideo, label: '视频', tone: 'blue' },
+  folder: { icon: Folder, label: '文件夹 · 路径引用', tone: 'amber' },
+};
+const generic = { icon: File, label: '文件', tone: 'blue' };
+const modes: Record<PasteAsset['mode'], string> = { inline: '保留折叠', xml: '包裹为 XML', file: '保存为会话文件' };
+
+/** 工具栏添加入口不会替代原生文件或目录选择。 */
+export function AddAttachments({ pick, copy }: {
+  /** 打开原生选择框。 */ pick(kind: 'file' | 'folder'): void;
+  /** 附件存在时可明确复制整份草稿。 */ copy?: () => void;
+}) {
+  return <DropdownMenu.Root>
+    <Tooltip text="添加附件">
+      <DropdownMenu.Trigger asChild>
+        <button type="button" id="attachBtn" className="cp-control" aria-label="添加附件"><Plus aria-hidden="true" /></button>
+      </DropdownMenu.Trigger>
+    </Tooltip>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content className="cp-attach-menu" sideOffset={8} collisionPadding={10} align="start">
+        <DropdownMenu.Item onSelect={() => pick('file')}><File size={16} />选择文件</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => pick('folder')}><Folder size={16} />选择文件夹</DropdownMenu.Item>
+        {copy && <><DropdownMenu.Separator /><DropdownMenu.Item onSelect={copy}><ClipboardCopy size={16} />复制草稿和附件</DropdownMenu.Item></>}
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>;
+}
+
+interface RailProps {
+  /** 当前草稿的附件顺序。 */ files: ComposerAsset[];
+  /** 当前主动展开的粘贴卡。 */ menu?: string;
+  /** 切换或关闭指定粘贴卡菜单。 */ showMenu(id: string | undefined): void;
+  /** 预览完整图片或在文件夹中选择。 */ open(file: InputFile, button: HTMLButtonElement): void;
+  /** 按需加载目录选中的图片。 */ image(id: string): Promise<string>;
+  /** 移除单张卡片。 */ remove(id: string): void;
+  /** 选择粘贴内容的交付方式。 */ configure(asset: PasteAsset, mode: PasteAsset['mode']): void;
+  /** 将标准或结构化的折叠正文还原为原始可编辑文本。 */ restore(asset: PasteAsset): void;
+  /** 复制指定卡片或整份草稿。 */ copy(asset?: ComposerAsset): void;
+}
+
+/** 原生触控滚动、键盘翻页与仅在未到边缘时出现的方向键。 */
+export function AttachmentRail(props: RailProps) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const [directions, setDirections] = useState(0);
+
+  function sync() {
+    const element = viewport.current;
+    if (!element) return;
+    const page = attachmentPage(element.scrollLeft, element.clientWidth, element.scrollWidth);
+    if ((page.back === null && document.activeElement === back.current) ||
+        (page.next === null && document.activeElement === next.current)) element.focus({ preventScroll: true });
+    setDirections((page.back !== null ? 1 : 0) | (page.next !== null ? 2 : 0));
+  }
+
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(sync);
+    observer.observe(viewport.current!);
+    observer.observe(track.current!);
+    sync();
+    return () => observer.disconnect();
+  }, []);
+
+  function page(direction: 'back' | 'next' | 'first' | 'last') {
+    const element = viewport.current!;
+    const target = direction === 'first' ? 0 : direction === 'last' ? element.scrollWidth :
+      attachmentPage(element.scrollLeft, element.clientWidth, element.scrollWidth)[direction];
+    if (target !== null) element.scrollTo({ left: target });
+  }
+
+  function navigate(event: KeyboardEvent) {
+    if (event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || event.target !== viewport.current) return;
+    const direction = { ArrowLeft: 'back', ArrowRight: 'next', Home: 'first', End: 'last' } as const;
+    const action = direction[event.key as keyof typeof direction];
+    if (action) { event.preventDefault(); page(action); }
+  }
+
+  function copy(event: ClipboardEvent, asset?: ComposerAsset) {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    props.copy(asset);
+  }
+
+  return <div className="cp-files cp-attach-strip" data-input-attachments>
+    <button ref={back} type="button" hidden={!(directions & 1)} className="cp-attach-page cp-attach-prev"
+      aria-label="上一页附件" onClick={() => page('back')}><ChevronLeft size={17} aria-hidden="true" /></button>
+    <div className="cp-attach-scroll" data-input-attachment-scroll ref={viewport} tabIndex={0} role="region" aria-label="待发送附件"
+      onScroll={sync} onKeyDown={navigate} onCopy={copy}>
+      <div className="cp-attach-track" role="list" ref={track}>
+        {props.files.map((asset, index) => <div className="cp-attach-card" role="listitem" key={asset.id} data-input-asset={asset.kind}
+          data-asset-name={asset.kind === 'paste' ? undefined : asset.name}
+          data-input-mode={asset.kind === 'paste' ? asset.mode : undefined} onCopy={event => copy(event, asset)}>
+          {asset.kind === 'paste' ? <PasteCard asset={asset} {...props} /> : <FileCard file={asset} open={props.open} image={props.image} />}
+          <button className="cp-attach-remove" type="button" data-remove={index}
+            aria-label={asset.kind === 'paste' ? '移除折叠文本' : `移除 ${asset.name}`}
+            onClick={() => props.remove(asset.id)}><X size={13} aria-hidden="true" /></button>
+        </div>)}
+      </div>
+    </div>
+    <button ref={next} type="button" hidden={!(directions & 2)} className="cp-attach-page cp-attach-next"
+      aria-label="下一页附件" onClick={() => page('next')}><ChevronRight size={17} aria-hidden="true" /></button>
+  </div>;
+}
+
+function CardLabel({ name, label }: {
+  /** 卡片主名称。 */ name: string;
+  /** 简短格式或预期投递方式。 */ label: string;
+}) {
+  return <span className="cp-attach-label"><strong>{name}</strong><small>{label}</small></span>;
+}
+
+function FileCard({ file, open, image }: {
+  /** 主进程已准入的文件元数据。 */ file: InputFile;
+  /** 打开图片或目录对话框。 */ open: RailProps['open'];
+  /** 按需加载目录选中的图片。 */ image: RailProps['image'];
+}) {
+  const target = useRef<HTMLButtonElement>(null);
+  const [preview, setPreview] = useState<string>();
+  useLayoutEffect(() => {
+    if (file.kind !== 'image' || file.thumbnail) return;
+    let live = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void image(file.id).then(src => { if (live) setPreview(src); }, () => {});
+    }, { root: target.current?.closest('.cp-attach-scroll') });
+    if (target.current) observer.observe(target.current);
+    return () => { live = false; observer.disconnect(); };
+  }, [file.id, file.kind, file.thumbnail, image]);
+  const info = file.kind === 'file' ? fileTypes.find(type => type.pattern.test(file.name)) ?? generic : media[file.kind];
+  const src = file.thumbnail ?? preview;
+  const bits = file.kind === 'image' && src ? <img src={src} alt="" draggable={false} /> : <>
+    <span className="cp-attach-glyph" data-tone={info.tone}><info.icon size={19} aria-hidden="true" /></span>
+    {file.kind !== 'image' && <CardLabel name={file.name} label={info.label} />}
+  </>;
+  const title = file.displayPath ?? file.name;
+  return file.kind === 'image' || file.kind === 'folder'
+    ? <button ref={target} type="button" className="cp-attach-item" title={title}
+      aria-label={`${file.kind === 'image' ? '预览图片' : '展开文件夹'} ${file.name}`}
+      onClick={event => open(file, event.currentTarget)}>{bits}</button>
+    : <div className="cp-attach-item" title={title}>{bits}</div>;
+}
+
+function PasteCard({ asset, menu, showMenu, configure, restore }: RailProps & {
+  /** 已折叠的原始文本。 */ asset: PasteAsset;
+}) {
+  const restoring = useRef(false);
+  return <DropdownMenu.Root open={menu === asset.id} onOpenChange={open => showMenu(open ? asset.id : undefined)}>
+    <DropdownMenu.Trigger asChild>
+      <button type="button" className="cp-attach-item" aria-label="粘贴文本，选择处理方式">
+        <span className="cp-attach-glyph" data-tone="violet"><FileText size={19} aria-hidden="true" /></span>
+        <CardLabel name="粘贴文本" label={asset.mode === 'inline' ? '已折叠' : modes[asset.mode]} />
+      </button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content className="cp-attach-menu" data-input-paste-menu sideOffset={8} collisionPadding={10} align="start"
+        onCloseAutoFocus={event => {
+          if (restoring.current) { event.preventDefault(); restoring.current = false; }
+        }}>
+        {(['inline', 'xml', 'file'] as const).map(mode => <DropdownMenu.Item key={mode} onSelect={() => configure(asset, mode)}>
+          {mode === asset.mode ? <Check size={16} aria-hidden="true" /> : <span className="cp-attach-indent" />}{modes[mode]}
+        </DropdownMenu.Item>)}
+        <DropdownMenu.Item onSelect={() => { restoring.current = true; restore(asset); }}>还原为可编辑文本</DropdownMenu.Item>
+        <DropdownMenu.Separator /><DropdownMenu.Item>取消</DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>;
+}

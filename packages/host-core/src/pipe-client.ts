@@ -3,6 +3,7 @@ import * as net from "node:net";
 import {
   FrameDecoder,
   M2_S15_REQUIRED_CAPABILITIES,
+  M2_S2_REQUIRED_CAPABILITIES,
   PROTOCOL_VERSION,
   encodeFrame,
   type AcceptedBody,
@@ -39,6 +40,8 @@ export interface PipeClientCallbacks {
   runtimeEpoch: number;
   /** 是否按 M2-S1.5 候选契约核对握手与后续帧。 */
   requireS15?: boolean;
+  /** 新工作台还要求委派控制能力。 */
+  requireS2?: boolean;
   /** 收到实时会话事件时的回调。 */
   onEvent: (event: EventBody) => void;
   /** 收到双向 UI 请求时的回调。 */
@@ -252,8 +255,9 @@ export class WorkerPipeClient {
       this.onHandshakeFrame = (frame) => {
         cleanup();
         const ack = frame.body as Partial<HelloAckBody> | null;
-        const candidate = this.callbacks.requireS15;
-        const missing = candidate ? M2_S15_REQUIRED_CAPABILITIES.filter(
+        const candidate = this.callbacks.requireS15 || this.callbacks.requireS2;
+        const required = this.callbacks.requireS2 ? M2_S2_REQUIRED_CAPABILITIES : M2_S15_REQUIRED_CAPABILITIES;
+        const missing = candidate ? required.filter(
           (command) => !Array.isArray(ack?.capabilities) || !ack.capabilities.includes(command),
         ) : [];
         let mismatch: string | undefined;

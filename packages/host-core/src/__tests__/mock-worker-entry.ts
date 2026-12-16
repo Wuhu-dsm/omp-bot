@@ -7,6 +7,7 @@ import {
   FrameDecoder,
   M1_WORKER_CAPABILITIES,
   M2_S15_REQUIRED_CAPABILITIES,
+  M2_S2_REQUIRED_CAPABILITIES,
   PROTOCOL_VERSION,
   encodeFrame,
   type DecodedFrame,
@@ -54,6 +55,8 @@ async function main(): Promise<void> {
   let seq = 0;
   let sleepMode = "";
   let cancelled = false;
+  let serviceRunning = true;
+  let computerEnabled = false;
   let trustedProviders: string[] = [];
   let modelVersion = 1;
   const job = (): SessionJobItem => ({
@@ -107,7 +110,8 @@ async function main(): Promise<void> {
           }
           authed = true;
           activeSocket = socket;
-          const caps = s15 ? M2_S15_REQUIRED_CAPABILITIES : M1_WORKER_CAPABILITIES;
+          const caps = map.get("--require-s2") === "true" && mockCase === "children" ? M2_S2_REQUIRED_CAPABILITIES
+            : s15 ? M2_S15_REQUIRED_CAPABILITIES : M1_WORKER_CAPABILITIES;
           send("hello_ack", {
             protocolVersion: mockCase === "wrong-protocol" ? PROTOCOL_VERSION - 1 : PROTOCOL_VERSION,
             runtimeEpoch: mockCase === "wrong-runtime" ? epoch - 1 : epoch,
@@ -153,6 +157,7 @@ async function main(): Promise<void> {
             }
             initialized = true;
             trustedProviders = params.trustedProviders ?? [];
+            computerEnabled = params.computer?.enabled === true;
             preview = undefined;
             sessionId = "mock-sess";
             sessionInstanceId = crypto.randomUUID();
@@ -173,6 +178,10 @@ async function main(): Promise<void> {
             }
           };
           void init();
+        } else if (req.command === "session.control_subagent") {
+          const found = req.params?.agentId === "target" && req.params.turnId === "current";
+          if (found) send("event", { type: "ui_cancelled", requestId: "target" });
+          ok(found);
         } else if (req.command === "session.prompt") {
           const msg = String(req.params?.message ?? "");
           if (msg.startsWith("SLEEP:")) {
@@ -192,6 +201,15 @@ async function main(): Promise<void> {
                 services = { known: true, starting: 0, heldLeases: 0 };
                 send("event", { type: "services_changed", services });
               });
+            }
+          } else if (msg === "CHILDREN") {
+            send("event", { type: "agent_start" });
+            pendingUi.set("sibling", result => {
+              send("event", { type: "agent_end" });
+              ok({ completed: result.cancelled });
+            });
+            for (const agentId of ["target", "sibling"]) {
+              send("ui_request", { method: "confirm", meta: { subagent: { agentId, name: "同名", turnId: "current" } } }, agentId);
             }
           } else if (msg === "TRIGGER_UI") {
             const uiReqId = `ui-${crypto.randomUUID().slice(0, 8)}`;
@@ -222,10 +240,25 @@ async function main(): Promise<void> {
             initialized, sessionId, sessionFile, provider: "mock", modelId: "mock-1",
             isStreaming, eventCount: seq, ...(s15 ? { sessionInstanceId, jobs, services } : {}),
           });
+        } else if (req.command === "session.set_computer") {
+          computerEnabled = req.params?.enabled === true;
+          ok(undefined);
         } else if (req.command === "session.get_capabilities") {
           ok({ status: initialized ? "ready" : "uninitialized", sessionId, sessionInstanceId,
             policyVersion: "m2-s1.5.v1", ompVersion: "19.6.1", provider: "mock", modelId: "mock-1",
-            capabilities: [], denials: [] });
+            capabilities: computerEnabled ? [{ name: "computer", surface: "eval_prelude", source: "builtin",
+              enabled: true, advertised: "advertised" }] : [], denials: [] });
+        } else if (req.command === "session.list_services") {
+          ok({ status: "ready", items: serviceRunning ? [{
+            id: "build-1", project: cwd, name: "监听构建", leases: 2, generation: "g1", status: "running", canStop: true,
+          }] : [] });
+        } else if (req.command === "session.stop_service") {
+          const item = req.params?.item as { leases: number; id: string };
+          if (!serviceRunning || item?.id !== "build-1" || item.leases !== 2) ok({ outcome: "changed" });
+          else {
+            serviceRunning = false;
+            ok({ outcome: "stopped" });
+          }
         } else if (req.command === "session.list_jobs") {
           ok({ status: initialized ? "ready" : "uninitialized", sessionInstanceId,
             running: initialized ? [job()] : [], recent: [], summary: jobs });

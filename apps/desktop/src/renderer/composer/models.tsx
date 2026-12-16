@@ -24,6 +24,8 @@ interface ModelPickerProps {
 /** 先进入等级设置，由当前模型一行进入同锚点的模型目录。 */
 export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
   const models = useWorkbench((state) => state.models);
+  const loading = useWorkbench(state => state.loadingModels && !state.models.length);
+  const placeholder = loading ? '正在读取模型' : models.length ? '请重新选择模型' : '无可用模型';
   const [list, showList] = useState(false);
   const current = useRef<HTMLButtonElement>(null);
   const focusCurrent = useRef(false);
@@ -40,11 +42,12 @@ export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
     focusCurrent.current = true;
     showList(false);
   };
-  return <Picker id="modelTrigger" label="选择模型与思考等级" hint={model ? `${model.provider} · ${model.name}` : '尚无可用模型'}
+  return <Picker id="modelTrigger" label="选择模型与思考等级" hint={model ? `${model.provider} · ${model.name}` : placeholder}
+    triggerProps={{ disabled: loading }}
     kind="models" menus={menus} className={list ? 'is-list' : undefined} onOpen={() => showList(false)}
     onEscape={(event) => { if (list) { event.preventDefault(); back(); } }}
     trigger={<>
-      {model && <Mark model={model} />}<span className="cp-label">{model?.name ?? (models.length ? '请重新选择模型' : '无可用模型')}</span>
+      {model && <Mark model={model} />}<span className="cp-label">{model?.name ?? placeholder}</span>
       {detail && <span className="cp-detail">{detail}</span>}<Down />
     </>}>
     {close => <>{list ? <ModelList models={models} current={id} back={back} choose={(next) => {

@@ -1,9 +1,11 @@
 import type {
+  ComputerPreferences,
   ContextPreviewPage,
   EventBody,
   ModelSummary,
   RuntimeSleepIfIdleParams,
   RuntimeSleepIfIdleResult,
+  ServiceDirectory, ServiceItem, ServiceStopResult,
   SessionCancelJobParams,
   SessionCancelJobResult,
   SessionCapabilitiesSnapshot,
@@ -14,6 +16,7 @@ import type {
   SessionListJobsParams,
   SessionPromptParams,
   SessionStateSnapshot,
+  SubagentCommand,
   UiRequestBody,
   UiResponseBody,
 } from "@omp-bot/protocol";
@@ -33,6 +36,8 @@ export interface AdapterConfig {
   agentDir?: string;
   /** 仅在宿主明确要求整组新能力时启用候选策略。 */
   requireS15?: boolean;
+  /** 成对启用桌面委派策略、树事件和定向控制。 */
+  requireS2?: boolean;
   /** 事件推送回调。 */
   onEvent: (event: EventBody) => void;
   /** 双向 UI 交互请求回调。 */
@@ -47,6 +52,8 @@ export interface SdkSessionController {
   prompt(params: SessionPromptParams): Promise<boolean>;
   /** 中断当前回复，返回是否有运行被中断。 */
   abort(): Promise<boolean>;
+  /** 只操作当前主轮中仍可控的本地实例。 */
+  controlSubagent(command: SubagentCommand): Promise<boolean>;
   /** 获取当前会话状态快照（含可选作业与命名服务摘要）。 */
   getState(): SessionStateSnapshot;
   /** 返回当前可用的模型摘要列表。 */
@@ -60,9 +67,15 @@ export interface SdkSessionController {
   /** 只读获取当前会话运行中及最近结束的后台作业列表（不消费结果、不续期）。 */
   listJobs(params?: SessionListJobsParams): SessionJobsListResult;
   /** 按作业引用按需查询单条作业详情（脱敏、有上限、不授予文件访问权）。 */
-  inspectJob(params: SessionInspectJobParams): SessionJobInspectionResult;
+  inspectJob(params: SessionInspectJobParams): Promise<SessionJobInspectionResult>;
   /** 在当前所有者范围内取消单条后台作业（受理不等于进程已退出）。 */
   cancelJob(params: SessionCancelJobParams): SessionCancelJobResult;
+  /** 同步桌面用户设定的电脑能力与前台接管策略。 */
+  setComputer(value: ComputerPreferences): Promise<void>;
+  /** 只读查询当前项目的服务与租约。 */
+  listProjectServices(): Promise<ServiceDirectory>;
+  /** 再次核对当前租约、代次和预期影响。 */
+  stopProjectService(item: ServiceItem): Promise<ServiceStopResult>;
   /** 在 Worker 内完成最终空闲判定并决定是否进入条件停机。 */
   trySleepIfIdle(params?: RuntimeSleepIfIdleParams): Promise<RuntimeSleepIfIdleResult>;
   /** 释放底层会话与相关后台资源。 */

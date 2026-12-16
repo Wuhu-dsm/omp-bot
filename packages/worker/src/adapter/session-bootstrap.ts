@@ -9,8 +9,10 @@ import { EPHEMERAL_MODEL_CHANGE_ROLE } from "@oh-my-pi/pi-coding-agent/session/s
 import { modelKind } from "@oh-my-pi/pi-catalog/types";
 import { getAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
-import { cfgAsyncWidgets, cfgLaunchEnabled, cfgSpeechgenEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { cfgAsyncWidgets, cfgDevAutoqa, cfgLaunchEnabled, cfgSpeechgenEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { cfgMemoryBackend } from "@oh-my-pi/pi-coding-agent/memory-backend/settings";
+import { cfgEvalToolsEnabled } from "@oh-my-pi/pi-coding-agent/eval/settings";
+import { cfgTaskIsolationEnabled, cfgTaskSpeculativeLaunch } from "@oh-my-pi/pi-coding-agent/task/settings";
 import type { SessionInitParams, SessionStateSnapshot } from "@omp-bot/protocol";
 import { authorizeArchive } from "./archive-scope.ts";
 import { branchSession } from "./desktop-history.ts";
@@ -18,6 +20,7 @@ import { openExistingSession } from "./session-entry-target.ts";
 import { desktopImageTool } from "./image-generation.ts";
 import { createDesktopModelRegistry } from "./model-options.ts";
 import { SessionModelRegistry } from "./session-models.ts";
+import { bindNativeJobs } from "./native-jobs.ts";
 import { registerProviderExtensions } from "./provider-extensions.ts";
 import type { AdapterConfig } from "./sdk-types.ts";
 import { SessionToolPolicy } from "./session-tools.ts";
@@ -38,7 +41,8 @@ function limitPython(settings: Settings, cwd: string): boolean {
 
 /** 只解析目标供应商，不以其他模型静默替代用户选择。 */
 export async function openDesktopSession(config: AdapterConfig, params: SessionInitParams) {
-  const { cwd, agentDir, requireS15 = false } = config;
+  const { cwd, agentDir, requireS2 = false } = config;
+  const requireS15 = requireS2 || config.requireS15 === true;
   process.env.PI_NO_PTY = "1";
   process.env.PI_NOTIFICATIONS = "off";
   const defaults = await Settings.init({ cwd, agentDir });
@@ -47,7 +51,7 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
   if (params.trustedProviders?.length) {
     await registerProviderExtensions(modelRegistry, settings, cwd, agentDir ?? getAgentDir(), params.trustedProviders);
   }
-  const deferRefresh = params.deferProviderRefresh !== false;
+  const deferRefresh = params.localOnly || params.deferProviderRefresh !== false;
   await modelRegistry.refresh(deferRefresh ? "offline" : "online-if-uncached");
   const { provider, modelId } = params;
   const restoring = !!(params.sessionPath || (params.ephemeral === false && params.fork));
@@ -56,7 +60,7 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
   let unavailableSelector: string | undefined;
   if (provider && modelId) {
     let candidate = modelRegistry.find(provider, modelId);
-    if (!candidate && deferRefresh) {
+    if (!candidate && deferRefresh && !params.localOnly) {
       await modelRegistry.refreshProvider(provider, "online-if-uncached");
       candidate = modelRegistry.find(provider, modelId);
     }
@@ -89,7 +93,7 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
         isLiteralModelId: (provider, id) => modelRegistry.find(provider, id) !== undefined,
       });
       if (parsed) {
-        const discoverable = deferRefresh && modelRegistry.getDiscoveryProviderId(parsed.provider);
+        const discoverable = !params.localOnly && deferRefresh && modelRegistry.getDiscoveryProviderId(parsed.provider);
         if (discoverable) await modelRegistry.refreshProvider(discoverable, "online-if-uncached");
         if (!discoverable || !resolveSessionModelSelector(modelRegistry, entry.model)) {
           unavailableModel = { provider: parsed.provider, modelId: parsed.id };
@@ -100,13 +104,19 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
   }
   cfgTitleRefreshOnReplan.override(settings, false);
   cfgTitleRefreshAfterPrompts.override(settings, 0);
-  cfgAsyncWidgets.override(settings, false);
+  if (!requireS2) cfgAsyncWidgets.override(settings, false);
   cfgMemoryBackend.override(settings, "off");
   cfgSpeechgenEnabled.override(settings, false);
   if (!requireS15) cfgLaunchEnabled.override(settings, false);
   const missingPython = requireS15 && limitPython(settings, cwd);
   const archive = requireS15 && await authorizeArchive(agentDir, settings);
-  const toolPolicy = new SessionToolPolicy(settings, requireS15, archive, missingPython);
+  if (requireS2) {
+    cfgDevAutoqa.override(settings, false);
+    cfgEvalToolsEnabled.override(settings, false);
+    cfgTaskIsolationEnabled.override(settings, false);
+    cfgTaskSpeculativeLaunch.override(settings, false);
+  }
+  const toolPolicy = new SessionToolPolicy(settings, requireS15, archive, missingPython, requireS2 ? cwd : undefined, params.computer);
   const created = await createAgentSession({
     cwd, agentDir, settings, authStorage: modelRegistry.authStorage, modelRegistry, model: selectedModel, sessionManager,
     // SDK 不对未命中的显式选择填入首个可用模型；由适配器保留旧选择并拦住请求。
@@ -114,9 +124,10 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
     autoTitle: !params.sessionPath && !params.fork,
     get appendSystemPrompt() { return toolPolicy.appendPrompt(params.appendSystemPrompt); },
     hasUI: true, enableMCP: false, restrictToolNames: true, disableExtensionDiscovery: true,
-    spawns: "", backgroundLifecycle: "externalHost", waitShellJobs: requireS15, timedPromotion: true,
+    backgroundLifecycle: "externalHost", waitShellJobs: requireS15, timedPromotion: true,
     ...toolPolicy.options(desktopImageTool(settings)),
-    ...(archive && { allowedEvalPreludes: ["archive"] }),
+    // SDK 每次从原对象读取准入名单，运行中撤权不重建会话。
+    get allowedEvalPreludes() { return toolPolicy.evalPreludes; },
     autoApprove: false, disableModelFallback: true, disableServerSideFallback: true, cacheWarming: "off",
   });
   const { session } = created;
@@ -124,6 +135,7 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
     await session.dispose();
     throw new Error(`无法启用指定模型：${provider}/${modelId}`);
   }
-  if (deferRefresh) modelRegistry.refreshInBackground("online-if-uncached");
+  if (requireS2) bindNativeJobs(session);
+  if (deferRefresh && !params.localOnly) modelRegistry.refreshInBackground("online-if-uncached");
   return { created, session, modelRegistry, toolPolicy, sessionManager, migratedUsers, unavailableModel };
 }

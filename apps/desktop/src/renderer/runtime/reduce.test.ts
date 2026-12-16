@@ -298,6 +298,59 @@ test('冷读保留无正文工具用量和中止状态，不把断连时的提�
   expect(turns.map(turn => turn.error)).toEqual(['已停止', '模型请求失败', '未收到回复']);
 });
 
+test('专业卡片与电脑操作只记录对应工具的真实结果；停止保留操作证据，冷读不再次执行', () => {
+  const evalImages = [{ ref: 'screen', mimeType: 'image/png' }];
+  const pending = [{ id: 1, action: 'screenshot', status: 'running', started: 2 }] as const;
+  const computer = [{ ...pending[0], status: 'complete', ended: 3, images: evalImages }];
+  const presentation = { kind: 'todo', total: 1, completed: 1, items: [{ text: '结束', state: 'completed', phase: '验收' }] };
+  const events = [
+    { type: 'tool_start', toolName: 'eval', toolCallId: 'e' },
+    { type: 'tool_start', toolName: 'todo', toolCallId: 't' },
+    { type: 'tool_update', toolName: 'eval', toolCallId: 'e', payload: { computer: pending } },
+    { type: 'tool_end', toolName: 'todo', toolCallId: 't', payload: { presentation } },
+    { type: 'tool_end', toolName: 'eval', toolCallId: 'e', payload: { computer, evalImages } },
+  ] as const;
+  const partial = reduceEvents(first, events.slice(0, 3), 2);
+  expect(partial.blocks[0]).toMatchObject({ tool: { computer: pending } });
+  const live = reduceEvents(partial, events.slice(3), 4);
+  const [cold] = historyTurns([{ role: 'user', text: '查看截图', messageCount: 1, recording: {
+    anchorId: 'u', started: 1, ended: 5, activities: events.filter(e => e.type !== 'tool_update').map(event => ({ at: 2, after: 0, event })),
+  } }]);
+  for (const turn of [live, cold]) {
+    expect(turn.blocks).toMatchObject([{ tool: { computer, evalImages } }, { tool: { presentation } }]);
+    expect(turn.blocks[1]).not.toHaveProperty('tool.evalImages');
+  }
+  const stopped = reduceEvents(partial, [{ ...events[4], isError: true, payload: { computer: [{ ...pending[0], status: 'stopped' }] } }], 4);
+  expect(stopped.blocks[0]).toMatchObject({ tool: { status: 'error', computer: [{ status: 'stopped' }] } });
+  expect(stopped.blocks[0]).not.toHaveProperty('tool.evalImages');
+});
+
+test('同一批编辑的多份可核验差异在冷热态保持顺序，不混入失败调用', () => {
+  const snapshots = ['a', 'b'].map(path => ({ path, before: '旧', text: '新' }));
+  const open = { type: 'tool_start', toolName: 'edit', toolCallId: 'e', payload: {} } as const;
+  const end = { ...open, type: 'tool_end', payload: { snapshots } } as const;
+  const [turn] = historyTurns([{ role: 'user', text: '批量修改', messageCount: 1,
+    recording: { anchorId: 'u', started: 4, ended: 8, activities: [
+      { after: 0, at: 5, event: open }, { after: 0, at: 7, event: end },
+    ] } }]);
+  const live = reduceEvents(first, [open, end], 7);
+  expect(turn.blocks).toMatchObject([{ kind: 'tool', tool: { snapshots, status: 'success' } }]);
+  expect(live.blocks).toMatchObject([{ kind: 'tool', tool: { snapshots, status: 'success' } }]);
+  expect(reduceEvents(first, [open, { ...end, isError: true }], 7).blocks[0]).not.toHaveProperty('tool.snapshots');
+});
+
+test('完整结算、未结算的历史分别保留后台作业证据，不借用相邻轮次的终态', () => {
+  const job = { anchorId: 'u', jobId: 'watch', generation: 1, type: 'bash', origin: 'shellChild', label: '检查',
+    startedAt: 1, endedAt: 4, status: 'completed', exitCode: 0 } as const;
+  const turns = historyTurns([
+    { role: 'user', text: '第一轮', recording: { anchorId: 'u', started: 1, ended: 5, activities: [], jobs: [job] }, messageCount: 2 },
+    { role: 'assistant', text: '结束' },
+    { role: 'user', text: '第二轮', jobs: [{ ...job, anchorId: 'v', generation: 2, status: 'failed', exitCode: 3 }] },
+    { role: 'user', text: '第三轮' },
+  ]);
+  expect(turns.map(t => t.jobs?.map(j => [j.generation, j.exitCode]))).toEqual([[[1, 0]], [[2, 3]], undefined]);
+});
+
 test('冷历史同一次提问的多次模型回复属于同一轮且原文缩进不丢', () => {
   const turns = historyTurns([
     { role: 'user', text: '代码' }, { role: 'assistant', text: '读取后' },

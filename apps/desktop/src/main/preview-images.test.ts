@@ -35,7 +35,8 @@ test('Eval 的多图引用只在收到成功终态的窗口可按需读取，不
   const second = await store(root, gif, 'image/gif');
   const otherWindow = new PreviewImages(root);
   const payload = { evalImages: [first.image, second.image] };
-  const event = { type: 'tool_end', toolName: 'eval', payload } satisfies EventBody;
+  const scope = { session: '本会话', callId: 'eval-call' };
+  const event = { type: 'tool_end', toolName: 'eval', payload, toolCallId: scope.callId } satisfies EventBody;
   for (const rejected of [
     { ...event, type: 'tool_update' as const },
     { ...event, isError: true },
@@ -43,14 +44,17 @@ test('Eval 的多图引用只在收到成功终态的窗口可按需读取，不
     { ...event, toolName: 'generate_image' },
     { ...event, payload: { ...payload, denied: true } },
     { ...event, payload: { image: first.image, generatedImages: [second.image] } },
-  ]) window.record(rejected);
-  expect(await window.load(first.image.ref)).toBeNull();
-  expect(await window.load(second.image.ref)).toBeNull();
-  window.record(event);
+  ]) window.record(rejected, scope.session);
+  expect(await window.load(first.image.ref, scope)).toBeNull();
+  expect(await window.load(second.image.ref, scope)).toBeNull();
+  window.record(event, scope.session);
   for (const { image } of [first, second]) {
     const bytes = image.mimeType === 'image/png' ? png : gif;
-    expect(await window.load(image.ref)).toBe(`data:${image.mimeType};base64,${bytes.toString('base64')}`);
-    expect(await otherWindow.load(image.ref)).toBeNull();
+    expect(await window.load(image.ref, scope)).toBe(`data:${image.mimeType};base64,${bytes.toString('base64')}`);
+    expect(await window.load(image.ref)).toBeNull();
+    expect(await window.load(image.ref, { ...scope, session: '别的会话' })).toBeNull();
+    expect(await window.load(image.ref, { ...scope, callId: '别的调用' })).toBeNull();
+    expect(await otherWindow.load(image.ref, scope)).toBeNull();
     await expect(window.save(image.ref, mustNotChoose)).rejects.toThrow('无权');
   }
 }));

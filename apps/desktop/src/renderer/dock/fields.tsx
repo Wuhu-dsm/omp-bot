@@ -1,10 +1,11 @@
 /** 只从隔离模板读取字段元数据，然后用 React 重建白名单控件。 */
 import { MessageSquare, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import type { Request } from '../model';
 import { useWorkbench } from '../store';
 import type { Reply } from './controls';
+import { secretInput } from './secret-input';
 
 type Value = string | boolean;
 interface Field {
@@ -70,6 +71,11 @@ export function FieldsCard({ request, busy, reply }: FieldsProps) {
   }]);
   const [entries, setEntries] = useState(() => drafts.get(request) ?? Object.fromEntries(fields?.map((field) => [field.name, field.initial]) ?? []));
   const [invalid, setInvalid] = useState<number>();
+  const password = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const input = password.current;
+    return () => { if (input) input.value = ''; };
+  }, [request]);
   const update = (name: string, value: Value) => {
     const next = { ...entries, [name]: value };
     drafts.set(request, next);
@@ -79,6 +85,18 @@ export function FieldsCard({ request, busy, reply }: FieldsProps) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !fields) return;
+    if (secret) {
+      const input = password.current!;
+      const value = input.value;
+      if (!value.trim()) {
+        setInvalid(0);
+        input.focus();
+        return;
+      }
+      input.value = '';
+      reply({ cancelled: false, value }, [{ title, text: '[REDACTED]' }]);
+      return;
+    }
     const invalidIndex = fields.findIndex((field) => field.required && (typeof entries[field.name] === 'boolean' ?
       !entries[field.name] : !String(entries[field.name] ?? '').trim()) || field.options !== undefined &&
       Boolean(entries[field.name]) && !field.options.some(([value, , disabled]) => value === entries[field.name] && !disabled));
@@ -90,7 +108,7 @@ export function FieldsCard({ request, busy, reply }: FieldsProps) {
     reply({ cancelled: false, value: body.method === 'form' ? entries : entries.value }, fields.map((field) => {
       const value = entries[field.name];
       const label = field.options?.find(([option]) => option === value)?.[1];
-      return { title: field.label || title, text: secret ? '[REDACTED]' : label ??
+      return { title: field.label || title, text: label ??
         (typeof value === 'boolean' ? value ? '是' : '否' : value || '未作答') };
     }));
   }
@@ -117,14 +135,18 @@ export function FieldsCard({ request, busy, reply }: FieldsProps) {
             {field.options.map(([option, label, disabled], i) => <option key={i} value={option} disabled={disabled}>{label}</option>)}
           </select> : field.type === 'textarea' ?
             <textarea {...attributes} rows={3} spellCheck={false} value={text} placeholder={field.placeholder} onChange={change} /> :
-            <input {...attributes} type={field.type} value={text} placeholder={field.placeholder} onChange={change} />}
+            field.type === 'password' ? <input {...attributes} {...secretInput} ref={password}
+              placeholder={field.placeholder} onChange={() => setInvalid(undefined)} /> :
+              <input {...attributes} type="text" value={text} placeholder={field.placeholder} onChange={change} />}
         </label>;
       })}
     </div> : <p>此表单含有暂不支持的字段，无法提交。</p>}</div>
     <footer>
       <span className="dk-error" role="alert">{invalid !== undefined && `请填写或选择${fields?.[invalid]?.label || '回复内容'}`}</span>
       <button type="button" className="dk-secondary" data-decline disabled={busy} onClick={(event) => {
-        if (event.detail < 2) reply({ cancelled: true }, [{ title, text: '已取消' }]);
+        if (event.detail >= 2) return;
+        if (password.current) password.current.value = '';
+        reply({ cancelled: true }, [{ title, text: '已取消' }]);
       }}>取消</button>
       <button type="submit" className="dk-primary" disabled={busy || !fields} onClick={ignoreDouble}>提交</button>
     </footer>

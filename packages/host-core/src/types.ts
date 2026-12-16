@@ -1,12 +1,15 @@
 import type {
+  ComputerPreferences,
   ContextPreviewPage,
   ContextPreviewQuery,
   EventBody,
   MessageEndPayload,
   HostJobRef,
+  LocalShellFact,
   ModelSummary,
   RecordedJobOutcome,
   RecordedTurn,
+  ServiceDirectory, ServiceItem, ServiceStopResult,
   SessionCancelJobResult,
   SessionCapabilitiesSnapshot,
   SessionInitParams,
@@ -15,6 +18,7 @@ import type {
   SessionListJobsParams,
   SessionPromptParams,
   SessionStateSnapshot,
+  SubagentCommand,
   UiRequestBody,
   UiResponseBody,
 } from "@omp-bot/protocol";
@@ -121,6 +125,8 @@ export interface WorkerLaunchConfig {
   startupTimeoutMs?: number;
   /** 默认要求 M2-S1.5 完整握手能力；仅成对回滚时显式传 false。 */
   requireS15?: boolean;
+  /** 启用桌面委派、定向控制及其依赖的 S1.5 能力。 */
+  requireS2?: boolean;
 }
 
 /** 控制面向外统一推送的事件联合体。 */
@@ -204,8 +210,10 @@ export interface ColdSearchHit {
   snippet: string;
 }
 
-/** 冷态历史正文单条对话记录。 */
+/** 冷态历史中一条对话或独立的本机运行事实。 */
 export interface ColdTranscriptEntry {
+  /** 本地 Bash 的脱敏快照；不当作用户消息或模型工具记录。 */
+  localShell?: LocalShellFact;
   /** 仅在本轮首条用户消息上挂载，普通外部历史没有回看元数据。 */
   recording?: RecordedTurn;
   /** 只有作业证据、没有整轮结算时挂在首条用户消息上。已结算轮沿用 recording.jobs。 */
@@ -223,8 +231,8 @@ export interface ColdTranscriptEntry {
   };
   /** 本轮录制所在活动路径上的 SDK 结算条目 ID。 */
   settlementId?: string;
-  /** 发言角色（user / assistant）。 */
-  role: "user" | "assistant";
+  /** 对话角色或独立的本机运行。 */
+  role: "user" | "assistant" | "localShell";
   /** 提取后的纯文本内容。 */
   text: string;
   /** 只传递已知异常终态，不暴露供应商的原始错误详情。 */
@@ -272,6 +280,8 @@ export interface HostControlFacade {
     /** 是否触发中断。 */
     aborted: boolean;
   }>;
+  /** 仅向既有实例发送，不唤醒或排入下一轮。 */
+  controlSubagent(tabId: string, epoch: number, command: SubagentCommand): Promise<boolean>;
   /** 查询指定 Tab 的实时会话状态。 */
   getSessionState(tabId: string): Promise<SessionStateSnapshot>;
   /** 查询指定 Tab 当前可用模型摘要列表。 */
@@ -291,6 +301,12 @@ export interface HostControlFacade {
   inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;
   /** 按作业引用取消当前所有者范围内的单条后台作业（不拉起 Worker）。 */
   cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult>;
+  /** 更新全部活动实例及后续新建和恢复的会话，不启动额外 Worker。 */
+  setComputer(value: ComputerPreferences): Promise<void>;
+  /** 查询当前纪元持有的项目服务；不激活冷会话。 */
+  listProjectServices(tabId: string, epoch: number): Promise<ServiceDirectory>;
+  /** 按确认时的项目、代次和租约影响复核停止。 */
+  stopProjectService(tabId: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult>;
 
   /** 回复跨 Tab UI 交互请求（校验 F-UI-ORIGIN 归属与 runtimeEpoch）。 */
   respondUi(requestId: string, response: UiResponseBody): boolean;

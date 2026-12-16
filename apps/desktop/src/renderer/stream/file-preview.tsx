@@ -49,7 +49,10 @@ function Directory({ directory, chatId }: {
     <Fragment key={i}>{part}<ChevronRight size={12} aria-hidden="true" /></Fragment>)}</div>;
 }
 
-function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ current: Preview }) {
+function Pane({ current, cover }: {
+  /** 同一会话中显示的快照及模式。 */ current: Preview;
+  /** 已有协作栏时保持两列或覆盖，不压缩两个输入器。 */ cover?: boolean;
+}) {
   const { snapshot: source, chatId, diff } = current;
   const { snapshot, target, file, local } = usePreviewContent(current);
   const inspect = useWorkbench(s => s.inspect);
@@ -65,7 +68,7 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
   }>();
   const panel = useRef<HTMLElement>(null);
   const compact = size > 0 && size < compactWidth;
-  const overlay = expanded || compact;
+  const overlay = expanded || compact || Boolean(cover);
   const width = Math.round(Math.max(minPane, Math.min(requestedWidth ?? size * 0.49, size - minPane)));
   const wrap = wrapPreference ?? (overlay ? size : width) < 540;
   const change = snapshot?.before === undefined ? undefined : snapshotDiff(snapshot);
@@ -91,7 +94,8 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
   // 新版只采用明确的授权路径；旧版只有完整文本快照可沿用原路径，展示名无权打开磁盘。
   const legacyPath = snapshot && !read && !result && !/^[\\/]{2}|:/.test(snapshot.path.replace(/^[a-z]:[\\/]/i, ''))
     ? snapshot.path : undefined;
-  const diskPath = !snapshot?.failed && !snapshot?.generatedSrc ? local ? file && target.path : snapshot?.localPath ?? legacyPath : undefined;
+  const diskPath = !snapshot?.failed && !snapshot?.generatedSrc && !snapshot?.imageSrc
+    ? local ? file && target.path : snapshot?.localPath ?? legacyPath : undefined;
   const diskTarget = diskPath ? diskPath === target.path ? target : { chatId: target.chatId, path: diskPath } : undefined;
   const showTextControls = snapshot && !web && (!result || Boolean(text.trim()));
 
@@ -114,13 +118,14 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
 
   useLayoutEffect(() => {
     const element = panel.current;
-    const layout = element?.parentElement?.querySelector<HTMLElement>('.m2-chat-layout');
-    if (!overlay || !layout || !element) return;
+    const stage = element?.parentElement;
+    if (!overlay || !stage || !element) return;
     // 聚焦内容可直接滚动；聚焦关闭按钮会弹出提示层，截走第一次 Esc。
     if (!element.contains(document.activeElement)) focusPreview(element);
-    layout.inert = true;
-    return () => { layout.inert = false; };
-  }, [overlay]);
+    const surfaces = stage.querySelectorAll<HTMLElement>('.m2-chat-layout, .sa-workspace-drawer, [data-session-overview]');
+    for (const surface of surfaces) surface.inert = true;
+    return () => { for (const surface of surfaces) surface.inert = false; };
+  }, [overlay, cover]);
 
   useEffect(() => {
     const element = panel.current;
@@ -131,8 +136,7 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
   function close() {
     const element = panel.current;
     const stage = element?.parentElement;
-    const layout = stage?.querySelector<HTMLElement>('.m2-chat-layout');
-    if (layout) layout.inert = false;
+    stage?.querySelectorAll<HTMLElement>('.m2-chat-layout, .sa-workspace-drawer, [data-session-overview]').forEach(surface => { surface.inert = false; });
     // 原控件仍挂在对话里时，先归还焦点再移除预览本身。
     if (element) restorePreviewFocus(source, element);
     inspect(undefined);
@@ -193,7 +197,7 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
           </>}
           {local && file && <CopyButton label="复制文件路径" text={() => path} className="tool-icon" kind="path" />}
           {snapshot?.generatedSrc && snapshot.image && <SaveImage reference={snapshot.image.ref} />}
-          <PreviewAction label={expanded ? '恢复分栏' : '展开预览'} action="expand" hidden={compact}
+          <PreviewAction label={expanded ? '恢复分栏' : '展开预览'} action="expand" hidden={compact || cover}
             pressed={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</PreviewAction>
           <PreviewAction label="关闭预览" action="close" onClick={close}><X size={15} /></PreviewAction>
         </div>
@@ -245,7 +249,7 @@ function Pane({ current }: { /** 同一会话中显示的快照及模式。 */ c
 }
 
 /** 右侧预览只订阅活动会话的快照，关闭时释放视图状态。 */
-export function FilePreview() {
+export function FilePreview({ cover }: { /** 多面板并存时使用覆盖模式。 */ cover?: boolean } = {}) {
   const preview = useWorkbench(s => s.preview);
-  return preview && <Pane key={preview.chatId} current={preview} />;
+  return preview && <Pane key={preview.chatId} current={preview} cover={cover} />;
 }

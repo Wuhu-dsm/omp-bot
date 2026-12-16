@@ -4,13 +4,12 @@ import { TextDecoder } from "node:util";
 import { MAX_IMAGE_INPUT_BYTES } from "@oh-my-pi/pi-coding-agent/utils/image-input";
 import { unwrapHashlineHeaderPath } from "@oh-my-pi/pi-coding-agent/tools/hashline-header-path";
 import { resolveToCwd } from "@oh-my-pi/pi-coding-agent/tools/path-utils";
-import type { EditToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/edit";
 import type { ReadToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/read";
 import type { WriteToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/write";
-import type { ReadFacts, ReadRange, ToolEventPayload, ToolSnapshot } from "@omp-bot/protocol";
+import type { ReadFacts, ReadRange, ToolEventPayload } from "@omp-bot/protocol";
 
 /** 为单条协议帧预留余量，避免把大型或二进制文件整个排入管道。 */
-const MAX_SNAPSHOT = 256 * 1024;
+export const MAX_SNAPSHOT = 256 * 1024;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** 同一描述符读取，拒绝非普通文件及读取过程中发生的变更。 */
@@ -127,29 +126,22 @@ export function captureWrite(cwd: string, args: unknown): WriteBaseline | undefi
   return text === undefined ? undefined : { path, text };
 }
 
-/** 优先使用 SDK 的源快照，没有版本证据时不伪造差异。 */
-export function projectSnapshot(name: string, details: unknown, baseline?: WriteBaseline): ToolSnapshot | undefined {
-  if (!details) return undefined;
-  if (name === "edit") {
-    const edit = details as EditToolDetails;
-    if (edit.perFileResults && edit.perFileResults.length !== 1) return undefined;
-    const file = edit.perFileResults?.[0] ?? edit;
-    const { path, newText, oldText, op } = file;
-    if (!path || !isAbsolute(path) || file.snapshotsPruned || ("isError" in file && file.isError)) return undefined;
-    const text = newText ?? (op === "delete" ? "" : undefined);
-    const before = oldText ?? (op === "create" ? "" : undefined);
-    if (text !== undefined && before !== undefined && Buffer.byteLength(text) + Buffer.byteLength(before) <= MAX_SNAPSHOT) {
-      return { path, text, before };
-    }
-  }
-  if (name === "write") {
-    const { resolvedPath, touchesNoFiles } = details as WriteToolDetails;
-    if (!resolvedPath || touchesNoFiles || !isAbsolute(resolvedPath)) return undefined;
-    const text = readText(resolvedPath);
-    if (typeof text !== "string") return undefined;
-    const same = baseline && (process.platform === "win32"
-      ? baseline.path.toLowerCase() === resolvedPath.toLowerCase() : baseline.path === resolvedPath);
-    return { path: resolvedPath, text, before: same ? baseline.text ?? "" : undefined };
-  }
-  return undefined;
+/** Write 核对 SDK 确认的路径及同一次调用的原版，不把其他路径的开始内容移作差异。 */
+export function projectWriteSnapshot(
+  payload: ToolEventPayload, details: unknown, baseline: WriteBaseline | undefined, sanitize: (s: string) => string,
+): void {
+  const { resolvedPath, touchesNoFiles } = details as WriteToolDetails | undefined ?? {};
+  if (!resolvedPath || touchesNoFiles || !isAbsolute(resolvedPath)) return;
+  const text = readText(resolvedPath);
+  if (typeof text !== "string") return;
+  const before = baseline && (process.platform === "win32"
+    ? baseline.path.toLowerCase() === resolvedPath.toLowerCase() : baseline.path === resolvedPath)
+    ? baseline.text : undefined;
+  const path = sanitize(resolvedPath);
+  const snapshot = { path, text: sanitize(text), before: before === undefined ? undefined : sanitize(before ?? "") };
+  payload.snapshot = snapshot;
+  if (before === undefined) return;
+  const state = before === null ? "created" : "updated";
+  const redacted = snapshot.text !== text || snapshot.before !== (before ?? "");
+  payload.presentation = { kind: "changes", total: 1, files: [{ path, state, snapshot: 0, redacted: redacted ? true : undefined }] };
 }

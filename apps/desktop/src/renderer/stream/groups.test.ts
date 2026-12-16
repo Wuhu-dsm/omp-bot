@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Block, Tool, Turn } from '../model';
 import { reduceEvents } from '../runtime/reduce';
-import { actionTitle, activeTools, groupSummary, segments, shortNames, splitSummary } from './groups';
+import { actionTitle, activeTools, groupSummary, segments, shortNames, splitSummary, toolEntries } from './groups';
 
 function call(id: string, name = 'read', path = 'a.ts'): Tool {
   return { id, name, started: 1, args: { path }, status: 'success', output: '',
@@ -32,6 +32,25 @@ test('Bash、Read、Write 连续执行；跳过空白、子轮及拒绝；补文
     ['b', 'r', 'w'], 4, ['next'], 6, ['s'], 8, ['u'], 10, ['v', 'img'], ['last'],
   ]);
   expect(parts[0]).toMatchObject({ id: 'b', tools: [{ status: 'error' }, { status: 'running' }, { status: 'running' }] });
+});
+
+test('读取段不跨工具、提问、已关联审批、正文或委派；失败仍保留原调用位置', () => {
+  const failure = { ...call('failure'), status: 'error' as const };
+  const blocks: Block[] = [
+    row(call('a')), { kind: 'text', text: ' \n' }, row(failure), row(call('b', 'Read')),
+    row(call('bash', 'bash')), row(call('c')),
+    { kind: 'answers', toolCallId: 'c', rows: [{ title: '审批', operation: '读取', text: '允许' }] },
+    row(call('d')), row(call('e')),
+    { kind: 'text', text: '继续。' }, row(call('f')),
+    { kind: 'answers', rows: [{ title: '问题', text: '答复' }] }, row(call('g')),
+    { kind: 'subagent-batch', batchId: 'delegation' }, row(call('h')), row(call('i')),
+  ];
+  expect(segments(blocks).map(part => part.kind === 'group'
+    ? toolEntries(part.tools).map(entry => Array.isArray(entry) ? entry.map(t => t.id) : entry.id)
+    : part.block.kind)).toEqual([
+    [['a', 'failure', 'b'], 'bash', 'c'], 'answers', [['d', 'e']], 'text', ['f'],
+    'answers', ['g'], 'subagent-batch', [['h', 'i']],
+  ]);
 });
 
 test('技能读取、思考与生图共用标题和组；成图独立于记录，后续执行另起一组', () => {

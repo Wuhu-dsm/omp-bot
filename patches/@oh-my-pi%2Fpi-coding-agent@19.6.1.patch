@@ -1,5 +1,54 @@
+diff --git a/dist/types/async/job-control.d.ts b/dist/types/async/job-control.d.ts
+index b3ff44f..12af39c 100644
+--- a/dist/types/async/job-control.d.ts
++++ b/dist/types/async/job-control.d.ts
+@@ -123,7 +123,12 @@ export type AgentKillScope = Pick<ToolSession, "agentRegistry" | "agentLifecycle
+  * restarts it, then cancel the job that runs it, if one still runs.
+  * `reason` goes to {@link cancelAgentRegistration}.
+  */
+-export declare function stopAgentRun(scope: AgentKillScope, manager: AsyncJobManagerApi | undefined, id: string, reason: InterruptReason): Promise<CancelOutcome>;
++export interface AgentStopTarget {
++    generation: number;
++    ownerId: string;
++    jobId?: string;
++}
++export declare function stopAgentRun(scope: AgentKillScope, manager: AsyncJobManagerApi | undefined, id: string, reason: InterruptReason, target?: AgentStopTarget): Promise<CancelOutcome>;
+ /**
+  * Kill an agent registration named by `id`: abort any in-flight turn, then
+  * release it from the lifecycle as an explicit kill (dispose the session and
+diff --git a/dist/types/task/host-policy.d.ts b/dist/types/task/host-policy.d.ts
+new file mode 100644
+index 0000000..890931c
+--- /dev/null
++++ b/dist/types/task/host-policy.d.ts
+@@ -0,0 +1,12 @@
++import type { Settings } from "../config/settings";
++import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "../sdk";
++import type { StructuredSubagentRequest } from "./structured-subagent";
++import type { AgentDefinition } from "./types";
++
++export interface SubagentHostPolicy {
++    prepare(request: StructuredSubagentRequest, agent: AgentDefinition): AgentDefinition;
++    configure(options: CreateAgentSessionOptions, settings: Settings): void;
++    bind(result: CreateAgentSessionResult, options: CreateAgentSessionOptions, id: string, signal: AbortSignal): Promise<void>;
++}
++export declare const subagentHosts: WeakMap<object, SubagentHostPolicy>;
++export declare const subagentHostSettings: WeakSet<Settings>;
+diff --git a/dist/types/task/index.d.ts b/dist/types/task/index.d.ts
+index 0355b65..ee98573 100644
+--- a/dist/types/task/index.d.ts
++++ b/dist/types/task/index.d.ts
+@@ -46,7 +46,7 @@ export declare function composeSpawnAdvisory(args: {
+     scoutAvailable?: boolean;
+ }): string | undefined;
+ /** Rescan one cwd and publish its definitions to existing and future task tools. */
+-export declare function refreshAgentDiscovery(cwd: string, extensionRoots?: EffectiveExtensionRoots): Promise<void>;
++export declare function refreshAgentDiscovery(cwd: string, extensionRoots?: EffectiveExtensionRoots, agentDir?: string): Promise<void>;
+ /**
+  * Task tool - Delegate tasks to specialized agents.
+  *
 diff --git a/package.json b/package.json
-index 1c8198261aff2d33609e7aa7a32e3bc3ec03d689..cf57088189df3a77e68f419731b43cc4df3c4cec 100644
+index 1c81982..cf57088 100644
 --- a/package.json
 +++ b/package.json
 @@ -209,6 +209,13 @@
@@ -16,8 +65,142 @@ index 1c8198261aff2d33609e7aa7a32e3bc3ec03d689..cf57088189df3a77e68f419731b43cc4
  		"./exec/*": {
  			"types": "./dist/types/exec/*.d.ts",
  			"import": "./src/exec/*.ts"
+diff --git a/src/async/job-control.ts b/src/async/job-control.ts
+index 179a91b..6eb80bd 100644
+--- a/src/async/job-control.ts
++++ b/src/async/job-control.ts
+@@ -17,6 +17,7 @@ import {
+ } from "./job-manager";
+ 
+ import { renderStructuredJson, structuredStatusLabel, taskAgentHandles } from "../session/async-job-delivery";
++import type { AgentRef } from "../registry/agent-registry";
+ import { AGENT_KILL_LABEL, type InterruptReason } from "../session/messages";
+ import type { StructuredSubagentOutput } from "../task/task-details";
+ import { parseConfiguredThinkingLevel } from "../thinking/levels";
+@@ -673,6 +674,14 @@ export function agentRunOf(job: AsyncJob): string | undefined {
+ /** What killing an agent registration reaches: the registry it lives in and the lifecycle that releases it. */
+ export type AgentKillScope = Pick<ToolSession, "agentRegistry" | "agentLifecycle">;
+ 
++/** Optional identity fence for an external operator stopping a particular observed run. */
++export interface AgentStopTarget {
++	generation: number;
++	ownerId: string;
++	/** A workpool batch job uses the pool's id scheme rather than agentRunOf. */
++	jobId?: string;
++}
++
+ /**
+  * Stop agent `id` for good on its parent's behalf, as cancelling its task job
+  * does (see {@link executeCancel}): kill its registration so no queued message
+@@ -684,12 +693,25 @@ export async function stopAgentRun(
+ 	manager: AsyncJobManagerApi | undefined,
+ 	id: string,
+ 	reason: InterruptReason,
++	target?: AgentStopTarget,
+ ): Promise<CancelOutcome> {
+-	const outcome = await cancelAgentRegistration(scope, scope.agentRegistry?.get(id)?.parentId, id, reason);
++	const ref = scope.agentRegistry?.get(id);
++	if (target && (ref?.generation !== target.generation || ref.parentId !== target.ownerId)) {
++		return { id, status: "not_found", message: `Agent ${id} is no longer the selected run.` };
++	}
++	const jobs = target && (manager?.getRunningJobs() ?? []).filter(job =>
++		agentRunOf(job) === id || (job.type === "task" && job.id === target.jobId && job.agentId === id));
++	if (target && jobs && jobs.some(job => job.ownerId !== target.ownerId)) {
++		return { id, status: "not_found", message: `Agent ${id} is not owned by ${target.ownerId}.` };
++	}
++	const registration = cancelAgentRegistration(scope, ref?.parentId, id, reason, ref);
++	const priorOutcome = target ? undefined : await registration;
+ 	let cancelledJob = false;
+-	for (const job of manager?.getRunningJobs() ?? []) {
+-		if (agentRunOf(job) === id && manager?.cancel(job.id, { ownerId: job.ownerId })) cancelledJob = true;
++	for (const job of jobs ?? (manager?.getRunningJobs() ?? []).filter(job => agentRunOf(job) === id)) {
++		if (manager?.getJob(job.id)?.generation === job.generation &&
++			manager?.cancel(job.id, { ownerId: target?.ownerId ?? job.ownerId })) cancelledJob = true;
+ 	}
++	const outcome = priorOutcome ?? await registration;
+ 	if (outcome.status === "cancelled" || !cancelledJob) return outcome;
+ 	return { id, status: "cancelled", message: `Cancelled the job running agent ${id}.` };
+ }
+@@ -710,10 +732,11 @@ export async function cancelAgentRegistration(
+ 	ownerId: string | undefined,
+ 	id: string,
+ 	reason: InterruptReason,
++	expected?: AgentRef,
+ ): Promise<CancelOutcome> {
+ 	const registry = session.agentRegistry;
+ 	const ref = registry?.get(id);
+-	if (ref?.kind !== "sub") {
++	if (ref?.kind !== "sub" || (expected !== undefined && expected !== ref)) {
+ 		return { id, status: "not_found", message: `Background job not found: ${id}` };
+ 	}
+ 	if (id === ownerId) {
+@@ -728,10 +751,12 @@ export async function cancelAgentRegistration(
+ 			await ref.session.abort({ reason });
+ 		}
+ 		if (lifecycle) {
+-			await lifecycle.release(id, undefined, { tombstone: true });
+-		} else {
++			if (!await lifecycle.release(id, ref, { tombstone: true }) && registry?.get(id) !== ref) {
++				return { id, status: "already_completed", message: `Agent ${id} already left this run.` };
++			}
++		} else if (registry?.get(id) === ref) {
+ 			await ref.session?.dispose();
+-			registry?.unregister(id);
++			registry.unregister(id, ref);
+ 		}
+ 	} catch (error) {
+ 		return {
+diff --git a/src/eval/agent-bridge.ts b/src/eval/agent-bridge.ts
+index f68ed28..b0397c4 100644
+--- a/src/eval/agent-bridge.ts
++++ b/src/eval/agent-bridge.ts
+@@ -55,6 +55,7 @@ interface EvalAgentArgs {
+ 
+ export interface EvalAgentBridgeOptions {
+ 	session: ToolSession;
++	parentToolCallId?: string;
+ 	signal?: AbortSignal;
+ 	emitStatus?: (event: JsStatusEvent) => void;
+ }
+@@ -222,6 +223,7 @@ export async function runEvalAgent(args: unknown, options: EvalAgentBridgeOption
+ 					const execution = await runStructuredSubagent({
+ 						session: options.session,
+ 						invocationKind: "eval",
++						parentToolCallId: options.parentToolCallId,
+ 						assignment: parsed.prompt,
+ 						...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
+ 						...(parsed.model !== undefined ? { perCallModel: parsed.model } : {}),
+diff --git a/src/eval/workpool-bridge.ts b/src/eval/workpool-bridge.ts
+index 92d541b..4e5b5d6 100644
+--- a/src/eval/workpool-bridge.ts
++++ b/src/eval/workpool-bridge.ts
+@@ -11,11 +11,14 @@ import type { ToolSession } from "../tools";
+ import { ToolError } from "../tools/tool-errors";
+ import type { JsStatusEvent } from "./js/shared/types";
+ 
++import { subagentHosts } from "../task/host-policy";
++
+ /** Synthetic bridge name reserved for eval work pools. */
+ export const EVAL_WORKPOOL_BRIDGE_NAME = "__workpool__";
+ 
+ interface EvalWorkpoolBridgeOptions {
+ 	session: ToolSession;
++	parentToolCallId?: string;
+ 	signal?: AbortSignal;
+ 	emitStatus?: (event: JsStatusEvent) => void;
+ }
+@@ -131,7 +134,8 @@ export async function runEvalWorkpool(args: unknown, options: EvalWorkpoolBridge
+ 		if (!Array.isArray(record.items) || !record.items.every(item => typeof item === "string")) {
+ 			throw new ToolError("workpool push requires an items string array");
+ 		}
+-		const ids = pool.push(record.items);
++		const host = options.session.subagentEventBus && subagentHosts.has(options.session.subagentEventBus);
++		const ids = pool.push(record.items, host ? options.parentToolCallId : undefined);
+ 		options.emitStatus?.({ op: "workpool", action: "push", pool: name, count: ids.length });
+ 		return { ids };
+ 	}
 diff --git a/src/exec/shell-job-controller.ts b/src/exec/shell-job-controller.ts
-index 64ad86d39809b261ad32141fe603ab17bade01f5..cbeffed073b0d94bf36ddabee8685ccf8d373d0a 100644
+index 64ad86d..cbeffed 100644
 --- a/src/exec/shell-job-controller.ts
 +++ b/src/exec/shell-job-controller.ts
 @@ -100,8 +100,10 @@ export interface PublishedShellJob {
@@ -32,8 +215,144 @@ index 64ad86d39809b261ad32141fe603ab17bade01f5..cbeffed073b0d94bf36ddabee8685ccf
  			jobs: jobs.map(({ id, label, pid, streams, deadlineAt }) => ({
  				id,
  				label: sanitizeText(label),
+diff --git a/src/extensibility/extensions/wrapper.ts b/src/extensibility/extensions/wrapper.ts
+index 349ae95..574b1c6 100644
+--- a/src/extensibility/extensions/wrapper.ts
++++ b/src/extensibility/extensions/wrapper.ts
+@@ -26,6 +26,7 @@ import {
+ 	truncateForPrompt,
+ } from "../../tools/approval";
+ import { getApprovalGrants } from "../../tools/approval-cache";
++import { subagentHostSettings } from "../../task/host-policy";
+ import { withToolApprovalScope } from "../../tools/approval-scope";
+ import { defaultLoadModeForToolName } from "../../tools/essential-tools";
+ import { withFileMutationSession } from "../../tools/file-write-fallback";
+@@ -333,7 +334,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		// `always-ask-cached` grants for this conversation, shared by the pre-check, the full gate,
+ 		// and the record after an approval.
+ 		const approvalGrants =
+-			approvalMode === "always-ask-cached"
++			approvalMode === "always-ask-cached" && !(approvalSettings && subagentHostSettings.has(approvalSettings))
+ 				? getApprovalGrants(approvalSettings?.getAgentDir(), this.runner.sessionId)
+ 				: undefined;
+ 		const restrictions = approvalRestrictions(approvalSettings, this.runner.cwd);
+diff --git a/src/daemon/client.ts b/src/daemon/client.ts
+--- a/src/daemon/client.ts
++++ b/src/daemon/client.ts
+@@ -342,5 +342,6 @@ function requestTimeoutMs(operation: DaemonOp): number {
+ 			return MODULE_OPEN_TIMEOUT_MS;
+ 		case "wait":
+ 		case "stop":
++		case "stop-leased-proc":
+ 			return operation.timeoutMs + TIMEOUT_SLACK_MS;
+ 		case "logs":
+diff --git a/src/daemon/protocol.ts b/src/daemon/protocol.ts
+--- a/src/daemon/protocol.ts
++++ b/src/daemon/protocol.ts
+@@ -63,4 +63,6 @@ export interface DaemonWelcome {
+ 	daemon: { pid: number; build: string; startedAt: number };
+ 	/** Module kind -> module protocol version. */
+ 	caps: Record<string, number>;
++	/** 该守护支持按连接租约及确认范围原子停止。 */
++	stopLeasedProc?: true;
+ }
+@@ -110,5 +112,13 @@ export type DaemonOp =
+ 	| ({ op: "open" } & OpenRequest)
+ 	| { op: "release"; lease: string }
+ 	| { op: "stop"; unit: UnitRef; timeoutMs: number; generation?: string }
++	| {
++		op: "stop-leased-proc";
++		unit: string;
++		generation: string;
++		lease: string;
++		leases: number;
++		timeoutMs: number;
++	  }
+ 	/** Remove an adopted `proc` unit from the board without signalling its process. */
+ 	| { op: "detach"; unit: UnitRef }
+@@ -174,5 +184,6 @@ export interface DaemonResults {
+ 	open: OpenResult;
+ 	release: Record<string, never>;
+ 	stop: { unit: UnitSnapshot };
++	"stop-leased-proc": { outcome: "stopped" | "changed" | "failed" };
+ 	/** The removed unit's last snapshot, not a process exit. */
+ 	detach: { unit: UnitSnapshot };
+@@ -268,4 +279,6 @@ export interface DaemonCompletionUnregisterOptions {
+  */
+ export interface DaemonClient {
+ 	readonly welcome: DaemonWelcome;
++	/** 该连接仍在线；只读，不触发重连。 */
++	readonly connected: boolean;
+ 	request<O extends DaemonOp>(operation: O, signal?: AbortSignal): Promise<DaemonResult<O["op"]>>;
+diff --git a/src/daemon/server.ts b/src/daemon/server.ts
+--- a/src/daemon/server.ts
++++ b/src/daemon/server.ts
+@@ -298,5 +298,6 @@
+ 					v: DAEMON_PROTOCOL_VERSION,
+ 					daemon: { pid: process.pid, build: daemonBuildId(), startedAt: this.#startedAt },
+ 					caps: this.#units.caps(),
++					stopLeasedProc: true,
+ 				};
+ 				state.connection.send(JSON.stringify(welcome));
+@@ -375,5 +376,7 @@
+ 				return units.release(state, request.lease);
+ 			case "stop":
+ 				return units.stop(request);
++			case "stop-leased-proc":
++				return units.stopLeasedProc(state, request);
+ 			case "detach":
+ 				return units.detach(request);
+diff --git a/src/daemon/units.ts b/src/daemon/units.ts
+--- a/src/daemon/units.ts
++++ b/src/daemon/units.ts
+@@ -696,5 +696,23 @@ export class UnitTable {
+ 		}
+ 		return { unit: copySnapshot(entry.snapshot) };
+ 	}
+ 
++	/** 以本连接租约、实时影响和实际代次授权，而非按名称或 PID 寻址。 */
++	async stopLeasedProc(connection: UnitConnection, op: Op<"stop-leased-proc">): Promise<DaemonResults["stop-leased-proc"]> {
++		const entry = this.#leases.get(op.lease)?.entry;
++		if (!entry || entry.snapshot.kind !== "proc" || entry.snapshot.scope.kind !== "project") return { outcome: "changed" };
++		let accepted = false;
++		await this.#stopEntry(entry, op.timeoutMs, "stopped", false, () => {
++			const lease = this.#leases.get(op.lease), unit = entry.snapshot;
++			accepted = lease?.entry === entry && lease.connection === connection &&
++				unit.id === op.unit && unit.generation === op.generation &&
++				unit.policy.hold === "leases" && unit.leases === op.leases &&
++				!isTerminal(unit.state) && unit.state !== "stopping";
++			return accepted;
++		});
++		const unit = entry.snapshot;
++		if (!accepted || unit.generation !== op.generation) return { outcome: "changed" };
++		return { outcome: unit.state === "exited" && unit.exitReason === "stopped" ? "stopped" : "failed" };
++	}
++
+ 	detach(operation: Op<"detach">): DaemonResults["detach"] {
+@@ -2312,6 +2330,13 @@ export class UnitTable {
+ 	}
+ 
+-	async #stopEntry(entry: UnitEntry, timeoutMs: number, reason: string, flush = false): Promise<void> {
++	async #stopEntry(
++		entry: UnitEntry, timeoutMs: number, reason: string, flush = false, guard?: () => boolean,
++	): Promise<void> {
++		// 条件停止必须在全部异步复核之后、改变任何状态之前核对。
++		if (guard) {
++			await this.#refreshDetached(entry);
++			if (!guard()) return;
++		}
+ 		clearTimeout(entry.idleTimer);
+ 		entry.idleTimer = undefined;
+ 		entry.snapshot.idleAt = undefined;
+@@ -2343,6 +2368,6 @@ export class UnitTable {
+ 			this.#removeEntry(entry);
+ 			return;
+ 		}
+-		await this.#refreshDetached(entry);
++		if (!guard) await this.#refreshDetached(entry);
+ 		if (entry.removedByDetach || isTerminal(entry.snapshot.state)) return;
+ 		runtime.stopRequested = true;
 diff --git a/src/launch/services.ts b/src/launch/services.ts
-index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502aa32b17fd 100644
 --- a/src/launch/services.ts
 +++ b/src/launch/services.ts
 @@ -16,6 +16,7 @@ import {
@@ -44,7 +363,7 @@ index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502a
  	type UnitPolicy,
  	type UnitScope,
  	type UnitSnapshot,
-@@ -176,6 +177,70 @@ function notifyListeners(session: ToolSession): void {
+@@ -176,6 +177,89 @@ function notifyListeners(session: ToolSession): void {
  	for (const listener of serviceState(session).listeners) listener();
  }
  
@@ -55,15 +374,34 @@ index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502a
 +export class SessionServiceLeases {
 +	#leases = new Map<string, { ref: OpenRequest; id?: string; lease?: string; unknown?: boolean }>();
 +	#starting = 0; frozen = false; #off?: () => void; #drained?: PromiseWithResolvers<void>;
++	#client?: DaemonClient;
 +	constructor(session: object, private changed: () => void) { monitors.set(session, this); }
++	/** 仅认同一真实会话对象，不从 owner 或项目总数推断租约。 */
++	static forSession(session: object): SessionServiceLeases | undefined { return monitors.get(session); }
 +	snapshot() { return { known: !this.#leases.values().some(v => v.unknown), starting: this.#starting, heldLeases: this.#leases.size }; }
++	/** 绑定展示时的真实租约，续租、冻结或替换后不能复用旧确认。 */
++	stopCapability(
++		unit: UnitSnapshot, daemon: DaemonClient["welcome"]["daemon"],
++	): ((signal: AbortSignal) => Promise<DaemonResult<"stop-leased-proc">>) | undefined {
++		const client = this.#client, key = slot(unit), row = this.#leases.get(key), lease = row?.lease;
++		if (!client?.connected || !client.welcome.stopLeasedProc ||
++			client.welcome.daemon.pid !== daemon.pid || client.welcome.daemon.startedAt !== daemon.startedAt ||
++			this.frozen || !lease || row?.unknown || row?.id !== unit.id || row.ref.label !== unit.label ||
++			!held(unit) || unit.leases < 1 || unit.state === "stopping") return;
++		const { id, generation, leases } = unit;
++		return async signal => {
++			const current = this.#leases.get(key);
++			if (this.frozen || !client.connected || current?.lease !== lease || current.unknown) return { outcome: "changed" };
++			return client.request({ op: "stop-leased-proc", unit: id, generation, leases, lease, timeoutMs: 5_000 }, signal);
++		};
++	}
 +	start() {
 +		if (this.frozen) throw new ToolError("Service starts are frozen");
 +		this.#starting++; this.changed();
 +		return { [Symbol.dispose]: () => { if (!--this.#starting) this.#drained?.resolve(); this.changed(); } };
 +	}
 +	async open(session: ToolSession, op: OpenRequest, signal?: AbortSignal): Promise<OpenResult> {
-+		const client = await untilAborted(signal, daemonClient); subscribe(session, client);
++		const client = this.#client = await untilAborted(signal, daemonClient); subscribe(session, client);
 +		this.#off ??= client.onUnit(({ unit, removed }) => {
 +			if (unit.kind !== SERVICE_KIND || this.#leases.get(slot(unit))?.id !== unit.id) return;
 +			if (removed) { this.#leases.delete(slot(unit)); this.changed(); }
@@ -115,7 +453,7 @@ index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502a
  function subscribe(session: ToolSession, client: DaemonClient): void {
  	const owner = serviceOwner(session);
  	if (!owner) return;
-@@ -207,6 +272,7 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
+@@ -207,6 +291,7 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
  	});
  	// Leases died with the old connection: retake them before the units' idle grace runs out.
  	const unsubscribeReconnect = client.onReconnect(() => {
@@ -123,7 +461,7 @@ index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502a
  		for (const [key, service] of serviceState(session).owned) {
  			if (!service.leased) continue;
  			client
-@@ -273,6 +339,7 @@ async function request<O extends DaemonOp>(
+@@ -273,6 +358,7 @@ async function request<O extends DaemonOp>(
  	operation: O,
  	signal?: AbortSignal,
  ): Promise<DaemonResult<O["op"]>> {
@@ -131,7 +469,7 @@ index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502a
  	// The first connect (and daemon spawn) is shared: a caller's abort leaves it running for the others.
  	const client = await untilAborted(signal, daemonClient);
  	subscribe(session, client);
-@@ -434,6 +501,7 @@ export async function startService(
+@@ -434,6 +520,7 @@ export async function startService(
  		}
  	}
  	if (params.notify) compileNotifyPattern(params.notify);
@@ -140,7 +478,7 @@ index e39fb87a162f9c4d057ec7c9a67f85288a50789a..6a511635a94f8af10a6b6ffbaaae502a
  	const shell = session.settings.getShellConfig();
  	// The service is a shell process: the bash tool's shell, with omp's utilities and the mounts
 diff --git a/src/prompts/tools/wait.md b/src/prompts/tools/wait.md
-index a0c1d561254700f736ae9238aa69262c7d8906df..667026a29c8b1eef0c7422b1e6250f9b6a3660b2 100644
+index a0c1d56..667026a 100644
 --- a/src/prompts/tools/wait.md
 +++ b/src/prompts/tools/wait.md
 @@ -18,4 +18,4 @@ Nothing you started running and no answer owed? Returns at once; so does a wait
@@ -150,7 +488,7 @@ index a0c1d561254700f736ae9238aa69262c7d8906df..667026a29c8b1eef0c7422b1e6250f9b
 -{% if externalHost %}Need a shell child's result before your final answer? `wait` now; it will not keep the run open.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 +{% if externalHost %}Check the shell receipt: results auto-deliver for jobs that keep the run open. For observe-only children (including jobs without a finite timeout), `wait` before your final answer if you need the result.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 diff --git a/src/sdk.ts b/src/sdk.ts
-index 8252d481ebe562871fbee6b7c843a76d69239895..331c8c31e5efb4e9f2f84fecae5d16b8944c403c 100644
+index 8252d48..42669e9 100644
 --- a/src/sdk.ts
 +++ b/src/sdk.ts
 @@ -1028,6 +1028,8 @@ export interface CreateAgentSessionOptions {
@@ -162,7 +500,16 @@ index 8252d481ebe562871fbee6b7c843a76d69239895..331c8c31e5efb4e9f2f84fecae5d16b8
  	/**
  	 * Permit only caller-supplied SDK custom tools inside a restricted session.
  	 * They must still be named in {@link toolNames}; discovered extensions, MCP,
-@@ -3178,33 +3180,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2410,6 +2412,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 			TaskTool.discoverAgents({
+ 				cwd: options.sessionManager?.getCwd() ?? cwd,
+ 				effectiveExtensionRoots: buildSessionExtensionRoots,
++				subagentEventBus,
++				settings,
+ 			}),
+ 		);
+ 		taskAgents.catch(() => {});
+@@ -3178,33 +3182,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// oxlint-disable-next-line prefer-const -- captured by getEvalPreludes before assignment
  		let mcpNamespaces: MCPEvalNamespaceCatalog | undefined;
  		let initialEvalBoundToolNames: readonly string[] = [];
@@ -204,3 +551,689 @@ index 8252d481ebe562871fbee6b7c843a76d69239895..331c8c31e5efb4e9f2f84fecae5d16b8
  				dsmPrelude ??= createDsmPrelude(toolSession);
  				builtins.push(dsmPrelude);
  			}
+diff --git a/src/task/discovery.ts b/src/task/discovery.ts
+index 444e1b0..421c34d 100644
+--- a/src/task/discovery.ts
++++ b/src/task/discovery.ts
+@@ -42,7 +42,8 @@ const enum PluginAgentSources {
+ }
+ 
+ /** Snapshot the provider switches that affect the task agent roster. */
+-export function getAgentDiscoverySources(): PluginAgentSources {
++export function getAgentDiscoverySources(includePlugins = true): PluginAgentSources {
++	if (!includePlugins) return PluginAgentSources.None;
+ 	return (
+ 		(isProviderEnabled("omp-plugins") ? PluginAgentSources.OmpPackages : PluginAgentSources.None) |
+ 		(isProviderEnabled("claude-plugins") ? PluginAgentSources.ClaudeMarketplace : PluginAgentSources.None)
+@@ -144,10 +145,10 @@ export async function discoverAgents(
+ 	home: string = os.homedir(),
+ 	extensionRoots?: EffectiveExtensionRoots,
+ 	sources = getAgentDiscoverySources(),
++	agentDir = getAgentDir(),
+ ): Promise<DiscoveryResult> {
+ 	const resolvedCwd = path.resolve(cwd);
+ 
+-	const agentDir = getAgentDir();
+ 	const cache = createAgentFileCache(isBunTestRuntime() ? undefined : getTaskAgentsCachePath(agentDir));
+ 
+ 	const project = findAllNearestProjectConfigDirs("agents", resolvedCwd)[0];
+diff --git a/src/task/executor.ts b/src/task/executor.ts
+index 7ae6708..1ac369f 100644
+--- a/src/task/executor.ts
++++ b/src/task/executor.ts
+@@ -218,6 +218,8 @@ import {
+ 	cfgCompactionThresholdTokens,
+ } from "../session/context-settings";
+ 
++import { subagentHosts, subagentHostSettings } from "./host-policy";
++
+ export type { YieldItem } from "./task-details";
+ 
+ const TASK_ABORT_CLEANUP_GRACE_MS = 10_000;
+@@ -535,6 +537,7 @@ export interface ExecutorOptions {
+ 	 */
+ 	launchReservation?: string;
+ 	parentToolCallId?: string;
++	observation?: SubagentLifecyclePayload["observation"];
+ 	/**
+ 	 * Spawn runs as a detached background job (parent turn not blocked on it).
+ 	 * Rides the subagent lifecycle/progress payloads so HUD-style surfaces can
+@@ -3559,6 +3562,7 @@ interface FinalizeRunArgs {
+ 	eventBus?: EventBus;
+ 	subagentEventBus?: EventBus;
+ 	parentToolCallId?: string;
++	observation?: SubagentLifecyclePayload["observation"];
+ 	detached?: boolean;
+ 	/**
+ 	 * This finalize is a revival/wake or explicit follow-up turn, not the initial
+@@ -3750,6 +3754,7 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+ 			id,
+ 			agent: agent.name,
+ 			parentToolCallId: args.parentToolCallId,
++			observation: args.observation,
+ 			detached: args.detached,
+ 			agentSource: agent.source,
+ 			description: progress.description,
+@@ -4049,14 +4054,17 @@ function emitSubagentStarted(
+ 		subagentEventBus?: EventBus;
+ 		parentToolCallId?: string;
+ 		description?: string;
++		observation?: SubagentLifecyclePayload["observation"];
+ 	},
+ 	agent: Pick<AgentDefinition, "name" | "source">,
+-	start: { id: string; detached?: boolean; sessionFile?: string; index: number },
++	start: { id: string; detached?: boolean; sessionFile?: string; index: number; assignment?: string },
+ ): StartedSubagentLifecycle {
+ 	const payload: SubagentLifecyclePayload = {
+ 		id: start.id,
+ 		agent: agent.name,
+ 		parentToolCallId: options.parentToolCallId,
++		assignment: start.assignment,
++		observation: options.observation,
+ 		detached: start.detached,
+ 		agentSource: agent.source,
+ 		description: options.description,
+@@ -4659,6 +4667,7 @@ export interface FollowUpTurnOptions {
+ 	eventBus?: EventBus;
+ 	subagentEventBus?: EventBus;
+ 	parentToolCallId?: string;
++	observation?: SubagentLifecyclePayload["observation"];
+ 	/**
+ 	 * When set, a turn that yields or completes a successful, non-empty message
+ 	 * result when requested by the parent (re)writes `<artifactsDir>/<id>.md` so
+@@ -4830,7 +4839,7 @@ async function driveFollowUpTurn(
+ 		completionProbe: options.completionProbe ?? false,
+ 	});
+ 
+-	const lifecycle = emitSubagentStarted(options, agent, { id, detached: true, sessionFile, index });
++	const lifecycle = emitSubagentStarted(options, agent, { id, detached: true, sessionFile, index, assignment: message });
+ 	let outcome: DriveOutcome | undefined;
+ 	let releaseIrcWakes: (() => void) | undefined;
+ 	try {
+@@ -4911,6 +4920,7 @@ async function driveFollowUpTurn(
+ 			eventBus: options.eventBus,
+ 			subagentEventBus: options.subagentEventBus,
+ 			parentToolCallId: options.parentToolCallId,
++			observation: options.observation,
+ 			detached: true,
+ 			followUpTurn: true,
+ 			publishMessageResult: true,
+@@ -5395,7 +5405,8 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
+ 			options = { ...options, mcpManager: manager, mcpServers: intersectMCPServers(options.mcpServers, servers) };
+ 		}
+ 	}
+-	const pool = isMainThread() && options.settings ? subagentWorkerPool(options.settings) : undefined;
++	const host = options.subagentEventBus && subagentHosts.get(options.subagentEventBus);
++	const pool = !host && isMainThread() && options.settings ? subagentWorkerPool(options.settings) : undefined;
+ 	return pool ? runSubprocessPlaced(pool, options, runSubprocessOnThisThread) : runSubprocessOnThisThread(options);
+ }
+ 
+@@ -5510,6 +5521,9 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 	}
+ 
+ 	const settings = options.settings ?? Settings.isolated();
++	const host = options.subagentEventBus && subagentHosts.get(options.subagentEventBus);
++	// A retained UI session would reuse its role, capabilities and model on the next task.
++	const keepAlive = !host && options.keepAlive !== false;
+ 	// Per-agent advisor: the agent definition's `advisor` frontmatter or the
+ 	// `task.agentAdvisor` settings override (agent name → "on"/"off"/model
+ 	// pattern) pairs the spawned session with an advisor. Subagents default to
+@@ -6131,6 +6145,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 				},
+ 			};
+ 
++			host?.configure(sessionSpec.options, subagentSettings);
++			if (host) subagentHostSettings.add(subagentSettings);
+ 			const sessionManager = await awaitAbortable(sessionManagerPromise);
+ 			if (options.parentArtifactManager) {
+ 				sessionManager.adoptArtifactManager(options.parentArtifactManager);
+@@ -6153,6 +6169,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 					)
+ 				: undefined;
+ 			let session: AgentSession;
++			let created: CreateAgentSessionResult;
+ 			let modelFallbackMessage: string | undefined;
+ 			let sessionPromise: Promise<CreateAgentSessionResult> | undefined;
+ 			try {
+@@ -6168,7 +6185,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 						},
+ 					}),
+ 				);
+-				({ session, modelFallbackMessage } = await awaitAbortable(sessionPromise));
++				created = await awaitAbortable(sessionPromise);
++				({ session, modelFallbackMessage } = created);
+ 				// Stash the sibling family candidate once the child session exists,
+ 				// independent of its initial model, so a later model change (retry
+ 				// fallback, model switch) still finds it. Consumption is gated per
+@@ -6251,7 +6269,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 			// except under prewalk, whose plan nudge + todo gate require the
+ 			// subagent to commit its own todo list before the hand-off.
+ 			const isParentOwnedTool = (name: string): boolean => !prewalk && name === "todo";
+-			if (sessionFile !== null) {
++			if (keepAlive && sessionFile !== null) {
+ 				const reviveCapture: WarmReviveCapture = {
+ 					sessionFile,
+ 					driver,
+@@ -6278,6 +6296,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 				detached: options.detached,
+ 				sessionFile: subtaskSessionFile,
+ 				index,
++				assignment: assignment ?? task,
+ 			});
+ 
+ 			const subagentToolNames = session.getEnabledToolNames();
+@@ -6372,6 +6391,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 			while (pendingExtensionMessages.length > 0) {
+ 				await awaitAbortable(Promise.all(pendingExtensionMessages.splice(0)));
+ 			}
++			if (host) await awaitAbortable(host.bind(created, sessionSpec.options, id, abortSignal));
+ 
+ 			unsubscribe = attachDrivingMonitor(monitor, session);
+ 
+@@ -6517,7 +6537,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 			const session = monitor.takeActiveSession();
+ 			if (session) {
+ 				monitor.captureSalvage(session);
+-				if (options.keepAlive !== false) {
++				if (keepAlive) {
+ 					attachIrcWakeTurnMonitor(session, wakeOptions);
+ 				}
+ 				await finalizeSubagentLifecycle({
+@@ -6525,7 +6545,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 					session,
+ 					aborted,
+ 					abortKind: monitor.abortKind(),
+-					keepAlive: options.keepAlive !== false,
++					keepAlive,
+ 					isolated: worktree !== undefined,
+ 					agentIdleTtlMs,
+ 					maxIdleAgents,
+@@ -6628,6 +6648,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 			eventBus: options.eventBus,
+ 			subagentEventBus: options.subagentEventBus,
+ 			parentToolCallId: options.parentToolCallId,
++			observation: options.observation,
+ 			detached: options.detached,
+ 			sessionFile: subtaskSessionFile,
+ 			startTime,
+diff --git a/src/task/host-policy.ts b/src/task/host-policy.ts
+new file mode 100644
+index 0000000..b76d511
+--- /dev/null
++++ b/src/task/host-policy.ts
+@@ -0,0 +1,14 @@
++import type { Settings } from "../config/settings";
++import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "../sdk";
++import type { StructuredSubagentRequest } from "./structured-subagent";
++import type { AgentDefinition } from "./types";
++
++/** Optional in-process owner policy, keyed to one actual subagent event tree. */
++export interface SubagentHostPolicy {
++	prepare(request: StructuredSubagentRequest, agent: AgentDefinition): AgentDefinition;
++	configure(options: CreateAgentSessionOptions, settings: Settings): void;
++	bind(result: CreateAgentSessionResult, options: CreateAgentSessionOptions, id: string, signal: AbortSignal): Promise<void>;
++}
++
++export const subagentHosts = new WeakMap<object, SubagentHostPolicy>();
++export const subagentHostSettings = new WeakSet<Settings>();
+diff --git a/src/task/index.ts b/src/task/index.ts
+index 2796fea..8d30c27 100644
+--- a/src/task/index.ts
++++ b/src/task/index.ts
+@@ -15,6 +15,7 @@
+  */
+ import { subprocessToolRegistry } from "./subprocess-tool-registry";
+ import { isTaskToolDetails } from "./task-details";
++import { subagentHosts } from "./host-policy";
+ import * as path from "node:path";
+ import type {
+ 	AgentTool,
+@@ -59,6 +60,7 @@ import { repairTaskParams } from "./repair-args";
+ import {
+ 	invalidModelSelectorReason,
+ 	normalizeModelSelector,
++	publishSubagentOutcome,
+ 	renderSubagentUserPrompt,
+ 	resolveEffectiveSubagentPolicy,
+ 	runStructuredSubagent,
+@@ -673,14 +675,16 @@ function discoveryCacheKey(
+ 	cwd: string,
+ 	extensionRoots?: EffectiveExtensionRoots,
+ 	sources = getAgentDiscoverySources(),
++	agentDir?: string,
+ ): string {
+-	return `${path.resolve(cwd)}\0${sources}\0${JSON.stringify(extensionRoots ?? null)}`;
++	return `${path.resolve(cwd)}\0${sources}\0${agentDir ?? ""}\0${JSON.stringify(extensionRoots ?? null)}`;
+ }
+ 
+ function discoverAgentsForCreate(
+ 	cwd: string,
+ 	extensionRoots?: EffectiveExtensionRoots,
+ 	refresh = false,
++	agentDir?: string,
+ ): Promise<DiscoveryResult> {
+ 	const fn = discoverAgents;
+ 	if (discoveryMemoFn !== fn) {
+@@ -688,11 +692,11 @@ function discoverAgentsForCreate(
+ 		discoveryMemo.clear();
+ 		discoverySnapshots.clear();
+ 	}
+-	const sources = getAgentDiscoverySources();
+-	const key = discoveryCacheKey(cwd, extensionRoots, sources);
++	const sources = getAgentDiscoverySources(agentDir === undefined);
++	const key = discoveryCacheKey(cwd, extensionRoots, sources, agentDir);
+ 	let pending = refresh ? undefined : discoveryMemo.get(key);
+ 	if (!pending) {
+-		pending = fn(cwd, undefined, extensionRoots, sources);
++		pending = fn(cwd, undefined, extensionRoots, sources, agentDir);
+ 		discoveryMemo.set(key, pending);
+ 		pending.catch(() => {
+ 			if (discoveryMemo.get(key) === pending) discoveryMemo.delete(key);
+@@ -706,8 +710,8 @@ function discoverAgentsForCreate(
+ }
+ 
+ /** Rescan one cwd and publish its definitions to existing and future task tools. */
+-export async function refreshAgentDiscovery(cwd: string, extensionRoots?: EffectiveExtensionRoots): Promise<void> {
+-	await discoverAgentsForCreate(cwd, extensionRoots, true);
++export async function refreshAgentDiscovery(cwd: string, extensionRoots?: EffectiveExtensionRoots, agentDir?: string): Promise<void> {
++	await discoverAgentsForCreate(cwd, extensionRoots, true, agentDir);
+ }
+ 
+ /** A spawn's `assignment`, labelling and displaying the run: its `task`, or every step as one brief. */
+@@ -916,10 +920,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+ 	/** Dynamic description that reflects current task settings. */
+ 	get description(): string {
+ 		const disabledAgents = cfgTaskDisabledAgents.get(this.session.settings);
++		const bus = this.session.subagentEventBus;
++		const agentDir = bus && subagentHosts.has(bus) ? this.session.settings.getAgentDir() : undefined;
++		const sources = getAgentDiscoverySources(agentDir === undefined);
+ 		const agents =
+-			discoverySnapshots.get(discoveryCacheKey(this.session.cwd, this.session.effectiveExtensionRoots?.())) ??
++			discoverySnapshots.get(discoveryCacheKey(this.session.cwd, this.session.effectiveExtensionRoots?.(), sources, agentDir)) ??
+ 			this.#discoveredAgents;
+-		const sessionAgents = this.session.advertisedSessionAgents?.() ?? this.session.getSessionAgents?.() ?? [];
++		const sessionAgents = agentDir ? [] : (this.session.advertisedSessionAgents?.() ?? this.session.getSessionAgents?.() ?? []);
+ 		const planMode = this.session.getPlanModeState?.()?.enabled === true;
+ 		const isolationEnabled = cfgTaskIsolationEnabled.get(this.session.settings);
+ 		const perCallModel = perCallModelEnabled(this.session.settings, "task");
+@@ -1135,9 +1142,11 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+ 
+ 	/** Start or reuse discovery of the agents a TaskTool will offer for this session scope. */
+ 	static async discoverAgents(
+-		session: Pick<ToolSession, "cwd" | "effectiveExtensionRoots">,
++		session: Pick<ToolSession, "cwd" | "effectiveExtensionRoots" | "subagentEventBus"> & Partial<Pick<ToolSession, "settings">>,
+ 	): Promise<AgentDefinition[]> {
+-		return (await discoverAgentsForCreate(session.cwd, session.effectiveExtensionRoots?.())).agents;
++		const bus = session.subagentEventBus;
++		const agentDir = bus && subagentHosts.has(bus) ? session.settings?.getAgentDir() : undefined;
++		return (await discoverAgentsForCreate(session.cwd, session.effectiveExtensionRoots?.(), false, agentDir)).agents;
+ 	}
+ 
+ 	/** Create a TaskTool synchronously from agents found by {@link TaskTool.discoverAgents}. */
+@@ -1720,6 +1729,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+ 				);
+ 				if (!permitHeld || runSignal.aborted) {
+ 					progress.status = "aborted";
++					if (!permitHeld) {
++						// Without an acquired permit the committing executor was never entered.
++						publishSubagentOutcome(this.session, { outcomeId: crypto.randomUUID() }, toolCallId, undefined, {
++							id: agentId, agent: spawnParams.agent, index: progress.index, aborted: true,
++							error: "Aborted before execution",
++						});
++					}
+ 					// Publish the aborted card before throwing: nothing else settles a run that never started.
+ 					await reportProgress(
+ 						`Aborted background task ${agentId} before execution`,
+diff --git a/src/task/session-observer-registry.ts b/src/task/session-observer-registry.ts
+index de33806..92a8c6c 100644
+--- a/src/task/session-observer-registry.ts
++++ b/src/task/session-observer-registry.ts
+@@ -26,6 +26,10 @@ export type SubagentRunEnd = "completed" | "failed" | "aborted";
+ /** Payload emitted on TASK_SUBAGENT_LIFECYCLE_CHANNEL */
+ export interface SubagentLifecyclePayload {
+ 	id: string;
++	/** Actual assignment, excluding private session context and system directives. */
++	assignment?: string;
++	/** Per-dispatch correlation, shared by the executor and its committing caller. */
++	observation?: SubagentDispatchIdentity;
+ 	agent: string;
+ 	agentSource: AgentSource;
+ 	description?: string;
+@@ -42,6 +46,12 @@ export interface SubagentLifecyclePayload {
+ 	detached?: boolean;
+ }
+ 
++/** Identity assigned by the tool invocation before asynchronous launch. */
++export interface SubagentDispatchIdentity {
++	outcomeId: string;
++	batchKey?: string;
++}
++
+ /** Minimal event subscription surface supplied by the host. */
+ export interface EventBusLike {
+ 	on(channel: string, listener: (data: unknown) => void): () => void;
+diff --git a/src/task/structured-subagent.ts b/src/task/structured-subagent.ts
+index 5c519c0..6cbc6ca 100644
+--- a/src/task/structured-subagent.ts
++++ b/src/task/structured-subagent.ts
+@@ -25,7 +25,6 @@ import {
+ } from "../config/compaction-threshold";
+ import { type ServiceTierInheritSettingValue, validateAgentServiceTierOverrides } from "../config/service-tier";
+ import type { Settings } from "../config/settings";
+-import { isProviderEnabled } from "../capability";
+ import type { EffectiveExtensionRoots } from "../capability/types";
+ import type { CustomTool } from "../extensibility/custom-tools/types";
+ import { sessionLocalProtocolOptions } from "../internal-urls/context";
+@@ -44,7 +43,10 @@ import { owningSessionId } from "../tools/session-id";
+ import { isSessionIrcEnabled } from "../irc/messaging";
+ import { buildOutputValidator } from "../tools/output-schema-validator";
+ import { trackLateCleanup } from "../utils/late-cleanup";
+-import { type DiscoveryResult, discoverAgents, getAgent } from "./discovery";
++import { emitSubagentFrame } from "../utils/event-bus";
++import type { SubagentDispatchIdentity } from "./session-observer-registry";
++import { type DiscoveryResult, discoverAgents, getAgentDiscoverySources, getAgent } from "./discovery";
++import { subagentHosts } from "./host-policy";
+ import { renderStepPrompts } from "./steps";
+ import {
+ 	type ExecutorOptions,
+@@ -165,6 +167,8 @@ export interface StructuredSubagentRequest {
+ 	identity?: StructuredSubagentIdentity;
+ 	index?: number;
+ 	parentToolCallId?: string;
++	/** Workpool-native batch identity when several batches share one Eval call. */
++	batchKey?: string;
+ 	detached?: boolean;
+ 	invokedAt?: number;
+ 	acquiredAt?: number;
+@@ -471,13 +475,13 @@ function preflightPerCallModel(
+  */
+ const inflightDiscovery = new Map<string, { fn: typeof discoverAgents; promise: Promise<DiscoveryResult> }>();
+ 
+-function discoverAgentsShared(cwd: string, extensionRoots?: EffectiveExtensionRoots): Promise<DiscoveryResult> {
++function discoverAgentsShared(cwd: string, extensionRoots?: EffectiveExtensionRoots, agentDir?: string): Promise<DiscoveryResult> {
+ 	const fn = discoverAgents;
+-	const policy = [isProviderEnabled("omp-plugins"), isProviderEnabled("claude-plugins")].join(",");
+-	const key = `${path.resolve(cwd)}\0${policy}\0${JSON.stringify(extensionRoots ?? null)}`;
++	const sources = getAgentDiscoverySources(agentDir === undefined);
++	const key = `${path.resolve(cwd)}\0${sources}\0${agentDir ?? ""}\0${JSON.stringify(extensionRoots ?? null)}`;
+ 	const existing = inflightDiscovery.get(key);
+ 	if (existing && existing.fn === fn) return existing.promise;
+-	const promise = fn(cwd, undefined, extensionRoots);
++	const promise = fn(cwd, undefined, extensionRoots, sources, agentDir);
+ 	const entry = { fn, promise };
+ 	inflightDiscovery.set(key, entry);
+ 	const clear = () => {
+@@ -495,9 +499,10 @@ function discoverAgentsShared(cwd: string, extensionRoots?: EffectiveExtensionRo
+ export async function resolveEffectiveSubagentPolicy(
+ 	request: StructuredSubagentRequest,
+ ): Promise<EffectiveSubagentPolicy> {
+-	// A per-call model is approved against the operator settings behind any overlay, so reload those too.
++	const host = request.session.subagentEventBus && subagentHosts.get(request.session.subagentEventBus);
++	// A per-call model or host-managed child reads fresh operator settings behind overlays.
+ 	await request.session.settings.reloadFromDisk({
+-		includeParents: request.perCallModel !== undefined,
++		includeParents: host !== undefined || request.perCallModel !== undefined,
+ 	});
+ 	const spawnPolicy = resolveSpawnPolicy(request.session.getSessionSpawns());
+ 	const agentName = request.agent?.trim() || spawnPolicy.defaultAgent;
+@@ -506,8 +511,9 @@ export async function resolveEffectiveSubagentPolicy(
+ 	const denial = spawnDenial(request.session, agentName, request.blockedAgent);
+ 	if (denial) throw new StructuredSubagentError("preflight", denial);
+ 
+-	const discovery = await discoverAgentsShared(request.session.cwd, request.session.effectiveExtensionRoots?.());
+-	const sessionAgents = request.session.getSessionAgents?.() ?? [];
++	const discovery = await discoverAgentsShared(request.session.cwd, request.session.effectiveExtensionRoots?.(),
++		host ? request.session.settings.getAgentDir() : undefined);
++	const sessionAgents = host ? [] : (request.session.getSessionAgents?.() ?? []);
+ 	const agents = [...discovery.agents, ...sessionAgents];
+ 	const agent = getAgent(agents, agentName);
+ 	if (!agent) {
+@@ -528,7 +534,8 @@ export async function resolveEffectiveSubagentPolicy(
+ 			`Agent "${agentName}" is disabled in settings. Enable it via /agents, or use a different agent type.${enabled.length > 0 ? ` Available: ${enabled.join(", ")}` : ""}`,
+ 		);
+ 	}
+-	const effectiveAgent = planMode ? createPlanModeAgent(agent) : agent;
++	const modeAgent = planMode ? createPlanModeAgent(agent) : agent;
++	const effectiveAgent = host ? host.prepare(request, modeAgent) : modeAgent;
+ 	// An agent declaring `structured: true` keeps its result contract when the caller opts out (`task.structured` off).
+ 	const schema = resolveSchema(
+ 		request,
+@@ -1015,6 +1022,66 @@ function describeSalvagedWork(result: SingleResult): string {
+  * lease or child dispatch; callers keep responsibility for their result text.
+  */
+ export async function runStructuredSubagent(request: StructuredSubagentRequest): Promise<StructuredSubagentResult> {
++	const { session, parentToolCallId, index } = request;
++	if (!session.subagentEventBus || !subagentHosts.has(session.subagentEventBus)) return executeStructuredSubagent(request);
++	const observation: SubagentDispatchIdentity = {
++		outcomeId: crypto.randomUUID(),
++		batchKey: request.batchKey ?? (request.invocationKind === "eval" ? crypto.randomUUID() : undefined),
++	};
++	let id = request.identity?.id;
++	let agent = request.agent;
++	const report = (result: SingleResult | undefined, error?: unknown): void => {
++		publishSubagentOutcome(session, observation, parentToolCallId, result, {
++			id, agent, index, error, aborted: request.signal?.aborted === true,
++		});
++	};
++	try {
++		const execution = await executeStructuredSubagent(request, observation, (nativeId, role) => {
++			id = nativeId;
++			agent = role;
++		});
++		report(execution.result);
++		return execution;
++	} catch (error) {
++		report(error instanceof StructuredSubagentError ? error.result : undefined, error);
++		throw error;
++	}
++}
++
++/** Publish only what the invoking tool has accepted as this dispatch's outcome. */
++export function publishSubagentOutcome(
++	session: ToolSession,
++	observation: SubagentDispatchIdentity,
++	parentToolCallId: string | undefined,
++	result: SingleResult | undefined,
++	fallback: { id?: string; agent?: string; index?: number; error?: unknown; aborted?: boolean },
++): void {
++	if (!session.subagentEventBus || !subagentHosts.has(session.subagentEventBus)) return;
++	const cause = fallback.error;
++	const error = result?.error ?? (cause === undefined ? undefined : cause instanceof Error ? cause.message : String(cause));
++	const status = result?.aborted || (result === undefined && fallback.aborted)
++		? "aborted"
++		: result?.exitCode === 0 && error === undefined ? "completed" : "failed";
++	emitSubagentFrame(session.eventBus, session.subagentEventBus, "task:subagent:outcome", {
++		...observation,
++		id: result?.id ?? fallback.id,
++		agent: result?.agent ?? fallback.agent,
++		parentId: session.getAgentId?.() ?? MAIN_AGENT_ID,
++		parentSessionKey: session.getAgentSession?.()?.instanceKey,
++		parentToolCallId,
++		index: result?.index ?? fallback.index,
++		status,
++		output: result?.output,
++		error: error ?? result?.abortReason,
++		handedOffJobs: result?.handedOffJobs,
++	});
++}
++
++async function executeStructuredSubagent(
++	request: StructuredSubagentRequest,
++	observation?: SubagentDispatchIdentity,
++	reserved?: (id: string, agent: string) => void,
++): Promise<StructuredSubagentResult> {
+ 	const policy = await applySpawnHook(request, await resolveEffectiveSubagentPolicy(request));
+ 	const lease = await leaseArtifacts(request.session, request.invocationKind);
+ 	let changesApplied: boolean | null = null;
+@@ -1037,8 +1104,10 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
+ 			...request.identity,
+ 			label: request.identity?.label ?? (request.invocationKind === "eval" ? "EvalAgent" : undefined),
+ 		});
++		reserved?.(id, policy.agentName);
+ 		await refreshSkillsForAutoload(request.session, policy.agent);
+ 		const baseOptions = buildExecutorOptions(request, policy, lease, id);
++		baseOptions.observation = observation;
+ 		baseOptions.onCleanupDeferred = completion => {
+ 			deferredCleanup = completion;
+ 		};
+diff --git a/src/task/workpool.ts b/src/task/workpool.ts
+index f39afbb..e00d726 100644
+--- a/src/task/workpool.ts
++++ b/src/task/workpool.ts
+@@ -10,8 +10,10 @@ import { isSessionIrcEnabled } from "../irc/messaging";
+ import { ToolError } from "../tools/tool-errors";
+ import { isCompletionProbeEnabled } from "./completion-probe";
+ import { runSubagentFollowUpTurn, softRequestBudgetFor } from "./executor";
++import { subagentHosts } from "./host-policy";
+ import {
+ 	type EffectiveSubagentPolicy,
++	publishSubagentOutcome,
+ 	reserveStructuredSubagentId,
+ 	runStructuredSubagent,
+ } from "./structured-subagent";
+@@ -26,6 +28,7 @@ export interface WorkPoolItem {
+ 	id: string;
+ 	seq: number;
+ 	text: string;
++	parentToolCallId?: string;
+ 	agentId?: string;
+ 	batchId?: string;
+ 	status: "queued" | "running" | "completed" | "failed" | "cancelled";
+@@ -141,7 +144,9 @@ export class WorkPool {
+ 		this.#model = options.model;
+ 		this.context = options.context;
+ 		this.customTools = options.customTools ?? [];
+-		this.freshAgents = options.freshAgents ?? cfgEvalWorkpoolFreshAgents.get(session.settings);
++		// A subsequent hosted item gets a new native worker and resolves current grants/roles.
++		this.freshAgents = (session.subagentEventBus !== undefined && subagentHosts.has(session.subagentEventBus)) ||
++			(options.freshAgents ?? cfgEvalWorkpoolFreshAgents.get(session.settings));
+ 		if (!session.asyncJobManager) {
+ 			throw new ToolError("workpool() needs the session's async job manager; unavailable here");
+ 		}
+@@ -157,13 +162,13 @@ export class WorkPool {
+ 	}
+ 
+ 	/** Queue items and start the aggregate pool job on the first non-empty push. */
+-	push(texts: string[]): string[] {
++	push(texts: string[], parentToolCallId?: string): string[] {
+ 		if (this.closed) throw new ToolError(`workpool ${this.name} is closed`);
+ 		if (texts.length === 0) return [];
+ 		const queued: WorkPoolItem[] = [];
+ 		for (const text of texts) {
+ 			const seq = this.#nextSeq++;
+-			const item: WorkPoolItem = { id: `${this.name}#${seq}`, seq, text, status: "queued" };
++			const item: WorkPoolItem = { id: `${this.name}#${seq}`, seq, text, parentToolCallId, status: "queued" };
+ 			this.items.push(item);
+ 			queued.push(item);
+ 		}
+@@ -327,7 +332,9 @@ export class WorkPool {
+ 			this.#notifyDrained();
+ 			return;
+ 		}
+-		const items = agent.queue.splice(0);
++		const parentToolCallId = agent.queue[0]?.parentToolCallId;
++		const split = agent.queue.findIndex(item => item.parentToolCallId !== parentToolCallId);
++		const items = agent.queue.splice(0, split < 0 ? agent.queue.length : split);
+ 		const id = `${agent.id}-b${agent.turns + 1}`;
+ 		const batch: WorkPoolBatch = {
+ 			id,
+@@ -366,6 +373,8 @@ export class WorkPool {
+ 			index: index + 1,
+ 		}));
+ 		const outputSchema = buildWorkPoolOutputSchema(workPoolYieldItems);
++		const parentToolCallId = batch.items[0]?.parentToolCallId;
++		const observation = { outcomeId: crypto.randomUUID(), batchKey: batch.id };
+ 		const jobId = manager.register(
+ 			"task",
+ 			batch.id,
+@@ -383,11 +392,14 @@ export class WorkPool {
+ 					void reportProgress(`Running agent ${agent.id}...`, { ...details });
+ 				};
+ 				let result: SingleResult;
++				const followUp = agent.turns > 0;
+ 				try {
+-					if (agent.turns === 0) {
++					if (!followUp) {
+ 						const execution = await runStructuredSubagent({
+ 							session: this.session,
+ 							invocationKind: "eval",
++							parentToolCallId,
++							batchKey: batch.id,
+ 							assignment: message,
+ 							...(this.context ? { context: this.context } : {}),
+ 							agent: this.policy.agentName,
+@@ -409,6 +421,8 @@ export class WorkPool {
+ 							id: agent.id,
+ 							agent: this.policy.agent,
+ 							message,
++							parentToolCallId,
++							observation,
+ 							outputSchema,
+ 							outputSchemaMode: "strict",
+ 							outputSchemaSource: "caller",
+@@ -425,8 +439,12 @@ export class WorkPool {
+ 					}
+ 				} catch (error) {
+ 					const output = error instanceof Error ? error.message : String(error);
+-					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output });
++					if (followUp) publishSubagentOutcome(this.session, observation, parentToolCallId, undefined, {
++						id: agent.id, agent: this.policy.agentName, error, aborted: signal.aborted,
++					});
++					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output, aborted: signal.aborted });
+ 				}
++				if (followUp) publishSubagentOutcome(this.session, observation, parentToolCallId, result, { id: agent.id });
+ 				return this.#settleTurn(agent, batch, result);
+ 			},
+ 			{ id: batch.id, agentId: agent.id, ownerId: this.ownerId },
+diff --git a/src/discovery/helpers.ts b/src/discovery/helpers.ts
+index a8a9e29..1cf3bbe 100644
+--- a/src/discovery/helpers.ts
++++ b/src/discovery/helpers.ts
+@@ -311,25 +311,13 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
+ 	}
+ 	if (tools) tools = normalizeToolNames(tools);
+ 
+-	// Parse spawns field (array, "*", or CSV)
+-	let spawns: string[] | "*" | undefined;
+-	if (frontmatter.spawns === "*") {
+-		spawns = "*";
+-	} else if (typeof frontmatter.spawns === "string") {
+-		const trimmed = frontmatter.spawns.trim();
+-		if (trimmed === "*") {
+-			spawns = "*";
+-		} else {
+-			spawns = parseArrayOrCSV(trimmed);
+-		}
+-	} else {
+-		spawns = parseArrayOrCSV(frontmatter.spawns);
+-	}
+-
+-	// Backward compat: infer spawns: "*" when tools includes "task"
+-	if (spawns === undefined && tools?.includes("task")) {
+-		spawns = "*";
+-	}
++	// Explicit empty or invalid declarations deny spawning; only absence uses the legacy default.
++	const rawSpawns = frontmatter.spawns;
++	const spawns: string[] | "*" | undefined = typeof rawSpawns === "string" && rawSpawns.trim() === "*"
++		? "*"
++		: Object.hasOwn(frontmatter, "spawns")
++			? (parseArrayOrCSV(rawSpawns)?.map(name => name.trim()).filter(Boolean) ?? [])
++			: tools?.includes("task") ? "*" : undefined;
+ 
+ 	const output = frontmatter.output !== undefined ? frontmatter.output : undefined;
+ 	const rawThinkingLevel =
+diff --git a/src/task/discovery-cache.ts b/src/task/discovery-cache.ts
+index 02f2d29..49d2bd4 100644
+--- a/src/task/discovery-cache.ts
++++ b/src/task/discovery-cache.ts
+@@ -11,8 +11,8 @@ import type { AgentSource } from "./task-details";
+ import type { AgentDefinition } from "./types";
+ 
+ // Release changes also invalidate parser output and tool-name normalization. Bump the
+-// revision whenever the parser gains a field (2: `memory`, 3: `skills`, 4: `mcp`), so a same-version cache reparses.
+-const CACHE_VERSION = `${packageJson.version}:4`;
++// revision when parsed fields change (5: preserve explicit empty `spawns`), so old snapshots reparse.
++const CACHE_VERSION = `${packageJson.version}:5`;
+ const READ_FLAGS = constants.O_RDONLY | constants.O_NONBLOCK;
+ 
+ interface CachedAgent {

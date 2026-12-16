@@ -57,6 +57,9 @@ try {
   await page.locator('.stream-duration').click();
   await page.locator('.mixed-title').click();
   const list = page.locator('.mixed-list.is-full');
+  const readGroup = list.locator('[data-read-bundle] > button');
+  assert.equal(await readGroup.getAttribute('aria-expanded'), 'false');
+  await readGroup.press('Enter');
   const names = list.locator('.tool-read .tool-name');
   assert.deepEqual(await names.allTextContents(), ['assets/', 'moon.webp', 'theme.ts']);
   for (const theme of ['light', 'dark']) {

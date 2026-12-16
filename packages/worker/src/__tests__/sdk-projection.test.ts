@@ -170,7 +170,7 @@ describe("SDK 桌面投影", () => {
     const command = "printf ok";
     const approve = bindApprovalCase(ui, "bash", { command }, "Check the command output?");
     expect(await approve({ full: `Allow tool: bash\nCommand: ${command}`, compact: "执行" })).toBe("once");
-    expect(requests[0]).toMatchObject({ title: "允许Check the command output？", meta: { command, target: command } });
+    expect(requests[0]).toMatchObject({ title: "允许 Check the command output？", meta: { command, target: command } });
   });
 
   it("审批只翻译标题字段，不改写同名的命令行或文件正文", async () => {
@@ -223,6 +223,22 @@ describe("SDK 桌面投影", () => {
     const changed = events.map(readEvent)?.payload;
     expect(changed).not.toHaveProperty("snapshot");
     expect(changed).toMatchObject({ rangeIssue: "unverified", text: "新文" });
+  }));
+
+  it("批量编辑逐文件核验与脱敏，共享同一快照上限，跳过失败、裁剪和过大项", () => inTemp(cwd => {
+    const a = join(cwd, "a"), b = join(cwd, "b");
+    const event = new SessionEvents(cwd).map({ type: "tool_execution_end", toolName: "edit", toolCallId: "batch",
+      result: { details: { perFileResults: [
+        { path: a, oldText: "password=secret", newText: "新内容" },
+        { path: b, oldText: "未修改", newText: "失败", isError: true },
+        { path: b, oldText: "未修改", newText: "不完整", snapshotsPruned: true },
+        { path: b, oldText: "", newText: "x".repeat(256 * 1024) },
+        { path: b, op: "delete", oldText: "已删除" },
+      ] } } });
+    expect(event?.payload).toMatchObject({ snapshots: [
+      { path: a, before: "password=[REDACTED]", text: "新内容" },
+      { path: b, before: "已删除", text: "" },
+    ] });
   }));
 
   it("全文上限含边界，超限提示与明确的摘要区分", () => inTemp(cwd => {

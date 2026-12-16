@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { verifyColdSettings } from './subagent-settings-cold.mjs';
 
 const provider = 'settings-fixture';
 const first = `${provider}/fast-fixture`;
@@ -83,10 +84,13 @@ async function child(phase, root) {
     assert.equal(agent(result, shared).prewalk, first);
     assert.equal(agent(result, shared).advisorOverride, 'on');
     assert.equal(agent(result, shared).advisor, '@advisor');
-    assert.deepEqual(binding(result, 'smol'), { id: 'smol', source: 'project', global: first, project: second,
-      resolved: second });
+    assert.equal(agent(result, shared).globalDisabled, true);
+    assert.deepEqual(agent(result, shared).globalOverrides, { model: '@smol:high', prewalk: first, advisor: 'on' });
+    const { allowedModels, ...smol } = binding(result, 'smol');
+    assert.deepEqual(allowedModels.toSorted(), [first, second].sort());
+    assert.deepEqual(smol, { id: 'smol', source: 'project', global: first, project: second, resolved: second });
     assert.deepEqual(binding(result, 'advisor'), { id: 'advisor', source: 'global', global: second, project: undefined,
-      resolved: second });
+      resolved: second, allowedModels });
     return result;
   };
   if (phase === 'write') {
@@ -134,6 +138,7 @@ async function child(phase, root) {
     await expectPersisted();
     const masked = await request(override('task', 'advisor', 'on'));
     assert.equal(agent(masked, 'task').advisorOverride, 'off');
+    assert.equal(agent(masked, 'task').globalOverrides.advisor, 'on');
     assert.match(masked.notice, /全局设置已保存/);
     // 从另一个 SDK 实例写入项目设置；原生刷新应在不重启时看到。
     const { Settings } = await import('@oh-my-pi/pi-coding-agent');
@@ -153,8 +158,9 @@ async function child(phase, root) {
     assert.equal(binding(fallback, 'smol').source, 'global');
     assert.equal(binding(fallback, 'smol').resolved, first);
     const inherited = await request(role('smol', 'global', null));
-    assert.deepEqual(binding(inherited, 'smol'), { id: 'smol', source: 'default', global: undefined,
-      project: undefined, resolved: second });
+    const { allowedModels, ...smol } = binding(inherited, 'smol');
+    assert.deepEqual(allowedModels.toSorted(), [first, second].sort());
+    assert.deepEqual(smol, { id: 'smol', source: 'default', global: undefined, project: undefined, resolved: second });
     await request(role('advisor', 'global', null));
     await request(override(shared, 'model', null));
     await request(override(shared, 'prewalk', 'off'));
@@ -275,7 +281,8 @@ async function verify() {
       Bun.write(join(plugin, 'agents', 'outside-plugin.md'), '---\nname: outside-plugin\ndescription: 不读取插件\n---\n\n插件提示\n'),
       Bun.write(join(outside, 'config.yml'), '# 不可修改\n'),
     ]);
-    for (const [phase, workDir] of [
+    const draftOnly = process.argv.includes('--draft-only');
+    for (const [phase, workDir] of draftOnly || process.argv.includes('--cold-only') ? [] : [
       ['linked', linked], ['write', cwd], ['other-project', other], ['inherited', childProject], ['nearer', nearer],
       ['clear', cwd], ['restart', cwd], ['definitions', cwd], ['definitions-restart', cwd], ['other-after', other],
     ]) {
@@ -283,10 +290,11 @@ async function verify() {
         { env, cwd: workDir, stdout: 'inherit', stderr: 'inherit', timeout: 20_000, windowsHide: true });
       assert.equal(await run.exited, 0, `隔离进程 ${phase} 失败`);
     }
+    await verifyColdSettings(cwd, env, childProject, linked, draftOnly);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 }
 
-if (process.argv[2]) await child(process.argv[2], process.argv[3]);
+if (process.argv[2] && !['--cold-only', '--draft-only'].includes(process.argv[2])) await child(process.argv[2], process.argv[3]);
 else await verify();

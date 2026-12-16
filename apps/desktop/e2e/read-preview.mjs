@@ -47,6 +47,9 @@ async function inspect({ page, shot, app }, cold) {
   await turn.locator('.mixed-title[aria-expanded=false]').waitFor();
   assert.equal(await buttons.count(), 0, '成功组默认收起');
   await group.click();
+  const bundle = turn.locator('[data-read-bundle] > button');
+  assert.equal(await bundle.getAttribute('aria-expanded'), 'false');
+  await bundle.press('Enter');
   await buttons.first().waitFor();
   assert.equal(await buttons.count(), requests.length);
   assert.deepEqual(await buttons.locator('.tool-name').allTextContents(),
@@ -79,7 +82,9 @@ async function inspect({ page, shot, app }, cold) {
   assert.equal(await panel.locator('.pv-range-note').count(), 0);
   await buttons.nth(3).click();
   await panel.getByText(/本次返回结构概览，省略了 \d+ 段，共 \d+ 行。/).waitFor();
-  assert.match(await panel.locator('.pv-result').innerText(), /projectSnapshot/);
+  const structure = await panel.locator('.pv-result').innerText();
+  assert.match(structure, /projectSnapshot/);
+  assert.doesNotMatch(structure, /内部实现标记/);
   assert.equal(await panel.locator('.pv-jump, .pv-line, .pv-browser').count(), 0);
   if (!cold) {
     await page.mouse.move(2, 2);
@@ -148,6 +153,17 @@ async function inspect({ page, shot, app }, cold) {
   assert.equal(await panel.locator('.pv-line, .pv-browser').count(), 0);
 
   if (!cold) {
+    await bundle.press('Space');
+    await buttons.first().waitFor({ state: 'detached' });
+    await panel.getByRole('region').focus();
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+    assert.ok(await bundle.evaluate(b => b === document.activeElement), '已收起的读取段仍可用键盘从预览回到标题');
+    assert.equal(await bundle.getAttribute('aria-expanded'), 'false');
+    await page.keyboard.press('Enter');
+    await buttons.nth(9).press('Enter');
+    await panel.getByText('本次发现 1 处合并冲突').waitFor();
+
     await group.click();
     assert.equal(await buttons.count(), 0, '收起组会卸载工具行');
     await panel.getByRole('region').focus();
@@ -155,6 +171,7 @@ async function inspect({ page, shot, app }, cold) {
     await panel.waitFor({ state: 'detached' });
     assert.ok(await group.evaluate(b => b === document.activeElement));
     await group.click();
+    assert.equal(await bundle.getAttribute('aria-expanded'), 'true', '恢复原先手动展开的读取段');
     await buttons.nth(9).click();
     await duration.click();
     await panel.getByRole('region').focus();
@@ -237,7 +254,9 @@ try {
     .map(dir => mkdir(dir, { recursive: true })));
   await copyFile(join(assets, 'idle.webp'), join(workspace, picture));
   await writeFile(join(workspace, source), '主题：月面\n配色：深色\n状态：启用\n');
-  await copyFile(resolve(import.meta.dirname, '../../../packages/worker/src/adapter', summary), join(workspace, summary));
+  // 独立结构夹具，避免生产函数拆分改变被预览的内容。
+  await writeFile(join(workspace, summary), `export function projectSnapshot(value: number) {\n` +
+    Array.from({ length: 240 }, (_, i) => `  value += ${i}; // 内部实现标记\n`).join('') + '  return value;\n}\n');
   await writeFile(join(workspace, excerpt), '首条记录\n' + '其他记录\n'.repeat(40000));
   await writeFile(join(workspace, 'docs/package.json'), '{"name":"docs-config"}\n');
   await writeFile(join(workspace, 'src/package.json'), '{"name":"src-config"}\n');
@@ -271,9 +290,11 @@ try {
     await page.locator('#currentModel').click();
     await page.locator('[data-model="offline-fast"]').click();
     await page.keyboard.press('Escape');
+    await page.locator('#modelTrigger[aria-expanded=false]').filter({ hasText: '快速模型' }).waitFor();
     provider.queue.push({ tool: 'read', args: { path: '地形.png' } }, { parts: ['已核对地形。'] });
     await copyFile(join(assets, 'relief.png'), join(workspace, '地形.png'));
     await send(page, '再核对地形图');
+    await page.locator(`${active} .stream-user`).filter({ hasText: '再核对地形图' }).waitFor();
     await settled(page, '已核对地形。');
     await page.locator(`${active} .stream-duration`).click();
     await page.locator(`${active} button.tool-file`).click();

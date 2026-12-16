@@ -2,6 +2,7 @@
 import type { EventBody, MessageEndPayload, ToolEventPayload } from '@omp-bot/protocol';
 import type { ColdTranscriptEntry } from '../../shared/desktop';
 import type { Turn } from '../model';
+import { applySubagent, hasDispatch } from './subagents';
 
 type Payload = ToolEventPayload & Partial<MessageEndPayload>;
 
@@ -32,20 +33,27 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const time = entry.timestamp ? Date.parse(entry.timestamp) : 0;
+    if (entry.role === 'localShell' && entry.localShell) {
+      const localShell = entry.localShell;
+      turns.push({ id: localShell.id, user: '', started: localShell.started, ended: localShell.ended,
+        blocks: [], replayed: true, localShell });
+      continue;
+    }
     if (entry.recording && entry.messageCount) {
       const record = entry.recording;
-      const turn: Turn = { id: record.anchorId, anchorId: record.anchorId, user: entry.text, blocks: [],
+      const turn: Turn = { id: record.anchorId, ...(record.turnId && { workerTurnId: record.turnId }),
+        anchorId: record.anchorId, user: entry.text, blocks: [], inputs: record.inputs,
         userEntry: entry.entryId ?? entry.legacyTarget, settlementId: entry.settlementId,
-        started: record.started, ended: record.ended, context: record.context };
+        started: record.started, ended: record.ended, context: record.context, replayed: true, jobs: record.jobs };
       let cursor = 0;
       let after = 0;
       const end = i + entry.messageCount;
       // 同一轮的插话不另建用户轮次。工具按开始位置占位，结束事件再原位替换。
       for (i++; i <= end; i++) {
         while (cursor < record.activities.length && (i === end || record.activities[cursor].after <= after)) {
-          const { event, at, rows } = record.activities[cursor++];
-          if (rows?.length) turn.blocks.push({ kind: 'answers', rows });
-          else if (event?.type === 'tool_start' || event?.type === 'tool_end') applyEvent(turn, event, at);
+          const { event, at, rows, subagent, toolCallId } = record.activities[cursor++];
+          if (rows?.length) turn.blocks.push({ kind: 'answers', rows, ...(subagent && { origin: subagent }), ...(toolCallId && { toolCallId }) });
+          else if (event?.type === 'tool_start' || event?.type === 'tool_end' || event?.type === 'subagent') applyEvent(turn, event, at);
         }
         if (i === end) break;
         const message = entries[i];
@@ -64,7 +72,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
     }
     if (entry.role === 'user' || !turns.length) {
       turns.push({ id: entry.entryId ?? String(turns.length), started: time, ended: time,
-        user: entry.role === 'user' ? entry.text : '', blocks: [],
+        user: entry.role === 'user' ? entry.text : '', blocks: [], jobs: entry.jobs,
         userEntry: entry.role === 'user' ? entry.entryId ?? entry.legacyTarget : undefined });
     }
     const turn = turns.at(-1)!;
@@ -108,16 +116,19 @@ function updateThought(turn: Turn, event: EventBody, now: number) {
 /** 记录当前消息在正文里的偏移，末帧可能补回没有发送增量的叙述。 */
 function appendDelta(turn: Turn, text: string) {
   const blocks = turn.blocks;
-  const last = blocks.at(-1);
+  // 异步子级消息可插入令牌之间，主助手的这一条消息仍在原位生长。
+  const index = turn.messageBlock ?? blocks.length - 1;
+  const current = blocks[index];
   if (/\S/.test(text)) turn.progress = undefined;
-  if (last?.kind === 'text') {
-    if (turn.messageBlock === undefined) turn.messageOffset = last.text.length;
-    blocks[blocks.length - 1] = { kind: 'text', text: last.text + text };
+  if (current?.kind === 'text') {
+    if (turn.messageBlock === undefined) turn.messageOffset = current.text.length;
+    blocks[index] = { kind: 'text', text: current.text + text };
+    turn.messageBlock = index;
   } else {
     turn.messageOffset = 0;
+    turn.messageBlock = blocks.length;
     blocks.push({ kind: 'text', text });
   }
-  turn.messageBlock = blocks.length - 1;
 }
 
 function finishText(turn: Turn, text?: string) {
@@ -144,6 +155,15 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
     const blocks = turn.blocks;
     const data = event.payload as Payload | undefined;
     switch (event.type) {
+      case 'local_shell':
+        if (event.localShell) turn.localShell = event.localShell;
+        break;
+      case 'agent_start':
+        if (event.turnId) turn.workerTurnId ??= event.turnId;
+        break;
+      case 'subagent':
+        if (event.subagent) applySubagent(turn, event.subagent);
+        break;
       case 'turn_start':
         turn.progress ??= { kind: 'waiting' };
         break;
@@ -173,6 +193,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
       }
       case 'tool_start':
         turn.progress = undefined;
+        if (event.toolName?.toLowerCase() === 'task' && hasDispatch(blocks, event.toolCallId)) break;
         blocks.push({ kind: 'tool', tool: { id: event.toolCallId!, name: event.toolName!, intent: event.intent,
           args: (event.payload ?? {}) as Record<string, unknown>, read: event.toolName === 'read' ? data?.read : undefined,
           output: '', started: now, status: 'running' } });
@@ -192,12 +213,16 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         if (data?.text !== undefined) tool.output = data.text;
         if (data?.delta) tool.output += data.delta;
         if (data?.snapshot) tool.snapshot = data.snapshot;
+        if (data?.computer && tool.name === 'eval') tool.computer = data.computer;
+        if (data?.presentation) tool.presentation = data.presentation;
         if (data?.exitCode !== undefined) tool.exitCode = data.exitCode;
         if (event.type === 'tool_end') {
           tool.status = event.isError || (tool.exitCode !== undefined && tool.exitCode !== 0) ? 'error' : 'success';
           tool.ended = now;
           turn.completions = tool.completion = (turn.completions ?? 0) + 1;
           if (!event.isError && data?.generatedImages) tool.generatedImages = data.generatedImages;
+          if (!event.isError && tool.name === 'eval' && data?.evalImages) tool.evalImages = data.evalImages;
+          if (tool.status === 'success' && data?.snapshots) tool.snapshots = data.snapshots;
           // 新旧记录均按同一入口打开。没有可核验的全文时只展示这次调用实际留下的结果。
           if (tool.name.toLowerCase() === 'read') {
             const read = tool.read = data?.read ?? tool.read;

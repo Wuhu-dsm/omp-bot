@@ -327,7 +327,7 @@ async function longAnswer({ page, shot, app }) {
   await inView(turn.locator('.stream-preparing'));
   start.resolve();
   await page.locator('.qa-card[data-prompt=approval]').waitFor();
-  assert.equal(await page.locator('#dockTitle').innerText(), `允许${intent}？`);
+  assert.equal(await page.locator('#dockTitle').innerText(), `允许 ${intent}？`);
   await inView(turn.locator(visible));
   assert.equal(await turn.locator('.tool-activity').evaluate(el => getComputedStyle(el).animationName), 'none');
   await checkTitleMotion(turn.locator('.mixed-title'), { active: false, playing: false });

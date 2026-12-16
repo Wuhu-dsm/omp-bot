@@ -2,6 +2,7 @@ import type { ProviderApi, ProviderQuestion, ProviderScope, ProviderStep } from 
 import { Copy, ExternalLink } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { secretInput } from '../dock/secret-input';
 
 export const providerLoginResults = {
   saved: { text: '账号已保存。' },
@@ -107,27 +108,28 @@ function Question({ api, operation, question }: {
   const field = 'provider-answer';
 
   useLayoutEffect(() => {
-    form.current?.querySelector<HTMLInputElement>('input')?.focus();
+    const input = form.current?.querySelector<HTMLInputElement>('input');
+    input?.focus();
+    return () => { if (input?.type === 'password') input.value = ''; };
   }, []);
 
-  async function answer(event: FormEvent<HTMLFormElement>) {
+  function answer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current) return;
     const input = event.currentTarget.elements.namedItem(field);
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const skip = question.optional && submitter?.hasAttribute('data-provider-skip');
     const value = !skip && (input instanceof HTMLInputElement || input instanceof RadioNodeList) ? input.value : '';
+    if (input instanceof HTMLInputElement && input.type === 'password') input.value = '';
     event.currentTarget.reset();
     submitting.current = true;
     setAnswering(true);
     setError(false);
-    try {
-      await api.answer(operation, question.id, value);
-    } catch {
+    void api.answer(operation, question.id, value).catch(() => {
       submitting.current = false;
       setAnswering(false);
       setError(true);
-    }
+    });
   }
 
   return <form className="provider-question" ref={form} autoComplete="off" onSubmit={answer}>
@@ -138,8 +140,7 @@ function Question({ api, operation, question }: {
       </label>)}
     </fieldset> : <label className="provider-field">
       <span>{question.label}{question.optional && '（可留空）'}</span>
-      <input type="password" name={field} required={!question.optional} disabled={answering} data-provider-answer
-        spellCheck={false} autoCapitalize="none" />
+      <input {...secretInput} name={field} required={!question.optional} disabled={answering} data-provider-answer />
     </label>}
     {error && <p role="alert" className="provider-note">未能提交答复，请再试一次。</p>}
     <div className="provider-actions">

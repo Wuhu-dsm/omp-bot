@@ -10,6 +10,7 @@ export interface ApprovalInvocation {
   /** 当前执行实例。 */ readonly tool: AgentTool;
   /** SDK 调用标识。 */ readonly id: string;
   /** 嵌套时由 SDK 提供的外层调用，不继承外层的授权。 */ readonly parentId?: string;
+  /** 子会话的答复不得读取或写入持久批准。 */ readonly subagent?: true;
   /** 进入原生审批执行器的参数。 */ readonly args: Record<string, unknown>;
   /** 此调用仍能执行或答复。 */ live(): boolean;
   /** 将替代建议只附加到本次拒绝的模型结果。 */ deny(text: string): void;
@@ -35,7 +36,7 @@ export class ApprovalScope {
   #ui?: ExtensionUIContext;
 
   /** 保存本会话有效执行器并在真正进入 SDK 执行器时关联调用。 */
-  public bind(session: AgentSession, ui: ExtensionUIContext, tools: readonly AgentTool[]): void {
+  public bind(session: AgentSession, ui: ExtensionUIContext, tools: readonly AgentTool[], subagent?: true): void {
     this.#session = session;
     this.#ui = ui;
     const scope = this;
@@ -49,7 +50,7 @@ export class ApprovalScope {
         const boundUi = scope.#ui;
         const sessionId = session.sessionId;
         const valid = (): boolean => scope.#session === session && scope.#ui === boundUi &&
-          session.sessionId === sessionId && session.getToolByName(tool.name) === tool && !signal?.aborted;
+          session.sessionId === sessionId && !session.isDisposed && session.getToolByName(tool.name) === tool && !signal?.aborted;
         if (!boundUi || !valid()) throw new Error(`工具执行实例已经失效：${tool.name}`);
         let active = true;
         let alternative: string | undefined;
@@ -57,7 +58,7 @@ export class ApprovalScope {
         const parentId = context && "parentToolCallId" in context && typeof context.parentToolCallId === "string"
           ? context.parentToolCallId : undefined;
         const call: ActiveInvocation = {
-          session, ui: boundUi, tool, id, parentId,
+          session, ui: boundUi, tool, id, parentId, subagent,
           args: args as Record<string, unknown>,
           live: () => active && valid(),
           deny(text) { alternative = text; },

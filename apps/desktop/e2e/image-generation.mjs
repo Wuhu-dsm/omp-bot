@@ -137,7 +137,7 @@ async function generate(win) {
     await page.locator(`#modelList [data-provider="${vendor}"][data-model="${model}"]`).click();
     await page.keyboard.press('Escape');
   } else {
-    assert.ok(await page.evaluate(async () => !(await window.ompDesktop.cold.models()).some(m => m.id === 'moon-image')));
+    assert.ok(await page.evaluate(async () => !(await window.ompDesktop.cold.models()).models.some(m => m.id === 'moon-image')));
     request = gate();
     provider.queue.push({ parts: ['我会用冷色调表现月面的弧线。'], tool: 'read', args: { path: '构图.txt' } },
       { thinking: ['确定月面构图。'], waitAfterThinking: thought.promise, tool, args: { subject: '青紫色的月面', aspect_ratio: '16:9' } },

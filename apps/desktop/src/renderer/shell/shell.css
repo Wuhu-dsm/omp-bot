@@ -1,6 +1,16 @@
 /* 标题栏空白和面包屑交由系统处理拖拽与双击，交互控件保留点击。 */
 #titlebar { -webkit-app-region: drag; app-region: drag; }
 #titlebar button { -webkit-app-region: no-drag; app-region: no-drag; }
+.agent-shortcuts { display: flex; align-items: center; gap: 4px; }
+.agent-shortcuts::after { content: ''; width: 1px; height: 14px; margin-left: 4px; background: var(--border-hairline); }
+.agent-shortcuts button:is(:hover, :focus-visible) svg { stroke: url(#m2PrismGrad); }
+.agent-shortcuts button:focus-visible { outline: 2px solid var(--prism-violet); outline-offset: -1px; }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-shortcuts svg { transition: transform 180ms ease; }
+  .agent-shortcuts button:hover svg { transform: translateY(-1px); }
+  .agent-shortcuts button:active svg { transform: scale(.92); }
+}
+@media (max-width: 580px) { .agent-shortcuts { display: none; } }
 
 /* 只对开合比例做过渡，拖拽和窗口缩放不滞后于指针。 */
 @property --sidebar-open {

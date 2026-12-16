@@ -1,6 +1,7 @@
 /** 把 SDK 明示的审批能力转换为桌面编号选项；展示目标绝不充当授权键。 */
 import type { ExtensionApprovalAnswer, ExtensionApprovalPrompt, ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import type { UiRequestBody, UiResponseBody } from "@omp-bot/protocol";
+import type { DelegationItem, DelegationPreview, UiRequestBody, UiResponseBody } from "@omp-bot/protocol";
+import { redactArgs } from "./session-events.ts";
 import { exactApprovalGrant } from "./approval-grant.ts";
 import { approvalIntent, approvalInvocation } from "./approval-scope.ts";
 import { imageDimensions, IMAGE_TOOL_NAME } from "./image-generation.ts";
@@ -41,6 +42,16 @@ function imageApprovalDetails(args?: Record<string, unknown>): string {
   return lines.join("\n");
 }
 
+/** 从真实批准参数挑选可见字段，避免原生摘要只展示批次中的第一项。 */
+function delegationPreview(args: DelegationPreview, sanitize: (text: string) => string): DelegationPreview {
+  const item = ({ agent, name, task, steps, solutionSpace, tools, model, effort, isolated }: DelegationItem) =>
+    ({ agent, name, task, steps, solutionSpace, tools, model, effort, isolated });
+  const preview = args.tasks
+    ? { context: args.context, tasks: args.tasks.map(item) }
+    : { context: args.context, ...item(args) };
+  return redactArgs(preview, sanitize) as DelegationPreview;
+}
+
 /** 只给当前实际执行答复；普通文件使用 SDK 精确目标，进程停止只能逐次确认。 */
 export async function approveTool(
   ui: ExtensionUIContext,
@@ -57,15 +68,16 @@ export async function approveTool(
   const stopName = procUrl && procStopName(procUrl, call);
   const stop = stopName ? await findProcStopTarget(call.session, stopName, signal) : undefined;
   if (!call.live() || signal?.aborted) return "deny";
-  const file = !procUrl && prompt.grants?.some(grant => grant.scope === "target" && grant.label === "Approve File");
-  const exact = !procUrl && !file && name !== "ast_edit" && (prompt.session || prompt.grants?.length)
+  const file = !call.subagent && !procUrl && prompt.grants?.some(grant => grant.scope === "target" && grant.label === "Approve File");
+  const exact = !call.subagent && !procUrl && !file && name !== "ast_edit" && (prompt.session || prompt.grants?.length)
     ? exactApprovalGrant(call, cwd) : undefined;
   if (exact?.approved) return "once";
 
   const scopes = file || exact ? regular : perCall;
   const args = call.args;
   const isImage = name === IMAGE_TOOL_NAME;
-  const text = isImage ? imageApprovalDetails(args)
+  const delegation = name === "task" ? delegationPreview(args, sanitize) : undefined;
+  const text = delegation ? "" : isImage ? imageApprovalDetails(args)
     : name === "ast_edit" ? sanitize(`文件：${JSON.stringify(args.paths)}\n替换规则：${JSON.stringify(args.ops)}`)
     : details(sanitize(prompt.full), !!prompt.grants?.some(grant => grant.scope === "folder"));
   const command = name === "bash" ? (typeof args?.command === "string" ? sanitize(args.command) : /^命令：(.+)$/s.exec(text)?.[1]) : undefined;
@@ -83,8 +95,9 @@ export async function approveTool(
     : command ?? path ?? (name === "eval" && typeof args.code === "string"
       ? `${args.language === "py" ? "Python" : "JavaScript"}：${sanitize(args.code)}` : action);
   const response = await send({
-    method: "select", title: `允许${intent || action}？`, message, options: scopes.map(scope => labels[scope]),
-    meta: { approval: true, toolName: name, toolCallId: call.id, command, target,
+    method: "select", title: `允许${intent && /^[a-z0-9]/i.test(intent) ? " " : ""}${intent || action}？`,
+    message, options: scopes.map(scope => labels[scope]),
+    meta: { approval: true, toolName: name, toolCallId: call.id, command, target, delegation,
       cwd: isImage ? undefined : sanitize(cwd), scopes, alternative: true },
   }, signal);
   if (response.cancelled || signal?.aborted || !call.live()) return "deny";

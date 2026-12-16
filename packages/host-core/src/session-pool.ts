@@ -1,9 +1,10 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
-import { PROMPT_EDIT_CAPABILITY } from "@omp-bot/protocol";
+import { isSubagentCommand, PROMPT_EDIT_CAPABILITY, type SubagentCommand } from "@omp-bot/protocol";
 import type {
-  ContextPreviewPage, ContextPreviewQuery,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery,
   HostJobRef, ModelSummary, SessionCancelJobResult, SessionCapabilitiesSnapshot,
+  ServiceDirectory, ServiceItem, ServiceStopResult,
   SessionInitParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
   SessionPromptParams, SessionStateSnapshot, UiResponseBody,
 } from "@omp-bot/protocol";
@@ -14,7 +15,7 @@ import {
 } from "./pool-guards.ts";
 import { bindSessionFile, callSessionState, PoolLifecycle, waitForSleepDecision } from "./pool-lifecycle.ts";
 import {
-  executeCancelSessionJob, queryInspectSessionJob, querySessionCapabilities, querySessionJobs,
+  executeCancelSessionJob, executeStopService, queryInspectSessionJob, queryProjectServices, querySessionCapabilities, querySessionJobs,
 } from "./pool-queries.ts";
 import { normalizeLockPath, type RunningWorker } from "./process-tree.ts";
 import {
@@ -49,7 +50,7 @@ export class SessionProcessPool {
   private readonly idleTimer?: ReturnType<typeof setInterval>;
 
   public constructor(config: WorkerLaunchConfig) {
-    this.config = { ...config, requireS15: config.requireS15 !== false };
+    this.config = { ...config, requireS15: config.requireS2 || config.requireS15 !== false };
     this.lifecycle = new PoolLifecycle(this.config, this.guards, (slot) => {
       const limit = config.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS;
       if (limit > 0 && this.getActiveWorkerCount() > limit) return this.makeRoom(slot);
@@ -123,7 +124,7 @@ export class SessionProcessPool {
       try {
         const worker = await this.getModelWorker(slot, false);
         const init = slot.trustedProviders ? { ...params, trustedProviders: slot.trustedProviders } : params;
-        const state = await callSessionState(slot, worker, "session.init", init);
+        const state = await this.lifecycle.initialize(slot, worker, init);
         this.assertOpen(slot);
         if (slot.worker !== worker || slot.status !== "ready") {
           throw new HostError("WORKER_DISCONNECTED", "Worker 初始化后已断开连接", { tabId });
@@ -171,6 +172,17 @@ export class SessionProcessPool {
       this.guards.clearTabUiOrigins(tabId);
       return slot.worker.client.call<{ aborted: boolean }>("session.abort");
     });
+  }
+
+  /** 在原轮存活期间旁路投递；不可重试到替换该会话的进程或实例。 */
+  public async controlSubagent(tabId: string, epoch: number, command: SubagentCommand): Promise<boolean> {
+    const slot = this.tabs.get(tabId);
+    if (!this.config.requireS2 || !slot?.worker || !isSubagentCommand(command) || slot.runtimeEpoch !== epoch ||
+        slot.status !== "ready" || !slot.isStreaming || slot.closing || slot.sleeping || slot.initializing ||
+        !slot.sessionInstanceId) return false;
+    const { worker, sessionInstanceId } = slot;
+    const accepted = await worker.client.call<boolean>("session.control_subagent", command);
+    return accepted === true && slot.worker === worker && !slot.closing && slot.sessionInstanceId === sessionInstanceId;
   }
 
   /** 获取指定 Tab 的实时会话状态快照。 */
@@ -230,6 +242,21 @@ export class SessionProcessPool {
   /** 按作业引用取消单条后台作业（冷态直返未激活，不拉起 Worker）。 */
   public cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult> {
     return executeCancelSessionJob(this.requireTab(ref.tabId), ref);
+  }
+
+  /** 用户偏好作用于整个桌面，不改变热会话以外的激活状态。 */
+  public setComputer(value: ComputerPreferences): Promise<void> {
+    return this.lifecycle.setComputer(value, this.tabs.values());
+  }
+
+  /** 不延长会话寿命，过期视图不能跨纪元取数。 */
+  public listProjectServices(tabId: string, epoch: number): Promise<ServiceDirectory> {
+    return queryProjectServices(this.requireTab(tabId), epoch);
+  }
+
+  /** 仅停止经用户确认且仍由该会话实例持有的服务。 */
+  public stopProjectService(tabId: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult> {
+    return executeStopService(this.requireTab(tabId), epoch, item);
   }
 
   /** 不访问冷历史，也不为预览激活 Tab。 */

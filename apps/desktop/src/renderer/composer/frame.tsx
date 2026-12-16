@@ -1,0 +1,65 @@
+/** 主对话与定向补充共用输入、发送键、停止键和输入器外框。 */
+import type { ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
+import type { Draft, Preferences } from '../model';
+import { Tooltip } from '../components/ui';
+import { MagicTextarea } from '../magic/text';
+import { composerKeystroke } from './send-key';
+
+interface FrameProps {
+  /** 输入节点供选择、附件交互和键盘规则使用。 */ input: RefObject<HTMLTextAreaElement | null>;
+  /** 输入器的稳定标识。 */ inputId: string;
+  /** 主操作的稳定标识。 */ buttonId: string;
+  /** 当前目标的草稿与选区。 */ draft: Pick<Draft, 'text' | 'selection'>;
+  /** 当前目标的只读状态。 */ readOnly?: boolean;
+  /** Enter 或 Ctrl+Enter 偏好。 */ sendKey: Preferences['sendKey'];
+  /** 主按钮当前动作。 */ action: 'send' | 'stop' | 'steer' | 'followUp';
+  /** 动作是否可提交。 */ allowed: boolean;
+  /** 动作标签与工具提示。 */ hint: string;
+  /** 输入框空态。 */ placeholder: string;
+  /** 输入框的辅助名称。 */ label: string;
+  /** 输入前的附件条。 */ files?: ReactNode;
+  /** 输入法、光标范围与剪贴板处理。 */ editing?: TextareaHTMLAttributes<HTMLTextAreaElement>;
+  /** 输入后的模型及状态控制。 */ controls: ReactNode;
+  /** 写入当前目标的草稿。 */ edit(patch: Partial<Pick<Draft, 'text' | 'selection'>>): void;
+  /** 提交主按钮当前动作。 */ execute(): void;
+  /** 定向输入器在自己的输入节点中处理 Escape。 */ localEscape?: boolean;
+}
+
+function selectionOf(input: HTMLTextAreaElement): NonNullable<Draft['selection']> {
+  return [input.selectionStart, input.selectionEnd, input.selectionDirection];
+}
+
+/** 空输入的 Enter 不触发停止；保留换行、输入法和辅助技术触发。 */
+export function ComposerFrame({ input, inputId, buttonId, draft, readOnly, sendKey, action, allowed, hint, placeholder,
+  label, files, controls, edit, execute, localEscape, editing }: FrameProps) {
+  const shortcut = action === 'stop' ? 'Esc' : sendKey === 'ctrl_enter' ? 'Ctrl+Enter' : 'Enter';
+  return <div className="cp-edge"><div className="cp-editor">
+    {files}
+    <MagicTextarea {...editing} id={inputId} ref={input} rows={1} placeholder={placeholder} aria-label={label}
+      value={draft.text} readOnly={readOnly} onKeyDown={event => {
+        editing?.onKeyDown?.(event);
+        if (event.defaultPrevented) return;
+        const command = !readOnly && composerKeystroke(event, sendKey, action, allowed, Boolean(localEscape));
+        if (!command) return;
+        event.preventDefault();
+        if (command === 'stop') event.stopPropagation();
+        if (command !== 'prevent') execute();
+      }} onChange={event => edit({ text: event.currentTarget.value, selection: selectionOf(event.currentTarget) })}
+      onSelect={event => {
+        const next = selectionOf(event.currentTarget);
+        if (next.some((value, index) => value !== draft.selection?.[index])) edit({ selection: next });
+      }} />
+    <div className="cp-bar">
+      {controls}
+      <Tooltip text={hint} shortcut={allowed ? shortcut : undefined}>
+        <button type="button" id={buttonId} className="cp-send" disabled={!allowed}
+          data-action={action} aria-label={hint} onClick={event => { if (event.detail < 2) execute(); }}>
+          <svg className={`cp-icon cp-${action === 'stop' ? 'stop' : 'arrowUp'}`} viewBox="0 0 24 24" aria-hidden="true"
+            fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+            <path d={action === 'stop' ? 'M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z' : 'M12 20V4m-7 7 7-7 7 7'} />
+          </svg>
+        </button>
+      </Tooltip>
+    </div>
+  </div></div>;
+}

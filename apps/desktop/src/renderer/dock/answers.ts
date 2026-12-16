@@ -1,5 +1,7 @@
 /** 将宿主显式提供的交互结构转换成卡片；选项始终按原始协议值回传。 */
 import type { Answer, Request, UiResponseBody } from '../model';
+import type { DelegationPreview } from '@omp-bot/protocol';
+import { effortLabels } from '../model-options';
 
 export type Scope = 'once' | 'session' | 'always' | 'deny';
 export interface Question {
@@ -40,9 +42,28 @@ function isQuestion(value: unknown): value is Question {
     (recommended === undefined || typeof recommended === 'number' && Number.isInteger(recommended));
 }
 
+/** 逐项列出权限范围；批准派发不等同于授予其中所列工具的执行权。 */
+function delegationMessage(preview: DelegationPreview): string {
+  const lines = preview.context ? [`共同说明：${preview.context}`] : [];
+  for (const [index, item] of (preview.tasks ?? [preview]).entries()) {
+    if (lines.length) lines.push('');
+    const role = item.agent || '默认代理';
+    lines.push(`${index + 1}. ${item.name ? `${item.name} · ${role}` : role}`);
+    if (item.model) lines.push(`模型：${item.model}`);
+    if (item.effort) lines.push(`思考：${effortLabels.get(item.effort) ?? item.effort}`);
+    if (item.tools) lines.push(`请求工具：${item.tools.join('、') || '无'}`);
+    if (item.isolated) lines.push('请求独立工作树');
+    if (item.solutionSpace) lines.push(`范围：${item.solutionSpace}`);
+    if (item.task) lines.push(item.task);
+    item.steps?.forEach((step, i) => lines.push(`步骤 ${i + 1}：${step}`));
+  }
+  return lines.join('\n');
+}
+
 /** 只解析来源声明的问卷，不把普通确认扩大为多档授权。 */
 export function parsePrompt(request: Request['request']): Prompt | undefined {
-  const { method, meta, message } = request;
+  const { method, meta } = request;
+  const message = meta?.delegation ? delegationMessage(meta.delegation) : request.message;
   const command = typeof meta?.command === 'string' ? meta.command : undefined;
   const cwd = typeof meta?.cwd === 'string' ? meta.cwd : undefined;
   if (method === 'confirm') return {

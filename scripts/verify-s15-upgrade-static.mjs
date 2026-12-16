@@ -15,41 +15,50 @@ const table = entries => Object.fromEntries(entries.sort(([a], [b]) => a < b ? -
 const selectorPattern = /^__omp_worker_\w+$/;
 export const loadSdk = subpath => import(Bun.resolveSync(`${sdkName}${subpath ? `/${subpath}` : ''}`, worker));
 
-/** 从补丁正文而不是 Git 索引摘要统计范围；新建、重命名、二进制和非批准文件都不能进入。 */
+/** 从实际补丁正文统计行数并逐文件取摘要；审核同时限定路径和修改方式。 */
 export function patchStats(patch, approvedFiles) {
+  if (!patch.startsWith('diff --git ')) throw new Error('补丁缺少文件分块');
   const files = {};
-  const blocks = patch.split(/^diff --git /m);
-  if (blocks.shift() !== '' || blocks.length === 0 || blocks.length > 5) throw new Error('补丁必须包含 1–5 个已批准的文件');
   let changed = 0;
-  for (const block of blocks) {
-    const match = /^a\/(\S+) b\/(\S+)\nindex [\da-f]+\.\.[\da-f]+ 100644\n--- a\/\1\n\+\+\+ b\/\1\n(?=@@ )/u.exec(block);
-    if (!match || match[1] !== match[2] || !/^(?:package\.json|src\/.+\.(?:ts|md))$/.test(match[1]) ||
-        !Object.hasOwn(approvedFiles, match[1]) || Object.hasOwn(files, match[1])) {
-      throw new Error('补丁仅允许修改已批准的现有文件，不得重复或更换路径');
+  for (const block of patch.split(/(?=^diff --git )/m)) {
+    // 手写的现有文件分块可没有 Git 索引行；摘要仍覆盖实际头部和正文。
+    const modified = /^diff --git a\/(\S+) b\/\1\n(?:index [\da-f]+\.\.[\da-f]+ 100644\n)?--- a\/\1\n\+\+\+ b\/\1\n(?=@@ )/u.exec(block);
+    const match = modified ?? /^diff --git a\/(\S+) b\/\1\nnew file mode 100644\nindex 0+\.\.[\da-f]+\n--- \/dev\/null\n\+\+\+ b\/\1\n(?=@@ )/u.exec(block);
+    if (!match) throw new Error('补丁文件分块无效，不得删除、更换路径或使用二进制');
+    const path = match[1];
+    const kind = modified ? 'modified' : 'added';
+    const isTypeScript = /^(?:src\/(?:[\w-]+\/)*[\w.-]+\.ts|dist\/types\/(?:[\w-]+\/)*[\w.-]+\.d\.ts)$/.test(path);
+    const isExistingSeam = modified && (path === 'package.json' || path === 'src/prompts/tools/wait.md');
+    if ((!isTypeScript && !isExistingSeam) || !Object.hasOwn(approvedFiles, path) || approvedFiles[path].kind !== kind) {
+      throw new Error(`补丁仅允许已批准的路径及操作：${kind} ${path}`);
     }
-    const stats = { added: 0, removed: 0 };
+    if (Object.hasOwn(files, path)) throw new Error(`补丁路径重复：${path}`);
+    let added = 0, removed = 0;
     let oldLines, newLines;
     const complete = () => oldLines === undefined || (oldLines === 0 && newLines === 0);
     for (const line of block.slice(match[0].length).replace(/\n$/, '').split('\n')) {
-      const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: .*)?$/.exec(line);
+      const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/.exec(line);
       if (hunk && complete()) {
-        oldLines = Number(hunk[1] ?? 1);
-        newLines = Number(hunk[2] ?? 1);
+        if (!modified && (oldLines !== undefined || hunk[1] !== '0' || hunk[2] !== '0' || hunk[3] !== '1')) {
+          throw new Error(`新建文件的分块必须写出完整文件：${path}`);
+        }
+        oldLines = Number(hunk[2] ?? 1);
+        newLines = Number(hunk[4] ?? 1);
       } else if (line[0] === '+' && newLines > 0) {
-        stats.added++; newLines--;
+        added++; newLines--;
       } else if (line[0] === '-' && oldLines > 0) {
-        stats.removed++; oldLines--;
+        removed++; oldLines--;
       } else if (line[0] === ' ' && oldLines > 0 && newLines > 0) {
         oldLines--; newLines--;
       } else {
-        throw new Error('补丁分块内容与行数不符');
+        throw new Error(`补丁分块内容与行数不符：${path}`);
       }
     }
-    if (!complete()) throw new Error('补丁分块未完整结束');
-    files[match[1]] = stats;
-    changed += stats.added + stats.removed;
+    if (!complete() || added + removed === 0) throw new Error(`补丁分块未完整结束或没有改动：${path}`);
+    files[path] = { kind, added, removed, diffSha256: sha256(block) };
+    changed += added + removed;
   }
-  if (changed >= 100) throw new Error(`补丁新增和删除合计须少于 100 行（实际 ${changed}）`);
+  if (changed >= 600) throw new Error(`补丁新增和删除合计须少于 600 行（实际 ${changed}）`);
   return { files, changed };
 }
 

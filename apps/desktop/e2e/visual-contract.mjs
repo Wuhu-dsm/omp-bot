@@ -28,7 +28,7 @@ const mixedFlow = '.mixed-flow';
 const mixedGroup = `${mixedFlow} > .mixed-group:not([hidden], [inert])`;
 const mixedTitle = `${mixedGroup} > .mixed-title`;
 const mixedRow = `${mixedGroup} > .mixed-list > .tool-row:not([hidden], [inert])`;
-const readRow = `${mixedRow}[data-tool=read] .tool-file-row`;
+const readRow = `${mixedGroup} > .mixed-list .tool-row[data-tool=read]:not([hidden], [inert]) .tool-file-row`;
 const commandRow = (tool, state) => `${mixedRow}[data-tool=${tool}][data-state=${state}]`;
 const mixedBubble = same('bubble', { prototype: '.stream-user', desktop: '.stream-turn[data-latest] .stream-user' }, {
   expected: { borderRadius: '21px' }, match: ['right', 'fontSize'],

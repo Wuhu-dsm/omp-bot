@@ -36,3 +36,5 @@ Thumbs.db
 
 # Coding agent intermediate artifacts
 attachments/
+# 桌面输入器的附件组件是源码，不属于运行时附件目录。
+!/apps/desktop/src/renderer/composer/attachments/

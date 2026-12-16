@@ -123,6 +123,7 @@ export async function spawnManagedWorker(
     args.push("--agent-dir", input.config.agentDir);
   }
   if (input.config.requireS15) args.push("--require-s15", "true");
+  if (input.config.requireS2) args.push("--require-s2", "true");
 
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (input.config.nativesDir) {
@@ -163,6 +164,7 @@ export async function spawnManagedWorker(
         tabId: input.tabId,
         runtimeEpoch: input.runtimeEpoch,
         requireS15: input.config.requireS15,
+        requireS2: input.config.requireS2,
         onEvent: input.onEvent,
         onUiRequest: input.onUiRequest,
         onClose: (reason) => notifyUnexpected(child.exitCode, reason),

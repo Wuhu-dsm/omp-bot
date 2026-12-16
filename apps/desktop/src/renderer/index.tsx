@@ -9,11 +9,12 @@ import { Panels } from './panels';
 import { ChatStream, FilePreview } from './stream';
 import { SystemUI } from './components/ui';
 import { useWorkbench, boot } from './store';
+import { SubagentWorkspace } from './subagents/workspace';
 
 function Stage() {
   const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
   if (!chat) return <Composer />;
-  return <div className="desktop-chat">
+  return <SubagentWorkspace key={chat.id} chat={chat} FilePane={FilePreview}>
     <div className="m2-chat-layout">
       <ChatStream chat={chat} />
       <div className="m2-composer-zone"><div className="m2-composer-center">
@@ -21,8 +22,7 @@ function Stage() {
         <div className="cp-slot" id="draftSlot"><Composer /></div>
       </div></div>
     </div>
-    <FilePreview />
-  </div>;
+  </SubagentWorkspace>;
 }
 
 function WorkbenchWindow() {

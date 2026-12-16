@@ -3,7 +3,9 @@ import { ArrowDown, ArrowRight, Check, ChevronDown, FileText, Pencil, Trash2, X 
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Pending } from '../model';
 import { useWorkbench } from '../store';
+import { MagicText, MagicTextarea } from '../magic/text';
 import { IconButton } from './controls';
+import { assetName } from '../runtime/input';
 
 interface QueueDraft {
   /** 仅用户明确展开或收起时覆盖默认。 */ expanded?: boolean;
@@ -71,19 +73,19 @@ export function Queue({ chat }: { /** 当前会话的队列状态。 */ chat: Ch
         }}>
         {expanded && queue.map((item, index) => {
           const editing = editingId === item.id;
-          const files = item.files.map((path) => path.split(/[\\/]/).at(-1)).join('、');
+          const files = item.files.map(assetName).join('、');
           const steerMode = item.mode === 'steer';
           return <div className="dk-row" key={item.id} data-index={index}>
             {mixed && <span className="dk-mode" data-mode={item.mode}>{steerMode ? '插话' : '排队'}</span>}
-            {editing ? <textarea rows={1} ref={input} aria-label="编辑待发消息" value={draft.text} onChange={(event) =>
+            {editing ? <MagicTextarea rows={1} ref={input} aria-label="编辑待发消息" value={draft.text} onChange={(event) =>
               update({ ...draft, text: event.currentTarget.value })} onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key !== 'Escape' && (event.key !== 'Enter' || event.shiftKey)) return;
               event.preventDefault();
               event.stopPropagation();
               if (!event.repeat) apply(item, index, event.key === 'Enter');
-            }} /> : <span className="dk-preview" title={item.text}>{item.text}</span>}
-            {files && <span className="dk-files" title={item.files.join('、')}><FileText size={14} aria-hidden="true" /><span>{files}</span></span>}
+            }} /> : <span className="dk-preview" title={item.text}><MagicText text={item.text} /></span>}
+            {files && <span className="dk-files" title={files}><FileText size={14} aria-hidden="true" /><span>{files}</span></span>}
             {editing ? <>
               <IconButton label="取消编辑" icon={X} data-queue="discard" onClick={() => apply(item, index, false)} />
               <IconButton label="保存修改" icon={Check} data-queue="save" disabled={!draft.text.trim() && !files}

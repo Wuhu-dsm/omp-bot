@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { M1_WORKER_CAPABILITIES } from "@omp-bot/protocol";
+import { M1_WORKER_CAPABILITIES, M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY } from "@omp-bot/protocol";
 import {
   OmpSdkAdapter,
   getOmpVersion,
@@ -9,6 +9,9 @@ import { maybeDispatchInternalWorker } from "./adapter/worker-host.ts";
 import { offlineModelCatalog } from "./adapter/model-options.ts";
 import { desktopAgentDir, ProviderService } from "./adapter/provider-service.ts";
 import { readProviderUsage } from "./adapter/provider-usage.ts";
+import { runAgentSettingsCli } from "./adapter/agent-settings-cli.ts";
+import { runInputClipboardCli } from "./adapter/input-clipboard-cli.ts";
+import { runWorktreeCli } from "./adapter/worktree-cli.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
 import { WorkerPipeServer } from "./bridge/pipe-server.ts";
 import { consumeOneTimeToken } from "./bridge/token-auth.ts";
@@ -27,6 +30,8 @@ interface WorkerCliArgs {
   agentDir?: string;
   /** 由成对升级的宿主显式启用，旧客户端仍走原能力集。 */
   requireS15: boolean;
+  /** 只有成对启用时才向模型暴露委派。 */
+  requireS2: boolean;
 }
 
 /** 解析 CLI 启动参数，缺失必填参数时直接抛出中文错误。 */
@@ -59,7 +64,8 @@ function parseCliArgs(argv: string[]): WorkerCliArgs {
 
   const agentDirRaw = map.get("--agent-dir");
   const agentDir = agentDirRaw ? path.resolve(agentDirRaw) : undefined;
-  return { pipePath, tokenFile, cwd, runtimeEpoch, agentDir, requireS15: map.get("--require-s15") === "true" };
+  const requireS2 = map.get("--require-s2") === "true";
+  return { pipePath, tokenFile, cwd, runtimeEpoch, agentDir, requireS2, requireS15: requireS2 || map.get("--require-s15") === "true" };
 }
 
 /** Worker 进程主入口。 */
@@ -69,9 +75,21 @@ async function main(): Promise<void> {
     process.stdout.write(JSON.stringify(desktopAgentDir()), () => process.exit(0));
     return;
   }
+  if (process.argv[2] === "--input-clipboard" && process.argv.length === 4) {
+    await runInputClipboardCli();
+    return;
+  }
+  if (process.argv[2] === "--worktree" && process.argv.length === 4) {
+    await runWorktreeCli(path.resolve(process.argv[3]!));
+    return;
+  }
+  if (process.argv[2] === "--agent-settings" && process.argv.length === 4) {
+    await runAgentSettingsCli(path.resolve(process.argv[3]!));
+    return;
+  }
   if (process.argv[2] === "--model-catalog" && process.argv.length === 4) {
-    const models = await offlineModelCatalog(path.resolve(process.argv[3]!));
-    process.stdout.write(JSON.stringify(models), () => process.exit(0));
+    const catalog = await offlineModelCatalog(path.resolve(process.argv[3]!));
+    process.stdout.write(JSON.stringify(catalog), () => process.exit(0));
     return;
   }
   const providersOnly = process.argv[2] === "--providers";
@@ -119,6 +137,7 @@ async function main(): Promise<void> {
     cwd: args.cwd,
     agentDir: args.agentDir,
     requireS15: args.requireS15,
+    requireS2: args.requireS2,
     onEvent: (event) => {
       dispatcher?.emitEvent(event);
     },
@@ -150,7 +169,8 @@ async function main(): Promise<void> {
     ompVersion: getOmpVersion(),
     cwd: args.cwd,
     nativeInfo,
-    capabilities: args.requireS15 ? undefined : M1_WORKER_CAPABILITIES,
+    capabilities: args.requireS2 ? [...M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY]
+      : args.requireS15 ? undefined : M1_WORKER_CAPABILITIES,
     onRequest: (requestId, body) => {
       dispatcher?.handleRequest(requestId, body);
     },

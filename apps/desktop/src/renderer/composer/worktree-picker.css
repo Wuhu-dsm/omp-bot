@@ -1,0 +1,122 @@
+/* 分支菜单沿用输入器光学面板；独立突出新工作树和受管目录入口。 */
+#branchTrigger { min-width: 0; }
+#branchTrigger .worktree-trigger-note {
+  flex: none;
+  margin-inline-start: -3px;
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+}
+.cp-targets .cp-control:disabled { opacity: .57; cursor: default; }
+.cp-menu.cp-worktree-picker {
+  box-sizing: border-box;
+  width: min(318px, calc(100vw - 20px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+.cp-worktree-picker[data-state=open] { animation: worktree-picker-in .15s cubic-bezier(.2,.75,.35,1) both; }
+.cp-worktree-picker[data-side=bottom] { --worktree-entry-offset: -4px; }
+@keyframes worktree-picker-in {
+  from { opacity: 0; transform: translateY(var(--worktree-entry-offset, 4px)) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.cp-worktree-picker .cp-list { overflow-x: hidden; overscroll-behavior: auto; }
+.cp-worktree-picker .cp-heading { min-height: 32px; }
+.cp-worktree-picker button:not(:disabled):focus-visible { outline-color: var(--prism-violet); }
+.cp-worktree-picker .cp-tick { color: var(--prism-violet); }
+.cp-worktree-picker .worktree-new-option[aria-checked=true] { color: var(--ink-primary); }
+.worktree-new-option small { white-space: normal; overflow-wrap: anywhere; }
+.worktree-checkbox {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid color-mix(in srgb, var(--ink-secondary) 62%, transparent);
+  border-radius: 4px;
+  transition: color .12s, border-color .12s, background-color .12s;
+}
+[aria-checked=true] > .worktree-checkbox {
+  border-color: var(--prism-violet);
+  background: color-mix(in srgb, var(--prism-violet) 17%, transparent);
+  color: var(--prism-violet);
+}
+.worktree-checkbox svg { width: 12px; height: 12px; stroke-width: 2.6; }
+.worktree-row {
+  position: relative;
+  border-radius: var(--r-sm);
+}
+.worktree-row:is(:hover, :focus-within) { background: var(--surface-hover); }
+.cp-worktree-picker .worktree-row:has(.worktree-clean) .worktree-open { padding-inline-end: 42px; }
+.worktree-open small { overflow: hidden; text-overflow: ellipsis; }
+.cp-worktree-picker .worktree-clean {
+  position: absolute;
+  inset: 50% 6px auto auto;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  color: var(--ink-secondary);
+  transition: opacity .12s, background-color .12s, color .12s;
+}
+.cp-worktree-picker .worktree-clean:is(:hover, :focus-visible) { color: var(--status-error); background: var(--surface-control); }
+@media (hover: hover) and (pointer: fine) {
+  .worktree-row:not(:hover, :focus-within) .worktree-clean { opacity: 0; }
+}
+.worktree-remove {
+  padding: 8px 8px 6px;
+  animation: worktree-picker-in .13s ease-out both;
+}
+.worktree-remove-heading { display: flex; gap: 10px; align-items: center; }
+.worktree-remove-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--status-error);
+  background: color-mix(in srgb, var(--status-error) 11%, var(--surface-popover));
+  border-radius: var(--r-sm);
+}
+.worktree-remove h2 { margin: 0; font-size: var(--cp-font); font-weight: 600; }
+.worktree-remove p { margin: 0; color: var(--ink-secondary); font-size: var(--text-sm); }
+.worktree-remove-target {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-sm);
+  background: var(--surface-chrome);
+  font-size: var(--text-sm);
+}
+.worktree-remove-target dt { color: var(--ink-secondary); }
+.worktree-remove-target dd { margin: 0; font-family: var(--font-mono, monospace); overflow-wrap: anywhere; }
+.worktree-remove-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.cp-worktree-picker .worktree-remove-actions button {
+  width: auto;
+  min-height: 32px;
+  border: 1px solid var(--border-control);
+  color: var(--ink-primary);
+  background: var(--surface-control);
+}
+.cp-worktree-picker .worktree-remove-actions button[data-confirm-tree-remove] {
+  color: var(--status-error);
+  border-color: color-mix(in srgb, var(--status-error) 38%, var(--border-control));
+  background: color-mix(in srgb, var(--status-error) 9%, var(--surface-popover));
+}
+.cp-worktree-picker .worktree-remove-actions button:hover:not(:disabled) { background: var(--surface-control-hover); }
+.cp-worktree-picker .worktree-remove-actions button[data-confirm-tree-remove]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-error) 17%, var(--surface-popover));
+}
+@media (max-height: 620px) {
+  /* 窄高时合并为单一滚动区，避免树列表在内外滚动层之间卡住。 */
+  .cp-worktree-picker .cp-list:is(.cp-refs, .cp-trees) { min-height: 0; max-height: none; overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-worktree-picker[data-state=open], .worktree-remove { animation: none; }
+}

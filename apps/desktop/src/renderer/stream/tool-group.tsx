@@ -1,16 +1,18 @@
 /** 活动标题、计时与工具列表各自更新，历史只保存手动开合。 */
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Tool, Turn } from '../model';
 import { Tooltip } from '../components/ui';
 import { toolInfo } from './tool-data';
-import { activeTools, actionTitle, groupSummary, splitSummary } from './groups';
+import { activeTools, actionTitle, groupSummary, splitSummary, toolEntries } from './groups';
+import { ReadBundle } from './read-bundle';
 import { ToolRow } from './tool-row';
 
 /** 仅本窗口使用。轮次对象在会话切换和虚拟行卸载后仍保留交互状态。 */
 export interface TurnViewState {
-  /** 已结束轮次的执行记录是否可见。 */ historyOpen: boolean;
+  /** 用户是否手动打开或关闭已结束轮次的执行记录。 */ historyOpen?: boolean;
   /** 由用户明确设置过的组开合状态。 */ groups: Map<string, boolean>;
+  /** 连续读取段手动设置的开合，跨轮次虚拟卸载保留。 */ readBundles?: Map<string, boolean>;
   /** 上翻检查时保留组内阅读位置；贴底时不用记。 */ offsets: Map<string, number>;
   /** 仅记住手动展开的思考段标识，不保留文字。 */ openThoughtKey?: string;
   /** 显式修改的工具详情展开状态。 */ disclosures: Map<string, boolean>;
@@ -101,6 +103,12 @@ interface Props {
   /** 等待用户决策优先于模型进展。 */ pending?: boolean;
   /** 同名目标在本轮内的最短区分名。 */ names: Map<string, string>;
   /** 属于本窗口当前轮次的视图记忆。 */ memory: TurnViewState;
+  /** 读取段展开后重测已挂载轮次，保持对话滚动位置。 */ preserveReadPosition?(group: HTMLDivElement): void;
+}
+
+interface ReadFocus {
+  /** 正在操作的读取段。 */ run: string;
+  /** 正在操作的原始调用。 */ call?: string;
 }
 
 function preparing(name?: string) {
@@ -112,21 +120,34 @@ function preparing(name?: string) {
 }
 
 /** 只有实际工具才产生可回看的组；空列表仅用于实时等待或思考。 */
-export function ToolGroup({ chatId, tools, started, live, pending, progress, names, memory }: Props) {
+export function ToolGroup({ chatId, tools, started, live, pending, progress, names, memory, preserveReadPosition }: Props) {
   const id = tools[0]?.id;
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
   const label = useRef<HTMLSpanElement>(null);
   const [choice, setChoice] = useState(() => memory.groups.get(id));
   const [clipped, setClipped] = useState(false);
+  const [focus, setFocus] = useState<ReadFocus>();
+  const [readRevision, updateReadBundles] = useReducer((version: number) => version + 1, 0);
+  const expandingRead = useRef(false);
   const active = started !== undefined;
   const loading = active && !pending;
   const single = !active && tools.length === 1;
-  const { latest, recent } = activeTools(tools);
-  const { text, failures } = groupSummary(tools, live);
+  const { latest, recent } = useMemo(() => activeTools(tools), [tools]);
+  const { text, failures } = useMemo(() => groupSummary(tools, live), [tools, live]);
+  const entries = useMemo(() => toolEntries(tools), [tools]);
   const open = choice ?? (single || failures > 0);
-  // 仅未操作的组显示自动预览；手动收起优先于运行和失败状态。
-  const rows = choice === false ? [] : open ? tools : active ? recent : tools.filter(t => live && t.status === 'running');
+  const readBundles = memory.readBundles;
+  // 仅未操作的组显示自动预览；手动收起优先于运行、失败和读取段的保留规则。
+  const selected = choice === undefined && !open ? new Set(active ? recent : tools.filter(t => live && t.status === 'running')) : undefined;
+  const visibleEntries = choice === false ? [] : selected ? entries.filter(entry => Array.isArray(entry)
+    ? readBundles?.get(entry[0].id) || focus?.run === entry[0].id ||
+      entry.some(tool => selected.has(tool) || (failures > 0 && toolInfo(tool).state === 'error'))
+    : selected.has(entry) || focus?.run === entry.id) : entries;
+  const hasBundles = visibleEntries.some(Array.isArray);
+  const holdingRead = Boolean(focus?.run || (readBundles?.size && visibleEntries.some(entry =>
+    Array.isArray(entry) && readBundles.get(entry[0].id))));
+  const scrollable = hasBundles || (open && !single);
   const thought = !pending && progress?.kind === 'thinking' ? progress : undefined;
   const thoughtKey = thought && `${thought.id}:${thought.started}`;
   const summary = thought && splitSummary(thought.text, !!thought.summary);
@@ -141,14 +162,18 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   // 只移动组内滚动条；阅读旧输出和手动开合详情时保留用户位置。
   useLayoutEffect(() => {
     const area = list.current;
-    if (!area || single || !open) {
+    if (!area || !scrollable) {
       wasOpen.current = false;
       return;
+    }
+    if (expandingRead.current) {
+      expandingRead.current = false;
+      preserveReadPosition?.(area);
     }
     const restore = !wasOpen.current && memory.offsets.get(id);
     wasOpen.current = true;
     if (typeof restore === 'number') area.scrollTop = restore;
-    else if (failures && !revealed.current && choice === undefined) {
+    else if (!holdingRead && failures && !revealed.current && choice === undefined) {
       const row = area.querySelector<HTMLElement>('[data-state=error]');
       if (row) {
         // 窗口足够高才保留上一项，避免挤掉失败行或从展开的详情中间起滚。
@@ -158,8 +183,24 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
         revealed.current = true;
         following.current = false;
       }
-    } else if (active && following.current) area.scrollTop = area.scrollHeight;
-  }, [active, choice, failures, id, memory, open, single, tools.length]);
+    } else if (!holdingRead && active && following.current) area.scrollTop = area.scrollHeight;
+  }, [active, choice, failures, holdingRead, id, memory, preserveReadPosition, readRevision, scrollable, tools.length]);
+
+  function renderRow(tool: Tool) {
+    return <ToolRow key={tool.id} tool={tool} chatId={chatId} visible live={live}
+      shortName={names.get(tool.id)} disclosures={memory.disclosures} />;
+  }
+
+  function toggleRead(bundleId: string, next: boolean) {
+    (memory.readBundles ??= new Map()).set(bundleId, next);
+    if (next && list.current) {
+      expandingRead.current = true;
+      // 在尺寸变更前记录浏览位置，后续工具或失败不能把手动展开的内容带离视口。
+      following.current = false;
+      memory.offsets.set(id, list.current.scrollTop);
+    }
+    updateReadBundles();
+  }
 
   useLayoutEffect(() => {
     const span = label.current;
@@ -182,16 +223,29 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
       </Tooltip>
       : <div className={'mixed-title' + hint} data-active={loading ? 'true' : undefined} role="status" title={title}>{heading}</div>}
 
-    {id && <div ref={list} className={`mixed-list${open && !single ? ' is-full' : ''}`} id={listId}
+    {id && <div ref={list} className={`mixed-list${open && !single ? ' is-full' : ''}${hasBundles ? ' has-read-bundles' : ''}`}
+      id={listId} role={hasBundles ? 'region' : undefined} aria-label={hasBundles ? '工具调用' : undefined}
+      tabIndex={hasBundles ? 0 : undefined}
+      onFocus={event => {
+        const target = event.target as HTMLElement;
+        const run = target.closest<HTMLElement>('[data-read-run]')?.dataset.readRun;
+        setFocus(run ? { run, call: target.closest<HTMLElement>('[data-call]')?.dataset.call } : undefined);
+      }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(undefined); }}
       onScroll={event => {
-        if (!open) return;
+        if (!scrollable) return;
         const area = event.currentTarget;
-        following.current = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
+        following.current = !holdingRead && area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
         if (following.current) memory.offsets.delete(id);
         else memory.offsets.set(id, area.scrollTop);
       }}>
-      {rows.map(tool => <ToolRow key={tool.id} tool={tool} chatId={chatId} visible live={live}
-        shortName={names.get(tool.id)} disclosures={memory.disclosures} />)}
+      {visibleEntries.map(entry => {
+        const first = Array.isArray(entry) ? entry[0] : entry;
+        if (!Array.isArray(entry) && first.name.toLowerCase() !== 'read') return renderRow(first);
+        return <ReadBundle key={first.id} entry={entry} live={live} renderRow={renderRow}
+          open={readBundles?.get(first.id) === true} focusedCall={focus?.run === first.id ? focus.call : undefined}
+          toggle={next => toggleRead(first.id, next)} />;
+      })}
     </div>}
     {choice !== false && thought && summary && (summary.body || (summary.heading && clipped)) &&
       <ThoughtRow key={thoughtKey} thought={thought} memory={memory} title={title} body={summary.body}

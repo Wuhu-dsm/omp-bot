@@ -1,5 +1,14 @@
 /* 请求逻辑的边界不增加布局层级，维持原型的卡内滚动与高度。 */
 .dk-current { display: contents; }
+.dk-subagent-source {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+  padding: 3px 9px; color: var(--ink-secondary); font-size: 12px; overflow-wrap: anywhere;
+}
+.dk-subagent-source button {
+  padding: 3px 4px; border-radius: 5px; color: var(--dk-accent); font: inherit;
+}
+.dk-subagent-source button:hover { background: var(--surface-hover); }
+.dk-subagent-source small { color: var(--ink-muted); }
 .qa-write textarea { field-sizing: content; }
 .dk-resume:disabled { opacity: .55; cursor: default; }
 .qa-message:not(.qa-code) {

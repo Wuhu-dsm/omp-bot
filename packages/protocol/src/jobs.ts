@@ -1,5 +1,6 @@
 /** M2-S1.5 后台作业、命名服务摘要、条件休眠与终态回看协议契约。 */
 import type { SessionControlStatus } from "./capabilities.ts";
+import type { JobWidgetView } from "./job-widget.ts";
 
 /** SDK 自定义条目类型：结算后追加的脱敏后台作业终态（不进入模型上下文）。 */
 export const DESKTOP_JOB = "omp-bot.job.v1";
@@ -62,6 +63,8 @@ export interface HostJobRef extends WorkerJobRef {
 export interface SessionListJobsParams {
   /** 返回最近已结束作业的最大条数（默认 10）。 */
   recentLimit?: number;
+  /** 仅在真实可见的界面设置；概览读取原生组件，完整列表请求原生说明。 */
+  display?: "overview" | "full";
 }
 
 /** 脱敏后的单个后台作业列表条目。 */
@@ -90,6 +93,23 @@ export interface SessionJobItem {
   resultConsumed: boolean;
   /** 原始发起调用的所有者 ID（用于区分原始归属与当前所有者）。 */
   originOwnerId?: string;
+  /** 仅在作业仍运行且当前会话有权取消该实例时提供。 */
+  canCancel?: true;
+  /** 当前所有者的脱敏显示名。 */
+  ownerName?: string;
+  /** 发生移交时的原始所有者脱敏显示名。 */
+  originOwnerName?: string;
+  /** 已核验的归属路径，包含根会话与当前所属节点，仅供展示。 */
+  ownerPath?: {
+    /** 原生树节点标识。 */
+    id: string;
+    /** 已脱敏的节点显示名。 */
+    name: string;
+  }[];
+  /** 原生说明的脱敏文本。 */
+  caption?: string;
+  /** 原生组件的脱敏纯数据视图。 */
+  widget?: JobWidgetView;
   /** 可选截止时间戳（毫秒，仅 SDK 有明确期限时填入）。 */
   deadlineAt?: number;
   /** 可选已脱敏调用意图。 */
@@ -156,6 +176,8 @@ export interface SessionJobInspectionResult {
   exitCode?: number;
   /** 有限长度的已脱敏输出尾部。 */
   outputTail?: string;
+  /** 尾部首行在原始流中的行号（1 起始）；SDK 未提供确切依据时省略。 */
+  outputFirstLine?: number;
   /** 输出尾部是否被截断。 */
   outputTruncated?: boolean;
   /** 可用的输出流或制品引用列表（不授予文件访问权）。 */

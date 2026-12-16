@@ -1,8 +1,10 @@
 /** 欢迎页与会话共用正文、附件和原位主按钮；所有待发内容来自当前草稿。 */
-import { FileText, LockKeyhole, Plus, ShieldCheck, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
-import { message, Tooltip } from '../components/ui';
+import { LockKeyhole, ShieldCheck, Terminal } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { localIntent } from '../runtime/input';
+import { useInputActions } from './actions';
+import { useAttachments } from './attachments';
 import type { Draft, Permission } from '../model';
 import { useWorkbench } from '../store';
 import { ContextPicker } from './context';
@@ -10,7 +12,7 @@ import { ModelPicker } from './models';
 import { currentModel } from '../model-options';
 import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
-import { isSendKey } from './send-key';
+import { ComposerFrame } from './frame';
 import { Targets } from './targets';
 import './composer.css';
 
@@ -22,13 +24,46 @@ const permissionOrder: Permission[] = ['always-ask-cached', 'yolo'];
 
 const actions = { send: '发送', stop: '停止本轮', steer: '插话', followUp: '排队发送' } as const;
 const hasContent = (draft: Draft) => Boolean(draft.text.trim() || draft.files.length);
-const selectionOf = (input: HTMLTextAreaElement): NonNullable<Draft['selection']> => [input.selectionStart, input.selectionEnd, input.selectionDirection];
-const fileName = (path: string) => path.split(/[\\/]/).at(-1) || path;
 
-/** 在欢迎页底部或会话 Dock 下方显示当前草稿。 */
-export function Composer() {
+export interface AgentComposerTarget {
+  /** 当前显示的独立实例。 */ key: string;
+  /** 属于这个实例的正文与选择区。 */ draft: Pick<Draft, 'text' | 'selection'>;
+  /** 实例是否还可以接收控制。 */ readOnly: boolean;
+  /** 当前动作正在等待回执。 */ busy: boolean;
+  /** 此实例正在停止，按钮不可再次发起。 */ stopping?: boolean;
+  /** 当前模型、状态、计时和归属。 */ status: ReactNode;
+  /** 保存该实例的草稿。 */ edit(patch: Partial<Pick<Draft, 'text' | 'selection'>>): void;
+  /** 发送定向补充。 */ send(): void;
+  /** 请求停止此实例。 */ stop(): void;
+}
+
+/** 欢迎页、主对话和子代理对话均通过同一正式输入器。 */
+export function Composer({ target }: { /** 定向输入目标；主对话省略。 */ target?: AgentComposerTarget } = {}) {
+  return target ? <AgentComposer target={target} /> : <MainComposer />;
+}
+
+function AgentComposer({ target }: { /** 实例隔离的输入器。 */ target: AgentComposerTarget }) {
+  const sendKey = useWorkbench(state => state.prefs.sendKey);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const { key, draft, readOnly, busy, stopping, status, send, stop, edit } = target;
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (field) field.setSelectionRange(...(draft.selection ?? [field.value.length, field.value.length, 'none']));
+  }, [key]);
+  const action = stopping || (!readOnly && !draft.text.trim()) ? 'stop' : 'send';
+  return <div className="cp-wrap composer-wrap sa-composer">
+    <ComposerFrame input={input} inputId="subagentInput" buttonId="subagentAction" draft={draft} readOnly={readOnly}
+      sendKey={sendKey} action={action} allowed={!readOnly && !busy}
+      hint={stopping ? '正在停止此代理' : action === 'stop' ? '停止此代理' : '发送给子代理'}
+      placeholder={readOnly ? '仅查看动态' : '向此代理补充…'} label="给子代理的定向补充"
+      localEscape edit={edit} execute={action === 'stop' ? stop : send} controls={status} />
+  </div>;
+}
+
+function MainComposer() {
   const active = useWorkbench((state) => state.active);
   const draftCwd = useWorkbench((state) => state.project.cwd);
+  const worktreeBusy = useWorkbench(state => state.worktreeBusy);
   const chat = useWorkbench((state) => state.chats.find((item) => item.id === state.active));
   const draft = useWorkbench((state) => state.chats.find((item) => item.id === state.active)?.draft ?? state.welcome);
   const models = useWorkbench((state) => state.models);
@@ -36,14 +71,22 @@ export function Composer() {
   const sendKey = useWorkbench((state) => state.prefs.sendKey);
   const mode = useWorkbench((state) => state.prefs.mode);
   const input = useRef<HTMLTextAreaElement>(null);
-  const filesInput = useRef<HTMLInputElement>(null);
+  const cwd = chat?.cwd ?? draftCwd;
+  const tabId = chat?.tab?.tabId;
+  const sessionPath = chat?.path;
+  const scope = useMemo(() => ({ cwd, tabId, sessionPath }), [cwd, tabId, sessionPath]);
+  const attachments = useAttachments(input, draft, scope);
+  const completion = useInputActions(input, draft, scope);
+  const local = localIntent(draft.text);
+  const slash = draft.text.trimStart().startsWith('/');
   const [menu, setMenu] = useState<PickerKind | null>(null);
   const menus = { current: menu, set: setMenu };
   const content = hasContent(draft);
-  const action = !chat?.running || chat.blocked ? 'send' : content && !chat.editing ? mode : 'stop';
-  const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && Boolean(model));
-  const shortcut = action === 'stop' ? 'Esc' : sendKey === 'ctrl_enter' ? 'Ctrl+Enter' : 'Enter';
-  const hint = chat?.blocked ? '连接恢复后可发送' : actions[action];
+  const inShell = chat?.running && chat.turns?.at(-1)?.localShell;
+  const action = !chat?.running || chat.blocked ? 'send' : !inShell && content && !chat.editing ? mode : 'stop';
+  const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && (Boolean(model) || slash || Boolean(local)));
+  const hint = chat?.blocked ? '连接恢复后可发送' : action === 'stop' ? inShell ? '停止本地命令' : actions.stop
+    : slash ? '执行快捷操作' : local ? '本地运行' : actions[action];
   const permission = permissions[draft.permission];
   const PermissionIcon = permission.icon;
   // 计费用量可能叠加了同一段前缀；窗口占用只使用同一模型最近一次 SDK 快照。
@@ -68,10 +111,10 @@ export function Composer() {
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
       const state = useWorkbench.getState();
-      if (state.modal || document.querySelector('[role="dialog"], [role="menu"], :popover-open')) return;
+      if (state.modal || document.querySelector('[role="dialog"], [role="menu"], :popover-open, [data-subagent-covered]')) return;
       const target = event.target;
       if (target instanceof Element && target !== input.current &&
-          target.closest('input, textarea, select, [contenteditable=true], .dk-panels')) return;
+          target.closest('input, textarea, select, [contenteditable=true], .dk-panels, [data-subagent-pane]')) return;
       const current = state.chats.find((item) => item.id === state.active);
       if (!current?.running || current.blocked || (!current.editing && hasContent(current.draft))) return;
       event.preventDefault();
@@ -89,57 +132,26 @@ export function Composer() {
     else state.submit();
   }
 
-  function typeKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (!isSendKey(event, sendKey)) return;
-    event.preventDefault();
-    if (!event.repeat && action !== 'stop') execute();
-  }
-
-  function attach(files: FileList) {
-    const state = useWorkbench.getState();
-    if (state.active !== active) return;
-    const paths = new Set(draft.files);
-    let missing = false;
-    for (const file of files) {
-      const path = state.client.workspace.filePath(file);
-      if (path) paths.add(path);
-      else missing = true;
-    }
-    if (paths.size !== draft.files.length) state.edit({ files: [...paths] });
-    if (missing) message.warning('无法获取部分附件的本机路径');
-    input.current?.focus({ preventScroll: true });
-  }
-
-  return <div className="cp-wrap composer-wrap" onDragOver={(event) => {
-    if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-  }} onDrop={(event) => {
-    if (!event.dataTransfer.files.length) return;
-    event.preventDefault();
-    attach(event.dataTransfer.files);
-  }}>
+  return <div className="cp-wrap composer-wrap" aria-busy={worktreeBusy} {...worktreeBusy ? {} : attachments.drop}>
     {!active && <Targets menus={menus} />}
-    <div className="cp-edge"><div className="cp-editor">
-      <div className="cp-files">{draft.files.map((path, index) => <button type="button" key={path} data-remove={index}
-        title={path} aria-label={`移除 ${fileName(path)}`} onClick={() => {
-          useWorkbench.getState().edit({ files: draft.files.filter((file) => file !== path) });
-          input.current?.focus({ preventScroll: true });
-        }}><FileText className="cp-icon" aria-hidden="true" /><span className="cp-label">{fileName(path)}</span>
-        <X className="cp-icon" aria-hidden="true" /></button>)}</div>
-      <textarea id={active ? 'chatInput' : 'welcomeInput'} ref={input} rows={1} placeholder="描述你的任务…" aria-label="输入任务"
-        value={draft.text} onKeyDown={typeKey} onChange={(event) => useWorkbench.getState().edit({
-          text: event.currentTarget.value, selection: selectionOf(event.currentTarget),
-        })} onSelect={(event) => {
-          if (useWorkbench.getState().active !== active) return;
-          const next = selectionOf(event.currentTarget);
-          if (next.some((value, index) => value !== draft.selection?.[index])) useWorkbench.getState().edit({ selection: next });
-        }} />
-      <div className="cp-bar">
-        <input type="file" id="attachmentInput" ref={filesInput} multiple hidden onChange={(event) => {
-          if (event.currentTarget.files) attach(event.currentTarget.files);
-          event.currentTarget.value = '';
-        }} />
-        <Tooltip text="添加文件"><button id="attachBtn" type="button" className="cp-control" aria-label="添加文件"
-          onClick={() => filesInput.current?.click()}><Plus className="cp-icon" aria-hidden="true" /></button></Tooltip>
+    <ComposerFrame input={input} inputId={active ? 'chatInput' : 'welcomeInput'}
+      buttonId={active ? 'sendChatBtn' : 'welcomeSendBtn'} draft={draft} sendKey={sendKey}
+      action={action} allowed={allowed && !worktreeBusy} readOnly={worktreeBusy} hint={worktreeBusy ? '工作树处理中' : hint}
+      placeholder="描述你的任务…" label="输入任务"
+      execute={execute} edit={patch => {
+        const state = useWorkbench.getState();
+        if (state.active === active) state.edit(patch);
+      }}
+      files={<>{attachments.row}{completion.popup}
+        {worktreeBusy && <div className="cp-local-hint" role="status">正在处理工作树…</div>}
+        {local && <div className="cp-local-hint" data-local-hint={local}><Terminal size={14} aria-hidden="true" />
+          <strong>本地运行</strong><span>{local === 'private' ? '仅自己可见' : '结果会发给模型'}</span></div>}</>}
+      editing={{ ...attachments.editing, onKeyDown: event => {
+        attachments.editing.onKeyDown?.(event);
+        if (!event.defaultPrevented) completion.onKeyDown(event);
+      } }}
+      controls={<>
+        {attachments.button}
         <ModelPicker model={model} choices={draft.choices} menus={menus} />
         <div className="cp-space" />
         <Picker kind="permissions" id="permissionTrigger" label="选择权限" hint={permission.name} alignEnd menus={menus}
@@ -155,16 +167,6 @@ export function Composer() {
         </Picker>
         <ContextPicker key={source ? `${source.id}:${source.anchorId}` : 'cold'} source={source}
           usage={usage} limit={limit} menus={menus} />
-        <Tooltip text={hint} shortcut={allowed ? shortcut : undefined}>
-          <button type="button" id={active ? 'sendChatBtn' : 'welcomeSendBtn'} className="cp-send" disabled={!allowed}
-            data-action={action} aria-label={hint} onClick={(event) => { if (event.detail < 2) execute(); }}>
-            <svg className={`cp-icon cp-${action === 'stop' ? 'stop' : 'arrowUp'}`} viewBox="0 0 24 24" aria-hidden="true"
-              fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-              <path d={action === 'stop' ? 'M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z' : 'M12 20V4m-7 7 7-7 7 7'} />
-            </svg>
-          </button>
-        </Tooltip>
-      </div>
-    </div></div>
+      </>} />
   </div>;
 }

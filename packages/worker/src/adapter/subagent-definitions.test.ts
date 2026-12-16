@@ -67,6 +67,10 @@ test("只替换顶层流式映射的描述，不能借用其他定义或其他�
   const first = parseAgent(a, original, "user");
   const other = parseAgent(b, second, "user");
   const revision = (await store.describe(first))!.revision;
+  const otherProject = join(root, "other-project");
+  await mkdir(otherProject);
+  await expect(createDefinitionStore(otherProject, global).change(first, { type: "delete", name: first.name, scope: "user", revision }))
+    .rejects.toThrow(/已变化/);
   await expect(store.change(other, { type: "delete", name: other.name, scope: "user", revision }))
     .rejects.toThrow(/已变化/);
   await expect(store.change(first, { type: "delete", name: other.name, scope: "user", revision }))
@@ -77,6 +81,18 @@ test("只替换顶层流式映射的描述，不能借用其他定义或其他�
     whenToUse: "新用途", systemPrompt: "旧提示" });
   expect(await readFile(a, "utf8")).toBe(original.replace("'旧用途'", '"新用途"'));
   expect(await readFile(b, "utf8")).toBe(second);
+});
+
+test("冷查询生成的版本可被下一次独立编辑请求使用", async () => {
+  const file = join(project, ".omp", "agents", "cold.md");
+  const original = markdown("cold-agent");
+  await writeFile(file, original);
+  const agent = parseAgent(file, original, "project");
+  const { revision } = (await createDefinitionStore(project, global).describe(agent))!;
+  await createDefinitionStore(project, global).change(agent, {
+    type: "edit", name: agent.name, scope: "project", revision, whenToUse: agent.description, systemPrompt: "独立请求的新提示",
+  });
+  expect(parseAgent(file, await readFile(file, "utf8"), "project").systemPrompt).toBe("独立请求的新提示");
 });
 
 test("外部内容变更和同内容路径替换都会使旧版本失效", async () => {

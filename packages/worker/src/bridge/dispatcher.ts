@@ -1,4 +1,5 @@
 import * as crypto from "node:crypto";
+import { isComputerPreferences, isServiceTarget, isSubagentCommand } from "@omp-bot/protocol";
 import type {
   AcceptedBody,
   EventBody,
@@ -105,7 +106,10 @@ export class WorkerDispatcher {
       cleanup();
       resolve(response);
     };
-    const cancel = () => finish({ cancelled: true });
+    const cancel = () => {
+      finish({ cancelled: true });
+      this.emitEvent({ type: "ui_cancelled", requestId });
+    };
     this.pendingUi.set(requestId, finish);
     signal?.addEventListener("abort", cancel, { once: true });
     try {
@@ -184,6 +188,10 @@ export class WorkerDispatcher {
       command === "session.list_jobs" ||
       command === "session.inspect_job" ||
       command === "session.cancel_job" ||
+      command === "session.set_computer" ||
+      command === "session.list_services" ||
+      command === "session.stop_service" ||
+      command === "session.control_subagent" ||
       command === "session.abort" ||
       command === "runtime.sleep_if_idle" ||
       command === "runtime.shutdown" ||
@@ -255,9 +263,23 @@ export class WorkerDispatcher {
         case "session.inspect_job": {
           const inspectParams = params as unknown as SessionInspectJobParams;
           if (!inspectParams?.ref) throw new Error("session.inspect_job 缺少作业引用 ref");
-          data = this.controller.inspectJob(inspectParams);
+          data = await this.controller.inspectJob(inspectParams);
           break;
         }
+        case "session.set_computer":
+          if (!isComputerPreferences(params)) throw new Error("电脑操作设置无效");
+          await this.controller.setComputer(params);
+          break;
+        case "session.list_services":
+          data = await this.controller.listProjectServices();
+          break;
+        case "session.stop_service":
+          if (!isServiceTarget(params?.item)) throw new Error("停止服务需要明确的实例和租约信息");
+          data = await this.controller.stopProjectService(params.item);
+          break;
+        case "session.control_subagent":
+          data = isSubagentCommand(params) && await this.controller.controlSubagent(params);
+          break;
         case "session.cancel_job": {
           const cancelParams = params as unknown as SessionCancelJobParams;
           if (!cancelParams?.ref) throw new Error("session.cancel_job 缺少作业引用 ref");

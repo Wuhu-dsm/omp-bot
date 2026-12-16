@@ -1,19 +1,31 @@
 /** 图片只在实际展示时加载。普通读取结果不添加行号，不将摘要当作文件正文。 */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { EvalImageScope } from '../../shared/desktop';
 import type { Snapshot } from '../model';
 import { useWorkbench } from '../store';
 
-/** 读取和生成图片共用内容引用；离开会话后忽略迟到的响应。 */
-export function useSnapshotImage(reference: string) {
-  const cold = useWorkbench(s => s.client.cold);
+/** 离开会话后忽略迟到的响应；Eval 的原始分支仍须使用同次调用授权。 */
+export function useSnapshotImage(reference: string, scope?: EvalImageScope) {
+  const owner = scope?.session;
+  const callId = scope?.callId;
   const [src, setSrc] = useState<string | null>();
   useEffect(() => {
     let active = true;
-    void cold.readImage(reference).then(url => {
+    const { client: { cold }, chats } = useWorkbench.getState();
+    async function load() {
+      if (!owner || !callId) return cold.readImage(reference);
+      const chat = chats.find(value => value.id === owner);
+      const parent = chat?.fork?.sourcePath ?? (chat?.source && chats.find(value => value.id === chat.source)?.path);
+      const session = chat?.path ?? parent ?? owner;
+      const current = await cold.readImage(reference, { session, callId });
+      return active && current === null && parent && parent !== session
+        ? cold.readImage(reference, { session: parent, callId }) : current;
+    }
+    void load().then(url => {
       if (active) setSrc(url);
     }, () => { if (active) setSrc(null); });
     return () => { active = false; };
-  }, [cold, reference]);
+  }, [reference, owner, callId]);
   return { src, onError: () => setSrc(null) };
 }
 
@@ -37,8 +49,9 @@ export function ReadResult({ snapshot, text, name, wrap }: {
   useLayoutEffect(() => { region.current?.scrollTo(0, 0); }, [snapshot]);
   const targets = snapshot.read?.targets;
   const hasText = Boolean(text.trim());
-  const image = snapshot.image && !snapshot.failed ? snapshot.generatedSrc
-    ? <img alt={name} src={snapshot.generatedSrc} draggable={false} />
+  const loadedImage = snapshot.imageSrc ?? snapshot.generatedSrc;
+  const image = snapshot.image && !snapshot.failed ? loadedImage
+    ? <img alt={name} src={loadedImage} draggable={false} />
     : <ImageContent key={snapshot.image.ref} reference={snapshot.image.ref} name={name} />
     : undefined;
   const imageOnly = Boolean(image && !hasText);

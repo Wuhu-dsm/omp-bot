@@ -1,0 +1,144 @@
+/** 主输入器的本机命令只能运行明确映射的桌面动作，绝不交给 Worker 或模型解析。 */
+import { message } from '../../components/ui';
+import type { Workbench } from '../../model';
+import { currentModel } from '../../model-options';
+import { lookupSlash, type SlashDestination } from './catalog';
+
+interface SlashHandlers {
+  /** 打开实际桌面目标；缺失目标不消费草稿。 */ open(action: SlashDestination, argument: string): boolean;
+  /** 给出固定中文原因，避免回显命令参数或潜在机密。 */ warn(reason: string): void;
+}
+
+/** 只拦截正文开头的斜杠；所有未知命令和不支持的参数都在本机处理。 */
+export function routeSlashCommand(text: string, attached: boolean, handlers: SlashHandlers): boolean {
+  const command = text.trimStart();
+  if (!command.startsWith('/')) return false;
+  const input = command.slice(1).trimEnd();
+  if (!input) handlers.warn('请先选择一条本机命令。');
+  else if (attached) handlers.warn('本机命令不能带附件，请先移除附件或编辑正文。');
+  else {
+    const exact = lookupSlash(input);
+    const split = input.search(/[\s:]/u);
+    const entry = exact ?? lookupSlash(split < 0 ? input : input.slice(0, split));
+    const argument = exact || split < 0 ? '' : input.slice(split + 1).trim();
+    if (!entry) handlers.warn('未知命令，不会发送给模型。');
+    else if (!entry.destination) handlers.warn('桌面版未启用此命令。');
+    else if (argument && !(
+      entry.name === 'setup' && /^providers$/i.test(argument) ||
+      entry.name === 'session' && /^info$/i.test(argument) ||
+      entry.name === 'usage' && /^show$/i.test(argument) ||
+      (entry.name === 'rename' || entry.name === 'wt') && !/[\r\n]/u.test(argument)
+    )) handlers.warn('此命令不支持这些参数。');
+    else if (entry.name === 'rename' && !argument) handlers.warn('请在命令后输入新的会话名称。');
+    else if (!handlers.open(entry.destination, argument)) handlers.warn('当前没有可打开的目标。');
+  }
+  return true;
+}
+
+function control(selector: string, afterOpen?: string): boolean {
+  const button = document.querySelector<HTMLButtonElement>(selector);
+  if (!button?.getClientRects().length || button.disabled || button.closest('[inert]')) return false;
+  if (button.getAttribute('aria-expanded') !== 'true') button.click();
+  if (afterOpen) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(afterOpen)?.click());
+  return true;
+}
+
+function overview(destination: 'overview' | 'jobs' | 'hub'): boolean {
+  const section = document.querySelector<HTMLElement>('[data-session-overview]');
+  const target = destination === 'hub' ? section?.querySelector<HTMLButtonElement>('.overview-roster') :
+    destination === 'jobs' ? section?.querySelector<HTMLElement>('[data-job-summary]') : section;
+  if (!target || !control('[data-session-overview] [data-overview-toggle]')) return false;
+  requestAnimationFrame(() => {
+    if (!target.isConnected || !target.getClientRects().length) return;
+    if (target instanceof HTMLButtonElement) {
+      if (target.getAttribute('aria-expanded') !== 'true') target.click();
+      return;
+    }
+    const focus = destination === 'jobs' ? target.querySelector<HTMLElement>('summary, button') :
+      target.querySelector<HTMLButtonElement>('[data-overview-toggle]');
+    focus?.focus({ preventScroll: true });
+    if (destination === 'jobs') target.scrollIntoView({ block: 'nearest' });
+  });
+  return true;
+}
+
+/** store 在模型、排队、会话注册之前调用；只清除已成功消费的命令草稿。 */
+export function routeSlash(text: string, state: Workbench): boolean {
+  const chat = state.chats.find(row => row.id === state.active);
+  const draft = chat?.draft ?? state.welcome;
+  return routeSlashCommand(text, draft.files.length > 0, {
+    warn: reason => message.warning(reason),
+    open(action, argument) {
+      const clear = () => state.edit({ text: '', selection: undefined });
+      switch (action) {
+        case 'general': case 'providers': case 'computer': case 'agents': case 'shortcuts': case 'search':
+          state.show(action);
+          break;
+        case 'new':
+          clear();
+          state.newChat(chat ? { cwd: chat.cwd, name: chat.name } : state.project);
+          requestAnimationFrame(() => document.getElementById('welcomeInput')?.focus({ preventScroll: true }));
+          return true;
+        case 'model':
+          if (!control('#modelTrigger', state.models.length ? '#currentModel' : undefined)) return false;
+          break;
+        case 'effort':
+          if (!currentModel(state.models, draft.model)?.efforts.length || !control('#modelTrigger')) return false;
+          break;
+        case 'context':
+          if (!control('#contextTrigger')) return false;
+          break;
+        case 'worktrees':
+          if (chat) {
+            state.moveWorktree(argument || undefined);
+            return true;
+          }
+          if (!state.repo || state.repo.unborn || !control('#branchTrigger')) return false;
+          state.planWorktree(state.repo.head, argument || undefined);
+          break;
+        case 'project':
+          if (!control('#projectTrigger')) return false;
+          break;
+        case 'overview': case 'jobs': case 'hub':
+          if (!overview(action)) return false;
+          break;
+        case 'usage': {
+          const pane = document.getElementById('quota-view');
+          if (!pane) return false;
+          if (!pane.matches(':popover-open')) pane.showPopover();
+          pane.querySelector('button')?.focus({ preventScroll: true });
+          break;
+        }
+        case 'fork': {
+          const turn = chat?.turns?.findLast(row => row.anchorId && row.ended !== undefined);
+          if (!turn || !(chat?.path || chat?.fork?.sourcePath)) return false;
+          clear();
+          state.fork(turn.id);
+          requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
+          return true;
+        }
+        case 'copy': {
+          const answer = chat?.turns?.findLast(row => row.ended !== undefined && row.blocks.some(block => block.kind === 'text'));
+          if (!answer) return false;
+          const prose = answer.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []).join('\n\n');
+          // 完成后可能已切换草稿；剪贴板操作不异步改写任何草稿，失败也可直接重试。
+          void state.client.window.copyText(prose).then(
+            () => message.success('已复制回复。'),
+            () => message.warning('无法将回复写入剪贴板，请稍后重试。'),
+          );
+          return true;
+        }
+        case 'rename':
+          if (!chat) return false;
+          void state.manage(chat.id, 'rename', argument);
+          break;
+        case 'pin': case 'unpin':
+          if (!chat) return false;
+          if (action === 'pin' || chat.pinned) void state.manage(chat.id, 'pin');
+          break;
+      }
+      clear();
+      return true;
+    },
+  });
+}

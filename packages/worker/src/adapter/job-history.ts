@@ -1,8 +1,15 @@
 /** 从作业可见起由同一 SDK 写者保存桌面证据，不向模型投递消息。 */
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { DESKTOP_JOB, type JobOutputSourceRef, type RecordedJobOutcome } from "@omp-bot/protocol";
+import { DESKTOP_JOB, DESKTOP_SUBAGENT, type JobOutputSourceRef, type RecordedJobOutcome, type SubagentEvent } from "@omp-bot/protocol";
 import { redactSdkText } from "./session-events.ts";
+
+/** 历史只能回看事实，不能取回当时的操作权。 */
+export function agentSnapshot(event: SubagentEvent): SubagentEvent {
+  if (event.canControl === undefined) return event;
+  const { canControl: _, ...fact } = event;
+  return fact;
+}
 
 /** 同名 ID 可再次分配，调用身份只能跟随实际登记对象。 */
 export const jobCalls = new WeakMap<AsyncJob, string>();
@@ -158,12 +165,21 @@ export class JobHistory {
       exitCode: reportedExit(job, detail?.exitCode), outputSources: refs.length ? refs : undefined });
   }
 
+  /** 已结算的主轮不再改写；迟到的委派事实交给同一 SDK 写者。 */
+  public appendSubagent(event: SubagentEvent): void {
+    if (!this.closed) this.persist(DESKTOP_SUBAGENT, agentSnapshot(event));
+  }
+
   private append(evidence: Evidence, row: RecordedJobOutcome): void {
     evidence.row = row;
+    this.persist(DESKTOP_JOB, row);
+  }
+
+  private persist(type: string, row: RecordedJobOutcome | SubagentEvent): void {
     const manager = this.session.sessionManager;
     try {
       // 立即挂到此刻的 SDK 父链，等待刷盘期间不能让证据跨过其他轮次的结算边界。
-      manager.appendCustomEntry(DESKTOP_JOB, row);
+      manager.appendCustomEntry(type, row);
     } catch (error) {
       this.failure = new Error("后台作业记录未能保存", { cause: error });
       return;

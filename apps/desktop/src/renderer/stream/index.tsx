@@ -4,6 +4,7 @@ import { ArrowDown, ArrowLeft } from 'lucide-react';
 import type { Chat, Turn } from '../model';
 import { canEdit } from '../runtime/edit';
 import { useWorkbench } from '../store';
+import { useSubagents } from '../subagents/context';
 import { FileLinkSession } from '../components/markdown/file-links';
 import { TurnView } from './turn';
 import type { TurnViewState } from './tool-group';
@@ -31,7 +32,9 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const turns = chat.turns ?? noTurns;
   const openChat = useWorkbench(s => s.open);
   const report = useWorkbench(s => s.reportReading);
-  const unobstructed = useWorkbench(s => s.foreground && !s.modal && !s.preview);
+  const visible = useWorkbench(s => s.foreground && !s.modal && !s.preview);
+  const covered = useSubagents()?.covered;
+  const unobstructed = visible && !covered;
   const jump = useWorkbench(s => s.jumpToLatest === chat.id);
   const [saved] = useState<ReadingState>(() => positions.get(chat.id) ?? { offset: 0, follow: true, measurements: [], turns: new Map(), count: 0 });
   const [pinned, setPinned] = useState(saved.follow);
@@ -109,11 +112,34 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   useLayoutEffect(() => { reported.current = false; }, [unobstructed]);
   const confirmBottom = useCallback(() => {
     const area = scroll.current;
-    if (reported.current || !area || !saved.follow || !latestMounted) return;
+    if (covered || reported.current || !area || !saved.follow || !latestMounted) return;
     if (!area.clientHeight || area.scrollHeight - area.scrollTop - area.clientHeight > endThreshold) return;
     reported.current = true;
     report(chat.id, true);
-  }, [chat.id, latestMounted, saved, report]);
+  }, [chat.id, latestMounted, saved, report, covered]);
+  useLayoutEffect(() => {
+    if (covered) report(chat.id, false);
+  }, [covered, chat.id, report]);
+
+  // 用户打开旧工具行时同步实测本轮，不让尾端锚定抢走刚操作的标题。
+  const preserveReadPosition = useCallback((group: HTMLDivElement) => {
+    const area = scroll.current;
+    if (!area || !saved.follow) return;
+    const row = group.closest<HTMLDivElement>('.desktop-stream-item');
+    if (!row) return;
+    const options = virtual.options;
+    virtual.setOptions({ ...options, anchorTo: 'start' });
+    try {
+      virtual.resizeItem(virtual.indexFromElement(row), row.offsetHeight);
+    } finally {
+      virtual.setOptions(options);
+    }
+    if (virtual.getTotalSize() - area.clientHeight - area.scrollTop <= endThreshold) return;
+    saved.follow = false;
+    reported.current = false;
+    setPinned(false);
+    report(chat.id, false);
+  }, [chat.id, report, saved, virtual]);
 
   // 滚动意图不代表末行已经显示。虚拟行挂载和尺寸校正可能分两帧提交。
   useLayoutEffect(() => {
@@ -137,7 +163,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   function remember(turn: Turn) {
     let view = saved.turns.get(turn.id);
     if (!view) {
-      view = { historyOpen: false, groups: new Map(), offsets: new Map(), disclosures: new Map(), live: turn.ended === undefined };
+      view = { groups: new Map(), offsets: new Map(), disclosures: new Map(), live: turn.ended === undefined };
       saved.turns.set(turn.id, view);
     }
     return view;
@@ -178,7 +204,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
           return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className="desktop-stream-item"
             style={{ top: item.start }}>
             <TurnView chatId={chat.id} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
-              editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running}
+              editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running} preserveReadPosition={preserveReadPosition}
               pending={item.index === turns.length - 1 && chat.requests.length > 0} latest={item.index === turns.length - 1} />
           </div>;
         })}

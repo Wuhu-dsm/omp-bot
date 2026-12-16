@@ -96,10 +96,10 @@ export async function coldNavigation({ page, app, shot, pids }, fixture) {
     await $('[data-act=copy]').click();
     await page.getByText('已复制会话路径').waitFor();
     assert.equal(await app.evaluate(async ({ clipboard }) => await clipboard.readText()), fixture.path);
-
+    // 跳过系统剪贴板写入时菜单仍在；仅实际复制关闭后才需要重新打开。
+    await pinned.hover();
+    await pinned.locator('[data-session-more]').click();
   });
-  await pinned.hover();
-  await pinned.locator('[data-session-more]').click();
   await $('[data-act=hide]').click();
 
   await pinned.waitFor({ state: 'detached' });

@@ -15,20 +15,50 @@ interface Reply {
   /** 分支、投票、复制的原始位置。 */ index: number;
 }
 
+function isRead(tool: Tool) {
+  return tool.name.toLowerCase() === 'read';
+}
+
+/** 连续真实读取以首个调用为稳定身份，单次调用不伪装成批量。 */
+export function toolEntries(tools: Tool[]): (Tool | Tool[])[] {
+  const entries: (Tool | Tool[])[] = [];
+  let run: Tool[] | undefined;
+  for (const tool of tools) {
+    if (!isRead(tool)) {
+      run = undefined;
+      entries.push(tool);
+    } else if (run) run.push(tool);
+    else {
+      const previous = entries.at(-1);
+      if (previous && !Array.isArray(previous) && isRead(previous)) {
+        run = [previous, tool];
+        entries[entries.length - 1] = run;
+      } else entries.push(tool);
+    }
+  }
+  return entries;
+}
+
 /** 空白和子轮边界不产生段落。 */
 export function segments(blocks: Block[]) {
   const parts: (Group | Reply)[] = [];
+  let group: Group | undefined;
   for (const [index, block] of blocks.entries()) {
     if (block.kind === 'text' && !/\S/.test(block.text)) continue;
+    if (block.kind === 'subagent-event') {
+      const event = block.event;
+      if ((event.kind !== 'message' && event.kind !== 'start') || !event.text || (event.parentId && event.from !== 'user')) continue;
+    }
     if (block.kind !== 'tool') {
       parts.push({ kind: 'reply', block, index });
+      // 关联审批和异步子级消息允许普通工具继续成组，但读取段不得跨过可见回执。
+      const previous = group?.tools.at(-1);
+      if ((previous && isRead(previous)) ||
+          (block.kind !== 'subagent-event' && (block.kind !== 'answers' || (!block.origin && !block.toolCallId)))) group = undefined;
       continue;
     }
     // 生图调用归入前组，结果占位留在组后；后续工具不能穿过这张图。
-    const last = parts.at(-1);
-    let group: Group;
-    if (last?.kind === 'group' && !last.image) group = last;
-    else {
+    if (!group || group.image) {
       group = { kind: 'group', id: block.tool.id, tools: [] };
       parts.push(group);
     }
@@ -97,42 +127,49 @@ const counts = {
 };
 
 type Category = keyof typeof counts;
-function category(tool: Tool, live: boolean): Category {
+const readCounts: Partial<Record<Category, string>> = {
+  file: '已读取 # 个文件', other: '读取了 # 次', running: '# 次读取中', unfinished: '# 次读取未完成',
+};
+
+function category(tool: Tool, name: string, live: boolean): Category {
   if (tool.status === 'running') return live ? 'running' : 'unfinished';
-  switch (tool.name) {
+  switch (name) {
     case 'read': {
-      const source = tool.read?.source;
+      const read = tool.read ?? tool.snapshot?.read;
+      const source = read?.source;
       if (source === 'batch') return 'batch';
       if (source === 'directory') return 'directory';
-      if (source === 'web' && (tool.read?.result === 'page' || tool.read?.result === 'html')) return 'web';
+      if (source === 'web' && (read?.result === 'page' || read?.result === 'html')) return 'web';
       if (source && source !== 'file') return 'resource';
       return source || (tool.snapshot && !tool.snapshot.result) ? 'file' : 'other';
     }
     case 'ls': return 'directory';
     case 'generate_image': return 'image';
     case 'write': case 'edit': return 'change';
-    case 'bash': case 'eval': case 'ask': return tool.name;
+    case 'bash': case 'eval': case 'ask': return name;
     case 'grep': case 'find': return 'search';
     default: return 'other';
   }
 }
 
 /** 同一文件跨范围去重，不把失败或未完成计为已读；批量只按调用计数。 */
-export function groupSummary(tools: Tool[], live: boolean) {
+export function groupSummary(tools: Tool[], live: boolean, readBundle = false) {
   const categories = new Map<Category, Set<string>>();
   let failures = 0;
   for (const tool of tools) {
-    const { state, path } = toolInfo(tool);
+    const { name, state, path } = toolInfo(tool);
     if (state === 'error') { failures++; continue; }
-    let kind = category(tool, live);
+    let kind = category(tool, name, live);
     const targeted = ['directory', 'file', 'web', 'resource', 'change'].includes(kind);
     if (targeted && !path) kind = 'other';
     let set = categories.get(kind);
     if (!set) categories.set(kind, set = new Set());
-    set.add(targeted && path ? `${normalize(path)}\0${tool.read?.member ?? ''}` : tool.id);
+    const member = (tool.read ?? tool.snapshot?.read)?.member;
+    set.add(targeted && path ? `${normalize(path)}\0${member ?? ''}` : tool.id);
   }
-  const text = Array.from(categories, ([key, values]) => counts[key].replace('#', String(values.size))).join('，');
-  return { text: text || '执行记录', failures };
+  const text = Array.from(categories, ([key, values]) =>
+    ((readBundle ? readCounts[key] : undefined) ?? counts[key]).replace('#', String(values.size))).join('，');
+  return { text: text || (readBundle ? '读取记录' : '执行记录'), failures };
 }
 
 /** 进行中的最后一项优先。终态按收到的顺序找最近两项，再恢复调用顺序。 */

@@ -44,6 +44,10 @@ function createMockController(): SdkSessionController {
     },
     async prompt() { return true; },
     async abort() { return false; },
+    async controlSubagent() { return false; },
+    async setComputer() {},
+    async listProjectServices() { return { status: "inactive", items: [] }; },
+    async stopProjectService() { return { outcome: "inactive" }; },
     getState() {
       return state;
     },
@@ -74,7 +78,7 @@ function createMockController(): SdkSessionController {
         summary: { known: state.initialized, running: 0, pendingDelivery: 0 },
       };
     },
-    inspectJob() {
+    async inspectJob() {
       return { status: state.initialized ? "not_found" : "uninitialized" };
     },
     cancelJob() {
@@ -175,6 +179,68 @@ describe("Worker 桥接与鉴权单元验证", () => {
     await expect(next).resolves.toMatchObject(completion);
     expect(revisions).toEqual([0, 1]);
   });
+
+  it("单个子代理停止时撤销它的提问，同级的待答交互仍可提交", async () => {
+    const ids: string[] = [];
+    const events: unknown[] = [];
+    const api = new WorkerDispatcher({
+      controller: createMockController(),
+      sendFrame(kind, body, extra) {
+        if (kind === "ui_request") ids.push(extra!.requestId!);
+        if (kind === "event") events.push(body);
+      },
+      onShutdown: async () => {},
+    });
+    const a = new AbortController();
+    const question = (agentId: string, signal?: AbortSignal) => api.requestUi({
+      method: "confirm", meta: { subagent: { agentId, name: "代码审查", turnId: "round" } },
+    }, signal);
+    const first = question("a", a.signal);
+    const second = question("b");
+    a.abort();
+    api.handleUiResponse(ids[0], { cancelled: false, value: true });
+    api.handleUiResponse(ids[1], { cancelled: false, value: false });
+    expect(await first).toEqual({ cancelled: true });
+    expect(await second).toEqual({ cancelled: false, value: false });
+    expect(events).toEqual([{ type: "ui_cancelled", requestId: ids[0] }]);
+  });
+
+  it("等待主轮时可定向发送和停止，拒绝多余字段，不取消父轮", async () => {
+    const active = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<boolean>();
+    const pending = new Map<string, (body: unknown) => void>();
+    const accepted: unknown[] = [];
+    const api = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        async prompt() { active.resolve(); return release.promise; },
+        async controlSubagent(cmd) { accepted.push(cmd); return cmd.agentId === "a"; },
+      },
+      sendFrame(kind, body, extra) {
+        if (kind === "result") pending.get(extra!.requestId!)?.(body);
+      },
+      onShutdown: async () => {},
+    });
+    const invoke = (id: string, params: Record<string, unknown>) => {
+      const gate = Promise.withResolvers<unknown>();
+      pending.set(id, gate.resolve);
+      api.handleRequest(id, { command: id === "main" ? "session.prompt" : "session.control_subagent", params });
+      return gate.promise;
+    };
+    const primary = invoke("main", { message: "启动" });
+    await active.promise;
+    const target = { agentId: "a", turnId: "t", action: "stop" };
+    const send = { ...target, action: "send", text: "只给目标" };
+    try {
+      expect(await invoke("send", send)).toMatchObject({ ok: true, data: true });
+      expect(await invoke("bad", { ...target, tool: "write" })).toMatchObject({ ok: true, data: false });
+      expect(await invoke("stop", target)).toMatchObject({ ok: true, data: true });
+      expect(accepted).toEqual([send, target]);
+    } finally {
+      release.resolve(true);
+      await primary;
+    }
+  }, 1200);
 
   it("即刻拒绝排队改发，且未知落盘不按普通失败回执", async () => {
     const previous = Promise.withResolvers<void>();
@@ -319,6 +385,32 @@ describe("Worker 桥接与鉴权单元验证", () => {
     expect(results.get("late")).toMatchObject({ ok: false, errorCode: "WORKER_SHUTTING_DOWN" });
   });
 
+  it("电脑策略不能用未知接管方式开启，撤销不被活动请求阻塞", async () => {
+    const hold = Promise.withResolvers<void>();
+    const states: boolean[] = [];
+    const results = new Map<string, unknown>();
+    const answered = Promise.withResolvers<void>();
+    const api = new WorkerDispatcher({
+      controller: { ...createMockController(), prompt: async () => { await hold.promise; return true; },
+        setComputer: async value => { states.push(value.enabled); } },
+      sendFrame(kind, body, extra) {
+        if (kind === "result" && extra?.requestId) results.set(extra.requestId, body);
+        if (results.has("on") && results.has("off")) answered.resolve();
+      },
+      onShutdown: async () => {},
+    });
+    api.handleRequest("p", { command: "session.prompt", params: { message: "在途" } });
+    api.handleRequest("on", { command: "session.set_computer", params: { enabled: true, takeover: "unsafe" } });
+    api.handleRequest("off", { command: "session.set_computer", params: { enabled: false, takeover: "refuse" } });
+    try {
+      await answered.promise;
+      expect(results.get("on")).toMatchObject({ ok: false, errorCode: "COMMAND_FAILED" });
+      expect(results.get("off")).toMatchObject({ ok: true });
+      expect(states).toEqual([false]);
+      expect(results.has("p")).toBe(false);
+    } finally { hold.resolve(); }
+  });
+
   it("能力查询、作业列表与条件休眠不排在长 prompt 后，且 busy 不触发停机", async () => {
     const promptHold = Promise.withResolvers<void>();
     const results = new Map<string, any>();
@@ -349,12 +441,16 @@ describe("Worker 桥接与鉴权单元验证", () => {
     api.handleRequest("p1", { command: "session.prompt", params: { message: "长任务" } });
     api.handleRequest("c1", { command: "session.get_capabilities" });
     api.handleRequest("j1", { command: "session.list_jobs", params: { recentLimit: 5 } });
+    api.handleRequest("services", { command: "session.list_services" });
+    api.handleRequest("stop", { command: "session.stop_service", params: { item: { name: "不能按名称停止" } } });
     api.handleRequest("s1", { command: "runtime.sleep_if_idle" });
     await Bun.sleep(20);
 
     expect(results.get("p1")).toBeUndefined();
     expect(results.get("c1")).toMatchObject({ ok: true, data: { status: "uninitialized", policyVersion: DESKTOP_POLICY_VERSION } });
     expect(results.get("j1")).toMatchObject({ ok: true, data: { status: "uninitialized", running: [], recent: [] } });
+    expect(results.get("services")).toMatchObject({ ok: true, data: { status: "inactive", items: [] } });
+    expect(results.get("stop")).toMatchObject({ ok: false, errorCode: "COMMAND_FAILED" });
     expect(results.get("s1")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["pending_command"] } });
     expect(shutdownCount).toBe(0);
     expect(M2_S15_REQUIRED_CAPABILITIES).toContain("runtime.sleep_if_idle");

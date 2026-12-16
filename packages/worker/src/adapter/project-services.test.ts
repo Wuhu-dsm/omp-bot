@@ -1,0 +1,20 @@
+/** 只在独立子进程和临时守护进程下验证服务控制。 */
+import { expect, it } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+it("只停止本会话已核对的真实项目实例和租约影响", async () => {
+  const tmp = "D:/tmp";
+  await mkdir(tmp, { recursive: true });
+  const root = await mkdtemp(`${tmp}/omp-lease-probe-`);
+  try {
+    const fixture = fileURLToPath(new URL("./verification/project-services-probe.mjs", import.meta.url));
+    const child = Bun.spawn([process.execPath, "--no-env-file", fixture, root], {
+      cwd: root, stdin: "ignore", stdout: "ignore", stderr: "pipe",
+    });
+    const [exit, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect({ exit, error }).toEqual({ exit: 0, error: "" });
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+}, 20_000);

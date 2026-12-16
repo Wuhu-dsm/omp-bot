@@ -176,6 +176,7 @@ async function real(win) {
   assert.equal(reads.length, 2);
   await page.locator('.stream-duration').click();
   await page.locator('.mixed-title[aria-expanded=false]').filter({ hasText: '读取了 2 个文件' }).click();
+  await page.locator('[data-read-bundle] > button').filter({ hasText: '已读取 2 个文件' }).press('Enter');
   const buttons = page.locator('.tool-row[data-tool=read]:visible button.tool-file');
   await buttons.nth(1).waitFor();
   assert.deepEqual(await buttons.locator('.tool-name').allTextContents(), files);

@@ -2,16 +2,24 @@
 import { Boxes, Keyboard, KeyRound, Moon, Send, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Preferences, Setting } from '../model';
+import { computerAccess, computerSetting, computerTakeover, takeoverOptions } from './computer-settings/options';
+
+const computerSearchFields = {
+  computerAccess: [computerAccess.label, computerAccess.hint, ...computerSetting.keywords],
+  computerTakeover: [computerTakeover.hint, ...computerTakeover.keywords,
+    ...takeoverOptions.flatMap(({ label, detail, value }) => [label, detail, value])],
+};
 
 export type PreferenceKey = 'theme' | 'mode' | 'sendKey';
-export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | 'providers' | 'modelCatalog';
+export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | keyof typeof directorySettings;
 
-/** 每个独立目录的设置标题和搜索词，两处搜索共用。 */
+/** 各独立设置页的标题和搜索词，两处搜索共用。 */
 export const directorySettings = {
   providers: { title: '供应商', summary: '登录供应商或退出账号。',
     keywords: ['提供商', '账号', '授权', 'API 密钥', 'provider'], icon: KeyRound },
   modelCatalog: { title: '模型', summary: '查找模型、刷新目录或管理扩展插件。',
     keywords: ['模型目录', '图片', '语音', '向量', '扩展插件', 'model'], icon: Boxes },
+  computer: { ...computerSetting, keywords: [...computerSearchFields.computerAccess, ...computerSearchFields.computerTakeover] },
 } as const;
 
 type Choice<V> = {
@@ -52,7 +60,7 @@ export const bindings = {
   dismiss: { label: '关闭弹窗', keys: 'Esc' },
 };
 
-type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | keyof typeof directorySettings;
+type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | 'providers' | 'modelCatalog' | keyof typeof computerSearchFields;
 export interface SettingsGroup {
   /** 分组名称。 */ label: string;
   /** 渲染顺序及设置条目标识。 */ items: readonly SettingItem[];
@@ -71,6 +79,10 @@ export const settingsPages: Record<SettingsPage, Page> = {
   ] },
   appearance: { title: '外观', summary: '选择工作台主题，预览对话和侧栏的显示效果。', groups: [
     themes, { label: '工作台预览', items: ['preview'] },
+  ] },
+  computer: { ...computerSetting, groups: [
+    { label: '操作权限', items: ['computerAccess'] },
+    { label: computerTakeover.label, items: ['computerTakeover'] },
   ] },
   providers: { ...directorySettings.providers, groups: [{ label: directorySettings.providers.title, items: ['providers'] }] },
   modelCatalog: { ...directorySettings.modelCatalog, groups: [{ label: directorySettings.modelCatalog.title, items: ['modelCatalog'] }] },
@@ -95,6 +107,7 @@ export function findSettings(query: string): SettingsGroup[] {
         if (seen.has(item) || item === 'allKeys') continue;
         const fields = [page.title, group.label];
         if (item === 'providers' || item === 'modelCatalog') fields.push(directorySettings[item].summary, ...directorySettings[item].keywords);
+        else if (item === 'computerAccess' || item === 'computerTakeover') fields.push(...computerSearchFields[item]);
         else if (item === 'preview') fields.push('工作台预览');
         else if (item === 'theme' || item === 'mode' || item === 'sendKey') {
           const entry = preferences[item];

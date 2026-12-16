@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as nextTask } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { AuthStorage } from '@oh-my-pi/pi-ai';
 import { registerOAuthProvider, unregisterOAuthProvider } from '@oh-my-pi/pi-ai/oauth';
@@ -74,16 +75,16 @@ test('可空密钥由 SDK 决定是未保存还是保存默认值', async () => 
   }
 });
 
-test('风险确认由实际 SDK 拒绝，拒绝不会开始授权或保存账号', async () => {
+test('原生风险确认停在待人工决定，取消不回答而且不保存账号', async () => {
   const auth = await AuthStorage.create(':memory:');
   const flow = new ProviderLoginFlow(registry(auth), 'antigravity-cli', 'risk');
   try {
     const step = await question(flow);
     expect(step.link).toBeUndefined();
     expect(step.question?.label).toContain('输入 yes');
-    flow.answer(step.question!.id, 'no');
+    await flow.cancel();
+    expect(await flow.next()).toMatchObject({ result: 'cancelled' });
     expect((await flow.next()).url).toBeUndefined();
-    expect((await terminal(flow)).result).toBe('cancelled');
     expect(auth.credentials.list('antigravity-cli')).toEqual([]);
   } finally {
     flow.cancel();
@@ -122,6 +123,58 @@ test('取消清除待发送的提示和链接，拒绝迟到答复与 SDK 进度
     expect(auth.credentials.list(id)).toEqual([]);
   } finally {
     flow.cancel();
+    unregisterOAuthProvider(id);
+    auth.close();
+  }
+});
+
+test('SDK 已失败时，不再交付排队中的旧授权链接和问题', async () => {
+  const id = 'desktop-login-expired-fixture';
+  const auth = await AuthStorage.create(':memory:');
+  registerOAuthProvider({ id, name: id, async login(ctrl) {
+    ctrl.onAuth({ url: 'https://provider.invalid/authorize' });
+    throw new Error('夹具模拟授权已过期');
+  } });
+  const flow = new ProviderLoginFlow(registry(auth), id, 'expired');
+  try {
+    // 让 SDK 的失败先于下一次 UI 拉取被处理。
+    await nextTask();
+    expect(await flow.next()).toEqual({ operation: 'expired', target: id, result: 'failed', message: '供应商登录失败，请重试。' });
+    expect(auth.credentials.has(id)).toBe(false);
+  } finally {
+    await flow.cancel();
+    unregisterOAuthProvider(id);
+    auth.close();
+  }
+});
+
+test('取消即时撤下授权步骤，但等待原生流程释放资源才确认回收', async () => {
+  const id = 'desktop-login-reclaim-fixture';
+  const auth = await AuthStorage.create(':memory:');
+  const released = Promise.withResolvers<void>();
+  registerOAuthProvider({ id, name: id, async login(ctrl) {
+    try {
+      ctrl.onAuth({ url: 'https://provider.invalid/authorize' });
+      return await ctrl.onPrompt({ message: '输入授权码', secret: true });
+    } finally {
+      await released.promise;
+    }
+  } });
+  const flow = new ProviderLoginFlow(registry(auth), id, 'reclaim');
+  try {
+    const step = await question(flow);
+    const cancel = flow.cancel();
+    let acknowledged = false;
+    void Promise.resolve(cancel).then(() => { acknowledged = true; });
+    expect((await flow.next()).result).toBe('cancelled');
+    expect(acknowledged).toBe(false);
+    expect(() => flow.answer(step.question!.id, '未提交的夹具值')).toThrow('登录问题已失效');
+    released.resolve();
+    await cancel;
+    expect(auth.credentials.has(id)).toBe(false);
+  } finally {
+    released.resolve();
+    await flow.cancel();
     unregisterOAuthProvider(id);
     auth.close();
   }
@@ -230,6 +283,36 @@ if (!isolated) {
       expect(String(init?.body)).toContain('device_code=fixture-device');
       return approval.promise;
     });
+  });
+
+  test('隔离：取消真实 OpenRouter 待确认流程只关闭回环监听，不交换授权或保存凭据', async () => {
+    let outbound = 0;
+    await withTransport(async auth => {
+      const flow = new ProviderLoginFlow(registry(auth), 'openrouter', 'browser-cancel');
+      try {
+        const pending = await question(flow);
+        const launch = new URL(pending.launchUrl!);
+        expect(launch.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(launch.hostname) &&
+          launch.pathname === '/launch').toBe(true);
+        // 只检查本机监听；不跟随授权重定向、不向回调传入任何值。
+        const options = { redirect: 'manual', headers: { connection: 'close' } } as const;
+        const reply = await localFetch(launch, options);
+        expect(reply.status >= 300 && reply.status < 400).toBe(true);
+        await reply.body?.cancel();
+        await flow.cancel();
+        expect(await flow.next()).toEqual({
+          operation: 'browser-cancel', target: 'openrouter', result: 'cancelled', message: '已取消登录。',
+        });
+        await expect(localFetch(launch, options)).rejects.toThrow();
+        expect(auth.credentials.has('openrouter')).toBe(false);
+      } finally {
+        await flow.cancel();
+      }
+    }, () => {
+      outbound++;
+      throw new Error('未确认的 OAuth 不应访问外部端点');
+    });
+    expect(outbound).toBe(0);
   });
 
   test('隔离：OpenRouter 一次入口可粘贴密钥或在浏览器完成授权码交换', async () => {

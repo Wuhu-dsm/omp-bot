@@ -1,5 +1,5 @@
 /** 供应商配置面：只允许白名单展示字段，不能序列化原生凭据或模型对象。 */
-import type { ModelSummary } from './models.ts';
+import type { OfflineCatalog } from './magic.ts';
 
 export interface ProviderLogin {
   /** SDK 登录入口。 */ id: string;
@@ -39,11 +39,10 @@ export interface ProviderDetail {
   /** 所有模型类型。 */ models: ProviderModel[];
   /** 目录状态。 */ state: 'ready' | 'cached' | 'unauthorized' | 'pending' | 'failed' | 'empty';
 }
-export interface ProviderCatalog {
+export interface ProviderCatalog extends OfflineCatalog {
   /** 原生配置根。 */ agentDir: string;
   /** 全部可见品牌。 */ brands: ProviderBrand[];
   /** 已配置的目标。 */ configured: ConfiguredProvider[];
-  /** 仅可供输入器选择的对话模型。 */ models: ModelSummary[];
   /** 候选文件仅供展示及主进程核对。 */ plugins: { /** 规范化路径。 */ path: string; /** 本次已授权。 */ trusted: boolean }[];
   /** 安全的中文配置异常。 */ warning?: string;
 }

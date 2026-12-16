@@ -7,7 +7,7 @@ function conversation(): Chat {
   return {
     id: 'chat', name: '项目', cwd: '/project', title: '主题', path: '/path', updated: 1,
     running: false, pinned: false, paused: true, requests: [], queue: [],
-    draft: { text: '输入中', files: ['/path/file'], choices: {}, selection: [0, 2, 'forward'], permission: 'yolo' },
+    draft: { text: '输入中', files: [{ kind: 'file', id: 'file1', name: '文稿' }], choices: {}, selection: [0, 2, 'forward'], permission: 'yolo' },
     turns: [
       { id: 'a', user: '相同', userEntry: 'u1', anchorId: 'a1', started: 1, blocks: [{ kind: 'text', text: '甲' }] },
       { id: 'b', user: '相同', userEntry: 'u2', anchorId: 'u2', started: 2, ended: 5, settlementId: 'b2',
@@ -43,7 +43,7 @@ test('改插话保留先前回执和独立结算锚点，不带原轮尾的评�
     type: 'edit_committed', userEntryId: 'sent', partialSettlementId: 'prefix',
   });
   expect(result.turns![1]).toEqual({ id: 'b', user: '相同', userEntry: 'u2', anchorId: 'u2',
-    settlementId: 'prefix', started: 2, ended: 2, blocks: source.turns![1].blocks.slice(0, 2) });
+    settlementId: 'prefix', started: 2, ended: 2, replayed: true, blocks: source.turns![1].blocks.slice(0, 2) });
   expect(result.turns!.at(-1)?.userEntry).toBe('sent');
 });
 

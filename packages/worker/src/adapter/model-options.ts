@@ -10,8 +10,9 @@ import { setCommandConfigValuesEnabled } from '@oh-my-pi/pi-coding-agent/config/
 import { MODEL_SPEED_TIERS, supportedModelSpeeds } from '@oh-my-pi/pi-coding-agent/config/service-tier';
 import { cfgDefaultThinkingLevel, cfgTiers } from '@oh-my-pi/pi-coding-agent/session/settings';
 import { newSessionThinkingLevel, parseConfiguredThinkingLevel, resolveThinkingLevelForModel } from '@oh-my-pi/pi-coding-agent/thinking/levels';
+import { enabledMagicKeywords } from '@oh-my-pi/pi-coding-agent/ui/composer/magic-keywords';
 import { getAgentDir, setAgentDir } from '@oh-my-pi/pi-utils/dirs';
-import type { EventBody, ModelOptions, ModelSummary } from '@omp-bot/protocol';
+import type { EventBody, ModelOptions, ModelSummary, OfflineCatalog } from '@omp-bot/protocol';
 
 // omp 的速度后缀允许回落；面板只接纳同一模型能直接执行的选项。
 function availableSpeeds(model: Model) {
@@ -93,14 +94,23 @@ export async function createDesktopModelRegistry(settings: Settings, agentDir?: 
   return new Registry(auth, agentDir && join(agentDir, 'models.yml'), { settings });
 }
 
+/** 公开同一原生配置中的可选模型与词形色谱，不暴露隐藏提示或工具依赖。 */
+export function modelCatalogSnapshot(registry: ModelRegistry, settings: Settings): OfflineCatalog {
+  return {
+    models: registry.getAvailable().map(model => modelSummary(model, settings, registry.modelsDbPath)),
+    magicKeywords: enabledMagicKeywords(settings).map(({ word, hue, lightness }) =>
+      lightness ? { word, hue, lightness } : { word, hue }),
+  };
+}
+
 /** 独立的离线查询入口：不创建会话、工具、管道或后台刷新，不运行配置中的命令。 */
-export async function offlineModelCatalog(agentDir: string) {
+export async function offlineModelCatalog(agentDir: string): Promise<OfflineCatalog> {
   if (getAgentDir() !== agentDir) setAgentDir(agentDir);
   setCommandConfigValuesEnabled(false);
   const settings = await Settings.loadReadOnly({ agentDir, cwd: process.cwd() });
   const registry = await createDesktopModelRegistry(settings, agentDir, false);
   await registry.refresh('offline');
-  return registry.getAvailable().map(model => modelSummary(model, settings, registry.modelsDbPath));
+  return modelCatalogSnapshot(registry, settings);
 }
 
 /** 优先用面板实际提供的原生模型；离线注册表未命中时只补查目标供应商。 */

@@ -238,6 +238,11 @@ test('实时和冷读只登记成功的普通本地读取凭据及写入、编�
       ['其他工具', { ...read({ snapshot }), toolName: 'bash' }, undefined],
       ['写入快照', { ...read({ snapshot }), toolName: 'write' }, path],
       ['编辑快照', { ...read({ snapshot }), toolName: 'edit' }, path],
+      ['补丁单项', { ...read({ snapshot }), toolName: 'apply_patch' }, path],
+      ['批量补丁', { ...read({ snapshots: [{ path: media, text: '' }, snapshot] }), toolName: 'apply_patch' }, path],
+      ['批量编辑', { ...read({ snapshots: [snapshot] }), toolName: 'edit' }, path],
+      ['补丁失败', { ...read({ snapshots: [snapshot] }), toolName: 'apply_patch', isError: true }, undefined],
+      ['其他工具伪造批量快照', { ...read({ snapshots: [snapshot] }), toolName: 'bash' }, undefined],
       ['编辑失败', { ...read({ snapshot }), toolName: 'edit', isError: true }, undefined],
       ['写入拒绝', { ...read({ snapshot, denied: true }), toolName: 'write' }, undefined],
     ] as const satisfies readonly (readonly [string, EventBody, string | undefined])[]) {

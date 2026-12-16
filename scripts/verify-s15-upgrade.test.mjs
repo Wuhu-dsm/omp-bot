@@ -1,33 +1,60 @@
-/** 不改安装目录或 Git：以内存候选复现会被生产门禁拒绝的漂移。 */
+/** 静态核对实际安装，并以内存候选复现生产门禁拒绝的漂移。 */
 import { describe, expect, test } from 'bun:test';
-import { differences, observeSelectors, patchStats, sha256 } from './verify-s15-upgrade-static.mjs';
+import { differences, observeSelectors, observeStatic, patchStats, sha256 } from './verify-s15-upgrade-static.mjs';
 import { assessStatic } from './verify-s15-upgrade.mjs';
 
 const patchBlock = (file, added = 1, removed = 1) =>
   `diff --git a/${file} b/${file}\nindex 1111..2222 100644\n--- a/${file}\n+++ b/${file}\n@@ -1,${removed} +1,${added} @@\n` +
   '-old\n'.repeat(removed) + '+new\n'.repeat(added);
 
+const addedBlock = file =>
+  `diff --git a/${file} b/${file}\nnew file mode 100644\nindex 0000000..2222\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1 @@\n+new\n`;
+
 describe('SDK 补丁门禁', () => {
-  const approved = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`src/${i}.ts`, {}]));
-  test('5 文件、增加与删除合计 99 行可纳入指纹对照，100 行不可', () => {
-    const four = [0, 1, 2, 3].map(i => patchBlock(`src/${i}.ts`)).join('');
-    expect(patchStats(four + patchBlock('src/4.ts', 90), approved).changed).toBe(99);
-    expect(() => patchStats(four + patchBlock('src/4.ts', 91), approved)).toThrow('少于 100 行');
+  const approved = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`src/${i}.ts`, { kind: 'modified' }]));
+  test('已审核文件无数量门槛，但增删合计 599 行放行、600 行阻断', () => {
+    const eleven = Array.from({ length: 11 }, (_, i) => patchBlock(`src/${i}.ts`)).join('');
+    expect(patchStats(eleven + patchBlock('src/11.ts', 576), approved).changed).toBe(599);
+    expect(() => patchStats(eleven + patchBlock('src/11.ts', 577), approved)).toThrow('少于 600 行');
   });
-  test('第六个文件、Rust 文件、重复块和截断分块不能通过', () => {
-    const five = [0, 1, 2, 3, 4].map(i => patchBlock(`src/${i}.ts`)).join('');
-    expect(() => patchStats(five + patchBlock('src/5.ts'), approved)).toThrow('1–5');
-    expect(() => patchStats(patchBlock('src/new.rs'), { 'src/new.rs': {} })).toThrow('已批准');
+  test('只允许名单明确登记的新建 TS 和对应类型，不能把修改许可用来新建', () => {
+    const source = 'src/task/host-policy.ts';
+    const declaration = 'dist/types/task/host-policy.d.ts';
+    const paths = { [source]: { kind: 'added' }, [declaration]: { kind: 'added' } };
+    const { files } = patchStats(addedBlock(source) + addedBlock(declaration), paths);
+    for (const path of [source, declaration]) {
+      expect(files[path]).toMatchObject({ kind: 'added', added: 1, removed: 0 });
+      expect(() => patchStats(addedBlock(path), {})).toThrow(path);
+      expect(() => patchStats(addedBlock(path), { [path]: { kind: 'modified' } })).toThrow(path);
+    }
+  });
+  test('未知 TS、Rust、无关 Markdown、重复块、换名和截断不能通过', () => {
+    expect(() => patchStats(patchBlock('src/unknown.ts'), approved)).toThrow('src/unknown.ts');
+    for (const path of ['src/new.rs', 'src/unrelated.md']) {
+      expect(() => patchStats(patchBlock(path), { [path]: { kind: 'modified' } })).toThrow('已批准');
+    }
     expect(() => patchStats(patchBlock('src/0.ts').repeat(2), approved)).toThrow('重复');
+    expect(() => patchStats(patchBlock('src/0.ts').replaceAll('b/src/0.ts', 'b/src/1.ts'), approved)).toThrow('更换路径');
     expect(() => patchStats(patchBlock('src/0.ts', 2).replace(/\+new\n$/, ''), approved)).toThrow('未完整');
   });
-  test('同一规模改写回执、安装未命中补丁均有各自的指纹差异', () => {
+  test('同一规模的正文改写和安装未命中都能按文件定位', () => {
     const path = 'src/0.ts';
     const patch = patchBlock(path);
-    const before = { patch: { ...patchStats(patch, approved), sha256: sha256(patch), installed: { [path]: sha256('new') } } };
-    const second = patch.replace('+new', '+NOP');
-    const after = { patch: { ...patchStats(second, approved), sha256: sha256(second), installed: { [path]: sha256('old') } } };
-    expect(differences(before, after).map(row => row.path)).toEqual(['patch/installed/src/0.ts', 'patch/sha256']);
+    const facts = (diff, installed) => {
+      const stats = patchStats(diff, approved);
+      stats.files[path].sha256 = sha256(installed);
+      return { patch: { ...stats, sha256: sha256(diff) } };
+    };
+    expect(differences(facts(patch, 'new'), facts(patch.replace('+new', '+NOP'), 'old')).map(row => row.path))
+      .toEqual(['patch/files/src/0.ts/diffSha256', 'patch/files/src/0.ts/sha256', 'patch/sha256']);
+  });
+  test('真实 19.6.1 补丁、实际安装和入口符合逐路径静态清单，改版本则阻断', async () => {
+    const expected = await Bun.file(new URL('./verify-s15-upgrade.allowlist.json', import.meta.url)).json();
+    const actual = await observeStatic(expected.static);
+    expect(assessStatic(expected, actual)).toEqual([]);
+    expect(assessStatic(expected, { ...actual, installedVersion: '19.7.0' })).toContainEqual({
+      path: 'static/installedVersion', change: 'modified', expected: '19.6.1', actual: '19.7.0',
+    });
   });
 });
 

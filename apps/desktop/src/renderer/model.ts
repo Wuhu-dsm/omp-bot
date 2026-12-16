@@ -1,15 +1,17 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
 import type { Choices } from './model-options';
-import type { FileReference } from '@omp-bot/protocol';
+import type { FileReference, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
+import type { ComposerAsset } from '../shared/input';
 import type {
-  AnswerRow, MessageEndPayload, ModelSummary, SessionInitParams, SessionJobsSummary, SessionPromptParams,
-  ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody, UserEntryTarget,
+  AnswerRow, MagicKeyword, MessageEndPayload, ModelSummary, SessionInitParams, SessionJobsSummary, SessionPromptParams,
+  SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody, UserEntryTarget,
 } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
 export type Setting = 'providers' | 'modelCatalog'
+  | 'agents' | 'models' | 'computer'
   | 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {
   /** 目录名。 */ name: string;
@@ -26,7 +28,7 @@ export function newChatModel(models: ModelSummary[], preferred: Preferences['def
 
 export interface Draft {
   /** 正文。 */ text: string;
-  /** 用户主动附加的本机路径。 */ files: string[];
+  /** 只保留已授权文件的凭据与折叠的粘贴。 */ files: ComposerAsset[];
   /** 当前模型。 */ model?: ModelSummary;
   /** 每个提供商和模型独立的思考模式、手动位置与速度。 */ choices: Choices;
   /** 工具能力选择。 */ permission: Permission;
@@ -45,6 +47,7 @@ export interface Snapshot extends ToolSnapshot {
   /** 按需打开的图片快照。 */ image?: ToolEventPayload['image'];
   /** 读取时未能定位原文行号的原因。 */ rangeIssue?: ToolEventPayload['rangeIssue'];
   /** 打开生成图时复用已加载的图像；仅当前预览持有，不写入轮次。 */ generatedSrc?: string;
+  /** 只读图像预览地址，不能获得生成图片的保存权限。 */ imageSrc?: string;
 }
 export interface Tool {
   /** 调用标识。 */ id: string;
@@ -54,33 +57,49 @@ export interface Tool {
   /** 开始时的安全来源，结束后替换为真实读取事实。 */ read?: ToolEventPayload['read'];
   /** 同一批内也能区分工具结束的先后。 */ completion?: number;
   /** 工具可见输出。 */ output: string;
+  /** 批量操作的独立版本证据，顺序与工具结果一致。 */ snapshots?: Snapshot[];
   /** 执行状态。 */ status: 'running' | 'success' | 'error';
   /** 调用时间。 */ started: number;
   /** 结束时间。 */ ended?: number;
   /** 实际退出码。 */ exitCode?: number;
   /** 文件操作快照。 */ snapshot?: Snapshot;
   /** 生图结果按原顺序显示，正文和历史都只存引用。 */ generatedImages?: ToolEventPayload['generatedImages'];
+  /** 真实 Eval 调用返回的有序图片引用。 */ evalImages?: ToolEventPayload['evalImages'];
+  /** 当前调用的电脑操作活动。 */ computer?: ToolEventPayload['computer'];
+  /** 与工具结果同源的专业展示。 */ presentation?: ToolEventPayload['presentation'];
 }
 export type Answer = AnswerRow;
 export type Block =
   | { /** 文本段落。 */ kind: 'text'; /** 原始正文。 */ text: string }
   | { /** 活动行。 */ kind: 'tool'; /** 单次调用。 */ tool: Tool }
-  | { /** 问答记录。 */ kind: 'answers'; /** 回显内容。 */ rows: Answer[] }
+  | { /** 派发的固定位置。 */ kind: 'subagent-batch'; /** 同批实例的标识。 */ batchId: string }
+  | { /** 有序的子代理事实。 */ kind: 'subagent-event'; /** 实际收到的事件。 */ event: SubagentEvent }
+  | {
+      /** 问答记录。 */ kind: 'answers';
+      /** 回显内容。 */ rows: Answer[];
+      /** 定向审批的实际来源。 */ origin?: SubagentOrigin;
+      /** 已关联的工具审批，不独立切断执行组。 */ toolCallId?: string;
+    }
   | {
       /** 运行中补充。 */ kind: 'user';
       /** 补充原文。 */ text: string;
       /** 已送达的插话在活动路径上的位置。 */ userEntry?: UserEntryTarget;
     };
 export interface Turn {
+  /** 此轮实际留存的后台作业终态，不作为当前控制依据。 */ jobs?: RecordedJobOutcome[];
   /** 稳定轮标识。 */ id: string;
+  /** Worker 轮标识，用于回填结束后的派发事实。 */ workerTurnId?: string;
   /** SDK 记录中的分叉锚点，不用窗口生成的随机标识定位历史。 */ anchorId?: string;
   /** 对应这条路径的桌面结算标识。 */ settlementId?: string;
   /** 轮首用户请求的真实位置，与旧记录的助手分叉点不同。 */ userEntry?: UserEntryTarget;
   /** 本轮结束时内核实际报告的上下文。 */ context?: TurnSettlement['context'];
   /** 用户原文。 */ user: string;
+  /** 已经投递给本轮的附件，按用户条目关联。 */ inputs?: TurnSettlement['inputs'];
+  /** 独立的本机命令，不与模型工具混合。 */ localShell?: LocalShellFact;
   /** 时间顺序的执行与正文。 */ blocks: Block[];
   /** 开始时间戳。 */ started: number;
   /** 整轮完成时间。 */ ended?: number;
+  /** 从磁盘恢复的静态快照，不恢复正在运行的所有权。 */ replayed?: true;
   /** 当前模型的临时进度，不混入正文与冷历史。 */
   progress?:
     | {
@@ -136,6 +155,7 @@ export interface Chat extends Project {
   /** 独立草稿。 */ draft: Draft;
   /** 原位编辑中的历史用户消息。 */ editing?: MessageEdit;
   /** 当前内核纪元的作业状态，非当前会话也持续更新。 */ jobs?: SessionJobsSummary;
+  /** 命名服务有独立的租约，不随普通作业结算清空。 */ services?: SessionServicesSummary;
   /** 尚未落盘的分叉位置；隐藏来源只移除导航，不丢失锚点。 */ fork?: SessionInitParams['fork'];
   /** 只在本窗口保留的分支来源。 */ source?: string;
 }
@@ -158,8 +178,16 @@ export interface Workbench {
   /** 已知项目。 */ projects: Project[];
   /** 欢迎页目标。 */ project: Project;
   /** 当前仓库信息。 */ repo: Repository | null;
+  /** 首发前只保留基线选择，未创建任何工作树。 */
+  worktree?: { /** 起点分支或游离提交。 */ base: string; /** 显式指定的新分支。 */ branch?: string };
+  /** 工作树正在创建、迁移或清理。 */ worktreeBusy?: boolean;
+  /** 选择基线；传空退出新工作树模式。 */ planWorktree(base?: string, branch?: string): void;
+  /** 迁移已有会话的原生 /wt 命令。 */ moveWorktree(branch?: string): void;
+  /** 仅清理用户已明确确认的应用工作树。 */ removeWorktree(tree: Repository['trees'][number]): Promise<boolean>;
   /** 欢迎页草稿。 */ welcome: Draft;
   /** 模型摘要。 */ models: ModelSummary[];
+  /** 新项目目录尚未返回，不能误报为无模型。 */ loadingModels?: boolean;
+  /** 当前工作区启用的原生词形及色谱。 */ magicKeywords: readonly MagicKeyword[];
   /** 收起侧栏。 */ collapsed: boolean;
   /** 弹窗状态。 */ modal?: 'search' | Setting;
   /** 只读预览。 */ preview?: Preview;
@@ -169,7 +197,8 @@ export interface Workbench {
   /** 进入冷历史、已开会话或欢迎页。 */ open(id?: string): void;
   /** 设置覆盖层。 */ show(modal?: 'search' | Setting): void;
   /** 侧栏显示控制。 */ collapse(value: boolean): void;
-  /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences, 'theme' | 'mode' | 'sendKey' | 'hiddenUsageProviders'>>): void;
+  /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences,
+    'theme' | 'mode' | 'sendKey' | 'hiddenUsageProviders' | 'computer'>>): void;
   /** 会话操作；返回操作是否成功。 */ manage(id: string, action: 'pin' | 'rename' | 'sleep' | 'hide' | 'delete', title?: string): Promise<boolean>;
   /** 更新当前草稿的非模型字段。 */ edit(patch: Partial<Omit<Draft, 'model'>>): void;
   /** 手动切换当前模型，同时记作新会话默认。 */ chooseModel(model: ModelSummary): void;

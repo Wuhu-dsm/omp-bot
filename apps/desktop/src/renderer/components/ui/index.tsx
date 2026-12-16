@@ -23,7 +23,7 @@ export function Tooltip({ text, shortcut, children }: TipProps) {
 }
 
 /** 非模态反馈不抢焦点，不持久化。 */
-export const message = { info: toast.info, warning: toast.warning, success: toast.success, error: toast.error };
+export const message = { info: toast.info, warning: toast.warning, success: toast.success, error: toast.error, dismiss: toast.dismiss };
 
 /** 切换主题不重建弹层或消息队列。 */
 export function SystemUI({ children, theme }: {
@@ -32,7 +32,8 @@ export function SystemUI({ children, theme }: {
 }) {
   return <Primitive.Provider delayDuration={450} skipDelayDuration={120}>
     {children}
-    <Toaster containerAriaLabel="工作台消息" theme={theme} position="bottom-center" duration={2800}
+    <Toaster containerAriaLabel="工作台消息" theme={theme} position="top-center" duration={2800}
+      offset={{ top: 46 }} mobileOffset={{ top: 46 }} visibleToasts={2} expand
       toastOptions={{ className: 'desktop-message' }} />
   </Primitive.Provider>;
 }

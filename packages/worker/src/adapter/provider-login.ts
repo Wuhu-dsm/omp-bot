@@ -24,6 +24,7 @@ export class ProviderLoginFlow {
   readonly #waiters: ((step: PrivateProviderStep) => void)[] = [];
   readonly #operation: string;
   readonly #target: string;
+  readonly #native: Promise<void>;
   #index = 0;
   #message = '正在启动供应商登录…';
   #authorization?: ProviderAuthorization;
@@ -34,7 +35,7 @@ export class ProviderLoginFlow {
   constructor(registry: LoginRegistry, id: string, operation: string) {
     this.#operation = operation;
     this.#target = getOAuthCredentialProvider(id);
-    void this.#run(registry, id);
+    this.#native = this.#run(registry, id);
     if (!this.#queue.length && !this.#terminal) this.#emit();
   }
 
@@ -55,11 +56,13 @@ export class ProviderLoginFlow {
     pending.resolve(value);
   }
 
-  /** 立即清空待发送的授权信息，并通知 SDK 停止登录。 */
-  cancel(): void {
-    if (this.#terminal) return;
-    this.#finish('cancelled', '已取消登录。');
-    this.#abort.abort();
+  /** 立即撤下授权步骤，并等待 SDK 释放原生回调资源；宿主保留进程回收时限。 */
+  cancel(): Promise<void> {
+    if (!this.#terminal) {
+      this.#finish('cancelled', '已取消登录。');
+      this.#abort.abort();
+    }
+    return this.#native;
   }
 
   async #run(registry: LoginRegistry, id: string): Promise<void> {
@@ -145,7 +148,7 @@ export class ProviderLoginFlow {
     this.#terminal = step;
     this.#authorization = undefined;
     this.#takeQuestion()?.reject(new LoginCancelledError());
-    if (result === 'cancelled') this.#queue.length = 0;
+    this.#queue.length = 0;
     this.#publish(step);
     for (const resolve of this.#waiters.splice(0)) resolve(step);
   }

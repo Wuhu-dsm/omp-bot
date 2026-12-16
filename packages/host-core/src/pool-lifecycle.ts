@@ -1,6 +1,6 @@
 /** 会话进程生命周期事务：开机、条件休眠、显式关闭与异常回收。 */
 import * as path from "node:path";
-import type { EventBody, RuntimeSleepIfIdleResult, SessionInitParams, SessionStateSnapshot, UiRequestBody } from "@omp-bot/protocol";
+import type { ComputerPreferences, EventBody, RuntimeSleepIfIdleResult, SessionInitParams, SessionStateSnapshot, UiRequestBody } from "@omp-bot/protocol";
 import {
   applySessionState, applySummaries, getSleepBlocker, recordWorkerEvent,
   isSlotSafeToAutoSleep, resolveWakeInitParams, toTabDescriptor, type PoolCoordinationState, type TabSlot,
@@ -62,6 +62,34 @@ export class PoolLifecycle {
     this.guards = guards;
     this.makeRoom = makeRoom;
     this.emit = emit;
+  }
+
+  private computer?: ComputerPreferences;
+
+  /** 只从主进程偏好取值。初始化与更改并发时，以初始化完成时的最新选择为准。 */
+  public async initialize(slot: TabSlot, worker: RunningWorker, params: SessionInitParams) {
+    const computer = this.computer;
+    const state = await callSessionState(slot, worker, "session.init", { ...params, computer });
+    if (this.computer && this.computer !== computer) await worker.client.call("session.set_computer", { ...this.computer });
+    return state;
+  }
+
+  /** 运行中的 Eval 也能收到撤权；休眠若被拒绝，须继续通知仍活跃的原进程。 */
+  public async setComputer(value: ComputerPreferences, tabs: Iterable<TabSlot>): Promise<void> {
+    if (!this.config.requireS2) return;
+    this.computer = value;
+    const pending: Promise<void>[] = [];
+    for (const slot of tabs) {
+      if (!slot.worker || slot.closing) continue;
+      pending.push(this.updateComputer(slot, value));
+    }
+    await Promise.all(pending);
+  }
+
+  private async updateComputer(slot: TabSlot, value: ComputerPreferences) {
+    if (slot.sleeping) await waitForSleepDecision(slot);
+    if (this.computer !== value || !slot.worker || slot.closing || slot.status !== "ready") return;
+    await slot.worker.client.call("session.set_computer", { ...value });
   }
 
   /** 确保 Worker 已开机且会话恢复已结束；每个槽位共用一个启动事务。 */
@@ -136,7 +164,7 @@ export class PoolLifecycle {
       slot.worker = worker;
       if (restore && (slot.sessionPath || slot.lastInitParams)) {
         const params = await resolveWakeInitParams(slot, this.guards);
-        const state = await callSessionState(slot, worker, "session.init", params);
+        const state = await this.initialize(slot, worker, params);
         bindSessionFile(slot, this.guards, state.sessionFile, slot.initializing);
       } else if (this.config.requireS15) {
         await callSessionState(slot, worker, "session.get_state");

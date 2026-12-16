@@ -3,7 +3,7 @@ import { getBundledAgent, parseAgent } from "@oh-my-pi/pi-coding-agent/task/agen
 import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
 import { parseFrontmatter } from "@oh-my-pi/pi-utils";
 import { getProjectAgentDir } from "@oh-my-pi/pi-utils/dirs";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync,
   realpathSync, renameSync, unlinkSync, type BigIntStats,
@@ -11,8 +11,9 @@ import {
 import { open, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isAlias, isMap, isScalar, parseDocument } from "yaml";
+import type { AgentDefinitionScope as Scope, AgentSettingsChange, AgentSettingsDefinition } from "@omp-bot/protocol";
 
-type Scope = "project" | "user";
+type DefinitionChange = Extract<AgentSettingsChange, { type: "edit" | "delete" }>;
 
 interface DiscoveredAgent {
   /** SDK 发现的有效标识，不要求与文件名相同。 */
@@ -24,30 +25,6 @@ interface DiscoveredAgent {
   /** SDK 发现时读取的用途，用于避免显示旧值却发出新版本。 */
   description?: string;
   /** SDK 发现时读取的提示词。 */
-  systemPrompt?: string;
-}
-
-interface DefinitionDescription {
-  /** 与原文件、有效标识及来源绑定的不透明版本。 */
-  revision: string;
-  /** 删除确认或详情展示的原生路径。 */
-  path: string;
-  /** 删除后可能重新生效的同名全局或内置定义。 */
-  fallback?: "user" | "bundled";
-}
-
-interface DefinitionChange {
-  /** 要执行的文件操作。 */
-  type: "edit" | "delete";
-  /** 用户明确选中的定义标识。 */
-  name: string;
-  /** 用户明确选中的来源层。 */
-  scope: Scope;
-  /** 页面打开定义时取得的版本。 */
-  revision: string;
-  /** 编辑后的适用场景。 */
-  whenToUse?: string;
-  /** 编辑后的系统提示词。 */
   systemPrompt?: string;
 }
 
@@ -129,7 +106,7 @@ function replaceDescription(metadata: string, value: string) {
   return metadata.slice(0, start) + replacement + metadata.slice(end);
 }
 
-function editedContent(file: string, scope: Scope, original: OriginalDefinition, request: DefinitionChange) {
+function editedContent(file: string, scope: Scope, original: OriginalDefinition, request: Extract<DefinitionChange, { type: "edit" }>) {
   const description = field(request.whenToUse, "适用场景");
   const prompt = field(request.systemPrompt, "系统提示词");
   const { content, parsed } = original;
@@ -217,9 +194,9 @@ function globalNames(root: string, directory: string) {
 /** 创建与宿主所选项目及全局配置根绑定的定义操作入口。 */
 export function createDefinitionStore(cwd: string, agentDir: string) {
   const root = resolve(agentDir);
+  const projectRoot = resolve(cwd);
   // 当前项目没有本级 agents 时 SDK 可发现最近的上级目录，但这里没有上级根的写入授权。
-  const dirs = { project: join(getProjectAgentDir(resolve(cwd)), "agents"), user: join(root, "agents") };
-  const key = randomBytes(32);
+  const dirs = { project: join(getProjectAgentDir(projectRoot), "agents"), user: join(root, "agents") };
   let names: Promise<Set<string>> | undefined;
 
   function target(agent: DiscoveredAgent) {
@@ -233,13 +210,14 @@ export function createDefinitionStore(cwd: string, agentDir: string) {
   }
 
   function revision(file: string, scope: Scope, name: string, original: OriginalDefinition) {
-    return createHmac("sha256", key).update(JSON.stringify([file, scope, name, original.stamp]))
+    // 目录与生效定义已经过授权检查；版本只检测变化，须能在不同冷进程重算。
+    return createHash("sha256").update(JSON.stringify([projectRoot, root, file, scope, name, original.stamp]))
       .update(original.content).digest("hex");
   }
 
   return {
     /** 提供当前可编辑定义的版本、展示路径与删除影响。 */
-    async describe(agent: DiscoveredAgent): Promise<DefinitionDescription | undefined> {
+    async describe(agent: DiscoveredAgent): Promise<AgentSettingsDefinition | undefined> {
       try {
         const { file, scope } = target(agent);
         const original = readOriginal(file, scope, agent);

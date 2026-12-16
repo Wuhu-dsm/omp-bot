@@ -19,12 +19,52 @@ async function call(channel: string, ...args: unknown[]) {
     ipcRenderer.send(channel, seq, ...args);
     result = await done.promise;
   } else result = await ipcRenderer.invoke(channel, ...args);
-  // 跨隔离世界的异常仅保证 message，保留控制面的机器错误码。
-  if (result.error) throw new Error(`${result.error.code}: ${result.error.message}`);
+  // 控制面依赖具体错误码区分断连与结果未知；通用桌面错误只有面向用户的原因。
+  if (result.error) {
+    const { code, message } = result.error;
+    throw new Error(code === 'DESKTOP_ERROR' ? message : `${code}: ${message}`);
+  }
   return result.value;
 }
 
+// 仅在用户触发的粘贴事件中发放一次原生格式读取权限，异步页面不能稍后重读剪贴板。
+let nativePaste: { files: File[]; text: string; html: string; rich: string } | undefined;
+window.addEventListener('paste', event => {
+  if (!event.isTrusted || !event.clipboardData) return;
+  const data = event.clipboardData;
+  nativePaste = { files: Array.from(data.files), text: data.getData('text/plain'),
+    html: data.getData('text/html'), rich: data.getData('application/x-omp-richtext') };
+  setTimeout(() => { nativePaste = undefined; }, 0);
+}, true);
+
 const desktop: Desktop = {
+  input: {
+    search: (scope, query) => call('input:search', scope, query),
+    pick: (scope, kind) => call('input:pick', scope, kind),
+    drop: (scope, files) => call('input:drop', scope, files.map(file => webUtils.getPathForFile(file))),
+    children: (scope, id) => call('input:children', scope, id),
+    image: (scope, id) => call('input:image', scope, id),
+    paste: async (scope, data) => {
+      const native = nativePaste;
+      nativePaste = undefined;
+      if (!native) return call('input:paste', scope, data);
+      const { files, ...snapshot } = native;
+      const paths: string[] = [];
+      const bytes = [];
+      let size = 0;
+      for (const file of files) {
+        const path = webUtils.getPathForFile(file);
+        if (path) paths.push(path);
+        else {
+          size += file.size;
+          if (size > 64 * 1024 * 1024) throw new Error('粘贴的文件总大小不能超过 64 MB');
+          bytes.push({ name: file.name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+        }
+      }
+      return call('input:paste', scope, { ...snapshot, files: bytes }, { paths, readRich: true });
+    },
+    copy: (scope, text, files) => call('input:copy', scope, text, files),
+  },
   providers: {
     catalog: scope => call('providers:catalog', scope),
     usage: (scope, refresh) => call('providers:usage', scope, refresh),
@@ -54,10 +94,12 @@ const desktop: Desktop = {
   },
   workspace: {
     current: () => call('workspace:current'),
+    agentSettings: (cwd, change, scope) => call('workspace:agentSettings', cwd, change, scope),
     pickDirectory: () => call('workspace:pickDirectory'),
     repository: cwd => call('workspace:repository', cwd),
+    createWorktree: (cwd, request, ids) => call('workspace:createWorktree', cwd, request, ids),
+    removeWorktree: (source, target, branch) => call('workspace:removeWorktree', source, target, branch),
     resources: () => call('workspace:resources'),
-    filePath: file => webUtils.getPathForFile(file),
     existingFiles: (chatId, paths) => call('workspace:existingFiles', chatId, paths),
     previewFile: target => call('workspace:previewFile', target),
     openInBrowser: target => call('workspace:openInBrowser', target),
@@ -72,7 +114,7 @@ const desktop: Desktop = {
     searchSessions: query => call('cold:searchSessions', query),
     readTranscript: path => call('cold:readTranscript', path),
     deleteSession: path => call('cold:deleteSession', path),
-    readImage: ref => call('cold:readImage', ref),
+    readImage: (ref, scope) => call('cold:readImage', ref, scope),
 
     saveImage: ref => call('cold:saveImage', ref),
     models: scope => call('cold:models', scope),
@@ -86,6 +128,12 @@ const desktop: Desktop = {
     initSession: (id, params) => call('host:initSession', id, params),
     sendPrompt: (id, params) => call('host:sendPrompt', id, params),
     abortSession: id => call('host:abortSession', id),
+    controlSubagent: (id, epoch, command) => call('host:controlSubagent', id, epoch, command),
+    listSessionJobs: (id, display) => call('host:listSessionJobs', id, display),
+    inspectSessionJob: ref => call('host:inspectSessionJob', ref),
+    cancelSessionJob: ref => call('host:cancelSessionJob', ref),
+    listProjectServices: (id, epoch) => call('host:listProjectServices', id, epoch),
+    stopProjectService: (id, epoch, item) => call('host:stopProjectService', id, epoch, item),
     listModels: id => call('host:listModels', id),
     previewContext: (id, query) => call('host:previewContext', id, query),
     respondUi: (id, epoch, key, value) => call('host:respondUi', id, epoch, key, value),

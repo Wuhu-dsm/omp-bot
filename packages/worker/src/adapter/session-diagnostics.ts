@@ -1,6 +1,9 @@
 /** M2-S1.5 只读能力诊断、作业投影、单项取消与条件休眠判定辅助模块。 */
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { holdsOwnerRun } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import type { AsyncJobSnapshotItem } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
+import { inspectNativeJobOutput, inspectedEvalSource } from "./native-job-output.ts";
+import { jobOwnerPaths, redactNativeJobText, showNativeJob, usesNativeJobs } from "./native-jobs.ts";
 import { jobCalls, reportedExit } from "./job-history.ts";
 import {
   DESKTOP_POLICY_VERSION,
@@ -106,6 +109,13 @@ export function readCapabilitiesSnapshot(
     });
   }
 
+  // Eval 委派内部入口与顶层 task 共用准入；工具桥目录不包含这两个原生辅助。
+  if (activeSet.has("task") && activeSet.has("eval")) {
+    for (const name of ["agent", "workpool"]) {
+      capabilities.push({ name, source: "builtin", surface: "internal_helper", enabled: true, advertised: "unknown" });
+    }
+  }
+
   for (const prelude of preludes) {
     capabilities.push({
       name: prelude.name,
@@ -138,27 +148,24 @@ export function readJobsSummary(session: AgentSession | null): SessionJobsSummar
   return { known: true, running: manager.getRunningJobs().length, pendingDelivery: manager.getDeliveryState().queued };
 }
 
+/** 原生取消立即发出 abort，但结束时间才说明作业已经收尾。 */
+function cancelling(job: AsyncJobSnapshotItem): boolean {
+  return job.status === "cancelled" && job.endTime === undefined;
+}
+
 /** 将 SDK 快照条目与底层作业对象投影为脱敏的协议作业条目。 */
 function projectJobItem(
   session: AgentSession,
   sessionInstanceId: string,
-  item: {
-    /** 作业 ID。 */ id: string;
-    /** 作业类型。 */ type: "bash" | "task" | "eval" | "extension";
-    /** 作业状态。 */ status: "running" | "completed" | "failed" | "cancelled";
-    /** 展示名称。 */ label: string;
-    /** 调用意图。 */ intent?: string;
-    /** 启动时间。 */ startTime: number;
-    /** 结束时间。 */ endTime?: number;
-    /** 原始代理 ID。 */ agentId?: string;
-    /** 当前所有者 ID。 */ ownerId?: string;
-    /** 进度百分比。 */ completionPercent?: number;
-  },
+  item: AsyncJobSnapshotItem,
   pendingIds: ReadonlySet<string>,
+  display?: SessionListJobsParams["display"],
+  ownerPath?: SessionJobItem["ownerPath"],
 ): SessionJobItem {
   const manager = session.asyncJobManager;
   const raw = manager?.getJob(item.id);
-  const sanitize = (text: string) => redactSdkText(text, session);
+  const s2 = usesNativeJobs(session);
+  const sanitize = (text: string) => s2 ? redactNativeJobText(text, session) : redactSdkText(text, session);
   const ownerId = raw?.ownerId ?? item.ownerId ?? session.sessionId;
   const ref: WorkerJobRef = {
     sessionInstanceId,
@@ -166,16 +173,17 @@ function projectJobItem(
     jobId: item.id,
     generation: raw?.generation ?? 0,
   };
-  return {
+  const stopping = s2 && cancelling(item);
+  const projected: SessionJobItem = {
     ref,
     type: item.type,
     origin: normalizeOrigin(raw?.origin),
-    status: normalizeStatus(item.status),
-    queued: raw?.queued === true,
+    status: stopping ? "running" : normalizeStatus(item.status),
+    queued: !stopping && raw?.queued === true,
     label: sanitize(item.label),
     startedAt: item.startTime,
     endedAt: item.endTime,
-    holdsRun: raw ? holdsOwnerRun(raw) : false,
+    holdsRun: raw ? (!s2 || raw.status === "running") && holdsOwnerRun(raw) : false,
     toolCallId: raw && jobCalls.get(raw),
     pendingDelivery: pendingIds.has(item.id),
     resultConsumed: manager?.isJobResultConsumed?.(item.id) === true,
@@ -184,9 +192,11 @@ function projectJobItem(
     intent: item.intent ? sanitize(item.intent) : undefined,
     completionPercent: item.completionPercent,
   };
+  if (raw) showNativeJob(session, raw, projected, display, ownerPath);
+  return projected;
 }
 
-/** 只读列出当前会话运行中和最近结束的作业（不消费结果、不续期、不含日志）。 */
+/** 列出运行中与最近结束的作业；仅可见通知允许原生模型生成。 */
 export function listSessionJobs(
   session: AgentSession | null,
   sessionInstanceId: string | null,
@@ -205,11 +215,22 @@ export function listSessionJobs(
     typeof params?.recentLimit === "number" && Number.isInteger(params.recentLimit) && params.recentLimit >= 0
       ? params.recentLimit
       : DEFAULT_RECENT_JOB_LIMIT;
-  const tree = session.getAsyncJobTree({ recentLimit });
+  const s2 = usesNativeJobs(session);
+  // 先排除独立子代理条目，再限制本组最近记录，不让它们挤占命令记录。
+  const tree = session.getAsyncJobTree({ recentLimit: s2 ? Infinity : recentLimit });
   const delivery = session.asyncJobManager?.getDeliveryState();
   const pendingIds = new Set(delivery?.pendingJobIds ?? []);
-  const running = (tree?.running ?? []).map((item) => projectJobItem(session, sessionInstanceId, item, pendingIds));
-  const recent = (tree?.recent ?? []).map((item) => projectJobItem(session, sessionInstanceId, item, pendingIds));
+  const ownerPath = s2 ? jobOwnerPaths(session, tree) : undefined;
+  const project = (item: AsyncJobSnapshotItem) => projectJobItem(
+    session, sessionInstanceId, item, pendingIds, params?.display, item.ownerId ? ownerPath?.(item.ownerId) : undefined,
+  );
+  const running = (s2 ? tree?.running.filter(item => item.type !== "task") : tree?.running)?.map(project) ?? [];
+  const recent: SessionJobItem[] = [];
+  for (const item of tree?.recent ?? []) {
+    if (s2 && item.type === "task") continue;
+    if (s2 && cancelling(item)) running.push(project(item));
+    else if (recent.length < recentLimit) recent.push(project(item));
+  }
   let refs = issued.get(session);
   if (!refs) issued.set(session, refs = new Map());
   const manager = session.asyncJobManager;
@@ -247,40 +268,49 @@ function resolveLiveJob(
       issued.get(session)?.get(ref.jobId) === ref.generation;
     return { state: expired ? "expired" : "not_found" };
   }
-  if ((raw.ownerId ?? session.sessionId) !== ref.ownerId || raw.foreground) return { state: "not_found" };
+  if ((raw.ownerId ?? session.sessionId) !== ref.ownerId || raw.foreground || (raw.type === "task" && usesNativeJobs(session))) {
+    return { state: "not_found" };
+  }
   if (raw.generation !== ref.generation) return { state: "not_found" };
   return { state: "ok" };
 }
 
 /** 按作业引用只读查询单条作业详情（不授予文件访问权、尾部截断显式标明）。 */
-export function inspectSessionJob(
+export async function inspectSessionJob(
   session: AgentSession | null,
   sessionInstanceId: string | null,
   params: SessionInspectJobParams,
-): SessionJobInspectionResult {
+): Promise<SessionJobInspectionResult> {
   if (!session || !sessionInstanceId) return { status: "uninitialized" };
   const check = resolveLiveJob(session, sessionInstanceId, params.ref);
   if (check.state !== "ok") return { status: check.state };
 
-  const inspection = session.inspectAsyncJob(params.ref.jobId);
+  let inspection = session.inspectAsyncJob(params.ref.jobId);
   if (!inspection) return { status: "not_found" };
 
-  const sanitize = (text: string) => redactSdkText(text, session);
+  const s2 = usesNativeJobs(session);
+  const sanitize = (text: string) => s2 ? redactNativeJobText(text, session) : redactSdkText(text, session);
   const manager = session.asyncJobManager!;
   const job = manager.getJob(params.ref.jobId)!;
+  const native = s2 ? await inspectNativeJobOutput(job, inspection.output, sanitize) : undefined;
+  if (native) {
+    const latest = resolveLiveJob(session, sessionInstanceId, params.ref);
+    if (latest.state !== "ok") return { status: latest.state };
+    inspection = session.inspectAsyncJob(params.ref.jobId);
+    if (!inspection) return { status: "not_found" };
+  }
   const item = projectJobItem(session, sessionInstanceId, job, new Set(manager.getDeliveryState().pendingJobIds));
-  // Shell 派生的 inspection.output 是控制器状态行。实际输出在独立流的已保存尾部。
+  // S1.5 继续读取原有的控制器尾部，不改旧输出行为。
   const tail = job.resultTail;
-  const output = tail ? tail.lines.join("\n") + (tail.fragment ?? "") : inspection.output;
-  const rawOutput = output === undefined ? undefined : sanitize(output);
+  const legacy = native ? undefined : tail ? tail.lines.join("\n") + (tail.fragment ?? "") : inspection.output;
+  const rawOutput = legacy === undefined ? undefined : sanitize(legacy);
   const outputTruncated = (tail?.from ?? 1) > 1 || (rawOutput !== undefined && rawOutput.length > MAX_INSPECT_OUTPUT_CHARS);
-  const outputTail = rawOutput?.slice(-MAX_INSPECT_OUTPUT_CHARS);
 
-  const outputSources: JobOutputSourceRef[] = [];
+  const outputSources: JobOutputSourceRef[] = native?.outputSources ?? [];
   if (inspection.artifactId) {
     outputSources.push({ kind: "artifact", id: inspection.artifactId });
   }
-  for (const stream of inspection.streams ?? []) {
+  if (!native && inspection.streams) for (const stream of inspection.streams) {
     outputSources.push({
       kind: "stream",
       id: stream.id,
@@ -288,16 +318,18 @@ export function inspectSessionJob(
     });
   }
 
+  const command = inspection.command ?? (s2 ? inspectedEvalSource(session, job) : undefined);
   return {
     status: "ok",
     ref: params.ref,
     item,
-    commandSummary: inspection.command ? sanitize(inspection.command).slice(0, 1024) : undefined,
+    commandSummary: command ? sanitize(command).slice(0, native ? 4000 : 1024) : undefined,
     cwd: inspection.cwd ? sanitize(inspection.cwd) : undefined,
     pids: inspection.pids ? [...inspection.pids] : undefined,
-    exitCode: reportedExit(job, inspection.exitCode),
-    outputTail,
-    outputTruncated: rawOutput !== undefined ? outputTruncated : undefined,
+    exitCode: native && item.status === "running" ? undefined : reportedExit(job, inspection.exitCode),
+    outputTail: native?.outputTail ?? rawOutput?.slice(-MAX_INSPECT_OUTPUT_CHARS),
+    ...(native?.outputFirstLine !== undefined && { outputFirstLine: native.outputFirstLine }),
+    outputTruncated: native?.outputTruncated ?? (rawOutput !== undefined ? outputTruncated : undefined),
     outputSources: outputSources.length > 0 ? outputSources : undefined,
   };
 }
@@ -314,6 +346,8 @@ export function cancelSessionJob(
 
   const raw = session.asyncJobManager?.getJob(params.ref.jobId);
   if (!raw || raw.ownerId !== session.getAgentId()) return { outcome: "not_found" };
+  const s2 = usesNativeJobs(session);
+  if (s2 && cancelling(raw)) return { outcome: "cancel_requested", ref: params.ref, status: "running" };
   if (raw.status !== "running") {
     return {
       outcome: "already_settled",
@@ -330,7 +364,7 @@ export function cancelSessionJob(
       status: latest ? normalizeStatus(latest.status) : undefined,
     };
   }
-  return { outcome: "cancel_requested", ref: params.ref, status: "cancelled" };
+  return { outcome: "cancel_requested", ref: params.ref, status: s2 ? "running" : "cancelled" };
 }
 
 /** 评估当前会话是否允许条件休眠；繁忙或状态未知时返回明确原因并不停机。 */

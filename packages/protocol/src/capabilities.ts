@@ -28,6 +28,15 @@ export const M2_S15_REQUIRED_CAPABILITIES = [
   "runtime.sleep_if_idle",
 ] as const;
 
+/** 桌面启用真实委派时，需要同一代内核提供定向控制。 */
+export const M2_S2_REQUIRED_CAPABILITIES = [
+  ...M2_S15_REQUIRED_CAPABILITIES,
+  "session.control_subagent",
+  "session.set_computer",
+  "session.list_services",
+  "session.stop_service",
+] as const;
+
 /** 单项能力的注册来源分类。 */
 export type CapabilitySource = "builtin" | "explicit" | "other";
 

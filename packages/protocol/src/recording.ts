@@ -1,6 +1,8 @@
 /** 桌面轮结算与历史回看自定义条目协议定义。 */
 import type { EventBody, SessionPromptParams } from "./types.ts";
+import type { InputReceipt } from "./input.ts";
 import type { RecordedJobOutcome } from "./jobs.ts";
+import type { SubagentOrigin } from "./subagents.ts";
 import type { ContextSnapshot } from "./context.ts";
 import type { ModelOptions, ModelSummary } from "./models.ts";
 
@@ -25,6 +27,11 @@ export interface TurnSettlement {
   settlementId?: string;
   /** 这一轮在活动路径上的主请求及各次插话，按实际交付顺序。 */
   userEntryIds?: string[];
+  /** 实际写入的用户条目及其各附件的发送形式。 */
+  inputs?: {
+    /** 活动路径中的原生条目标识。 */ entryId: string;
+    /** 不含草稿路径凭据和媒体内容的发送摘要。 */ items: InputReceipt[];
+  }[];
   /** 桌面提交时间。 */
   started: number;
   /** SDK 完成本轮的时间。 */
@@ -40,6 +47,8 @@ export interface TurnSettlement {
 
 /** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */
 export interface RecordedTurn extends TurnSettlement {
+  /** 将结算后才启动的委派关联到原始主轮。 */
+  turnId?: string;
   /** 从插话前截下的回看片段，不继承整轮用量和终态。 */
   partial?: true;
   /** 恢复本轮模型选择，而非自动模式本轮推断出的具体档位。 */
@@ -54,6 +63,10 @@ export interface RecordedTurn extends TurnSettlement {
     at: number;
     /** 已脱敏工具开始与结束事件。 */
     event?: EventBody;
+    /** 子级回执的来源；只用于展示，不能路由答复。 */
+    subagent?: SubagentOrigin;
+    /** 本条审批所对应的实际工具调用。 */
+    toolCallId?: string;
     /** 已回显的问答或审批。 */
     rows?: AnswerRow[];
   }[];

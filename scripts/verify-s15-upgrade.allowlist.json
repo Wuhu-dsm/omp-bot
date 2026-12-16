@@ -7,33 +7,183 @@
     "lockIntegrity": "sha512-V1Rt54wIFQGTuUFptZcKeOS/8uHLVDoUSEpl4MFX2ULFAgiB5xJn/B2i47a2FeIB9/YJd3LVRTc9cyBfqr3hTw==",
     "patch": {
       "path": "patches/@oh-my-pi%2Fpi-coding-agent@19.6.1.patch",
-      "changed": 98,
-      "sha256": "4c020c42626cb36678ede9077b7cd320f0cff3fc6f1fe158ba4af3e11b1a6e72",
+      "changed": 487,
+      "sha256": "d7d2228c64699807873caf86853508c0c3d21d39a7ff56a77ec1ddc10581b660",
       "files": {
-        "package.json": {
-          "added": 7,
-          "removed": 0,
-          "sha256": "3f12923ec3c0bda2ab50a12b327546a531ad28784da828c970d94b38e302b3e1"
-        },
-        "src/exec/shell-job-controller.ts": {
-          "added": 3,
+        "dist/types/async/job-control.d.ts": {
+          "kind": "modified",
+          "added": 6,
           "removed": 1,
-          "sha256": "f2c6579146c88d3e20e4633f1b74b4f937b514e9b7bb5b8c505e06327f3d1fff"
+          "diffSha256": "ceac7ad1fca0b955073e8ef2e9d9083cf95f5d2721c0f2654f6226f402788521",
+          "sha256": "d681ddf3e3de48bf9d7e3dac197ab24e93adaca1f9736be49664fa84c64991f6"
         },
-        "src/launch/services.ts": {
-          "added": 68,
+        "dist/types/task/host-policy.d.ts": {
+          "kind": "added",
+          "added": 12,
           "removed": 0,
-          "sha256": "9ac3b902d61fde3ff615ce65dc2c95fdcfbd3129c4ef67f842d7f3840c16bcdb"
+          "diffSha256": "1912c8b8a4fcbb6cd78752fd3c6d8cb2c1ec83ad653066dc47f032c7f5ad3da8",
+          "sha256": "8d7c7062b0485e261f1bb536f4521ef44a0e6a88193f138e3192869ab7811de6"
         },
-        "src/prompts/tools/wait.md": {
+        "dist/types/task/index.d.ts": {
+          "kind": "modified",
           "added": 1,
           "removed": 1,
+          "diffSha256": "3a081704b3644d73136b460e7d2dbbf2be04713cc4dcdf9d0c7ba58c1b94f9d3",
+          "sha256": "bdd5dfb1817a0b8170255290801cc9595ee9b0567577fc1af64077cae49a7518"
+        },
+        "package.json": {
+          "kind": "modified",
+          "added": 7,
+          "removed": 0,
+          "diffSha256": "672e0a6f16d71dd315f46a90906c5c3fca17287e7727d1c1eab2d6accf58ceba",
+          "sha256": "3f12923ec3c0bda2ab50a12b327546a531ad28784da828c970d94b38e302b3e1"
+        },
+        "src/async/job-control.ts": {
+          "kind": "modified",
+          "added": 32,
+          "removed": 7,
+          "diffSha256": "1d074c29db2cb0cb6a6ddbeffa4219953c8b01f93212f20a46fb8fe2dbd3f1e0",
+          "sha256": "e431792261cc5c78bb28cecf8fb7f636970d0e0b6abe840d0e69eaa757b705bf"
+        },
+        "src/daemon/client.ts": {
+          "kind": "modified",
+          "added": 1,
+          "removed": 0,
+          "diffSha256": "b9db020b341eb0a45ef06b3368cc1b97f79bc4652031470c5f61a1067dca076c",
+          "sha256": "1ea4a5613b013a72bba89a089312d427d8176a3398af7b464d045c0037818d3b"
+        },
+        "src/daemon/protocol.ts": {
+          "kind": "modified",
+          "added": 13,
+          "removed": 0,
+          "diffSha256": "be79ec44635d7abd2f5cbf0608a79fd956df5ddd44f580d922f15436561f1c53",
+          "sha256": "3761dab5f89ef78d5b144cf18aac973e6636904f8557d6bf60fb53f54fd88b61"
+        },
+        "src/daemon/server.ts": {
+          "kind": "modified",
+          "added": 3,
+          "removed": 0,
+          "diffSha256": "73432abfa18de78ab0f2b313589b6fdd4ff0e92b9b56131723987a512d3bba26",
+          "sha256": "f3386c02542023f288952ba57654bf0a2d015168cfc610a658e55bc505e57477"
+        },
+        "src/daemon/units.ts": {
+          "kind": "modified",
+          "added": 27,
+          "removed": 2,
+          "diffSha256": "c06de58997131114a5ac35cb6c3cc93b7d4b1ac28bbf92777212f37685517368",
+          "sha256": "974464eb940aba8b265c36cf90115a8aa7efd7eb585174840859f45ba8d762ab"
+        },
+        "src/discovery/helpers.ts": {
+          "kind": "modified",
+          "added": 7,
+          "removed": 19,
+          "diffSha256": "0bfd9d0acec2af97c3aaef864bb3476cc0693c7b67d33417a91dfe39bbde5ffc",
+          "sha256": "455abc76dab9b8c78f91ddd09d14df7245cbe2ab83d8c18cd42fa79407d2b064"
+        },
+        "src/eval/agent-bridge.ts": {
+          "kind": "modified",
+          "added": 2,
+          "removed": 0,
+          "diffSha256": "0cf1329dfb22b50e1078953d5ae3c0de00d6fe1e8caa3acd31b0c06c04866a42",
+          "sha256": "e68834fb9b24db41ee8a8f214466791410f3fb5103adda25c85b4677ca2bc018"
+        },
+        "src/eval/workpool-bridge.ts": {
+          "kind": "modified",
+          "added": 5,
+          "removed": 1,
+          "diffSha256": "c8bdf083038d165210a632373089da303f7c9f3e14eb2f7748cb839c08864803",
+          "sha256": "acefddaec56ff3ef865186ac4c5619dbb6ffb1c8ec1fcb27c245e97a5bba556e"
+        },
+        "src/exec/shell-job-controller.ts": {
+          "kind": "modified",
+          "added": 3,
+          "removed": 1,
+          "diffSha256": "875d9c504536ae565385e7a20aa0c93a5f37734e5e0f239b51b7b920b18d5cd5",
+          "sha256": "f2c6579146c88d3e20e4633f1b74b4f937b514e9b7bb5b8c505e06327f3d1fff"
+        },
+        "src/extensibility/extensions/wrapper.ts": {
+          "kind": "modified",
+          "added": 2,
+          "removed": 1,
+          "diffSha256": "1c6d75df7d9dd616ce2da33d6cd766f986ab0c8c5bf6e335592a2190c9b00c82",
+          "sha256": "a5eb98431831fd4939437d201a7ad90467a95957797955ab2e197f95b4f23619"
+        },
+        "src/launch/services.ts": {
+          "kind": "modified",
+          "added": 87,
+          "removed": 0,
+          "diffSha256": "6ff95e6a2a6667ed43bc38a47b2034735039d8e863d2fceaa582d32c362ee002",
+          "sha256": "7519896d0079854a08fa134d731048d1d48451acf06908da15879c9ce9eee783"
+        },
+        "src/prompts/tools/wait.md": {
+          "kind": "modified",
+          "added": 1,
+          "removed": 1,
+          "diffSha256": "815511c01dd999c298ed53d0a54a2760287c05a0c3cedf661026f2ed4001bf24",
           "sha256": "71342d02c5963dd24940cfa958baccec9aa0e92484162e090eef4b125fb13da2"
         },
         "src/sdk.ts": {
-          "added": 10,
+          "kind": "modified",
+          "added": 12,
           "removed": 7,
-          "sha256": "580bb03bc65d0457c3dc7b86be3d6fcda113f99cef88f964c1aa4c50b529278b"
+          "diffSha256": "67667ac73af2feecd073dc22b9f811e644fb67404c13b0bd8c6c7e0a217e0da5",
+          "sha256": "733b4aea7dfc098ff20c2b789c5e957f7541a4b5d2386ce41fbb8bd100180980"
+        },
+        "src/task/discovery-cache.ts": {
+          "kind": "modified",
+          "added": 2,
+          "removed": 2,
+          "diffSha256": "42aee43ecfcdfba7837a5e98ef8ed91c212c48c053c590f522c2d9c886ad2ba8",
+          "sha256": "464f549c0f5fd04809f9c880689ffd289e1992c892c33c6ce56002dfe746094e"
+        },
+        "src/task/discovery.ts": {
+          "kind": "modified",
+          "added": 3,
+          "removed": 2,
+          "diffSha256": "2bda53410b33b1f0e867d04e4ac549f24c37cd0ce8c61dfa11c8215adf7f12ef",
+          "sha256": "5c7b1cd37d52efb9e71b07506f75a1ea0712a4ac8abdee9071dee5ef7b6e4908"
+        },
+        "src/task/executor.ts": {
+          "kind": "modified",
+          "added": 28,
+          "removed": 7,
+          "diffSha256": "93719ca6be91886595f97e2422504fc56c51e0b12b0a3e997cdbdb88987f66ab",
+          "sha256": "f2ec3e2edb5fd1e05f25b6f977d302da627f1c02add7ad5548ea5adc3d68f6c1"
+        },
+        "src/task/host-policy.ts": {
+          "kind": "added",
+          "added": 14,
+          "removed": 0,
+          "diffSha256": "9c2194c60d33972c60c14489942bf3cfe37cab53e711d58892b92b6118122643",
+          "sha256": "bbe722f6b160c95443a2d9da9bda36e681796f17cf6b2ba4e9f4990852cc04c5"
+        },
+        "src/task/index.ts": {
+          "kind": "modified",
+          "added": 26,
+          "removed": 10,
+          "diffSha256": "dd98f415013f88ffb2a9bd29003c215a86b110637eaeaecb4201d867be5e4b19",
+          "sha256": "ee8ace2ffb2a47b7cb2668990eeccad0a311257c47436570605ca27db0cd14d5"
+        },
+        "src/task/session-observer-registry.ts": {
+          "kind": "modified",
+          "added": 10,
+          "removed": 0,
+          "diffSha256": "aaa9a3bd4adf41a2de3256323574a1d7e6ad34e2de1f9ea3bde043e05bfd2dd9",
+          "sha256": "23d815bc992df6fd36ddf537b56dfbdd048cc105736168a5009efdfa90829875"
+        },
+        "src/task/structured-subagent.ts": {
+          "kind": "modified",
+          "added": 80,
+          "removed": 11,
+          "diffSha256": "d8c7ef60f99faf4554bd96bad433b07648f5a4623ca4dacf63ed4c26a3fd13fb",
+          "sha256": "e9e6e6d5110ea65f3c8a1628914139a0f3d70cd2f405bbd36b1e63fa9482b006"
+        },
+        "src/task/workpool.ts": {
+          "kind": "modified",
+          "added": 24,
+          "removed": 6,
+          "diffSha256": "c0e53d33fe3316a205c1dac367382c9a090319591a43fa1e9d9112bea6ca91da",
+          "sha256": "8a0905795240d06750cea6376d225251f7e4ed0cd12e9277dd6cb22883221e67"
         }
       }
     },

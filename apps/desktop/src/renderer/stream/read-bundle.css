@@ -1,0 +1,30 @@
+.desktop-stream .read-run-single, .desktop-stream .read-run-single > .read-bundle-rows { display: contents; }
+/* 标题退入工具列表的既有留白，子行仍与普通工具的原始栏位对齐。 */
+.desktop-stream .read-bundle { min-width: 0; margin-inline-start: -11px; }
+.desktop-stream .read-bundle-toggle {
+  display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+  min-height: var(--tool-row-height); padding: 0 5px; text-align: start;
+  color: var(--stream-secondary); font-size: var(--text-sm);
+}
+.desktop-stream .read-bundle-toggle:is(:hover, :focus-visible) { color: var(--ink-primary); }
+.desktop-stream .read-bundle-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-stream .read-bundle-toggle > :is(svg, strong) { flex: none; }
+.desktop-stream .read-bundle-toggle > strong { color: var(--status-error); font-weight: 500; }
+.desktop-stream .read-bundle-toggle[aria-expanded=true] > svg:first-child { transform: none; }
+.desktop-stream .read-bundle-rows:not(:empty) {
+  margin-inline-start: 4px; padding-inline-start: 6px; border-inline-start: 1px solid var(--border-control);
+}
+.desktop-stream .read-bundle-rows > .tool-row { min-width: 0; }
+/* 一层滚动窗口承载整组。长读取段内可停在任意一行，不吸附回段首。 */
+.desktop-stream .mixed-list.has-read-bundles {
+  max-height: max(var(--tool-row-height), round(down, 40cqh, var(--tool-row-height)));
+  overflow: auto; overscroll-behavior-x: contain;
+}
+.desktop-stream .mixed-list.has-read-bundles.is-full { scroll-snap-type: none; }
+.desktop-stream .mixed-list.has-read-bundles:focus-visible {
+  outline: 1px solid var(--stream-accent); outline-offset: -1px;
+}
+.desktop-stream .mixed-list.is-full > .read-run-single > .read-bundle-rows > .tool-row { scroll-snap-align: start; }
+@media (prefers-reduced-motion: reduce) {
+  .desktop-stream .read-bundle-toggle > svg { transition: none; }
+}

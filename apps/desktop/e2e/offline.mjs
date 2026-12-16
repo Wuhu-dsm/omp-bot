@@ -256,7 +256,6 @@ export async function offline(win, provider, workspace) {
   await $('#m2Shell:not(.sidebar-collapsed)').waitFor();
   await $('#themeToggleBtn').click();
   console.log('真实 SDK 审批、写入与单次差异通过');
-
   queue.push({ tool: 'edit', args: { input: '@@:open second.txt\n@@:find\n验收已写入\n@@:rep\n编辑已完成' } },
     { tool: 'bash', args: { command: 'printf \"terminal-ok\\\\n\"' } }, { parts: ['命令与编辑完成'] });
   await send(page, '编辑文件并执行输出检查', 'button');
@@ -268,7 +267,8 @@ export async function offline(win, provider, workspace) {
   await settled(page, '命令与编辑完成');
   assert.equal((await readFile(join(workspace, 'second.txt'), 'utf8')).trim(), '编辑已完成');
   await $('.stream-turn[data-latest] .stream-duration').click();
-  await $('.tool-row[data-tool=edit] .tool-changes').last().click();
+  await $('.stream-turn[data-latest] .mixed-title[aria-expanded=false]').filter({ hasText: '修改了 1 个文件，执行了 1 条命令' }).click();
+  await $('.stream-turn[data-latest] .tool-row[data-tool=edit] .tool-changes').click();
   await $('.pv-row[data-mark=remove]').filter({ hasText: '验收已写入' }).waitFor();
   await $('.pv-close').click();
   const shell = $('.stream-turn[data-latest] .tool-row[data-tool=bash]');

@@ -83,11 +83,12 @@ export async function kernelMedia({ a, agent, host, events, check, invoke, state
       assert.equal(evidence.exactModelImages, true);
       assert.deepEqual(run.result.payload.evalImages, images);
       assert.ok(evidence.blobs.every(Boolean));
-      window.record(run.result);
+      const scope = { session: state.sessionFile, callId: run.result.toolCallId };
+      window.record(run.result, scope.session);
       const foreign = new PreviewImages(agent);
       await Promise.all(expected.map(async (item, i) => {
-        assert.equal(await window.load(item.ref), urls[i]);
-        assert.equal(await foreign.load(item.ref), null);
+        assert.equal(await window.load(item.ref, scope), urls[i]);
+        assert.equal(await foreign.load(item.ref, scope), null);
         await assert.rejects(window.save(item.ref, () => { throw new Error('不应打开保存对话框'); }), /无权保存/);
       }));
     });
@@ -114,8 +115,9 @@ export async function kernelMedia({ a, agent, host, events, check, invoke, state
         .find(e => e?.type === 'tool_end' && e.toolCallId === result.toolCallId);
       assert.deepEqual(terminal?.payload?.evalImages, images);
       const window = new PreviewImages(agent);
-      window.record(terminal);
-      assert.deepEqual(await Promise.all(expected.map(x => window.load(x.ref))), urls);
+      const scope = { session: state.sessionFile, callId: terminal.toolCallId };
+      window.record(terminal, scope.session);
+      assert.deepEqual(await Promise.all(expected.map(x => window.load(x.ref, scope))), urls);
     }
   });
 }

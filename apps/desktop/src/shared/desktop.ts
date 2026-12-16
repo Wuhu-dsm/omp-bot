@@ -1,15 +1,26 @@
 /** 主进程和沙箱共享的最小可序列化接口。 */
 import type { FileTarget, LocalFile } from './local-file';
+import type { ComposerAsset, InputApi } from './input';
+import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
-  ContextPreviewPage, ContextPreviewQuery, ModelSummary, ProviderApi, ProviderScope, SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, ProviderApi, ProviderScope,
+  HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionJobInspectionResult, SessionJobsListResult,
+  SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
+
+/** Eval 图片仅能按本会话本次调用读取。 */
+export interface EvalImageScope {
+  /** 已投递的会话路径，未落盘时为运行会话身份。 */ session: string;
+  /** 包含图片的那次 Eval 调用。 */ callId: string;
+}
 
 export type Mode = 'steer' | 'followUp';
 /** 系统通知只接受事件类型，文案由主进程决定。 */
 export type SessionNotice = 'complete' | 'failed' | 'review' | 'request';
 export interface Preferences {
+  /** 用户显式启用的电脑操作与原生前台策略。 */ computer?: ComputerPreferences;
   /** 工作台配色。 */
   theme: 'dark' | 'light';
   /** 发送组合键。 */
@@ -38,8 +49,13 @@ export interface Repository {
   head: string;
   /** 本地分支名。 */
   branches: string[];
+  /** 分支尚无首个提交，不能建立工作树。 */ unborn?: boolean;
   /** 已有工作树目录。 */
-  trees: { /** 工作树名。 */ name: string; /** 本机路径。 */ cwd: string }[];
+  trees: {
+    /** 工作树名。 */ name: string;
+    /** 本机路径。 */ cwd: string;
+    /** 主进程已核验为本应用创建。 */ managed?: boolean;
+  }[];
 }
 export interface ProcessSample {
   /** 系统进程号。 */
@@ -68,6 +84,7 @@ export interface Registration {
   sessionPath?: string;
 }
 export interface Desktop {
+  /** 主进程持有文件与剪贴板读取权限。 */ input: InputApi;
   /** 不依赖聊天会话的供应商设置。 */
   providers: ProviderApi;
   /** 自绘窗口控制。 */
@@ -90,17 +107,22 @@ export interface Desktop {
     /** 已索引的历史记录。 */ readTranscript(path: string): Promise<ColdTranscriptEntry[]>;
     /** 永久删除本地已索引会话文件。 */ deleteSession(path: string): Promise<void>;
 
-    /** 仅解析窗口已收到的图片快照；已清理时返回空。 */ readImage(ref: string): Promise<string | null>;
+    /** 仅解析窗口已收到的图片快照；Eval 还须提供原会话和调用。 */ readImage(ref: string, scope?: EvalImageScope): Promise<string | null>;
     /** 另存本窗口获准的生成图片；取消返回假，无效或保存失败时拒绝。 */ saveImage(ref: string): Promise<boolean>;
-    /** 仅可公开的模型字段。 */ models(scope?: ProviderScope): Promise<ModelSummary[]>;
+    /** 同一次离线读取的可选模型和启用词谱。 */ models(scope?: ProviderScope): Promise<OfflineCatalog>;
   };
   /** 工作目录选择和资源查询。 */
   workspace: {
     /** 默认工作区。 */ current(): Promise<string>;
+    /** 不激活对话，由内核发现、修改或生成需要复核的定义。 */
+    agentSettings(cwd: string, change: AgentSettingsChange, scope?: Pick<ProviderScope, 'tabId' | 'sessionPath'>): Promise<AgentSettingsResult>;
     /** 原生目录选择器。 */ pickDirectory(): Promise<string | null>;
     /** 查询本机仓库，普通目录返回空。 */ repository(cwd: string): Promise<Repository | null>;
+    /** 新建工作树；仅首发可携带当前目录下的草稿附件票据。 */
+    createWorktree(cwd: string, request: WorktreeRequest, assetIds: string[]): Promise<WorktreeResult>;
+    /** 按确认时的完整目录和分支复核后清理。 */
+    removeWorktree(source: string, target: string, branch: string): Promise<void>;
     /** 当前进程内存快照。 */ resources(): Promise<Resources>;
-    /** 获取用户主动选取的附件路径。 */ filePath(file: File): string;
     /** 仅返回本会话已登记且确实存在的普通文件引用。 */ existingFiles(chatId: string, paths: string[]): Promise<string[]>;
     /** 打开本会话中出现的文件，不启动内核。 */ previewFile(target: FileTarget): Promise<LocalFile>;
     /** 在默认浏览器中打开磁盘文件。 */ openInBrowser(target: FileTarget): Promise<void>;
@@ -120,8 +142,20 @@ export interface Desktop {
     /** 空闲休眠。 */ sleepTab(id: string): Promise<void>;
     /** 销毁会话槽位。 */ closeTab(id: string): Promise<void>;
     /** 建立持久化会话。 */ initSession(id: string, params: SessionInitParams): Promise<SessionStateSnapshot>;
-    /** 发送或插话。 */ sendPrompt(id: string, params: SessionPromptParams): Promise<void>;
+    /** 只接收本窗口文件凭据，系统路径由主进程核定。 */
+    sendPrompt(id: string, params: SessionPromptParams & {
+      /** 页面不能直接提交文件路径。 */ attachments?: never;
+      /** 当前草稿的附件引用。 */ assets?: ComposerAsset[];
+    }): Promise<void>;
     /** 停止当前轮。 */ abortSession(id: string): Promise<void>;
+    /** 仅向原轮的指定实例补充消息或发送停止请求。 */
+    controlSubagent(id: string, epoch: number, command: SubagentCommand): Promise<boolean>;
+    /** 按原生对应界面获取作业，不传任意查询或生成参数。 */
+    listSessionJobs(id: string, display?: 'overview' | 'full'): Promise<SessionJobsListResult>;
+    /** 非消费式输出检查。 */ inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;
+    /** 按实例和代次停止单项。 */ cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult>;
+    /** 当前项目服务与影响范围。 */ listProjectServices(id: string, epoch: number): Promise<ServiceDirectory>;
+    /** 再次复核租约和实例。 */ stopProjectService(id: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult>;
     /** 活跃模型。 */ listModels(id: string): Promise<ModelSummary[]>;
     /** 分页查看当前内核中最近已结算的上下文，缺失或过期返回空值。 */
     previewContext(id: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;

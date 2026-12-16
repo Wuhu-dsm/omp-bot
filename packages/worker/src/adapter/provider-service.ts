@@ -3,7 +3,7 @@ import { getAgentDir, setAgentDir } from '@oh-my-pi/pi-utils/dirs';
 import { Settings, type ModelRegistry } from '@oh-my-pi/pi-coding-agent';
 import { setCommandConfigValuesEnabled } from '@oh-my-pi/pi-coding-agent/config/resolve-config-value';
 import type { ProviderCatalog, WorkerCommandName } from '@omp-bot/protocol';
-import { createDesktopModelRegistry, modelSummary } from './model-options.ts';
+import { createDesktopModelRegistry } from './model-options.ts';
 import { providerDirectory, providerDetail } from './provider-directory.ts';
 import { providerExtensions, registerProviderExtensions } from './provider-extensions.ts';
 import { applyProviderIcons } from './provider-icons.ts';
@@ -27,10 +27,11 @@ export class ProviderService {
     setCommandConfigValuesEnabled(false);
   }
 
-  /** 断连和超时不等待不响应中止的外部轮询。 */
+  /** 停止转发步骤；显式取消会等待原生流程清理，断连由宿主限时回收。 */
   cancel() {
-    this.active?.flow.cancel();
+    const flow = this.active?.flow;
     this.active = undefined;
+    return flow?.cancel();
   }
 
   private async load(paths: string[], online: boolean, id?: string): Promise<ProviderCatalog> {
@@ -55,7 +56,7 @@ export class ProviderService {
         this.failed = id ?? '*';
       }
     }
-    const directory = await providerDirectory(registry, settings, ids);
+    const directory = providerDirectory(registry, settings, ids);
     for (const brand of directory.brands) for (const entry of brand.entries) {
       this.targets.add(entry.target);
       if (!entry.unavailable) this.logins.add(entry.id);
@@ -65,8 +66,7 @@ export class ProviderService {
     const failures = online && registry.getDiscoveryFailures({ runtimeOnly: false }).some(row => !id || row.provider === id);
     const warning = extensionError ? '已授权的插件加载失败，请检查文件或撤销授权。'
       : directory.warning ?? (failures || this.failed ? '模型刷新失败，当前显示上次结果。' : undefined);
-    const models = registry.getAvailable().map(model => modelSummary(model, settings, registry.modelsDbPath));
-    return { ...directory, warning, agentDir, plugins, models };
+    return { ...directory, warning, agentDir, plugins };
   }
 
   /** 只接受配置命令，不接收聊天请求或可执行路径参数以外的任意 SDK 配置。 */
@@ -98,7 +98,7 @@ export class ProviderService {
       case 'providers.login':
       case 'providers.next': {
         const step = await flow.next();
-        if (step.result) this.active = undefined;
+        if (step.result && this.active?.flow === flow) this.active = undefined;
         return step;
       }
       case 'providers.answer':

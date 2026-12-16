@@ -113,6 +113,83 @@ it("插件变更保留未交付轮次并在工作区内回收旧进程，仅以�
   });
 });
 
+it("桌面要求子代理时拒绝仅支持 S1.5 的内核", async () => {
+  await scoped(async (host, cwd) => {
+    host.registerTab({ tabId: "a", cwd });
+    await expect(host.activateTab("a")).rejects.toMatchObject({
+      code: "VERSION_MISMATCH", message: expect.stringContaining("session.control_subagent"),
+    });
+    expect(host.getActiveWorkerCount()).toBe(0);
+  }, "legacy", { requireS2: true });
+});
+
+it("子代理控制不激活冷会话、不过期回源，撤销后不允许答复，同轮其他请求仍可答复", async () => {
+  await scoped(async (host, cwd) => {
+    const stop = { action: "stop", turnId: "current", agentId: "target" } as const;
+    host.registerTab({ tabId: "a", cwd });
+    expect(await host.controlSubagent("a", 0, stop)).toBe(false);
+    expect(host.getActiveWorkerCount()).toBe(0);
+    await host.initSession("a", {});
+    const epoch = host.listTabs()[0].runtimeEpoch;
+    expect(await host.controlSubagent("a", epoch, stop)).toBe(false);
+    const asking = nextEvent(host, event => event.kind === "ui_request" && event.requestId === "sibling");
+    const main = host.sendPrompt("a", { message: "CHILDREN" });
+    await asking;
+    expect(await host.controlSubagent("a", epoch + 1, stop)).toBe(false);
+    expect(await host.controlSubagent("a", epoch, { ...stop, turnId: "old" })).toBe(false);
+    expect(await host.controlSubagent("a", epoch, stop)).toBe(true);
+    expect(host.respondUi("target", { cancelled: false, value: true })).toBe(false);
+    expect(host.respondUi("sibling", { cancelled: true })).toBe(true);
+    expect((await main).completed).toBe(true);
+    expect(await host.controlSubagent("a", epoch, stop)).toBe(false);
+  }, "children", { requireS2: true, requireS15: false });
+});
+
+it("电脑操作由主进程显式开启；关停在初始化、运行与冷唤醒后均生效", async () => {
+  await scoped(async (host, cwd) => {
+    for (const tabId of ["a", "b", "cold"]) host.registerTab({ tabId, cwd });
+    const computer = async (id: string) => (await host.getSessionCapabilities(id)).capabilities.some(c => c.name === "computer");
+    const on = { enabled: true, takeover: "refuse" } as const;
+    const off = { ...on, enabled: false };
+    await host.initSession("a", { computer: on });
+    expect(await computer("a")).toBe(false);
+    await host.setComputer(on);
+    expect(await computer("a")).toBe(true);
+    expect(host.getActiveWorkerCount()).toBe(1);
+    const started = notice(host, "init-started");
+    const opening = host.initSession("b", { modelId: "gated-init" });
+    await started;
+    await host.setComputer(off);
+    await fs.writeFile(path.join(cwd, "init.release"), "");
+    await opening;
+    expect(await computer("b")).toBe(false);
+    expect(await computer("a")).toBe(false);
+    await host.setComputer(on);
+    await host.sleepTab("a");
+    await host.setComputer(off);
+    expect(host.getActiveWorkerCount()).toBe(1);
+    await host.activateTab("a");
+    expect(await computer("a")).toBe(false);
+  }, "children", { requireS2: true });
+});
+
+it("服务目录不唤醒冷会话，过期纪元和已停止实例不能再停止当前服务", async () => {
+  await scoped(async (host, cwd) => {
+    host.registerTab({ tabId: "a", cwd });
+    expect(await host.listProjectServices("a", 0)).toEqual({ status: "inactive", items: [] });
+    expect(host.getActiveWorkerCount()).toBe(0);
+    await host.initSession("a", {});
+    const epoch = host.listTabs()[0].runtimeEpoch;
+    const { items: [unit] } = await host.listProjectServices("a", epoch);
+    expect(unit).toMatchObject({ project: cwd, name: "监听构建", leases: 2 });
+    expect(await host.listProjectServices("a", epoch - 1)).toMatchObject({ status: "inactive" });
+    expect(await host.stopProjectService("a", epoch - 1, unit)).toEqual({ outcome: "inactive" });
+    expect(await host.stopProjectService("a", epoch, { ...unit, leases: 1 })).toEqual({ outcome: "changed" });
+    expect(await host.stopProjectService("a", epoch, unit)).toEqual({ outcome: "stopped" });
+    expect(await host.stopProjectService("a", epoch, unit)).toEqual({ outcome: "changed" });
+  }, "children", { requireS2: true });
+});
+
 it("旧内核仍能普通发送，但改发不能静默变成追加", async () => {
   await scoped(async (host, cwd) => {
     host.registerTab({ tabId: "a", cwd });

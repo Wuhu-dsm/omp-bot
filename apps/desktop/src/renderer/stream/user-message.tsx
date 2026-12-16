@@ -3,6 +3,7 @@ import { Pencil } from 'lucide-react';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
 import { isSendKey } from '../composer/send-key';
+import { MagicText, MagicTextarea } from '../magic/text';
 import { useWorkbench } from '../store';
 
 interface Props {
@@ -47,7 +48,7 @@ function MessageEditor({ draft, ready, submitting, field, copy, cancel }: Editor
         event.preventDefault();
       }
     }}>
-    <textarea ref={field} rows={3} aria-label="编辑已发送的消息" value={draft} readOnly={submitting}
+    <MagicTextarea ref={field} rows={3} aria-label="编辑已发送的消息" value={draft} readOnly={submitting}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
       onChange={event => useWorkbench.getState().changeEdit(event.currentTarget.value)} onKeyDown={event => {
         if (composing.current || !isSendKey(event, sendKey)) return;
@@ -97,7 +98,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
   return <div ref={root} className="user-message" data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
     {editing ? <MessageEditor draft={draft} ready={ready} submitting={submitting} field={field} copy={copy} cancel={cancel} /> : <>
-      <div className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}>{text}</div>
+      <div className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}><MagicText text={text} /></div>
       <div className="user-message-actions">
         {copy}
         {editable && <Tooltip text="编辑消息">

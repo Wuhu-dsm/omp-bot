@@ -14,6 +14,7 @@ interface Origin {
   /** 直接归焦时保留原按钮。 */ anchor: HTMLButtonElement;
   /** 轮次重新挂载时仍能查找原位置。 */ turn?: string;
   /** 折叠后工具可能卸载，组头仍可操作。 */ group?: string;
+  /** 连续读取收起后优先回到能再展开本项的标题。 */ readRun?: string;
   /** 同次调用重新挂载时优先回到工具行。 */ call?: string;
 }
 let origin: Origin | undefined;
@@ -24,6 +25,7 @@ export function openFilePreview(preview: Preview, anchor: HTMLButtonElement) {
     snapshot: preview.snapshot, anchor,
     turn: anchor.closest<HTMLElement>('.stream-turn')?.dataset.turn,
     group: anchor.closest<HTMLElement>('.mixed-group')?.dataset.group,
+    readRun: anchor.closest<HTMLElement>('[data-read-run]')?.dataset.readRun,
     call: anchor.closest<HTMLElement>('.tool-row')?.dataset.call,
   };
   useWorkbench.getState().inspect(preview);
@@ -44,18 +46,21 @@ function focusable(target: HTMLElement | null | undefined): target is HTMLElemen
     && !target.matches(':disabled, [aria-disabled=true]') && target.getClientRects().length);
 }
 
-/** 原行不可用时按组头、用时、对话区的顺序归焦。 */
+/** 原行不可用时按读取段、混合组、用时、对话区的顺序归焦。 */
 export function restorePreviewFocus(snapshot: Preview['snapshot'], panel: HTMLElement) {
   const previous = origin?.snapshot === snapshot ? origin : undefined;
   origin = undefined;
   const reader = panel.parentElement?.querySelector<HTMLElement>('.stream-scroll');
   const turn = previous?.turn && reader?.querySelector<HTMLElement>(`.stream-turn[data-turn="${CSS.escape(previous.turn)}"]`);
   const call = previous?.call && turn ? turn.querySelector(`.tool-row[data-call="${CSS.escape(previous.call)}"]`) : null;
-  const control = previous?.anchor.matches('.tool-changes') ? '.tool-changes' : '.tool-file, .tool-read';
+  const control = previous?.anchor.matches('.computer-shot') ? '.computer-shot'
+    : previous?.anchor.matches('.tool-changes') ? '.tool-changes' : '.tool-file, .tool-read';
+  const readBundle = previous?.readRun && turn
+    ? turn.querySelector<HTMLButtonElement>(`[data-read-bundle="${CSS.escape(previous.readRun)}"] > button`) : null;
   const group = previous?.group && turn
     ? turn.querySelector<HTMLElement>(`.mixed-group[data-group="${CSS.escape(previous.group)}"] .mixed-title`) : null;
   const duration = turn ? turn.querySelector<HTMLElement>('.stream-duration') : null;
-  const target = [previous?.anchor, call?.querySelector<HTMLButtonElement>(`button:is(${control})`), group, duration].find(focusable);
+  const target = [previous?.anchor, call?.querySelector<HTMLButtonElement>(`button:is(${control})`), readBundle, group, duration].find(focusable);
   if (!target) {
     reader?.focus({ preventScroll: true });
     return;

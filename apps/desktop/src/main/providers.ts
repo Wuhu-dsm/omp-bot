@@ -2,7 +2,7 @@
 import { clipboard, dialog, shell, type BrowserWindow } from 'electron';
 import { realpath } from 'node:fs/promises';
 import { reapManagedWorker, spawnManagedWorker, type HostControlFacade, type RunningWorker } from '@omp-bot/host-core';
-import type { PrivateProviderStep, ProviderApi, ProviderCatalog, ProviderDetail, ProviderLogout, ProviderScope } from '@omp-bot/protocol';
+import type { OfflineCatalog, PrivateProviderStep, ProviderApi, ProviderCatalog, ProviderDetail, ProviderLogout, ProviderScope } from '@omp-bot/protocol';
 import { coldModels } from './catalog';
 import { createProviderUsage } from './provider-usage';
 
@@ -224,15 +224,19 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
       return load(scope, false, undefined, updated);
     },
   };
-  async function models(scope: ProviderScope) {
+  async function models(scope: ProviderScope): Promise<OfflineCatalog> {
     const cwd = await workspace(scope);
-    if (current?.cwd === cwd && current.catalog && !current.invalidated) return current.catalog.models;
-    if (!paths(cwd).length) return coldModels(workerExecutable, agentDir, cwd);
-    const { worker } = spawn(cwd);
-    const instance = await worker;
-    try {
-      return (await instance.client.call<ProviderCatalog>('providers.catalog', { paths: paths(cwd) })).models;
-    } finally { await reapManagedWorker(instance); }
+    let catalog = current?.cwd === cwd && !current.invalidated ? current.catalog : undefined;
+    if (!catalog) {
+      const approved = paths(cwd);
+      if (!approved.length) return coldModels(workerExecutable, agentDir, cwd);
+      const instance = await spawn(cwd).worker;
+      try {
+        catalog = await instance.client.call<ProviderCatalog>('providers.catalog', { paths: approved });
+      } finally { await reapManagedWorker(instance); }
+    }
+    const { models, magicKeywords } = catalog;
+    return { models, magicKeywords };
   }
   async function disposeWindow() {
     await Promise.all([dispose(), usage.dispose()]);

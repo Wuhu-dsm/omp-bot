@@ -10,7 +10,7 @@ const output = resolve(import.meta.dirname, '../../../out/m1-s1.1/stream');
 const latest = '.stream-turn[data-latest]';
 const groupSelector = '.mixed-flow > .mixed-group[data-group]';
 const titleSelector = 'button.mixed-title.stream-toggle';
-const rowSelector = '.mixed-list > .tool-row';
+const rowSelector = '.mixed-list .tool-row';
 const files = {
   '交付清单.txt': '交付范围：桌面工作台。\n保留记录与回看入口。\n',
   '复核说明.txt': '复核方式：先查资料，再验证本地命令。\n验证失败后保留原记录。\n',
@@ -96,9 +96,15 @@ async function capture(win, name, size, gates) {
   const groupId = await first.getAttribute('data-group');
   assert.ok(groupId);
   assert.equal(await groups.count(), 1);
+  const readBundle = first.locator('[data-read-bundle] > button');
+  assert.equal(await readBundle.getAttribute('aria-expanded'), 'false');
+  assert.match(await readBundle.innerText(), /已读取 2 个文件/);
+  await readBundle.press('Enter');
   assert.deepEqual(await first.locator(`${rowSelector}[data-tool=read][data-state=done] .tool-name`).allTextContents(),
     [checklist, notes]);
   assert.deepEqual(await first.locator(`${rowSelector} .tool-range`).allInnerTexts(), ['的第 1 行', '的第 1 行']);
+  await readBundle.press('Space');
+  await first.locator(rowSelector).first().waitFor({ state: 'detached' });
   assert.equal(await turn.locator('.mixed-summary, .mixed-thought, .stream-thinking, .stream-prose').count(), 0);
   await page.waitForFunction(selector => {
     const time = document.querySelector(`${selector} .mixed-title time`);
@@ -187,9 +193,10 @@ async function capture(win, name, size, gates) {
   await frame('history');
 
   await firstTitle.press('Enter');
+  await readBundle.press('Enter');
   await first.locator(`${rowSelector}[data-tool=read]`).last().waitFor();
   assert.equal(await firstTitle.getAttribute('aria-expanded'), 'true');
-  await page.keyboard.press('Space');
+  await firstTitle.press('Space');
   await first.locator(rowSelector).first().waitFor({ state: 'detached' });
   await checkKeyboard(page, next, size.width === 1280);
   await retry.locator('.tool-summary').press('Enter');

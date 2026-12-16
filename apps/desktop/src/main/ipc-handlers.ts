@@ -4,12 +4,15 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { HostError, type HostControlFacade } from '@omp-bot/host-core';
 import type { Desktop, Preferences, Registration } from '../shared/desktop';
-import { repository } from './catalog';
+import { worktreeBridge } from './worktree-bridge';
+import { runWorktree } from './worktree-worker';
 import { createProviders } from './providers';
+import { createInputs } from './inputs';
+import { runAgentSettings } from './agent-settings';
 import { deleteSessionFile } from './delete-session';
 import { openPreferences } from './preferences';
 import { PreviewImages } from './preview-images';
-import { recordReferences, type ProviderScope } from '@omp-bot/protocol';
+import { isComputerPreferences, recordReferences, type ProviderScope } from '@omp-bot/protocol';
 import { openInBrowser } from './file-browser';
 import { PreviewFiles } from './preview-files';
 import { installPages } from './preview-pages';
@@ -19,7 +22,7 @@ import type { WindowLifecycle } from './window-lifecycle';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
 type Handlers = {
-  [Group in keyof Desktop]: {
+  [Group in keyof Desktop]: Group extends 'input' ? ReturnType<typeof createInputs>['actions'] : {
     [Method in keyof Desktop[Group] as Desktop[Group][Method] extends (...args: never[]) => Promise<unknown>
       ? Method : never]: Desktop[Group][Method];
   }
@@ -30,6 +33,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   lifecycle: WindowLifecycle, workerExecutable: string) {
   const notices = createSessionNotices(win, lifecycle.show);
   const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
+  if (prefs.current.computer) void host.setComputer(prefs.current.computer);
   const directories = new Set([process.cwd(), ...prefs.current.workspaces]);
   const sessions = new Map<string, { cwd: string; sessionId?: string }>();
   const images = new PreviewImages(agentDir);
@@ -66,10 +70,12 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       temporary = undefined;
       workspace = await selected;
     } else workspace = checkedDirectory(cwd);
+    worktrees.operations.assertAvailable(workspace);
     return host.registerTab({ cwd: workspace, tabId, sessionPath });
   }
   async function resolveWorkspace({ cwd, tabId, sessionPath }: ProviderScope) {
     const tab = tabId && host.listTabs().find(item => item.tabId === tabId);
+    if (tabId && (!tab || sessionPath && tab.sessionPath !== sessionPath)) throw new Error('会话归属已变化');
     const known = tab ? tab.cwd : sessionPath ? sessions.get(sessionPath)?.cwd : undefined;
     if (tabId || sessionPath) {
       if (!known || (cwd ? resolve(cwd) !== known : !unassigned(known))) throw new Error('会话工作区无效');
@@ -78,8 +84,15 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     return cwd !== '' ? checkedDirectory(cwd) : temporaryWorkspace();
   }
   const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace);
+  const inputs = createInputs(win, resolveWorkspace, workerExecutable, agentDir);
+  const worktrees = worktreeBridge({
+    dataDir: app.getPath('userData'), host, directories, sessions, checkedDirectory, prefs, moveDraft: inputs.moveDraft,
+    run: (cwd, request) => runWorktree(win, workerExecutable, agentDir, cwd, request),
+  });
+  const preparing = new Set<string>();
   const actions: Handlers = {
     providers: providers.actions,
+    input: inputs.actions,
     window: {
       minimize: async () => win.minimize(),
       toggleMaximize: async () => win.isMaximized() ? win.unmaximize() : win.maximize(),
@@ -110,11 +123,19 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
           if (key in patch) Object.assign(clean, { [key]: patch[key] });
         }
+        if (patch.computer !== undefined) {
+          if (!isComputerPreferences(patch.computer)) throw new Error('电脑操作设置无效');
+          const { enabled, takeover } = patch.computer;
+          clean.computer = { enabled, takeover };
+        }
         prefs.save(clean);
+        if (clean.computer) await host.setComputer(clean.computer);
       },
     },
     workspace: {
       current: async () => process.cwd(),
+      agentSettings: async (cwd, change, scope) => runAgentSettings(workerExecutable, agentDir,
+        await resolveWorkspace({ cwd, tabId: scope?.tabId, sessionPath: scope?.sessionPath }), change),
       pickDirectory: async () => {
         const result = await dialog.showOpenDialog(win, { title: '添加工作区', properties: ['openDirectory'] });
         if (result.canceled) return null;
@@ -123,11 +144,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         if (!prefs.current.workspaces.includes(cwd)) prefs.save({ workspaces: [cwd, ...prefs.current.workspaces] });
         return cwd;
       },
-      repository: async cwd => {
-        const repo = await repository(checkedDirectory(cwd));
-        for (const tree of repo?.trees ?? []) directories.add(tree.cwd);
-        return repo;
-      },
+      ...worktrees.actions,
       resources: () => sampleResources(host.listTabs()),
       existingFiles: (chatId, paths) => files.existing(chatId, paths),
       previewFile: target => files.read(target),
@@ -156,22 +173,25 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
           if (!entry.recording) continue;
           session.bindLinks(entry.recording.linkedFiles);
           for (const item of entry.recording.activities) if (item.event) {
-            images.record(item.event);
+            images.record(item.event, path);
             session.record(item.event);
           }
         }
         return entries;
       },
       deleteSession: async path => {
-        if (!sessions.has(path)) throw new Error('该会话不在本地历史中');
+        const session = sessions.get(path);
+        if (!session) throw new Error('该会话不在本地历史中');
+        worktrees.operations.assertAvailable(session.cwd);
         const target = resolve(path);
         const owner = host.listTabs().find(tab => tab.sessionPath && resolve(tab.sessionPath) === target);
         if (owner?.isStreaming) throw new Error('请先停止当前任务');
         if (owner) await host.closeTab(owner.tabId);
         await deleteSessionFile(agentDir, target);
         sessions.delete(path);
+        images.clearEval(path);
       },
-      readImage: ref => images.load(ref),
+      readImage: (ref, scope) => images.load(ref, scope),
 
       saveImage: ref => images.save(ref, async extensions => {
         const result = await dialog.showSaveDialog(win, {
@@ -194,7 +214,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         await host.sleepTab(id);
       },
       closeTab: id => host.closeTab(id),
-      initSession: async (id, { provider, modelId, fork }) => {
+      initSession: async (id, { provider, modelId, fork, localOnly }) => {
         const tab = host.listTabs().find(t => t.tabId === id);
         if (!tab) throw new Error('请先登记会话');
         if (fork) {
@@ -204,15 +224,33 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
           }
         }
         const state = await host.initSession(id, { provider, modelId, ephemeral: false, sessionPath: tab.sessionPath ?? undefined,
-          fork, trustedProviders: providers.paths(tab.cwd) });
+          fork, localOnly: localOnly === true, trustedProviders: providers.paths(tab.cwd) });
         if (state.sessionFile && state.sessionId) {
           sessions.set(state.sessionFile, { cwd: tab.cwd, sessionId: state.sessionId });
           files.session(id, tab.cwd, state.sessionFile, state.sessionId);
         }
         return state;
       },
-      sendPrompt: async (id, params) => { await host.sendPrompt(id, params); },
-      abortSession: async id => { await host.abortSession(id); },
+      sendPrompt: async (id, { assets, attachments, ...params }) => {
+        if (attachments !== undefined) throw new Error('请使用当前工作区的附件');
+        if (!assets?.length) { await host.sendPrompt(id, params); return; }
+        const tab = host.listTabs().find(item => item.tabId === id);
+        if (!tab || preparing.has(id)) throw new Error('附件所属会话不可用');
+        preparing.add(id);
+        const scope = { tabId: id, cwd: unassigned(tab.cwd) ? '' : tab.cwd, sessionPath: tab.sessionPath ?? undefined };
+        let verified;
+        try { verified = await inputs.resolve(scope, assets); }
+        catch (error) { preparing.delete(id); throw error; }
+        if (!preparing.delete(id)) throw new Error('附件发送已停止');
+        await host.sendPrompt(id, { ...params, attachments: verified });
+      },
+      abortSession: async id => { preparing.delete(id); await host.abortSession(id); },
+      controlSubagent: (id, epoch, command) => host.controlSubagent(id, epoch, command),
+      listSessionJobs: (id, display) => host.listSessionJobs(id, { display }),
+      inspectSessionJob: ref => host.inspectSessionJob(ref),
+      cancelSessionJob: ref => host.cancelSessionJob(ref),
+      listProjectServices: (id, epoch) => host.listProjectServices(id, epoch),
+      stopProjectService: (id, epoch, item) => host.stopProjectService(id, epoch, item),
       listModels: id => host.listModels(id),
       previewContext: (id, query) => host.previewContext(id, query),
       respondUi: async (id, epoch, requestId, response) => {
@@ -250,6 +288,9 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   const unsubscribe = host.subscribe(event => {
     if (event.kind === 'ui_request' && !event.request.fireAndForget) {
       awaiting.set(event.requestId, { tabId: event.tabId, epoch: event.runtimeEpoch });
+    } else if (event.kind === 'session_event' && event.event.type === 'ui_cancelled' && event.event.requestId) {
+      const route = awaiting.get(event.event.requestId);
+      if (route?.tabId === event.tabId && route.epoch === event.runtimeEpoch) awaiting.delete(event.event.requestId);
     } else if (event.kind === 'tab_status' || (event.kind === 'session_event' && event.event.type === 'agent_end')) {
       for (const [key, origin] of awaiting) if (origin.tabId === event.tabId) awaiting.delete(key);
     }
@@ -257,7 +298,9 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       if (event.tab.sessionPath && !sessions.has(event.tab.sessionPath)) sessions.set(event.tab.sessionPath, { cwd: event.tab.cwd });
       files.session(event.tabId, event.tab.cwd, event.tab.sessionPath);
     } else if (event.kind === 'session_event') {
-      images.record(event.event);
+      const imageSession = event.event.type === 'tool_end' && event.event.toolName === 'eval'
+        ? host.listTabs().find(tab => tab.tabId === event.tabId)?.sessionPath ?? event.tabId : undefined;
+      images.record(event.event, imageSession);
       files.record(event.tabId, event.event);
     }
     if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
@@ -265,6 +308,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   return () => {
     unsubscribe();
     notices.dispose();
-    return providers.dispose();
+    preparing.clear();
+    return providers.dispose().finally(() => host.dispose()).finally(() => inputs.dispose());
   };
 }

@@ -1,0 +1,134 @@
+@import 'katex/dist/katex.min.css';
+
+/* 公式保持正文排版；图表使用带标题栏的测绘画布，宽度不反向撑开对话列。 */
+.desktop-math { position: relative; color: var(--ink-primary); }
+.desktop-math[data-md-formula=inline] { max-inline-size: 100%; }
+.desktop-math[data-md-formula=inline] > .katex {
+  display: inline-block;
+  max-inline-size: calc(100% - 1.4rem);
+  overflow: auto hidden;
+  vertical-align: middle;
+}
+.desktop-math[data-md-formula=block] { min-inline-size: 0; }
+.desktop-math-scroll, .desktop-diagram-scroll, .desktop-visual-viewport {
+  min-inline-size: 0;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+.desktop-math-scroll {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  padding: 8px 34px;
+}
+.desktop-math-scroll > .katex-display { margin: 0; }
+.desktop-math-source { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); }
+.desktop-markdown .katex-mathml, .desktop-visual-dialog .katex-mathml { user-select: none; }
+
+.desktop-visual-zoom, .desktop-visual-close {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--ink-secondary);
+  border-radius: var(--radius-sm);
+  transition: color 120ms ease, background 120ms ease, opacity 120ms ease;
+}
+.desktop-visual-zoom { inline-size: 28px; block-size: 28px; }
+.desktop-visual-zoom:is(:hover, :focus-visible), .desktop-visual-close:is(:hover, :focus-visible) {
+  color: var(--ink-primary);
+  background: var(--surface-control-hover);
+}
+.desktop-math > .desktop-visual-zoom { opacity: .55; }
+.desktop-math:is(:hover, :focus-within) > .desktop-visual-zoom { opacity: 1; }
+.desktop-math[data-md-formula=inline] > .desktop-visual-zoom {
+  inline-size: 1.4rem;
+  block-size: 1.35rem;
+  vertical-align: middle;
+}
+.desktop-math[data-md-formula=block] > .desktop-visual-zoom { position: absolute; inset: 3px 3px auto auto; }
+
+.desktop-diagram {
+  min-inline-size: 0;
+  margin-inline: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-chrome);
+}
+.desktop-diagram figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border-block-end: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.desktop-diagram-controls { display: flex; gap: 2px; }
+.desktop-diagram-scroll {
+  max-block-size: min(470px, 68vh);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 14px;
+}
+.desktop-diagram img, .desktop-visual-sheet img {
+  display: block;
+  margin-inline: auto;
+  max-inline-size: none;
+}
+.desktop-diagram-status { display: block; color: var(--ink-secondary); font-size: var(--text-xs); }
+
+.desktop-visual-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 62;
+  background: var(--scrim);
+  animation: desktop-visual-fade 150ms ease both;
+}
+.desktop-visual-dialog {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  z-index: 63;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  width: min(850px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  min-width: 0;
+  border: 1px solid var(--border-popover);
+  border-radius: var(--radius-xl);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink-primary);
+  animation: desktop-visual-appear 190ms cubic-bezier(.2,.75,.25,1) both;
+}
+.desktop-visual-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 15px 17px;
+  border-block-end: 1px solid var(--border-hairline);
+}
+.desktop-visual-dialog h2 { margin: 0; font-size: var(--text-md); font-weight: 650; }
+.desktop-visual-dialog p { margin: 3px 0 0; color: var(--ink-secondary); font-size: var(--text-xs); }
+.desktop-visual-close { width: 30px; height: 30px; }
+.desktop-visual-viewport {
+  min-block-size: 0;
+  padding: clamp(12px, 3vw, 28px);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: var(--surface-chrome);
+}
+.desktop-visual-sheet {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  text-align: center;
+  zoom: 1.55;
+}
+.desktop-visual-sheet .katex-display { margin: 0; }
+@keyframes desktop-visual-fade { from { opacity: 0; } }
+@keyframes desktop-visual-appear { from { opacity: 0; transform: translate(-50%, calc(-50% + 6px)) scale(.98); } }
+@media (prefers-reduced-motion: reduce) {
+  .desktop-visual-scrim, .desktop-visual-dialog { animation: none; }
+  .desktop-visual-zoom, .desktop-visual-close { transition: none; }
+}

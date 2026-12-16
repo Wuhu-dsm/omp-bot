@@ -2,6 +2,7 @@ export {
   DESKTOP_POLICY_VERSION,
   M1_WORKER_CAPABILITIES,
   M2_S15_REQUIRED_CAPABILITIES,
+  M2_S2_REQUIRED_CAPABILITIES,
   PROMPT_EDIT_CAPABILITY,
   type CapabilityAdvertisedState,
   type CapabilityDenial,
@@ -36,6 +37,12 @@ export {
   type SleepBusyReason,
   type WorkerJobRef,
 } from "./jobs.ts";
+export type { JobWidgetView } from "./job-widget.ts";
+export { isComputerPreferences, type ComputerActivity, type ComputerPreferences } from "./computer.ts";
+export type {
+  ToolChangeFile, ToolChanges, ToolPresentation, ToolSearchFile, ToolSearchResults, ToolTodoItem, ToolWebSource,
+} from "./specialized.ts";
+export { isServiceTarget, type ServiceDirectory, type ServiceItem, type ServiceStopResult } from "./services.ts";
 export {
   DESKTOP_TURN,
   type AnswerRow,
@@ -70,11 +77,21 @@ export {
   type WorkerEventType,
 } from "./types.ts";
 export type { Effort, ModelOptions, ModelSpeed, ModelSummary } from "./models.ts";
+export type { InputAttachment, InputMediaKind, InputReceipt } from "./input.ts";
+export { DESKTOP_LOCAL_SHELL, type LocalShellMode, type LocalShellFact } from "./local-shell.ts";
 export type {
   ConfiguredProvider, PrivateProviderStep, ProviderAccount, ProviderApi, ProviderBrand, ProviderCatalog,
   ProviderDetail, ProviderLogin, ProviderLogout, ProviderModel, ProviderQuestion, ProviderScope, ProviderStep,
   ProviderUsage, ProviderUsageLimit, ProviderUsageSnapshot,
 } from "./providers.ts";
+export type {
+  AgentDefinitionScope, AgentModelRole, AgentOverrideProperty, AgentSettingsAgent, AgentSettingsChange,
+  AgentSettingsDefinition, AgentSettingsDraft, AgentSettingsReply, AgentSettingsResult, AgentSettingsRole, AgentSettingsSnapshot,
+} from "./agent-settings.ts";
+export * from "./subagents.ts";
+export type { WorktreeRequest, WorktreeResult } from "./worktrees.ts";
+export type { MagicKeyword, OfflineCatalog } from "./magic.ts";
+export { magicKeywordRanges } from "./magic-ranges.ts";
 export { FrameDecoder, encodeFrame } from "./frame-codec.ts";
 export type { CacheUsage, ContextCategory, ContextPreviewPage, ContextPreviewQuery, ContextSnapshot } from "./context.ts";
 export type { ReadFacts, ReadRange, ReadResult, ReadSource } from "./read.ts";

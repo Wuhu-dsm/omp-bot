@@ -1,48 +1,36 @@
-/** 欢迎页仅选择本机目录和已有工作树，不执行 Git 写操作。 */
-import { Folder, FolderOpen, FolderPlus, GitBranch, GitFork, Monitor } from 'lucide-react';
+/** 欢迎页选择本机项目和 Git 目标；新工作树留待首次发送时创建。 */
+import { Folder, FolderOpen, FolderPlus, Monitor } from 'lucide-react';
 import { useState } from 'react';
 import { message } from '../components/ui';
 import { noProject, type Project } from '../model';
 import { useWorkbench } from '../store';
 import { Choice, Down, Filter, Picker } from './picker';
 import type { Menus } from './picker';
+import { WorktreePicker } from './worktree-picker';
 
 const noneLabel = '不选项目';
 
-/** 显示欢迎草稿的本机目标和只读 Git 信息。 */
+/** 显示欢迎草稿的本机项目与分支、工作树选择。 */
 export function Targets({ menus }: { /** 输入器的弹层状态。 */ menus: Menus }) {
   const project = useWorkbench((state) => state.project);
   const repo = useWorkbench((state) => state.repo);
+  const worktree = useWorkbench((state) => state.worktree);
+  const busy = useWorkbench((state) => state.worktreeBusy);
+  const plan = useWorkbench((state) => state.planWorktree);
+  const choose = useWorkbench((state) => state.choose);
+  const remove = useWorkbench((state) => state.removeWorktree);
   return <div className="cp-targets">
     <Picker id="hostTrigger" label="选择主机" hint="本机" kind="host" menus={menus}
       trigger={<><Monitor className="cp-icon" aria-hidden="true" /><span className="cp-label">本机</span><Down /></>}>
       {(close) => <Choice value="local" label="本机" icon={Monitor} selected onChoose={close} />}
     </Picker>
     <Picker id="projectTrigger" label="选择项目" hint={project.cwd || project.name} kind="projects" menus={menus}
+      triggerProps={{ disabled: busy }}
       trigger={<><Folder className="cp-icon" aria-hidden="true" /><span className="cp-label">{project.cwd ? project.name : noneLabel}</span><Down /></>}>
       {(close) => <Projects project={project} close={close} />}
     </Picker>
-    {project.cwd && repo && <Picker id="branchTrigger" label="选择分支与工作树" hint={repo.head} kind="branches" menus={menus}
-      trigger={<><GitBranch className="cp-icon" aria-hidden="true" /><span className="cp-label">{repo.head}</span><Down /></>}>
-      {(close) => <>
-        <div className="cp-heading"><Folder className="cp-icon" aria-hidden="true" /><span className="cp-label">{project.name}</span></div>
-        <div className="cp-list cp-refs">
-          {[...new Set([repo.head, ...repo.branches])].map((branch) => <Choice key={branch} value={branch} label={branch}
-            selected={branch === repo.head} icon={GitBranch} disabled={branch !== repo.head}
-            subtitle={branch === repo.head ? '当前所在分支或提交' : '未在当前目录检出'} onChoose={close} />)}
-        </div>
-        <div className="cp-divider" />
-        <Choice value="new" label="使用新工作树" icon={GitFork} subtitle="请在应用外创建工作树" disabled />
-        {repo.trees.length > 0 && <>
-          <div className="cp-divider" /><div className="cp-heading">已有工作树</div>
-          <div className="cp-list cp-trees">{repo.trees.map((tree) => <Choice key={tree.cwd} value={tree.cwd} label={tree.name}
-            icon={GitFork} selected={tree.cwd === project.cwd} subtitle={tree.cwd} onChoose={() => {
-              close();
-              useWorkbench.getState().choose(tree);
-            }} />)}</div>
-        </>}
-      </>}
-    </Picker>}
+    {project.cwd && repo && <WorktreePicker project={project} repo={repo} menus={menus}
+      worktree={worktree} busy={busy} plan={plan} choose={choose} remove={remove} />}
   </div>;
 }
 

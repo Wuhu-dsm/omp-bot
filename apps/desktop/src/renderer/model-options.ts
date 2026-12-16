@@ -1,6 +1,11 @@
 /** 目录可能在首条发送或重开后变化。显示和投递必须采用相同的选择规则。 */
 import type { Effort, ModelOptions, ModelSummary, RecordedTurn } from '@omp-bot/protocol';
 
+/** 实际派发和派发前的审批共用思考档位名称。 */
+export const effortLabels = new Map(Object.entries({
+  off: '关闭', auto: '自动', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大', persistent: '持续',
+}));
+
 type Identity = Pick<ModelSummary, 'provider' | 'id'>;
 /** 手动档独立于临时的关闭和自动模式，不随面板卸载丢失。 */
 export type Choices = Record<string, ModelOptions & { /** 上次手动选择的固定档。 */ manual?: Effort }>;

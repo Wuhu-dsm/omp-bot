@@ -5,7 +5,9 @@ import { heldShellProcesses } from "@oh-my-pi/pi-coding-agent/exec/bash-executor
 import { killLeftoverProcesses, listLeftoverProcesses } from "@oh-my-pi/pi-coding-agent/exec/session-processes";
 import { shellJobController } from "@oh-my-pi/pi-coding-agent/exec/shell-job-controller";
 import { SessionServiceLeases, listRegisteredServicePids } from "@oh-my-pi/pi-coding-agent/launch/services";
-import type { EventBody, RuntimeSleepIfIdleResult, SessionServicesSummary } from "@omp-bot/protocol";
+import type { DaemonClient, UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
+import type { EventBody, RuntimeSleepIfIdleResult, ServiceStopResult, SessionServicesSummary } from "@omp-bot/protocol";
+import { terminateNativeJobTree, usesNativeJobs } from "./native-jobs.ts";
 import { scopePassiveJobDelivery } from "./passive-job-delivery.ts";
 import { evaluateSleepIfIdle, readJobsSummary } from "./session-diagnostics.ts";
 
@@ -14,6 +16,11 @@ declare module "@oh-my-pi/pi-coding-agent/launch/services" {
   /** 由真实 AgentSession 身份索引，连接换代由 SDK 自行续租。 */
   class SessionServiceLeases {
     constructor(session: AgentSession, changed: () => void);
+    /** 只取得当前真实会话的租约观测器，不创建或连接守护进程。 */
+    static forSession(session: AgentSession): SessionServiceLeases | undefined;
+    /** 授权指定代次和总租约数，以原生租约执行原子复核。 */
+    stopCapability(unit: UnitSnapshot, daemon: DaemonClient["welcome"]["daemon"]):
+      ((signal: AbortSignal) => Promise<ServiceStopResult>) | undefined;
     /** 冻结新启动，已有租约保持不变。 */
     frozen: boolean;
     /** 不连接守护进程的只读摘要。 */
@@ -173,7 +180,8 @@ export class SessionRuntime {
     const { session } = this;
     const manager = session.asyncJobManager;
     try {
-      if (manager) await shellJobController(manager).terminate({ ownerId: session.getAgentId() });
+      if (usesNativeJobs(session)) await terminateNativeJobTree(session);
+      else if (manager) await shellJobController(manager).terminate({ ownerId: session.getAgentId() });
       if (this.ranShell) {
         const id = session.sessionId;
         const held = heldShellProcesses(id);

@@ -1,6 +1,11 @@
+import type { InputAttachment } from "./input.ts";
+import type { LocalShellFact, LocalShellMode } from "./local-shell.ts";
 import type { ModelOptions, ModelSummary } from "./models.ts";
+import type { DelegationPreview, SubagentEvent, SubagentOrigin } from "./subagents.ts";
 import type { SessionJobsSummary, SessionServicesSummary } from "./jobs.ts";
 import type { ReadFacts } from "./read.ts";
+import type { ComputerActivity, ComputerPreferences } from "./computer.ts";
+import type { ToolPresentation } from "./specialized.ts";
 import type { AnswerRow, TurnSettlement } from "./recording.ts";
 
 export {
@@ -93,21 +98,21 @@ export type WorkerCommandName =
   | "providers.catalog" | "providers.detail" | "providers.refresh" | "providers.usage"
   | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout"
   | "session.invalidate_models"
-  | "session.init"
-  | "session.prompt"
-  | "session.abort"
-  | "session.get_state"
+  | "session.init" | "session.set_computer"
+  | "session.prompt" | "session.abort" | "session.get_state"
   | "session.list_models"
   | "session.context_preview"
   | "session.get_capabilities"
   | "session.list_jobs"
-  | "session.inspect_job"
-  | "session.cancel_job"
+  | "session.inspect_job" | "session.cancel_job"
+  | "session.list_services" | "session.stop_service"
+  | "session.control_subagent"
   | "runtime.sleep_if_idle"
   | "runtime.shutdown";
 
 /** 初始化会话命令参数。 */
 export interface SessionInitParams {
+  /** 由宿主统一注入；不信任页面中的单次会话参数。 */ computer?: ComputerPreferences;
   /** 主进程逐文件核准的供应商插件，禁止从渲染器透传。 */ trustedProviders?: string[];
   /** 目标模型供应商 ID（如 workbuddy）。 */ provider?: string;
   /** 目标模型 ID（如 cn:deepseek-v4-flash）。 */ modelId?: string;
@@ -122,8 +127,8 @@ export interface SessionInitParams {
     /** 仅继承到本轮第几个问答（从零开始，不含审批）。 */ answerIndex?: number;
     /** 独立会话的初始标题。 */ title: string;
   };
-  /** 是否优先使用离线模型目录加速启动，默认 true（仅当目标模型未命中时联网回补）。 */
-  deferProviderRefresh?: boolean;
+  /** 是否优先使用离线模型目录加速启动，默认 true。 */ deferProviderRefresh?: boolean;
+  /** 手动本地命令启动内核，不允许后台联网发现供应商。 */ localOnly?: boolean;
 }
 
 /** 已索引的用户条目标识；无索引旧日志只能凭完整快照与原消息序号迁移。 */
@@ -131,10 +136,11 @@ export type UserEntryTarget = string | {
   /** 迁移前原始日志的 SHA-256 十六进制摘要。 */ snapshot: string;
   /** 全部 message 条目中的序号（从零开始，包含工具消息）。 */ messageIndex: number;
 };
-
 /** 改发是独占主请求，不能作为插话或后续排队消息交付。 */
 export type SessionPromptParams = ModelOptions & {
   /** 用户输入的文本消息。 */ message: string;
+  /** 由桌面端明确选择的真实附件。 */ attachments?: InputAttachment[];
+  /** 仅显式手动提交可运行本机命令。 */ localBash?: LocalShellMode;
   /** 本轮选择的模型供应商；与 modelId 一同指定。 */ provider?: string;
   /** 本轮选择的模型 ID；与 provider 一同指定。 */ modelId?: string;
   /** 本轮本地工具审批策略；新会话默认免审批，显式拒绝仍优先。 */ permission?: "yolo" | "always-ask-cached";
@@ -152,10 +158,8 @@ export type SessionPromptParams = ModelOptions & {
 
 /** 命令请求帧体。 */
 export interface RequestBody {
-  /** 目标命令名称。 */
-  command: WorkerCommandName;
-  /** 命令负载参数。 */
-  params?: Record<string, unknown>;
+  /** 目标命令名称。 */ command: WorkerCommandName;
+  /** 命令负载参数。 */ params?: Record<string, unknown>;
 }
 
 /** 命令受理回执帧体（两阶段回执第一阶段）。 */
@@ -206,6 +210,7 @@ export interface SessionStateSnapshot {
 /** Worker 推送的实时会话事件类型。 */
 export type WorkerEventType =
   | "edit_committed"
+  | "local_shell"
   | "agent_start"
   | "turn_start"
   | "message_start"
@@ -216,6 +221,8 @@ export type WorkerEventType =
   | "tool_end"
   | "turn_end"
   | "agent_end"
+  | "ui_cancelled"
+  | "subagent"
   | "session_title"
   | "jobs_changed"
   | "services_changed"
@@ -267,38 +274,37 @@ export interface ToolEventPayload {
   delta?: string;
   /** SDK 报告的实际退出码。 */
   exitCode?: number;
-  /** 可获得的文件操作快照。 */
-  snapshot?: ToolSnapshot;
+  /** 可获得的单文件操作快照。 */ snapshot?: ToolSnapshot;
+  /** 批量编辑中有完整前后版本且写入成功的各项，受单帧总量约束。 */ snapshots?: ToolSnapshot[];
   /** 无完整文本快照时，SDK 确认的实际读取路径。 */
   readPath?: string;
   /** 无法定位文本行的原因；按实际读取时的限制解释历史记录。 */
   rangeIssue?: "summary" | "unverified" | {
     /** 当时允许保存的最大全文字节数。 */ limitBytes: number;
   };
-  /** 生成工具按结果顺序返回的图片。 */
-  generatedImages?: ToolImageRef[];
-  /** 成功的 Eval 调用按 SDK 结果顺序返回的图片，仅供按需读取。 */
-  evalImages?: ToolImageRef[];
-  /** 读取时的图片。 */
-  image?: ToolImageRef;
+  /** 生成工具按结果顺序返回的图片。 */ generatedImages?: ToolImageRef[];
+  /** 成功的 Eval 调用按 SDK 结果顺序返回的图片，仅供按需读取。 */ evalImages?: ToolImageRef[];
+  /** 读取时的图片。 */ image?: ToolImageRef;
+  /** 原生电脑调用和确认状态，仅替换本次调用。 */ computer?: ComputerActivity[];
+  /** 专用卡片的原生结果事实，与原始输出并存。 */ presentation?: ToolPresentation;
 }
 
 /** 实时事件帧体。 */
 export interface EventBody {
   /** 事件类型标识。 */ type: WorkerEventType;
+  /** 本机命令的单次完整进度快照。 */ localShell?: LocalShellFact;
+  /** 主轮开始时分配，用于关联异步抵达的子代理消息。 */ turnId?: string;
+  /** 内核主动撤销的待答请求，只清除此项。 */ requestId?: string;
+  /** 一次委派或对应的子级活动。 */ subagent?: SubagentEvent;
   /** 消息角色或分类标签（如 assistant / toolResult）。 */ role?: string;
   /** 可见正文或思考增量；思考结束帧携带完整快照，不含签名和密文。 */ delta?: string;
   /** 思考和参数生成仅作实时提示。 */ deltaKind?: "text" | "thinking" | "thinking_end" | "tool_call";
   /** 当前消息内的公开思考块序号。 */ thinkingId?: number;
   /** 仅 SDK 明示为真时才作为服务商摘要。 */ thinkingSummary?: boolean;
-  /** SDK 从工具参数 i 分离的脱敏意图，不属于执行参数。 */
-  intent?: string;
-  /** 工具调用唯一 ID（适用于 tool_* 事件）。 */
-  toolCallId?: string;
-  /** 工具名称（适用于 tool_* 事件）。 */
-  toolName?: string;
-  /** tool_start 的工具入参，或对应事件的 MessageEndPayload / ToolEventPayload。 */
-  payload?: unknown;
+  /** SDK 从工具参数 i 分离的脱敏意图，不属于执行参数。 */ intent?: string;
+  /** 工具调用唯一 ID（适用于 tool_* 事件）。 */ toolCallId?: string;
+  /** 工具名称（适用于 tool_* 事件）。 */ toolName?: string;
+  /** tool_start 的工具入参，或对应事件的 MessageEndPayload / ToolEventPayload。 */ payload?: unknown;
   /** 工具执行是否报错（适用于 tool_end）。 */
   isError?: boolean;
   /** 改发提交时新写入的用户条目标识。 */ userEntryId?: string;
@@ -359,6 +365,8 @@ export interface UiRequestBody {
   fireAndForget?: boolean;
   /** 扩展元数据。 */
   meta?: Record<string, unknown> & {
+    /** 子代理交互的展示来源，答复仍按请求 ID 回源。 */ subagent?: SubagentOrigin;
+    /** 审批中每项实际委派的脱敏预览。 */ delegation?: DelegationPreview;
     /** 是否请求本次操作批准。 */
     approval?: boolean;
     /** 审批所对应的工具。 */
