@@ -11,7 +11,7 @@ import { MODEL_SPEED_TIERS, supportedModelSpeeds } from '@oh-my-pi/pi-coding-age
 import { cfgDefaultThinkingLevel, cfgTiers } from '@oh-my-pi/pi-coding-agent/session/settings';
 import { newSessionThinkingLevel, parseConfiguredThinkingLevel, resolveThinkingLevelForModel } from '@oh-my-pi/pi-coding-agent/thinking/levels';
 import { setAgentDir } from '@oh-my-pi/pi-utils/dirs';
-import type { ModelOptions, ModelSummary } from '@omp-bot/protocol';
+import type { EventBody, ModelOptions, ModelSummary } from '@omp-bot/protocol';
 
 function isCodex(model: Model): model is Model<'openai-codex-responses'> {
   return model.api === 'openai-codex-responses';
@@ -42,6 +42,16 @@ export function modelSummary(source: Model, settings: Settings, dbPath?: string)
     speeds, defaultSpeed: speeds.find(speed => MODEL_SPEED_TIERS[speed] === (tier ?? 'none')),
     ultrafastFallback: speeds.includes('ultrafast') && !shouldSendServiceTier('ultrafast', model) || undefined,
   };
+}
+
+/** 只在有原生探测的模型上修订选择器；档位回落不等于请求失败。 */
+export function capabilityNotice(session: AgentSession, registry: ModelRegistry, level: ModelOptions['thinkingLevel']): EventBody | undefined {
+  const model = session.model;
+  if (!model?.thinking?.unverified && !model?.thinking?.dialectUnverified) return;
+  const modelUpdate = modelSummary(model, session.settings, registry.modelsDbPath);
+  const adjusted = level && level !== 'off' && level !== 'auto' && !modelUpdate.efforts.includes(level);
+  return { type: 'notice', modelUpdate,
+    message: adjusted ? '本轮所选档位未通过探测，omp 已按可用档位调整。' : undefined };
 }
 
 /** 独立的离线查询入口：不创建会话、工具、管道或后台刷新，不运行配置中的命令。 */

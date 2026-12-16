@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import type { Model } from "@oh-my-pi/pi-ai";
-import { applyOptions, modelSummary, resolveOptions } from "./model-options.ts";
+import { applyOptions, capabilityNotice, modelSummary, resolveOptions } from "./model-options.ts";
 import { setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { DesktopRecording, branchSession } from "./desktop-history.ts";
 import {
@@ -15,8 +15,8 @@ import {
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { cfgTitleRefreshAfterPrompts, cfgTitleRefreshOnReplan } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
 import type {
-  ModelOptions,
   ModelSummary,
+  ModelOptions,
   SessionInitParams,
   SessionPromptParams,
   SessionStateSnapshot,
@@ -272,14 +272,10 @@ export class OmpSdkAdapter implements SdkSessionController {
 
       await this.events?.settled;
       await session.waitForIdle();
-      const active = session.model;
-      if (active?.thinking?.unverified || active?.thinking?.dialectUnverified) {
-        const modelUpdate = modelSummary(active, session.settings, modelRegistry.modelsDbPath);
-        const adjusted = thinkingLevel && thinkingLevel !== "off" && thinkingLevel !== "auto" &&
-          !modelUpdate.efforts.includes(thinkingLevel);
+      const notice = capabilityNotice(session, modelRegistry, thinkingLevel);
+      if (notice) {
         this.eventCount++;
-        this.config.onEvent({ type: "notice", modelUpdate,
-          message: adjusted ? "本轮所选档位未通过探测，omp 已按可用档位调整。" : undefined });
+        this.config.onEvent(notice);
       }
       const final = session.getLastAssistantMessage();
       if (final && final !== previous) {
