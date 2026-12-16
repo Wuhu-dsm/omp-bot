@@ -87,6 +87,7 @@ async function exercise(win, server, config, original, configure) {
     assert.equal(await find('[data-provider-brand=OpenAI] img').getAttribute('src'), './provider-logos/openai.svg');
     assert.equal(await find('[data-provider-configured=atlas] .provider-avatar').innerText(), 'A');
     assert.equal(await find('[data-provider-configured=orion] .provider-avatar svg').count(), 1);
+    assert.equal(await find('[data-provider-configured=local] .provider-avatar svg, [data-provider-configured=web] .provider-avatar svg').count(), 2);
     assert.match(await find('[data-provider-configured=nova] img').getAttribute('src'), /^data:image\/png;base64,/);
     assert.equal(await find('[data-provider-configured=vega] img').getAttribute('src'), './provider-logos/gemini.svg');
     await find('.provider-avatar img').evaluateAll(images => Promise.all(images.map(async image => {
@@ -148,6 +149,10 @@ async function exercise(win, server, config, original, configure) {
   await resize(470, 704);
   await account.waitFor();
   await shot('narrow');
+  await click('[data-provider-add]');
+  await find('[data-provider-brand=OpenAI] img').waitFor();
+  assert(await find('.provider-brands').evaluate(list => list.scrollWidth <= list.clientWidth));
+  await shot('add-narrow');
   assert(await find('[data-provider-settings]').evaluate(element => element.scrollWidth <= element.clientWidth));
   await resize(1392, 900);
   await click('.settings-close');

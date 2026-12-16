@@ -20,6 +20,7 @@ type Frame = { route: Route; scroll: number; focus?: string };
 const root: Frame = { route: { page: 'home' }, scroll: 0 };
 const noEntries: readonly ProviderLogin[] = [];
 const noConfigured: readonly ConfiguredProvider[] = [];
+const serviceIcons = new Map([['local', 'server'], ['web', 'globe']]);
 
 function BrandCards({ brands, query, search, configured, choose }: {
   brands: readonly ProviderBrand[];
@@ -216,7 +217,7 @@ function ProviderWorkspace({ scope, navigation }: { scope: ProviderScope; naviga
             data-provider-configured={item.id} data-provider-focus={`configured:${item.id}`}
             aria-current={detailId === item.id ? 'true' : undefined} disabled={busy || inLogin}
             onClick={() => select(item.id)}>
-            <ProviderAvatar icon={item.icon} name={providerLabel(item.name)} />
+            <ProviderAvatar icon={item.icon ?? serviceIcons.get(item.id)} name={providerLabel(item.name)} />
             <span className="provider-row-text"><strong>{providerLabel(item.name)}</strong>
               <span className="provider-note">{item.sources.join(' · ')}</span>
             </span>
