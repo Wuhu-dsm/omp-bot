@@ -1,0 +1,207 @@
+/* 重塑欢迎舞台样式：中上部黄金留白构图，让底部与右侧像素地标成为完整游戏封面景观。 */
+.m2-main .welcome-stage.welcome-redesign {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 100%;
+  width: 100%;
+  padding: clamp(38px, 11vh, 108px) clamp(16px, 3.6cqw, 44px) 54px;
+  gap: 0;
+}
+
+.welcome-center-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 780px;
+  gap: 16px;
+}
+
+.welcome-hero-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface-chrome) 72%, transparent);
+  border: 1px solid var(--border-control);
+  box-shadow: 0 10px 30px -14px rgb(0 0 0 / 28%);
+  backdrop-filter: blur(20px) saturate(135%);
+}
+
+html[data-theme="light"] .welcome-hero-card {
+  background: color-mix(in srgb, var(--surface-popover) 78%, transparent);
+  box-shadow: 0 10px 28px -14px rgb(15 23 42 / 16%);
+}
+
+.welcome-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+
+.welcome-pi-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-popover) 84%, transparent);
+  border: 1px solid var(--border-popover);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), var(--prism-glow);
+}
+
+.welcome-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  text-align: left;
+}
+
+.welcome-brand-copy h1 {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.3;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+}
+
+.welcome-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.welcome-workspace-pill,
+.welcome-branch-pill,
+.welcome-theme-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--surface-control) 82%, transparent);
+  border: 1px solid var(--border-hairline);
+}
+
+.welcome-workspace-pill {
+  max-width: 240px;
+  color: var(--ink-primary);
+}
+
+.welcome-workspace-pill span,
+.welcome-branch-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.welcome-theme-tag {
+  color: var(--status-active);
+  border-color: color-mix(in srgb, var(--status-active) 28%, transparent);
+  background: color-mix(in srgb, var(--status-active) 10%, transparent);
+}
+
+.welcome-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.welcome-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 31px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--surface-chrome) 76%, transparent);
+  border: 1px solid var(--border-control);
+  backdrop-filter: blur(18px) saturate(132%);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.welcome-chip:hover {
+  color: var(--ink-primary);
+  background: color-mix(in srgb, var(--surface-popover) 90%, transparent);
+  border-color: color-mix(in srgb, var(--status-active) 42%, var(--border-control));
+  transform: translateY(-1px);
+}
+
+.welcome-chip svg {
+  color: var(--status-active);
+  flex: none;
+}
+
+.welcome-scene-pill {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 6px 0 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--surface-chrome) 76%, transparent);
+  border: 1px solid var(--border-control);
+  backdrop-filter: blur(18px) saturate(130%);
+}
+
+.welcome-scene-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-active);
+  box-shadow: 0 0 0 3px var(--status-active-halo);
+  flex: none;
+}
+
+.welcome-scene-name {
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.welcome-scene-hint {
+  color: var(--ink-muted);
+}
+
+.welcome-scene-cycle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--ink-primary);
+  background: var(--surface-selected);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.welcome-scene-cycle:hover {
+  background: color-mix(in srgb, var(--status-active) 22%, var(--surface-selected));
+}
+
+@media (max-width: 780px) {
+  .welcome-scene-hint { display: none; }
+}

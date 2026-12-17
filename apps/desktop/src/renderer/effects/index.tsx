@@ -1,30 +1,31 @@
-/** 窗口级低开销 2D 像素动态背景（支持 GTA 6 与任天堂三套双主题），π 雕塑仅随欢迎场景挂载。 */
+/** 窗口级 PixiJS v8 HD-2D 像素动态背景（支持 GTA 6 与任天堂三套双主题），响应全窗空白区互动与运行态。 */
 import { useEffect, useRef } from 'react';
 import { DEFAULT_BACKGROUND_THEME } from '../../shared/desktop';
 import { useWorkbench } from '../store';
-import '../../../../../prototypes/s1-prototype/pi-sculpture.js';
-import { PIXEL_SCENE_FACTORIES, PixelStageHost } from './pixel-bg';
+import { PIXEL_SCENE_FACTORIES, PixiPixelStageHost } from './pixel-bg';
 
 const INTERACTIVE_SELECTOR = [
   'button', 'a', 'select', 'textarea', 'input', '[role="button"]', '[role="dialog"]',
   '.composer-wrap', '.cp-wrap', '.cp-slot', '.new-session-controls', '.shared-warn-bar',
-  '.overview-popover', '.playback-pill', '.pinned-card', '.card', '.turn-user', '.stream-user',
+  '.welcome-hero-card', '.welcome-chips', '.welcome-scene-pill',
+  '.overview-popover', '.overview', '.rv-drawer', '.sa-drawer', '.term-drawer', '.plan-drawer',
+  '.playback-pill', '.pinned-card', '.card', '.turn-user', '.stream-user',
   '.thinking-box', '.tool-stream-card', '.assistant-prose', '.stream-prose', '.plan-doc-card',
   '.subagent-inline-group', '.pause-card-cool', '.artifact-card', '.ttsr-card', '.retry-live-card',
   '.goal-card', '.aborted-card', '.turn-diff-bar', '.settings-panel', '.search-panel',
 ].join(',');
 
-/** 仅允许在主舞台空白处响应指针互动，不抢占消息、卡片与输入控件操作。 */
+/** 仅允许在主舞台空白处响应指针互动，不抢占消息、卡片、欢迎控件与输入操作。 */
 function onBackdropBlank(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (!target.closest('.main-stage')) return false;
   return !target.closest(INTERACTIVE_SELECTOR);
 }
 
-/** 窗口级 2D 像素动态背景：自动联动深浅主题、偏好选定主题与会话运行态。 */
+/** 窗口级 PixiJS v8 HD-2D 像素动态背景：自动联动深浅主题、偏好选定主题与会话运行态。 */
 export function Backdrop() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const hostRef = useRef<PixelStageHost | null>(null);
+  const hostRef = useRef<PixiPixelStageHost | null>(null);
   const active = useWorkbench(s => s.active !== undefined);
   const theme = useWorkbench(s => s.prefs.theme);
   const background = useWorkbench(s => s.prefs.background ?? DEFAULT_BACKGROUND_THEME);
@@ -41,8 +42,8 @@ export function Backdrop() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const initialPrefs = useWorkbench.getState().prefs;
-    const host = new PixelStageHost(canvas, PIXEL_SCENE_FACTORIES, initialPrefs.background ?? DEFAULT_BACKGROUND_THEME);
-    host.theme = initialPrefs.theme;
+    const initialBg = initialPrefs.background ?? DEFAULT_BACKGROUND_THEME;
+    const host = new PixiPixelStageHost(canvas, PIXEL_SCENE_FACTORIES, initialBg, initialPrefs.theme);
     hostRef.current = host;
 
     window.OmpParticles = {
@@ -81,7 +82,7 @@ export function Backdrop() {
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onUp);
 
-    host.start();
+    void host.start();
     return () => {
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -98,6 +99,7 @@ export function Backdrop() {
 
   useEffect(() => {
     document.documentElement.dataset.runState = state;
+    document.documentElement.dataset.bg = background;
     const host = hostRef.current;
     if (!host) return;
     host.setMode(active ? 'ambient' : 'hero');
@@ -108,18 +110,4 @@ export function Backdrop() {
   }, [active, background, state, theme]);
 
   return <canvas ref={canvasRef} id="particleCanvas" className="global-particle-canvas pixel-bg-canvas" aria-hidden="true" />;
-}
-
-/** 进入聊天后立即停止雕塑的渲染与交互。 */
-export function Sculpture() {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    window.OmpPiSculpture.mount(canvas.current!);
-    return () => window.OmpPiSculpture.unmount();
-  }, []);
-
-  return <div className="pi-sculpture-stage">
-    <canvas ref={canvas} id="piHeroCanvas" className="pi-hero-canvas" aria-label="omp-bot π 雕塑" />
-    <div className="pi-sculpture-wordmark">omp-bot</div>
-  </div>;
 }

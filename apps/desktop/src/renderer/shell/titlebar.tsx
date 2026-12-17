@@ -53,7 +53,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
           <svg viewBox="0 0 64 64" width="18" height="18" className="pi-svg">
             <defs>
               <linearGradient id="m2PrismGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#F84FCC" /><stop offset="50%" stopColor="#9362F4" /><stop offset="100%" stopColor="#00DBE4" />
+                <stop offset="0%" stopColor="var(--prism-pink)" /><stop offset="50%" stopColor="var(--prism-violet)" /><stop offset="100%" stopColor="var(--prism-cyan)" />
               </linearGradient>
             </defs>
             <path fill="url(#m2PrismGrad)" d="M9 13h46v9h-9v33h-9V22h-9v16h-9V22H9z" />

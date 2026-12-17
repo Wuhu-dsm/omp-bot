@@ -8,6 +8,7 @@ import type { PixelRenderState, PixelScene } from './types';
 
 export { BACKGROUND_THEMES, type BackgroundThemeInfo, type PixelScene } from './types';
 export { PixelStageHost } from './core';
+export { PixiPixelStageHost } from './pixi-stage';
 
 /** 已注册的全部正式桌面端像素背景工厂。 */
 export const PIXEL_SCENE_FACTORIES: Record<BackgroundTheme, () => PixelScene> = {

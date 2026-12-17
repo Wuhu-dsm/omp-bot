@@ -5,7 +5,7 @@ import { mac, primaryName } from './shortcuts.mjs';
 /** 首屏模型控件、快捷键和资源面板不应唤醒 Worker。 */
 export async function appearance({ page, shot, app }, workspace) {
   const $ = selector => page.locator(selector);
-  await page.waitForFunction(() => window.OmpParticles && document.querySelector('#piHeroCanvas').width > 0);
+  await page.waitForFunction(() => window.OmpParticles && Boolean(document.querySelector('#welcomeHero')));
   await shot('welcome-dark');
   assert.deepEqual(await page.evaluate(() => ['#titlebar', '#sidebar', '#statusBar', '.cp-send'].map((s, i) => {
     const rect = document.querySelector(s).getBoundingClientRect();

@@ -28,6 +28,7 @@
 @import '../../../../../prototypes/m2-s1-prototype/dock/history.css';
 @import '../../../../../prototypes/m2-s1-prototype/dock/queue.css';
 @import './chat-motion.css';
+@import './theme-skins.css';
 @source '../../../node_modules/streamdown/dist/*.js';
 @source '../../../node_modules/@streamdown/code/dist/*.js';
 
