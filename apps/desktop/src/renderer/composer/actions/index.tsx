@@ -1,25 +1,45 @@
 /** 主输入器的键盘建议使用原生选区；冷态文件查询不依赖对话生命周期。 */
 import type { ProviderScope } from '@omp-bot/protocol';
-import { FileText, GitFork, Lightbulb, Pin, Settings, Sparkles, Terminal } from 'lucide-react';
+import {
+  BarChart2, Clock, Command, Copy, Eraser, FileText, GitFork, Globe, History, Layers,
+  Lightbulb, ListChecks, Minimize2, Pause, Pin, Plus, Settings, Shield, Sparkles, Timer, Users,
+} from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { LoadingState } from '../../components/ui';
 import type { Draft } from '../../model';
 import { useWorkbench } from '../../store';
-import { slashCompletions, slashTitle, type SlashEntry } from './catalog';
+import { slashCompletions, type SlashEntry } from './catalog';
 import { requestFileMatches } from './file-matches';
 import { fileCompletion, insertFile } from './tokens';
 import type { FileCompletion } from './tokens';
 import './actions.css';
 
 function SlashIcon({ name }: { /** 命令名称。 */ name: SlashEntry['name'] }) {
-  if (name === 'plan') return <Lightbulb size={15} aria-hidden="true" />;
-  if (name === 'plan-review') return <FileText size={15} aria-hidden="true" />;
-  if (name === 'pin' || name === 'unpin') return <Pin size={14} aria-hidden="true" />;
-  if (name === 'fork' || name === 'wt') return <GitFork size={14} aria-hidden="true" />;
-  if (name === 'settings' || name === 'setup') return <Settings size={14} aria-hidden="true" />;
-  if (name === 'model' || name === 'effort') return <Sparkles size={14} aria-hidden="true" />;
-  return <Terminal size={14} aria-hidden="true" />;
+  const props = { size: 15, strokeWidth: 1.75, 'aria-hidden': true as const };
+  switch (name) {
+    case 'plan': return <ListChecks {...props} />;
+    case 'plan-review': return <FileText {...props} />;
+    case 'goal': case 'guided-goal': case 'loop': return <Timer {...props} />;
+    case 'compact': case 'shake': return <Minimize2 {...props} />;
+    case 'schedule': return <Clock {...props} />;
+    case 'browser': return <Globe {...props} />;
+    case 'pin': case 'unpin': return <Pin {...props} />;
+    case 'fork': case 'branch': case 'wt': case 'tree': return <GitFork {...props} />;
+    case 'settings': case 'setup': case 'login': case 'logout': return <Settings {...props} />;
+    case 'model': case 'switch': case 'effort': case 'fast': case 'ultrafast': case 'slow': return <Sparkles {...props} />;
+    case 'security': return <Shield {...props} />;
+    case 'agents': case 'hub': case 'collab': case 'join': case 'leave': return <Users {...props} />;
+    case 'jobs': case 'session': case 'context': return <Layers {...props} />;
+    case 'usage': case 'wrapped': case 'stats': case 'perf': return <BarChart2 {...props} />;
+    case 'resume': case 'changelog': return <History {...props} />;
+    case 'new': return <Plus {...props} />;
+    case 'clear': case 'fresh': case 'delete': return <Eraser {...props} />;
+    case 'copy': return <Copy {...props} />;
+    case 'pause': return <Pause {...props} />;
+    case 'memory': case 'omfg': case 'advisor': return <Lightbulb {...props} />;
+    default: return <Command {...props} />;
+  }
 }
 
 interface Suggestions {
@@ -173,29 +193,34 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
   if (!visible) return { popup: null, onKeyDown };
   const slash = visible.kind === 'slash';
   const label = slash ? '斜杠命令' : '项目文件补全';
-  const noProject = visible.kind === 'file' && !(visible.scope.cwd || visible.scope.tabId || visible.scope.sessionPath);
-  const searching = !length && !slash && !noProject && !result;
-  const status = length ? `${length} 项` : slash ? '没有匹配的命令' : noProject ? '请先选择项目' :
+  if (slash) {
+    return {
+      onKeyDown,
+      popup: <section className="input-actions" aria-label={label} data-input-actions="slash">
+        <div className="input-actions-list" role="listbox" aria-label={label} id={listId} ref={list}>
+          {commands?.length ? commands.map((entry, row) => {
+            const description = entry.name === 'plan' ? (planActive ? '退出计划模式' : '开启计划模式') : entry.label;
+            return <div role="option" key={entry.name} id={`${id}-option-${row}`}
+              aria-selected={index === row} data-slash-name={entry.name} data-slash-tui={entry.tuiOnly || undefined}
+              data-slash-disabled={!entry.destination || undefined}
+              onMouseDown={event => event.preventDefault()} onClick={() => accept(row, true)}>
+              <SlashIcon name={entry.name} />
+              <span className="input-action-name">{entry.name}</span>
+              <span className="input-action-label">{description}</span>
+            </div>;
+          }) : <div className="input-actions-empty" role="status">没有匹配的指令</div>}
+        </div>
+      </section>,
+    };
+  }
+  const noProject = !(visible.scope.cwd || visible.scope.tabId || visible.scope.sessionPath);
+  const searching = !length && !noProject && !result;
+  const status = length ? `${length} 项` : noProject ? '请先选择项目' :
     !result ? '正在查找项目文件…' : !result.paths ? '无法查找项目文件' : '没有匹配的项目文件';
-  return { onKeyDown, popup: <section className="input-actions" aria-label={label} data-input-actions={visible.kind}>
-    <header><span>{slash ? <Terminal size={15} aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />}{label}</span>
+  return { onKeyDown, popup: <section className="input-actions" aria-label={label} data-input-actions="file">
+    <header><span><FileText size={15} aria-hidden="true" />{label}</span>
       {searching ? <LoadingState variant="compact" label="正在查找项目文件…" /> : <small role="status">{status}</small>}</header>
     <div className="input-actions-list" role="listbox" aria-label={label} id={listId} ref={list}>
-      {commands?.map((entry, row) => {
-        const title = slashTitle(entry);
-        const description = entry.name === 'plan' ? (planActive ? '退出计划模式' : '开启计划模式') : entry.label;
-        return <div role="option" key={entry.name} id={`${id}-option-${row}`}
-          aria-selected={index === row} data-slash-name={entry.name} data-slash-tui={entry.tuiOnly || undefined}
-          onMouseDown={event => event.preventDefault()} onClick={() => accept(row, true)}>
-          <SlashIcon name={entry.name} />
-          <span className="input-action-title">{title}</span>
-          <span className="input-action-label">{description}</span>
-          <span className="input-action-tags">
-            <code className="input-action-cmd">/{entry.name}</code>
-            {!entry.destination && <small>未启用</small>}
-          </span>
-        </div>;
-      })}
       {files.map((path, row) => <div role="option" key={path} id={`${id}-option-${row}`}
         aria-selected={index === row} title={path} data-file-match={path}
         onMouseDown={event => event.preventDefault()} onClick={() => accept(row, false)}>
@@ -203,6 +228,6 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
       </div>)}
     </div>
     <footer><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Tab</kbd> 补全</span>
-      <span><kbd>Enter</kbd> {slash ? '执行' : '补全'}</span><span><kbd>Esc</kbd> 关闭</span></footer>
+      <span><kbd>Enter</kbd> 补全</span><span><kbd>Esc</kbd> 关闭</span></footer>
   </section> };
 }

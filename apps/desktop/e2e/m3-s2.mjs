@@ -95,18 +95,34 @@ async function run() {
     assert.equal(await page.locator('#planTrigger').count(), 0, '未开启计划模式时不应出现 #planTrigger');
     assert.equal(await page.locator('.cp-plan-bar').count(), 0, '不得叠加额外顶部计划横幅');
 
-    // 输入 /p 展示轻盈斜杠浮层
+    // 输入 /p 展示极简斜杠指令列表（无顶栏、无底栏、无 / 前缀，仅展示图标 + 指令名称 + 简述）
     const welcomeInput = page.locator('#welcomeInput');
     await welcomeInput.click();
     await welcomeInput.fill('/p');
     const slashPopup = page.locator('.input-actions[data-input-actions="slash"]');
     await slashPopup.waitFor({ timeout: 5000 });
+    assert.equal(await slashPopup.locator('header, footer').count(), 0, '指令列表不得包含冗余顶栏或底栏');
     const planOption = slashPopup.locator('[data-slash-name="plan"]');
     await planOption.waitFor();
     assert.equal(await planOption.getAttribute('aria-selected'), 'true', '/p 应默认高亮 plan 命令');
-    assert.ok((await planOption.textContent())?.includes('计划模式'), '斜杠项应显示简体中文主标题');
-    assert.ok((await planOption.textContent())?.includes('开启计划模式'), '斜杠项应显示开启计划模式副文案');
+    const planText = (await planOption.textContent()) ?? '';
+    assert.ok(planText.includes('plan'), '指令行应展示不含斜杠的指令名称 plan');
+    assert.ok(!planText.includes('/'), `指令行不得展示斜杠字符，实际：${planText}`);
+    assert.ok(planText.includes('开启计划模式'), '指令行应展示简洁中文简述');
     await shot('01-slash-menu-dark');
+
+    // 同步抓取浅色模式完整指令列表截图，对照参考图核验双主题视觉一致性
+    await switchTheme(page, 'light');
+    await welcomeInput.click();
+    await slashPopup.waitFor({ timeout: 5000 });
+    await welcomeInput.press('ArrowDown');
+    await page.waitForTimeout(100);
+    await shot('01b-slash-menu-light');
+    await switchTheme(page, 'dark');
+    await welcomeInput.click();
+    await slashPopup.waitFor({ timeout: 5000 });
+    await welcomeInput.press('ArrowUp');
+    await page.waitForTimeout(100);
 
     // 2. Enter 激活计划模式：验证单层输入器、占位符切换、| 💡 计划 与 @plan 临时模型徽标
     await welcomeInput.press('Enter');

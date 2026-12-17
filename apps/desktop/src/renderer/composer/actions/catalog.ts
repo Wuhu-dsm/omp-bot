@@ -108,19 +108,14 @@ const destinations = {
   rename: 'rename', pin: 'pin', unpin: 'unpin', move: 'project', wt: 'worktrees', dirs: 'project', fork: 'fork', copy: 'copy',
 } as const satisfies Partial<Record<SlashName, string>>;
 
-/** 面向斜杠命令浮层的精简中文主标题（未列项回退为 /name）。 */
-const titles: Partial<Record<SlashName, string>> = {
+/** 面向中文检索的命令关键词映射（支持输入 /计划 等中文匹配，界面展示使用无前导斜杠的指令名称）。 */
+const searchHints: Partial<Record<SlashName, string>> = {
   plan: '计划模式', 'plan-review': '计划审阅', pin: '置顶会话', unpin: '取消置顶',
   fork: '创建分支', compact: '压缩上下文', settings: '设置', setup: '配置供应商',
   model: '切换模型', effort: '思考等级', new: '新建会话', resume: '搜索历史',
   jobs: '后台作业', hub: '子代理动态', context: '上下文用量', usage: '额度用量',
   rename: '重命名会话', move: '切换目录', wt: '工作树', copy: '复制回复',
 };
-
-/** 返回命令在浮层中的中文主标题。 */
-export function slashTitle(entry: SlashEntry): string {
-  return titles[entry.name] ?? `/${entry.name}`;
-}
 
 export type SlashDestination = typeof destinations[keyof typeof destinations];
 
@@ -152,7 +147,7 @@ export function slashCompletions(query: string): readonly SlashEntry[] {
   if (!query) return slashCatalog;
   const term = query.toLowerCase();
   const hits = slashCatalog.filter(entry => entry.name.startsWith(term) || entry.aliases.some(alias => alias.startsWith(term)) ||
-    entry.label.includes(term) || (titles[entry.name]?.includes(term) ?? false));
+    entry.label.includes(term) || (searchHints[entry.name]?.includes(term) ?? false));
   // 优先展示桌面已启用且前缀精确命中的常用命令（如输入 /p 时置顶 /plan）。
   return hits.slice().sort((a, b) => Number(Boolean(b.destination)) - Number(Boolean(a.destination)) ||
     Number(b.name.startsWith(term)) - Number(a.name.startsWith(term)));
