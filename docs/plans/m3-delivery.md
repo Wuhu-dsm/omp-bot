@@ -1,0 +1,91 @@
+# M3 实施计划：垂直切片拆分、前置原型门禁与进度追踪
+
+> **当前状态**：**M3-S0（底座调研与规格冻结）已完成（2026-12-17）**。后续 M3-S1 ～ M3-S6 严格按「每片先采访当期前端原型并获确认，再编码与验收」推进，禁止跨切片一次性采访。  
+> **关联文档**：[路线图](desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md)
+
+---
+
+## 1. 切片总览与依赖 DAG
+
+```mermaid
+flowchart LR
+  S0["M3-S0<br/>19.7.1 实证与规格冻结<br/>(已完成)"] --> S1["M3-S1<br/>并发审批·嵌套透视·底座原语<br/>(0 新补丁)"]
+  S1 --> S2["M3-S2<br/>Plan Mode 全闭环<br/>+ @plan 模型 (~8-10 行)"]
+  S1 --> S3["M3-S3<br/>交互 Bash PTY (xterm.js)<br/>+ 命名服务控制 (~51-72 行)"]
+  S2 --> S4["M3-S4<br/>Precise / Goal / Loop<br/>+ Pause / Schedule (~10-15 行)"]
+  S2 --> S5["M3-S5<br/>BTW / Tan / OMFG<br/>+ Vibe / Cleanse (~8-12 行)"]
+  S3 --> S6["M3-S6<br/>$/$$ + 热态 7 域 @Mention<br/>+ Slash 补全 + 系统通知 (0 新补丁)"]
+  S4 --> S6
+  S5 --> S6
+```
+
+| 切片 | 核心交付范围 | 预计新增补丁 | 前置依赖 | 当期前端原型采访门禁（仅限本片，严禁提前） |
+|---|---|---:|---|---|
+| **M3-S0** | OMP `19.7.1` 四域源码实证、补丁预算锁定、M3 技术规格与切片计划冻结 | **0 行**（基线 311） | Phase 1 + `19.7.1` | 纯底座，无前端改动，不采访 |
+| **M3-S1** | 并发 `toolCallId` 审批与嵌套子工具透视、活会话非破坏性 `cloneBranch`、`UsageFallbackConfirmer`、`cacheWarming:"streaming"` 评估、`@plan` 角色底座 | **0 行** | S0 | 并发工具气泡内嵌审批卡、嵌套子工具折叠行、`@plan` 设置项展示、缓存预热状态提示 |
+| **M3-S2** | `packages/worker/src/orchestrator/` 首片落地：Plan Mode 全闭环（进入/退出/恢复、`propose` 强收敛、Plan 写保护收紧、`@plan` 临时切模、5 动作审阅与压缩执行、`plan.autosave`） | **~8–10 行** | S1 | Plan 模式常驻态、计划审阅/编辑/批注视图（右抽屉 vs Dock）、执行模型档位与压缩/清会话确认流 |
+| **M3-S3** | 交互式 Bash PTY（`interactivePtyRunners`、Windows ConPTY 与 PID `killTree`、非串行通道、`active_terminals` 休眠保护）；修复 `service-leases.ts` 杀服 Bug；命名服务输入/接管/断开/重启/收编/解除收编/持久化切换 | **~51–72 行** | S1 | 统一右抽屉内 `xterm.js` 交互终端视图（PTY 与服务接管共用能力差异提示）、服务操作按钮与不可逆模式二次确认 |
+| **M3-S4** | 自主模式与全局控制：Precise、Goal & Guided Goal、Loop（含条件命令审批）、Pause 全局冻结闸门、Schedule（跨休眠唤醒闹钟 + 经适配器统一录制）；强制四模式互斥 | **~10–15 行** | S2 | 活跃模式状态条与互斥切换提示、Goal 进度/预算与暂停恢复、Loop 条件与计数、Pause 冻结态、Schedule 定时队列管理 |
+| **M3-S5** | 旁支协作与高级编排：BTW（`?`/`/btw` 侧边问答、`<inject>`、历史、分支）、Tan（受限受控热分叉后台代理）、OMFG（TTSR 规则生成/回溯校验/落盘热加载）、Vibe 导演模式、Cleanse（受控并行修复，按需拆为 S5b） | **~8–12 行** | S2 | 非阻塞 Dock 业务槽位与阻塞审批卡/待发队列堆叠与 Esc 优先级、BTW 问答与历史抽屉、Tan/Vibe 展示、OMFG 规则审阅卡、Cleanse 检查器选择 |
+| **M3-S6** | 输入增强与通知收口：`$`/`$$` Python 快捷输入、热态 7 域 `@` Mention（冷热切换与 `@s:` 隔离）、Slash 动态参数补全与附件白名单细化、Electron 主进程 M3 系统通知整合 | **0 行** | S3, S4, S5 | `$`/`$$` 输入提示与本地记录卡、7 域 Mention 弹层/切域/芯片形态、Slash 参数下拉与内联 ghost hint、系统通知开关与点击定位 |
+
+> **补丁预算红线校验**：基线 `311` 行 + S1–S6 合计预估新增 `77–109` 行 = **`388–420` 行**（严守 M3 软上限 `≤ 430` 行与仓库硬红线 `< 600` 行，零 Rust；若逼近 430 行立即执行 21 行 `.d.ts`/`connected` 机械回收）。
+
+---
+
+## 2. 各切片核心验收定义（DoD）
+
+- [x] **M3-S0 · 19.7.1 底座实证与切片规划冻结**（2026-12-17 完成）
+  - 产出 [源码实证报告](../research/m3-s0-omp-1971-audit.md)、[M3 技术规格](../specs/m3-orchestration-and-pty.md) 与本交付计划，并同步更新[路线图](desktop-architecture-and-roadmap-v1.md)索引与红线口径。
+  - 验证仓库 `arch:guard` 通过，确认零提前前端采访、零未经审批的补丁修改。
+
+- [ ] **M3-S1 · 并发审批、嵌套透视与底座原语**
+  - **后端/适配**：补齐 `ui-bridge.ts`/`tool-approval.ts`/`ask` 的 `toolCallId`/`parentToolCallId` 透传；基于 `ApprovalScope` + `preloadedPreparedExtensions` + `getEvalPreludes()` 投影嵌套工具；对接 `cloneCurrentSession()+createBranchedSession()` 与 `UsageFallbackConfirmer`；扩充 `AgentModelRole` 支持 `'plan'`；评估并验证 `cacheWarming:"streaming"` 轮次结束零空闲请求。
+  - **验收**：双并发工具同轮触发独立审批并反序答复、拒绝一项不影响另一项；Eval `tool.*` 嵌套调用不污染主工具计数；冷重开还原准确；0 新增补丁。
+
+- [ ] **M3-S2 · Plan Mode 全闭环与 `@plan` 专用模型**
+  - **底座**：新建 `packages/worker/src/orchestrator/`（`arch:guard` 校验零 `@oh-my-pi/*` 导入）；极薄补丁 `allowedSpecialTools:["propose"]`；模式感知 `SessionToolPolicy` 收紧 Plan Mode 写保护；打通进入/恢复/`@plan` 切模与还原、`propose` 强收敛、5 种审阅动作与 `plan.autosave`。
+  - **验收**：真实模型下校验规划期使用 `@plan` 模型、修改工作区文件被拦截、`local://` 计划可写；分别验证 `refine` 打回、`compact` 延迟切模压缩执行与 `execute` 清会话执行，确认主会话与子代理默认模型未被覆盖。
+
+- [ ] **M3-S3 · 交互式 Bash PTY 与命名服务高级控制**
+  - **底座**：`interactivePtyRunners` 极薄补丁 + 永久保留 `PI_NO_PTY=1`（验证非交互 Bash、`!`/`!!`、子代理零 PTY 泄漏）；Windows ConPTY `PtySession` + `onStart(pid)` `killTree` 清理；非串行 `terminal.*` 直通与 `active_terminals` 休眠保护；修复 `service-leases.ts` `persist → session` 误释租约 Bug；补 `daemon/units.ts:1888` 1 行防双应答 + 服务 PTY `resize`。
+  - **验收**：离屏实窗驱动真实交互式 CLI（输入、方向键/Ctrl+C、缩放、单停仅回工具错误、整轮停止与退出零残留进程）；命名服务分别验收终端流接管/首屏日志衔接/断开不停服、重启保租约刷代次、`persist ↔ session` 切换不误杀、`detached` 只读降级与外源进程收编/解除收编。
+
+- [ ] **M3-S4 · 自主模式与全局控制（Precise / Goal / Loop / Pause / Schedule）**
+  - **底座**：零补丁接通 Precise、Loop（条件命令走审批）、Pause（`agentPauseGate` 会话级冻结与阻睡）、Schedule（`host-core` 跨休眠唤醒闹钟 + 经 `OmpSdkAdapter.prompt()` 统一录制）；极薄补丁放行隐藏 `goal` 工具与 `./goals/*` 导出，实现 Goal & Guided Goal 自动续跑防空转与预算控制。
+  - **验收**：验证四模式严格互斥与 `loop` 兼容约束；验证 `/pause` 冻结后不误休眠且可继续；验证 `/schedule` 在休眠唤醒后准确投递并完整写入 `omp-bot.turn.v1` 录制记录。
+
+- [ ] **M3-S5 · 旁支协作与高级编排（BTW / Tan / OMFG / Vibe / Cleanse）**
+  - **底座**：复用 `RpcBtwController` 落地 BTW（活跃态防休眠、`<inject>` 纠偏与分支）；自建受限受控 `TanOrchestrator`（验证 `restrictToolNames:true` 与审批拦截生效）；复用 `omfg-rule.ts` 落地规则生成/历史回溯校验/受控落盘热加载；放行 Vibe `keepAlive` 与 `./vibe/*` 导出；按需在 S5b 落地重写 `CleanseAgentRuntime` 后的受控 Cleanse。
+  - **验收**：BTW 问答零污染主 JSONL；Tan 克隆会话越权写文件被审批拦截；OMFG 仅允许写入受控规则目录并热生效；Vibe 导演多轮复用持久 worker 并在退出后零残留。
+
+- [ ] **M3-S6 · 输入增强（`$`/`$$`、热态 7 域 Mention、Slash 动态补全）与系统通知**
+  - **底座**：`$`/`$$` 语法与共享内核/审批边界落地；热态 `session.query_mentions` 桥接 7 域并按策略裁剪、冷态 0 Worker / 0 出站、`@s:` 强隔离；Slash 参数补全与按命令细化附件校验；Electron 主进程统一承接 M3 系统通知。
+  - **验收**：`$HOME` 与粘贴 `$ git status` 不误触发；`$` 注入上下文而 `$$` 不注入；冷态输入 `@`/`@git:`/`@s:` 实证 0 Worker、0 网络请求；热态 `@s:` 不向文件/远端源传参、零密文下发；12 条 M3 Slash 命令均正确路由且无不支持命令透传模型。
+
+---
+
+## 3. M3-S0 收口记录（2026-12-17）
+
+**放行结论**：M3-S0 四域源码实证、补丁预算核算、技术规格与垂直切片交付计划已完备冻结，**放行进入 M3-S1（启动 M3-S1 编码前须先完成 S1 当期前端原型采访并获用户确认）**。
+
+### 遗留技术债
+
+| 编号 | 遗留项 | 影响 | 是否阻塞放行 | 后续处理安排 |
+|---|---|---|---|---|
+| M3-TD-1 | `packages/worker/src/adapter/service-leases.ts:178-181, 211` 在 `persist → session` 切换时误释预占租约且 `refresh()` 缺 `label` 校验 | 当前 M2-S2 未开放模式切换故未触发；M3-S3 开放服务模式切换时必现误杀服务 | 否（阻塞 M3-S3，不阻塞 S0/S1/S2） | 纳入 **M3-S3** 首项必修任务，零上游补丁 |
+| M3-TD-2 | `packages/worker/src/adapter/ui-bridge.ts:94-96` 与 `tool-approval.ts:64` 未透传 `opts?.toolCallId`/`parentToolCallId`，且 `ask` 未附 `toolCallId` | 并发工具与 Eval prelude 审批无法在协议层精确绑定调用身份 | 否（不阻塞 S0） | 纳入 **M3-S1** 首项零补丁适配任务 |
+| M3-TD-3 | M2.5 收口记录中列出的 4 项工程债（`adapter/` 84 文件重组、前端样式/月面迁出 `prototypes/`、CI 与分发打包、共享 `~/.omp/` 隔离）尚未消化 | `adapter/` 持续增长将增加 M3 维护成本，但不阻断功能正确性 | 否 | 建议在 M3-S1 新建 `orchestrator/` 时按子域目录规范落位，避免继续平铺堆叠；其余 3 项另排专门工程清理窗口 |
+| M3-TD-4 | 现有补丁中 21 行机械冗余（`dist/types/task/{host-policy,index}.d.ts` 与 `daemon/protocol.ts` `connected`）暂保留以维持类型内聚 | 占用 21 行补丁预算（当前余量仍达 289 行） | 否 | 当 M3 累计补丁逼近 430 行软上限时执行回收 |
+
+### 剩余问题
+
+- **本机系统盘空间紧张**：本次实证检查测得系统盘 `C:` 仅剩 **0.29 GB**（`D:` 剩余 250.42 GB），当前 worktree 若直接安装依赖或构建可能写满系统盘；后续进入 M3-S1 编码与构建前，须先清理 C 盘空间或将 worktree / `TEMP` / `TMP` / `BUN_INSTALL_CACHE_DIR` 统一落至 `D:` 盘，并确保 PATH 优先命中 Bun `1.4.5`（而非全局旧版 `1.3.14` `bun.cmd`）。
+- **两项运行时安全策略待对应切片拍板**（不阻塞 S0）：① Plan Mode 下对 `bash`/`eval` 采用「全禁止」还是「强制逐次确认」（在 M3-S2 采访拍板）；② 本地 `$`/`$$` Python 执行期对 `evalToolSession` 工具桥采用「隔离禁用」还是「放行审批」（在 M3-S6 采访拍板）。
+
+### 原定后续功能（非本期遗留）
+
+- M3-S1 ～ M3-S6 全部功能实现与真实桌面离屏验收；
+- M4 全量管理中心（动态 Schema Settings、Model Hub 全量角色/预设、Session Tree、Agent Hub、38 工具精修、macOS/Linux 三端 CI）；
+- M5 IDE 级工作台外设与内嵌受管 WebView；
+- 长期稳定性（Windows x64 连续 3 天真实编码验证）。
