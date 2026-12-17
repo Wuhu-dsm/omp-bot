@@ -73,26 +73,32 @@ function normalize(path: string) {
   return /^[a-z]:\//i.test(value) ? value.toLowerCase() : value;
 }
 
-/** 短名按本轮已知身份消歧。相同完整路径的多次读取不增加父级。 */
+/** 短名按本轮已知身份消歧。相同完整路径的多次读取不增加父级，嵌套子工具共用同一规则。 */
 export function shortNames(blocks: Block[]) {
   const names = new Map<string, string>();
   const buckets = new Map<string, Map<string, string[]>>();
+  const visit = (tool: Tool) => {
+    if (['read', 'ls', 'write', 'edit'].includes(tool.name)) {
+      const { path } = toolInfo(tool);
+      if (path) {
+        const folder = tool.name === 'ls' || tool.read?.source === 'directory' || tool.read?.result === 'directory';
+        const short = shortReadTarget(path, tool.read?.source, folder);
+        names.set(tool.id, short);
+        const key = normalize(short) + (folder ? '/' : '');
+        let bucket = buckets.get(key);
+        if (!bucket) buckets.set(key, bucket = new Map());
+        const target = path.replaceAll('\\', '/').replace(/\/+$/, '');
+        const ids = bucket.get(target);
+        if (ids) ids.push(tool.id);
+        else bucket.set(target, [tool.id]);
+      }
+    }
+    if (tool.nested?.length) {
+      for (const child of tool.nested) visit(child);
+    }
+  };
   for (const block of blocks) {
-    if (block.kind !== 'tool') continue;
-    const tool = block.tool;
-    if (!['read', 'ls', 'write', 'edit'].includes(tool.name)) continue;
-    const { path } = toolInfo(tool);
-    if (!path) continue;
-    const folder = tool.name === 'ls' || tool.read?.source === 'directory' || tool.read?.result === 'directory';
-    const short = shortReadTarget(path, tool.read?.source, folder);
-    names.set(tool.id, short);
-    const key = normalize(short) + (folder ? '/' : '');
-    let bucket = buckets.get(key);
-    if (!bucket) buckets.set(key, bucket = new Map());
-    const target = path.replaceAll('\\', '/').replace(/\/+$/, '');
-    const ids = bucket.get(target);
-    if (ids) ids.push(tool.id);
-    else bucket.set(target, [tool.id]);
+    if (block.kind === 'tool') visit(block.tool);
   }
   for (const [key, targets] of buckets) {
     if (targets.size === 1) continue;

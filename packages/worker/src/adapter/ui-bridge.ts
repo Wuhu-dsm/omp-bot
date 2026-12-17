@@ -5,6 +5,7 @@ import {
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import type { UiRequestBody, UiResponseBody } from "@omp-bot/protocol";
+import { approvalInvocation } from "./approval-scope.ts";
 import { projectAskForm } from "./ask-form.ts";
 import { computerApprovalTarget } from "./computer-approval.ts";
 import { approveTool } from "./tool-approval.ts";
@@ -92,7 +93,7 @@ export function createProtocolUiContext(
     },
 
     approve(prompt, opts) {
-      return approveTool(ui, prompt, sendRequest, sanitize, opts?.signal);
+      return approveTool(ui, prompt, sendRequest, sanitize, opts);
     },
 
     async input(title, placeholder, opts) {
@@ -113,8 +114,15 @@ export function createProtocolUiContext(
     async formDialog(html, opts) {
       const form = projectAskForm(html, sanitize);
       if (!form?.questions.length) return undefined;
+      const askCall = approvalInvocation("ask", ui);
       const res = await sendRequest({
-        method: "form", title: "需要你的回答", meta: { questions: form.questions },
+        method: "form", title: "需要你的回答",
+        meta: {
+          kind: "ask",
+          sourceLabel: "需要你的回答",
+          ...(askCall ? { toolCallId: askCall.id, ...(askCall.parentId ? { parentToolCallId: askCall.parentId } : {}) } : {}),
+          questions: form.questions,
+        },
       }, opts?.signal);
       if (res.cancelled) return undefined;
       const data = form.decode(res.value);

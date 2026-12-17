@@ -10,7 +10,7 @@ import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionN
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
-export type Setting = 'providers' | 'customProviders' | 'modelCatalog'
+export type Setting = 'providers' | 'modelCatalog'
   | 'agents' | 'models' | 'computer'
   | 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {
@@ -67,6 +67,8 @@ export interface Tool {
   /** 真实 Eval 调用返回的有序图片引用。 */ evalImages?: ToolEventPayload['evalImages'];
   /** 当前调用的电脑操作活动。 */ computer?: ToolEventPayload['computer'];
   /** 与工具结果同源的专业展示。 */ presentation?: ToolEventPayload['presentation'];
+  /** 嵌套在当前父调用内的子工具调用列表（不计入主工具组计数）。 */ nested?: Tool[];
+  /** 若当前调用属于某父工具内部子调用，则记录父调用标识。 */ parentToolCallId?: string;
 }
 export type Answer = AnswerRow;
 export type Block =
@@ -84,6 +86,12 @@ export type Block =
       /** 运行中补充。 */ kind: 'user';
       /** 补充原文。 */ text: string;
       /** 已送达的插话在活动路径上的位置。 */ userEntry?: UserEntryTarget;
+    }
+  | {
+      /** 上下文自动压缩分隔块。 */ kind: 'compaction';
+      /** 压缩前上下文词元数。 */ tokensBefore?: number;
+      /** 压缩后上下文词元数。 */ tokensAfter?: number;
+      /** 压缩原因说明。 */ reason?: string;
     };
 export interface Turn {
   /** 此轮实际留存的后台作业终态，不作为当前控制依据。 */ jobs?: RecordedJobOutcome[];
@@ -152,6 +160,10 @@ export interface Chat extends Project {
   /** 未加载冷历史时不创建数组。 */ turns?: Turn[];
   /** 表示投递、启动中或运行中。 */ running: boolean;
   /** 等待用户交互。 */ requests: Request[];
+  /** 多请求并发时停驻区当前选中的请求标识。 */ activeRequestId?: string;
+  /** 当前是否正在保活上下文缓存（仅实时展示，不落盘）。 */ warming?: boolean;
+  /** 从停驻卡定位到对话流工具调用的高亮目标。 */
+  locatedCall?: { /** 目标调用标识。 */ id: string; /** 若为嵌套子调用，记录父调用标识。 */ parentId?: string; /** 触发序号。 */ seq: number };
   /** 待发队列。 */ queue: Pending[];
   /** 已提交宿主、尚无同轮用户消息事件的插话数。 */ pendingSteers?: number;
   /** 需手动恢复。 */ paused: boolean;
@@ -220,8 +232,11 @@ export interface Workbench {
   /** 修改或撤回单个待发项。 */ pending(id: string, patch?: Partial<Pending>): void;
   /** 手动继续。 */ resume(): void;
   /** 断连后显式重连。 */ reconnect(): void;
-  /** 回传当前卡片。 */ respond(req: Request, response: UiResponseBody, rows: Answer[]): Promise<boolean>;
+  /** 回传指定请求卡片（支持多请求任意顺序答复）。 */ respond(req: Request, response: UiResponseBody, rows: Answer[]): Promise<boolean>;
+  /** 在多请求停驻区中切换当前活跃请求。 */ selectRequest(chatId: string, requestId: string): void;
+  /** 在对话流中滚动定位并临时高亮目标工具调用。 */ locateToolCall(chatId: string, callId: string, parentId?: string): void;
   /** 展示只读文件。 */ inspect(preview?: Preview): void;
-  /** 从完整轮或指定问答记录分出本地副本。 */ fork(turnId: string, through?: number): void;
+  /** 从完整轮或指定问答记录创建分支（运行中会话走活会话无损克隆）。 */ fork(turnId: string, through?: number): void;
+  /** 从侧栏菜单为指定会话（运行中或冷态）创建独立分支。 */ forkSession(chatId: string): Promise<void>;
   /** 评价整轮回复或单组问答。 */ vote(turnId: string, value: 'up' | 'down', answerIndex?: number): void;
 }

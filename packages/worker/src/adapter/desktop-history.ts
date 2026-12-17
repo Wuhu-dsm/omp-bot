@@ -5,7 +5,8 @@ import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/route
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
 import {
-  DESKTOP_TURN, protocolReference, recordReferences, type EventBody, type MessageEndPayload, type RecordedTurn, type SessionInitParams,
+  DESKTOP_TURN, protocolReference, recordReferences, type EventBody, type MessageEndPayload, type RecordedTurn,
+  type SessionCloneBranchParams, type SessionCloneBranchResult, type SessionInitParams,
   type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody, type InputReceipt,
 } from "@omp-bot/protocol";
 import { contextSnapshot } from "./context-snapshot.ts";
@@ -98,6 +99,7 @@ export class DesktopRecording {
       }
       case "tool_start":
       case "tool_end":
+      case "compaction":
         this.activities.push({ after: this.after, at: Date.now(), event });
         break;
       case "agent_end":
@@ -212,13 +214,13 @@ export function retainInsertionPrefix(manager: SessionManager, record: RecordedT
   const activities: RecordedTurn["activities"] = [];
   for (const activity of record.activities) {
     const event = activity.event;
-    const toolId = event?.subagent?.toolCallId ?? event?.toolCallId;
+    const toolId = event?.subagent?.toolCallId ?? event?.parentToolCallId ?? event?.toolCallId;
     const retainedTool = toolId !== undefined && toolResults.has(toolId);
-    if (event?.type === "tool_start" && toolId && !open.has(toolId)) {
+    if (event?.type === "tool_start" && !event.parentToolCallId && toolId && !open.has(toolId)) {
       open.add(toolId);
       if (retainedTool) retainedOpen++;
     }
-    if (event?.type === "tool_end" && toolId && open.delete(toolId) && retainedTool) retainedOpen--;
+    if (event?.type === "tool_end" && !event.parentToolCallId && toolId && open.delete(toolId) && retainedTool) retainedOpen--;
     if (retainedTool) activities.push(activity.after <= visible ? activity : { ...activity, after: visible });
     else if (activity.rows && activity.after <= visible && (!open.size || retainedOpen)) activities.push(activity);
   }
@@ -234,6 +236,28 @@ export function retainInsertionPrefix(manager: SessionManager, record: RecordedT
   });
   manager.branch(id);
   return id;
+}
+
+/** 在活跃会话运行期间无损克隆分支：不改原会话叶节点、写者锁与流式状态。 */
+export async function cloneLiveBranch(
+  session: AgentSession,
+  params: SessionCloneBranchParams,
+): Promise<SessionCloneBranchResult> {
+  const title = params.title.trim() || "分支会话";
+  const { leaf, partial } = forkPoint(session.sessionManager, { ...params, sourcePath: session.sessionFile ?? "" });
+  const clone = session.sessionManager.cloneCurrentSession({ persist: true });
+  let branched = false;
+  try {
+    const sessionPath = clone.createBranchedSession(leaf, { trigger: "fork" });
+    if (!sessionPath) throw new Error("无法创建独立分支文件");
+    branched = true;
+    if (partial) clone.appendCustomEntry(DESKTOP_TURN, partial);
+    await clone.setSessionName(title, "user");
+    await clone.flush();
+    return { sessionId: clone.getSessionId(), sessionPath, title };
+  } finally {
+    if (branched) await clone.close();
+  }
 }
 
 /** 只取截止点所在的祖先链；整轮取桌面结算条目，旧历史直接以助手消息为截止点。 */

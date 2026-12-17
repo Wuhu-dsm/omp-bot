@@ -107,6 +107,7 @@ export type WorkerCommandName =
   | "session.inspect_job" | "session.cancel_job"
   | "session.list_services" | "session.stop_service"
   | "session.control_subagent"
+  | "session.clone_branch"
   | "runtime.sleep_if_idle"
   | "runtime.shutdown";
 
@@ -155,6 +156,28 @@ export type SessionPromptParams = ModelOptions & {
     /** 当前活动路径中要替换的用户条目。 */ editTarget: UserEntryTarget;
   }
 );
+
+/** 活会话非破坏性克隆分支参数（不中断当前运行，不修改原会话叶节点）。 */
+export interface SessionCloneBranchParams {
+  /** 来源轮首用户条目标识，或旧记录的助手条目标识。 */
+  anchorId: string;
+  /** 指定继承的桌面结算条目，同轮首可能有多条路径。 */
+  settlementId?: string;
+  /** 仅继承到本轮第几个问答（从零开始，不含审批）。 */
+  answerIndex?: number;
+  /** 新分支会话的初始标题。 */
+  title: string;
+}
+
+/** 活会话非破坏性克隆分支结果。 */
+export interface SessionCloneBranchResult {
+  /** 新分支会话唯一标识。 */
+  sessionId: string;
+  /** 新分支持久化 JSONL 绝对路径。 */
+  sessionPath: string;
+  /** 写入新分支的会话标题。 */
+  title: string;
+}
 
 /** 命令请求帧体。 */
 export interface RequestBody {
@@ -227,6 +250,8 @@ export type WorkerEventType =
   | "session_title"
   | "jobs_changed"
   | "services_changed"
+  | "cache_warming"
+  | "compaction"
   | "notice";
 
 /** 实时事件帧体。 */
@@ -243,6 +268,8 @@ export interface EventBody {
   /** 仅 SDK 明示为真时才作为服务商摘要。 */ thinkingSummary?: boolean;
   /** SDK 从工具参数 i 分离的脱敏意图，不属于执行参数。 */ intent?: string;
   /** 工具调用唯一 ID（适用于 tool_* 事件）。 */ toolCallId?: string;
+  /** 嵌套调用（Eval tool.* / Bash 挂载 / prelude）所属外层父工具调用标识；前端归入父行内部，不计入主工具组计数。 */
+  parentToolCallId?: string;
   /** 工具名称（适用于 tool_* 事件）。 */ toolName?: string;
   /** tool_start 的工具入参，或对应事件的 MessageEndPayload / ToolEventPayload。 */ payload?: unknown;
   /** 工具执行是否报错（适用于 tool_end）。 */
@@ -259,6 +286,20 @@ export interface EventBody {
   jobs?: SessionJobsSummary;
   /** 命名服务独立保活摘要全量快照（适用于 services_changed，按纪元和 seq 替换）。 */
   services?: SessionServicesSummary;
+  /** 流式上下文缓存保活状态（适用于 cache_warming，不写入持久化历史）。 */
+  cacheWarming?: {
+    /** 当前缓存保活阶段。 */
+    phase: "start" | "end";
+  };
+  /** 桥接或自动上下文压缩结果（适用于 compaction）。 */
+  compaction?: {
+    /** 压缩前词元估计值（仅在 SDK 明确上报时填充）。 */
+    tokensBefore?: number;
+    /** 压缩后词元估计值（仅在 SDK 明确上报时填充）。 */
+    tokensAfter?: number;
+    /** 脱敏后的压缩来源说明。 */
+    reason?: string;
+  };
   /** 会话标题（session_title）或附加提示文本（notice）。 */
   message?: string;
 }
@@ -309,6 +350,19 @@ export interface UiRequestBody {
   meta?: Record<string, unknown> & {
     /** 子代理交互的展示来源，答复仍按请求 ID 回源。 */ subagent?: SubagentOrigin;
     /** 审批中每项实际委派的脱敏预览。 */ delegation?: DelegationPreview;
+    /** 阻塞交互类别：工具审批、结构化提问或额度预留回退确认。 */
+    kind?: "approval" | "ask" | "usage_fallback";
+    /** 脱敏来源简述，供停驻卡顶部展示与定位。 */
+    sourceLabel?: string;
+    /** 额度预留回退确认详情（仅 kind === "usage_fallback" 时携带）。 */
+    usageFallback?: {
+      /** 触发原因说明。 */
+      reason: string;
+      /** 当前正在使用的模型。 */
+      currentModel: string;
+      /** 建议切换的备用模型。 */
+      fallbackModel: string;
+    };
     /** 是否请求本次操作批准。 */
     approval?: boolean;
     /** 审批所对应的工具。 */

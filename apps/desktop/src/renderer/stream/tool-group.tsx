@@ -1,7 +1,10 @@
 /** 活动标题、计时与工具列表各自更新，历史只保存手动开合。 */
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import type { Tool, Turn } from '../model';
+import { useWorkbench } from '../store';
+import { isBlockingRequest } from '../runtime/attention';
 import { Tooltip } from '../components/ui';
 import { durationLabel, toolInfo } from './tool-data';
 import { activeTools, actionTitle, groupSummary, splitSummary, toolEntries } from './groups';
@@ -112,6 +115,7 @@ interface Props {
   /** 前段关闭后仍可能有工具正在执行。 */ live: boolean;
   /** 当前模型的暂态信息。 */ progress?: Turn['progress'];
   /** 等待用户决策优先于模型进展。 */ pending?: boolean;
+  /** 仅当前活动段展示缓存保活轻量提示，结束后自动消失。 */ warming?: boolean;
   /** 同名目标在本轮内的最短区分名。 */ names: Map<string, string>;
   /** 属于本窗口当前轮次的视图记忆。 */ memory: TurnViewState;
   /** 读取段展开后重测已挂载轮次，保持对话滚动位置。 */ preserveReadPosition?(group: HTMLDivElement): void;
@@ -130,8 +134,15 @@ function preparing(name?: string) {
   return '正在准备工具调用';
 }
 
+/** 检查工具或其任意嵌套子工具是否命中指定调用 ID。 */
+function matchesCall(tool: Tool, callId?: string, parentId?: string): boolean {
+  if (!callId) return false;
+  if (tool.id === callId || (parentId && tool.id === parentId)) return true;
+  return Boolean(tool.nested?.some(child => child.id === callId));
+}
+
 /** 只有实际工具才产生可回看的组；空列表仅用于实时等待或思考。 */
-export function ToolGroup({ chatId, tools, active, live, pending, progress, names, memory, preserveReadPosition }: Props) {
+export function ToolGroup({ chatId, tools, active, live, pending, warming, progress, names, memory, preserveReadPosition }: Props) {
   const id = tools[0]?.id;
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -141,6 +152,28 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
   const [focus, setFocus] = useState<ReadFocus>();
   const [readRevision, bumpView] = useReducer((version: number) => version + 1, 0);
   const expandingRead = useRef(false);
+  const { pendingKey, locatedSeq } = useWorkbench(useShallow(state => {
+    const chat = state.chats.find(item => item.id === chatId);
+    const pendingIds: string[] = [];
+    if (chat?.requests.length && tools.length) {
+      for (const req of chat.requests) {
+        const callId = req.request.meta?.toolCallId;
+        const parentId = req.request.meta?.parentToolCallId;
+        if (callId && isBlockingRequest(req) && tools.some(tool => matchesCall(tool, callId, parentId))) {
+          pendingIds.push(callId);
+          if (parentId) pendingIds.push(parentId);
+        }
+      }
+    }
+    const located = chat?.locatedCall && tools.some(tool => matchesCall(tool, chat.locatedCall?.id, chat.locatedCall?.parentId))
+      ? chat.locatedCall.seq : 0;
+    return { pendingKey: pendingIds.join('\0'), locatedSeq: located };
+  }));
+  useEffect(() => {
+    if (!locatedSeq || !id) return;
+    memory.groups.set(id, true);
+    setChoice(true);
+  }, [id, locatedSeq, memory]);
   const loading = active && !pending;
   const single = !active && tools.length === 1;
   const { latest, recent } = useMemo(() => activeTools(tools), [tools]);
@@ -149,12 +182,14 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
   // 断组后单次成功操作也收起；结束后回看才默认展开单次操作。
   const open = choice ?? ((!live && single) || failures > 0);
   const readBundles = memory.readBundles;
-  // 仅未操作的组显示自动预览；手动收起优先于运行、失败和读取段的保留规则。
-  const selected = choice === undefined && !open ? new Set(active ? recent : tools.filter(t => live && t.status === 'running')) : undefined;
+  const pendingSet = useMemo(() => (pendingKey ? new Set(pendingKey.split('\0')) : undefined), [pendingKey]);
+  const hasApproval = (tool: Tool) => Boolean(pendingSet && (pendingSet.has(tool.id) || tool.nested?.some(c => pendingSet.has(c.id))));
+  // 仅未操作的组显示自动预览；手动收起优先于运行、失败、待审批和读取段的保留规则。
+  const selected = choice === undefined && !open ? new Set(active ? recent : tools.filter(t => (live && t.status === 'running') || hasApproval(t))) : undefined;
   const visibleEntries = choice === false ? [] : selected ? entries.filter(entry => Array.isArray(entry)
     ? readBundles?.get(entry[0].id) || focus?.run === entry[0].id ||
-      entry.some(tool => selected.has(tool) || (failures > 0 && toolInfo(tool).state === 'error'))
-    : selected.has(entry) || focus?.run === entry.id || (live && memory.disclosures.get(entry.id))) : entries;
+      entry.some(tool => selected.has(tool) || hasApproval(tool) || (failures > 0 && toolInfo(tool).state === 'error'))
+    : selected.has(entry) || hasApproval(entry) || focus?.run === entry.id || (live && memory.disclosures.get(entry.id))) : entries;
   const hasBundles = visibleEntries.some(Array.isArray);
   const holdingRead = Boolean(focus?.run || (readBundles?.size && visibleEntries.some(entry =>
     Array.isArray(entry) && readBundles.get(entry[0].id))));
@@ -199,7 +234,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
 
   function renderRow(tool: Tool) {
     return <ToolRow key={tool.id} tool={tool} chatId={chatId} visible live={live}
-      shortName={names.get(tool.id)} disclosures={memory.disclosures} onDisclosureChange={bumpView} />;
+      shortName={names.get(tool.id)} names={names} disclosures={memory.disclosures} onDisclosureChange={bumpView} />;
   }
 
   function toggleRead(bundleId: string, next: boolean) {
@@ -227,6 +262,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
   const action = thought ?? (latest?.status === 'running' && latest.name !== 'generate_image' ? latest : undefined);
   const heading = <><span ref={label}>{title}</span>
     {active && !pending && action && <Clock key={action.started} start={action.started} end={action.ended} />}
+    {active && !pending && warming && <span className="stream-warming-note" data-cache-warming="">保活上下文缓存</span>}
   </>;
   return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
     {id ? <Tooltip text={path || title}>

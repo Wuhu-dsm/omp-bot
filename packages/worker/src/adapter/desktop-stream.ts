@@ -85,6 +85,12 @@ export class DesktopStream extends SessionEvents {
     this.unsubscribe = () => { offComputer?.(); offTitle(); off(); };
   }
 
+  /** 将零补丁捕获的嵌套子工具事件按同一轮次录制并推往桌面。 */
+  observeNested(event: EventBody): void {
+    this.recording?.observe(event);
+    this.forward(event);
+  }
+
   /** 在 SDK 首帧前分配身份，不用等待第一个子工具启动。 */
   begin(record: boolean): string {
     this.turnId = this.agents?.begin() ?? crypto.randomUUID();

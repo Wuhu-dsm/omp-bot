@@ -4,6 +4,7 @@ import type { AgentTool } from "@oh-my-pi/pi-agent-core";
 import type { AgentSession, ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 import { resolveToolCallIntent } from "@oh-my-pi/pi-coding-agent/job-widgets/intent";
 import { AstEditScope, bindCodeToolPolicy } from "./ast-edit-scope.ts";
+import type { NestedToolObserver } from "./nested-tools.ts";
 
 export interface ApprovalInvocation {
   /** 真实 SDK 会话。 */ readonly session: AgentSession;
@@ -34,11 +35,16 @@ export class ApprovalScope {
   readonly #edits = new AstEditScope();
   #session?: AgentSession;
   #ui?: ExtensionUIContext;
+  #nested?: NestedToolObserver;
 
   /** 保存本会话有效执行器并在真正进入 SDK 执行器时关联调用。 */
-  public bind(session: AgentSession, ui: ExtensionUIContext, tools: readonly AgentTool[], subagent?: true): void {
+  public bind(
+    session: AgentSession, ui: ExtensionUIContext, tools: readonly AgentTool[],
+    subagent?: true, nested?: NestedToolObserver,
+  ): void {
     this.#session = session;
     this.#ui = ui;
+    if (!subagent) this.#nested = nested;
     const scope = this;
     for (const tool of tools) {
       if (this.#bound.has(tool)) continue;
@@ -63,20 +69,24 @@ export class ApprovalScope {
           live: () => active && valid(),
           deny(text) { alternative = text; },
         };
+        const observer = !subagent && parentId ? scope.#nested : undefined;
+        observer?.onStart(call);
         try {
-          return await execution.run(call, async () => {
+          const result = await execution.run(call, async () => {
             const run = () => execute.call(this, id, args, signal, update, context);
             if (tool.name === "ast_edit") return scope.#edits.apply(call, run);
-            const result = await run();
+            const raw = await run();
             // SDK 的搜索后端也可能把请求失败作为普通文本结果返回。
-            if (tool.name === "web_search" && result.details?.error) return { ...result, isError: true };
-            return result;
+            if (tool.name === "web_search" && raw.details?.error) return { ...raw, isError: true };
+            return raw;
           });
+          observer?.onEnd(call, result);
+          return result;
         } catch (error) {
-          if (alternative && error instanceof Error && isToolDenial(error.message, tool.name)) {
-            throw new Error(error.message + advice + alternative);
-          }
-          throw error;
+          const finalError = alternative && error instanceof Error && isToolDenial(error.message, tool.name)
+            ? new Error(error.message + advice + alternative) : error;
+          observer?.onEnd(call, undefined, finalError);
+          throw finalError;
         } finally {
           active = false;
         }
@@ -87,9 +97,18 @@ export class ApprovalScope {
   /** 撤销旧会话的权限上下文；保留实例包装以拒绝迟到执行。 */
   public dispose(): void {
     this.#edits.dispose();
+    this.#nested?.clear();
+    this.#nested = undefined;
     this.#session = undefined;
     this.#ui = undefined;
   }
+}
+
+/** 读取当前栈内活跃的任意真实调用（供 Eval prelude 关联外层 eval 调用）。 */
+export function currentInvocation(ui?: ExtensionUIContext): ApprovalInvocation | undefined {
+  const call = execution.getStore();
+  if (!call?.id || !call.live() || (ui && call.ui !== ui)) return;
+  return call;
 }
 
 /** 只在已有真实调用的栈内读取身份，没有 ID 的嵌套辅助不得借用外层身份。 */

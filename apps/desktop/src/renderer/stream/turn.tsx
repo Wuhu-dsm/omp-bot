@@ -1,4 +1,4 @@
-import { Fragment, memo, useId, useMemo, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight, CircleAlert, GitFork, ListChecks, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { generationRate, type Answer, type Chat, type Turn } from '../model';
 import { useWorkbench } from '../store';
@@ -75,6 +75,7 @@ interface Props {
   /** 会话工作目录，用于规范化相对文件路径。 */ cwd?: string;
   /** 数据层提供的整轮投影。 */ turn: Turn;
   /** 实时投影中有等待交互。 */ pending: boolean;
+  /** 实时缓存保活进行中（仅尾轮活跃态呈现，不写入历史）。 */ warming?: boolean;
   /** 是否为时间线最新的一轮。 */ latest: boolean;
   /** 虚拟行卸载不重置本轮手动操作。 */ memory: TurnViewState;
   /** 是否能打开新的历史编辑。 */ editable: boolean;
@@ -86,12 +87,32 @@ interface Props {
 
 /** 同一轮的正文、工具和结算共用原位时间线。 */
 export const TurnView = memo(function TurnView({
-  chatId, cwd = '', turn, pending, latest, memory, editable, editing, editReady, editSubmitting, preserveReadPosition,
+  chatId, cwd = '', turn, pending, warming, latest, memory, editable, editing, editReady, editSubmitting, preserveReadPosition,
 }: Props) {
   const [historyChoice, setHistory] = useState(memory.historyOpen);
   const flowId = useId();
   const ended = turn.ended;
   const finished = ended !== undefined;
+  const locatedInTurn = useWorkbench(s => {
+    const target = s.chats.find(c => c.id === chatId)?.locatedCall;
+    if (!target || !finished) return 0;
+    const hit = turn.blocks.some(b => b.kind === 'tool' && (
+      b.tool.id === target.id ||
+      (target.parentId && b.tool.id === target.parentId) ||
+      b.tool.nested?.some(child => child.id === target.id)
+    ));
+    return hit ? target.seq : 0;
+  });
+  const prevLocated = useRef(locatedInTurn);
+  useEffect(() => {
+    if (locatedInTurn <= prevLocated.current) {
+      prevLocated.current = locatedInTurn;
+      return;
+    }
+    prevLocated.current = locatedInTurn;
+    memory.historyOpen = true;
+    setHistory(true);
+  }, [locatedInTurn, memory]);
   const parts = useMemo(() => segments(turn.blocks), [turn.blocks]);
   const names = useMemo(() => shortNames(turn.blocks), [turn.blocks]);
   // 整轮结束后默认收起全部过程内容，仅在用户主动展开时显示。
@@ -160,7 +181,7 @@ export const TurnView = memo(function TurnView({
           return <Fragment key={`group:${part.id}`}>
             {(!finished || history) && <ToolGroup chatId={chatId} tools={part.tools} names={names}
               memory={memory} live={!finished} active={active} preserveReadPosition={preserveReadPosition}
-              progress={active ? turn.progress : undefined} pending={active && pending} />}
+              progress={active ? turn.progress : undefined} pending={active && pending} warming={active && warming} />}
             {part.image && <GeneratedImage key={part.image.id} chatId={chatId} tool={part.image}
               finished={finished} stopped={turn.error === '已停止'} />}
           </Fragment>;
@@ -187,10 +208,18 @@ export const TurnView = memo(function TurnView({
             <UserMessage turnId={turn.id} blockIndex={index} text={block.text}
               editable={editable && Boolean(block.userEntry)} draft={editing?.blockIndex === index ? editing.text : undefined}
               ready={editReady} submitting={editSubmitting} /></Fragment>;
+          case 'compaction': {
+            const label = block.tokensBefore !== undefined
+              ? `已自动压缩上下文（压缩前 ${number.format(block.tokensBefore)} 词元）`
+              : '已自动压缩上下文';
+            return <div key={index} className="stream-compaction" data-compaction="" role="separator" aria-label={label}>
+              <span>{label}</span>
+            </div>;
+          }
         }
       })}
       {prompt && <ToolGroup chatId={chatId} tools={[]} names={names} memory={memory} live
-        active progress={turn.progress} pending={pending} />}
+        active progress={turn.progress} pending={pending} warming={warming} />}
     </div>
     {turn.error && <p className="stream-error" role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
     {turnDiff && turnDiff.files.length > 0 && <TurnDiffCard turnId={turn.id} review={turnDiff} memory={memory} />}

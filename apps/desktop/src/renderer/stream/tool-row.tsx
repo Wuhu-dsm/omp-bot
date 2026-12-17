@@ -1,11 +1,13 @@
-/** 分组只管理显隐，每个工具保留独立的详情与预览入口。 */
-import { memo, useEffect, useId, useState } from 'react';
+/** 分组只管理显隐，每个工具保留独立的详情与预览入口，嵌套子工具直接复用同一组件。 */
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Braces, Check, ChevronRight, CircleAlert, FilePenLine, FilePlus2, FolderSearch, ImageIcon, MessageSquare, Search,
   Terminal as TerminalIcon, Wrench,
 } from 'lucide-react';
-import type { Tool } from '../model';
+import { useShallow } from 'zustand/react/shallow';
+import type { Chat, Tool } from '../model';
 import { useWorkbench } from '../store';
+import { isBlockingRequest } from '../runtime/attention';
 import { CopyButton } from '../components/markdown/copy';
 import { fileInfo, HighlightedText } from '../components/markdown/syntax';
 import { Tooltip } from '../components/ui';
@@ -17,6 +19,7 @@ import { ReadRow } from './read-row';
 import { ComputerRecord } from './computer-record';
 import { isSpecialized, SpecializedRecord } from './specialized';
 import { ToolTarget } from './tool-target';
+import { NestedTools } from './nested-tools';
 import './tool-row.css';
 
 interface Props {
@@ -27,6 +30,7 @@ interface Props {
   /** 工具详情的手动选择，保留在本轮。 */ disclosures: Map<string, boolean>;
   /** 与同一组内其他目标足以区分的短身份。 */ shortName?: string;
   /** 详情开合变更后通知所属工具组重新评估自动折叠。 */ onDisclosureChange?(toolId: string, open: boolean): void;
+  /** 本轮短名映射表，供嵌套子工具沿用同一消歧结果。 */ names?: Map<string, string>;
 }
 
 /** 根据工具名返回最左侧固定栏位使用的语义图标。 */
@@ -56,9 +60,10 @@ function CommandTime({ tool, running }: {
   return <time>{elapsed(tool.started, tool.ended ?? now)}</time>;
 }
 
-function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onDisclosureChange, info, status }: Props & {
+function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onDisclosureChange, info, status, badge }: Props & {
   /** 单次操作的安全摘要和原始详情。 */ info: ToolInfo;
   /** 当前记录的真实执行状况。 */ status: ToolRowStatus;
+  /** 待审批联动徽标，位于首行末尾避免嵌套按钮。 */ badge?: ReactNode;
 }) {
   const isFile = info.name === 'write' || info.name === 'edit';
   const shell = info.name === 'bash';
@@ -123,15 +128,19 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
       {unfinished && <span className="tool-exit">未完成</span>}
       {fileResult && <button type="button" className="desktop-file-result"
         aria-expanded={open} aria-controls={detailId} onClick={toggle}>{open ? '收起结果' : '查看结果'}</button>}
-    </div> : <button type="button" className="tool-summary" aria-expanded={open} aria-controls={detailId}
-      title={summaryVerb ? `${summaryVerb} ${info.detail}` : info.detail} onClick={toggle}>
-      {leadIcon}{summaryVerb && <span className="tool-verb">{summaryVerb}</span>}<span className="tool-title">{info.detail}</span>
-      <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />{activity}
-      {!running && <span className="tool-exit" aria-label={exit ? `${statusText}，${exit}` : statusText}>
-        {failed ? <CircleAlert size={15} aria-hidden="true" /> : !unfinished && <Check size={15} aria-hidden="true" />}
-        {exit && (failed || unfinished) ? `${statusText}，${exit}` : exit ?? statusText}
-      </span>}
-    </button>}
+      {badge}
+    </div> : <div className={badge ? 'tool-summary-line' : undefined}>
+      <button type="button" className="tool-summary" aria-expanded={open} aria-controls={detailId}
+        title={summaryVerb ? `${summaryVerb} ${info.detail}` : info.detail} onClick={toggle}>
+        {leadIcon}{summaryVerb && <span className="tool-verb">{summaryVerb}</span>}<span className="tool-title">{info.detail}</span>
+        <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />{activity}
+        {!running && <span className="tool-exit" aria-label={exit ? `${statusText}，${exit}` : statusText}>
+          {failed ? <CircleAlert size={15} aria-hidden="true" /> : !unfinished && <Check size={15} aria-hidden="true" />}
+          {exit && (failed || unfinished) ? `${statusText}，${exit}` : exit ?? statusText}
+        </span>}
+      </button>
+      {badge}
+    </div>}
     {canDisclose && <div className="tool-slide" id={detailId} inert={!open}>
       <div>{showContent && <div className="tool-detail tool-syntax">
         <div className="tool-toolbar">
@@ -150,28 +159,80 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
 }
 
 /** 只呈现画幅和调用状态，原始提示词和成图不复制到工具详情。 */
-function ImageRow({ tool, status }: {
+function ImageRow({ tool, status, badge }: {
   /** 生图调用。 */ tool: Tool;
   /** 实时或回看状态。 */ status: ToolRowStatus;
+  /** 待审批联动徽标。 */ badge?: ReactNode;
 }) {
   const size = arg(tool, 'aspect_ratio', 'image_size');
   const label = status === 'running' ? '画幅' : status === 'done' ? '图片生成完成' : status === 'error' ? '图片生成失败' : '图片生成未完成';
   return <div className="image-caption"><ImageIcon size={15} aria-hidden="true" />{label}
     {(size || status === 'running') && <span>{size || '默认'}</span>}
+    {badge}
   </div>;
+}
+
+/** 计算指定工具调用当前在停驻区中的审批联动状态。 */
+export function toolApprovalState(chat: Pick<Chat, 'requests' | 'activeRequestId'> | undefined, toolId: string): {
+  /** 匹配到的阻塞请求 ID。 */ pendingRequestId?: string;
+  /** 该请求是否正是停驻区当前聚焦卡片。 */ activeRequest: boolean;
+} {
+  const blocking = chat?.requests.filter(isBlockingRequest) ?? [];
+  const matched = blocking.find(req => req.request.meta?.toolCallId === toolId);
+  const currentId = (chat?.activeRequestId && blocking.some(req => req.requestId === chat.activeRequestId))
+    ? chat.activeRequestId : blocking[0]?.requestId;
+  return {
+    pendingRequestId: matched?.requestId,
+    activeRequest: Boolean(matched && currentId === matched.requestId),
+  };
 }
 
 /** 单次调用保留原位置，丢失终态的记录不会显示为成功或继续计时。 */
 export const ToolRow = memo(function ToolRow(props: Props) {
-  const { chatId, tool, live, visible, shortName } = props;
+  const { chatId, tool, live, visible, shortName, names, disclosures } = props;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [highlighted, setHighlighted] = useState(false);
+  const { pendingRequestId, activeRequest, locatedSeq } = useWorkbench(useShallow(state => {
+    const chat = state.chats.find(item => item.id === chatId);
+    return {
+      ...toolApprovalState(chat, tool.id),
+      locatedSeq: chat?.locatedCall?.id === tool.id ? chat.locatedCall.seq : 0,
+    };
+  }));
+
+  useEffect(() => {
+    if (!locatedSeq) return;
+    setHighlighted(true);
+    rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const timer = window.setTimeout(() => setHighlighted(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [locatedSeq]);
+
   const info = toolInfo(tool);
   const status: ToolRowStatus = info.state === 'running' ? live ? 'running' : 'unfinished' : info.state === 'error' ? 'error' : 'done';
-  return <div className="tool-row stream-fold" data-call={tool.id} data-tool={info.name}
-    data-state={status} aria-busy={status === 'running'} inert={!visible}>
-    {info.name === 'generate_image' ? <ImageRow tool={tool} status={status} />
-      : info.name === 'read' ? <ReadRow chatId={chatId} tool={tool} status={status} shortName={shortName} />
-      : isSpecialized(tool) ? <SpecializedRecord {...props} status={status} />
-      : <OperationRow {...props} info={info} status={status} />}
+  const badge = pendingRequestId ? (
+    <button type="button" className="tool-approval-pill" data-active={activeRequest ? '' : undefined}
+      data-approval-badge={tool.id} aria-label={activeRequest ? '当前正在审批此调用' : '切换到此调用的审批卡片'}
+      onClick={event => {
+        event.stopPropagation();
+        useWorkbench.getState().selectRequest(chatId, pendingRequestId);
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('#dockRequest form')?.focus({ preventScroll: true }));
+      }}>
+      {activeRequest ? '审批中' : '待审批'}
+    </button>
+  ) : undefined;
+
+  return <div ref={rowRef} className="tool-row stream-fold" data-call={tool.id} data-tool={info.name}
+    data-state={status} data-awaiting={pendingRequestId ? (activeRequest ? 'active' : 'pending') : undefined}
+    data-located={highlighted ? 'true' : undefined} aria-busy={status === 'running'} inert={!visible}>
+    {info.name === 'generate_image' ? <ImageRow tool={tool} status={status} badge={badge} />
+      : info.name === 'read' ? <ReadRow chatId={chatId} tool={tool} status={status} shortName={shortName} badge={badge} />
+      : isSpecialized(tool) ? <SpecializedRecord {...props} status={status} badge={badge} />
+      : <OperationRow {...props} info={info} status={status} badge={badge} />}
+    {tool.nested?.length ? <NestedTools chatId={chatId} parentId={tool.id} nested={tool.nested}
+      live={live} visible={visible} disclosures={disclosures}
+      renderChild={child => <ToolRow key={child.id} chatId={chatId} tool={child} visible={visible}
+        live={live} disclosures={disclosures} shortName={names?.get(child.id)} names={names} />} /> : null}
     {info.name === 'eval' && (tool.computer?.length || tool.evalImages?.length) ? <ComputerRecord {...props} /> : null}
   </div>;
 });

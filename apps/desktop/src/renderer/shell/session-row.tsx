@@ -89,10 +89,11 @@ export const SessionRow = memo(function SessionRow({ id, now, interactive, menuO
     };
   }));
   const manage = useWorkbench(s => s.manage);
+  const forkSession = useWorkbench(s => s.forkSession);
   const [hovered, setHovered] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const selected = useRef<'rename' | 'pin' | 'hide' | 'delete'>(undefined);
+  const selected = useRef<'rename' | 'pin' | 'fork' | 'hide' | 'delete'>(undefined);
   const row = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -156,7 +157,7 @@ export const SessionRow = memo(function SessionRow({ id, now, interactive, menuO
                 if (!action) return;
                 selected.current = undefined;
                 event.preventDefault();
-                if (action !== 'rename' && action !== 'delete') restoreRowFocus(action === 'pin' ? id : undefined);
+                if (action !== 'rename' && action !== 'delete' && action !== 'fork') restoreRowFocus(action === 'pin' ? id : undefined);
               }}>
               <DropdownMenu.Item className="m2-menu-item" data-act="rename" onSelect={() => {
                 selected.current = 'rename';
@@ -167,6 +168,12 @@ export const SessionRow = memo(function SessionRow({ id, now, interactive, menuO
                 manage(id, 'pin');
               }}>
                 <SessionIcon><path d="M5.5 2.5h5l-.8 3.6 2.1 2.2H4.2l2.1-2.2-.8-3.6ZM8 8.3v5.2" /></SessionIcon><span>{pinned ? '取消置顶' : '置顶此会话'}</span><span className="m2-menu-kbd">Alt+Shift+P</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item className="m2-menu-item" data-act="fork" onSelect={() => {
+                selected.current = 'fork';
+                void forkSession(id);
+              }}>
+                <SessionIcon><circle cx="5" cy="3.5" r="1.5" /><circle cx="11" cy="3.5" r="1.5" /><circle cx="5" cy="12.5" r="1.5" /><path d="M5 5v6M11 5c0 2.6-2 3.5-6 3.5" /></SessionIcon><span>创建分支</span>
               </DropdownMenu.Item>
               {(path || canSleep) && <DropdownMenu.Separator className="m2-menu-sep" />}
               {path && <DropdownMenu.Item className="m2-menu-item" data-act="copy" onSelect={() => {

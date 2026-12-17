@@ -12,6 +12,8 @@ import type {
   ServiceDirectory, ServiceItem, ServiceStopResult,
   SessionCancelJobResult,
   SessionCapabilitiesSnapshot,
+  SessionCloneBranchParams,
+  SessionCloneBranchResult,
   SessionInitParams,
   SessionJobInspectionResult,
   SessionJobsListResult,
@@ -282,6 +284,8 @@ export interface HostControlFacade {
   }>;
   /** 仅向既有实例发送，不唤醒或排入下一轮。 */
   controlSubagent(tabId: string, epoch: number, command: SubagentCommand): Promise<boolean>;
+  /** 在不中断当前流式运行的前提下，从已完成历史节点克隆独立分支。 */
+  cloneBranch(tabId: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult>;
   /** 查询指定 Tab 的实时会话状态。 */
   getSessionState(tabId: string): Promise<SessionStateSnapshot>;
   /** 查询指定 Tab 当前可用模型摘要列表。 */

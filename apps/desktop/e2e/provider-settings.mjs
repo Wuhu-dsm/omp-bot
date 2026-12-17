@@ -57,28 +57,47 @@ try {
   const { page } = session;
 
   await page.click('#openSettingsBtn');
-  await page.click('[data-page="customProviders"]');
-  await page.waitForSelector('.provider-settings');
+  assert.equal(await page.locator('[data-page="customProviders"]').count(), 0);
+  await page.click('[data-page="providers"]');
+  await page.waitForSelector('[data-provider-settings][data-provider-page="list"][aria-busy="false"]');
+  await page.waitForSelector('[data-provider-custom]');
+  await page.screenshot({ path: join(outDir, 'settings-providers-entry.png'), animations: 'disabled' });
+
+  // 点击顶部「自定义供应商」入口进入第一版面板，验证返回后再进入
+  await page.click('[data-provider-custom]');
+  await page.waitForSelector('[data-provider-page="custom"] [data-custom-provider-panel]');
+  await page.click('[data-provider-back]');
+  await page.waitForSelector('[data-provider-page="list"]');
+  assert.ok(await page.locator('[data-provider-custom]').evaluate(el => el === document.activeElement));
+
+  await page.click('[data-provider-custom]');
+  await page.waitForSelector('[data-provider-page="custom"] [data-custom-provider-panel]');
 
   // 确认 workbuddy 已列出且不泄露明文密钥
-  const bodyText = await page.locator('.provider-settings').innerText();
+  const bodyText = await page.locator('[data-custom-provider-panel]').innerText();
   assert.ok(bodyText.includes('workbuddy'));
   assert.ok(!bodyText.includes('wb-e2e-secret-9999'));
   assert.ok(bodyText.includes('cn:DeepSeek-v4.1-flash'));
+  await page.screenshot({ path: join(outDir, 'settings-custom-providers.png'), animations: 'disabled' });
 
   // 新增自定义供应商（openai-responses）并拉取导入模型
-  await page.click('.provider-tab.is-new');
+  await page.click('.custom-provider-tab.is-new');
   await page.fill('input[placeholder="例如 custom-openai"]', 'custom-oa');
   await page.fill('input[placeholder="https://api.openai.com/v1"]', mockBase);
-  await page.click('.provider-formats label:has-text("OpenAI Responses")');
+  await page.click('.custom-provider-formats label:has-text("OpenAI Responses")');
   await page.fill('input[type="password"]', 'sk-custom-e2e-1234');
   await page.click('button:has-text("拉取模型列表")');
-  await page.waitForSelector('.provider-fetched');
+  await page.waitForSelector('.custom-provider-fetched');
   await page.click('button:has-text("导入所选")');
   await page.click('button:has-text("保存配置")');
-  await page.waitForSelector('.provider-status.is-ok');
 
-  await page.screenshot({ path: join(outDir, 'settings-providers.png'), animations: 'disabled' });
+  // 配置完成后自动回到刚刚的「供应商」列表页并展示保存提示
+  await page.waitForSelector('[data-provider-page="list"]');
+  await page.waitForSelector('.provider-notices');
+  await page.waitForSelector('[data-provider-settings][data-provider-page="list"][aria-busy="false"]');
+  const noticeText = await page.locator('.provider-notices').innerText();
+  assert.ok(noticeText.includes('已保存供应商配置'));
+  await page.screenshot({ path: join(outDir, 'settings-providers-after-save.png'), animations: 'disabled' });
 
   // 验证 models.yml 已写入
   const savedYml = await readFile(join(agent, 'models.yml'), 'utf8');

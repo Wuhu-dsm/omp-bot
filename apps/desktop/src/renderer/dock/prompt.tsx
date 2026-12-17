@@ -1,7 +1,7 @@
 /** 编号审批与问卷共用一张停驻卡；题号和编辑内容随来源请求保存。 */
-import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleHelp, CornerDownLeft, Mic, SquareTerminal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleHelp, CornerDownLeft, Mic, ShieldAlert, SquareTerminal, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { message } from '../components/ui';
 import type { Request } from '../model';
 import { chosenValues, initialDraft, promptReply } from './answers';
@@ -14,14 +14,28 @@ interface PromptProps {
   /** 来源请求完整身份。 */ request: Request;
   /** 已校验的展示和回传结构。 */ prompt: Prompt;
   /** 等待发送回执时禁用交互。 */ busy: boolean;
-  /** 仅回传当前队首。 */ reply: Reply;
+  /** 回传当前选中请求。 */ reply: Reply;
+  /** 停驻卡顶部的并发切换与来源栏插槽。 */ headerSlot?: ReactNode;
+  /** 草稿相对初始值发生修改时通知外层标记脏态。 */ onDirtyChange?(dirty: boolean): void;
+}
+
+/** 判定当前问卷/审批草稿是否已被用户改动，供多请求页签显示圆点提示。 */
+function isDraftModified(prompt: Prompt, draft: PromptDraft): boolean {
+  const baseline = initialDraft(prompt);
+  if (draft.page !== baseline.page) return true;
+  return draft.answers.some((item, index) => {
+    const init = baseline.answers[index]!;
+    return item.custom !== init.custom || item.skipped !== init.skipped || item.text.trim() !== init.text ||
+      item.selected.length !== init.selected.length || item.selected.some((value, i) => value !== init.selected[i]);
+  });
 }
 
 /** 逐题显示答案，最后一页才向 Worker 回传整个问卷。 */
-export function PromptCard({ request, prompt, busy, reply }: PromptProps) {
+export function PromptCard({ request, prompt, busy, reply, headerSlot, onDirtyChange }: PromptProps) {
   const [draft, setDraft] = useState(() => saved.get(request) ?? initialDraft(prompt));
   const { page, folded } = draft;
   const { questions, approval } = prompt;
+  const fallbackInfo = prompt.kind === 'usage_fallback' ? prompt.usageFallback : undefined;
   const question = questions[page]!;
   const answer = draft.answers[page]!;
   const pages = questions.length;
@@ -39,6 +53,7 @@ export function PromptCard({ request, prompt, busy, reply }: PromptProps) {
   const update = (next: PromptDraft) => {
     saved.set(request, next);
     setDraft(next);
+    onDirtyChange?.(isDraftModified(prompt, next));
   };
   const replaced = (selection: Selection) => draft.answers.map((item, index) => index === page ? selection : item);
 
@@ -192,10 +207,11 @@ export function PromptCard({ request, prompt, busy, reply }: PromptProps) {
   const inList = question.options.map((label, index) => index === custom ? null : row(label, index));
   const tail = write ?? inList.pop();
   return <form ref={card} className={`qa-card${folded ? ' is-folded' : ''}`} tabIndex={-1}
-    data-prompt={approval ? 'approval' : 'ask'} data-pages={pages} aria-busy={busy}
+    data-prompt={fallbackInfo ? 'usage_fallback' : approval ? 'approval' : 'ask'} data-pages={pages} aria-busy={busy}
     aria-labelledby="dockTitle" autoComplete="off" onKeyDown={keyboard} onSubmit={(event) => { event.preventDefault(); finish(); }}>
+    {headerSlot}
     <header className="qa-head">
-      <span className="qa-symbol">{approval ? <SquareTerminal size={17} aria-hidden="true" /> : <CircleHelp size={17} aria-hidden="true" />}</span>
+      <span className="qa-symbol">{fallbackInfo ? <ShieldAlert size={17} aria-hidden="true" /> : approval ? <SquareTerminal size={17} aria-hidden="true" /> : <CircleHelp size={17} aria-hidden="true" />}</span>
       <div className="qa-heading"><h3 id="dockTitle" title={question.title}>{question.title}</h3>
         {question.multi && <span className="qa-tag">多选</span>}
         {answer.skipped && <span className="qa-tag qa-skipped">已跳过</span>}
@@ -215,6 +231,13 @@ export function PromptCard({ request, prompt, busy, reply }: PromptProps) {
     </header>
     {!folded && <>
       <div className="qa-window"><div className="qa-scroll" ref={scroll} role="group" aria-labelledby="dockTitle">
+        {fallbackInfo && <div className="qa-info-box" data-usage-fallback="">
+          <p className="qa-info-reason">{fallbackInfo.reason}</p>
+          <dl className="qa-info-models">
+            <div><dt>当前模型</dt><dd><code>{fallbackInfo.currentModel}</code></dd></div>
+            <div><dt>备用模型</dt><dd><code>{fallbackInfo.fallbackModel}</code></dd></div>
+          </dl>
+        </div>}
         {prompt.command && <Command command={prompt.command} cwd={prompt.cwd} />}
         {prompt.message && prompt.message !== prompt.command && (approval && prompt.method === 'select'
           ? <code className="qa-message qa-code">{prompt.message}</code>

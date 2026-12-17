@@ -90,13 +90,16 @@ function keyboard(event: KeyboardEvent, closeMenu: () => void) {
 function Statusbar() {
   const key = useWorkbench(s => s.prefs.sendKey);
   const mode = useWorkbench(s => s.prefs.mode);
+  const warming = useWorkbench(s => Boolean(s.active && s.chats.find(c => c.id === s.active)?.warming));
   const choices = useRef<HTMLDivElement>(null);
   return <footer className="m2-statusbar" id="statusBar" aria-label="全局状态栏" onContextMenu={event => {
     if (!choices.current || (event.target as Element).closest('[popover]')) return;
     event.preventDefault();
     choices.current.showPopover();
   }}>
-    <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} /></div>
+    <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} />
+      {warming && <span className="m2-sb-warming" data-sb-warming="" role="status">保活上下文缓存</span>}
+    </div>
     <div className="m2-sb-right">
       <button type="button" className="m2-sb-item" id="sbSendModeBtn" title="点击调整发送快捷键与运行中模式" onClick={() => show('sendKey')}>
         <span id="sbSendModeText">{key === 'ctrl_enter' ? 'Ctrl+Enter' : 'Enter'} 发送 · {mode === 'steer' ? '插话模式' : '排队模式'}</span>

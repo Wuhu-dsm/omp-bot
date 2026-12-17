@@ -14,6 +14,8 @@ export interface Question {
 export interface Prompt {
   /** 来源方法决定回传值类型。 */ method: 'confirm' | 'select' | 'form';
   /** 区分授权与普通提问。 */ approval: boolean;
+  /** 来源语义分类（如普通审批、提问或额度回退确认）。 */ kind?: NonNullable<Request['request']['meta']>['kind'];
+  /** 额度预留回退结构化摘要。 */ usageFallback?: NonNullable<Request['request']['meta']>['usageFallback'];
   /** 只能由来源通过元数据声明批准范围。 */ scopes?: Scope[];
   /** 仅明确拒绝时随原始选项回传说明。 */ alternative: boolean;
   /** 用于对照重复授权范围的可见目标。 */ target?: string;
@@ -66,8 +68,10 @@ export function parsePrompt(request: Request['request']): Prompt | undefined {
   const message = meta?.delegation ? delegationMessage(meta.delegation) : request.message;
   const command = typeof meta?.command === 'string' ? meta.command : undefined;
   const cwd = typeof meta?.cwd === 'string' ? meta.cwd : undefined;
+  const kind = meta?.kind;
+  const usageFallback = meta?.usageFallback;
   if (method === 'confirm') return {
-    method, approval: true, scopes: ['once', 'deny'], alternative: false, command, cwd, message,
+    method, approval: true, kind, usageFallback, scopes: ['once', 'deny'], alternative: false, command, cwd, message,
     questions: [{ title: request.title || '确认操作', options: ['仅允许这一次', '拒绝'] }],
   };
   if (method === 'select') {
@@ -76,7 +80,7 @@ export function parsePrompt(request: Request['request']): Prompt | undefined {
     const scopes = Array.isArray(raw) && raw.length === options.length && raw.every((scope: unknown): scope is Scope =>
       scope === 'once' || scope === 'session' || scope === 'always' || scope === 'deny') ? raw as Scope[] : undefined;
     const approval = meta?.approval === true || scopes !== undefined;
-    return { method, approval, scopes, command, cwd, message,
+    return { method, approval, kind, usageFallback, scopes, command, cwd, message,
       target: typeof meta?.target === 'string' ? meta.target : command,
       alternative: meta?.alternative === true && Boolean(scopes?.includes('deny')),
       questions: [{ title: request.title || (approval ? '确认操作' : '请选择答案'), options,
@@ -86,7 +90,7 @@ export function parsePrompt(request: Request['request']): Prompt | undefined {
   }
   const questions = meta?.questions;
   if (method === 'form' && Array.isArray(questions) && questions.length && questions.every(isQuestion)) {
-    return { method, approval: false, alternative: false, questions };
+    return { method, approval: false, kind, usageFallback, alternative: false, questions };
   }
 }
 

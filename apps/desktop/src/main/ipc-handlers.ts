@@ -272,6 +272,13 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       },
       abortSession: async id => { preparing.delete(id); await host.abortSession(id); },
       controlSubagent: (id, epoch, command) => host.controlSubagent(id, epoch, command),
+      cloneBranch: async (id, epoch, params) => {
+        const tab = host.listTabs().find(item => item.tabId === id);
+        if (!tab) throw new Error('未找到目标会话');
+        const result = await host.cloneBranch(id, epoch, params);
+        sessions.set(result.sessionPath, { cwd: tab.cwd, sessionId: result.sessionId });
+        return result;
+      },
       listSessionJobs: (id, display) => host.listSessionJobs(id, { display }),
       inspectSessionJob: ref => host.inspectSessionJob(ref),
       cancelSessionJob: ref => host.cancelSessionJob(ref),
@@ -290,13 +297,13 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       list: async () => listProviders(agentDir),
       save: async input => {
         const list = await saveProvider(agentDir, input);
-        await host.invalidateModels();
+        await providers.invalidate();
         const catalog = await providers.models({ cwd: process.cwd() });
         return { providers: list, models: catalog.models };
       },
       remove: async id => {
         const list = await removeProvider(agentDir, id);
-        await host.invalidateModels();
+        await providers.invalidate();
         const catalog = await providers.models({ cwd: process.cwd() });
         return { providers: list, models: catalog.models };
       },

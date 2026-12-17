@@ -9,6 +9,9 @@ export const LOCKED_OMP_VERSION = "19.7.1";
 /** 独立协商的改发能力；旧内核不会识别编辑目标，不能按普通提示词投递。 */
 export const PROMPT_EDIT_CAPABILITY = "session.prompt.edit";
 
+/** 独立协商的活会话非破坏性分支能力；旧内核缺少时不得中断在途运行。 */
+export const CLONE_BRANCH_CAPABILITY = "session.clone_branch";
+
 /** M1 既有稳定命令能力清单。 */
 export const M1_WORKER_CAPABILITIES = [
   "ping",

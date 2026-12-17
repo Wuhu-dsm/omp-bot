@@ -261,7 +261,8 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
             style={{ top: item.start }}>
             <TurnView chatId={chat.id} cwd={chat.cwd} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
               editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running} preserveReadPosition={preserveReadPosition}
-              pending={item.index === turns.length - 1 && chat.requests.length > 0} latest={item.index === turns.length - 1} />
+              pending={item.index === turns.length - 1 && chat.requests.length > 0}
+              warming={item.index === turns.length - 1 && Boolean(chat.warming)} latest={item.index === turns.length - 1} />
           </div>;
         })}
       </div> : <p className="desktop-stream-empty">{chat.turns ? '还没有消息' : '正在读取对话…'}</p>}
