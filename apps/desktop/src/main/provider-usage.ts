@@ -149,8 +149,32 @@ export function createProviderUsage(
       .finally(() => { view.foreground = undefined; });
   };
 
+  function patchPreferred(provider: ProviderUsage, id: string, credentialId: number | null): ProviderUsage {
+    if (provider.id !== id) return provider;
+    return {
+      ...provider,
+      accounts: provider.accounts.map(account => {
+        if (account.credentialId === undefined) return account;
+        const { preferred: _old, ...rest } = account;
+        return credentialId !== null && account.credentialId === credentialId ? { ...rest, preferred: true } : rest;
+      }),
+    };
+  }
+
   return {
     query,
+    /** 优先账号变更后原地同步缓存快照中的优先标记，避免关闭自动刷新或冷却期丢失已读额度。 */
+    setPreferred(id: string, credentialId: number | null) {
+      if (!current) return;
+      const existing = current.lastGood.get(id);
+      if (existing) current.lastGood.set(id, patchPreferred(existing, id, credentialId));
+      if (current.stopped) {
+        current.stopped = {
+          ...current.stopped,
+          providers: current.stopped.providers.map(item => patchPreferred(item, id, credentialId)),
+        };
+      }
+    },
     /** 凭据、插件或模型配置变化后，旧快照和在途答复均不得发布。 */
     invalidate(cwd?: string) {
       if (cwd === undefined || current?.cwd === cwd) {

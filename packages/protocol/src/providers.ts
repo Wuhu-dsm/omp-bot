@@ -26,6 +26,9 @@ export interface ProviderAccount {
   /** SDK 的凭据标识。 */ credentialId: number;
   /** 已脱敏的名称。 */ label: string;
   /** 支持尝试远端注销。 */ remote: boolean;
+  /** 已解析的套餐名称（脱敏）。 */ plan?: string;
+  /** 当前是否为该供应商的全局默认优先账号。 */ preferred?: boolean;
+  /** 该账号是否支持在多账号下设为全局优先。 */ switchable?: boolean;
 }
 export interface ProviderModel {
   /** 原生模型标识。 */ id: string;
@@ -101,7 +104,10 @@ export interface ProviderUsage {
   /** 本地品牌标识、图标名或 PNG 缩略图。 */ icon?: string;
   /** 该供应商已报告用量的账号。 */
   accounts: {
+    /** 匹配到的本地受管凭据编号，仅用于触发切换。 */ credentialId?: number;
     /** 脱敏展示名称。 */ label: string;
+    /** 当前是否为该供应商的全局默认优先账号。 */ preferred?: boolean;
+    /** 该账号是否支持直接在此切换为全局优先。 */ switchable?: boolean;
     /** 原生报告时间，Unix 毫秒。 */ updatedAt: number;
     /** 全部原生额度。 */ limits: ProviderUsageLimit[];
     /** 原生保存的重置次数，仅展示；不包含兑换标识。 */
@@ -132,6 +138,8 @@ export interface ProviderApi {
   /** 使用当前原生链接。 */ link(operation: string, action: 'open' | 'copy'): Promise<void>;
   /** 终止本次交互。 */ cancel(operation: string): Promise<void>;
   /** 按凭据编号移除。 */ logout(scope: ProviderScope, id: string, credentialId: number, remote: boolean): Promise<ProviderLogout>;
+  /** 设置或取消该供应商的全局默认优先账号（传 null 恢复自动排序）。 */
+  prefer(scope: ProviderScope, id: string, credentialId: number | null): Promise<void>;
   /** 主进程确认候选文件后变更信任。 */ trust(scope: ProviderScope, path: string, enabled: boolean): Promise<ProviderCatalog>;
   /** 释放配置进程。 */ close(scope: ProviderScope): Promise<void>;
   /** 同配置目录发生变更。 */ onChange(cb: (version: number) => void): () => void;

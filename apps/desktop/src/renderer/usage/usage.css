@@ -58,6 +58,7 @@
 .quota-tabs button { flex: 1; justify-content: center; padding: 3px; color: var(--ink-secondary); }
 .quota-tabs button[aria-pressed=true] { background: var(--surface-selected); color: var(--ink-primary); font-weight: 500; }
 .quota-panel p { color: var(--ink-secondary); margin: 0 16px 12px; }
+.quota-panel p.quota-error { color: var(--status-error); }
 .quota-list { overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--border-hairline); padding: 6px; }
 .quota-provider .provider-avatar { width: 20px; height: 20px; }
 .quota-provider :is(.quota-summary, h3) { padding: 10px 12px; width: 100%; text-align: start; }
@@ -76,8 +77,37 @@
 .quota-meter i { display: block; height: 100%; background: var(--status-success); border-radius: inherit; }
 .quota-summary .quota-meter { width: 40px; flex: none; }
 .quota-account { margin: 0 8px 10px; padding: 11px 13px; border-radius: var(--radius-lg); border: 1px solid var(--border-control); overflow-wrap: anywhere; }
-.quota-account-name { justify-content: space-between; }
-.quota-account-name strong { font-weight: 500; }
+.quota-account[data-preferred=true] { border-color: color-mix(in srgb, var(--quota-accent, #2c73c9) 36%, var(--border-control)); }
+[data-theme=dark] .quota-panel { --quota-accent: #80b4ff; }
+.quota-account-name { justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.quota-account-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.quota-account-title strong { font-weight: 500; }
+.quota-account-meta { display: flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
+.quota-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--quota-accent, #2c73c9);
+  background: color-mix(in srgb, var(--quota-accent, #2c73c9) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--quota-accent, #2c73c9) 26%, transparent);
+}
+.quota-panel .quota-switch {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--ink-primary);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.quota-panel .quota-switch-subtle { color: var(--ink-secondary); border-color: var(--border-hairline); }
+.quota-panel .quota-switch:disabled { opacity: .55; cursor: default; }
 .quota-limit { margin-top: 12px; }
 .quota-limit > div { flex-wrap: wrap; row-gap: 3px; }
 .quota-limit b { margin-inline-start: auto; }

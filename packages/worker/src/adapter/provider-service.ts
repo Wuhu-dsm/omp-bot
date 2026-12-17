@@ -8,6 +8,7 @@ import { providerDirectory, providerDetail } from './provider-directory.ts';
 import { providerExtensions, registerProviderExtensions } from './provider-extensions.ts';
 import { applyProviderIcons } from './provider-icons.ts';
 import { ProviderLoginFlow, logoutProvider } from './provider-login.ts';
+import { setPreferredProviderAccount } from './provider-priority.ts';
 
 /** 遵循 SDK 的环境配置档和目录优先级。 */
 export function desktopAgentDir() {
@@ -17,6 +18,7 @@ export function desktopAgentDir() {
 /** 仅挂接独立配置管道。操作 ID 不复用，回答不进入会话事件。 */
 export class ProviderService {
   private registry?: ModelRegistry;
+  private settings?: Settings;
   private active?: { operation: string; flow: ProviderLoginFlow };
   private readonly targets = new Set<string>();
   private readonly logins = new Set<string>();
@@ -38,6 +40,7 @@ export class ProviderService {
     if (this.registry) throw new Error('配置已加载');
     const { agentDir, cwd } = this;
     const settings = await Settings.loadReadOnly({ agentDir, cwd });
+    this.settings = settings;
     const registry = await createDesktopModelRegistry(settings, agentDir, false);
     this.registry = registry;
     const files = await providerExtensions(cwd, agentDir, settings);
@@ -77,16 +80,37 @@ export class ProviderService {
         (id !== undefined && typeof id !== 'string')) throw new Error('无效配置');
       return this.load(paths, command === 'providers.refresh', id);
     }
+    if (command === 'providers.prefer') {
+      if (this.active || typeof id !== 'string' || !id || (credentialId !== null && typeof credentialId !== 'number')) {
+        throw new Error('无效的优先账号参数');
+      }
+      if (this.registry) {
+        if (!this.targets.has(id)) throw new Error('未知的供应商');
+        await setPreferredProviderAccount(this.registry.authStorage, this.agentDir, this.cwd, id, credentialId);
+        this.settings = await Settings.loadReadOnly({ agentDir: this.agentDir, cwd: this.cwd });
+        return { ok: true };
+      }
+      const settings = await Settings.loadReadOnly({ agentDir: this.agentDir, cwd: this.cwd });
+      const transient = await createDesktopModelRegistry(settings, this.agentDir, false);
+      try {
+        await setPreferredProviderAccount(transient.authStorage, this.agentDir, this.cwd, id, credentialId);
+        return { ok: true };
+      } finally {
+        transient.authStorage.close();
+      }
+    }
     const registry = this.registry;
     if (!registry) throw new Error('尚未读取配置');
     if (command === 'providers.detail' && typeof id === 'string' && this.targets.has(id)) {
-      const detail = await providerDetail(registry, id);
+      const detail = await providerDetail(registry, id, this.settings);
       if (this.failed === id || this.failed === '*') detail.state = 'failed';
       return detail;
     }
     if (command === 'providers.logout' && !this.active && typeof id === 'string' && this.targets.has(id)
       && typeof credentialId === 'number' && typeof remote === 'boolean') {
-      return logoutProvider(registry, id, credentialId, remote);
+      const result = await logoutProvider(registry, id, credentialId, remote, this.agentDir, this.cwd);
+      this.settings = await Settings.loadReadOnly({ agentDir: this.agentDir, cwd: this.cwd });
+      return result;
     }
     if (typeof operation !== 'string' || !operation) throw new Error('未指定操作');
     if (command === 'providers.login') {

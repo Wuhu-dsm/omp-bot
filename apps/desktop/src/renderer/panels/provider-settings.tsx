@@ -298,6 +298,8 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
           else enter({ page: 'methods', title: '选择登录方式', ids: accountMethods.map(entry => entry.id), adding: true }, 'add-account');
         }} busy={busy} pending={account} select={pickAccount} logout={({ credentialId }, remote) => {
           void directory.logout(accountId, credentialId, remote).then(ok => { if (ok) pickAccount(); });
+        }} prefer={(credentialId, label) => {
+          void directory.prefer(accountId, credentialId, label);
         }} />}
     </div>
   </section>;

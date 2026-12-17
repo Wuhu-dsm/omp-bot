@@ -76,6 +76,7 @@ const desktop: Desktop = {
     link: (operation, action) => call('providers:link', operation, action),
     cancel: operation => call('providers:cancel', operation),
     logout: (scope, id, credentialId, remote) => call('providers:logout', scope, id, credentialId, remote),
+    prefer: (scope, id, credentialId) => call('providers:prefer', scope, id, credentialId),
     trust: (scope, path, enabled) => call('providers:trust', scope, path, enabled),
     close: scope => call('providers:close', scope),
     onChange: cb => listen('providers:change', cb),
