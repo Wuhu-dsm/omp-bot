@@ -15,7 +15,7 @@ export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
 export type Setting = 'providers' | 'modelCatalog' | 'usageStats'
   | 'agents' | 'models' | 'computer'
-  | 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
+  | 'general' | 'theme' | 'background' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {
   /** 目录名。 */ name: string;
   /** 完整路径，未选项目为空。 */ cwd: string;
@@ -252,7 +252,7 @@ export interface Workbench {
   /** 切换右侧概览面板显隐。 */ toggleOverview(): void;
   /** 显式设置右侧概览面板显隐。 */ setOverviewOpen(open: boolean): void;
   /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences,
-    'theme' | 'mode' | 'sendKey' | 'hiddenUsageProviders' | 'hideTodayToken' | 'computer'>>): void;
+    'theme' | 'background' | 'mode' | 'sendKey' | 'hiddenUsageProviders' | 'hideTodayToken' | 'computer'>>): void;
   /** 供应商变更后同步模型目录与当前草稿引用。 */ applyModels(models: ModelSummary[]): void;
   /** 会话操作；返回操作是否成功。 */ manage(id: string, action: 'pin' | 'rename' | 'sleep' | 'hide' | 'delete', title?: string): Promise<boolean>;
   /** 更新当前草稿的非模型字段。 */ edit(patch: Partial<Omit<Draft, 'model'>>): void;

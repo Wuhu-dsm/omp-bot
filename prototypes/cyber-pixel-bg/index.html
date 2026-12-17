@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>omp-bot · 像素背景七方案双主题裁决台</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./workbench.css" />
+  </head>
+  <body>
+    <canvas id="pixelStage" aria-label="赛博霓虹像素背景画布"></canvas>
+    <div id="workbenchPreview"></div>
+
+    <header class="top-hud">
+      <section class="scene-badge" aria-live="polite">
+        <div class="scene-kicker"><i class="dot"></i><span id="sceneKicker"></span></div>
+        <h1 class="scene-title" id="sceneTitle"></h1>
+        <p class="scene-desc" id="sceneDesc"></p>
+      </section>
+
+      <aside class="perf-badge" aria-label="实时性能遥测">
+        <div class="perf-item">
+          <span class="perf-label">帧率</span>
+          <span class="perf-val cyan" id="metricFps">30 fps</span>
+        </div>
+        <div class="perf-item">
+          <span class="perf-label">单帧绘制</span>
+          <span class="perf-val good" id="metricMs">0.80 ms</span>
+        </div>
+        <div class="perf-item">
+          <span class="perf-label">像素缓冲</span>
+          <span class="perf-val" id="metricRes">426×266</span>
+        </div>
+        <div class="perf-item">
+          <span class="perf-label">较月面省像素</span>
+          <span class="perf-val good" id="metricSaved">-98.0%</span>
+        </div>
+        <div class="perf-item">
+          <span class="perf-label">估算显存</span>
+          <span class="perf-val" id="metricMem">~2.0 MB</span>
+        </div>
+      </aside>
+    </header>
+
+    <section class="tune-panel" id="tunePanel" hidden aria-label="渲染参数调节">
+      <div class="tune-head">
+        <span>像素引擎与光污染调校</span>
+      </div>
+      <div class="tune-row">
+        <span>像素粒度</span>
+        <div class="chip-row">
+          <button class="chip-btn" data-px="2">2px</button>
+          <button class="chip-btn" data-px="3" aria-pressed="true">3px</button>
+          <button class="chip-btn" data-px="4">4px</button>
+        </div>
+      </div>
+      <div class="tune-row">
+        <span>帧率上限</span>
+        <div class="chip-row">
+          <button class="chip-btn" data-fps="24">24</button>
+          <button class="chip-btn" data-fps="30" aria-pressed="true">30</button>
+          <button class="chip-btn" data-fps="60">60</button>
+        </div>
+      </div>
+      <label class="tune-row">
+        <span>光污染强度</span>
+        <input type="range" id="bloomSlider" min="50" max="150" value="105" />
+        <output id="bloomOut">105%</output>
+      </label>
+      <label class="tune-row">
+        <span>复古微扫描线</span>
+        <input type="checkbox" id="scanlinesCheck" checked />
+      </label>
+    </section>
+
+    <nav class="dock-wrap" aria-label="方案裁决控制栏">
+      <div class="interact-hint" id="interactHint"></div>
+      <div class="control-bar">
+        <div class="seg-group" role="group" aria-label="赛博霓虹系方案">
+          <span class="group-tag">赛博</span>
+          <button class="ctl-btn" data-scene="kowloon" aria-pressed="true"><kbd>1</kbd>九龙雨夜</button>
+          <button class="ctl-btn" data-scene="synthwave"><kbd>2</kbd>合成波</button>
+          <button class="ctl-btn" data-scene="matrix"><kbd>3</kbd>量子电路</button>
+        </div>
+        <span class="sep"></span>
+        <div class="seg-group" role="group" aria-label="任天堂像素系方案">
+          <span class="group-tag">任天堂</span>
+          <button class="ctl-btn" data-scene="kingdom"><kbd>4</kbd>蘑菇</button>
+          <button class="ctl-btn" data-scene="hyrule"><kbd>5</kbd>海拉鲁</button>
+          <button class="ctl-btn" data-scene="gameboy"><kbd>6</kbd>掌机</button>
+        </div>
+        <span class="sep"></span>
+        <div class="seg-group" role="group" aria-label="GTA 6 罪恶都市主题">
+          <span class="group-tag">GTA6</span>
+          <button class="ctl-btn" data-scene="vice"><kbd>7</kbd>罪恶海滨</button>
+        </div>
+        <span class="sep"></span>
+        <button class="ctl-btn" id="themeToggleBtn" aria-pressed="false" title="切换深浅色主题（T）"><kbd>T</kbd>深色</button>
+        <span class="sep"></span>
+        <div class="seg-group" role="group" aria-label="工作台视图叠加">
+          <button class="ctl-btn" data-overlay-mode="none" aria-pressed="true">全景</button>
+          <button class="ctl-btn" data-overlay-mode="hero">欢迎</button>
+          <button class="ctl-btn" data-overlay-mode="chat">对话</button>
+        </div>
+        <span class="sep"></span>
+        <div class="seg-group" role="group" aria-label="任务运行态预览">
+          <button class="ctl-btn" data-run="idle" aria-pressed="true">空闲</button>
+          <button class="ctl-btn" data-run="running">运行</button>
+          <button class="ctl-btn" data-run="pending">待定</button>
+        </div>
+        <span class="sep"></span>
+        <button class="ctl-btn cta" id="burstBtn">特效</button>
+        <button class="ctl-btn" id="tuneBtn" aria-pressed="false">参数</button>
+        <button class="ctl-btn" id="pauseBtn" aria-pressed="false">暂停</button>
+        <button class="ctl-btn" id="hideHudBtn" title="隐藏控制栏（H）">隐藏</button>
+      </div>
+    </nav>
+
+    <button class="hud-restore" id="hudRestoreBtn">显示裁决台控制栏（快捷键 H）</button>
+
+    <script type="module">
+      import { bootCyberPixelLab } from './src/lab-app.js';
+      bootCyberPixelLab();
+    </script>
+  </body>
+</html>

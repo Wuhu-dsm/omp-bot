@@ -22,6 +22,7 @@ async function bootWithProjects(options: {
   const unsubscribe = () => () => {};
   const prefs: Preferences = {
     theme: 'dark',
+    background: 'vice',
     sendKey: 'enter',
     mode: 'steer',
     workspaces: [],

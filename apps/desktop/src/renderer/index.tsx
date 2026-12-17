@@ -8,6 +8,7 @@ import { Dock } from './dock';
 import { Panels } from './panels';
 import { ChatStream, FilePreview } from './stream';
 import { SystemUI } from './components/ui';
+import { DEFAULT_BACKGROUND_THEME } from '../shared/desktop';
 import { useWorkbench, boot } from './store';
 import { SubagentWorkspace } from './subagents/workspace';
 import { PauseNoticeBar } from './workflow/pause-bar';
@@ -29,7 +30,11 @@ function Stage() {
 
 function WorkbenchWindow() {
   const theme = useWorkbench(s => s.prefs.theme);
-  useLayoutEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  const background = useWorkbench(s => s.prefs.background ?? DEFAULT_BACKGROUND_THEME);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.bg = background;
+  }, [background, theme]);
   return <SystemUI theme={theme}>
     <Shell><Stage /></Shell>
     <Panels />

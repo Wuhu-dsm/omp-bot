@@ -1,24 +1,19 @@
 /** 所有资源走相对路径，离线桌面不启动开发服务器。 */
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { defineConfig, normalizePath, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { prototypeMoon } from './prototype-moon.ts';
 
 const shikiEntry = normalizePath(fileURLToPath(new URL('./src/renderer/components/markdown/shiki-desktop.ts', import.meta.url)));
-const reliefPart = 'virtual:desktop-relief/';
 const unpackGrammar = 'virtual:desktop-unpack-grammar';
 const langium = 'virtual:desktop-mermaid-langium';
 const parserChunk = /[\\/]@mermaid-js[\\/]parser[\\/]dist[\\/]chunks[\\/]mermaid-parser\.core[\\/]chunk-.*\.mjs$/;
-const inlineRelief = /[\\/]s1-prototype[\\/]moon[\\/]relief\.png\?inline$/;
 const shikiGrammar = /[\\/]@shikijs[\\/]langs[\\/]dist[\\/][^\\/]+\.mjs$/;
 const grammarDeclaration = /^const lang = Object\.freeze\(JSON\.parse\((".+")\)\)\r?$/m;
 
-/** 大资源仍从本地加载；不改纹理像素，不移除任何语法或别名。 */
+/** 大资源仍从本地加载；不移除任何语法或别名。 */
 function offlineRendererData(): Plugin {
-  const parts: string[] = [];
   let languageCore: string | undefined;
   return {
     name: 'omp-offline-renderer-data',
@@ -26,7 +21,7 @@ function offlineRendererData(): Plugin {
     enforce: 'pre',
     resolveId(source, importer) {
       if (source === 'shiki' && importer && /[\\/]@streamdown[\\/]code[\\/]/.test(importer)) return shikiEntry;
-      if (source.startsWith(reliefPart) || source === unpackGrammar || source === langium) return `\0${source}`;
+      if (source === unpackGrammar || source === langium) return `\0${source}`;
     },
     async load(id) {
       if (id === `\0${langium}`) return languageCore;
@@ -35,26 +30,7 @@ function offlineRendererData(): Plugin {
           new Blob([Uint8Array.fromBase64(data)]).stream().pipeThrough(new DecompressionStream('gzip'))
         ).json();`;
       }
-      if (id.startsWith(`\0${reliefPart}`)) {
-        return `export default ${JSON.stringify(parts[Number(id.slice(reliefPart.length + 1))])};`;
-      }
-      if (!inlineRelief.test(id)) return;
-      const path = id.slice(0, -'?inline'.length);
-      this.addWatchFile(path);
-      const data = await readFile(path, 'base64');
-      parts.length = 0;
-      const imports: string[] = [];
-      // file 窗口无法把普通文件图片上传为 WebGL 纹理，保留原来的 data URL。
-      const partSize = 420_000;
-      for (let offset = 0; offset < data.length; offset += partSize) {
-        imports.push(`import(${JSON.stringify(`${reliefPart}${parts.length}`)})`);
-        parts.push(data.slice(offset, offset + partSize));
-      }
-      return {
-        code: `const parts = await Promise.all([${imports.join(',')}]);
-          export default 'data:image/png;base64,' + parts.map(part => part.default).join('');`,
-        moduleType: 'js',
-      };
+      return undefined;
     },
     transform(code, id) {
       if (code.length < 250_000) return;
@@ -82,7 +58,7 @@ function offlineRendererData(): Plugin {
 }
 
 export default defineConfig({
-  base: './', plugins: [prototypeMoon(), offlineRendererData(), react(), tailwindcss()],
+  base: './', plugins: [offlineRendererData(), react(), tailwindcss()],
   build: {
     outDir: 'dist/renderer', target: 'esnext', reportCompressedSize: false,
     // file:// 窗口不能跨源拉取公式字体，其他资源仍遵守默认阈值。

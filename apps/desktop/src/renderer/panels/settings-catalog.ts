@@ -1,6 +1,7 @@
 /** 设置目录供面板导航、面板内搜索和全局搜索共同消费。 */
-import { BarChart3, Boxes, Keyboard, KeyRound, Moon, Send, Sun } from 'lucide-react';
+import { BarChart3, Boxes, Image, Keyboard, KeyRound, Moon, Send, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { BACKGROUND_THEMES } from '../effects/pixel-bg/types';
 import type { Preferences, Setting } from '../model';
 import { computerAccess, computerSetting, computerTakeover, takeoverOptions } from './computer-settings/options';
 import { primaryShortcut } from '../shortcuts';
@@ -11,7 +12,7 @@ const computerSearchFields = {
     ...takeoverOptions.flatMap(({ label, detail, value }) => [label, detail, value])],
 };
 
-export type PreferenceKey = 'theme' | 'mode' | 'sendKey';
+export type PreferenceKey = 'theme' | 'background' | 'mode' | 'sendKey';
 export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | keyof typeof directorySettings;
 
 /** 各独立设置页的标题和搜索词，两处搜索共用。 */
@@ -43,6 +44,10 @@ export const preferences: { [K in PreferenceKey]: PreferenceEntry<K> } = {
     label: '外观主题', icon: Sun,
     choices: [{ value: 'light', label: '浅色', icon: Sun }, { value: 'dark', label: '深色', icon: Moon }],
   },
+  background: {
+    label: '动态背景', icon: Image, hint: '低开销 2D 像素主题，自动随深浅色切换昼夜画面。',
+    choices: BACKGROUND_THEMES.map(item => ({ value: item.id, label: item.label })),
+  },
   mode: {
     label: '运行中发送', icon: Send, hint: '插话在本轮生效，排队在本轮结束后发送。',
     choices: [{ value: 'steer', label: '插话' }, { value: 'followUp', label: '排队' }],
@@ -53,7 +58,7 @@ export const preferences: { [K in PreferenceKey]: PreferenceEntry<K> } = {
   },
 };
 
-export const preferenceKeys = ['theme', 'mode', 'sendKey'] as const;
+export const preferenceKeys = ['theme', 'background', 'mode', 'sendKey'] as const;
 export const bindings = {
   newline: { label: '插入换行', keys: 'Shift+Enter' },
   search: { label: '全局搜索', keys: primaryShortcut('K') },
@@ -76,12 +81,13 @@ type Page = {
 };
 
 const themes: SettingsGroup = { label: preferences.theme.label, items: ['theme'] };
+const backgrounds: SettingsGroup = { label: preferences.background.label, items: ['background'] };
 export const settingsPages: Record<SettingsPage, Page> = {
-  general: { title: '常规', summary: '调整工作台外观和消息发送方式。', groups: [
-    themes, { label: '输入框', items: ['mode', 'sendKey', 'allKeys'] },
+  general: { title: '常规', summary: '调整工作台外观、动态背景和消息发送方式。', groups: [
+    themes, backgrounds, { label: '输入框', items: ['mode', 'sendKey', 'allKeys'] },
   ] },
-  appearance: { title: '外观', summary: '选择工作台主题，预览对话和侧栏的显示效果。', groups: [
-    themes, { label: '工作台预览', items: ['preview'] },
+  appearance: { title: '外观', summary: '选择工作台配色与低开销 2D 像素动态背景，实时预览显示效果。', groups: [
+    themes, backgrounds, { label: '工作台预览', items: ['preview'] },
   ] },
   computer: { ...computerSetting, groups: [
     { label: '操作权限', items: ['computerAccess'] },
@@ -113,7 +119,10 @@ export function findSettings(query: string): SettingsGroup[] {
         if (item === 'providers' || item === 'modelCatalog' || item === 'usageStats') fields.push(directorySettings[item].summary, ...directorySettings[item].keywords);
         else if (item === 'computerAccess' || item === 'computerTakeover') fields.push(...computerSearchFields[item]);
         else if (item === 'preview') fields.push('工作台预览');
-        else if (item === 'theme' || item === 'mode' || item === 'sendKey') {
+        else if (item === 'background') {
+          fields.push(preferences.background.label, preferences.background.hint ?? '',
+            ...BACKGROUND_THEMES.flatMap(t => [t.label, t.badge, t.description, ...t.keywords]));
+        } else if (item === 'theme' || item === 'mode' || item === 'sendKey') {
           const entry = preferences[item];
           fields.push(entry.label, entry.hint ?? '', ...entry.choices.map(option => option.label));
         } else fields.push(bindings[item].label, bindings[item].keys);

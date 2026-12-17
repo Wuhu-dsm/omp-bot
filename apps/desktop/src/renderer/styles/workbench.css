@@ -28,6 +28,7 @@
 @import '../../../../../prototypes/m2-s1-prototype/dock/history.css';
 @import '../../../../../prototypes/m2-s1-prototype/dock/queue.css';
 @import './chat-motion.css';
+@import './theme-skins.css';
 @source '../../../node_modules/streamdown/dist/*.js';
 @source '../../../node_modules/@streamdown/code/dist/*.js';
 
@@ -43,6 +44,11 @@
 }
 .desktop-chat { display: flex; position: relative; width: 100%; height: 100%; min-height: 0; }
 .desktop-chat .m2-chat-layout { min-width: 0; flex: 1; }
+/* 正式桌面端用原生 Retina 高清 PixiJS v8 动态画布替代旧月面，深浅双主题均清晰可见。 */
+html:not([data-particles="off"]) .global-particle-canvas.pixel-bg-canvas {
+  visibility: visible;
+  background: none;
+}
 /* 会话和工具预览用主画布底色，不继承欢迎页的面板色。 */
 html[data-theme=dark] .desktop-chat { --surface-canvas: var(--stream-canvas); }
 .desktop-error { color: var(--status-error); font-size: var(--text-sm); margin: 8px auto; }
