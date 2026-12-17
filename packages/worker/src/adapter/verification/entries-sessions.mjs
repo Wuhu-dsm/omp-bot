@@ -211,7 +211,9 @@ await Bun.write(${JSON.stringify(state)},JSON.stringify({pid:process.pid,port:se
             assert.ok(samePath(os.ExecutablePath, candidate), "守护进程并非验收产物");
             if (epoch === 1) {
               pid = ping.pid;
-              assert.equal(os.ParentProcessId, proc.pid, "daemon 并非由本次编译 Worker 发起");
+              // Unix 下 spawnBreakaway 通过双 fork 脱离父进程组，守护进程由 PID 1 收养；Windows 保留直系父 PID。
+              if (process.platform === "win32") assert.equal(os.ParentProcessId, proc.pid, "daemon 并非由本次编译 Worker 发起");
+              else assert.ok(os.ParentProcessId === 1 || os.ParentProcessId === proc.pid, `Unix 守护进程父 PID 异常：${os.ParentProcessId}`);
               await smokeTestSessionLeaseWorker(peer);
             } else { assert.equal(ping.pid, pid, "第二个 Worker 没有复用第一个 daemon"); }
             attempts.push({ epoch, workerPid: proc.pid, daemonPid: ping.pid, daemonParentPid: os.ParentProcessId,

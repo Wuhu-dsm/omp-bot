@@ -96,7 +96,7 @@ async function command(name, args, longSocket = false) {
             ? /^\(fail\)|^error:|\b\d+ (?:pass|fail|skip)\b/
             : name === 'verify:s15:upgrade'
               ? /^(?:added|removed|modified|unclassified): |^隔离 SDK 探针|^补丁|^SDK /
-              : /^(?:AssertionError|Error|TypeError|RangeError|error:|桌面验收失败|.*退出码 [1-9])/;
+              : /^(?:AssertionError|Error|TypeError|RangeError|error:|桌面验收失败|.*退出码 [1-9]|"(?:name|passed|error)":)/;
           const fails = log.split(/\r?\n/).map(clean).filter(l => pattern.test(l)).slice(0, 20);
           console.error(locs, fails);
         } else console.error(log.slice(-4000));

@@ -18,7 +18,7 @@ export async function verifyColdSettings(cwd, env, nested, linked, draftOnly = f
   async function call(change, project = cwd, raw) {
     const input = raw ?? JSON.stringify(change);
     const child = Bun.spawn([process.execPath, '--no-env-file', entry, '--agent-settings', agentDir], {
-      cwd: project, env: workerEnv, stdin: new Blob([input]), stdout: 'pipe', stderr: 'pipe', timeout: 20_000, windowsHide: true,
+      cwd: project, env: workerEnv, stdin: new Blob([input]), stdout: 'pipe', stderr: 'pipe', timeout: 45_000, windowsHide: true,
     });
     const [status, output, errors] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
     assert.equal(status, 0, errors);

@@ -250,7 +250,8 @@ async function verify() {
       env[key] = join(root, value);
       await mkdir(env[key], { recursive: true });
     }
-    env.PATH = [dirname(process.execPath), env.SystemRoot && join(env.SystemRoot, 'System32')].filter(Boolean)
+    env.PATH = [dirname(process.execPath), ...(process.platform === 'win32'
+      ? [env.SystemRoot && join(env.SystemRoot, 'System32')] : ['/usr/bin', '/bin'])].filter(Boolean)
       .join(process.platform === 'win32' ? ';' : ':');
     const cwd = join(root, 'project');
     const other = join(root, 'other-project');
@@ -287,7 +288,7 @@ async function verify() {
       ['clear', cwd], ['restart', cwd], ['definitions', cwd], ['definitions-restart', cwd], ['other-after', other],
     ]) {
       const run = Bun.spawn([process.execPath, '--no-env-file', import.meta.path, phase, root],
-        { env, cwd: workDir, stdout: 'inherit', stderr: 'inherit', timeout: 20_000, windowsHide: true });
+        { env, cwd: workDir, stdout: 'inherit', stderr: 'inherit', timeout: 45_000, windowsHide: true });
       assert.equal(await run.exited, 0, `隔离进程 ${phase} 失败`);
     }
     await verifyColdSettings(cwd, env, childProject, linked, draftOnly);

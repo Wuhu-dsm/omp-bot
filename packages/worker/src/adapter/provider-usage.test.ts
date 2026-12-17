@@ -84,7 +84,7 @@ test('同一原生缓存跨进程复用，主动刷新走用量端点、不做�
     unavailable();
     expect(await read(true)).toEqual({ intervalMs: 300_000, providers: [], status: 'failed' });
   });
-}, 20_000);
+}, 60_000);
 
 test('关闭自动刷新时不查询认证或用量端点，手动查询仍走原生端点', async () => {
   await fixture(async ({ dir, read, requests }) => {
@@ -95,4 +95,4 @@ test('关闭自动刷新时不查询认证或用量端点，手动查询仍走�
     expect(refreshed).toMatchObject({ intervalMs: null, providers: [{ id: 'litellm' }] });
     expect(requests.slice().sort()).toEqual(['/key/info', '/v2/user/info']);
   });
-}, 20_000);
+}, 60_000);

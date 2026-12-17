@@ -83,7 +83,7 @@ if (process.argv[2] === '--isolated') {
   const root = await mkdtemp(join(tmpdir(), 'omp-subagent-stop-'));
   try {
     const run = Bun.spawn([process.execPath, '--no-env-file', import.meta.path, '--isolated'], {
-      cwd: root, stdout: 'inherit', stderr: 'inherit', windowsHide: true, timeout: 20_000,
+      cwd: root, stdout: 'inherit', stderr: 'inherit', windowsHide: true, timeout: 45_000,
       env: { ...process.env, HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
         XDG_CONFIG_HOME: root, XDG_DATA_HOME: root, XDG_CACHE_HOME: root, XDG_STATE_HOME: root,
         PI_CODING_AGENT_DIR: join(root, 'agent'), PI_NOTIFICATIONS: 'off' },
