@@ -91,8 +91,13 @@ async function command(name, args, longSocket = false) {
         // 公开作业只输出定位信息，不打印模型载荷、环境或会话内容。
         if (process.env.GITHUB_ACTIONS) {
           const locs = [...new Set(log.match(/[\w.-]+\.(?:mjs|tsx?|js):\d+(?::\d+)?/g))].slice(0, 10);
-          const fails = (name === 'test' || name === 'upgrade-tests')
-            ? log.split(/\r?\n/).filter(l => /^\(fail\)|^error:|\b\d+ (?:pass|fail|skip)\b/.test(l.trim())).slice(0, 20) : [];
+          const clean = line => line.trim().replace(/\/(?:Users|private\/tmp|tmp)\/[^\s'"]+/g, '<path>');
+          const pattern = name === 'test' || name === 'upgrade-tests'
+            ? /^\(fail\)|^error:|\b\d+ (?:pass|fail|skip)\b/
+            : name === 'verify:s15:upgrade'
+              ? /^(?:added|removed|modified|unclassified): |^隔离 SDK 探针|^补丁|^SDK /
+              : /^(?:AssertionError|Error|TypeError|RangeError|error:|桌面验收失败|.*退出码 [1-9])/;
+          const fails = log.split(/\r?\n/).map(clean).filter(l => pattern.test(l)).slice(0, 20);
           console.error(locs, fails);
         } else console.error(log.slice(-4000));
         throw new Error(`${name} 失败（退出码 ${code}）`);
