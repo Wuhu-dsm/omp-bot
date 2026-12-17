@@ -152,8 +152,23 @@ async function output(row, text, input) {
   await toggle(row.locator('.tool-summary'), true);
   await row.locator('.tool-output:visible').filter({ hasText: text }).waitFor();
   assert.equal(await row.locator('.tool-input code').innerText(), input);
-  // 展开后将表头对齐至可见区，避免窄窗截到已滚出组内视口的元素。
-  await row.locator('.tool-toolbar').scrollIntoViewIfNeeded();
+  // 展开后确保表头完整落入组内视口，避免窄窗在部分可见时仍被列表下沿裁切。
+  const toolbar = row.locator('.tool-toolbar');
+  await toolbar.scrollIntoViewIfNeeded();
+  const visibleInList = await toolbar.evaluate(el => {
+    const list = el.closest('.mixed-list');
+    if (!list) return true;
+    const fit = () => {
+      const box = el.getBoundingClientRect();
+      const view = list.getBoundingClientRect();
+      if (box.top < view.top) list.scrollTop -= Math.ceil(view.top - box.top);
+      else if (box.bottom > view.bottom - 4) list.scrollTop += Math.ceil(box.bottom - (view.bottom - 4));
+      const after = el.getBoundingClientRect();
+      return after.top >= view.top - 1 && after.bottom <= view.bottom + 1;
+    };
+    return fit();
+  });
+  assert.equal(visibleInList, true, '工具详情表头未完整落入组内可见区');
 }
 
 function editStep({ before, after }) {

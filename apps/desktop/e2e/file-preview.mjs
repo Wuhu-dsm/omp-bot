@@ -63,8 +63,10 @@ async function external({ app, page }) {
     const result = Promise.withResolvers();
     // 点击返回前可能已收到启动失败，留给验收调用统一读取结果。
     void result.promise.catch(() => {});
-    const timeout = setTimeout(() => result.reject(new Error('未收到浏览器退出事件')), 12000);
     let child;
+    let exited = null;
+    let stderr = '';
+    const timeout = setTimeout(() => result.reject(new Error(`未收到浏览器退出事件（exited=${exited}）${stderr.trim().slice(-240)}`)), 25000);
     globalThis.externalCheck = {
       done: result.promise,
       restore() {
@@ -86,15 +88,28 @@ async function external({ app, page }) {
         options.file = chrome;
         args.splice(0, openArgs.length - 1, chrome);
       }
-      args.splice(1, 0, '--headless=new', '--no-first-run', '--disable-background-networking', '--dump-dom',
+      args.splice(1, 0, '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+        '--use-mock-keychain', '--disable-crash-reporter', '--disable-gpu', '--dump-dom',
         `--user-data-dir=${profile}`, `--screenshot=${screenshot}`, '--window-size=800,800');
-      options.stdio = ['ignore', 'pipe', 'ignore'];
+      options.detached = false;
+      options.stdio = ['ignore', 'pipe', 'pipe'];
       child = this;
       let dom = '';
-      this.once('close', code => result.resolve({ code, dom }));
+      let exitTimer;
+      const settle = code => {
+        clearTimeout(exitTimer);
+        result.resolve({ code, dom });
+      };
+      this.once('close', code => settle(code));
+      this.once('exit', code => {
+        exited = code;
+        // 若 macOS 崩溃上报或辅助子进程仍持有管道写端，主进程退出后短等输出刷盘即结算。
+        exitTimer = setTimeout(() => settle(code), 1500);
+      });
       this.once('error', result.reject);
       const status = original.call(this, options);
       this.stdout?.setEncoding('utf8').on('data', text => { dom += text; });
+      this.stderr?.setEncoding('utf8').on('data', text => { stderr = (stderr + text).slice(-1000); });
       return status;
     };
   }, { profile: join(root, 'browser'), screenshot, expected, openArgs, chrome });
