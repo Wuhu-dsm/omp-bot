@@ -1,5 +1,5 @@
-/** 设置弹窗中的供应商配置界面：支持新增自定义供应商、编辑已有供应商、拉取模型与配置思考开关。 */
-import { Check, Download, Plus, RefreshCw, Trash2 } from 'lucide-react';
+/** 设置弹窗中的供应商配置界面：支持新增自定义供应商、编辑已有供应商、拉取模型与配置上下文/思考等级。 */
+import { Check, Plus, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   DiscoveredProviderModel,
@@ -10,13 +10,14 @@ import type {
 } from '../../shared/desktop';
 import { LoadingState } from '../components/ui';
 import { useWorkbench } from '../store';
+import {
+  API_FORMATS,
+  CachedModelOverrideCard,
+  CustomProviderModelCard,
+  FetchedModelsPanel,
+  mergeFetchedModelIntoConfig,
+} from './custom-provider-model-editor';
 import './custom-providers.css';
-
-const API_FORMATS: readonly { value: ProviderApiFormat; label: string }[] = [
-  { value: 'openai-responses', label: 'OpenAI Responses' },
-  { value: 'openai-completions', label: 'OpenAI Completions' },
-  { value: 'anthropic-messages', label: 'Claude' },
-];
 
 function asFormat(value?: string): ProviderApiFormat {
   return API_FORMATS.some(item => item.value === value) ? (value as ProviderApiFormat) : 'openai-completions';
@@ -50,8 +51,13 @@ function fromSummary(item: ProviderSummary): DraftProvider {
     clearApiKey: false,
     hasApiKey: item.hasApiKey,
     apiKeyHint: item.apiKeyHint,
-    models: item.models.map(m => ({ ...m })),
-    modelOverrides: { ...item.modelOverrides },
+    models: item.models.map(m => ({ ...m, ...(m.thinking ? { thinking: { ...m.thinking, efforts: [...m.thinking.efforts] } } : {}) })),
+    modelOverrides: Object.fromEntries(
+      Object.entries(item.modelOverrides).map(([key, value]) => [
+        key,
+        { ...value, ...(value.thinking ? { thinking: { ...value.thinking, efforts: [...value.thinking.efforts] } } : {}) },
+      ]),
+    ),
     cachedModels: item.cachedModels,
   };
 }
@@ -70,13 +76,25 @@ function emptyDraft(): DraftProvider {
   };
 }
 
+function toModelConfig(m: DiscoveredProviderModel): ProviderModelConfig {
+  return {
+    id: m.id,
+    ...(m.name && m.name !== m.id ? { name: m.name } : {}),
+    reasoning: m.reasoning,
+    ...(m.reasoning && m.thinking ? { thinking: { ...m.thinking, efforts: [...m.thinking.efforts] } } : {}),
+    ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
+    ...(m.maxTokens ? { maxTokens: m.maxTokens } : {}),
+    ...(m.input ? { input: [...m.input] } : {}),
+  };
+}
+
 interface CustomProviderSettingsProps {
   /** 保存配置成功后回调，用于返回供应商列表页并展示提示。 */ onSaved?(message: string): void;
   /** 删除供应商后回调，通知外层刷新供应商目录。 */ onChanged?(): void;
   /** 写盘进行态变化时通知外层阻止中途返回。 */ onBusyChange?(busy: boolean): void;
 }
 
-/** 渲染供应商标签栏与首版自定义配置表单。 */
+/** 渲染供应商标签栏与自定义配置表单。 */
 export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: CustomProviderSettingsProps) {
   const client = useWorkbench(state => state.client);
   const applyModels = useWorkbench(state => state.applyModels);
@@ -132,7 +150,7 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
         apiKey: draft.apiKey.trim() || undefined,
       });
       setFetched(list);
-      const existing = new Set(draft.models.map(m => m.id));
+      const existing = new Set(draft.models.map(m => m.id.trim()).filter(Boolean));
       setSelectedFetch(new Set(list.filter(m => !existing.has(m.id)).map(m => m.id)));
       if (list.length === 0) setStatus({ kind: 'error', text: '上游未返回任何可用模型' });
     } catch (err) {
@@ -143,19 +161,33 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
   }
 
   function importFetched() {
-    const existing = new Set(draft.models.map(m => m.id.trim()).filter(Boolean));
-    const additions: ProviderModelConfig[] = fetched
-      .filter(m => selectedFetch.has(m.id) && !existing.has(m.id))
-      .map(m => ({
-        id: m.id,
-        ...(m.name && m.name !== m.id ? { name: m.name } : {}),
-        reasoning: m.reasoning,
-        ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
-      }));
-    const cleaned = draft.models.filter(m => m.id.trim() !== '');
-    setDraft({ ...draft, models: [...cleaned, ...additions] });
+    const selectedById = new Map(fetched.filter(m => selectedFetch.has(m.id)).map(m => [m.id, m]));
+    const seen = new Set<string>();
+    const updatedExisting = draft.models
+      .filter(m => m.id.trim() !== '')
+      .map(m => {
+        const id = m.id.trim();
+        seen.add(id);
+        const remote = selectedById.get(id);
+        return remote ? mergeFetchedModelIntoConfig(m, remote) : m;
+      });
+    const additions = fetched.filter(m => selectedFetch.has(m.id) && !seen.has(m.id)).map(toModelConfig);
+    setDraft({ ...draft, models: [...updatedExisting, ...additions] });
     setFetched([]);
     setSelectedFetch(new Set());
+  }
+
+  function syncExistingMetadata() {
+    const fetchedById = new Map(fetched.map(m => [m.id, m]));
+    let synced = 0;
+    const nextModels = draft.models.map(model => {
+      const remote = fetchedById.get(model.id.trim());
+      if (!remote) return model;
+      synced += 1;
+      return mergeFetchedModelIntoConfig(model, remote);
+    });
+    setDraft({ ...draft, models: nextModels });
+    setStatus({ kind: 'ok', text: `已同步 ${synced} 个已有模型的上下文与思考等级` });
   }
 
   async function onSave() {
@@ -216,6 +248,8 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
 
   if (loading) return <LoadingState variant="panel" className="custom-provider-muted" label="正在读取供应商配置…" />;
 
+  const existingIds = new Set(draft.models.map(m => m.id.trim()).filter(Boolean));
+
   return <div className="custom-provider-panel" data-custom-provider-panel data-settings-write-pending={saving ? '' : undefined}>
     <div className="custom-provider-tabs" role="tablist" aria-label="已配置供应商">
       {providers.map(item => <button key={item.id} type="button" role="tab"
@@ -267,7 +301,7 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
       </div>
 
       <div className="custom-provider-section-head">
-        <span>模型列表</span>
+        <span>模型列表（上下文与思考等级）</span>
         <div className="custom-provider-section-actions">
           <button type="button" className="custom-provider-btn" disabled={fetching || !draft.baseUrl.trim()} onClick={onFetchModels}>
             <RefreshCw size={13} className={fetching ? 'custom-provider-spin' : undefined} />
@@ -280,94 +314,37 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
         </div>
       </div>
 
-      {fetched.length > 0 && <div className="custom-provider-fetched">
-        <div className="custom-provider-fetched-head">
-          <span>拉取到 {fetched.length} 个模型</span>
-          <button type="button" className="custom-provider-btn is-primary" disabled={selectedFetch.size === 0} onClick={importFetched}>
-            <Download size={13} />导入所选（{selectedFetch.size}）
-          </button>
-        </div>
-        <div className="custom-provider-fetched-list">
-          {fetched.map(m => <label key={m.id} className="custom-provider-fetched-item">
-            <input type="checkbox" checked={selectedFetch.has(m.id)} onChange={e => {
-              const next = new Set(selectedFetch);
-              if (e.currentTarget.checked) next.add(m.id);
-              else next.delete(m.id);
-              setSelectedFetch(next);
-            }} />
-            <span>{m.id}</span>
-          </label>)}
-        </div>
-      </div>}
+      {fetched.length > 0 && <FetchedModelsPanel
+        fetched={fetched}
+        selected={selectedFetch}
+        existingIds={existingIds}
+        onToggle={(id, checked) => {
+          const next = new Set(selectedFetch);
+          if (checked) next.add(id);
+          else next.delete(id);
+          setSelectedFetch(next);
+        }}
+        onImport={importFetched}
+        onSyncExisting={syncExistingMetadata}
+      />}
 
       <div className="custom-provider-models">
         {draft.models.length === 0 ? <p className="custom-provider-muted">暂无静态配置模型，可点击「添加模型」或「拉取模型列表」。</p>
-          : draft.models.map((model, index) => <div key={index} className="custom-provider-model-row">
-            <input type="text" placeholder="模型 ID（必填）" value={model.id}
-              onChange={e => {
-                const models = [...draft.models];
-                models[index] = { ...model, id: e.currentTarget.value };
-                setDraft({ ...draft, models });
-              }} />
-            <input type="text" placeholder="显示名称（可选）" value={model.name ?? ''}
-              onChange={e => {
-                const models = [...draft.models];
-                models[index] = { ...model, name: e.currentTarget.value };
-                setDraft({ ...draft, models });
-              }} />
-            <select aria-label="模型接口格式" value={model.api ?? ''}
-              onChange={e => {
-                const models = [...draft.models];
-                const api = e.currentTarget.value ? (e.currentTarget.value as ProviderApiFormat) : undefined;
-                models[index] = { ...model, api };
-                setDraft({ ...draft, models });
-              }}>
-              <option value="">跟随供应商</option>
-              {API_FORMATS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-            </select>
-            <label className="custom-provider-switch">
-              <input type="checkbox" checked={model.reasoning}
-                onChange={e => {
-                  const models = [...draft.models];
-                  models[index] = { ...model, reasoning: e.currentTarget.checked };
-                  setDraft({ ...draft, models });
-                }} />
-              <span>支持思考</span>
-            </label>
-            <button type="button" className="custom-provider-icon-btn" aria-label="删除模型" title="删除模型"
-              onClick={() => setDraft({ ...draft, models: draft.models.filter((_, i) => i !== index) })}>
-              <Trash2 size={14} />
-            </button>
-          </div>)}
+          : draft.models.map((model, index) => <CustomProviderModelCard key={index} model={model}
+            onChange={next => {
+              const models = [...draft.models];
+              models[index] = next;
+              setDraft({ ...draft, models });
+            }}
+            onRemove={() => setDraft({ ...draft, models: draft.models.filter((_, i) => i !== index) })} />)}
       </div>
 
       {draft.cachedModels.length > 0 && <>
-        <div className="custom-provider-section-head"><span>已发现模型覆盖（thinking / 格式）</span></div>
+        <div className="custom-provider-section-head"><span>已发现模型覆盖（上下文 / 思考等级 / 格式）</span></div>
         <div className="custom-provider-models">
-          {draft.cachedModels.map(cached => {
-            const override = draft.modelOverrides[cached.id] ?? {};
-            const reasoning = override.reasoning ?? cached.reasoning;
-            return <div key={cached.id} className="custom-provider-model-row is-cached">
-              <span className="custom-provider-cached-name" title={cached.id}>{cached.name || cached.id}</span>
-              <select aria-label={`${cached.id} 接口格式`} value={override.api ?? ''}
-                onChange={e => {
-                  const api = e.currentTarget.value ? (e.currentTarget.value as ProviderApiFormat) : undefined;
-                  const next = { ...draft.modelOverrides, [cached.id]: { ...override, api } };
-                  setDraft({ ...draft, modelOverrides: next });
-                }}>
-                <option value="">跟随供应商</option>
-                {API_FORMATS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-              </select>
-              <label className="custom-provider-switch">
-                <input type="checkbox" checked={reasoning}
-                  onChange={e => {
-                    const next = { ...draft.modelOverrides, [cached.id]: { ...override, reasoning: e.currentTarget.checked } };
-                    setDraft({ ...draft, modelOverrides: next });
-                  }} />
-                <span>支持思考</span>
-              </label>
-            </div>;
-          })}
+          {draft.cachedModels.map(cached => <CachedModelOverrideCard key={cached.id} cached={cached}
+            override={draft.modelOverrides[cached.id] ?? {}}
+            onChange={nextOverride => setDraft({ ...draft, modelOverrides: { ...draft.modelOverrides, [cached.id]: nextOverride } })} />)}
         </div>
       </>}
 
