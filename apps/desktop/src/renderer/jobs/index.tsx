@@ -8,10 +8,14 @@ import './jobs.css';
 export { useJobPanel, type JobNavigation, type JobPanel } from './use-job-panel';
 
 /** 综合概览只挂载实际有内容的区域，点击作业或服务直达对应详情。 */
-export function JobSummary({ panel }: { /** 同一工作区的作业面板。 */ panel: JobPanel }) {
+export function JobSummary({ panel, hideServices }: {
+  /** 同一工作区的作业面板。 */ panel: JobPanel;
+  /** 概览已有独立后台服务只读区时隐藏重复列表。 */ hideServices?: boolean;
+}) {
   if (!panel.available) return null;
+  if (hideServices && !panel.active.length && !panel.recent.length && !panel.uncertain && !panel.loading) return null;
   return <section className="job-summary" aria-label="后台活动" data-job-summary>
-    <JobList active={panel.active} recent={panel.recent} services={panel.services} loading={panel.loading} uncertain={panel.uncertain}
+    <JobList active={panel.active} recent={panel.recent} services={hideServices ? undefined : panel.services} loading={panel.loading} uncertain={panel.uncertain}
       compact activeExpanded={panel.overviewActiveOpen} onActiveExpanded={panel.setOverviewActive}
       openJob={panel.openJob} openService={panel.openService} />
   </section>;

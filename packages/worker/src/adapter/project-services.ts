@@ -3,7 +3,14 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { canonicalProjectDir, probeDaemon } from "@oh-my-pi/pi-coding-agent/daemon/client";
 import { projectScope, type DaemonClient, type UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
 import { cfgLaunchEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import type { ServiceDirectory, ServiceItem, ServiceStopResult } from "@omp-bot/protocol";
+import type {
+  ServiceDirectory,
+  ServiceItem,
+  ServiceStopResult,
+  SessionReadServiceLogsParams,
+  SessionReadServiceLogsResult,
+} from "@omp-bot/protocol";
+import { redactSdkText } from "./session-events.ts";
 import { SessionServiceLeases } from "./service-leases.ts";
 
 interface StopAuthorization {
@@ -114,5 +121,67 @@ export async function stopProjectService(session: AgentSession, item: ServiceIte
     return await approval.stop(AbortSignal.timeout(12_000));
   } catch {
     return { outcome: "failed" };
+  }
+}
+
+/** 只读读取本会话托管服务的脱敏日志输出，支持按游标增量拉取，不接管写入或续租。 */
+export async function readProjectServiceLogs(
+  session: AgentSession,
+  params: SessionReadServiceLogsParams,
+): Promise<SessionReadServiceLogsResult> {
+  if (!cfgLaunchEnabled.get(session.settings)) return { status: "inactive" };
+  const monitor = SessionServiceLeases.forSession(session);
+  try {
+    const project = await canonicalProjectDir(session.sessionManager.getCwd());
+    const client = await probeDaemon({ strict: true });
+    if (!client) return { status: "inactive" };
+    try {
+      const { units } = await client.request({ op: "list", scope: projectScope(project), kind: "proc" }, AbortSignal.timeout(2_000));
+      const unit = units.find((u) => u.id === params.serviceId);
+      if (!unit || unit.kind !== "proc" || unit.scope.kind !== "project" || unit.scope.dir !== project) {
+        return { status: "not_found" };
+      }
+      if (!monitor?.tracksUnit(unit) && unit.state !== "exited" && unit.state !== "failed") {
+        return { status: "not_found" };
+      }
+      if (unit.generation !== params.generation) return { status: "changed" };
+      const logs = await client.request(
+        {
+          op: "logs",
+          unit: unit.id,
+          lines: params.lines ?? 400,
+          head: false,
+          follow: false,
+          ...(params.cursor !== undefined ? { cursor: params.cursor } : {}),
+          timeoutMs: 2_000,
+        },
+        AbortSignal.timeout(3_000),
+      );
+      const rawCmd = unit.command?.replace(/^.*__omp_worker_shell_process\b[\s\S]*?\s+--\s+/, "");
+      const command = rawCmd ? redactSdkText(rawCmd, session) : undefined;
+      const item: ServiceItem = {
+        id: unit.id,
+        generation: unit.generation,
+        name: unit.key,
+        project,
+        leases: unit.leases,
+        status: status[unit.state],
+        ...(unit.startedAt > 0 ? { startedAt: unit.startedAt } : {}),
+        ...(unit.exitCode !== undefined && (unit.state === "exited" || unit.state === "failed") ? { exitCode: unit.exitCode } : {}),
+        ...(monitor?.stopCapability(unit, client.welcome.daemon) ? { canStop: true as const } : {}),
+      };
+      const rawText = logs.terminalOutput ?? logs.text ?? "";
+      return {
+        status: "ready",
+        text: rawText ? redactSdkText(rawText, session) : "",
+        cursor: logs.cursor,
+        command,
+        service: item,
+      };
+    } finally {
+      client.close();
+    }
+  } catch {
+    return { status: "unknown" };
   }
 }

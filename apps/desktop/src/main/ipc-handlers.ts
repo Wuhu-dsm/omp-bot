@@ -7,7 +7,8 @@ import type { Desktop, Preferences, Registration } from '../shared/desktop';
 import { worktreeBridge } from './worktree-bridge';
 import { runWorktree } from './worktree-worker';
 import { createProviders } from './providers';
-import { fetchProviderModels, listProviders, removeProvider, saveProvider } from './custom-providers';
+import { createCustomProviderActions, handlePlanSave } from './ipc-extras';
+import { createLocalTerminals } from './local-terminal';
 import { createInputs } from './inputs';
 import { runAgentSettings } from './agent-settings';
 import { deleteSessionFile } from './delete-session';
@@ -98,6 +99,16 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace, nativesDir);
   const inputs = createInputs(win, resolveWorkspace, workerExecutable, agentDir);
   const usageStats = createUsageStats(workerExecutable, agentDir);
+  const resolveTerminalCwd = (chatId: string, requestedCwd: string): string => {
+    const tab = host.listTabs().find(item => item.tabId === chatId);
+    if (tab?.cwd) return tab.cwd;
+    if (requestedCwd) {
+      const resolved = resolve(requestedCwd);
+      if (directories.has(resolved) || [...sessions.values()].some(s => s.cwd === resolved)) return resolved;
+    }
+    return process.cwd();
+  };
+  const terminals = createLocalTerminals(win, workerExecutable, nativesDir, resolveTerminalCwd);
   const worktrees = worktreeBridge({
     dataDir: app.getPath('userData'), host, directories, sessions, checkedDirectory, prefs, moveDraft: inputs.moveDraft,
     run: (cwd, request) => runWorktree(win, workerExecutable, agentDir, cwd, request),
@@ -240,7 +251,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         if (host.listTabs().find(t => t.tabId === id)?.isStreaming) throw new Error('请先停止当前任务');
         await host.sleepTab(id);
       },
-      closeTab: id => host.closeTab(id),
+      closeTab: async id => { await terminals.actions.closeChat(id); await host.closeTab(id); },
       initSession: async (id, { provider, modelId, fork, localOnly }) => {
         const tab = host.listTabs().find(t => t.tabId === id);
         if (!tab) throw new Error('请先登记会话');
@@ -286,26 +297,16 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       planExit: id => host.planExit(id),
       planUpdateDraft: (id, params) => host.planUpdateDraft(id, params),
       planReviewResolve: (id, params) => host.planReviewResolve(id, params),
-      planSave: async (id, params) => {
-        let targetPath = params?.targetPath;
-        if (params?.pickPath && !targetPath) {
-          const picked = await dialog.showSaveDialog(win, {
-            title: '另存计划文件',
-            defaultPath: params.suggestedName || 'PLAN.md',
-            buttonLabel: '保存',
-            filters: [{ name: 'Markdown 文档', extensions: ['md'] }, { name: '所有文件', extensions: ['*'] }],
-            properties: ['showOverwriteConfirmation'],
-          });
-          if (picked.canceled || !picked.filePath) return null;
-          targetPath = picked.filePath;
-        }
-        return host.planSave(id, { targetPath, content: params?.content });
-      },
+      planSave: (id, params) => handlePlanSave(win, host, id, params),
       listSessionJobs: (id, display) => host.listSessionJobs(id, { display }),
       inspectSessionJob: ref => host.inspectSessionJob(ref),
       cancelSessionJob: ref => host.cancelSessionJob(ref),
       listProjectServices: (id, epoch) => host.listProjectServices(id, epoch),
       stopProjectService: (id, epoch, item) => host.stopProjectService(id, epoch, item),
+      readProjectServiceLogs: (id, epoch, params) => host.readProjectServiceLogs(id, epoch, params),
+      terminalWrite: (id, epoch, params) => host.terminalWrite(id, epoch, params),
+      terminalResize: (id, epoch, params) => host.terminalResize(id, epoch, params),
+      terminalKill: (id, epoch, params) => host.terminalKill(id, epoch, params),
       listModels: id => host.listModels(id),
       previewContext: (id, query) => host.previewContext(id, query),
       respondUi: async (id, epoch, requestId, response) => {
@@ -315,22 +316,12 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         return host.respondUi(requestId, response);
       },
     },
-    customProviders: {
-      list: async () => listProviders(agentDir),
-      save: async input => {
-        const list = await saveProvider(agentDir, input);
-        await providers.invalidate();
-        const catalog = await providers.models({ cwd: process.cwd() });
-        return { providers: list, models: catalog.models };
-      },
-      remove: async id => {
-        const list = await removeProvider(agentDir, id);
-        await providers.invalidate();
-        const catalog = await providers.models({ cwd: process.cwd() });
-        return { providers: list, models: catalog.models };
-      },
-      fetchModels: async input => fetchProviderModels(agentDir, input),
-    },
+    terminal: terminals.actions,
+    customProviders: createCustomProviderActions(
+      agentDir,
+      () => providers.invalidate(),
+      () => providers.models({ cwd: process.cwd() }),
+    ),
     usageStats,
   };
   for (const [group, methods] of Object.entries(actions)) {
@@ -364,6 +355,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     awaiting.clear();
     preparing.clear();
     inputs.reset();
+    void terminals.dispose();
   };
   win.webContents.on('did-start-loading', onReload);
   const unsubscribe = host.subscribe(event => {
@@ -394,6 +386,6 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     pages.clear();
     files.clear();
     images.clear();
-    return providers.dispose().finally(() => host.dispose()).finally(() => inputs.dispose());
+    return terminals.dispose().finally(() => providers.dispose()).finally(() => host.dispose()).finally(() => inputs.dispose());
   };
 }

@@ -27,8 +27,13 @@ import type {
   SessionPlanUpdateDraftParams,
   SessionPlanUpdateDraftResult,
   SessionPromptParams,
+  SessionReadServiceLogsParams,
+  SessionReadServiceLogsResult,
   SessionStateSnapshot,
   SubagentCommand,
+  TerminalKillParams,
+  TerminalResizeParams,
+  TerminalWriteParams,
   UiRequestBody,
   UiResponseBody,
 } from "@omp-bot/protocol";
@@ -331,6 +336,14 @@ export interface HostControlFacade {
   listProjectServices(tabId: string, epoch: number): Promise<ServiceDirectory>;
   /** 按确认时的项目、代次和租约影响复核停止。 */
   stopProjectService(tabId: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult>;
+  /** 只读查询后台项目服务日志（不唤醒冷会话）。 */
+  readProjectServiceLogs(tabId: string, epoch: number, params: SessionReadServiceLogsParams): Promise<SessionReadServiceLogsResult>;
+  /** 向活跃 Agent 交互式 PTY 写入用户输入。 */
+  terminalWrite(tabId: string, epoch: number, params: TerminalWriteParams): Promise<boolean>;
+  /** 调整活跃 Agent 交互式 PTY 尺寸。 */
+  terminalResize(tabId: string, epoch: number, params: TerminalResizeParams): Promise<boolean>;
+  /** 仅终止指定 Agent 交互式 PTY 命令（不中断整轮）。 */
+  terminalKill(tabId: string, epoch: number, params: TerminalKillParams): Promise<boolean>;
 
   /** 回复跨 Tab UI 交互请求（校验 F-UI-ORIGIN 归属与 runtimeEpoch）。 */
   respondUi(requestId: string, response: UiResponseBody): boolean;

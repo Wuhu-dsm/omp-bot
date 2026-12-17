@@ -15,6 +15,9 @@ export const CLONE_BRANCH_CAPABILITY = "session.clone_branch";
 /** 独立协商的计划模式与审阅闭环能力（M3-S2）。 */
 export const WORKFLOW_PLAN_CAPABILITY = "workflow.plan";
 
+/** 独立协商的交互式 Bash PTY 与只读服务日志能力（M3-S3）。 */
+export const TERMINAL_PTY_CAPABILITY = "terminal.pty";
+
 /** M1 既有稳定命令能力清单。 */
 export const M1_WORKER_CAPABILITIES = [
   "ping",

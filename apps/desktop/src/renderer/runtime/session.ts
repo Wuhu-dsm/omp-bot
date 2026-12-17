@@ -189,6 +189,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       if (event.message) message.warning(event.message);
       return;
     }
+    if (event.type === 'terminal_opened' || event.type === 'terminal_data' || event.type === 'terminal_closed') return;
     if (event.type === 'turn_end' || (event.type === 'agent_start' && !event.turnId)) return;
     if (event.type === 'turn_start') void steer(id, run);
     // steer 的命令回执只表示入队；用户消息事件才给出实际交付位置。

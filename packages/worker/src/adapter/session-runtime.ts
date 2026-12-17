@@ -6,6 +6,7 @@ import { killLeftoverProcesses, listLeftoverProcesses } from "@oh-my-pi/pi-codin
 import { shellJobController } from "@oh-my-pi/pi-coding-agent/exec/shell-job-controller";
 import { listRegisteredServicePids } from "@oh-my-pi/pi-coding-agent/launch/services";
 import type { EventBody, RuntimeSleepIfIdleResult, SessionServicesSummary } from "@omp-bot/protocol";
+import { InteractivePtyHost } from "./interactive-pty.ts";
 import { terminateNativeJobTree, usesNativeJobs } from "./native-jobs.ts";
 import { scopePassiveJobDelivery } from "./passive-job-delivery.ts";
 import { SessionServiceLeases } from "./service-leases.ts";
@@ -17,6 +18,8 @@ export class SessionRuntime {
   private readonly detach: (() => void)[] = [];
   /** 自首条消息到晚到终态共用同一个写者。 */
   public readonly history: JobHistory;
+  /** 根会话专属的交互式 Bash PTY 宿主。 */
+  public readonly pty: InteractivePtyHost;
   private serviceCheck?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private closed = false;
@@ -26,6 +29,7 @@ export class SessionRuntime {
   constructor(private readonly session: AgentSession, emit: (event: EventBody) => void) {
     const runtime = this;
     this.history = new JobHistory(session);
+    this.pty = new InteractivePtyHost(session, emit);
     session.setClientBridge({
       capabilities: {},
       // 暂停时仍可恢复本轮；停止和结算后禁止迟到的通知私自开启新请求。
@@ -113,9 +117,10 @@ export class SessionRuntime {
   /** 当前进程需保活的服务，不包括其他连接持有的实例。 */
   public get services(): SessionServicesSummary { return this.leases.snapshot(); }
 
-  /** 只停止本轮已登记的后台工作，前台调用由 AgentSession.abort 自行终止。 */
+  /** 只停止本轮已登记的后台工作与活跃交互式 PTY，前台普通调用由 AgentSession.abort 自行终止。 */
   public stopTurn(): void {
     this.stopped = true;
+    this.pty.abortAll();
     for (const job of this.session.asyncJobManager?.getRunningJobs() ?? []) {
       if (this.history.owns(job)) this.session.cancelAsyncJob(job.id);
     }
@@ -123,6 +128,9 @@ export class SessionRuntime {
 
   /** 先封住新服务请求；普通作业冻结成功后，再次核对交付及服务状态。 */
   public async sleep(): Promise<RuntimeSleepIfIdleResult> {
+    if (this.pty.activeCount > 0) {
+      return { outcome: "busy", reasons: ["active_terminals"], jobs: readJobsSummary(this.session), services: this.services };
+    }
     const manager = this.session.asyncJobManager;
     this.leases.frozen = true;
     let frozen = false;
@@ -155,6 +163,7 @@ export class SessionRuntime {
     this.closed = true;
     clearTimeout(this.serviceCheck);
     this.leases.frozen = true;
+    this.pty.dispose();
     for (const unsubscribe of this.detach) unsubscribe();
     const { session } = this;
     const manager = session.asyncJobManager;

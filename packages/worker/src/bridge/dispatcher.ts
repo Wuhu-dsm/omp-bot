@@ -1,25 +1,13 @@
 import * as crypto from "node:crypto";
-import { isComputerPreferences, isPlanReviewResolveParams, isServiceTarget, isSubagentCommand } from "@omp-bot/protocol";
+import {
+  isComputerPreferences, isPlanReviewResolveParams, isServiceTarget, isSessionReadServiceLogsParams,
+  isSubagentCommand, isTerminalKillParams, isTerminalResizeParams, isTerminalWriteParams,
+} from "@omp-bot/protocol";
 import type {
-  AcceptedBody,
-  EventBody,
-  FrameKind,
-  RequestBody,
-  ResultBody,
-  RuntimeSleepIfIdleParams,
-  RuntimeSleepIfIdleResult,
-  SessionCancelJobParams,
-  SessionCloneBranchParams,
-  SessionInitParams,
-  SessionInspectJobParams,
-  SessionListJobsParams,
-  SessionPlanEnterParams,
-  SessionPlanSaveParams,
-  SessionPlanUpdateDraftParams,
-  SessionPromptParams,
-  UiRequestBody,
-  UiResponseBody,
-  WorkerCommandName,
+  AcceptedBody, EventBody, FrameKind, RequestBody, ResultBody, RuntimeSleepIfIdleParams, RuntimeSleepIfIdleResult,
+  SessionCancelJobParams, SessionCloneBranchParams, SessionInitParams, SessionInspectJobParams, SessionListJobsParams,
+  SessionPlanEnterParams, SessionPlanSaveParams, SessionPlanUpdateDraftParams, SessionPromptParams,
+  UiRequestBody, UiResponseBody, WorkerCommandName,
 } from "@omp-bot/protocol";
 import { EditResultUnknown, type SdkSessionController } from "../adapter/sdk-types.ts";
 
@@ -195,6 +183,7 @@ export class WorkerDispatcher {
       command === "session.set_computer" ||
       command === "session.list_services" ||
       command === "session.stop_service" ||
+      command === "session.read_service_logs" ||
       command === "session.control_subagent" ||
       command === "session.clone_branch" ||
       command === "session.plan_enter" ||
@@ -202,6 +191,9 @@ export class WorkerDispatcher {
       command === "session.plan_update_draft" ||
       command === "session.plan_review_resolve" ||
       command === "session.plan_save" ||
+      command === "terminal.write" ||
+      command === "terminal.resize" ||
+      command === "terminal.kill" ||
       command === "session.abort" ||
       command === "runtime.sleep_if_idle" ||
       command === "runtime.shutdown" ||
@@ -286,6 +278,22 @@ export class WorkerDispatcher {
         case "session.stop_service":
           if (!isServiceTarget(params?.item)) throw new Error("停止服务需要明确的实例和租约信息");
           data = await this.controller.stopProjectService(params.item);
+          break;
+        case "session.read_service_logs":
+          if (!isSessionReadServiceLogsParams(params)) throw new Error("读取服务日志参数无效");
+          data = await this.controller.readProjectServiceLogs(params);
+          break;
+        case "terminal.write":
+          if (!isTerminalWriteParams(params)) throw new Error("terminal.write 参数无效");
+          data = { accepted: this.controller.terminalWrite(params) };
+          break;
+        case "terminal.resize":
+          if (!isTerminalResizeParams(params)) throw new Error("terminal.resize 参数无效");
+          data = { resized: this.controller.terminalResize(params) };
+          break;
+        case "terminal.kill":
+          if (!isTerminalKillParams(params)) throw new Error("terminal.kill 参数无效");
+          data = { killed: this.controller.terminalKill(params) };
           break;
         case "session.control_subagent":
           data = isSubagentCommand(params) && await this.controller.controlSubagent(params);

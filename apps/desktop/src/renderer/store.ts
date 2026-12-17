@@ -15,6 +15,7 @@ import { historyTurns } from './runtime/reduce';
 import { canEdit, messageEdit } from './runtime/edit';
 import { catalogScopeChanged, evictColdTurns, removeRecentChat, touchRecentChat } from './chat-cache';
 import { evictStreamPosition } from './stream';
+import { initTerminalBridge } from './terminal';
 
 /** 窗口挂载前由 boot 绑定唯一客户端。 */
 export let useWorkbench: UseBoundStore<StoreApi<Workbench>>;
@@ -384,7 +385,8 @@ export async function boot(client: Desktop) {
     state.open(id);
     useWorkbench.setState({ jumpToLatest: id });
   });
-  window.addEventListener('pagehide', () => { offForeground(); offClick(); offModels(); offScope(); }, { once: true });
+  const offTerminal = initTerminalBridge(client);
+  window.addEventListener('pagehide', () => { offForeground(); offClick(); offModels(); offScope(); offTerminal(); }, { once: true });
   const [, foreground] = await Promise.all([catalogs.sync(), client.window.isForeground()]);
   if (initialForeground) useWorkbench.setState({ foreground });
   const state = useWorkbench.getState();

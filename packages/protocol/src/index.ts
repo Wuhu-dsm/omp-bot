@@ -6,6 +6,7 @@ export {
   M2_S15_REQUIRED_CAPABILITIES,
   M2_S2_REQUIRED_CAPABILITIES,
   PROMPT_EDIT_CAPABILITY,
+  TERMINAL_PTY_CAPABILITY,
   WORKFLOW_PLAN_CAPABILITY,
   type CapabilityAdvertisedState,
   type CapabilityDenial,
@@ -133,3 +134,17 @@ export type {
   UsageTodaySummary,
   UsageWrappedSnapshot,
 } from "./usage-stats.ts";
+export {
+  isSessionReadServiceLogsParams,
+  isTerminalKillParams,
+  isTerminalResizeParams,
+  isTerminalWriteParams,
+  type SessionReadServiceLogsParams,
+  type SessionReadServiceLogsResult,
+  type TerminalClosedPayload,
+  type TerminalDataPayload,
+  type TerminalKillParams,
+  type TerminalOpenedPayload,
+  type TerminalResizeParams,
+  type TerminalWriteParams,
+} from "./terminal.ts";

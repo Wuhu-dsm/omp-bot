@@ -7,7 +7,8 @@ import type {
   ServiceDirectory, ServiceItem, ServiceStopResult, SessionInitParams, SessionJobInspectionResult,
   SessionJobsListResult, SessionListJobsParams, SessionPlanEnterParams, SessionPlanReviewResolveParams,
   SessionPlanReviewResolveResult, SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams,
-  SessionPlanUpdateDraftResult, SessionPromptParams, SessionStateSnapshot, UiResponseBody,
+  SessionPlanUpdateDraftResult, SessionPromptParams, SessionReadServiceLogsParams, SessionReadServiceLogsResult,
+  SessionStateSnapshot, TerminalKillParams, TerminalResizeParams, TerminalWriteParams, UiResponseBody,
 } from "@omp-bot/protocol";
 import { readLiveContextPreview } from "./context-preview.ts";
 import {
@@ -18,6 +19,9 @@ import { bindSessionFile, callSessionState, PoolLifecycle, waitForSleepDecision 
 import {
   executePlanEnter, executePlanExit, executePlanReviewResolve, executePlanSave, executePlanUpdateDraft,
 } from "./pool-plan.ts";
+import {
+  executeTerminalKill, executeTerminalResize, executeTerminalWrite, queryProjectServiceLogs,
+} from "./pool-terminal.ts";
 import {
   executeCancelSessionJob, executeCloneBranch, executeStopService, queryInspectSessionJob, queryProjectServices,
   querySessionCapabilities, querySessionJobs,
@@ -237,6 +241,10 @@ export class SessionProcessPool {
   public setComputer(value: ComputerPreferences): Promise<void> { return this.lifecycle.setComputer(value, this.tabs.values()); }
   public listProjectServices(tabId: string, epoch: number): Promise<ServiceDirectory> { return queryProjectServices(this.requireTab(tabId), epoch); }
   public stopProjectService(tabId: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult> { return executeStopService(this.requireTab(tabId), epoch, item); }
+  public readProjectServiceLogs(tabId: string, epoch: number, params: SessionReadServiceLogsParams): Promise<SessionReadServiceLogsResult> { return queryProjectServiceLogs(this.requireTab(tabId), epoch, params); }
+  public terminalWrite(tabId: string, epoch: number, params: TerminalWriteParams): Promise<boolean> { return executeTerminalWrite(this.requireTab(tabId), epoch, params); }
+  public terminalResize(tabId: string, epoch: number, params: TerminalResizeParams): Promise<boolean> { return executeTerminalResize(this.requireTab(tabId), epoch, params); }
+  public terminalKill(tabId: string, epoch: number, params: TerminalKillParams): Promise<boolean> { return executeTerminalKill(this.requireTab(tabId), epoch, params); }
   public cloneBranch(tabId: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult> { return executeCloneBranch(this.requireTab(tabId), epoch, params); }
   public planEnter(tabId: string, params?: SessionPlanEnterParams): Promise<PlanModeSnapshot> { return this.runTabOperation(tabId, (slot) => executePlanEnter(slot, () => this.getModelWorker(slot, true), params), true, true); }
   public planExit(tabId: string): Promise<PlanModeSnapshot> { return executePlanExit(this.requireTab(tabId)); }

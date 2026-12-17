@@ -1,5 +1,5 @@
 diff --git a/dist/types/sdk.d.ts b/dist/types/sdk.d.ts
-index 8d996bc..53b93f1 100644
+index 8d996bca1f918931fd62399bafceff8f2900fd4e..53b93f108aecd03e86177dcc579a59403f54452c 100644
 --- a/dist/types/sdk.d.ts
 +++ b/dist/types/sdk.d.ts
 @@ -408,6 +408,8 @@ export interface CreateAgentSessionOptions {
@@ -13,7 +13,7 @@ index 8d996bc..53b93f1 100644
       * They must still be named in {@link toolNames}; discovered extensions, MCP,
 diff --git a/dist/types/task/host-policy.d.ts b/dist/types/task/host-policy.d.ts
 new file mode 100644
-index 0000000..a14a5f1
+index 0000000000000000000000000000000000000000..a14a5f15734b06aa4ed8ab81506cbbf5f06490f0
 --- /dev/null
 +++ b/dist/types/task/host-policy.d.ts
 @@ -0,0 +1,17 @@
@@ -35,7 +35,7 @@ index 0000000..a14a5f1
 +export declare const subagentHosts: WeakMap<object, SubagentHostPolicy>;
 +export declare const subagentHostSettings: WeakSet<Settings>;
 diff --git a/dist/types/task/index.d.ts b/dist/types/task/index.d.ts
-index 0355b65..ee98573 100644
+index 0355b657cbeca6d2876104976279d5f3d17957f9..ee98573bd021bfa35bd0c352df8d484a39d26758 100644
 --- a/dist/types/task/index.d.ts
 +++ b/dist/types/task/index.d.ts
 @@ -46,7 +46,7 @@ export declare function composeSpawnAdvisory(args: {
@@ -48,7 +48,7 @@ index 0355b65..ee98573 100644
   * Task tool - Delegate tasks to specialized agents.
   *
 diff --git a/package.json b/package.json
-index 72435f7..ae1e4f3 100644
+index 72435f7fa12633471c63ebcdb8edd918a134ec1c..ae1e4f3ed6a4480fe95a22b9350a8ad8dcb81781 100644
 --- a/package.json
 +++ b/package.json
 @@ -209,6 +209,13 @@
@@ -66,7 +66,7 @@ index 72435f7..ae1e4f3 100644
  			"types": "./dist/types/exec/*.d.ts",
  			"import": "./src/exec/*.ts"
 diff --git a/src/daemon/client.ts b/src/daemon/client.ts
-index 049b19f..0ba69ec 100644
+index 049b19f3200db1360458b02b0dafc8784f4bc29d..0ba69ec682d6a94a3da812937a1c5f5b5ca8af71 100644
 --- a/src/daemon/client.ts
 +++ b/src/daemon/client.ts
 @@ -352,6 +352,7 @@ function requestTimeoutMs(operation: DaemonOp): number {
@@ -78,7 +78,7 @@ index 049b19f..0ba69ec 100644
  		case "logs":
  			return operation.follow ? operation.timeoutMs + TIMEOUT_SLACK_MS : DEFAULT_REQUEST_TIMEOUT_MS;
 diff --git a/src/daemon/protocol.ts b/src/daemon/protocol.ts
-index f99b7fc..9eccc97 100644
+index f99b7fc348a667a2aa683b7fe7ff8198463b6847..9eccc97c67205d15226c8ffa275b0ef9b7fd9007 100644
 --- a/src/daemon/protocol.ts
 +++ b/src/daemon/protocol.ts
 @@ -72,6 +72,8 @@ export interface DaemonWelcome {
@@ -123,7 +123,7 @@ index f99b7fc..9eccc97 100644
  	/** Find-or-start; the returned lease dies with this client's connection. */
  	open(request: OpenRequest, signal?: AbortSignal): Promise<OpenResult>;
 diff --git a/src/daemon/server.ts b/src/daemon/server.ts
-index 8010d69..160d728 100644
+index 8010d694ab4514d2ac179b45684fc696d52fd5bb..160d728959210f99dc277ebc0df78d17f9caa12e 100644
 --- a/src/daemon/server.ts
 +++ b/src/daemon/server.ts
 @@ -307,6 +307,7 @@ class Daemon {
@@ -144,7 +144,7 @@ index 8010d69..160d728 100644
  				return units.detach(request);
  			case "restart":
 diff --git a/src/daemon/units.ts b/src/daemon/units.ts
-index 05bf641..804f211 100644
+index 05bf64112114b3fa4cd428629aa0d79868861617..804f211a1e8ea2a9381ad53c1fbf77e7c1a22498 100644
 --- a/src/daemon/units.ts
 +++ b/src/daemon/units.ts
 @@ -700,6 +700,24 @@ export class UnitTable {
@@ -198,7 +198,7 @@ index 05bf641..804f211 100644
  		runtime.stopRequested = true;
  		runtime.stopReason = reason;
 diff --git a/src/discovery/helpers.ts b/src/discovery/helpers.ts
-index a8a9e29..7845519 100644
+index a8a9e290f6a527e1cf9c32adc04ea1e1627e4fa8..78455195e57ccba4e14be6356396816ac5b89d21 100644
 --- a/src/discovery/helpers.ts
 +++ b/src/discovery/helpers.ts
 @@ -326,8 +326,11 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
@@ -216,7 +216,7 @@ index a8a9e29..7845519 100644
  	}
  
 diff --git a/src/eval/agent-bridge.ts b/src/eval/agent-bridge.ts
-index f68ed28..b0397c4 100644
+index f68ed2888384ada5f16de083c0521669222cc536..b0397c465ffd001fb765c1eddb4abe71cb835c58 100644
 --- a/src/eval/agent-bridge.ts
 +++ b/src/eval/agent-bridge.ts
 @@ -55,6 +55,7 @@ interface EvalAgentArgs {
@@ -236,7 +236,7 @@ index f68ed28..b0397c4 100644
  						...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
  						...(parsed.model !== undefined ? { perCallModel: parsed.model } : {}),
 diff --git a/src/eval/workpool-bridge.ts b/src/eval/workpool-bridge.ts
-index 92d541b..4e5b5d6 100644
+index 92d541b6035e331d3c7c0a99d8380465c7a22589..4e5b5d632e06efd5137b181daf37d58c9717d303 100644
 --- a/src/eval/workpool-bridge.ts
 +++ b/src/eval/workpool-bridge.ts
 @@ -11,11 +11,14 @@ import type { ToolSession } from "../tools";
@@ -265,7 +265,7 @@ index 92d541b..4e5b5d6 100644
  		return { ids };
  	}
 diff --git a/src/exec/shell-job-controller.ts b/src/exec/shell-job-controller.ts
-index 64ad86d..cbeffed 100644
+index 64ad86d39809b261ad32141fe603ab17bade01f5..cbeffed073b0d94bf36ddabee8685ccf8d373d0a 100644
 --- a/src/exec/shell-job-controller.ts
 +++ b/src/exec/shell-job-controller.ts
 @@ -100,8 +100,10 @@ export interface PublishedShellJob {
@@ -281,7 +281,7 @@ index 64ad86d..cbeffed 100644
  				id,
  				label: sanitizeText(label),
 diff --git a/src/extensibility/extensions/wrapper.ts b/src/extensibility/extensions/wrapper.ts
-index ea9ef7c..c4e2703 100644
+index ea9ef7c0fafb617db081eadd92bdb4ec995c3e11..c4e2703ce881066dfd7a2b92a3478b4ca46a984c 100644
 --- a/src/extensibility/extensions/wrapper.ts
 +++ b/src/extensibility/extensions/wrapper.ts
 @@ -27,6 +27,7 @@ import {
@@ -302,7 +302,7 @@ index ea9ef7c..c4e2703 100644
  				: undefined;
  		const restrictions = approvalRestrictions(approvalSettings, this.runner.cwd);
 diff --git a/src/launch/services.ts b/src/launch/services.ts
-index e39fb87..551bf68 100644
+index e39fb87a162f9c4d057ec7c9a67f85288a50789a..551bf680e2abe3b15623f5b3cdaf60d2c3d5e145 100644
 --- a/src/launch/services.ts
 +++ b/src/launch/services.ts
 @@ -10,6 +10,8 @@ import { canonicalProjectDir, DaemonTimeoutError, daemonClient } from "../daemon
@@ -356,7 +356,7 @@ index e39fb87..551bf68 100644
  	const shell = session.settings.getShellConfig();
  	// The service is a shell process: the bash tool's shell, with omp's utilities and the mounts
 diff --git a/src/prompts/tools/wait.md b/src/prompts/tools/wait.md
-index a0c1d56..667026a 100644
+index a0c1d561254700f736ae9238aa69262c7d8906df..667026a29c8b1eef0c7422b1e6250f9b6a3660b2 100644
 --- a/src/prompts/tools/wait.md
 +++ b/src/prompts/tools/wait.md
 @@ -18,4 +18,4 @@ Nothing you started running and no answer owed? Returns at once; so does a wait
@@ -366,7 +366,7 @@ index a0c1d56..667026a 100644
 -{% if externalHost %}Need a shell child's result before your final answer? `wait` now; it will not keep the run open.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 +{% if externalHost %}Check the shell receipt: results auto-deliver for jobs that keep the run open. For observe-only children (including jobs without a finite timeout), `wait` before your final answer if you need the result.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 diff --git a/src/sdk.ts b/src/sdk.ts
-index bf1c37c..b281a28 100644
+index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d9296ce0de6 100644
 --- a/src/sdk.ts
 +++ b/src/sdk.ts
 @@ -1050,6 +1050,10 @@ export interface CreateAgentSessionOptions {
@@ -440,7 +440,7 @@ index bf1c37c..b281a28 100644
  				builtins.push(dsmPrelude);
  			}
 diff --git a/src/task/discovery-cache.ts b/src/task/discovery-cache.ts
-index 02f2d29..49d2bd4 100644
+index 02f2d296925f04d647160a0cd8fb878d1c49fd6e..49d2bd4b084227e18e7fab075fd9e390ed5d8a48 100644
 --- a/src/task/discovery-cache.ts
 +++ b/src/task/discovery-cache.ts
 @@ -11,8 +11,8 @@ import type { AgentSource } from "./task-details";
@@ -455,7 +455,7 @@ index 02f2d29..49d2bd4 100644
  
  interface CachedAgent {
 diff --git a/src/task/discovery.ts b/src/task/discovery.ts
-index 444e1b0..421c34d 100644
+index 444e1b08c0c379a19a20844a06d525c705ac5822..421c34d18af118411559c83925575b0c38984fb5 100644
 --- a/src/task/discovery.ts
 +++ b/src/task/discovery.ts
 @@ -42,7 +42,8 @@ const enum PluginAgentSources {
@@ -481,7 +481,7 @@ index 444e1b0..421c34d 100644
  
  	const project = findAllNearestProjectConfigDirs("agents", resolvedCwd)[0];
 diff --git a/src/task/executor.ts b/src/task/executor.ts
-index b03e7ec..c1b20ba 100644
+index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fef235dcc0 100644
 --- a/src/task/executor.ts
 +++ b/src/task/executor.ts
 @@ -218,6 +218,8 @@ import {
@@ -661,7 +661,7 @@ index b03e7ec..c1b20ba 100644
  			startTime,
 diff --git a/src/task/host-policy.ts b/src/task/host-policy.ts
 new file mode 100644
-index 0000000..f00c08b
+index 0000000000000000000000000000000000000000..f00c08bd8e3c745a21c92379ff5d0eadd9ee90f4
 --- /dev/null
 +++ b/src/task/host-policy.ts
 @@ -0,0 +1,28 @@
@@ -694,7 +694,7 @@ index 0000000..f00c08b
 +export const subagentHosts = new WeakMap<object, SubagentHostPolicy>();
 +export const subagentHostSettings = new WeakSet<Settings>();
 diff --git a/src/task/index.ts b/src/task/index.ts
-index afb73fb..f6955a8 100644
+index afb73fb043793e535d7ed69fd447d8c9dfe13743..f6955a84860e51449f35d0a4e01429b3c4c12e1d 100644
 --- a/src/task/index.ts
 +++ b/src/task/index.ts
 @@ -15,6 +15,7 @@
@@ -792,7 +792,7 @@ index afb73fb..f6955a8 100644
  					await reportProgress(
  						`Aborted background task ${agentId} before execution`,
 diff --git a/src/task/session-observer-registry.ts b/src/task/session-observer-registry.ts
-index de33806..92a8c6c 100644
+index de33806d42230f75f57d461f13101100f5f0d5b7..92a8c6cda8ea91a2e71fa3505078d5745bf33e3c 100644
 --- a/src/task/session-observer-registry.ts
 +++ b/src/task/session-observer-registry.ts
 @@ -26,6 +26,10 @@ export type SubagentRunEnd = "completed" | "failed" | "aborted";
@@ -820,7 +820,7 @@ index de33806..92a8c6c 100644
  export interface EventBusLike {
  	on(channel: string, listener: (data: unknown) => void): () => void;
 diff --git a/src/task/structured-subagent.ts b/src/task/structured-subagent.ts
-index 3db4ef4..48febdb 100644
+index 3db4ef4c67fe3be188a3f0834675407725345c97..48febdb76a0732b463b39acb9d7e34e6a6086850 100644
 --- a/src/task/structured-subagent.ts
 +++ b/src/task/structured-subagent.ts
 @@ -25,7 +25,6 @@ import {
@@ -932,7 +932,7 @@ index 3db4ef4..48febdb 100644
  			deferredCleanup = completion;
  		};
 diff --git a/src/task/workpool.ts b/src/task/workpool.ts
-index f39afbb..5505736 100644
+index f39afbbf24a602a816dae7fd6ace21b624e965b3..55057361cf5e5b7cb0acf5b43ee1792520dd5cf0 100644
 --- a/src/task/workpool.ts
 +++ b/src/task/workpool.ts
 @@ -10,6 +10,7 @@ import { isSessionIrcEnabled } from "../irc/messaging";
@@ -1035,8 +1035,130 @@ index f39afbb..5505736 100644
  				return this.#settleTurn(agent, batch, result);
  			},
  			{ id: batch.id, agentId: agent.id, ownerId: this.ownerId },
+diff --git a/src/tools/bash-interactive.ts b/src/tools/bash-interactive.ts
+index 9bdee55c654eae3d01fa85e1e577f1c7bf4d6f6f..dfc79049f16994d68556c7e4a8167ff7708aa33a 100644
+--- a/src/tools/bash-interactive.ts
++++ b/src/tools/bash-interactive.ts
+@@ -25,12 +25,16 @@ export interface BashInteractiveResult extends OutputSummary {
+ 	images?: ImageContent[];
+ }
+ 
++export type BashInteractiveOptions = Parameters<typeof runInteractiveBashPty>[1] & { toolCallId?: string };
++export type InteractivePtyRunner = (options: BashInteractiveOptions) => Promise<BashInteractiveResult>;
++export const interactivePtyRunners = new WeakMap<object, InteractivePtyRunner>();
++
+ /**
+  * The environment of a command with a user at its terminal: the session shell's exports minus every
+  * unattended-command guard (`CI`, `NO_COLOR`, dumb `TERM`, pagers off, …) still at its guard value, so
+  * the command inherits omp's own value instead. A value the session set itself stays.
+  */
+-function terminalEnv(exports: Record<string, string>): Record<string, string> {
++export function terminalEnv(exports: Record<string, string>): Record<string, string> {
+ 	const env = { ...exports };
+ 	const guards = buildNonInteractiveEnv();
+ 	for (const name in guards) {
+diff --git a/src/tools/bash.ts b/src/tools/bash.ts
+index ffc0ca3f63711cbc53777bada8f29ead9e7ce98d..803ecb57a789e963d6ffbb98ba771b58b919208a 100644
+--- a/src/tools/bash.ts
++++ b/src/tools/bash.ts
+@@ -85,7 +85,7 @@ import { quotePosixArgument } from "../utils/shell-quote";
+ import type { ToolSession } from ".";
+ import { owningSessionId } from "./session-id";
+ import { canToolAllowAvoidPrompt, truncateForPrompt } from "./approval";
+-import { type BashInteractiveResult, runInteractiveBashPty } from "./bash-interactive";
++import { type BashInteractiveResult, type InteractivePtyRunner, interactivePtyRunners, runInteractiveBashPty } from "./bash-interactive";
+ import type { ShellTrace } from "@oh-my-pi/pi-wire";
+ import { applyPatchShellInput } from "./bash-apply-patch";
+ import { hostCommandUrls, urlBacking } from "./bash-host-urls";
+@@ -1199,9 +1199,13 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 		return o2ctlNamespaces(this.session).mcp;
+ 	}
+ 
++	#interactivePtyRunner(): InteractivePtyRunner | undefined {
++		return interactivePtyRunners.get(this.session.getAgentSession?.() ?? this.session);
++	}
++
+ 	/** Whether `pty: true` can get a terminal: only an interactive UI hosts one. */
+ 	get #ptyAvailable(): boolean {
+-		return this.session.hasUI && $env.PI_NO_PTY !== "1";
++		return Boolean(this.#interactivePtyRunner()) || (this.session.hasUI && $env.PI_NO_PTY !== "1");
+ 	}
+ 	readonly strict = true;
+ 
+@@ -1363,8 +1367,10 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 	 * leading a terminal of its own, so its programs own that terminal.
+ 	 */
+ 	async #runOnTerminal(
+-		ui: Pick<NonNullable<AgentToolContext["ui"]>, "custom">,
++		ui: Pick<NonNullable<AgentToolContext["ui"]>, "custom"> | undefined,
+ 		run: {
++			runner?: InteractivePtyRunner;
++			toolCallId?: string;
+ 			command: string;
+ 			/** Host directory the process starts in. */
+ 			hostCwd: string;
+@@ -1386,7 +1392,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 		const board: { entry?: BoardEntry } = {};
+ 		try {
+ 			if (source !== undefined) await fs.promises.writeFile(source, script, { mode: 0o600 });
+-			return await runInteractiveBashPty(ui, {
++			const ptyOptions = {
++				toolCallId: run.toolCallId,
+ 				command: run.sanitizeOutput?.(run.command) ?? run.command,
+ 				...shellProcessCommand({ command: run.command, source, cwd: run.urlCwd }),
+ 				cwd: run.hostCwd,
+@@ -1395,7 +1402,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 				signal: run.signal,
+ 				allocateArtifact: this.session.allocateOutputArtifact,
+ 				sanitizeOutput: run.sanitizeOutput,
+-				onStart: pid => {
++				onStart: (pid: number) => {
+ 					board.entry = registerOnBoard({
+ 						kind: "external",
+ 						scope: { kind: "session", id: run.sessionId || `process-${process.pid}` },
+@@ -1404,7 +1411,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 						pid,
+ 					});
+ 				},
+-			});
++			};
++			return await (run.runner ? run.runner(ptyOptions) : runInteractiveBashPty(ui!, ptyOptions));
+ 		} finally {
+ 			// Resolves only after the pty program exited.
+ 			board.entry?.dispose();
+@@ -2727,13 +2735,15 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 			}
+ 		}
+ 
+-		const interactiveUi = canUseInteractiveBashPty(pty === true, ctx) ? ctx?.ui : undefined;
+-		if (pty && !interactiveUi) {
++		const ptyRunner = pty === true ? this.#interactivePtyRunner() : undefined;
++		const interactiveUi = !ptyRunner && canUseInteractiveBashPty(pty === true, ctx) ? ctx?.ui : undefined;
++		const usePty = Boolean(ptyRunner || interactiveUi);
++		if (pty && !usePty) {
+ 			pendingNotices.push("[pty unavailable; ran without]");
+ 		}
+ 		const wallTimeStart = performance.now();
+ 		// The call is the run here: a verdict wait needs no foreground hold, only the deadline paused.
+-		const deadline = timeoutMs && !interactiveUi ? new ShellDeadline(timeoutMs) : undefined;
++		const deadline = timeoutMs && !usePty ? new ShellDeadline(timeoutMs) : undefined;
+ 		const commandSignal = toolCommandSignal(signal);
+ 		// Each frame of the card repeats the latest preview.
+ 		const toolCommandRecorder = new ToolCommandRecorder();
+@@ -2751,8 +2761,10 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 						},
+ 					})
+ 			: undefined;
+-		const result: BashResult | BashInteractiveResult = interactiveUi
++		const result: BashResult | BashInteractiveResult = usePty
+ 			? await this.#runOnTerminal(interactiveUi, {
++					runner: ptyRunner,
++					toolCallId,
+ 					command,
+ 					hostCwd,
+ 					urlCwd: virtualCwd,
 diff --git a/src/tools/registry.ts b/src/tools/registry.ts
-index ad63337..1c3eeb9 100644
+index ad6333749eab95879bc224bacfb303da765f3cc4..1c3eeb99dd7a76f33d750d69a2e0abe90cb095c2 100644
 --- a/src/tools/registry.ts
 +++ b/src/tools/registry.ts
 @@ -325,6 +325,8 @@ export interface ToolSession {

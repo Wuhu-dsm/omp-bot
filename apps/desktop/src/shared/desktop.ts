@@ -3,6 +3,8 @@ import type { FileTarget, LocalFile } from './local-file';
 import type { ComposerAsset, InputApi } from './input';
 import type { GitDiffScope, GitFileDiffDetail, GitReviewSummary } from './git-review';
 export type { GitDiffFileItem, GitDiffScope, GitFileDiffDetail, GitFileStatus, GitReviewSummary, GitStagingState } from './git-review';
+import type { LocalTerminalApi } from './terminal';
+export type { LocalTerminalApi, LocalTerminalEvent, LocalTerminalInfo } from './terminal';
 import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
   ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, PlanModeSnapshot,
@@ -10,8 +12,9 @@ import type {
   SessionCloneBranchParams, SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
   SessionInitParams, SessionPlanEnterParams, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult,
   SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams, SessionPlanUpdateDraftResult,
-  SessionPromptParams, SessionStateSnapshot, UiResponseBody, UsageOverviewSnapshot, UsageStatsRange,
-  UsageTodaySummary, UsageWrappedSnapshot, WorktreeRequest, WorktreeResult,
+  SessionPromptParams, SessionReadServiceLogsParams, SessionReadServiceLogsResult, SessionStateSnapshot,
+  TerminalKillParams, TerminalResizeParams, TerminalWriteParams, UiResponseBody, UsageOverviewSnapshot,
+  UsageStatsRange, UsageTodaySummary, UsageWrappedSnapshot, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
@@ -242,12 +245,18 @@ export interface Desktop {
     /** 按实例和代次停止单项。 */ cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult>;
     /** 当前项目服务与影响范围。 */ listProjectServices(id: string, epoch: number): Promise<ServiceDirectory>;
     /** 再次复核租约和实例。 */ stopProjectService(id: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult>;
+    /** 只读拉取后台服务脱敏日志。 */ readProjectServiceLogs(id: string, epoch: number, params: SessionReadServiceLogsParams): Promise<SessionReadServiceLogsResult>;
+    /** 向活跃 Agent 交互式 PTY 写入用户输入。 */ terminalWrite(id: string, epoch: number, params: TerminalWriteParams): Promise<boolean>;
+    /** 调整活跃 Agent 交互式 PTY 尺寸。 */ terminalResize(id: string, epoch: number, params: TerminalResizeParams): Promise<boolean>;
+    /** 仅终止指定 Agent 交互式 PTY 命令。 */ terminalKill(id: string, epoch: number, params: TerminalKillParams): Promise<boolean>;
     /** 活跃模型。 */ listModels(id: string): Promise<ModelSummary[]>;
     /** 分页查看当前内核中最近已结算的上下文，缺失或过期返回空值。 */
     previewContext(id: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
     /** 按归属回传答复。 */ respondUi(id: string, epoch: number, requestId: string, response: UiResponseBody): Promise<boolean>;
     /** 实时推送。 */ onEvent(cb: (event: HostControlEvent) => void): () => void;
   };
+  /** 零内核本机多标签自用终端（不启动会话 Worker，关闭标签与退出即清理）。 */
+  terminal: LocalTerminalApi;
   /** 自定义模型供应商配置（models.yml），密钥仅留在主进程与配置文件。 */
   customProviders: {
     /** 列出所有已配置供应商的脱敏摘要。 */ list(): Promise<ProviderSummary[]>;

@@ -64,6 +64,7 @@ export interface JobPanel {
   /** 返回抽屉里的完整列表。 */ back(): void;
   /** 收起抽屉并还给工作区。 */ close(): void;
   /** 通知父级抽屉的放大状态变化。 */ expand(expanded: boolean): void;
+  /** 主动刷新后台服务目录（停止服务后同步状态）。 */ refreshServices(): void;
 }
 
 function listInterval(next?: SessionJobsListResult) {
@@ -201,5 +202,6 @@ export function useJobPanel(chat: Chat, display: JobDisplay | undefined, navigat
     back,
     close: () => { back(); navigation?.onClose(); },
     expand: value => navigation?.onExpand?.(value),
+    refreshServices: directory.refresh,
   };
 }

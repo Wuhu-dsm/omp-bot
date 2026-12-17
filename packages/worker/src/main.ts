@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { CLONE_BRANCH_CAPABILITY, M1_WORKER_CAPABILITIES, M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY, WORKFLOW_PLAN_CAPABILITY } from "@omp-bot/protocol";
+import { CLONE_BRANCH_CAPABILITY, M1_WORKER_CAPABILITIES, M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY, TERMINAL_PTY_CAPABILITY, WORKFLOW_PLAN_CAPABILITY } from "@omp-bot/protocol";
 import {
   OmpSdkAdapter,
   getOmpVersion,
@@ -11,6 +11,7 @@ import { desktopAgentDir, ProviderService } from "./adapter/provider-service.ts"
 import { readProviderUsage } from "./adapter/provider-usage.ts";
 import { runAgentSettingsCli } from "./adapter/agent-settings-cli.ts";
 import { runInputClipboardCli } from "./adapter/input-clipboard-cli.ts";
+import { runLocalPtyCli } from "./adapter/local-pty-cli.ts";
 import { runUsageStatsCli } from "./adapter/usage-stats-cli.ts";
 import { runWorktreeCli } from "./adapter/worktree-cli.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
@@ -78,6 +79,10 @@ async function main(): Promise<void> {
   }
   if (process.argv[2] === "--input-clipboard" && process.argv.length === 4) {
     await runInputClipboardCli();
+    return;
+  }
+  if (process.argv[2] === "--local-pty" && process.argv.length === 3) {
+    await runLocalPtyCli();
     return;
   }
   if (process.argv[2] === "--worktree" && process.argv.length === 4) {
@@ -179,7 +184,7 @@ async function main(): Promise<void> {
     cwd: args.cwd,
     nativeInfo,
     capabilities: args.requireS2
-      ? [...M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY, CLONE_BRANCH_CAPABILITY, WORKFLOW_PLAN_CAPABILITY]
+      ? [...M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY, CLONE_BRANCH_CAPABILITY, WORKFLOW_PLAN_CAPABILITY, TERMINAL_PTY_CAPABILITY]
       : args.requireS15 ? undefined : M1_WORKER_CAPABILITIES,
     onRequest: (requestId, body) => {
       dispatcher?.handleRequest(requestId, body);
