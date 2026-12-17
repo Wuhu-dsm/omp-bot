@@ -15,7 +15,24 @@ interface ModelSelection {
 
 /** 阻止拟题等后台请求将热更新后的密钥发给引用仍未更新的旧端点。 */
 export class SessionModelRegistry extends ModelRegistry {
+  /** 仅限离线/本地会话时，阻止 SDK 恢复路径回退到联网目录刷新。 */
+  public localOnly = false;
   private binding: "original" | "refreshing" | "current" = "original";
+
+  /** 离线本地会话始终按 offline 策略刷新，不触发外部端点探测。 */
+  public override refresh(
+    strategy: Parameters<ModelRegistry["refresh"]>[0] = "online-if-uncached",
+    options?: Parameters<ModelRegistry["refresh"]>[1],
+  ): Promise<void> {
+    return super.refresh(this.localOnly ? "offline" : strategy, options);
+  }
+
+  /** 离线本地会话跳过运行时联网模型发现。 */
+  public override refreshRuntimeProviders(
+    strategy: Parameters<ModelRegistry["refreshRuntimeProviders"]>[0] = "online-if-uncached",
+  ): Promise<void> {
+    return super.refreshRuntimeProviders(this.localOnly ? "offline" : strategy);
+  }
 
   /** 仅发布重载成功的端点与凭据组合；失败后不向旧请求对象交付新的凭据。 */
   public async reloadSession(settings: Settings, authSync?: AuthStorageSettingsSync): Promise<void> {

@@ -48,6 +48,7 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
   const defaults = await Settings.init({ cwd, agentDir });
   const settings = await defaults.cloneForCwd(cwd);
   const modelRegistry = await createDesktopModelRegistry(settings, agentDir, undefined, SessionModelRegistry) as SessionModelRegistry;
+  modelRegistry.localOnly = Boolean(params.localOnly);
   if (params.trustedProviders?.length) {
     await registerProviderExtensions(modelRegistry, settings, cwd, agentDir ?? getAgentDir(), params.trustedProviders);
   }

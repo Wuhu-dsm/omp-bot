@@ -123,8 +123,8 @@ it("授权模型能完成真实请求，撤销后历史可以打开但不替换�
     ]);
     const [firstPath, secondPath] = await Promise.all([realpath(first), realpath(second)]);
     const config = { cwd, agentDir, onEvent() {}, onUiRequest: async () => ({ cancelled: true }) };
-    await expect(openDesktopSession(config, { provider: primary, modelId })).rejects.toThrow("请重新选择");
-    const initial = await openDesktopSession(config, { provider: primary, modelId, ephemeral: false, trustedProviders: [firstPath] });
+    await expect(openDesktopSession(config, { provider: primary, modelId, localOnly: true })).rejects.toThrow("请重新选择");
+    const initial = await openDesktopSession(config, { provider: primary, modelId, ephemeral: false, localOnly: true, trustedProviders: [firstPath] });
     const sessionPath = initial.sessionManager.getSessionFile()!;
     try {
       expect(initial.session.extensionRunner?.getCommand("provider-fixture-command")).toBeUndefined();
@@ -134,7 +134,7 @@ it("授权模型能完成真实请求，撤销后历史可以打开但不替换�
       await initial.session.dispose();
     }
 
-    const revoked = await openDesktopSession(config, { sessionPath, trustedProviders: [secondPath] });
+    const revoked = await openDesktopSession(config, { sessionPath, localOnly: true, trustedProviders: [secondPath] });
     try {
       expect(revoked.unavailableModel).toEqual({ provider: primary, modelId });
       expect(revoked.session.model).toBeUndefined();
@@ -142,7 +142,7 @@ it("授权模型能完成真实请求，撤销后历史可以打开但不替换�
     } finally {
       await revoked.session.dispose();
     }
-    const replacement = await openDesktopSession(config, { sessionPath, provider: alternate, modelId, trustedProviders: [secondPath] });
+    const replacement = await openDesktopSession(config, { sessionPath, provider: alternate, modelId, localOnly: true, trustedProviders: [secondPath] });
     try {
       await replacement.session.prompt("重新选择有效模型", { runCommands: false, throwOnDrop: true });
     } finally {
