@@ -1,7 +1,7 @@
 import type { ModelSummary } from './models.ts';
 
 /** 桌面独立展示和管理的原生模型角色。 */
-export type AgentModelRole = 'smol' | 'slow' | 'task' | 'advisor';
+export type AgentModelRole = string;
 /** 可逐项恢复的子代理全局覆盖。 */
 export type AgentOverrideProperty = 'model' | 'prewalk' | 'advisor';
 /** 原生自定义定义的保存位置。 */
@@ -77,6 +77,8 @@ export interface AgentSettingsAgent {
 export interface AgentSettingsRole {
   /** 角色标识，不含 @ 前缀。 */
   id: AgentModelRole;
+  /** 专用角色不用于子代理对话。 */
+  kindOnly?: boolean;
   /** 全局绑定表达式。 */
   global?: string;
   /** 当前项目绑定表达式。 */
@@ -94,7 +96,7 @@ export interface AgentSettingsSnapshot {
   /** SDK 实际发现的生效代理。 */
   agents: AgentSettingsAgent[];
   /** 离线注册表中可用的模型。 */
-  models: ModelSummary[];
+  models: (ModelSummary & { /** 只用于角色绑定的非对话模型。 */ roleOnly?: boolean })[];
   /** 模型角色绑定及回退值。 */
   roles: AgentSettingsRole[];
   /** 新建项目代理的原生目录，仅供展示。 */

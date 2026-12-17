@@ -4,7 +4,7 @@ import { useId } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentModelRole, AgentSettingsSnapshot } from '@omp-bot/protocol';
 import { AgentAvatar } from '../../subagents/avatar';
-import { catalogFilter, definitionAvatar, modelKey, roleLabels, sourceLabels } from './catalog-data';
+import { catalogFilter, definitionAvatar, modelKey, roleLabel, sourceLabels } from './catalog-data';
 import type { SettingsTab } from './catalog-data';
 
 const tones = {
@@ -16,14 +16,24 @@ const blades = {
   task: ['M16 16 11 5 16 1 21 6Z', 8], advisor: ['M16 16 9 4Q22 -1 23 8Z', 4],
 } as const;
 
+// 新角色复用原有色板和叶片，未收录的角色也有默认图标。
+const variants = new Map<string, [keyof typeof tones, keyof typeof blades]>([
+  ['default', ['advisor', 'task']], ['vision', ['task', 'slow']], ['plan', ['slow', 'smol']],
+  ['commit', ['advisor', 'smol']], ['tiny', ['smol', 'slow']], ['memory', ['slow', 'task']],
+  ['widget', ['task', 'smol']], ['image', ['advisor', 'slow']], ['web', ['smol', 'advisor']],
+  ['speech', ['slow', 'advisor']], ['dictation', ['smol', 'task']], ['judge', ['task', 'advisor']],
+]);
+
 /** 角色风车沿用定稿的叶片和色彩；位置与角色不靠颜色区分。 */
 export function RoleMark({ role, size }: {
   /** 原生模型角色。 */ role: AgentModelRole;
   /** 以像素为单位的图标宽高。 */ size: number;
 }) {
   const id = useId();
-  const [light, mid, deep] = tones[role];
-  const [blade, count] = blades[role];
+  const style = Object.hasOwn(tones, role) ? role as keyof typeof tones : 'smol';
+  const [tone, shape] = variants.get(role) ?? [style, style];
+  const [light, mid, deep] = tones[tone];
+  const [blade, count] = blades[shape];
   return <svg className="agent-role-mark" aria-hidden="true" width={size} height={size} viewBox="0 0 32 32">
     <defs><linearGradient id={id} x1="80%" y1="0" x2="15%" y2="100%">
       <stop stopColor={light} /><stop offset=".57" stopColor={mid} /><stop offset="1" stopColor={deep} />
@@ -70,8 +80,8 @@ export function Catalog({ tab, data, query, selected, select, clear }: CatalogPr
     }
   } else {
     group('模型角色', <Layers size={15} />, data.roles.filter(role => matches(
-      '模型角色', `@${role.id}`, roleLabels[role.id], role.resolved, role.project, role.global,
-    )).map(role => row(`@${role.id}`, `@${role.id}`, <RoleMark role={role.id} size={20} />, roleLabels[role.id])), 'roles');
+      '模型角色', `@${role.id}`, roleLabel(role.id), role.resolved, role.project, role.global,
+    )).map(role => row(`@${role.id}`, `@${role.id}`, <RoleMark role={role.id} size={20} />, roleLabel(role.id))), 'roles');
     const providers = new Map<string, ReactNode[]>();
     for (const model of data.models) {
       const id = modelKey(model);
