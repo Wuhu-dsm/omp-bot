@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { getDashboardStats, getTimeRangeConfig, syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
 import { closeDb, currentDb, getDailyActivity, initDb } from "@oh-my-pi/omp-stats/db";
 import { computeWrappedReport } from "@oh-my-pi/omp-stats/wrapped";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { getAgentDir, getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import type {
   UsageDailyPoint,
   UsageModelRow,
@@ -20,12 +20,16 @@ const VALID_RANGES = new Set<UsageStatsRange>(["24h", "7d", "30d", "90d", "all"]
 const HEATMAP_LOOKBACK_DAYS = 372;
 const TOP_LIST_LIMIT = 30;
 
-/** 本地日期格式化为 YYYY-MM-DD。 */
+/** 本地日期格式化为 YYYY-MM-DD（优先与 SQLite localtime 保持一致，避免测试运行时 JS/C 时区漂移）。 */
 function localIsoDay(date = new Date()): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  const db = currentDb();
+  if (db) {
+    try {
+      const row = db.query("SELECT date(?, 'unixepoch', 'localtime') AS day").get(Math.floor(date.getTime() / 1000)) as { day: string | null } | null;
+      if (row?.day) return row.day;
+    } catch {}
+  }
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 /** 将 OMP 编码或路径形式的目录标识整理为易读项目名。 */
@@ -42,20 +46,40 @@ function formatFolderName(folder: string): string {
 }
 
 const INITIAL_DEFAULT_AGENT_DIR = path.resolve(path.join(os.homedir(), ".omp", "agent"));
+const INITIAL_HOME = process.env.HOME;
+const INITIAL_USERPROFILE = process.env.USERPROFILE;
+const INITIAL_PI_CONFIG_DIR = process.env.PI_CONFIG_DIR;
 
 function samePath(a: string, b: string): boolean {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+function restoreEnv(key: "HOME" | "USERPROFILE" | "PI_CONFIG_DIR", value: string | undefined): void {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
+
 /** 确保上游目录解析器指向宿主传入的 agentDir，避免测试隔离目录误读真实 ~/.omp/stats.db。 */
 async function prepareStatsContext(agentDir: string, sync: boolean): Promise<void> {
   const target = path.resolve(agentDir);
-  if (getAgentDir() !== target) {
+  const isolated = !samePath(target, INITIAL_DEFAULT_AGENT_DIR);
+  const expectedConfigRoot = isolated
+    ? path.join(path.dirname(target), ".omp")
+    : path.join(os.homedir(), INITIAL_PI_CONFIG_DIR || ".omp");
+  if (!samePath(getAgentDir(), target) || !samePath(getConfigRootDir(), expectedConfigRoot)) {
     closeDb();
-    if (!samePath(target, INITIAL_DEFAULT_AGENT_DIR)) {
+    if (isolated) {
       const isolatedHome = path.dirname(target);
       process.env.HOME = isolatedHome;
       process.env.USERPROFILE = isolatedHome;
+      const relativeConfig = path.relative(os.homedir(), expectedConfigRoot);
+      if (relativeConfig && !path.isAbsolute(relativeConfig)) {
+        process.env.PI_CONFIG_DIR = relativeConfig;
+      }
+    } else {
+      restoreEnv("HOME", INITIAL_HOME);
+      restoreEnv("USERPROFILE", INITIAL_USERPROFILE);
+      restoreEnv("PI_CONFIG_DIR", INITIAL_PI_CONFIG_DIR);
     }
     setAgentDir(target);
   }
@@ -275,26 +299,10 @@ async function readWrapped(year?: number): Promise<UsageWrappedSnapshot> {
   const report = await computeWrappedReport(targetYear);
   if (!report) {
     return {
-      year: targetYear,
-      hours: 0,
-      activeDays: 0,
-      longestStreak: 0,
-      currentStreak: 0,
-      prompts: 0,
-      typedWords: 0,
-      pastedChars: 0,
-      requests: 0,
-      apiCost: 0,
-      cacheSaved: 0,
-      cacheHitRate: 0,
-      latestNight: null,
-      topModel: null,
-      topProject: null,
-      hoursByMonth: Array<number>(12).fill(0),
-      peakHour: null,
-      toolCalls: 0,
-      subagents: 0,
-      syncedAt: Date.now(),
+      year: targetYear, hours: 0, activeDays: 0, longestStreak: 0, currentStreak: 0,
+      prompts: 0, typedWords: 0, pastedChars: 0, requests: 0, apiCost: 0, cacheSaved: 0,
+      cacheHitRate: 0, latestNight: null, topModel: null, topProject: null,
+      hoursByMonth: Array<number>(12).fill(0), peakHour: null, toolCalls: 0, subagents: 0, syncedAt: Date.now(),
     };
   }
   const topProjectEntry = report.projects.top[0] ?? null;

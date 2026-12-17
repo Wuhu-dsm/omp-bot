@@ -157,7 +157,7 @@ flowchart LR
 | 编号 | 剩余问题 | 影响 | 是否阻塞放行 | 后续处理安排 |
 |---|---|---|---|---|
 | M3-S3-R1 | 本机 macOS 环境未安装全局 `typescript-language-server`，`verify:s15:upgrade` 静态门禁（0 差异）与 9/9 单测已通过，但隔离运行时探针在 `isolatedPath()` 检查工具路径时中止 | 仅影响本机 macOS 跑运行时探针，不影响补丁静态一致性或产品运行时 | 否 | 在已安装 `typescript-language-server` 的 CI 或 Windows 环境复跑完整 `verify:s15:upgrade` 探针 |
-| M3-S3-R2 | 本机环境中既有 `packages/worker/src/adapter/usage-stats.test.ts`（受本机真实 `~/.omp/agent` 数据影响）及 `apps/desktop/e2e/permission.mjs:127`（自动折叠轮次下的 `.dk-result summary` 可见性断言）存在预存失败 | 与 M3-S3 改动无关（未触及用量统计或审批折叠逻辑）；M3-S3/S2/S1 与 `stream.mjs` 及全部 360 项桌面/服务单测均 100% 通过 | 否 | 另排独立修复清理，隔离 `usage-stats.test.ts` 环境变量并同步更新 `permission.mjs` 折叠后展开断言 |
+| M3-S3-R2 | **已清偿（2026-12-18）**：修复 `packages/worker/src/adapter/usage-stats.ts` 隔离 `agentDir` 下通过 `PI_CONFIG_DIR` 隔离 `stats.db` 及 SQLite `localtime` 日期口径对齐、修复 `usage-stats.test.ts` 临时目录避开 `wrapped` 临时路径过滤并恢复全局环境，以及更新 `apps/desktop/e2e/permission.mjs` 在断言 `.dk-result summary` 前先展开自动折叠轮次 | `usage-stats.test.ts` 连续双跑 14/14 断言通过且零污染本机 `~/.omp/stats.db`；`permission.mjs` 离屏全通过（0 页面错误、100% 内核回收） | 否 | 已闭环，无需后续处理 |
 | M3-S3-R3 | Windows x64 ConPTY 实机验证尚未在本次 macOS 开发机上执行 | 代码已严格遵循 `pi-natives` Windows ConPTY、`Process.fromPid(pid)?.killTree()` 与 `powershell.exe`/`cmd.exe` 兼容契约 | 否 | 合入 `dev` 后在 Windows x64 机器或 CI 复跑 `m3-s3.mjs` 验收 |
 
 ### 原定后续功能（非本期遗留）

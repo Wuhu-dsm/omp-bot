@@ -96,6 +96,12 @@ function refused(tools) {
   assert.deepEqual(tools[0].payload, { denied: true });
 }
 
+/** 展开已自动折叠的最新回合执行记录，便于验收审批回执与工具条目。 */
+async function expandLatestProcess(page) {
+  const toggle = page.locator('.stream-turn[data-latest] button.stream-duration[aria-expanded="false"]');
+  if (await toggle.count()) await toggle.first().click();
+}
+
 /** 必须传入从欢迎页打开的独立窗口；磁盘与模型收到的工具结果都是真实证据。 */
 export async function permissions(win, stub, workspace) {
   const { page, shot } = win;
@@ -124,6 +130,7 @@ export async function permissions(win, stub, workspace) {
       await approve(card);
     })).tools);
     assert.equal(await read(file), once);
+    await expandLatestProcess(page);
     await page.locator('.stream-turn[data-latest] .dk-result summary').filter({ hasText: '已允许本次操作' }).waitFor();
 
     const granted = `目标授权-${token}`;
@@ -136,6 +143,7 @@ export async function permissions(win, stub, workspace) {
       await approve(card, sessionGrant);
     })).tools);
     assert.equal(await read(file), granted);
+    await expandLatestProcess(page);
     await page.locator('.stream-turn[data-latest] .dk-result summary').filter({ hasText: '已授权：本次会话中始终允许' }).waitFor();
     assert.doesNotMatch(JSON.stringify(stub.calls.at(-1).messages), /不应送出这段草稿/);
 
@@ -144,6 +152,7 @@ export async function permissions(win, stub, workspace) {
     assert.equal(await read(file), reused);
     refused((await run('同目录不同文件再询问并拒绝', [write(outside, token)], card => approve(card, deny))).tools);
     await assert.rejects(read(outside), { code: 'ENOENT' });
+    await expandLatestProcess(page);
     await page.locator('.stream-turn[data-latest] .dk-result summary').filter({ hasText: '已拒绝' }).waitFor();
     assert.equal(await page.locator('.stream-turn[data-latest] .tool-row').count(), 0);
     await shot('denied');
@@ -158,6 +167,7 @@ export async function permissions(win, stub, workspace) {
     })).tools);
     assert.doesNotMatch(JSON.stringify(stub.calls.at(-1).messages), /跳过时不能送出/);
     await assert.rejects(read(neighbor), { code: 'ENOENT' });
+    await expandLatestProcess(page);
     await page.locator('.stream-turn[data-latest] .dk-result summary').filter({ hasText: '已跳过' }).waitFor();
 
     const command = 'Get-ChildItem -Force';
@@ -186,6 +196,7 @@ export async function permissions(win, stub, workspace) {
     refused(denied.tools);
     const denial = denied.calls.at(-1).messages.findLast(message => message.role === 'tool');
     assert.ok(JSON.stringify(denial.content).includes(hint), '拒绝说明没有随对应工具结果交给助手');
+    await expandLatestProcess(page);
     await page.locator('.stream-turn[data-latest] .dk-result summary').filter({ hasText: hint }).waitFor();
     await win.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1392, 900));
 
