@@ -45,5 +45,20 @@ test('偏好文件 JSON 损坏或字段类型非法时自动备份并回退默�
     expect(sanitized.current.workspaces).toEqual([]);
     expect(sanitized.current.titles).toEqual({});
     expect(sanitized.current.pinned).toEqual(['ok']);
+    expect(sanitized.current.pinnedProjects).toEqual([]);
+    expect(sanitized.current.projectNames).toEqual({});
+    expect(sanitized.current.hiddenProjects).toEqual([]);
+
+    // 项目置顶、自定义别名与隐藏项目可正常持久化读写
+    sanitized.save({
+      pinnedProjects: ['/work/a'],
+      projectNames: { '/work/a': '主仓库' },
+      hiddenProjects: ['/work/old'],
+    });
+    expect(openPreferences(path).current).toMatchObject({
+      pinnedProjects: ['/work/a'],
+      projectNames: { '/work/a': '主仓库' },
+      hiddenProjects: ['/work/old'],
+    });
   } finally { rmSync(root, { force: true, recursive: true }); }
 });

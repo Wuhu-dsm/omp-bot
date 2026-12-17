@@ -212,7 +212,11 @@ async function real(win) {
 async function reopen(win, sessionPath) {
   const { page, shot } = win;
   assert.equal(await page.locator('html').getAttribute('data-theme'), live ? 'light' : 'dark');
-  if (!live) assert.equal(await page.locator('#sbSendModeText').innerText(), `${primaryName('Enter')} 发送 · 排队模式`);
+  if (!live) {
+    assert.equal(await page.locator('#sbSendModeText').count(), 0);
+    await page.locator('#welcomeSendBtn').hover();
+    assert.equal(await page.locator('.desktop-tip kbd').filter({ hasText: primaryName('Enter') }).innerText(), primaryName('Enter'));
+  }
   if (live) await defaultModel(win, 'default-after-restart');
   await page.keyboard.press('ControlOrMeta+k');
   const query = live ? '读取结果' : '中文检索命中';

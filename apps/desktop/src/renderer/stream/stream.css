@@ -3,29 +3,32 @@
 .desktop-stream .stream-scroll {
   flex: 1;
   min-width: 0;
-  /* 交由 ::-webkit-scrollbar 控制按需显隐与宽热区拖动，避免全局 scrollbar-width 接管。 */
+}
+.desktop-stream :is(.stream-scroll, .mixed-list.is-full, .stream-thought, .tool-output) {
+  /* 交由 ::-webkit-scrollbar 控制按需显隐与宽热区拖动，避免全局 scrollbar-width 接管或代码滚底常显。 */
   scrollbar-width: auto;
   scrollbar-color: auto;
 }
 .desktop-stream .stream-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
-.desktop-stream .stream-scroll::-webkit-scrollbar-track { background: transparent; }
-.desktop-stream .stream-scroll::-webkit-scrollbar-thumb {
+.desktop-stream :is(.mixed-list.is-full, .stream-thought, .tool-output)::-webkit-scrollbar { width: 8px; height: 8px; }
+.desktop-stream :is(.stream-scroll, .mixed-list.is-full, .stream-thought, .tool-output)::-webkit-scrollbar-track { background: transparent; }
+.desktop-stream :is(.stream-scroll, .mixed-list.is-full, .stream-thought, .tool-output)::-webkit-scrollbar-thumb {
   background: transparent;
   border: 2px solid transparent;
   border-radius: 99px;
   background-clip: padding-box;
 }
-.desktop-stream .stream-scroll:is([data-scrolling="true"], [data-scrollbar-hover="true"], :active)::-webkit-scrollbar-thumb {
+.desktop-stream :is(.stream-scroll, .mixed-list.is-full, .stream-thought, .tool-output):is([data-scrolling="true"], [data-scrollbar-hover="true"])::-webkit-scrollbar-thumb {
   background: var(--rule-strong);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
-.desktop-stream .stream-scroll:is([data-scrolling="true"], [data-scrollbar-hover="true"], :active)::-webkit-scrollbar-thumb:hover {
+.desktop-stream :is(.stream-scroll, .mixed-list.is-full, .stream-thought, .tool-output):is([data-scrolling="true"], [data-scrollbar-hover="true"])::-webkit-scrollbar-thumb:hover {
   background: var(--fg-faint);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
-.desktop-stream .stream-scroll::-webkit-scrollbar-thumb:active {
+.desktop-stream :is(.stream-scroll, .mixed-list.is-full, .stream-thought, .tool-output)::-webkit-scrollbar-thumb:active {
   background: var(--ink-secondary);
   border: 2px solid transparent;
   background-clip: padding-box;
@@ -47,8 +50,8 @@
 .desktop-stream .stream-user {
   font-size: 15px;
 }
-.desktop-stream .mixed-prompt .mixed-title { display: flex; align-items: center; }
-.desktop-stream .mixed-flow .mixed-title { justify-content: flex-start; }
+.desktop-stream .mixed-group { animation: none; }
+.desktop-stream .mixed-flow .mixed-title { display: flex; align-items: center; justify-content: flex-start; }
 .desktop-stream .mixed-flow .mixed-title,
 .desktop-stream .mixed-flow .mixed-title > span {
   font-size: 14px;
@@ -108,8 +111,8 @@
 .desktop-stream .mixed-title :is(time, svg) { flex: none; white-space: nowrap; }
 .desktop-stream .mixed-title:focus-visible { outline: 2px solid var(--stream-accent); }
 .desktop-stream .mixed-group .mixed-title:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
-.desktop-stream .mixed-thought { overflow-wrap: anywhere; }
-.desktop-stream .mixed-thought:has(.stream-thinking) { padding-block: 0; }
+.desktop-stream .mixed-thought { overflow-wrap: anywhere; padding-block: 0; }
+.desktop-stream .mixed-thought .stream-toggle { min-height: var(--tool-row-height); }
 .desktop-stream .mixed-thought .stream-thinking {
   display: flex; max-width: 100%; min-height: var(--tool-row-height); gap: 7px; margin: 0; padding: 0 6px 0 0;
   font-size: inherit; line-height: 1.55;
@@ -119,7 +122,7 @@
 .desktop-stream .stream-thinking > :is(time, svg) { flex: none; }
 .desktop-stream .stream-thought {
   max-block-size: min(8lh, 30cqh);
-  overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin;
+  overflow-y: auto; overscroll-behavior-y: contain; overflow-anchor: none;
 }
 .desktop-stream .mixed-thought:not(.mixed-summary) .stream-thought { font-size: var(--text-sm); }
 .desktop-stream :is(.stream-answers, .dk-result) { margin: 12px 0; }

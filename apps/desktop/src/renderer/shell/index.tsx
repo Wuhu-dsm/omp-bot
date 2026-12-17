@@ -1,19 +1,20 @@
 /** 桌面壳层负责导航、快捷键和舞台位置，不接管会话内容与弹窗。 */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Moon, Sculpture } from '../effects';
 import type { Project } from '../model';
-import { Resources } from '../panels';
-import { isMac, primaryShortcut } from '../shortcuts';
-import { ProviderUsageBar, TodayTokenBar } from '../usage';
+import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
 import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
+import { Statusbar } from './statusbar';
 import { Titlebar } from './titlebar';
 import { WindowLayout } from './window-layout';
 import './shell.css';
 
-const narrow = window.matchMedia('(max-width: 850px)');
+const narrow = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(max-width: 850px)')
+  : null;
 
 function setCollapsed(value: boolean) {
   // 先归还焦点，避免聚焦元素滞留在 inert 树内。
@@ -23,7 +24,7 @@ function setCollapsed(value: boolean) {
 }
 
 function dismissNarrowSidebar() {
-  if (narrow.matches && !useWorkbench.getState().collapsed) setCollapsed(true);
+  if (narrow?.matches && !useWorkbench.getState().collapsed) setCollapsed(true);
 }
 
 function newChat(target?: Project) {
@@ -92,27 +93,6 @@ function keyboard(event: KeyboardEvent, closeMenu: () => void) {
   }
 }
 
-function Statusbar() {
-  const key = useWorkbench(s => s.prefs.sendKey);
-  const mode = useWorkbench(s => s.prefs.mode);
-  const warming = useWorkbench(s => Boolean(s.active && s.chats.find(c => c.id === s.active)?.warming));
-  const choices = useRef<HTMLDivElement>(null);
-  return <footer className="m2-statusbar" id="statusBar" aria-label="全局状态栏" onContextMenu={event => {
-    if (!choices.current || (event.target as Element).closest('[popover]')) return;
-    event.preventDefault();
-    choices.current.showPopover();
-  }}>
-    <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} /><TodayTokenBar onOpen={() => show('usageStats')} />
-      {warming && <span className="m2-sb-warming" data-sb-warming="" role="status">保活上下文缓存</span>}
-    </div>
-    <div className="m2-sb-right">
-      <button type="button" className="m2-sb-item" id="sbSendModeBtn" title="点击调整发送快捷键与运行中模式" onClick={() => show('sendKey')}>
-        <span id="sbSendModeText">{key === 'ctrl_enter' ? primaryShortcut('Enter') : 'Enter'} 发送 · {mode === 'steer' ? '插话模式' : '排队模式'}</span>
-      </button>
-    </div>
-  </footer>;
-}
-
 /** 欢迎页和会话区复用同一套桌面导航及状态栏。 */
 export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ children: ReactNode }) {
   const active = useWorkbench(s => s.active);
@@ -122,6 +102,7 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
   const [menu, setMenu] = useState<string>();
 
   useLayoutEffect(() => {
+    if (!narrow) return;
     const sync = (event: MediaQueryListEvent) => setCollapsed(event.matches);
     setCollapsed(narrow.matches);
     narrow.addEventListener('change', sync);
@@ -136,7 +117,7 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
   return <>
     <Moon />
     <div className="top-prism-beam" aria-hidden="true" />
-    <WindowLayout collapsed={collapsed} statusbar={<Statusbar />}
+    <WindowLayout collapsed={collapsed} statusbar={<Statusbar onOpenUsage={() => show('usageStats')} />}
       titlebar={<Titlebar home={openHome} toggle={flipSidebar} search={openSearch} configure={show} />}
       sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
         addWorkspace={addWorkspace} settings={openSettings} go={goChat} />}>

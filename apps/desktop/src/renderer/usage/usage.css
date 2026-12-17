@@ -1,7 +1,7 @@
 /* 保持全局底栏高度。空间不足时只截去整项，所有账号仍可从浮层进入。 */
 .m2-sb-left, .quota-strip, .quota-button, .quota-values { min-width: 0; }
-.m2-sb-right, .quota-refresh, .pool-trigger { flex: none; }
-.m2-sb-right, .quota-strip { white-space: nowrap; }
+.quota-refresh, .pool-trigger { flex: none; }
+.quota-strip { white-space: nowrap; }
 .quota-strip, .quota-values, .quota-values > span, .quota-refresh { display: flex; align-items: center; }
 .quota-strip { border-inline-start: 1px solid var(--border-control); padding-inline-start: 5px; }
 .quota-values { flex-wrap: wrap; height: 20px; overflow: hidden; gap: 0 12px; }

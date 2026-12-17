@@ -23,6 +23,16 @@ export function assetName(asset: ComposerAsset): string {
   return asset.kind === 'paste' ? '粘贴文本' : asset.name;
 }
 
+/** 判断待发草稿是否属于本地命令或斜杠指令（不能作为普通模型消息或插话发送）。 */
+export function isLocalQueueItem(draft: Draft): boolean {
+  return Boolean(localIntent(draft.text)) || draft.text.trimStart().startsWith('/');
+}
+
+/** 裁去末尾纯空行，避免展示层渲染附件分隔符或多余尾部空行。 */
+export function trimTrailingBlankLines(text: string): string {
+  return text.replace(/(?:\r?\n[ \t]*)+$/u, '');
+}
+
 /** 主消息、改发与显式插话的入站快照。 */
 export function sendInput(draft: Draft, editedText?: string) {
   const localBash = editedText === undefined ? localIntent(draft.text) : undefined;

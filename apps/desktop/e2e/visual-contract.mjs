@@ -62,9 +62,8 @@ export const contracts = {
       match: ['height', 'backgroundColor'] }), same('new-chat', '#newChatBtn', { expected: { height: 36, x: 12 }, match: ['y', 'width', 'backgroundColor'] }),
     same('lamp', '.m2-session-row .status-lamp', { expected: { width: 7, height: 7 } }),
     same('context-menu', '.m2-action-menu', { expected: { width: 224 }, match: ['borderRadius', 'backgroundColor'] }),
-    same('first-action', '.m2-action-menu .m2-menu-item', { expected: { height: 33 }, match: ['fontSize', 'borderRadius'] }),
-    same('send-mode', '#sbSendModeBtn', { match: ['right', 'bottom', 'fontSize'] })],
-    regions: [region('new-chat', .08), region('context-menu', .19, [0, 0, 224, 76]), region('send-mode', .12)],
+    same('first-action', '.m2-action-menu .m2-menu-item', { expected: { height: 33 }, match: ['fontSize', 'borderRadius'] })],
+    regions: [region('new-chat', .08), region('context-menu', .19, [0, 0, 224, 76])],
   },
   '03-welcome': {
     notes: '已配置模型、项目名称与上下文数值可能不同。月面按同一时相采集，字标、雕塑舞台、输入器和发送按钮独立校验。',

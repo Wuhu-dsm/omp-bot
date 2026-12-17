@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { applyOptions, capabilityNotice, resolveOptions } from "./model-options.ts";
+import { applyOptions, capabilityNotice, modelSummary, resolveOptions } from "./model-options.ts";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { cloneLiveBranch, DesktopRecording } from "./desktop-history.ts";
 import { DesktopStream } from "./desktop-stream.ts";
@@ -29,6 +29,7 @@ import { attachAdapterPlanHost, type AdapterPlanHost } from "./plan-port.ts";
 import { EditResultUnknown, type AdapterConfig, type SdkSessionController } from "./sdk-types.ts";
 import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText } from "./session-events.ts";
+import { localizeSdkError } from "./sdk-messages.ts";
 import type { SessionToolPolicy } from "./session-tools.ts";
 import { cancelSessionJob, evaluateSleepIfIdle, inspectSessionJob, listSessionJobs, readCapabilitiesSnapshot, readJobsSummary } from "./session-diagnostics.ts";
 import { listProjectServices, readProjectServiceLogs, stopProjectService } from "./project-services.ts";
@@ -135,7 +136,7 @@ export class OmpSdkAdapter implements SdkSessionController {
         dispatchTurn: async (message, startedAt) => {
           void this.prompt({ message, startedAt: startedAt ?? Date.now(), permission: toolPolicy.mode })
             .catch((err) => {
-              this.emit({ type: "notice", message: redactSdkText(err instanceof Error ? err.message : String(err), session) });
+              this.emit({ type: "notice", message: localizeSdkError(redactSdkText(err instanceof Error ? err.message : String(err), session)) });
               if (!this.primary) this.emit({ type: "agent_end" });
             });
         },
@@ -198,9 +199,11 @@ export class OmpSdkAdapter implements SdkSessionController {
         };
         const next = resolveOptions(model, selection, modelRegistry.modelsDbPath);
         selection.thinkingLevel = next.level;
+        selection.modelSpeed = next.modelSpeed;
         const switched = await models.apply(session, model);
         if (generation !== this.generation) return false;
-        applyOptions(session, next, this.requested, switched);
+        const noticeText = [next.fallbackNotice, applyOptions(session, next, this.requested, switched)].filter(Boolean).join("；");
+        if (noticeText) this.emit({ type: "notice", message: noticeText, modelUpdate: modelSummary(model, session.settings, modelRegistry.modelsDbPath) });
         this.requested = selection;
         await toolPolicy.apply(permission);
         if (generation !== this.generation) return false;
@@ -232,14 +235,14 @@ export class OmpSdkAdapter implements SdkSessionController {
         }
       }
       const previous = queued ? undefined : session.getLastAssistantMessage();
-      const ticket = this.events?.recording?.submit(prepared?.receipts);
+      const ticket = this.events?.recording?.submit(prepared?.receipts ?? edit?.preservedReceipts);
       const forwarded = await session.prompt(prepared?.message ?? params.message, {
         streamingBehavior,
         throwOnDrop: true,
         // 文本输入不会隐式触发本地扩展命令或改变工作台授权。
         runCommands: false,
         expandPromptTemplates: edit ? false : undefined,
-        richText: edit?.literalInput(params.message), ...prepared?.options,
+        ...edit?.promptOptions(params.message), ...prepared?.options,
       }).catch(error => { ticket?.(); throw error; });
       if (!forwarded && !edit) return true;
       if (queued || generation !== this.generation) return false;
@@ -257,7 +260,7 @@ export class OmpSdkAdapter implements SdkSessionController {
       return generation === this.generation;
     } catch (error) {
       if (generation !== this.generation) return false;
-      throw new Error(redactSdkText(error instanceof Error ? error.message : String(error), session));
+      throw new Error(localizeSdkError(redactSdkText(error instanceof Error ? error.message : String(error), session)));
     } finally {
       if (primary) {
         const recording = this.events?.recording;

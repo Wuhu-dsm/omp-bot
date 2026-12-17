@@ -8,6 +8,7 @@ import { isBlockingRequest } from '../runtime/attention';
 import { Tooltip } from '../components/ui';
 import { durationLabel, toolInfo } from './tool-data';
 import { activeTools, actionTitle, groupSummary, splitSummary, toolEntries } from './groups';
+import { useDemandScrollbar } from './scrollbar';
 import { ToolRow } from './tool-row';
 
 /** 仅本窗口使用。轮次对象在会话切换和虚拟行卸载后仍保留交互状态。 */
@@ -106,6 +107,7 @@ function ThoughtContent({ id, text, heading, summary }: {
 }) {
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const scrollbar = useDemandScrollbar<HTMLDivElement>(14);
   const expanded = Boolean(heading);
   // 首句没写完时标题也会逐帧增长，只有从收起变为展开才回到开头。
   useLayoutEffect(() => {
@@ -121,7 +123,11 @@ function ThoughtContent({ id, text, heading, summary }: {
   }, [text, heading]);
 
   return <div ref={content} id={id} className="stream-thought" hidden={!text && !heading}
-    role="region" aria-label={summary ? '思考摘要' : '思考内容'} tabIndex={0} onScroll={event => {
+    role="region" aria-label={summary ? '思考摘要' : '思考内容'} tabIndex={0}
+    onWheel={scrollbar.onWheel} onTouchMove={scrollbar.onTouchMove} onKeyDown={scrollbar.onKeyDown}
+    onPointerMove={scrollbar.onPointerMove} onPointerDown={scrollbar.onPointerDown} onPointerLeave={scrollbar.onPointerLeave}
+    onScroll={event => {
+      scrollbar.onScroll(event);
       const area = event.currentTarget;
       following.current = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
     }}>
@@ -189,7 +195,12 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
   const label = useRef<HTMLSpanElement>(null);
-  const [choice, setChoice] = useState(() => memory.groups.get(id));
+  const listScrollbar = useDemandScrollbar<HTMLDivElement>(14);
+  const [choiceState, setChoiceState] = useState<{ /** 关联的工具组标识。 */ id?: string; /** 显式开合状态。 */ value?: boolean }>(() => ({
+    id,
+    value: id ? memory.groups.get(id) : undefined,
+  }));
+  const choice = choiceState.id === id ? choiceState.value : (id ? memory.groups.get(id) : undefined);
   const [clipped, setClipped] = useState(false);
   const [viewRevision, bumpView] = useReducer((version: number) => version + 1, 0);
   const { pendingKey, locatedSeq } = useWorkbench(useShallow(state => {
@@ -212,7 +223,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
   useEffect(() => {
     if (!locatedSeq || !id) return;
     memory.groups.set(id, true);
-    setChoice(true);
+    setChoiceState({ id, value: true });
   }, [id, locatedSeq, memory]);
   const loading = active && !pending;
   const single = !active && tools.length === 1;
@@ -234,9 +245,15 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
   const title = !active ? text : pending ? '等待你的答复' : thought ? summary?.heading || '思考中'
     : latest ? actionTitle(latest, names.get(latest.id)) : progress?.kind === 'tool' ? preparing(progress.name) : '工作中';
   const hint = !id && !thought && !pending ? progress?.kind === 'tool' ? ' stream-preparing' : ' stream-waiting' : '';
-  const following = useRef(!memory.offsets.has(id));
-  const revealed = useRef(memory.offsets.has(id));
+  const following = useRef(id ? !memory.offsets.has(id) : true);
+  const revealed = useRef(id ? memory.offsets.has(id) : false);
+  const prevId = useRef(id);
   const wasOpen = useRef(false);
+  if (prevId.current !== id) {
+    prevId.current = id;
+    following.current = id ? !memory.offsets.has(id) : true;
+    revealed.current = id ? memory.offsets.has(id) : false;
+  }
   const path = active && latest && !thought && !pending && names.has(latest.id) ? toolInfo(latest).path : '';
 
   // 只移动组内滚动条；阅读旧输出和手动上翻时保留用户位置，展开且未上翻时滚至底部。
@@ -263,7 +280,10 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
 
   useLayoutEffect(() => {
     const span = label.current;
-    if (!summary?.heading || !span) return;
+    if (!summary?.heading || !span) {
+      setClipped(false);
+      return;
+    }
     const measure = () => setClipped(span.scrollWidth > span.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
@@ -277,7 +297,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
     {active && !pending && action && <Clock key={action.started} start={action.started} end={action.ended} />}
     {active && !pending && warming && <span className="stream-warming-note" data-cache-warming="">保活上下文缓存</span>}
   </>;
-  return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
+  return <div className="mixed-group" data-group={id}>
     {id ? <Tooltip text={path || title}>
       <button type="button" className="mixed-title stream-toggle" data-active={loading ? 'true' : undefined}
         aria-controls={listId} aria-expanded={open} onClick={() => {
@@ -290,21 +310,24 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
             following.current = !memory.offsets.has(id);
             onExpand?.();
           }
-          setChoice(next);
+          setChoiceState({ id, value: next });
         }}>{heading}<ChevronRight size={15} /></button>
       </Tooltip>
       : <div className={'mixed-title' + hint} data-active={loading ? 'true' : undefined} role="status" title={title}>{heading}</div>}
 
-    {id && <div ref={list} className={`mixed-list${open && !single ? ' is-full' : ''}`} id={listId}
+    <div ref={list} className={`mixed-list${open && !single ? ' is-full' : ''}`} id={listId}
+      onWheel={listScrollbar.onWheel} onTouchMove={listScrollbar.onTouchMove} onKeyDown={listScrollbar.onKeyDown}
+      onPointerMove={listScrollbar.onPointerMove} onPointerDown={listScrollbar.onPointerDown} onPointerLeave={listScrollbar.onPointerLeave}
       onScroll={event => {
-        if (!scrollable) return;
+        if (!scrollable || !id) return;
+        listScrollbar.onScroll(event);
         const area = event.currentTarget;
         following.current = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
         if (following.current) memory.offsets.delete(id);
         else memory.offsets.set(id, area.scrollTop);
       }}>
       {visibleEntries.map(renderRow)}
-    </div>}
+    </div>
     {choice !== false && thought && summary && (summary.body || (summary.heading && clipped)) &&
       <ThoughtRow key={thoughtKey} thought={thought} memory={memory} title={title} body={summary.body}
         clipped={!!summary.heading && clipped} />}

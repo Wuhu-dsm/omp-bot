@@ -2,6 +2,7 @@
 import type { EventBody, MessageEndPayload, ToolEventPayload } from '@omp-bot/protocol';
 import type { ColdTranscriptEntry } from '../../shared/desktop';
 import type { Block, Tool, Turn } from '../model';
+import { settleTurnInputs } from './pending-inputs';
 import { applySubagent, hasDispatch } from './subagents';
 
 type Payload = ToolEventPayload & Partial<MessageEndPayload>;
@@ -359,6 +360,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
               }
             }
           }
+          settleTurnInputs(turn, facts.inputs);
         } else turn.ended = now;
         turn.progress = turn.thinkingThrough = turn.messageBlock = turn.messageOffset = turn.diffReady = undefined;
         break;

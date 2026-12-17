@@ -40,5 +40,6 @@ export function useSharedProviderQuota(): SharedProviderQuota {
       };
     },
     () => snapshot,
+    () => snapshot,
   );
 }

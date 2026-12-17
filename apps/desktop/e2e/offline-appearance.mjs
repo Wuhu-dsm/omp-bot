@@ -92,7 +92,7 @@ export async function appearance({ page, shot, app }, workspace) {
   await shot('settings-light');
   await modified.press('Space');
   await page.keyboard.press('Escape');
-  assert.ok((await $('#sbSendModeText').innerText()).startsWith(`${sendKey} 发送`));
+  assert.equal(await $('#sbSendModeText').count(), 0);
   assert.equal(await welcome.inputValue(), '保留草稿');
   await $('#welcomeSendBtn').hover();
   assert.equal(await $('.desktop-tip kbd').filter({ hasText: sendKey }).innerText(), sendKey);

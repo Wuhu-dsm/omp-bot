@@ -1,11 +1,13 @@
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Pencil } from 'lucide-react';
 import './steer-feedback.css';
+import './user-message.css';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
 import { isSendKey } from '../composer/send-key';
 import { MagicText, MagicTextarea } from '../magic/text';
 import { useWorkbench } from '../store';
+import { bindOutsideCollapse, hasSelectedText, measureBubbleOverflow } from './user-bubble-collapse';
 
 interface Props {
   /** 所在轮次的本地标识。 */ turnId: string;
@@ -67,11 +69,18 @@ function MessageEditor({ draft, ready, submitting, field, copy, cancel }: Editor
 /** 轮首和已送达插话共用原文复制与原位编辑。 */
 export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, submitting }: Props) {
   const root = useRef<HTMLDivElement>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const collapsedHeight = useRef<number | null>(null);
   const requested = useRef(false);
   const returning = useRef(false);
   const editing = draft !== undefined;
+  const displayText = text.replace(/(?:\r?\n[ \t]*)+$/u, '');
+  const [overflowing, setOverflowing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
   useLayoutEffect(() => {
     // 用户滚动或切换会话导致重挂载时不抢阅读焦点。
     if (editing && requested.current && field.current) {
@@ -90,12 +99,44 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
     }
   }, [editing]);
 
+  useLayoutEffect(() => {
+    if (editing) {
+      setExpanded(false);
+      setOverflowing(false);
+      collapsedHeight.current = null;
+      return;
+    }
+    const el = bubble.current;
+    if (!el) return;
+    const sync = () => {
+      const next = measureBubbleOverflow(el, expanded, collapsedHeight.current);
+      collapsedHeight.current = next.collapsedHeight;
+      setOverflowing(next.overflowing);
+      if (!next.overflowing && expanded) setExpanded(false);
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [displayText, editing, expanded]);
+
+  useEffect(() => {
+    if (!expanded || editing || typeof document === 'undefined') return;
+    return bindOutsideCollapse({
+      doc: document,
+      bubble: () => bubble.current,
+      actions: () => actions.current,
+      onCollapse: () => setExpanded(false),
+    });
+  }, [expanded, editing]);
+
   function cancel() {
     returning.current = true;
     useWorkbench.getState().cancelEdit();
   }
 
-  const displayText = text.replace(/(?:\r?\n[ \t]*)+$/u, '');
+  const collapsed = overflowing && !expanded;
   const copy = <CopyButton label="复制消息" text={() => displayText} kind="user" />;
   return <div ref={root} className="user-message" data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
@@ -103,8 +144,20 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
       {blockIndex !== undefined && <div className="stream-steer-receipt" role="status">
         <Check size={12} strokeWidth={2.25} aria-hidden="true" />插话已送达
       </div>}
-      <div className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}><MagicText text={displayText} /></div>
-      <div className="user-message-actions">
+      <div ref={bubble} className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}
+        data-collapsed={collapsed ? 'true' : undefined}
+        data-expanded={overflowing && expanded ? 'true' : undefined}
+        aria-expanded={overflowing ? expanded : undefined}
+        tabIndex={collapsed ? 0 : undefined}
+        title={collapsed ? '点击展开完整消息' : undefined}
+        onClick={collapsed ? () => { if (!hasSelectedText()) setExpanded(true); } : undefined}
+        onKeyDown={collapsed ? event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            setExpanded(true);
+          }
+        } : undefined}><MagicText text={displayText} /></div>
+      <div ref={actions} className="user-message-actions">
         {copy}
         {editable && <Tooltip text="编辑消息">
           <button ref={trigger} type="button" aria-label="编辑消息" onClick={() => {

@@ -1,12 +1,52 @@
 /** 同文件改发：SDK 负责导航和写入，确认新用户条目落盘前不投影新事件。 */
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
+import type { PromptOptions } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
+import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { extractFileMentions } from "@oh-my-pi/pi-coding-agent/utils/file-mentions";
 import { SessionManager, type AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
-import type { EventBody, RecordedTurn } from "@omp-bot/protocol";
-import { insertionRecord, retainInsertionPrefix } from "./desktop-history.ts";
+import type { EventBody, InputReceipt, RecordedTurn } from "@omp-bot/protocol";
+import { entryInputs, insertionRecord, retainInsertionPrefix } from "./desktop-history.ts";
 import { EditResultUnknown } from "./sdk-types.ts";
 import { readJobsSummary } from "./session-diagnostics.ts";
+
+interface PreservedAttachments {
+  /** 原用户消息保留的图像内容块。 */ images?: ImageContent[];
+  /** 原用户消息保留的音频内容块。 */ audios?: AudioContent[];
+  /** 原用户消息富文本中正文之后的附件尾部片段。 */ richSuffix?: NonNullable<PromptOptions["richText"]>;
+  /** 原用户消息已核实的附件回执。 */ receipts?: InputReceipt[];
+}
+
+/** 改发前从原用户条目及结算中提取既有附件，避免编辑文字时静默丢失图片。 */
+function extractPreservedAttachments(
+  message: Extract<AgentMessage, { role: "user" }>,
+  branch: readonly SessionEntry[],
+  index: number,
+  targetId: string,
+  model: AgentSession["model"],
+): PreservedAttachments | undefined {
+  const parts = Array.isArray(message.content) ? message.content : [];
+  const rawImages = parts.filter((part): part is ImageContent => part.type === "image");
+  const rawAudios = parts.filter((part): part is AudioContent => part.type === "audio");
+  const richText = (message as { richText?: PromptOptions["richText"] }).richText;
+  const richSuffix = Array.isArray(richText) && richText.length > 1 ? richText.slice(1) : undefined;
+  const rawReceipts = entryInputs(branch, index, targetId);
+  const supportsImage = Boolean(model?.input.includes("image"));
+  const images = rawImages.length && supportsImage ? rawImages : undefined;
+  const audios = rawAudios.length ? rawAudios : undefined;
+  const receipts = rawReceipts?.map(item =>
+    !supportsImage && item.kind === "image" && item.delivery === "original"
+      ? { ...item, delivery: "reference" as const }
+      : item);
+  if (!images?.length && !audios?.length && !richSuffix?.length && !receipts?.length) return undefined;
+  return {
+    ...(images?.length && { images }),
+    ...(audios?.length && { audios }),
+    ...(richSuffix?.length && { richSuffix }),
+    ...(receipts?.length && { receipts }),
+  };
+}
 
 const navigation = { requireIdle: true, summarize: false } as const;
 const recoveryType = "omp-bot.edit-recovery.v1";
@@ -33,6 +73,7 @@ export class SessionEdit {
   private detach?: () => void;
   private publishing?: Promise<void>;
   private failure?: EditResultUnknown;
+  private preserved?: PreservedAttachments;
   /** 已经确认新用户条目，后续失败或停止均不得回退。 */
   public committed = false;
 
@@ -50,6 +91,7 @@ export class SessionEdit {
     if (target?.type !== "message" || target.message.role !== "user") {
       throw new Error("无法在当前对话路径定位要编辑的用户消息");
     }
+    this.preserved = extractPreservedAttachments(target.message, branch, index, target.id, this.session.model);
     const oldLeaf = manager.getLeafId()!;
     const retained: RecordedTurn | undefined = insertionRecord(branch, index);
     this.oldLeaf = oldLeaf;
@@ -101,6 +143,24 @@ export class SessionEdit {
       },
     });
     return [text.replace(/@(?!s:)/g, "\\@")];
+  }
+
+  /** 原用户消息已核实的附件回执，改发时重新写入新轮次结算。 */
+  public get preservedReceipts(): InputReceipt[] | undefined {
+    return this.preserved?.receipts;
+  }
+
+  /** 构造改发提示选项：无原附件时沿用纯文本转义，有原附件时保留媒体与富文本尾部。 */
+  promptOptions(text: string): Pick<PromptOptions, "richText" | "images" | "audios"> {
+    const escaped = this.literalInput(text);
+    if (!this.preserved) return { richText: escaped };
+    const head = escaped?.[0] ?? text;
+    const richText = this.preserved.richSuffix ? [head, ...this.preserved.richSuffix] : escaped;
+    return {
+      ...(richText && { richText }),
+      ...(this.preserved.images?.length && { images: this.preserved.images }),
+      ...(this.preserved.audios?.length && { audios: this.preserved.audios }),
+    };
   }
 
   /** 保持 SDK 事件顺序，所有新轮事件都晚于 edit_committed。 */

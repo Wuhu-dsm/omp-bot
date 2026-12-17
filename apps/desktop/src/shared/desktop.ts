@@ -18,6 +18,25 @@ import type {
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
+import type {
+  DiscoveredProviderModel,
+  FetchProviderModelsInput,
+  ProviderSummary,
+  SaveProviderInput,
+} from './custom-providers';
+export { PROVIDER_THINKING_EFFORTS } from './custom-providers';
+export type {
+  DiscoveredProviderModel,
+  FetchProviderModelsInput,
+  ProviderApiFormat,
+  ProviderModelConfig,
+  ProviderModelOverride,
+  ProviderModelThinking,
+  ProviderSummary,
+  ProviderThinkingEffort,
+  ProviderThinkingMode,
+  SaveProviderInput,
+} from './custom-providers';
 
 /** 桌面冷读会话摘要：当会话位于已链接工作树时附带所属主仓库根目录。 */
 export interface DesktopColdSessionSummary extends ColdSessionSummary {
@@ -33,60 +52,6 @@ export interface EvalImageScope {
 export type Mode = 'steer' | 'followUp';
 /** 系统通知只接受事件类型，文案由主进程决定。 */
 export type SessionNotice = 'complete' | 'failed' | 'review' | 'request';
-/** 支持的供应商接口格式。 */
-export type ProviderApiFormat = 'openai-responses' | 'openai-completions' | 'anthropic-messages';
-/** 供应商下单个模型的配置。 */
-export interface ProviderModelConfig {
-  /** 模型唯一标识。 */ id: string;
-  /** 可选显示名称。 */ name?: string;
-  /** 是否支持思考推理能力。 */ reasoning: boolean;
-  /** 可选覆盖接口格式。 */ api?: ProviderApiFormat;
-  /** 可选上下文窗口大小。 */ contextWindow?: number;
-}
-/** 已有或动态发现模型的覆盖配置。 */
-export interface ProviderModelOverride {
-  /** 覆盖显示名称。 */ name?: string;
-  /** 覆盖接口格式。 */ api?: ProviderApiFormat;
-  /** 覆盖思考推理能力开关。 */ reasoning?: boolean;
-  /** 覆盖上下文窗口大小。 */ contextWindow?: number;
-}
-/** 投影到前端的供应商脱敏摘要（绝不含明文密钥）。 */
-export interface ProviderSummary {
-  /** 供应商唯一标识。 */ id: string;
-  /** 默认接口格式。 */ api?: string;
-  /** 接口基础地址。 */ baseUrl?: string;
-  /** 是否已配置 API Key。 */ hasApiKey: boolean;
-  /** 脱敏后的密钥提示。 */ apiKeyHint?: string;
-  /** 是否启用了动态发现。 */ hasDiscovery: boolean;
-  /** 静态配置的模型列表。 */ models: ProviderModelConfig[];
-  /** 对缓存或内置模型的覆盖项。 */ modelOverrides: Record<string, ProviderModelOverride>;
-  /** 缓存中已知的模型摘要。 */ cachedModels: ModelSummary[];
-}
-/** 保存供应商配置的请求参数。 */
-export interface SaveProviderInput {
-  /** 供应商唯一标识。 */ id: string;
-  /** 编辑前的原供应商标识（为空表示新建）。 */ originalId?: string;
-  /** 供应商默认接口格式。 */ api: ProviderApiFormat;
-  /** 接口基础地址。 */ baseUrl: string;
-  /** 新输入的 API Key；未传时保留既有密钥。 */ apiKey?: string;
-  /** 是否显式清除既有 API Key。 */ clearApiKey?: boolean;
-  /** 静态模型列表。 */ models: ProviderModelConfig[];
-  /** 对缓存或内置模型的覆盖项。 */ modelOverrides?: Record<string, ProviderModelOverride>;
-}
-/** 拉取上游模型列表的请求参数。 */
-export interface FetchProviderModelsInput {
-  /** 若为已有供应商，未输入新密钥时可复用已保存密钥。 */ providerId?: string;
-  /** 接口格式。 */ api: ProviderApiFormat;
-  /** 接口基础地址。 */ baseUrl: string;
-  /** 临时输入的 API Key。 */ apiKey?: string;
-}
-/** 从上游拉取到的候选模型。 */
-export interface DiscoveredProviderModel {
-  /** 模型唯一标识。 */ id: string;
-  /** 展示名称。 */ name: string;
-  /** 上下文窗口大小。 */ contextWindow?: number;
-  /** 建议的思考支持标记。 */ reasoning: boolean;
-}
 export interface Preferences {
   /** 用户显式启用的电脑操作与原生前台策略。 */ computer?: ComputerPreferences;
   /** 工作台配色。 */
@@ -97,6 +62,12 @@ export interface Preferences {
   mode: Mode;
   /** 用户通过系统目录选择器添加的路径。 */
   workspaces: string[];
+  /** 置顶的项目工作区目录路径列表。 */
+  pinnedProjects?: string[];
+  /** 按项目工作区路径保存的侧栏自定义展示别名。 */
+  projectNames?: Record<string, string>;
+  /** 仅从左侧项目列表移除关联的工作区路径，不删除本地文件。 */
+  hiddenProjects?: string[];
   /** 最近使用的项目，仅从已知目录中恢复，不能据此授予访问权限。 */
   recentProject?: string;
   /** 上次手动点选的模型身份；新会话从当前目录解析模型摘要。 */
@@ -187,6 +158,8 @@ export interface Desktop {
     /** 不激活对话，由内核发现、修改或生成需要复核的定义。 */
     agentSettings(cwd: string, change: AgentSettingsChange, scope?: Pick<ProviderScope, 'tabId' | 'sessionPath'>): Promise<AgentSettingsResult>;
     /** 原生目录选择器。 */ pickDirectory(): Promise<string | null>;
+    /** 在系统访达或文件管理器中定位显示已登记的项目目录。 */ revealDirectory(cwd: string): Promise<void>;
+    /** 从左侧项目列表移除已登记的工作区关联，绝不删除磁盘文件。 */ removeDirectory(cwd: string): Promise<void>;
     /** 查询本机仓库，普通目录返回空。 */ repository(cwd: string): Promise<Repository | null>;
     /** 只读查询工作区实时 Git 差异摘要（不启动内核、不改写仓库）。 */
     gitDiffSummary(scope: ProviderScope, mode: GitDiffScope, baseRef?: string): Promise<GitReviewSummary>;
@@ -206,7 +179,7 @@ export interface Desktop {
   /** 本机偏好。 */
   prefs: {
     /** 读取已保存偏好。 */ get(): Promise<Preferences>;
-    /** 工作区仅由原生选择器追加。 */ update(patch: Partial<Omit<Preferences, 'workspaces'>>): Promise<void>;
+    /** 工作区与隐藏列表由具名工作区操作维护。 */ update(patch: Partial<Omit<Preferences, 'workspaces' | 'hiddenProjects'>>): Promise<void>;
   };
   /** 具名会话操作，不暴露任意命令通道。 */
   host: {

@@ -14,6 +14,13 @@ import type {
   ProviderSummary,
   SaveProviderInput,
 } from '../shared/desktop';
+import {
+  buildPersistedThinking,
+  normalizeModelInput,
+  normalizeModelThinking,
+  normalizeTokenLimit,
+  parseDiscoveredProviderModels,
+} from './custom-provider-discovery';
 
 const VALID_APIS = new Set<ProviderApiFormat>(['openai-responses', 'openai-completions', 'anthropic-messages']);
 
@@ -21,9 +28,13 @@ interface RawModelEntry {
   /** 模型标识。 */ id?: unknown;
   /** 展示名称。 */ name?: unknown;
   /** 是否支持思考。 */ reasoning?: unknown;
+  /** 思考等级与模式配置。 */ thinking?: unknown;
   /** 接口格式。 */ api?: unknown;
   /** 模型用途。 */ kind?: unknown;
   /** 上下文窗口。 */ contextWindow?: unknown;
+  /** 最大输出词元数。 */ maxTokens?: unknown;
+  /** 输入模态列表。 */ input?: unknown;
+  /** 保留未在表单暴露的高级字段（如 compat、cost、headers）。 */ [key: string]: unknown;
 }
 
 interface RawProviderEntry {
@@ -87,13 +98,16 @@ function readCachedModels(agentDir: string, providerIds: string[]): Map<string, 
       const list: ModelSummary[] = [];
       for (const m of items) {
         if (typeof m.id !== 'string' || !m.id || m.kind === 'image' || m.api === 'openai-images') continue;
+        const thinking = normalizeModelThinking(m.thinking);
+        const reasoning = Boolean(m.reasoning);
         list.push({
           provider,
           id: m.id,
           name: typeof m.name === 'string' && m.name ? m.name : m.id,
-          reasoning: Boolean(m.reasoning),
-          contextWindow: typeof m.contextWindow === 'number' ? m.contextWindow : 0,
-          efforts: [],
+          reasoning,
+          contextWindow: normalizeTokenLimit(m.contextWindow) ?? 0,
+          efforts: reasoning && thinking ? thinking.efforts : [],
+          ...(reasoning && thinking?.defaultLevel ? { defaultLevel: thinking.defaultLevel } : {}),
           speeds: [],
         });
       }
@@ -103,6 +117,40 @@ function readCachedModels(agentDir: string, providerIds: string[]): Map<string, 
     db.close();
   }
   return result;
+}
+
+function readModelConfig(m: RawModelEntry): ProviderModelConfig {
+  const api = normalizeApi(m.api);
+  const contextWindow = normalizeTokenLimit(m.contextWindow);
+  const maxTokens = normalizeTokenLimit(m.maxTokens);
+  const thinking = normalizeModelThinking(m.thinking);
+  const input = normalizeModelInput(m.input);
+  const reasoning = Boolean(m.reasoning);
+  return {
+    id: String(m.id),
+    ...(typeof m.name === 'string' && m.name ? { name: m.name } : {}),
+    reasoning,
+    ...(reasoning && thinking ? { thinking } : {}),
+    ...(api ? { api } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+    ...(maxTokens ? { maxTokens } : {}),
+    ...(input ? { input } : {}),
+  };
+}
+
+function readModelOverride(entry: RawModelEntry): ProviderModelOverride {
+  const clean: ProviderModelOverride = {};
+  if (typeof entry.name === 'string' && entry.name) clean.name = entry.name;
+  const api = normalizeApi(entry.api);
+  if (api) clean.api = api;
+  if (typeof entry.reasoning === 'boolean') clean.reasoning = entry.reasoning;
+  const thinking = normalizeModelThinking(entry.thinking);
+  if (thinking && clean.reasoning !== false) clean.thinking = thinking;
+  const contextWindow = normalizeTokenLimit(entry.contextWindow);
+  if (contextWindow) clean.contextWindow = contextWindow;
+  const maxTokens = normalizeTokenLimit(entry.maxTokens);
+  if (maxTokens) clean.maxTokens = maxTokens;
+  return clean;
 }
 
 /** 列出当前所有已配置供应商的脱敏摘要。 */
@@ -117,24 +165,13 @@ export function listProviders(agentDir: string): ProviderSummary[] {
     const models: ProviderModelConfig[] = Array.isArray(raw.models)
       ? (raw.models as RawModelEntry[])
           .filter((m) => typeof m?.id === 'string' && m.id.trim())
-          .map((m) => ({
-            id: String(m.id),
-            ...(typeof m.name === 'string' && m.name ? { name: m.name } : {}),
-            reasoning: Boolean(m.reasoning),
-            ...(normalizeApi(m.api) ? { api: normalizeApi(m.api) } : {}),
-            ...(typeof m.contextWindow === 'number' && m.contextWindow > 0 ? { contextWindow: m.contextWindow } : {}),
-          }))
+          .map(readModelConfig)
       : [];
     const modelOverrides: Record<string, ProviderModelOverride> = {};
     if (raw.modelOverrides && typeof raw.modelOverrides === 'object' && !Array.isArray(raw.modelOverrides)) {
       for (const [modelId, entry] of Object.entries(raw.modelOverrides as Record<string, RawModelEntry>)) {
         if (!entry || typeof entry !== 'object') continue;
-        const clean: ProviderModelOverride = {};
-        if (typeof entry.name === 'string' && entry.name) clean.name = entry.name;
-        const api = normalizeApi(entry.api);
-        if (api) clean.api = api;
-        if (typeof entry.reasoning === 'boolean') clean.reasoning = entry.reasoning;
-        if (typeof entry.contextWindow === 'number' && entry.contextWindow > 0) clean.contextWindow = entry.contextWindow;
+        const clean = readModelOverride(entry);
         if (Object.keys(clean).length > 0) modelOverrides[modelId] = clean;
       }
     }
@@ -167,6 +204,13 @@ function assertValidUrl(rawUrl: string): string {
   return trimmed.replace(/\/+$/, '');
 }
 
+function assertOptionalTokenLimit(value: unknown, label: string, modelId: string): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  const parsed = normalizeTokenLimit(value);
+  if (!parsed) throw new Error(`模型「${modelId}」的${label}必须为正整数`);
+  return parsed;
+}
+
 /** 新增或更新供应商配置并持久化到 models.yml，保留未在表单编辑的原有字段。 */
 export async function saveProvider(agentDir: string, input: SaveProviderInput): Promise<ProviderSummary[]> {
   const id = input.id.trim();
@@ -191,6 +235,13 @@ export async function saveProvider(agentDir: string, input: SaveProviderInput): 
     next.apiKey = input.apiKey.trim();
   }
 
+  const existingModelsById = new Map<string, RawModelEntry>();
+  if (Array.isArray(existing.models)) {
+    for (const item of existing.models as RawModelEntry[]) {
+      if (typeof item?.id === 'string' && item.id.trim()) existingModelsById.set(item.id.trim(), item);
+    }
+  }
+
   const seenModels = new Set<string>();
   const cleanModels: RawModelEntry[] = [];
   for (const model of input.models) {
@@ -198,10 +249,31 @@ export async function saveProvider(agentDir: string, input: SaveProviderInput): 
     if (!modelId) continue;
     if (seenModels.has(modelId)) throw new Error(`模型标识重复：${modelId}`);
     seenModels.add(modelId);
-    const entry: RawModelEntry = { id: modelId, reasoning: Boolean(model.reasoning) };
+
+    const prev = existingModelsById.get(modelId);
+    const entry: RawModelEntry = { ...(prev ?? {}), id: modelId, reasoning: Boolean(model.reasoning) };
     if (model.name?.trim()) entry.name = model.name.trim();
+    else delete entry.name;
     if (model.api && VALID_APIS.has(model.api)) entry.api = model.api;
-    if (typeof model.contextWindow === 'number' && model.contextWindow > 0) entry.contextWindow = model.contextWindow;
+    else delete entry.api;
+
+    const contextWindow = assertOptionalTokenLimit(model.contextWindow, '上下文窗口', modelId);
+    if (contextWindow) entry.contextWindow = contextWindow;
+    else delete entry.contextWindow;
+
+    const maxTokens = assertOptionalTokenLimit(model.maxTokens, '最大输出', modelId);
+    if (maxTokens) entry.maxTokens = maxTokens;
+    else delete entry.maxTokens;
+
+    const inputModalities = normalizeModelInput(model.input);
+    if (inputModalities) entry.input = inputModalities;
+    else if (model.input !== undefined) delete entry.input;
+
+    const effectiveApi = (entry.api as ProviderApiFormat | undefined) ?? input.api;
+    const thinking = entry.reasoning ? buildPersistedThinking(model.thinking, effectiveApi, prev?.thinking) : undefined;
+    if (thinking) entry.thinking = thinking;
+    else delete entry.thinking;
+
     cleanModels.push(entry);
   }
   if (cleanModels.length > 0) next.models = cleanModels;
@@ -215,15 +287,29 @@ export async function saveProvider(agentDir: string, input: SaveProviderInput): 
         : {};
     const mergedOverrides: Record<string, Record<string, unknown>> = {};
     for (const [modelId, override] of Object.entries(input.modelOverrides)) {
-      const clean: Record<string, unknown> = { ...(existingOverrides[modelId] ?? {}) };
+      const prev = existingOverrides[modelId];
+      const clean: Record<string, unknown> = { ...(prev ?? {}) };
       if (override.name?.trim()) clean.name = override.name.trim();
       else delete clean.name;
       if (override.api && VALID_APIS.has(override.api)) clean.api = override.api;
       else delete clean.api;
       if (typeof override.reasoning === 'boolean') clean.reasoning = override.reasoning;
       else delete clean.reasoning;
-      if (typeof override.contextWindow === 'number' && override.contextWindow > 0) clean.contextWindow = override.contextWindow;
+
+      const contextWindow = assertOptionalTokenLimit(override.contextWindow, '上下文窗口', modelId);
+      if (contextWindow) clean.contextWindow = contextWindow;
       else delete clean.contextWindow;
+
+      const maxTokens = assertOptionalTokenLimit(override.maxTokens, '最大输出', modelId);
+      if (maxTokens) clean.maxTokens = maxTokens;
+      else delete clean.maxTokens;
+
+      const effectiveApi = (clean.api as ProviderApiFormat | undefined) ?? input.api;
+      const thinking =
+        clean.reasoning === false ? undefined : buildPersistedThinking(override.thinking, effectiveApi, prev?.thinking);
+      if (thinking) clean.thinking = thinking;
+      else delete clean.thinking;
+
       if (Object.keys(clean).length > 0) mergedOverrides[modelId] = clean;
     }
     if (Object.keys(mergedOverrides).length > 0) next.modelOverrides = mergedOverrides;
@@ -258,7 +344,7 @@ function buildModelsEndpoints(baseUrl: string, api: ProviderApiFormat): string[]
   return path === '' ? [`${clean}/v1/models`, `${clean}/models`] : [`${clean}/models`];
 }
 
-/** 请求上游 /models 接口拉取可用模型列表。 */
+/** 请求上游 /models 接口拉取可用模型列表及元数据。 */
 export async function fetchProviderModels(
   agentDir: string,
   input: FetchProviderModelsInput,
@@ -288,43 +374,8 @@ export async function fetchProviderModels(
       lastError = `拉取模型失败（HTTP ${response.status}）`;
       throw new Error(lastError);
     }
-    const payload = (await response.json()) as { data?: unknown; models?: unknown } | unknown[];
-    const rows = Array.isArray(payload)
-      ? payload
-      : Array.isArray(payload?.data)
-        ? payload.data
-        : Array.isArray(payload?.models)
-          ? payload.models
-          : null;
-    if (!rows) throw new Error('上游返回的模型列表格式不受支持');
-    const models: DiscoveredProviderModel[] = [];
-    const seen = new Set<string>();
-    for (const row of rows) {
-      if (!row || typeof row !== 'object') continue;
-      const item = row as Record<string, unknown>;
-      const id = typeof item.id === 'string' ? item.id.trim() : '';
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      const name =
-        typeof item.display_name === 'string' && item.display_name.trim()
-          ? item.display_name.trim()
-          : typeof item.name === 'string' && item.name.trim()
-            ? item.name.trim()
-            : id;
-      const contextWindow =
-        typeof item.context_window === 'number' && item.context_window > 0
-          ? item.context_window
-          : typeof item.contextWindow === 'number' && item.contextWindow > 0
-            ? item.contextWindow
-            : undefined;
-      models.push({
-        id,
-        name,
-        ...(contextWindow ? { contextWindow } : {}),
-        reasoning: typeof item.reasoning === 'boolean' ? item.reasoning : true,
-      });
-    }
-    return models;
+    const payload = (await response.json()) as unknown;
+    return parseDiscoveredProviderModels(payload);
   }
   throw new Error(lastError);
 }

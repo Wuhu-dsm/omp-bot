@@ -1,0 +1,45 @@
+/* 用户气泡最高约 6.5 行；超限折叠时底部柔和渐隐，点击展开完整正文，点击外部自动缩回。 */
+.user-bubble.stream-user {
+  --user-bubble-max-height: calc(6.5 * 1.58em + 24px);
+  --user-bubble-fade-rgb: 241 243 247;
+  position: relative;
+  box-sizing: border-box;
+}
+html[data-theme=dark] .user-bubble.stream-user {
+  --user-bubble-fade-rgb: 22 24 33;
+}
+html[data-theme=light] .user-bubble.stream-user {
+  --user-bubble-fade-rgb: 241 243 247;
+}
+.user-bubble.stream-user:not([data-expanded="true"]) {
+  max-height: var(--user-bubble-max-height);
+  overflow: hidden;
+}
+.user-bubble.stream-user[data-collapsed="true"] {
+  cursor: pointer;
+}
+.user-bubble.stream-user[data-collapsed="true"]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: 54px;
+  pointer-events: none;
+  border-radius: 0 0 20px 20px;
+  background: linear-gradient(
+    to bottom,
+    rgb(var(--user-bubble-fade-rgb) / 0%) 0%,
+    rgb(var(--user-bubble-fade-rgb) / 52%) 38%,
+    rgb(var(--user-bubble-fade-rgb) / 88%) 72%,
+    rgb(var(--user-bubble-fade-rgb) / 98%) 94%,
+    rgb(var(--user-bubble-fade-rgb) / 100%) 100%
+  );
+}
+.user-bubble.stream-user[data-collapsed="true"]:focus-visible {
+  outline: 2px solid var(--stream-accent);
+  outline-offset: 2px;
+}
+.user-bubble.stream-user[data-expanded="true"] {
+  max-height: none;
+  overflow: visible;
+}

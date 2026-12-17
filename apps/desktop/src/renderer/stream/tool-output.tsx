@@ -1,7 +1,8 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type UIEventHandler } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
+import { useDemandScrollbar } from './scrollbar';
 import { TerminalBuffer, terminalText, type TerminalLine } from './terminal-buffer';
 
 const noLines: TerminalLine[] = [];
@@ -29,6 +30,7 @@ export function ToolOutput({ text, shell, running }: OutputProps) {
   const [following, setFollowing] = useState(true);
   const follow = useRef(true);
   const output = useRef<HTMLPreElement>(null);
+  const scrollbar = useDemandScrollbar<HTMLPreElement>(14);
   const parser = useRef<TerminalBuffer>(null);
   const render = useRef<() => void>(null);
   const live = useRef(running);
@@ -62,7 +64,8 @@ export function ToolOutput({ text, shell, running }: OutputProps) {
 
   const empty = shell ? !lines.length : !text;
   const copy = () => shell ? terminalText(lines) : text;
-  const onScroll = () => {
+  const onScroll: UIEventHandler<HTMLPreElement> = event => {
+    scrollbar.onScroll(event);
     const element = output.current;
     if (!element) return;
     const atEnd = element.scrollHeight - element.clientHeight - element.scrollTop <= 3;
@@ -78,7 +81,10 @@ export function ToolOutput({ text, shell, running }: OutputProps) {
 
   return <div className="tool-output-wrap" data-more={!following ? '' : undefined}>
     <pre ref={output} tabIndex={0} className={`tool-output${empty ? ' is-empty' : ''}`} aria-label="执行输出"
-      data-next-line={nextLine ? '' : undefined} onScroll={onScroll} style={{ overflowAnchor: following ? 'none' : 'auto' }}>
+      data-next-line={nextLine ? '' : undefined}
+      onWheel={scrollbar.onWheel} onTouchMove={scrollbar.onTouchMove} onKeyDown={scrollbar.onKeyDown}
+      onPointerMove={scrollbar.onPointerMove} onPointerDown={scrollbar.onPointerDown} onPointerLeave={scrollbar.onPointerLeave}
+      onScroll={onScroll} style={{ overflowAnchor: following ? 'none' : 'auto' }}>
       {shell ? lines.map((line, index) => <OutputLine key={line.id} line={line} isFirst={index === 0} />)
         : text || (running ? '等待输出…' : '无输出')}
     </pre>

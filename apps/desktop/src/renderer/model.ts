@@ -1,9 +1,9 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
 import type { Choices } from './model-options';
-import type { FileReference, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
+import type { FileReference, InputReceipt, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
 import type { ComposerAsset } from '../shared/input';
 import type {
-  AnswerRow, MagicKeyword, MessageEndPayload, ModelSummary, PlanModeSnapshot, SessionInitParams,
+  AnswerRow, MagicKeyword, MessageEndPayload, ModelOptions, ModelSummary, PlanModeSnapshot, SessionInitParams,
   SessionJobsSummary, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult,
   SessionPromptParams, SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary,
   TurnSettlement, UiResponseBody, UserEntryTarget,
@@ -35,6 +35,13 @@ export interface Draft {
   /** 每个提供商和模型独立的思考模式、手动位置与速度。 */ choices: Choices;
   /** 工具能力选择。 */ permission: Permission;
   /** 输入框选区。 */ selection?: [number, number, 'forward' | 'backward' | 'none'];
+}
+export interface RunningConfig {
+  /** 当前运行轮使用的模型供应商。 */ provider?: string;
+  /** 当前运行轮使用的模型标识。 */ modelId?: string;
+  /** 当前运行轮使用的思考等级。 */ thinkingLevel?: ModelOptions['thinkingLevel'];
+  /** 当前运行轮使用的响应速度。 */ modelSpeed?: ModelOptions['modelSpeed'];
+  /** 当前运行轮使用的工具权限。 */ permission: Permission;
 }
 export interface Pending extends Draft {
   /** 本地未交付消息标识。 */ id: string;
@@ -73,6 +80,15 @@ export interface Tool {
   /** 若当前调用属于某父工具内部子调用，则记录父调用标识。 */ parentToolCallId?: string;
 }
 export type Answer = AnswerRow;
+/** 运行中乐观展示的已发送附件，待正式回执到达后无缝替换。 */
+export interface PendingInput {
+  /** 附件类型。 */ kind: InputReceipt['kind'];
+  /** 安全展示名称。 */ name: string;
+  /** 预期或继承的投递方式；待核实时省略。 */ delivery?: InputReceipt['delivery'];
+  /** 已落盘的会话内协议引用（用于编辑保留的原附件）。 */ ref?: string;
+  /** 发送瞬间保留的本地缩略图数据网址，用于即时渲染与过渡防闪烁。 */ thumbnail?: string;
+  /** 本窗口内已授权的文件标识，供大图无缩略图时按需预览。 */ assetId?: string;
+}
 export type Block =
   | { /** 文本段落。 */ kind: 'text'; /** 原始正文。 */ text: string }
   | { /** 活动行。 */ kind: 'tool'; /** 单次调用。 */ tool: Tool }
@@ -88,6 +104,7 @@ export type Block =
       /** 运行中补充。 */ kind: 'user';
       /** 补充原文。 */ text: string;
       /** 已送达的插话在活动路径上的位置。 */ userEntry?: UserEntryTarget;
+      /** 运行中尚未结算的插话乐观附件，结算后清除。 */ pendingInputs?: PendingInput[];
     }
   | {
       /** 上下文自动压缩分隔块。 */ kind: 'compaction';
@@ -105,6 +122,8 @@ export interface Turn {
   /** 本轮结束时内核实际报告的上下文。 */ context?: TurnSettlement['context'];
   /** 用户原文。 */ user: string;
   /** 已经投递给本轮的附件，按用户条目关联。 */ inputs?: TurnSettlement['inputs'];
+  /** 运行中尚未结算的轮首乐观附件，结算后清除。 */ pendingInputs?: PendingInput[];
+  /** 按协议引用缓存的过渡缩略图，避免结算瞬间闪回图标后再加载原图。 */ inputThumbnails?: Record<string, string>;
   /** 独立的本机命令，不与模型工具混合。 */ localShell?: LocalShellFact;
   /** 时间顺序的执行与正文。 */ blocks: Block[];
   /** 开始时间戳。 */ started: number;
@@ -149,6 +168,7 @@ export interface MessageEdit {
   /** 编辑插话时的回看位置，轮首省略。 */ blockIndex?: number;
   /** 只能用这份真实历史定位提交，不能以视图位置寻址。 */ target: UserEntryTarget;
   /** 保留换行及空格的编辑稿。 */ text: string;
+  /** 原消息已核实的附件列表，改发重跑时保留并乐观展示。 */ inputs?: InputReceipt[];
 }
 export interface Chat extends Project {
   /** 会话标识。 */ id: string;
@@ -161,6 +181,7 @@ export interface Chat extends Project {
   /** 有尚未查看的回复，与历史是否加载无关。 */ unread?: boolean;
   /** 未加载冷历史时不创建数组。 */ turns?: Turn[];
   /** 表示投递、启动中或运行中。 */ running: boolean;
+  /** 当前运行轮锁定的模型与参数快照，用于运行中切换配置时自动转为下一轮排队。 */ runningConfig?: RunningConfig;
   /** 等待用户交互。 */ requests: Request[];
   /** 多请求并发时停驻区当前选中的请求标识。 */ activeRequestId?: string;
   /** 当前是否正在保活上下文缓存（仅实时展示，不落盘）。 */ warming?: boolean;
@@ -214,6 +235,10 @@ export interface Workbench {
   /** 弹窗状态。 */ modal?: 'search' | Setting;
   /** 只读预览。 */ preview?: Preview;
   /** 从侧栏添加项目，或为当前草稿改选本机目录。 */ pickDirectory(mode: 'new' | 'retarget'): Promise<void>;
+  /** 切换指定项目在侧栏的置顶状态。 */ togglePinProject(cwd: string): Promise<void>;
+  /** 修改或恢复指定项目在侧栏的展示别名。 */ renameProject(cwd: string, alias: string): Promise<void>;
+  /** 在系统访达或文件管理器中显示项目目录。 */ revealProject(cwd: string): Promise<void>;
+  /** 从侧栏项目列表移除工作区关联（不删除磁盘文件），并安全切换选中项目。 */ removeProject(cwd: string): Promise<boolean>;
   /** 打开指定目标的草稿；省略目标时沿用最近项目。 */ newChat(target?: Project): void;
   /** 在输入器中主动改选当前草稿的目标。 */ choose(project: Project): void;
   /** 进入冷历史、已开会话或欢迎页。 */ open(id?: string): void;

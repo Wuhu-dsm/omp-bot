@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { LoadingState } from '../components/ui';
 import { localIntent } from '../runtime/input';
+import { runningConfigDiff } from '../runtime/model-switch';
 import { useInputActions } from './actions';
 import { useAttachments } from './attachments';
 import type { Draft, Permission } from '../model';
@@ -79,6 +80,7 @@ function MainComposer() {
       tabStatus: item.tab?.status,
       path: item.path,
       running: item.running,
+      runningConfig: item.runningConfig,
       blocked: item.blocked,
       editing: Boolean(item.editing),
       inShell: Boolean(item.running && turns?.at(-1)?.localShell),
@@ -105,7 +107,8 @@ function MainComposer() {
   const menus = { current: menu, set: setMenu };
   const content = hasContent(draft);
   const inShell = Boolean(chat?.inShell);
-  const action = !chat?.running || chat.blocked ? 'send' : !inShell && content && !chat.editing ? mode : 'stop';
+  const effectiveMode = mode === 'steer' && runningConfigDiff(chat?.runningConfig, draft) !== 'none' ? 'followUp' : mode;
+  const action = !chat?.running || chat.blocked ? 'send' : !inShell && content && !chat.editing ? effectiveMode : 'stop';
   const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && (Boolean(model) || slash || Boolean(local)));
   const hint = chat?.blocked ? '连接恢复后可发送' : action === 'stop' ? inShell ? '停止本地命令' : actions.stop
     : slash ? '执行快捷操作' : local ? '本地运行' : actions[action];

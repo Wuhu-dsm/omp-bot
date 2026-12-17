@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import type { InputReceipt, LocalShellFact, TurnSettlement, UserEntryTarget } from '@omp-bot/protocol';
 import type { Desktop } from '../../shared/desktop';
+import type { PendingInput } from '../model';
 import { CopyButton } from '../components/markdown/copy';
 import { Dialog, LoadingState } from '../components/ui';
 import { useWorkbench } from '../store';
@@ -61,29 +62,32 @@ export function loadInputImagePreview(
 
 interface ImagePreviewState {
   /** 图片展示名称。 */ name: string;
-  /** 会话内协议引用。 */ ref: string;
-  /** 已缓存的图像地址。 */ src?: string;
+  /** 会话内协议引用；运行中尚未落盘时可省略。 */ ref?: string;
+  /** 已缓存或发送瞬间保留的图像地址。 */ src?: string;
   /** 关闭弹窗后归还焦点的触发按钮。 */ anchor: HTMLButtonElement;
 }
 
 interface SentImageProps {
   /** 预览路由所属会话。 */ route: string;
   /** 图片展示名称。 */ name: string;
-  /** 实际投递方式。 */ delivery: InputReceipt['delivery'];
-  /** 会话内协议引用。 */ refPath: string;
+  /** 实际投递方式；运行中待核实时省略。 */ delivery?: InputReceipt['delivery'];
+  /** 会话内协议引用；运行中尚未落盘时可省略。 */ refPath?: string;
+  /** 发送瞬间保留的缩略图地址，用于即时展示与过渡防闪烁。 */ fallbackSrc?: string;
+  /** 当前是否处于运行中乐观展示态。 */ pending?: boolean;
   /** 主进程文件预览接口。 */ previewFile?: Desktop['workspace']['previewFile'];
   /** 点击打开大图预览。 */ onOpen(src: string | undefined, anchor: HTMLButtonElement): void;
 }
 
-function SentImageAsset({ route, name, delivery, refPath, previewFile, onOpen }: SentImageProps) {
-  const cached = route ? imageCache.get(cacheKey(route, refPath)) : undefined;
+function SentImageAsset({ route, name, delivery, refPath, fallbackSrc, pending, previewFile, onOpen }: SentImageProps) {
+  const key = route && refPath ? cacheKey(route, refPath) : '';
+  const cached = key ? imageCache.get(key) : undefined;
   const [loaded, setLoaded] = useState<{ key: string; src: string }>();
   const [broken, setBroken] = useState(false);
-  const key = route ? cacheKey(route, refPath) : '';
-  const src = cached ?? (loaded?.key === key ? loaded.src : undefined);
+  const resolved = cached ?? (loaded?.key === key ? loaded.src : undefined);
+  const src = resolved ?? fallbackSrc;
 
   useEffect(() => {
-    if (!route || src || !previewFile) return;
+    if (!route || !refPath || resolved || !previewFile) return;
     let active = true;
     void loadInputImagePreview(route, refPath, previewFile).then(value => {
       if (active && value) {
@@ -92,10 +96,11 @@ function SentImageAsset({ route, name, delivery, refPath, previewFile, onOpen }:
       }
     });
     return () => { active = false; };
-  }, [key, route, refPath, src, previewFile]);
+  }, [key, route, refPath, resolved, previewFile]);
 
   return <button type="button" className="input-record-item input-record-image" data-input-asset="image"
-    aria-label={`预览图片 ${name}`} title={`${name} · ${refPath}`}
+    data-input-pending={pending ? '' : undefined}
+    aria-label={`预览图片 ${name}`} title={refPath ? `${name} · ${refPath}` : name}
     onClick={event => onOpen(src, event.currentTarget)}>
     {src && !broken
       ? <span className="input-record-thumb-wrap">
@@ -104,7 +109,7 @@ function SentImageAsset({ route, name, delivery, refPath, previewFile, onOpen }:
       : <Image aria-hidden="true" size={15} />}
     <span className="input-record-meta">
       <span>{name}</span>
-      <small>{modes[delivery]}</small>
+      <small>{delivery ? modes[delivery] : '发送中'}</small>
     </span>
   </button>;
 }
@@ -117,22 +122,22 @@ interface ModalProps {
 }
 
 function SentImageModal({ target, route, previewFile, close }: ModalProps) {
-  const initial = target.src ?? (route ? imageCache.get(cacheKey(route, target.ref)) : undefined);
-  const [src, setSrc] = useState<string | null | undefined>(initial);
+  const cached = target.ref && route ? imageCache.get(cacheKey(route, target.ref)) : undefined;
+  const [src, setSrc] = useState<string | null | undefined>(cached ?? target.src);
   const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
-    if (src) return;
-    if (!route || !previewFile) {
-      setSrc(null);
+    if (cached) return;
+    if (!target.ref || !route || !previewFile) {
+      if (!target.src) setSrc(null);
       return;
     }
     let active = true;
     void loadInputImagePreview(route, target.ref, previewFile).then(value => {
-      if (active) setSrc(value);
+      if (active) setSrc(current => value ?? current ?? null);
     });
     return () => { active = false; };
-  }, [route, target.ref, previewFile, src]);
+  }, [cached, route, target.ref, target.src, previewFile]);
 
   return <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
     <Dialog.Portal>
@@ -168,28 +173,38 @@ function SentImageModal({ target, route, previewFile, close }: ModalProps) {
   </Dialog.Root>;
 }
 
-/** 按实际用户条目显示投递形式，热态与历史使用同一份结算。 */
-export function InputRecords({ inputs, target, chatId }: {
+/** 按实际用户条目显示投递形式，运行中优先展示乐观附件并在结算后无缝过渡。 */
+export function InputRecords({ inputs, target, chatId, pending, thumbnails }: {
   /** 本轮已核实附件。 */ inputs?: TurnSettlement['inputs'];
   /** 当前消息的实际锚点。 */ target?: UserEntryTarget;
   /** 可选会话标识，缺省时沿用当前活动会话。 */ chatId?: string;
+  /** 运行中尚未结算的乐观附件。 */ pending?: PendingInput[];
+  /** 结算后过渡用的已知缩略图映射。 */ thumbnails?: Record<string, string>;
 }) {
   const activeChatId = useWorkbench(s => s.active);
   const resolvedChatId = chatId ?? activeChatId ?? '';
   const route = usePreviewRoute(resolvedChatId);
   const previewFile = useWorkbench(s => s.client?.workspace?.previewFile);
   const [opened, setOpened] = useState<ImagePreviewState>();
-  const items = inputs?.find(input => input.entryId === target)?.items;
+  const settled = inputs?.find(input => input.entryId === target)?.items;
+  const isPending = !settled?.length;
+  const items = settled?.length ? settled : pending;
   if (!items?.length) return null;
   return <>
-    <div className="sent-assets" aria-label="已发送的附件">{items.map(({ kind, name, delivery, ref }, i) => {
-      if (kind === 'image' && ref) {
-        return <SentImageAsset key={`${i}:${ref}`} route={route} name={name} delivery={delivery} refPath={ref}
-          previewFile={previewFile} onOpen={(src, anchor) => setOpened({ name, ref, src, anchor })} />;
+    <div className="sent-assets" aria-label="已发送的附件">{items.map((item, i) => {
+      const fallbackSrc = isPending
+        ? (item as PendingInput).thumbnail
+        : (item.ref ? thumbnails?.[item.ref] : undefined);
+      if (item.kind === 'image' && (item.ref || fallbackSrc || isPending)) {
+        return <SentImageAsset key={`asset-${i}`} route={route} name={item.name} delivery={item.delivery}
+          refPath={item.ref} fallbackSrc={fallbackSrc} pending={isPending} previewFile={previewFile}
+          onOpen={(src, anchor) => setOpened({ name: item.name, ref: item.ref, src, anchor })} />;
       }
-      const Icon = kinds[kind];
-      return <div key={i} className="input-record-item" data-input-asset={kind} title={ref ? `${name} · ${ref}` : name}>
-        <Icon aria-hidden="true" size={15} /><span>{name}</span><small>{modes[delivery]}</small>
+      const Icon = kinds[item.kind];
+      return <div key={`asset-${i}`} className="input-record-item" data-input-asset={item.kind}
+        data-input-pending={isPending ? '' : undefined}
+        title={item.ref ? `${item.name} · ${item.ref}` : item.name}>
+        <Icon aria-hidden="true" size={15} /><span>{item.name}</span><small>{item.delivery ? modes[item.delivery] : '发送中'}</small>
       </div>;
     })}</div>
     {opened && <SentImageModal target={opened} route={route} previewFile={previewFile} close={() => setOpened(undefined)} />}
