@@ -25,8 +25,13 @@ import type {
   SessionPlanUpdateDraftParams,
   SessionPlanUpdateDraftResult,
   SessionPromptParams,
+  SessionReadServiceLogsParams,
+  SessionReadServiceLogsResult,
   SessionStateSnapshot,
   SubagentCommand,
+  TerminalKillParams,
+  TerminalResizeParams,
+  TerminalWriteParams,
   UiRequestBody,
   UiResponseBody,
 } from "@omp-bot/protocol";
@@ -98,6 +103,14 @@ export interface SdkSessionController {
   listProjectServices(): Promise<ServiceDirectory>;
   /** 再次核对当前租约、代次和预期影响。 */
   stopProjectService(item: ServiceItem): Promise<ServiceStopResult>;
+  /** 只读查询后台项目服务实时日志与脱敏命令。 */
+  readProjectServiceLogs(params: SessionReadServiceLogsParams): Promise<SessionReadServiceLogsResult>;
+  /** 向活跃 Agent 交互式 PTY 写入输入。 */
+  terminalWrite(params: TerminalWriteParams): boolean;
+  /** 调整活跃 Agent 交互式 PTY 尺寸。 */
+  terminalResize(params: TerminalResizeParams): boolean;
+  /** 仅终止指定 Agent 交互式 PTY 命令（不中断整轮）。 */
+  terminalKill(params: TerminalKillParams): boolean;
   /** 在 Worker 内完成最终空闲判定并决定是否进入条件停机。 */
   trySleepIfIdle(params?: RuntimeSleepIfIdleParams): Promise<RuntimeSleepIfIdleResult>;
   /** 释放底层会话与相关后台资源。 */

@@ -1,9 +1,10 @@
 /** 正式会话概览只组合当前会话确有内容的导航和事实。 */
-import { ChevronRight, PanelsTopLeft, UsersRound } from 'lucide-react';
+import { ChevronRight, UsersRound } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
 import type { Chat } from '../model';
 import { AgentAvatar } from '../subagents/avatar';
 import { agentIntent, isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from '../subagents/model';
+import { OverviewIcon } from './icon';
 import './overview.css';
 
 /** 概览由顶栏按钮控制显隐；隐藏时整块卸载以重置子分组的展开状态。 */
@@ -22,7 +23,7 @@ export function SessionOverview({ shown, trigger, show, children }: {
       show(false);
     }}>
     <header className="overview-head">
-      <PanelsTopLeft size={15} aria-hidden="true" /> <span>概览</span>
+      <OverviewIcon size={15} /> <span>概览</span>
     </header>
     <div className="overview-body" id="sessionOverview">{children}</div>
   </aside>;

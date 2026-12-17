@@ -9,6 +9,8 @@ export interface ServiceItem {
   /** 具备本实例租约且可按代次停止，服务端仍须重查。 */ canStop?: true;
   /** 实际启动时间，毫秒。 */ startedAt?: number;
   /** 已退出且确有记录时提供。 */ exitCode?: number;
+  /** 脱敏后的启动命令摘要（供只读输出页展示与复制）。 */ command?: string;
+  /** 启动目录（只读展示）。 */ cwd?: string;
 }
 
 /** 会话对应项目的可见服务。无连接与空清单不同。 */

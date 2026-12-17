@@ -83,20 +83,20 @@ M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台�
    - 经 `session.getEvalPreludes()` 包装捕获 prelude 调用；经 `preloadedPreparedExtensions`（受限模式下仍绑定钩子且不泄露工具）监听 Advisor 的 `tool_call`/`tool_result`；消费 `bash` 原生 `details.toolCommands` 捕获特殊挂载命令。
    - 所有嵌套事件必须携带 `parentToolCallId`，仅归属对应父工具展开视图，**不得**重复计入主工具组计数或破坏单轮结算。
 
-### 4.3 交互式 Bash PTY 与命名服务高级控制
+### 4.3 交互式 Bash PTY、本机多标签终端与后台服务只读输出（M3-S3 最终拍板口径）
+
+> **M3-S3 最终定稿修订（2026-12-18，详见 [m3-s3-terminal-and-services.md](m3-s3-terminal-and-services.md)）**：经用户原型评审拍板，将**本机多标签自用终端**（零内核外设、0 Worker、按会话隔离、关标签与退出即清理）纳入 M3-S3 统一右侧 `xterm.js` 多标签抽屉；同时将后台项目服务交互精简为**只读实时输出 + 确认停止 + 桌面退出即停**（不做服务输入、重启、`persist`/`detached` 切换与外源进程收编），从而彻底免除全部守护进程补丁（0 行 daemon patch）。
 
 1. **非交互与子代理硬隔离**：
    - 永久保留 `process.env.PI_NO_PTY = "1"`；仅在桌面根会话向 `interactivePtyRunners` 注册 Runner，子代理绝不注册。非交互 `bash`、用户 `!`/`!!` 与所有子代理行为 100% 不变。
 2. **统一终端流协议与防死锁**：
-   - 协议新增非串行直通命令（`bridge/dispatcher.ts` 绕过 `serialQueue`）：`terminal.open`（仅服务接管）、`terminal.write`、`terminal.resize`、`terminal.signal`、`terminal.kill`、`terminal.close`；下行事件 `terminal_opened` / `terminal_data` / `terminal_state` / `terminal_closed`，按 16ms / 32–64 KiB 合批并施加有界队列与流式 UTF-8 解码，防止击穿 16 MiB 单帧红线。
-   - 通过显式 `capabilities` 字段隔离交互 PTY、PTY/Pipe 服务接管与 `detached`/`adopted` 只读流（首屏历史先 `attach` 缓冲再拉 `logs` 去重衔接；`detached`/`adopted` 禁用写入仅许发信号；关闭抽屉时 PTY 最小化保活而服务仅 `tunnel.close()` 断开不停服）。
+   - 协议新增非串行直通命令（`bridge/dispatcher.ts` 绕过 `serialQueue`）：`terminal.write`、`terminal.resize`、`terminal.kill`、`session.read_service_logs`；下行事件 `terminal_opened` / `terminal_data` / `terminal_closed`，按 16ms / 32–64 KiB 合批并施加有界队列，防止击穿 16 MiB 单帧红线。
+   - 本机自用终端走 Electron 主进程零内核外设（独立 `--local-pty` 轻量进程，0 会话 Worker），与 Agent 交互 PTY、只读服务输出共享右侧多标签终端抽屉。
    - 交互 PTY 输出仍须同步经 `TerminalGraphicsDecoder` + `StreamNewlineNormalizer` + `OutputSink` 生成脱敏 `BashInteractiveResult` 回传模型。
-3. **休眠保护与 Windows 残留兜底**：
-   - `SessionRuntime` 追踪在途交互 PTY 与所有打开的服务 `attach` 隧道，向 `SleepBusyReason` 新增 `"active_terminals"`，禁止在抽屉连接期触发空闲休眠。
-   - 抽屉内「强制终止」仅调 `ptySession.kill()` 返回 `[aborted]` 工具错误，不中止整轮；整轮 `abort()` 与 `dispose()` 除关闭服务隧道（不停服）外，必须使用保存的 `onStart(pid)` 对交互 PTY 显式执行 `ptySession.kill()` + `killTree`（不依赖 Windows 下恒返回空的 `listLeftoverProcesses()`）。
-4. **命名服务术语与生命周期修补**：
-   - 协议与 UI 严格区分三类动作：**终端流接管/断开**（`attach`/`tunnel.close`）、**外部进程收编/解除收编**（`adopt`/`detach`，仅 `adopted:true` 可解除收编，Windows 非开发者模式 `symlink` 失败须返回明确中文错误）、**持久化模式切换**（`mode: persist | session | detached`，提示 `detached` 会无 PTY 重启且不可逆回 `session`）。
-   - M3-S3 开放 `mode` 前必须先修复 `service-leases.ts:178-181, 211` 在 `persist → session` 切换时误释预占租约与 `label` 失配的缺陷。
+3. **休眠保护与退出零残留**：
+   - `SessionRuntime` 追踪在途交互 PTY，向 `SleepBusyReason` 新增 `"active_terminals"`，禁止在交互 PTY 运行期间触发空闲休眠。
+   - 抽屉内「终止命令」仅调 `ptySession.kill()` 返回 `[aborted]` 工具错误，不中止整轮；整轮 `abort()` 与 `dispose()` 必须使用保存的 `onStart(pid)` 对交互 PTY 显式执行 `ptySession.kill()` + `killTree`（不依赖 Windows 下恒返回空的 `listLeftoverProcesses()`）。
+   - 关闭本机终端标签或退出桌面端时，主进程立即清理对应本机终端进程树，并通过 `host.dispose()` 释放会话租约停止全部托管后台服务。
 
 ### 4.4 全局暂停、定时调度与运行策略
 

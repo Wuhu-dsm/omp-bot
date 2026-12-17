@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>omp-bot · M3-S3 终端抽屉与后台服务输出原型</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部标题栏（38px，概览按钮替换为新圆角三横线图标） -->
+    <header class="titlebar">
+      <div class="tb-left">
+        <span class="brand-mark" aria-hidden="true">π</span>
+        <span class="tb-crumb">omp-bot <span class="sep">/</span> <strong>接入交互终端与后台服务输出</strong></span>
+      </div>
+      <div class="tb-right">
+        <div class="demo-scenarios" role="group" aria-label="原型场景切换">
+          <button type="button" class="demo-btn" data-scene="overview">1. 概览入口</button>
+          <button type="button" class="demo-btn is-active" data-scene="local">2. 本机多标签</button>
+          <button type="button" class="demo-btn" data-scene="pty">3. 代理 PTY</button>
+          <button type="button" class="demo-btn" data-scene="service">4. 服务只读输出</button>
+        </div>
+        <button type="button" class="tb-text-btn" id="narrowBtn" title="切换窄窗覆盖预览">窄窗</button>
+        <button type="button" class="tb-text-btn" id="themeBtn" title="切换深浅主题">浅色</button>
+        <button type="button" class="tb-icon is-active" id="overviewToggleBtn" title="显示/隐藏概览" aria-label="切换概览">
+          <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="13" height="13" rx="2.6" />
+            <line x1="5.6" y1="6.3" x2="12.4" y2="6.3" />
+            <line x1="5.6" y1="9.2" x2="12.4" y2="9.2" />
+            <line x1="5.6" y1="12.1" x2="9.8" y2="12.1" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="body-grid">
+      <!-- 左侧导航栏 -->
+      <aside class="sidebar">
+        <button type="button" class="new-chat-btn">＋ 新建会话</button>
+        <div class="sb-section">项目</div>
+        <div class="sb-project">omp-bot</div>
+        <div class="sb-session is-active">
+          <span class="lamp lamp-active"></span>
+          <span class="sb-title">接入交互终端与后台服务输出</span>
+          <span class="sb-time">刚刚</span>
+        </div>
+        <div class="sb-session">
+          <span class="lamp"></span>
+          <span class="sb-title">M3-S2 计划模式全闭环</span>
+          <span class="sb-time">昨天</span>
+        </div>
+      </aside>
+
+      <!-- 主工作区：对话 + 概览 + 右侧统一终端抽屉 -->
+      <div class="workspace" id="workspace">
+        <div class="main-pane" id="mainPane">
+          <section class="chat-col" aria-label="对话流">
+            <div class="stream" id="stream">
+              <div class="msg-user">帮我把本地开发服务起起来，然后运行交互式 GitHub CLI 登录确认下权限。</div>
+              <div class="msg-assistant">
+                <p>好的，我先在后台启动了项目开发服务 <code>本地开发服务 (5173)</code>，接下来为你调起交互式终端完成授权步骤。</p>
+                <div class="tool-row" id="serviceToolRow">
+                  <span>⚙</span>
+                  <span class="tool-cmd">bun run dev --port 5173</span>
+                  <span class="tool-pill is-ok" id="svcRowStatus">服务运行中</span>
+                  <button type="button" class="tool-action" id="openSvcFromStream">查看输出</button>
+                </div>
+                <div class="tool-row is-pty" id="ptyToolRow">
+                  <span>⌘</span>
+                  <span class="tool-cmd">gh auth login --web</span>
+                  <span class="tool-pill" id="ptyRowStatus">交互终端运行中</span>
+                  <button type="button" class="tool-action" id="focusPtyBtn">聚焦终端</button>
+                </div>
+                <p id="assistantTail">右侧已自动展开交互终端，请按方向键选择登录方式并按回车确认；如需中止该命令，可在终端副栏点击「终止命令」，不会打断本轮对话。</p>
+              </div>
+            </div>
+
+            <div class="composer-wrap">
+              <div class="composer">
+                <div class="composer-placeholder">输入消息，或按 Ctrl/⌘+` 快速切出终端…</div>
+                <div class="composer-bar">
+                  <div class="composer-meta">
+                    <span>claude-sonnet-4</span>
+                    <span>·</span>
+                    <span>请求批准</span>
+                  </div>
+                  <span class="send-dot" aria-hidden="true">↑</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 右侧概览卡片（常驻「终端」入口 + 轻量后台服务只读/停止） -->
+          <aside class="overview-col" id="overviewCol" hidden aria-label="会话概览">
+            <div class="overview-card">
+              <div class="ov-head">
+                <div class="ov-head-left">
+                  <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2.5" y="2.5" width="13" height="13" rx="2.6" />
+                    <line x1="5.6" y1="6.3" x2="12.4" y2="6.3" />
+                    <line x1="5.6" y1="9.2" x2="12.4" y2="9.2" />
+                    <line x1="5.6" y1="12.1" x2="9.8" y2="12.1" />
+                  </svg>
+                  <span>概览</span>
+                </div>
+              </div>
+              <div class="ov-list">
+                <button type="button" class="ov-item" id="ovReviewBtn">
+                  <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5H5a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 5 15.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5Z"/><path d="M10.5 2.5v4h4"/><path d="M7 10h4M9 8v4"/></svg>
+                  <span>改动审阅</span>
+                  <span class="ov-badge">3 个文件</span>
+                </button>
+                <button type="button" class="ov-item" id="ovTerminalBtn" title="点击新建一个本机终端标签">
+                  <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="13" height="12" rx="2.2"/><path d="m6 7.5 2.5 2L6 11.5M9.8 11.5h2.4"/></svg>
+                  <span>终端</span>
+                  <span class="ov-badge" id="ovTermCount">2</span>
+                </button>
+              </div>
+              <div class="ov-divider"></div>
+              <div class="ov-subhead">
+                <span>后台服务</span>
+                <span class="ov-badge" id="ovSvcCount">1</span>
+              </div>
+              <div class="ov-service-wrap" id="ovServiceList"></div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- 右侧统一终端抽屉 -->
+        <aside class="term-drawer" id="termDrawer" aria-label="终端与服务输出">
+          <div class="term-tabbar">
+            <div class="term-tabs" id="termTabs" role="tablist"></div>
+            <button type="button" class="term-add-btn" id="addTermBtn" title="新建本机终端标签" aria-label="新建本机终端">＋</button>
+            <div class="term-bar-right">
+              <button type="button" class="tb-icon" id="expandTermBtn" title="放大/还原终端" aria-label="放大终端">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5 9.5 6.5M2.5 13.5l4-4"/></svg>
+              </button>
+              <button type="button" class="tb-icon" id="closeTermBtn" title="收起抽屉（终端后台保活）" aria-label="收起抽屉">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="m4 4 8 8m0-8-8 8"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="term-subbar" id="termSubbar"></div>
+          <div class="svc-cmdbar" id="svcCmdbar" hidden></div>
+          <div class="term-screen" id="termScreen" tabindex="0"></div>
+          <div class="term-simbar" id="termSimbar"></div>
+        </aside>
+      </div>
+    </div>
+
+    <footer class="statusbar">
+      <span id="statusSummary">本机终端 2 个 · 代理 PTY 1 个 · 后台服务 1 个（退出应用时自动清理）</span>
+      <span class="sb-toast" id="statusToast">点击「概览 → 终端」或顶栏「＋」可连续新建独立终端标签</span>
+    </footer>
+  </div>
+
+  <!-- 停止后台服务二次确认弹窗 -->
+  <div class="modal-backdrop" id="stopModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="stopModalTitle">
+      <h3 id="stopModalTitle">停止后台服务？</h3>
+      <p>停止「<strong id="stopSvcName">本地开发服务 (5173)</strong>」会立即结束对应后台进程；退出桌面端时也会自动清理全部托管服务。</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="cancelStopBtn">取消</button>
+        <button type="button" class="btn-danger" id="confirmStopBtn">确认停止</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

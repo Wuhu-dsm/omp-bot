@@ -253,7 +253,7 @@ flowchart LR
 - **极薄 TS `bun patch`（统一口径：增删合计 < 600 行、零 Rust；M3 软上限 ≤ 430 行，现状 `19.7.1` 基线 311 行）**：
   - **已实证零补丁（移除原路线图旧假设）**：并发 `toolCallId` 审批与结果观察（`19.7.1` 原生 `presentApproval` + `ApprovalBroker` + `ApprovalScope` ALS）、嵌套子工具透视（`ApprovalScope` + `preloadedPreparedExtensions` + `getEvalPreludes()`）、非破坏性 `cloneBranch` / 队列 UUID / 限额确认 / `backgroundLifecycle: "desktop"`、Chat 截断与 `renderBlocks`。
   - **经 M3-S0 批准的 3 类极薄补丁（合计预估 +77 ~ +109 行）**：
-    1. `tools/bash-interactive.ts` + `tools/bash.ts`（~35–42 行）：注入 `interactivePtyRunners` WeakMap，保留 `PI_NO_PTY=1` 隔离非交互与子代理，前端落地 **`xterm.js` 交互式命令行抽屉**；
+    1. `tools/bash-interactive.ts` + `tools/bash.ts`（~32–40 行）：注入 `interactivePtyRunners` WeakMap，保留 `PI_NO_PTY=1` 隔离非交互与子代理，前端落地 **`xterm.js` 统一多标签终端抽屉**（同步纳入零内核本机多标签终端与极简只读/停止后台服务输出，免除原计划的守护进程补丁）；
     2. `sdk.ts` + `tools/registry.ts` + `task/executor.ts` + `package.json`（~26–37 行，按切片分批引入）：受限模式白名单放行 `propose` / `goal`、调整 Vibe `keepAlive`、补齐 `./{goals,vibe,cleanse}/*` 导出；
     3. `daemon/{protocol,server,units}.ts`（16–30 行，复用既有补丁文件）：1 行抑制已 `attach` 时的 `TerminalQueryResponder` 防双份 CSI 应答乱码、服务 PTY `resize` 及可选代次守卫。
 - 同步关注上游 `can1357/oh-my-pi` 新版原生能力，持续瘦身补丁（已标记 21 行机械冗余按需回收）。

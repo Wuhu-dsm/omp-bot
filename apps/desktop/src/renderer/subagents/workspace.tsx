@@ -13,6 +13,7 @@ import { AgentSummary, SessionOverview } from '../overview';
 import { useWorkspaceNavigation } from '../overview/use-navigation';
 import { ReviewDrawer, ReviewSummary, useReviewPanel } from '../review';
 import { PlanDrawer, PlanSummary } from '../plan';
+import { TerminalDrawer, TerminalOverviewSection, useTerminalStore } from '../terminal';
 import { useWorkbench } from '../store';
 import { elapsed } from '../stream/tool-data';
 import type { TurnViewState } from '../stream/tool-group';
@@ -33,6 +34,7 @@ interface RailMemory {
   /** 列表和各详情独立的阅读位置。 */ positions: Map<string, { /** 顶部偏移。 */ top: number; /** 是否正跟随尾部。 */ follow: boolean }>;
   /** 跨视图保留每个实例的草稿和原生命令状态。 */ commands: AgentCommands;
   /** 最近已自动展开的计划抽屉序号，避免切回会话重复弹出。 */ planSeq: number;
+  /** 最近已自动展开的终端抽屉序号，避免切回会话重复弹出。 */ termSeq: number;
 }
 
 const sessions = new Map<string, RailMemory>();
@@ -126,7 +128,7 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
     const saved = sessions.get(chat.id);
     if (saved) return saved;
     const created: RailMemory = {
-      expanded: false, read: new Map(), branches: new Map(), detail: new Map(), positions: new Map(), planSeq: 0,
+      expanded: false, read: new Map(), branches: new Map(), detail: new Map(), positions: new Map(), planSeq: 0, termSeq: 0,
       commands: new AgentCommands(() => {
         const state = useWorkbench.getState();
         return state.active === chat.id ? state.chats.find(item => item.id === chat.id) : undefined;
@@ -168,7 +170,9 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
     foreground,
   });
   const planAvailable = Boolean(chat.plan && (chat.plan.status !== 'inactive' || chat.plan.approvedPlanFilePath));
-  const overviewAvailable = !previewing && (view.agents.size > 0 || jobs.available || review.available || planAvailable);
+  const termOpenSeq = useTerminalStore(s => s.sessions[chat.id]?.openSeq ?? 0);
+  // 概览常驻「终端」入口，任意会话（含冷态与空白会话）都可展开概览。
+  const overviewAvailable = !previewing;
   let liveClock = pane === 'detail' && selected !== undefined && isActiveAgent(selected);
   if (pane === 'list') for (const agent of view.agents.values()) {
     if (isActiveAgent(agent)) {
@@ -198,6 +202,29 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
       openDrawer('plan');
     }
   }, [chat.planDrawerSeq, memory, openDrawer, planAvailable]);
+  useEffect(() => {
+    if (termOpenSeq > memory.termSeq) {
+      memory.termSeq = termOpenSeq;
+      openDrawer('terminal');
+    }
+  }, [memory, openDrawer, termOpenSeq]);
+  useEffect(() => {
+    const items = jobs.services?.status === 'ready' ? jobs.services.items : [];
+    useTerminalStore.getState().syncServices(chat.id, items);
+  }, [chat.id, jobs.services]);
+  useEffect(() => {
+    const onToggle = () => {
+      if (drawer === 'terminal') {
+        closeDrawer('terminal');
+        return;
+      }
+      const tabs = useTerminalStore.getState().sessions[chat.id]?.tabs ?? [];
+      if (tabs.length) openDrawer('terminal');
+      else void useTerminalStore.getState().openNewLocal(client, chat.id, chat.cwd);
+    };
+    window.addEventListener('omp:toggle-terminal', onToggle);
+    return () => window.removeEventListener('omp:toggle-terminal', onToggle);
+  }, [chat.cwd, chat.id, client, closeDrawer, drawer, openDrawer]);
   useLayoutEffect(() => {
     const destination = refocus.current;
     if (!destination) return;
@@ -273,9 +300,11 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
         {overviewAvailable && <SessionOverview shown={workspace.overview} trigger={trigger} show={workspace.showOverview}>
           {planAvailable && chat.plan && <PlanSummary plan={chat.plan} onOpen={source => openDrawer('plan', source)} />}
           {review.available && <ReviewSummary panel={review} />}
+          <TerminalOverviewSection chat={chat} services={jobs.services} onOpenTerminal={source => openDrawer('terminal', source)}
+            onServiceStopped={jobs.refreshServices} />
           {view.agents.size > 0 && <AgentSummary view={view} requests={chat.requests} read={memory.read} stopping={stopping}
             pane={Boolean(pane)} openList={showList} open={open} />}
-          {jobs.available && <JobSummary panel={jobs} />}
+          {jobs.available && <JobSummary panel={jobs} hideServices />}
         </SessionOverview>}
         <ReviewAccess.Provider value={review.reveal}>{children}</ReviewAccess.Provider>
       </div>
@@ -336,6 +365,9 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
       {review.open && <ReviewDrawer panel={review} />}
       {drawer === 'plan' && planAvailable && <PlanDrawer chat={chat} expanded={workspace.expanded}
         onExpand={value => expandDrawer('plan', value)} onClose={() => closeDrawer('plan')} />}
+      {drawer === 'terminal' && <TerminalDrawer chat={chat} expanded={workspace.expanded}
+        onExpand={value => expandDrawer('terminal', value)} onClose={() => closeDrawer('terminal')}
+        onServiceStopped={jobs.refreshServices} />}
       <FilePane cover={Boolean(drawer)} />
       <StopDialog agent={confirmAgent} count={confirmAgent ? descendants(view, confirmAgent).length : 0}
         valid={Boolean(confirmAgent && controlTarget(chat, confirmAgent) !== undefined)}

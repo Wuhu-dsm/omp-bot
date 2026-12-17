@@ -7,6 +7,7 @@ import type { ComputerPreferences } from "./computer.ts";
 import type { AnswerRow, TurnSettlement } from "./recording.ts";
 import type { TurnDiffSummary } from "./turn-diff.ts";
 import type { PlanModeSnapshot, PlanReviewResolvedPayload, PlanReviewState } from "./plan-types.ts";
+import type { TerminalClosedPayload, TerminalDataPayload, TerminalOpenedPayload } from "./terminal.ts";
 
 export {
   DESKTOP_TURN,
@@ -106,10 +107,11 @@ export type WorkerCommandName =
   | "session.get_capabilities"
   | "session.list_jobs"
   | "session.inspect_job" | "session.cancel_job"
-  | "session.list_services" | "session.stop_service"
+  | "session.list_services" | "session.stop_service" | "session.read_service_logs"
   | "session.control_subagent"
   | "session.clone_branch"
   | "session.plan_enter" | "session.plan_exit" | "session.plan_update_draft" | "session.plan_review_resolve" | "session.plan_save"
+  | "terminal.write" | "terminal.resize" | "terminal.kill"
   | "runtime.sleep_if_idle"
   | "runtime.shutdown";
 
@@ -161,24 +163,17 @@ export type SessionPromptParams = ModelOptions & {
 
 /** 活会话非破坏性克隆分支参数（不中断当前运行，不修改原会话叶节点）。 */
 export interface SessionCloneBranchParams {
-  /** 来源轮首用户条目标识，或旧记录的助手条目标识。 */
-  anchorId: string;
-  /** 指定继承的桌面结算条目，同轮首可能有多条路径。 */
-  settlementId?: string;
-  /** 仅继承到本轮第几个问答（从零开始，不含审批）。 */
-  answerIndex?: number;
-  /** 新分支会话的初始标题。 */
-  title: string;
+  /** 来源轮首用户条目标识，或旧记录的助手条目标识。 */ anchorId: string;
+  /** 指定继承的桌面结算条目，同轮首可能有多条路径。 */ settlementId?: string;
+  /** 仅继承到本轮第几个问答（从零开始，不含审批）。 */ answerIndex?: number;
+  /** 新分支会话的初始标题。 */ title: string;
 }
 
 /** 活会话非破坏性克隆分支结果。 */
 export interface SessionCloneBranchResult {
-  /** 新分支会话唯一标识。 */
-  sessionId: string;
-  /** 新分支持久化 JSONL 绝对路径。 */
-  sessionPath: string;
-  /** 写入新分支的会话标题。 */
-  title: string;
+  /** 新分支会话唯一标识。 */ sessionId: string;
+  /** 新分支持久化 JSONL 绝对路径。 */ sessionPath: string;
+  /** 写入新分支的会话标题。 */ title: string;
 }
 
 /** 命令请求帧体。 */
@@ -243,6 +238,7 @@ export type WorkerEventType =
   | "turn_diff" | "ui_cancelled" | "subagent" | "session_title"
   | "jobs_changed" | "services_changed" | "cache_warming" | "compaction"
   | "plan_state" | "plan_review_requested" | "plan_review_resolved"
+  | "terminal_opened" | "terminal_data" | "terminal_closed"
   | "notice";
 
 /** 实时事件帧体。 */
@@ -297,6 +293,9 @@ export interface EventBody {
   planReview?: PlanReviewState;
   /** 计划审阅关闭/决策回执（适用于 plan_review_resolved）。 */
   planReviewResolved?: PlanReviewResolvedPayload;
+  /** 交互式终端启动事件（terminal_opened）。 */ terminalOpened?: TerminalOpenedPayload;
+  /** 交互式终端输出增量（terminal_data）。 */ terminalData?: TerminalDataPayload;
+  /** 交互式终端结束事件（terminal_closed）。 */ terminalClosed?: TerminalClosedPayload;
   /** 会话标题（session_title）或附加提示文本（notice）。 */
   message?: string;
 }

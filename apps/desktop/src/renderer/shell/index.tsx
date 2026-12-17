@@ -73,6 +73,9 @@ function keyboard(event: KeyboardEvent, closeMenu: () => void) {
   } else if (!state.modal && cmd && key === 'b') {
     event.preventDefault();
     if (!event.repeat) flipSidebar();
+  } else if (!state.modal && cmd && (event.code === 'Backquote' || key === '`')) {
+    event.preventDefault();
+    if (!event.repeat) window.dispatchEvent(new CustomEvent('omp:toggle-terminal'));
   } else if (!state.modal && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey &&
     (isMac ? event.code === 'KeyP' : key === 'p')) {
     const target = event.target instanceof Element ? event.target : null;

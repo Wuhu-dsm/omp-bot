@@ -1,8 +1,8 @@
 /** 自绘标题栏将窗口生命周期委托给原生桥接。 */
-import { PanelRight } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Tooltip } from '../components/ui';
+import { OverviewIcon } from '../overview/icon';
 import { isMac, primaryShortcut } from '../shortcuts';
 import { useWorkbench } from '../store';
 
@@ -100,7 +100,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
         </button></Tooltip>
         <Tooltip text={overviewOpen ? '隐藏概览' : '显示概览'}><button type="button" className="m2-tb-icon"
           aria-label="切换概览" aria-pressed={overviewOpen} data-overview-toggle onClick={toggleOverview}>
-          <PanelRight size={16} strokeWidth={1.45} aria-hidden="true" />
+          <OverviewIcon size={16} />
         </button></Tooltip>
       </div>
       <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className="m2-tb-icon" id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>

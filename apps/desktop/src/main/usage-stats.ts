@@ -27,7 +27,7 @@ function runRequest<T>(executable: string, agentDir: string, payload: UsageStats
     ? resolvedAgentDir.toLowerCase() !== defaultAgentDir.toLowerCase()
     : resolvedAgentDir !== defaultAgentDir;
   const env = isolated
-    ? { ...process.env, HOME: dirname(resolvedAgentDir), USERPROFILE: dirname(resolvedAgentDir) }
+    ? { ...process.env, HOME: dirname(resolvedAgentDir), USERPROFILE: dirname(resolvedAgentDir), PI_CONFIG_DIR: undefined }
     : process.env;
   const child = execFile(
     executable,

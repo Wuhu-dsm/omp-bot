@@ -154,8 +154,12 @@ export class SessionModels {
       for (const state of session.providerSessionState.values()) state.close();
       session.providerSessionState.clear();
     }
-    if (switched) await session.setModel(model);
-    else if (this.rebind) session.agent.setModel(model);
+    if (switched) {
+      if (this.registry && !this.registry.hasConfiguredAuth(model)) {
+        throw new Error(`模型 ${model.provider}/${model.id} 未配置鉴权或凭证已失效，请检查供应商设置后重试`);
+      }
+      await session.setModel(model);
+    } else if (this.rebind) session.agent.setModel(model);
     this.rebind = false;
     this.unavailable = undefined;
     return switched;

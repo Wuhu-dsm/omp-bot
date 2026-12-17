@@ -12,6 +12,7 @@ import { cleanReadText, readRequest } from "./read-routes.ts";
 import { isToolDenial } from "./approval-scope.ts";
 import { imageDimensions, IMAGE_GENERATION_FAILED, IMAGE_TOOL_NAME } from "./image-generation.ts";
 import { imageRefs } from "./image-refs.ts";
+import { localizeSdkNotice } from "./sdk-messages.ts";
 import type { ComputerTrace } from "./computer-trace.ts";
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -272,7 +273,7 @@ export class SessionEvents {
       case "auto_retry_start":
         return { type: "notice", message: `模型请求重试 ${raw.attempt}/${raw.maxAttempts}` };
       case "notice":
-        return { type: "notice", message: sanitize(raw.message) };
+        return { type: "notice", message: localizeSdkNotice(sanitize(raw.message)) };
       default:
         return undefined;
     }

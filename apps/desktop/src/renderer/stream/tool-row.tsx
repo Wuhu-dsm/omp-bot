@@ -21,6 +21,7 @@ import { isSpecialized, SpecializedRecord } from './specialized';
 import { ChangeDiff, verifiedSnapshot } from './specialized/changes';
 import { ToolTarget } from './tool-target';
 import { NestedTools } from './nested-tools';
+import { useTerminalStore } from '../terminal/state';
 import './tool-row.css';
 
 interface Props {
@@ -211,8 +212,11 @@ export const ToolRow = memo(function ToolRow(props: Props) {
   }, [locatedSeq]);
 
   const info = toolInfo(tool);
+  const ptyTab = useTerminalStore(s => info.name === 'bash'
+    ? s.sessions[chatId]?.tabs.find(t => t.kind === 'pty' && t.toolCallId === tool.id)
+    : undefined);
   const status: ToolRowStatus = info.state === 'running' ? live ? 'running' : 'unfinished' : info.state === 'error' ? 'error' : 'done';
-  const badge = pendingRequestId ? (
+  const approvalBadge = pendingRequestId ? (
     <button type="button" className="tool-approval-pill" data-active={activeRequest ? '' : undefined}
       data-approval-badge={tool.id} aria-label={activeRequest ? '当前正在审批此调用' : '切换到此调用的审批卡片'}
       onClick={event => {
@@ -223,6 +227,19 @@ export const ToolRow = memo(function ToolRow(props: Props) {
       {activeRequest ? '审批中' : '待审批'}
     </button>
   ) : undefined;
+  const ptyBadge = ptyTab && ptyTab.kind === 'pty' ? (
+    <span className="tool-pty-badge" data-tool-pty-badge={tool.id}>
+      <span className="tool-pty-pill">
+        {ptyTab.status === 'running' ? '交互终端运行中' : ptyTab.status === 'aborted' ? '已中止命令' : '交互已完成'}
+      </span>
+      <button type="button" className="tool-pty-focus" data-tool-pty-focus={tool.id}
+        onClick={event => {
+          event.stopPropagation();
+          useTerminalStore.getState().focusPtyByToolCall(chatId, tool.id);
+        }}>聚焦终端</button>
+    </span>
+  ) : undefined;
+  const badge = approvalBadge || ptyBadge ? <>{approvalBadge}{ptyBadge}</> : undefined;
 
   return <div ref={rowRef} className="tool-row stream-fold" data-call={tool.id} data-tool={info.name}
     data-state={status} data-awaiting={pendingRequestId ? (activeRequest ? 'active' : 'pending') : undefined}
