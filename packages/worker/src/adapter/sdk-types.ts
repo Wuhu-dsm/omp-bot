@@ -2,21 +2,27 @@ import type {
   ComputerPreferences,
   ContextPreviewPage,
   EventBody,
+  GoalModeSnapshot,
   ModelSummary,
+  PauseModeSnapshot,
   PlanModeSnapshot,
+  PreciseModeSnapshot,
   RuntimeSleepIfIdleParams,
   RuntimeSleepIfIdleResult,
+  ScheduleSnapshot,
   ServiceDirectory, ServiceItem, ServiceStopResult,
   SessionCancelJobParams,
   SessionCancelJobResult,
   SessionCapabilitiesSnapshot,
   SessionCloneBranchParams,
   SessionCloneBranchResult,
+  SessionGoalActionParams,
   SessionInitParams,
   SessionInspectJobParams,
   SessionJobInspectionResult,
   SessionJobsListResult,
   SessionListJobsParams,
+  SessionPauseSetParams,
   SessionPlanEnterParams,
   SessionPlanReviewResolveParams,
   SessionPlanReviewResolveResult,
@@ -24,9 +30,16 @@ import type {
   SessionPlanSaveResult,
   SessionPlanUpdateDraftParams,
   SessionPlanUpdateDraftResult,
+  SessionPreciseToggleParams,
   SessionPromptParams,
   SessionReadServiceLogsParams,
   SessionReadServiceLogsResult,
+  SessionScheduleAddParams,
+  SessionScheduleAddResult,
+  SessionScheduleCancelParams,
+  SessionScheduleCancelResult,
+  SessionScheduleRunNowParams,
+  SessionScheduleRunNowResult,
   SessionStateSnapshot,
   SubagentCommand,
   TerminalKillParams,
@@ -81,6 +94,20 @@ export interface SdkSessionController {
   planReviewResolve(params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult>;
   /** 另存当前计划正文至本地文件，不关闭审阅。 */
   planSave(params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult>;
+  /** 开关或切换精准模式。 */
+  preciseToggle(params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot>;
+  /** 控制目标自治模式生命周期（创建/引导/恢复/暂停/放弃/预算）。 */
+  goalAction(params: SessionGoalActionParams): Promise<GoalModeSnapshot>;
+  /** 设置当前会话全局暂停闸门状态。 */
+  pauseSet(params: SessionPauseSetParams): PauseModeSnapshot;
+  /** 列出待触发定时提示。 */
+  scheduleList(): ScheduleSnapshot;
+  /** 添加定时提示。 */
+  scheduleAdd(params: SessionScheduleAddParams): Promise<SessionScheduleAddResult>;
+  /** 取消单条或全部定时提示。 */
+  scheduleCancel(params?: SessionScheduleCancelParams): SessionScheduleCancelResult;
+  /** 立即派发指定定时提示。 */
+  scheduleRunNow(params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult>;
   /** 获取当前会话状态快照（含可选作业与命名服务摘要）。 */
   getState(): SessionStateSnapshot;
   /** 返回当前可用的模型摘要列表。 */

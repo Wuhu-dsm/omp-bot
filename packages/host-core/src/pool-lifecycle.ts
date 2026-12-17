@@ -248,6 +248,7 @@ export class PoolLifecycle {
     slot.sessionInstanceId = null;
     slot.jobs = undefined;
     slot.services = undefined;
+    slot.agentPaused = false;
     slot.activeTerminals?.clear();
     slot.deferredExit = null;
     this.guards.clearTabUiOrigins(slot.tabId);

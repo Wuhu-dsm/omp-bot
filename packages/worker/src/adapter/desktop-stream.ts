@@ -1,7 +1,7 @@
 /** 把 SDK 主会话及其真实后代的事件汇入一条桌面时间线。 */
 import type { EventBody, MessageEndPayload, ToolEventPayload } from "@omp-bot/protocol";
 import type { DesktopRecording } from "./desktop-history.ts";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
+import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
 import type { EventBusLike } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
 import { redactSdkText, SessionEvents } from "./session-events.ts";
 import type { ComputerTrace } from "./computer-trace.ts";
@@ -24,6 +24,13 @@ export class DesktopStream extends SessionEvents {
   private readonly unsubscribe: () => void;
   private turnId?: string;
   private recorded?: Set<string>;
+
+  private rawObserver?: (raw: AgentSessionEvent) => void;
+
+  /** 注册底层原始 SDK 事件旁路观察者（如 goal_updated）。 */
+  setRawObserver(observer: ((raw: AgentSessionEvent) => void) | undefined): void {
+    this.rawObserver = observer;
+  }
 
   constructor(session: AgentSession, runtime: SessionRuntime, bus: EventBusLike | undefined,
     send: (event: EventBody) => void, forward: (event: EventBody) => void, computer?: ComputerTrace) {
@@ -59,6 +66,7 @@ export class DesktopStream extends SessionEvents {
     const off = session.subscribe(raw => {
       runtime.observe(raw);
       this.agents?.observe(raw);
+      this.rawObserver?.(raw);
       const event = this.map(raw);
       if (!event) return;
       // 根 Task/Eval 预览可能重复携带子级正文，须与协作记录使用同一隐私边界。

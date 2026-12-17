@@ -18,6 +18,9 @@ export const WORKFLOW_PLAN_CAPABILITY = "workflow.plan";
 /** 独立协商的交互式 Bash PTY 与只读服务日志能力（M3-S3）。 */
 export const TERMINAL_PTY_CAPABILITY = "terminal.pty";
 
+/** 独立协商的自主模式与全局控制能力（M3-S4：Precise / Goal / Pause / Schedule）。 */
+export const WORKFLOW_MODES_CAPABILITY = "workflow.modes";
+
 /** M1 既有稳定命令能力清单。 */
 export const M1_WORKER_CAPABILITIES = [
   "ping",

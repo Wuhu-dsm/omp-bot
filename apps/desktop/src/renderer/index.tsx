@@ -12,6 +12,7 @@ import { DEFAULT_BACKGROUND_THEME } from '../shared/desktop';
 import { cn } from './lib/cn';
 import { useWorkbench, boot } from './store';
 import { SubagentWorkspace } from './subagents/workspace';
+import { PauseNoticeBar } from './workflow/pause-bar';
 
 const CHAT_LAYOUT_CLASS = cn(
   'm2-chat-layout flex flex-col flex-1 min-w-0 h-full min-h-0 bg-transparent font-sans font-normal text-[14px] leading-[1.55] tabular-nums',
@@ -48,6 +49,7 @@ function Stage() {
   if (!chat) return <Composer />;
   return <SubagentWorkspace key={chat.id} chat={chat} FilePane={FilePreview}>
     <div className={CHAT_LAYOUT_CLASS}>
+      <PauseNoticeBar chat={chat} />
       <ChatStream chat={chat} />
       <div className={COMPOSER_ZONE_CLASS}><div className={COMPOSER_CENTER_CLASS}>
         <Dock chat={chat} />

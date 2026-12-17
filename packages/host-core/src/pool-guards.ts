@@ -70,6 +70,10 @@ export interface TabSlot {
   services?: SessionServicesSummary;
   /** 是否处于计划模式或计划审阅未决态（阻止空闲休眠）。 */
   planActive?: boolean;
+  /** 是否处于目标自治或引导访谈活跃态（阻止空闲休眠）。 */
+  goalActive?: boolean;
+  /** 是否处于全局暂停冻结态（阻止空闲休眠）。 */
+  agentPaused?: boolean;
   /** 当前活跃的 Agent 交互式 PTY 标识集合（非空时阻止空闲休眠）。 */
   activeTerminals?: Set<string>;
 }
@@ -187,7 +191,9 @@ export function getSleepBlocker(
   if (slot.startingPromise || slot.operations || slot.worker?.client.pendingCount) return "pending_command";
   if (slot.isStreaming) return "streaming";
   if (slot.ephemeral && slot.hasMemoryContent) return "memory_content";
+  if (slot.agentPaused) return "agent_paused";
   if (slot.planActive) return "plan_active";
+  if (slot.goalActive) return "goal_active";
   if (slot.activeTerminals?.size) return "active_terminals";
   if (guards.hasPendingUi(slot.tabId)) return "pending_ui";
   if (requireS15) return jobsBlocker(slot.jobs) ?? servicesBlocker(slot.services);
@@ -229,6 +235,8 @@ export function applySessionState(slot: TabSlot, state: SessionStateSnapshot): v
   slot.sessionInstanceId = state.sessionInstanceId ?? null;
   slot.isStreaming = state.isStreaming;
   slot.planActive = state.plan !== undefined && state.plan.status !== "inactive";
+  slot.goalActive = state.goal !== undefined && (state.goal.status === "active" || state.goal.status === "guided");
+  slot.agentPaused = state.pause?.paused === true;
   applySummaries(slot, { jobs: state.jobs, services: state.services });
 }
 
@@ -258,6 +266,10 @@ export function recordWorkerEvent(slot: TabSlot, event: EventBody, guards: PoolC
     slot.planActive = event.plan !== undefined && event.plan.status !== "inactive";
   } else if (event.type === "plan_review_requested") {
     slot.planActive = true;
+  } else if (event.type === "goal_state") {
+    slot.goalActive = event.goal !== undefined && (event.goal.status === "active" || event.goal.status === "guided");
+  } else if (event.type === "pause_state") {
+    slot.agentPaused = event.pause?.paused === true;
   } else if (event.type === "terminal_opened" && event.terminalOpened) {
     (slot.activeTerminals ??= new Set()).add(event.terminalOpened.terminalId);
   } else if (event.type === "terminal_closed" && event.terminalClosed) {

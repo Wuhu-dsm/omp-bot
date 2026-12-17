@@ -1,5 +1,7 @@
 /** 欢迎页与会话共用正文、附件和原位主按钮；所有待发内容来自当前草稿。 */
-import { FileText, Lightbulb, LockKeyhole, LogOut, ShieldCheck, Terminal } from 'lucide-react';
+import { LockKeyhole, ShieldCheck, Terminal } from 'lucide-react';
+import { ModeCapsule } from '../workflow/mode-capsule';
+import { PauseToggleButton } from '../workflow/pause-bar';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -18,17 +20,11 @@ import type { PickerKind } from './picker';
 import { ComposerFrame } from './frame';
 import { Targets } from './targets';
 import { RunningSubagentsBar } from '../subagents/running-bar';
-import { cn } from '../lib/cn';
 import {
   cpIconClass,
   cpLabelClass,
   cpLocalHintClass,
   cpLocalHintStrongClass,
-  cpPlanDotClass,
-  cpPlanPopHeadClass,
-  cpPlanPopSubClass,
-  cpPlanPopTitleClass,
-  cpPlanSepClass,
   cpSpaceClass,
   cpWrapAgentClass,
   cpWrapMainClass,
@@ -101,6 +97,9 @@ function MainComposer() {
       context: settled?.context,
       anchorId: settled?.anchorId,
       plan: item.plan,
+      precise: item.precise,
+      goal: item.goal,
+      agentPause: item.agentPause,
     };
   }));
   const draft = useWorkbench((state) => state.chats.find((item) => item.id === state.active)?.draft ?? state.welcome);
@@ -130,7 +129,6 @@ function MainComposer() {
   const PermissionIcon = permission.icon;
   const plan = chat?.plan;
   const planActive = Boolean(plan && plan.status !== 'inactive');
-  const planReviewing = plan?.status === 'reviewing';
   // 计费用量可能叠加了同一段前缀；窗口占用只使用同一模型最近一次 SDK 快照。
   const context = chat?.context;
   const usage = context && context.provider === model?.provider && context.modelId === model.id ? context : undefined;
@@ -179,6 +177,7 @@ function MainComposer() {
       buttonId={active ? 'sendChatBtn' : 'welcomeSendBtn'} draft={draft} sendKey={sendKey}
       action={action} allowed={allowed && !worktreeBusy} readOnly={worktreeBusy} hint={worktreeBusy ? '工作树处理中' : hint}
       placeholder={planActive ? '描述你的任务以生成计划…' : '描述你的任务…'} label="输入任务"
+      extraAction={<PauseToggleButton chat={chat} />}
       execute={execute} edit={patch => {
         const state = useWorkbench.getState();
         if (state.active === active) state.edit(patch);
@@ -210,28 +209,12 @@ function MainComposer() {
               }} />;
           })}
         </Picker>
-        {planActive && <>
-          <span className={cpPlanSepClass} aria-hidden="true" />
-          <Picker kind="plan" id="planTrigger" label="计划模式状态" hint={planReviewing ? '计划待审阅 · 点击打开或退出' : '计划模式 · 只读规划'}
-            alignEnd menus={menus} triggerProps={{ 'data-plan-status': plan?.status }}
-            trigger={<><Lightbulb className={cn(cpIconClass, 'cp-plan-icon')} aria-hidden="true" /><span className={cpLabelClass}>计划</span>{planReviewing && <span className={cpPlanDotClass} aria-hidden="true" />}</>}>
-            {(close) => <>
-              <div className={cpPlanPopHeadClass}>
-                <strong className={cpPlanPopTitleClass}>计划模式 · 只读规划</strong>
-                <small className={cpPlanPopSubClass}>{plan?.planModelActive && plan.planModel ? `临时模型 @plan · ${plan.planModel.modelName || plan.planModel.modelId}` : (plan?.planFilePath || '只读调研并起草计划')}</small>
-              </div>
-              <Choice value="open" label={planReviewing ? '打开计划审阅' : '查看计划草案'} icon={FileText}
-                subtitle={plan?.planFilePath || '在右侧面板查看'} onChoose={() => {
-                  useWorkbench.getState().planOpenDrawer();
-                  close();
-                }} />
-              <Choice value="exit" label="退出计划模式" icon={LogOut} subtitle="恢复常规工具与原模型" onChoose={() => {
-                void useWorkbench.getState().planExit();
-                close();
-              }} />
-            </>}
-          </Picker>
-        </>}
+        <ModeCapsule chat={chat} menus={menus} onPrefillSlash={cmd => {
+          const state = useWorkbench.getState();
+          if (state.active !== active) return;
+          state.edit({ text: cmd, selection: [cmd.length, cmd.length, 'none'] });
+          requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+        }} />
         <ContextPicker key={source ? `${source.id}:${source.anchorId}` : 'cold'} source={source}
           usage={usage} limit={limit} menus={menus} />
       </>} />

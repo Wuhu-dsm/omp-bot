@@ -27,7 +27,8 @@ export function routeSlashCommand(text: string, attached: boolean, handlers: Sla
       entry.name === 'setup' && /^providers$/i.test(argument) ||
       entry.name === 'session' && /^info$/i.test(argument) ||
       entry.name === 'usage' && /^show$/i.test(argument) ||
-      (entry.name === 'rename' || entry.name === 'wt' || entry.name === 'plan') && !/[\r\n]/u.test(argument)
+      (entry.name === 'rename' || entry.name === 'wt' || entry.name === 'plan' || entry.name === 'precise' ||
+        entry.name === 'goal' || entry.name === 'guided-goal' || entry.name === 'schedule') && !/[\r\n]/u.test(argument)
     )) handlers.warn('此命令不支持这些参数。');
     else if (entry.name === 'rename' && !argument) handlers.warn('请在命令后输入新的会话名称。');
     else if (!handlers.open(entry.destination, argument)) handlers.warn('当前没有可打开的目标。');
@@ -43,21 +44,22 @@ function control(selector: string, afterOpen?: string): boolean {
   return true;
 }
 
-function overview(destination: 'overview' | 'jobs' | 'hub', state: Workbench): boolean {
+function overview(destination: 'overview' | 'jobs' | 'hub' | 'schedule', state: Workbench): boolean {
   const toggle = document.querySelector<HTMLButtonElement>('[data-overview-toggle]');
   if (!state.active || !toggle || toggle.disabled || toggle.closest('[inert]')) return false;
   const openNow = () => {
     const section = document.querySelector<HTMLElement>('[data-session-overview]');
     const target = destination === 'hub' ? section?.querySelector<HTMLButtonElement>('.overview-roster') :
-      destination === 'jobs' ? section?.querySelector<HTMLElement>('[data-job-summary]') : section;
+      destination === 'jobs' ? section?.querySelector<HTMLElement>('[data-job-summary]') :
+      destination === 'schedule' ? (section?.querySelector<HTMLElement>('[data-schedule-summary]') ?? section) : section;
     if (!target || !target.isConnected || !target.getClientRects().length) return false;
     if (target instanceof HTMLButtonElement) {
       if (target.getAttribute('aria-expanded') !== 'true') target.click();
       return true;
     }
-    const focus = destination === 'jobs' ? target.querySelector<HTMLElement>('summary, button') : toggle;
+    const focus = destination === 'jobs' || destination === 'schedule' ? target.querySelector<HTMLElement>('summary, button') : toggle;
     focus?.focus({ preventScroll: true });
-    if (destination === 'jobs') target.scrollIntoView({ block: 'nearest' });
+    if (destination === 'jobs' || destination === 'schedule') target.scrollIntoView({ block: 'nearest' });
     return true;
   };
   if (state.overviewOpen) return openNow();
@@ -148,6 +150,63 @@ export function routeSlash(text: string, state: Workbench): boolean {
           if (!chat?.plan || (chat.plan.status === 'inactive' && !chat.plan.approvedPlanFilePath)) return false;
           state.planOpenDrawer();
           break;
+        case 'precise':
+          clear();
+          void state.preciseToggle(undefined, argument || undefined);
+          return true;
+        case 'goal': {
+          clear();
+          const arg = argument.trim();
+          if (!arg) {
+            if (chat?.goal?.status === 'active') void state.goalPause();
+            else if (chat?.goal?.status === 'paused' || chat?.goal?.status === 'budget-limited') void state.goalResume();
+            else message.info('请输入目标描述，例如 /goal 补齐支付单测');
+          } else if (/^pause$/i.test(arg)) void state.goalPause();
+          else if (/^resume$/i.test(arg)) void state.goalResume();
+          else if (/^(drop|cancel|stop|exit)$/i.test(arg)) void state.goalDrop();
+          else void state.goalCreate(arg);
+          return true;
+        }
+        case 'guidedGoal':
+          clear();
+          void state.goalGuided(argument || undefined);
+          return true;
+        case 'pause':
+          if (!chat) return false;
+          clear();
+          void state.pauseToggle();
+          return true;
+        case 'schedule': {
+          const arg = argument.trim();
+          if (!arg || /^list$/i.test(arg)) {
+            if (!overview('schedule', state)) return false;
+            break;
+          }
+          const cancelMatch = /^cancel(?:\s+(\S+))?$/i.exec(arg);
+          if (cancelMatch) {
+            if (!chat) return false;
+            clear();
+            const target = cancelMatch[1];
+            if (!target || /^all$/i.test(target)) void state.scheduleCancel(undefined, true);
+            else if (/^\d+$/.test(target)) void state.scheduleCancel(Number(target), false);
+            else message.warning('请指定要取消的定时编号或 all');
+            return true;
+          }
+          const split = arg.search(/\s/u);
+          if (split < 0) {
+            message.warning('请输入时间与提示词，例如 /schedule 30m 运行全量测试');
+            return true;
+          }
+          const when = arg.slice(0, split).trim();
+          const body = arg.slice(split + 1).trim();
+          if (!body) {
+            message.warning('请在时间后填写要定时发送的提示词');
+            return true;
+          }
+          clear();
+          void state.scheduleAdd(when, body);
+          return true;
+        }
       }
       clear();
       return true;

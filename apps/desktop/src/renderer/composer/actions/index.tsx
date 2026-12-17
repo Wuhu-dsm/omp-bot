@@ -1,7 +1,7 @@
 /** 主输入器的键盘建议使用原生选区；冷态文件查询不依赖对话生命周期。 */
 import type { ProviderScope } from '@omp-bot/protocol';
 import {
-  BarChart2, Clock, Command, Copy, Eraser, FileText, GitFork, Globe, History, Layers,
+  BarChart2, Clock, Command, Copy, Crosshair, Eraser, FileText, GitFork, Globe, History, Layers,
   Lightbulb, ListChecks, Minimize2, Pause, Pin, Plus, Settings, Shield, Sparkles, Timer, Users,
 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -36,6 +36,7 @@ function SlashIcon({ name }: { /** 命令名称。 */ name: SlashEntry['name'] }
   switch (name) {
     case 'plan': return <ListChecks {...props} />;
     case 'plan-review': return <FileText {...props} />;
+    case 'precise': return <Crosshair {...props} />;
     case 'goal': case 'guided-goal': case 'loop': return <Timer {...props} />;
     case 'compact': case 'shake': return <Minimize2 {...props} />;
     case 'schedule': return <Clock {...props} />;
@@ -180,8 +181,10 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
     const state = useWorkbench.getState();
     if (!visible || !field || field.value !== text || field.selectionStart !== start || field.selectionEnd !== end || state.active !== active) return;
     if (!active && state.project.cwd !== cwd) return;
+    const slashEntry = visible.kind === 'slash' ? commands?.[index] : undefined;
+    const needsSpace = !execute && slashEntry && (slashEntry.name === 'goal' || slashEntry.name === 'guided-goal' || slashEntry.name === 'precise' || slashEntry.name === 'plan' || slashEntry.name === 'schedule');
     const replacement = visible.kind === 'file' && files[index] !== undefined ? insertFile(text, visible.token, files[index]) :
-      visible.kind === 'slash' && commands?.[index] ? { text: `/${commands[index].name}`, caret: commands[index].name.length + 1 } : undefined;
+      slashEntry ? { text: `/${slashEntry.name}${needsSpace ? ' ' : ''}`, caret: slashEntry.name.length + (needsSpace ? 2 : 1) } : undefined;
     if (!replacement) return;
     dismiss(visible);
     parked.current = { ...replacement, target };

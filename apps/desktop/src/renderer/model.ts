@@ -3,10 +3,11 @@ import type { Choices } from './model-options';
 import type { FileReference, InputReceipt, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
 import type { ComposerAsset } from '../shared/input';
 import type {
-  AnswerRow, MagicKeyword, MessageEndPayload, ModelOptions, ModelSummary, PlanModeSnapshot, SessionInitParams,
-  SessionJobsSummary, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult,
-  SessionPromptParams, SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary,
-  TurnSettlement, UiResponseBody, UserEntryTarget,
+  AnswerRow, GoalModeSnapshot, MagicKeyword, MessageEndPayload, ModelOptions, ModelSummary, PauseModeSnapshot,
+  PlanModeSnapshot, PreciseModeSnapshot, ScheduledPromptItem, SessionInitParams, SessionJobsSummary,
+  SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult, SessionPromptParams,
+  SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary, TurnSettlement, UiResponseBody,
+  UserEntryTarget,
 } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
@@ -199,6 +200,10 @@ export interface Chat extends Project {
   /** 只在本窗口保留的分支来源。 */ source?: string;
   /** M3-S2 计划模式与待审阅快照。 */ plan?: PlanModeSnapshot;
   /** 单调递增的计划抽屉打开信号（收到新提案或主动打开时自增）。 */ planDrawerSeq?: number;
+  /** M3-S4 精准模式状态快照。 */ precise?: PreciseModeSnapshot;
+  /** M3-S4 目标自治模式状态快照。 */ goal?: GoalModeSnapshot;
+  /** M3-S4 全局暂停闸门状态快照（与队列 paused 独立）。 */ agentPause?: PauseModeSnapshot;
+  /** M3-S4 待触发跨休眠定时提示列表。 */ schedules?: ScheduledPromptItem[];
 }
 export interface Preview {
   /** 所属会话。 */ chatId: string;
@@ -277,4 +282,14 @@ export interface Workbench {
   planResolveReview(params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult | undefined>;
   /** 另存当前计划正文到本地文件（不关闭审阅）。 */
   planSave(options?: { /** 显式保存路径。 */ targetPath?: string; /** 最新正文。 */ content?: string; /** 是否弹出系统保存框。 */ pickPath?: boolean }): Promise<SessionPlanSaveResult | null>;
+  /** 开关或切换精准模式（可附带任务）。 */ preciseToggle(enabled?: boolean, task?: string): Promise<void>;
+  /** 创建并启动目标自治模式。 */ goalCreate(objective: string, tokenBudget?: number): Promise<void>;
+  /** 启动引导目标需求访谈。 */ goalGuided(initialPrompt?: string): Promise<void>;
+  /** 暂停当前目标自治。 */ goalPause(): Promise<void>;
+  /** 恢复当前暂停目标。 */ goalResume(): Promise<void>;
+  /** 放弃当前目标或退出引导访谈。 */ goalDrop(): Promise<void>;
+  /** 切换当前会话全局暂停闸门。 */ pauseToggle(paused?: boolean): Promise<void>;
+  /** 添加跨休眠定时提示。 */ scheduleAdd(when: string, text: string): Promise<void>;
+  /** 取消单条或全部定时提示。 */ scheduleCancel(id?: number, all?: boolean): Promise<void>;
+  /** 立即派发指定定时提示。 */ scheduleRunNow(id: number): Promise<void>;
 }

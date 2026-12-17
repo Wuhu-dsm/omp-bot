@@ -1,0 +1,209 @@
+import { describe, expect, it } from "bun:test";
+import type { EventBody, GoalModeSnapshot, PauseModeSnapshot, PreciseModeSnapshot, ScheduleSnapshot } from "@omp-bot/protocol";
+import { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
+import { WorkflowModeOrchestrator } from "../orchestrator/workflow-modes.ts";
+import type { KernelGoalRecord, KernelGoalState, WorkflowSessionPort } from "../orchestrator/workflow-ports.ts";
+
+function createMockPort() {
+  let precise = false;
+  let goalState: KernelGoalState | undefined;
+  let pause: PauseModeSnapshot = { paused: false };
+  let goalToolActive = false;
+  let otherModeExited = 0;
+  let activity = "turn-1";
+  const dispatched: string[] = [];
+  const completedLogs: KernelGoalRecord[] = [];
+  const schedules: ScheduleSnapshot["items"] = [];
+
+  const port: WorkflowSessionPort = {
+    isStreaming: () => false,
+    isDisposed: () => false,
+    getKernelPrecise: () => precise,
+    setKernelPrecise: enabled => { precise = enabled; },
+    getKernelGoalState: () => goalState,
+    finalizeCompletedGoal: goal => {
+      completedLogs.push(goal);
+      goalState = undefined;
+    },
+    createOrReplaceGoal: async (objective, tokenBudget) => {
+      goalState = {
+        enabled: true,
+        mode: "active",
+        goal: {
+          id: "g-1", objective, status: "active", tokensUsed: 1200,
+          tokenBudget, timeUsedSeconds: 10, updatedAt: Date.now(),
+        },
+      };
+      return goalState;
+    },
+    resumeGoal: async () => {
+      if (!goalState) throw new Error("没有可恢复的目标");
+      goalState = { ...goalState, enabled: true, mode: "active", goal: { ...goalState.goal, status: "active" } };
+      return goalState;
+    },
+    pauseGoal: async () => {
+      if (!goalState) return undefined;
+      goalState = { ...goalState, enabled: false, goal: { ...goalState.goal, status: "paused" } };
+      return goalState;
+    },
+    dropGoal: async () => {
+      const prev = goalState?.goal;
+      goalState = undefined;
+      return prev ? { ...prev, status: "dropped" } : undefined;
+    },
+    updateGoalBudget: async tokenBudget => {
+      if (!goalState) return undefined;
+      goalState = { ...goalState, goal: { ...goalState.goal, tokenBudget } };
+      return goalState;
+    },
+    setGoalToolActive: async active => { goalToolActive = active; },
+    renderGuidedGoalPrompt: initial => `GUIDED:${initial ?? ""}`,
+    buildGoalContinuationPrompt: () => "CONTINUE_GOAL",
+    computeContinuationActivity: () => activity,
+    getPauseState: () => pause,
+    setPauseState: paused => {
+      pause = paused ? { paused: true, pausedAt: Date.now() } : { paused: false };
+      return pause;
+    },
+    readHistoryWorkflow: () => ({ precise: false, goalTurns: 0 }),
+    listSchedules: () => ({ items: [...schedules] }),
+    addSchedule: async (_when, text) => {
+      const item = { id: schedules.length + 1, text, dueAt: Date.now() + 60_000, createdAt: Date.now() };
+      schedules.push(item);
+      return { item, snapshot: { items: [...schedules] } };
+    },
+    cancelSchedule: (id, all) => {
+      const before = schedules.length;
+      if (all) schedules.length = 0;
+      else if (typeof id === "number") {
+        const idx = schedules.findIndex(item => item.id === id);
+        if (idx >= 0) schedules.splice(idx, 1);
+      }
+      return { cancelled: before - schedules.length, snapshot: { items: [...schedules] } };
+    },
+    runScheduleNow: async id => {
+      const idx = schedules.findIndex(item => item.id === id);
+      if (idx < 0) return { fired: false, snapshot: { items: [...schedules] } };
+      const [item] = schedules.splice(idx, 1);
+      dispatched.push(item.text);
+      return { fired: true, snapshot: { items: [...schedules] } };
+    },
+    exitOtherActiveMode: async () => { otherModeExited++; },
+    dispatchManagedPrompt: async msg => { dispatched.push(msg); },
+    readPreciseSnapshot: (): PreciseModeSnapshot => ({ enabled: precise }),
+    readGoalSnapshot: (turns, guided): GoalModeSnapshot => {
+      if (guided) return { status: "guided", turns, tokensUsed: 0 };
+      if (!goalState) return { status: "inactive", turns: 0, tokensUsed: 0 };
+      return {
+        status: goalState.goal.status, id: goalState.goal.id, objective: goalState.goal.objective,
+        turns, tokensUsed: goalState.goal.tokensUsed, tokenBudget: goalState.goal.tokenBudget,
+      };
+    },
+  };
+
+  return {
+    port,
+    get goalToolActive() { return goalToolActive; },
+    get otherModeExited() { return otherModeExited; },
+    dispatched,
+    completedLogs,
+    setActivity(next: string) { activity = next; },
+    markGoalComplete() {
+      if (goalState) goalState = { ...goalState, enabled: false, mode: "exiting", reason: "completed", goal: { ...goalState.goal, status: "complete" } };
+    },
+  };
+}
+
+describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
+  it("Precise 与 Goal 严格互斥且自动有序退出旧模式并维护 goal 工具激活态", async () => {
+    const mock = createMockPort();
+    const guard = new WorkflowModeGuard();
+    const events: EventBody[] = [];
+    const orch = new WorkflowModeOrchestrator(mock.port, guard, ev => events.push(ev));
+
+    const p1 = await orch.togglePrecise({ enabled: true });
+    expect(p1.enabled).toBe(true);
+    expect(guard.active).toBe("precise");
+
+    // 切入 Goal 时自动退出 Precise 并激活 goal 工具
+    const g1 = await orch.goalAction({ op: "create", objective: "补齐全部单元测试", tokenBudget: 200_000 });
+    expect(g1.status).toBe("active");
+    expect(g1.tokenBudget).toBe(200_000);
+    expect(orch.getPreciseSnapshot().enabled).toBe(false);
+    expect(guard.active).toBe("goal");
+    expect(mock.goalToolActive).toBe(true);
+    expect(orch.isGoalActive).toBe(true);
+
+    // 暂停 Goal 释放互斥占位与 goal 工具
+    const g2 = await orch.goalAction({ op: "pause" });
+    expect(g2.status).toBe("paused");
+    expect(guard.active).toBe("none");
+    expect(mock.goalToolActive).toBe(false);
+    expect(orch.isGoalActive).toBe(false);
+
+    // 恢复后再次切回 Precise 自动暂停 Goal
+    await orch.goalAction({ op: "resume" });
+    expect(guard.active).toBe("goal");
+    const p2 = await orch.togglePrecise({ enabled: true });
+    expect(p2.enabled).toBe(true);
+    expect(guard.active).toBe("precise");
+    expect(mock.goalToolActive).toBe(false);
+    orch.dispose();
+  });
+
+  it("Goal 结算累加轮次、执行防空转自动续跑，并响应宿主中止与完成收口", async () => {
+    const mock = createMockPort();
+    const guard = new WorkflowModeGuard();
+    const orch = new WorkflowModeOrchestrator(mock.port, guard, () => {});
+
+    await orch.goalAction({ op: "create", objective: "通过集成验收" });
+    await orch.onTurnSettled();
+    expect(orch.getGoalSnapshot().turns).toBe(1);
+    await new Promise(r => setTimeout(r, 420));
+    expect(mock.dispatched).toEqual(["CONTINUE_GOAL"]);
+
+    // 活动摘要未变时抑制空转续跑
+    await orch.onTurnSettled();
+    expect(orch.getGoalSnapshot().turns).toBe(2);
+    await new Promise(r => setTimeout(r, 420));
+    expect(mock.dispatched).toHaveLength(1);
+
+    // 用户新消息解除抑制，但宿主 abort 后立即阻断续跑
+    orch.onUserPromptSubmitted();
+    mock.setActivity("turn-3-progress");
+    orch.onHostAbort();
+    await orch.onTurnSettled();
+    await new Promise(r => setTimeout(r, 420));
+    expect(mock.dispatched).toHaveLength(1);
+
+    // 模型标记 goal complete 时自动收口并撤回 goal 工具
+    mock.markGoalComplete();
+    await orch.onTurnSettled();
+    expect(mock.completedLogs).toHaveLength(1);
+    expect(mock.goalToolActive).toBe(false);
+    expect(guard.active).toBe("none");
+    orch.dispose();
+  });
+
+  it("支持 Guided Goal 访谈派发与 Pause 全局暂停状态事件", async () => {
+    const mock = createMockPort();
+    const guard = new WorkflowModeGuard();
+    const events: EventBody[] = [];
+    const orch = new WorkflowModeOrchestrator(mock.port, guard, ev => events.push(ev));
+
+    const guided = await orch.goalAction({ op: "guided", initialPrompt: "迁移鉴权模块" });
+    expect(guided.status).toBe("guided");
+    expect(mock.goalToolActive).toBe(true);
+    expect(mock.dispatched).toEqual(["GUIDED:迁移鉴权模块"]);
+
+    const paused = orch.setPause({ paused: true });
+    expect(paused.paused).toBe(true);
+    expect(orch.isPaused).toBe(true);
+    expect(events.some(e => e.type === "pause_state" && e.pause?.paused === true)).toBe(true);
+
+    const resumed = orch.setPause({ paused: false });
+    expect(resumed.paused).toBe(false);
+    expect(orch.isPaused).toBe(false);
+    orch.dispose();
+  });
+});

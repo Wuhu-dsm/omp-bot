@@ -78,7 +78,7 @@ export class SessionToolPolicy {
     this.#imageSchema = imageTool?.parameters;
     return {
       toolNames: imageTool ? [...this.#admitted, IMAGE_TOOL_NAME] : this.#admitted,
-      ...(this.#subagents ? { allowedSpecialTools: ["propose"] as const } : {}),
+      ...(this.#subagents ? { allowedSpecialTools: ["propose", "goal"] as const } : {}),
       enableLsp: this.#admitted.includes("lsp"),
       lspReadOnly: true,
       allowRestrictedCustomTools: imageTool !== undefined,

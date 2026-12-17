@@ -1,0 +1,90 @@
+/** M3-S4 自主模式与全局控制编排层窄端口（严禁导入任何 @oh-my-pi/* 上游包）。 */
+import type {
+  GoalModeSnapshot,
+  PauseModeSnapshot,
+  PreciseModeSnapshot,
+  ScheduleSnapshot,
+  ScheduledPromptItem,
+} from "@omp-bot/protocol";
+
+/** 底层 GoalRuntime 读取到的目标实体投影。 */
+export interface KernelGoalRecord {
+  /** 目标唯一标识。 */ id: string;
+  /** 目标描述。 */ objective: string;
+  /** 目标状态。 */ status: "active" | "paused" | "budget-limited" | "complete" | "dropped";
+  /** 累计消耗词元。 */ tokensUsed: number;
+  /** 可选词元预算上限。 */ tokenBudget?: number;
+  /** 累计耗时（秒）。 */ timeUsedSeconds: number;
+  /** 最近更新时间戳（毫秒）。 */ updatedAt: number;
+}
+
+/** 底层 GoalRuntime 暴露的状态快照。 */
+export interface KernelGoalState {
+  /** 目标模式是否处于活跃启用的工具状态。 */ enabled: boolean;
+  /** 内核阶段：运行中或正在退出结算。 */ mode: "active" | "exiting";
+  /** 退出原因（如已完成）。 */ reason?: "completed";
+  /** 目标实体记录。 */ goal: KernelGoalRecord;
+}
+
+/** 从历史会话末尾恢复出的自主模式状态。 */
+export interface WorkflowHistorySnapshot {
+  /** 是否处于精准模式。 */ precise: boolean;
+  /** 若历史存在未结束的目标，还原其内核快照。 */ goal?: KernelGoalState;
+  /** 历史分支中本次目标已执行的助手轮次数。 */ goalTurns: number;
+}
+
+/** 编排层依赖的自主模式与全局控制会话宿主端口（由 adapter/workflow-port.ts 实现）。 */
+export interface WorkflowSessionPort {
+  /** 当前会话是否正在流式执行。 */
+  isStreaming(): boolean;
+  /** 当前底层会话是否已销毁。 */
+  isDisposed(): boolean;
+  /** 读取内核精准模式开关状态。 */
+  getKernelPrecise(): boolean;
+  /** 设置内核精准模式开关，并按需写入 mode_change 日志。 */
+  setKernelPrecise(enabled: boolean, persistModeChange: boolean): void;
+  /** 读取内核目标模式状态。 */
+  getKernelGoalState(): KernelGoalState | undefined;
+  /** 清空内核目标状态并写入完成日志。 */
+  finalizeCompletedGoal(goal: KernelGoalRecord): void;
+  /** 创建或替换正式目标。 */
+  createOrReplaceGoal(objective: string, tokenBudget?: number): Promise<KernelGoalState>;
+  /** 恢复已暂停目标。 */
+  resumeGoal(): Promise<KernelGoalState>;
+  /** 暂停当前活跃目标。 */
+  pauseGoal(): Promise<KernelGoalState | undefined>;
+  /** 放弃当前目标。 */
+  dropGoal(): Promise<KernelGoalRecord | undefined>;
+  /** 动态调整目标词元预算（undefined 表示清除上限）。 */
+  updateGoalBudget(tokenBudget: number | undefined): Promise<KernelGoalState | undefined>;
+  /** 在当前活跃工具集中动态加入或撤回隐藏内置工具 goal，并重绑审批作用域。 */
+  setGoalToolActive(active: boolean): Promise<void>;
+  /** 生成引导目标访谈提示词。 */
+  renderGuidedGoalPrompt(initial?: string): string;
+  /** 生成目标自动续跑提示词（无须续跑时返回 undefined）。 */
+  buildGoalContinuationPrompt(): string | undefined;
+  /** 计算当前会话消息活动摘要，用于目标自动续跑防空转检查。 */
+  computeContinuationActivity(): string;
+  /** 读取当前全局暂停状态。 */
+  getPauseState(): PauseModeSnapshot;
+  /** 设置全局暂停闸门状态。 */
+  setPauseState(paused: boolean): PauseModeSnapshot;
+  /** 读取历史分支恢复出的精准/目标快照与轮次计数。 */
+  readHistoryWorkflow(): WorkflowHistorySnapshot;
+  /** 列出全部待触发定时提示。 */
+  listSchedules(): ScheduleSnapshot;
+  /** 解析时间并添加定时提示。 */
+  addSchedule(when: string, text: string): Promise<{ /** 新建条目。 */ item: ScheduledPromptItem; /** 最新列表。 */ snapshot: ScheduleSnapshot }>;
+  /** 取消单条或全部定时提示。 */
+  cancelSchedule(id?: number, all?: boolean): { /** 实际取消条数。 */ cancelled: number; /** 最新列表。 */ snapshot: ScheduleSnapshot };
+  /** 立即派发一条定时提示。 */
+  runScheduleNow(id: number): Promise<{ /** 是否已派发。 */ fired: boolean; /** 最新列表。 */ snapshot: ScheduleSnapshot }>;
+  /** 若其他互斥模式（如 Plan）正在激活，请求有序退出。 */
+  exitOtherActiveMode(): Promise<void>;
+  /** 经由 OmpSdkAdapter.prompt() 统一派发一轮受管提示（用于引导访谈与目标自动续跑）。 */
+  dispatchManagedPrompt(message: string, synthetic?: boolean): Promise<void>;
+  /** 读取当前协议精准快照。 */
+  readPreciseSnapshot(): PreciseModeSnapshot;
+  /** 读取当前协议目标快照。 */
+  readGoalSnapshot(turns: number, guided: boolean): GoalModeSnapshot;
+}

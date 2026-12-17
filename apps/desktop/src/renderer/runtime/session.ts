@@ -15,6 +15,7 @@ import {
 } from './model-switch';
 import { historyTurns, reduceEvents } from './reduce';
 import { applyPlanEvent } from './plan';
+import { applyWorkflowEvent, initWorkflowPatch } from './workflow';
 import { dropRequest, originatingTurn } from './subagents';
 
 interface Run {
@@ -71,10 +72,10 @@ export function createRuntime(client: Desktop, get: () => Workbench,
 
   async function next(id: string) {
     const chat = find(id);
-    if (chat.running || chat.editing || chat.blocked || chat.paused || chat.requests.length || !chat.queue.length) return;
+    if (chat.running || chat.editing || chat.blocked || chat.paused || chat.agentPause?.paused || chat.requests.length || !chat.queue.length) return;
     const models = await catalogs.read(chat);
     const latest = find(id);
-    if (!latest || latest.queue !== chat.queue || latest.running || latest.paused || latest.blocked || latest.editing || latest.requests.length) return;
+    if (!latest || latest.queue !== chat.queue || latest.running || latest.paused || latest.agentPause?.paused || latest.blocked || latest.editing || latest.requests.length) return;
     const [item, ...queue] = chat.queue;
     if (isLocalQueueItem(item)) {
       change(id, { paused: true });
@@ -126,7 +127,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       return;
     }
     if (ev.runtimeEpoch !== chat.tab?.runtimeEpoch) return;
-    const run = runs.get(id);
+    let run = runs.get(id);
     if (ev.kind === 'tab_crashed') {
       change(id, { requests: [], activeRequestId: undefined, warming: false, blocked: chat.blocked ?? 'offline', paused: !!chat.queue.length });
       return;
@@ -159,6 +160,14 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (event.type === 'cache_warming') { change(id, { warming: Boolean(run && !run.stopped) && event.cacheWarming?.phase === 'start' }); return; }
     const planPatch = applyPlanEvent(chat, event);
     if (planPatch) { if (Object.keys(planPatch).length) change(id, planPatch); return; }
+    const wfPatch = applyWorkflowEvent(event);
+    if (wfPatch) {
+      change(id, wfPatch);
+      if (event.type === 'pause_state' && event.pause && !event.pause.paused) void next(id);
+      return;
+    }
+    if (event.type === 'schedule_fired' && event.scheduleFired && !run) { attachExternalRun(id, chat, event.scheduleFired.item.text); return; }
+    if (event.type === 'agent_start' && !run && (chat.goal?.status === 'active' || chat.goal?.status === 'guided')) run = attachExternalRun(id, chat, '');
     if (event.type === 'subagent' && event.subagent) {
       const turns = chat.turns, index = originatingTurn(turns, event.subagent.turnId, event.subagent.toolCallId);
       if (turns && index >= 0 && (!run || run.pending || index < turns.length - 1 || turns[index].ended !== undefined)) {
@@ -233,18 +242,18 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (kind) get().notifySession(id, kind);
     void next(id);
   }
-  async function runExternal<T extends { dispatched: boolean }>(id: string, label: string, launch: (startedAt: number) => Promise<T>): Promise<T> {
-    const chat = find(id), started = Date.now();
-    const turn: Turn = { id: crypto.randomUUID(), started, user: label, blocks: [] };
+  function attachExternalRun(id: string, chat: Chat, label: string): Run {
+    const started = Date.now(), turn: Turn = { id: crypto.randomUUID(), started, user: label, blocks: [] };
     const run: Run = { stopped: false, submitted: true, steering: false, batch: [], users: 0, external: true, publish: catalogs.capture(chat) };
-    const rollback = () => { if (runs.get(id) === run) { runs.delete(id); change(id, { running: false, turns: (find(id).turns ?? []).filter(t => t.id !== turn.id) }); } };
-    runs.set(id, run);
-    change(id, { running: true, updated: started, turns: [...(chat.turns ?? []), turn] });
-    try {
-      const result = await launch(started);
-      if (!result.dispatched) rollback();
-      return result;
-    } catch (error) { rollback(); throw error; }
+    runs.set(id, run); change(id, { running: true, updated: started, turns: [...(chat.turns ?? []), turn] });
+    return run;
+  }
+  async function runExternal<T extends { dispatched: boolean }>(id: string, label: string, launch: (startedAt: number) => Promise<T>): Promise<T> {
+    const chat = find(id), started = Date.now(), run = attachExternalRun(id, chat, label);
+    const turnId = find(id).turns!.at(-1)!.id;
+    const rollback = () => { if (runs.get(id) === run) { runs.delete(id); change(id, { running: false, turns: (find(id).turns ?? []).filter(t => t.id !== turnId) }); } };
+    try { const result = await launch(started); if (!result.dispatched) rollback(); return result; }
+    catch (error) { rollback(); throw error; }
   }
 
   async function reloadPath(id: string) {
@@ -253,13 +262,14 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     change(id, reconcilePath(find(id), historyTurns(entries)));
   }
 
-  async function start(id: string, draft: Draft, editing?: MessageEdit, queued?: Chat['queue'][number]) {
+  async function start(id: string, draft: Draft, editing?: MessageEdit, queued?: Chat['queue'][number], displayPrefix?: string) {
     const chat = find(id);
     const params = sendInput(draft, editing?.text);
     const started = Date.now();
     const pendingInputs = editing ? pendingInputsFromReceipts(editing.inputs)
       : params.localBash ? undefined : pendingInputsFromDraft(draft.files);
-    const turn: Turn = { id: crypto.randomUUID(), started, user: params.localBash ? '' : trimTrailingBlankLines(params.message),
+    const userText = params.localBash ? '' : trimTrailingBlankLines(params.message);
+    const turn: Turn = { id: crypto.randomUUID(), started, user: displayPrefix && userText ? `${displayPrefix} ${userText}` : userText,
       ...(pendingInputs && { pendingInputs }), blocks: [] };
     if (params.localBash) turn.localShell = { id: turn.id, started, mode: params.localBash, status: 'running',
       cwd: chat.cwd, command: '', output: '' };
@@ -275,7 +285,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
           localOnly: !!params.localBash, fork: chat.fork && { ...chat.fork, title: chat.title } });
         const current = find(id);
         change(id, { fork: undefined, jobs: current.jobs ?? state.jobs, services: current.services ?? state.services,
-          ...(state.plan && { plan: state.plan }), ...state.migratedUsers && bindMigration(current, state.migratedUsers) });
+          ...initWorkflowPatch(state), ...state.migratedUsers && bindMigration(current, state.migratedUsers) });
         const models = params.localBash ? undefined : await host.listModels(id);
         if (models?.length) {
           run.publish(models);
@@ -337,52 +347,37 @@ export function createRuntime(client: Desktop, get: () => Workbench,
   }
 
   async function respond(req: Request, response: UiResponseBody, rows: Answer[]) {
-    const { tabId: id, runtimeEpoch, requestId } = req;
-    const chat = find(id);
-    const exists = chat.requests.some(item => item.requestId === requestId && item.runtimeEpoch === runtimeEpoch);
-    if (sending.has(req) || chat.blocked || !exists) return false;
+    const { tabId: id, runtimeEpoch, requestId } = req, chat = find(id);
+    if (sending.has(req) || chat.blocked || !chat.requests.some(item => item.requestId === requestId && item.runtimeEpoch === runtimeEpoch)) return false;
     sending.add(req);
     try {
       const sent = await host.respondUi(id, runtimeEpoch, requestId, { ...response, receipt: rows });
-      const current = find(id);
-      const index = current.requests.findIndex(item => item.requestId === requestId && item.runtimeEpoch === runtimeEpoch);
+      const current = find(id), index = current.requests.findIndex(item => item.requestId === requestId && item.runtimeEpoch === runtimeEpoch);
       if (index === -1 || current.tab?.runtimeEpoch !== runtimeEpoch) return false;
       const requests = current.requests.filter((_, i) => i !== index);
       const activeRequestId = selectNextRequestId(requests, current.activeRequestId === requestId ? undefined : current.activeRequestId, index);
-      const run = runs.get(id);
+      let run = runs.get(id);
       if (run) (run.closedRequests ??= new Set()).add(requestId);
-      if (!sent) {
-        change(id, { requests, activeRequestId });
-        message.warning('请求已失效，答复未送达');
-        return false;
-      }
+      if (!sent) { change(id, { requests, activeRequestId }); message.warning('请求已失效，答复未送达'); return false; }
       const meta = req.request.meta;
       answer(id, requests, rows, meta?.subagent, meta?.approval ? meta.toolCallId : undefined, activeRequestId);
       return true;
-    } finally {
-      sending.delete(req);
-    }
+    } finally { sending.delete(req); }
   }
 
   async function stop() {
-    const chat = find();
-    const run = runs.get(chat.id);
+    const chat = find(), run = runs.get(chat.id);
     if (!run || run.stopped) return;
-    run.stopped = true;
-    flush(chat.id, run);
+    run.stopped = true; flush(chat.id, run);
     if (chat.requests.length) {
-      const rows = chat.requests.flatMap(({ request }) => {
-        const questions = request.meta?.questions;
-        if (Array.isArray(questions)) return questions.map(q => ({ title: q.title, text: '未作答' }));
-        return [{ title: request.title || '等待确认', text: '未作答' }];
-      });
-      answer(chat.id, [], rows);
+      answer(chat.id, [], chat.requests.flatMap(({ request }) => Array.isArray(request.meta?.questions)
+        ? request.meta.questions.map(q => ({ title: q.title, text: '未作答' }))
+        : [{ title: request.title || '等待确认', text: '未作答' }]));
     }
     change(chat.id, { paused: !!chat.queue.length, activeRequestId: undefined, warming: false });
     if (run.submitted) await host.abortSession(chat.id);
     if (run.external && runs.get(chat.id) === run) settleExternal(chat.id, run);
   }
-
   async function reconnect() {
     const { id, cwd, path, tab, blocked, running } = find();
     if (!blocked || running) return;

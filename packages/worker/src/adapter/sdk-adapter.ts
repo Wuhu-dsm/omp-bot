@@ -15,17 +15,20 @@ import { targetEntryId } from "./session-entry-target.ts";
 import { assertEditIdle, SessionEdit } from "./session-edit.ts";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import type {
-  ComputerPreferences, ContextPreviewPage, EventBody, ModelOptions, ModelSummary, PlanModeSnapshot,
-  RuntimeSleepIfIdleResult, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobParams,
-  SessionCancelJobResult, SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult,
+  ComputerPreferences, ContextPreviewPage, EventBody, GoalModeSnapshot, ModelOptions, ModelSummary,
+  PauseModeSnapshot, PlanModeSnapshot, PreciseModeSnapshot, RuntimeSleepIfIdleResult, ScheduleSnapshot,
+  ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobParams, SessionCancelJobResult,
+  SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult, SessionGoalActionParams,
   SessionInitParams, SessionInspectJobParams, SessionJobInspectionResult, SessionJobsListResult,
-  SessionListJobsParams, SessionPlanEnterParams, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult,
-  SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams, SessionPlanUpdateDraftResult,
-  SessionPromptParams, SessionReadServiceLogsParams, SessionReadServiceLogsResult, SessionStateSnapshot,
+  SessionListJobsParams, SessionPauseSetParams, SessionPlanEnterParams, SessionPlanReviewResolveParams,
+  SessionPlanReviewResolveResult, SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams,
+  SessionPlanUpdateDraftResult, SessionPreciseToggleParams, SessionPromptParams, SessionReadServiceLogsParams,
+  SessionReadServiceLogsResult, SessionScheduleAddParams, SessionScheduleAddResult, SessionScheduleCancelParams,
+  SessionScheduleCancelResult, SessionScheduleRunNowParams, SessionScheduleRunNowResult, SessionStateSnapshot,
   SubagentCommand, TerminalKillParams, TerminalResizeParams, TerminalWriteParams,
 } from "@omp-bot/protocol";
 import { probeNativeRuntime } from "./native-check.ts";
-import { attachAdapterPlanHost, type AdapterPlanHost } from "./plan-port.ts";
+import { attachSessionWorkflowHosts, type SessionWorkflowHosts } from "./session-hosts.ts";
 import { EditResultUnknown, type AdapterConfig, type SdkSessionController } from "./sdk-types.ts";
 import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText } from "./session-events.ts";
@@ -41,43 +44,25 @@ export { probeNativeRuntime };
 
 /** 仅 adapter/ 直接接触上游 SDK，集中处理版本升级影响。 */
 export class OmpSdkAdapter implements SdkSessionController {
-  /** 外部注入的适配配置。 */
   private readonly config: AdapterConfig;
-  /** 底层活跃的 AgentSession 实例。 */
   private session: AgentSession | null = null;
-  /** 本次会话实例唯一标识（重建同一 sessionId 时随之变更）。 */
   private sessionInstanceId: string | null = null;
-  /** 活会话的原生模型目录与失效策略。 */
   private readonly models = new SessionModels();
   private readonly shell = new LocalShell();
-  /** 已转发协议事件计数。 */
   private eventCount = 0;
-  /** 当前套用的 SDK 工具能力和审批约束。 */
   private toolPolicy: SessionToolPolicy | undefined;
-  /** 与本会话实例同生共灭的作业与租约观察器。 */
   private runtime?: SessionRuntime;
-  /** 保留原 UI 桥，供模型切换和目录重建后核对实例。 */
   private ui?: ExtensionUIContext;
-  /** 当前 SDK 运行的事件投影。 */
   private events?: DesktopStream;
-  /** 最近已结算的上下文预览；改发提交、重新初始化或销毁时丢弃。 */
   private readContext?: ReadContextPreview;
-  /** 改发前隔离新轮，写入不确定时只允许重新初始化当前实例。 */
   private edit?: SessionEdit;
-  /** 无法确认改发是否落盘时，阻止继续写入。 */
   private writeProtected = false;
-  /** 仅用于当前实例内从旧日志迁移出的稳定用户条目标识。 */
   private migratedUsers?: SessionStateSnapshot["migratedUsers"];
-  /** 正在交付的首条消息或运行等候；排队消息不拥有此标志。 */
   private primary: Promise<void> | undefined;
-  /** 阻止跨过模型切换、会话切换和停止边界投递新消息。 */
   private generation = 0;
-  /** 等待进行中的中止流程，不与下一轮重叠。 */
   private stopping: Promise<void> | undefined;
-  /** 插话比较用户选择，而非自动思考本轮分配的实际档位。 */
   private requested: ModelOptions = {};
-  /** M3-S2 计划模式编排宿主句柄。 */
-  private plan?: AdapterPlanHost;
+  private hosts?: SessionWorkflowHosts;
 
   public constructor(config: AdapterConfig) {
     this.config = config;
@@ -130,18 +115,17 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.requested = {};
     this.eventCount = 0;
     if (this.config.requireS2) {
-      this.plan = attachAdapterPlanHost({
-        session, modelRegistry, emit: this.emit,
+      this.hosts = await attachSessionWorkflowHosts({
+        session, modelRegistry, events: this.events!, emit: this.emit,
         rebindTools: () => toolPolicy.bind(session, ui, false),
-        dispatchTurn: async (message, startedAt) => {
-          void this.prompt({ message, startedAt: startedAt ?? Date.now(), permission: toolPolicy.mode })
+        dispatchTurn: async (message, opts) => {
+          void this.prompt({ message, startedAt: opts?.startedAt ?? Date.now(), permission: toolPolicy.mode, ...(opts?.streamingBehavior ? { streamingBehavior: opts.streamingBehavior } : {}) })
             .catch((err) => {
               this.emit({ type: "notice", message: localizeSdkError(redactSdkText(err instanceof Error ? err.message : String(err), session)) });
               if (!this.primary) this.emit({ type: "agent_end" });
             });
         },
       });
-      await this.plan.orchestrator.reconcileFromHistory();
     }
     return migratedUsers ? { ...this.getState(), migratedUsers } : this.getState();
   }
@@ -150,11 +134,12 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (event.type === "edit_committed") this.readContext = undefined;
     this.eventCount++;
     this.config.onEvent(event);
-    if (event.type === "tool_end") this.plan?.onToolEnded(event.toolName ?? "", event.isError === true);
+    if (event.type === "tool_end") this.hosts?.plan.onToolEnded(event.toolName ?? "", event.isError === true);
   };
 
   /** 应用真实模型和工具设置，再让 SDK 决定直接运行或队列投递。 */
   public async prompt(params: SessionPromptParams): Promise<boolean> {
+    this.hosts?.workflow.orchestrator.onUserPromptSubmitted();
     const { editTarget } = params;
     if (this.writeProtected) throw new EditResultUnknown();
     if (this.edit && !this.edit.committed) throw new Error("正在改发，请稍后发送");
@@ -175,7 +160,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (!session || !modelRegistry || !toolPolicy || !runtime || !ui) throw new Error("会话尚未初始化");
     if (this.stopping) throw new Error("会话正在停止，请稍后发送");
     const { provider: rawProvider, modelId: rawModelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
-    const planSnap = this.plan?.orchestrator.getSnapshot();
+    const planSnap = this.hosts?.plan.orchestrator.getSnapshot();
     const keepPlanModel = Boolean(planSnap?.planModelActive &&
       (!rawProvider || (rawProvider === planSnap.previousModel?.provider && rawModelId === planSnap.previousModel?.modelId)));
     const provider = keepPlanModel ? undefined : rawProvider;
@@ -275,7 +260,7 @@ export class OmpSdkAdapter implements SdkSessionController {
               this.emit(end.event);
             }
           }
-          if (this.session === session && !this.stopping) await this.plan?.onTurnSettled();
+          if (this.session === session && !this.stopping) await this.hosts?.onTurnSettled();
         } catch (error) {
           if (error instanceof EditResultUnknown) {
             this.writeProtected = true;
@@ -295,6 +280,7 @@ export class OmpSdkAdapter implements SdkSessionController {
 
   /** 中断 SDK 运行，并取消等待发出或尚待答复的工具。 */
   public async abort(): Promise<boolean> {
+    this.hosts?.workflow.orchestrator.onHostAbort();
     if (this.shell.active) return this.shell.stop();
     const session = this.session;
     if (!session || !(this.primary || this.events?.active || session.isStreaming)) return false;
@@ -327,16 +313,21 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (!this.session) throw new Error("会话尚未初始化");
     return cloneLiveBranch(this.session, params);
   }
-  /** 计划模式进入、退出、草案同步、审阅结算与另存统一委派至编排器。 */
-  public planEnter(params?: SessionPlanEnterParams): Promise<PlanModeSnapshot> { return this.requirePlan().enter(params); }
-  public planExit(): Promise<PlanModeSnapshot> { return this.requirePlan().exit(); }
-  public planUpdateDraft(params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult> { return this.requirePlan().updateDraft(params); }
-  public planReviewResolve(params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult> { return this.requirePlan().resolve(params); }
-  public planSave(params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult> { return this.requirePlan().save(params); }
-  private requirePlan() { if (!this.plan) throw new Error("当前会话未启用计划模式"); return this.plan.orchestrator; }
-  /** 仅查询当前会话已经结算的快照，不调用 SDK 的提示词或文件接口。 */
+  /** 计划模式与 M3-S4 自主模式控制统一委派至会话工作流宿主集合。 */
+  public async planEnter(params?: SessionPlanEnterParams): Promise<PlanModeSnapshot> { const h = this.requireHosts(); await h.preparePlanEnter(); return h.plan.orchestrator.enter(params); }
+  public planExit(): Promise<PlanModeSnapshot> { return this.requireHosts().plan.orchestrator.exit(); }
+  public planUpdateDraft(params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult> { return this.requireHosts().plan.orchestrator.updateDraft(params); }
+  public planReviewResolve(params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult> { return this.requireHosts().plan.orchestrator.resolve(params); }
+  public planSave(params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult> { return this.requireHosts().plan.orchestrator.save(params); }
+  public preciseToggle(params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot> { return this.requireHosts().workflow.orchestrator.togglePrecise(params); }
+  public goalAction(params: SessionGoalActionParams): Promise<GoalModeSnapshot> { return this.requireHosts().workflow.orchestrator.goalAction(params); }
+  public pauseSet(params: SessionPauseSetParams): PauseModeSnapshot { return this.requireHosts().workflow.orchestrator.setPause(params); }
+  public scheduleList(): ScheduleSnapshot { return this.requireHosts().workflow.orchestrator.listSchedules(); }
+  public scheduleAdd(params: SessionScheduleAddParams): Promise<SessionScheduleAddResult> { return this.requireHosts().workflow.orchestrator.addSchedule(params); }
+  public scheduleCancel(params?: SessionScheduleCancelParams): SessionScheduleCancelResult { return this.requireHosts().workflow.orchestrator.cancelSchedule(params); }
+  public scheduleRunNow(params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult> { return this.requireHosts().workflow.orchestrator.runScheduleNow(params); }
+  private requireHosts() { if (!this.hosts) throw new Error("当前会话未启用工作流编排"); return this.hosts; }
   public previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null { return this.readContext?.(query) ?? null; }
-  /** 获取当前会话身份、活动及作业/服务摘要。 */
   public getState(): SessionStateSnapshot {
     if (!this.session) {
       return {
@@ -348,46 +339,39 @@ export class OmpSdkAdapter implements SdkSessionController {
     return {
       initialized: true, sessionId: this.session.sessionId, sessionInstanceId: this.sessionInstanceId, sessionFile: this.session.sessionFile ?? null,
       provider: model?.provider ?? null, modelId: model?.id ?? null, isStreaming: this.shell.active || this.session.isStreaming, eventCount: this.eventCount,
-      jobs: readJobsSummary(this.session), services: this.runtime!.services, ...(this.plan ? { plan: this.plan.orchestrator.getSnapshot() } : {}),
+      jobs: readJobsSummary(this.session), services: this.runtime!.services, ...(this.hosts ? this.hosts.stateSnapshot() : {}),
     };
   }
-  /** 读取原生工具能力及桌面策略拒绝原因。 */
   public getCapabilities(): SessionCapabilitiesSnapshot {
     const snapshot = readCapabilitiesSnapshot(this.session, this.sessionInstanceId, OMP_VERSION);
     if (snapshot.status === "ready" && this.toolPolicy) snapshot.denials = this.toolPolicy.denials(snapshot.capabilities);
     return snapshot;
   }
-  /** 按当前实例读取作业摘要、详情或取消单条作业。 */
   public listJobs(params?: SessionListJobsParams): SessionJobsListResult { return listSessionJobs(this.session, this.sessionInstanceId, params); }
   public inspectJob(params: SessionInspectJobParams): Promise<SessionJobInspectionResult> { return inspectSessionJob(this.session, this.sessionInstanceId, params); }
   public cancelJob(params: SessionCancelJobParams): SessionCancelJobResult { return cancelSessionJob(this.session, this.sessionInstanceId, params); }
-  /** 禁用与前台限制不等待下一轮消息。 */
   public async setComputer(value: ComputerPreferences): Promise<void> { if (this.config.requireS2) await this.toolPolicy?.setComputer(value); }
-  /** 仅对活跃的 S2 会话开放项目服务目录、只读日志与受控停服，以及根会话交互式 PTY 控制。 */
   public async listProjectServices(): Promise<ServiceDirectory> { return !this.session || !this.config.requireS2 ? { status: "inactive", items: [] } : listProjectServices(this.session); }
   public async stopProjectService(item: ServiceItem): Promise<ServiceStopResult> { return !this.session || !this.config.requireS2 ? { outcome: "inactive" } : stopProjectService(this.session, item); }
   public async readProjectServiceLogs(params: SessionReadServiceLogsParams): Promise<SessionReadServiceLogsResult> { return !this.session || !this.config.requireS2 ? { status: "inactive" } : readProjectServiceLogs(this.session, params); }
   public terminalWrite(params: TerminalWriteParams): boolean { return this.runtime?.pty.write(params.terminalId, params.data) ?? false; }
   public terminalResize(params: TerminalResizeParams): boolean { return this.runtime?.pty.resize(params.terminalId, params.cols, params.rows) ?? false; }
   public terminalKill(params: TerminalKillParams): boolean { return this.runtime?.pty.kill(params.terminalId) ?? false; }
-  /** 冻结前核对 SDK 运行、作业、待交付、租约、活跃终端与计划审阅状态。 */
   public async trySleepIfIdle(): Promise<RuntimeSleepIfIdleResult> {
-    if (this.plan?.orchestrator.isActive) return { outcome: "busy", reasons: ["plan_active"], jobs: readJobsSummary(this.session), services: this.runtime?.services };
+    const blocker = this.hosts?.sleepBlocker();
+    if (blocker) return { outcome: "busy", reasons: [blocker], jobs: readJobsSummary(this.session), services: this.runtime?.services };
     if (this.runtime?.pty.activeCount) return { outcome: "busy", reasons: ["active_terminals"], jobs: readJobsSummary(this.session), services: this.runtime.services };
     const busy = Boolean(this.primary || this.events?.active || this.stopping || this.shell.active);
     return busy || !this.runtime ? evaluateSleepIfIdle(this.session, busy, this.runtime?.services) : this.runtime.sleep();
   }
-  /** 仅标记注册表失效，当前轮及其插话继续使用原配置。 */
   public invalidateModels(): void { this.models.invalidate(); }
-  /** 用当前会话的设置生成可用模型摘要，未初始化时只读取离线目录。 */
   public listModels(): Promise<ModelSummary[]> {
     return this.models.list(this.config, this.session, Boolean(this.primary || this.events?.active || this.stopping || this.shell.active || this.session?.isStreaming));
   }
-  /** 丢弃过期预览和监听，等待作业记录及服务租约收尾。 */
   public async dispose(): Promise<void> {
     this.generation++;
     if (this.shell.active) await this.shell.stop();
-    this.plan?.dispose(); this.plan = undefined; this.readContext = undefined;
+    this.hosts?.dispose(); this.hosts = undefined; this.readContext = undefined;
     this.events?.dispose(); this.events = undefined; this.ui = undefined;
     this.toolPolicy?.dispose(); this.toolPolicy = undefined;
     if (this.session) {

@@ -14,6 +14,8 @@ import {
   cpStopIconClass,
   cpTextareaClass,
 } from './composer.styles';
+import { ComposerSlashChip, parseLeadingSlashToken } from '../workflow/slash-token';
+import { CP_INPUT_SHELL_CLASS, CP_INPUT_SHELL_SLASH_CLASS } from '../workflow/styles';
 import { composerKeystroke } from './send-key';
 
 interface FrameProps {
@@ -31,37 +33,57 @@ interface FrameProps {
   /** 输入前的附件条。 */ files?: ReactNode;
   /** 输入法、光标范围与剪贴板处理。 */ editing?: TextareaHTMLAttributes<HTMLTextAreaElement>;
   /** 输入后的模型及状态控制。 */ controls: ReactNode;
+  /** 位于发送/停止按钮旁的独立扩展动作（如全局暂停按钮）。 */ extraAction?: ReactNode;
   /** 写入当前目标的草稿。 */ edit(patch: Partial<Pick<Draft, 'text' | 'selection'>>): void;
   /** 提交主按钮当前动作。 */ execute(): void;
   /** 定向输入器在自己的输入节点中处理 Escape。 */ localEscape?: boolean;
 }
 
-function selectionOf(input: HTMLTextAreaElement): NonNullable<Draft['selection']> {
-  return [input.selectionStart, input.selectionEnd, input.selectionDirection];
+function selectionOf(input: HTMLTextAreaElement, offset = 0): NonNullable<Draft['selection']> {
+  return [input.selectionStart + offset, input.selectionEnd + offset, input.selectionDirection];
 }
 
 /** 空输入的 Enter 不触发停止；保留换行、输入法和辅助技术触发。 */
 export function ComposerFrame({ input, inputId, buttonId, draft, readOnly, sendKey, action, allowed, hint, placeholder,
-  label, files, controls, edit, execute, localEscape, editing }: FrameProps) {
+  label, files, controls, extraAction, edit, execute, localEscape, editing }: FrameProps) {
   const shortcut = action === 'stop' ? 'Esc' : sendKey === 'ctrl_enter' ? primaryShortcut('Enter') : 'Enter';
+  const slash = parseLeadingSlashToken(draft.text, 'composer');
+  const prefix = slash ? `/${slash.command} ` : '';
+  const shownText = slash ? slash.rest : draft.text;
+  const offset = slash ? slash.prefixLength : 0;
   return <div className={cpEdgeClass}><div className={cpEditorClass}>
     {files}
-    <MagicTextarea {...editing} className={cn(cpTextareaClass, editing?.className)} id={inputId} ref={input} rows={1} placeholder={placeholder} aria-label={label}
-      value={draft.text} readOnly={readOnly} onKeyDown={event => {
-        editing?.onKeyDown?.(event);
-        if (event.defaultPrevented) return;
-        const command = !readOnly && composerKeystroke(event, sendKey, action, allowed, Boolean(localEscape));
-        if (!command) return;
-        event.preventDefault();
-        if (command === 'stop') event.stopPropagation();
-        if (command !== 'prevent') execute();
-      }} onChange={event => edit({ text: event.currentTarget.value, selection: selectionOf(event.currentTarget) })}
-      onSelect={event => {
-        const next = selectionOf(event.currentTarget);
-        if (next.some((value, index) => value !== draft.selection?.[index])) edit({ selection: next });
-      }} />
+    <div className={cn(CP_INPUT_SHELL_CLASS, slash && CP_INPUT_SHELL_SLASH_CLASS)}>
+      {slash && <ComposerSlashChip command={slash.command} label={slash.label} onClear={() => {
+        edit({ text: slash.rest, selection: [0, 0, 'none'] });
+        input.current?.focus({ preventScroll: true });
+      }} />}
+      <MagicTextarea {...editing} className={cn(cpTextareaClass, editing?.className)} id={inputId} ref={input} rows={1} placeholder={slash ? '继续输入指令内容…' : placeholder} aria-label={label}
+        value={shownText} readOnly={readOnly} onKeyDown={event => {
+          if (slash && !readOnly && event.key === 'Backspace' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+              event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
+            event.preventDefault();
+            edit({ text: slash.rest, selection: [0, 0, 'none'] });
+            return;
+          }
+          editing?.onKeyDown?.(event);
+          if (event.defaultPrevented) return;
+          const command = !readOnly && composerKeystroke(event, sendKey, action, allowed, Boolean(localEscape));
+          if (!command) return;
+          event.preventDefault();
+          if (command === 'stop') event.stopPropagation();
+          if (command !== 'prevent') execute();
+        }} onChange={event => {
+          const next = prefix + event.currentTarget.value;
+          edit({ text: next, selection: selectionOf(event.currentTarget, prefix.length) });
+        }} onSelect={event => {
+          const next = selectionOf(event.currentTarget, offset);
+          if (next.some((value, index) => value !== draft.selection?.[index])) edit({ selection: next });
+        }} />
+    </div>
     <div className={cpBarClass}>
       {controls}
+      {extraAction}
       <Tooltip text={hint} shortcut={allowed ? shortcut : undefined}>
         <button type="button" id={buttonId} className={cpSendClass} disabled={!allowed}
           data-action={action} aria-label={hint} onClick={event => { if (event.detail < 2) execute(); }}>
