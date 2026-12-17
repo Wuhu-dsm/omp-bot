@@ -18,6 +18,40 @@ const desktop = ['m1', 'offline', 'entries', 'providers', 'provider-usage', 'thi
   'history', 'read', 'file-preview', 'image', 'title', 'stream', 'tool-scroll', 'message-edit', 'moon', 'permissions', 'visual'];
 const compiled = ['capabilities', 'permissions', 'permissions-proc', 'history', 'code-tools', 'archive',
   'kernel-acceptance', 'kernel-auxiliary', 'rollback'];
+const desktopSteps = desktop.map(name => `desktop:${name}`);
+const stepAliases = {
+  unit: ['arch:guard', 'typecheck', 'test', 'upgrade-tests'],
+  compiled: ['verify:s15:upgrade', 'entries', ...compiled, 'subagent-settings-check', 'subagent-stop-check'],
+  'jobs-all': ['jobs', 'passive-children', 'notify', 'jobs-long'],
+  desktop: [...desktopSteps, 'screenshots', 'desktop:stress'],
+};
+const allStepNames = new Set([
+  'arch:guard', 'typecheck', 'test', 'upgrade-tests', 'build:worker', 'worker-manifest', 'build:desktop', 'long-socket',
+  'verify:s15:upgrade', 'entries', ...compiled, 'subagent-settings-check', 'subagent-stop-check',
+  'jobs', 'passive-children', 'notify', ...desktopSteps, 'screenshots', 'jobs-long', 'desktop:stress',
+]);
+const workerRequiredSteps = new Set([
+  'worker-manifest', 'long-socket', 'entries', ...compiled, 'jobs', 'passive-children', 'notify',
+  'jobs-long', 'desktop:stress', ...desktopSteps,
+]);
+const desktopRequiredSteps = new Set([...desktopSteps, 'screenshots', 'desktop:stress']);
+
+/** 解析按需验收清单；留空时返回 null，表示执行全量门禁。 */
+function parseOnlyFilter() {
+  const tokens = (process.env.OMP_VERIFY_ONLY ?? '').split(',').map(v => v.trim()).filter(Boolean);
+  if (!tokens.length) return null;
+  const selected = new Set();
+  for (const token of tokens) {
+    if (Object.hasOwn(stepAliases, token)) {
+      for (const item of stepAliases[token]) selected.add(item);
+    } else if (allStepNames.has(token)) {
+      selected.add(token);
+    } else {
+      throw new Error(`未知的 OMP_VERIFY_ONLY 验收项：${token}`);
+    }
+  }
+  return selected;
+}
 const text = (exe, ...args) => execFileSync(exe, args, { encoding: 'utf8', windowsHide: true }).trim();
 
 /** 不允许复用上次的成功凭据；保留旧目录而不是删除本机文件。 */
@@ -61,6 +95,12 @@ async function command(name, args, longSocket = false) {
         XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'), XDG_CACHE_HOME: join(root, 'cache'),
         XDG_STATE_HOME: join(root, 'state'), XDG_RUNTIME_DIR: root, NO_COLOR: '1' });
       const child = Bun.spawn([process.execPath, ...args], { env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', windowsHide: true });
+      const limitMs = ['desktop:visual', 'jobs-long', 'desktop:stress'].includes(name) ? 18 * 60_000 : 12 * 60_000;
+      let timedOut = false;
+      const watchdog = setTimeout(() => {
+        timedOut = true;
+        try { child.kill('SIGKILL'); } catch {}
+      }, limitMs);
       const drain = stream => {
         const reader = stream.getReader();
         const decoder = new TextDecoder();
@@ -79,15 +119,21 @@ async function command(name, args, longSocket = false) {
       };
       const out = drain(child.stdout);
       const err = drain(child.stderr);
-      const code = await child.exited;
+      let code;
+      try {
+        code = await child.exited;
+      } finally {
+        clearTimeout(watchdog);
+      }
       // Windows 输入法子进程可能继承管道写端；子进程退出后短等输出刷盘再释放读端。
       await Promise.race([Promise.all([out.done, err.done]), Bun.sleep(500)]);
       await Promise.all([out.cancel(), err.cancel()]);
       const stdout = out.text();
       const stderr = err.text();
       entry.code = code;
+      if (timedOut) entry.timedOut = true;
       const log = `${stdout}\n${stderr}`;
-      if (code !== 0) {
+      if (timedOut || code !== 0) {
         // 公开作业只输出定位信息，不打印模型载荷、环境或会话内容。
         if (process.env.GITHUB_ACTIONS) {
           const locs = [...new Set(log.match(/[\w.-]+\.(?:mjs|tsx?|js):\d+(?::\d+)?/g))].slice(0, 10);
@@ -100,7 +146,7 @@ async function command(name, args, longSocket = false) {
           const fails = log.split(/\r?\n/).map(clean).filter(l => pattern.test(l)).slice(0, 20);
           console.error(locs, fails);
         } else console.error(log.slice(-4000));
-        throw new Error(`${name} 失败（退出码 ${code}）`);
+        throw new Error(timedOut ? `${name} 超时（${Math.round(limitMs / 60_000)} 分钟）` : `${name} 失败（退出码 ${code}）`);
       }
       if (name === 'test' || name === 'upgrade-tests') {
         entry.passed = Number(log.match(/\b(\d+) pass\b/)?.[1]);
@@ -191,6 +237,14 @@ async function collect() {
 }
 
 async function main() {
+  const only = parseOnlyFilter();
+  if (only) {
+    report.partial = true;
+    report.only = [...only];
+  }
+  const want = name => !only || only.has(name);
+  const needWorker = !only || only.has('build:worker') || [...only].some(name => workerRequiredSteps.has(name));
+  const needDesktop = !only || only.has('build:desktop') || [...only].some(name => desktopRequiredSteps.has(name));
   await prepare();
   await step('platform', () => {
     assert.equal(Bun.version, '1.4.5');
@@ -199,19 +253,25 @@ async function main() {
     report.python = text(assertExecutable(process.env.OMP_S15_PYTHON), '--version');
     if (darwin) assert.equal(text('/usr/bin/uname', '-m'), process.arch === 'arm64' ? 'arm64' : 'x86_64');
   });
-  for (const script of ['arch:guard', 'typecheck', 'test']) await command(script, ['run', script]);
-  await command('upgrade-tests', ['test', 'scripts/verify-s15-upgrade.test.mjs']);
-  await command('build:worker', ['run', 'build:worker']);
-  await step('worker-manifest', checkWorker);
-  await command('build:desktop', ['run', 'build:desktop']);
-  if (darwin) await command('long-socket', ['--no-env-file', import.meta.path, '--long-socket'], true);
-  await command('verify:s15:upgrade', ['run', 'verify:s15:upgrade']);
+  for (const script of ['arch:guard', 'typecheck', 'test']) {
+    if (want(script)) await command(script, ['run', script]);
+  }
+  if (want('upgrade-tests')) await command('upgrade-tests', ['test', 'scripts/verify-s15-upgrade.test.mjs']);
+  if (needWorker) {
+    await command('build:worker', ['run', 'build:worker']);
+    await step('worker-manifest', checkWorker);
+  }
+  if (needDesktop) await command('build:desktop', ['run', 'build:desktop']);
+  if (darwin && want('long-socket')) await command('long-socket', ['--no-env-file', import.meta.path, '--long-socket'], true);
+  if (want('verify:s15:upgrade')) await command('verify:s15:upgrade', ['run', 'verify:s15:upgrade']);
   const verify = (name, ...args) => command(name, ['--no-env-file', `${V}/${name}.mjs`, ...args]);
-  await verify('entries', workerPath, 'dist/worker/build-manifest.json');
-  for (const name of compiled) await verify(name, workerPath);
-  for (const name of ['subagent-settings-check', 'subagent-stop-check']) await verify(name);
-  await command('jobs', ['run', 'verify:s15:jobs']);
-  for (const name of ['passive-children', 'notify']) await command(name, ['--no-env-file', `scripts/verify-s15-${name}.mjs`, workerPath]);
+  if (want('entries')) await verify('entries', workerPath, 'dist/worker/build-manifest.json');
+  for (const name of compiled) {
+    if (want(name)) await verify(name, workerPath);
+  }
+  for (const name of ['subagent-settings-check', 'subagent-stop-check']) {
+    if (want(name)) await verify(name);
+  }
   const runDesktop = name => command(`desktop:${name}`, ['--no-env-file', `${V}/desktop.mjs`, name]);
   // 独立场景全部留证，失败项仍阻止放行，不因首个失败漏掉后续覆盖。
   const failures = [];
@@ -219,10 +279,16 @@ async function main() {
     try { await run(); }
     catch (error) { failures.push(error); }
   }
-  for (const name of desktop) await record(() => runDesktop(name));
-  await record(() => step('screenshots', collect));
-  await record(() => command('jobs-long', ['run', 'verify:s15:jobs', '--long']));
-  await record(() => runDesktop('stress'));
+  if (want('jobs')) await record(() => command('jobs', ['run', 'verify:s15:jobs']));
+  for (const name of ['passive-children', 'notify']) {
+    if (want(name)) await record(() => command(name, ['--no-env-file', `scripts/verify-s15-${name}.mjs`, workerPath]));
+  }
+  for (const name of desktop) {
+    if (want(`desktop:${name}`)) await record(() => runDesktop(name));
+  }
+  if (want('screenshots')) await record(() => step('screenshots', collect));
+  if (want('jobs-long')) await record(() => command('jobs-long', ['run', 'verify:s15:jobs', '--long']));
+  if (want('desktop:stress')) await record(() => runDesktop('stress'));
   if (failures.length) throw new AggregateError(failures, '平台验收未通过');
 }
 

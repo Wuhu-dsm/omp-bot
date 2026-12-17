@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { EventBody, UiRequestBody } from "@omp-bot/protocol";
 import { WorkerPipeClient } from "./pipe-client.ts";
+import { forceKillPosixTree } from "./posix-process-tree.ts";
 import { HostError, type WorkerLaunchConfig } from "./types.ts";
 import { forceKillWindowsTree } from "./windows-process-tree.ts";
 
@@ -84,16 +85,7 @@ export async function forceKillProcessTree(pid: number): Promise<void> {
     await forceKillWindowsTree(pid);
     return;
   }
-
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // 进程已退出
-    }
-  }
+  await forceKillPosixTree(pid, false);
 }
 
 /** 拉起受管 Worker 进程并完成 Named Pipe / UDS 令牌握手。 */
@@ -292,16 +284,10 @@ async function finishWorkerExit(child: ChildProcess, pid: number): Promise<void>
       return;
     }
   }
-  // 异常退出可能留下普通子进程，按旧父 PID（POSIX 进程组）收尾。
+  // 异常退出可能留下普通子进程，按平台清理归属树并豁免共享守护进程。
   if (child.exitCode !== 0) {
     if (process.platform === "win32") await forceKillWindowsTree(pid, true);
-    else {
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
-      }
-    }
+    else await forceKillPosixTree(pid, true);
   }
 }
 

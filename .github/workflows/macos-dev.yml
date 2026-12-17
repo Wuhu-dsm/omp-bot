@@ -2,16 +2,58 @@ name: macOS 源码开发验收
 on:
   push:
     branches: ['feat/macos-dev*', 'dev']
+  workflow_dispatch:
+    inputs:
+      only:
+        description: '仅验收指定步骤或分组（留空执行全量门禁）'
+        required: false
+        default: ''
+      arch:
+        description: '目标原生架构（all / arm64 / x64）'
+        required: false
+        default: 'all'
+concurrency:
+  group: macos-dev-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      only: ${{ steps.plan.outputs.only }}
+    steps:
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          INPUT_ONLY: ${{ inputs.only || '' }}
+          INPUT_ARCH: ${{ inputs.arch || 'all' }}
+        run: |
+          only=""
+          arch="all"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            only="$INPUT_ONLY"
+            arch="$INPUT_ARCH"
+          elif [[ "$REF_NAME" != "dev" ]]; then
+            only="$(node -e 'const m = (process.env.COMMIT_MSG || "").match(/\[ci:only=([a-z0-9,:_-]+)\]/i); console.log(m ? m[1] : "");')"
+            arch="$(node -e 'const m = (process.env.COMMIT_MSG || "").match(/\[ci:arch=(arm64|x64|all)\]/i); console.log(m ? m[1].toLowerCase() : "all");')"
+          fi
+          case "$arch" in
+            arm64) matrix='{"include":[{"os":"macos-26","arch":"arm64"}]}' ;;
+            x64) matrix='{"include":[{"os":"macos-26-intel","arch":"x64"}]}' ;;
+            *) matrix='{"include":[{"os":"macos-26","arch":"arm64"},{"os":"macos-26-intel","arch":"x64"}]}' ;;
+          esac
+          echo "only=$only" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
   native:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: macos-26, arch: arm64 }
-          - { os: macos-26-intel, arch: x64 }
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -77,6 +119,8 @@ jobs:
       - name: 安装锁定依赖
         run: bun install --frozen-lockfile
       - name: 编译、内核与离屏验收
+        env:
+          OMP_VERIFY_ONLY: ${{ needs.plan.outputs.only }}
         run: bun run verify:platform
       - name: 保存本轮白名单证据
         if: ${{ !cancelled() }}
