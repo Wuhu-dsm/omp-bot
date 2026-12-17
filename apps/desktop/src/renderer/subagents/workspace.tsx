@@ -12,6 +12,7 @@ import { effortLabels } from '../model-options';
 import { AgentSummary, SessionOverview } from '../overview';
 import { useWorkspaceNavigation } from '../overview/use-navigation';
 import { ReviewDrawer, ReviewSummary, useReviewPanel } from '../review';
+import { PlanDrawer, PlanSummary } from '../plan';
 import { useWorkbench } from '../store';
 import { elapsed } from '../stream/tool-data';
 import { AgentAvatar } from './avatar';
@@ -31,6 +32,7 @@ interface RailMemory {
   /** 各详情独立的正文开合。 */ detail: Map<string, DisclosureMemory>;
   /** 列表和各详情独立的阅读位置。 */ positions: Map<string, { /** 顶部偏移。 */ top: number; /** 是否正跟随尾部。 */ follow: boolean }>;
   /** 跨视图保留每个实例的草稿和原生命令状态。 */ commands: AgentCommands;
+  /** 最近已自动展开的计划抽屉序号，避免切回会话重复弹出。 */ planSeq: number;
 }
 
 const sessions = new Map<string, RailMemory>();
@@ -124,7 +126,7 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
     const saved = sessions.get(chat.id);
     if (saved) return saved;
     const created: RailMemory = {
-      expanded: false, read: new Map(), branches: new Map(), detail: new Map(), positions: new Map(),
+      expanded: false, read: new Map(), branches: new Map(), detail: new Map(), positions: new Map(), planSeq: 0,
       commands: new AgentCommands(() => {
         const state = useWorkbench.getState();
         return state.active === chat.id ? state.chats.find(item => item.id === chat.id) : undefined;
@@ -165,7 +167,8 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
     workspace: client.workspace,
     foreground,
   });
-  const overviewAvailable = !previewing && (view.agents.size > 0 || jobs.available || review.available);
+  const planAvailable = Boolean(chat.plan && (chat.plan.status !== 'inactive' || chat.plan.approvedPlanFilePath));
+  const overviewAvailable = !previewing && (view.agents.size > 0 || jobs.available || review.available || planAvailable);
   let liveClock = pane === 'detail' && selected !== undefined && isActiveAgent(selected);
   if (pane === 'list') for (const agent of view.agents.values()) {
     if (isActiveAgent(agent)) {
@@ -186,7 +189,15 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
       memory.pane = undefined;
       memory.expanded = false;
     } else if (chat.turns && !view.agents.size) closeDrawer('subagent', false);
-  }, [chat.turns, closeDrawer, drawer, memory, view.agents.size]);
+    if (drawer === 'plan' && !planAvailable) closeDrawer('plan', false);
+  }, [chat.turns, closeDrawer, drawer, memory, planAvailable, view.agents.size]);
+  useEffect(() => {
+    const seq = chat.planDrawerSeq ?? 0;
+    if (seq > memory.planSeq && planAvailable) {
+      memory.planSeq = seq;
+      openDrawer('plan');
+    }
+  }, [chat.planDrawerSeq, memory, openDrawer, planAvailable]);
   useLayoutEffect(() => {
     const destination = refocus.current;
     if (!destination) return;
@@ -257,6 +268,7 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
       data-subagent-covered={pane && covered ? 'true' : undefined}>
       <div className="sa-main" inert={covered} data-overview-side={overviewAvailable && workspace.overview && !drawer || undefined}>
         {overviewAvailable && <SessionOverview shown={workspace.overview} trigger={trigger} show={workspace.showOverview}>
+          {planAvailable && chat.plan && <PlanSummary plan={chat.plan} onOpen={source => openDrawer('plan', source)} />}
           {review.available && <ReviewSummary panel={review} />}
           {view.agents.size > 0 && <AgentSummary view={view} requests={chat.requests} read={memory.read} stopping={stopping}
             pane={Boolean(pane)} openList={showList} open={open} />}
@@ -316,6 +328,8 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
       </aside>}
       {jobs.open && <JobDrawer panel={jobs} />}
       {review.open && <ReviewDrawer panel={review} />}
+      {drawer === 'plan' && planAvailable && <PlanDrawer chat={chat} expanded={workspace.expanded}
+        onExpand={value => expandDrawer('plan', value)} onClose={() => closeDrawer('plan')} />}
       <FilePane cover={Boolean(drawer)} />
       <StopDialog agent={confirmAgent} count={confirmAgent ? descendants(view, confirmAgent).length : 0}
         valid={Boolean(confirmAgent && controlTarget(chat, confirmAgent) !== undefined)}

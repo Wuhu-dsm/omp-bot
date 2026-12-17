@@ -27,7 +27,7 @@ export function routeSlashCommand(text: string, attached: boolean, handlers: Sla
       entry.name === 'setup' && /^providers$/i.test(argument) ||
       entry.name === 'session' && /^info$/i.test(argument) ||
       entry.name === 'usage' && /^show$/i.test(argument) ||
-      (entry.name === 'rename' || entry.name === 'wt') && !/[\r\n]/u.test(argument)
+      (entry.name === 'rename' || entry.name === 'wt' || entry.name === 'plan') && !/[\r\n]/u.test(argument)
     )) handlers.warn('此命令不支持这些参数。');
     else if (entry.name === 'rename' && !argument) handlers.warn('请在命令后输入新的会话名称。');
     else if (!handlers.open(entry.destination, argument)) handlers.warn('当前没有可打开的目标。');
@@ -135,6 +135,14 @@ export function routeSlash(text: string, state: Workbench): boolean {
         case 'pin': case 'unpin':
           if (!chat) return false;
           if (action === 'pin' || chat.pinned) void state.manage(chat.id, 'pin');
+          break;
+        case 'plan':
+          clear();
+          void state.planToggle(argument || undefined);
+          return true;
+        case 'planReview':
+          if (!chat?.plan || (chat.plan.status === 'inactive' && !chat.plan.approvedPlanFilePath)) return false;
+          state.planOpenDrawer();
           break;
       }
       clear();

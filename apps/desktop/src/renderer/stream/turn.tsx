@@ -12,6 +12,7 @@ import { GeneratedImage } from './generated-image';
 import { UserMessage } from './user-message';
 import { InputRecords, ShellRecord } from './input-record';
 import { turnReview } from '../review/turn-diff-adapter';
+import { PlanProposeCard } from '../plan';
 import { TurnDiffCard } from './turn-diff-card';
 import { AgentMessage, AgentReceipt, BatchCard } from '../subagents/timeline';
 import { agentKey, turnCollaboration } from '../subagents/model';
@@ -139,6 +140,13 @@ export const TurnView = memo(function TurnView({
   const hasRunningTool = !finished && turn.blocks.some(block => block.kind === 'tool' && block.tool.status === 'running');
   const diffEligible = !turn.localShell && (finished || (Boolean(turn.diffReady) && !hasRunningTool));
   const turnDiff = useMemo(() => (diffEligible ? turnReview(turn, cwd) : undefined), [diffEligible, turn, cwd]);
+  const proposeTool = useMemo(() => {
+    for (let i = turn.blocks.length - 1; i >= 0; i--) {
+      const b = turn.blocks[i];
+      if (b.kind === 'tool' && b.tool.name.toLowerCase() === 'propose' && b.tool.status === 'success') return b.tool;
+    }
+  }, [turn.blocks]);
+  const chatPlan = useWorkbench(s => proposeTool ? s.chats.find(c => c.id === chatId)?.plan : undefined);
 
   if (turn.localShell) return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     <ShellRecord fact={turn.localShell} error={turn.error} />
@@ -202,7 +210,13 @@ export const TurnView = memo(function TurnView({
         active progress={turn.progress} pending={pending} warming={warming} />}
     </div>
     {turn.error && <p className="stream-error" role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
-    {turnDiff && turnDiff.files.length > 0 && <TurnDiffCard turnId={turn.id} review={turnDiff} memory={memory} />}
+    {turnDiff && turnDiff.files.some(f => !f.path.startsWith('local://')) && <TurnDiffCard turnId={turn.id} review={turnDiff} memory={memory} />}
+    {proposeTool && <PlanProposeCard
+      title={(latest ? chatPlan?.review?.title ?? chatPlan?.title : undefined)
+        || (typeof proposeTool.args.title === 'string' && proposeTool.args.title.trim()) || '计划草案'}
+      filePath={(typeof proposeTool.args.path === 'string' && proposeTool.args.path)
+        || (latest ? chatPlan?.review?.planFilePath ?? chatPlan?.planFilePath ?? chatPlan?.approvedPlanFilePath : undefined)}
+      pending={Boolean(latest && chatPlan?.status === 'reviewing')} />}
     {finished && receipt && <Receipt turn={turn} hasText={hasText} />}
   </section>;
 });

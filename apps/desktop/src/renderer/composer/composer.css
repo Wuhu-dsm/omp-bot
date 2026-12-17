@@ -8,6 +8,17 @@
 .cp-menu button:disabled:hover { background: transparent; color: var(--ink-secondary); }
 .cp-editor textarea { field-sizing: content; }
 .cp-bar #attachmentInput[hidden] { display: none; }
+.cp-plan-sep { width: 1px; height: 14px; background: var(--border-control); margin-inline: 2px; flex: none; }
+.cp-plan-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--prism-violet); flex: none; }
+.cp-model-plan-tag {
+  flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  background: color-mix(in srgb, var(--status-active) 15%, transparent); color: var(--status-active);
+}
+.cp-plan-pop-head {
+  padding: 6px 10px 7px; margin-bottom: 3px; border-bottom: 1px solid var(--border-hairline);
+}
+.cp-plan-pop-head strong { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-primary); }
+.cp-plan-pop-head small { display: block; margin-top: 2px; font-size: 11px; color: var(--ink-secondary); }
 @media (prefers-reduced-motion: reduce) {
   .cp-wrap *, .cp-menu * { transition: none !important; }
 }

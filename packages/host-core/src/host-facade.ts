@@ -103,6 +103,11 @@ export function createHostControlFacade(
     stopProjectService: (id, epoch, item) => pool.stopProjectService(id, epoch, item),
     controlSubagent: (id, epoch, command) => pool.controlSubagent(id, epoch, command),
     cloneBranch: (id, epoch, params) => pool.cloneBranch(id, epoch, params),
+    planEnter: (id, params) => pool.planEnter(id, params),
+    planExit: id => pool.planExit(id),
+    planUpdateDraft: (id, params) => pool.planUpdateDraft(id, params),
+    planReviewResolve: (id, params) => pool.planReviewResolve(id, params),
+    planSave: (id, params) => pool.planSave(id, params),
     respondUi(requestId: string, response: UiResponseBody): boolean {
       return pool.respondUi(requestId, response);
     },

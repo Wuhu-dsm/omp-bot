@@ -227,6 +227,7 @@ export type SleepBusyReason =
   | "services_held"
   | "services_unknown"
   | "artifact_cleanup"
+  | "plan_active"
   | "shutting_down";
 
 /** runtime.sleep_if_idle 返回结果。 */

@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
 import { Popover, Tooltip } from '../components/ui';
 
-export type PickerKind = 'host' | 'projects' | 'branches' | 'models' | 'permissions' | 'context';
+export type PickerKind = 'host' | 'projects' | 'branches' | 'models' | 'permissions' | 'plan' | 'context';
 export interface Menus {
   /** 同一输入器仅展开一个弹层。 */ current: PickerKind | null;
   /** 切换弹层；空值表示关闭。 */ set(value: PickerKind | null): void;

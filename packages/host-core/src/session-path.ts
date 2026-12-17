@@ -16,6 +16,8 @@ export interface SessionRow {
   message?: unknown;
   /** 自定义条目名称。 */
   customType?: string;
+  /** 模式变更条目的目标模式名称。 */
+  mode?: string;
   /** 自定义条目载荷。 */
   data?: unknown;
   /** 条目时间戳。 */

@@ -13,7 +13,7 @@ import { DesktopSubagentPolicy } from "./subagent-dispatch.ts";
 import { bindRunnerUi } from "./ui-bridge.ts";
 
 type ToolOptions = Pick<CreateAgentSessionOptions,
-  "toolNames" | "enableLsp" | "lspReadOnly" | "allowRestrictedCustomTools" | "customTools" | "spawns" | "subagentEventBus">;
+  "toolNames" | "allowedSpecialTools" | "enableLsp" | "lspReadOnly" | "allowRestrictedCustomTools" | "customTools" | "spawns" | "subagentEventBus">;
 type CustomTool = NonNullable<CreateAgentSessionOptions["customTools"]>[number];
 
 type Permission = NonNullable<SessionPromptParams["permission"]>;
@@ -78,6 +78,7 @@ export class SessionToolPolicy {
     this.#imageSchema = imageTool?.parameters;
     return {
       toolNames: imageTool ? [...this.#admitted, IMAGE_TOOL_NAME] : this.#admitted,
+      ...(this.#subagents ? { allowedSpecialTools: ["propose"] as const } : {}),
       enableLsp: this.#admitted.includes("lsp"),
       lspReadOnly: true,
       allowRestrictedCustomTools: imageTool !== undefined,
@@ -94,7 +95,7 @@ export class SessionToolPolicy {
   ): Promise<void> {
     if (refresh) await this.#subagents?.refresh(session);
     if (this.#session && this.#session !== session) this.dispose();
-    const tools = validateToolCatalog(session, this.#admitted, this.#imageSchema, this.archive, true, this.#computer.preludes(false) !== undefined);
+    const tools = validateToolCatalog(session, this.#admitted, this.#imageSchema, this.archive, true, this.#computer.preludes(false) !== undefined, this.#subagents !== undefined);
     this.#computer.bind(session);
     if (this.archive) bindArchiveScope(session);
     this.#releaseGrantPolicy ??= bindExactGrantPolicy(session.settings.getAgentDir());

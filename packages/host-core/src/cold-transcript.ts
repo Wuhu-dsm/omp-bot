@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import {
   DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF,
-  type LocalShellFact, type RecordedTurn, type SubagentEvent,
+  type LocalShellFact, type PlanModeSnapshot, type RecordedTurn, type SubagentEvent,
 } from "@omp-bot/protocol";
 import { RecordedSubagents } from "./recorded-subagents.ts";
 import { RecordedImages } from "./recorded-images.ts";
@@ -94,7 +94,18 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
   let diffs: RecordedTurnDiffs | undefined;
   let images: RecordedImages | undefined;
   let snapshot: string | undefined;
+  let coldPlan: PlanModeSnapshot | undefined;
   for (const row of rows) {
+    if (row.type === "mode_change") {
+      const data = row.data as Record<string, unknown> | undefined;
+      if (row.mode === "plan" || row.mode === "plan_paused") {
+        coldPlan = { status: "planning", ...(typeof data?.planFilePath === "string" && { planFilePath: data.planFilePath }) };
+      } else {
+        const approved = typeof data?.approvedPlanFilePath === "string" ? data.approvedPlanFilePath : undefined;
+        coldPlan = approved ? { status: "inactive", approvedPlanFilePath: approved } : undefined;
+      }
+      continue;
+    }
     if (row.type === "custom" && row.customType === DESKTOP_LOCAL_SHELL) {
       const localShell = localShellFact(row.data);
       if (localShell) entries.push({ role: "localShell", text: "", entryId: row.id, localShell });
@@ -161,5 +172,7 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
     entries.push(entry);
   }
   jobs?.merge(entries, anchors);
-  return limit && limit > 0 && entries.length > limit ? entries.slice(-limit) : entries;
+  const sliced = limit && limit > 0 && entries.length > limit ? entries.slice(-limit) : entries;
+  if (coldPlan && sliced.length > 0) sliced[sliced.length - 1] = { ...sliced[sliced.length - 1], plan: coldPlan };
+  return sliced;
 }

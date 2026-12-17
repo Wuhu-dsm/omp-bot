@@ -68,3 +68,18 @@ test('旧工作区的迟到结果不能接管新范围的文件建议', async ()
   await first;
   expect(displayed).toEqual([['对照 目录/设计 乙.txt']]);
 });
+
+test('/plan 与 /plan-review 斜杠命令支持首句参数、精确前缀排序且无参数冲突', () => {
+  const calls: string[] = [];
+  const route = (text: string) => routeSlashCommand(text, false, {
+    open: (action, argument) => { calls.push(`${action}:${argument ?? ''}`); return true; },
+    warn: reason => calls.push(`warn:${reason}`),
+  });
+  expect(route('/plan')).toBe(true);
+  expect(route('/plan 重构冷读索引')).toBe(true);
+  expect(route('/plan-review')).toBe(true);
+  expect(route('/plan-review extra')).toBe(true);
+  expect(calls).toEqual(['plan:', 'plan:重构冷读索引', 'planReview:', 'warn:此命令不支持这些参数。']);
+  expect(slashCompletions('p')[0]?.name).toBe('plan');
+  expect(slashCompletions('plan').map(item => item.name)).toEqual(['plan', 'plan-review']);
+});

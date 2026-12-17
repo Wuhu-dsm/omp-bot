@@ -6,6 +6,7 @@ export {
   M2_S15_REQUIRED_CAPABILITIES,
   M2_S2_REQUIRED_CAPABILITIES,
   PROMPT_EDIT_CAPABILITY,
+  WORKFLOW_PLAN_CAPABILITY,
   type CapabilityAdvertisedState,
   type CapabilityDenial,
   type CapabilityItem,
@@ -101,3 +102,21 @@ export { FrameDecoder, encodeFrame } from "./frame-codec.ts";
 export type { CacheUsage, ContextCategory, ContextPreviewPage, ContextPreviewQuery, ContextSnapshot } from "./context.ts";
 export type { ReadFacts, ReadRange, ReadResult, ReadSource } from "./read.ts";
 export { fileReference, plainReferences, protocolReference, recordReferences, type FileReference } from "./file-reference.ts";
+export {
+  isPlanReviewResolveParams,
+  type PlanModeSnapshot,
+  type PlanModeStatus,
+  type PlanModelRef,
+  type PlanReviewChoiceId,
+  type PlanReviewOption,
+  type PlanReviewResolvedPayload,
+  type PlanReviewState,
+  type PlanReviewTierOption,
+  type SessionPlanEnterParams,
+  type SessionPlanReviewResolveParams,
+  type SessionPlanReviewResolveResult,
+  type SessionPlanSaveParams,
+  type SessionPlanSaveResult,
+  type SessionPlanUpdateDraftParams,
+  type SessionPlanUpdateDraftResult,
+} from "./plan-types.ts";

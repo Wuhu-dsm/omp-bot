@@ -31,3 +31,13 @@ test('宽窗可以从详情切换抽屉；迟到的关闭和放大事件不影�
   const expanded = navigateWorkspace(stillReview, { type: 'expand', drawer: 'review', expanded: true });
   expect(workspaceLayout(expanded, false, true)).toMatchObject({ overview: false, display: undefined, covered: true });
 });
+
+test('计划抽屉与其他右栏互斥，且在窄窗下自动转为覆盖层', () => {
+  const openedReview = navigateWorkspace(initialNavigation(), { type: 'open', drawer: 'review', fromOverview: true });
+  const openedPlan = navigateWorkspace(openedReview, { type: 'open', drawer: 'plan', fromOverview: false });
+  expect(openedPlan.drawer).toBe('plan');
+  expect(workspaceLayout(openedPlan, false, true)).toMatchObject({ overview: false, covered: false });
+  expect(workspaceLayout(openedPlan, true, true)).toMatchObject({ overview: false, covered: true });
+  const expandedPlan = navigateWorkspace(openedPlan, { type: 'expand', drawer: 'plan', expanded: true });
+  expect(workspaceLayout(expandedPlan, false, true)).toMatchObject({ overview: false, covered: true });
+});

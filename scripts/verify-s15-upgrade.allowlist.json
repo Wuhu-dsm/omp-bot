@@ -7,9 +7,16 @@
     "lockIntegrity": "sha512-Dvp++M7SzcvF4iVpHOh/ceSwqif3WoMJ91/yujBXmQxDm2FZCzjVP0p3XgyuppDO1baqxZnqwMYGVZD1ZTRB1g==",
     "patch": {
       "path": "patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch",
-      "changed": 311,
-      "sha256": "3d65a8d9ab80add1769e97db60362274314711b89c809458ced1b893fe64fdcf",
+      "changed": 321,
+      "sha256": "3433f64bac877fef5f49fc76c1373f6af951a2a4a94ae457844ad0384227100d",
       "files": {
+        "dist/types/sdk.d.ts": {
+          "kind": "modified",
+          "added": 2,
+          "removed": 0,
+          "diffSha256": "c2cd37f0cc2a1efb08ae29e1b4d179468657e936e7e41ed3466dfb3123c472f9",
+          "sha256": "842f479df83f6f0d894906b765bb4a587e8c337835ae10adf1bbaf34b973bb4a"
+        },
         "dist/types/task/host-policy.d.ts": {
           "kind": "added",
           "added": 17,
@@ -110,10 +117,10 @@
         },
         "src/sdk.ts": {
           "kind": "modified",
-          "added": 12,
+          "added": 15,
           "removed": 7,
-          "diffSha256": "c233fd588bc313e7dc1e2066271e8acb3f196600d8b6aa2dd2b769da901f9253",
-          "sha256": "3be3976bd94675d5cc40672f1c1ca969025662674795c08d14d7f0e59b296825"
+          "diffSha256": "1d3775e3c1ac6e7a0d24f42fd1dac87f92ddeb0c98198eb3ba8954dee0966270",
+          "sha256": "9e90497b1c62e6d7e048ff117f8966e1d27a1ea052b6a34bb2bfcdbf9c790b9d"
         },
         "src/task/discovery-cache.ts": {
           "kind": "modified",
@@ -170,6 +177,13 @@
           "removed": 6,
           "diffSha256": "339551e8ebc88be7c6472d5ed5316e0583f2926124a905b2da5a65fd4704b9b9",
           "sha256": "9c73063087dd4bc4511b25159557c3e3333c380ea86cbdbc4e050b7cd5f420f2"
+        },
+        "src/tools/registry.ts": {
+          "kind": "modified",
+          "added": 4,
+          "removed": 1,
+          "diffSha256": "0b0dd66e4561219805e13314160e5cdb114cdfbba31a9ca9e60f7e8f79a2b807",
+          "sha256": "86d3253691ffdea18342b470bfb88d44f59f896149ee04229a6d029c1fd0febd"
         }
       }
     },

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>omp-bot · M3-S2 Plan Mode 精修交互原型</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部自绘标题栏（38px） -->
+    <header class="titlebar">
+      <div class="tb-left">
+        <span class="brand-mark" aria-hidden="true">π</span>
+        <span class="tb-crumb">omp-bot <span class="sep">/</span> <strong>重构冷读索引与会话缓存</strong></span>
+      </div>
+      <div class="tb-right">
+        <div class="demo-scenarios" role="group" aria-label="原型场景切换">
+          <button type="button" class="demo-btn" data-scene="slash">/plan 菜单</button>
+          <button type="button" class="demo-btn" data-scene="plan-active">计划激活态</button>
+          <button type="button" class="demo-btn is-active" data-scene="review">待审阅抽屉</button>
+          <button type="button" class="demo-btn" data-scene="edit-refine">编辑与打回</button>
+          <button type="button" class="demo-btn" data-scene="executing">已批准执行</button>
+        </div>
+        <button type="button" class="icon-btn" id="themeBtn" title="切换深色/浅色主题">浅色</button>
+      </div>
+    </header>
+
+    <!-- 主体布局：左侧栏 + 对话区 + 右侧计划审阅抽屉 -->
+    <div class="body-grid" id="bodyGrid">
+      <!-- 左侧导航栏（248px） -->
+      <aside class="sidebar">
+        <button type="button" class="new-chat-btn">+ 新建会话</button>
+        <div class="sb-section">项目</div>
+        <div class="sb-project">omp-bot</div>
+        <div class="sb-session is-active">
+          <span class="lamp lamp-plan" id="activeLamp"></span>
+          <span class="sb-title">重构冷读索引与会话缓存</span>
+          <span class="sb-time">刚刚</span>
+        </div>
+        <div class="sb-session">
+          <span class="lamp lamp-idle"></span>
+          <span class="sb-title">排查并发审批焦点回收</span>
+          <span class="sb-time">18 分钟前</span>
+        </div>
+        <div class="sb-session">
+          <span class="lamp lamp-idle"></span>
+          <span class="sb-title">分支 · 嵌套子工具样式核对</span>
+          <span class="sb-time">1 小时前</span>
+        </div>
+      </aside>
+
+      <!-- 中央对话主区 -->
+      <main class="chat-pane">
+        <div class="stream-scroll" id="streamArea"></div>
+
+        <!-- 底部单层极简输入器（无顶部堆叠条，未开启时不占底栏空间） -->
+        <div class="composer-wrap">
+          <div class="cp-anchor">
+            <!-- 斜杠命令浮层（输入 / 或 /p 或 /plan 触发） -->
+            <section class="slash-menu" id="slashMenu" role="listbox" aria-label="斜杠命令" hidden></section>
+
+            <div class="cp-edge" id="composerEdge">
+              <div class="cp-editor">
+                <textarea id="composerInput" rows="1" placeholder="描述你的任务…"></textarea>
+                <div class="cp-bar">
+                  <div class="cp-controls-left">
+                    <button type="button" class="cp-icon-btn" aria-label="添加附件" title="添加附件">
+                      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6" /></svg>
+                    </button>
+                    <button type="button" class="cp-perm" id="permBtn">
+                      <span>请求批准</span>
+                    </button>
+                    <!-- 计划模式激活后以细竖线 + 无框内联图标呈现（未开启时隐藏） -->
+                    <span class="cp-divider" id="planDivider" hidden aria-hidden="true"></span>
+                    <div class="cp-plan-anchor" id="planInlineWrap" hidden>
+                      <button type="button" class="cp-plan-inline" id="planInlineBtn" aria-haspopup="menu" aria-expanded="false" title="计划模式运行中（点击查看状态或退出）">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
+                          <path d="M9 18h6M10 22h4" />
+                        </svg>
+                        <span>计划</span>
+                        <span class="cp-plan-dot" id="planInlineDot" hidden></span>
+                      </button>
+                      <div class="float-menu cp-plan-popover" id="planPopover" role="menu" hidden>
+                        <div class="pop-header">
+                          <strong>计划模式 · 只读规划</strong>
+                          <small id="planPopModel">临时使用 @plan · claude-opus-4</small>
+                        </div>
+                        <button type="button" class="pop-item" id="popOpenDrawer">
+                          <span>打开计划审阅</span>
+                          <small>local://cold-index-refactor.md</small>
+                        </button>
+                        <button type="button" class="pop-item is-danger" id="popExitPlan">
+                          <span>退出计划模式</span>
+                          <small>恢复常规工具与原模型</small>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="cp-controls-right">
+                    <button type="button" class="cp-model" id="modelChip" title="模型选择">
+                      <span id="modelChipText">claude-sonnet-4 · 高</span>
+                      <span class="cp-model-tag" id="modelPlanTag" hidden>计划</span>
+                    </button>
+                    <button type="button" class="cp-send" id="sendBtn" aria-label="发送">
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.5M4 7.5 8 3.5l4 4" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- 右侧计划审阅抽屉（精修：无边框堆砌、单行顶栏、按需目录浮层、杂志排版、极简双行底栏） -->
+      <aside class="plan-drawer" id="planDrawer" aria-label="计划审阅抽屉">
+        <div class="drawer-resizer" aria-hidden="true"></div>
+
+        <!-- 单行 44px 顶栏（对齐 ReviewDrawer .rv-header） -->
+        <header class="drawer-head">
+          <svg class="drawer-head-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
+            <path d="M9 18h6M10 22h4" />
+          </svg>
+          <h2 id="drawerTitle" title="local://cold-index-refactor.md">重构冷读索引与会话缓存</h2>
+          <span class="rv-badge" id="drawerStatus" data-tone="plan">待审阅</span>
+          <div class="drawer-tabs" role="tablist" aria-label="计划视图切换">
+            <button type="button" role="tab" id="tabPreview" aria-selected="true">预览</button>
+            <button type="button" role="tab" id="tabSource" aria-selected="false">源码</button>
+          </div>
+          <button type="button" class="drawer-icon" id="expandDrawerBtn" aria-label="放大抽屉" title="放大抽屉">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" /></svg>
+          </button>
+          <button type="button" class="drawer-icon" id="closeDrawerBtn" aria-label="关闭抽屉" title="收起抽屉">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </header>
+
+        <!-- 极细 30px 辅助元信息行（路径 + 同步态 + 按需目录浮层触发） -->
+        <div class="drawer-subbar">
+          <code class="drawer-path" id="drawerPath">local://cold-index-refactor.md</code>
+          <span class="drawer-sync" id="drawerSync" hidden>已同步草案</span>
+          <div class="toc-anchor" id="tocAnchor">
+            <button type="button" class="subbar-btn" id="tocToggleBtn" aria-haspopup="menu" aria-expanded="false">
+              <span id="tocCountLabel">目录 · 3 节</span>
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+            </button>
+            <nav class="float-menu toc-popover" id="tocMenu" aria-label="计划章节目录" hidden></nav>
+          </div>
+        </div>
+
+        <!-- 正文区：杂志排版预览 / 全宽无框等宽源码编辑 -->
+        <div class="drawer-body">
+          <article class="plan-markdown" id="planPreview"></article>
+          <textarea class="plan-editor" id="planEditor" spellcheck="false" hidden aria-label="编辑计划源码"></textarea>
+        </div>
+
+        <!-- 极简双行审阅底栏（无多行胶囊云、无硬边框堆砌） -->
+        <footer class="drawer-footer" id="drawerFooter">
+          <!-- 按需展开的批注打回输入框 -->
+          <div class="refine-box" id="refineBox" hidden>
+            <textarea id="refineInput" rows="2" placeholder="写下修改意见、边界约束或补充要求，提交后留在计划模式继续迭代…"></textarea>
+            <div class="refine-actions">
+              <span class="refine-hint">会一并携带你在源码区的直接改动</span>
+              <button type="button" class="btn-text" id="cancelRefineBtn">取消</button>
+              <button type="button" class="btn-soft" id="submitRefineBtn">发送修订意见</button>
+            </div>
+          </div>
+
+          <!-- 上行：单行无框执行模型下拉 + 弱化幽灵另存按钮 -->
+          <div class="footer-meta">
+            <div class="tier-anchor" id="tierAnchor">
+              <span class="tier-label">执行模型</span>
+              <button type="button" class="inline-select" id="tierBtn" aria-haspopup="menu" aria-expanded="false">
+                <span id="tierBtnText">默认 · claude-sonnet-4</span>
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+              </button>
+              <div class="float-menu tier-popover" id="tierMenu" role="menu" hidden></div>
+            </div>
+            <button type="button" class="ghost-action" id="saveBtn" title="导出计划为文件（不关闭审阅）">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13h10" /></svg>
+              <span>另存</span>
+            </button>
+          </div>
+
+          <!-- 下行：左侧克制「批注打回」+ 右侧胶囊主按钮「压缩上下文并执行 ⌄」 -->
+          <div class="footer-actions">
+            <button type="button" class="btn-soft" id="refineBtn">批注打回</button>
+            <div class="split-cta" id="splitCta">
+              <button type="button" class="cta-main" id="executeMainBtn">压缩上下文并执行</button>
+              <button type="button" class="cta-caret" id="strategyMenuBtn" aria-haspopup="menu" aria-expanded="false" aria-label="选择执行上下文策略">
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>
+              </button>
+              <div class="float-menu strategy-popover" id="strategyMenu" role="menu" hidden></div>
+            </div>
+          </div>
+        </footer>
+      </aside>
+    </div>
+
+    <!-- 全局底栏（26px） -->
+    <footer class="statusbar">
+      <div class="sb-left">
+        <span>内存 1.4%</span>
+        <span class="sb-plan-flag" id="sbPlanFlag">计划模式 · @plan (claude-opus-4)</span>
+      </div>
+      <div class="sb-right">Enter 发送 · Shift+Tab 计划模式</div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" hidden role="status"></div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

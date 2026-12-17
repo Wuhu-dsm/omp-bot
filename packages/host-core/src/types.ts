@@ -7,6 +7,7 @@ import type {
   HostJobRef,
   LocalShellFact,
   ModelSummary,
+  PlanModeSnapshot,
   RecordedJobOutcome,
   RecordedTurn,
   ServiceDirectory, ServiceItem, ServiceStopResult,
@@ -18,6 +19,13 @@ import type {
   SessionJobInspectionResult,
   SessionJobsListResult,
   SessionListJobsParams,
+  SessionPlanEnterParams,
+  SessionPlanReviewResolveParams,
+  SessionPlanReviewResolveResult,
+  SessionPlanSaveParams,
+  SessionPlanSaveResult,
+  SessionPlanUpdateDraftParams,
+  SessionPlanUpdateDraftResult,
   SessionPromptParams,
   SessionStateSnapshot,
   SubagentCommand,
@@ -247,6 +255,8 @@ export interface ColdTranscriptEntry {
   usage?: MessageEndPayload["usage"];
   /** 条目时间戳（ISO 字符串，若存在）。 */
   timestamp?: string;
+  /** 历史活动分支末尾记录的计划模式冷态指示（不唤醒 Worker）。 */
+  plan?: PlanModeSnapshot;
 }
 
 /** 面向桌面壳（Electron IPC）及未来远端传输的统一控制面接口。 */
@@ -286,6 +296,16 @@ export interface HostControlFacade {
   controlSubagent(tabId: string, epoch: number, command: SubagentCommand): Promise<boolean>;
   /** 在不中断当前流式运行的前提下，从已完成历史节点克隆独立分支。 */
   cloneBranch(tabId: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult>;
+  /** 进入只读计划模式（冷态按需唤醒 Worker）。 */
+  planEnter(tabId: string, params?: SessionPlanEnterParams): Promise<PlanModeSnapshot>;
+  /** 退出计划模式并恢复原工具与原模型。 */
+  planExit(tabId: string): Promise<PlanModeSnapshot>;
+  /** 实时写回当前会话的 local:// 计划草案。 */
+  planUpdateDraft(tabId: string, params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult>;
+  /** 结算当前计划审阅决策（compact / execute / keep / refine）。 */
+  planReviewResolve(tabId: string, params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult>;
+  /** 另存当前计划文件到本地路径，不关闭审阅。 */
+  planSave(tabId: string, params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult>;
   /** 查询指定 Tab 的实时会话状态。 */
   getSessionState(tabId: string): Promise<SessionStateSnapshot>;
   /** 查询指定 Tab 当前可用模型摘要列表。 */

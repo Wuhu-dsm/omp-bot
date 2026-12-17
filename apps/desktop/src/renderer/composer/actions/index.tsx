@@ -1,15 +1,25 @@
 /** 主输入器的键盘建议使用原生选区；冷态文件查询不依赖对话生命周期。 */
 import type { ProviderScope } from '@omp-bot/protocol';
-import { FileText, Terminal } from 'lucide-react';
+import { FileText, GitFork, Lightbulb, Pin, Settings, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import type { Draft } from '../../model';
 import { useWorkbench } from '../../store';
-import { slashCompletions } from './catalog';
+import { slashCompletions, slashTitle, type SlashEntry } from './catalog';
 import { requestFileMatches } from './file-matches';
 import { fileCompletion, insertFile } from './tokens';
 import type { FileCompletion } from './tokens';
 import './actions.css';
+
+function SlashIcon({ name }: { /** 命令名称。 */ name: SlashEntry['name'] }) {
+  if (name === 'plan') return <Lightbulb size={15} aria-hidden="true" />;
+  if (name === 'plan-review') return <FileText size={15} aria-hidden="true" />;
+  if (name === 'pin' || name === 'unpin') return <Pin size={14} aria-hidden="true" />;
+  if (name === 'fork' || name === 'wt') return <GitFork size={14} aria-hidden="true" />;
+  if (name === 'settings' || name === 'setup') return <Settings size={14} aria-hidden="true" />;
+  if (name === 'model' || name === 'effort') return <Sparkles size={14} aria-hidden="true" />;
+  return <Terminal size={14} aria-hidden="true" />;
+}
 
 interface Suggestions {
   /** 输入器上方的浮层。 */ popup: ReactNode;
@@ -30,6 +40,10 @@ const empty: readonly string[] = [];
 /** 输入焦点、光标与作用域独立管理；Tab 补全，Enter 调用精选命令或插入文件。 */
 export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, draft: Draft, scope: ProviderScope): Suggestions {
   const active = useWorkbench(state => state.active);
+  const planActive = useWorkbench(state => {
+    const chat = state.chats.find(c => c.id === state.active);
+    return Boolean(chat?.plan && chat.plan.status !== 'inactive');
+  });
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   const parked = useRef<{
@@ -105,7 +119,7 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
   const result = matches?.candidate === visible ? matches : undefined;
   const files = result?.paths ?? empty;
   const length = commands?.length ?? files.length;
-  const index = chosen && chosen.candidate === visible ? chosen.index : visible?.kind === 'file' && length ? 0 : -1;
+  const index = chosen && chosen.candidate === visible ? chosen.index : length ? 0 : -1;
   const optionId = `${id}-option-${index}`;
   const listId = `${id}-list`;
   useLayoutEffect(() => {
@@ -165,14 +179,21 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
     <header><span>{slash ? <Terminal size={15} aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />}{label}</span>
       <small role="status">{status}</small></header>
     <div className="input-actions-list" role="listbox" aria-label={label} id={listId} ref={list}>
-      {commands?.map((entry, row) => <div role="option" key={entry.name} id={`${id}-option-${row}`}
-        aria-selected={index === row} data-slash-name={entry.name} data-slash-tui={entry.tuiOnly || undefined}
-        onMouseDown={event => event.preventDefault()} onClick={() => accept(row, true)}>
-        <span className="input-action-id">/{entry.name}{entry.aliases.length > 0 && <small title="原生别名">
-          {entry.aliases.map(alias => `/${alias}`).join(' · ')}</small>}</span>
-        <span className="input-action-label">{entry.label}</span>
-        <span className="input-action-tags">{entry.tuiOnly && <small>原生仅终端</small>}{!entry.destination && <small>未启用</small>}</span>
-      </div>)}
+      {commands?.map((entry, row) => {
+        const title = slashTitle(entry);
+        const description = entry.name === 'plan' ? (planActive ? '退出计划模式' : '开启计划模式') : entry.label;
+        return <div role="option" key={entry.name} id={`${id}-option-${row}`}
+          aria-selected={index === row} data-slash-name={entry.name} data-slash-tui={entry.tuiOnly || undefined}
+          onMouseDown={event => event.preventDefault()} onClick={() => accept(row, true)}>
+          <SlashIcon name={entry.name} />
+          <span className="input-action-title">{title}</span>
+          <span className="input-action-label">{description}</span>
+          <span className="input-action-tags">
+            <code className="input-action-cmd">/{entry.name}</code>
+            {!entry.destination && <small>未启用</small>}
+          </span>
+        </div>;
+      })}
       {files.map((path, row) => <div role="option" key={path} id={`${id}-option-${row}`}
         aria-selected={index === row} title={path} data-file-match={path}
         onMouseDown={event => event.preventDefault()} onClick={() => accept(row, false)}>

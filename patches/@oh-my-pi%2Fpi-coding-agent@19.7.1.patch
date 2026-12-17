@@ -1,3 +1,16 @@
+diff --git a/dist/types/sdk.d.ts b/dist/types/sdk.d.ts
+index 8d996bc..53b93f1 100644
+--- a/dist/types/sdk.d.ts
++++ b/dist/types/sdk.d.ts
+@@ -408,6 +408,8 @@ export interface CreateAgentSessionOptions {
+     mountedToolNames?: string[];
+     /** Limit the session to explicitly supplied tool names, without discovered extras. */
+     restrictToolNames?: boolean;
++    /** 受限会话明确放行的内置特殊工具（如 propose）；缺省全部禁用。 */
++    allowedSpecialTools?: readonly string[];
+     /**
+      * Permit only caller-supplied SDK custom tools inside a restricted session.
+      * They must still be named in {@link toolNames}; discovered extensions, MCP,
 diff --git a/dist/types/task/host-policy.d.ts b/dist/types/task/host-policy.d.ts
 new file mode 100644
 index 0000000..a14a5f1
@@ -353,19 +366,21 @@ index a0c1d56..667026a 100644
 -{% if externalHost %}Need a shell child's result before your final answer? `wait` now; it will not keep the run open.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 +{% if externalHost %}Check the shell receipt: results auto-deliver for jobs that keep the run open. For observe-only children (including jobs without a finite timeout), `wait` before your final answer if you need the result.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 diff --git a/src/sdk.ts b/src/sdk.ts
-index bf1c37c..864a28c 100644
+index bf1c37c..b281a28 100644
 --- a/src/sdk.ts
 +++ b/src/sdk.ts
-@@ -1050,6 +1050,8 @@ export interface CreateAgentSessionOptions {
+@@ -1050,6 +1050,10 @@ export interface CreateAgentSessionOptions {
  	mountedToolNames?: string[];
  	/** Limit the session to explicitly supplied tool names, without discovered extras. */
  	restrictToolNames?: boolean;
++	/** 受限会话明确放行的内置特殊工具（如 propose）；缺省全部禁用。 */
++	allowedSpecialTools?: readonly string[];
 +	/** 受限会话明确放行的内置 Eval 前奏；缺省全部禁用。 */
 +	allowedEvalPreludes?: readonly string[];
  	/**
  	 * Permit only caller-supplied SDK custom tools inside a restricted session.
  	 * They must still be named in {@link toolNames}; discovered extensions, MCP,
-@@ -2460,6 +2462,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2460,6 +2464,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			TaskTool.discoverAgents({
  				cwd: options.sessionManager?.getCwd() ?? cwd,
  				effectiveExtensionRoots: buildSessionExtensionRoots,
@@ -374,7 +389,15 @@ index bf1c37c..864a28c 100644
  			}),
  		);
  		taskAgents.catch(() => {});
-@@ -3233,33 +3237,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3035,6 +3041,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 				return session?.getFindHintVisible();
+ 			},
+ 			restrictToolNames,
++			allowedSpecialTools: options.allowedSpecialTools,
+ 			allowRestrictedExtensionTools,
+ 			get hasEditTool() {
+ 				if (options.hasEditTool !== undefined) return options.hasEditTool;
+@@ -3233,33 +3240,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// oxlint-disable-next-line prefer-const -- captured by getEvalPreludes before assignment
  		let mcpNamespaces: MCPEvalNamespaceCatalog | undefined;
  		let initialEvalBoundToolNames: readonly string[] = [];
@@ -1012,3 +1035,31 @@ index f39afbb..5505736 100644
  				return this.#settleTurn(agent, batch, result);
  			},
  			{ id: batch.id, agentId: agent.id, ownerId: this.ownerId },
+diff --git a/src/tools/registry.ts b/src/tools/registry.ts
+index ad63337..1c3eeb9 100644
+--- a/src/tools/registry.ts
++++ b/src/tools/registry.ts
+@@ -325,6 +325,8 @@ export interface ToolSession {
+ 	 * required yield tool). Suppresses automatic tool-set expansion.
+ 	 */
+ 	restrictToolNames?: boolean;
++	/** 受限会话明确放行的内置特殊工具白名单。 */
++	allowedSpecialTools?: readonly string[];
+ 	/** Restricted session that admits its bound extensions' tools; restricted task subagents inherit it. */
+ 	allowRestrictedExtensionTools?: boolean;
+ 	/** Task recursion depth (0 = top-level, 1 = first child, etc.) */
+@@ -1016,12 +1018,13 @@ export async function createTools(
+ 		session.toolCommands = createToolCommandState(session, toolRegistry, builtInNames, mountedNames);
+ 		tools = kept;
+ 	}
+-	if (!restrictToolNames) {
++	if (!restrictToolNames || session.allowedSpecialTools?.length) {
+ 		// Special tools stay registered so the session can present them top-level
+ 		// whenever `bash` is off; while it is on they run as commands. They are
+ 		// host-native, so they share the built-in provenance of the factory tools.
+ 		const planModeEnabled = session.getPlanModeState?.()?.enabled === true;
+ 		for (const special of specialToolCommands(session)) {
++			if (restrictToolNames && !session.allowedSpecialTools?.includes(special.name)) continue;
+ 			const wrapped = wrapToolWithMetaNotice(special);
+ 			toolRegistry.set(wrapped.name, wrapped);
+ 			builtInNames.add(wrapped.name);

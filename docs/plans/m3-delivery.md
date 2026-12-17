@@ -1,7 +1,7 @@
 # M3 实施计划：垂直切片拆分、前置原型门禁与进度追踪
 
-> **当前状态**：**M3-S0（底座调研与规格冻结）与 M3-S1（并发审批、嵌套子工具透视与底座原语）均已完成（2026-12-17）**。后续 M3-S2 ～ M3-S6 严格按「每片先采访当期前端原型并获确认，再编码与验收」推进，禁止跨切片一次性采访。  
-> **关联文档**：[路线图](desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md) · [M3-S1 规格](../specs/m3-s1-concurrency-and-primitives.md)
+> **当前状态**：**M3-S0、M3-S1 与 M3-S2（Plan Mode 全闭环与 `@plan` 专用模型）均已完成（2026-12-17）**。后续 M3-S3 ～ M3-S6 严格按「每片先采访当期前端原型并获确认，再编码与验收」推进，禁止跨切片一次性采访。  
+> **关联文档**：[路线图](desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md) · [M3-S1 规格](../specs/m3-s1-concurrency-and-primitives.md) · [M3-S2 规格](../specs/m3-s2-plan-mode.md)
 
 ---
 
@@ -10,7 +10,7 @@
 ```mermaid
 flowchart LR
   S0["M3-S0<br/>19.7.1 实证与规格冻结<br/>(已完成)"] --> S1["M3-S1<br/>并发审批·嵌套透视·底座原语<br/>(已完成 · 0 新补丁)"]
-  S1 --> S2["M3-S2<br/>Plan Mode 全闭环<br/>+ @plan 模型 (~8-10 行)"]
+  S1 --> S2["M3-S2<br/>Plan Mode 全闭环<br/>+ @plan 模型 (已完成 · +10 行)"]
   S1 --> S3["M3-S3<br/>交互 Bash PTY (xterm.js)<br/>+ 命名服务控制 (~51-72 行)"]
   S2 --> S4["M3-S4<br/>Precise / Goal / Loop<br/>+ Pause / Schedule (~10-15 行)"]
   S2 --> S5["M3-S5<br/>BTW / Tan / OMFG<br/>+ Vibe / Cleanse (~8-12 行)"]
@@ -43,9 +43,9 @@ flowchart LR
   - **后端/适配**：补齐 `ui-bridge.ts`/`tool-approval.ts`/`ask` 的 `toolCallId`/`parentToolCallId` 与 `sourceLabel` 透传；通过 `ApprovalScope` + `createNestedToolObserver` + `getEvalPreludes()` 投影嵌套工具；接通 `session.clone_branch`（`cloneCurrentSession` + `createBranchedSession`）与 `UsageFallbackConfirmer`；启用 `cacheWarming:"streaming"` 并投影 `cache_warming` / `compaction` 事件。
   - **前端与验收**：底部 Dock 多请求切换条（单请求零变化、`≥ 2` 请求横滚页签 + `i / N` + `Alt+←/→` + 独立草稿保留）、工具行「待审批 / 审批中」与「定位调用」双向联动、统一复用既有 `ToolRow` 渲染嵌套子工具（不计入主工具组计数、冷重开完整还原）、左侧栏会话菜单新增「创建分支」（运行中走活会话无损克隆、冷态 0 Worker）、15 项新增单测与离屏 Electron 全链路验收（含深浅双主题与窄窗实景截图）全部通过，0 新增 SDK 补丁。
 
-- [ ] **M3-S2 · Plan Mode 全闭环与 `@plan` 专用模型**
-  - **底座**：新建 `packages/worker/src/orchestrator/`（`arch:guard` 校验零 `@oh-my-pi/*` 导入）；极薄补丁 `allowedSpecialTools:["propose"]`；模式感知 `SessionToolPolicy` 收紧 Plan Mode 写保护；打通进入/恢复/`@plan` 切模与还原、`propose` 强收敛、5 种审阅动作与 `plan.autosave`。
-  - **验收**：真实模型下校验规划期使用 `@plan` 模型、修改工作区文件被拦截、`local://` 计划可写；分别验证 `refine` 打回、`compact` 延迟切模压缩执行与 `execute` 清会话执行，确认主会话与子代理默认模型未被覆盖。
+- [x] **M3-S2 · Plan Mode 全闭环与 `@plan` 专用模型**（2026-12-17 完成，+10 行补丁，总计 321 / 600 行）
+  - **底座与补丁**：新建 `packages/worker/src/orchestrator/{mode-guard,ports,plan-mode}.ts`（零 `@oh-my-pi/*` 导入，由 `arch:guard` 守护）；极薄 10 行 TS 补丁新增 `allowedSpecialTools?: readonly string[]`（`src/sdk.ts`、`src/tools/registry.ts`、`dist/types/sdk.d.ts`，零 Rust）；适配器 `adapter/plan-port.ts` 完整对接 OMP `19.7.1` 原生只读写保护、`propose` 强收敛与静默停轮（`markPlanInternalAbortPending` + `abort()`）、`@plan` 即时/流式延迟切模与原模型恢复、5 动作审阅（`compact` 延迟切模压缩 / `execute` 原生 `resetSessionContext()` 同会话清空 / `keep` 95% 窗口门禁 / `refine` 批注打回 / `save` 不关审阅另存与 `plan.autosave`）；Host-Core 新增 `plan_active` 防自动休眠与 JSONL `mode_change` 冷读还原。
+  - **前端与验收**：清爽无多余按钮的默认底栏、`/p` 轻盈斜杠浮层（支持 `/plan <任务>` 与 `Shift+Tab`）、单层输入器激活态（`描述你的任务以生成计划…`、`| 💡 计划` 内联状态浮层、`#modelTrigger` `@plan` 临时徽标）、精修右侧 `PlanDrawer`（44px 无框顶栏、`目录 · N 节` 按需浮层、`<MarkdownBody>` 预览/实时防抖回写源码、极简双行底栏）与对话流 `PlanProposeCard`；576 项仓库单测全通过、`verify:s15:upgrade` 零未审差异、离屏 Electron `m3-s2.mjs`（含 7 张实景截图）及 `m3-s1.mjs`、`permission.mjs`、`stream.mjs` 回归全部通过。
 
 - [ ] **M3-S3 · 交互式 Bash PTY 与命名服务高级控制**
   - **底座**：`interactivePtyRunners` 极薄补丁 + 永久保留 `PI_NO_PTY=1`（验证非交互 Bash、`!`/`!!`、子代理零 PTY 泄漏）；Windows ConPTY `PtySession` + `onStart(pid)` `killTree` 清理；非串行 `terminal.*` 直通与 `active_terminals` 休眠保护；修复 `service-leases.ts` `persist → session` 误释租约 Bug；补 `daemon/units.ts:1888` 1 行防双应答 + 服务 PTY `resize`。
@@ -110,4 +110,28 @@ flowchart LR
 ### 原定后续功能（非本期遗留）
 
 - M3-S2（Plan Mode 全闭环与 `@plan` 专用模型） ～ M3-S6（`$`/`$$`、热态 7 域 Mention、Slash 动态补全与系统通知）；
+- M4 全量管理中心与 M5 IDE 级工作台外设。
+
+---
+
+## 5. M3-S2 收口记录（2026-12-17）
+
+**放行结论**：M3-S2 全栈实现（OMP 极薄补丁 + `@omp-bot/protocol` + `@omp-bot/worker` 零 SDK 编排层与适配器 + `@omp-bot/host-core` + `apps/desktop` 主进程/预加载/渲染层）已全部完成并通过验收：
+- **静态与补丁门禁**：`bun run arch:guard` 通过（481 文件 0 违规，`orchestrator/` 零 `@oh-my-pi/*` 导入，所有业务文件 ≤ 400 行）；`bun run typecheck` 0 错误；OMP `19.7.1` 补丁净增 **+10 行**（311 → **321 / 600 行**，0 Rust），`bun run verify:s15:upgrade` 与 `scripts/verify-s15-upgrade.test.mjs`（8/8）全部通过，运行时能力与线协议 0 漂移。
+- **全量单测与集成测试**：`bun run test` **576 / 576 通过**（0 失败，3,018 项断言，跨 131 个文件），涵盖纯编排器状态机与模式互斥守卫、真实 `createAgentSession` 下 `propose` 准入与写保护、Host-Core `plan_active` 防休眠与冷读 `mode_change` 还原、`/plan` 路由、`WorkspaceDrawer` 互斥及 Markdown 章节目录提取。
+- **编译与离屏 Electron 全链路验收**：`bun run build:worker`（336.60 MiB 单文件）与 `bun run build:desktop`（最大分块 465 KB）通过；`apps/desktop/e2e/m3-s2.mjs` 全链路通过（7 张暗/亮/窄窗实景截图逐帧核验，0 页面错误、0 报错横幅、100% 内核回收）；`m3-s1.mjs`、`permission.mjs`、`stream.mjs` 回归全部通过。
+
+**放行进入 M3-S3（编码前须先开展 M3-S3 当期前端原型采访并获确认）**。
+
+### 遗留技术债
+
+- **本期新增遗留技术债：无**（既有 M3-TD-1、M3-TD-3、M3-TD-4 仍按原规划在 M3-S3 及后续工程窗口处理，不阻塞本期放行；补丁累计 321 / 600 行，距 430 行软上限仍有 109 行余量）。
+
+### 剩余问题
+
+- **本期新增剩余问题：无**（既有环境项 M3-S1-R1、M3-S1-R2 保持登记，不阻塞本期放行；M3-S0 记录的「Plan Mode 工具写保护策略」已在本期正式拍板落地为与 OMP `19.7.1` TUI 100% 一致策略）。
+
+### 原定后续功能（非本期遗留）
+
+- M3-S3（交互式 Bash PTY 与命名服务高级控制） ～ M3-S6（`$`/`$$`、热态 7 域 Mention、Slash 动态补全与系统通知）；
 - M4 全量管理中心与 M5 IDE 级工作台外设。

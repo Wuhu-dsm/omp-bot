@@ -15,13 +15,16 @@ import { targetEntryId } from "./session-entry-target.ts";
 import { assertEditIdle, SessionEdit } from "./session-edit.ts";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import type {
-  ComputerPreferences, ContextPreviewPage, EventBody, ModelOptions, ModelSummary, RuntimeSleepIfIdleResult,
-  ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobParams, SessionCancelJobResult,
-  SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult, SessionInitParams,
-  SessionInspectJobParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
+  ComputerPreferences, ContextPreviewPage, EventBody, ModelOptions, ModelSummary, PlanModeSnapshot,
+  RuntimeSleepIfIdleResult, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobParams,
+  SessionCancelJobResult, SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult,
+  SessionInitParams, SessionInspectJobParams, SessionJobInspectionResult, SessionJobsListResult,
+  SessionListJobsParams, SessionPlanEnterParams, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult,
+  SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams, SessionPlanUpdateDraftResult,
   SessionPromptParams, SessionStateSnapshot, SubagentCommand,
 } from "@omp-bot/protocol";
 import { probeNativeRuntime } from "./native-check.ts";
+import { attachAdapterPlanHost, type AdapterPlanHost } from "./plan-port.ts";
 import { EditResultUnknown, type AdapterConfig, type SdkSessionController } from "./sdk-types.ts";
 import { createProtocolUiContext } from "./ui-bridge.ts";
 import { assistantError, redactSdkText } from "./session-events.ts";
@@ -74,6 +77,8 @@ export class OmpSdkAdapter implements SdkSessionController {
   private stopping: Promise<void> | undefined;
   /** 插话比较用户选择，而非自动思考本轮分配的实际档位。 */
   private requested: ModelOptions = {};
+  /** M3-S2 计划模式编排宿主句柄。 */
+  private plan?: AdapterPlanHost;
 
   public constructor(config: AdapterConfig) {
     this.config = config;
@@ -125,7 +130,20 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.toolPolicy = toolPolicy;
     this.requested = {};
     this.eventCount = 0;
-
+    if (this.config.requireS2) {
+      this.plan = attachAdapterPlanHost({
+        session, modelRegistry, emit: this.emit,
+        rebindTools: () => toolPolicy.bind(session, ui, false),
+        dispatchTurn: async (message, startedAt) => {
+          void this.prompt({ message, startedAt: startedAt ?? Date.now(), permission: toolPolicy.mode })
+            .catch((err) => {
+              this.emit({ type: "notice", message: redactSdkText(err instanceof Error ? err.message : String(err), session) });
+              if (!this.primary) this.emit({ type: "agent_end" });
+            });
+        },
+      });
+      await this.plan.orchestrator.reconcileFromHistory();
+    }
     return migratedUsers ? { ...this.getState(), migratedUsers } : this.getState();
   }
 
@@ -133,6 +151,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (event.type === "edit_committed") this.readContext = undefined;
     this.eventCount++;
     this.config.onEvent(event);
+    if (event.type === "tool_end") this.plan?.onToolEnded(event.toolName ?? "", event.isError === true);
   };
 
   /** 应用真实模型和工具设置，再让 SDK 决定直接运行或队列投递。 */
@@ -156,8 +175,13 @@ export class OmpSdkAdapter implements SdkSessionController {
     const modelRegistry = models.registry;
     if (!session || !modelRegistry || !toolPolicy || !runtime || !ui) throw new Error("会话尚未初始化");
     if (this.stopping) throw new Error("会话正在停止，请稍后发送");
-    const { provider, modelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
-    const { wantsModel, queued, permission } = planDelivery(params, session, toolPolicy, this.requested,
+    const { provider: rawProvider, modelId: rawModelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
+    const planSnap = this.plan?.orchestrator.getSnapshot();
+    const keepPlanModel = Boolean(planSnap?.planModelActive &&
+      (!rawProvider || (rawProvider === planSnap.previousModel?.provider && rawModelId === planSnap.previousModel?.modelId)));
+    const provider = keepPlanModel ? undefined : rawProvider;
+    const modelId = keepPlanModel ? undefined : rawModelId;
+    const { wantsModel, queued, permission } = planDelivery({ ...params, provider, modelId }, session, toolPolicy, this.requested,
       !!this.config.requireS2, !!this.events?.active, runtime.history.writing);
     const edit = editTarget === undefined ? undefined : new SessionEdit(session, targetEntryId(editTarget, this.migratedUsers), this.emit);
     const primary = queued ? undefined : Promise.withResolvers<void>();
@@ -250,6 +274,7 @@ export class OmpSdkAdapter implements SdkSessionController {
               this.emit(end.event);
             }
           }
+          if (this.session === session && !this.stopping) await this.plan?.onTurnSettled();
         } catch (error) {
           if (error instanceof EditResultUnknown) {
             this.writeProtected = true;
@@ -301,20 +326,22 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (!this.session) throw new Error("会话尚未初始化");
     return cloneLiveBranch(this.session, params);
   }
-
+  /** 计划模式进入、退出、草案同步、审阅结算与另存统一委派至编排器。 */
+  public planEnter(params?: SessionPlanEnterParams): Promise<PlanModeSnapshot> { return this.requirePlan().enter(params); }
+  public planExit(): Promise<PlanModeSnapshot> { return this.requirePlan().exit(); }
+  public planUpdateDraft(params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult> { return this.requirePlan().updateDraft(params); }
+  public planReviewResolve(params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult> { return this.requirePlan().resolve(params); }
+  public planSave(params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult> { return this.requirePlan().save(params); }
+  private requirePlan() { if (!this.plan) throw new Error("当前会话未启用计划模式"); return this.plan.orchestrator; }
   /** 仅查询当前会话已经结算的快照，不调用 SDK 的提示词或文件接口。 */
-  public previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null {
-    return this.readContext?.(query) ?? null;
-  }
-
+  public previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null { return this.readContext?.(query) ?? null; }
   /** 读取当前会话身份、活动及作业/服务摘要。 */
   public getState(): SessionStateSnapshot {
     if (!this.session) {
       return {
         initialized: false, sessionId: null, sessionInstanceId: null, sessionFile: null,
         provider: null, modelId: null, isStreaming: false, eventCount: this.eventCount,
-        jobs: { known: true, running: 0, pendingDelivery: 0 },
-        services: { known: true, starting: 0, heldLeases: 0 },
+        jobs: { known: true, running: 0, pendingDelivery: 0 }, services: { known: true, starting: 0, heldLeases: 0 },
       };
     }
     const model = this.models.current(this.session);
@@ -323,10 +350,9 @@ export class OmpSdkAdapter implements SdkSessionController {
       sessionFile: this.session.sessionFile ?? null, provider: model?.provider ?? null,
       modelId: model?.id ?? null, isStreaming: this.shell.active || this.session.isStreaming,
       eventCount: this.eventCount, jobs: readJobsSummary(this.session),
-      services: this.runtime!.services,
+      services: this.runtime!.services, ...(this.plan ? { plan: this.plan.orchestrator.getSnapshot() } : {}),
     };
   }
-
   /** 读取原生工具能力及桌面策略拒绝原因。 */
   public getCapabilities(): SessionCapabilitiesSnapshot {
     const snapshot = readCapabilitiesSnapshot(this.session, this.sessionInstanceId, OMP_VERSION);
@@ -342,43 +368,29 @@ export class OmpSdkAdapter implements SdkSessionController {
   /** 仅对活跃的 S2 会话开放项目服务目录与受控停服。 */
   public async listProjectServices(): Promise<ServiceDirectory> { return !this.session || !this.config.requireS2 ? { status: "inactive", items: [] } : listProjectServices(this.session); }
   public async stopProjectService(item: ServiceItem): Promise<ServiceStopResult> { return !this.session || !this.config.requireS2 ? { outcome: "inactive" } : stopProjectService(this.session, item); }
-  /** 冻结前核对 SDK 运行、作业、待交付和租约状态。 */
+  /** 冻结前核对 SDK 运行、作业、待交付、租约与计划审阅状态。 */
   public async trySleepIfIdle(): Promise<RuntimeSleepIfIdleResult> {
+    if (this.plan?.orchestrator.isActive) return { outcome: "busy", reasons: ["plan_active"], jobs: readJobsSummary(this.session), services: this.runtime?.services };
     const busy = Boolean(this.primary || this.events?.active || this.stopping || this.shell.active);
-    if (busy || !this.runtime) return evaluateSleepIfIdle(this.session, busy, this.runtime?.services);
-    return this.runtime.sleep();
+    return busy || !this.runtime ? evaluateSleepIfIdle(this.session, busy, this.runtime?.services) : this.runtime.sleep();
   }
-
   /** 仅标记注册表失效，当前轮及其插话继续使用原配置。 */
-  public invalidateModels(): void {
-    this.models.invalidate();
-  }
-
+  public invalidateModels(): void { this.models.invalidate(); }
   /** 用当前会话的设置生成可用模型摘要，未初始化时只读取离线目录。 */
   public listModels(): Promise<ModelSummary[]> {
     return this.models.list(this.config, this.session, Boolean(this.primary || this.events?.active || this.stopping || this.shell.active || this.session?.isStreaming));
   }
-
   /** 丢弃过期预览和监听，等待作业记录及服务租约收尾。 */
   public async dispose(): Promise<void> {
     this.generation++;
     if (this.shell.active) await this.shell.stop();
-    this.readContext = undefined;
-    this.events?.dispose();
-    this.events = undefined;
-    this.ui = undefined;
-    this.toolPolicy?.dispose();
-    this.toolPolicy = undefined;
+    this.plan?.dispose(); this.plan = undefined; this.readContext = undefined;
+    this.events?.dispose(); this.events = undefined; this.ui = undefined;
+    this.toolPolicy?.dispose(); this.toolPolicy = undefined;
     if (this.session) {
-      const target = this.session;
-      const runtime = this.runtime;
-      this.session = null;
-      this.runtime = undefined;
-      this.sessionInstanceId = null;
-      await this.models.close(async () => {
-        try { await runtime?.close(); }
-        finally { await target.dispose(); }
-      });
+      const target = this.session; const runtime = this.runtime;
+      this.session = null; this.runtime = undefined; this.sessionInstanceId = null;
+      await this.models.close(async () => { try { await runtime?.close(); } finally { await target.dispose(); } });
     }
   }
 }

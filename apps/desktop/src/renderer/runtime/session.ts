@@ -9,6 +9,7 @@ import type { WorkspaceModels } from '../provider-scope';
 import { isBlockingRequest, selectNextRequestId, settledNotice } from './attention';
 import { bindMigration, commitEdit, reconcilePath } from './edit';
 import { historyTurns, reduceEvents } from './reduce';
+import { applyPlanEvent } from './plan';
 import { dropRequest, originatingTurn } from './subagents';
 
 interface Run {
@@ -22,6 +23,7 @@ interface Run {
   /** 合批窗口。 */ timer?: number;
   /** 本轮开始时捕获的项目和目录版本。 */ publish(models: Workbench['models']): void;
   /** 已结算或撤销的请求不因迟到副本重新停驻。 */ closedRequests?: Set<string>;
+  /** 由计划审阅结算触发的外部轮次（由 agent_end 自动收尾）。 */ external?: boolean;
 }
 
 function localQueueItem(draft: Draft) {
@@ -76,11 +78,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       return void message.info('待发队列已暂停，请撤回到主输入框后再执行本地操作');
     }
     const model = currentModel(models, item.model);
-    if (!model) {
-      change(id, { paused: true });
-      message.warning('待发消息的模型已不可用，请恢复供应商或撤回后重新选模');
-      return;
-    }
+    if (!model) { change(id, { paused: true }); return void message.warning('待发消息的模型已不可用，请恢复供应商或撤回后重新选模'); }
     if (item.mode === 'steer' && get().active === id) message.info('上一轮已结束，插话改为新一轮发送');
     change(id, { queue });
     void start(id, { ...item, model }, undefined, item);
@@ -136,19 +134,10 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       return;
     }
     const event = ev.event;
-    // 拟题独立于主请求，结束后或切到其他会话也要更新原会话。
-    if (event.type === 'session_title') {
-      if (event.message) applyTitle(id, event.message);
-      return;
-    }
-    if (event.type === 'jobs_changed') {
-      change(id, { jobs: event.jobs });
-      return;
-    }
-    if (event.type === 'services_changed') {
-      change(id, { services: event.services });
-      return;
-    }
+    // 拟题、作业与服务独立于主请求，结束后或切到其他会话也要更新原会话。
+    if (event.type === 'session_title') { if (event.message) applyTitle(id, event.message); return; }
+    if (event.type === 'jobs_changed') { change(id, { jobs: event.jobs }); return; }
+    if (event.type === 'services_changed') { change(id, { services: event.services }); return; }
     if (event.type === 'ui_cancelled') {
       if (event.requestId) {
         if (run) (run.closedRequests ??= new Set()).add(event.requestId);
@@ -157,10 +146,9 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       }
       return;
     }
-    if (event.type === 'cache_warming') {
-      change(id, { warming: Boolean(run && !run.stopped) && event.cacheWarming?.phase === 'start' });
-      return;
-    }
+    if (event.type === 'cache_warming') { change(id, { warming: Boolean(run && !run.stopped) && event.cacheWarming?.phase === 'start' }); return; }
+    const planPatch = applyPlanEvent(chat, event);
+    if (planPatch) { if (Object.keys(planPatch).length) change(id, planPatch); return; }
     if (event.type === 'subagent' && event.subagent) {
       const turns = chat.turns;
       const index = originatingTurn(turns, event.subagent.turnId, event.subagent.toolCallId);
@@ -184,8 +172,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       change(id, commitEdit(chat, run.pending, event));
       run.pending = undefined;
       if (get().preview?.chatId === id) get().inspect();
-      flush(id, run);
-      return;
+      return flush(id, run);
     }
     if (event.type === 'notice') {
       const revised = event.modelUpdate;
@@ -225,10 +212,33 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       const ids = event.settlement?.userEntryIds;
       if (ids && ids.length !== run.users) run.reconcile = true;
       change(id, { requests: [], activeRequestId: undefined, warming: false, locatedCall: undefined });
+      if (run.external) settleExternal(id, run);
     }
   }
   const unsubscribe = host.onEvent(receive);
   window.addEventListener('pagehide', unsubscribe, { once: true });
+
+  function settleExternal(id: string, run: Run) {
+    flush(id, run); runs.delete(id);
+    update(id, t => ({ ...t, ended: t.ended ?? Date.now(), progress: undefined, error: run.stopped ? '已停止' : t.error }));
+    change(id, { running: false, requests: [], activeRequestId: undefined, warming: false, locatedCall: undefined, pendingSteers: undefined });
+    const kind = settledNotice(run.stopped, find(id).blocked, find(id).turns?.at(-1)?.error);
+    if (kind) get().notifySession(id, kind);
+    void next(id);
+  }
+  async function runExternal<T extends { dispatched: boolean }>(id: string, label: string, launch: (startedAt: number) => Promise<T>): Promise<T> {
+    const chat = find(id), started = Date.now();
+    const turn: Turn = { id: crypto.randomUUID(), started, user: label, blocks: [] };
+    const run: Run = { stopped: false, submitted: true, steering: false, batch: [], users: 0, external: true, publish: catalogs.capture(chat) };
+    const rollback = () => { if (runs.get(id) === run) { runs.delete(id); change(id, { running: false, turns: (find(id).turns ?? []).filter(t => t.id !== turn.id) }); } };
+    runs.set(id, run);
+    change(id, { running: true, updated: started, turns: [...(chat.turns ?? []), turn] });
+    try {
+      const result = await launch(started);
+      if (!result.dispatched) rollback();
+      return result;
+    } catch (error) { rollback(); throw error; }
+  }
 
   async function reloadPath(id: string) {
     const path = find(id).path!;
@@ -254,7 +264,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
           localOnly: !!params.localBash, fork: chat.fork && { ...chat.fork, title: chat.title } });
         const current = find(id);
         change(id, { fork: undefined, jobs: current.jobs ?? state.jobs, services: current.services ?? state.services,
-          ...state.migratedUsers && bindMigration(current, state.migratedUsers) });
+          ...(state.plan && { plan: state.plan }), ...state.migratedUsers && bindMigration(current, state.migratedUsers) });
         const models = params.localBash ? undefined : await host.listModels(id);
         if (models?.length) {
           run.publish(models);
@@ -301,10 +311,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       const current = find(id);
       if (current.path && ((run.reconcile && !run.pending) || (editing && current.blocked === 'unknown'))) {
         try { await reloadPath(id); }
-        catch {
-          change(id, { blocked: 'unknown' });
-          message.error('无法核对会话记录，请检查本地历史');
-        }
+        catch { change(id, { blocked: 'unknown' }); message.error('无法核对会话记录，请检查本地历史'); }
       }
       change(id, { running: false, requests: [], activeRequestId: undefined, warming: false, locatedCall: undefined, pendingSteers: undefined });
       // 未提交的改发仍显示原轮；不能以原轮的状态通知本次结果。
@@ -360,29 +367,20 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     }
     change(chat.id, { paused: !!chat.queue.length, activeRequestId: undefined, warming: false });
     if (run.submitted) await host.abortSession(chat.id);
+    if (run.external && runs.get(chat.id) === run) settleExternal(chat.id, run);
   }
 
   async function reconnect() {
     const { id, cwd, path, tab, blocked, running } = find();
     if (!blocked || running) return;
     try {
-      // 删除文件若失败，已销毁的宿主标签须先重新登记。
       if (!tab) await host.registerTab({ tabId: id, cwd, sessionPath: path });
-      // 写者仍在线但无法确认落盘时，只能经空闲裁决回收，不能复用旧的内存路径。
       if (blocked === 'unknown' && tab?.status === 'ready') await host.sleepTab(id);
       await host.activateTab(id);
       if (blocked === 'unknown' && find(id).path) await reloadPath(id);
       change(id, { blocked: undefined });
-    } catch (error) {
-      message.error(`未能恢复会话：${(error as Error).message.replace(/^\w+: /, '')}`);
-    }
+    } catch (error) { message.error(`未能恢复会话：${(error as Error).message.replace(/^\w+: /, '')}`); }
   }
-
-  function resume() {
-    const chat = find();
-    if (chat.blocked || chat.editing) return;
-    change(chat.id, { paused: false });
-    next(chat.id);
-  }
-  return { start, stop, respond, reconnect, resume };
+  function resume() { const chat = find(); if (chat.blocked || chat.editing) return; change(chat.id, { paused: false }); next(chat.id); }
+  return { start, runExternal, stop, respond, reconnect, resume };
 }

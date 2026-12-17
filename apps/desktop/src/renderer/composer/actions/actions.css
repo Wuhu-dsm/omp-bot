@@ -37,23 +37,23 @@
 .input-actions [role=option] {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  min-block-size: 34px;
+  gap: 9px;
+  padding: 6px 10px;
+  min-block-size: 36px;
   cursor: pointer;
-  border-radius: var(--radius-sm);
+  border-radius: 9px;
 }
 .input-actions [role=option]:hover { background: var(--surface-hover); }
 .input-actions [role=option][aria-selected=true] {
-  background: color-mix(in srgb, var(--prism-violet) 15%, var(--surface-popover));
-  box-shadow: inset 2px 0 var(--prism-violet);
+  background: var(--surface-selected);
 }
-.input-action-id, .input-action-path { font-family: var(--font-mono); overflow-wrap: anywhere; }
-.input-action-id { font-weight: 600; }
-.input-action-id small { margin-inline-start: 6px; font-family: inherit; font-weight: 400; }
-.input-action-label { min-inline-size: 0; overflow-wrap: anywhere; }
-.input-action-tags { margin-inline-start: auto; flex: none; display: flex; gap: 4px; }
-.input-action-tags small { border-radius: 4px; padding-inline: 4px; background: var(--surface-hover); }
+.input-actions [role=option][aria-selected=true] > svg { color: var(--ink-primary); }
+.input-action-title { font-weight: 550; color: var(--ink-primary); white-space: nowrap; }
+.input-action-path { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.input-action-label { min-inline-size: 0; color: var(--ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.input-action-tags { margin-inline-start: auto; flex: none; display: flex; align-items: center; gap: 6px; }
+.input-action-cmd { font: 400 11.5px/1 var(--font-mono); color: var(--ink-secondary); opacity: .72; }
+.input-action-tags small { border-radius: 4px; padding-inline: 5px; background: var(--surface-hover); }
 .input-actions small { color: var(--ink-secondary); }
 .input-actions-list svg { flex: none; color: var(--ink-secondary); }
 @media (max-width: 575px) {

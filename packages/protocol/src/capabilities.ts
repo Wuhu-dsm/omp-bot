@@ -12,6 +12,9 @@ export const PROMPT_EDIT_CAPABILITY = "session.prompt.edit";
 /** 独立协商的活会话非破坏性分支能力；旧内核缺少时不得中断在途运行。 */
 export const CLONE_BRANCH_CAPABILITY = "session.clone_branch";
 
+/** 独立协商的计划模式与审阅闭环能力（M3-S2）。 */
+export const WORKFLOW_PLAN_CAPABILITY = "workflow.plan";
+
 /** M1 既有稳定命令能力清单。 */
 export const M1_WORKER_CAPABILITIES = [
   "ping",

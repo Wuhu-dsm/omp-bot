@@ -3,8 +3,10 @@ import type { Choices } from './model-options';
 import type { FileReference, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
 import type { ComposerAsset } from '../shared/input';
 import type {
-  AnswerRow, MagicKeyword, MessageEndPayload, ModelSummary, SessionInitParams, SessionJobsSummary, SessionPromptParams,
-  SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary, TurnSettlement, UiResponseBody, UserEntryTarget,
+  AnswerRow, MagicKeyword, MessageEndPayload, ModelSummary, PlanModeSnapshot, SessionInitParams,
+  SessionJobsSummary, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult,
+  SessionPromptParams, SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary,
+  TurnSettlement, UiResponseBody, UserEntryTarget,
 } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
@@ -173,6 +175,8 @@ export interface Chat extends Project {
   /** 命名服务有独立的租约，不随普通作业结算清空。 */ services?: SessionServicesSummary;
   /** 尚未落盘的分叉位置；隐藏来源只移除导航，不丢失锚点。 */ fork?: SessionInitParams['fork'];
   /** 只在本窗口保留的分支来源。 */ source?: string;
+  /** M3-S2 计划模式与待审阅快照。 */ plan?: PlanModeSnapshot;
+  /** 单调递增的计划抽屉打开信号（收到新提案或主动打开时自增）。 */ planDrawerSeq?: number;
 }
 export interface Preview {
   /** 所属会话。 */ chatId: string;
@@ -234,4 +238,13 @@ export interface Workbench {
   /** 从完整轮或指定问答记录创建分支（运行中会话走活会话无损克隆）。 */ fork(turnId: string, through?: number): void;
   /** 从侧栏菜单为指定会话（运行中或冷态）创建独立分支。 */ forkSession(chatId: string): Promise<void>;
   /** 评价整轮回复或单组问答。 */ vote(turnId: string, value: 'up' | 'down', answerIndex?: number): void;
+  /** 进入计划模式（可选附带首条规划任务）。 */ planEnter(task?: string): Promise<void>;
+  /** 退出计划模式并恢复原工具与原模型。 */ planExit(): Promise<void>;
+  /** 切换计划模式开关（附带任务时确保开启并发送）。 */ planToggle(task?: string): Promise<void>;
+  /** 打开当前会话右侧计划审阅/草案抽屉。 */ planOpenDrawer(): void;
+  /** 实时写回源码编辑后的计划文本至 local:// 草案。 */ planUpdateDraft(content: string, reviewId?: string): Promise<void>;
+  /** 结算当前计划审阅决策（压缩/清空/保留执行或批注打回）。 */
+  planResolveReview(params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult | undefined>;
+  /** 另存当前计划正文到本地文件（不关闭审阅）。 */
+  planSave(options?: { /** 显式保存路径。 */ targetPath?: string; /** 最新正文。 */ content?: string; /** 是否弹出系统保存框。 */ pickPath?: boolean }): Promise<SessionPlanSaveResult | null>;
 }

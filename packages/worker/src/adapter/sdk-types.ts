@@ -3,6 +3,7 @@ import type {
   ContextPreviewPage,
   EventBody,
   ModelSummary,
+  PlanModeSnapshot,
   RuntimeSleepIfIdleParams,
   RuntimeSleepIfIdleResult,
   ServiceDirectory, ServiceItem, ServiceStopResult,
@@ -16,6 +17,13 @@ import type {
   SessionJobInspectionResult,
   SessionJobsListResult,
   SessionListJobsParams,
+  SessionPlanEnterParams,
+  SessionPlanReviewResolveParams,
+  SessionPlanReviewResolveResult,
+  SessionPlanSaveParams,
+  SessionPlanSaveResult,
+  SessionPlanUpdateDraftParams,
+  SessionPlanUpdateDraftResult,
   SessionPromptParams,
   SessionStateSnapshot,
   SubagentCommand,
@@ -58,6 +66,16 @@ export interface SdkSessionController {
   controlSubagent(command: SubagentCommand): Promise<boolean>;
   /** 在不中断当前流式运行的前提下，从指定已完成历史节点克隆独立分支。 */
   cloneBranch(params: SessionCloneBranchParams): Promise<SessionCloneBranchResult>;
+  /** 进入只读计划模式并按需临时切换 @plan 模型。 */
+  planEnter(params?: SessionPlanEnterParams): Promise<PlanModeSnapshot>;
+  /** 退出计划模式并还原进入前的工具集与模型。 */
+  planExit(): Promise<PlanModeSnapshot>;
+  /** 将用户在源码区修改的计划文本写回当前 local:// 草案。 */
+  planUpdateDraft(params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult>;
+  /** 结算当前计划审阅决策（压缩/清空/保留执行或批注打回）。 */
+  planReviewResolve(params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult>;
+  /** 另存当前计划正文至本地文件，不关闭审阅。 */
+  planSave(params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult>;
   /** 获取当前会话状态快照（含可选作业与命名服务摘要）。 */
   getState(): SessionStateSnapshot;
   /** 返回当前可用的模型摘要列表。 */

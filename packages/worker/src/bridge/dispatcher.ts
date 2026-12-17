@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { isComputerPreferences, isServiceTarget, isSubagentCommand } from "@omp-bot/protocol";
+import { isComputerPreferences, isPlanReviewResolveParams, isServiceTarget, isSubagentCommand } from "@omp-bot/protocol";
 import type {
   AcceptedBody,
   EventBody,
@@ -13,6 +13,9 @@ import type {
   SessionInitParams,
   SessionInspectJobParams,
   SessionListJobsParams,
+  SessionPlanEnterParams,
+  SessionPlanSaveParams,
+  SessionPlanUpdateDraftParams,
   SessionPromptParams,
   UiRequestBody,
   UiResponseBody,
@@ -194,6 +197,11 @@ export class WorkerDispatcher {
       command === "session.stop_service" ||
       command === "session.control_subagent" ||
       command === "session.clone_branch" ||
+      command === "session.plan_enter" ||
+      command === "session.plan_exit" ||
+      command === "session.plan_update_draft" ||
+      command === "session.plan_review_resolve" ||
+      command === "session.plan_save" ||
       command === "session.abort" ||
       command === "runtime.sleep_if_idle" ||
       command === "runtime.shutdown" ||
@@ -290,6 +298,25 @@ export class WorkerDispatcher {
           data = await this.controller.cloneBranch(cloneParams);
           break;
         }
+        case "session.plan_enter":
+          data = await this.controller.planEnter(params as SessionPlanEnterParams | undefined);
+          break;
+        case "session.plan_exit":
+          data = await this.controller.planExit();
+          break;
+        case "session.plan_update_draft": {
+          const draft = params as unknown as SessionPlanUpdateDraftParams;
+          if (!draft || typeof draft.content !== "string") throw new Error("session.plan_update_draft 缺少正文参数 content");
+          data = await this.controller.planUpdateDraft(draft);
+          break;
+        }
+        case "session.plan_review_resolve":
+          if (!isPlanReviewResolveParams(params)) throw new Error("session.plan_review_resolve 参数无效");
+          data = await this.controller.planReviewResolve(params);
+          break;
+        case "session.plan_save":
+          data = await this.controller.planSave(params as SessionPlanSaveParams | undefined);
+          break;
         case "session.cancel_job": {
           const cancelParams = params as unknown as SessionCancelJobParams;
           if (!cancelParams?.ref) throw new Error("session.cancel_job 缺少作业引用 ref");

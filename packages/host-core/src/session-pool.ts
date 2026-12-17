@@ -2,11 +2,12 @@ import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { isSubagentCommand, PROMPT_EDIT_CAPABILITY, type SubagentCommand } from "@omp-bot/protocol";
 import type {
-  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, HostJobRef, ModelSummary,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, HostJobRef, ModelSummary, PlanModeSnapshot,
   SessionCancelJobResult, SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult,
-  ServiceDirectory, ServiceItem, ServiceStopResult,
-  SessionInitParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
-  SessionPromptParams, SessionStateSnapshot, UiResponseBody,
+  ServiceDirectory, ServiceItem, ServiceStopResult, SessionInitParams, SessionJobInspectionResult,
+  SessionJobsListResult, SessionListJobsParams, SessionPlanEnterParams, SessionPlanReviewResolveParams,
+  SessionPlanReviewResolveResult, SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams,
+  SessionPlanUpdateDraftResult, SessionPromptParams, SessionStateSnapshot, UiResponseBody,
 } from "@omp-bot/protocol";
 import { readLiveContextPreview } from "./context-preview.ts";
 import {
@@ -14,6 +15,9 @@ import {
   toTabDescriptor, type TabSlot,
 } from "./pool-guards.ts";
 import { bindSessionFile, callSessionState, PoolLifecycle, waitForSleepDecision } from "./pool-lifecycle.ts";
+import {
+  executePlanEnter, executePlanExit, executePlanReviewResolve, executePlanSave, executePlanUpdateDraft,
+} from "./pool-plan.ts";
 import {
   executeCancelSessionJob, executeCloneBranch, executeStopService, queryInspectSessionJob, queryProjectServices,
   querySessionCapabilities, querySessionJobs,
@@ -225,50 +229,21 @@ export class SessionProcessPool {
     await Promise.all(pending);
   }
 
-  /** 只读查询指定 Tab 的能力诊断快照（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
-  public getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot> {
-    return querySessionCapabilities(this.requireTab(tabId));
-  }
-
-  /** 只读列出指定 Tab 的后台作业列表（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
-  public listSessionJobs(tabId: string, params?: SessionListJobsParams): Promise<SessionJobsListResult> {
-    return querySessionJobs(this.requireTab(tabId), params);
-  }
-
-  /** 按作业引用按需查询单条作业详情（冷态直返未激活，不拉起 Worker、不续空闲计时）。 */
-  public inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult> {
-    return queryInspectSessionJob(this.requireTab(ref.tabId), ref);
-  }
-
-  /** 按作业引用取消单条后台作业（冷态直返未激活，不拉起 Worker）。 */
-  public cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult> {
-    return executeCancelSessionJob(this.requireTab(ref.tabId), ref);
-  }
-
-  /** 用户偏好作用于整个桌面，不改变热会话以外的激活状态。 */
-  public setComputer(value: ComputerPreferences): Promise<void> {
-    return this.lifecycle.setComputer(value, this.tabs.values());
-  }
-
-  /** 不延长会话寿命，过期视图不能跨纪元取数。 */
-  public listProjectServices(tabId: string, epoch: number): Promise<ServiceDirectory> {
-    return queryProjectServices(this.requireTab(tabId), epoch);
-  }
-
-  /** 仅停止经用户确认且仍由该会话实例持有的服务。 */
-  public stopProjectService(tabId: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult> {
-    return executeStopService(this.requireTab(tabId), epoch, item);
-  }
-
-  /** 非破坏性克隆活会话分支（不中断运行中会话，也不改变原会话文件）。 */
-  public cloneBranch(tabId: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult> {
-    return executeCloneBranch(this.requireTab(tabId), epoch, params);
-  }
-
-  /** 不访问冷历史，也不为预览激活 Tab。 */
-  public previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null> {
-    return readLiveContextPreview(this.tabs.get(tabId), query);
-  }
+  /** 只读查询、作业、服务、分支、计划模式与预览委托至对应子模块。 */
+  public getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot> { return querySessionCapabilities(this.requireTab(tabId)); }
+  public listSessionJobs(tabId: string, params?: SessionListJobsParams): Promise<SessionJobsListResult> { return querySessionJobs(this.requireTab(tabId), params); }
+  public inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult> { return queryInspectSessionJob(this.requireTab(ref.tabId), ref); }
+  public cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult> { return executeCancelSessionJob(this.requireTab(ref.tabId), ref); }
+  public setComputer(value: ComputerPreferences): Promise<void> { return this.lifecycle.setComputer(value, this.tabs.values()); }
+  public listProjectServices(tabId: string, epoch: number): Promise<ServiceDirectory> { return queryProjectServices(this.requireTab(tabId), epoch); }
+  public stopProjectService(tabId: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult> { return executeStopService(this.requireTab(tabId), epoch, item); }
+  public cloneBranch(tabId: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult> { return executeCloneBranch(this.requireTab(tabId), epoch, params); }
+  public planEnter(tabId: string, params?: SessionPlanEnterParams): Promise<PlanModeSnapshot> { return this.runTabOperation(tabId, (slot) => executePlanEnter(slot, () => this.getModelWorker(slot, true), params), true, true); }
+  public planExit(tabId: string): Promise<PlanModeSnapshot> { return executePlanExit(this.requireTab(tabId)); }
+  public planUpdateDraft(tabId: string, params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult> { return executePlanUpdateDraft(this.requireTab(tabId), params); }
+  public planReviewResolve(tabId: string, params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult> { return executePlanReviewResolve(this.requireTab(tabId), params); }
+  public planSave(tabId: string, params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult> { return executePlanSave(this.requireTab(tabId), params); }
+  public previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null> { return readLiveContextPreview(this.tabs.get(tabId), query); }
 
   /** F-UI-ORIGIN：将 UI 交互答复精准回发给原 Tab 及原纪元 Worker。 */
   public respondUi(requestId: string, response: UiResponseBody): boolean {

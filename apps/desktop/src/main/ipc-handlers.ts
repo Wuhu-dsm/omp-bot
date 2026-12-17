@@ -264,6 +264,25 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         sessions.set(result.sessionPath, { cwd: tab.cwd, sessionId: result.sessionId });
         return result;
       },
+      planEnter: (id, params) => host.planEnter(id, params),
+      planExit: id => host.planExit(id),
+      planUpdateDraft: (id, params) => host.planUpdateDraft(id, params),
+      planReviewResolve: (id, params) => host.planReviewResolve(id, params),
+      planSave: async (id, params) => {
+        let targetPath = params?.targetPath;
+        if (params?.pickPath && !targetPath) {
+          const picked = await dialog.showSaveDialog(win, {
+            title: '另存计划文件',
+            defaultPath: params.suggestedName || 'PLAN.md',
+            buttonLabel: '保存',
+            filters: [{ name: 'Markdown 文档', extensions: ['md'] }, { name: '所有文件', extensions: ['*'] }],
+            properties: ['showOverwriteConfirmation'],
+          });
+          if (picked.canceled || !picked.filePath) return null;
+          targetPath = picked.filePath;
+        }
+        return host.planSave(id, { targetPath, content: params?.content });
+      },
       listSessionJobs: (id, display) => host.listSessionJobs(id, { display }),
       inspectSessionJob: ref => host.inspectSessionJob(ref),
       cancelSessionJob: ref => host.cancelSessionJob(ref),

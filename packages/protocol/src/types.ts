@@ -6,6 +6,7 @@ import type { SessionJobsSummary, SessionServicesSummary } from "./jobs.ts";
 import type { ComputerPreferences } from "./computer.ts";
 import type { AnswerRow, TurnSettlement } from "./recording.ts";
 import type { TurnDiffSummary } from "./turn-diff.ts";
+import type { PlanModeSnapshot, PlanReviewResolvedPayload, PlanReviewState } from "./plan-types.ts";
 
 export {
   DESKTOP_TURN,
@@ -108,6 +109,7 @@ export type WorkerCommandName =
   | "session.list_services" | "session.stop_service"
   | "session.control_subagent"
   | "session.clone_branch"
+  | "session.plan_enter" | "session.plan_exit" | "session.plan_update_draft" | "session.plan_review_resolve" | "session.plan_save"
   | "runtime.sleep_if_idle"
   | "runtime.shutdown";
 
@@ -228,30 +230,19 @@ export interface SessionStateSnapshot {
   jobs?: SessionJobsSummary;
   /** 当前 Worker 独立保活命名服务摘要快照（M2-S1.5 新增）。 */
   services?: SessionServicesSummary;
+  /** 当前会话计划模式状态与待审阅快照（M3-S2 新增）。 */
+  plan?: PlanModeSnapshot;
 }
 
 /** Worker 推送的实时会话事件类型。 */
 export type WorkerEventType =
-  | "edit_committed"
-  | "local_shell"
-  | "agent_start"
-  | "turn_start"
-  | "message_start"
-  | "message_delta"
-  | "message_end"
-  | "tool_start"
-  | "tool_update"
-  | "tool_end"
-  | "turn_end"
-  | "agent_end"
-  | "turn_diff"
-  | "ui_cancelled"
-  | "subagent"
-  | "session_title"
-  | "jobs_changed"
-  | "services_changed"
-  | "cache_warming"
-  | "compaction"
+  | "edit_committed" | "local_shell"
+  | "agent_start" | "turn_start" | "turn_end" | "agent_end"
+  | "message_start" | "message_delta" | "message_end"
+  | "tool_start" | "tool_update" | "tool_end"
+  | "turn_diff" | "ui_cancelled" | "subagent" | "session_title"
+  | "jobs_changed" | "services_changed" | "cache_warming" | "compaction"
+  | "plan_state" | "plan_review_requested" | "plan_review_resolved"
   | "notice";
 
 /** 实时事件帧体。 */
@@ -300,6 +291,12 @@ export interface EventBody {
     /** 脱敏后的压缩来源说明。 */
     reason?: string;
   };
+  /** 计划模式最新状态快照（适用于 plan_state）。 */
+  plan?: PlanModeSnapshot;
+  /** 待用户审阅决策的计划快照（适用于 plan_review_requested）。 */
+  planReview?: PlanReviewState;
+  /** 计划审阅关闭/决策回执（适用于 plan_review_resolved）。 */
+  planReviewResolved?: PlanReviewResolvedPayload;
   /** 会话标题（session_title）或附加提示文本（notice）。 */
   message?: string;
 }

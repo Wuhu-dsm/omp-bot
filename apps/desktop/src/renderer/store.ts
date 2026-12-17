@@ -6,6 +6,7 @@ import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, 
 import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
 import { bindBranchActions } from './runtime/branch';
+import { bindPlanActions } from './runtime/plan';
 import { bindSubmit } from './runtime/submit';
 import { WorkspaceModels } from './provider-scope';
 import { worktreeActions } from './worktree-actions';
@@ -103,6 +104,7 @@ export async function boot(client: Desktop) {
     const drafts = new Map<string, Draft>();
     const trees = worktreeActions({ get, set, change, client, drafts, project });
     const branches = bindBranchActions({ client, get, set, catalogs, project, blank });
+    const plan = bindPlanActions({ client, get, set, change, remember, start: runtime.start, runExternal: runtime.runExternal, narrow });
     let locateSeq = 0;
     const hasContent = (draft: Draft) => Boolean(draft.text || draft.files.length);
     function remember(cwd: string) {
@@ -200,7 +202,8 @@ export async function boot(client: Desktop) {
         const model = latest && models.find(m => m.id === (selection?.id ?? latest.modelId) &&
           m.provider === (selection?.provider ?? latest.provider));
         const permission = entries.findLast(e => e.recording?.permission)?.recording?.permission;
-        change(id, { turns: historyTurns(entries), draft: { ...draft,
+        const coldPlan = entries.findLast(e => e.plan)?.plan;
+        change(id, { turns: historyTurns(entries), ...(coldPlan && !current.plan && { plan: coldPlan }), draft: { ...draft,
           model: draft.model ?? (latest ? model : models[0]),
           choices: { ...choicesFromHistory(entries), ...draft.choices },
           permission: permission && chat.draft.permission === draft.permission ? permission : draft.permission,
@@ -355,6 +358,7 @@ export async function boot(client: Desktop) {
       },
       fork: branches.fork,
       forkSession: branches.forkSession,
+      ...plan,
     };
   });
   // 先订阅再查询；启动期间的推送比异步查询返回的快照更新。

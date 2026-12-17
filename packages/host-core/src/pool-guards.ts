@@ -68,6 +68,8 @@ export interface TabSlot {
   jobs?: SessionJobsSummary;
   /** 当前纪元独立的命名服务全量摘要。 */
   services?: SessionServicesSummary;
+  /** 是否处于计划模式或计划审阅未决态（阻止空闲休眠）。 */
+  planActive?: boolean;
 }
 
 /** UI 请求归属记录（F-UI-ORIGIN）。 */
@@ -183,6 +185,7 @@ export function getSleepBlocker(
   if (slot.startingPromise || slot.operations || slot.worker?.client.pendingCount) return "pending_command";
   if (slot.isStreaming) return "streaming";
   if (slot.ephemeral && slot.hasMemoryContent) return "memory_content";
+  if (slot.planActive) return "plan_active";
   if (guards.hasPendingUi(slot.tabId)) return "pending_ui";
   if (requireS15) return jobsBlocker(slot.jobs) ?? servicesBlocker(slot.services);
   // 只对纯 M1 握手启用旧休眠策略，不能向混配 Worker 无条件发送 shutdown。
@@ -222,6 +225,7 @@ export function applySummaries(
 export function applySessionState(slot: TabSlot, state: SessionStateSnapshot): void {
   slot.sessionInstanceId = state.sessionInstanceId ?? null;
   slot.isStreaming = state.isStreaming;
+  slot.planActive = state.plan !== undefined && state.plan.status !== "inactive";
   applySummaries(slot, { jobs: state.jobs, services: state.services });
 }
 
@@ -247,6 +251,10 @@ export function recordWorkerEvent(slot: TabSlot, event: EventBody, guards: PoolC
     if (event.settlement) slot.previewAnchor = event.settlement.anchorId;
     slot.isStreaming = false;
     guards.clearTabUiOrigins(slot.tabId);
+  } else if (event.type === "plan_state") {
+    slot.planActive = event.plan !== undefined && event.plan.status !== "inactive";
+  } else if (event.type === "plan_review_requested") {
+    slot.planActive = true;
   }
 }
 

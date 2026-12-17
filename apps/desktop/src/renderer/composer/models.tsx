@@ -1,6 +1,7 @@
 /** 同一模型浮层切换等级与列表，调档状态按真实提供商及模型标识隔离。 */
 import { Asterisk, Box, Check, ChevronLeft, ChevronRight, Sparkle } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
+import type { PlanModeSnapshot } from '@omp-bot/protocol';
 import type { ModelSummary } from '../model';
 import { modelKey, selectedOptions, type Choices } from '../model-options';
 import { ModelControls, modelDetail } from './model-controls';
@@ -19,10 +20,11 @@ interface ModelPickerProps {
   /** 已选择或默认的真实模型。 */ model?: ModelSummary;
   /** 当前草稿保存的模型选择。 */ choices: Choices;
   /** 输入器的弹层状态。 */ menus: Menus;
+  /** 若当前运行在 @plan 临时模型上，展示轻量标识。 */ plan?: PlanModeSnapshot;
 }
 
 /** 先进入等级设置，由当前模型一行进入同锚点的模型目录。 */
-export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
+export function ModelPicker({ model, choices, menus, plan }: ModelPickerProps) {
   const models = useWorkbench((state) => state.models);
   const loading = useWorkbench(state => state.loadingModels && !state.models.length);
   const placeholder = loading ? '正在读取模型' : models.length ? '请重新选择模型' : '无可用模型';
@@ -32,6 +34,11 @@ export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
   const id = model && modelKey(model);
   const options = model ? selectedOptions(model, choices) : {};
   const detail = model && modelDetail(model, options);
+  const tempPlanModel = plan?.planModelActive && plan.planModel ? plan.planModel : undefined;
+  const triggerLabel = tempPlanModel ? (tempPlanModel.modelName || tempPlanModel.modelId) : (model?.name ?? placeholder);
+  const triggerHint = tempPlanModel
+    ? `计划模式临时使用 @plan · ${tempPlanModel.provider}/${tempPlanModel.modelId}（退出或执行后自动还原原模型）`
+    : (model ? `${model.provider} · ${model.name}` : placeholder);
   useLayoutEffect(() => {
     if (!list && focusCurrent.current) {
       focusCurrent.current = false;
@@ -42,13 +49,13 @@ export function ModelPicker({ model, choices, menus }: ModelPickerProps) {
     focusCurrent.current = true;
     showList(false);
   };
-  return <Picker id="modelTrigger" label="选择模型与思考等级" hint={model ? `${model.provider} · ${model.name}` : placeholder}
+  return <Picker id="modelTrigger" label="选择模型与思考等级" hint={triggerHint}
     triggerProps={{ disabled: loading }}
     kind="models" menus={menus} className={list ? 'is-list' : undefined} onOpen={() => showList(false)}
     onEscape={(event) => { if (list) { event.preventDefault(); back(); } }}
     trigger={<>
-      {model && <Mark model={model} />}<span className="cp-label">{model?.name ?? placeholder}</span>
-      {detail && <span className="cp-detail">{detail}</span>}<Down />
+      {model && <Mark model={model} />}<span className="cp-label">{triggerLabel}</span>
+      {tempPlanModel ? <span className="cp-model-plan-tag">计划</span> : detail && <span className="cp-detail">{detail}</span>}<Down />
     </>}>
     {close => <>{list ? <ModelList models={models} current={id} back={back} choose={(next) => {
       useWorkbench.getState().chooseModel(next);

@@ -5,10 +5,12 @@ import type { GitDiffScope, GitFileDiffDetail, GitReviewSummary } from './git-re
 export type { GitDiffFileItem, GitDiffScope, GitFileDiffDetail, GitFileStatus, GitReviewSummary, GitStagingState } from './git-review';
 import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
-  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, ProviderApi, ProviderScope,
-  HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionCloneBranchParams,
-  SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
-  SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody, WorktreeRequest, WorktreeResult,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, PlanModeSnapshot,
+  ProviderApi, ProviderScope, HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult,
+  SessionCloneBranchParams, SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
+  SessionInitParams, SessionPlanEnterParams, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult,
+  SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams, SessionPlanUpdateDraftResult,
+  SessionPromptParams, SessionStateSnapshot, UiResponseBody, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
@@ -213,6 +215,19 @@ export interface Desktop {
     controlSubagent(id: string, epoch: number, command: SubagentCommand): Promise<boolean>;
     /** 在不中断当前流式运行的前提下，从指定已完成历史节点克隆独立分支。 */
     cloneBranch(id: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult>;
+    /** 进入只读计划模式并按需临时切换 @plan 模型。 */
+    planEnter(id: string, params?: SessionPlanEnterParams): Promise<PlanModeSnapshot>;
+    /** 退出计划模式并还原进入前的工具集与模型。 */
+    planExit(id: string): Promise<PlanModeSnapshot>;
+    /** 实时写回当前会话的 local:// 计划草案。 */
+    planUpdateDraft(id: string, params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult>;
+    /** 结算当前计划审阅决策（compact / execute / keep / refine）。 */
+    planReviewResolve(id: string, params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult>;
+    /** 另存当前计划文件；pickPath 为真时弹出系统保存框（取消返回 null）。 */
+    planSave(id: string, params?: SessionPlanSaveParams & {
+      /** 是否通过系统保存框选择导出路径。 */ pickPath?: boolean;
+      /** 系统保存框默认建议文件名。 */ suggestedName?: string;
+    }): Promise<SessionPlanSaveResult | null>;
     /** 按原生对应界面获取作业，不传任意查询或生成参数。 */
     listSessionJobs(id: string, display?: 'overview' | 'full'): Promise<SessionJobsListResult>;
     /** 非消费式输出检查。 */ inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;

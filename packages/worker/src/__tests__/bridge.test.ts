@@ -49,6 +49,11 @@ function createMockController(): SdkSessionController {
     async listProjectServices() { return { status: "inactive", items: [] }; },
     async stopProjectService() { return { outcome: "inactive" }; },
     async cloneBranch() { return { sessionPath: "mock-branch.jsonl", sessionId: "mock-branch-1", title: "分支" }; },
+    async planEnter() { return { status: "planning" }; },
+    async planExit() { return { status: "inactive" }; },
+    async planUpdateDraft() { return { planFilePath: "local://PLAN.md", bytes: 0 }; },
+    async planReviewResolve() { return { accepted: false, plan: { status: "inactive" }, dispatched: false }; },
+    async planSave() { return { savedPath: "PLAN.md", bytes: 0 }; },
     getState() {
       return state;
     },
