@@ -8,7 +8,8 @@ import type {
   ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, ProviderApi, ProviderScope,
   HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionCloneBranchParams,
   SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
-  SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody, WorktreeRequest, WorktreeResult,
+  SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody, UsageOverviewSnapshot, UsageStatsRange,
+  UsageTodaySummary, UsageWrappedSnapshot, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
@@ -97,6 +98,8 @@ export interface Preferences {
   defaultModel?: Pick<ModelSummary, 'provider' | 'id'>;
   /** 底栏取消勾选的供应商，不保存账号或额度。 */
   hiddenUsageProviders?: string[];
+  /** 是否在底部状态栏隐藏「今日 Token」轻入口。 */
+  hideTodayToken?: boolean;
   /** 按会话文件路径保存别名。 */
   titles: Record<string, string>;
   /** 置顶的会话路径。 */
@@ -236,6 +239,12 @@ export interface Desktop {
     /** 新增或更新供应商并刷新冷态模型目录。 */ save(input: SaveProviderInput): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
     /** 删除指定供应商并刷新冷态模型目录。 */ remove(id: string): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
     /** 测试连接并从上游拉取可用模型列表。 */ fetchModels(input: FetchProviderModelsInput): Promise<DiscoveredProviderModel[]>;
+  };
+  /** 本地会话用量统计、53 周热力图与年度回顾（与 omp 终端共享 ~/.omp/stats.db）。 */
+  usageStats: {
+    /** 查询指定时间范围的总览、时间序列、热力图与模型/项目明细。 */ overview(range: UsageStatsRange, sync?: boolean): Promise<UsageOverviewSnapshot>;
+    /** 查询指定年份的年度回顾（对齐 omp /wrapped）。 */ wrapped(year?: number, sync?: boolean): Promise<UsageWrappedSnapshot>;
+    /** 查询今日轻量汇总（用于底部状态栏常驻显示）。 */ today(sync?: boolean): Promise<UsageTodaySummary>;
   };
 }
 

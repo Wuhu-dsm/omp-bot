@@ -11,6 +11,7 @@ import { desktopAgentDir, ProviderService } from "./adapter/provider-service.ts"
 import { readProviderUsage } from "./adapter/provider-usage.ts";
 import { runAgentSettingsCli } from "./adapter/agent-settings-cli.ts";
 import { runInputClipboardCli } from "./adapter/input-clipboard-cli.ts";
+import { runUsageStatsCli } from "./adapter/usage-stats-cli.ts";
 import { runWorktreeCli } from "./adapter/worktree-cli.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
 import { WorkerPipeServer } from "./bridge/pipe-server.ts";
@@ -85,6 +86,10 @@ async function main(): Promise<void> {
   }
   if (process.argv[2] === "--agent-settings" && process.argv.length === 4) {
     await runAgentSettingsCli(path.resolve(process.argv[3]!));
+    return;
+  }
+  if (process.argv[2] === "--usage-stats" && process.argv.length === 4) {
+    await runUsageStatsCli(path.resolve(process.argv[3]!));
     return;
   }
   if (process.argv[2] === "--model-catalog" && process.argv.length === 4) {

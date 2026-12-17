@@ -1,7 +1,7 @@
 /** 全局底栏的原生额度，与单轮消耗、上下文窗口统计分开。 */
 import type { ProviderScope, ProviderUsage } from '@omp-bot/protocol';
-import { ArrowUpDown, Check, RefreshCw, SlidersHorizontal, TriangleAlert } from 'lucide-react';
-import { useMemo, useState, type RefObject } from 'react';
+import { ArrowUpDown, BarChart3, Check, RefreshCw, SlidersHorizontal, TriangleAlert } from 'lucide-react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { LoadingState } from '../components/ui';
 import { ProviderAvatar } from '../panels/provider-avatar';
@@ -9,8 +9,11 @@ import { providerScope } from '../provider-scope';
 import { useWorkbench } from '../store';
 import { reading, tightest } from './amounts';
 import { UsageList } from './list';
+import { publishSharedQuota } from './shared-quota';
 import { useUsage } from './use-usage';
 import './usage.css';
+
+export { TodayTokenBar } from './today-token';
 
 interface BarProps {
   /** 允许从底栏任意位置右键打开选择菜单。 */ choices: RefObject<HTMLDivElement | null>;
@@ -28,7 +31,11 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
   const { rows, busy, refreshing, failed, refresh } = useUsage(scope);
   const providersApi = useWorkbench(s => s.client.providers);
   const hidden = useWorkbench(s => s.prefs.hiddenUsageProviders ?? allVisible);
+  const hideTodayToken = useWorkbench(s => Boolean(s.prefs.hideTodayToken));
   const prefer = useWorkbench(s => s.prefer);
+  useEffect(() => {
+    publishSharedQuota({ rows, busy, refreshing, failed, refresh });
+  }, [rows, busy, refreshing, failed, refresh]);
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(false);
   const [detailed, setDetailed] = useState(false);
@@ -107,6 +114,11 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
           ? <LoadingState variant="compact" label="正在查询…" />
           : <><RefreshCw size={14} />{failed ? '重试查询使用量' : '查询供应商使用量'}</>}
       </button>}
+      <button type="button" role="checkbox" aria-checked={!hideTodayToken}
+        onClick={() => prefer({ hideTodayToken: !hideTodayToken })}>
+        <Check size={15} /><BarChart3 size={14} />
+        <span>今日 Token 用量</span>
+      </button>
     </div>
   </>;
 }

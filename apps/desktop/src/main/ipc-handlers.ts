@@ -20,6 +20,7 @@ import { installPages } from './preview-pages';
 import { sampleResources } from './resources';
 import { readGitFileDiff, readGitReviewSummary } from './git-review';
 import { createSessionNotices } from './session-notices';
+import { createUsageStats } from './usage-stats';
 import type { WindowLifecycle } from './window-lifecycle';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
@@ -96,6 +97,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   }
   const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace, nativesDir);
   const inputs = createInputs(win, resolveWorkspace, workerExecutable, agentDir);
+  const usageStats = createUsageStats(workerExecutable, agentDir);
   const worktrees = worktreeBridge({
     dataDir: app.getPath('userData'), host, directories, sessions, checkedDirectory, prefs, moveDraft: inputs.moveDraft,
     run: (cwd, request) => runWorktree(win, workerExecutable, agentDir, cwd, request),
@@ -131,6 +133,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
           clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
         }
+        if (typeof patch.hideTodayToken === 'boolean') clean.hideTodayToken = patch.hideTodayToken;
         for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
           if (key in patch) Object.assign(clean, { [key]: patch[key] });
         }
@@ -309,6 +312,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       },
       fetchModels: async input => fetchProviderModels(agentDir, input),
     },
+    usageStats,
   };
   for (const [group, methods] of Object.entries(actions)) {
     for (const [name, invoke] of Object.entries(methods)) {

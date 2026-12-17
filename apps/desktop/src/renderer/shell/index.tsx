@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Moon, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { Resources } from '../panels';
-import { ProviderUsageBar } from '../usage';
+import { ProviderUsageBar, TodayTokenBar } from '../usage';
 import { useWorkbench } from '../store';
 import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
@@ -31,7 +31,7 @@ function newChat(target?: Project) {
   requestAnimationFrame(() => document.getElementById('welcomeInput')?.focus({ preventScroll: true }));
 }
 
-function show(panel: 'search' | 'general' | 'sendKey' | 'agents' | 'models') {
+function show(panel: 'search' | 'general' | 'sendKey' | 'agents' | 'models' | 'usageStats') {
   dismissNarrowSidebar();
   useWorkbench.getState().show(panel);
 }
@@ -97,7 +97,7 @@ function Statusbar() {
     event.preventDefault();
     choices.current.showPopover();
   }}>
-    <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} />
+    <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} /><TodayTokenBar onOpen={() => show('usageStats')} />
       {warming && <span className="m2-sb-warming" data-sb-warming="" role="status">保活上下文缓存</span>}
     </div>
     <div className="m2-sb-right">

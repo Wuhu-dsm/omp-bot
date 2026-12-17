@@ -1,5 +1,5 @@
 /** 设置目录供面板导航、面板内搜索和全局搜索共同消费。 */
-import { Boxes, Keyboard, KeyRound, Moon, Send, Sun } from 'lucide-react';
+import { BarChart3, Boxes, Keyboard, KeyRound, Moon, Send, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Preferences, Setting } from '../model';
 import { computerAccess, computerSetting, computerTakeover, takeoverOptions } from './computer-settings/options';
@@ -20,6 +20,8 @@ export const directorySettings = {
   modelCatalog: { title: '模型', summary: '查找模型、刷新目录或管理扩展插件。',
     keywords: ['模型目录', '图片', '语音', '向量', '扩展插件', 'model'], icon: Boxes },
   computer: { ...computerSetting, keywords: [...computerSearchFields.computerAccess, ...computerSearchFields.computerTakeover] },
+  usageStats: { title: '用量统计', summary: '查看近期 Token 消耗、每日热力图、账号配额与年度回顾。',
+    keywords: ['用量', '统计', 'token', '热力图', '费用', '趋势', '年度回顾', 'wrapped', '配额', '缓存'], icon: BarChart3 },
 } as const;
 
 type Choice<V> = {
@@ -60,7 +62,7 @@ export const bindings = {
   dismiss: { label: '关闭弹窗', keys: 'Esc' },
 };
 
-type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | 'providers' | 'modelCatalog' | keyof typeof computerSearchFields;
+type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | 'providers' | 'modelCatalog' | 'usageStats' | keyof typeof computerSearchFields;
 export interface SettingsGroup {
   /** 分组名称。 */ label: string;
   /** 渲染顺序及设置条目标识。 */ items: readonly SettingItem[];
@@ -90,6 +92,7 @@ export const settingsPages: Record<SettingsPage, Page> = {
     { label: '对话', items: ['sendKey', 'newline'] },
     { label: '工作台', items: ['search', 'sidebar', 'settings', 'find', 'dismiss'] },
   ] },
+  usageStats: { ...directorySettings.usageStats, groups: [{ label: directorySettings.usageStats.title, items: ['usageStats'] }] },
 };
 
 /** 分类链接进入对应页面，偏好链接在常规页定位选中项。 */
@@ -106,7 +109,7 @@ export function findSettings(query: string): SettingsGroup[] {
       for (const item of group.items) {
         if (seen.has(item) || item === 'allKeys') continue;
         const fields = [page.title, group.label];
-        if (item === 'providers' || item === 'modelCatalog') fields.push(directorySettings[item].summary, ...directorySettings[item].keywords);
+        if (item === 'providers' || item === 'modelCatalog' || item === 'usageStats') fields.push(directorySettings[item].summary, ...directorySettings[item].keywords);
         else if (item === 'computerAccess' || item === 'computerTakeover') fields.push(...computerSearchFields[item]);
         else if (item === 'preview') fields.push('工作台预览');
         else if (item === 'theme' || item === 'mode' || item === 'sendKey') {

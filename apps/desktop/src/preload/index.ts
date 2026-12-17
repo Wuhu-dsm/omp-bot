@@ -149,5 +149,10 @@ const desktop: Desktop = {
     remove: id => call('customProviders:remove', id),
     fetchModels: input => call('customProviders:fetchModels', input),
   },
+  usageStats: {
+    overview: (range, sync) => call('usageStats:overview', range, sync),
+    wrapped: (year, sync) => call('usageStats:wrapped', year, sync),
+    today: sync => call('usageStats:today', sync),
+  },
 };
 contextBridge.exposeInMainWorld('ompDesktop', desktop);
