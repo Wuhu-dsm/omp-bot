@@ -17,7 +17,7 @@ window.toolRows = (() => {
     const suffix = file.directory ? '' : file.suffix || `的第 ${ranges.map(([a,b]) => a === b ? a : a + '–' + b).join('、')} 行`;
     const title = file.path + (file.note ? ' · ' + file.note : '');
     row.innerHTML = `<div class="tool-file-row"><button class="tool-file tool-read" title="${escape(title)}">
-      ${mark}<span class="tool-verb"></span><span class="tool-name">${escape(file.short || info.name)}</span>
+      <span class="tool-verb"></span>${mark}<span class="tool-name">${escape(file.short || info.name)}</span>
       <span class="tool-range"></span></button>${activity}</div>`;
     const target = row.querySelector('button');
     target.dataset.source = file.directory ? 'directory' : file.web ? 'web' : 'file';

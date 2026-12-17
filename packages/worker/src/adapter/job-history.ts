@@ -25,7 +25,7 @@ export function reportedExit(job: AsyncJob, reported?: number): number | undefin
     return typeof code === "number" && Number.isFinite(code) ? code : undefined;
   }
   if (job.origin !== "shellChild" || job.status !== "failed") return;
-  // 19.6.1 只把 Shell 派生作业的非零退出码写入控制器状态首行。
+  // 锁定版 OMP（已核对至 19.7.1）只把 Shell 派生作业的非零退出码写入控制器状态首行。
   const code = /^exit (-?\d+)(?:\n\n|$)/.exec(job.errorText ?? "");
   return code ? Number(code[1]) : undefined;
 }

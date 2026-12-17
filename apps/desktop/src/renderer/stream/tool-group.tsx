@@ -16,6 +16,7 @@ export interface TurnViewState {
   /** 上翻检查时保留组内阅读位置；贴底时不用记。 */ offsets: Map<string, number>;
   /** 仅记住手动展开的思考段标识，不保留文字。 */ openThoughtKey?: string;
   /** 显式修改的工具详情展开状态。 */ disclosures: Map<string, boolean>;
+  /** 本轮底部改动卡手动设置的展开状态，跨虚拟行卸载和会话切换保留。 */ diffOpen?: boolean;
   /** 本窗口内曾经实时渲染，保留 Markdown 的增量节点结构。 */ live: boolean;
 }
 

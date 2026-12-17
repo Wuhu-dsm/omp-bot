@@ -89,7 +89,7 @@ export class ComputerPolicy {
     this.bind(session);
     // 只有启停或正在开放时切换接管才会改变原生声明。
     if (previous.enabled || value.enabled) {
-      await Promise.all([this.#revocation, session.refreshBaseSystemPrompt(() => !gate.signal.aborted)]);
+      await Promise.all([this.#revocation, session.proposeHeadRefresh(() => !gate.signal.aborted)]);
     }
   }
 

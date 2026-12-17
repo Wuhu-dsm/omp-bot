@@ -59,6 +59,24 @@ async function inspect({ page, shot, app }, cold) {
   assert.match(await buttons.nth(4).innerText(), /浏览了目录/);
   assert.match(await buttons.nth(7).innerText(), /第 2–4、70–72 行/);
   assert.match(await buttons.nth(8).innerText(), /批量读取.*共 2 个目标/s);
+  assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(button => Array.from(button.children, el => {
+    if (el.tagName.toLowerCase() === 'svg') return 'icon';
+    if (el.classList.contains('tool-verb')) return 'verb';
+    if (el.classList.contains('tool-name')) return 'name';
+    if (el.classList.contains('tool-range')) return 'range';
+    return el.tagName.toLowerCase();
+  }))), [
+    ['verb', 'icon', 'name', 'range'],
+    ['verb', 'icon', 'name', 'range'],
+    ['verb', 'icon', 'name', 'range'],
+    ['verb', 'icon', 'name', 'range'],
+    ['verb', 'icon', 'name'],
+    ['verb', 'icon', 'name', 'range'],
+    ['verb', 'icon', 'name', 'range'],
+    ['verb', 'icon', 'name', 'range'],
+    ['icon', 'verb', 'range'],
+    ['verb', 'icon', 'name', 'range'],
+  ], '有目标名时图标应紧贴文件名前方，批量读取保留图标在动作前');
   assert.doesNotMatch(await turn.locator('.mixed-group').innerText(), /超出快照上限|仅摘要/);
   const panel = page.getByRole('complementary', { name: '文件预览' });
   const image = panel.getByRole('img', { name: picture });
@@ -221,6 +239,12 @@ async function inspectFailure(page) {
   const button = turn.locator(readButton);
   await button.waitFor();
   assert.match(await button.innerText(), /读取.*失败/s);
+  assert.deepEqual(await button.evaluate(node => Array.from(node.children, el =>
+    el.tagName.toLowerCase() === 'svg' ? 'icon'
+      : el.classList.contains('tool-verb') ? 'verb'
+        : el.classList.contains('tool-name') ? 'name'
+          : el.classList.contains('tool-range') ? 'range' : el.tagName.toLowerCase())),
+  ['verb', 'icon', 'name', 'range'], '有目标名的失败读取行同样将图标放在目标名称前');
   await button.click();
   const panel = page.getByRole('complementary', { name: '文件预览' });
   await panel.getByText('读取失败', { exact: true }).waitFor();

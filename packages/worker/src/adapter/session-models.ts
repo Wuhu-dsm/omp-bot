@@ -127,7 +127,6 @@ export class SessionModels {
     if (this.rebind) {
       for (const state of session.providerSessionState.values()) state.close();
       session.providerSessionState.clear();
-      session.agent.appendOnlyContext?.invalidateForModelChange();
     }
     if (switched) await session.setModel(model);
     else if (this.rebind) session.agent.setModel(model);

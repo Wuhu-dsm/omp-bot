@@ -1,4 +1,4 @@
-/** 以 SDK 19.6.1 的实际 details 形状验证结果分类与目标脱敏。 */
+/** 以锁定版 OMP（19.7.1）的实际 details 形状验证结果分类与目标脱敏。 */
 import { describe, expect, it } from 'bun:test';
 import { classifyRead, cleanReadText, readRequest } from '../adapter/read-routes';
 
@@ -53,6 +53,19 @@ describe('Read 来源身份', () => {
     expect(result('local:/items.json?q=private', { ...physical('/temp/other'),
       meta: { source: { type: 'internal', value: 'local://items.json?q=private' } } }))
       .toMatchObject({ source: 'local', target: 'local://items.json', result: 'filter' });
+    // 19.7.1 #23187：git://show 与可定位内部协议同样支持 ?q= JSON 选择器；非 show 或含私有查询键不误判。
+    expect(result('git://show/HEAD:package.json?q=.version', {
+      meta: { source: { type: 'internal', value: 'git://show/HEAD:package.json?q=.version' } },
+    })).toMatchObject({ source: 'git', target: 'git://show/HEAD:package.json', result: 'filter' });
+    expect(result('skill://demo/data.json?q=.name', {
+      meta: { source: { type: 'internal', value: 'skill://demo/data.json?q=.name' } },
+    })).toMatchObject({ source: 'skill', target: 'skill://demo/data.json', result: 'filter' });
+    expect(result('git://log?q=foo', {
+      meta: { source: { type: 'internal', value: 'git://log?q=foo' } },
+    })).toMatchObject({ source: 'git', target: 'git://log', result: 'resource' });
+    expect(result('git://show/HEAD:package.json?q=.version&other=1', {
+      meta: { source: { type: 'internal', value: 'git://show/HEAD:package.json?q=.version&other=1' } },
+    })).toMatchObject({ source: 'git', target: 'git://show/HEAD:package.json', result: 'resource' });
   });
 });
 

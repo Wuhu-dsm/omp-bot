@@ -17,12 +17,13 @@ export function isComputerPreferences(input: unknown): input is ComputerPreferen
 export interface ComputerActivity {
   /** 宿主给此条活动分配的同次调用内序号。 */ id: number;
   /** 原生操作类别；审批开始时可能还未进入实际调用。 */
-  action: 'request' | 'capabilities' | 'inspect' | 'screenshot' | 'input' | 'run' | 'act' | 'dry-run' | 'expect' | 'close' | 'control';
+  action: 'request' | 'capabilities' | 'inspect' | 'screenshot' | 'input' | 'run' | 'act' | 'dry-run' | 'expect' | 'close' | 'control' | 'canvas' | 'audio';
   /** 已观察到的调用或审批状态；未回报终态不视为完成。 */
   status: 'running' | 'awaiting' | 'approved' | 'complete' | 'denied' | 'stopped' | 'failed' | 'unavailable' | 'incomplete';
   /** 此活动首次出现的真实时间戳。 */ started: number;
   /** 实际终态时间戳。 */ ended?: number;
-  /** 桌面操作审批或原生前台接管确认。 */ confirmation?: 'approval' | 'takeover';
+  /** 桌面操作审批或原生敏感确认类别（前台接管、精确/连续截屏、手势、粘贴、远端视图、系统音频或兜底确认）。 */
+  confirmation?: 'approval' | 'takeover' | 'capture' | 'frames' | 'gesture' | 'paste' | 'viewer' | 'audio' | 'consent';
   /** 平台原生能力给出的三个支持位，不是桌面应用的授权判断。 */
   capabilities?: {
     /** 能否捕获画面。 */ capture: boolean;

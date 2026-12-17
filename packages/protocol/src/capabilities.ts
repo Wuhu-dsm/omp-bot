@@ -3,6 +3,9 @@
 /** 当前协议冻结的桌面工具准入策略版本标识。 */
 export const DESKTOP_POLICY_VERSION = "m2-s1.5.v1";
 
+/** 当前交付清单精确锁定的 @oh-my-pi/* SDK 版本号（升级工具与宿主握手共用单一真相源）。 */
+export const LOCKED_OMP_VERSION = "19.7.1";
+
 /** 独立协商的改发能力；旧内核不会识别编辑目标，不能按普通提示词投递。 */
 export const PROMPT_EDIT_CAPABILITY = "session.prompt.edit";
 

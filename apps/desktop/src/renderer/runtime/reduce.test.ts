@@ -361,3 +361,53 @@ test('冷历史同一次提问的多次模型回复属于同一轮且原文缩�
     ['再发一次', []],
   ]);
 });
+
+test('无后续工具调用的正文结束后立即允许展示改动卡，后台唤醒后先收起再更新', () => {
+  const withTool = reduceEvents(first, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_delta', delta: '先修改文件' },
+    { type: 'message_end', role: 'assistant', payload: { text: '先修改文件', toolUse: true } },
+    { type: 'tool_start', toolCallId: 'w1', toolName: 'edit', payload: { path: 'a.ts' } },
+    { type: 'tool_end', toolCallId: 'w1', toolName: 'edit', payload: { snapshot: { path: '/p/a.ts', before: '1\n', text: '2\n' } } },
+    { type: 'turn_end' },
+  ], 150);
+  expect(withTool.diffReady).toBeUndefined();
+
+  // 后台任务仍在运行（尚未收到 agent_end），但模型已输出无工具调用的最终正文。
+  const paused = reduceEvents(withTool, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_delta', delta: '已改完 a.ts，后台测试运行中。' },
+    { type: 'message_end', role: 'assistant', payload: { text: '已改完 a.ts，后台测试运行中。', toolUse: false } },
+    { type: 'turn_end' },
+  ], 200);
+  expect(paused.ended).toBeUndefined();
+  expect(paused.diffReady).toBe(true);
+
+  // 后台任务唤醒模型继续推理时，在收到 turn_start 等待首字阶段即先暂收起改动卡，直到新一轮正文无工具调用结束。
+  const waking = reduceEvents(paused, [{ type: 'turn_start' }], 250);
+  expect(waking.diffReady).toBeUndefined();
+  const resumed = reduceEvents(waking, [{ type: 'message_start', role: 'assistant' }], 260);
+  expect(resumed.diffReady).toBeUndefined();
+
+  const updated = reduceEvents(resumed, [
+    { type: 'message_delta', delta: '后台任务通过，全部完成。' },
+    { type: 'message_end', role: 'assistant', payload: { text: '后台任务通过，全部完成。', toolUse: false } },
+  ], 300);
+  expect(updated.diffReady).toBe(true);
+
+  const settled = reduceEvents(updated, [{ type: 'agent_end' }], 340);
+  expect(settled.ended).toBe(340);
+  expect(settled.diffReady).toBeUndefined();
+
+  // 仅空白正文或报错结束不得提前触发改动卡。
+  const empty = reduceEvents(withTool, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_end', role: 'assistant', payload: { text: '   ', toolUse: false } },
+  ], 360);
+  expect(empty.diffReady).toBeUndefined();
+  const errored = reduceEvents(withTool, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_end', role: 'assistant', payload: { text: '失败说明', toolUse: false, error: '请求失败' } },
+  ], 380);
+  expect(errored.diffReady).toBeUndefined();
+});

@@ -1,4 +1,4 @@
-/** 锁定 OMP 19.6.1 的内置目录；别名和原生仅终端标记由 Worker 适配层的真实注册表测试校验。 */
+/** 锁定 OMP 19.7.1 的内置目录；别名和原生仅终端标记由 Worker 适配层的真实注册表测试校验。 */
 const entries = [
   ['security', '查看安全审查'],
   ['settings', '打开设置', 1],
@@ -41,6 +41,7 @@ const entries = [
   ['session', '查看会话概览'],
   ['jobs', '查看后台活动'],
   ['usage', '查看供应商使用量'],
+  ['wrapped', '查看年度使用回顾', 1],
   ['stats', '打开本地统计面板'],
   ['perf', '查看性能统计'],
   ['changelog', '查看更新记录'],
@@ -65,6 +66,7 @@ const entries = [
   ['clear', '清空当前上下文', 1],
   ['delete', '删除当前会话', 1],
   ['compact', '压缩当前上下文'],
+  ['reload', '重新加载配置与扩展', 0, 'refresh'],
   ['shake', '移除上下文中的大块内容'],
   ['handoff', '创建继续工作的交接摘要'],
   ['resume', '查找并打开历史会话', 1],
@@ -87,7 +89,6 @@ const entries = [
   ['restart', '重启应用', 1],
   ['marketplace', '管理扩展市场'],
   ['plugins', '管理插件', 0, 'plugin'],
-  ['reload-plugins', '重新加载插件'],
   ['skills', '管理技能', 1],
   ['force', '强制修改本轮的发送方式', 0, 'force:'],
   ['live', '切换实时视图', 1],

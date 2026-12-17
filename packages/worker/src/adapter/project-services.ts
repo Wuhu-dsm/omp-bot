@@ -2,9 +2,9 @@
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { canonicalProjectDir, probeDaemon } from "@oh-my-pi/pi-coding-agent/daemon/client";
 import { projectScope, type DaemonClient, type UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import { SessionServiceLeases } from "@oh-my-pi/pi-coding-agent/launch/services";
 import { cfgLaunchEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import type { ServiceDirectory, ServiceItem, ServiceStopResult } from "@omp-bot/protocol";
+import { SessionServiceLeases } from "./service-leases.ts";
 
 interface StopAuthorization {
   /** 只保存会影响授权的已展示事实，不持有返回给调用方的对象。 */

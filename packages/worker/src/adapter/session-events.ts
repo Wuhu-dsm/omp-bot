@@ -167,6 +167,10 @@ export class SessionEvents {
               ...(typeof duration === "number" && Number.isFinite(duration) && duration > 0 && { durationMs: duration }),
               cost: Number.isFinite(usage.cost?.total) ? usage.cost.total : undefined };
           }
+          const hasToolCalls = stopReason === "toolUse"
+            || (Array.isArray(message.content) && message.content.some(item => item?.type === "toolCall"));
+          if (hasToolCalls) payload.toolUse = true;
+          else if (stopReason === "stop" || stopReason === "length") payload.toolUse = false;
           if (stopReason === "error") payload.error = assistantError(errorMessage, sanitize);
         }
         return { type: "message_end", role: message.role, payload };

@@ -1,6 +1,6 @@
 # 桌面端技术架构定型与 v1 迭代路线图
 
-> **当前进度**：M1 控制面已验收；M2-S1 原型与交互 9/9 通过，正式桌面交付按独立门禁验收。**M2-S1.5：SDK 原生能力对齐与工具准入** 已通过 [A–G 验收](m2-s1.5-delivery.md)。下一阶段 M2-S2 按当期原型与交互确认后再进入前端实现。
+> **当前进度**：Phase 1（M0 → M2-S2）已全部通过 Windows x64 验收并合入 `dev`（[M2-S1.5 A–G 验收](m2-s1.5-delivery.md)、[M2-S2 六项正式验收](m2-s2-delivery.md#windows-x64-正式验收)）。下一阶段为 Phase 2（M3），进入前端编码前仍按当期原型与交互确认放行。
 > **M2-S1.5**：[审计依据](../research/m2-s1.5-sdk-capability-audit.md) · [单元 A 实证与裁决](../research/m2-s1.5-unit-a-baseline-and-feasibility.md) · [技术规格](../specs/m2-s1.5-sdk-capabilities.md) · [执行顺序与进度](m2-s1.5-delivery.md)  
 > **前置调研依据**：[omp-rpc-ui-vs-tui-research-report.md](../research/omp-rpc-ui-vs-tui-research-report.md)（100% 外部源码实证：`can1357/oh-my-pi@5aef6af1`、`nornzach/oh-my-pi-gui@8797580d`、`the-snowpear/omp-studio@be472b3d`）
 
@@ -123,9 +123,9 @@ scripts/
 | **3. 隐性编译与运行时约束** | ① 构建机 `bun >= 1.4.4`（终端用户免装）；<br>② 必须 `external` 排外 3 项重依赖：`@huggingface/transformers`、`fastembed`、`onnxruntime-node`；<br>③ 注入 `PI_COMPILED="true"`、关闭 `autoloadDotenv/Bunfig/Tsconfig/PackageJson`、启动显式隔离 `PI_NATIVES_DIR`（防 Windows 静默复制 150 MB DLL 到 `~/.omp/natives/`）；<br>④ 按需兼容 `createLegacyPiVirtualModulePlugin`、`export-viewer` 与 `relay-extension` | 源自上游 `compile-binary.ts` 实证；若后期用到内嵌 Puppeteer 路径需核对上游根级 `patchedDependencies` |
 | **4. `~/.omp/` 磁盘数据契约** | `~/.omp/agent/sessions/**/*.jsonl(.gz)`、`config.yml`、`models.yml`、`agent.db`、`stats.db` | 配置/模型/MCP/Skills 读写走 Worker 调官方 API，不手写解析器；宿主冷读层仅读会话目录与建 FTS5 索引 |
 
-### 3.2 标准化 5 步 OMP 版本升级 SOP（后续规划）
+### 3.2 标准化 5 步 OMP 版本升级 SOP
 
-以下是目标流程。M2-S1.5 已交付能力差异检查和成对回滚验证；`scripts/upgrade-omp.ts` 与完整升版演练列入[后续规划](#后续规划升级自动化与长期稳定性)。
+以下流程已落地为 [`scripts/upgrade-omp.ts`](../../scripts/upgrade-omp.ts) 与 [`scripts/verify-omp-rollback.mjs`](../../scripts/verify-omp-rollback.mjs)（详见[升级自动化规格](../specs/omp-upgrade-automation.md)），并完成 `19.6.1 → 19.7.1` 真实小版本升级与成对回滚演练。
 
 1. **锁步提版与补丁收敛（5–10 分钟）**：运行 `scripts/upgrade-omp.ts` 批量将 12 个 `@oh-my-pi/*` 包及目标平台 `pi-natives` 升级至新稳定 Release 并执行 `bun install`；核查 `bun patch` 命中状态，**凡上游已原生合入的钩子直接删除对应补丁**。
 2. **`SdkAdapter` 单点类型与契约门禁（5 分钟）**：运行 `tsc --noEmit` + `SdkAdapter` 契约单测（覆盖会话/分支/压缩、Settings Schema、ModelRegistry、Plan/Vibe/Loop 原语、Approval/Ask/Form、Computer Use、MCP/Skills），所有上游签名变化收敛在单一目录修复。
@@ -182,7 +182,7 @@ flowchart LR
 |---|---|---|---|
 | M2-S1 工作台 | 九项交互已确认，正式端按原契约收口 | 主会话、基础工具、队列与审批、冷重开 | 可复现真实桌面基线，既有回归与本次增量分账 |
 | **M2-S1.5 SDK 能力对齐** | **已验收（7/7）** | 协议、Worker、宿主控制面，含后台执行、等待、命名服务保活、受控 Eval 扩展和作业管理接口；不新增前端 | [实施计划](m2-s1.5-delivery.md) A–G 全部通过，工具与权限差异可解释 |
-| M2-S2 专项交互 | 前置已通过，待当期原型与交互确认 | 子代理及模型角色、魔法关键词与彩虹流光、后台作业管理、Computer、专项卡、输入与工作树 | 当期原型逐项放行，真实桌面闭环和 Phase 1 门禁通过 |
+| **M2-S2 专项交互** | **已验收（6/6）** | 子代理及模型角色、魔法关键词与彩虹流光、后台作业管理、Computer、专项卡、输入与工作树 | [正式验收](m2-s2-delivery.md#windows-x64-正式验收) 84/84 通过，Phase 1 出口门禁达成 |
 
 ##### M2-S1 已确认范围
 
@@ -250,7 +250,7 @@ flowchart LR
 - **`WorkflowOrchestrator`（零内核修改）**：补齐 Plan Mode 全闭环（审阅/批注/批准压缩执行/打回/切换模型）、Vibe / Precise / Goal & Guided Goal / Loop、BTW / Tan / OMFG / Cleanse、Pause 全局暂停闸门、Schedule 定时提示、Python Eval 快捷输入 (`$`/`$$`)、热态 7 域 `@` Mention 与 Slash 动态参数补全；
 - **工作流专用模型**：复用 M2-S2 的角色配置，随工作流接入对应角色，优先支持 Plan 的 `@plan`。验收规划、批准执行和退出时的实际用模，确认规划模型不覆盖主会话与子代理的默认配置；
 - **极薄 TS `bun patch`（≤ 8 文件 / < 500 行 / 零 Rust）**：
-  1. `tools/context.ts` + `extensions/wrapper.ts` + `extensions/runner.ts`：`ToolUiFactory`、审批附 `toolCallId`、审批结果观察钩子；
+  1. `tools/context.ts` + `extensions/wrapper.ts` + `extensions/runner.ts`：`ToolUiFactory` 与审批结果观察钩子（注：OMP `19.7.1` `#22870` 已原生在审批请求携带 `toolCallId` 与 `parentToolCallId`，无需再为此打补丁；`#22962` 已抽出无原生依赖的 `session/btw-inject` 供 `/btw` 直接复用）；
   2. `extensions/wrapper.ts`：`observeNestedToolCalls` 嵌套子工具透视；
   3. `tools/bash-interactive.ts` + `tools/bash.ts`：注入 `headlessPtyRunner`，前端落地 **`xterm.js` 交互式命令行抽屉**（已确认需求）；
   4. `session/session-manager.ts` + `session/agent-session.ts`：非破坏性 `cloneBranch`、队列稳定 UUID、限额确认钩子；仅当零补丁实测仍有宿主策略缺口时，另评估 `backgroundLifecycle: "desktop"` 钩子，不视为现有 SDK 选项；
@@ -288,17 +288,15 @@ flowchart LR
 
 ### 后续规划：升级自动化与长期稳定性
 
-两项均未完成，M2 之后单独排期，保留现有差异检查、真实模型回归和进程回收测试。
-
-- **升级自动化**：实施第 3.2 节的锁步升级脚本，模拟一次 `@oh-my-pi/*` 小版本升级，计时覆盖补丁校验、能力差异检查、编译与实机冒烟，目标 **≤ 30 分钟**；另验配套回滚。现有同版检查不能替代升版演练。
-- **长期稳定性**：在 Windows x64 连续 3 天真实编码，记录崩溃、资源占用、空闲回收、唤醒续写和退出残留。短时压力测试不抵扣连续运行时间。
+- **升级自动化（已完成，2026-12-17）**：已按第 3.2 节交付 [`scripts/upgrade-omp.ts`](../../scripts/upgrade-omp.ts)、[`scripts/upgrade-omp-lib.ts`](../../scripts/upgrade-omp-lib.ts) 与 [`scripts/verify-omp-rollback.mjs`](../../scripts/verify-omp-rollback.mjs)（规格与验收见 [omp-upgrade-automation.md](../specs/omp-upgrade-automation.md)）；同步将私有 TS `bun patch` 从 `19.6.1` 的 **487 行 / 25 文件** 瘦身至 `19.7.1` 的 **311 行 / 23 文件（零 Rust，距 600 行红线余量 289 行）**；实测完成 `@oh-my-pi/*` `19.6.1 → 19.7.1` 真实升版演练（冷安装 438.7 s + 审计/契约/差异/编译/M0 冒烟 292.0 s，自动化全链路合计 **约 12.2 分钟 ≤ 30 分钟**）及 `19.6.1 ↔ 19.7.1` 双二进制成对回滚验证（错配报 `VERSION_MISMATCH`、跨版本冷读 0 Worker、会话文件零改动、后台作业零重放）。
+- **长期稳定性（未完成）**：在 Windows x64 连续 3 天真实编码，记录崩溃、资源占用、空闲回收、唤醒续写和退出残留。短时压力测试不抵扣连续运行时间。
 
 ## 5. 关键工程 SLO 与验收指标
 
 | 指标 | 目标值 | 验证方式 |
 |---|---|---|
-| OMP 常规升级闭环耗时 | Phase 2+ ≤ 2 小时；小版本演练另见[后续规划](#后续规划升级自动化与长期稳定性) | `upgrade-omp.ts` + `SdkAdapter` 契约单测 + 实机冒烟 |
-| `bun patch` 规模红线 | 增删合计 < 600 行、零 Rust；暂不以文件数量阻断（前文数量为历史边界或阶段估算） | [逐路径锁定](../specs/m2-s1.5-sdk-capabilities.md#m2-s2-同版升级门禁)必要 TS 原语、对应类型与入口；版本或未经审核的差异阻断 |
+| OMP 常规升级闭环耗时 | Phase 2+ ≤ 2 小时；小版本自动化演练目标 ≤ 30 分钟（`19.6.1 → 19.7.1` 实测约 12.2 分钟） | `upgrade-omp.ts` + `SdkAdapter` 契约单测 + 实机冒烟 |
+| `bun patch` 规模红线 | 增删合计 < 600 行、零 Rust（`19.7.1` 现状 311 行 / 23 文件，余量 289 行）；暂不以文件数量阻断 | [逐路径锁定](../specs/m2-s1.5-sdk-capabilities.md#m2-s2-同版升级门禁)必要 TS 原语、对应类型与入口；版本或未经审核的差异阻断 |
 | 冷态历史首屏与资源 | 0 活跃 Worker 进程，侧边栏 < 100 ms | `ColdReadService` + `deferStart` 压测 |
 | 活跃会话冷启速度 | 冷启握手 **~210 ms** + 离线 `session.init` **~300 ms**（全冷启 **~500 ms**，无需 `WarmSpare`） | Windows x64 实机基准 |
 | 多工作区并发隔离 | 0 跨项目 `skill://`/`rule://`/`cwd`/环境变量泄漏 | 双 `cwd` 并发集成测试 |

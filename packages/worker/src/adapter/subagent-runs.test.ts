@@ -12,6 +12,7 @@ import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { AgentRegistry, MAIN_AGENT_ID, type AgentRef, type AgentRegistryApi } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { DESKTOP_TURN, type RecordedTurn, type SubagentEvent } from "@omp-bot/protocol";
+import { DesktopSubagentPolicy } from "./subagent-dispatch.ts";
 import { SubagentRuns, subagentOrigin } from "./subagent-runs.ts";
 import { DesktopRecording } from "./desktop-history.ts";
 import { JobHistory } from "./job-history.ts";
@@ -381,7 +382,11 @@ it("真实 SDK 深度门禁以启动前的失败结算，不发起推理", async
     f.runs.begin();
     f.runs.observe({ type: "tool_execution_start", toolName: "eval", toolCallId: "real-eval", args: {} });
     const cannotLaunch = () => { throw new Error("深度门禁之后不应构建子会话"); };
-    subagentHosts.set(f.bus, { prepare: cannotLaunch, configure: cannotLaunch, bind: cannotLaunch });
+    const observer = new DesktopSubagentPolicy(process.cwd(), []);
+    subagentHosts.set(f.bus, {
+      prepare: cannotLaunch, configure: cannotLaunch, bind: cannotLaunch,
+      run: observer.run.bind(observer), outcome: observer.outcome.bind(observer),
+    });
     const settings = Settings.isolated({ task: { maxRecursionDepth: 0 } });
     const session = { settings, getSessionSpawns: () => true, getAgentId: () => f.root.id,
       getAgentSession: () => f.session, subagentEventBus: f.bus } as unknown as ToolSession;

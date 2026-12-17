@@ -1,4 +1,4 @@
-/** 仅适配 OMP 19.6.1 的图像、音频与视频附件管线。 */
+/** 适配锁定版 OMP（已核对至 19.7.1）的图像、音频与视频附件管线。 */
 import { constants } from 'node:fs';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';

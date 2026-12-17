@@ -11,6 +11,8 @@ import { segments, shortNames } from './groups';
 import { GeneratedImage } from './generated-image';
 import { UserMessage } from './user-message';
 import { InputRecords, ShellRecord } from './input-record';
+import { sessionReview } from '../review/review-data';
+import { TurnDiffCard } from './turn-diff-card';
 import { AgentMessage, AgentReceipt, BatchCard } from '../subagents/timeline';
 import { agentKey, turnCollaboration } from '../subagents/model';
 
@@ -74,6 +76,7 @@ function Receipt({ turn, hasText }: { /** 完整轮次与真用量。 */ turn: T
 
 interface Props {
   /** 所属会话。 */ chatId: string;
+  /** 会话工作目录，用于规范化相对文件路径。 */ cwd?: string;
   /** 数据层提供的整轮投影。 */ turn: Turn;
   /** 实时投影中有等待交互。 */ pending: boolean;
   /** 是否为时间线最新的一轮。 */ latest: boolean;
@@ -87,7 +90,7 @@ interface Props {
 
 /** 同一轮的正文、工具和结算共用原位时间线。 */
 export const TurnView = memo(function TurnView({
-  chatId, turn, pending, latest, memory, editable, editing, editReady, editSubmitting, preserveReadPosition,
+  chatId, cwd = '', turn, pending, latest, memory, editable, editing, editReady, editSubmitting, preserveReadPosition,
 }: Props) {
   const [historyChoice, setHistory] = useState(memory.historyOpen);
   const flowId = useId();
@@ -111,6 +114,10 @@ export const TurnView = memo(function TurnView({
   const activeGroup = tail?.kind === 'group' && (tail.image ? tail.image.status === 'running' : tail === last) ? tail : undefined;
   const prompt = !finished && !turn.error && !activeGroup &&
     (pending || !last || turn.progress && (last.kind === 'reply' || turn.progress.kind !== 'waiting'));
+  // 活跃轮需确认最终正文且无运行中前台工具才展示；已结算及冷读轮次直接展示真实改动。
+  const hasRunningTool = !finished && turn.blocks.some(block => block.kind === 'tool' && block.tool.status === 'running');
+  const diffEligible = !turn.localShell && (finished || (Boolean(turn.diffReady) && !hasRunningTool));
+  const turnDiff = useMemo(() => (diffEligible ? sessionReview([turn], cwd) : undefined), [diffEligible, turn, cwd]);
 
   if (turn.localShell) return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     <ShellRecord fact={turn.localShell} error={turn.error} />
@@ -166,6 +173,7 @@ export const TurnView = memo(function TurnView({
         started={turn.started} progress={turn.progress} pending={pending} />}
     </div>
     {turn.error && <p className="stream-error" role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
+    {turnDiff && turnDiff.files.length > 0 && <TurnDiffCard review={turnDiff} memory={memory} />}
     {finished && receipt && <Receipt turn={turn} hasText={hasText} />}
   </section>;
 });

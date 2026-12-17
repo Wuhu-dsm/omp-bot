@@ -10,7 +10,8 @@ const wire = [];
 try {
   await setup(runtime, wire);
   const { Settings } = await import("@oh-my-pi/pi-coding-agent");
-  const { SessionServiceLeases, startService } = await import("@oh-my-pi/pi-coding-agent/launch/services");
+  const { startService } = await import("@oh-my-pi/pi-coding-agent/launch/services");
+  const { SessionServiceLeases } = await import("../service-leases.ts");
   const { listProjectServices: list, stopProjectService: stop } = await import("../project-services.ts");
   const [project, otherProject] = await Promise.all(runtime.projects.map(runtime.clientApi.canonicalProjectDir));
   const primary = session(project);

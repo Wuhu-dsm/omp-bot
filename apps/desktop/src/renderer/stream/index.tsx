@@ -203,7 +203,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
           const editing = editor === turn.id ? chat.editing : undefined;
           return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className="desktop-stream-item"
             style={{ top: item.start }}>
-            <TurnView chatId={chat.id} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
+            <TurnView chatId={chat.id} cwd={chat.cwd} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
               editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running} preserveReadPosition={preserveReadPosition}
               pending={item.index === turns.length - 1 && chat.requests.length > 0} latest={item.index === turns.length - 1} />
           </div>;

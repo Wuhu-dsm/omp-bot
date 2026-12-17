@@ -36,8 +36,18 @@ function describe(parameters: unknown): [ComputerActivity["action"], string?] {
       try {
         const readOnly = isReadOnlyComputerCall(chain);
         const method = chain[chain.length - 1].method as string;
-        if (method === "screenshot" || method === "zoom") return ["screenshot", method];
-        if (method === "control.acquire" || method === "control.state" || method === "control.release") return ["control", method];
+        if (method === "screenshot" || method === "zoom" || method === "captureScoped" || method === "frames" || method === "viewerScreenshot") {
+          return ["screenshot", method];
+        }
+        if (method === "control.acquire" || method === "control.state" || method === "control.release") {
+          return ["control", method];
+        }
+        if (method === "presentCanvas" || method === "dismissCanvas" || method === "canvas" || method === "canvases" || method === "renderCanvas") {
+          return ["canvas", method];
+        }
+        if (method === "systemAudio.record" || method === "systemAudio.stop" || method === "systemAudio.backend") {
+          return ["audio", method];
+        }
         return [readOnly ? "inspect" : "input", method];
       } catch { return ["request"]; }
     }
@@ -96,7 +106,7 @@ export class ComputerTrace {
 
   /** 确认仅观察原生界面真实请求及答复，不自行同意或判断接管。 */
   confirm(callId: string, invocationId: string | undefined, phase: "awaiting" | "approved" | "denied" | "stopped",
-    confirmation: "approval" | "takeover"): void {
+    confirmation: NonNullable<ComputerActivity["confirmation"]>): void {
     const trace = this.calls.get(callId);
     if (!trace) return;
     const step = this.step(trace, invocationId ?? confirmation);

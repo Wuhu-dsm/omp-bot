@@ -2,7 +2,8 @@
 import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
 import { AgentRegistry, type AgentRef } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { agentRunOf, stopAgentRun } from "@oh-my-pi/pi-coding-agent/async/job-control";
+import { agentRunOf } from "@oh-my-pi/pi-coding-agent/async/job-control";
+import { stopObservedAgentRun } from "./subagent-stop.ts";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import {
   TASK_SUBAGENT_LIFECYCLE_CHANNEL, TASK_SUBAGENT_PROGRESS_CHANNEL,
@@ -166,7 +167,7 @@ export class SubagentRuns {
       catch { return false; }
     }
     run.stopping = true;
-    const outcome = await stopAgentRun({ agentRegistry: this.registry, agentLifecycle: () => AgentLifecycleManager.global() },
+    const outcome = await stopObservedAgentRun({ agentRegistry: this.registry, agentLifecycle: () => AgentLifecycleManager.global() },
       manager, ref.id, USER_INTERRUPT_LABEL, { generation: ref.generation, ownerId: native.parentId, jobId });
     if (outcome.status === "cancelled") {
       if (!run.finished) this.publish(run, { kind: "stopping", canControl: false });

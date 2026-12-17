@@ -16,7 +16,24 @@ type Sanitize = (text: string) => string;
 const documentExtension = /\.(?:pdf|docx|pptx|xlsx|epub)$/i;
 const sqlKey = /^:+([^:]*)(?::|$)/;
 const readQuery = /(?:^|&)(?:q|query|raw|compact|offset|limit)(?:[=&]|$)/;
+const jsonSelectorKey = /^(?:q|query|raw|compact|offset|limit)$/;
+const locatedQuerySources = new Set<string>(['local', 'skill', 'rule', 'memory', 'agent', 'vault', 'attachment', 'omp']);
 const sqlStatement = /^\s*(?:select|with|values|explain|pragma)\s+(?!\s*\()/i;
+
+function isInternalJsonQuery(input: string, source: ReadFacts['source']): boolean {
+  const queryIndex = input.indexOf('?');
+  if (queryIndex === -1 || input.indexOf('#', queryIndex) !== -1) return false;
+  const queryString = input.slice(queryIndex + 1);
+  if (!readQuery.test(queryString)) return false;
+  if (source === 'ssh' || (source === 'git' && /^git:\/\/show\//i.test(input))) {
+    return queryString.split('&').every(part => {
+      if (!part) return true;
+      const eq = part.indexOf('=');
+      return jsonSelectorKey.test(eq < 0 ? part : part.slice(0, eq));
+    });
+  }
+  return locatedQuerySources.has(source ?? '');
+}
 
 /** 开始帧只有请求；不能从文件后缀或选择器推断实际形态。 */
 export function readRequest(path: string | undefined, sanitize: Sanitize): ReadFacts {
@@ -285,9 +302,8 @@ export function classifyRead(
   else if (facts.source === 'file') facts.result = applyLocalResult(facts, selectLocal(input, details), details, mime, hasImage, hasText, sanitize);
   else {
     const visual = applyVisualResult(facts, mime, hasImage, hasText, input);
-    const queryIndex = input.indexOf('?');
-    const queriedResource = (facts.source === 'ssh' || facts.source === 'local') && queryIndex !== -1 &&
-      readQuery.test(input.slice(queryIndex + 1)) && details.fileSize === undefined && provenance?.type === 'internal';
+    const queriedResource = isInternalJsonQuery(input, facts.source) &&
+      details.fileSize === undefined && provenance?.type === 'internal';
     if (details.isDirectory) facts.result = 'directory';
     else if (visual) facts.result = visual;
     else if (queriedResource && hasText) facts.result = 'filter';

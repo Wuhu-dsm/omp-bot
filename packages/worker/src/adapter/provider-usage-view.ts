@@ -1,7 +1,7 @@
 /** 从 OMP 原生报告逐字段投影，不同步凭据、账号作用域或提供方说明。 */
 import { RETRY_AFTER_WINDOW_ID, usageSubscriptionPlan, type UsageLimit, type UsageReport, type UsageUnit } from '@oh-my-pi/pi-ai';
 import { getProviderDefinition } from '@oh-my-pi/pi-ai/registry';
-import { providerConnectedName } from '@oh-my-pi/pi-catalog/compat/auth';
+import { authPolicyFor, providerDisplayName } from '@oh-my-pi/pi-catalog/compat/auth';
 import { ternLogo } from '@oh-my-pi/pi-coding-agent/config/provider-icons';
 import { collapseSharedUsageReports, shownWindowLabel, summarizeUsageResetCredits } from '@oh-my-pi/pi-coding-agent/session/usage-display';
 import type { ProviderUsage, ProviderUsageLimit } from '@omp-bot/protocol';
@@ -13,7 +13,6 @@ const units: Partial<Record<UsageUnit, string>> = {
 const durationUnits: Record<string, string> = {
   s: '秒', m: '分钟', h: '小时', d: '天', w: '周', mo: '个月', second: '秒', minute: '分钟', hour: '小时', day: '天', week: '周', month: '个月',
 };
-const names: Record<string, string> = { litellm: 'LiteLLM', 'openai-codex': 'OpenAI Codex' };
 const planNames: Record<string, string> = {
   free: '免费版', guest: '访客版', plus: 'Plus', pro: 'Pro', pro_lite: 'Pro Lite', prolite: 'Pro Lite',
   team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu', education: 'Edu', go: 'Go', max: 'Max',
@@ -161,7 +160,7 @@ export async function projectProviderUsage(reports: UsageReport[], configPath: s
     let provider = grouped.get(report.provider);
     if (!provider) {
       const id = report.provider;
-      const name = Object.hasOwn(names, id) ? names[id] : providerConnectedName(id) ?? getProviderDefinition(id)?.name ?? id;
+      const name = authPolicyFor(id) ? providerDisplayName(id) : getProviderDefinition(id)?.name ?? id;
       provider = { id, name, accounts: [] };
       grouped.set(id, provider);
     }

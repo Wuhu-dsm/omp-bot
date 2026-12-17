@@ -58,7 +58,7 @@ function assertMinBunVersion(current: string): void {
     (major === 1 && minor === 4 && patch >= 4);
   if (!ok) {
     throw new Error(
-      `当前 Bun 版本为 ${current}，OMP 19.6.1 要求 Bun >= 1.4.4（请使用 ~/.bun/bin/bun.exe）`,
+      `当前 Bun 版本为 ${current}，OMP SDK 要求 Bun >= 1.4.4（请使用 ~/.bun/bin/bun.exe）`,
     );
   }
 }

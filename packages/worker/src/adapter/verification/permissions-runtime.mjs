@@ -4,6 +4,7 @@ import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/pro
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { createHostControlFacade } from '@omp-bot/host-core';
+import { LOCKED_OMP_VERSION } from '@omp-bot/protocol';
 import { offlineProvider } from '../../../../../apps/desktop/e2e/provider.mjs';
 
 const bun = process.execPath;
@@ -21,7 +22,7 @@ async function stageNatives(root) {
   const require = createRequire(import.meta.url);
   const natives = require.resolve('@oh-my-pi/pi-natives/package.json');
   const v = (await Bun.file(natives).json()).version;
-  assert.equal(v, '19.6.1');
+  assert.equal(v, LOCKED_OMP_VERSION);
   const leaf = createRequire(natives).resolve('@oh-my-pi/pi-natives-win32-x64/package.json');
   const nativeDir = join(root, 'natives');
   const name = 'pi_natives.win32-x64.node';
@@ -110,7 +111,7 @@ export async function isolated(entry, name, run, unit = 'unit-c') {
   }
   const output = join(repo, 'out/m2-s1.5', unit);
   await mkdir(output, { recursive: true });
-  await writeFile(join(output, `${name}.json`), JSON.stringify({ compiled: true, ...report, sdk: '19.6.1' }, null, 2));
+  await writeFile(join(output, `${name}.json`), JSON.stringify({ compiled: true, ...report, sdk: LOCKED_OMP_VERSION }, null, 2));
   console.log(`${name}：通过`);
 }
 

@@ -34,8 +34,8 @@ async function slash(ctx) {
   const none = quiet(ctx);
   await field.fill('/');
   await options(page, 'slash').first().waitFor();
-  check(await options(page, 'slash').count() === 95 && await page.locator('[data-slash-tui=true]').count() === 44 &&
-    await page.locator('[data-slash-name] [title="原生别名"]').count() === 10, '锁定版目录、仅终端条目或别名计数不一致');
+  check(await options(page, 'slash').count() === 96 && await page.locator('[data-slash-tui=true]').count() === 45 &&
+    await page.locator('[data-slash-name] [title="原生别名"]').count() === 11, '锁定版目录、仅终端条目或别名计数不一致');
   await ctx.shot('input-slash-dark');
   await field.press('ArrowUp');
   check(await page.locator('[data-slash-name=quit]').getAttribute('aria-selected') === 'true' &&
@@ -72,8 +72,8 @@ async function slash(ctx) {
     check(await field.inputValue() === text, '拦截本机命令时丢失原始草稿');
   }
   await none();
-  ctx.passed('95 条命令、44 条原生仅终端、10 个原生别名，真实设置与模型面板可达；拒绝全部留稿',
-    { commands: 95, tuiOnly: 44, aliases: 10, outbound: 0 });
+  ctx.passed('96 条命令、45 条原生仅终端、11 个原生别名，真实设置与模型面板可达；拒绝全部留稿',
+    { commands: 96, tuiOnly: 45, aliases: 11, outbound: 0 });
 }
 
 async function complete(ctx, field, query, path) {

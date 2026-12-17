@@ -107,7 +107,7 @@ export class SessionToolPolicy {
     if (guideEval !== this.#guideEval || ast !== this.#ast) {
       this.#guideEval = guideEval;
       this.#ast = ast;
-      await session.refreshBaseSystemPrompt();
+      await session.proposeHeadRefresh();
     }
   }
 

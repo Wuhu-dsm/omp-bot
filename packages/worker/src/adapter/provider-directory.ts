@@ -3,7 +3,7 @@ import type { CredentialOriginKind, StoredAuthCredential } from '@oh-my-pi/pi-ai
 import { getOAuthCredentialProvider, getOAuthProvider, getOAuthProviders, isLoginListed } from '@oh-my-pi/pi-ai/oauth';
 import type { OAuthProviderInfo } from '@oh-my-pi/pi-ai/oauth/types';
 import { getProviderDefinition } from '@oh-my-pi/pi-ai/registry';
-import { authPolicyFor, authProviders, providerAccessOff, providerConnectedName } from '@oh-my-pi/pi-catalog/compat/auth';
+import { authPolicyFor, authProviders, providerAccessOff, providerDisplayName } from '@oh-my-pi/pi-catalog/compat/auth';
 import { providerEntries } from '@oh-my-pi/pi-catalog/compat/providers';
 import { getBundledProviders } from '@oh-my-pi/pi-catalog/models';
 import { modelKind, type ModelKind } from '@oh-my-pi/pi-catalog/types';
@@ -129,7 +129,7 @@ export function providerDirectory(registry: ModelRegistry, settings: Settings, p
     ))) sources.add('免密');
     if (discovered) sources.add('模型发现');
     configured.push({
-      id, name: providerConnectedName(id) ?? nativeNames.get(id) ?? id,
+      id, name: authPolicyFor(id) ? providerDisplayName(id) : nativeNames.get(id) ?? id,
       sources: [...sources], signedIn: !!saved, available: hasAvailable,
     });
   }

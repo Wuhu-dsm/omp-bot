@@ -97,7 +97,8 @@ export async function approveTool(
   const response = await send({
     method: "select", title: `允许${intent && /^[a-z0-9]/i.test(intent) ? " " : ""}${intent || action}？`,
     message, options: scopes.map(scope => labels[scope]),
-    meta: { approval: true, toolName: name, toolCallId: call.id, command, target, delegation,
+    meta: { approval: true, toolName: name, toolCallId: call.id,
+      ...(call.parentId ? { parentToolCallId: call.parentId } : {}), command, target, delegation,
       cwd: isImage ? undefined : sanitize(cwd), scopes, alternative: true },
   }, signal);
   if (response.cancelled || signal?.aborted || !call.live()) return "deny";

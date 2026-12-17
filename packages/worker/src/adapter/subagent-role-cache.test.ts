@@ -4,6 +4,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentFileCache } from "@oh-my-pi/pi-coding-agent/task/discovery-cache";
+import { LOCKED_OMP_VERSION } from "@omp-bot/protocol";
 
 it("升级后不信任旧缓存错误展开的子派发通配授权", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-role-cache-"));
@@ -17,7 +18,7 @@ it("升级后不信任旧缓存错误展开的子派发通配授权", async () =
         systemPrompt: "旧快照。", spawns: "*" },
     }]]);
     const snapshot = join(root, "previous.cache");
-    await Bun.write(snapshot, serialize({ version: "19.6.1:4", entries }));
+    await Bun.write(snapshot, serialize({ version: `${LOCKED_OMP_VERSION}:4`, entries }));
     const role = await createAgentFileCache(snapshot).load(filePath, "project");
     expect(role?.spawns).toEqual([]);
     expect(role?.systemPrompt.trim()).toBe("只执行本级。");

@@ -73,7 +73,11 @@ export function createProtocolUiContext(
       const shown = labels.map(sanitize);
       const res = await sendRequest({
         method: "select", title: sanitize(title), options: shown,
-        meta: opts?.approval ? { approval: true } : undefined,
+        meta: opts?.approval ? {
+          approval: true,
+          ...(opts.toolCallId ? { toolCallId: opts.toolCallId } : {}),
+          ...(opts.parentToolCallId ? { parentToolCallId: opts.parentToolCallId } : {}),
+        } : undefined,
       }, opts?.signal);
       return !res.cancelled && typeof res.value === "string" ? labels[shown.indexOf(res.value)] : undefined;
     },

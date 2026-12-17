@@ -166,33 +166,39 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         break;
       case 'turn_start':
         turn.progress ??= { kind: 'waiting' };
+        turn.diffReady = undefined;
         break;
       case 'message_start':
         // 新消息可以复用块序号；没有新进展时保留上一段的标题。
         if (event.role === 'assistant') {
-          turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
+          turn.thinkingThrough = turn.messageBlock = turn.messageOffset = turn.diffReady = undefined;
           if (turn.usageCoverage !== 'incomplete') turn.usageCoverage = 'pending';
         }
         break;
       case 'message_delta':
         if (event.deltaKind === 'thinking' || event.deltaKind === 'thinking_end') updateThought(turn, event, now);
-        else if (event.deltaKind === 'tool_call') turn.progress = { kind: 'tool', name: event.toolName };
-        else if (event.delta) appendDelta(turn, event.delta);
+        else if (event.deltaKind === 'tool_call') {
+          turn.progress = { kind: 'tool', name: event.toolName };
+          turn.diffReady = undefined;
+        } else if (event.delta) appendDelta(turn, event.delta);
         break;
       case 'message_end': {
         if (event.role !== 'assistant') break;
         const emptyError = !!data?.error && !data.text?.trim();
-        const draft = emptyError && turn.messageBlock !== undefined ? blocks[turn.messageBlock] : undefined;
-        accumulate(turn, data?.usage, emptyError &&
-          !(draft?.kind === 'text' && /\S/.test(draft.text.slice(turn.messageOffset ?? 0))));
+        const draft = turn.messageBlock !== undefined ? blocks[turn.messageBlock] : undefined;
+        const streamed = draft?.kind === 'text' && /\S/.test(draft.text.slice(turn.messageOffset ?? 0));
+        const hasMessageText = Boolean(data?.text?.trim()) || streamed;
+        accumulate(turn, data?.usage, emptyError && !streamed);
         finishText(turn, data?.text);
         if (data?.error) turn.progress = undefined;
+        if (data?.toolUse === false && !data.error && hasMessageText) turn.diffReady = true;
+        else if (data?.toolUse === true || data?.error) turn.diffReady = undefined;
         // 同一轮重试可能成功，终态以最新一次模型消息为准。
         turn.error = data?.error;
         break;
       }
       case 'tool_start':
-        turn.progress = undefined;
+        turn.progress = turn.diffReady = undefined;
         if (event.toolName?.toLowerCase() === 'task' && hasDispatch(blocks, event.toolCallId)) break;
         blocks.push({ kind: 'tool', tool: { id: event.toolCallId!, name: event.toolName!, intent: event.intent,
           args: (event.payload ?? {}) as Record<string, unknown>, read: event.toolName === 'read' ? data?.read : undefined,
@@ -259,7 +265,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
             }
           }
         } else turn.ended = now;
-        turn.progress = turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
+        turn.progress = turn.thinkingThrough = turn.messageBlock = turn.messageOffset = turn.diffReady = undefined;
         break;
     }
 }

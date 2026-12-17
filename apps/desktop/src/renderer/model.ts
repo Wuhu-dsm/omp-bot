@@ -116,6 +116,7 @@ export interface Turn {
   /** 当前消息已追加的文本块下标，供末帧补文使用。 */ messageBlock?: number;
   /** 当前消息在连续正文中的起始偏移。 */ messageOffset?: number;
   /** 本轮累计收到的有效工具终态数。 */ completions?: number;
+  /** 活跃轮已产出无后续工具调用的最终正文，可提前展示本轮改动卡（不受后台任务阻塞）。 */ diffReady?: boolean;
   /** 终态提示。 */ error?: string;
   /** 本轮已知用量，耗时只累加 SDK 消息的模型请求耗时。 */ usage?: MessageEndPayload['usage'];
   /** 当前模型请求未结算，或本轮有消息没有可靠词元数。 */ usageCoverage?: 'pending' | 'incomplete';

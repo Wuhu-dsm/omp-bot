@@ -21,7 +21,18 @@ interface Props {
 const actionLabels: Record<ComputerActivity['action'], string> = {
   request: '电脑操作请求', capabilities: '查询系统能力', inspect: '查看窗口或元素', screenshot: '截取画面',
   input: '操作窗口或元素', run: '运行电脑操作', act: '执行窗口操作', 'dry-run': '演练窗口操作', expect: '检查窗口状态',
-  close: '关闭电脑操作会话', control: '检查或变更前台控制',
+  close: '关闭电脑操作会话', control: '检查或变更前台控制', canvas: '展示窗口标注', audio: '系统音频操作',
+};
+const confirmationLabels: Record<NonNullable<ComputerActivity['confirmation']>, { /** 待确认文案。 */ awaiting: string; /** 已拒绝文案。 */ denied: string }> = {
+  approval: { awaiting: '等待确认电脑操作', denied: '已拒绝' },
+  takeover: { awaiting: '等待确认前台接管', denied: '已拒绝前台接管' },
+  capture: { awaiting: '等待确认截取指定画面', denied: '已拒绝截取指定画面' },
+  frames: { awaiting: '等待确认连续截取画面', denied: '已拒绝连续截取画面' },
+  gesture: { awaiting: '等待确认发送手势', denied: '已拒绝发送手势' },
+  paste: { awaiting: '等待确认粘贴内容', denied: '已拒绝粘贴内容' },
+  viewer: { awaiting: '等待确认读取远端视图', denied: '已拒绝读取远端视图' },
+  audio: { awaiting: '等待确认录制系统音频', denied: '已拒绝录制系统音频' },
+  consent: { awaiting: '等待确认敏感电脑操作', denied: '已拒绝敏感电脑操作' },
 };
 const statusLabels: Record<ComputerActivity['status'], string> = {
   running: '进行中', awaiting: '等待确认', approved: '已确认', complete: '已完成', denied: '已拒绝',
@@ -36,9 +47,9 @@ function Entry({ activity, live }: {
   const { action, confirmation, started, ended, capabilities, capture, control, conditionMet } = activity;
   const pending = activity.status === 'running' || activity.status === 'awaiting' || activity.status === 'approved';
   const status = pending && !live ? 'incomplete' : activity.status;
-  const takeover = confirmation === 'takeover';
-  const label = status === 'awaiting' ? takeover ? '等待确认前台接管' : '等待确认电脑操作'
-    : status === 'denied' && takeover ? '已拒绝前台接管' : statusLabels[status];
+  const confirmLabel = confirmation ? confirmationLabels[confirmation] : undefined;
+  const label = status === 'awaiting' ? (confirmLabel?.awaiting ?? '等待确认电脑操作')
+    : status === 'denied' && confirmLabel ? confirmLabel.denied : statusLabels[status];
   return <li className="computer-entry" data-computer-action={action} data-computer-status={status}>
     <div className="computer-timestamp">
       <span>{actionLabels[action]}</span><strong>{label}</strong>

@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { invokeEvalPrelude, type EvalPreludeContext } from "@oh-my-pi/pi-coding-agent/eval/preludes";
 import { COMPUTER_PRELUDE, switchPrelude } from "@oh-my-pi/pi-coding-agent/eval/mentionable-preludes";
 import { cfgComputerTakeover, cfgToolsApproval } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { computerInvocationContext } from "./computer-approval.ts";
+import type { EventBody, ToolEventPayload, UiRequestBody } from "@omp-bot/protocol";
+import { computerInvocationContext, resolveComputerConsentCopy } from "./computer-approval.ts";
+import { ComputerTrace } from "./computer-trace.ts";
 import { openDesktopSession } from "./session-bootstrap.ts";
 import { createProtocolUiContext } from "./ui-bridge.ts";
 
@@ -83,12 +84,37 @@ it("只有 S2 根会话可受桌面偏好启停，四种策略改用原生声明
           abort: () => { void session.abort(); },
         };
         const base: EvalPreludeContext = { session: toolSession, toolCallId: "computer-call", parentToolCallId: "eval-parent", context };
-        // 模拟原生持有接管到达宿主，不创建系统桌面会话、不发送输入。
-        cfgToolsApproval.override(settings, { "computer.control": " ALLOW " });
-        const wrapped = computerInvocationContext(base, toolPolicy.computerTrace!, new AbortController().signal);
-        const narrowed = wrapped.context!.settings as unknown as AgentSession["settings"];
-        expect(cfgToolsApproval.get(narrowed)).toMatchObject({ "computer.control": "prompt" });
-        expect(cfgToolsApproval.get(settings)).toMatchObject({ "computer.control": " ALLOW " });
+        // 19.7.1 原生 supervisor 仅认 deny、其余 7 类敏感确认均须走桌面 ui.confirm，并按类别区分中文标题且不泄露原文。
+        const received: UiRequestBody[] = [];
+        const consentUi = createProtocolUiContext(async (request) => {
+          received.push(request);
+          return { cancelled: false, value: false };
+        }, text => text);
+        const wrapped = computerInvocationContext({ ...base, context: { ...context, ui: consentUi } },
+          toolPolicy.computerTrace!, new AbortController().signal);
+        for (const [sdkTitle, expectedTitle] of [
+          ["Allow foreground computer control?", "允许前台接管键鼠？"],
+          ["Capture this exact screen target?", "允许截取指定屏幕目标？"],
+          ["Allow continuous screen capture?", "允许连续截取画面？"],
+          ["Send this gesture to the selected window?", "允许向所选窗口发送此手势？"],
+          ["Paste this exact content into the selected field?", "允许向所选字段粘贴内容？"],
+          ["Read this connected remote viewer window?", "允许读取此远端视图窗口？"],
+          ["Record machine-wide audio output?", "允许录制系统全局音频？"],
+          ["Future consent prompt?", "允许此项敏感电脑操作？"],
+        ] as const) {
+          expect(await wrapped.context!.ui!.confirm(sdkTitle, "secret clipboard text")).toBe(false);
+          const last = received.at(-1)!;
+          expect(last.title).toBe(expectedTitle);
+          expect(last.message).not.toContain("secret clipboard text");
+        }
+        // select 审批同步透传 19.7.1 原生 toolCallId 与 parentToolCallId。
+        await consentUi.select("允许操作？", ["允许", "拒绝"], {
+          approval: true, toolCallId: "inner-call", parentToolCallId: "eval-parent",
+        });
+        expect(received.at(-1)).toMatchObject({
+          method: "select",
+          meta: { approval: true, toolCallId: "inner-call", parentToolCallId: "eval-parent" },
+        });
 
         // 使用真实 SDK 的 Eval prelude 批准代理。close 在没有工作进程时为只释放资源，不触屏。
         cfgToolsApproval.override(settings, { computer: "prompt" });
@@ -130,4 +156,40 @@ it("只有 S2 根会话可受桌面偏好启停，四种策略改用原生声明
       await session.dispose();
     }
   }
-}, 15_000);
+}, 25_000);
+
+it("19.7.0/19.7.1 电脑操作新方法（captureScoped、frames、presentCanvas、systemAudio）准确归类且截图可归属", async () => {
+  expect(resolveComputerConsentCopy("Record machine-wide audio output?").source).toBe("audio");
+  expect(resolveComputerConsentCopy("Allow continuous screen capture?").source).toBe("frames");
+  const trace = new ComputerTrace();
+  const updates: EventBody[] = [];
+  const detach = trace.bind(event => updates.push(event));
+  try {
+    trace.start("eval-1");
+    const blobRef = `blob:sha256:${"a".repeat(64)}`;
+    const fakeSession = {} as EvalPreludeContext["session"];
+    await trace.invoke(
+      { action: "call", chain: [{ method: "window", args: ["win-1"] }, { method: "captureScoped", args: [] }] },
+      { session: fakeSession, toolCallId: "step-1", parentToolCallId: "eval-1" },
+      async () => ({ content: [{ type: "image", data: blobRef, mimeType: "image/png" }], details: {} }),
+    );
+    await trace.invoke(
+      { action: "call", chain: [{ method: "window", args: ["win-1"] }, { method: "presentCanvas", args: [] }] },
+      { session: fakeSession, toolCallId: "step-2", parentToolCallId: "eval-1" },
+      async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+    );
+    await trace.invoke(
+      { action: "call", chain: [{ method: "systemAudio.record", args: [] }] },
+      { session: fakeSession, toolCallId: "step-3", parentToolCallId: "eval-1" },
+      async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+    );
+    const payload: ToolEventPayload = {};
+    trace.finish("eval-1", [{ type: "image", data: blobRef, mimeType: "image/png" }], false, payload);
+    expect(payload.computer?.map(item => item.action)).toEqual(["screenshot", "canvas", "audio"]);
+    expect(payload.computer?.[0]?.capture).toBeUndefined();
+    expect(payload.computer?.[0]?.images).toEqual([{ ref: blobRef, mimeType: "image/png" }]);
+    expect(updates.length).toBeGreaterThan(0);
+  } finally {
+    detach();
+  }
+});
