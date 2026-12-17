@@ -83,3 +83,39 @@ test('只读打开供应商设置且目录未变时不触发变更，外部配�
   // 未变化的新快照再次打开：不再重复触发。
   expect(tracker.observeCatalog('/repo', { ...base, configured: [] })).toBe(false);
 });
+
+test('setPreferred 在关闭自动刷新与保底缓存中原地更新优先账号标记', async () => {
+  const twoAccounts: ProviderUsage = {
+    id: 'openai-codex',
+    name: 'OpenAI Codex',
+    accounts: [
+      { credentialId: 1, label: 'a•••@e••• #1 · Plus', switchable: true, updatedAt: 1_000, limits: [{ label: '5 小时', remainingPercent: 10 }] },
+      { credentialId: 2, label: 'b•••@w••• #2 · Pro', switchable: true, updatedAt: 1_000, limits: [{ label: '5 小时', remainingPercent: 95 }] },
+    ],
+  };
+  const snapshots: ProviderUsageSnapshot[] = [
+    { providers: [twoAccounts], intervalMs: null },
+    { providers: [], intervalMs: null },
+    { providers: [], intervalMs: null },
+  ];
+  const usage = createProviderUsage(
+    { workerExecutable: 'unused', agentDir: '/agent' },
+    async scope => scope.cwd || '/default',
+    () => [],
+    { runQuery: async () => snapshots.shift() ?? { providers: [], intervalMs: null } },
+  );
+
+  // 手动查询后缓存至 stopped
+  const first = await usage.query({ cwd: '/repo' }, true);
+  expect(first.providers[0]?.accounts.map(a => a.preferred)).toEqual([undefined, undefined]);
+
+  // 切换优先账号至 #2：不丢失 stopped 缓存，且后台重读直接返回已更新的优先标记
+  usage.setPreferred('openai-codex', 2);
+  const afterPrefer = await usage.query({ cwd: '/repo' }, false);
+  expect(afterPrefer.providers[0]?.accounts.map(a => a.preferred)).toEqual([undefined, true]);
+
+  // 恢复自动（null）：清除优先标记
+  usage.setPreferred('openai-codex', null);
+  const afterReset = await usage.query({ cwd: '/repo' }, false);
+  expect(afterReset.providers[0]?.accounts.map(a => a.preferred)).toEqual([undefined, undefined]);
+});

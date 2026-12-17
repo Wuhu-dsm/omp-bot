@@ -38,10 +38,12 @@ interface ListProps {
   /** 已过滤不支持目标的报告。 */ rows: ProviderUsage[];
   /** 切换已用和剩余。 */ used: boolean;
   /** 直接展开全部账号。 */ detailed: boolean;
+  /** 正在提交全局优先账号切换。 */ switching?: boolean;
+  /** 在底栏浮层直接设置或取消全局默认优先账号。 */ onPrefer?: (providerId: string, credentialId: number | null) => void;
 }
 
 /** 弹出时才启动倒计时；折叠行仍能逐家展开。 */
-export function UsageList({ rows, used, detailed }: ListProps) {
+export function UsageList({ rows, used, detailed, switching, onPrefer }: ListProps) {
   const [now, setNow] = useState(Date.now);
   const [expanded, setExpanded] = useState<string>();
   useEffect(() => {
@@ -60,17 +62,31 @@ export function UsageList({ rows, used, detailed }: ListProps) {
           {limit && <><time>{resetTime(limit, now)}</time><Meter limit={limit} used={used} /><b>{reading(limit, used)}</b></>}
           <ChevronRight size={14} />
         </button>}
-        {open && provider.accounts.map(({ label, updatedAt, limits, resets }, index) => <div key={index} className="quota-account">
-          <div className="quota-account-name"><strong>{label}</strong>
-            <time title={new Date(updatedAt).toLocaleString('zh-CN')}>{updatedAt > now - 60_000 ? '刚刚更新' : `${Math.floor((now - updatedAt) / 60_000)} 分钟前更新`}</time>
+        {open && provider.accounts.map(({ credentialId, label, preferred, switchable, updatedAt, limits, resets }, index) => (
+          <div key={credentialId ?? index} className="quota-account" data-preferred={preferred ? 'true' : undefined}>
+            <div className="quota-account-name">
+              <div className="quota-account-title">
+                <strong>{label}</strong>
+                {preferred && <span className="quota-badge" data-quota-preferred>当前优先</span>}
+              </div>
+              <div className="quota-account-meta">
+                <time title={new Date(updatedAt).toLocaleString('zh-CN')}>{updatedAt > now - 60_000 ? '刚刚更新' : `${Math.floor((now - updatedAt) / 60_000)} 分钟前更新`}</time>
+                {switchable && credentialId !== undefined && onPrefer && (preferred
+                  ? <button type="button" className="quota-switch quota-switch-subtle" disabled={switching}
+                    data-quota-prefer="auto" onClick={() => onPrefer(provider.id, null)}>恢复自动</button>
+                  : <button type="button" className="quota-switch" disabled={switching}
+                    data-quota-prefer={credentialId} aria-label={`将 ${label} 设为默认优先账号`}
+                    onClick={() => onPrefer(provider.id, credentialId)}>设为优先</button>)}
+              </div>
+            </div>
+            {limits.map((entry, i) => <LimitRow key={i} limit={entry} used={used} now={now} />)}
+            {resets && <small>重置次数 {resets.available}
+              {resets.redeemable !== undefined && ` · 当前可用 ${resets.redeemable}`}
+              {resets.expiresAt !== undefined && ` · ${new Date(resets.expiresAt).toLocaleString('zh-CN')} 到期`}
+              {resets.restoresAt !== undefined && ` · ${new Date(resets.restoresAt).toLocaleString('zh-CN')} 恢复`}
+            </small>}
           </div>
-          {limits.map((entry, i) => <LimitRow key={i} limit={entry} used={used} now={now} />)}
-          {resets && <small>重置次数 {resets.available}
-            {resets.redeemable !== undefined && ` · 当前可用 ${resets.redeemable}`}
-            {resets.expiresAt !== undefined && ` · ${new Date(resets.expiresAt).toLocaleString('zh-CN')} 到期`}
-            {resets.restoresAt !== undefined && ` · ${new Date(resets.restoresAt).toLocaleString('zh-CN')} 恢复`}
-          </small>}
-        </div>)}
+        ))}
       </section>;
     })}
   </div>;

@@ -41,6 +41,7 @@
 .provider-button[data-primary=true] { color: var(--settings-accent); background: color-mix(in srgb, var(--settings-accent) 8%, var(--surface-popover)); }
 .provider-button[data-primary=true]:enabled:hover { background: color-mix(in srgb, var(--settings-accent) 14%, var(--surface-popover)); }
 .provider-button[data-danger=true] { color: var(--status-error); }
+.provider-button-subtle { color: var(--ink-secondary); border-color: var(--border-hairline); font-size: var(--text-xs); }
 .provider-button:is(:disabled, [aria-disabled=true]) { opacity: .6; cursor: default; }
 .provider-notices {
   max-height: 25%;
@@ -145,8 +146,27 @@
 .provider-row-text strong { font-size: var(--text-sm); font-weight: 500; }
 .provider-rows .provider-account { display: grid; }
 .provider-account-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.provider-account-row > span { flex: 1; }
-.provider-account-row > svg { flex: none; color: var(--ink-secondary); }
+.provider-account-main { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.provider-account-main > svg { flex: none; color: var(--ink-secondary); }
+.provider-account-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-account-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.provider-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.provider-badge-plan { color: var(--ink-secondary); background: var(--surface-control); }
+.provider-badge-preferred {
+  color: var(--settings-accent);
+  background: color-mix(in srgb, var(--settings-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--settings-accent) 26%, transparent);
+}
 .provider-logout-confirm {
   display: grid;
   gap: 8px;

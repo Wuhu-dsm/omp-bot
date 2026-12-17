@@ -88,7 +88,11 @@ export async function readProviderUsage(agentDir: string, cwd: string, params?: 
       baseUrlResolver: provider => registry.getProviderBaseUrl(provider),
     });
     if (!reports) return failed;
-    const providers = await projectProviderUsage(reports.filter(report => !disabled.has(report.provider)), registry.modelsConfigPath());
+    const providers = await projectProviderUsage(
+      reports.filter(report => !disabled.has(report.provider)),
+      registry.modelsConfigPath(),
+      { authStorage, settings },
+    );
     const returned = new Set(providers.map(item => item.id));
     const stored = authStorage.credentials.list();
     const rejected = stored.some(({ id, provider }) =>

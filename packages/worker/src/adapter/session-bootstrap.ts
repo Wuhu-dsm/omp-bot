@@ -22,6 +22,7 @@ import { createDesktopModelRegistry } from "./model-options.ts";
 import { SessionModelRegistry } from "./session-models.ts";
 import { bindNativeJobs } from "./native-jobs.ts";
 import { registerProviderExtensions } from "./provider-extensions.ts";
+import { alignSessionAutomaticStickies } from "./provider-priority.ts";
 import type { AdapterConfig } from "./sdk-types.ts";
 import { SessionToolPolicy } from "./session-tools.ts";
 
@@ -132,6 +133,7 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
     cacheWarming: requireS2 ? "streaming" : "off",
   });
   const { session } = created;
+  alignSessionAutomaticStickies(modelRegistry.authStorage, settings, session.sessionId);
   if (selectedModel && (selectedModel.provider !== session.model?.provider || selectedModel.id !== session.model.id)) {
     await session.dispose();
     throw new Error(`无法启用指定模型：${provider}/${modelId}`);

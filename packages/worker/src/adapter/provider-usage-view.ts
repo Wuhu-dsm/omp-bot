@@ -1,11 +1,15 @@
 /** 从 OMP 原生报告逐字段投影，不同步凭据、账号作用域或提供方说明。 */
-import { RETRY_AFTER_WINDOW_ID, usageSubscriptionPlan, type UsageLimit, type UsageReport, type UsageUnit } from '@oh-my-pi/pi-ai';
+import { RETRY_AFTER_WINDOW_ID, usageSubscriptionPlan, type StoredAuthCredential, type UsageLimit, type UsageReport, type UsageUnit } from '@oh-my-pi/pi-ai';
+import { matchesUsageAccount } from '@oh-my-pi/pi-ai/auth/usage-report';
 import { getProviderDefinition } from '@oh-my-pi/pi-ai/registry';
 import { authPolicyFor, providerDisplayName } from '@oh-my-pi/pi-catalog/compat/auth';
+import type { AuthStorage, Settings } from '@oh-my-pi/pi-coding-agent';
 import { ternLogo } from '@oh-my-pi/pi-coding-agent/config/provider-icons';
 import { collapseSharedUsageReports, shownWindowLabel, summarizeUsageResetCredits } from '@oh-my-pi/pi-coding-agent/session/usage-display';
 import type { ProviderUsage, ProviderUsageLimit } from '@omp-bot/protocol';
+import { maskedAccountLabel } from './provider-directory.ts';
 import { providerIconOverrides } from './provider-icons.ts';
+import { oauthCredentialRows, providerPriorityState } from './provider-priority.ts';
 
 const units: Partial<Record<UsageUnit, string>> = {
   tokens: '词元', requests: '次', credits: '点', usd: '美元', minutes: '分钟', bytes: '字节',
@@ -140,9 +144,38 @@ function expiry(value?: string): number | undefined {
   return value ? finite(Date.parse(value)) : undefined;
 }
 
+/** 在 Worker 内按凭据编号或原生账号标识将单份用量报告匹配到唯一的本地 OAuth 凭据。 */
+function matchUsageCredential(report: UsageReport, rows: readonly StoredAuthCredential[]): StoredAuthCredential | undefined {
+  const direct = report.metadata?.credentialId;
+  if (typeof direct === 'number') {
+    const exact = rows.find(row => row.id === direct);
+    if (exact) return exact;
+  }
+  const merged = report.metadata?.credentialIds;
+  if (Array.isArray(merged) && merged.length === 1 && typeof merged[0] === 'number') {
+    const exact = rows.find(row => row.id === merged[0]);
+    if (exact) return exact;
+  }
+  const matched = rows.filter(row => row.credential.type === 'oauth' && matchesUsageAccount(report, {
+    provider: report.provider,
+    email: row.credential.email,
+    accountId: row.credential.accountId,
+    projectId: row.credential.projectId,
+    orgId: row.credential.orgId,
+    orgName: row.credential.orgName,
+  }, { allowMissingOrg: true }));
+  return matched.length === 1 ? matched[0] : undefined;
+}
+
 /** 共享组按原生规则折叠，数值、更新时间与每个账号的独立周期不合并。 */
-export async function projectProviderUsage(reports: UsageReport[], configPath: string): Promise<ProviderUsage[]> {
+export async function projectProviderUsage(
+  reports: UsageReport[],
+  configPath: string,
+  context?: { /** 本地认证存储，用于匹配账号编号与脱敏标签。 */ authStorage: AuthStorage; /** 只读设置，用于读取当前全局优先策略。 */ settings: Settings },
+): Promise<ProviderUsage[]> {
   const grouped = new Map<string, ProviderUsage>();
+  const priorityCache = new Map<string, ReturnType<typeof providerPriorityState>>();
+  const rowsCache = new Map<string, StoredAuthCredential[]>();
   for (const report of collapseSharedUsageReports(reports)) {
     if (report.provider === 'local' || report.provider === 'web' || !/^[a-z\d][a-z\d_.-]{0,95}$/i.test(report.provider)) continue;
     if (!Number.isFinite(report.fetchedAt)) continue;
@@ -164,9 +197,27 @@ export async function projectProviderUsage(reports: UsageReport[], configPath: s
       provider = { id, name, accounts: [] };
       grouped.set(id, provider);
     }
-    const plan = subscription(report, identities);
+    let matchedRow: StoredAuthCredential | undefined;
+    let priority: ReturnType<typeof providerPriorityState> | undefined;
+    if (context) {
+      let rows = rowsCache.get(report.provider);
+      if (!rows) rowsCache.set(report.provider, rows = oauthCredentialRows(context.authStorage, report.provider));
+      priority = priorityCache.get(report.provider);
+      if (!priority) priorityCache.set(report.provider, priority = providerPriorityState(context.authStorage, context.settings, report.provider));
+      matchedRow = matchUsageCredential(report, rows);
+    }
+    const masked = matchedRow ? maskedAccountLabel(report.provider, matchedRow) : undefined;
+    const plan = subscription(report, identities) ?? masked?.plan;
+    const baseLabel = masked?.label ?? `账号 ${provider.accounts.length + 1}`;
+    const preferred = matchedRow !== undefined && priority?.preferredId === matchedRow.id;
+    const switchable = matchedRow !== undefined && (priority?.switchableIds.has(matchedRow.id) ?? false);
     const account: ProviderUsage['accounts'][number] = {
-      label: `账号 ${provider.accounts.length + 1}${plan ? ` · ${plan}` : ''}`, updatedAt: report.fetchedAt, limits,
+      ...(matchedRow ? { credentialId: matchedRow.id } : {}),
+      label: `${baseLabel}${plan ? ` · ${plan}` : ''}`,
+      ...(preferred ? { preferred: true } : {}),
+      ...(switchable ? { switchable: true } : {}),
+      updatedAt: report.fetchedAt,
+      limits,
     };
     if (available !== undefined && reset) {
       const summary = summarizeUsageResetCredits(reset);

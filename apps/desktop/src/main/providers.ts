@@ -219,6 +219,33 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
         await changed();
       }
     },
+    async prefer(scope, id, credentialId) {
+      if (operation || typeof id !== 'string' || !/^[a-z\d][a-z\d_.-]{0,95}$/i.test(id)
+        || (credentialId !== null && (!Number.isInteger(credentialId) || credentialId <= 0))) throw stale();
+      const cwd = await workspace(scope);
+      const live = current?.catalog && current.cwd === cwd ? current : undefined;
+      if (live) {
+        const known = live.catalog!.configured.some(item => item.id === id)
+          || live.catalog!.brands.some(brand => brand.entries.some(entry => entry.target === id));
+        if (!known) throw stale();
+        const detail = live.accounts.get(id);
+        if (detail && credentialId !== null && !detail.accounts.some(row => row.credentialId === credentialId && row.switchable)) {
+          throw stale();
+        }
+        const { client } = await live.worker;
+        await client.call('providers.prefer', { id, credentialId });
+        live.invalidated = true;
+      } else {
+        const instance = await spawn(cwd).worker;
+        try {
+          await instance.client.call('providers.prefer', { id, credentialId });
+        } finally {
+          await reapManagedWorker(instance);
+        }
+      }
+      usage.setPreferred(id, credentialId);
+      await changed(undefined, false);
+    },
     async trust(scope, path, enabled) {
       const view = await active(scope);
       const { cwd, catalog } = view;

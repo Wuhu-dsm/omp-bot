@@ -26,11 +26,14 @@ const allVisible: string[] = [];
 
 function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核验的范围。 */ scope: ProviderScope }) {
   const { rows, busy, refreshing, failed, refresh } = useUsage(scope);
+  const providersApi = useWorkbench(s => s.client.providers);
   const hidden = useWorkbench(s => s.prefs.hiddenUsageProviders ?? allVisible);
   const prefer = useWorkbench(s => s.prefer);
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(false);
   const [detailed, setDetailed] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string>();
   const summaries = useMemo(() => rows.flatMap(provider => {
     if (hidden.includes(provider.id)) return [];
     const limit = tightest(provider);
@@ -45,6 +48,19 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
   function toggle(provider: ProviderUsage) {
     prefer({ hiddenUsageProviders: hidden.includes(provider.id)
       ? hidden.filter(id => id !== provider.id) : [...hidden, provider.id] });
+  }
+
+  async function switchAccount(providerId: string, credentialId: number | null) {
+    if (switching) return;
+    setSwitching(true);
+    setSwitchError(undefined);
+    try {
+      await providersApi.prefer(scope, providerId, credentialId);
+    } catch {
+      setSwitchError('切换默认优先账号失败，请重试');
+    } finally {
+      setSwitching(false);
+    }
   }
 
   return <>
@@ -74,10 +90,11 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
         <button type="button" aria-pressed={!detailed} onClick={() => setDetailed(false)}>精简</button>
       </div>
       {failed && <p role="status">{rows.length ? '刷新失败，显示上次结果' : '未能读取使用量，请重试'}</p>}
+      {switchError && <p role="status" className="quota-error">{switchError}</p>}
       {!rows.length && !failed && (busy
         ? <LoadingState variant="inline" label="正在查询…" />
         : <p role="status">暂无可查询的使用量</p>)}
-      {open && <UsageList rows={rows} used={used} detailed={detailed} />}
+      {open && <UsageList rows={rows} used={used} detailed={detailed} switching={switching} onPrefer={switchAccount} />}
     </section>
     <div id="quota-choices" className="quota-panel quota-choices" popover="auto" ref={choices} role="group" aria-label="底栏用量展示项">
       {rows.map(provider => <button type="button" role="checkbox" key={provider.id} aria-checked={!hidden.includes(provider.id)}
