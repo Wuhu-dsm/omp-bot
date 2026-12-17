@@ -76,6 +76,15 @@ export function assistantError(error: string | undefined, sanitize: (text: strin
   return summary ? `模型请求失败：${summary}` : "模型请求失败";
 }
 
+/** 实时工具事件文本上限（字符数），确保远低于 16 MiB 单帧协议上限。 */
+const MAX_TOOL_OUTPUT_CHARS = 2 * 1024 * 1024;
+const TOOL_OUTPUT_TRUNCATED_SUFFIX = "\n\n…（输出过长，已截断，完整内容请查看工具原文或会话制品）";
+
+function boundToolText(text: string): string {
+  if (text.length <= MAX_TOOL_OUTPUT_CHARS) return text;
+  return `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}${TOOL_OUTPUT_TRUNCATED_SUFFIX}`;
+}
+
 function toolOutput(raw: unknown, name: string, sanitize: (text: string) => string): ToolEventPayload {
   const result = object(raw);
   const details = object(result?.details);
@@ -83,7 +92,7 @@ function toolOutput(raw: unknown, name: string, sanitize: (text: string) => stri
   const cells = name === "eval" ? (details as EvalToolDetails | undefined)?.cells : undefined;
   const exitCode = details?.exitCode ?? (cells?.length === 1 ? cells[0]?.exitCode : undefined);
   return {
-    text: text === undefined ? undefined : sanitize(text),
+    text: text === undefined ? undefined : sanitize(boundToolText(text)),
     exitCode: typeof exitCode === "number" && Number.isInteger(exitCode) ? exitCode : undefined,
   };
 }

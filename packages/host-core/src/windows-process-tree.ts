@@ -32,6 +32,9 @@ function Stop-OwnedChildren([int]$parent) {
 Stop-OwnedChildren $rootPid
 `;
 
+/** Windows PowerShell 强杀兜底超时（毫秒），防止 WMI/CIM 查询卡死拖垮停机。 */
+const WINDOWS_KILL_TIMEOUT_MS = 15_000;
+
 /** 强杀 Worker 及其普通 Windows 派生进程，始终排除共享 daemon 分支。 */
 export function forceKillWindowsTree(pid: number, rootExited = false): Promise<void> {
   const powershell = path.join(
@@ -41,6 +44,7 @@ export function forceKillWindowsTree(pid: number, rootExited = false): Promise<v
   const command = `$rootPid = ${pid}\n$rootExited = ${rootExited ? "$true" : "$false"}\n${KILL_OWNED_TREE}`;
   execFile(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
     windowsHide: true,
+    timeout: WINDOWS_KILL_TIMEOUT_MS,
   }, (error) => error ? reject(error) : resolve());
   return promise;
 }

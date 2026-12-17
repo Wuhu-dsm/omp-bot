@@ -53,7 +53,7 @@ function allows(owner: Owner, request: Owner, sending: boolean) {
 /** 仅原生选取、真实拖放及可信剪贴板地址进入文件授权表。 */
 export class InputAssets {
   private readonly grants = new Map<string, Grant>();
-  private readonly staging: InputStaging;
+  private staging: InputStaging;
   private closed = false;
 
   constructor(private readonly workspace: (scope: ProviderScope) => Promise<string>, private readonly options: Options = {}) {
@@ -254,6 +254,29 @@ export class InputAssets {
 
   private attachment({ file, pin }: Grant): FileAttachment {
     return { kind: file.kind, name: file.name, path: pin.path };
+  }
+
+  /** Worker 已成功接收并落盘后，释放本次发送生成的磁盘媒体快照，保留原授权句柄以备重用。 */
+  async releaseSnapshots(ids: readonly string[]): Promise<void> {
+    const tasks: Promise<void>[] = [];
+    for (const id of ids) {
+      const grant = this.grants.get(id);
+      if (!grant || grant.staged || !grant.snapshot) continue;
+      const pending = grant.snapshot;
+      grant.snapshot = undefined;
+      const staging = this.staging;
+      tasks.push(pending.then(path => staging.remove(path), () => undefined));
+    }
+    await Promise.allSettled(tasks);
+  }
+
+  /** 页面重载时清空旧页面授权并回收对应暂存目录，随后重建新暂存区。 */
+  reset(): void {
+    if (this.closed) return;
+    this.grants.clear();
+    const previous = this.staging;
+    this.staging = new InputStaging(this.options.temporaryRoot);
+    void previous.dispose();
   }
 
   /** 关闭窗口时取消全部授权。 */

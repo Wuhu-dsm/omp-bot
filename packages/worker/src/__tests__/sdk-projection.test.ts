@@ -327,4 +327,16 @@ describe("SDK 桌面投影", () => {
     expect(events.map({ type: "tool_execution_end", toolCallId: "b", toolName: "bash", result: { details: { exitCode: 0 } } }))
       .toMatchObject({ toolCallId: "b", payload: { exitCode: 0 } });
   });
+
+  it("超长工具输出会被截断到安全上限并附带中文说明，避免击穿 16 MiB 单帧上限", () => {
+    const events = new SessionEvents(process.cwd());
+    const huge = "x".repeat(2 * 1024 * 1024 + 500);
+    const mapped = events.map({
+      type: "tool_execution_end", toolCallId: "big", toolName: "bash",
+      result: { content: [{ type: "text", text: huge }] },
+    });
+    const text = (mapped?.payload as { text?: string } | undefined)?.text ?? "";
+    expect(text.length).toBeLessThan(huge.length);
+    expect(text).toContain("输出过长，已截断");
+  });
 });

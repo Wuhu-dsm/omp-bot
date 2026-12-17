@@ -1,6 +1,6 @@
 /** 侧栏按真实项目分组，置顶会话不重复出现。 */
 import { ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { noProject, type Chat, type Project } from '../model';
 import { useWorkbench } from '../store';
@@ -27,31 +27,58 @@ interface SidebarProps {
   setMenu: Dispatch<SetStateAction<string | undefined>>;
 }
 
+interface SidebarGroup {
+  /** 项目描述。 */ project: Project;
+  /** 组内会话 ID 顺序。 */ ids: string[];
+  /** 是否存在待处理请求。 */ pending: boolean;
+  /** 是否存在未读消息。 */ unread: boolean;
+}
+
 function groups(projects: Project[], chats: Chat[]) {
-  const byProject = new Map(projects.map(project => [project.cwd, { project, chats: [] as Chat[] }]));
-  const pinned: Chat[] = [];
-  const temporary: Chat[] = [];
+  const byProject = new Map<string, SidebarGroup>(
+    projects.map(project => [project.cwd, { project, ids: [], pending: false, unread: false }]),
+  );
+  const pinned: string[] = [];
+  const temporary: { ids: string[]; pending: boolean; unread: boolean } = { ids: [], pending: false, unread: false };
   for (const chat of chats) {
-    if (chat.pinned) pinned.push(chat);
-    else if (chat.cwd) byProject.get(chat.cwd)!.chats.push(chat);
-    else temporary.push(chat);
+    if (chat.pinned) {
+      pinned.push(chat.id);
+      continue;
+    }
+    const target = chat.cwd ? byProject.get(chat.cwd)! : temporary;
+    target.ids.push(chat.id);
+    if (awaiting(chat)) target.pending = true;
+    if (chat.unread) target.unread = true;
   }
   return { pinned, byProject, temporary };
 }
 
+/** 仅编码影响分组结构与折叠角标的字段，流式正文增量不触发侧栏重渲染。 */
+function sidebarLayoutKey(chats: Chat[]): string {
+  let out = '';
+  for (let i = 0; i < chats.length; i += 1) {
+    const c = chats[i]!;
+    out += `${c.id}\0${c.cwd}\0${c.pinned ? 1 : 0}${c.unread ? 1 : 0}${awaiting(c) ? 1 : 0}\n`;
+  }
+  return out;
+}
+
 /** 分组折叠不改变会话或项目，状态灯可在后台安静更新。 */
-export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverLayer, menuLayer, menu, setMenu }: SidebarProps) {
+export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverLayer, menuLayer, menu, setMenu }: SidebarProps) {
   const projects = useWorkbench(s => s.projects);
-  const chats = useWorkbench(s => s.chats);
+  const layoutKey = useWorkbench(s => sidebarLayoutKey(s.chats));
   const modal = useWorkbench(s => s.modal);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState(Date.now);
-  const { pinned, byProject, temporary } = useMemo(() => groups(projects, chats), [projects, chats]);
+  const { pinned, byProject, temporary } = useMemo(
+    () => groups(projects, useWorkbench.getState().chats),
+    [projects, layoutKey],
+  );
   const active = useWorkbench(s => s.active);
   const interactive = !collapsed && !modal;
   const temporaryFolded = folded.has(noProject.cwd);
-  const temporaryPending = temporaryFolded && temporary.some(awaiting);
-  const temporaryUnread = temporaryFolded && temporary.some(chat => chat.unread);
+  const temporaryPending = temporaryFolded && temporary.pending;
+  const temporaryUnread = temporaryFolded && temporary.unread;
 
   // 只在切换或首发时展开归属组，后台增量不能打断用户主动折叠。
   useEffect(() => {
@@ -87,8 +114,18 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
     if (!interactive) setMenu(undefined);
   }, [interactive, setMenu]);
 
-  const menuChange = (id: string, open: boolean) => setMenu(current => open ? id : current === id ? undefined : current);
-  const row = (chat: Chat) => <SessionRow key={chat.id} chat={chat} now={now} interactive={interactive} menu={menu} menuChange={menuChange} go={(id, keyboard) => { setMenu(undefined); go(id, keyboard); }} hoverLayer={hoverLayer} menuLayer={menuLayer} />;
+  const menuChange = useCallback(
+    (id: string, open: boolean) => setMenu(current => open ? id : current === id ? undefined : current),
+    [setMenu],
+  );
+  const handleGo = useCallback((id: string, keyboard: boolean) => {
+    setMenu(undefined);
+    go(id, keyboard);
+  }, [setMenu, go]);
+  const hasMenu = Boolean(menu);
+  const row = (id: string) => <SessionRow key={id} id={id} now={now} interactive={interactive}
+    menuOpen={interactive && menu === id} hasMenu={hasMenu} menuChange={menuChange} go={handleGo}
+    hoverLayer={hoverLayer} menuLayer={menuLayer} />;
 
   return <aside className="sidebar m2-sidebar" id="sidebar" aria-label="项目与会话导航" inert={collapsed}>
     <div className="m2-sidebar-tools">
@@ -100,11 +137,11 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
     <div className="sidebar-scroll m2-sidebar-scroll" id="sidebarTree">
       {pinned.length > 0 && <><div className="m2-sec-label">置顶</div>{pinned.map(row)}</>}
       <div className="m2-sec-label">项目</div>
-      {[...byProject.values()].map(({ project, chats }) => {
+      {[...byProject.values()].map(({ project, ids, pending: hasPending, unread: hasUnread }) => {
         const { cwd, name } = project;
         const isFolded = folded.has(cwd);
-        const pending = isFolded && chats.some(awaiting);
-        const unread = isFolded && chats.some(chat => chat.unread);
+        const pending = isFolded && hasPending;
+        const unread = isFolded && hasUnread;
         return <div className="m2-proj-group" key={cwd}>
           <div className="sidebar-group-head">
             <button type="button" className="m2-proj-head" data-toggle-ws={cwd} data-pending={pending ? '' : undefined}
@@ -116,7 +153,7 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
             <button type="button" className="sidebar-create" aria-label={`在${name}中新建会话`} title={`在 ${cwd} 中新建会话`}
               onClick={() => newChat(project)}><Plus size={15} aria-hidden="true" /></button>
           </div>
-          {!isFolded && chats.map(row)}
+          {!isFolded && ids.map(row)}
         </div>;
       })}
       <section className="sidebar-conversations" aria-label="无项目会话">
@@ -132,7 +169,7 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
           <button type="button" className="sidebar-create" aria-label="新建临时会话" title="新建临时会话（不选项目）"
             onClick={() => newChat(noProject)}><Plus size={15} aria-hidden="true" /></button>
         </div>
-        {!temporaryFolded && temporary.map(row)}
+        {!temporaryFolded && temporary.ids.map(row)}
       </section>
     </div>
     <div className="m2-sidebar-footer">
@@ -150,4 +187,4 @@ export function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverL
       </button>
     </div>
   </aside>;
-}
+});

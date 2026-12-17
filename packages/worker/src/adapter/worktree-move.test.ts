@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import { appendFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { InternalUrlRouter } from '@oh-my-pi/pi-coding-agent/internal-urls';
+import { InternalUrlRouter, resolveLocalRoot } from '@oh-my-pi/pi-coding-agent/internal-urls';
 import { SessionManager } from '@oh-my-pi/pi-coding-agent/session/session-manager';
 import { sessionDirForCwd } from '@oh-my-pi/pi-coding-agent/session/session-paths';
 import { FileSessionStorage } from '@oh-my-pi/pi-coding-agent/session/session-storage';
@@ -18,6 +18,7 @@ let sessions: string;
 let from: string;
 let to: string;
 let storage: FileSessionStorage;
+const tempLocalDirs: string[] = [];
 
 function git(cwd: string, ...args: string[]): void {
   const result = Bun.spawnSync(['git', '-c', 'user.name=Worktree Test', '-c', 'user.email=worktree@example.invalid',
@@ -48,6 +49,9 @@ afterEach(async () => {
   if (previousAgentEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentEnv;
   await rm(root, { recursive: true, force: true });
+  while (tempLocalDirs.length) {
+    await rm(tempLocalDirs.pop()!, { recursive: true, force: true }).catch(() => {});
+  }
 });
 
 async function writeSession(cwd = from, dir = sessionDirForCwd(cwd, sessions)) {
@@ -57,11 +61,14 @@ async function writeSession(cwd = from, dir = sessionDirForCwd(cwd, sessions)) {
   try {
     manager.appendMessage({ role: 'user', timestamp: 1, content: '保留这段历史与 local://附件.txt' });
     const artifacts = manager.getArtifactsDir()!;
-    const local = join(artifacts, 'local');
+    await mkdir(artifacts, { recursive: true });
+    await writeFile(join(artifacts, 'meta.txt'), 'artifact');
+    const local = resolveLocalRoot({ getArtifactsDir: () => artifacts, getSessionId: () => id });
+    if (!local.startsWith(root)) tempLocalDirs.push(local);
     await mkdir(local, { recursive: true });
     await writeFile(join(local, '附件.txt'), '迁移后的附件原文');
     await manager.ensureOnDisk();
-    return { path, id, artifacts };
+    return { path, id, artifacts, local };
   } finally {
     await manager.close();
   }
@@ -84,10 +91,55 @@ it('通过冷重开保留同一 SDK 会话、历史和 local:// 附件，移走�
     const attachment = InternalUrlRouter.instance().locateSync('local://附件.txt', {
       localProtocolOptions: { getArtifactsDir: () => reopened.getArtifactsDir(), getSessionId: () => reopened.getSessionId() },
     });
-    expect(attachment).toBe(join(reopened.getArtifactsDir()!, 'local', '附件.txt'));
+    const expectedLocal = resolveLocalRoot({
+      getArtifactsDir: () => reopened.getArtifactsDir(), getSessionId: () => reopened.getSessionId(),
+    });
+    expect(attachment).toBe(join(expectedLocal, '附件.txt'));
     expect(await readFile(attachment!, 'utf8')).toBe('迁移后的附件原文');
   } finally {
     await reopened.close();
+  }
+});
+
+it.skipIf(process.platform !== 'win32')('Windows 跨 180 字符路径阈值双向迁移工作树后 local:// 附件仍可读', async () => {
+  // 在当前盘根目录创建短目录确保短工作树 < 180 字符、长工作树 >= 180 字符。
+  const shortRoot = await realpath(await mkdtemp(join(root.slice(0, 3), 'ow-')));
+  try {
+    const shortAgent = join(shortRoot, 'a');
+    setAgentDir(shortAgent);
+    const shortSessions = getSessionsDir(shortAgent);
+    const shortStorage = new FileSessionStorage(shortSessions);
+    const shortTree = join(shortRoot, 's');
+    const longTree = join(shortRoot, 'long-worktree-' + 'x'.repeat(70));
+    await mkdir(shortTree);
+    git(shortTree, 'init', '-q', '-b', 'main');
+    git(shortTree, 'commit', '-q', '--allow-empty', '-m', 'start');
+    git(shortTree, 'worktree', 'add', '-q', '-b', 'wt/long', longTree);
+
+    const mgr = SessionManager.create(shortTree, sessionDirForCwd(shortTree, shortSessions), shortStorage);
+    const srcPath = mgr.getSessionFile()!;
+    const id = mgr.getSessionId();
+    const shortLocal = resolveLocalRoot({ getArtifactsDir: () => mgr.getArtifactsDir(), getSessionId: () => id });
+    expect(shortLocal.length).toBeLessThan(180);
+    await mkdir(shortLocal, { recursive: true });
+    await writeFile(join(shortLocal, '跨阈值.txt'), '短长双向内容');
+    await mgr.ensureOnDisk();
+    await mgr.close();
+
+    // 短路径 -> 长路径（< 180 -> >= 180）
+    const movedLong = await moveWorktreeSession(shortAgent, srcPath, shortTree, longTree);
+    const longLocal = resolveLocalRoot({ getArtifactsDir: () => movedLong.slice(0, -'.jsonl'.length), getSessionId: () => id });
+    expect(longLocal.startsWith(tmpdir())).toBe(true);
+    tempLocalDirs.push(longLocal);
+    expect(await readFile(join(longLocal, '跨阈值.txt'), 'utf8')).toBe('短长双向内容');
+
+    // 长路径 -> 短路径（>= 180 -> < 180）
+    const movedBack = await moveWorktreeSession(shortAgent, movedLong, longTree, shortTree);
+    const backLocal = resolveLocalRoot({ getArtifactsDir: () => movedBack.slice(0, -'.jsonl'.length), getSessionId: () => id });
+    expect(backLocal.length).toBeLessThan(180);
+    expect(await readFile(join(backLocal, '跨阈值.txt'), 'utf8')).toBe('短长双向内容');
+  } finally {
+    await rm(shortRoot, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -131,7 +183,7 @@ it('拒绝迁移到不同 Git 仓库的根目录', async () => {
   await mkdir(other);
   git(other, 'init', '-q', '-b', 'main');
   await expect(moveWorktreeSession(agentDir, source.path, from, other)).rejects.toThrow('不是同一 Git 仓库');
-  expect(await readFile(join(source.artifacts, 'local', '附件.txt'), 'utf8')).toBe('迁移后的附件原文');
+  expect(await readFile(join(source.local, '附件.txt'), 'utf8')).toBe('迁移后的附件原文');
 });
 
 it('拒绝缺失、目录、伪造头或含坏记录的转录，原件不重新写入', async () => {
@@ -157,7 +209,7 @@ it('拒绝通过目录链接读取其他配置的会话资源', async () => {
   await rename(source.artifacts, outside);
   await symlink(outside, source.artifacts, 'junction');
   await expect(moveWorktreeSession(agentDir, source.path, from, to)).rejects.toThrow('会话资源目录无效');
-  expect(await readFile(join(outside, 'local', '附件.txt'), 'utf8')).toBe('迁移后的附件原文');
+  expect(await readFile(join(outside, 'meta.txt'), 'utf8')).toBe('artifact');
 });
 
 it('拒绝覆盖移动目标中已有的同名档案或资源', async () => {
@@ -174,7 +226,7 @@ it('拒绝覆盖移动目标中已有的同名档案或资源', async () => {
   await writeFile(target, '已有档案');
   await expect(moveWorktreeSession(agentDir, source.path, from, to)).rejects.toThrow('目标已有会话档案或资源');
   expect(await readFile(target, 'utf8')).toBe('已有档案');
-  expect(await readFile(join(source.artifacts, 'local', '附件.txt'), 'utf8')).toBe('迁移后的附件原文');
+  expect(await readFile(join(source.local, '附件.txt'), 'utf8')).toBe('迁移后的附件原文');
 });
 
 it('目标日志在搬完文件后写入失败，原会话依然可以冷重开并读到资源', async () => {
@@ -198,7 +250,10 @@ it('目标日志在搬完文件后写入失败，原会话依然可以冷重开�
     expect(reopened.getSessionId()).toBe(source.id);
     expect(reopened.getCwd()).toBe(from);
     expect(reopened.buildSessionContext().messages[0]).toMatchObject({ content: '保留这段历史与 local://附件.txt' });
-    expect(await readFile(join(reopened.getArtifactsDir()!, 'local', '附件.txt'), 'utf8')).toBe('迁移后的附件原文');
+    const reopenedLocal = resolveLocalRoot({
+      getArtifactsDir: () => reopened.getArtifactsDir(), getSessionId: () => reopened.getSessionId(),
+    });
+    expect(await readFile(join(reopenedLocal, '附件.txt'), 'utf8')).toBe('迁移后的附件原文');
   } finally {
     await reopened.close();
   }

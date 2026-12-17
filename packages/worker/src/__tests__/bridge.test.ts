@@ -463,4 +463,53 @@ describe("Worker 桥接与鉴权单元验证", () => {
     expect(results.get("s2")).toMatchObject({ ok: true, data: { outcome: "busy", reasons: ["streaming", "running_jobs"] } });
     expect(shutdownCount).toBe(0);
   });
+
+  it("单帧超过 16 MiB 时应降级发回受控错误或提示而不抛未捕获异常", async () => {
+    const pipePath = process.platform === "win32"
+      ? `\\\\.\\pipe\\omp-bot-oversize-${crypto.randomBytes(4).toString("hex")}`
+      : path.join(os.tmpdir(), `omp-oversize-${crypto.randomBytes(4).toString("hex")}.sock`);
+    const token = "oversize-token-123";
+    const server = new WorkerPipeServer({
+      pipePath,
+      expectedToken: token,
+      runtimeEpoch: 1,
+      ompVersion: "19.7.1",
+      cwd: process.cwd(),
+      nativeInfo: { loaded: true, nativesDir: null, detail: "mock" },
+      onRequest: () => {},
+      onUiResponse: () => {},
+      onDisconnect: () => {},
+      handshakeTimeoutMs: 0,
+    });
+    await server.start();
+    const decoder = new FrameDecoder();
+    const received: DecodedFrame[] = [];
+    const gotThree = Promise.withResolvers<void>();
+    const socket = net.createConnection(pipePath);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once("connect", resolve);
+        socket.once("error", reject);
+      });
+      socket.on("data", (chunk: Buffer) => {
+        received.push(...decoder.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)));
+        if (received.length >= 3) gotThree.resolve();
+      });
+      socket.write(encodeFrame({ kind: "hello", timestamp: Date.now() }, {
+        token, clientName: "oversize-test", protocolVersion: PROTOCOL_VERSION,
+      }));
+      await Bun.sleep(30);
+      const huge = "A".repeat(17 * 1024 * 1024);
+      expect(() => server.sendFrame("event", { type: "tool_end", payload: { text: huge } }, { seq: 1 })).not.toThrow();
+      expect(() => server.sendFrame("result", { command: "session.prompt", ok: true, data: huge }, { requestId: "r-big" })).not.toThrow();
+      await gotThree.promise;
+      expect(received[1]?.header.kind).toBe("event");
+      expect(received[1]?.body).toMatchObject({ type: "notice" });
+      expect(received[2]?.header.kind).toBe("result");
+      expect(received[2]?.body).toMatchObject({ command: "session.prompt", ok: false, errorCode: "FRAME_TOO_LARGE" });
+    } finally {
+      socket.destroy();
+      await server.close();
+    }
+  });
 });

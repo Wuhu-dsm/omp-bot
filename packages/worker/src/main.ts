@@ -118,7 +118,11 @@ async function main(): Promise<void> {
           : Promise.reject(new Error("此管道只允许查询剩余用量"));
         void request.then(data => {
           server.sendFrame("result", { command, ok: true, data }, { requestId });
-        }).catch(() => {
+        }).catch((error: unknown) => {
+          const code = typeof (error as NodeJS.ErrnoException)?.code === "string"
+            ? ` (${(error as NodeJS.ErrnoException).code})` : "";
+          const name = error instanceof Error ? error.name : "Error";
+          process.stderr.write(`[worker-providers] ${command} 失败：${name}${code}\n`);
           server.sendFrame("result", { command, ok: false, message: usageOnly
             ? "无法读取剩余用量，请检查配置和认证服务" : "供应商操作失败，请检查配置和认证服务" }, { requestId });
         });

@@ -34,7 +34,10 @@ export function createProviderUsage(config: WorkerLaunchConfig, workspace: (scop
       const { client } = await worker;
       if (current !== view) throw stale();
       snapshot = await client.call('providers.usage', { refresh, paths: paths(view.cwd) }, 90_000);
-    } catch {
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      const tag = typeof code === 'string' ? code : error instanceof Error ? error.name : 'Error';
+      console.warn(`[provider-usage] 查询剩余用量失败（${tag}）`);
       throw new Error('无法读取剩余用量，请重试');
     } finally {
       try {

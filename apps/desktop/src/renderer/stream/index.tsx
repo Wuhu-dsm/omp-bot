@@ -27,6 +27,11 @@ const noTurns: Turn[] = [];
 const endThreshold = 5;
 const estimate = 320;
 
+/** 删除或隐藏会话时回收对应阅读与展开位置缓存，防止长跑泄漏。 */
+export function evictStreamPosition(id: string): void {
+  positions.delete(id);
+}
+
 function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const scroll = useRef<HTMLDivElement>(null);
   const turns = chat.turns ?? noTurns;

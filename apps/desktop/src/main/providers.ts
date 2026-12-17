@@ -31,7 +31,7 @@ function checkedUrl(value?: string) {
 
 /** 主进程控制授权清单和登录租期，不让设置请求获得通用管道能力。 */
 export function createProviders(win: BrowserWindow, host: HostControlFacade, workerExecutable: string,
-  agentDir: string, workspace: (scope: ProviderScope) => Promise<string>) {
+  agentDir: string, workspace: (scope: ProviderScope) => Promise<string>, nativesDir?: string) {
   let current: View | undefined;
   let operation: Operation | undefined;
   let pendingLogin: { /** 在核验工作区前认领的操作标识。 */ id: string } | undefined;
@@ -39,7 +39,7 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
   let generation = 0;
   const trusted = new Map<string, string[]>();
   const paths = (cwd: string) => trusted.get(cwd) ?? [];
-  const usage = createProviderUsage({ workerExecutable, agentDir }, workspace, paths);
+  const usage = createProviderUsage({ workerExecutable, agentDir, nativesDir }, workspace, paths);
   const stale = () => new Error('操作已结束，请重新打开设置');
 
   async function changed(cwd?: string, invalidateUsage = true) {
@@ -49,7 +49,7 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
     if (!win.webContents.isDestroyed()) win.webContents.send('providers:change', next);
   }
   function spawn(cwd: string): View {
-    const worker = spawnManagedWorker({ config: { workerExecutable, agentDir }, providersOnly: true,
+    const worker = spawnManagedWorker({ config: { workerExecutable, agentDir, nativesDir }, providersOnly: true,
       cwd, tabId: 'providers', runtimeEpoch: 1,
       onEvent: unexpected, onUiRequest: unexpected, onUnexpectedExit: unexpected });
     const view: View = { cwd, worker, accounts: new Map() };
@@ -104,8 +104,11 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
       if (proposed) trusted.set(cwd, proposed);
       await changed(proposed ? cwd : undefined, online || proposed !== undefined);
       return catalog;
-    } catch {
+    } catch (error) {
       if (current === view) current = previous;
+      const code = (error as { code?: unknown })?.code;
+      const tag = typeof code === 'string' ? code : error instanceof Error ? error.name : 'Error';
+      console.warn(`[providers] 读取供应商目录失败（${tag}）`);
       throw new Error('无法读取供应商，请检查配置、认证代理或已授权的插件');
     } finally {
       const unused = current === previous ? view : previous;
@@ -136,8 +139,11 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
         }
       }
       return { ...display, link: !!(url || launchUrl) };
-    } catch {
+    } catch (error) {
       if (operation === op) await dispose();
+      const code = (error as { code?: unknown })?.code;
+      const tag = typeof code === 'string' ? code : error instanceof Error ? error.name : 'Error';
+      console.warn(`[providers] 登录流程异常中止（${tag}）`);
       throw new Error('登录已中止，请刷新后确认账号状态');
     } finally { op.waiting = false; }
   }

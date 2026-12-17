@@ -1,5 +1,6 @@
 /** 自绘标题栏将窗口生命周期委托给原生桥接。 */
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Tooltip } from '../components/ui';
 import { useWorkbench } from '../store';
 
@@ -15,12 +16,15 @@ interface TitlebarProps {
 }
 
 /** 保留独立于窗口控件的标题栏拖动与系统双击区域。 */
-export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
+export const Titlebar = memo(function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
   const native = useWorkbench(s => s.client.window);
   const theme = useWorkbench(s => s.prefs.theme);
   const prefer = useWorkbench(s => s.prefer);
   const fallback = useWorkbench(s => s.project);
-  const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
+  const chat = useWorkbench(useShallow(s => {
+    const item = s.chats.find(entry => entry.id === s.active);
+    return item ? { cwd: item.cwd, name: item.name, title: item.title } : null;
+  }));
   const collapsed = useWorkbench(s => s.collapsed);
   const unread = useWorkbench(s => s.collapsed && s.chats.some(item => item.unread));
   const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
@@ -108,4 +112,4 @@ export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
       </div>
     </div>
   </header>;
-}
+});

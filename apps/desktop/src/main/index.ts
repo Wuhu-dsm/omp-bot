@@ -1,5 +1,5 @@
 /** Electron 唯一窗口持有会话池；退出前先停止订阅、回收全部内核。 */
-import { app, BrowserWindow, dialog, Menu, protocol } from 'electron';
+import { app, BrowserWindow, dialog, Menu, protocol, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { desktopDirectory } from './catalog';
 import { join, resolve } from 'node:path';
@@ -7,6 +7,7 @@ import { createHostControlFacade } from '@omp-bot/host-core';
 import { bindDesktop } from './ipc-handlers';
 import { bindWindowLifecycle } from './window-lifecycle';
 import { appIcon, appName, bindTaskbar } from './app-identity';
+import { safeExternalUrl } from './external-links';
 
 app.setName(appName);
 if (process.platform === 'win32') app.setAppUserModelId(appName);
@@ -22,8 +23,11 @@ async function start() {
   const executable = process.platform === 'win32' ? 'omp-bot-worker.exe' : 'omp-bot-worker';
   const workerExecutable = resolve(app.getAppPath(), '../../dist/worker', executable);
   if (!existsSync(workerExecutable)) throw new Error('未找到会话内核，请先运行 bun run build:worker');
+  // 隔离桌面端原生插件解压目录，避免与命令行 omp 互相清理缓存。
+  const nativesDir = process.env.PI_NATIVES_DIR || join(app.getPath('userData'), 'natives');
+  process.env.PI_NATIVES_DIR ??= nativesDir;
   const agentDir = await desktopDirectory(workerExecutable);
-  const host = createHostControlFacade({ agentDir, workerExecutable, requireS2: true });
+  const host = createHostControlFacade({ agentDir, workerExecutable, nativesDir, requireS2: true });
   Menu.setApplicationMenu(null);
   const win = new BrowserWindow({
     title: appName, width: 1392, height: 900, minWidth: 320, minHeight: 420,
@@ -37,11 +41,15 @@ async function start() {
     },
   });
   bindTaskbar(win);
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.setWindowOpenHandler(details => {
+    const external = safeExternalUrl(details.url, details.referrer?.url);
+    if (external) void shell.openExternal(external).catch(() => undefined);
+    return { action: 'deny' };
+  });
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   const lifecycle = bindWindowLifecycle(win, () => unsubscribe());
-  const unsubscribe = bindDesktop(win, host, agentDir, lifecycle, workerExecutable);
+  const unsubscribe = bindDesktop(win, host, agentDir, lifecycle, workerExecutable, nativesDir);
   await win.loadFile(join(app.getAppPath(), 'dist/renderer/index.html'));
 }
 

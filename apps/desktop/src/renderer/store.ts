@@ -11,6 +11,8 @@ import { worktreeActions } from './worktree-actions';
 import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
 import { canEdit, messageEdit } from './runtime/edit';
+import { catalogScopeChanged, evictColdTurns, removeRecentChat, touchRecentChat } from './chat-cache';
+import { evictStreamPosition } from './stream';
 
 /** 窗口挂载前由 boot 绑定唯一客户端。 */
 export let useWorkbench: UseBoundStore<StoreApi<Workbench>>;
@@ -44,6 +46,7 @@ export async function boot(client: Desktop) {
     const find = (id = get().active) => get().chats.find(c => c.id === id)!;
     // 首发握手或未发送的分支尚无历史路径，改名等路径绑定后再写入偏好。
     const pendingTitles = new Map<string, string>();
+    const recentOpened: string[] = [];
     function change(id: string, patch: Partial<Chat>) {
       const previous = patch.tab || patch.path || patch.unread !== undefined || patch.requests ? find(id) : undefined;
       if (patch.tab && previous && !previous.cwd && !previous.path && !previous.tab) catalogs.attachTemporary(id);
@@ -172,9 +175,17 @@ export async function boot(client: Desktop) {
         set(s => ({ active: id, reading: id === s.active ? s.reading : undefined, jumpToLatest: undefined,
           preview: undefined, modal: undefined, collapsed: narrow.matches || s.collapsed }));
         if (!id) return;
+        touchRecentChat(recentOpened, id);
+        const trimCold = () => {
+          const trimmed = evictColdTurns(get().chats, get().active, recentOpened);
+          if (trimmed) set({ chats: trimmed });
+        };
         const chat = find(id);
         remember(chat.cwd);
-        if (chat.turns || !chat.path) return;
+        if (chat.turns || !chat.path) {
+          trimCold();
+          return;
+        }
         const [entries, models] = await Promise.all([client.cold.readTranscript(chat.path).catch(() => {
           message.error('无法读取会话记录，请检查文件是否仍在原位置');
         }), catalogs.read(chat)]);
@@ -191,6 +202,7 @@ export async function boot(client: Desktop) {
           choices: { ...choicesFromHistory(entries), ...draft.choices },
           permission: permission && chat.draft.permission === draft.permission ? permission : draft.permission,
         } });
+        trimCold();
       },
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       async manage(id, action, title) {
@@ -227,6 +239,8 @@ export async function boot(client: Desktop) {
             if (item.id !== id) chats.push(item.source === id ? { ...item, source: undefined } : item);
           }
           pendingTitles.delete(id);
+          removeRecentChat(recentOpened, id);
+          evictStreamPosition(id);
           set({ chats });
           void client.window.setSessionNotice(id, null);
           if (path) {
@@ -346,8 +360,7 @@ export async function boot(client: Desktop) {
   // 先订阅再查询；启动期间的推送比异步查询返回的快照更新。
   const offModels = client.providers.onChange(version => void catalogs.sync(version));
   const offScope = useWorkbench.subscribe((state, previous) => {
-    if (state.active !== previous.active || state.project !== previous.project ||
-        ((state.active || !state.project.cwd) && state.chats !== previous.chats)) void catalogs.sync();
+    if (catalogScopeChanged(state, previous)) void catalogs.sync();
   });
   let initialForeground = true;
   const offForeground = client.window.onForeground(foreground => {

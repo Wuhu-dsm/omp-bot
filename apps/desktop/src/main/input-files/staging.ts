@@ -1,11 +1,32 @@
 /** 私有暂存的生命周期涵盖 Worker 准备轮次，而不是仅覆盖当前草稿。 */
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { openPinned, verifyPath, type PinnedPath } from './paths';
+
+/** 启动时异步清理上次异常退出遗留超过 maxAgeMs 的 omp-input-* 临时目录。 */
+export async function pruneStaleInputStaging(parent = tmpdir(), maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+  const now = Date.now();
+  let removed = 0;
+  const entries = await readdir(parent, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.name.startsWith('omp-input-')) continue;
+    const full = join(parent, entry.name);
+    try {
+      const info = await lstat(full);
+      if (info.isSymbolicLink() || !info.isDirectory()) continue;
+      if (now - info.mtimeMs < maxAgeMs) continue;
+      await rm(full, { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      // 并发被删或无权访问时静默跳过
+    }
+  }
+  return removed;
+}
 
 /** 所有临时文件在本窗口随机目录内，只有本机主进程掌握真实路径。 */
 export class InputStaging {
@@ -50,6 +71,15 @@ export class InputStaging {
         await verifyPath(pin);
       });
     } finally { await handle.close(); }
+  }
+
+  /** 仅删除属于本窗口暂存目录内的单个临时快照文件，防止大媒体在长跑会话中持续堆积。 */
+  async remove(target: string): Promise<void> {
+    const root = await this.root?.catch(() => undefined);
+    if (!root) return;
+    const rel = relative(root, target);
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || rel.startsWith('../') || isAbsolute(rel)) return;
+    await rm(target, { force: true }).catch(() => {});
   }
 
   /** 等待已经开始的暂存结束，再回收窗口临时文件。 */

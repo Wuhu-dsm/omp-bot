@@ -99,7 +99,7 @@ export class WorkerPipeServer {
     }
   }
 
-  /** 向已鉴权的活跃客户端发送协议帧。 */
+  /** 向已鉴权的活跃客户端发送协议帧；单帧编码超限时降级发回受控提示，避免打断会话循环。 */
   public sendFrame(
     kind: FrameKind,
     body: unknown,
@@ -114,17 +114,37 @@ export class WorkerPipeServer {
     if (!socket || socket.destroyed || !socket.writable) {
       return;
     }
-    const bytes = encodeFrame(
-      {
-        kind,
-        requestId: extra?.requestId,
-        runtimeEpoch: this.options.runtimeEpoch,
-        seq: extra?.seq,
-        timestamp: Date.now(),
-      },
-      body,
-    );
-    socket.write(bytes);
+    const header = {
+      kind,
+      requestId: extra?.requestId,
+      runtimeEpoch: this.options.runtimeEpoch,
+      seq: extra?.seq,
+      timestamp: Date.now(),
+    };
+    try {
+      socket.write(encodeFrame(header, body));
+      return;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[worker-pipe] 发送 ${kind} 帧失败：${reason}\n`);
+      const fallback = kind === "result"
+        ? {
+            command: typeof (body as { command?: unknown })?.command === "string"
+              ? (body as { command: string }).command : "unknown",
+            ok: false,
+            errorCode: "FRAME_TOO_LARGE",
+            message: "响应内容超过协议单帧上限（16 MiB）",
+          }
+        : kind === "event"
+          ? { type: "notice", message: "部分输出超过协议单帧上限（16 MiB），已省略该条明细" }
+          : undefined;
+      if (!fallback) return;
+      try {
+        socket.write(encodeFrame(header, fallback));
+      } catch {
+        // 连接已不可写时忽略
+      }
+    }
   }
 
   /** 优雅关闭活跃连接与监听管道。 */

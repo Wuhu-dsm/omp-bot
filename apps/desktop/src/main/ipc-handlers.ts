@@ -30,7 +30,7 @@ type Handlers = {
 
 /** 为单窗口安装控制面并返回退订函数。 */
 export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDir: string,
-  lifecycle: WindowLifecycle, workerExecutable: string) {
+  lifecycle: WindowLifecycle, workerExecutable: string, nativesDir?: string) {
   const notices = createSessionNotices(win, lifecycle.show);
   const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
   if (prefs.current.computer) void host.setComputer(prefs.current.computer);
@@ -83,7 +83,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     }
     return cwd !== '' ? checkedDirectory(cwd) : temporaryWorkspace();
   }
-  const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace);
+  const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace, nativesDir);
   const inputs = createInputs(win, resolveWorkspace, workerExecutable, agentDir);
   const worktrees = worktreeBridge({
     dataDir: app.getPath('userData'), host, directories, sessions, checkedDirectory, prefs, moveDraft: inputs.moveDraft,
@@ -161,8 +161,12 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         }
         return list.map(displayProject);
       },
-      searchSessions: async query => (await host.searchColdSessions(query, sessions.size))
-        .map(hit => ({ ...hit, session: displayProject(hit.session) })),
+      searchSessions: async query => {
+        // 避免尚未列举历史时传入 0 导致直接空返，或超大会话库时击穿检索上限。
+        const limit = Math.min(Math.max(sessions.size, 50), 200);
+        return (await host.searchColdSessions(query, limit))
+          .map(hit => ({ ...hit, session: displayProject(hit.session) }));
+      },
       readTranscript: async path => {
         const indexed = sessions.get(path);
         if (!indexed) throw new Error('该会话不在本地历史中');
@@ -187,7 +191,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         const owner = host.listTabs().find(tab => tab.sessionPath && resolve(tab.sessionPath) === target);
         if (owner?.isStreaming) throw new Error('请先停止当前任务');
         if (owner) await host.closeTab(owner.tabId);
-        await deleteSessionFile(agentDir, target);
+        await deleteSessionFile(agentDir, target, session.sessionId);
         sessions.delete(path);
         images.clearEval(path);
       },
@@ -243,6 +247,8 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         catch (error) { preparing.delete(id); throw error; }
         if (!preparing.delete(id)) throw new Error('附件发送已停止');
         await host.sendPrompt(id, { ...params, attachments: verified });
+        // Worker 已将媒体持久化至会话目录，释放本次发送生成的磁盘临时快照副本。
+        void inputs.releaseSnapshots(assets.map(item => item.id));
       },
       abortSession: async id => { preparing.delete(id); await host.abortSession(id); },
       controlSubagent: (id, epoch, command) => host.controlSubagent(id, epoch, command),
@@ -285,6 +291,15 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   }
   win.on('maximize', () => win.webContents.send('window:maximized', true));
   win.on('unmaximize', () => win.webContents.send('window:maximized', false));
+  const onReload = () => {
+    pages.clear();
+    files.clear();
+    images.clear();
+    awaiting.clear();
+    preparing.clear();
+    inputs.reset();
+  };
+  win.webContents.on('did-start-loading', onReload);
   const unsubscribe = host.subscribe(event => {
     if (event.kind === 'ui_request' && !event.request.fireAndForget) {
       awaiting.set(event.requestId, { tabId: event.tabId, epoch: event.runtimeEpoch });
@@ -306,9 +321,13 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
   });
   return () => {
+    win.webContents.off('did-start-loading', onReload);
     unsubscribe();
     notices.dispose();
     preparing.clear();
+    pages.clear();
+    files.clear();
+    images.clear();
     return providers.dispose().finally(() => host.dispose()).finally(() => inputs.dispose());
   };
 }

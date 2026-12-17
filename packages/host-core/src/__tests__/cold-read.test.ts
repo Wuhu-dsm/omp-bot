@@ -287,4 +287,38 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it("正文搜索缓存遵守 LRU 条目与容量上限，且单个文件并发缺失不中断全量检索", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cold-lru-"));
+    try {
+      const bucket = path.join(root, "sessions", "proj");
+      await fs.mkdir(bucket, { recursive: true });
+      const write = async (name: string, body: string) => {
+        const file = path.join(bucket, `${name}.jsonl`);
+        await fs.writeFile(file, [
+          JSON.stringify({ type: "session", version: 3, id: name, cwd: "D:\\work\\lru", title: `会话 ${name}` }),
+          JSON.stringify({ type: "message", id: "m1", message: { role: "user", content: body } }),
+        ].join("\n"));
+        return file;
+      };
+      await write("s1", "普通内容一");
+      const s2 = await write("s2", "普通内容二");
+      await write("s3", "命中关键词阿尔法");
+
+      const reader = new ColdReadService(root, { maxTextCacheEntries: 2, maxTextCacheChars: 4096 });
+      const hits = await reader.searchSessions("阿尔法", 0);
+      expect(hits).toHaveLength(1);
+      expect(hits[0]?.session.sessionId).toBe("s3");
+      expect(reader.getTextCacheStats().entries).toBeLessThanOrEqual(2);
+
+      // 模拟单文件在列举与读盘之间被并发移除或损坏：其余会话仍应正常命中
+      await fs.rm(s2, { force: true });
+      await fs.mkdir(s2);
+      const afterMissing = await reader.searchSessions("阿尔法", 10);
+      expect(afterMissing).toHaveLength(1);
+      expect(afterMissing[0]?.session.sessionId).toBe("s3");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

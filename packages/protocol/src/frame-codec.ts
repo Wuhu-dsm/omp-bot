@@ -36,10 +36,75 @@ export function encodeFrame<TBody>(header: FrameHeader, body: TBody): Uint8Array
 
 /**
  * 流式二进制帧解码器，兼容任意字节切分与粘包输入。
+ * 使用分片队列按帧消费字节，避免大帧多分片到达时全量重拷导致的 O(N^2) 退化。
  */
 export class FrameDecoder {
-  /** 尚未消费完成的字节缓冲区。 */
-  private buffer: Uint8Array = new Uint8Array(0);
+  /** 尚未消费完成的分片队列。 */
+  private chunks: Uint8Array[] = [];
+  /** 队首分片的已消费字节偏移。 */
+  private headOffset = 0;
+  /** 当前缓存在队列中的总字节数。 */
+  private bufferedBytes = 0;
+
+  /** 读取从当前读指针起偏移 offset 处的无符号 32 位大端整数。 */
+  private peekUint32(offset: number): number {
+    let remaining = offset;
+    let chunkIndex = 0;
+    let pos = this.headOffset;
+    while (chunkIndex < this.chunks.length) {
+      const avail = this.chunks[chunkIndex]!.byteLength - pos;
+      if (remaining < avail) break;
+      remaining -= avail;
+      chunkIndex += 1;
+      pos = 0;
+    }
+    pos += remaining;
+    let value = 0;
+    for (let i = 0; i < 4; i += 1) {
+      let chunk = this.chunks[chunkIndex]!;
+      while (pos >= chunk.byteLength) {
+        chunkIndex += 1;
+        pos = 0;
+        chunk = this.chunks[chunkIndex]!;
+      }
+      value = (value * 256) + chunk[pos]!;
+      pos += 1;
+    }
+    return value;
+  }
+
+  /** 从队首精确消费 length 字节；单分片内直接零拷贝切片。 */
+  private consume(length: number): Uint8Array {
+    const first = this.chunks[0]!;
+    const firstAvail = first.byteLength - this.headOffset;
+    if (firstAvail >= length) {
+      const slice = first.subarray(this.headOffset, this.headOffset + length);
+      this.headOffset += length;
+      this.bufferedBytes -= length;
+      if (this.headOffset >= first.byteLength) {
+        this.chunks.shift();
+        this.headOffset = 0;
+      }
+      return slice;
+    }
+
+    const out = new Uint8Array(length);
+    let written = 0;
+    while (written < length) {
+      const head = this.chunks[0]!;
+      const avail = head.byteLength - this.headOffset;
+      const take = Math.min(avail, length - written);
+      out.set(head.subarray(this.headOffset, this.headOffset + take), written);
+      written += take;
+      this.headOffset += take;
+      if (this.headOffset >= head.byteLength) {
+        this.chunks.shift();
+        this.headOffset = 0;
+      }
+    }
+    this.bufferedBytes -= length;
+    return out;
+  }
 
   /**
    * 写入一段原始字节流，并立即解析出其中全部完整协议帧。
@@ -49,56 +114,47 @@ export class FrameDecoder {
       return [];
     }
 
-    const merged = new Uint8Array(this.buffer.byteLength + chunk.byteLength);
-    merged.set(this.buffer, 0);
-    merged.set(chunk, this.buffer.byteLength);
+    this.chunks.push(chunk);
+    this.bufferedBytes += chunk.byteLength;
 
     const frames: DecodedFrame[] = [];
-    let offset = 0;
 
-    while (merged.byteLength - offset >= 4) {
-      const view = new DataView(
-        merged.buffer,
-        merged.byteOffset + offset,
-        merged.byteLength - offset,
-      );
-      const totalPayloadLen = view.getUint32(0, false);
+    while (this.bufferedBytes >= 4) {
+      const totalPayloadLen = this.peekUint32(0);
 
       if (totalPayloadLen < 4 || totalPayloadLen > MAX_FRAME_PAYLOAD_BYTES) {
-        this.buffer = new Uint8Array(0);
+        this.reset();
         throw new Error(`非法协议帧长度：${totalPayloadLen}`);
       }
 
       const fullFrameBytes = 4 + totalPayloadLen;
-      if (merged.byteLength - offset < fullFrameBytes) {
+      if (this.bufferedBytes < fullFrameBytes) {
         break;
       }
 
-      const headerLen = view.getUint32(4, false);
+      const headerLen = this.peekUint32(4);
       if (headerLen === 0 || 4 + headerLen > totalPayloadLen) {
-        this.buffer = new Uint8Array(0);
+        this.reset();
         throw new Error(`非法帧头长度：${headerLen}（总负载 ${totalPayloadLen}）`);
       }
 
-      const headerStart = offset + PREFIX_BYTES;
-      const bodyStart = headerStart + headerLen;
-      const frameEnd = offset + fullFrameBytes;
-
-      const headerJson = textDecoder.decode(merged.subarray(headerStart, bodyStart));
-      const bodyJson = textDecoder.decode(merged.subarray(bodyStart, frameEnd));
+      const raw = this.consume(fullFrameBytes);
+      const bodyStart = PREFIX_BYTES + headerLen;
+      const headerJson = textDecoder.decode(raw.subarray(PREFIX_BYTES, bodyStart));
+      const bodyJson = textDecoder.decode(raw.subarray(bodyStart, fullFrameBytes));
 
       const header = JSON.parse(headerJson) as FrameHeader;
       const body = JSON.parse(bodyJson) as unknown;
       frames.push({ header, body });
-      offset = frameEnd;
     }
 
-    this.buffer = offset === 0 ? merged : merged.slice(offset);
     return frames;
   }
 
   /** 清空内部残留字节缓存。 */
   public reset(): void {
-    this.buffer = new Uint8Array(0);
+    this.chunks = [];
+    this.headOffset = 0;
+    this.bufferedBytes = 0;
   }
 }

@@ -53,13 +53,15 @@ class SessionFiles {
 
   constructor(readonly cwd: string) {}
 
-  /** 与 SDK resolveLocalRoot 保持一致，长路径使用宿主已知的会话 ID，不重读日志。 */
+  /** 与 SDK resolveLocalRoot 保持一致；会话路径变更（如工作树迁移）时同步重算 localRoot。 */
   bindSession(path: string, id?: string) {
+    const changed = this.sessionPath !== path;
     this.sessionPath = path;
-    if (this.localRoot || !path.endsWith('.jsonl')) return;
+    if ((!changed && this.localRoot) || !path.endsWith('.jsonl')) return;
     const root = resolve(path.slice(0, -'.jsonl'.length), 'local');
     if (process.platform !== 'win32' || root.length < 180) this.localRoot = root;
     else if (id && id !== '.' && id !== '..') this.localRoot = resolve(tmpdir(), 'omp-local', id.replace(/[^a-zA-Z0-9_.-]/g, '_'));
+    else this.localRoot = undefined;
     this.checks.clear();
   }
 
@@ -203,6 +205,11 @@ export class PreviewFiles {
     const session = this.sessions.get(chatId);
     if (!session) throw new Error('会话不可用');
     return session.locate(path);
+  }
+
+  /** 页面重载时清空会话文件授权登记表，避免旧页面引用残留。 */
+  clear() {
+    this.sessions.clear();
   }
 
   /** 文本必须能完整解码；限制字节和行数，避免在预览区创建过多行节点。 */

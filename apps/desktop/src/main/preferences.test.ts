@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openPreferences } from './preferences';
@@ -19,5 +19,31 @@ test('电脑权限在冷启动拒绝非法策略，写盘失败不撤销或扩�
     expect(() => prefs.save({ computer: { enabled: false, takeover: 'always' } })).toThrow();
     expect(prefs.current.computer).toEqual(computer);
     expect(openPreferences(path).current.computer).toEqual(computer);
+  } finally { rmSync(root, { force: true, recursive: true }); }
+});
+
+test('偏好文件 JSON 损坏或字段类型非法时自动备份并回退默认值，不阻断启动', () => {
+  const root = mkdtempSync(join(tmpdir(), 'omp-pref-corrupt-'));
+  const path = join(root, 'preferences.json');
+  try {
+    writeFileSync(path, '{broken-json');
+    const recovered = openPreferences(path);
+    expect(recovered.current).toMatchObject({
+      theme: 'dark', sendKey: 'enter', mode: 'steer', workspaces: [], titles: {}, pinned: [], hidden: [], unread: [],
+    });
+    expect(existsSync(path)).toBe(false);
+    expect(readdirSync(root).some(name => name.startsWith('preferences.json.corrupt.'))).toBe(true);
+
+    // 正常保存新偏好后应可重新读取
+    recovered.save({ theme: 'light', workspaces: ['D:\\work\\a'] });
+    expect(openPreferences(path).current).toMatchObject({ theme: 'light', workspaces: ['D:\\work\\a'] });
+
+    // 非法数组/字典字段不会导致启动崩溃
+    writeFileSync(path, JSON.stringify({ theme: 'unknown', workspaces: 'bad', titles: ['bad'], pinned: [123, 'ok'] }));
+    const sanitized = openPreferences(path);
+    expect(sanitized.current.theme).toBe('dark');
+    expect(sanitized.current.workspaces).toEqual([]);
+    expect(sanitized.current.titles).toEqual({});
+    expect(sanitized.current.pinned).toEqual(['ok']);
   } finally { rmSync(root, { force: true, recursive: true }); }
 });

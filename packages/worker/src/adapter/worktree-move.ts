@@ -1,7 +1,8 @@
 /** 使用锁定 SDK 搬迁已关闭的原生会话日志和资源。 */
 import type { Stats } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
+import { cp, lstat, mkdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { resolveLocalRoot } from '@oh-my-pi/pi-coding-agent/internal-urls';
 import { CURRENT_SESSION_VERSION } from '@oh-my-pi/pi-coding-agent/session/session-entries';
 import { readSessionHeaderPrefix } from '@oh-my-pi/pi-coding-agent/session/session-header-id';
 import { visitEntriesFromFileStream } from '@oh-my-pi/pi-coding-agent/session/session-loader';
@@ -27,6 +28,24 @@ async function statIfPresent(path: string) {
 
 async function isRealDirectory(path: string, stat: Stats) {
   return stat.isDirectory() && samePath(await realpath(path), path);
+}
+
+/** 搬迁受管 local:// 目录，支持跨卷（如工作区盘符与 Windows %TEMP% 盘符不同）时的拷贝回退。 */
+async function moveLocalRoot(fromDir: string, toDir: string): Promise<boolean> {
+  const fromStat = await statIfPresent(fromDir);
+  if (!fromStat) return false;
+  if (!(await isRealDirectory(fromDir, fromStat))) throw new Error('会话本地资源目录无效，不能迁移');
+  const toStat = await statIfPresent(toDir);
+  if (toStat) throw new Error('目标已有会话本地资源，不能覆盖');
+  await mkdir(dirname(toDir), { recursive: true });
+  try {
+    await rename(fromDir, toDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    await cp(fromDir, toDir, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+    await rm(fromDir, { recursive: true, force: true });
+  }
+  return true;
 }
 
 async function checkSource(agentDir: string, sessionPath: string, from: string) {
@@ -111,10 +130,20 @@ export async function moveWorktreeSession(agentDir: string, sessionPath: string,
   const targetDir = sessionDirForCwd(to, source.sessions);
   const target = join(targetDir, basename(source.path));
 
+  const oldArtifactsLocal = join(resourceDir(source.path), 'local');
+  const newArtifactsLocal = join(resourceDir(target), 'local');
+  const oldLocalRoot = resolveLocalRoot({ getArtifactsDir: () => resourceDir(source.path), getSessionId: () => source.id });
+  const newLocalRoot = resolveLocalRoot({ getArtifactsDir: () => resourceDir(target), getSessionId: () => source.id });
+  // 跨过 Windows 180 字符阈值时，local:// 会在 <artifacts>/local 与 %TEMP%/omp-local/<id> 之间切换。
+  const localTransfer = !samePath(oldLocalRoot, newLocalRoot)
+    ? { from: samePath(oldLocalRoot, oldArtifactsLocal) ? newArtifactsLocal : oldLocalRoot, to: newLocalRoot }
+    : undefined;
+
   const manager = await SessionManager.open(source.path, dirname(source.path), new FileSessionStorage(source.sessions), {
     throwIfMissing: true, suppressBreadcrumb: true,
   });
   let rollback: (() => Promise<void>) | undefined;
+  let movedLocal: { from: string; to: string } | undefined;
   try {
     if (manager.getSessionId() !== source.id || !samePath(manager.getCwd(), from)) throw wrongOwner();
     if (manager.loadedMalformedRecords > 0) throw invalidJournal();
@@ -126,12 +155,20 @@ export async function moveWorktreeSession(agentDir: string, sessionPath: string,
     if (manager.getSessionFile() !== target) throw new Error('迁移期间会话路径发生变化');
     await verifyJournal(target, to, source);
     await checkVacant(source.path);
+    if (localTransfer && await moveLocalRoot(localTransfer.from, localTransfer.to)) {
+      movedLocal = localTransfer;
+    }
     await manager.close();
     return target;
   } catch (error) {
     const issues = [error];
     if (rollback) {
       try {
+        if (movedLocal) {
+          await moveLocalRoot(movedLocal.to, movedLocal.from);
+          if (!source.hasArtifacts) await rmdir(dirname(movedLocal.to)).catch(() => {});
+          movedLocal = undefined;
+        }
         if (manager.getSessionFile() !== source.path) {
           if (manager.getSessionFile() !== target || manager.getSessionId() !== source.id) {
             throw new Error('迁移期间 SDK 检测到档案被替换');

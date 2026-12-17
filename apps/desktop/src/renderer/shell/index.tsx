@@ -36,6 +36,23 @@ function show(panel: 'search' | 'general' | 'sendKey' | 'agents' | 'models') {
   useWorkbench.getState().show(panel);
 }
 
+function openHome() {
+  dismissNarrowSidebar();
+  useWorkbench.getState().open();
+}
+
+function openSearch() { show('search'); }
+function openSettings() { show('general'); }
+function addWorkspace() {
+  dismissNarrowSidebar();
+  void useWorkbench.getState().pickDirectory('new');
+}
+function goChat(id: string, fromKeyboard: boolean) {
+  dismissNarrowSidebar();
+  useWorkbench.getState().open(id);
+  if (fromKeyboard) requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
+}
+
 function flipSidebar() {
   setCollapsed(!useWorkbench.getState().collapsed);
 }
@@ -112,15 +129,9 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
     <Moon />
     <div className="top-prism-beam" aria-hidden="true" />
     <WindowLayout collapsed={collapsed} statusbar={<Statusbar />}
-      titlebar={<Titlebar home={() => { dismissNarrowSidebar(); useWorkbench.getState().open(); }}
-        toggle={flipSidebar} search={() => show('search')} configure={show} />}
+      titlebar={<Titlebar home={openHome} toggle={flipSidebar} search={openSearch} configure={show} />}
       sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
-        addWorkspace={() => { dismissNarrowSidebar(); void useWorkbench.getState().pickDirectory('new'); }} settings={() => show('general')}
-        go={(id, fromKeyboard) => {
-          dismissNarrowSidebar();
-          useWorkbench.getState().open(id);
-          if (fromKeyboard) requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
-        }} />}>
+        addWorkspace={addWorkspace} settings={openSettings} go={goChat} />}>
       <main className="main-stage m2-main" id="mainStage" onPointerDown={dismissNarrowSidebar}>
         <div className="stage-body" id="stageBody">
           {active ? children : <div className="welcome-stage" id="welcomeStage">

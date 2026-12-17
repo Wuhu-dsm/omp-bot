@@ -1,9 +1,10 @@
 /** 桌面主进程认领一次性 Worker 成功创建的 Git 工作树。 */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { WorktreeResult } from '@omp-bot/protocol';
 import type { Repository } from '../shared/desktop';
+import { atomicWriteFileSync } from './atomic-file';
 import { git, identity, inventory, verifyClean } from './worktrees/git';
 
 const invalid = '不是本应用创建的工作树，或工作树的身份已变化';
@@ -32,8 +33,7 @@ export class Worktrees {
     else owned.delete(cwd);
     try {
       mkdirSync(this.dataDir, { recursive: true });
-      writeFileSync(`${this.file}.tmp`, JSON.stringify([...owned]), { mode: 0o600 });
-      renameSync(`${this.file}.tmp`, this.file);
+      atomicWriteFileSync(this.file, JSON.stringify([...owned]), 0o600);
     } catch (error) {
       throw new Error('无法保存工作树归属记录', { cause: error });
     }

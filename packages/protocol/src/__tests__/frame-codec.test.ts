@@ -63,4 +63,21 @@ describe("FrameCodec 二进制帧编解码", () => {
     const decoder = new FrameDecoder();
     expect(() => decoder.push(badFrame)).toThrow("非法协议帧长度");
   });
+
+  it("应对大帧细粒度分片（含 1–3 字节切分帧头）保持正确且线性解码", () => {
+    const payload = { text: "A".repeat(256 * 1024) };
+    const encoded = encodeFrame({ kind: "event", seq: 9, timestamp: 123 }, payload);
+    const decoder = new FrameDecoder();
+    const decoded = [];
+    // 先按 1 字节切过前 12 字节帧头，再按 4 KiB 切分剩余负载
+    for (let i = 0; i < 12; i += 1) {
+      decoded.push(...decoder.push(encoded.subarray(i, i + 1)));
+    }
+    for (let i = 12; i < encoded.byteLength; i += 4096) {
+      decoded.push(...decoder.push(encoded.subarray(i, i + 4096)));
+    }
+    expect(decoded).toHaveLength(1);
+    expect(decoded[0]?.header.seq).toBe(9);
+    expect((decoded[0]?.body as { text: string }).text.length).toBe(256 * 1024);
+  });
 });
