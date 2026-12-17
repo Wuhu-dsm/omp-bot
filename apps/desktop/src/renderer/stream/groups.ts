@@ -1,18 +1,25 @@
 /** 只从可见回复派生执行段。分支和回执继续引用原块位置，工具顺序永远是开始顺序。 */
-import type { Block, Tool } from '../model';
+import type { Block, Tool, Turn } from '../model';
 import { safeIntent, toolInfo } from './tool-data';
 import { shortReadTarget, withDirectorySlash } from './read-target';
 
-interface Group {
+export interface Group {
   /** 一组连续执行的工具。 */ kind: 'group';
   /** 首条实际调用的标识。 */ id: string;
+  /** 与前导实时等待/思考阶段共享的稳定槽位键，避免首条工具到达时卸载重挂。 */ slotKey: string;
   /** 同一段内的全部调用。 */ tools: Tool[];
   /** 末项生图的展示位置独立于执行记录的开合。 */ image?: Tool;
 }
-interface Reply {
+export interface Reply {
   /** 助手正文、插话和回执。 */ kind: 'reply';
   /** 原始块，不拆开一份回执。 */ block: Exclude<Block, { kind: 'tool' }>;
   /** 分支、投票、复制的原始位置。 */ index: number;
+}
+export type Segment = Group | Reply;
+
+/** 关联审批和异步子级消息不打断工具组，其余非工具块都会结算当前工具组。 */
+export function isGroupBreakingReply(block: Exclude<Block, { kind: 'tool' }>): boolean {
+  return block.kind !== 'subagent-event' && (block.kind !== 'answers' || (!block.origin && !block.toolCallId));
 }
 
 /** 按开始顺序直接平铺本组全部工具调用，不再将连续读取二次折叠为嵌套段。 */
@@ -21,9 +28,10 @@ export function toolEntries(tools: Tool[]): Tool[] {
 }
 
 /** 空白和子轮边界不产生段落。 */
-export function segments(blocks: Block[]) {
-  const parts: (Group | Reply)[] = [];
+export function segments(blocks: Block[]): Segment[] {
+  const parts: Segment[] = [];
   let group: Group | undefined;
+  let boundary = 'start';
   for (const [index, block] of blocks.entries()) {
     if (block.kind === 'text' && !/\S/.test(block.text)) continue;
     if (block.kind === 'subagent-event') {
@@ -33,18 +41,63 @@ export function segments(blocks: Block[]) {
     if (block.kind !== 'tool') {
       parts.push({ kind: 'reply', block, index });
       // 关联审批和异步子级消息允许连续检索、读取、写入与补丁继续留在同一工具组。
-      if (block.kind !== 'subagent-event' && (block.kind !== 'answers' || (!block.origin && !block.toolCallId))) group = undefined;
+      if (isGroupBreakingReply(block)) {
+        group = undefined;
+        boundary = `after:${index}`;
+      }
       continue;
     }
     // 生图调用归入前组，结果占位留在组后；后续工具不能穿过这张图。
     if (!group || group.image) {
-      group = { kind: 'group', id: block.tool.id, tools: [] };
+      if (group?.image) boundary = `after-img:${group.image.id}`;
+      group = { kind: 'group', id: block.tool.id, slotKey: `process:${boundary}`, tools: [] };
       parts.push(group);
     }
     group.tools.push(block.tool);
     if (block.tool.name === 'generate_image') group.image = block.tool;
   }
   return parts;
+}
+
+/** 解析当前活动工具组及尾部实时过程槽位：思考与等待始终归属统一过程组，不因审批回执或子代理消息外置跳变。 */
+export function resolveLiveProcess(parts: Segment[], options: {
+  /** 本轮是否已结束。 */ finished: boolean;
+  /** 本轮是否发生错误。 */ hasError: boolean;
+  /** 是否存在待用户处理的交互请求。 */ pending: boolean;
+  /** 当前实时进展。 */ progress?: Turn['progress'];
+}): {
+  /** 仍在承接实时进展的活动工具组。 */ activeGroup?: Group;
+  /** 无活动工具组但需要展示实时等待/思考时，与下一工具组共享同一槽位键的空过程段。 */ pendingSlotKey?: string;
+} {
+  if (options.finished || options.hasError) return {};
+  const last = parts.at(-1);
+  // 向前回溯跳过不打断工具组的关联审批与子代理消息，定位真正开放的尾部工具组。
+  let tail: Segment | undefined;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    if (part.kind === 'reply' && !isGroupBreakingReply(part.block)) continue;
+    tail = part;
+    break;
+  }
+  // 兼容不带 toolCallId 的审批回执：若紧跟运行中的生图组，该组仍为活动组。
+  if (!tail || (tail.kind === 'reply' && tail.block.kind === 'answers')) {
+    const beforeAnswers = last?.kind === 'reply' && last.block.kind === 'answers' ? parts.at(-2) : undefined;
+    if (beforeAnswers?.kind === 'group' && beforeAnswers.image?.status === 'running') {
+      return { activeGroup: beforeAnswers };
+    }
+  }
+  if (tail?.kind === 'group' && (!tail.image || tail.image.status === 'running')) {
+    return { activeGroup: tail };
+  }
+  const needPending = options.pending || !last ||
+    Boolean(options.progress && (last.kind === 'reply' || options.progress.kind !== 'waiting'));
+  if (!needPending) return {};
+  let boundary = 'start';
+  for (const part of parts) {
+    if (part.kind === 'reply' && isGroupBreakingReply(part.block)) boundary = `after:${part.index}`;
+    else if (part.kind === 'group' && part.image) boundary = `after-img:${part.image.id}`;
+  }
+  return { pendingSlotKey: `process:${boundary}` };
 }
 
 function normalize(path: string) {

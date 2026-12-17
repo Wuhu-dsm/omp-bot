@@ -7,7 +7,7 @@ import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
 import { durationLabel } from './tool-data';
 import { ToolGroup, type TurnViewState } from './tool-group';
-import { segments, shortNames } from './groups';
+import { resolveLiveProcess, segments, shortNames, type Segment } from './groups';
 import { GeneratedImage } from './generated-image';
 import { UserMessage } from './user-message';
 import { InputRecords, ShellRecord } from './input-record';
@@ -18,6 +18,7 @@ import { AgentMessage, AgentReceipt, BatchCard } from '../subagents/timeline';
 import { agentKey, turnCollaboration } from '../subagents/model';
 
 const number = new Intl.NumberFormat('zh-CN');
+const noTools: never[] = [];
 const perSecond = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
 const dollars = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 8 });
 const rateDescription = '生成速度（含首字等待，不含工具执行或审批等待）';
@@ -120,7 +121,6 @@ export const TurnView = memo(function TurnView({
   // 整轮结束后默认收起全部过程内容，仅在用户主动展开时显示。
   const history = historyChoice === true;
   const agents = turnCollaboration(turn);
-  const last = parts.at(-1);
   let finalTextIndex = -1;
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i];
@@ -146,11 +146,14 @@ export const TurnView = memo(function TurnView({
   const stage = finished ? 'done' : hasText || hasGeneration ? 'answer' : 'work';
   const duration = finished && turn.started > 0 && ended > turn.started ? `用时 ${durationLabel(ended - turn.started)}` : undefined;
   const receipt = hasText || hasGeneration || turn.usage;
-  // 审批回执可能排在调用后方，获准后生成中的组仍为活动组。
-  const tail = last?.kind === 'reply' && last.block.kind === 'answers' ? parts.at(-2) : last;
-  const activeGroup = tail?.kind === 'group' && (tail.image ? tail.image.status === 'running' : tail === last) ? tail : undefined;
-  const prompt = !finished && !turn.error && !activeGroup &&
-    (pending || !last || turn.progress && (last.kind === 'reply' || turn.progress.kind !== 'waiting'));
+  const { activeGroup, pendingSlotKey } = resolveLiveProcess(parts, {
+    finished,
+    hasError: Boolean(turn.error),
+    pending,
+    progress: turn.progress,
+  });
+  const flowItems: Array<Segment | { /** 空过程槽位。 */ kind: 'pending-group'; /** 与下组共享的稳定槽位键。 */ slotKey: string }> =
+    pendingSlotKey ? [...parts, { kind: 'pending-group', slotKey: pendingSlotKey }] : parts;
   // 活跃轮需确认最终正文且无运行中前台工具才展示；已结算及冷读轮次直接展示真实改动。
   const hasRunningTool = !finished && turn.blocks.some(block => block.kind === 'tool' && block.tool.status === 'running');
   const diffEligible = !turn.localShell && (finished || (Boolean(turn.diffReady) && !hasRunningTool));
@@ -185,10 +188,16 @@ export const TurnView = memo(function TurnView({
       </Tooltip> : duration && <time>{duration}</time>}
     </div>}
     <div id={flowId} className="mixed-flow" tabIndex={-1}>
-      {parts.map(part => {
+      {flowItems.map(part => {
+        if (part.kind === 'pending-group') {
+          return <Fragment key={part.slotKey}>
+            <ToolGroup chatId={chatId} tools={noTools} names={names} memory={memory} live
+              active onExpand={onExpand} progress={turn.progress} pending={pending} warming={warming} />
+          </Fragment>;
+        }
         if (part.kind === 'group') {
           const active = !finished && part === activeGroup;
-          return <Fragment key={`group:${part.id}`}>
+          return <Fragment key={part.slotKey}>
             {(!finished || history) && <ToolGroup chatId={chatId} tools={part.tools} names={names}
               memory={memory} live={!finished} active={active} onExpand={onExpand}
               progress={active ? turn.progress : undefined} pending={active && pending} warming={active && warming} />}
@@ -228,8 +237,6 @@ export const TurnView = memo(function TurnView({
           }
         }
       })}
-      {prompt && <ToolGroup chatId={chatId} tools={[]} names={names} memory={memory} live
-        active progress={turn.progress} pending={pending} warming={warming} />}
     </div>
     {turn.error && <p className="stream-error" role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
     {turnDiff && turnDiff.files.some(f => !f.path.startsWith('local://')) && <TurnDiffCard turnId={turn.id} review={turnDiff} memory={memory} />}

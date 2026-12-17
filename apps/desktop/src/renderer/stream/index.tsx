@@ -10,6 +10,7 @@ import { FileLinkSession } from '../components/markdown/file-links';
 import { LoadingState } from '../components/ui';
 import { TurnView } from './turn';
 import type { TurnViewState } from './tool-group';
+import { SCROLLBAR_EDGE_PX, useDemandScrollbar } from './scrollbar';
 import './stream.css';
 
 export { FilePreview } from './file-preview';
@@ -28,8 +29,6 @@ const positions = new Map<string, ReadingState>();
 const noTurns: Turn[] = [];
 const endThreshold = 5;
 const estimate = 320;
-const scrollbarIdleMs = 900;
-const scrollbarEdgePx = 18;
 
 /** 删除或隐藏会话时回收对应阅读与展开位置缓存，防止长跑泄漏。 */
 export function evictStreamPosition(id: string): void {
@@ -81,10 +80,8 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const [saved] = useState<ReadingState>(() => positions.get(chat.id) ?? { offset: 0, follow: true, measurements: [], turns: new Map(), count: 0 });
   const [pinned, setPinned] = useState(saved.follow);
   const needsInitialEnd = useRef(saved.follow);
-  const scrollTimer = useRef<number | undefined>(undefined);
   const cancelExpand = useRef<(() => void) | undefined>(undefined);
-  const draggingScrollbar = useRef(false);
-  const releaseDrag = useRef<(() => void) | undefined>(undefined);
+  const scrollbar = useDemandScrollbar<HTMLDivElement>(SCROLLBAR_EDGE_PX);
   const currentTurn = turns.at(-1);
   const editor = chat.editing?.turnId;
   const idle = canEdit(chat);
@@ -194,10 +191,8 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   useLayoutEffect(() => {
     const element = scroll.current;
     return () => {
-      window.clearTimeout(scrollTimer.current);
       cancelExpand.current?.();
       cancelExpand.current = undefined;
-      releaseDrag.current?.();
       if (!element) return;
       saved.offset = element.scrollTop;
       saved.follow = element.scrollHeight - element.scrollTop - element.clientHeight <= endThreshold;
@@ -205,19 +200,6 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
       positions.set(chat.id, saved);
     };
   }, [chat.id, virtual, saved]);
-
-  const showScrolling = useCallback((area: HTMLDivElement) => {
-    if (area.scrollHeight <= area.clientHeight) return;
-    area.dataset.scrolling = 'true';
-    window.clearTimeout(scrollTimer.current);
-    scrollTimer.current = window.setTimeout(() => {
-      scrollTimer.current = undefined;
-      if (!draggingScrollbar.current) delete area.dataset.scrolling;
-    }, scrollbarIdleMs);
-  }, []);
-
-  const nearScrollbar = (area: HTMLDivElement, clientX: number) =>
-    area.scrollHeight > area.clientHeight && area.getBoundingClientRect().right - clientX <= scrollbarEdgePx;
 
   function remember(turn: Turn) {
     let view = saved.turns.get(turn.id);
@@ -233,37 +215,13 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const playing = currentTurn && currentTurn.ended === undefined && !chat.blocked && !chat.paused && !chat.requests.length;
   return <div className={`stream-stage stream-reader desktop-stream${playing ? ' is-playing' : ''}`}>
     <div className="stream-scroll" ref={scroll} tabIndex={0} aria-label="对话记录"
-      onPointerMove={event => {
-        const area = event.currentTarget;
-        if (nearScrollbar(area, event.clientX)) area.dataset.scrollbarHover = 'true';
-        else if (!draggingScrollbar.current) delete area.dataset.scrollbarHover;
-      }}
-      onPointerDown={event => {
-        const area = event.currentTarget;
-        if (!nearScrollbar(area, event.clientX)) return;
-        draggingScrollbar.current = true;
-        area.dataset.scrollbarHover = 'true';
-        releaseDrag.current?.();
-        const endDrag = () => {
-          draggingScrollbar.current = false;
-          releaseDrag.current = undefined;
-          delete area.dataset.scrollbarHover;
-          showScrolling(area);
-          window.removeEventListener('pointerup', endDrag);
-          window.removeEventListener('pointercancel', endDrag);
-        };
-        releaseDrag.current = () => {
-          draggingScrollbar.current = false;
-          window.removeEventListener('pointerup', endDrag);
-          window.removeEventListener('pointercancel', endDrag);
-        };
-        window.addEventListener('pointerup', endDrag, { once: true });
-        window.addEventListener('pointercancel', endDrag, { once: true });
-      }}
-      onPointerLeave={event => {
-        if (!draggingScrollbar.current) delete event.currentTarget.dataset.scrollbarHover;
-      }}
+      onWheel={scrollbar.onWheel}
+      onTouchMove={scrollbar.onTouchMove}
+      onPointerMove={scrollbar.onPointerMove}
+      onPointerDown={scrollbar.onPointerDown}
+      onPointerLeave={scrollbar.onPointerLeave}
       onKeyDown={event => {
+        scrollbar.onKeyDown(event);
         // 原生平滑翻页会被虚拟行重测打断。首尾跳转交给持有高度缓存的虚拟列表。
         if (event.target !== event.currentTarget || event.defaultPrevented || event.nativeEvent.isComposing ||
           event.keyCode === 229 || event.shiftKey || event.altKey) return;
@@ -278,7 +236,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
       }}
       onScroll={event => {
         const area = event.currentTarget;
-        showScrolling(area);
+        scrollbar.onScroll(event);
         // Chromium 可能先交付旧滚动的回执，再通知视口变高或变矮。此时不能用新高度取消跟随。
         if (saved.follow && virtual.scrollRect?.height !== area.offsetHeight) return;
         const follow = area.scrollHeight - area.scrollTop - area.clientHeight <= endThreshold;
