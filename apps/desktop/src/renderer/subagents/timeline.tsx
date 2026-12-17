@@ -7,7 +7,7 @@ import { MagicText } from '../magic/text';
 import type { Answer } from '../model';
 import { AgentAvatar } from './avatar';
 import { useSubagents } from './context';
-import { agentKey, isActiveAgent, statusText, type AgentView, type BatchView } from './model';
+import { agentIntent, agentKey, isActiveAgent, statusText, type AgentView, type BatchView } from './model';
 
 export interface DisclosureMemory {
   /** 用户显式选择的开合状态。 */ disclosures: Map<string, boolean>;
@@ -21,10 +21,11 @@ const toolActions = new Map(Object.entries({
   task: '派发子代理', yield: '提交回报', generate_image: '生成图片',
 }));
 
-function Disclosure({ memory, identity, initiallyOpen = false, label, children }: {
+function Disclosure({ memory, identity, initiallyOpen = false, onToggle, label, children }: {
   /** 所属位置的开合状态。 */ memory: DisclosureMemory;
   /** 当前条目的稳定身份。 */ identity: string;
   /** 默认是否展开。 */ initiallyOpen?: boolean;
+  /** 开合状态切换后的联动回调。 */ onToggle?: (nextOpen: boolean) => void;
   /** 折叠标题。 */ label: ReactNode;
   /** 展开正文按需挂载。 */ children: ReactNode;
 }) {
@@ -32,11 +33,22 @@ function Disclosure({ memory, identity, initiallyOpen = false, label, children }
   const [open, setOpen] = useState(() => memory.disclosures.get(identity) ?? initiallyOpen);
   return <>
     <button type="button" className="sa-disclosure" aria-expanded={open} aria-controls={id} onClick={() => {
-      memory.disclosures.set(identity, !open);
-      setOpen(!open);
+      const next = !open;
+      memory.disclosures.set(identity, next);
+      onToggle?.(next);
+      setOpen(next);
     }}>{label}<ChevronRight className="sa-chevron" size={13} aria-hidden="true" /></button>
     <div id={id} className="sa-disclosure-body" hidden={!open}>{open && children}</div>
   </>;
+}
+
+/** 收起外层批次卡片时，清除该批次内嵌结果展开记忆，再次展开时子项默认收起。 */
+export function collapseBatchDisclosures(memory: DisclosureMemory, batch: BatchView): void {
+  for (const agent of batch.agents.values()) {
+    for (const event of agent.events) {
+      if (event.kind === 'finish') memory.disclosures.delete(`result:${event.id}`);
+    }
+  }
 }
 
 function retryLabel(event: SubagentEvent) {
@@ -54,7 +66,7 @@ function stageLabel(event: SubagentEvent) {
   return retryLabel(event);
 }
 
-/** 一次派发只生成一个独立摘要，组内逐条保留真实时间与结果。 */
+/** 一次派发只生成一个独立摘要，每位子代理占一行并原位更新运行态与终态。 */
 export function BatchCard({ batch, memory }: {
   /** 当前批次的运行和历史事实。 */ batch: BatchView;
   /** 当前时间线的独立开合状态。 */ memory: DisclosureMemory;
@@ -75,26 +87,41 @@ export function BatchCard({ batch, memory }: {
   const allNames = agents.map(agent => agent.name);
   const names = allNames.length > 3 ? `${allNames.slice(0, 2).join('、')}等 ${allNames.length} 位` : allNames.join('、');
   return <section className="sa-batch" data-subagent-batch={batch.id} data-subagent-active={running ? 'true' : undefined}>
-    <Disclosure memory={memory} identity={`batch:${batch.id}`} label={<>
-      <span className="sa-batch-avatars">{agents.slice(0, 3).map(agent => <AgentAvatar key={agent.key} avatar={agent.avatar} size={20} />)}</span>
-      <span className="sa-batch-name" title={allNames.join('、')}>{names}</span><span className="sa-batch-status">{summary}</span>
-    </>}>
-      <ol className="sa-batch-events">{batch.events.map(event => {
-        const agent = batch.agents.get(event.agentId)!;
-        const detail = stageLabel(event);
-        return <li key={event.id} data-subagent-event={event.kind} data-subagent-id={agent.id} data-subagent-status={agent.status}>
-          <button type="button" className="sa-event-agent" data-subagent-open={`batch:${event.id}`} aria-label={`${agent.name} · ${detail}，打开动态`}
+    <Disclosure memory={memory} identity={`batch:${batch.id}`}
+      onToggle={next => { if (!next) collapseBatchDisclosures(memory, batch); }}
+      label={<>
+        <span className="sa-batch-avatars">{agents.slice(0, 3).map(agent =>
+          <AgentAvatar key={agent.key} avatar={agent.avatar} size={20} active={isActiveAgent(agent)} />)}</span>
+        <span className="sa-batch-name" title={allNames.join('、')}>{names}</span><span className="sa-batch-status">{summary}</span>
+      </>}>
+      <ol className="sa-batch-events">{agents.map(agent => {
+        const active = isActiveAgent(agent);
+        const status = navigation?.stopping(agent) ? 'stopping' : agent.status;
+        const finish = agent.events.findLast(event => event.kind === 'finish');
+        const latestRetry = agent.events.findLast(event => event.kind.startsWith('retry'));
+        const stoppingEvent = agent.events.findLast(event => event.kind === 'stopping');
+        const detail = finish?.beforeStart ? '未启动 · 派发失败'
+          : status === 'retry' && latestRetry ? retryLabel(latestRetry) : statusText[status];
+        const intent = agentIntent(agent);
+        const timestamp = finish?.at ?? stoppingEvent?.at ?? latestRetry?.at ?? agent.started;
+        return <li key={agent.key} data-subagent-id={agent.id} data-subagent-status={status}
+          data-subagent-active={active ? 'true' : undefined}>
+          <button type="button" className="sa-event-agent" data-subagent-open={`batch:${agent.id}`}
+            aria-label={`${agent.name} · ${detail}${intent ? `，${intent}` : ''}，打开动态`}
             onClick={e => navigation?.open(agent.key, e.currentTarget)}>
-            <AgentAvatar avatar={agent.avatar} size={20} /><span>{agent.name}</span>
-            <span className="sa-event-status" data-event-status={event.status ?? event.kind}>{detail}</span>
-            <time dateTime={new Date(event.at).toISOString()}>{clock.format(event.at)}</time>
+            <AgentAvatar avatar={agent.avatar} size={20} active={active} />
+            <span className="sa-event-name">{agent.name}</span>
+            <span className="sa-event-status" data-event-status={status}>{detail}</span>
+            {intent && <span className="sa-event-intent" title={intent}>{intent}</span>}
+            {timestamp !== undefined && <time dateTime={new Date(timestamp).toISOString()}>{clock.format(timestamp)}</time>}
           </button>
-          {event.text && event.kind === 'finish' && <div data-subagent-result={event.id} className="sa-batch-result">
-            <Disclosure memory={memory} identity={`result:${event.id}`} label={event.status === 'done' ? '查看结果' : '查看原因'}>
-              <MessageBody memory={memory} identity={`result:${event.id}`} text={event.text} scroll />
+          {latestRetry?.text && (status === 'retry' || latestRetry.kind === 'retry-failed') &&
+            <small className="sa-reason">{retryLabel(latestRetry)} · {latestRetry.text}</small>}
+          {finish?.text && <div data-subagent-result={finish.id} className="sa-batch-result">
+            <Disclosure memory={memory} identity={`result:${finish.id}`} label={finish.status === 'done' ? '查看结果' : '查看原因'}>
+              <MessageBody memory={memory} identity={`result:${finish.id}`} text={finish.text} scroll />
             </Disclosure>
           </div>}
-          {event.kind.startsWith('retry') && event.text && <small className="sa-reason">{event.text}</small>}
         </li>;
       })}</ol>
     </Disclosure>

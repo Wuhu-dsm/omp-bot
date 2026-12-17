@@ -1,7 +1,7 @@
 /** 仅供验收脚本使用；解析依赖位置不加载 SDK 或用户配置。 */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,8 @@ const windows = process.platform === 'win32';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 export const exeSuffix = windows ? '.exe' : '';
 export const workerPath = join(repo, `dist/worker/omp-bot-worker${exeSuffix}`);
+export const lockedOmpVersion = JSON.parse(readFileSync(join(repo, 'packages/worker/package.json'), 'utf8'))
+  .dependencies['@oh-my-pi/pi-coding-agent'];
 export const tempBase = realpathSync(tmpdir());
 const key = path => windows ? path.toLowerCase() : path;
 
@@ -63,7 +65,7 @@ export async function stageNatives(root) {
   const parent = require.resolve('@oh-my-pi/pi-natives/package.json');
   const tag = `${process.platform}-${process.arch}`;
   const leaf = createRequire(parent).resolve(`@oh-my-pi/pi-natives-${tag}/package.json`);
-  const version = '19.6.1';
+  const version = lockedOmpVersion;
   for (const manifest of [parent, leaf]) assert.equal(JSON.parse(await readFile(manifest, 'utf8')).version, version);
   const dir = join(root, 'natives');
   const file = `pi_natives.${tag}.node`;

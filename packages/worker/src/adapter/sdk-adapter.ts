@@ -1,15 +1,13 @@
 import * as crypto from "node:crypto";
 import { applyOptions, capabilityNotice, resolveOptions } from "./model-options.ts";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
-import { DesktopRecording } from "./desktop-history.ts";
+import { cloneLiveBranch, DesktopRecording } from "./desktop-history.ts";
 import { DesktopStream } from "./desktop-stream.ts";
 import { LocalShell } from "./local-shell.ts";
 import { planDelivery } from "./input-delivery.ts";
 import { prepareInput } from "./input-media.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
-import {
-  VERSION as OMP_VERSION, type AgentSession, type ExtensionUIContext,
-} from "@oh-my-pi/pi-coding-agent";
+import { VERSION as OMP_VERSION, type AgentSession, type ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
 import { openDesktopSession } from "./session-bootstrap.ts";
 import { SessionRuntime } from "./session-runtime.ts";
 import { SessionModels } from "./session-models.ts";
@@ -17,10 +15,11 @@ import { targetEntryId } from "./session-entry-target.ts";
 import { assertEditIdle, SessionEdit } from "./session-edit.ts";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import type {
-  ContextPreviewPage, EventBody, ModelOptions, ModelSummary, RuntimeSleepIfIdleResult, SessionCancelJobParams,
-  SessionCancelJobResult, SessionCapabilitiesSnapshot, SessionInitParams, SessionInspectJobParams,
-  SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams, SessionPromptParams, SessionStateSnapshot,
-  SubagentCommand,
+  ComputerPreferences, ContextPreviewPage, EventBody, ModelOptions, ModelSummary, RuntimeSleepIfIdleResult,
+  ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobParams, SessionCancelJobResult,
+  SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult, SessionInitParams,
+  SessionInspectJobParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
+  SessionPromptParams, SessionStateSnapshot, SubagentCommand,
 } from "@omp-bot/protocol";
 import { probeNativeRuntime } from "./native-check.ts";
 import { EditResultUnknown, type AdapterConfig, type SdkSessionController } from "./sdk-types.ts";
@@ -31,15 +30,11 @@ import {
   cancelSessionJob, evaluateSleepIfIdle, inspectSessionJob, listSessionJobs,
   readCapabilitiesSnapshot, readJobsSummary,
 } from "./session-diagnostics.ts";
+import { listProjectServices, stopProjectService } from "./project-services.ts";
+import { bindUsageFallbackConfirmer } from "./usage-fallback.ts";
 
 /** 返回当前绑定的 @oh-my-pi/pi-coding-agent 版本号。 */
-export function getOmpVersion(): string {
-  return OMP_VERSION;
-}
-
-import type { ComputerPreferences, ServiceDirectory, ServiceItem, ServiceStopResult } from "@omp-bot/protocol";
-import { listProjectServices, stopProjectService } from "./project-services.ts";
-
+export function getOmpVersion(): string { return OMP_VERSION; }
 export { probeNativeRuntime };
 
 /** 仅 adapter/ 直接接触上游 SDK，集中处理版本升级影响。 */
@@ -93,23 +88,28 @@ export class OmpSdkAdapter implements SdkSessionController {
 
     const { created, session, toolPolicy, modelRegistry, migratedUsers, unavailableModel } =
       await openDesktopSession(this.config, params);
-    const ui = createProtocolUiContext(async (request, signal) => {
+    const sendUi = async (request: Parameters<AdapterConfig["onUiRequest"]>[0], signal?: AbortSignal) => {
       if (!request.fireAndForget && (!this.primary || this.session !== session || this.stopping ||
           this.edit && !await this.edit.canInteract())) return { cancelled: true };
       const recording = this.events?.recording;
       const response = await this.config.onUiRequest(request, signal);
       recording?.answered(request, response);
       return response;
-    }, text => redactSdkText(text, session));
+    };
+    const sanitize = (text: string) => redactSdkText(text, session);
+    const ui = createProtocolUiContext(sendUi, sanitize);
     created.setToolUIContext(ui, true);
+    bindUsageFallbackConfirmer(session, sendUi, sanitize, () => { void this.abort(); });
     const runtime = new SessionRuntime(session, this.emit);
     try {
       if (this.config.requireS2 && !created.subagentEventBus) throw new Error("内核未提供委派事件通道");
       await toolPolicy.apply(this.config.requireS2 ? "always-ask-cached" : "yolo", true);
-      await toolPolicy.bind(session, ui);
       this.events = new DesktopStream(session, runtime, this.config.requireS2 ? created.subagentEventBus : undefined,
         this.emit, event => this.edit ? this.edit.forward(event) : this.emit(event), toolPolicy.computerTrace);
+      await toolPolicy.bind(session, ui, true, event => this.events?.observeNested(event));
     } catch (error) {
+      this.events?.dispose();
+      this.events = undefined;
       toolPolicy.dispose();
       try { await runtime.close(); }
       finally { await session.dispose(); }
@@ -200,6 +200,8 @@ export class OmpSdkAdapter implements SdkSessionController {
       }
       if (!queued) {
         const turnId = this.events!.begin(params.startedAt !== undefined);
+        await this.events!.ready();
+        if (generation !== this.generation) return false;
         if (params.startedAt !== undefined) {
           const model = session.model!;
           this.events!.recording = new DesktopRecording(session, params.startedAt, permission, {
@@ -242,7 +244,7 @@ export class OmpSdkAdapter implements SdkSessionController {
           if (recording && (!edit || edit.committed)) {
             // 中止时 prompt 会先返回；要等 SDK 终态，而不能等反向依赖 primary 的宿主回执。
             if (!edit && this.stopping) await session.waitForIdle();
-            const end = await recording.finish(generation !== this.generation, runtime.history);
+            const end = await recording.finish(generation !== this.generation, runtime.history, this.events?.diffs);
             if (end) {
               if (this.session === session && end.event.settlement) this.readContext = end.preview;
               this.emit(end.event);
@@ -294,6 +296,12 @@ export class OmpSdkAdapter implements SdkSessionController {
     return this.events?.agents?.control(command) ?? false;
   }
 
+  /** 不中断当前运行或修改原会话叶节点，从指定已完成轮次克隆独立分支。 */
+  public async cloneBranch(params: SessionCloneBranchParams): Promise<SessionCloneBranchResult> {
+    if (!this.session) throw new Error("会话尚未初始化");
+    return cloneLiveBranch(this.session, params);
+  }
+
   /** 仅查询当前会话已经结算的快照，不调用 SDK 的提示词或文件接口。 */
   public previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null {
     return this.readContext?.(query) ?? null;
@@ -325,32 +333,15 @@ export class OmpSdkAdapter implements SdkSessionController {
     if (snapshot.status === "ready" && this.toolPolicy) snapshot.denials = this.toolPolicy.denials(snapshot.capabilities);
     return snapshot;
   }
-  /** 按当前实例读取作业摘要和有限的近期记录。 */
-  public listJobs(params?: SessionListJobsParams): SessionJobsListResult {
-    return listSessionJobs(this.session, this.sessionInstanceId, params);
-  }
-  /** 查询指定作业详情，不消费结果。 */
-  public inspectJob(params: SessionInspectJobParams): Promise<SessionJobInspectionResult> {
-    return inspectSessionJob(this.session, this.sessionInstanceId, params);
-  }
-  /** 仅在当前实例的所有者范围内取消指定作业。 */
-  public cancelJob(params: SessionCancelJobParams): SessionCancelJobResult {
-    return cancelSessionJob(this.session, this.sessionInstanceId, params);
-  }
+  /** 按当前实例读取作业摘要、详情或取消单条作业。 */
+  public listJobs(params?: SessionListJobsParams): SessionJobsListResult { return listSessionJobs(this.session, this.sessionInstanceId, params); }
+  public inspectJob(params: SessionInspectJobParams): Promise<SessionJobInspectionResult> { return inspectSessionJob(this.session, this.sessionInstanceId, params); }
+  public cancelJob(params: SessionCancelJobParams): SessionCancelJobResult { return cancelSessionJob(this.session, this.sessionInstanceId, params); }
   /** 禁用与前台限制不等待下一轮消息。 */
-  public async setComputer(value: ComputerPreferences): Promise<void> {
-    if (this.config.requireS2) await this.toolPolicy?.setComputer(value);
-  }
-  /** 仅对活跃的 S2 会话开放项目服务目录。 */
-  public async listProjectServices(): Promise<ServiceDirectory> {
-    if (!this.session || !this.config.requireS2) return { status: "inactive", items: [] };
-    return listProjectServices(this.session);
-  }
-  /** 服务停止不通过对话或工具执行，独立复核当前会话租约。 */
-  public async stopProjectService(item: ServiceItem): Promise<ServiceStopResult> {
-    if (!this.session || !this.config.requireS2) return { outcome: "inactive" };
-    return stopProjectService(this.session, item);
-  }
+  public async setComputer(value: ComputerPreferences): Promise<void> { if (this.config.requireS2) await this.toolPolicy?.setComputer(value); }
+  /** 仅对活跃的 S2 会话开放项目服务目录与受控停服。 */
+  public async listProjectServices(): Promise<ServiceDirectory> { return !this.session || !this.config.requireS2 ? { status: "inactive", items: [] } : listProjectServices(this.session); }
+  public async stopProjectService(item: ServiceItem): Promise<ServiceStopResult> { return !this.session || !this.config.requireS2 ? { outcome: "inactive" } : stopProjectService(this.session, item); }
   /** 冻结前核对 SDK 运行、作业、待交付和租约状态。 */
   public async trySleepIfIdle(): Promise<RuntimeSleepIfIdleResult> {
     const busy = Boolean(this.primary || this.events?.active || this.stopping || this.shell.active);

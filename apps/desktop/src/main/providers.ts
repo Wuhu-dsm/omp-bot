@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { reapManagedWorker, spawnManagedWorker, type HostControlFacade, type RunningWorker } from '@omp-bot/host-core';
 import type { OfflineCatalog, PrivateProviderStep, ProviderApi, ProviderCatalog, ProviderDetail, ProviderLogout, ProviderScope } from '@omp-bot/protocol';
 import { coldModels } from './catalog';
-import { createProviderUsage } from './provider-usage';
+import { createCatalogChangeTracker, createProviderUsage } from './provider-usage';
 
 interface View {
   /** 宿主已核验的工作区。 */ cwd: string;
@@ -31,25 +31,27 @@ function checkedUrl(value?: string) {
 
 /** 主进程控制授权清单和登录租期，不让设置请求获得通用管道能力。 */
 export function createProviders(win: BrowserWindow, host: HostControlFacade, workerExecutable: string,
-  agentDir: string, workspace: (scope: ProviderScope) => Promise<string>) {
+  agentDir: string, workspace: (scope: ProviderScope) => Promise<string>, nativesDir?: string) {
   let current: View | undefined;
   let operation: Operation | undefined;
   let pendingLogin: { /** 在核验工作区前认领的操作标识。 */ id: string } | undefined;
   let version = 0;
   let generation = 0;
   const trusted = new Map<string, string[]>();
+  const tracker = createCatalogChangeTracker();
   const paths = (cwd: string) => trusted.get(cwd) ?? [];
-  const usage = createProviderUsage({ workerExecutable, agentDir }, workspace, paths);
+  const usage = createProviderUsage({ workerExecutable, agentDir, nativesDir }, workspace, paths);
   const stale = () => new Error('操作已结束，请重新打开设置');
 
   async function changed(cwd?: string, invalidateUsage = true) {
+    tracker.clear(cwd);
     if (invalidateUsage) usage.invalidate(cwd);
     const next = ++version;
     await host.invalidateModels(cwd, cwd ? paths(cwd) : undefined);
     if (!win.webContents.isDestroyed()) win.webContents.send('providers:change', next);
   }
   function spawn(cwd: string): View {
-    const worker = spawnManagedWorker({ config: { workerExecutable, agentDir }, providersOnly: true,
+    const worker = spawnManagedWorker({ config: { workerExecutable, agentDir, nativesDir }, providersOnly: true,
       cwd, tabId: 'providers', runtimeEpoch: 1,
       onEvent: unexpected, onUiRequest: unexpected, onUnexpectedExit: unexpected });
     const view: View = { cwd, worker, accounts: new Map() };
@@ -102,10 +104,17 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
         if (detail.models.length) view.accounts.set(key, { ...detail, accounts: [] });
       }
       if (proposed) trusted.set(cwd, proposed);
-      await changed(proposed ? cwd : undefined, online || proposed !== undefined);
+      const mutated = tracker.observeCatalog(cwd, catalog);
+      if (online || proposed !== undefined || mutated) {
+        await changed(proposed ? cwd : undefined, true);
+        tracker.observeCatalog(cwd, catalog);
+      }
       return catalog;
-    } catch {
+    } catch (error) {
       if (current === view) current = previous;
+      const code = (error as { code?: unknown })?.code;
+      const tag = typeof code === 'string' ? code : error instanceof Error ? error.name : 'Error';
+      console.warn(`[providers] 读取供应商目录失败（${tag}）`);
       throw new Error('无法读取供应商，请检查配置、认证代理或已授权的插件');
     } finally {
       const unused = current === previous ? view : previous;
@@ -136,8 +145,11 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
         }
       }
       return { ...display, link: !!(url || launchUrl) };
-    } catch {
+    } catch (error) {
       if (operation === op) await dispose();
+      const code = (error as { code?: unknown })?.code;
+      const tag = typeof code === 'string' ? code : error instanceof Error ? error.name : 'Error';
+      console.warn(`[providers] 登录流程异常中止（${tag}）`);
       throw new Error('登录已中止，请刷新后确认账号状态');
     } finally { op.waiting = false; }
   }
@@ -207,6 +219,33 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
         await changed();
       }
     },
+    async prefer(scope, id, credentialId) {
+      if (operation || typeof id !== 'string' || !/^[a-z\d][a-z\d_.-]{0,95}$/i.test(id)
+        || (credentialId !== null && (!Number.isInteger(credentialId) || credentialId <= 0))) throw stale();
+      const cwd = await workspace(scope);
+      const live = current?.catalog && current.cwd === cwd ? current : undefined;
+      if (live) {
+        const known = live.catalog!.configured.some(item => item.id === id)
+          || live.catalog!.brands.some(brand => brand.entries.some(entry => entry.target === id));
+        if (!known) throw stale();
+        const detail = live.accounts.get(id);
+        if (detail && credentialId !== null && !detail.accounts.some(row => row.credentialId === credentialId && row.switchable)) {
+          throw stale();
+        }
+        const { client } = await live.worker;
+        await client.call('providers.prefer', { id, credentialId });
+        live.invalidated = true;
+      } else {
+        const instance = await spawn(cwd).worker;
+        try {
+          await instance.client.call('providers.prefer', { id, credentialId });
+        } finally {
+          await reapManagedWorker(instance);
+        }
+      }
+      usage.setPreferred(id, credentialId);
+      await changed(undefined, false);
+    },
     async trust(scope, path, enabled) {
       const view = await active(scope);
       const { cwd, catalog } = view;
@@ -229,19 +268,29 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
     let catalog = current?.cwd === cwd && !current.invalidated ? current.catalog : undefined;
     if (!catalog) {
       const approved = paths(cwd);
-      if (!approved.length) return coldModels(workerExecutable, agentDir, cwd);
+      if (!approved.length) {
+        const result = await coldModels(workerExecutable, agentDir, cwd);
+        tracker.observeModels(cwd, result);
+        return result;
+      }
       const instance = await spawn(cwd).worker;
       try {
         catalog = await instance.client.call<ProviderCatalog>('providers.catalog', { paths: approved });
       } finally { await reapManagedWorker(instance); }
     }
     const { models, magicKeywords } = catalog;
-    return { models, magicKeywords };
+    const result = { models, magicKeywords };
+    tracker.observeModels(cwd, result);
+    return result;
+  }
+  async function invalidate() {
+    if (current) current.invalidated = true;
+    await changed();
   }
   async function disposeWindow() {
     await Promise.all([dispose(), usage.dispose()]);
   }
   win.webContents.on('did-start-loading', () => { void disposeWindow(); });
   win.on('hide', () => { if (operation || pendingLogin) void dispose(); });
-  return { actions, paths, models, dispose: disposeWindow };
+  return { actions, paths, models, invalidate, dispose: disposeWindow };
 }

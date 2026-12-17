@@ -96,22 +96,14 @@ async function capture(win, name, size, gates) {
   const groupId = await first.getAttribute('data-group');
   assert.ok(groupId);
   assert.equal(await groups.count(), 1);
-  const readBundle = first.locator('[data-read-bundle] > button');
-  assert.equal(await readBundle.getAttribute('aria-expanded'), 'false');
-  assert.match(await readBundle.innerText(), /已读取 2 个文件/);
-  await readBundle.press('Enter');
+  assert.equal(await first.locator('[data-read-bundle]').count(), 0, '连续读取不再二次折叠为已读取 N 个文件');
   assert.deepEqual(await first.locator(`${rowSelector}[data-tool=read][data-state=done] .tool-name`).allTextContents(),
     [checklist, notes]);
   assert.deepEqual(await first.locator(`${rowSelector} .tool-range`).allInnerTexts(), ['的第 1 行', '的第 1 行']);
-  await readBundle.press('Space');
-  await first.locator(rowSelector).first().waitFor({ state: 'detached' });
   assert.equal(await turn.locator('.mixed-summary, .mixed-thought, .stream-thinking, .stream-prose').count(), 0);
-  await page.waitForFunction(selector => {
-    const time = document.querySelector(`${selector} .mixed-title time`);
-    return Number.parseFloat(time?.textContent) >= 1;
-  }, latest);
+  assert.equal(await turn.locator('.stream-thinking time').count(), 0);
   await frame('waiting');
-  const waitingTime = Number.parseFloat(await firstTitle.locator('time').innerText());
+  assert.equal(await turn.locator('.stream-duration').count(), 0);
 
   publish.resolve();
   await firstTitle.getByText(summaryTitle, { exact: true }).waitFor();
@@ -138,9 +130,8 @@ async function capture(win, name, size, gates) {
   assert.ok(await body.evaluate(el => el.clientHeight < el.scrollHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 1));
   await body.press('Home');
   await page.waitForFunction(el => el.scrollTop === 0, await body.elementHandle());
-  assert.equal(await firstTitle.locator('time').count(), 1);
-  assert.equal(await toggle.locator('time').count(), 1);
-  assert.ok(Number.parseFloat(await firstTitle.locator('time').innerText()) >= waitingTime, '摘要到达不重置累计用时');
+  assert.equal(await toggle.locator('time').count(), 0, '摘要明细不重复组头动作计时');
+  assert.equal(await turn.locator('.stream-duration').count(), 0);
   assert.equal(await turn.locator('.stream-prose').count(), 0);
   await frame('summary');
   await toggle.click();
@@ -193,7 +184,6 @@ async function capture(win, name, size, gates) {
   await frame('history');
 
   await firstTitle.press('Enter');
-  await readBundle.press('Enter');
   await first.locator(`${rowSelector}[data-tool=read]`).last().waitFor();
   assert.equal(await firstTitle.getAttribute('aria-expanded'), 'true');
   await firstTitle.press('Space');

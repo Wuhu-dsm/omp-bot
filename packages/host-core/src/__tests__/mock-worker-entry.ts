@@ -5,6 +5,7 @@ import * as net from "node:net";
 import * as path from "node:path";
 import {
   FrameDecoder,
+  LOCKED_OMP_VERSION,
   M1_WORKER_CAPABILITIES,
   M2_S15_REQUIRED_CAPABILITIES,
   M2_S2_REQUIRED_CAPABILITIES,
@@ -115,7 +116,7 @@ async function main(): Promise<void> {
           send("hello_ack", {
             protocolVersion: mockCase === "wrong-protocol" ? PROTOCOL_VERSION - 1 : PROTOCOL_VERSION,
             runtimeEpoch: mockCase === "wrong-runtime" ? epoch - 1 : epoch,
-            ompVersion: s15 && mockCase !== "wrong-sdk" ? "19.6.1" : "19.6.1-mock",
+            ompVersion: s15 && mockCase !== "wrong-sdk" ? LOCKED_OMP_VERSION : `${LOCKED_OMP_VERSION}-mock`,
             pid: process.pid,
             cwd,
             nativeInfo: { loaded: true, nativesDir: null, detail: "mock" },
@@ -245,7 +246,7 @@ async function main(): Promise<void> {
           ok(undefined);
         } else if (req.command === "session.get_capabilities") {
           ok({ status: initialized ? "ready" : "uninitialized", sessionId, sessionInstanceId,
-            policyVersion: "m2-s1.5.v1", ompVersion: "19.6.1", provider: "mock", modelId: "mock-1",
+            policyVersion: "m2-s1.5.v1", ompVersion: LOCKED_OMP_VERSION, provider: "mock", modelId: "mock-1",
             capabilities: computerEnabled ? [{ name: "computer", surface: "eval_prelude", source: "builtin",
               enabled: true, advertised: "advertised" }] : [], denials: [] });
         } else if (req.command === "session.list_services") {

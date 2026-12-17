@@ -5,6 +5,8 @@ import {
   type ServiceDirectory, type ServiceItem, type ServiceStopResult,
   type SessionCancelJobResult,
   type SessionCapabilitiesSnapshot,
+  type SessionCloneBranchParams,
+  type SessionCloneBranchResult,
   type SessionJobInspectionResult,
   type SessionJobsListResult,
   type SessionListJobsParams,
@@ -128,6 +130,25 @@ export async function queryInspectSessionJob(
   return slot.worker.client.call<SessionJobInspectionResult>("session.inspect_job", {
     ref: toWorkerJobRef(ref),
   });
+}
+
+/** 在活跃会话运行期间无损克隆分支：核对纪元与能力位，不唤醒冷会话、不中断在途运行。 */
+export async function executeCloneBranch(
+  slot: TabSlot,
+  epoch: number,
+  params: SessionCloneBranchParams,
+): Promise<SessionCloneBranchResult> {
+  if (slot.sleeping) await waitForSleepDecision(slot);
+  if (slot.runtimeEpoch !== epoch || !slot.worker || slot.status !== "ready" || slot.closing) {
+    throw new HostError("TAB_NOT_FOUND", "当前会话进程已不可用，无法执行活会话分支", {
+      tabId: slot.tabId, runtimeEpoch: slot.runtimeEpoch,
+    });
+  }
+  assertWorkerCapability(slot, "session.clone_branch");
+  return slot.worker.client.call<SessionCloneBranchResult>(
+    "session.clone_branch",
+    params as unknown as Record<string, unknown>,
+  );
 }
 
 /** 按 HostJobRef 取消单条后台作业；核对 runtimeEpoch，冷态返回 inactive、旧纪元返回 not_found。 */

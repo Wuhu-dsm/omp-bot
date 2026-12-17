@@ -64,5 +64,7 @@ export function installPages(win: BrowserWindow) {
       return `${scheme}://${id}/`;
     },
     release(url: string) { pages.delete(new URL(url).hostname); },
+    /** 页面重载时回收全部已挂载的沙箱预览页。 */
+    clear() { pages.clear(); },
   };
 }

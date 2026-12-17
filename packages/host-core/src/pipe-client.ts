@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as net from "node:net";
 import {
   FrameDecoder,
+  LOCKED_OMP_VERSION,
   M2_S15_REQUIRED_CAPABILITIES,
   M2_S2_REQUIRED_CAPABILITIES,
   PROTOCOL_VERSION,
@@ -17,8 +18,8 @@ import {
 } from "@omp-bot/protocol";
 import { HostError } from "./types.ts";
 
-/** M2-S1.5 交付清单锁定的 SDK 版本。 */
-const S15_OMP_VERSION = "19.6.1";
+/** 交付清单锁定的 SDK 版本（与 @omp-bot/protocol 单一真相源同步）。 */
+const S15_OMP_VERSION = LOCKED_OMP_VERSION;
 
 /** 在途命令等待句柄。 */
 interface PendingCall {

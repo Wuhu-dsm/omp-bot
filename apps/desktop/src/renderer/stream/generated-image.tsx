@@ -3,10 +3,10 @@ import { memo, useEffect, useState } from 'react';
 import { CircleAlert, Clock3, Download, ImageIcon, Maximize2 } from 'lucide-react';
 import type { Tool } from '../model';
 import { useWorkbench } from '../store';
-import { message, Tooltip } from '../components/ui';
+import { LoadingState, message, Tooltip } from '../components/ui';
 import { openFilePreview } from './preview-origin';
 import { useSnapshotImage } from './read-result';
-import { elapsed } from './tool-data';
+import { durationLabel, elapsed } from './tool-data';
 import './generated-image.css';
 
 type Picture = NonNullable<Tool['generatedImages']>[number];
@@ -36,7 +36,7 @@ function Progress({ started }: { /** 工具开始时间，切换会话不重置�
     return () => window.clearInterval(timer);
   }, []);
   return <div className="image-progress" aria-label="生成进度">
-    <time><Clock3 size={15} />{Math.max(0, Math.floor((now - started) / 1000))} 秒</time>
+    {now - started >= 3000 && <time><Clock3 size={15} />{durationLabel(now - started)}</time>}
   </div>;
 }
 
@@ -47,7 +47,9 @@ function Result({ image, chatId, index, reveal }: {
   /** 只在等待中收到成图时播放淡入。 */ reveal: boolean;
 }) {
   const { src, onError } = useSnapshotImage(image.ref);
-  if (!src) return <div className="image-unavailable" role="status">{src === null ? '图片快照不可用' : '正在加载图片…'}</div>;
+  if (!src) return src === null
+    ? <div className="image-unavailable" role="status">图片快照不可用</div>
+    : <div className="image-unavailable"><LoadingState variant="inline" label="正在加载图片…" /></div>;
   const path = `生成图片-${index}.${image.mimeType.slice(6)}`;
   function preview(anchor: HTMLButtonElement) {
     openFilePreview({ chatId, diff: false, snapshot: { path, text: '', image, result: true, generatedSrc: src! } }, anchor);

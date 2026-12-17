@@ -48,12 +48,13 @@ describe('SDK 补丁门禁', () => {
     expect(differences(facts(patch, 'new'), facts(patch.replace('+new', '+NOP'), 'old')).map(row => row.path))
       .toEqual(['patch/files/src/0.ts/diffSha256', 'patch/files/src/0.ts/sha256', 'patch/sha256']);
   });
-  test('真实 19.6.1 补丁、实际安装和入口符合逐路径静态清单，改版本则阻断', async () => {
+  test('真实锁定版补丁、实际安装和入口符合逐路径静态清单，改版本则阻断', async () => {
     const expected = await Bun.file(new URL('./verify-s15-upgrade.allowlist.json', import.meta.url)).json();
     const actual = await observeStatic(expected.static);
     expect(assessStatic(expected, actual)).toEqual([]);
-    expect(assessStatic(expected, { ...actual, installedVersion: '19.7.0' })).toContainEqual({
-      path: 'static/installedVersion', change: 'modified', expected: '19.6.1', actual: '19.7.0',
+    const drifted = expected.static.installedVersion === '19.7.0' ? '19.8.0' : '19.7.0';
+    expect(assessStatic(expected, { ...actual, installedVersion: drifted })).toContainEqual({
+      path: 'static/installedVersion', change: 'modified', expected: expected.static.installedVersion, actual: drifted,
     });
   });
 });

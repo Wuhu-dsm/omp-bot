@@ -1,9 +1,11 @@
 import type { AuthApiKeyOptions, Model, ResolvedApiKey } from "@oh-my-pi/pi-ai";
 import { ModelRegistry, Settings, type AgentSession } from "@oh-my-pi/pi-coding-agent";
+import { cfgAuthAccountPolicies } from "@oh-my-pi/pi-coding-agent/config/model-settings";
 import { withUpstreamPinOf } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import { createAuthStorageSettingsSync, type AuthStorageSettingsSync } from "@oh-my-pi/pi-coding-agent/session/auth-broker-config";
 import type { ModelSummary } from "@omp-bot/protocol";
 import { createDesktopModelRegistry, modelSummary, resolveRequestedModel } from "./model-options.ts";
+import { changedPolicyProviders, releaseAutomaticSticky } from "./provider-priority.ts";
 import type { AdapterConfig } from "./sdk-types.ts";
 
 interface ModelSelection {
@@ -35,11 +37,18 @@ export class SessionModelRegistry extends ModelRegistry {
   }
 
   /** 仅发布重载成功的端点与凭据组合；失败后不向旧请求对象交付新的凭据。 */
-  public async reloadSession(settings: Settings, authSync?: AuthStorageSettingsSync): Promise<void> {
+  public async reloadSession(settings: Settings, authSync?: AuthStorageSettingsSync, sessionId?: string): Promise<void> {
     await this.awaitBackgroundRefresh();
     this.binding = "refreshing";
+    const previousPolicies = cfgAuthAccountPolicies.get(settings);
     await settings.reloadFromDisk({ includeParents: true });
     await authSync?.settled();
+    const nextPolicies = cfgAuthAccountPolicies.get(settings);
+    if (sessionId) {
+      for (const provider of changedPolicyProviders(previousPolicies, nextPolicies)) {
+        releaseAutomaticSticky(this.authStorage, sessionId, provider);
+      }
+    }
     await this.authStorage.credentials.reload();
     await this.refresh("offline");
     if (this.getError()) throw new Error("无法读取模型配置，请检查配置后刷新");
@@ -144,7 +153,6 @@ export class SessionModels {
     if (this.rebind) {
       for (const state of session.providerSessionState.values()) state.close();
       session.providerSessionState.clear();
-      session.agent.appendOnlyContext?.invalidateForModelChange();
     }
     if (switched) await session.setModel(model);
     else if (this.rebind) session.agent.setModel(model);
@@ -173,7 +181,7 @@ export class SessionModels {
     while (this.dirty || this.refreshing) {
       if (!this.refreshing) {
         this.dirty = false;
-        this.refreshing = registry.reloadSession(session.settings, this.authSync).then(() => {
+        this.refreshing = registry.reloadSession(session.settings, this.authSync, session.sessionId).then(() => {
           this.rebind = true;
         }).catch(error => {
           this.dirty = true;

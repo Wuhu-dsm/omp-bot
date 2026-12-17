@@ -81,11 +81,12 @@ async function verify(root) {
     await setup(runtime, wire);
     const { declareWorkerHostEntry } = await import('@oh-my-pi/pi-utils/worker-host');
     declareWorkerHostEntry();
-    api = await import('@oh-my-pi/pi-coding-agent/launch/services');
+    api = { ...(await import('@oh-my-pi/pi-coding-agent/launch/services')), ...(await import('../service-leases.ts')) };
     pkg = await import('@oh-my-pi/pi-coding-agent');
     ({ BashTool } = await import('@oh-my-pi/pi-coding-agent/tools/bash'));
     ({ toolWireSchema } = await import('@oh-my-pi/pi-ai/utils/schema'));
-    assert.equal(pkg.VERSION, '19.6.1');
+    const { LOCKED_OMP_VERSION } = await import('@omp-bot/protocol');
+    assert.equal(pkg.VERSION, LOCKED_OMP_VERSION);
     report.sdk = pkg.VERSION;
     report.daemonPid = runtime.daemon.pid;
     canonical = await Promise.all(runtime.projects.map(runtime.clientApi.canonicalProjectDir));

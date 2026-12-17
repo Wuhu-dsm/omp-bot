@@ -100,6 +100,7 @@ async function groups(ctx) {
     starts[4].name === a.name && starts[4].batchId !== firstBatch && !starts.some(step => step.agentId === a.agentId) &&
     new Set([a, b, ...starts].map(step => step.agentId)).size === 7 &&
     new Set([a, b, ...starts].map(step => step.avatar)).size === 7, '相邻同名批次、实例或未耗尽头像槽被合并');
+  await latest(page).locator('.stream-duration').click();
   const summary = latest(page).locator(`[data-subagent-batch=${JSON.stringify(firstBatch)}] .sa-batch-name`);
   const summaryName = await summary.getAttribute('title');
   check((await summary.innerText()).includes('等 4 位') && names.every(name => summaryName?.includes(name)),
@@ -108,8 +109,10 @@ async function groups(ctx) {
   check(JSON.stringify(await groupLayout(latest(page))) === JSON.stringify(sequences), '相邻两次 task 未保留两个独立批次');
   const file = await sessionFile(ctx, consecutive);
   const replay = await cold(ctx, marks.root, file);
+  await replay.turn.locator('.stream-duration').click();
   check(JSON.stringify(await groupLayout(replay.turn)) === JSON.stringify(expected), '冷重开改变第一轮工具/代理边界');
   const next = ctx.page.locator('.stream-turn').filter({ has: ctx.page.locator('.stream-user').filter({ hasText: marks.next }) });
+  await next.locator('.stream-duration').click();
   check(JSON.stringify(await groupLayout(next)) === JSON.stringify(sequences), '冷重开合并连续派发');
   const avatars = replay.turn.locator('[data-subagent-batch]').locator('[data-subagent-avatar]');
   check((await avatars.evaluateAll(items => items.map(item => Number(item.getAttribute('data-subagent-avatar'))))).includes(a.avatar),

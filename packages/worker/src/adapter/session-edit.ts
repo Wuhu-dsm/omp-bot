@@ -79,7 +79,7 @@ export class SessionEdit {
     };
   }
 
-  /** 19.6.1 即使禁用模板也会自动读取 @文件。只在本次预处理转义，保留 SDK 的密钥识别与脱敏。 */
+  /** 锁定版 OMP（已核对至 19.7.1）即使禁用模板也会自动读取 @文件。只在本次预处理转义，保留 SDK 的密钥识别与脱敏。 */
   literalInput(text: string): string[] | undefined {
     if (!text.includes("@") || !extractFileMentions(text).length) return;
     const { agent } = this.session;

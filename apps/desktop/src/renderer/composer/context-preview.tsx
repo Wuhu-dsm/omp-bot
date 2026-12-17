@@ -2,6 +2,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ContextCategory, ContextPreviewPage } from '@omp-bot/protocol';
+import { LoadingState } from '../components/ui';
 import { useWorkbench } from '../store';
 import { count, labels } from './context-map';
 
@@ -44,7 +45,7 @@ function usePreview({ id, anchorId, category, entry }: Target) {
     return () => { active = false; };
   }, [id, anchorId, category, entry, offset]);
   const pending = !page || offset === next;
-  const tail = error ? <p role="status">{error}</p> : pending ? <p role="status">正在读取…</p> :
+  const tail = error ? <p role="status">{error}</p> : pending ? <LoadingState variant="compact" label="正在读取…" /> :
     next !== undefined && <button type="button" className="cp-preview-more" onClick={() => load(next)}>加载更多</button>;
   return { page, tail };
 }

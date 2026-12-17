@@ -1,7 +1,10 @@
 /** 从作业可见起由同一 SDK 写者保存桌面证据，不向模型投递消息。 */
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { DESKTOP_JOB, DESKTOP_SUBAGENT, type JobOutputSourceRef, type RecordedJobOutcome, type SubagentEvent } from "@omp-bot/protocol";
+import {
+  DESKTOP_JOB, DESKTOP_SUBAGENT, DESKTOP_TURN_DIFF, type JobOutputSourceRef,
+  type RecordedJobOutcome, type SubagentEvent, type TurnDiffSummary,
+} from "@omp-bot/protocol";
 import { redactSdkText } from "./session-events.ts";
 
 /** 历史只能回看事实，不能取回当时的操作权。 */
@@ -25,7 +28,7 @@ export function reportedExit(job: AsyncJob, reported?: number): number | undefin
     return typeof code === "number" && Number.isFinite(code) ? code : undefined;
   }
   if (job.origin !== "shellChild" || job.status !== "failed") return;
-  // 19.6.1 只把 Shell 派生作业的非零退出码写入控制器状态首行。
+  // 锁定版 OMP（已核对至 19.7.1）只把 Shell 派生作业的非零退出码写入控制器状态首行。
   const code = /^exit (-?\d+)(?:\n\n|$)/.exec(job.errorText ?? "");
   return code ? Number(code[1]) : undefined;
 }
@@ -33,6 +36,8 @@ export function reportedExit(job: AsyncJob, reported?: number): number | undefin
 interface Origin {
   /** 从接纳主消息时的 SDK 条目边界查找首个用户锚点，非桌面轮不记录。 */
   cursor?: number;
+  /** 本轮桌面标识，用于后台作业收尾时触发轮次改动刷新。 */
+  turnId?: string;
   /** 首条已落盘用户消息的条目标识。 */
   anchorId?: string;
   /** 只在主轮结算前收集快照；释放后各作业仍可独立追加事实。 */
@@ -53,6 +58,7 @@ export class JobHistory {
   private readonly evidence = new WeakMap<AsyncJob, Evidence>();
   private readonly detachPromotion?: () => void;
   private current: Origin = {};
+  private onJobSettled?: (turnId?: string) => void;
   private pending?: Promise<void>;
   private dirty = false;
   private failure?: Error;
@@ -76,6 +82,16 @@ export class JobHistory {
   public begin(record: boolean): void {
     this.current.snapshots = undefined;
     this.current = record ? { cursor: this.session.sessionManager.getEntriesView().length, snapshots: new Set() } : {};
+  }
+
+  /** 将当前轮的桌面标识绑定到作业归属对象。 */
+  public bindTurnId(turnId: string): void {
+    this.current.turnId = turnId;
+  }
+
+  /** 注册后台作业进入终态时的回调，供轮次改动跟踪器刷新迟到写入。 */
+  public setOnJobSettled(handler?: (turnId?: string) => void): void {
+    this.onJobSettled = handler;
   }
 
   /** 确认停止请求只影响本轮作业。 */
@@ -163,6 +179,7 @@ export class JobHistory {
     if (!refs.length && job.resultTail) refs.push({ kind: "stream", id: String(job.resultTail.streamId) });
     this.append(evidence, { ...evidence.row!, status: job.status, endedAt: job.endTime,
       exitCode: reportedExit(job, detail?.exitCode), outputSources: refs.length ? refs : undefined });
+    this.onJobSettled?.(evidence.origin.turnId);
   }
 
   /** 已结算的主轮不再改写；迟到的委派事实交给同一 SDK 写者。 */
@@ -170,12 +187,17 @@ export class JobHistory {
     if (!this.closed) this.persist(DESKTOP_SUBAGENT, agentSnapshot(event));
   }
 
+  /** 主轮结算后若有迟到后台作业或子代理改写文件，经同一 SDK 写者追记最新摘要。 */
+  public appendTurnDiff(diff: TurnDiffSummary): void {
+    if (!this.closed) this.persist(DESKTOP_TURN_DIFF, diff);
+  }
+
   private append(evidence: Evidence, row: RecordedJobOutcome): void {
     evidence.row = row;
     this.persist(DESKTOP_JOB, row);
   }
 
-  private persist(type: string, row: RecordedJobOutcome | SubagentEvent): void {
+  private persist(type: string, row: RecordedJobOutcome | SubagentEvent | TurnDiffSummary): void {
     const manager = this.session.sessionManager;
     try {
       // 立即挂到此刻的 SDK 父链，等待刷盘期间不能让证据跨过其他轮次的结算边界。

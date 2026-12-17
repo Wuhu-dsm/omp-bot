@@ -7,7 +7,7 @@
   min-inline-size: 0;
   align-items: center;
   gap: 6px;
-  padding-inline: 2px 5px;
+  padding-inline: 0 5px;
   text-align: start;
 }
 .desktop-stream .specialized-toggle :is(.tool-title, .specialized-count) {
@@ -18,14 +18,15 @@
 }
 .desktop-stream .specialized-toggle .tool-title { flex: 0 1 auto; }
 .desktop-stream .specialized-toggle .tool-verb, .desktop-stream .specialized-deltas { flex: none; }
+.desktop-stream .specialized-toggle > :is(.specialized-icon, .tool-chevron) { flex: none; }
 .desktop-stream .specialized-icon { color: var(--tool-accent); }
 .desktop-stream .specialized-count { color: var(--ink-secondary); font-size: var(--text-xs); }
 .desktop-stream .specialized-deltas { display: inline-flex; gap: 5px; font: var(--text-xs)/1.4 var(--stream-mono); }
 .desktop-stream .specialized-warning {
   color: var(--tool-bad);
   font-size: var(--text-xs);
-  flex: 0 1 auto;
-  min-inline-size: 0;
+  flex: none;
+  max-inline-size: 32%;
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
@@ -84,3 +85,42 @@
 }
 .desktop-stream .specialized-file[data-file-state=failed] .specialized-file-state { color: var(--tool-bad); }
 .desktop-stream [data-task-state=completed] { color: var(--tool-good); }
+/* 平铺多文件改动：逐项与普通写入/编辑行同级对齐，仅保留紧凑原始记录入口。 */
+.desktop-stream .flat-changes { display: flex; flex-direction: column; min-inline-size: 0; }
+.desktop-stream .flat-change-row { min-height: var(--tool-row-height); gap: 0; }
+.desktop-stream .flat-change-row .specialized-file-state {
+  flex: none;
+  margin-inline-start: 4px;
+  color: var(--stream-secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.desktop-stream .flat-change-row[data-file-state=failed] > .tool-lead-icon,
+.desktop-stream .flat-change-row[data-file-state=failed] > .tool-verb,
+.desktop-stream .flat-change-row[data-file-state=failed] .specialized-file-state {
+  color: var(--tool-bad);
+}
+.desktop-stream .flat-changes-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding-inline-start: 20px;
+}
+.desktop-stream .flat-raw-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 5px;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  line-height: 1;
+  border-radius: var(--radius-sm);
+}
+.desktop-stream .flat-raw-toggle:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+.desktop-stream .flat-raw-toggle > .tool-chevron { transition: transform .14s ease; }
+.desktop-stream .flat-raw-toggle[aria-expanded=true] > .tool-chevron { transform: rotate(90deg); }

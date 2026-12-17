@@ -11,6 +11,7 @@
     "verify:platform": "bun --no-env-file scripts/verify-platform.mjs",
     "build:worker": "bun scripts/build-worker.ts",
     "build:desktop": "bun scripts/build-desktop.ts",
+    "upgrade:omp": "bun scripts/upgrade-omp.ts",
     "desktop": "bun run build:desktop && node apps/desktop/launch.mjs",
     "verify:desktop": "node apps/desktop/e2e/verify.mjs",
     "verify:desktop:live": "node apps/desktop/e2e/verify.mjs --live",
@@ -39,7 +40,9 @@
     "verify:s15:jobs": "bun --no-env-file scripts/verify-s15-jobs.mjs",
     "verify:s15:live": "bun --no-env-file packages/worker/src/adapter/verification/desktop.mjs jobs-live"
   },
-  "trustedDependencies": ["electron"],
+  "trustedDependencies": [
+    "electron"
+  ],
   "overrides": {
     "@types/node": "24.19.5"
   },
@@ -50,6 +53,6 @@
     "typescript": "^5.9.3"
   },
   "patchedDependencies": {
-    "@oh-my-pi/pi-coding-agent@19.6.1": "patches/@oh-my-pi%2Fpi-coding-agent@19.6.1.patch"
+    "@oh-my-pi/pi-coding-agent@19.7.1": "patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch"
   }
 }

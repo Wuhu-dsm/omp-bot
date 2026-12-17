@@ -361,3 +361,118 @@ test('冷历史同一次提问的多次模型回复属于同一轮且原文缩�
     ['再发一次', []],
   ]);
 });
+
+test('无后续工具调用的正文结束后立即允许展示改动卡，后台唤醒后先收起再更新', () => {
+  const withTool = reduceEvents(first, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_delta', delta: '先修改文件' },
+    { type: 'message_end', role: 'assistant', payload: { text: '先修改文件', toolUse: true } },
+    { type: 'tool_start', toolCallId: 'w1', toolName: 'edit', payload: { path: 'a.ts' } },
+    { type: 'tool_end', toolCallId: 'w1', toolName: 'edit', payload: { snapshot: { path: '/p/a.ts', before: '1\n', text: '2\n' } } },
+    { type: 'turn_end' },
+  ], 150);
+  expect(withTool.diffReady).toBeUndefined();
+
+  // 后台任务仍在运行（尚未收到 agent_end），但模型已输出无工具调用的最终正文。
+  const paused = reduceEvents(withTool, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_delta', delta: '已改完 a.ts，后台测试运行中。' },
+    { type: 'message_end', role: 'assistant', payload: { text: '已改完 a.ts，后台测试运行中。', toolUse: false } },
+    { type: 'turn_end' },
+  ], 200);
+  expect(paused.ended).toBeUndefined();
+  expect(paused.diffReady).toBe(true);
+
+  // 后台任务唤醒模型继续推理时，在收到 turn_start 等待首字阶段即先暂收起改动卡，直到新一轮正文无工具调用结束。
+  const waking = reduceEvents(paused, [{ type: 'turn_start' }], 250);
+  expect(waking.diffReady).toBeUndefined();
+  const resumed = reduceEvents(waking, [{ type: 'message_start', role: 'assistant' }], 260);
+  expect(resumed.diffReady).toBeUndefined();
+
+  const updated = reduceEvents(resumed, [
+    { type: 'message_delta', delta: '后台任务通过，全部完成。' },
+    { type: 'message_end', role: 'assistant', payload: { text: '后台任务通过，全部完成。', toolUse: false } },
+  ], 300);
+  expect(updated.diffReady).toBe(true);
+
+  const settled = reduceEvents(updated, [{ type: 'agent_end' }], 340);
+  expect(settled.ended).toBe(340);
+  expect(settled.diffReady).toBeUndefined();
+
+  // 仅空白正文或报错结束不得提前触发改动卡。
+  const empty = reduceEvents(withTool, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_end', role: 'assistant', payload: { text: '   ', toolUse: false } },
+  ], 360);
+  expect(empty.diffReady).toBeUndefined();
+  const errored = reduceEvents(withTool, [
+    { type: 'message_start', role: 'assistant' },
+    { type: 'message_end', role: 'assistant', payload: { text: '失败说明', toolUse: false, error: '请求失败' } },
+  ], 380);
+  expect(errored.diffReady).toBeUndefined();
+});
+
+test('turn_diff 实时事件、agent_end 结算携带以及冷读历史均正确保留本轮全树改动摘要', () => {
+  const summary = {
+    turnId: 'w-turn',
+    anchorId: 'u1',
+    source: 'journal' as const,
+    files: [{
+      path: '/repo/subagent-out.ts',
+      state: 'created' as const,
+      added: 4,
+      removed: 0,
+      tools: ['task', 'write'],
+      snapshot: { path: '/repo/subagent-out.ts', before: '', text: 'a\nb\nc\nd\n' },
+    }],
+    totals: { added: 4, removed: 0 },
+  };
+  const live = reduceEvents(first, [
+    { type: 'agent_start', turnId: 'w-turn' },
+    { type: 'turn_diff', turnId: 'w-turn', turnDiff: summary },
+  ], 120);
+  expect(live.workerTurnId).toBe('w-turn');
+  expect(live.turnDiff).toEqual(summary);
+
+  const settledSummary = { ...summary, totals: { added: 6, removed: 1 } };
+  const settled = reduceEvents(live, [
+    { type: 'agent_end', settlement: { anchorId: 'u1', started: 100, ended: 200, turnDiff: settledSummary } },
+  ], 200);
+  expect(settled.turnDiff).toEqual(settledSummary);
+
+  const [cold] = historyTurns([
+    { role: 'user', text: '委托子代理', messageCount: 2, recording: {
+      anchorId: 'u1', turnId: 'w-turn', started: 100, ended: 200, activities: [], turnDiff: settledSummary,
+    } },
+    { role: 'assistant', text: '全部子代理已完成。' },
+  ]);
+  expect(cold.turnDiff).toEqual(settledSummary);
+});
+
+test('缺失 thinking_end 时在 message_end、turn_end 与新 message_start 边界停表或清理空思考', () => {
+  const withText = reduceEvents(first, [{ type: 'message_delta', deltaKind: 'thinking', thinkingId: 1, delta: '排查原因' }], 120);
+  const emptyThought = reduceEvents(first, [{ type: 'message_delta', deltaKind: 'thinking', thinkingId: 1 }], 120);
+
+  // 非错误空 message_end：有文本的思考补齐 ended 停表，无文本的空思考直接清理。
+  expect(reduceEvents(withText, [{ type: 'message_end', role: 'assistant', payload: { text: '' } }], 220).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 220 });
+  expect(reduceEvents(emptyThought, [{ type: 'message_end', role: 'assistant', payload: { text: '  ' } }], 220).progress)
+    .toBeUndefined();
+
+  // turn_end 边界同样补齐停表或清理空思考。
+  expect(reduceEvents(withText, [{ type: 'turn_end' }], 240).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 240 });
+  expect(reduceEvents(emptyThought, [{ type: 'turn_end' }], 240).progress)
+    .toBeUndefined();
+
+  // 新助手消息开始（message_start）时先收尾上一段未结束的思考，避免计时器跨消息继续走表。
+  expect(reduceEvents(withText, [{ type: 'message_start', role: 'assistant' }], 260).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 260 });
+  expect(reduceEvents(emptyThought, [{ type: 'message_start', role: 'assistant' }], 260).progress)
+    .toBeUndefined();
+
+  // 正常已收到 thinking_end 的思考段在 message_end / turn_end 保持原始 ended 不被覆盖。
+  const endedNormally = reduceEvents(withText, [{ type: 'message_delta', deltaKind: 'thinking_end', thinkingId: 1 }], 180);
+  expect(reduceEvents(endedNormally, [{ type: 'message_end', role: 'assistant', payload: { text: '' } }, { type: 'turn_end' }], 250).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 180 });
+});

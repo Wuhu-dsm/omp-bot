@@ -158,7 +158,7 @@ async function generate(win) {
   await tile.or(page.locator(`${latest}[data-stage=done]`)).first().waitFor({ timeout });
   assert.ok(await tile.isVisible(), '模型未进入生成图片状态');
   assert.equal(await heading.locator('span').innerText(), '正在生成图片');
-  assert.equal(await heading.locator('time').count(), 1);
+  assert.equal(await heading.locator('time').count(), 0);
   assert.equal(await turn.locator('.mixed-thought, .mixed-prompt, .stream-duration').count(), 0);
   assert.deepEqual(await group.locator('.tool-row').evaluateAll(rows => rows.map(row => row.dataset.tool)), ['read', tool]);
   assert.ok(await tile.evaluate(el => el.closest('.generated-image').previousElementSibling.matches('.mixed-group')));
@@ -227,7 +227,7 @@ async function boundaries({ page, shot, events }) {
   await card.locator('[data-pick][aria-pressed=true] .qa-label').filter({ hasText: /^仅允许这一次$/ }).waitFor();
   await card.locator('.qa-commit').click();
   await turn.locator('.image-progress').waitFor();
-  await turn.locator('.mixed-group .mixed-title time').waitFor();
+  assert.equal(await turn.locator('.mixed-group .mixed-title time').count(), 0);
   assert.equal(await turn.locator('.mixed-group .mixed-title span').innerText(), '正在生成图片');
   assert.equal(await turn.locator('.mixed-prompt').count(), 0);
   const request = await edit.received.promise;

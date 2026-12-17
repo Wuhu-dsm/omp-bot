@@ -216,7 +216,7 @@ async function models(ctx) {
   await search.fill('no-such-model-928e');
   check(!(await panel.locator(`[data-settings-entry=${JSON.stringify(`${ctx.provider}/${ctx.alternate}`)}]`).count()), '搜索不会按实际目录过滤');
   await search.fill('');
-  for (const role of ['@smol', '@slow', '@task', '@advisor']) {
+  for (const role of ['@default', '@smol', '@slow', '@task', '@advisor', '@plan', '@image', '@judge']) {
     await panel.locator(`[data-settings-entry=${JSON.stringify(role)}]`).waitFor();
   }
   ctx.phase('模型角色两层换绑、引用与清除');

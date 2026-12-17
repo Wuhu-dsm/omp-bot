@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { assertExecutable, assertScratch, assertWorker, exeSuffix, isolatedPath, stageNatives, tempBase } from "../../../../../scripts/verification-platform.mjs";
+import { assertExecutable, assertScratch, assertWorker, exeSuffix, isolatedPath, lockedOmpVersion, stageNatives, tempBase } from "../../../../../scripts/verification-platform.mjs";
 import { createWorkerNativeBuildPlugin } from "../worker-native-build.ts";
 
 const repo = resolve(import.meta.dir, "../../../../..");
@@ -18,7 +18,7 @@ assert.ok(exeArg && manifestArg, "需明确提供候选 Worker 和编译清单�
 const candidate = await assertWorker(exeArg);
 const manifest = await Bun.file(resolve(manifestArg)).json();
 assert.equal(manifest.target, targets[platform]);
-assert.equal(manifest.ompVersion, "19.6.1");
+assert.equal(manifest.ompVersion, lockedOmpVersion);
 assert.equal((await stat(candidate)).size, manifest.exeBytes);
 const digest = createHash("sha256");
 for await (const chunk of Bun.file(candidate).stream()) digest.update(chunk);

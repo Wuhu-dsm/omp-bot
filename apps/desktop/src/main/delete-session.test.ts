@@ -54,3 +54,33 @@ test('拒绝删除指向目录外的符号链接会话文件', () => withAgentDi
   await expect(deleteSessionFile(agentDir, linked)).rejects.toThrow('会话文件路径无效');
   expect(existsSync(outside)).toBe(true);
 }));
+
+test('删除会话时同步清理同名制品目录与 omp-local 目录，但拒绝穿越符号链接目录', () => withAgentDir(async (root, agentDir) => {
+  const tempRoot = join(root, 'temp');
+  const sessionId = 'sess-clean-1';
+  const valid = join(agentDir, 'sessions', 'bucket-a', 'chat-art.jsonl');
+  const artifacts = join(agentDir, 'sessions', 'bucket-a', 'chat-art');
+  const localDir = join(tempRoot, 'omp-local', sessionId);
+  await mkdir(join(artifacts, 'local'), { recursive: true });
+  await mkdir(localDir, { recursive: true });
+  await writeFile(join(artifacts, 'local', 'a.txt'), 'art');
+  await writeFile(join(localDir, 'b.txt'), 'local');
+  await writeFile(valid, `${JSON.stringify({ type: 'session', id: sessionId })}\n`);
+
+  await deleteSessionFile(agentDir, valid, undefined, tempRoot);
+  expect(existsSync(valid)).toBe(false);
+  expect(existsSync(artifacts)).toBe(false);
+  expect(existsSync(localDir)).toBe(false);
+
+  // 同名制品目录若被替换为符号链接指向外部目录，只删 .jsonl 绝不删除外部目录内容
+  const outsideDir = join(root, 'external-dir');
+  await mkdir(outsideDir, { recursive: true });
+  await writeFile(join(outsideDir, 'keep.txt'), 'safe');
+  const linkedSession = join(agentDir, 'sessions', 'bucket-a', 'chat-link.jsonl');
+  const linkedArtifacts = join(agentDir, 'sessions', 'bucket-a', 'chat-link');
+  await writeFile(linkedSession, '{"type":"session","id":"sess-link"}\n');
+  await symlink(outsideDir, linkedArtifacts, 'junction');
+  await deleteSessionFile(agentDir, linkedSession, 'sess-link', tempRoot);
+  expect(existsSync(linkedSession)).toBe(false);
+  expect(existsSync(join(outsideDir, 'keep.txt'))).toBe(true);
+}));

@@ -2,7 +2,7 @@
 import { useId, useState } from 'react';
 import { ChevronRight, ImageIcon, Maximize2, Monitor, Square } from 'lucide-react';
 import type { ComputerActivity, ToolImageRef } from '@omp-bot/protocol';
-import { message } from '../components/ui';
+import { LoadingState, message } from '../components/ui';
 import type { Tool } from '../model';
 import { useWorkbench } from '../store';
 import { openFilePreview } from './preview-origin';
@@ -21,7 +21,18 @@ interface Props {
 const actionLabels: Record<ComputerActivity['action'], string> = {
   request: '电脑操作请求', capabilities: '查询系统能力', inspect: '查看窗口或元素', screenshot: '截取画面',
   input: '操作窗口或元素', run: '运行电脑操作', act: '执行窗口操作', 'dry-run': '演练窗口操作', expect: '检查窗口状态',
-  close: '关闭电脑操作会话', control: '检查或变更前台控制',
+  close: '关闭电脑操作会话', control: '检查或变更前台控制', canvas: '展示窗口标注', audio: '系统音频操作',
+};
+const confirmationLabels: Record<NonNullable<ComputerActivity['confirmation']>, { /** 待确认文案。 */ awaiting: string; /** 已拒绝文案。 */ denied: string }> = {
+  approval: { awaiting: '等待确认电脑操作', denied: '已拒绝' },
+  takeover: { awaiting: '等待确认前台接管', denied: '已拒绝前台接管' },
+  capture: { awaiting: '等待确认截取指定画面', denied: '已拒绝截取指定画面' },
+  frames: { awaiting: '等待确认连续截取画面', denied: '已拒绝连续截取画面' },
+  gesture: { awaiting: '等待确认发送手势', denied: '已拒绝发送手势' },
+  paste: { awaiting: '等待确认粘贴内容', denied: '已拒绝粘贴内容' },
+  viewer: { awaiting: '等待确认读取远端视图', denied: '已拒绝读取远端视图' },
+  audio: { awaiting: '等待确认录制系统音频', denied: '已拒绝录制系统音频' },
+  consent: { awaiting: '等待确认敏感电脑操作', denied: '已拒绝敏感电脑操作' },
 };
 const statusLabels: Record<ComputerActivity['status'], string> = {
   running: '进行中', awaiting: '等待确认', approved: '已确认', complete: '已完成', denied: '已拒绝',
@@ -36,9 +47,9 @@ function Entry({ activity, live }: {
   const { action, confirmation, started, ended, capabilities, capture, control, conditionMet } = activity;
   const pending = activity.status === 'running' || activity.status === 'awaiting' || activity.status === 'approved';
   const status = pending && !live ? 'incomplete' : activity.status;
-  const takeover = confirmation === 'takeover';
-  const label = status === 'awaiting' ? takeover ? '等待确认前台接管' : '等待确认电脑操作'
-    : status === 'denied' && takeover ? '已拒绝前台接管' : statusLabels[status];
+  const confirmLabel = confirmation ? confirmationLabels[confirmation] : undefined;
+  const label = status === 'awaiting' ? (confirmLabel?.awaiting ?? '等待确认电脑操作')
+    : status === 'denied' && confirmLabel ? confirmLabel.denied : statusLabels[status];
   return <li className="computer-entry" data-computer-action={action} data-computer-status={status}>
     <div className="computer-timestamp">
       <span>{actionLabels[action]}</span><strong>{label}</strong>
@@ -72,10 +83,13 @@ function Picture({ chatId, callId, image, name }: {
     {src ? <button type="button" className="computer-shot" aria-label={`预览${name}`} onClick={event => {
       openFilePreview({ chatId, diff: false, snapshot: { path: name, text: '', result: true, image, imageSrc: src } }, event.currentTarget);
     }}><img src={src} alt={name} draggable={false} onError={onError} /><Maximize2 size={13} aria-hidden="true" /></button>
-      : <span className="computer-photo-placeholder" aria-label={name} role="status"
-        data-computer-shot-unavailable={src === null ? 'expired' : undefined}>
-        <ImageIcon size={14} aria-hidden="true" />{src === null ? '图片快照不可用或已过期' : '正在加载图片…'}
-      </span>}
+      : src === null
+        ? <span className="computer-photo-placeholder" aria-label={name} role="status" data-computer-shot-unavailable="expired">
+          <ImageIcon size={14} aria-hidden="true" />图片快照不可用或已过期
+        </span>
+        : <span className="computer-photo-placeholder" aria-label={name}>
+          <LoadingState variant="compact" label="正在加载图片…" />
+        </span>}
   </li>;
 }
 

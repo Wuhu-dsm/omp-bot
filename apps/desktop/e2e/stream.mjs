@@ -33,7 +33,7 @@ async function checkBash(row) {
   assert.equal(await row.locator('.tool-title').innerText(), intent);
   assert.equal(await button.getAttribute('title'), intent);
   assert.equal(await button.locator('.tool-verb').count(), 0);
-  assert.equal(await button.locator('> svg').count(), 1, '带意图的工具摘要只保留折叠箭头');
+  assert.equal(await button.locator('> svg').count(), 2, '带意图的工具摘要左侧保留统一图标、右侧保留折叠箭头');
   assert.doesNotMatch(await row.innerText(), /已运行|已执行|正在运行|printf|desktop-result/);
   assert.match(await row.locator('.tool-exit').getAttribute('aria-label'), /^成功/);
   await button.click();
@@ -57,12 +57,12 @@ async function thoughtFrames({ page, app, shot }, state) {
         const lead = tool.firstElementChild;
         const label = el.querySelector('span');
         const dots = el.querySelector('.omp-think-dots').getBoundingClientRect();
-        const time = el.querySelector('time');
+        const arrow = el.querySelector('svg');
         return {
           aligned: label.getBoundingClientRect().left === lead.getBoundingClientRect().left,
-          sameSize: [label, time].every(item => getComputedStyle(item).fontSize === getComputedStyle(tool.querySelector('.tool-title')).fontSize),
+          sameSize: getComputedStyle(label).fontSize === getComputedStyle(tool.querySelector('.tool-title')).fontSize,
           sameHeight: el.offsetHeight === tool.offsetHeight,
-          trailingDots: dots.left > label.getBoundingClientRect().right && dots.right < time.getBoundingClientRect().left,
+          trailingDots: dots.left > label.getBoundingClientRect().right && dots.right < arrow.getBoundingClientRect().left,
         };
       });
       assert.deepEqual(layout, { aligned: true, sameSize: true, sameHeight: true, trailingDots: true });
@@ -88,8 +88,7 @@ async function active(win) {
   const waiting = turn.locator('.stream-waiting');
   const label = waiting.getByText('工作中', { exact: true });
   await label.waitFor();
-  assert.equal(await waiting.locator('time').count(), 1);
-  await checkTimer(label);
+  assert.equal(await waiting.locator('time').count(), 0);
   assert.ok(await label.evaluate(el => el.getAnimations().some(a => a.playState === 'running')));
   await shot('working', true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -113,9 +112,10 @@ async function active(win) {
   const title = turn.locator('.mixed-title');
   await title.getByText(heading, { exact: true }).waitFor();
   assert.equal(await thinking.locator('span').innerText(), heading);
+  await title.locator('time').waitFor();
   await checkTimer(title.locator('span'));
   assert.equal(await title.locator('time').count(), 1);
-  assert.equal(await thinking.locator('time').count(), 1);
+  assert.equal(await thinking.locator('time').count(), 0);
   await checkTitleMotion(title, { active: true });
   await checkDots(thinking);
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -164,7 +164,7 @@ async function active(win) {
   assert.deepEqual(await rows.locator('.tool-title').allInnerTexts(), [intent, '确认运行目录']);
   assert.equal(events.filter(e => e.event?.type === 'tool_end' && !e.event.isError).length, 2);
   await shot('continued');
-  // 默认预览的两条不是手动收起后的保留项；再次展开也应恢复同段思考。
+  // 默认预览的两条不是手动收起后的保留项；收起分组后子项思考默认重置为收起。
   await title.click();
   await title.press('Space');
   assert.equal(await title.getAttribute('aria-expanded'), 'false');
@@ -172,7 +172,9 @@ async function active(win) {
   assert.equal(await thinking.isVisible(), false);
   await title.press('Enter');
   assert.deepEqual(await rows.locator('.tool-title').allInnerTexts(), [intent, '确认运行目录']);
-  await turn.locator('.stream-thought').filter({ hasText: '正在整理两次检查的结果。' }).waitFor();
+  await thinking.waitFor();
+  assert.equal(await thinking.getAttribute('aria-expanded'), 'false', '分组收起后子项思考应重置为收起');
+  assert.equal(await turn.locator('.stream-thought').filter({ hasText: '正在整理两次检查的结果。' }).isVisible(), false);
   await title.click();
   await page.locator('#sendChatBtn[data-action=stop]').click();
   await settled(page, '已停止');
@@ -195,7 +197,7 @@ async function active(win) {
   await running.waitFor();
   assert.equal(await running.locator('.tool-summary').getAttribute('aria-expanded'), 'false');
   assert.equal(await running.locator('.tool-summary .tool-verb').count(), 0);
-  assert.equal(await running.locator('.tool-summary > svg').count(), 1);
+  assert.equal(await running.locator('.tool-summary > svg').count(), 2);
   assert.equal(await running.locator('.tool-title').innerText(), '核对工具输出');
   assert.doesNotMatch(await running.innerText(), /正在运行|正在执行/);
   assert.equal(await title.locator('span').innerText(), '核对工具输出');

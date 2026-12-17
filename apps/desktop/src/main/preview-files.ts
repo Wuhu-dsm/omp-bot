@@ -53,13 +53,15 @@ class SessionFiles {
 
   constructor(readonly cwd: string) {}
 
-  /** 与 SDK resolveLocalRoot 保持一致，长路径使用宿主已知的会话 ID，不重读日志。 */
+  /** 与 SDK resolveLocalRoot 保持一致；会话路径变更（如工作树迁移）时同步重算 localRoot。 */
   bindSession(path: string, id?: string) {
+    const changed = this.sessionPath !== path;
     this.sessionPath = path;
-    if (this.localRoot || !path.endsWith('.jsonl')) return;
+    if ((!changed && this.localRoot) || !path.endsWith('.jsonl')) return;
     const root = resolve(path.slice(0, -'.jsonl'.length), 'local');
     if (process.platform !== 'win32' || root.length < 180) this.localRoot = root;
     else if (id && id !== '.' && id !== '..') this.localRoot = resolve(tmpdir(), 'omp-local', id.replace(/[^a-zA-Z0-9_.-]/g, '_'));
+    else this.localRoot = undefined;
     this.checks.clear();
   }
 
@@ -73,8 +75,24 @@ class SessionFiles {
     }
   }
 
+  /** 登记已送达用户消息中的会话附件引用，仅放行本会话 local:// 原件。 */
+  registerInputs(inputs?: TurnSettlement['inputs']) {
+    if (!Array.isArray(inputs)) return;
+    for (const entry of inputs) {
+      if (!Array.isArray(entry?.items)) continue;
+      for (const item of entry.items) {
+        if (typeof item?.ref !== 'string' || protocolReference(item.ref)?.scheme !== 'local') continue;
+        this.paths.add(item.ref);
+        this.checks.delete(item.ref);
+      }
+    }
+  }
+
   record(event: EventBody) {
-    if (event.type === 'agent_end') this.bindLinks(event.settlement?.linkedFiles);
+    if (event.type === 'agent_end') {
+      this.bindLinks(event.settlement?.linkedFiles);
+      this.registerInputs(event.settlement?.inputs);
+    }
     if (event.type === 'agent_start' || event.type === 'tool_end' || event.type === 'agent_end') this.checks.clear();
     if (event.type === 'message_delta' && event.deltaKind === 'text') {
       this.partial += event.delta ?? '';
@@ -184,6 +202,11 @@ export class PreviewFiles {
     this.sessions.get(id)?.record(event);
   }
 
+  /** 按会话登记冷读历史中的已发送附件引用。 */
+  registerInputs(id: string, inputs?: TurnSettlement['inputs']) {
+    this.sessions.get(id)?.registerInputs(inputs);
+  }
+
   /** 只回传原候选，不暴露真实路径；长回复按批限制并行磁盘操作。 */
   async existing(chatId: string, paths: string[]): Promise<string[]> {
     const session = this.sessions.get(chatId);
@@ -203,6 +226,11 @@ export class PreviewFiles {
     const session = this.sessions.get(chatId);
     if (!session) throw new Error('会话不可用');
     return session.locate(path);
+  }
+
+  /** 页面重载时清空会话文件授权登记表，避免旧页面引用残留。 */
+  clear() {
+    this.sessions.clear();
   }
 
   /** 文本必须能完整解码；限制字节和行数，避免在预览区创建过多行节点。 */

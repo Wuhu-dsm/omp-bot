@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, CornerDownLeft, Filter, 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { ColdSearchHit } from '../../shared/desktop';
+import { LoadingState } from '../components/ui';
 import { useWorkbench } from '../store';
 import { indexFiles, indexProjects, scopeKeys, scopes, searchGroups, supportsProject } from './search-data';
 import type { SearchRow, SearchScope } from './search-data';
@@ -233,10 +234,12 @@ export function SearchPanel() {
       })}
     </div>
     {!rows.length && <div className="search-empty">
-      <Search size={23} /><strong>{empty}</strong>
-      {!loading && failed && <button type="button" onClick={cold.refresh}>重新搜索历史正文</button>}
-      {!loading && (project || query || scope !== 'all') && <button type="button"
-        onClick={() => project ? change(scope, '') : query ? reset() : change('all')}>{recover}</button>}
+      {loading ? <LoadingState variant="panel" label="正在搜索历史会话…" /> : <>
+        <Search size={23} /><strong>{empty}</strong>
+        {failed && <button type="button" onClick={cold.refresh}>重新搜索历史正文</button>}
+        {(project || query || scope !== 'all') && <button type="button"
+          onClick={() => project ? change(scope, '') : query ? reset() : change('all')}>{recover}</button>}
+      </>}
     </div>}
     <footer className="search-hints">
       <span><kbd><ArrowUp size={12} /></kbd><kbd><ArrowDown size={12} /></kbd>选择</span>

@@ -71,11 +71,31 @@ describe("SDK 桌面投影", () => {
     };
     const project = (duration?: number, output = message.usage.output) => api.map({ type: "message_end",
       message: { ...message, duration, usage: { ...message.usage, output } } })?.payload;
-    expect(project(message.duration)).toEqual({ text: "", usage: { input: 10, output: 2, durationMs: 45.5, cost: 0 } });
+    expect(project(message.duration)).toEqual({ text: "", toolUse: true, usage: { input: 10, output: 2, durationMs: 45.5, cost: 0 } });
     for (const duration of [undefined, 0, -10, Infinity, NaN]) {
-      expect(project(duration)).toEqual({ text: "", usage: { input: 10, output: 2, cost: 0 } });
+      expect(project(duration)).toEqual({ text: "", toolUse: true, usage: { input: 10, output: 2, cost: 0 } });
     }
-    expect(project(message.duration, -1)).toEqual({ text: "" });
+    expect(project(message.duration, -1)).toEqual({ text: "", toolUse: true });
+  });
+
+  it("区分无工具调用的正文结束与带工具调用的中间消息，异常结束不误标为终态正文", () => {
+    const api = new SessionEvents(".");
+    const base: AssistantMessage = {
+      role: "assistant", content: [{ type: "text", text: "已完成修改" }],
+      api: "openai-responses", provider: "openai", model: "fixture", stopReason: "stop", timestamp: 1,
+      usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    };
+    expect(api.map({ type: "message_end", message: base })?.payload).toMatchObject({ text: "已完成修改", toolUse: false });
+    expect(api.map({ type: "message_end", message: { ...base, stopReason: "length" } })?.payload).toMatchObject({ toolUse: false });
+    expect(api.map({ type: "message_end", message: {
+      ...base, stopReason: "stop", content: [{ type: "text", text: "过渡说明" }, { type: "toolCall", id: "c1", name: "edit", arguments: {} }],
+    } })?.payload).toMatchObject({ text: "过渡说明", toolUse: true });
+    expect(api.map({ type: "message_end", message: { ...base, stopReason: "toolUse" } })?.payload).toMatchObject({ toolUse: true });
+    expect(api.map({ type: "message_end", message: { ...base, stopReason: "error", errorMessage: "限流" } })?.payload)
+      .not.toHaveProperty("toolUse");
+    expect(api.map({ type: "message_end", message: { ...base, stopReason: "aborted" } })?.payload)
+      .not.toHaveProperty("toolUse");
   });
 
   it("用实际选择值、隐藏字段和自填答案提交 SDK 表单", async () => {
@@ -306,5 +326,17 @@ describe("SDK 桌面投影", () => {
     expect(update?.payload).not.toHaveProperty("exitCode", expect.any(Number));
     expect(events.map({ type: "tool_execution_end", toolCallId: "b", toolName: "bash", result: { details: { exitCode: 0 } } }))
       .toMatchObject({ toolCallId: "b", payload: { exitCode: 0 } });
+  });
+
+  it("超长工具输出会被截断到安全上限并附带中文说明，避免击穿 16 MiB 单帧上限", () => {
+    const events = new SessionEvents(process.cwd());
+    const huge = "x".repeat(2 * 1024 * 1024 + 500);
+    const mapped = events.map({
+      type: "tool_execution_end", toolCallId: "big", toolName: "bash",
+      result: { content: [{ type: "text", text: huge }] },
+    });
+    const text = (mapped?.payload as { text?: string } | undefined)?.text ?? "";
+    expect(text.length).toBeLessThan(huge.length);
+    expect(text).toContain("输出过长，已截断");
   });
 });

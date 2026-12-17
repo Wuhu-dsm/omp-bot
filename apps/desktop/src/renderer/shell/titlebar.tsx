@@ -1,5 +1,7 @@
 /** 自绘标题栏将窗口生命周期委托给原生桥接。 */
-import { useEffect, useState } from 'react';
+import { PanelRight } from 'lucide-react';
+import { memo, useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Tooltip } from '../components/ui';
 import { isMac, primaryShortcut } from '../shortcuts';
 import { useWorkbench } from '../store';
@@ -18,13 +20,18 @@ interface TitlebarProps {
 }
 
 /** 保留独立于窗口控件的标题栏拖动与系统双击区域。 */
-export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
+export const Titlebar = memo(function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
   const native = useWorkbench(s => s.client.window);
   const theme = useWorkbench(s => s.prefs.theme);
   const prefer = useWorkbench(s => s.prefer);
   const fallback = useWorkbench(s => s.project);
-  const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
+  const chat = useWorkbench(useShallow(s => {
+    const item = s.chats.find(entry => entry.id === s.active);
+    return item ? { cwd: item.cwd, name: item.name, title: item.title } : null;
+  }));
   const collapsed = useWorkbench(s => s.collapsed);
+  const overviewOpen = useWorkbench(s => s.overviewOpen);
+  const toggleOverview = useWorkbench(s => s.toggleOverview);
   const unread = useWorkbench(s => s.collapsed && s.chats.some(item => item.unread));
   const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
   const target = chat ?? fallback;
@@ -90,6 +97,10 @@ export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
             <path d="M7 9v2m4-2v2" strokeWidth="1.9" />
           </svg>
         </button></Tooltip>
+        <Tooltip text={overviewOpen ? '隐藏概览' : '显示概览'}><button type="button" className="m2-tb-icon"
+          aria-label="切换概览" aria-pressed={overviewOpen} data-overview-toggle onClick={toggleOverview}>
+          <PanelRight size={16} strokeWidth={1.45} aria-hidden="true" />
+        </button></Tooltip>
       </div>
       <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className="m2-tb-icon" id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
         <span id="themeIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
@@ -111,4 +122,4 @@ export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
       </div>
     </div>
   </header>;
-}
+});

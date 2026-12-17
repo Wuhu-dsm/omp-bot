@@ -93,6 +93,15 @@ export function readRangeHint(issue: Snapshot['rangeIssue'], read?: Snapshot['re
   if (truncated) return { detail: truncated };
 }
 
+/** 活动标题和轮次结算按自然单位显示，工具明细另保留秒级精度。 */
+export function durationLabel(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  if (minutes >= 60) return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+  if (minutes) return `${minutes} 分 ${String(seconds % 60).padStart(2, '0')} 秒`;
+  return seconds ? `${seconds} 秒` : '不足 1 秒';
+}
+
 /** 计时始终由事件真实时间戳计算。 */
 export function elapsed(start: number, end: number) {
   return `${(Math.max(0, end - start) / 1000).toFixed(1)} 秒`;

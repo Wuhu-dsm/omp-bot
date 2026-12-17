@@ -1,13 +1,15 @@
 /** 根会话与后代共享派发授权，实际子工具和交互仍按各自的会话隔离。 */
 import { relative } from "node:path";
-import { AgentRegistry, type AgentSession, type ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
+import { AgentRegistry, MAIN_AGENT_ID, type AgentSession, type ExtensionUIContext, type ToolSession } from "@oh-my-pi/pi-coding-agent";
 import { subagentHosts, type SubagentHostPolicy } from "@oh-my-pi/pi-coding-agent/task/host-policy";
 import { refreshAgentDiscovery } from "@oh-my-pi/pi-coding-agent/task";
+import { StructuredSubagentError, type StructuredSubagentRequest } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
+import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
 import { cfgTaskMaxRecursionDepth } from "@oh-my-pi/pi-coding-agent/task/settings";
 import { canSpawnAtDepth } from "@oh-my-pi/pi-coding-agent/task/types";
 import { type BuiltinToolName } from "@oh-my-pi/pi-coding-agent/tools/builtin-names";
 import { cfgLaunchEnabled, cfgToolsApprovalMode } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import { EventBus, emitSubagentFrame } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { ApprovalScope } from "./approval-scope.ts";
 import { bindProcPolicy, unbindProcPolicy } from "./proc-policy.ts";
 import { redactSdkText } from "./session-events.ts";
@@ -119,6 +121,71 @@ export class DesktopSubagentPolicy implements SubagentHostPolicy {
     });
     created.setToolUIContext(ui, true);
     bindRunnerUi(session, ui);
+  }
+
+  /** 包装受管结构化子代理执行，由桌面适配器统一签发批次关联与终态结果帧。 */
+  public async run<T extends { result: SingleResult }>(
+    request: StructuredSubagentRequest & { /** WorkPool 独立批次标识。 */ batchKey?: string },
+    execute: (observation: { /** 派发终态关联标识。 */ outcomeId: string; /** 批次标识。 */ batchKey?: string }, reserved: (id: string, agent: string) => void) => Promise<T>,
+  ): Promise<T> {
+    const { session, parentToolCallId, index } = request;
+    const observation = {
+      outcomeId: crypto.randomUUID(),
+      batchKey: request.batchKey ?? (request.invocationKind === "eval" ? crypto.randomUUID() : undefined),
+    };
+    let id = request.identity?.id;
+    let agent = request.agent;
+    const report = (result: SingleResult | undefined, error?: unknown): void => {
+      this.outcome(session, observation, parentToolCallId, result, {
+        id, agent, index, error, aborted: request.signal?.aborted === true,
+      });
+    };
+    try {
+      const execution = await execute(observation, (nativeId, role) => {
+        id = nativeId;
+        agent = role;
+      });
+      report(execution.result);
+      return execution;
+    } catch (error) {
+      report(error instanceof StructuredSubagentError ? error.result : undefined, error);
+      throw error;
+    }
+  }
+
+  /** 仅发布发起工具已确认接受的本次派发终态，不越界修改其他会话。 */
+  public outcome(
+    session: ToolSession,
+    observation: { /** 派发终态关联标识。 */ outcomeId: string; /** 批次标识。 */ batchKey?: string },
+    parentToolCallId: string | undefined,
+    result: SingleResult | undefined,
+    fallback: {
+      /** 预留或回退实例标识。 */ id?: string;
+      /** 角色名称。 */ agent?: string;
+      /** 批次内序号。 */ index?: number;
+      /** 失败原因。 */ error?: unknown;
+      /** 是否已被中止。 */ aborted?: boolean;
+    },
+  ): void {
+    if (!session.subagentEventBus || !subagentHosts.has(session.subagentEventBus)) return;
+    const cause = fallback.error;
+    const error = result?.error ?? (cause === undefined ? undefined : cause instanceof Error ? cause.message : String(cause));
+    const status = result?.aborted || (result === undefined && fallback.aborted)
+      ? "aborted"
+      : result?.exitCode === 0 && error === undefined ? "completed" : "failed";
+    emitSubagentFrame(session.eventBus, session.subagentEventBus, "task:subagent:outcome", {
+      ...observation,
+      id: result?.id ?? fallback.id,
+      agent: result?.agent ?? fallback.agent,
+      parentId: session.getAgentId?.() ?? MAIN_AGENT_ID,
+      parentSessionKey: session.getAgentSession?.()?.instanceKey,
+      parentToolCallId,
+      index: result?.index ?? fallback.index,
+      status,
+      output: result?.output,
+      error: error ?? result?.abortReason,
+      handedOffJobs: result?.handedOffJobs,
+    });
   }
 
   /** 根撤销立即使迟到交互无效；原生负责取消及清理各子任务。 */

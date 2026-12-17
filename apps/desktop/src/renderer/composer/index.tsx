@@ -1,7 +1,9 @@
 /** 欢迎页与会话共用正文、附件和原位主按钮；所有待发内容来自当前草稿。 */
 import { LockKeyhole, ShieldCheck, Terminal } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { LoadingState } from '../components/ui';
 import { localIntent } from '../runtime/input';
 import { useInputActions } from './actions';
 import { useAttachments } from './attachments';
@@ -14,6 +16,7 @@ import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
 import { ComposerFrame } from './frame';
 import { Targets } from './targets';
+import { RunningSubagentsBar } from '../subagents/running-bar';
 import './composer.css';
 
 const permissions = {
@@ -38,9 +41,9 @@ export interface AgentComposerTarget {
 }
 
 /** 欢迎页、主对话和子代理对话均通过同一正式输入器。 */
-export function Composer({ target }: { /** 定向输入目标；主对话省略。 */ target?: AgentComposerTarget } = {}) {
+export const Composer = memo(function Composer({ target }: { /** 定向输入目标；主对话省略。 */ target?: AgentComposerTarget } = {}) {
   return target ? <AgentComposer target={target} /> : <MainComposer />;
-}
+});
 
 function AgentComposer({ target }: { /** 实例隔离的输入器。 */ target: AgentComposerTarget }) {
   const sendKey = useWorkbench(state => state.prefs.sendKey);
@@ -64,7 +67,25 @@ function MainComposer() {
   const active = useWorkbench((state) => state.active);
   const draftCwd = useWorkbench((state) => state.project.cwd);
   const worktreeBusy = useWorkbench(state => state.worktreeBusy);
-  const chat = useWorkbench((state) => state.chats.find((item) => item.id === state.active));
+  const chat = useWorkbench(useShallow((state) => {
+    const item = state.chats.find((entry) => entry.id === state.active);
+    if (!item) return null;
+    const turns = item.turns;
+    const settled = turns?.at(item.running && turns.at(-1)?.ended === undefined ? -2 : -1);
+    return {
+      id: item.id,
+      cwd: item.cwd,
+      tabId: item.tab?.tabId,
+      tabStatus: item.tab?.status,
+      path: item.path,
+      running: item.running,
+      blocked: item.blocked,
+      editing: Boolean(item.editing),
+      inShell: Boolean(item.running && turns?.at(-1)?.localShell),
+      context: settled?.context,
+      anchorId: settled?.anchorId,
+    };
+  }));
   const draft = useWorkbench((state) => state.chats.find((item) => item.id === state.active)?.draft ?? state.welcome);
   const models = useWorkbench((state) => state.models);
   const model = currentModel(models, draft.model);
@@ -72,7 +93,7 @@ function MainComposer() {
   const mode = useWorkbench((state) => state.prefs.mode);
   const input = useRef<HTMLTextAreaElement>(null);
   const cwd = chat?.cwd ?? draftCwd;
-  const tabId = chat?.tab?.tabId;
+  const tabId = chat?.tabId;
   const sessionPath = chat?.path;
   const scope = useMemo(() => ({ cwd, tabId, sessionPath }), [cwd, tabId, sessionPath]);
   const attachments = useAttachments(input, draft, scope);
@@ -82,7 +103,7 @@ function MainComposer() {
   const [menu, setMenu] = useState<PickerKind | null>(null);
   const menus = { current: menu, set: setMenu };
   const content = hasContent(draft);
-  const inShell = chat?.running && chat.turns?.at(-1)?.localShell;
+  const inShell = Boolean(chat?.inShell);
   const action = !chat?.running || chat.blocked ? 'send' : !inShell && content && !chat.editing ? mode : 'stop';
   const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && (Boolean(model) || slash || Boolean(local)));
   const hint = chat?.blocked ? '连接恢复后可发送' : action === 'stop' ? inShell ? '停止本地命令' : actions.stop
@@ -90,13 +111,11 @@ function MainComposer() {
   const permission = permissions[draft.permission];
   const PermissionIcon = permission.icon;
   // 计费用量可能叠加了同一段前缀；窗口占用只使用同一模型最近一次 SDK 快照。
-  const turns = chat?.turns;
-  const settled = turns?.at(chat?.running && turns.at(-1)?.ended === undefined ? -2 : -1);
-  const context = settled?.context;
+  const context = chat?.context;
   const usage = context && context.provider === model?.provider && context.modelId === model.id ? context : undefined;
   const limit = usage?.contextWindow || model?.contextWindow || 0;
-  const source = usage?.categories && settled?.anchorId && chat?.tab?.status === 'ready'
-    ? { id: chat.id, anchorId: settled.anchorId } : undefined;
+  const source = usage?.categories && chat?.anchorId && chat.tabStatus === 'ready'
+    ? { id: chat.id, anchorId: chat.anchorId } : undefined;
 
   useLayoutEffect(() => {
     setMenu(null);
@@ -134,6 +153,7 @@ function MainComposer() {
 
   return <div className="cp-wrap composer-wrap" aria-busy={worktreeBusy} {...worktreeBusy ? {} : attachments.drop}>
     {!active && <Targets menus={menus} />}
+    {active && <RunningSubagentsBar />}
     <ComposerFrame input={input} inputId={active ? 'chatInput' : 'welcomeInput'}
       buttonId={active ? 'sendChatBtn' : 'welcomeSendBtn'} draft={draft} sendKey={sendKey}
       action={action} allowed={allowed && !worktreeBusy} readOnly={worktreeBusy} hint={worktreeBusy ? '工作树处理中' : hint}
@@ -143,7 +163,7 @@ function MainComposer() {
         if (state.active === active) state.edit(patch);
       }}
       files={<>{attachments.row}{completion.popup}
-        {worktreeBusy && <div className="cp-local-hint" role="status">正在处理工作树…</div>}
+        {worktreeBusy && <div className="cp-local-hint"><LoadingState variant="compact" label="正在处理工作树…" /></div>}
         {local && <div className="cp-local-hint" data-local-hint={local}><Terminal size={14} aria-hidden="true" />
           <strong>本地运行</strong><span>{local === 'private' ? '仅自己可见' : '结果会发给模型'}</span></div>}</>}
       editing={{ ...attachments.editing, onKeyDown: event => {

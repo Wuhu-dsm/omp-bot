@@ -3,7 +3,7 @@ import { linkSync, unlinkSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import type {
-  AgentModelRole, AgentOverrideProperty, AgentSettingsAgent, AgentSettingsChange, AgentSettingsResult, AgentSettingsSnapshot,
+  AgentOverrideProperty, AgentSettingsAgent, AgentSettingsChange, AgentSettingsResult, AgentSettingsSnapshot,
 } from '@omp-bot/protocol';
 import { AuthStorage } from '@oh-my-pi/pi-ai/auth-storage';
 import { ModelRegistry, Settings } from '@oh-my-pi/pi-coding-agent';
@@ -25,7 +25,10 @@ import { modelSummary } from './model-options.ts';
 import { createDefinitionStore, DefinitionError } from './subagent-definitions.ts';
 import { validNewAgentId } from './subagent-draft.ts';
 
-const roles: AgentModelRole[] = ['smol', 'slow', 'task', 'advisor'];
+/** 与 OMP /model 的 visibleRoleIds 同序，包含当前配置发现的自定义角色。 */
+function visibleRoles({ browserSource }: AgentsHubDeps) {
+  return browserSource.knownRoleIds.filter(id => !browserSource.getRoleInfo(id).hidden);
+}
 const invalidInput = '设置请求无效。';
 const duplicateAgent = '此范围内已有同名子代理，未覆盖原定义。';
 const overrideKeys = {
@@ -107,9 +110,9 @@ async function saveOverrides(readOnly: Settings, registry: ModelRegistry, source
   let selection: string | undefined;
   if (change.type === 'role') {
     const { role, scope, value } = change;
-    if (!roles.includes(role) || (scope !== 'global' && scope !== 'project')) throw new AgentSettingsError(invalidInput);
+    if (!visibleRoles(source).includes(role) || (scope !== 'global' && scope !== 'project')) throw new AgentSettingsError(invalidInput);
     const info = source.browserSource.getRoleInfo(role);
-    if (value !== null && (typeof value !== 'string' || !registry.getAvailable().some(model =>
+    if (value !== null && (typeof value !== 'string' || !registry.getAvailable('all').some(model =>
       `${model.provider}/${model.id}` === value && info.accepts(model)))) {
       throw new AgentSettingsError('请选择该角色支持的可用模型。');
     }
@@ -250,20 +253,24 @@ export async function requestAgentSettings(scope: AgentSettingsScope, input: unk
       const current = buildSessionModelScope(hub.browserSource, registry, []);
       if (current.error) throw new AgentSettingsError('模型配置加载失败。');
       const task = taskLayer(settings);
+      const chatModels = new Set(current.items.map(item => item.model));
       snapshot = {
         agents: await Promise.all(agents.map(async agent => ({
           ...summarizeAgent(hub, agent, task),
           inherited: agent.source === 'project' && agent.filePath && relative(paths.project, dirname(agent.filePath)) ? true : undefined,
           definition: await definitions.describe(agent),
         }))),
-        models: current.items.map(({ model }) => modelSummary(model, settings, registry.modelsDbPath)),
-        roles: roles.map(id => {
+        models: current.availableItems.map(item => ({
+          ...modelSummary(item.model, settings, registry.modelsDbPath),
+          roleOnly: !chatModels.has(item.model) || undefined,
+        })),
+        roles: visibleRoles(hub).map(id => {
           const assignment = current.roles[id];
           const level = assignment?.thinkingLevel;
           const info = hub.browserSource.getRoleInfo(id);
-          return { id, global: settings.getGlobalModelRole(id), project: settings.getProjectModelRole(id),
+          return { id, ...(info.section === 'kind' && { kindOnly: true }), global: settings.getGlobalModelRole(id), project: settings.getProjectModelRole(id),
             source: settings.getModelRoleSource(id),
-            allowedModels: current.items.filter(({ model }) => info.accepts(model)).map(({ model }) => `${model.provider}/${model.id}`),
+            allowedModels: current.availableItems.filter(({ model }) => info.accepts(model)).map(({ model }) => `${model.provider}/${model.id}`),
             resolved: assignment && `${assignment.model.provider}/${assignment.model.id}${level && level !== 'inherit' ? `:${level}` : ''}` };
         }),
         projectAgentsPath: paths.project, userAgentsPath: paths.user,

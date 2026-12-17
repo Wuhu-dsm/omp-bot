@@ -2,8 +2,8 @@
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
 import { isTaskToolDetails } from "@oh-my-pi/pi-coding-agent/task/task-details";
 import { renderStepsBrief } from "@oh-my-pi/pi-coding-agent/task/steps";
-import type { SubagentEvent } from "@omp-bot/protocol";
-import { textContent } from "./session-events.ts";
+import type { EventBody, SubagentEvent, SubagentStreamEvent } from "@omp-bot/protocol";
+import { redactArgs, textContent } from "./session-events.ts";
 
 // 锁定版 SDK 的步骤信封供父模型理解调度，桌面只显示实际报告正文。
 const stepReportPrefix = "Finished a step; the next one is underway and the final result follows. Report:\n\n";
@@ -165,3 +165,59 @@ export function projectChildEvidence(
 export const outcomeStatus = {
   completed: "done", failed: "failed", aborted: "stopped",
 } as const satisfies Record<SubagentOutcome["status"], NonNullable<SubagentEvent["status"]>>;
+
+/** 仅工具起止与助手消息终态值得持久化到冷历史，高频流式增量不写盘。 */
+export function isDurableSubagentStream(stream: SubagentStreamEvent): boolean {
+  return stream.type === "tool_start" || stream.type === "tool_end" || stream.type === "message_end";
+}
+
+/** 复用主会话投影结果并施加同级隐私脱敏与体积上限，过滤内部 yield 和用户重复回显。 */
+export function sanitizeSubagentStream(
+  event: EventBody, clean: (text: string, limit: number) => string,
+): SubagentStreamEvent | undefined {
+  switch (event.type) {
+    case "turn_start":
+    case "turn_end":
+    case "agent_start":
+    case "agent_end":
+      return { type: event.type };
+    case "message_start":
+      return event.role === "assistant" ? { type: "message_start", role: "assistant" } : undefined;
+    case "message_delta":
+      if (event.role !== "assistant") return undefined;
+      return {
+        type: "message_delta", role: "assistant", deltaKind: event.deltaKind,
+        ...(event.delta !== undefined && { delta: clean(event.delta, 16384) }),
+        ...(event.thinkingId !== undefined && { thinkingId: event.thinkingId }),
+        ...(event.thinkingSummary !== undefined && { thinkingSummary: event.thinkingSummary }),
+        ...(event.toolName !== undefined && { toolName: clean(event.toolName, 128) }),
+      };
+    case "message_end": {
+      if (event.role !== "assistant") return undefined;
+      const raw = event.payload as { text?: string; error?: string; usage?: unknown; toolUse?: boolean } | undefined;
+      const payload = raw ? {
+        ...raw,
+        ...(typeof raw.text === "string" && { text: clean(raw.text, 65536) }),
+        ...(typeof raw.error === "string" && { error: clean(raw.error, 512) }),
+      } : undefined;
+      return { type: "message_end", role: "assistant", ...(payload !== undefined && { payload }) };
+    }
+    case "tool_start":
+    case "tool_update":
+    case "tool_end": {
+      if (event.toolName?.toLowerCase() === "yield") return undefined;
+      const limit = event.type === "tool_update" ? 32768 : 65536;
+      const payload = event.payload === undefined ? undefined : redactArgs(event.payload, text => clean(text, limit));
+      return {
+        type: event.type,
+        ...(event.toolCallId !== undefined && { toolCallId: event.toolCallId }),
+        ...(event.toolName !== undefined && { toolName: clean(event.toolName, 128) }),
+        ...(event.intent !== undefined && { intent: clean(event.intent, 512) }),
+        ...(event.isError !== undefined && { isError: event.isError }),
+        ...(payload !== undefined && { payload }),
+      };
+    }
+    default:
+      return undefined;
+  }
+}

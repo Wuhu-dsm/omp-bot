@@ -1,13 +1,30 @@
 /** 详情是子代理的对话；树按实例划分活跃、已结束两组。 */
-import { ChevronRight, LocateFixed, ShieldCheck } from 'lucide-react';
-import { memo, useId, useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { memo, useId, useState } from 'react';
 import type { Chat, Turn } from '../model';
 import { elapsed } from '../stream/tool-data';
+import type { TurnViewState } from '../stream/tool-group';
 import { AgentAvatar } from './avatar';
-import { agentKey, isActiveAgent, requestFor, statusText, turnCollaboration, type AgentView, type Collaboration } from './model';
-import { AgentEvent, AgentMessage, AgentReceipt, BatchCard, type DisclosureMemory } from './timeline';
+import { SubagentDetailStream } from './detail-stream';
+import { agentIntent, isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from './model';
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
+
+/** 收起代理树父节点时，递归清除所有后代在 branches 中的展开记录，再次展开时子树默认收起。 */
+export function collapseTreeBranch(
+  branches: Map<string, boolean>,
+  key: string,
+  group: Map<string | undefined, AgentView[]>,
+): void {
+  branches.set(key, false);
+  const stack = [...(group.get(key) ?? [])];
+  while (stack.length) {
+    const child = stack.pop()!;
+    branches.delete(child.key);
+    const grandchildren = group.get(child.key);
+    if (grandchildren?.length) stack.push(...grandchildren);
+  }
+}
 
 interface TreeProps {
   /** 当前会话。 */ chat: Chat;
@@ -19,36 +36,46 @@ interface TreeProps {
   /** 可见时驱动活跃用时。 */ now: number;
 }
 
-function TreeItem({ props, agent, present, group }: {
+function TreeItem({ props, agent, present, group, defaultOpen = true }: {
   /** 树区域共用的显示参数。 */ props: TreeProps;
   /** 当前行。 */ agent: AgentView;
   /** 本分组中的实例身份。 */ present: Set<string>;
   /** 同组子树的邻接关系。 */ group: Map<string | undefined, AgentView[]>;
+  /** 未被祖先显式收起时，活跃节点是否默认展开。 */ defaultOpen?: boolean;
 }) {
   const { chat, view, branches, read, open, stopping, now } = props;
   const id = useId();
   const [expanded, setExpanded] = useState(() => branches.get(agent.key));
+  const [resetChildren, setResetChildren] = useState(false);
   const children = group.get(agent.key);
-  const isOpen = expanded ?? isActiveAgent(agent);
+  const active = isActiveAgent(agent);
+  const isOpen = expanded ?? (defaultOpen && active);
   const parent = agent.parent && !present.has(agent.parent) ? view.agents.get(agent.parent) : undefined;
   const hasUnread = Boolean(agent.attention && read.get(agent.key) !== agent.attention && !agent.replayed);
   const request = requestFor(chat.requests, agent);
   const status = stopping(agent) ? 'stopping' : agent.status;
+  const intent = agentIntent(agent);
   const time = agent.ended !== undefined ? clock.format(agent.ended)
-    : agent.started !== undefined && isActiveAgent(agent) ? elapsed(agent.started, Math.max(now, agent.started)) : undefined;
+    : agent.started !== undefined && active ? elapsed(agent.started, Math.max(now, agent.started)) : undefined;
   const label = request && status !== 'stopping' ? '等待确认' : statusText[status];
   return <li data-subagent-id={agent.id} data-subagent-parent={agent.parentId ?? ''} data-subagent-turn={agent.turnId}
-    data-subagent-status={status} data-subagent-unread={hasUnread ? 'true' : undefined}>
+    data-subagent-status={status} data-subagent-active={active ? 'true' : undefined} data-subagent-unread={hasUnread ? 'true' : undefined}>
     <div className="sa-tree-row">
       {children?.length ? <button type="button" className="sa-icon sa-branch" aria-label={`${agent.name}的下级（${children.length} 位）`}
         aria-expanded={isOpen} aria-controls={id} onClick={() => {
-          setExpanded(!isOpen);
-          branches.set(agent.key, !isOpen);
+          const next = !isOpen;
+          setExpanded(next);
+          if (next) branches.set(agent.key, true);
+          else {
+            collapseTreeBranch(branches, agent.key, group);
+            setResetChildren(true);
+          }
         }}><ChevronRight size={14} aria-hidden="true" /></button> : null}
-      <button type="button" className="sa-tree-agent" aria-label={`${agent.name}，${label}，打开动态${hasUnread ? '，有未读消息' : ''}`}
+      <button type="button" className="sa-tree-agent" aria-label={`${agent.name}，${label}${intent ? `，${intent}` : ''}，打开动态${hasUnread ? '，有未读消息' : ''}`}
         onClick={event => open(agent.key, event.currentTarget)}>
-        <AgentAvatar avatar={agent.avatar} size={32} />
-        <span className="sa-tree-name"><strong>{agent.name}</strong>{agent.task && <small title={agent.task}>{agent.task}</small>}
+        <AgentAvatar avatar={agent.avatar} size={32} active={active} />
+        <span className="sa-tree-name"><strong>{agent.name}</strong>
+          {intent && <small className="sa-tree-intent" title={intent}>{intent}</small>}
           {parent && <small className="sa-parent-clue">上级：{parent.name}</small>}
         </span>
         {hasUnread && <span className="sa-unread" aria-hidden="true" />}
@@ -59,7 +86,8 @@ function TreeItem({ props, agent, present, group }: {
       </button>
     </div>
     {children?.length ? <ul id={id} className="sa-tree-branch" hidden={!isOpen}>
-      {isOpen && children.map(child => <TreeItem key={child.key} props={props} agent={child} present={present} group={group} />)}
+      {isOpen && children.map(child => <TreeItem key={child.key} props={props} agent={child} present={present} group={group}
+        defaultOpen={!resetChildren} />)}
     </ul> : null}
   </li>;
 }
@@ -90,54 +118,14 @@ export function AgentTree(props: TreeProps) {
   })}</div>;
 }
 
-/** 第一条消息就是父代理给的任务；派发下级也在真实时间线原位显示。 */
+/** 第一条消息就是父代理给的任务；详情与主会话对话流完全对齐。 */
 export const AgentDetail = memo(function AgentDetail({ agent, turn, memory, expanded, chat, locate }: {
   /** 选中的实例。 */ agent: AgentView;
   /** 保存本轮实际活动的主轮。 */ turn: Turn;
-  /** 此详情独立的滚动及折叠状态。 */ memory: DisclosureMemory;
+  /** 此详情独立的滚动及折叠状态。 */ memory: TurnViewState;
   /** 是否进入宽幅阅读。 */ expanded: boolean;
   /** 当前会话与审批队列。 */ chat: Chat;
   /** 仅定位主输入器，不在详情中接收审批。 */ locate(): void;
 }) {
-  const { batches, agents } = turnCollaboration(turn);
-  const first = agent.events.find(event => event.kind === 'start');
-  const items: ReactNode[] = [];
-  const renderedBatches = new Set<string>();
-  for (const [index, block] of turn.blocks.entries()) {
-    if (block.kind === 'answers' && block.origin?.agentId === agent.id && block.origin.turnId === agent.turnId) {
-      items.push(<AgentReceipt key={`approval:${index}`} origin={block.origin} rows={block.rows} />);
-      continue;
-    }
-    if (block.kind !== 'subagent-event') continue;
-    const event = block.event;
-    if (event.kind === 'update' || event.turnId !== agent.turnId) continue;
-    if (event.agentId === agent.id) {
-      if (event.kind === 'start') continue;
-      items.push(event.kind === 'message' ? <AgentMessage key={event.id} event={event} agent={agent}
-        own side="detail" memory={memory} expanded={expanded} />
-        : <AgentEvent key={event.id} event={event} memory={memory} expanded={expanded} />);
-      continue;
-    }
-    if (event.parentId !== agent.id) continue;
-    if ((event.kind === 'start' || event.beforeStart) && !renderedBatches.has(event.batchId)) {
-      renderedBatches.add(event.batchId);
-      const batch = batches.get(event.batchId);
-      if (batch) items.push(<BatchCard key={`batch:${event.batchId}`} batch={batch} memory={memory} />);
-    }
-    if ((event.kind === 'start' || event.kind === 'message') && event.from !== 'user') {
-      const child = agents.get(agentKey(event.turnId, event.agentId));
-      if (child) items.push(<AgentMessage key={event.id} event={event} agent={child} side="detail" memory={memory} expanded={expanded} />);
-    }
-  }
-  const pending = requestFor(chat.requests, agent);
-  const position = pending ? chat.requests.indexOf(pending) : -1;
-  return <div className="sa-detail-timeline">
-    {first && <AgentMessage event={first} agent={agent} memory={memory} expanded={expanded} own side="detail" />}
-    {items}
-    {pending && <button type="button" className="sa-link sa-locate" onClick={locate}>
-      <ShieldCheck size={15} aria-hidden="true" />
-      {position > 0 ? `审批队列第 ${position + 1} 项 · 到主输入器查看` : '到主输入器查看待确认请求'}
-      <LocateFixed size={14} aria-hidden="true" />
-    </button>}
-  </div>;
+  return <SubagentDetailStream agent={agent} turn={turn} memory={memory} expanded={expanded} chat={chat} locate={locate} />;
 });

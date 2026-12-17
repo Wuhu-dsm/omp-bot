@@ -21,7 +21,7 @@
 .mixed-flow .tool-verb { padding-left: 0; }
 .mixed-flow .tool-row .tool-read { height: 34px; padding: 0; min-width: 0; gap: 5px; font-weight: 400; }
 .mixed-flow .tool-read .tool-range { margin: 0; }
-.mixed-flow .tool-read .tool-mark { color: var(--ink-secondary); }
+.mixed-flow .tool-read .tool-mark { color: var(--ink-secondary); flex-shrink: 0; }
 .mixed-flow .tool-read .tool-name { color: var(--ink-primary); margin: 0; font-weight: 500; }
 .mixed-flow [data-state=done] .tool-read[data-source=file] .tool-name {
   color: color-mix(in srgb, var(--prism-pink) 50%, var(--ink-primary));

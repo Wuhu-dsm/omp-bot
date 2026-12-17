@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Folder, ShieldAlert, X } from 'lucide-react'
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { InputFile } from '../../../shared/input';
-import { Dialog } from '../../components/ui';
+import { Dialog, LoadingState } from '../../components/ui';
 
 interface DialogProps {
   /** 标题。 */ title: string;
@@ -63,7 +63,7 @@ export function ImagePreview({ file, read, close, returnFocus }: Pick<DialogProp
   }, [file.id, read]);
   return <AttachmentDialog title={file.name} description="查看附件原图" size="picture" close={close} returnFocus={returnFocus}>
     <div className="cp-attach-image">
-      {error ? <p role="status">{error}</p> : src ? <img src={src} alt={file.name} /> : <p role="status">正在读取图片…</p>}
+      {error ? <p role="status">{error}</p> : src ? <img src={src} alt={file.name} /> : <LoadingState variant="panel" label="正在读取图片…" />}
     </div>
   </AttachmentDialog>;
 }
@@ -84,7 +84,8 @@ function Level({ folder, read, checked, toggle }: FolderLevels & {
     void read(folder).then(value => { if (open) setItems(value); }, value => { if (open) setError(loadError(value)); });
     return () => { open = false; };
   }, [folder, read]);
-  if (!items || !items.length) return <p role="status">{error || (items ? '此文件夹没有可选文件' : '正在读取此层目录…')}</p>;
+  if (!items && !error) return <LoadingState variant="inline" label="正在读取此层目录…" />;
+  if (!items || !items.length) return <p role="status">{error || '此文件夹没有可选文件'}</p>;
   return <ul>
     {items.map(file => <li key={file.id}>{file.kind === 'folder'
       ? <Branch file={file} read={read} checked={checked} toggle={toggle} />

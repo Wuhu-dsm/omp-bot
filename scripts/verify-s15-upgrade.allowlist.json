@@ -1,28 +1,21 @@
 {
   "static": {
-    "installedVersion": "19.6.1",
-    "declaredVersion": "19.6.1",
-    "lockDeclaredVersion": "19.6.1",
-    "lockResolution": "@oh-my-pi/pi-coding-agent@19.6.1",
-    "lockIntegrity": "sha512-V1Rt54wIFQGTuUFptZcKeOS/8uHLVDoUSEpl4MFX2ULFAgiB5xJn/B2i47a2FeIB9/YJd3LVRTc9cyBfqr3hTw==",
+    "installedVersion": "19.7.1",
+    "declaredVersion": "19.7.1",
+    "lockDeclaredVersion": "19.7.1",
+    "lockResolution": "@oh-my-pi/pi-coding-agent@19.7.1",
+    "lockIntegrity": "sha512-Dvp++M7SzcvF4iVpHOh/ceSwqif3WoMJ91/yujBXmQxDm2FZCzjVP0p3XgyuppDO1baqxZnqwMYGVZD1ZTRB1g==",
     "patch": {
-      "path": "patches/@oh-my-pi%2Fpi-coding-agent@19.6.1.patch",
-      "changed": 487,
-      "sha256": "d7d2228c64699807873caf86853508c0c3d21d39a7ff56a77ec1ddc10581b660",
+      "path": "patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch",
+      "changed": 311,
+      "sha256": "3d65a8d9ab80add1769e97db60362274314711b89c809458ced1b893fe64fdcf",
       "files": {
-        "dist/types/async/job-control.d.ts": {
-          "kind": "modified",
-          "added": 6,
-          "removed": 1,
-          "diffSha256": "ceac7ad1fca0b955073e8ef2e9d9083cf95f5d2721c0f2654f6226f402788521",
-          "sha256": "d681ddf3e3de48bf9d7e3dac197ab24e93adaca1f9736be49664fa84c64991f6"
-        },
         "dist/types/task/host-policy.d.ts": {
           "kind": "added",
-          "added": 12,
+          "added": 17,
           "removed": 0,
-          "diffSha256": "1912c8b8a4fcbb6cd78752fd3c6d8cb2c1ec83ad653066dc47f032c7f5ad3da8",
-          "sha256": "8d7c7062b0485e261f1bb536f4521ef44a0e6a88193f138e3192869ab7811de6"
+          "diffSha256": "48539afcbd05c8169fddadddfb5d8c1ad1e0b1e75e5aae479d1ea93961c92756",
+          "sha256": "3956191ab20bc84c32b82a77b59da295aee2f237708df8ba8f7be980233b13c3"
         },
         "dist/types/task/index.d.ts": {
           "kind": "modified",
@@ -35,50 +28,43 @@
           "kind": "modified",
           "added": 7,
           "removed": 0,
-          "diffSha256": "672e0a6f16d71dd315f46a90906c5c3fca17287e7727d1c1eab2d6accf58ceba",
-          "sha256": "3f12923ec3c0bda2ab50a12b327546a531ad28784da828c970d94b38e302b3e1"
-        },
-        "src/async/job-control.ts": {
-          "kind": "modified",
-          "added": 32,
-          "removed": 7,
-          "diffSha256": "1d074c29db2cb0cb6a6ddbeffa4219953c8b01f93212f20a46fb8fe2dbd3f1e0",
-          "sha256": "e431792261cc5c78bb28cecf8fb7f636970d0e0b6abe840d0e69eaa757b705bf"
+          "diffSha256": "8c73549cb41ccce22da4b9872a86240faef785b2dafe405513d526a73cf45d7c",
+          "sha256": "f3752de71adb25d57fdf5af15674ae53909a6d18f7ea1497e31257896adbcc90"
         },
         "src/daemon/client.ts": {
           "kind": "modified",
           "added": 1,
           "removed": 0,
-          "diffSha256": "b9db020b341eb0a45ef06b3368cc1b97f79bc4652031470c5f61a1067dca076c",
-          "sha256": "1ea4a5613b013a72bba89a089312d427d8176a3398af7b464d045c0037818d3b"
+          "diffSha256": "9fe81bbcc0dcf2912c28d7a20e05894f319ded1ea019cd5e22ab4aea4c77e78a",
+          "sha256": "a3140b393d97cb67be4f7323f9c9f5fd408374d02624067d2064916bf80124d1"
         },
         "src/daemon/protocol.ts": {
           "kind": "modified",
           "added": 13,
           "removed": 0,
-          "diffSha256": "be79ec44635d7abd2f5cbf0608a79fd956df5ddd44f580d922f15436561f1c53",
-          "sha256": "3761dab5f89ef78d5b144cf18aac973e6636904f8557d6bf60fb53f54fd88b61"
+          "diffSha256": "e960c6f76cf47bf0a59fe78cfa7f8a7114fe9d2f05bb8d84802fa92a3b0ab2f1",
+          "sha256": "d836312e5ebdd3c921ca92178dff77be426e146b8c101f89365eb68db4cdc041"
         },
         "src/daemon/server.ts": {
           "kind": "modified",
           "added": 3,
           "removed": 0,
-          "diffSha256": "73432abfa18de78ab0f2b313589b6fdd4ff0e92b9b56131723987a512d3bba26",
-          "sha256": "f3386c02542023f288952ba57654bf0a2d015168cfc610a658e55bc505e57477"
+          "diffSha256": "d189b5017efb82fe170c9010942a2145a2a451f321eaf267a00b1650f2713141",
+          "sha256": "53656890650a95b5c4aca86d4826d83adb5a9bea5ea48643b24b9802aaa7834e"
         },
         "src/daemon/units.ts": {
           "kind": "modified",
           "added": 27,
           "removed": 2,
-          "diffSha256": "c06de58997131114a5ac35cb6c3cc93b7d4b1ac28bbf92777212f37685517368",
-          "sha256": "974464eb940aba8b265c36cf90115a8aa7efd7eb585174840859f45ba8d762ab"
+          "diffSha256": "86809fe0ed0b9ba67685a196252d81b1976924957bffe4d922b894eecb03dea0",
+          "sha256": "b930e367a9b69f829f91de303be9984af2f42b640eb55b3f9be75b0a056429e1"
         },
         "src/discovery/helpers.ts": {
           "kind": "modified",
-          "added": 7,
-          "removed": 19,
-          "diffSha256": "0bfd9d0acec2af97c3aaef864bb3476cc0693c7b67d33417a91dfe39bbde5ffc",
-          "sha256": "455abc76dab9b8c78f91ddd09d14df7245cbe2ab83d8c18cd42fa79407d2b064"
+          "added": 5,
+          "removed": 2,
+          "diffSha256": "d70f329eaa3b3569fb8a358e0377e8da8439f70d72ce927bf3809f7a28ca0626",
+          "sha256": "ed33e6259c6a339fa8f132fde208d71125a4023a014cceebc5f60c5275630401"
         },
         "src/eval/agent-bridge.ts": {
           "kind": "modified",
@@ -105,15 +91,15 @@
           "kind": "modified",
           "added": 2,
           "removed": 1,
-          "diffSha256": "1c6d75df7d9dd616ce2da33d6cd766f986ab0c8c5bf6e335592a2190c9b00c82",
-          "sha256": "a5eb98431831fd4939437d201a7ad90467a95957797955ab2e197f95b4f23619"
+          "diffSha256": "55224fe22929e4cf325fe3304b748277ac990f1e68326d2de833c487298b6320",
+          "sha256": "65810d3470d33c27f9008df74e3a3ba1266965522db40f56de10b2a85b0f110d"
         },
         "src/launch/services.ts": {
           "kind": "modified",
-          "added": 87,
+          "added": 15,
           "removed": 0,
-          "diffSha256": "6ff95e6a2a6667ed43bc38a47b2034735039d8e863d2fceaa582d32c362ee002",
-          "sha256": "7519896d0079854a08fa134d731048d1d48451acf06908da15879c9ce9eee783"
+          "diffSha256": "75d3a5275ace71bb449cd18aebe37b8fab2be1855ed074b5320c802a905a6d3d",
+          "sha256": "132064a7eb84bcd05a498ef1293f6a894aef6d38abdeb0a29968128ef0d62334"
         },
         "src/prompts/tools/wait.md": {
           "kind": "modified",
@@ -126,8 +112,8 @@
           "kind": "modified",
           "added": 12,
           "removed": 7,
-          "diffSha256": "67667ac73af2feecd073dc22b9f811e644fb67404c13b0bd8c6c7e0a217e0da5",
-          "sha256": "733b4aea7dfc098ff20c2b789c5e957f7541a4b5d2386ce41fbb8bd100180980"
+          "diffSha256": "c233fd588bc313e7dc1e2066271e8acb3f196600d8b6aa2dd2b769da901f9253",
+          "sha256": "3be3976bd94675d5cc40672f1c1ca969025662674795c08d14d7f0e59b296825"
         },
         "src/task/discovery-cache.ts": {
           "kind": "modified",
@@ -147,22 +133,22 @@
           "kind": "modified",
           "added": 28,
           "removed": 7,
-          "diffSha256": "93719ca6be91886595f97e2422504fc56c51e0b12b0a3e997cdbdb88987f66ab",
-          "sha256": "f2ec3e2edb5fd1e05f25b6f977d302da627f1c02add7ad5548ea5adc3d68f6c1"
+          "diffSha256": "49875c468c64a5f96a85a2f40d408aff0dec14224cd278a720eaaeb96d2eba5e",
+          "sha256": "e602bf8d7cdfe13a3d9f943dfc25cf7b6187a49cef00079bd8e16f9451dc38b4"
         },
         "src/task/host-policy.ts": {
           "kind": "added",
-          "added": 14,
+          "added": 28,
           "removed": 0,
-          "diffSha256": "9c2194c60d33972c60c14489942bf3cfe37cab53e711d58892b92b6118122643",
-          "sha256": "bbe722f6b160c95443a2d9da9bda36e681796f17cf6b2ba4e9f4990852cc04c5"
+          "diffSha256": "88e42ff314435cc33df396ee2cbb3f7c886cae888f6b3267ebda1e6da51c2902",
+          "sha256": "6ed24b3e9ce12c080fb937f77506b48c301202b60824369b5eb4dc23e128fdf9"
         },
         "src/task/index.ts": {
           "kind": "modified",
-          "added": 26,
+          "added": 23,
           "removed": 10,
-          "diffSha256": "dd98f415013f88ffb2a9bd29003c215a86b110637eaeaecb4201d867be5e4b19",
-          "sha256": "ee8ace2ffb2a47b7cb2668990eeccad0a311257c47436570605ca27db0cd14d5"
+          "diffSha256": "3360c36aa31550624005c5d964d8d5fe57a7fac782c7d3f2387d1530f0cf380b",
+          "sha256": "d980fd65776d644a1deb2e9782260a9944b3315e5d194f6622acfb712d3887e7"
         },
         "src/task/session-observer-registry.ts": {
           "kind": "modified",
@@ -173,17 +159,17 @@
         },
         "src/task/structured-subagent.ts": {
           "kind": "modified",
-          "added": 80,
+          "added": 28,
           "removed": 11,
-          "diffSha256": "d8c7ef60f99faf4554bd96bad433b07648f5a4623ca4dacf63ed4c26a3fd13fb",
-          "sha256": "e9e6e6d5110ea65f3c8a1628914139a0f3d70cd2f405bbd36b1e63fa9482b006"
+          "diffSha256": "815576f4aba26b78e0f0d73162fbaa837932e8ce78493f75c2cda01096d21db7",
+          "sha256": "d66def83e9aca5deda9d60b42ee4d3051b3eba200b92657387a717120fcdd90c"
         },
         "src/task/workpool.ts": {
           "kind": "modified",
-          "added": 24,
+          "added": 21,
           "removed": 6,
-          "diffSha256": "c0e53d33fe3316a205c1dac367382c9a090319591a43fa1e9d9112bea6ca91da",
-          "sha256": "8a0905795240d06750cea6376d225251f7e4ed0cd12e9277dd6cb22883221e67"
+          "diffSha256": "339551e8ebc88be7c6472d5ed5316e0583f2926124a905b2da5a65fd4704b9b9",
+          "sha256": "9c73063087dd4bc4511b25159557c3e3333c380ea86cbdbc4e050b7cd5f420f2"
         }
       }
     },
@@ -311,7 +297,7 @@
     "__omp_worker_tts": "conditional"
   },
   "runtime": {
-    "sdkVersion": "19.6.1",
+    "sdkVersion": "19.7.1",
     "protocol": {
       "version": 1,
       "policy": "m2-s1.5.v1",
@@ -1504,13 +1490,13 @@
           "type": "function",
           "flags": {},
           "schemaSha256": "dd95335fd8afdc423f0971f1a6eb983106404e437f1c456424100d3811d958e5",
-          "descriptionSha256": "8a4c6b6daf33501b10a1542d8053710729625d3d3164ef1b0f9797c219439f58"
+          "descriptionSha256": "4532a06771ac9a8ac3e8355d9f9682dda2b22e3eb8af80dd15c0c5d623a46ed6"
         },
         "glob": {
           "type": "function",
           "flags": {},
           "schemaSha256": "fe661a8e379b39854451c9eb891c9bf1fda440f24d65e3dd1862be7e59eb76ad",
-          "descriptionSha256": "56958a93c91083e30c03eeaefd17ac53b229898c36701abfeceaee76be033bb4"
+          "descriptionSha256": "beb46fa5a08ac67482f97db7c1e3804f5f3b9c4bdae5b66d9df950b37a6e9397"
         },
         "grep": {
           "type": "function",
@@ -1534,7 +1520,7 @@
           "type": "function",
           "flags": {},
           "schemaSha256": "49af30b9cb466ff5b686a92c7dd25ddbd557fcaf333f8c745bcbbd3aa35846cb",
-          "descriptionSha256": "de16767cf575cb9d89ceb0d2532cc740c4232b4ff848616ba357d50b9f419c37"
+          "descriptionSha256": "ef4bdaed5a29cf90e9f3bf8705390a6dd7317be05dbb8a65c736e4cc9e8b5c90"
         },
         "write": {
           "type": "function",

@@ -2,8 +2,8 @@ import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { isSubagentCommand, PROMPT_EDIT_CAPABILITY, type SubagentCommand } from "@omp-bot/protocol";
 import type {
-  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery,
-  HostJobRef, ModelSummary, SessionCancelJobResult, SessionCapabilitiesSnapshot,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, HostJobRef, ModelSummary,
+  SessionCancelJobResult, SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult,
   ServiceDirectory, ServiceItem, ServiceStopResult,
   SessionInitParams, SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams,
   SessionPromptParams, SessionStateSnapshot, UiResponseBody,
@@ -15,7 +15,8 @@ import {
 } from "./pool-guards.ts";
 import { bindSessionFile, callSessionState, PoolLifecycle, waitForSleepDecision } from "./pool-lifecycle.ts";
 import {
-  executeCancelSessionJob, executeStopService, queryInspectSessionJob, queryProjectServices, querySessionCapabilities, querySessionJobs,
+  executeCancelSessionJob, executeCloneBranch, executeStopService, queryInspectSessionJob, queryProjectServices,
+  querySessionCapabilities, querySessionJobs,
 } from "./pool-queries.ts";
 import { normalizeLockPath, type RunningWorker } from "./process-tree.ts";
 import {
@@ -257,6 +258,11 @@ export class SessionProcessPool {
   /** 仅停止经用户确认且仍由该会话实例持有的服务。 */
   public stopProjectService(tabId: string, epoch: number, item: ServiceItem): Promise<ServiceStopResult> {
     return executeStopService(this.requireTab(tabId), epoch, item);
+  }
+
+  /** 非破坏性克隆活会话分支（不中断运行中会话，也不改变原会话文件）。 */
+  public cloneBranch(tabId: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult> {
+    return executeCloneBranch(this.requireTab(tabId), epoch, params);
   }
 
   /** 不访问冷历史，也不为预览激活 Tab。 */

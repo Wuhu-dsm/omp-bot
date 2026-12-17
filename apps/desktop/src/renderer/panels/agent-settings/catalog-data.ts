@@ -6,9 +6,18 @@ import type { AgentDefinitionScope, AgentModelRole, AgentOverrideProperty, Agent
 export type SettingsTab = 'models' | 'agents';
 
 /** 模型角色的用途。 */
-export const roleLabels: Record<AgentModelRole, string> = {
+const roleLabels: Record<string, string> = {
+  default: '默认对话', vision: '视觉理解', plan: '方案规划', commit: '提交说明',
+  tiny: '轻量任务', memory: '记忆整理', widget: '任务组件', image: '图像生成',
+  web: '联网搜索', speech: '语音合成', dictation: '语音听写', judge: '结果评判',
   smol: '快速探索', slow: '深入分析', task: '通用任务', advisor: '审阅顾问',
 };
+
+/** 未收录的角色仍可按原生标识搜索与配置。 */
+export function roleLabel(id: AgentModelRole) {
+  return Object.hasOwn(roleLabels, id) ? roleLabels[id] : '模型角色';
+}
+
 /** SDK 定义来源的显示顺序。 */
 export const sourceLabels = { project: '项目', user: '全局', bundled: '内置' } as const;
 /** 允许独立修改与清除的覆盖项。 */

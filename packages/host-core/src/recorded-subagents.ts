@@ -1,8 +1,8 @@
 /** 仅投影活动父链上已存在的委派；不从晚到通知虚构任务，也不恢复任何授权。 */
-import type { RecordedTurn, SubagentEvent, SubagentOrigin } from "@omp-bot/protocol";
+import { isSubagentStreamEvent, type RecordedTurn, type SubagentEvent, type SubagentOrigin } from "@omp-bot/protocol";
 
 const kinds: Record<SubagentEvent["kind"], true> = {
-  start: true, message: true, tool: true, retry: true, "retry-recovered": true, "retry-failed": true,
+  start: true, message: true, tool: true, stream: true, retry: true, "retry-recovered": true, "retry-failed": true,
   handoff: true, stopping: true, finish: true, update: true,
 };
 
@@ -25,6 +25,9 @@ function valid(event: SubagentEvent): boolean {
       case "attempt": case "limit": case "delayMs": if (!Number.isFinite(value)) return false; break;
       case "parentId": case "toolCallId": case "name": case "role": case "model": case "effort": case "text": case "toolName":
         if (typeof value !== "string") return false;
+        break;
+      case "stream":
+        if (!isSubagentStreamEvent(value)) return false;
         break;
       default: return false;
     }

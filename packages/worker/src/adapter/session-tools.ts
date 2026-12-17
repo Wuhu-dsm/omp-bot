@@ -6,6 +6,7 @@ import { ApprovalScope } from "./approval-scope.ts";
 import { bindArchiveScope } from "./archive-scope.ts";
 import { ComputerPolicy } from "./computer-policy.ts";
 import { IMAGE_TOOL_NAME } from "./image-generation.ts";
+import { createNestedToolObserver, type NestedToolObserver } from "./nested-tools.ts";
 import { bindProcPolicy, unbindProcPolicy } from "./proc-policy.ts";
 import { admittedBuiltinTools, missingCapabilities, validateToolCatalog } from "./tool-policy.ts";
 import { DesktopSubagentPolicy } from "./subagent-dispatch.ts";
@@ -29,6 +30,7 @@ export class SessionToolPolicy {
   #ui?: ExtensionUIContext;
   #imageSchema: unknown;
   #releaseGrantPolicy?: () => void;
+  #nested?: NestedToolObserver;
   #guideEval = false;
   #ast?: ReturnType<AgentSession["getToolByName"]>;
 
@@ -86,7 +88,10 @@ export class SessionToolPolicy {
   }
 
   /** 初始化和派发前核验目录；重建实例才重新绑定，不重复包裹旧实例。 */
-  public async bind(session: AgentSession, ui: ExtensionUIContext, refresh = !session.isStreaming): Promise<void> {
+  public async bind(
+    session: AgentSession, ui: ExtensionUIContext, refresh = !session.isStreaming,
+    onNestedEvent?: (event: import("@omp-bot/protocol").EventBody) => void,
+  ): Promise<void> {
     if (refresh) await this.#subagents?.refresh(session);
     if (this.#session && this.#session !== session) this.dispose();
     const tools = validateToolCatalog(session, this.#admitted, this.#imageSchema, this.archive, true, this.#computer.preludes(false) !== undefined);
@@ -94,7 +99,9 @@ export class SessionToolPolicy {
     if (this.archive) bindArchiveScope(session);
     this.#releaseGrantPolicy ??= bindExactGrantPolicy(session.settings.getAgentDir());
     bindProcPolicy(session);
-    this.#approval.bind(session, ui, tools);
+    if (onNestedEvent && !this.#nested) this.#nested = createNestedToolObserver(session, onNestedEvent);
+    this.#nested?.bindPreludes(session);
+    this.#approval.bind(session, ui, tools, undefined, this.#nested);
     const runner = session.extensionRunner;
     if (this.#session !== session || this.#runner !== runner || this.#ui !== ui) bindRunnerUi(session, ui);
     this.#session = session;
@@ -107,7 +114,7 @@ export class SessionToolPolicy {
     if (guideEval !== this.#guideEval || ast !== this.#ast) {
       this.#guideEval = guideEval;
       this.#ast = ast;
-      await session.refreshBaseSystemPrompt();
+      await session.proposeHeadRefresh();
     }
   }
 
@@ -115,6 +122,8 @@ export class SessionToolPolicy {
   public dispose(): void {
     this.#subagents?.dispose();
     this.#approval.dispose();
+    this.#nested?.clear();
+    this.#nested = undefined;
     this.#computer.dispose();
     this.#releaseGrantPolicy?.();
     this.#releaseGrantPolicy = undefined;

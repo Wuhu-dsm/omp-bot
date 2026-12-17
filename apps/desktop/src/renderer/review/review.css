@@ -32,6 +32,50 @@
 .rv-drawer .rv-icon[aria-pressed=true] { background: var(--surface-selected); }
 .rv-receipt, .rv-evidence { min-height: 31px; flex-wrap: wrap; gap: 3px 8px; color: var(--ink-secondary); font-size: var(--text-xs); }
 .rv-receipt small { margin-inline-start: auto; }
+.rv-modes {
+  display: flex; align-items: center; flex: none; gap: 4px; overflow-x: auto;
+  padding: 6px 10px; border-bottom: 1px solid var(--border-control);
+  background: color-mix(in srgb, var(--surface-panel) 55%, transparent);
+}
+.rv-drawer .rv-modes button {
+  flex: none; min-height: 26px; padding: 3px 10px; border-radius: var(--radius-sm);
+  font-size: var(--text-xs); font-weight: 550; color: var(--ink-secondary); white-space: nowrap;
+}
+.rv-drawer .rv-modes button:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink-primary); }
+.rv-drawer .rv-modes button[aria-selected=true] {
+  background: var(--surface-selected); color: var(--ink-primary);
+}
+.rv-drawer .rv-modes button:disabled { opacity: .42; cursor: not-allowed; }
+.rv-git-receipt { justify-content: space-between; }
+.rv-git-controls { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.rv-git-controls small { margin-inline-start: 0; }
+.rv-base-picker {
+  display: inline-flex; align-items: center; gap: 4px; color: var(--ink-secondary); font-size: var(--text-xs);
+}
+.rv-base-picker select {
+  max-width: 150px; height: 24px; padding: 0 6px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control); background: var(--surface-canvas); color: var(--ink-primary);
+  font: inherit;
+}
+.rv-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 1.5;
+  color: var(--ink-secondary); background: var(--surface-hover); white-space: nowrap;
+}
+.rv-badge[data-tone=staged] {
+  color: var(--status-active); background: color-mix(in srgb, var(--status-active) 14%, transparent);
+}
+.rv-badge[data-tone=add] {
+  color: var(--status-success); background: color-mix(in srgb, var(--status-success) 14%, transparent);
+}
+.rv-badge[data-tone=remove], .rv-badge[data-tone=error] {
+  color: var(--status-error); background: color-mix(in srgb, var(--status-error) 14%, transparent);
+}
+.rv-badge[data-tone=warn] {
+  color: var(--status-attention); background: color-mix(in srgb, var(--status-attention) 16%, transparent);
+}
+.rv-rename-hint { font-weight: 400; color: var(--ink-secondary); }
+@keyframes rv-spin { to { transform: rotate(360deg); } }
+.rv-spin { animation: rv-spin 700ms linear infinite; }
 .rv-body, .rv-detail { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .rv-files { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; border-bottom: 1px solid var(--border-control); }
 .rv-files h3 { margin: 0; padding: 8px 12px 3px; color: var(--ink-secondary); font-size: var(--text-xs); font-weight: 600; }

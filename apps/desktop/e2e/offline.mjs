@@ -109,17 +109,11 @@ export async function offline(win, provider, workspace) {
   const answers = $('.stream-turn[data-latest] .stream-answers');
   await answers.getByText('2 个问题').waitFor();
   assert.deepEqual(await answers.locator('dd').allTextContents(), ['TypeScript', '界面检查']);
-  await answers.getByLabel('点赞').click();
-  assert.equal(await answers.getByLabel('点赞').getAttribute('aria-pressed'), 'true');
-  assert.equal(await $('.stream-turn[data-latest] [data-action=like]').getAttribute('aria-pressed'), 'false');
+  assert.equal(await answers.locator('.dk-receipt-actions').count(), 0, '问答卡片下方不应再渲染多余操作菜单栏');
+  assert.equal(await answers.getByLabel('点赞').count(), 0);
+  assert.equal(await answers.getByLabel('从问答处分支').count(), 0);
   await shot('answers');
-  await answers.getByLabel('从问答处分支').click();
-  await $('.stream-parent').waitFor();
-  assert.equal(await $('.stream-turn[data-latest] .stream-prose').count(), 0);
-  assert.equal(await answers.getByLabel('点赞').getAttribute('aria-pressed'), 'false');
-  await $('.stream-parent').click();
-  await settled(page, '已接收回归选择');
-  console.log('多题问答、独立评价与分支、待发修改与撤回通过');
+  console.log('多题问答（无多余操作栏）、待发修改与撤回通过');
 
   await $('#permissionTrigger').click();
   await $('.cp-menu-permissions [data-choice="always-ask-cached"]').click();
@@ -192,6 +186,8 @@ export async function offline(win, provider, workspace) {
   await $('.qa-commit').click();
   await settled(page, '已取消写入');
   assert.equal((await readFile(join(workspace, 'second.txt'), 'utf8')).trim(), '编辑已完成');
+  assert.equal(await $('.stream-turn[data-latest] .dk-result').count(), 0, '审批回执应在回合结束后默认折叠');
+  await $('.stream-turn[data-latest] .stream-duration').click();
   await $('.stream-turn[data-latest] .dk-result summary').filter({ hasText: '已拒绝' }).click();
   await $('.stream-turn[data-latest] .dk-result code').filter({ hasText: '不应写入' }).waitFor();
   assert.equal(await $('.stream-turn[data-latest] .tool-row').count(), 0);
@@ -216,6 +212,7 @@ export async function offline(win, provider, workspace) {
   await send(page, '追加的引导内容', 'button');
   await $('.stream-steer').filter({ hasText: '追加的引导内容' }).waitFor();
   await settled(page, '已处理插话');
+  await shot('steer');
   assert.match(JSON.stringify(calls.at(-1).messages), /追加的引导内容/);
 
   const background = Promise.withResolvers();

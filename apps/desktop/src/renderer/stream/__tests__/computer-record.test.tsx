@@ -42,3 +42,17 @@ test('普通 Eval 多图仍回看，图片原始引用不写进页面', () => {
   expect(html).not.toContain('保存图片');
   expect(html).not.toContain('data-computer-record');
 });
+
+test('19.7.0/19.7.1 新增画布、系统音频动作与细分敏感确认使用准确中文标签', () => {
+  const html = replay({ computer: [
+    { id: 1, action: 'canvas', status: 'complete', started: 1, ended: 2 },
+    { id: 2, action: 'audio', status: 'denied', started: 3, ended: 4, confirmation: 'audio' },
+    { id: 3, action: 'screenshot', status: 'denied', started: 5, ended: 6, confirmation: 'frames' },
+    { id: 4, action: 'input', status: 'denied', started: 7, ended: 8, confirmation: 'paste' },
+  ] });
+  expect(html).toContain('展示窗口标注');
+  expect(html).toContain('系统音频操作');
+  expect(html).toContain('已拒绝录制系统音频');
+  expect(html).toContain('已拒绝连续截取画面');
+  expect(html).toContain('已拒绝粘贴内容');
+});

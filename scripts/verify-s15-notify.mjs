@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
-import { assertWorker, workerPath } from './verification-platform.mjs';
+import { assertWorker, lockedOmpVersion, workerPath } from './verification-platform.mjs';
 import { bashLate, bashNotifications, serviceNotifications } from './verify-s15-notify-cases.mjs';
 import { cleanup, newRuntime, setup } from './verify-s15-jobs-runtime.mjs';
 import { widgetCases } from './verify-s15-notify-widgets.mjs';
@@ -25,7 +25,7 @@ const entries = [
 assert.ok(entries.length, '无匹配的专项用例');
 for (const [name, run, options] of entries) {
   const evidence = { name, engine: name === 'notify-widgets-positive-control' ? 'native-sdk' : 'compiled-worker',
-    sdk: '19.6.1', bun: Bun.version, daemonCandidate: candidate, events: [] };
+    sdk: lockedOmpVersion, bun: Bun.version, daemonCandidate: candidate, events: [] };
   const runtime = newRuntime(evidence);
   console.log(`开始 ${name}`);
   try {

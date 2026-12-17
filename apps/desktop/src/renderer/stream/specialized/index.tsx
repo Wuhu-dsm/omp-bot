@@ -1,5 +1,5 @@
 /** 专项卡与普通工具共享时间线、展开选择和原文，不替换执行事实。 */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { ChevronRight, CircleAlert, CodeXml, Files, Globe, ListTodo, Search, SquarePen, type LucideIcon } from 'lucide-react';
 import type { ToolPresentation } from '@omp-bot/protocol';
 import type { Tool } from '../../model';
@@ -7,7 +7,7 @@ import { CopyButton } from '../../components/markdown/copy';
 import { useOpenReview } from '../../review/open';
 import { arg, elapsed, type ToolRowStatus } from '../tool-data';
 import { ToolOutput } from '../tool-output';
-import { ChangeDiff, ChangedFiles, changeTotals, label, ReviewButton, verifiedSnapshot } from './changes';
+import { ChangeDiff, changeTotals, FlatChangedFiles, label, ReviewButton, verifiedSnapshot } from './changes';
 import { ResultDetails, resultCount } from './details';
 import './record.css';
 
@@ -33,9 +33,16 @@ function kindOf(tool: Tool): Kind | undefined {
   return tool.presentation?.kind ?? (Object.hasOwn(kinds, name) ? kinds[name] : undefined);
 }
 
-/** 旧版未保存专项事实的普通 Edit、Write 仍保留原来的预览路径。 */
+/** 单文件 write/edit 直接走平铺文件行，其余专项工具与多文件改动交由专项记录渲染。 */
 export function isSpecialized(tool: Tool): boolean {
-  return kindOf(tool) !== undefined;
+  const kind = kindOf(tool);
+  if (!kind) return false;
+  const name = tool.name.toLowerCase();
+  if (kind === 'changes' && (name === 'write' || name === 'edit')) {
+    const files = tool.presentation?.kind === 'changes' ? tool.presentation.files : undefined;
+    if (!files || files.length <= 1) return false;
+  }
+  return true;
 }
 
 function title(tool: Tool, kind: Kind, shortName: string | undefined) {
@@ -79,8 +86,14 @@ interface Props {
   disclosures: Map<string, boolean>;
   /** 足以区分同组文件的显示名称。 */
   shortName?: string;
+  /** 本轮短名消歧映射表，供多文件改动平铺行复用。 */
+  names?: Map<string, string>;
   /** 通用工具行计算的真实状态。 */
   status: ToolRowStatus;
+  /** 详情开合变更后通知所属工具组重新评估自动折叠。 */
+  onDisclosureChange?(toolId: string, open: boolean): void;
+  /** 若该调用关联待处理审批，在标题行尾呈现联动徽标。 */
+  badge?: ReactNode;
 }
 
 function Duration({ tool, running }: {
@@ -96,8 +109,8 @@ function Duration({ tool, running }: {
   return <time>{elapsed(tool.started, tool.ended ?? now)}</time>;
 }
 
-/** 卡片保持单行折叠；只有展开且可见时才挂载较大的原文和逐项结果。 */
-export function SpecializedRecord({ chatId, tool, visible, live, disclosures, shortName, status }: Props) {
+/** 检索类工具保持单行折叠；多文件改动直接平铺每个文件行并仅留紧凑原始记录入口。 */
+export function SpecializedRecord({ chatId, tool, visible, live, disclosures, shortName, names, status, onDisclosureChange, badge }: Props) {
   const kind = kindOf(tool);
   const review = useOpenReview();
   const failed = status === 'error';
@@ -127,16 +140,50 @@ export function SpecializedRecord({ chatId, tool, visible, live, disclosures, sh
   const state = failed ? '失败' : status === 'unfinished' ? '未完成' : undefined;
   const show = open && visible;
   const input = show && Object.keys(tool.args).length ? JSON.stringify(tool.args, null, 2) : undefined;
+  const toggle = () => {
+    const next = !open;
+    disclosures.set(tool.id, next);
+    setManual(next);
+    onDisclosureChange?.(tool.id, next);
+  };
+
+  // 已产出逐文件列表的文件改动（多文件 write/edit、apply_patch、ast_edit）直接平铺文件行，不再二次折叠。
+  if (kind === 'changes' && changes && changes.files.length > 0) {
+    const hasRaw = failed || status === 'unfinished' || Boolean(tool.output) || Object.keys(tool.args).length > 0;
+    return <section className="specialized-record flat-changes" data-specialized="changes">
+      <FlatChangedFiles chatId={chatId} tool={tool} result={changes} names={names} review={review} badge={badge} />
+      {(hasRaw || state || running || (fact && 'partial' in fact && fact.partial)) && <div className="flat-changes-meta">
+        {fact && 'partial' in fact && fact.partial && <span className="specialized-warning">结果不完整</span>}
+        {running && <span className="tool-activity" aria-hidden="true" />}
+        {state && <span className="tool-exit">{failed && <CircleAlert size={14} aria-hidden="true" />}{state}</span>}
+        {hasRaw && <button type="button" className="flat-raw-toggle" data-specialized-toggle=""
+          aria-expanded={open} aria-controls={id} onClick={toggle}>
+          <span>原始记录</span><ChevronRight className="tool-chevron" size={13} aria-hidden="true" />
+        </button>}
+      </div>}
+      {hasRaw && <div className="tool-slide" id={id} inert={!open}>
+        <div>{show && <div className="tool-detail specialized-detail">
+          <div className="tool-toolbar">
+            <Icon size={14} aria-hidden="true" /><strong>{tool.name}</strong><span>原始记录</span>
+            {(tool.ended !== undefined || running) && <Duration tool={tool} running={running} />}
+            {input && <CopyButton text={() => input} label="复制参数" className="tool-icon" kind="input" />}
+          </div>
+          {input && <pre className="tool-input" tabIndex={0} aria-label="执行参数"><code>{input}</code></pre>}
+          <div data-specialized-output=""><ToolOutput text={tool.output} shell={false} running={running} /></div>
+        </div>}</div>
+      </div>}
+    </section>;
+  }
 
   return <section className="specialized-record" data-specialized={kind}>
     <div className="specialized-heading">
       <button type="button" className="tool-summary specialized-toggle" data-specialized-toggle=""
         aria-expanded={open} aria-controls={id} title={summary ? `${captions[kind]} · ${summary}` : captions[kind]}
-        onClick={() => { disclosures.set(tool.id, !open); setManual(!open); }}>
-        <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />
+        onClick={toggle}>
         <Icon className="specialized-icon" size={15} aria-hidden="true" />
         <span className="tool-verb">{captions[kind]}</span>
         {summary && <bdi className="tool-title">{summary}</bdi>}
+        <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />
         {count && <span className="specialized-count" data-specialized-count="">{count}</span>}
         {!singleSnapshot && totals?.complete && (totals.added > 0 || totals.removed > 0) && <span className="specialized-deltas"
           aria-label={`新增 ${totals.added} 行，删除 ${totals.removed} 行`}>
@@ -148,11 +195,11 @@ export function SpecializedRecord({ chatId, tool, visible, live, disclosures, sh
       </button>
       {singleSnapshot && <ChangeDiff chatId={chatId} snapshot={singleSnapshot} redacted={single?.redacted} />}
       {!!totals?.checked && review && <ReviewButton review={review} id={tool.id} />}
+      {badge}
     </div>
     <div className="tool-slide" id={id} inert={!open}>
       <div>{show && <div className="tool-detail specialized-detail">
-        {changes ? <ChangedFiles chatId={chatId} tool={tool} result={changes} review={review} />
-          : search && <ResultDetails fact={search} />}
+        {search && <ResultDetails fact={search} />}
         <div className="tool-toolbar">
           <Icon size={14} aria-hidden="true" /><strong>{tool.name}</strong><span>原始记录</span>
           {(tool.ended !== undefined || running) && <Duration tool={tool} running={running} />}

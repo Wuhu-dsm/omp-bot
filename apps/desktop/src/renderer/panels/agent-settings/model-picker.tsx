@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { AgentSettingsSnapshot } from '@omp-bot/protocol';
 import { RoleMark } from './catalog';
-import { catalogFilter, modelKey, propertyLabels, roleLabels, roleReferences, resolvedModel } from './catalog-data';
+import { catalogFilter, modelKey, propertyLabels, roleLabel, roleReferences, resolvedModel } from './catalog-data';
 import { EditorActions, EditorTitle } from './definition-editor';
 import type { EditorFormProps } from './definition-editor';
 import type { EditorTarget } from './inspector';
@@ -35,14 +35,14 @@ export function ModelPicker({ target, data, cwd, form }: {
     if (!binding) {
       if (target.property !== 'model') options.push({ value: 'on', title: '开启', mark: <Check size={17} /> },
         { value: 'off', title: '关闭', mark: <X size={17} /> });
-      for (const role of data.roles) options.push({ value: `@${role.id}`, title: `@${role.id}`, group: '引用角色',
-        note: resolvedModel(role.resolved, data)?.id ?? roleLabels[role.id], mark: <RoleMark role={role.id} size={18} /> });
+      for (const role of data.roles.filter(role => !role.kindOnly)) options.push({ value: `@${role.id}`, title: `@${role.id}`, group: '引用角色',
+        note: resolvedModel(role.resolved, data)?.id ?? roleLabel(role.id), mark: <RoleMark role={role.id} size={18} /> });
     }
     const allowed = binding ? new Set(target.role.allowedModels) : undefined;
     const modelMark = <Box size={17} />;
     for (const model of data.models) {
       const value = modelKey(model);
-      if (allowed && !allowed.has(value)) continue;
+      if (allowed ? !allowed.has(value) : model.roleOnly) continue;
       options.push({ value, title: model.id, group: model.provider, searchName: model.name,
         note: model.contextWindow ? `${Math.round(model.contextWindow / 1000)}K` : undefined, mark: modelMark });
     }

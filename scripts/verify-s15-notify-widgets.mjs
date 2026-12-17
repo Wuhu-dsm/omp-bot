@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bun } from './verify-s15-jobs-fixture.mjs';
+import { lockedOmpVersion } from './verification-platform.mjs';
 import { bash, forceKillProcessTree, isProcessAlive, reply, tool, until } from './verify-s15-jobs-runtime.mjs';
 import { notificationFixture } from './verify-s15-notify-fixture.mjs';
 import { auditProvider } from './verify-s15-notify-provider.mjs';
@@ -94,7 +95,7 @@ async function positiveControl(runtime) {
     await exited(pid);
     const code = await until('同版 SDK 正对照未退出', () => child.exitCode, value => value !== null, 6_000);
     assert.equal(code, 0);
-    runtime.note('native_widget_positive_control', { input: true, sdk: '19.6.1', counts: usage() });
+    runtime.note('native_widget_positive_control', { input: true, sdk: lockedOmpVersion, counts: usage() });
   } finally {
     if (child.exitCode === null) {
       await forceKillProcessTree(child.pid);

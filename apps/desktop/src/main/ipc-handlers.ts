@@ -7,6 +7,7 @@ import type { Desktop, Preferences, Registration } from '../shared/desktop';
 import { worktreeBridge } from './worktree-bridge';
 import { runWorktree } from './worktree-worker';
 import { createProviders } from './providers';
+import { fetchProviderModels, listProviders, removeProvider, saveProvider } from './custom-providers';
 import { createInputs } from './inputs';
 import { runAgentSettings } from './agent-settings';
 import { deleteSessionFile } from './delete-session';
@@ -17,7 +18,9 @@ import { openInBrowser } from './file-browser';
 import { PreviewFiles } from './preview-files';
 import { installPages } from './preview-pages';
 import { sampleResources } from './resources';
+import { readGitFileDiff, readGitReviewSummary } from './git-review';
 import { createSessionNotices } from './session-notices';
+import { createUsageStats } from './usage-stats';
 import type { WindowLifecycle } from './window-lifecycle';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
@@ -30,7 +33,7 @@ type Handlers = {
 
 /** 为单窗口安装控制面并返回退订函数。 */
 export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDir: string,
-  lifecycle: WindowLifecycle, workerExecutable: string) {
+  lifecycle: WindowLifecycle, workerExecutable: string, nativesDir?: string) {
   const notices = createSessionNotices(win, lifecycle.show);
   const prefs = openPreferences(join(app.getPath('userData'), 'preferences.json'));
   if (prefs.current.computer) void host.setComputer(prefs.current.computer);
@@ -43,8 +46,17 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   // 无项目不是启动目录的别名。以应用数据目录中的独立子目录承接相对路径，退出不删用户文件。
   const scratch = join(app.getPath('userData'), 'workspaces');
   const unassigned = (cwd: string) => dirname(cwd) === scratch && basename(cwd).startsWith('chat-');
-  function displayProject<T extends { cwd: string }>(session: T) {
-    return unassigned(session.cwd) ? { ...session, cwd: '' } : session;
+  const canonicalDirectory = (target: string) => {
+    if (process.platform === 'win32') {
+      const lower = target.toLowerCase();
+      for (const existing of directories) if (existing.toLowerCase() === lower) return existing;
+    }
+    return target;
+  };
+  function displayProject<T extends { cwd: string }>(session: T): T & { projectCwd?: string } {
+    if (unassigned(session.cwd)) return { ...session, cwd: '' };
+    const parent = worktrees.parentOf(resolve(session.cwd));
+    return parent ? { ...session, projectCwd: canonicalDirectory(parent) } : session;
   }
   const checkedDirectory = (cwd: string) => {
     if (!cwd) throw new Error('请先选择工作区');
@@ -83,8 +95,9 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     }
     return cwd !== '' ? checkedDirectory(cwd) : temporaryWorkspace();
   }
-  const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace);
+  const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace, nativesDir);
   const inputs = createInputs(win, resolveWorkspace, workerExecutable, agentDir);
+  const usageStats = createUsageStats(workerExecutable, agentDir);
   const worktrees = worktreeBridge({
     dataDir: app.getPath('userData'), host, directories, sessions, checkedDirectory, prefs, moveDraft: inputs.moveDraft,
     run: (cwd, request) => runWorktree(win, workerExecutable, agentDir, cwd, request),
@@ -120,6 +133,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
           clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
         }
+        if (typeof patch.hideTodayToken === 'boolean') clean.hideTodayToken = patch.hideTodayToken;
         for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
           if (key in patch) Object.assign(clean, { [key]: patch[key] });
         }
@@ -145,6 +159,9 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         return cwd;
       },
       ...worktrees.actions,
+      gitDiffSummary: async (scope, mode, baseRef) => readGitReviewSummary(await resolveWorkspace(scope), mode, baseRef),
+      gitFileDiff: async (scope, path, mode, baseRef, oldPath) =>
+        readGitFileDiff(await resolveWorkspace(scope), path, mode, baseRef, oldPath),
       resources: () => sampleResources(host.listTabs()),
       existingFiles: (chatId, paths) => files.existing(chatId, paths),
       previewFile: target => files.read(target),
@@ -156,13 +173,22 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       listSessions: async () => {
         const list = await host.listColdSessions({ limit: 0 });
         for (const { cwd, sessionPath, sessionId } of list) {
-          if (!unassigned(cwd)) directories.add(resolve(cwd));
+          if (!unassigned(cwd)) {
+            const resolved = resolve(cwd);
+            directories.add(resolved);
+            const parent = worktrees.parentOf(resolved);
+            if (parent) directories.add(canonicalDirectory(parent));
+          }
           sessions.set(sessionPath, { cwd: resolve(cwd), sessionId });
         }
         return list.map(displayProject);
       },
-      searchSessions: async query => (await host.searchColdSessions(query, sessions.size))
-        .map(hit => ({ ...hit, session: displayProject(hit.session) })),
+      searchSessions: async query => {
+        // 避免尚未列举历史时传入 0 导致直接空返，或超大会话库时击穿检索上限。
+        const limit = Math.min(Math.max(sessions.size, 50), 200);
+        return (await host.searchColdSessions(query, limit))
+          .map(hit => ({ ...hit, session: displayProject(hit.session) }));
+      },
       readTranscript: async path => {
         const indexed = sessions.get(path);
         if (!indexed) throw new Error('该会话不在本地历史中');
@@ -172,6 +198,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
           if (entry.role === 'assistant') recordReferences(entry.text, session.paths);
           if (!entry.recording) continue;
           session.bindLinks(entry.recording.linkedFiles);
+          session.registerInputs(entry.recording.inputs);
           for (const item of entry.recording.activities) if (item.event) {
             images.record(item.event, path);
             session.record(item.event);
@@ -187,7 +214,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         const owner = host.listTabs().find(tab => tab.sessionPath && resolve(tab.sessionPath) === target);
         if (owner?.isStreaming) throw new Error('请先停止当前任务');
         if (owner) await host.closeTab(owner.tabId);
-        await deleteSessionFile(agentDir, target);
+        await deleteSessionFile(agentDir, target, session.sessionId);
         sessions.delete(path);
         images.clearEval(path);
       },
@@ -243,9 +270,18 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         catch (error) { preparing.delete(id); throw error; }
         if (!preparing.delete(id)) throw new Error('附件发送已停止');
         await host.sendPrompt(id, { ...params, attachments: verified });
+        // Worker 已将媒体持久化至会话目录，释放本次发送生成的磁盘临时快照副本。
+        void inputs.releaseSnapshots(assets.map(item => item.id));
       },
       abortSession: async id => { preparing.delete(id); await host.abortSession(id); },
       controlSubagent: (id, epoch, command) => host.controlSubagent(id, epoch, command),
+      cloneBranch: async (id, epoch, params) => {
+        const tab = host.listTabs().find(item => item.tabId === id);
+        if (!tab) throw new Error('未找到目标会话');
+        const result = await host.cloneBranch(id, epoch, params);
+        sessions.set(result.sessionPath, { cwd: tab.cwd, sessionId: result.sessionId });
+        return result;
+      },
       listSessionJobs: (id, display) => host.listSessionJobs(id, { display }),
       inspectSessionJob: ref => host.inspectSessionJob(ref),
       cancelSessionJob: ref => host.cancelSessionJob(ref),
@@ -260,6 +296,23 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         return host.respondUi(requestId, response);
       },
     },
+    customProviders: {
+      list: async () => listProviders(agentDir),
+      save: async input => {
+        const list = await saveProvider(agentDir, input);
+        await providers.invalidate();
+        const catalog = await providers.models({ cwd: process.cwd() });
+        return { providers: list, models: catalog.models };
+      },
+      remove: async id => {
+        const list = await removeProvider(agentDir, id);
+        await providers.invalidate();
+        const catalog = await providers.models({ cwd: process.cwd() });
+        return { providers: list, models: catalog.models };
+      },
+      fetchModels: async input => fetchProviderModels(agentDir, input),
+    },
+    usageStats,
   };
   for (const [group, methods] of Object.entries(actions)) {
     for (const [name, invoke] of Object.entries(methods)) {
@@ -285,6 +338,15 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   }
   win.on('maximize', () => win.webContents.send('window:maximized', true));
   win.on('unmaximize', () => win.webContents.send('window:maximized', false));
+  const onReload = () => {
+    pages.clear();
+    files.clear();
+    images.clear();
+    awaiting.clear();
+    preparing.clear();
+    inputs.reset();
+  };
+  win.webContents.on('did-start-loading', onReload);
   const unsubscribe = host.subscribe(event => {
     if (event.kind === 'ui_request' && !event.request.fireAndForget) {
       awaiting.set(event.requestId, { tabId: event.tabId, epoch: event.runtimeEpoch });
@@ -306,9 +368,13 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
   });
   return () => {
+    win.webContents.off('did-start-loading', onReload);
     unsubscribe();
     notices.dispose();
     preparing.clear();
+    pages.clear();
+    files.clear();
+    images.clear();
     return providers.dispose().finally(() => host.dispose()).finally(() => inputs.dispose());
   };
 }

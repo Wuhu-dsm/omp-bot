@@ -126,6 +126,12 @@ export class PreviewImages {
     }
   }
 
+  /** 页面重载时清空全部图片授权，等待新页面按冷读或实时事件重新登记。 */
+  clear() {
+    this.grants.clear();
+    this.evalGrants.clear();
+  }
+
   private async readVerified(ref: string, format: ImageFormat): Promise<Buffer | null> {
     const hash = ref.slice(referencePrefix.length);
     const path = join(this.agentDir, 'blobs', hash);

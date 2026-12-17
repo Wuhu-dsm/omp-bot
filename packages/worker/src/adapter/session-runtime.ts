@@ -4,33 +4,12 @@ import { JobHistory } from "./job-history.ts";
 import { heldShellProcesses } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
 import { killLeftoverProcesses, listLeftoverProcesses } from "@oh-my-pi/pi-coding-agent/exec/session-processes";
 import { shellJobController } from "@oh-my-pi/pi-coding-agent/exec/shell-job-controller";
-import { SessionServiceLeases, listRegisteredServicePids } from "@oh-my-pi/pi-coding-agent/launch/services";
-import type { DaemonClient, UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import type { EventBody, RuntimeSleepIfIdleResult, ServiceStopResult, SessionServicesSummary } from "@omp-bot/protocol";
+import { listRegisteredServicePids } from "@oh-my-pi/pi-coding-agent/launch/services";
+import type { EventBody, RuntimeSleepIfIdleResult, SessionServicesSummary } from "@omp-bot/protocol";
 import { terminateNativeJobTree, usesNativeJobs } from "./native-jobs.ts";
 import { scopePassiveJobDelivery } from "./passive-job-delivery.ts";
+import { SessionServiceLeases } from "./service-leases.ts";
 import { evaluateSleepIfIdle, readJobsSummary } from "./session-diagnostics.ts";
-
-// 上游发布包的 dist/types 不随本仓源码补丁生成；补充私有租约原语，不向协议暴露 SDK 对象。
-declare module "@oh-my-pi/pi-coding-agent/launch/services" {
-  /** 由真实 AgentSession 身份索引，连接换代由 SDK 自行续租。 */
-  class SessionServiceLeases {
-    constructor(session: AgentSession, changed: () => void);
-    /** 只取得当前真实会话的租约观测器，不创建或连接守护进程。 */
-    static forSession(session: AgentSession): SessionServiceLeases | undefined;
-    /** 授权指定代次和总租约数，以原生租约执行原子复核。 */
-    stopCapability(unit: UnitSnapshot, daemon: DaemonClient["welcome"]["daemon"]):
-      ((signal: AbortSignal) => Promise<ServiceStopResult>) | undefined;
-    /** 冻结新启动，已有租约保持不变。 */
-    frozen: boolean;
-    /** 不连接守护进程的只读摘要。 */
-    snapshot(): SessionServicesSummary;
-    /** 对当前实例复核；无法确认时快照为未知。 */
-    refresh(): Promise<void>;
-    /** 等待在途启动结束，只归还本会话获得的租约。 */
-    releaseSessionServiceLeases(): Promise<void>;
-  }
-}
 
 /** 每个会话实例一个观测器；切换文件前先释放上一实例的全部资源。 */
 export class SessionRuntime {

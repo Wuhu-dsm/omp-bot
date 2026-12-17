@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, lstat, mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { assertExecutable, assertWorker, tempBase, workerPath } from './verification-platform.mjs';
+import { assertExecutable, assertWorker, lockedOmpVersion, tempBase, workerPath } from './verification-platform.mjs';
 
 const tag = `${process.platform}-${process.arch}`;
 const targets = { 'win32-x64': 'bun-windows-x64-baseline', 'darwin-arm64': 'bun-darwin-arm64',
@@ -167,7 +167,7 @@ async function command(name, args, longSocket = false) {
 async function checkWorker() {
   const manifest = await Bun.file('dist/worker/build-manifest.json').json();
   assert.equal(manifest.target, targets[tag]);
-  assert.equal(manifest.ompVersion, '19.6.1');
+  assert.equal(manifest.ompVersion, lockedOmpVersion);
   assert.equal(manifest.bunVersion, Bun.version);
   assert.equal(manifest.outfile, `dist/worker/${basename(workerPath)}`);
   assert.equal(manifest.exeBytes, (await stat(assertWorker(workerPath))).size);

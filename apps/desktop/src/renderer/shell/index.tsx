@@ -5,7 +5,7 @@ import { Moon, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { Resources } from '../panels';
 import { isMac, primaryShortcut } from '../shortcuts';
-import { ProviderUsageBar } from '../usage';
+import { ProviderUsageBar, TodayTokenBar } from '../usage';
 import { useWorkbench } from '../store';
 import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
@@ -32,9 +32,26 @@ function newChat(target?: Project) {
   requestAnimationFrame(() => document.getElementById('welcomeInput')?.focus({ preventScroll: true }));
 }
 
-function show(panel: 'search' | 'general' | 'sendKey' | 'agents' | 'models') {
+function show(panel: 'search' | 'general' | 'sendKey' | 'agents' | 'models' | 'usageStats') {
   dismissNarrowSidebar();
   useWorkbench.getState().show(panel);
+}
+
+function openHome() {
+  dismissNarrowSidebar();
+  useWorkbench.getState().open();
+}
+
+function openSearch() { show('search'); }
+function openSettings() { show('general'); }
+function addWorkspace() {
+  dismissNarrowSidebar();
+  void useWorkbench.getState().pickDirectory('new');
+}
+function goChat(id: string, fromKeyboard: boolean) {
+  dismissNarrowSidebar();
+  useWorkbench.getState().open(id);
+  if (fromKeyboard) requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
 }
 
 function flipSidebar() {
@@ -75,13 +92,16 @@ function keyboard(event: KeyboardEvent, closeMenu: () => void) {
 function Statusbar() {
   const key = useWorkbench(s => s.prefs.sendKey);
   const mode = useWorkbench(s => s.prefs.mode);
+  const warming = useWorkbench(s => Boolean(s.active && s.chats.find(c => c.id === s.active)?.warming));
   const choices = useRef<HTMLDivElement>(null);
   return <footer className="m2-statusbar" id="statusBar" aria-label="全局状态栏" onContextMenu={event => {
     if (!choices.current || (event.target as Element).closest('[popover]')) return;
     event.preventDefault();
     choices.current.showPopover();
   }}>
-    <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} /></div>
+    <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} /><TodayTokenBar onOpen={() => show('usageStats')} />
+      {warming && <span className="m2-sb-warming" data-sb-warming="" role="status">保活上下文缓存</span>}
+    </div>
     <div className="m2-sb-right">
       <button type="button" className="m2-sb-item" id="sbSendModeBtn" title="点击调整发送快捷键与运行中模式" onClick={() => show('sendKey')}>
         <span id="sbSendModeText">{key === 'ctrl_enter' ? primaryShortcut('Enter') : 'Enter'} 发送 · {mode === 'steer' ? '插话模式' : '排队模式'}</span>
@@ -114,15 +134,9 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
     <Moon />
     <div className="top-prism-beam" aria-hidden="true" />
     <WindowLayout collapsed={collapsed} statusbar={<Statusbar />}
-      titlebar={<Titlebar home={() => { dismissNarrowSidebar(); useWorkbench.getState().open(); }}
-        toggle={flipSidebar} search={() => show('search')} configure={show} />}
+      titlebar={<Titlebar home={openHome} toggle={flipSidebar} search={openSearch} configure={show} />}
       sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
-        addWorkspace={() => { dismissNarrowSidebar(); void useWorkbench.getState().pickDirectory('new'); }} settings={() => show('general')}
-        go={(id, fromKeyboard) => {
-          dismissNarrowSidebar();
-          useWorkbench.getState().open(id);
-          if (fromKeyboard) requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
-        }} />}>
+        addWorkspace={addWorkspace} settings={openSettings} go={goChat} />}>
       <main className="main-stage m2-main" id="mainStage" onPointerDown={dismissNarrowSidebar}>
         <div className="stage-body" id="stageBody">
           {active ? children : <div className="welcome-stage" id="welcomeStage">

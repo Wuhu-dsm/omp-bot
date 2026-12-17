@@ -5,7 +5,7 @@ import type { AgentOverrideProperty, AgentSettingsAgent, AgentSettingsRole, Agen
 import { AgentAvatar } from '../../subagents/avatar';
 import { RoleMark } from './catalog';
 import { definitionAvatar, effectiveOverride, effortChoices, effortLabels, effortOverride, propertyLabels, resolvedModel,
-  roleLabels, roleReferences, sourceLabels, splitSelector } from './catalog-data';
+  roleLabel, roleReferences, sourceLabels, splitSelector } from './catalog-data';
 import type { SettingsWrite } from './settings-session';
 
 /** 编辑器固定打开时的目标与版本，失败不会悄悄改用新的目标。 */
@@ -58,7 +58,7 @@ export function ModelInspector({ model, data, go }: {
     </section>
     <h3 className="agent-setting-caption">管理角色</h3>
     {data.roles.map(role => <button type="button" className="agent-setting-reference" key={role.id} onClick={() => go(`@${role.id}`)}>
-      <RoleMark role={role.id} size={20} /><span>@{role.id}</span><small>{roleLabels[role.id]}</small><ChevronRight size={15} />
+      <RoleMark role={role.id} size={20} /><span>@{role.id}</span><small>{roleLabel(role.id)}</small><ChevronRight size={15} />
     </button>)}
   </>;
 }
@@ -74,7 +74,7 @@ export function RoleInspector({ role, data, locked, open, go }: {
   const agents = roleReferences(role.id, data);
   const source = { global: '全局', project: '当前项目', default: '默认' }[role.source];
   return <>
-    <Hero title={`@${role.id}`} caption={`模型角色 · ${roleLabels[role.id]}`} icon={<RoleMark role={role.id} size={56} />} />
+    <Hero title={`@${role.id}`} caption={`模型角色 · ${roleLabel(role.id)}`} icon={<RoleMark role={role.id} size={56} />} />
     <p className="agent-setting-purpose">项目设置优先于全局。未绑定时，按 OMP 默认规则选择。</p>
     <section className="agent-setting-properties">
       <Property name="当前解析" note={source}><strong>{role.resolved || '暂无可用模型'}</strong></Property>

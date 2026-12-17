@@ -27,6 +27,7 @@ export interface ProviderDirectory {
   /** 离线重读配置和凭据。 */ read(): Promise<void>;
   /** 按当前范围尝试联网发现。 */ refresh(id?: string): Promise<void>;
   /** 退出主进程复核过的账号。 */ logout(id: string, credentialId: number, remote: boolean): Promise<boolean>;
+  /** 设置或取消该供应商的全局默认优先账号。 */ prefer(id: string, credentialId: number | null, label?: string): Promise<boolean>;
   /** 由主进程确认插件授权。 */ trust(path: string, enabled: boolean): Promise<boolean>;
   /** 保存登录后的发现失败标记。 */ recordRefreshFailure(id: string, failed: boolean): void;
 }
@@ -69,9 +70,13 @@ export function useProviderDirectory(api: ProviderApi, scope: ProviderScope): Pr
   useEffect(() => {
     active.current = true;
     void read();
+    const off = api.onChange(() => {
+      if (active.current && !mutation.current) setRevision(current => current + 1);
+    });
     return () => {
       active.current = false;
       serial.current++;
+      off();
       void api.close(scope).catch(() => {});
     };
   }, [api, read, scope]);
@@ -141,12 +146,24 @@ export function useProviderDirectory(api: ProviderApi, scope: ProviderScope): Pr
     return ok;
   }
 
+  async function prefer(id: string, credentialId: number | null, label?: string) {
+    const ok = await change(() => api.prefer(scope, id, credentialId), () => {
+      setNotice({
+        text: credentialId === null
+          ? '已恢复按剩余额度自动选择账号。'
+          : `已将 ${label ?? `#${credentialId}`} 设为默认优先账号；限额耗尽时仍会自动回落至其他可用账号。`,
+      });
+      setRevision(current => current + 1);
+    }, { error: true, text: '切换默认优先账号失败，请稍后重试。' });
+    return ok;
+  }
+
   function trust(path: string, enabled: boolean) {
     return change(() => api.trust(scope, path, enabled), replace,
       { error: true, text: enabled ? '未能授权此插件。' : '未能撤销此插件的授权。' });
   }
 
-  return { catalog, reading, readFailed, revision, busy, notice, failedRefresh, setNotice, read, refresh, logout, trust, recordRefreshFailure };
+  return { catalog, reading, readFailed, revision, busy, notice, failedRefresh, setNotice, read, refresh, logout, prefer, trust, recordRefreshFailure };
 }
 
 /** 按当前页面读取实际存储目标的全部模型；同一作用域中保留最近结果以便刷新失败时展示。 */

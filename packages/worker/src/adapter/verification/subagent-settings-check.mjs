@@ -96,8 +96,22 @@ async function child(phase, root) {
   if (phase === 'write') {
     const initial = await request(read);
     await assert.rejects(request({ type: 'generate', description: '测试离线不调用模型', allowGeneration: true }), /未启用模型生成/);
-    assert.deepEqual(initial.models.map(m => `${m.provider}/${m.id}`).sort(), [first, second]);
+    assert.deepEqual(initial.models.filter(m => !m.roleOnly).map(m => `${m.provider}/${m.id}`).sort(), [first, second]);
     assert.equal(JSON.stringify(initial).includes('fixture-private-key'), false);
+    const { MODEL_ROLE_IDS } = await import('@oh-my-pi/pi-coding-agent/modes/view-model/overlays/model-browser');
+    assert.deepEqual(initial.roles.map(item => item.id), [...MODEL_ROLE_IDS, 'custom-review']);
+    const web = binding(initial, 'web').allowedModels[0];
+    assert.ok(initial.models.some(m => m.roleOnly && `${m.provider}/${m.id}` === web));
+    assert.equal(binding(await request(role('web', 'project', web)), 'web').project, web);
+    await request(role('web', 'project', null));
+    assert.equal(binding(initial, 'image').kindOnly, true);
+    assert.deepEqual(binding(initial, 'image').allowedModels, []);
+    await assert.rejects(request(role('image', 'global', first)), /可用模型/);
+    for (const id of ['hidden-review', 'unknown-role']) await assert.rejects(request(role(id, 'project', first)), /设置请求无效/);
+    for (const id of ['plan', 'custom-review']) {
+      assert.equal(binding(await request(role(id, 'project', first)), id).resolved, first);
+      await request(role(id, 'project', null));
+    }
     assert.equal(binding(initial, 'smol').source, 'default');
     assert.equal(agent(initial, 'task').source, 'bundled');
     await assert.rejects(request(create('project', '../escape', '坏输入')), /子代理标识/);
@@ -278,7 +292,8 @@ async function verify() {
         '---\nname: shared-agent\ndescription: 更近的定义\n---\n\n更近的项目提示\n'),
       Bun.write(join(outside, 'agents', 'outside-agent.md'),
         '---\nname: outside-agent\ndescription: 链接外部定义\n---\n\n不可修改\n'),
-      Bun.write(join(cwd, '.omp', 'config.yml'), Bun.YAML.stringify({ extensions: [plugin], task: { agentAdvisor: { task: 'off' } } })),
+      Bun.write(join(cwd, '.omp', 'config.yml'), Bun.YAML.stringify({ extensions: [plugin],
+        modelTags: { 'custom-review': { name: '复核' }, 'hidden-review': { hidden: true } }, task: { agentAdvisor: { task: 'off' } } })),
       Bun.write(join(plugin, 'agents', 'outside-plugin.md'), '---\nname: outside-plugin\ndescription: 不读取插件\n---\n\n插件提示\n'),
       Bun.write(join(outside, 'config.yml'), '# 不可修改\n'),
     ]);

@@ -1,9 +1,12 @@
 /** 会话导航保留主区节点，由已提交的布局恢复来源焦点。 */
 import { useCallback, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useWorkbench } from '../store';
 import { initialNavigation, isNarrowWorkspace, navigateWorkspace, workspaceLayout, type WorkspaceDrawer } from './navigation';
 
 /** 观察真正可用的正文宽度，不按窗口外框或侧栏状态猜测。 */
 export function useWorkspaceNavigation(initialDrawer: WorkspaceDrawer | undefined, initialExpanded: boolean, visible: boolean) {
+  const overviewOpen = useWorkbench(state => state.overviewOpen);
+  const setOverviewOpen = useWorkbench(state => state.setOverviewOpen);
   const [navigation, dispatch] = useReducer(navigateWorkspace, initialDrawer,
     drawer => initialNavigation(drawer, initialExpanded));
   const [narrow, setNarrow] = useState(true);
@@ -12,7 +15,14 @@ export function useWorkspaceNavigation(initialDrawer: WorkspaceDrawer | undefine
   const origin = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
   const focusDrawerOnNarrow = useRef(false);
-  const layout = workspaceLayout(navigation, narrow, visible);
+  const lastOverviewOpen = useRef(overviewOpen);
+  const layout = workspaceLayout(navigation, narrow, visible, overviewOpen);
+
+  useLayoutEffect(() => {
+    if (lastOverviewOpen.current === overviewOpen) return;
+    lastOverviewOpen.current = overviewOpen;
+    dispatch({ type: 'overview', open: overviewOpen });
+  }, [overviewOpen]);
 
   useLayoutEffect(() => {
     const element = root.current!;
@@ -39,7 +49,11 @@ export function useWorkspaceNavigation(initialDrawer: WorkspaceDrawer | undefine
     dispatch({ type: 'close', drawer });
   }, [navigation.drawer]);
   const expand = useCallback((drawer: WorkspaceDrawer, expanded: boolean) => dispatch({ type: 'expand', drawer, expanded }), []);
-  const showOverview = useCallback((open: boolean) => dispatch({ type: 'overview', open }), []);
+  const showOverview = useCallback((open: boolean) => {
+    lastOverviewOpen.current = open;
+    setOverviewOpen(open);
+    dispatch({ type: 'overview', open });
+  }, [setOverviewOpen]);
 
   useLayoutEffect(() => {
     if (!narrow || !focusDrawerOnNarrow.current) return;
@@ -56,7 +70,8 @@ export function useWorkspaceNavigation(initialDrawer: WorkspaceDrawer | undefine
     const token = caller?.dataset.subagentOpen;
     const original = caller?.isConnected ? caller : token
       ? root.current?.querySelector<HTMLElement>(`[data-subagent-open="${CSS.escape(token)}"]`) : undefined;
-    for (const target of [original, trigger.current, root.current?.querySelector<HTMLElement>('.stream-scroll')]) {
+    const toggle = document.querySelector<HTMLButtonElement>('[data-overview-toggle]');
+    for (const target of [original, trigger.current, toggle, root.current?.querySelector<HTMLElement>('.stream-scroll')]) {
       if (target?.getClientRects().length && !target.closest('[inert]')) {
         target.focus({ preventScroll: true });
         if (document.activeElement === target) break;

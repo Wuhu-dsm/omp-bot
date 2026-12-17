@@ -3,10 +3,9 @@ import type { LocalShellFact, LocalShellMode } from "./local-shell.ts";
 import type { ModelOptions, ModelSummary } from "./models.ts";
 import type { DelegationPreview, SubagentEvent, SubagentOrigin } from "./subagents.ts";
 import type { SessionJobsSummary, SessionServicesSummary } from "./jobs.ts";
-import type { ReadFacts } from "./read.ts";
-import type { ComputerActivity, ComputerPreferences } from "./computer.ts";
-import type { ToolPresentation } from "./specialized.ts";
+import type { ComputerPreferences } from "./computer.ts";
 import type { AnswerRow, TurnSettlement } from "./recording.ts";
+import type { TurnDiffSummary } from "./turn-diff.ts";
 
 export {
   DESKTOP_TURN,
@@ -14,6 +13,7 @@ export {
   type RecordedTurn,
   type TurnSettlement,
 } from "./recording.ts";
+export type { MessageEndPayload, ToolEventPayload, ToolImageRef, ToolSnapshot } from "./turn-payloads.ts";
 
 /** 协议版本号，用于宿主与 Worker 握手协商。 */
 export const PROTOCOL_VERSION = 1;
@@ -96,7 +96,7 @@ export interface HelloAckBody {
 export type WorkerCommandName =
   | "ping"
   | "providers.catalog" | "providers.detail" | "providers.refresh" | "providers.usage"
-  | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout"
+  | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout" | "providers.prefer"
   | "session.invalidate_models"
   | "session.init" | "session.set_computer"
   | "session.prompt" | "session.abort" | "session.get_state"
@@ -107,6 +107,7 @@ export type WorkerCommandName =
   | "session.inspect_job" | "session.cancel_job"
   | "session.list_services" | "session.stop_service"
   | "session.control_subagent"
+  | "session.clone_branch"
   | "runtime.sleep_if_idle"
   | "runtime.shutdown";
 
@@ -155,6 +156,28 @@ export type SessionPromptParams = ModelOptions & {
     /** 当前活动路径中要替换的用户条目。 */ editTarget: UserEntryTarget;
   }
 );
+
+/** 活会话非破坏性克隆分支参数（不中断当前运行，不修改原会话叶节点）。 */
+export interface SessionCloneBranchParams {
+  /** 来源轮首用户条目标识，或旧记录的助手条目标识。 */
+  anchorId: string;
+  /** 指定继承的桌面结算条目，同轮首可能有多条路径。 */
+  settlementId?: string;
+  /** 仅继承到本轮第几个问答（从零开始，不含审批）。 */
+  answerIndex?: number;
+  /** 新分支会话的初始标题。 */
+  title: string;
+}
+
+/** 活会话非破坏性克隆分支结果。 */
+export interface SessionCloneBranchResult {
+  /** 新分支会话唯一标识。 */
+  sessionId: string;
+  /** 新分支持久化 JSONL 绝对路径。 */
+  sessionPath: string;
+  /** 写入新分支的会话标题。 */
+  title: string;
+}
 
 /** 命令请求帧体。 */
 export interface RequestBody {
@@ -221,73 +244,15 @@ export type WorkerEventType =
   | "tool_end"
   | "turn_end"
   | "agent_end"
+  | "turn_diff"
   | "ui_cancelled"
   | "subagent"
   | "session_title"
   | "jobs_changed"
   | "services_changed"
+  | "cache_warming"
+  | "compaction"
   | "notice";
-
-/** 消息结束时的桌面展示内容。 */
-export interface MessageEndPayload {
-  /** 正文，不包含推理内容。 */
-  text: string;
-  /** SDK 报告的用量；没有计量时不填。 */
-  usage?: {
-    /** 输入词元数。 */
-    input: number;
-    /** 输出词元数。 */
-    output: number;
-    /** SDK 记录的本次模型请求耗时（毫秒），不含工具执行和等待审批。 */
-    durationMs?: number;
-    /** SDK 报告的美元费用。 */
-    cost?: number;
-  };
-  /** 已脱敏的失败原因。 */
-  error?: string;
-}
-
-/** 用于工具预览的只读文本快照。 */
-export interface ToolSnapshot {
-  /** 操作实际指向的文件路径。 */ path: string;
-  /** 读取时或改动后的内容。 */ text: string;
-  /** 改动前内容，新建文件为空字符串。 */ before?: string;
-  /** 单段读取的首行（从 1 开始）。 */ start?: number;
-  /** 单段读取的末行。 */ end?: number;
-}
-
-/** SDK 按内容寻址的图片快照，不包含工作区路径或图像字节。 */
-export interface ToolImageRef {
-  /** SDK Blob 引用。 */ ref: string;
-  /** 图片的实际媒体类型。 */ mimeType: string;
-}
-
-/** 工具进度或结束事件的桌面展示内容。 */
-export interface ToolEventPayload {
-  /** 与磁盘授权分离的当次读取事实。 */
-  read?: ReadFacts;
-  /** 用户未批准本次调用，工具没有执行。 */
-  denied?: true;
-  /** 当前可见的累计输出。 */
-  text?: string;
-  /** 相对于上一事件追加的输出。 */
-  delta?: string;
-  /** SDK 报告的实际退出码。 */
-  exitCode?: number;
-  /** 可获得的单文件操作快照。 */ snapshot?: ToolSnapshot;
-  /** 批量编辑中有完整前后版本且写入成功的各项，受单帧总量约束。 */ snapshots?: ToolSnapshot[];
-  /** 无完整文本快照时，SDK 确认的实际读取路径。 */
-  readPath?: string;
-  /** 无法定位文本行的原因；按实际读取时的限制解释历史记录。 */
-  rangeIssue?: "summary" | "unverified" | {
-    /** 当时允许保存的最大全文字节数。 */ limitBytes: number;
-  };
-  /** 生成工具按结果顺序返回的图片。 */ generatedImages?: ToolImageRef[];
-  /** 成功的 Eval 调用按 SDK 结果顺序返回的图片，仅供按需读取。 */ evalImages?: ToolImageRef[];
-  /** 读取时的图片。 */ image?: ToolImageRef;
-  /** 原生电脑调用和确认状态，仅替换本次调用。 */ computer?: ComputerActivity[];
-  /** 专用卡片的原生结果事实，与原始输出并存。 */ presentation?: ToolPresentation;
-}
 
 /** 实时事件帧体。 */
 export interface EventBody {
@@ -303,6 +268,8 @@ export interface EventBody {
   /** 仅 SDK 明示为真时才作为服务商摘要。 */ thinkingSummary?: boolean;
   /** SDK 从工具参数 i 分离的脱敏意图，不属于执行参数。 */ intent?: string;
   /** 工具调用唯一 ID（适用于 tool_* 事件）。 */ toolCallId?: string;
+  /** 嵌套调用（Eval tool.* / Bash 挂载 / prelude）所属外层父工具调用标识；前端归入父行内部，不计入主工具组计数。 */
+  parentToolCallId?: string;
   /** 工具名称（适用于 tool_* 事件）。 */ toolName?: string;
   /** tool_start 的工具入参，或对应事件的 MessageEndPayload / ToolEventPayload。 */ payload?: unknown;
   /** 工具执行是否报错（适用于 tool_end）。 */
@@ -311,12 +278,28 @@ export interface EventBody {
   /** 改发插话时保留的前半轮桌面记录标识。 */ partialSettlementId?: string;
   /** 整轮结束时的持久化锚点、计时和上下文窗口。 */
   settlement?: TurnSettlement;
+  /** 本轮全树全工具产生的最新净文件改动摘要（turn_diff）。 */
+  turnDiff?: TurnDiffSummary;
   /** 原生请求探测完成后的单模型能力修订（notice）。 */
   modelUpdate?: ModelSummary;
   /** 后台作业全树摘要全量快照（适用于 jobs_changed，按纪元和 seq 替换）。 */
   jobs?: SessionJobsSummary;
   /** 命名服务独立保活摘要全量快照（适用于 services_changed，按纪元和 seq 替换）。 */
   services?: SessionServicesSummary;
+  /** 流式上下文缓存保活状态（适用于 cache_warming，不写入持久化历史）。 */
+  cacheWarming?: {
+    /** 当前缓存保活阶段。 */
+    phase: "start" | "end";
+  };
+  /** 桥接或自动上下文压缩结果（适用于 compaction）。 */
+  compaction?: {
+    /** 压缩前词元估计值（仅在 SDK 明确上报时填充）。 */
+    tokensBefore?: number;
+    /** 压缩后词元估计值（仅在 SDK 明确上报时填充）。 */
+    tokensAfter?: number;
+    /** 脱敏后的压缩来源说明。 */
+    reason?: string;
+  };
   /** 会话标题（session_title）或附加提示文本（notice）。 */
   message?: string;
 }
@@ -367,12 +350,27 @@ export interface UiRequestBody {
   meta?: Record<string, unknown> & {
     /** 子代理交互的展示来源，答复仍按请求 ID 回源。 */ subagent?: SubagentOrigin;
     /** 审批中每项实际委派的脱敏预览。 */ delegation?: DelegationPreview;
+    /** 阻塞交互类别：工具审批、结构化提问或额度预留回退确认。 */
+    kind?: "approval" | "ask" | "usage_fallback";
+    /** 脱敏来源简述，供停驻卡顶部展示与定位。 */
+    sourceLabel?: string;
+    /** 额度预留回退确认详情（仅 kind === "usage_fallback" 时携带）。 */
+    usageFallback?: {
+      /** 触发原因说明。 */
+      reason: string;
+      /** 当前正在使用的模型。 */
+      currentModel: string;
+      /** 建议切换的备用模型。 */
+      fallbackModel: string;
+    };
     /** 是否请求本次操作批准。 */
     approval?: boolean;
     /** 审批所对应的工具。 */
     toolName?: string;
     /** 所属调用标识，并行执行时只停驻对应的活动。 */
     toolCallId?: string;
+    /** 嵌套调用（Eval 或 Bash 工具命令）发起审批时的外层调用标识。 */
+    parentToolCallId?: string;
     /** 与选项一一对应的有效授权范围。 */
     scopes?: readonly ("once" | "session" | "always" | "deny")[];
     /** 会话与长期选项旁展示的脱敏目标，不是授权凭据。 */

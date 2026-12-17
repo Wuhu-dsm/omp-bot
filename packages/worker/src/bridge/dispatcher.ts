@@ -9,6 +9,7 @@ import type {
   RuntimeSleepIfIdleParams,
   RuntimeSleepIfIdleResult,
   SessionCancelJobParams,
+  SessionCloneBranchParams,
   SessionInitParams,
   SessionInspectJobParams,
   SessionListJobsParams,
@@ -192,6 +193,7 @@ export class WorkerDispatcher {
       command === "session.list_services" ||
       command === "session.stop_service" ||
       command === "session.control_subagent" ||
+      command === "session.clone_branch" ||
       command === "session.abort" ||
       command === "runtime.sleep_if_idle" ||
       command === "runtime.shutdown" ||
@@ -280,6 +282,14 @@ export class WorkerDispatcher {
         case "session.control_subagent":
           data = isSubagentCommand(params) && await this.controller.controlSubagent(params);
           break;
+        case "session.clone_branch": {
+          const cloneParams = params as unknown as SessionCloneBranchParams;
+          if (!cloneParams || typeof cloneParams.anchorId !== "string" || typeof cloneParams.title !== "string") {
+            throw new Error("session.clone_branch 缺少有效的分支定位参数");
+          }
+          data = await this.controller.cloneBranch(cloneParams);
+          break;
+        }
         case "session.cancel_job": {
           const cancelParams = params as unknown as SessionCancelJobParams;
           if (!cancelParams?.ref) throw new Error("session.cancel_job 缺少作业引用 ref");

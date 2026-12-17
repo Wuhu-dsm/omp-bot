@@ -26,12 +26,14 @@ const portraits = [
 });
 
 /** 名称由相邻文本说明，头像仅用于快速辨认；设置和运行态共享画稿，不共享分配规则。 */
-export function AgentAvatar({ avatar, size = 24 }: {
+export function AgentAvatar({ avatar, size = 24, active = false }: {
   /** 实例分配或定义身份对应的序号。 */ avatar?: number;
   /** 显示尺寸。 */ size?: number;
+  /** 对应实例是否正在活跃运行，用于展示像素运行动效。 */ active?: boolean;
 }) {
   const paths = avatar === undefined ? undefined : portraits[avatar];
-  if (!paths) return <UserRound className="agent-avatar" aria-hidden="true" size={size} />;
-  return <svg className="agent-avatar" data-subagent-avatar={avatar} aria-hidden="true" width={size} height={size}
+  const running = active ? 'true' : undefined;
+  if (!paths) return <UserRound className="agent-avatar" data-avatar-running={running} aria-hidden="true" size={size} />;
+  return <svg className="agent-avatar" data-subagent-avatar={avatar} data-avatar-running={running} aria-hidden="true" width={size} height={size}
     viewBox="0 0 16 16" shapeRendering="crispEdges">{paths}</svg>;
 }

@@ -1,36 +1,23 @@
-diff --git a/dist/types/async/job-control.d.ts b/dist/types/async/job-control.d.ts
-index b3ff44f..12af39c 100644
---- a/dist/types/async/job-control.d.ts
-+++ b/dist/types/async/job-control.d.ts
-@@ -123,7 +123,12 @@ export type AgentKillScope = Pick<ToolSession, "agentRegistry" | "agentLifecycle
-  * restarts it, then cancel the job that runs it, if one still runs.
-  * `reason` goes to {@link cancelAgentRegistration}.
-  */
--export declare function stopAgentRun(scope: AgentKillScope, manager: AsyncJobManagerApi | undefined, id: string, reason: InterruptReason): Promise<CancelOutcome>;
-+export interface AgentStopTarget {
-+    generation: number;
-+    ownerId: string;
-+    jobId?: string;
-+}
-+export declare function stopAgentRun(scope: AgentKillScope, manager: AsyncJobManagerApi | undefined, id: string, reason: InterruptReason, target?: AgentStopTarget): Promise<CancelOutcome>;
- /**
-  * Kill an agent registration named by `id`: abort any in-flight turn, then
-  * release it from the lifecycle as an explicit kill (dispose the session and
 diff --git a/dist/types/task/host-policy.d.ts b/dist/types/task/host-policy.d.ts
 new file mode 100644
-index 0000000..890931c
+index 0000000..a14a5f1
 --- /dev/null
 +++ b/dist/types/task/host-policy.d.ts
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,17 @@
 +import type { Settings } from "../config/settings";
 +import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "../sdk";
++import type { ToolSession } from "../tools";
++import type { SubagentDispatchIdentity } from "./session-observer-registry";
 +import type { StructuredSubagentRequest } from "./structured-subagent";
++import type { SingleResult } from "./task-details";
 +import type { AgentDefinition } from "./types";
 +
 +export interface SubagentHostPolicy {
 +    prepare(request: StructuredSubagentRequest, agent: AgentDefinition): AgentDefinition;
 +    configure(options: CreateAgentSessionOptions, settings: Settings): void;
 +    bind(result: CreateAgentSessionResult, options: CreateAgentSessionOptions, id: string, signal: AbortSignal): Promise<void>;
++    run?<T extends { result: SingleResult }>(request: StructuredSubagentRequest, execute: (observation: SubagentDispatchIdentity, reserved: (id: string, agent: string) => void) => Promise<T>): Promise<T>;
++    outcome?(session: ToolSession, observation: SubagentDispatchIdentity, parentToolCallId: string | undefined, result: SingleResult | undefined, fallback: { id?: string; agent?: string; index?: number; error?: unknown; aborted?: boolean }): void;
 +}
 +export declare const subagentHosts: WeakMap<object, SubagentHostPolicy>;
 +export declare const subagentHostSettings: WeakSet<Settings>;
@@ -48,7 +35,7 @@ index 0355b65..ee98573 100644
   * Task tool - Delegate tasks to specialized agents.
   *
 diff --git a/package.json b/package.json
-index 1c81982..cf57088 100644
+index 72435f7..ae1e4f3 100644
 --- a/package.json
 +++ b/package.json
 @@ -209,6 +209,13 @@
@@ -65,91 +52,156 @@ index 1c81982..cf57088 100644
  		"./exec/*": {
  			"types": "./dist/types/exec/*.d.ts",
  			"import": "./src/exec/*.ts"
-diff --git a/src/async/job-control.ts b/src/async/job-control.ts
-index 179a91b..6eb80bd 100644
---- a/src/async/job-control.ts
-+++ b/src/async/job-control.ts
-@@ -17,6 +17,7 @@ import {
- } from "./job-manager";
- 
- import { renderStructuredJson, structuredStatusLabel, taskAgentHandles } from "../session/async-job-delivery";
-+import type { AgentRef } from "../registry/agent-registry";
- import { AGENT_KILL_LABEL, type InterruptReason } from "../session/messages";
- import type { StructuredSubagentOutput } from "../task/task-details";
- import { parseConfiguredThinkingLevel } from "../thinking/levels";
-@@ -673,6 +674,14 @@ export function agentRunOf(job: AsyncJob): string | undefined {
- /** What killing an agent registration reaches: the registry it lives in and the lifecycle that releases it. */
- export type AgentKillScope = Pick<ToolSession, "agentRegistry" | "agentLifecycle">;
- 
-+/** Optional identity fence for an external operator stopping a particular observed run. */
-+export interface AgentStopTarget {
-+	generation: number;
-+	ownerId: string;
-+	/** A workpool batch job uses the pool's id scheme rather than agentRunOf. */
-+	jobId?: string;
-+}
-+
- /**
-  * Stop agent `id` for good on its parent's behalf, as cancelling its task job
-  * does (see {@link executeCancel}): kill its registration so no queued message
-@@ -684,12 +693,25 @@ export async function stopAgentRun(
- 	manager: AsyncJobManagerApi | undefined,
- 	id: string,
- 	reason: InterruptReason,
-+	target?: AgentStopTarget,
- ): Promise<CancelOutcome> {
--	const outcome = await cancelAgentRegistration(scope, scope.agentRegistry?.get(id)?.parentId, id, reason);
-+	const ref = scope.agentRegistry?.get(id);
-+	if (target && (ref?.generation !== target.generation || ref.parentId !== target.ownerId)) {
-+		return { id, status: "not_found", message: `Agent ${id} is no longer the selected run.` };
-+	}
-+	const jobs = target && (manager?.getRunningJobs() ?? []).filter(job =>
-+		agentRunOf(job) === id || (job.type === "task" && job.id === target.jobId && job.agentId === id));
-+	if (target && jobs && jobs.some(job => job.ownerId !== target.ownerId)) {
-+		return { id, status: "not_found", message: `Agent ${id} is not owned by ${target.ownerId}.` };
-+	}
-+	const registration = cancelAgentRegistration(scope, ref?.parentId, id, reason, ref);
-+	const priorOutcome = target ? undefined : await registration;
- 	let cancelledJob = false;
--	for (const job of manager?.getRunningJobs() ?? []) {
--		if (agentRunOf(job) === id && manager?.cancel(job.id, { ownerId: job.ownerId })) cancelledJob = true;
-+	for (const job of jobs ?? (manager?.getRunningJobs() ?? []).filter(job => agentRunOf(job) === id)) {
-+		if (manager?.getJob(job.id)?.generation === job.generation &&
-+			manager?.cancel(job.id, { ownerId: target?.ownerId ?? job.ownerId })) cancelledJob = true;
- 	}
-+	const outcome = priorOutcome ?? await registration;
- 	if (outcome.status === "cancelled" || !cancelledJob) return outcome;
- 	return { id, status: "cancelled", message: `Cancelled the job running agent ${id}.` };
+diff --git a/src/daemon/client.ts b/src/daemon/client.ts
+index 049b19f..0ba69ec 100644
+--- a/src/daemon/client.ts
++++ b/src/daemon/client.ts
+@@ -352,6 +352,7 @@ function requestTimeoutMs(operation: DaemonOp): number {
+ 			return MODULE_OPEN_TIMEOUT_MS;
+ 		case "wait":
+ 		case "stop":
++		case "stop-leased-proc":
+ 			return operation.timeoutMs + TIMEOUT_SLACK_MS;
+ 		case "logs":
+ 			return operation.follow ? operation.timeoutMs + TIMEOUT_SLACK_MS : DEFAULT_REQUEST_TIMEOUT_MS;
+diff --git a/src/daemon/protocol.ts b/src/daemon/protocol.ts
+index f99b7fc..9eccc97 100644
+--- a/src/daemon/protocol.ts
++++ b/src/daemon/protocol.ts
+@@ -72,6 +72,8 @@ export interface DaemonWelcome {
+ 	daemon: { pid: number; build: string; startedAt: number };
+ 	/** Module kind -> module protocol version. */
+ 	caps: Record<string, number>;
++	/** 该守护支持按连接租约及确认范围原子停止。 */
++	stopLeasedProc?: true;
  }
-@@ -710,10 +732,11 @@ export async function cancelAgentRegistration(
- 	ownerId: string | undefined,
- 	id: string,
- 	reason: InterruptReason,
-+	expected?: AgentRef,
- ): Promise<CancelOutcome> {
- 	const registry = session.agentRegistry;
- 	const ref = registry?.get(id);
--	if (ref?.kind !== "sub") {
-+	if (ref?.kind !== "sub" || (expected !== undefined && expected !== ref)) {
- 		return { id, status: "not_found", message: `Background job not found: ${id}` };
+ 
+ /** Find-or-start request. `(kind, scope, key)` is the identity; concurrent opens converge on one unit. */
+@@ -119,6 +121,14 @@ export type DaemonOp =
+ 	| ({ op: "open" } & OpenRequest)
+ 	| { op: "release"; lease: string }
+ 	| { op: "stop"; unit: UnitRef; timeoutMs: number; generation?: string }
++	| {
++		op: "stop-leased-proc";
++		unit: string;
++		generation: string;
++		lease: string;
++		leases: number;
++		timeoutMs: number;
++	  }
+ 	/** Remove an adopted `proc` unit from the board without signalling its process. */
+ 	| { op: "detach"; unit: UnitRef }
+ 	| { op: "restart"; unit: UnitRef }
+@@ -183,6 +193,7 @@ export interface DaemonResults {
+ 	open: OpenResult;
+ 	release: Record<string, never>;
+ 	stop: { unit: UnitSnapshot };
++	"stop-leased-proc": { outcome: "stopped" | "changed" | "failed" };
+ 	/** The removed unit's last snapshot, not a process exit. */
+ 	detach: { unit: UnitSnapshot };
+ 	restart: { unit: UnitSnapshot };
+@@ -277,6 +288,8 @@ export interface DaemonCompletionUnregisterOptions {
+  */
+ export interface DaemonClient {
+ 	readonly welcome: DaemonWelcome;
++	/** 该连接仍在线；只读，不触发重连。 */
++	readonly connected: boolean;
+ 	request<O extends DaemonOp>(operation: O, signal?: AbortSignal): Promise<DaemonResult<O["op"]>>;
+ 	/** Find-or-start; the returned lease dies with this client's connection. */
+ 	open(request: OpenRequest, signal?: AbortSignal): Promise<OpenResult>;
+diff --git a/src/daemon/server.ts b/src/daemon/server.ts
+index 8010d69..160d728 100644
+--- a/src/daemon/server.ts
++++ b/src/daemon/server.ts
+@@ -307,6 +307,7 @@ class Daemon {
+ 					v: DAEMON_PROTOCOL_VERSION,
+ 					daemon: { pid: process.pid, build: daemonBuildId(), startedAt: this.#startedAt },
+ 					caps: this.#units.caps(),
++					stopLeasedProc: true,
+ 				};
+ 				state.connection.send(JSON.stringify(welcome));
+ 			} catch (error) {
+@@ -388,6 +389,8 @@ class Daemon {
+ 				return units.release(state, request.lease);
+ 			case "stop":
+ 				return units.stop(request);
++			case "stop-leased-proc":
++				return units.stopLeasedProc(state, request);
+ 			case "detach":
+ 				return units.detach(request);
+ 			case "restart":
+diff --git a/src/daemon/units.ts b/src/daemon/units.ts
+index 05bf641..804f211 100644
+--- a/src/daemon/units.ts
++++ b/src/daemon/units.ts
+@@ -700,6 +700,24 @@ export class UnitTable {
+ 		return { unit: copySnapshot(entry.snapshot) };
  	}
- 	if (id === ownerId) {
-@@ -728,10 +751,12 @@ export async function cancelAgentRegistration(
- 			await ref.session.abort({ reason });
+ 
++	/** 以本连接租约、实时影响和实际代次授权，而非按名称或 PID 寻址。 */
++	async stopLeasedProc(connection: UnitConnection, op: Op<"stop-leased-proc">): Promise<DaemonResults["stop-leased-proc"]> {
++		const entry = this.#leases.get(op.lease)?.entry;
++		if (!entry || entry.snapshot.kind !== "proc" || entry.snapshot.scope.kind !== "project") return { outcome: "changed" };
++		let accepted = false;
++		await this.#stopEntry(entry, op.timeoutMs, "stopped", false, () => {
++			const lease = this.#leases.get(op.lease), unit = entry.snapshot;
++			accepted = lease?.entry === entry && lease.connection === connection &&
++				unit.id === op.unit && unit.generation === op.generation &&
++				unit.policy.hold === "leases" && unit.leases === op.leases &&
++				!isTerminal(unit.state) && unit.state !== "stopping";
++			return accepted;
++		});
++		const unit = entry.snapshot;
++		if (!accepted || unit.generation !== op.generation) return { outcome: "changed" };
++		return { outcome: unit.state === "exited" && unit.exitReason === "stopped" ? "stopped" : "failed" };
++	}
++
+ 	detach(operation: Op<"detach">): DaemonResults["detach"] {
+ 		const entry = this.#resolve(operation.unit);
+ 		if (!entry.snapshot.adopted) throw new Error(`Unit ${entry.snapshot.key} is not an adopted process`);
+@@ -2314,7 +2332,14 @@ export class UnitTable {
+ 		for (const entry of terminal.slice(MAX_TERMINAL_UNITS_PER_SCOPE)) this.#removeEntry(entry);
+ 	}
+ 
+-	async #stopEntry(entry: UnitEntry, timeoutMs: number, reason: string, flush = false): Promise<void> {
++	async #stopEntry(
++		entry: UnitEntry, timeoutMs: number, reason: string, flush = false, guard?: () => boolean,
++	): Promise<void> {
++		// 条件停止必须在全部异步复核之后、改变任何状态之前核对。
++		if (guard) {
++			await this.#refreshDetached(entry);
++			if (!guard()) return;
++		}
+ 		clearTimeout(entry.idleTimer);
+ 		entry.idleTimer = undefined;
+ 		entry.snapshot.idleAt = undefined;
+@@ -2346,7 +2371,7 @@ export class UnitTable {
+ 			this.#removeEntry(entry);
+ 			return;
  		}
- 		if (lifecycle) {
--			await lifecycle.release(id, undefined, { tombstone: true });
--		} else {
-+			if (!await lifecycle.release(id, ref, { tombstone: true }) && registry?.get(id) !== ref) {
-+				return { id, status: "already_completed", message: `Agent ${id} already left this run.` };
-+			}
-+		} else if (registry?.get(id) === ref) {
- 			await ref.session?.dispose();
--			registry?.unregister(id);
-+			registry.unregister(id, ref);
- 		}
- 	} catch (error) {
- 		return {
+-		await this.#refreshDetached(entry);
++		if (!guard) await this.#refreshDetached(entry);
+ 		if (entry.removedByDetach || isTerminal(entry.snapshot.state)) return;
+ 		runtime.stopRequested = true;
+ 		runtime.stopReason = reason;
+diff --git a/src/discovery/helpers.ts b/src/discovery/helpers.ts
+index a8a9e29..7845519 100644
+--- a/src/discovery/helpers.ts
++++ b/src/discovery/helpers.ts
+@@ -326,8 +326,11 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
+ 		spawns = parseArrayOrCSV(frontmatter.spawns);
+ 	}
+ 
+-	// Backward compat: infer spawns: "*" when tools includes "task"
+-	if (spawns === undefined && tools?.includes("task")) {
++	if (Array.isArray(spawns)) spawns = spawns.map(s => s.trim()).filter(Boolean);
++	// Explicit empty or invalid declarations deny spawning; only absence uses the legacy default.
++	if (spawns === undefined && Object.hasOwn(frontmatter, "spawns")) {
++		spawns = [];
++	} else if (spawns === undefined && tools?.includes("task")) {
+ 		spawns = "*";
+ 	}
+ 
 diff --git a/src/eval/agent-bridge.ts b/src/eval/agent-bridge.ts
 index f68ed28..b0397c4 100644
 --- a/src/eval/agent-bridge.ts
@@ -216,10 +268,10 @@ index 64ad86d..cbeffed 100644
  				id,
  				label: sanitizeText(label),
 diff --git a/src/extensibility/extensions/wrapper.ts b/src/extensibility/extensions/wrapper.ts
-index 349ae95..574b1c6 100644
+index ea9ef7c..c4e2703 100644
 --- a/src/extensibility/extensions/wrapper.ts
 +++ b/src/extensibility/extensions/wrapper.ts
-@@ -26,6 +26,7 @@ import {
+@@ -27,6 +27,7 @@ import {
  	truncateForPrompt,
  } from "../../tools/approval";
  import { getApprovalGrants } from "../../tools/approval-cache";
@@ -227,7 +279,7 @@ index 349ae95..574b1c6 100644
  import { withToolApprovalScope } from "../../tools/approval-scope";
  import { defaultLoadModeForToolName } from "../../tools/essential-tools";
  import { withFileMutationSession } from "../../tools/file-write-fallback";
-@@ -333,7 +334,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -349,7 +350,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
  		// `always-ask-cached` grants for this conversation, shared by the pre-check, the full gate,
  		// and the record after an approval.
  		const approvalGrants =
@@ -236,244 +288,57 @@ index 349ae95..574b1c6 100644
  				? getApprovalGrants(approvalSettings?.getAgentDir(), this.runner.sessionId)
  				: undefined;
  		const restrictions = approvalRestrictions(approvalSettings, this.runner.cwd);
-diff --git a/src/daemon/client.ts b/src/daemon/client.ts
---- a/src/daemon/client.ts
-+++ b/src/daemon/client.ts
-@@ -342,5 +342,6 @@ function requestTimeoutMs(operation: DaemonOp): number {
- 			return MODULE_OPEN_TIMEOUT_MS;
- 		case "wait":
- 		case "stop":
-+		case "stop-leased-proc":
- 			return operation.timeoutMs + TIMEOUT_SLACK_MS;
- 		case "logs":
-diff --git a/src/daemon/protocol.ts b/src/daemon/protocol.ts
---- a/src/daemon/protocol.ts
-+++ b/src/daemon/protocol.ts
-@@ -63,4 +63,6 @@ export interface DaemonWelcome {
- 	daemon: { pid: number; build: string; startedAt: number };
- 	/** Module kind -> module protocol version. */
- 	caps: Record<string, number>;
-+	/** 该守护支持按连接租约及确认范围原子停止。 */
-+	stopLeasedProc?: true;
- }
-@@ -110,5 +112,13 @@ export type DaemonOp =
- 	| ({ op: "open" } & OpenRequest)
- 	| { op: "release"; lease: string }
- 	| { op: "stop"; unit: UnitRef; timeoutMs: number; generation?: string }
-+	| {
-+		op: "stop-leased-proc";
-+		unit: string;
-+		generation: string;
-+		lease: string;
-+		leases: number;
-+		timeoutMs: number;
-+	  }
- 	/** Remove an adopted `proc` unit from the board without signalling its process. */
- 	| { op: "detach"; unit: UnitRef }
-@@ -174,5 +184,6 @@ export interface DaemonResults {
- 	open: OpenResult;
- 	release: Record<string, never>;
- 	stop: { unit: UnitSnapshot };
-+	"stop-leased-proc": { outcome: "stopped" | "changed" | "failed" };
- 	/** The removed unit's last snapshot, not a process exit. */
- 	detach: { unit: UnitSnapshot };
-@@ -268,4 +279,6 @@ export interface DaemonCompletionUnregisterOptions {
-  */
- export interface DaemonClient {
- 	readonly welcome: DaemonWelcome;
-+	/** 该连接仍在线；只读，不触发重连。 */
-+	readonly connected: boolean;
- 	request<O extends DaemonOp>(operation: O, signal?: AbortSignal): Promise<DaemonResult<O["op"]>>;
-diff --git a/src/daemon/server.ts b/src/daemon/server.ts
---- a/src/daemon/server.ts
-+++ b/src/daemon/server.ts
-@@ -298,5 +298,6 @@
- 					v: DAEMON_PROTOCOL_VERSION,
- 					daemon: { pid: process.pid, build: daemonBuildId(), startedAt: this.#startedAt },
- 					caps: this.#units.caps(),
-+					stopLeasedProc: true,
- 				};
- 				state.connection.send(JSON.stringify(welcome));
-@@ -375,5 +376,7 @@
- 				return units.release(state, request.lease);
- 			case "stop":
- 				return units.stop(request);
-+			case "stop-leased-proc":
-+				return units.stopLeasedProc(state, request);
- 			case "detach":
- 				return units.detach(request);
-diff --git a/src/daemon/units.ts b/src/daemon/units.ts
---- a/src/daemon/units.ts
-+++ b/src/daemon/units.ts
-@@ -696,5 +696,23 @@ export class UnitTable {
- 		}
- 		return { unit: copySnapshot(entry.snapshot) };
- 	}
- 
-+	/** 以本连接租约、实时影响和实际代次授权，而非按名称或 PID 寻址。 */
-+	async stopLeasedProc(connection: UnitConnection, op: Op<"stop-leased-proc">): Promise<DaemonResults["stop-leased-proc"]> {
-+		const entry = this.#leases.get(op.lease)?.entry;
-+		if (!entry || entry.snapshot.kind !== "proc" || entry.snapshot.scope.kind !== "project") return { outcome: "changed" };
-+		let accepted = false;
-+		await this.#stopEntry(entry, op.timeoutMs, "stopped", false, () => {
-+			const lease = this.#leases.get(op.lease), unit = entry.snapshot;
-+			accepted = lease?.entry === entry && lease.connection === connection &&
-+				unit.id === op.unit && unit.generation === op.generation &&
-+				unit.policy.hold === "leases" && unit.leases === op.leases &&
-+				!isTerminal(unit.state) && unit.state !== "stopping";
-+			return accepted;
-+		});
-+		const unit = entry.snapshot;
-+		if (!accepted || unit.generation !== op.generation) return { outcome: "changed" };
-+		return { outcome: unit.state === "exited" && unit.exitReason === "stopped" ? "stopped" : "failed" };
-+	}
-+
- 	detach(operation: Op<"detach">): DaemonResults["detach"] {
-@@ -2312,6 +2330,13 @@ export class UnitTable {
- 	}
- 
--	async #stopEntry(entry: UnitEntry, timeoutMs: number, reason: string, flush = false): Promise<void> {
-+	async #stopEntry(
-+		entry: UnitEntry, timeoutMs: number, reason: string, flush = false, guard?: () => boolean,
-+	): Promise<void> {
-+		// 条件停止必须在全部异步复核之后、改变任何状态之前核对。
-+		if (guard) {
-+			await this.#refreshDetached(entry);
-+			if (!guard()) return;
-+		}
- 		clearTimeout(entry.idleTimer);
- 		entry.idleTimer = undefined;
- 		entry.snapshot.idleAt = undefined;
-@@ -2343,6 +2368,6 @@ export class UnitTable {
- 			this.#removeEntry(entry);
- 			return;
- 		}
--		await this.#refreshDetached(entry);
-+		if (!guard) await this.#refreshDetached(entry);
- 		if (entry.removedByDetach || isTerminal(entry.snapshot.state)) return;
- 		runtime.stopRequested = true;
 diff --git a/src/launch/services.ts b/src/launch/services.ts
+index e39fb87..551bf68 100644
 --- a/src/launch/services.ts
 +++ b/src/launch/services.ts
-@@ -16,6 +16,7 @@ import {
- 	type DaemonResult,
- 	type ProcSpec,
- 	projectScope,
-+	scopeKey, type OpenRequest, type OpenResult,
- 	type UnitPolicy,
- 	type UnitScope,
- 	type UnitSnapshot,
-@@ -176,6 +177,89 @@ function notifyListeners(session: ToolSession): void {
+@@ -10,6 +10,8 @@ import { canonicalProjectDir, DaemonTimeoutError, daemonClient } from "../daemon
+ import { daemonDir, unitLogDir } from "../daemon/paths";
+ import {
+ 	DAEMON_OUTPUT_PATTERN_FLAGS,
++	type OpenRequest,
++	type OpenResult,
+ 	type DaemonClient,
+ 	type DaemonLogs,
+ 	type DaemonOp,
+@@ -176,6 +178,14 @@ function notifyListeners(session: ToolSession): void {
  	for (const listener of serviceState(session).listeners) listener();
  }
  
-+const monitors = new WeakMap<object, SessionServiceLeases>(), monitor = (s: ToolSession) => monitors.get(s.getAgentSession?.() ?? s);
-+const slot = (u: OpenRequest) => `${scopeKey(u.scope)}:${u.key}`;
-+const held = (u: UnitSnapshot) => u.policy.hold === "leases" && (!TERMINAL_STATES[u.state] || u.exitReason === "restarting");
-+/** 宿主按会话显式订阅。只保存本连接取得的租约，不从项目总数猜测所有者。 */
-+export class SessionServiceLeases {
-+	#leases = new Map<string, { ref: OpenRequest; id?: string; lease?: string; unknown?: boolean }>();
-+	#starting = 0; frozen = false; #off?: () => void; #drained?: PromiseWithResolvers<void>;
-+	#client?: DaemonClient;
-+	constructor(session: object, private changed: () => void) { monitors.set(session, this); }
-+	/** 仅认同一真实会话对象，不从 owner 或项目总数推断租约。 */
-+	static forSession(session: object): SessionServiceLeases | undefined { return monitors.get(session); }
-+	snapshot() { return { known: !this.#leases.values().some(v => v.unknown), starting: this.#starting, heldLeases: this.#leases.size }; }
-+	/** 绑定展示时的真实租约，续租、冻结或替换后不能复用旧确认。 */
-+	stopCapability(
-+		unit: UnitSnapshot, daemon: DaemonClient["welcome"]["daemon"],
-+	): ((signal: AbortSignal) => Promise<DaemonResult<"stop-leased-proc">>) | undefined {
-+		const client = this.#client, key = slot(unit), row = this.#leases.get(key), lease = row?.lease;
-+		if (!client?.connected || !client.welcome.stopLeasedProc ||
-+			client.welcome.daemon.pid !== daemon.pid || client.welcome.daemon.startedAt !== daemon.startedAt ||
-+			this.frozen || !lease || row?.unknown || row?.id !== unit.id || row.ref.label !== unit.label ||
-+			!held(unit) || unit.leases < 1 || unit.state === "stopping") return;
-+		const { id, generation, leases } = unit;
-+		return async signal => {
-+			const current = this.#leases.get(key);
-+			if (this.frozen || !client.connected || current?.lease !== lease || current.unknown) return { outcome: "changed" };
-+			return client.request({ op: "stop-leased-proc", unit: id, generation, leases, lease, timeoutMs: 5_000 }, signal);
-+		};
-+	}
-+	start() {
-+		if (this.frozen) throw new ToolError("Service starts are frozen");
-+		this.#starting++; this.changed();
-+		return { [Symbol.dispose]: () => { if (!--this.#starting) this.#drained?.resolve(); this.changed(); } };
-+	}
-+	async open(session: ToolSession, op: OpenRequest, signal?: AbortSignal): Promise<OpenResult> {
-+		const client = this.#client = await untilAborted(signal, daemonClient); subscribe(session, client);
-+		this.#off ??= client.onUnit(({ unit, removed }) => {
-+			if (unit.kind !== SERVICE_KIND || this.#leases.get(slot(unit))?.id !== unit.id) return;
-+			if (removed) { this.#leases.delete(slot(unit)); this.changed(); }
-+			else if (!held(unit)) void this.refresh();
-+		});
-+		if (op.lease === false) return client.open(op, signal);
-+		const { kind, scope, key, owner } = op, ref = { kind, scope, key, owner, label: `${key} · ${crypto.randomUUID()}`, awaitReady: false };
-+		try {
-+			const result = await client.open({ ...op, label: ref.label }, signal);
-+			if (result.lease && held(result.unit)) this.#leases.set(slot(op), { ref, id: result.unit.id, lease: result.lease });
-+			else if (result.lease) await client.release(result.lease);
-+			return result;
-+		} catch (error) {
-+			if (error instanceof DaemonTimeoutError || (error instanceof Error && error.message === "Daemon connection closed"))
-+				this.#leases.set(slot(op), { ref, unknown: true });
-+			throw error;
-+		} finally { await this.refresh(); }
-+	}
-+	async refresh(reconnect = false) {
-+		await Promise.all(Array.from(this.#leases, async ([key, row]) => {
-+			if (reconnect) { row.lease = undefined; row.unknown = true; this.changed(); }
-+			try {
-+				const client = await daemonClient();
-+				const { unit } = await client.request({ op: "describe", unit: row.ref }).catch(async error => {
-+					if (row.id) throw error;
-+					return { unit: (await client.request({ op: "list", kind: SERVICE_KIND, scope: row.ref.scope })).units.find(u => u.key === row.ref.key) };
-+				});
-+				if (this.#leases.get(key) !== row) return;
-+				if (!unit || !held(unit) || unit.label !== row.ref.label || (row.id && row.id !== unit.id)) {
-+					if (row.lease) await client.release(row.lease);
-+					if (this.#leases.get(key) === row) this.#leases.delete(key);
-+				} else if (!row.lease) {
-+					row.id = unit.id; const next = await client.open(row.ref);
-+					if (!row.lease && next.unit.id === row.id && this.#leases.get(key) === row && held(next.unit)) row.lease = next.lease;
-+					else if (next.lease) await client.release(next.lease);
-+				}
-+				row.unknown = !row.lease;
-+			} catch { row.unknown = true; }
-+			this.changed();
-+		}));
-+	}
-+	async releaseSessionServiceLeases() {
-+		this.frozen = true;
-+		if (this.#starting) await (this.#drained ??= Promise.withResolvers<void>()).promise;
-+		this.#off?.(); const rows = [...this.#leases.values()]; this.#leases.clear(); this.changed();
-+		await Promise.all(rows.map(async row => { if (row.lease) await (await daemonClient()).release(row.lease); }));
-+	}
++export interface ServiceLeaseHook {
++	onReconnect(): void;
++	start(): Disposable;
++	open(session: ToolSession, op: OpenRequest, signal: AbortSignal | undefined, subscribe: (client: DaemonClient) => void): Promise<OpenResult>;
 +}
++export const serviceLeaseHooks = new WeakMap<object, ServiceLeaseHook>();
++const leaseHook = (s: ToolSession) => serviceLeaseHooks.get(s.getAgentSession?.() ?? s);
++
  function subscribe(session: ToolSession, client: DaemonClient): void {
  	const owner = serviceOwner(session);
  	if (!owner) return;
-@@ -207,6 +291,7 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
+@@ -207,6 +217,8 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
  	});
  	// Leases died with the old connection: retake them before the units' idle grace runs out.
  	const unsubscribeReconnect = client.onReconnect(() => {
-+		if (monitor(session)) return void monitor(session)!.refresh(true);
++		const hook = leaseHook(session);
++		if (hook) return void hook.onReconnect();
  		for (const [key, service] of serviceState(session).owned) {
  			if (!service.leased) continue;
  			client
-@@ -273,6 +358,7 @@ async function request<O extends DaemonOp>(
+@@ -273,6 +285,8 @@ async function request<O extends DaemonOp>(
  	operation: O,
  	signal?: AbortSignal,
  ): Promise<DaemonResult<O["op"]>> {
-+	if (operation.op === "open" && monitor(session)) return monitor(session)!.open(session, operation, signal) as Promise<DaemonResult<O["op"]>>;
++	const hook = operation.op === "open" ? leaseHook(session) : undefined;
++	if (hook) return hook.open(session, operation, signal, client => subscribe(session, client)) as Promise<DaemonResult<O["op"]>>;
  	// The first connect (and daemon spawn) is shared: a caller's abort leaves it running for the others.
  	const client = await untilAborted(signal, daemonClient);
  	subscribe(session, client);
-@@ -434,6 +520,7 @@ export async function startService(
+@@ -434,6 +448,7 @@ export async function startService(
  		}
  	}
  	if (params.notify) compileNotifyPattern(params.notify);
-+	using start = monitor(session)?.start();
++	using _start = leaseHook(session)?.start();
  	const scope = await sessionScope(session);
  	const shell = session.settings.getShellConfig();
  	// The service is a shell process: the bash tool's shell, with omp's utilities and the mounts
@@ -488,10 +353,10 @@ index a0c1d56..667026a 100644
 -{% if externalHost %}Need a shell child's result before your final answer? `wait` now; it will not keep the run open.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 +{% if externalHost %}Check the shell receipt: results auto-deliver for jobs that keep the run open. For observe-only children (including jobs without a finite timeout), `wait` before your final answer if you need the result.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 diff --git a/src/sdk.ts b/src/sdk.ts
-index 8252d48..42669e9 100644
+index bf1c37c..864a28c 100644
 --- a/src/sdk.ts
 +++ b/src/sdk.ts
-@@ -1028,6 +1028,8 @@ export interface CreateAgentSessionOptions {
+@@ -1050,6 +1050,8 @@ export interface CreateAgentSessionOptions {
  	mountedToolNames?: string[];
  	/** Limit the session to explicitly supplied tool names, without discovered extras. */
  	restrictToolNames?: boolean;
@@ -500,7 +365,7 @@ index 8252d48..42669e9 100644
  	/**
  	 * Permit only caller-supplied SDK custom tools inside a restricted session.
  	 * They must still be named in {@link toolNames}; discovered extensions, MCP,
-@@ -2410,6 +2412,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2460,6 +2462,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			TaskTool.discoverAgents({
  				cwd: options.sessionManager?.getCwd() ?? cwd,
  				effectiveExtensionRoots: buildSessionExtensionRoots,
@@ -509,7 +374,7 @@ index 8252d48..42669e9 100644
  			}),
  		);
  		taskAgents.catch(() => {});
-@@ -3178,33 +3182,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3233,33 +3237,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// oxlint-disable-next-line prefer-const -- captured by getEvalPreludes before assignment
  		let mcpNamespaces: MCPEvalNamespaceCatalog | undefined;
  		let initialEvalBoundToolNames: readonly string[] = [];
@@ -551,6 +416,21 @@ index 8252d48..42669e9 100644
  				dsmPrelude ??= createDsmPrelude(toolSession);
  				builtins.push(dsmPrelude);
  			}
+diff --git a/src/task/discovery-cache.ts b/src/task/discovery-cache.ts
+index 02f2d29..49d2bd4 100644
+--- a/src/task/discovery-cache.ts
++++ b/src/task/discovery-cache.ts
+@@ -11,8 +11,8 @@ import type { AgentSource } from "./task-details";
+ import type { AgentDefinition } from "./types";
+ 
+ // Release changes also invalidate parser output and tool-name normalization. Bump the
+-// revision whenever the parser gains a field (2: `memory`, 3: `skills`, 4: `mcp`), so a same-version cache reparses.
+-const CACHE_VERSION = `${packageJson.version}:4`;
++// revision when parsed fields change (5: preserve explicit empty `spawns`), so old snapshots reparse.
++const CACHE_VERSION = `${packageJson.version}:5`;
+ const READ_FLAGS = constants.O_RDONLY | constants.O_NONBLOCK;
+ 
+ interface CachedAgent {
 diff --git a/src/task/discovery.ts b/src/task/discovery.ts
 index 444e1b0..421c34d 100644
 --- a/src/task/discovery.ts
@@ -578,7 +458,7 @@ index 444e1b0..421c34d 100644
  
  	const project = findAllNearestProjectConfigDirs("agents", resolvedCwd)[0];
 diff --git a/src/task/executor.ts b/src/task/executor.ts
-index 7ae6708..1ac369f 100644
+index b03e7ec..c1b20ba 100644
 --- a/src/task/executor.ts
 +++ b/src/task/executor.ts
 @@ -218,6 +218,8 @@ import {
@@ -598,7 +478,7 @@ index 7ae6708..1ac369f 100644
  	/**
  	 * Spawn runs as a detached background job (parent turn not blocked on it).
  	 * Rides the subagent lifecycle/progress payloads so HUD-style surfaces can
-@@ -3559,6 +3562,7 @@ interface FinalizeRunArgs {
+@@ -3564,6 +3567,7 @@ interface FinalizeRunArgs {
  	eventBus?: EventBus;
  	subagentEventBus?: EventBus;
  	parentToolCallId?: string;
@@ -606,7 +486,7 @@ index 7ae6708..1ac369f 100644
  	detached?: boolean;
  	/**
  	 * This finalize is a revival/wake or explicit follow-up turn, not the initial
-@@ -3750,6 +3754,7 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+@@ -3755,6 +3759,7 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
  			id,
  			agent: agent.name,
  			parentToolCallId: args.parentToolCallId,
@@ -614,7 +494,7 @@ index 7ae6708..1ac369f 100644
  			detached: args.detached,
  			agentSource: agent.source,
  			description: progress.description,
-@@ -4049,14 +4054,17 @@ function emitSubagentStarted(
+@@ -4054,14 +4059,17 @@ function emitSubagentStarted(
  		subagentEventBus?: EventBus;
  		parentToolCallId?: string;
  		description?: string;
@@ -633,7 +513,7 @@ index 7ae6708..1ac369f 100644
  		detached: start.detached,
  		agentSource: agent.source,
  		description: options.description,
-@@ -4659,6 +4667,7 @@ export interface FollowUpTurnOptions {
+@@ -4664,6 +4672,7 @@ export interface FollowUpTurnOptions {
  	eventBus?: EventBus;
  	subagentEventBus?: EventBus;
  	parentToolCallId?: string;
@@ -641,7 +521,7 @@ index 7ae6708..1ac369f 100644
  	/**
  	 * When set, a turn that yields or completes a successful, non-empty message
  	 * result when requested by the parent (re)writes `<artifactsDir>/<id>.md` so
-@@ -4830,7 +4839,7 @@ async function driveFollowUpTurn(
+@@ -4835,7 +4844,7 @@ async function driveFollowUpTurn(
  		completionProbe: options.completionProbe ?? false,
  	});
  
@@ -650,7 +530,7 @@ index 7ae6708..1ac369f 100644
  	let outcome: DriveOutcome | undefined;
  	let releaseIrcWakes: (() => void) | undefined;
  	try {
-@@ -4911,6 +4920,7 @@ async function driveFollowUpTurn(
+@@ -4916,6 +4925,7 @@ async function driveFollowUpTurn(
  			eventBus: options.eventBus,
  			subagentEventBus: options.subagentEventBus,
  			parentToolCallId: options.parentToolCallId,
@@ -658,7 +538,7 @@ index 7ae6708..1ac369f 100644
  			detached: true,
  			followUpTurn: true,
  			publishMessageResult: true,
-@@ -5395,7 +5405,8 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
+@@ -5403,7 +5413,8 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
  			options = { ...options, mcpManager: manager, mcpServers: intersectMCPServers(options.mcpServers, servers) };
  		}
  	}
@@ -668,7 +548,7 @@ index 7ae6708..1ac369f 100644
  	return pool ? runSubprocessPlaced(pool, options, runSubprocessOnThisThread) : runSubprocessOnThisThread(options);
  }
  
-@@ -5510,6 +5521,9 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5518,6 +5529,9 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  	}
  
  	const settings = options.settings ?? Settings.isolated();
@@ -678,7 +558,7 @@ index 7ae6708..1ac369f 100644
  	// Per-agent advisor: the agent definition's `advisor` frontmatter or the
  	// `task.agentAdvisor` settings override (agent name → "on"/"off"/model
  	// pattern) pairs the spawned session with an advisor. Subagents default to
-@@ -6131,6 +6145,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6159,6 +6173,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  				},
  			};
  
@@ -687,7 +567,7 @@ index 7ae6708..1ac369f 100644
  			const sessionManager = await awaitAbortable(sessionManagerPromise);
  			if (options.parentArtifactManager) {
  				sessionManager.adoptArtifactManager(options.parentArtifactManager);
-@@ -6153,6 +6169,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6181,6 +6197,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					)
  				: undefined;
  			let session: AgentSession;
@@ -695,7 +575,7 @@ index 7ae6708..1ac369f 100644
  			let modelFallbackMessage: string | undefined;
  			let sessionPromise: Promise<CreateAgentSessionResult> | undefined;
  			try {
-@@ -6168,7 +6185,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6197,7 +6214,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  						},
  					}),
  				);
@@ -705,7 +585,7 @@ index 7ae6708..1ac369f 100644
  				// Stash the sibling family candidate once the child session exists,
  				// independent of its initial model, so a later model change (retry
  				// fallback, model switch) still finds it. Consumption is gated per
-@@ -6251,7 +6269,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6280,7 +6298,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			// except under prewalk, whose plan nudge + todo gate require the
  			// subagent to commit its own todo list before the hand-off.
  			const isParentOwnedTool = (name: string): boolean => !prewalk && name === "todo";
@@ -714,7 +594,7 @@ index 7ae6708..1ac369f 100644
  				const reviveCapture: WarmReviveCapture = {
  					sessionFile,
  					driver,
-@@ -6278,6 +6296,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6307,6 +6325,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  				detached: options.detached,
  				sessionFile: subtaskSessionFile,
  				index,
@@ -722,7 +602,7 @@ index 7ae6708..1ac369f 100644
  			});
  
  			const subagentToolNames = session.getEnabledToolNames();
-@@ -6372,6 +6391,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6403,6 +6422,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			while (pendingExtensionMessages.length > 0) {
  				await awaitAbortable(Promise.all(pendingExtensionMessages.splice(0)));
  			}
@@ -730,7 +610,7 @@ index 7ae6708..1ac369f 100644
  
  			unsubscribe = attachDrivingMonitor(monitor, session);
  
-@@ -6517,7 +6537,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6548,7 +6568,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			const session = monitor.takeActiveSession();
  			if (session) {
  				monitor.captureSalvage(session);
@@ -739,7 +619,7 @@ index 7ae6708..1ac369f 100644
  					attachIrcWakeTurnMonitor(session, wakeOptions);
  				}
  				await finalizeSubagentLifecycle({
-@@ -6525,7 +6545,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6556,7 +6576,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					session,
  					aborted,
  					abortKind: monitor.abortKind(),
@@ -748,7 +628,7 @@ index 7ae6708..1ac369f 100644
  					isolated: worktree !== undefined,
  					agentIdleTtlMs,
  					maxIdleAgents,
-@@ -6628,6 +6648,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6659,6 +6679,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			eventBus: options.eventBus,
  			subagentEventBus: options.subagentEventBus,
  			parentToolCallId: options.parentToolCallId,
@@ -758,13 +638,16 @@ index 7ae6708..1ac369f 100644
  			startTime,
 diff --git a/src/task/host-policy.ts b/src/task/host-policy.ts
 new file mode 100644
-index 0000000..b76d511
+index 0000000..f00c08b
 --- /dev/null
 +++ b/src/task/host-policy.ts
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,28 @@
 +import type { Settings } from "../config/settings";
 +import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "../sdk";
++import type { ToolSession } from "../tools";
++import type { SubagentDispatchIdentity } from "./session-observer-registry";
 +import type { StructuredSubagentRequest } from "./structured-subagent";
++import type { SingleResult } from "./task-details";
 +import type { AgentDefinition } from "./types";
 +
 +/** Optional in-process owner policy, keyed to one actual subagent event tree. */
@@ -772,12 +655,23 @@ index 0000000..b76d511
 +	prepare(request: StructuredSubagentRequest, agent: AgentDefinition): AgentDefinition;
 +	configure(options: CreateAgentSessionOptions, settings: Settings): void;
 +	bind(result: CreateAgentSessionResult, options: CreateAgentSessionOptions, id: string, signal: AbortSignal): Promise<void>;
++	run?<T extends { result: SingleResult }>(
++		request: StructuredSubagentRequest,
++		execute: (observation: SubagentDispatchIdentity, reserved: (id: string, agent: string) => void) => Promise<T>,
++	): Promise<T>;
++	outcome?(
++		session: ToolSession,
++		observation: SubagentDispatchIdentity,
++		parentToolCallId: string | undefined,
++		result: SingleResult | undefined,
++		fallback: { id?: string; agent?: string; index?: number; error?: unknown; aborted?: boolean },
++	): void;
 +}
 +
 +export const subagentHosts = new WeakMap<object, SubagentHostPolicy>();
 +export const subagentHostSettings = new WeakSet<Settings>();
 diff --git a/src/task/index.ts b/src/task/index.ts
-index 2796fea..8d30c27 100644
+index afb73fb..f6955a8 100644
 --- a/src/task/index.ts
 +++ b/src/task/index.ts
 @@ -15,6 +15,7 @@
@@ -788,15 +682,7 @@ index 2796fea..8d30c27 100644
  import * as path from "node:path";
  import type {
  	AgentTool,
-@@ -59,6 +60,7 @@ import { repairTaskParams } from "./repair-args";
- import {
- 	invalidModelSelectorReason,
- 	normalizeModelSelector,
-+	publishSubagentOutcome,
- 	renderSubagentUserPrompt,
- 	resolveEffectiveSubagentPolicy,
- 	runStructuredSubagent,
-@@ -673,14 +675,16 @@ function discoveryCacheKey(
+@@ -689,14 +690,16 @@ function discoveryCacheKey(
  	cwd: string,
  	extensionRoots?: EffectiveExtensionRoots,
  	sources = getAgentDiscoverySources(),
@@ -814,7 +700,7 @@ index 2796fea..8d30c27 100644
  ): Promise<DiscoveryResult> {
  	const fn = discoverAgents;
  	if (discoveryMemoFn !== fn) {
-@@ -688,11 +692,11 @@ function discoverAgentsForCreate(
+@@ -704,11 +707,11 @@ function discoverAgentsForCreate(
  		discoveryMemo.clear();
  		discoverySnapshots.clear();
  	}
@@ -829,7 +715,7 @@ index 2796fea..8d30c27 100644
  		discoveryMemo.set(key, pending);
  		pending.catch(() => {
  			if (discoveryMemo.get(key) === pending) discoveryMemo.delete(key);
-@@ -706,8 +710,8 @@ function discoverAgentsForCreate(
+@@ -722,8 +725,8 @@ function discoverAgentsForCreate(
  }
  
  /** Rescan one cwd and publish its definitions to existing and future task tools. */
@@ -840,7 +726,7 @@ index 2796fea..8d30c27 100644
  }
  
  /** A spawn's `assignment`, labelling and displaying the run: its `task`, or every step as one brief. */
-@@ -916,10 +920,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+@@ -932,10 +935,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
  	/** Dynamic description that reflects current task settings. */
  	get description(): string {
  		const disabledAgents = cfgTaskDisabledAgents.get(this.session.settings);
@@ -856,7 +742,7 @@ index 2796fea..8d30c27 100644
  		const planMode = this.session.getPlanModeState?.()?.enabled === true;
  		const isolationEnabled = cfgTaskIsolationEnabled.get(this.session.settings);
  		const perCallModel = perCallModelEnabled(this.session.settings, "task");
-@@ -1135,9 +1142,11 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+@@ -1151,9 +1157,11 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
  
  	/** Start or reuse discovery of the agents a TaskTool will offer for this session scope. */
  	static async discoverAgents(
@@ -870,15 +756,13 @@ index 2796fea..8d30c27 100644
  	}
  
  	/** Create a TaskTool synchronously from agents found by {@link TaskTool.discoverAgents}. */
-@@ -1720,6 +1729,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+@@ -1747,6 +1755,11 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
  				);
  				if (!permitHeld || runSignal.aborted) {
  					progress.status = "aborted";
-+					if (!permitHeld) {
-+						// Without an acquired permit the committing executor was never entered.
-+						publishSubagentOutcome(this.session, { outcomeId: crypto.randomUUID() }, toolCallId, undefined, {
-+							id: agentId, agent: spawnParams.agent, index: progress.index, aborted: true,
-+							error: "Aborted before execution",
++					if (!permitHeld && this.session.subagentEventBus) {
++						subagentHosts.get(this.session.subagentEventBus)?.outcome?.(this.session, { outcomeId: crypto.randomUUID() }, toolCallId, undefined, {
++							id: agentId, agent: spawnParams.agent, index: progress.index, aborted: true, error: "Aborted before execution",
 +						});
 +					}
  					// Publish the aborted card before throwing: nothing else settles a run that never started.
@@ -913,7 +797,7 @@ index de33806..92a8c6c 100644
  export interface EventBusLike {
  	on(channel: string, listener: (data: unknown) => void): () => void;
 diff --git a/src/task/structured-subagent.ts b/src/task/structured-subagent.ts
-index 5c519c0..6cbc6ca 100644
+index 3db4ef4..48febdb 100644
 --- a/src/task/structured-subagent.ts
 +++ b/src/task/structured-subagent.ts
 @@ -25,7 +25,6 @@ import {
@@ -924,19 +808,18 @@ index 5c519c0..6cbc6ca 100644
  import type { EffectiveExtensionRoots } from "../capability/types";
  import type { CustomTool } from "../extensibility/custom-tools/types";
  import { sessionLocalProtocolOptions } from "../internal-urls/context";
-@@ -44,7 +43,10 @@ import { owningSessionId } from "../tools/session-id";
+@@ -45,7 +44,9 @@ import { owningSessionId } from "../tools/session-id";
  import { isSessionIrcEnabled } from "../irc/messaging";
  import { buildOutputValidator } from "../tools/output-schema-validator";
  import { trackLateCleanup } from "../utils/late-cleanup";
 -import { type DiscoveryResult, discoverAgents, getAgent } from "./discovery";
-+import { emitSubagentFrame } from "../utils/event-bus";
 +import type { SubagentDispatchIdentity } from "./session-observer-registry";
 +import { type DiscoveryResult, discoverAgents, getAgentDiscoverySources, getAgent } from "./discovery";
 +import { subagentHosts } from "./host-policy";
  import { renderStepPrompts } from "./steps";
  import {
  	type ExecutorOptions,
-@@ -165,6 +167,8 @@ export interface StructuredSubagentRequest {
+@@ -166,6 +167,8 @@ export interface StructuredSubagentRequest {
  	identity?: StructuredSubagentIdentity;
  	index?: number;
  	parentToolCallId?: string;
@@ -945,7 +828,7 @@ index 5c519c0..6cbc6ca 100644
  	detached?: boolean;
  	invokedAt?: number;
  	acquiredAt?: number;
-@@ -471,13 +475,13 @@ function preflightPerCallModel(
+@@ -474,13 +477,13 @@ function preflightPerCallModel(
   */
  const inflightDiscovery = new Map<string, { fn: typeof discoverAgents; promise: Promise<DiscoveryResult> }>();
  
@@ -963,7 +846,7 @@ index 5c519c0..6cbc6ca 100644
  	const entry = { fn, promise };
  	inflightDiscovery.set(key, entry);
  	const clear = () => {
-@@ -495,9 +499,10 @@ function discoverAgentsShared(cwd: string, extensionRoots?: EffectiveExtensionRo
+@@ -498,9 +501,10 @@ function discoverAgentsShared(cwd: string, extensionRoots?: EffectiveExtensionRo
  export async function resolveEffectiveSubagentPolicy(
  	request: StructuredSubagentRequest,
  ): Promise<EffectiveSubagentPolicy> {
@@ -976,7 +859,7 @@ index 5c519c0..6cbc6ca 100644
  	});
  	const spawnPolicy = resolveSpawnPolicy(request.session.getSessionSpawns());
  	const agentName = request.agent?.trim() || spawnPolicy.defaultAgent;
-@@ -506,8 +511,9 @@ export async function resolveEffectiveSubagentPolicy(
+@@ -509,8 +513,9 @@ export async function resolveEffectiveSubagentPolicy(
  	const denial = spawnDenial(request.session, agentName, request.blockedAgent);
  	if (denial) throw new StructuredSubagentError("preflight", denial);
  
@@ -988,7 +871,7 @@ index 5c519c0..6cbc6ca 100644
  	const agents = [...discovery.agents, ...sessionAgents];
  	const agent = getAgent(agents, agentName);
  	if (!agent) {
-@@ -528,7 +534,8 @@ export async function resolveEffectiveSubagentPolicy(
+@@ -531,7 +536,8 @@ export async function resolveEffectiveSubagentPolicy(
  			`Agent "${agentName}" is disabled in settings. Enable it via /agents, or use a different agent type.${enabled.length > 0 ? ` Available: ${enabled.join(", ")}` : ""}`,
  		);
  	}
@@ -998,63 +881,12 @@ index 5c519c0..6cbc6ca 100644
  	// An agent declaring `structured: true` keeps its result contract when the caller opts out (`task.structured` off).
  	const schema = resolveSchema(
  		request,
-@@ -1015,6 +1022,66 @@ function describeSalvagedWork(result: SingleResult): string {
+@@ -1061,6 +1067,15 @@ function describeSalvagedWork(result: SingleResult): string {
   * lease or child dispatch; callers keep responsibility for their result text.
   */
  export async function runStructuredSubagent(request: StructuredSubagentRequest): Promise<StructuredSubagentResult> {
-+	const { session, parentToolCallId, index } = request;
-+	if (!session.subagentEventBus || !subagentHosts.has(session.subagentEventBus)) return executeStructuredSubagent(request);
-+	const observation: SubagentDispatchIdentity = {
-+		outcomeId: crypto.randomUUID(),
-+		batchKey: request.batchKey ?? (request.invocationKind === "eval" ? crypto.randomUUID() : undefined),
-+	};
-+	let id = request.identity?.id;
-+	let agent = request.agent;
-+	const report = (result: SingleResult | undefined, error?: unknown): void => {
-+		publishSubagentOutcome(session, observation, parentToolCallId, result, {
-+			id, agent, index, error, aborted: request.signal?.aborted === true,
-+		});
-+	};
-+	try {
-+		const execution = await executeStructuredSubagent(request, observation, (nativeId, role) => {
-+			id = nativeId;
-+			agent = role;
-+		});
-+		report(execution.result);
-+		return execution;
-+	} catch (error) {
-+		report(error instanceof StructuredSubagentError ? error.result : undefined, error);
-+		throw error;
-+	}
-+}
-+
-+/** Publish only what the invoking tool has accepted as this dispatch's outcome. */
-+export function publishSubagentOutcome(
-+	session: ToolSession,
-+	observation: SubagentDispatchIdentity,
-+	parentToolCallId: string | undefined,
-+	result: SingleResult | undefined,
-+	fallback: { id?: string; agent?: string; index?: number; error?: unknown; aborted?: boolean },
-+): void {
-+	if (!session.subagentEventBus || !subagentHosts.has(session.subagentEventBus)) return;
-+	const cause = fallback.error;
-+	const error = result?.error ?? (cause === undefined ? undefined : cause instanceof Error ? cause.message : String(cause));
-+	const status = result?.aborted || (result === undefined && fallback.aborted)
-+		? "aborted"
-+		: result?.exitCode === 0 && error === undefined ? "completed" : "failed";
-+	emitSubagentFrame(session.eventBus, session.subagentEventBus, "task:subagent:outcome", {
-+		...observation,
-+		id: result?.id ?? fallback.id,
-+		agent: result?.agent ?? fallback.agent,
-+		parentId: session.getAgentId?.() ?? MAIN_AGENT_ID,
-+		parentSessionKey: session.getAgentSession?.()?.instanceKey,
-+		parentToolCallId,
-+		index: result?.index ?? fallback.index,
-+		status,
-+		output: result?.output,
-+		error: error ?? result?.abortReason,
-+		handedOffJobs: result?.handedOffJobs,
-+	});
++	const host = request.session.subagentEventBus && subagentHosts.get(request.session.subagentEventBus);
++	return host?.run ? host.run(request, (obs, res) => executeStructuredSubagent(request, obs, res)) : executeStructuredSubagent(request);
 +}
 +
 +async function executeStructuredSubagent(
@@ -1064,11 +896,11 @@ index 5c519c0..6cbc6ca 100644
 +): Promise<StructuredSubagentResult> {
  	const policy = await applySpawnHook(request, await resolveEffectiveSubagentPolicy(request));
  	const lease = await leaseArtifacts(request.session, request.invocationKind);
- 	let changesApplied: boolean | null = null;
-@@ -1037,8 +1104,10 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
- 			...request.identity,
+ 	const temporaryHolds = lease.temporary ? holdTemporaryArtifacts(lease) : undefined;
+@@ -1086,8 +1101,10 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
  			label: request.identity?.label ?? (request.invocationKind === "eval" ? "EvalAgent" : undefined),
  		});
+ 		agentId = id;
 +		reserved?.(id, policy.agentName);
  		await refreshSkillsForAutoload(request.session, policy.agent);
  		const baseOptions = buildExecutorOptions(request, policy, lease, id);
@@ -1077,21 +909,18 @@ index 5c519c0..6cbc6ca 100644
  			deferredCleanup = completion;
  		};
 diff --git a/src/task/workpool.ts b/src/task/workpool.ts
-index f39afbb..e00d726 100644
+index f39afbb..5505736 100644
 --- a/src/task/workpool.ts
 +++ b/src/task/workpool.ts
-@@ -10,8 +10,10 @@ import { isSessionIrcEnabled } from "../irc/messaging";
+@@ -10,6 +10,7 @@ import { isSessionIrcEnabled } from "../irc/messaging";
  import { ToolError } from "../tools/tool-errors";
  import { isCompletionProbeEnabled } from "./completion-probe";
  import { runSubagentFollowUpTurn, softRequestBudgetFor } from "./executor";
 +import { subagentHosts } from "./host-policy";
  import {
  	type EffectiveSubagentPolicy,
-+	publishSubagentOutcome,
  	reserveStructuredSubagentId,
- 	runStructuredSubagent,
- } from "./structured-subagent";
-@@ -26,6 +28,7 @@ export interface WorkPoolItem {
+@@ -26,6 +27,7 @@ export interface WorkPoolItem {
  	id: string;
  	seq: number;
  	text: string;
@@ -1099,18 +928,17 @@ index f39afbb..e00d726 100644
  	agentId?: string;
  	batchId?: string;
  	status: "queued" | "running" | "completed" | "failed" | "cancelled";
-@@ -141,7 +144,9 @@ export class WorkPool {
+@@ -141,7 +143,8 @@ export class WorkPool {
  		this.#model = options.model;
  		this.context = options.context;
  		this.customTools = options.customTools ?? [];
 -		this.freshAgents = options.freshAgents ?? cfgEvalWorkpoolFreshAgents.get(session.settings);
-+		// A subsequent hosted item gets a new native worker and resolves current grants/roles.
 +		this.freshAgents = (session.subagentEventBus !== undefined && subagentHosts.has(session.subagentEventBus)) ||
 +			(options.freshAgents ?? cfgEvalWorkpoolFreshAgents.get(session.settings));
  		if (!session.asyncJobManager) {
  			throw new ToolError("workpool() needs the session's async job manager; unavailable here");
  		}
-@@ -157,13 +162,13 @@ export class WorkPool {
+@@ -157,13 +160,13 @@ export class WorkPool {
  	}
  
  	/** Queue items and start the aggregate pool job on the first non-empty push. */
@@ -1126,7 +954,7 @@ index f39afbb..e00d726 100644
  			this.items.push(item);
  			queued.push(item);
  		}
-@@ -327,7 +332,9 @@ export class WorkPool {
+@@ -327,7 +330,9 @@ export class WorkPool {
  			this.#notifyDrained();
  			return;
  		}
@@ -1137,7 +965,7 @@ index f39afbb..e00d726 100644
  		const id = `${agent.id}-b${agent.turns + 1}`;
  		const batch: WorkPoolBatch = {
  			id,
-@@ -366,6 +373,8 @@ export class WorkPool {
+@@ -366,6 +371,8 @@ export class WorkPool {
  			index: index + 1,
  		}));
  		const outputSchema = buildWorkPoolOutputSchema(workPoolYieldItems);
@@ -1146,11 +974,12 @@ index f39afbb..e00d726 100644
  		const jobId = manager.register(
  			"task",
  			batch.id,
-@@ -383,11 +392,14 @@ export class WorkPool {
+@@ -383,11 +390,15 @@ export class WorkPool {
  					void reportProgress(`Running agent ${agent.id}...`, { ...details });
  				};
  				let result: SingleResult;
 +				const followUp = agent.turns > 0;
++				const host = this.session.subagentEventBus ? subagentHosts.get(this.session.subagentEventBus) : undefined;
  				try {
 -					if (agent.turns === 0) {
 +					if (!followUp) {
@@ -1162,7 +991,7 @@ index f39afbb..e00d726 100644
  							assignment: message,
  							...(this.context ? { context: this.context } : {}),
  							agent: this.policy.agentName,
-@@ -409,6 +421,8 @@ export class WorkPool {
+@@ -409,6 +420,8 @@ export class WorkPool {
  							id: agent.id,
  							agent: this.policy.agent,
  							message,
@@ -1171,69 +1000,15 @@ index f39afbb..e00d726 100644
  							outputSchema,
  							outputSchemaMode: "strict",
  							outputSchemaSource: "caller",
-@@ -425,8 +439,12 @@ export class WorkPool {
+@@ -425,8 +438,10 @@ export class WorkPool {
  					}
  				} catch (error) {
  					const output = error instanceof Error ? error.message : String(error);
 -					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output });
-+					if (followUp) publishSubagentOutcome(this.session, observation, parentToolCallId, undefined, {
-+						id: agent.id, agent: this.policy.agentName, error, aborted: signal.aborted,
-+					});
++					if (followUp) host?.outcome?.(this.session, observation, parentToolCallId, undefined, { id: agent.id, agent: this.policy.agentName, error, aborted: signal.aborted });
 +					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output, aborted: signal.aborted });
  				}
-+				if (followUp) publishSubagentOutcome(this.session, observation, parentToolCallId, result, { id: agent.id });
++				if (followUp) host?.outcome?.(this.session, observation, parentToolCallId, result, { id: agent.id });
  				return this.#settleTurn(agent, batch, result);
  			},
  			{ id: batch.id, agentId: agent.id, ownerId: this.ownerId },
-diff --git a/src/discovery/helpers.ts b/src/discovery/helpers.ts
-index a8a9e29..1cf3bbe 100644
---- a/src/discovery/helpers.ts
-+++ b/src/discovery/helpers.ts
-@@ -311,25 +311,13 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
- 	}
- 	if (tools) tools = normalizeToolNames(tools);
- 
--	// Parse spawns field (array, "*", or CSV)
--	let spawns: string[] | "*" | undefined;
--	if (frontmatter.spawns === "*") {
--		spawns = "*";
--	} else if (typeof frontmatter.spawns === "string") {
--		const trimmed = frontmatter.spawns.trim();
--		if (trimmed === "*") {
--			spawns = "*";
--		} else {
--			spawns = parseArrayOrCSV(trimmed);
--		}
--	} else {
--		spawns = parseArrayOrCSV(frontmatter.spawns);
--	}
--
--	// Backward compat: infer spawns: "*" when tools includes "task"
--	if (spawns === undefined && tools?.includes("task")) {
--		spawns = "*";
--	}
-+	// Explicit empty or invalid declarations deny spawning; only absence uses the legacy default.
-+	const rawSpawns = frontmatter.spawns;
-+	const spawns: string[] | "*" | undefined = typeof rawSpawns === "string" && rawSpawns.trim() === "*"
-+		? "*"
-+		: Object.hasOwn(frontmatter, "spawns")
-+			? (parseArrayOrCSV(rawSpawns)?.map(name => name.trim()).filter(Boolean) ?? [])
-+			: tools?.includes("task") ? "*" : undefined;
- 
- 	const output = frontmatter.output !== undefined ? frontmatter.output : undefined;
- 	const rawThinkingLevel =
-diff --git a/src/task/discovery-cache.ts b/src/task/discovery-cache.ts
-index 02f2d29..49d2bd4 100644
---- a/src/task/discovery-cache.ts
-+++ b/src/task/discovery-cache.ts
-@@ -11,8 +11,8 @@ import type { AgentSource } from "./task-details";
- import type { AgentDefinition } from "./types";
- 
- // Release changes also invalidate parser output and tool-name normalization. Bump the
--// revision whenever the parser gains a field (2: `memory`, 3: `skills`, 4: `mcp`), so a same-version cache reparses.
--const CACHE_VERSION = `${packageJson.version}:4`;
-+// revision when parsed fields change (5: preserve explicit empty `spawns`), so old snapshots reparse.
-+const CACHE_VERSION = `${packageJson.version}:5`;
- const READ_FLAGS = constants.O_RDONLY | constants.O_NONBLOCK;
- 
- interface CachedAgent {

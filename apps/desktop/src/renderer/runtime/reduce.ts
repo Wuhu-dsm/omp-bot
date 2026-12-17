@@ -1,7 +1,7 @@
 /** 模型消息、工具节点、整轮是三个不同边界。只在整轮结束时结算。 */
 import type { EventBody, MessageEndPayload, ToolEventPayload } from '@omp-bot/protocol';
 import type { ColdTranscriptEntry } from '../../shared/desktop';
-import type { Turn } from '../model';
+import type { Block, Tool, Turn } from '../model';
 import { applySubagent, hasDispatch } from './subagents';
 
 type Payload = ToolEventPayload & Partial<MessageEndPayload>;
@@ -44,7 +44,8 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
       const turn: Turn = { id: record.anchorId, ...(record.turnId && { workerTurnId: record.turnId }),
         anchorId: record.anchorId, user: entry.text, blocks: [], inputs: record.inputs,
         userEntry: entry.entryId ?? entry.legacyTarget, settlementId: entry.settlementId,
-        started: record.started, ended: record.ended, context: record.context, replayed: true, jobs: record.jobs };
+        started: record.started, ended: record.ended, context: record.context, replayed: true, jobs: record.jobs,
+        ...(record.turnDiff && { turnDiff: record.turnDiff }) };
       let cursor = 0;
       let after = 0;
       const end = i + entry.messageCount;
@@ -53,7 +54,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
         while (cursor < record.activities.length && (i === end || record.activities[cursor].after <= after)) {
           const { event, at, rows, subagent, toolCallId } = record.activities[cursor++];
           if (rows?.length) turn.blocks.push({ kind: 'answers', rows, ...(subagent && { origin: subagent }), ...(toolCallId && { toolCallId }) });
-          else if (event?.type === 'tool_start' || event?.type === 'tool_end' || event?.type === 'subagent') applyEvent(turn, event, at);
+          else if (event?.type === 'tool_start' || event?.type === 'tool_end' || event?.type === 'subagent' || event?.type === 'compaction') applyEvent(turn, event, at);
         }
         if (i === end) break;
         const message = entries[i];
@@ -113,6 +114,12 @@ function updateThought(turn: Turn, event: EventBody, now: number) {
     ...(id !== undefined && { id }), ...(summary !== undefined && { summary }), ...(end && { ended: prior?.ended ?? now }) };
 }
 
+/** 缺失 thinking_end 时在消息或子轮次边界补齐停表；无文本的空思考直接清理。 */
+function finalizeThought(turn: Turn, now: number) {
+  if (turn.progress?.kind !== 'thinking' || turn.progress.ended !== undefined) return;
+  turn.progress = turn.progress.text.trim() ? { ...turn.progress, ended: now } : undefined;
+}
+
 /** 记录当前消息在正文里的偏移，末帧可能补回没有发送增量的叙述。 */
 function appendDelta(turn: Turn, text: string) {
   const blocks = turn.blocks;
@@ -150,6 +157,48 @@ function finishText(turn: Turn, text?: string) {
   turn.messageBlock = turn.messageOffset = undefined;
 }
 
+/** 统一更新主工具与嵌套子工具的输出、快照和终态，保证二者展示语义完全一致。 */
+function applyToolDelta(base: Tool, event: EventBody, data: Payload | undefined, now: number, turn: Turn, nested: boolean): Tool {
+  const tool = { ...base };
+  if (data?.text !== undefined) tool.output = data.text;
+  if (data?.delta) tool.output += data.delta;
+  if (data?.snapshot) tool.snapshot = data.snapshot;
+  if (data?.computer && tool.name === 'eval') tool.computer = data.computer;
+  if (data?.presentation) tool.presentation = data.presentation;
+  if (data?.exitCode !== undefined) tool.exitCode = data.exitCode;
+  if (event.type === 'tool_end') {
+    tool.status = event.isError || (tool.exitCode !== undefined && tool.exitCode !== 0) ? 'error' : 'success';
+    tool.ended = now;
+    if (!nested) turn.completions = tool.completion = (turn.completions ?? 0) + 1;
+    if (!event.isError && data?.generatedImages) tool.generatedImages = data.generatedImages;
+    if (!event.isError && tool.name === 'eval' && data?.evalImages) tool.evalImages = data.evalImages;
+    if (tool.status === 'success' && data?.snapshots) tool.snapshots = data.snapshots;
+    // 新旧记录均按同一入口打开。没有可核验的全文时只展示这次调用实际留下的结果。
+    if (tool.name.toLowerCase() === 'read') {
+      const read = tool.read = data?.read ?? tool.read;
+      const path = read?.target ?? data?.readPath ?? tool.args.path ?? tool.args.file_path ?? tool.args.filePath;
+      const failed = tool.status === 'error';
+      const file = !failed && (!read || read.source === 'file');
+      const media = read?.result === 'image' || read?.result === 'imageInfo' || read?.result === 'audio' || read?.result === 'video';
+      const localPath = file ? tool.snapshot?.path ?? (media ? data?.readPath : undefined) : undefined;
+      if (tool.snapshot && file) tool.snapshot = { ...tool.snapshot, read, localPath };
+      else tool.snapshot = {
+        path: read?.targets ? '批量读取' : typeof path === 'string' ? path : '',
+        text: tool.output, result: true, read, localPath, failed: failed || undefined,
+        image: !failed && !read?.targets ? data?.image : undefined, rangeIssue: failed ? undefined : data?.rangeIssue,
+      };
+    }
+  }
+  return tool;
+}
+
+/** 定位嵌套子调用所属的父工具块，优先使用显式 parentToolCallId。 */
+function findNestedParent(blocks: Block[], parentId?: string, childId?: string): number {
+  if (parentId) return blocks.findLastIndex(b => b.kind === 'tool' && b.tool.id === parentId);
+  if (childId) return blocks.findLastIndex(b => b.kind === 'tool' && Boolean(b.tool.nested?.some(item => item.id === childId)));
+  return -1;
+}
+
 /** 仅操作本次新建的块数组，实时更新与历史回放共用工具终态规则。 */
 function applyEvent(turn: Turn, event: EventBody, now: number) {
     const blocks = turn.blocks;
@@ -158,88 +207,140 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
       case 'local_shell':
         if (event.localShell) turn.localShell = event.localShell;
         break;
+      case 'compaction':
+        blocks.push({
+          kind: 'compaction',
+          tokensBefore: event.compaction?.tokensBefore,
+          tokensAfter: event.compaction?.tokensAfter,
+          reason: event.compaction?.reason,
+        });
+        break;
       case 'agent_start':
         if (event.turnId) turn.workerTurnId ??= event.turnId;
         break;
       case 'subagent':
         if (event.subagent) applySubagent(turn, event.subagent);
         break;
+      case 'turn_diff':
+        if (event.turnDiff) turn.turnDiff = event.turnDiff;
+        break;
       case 'turn_start':
         turn.progress ??= { kind: 'waiting' };
+        turn.diffReady = undefined;
+        break;
+      case 'turn_end':
+        finalizeThought(turn, now);
         break;
       case 'message_start':
         // 新消息可以复用块序号；没有新进展时保留上一段的标题。
         if (event.role === 'assistant') {
-          turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
+          finalizeThought(turn, now);
+          turn.thinkingThrough = turn.messageBlock = turn.messageOffset = turn.diffReady = undefined;
           if (turn.usageCoverage !== 'incomplete') turn.usageCoverage = 'pending';
         }
         break;
       case 'message_delta':
         if (event.deltaKind === 'thinking' || event.deltaKind === 'thinking_end') updateThought(turn, event, now);
-        else if (event.deltaKind === 'tool_call') turn.progress = { kind: 'tool', name: event.toolName };
-        else if (event.delta) appendDelta(turn, event.delta);
+        else if (event.deltaKind === 'tool_call') {
+          turn.progress = { kind: 'tool', name: event.toolName };
+          turn.diffReady = undefined;
+        } else if (event.delta) appendDelta(turn, event.delta);
         break;
       case 'message_end': {
         if (event.role !== 'assistant') break;
         const emptyError = !!data?.error && !data.text?.trim();
-        const draft = emptyError && turn.messageBlock !== undefined ? blocks[turn.messageBlock] : undefined;
-        accumulate(turn, data?.usage, emptyError &&
-          !(draft?.kind === 'text' && /\S/.test(draft.text.slice(turn.messageOffset ?? 0))));
+        const draft = turn.messageBlock !== undefined ? blocks[turn.messageBlock] : undefined;
+        const streamed = draft?.kind === 'text' && /\S/.test(draft.text.slice(turn.messageOffset ?? 0));
+        const hasMessageText = Boolean(data?.text?.trim()) || streamed;
+        accumulate(turn, data?.usage, emptyError && !streamed);
         finishText(turn, data?.text);
         if (data?.error) turn.progress = undefined;
+        else finalizeThought(turn, now);
+        if (data?.toolUse === false && !data.error && hasMessageText) turn.diffReady = true;
+        else if (data?.toolUse === true || data?.error) turn.diffReady = undefined;
         // 同一轮重试可能成功，终态以最新一次模型消息为准。
         turn.error = data?.error;
         break;
       }
-      case 'tool_start':
-        turn.progress = undefined;
+      case 'tool_start': {
+        turn.progress = turn.diffReady = undefined;
+        const startedTool: Tool = {
+          id: event.toolCallId!,
+          ...(event.parentToolCallId && { parentToolCallId: event.parentToolCallId }),
+          name: event.toolName!,
+          intent: event.intent,
+          args: (event.payload ?? {}) as Record<string, unknown>,
+          read: event.toolName === 'read' ? data?.read : undefined,
+          output: '',
+          started: now,
+          status: 'running',
+        };
+        if (event.parentToolCallId) {
+          const parentIndex = findNestedParent(blocks, event.parentToolCallId);
+          const parentBlock = blocks[parentIndex];
+          if (parentBlock?.kind === 'tool') {
+            const nested = parentBlock.tool.nested ?? [];
+            if (!nested.some(item => item.id === startedTool.id)) {
+              blocks[parentIndex] = { kind: 'tool', tool: { ...parentBlock.tool, nested: [...nested, startedTool] } };
+            }
+            break;
+          }
+        }
         if (event.toolName?.toLowerCase() === 'task' && hasDispatch(blocks, event.toolCallId)) break;
-        blocks.push({ kind: 'tool', tool: { id: event.toolCallId!, name: event.toolName!, intent: event.intent,
-          args: (event.payload ?? {}) as Record<string, unknown>, read: event.toolName === 'read' ? data?.read : undefined,
-          output: '', started: now, status: 'running' } });
+        blocks.push({ kind: 'tool', tool: startedTool });
         break;
+      }
       case 'tool_update':
       case 'tool_end': {
+        if (event.parentToolCallId) {
+          const parentIndex = findNestedParent(blocks, event.parentToolCallId, event.toolCallId);
+          const parentBlock = blocks[parentIndex];
+          if (parentBlock?.kind === 'tool' && parentBlock.tool.nested?.length) {
+            const nestedIndex = parentBlock.tool.nested.findLastIndex(item => item.id === event.toolCallId);
+            if (nestedIndex !== -1) {
+              const nextNested = data?.denied
+                ? parentBlock.tool.nested.filter((_, idx) => idx !== nestedIndex)
+                : parentBlock.tool.nested.with(
+                    nestedIndex,
+                    applyToolDelta(parentBlock.tool.nested[nestedIndex], event, data, now, turn, true),
+                  );
+              blocks[parentIndex] = {
+                kind: 'tool',
+                tool: { ...parentBlock.tool, nested: nextNested.length ? nextNested : undefined },
+              };
+              break;
+            }
+          }
+        }
         const index = blocks.findLastIndex(b => b.kind === 'tool' && b.tool.id === event.toolCallId);
         const block = blocks[index];
-        if (block?.kind !== 'tool') break;
+        if (block?.kind !== 'tool') {
+          const fallbackParent = findNestedParent(blocks, undefined, event.toolCallId);
+          const parentBlock = blocks[fallbackParent];
+          if (parentBlock?.kind === 'tool' && parentBlock.tool.nested?.length) {
+            const nestedIndex = parentBlock.tool.nested.findLastIndex(item => item.id === event.toolCallId);
+            if (nestedIndex !== -1) {
+              const nextNested = data?.denied
+                ? parentBlock.tool.nested.filter((_, idx) => idx !== nestedIndex)
+                : parentBlock.tool.nested.with(
+                    nestedIndex,
+                    applyToolDelta(parentBlock.tool.nested[nestedIndex], event, data, now, turn, true),
+                  );
+              blocks[fallbackParent] = {
+                kind: 'tool',
+                tool: { ...parentBlock.tool, nested: nextNested.length ? nextNested : undefined },
+              };
+            }
+          }
+          break;
+        }
         if (data?.denied) {
           // 未执行的调用只有审批记录，不额外生成一条“执行失败”。
           blocks.splice(index, 1);
           if (turn.messageBlock !== undefined && turn.messageBlock > index) turn.messageBlock--;
           break;
         }
-        const tool = { ...block.tool };
-        if (data?.text !== undefined) tool.output = data.text;
-        if (data?.delta) tool.output += data.delta;
-        if (data?.snapshot) tool.snapshot = data.snapshot;
-        if (data?.computer && tool.name === 'eval') tool.computer = data.computer;
-        if (data?.presentation) tool.presentation = data.presentation;
-        if (data?.exitCode !== undefined) tool.exitCode = data.exitCode;
-        if (event.type === 'tool_end') {
-          tool.status = event.isError || (tool.exitCode !== undefined && tool.exitCode !== 0) ? 'error' : 'success';
-          tool.ended = now;
-          turn.completions = tool.completion = (turn.completions ?? 0) + 1;
-          if (!event.isError && data?.generatedImages) tool.generatedImages = data.generatedImages;
-          if (!event.isError && tool.name === 'eval' && data?.evalImages) tool.evalImages = data.evalImages;
-          if (tool.status === 'success' && data?.snapshots) tool.snapshots = data.snapshots;
-          // 新旧记录均按同一入口打开。没有可核验的全文时只展示这次调用实际留下的结果。
-          if (tool.name.toLowerCase() === 'read') {
-            const read = tool.read = data?.read ?? tool.read;
-            const path = read?.target ?? data?.readPath ?? tool.args.path ?? tool.args.file_path ?? tool.args.filePath;
-            const failed = tool.status === 'error';
-            const file = !failed && (!read || read.source === 'file');
-            const media = read?.result === 'image' || read?.result === 'imageInfo' || read?.result === 'audio' || read?.result === 'video';
-            const localPath = file ? tool.snapshot?.path ?? (media ? data?.readPath : undefined) : undefined;
-            if (tool.snapshot && file) tool.snapshot = { ...tool.snapshot, read, localPath };
-            else tool.snapshot = {
-              path: read?.targets ? '批量读取' : typeof path === 'string' ? path : '',
-              text: tool.output, result: true, read, localPath, failed: failed || undefined,
-              image: !failed && !read?.targets ? data?.image : undefined, rangeIssue: failed ? undefined : data?.rangeIssue,
-            };
-          }
-        }
-        blocks[index] = { kind: 'tool', tool };
+        blocks[index] = { kind: 'tool', tool: applyToolDelta(block.tool, event, data, now, turn, false) };
         break;
       }
       case 'agent_end':
@@ -259,7 +360,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
             }
           }
         } else turn.ended = now;
-        turn.progress = turn.thinkingThrough = turn.messageBlock = turn.messageOffset = undefined;
+        turn.progress = turn.thinkingThrough = turn.messageBlock = turn.messageOffset = turn.diffReady = undefined;
         break;
     }
 }

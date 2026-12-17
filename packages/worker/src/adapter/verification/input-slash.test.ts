@@ -3,13 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { LOCKED_OMP_VERSION } from '@omp-bot/protocol';
 import { slashCatalog, lookupSlash } from '../../../../../apps/desktop/src/renderer/composer/actions/catalog';
 
 const require = createRequire(import.meta.url);
 
 test('桌面完整命令、所有别名及仅终端条目与锁定 SDK 的真实注册表一致', async () => {
   const metadata = require.resolve('@oh-my-pi/pi-coding-agent/package.json');
-  expect((await Bun.file(metadata).json()).version).toBe('19.6.1');
+  expect((await Bun.file(metadata).json()).version).toBe(LOCKED_OMP_VERSION);
   const source = join(dirname(metadata), 'src', 'slash-commands', 'builtin-registry.ts');
   // 执行真实注册表而非按源码正则数名称；导入发生在短命、无真实配置或密钥的子进程。
   const profile = await mkdtemp(join(tmpdir(), 'omp-slash-inventory-'));

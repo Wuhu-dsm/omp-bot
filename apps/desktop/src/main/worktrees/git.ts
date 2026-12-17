@@ -1,7 +1,8 @@
 /** 从 Git 注册表及双向链接校验工作树，不以分支名或目录位置认领。 */
 import { execFile } from 'node:child_process';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -109,5 +110,34 @@ export async function identity(repo: Inventory, cwd: string, branch: string): Pr
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') {
       throw new Error('无法核验工作树的目录身份', { cause: error });
     }
+  }
+}
+
+function samePath(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/** 读取 .git 指针文件零子进程解析已链接工作树的主仓库根目录；普通仓库、子模块或非 Git 目录返回空。 */
+export function linkedWorktreeParent(cwd: string): string | undefined {
+  if (!cwd) return;
+  const resolvedCwd = resolve(cwd);
+  try {
+    const marker = join(resolvedCwd, '.git');
+    if (!lstatSync(marker).isFile()) return;
+    const firstLine = readFileSync(marker, 'utf8').split(/\r?\n/, 1)[0];
+    if (!firstLine?.startsWith('gitdir: ')) return;
+    const admin = resolve(resolvedCwd, firstLine.slice(8).trim());
+    const commonFile = join(admin, 'commondir');
+    if (!lstatSync(commonFile).isFile()) return;
+    const commonRaw = readFileSync(commonFile, 'utf8').split(/\r?\n/, 1)[0]?.trim();
+    if (!commonRaw) return;
+    const common = resolve(admin, commonRaw);
+    if (!samePath(dirname(admin), join(common, 'worktrees'))) return;
+    if (basename(common).toLowerCase() !== '.git') return;
+    const parent = dirname(common);
+    if (samePath(parent, resolvedCwd) || !statSync(parent).isDirectory()) return;
+    return parent;
+  } catch {
+    return;
   }
 }

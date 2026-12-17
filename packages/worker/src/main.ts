@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { M1_WORKER_CAPABILITIES, M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY } from "@omp-bot/protocol";
+import { CLONE_BRANCH_CAPABILITY, M1_WORKER_CAPABILITIES, M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY } from "@omp-bot/protocol";
 import {
   OmpSdkAdapter,
   getOmpVersion,
@@ -11,6 +11,7 @@ import { desktopAgentDir, ProviderService } from "./adapter/provider-service.ts"
 import { readProviderUsage } from "./adapter/provider-usage.ts";
 import { runAgentSettingsCli } from "./adapter/agent-settings-cli.ts";
 import { runInputClipboardCli } from "./adapter/input-clipboard-cli.ts";
+import { runUsageStatsCli } from "./adapter/usage-stats-cli.ts";
 import { runWorktreeCli } from "./adapter/worktree-cli.ts";
 import { WorkerDispatcher } from "./bridge/dispatcher.ts";
 import { WorkerPipeServer } from "./bridge/pipe-server.ts";
@@ -87,6 +88,10 @@ async function main(): Promise<void> {
     await runAgentSettingsCli(path.resolve(process.argv[3]!));
     return;
   }
+  if (process.argv[2] === "--usage-stats" && process.argv.length === 4) {
+    await runUsageStatsCli(path.resolve(process.argv[3]!));
+    return;
+  }
   if (process.argv[2] === "--model-catalog" && process.argv.length === 4) {
     const catalog = await offlineModelCatalog(path.resolve(process.argv[3]!));
     process.stdout.write(JSON.stringify(catalog), () => process.exit(0));
@@ -118,7 +123,11 @@ async function main(): Promise<void> {
           : Promise.reject(new Error("此管道只允许查询剩余用量"));
         void request.then(data => {
           server.sendFrame("result", { command, ok: true, data }, { requestId });
-        }).catch(() => {
+        }).catch((error: unknown) => {
+          const code = typeof (error as NodeJS.ErrnoException)?.code === "string"
+            ? ` (${(error as NodeJS.ErrnoException).code})` : "";
+          const name = error instanceof Error ? error.name : "Error";
+          process.stderr.write(`[worker-providers] ${command} 失败：${name}${code}\n`);
           server.sendFrame("result", { command, ok: false, message: usageOnly
             ? "无法读取剩余用量，请检查配置和认证服务" : "供应商操作失败，请检查配置和认证服务" }, { requestId });
         });
@@ -169,7 +178,7 @@ async function main(): Promise<void> {
     ompVersion: getOmpVersion(),
     cwd: args.cwd,
     nativeInfo,
-    capabilities: args.requireS2 ? [...M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY]
+    capabilities: args.requireS2 ? [...M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY, CLONE_BRANCH_CAPABILITY]
       : args.requireS15 ? undefined : M1_WORKER_CAPABILITIES,
     onRequest: (requestId, body) => {
       dispatcher?.handleRequest(requestId, body);

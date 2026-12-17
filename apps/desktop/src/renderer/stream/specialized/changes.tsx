@@ -1,15 +1,28 @@
-import { ChevronRight } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { ChevronRight, CircleAlert, FileMinus, FilePenLine, FilePlus2, type LucideIcon } from 'lucide-react';
 import type { ToolChanges, ToolChangeFile } from '@omp-bot/protocol';
 import type { OpenReview } from '../../review/open';
 import type { Snapshot, Tool } from '../../model';
 import { useWorkbench } from '../../store';
 import { fileInfo } from '../../components/markdown/syntax';
+import { Tooltip } from '../../components/ui';
 import { FileMark } from '../file-mark';
 import { openFilePreview } from '../preview-origin';
+import { shortReadTarget } from '../read-target';
 import { snapshotDiff } from '../tool-data';
+import { ToolTarget } from '../tool-target';
 
 const fileStates: Record<ToolChangeFile['state'], string> = {
   created: '新增', updated: '修改', moved: '移动', deleted: '删除', failed: '失败', unverified: '未核验', proposed: '待应用',
+};
+
+const changeVerbs: Record<ToolChangeFile['state'], string> = {
+  created: '已写入', updated: '已编辑', moved: '已移动', deleted: '已删除', failed: '修改失败', unverified: '已修改', proposed: '待应用',
+};
+
+const changeIcons: Record<ToolChangeFile['state'], LucideIcon> = {
+  created: FilePlus2, updated: FilePenLine, moved: FilePenLine, deleted: FileMinus,
+  failed: FilePenLine, unverified: FilePenLine, proposed: FilePenLine,
 };
 
 /** 文件身份通过原值定位；行内标签移除可伪装成其他文件身份的控制字符。 */
@@ -82,30 +95,104 @@ interface DetailProps {
   tool: Tool;
   /** 已核验及未核验的逐文件记录。 */
   result: ToolChanges;
+  /** 同轮短名消歧映射表。 */
+  names?: Map<string, string>;
   /** 工作区有权使用的审阅入口。 */
   review?: OpenReview;
+  /** 待审批联动徽标，挂在首条文件行尾部。 */
+  badge?: ReactNode;
 }
 
-/** 每个文件保留原版本、差异预览和可选的审阅入口。 */
-export function ChangedFiles({ chatId, tool, result, review }: DetailProps) {
+/** 独立渲染时对同次多文件改动内的同名路径做最短父级消歧。 */
+function localShortNames(files: ToolChangeFile[]) {
+  const map = new Map<string, string>();
+  const buckets = new Map<string, string[]>();
+  for (const entry of files) {
+    const short = shortReadTarget(entry.path, undefined, false);
+    map.set(entry.path, short);
+    const key = short.toLowerCase();
+    const list = buckets.get(key);
+    if (list) list.push(entry.path);
+    else buckets.set(key, [entry.path]);
+  }
+  for (const paths of buckets.values()) {
+    const unique = [...new Set(paths)];
+    if (unique.length <= 1) continue;
+    const unresolved = new Set(unique);
+    for (let depth = 2; unresolved.size; depth++) {
+      const suffixes = new Map<string, string[]>();
+      for (const full of unresolved) {
+        const parts = full.replaceAll('\\', '/').replace(/\/+$/, '').split('/');
+        const suffix = parts.slice(-depth).join('/');
+        const list = suffixes.get(suffix);
+        if (list) list.push(full);
+        else suffixes.set(suffix, [full]);
+      }
+      for (const [suffix, matched] of suffixes) {
+        for (const full of matched) {
+          if (matched.length > 1 && suffix !== full.replaceAll('\\', '/').replace(/\/+$/, '')) continue;
+          map.set(full, suffix);
+          unresolved.delete(full);
+        }
+      }
+    }
+  }
+  return map;
+}
+
+/** 单个平铺文件改动行：与普通写入/编辑行共享图标、动作词、文件名预览、差异与审阅交互。 */
+function FlatChangeRow({ chatId, tool, entry, shortName, sourceShortName, review, badge }: {
+  /** 所属会话。 */ chatId: string;
+  /** 所属改动工具调用。 */ tool: Tool;
+  /** 逐文件改动项。 */ entry: ToolChangeFile;
+  /** 目标文件的消歧短名。 */ shortName: string;
+  /** 移动前源路径的消歧短名。 */ sourceShortName?: string;
+  /** 可选审阅面板入口。 */ review?: OpenReview;
+  /** 首行附带的审批联动徽标。 */ badge?: ReactNode;
+}) {
+  const snapshot = verifiedSnapshot(tool, entry);
+  const view = useWorkbench(s => snapshot && s.preview?.snapshot === snapshot && s.preview.chatId === chatId ? s.preview.diff : undefined);
+  const fullPath = label(entry.path);
+  const fromPath = entry.sourcePath ? label(entry.sourcePath) : undefined;
+  const fullTitle = fromPath ? `${fromPath} → ${fullPath}` : fullPath;
+  const displayName = sourceShortName ? `${sourceShortName} → ${shortName}` : shortName;
+  const file = fileInfo(entry.path);
+  const Icon = changeIcons[entry.state];
+  const verb = changeVerbs[entry.state];
+
+  return <div className="tool-file-row flat-change-row" data-file-state={entry.state}>
+    <Icon className="tool-lead-icon" size={15} aria-hidden="true" />
+    <span className="tool-verb">{verb}</span>
+    <Tooltip text={fullTitle}>
+      <button type="button" className="tool-file tool-mutation" data-language={file.language}
+        aria-label={snapshot ? `查看 ${fullTitle} 的本次版本` : fullTitle}
+        aria-current={view === false || undefined}
+        aria-disabled={!snapshot || undefined}
+        onClick={event => { if (snapshot) openFilePreview({ chatId, snapshot, diff: false }, event.currentTarget); }}>
+        <FileMark language={file.language} /><ToolTarget name={displayName} />
+      </button>
+    </Tooltip>
+    {snapshot && <ChangeDiff chatId={chatId} snapshot={snapshot} redacted={entry.redacted} />}
+    {entry.state === 'failed' && <span className="tool-problem"><CircleAlert size={15} aria-hidden="true" /><span>失败</span></span>}
+    {(entry.state === 'unverified' || entry.state === 'proposed') && <span className="specialized-file-state">{fileStates[entry.state]}</span>}
+    {entry.redacted && !snapshot && <span className="specialized-file-state">内容已脱敏</span>}
+    {snapshot && review && <ReviewButton review={review} id={tool.id} path={entry.path} />}
+    {badge}
+  </div>;
+}
+
+/** 将多文件或补丁改动直接平铺为同级文件行，不再折叠在父级汇总标题下。 */
+export function FlatChangedFiles({ chatId, tool, result, names, review, badge }: DetailProps) {
+  const fallbackNames = localShortNames(result.files);
   return <>
-    {result.files.length > 0 && <ul className="specialized-list" aria-label="逐文件结果">
-      {result.files.map((entry, index) => {
-        const snapshot = verifiedSnapshot(tool, entry);
-        const path = label(entry.path);
-        const from = entry.sourcePath && label(entry.sourcePath);
-        const name = <><FileMark language={fileInfo(entry.path).language} /><bdi>{from ? `${from} → ${path}` : path}</bdi></>;
-        return <li key={index} className="specialized-file" data-file-state={entry.state}>
-          {snapshot ? <button type="button" className="tool-file tool-mutation specialized-file-target" title={path}
-            aria-label={`查看 ${path} 的本次版本`}
-            onClick={event => openFilePreview({ chatId, snapshot, diff: false }, event.currentTarget)}>{name}</button>
-            : <span className="specialized-file-target" title={path}>{name}</span>}
-          <span className="specialized-file-state">{fileStates[entry.state]}</span>
-          {snapshot && result.total > 1 && <ChangeDiff chatId={chatId} snapshot={snapshot} redacted={entry.redacted} />}
-          {snapshot && review && <ReviewButton review={review} id={tool.id} path={entry.path} />}
-        </li>;
-      })}
-    </ul>}
+    {result.files.map((entry, index) => {
+      const shortName = label(names?.get(`${tool.id}\0${entry.path}`) ?? fallbackNames.get(entry.path) ?? shortReadTarget(entry.path, undefined, false));
+      const sourceShortName = entry.sourcePath
+        ? label(names?.get(`${tool.id}\0src:${entry.sourcePath}`) ?? shortReadTarget(entry.sourcePath, undefined, false))
+        : undefined;
+      return <FlatChangeRow key={`${entry.path}:${index}`} chatId={chatId} tool={tool} entry={entry}
+        shortName={shortName} sourceShortName={sourceShortName} review={review} badge={index === 0 ? badge : undefined} />;
+    })}
     {result.total > result.files.length && <p className="specialized-note">仅列出前 {result.files.length} 项文件结果</p>}
   </>;
 }

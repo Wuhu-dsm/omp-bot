@@ -103,7 +103,7 @@ export async function checkTimer(label) {
     const time = el.closest('.mixed-title, .stream-waiting').querySelector('time').getBoundingClientRect();
     return Math.abs(time.top - title.top) < 10 ? time.left - title.right : -1;
   });
-  assert.ok(gap >= 2 && gap <= 24, `整轮时钟与状态文字的实际间距 ${gap}`);
+  assert.ok(gap >= 2 && gap <= 24, `当前动作时钟与状态文字的实际间距 ${gap}`);
 }
 
 /** 先测桌面回复操作间距，再改变原离屏窗口尺寸，核验真实窄窗的换行和滚动。 */

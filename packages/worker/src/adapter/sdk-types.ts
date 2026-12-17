@@ -9,6 +9,8 @@ import type {
   SessionCancelJobParams,
   SessionCancelJobResult,
   SessionCapabilitiesSnapshot,
+  SessionCloneBranchParams,
+  SessionCloneBranchResult,
   SessionInitParams,
   SessionInspectJobParams,
   SessionJobInspectionResult,
@@ -54,6 +56,8 @@ export interface SdkSessionController {
   abort(): Promise<boolean>;
   /** 只操作当前主轮中仍可控的本地实例。 */
   controlSubagent(command: SubagentCommand): Promise<boolean>;
+  /** 在不中断当前流式运行的前提下，从指定已完成历史节点克隆独立分支。 */
+  cloneBranch(params: SessionCloneBranchParams): Promise<SessionCloneBranchResult>;
   /** 获取当前会话状态快照（含可选作业与命名服务摘要）。 */
   getState(): SessionStateSnapshot;
   /** 返回当前可用的模型摘要列表。 */

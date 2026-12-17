@@ -43,22 +43,26 @@ function control(selector: string, afterOpen?: string): boolean {
   return true;
 }
 
-function overview(destination: 'overview' | 'jobs' | 'hub'): boolean {
-  const section = document.querySelector<HTMLElement>('[data-session-overview]');
-  const target = destination === 'hub' ? section?.querySelector<HTMLButtonElement>('.overview-roster') :
-    destination === 'jobs' ? section?.querySelector<HTMLElement>('[data-job-summary]') : section;
-  if (!target || !control('[data-session-overview] [data-overview-toggle]')) return false;
-  requestAnimationFrame(() => {
-    if (!target.isConnected || !target.getClientRects().length) return;
+function overview(destination: 'overview' | 'jobs' | 'hub', state: Workbench): boolean {
+  const toggle = document.querySelector<HTMLButtonElement>('[data-overview-toggle]');
+  if (!state.active || !toggle || toggle.disabled || toggle.closest('[inert]')) return false;
+  const openNow = () => {
+    const section = document.querySelector<HTMLElement>('[data-session-overview]');
+    const target = destination === 'hub' ? section?.querySelector<HTMLButtonElement>('.overview-roster') :
+      destination === 'jobs' ? section?.querySelector<HTMLElement>('[data-job-summary]') : section;
+    if (!target || !target.isConnected || !target.getClientRects().length) return false;
     if (target instanceof HTMLButtonElement) {
       if (target.getAttribute('aria-expanded') !== 'true') target.click();
-      return;
+      return true;
     }
-    const focus = destination === 'jobs' ? target.querySelector<HTMLElement>('summary, button') :
-      target.querySelector<HTMLButtonElement>('[data-overview-toggle]');
+    const focus = destination === 'jobs' ? target.querySelector<HTMLElement>('summary, button') : toggle;
     focus?.focus({ preventScroll: true });
     if (destination === 'jobs') target.scrollIntoView({ block: 'nearest' });
-  });
+    return true;
+  };
+  if (state.overviewOpen) return openNow();
+  state.setOverviewOpen(true);
+  requestAnimationFrame(() => { openNow(); });
   return true;
 }
 
@@ -100,7 +104,7 @@ export function routeSlash(text: string, state: Workbench): boolean {
           if (!control('#projectTrigger')) return false;
           break;
         case 'overview': case 'jobs': case 'hub':
-          if (!overview(action)) return false;
+          if (!overview(action, state)) return false;
           break;
         case 'usage': {
           const pane = document.getElementById('quota-view');

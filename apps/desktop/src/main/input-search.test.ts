@@ -27,3 +27,25 @@ test('冷搜索只列当前项目的相对路径，匹配子目录、空格和�
   expect(await searchInputs(root, '/设计')).toEqual([]);
   expect(await searchInputs(root, 'D:\\设计')).toEqual([]);
 });
+
+test('默认跳过 node_modules 与产物目录，显式目录前缀允许进入，并遵守扫描上限与取消信号', async () => {
+  fixture = await mkdtemp(join(tmpdir(), 'omp-input-search-guard-'));
+  const root = join(fixture, 'repo');
+  await mkdir(join(root, 'src'), { recursive: true });
+  await mkdir(join(root, 'node_modules', 'pkg'), { recursive: true });
+  await mkdir(join(root, 'out', 'bundle'), { recursive: true });
+  await mkdir(join(root, '.git', 'refs'), { recursive: true });
+  await writeFile(join(root, 'src', 'app.ts'), '');
+  await writeFile(join(root, 'node_modules', 'pkg', 'app.ts'), '');
+  await writeFile(join(root, 'out', 'bundle', 'app.js'), '');
+  await writeFile(join(root, '.git', 'refs', 'app'), '');
+
+  expect(await searchInputs(root, 'app')).toEqual(['src/app.ts']);
+  expect(await searchInputs(root, 'out/')).toEqual(['out/bundle/app.js']);
+  expect(await searchInputs(root, '.git/')).toEqual([]);
+
+  const controller = new AbortController();
+  controller.abort();
+  expect(await searchInputs(root, 'app', { signal: controller.signal })).toEqual([]);
+  expect(await searchInputs(root, 'app', { maxEntries: 1 })).toEqual([]);
+});

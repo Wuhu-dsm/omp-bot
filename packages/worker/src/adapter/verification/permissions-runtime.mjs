@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { assertScratch, assertWorker, isolatedPath, samePath, stageNatives, tempBase as temp, workerPath }
   from '../../../../../scripts/verification-platform.mjs';
 import { createHostControlFacade } from '@omp-bot/host-core';
+import { LOCKED_OMP_VERSION } from '@omp-bot/protocol';
 import { offlineProvider } from '../../../../../apps/desktop/e2e/provider.mjs';
 
 const bun = process.execPath;
@@ -94,7 +95,7 @@ export async function isolated(entry, name, run, unit = 'unit-c') {
   }
   const output = join(repo, 'out/m2-s1.5', unit);
   await mkdir(output, { recursive: true });
-  await writeFile(join(output, `${name}.json`), JSON.stringify({ compiled: true, ...report, sdk: '19.6.1' }, null, 2));
+  await writeFile(join(output, `${name}.json`), JSON.stringify({ compiled: true, ...report, sdk: LOCKED_OMP_VERSION }, null, 2));
   console.log(`${name}：通过`);
 }
 

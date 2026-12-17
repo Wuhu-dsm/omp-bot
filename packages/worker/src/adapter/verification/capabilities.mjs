@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { fixture, isolated, evalTool, readTool } from './permissions-runtime.mjs';
 import { guidance } from './choice-cases.mjs';
+import { lockedOmpVersion } from '../../../../../scripts/verification-platform.mjs';
 
 function checkPrompt(request, enabled) {
   const text = request.messages.filter(m => ['system', 'developer'].includes(m.role)).map(m => JSON.stringify(m.content)).join('\n');
@@ -30,7 +31,7 @@ await isolated(fileURLToPath(import.meta.url), 'capabilities', (root, worker) =>
       const prev = model.calls.length;
       const state = await host.getSessionCapabilities('A');
       assert.equal(state.status, 'ready');
-      assert.equal(state.ompVersion, '19.6.1');
+      assert.equal(state.ompVersion, lockedOmpVersion);
       assert.equal(state.modelId, modelId);
       assert.equal(model.calls.length, prev);
       const disabled = new Map(state.denials.map(row => [row.name, row.reason]));

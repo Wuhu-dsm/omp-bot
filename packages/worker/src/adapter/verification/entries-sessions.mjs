@@ -11,7 +11,7 @@ import { SUBAGENT_WORKER_THRESHOLD, existingSubagentWorkerPool } from "@oh-my-pi
 import { isPidAlive } from "@oh-my-pi/pi-utils";
 import { createPipeEndpoint, forceKillProcessTree } from "@omp-bot/host-core";
 import { M0PipeClient } from "../../../../../scripts/m0-client.ts";
-import { samePath } from "../../../../../scripts/verification-platform.mjs";
+import { lockedOmpVersion, samePath } from "../../../../../scripts/verification-platform.mjs";
 import { stopDaemon, withDeadline } from "./entries-protocols.mjs";
 
 const providerName = "entries-fixture";
@@ -193,7 +193,7 @@ await Bun.write(${JSON.stringify(state)},JSON.stringify({pid:process.pid,port:se
             assert.match(new TextDecoder().decode(first.value), /"ready":true/);
           } finally { reader.releaseLock(); }
           client = await M0PipeClient.connect(pipePath, token, 6000);
-          assert.equal(client.helloAck?.ompVersion, "19.6.1");
+          assert.equal(client.helloAck?.ompVersion, lockedOmpVersion);
           const init = await client.call("session.init", { provider: providerName, modelId, ephemeral: true }, 12000);
           assert.ok(init.result.ok, init.result.message);
           const prompt = await client.call("session.prompt", { message: `单元 B 命名服务 ${name}`, permission: "yolo" }, 16000);

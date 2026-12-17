@@ -3,7 +3,7 @@ import type { CredentialOriginKind, StoredAuthCredential } from '@oh-my-pi/pi-ai
 import { getOAuthCredentialProvider, getOAuthProvider, getOAuthProviders, isLoginListed } from '@oh-my-pi/pi-ai/oauth';
 import type { OAuthProviderInfo } from '@oh-my-pi/pi-ai/oauth/types';
 import { getProviderDefinition } from '@oh-my-pi/pi-ai/registry';
-import { authPolicyFor, authProviders, providerAccessOff, providerConnectedName } from '@oh-my-pi/pi-catalog/compat/auth';
+import { authPolicyFor, authProviders, providerAccessOff, providerDisplayName } from '@oh-my-pi/pi-catalog/compat/auth';
 import { providerEntries } from '@oh-my-pi/pi-catalog/compat/providers';
 import { getBundledProviders } from '@oh-my-pi/pi-catalog/models';
 import { modelKind, type ModelKind } from '@oh-my-pi/pi-catalog/types';
@@ -12,6 +12,7 @@ import { cfgDisabledProviders } from '@oh-my-pi/pi-coding-agent/config/model-set
 import { ModelsConfigFile } from '@oh-my-pi/pi-coding-agent/config/models-config';
 import type { ProviderAccount, ProviderBrand, ProviderCatalog, ProviderDetail } from '@omp-bot/protocol';
 import { modelCatalogSnapshot } from './model-options.ts';
+import { providerPriorityState } from './provider-priority.ts';
 
 const sourceNames: Record<CredentialOriginKind, string> = {
   oauth: '账号登录', api_key: '密钥', env: '环境变量', config: '配置文件', runtime: '运行时',
@@ -129,7 +130,7 @@ export function providerDirectory(registry: ModelRegistry, settings: Settings, p
     ))) sources.add('免密');
     if (discovered) sources.add('模型发现');
     configured.push({
-      id, name: providerConnectedName(id) ?? nativeNames.get(id) ?? id,
+      id, name: authPolicyFor(id) ? providerDisplayName(id) : nativeNames.get(id) ?? id,
       sources: [...sources], signedIn: !!saved, available: hasAvailable,
     });
   }
@@ -145,22 +146,54 @@ export function providerDirectory(registry: ModelRegistry, settings: Settings, p
   };
 }
 
+const codexPlanNames: Record<string, string> = {
+  free: '免费版', guest: '访客版', plus: 'Plus', pro: 'Pro', pro_lite: 'Pro Lite', prolite: 'Pro Lite',
+  team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu', education: 'Edu', go: 'Go',
+};
+
 function initial(value: string | undefined): string {
   return value?.trim().match(/^[\p{L}\p{N}]/u)?.[0] ?? '';
 }
 
-function projectAccount(id: string, row: StoredAuthCredential, canSignOut: boolean): ProviderAccount {
+function codexPlan(id: string, orgName: string | undefined): string | undefined {
+  if (id !== 'openai-codex' || !orgName) return undefined;
+  const key = orgName.trim().toLowerCase().replace(/[ -]+/g, '_').replace(/^chatgpt_/, '');
+  return Object.hasOwn(codexPlanNames, key) ? codexPlanNames[key] : undefined;
+}
+
+/** 将一条存储凭据投影为与设置账号页一致的脱敏展示名（不含原始邮箱、组织名或密钥）。 */
+export function maskedAccountLabel(id: string, row: StoredAuthCredential): { /** 脱敏名称。 */ label: string; /** 白名单套餐名。 */ plan?: string } {
   const { credential } = row;
   const number = `#${row.id}`;
   if (credential.type === 'api_key') {
-    return { credentialId: row.id, label: `${keylessMarker(row) ? '免密配置' : '密钥'} ${number}`, remote: false };
+    return { label: `${keylessMarker(row) ? '免密配置' : '密钥'} ${number}` };
   }
   const email = credential.email?.trim();
   const at = email?.indexOf('@') ?? -1;
   const identity = email && at > 0 ? `${initial(email)}•••@${initial(email.slice(at + 1))}•••` : '账号';
-  const organization = initial(credential.orgName ?? credential.orgId);
-  const label = `${identity}${organization ? `（组织 ${organization}•••）` : ''} ${number}`;
-  return { credentialId: row.id, label: providerAccessOff(id, credential.scope) ? `${label} · 权限未开通` : label, remote: canSignOut };
+  const plan = codexPlan(id, credential.orgName);
+  const organization = plan ? '' : initial(credential.orgName ?? credential.orgId);
+  const base = `${identity}${organization ? `（组织 ${organization}•••）` : ''} ${number}`;
+  return { label: providerAccessOff(id, credential.scope) ? `${base} · 权限未开通` : base, ...(plan ? { plan } : {}) };
+}
+
+function projectAccount(
+  id: string,
+  row: StoredAuthCredential,
+  canSignOut: boolean,
+  preferredId?: number,
+  switchableIds?: ReadonlySet<number>,
+): ProviderAccount {
+  const { label, plan } = maskedAccountLabel(id, row);
+  const switchable = switchableIds?.has(row.id) ?? false;
+  return {
+    credentialId: row.id,
+    label,
+    remote: row.credential.type === 'api_key' ? false : canSignOut,
+    ...(plan ? { plan } : {}),
+    ...(preferredId === row.id ? { preferred: true } : {}),
+    ...(switchable ? { switchable: true } : {}),
+  };
 }
 
 function detailState(registry: ModelRegistry, id: string, hasModels: boolean): ProviderDetail['state'] {
@@ -178,16 +211,18 @@ function detailState(registry: ModelRegistry, id: string, hasModels: boolean): P
 }
 
 /** 按实际存储目标读取脱敏账号及各类型原生模型；不解析密钥、也不发起联网发现。 */
-export function providerDetail(registry: ModelRegistry, id: string): ProviderDetail {
+export function providerDetail(registry: ModelRegistry, id: string, settings?: Settings): ProviderDetail {
   const target = getOAuthCredentialProvider(id);
   // 模型切片会惰性加载其缓存，同时刷新相应的发现状态。
   const models = registry.getProviderModels(target);
   const modelKey = (model: (typeof models)[number]) => `${model.provider}\0${model.id}`;
   const available = new Set(registry.getAvailableForProviders(new Set([target]), 'all').map(modelKey));
   const remote = getProviderDefinition(target)?.signOut !== undefined;
+  const priority = settings ? providerPriorityState(registry.authStorage, settings, target) : undefined;
   return {
     id: target,
-    accounts: registry.authStorage.credentials.list(target).map(row => projectAccount(target, row, remote)),
+    accounts: registry.authStorage.credentials.list(target).map(row =>
+      projectAccount(target, row, remote, priority?.preferredId, priority?.switchableIds)),
     models: models.map(model => ({
       id: model.id, name: model.name, type: kindNames[modelKind(model)], available: available.has(modelKey(model)),
     })),

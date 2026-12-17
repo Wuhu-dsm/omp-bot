@@ -1,12 +1,13 @@
 /** 把活动父链投影为桌面可回看内容；正文检索不解析回看工具、图片或作业。 */
 import { createHash } from "node:crypto";
 import {
-  DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN,
+  DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF,
   type LocalShellFact, type RecordedTurn, type SubagentEvent,
 } from "@omp-bot/protocol";
 import { RecordedSubagents } from "./recorded-subagents.ts";
 import { RecordedImages } from "./recorded-images.ts";
 import { RecordedJobs } from "./recorded-jobs.ts";
+import { RecordedTurnDiffs } from "./recorded-turn-diffs.ts";
 import { readSessionPath } from "./session-path.ts";
 import type { ColdTranscriptEntry } from "./types.ts";
 
@@ -37,9 +38,14 @@ interface Message {
   };
 }
 
+/** 裁去用户消息附带媒体分隔符产生的末尾纯空行，保留内部换行与末尾行内空格。 */
+function trimUserTrailingBlankLines(text: string): string {
+  return text.replace(/(?:\r?\n[ \t]*)+$/u, "");
+}
+
 /** 助手分块与实时增量一样直接相连；用户的独立内容项按行分隔。 */
 function messageText(content: unknown, assistant: boolean): string {
-  if (typeof content === "string") return content;
+  if (typeof content === "string") return assistant ? content : trimUserTrailingBlankLines(content);
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
   for (const item of content) {
@@ -49,7 +55,9 @@ function messageText(content: unknown, assistant: boolean): string {
       parts.push(item.thinking);
     }
   }
-  return parts.join(assistant ? "" : "\n");
+  if (assistant) return parts.join("");
+  while (parts.length > 0 && !/\S/.test(parts[parts.length - 1])) parts.pop();
+  return trimUserTrailingBlankLines(parts.join("\n"));
 }
 
 /** 正文搜索和无独立标题时的首问，都从同一条活动路径取值。 */
@@ -90,6 +98,7 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
   const anchors = new Map<string, number>();
   let jobs: RecordedJobs | undefined;
   let agents: RecordedSubagents | undefined;
+  let diffs: RecordedTurnDiffs | undefined;
   let images: RecordedImages | undefined;
   let snapshot: string | undefined;
   for (const row of rows) {
@@ -106,12 +115,17 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
       (jobs ??= new RecordedJobs()).observe(row.data);
       continue;
     }
+    if (row.type === "custom" && row.customType === DESKTOP_TURN_DIFF) {
+      diffs?.append(row.data);
+      continue;
+    }
     if (row.type === "custom" && row.customType === DESKTOP_TURN) {
       const record = row.data as RecordedTurn | undefined;
       if (!record?.anchorId || !Array.isArray(record.activities)) continue;
       const first = anchors.get(record.anchorId);
       if (first === undefined) continue;
       if (record.turnId || record.activities.length) (agents ??= new RecordedSubagents()).bind(record, entries.length - first - 1);
+      (diffs ??= new RecordedTurnDiffs()).bind(record);
       // 首轮缺少原生结果时也必须撤下未核实的图片，不能跳过验证。
       if (images || record.activities.length) (images ??= new RecordedImages()).restore(record, first);
       const anchor = entries[first];

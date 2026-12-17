@@ -12,6 +12,20 @@ import type {
 
 /** 与上游 session-header-id.ts 一致的头部首读窗口大小（16 KiB）。 */
 const SESSION_HEADER_READ_BYTES = 16 * 1024;
+/** 正文缓存默认条目上限。 */
+const DEFAULT_MAX_TEXT_CACHE_ENTRIES = 200;
+/** 正文缓存默认总字符数上限（约 32 MiB UTF-16 量级）。 */
+const DEFAULT_MAX_TEXT_CACHE_CHARS = 16 * 1024 * 1024;
+/** 单条正文超过该字符数时不常驻缓存，避免单个超大日志挤空整个缓存。 */
+const MAX_SINGLE_CACHED_TEXT_CHARS = 4 * 1024 * 1024;
+
+/** 冷读服务可选缓存上限配置。 */
+export interface ColdReadOptions {
+  /** 正文缓存条目数上限（默认 200）。 */
+  maxTextCacheEntries?: number;
+  /** 正文缓存总字符数上限（默认 16M 字符）。 */
+  maxTextCacheChars?: number;
+}
 
 /** 单个会话文件的元数据缓存条目。 */
 interface CachedMeta {
@@ -124,14 +138,27 @@ export class ColdReadService {
   private readonly sessionsRoot: string;
   /** 文件路径 -> 头部元数据缓存。 */
   private readonly metaCache = new Map<string, CachedMeta>();
-  /** 文件路径 -> 提取后的纯对话正文缓存。 */
+  /** 文件路径 -> 提取后的纯对话正文 LRU 缓存。 */
   private readonly textCache = new Map<string, CachedTranscriptText>();
+  /** 当前常驻正文缓存的累计字符数。 */
+  private textCacheChars = 0;
+  /** 正文缓存条目上限。 */
+  private readonly maxTextCacheEntries: number;
+  /** 正文缓存总字符上限。 */
+  private readonly maxTextCacheChars: number;
 
-  public constructor(agentDir?: string) {
+  public constructor(agentDir?: string, options?: ColdReadOptions) {
     const baseAgentDir = agentDir
       ? path.resolve(agentDir)
       : path.join(os.homedir(), ".omp", "agent");
     this.sessionsRoot = path.join(baseAgentDir, "sessions");
+    this.maxTextCacheEntries = Math.max(1, options?.maxTextCacheEntries ?? DEFAULT_MAX_TEXT_CACHE_ENTRIES);
+    this.maxTextCacheChars = Math.max(1024, options?.maxTextCacheChars ?? DEFAULT_MAX_TEXT_CACHE_CHARS);
+  }
+
+  /** 测试与诊断用：返回当前正文缓存条目数与字符总量。 */
+  public getTextCacheStats(): { /** 当前缓存会话数。 */ entries: number; /** 当前缓存字符总量。 */ chars: number } {
+    return { entries: this.textCache.size, chars: this.textCacheChars };
   }
 
   /** 冷态列出全部顶层历史会话摘要（按最近修改时间倒序）。 */
@@ -181,11 +208,17 @@ export class ColdReadService {
 
     const sessions = await this.listSessions({ limit: 0 });
     const hits: ColdSearchHit[] = [];
+    const maxHits = limit > 0 ? limit : 20;
 
-    for (const session of sessions) {
-      if (hits.length >= limit) {
+    for (let i = 0; i < sessions.length; i += 1) {
+      if (hits.length >= maxHits) {
         break;
       }
+      if (i > 0 && i % 32 === 0) {
+        // 大量历史命中缓存时主动让出事件循环，避免阻塞主进程 IPC。
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      const session = sessions[i]!;
       const metaText = `${session.title}\n${session.cwd}\n${session.sessionId}`;
       if (metaText.toLowerCase().includes(needle)) {
         hits.push({
@@ -256,7 +289,7 @@ export class ColdReadService {
     for (const cachedPath of this.metaCache.keys()) {
       if (!alivePaths.has(cachedPath)) {
         this.metaCache.delete(cachedPath);
-        this.textCache.delete(cachedPath);
+        this.deleteTextCache(cachedPath);
       }
     }
     return found;
@@ -294,7 +327,29 @@ export class ColdReadService {
     }
   }
 
-  /** 读取并按 (mtimeMs, size) 缓存提取后的纯 user/assistant 文本。 */
+  private deleteTextCache(filePath: string): void {
+    const existing = this.textCache.get(filePath);
+    if (!existing) return;
+    this.textCache.delete(filePath);
+    this.textCacheChars = Math.max(0, this.textCacheChars - existing.plainText.length);
+  }
+
+  private setTextCache(filePath: string, entry: CachedTranscriptText): void {
+    this.deleteTextCache(filePath);
+    const len = entry.plainText.length;
+    if (len > MAX_SINGLE_CACHED_TEXT_CHARS || len > this.maxTextCacheChars) {
+      return;
+    }
+    this.textCache.set(filePath, entry);
+    this.textCacheChars += len;
+    while (this.textCache.size > this.maxTextCacheEntries || this.textCacheChars > this.maxTextCacheChars) {
+      const oldest = this.textCache.keys().next().value;
+      if (!oldest) break;
+      this.deleteTextCache(oldest);
+    }
+  }
+
+  /** 读取并按 (mtimeMs, size) 缓存提取后的纯 user/assistant 文本；单文件读取异常时不中断整次检索。 */
   private async readCachedPlainText(
     filePath: string,
     mtimeMs: number,
@@ -302,11 +357,19 @@ export class ColdReadService {
   ): Promise<string> {
     const cached = this.textCache.get(filePath);
     if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+      // 命中后刷新 LRU 顺序
+      this.textCache.delete(filePath);
+      this.textCache.set(filePath, cached);
       return cached.plainText;
     }
 
-    const plainText = readTranscriptText(await fs.readFile(filePath, "utf-8"));
-    this.textCache.set(filePath, { mtimeMs, size, plainText });
-    return plainText;
+    try {
+      const plainText = readTranscriptText(await fs.readFile(filePath, "utf-8"));
+      this.setTextCache(filePath, { mtimeMs, size, plainText });
+      return plainText;
+    } catch {
+      this.deleteTextCache(filePath);
+      return "";
+    }
   }
 }

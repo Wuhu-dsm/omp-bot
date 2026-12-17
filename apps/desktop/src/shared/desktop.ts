@@ -1,14 +1,23 @@
 /** 主进程和沙箱共享的最小可序列化接口。 */
 import type { FileTarget, LocalFile } from './local-file';
 import type { ComposerAsset, InputApi } from './input';
+import type { GitDiffScope, GitFileDiffDetail, GitReviewSummary } from './git-review';
+export type { GitDiffFileItem, GitDiffScope, GitFileDiffDetail, GitFileStatus, GitReviewSummary, GitStagingState } from './git-review';
 import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
   ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, ProviderApi, ProviderScope,
-  HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionJobInspectionResult, SessionJobsListResult,
-  SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody, WorktreeRequest, WorktreeResult,
+  HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionCloneBranchParams,
+  SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
+  SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody, UsageOverviewSnapshot, UsageStatsRange,
+  UsageTodaySummary, UsageWrappedSnapshot, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
+
+/** 桌面冷读会话摘要：当会话位于已链接工作树时附带所属主仓库根目录。 */
+export interface DesktopColdSessionSummary extends ColdSessionSummary {
+  /** 所属主仓库根目录；非链接工作树会话省略。 */ projectCwd?: string;
+}
 
 /** Eval 图片仅能按本会话本次调用读取。 */
 export interface EvalImageScope {
@@ -19,6 +28,60 @@ export interface EvalImageScope {
 export type Mode = 'steer' | 'followUp';
 /** 系统通知只接受事件类型，文案由主进程决定。 */
 export type SessionNotice = 'complete' | 'failed' | 'review' | 'request';
+/** 支持的供应商接口格式。 */
+export type ProviderApiFormat = 'openai-responses' | 'openai-completions' | 'anthropic-messages';
+/** 供应商下单个模型的配置。 */
+export interface ProviderModelConfig {
+  /** 模型唯一标识。 */ id: string;
+  /** 可选显示名称。 */ name?: string;
+  /** 是否支持思考推理能力。 */ reasoning: boolean;
+  /** 可选覆盖接口格式。 */ api?: ProviderApiFormat;
+  /** 可选上下文窗口大小。 */ contextWindow?: number;
+}
+/** 已有或动态发现模型的覆盖配置。 */
+export interface ProviderModelOverride {
+  /** 覆盖显示名称。 */ name?: string;
+  /** 覆盖接口格式。 */ api?: ProviderApiFormat;
+  /** 覆盖思考推理能力开关。 */ reasoning?: boolean;
+  /** 覆盖上下文窗口大小。 */ contextWindow?: number;
+}
+/** 投影到前端的供应商脱敏摘要（绝不含明文密钥）。 */
+export interface ProviderSummary {
+  /** 供应商唯一标识。 */ id: string;
+  /** 默认接口格式。 */ api?: string;
+  /** 接口基础地址。 */ baseUrl?: string;
+  /** 是否已配置 API Key。 */ hasApiKey: boolean;
+  /** 脱敏后的密钥提示。 */ apiKeyHint?: string;
+  /** 是否启用了动态发现。 */ hasDiscovery: boolean;
+  /** 静态配置的模型列表。 */ models: ProviderModelConfig[];
+  /** 对缓存或内置模型的覆盖项。 */ modelOverrides: Record<string, ProviderModelOverride>;
+  /** 缓存中已知的模型摘要。 */ cachedModels: ModelSummary[];
+}
+/** 保存供应商配置的请求参数。 */
+export interface SaveProviderInput {
+  /** 供应商唯一标识。 */ id: string;
+  /** 编辑前的原供应商标识（为空表示新建）。 */ originalId?: string;
+  /** 供应商默认接口格式。 */ api: ProviderApiFormat;
+  /** 接口基础地址。 */ baseUrl: string;
+  /** 新输入的 API Key；未传时保留既有密钥。 */ apiKey?: string;
+  /** 是否显式清除既有 API Key。 */ clearApiKey?: boolean;
+  /** 静态模型列表。 */ models: ProviderModelConfig[];
+  /** 对缓存或内置模型的覆盖项。 */ modelOverrides?: Record<string, ProviderModelOverride>;
+}
+/** 拉取上游模型列表的请求参数。 */
+export interface FetchProviderModelsInput {
+  /** 若为已有供应商，未输入新密钥时可复用已保存密钥。 */ providerId?: string;
+  /** 接口格式。 */ api: ProviderApiFormat;
+  /** 接口基础地址。 */ baseUrl: string;
+  /** 临时输入的 API Key。 */ apiKey?: string;
+}
+/** 从上游拉取到的候选模型。 */
+export interface DiscoveredProviderModel {
+  /** 模型唯一标识。 */ id: string;
+  /** 展示名称。 */ name: string;
+  /** 上下文窗口大小。 */ contextWindow?: number;
+  /** 建议的思考支持标记。 */ reasoning: boolean;
+}
 export interface Preferences {
   /** 用户显式启用的电脑操作与原生前台策略。 */ computer?: ComputerPreferences;
   /** 工作台配色。 */
@@ -35,6 +98,8 @@ export interface Preferences {
   defaultModel?: Pick<ModelSummary, 'provider' | 'id'>;
   /** 底栏取消勾选的供应商，不保存账号或额度。 */
   hiddenUsageProviders?: string[];
+  /** 是否在底部状态栏隐藏「今日 Token」轻入口。 */
+  hideTodayToken?: boolean;
   /** 按会话文件路径保存别名。 */
   titles: Record<string, string>;
   /** 置顶的会话路径。 */
@@ -102,7 +167,7 @@ export interface Desktop {
   };
   /** 冷态阅读，不启动内核。 */
   cold: {
-    /** 全部历史。 */ listSessions(): Promise<ColdSessionSummary[]>;
+    /** 全部历史。 */ listSessions(): Promise<DesktopColdSessionSummary[]>;
     /** 正文与元信息检索。 */ searchSessions(query: string): Promise<ColdSearchHit[]>;
     /** 已索引的历史记录。 */ readTranscript(path: string): Promise<ColdTranscriptEntry[]>;
     /** 永久删除本地已索引会话文件。 */ deleteSession(path: string): Promise<void>;
@@ -118,6 +183,10 @@ export interface Desktop {
     agentSettings(cwd: string, change: AgentSettingsChange, scope?: Pick<ProviderScope, 'tabId' | 'sessionPath'>): Promise<AgentSettingsResult>;
     /** 原生目录选择器。 */ pickDirectory(): Promise<string | null>;
     /** 查询本机仓库，普通目录返回空。 */ repository(cwd: string): Promise<Repository | null>;
+    /** 只读查询工作区实时 Git 差异摘要（不启动内核、不改写仓库）。 */
+    gitDiffSummary(scope: ProviderScope, mode: GitDiffScope, baseRef?: string): Promise<GitReviewSummary>;
+    /** 只读读取单个 Git 改动文件的前后纯文本详情。 */
+    gitFileDiff(scope: ProviderScope, path: string, mode: GitDiffScope, baseRef?: string, oldPath?: string): Promise<GitFileDiffDetail>;
     /** 新建工作树；仅首发可携带当前目录下的草稿附件票据。 */
     createWorktree(cwd: string, request: WorktreeRequest, assetIds: string[]): Promise<WorktreeResult>;
     /** 按确认时的完整目录和分支复核后清理。 */
@@ -150,6 +219,8 @@ export interface Desktop {
     /** 停止当前轮。 */ abortSession(id: string): Promise<void>;
     /** 仅向原轮的指定实例补充消息或发送停止请求。 */
     controlSubagent(id: string, epoch: number, command: SubagentCommand): Promise<boolean>;
+    /** 在不中断当前流式运行的前提下，从指定已完成历史节点克隆独立分支。 */
+    cloneBranch(id: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult>;
     /** 按原生对应界面获取作业，不传任意查询或生成参数。 */
     listSessionJobs(id: string, display?: 'overview' | 'full'): Promise<SessionJobsListResult>;
     /** 非消费式输出检查。 */ inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;
@@ -161,6 +232,19 @@ export interface Desktop {
     previewContext(id: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
     /** 按归属回传答复。 */ respondUi(id: string, epoch: number, requestId: string, response: UiResponseBody): Promise<boolean>;
     /** 实时推送。 */ onEvent(cb: (event: HostControlEvent) => void): () => void;
+  };
+  /** 自定义模型供应商配置（models.yml），密钥仅留在主进程与配置文件。 */
+  customProviders: {
+    /** 列出所有已配置供应商的脱敏摘要。 */ list(): Promise<ProviderSummary[]>;
+    /** 新增或更新供应商并刷新冷态模型目录。 */ save(input: SaveProviderInput): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
+    /** 删除指定供应商并刷新冷态模型目录。 */ remove(id: string): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
+    /** 测试连接并从上游拉取可用模型列表。 */ fetchModels(input: FetchProviderModelsInput): Promise<DiscoveredProviderModel[]>;
+  };
+  /** 本地会话用量统计、53 周热力图与年度回顾（与 omp 终端共享 ~/.omp/stats.db）。 */
+  usageStats: {
+    /** 查询指定时间范围的总览、时间序列、热力图与模型/项目明细。 */ overview(range: UsageStatsRange, sync?: boolean): Promise<UsageOverviewSnapshot>;
+    /** 查询指定年份的年度回顾（对齐 omp /wrapped）。 */ wrapped(year?: number, sync?: boolean): Promise<UsageWrappedSnapshot>;
+    /** 查询今日轻量汇总（用于底部状态栏常驻显示）。 */ today(sync?: boolean): Promise<UsageTodaySummary>;
   };
 }
 

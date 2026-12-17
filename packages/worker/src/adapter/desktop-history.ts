@@ -5,13 +5,16 @@ import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/route
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
 import {
-  DESKTOP_TURN, protocolReference, recordReferences, type EventBody, type MessageEndPayload, type RecordedTurn, type SessionInitParams,
+  DESKTOP_TURN, protocolReference, recordReferences, type EventBody, type MessageEndPayload, type RecordedTurn,
+  type SessionCloneBranchParams, type SessionCloneBranchResult, type SessionInitParams,
   type SessionPromptParams, type TurnSettlement, type UiRequestBody, type UiResponseBody, type InputReceipt,
 } from "@omp-bot/protocol";
 import { contextSnapshot } from "./context-snapshot.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
 import { redactSdkText, textContent } from "./session-events.ts";
 import { agentSnapshot, type JobHistory } from "./job-history.ts";
+import { isDurableSubagentStream } from "./subagent-evidence.ts";
+import type { TurnDiffTracker } from "./turn-diff-tracker.ts";
 
 /** 只定位 SDK 明确允许链接的本机资源；缺失引用不能使本轮结算失败。 */
 async function linkedFiles(session: AgentSession, refs: Set<string>): Promise<TurnSettlement["linkedFiles"]> {
@@ -86,13 +89,17 @@ export class DesktopRecording {
       }
       case "subagent": {
         const fact = event.subagent;
-        if (fact && this.owns(fact.turnId)) this.activities.push({
-          after: this.after, at: fact.at, event: { type: "subagent", subagent: agentSnapshot(fact) },
-        });
+        if (fact && this.owns(fact.turnId)) {
+          if (fact.kind === "stream" && (!fact.stream || !isDurableSubagentStream(fact.stream))) break;
+          this.activities.push({
+            after: this.after, at: fact.at, event: { type: "subagent", subagent: agentSnapshot(fact) },
+          });
+        }
         break;
       }
       case "tool_start":
       case "tool_end":
+      case "compaction":
         this.activities.push({ after: this.after, at: Date.now(), event });
         break;
       case "agent_end":
@@ -121,7 +128,7 @@ export class DesktopRecording {
   }
 
   /** 先持久化再发结算；只有内核持有预览，历史条目只保存统计。 */
-  public async finish(stopped: boolean, history: JobHistory): Promise<{
+  public async finish(stopped: boolean, history: JobHistory, diffs?: TurnDiffTracker): Promise<{
     /** 可向桌面发送的结算事件。 */ event: EventBody;
     /** 只在内核内持有的预览读取函数。 */ preview?: ReadContextPreview;
   } | undefined> {
@@ -147,10 +154,14 @@ export class DesktopRecording {
     }
     if (this.references) settlement.linkedFiles = await linkedFiles(this.session, this.references);
     const jobs = history.settle();
+    const turnId = this.turnId;
+    const turnDiff = turnId ? await diffs?.sampleTurn(turnId, anchorId) : undefined;
+    if (turnDiff) settlement.turnDiff = turnDiff;
     const settlementId = manager.appendCustomEntry(DESKTOP_TURN, {
-      ...settlement, turnId: this.turnId, permission: this.permission, selection: this.selection, activities: this.activities,
+      ...settlement, turnId, permission: this.permission, selection: this.selection, activities: this.activities,
       stopped: stopped || undefined, jobs: jobs?.[0]?.anchorId === anchorId ? jobs : undefined,
     } satisfies RecordedTurn);
+    if (turnId) diffs?.bindSettlement(turnId, anchorId, turnDiff);
     this.turnId = undefined;
     await manager.flush();
     return { event: { type: "agent_end", settlement: { ...settlement, settlementId } }, preview: sampled?.preview };
@@ -203,13 +214,13 @@ export function retainInsertionPrefix(manager: SessionManager, record: RecordedT
   const activities: RecordedTurn["activities"] = [];
   for (const activity of record.activities) {
     const event = activity.event;
-    const toolId = event?.subagent?.toolCallId ?? event?.toolCallId;
+    const toolId = event?.subagent?.toolCallId ?? event?.parentToolCallId ?? event?.toolCallId;
     const retainedTool = toolId !== undefined && toolResults.has(toolId);
-    if (event?.type === "tool_start" && toolId && !open.has(toolId)) {
+    if (event?.type === "tool_start" && !event.parentToolCallId && toolId && !open.has(toolId)) {
       open.add(toolId);
       if (retainedTool) retainedOpen++;
     }
-    if (event?.type === "tool_end" && toolId && open.delete(toolId) && retainedTool) retainedOpen--;
+    if (event?.type === "tool_end" && !event.parentToolCallId && toolId && open.delete(toolId) && retainedTool) retainedOpen--;
     if (retainedTool) activities.push(activity.after <= visible ? activity : { ...activity, after: visible });
     else if (activity.rows && activity.after <= visible && (!open.size || retainedOpen)) activities.push(activity);
   }
@@ -225,6 +236,28 @@ export function retainInsertionPrefix(manager: SessionManager, record: RecordedT
   });
   manager.branch(id);
   return id;
+}
+
+/** 在活跃会话运行期间无损克隆分支：不改原会话叶节点、写者锁与流式状态。 */
+export async function cloneLiveBranch(
+  session: AgentSession,
+  params: SessionCloneBranchParams,
+): Promise<SessionCloneBranchResult> {
+  const title = params.title.trim() || "分支会话";
+  const { leaf, partial } = forkPoint(session.sessionManager, { ...params, sourcePath: session.sessionFile ?? "" });
+  const clone = session.sessionManager.cloneCurrentSession({ persist: true });
+  let branched = false;
+  try {
+    const sessionPath = clone.createBranchedSession(leaf, { trigger: "fork" });
+    if (!sessionPath) throw new Error("无法创建独立分支文件");
+    branched = true;
+    if (partial) clone.appendCustomEntry(DESKTOP_TURN, partial);
+    await clone.setSessionName(title, "user");
+    await clone.flush();
+    return { sessionId: clone.getSessionId(), sessionPath, title };
+  } finally {
+    if (branched) await clone.close();
+  }
 }
 
 /** 只取截止点所在的祖先链；整轮取桌面结算条目，旧历史直接以助手消息为截止点。 */

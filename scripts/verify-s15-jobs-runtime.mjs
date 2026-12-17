@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createHostControlFacade, forceKillProcessTree, isProcessAlive } from '@omp-bot/host-core';
 import { offlineProvider } from '../apps/desktop/e2e/provider.mjs';
-import { assertExecutable, assertScratch, samePath, tempBase } from './verification-platform.mjs';
+import { assertExecutable, assertScratch, lockedOmpVersion, samePath, tempBase } from './verification-platform.mjs';
 import { verificationEnv } from './verify-s15-environment.mjs';
 import { bun, makeFixture } from './verify-s15-jobs-fixture.mjs';
 
@@ -45,12 +45,12 @@ async function daemonSocket(port, token, child, cwd, executable) {
   socket.setTimeout(5_000, () => socket.destroy(new Error('隔离 daemon 控制端超时')));
   try {
     await once(socket, 'connect');
-    socket.write(`${JSON.stringify({ v: 1, token, client: { pid: process.pid, build: '19.6.1', exe: [executable], project: cwd } })}\n`);
+    socket.write(`${JSON.stringify({ v: 1, token, client: { pid: process.pid, build: lockedOmpVersion, exe: [executable], project: cwd } })}\n`);
     const { value } = await iterator.next();
     const welcome = JSON.parse(value);
     if (!welcome.daemon) throw new Error(`隔离 daemon 拒绝握手：${welcome.error ?? '未知回执'}`);
     assert.equal(welcome.daemon.pid, child.pid, '禁止借用其他守护进程');
-    assert.match(welcome.daemon.build, /^19\.6\.1(?:\+|$)/);
+    assert.ok(welcome.daemon.build === lockedOmpVersion || welcome.daemon.build.startsWith(`${lockedOmpVersion}+`));
     socket.setTimeout(0);
     return {
       async request(op) {
@@ -99,7 +99,7 @@ async function launchDaemon(runtime, executable, cwd) {
       throw error;
     }
   });
-  runtime.note('daemon_ready', { pid: child.pid, sdk: '19.6.1' });
+  runtime.note('daemon_ready', { pid: child.pid, sdk: lockedOmpVersion });
 }
 
 function replaceEnvironment(env) {

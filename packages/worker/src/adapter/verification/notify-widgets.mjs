@@ -1,7 +1,7 @@
 /** 同版 SDK 正对照：开启真实原生组件；与编译 Worker 验收共享回环供应方和作业类型。 */
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
-import { assertScratch, samePath } from '../../../../../scripts/verification-platform.mjs';
+import { assertScratch, lockedOmpVersion, samePath } from '../../../../../scripts/verification-platform.mjs';
 import { setAgentDir } from '@oh-my-pi/pi-utils/dirs';
 import { Settings, ModelRegistry, SessionManager, discoverAuthStorage, createAgentSession, VERSION } from '@oh-my-pi/pi-coding-agent';
 import { shellJobController } from '@oh-my-pi/pi-coding-agent/exec/shell-job-controller';
@@ -11,7 +11,7 @@ const cwd = process.cwd();
 const agentDir = process.env.PI_CODING_AGENT_DIR;
 const root = assertScratch(dirname(agentDir), 'omp-bot-jobs-');
 assert.ok(samePath(cwd, join(root, 'native-widgets')) && samePath(dirname(cwd), root));
-assert.equal(VERSION, '19.6.1');
+assert.equal(VERSION, lockedOmpVersion);
 setAgentDir(agentDir);
 const authStorage = await discoverAuthStorage(agentDir);
 const modelRegistry = new ModelRegistry(authStorage, join(agentDir, 'models.yml'));

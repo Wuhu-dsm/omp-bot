@@ -38,12 +38,14 @@ function methods(value, names, label) {
 /** 运行中使用的 SDK 控制面必须仍可调用；缺失不允许投影为零作业或无权限。 */
 async function controllerFacts(session) {
   const { InternalUrlRouter } = await loadSdk('internal-urls/router');
-  const { SessionServiceLeases } = await loadSdk('launch/services');
+  const { serviceLeaseHooks } = await loadSdk('launch/services');
+  const { SessionServiceLeases } = await import('../packages/worker/src/adapter/service-leases.ts');
   const { shellJobController } = await loadSdk('exec/shell-job-controller');
   const { CLOSED_ASYNC_DELIVERY } = await loadSdk('async/job-manager');
   const manager = session.asyncJobManager;
   const router = InternalUrlRouter.instance();
   const proc = router.getHandler('proc');
+  assert.ok(serviceLeaseHooks instanceof WeakMap, 'launch/services.serviceLeaseHooks 不再是 WeakMap');
   const leases = new SessionServiceLeases(session, () => {});
   const before = leases.snapshot();
   await leases.releaseSessionServiceLeases();

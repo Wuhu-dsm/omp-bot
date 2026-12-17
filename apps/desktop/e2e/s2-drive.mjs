@@ -162,7 +162,7 @@ export async function focusAgent(ctx, instance) {
   if (!await tree(page).count()) {
     if (await detail(page).isVisible()) await button(detail(page), '返回子代理列表').click();
     else {
-      const toggle = page.locator('[data-overview-toggle][aria-expanded=false]');
+      const toggle = page.locator('[data-overview-toggle][aria-pressed=false]');
       if (await toggle.isVisible()) await toggle.click();
       await button(page, '子代理').click();
     }

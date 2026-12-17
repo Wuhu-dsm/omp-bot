@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import { cleanup, newRuntime, setup } from './verify-s15-jobs-runtime.mjs';
+import { lockedOmpVersion } from './verification-platform.mjs';
 import { batch } from './verify-s15-expiry-batch.mjs';
 import { disconnect } from './verify-s15-expiry-disconnect.mjs';
 import { longArtifact, management } from './verify-s15-expiry-facade.mjs';
@@ -15,7 +16,7 @@ assert.ok(Object.hasOwn(cases, mode), '未知作业管理验收场景');
 const file = new URL(`../out/m2-s1.5/unit-e/jobs-${mode}.json`, import.meta.url);
 const hash = new Bun.CryptoHasher('sha256');
 for await (const chunk of Bun.file(executable).stream()) hash.update(chunk);
-const evidence = { mode, bun: Bun.version, sdk: '19.6.1', candidate: { name: basename(dirname(executable)),
+const evidence = { mode, bun: Bun.version, sdk: lockedOmpVersion, candidate: { name: basename(dirname(executable)),
   sha256: hash.digest('hex') }, startedAt: new Date().toISOString(), events: [] };
 const runtime = newRuntime(evidence);
 try {

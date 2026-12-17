@@ -10,7 +10,8 @@ const wire = [];
 try {
   await setup(runtime, wire);
   const { Settings } = await import("@oh-my-pi/pi-coding-agent");
-  const { SessionServiceLeases, startService } = await import("@oh-my-pi/pi-coding-agent/launch/services");
+  const { startService } = await import("@oh-my-pi/pi-coding-agent/launch/services");
+  const { SessionServiceLeases } = await import("../service-leases.ts");
   const { listProjectServices: list, stopProjectService: stop } = await import("../project-services.ts");
   const [project, otherProject] = await Promise.all(runtime.projects.map(runtime.clientApi.canonicalProjectDir));
   const primary = session(project);
@@ -18,6 +19,7 @@ try {
   const other = session(otherProject);
   const disabled = session(project, false);
   const app = fixture(runtime, "service-directory");
+  const siblingApp = fixture(runtime, "sibling-service");
   const replacement = fixture(runtime, app.name, "replacement");
   const otherApp = fixture(runtime, app.name, "other-project");
   const directRef = { kind: "proc", scope: { kind: "project", dir: project }, key: app.name };
@@ -25,6 +27,7 @@ try {
   const initial = await app.up();
   try {
     assert.equal((await list(primary.agent)).items[0].status, "starting");
+    assert.deepEqual(await list(sameProject.agent), { status: "ready", items: [] });
   } finally {
     await app.trigger("ready");
   }
@@ -42,7 +45,13 @@ try {
   assert.deepEqual(item, { id: first.id, generation: first.generation, project, name: app.name,
     leases: 1, status: "running", canStop: true, startedAt: first.startedAt });
   assert.equal(first.owner, undefined, "通知所有者关闭时仍按真正租约授权");
-  assert.equal((await list(sameProject.agent)).items[0].canStop, undefined);
+  // 同项目未持租的会话不得看到其他会话启动的服务。
+  assert.deepEqual(await list(sameProject.agent), { status: "ready", items: [] });
+  // 同项目另一会话独立启动的服务也不得泄漏到本会话目录中。
+  await startService(sameProject.tool, siblingApp.params);
+  const sibling = await siblingApp.up();
+  assert.deepEqual((await list(primary.agent)).items.map(row => row.name), [app.name]);
+  assert.deepEqual((await list(sameProject.agent)).items.map(row => row.name), [siblingApp.name]);
   assert.equal((await list(other.agent)).items[0].project, otherProject);
   assert.deepEqual(await stop(sameProject.agent, item), { outcome: "changed" });
   assert.deepEqual(await stop(other.agent, item), { outcome: "changed" });
@@ -104,9 +113,8 @@ try {
   assert.equal(reconfirmed.leases, 3);
   assert.deepEqual(await stop(primary.agent, reconfirmed), { outcome: "stopped" });
   await replacement.down(current);
-  const [finished] = (await list(primary.agent)).items;
-  assert.equal(finished.status, "stopped");
-  assert.equal(finished.canStop, undefined);
+  assert.deepEqual(await list(primary.agent), { status: "ready", items: [] });
+  assert.equal(await siblingApp.reachable(sibling), true);
   assert.equal(await otherApp.reachable(unrelated), true);
 
   for (const s of [primary, sameProject, other, disabled]) await s.monitor.releaseSessionServiceLeases();

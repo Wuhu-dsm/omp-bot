@@ -275,11 +275,16 @@ async function finishWorkerExit(child: ChildProcess, pid: number): Promise<void>
     clearTimeout(timer);
     child.off("exit", onExit);
     if (!reaped) {
-      await forceKillProcessTree(pid);
+      await forceKillProcessTree(pid).catch(() => {});
       if (!hasExited(child)) {
+        // 强杀后同样设置有限等待上限，避免句柄异常滞留导致宿主管控停机永挂。
         const exit = Promise.withResolvers<void>();
-        child.once("exit", exit.resolve);
+        const onForceExit = () => exit.resolve();
+        const forceTimer = setTimeout(() => exit.resolve(), SHUTDOWN_GRACE_MS);
+        child.once("exit", onForceExit);
         await exit.promise;
+        clearTimeout(forceTimer);
+        child.off("exit", onForceExit);
       }
       return;
     }
