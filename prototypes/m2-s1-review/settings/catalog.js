@@ -1,5 +1,6 @@
 /** 设置目录。分类只引用条目，常规页和专页共用同一份定义。 */
 window.settingsCatalog = (() => {
+  const { primaryShortcut } = window.reviewShortcuts;
   const entries = {
     theme: {
       label: "外观主题", icon: "sun", kind: "themes", initial: "dark",
@@ -16,15 +17,15 @@ window.settingsCatalog = (() => {
     sendKey: {
       label: "发送快捷键", icon: "keyboard", kind: "segments", initial: "enter",
       hint: "按 Shift+Enter 可以换行。",
-      choices: [{ value: "enter", name: "Enter" }, { value: "ctrl_enter", name: "Ctrl+Enter" }],
+      choices: [{ value: "enter", name: "Enter" }, { value: "ctrl_enter", name: primaryShortcut("Enter") }],
     },
     allKeys: { kind: "link", label: "查看全部快捷键", target: "shortcuts" },
     preview: { kind: "preview", label: "工作台预览" },
     newline: { kind: "keys", label: "插入换行", keys: "Shift+Enter" },
-    search: { kind: "keys", label: "全局搜索", keys: "Ctrl+K" },
-    sidebar: { kind: "keys", label: "切换左侧栏", keys: "Ctrl+B" },
-    settings: { kind: "keys", label: "打开设置", keys: "Ctrl+," },
-    find: { kind: "keys", label: "在设置中搜索", keys: "Ctrl+F" },
+    search: { kind: "keys", label: "全局搜索", keys: primaryShortcut("K") },
+    sidebar: { kind: "keys", label: "切换左侧栏", keys: primaryShortcut("B") },
+    settings: { kind: "keys", label: "打开设置", keys: primaryShortcut(",") },
+    find: { kind: "keys", label: "在设置中搜索", keys: primaryShortcut("F") },
     dismiss: { kind: "keys", label: "关闭弹窗", keys: "Esc" },
   };
 

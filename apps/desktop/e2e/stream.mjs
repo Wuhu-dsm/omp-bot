@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { summaryFrames } from './summary-frames.mjs';
+import { firstMessage, lastMessage } from './shortcuts.mjs';
 import { checkTimer } from './usage.mjs';
 import { checkDots, checkRunning, checkSettled, checkTitleMotion, markdownFrames, readFrames } from './chat-motion.mjs';
 
@@ -319,7 +320,7 @@ async function longAnswer({ page, shot, app }) {
       tool: 'bash', args: { command }, intent, waitForArgs: start.promise },
     { thinking: [summary], waitAfterThinking: finish.promise, parts: ['目录检查通过。'] },
   );
-  await scroll.press('Control+End');
+  await scroll.press(lastMessage);
   await page.locator('.stream-bottom').waitFor({ state: 'hidden' });
   await page.locator('#permissionTrigger').click();
   await page.locator('[data-choice=always-ask-cached]').click();
@@ -338,12 +339,12 @@ async function longAnswer({ page, shot, app }) {
   await turn.locator('.stream-thinking').click();
   await inView(turn.locator('.stream-thought').filter({ hasText: summary }));
   await shot('following');
-  await scroll.press('Control+Home');
+  await scroll.press(firstMessage);
   await page.locator('.stream-bottom').waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 760));
   await page.waitForFunction(() => innerHeight < 800);
   await inView(page.locator('.stream-user').first());
-  await scroll.press('Control+End');
+  await scroll.press(lastMessage);
   await inView(turn.locator('.stream-thinking'));
   finish.resolve();
   await settled(page, '目录检查通过。');
@@ -360,7 +361,7 @@ try {
   const { page } = win;
   await page.locator('[data-session-row]').click();
   await page.locator(`${latest} .stream-prose`).filter({ hasText: '检查通过。' }).waitFor();
-  await page.locator('.stream-scroll').press('Control+Home');
+  await page.locator('.stream-scroll').press(firstMessage);
   const first = page.locator('.stream-turn').filter({ hasText: '检查本地环境并说明结果' });
   await first.locator('.stream-duration').click();
   await first.locator('.mixed-title[aria-expanded=false]').filter({ hasText: '执行了 2 条命令' }).click();

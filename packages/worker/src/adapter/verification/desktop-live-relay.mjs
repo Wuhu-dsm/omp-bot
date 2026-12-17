@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { copyFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { assertExecutable, assertScratch, exeSuffix, samePath } from '../../../../../scripts/verification-platform.mjs';
 import { makeFixture } from '../../../../../scripts/verify-s15-jobs-fixture.mjs';
 
 const provider = 'workbuddy';
@@ -12,15 +12,14 @@ const [root, jobTag, otherTag, probe] = process.argv.slice(2);
 const emit = message => console.log(JSON.stringify(message));
 let stage = '隔离参数', server;
 try {
-  const normalize = value => value.replaceAll('\\', '/').toLowerCase();
-  assert.equal(normalize(process.execPath), normalize(process.env.OMP_S15_BUN ?? ''));
+  assert.ok(samePath(process.execPath, assertExecutable(process.env.OMP_S15_BUN)));
   assert.equal(Bun.version, '1.4.5');
-  assert.match(root.replaceAll('\\', '/'), /^D:\/tmp\/omp-s15-desktop-live-[a-z0-9]+$/i);
-  assert.match(process.env.OMP_DAEMON_DIR ?? '', /omp-daemon-smoke-/);
+  assertScratch(root, 'omp-s15-desktop-live-');
+  assertScratch(process.env.OMP_DAEMON_DIR, 'omp-daemon-smoke-');
   assert.ok([jobTag, otherTag, probe].every(value => /^[A-Z]+_[a-f0-9]{20}$/.test(value)));
   stage = '实际模型目录';
   const agent = join(root, 'agent');
-  const sourceDir = process.env.OMP_BOT_AGENT_DIR ?? join(homedir(), '.omp', 'agent');
+  const sourceDir = process.env.OMP_BOT_AGENT_DIR;
   const source = Bun.YAML.parse(await Bun.file(join(sourceDir, 'models.yml')).text()).providers[provider];
   assert.ok(/^http:\/\/(?:127\.0\.0\.1|localhost):7863(?:\/v1)?\/?$/.test(source.baseUrl));
   assert.equal(source.api, 'openai-completions');
@@ -34,11 +33,14 @@ try {
   await copyFile(join(sourceDir, 'models.db'), join(agent, 'models.db'));
   const [fail, pass] = await Promise.all([makeFixture(root, 'fail', { exitCode: 7 }), makeFixture(root, 'pass')]);
   // 使用同一解释器和探针的隔离副本，给模型和截图的命令都不含用户名或真实仓库路径。
+  const bunName = `bun${exeSuffix}`;
+  const bunCopy = join(root, 'jobs-a', bunName);
   await Promise.all([
-    copyFile(process.execPath, join(root, 'jobs-a', 'bun.exe')),
+    copyFile(process.execPath, bunCopy),
     copyFile(new URL('../../../../../scripts/verify-s15-jobs-fixture.mjs', import.meta.url), join(root, 'jobs-a', 'check.mjs')),
   ]);
-  const command = label => `./bun.exe --no-env-file check.mjs --fixture ../${label}`;
+  assertExecutable(bunCopy);
+  const command = label => `./${bunName} --no-env-file check.mjs --fixture ../${label}`;
   const token = randomBytes(24).toString('hex');
   let call = 0;
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 120, async fetch(request) {

@@ -16,6 +16,20 @@
       bottom.hidden = true;
     }
     scroll.onscroll = sync;
+    scroll.onkeydown = event => {
+      // 原型的视觉验收与正式端走同一组聚焦容器按键。
+      if (event.target !== scroll || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.shiftKey || event.altKey) return;
+      const command = window.reviewShortcuts.isMac && event.metaKey && !event.ctrlKey;
+      if (!command && !(event.ctrlKey && !event.metaKey)) return;
+      if (event.key === 'Home' || (command && event.key === 'ArrowUp')) {
+        event.preventDefault();
+        scroll.scrollTop = 0;
+      } else if (event.key === 'End' || (command && event.key === 'ArrowDown')) {
+        event.preventDefault();
+        follow();
+      }
+    };
     bottom.onclick = () => {
       follow();
       scroll.focus({ preventScroll: true });

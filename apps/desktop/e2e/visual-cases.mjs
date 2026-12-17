@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { send, settled } from './desktop.mjs';
-import { visualToolCases } from './visual-tool-cases.mjs';
+import { firstMessage } from './shortcuts.mjs';
+import { freshChat, visualToolCases } from './visual-tool-cases.mjs';
 
 const workbench = 'm2-s1-prototype/index.html';
 const review = 'm2-s1-review/index.html';
@@ -110,7 +111,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
   assert.match(await latest(p).locator('.stream-prose').innerText(), /复用缓存/);
   await matrix(`${review}?surface=moon#stream`, async () => {
     for (const page of [r, p]) {
-      await page.locator('.stream-scroll').press('Control+Home');
+      await page.locator('.stream-scroll').press(firstMessage);
       await page.locator('.stream-turn').first().getByText(prompt, { exact: true }).waitFor();
       await page.locator('.stream-snippet').first().waitFor();
       await page.waitForFunction(() => document.querySelector('.stream-scroll').scrollTop === 0);
@@ -135,7 +136,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
   });
 
   await matrix(`${review}#search`, async () => {
-    await p.keyboard.press('Control+k');
+    await p.keyboard.press('ControlOrMeta+k');
     for (const page of [r, p]) {
       await page.locator('.search-input').fill('缓存');
       await page.locator('.search-row mark').filter({ hasText: '缓存' }).first().waitFor();
@@ -145,7 +146,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
   });
 
   await matrix(`${review}#settings`, async () => {
-    await p.keyboard.press('Control+,');
+    await p.keyboard.press('ControlOrMeta+,');
     for (const page of [r, p]) {
       await page.locator('.settings-categories').getByRole('button', { name: '外观' }).click();
       await page.locator('.settings-panel input[name=theme]:checked').waitFor({ state: 'attached' });
@@ -154,7 +155,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
     await dismiss(p, '#overlay');
   });
 
-  await matrix(`${review}#pool`, async () => {
+  await matrix(`${review}?surface=moon#pool`, async () => {
     await p.locator('#workerPoolBtn').click();
     for (const page of [r, p]) await page.locator('.pool-usage strong').filter({ hasText: /\d+(?:\.\d+)? (MB|GB)/ }).waitFor();
     assert.ok((await p.locator('.pool-process .pool-pid').allTextContents()).length > 0, '生产浮层必须有实际进程');
@@ -164,6 +165,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
 
   await visualToolCases({ product: p, prototype: r, matrix, capture, provider, workspace });
 
+  await freshChat(p);
   await picker(p, 'permissionTrigger', '.cp-menu-permissions');
   await choose(p, 'always-ask-cached').click();
   provider.queue.push({ tool: 'write', intent: '写入验收文件', args: { path: 'visual-approval.txt', content: '审批后写入\n' } },
@@ -186,6 +188,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
   await settled(p, '审批完成');
   assert.equal(await readFile(join(workspace, 'visual-approval.txt'), 'utf8'), '审批后写入\n');
 
+  await freshChat(p);
   provider.queue.push(ask, { parts: ['问答完成。'] });
   await send(p, '请先问我几个问题', 'button');
   await matrix(`${workbench}?scene=chat&review=dock&case=multiple`, async () => {

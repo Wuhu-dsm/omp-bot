@@ -19,15 +19,16 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'omp-page', privileges: { standa
 
 async function start() {
   await app.whenReady();
+  const mac = process.platform === 'darwin';
   const executable = process.platform === 'win32' ? 'omp-bot-worker.exe' : 'omp-bot-worker';
   const workerExecutable = resolve(app.getAppPath(), '../../dist/worker', executable);
   if (!existsSync(workerExecutable)) throw new Error('未找到会话内核，请先运行 bun run build:worker');
   const agentDir = await desktopDirectory(workerExecutable);
   const host = createHostControlFacade({ agentDir, workerExecutable, requireS2: true });
-  Menu.setApplicationMenu(null);
+  if (!mac) Menu.setApplicationMenu(null);
   const win = new BrowserWindow({
     title: appName, width: 1392, height: 900, minWidth: 320, minHeight: 420,
-    icon: appIcon,
+    icon: mac ? undefined : appIcon,
     frame: false, show: false, focusable: !hidden, skipTaskbar: hidden, backgroundColor: '#070708',
     webPreferences: {
       // 仅隐藏原生窗口时 Chromium 仍会降到每秒一帧，离屏渲染才能正常采集过渡与流式状态。

@@ -98,7 +98,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
   return <div ref={root} className="user-message" data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
     {editing ? <MessageEditor draft={draft} ready={ready} submitting={submitting} field={field} copy={copy} cancel={cancel} /> : <>
-      <div className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}><MagicText text={text} /></div>
+      <div className={`stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}><MagicText text={text} /></div>
       <div className="user-message-actions">
         {copy}
         {editable && <Tooltip text="编辑消息">

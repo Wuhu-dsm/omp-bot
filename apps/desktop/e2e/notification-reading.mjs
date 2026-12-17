@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { send, settled } from './desktop.mjs';
 import { complete } from './notification-driver.mjs';
+import { firstMessage, lastMessage } from './shortcuts.mjs';
 
 const read = () => ({ tool: 'read', args: { path: 'probe.txt' } });
 
@@ -20,7 +21,7 @@ export async function reading({ page, row, marked, gated, shot, create, expectNo
     const reply = `第 ${i + 1} 轮复查结束，各目录记录完整。`;
     const finish = await gated('继续复查目录', reply, i === 0 ? { ...read(), parts: [long] } : undefined);
     await bottom();
-    await scroll.press('Control+Home');
+    await scroll.press(firstMessage);
     await page.getByRole('button', { name: '回到底部' }).waitFor();
     await page.waitForFunction(() => document.querySelector('.stream-scroll').scrollTop <= 1);
     finish();
@@ -40,7 +41,7 @@ export async function reading({ page, row, marked, gated, shot, create, expectNo
     } else if (i === 1) {
       await page.locator('#sidebarToggleBtn').click();
       await page.locator('#sidebarToggleBtn[data-unread]').waitFor();
-      await scroll.press('Control+End');
+      await scroll.press(lastMessage);
       await page.locator('#sidebarToggleBtn:not([data-unread])').click();
     } else await click(index, 2);
     await settled(page, reply);

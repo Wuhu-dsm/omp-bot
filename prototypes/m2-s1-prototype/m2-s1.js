@@ -2,6 +2,7 @@
  * M2-S1 桌面工作台交互原型（仅包含 M2-S1 真实落地能力，零空壳入口）
  */
 (function bootM2S1Prototype() {
+  const { isMac, primaryShortcut } = window.reviewShortcuts;
   const $ = (id) => document.getElementById(id);
   const esc = (s) =>
     String(s ?? "")
@@ -192,8 +193,7 @@
     $("sidebar").inert = state.sidebarCollapsed;
     $("m2Shell").classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
     $("sidebarToggleIcon").innerHTML = state.sidebarCollapsed ? ICON_SIDEBAR_CLOSED : ICON_SIDEBAR_OPEN;
-    $("sidebarToggleBtn").title = state.sidebarCollapsed ? "展开左侧栏 (Ctrl+B)" : "收起左侧栏 (Ctrl+B)";
-
+    $("sidebarToggleBtn").title = `${state.sidebarCollapsed ? "展开" : "收起"}左侧栏 (${primaryShortcut("B")})`;
     updateToggle();
     if (state.scene === "welcome") {
       const ws = targets.project;
@@ -261,7 +261,7 @@
         menuLayer.innerHTML = `
           <div class="m2-action-menu" style="left:${Math.min(rect.right - 22, 252)}px;top:${Math.min(rect.bottom + 4, window.innerHeight - 230)}px">
             <button type="button" class="m2-menu-item" data-act="rename">${ICON_PENCIL}<span>重命名</span></button>
-            <button type="button" class="m2-menu-item" data-act="pin">${ICON_PIN}<span>${session.pinned ? "取消置顶" : "置顶此会话"}</span><span class="m2-menu-kbd">Alt+Shift+P</span></button>
+            <button type="button" class="m2-menu-item" data-act="pin">${ICON_PIN}<span>${session.pinned ? "取消置顶" : "置顶此会话"}</span><span class="m2-menu-kbd">${isMac ? "⌥⇧P" : "Alt+Shift+P"}</span></button>
             <div class="m2-menu-sep"></div>
             <button type="button" class="m2-menu-item" data-act="copy">${ICON_COPY}<span>复制会话路径</span></button>
             ${isActive ? `<button type="button" class="m2-menu-item" data-act="sleep">${ICON_SLEEP}<span>休眠内核释放内存</span></button>` : ""}
@@ -315,9 +315,8 @@
 
   function renderStatusBar() {
     resources.refresh();
-    const keyTxt = state.sendKey === "ctrl_enter" ? "Ctrl+Enter 发送" : "Enter 发送";
-    const modeTxt = state.runningSendMode === "steer" ? "插话模式" : "排队模式";
-    $("sbSendModeText").textContent = `${keyTxt} · ${modeTxt}`;
+    const keyTxt = state.sendKey === "ctrl_enter" ? primaryShortcut("Enter") : "Enter";
+    $("sbSendModeText").textContent = `${keyTxt} 发送 · ${state.runningSendMode === "steer" ? "插话模式" : "排队模式"}`;
   }
 
   function updateToggle() {
@@ -538,6 +537,7 @@
     $("brandHomeBtn").click();
     targets.pick();
   };
+  $("searchBtn").title = `全局搜索会话 (${primaryShortcut("K")})`;
   $("searchBtn").onclick = () => openSearchModal();
   document.addEventListener("click", () => {
     if (state.openMenuSessionId) {

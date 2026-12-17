@@ -1,15 +1,14 @@
 /** 专项验收只替换回环模型端点；审批、IPC 与工具均经真实编译 Worker。 */
 import assert from 'node:assert/strict';
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { assertScratch, assertWorker, isolatedPath, samePath, stageNatives, tempBase as temp, workerPath }
+  from '../../../../../scripts/verification-platform.mjs';
 import { createHostControlFacade } from '@omp-bot/host-core';
 import { offlineProvider } from '../../../../../apps/desktop/e2e/provider.mjs';
 
 const bun = process.execPath;
-const temp = 'D:/tmp';
 const repo = resolve(import.meta.dir, '../../../../..');
-const normalize = value => value.replaceAll('\\', '/').toLowerCase();
 export const cached = 'always-ask-cached';
 export const labels = { once: '仅允许这一次', session: '本次会话中始终允许', always: '始终允许', deny: '拒绝' };
 export const writeTool = (path, content) => ({ tool: 'write', args: { path, content } });
@@ -17,47 +16,32 @@ export const readTool = path => ({ tool: 'read', args: { path } });
 export const bashTool = (command, extra) => ({ tool: 'bash', args: { command, ...extra } });
 export const evalTool = code => ({ tool: 'eval', args: { language: 'js', code, timeout: 12 } });
 
-async function stageNatives(root) {
-  const require = createRequire(import.meta.url);
-  const natives = require.resolve('@oh-my-pi/pi-natives/package.json');
-  const v = (await Bun.file(natives).json()).version;
-  assert.equal(v, '19.6.1');
-  const leaf = createRequire(natives).resolve('@oh-my-pi/pi-natives-win32-x64/package.json');
-  const nativeDir = join(root, 'natives');
-  const name = 'pi_natives.win32-x64.node';
-  await mkdir(join(nativeDir, v), { recursive: true });
-  await copyFile(join(dirname(leaf), name), join(nativeDir, v, name));
-  return nativeDir;
-}
-
 /** 外层用最小环境另起测试；内层才允许读取 SDK 配置或启动 Worker/守护进程。 */
 export async function isolated(entry, name, run, unit = 'unit-c') {
-  assert.equal(normalize(process.env.TEMP ?? ''), normalize(temp));
-  assert.equal(normalize(process.env.TMP ?? ''), normalize(temp));
+  for (const key of ['TEMP', 'TMP', 'TMPDIR']) assert.ok(samePath(process.env[key], temp));
   assert.equal(Bun.version, '1.4.5');
-  const worker = resolve(process.argv[2] ?? join(repo, 'dist/worker/omp-bot-worker.exe'));
-  assert.notEqual(normalize(worker), normalize(bun));
-  assert(await Bun.file(worker).exists(), '缺少已编译的候选 Worker');
+  const worker = assertWorker(process.argv[2] ?? workerPath);
   const root = process.env.OMP_PERMISSIONS_ROOT;
   if (!root) {
-    const scratch = await mkdtemp(`${temp}/omp-permissions-`);
-    const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'SystemDrive', 'OMP_S15_PYTHON']
-      .filter(key => process.env[key]).map(key => [key, process.env[key]]));
-    Object.assign(env, {
-      PATH: `${dirname(bun)};${env.SystemRoot}\\System32`, TEMP: temp, TMP: temp, TMPDIR: temp,
-      OMP_PERMISSIONS_ROOT: scratch, PI_NO_PTY: '1', PI_NO_TITLE: '1', NO_COLOR: '1',
-      HTTPS_PROXY: '', HTTP_PROXY: '', ALL_PROXY: '',
-    });
-    for (const [key, dir] of Object.entries({
-      HOME: 'home', USERPROFILE: 'home', APPDATA: 'appdata', LOCALAPPDATA: 'localappdata',
-      XDG_CONFIG_HOME: 'xdg-config', XDG_CACHE_HOME: 'xdg-cache', XDG_DATA_HOME: 'xdg-data',
-      XDG_STATE_HOME: 'xdg-state', XDG_RUNTIME_DIR: 'runtime',
-      PI_CODING_AGENT_DIR: 'agent', OMP_DAEMON_DIR: 'daemon',
-    })) {
-      env[key] = join(scratch, dir);
-      await mkdir(env[key], { recursive: true });
-    }
+    const path = isolatedPath();
+    const scratch = await mkdtemp(join(temp, 'omp-permissions-'));
     try {
+      const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'SystemDrive', 'OMP_S15_PYTHON']
+        .filter(key => process.env[key]).map(key => [key, process.env[key]]));
+      Object.assign(env, {
+        PATH: path, TEMP: temp, TMP: temp, TMPDIR: temp,
+        OMP_PERMISSIONS_ROOT: scratch, PI_NO_PTY: '1', PI_NO_TITLE: '1', NO_COLOR: '1',
+        HTTPS_PROXY: '', HTTP_PROXY: '', ALL_PROXY: '',
+      });
+      for (const [key, dir] of Object.entries({
+        HOME: 'home', USERPROFILE: 'home', APPDATA: 'appdata', LOCALAPPDATA: 'localappdata',
+        XDG_CONFIG_HOME: 'xdg-config', XDG_CACHE_HOME: 'xdg-cache', XDG_DATA_HOME: 'xdg-data',
+        XDG_STATE_HOME: 'xdg-state', XDG_RUNTIME_DIR: 'runtime',
+        PI_CODING_AGENT_DIR: 'agent', OMP_DAEMON_DIR: 'daemon',
+      })) {
+        env[key] = join(scratch, dir);
+        await mkdir(env[key], { recursive: true });
+      }
       const child = Bun.spawn([bun, '--no-env-file', entry, worker], {
         cwd: scratch, env, stdout: 'inherit', stderr: 'inherit', stdin: 'ignore',
       });
@@ -67,10 +51,10 @@ export async function isolated(entry, name, run, unit = 'unit-c') {
     }
     return;
   }
-  assert.match(normalize(root), /^d:\/tmp\/omp-permissions-[a-z0-9]+$/);
+  assertScratch(root, 'omp-permissions-');
   assert.equal(process.env.OMP_DAEMON_DIR, join(root, 'daemon'));
   assert.equal(process.env.PI_CODING_AGENT_DIR, join(root, 'agent'));
-  assert.equal(normalize(process.cwd()), normalize(root));
+  assert.ok(samePath(process.cwd(), root));
   process.env.PI_NATIVES_DIR = await stageNatives(root);
   const options = { cwd: root, env: { ...process.env }, stdout: 'ignore', stderr: 'inherit', stdin: 'ignore' };
   const daemonProcess = Bun.spawn([worker, '__omp_worker_daemon'], options);

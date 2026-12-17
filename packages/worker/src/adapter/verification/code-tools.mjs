@@ -15,7 +15,6 @@ const unlisted = 'nested/two/unlisted.ts';
 const unlistedContent = 'console.log(58);\n';
 
 await isolated(import.meta.path, 'code-tools', async (root, worker) => {
-  process.env.PATH += ';C:\\Program Files\\nodejs';
   const disabled = await fixture(root, worker, () => config(false), async ({ host, model, start, finish }) => {
     const caps = await host.getSessionCapabilities('A');
     const request = start('A', '禁用结构工具，仅列目录', { tool: 'read', args: { path: '.' } });

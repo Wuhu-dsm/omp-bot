@@ -47,7 +47,7 @@ async function expectTitle(page, name) {
 }
 
 async function openFromSearch(page, name) {
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const input = page.locator('.search-input');
   await input.fill(name);
   const rows = page.locator('.search-group[data-kind=sessions] .search-title strong');

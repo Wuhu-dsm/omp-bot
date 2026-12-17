@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { send, settled } from './desktop.mjs';
+import { firstMessage } from './shortcuts.mjs';
 
 const review = 'm2-s1-review/index.html?surface=moon';
 const originalPath = 'src/workspace/path.ts';
@@ -70,11 +71,36 @@ async function localPage(text) {
   } };
 }
 
-async function freshChat(page) {
+export async function freshChat(page) {
   const button = page.locator('#newChatBtn');
   if (!await button.isVisible()) await page.locator('#sidebarToggleBtn').click();
   await button.click();
   await page.locator('#welcomeInput').waitFor();
+}
+
+/** 收起 M2-S2 会话概览，使主对话列保持与 M2-S1 原型一致的整宽。 */
+async function collapseOverview(page) {
+  const button = page.locator('[data-overview-toggle]:visible');
+  if (await button.count()) await toggle(button.first(), false);
+}
+
+/** 用真实滚轮将正式端对齐到原型的纵向参照，抵消 M2-S2 概览条与读取组标题高度。 */
+async function alignScroll(product, prototype, selector) {
+  const [refY, prodY] = await Promise.all([
+    prototype.locator(selector).filter({ visible: true }).first().evaluate(node => node.getBoundingClientRect().y),
+    product.locator(selector).filter({ visible: true }).first().evaluate(node => node.getBoundingClientRect().y),
+  ]);
+  const delta = Math.round(prodY - refY);
+  if (delta <= 0) return;
+  const area = product.locator('.stream-scroll');
+  const box = await area.boundingBox();
+  const before = await area.evaluate(node => node.scrollTop);
+  await product.mouse.move(box.x + 80, box.y + 40);
+  await product.mouse.wheel(0, delta);
+  await product.waitForFunction(target => {
+    const el = document.querySelector('.stream-scroll');
+    return el && el.scrollTop >= Math.min(target, el.scrollHeight - el.clientHeight);
+  }, before + delta - 1);
 }
 
 async function toggle(button, expanded) {
@@ -84,7 +110,7 @@ async function toggle(button, expanded) {
 }
 
 async function top(page) {
-  await page.locator('.stream-scroll').press('Control+Home');
+  await page.locator('.stream-scroll').press(firstMessage);
   await page.waitForFunction(() => document.querySelector('.stream-scroll').scrollTop === 0);
 }
 
@@ -162,7 +188,9 @@ async function mixedCases({ p, r, matrix, capture, provider, sample }) {
       assert.doesNotMatch(await title(second).innerText(), failureCount);
       await visibleSteps(second, ['edit:done', 'bash:error', 'bash:done']);
     }
+    await collapseOverview(p);
     await Promise.all([r, p].map(top));
+    await alignScroll(p, r, '.mixed-flow > .stream-prose');
     await capture('04-mixed-flow');
     for (const turn of turns) {
       const [first, second] = [groups(turn).first(), groups(turn).last()];
@@ -186,6 +214,7 @@ async function mixedCases({ p, r, matrix, capture, provider, sample }) {
         });
       }));
     }
+    await alignScroll(p, r, '.mixed-flow > .stream-prose');
     await capture('04-mixed-expanded');
     for (const turn of turns) {
       await toggle(title(groups(turn).first()), false);
@@ -241,7 +270,21 @@ async function toolsCases({ p, r, matrix, capture, provider, sample, workspace }
         ['path.ts', '的代码结构'], ['path.ts', '的第 3–6、9–12 行'], [desktop ? web.host : 'example.org', '的网页']]);
       await readRows(first).first().scrollIntoViewIfNeeded();
     }
+    await collapseOverview(p);
     await Promise.all([r, p].map(top));
+    if (narrow) {
+      // 窄窗工具列表限高 4 行，将读取组标题滚出一行以完整露出四条读取记录。
+      const list = scenes[1].first.locator('.mixed-list');
+      const shift = Math.round(await scenes[1].first.locator('[data-read-bundle] > button').first().evaluate(el => el.getBoundingClientRect().height));
+      const box = await list.boundingBox();
+      await p.mouse.move(box.x + 40, box.y + 40);
+      await p.mouse.wheel(0, shift);
+      await list.evaluate((el, target) => new Promise(resolve => {
+        const check = () => (el.scrollTop >= Math.min(target, el.scrollHeight - el.clientHeight) ? resolve() : requestAnimationFrame(check));
+        check();
+      }), shift - 1);
+    }
+    await alignScroll(p, r, '.tool-row[data-tool=read] .tool-file-row');
     await capture('05-tools-read-rows');
 
     for (const { page, buttons } of scenes) {

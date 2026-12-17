@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { openWindow, send, settled } from './desktop.mjs';
+import { desktopEnvironment, openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-providers-'));
@@ -16,14 +16,11 @@ const agent = join(root, 'agent');
 const output = resolve('out/m1-s1.1/providers');
 const cli = resolve('packages/worker/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js');
 const secret = `only-for-loopback-${randomUUID()}`;
-for (const key of Object.keys(process.env)) {
-  if (/^(?:OMP_|PI_|.*(?:API_KEY|ACCESS_KEY|AUTH_TOKEN|BASE_URL)$)/i.test(key)) delete process.env[key];
-}
-Object.assign(process.env, { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: agent, PI_AUTH_NO_BORROW: '1' });
+let terminalEnv;
 
 // 等终端发问后才从标准输入作答，禁止在命令行、截图、错误报告中包含答复。
 async function terminal(args, prompt, answer) {
-  const child = spawn('bun', ['--no-env-file', cli, ...args], { cwd: workspace, windowsHide: true, timeout: 18000 });
+  const child = spawn('bun', ['--no-env-file', cli, ...args], { cwd: workspace, env: terminalEnv, windowsHide: true, timeout: 18000 });
   let output = '';
   child.stdout.setEncoding('utf8').on('data', chunk => {
     output += chunk;
@@ -269,7 +266,8 @@ const authorization = createServer((req, res) => {
 try {
   authorization.listen(0, '127.0.0.1');
   await once(authorization, 'listening');
-  process.env.KIMI_CODE_OAUTH_HOST = `http://127.0.0.1:${authorization.address().port}`;
+  const kimiOAuthHost = `http://127.0.0.1:${authorization.address().port}`;
+  terminalEnv = await desktopEnvironment(root, kimiOAuthHost);
   assert.match(await terminal(['--version']), /19\.6\.1/);
   const config = join(agent, 'config.yml');
   const path = join(agent, 'models.yml');
@@ -286,7 +284,7 @@ try {
     providers: { tavily: { ...localtest, auth: 'oauth' }, atlas: gateway, orion: gateway, nova: gateway, vega: gateway },
     providerIcons: { atlas: 'missing.png', orion: 'cpu', nova: 'nova.png', vega: 'provider:gemini' },
   }));
-  const win = await openWindow(root, workspace, output);
+  const win = await openWindow(root, workspace, output, false, { kimiOAuthHost });
   try { await exercise(win, server, config, await readFile(config, 'utf8'), configure); }
   finally { await win.close(); }
   await assert.rejects(readFile(marker), { code: 'ENOENT' });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { send, settled } from './desktop.mjs';
+import { isUnexpectedNotice, send, settled } from './desktop.mjs';
 
 const contentText = value => typeof value === 'string' ? value
   : (value ?? []).filter(block => block.type === 'text').map(block => block.text).join('');
@@ -180,7 +180,7 @@ export function sessionRounds(win, stub, agent, workspace, runId, report) {
     const payloads = lifecycle.map(e => e.event);
     assert.equal(payloads.filter(e => e.type === 'agent_start').length, 1);
     assert.equal(payloads.filter(e => e.type === 'agent_end').length, 1);
-    assert.ok(!payloads.some(e => e.payload?.error || e.isError || e.type === 'notice' || e.type === 'tool_start'));
+    assert.ok(!payloads.some(e => e.payload?.error || e.isError || isUnexpectedNotice(e, 'localtest', 'offline-chat') || e.type === 'tool_start'));
     const chunks = payloads.filter(e => e.deltaKind === 'text').map(e => e.delta);
     assert.ok(chunks.length >= 2, '没有收到实际流式增量');
     assert.equal(chunks.join(''), reply, 'Worker 增量串话或丢失');

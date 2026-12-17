@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { send, settled } from './desktop.mjs';
+import { lastMessage } from './shortcuts.mjs';
 
 /** 第一行标题统一弱化灰字与常规字重；进行中一律流光扫光，秒数与箭头紧贴标题。 */
 export async function checkTitleMotion(title, { active, playing = true, reduced = false }) {
@@ -123,8 +124,8 @@ export async function readFrames(win, provider) {
   const ready = Promise.withResolvers();
   const server = createServer(async (_req, res) => {
     await ready.promise;
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end('<title>发布记录</title><main><p>支持多轮对话，文件变更可以按行查看。</p></main>');
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('发布记录：支持多轮对话，文件变更可以按行查看。');
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -132,11 +133,11 @@ export async function readFrames(win, provider) {
     BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height]);
   try {
     provider.queue.push({ parts: ['我会先读取发布记录，再核对其中的功能变更。'],
-      tool: 'read', intent: '查看发布记录', args: { path: `http://127.0.0.1:${server.address().port}/` } },
+      tool: 'read', intent: '查看发布记录', args: { path: `http://127.0.0.1:${server.address().port}/release.txt:raw` } },
     { parts: ['发布记录提到了多轮对话和文件变更预览。'],
       tool: 'bash', intent: '核对文档目录', args: { command: 'pwd; sleep 5' } });
     // 上一场景滚到了历史首轮。先恢复跟随，避免只测到视口外的工具行。
-    await page.locator('.stream-scroll').press('Control+End');
+    await page.locator('.stream-scroll').press(lastMessage);
     await page.locator('.stream-bottom').waitFor({ state: 'hidden' });
     await send(page, '请帮我核对最新的发布记录，整理主要变更。');
     const read = turn.locator('.tool-row[data-state=running][data-tool=read]:visible');
@@ -165,25 +166,32 @@ export async function readFrames(win, provider) {
   }
 }
 
-/** 备份并在测试结束后还原系统剪贴板；遇到无法还原的非纯文本内容时跳过写入，避免覆盖本机图片或文件。 */
+/** 仅在主进程内保存可还原的剪贴板快照；文件和未知格式不写入、不计为通过。 */
 export async function withClipboardRestore(app, samples, run) {
-  const handle = await app.evaluateHandle(async ({ clipboard }, list) => {
+  const handle = await app.evaluateHandle(async ({ clipboard, ClipboardItem }, list) => {
     const items = await clipboard.read();
-    const restorableTypes = new Set(['text/plain', 'text/html', 'image/png']);
-    if (items.some(item => item.types.some(type => !restorableTypes.has(type)))) return null;
-    const textOnly = items.every(item => item.types.every(type => type === 'text/plain'));
-    const beforeText = textOnly ? await clipboard.readText() : undefined;
+    // 只处理空剪贴板或纯文本，保留 Chromium 选区复制附带的来源标记。
+    const restorableTypes = new Set(['text/plain',
+      'electron application/osclipboard;format="Chromium internal source URL"',
+      'electron application/osclipboard;format="Chromium internal source RFH token"']);
+    if (items.length > 1 || items.some(item => !item.types.includes('text/plain') ||
+      item.types.some(type => !restorableTypes.has(type)))) return null;
+    // read 返回只读项，必须在操作前取出各格式并构造可写项。
+    const backup = [];
+    for (const item of items) {
+      const values = {};
+      for (const type of item.types) values[type] = await item.getType(type);
+      backup.push(new ClipboardItem(values));
+    }
     return async () => {
       if (!list.includes((await clipboard.readText()).replaceAll('\r\n', '\n'))) return;
-      if (!items.length) clipboard.clear();
-      else if (textOnly) await clipboard.writeText(beforeText);
-      else await clipboard.write(items);
+      if (!backup.length) clipboard.clear();
+      else await clipboard.write(backup);
     };
   }, samples);
   try {
     if (!(await handle.evaluate(fn => Boolean(fn)))) {
-      console.log('检测到不可还原的非纯文本剪贴板，跳过系统剪贴板写入检查以保护本机内容');
-      return;
+      throw new Error('系统剪贴板包含无法安全还原的格式，未执行复制验收');
     }
     return await run();
   } finally {
@@ -198,7 +206,7 @@ export async function checkCopy({ page, app }, kind, expected) {
   await button.click();
   await button.and(page.locator('[data-feedback=ok]')).waitFor();
   assert.equal(await page.getByLabel('待复制的原文').count(), 0, `${kind} 不应降级弹出手动复制`);
-  assert.equal(await app.evaluate(async ({ clipboard }) => (await clipboard.readText()).replaceAll('\r\n', '\n')), expected,
+  assert.ok(await app.evaluate(async ({ clipboard }, text) => (await clipboard.readText()).replaceAll('\r\n', '\n') === text, expected),
     `${kind} 剪贴板与原文不符`);
   console.log(`已核对系统剪贴板：${kind}`);
 }

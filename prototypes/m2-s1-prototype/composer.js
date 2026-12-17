@@ -1,6 +1,7 @@
 /** 欢迎页与会话页共用输入器。草稿保存在页内，发送仅提交本地演示消息。 */
 window.createOmpComposer = function createOmpComposer({ state, models, targets, submit, stop }) {
   const { icon, label, option, button, open, esc } = window.OmpPickers;
+  const { primaryShortcut } = window.reviewShortcuts;
   const modes = [
     { name: '默认权限', symbol: 'shield', hint: '敏感操作前询问' },
     { name: '只读', symbol: 'lock', hint: '仅查看文件和项目内容' },
@@ -50,7 +51,7 @@ window.createOmpComposer = function createOmpComposer({ state, models, targets, 
       const running = runtime?.streaming && !runtime.blocked;
       const action = !running ? 'send' : !content ? 'stop' : state.runningSendMode;
       const title = { send: '发送', stop: '停止本轮', steer: '插话', follow_up: '排队发送' }[action];
-      const key = action === 'stop' ? 'Esc' : state.sendKey === 'ctrl_enter' ? 'Ctrl+Enter' : 'Enter';
+      const key = action === 'stop' ? 'Esc' : state.sendKey === 'ctrl_enter' ? primaryShortcut('Enter') : 'Enter';
       if (send.dataset.action !== action) {
         send.dataset.action = action;
         send.innerHTML = icon(action === 'stop' ? 'stop' : 'arrowUp');

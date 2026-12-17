@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
+import { assertWorker, workerPath } from './verification-platform.mjs';
 import { bashLate, bashNotifications, serviceNotifications } from './verify-s15-notify-cases.mjs';
 import { cleanup, newRuntime, setup } from './verify-s15-jobs-runtime.mjs';
 import { widgetCases } from './verify-s15-notify-widgets.mjs';
 
-const executable = process.argv[2] ? resolve(process.argv[2]) : resolve(import.meta.dir, '../dist/worker/omp-bot-worker.exe');
-const filter = process.argv[3];
+const [arg, filter, ...extra] = process.argv.slice(2);
+assert.ok(!extra.length, '用法：bun --no-env-file scripts/verify-s15-notify.mjs [候选 Worker 绝对路径] [场景名称]');
 assert.equal(Bun.version, '1.4.5');
-for (const key of ['TEMP', 'TMP', 'TMPDIR']) assert.equal(process.env[key], 'D:/tmp');
+const executable = assertWorker(arg ?? workerPath);
 const hasher = new Bun.CryptoHasher('sha256');
 for await (const bytes of Bun.file(executable).stream()) hasher.update(bytes);
 const candidate = { directory: basename(dirname(executable)), sha256: hasher.digest('hex') };

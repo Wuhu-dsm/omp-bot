@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 async function fixture(run: (source: string, agent: string, trees: string, env: Record<string, string | undefined>) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), 'omp-worktree-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'omp-worktree-')));
   try {
     const source = join(root, 'source');
     const agent = join(root, 'agent');

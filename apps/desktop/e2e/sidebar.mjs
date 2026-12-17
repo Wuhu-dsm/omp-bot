@@ -69,9 +69,9 @@ async function verify({ app, page, shot }) {
   await page.mouse.up();
   await check(378);
   assert.deepEqual(await selection(), range);
-  await page.keyboard.press('Control+b');
+  await page.keyboard.press('ControlOrMeta+b');
   await handle.waitFor({ state: 'hidden' });
-  await page.keyboard.press('Control+b');
+  await page.keyboard.press('ControlOrMeta+b');
   await check(378);
   await row(1).click();
   await check(378);

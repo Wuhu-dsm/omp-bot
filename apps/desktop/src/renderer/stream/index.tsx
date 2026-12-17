@@ -3,6 +3,7 @@ import { observeElementRect, useVirtualizer, type VirtualItem } from '@tanstack/
 import { ArrowDown, ArrowLeft } from 'lucide-react';
 import type { Chat, Turn } from '../model';
 import { canEdit } from '../runtime/edit';
+import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
 import { useSubagents } from '../subagents/context';
 import { FileLinkSession } from '../components/markdown/file-links';
@@ -176,10 +177,15 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
     <div className="stream-scroll" ref={scroll} tabIndex={0} aria-label="对话记录"
       onKeyDown={event => {
         // 原生平滑翻页会被虚拟行重测打断。首尾跳转交给持有高度缓存的虚拟列表。
-        if (event.target !== event.currentTarget || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
-        if (event.key !== 'Home' && event.key !== 'End') return;
+        if (event.target !== event.currentTarget || event.defaultPrevented || event.nativeEvent.isComposing ||
+          event.keyCode === 229 || event.shiftKey || event.altKey) return;
+        const command = isMac && event.metaKey && !event.ctrlKey;
+        if (!command && !(event.ctrlKey && !event.metaKey)) return;
+        const first = event.key === 'Home' || (command && event.key === 'ArrowUp');
+        const last = event.key === 'End' || (command && event.key === 'ArrowDown');
+        if (!first && !last) return;
         event.preventDefault();
-        if (event.key === 'Home') virtual.scrollToOffset(0, { behavior: 'instant' });
+        if (first) virtual.scrollToOffset(0, { behavior: 'instant' });
         else toBottom();
       }}
       onScroll={event => {

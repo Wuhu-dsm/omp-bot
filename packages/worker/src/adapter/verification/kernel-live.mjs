@@ -2,16 +2,15 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { assertExecutable, assertScratch, assertWorker, isolatedPath, samePath, tempBase, workerPath }
+  from '../../../../../scripts/verification-platform.mjs';
 
-const normalize = path => path.replaceAll('\\', '/').toLowerCase();
 assert.equal(Bun.version, '1.4.5');
-assert.equal(normalize(tmpdir()), 'd:/tmp');
-const exe = resolve(process.argv[2] ?? 'dist/worker/omp-bot-worker.exe');
+const exe = assertWorker(process.argv[2] ?? workerPath);
 const provider = 'workbuddy';
-const py = process.env.OMP_S15_PYTHON;
-assert.ok(py && await Bun.file(py).exists(), 'OMP_S15_PYTHON 必须指定已安装的 Python 解释器');
+const py = assertExecutable(process.env.OMP_S15_PYTHON);
 const modelId = process.env.OMP_M0_MODEL_ID ?? 'cn:deepseek-v4-flash';
 const ownRoot = process.env.OMP_S15_KERNEL_ROOT;
 if (ownRoot) await runWorker(ownRoot);
@@ -19,7 +18,7 @@ else await relay();
 
 /** 使用同一真实模型路由，最多发出有限次隔离模型请求。 */
 async function relay() {
-  const root = await mkdtemp('D:/tmp/omp-kernel-live-');
+  const root = await mkdtemp(join(tempBase, 'omp-kernel-live-'));
   const proof = { provider, modelId, bun: Bun.version, requests: [], passed: false };
   const output = resolve(import.meta.dir, '../../../../../out/m2-s1.5/unit-f/kernel-live.json');
   let server;
@@ -45,7 +44,7 @@ async function relay() {
       env[key] = join(root, dir);
       await mkdir(env[key], { recursive: true });
     }
-    Object.assign(env, { PATH: `${dirname(process.execPath)};${env.SystemRoot}\\System32`, TEMP: 'D:/tmp', TMP: 'D:/tmp', TMPDIR: 'D:/tmp',
+    Object.assign(env, { PATH: isolatedPath(), TEMP: tempBase, TMP: tempBase, TMPDIR: tempBase,
       OMP_S15_PYTHON: py, OMP_M0_MODEL_ID: modelId, OMP_S15_KERNEL_ROOT: root, PI_NO_PTY: '1', PI_NO_TITLE: '1', NO_COLOR: '1' });
     const agent = env.PI_CODING_AGENT_DIR;
     await copyFile(join(sourceDir, 'models.db'), join(agent, 'models.db'));
@@ -126,8 +125,8 @@ function location(error) { return error.stack?.match(/kernel-live\.mjs:(\d+:\d+)
 
 /** 接收已脱离用户目录和供应商凭据的环境。 */
 async function runWorker(root) {
-  assert.match(normalize(root), /^d:\/tmp\/omp-kernel-live-[a-z0-9]+$/i);
-  assert.equal(normalize(process.cwd()), normalize(root));
+  assertScratch(root, 'omp-kernel-live-');
+  assert.ok(samePath(process.cwd(), root));
   const { createHostControlFacade } = await import('@omp-bot/host-core');
   const { isolateDaemonForSmokeTest } = await import('@oh-my-pi/pi-coding-agent/daemon/client');
   const clean = await isolateDaemonForSmokeTest();

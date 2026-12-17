@@ -1,21 +1,22 @@
 /** G：从正式离屏界面审批、运行与冷重开；模型、Worker、SDK 作业及冷读均走真实链路。 */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { openWindow, send } from './desktop.mjs';
+import { assertExecutable, assertScratch, samePath, tempBase, workerPath } from '../../../scripts/verification-platform.mjs';
+import { desktopEnvironment, isUnexpectedNotice, openWindow, privateScreenText, send } from './desktop.mjs';
 import { LiveCheckError, requireCheck as check } from './live-tools-cases.mjs';
 import { chooseApproval, chooseSettings, openCold } from './live-tools-view.mjs';
 import { pidAlive, readTabs } from './stress-sessions.mjs';
 
-const temp = 'D:/tmp';
-const bunExecutable = process.env.OMP_S15_BUN;
-check(bunExecutable && isAbsolute(bunExecutable) && ['TEMP', 'TMP', 'TMPDIR'].every(key => process.env[key] === temp) &&
-  /omp-daemon-smoke-/.test(process.env.OMP_DAEMON_DIR ?? ''), '请设置 OMP_S15_BUN 并在 D 盘通过 verification/desktop.mjs jobs-live 运行');
+check(process.env.OMP_BOT_E2E_DAEMON_DIR && process.env.OMP_S15_BUN, '请通过 verification/desktop.mjs jobs-live 运行');
+assertScratch(process.env.OMP_BOT_E2E_DAEMON_DIR, 'omp-daemon-smoke-');
+const bunExecutable = assertExecutable(process.env.OMP_S15_BUN);
 process.argv.push('--live');
-const root = await mkdtemp(join(temp, 'omp-s15-desktop-live-'));
+const root = await mkdtemp(join(tempBase, 'omp-s15-desktop-live-'));
 const agent = join(root, 'agent');
 const workspace = join(root, 'jobs-a');
 const contrast = join(root, 'jobs-b');
@@ -32,7 +33,7 @@ const currentTab = '[data-session-row][aria-current=true]';
 const sessionEvents = win => win.events.filter(e => e.kind === 'session_event');
 const eventsOf = (win, id) => sessionEvents(win).filter(e => e.tabId === id).map(e => e.event);
 const requestsOf = win => win.events.filter(e => e.kind === 'ui_request' && !e.request.fireAndForget);
-const pathEqual = (a, b) => typeof a === 'string' && isAbsolute(a) && resolve(a).toLowerCase() === resolve(b).toLowerCase();
+const pathEqual = (a, b) => typeof a === 'string' && isAbsolute(a) && samePath(a, b);
 const sha = data => createHash('sha256').update(data).digest('hex');
 const contains = (text, expected) => typeof text === 'string' && text.includes(expected);
 const approvals = new Set();
@@ -54,7 +55,7 @@ function checkRunning({ allowPending = false } = {}) {
   check(!relayFailure, '回环模型转发已异常退出');
   check(!proof.requests.some(row => row.kind === 'session' && row.http !== undefined && row.http !== 200),
     '实际对话模型请求返回非 200（见 HTTP 证据）');
-  check(!win.events.some(e => e.kind === 'tab_crashed' || e.event?.payload?.error || e.event?.type === 'notice'),
+  check(!win.events.some(e => e.kind === 'tab_crashed' || e.event?.payload?.error || isUnexpectedNotice(e.event, configured?.provider, configured?.model)),
     '正式桌面事件报告内核崩溃、模型错误、告警或重试');
   if (!allowPending) check(requestsOf(win).every(e => approvals.has(e)), '出现额外审批、非白名单交互或供应商检查；未答复');
 }
@@ -77,7 +78,7 @@ async function hidden() {
 async function shot(name) {
   await win.page.mouse.move(1, 1);
   const visible = await win.page.locator('body').innerText();
-  check(!/[a-z]:[\\/]Users[\\/]|Bearer\s+\S+|api[_-]?key\s*[:=]/i.test(visible), '截图包含不应展示的配置或用户路径');
+  check(!privateScreenText.test(visible), '截图包含不应展示的配置或用户路径');
   await win.shot(name);
   proof.screenshots.push(`${name}.png`);
 }
@@ -174,7 +175,7 @@ function validAnswer(text) {
 
 /** 确认路径归属和 SDK 原始提供商元数据，只输出哈希和稳定计数。 */
 async function saved(tab, cwd, tag) {
-  const local = relative(join(agent, 'sessions'), tab.sessionPath ?? '');
+  const local = relative(await realpath(join(agent, 'sessions')), await realpath(tab.sessionPath));
   check(local.endsWith('.jsonl') && !isAbsolute(local) && !local.startsWith(`..${sep}`), '会话没有写入本次隔离目录');
   const raw = await readFile(tab.sessionPath, 'utf8');
   const lines = raw.trimEnd().split(/\r?\n/).map(line => JSON.parse(line));
@@ -205,22 +206,21 @@ function checkJobs(data, call) {
 }
 
 try {
-  const worker = resolve(import.meta.dirname, '../../../dist/worker/omp-bot-worker.exe');
-  const built = await stat(worker);
-  check(built.isFile() && built.size > 0, '正式编译 Worker 文件不存在');
-  proof.worker = { artifact: basename(worker), size: built.size };
+  const { size } = await stat(assertExecutable(workerPath));
+  check(size > 0, '正式编译 Worker 文件为空');
+  proof.worker = { artifact: basename(workerPath), size };
   const profile = join(root, 'profile');
-  const envDirs = { HOME: 'home', USERPROFILE: 'home', APPDATA: 'appdata', LOCALAPPDATA: 'localappdata',
-    XDG_CONFIG_HOME: 'xdg-config', XDG_CACHE_HOME: 'xdg-cache', XDG_DATA_HOME: 'xdg-data', XDG_STATE_HOME: 'xdg-state',
-    XDG_RUNTIME_DIR: 'runtime', BUN_INSTALL_CACHE_DIR: 'bun-cache', PI_CODING_AGENT_DIR: 'agent' };
-  await Promise.all([...new Set([output, workspace, contrast, profile, join(root, 'natives'),
-    ...Object.values(envDirs).map(dir => join(root, dir))])].map(dir => mkdir(dir, { recursive: true })));
+  const relayEnv = await desktopEnvironment(root);
+  await Promise.all([output, workspace, contrast, profile].map(dir => mkdir(dir, { recursive: true })));
   await writeFile(join(profile, 'preferences.json'), JSON.stringify({ workspaces: [workspace, contrast], recentProject: workspace }));
   await writeFile(join(workspace, 'check.txt'), `独立校验=${probe}\n`);
   phase = '启动真实模型回环';
   const relayPath = resolve(import.meta.dirname, '../../../packages/worker/src/adapter/verification/desktop-live-relay.mjs');
   relay = spawn(bunExecutable, ['--no-env-file', relayPath, root, jobTag, otherTag, probe], {
-    stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...relayEnv, OMP_S15_BUN: bunExecutable,
+      OMP_BOT_AGENT_DIR: process.env.OMP_BOT_AGENT_DIR ?? join(homedir(), '.omp', 'agent'),
+      ...(process.env.OMP_M0_MODEL_ID && { OMP_M0_MODEL_ID: process.env.OMP_M0_MODEL_ID }),
+      TEMP: tempBase, TMP: tempBase, TMPDIR: tempBase },
   });
   relay.stdin.on('error', () => { /* 异常退出通过 close 和结构化消息报告。 */ });
   relay.on('error', error => { relayFailure = { name: error.name, code: error.code }; });
@@ -245,10 +245,7 @@ try {
   const { command, provider, model, bun: version } = configured;
   Object.assign(fixture, { fail: configured.fail, pass: configured.pass });
   Object.assign(proof, { provider, model, bun: version });
-  for (const [key, dir] of Object.entries(envDirs)) process.env[key] = join(root, dir);
-  Object.assign(process.env, { PI_NO_TITLE: '1', PI_NOTIFICATIONS: 'off' });
-  delete process.env.BASH_ENV;
-  delete process.env.ENV;
+  process.env.PI_NO_TITLE = '1';
 
   phase = '正式离屏窗口与精确 Bash 审批';
   win = await openWindow(root, workspace, output);
@@ -314,7 +311,7 @@ try {
   const draft = `仅属于另一工作区 ${nonce}`;
   const input = page.locator('#chatInput');
   await input.fill(draft);
-  await input.press('Control+a');
+  await input.press('ControlOrMeta+a');
   await shot('other-workspace-while-jobs-running');
 
   phase = '成功结果、实际答案和单次结算';

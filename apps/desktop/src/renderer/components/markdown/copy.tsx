@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Link2, X } from 'lucide-react';
+import { primaryShortcut } from '../../shortcuts';
 import { Dialog, Tooltip } from '../ui';
 
 interface CopyProps {
@@ -63,7 +64,7 @@ export function CopyButton({ label, text, className, kind, showLabel }: CopyProp
           trigger.current?.focus({ preventScroll: true });
         }}>
           <Dialog.Title>手动复制</Dialog.Title>
-          <Dialog.Description>未能写入剪贴板。原文已选中，可按 Ctrl+C 复制。</Dialog.Description>
+          <Dialog.Description>未能写入剪贴板。原文已选中，可按 {primaryShortcut('C')} 复制。</Dialog.Description>
           <textarea ref={source} value={manual ?? ''} readOnly aria-label="待复制的原文" />
           <Dialog.Close type="button" aria-label="关闭手动复制" className="desktop-copy-close"><X size={16} /></Dialog.Close>
         </Dialog.Content>

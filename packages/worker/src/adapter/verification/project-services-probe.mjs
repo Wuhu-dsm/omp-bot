@@ -1,10 +1,10 @@
 /** 复用原生回环守护进程；所有服务都是带随机标识的本次临时子进程。 */
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { cleanup, fixture, readyLog, setup } from "./lease-probe-runtime.mjs";
+import { assertLeaseProbeRoot, cleanup, fixture, readyLog, setup } from "./lease-probe-runtime.mjs";
 
 const root = process.argv[2];
-assert.match(root ?? "", /^D:[/\\]tmp[/\\]omp-lease-probe-[A-Za-z0-9]+$/i);
+assertLeaseProbeRoot(root);
 const runtime = { root };
 const wire = [];
 try {

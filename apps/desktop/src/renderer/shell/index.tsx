@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Moon, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { Resources } from '../panels';
+import { isMac, primaryShortcut } from '../shortcuts';
 import { ProviderUsageBar } from '../usage';
 import { useWorkbench } from '../store';
 import { restoreRowFocus } from './session-row';
@@ -54,7 +55,8 @@ function keyboard(event: KeyboardEvent, closeMenu: () => void) {
   } else if (!state.modal && cmd && key === 'b') {
     event.preventDefault();
     if (!event.repeat) flipSidebar();
-  } else if (!state.modal && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && key === 'p') {
+  } else if (!state.modal && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey &&
+    (isMac ? event.code === 'KeyP' : key === 'p')) {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('[data-session-editing]')) return;
     const id = target?.closest<HTMLElement>('[data-session-row]')?.dataset.sessionRow
@@ -82,7 +84,7 @@ function Statusbar() {
     <div className="m2-sb-left"><Resources /><ProviderUsageBar choices={choices} /></div>
     <div className="m2-sb-right">
       <button type="button" className="m2-sb-item" id="sbSendModeBtn" title="点击调整发送快捷键与运行中模式" onClick={() => show('sendKey')}>
-        <span id="sbSendModeText">{key === 'ctrl_enter' ? 'Ctrl+Enter' : 'Enter'} 发送 · {mode === 'steer' ? '插话模式' : '排队模式'}</span>
+        <span id="sbSendModeText">{key === 'ctrl_enter' ? primaryShortcut('Enter') : 'Enter'} 发送 · {mode === 'steer' ? '插话模式' : '排队模式'}</span>
       </button>
     </div>
   </footer>;

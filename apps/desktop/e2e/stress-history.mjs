@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { firstMessage } from './shortcuts.mjs';
 
 const count = 10_000;
 const middle = count / 2;
@@ -64,7 +65,7 @@ export async function coldStress({ page, pids, shot }, fixture) {
   const search = page.locator('.search-input');
   const rows = page.locator('.search-group[data-kind=sessions] .search-row');
   const searches = [];
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   for (const index of [middle, 0, count - 1]) {
     const started = performance.now();
     await search.fill(answer(index));
@@ -84,7 +85,7 @@ export async function coldStress({ page, pids, shot }, fixture) {
 
   const scroll = page.locator('.stream-scroll');
   const headStarted = performance.now();
-  await scroll.press('Control+Home');
+  await scroll.press(firstMessage);
   const head = await visibleTurn(page, 0, 0, 'head');
   const headMs = Math.round(performance.now() - headStarted);
   assert.ok(head.offset <= 8, '实际按键没有滚到首轮');

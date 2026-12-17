@@ -3,7 +3,7 @@ import { FileText, Folder, Layers, MessageSquare, Moon, PanelLeft, Settings, Sun
 import type { LucideIcon } from 'lucide-react';
 import type { ColdSearchHit } from '../../shared/desktop';
 import type { Chat, Preview, Project } from '../model';
-import { directorySettings, preferenceKeys, preferences } from './settings-catalog';
+import { bindings, directorySettings, preferenceKeys, preferences } from './settings-catalog';
 import type { PreferenceKey } from './settings-catalog';
 
 export const scopes = {
@@ -209,8 +209,8 @@ export function searchGroups(input: SearchInput): SearchGroup[] {
     actions() {
       const light = theme === 'light';
       const rows: SearchRow[] = [
-        { kind: 'actions', action: 'settings', id: 'action:settings', title: '打开设置', icon: Settings, keys: 'Ctrl+,' },
-        { kind: 'actions', action: 'sidebar', id: 'action:sidebar', title: '切换左侧栏', icon: PanelLeft, keys: 'Ctrl+B' },
+        { kind: 'actions', action: 'settings', id: 'action:settings', title: bindings.settings.label, icon: Settings, keys: bindings.settings.keys },
+        { kind: 'actions', action: 'sidebar', id: 'action:sidebar', title: bindings.sidebar.label, icon: PanelLeft, keys: bindings.sidebar.keys },
         { kind: 'actions', action: 'theme', id: 'action:theme', title: light ? '切换到深色主题' : '切换到浅色主题', icon: light ? Moon : Sun },
       ];
       return defaultView ? rows.slice(0, limits.actions) : rows.filter(item => found(item.title) || found(item.keys));

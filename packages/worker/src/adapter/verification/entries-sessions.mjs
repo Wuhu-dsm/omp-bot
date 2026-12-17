@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ModelRegistry, Settings, SessionManager, discoverAuthStorage, createAgentSession } from "@oh-my-pi/pi-coding-agent";
 import { probeDaemon } from "@oh-my-pi/pi-coding-agent/daemon/client";
@@ -9,7 +9,9 @@ import { smokeTestSessionLeaseWorker } from "@oh-my-pi/pi-coding-agent/session/l
 import { cfgTaskWorkerThreads } from "@oh-my-pi/pi-coding-agent/task/settings";
 import { SUBAGENT_WORKER_THRESHOLD, existingSubagentWorkerPool } from "@oh-my-pi/pi-coding-agent/thread/subagent-worker";
 import { isPidAlive } from "@oh-my-pi/pi-utils";
+import { createPipeEndpoint, forceKillProcessTree } from "@omp-bot/host-core";
 import { M0PipeClient } from "../../../../../scripts/m0-client.ts";
+import { samePath } from "../../../../../scripts/verification-platform.mjs";
 import { stopDaemon, withDeadline } from "./entries-protocols.mjs";
 
 const providerName = "entries-fixture";
@@ -138,10 +140,11 @@ export async function subagentCases(check, root, cwd) {
   } finally { existingSubagentWorkerPool()?.dispose(); }
 }
 
-/** 候选用正式 Named Pipe 和 Bash 命名服务入口；不用外部 TUI 或预启动守护进程。 */
+/** 候选用正式 Named Pipe / UDS 和 Bash 命名服务入口；不用外部 TUI 或预启动守护进程。 */
 export async function candidateDaemonCase(check, root, cwd, candidate) {
   await check("正式候选：Bash 冷启 daemon 与第二个 Worker 复用", async record => {
     const attempts = [];
+    const serviceStates = [];
     let pid;
     let service;
     let requestIndex = 0;
@@ -164,35 +167,38 @@ export async function candidateDaemonCase(check, root, cwd, candidate) {
           ownerNotifications: false }, tools: { approval: { bash: "allow" } } }));
         const script = join(cwd, `service-${epoch}.mjs`);
         const state = join(cwd, `service-${epoch}.json`);
+        serviceStates.push(state);
         const marker = randomUUID();
         const name = `unit-b-${epoch}`;
         await Bun.write(script, `const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>new Response(${JSON.stringify(marker)})});
 await Bun.write(${JSON.stringify(state)},JSON.stringify({pid:process.pid,port:server.port})); console.log("UNIT_B_READY");`);
-        const q = value => `'${value.replaceAll("\\", "/")}'`;
+        const q = value => `'${(process.platform === "win32" ? value.replaceAll("\\", "/") : value).replaceAll("'", "'\\''")}'`;
         service = { args: { name, ready: { log: "^UNIT_B_READY$", timeout: 8 },
           command: `${q(process.env.OMP_S15_BUN)} --no-env-file ${q(script)}`, i: "验证隔离命名服务" } };
         const token = randomUUID();
         const tokenFile = join(root, `token-${epoch}`);
-        const pipePath = `\\\\.\\pipe\\omp-entry-${randomUUID()}`;
-        await Bun.write(tokenFile, token);
-        const proc = Bun.spawn([candidate, "--pipe", pipePath, "--token-file", tokenFile, "--cwd", cwd,
-          "--agent-dir", agentDir, "--runtime-epoch", String(epoch), "--require-s15", "true"],
-        { cwd, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(26000) });
-        const stderr = proc.stderr.text();
+        const pipePath = createPipeEndpoint();
+        let proc;
+        let stderr;
         let client;
-        let app;
         try {
+          await writeFile(tokenFile, token, { mode: 0o600 });
+          proc = Bun.spawn([candidate, "--pipe", pipePath, "--token-file", tokenFile, "--cwd", cwd,
+            "--agent-dir", agentDir, "--runtime-epoch", String(epoch), "--require-s15", "true"],
+          { cwd, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(26000) });
+          stderr = proc.stderr.text();
           const reader = proc.stdout.getReader();
-          const first = await withDeadline(reader.read(), "正式 Worker 未侦听命名管道");
-          reader.releaseLock();
-          assert.match(new TextDecoder().decode(first.value), /"ready":true/);
+          try {
+            const first = await withDeadline(reader.read(), "正式 Worker 未侦听管道");
+            assert.match(new TextDecoder().decode(first.value), /"ready":true/);
+          } finally { reader.releaseLock(); }
           client = await M0PipeClient.connect(pipePath, token, 6000);
           assert.equal(client.helloAck?.ompVersion, "19.6.1");
           const init = await client.call("session.init", { provider: providerName, modelId, ephemeral: true }, 12000);
           assert.ok(init.result.ok, init.result.message);
           const prompt = await client.call("session.prompt", { message: `单元 B 命名服务 ${name}`, permission: "yolo" }, 16000);
           assert.ok(prompt.result.ok, prompt.result.message);
-          app = await Bun.file(state).json();
+          const app = await Bun.file(state).json();
           const response = await fetch(`http://127.0.0.1:${app.port}`, { signal: AbortSignal.timeout(4000) });
           assert.equal(await response.text(), marker);
           assert.ok(service.toolReturn?.includes("UNIT_B_READY"), service.toolReturn);
@@ -202,7 +208,7 @@ await Bun.write(${JSON.stringify(state)},JSON.stringify({pid:process.pid,port:se
             const ping = await peer.request({ op: "ping" });
             const os = await daemonProcess(ping.pid);
             assert.match(os.CommandLine, /__omp_worker_daemon/);
-            assert.equal(await realpath(os.ExecutablePath), await realpath(candidate), "守护进程并非验收产物");
+            assert.ok(samePath(os.ExecutablePath, candidate), "守护进程并非验收产物");
             if (epoch === 1) {
               pid = ping.pid;
               assert.equal(os.ParentProcessId, proc.pid, "daemon 并非由本次编译 Worker 发起");
@@ -216,32 +222,62 @@ await Bun.write(${JSON.stringify(state)},JSON.stringify({pid:process.pid,port:se
           const done = await client.call("runtime.shutdown", undefined, 8000);
           assert.ok(done.result.ok, done.result.message);
           assert.equal(await proc.exited, 0);
+          await pidGone(proc.pid);
           await pidGone(app.pid);
-          attempts.at(-1).workerReaped = !isPidAlive(proc.pid);
-          attempts.at(-1).serviceReaped = !isPidAlive(app.pid);
+          await assert.rejects(lstat(tokenFile), { code: "ENOENT" });
+          if (process.platform !== "win32") await assert.rejects(lstat(pipePath), { code: "ENOENT" });
+          Object.assign(attempts.at(-1), { workerReaped: true, serviceReaped: true });
         } catch (error) {
-          if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
-          await proc.exited;
-          throw new Error(`${error.message}\n${(await stderr).slice(-1300)}`);
-        } finally { client?.close(); }
+          if (proc?.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+          await proc?.exited;
+          throw new Error(`${error.message}\n${(await stderr)?.slice(-1300) ?? ""}`);
+        } finally {
+          client?.close();
+          await rm(tokenFile, { force: true });
+          if (process.platform !== "win32") await rm(pipePath, { force: true });
+        }
       }
       assert.equal(requestIndex, 4);
     } finally {
       provider.close();
-      await stopDaemon(pid);
+      try { await stopDaemon(pid); }
+      finally {
+        // 失败时仍按本轮写入的服务 PID 收尾；成功路径已验证正式回收。
+        for (const state of serviceStates) {
+          const file = Bun.file(state);
+          if (!await file.exists()) continue;
+          const { pid: servicePid } = await file.json();
+          if (isPidAlive(servicePid)) {
+            await forceKillProcessTree(servicePid);
+            await pidGone(servicePid);
+          }
+        }
+      }
     }
     assert.equal(await probeDaemon({ strict: true }), undefined);
     return { coldStart: true, reusedByIndependentWorker: true, providerRequests: requestIndex, daemonReaped: !isPidAlive(pid) };
   });
 }
 
+/** 分列查询，避免按空格截断 Darwin 上含空格的可执行路径。 */
 async function daemonProcess(pid) {
-  const proc = Bun.spawn([join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"), "-NoProfile", "-Command",
-    `Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' | Select-Object ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress`],
-  { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(5000) });
+  assert.ok(Number.isSafeInteger(pid) && pid > 0, "隔离 daemon PID 无效");
+  if (process.platform === "darwin") {
+    const [parent, ExecutablePath, CommandLine] = await Promise.all(["ppid", "comm", "command"].map(field =>
+      processOutput(["/bin/ps", "-ww", "-p", String(pid), "-o", `${field}=`])));
+    return { ParentProcessId: Number(parent), ExecutablePath, CommandLine };
+  }
+  return JSON.parse(await processOutput([
+    join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"), "-NoProfile", "-Command",
+    `Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' | Select-Object ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress`,
+  ]));
+}
+
+async function processOutput(argv) {
+  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(5000) });
   const [raw, stderr, exit] = await Promise.all([proc.stdout.text(), proc.stderr.text(), proc.exited]);
   assert.equal(exit, 0, stderr);
-  return JSON.parse(raw);
+  return raw.trim();
 }
 
 async function pidGone(pid) {

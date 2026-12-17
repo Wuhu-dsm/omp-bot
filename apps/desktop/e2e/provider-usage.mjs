@@ -11,10 +11,6 @@ const root = await mkdtemp(join(tmpdir(), 'omp-usage-'));
 const agent = join(root, 'agent');
 const workspace = join(root, 'workspace');
 const output = resolve('out/m1-s1.1/usage');
-for (const key of Object.keys(process.env)) {
-  if (/^(?:OMP_|PI_|.*(?:API_KEY|ACCESS_KEY|AUTH_TOKEN|BASE_URL)$)/i.test(key)) delete process.env[key];
-}
-Object.assign(process.env, { HOME: root, USERPROFILE: root, PI_AUTH_NO_BORROW: '1', PI_CODING_AGENT_DIR: agent });
 let spend = 78;
 let calls = 0;
 const reset = hours => new Date(Date.now() + hours * 3_600_000).toISOString();

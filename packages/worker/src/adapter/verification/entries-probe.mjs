@@ -16,13 +16,15 @@ if (dispatched) {
   console.error("watchdog-not-triggered");
   process.exitCode = 2;
 } else {
-  const [, , mode, root, candidate] = process.argv;
+  const [, , mode, root, parent, candidate] = process.argv;
   assert.equal(mode, "verify");
-  assert.match(root, /^D:[/\\]tmp[/\\]omp-entries-[\w-]+$/i);
-  const result = { compiled: /bunfs|~bun/i.test(Bun.main) && process.execPath.endsWith("omp-entries-probe.exe"), checks: [] };
-  assert.equal(result.compiled, true);
+  const { assertScratch, exeSuffix, samePath } = await import("../../../../../scripts/verification-platform.mjs");
   const { mkdir } = await import("node:fs/promises");
-  const { join } = await import("node:path");
+  const { basename, join } = await import("node:path");
+  assertScratch(root, "omp-entries-", parent);
+  assert.ok(samePath(process.cwd(), root), "编译探针未从本轮隔离根启动");
+  const result = { compiled: /bunfs|~bun/i.test(Bun.main) && basename(process.execPath) === `omp-entries-probe${exeSuffix}`, checks: [] };
+  assert.equal(result.compiled, true);
   const { setAgentDir } = await import("@oh-my-pi/pi-utils/dirs");
   const { processCases, threadCases } = await import("./entries-protocols.mjs");
   const { subagentCases, candidateDaemonCase } = await import("./entries-sessions.mjs");

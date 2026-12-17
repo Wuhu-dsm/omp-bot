@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { openWindow, send } from './desktop.mjs';
+import { openWindow, privateScreenText, send } from './desktop.mjs';
 import { LiveCheckError, requireCheck as check } from './live-tools-cases.mjs';
 import { chooseApproval, chooseSettings, fillAsk, openCold } from './live-tools-view.mjs';
 import { beginEdit, editor, latest, tabs } from './message-edit-ui.mjs';
@@ -217,7 +217,7 @@ async function run(group, output, result) {
       const start = performance.now();
       const shot = async name => {
         const text = await win.page.locator('body').innerText();
-        check(!/[a-z]:[\\/]Users[\\/]|Bearer\s+\S+|api[_-]?key\s*[:=]/i.test(text), '画面包含本机用户路径或凭据，未截图');
+        check(!privateScreenText.test(text), '画面包含本机用户路径或凭据，未截图');
         const stem = `${group.id}-${index + 1}-${name}`;
         await win.shot(stem);
         result.screenshots.push(`${stem}.png`);

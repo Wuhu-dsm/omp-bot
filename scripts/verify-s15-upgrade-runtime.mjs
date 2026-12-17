@@ -1,12 +1,11 @@
 /** 只连接隔离根和回环供应商，比较 SDK 真正注册和序列化的能力。 */
 import assert from 'node:assert/strict';
-import { copyFile, mkdir } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { offlineProvider } from '../apps/desktop/e2e/provider.mjs';
 import { DESKTOP_POLICY_VERSION, M2_S15_REQUIRED_CAPABILITIES } from '../packages/protocol/src/capabilities.ts';
 import { PROTOCOL_VERSION } from '../packages/protocol/src/types.ts';
-import { loadSdk, repo, sha256 } from './verify-s15-upgrade-static.mjs';
+import { loadSdk, sha256 } from './verify-s15-upgrade-static.mjs';
 
 const settingsIds = [
   'archive.enabled', 'ask.enabled', 'astEdit.enabled', 'astGrep.enabled', 'async.maxJobs', 'async.widgets', 'bash.enabled',
@@ -84,25 +83,11 @@ function catalogFacts(session) {
   };
 }
 
-/** Windows 原生库复制到临时根，不填充用户缓存。 */
-async function stageNatives(root) {
-  if (process.platform !== 'win32') return;
-  const require = createRequire(join(repo, 'packages/worker/package.json'));
-  const natives = require.resolve('@oh-my-pi/pi-natives/package.json');
-  const nativePackage = createRequire(natives).resolve(`@oh-my-pi/pi-natives-win32-${process.arch}/package.json`);
-  const { version } = await Bun.file(natives).json();
-  const dest = join(root, 'natives', version);
-  const file = `pi_natives.win32-${process.arch}.node`;
-  await mkdir(dest, { recursive: true });
-  await copyFile(join(dirname(nativePackage), file), join(dest, file));
-}
-
 /** 对照实际受限会话、显式关闭、Eval 白名单和原生 Bash 挂载。 */
 export async function observeRuntime(root) {
   const cwd = join(root, 'work');
   const agentDir = process.env.PI_CODING_AGENT_DIR;
   await mkdir(cwd);
-  await stageNatives(root);
   const { observeMountedWire, observeWire } = await import('./verify-s15-upgrade-wire.mjs');
   const { isolateDaemonForSmokeTest } = await loadSdk('daemon/client');
   const cleanup = await isolateDaemonForSmokeTest();

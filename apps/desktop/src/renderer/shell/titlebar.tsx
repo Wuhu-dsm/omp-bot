@@ -1,7 +1,10 @@
 /** 自绘标题栏将窗口生命周期委托给原生桥接。 */
 import { useEffect, useState } from 'react';
 import { Tooltip } from '../components/ui';
+import { isMac, primaryShortcut } from '../shortcuts';
 import { useWorkbench } from '../store';
+
+const closeLabel = isMac ? '隐藏主窗口' : '关闭到系统托盘';
 
 interface TitlebarProps {
   /** 欢迎页入口。 */
@@ -52,7 +55,7 @@ export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
           <span className="pi-shine-sweep" />
         </span>
       </button></Tooltip>
-      <Tooltip text={collapsed ? '展开左侧栏' : '收起左侧栏'} shortcut="Ctrl+B"><button type="button" className="m2-tb-icon" id="sidebarToggleBtn" aria-controls="sidebar" aria-expanded={!collapsed}
+      <Tooltip text={collapsed ? '展开左侧栏' : '收起左侧栏'} shortcut={primaryShortcut('B')}><button type="button" className="m2-tb-icon" id="sidebarToggleBtn" aria-controls="sidebar" aria-expanded={!collapsed}
         aria-label={`${collapsed ? '展开' : '收起'}左侧栏${pending ? '，有后台请求待处理' : ''}${unread ? '，有未读消息' : ''}`}
         data-unread={unread ? '' : undefined} data-pending={pending ? '' : undefined} onClick={toggle}>
         <span id="sidebarToggleIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.35">
@@ -60,7 +63,7 @@ export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
           {collapsed ? <line x1="6.5" y1="2.5" x2="6.5" y2="13.5" /> : <path d="M3.8 2.5H6.5V13.5H3.8A1.8 1.8 0 0 1 2 11.7V4.3A1.8 1.8 0 0 1 3.8 2.5Z" fill="currentColor" stroke="none" />}
         </svg></span>
       </button></Tooltip>
-      <Tooltip text="全局搜索会话" shortcut="Ctrl+K"><button type="button" className="m2-tb-icon" id="searchBtn" aria-label="全局搜索会话" onClick={search}>
+      <Tooltip text="全局搜索会话" shortcut={primaryShortcut('K')}><button type="button" className="m2-tb-icon" id="searchBtn" aria-label="全局搜索会话" onClick={search}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <circle cx="7.2" cy="7.2" r="4.6" /><line x1="10.8" y1="10.8" x2="13.8" y2="13.8" />
         </svg>
@@ -102,7 +105,7 @@ export function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
             {maximized ? <><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" /><path d="M3.8 3.5V2.4c0-.4.3-.7.7-.7h5.1c.4 0 .7.3.7.7v5.1c0 .4-.3.7-.7.7H8.5" /></> : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8" />}
           </svg>
         </button>
-        <button type="button" className="win-ctl-btn close" title="关闭到系统托盘" aria-label="关闭到系统托盘" onClick={() => void native.close()}>
+        <button type="button" className="win-ctl-btn close" title={closeLabel} aria-label={closeLabel} onClick={() => void native.close()}>
           <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true"><path d="m2.2 2.2 7.6 7.6m0-7.6-7.6 7.6" /></svg>
         </button>
       </div>

@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createHostControlFacade, forceKillProcessTree, isProcessAlive } from '@omp-bot/host-core';
 import { offlineProvider } from '../apps/desktop/e2e/provider.mjs';
+import { assertExecutable, assertScratch, samePath, tempBase } from './verification-platform.mjs';
+import { verificationEnv } from './verify-s15-environment.mjs';
 import { bun, makeFixture } from './verify-s15-jobs-fixture.mjs';
 
-const temp = 'D:/tmp';
 const repo = fileURLToPath(new URL('../', import.meta.url));
+const scratchPrefix = 'omp-bot-jobs-';
 const loopback = '127.0.0.1';
 const freshModel = { provider: 'localtest', modelId: 'offline-chat', ephemeral: false };
-const osEnv = /^(path|pathext|systemroot|systemdrive|windir|comspec|programfiles(?:\(x86\))?|programw6432|number_of_processors|processor_architecture)$/i;
 export { isProcessAlive, forceKillProcessTree };
 export const bash = (command, opts = {}) => ({ tool: 'bash', args: { command, ...opts } });
 export const tool = (name, args = {}) => ({ tool: name, args });
@@ -74,7 +75,7 @@ async function daemonSocket(port, token, child, cwd, executable) {
   }
 }
 
-/** 在独立回环地址上运行候选 exe 的真实 daemon 入口。 */
+/** 在独立回环地址上运行候选 Worker 的真实 daemon 入口。 */
 async function launchDaemon(runtime, executable, cwd) {
   const reservation = createServer().listen(0, loopback);
   await once(reservation, 'listening');
@@ -89,7 +90,7 @@ async function launchDaemon(runtime, executable, cwd) {
     cwd, env: { ...process.env }, stdin: 'ignore', stdout: 'ignore', stderr, windowsHide: true,
   });
   runtime.daemon = child;
-  runtime.control = await until('候选 exe 的隔离 daemon 未启动', async () => {
+  runtime.control = await until('候选 Worker 的隔离 daemon 未启动', async () => {
     if (child.exitCode !== null) throw new Error(`隔离 daemon 退出：${child.exitCode}\n${await stderr.text()}`);
     try {
       return await daemonSocket(port, token, child, cwd, executable);
@@ -101,33 +102,33 @@ async function launchDaemon(runtime, executable, cwd) {
   runtime.note('daemon_ready', { pid: child.pid, sdk: '19.6.1' });
 }
 
+function replaceEnvironment(env) {
+  for (const name of Object.keys(process.env)) delete process.env[name];
+  Object.assign(process.env, env);
+}
+
 /** 调度一次 UI 会话；Worker 握手必须具备 S1.5 的全部控制能力。 */
 export async function setup(runtime, executable, { host = {}, settings = {} } = {}) {
-  assert.equal(process.platform, 'win32');
-  assert.equal(process.arch, 'x64');
-  assert.equal(process.execPath.replaceAll('\\', '/').toLowerCase(), bun.toLowerCase());
-  await mkdir(temp, { recursive: true });
-  runtime.root = await mkdtemp(`${temp}/omp-bot-jobs-`);
-  const root = runtime.root;
-  const home = join(root, 'home');
-  const agentDir = join(root, 'agent');
-  const nativesDir = join(root, 'natives');
+  const target = `${process.platform}-${process.arch}`;
+  assert.ok(['win32-x64', 'darwin-arm64', 'darwin-x64'].includes(target), `不支持的验收平台：${target}`);
+  assert.ok(process.versions.bun && samePath(process.execPath, bun), '验收须由同一 Bun 执行');
+  const interpreter = assertExecutable(process.env.OMP_S15_PYTHON);
+  runtime.root = await mkdtemp(join(tempBase, scratchPrefix));
+  const root = assertScratch(runtime.root, scratchPrefix);
+  const env = await verificationEnv(root);
+  const { PI_CODING_AGENT_DIR: agentDir, PI_NATIVES_DIR: nativesDir } = env;
   const controlCwd = join(root, 'control');
-  await Promise.all([home, agentDir, nativesDir, controlCwd].map(path => mkdir(path, { recursive: true })));
-  for (const name of Object.keys(process.env)) {
-    if (!osEnv.test(name)) delete process.env[name];
-  }
-  Object.assign(process.env, {
-    TEMP: temp, TMP: temp, TMPDIR: temp,
-    HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
-    PI_CODING_AGENT_DIR: agentDir, PI_NATIVES_DIR: nativesDir,
-    OMP_DAEMON_DIR: join(root, 'daemon'),
-  });
+  await mkdir(controlCwd);
+  // 门面创建的 Worker 读取当前进程环境；清理完本场进程后恢复外层驱动环境。
+  const outerEnv = { ...process.env };
+  runtime.restoreEnvironment = () => replaceEnvironment(outerEnv);
+  replaceEnvironment(env);
   runtime.provider = await offlineProvider(agentDir);
   await Bun.write(join(agentDir, 'config.yml'), JSON.stringify({
     retry: { enabled: false }, skills: { enabled: false }, rules: { enabled: false },
     launch: { enabled: true, persist: false, ownerNotifications: false },
     ...settings,
+    python: { ...settings.python, interpreter }, eval: { ...settings.eval, autoProvision: false },
   }));
   await launchDaemon(runtime, executable, controlCwd);
   const facade = createHostControlFacade({ requireS15: true, workerExecutable: executable,
@@ -178,7 +179,9 @@ export function newRuntime(evidence) {
     if (!init) return runtime.facade.activateTab(id);
     const state = await runtime.facade.initSession(id, { ...freshModel, ...params });
     assert.equal(state.initialized, true);
-    assert.ok(state.sessionFile.startsWith(join(runtime.root, 'agent')));
+    const sessionPath = relative(join(runtime.root, 'agent'), state.sessionFile);
+    assert.ok(sessionPath && sessionPath !== '..' && !sessionPath.startsWith(`..${sep}`) && !isAbsolute(sessionPath),
+      '会话文件必须留在当前隔离配置目录内');
     assert.equal(state.jobs?.known, true);
     assert.equal(state.services?.known, true);
     runtime.note('init', { tab: id, instance: state.sessionInstanceId, jobs: state.jobs, services: state.services });
@@ -200,8 +203,20 @@ export function newRuntime(evidence) {
   return runtime;
 }
 
-/** 先证明生产清理，再回收验收自己的进程及配置。 */
+/** 先证明生产清理，再回收验收自己的临时目录并恢复外层环境。 */
 export async function cleanup(runtime) {
+  try {
+    return await cleanupProcesses(runtime);
+  } finally {
+    try {
+      if (runtime.root) await rm(runtime.root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+    } finally {
+      runtime.restoreEnvironment?.();
+    }
+  }
+}
+
+async function cleanupProcesses(runtime) {
   const errors = [];
   for (const resolve of runtime.gates) resolve();
   for (const tab of runtime.facade?.listTabs() ?? []) {
@@ -239,7 +254,6 @@ export async function cleanup(runtime) {
       runtime.control?.close();
     }
   }
-  if (runtime.root) await rm(runtime.root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   runtime.note('cleanup', { fixtureCount: runtime.fixtures.length, workerCount: runtime.workerPids.size,
     daemonExit: runtime.daemon?.exitCode, errors: errors.length });
   return errors;

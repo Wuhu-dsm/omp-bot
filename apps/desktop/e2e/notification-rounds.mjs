@@ -16,7 +16,7 @@ export async function rounds({ page, provider, events, create, gated, row, curre
   await row(1).click();
   const input = page.locator('#chatInput');
   await input.fill('请把下周的会议议程也合并进来');
-  await input.press('Shift+Home');
+  await input.press('ControlOrMeta+a');
   const editing = () => page.evaluate(() => {
     const field = document.activeElement;
     return [field.id, field.value, field.selectionStart, field.selectionEnd, field.selectionDirection,
@@ -74,7 +74,7 @@ export async function rounds({ page, provider, events, create, gated, row, curre
   await settled(page, '已处理插话');
   assert.match(JSON.stringify(provider.calls.at(-1).messages), /再核对回滚步骤/);
 
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await page.locator('#overlay input[name=mode][value=followUp]').press('Space');
   await page.keyboard.press('Escape');
   const finish = await gated('核对排期', '排期已确认。');

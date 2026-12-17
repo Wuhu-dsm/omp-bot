@@ -57,7 +57,11 @@ export function createPipeEndpoint(): string {
   if (process.platform === "win32") {
     return `\\\\.\\pipe\\omp-bot-${shortId}`;
   }
-  return path.join(os.tmpdir(), `omp-${shortId}.sock`);
+  const name = `omp-${shortId}.sock`;
+  const candidate = path.join(os.tmpdir(), name);
+  return process.platform === "darwin" && Buffer.byteLength(candidate) >= 104
+    ? path.join("/tmp", name)
+    : candidate;
 }
 
 /** 跨平台探测指定 PID 是否存活（零外部进程开销）。 */

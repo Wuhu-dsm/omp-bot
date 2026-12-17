@@ -60,7 +60,7 @@ export interface Repository {
 export interface ProcessSample {
   /** 系统进程号。 */
   pid: number;
-  /** 专用工作集字节数，缺失时不估算。 */
+  /** Windows 专用工作集或 macOS 物理内存足迹（字节），缺失时不估算。 */
   bytes: number | null;
   /** 分组。 */
   group: 'worker' | 'workbench' | 'helper';

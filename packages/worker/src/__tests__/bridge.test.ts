@@ -276,11 +276,12 @@ describe("Worker 桥接与鉴权单元验证", () => {
   });
 
   it("应在 Named Pipe / UDS 上完成握手与两阶段命令回执", async () => {
-    const id = crypto.randomUUID();
+    const id = crypto.randomBytes(6).toString("hex");
+    // macOS 的默认 TMPDIR 可能使地址超出 Unix 套接字长度限制。
     const pipePath =
       process.platform === "win32"
         ? `\\\\.\\pipe\\omp-bot-test-${id}`
-        : path.join(os.tmpdir(), `omp-bot-test-${id}.sock`);
+        : path.join("/tmp", `omp-bt-${id}.sock`);
     const token = crypto.randomBytes(16).toString("hex");
 
     let dispatcher: WorkerDispatcher | null = null;
@@ -338,9 +339,7 @@ describe("Worker 桥接与鉴权单元验证", () => {
         }
       });
       socket.on("error", reject);
-    });
-
-    await server.close();
+    }).finally(() => server.close());
     expect(received[0]?.body).toMatchObject({ capabilities: expect.arrayContaining([
       "session.context_preview", "session.list_jobs", "runtime.sleep_if_idle", PROMPT_EDIT_CAPABILITY,
     ]) });

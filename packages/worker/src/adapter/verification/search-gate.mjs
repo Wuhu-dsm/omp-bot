@@ -4,12 +4,13 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { newRuntime, setup, cleanup, until, tool, reply } from '../../../../../scripts/verify-s15-jobs-runtime.mjs';
 import { addJudgeRoute, discoverSearchProviders } from './search-providers.mjs';
+import { assertWorker, samePath, tempBase } from '../../../../../scripts/verification-platform.mjs';
 
 const [candidate, suite = 'all'] = process.argv.slice(2);
 assert(candidate && ['all', 'find', 'web'].includes(suite), '提供候选二进制及 all / find / web');
-for (const dir of ['TEMP', 'TMP', 'TMPDIR']) assert.equal(process.env[dir], 'D:/tmp');
+for (const dir of ['TEMP', 'TMP', 'TMPDIR']) assert.ok(samePath(process.env[dir], tempBase));
 assert.equal(Bun.version, '1.4.5');
-const executable = resolve(candidate);
+const executable = assertWorker(candidate);
 const hash = new Bun.CryptoHasher('sha256');
 for await (const chunk of Bun.file(executable).stream()) hash.update(chunk);
 // 首个隔离场景会清空非系统环境变量，供应商和复核策略须在此之前一次性取定。

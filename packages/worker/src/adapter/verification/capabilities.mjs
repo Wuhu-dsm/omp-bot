@@ -23,7 +23,7 @@ await isolated(fileURLToPath(import.meta.url), 'capabilities', (root, worker) =>
     await host.activateTab('cold');
     assert.equal((await host.getSessionCapabilities('cold')).status, 'uninitialized');
     await host.sleepTab('cold');
-    // 首发使用明确模型，与纯内存 Tab 分开；唤醒时仍以宿主保存的显式初始化参数为准。
+    // 持久化会话唤醒后应沿用最后一次切换的模型，而不是首发模型。
     const appendSystemPrompt = '保留调用方附加说明';
     await host.initSession('A', { ephemeral: false, provider: 'localtest', modelId: 'offline-chat', appendSystemPrompt });
     const snapshot = async (modelId, call) => {
@@ -75,7 +75,7 @@ await isolated(fileURLToPath(import.meta.url), 'capabilities', (root, worker) =>
     const atSleep = model.calls.length;
     assert.equal((await host.getSessionCapabilities('A')).status, 'inactive');
     await host.activateTab('A');
-    const restored = await snapshot('offline-chat');
+    const restored = await snapshot(next.modelId);
     assert.notEqual(restored.id, next.id);
     assert.deepEqual(restored.top, next.top);
     assert.equal(model.calls.length, atSleep);
@@ -83,6 +83,7 @@ await isolated(fileURLToPath(import.meta.url), 'capabilities', (root, worker) =>
     const atResume = model.calls.length;
     model.queue.push({ parts: ['恢复后继续'] });
     await host.sendPrompt('A', { message: '核对恢复后的系统提示' });
+    assert.equal(model.calls[atResume].model, next.modelId);
     checkPrompt(model.calls[atResume], true);
     const reasons = {};
     // 每个设置用新 Worker；离线目录、真实模型声明及缺失原因必须一致。

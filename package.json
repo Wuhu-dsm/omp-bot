@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "arch:guard": "bun scripts/arch-guard.ts",
+    "verify:platform": "bun --no-env-file scripts/verify-platform.mjs",
     "build:worker": "bun scripts/build-worker.ts",
     "build:desktop": "bun scripts/build-desktop.ts",
     "desktop": "bun run build:desktop && node apps/desktop/launch.mjs",

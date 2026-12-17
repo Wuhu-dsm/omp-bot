@@ -4,10 +4,15 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const bun = (process.versions.bun ? process.execPath : process.env.OMP_S15_BUN)?.replaceAll('\\', '/');
-if (!bun) throw new Error('请用验收入口 desktop.mjs 传入编译时的 Bun 路径');
+const shellPath = value => process.platform === 'win32' ? value.replaceAll('\\', '/') : value;
+const bunPath = process.versions.bun ? process.execPath : process.env.OMP_S15_BUN;
+if (!bunPath) throw new Error('请用验收入口 desktop.mjs 传入编译时的 Bun 路径');
+/** 真实夹具使用的 Bun 可执行路径。 */
+export const bun = shellPath(bunPath);
 const entry = fileURLToPath(import.meta.url);
-const quote = value => `'${value.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
+
+/** Windows Bash 接收正斜杠；POSIX 路径的反斜杠按原字符保留。 */
+export const shellQuote = value => `'${shellPath(value).replaceAll("'", "'\\''")}'`;
 
 /** Shell 参数中不含输出标记，供应商看到的标记只能来自进程实际输出。 */
 export async function makeFixture(root, label, options = {}) {
@@ -17,7 +22,7 @@ export async function makeFixture(root, label, options = {}) {
   return {
     label,
     marker,
-    command: [bun, '--no-env-file', entry, '--fixture', prefix].map(quote).join(' '),
+    command: [bun, '--no-env-file', entry, '--fixture', prefix].map(shellQuote).join(' '),
     signal: name => Bun.write(`${prefix}.${name}`, '1'),
     progress: () => Bun.file(`${prefix}.progress`).exists(),
     async launches() {

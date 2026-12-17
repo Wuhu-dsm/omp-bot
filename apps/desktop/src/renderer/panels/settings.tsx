@@ -95,8 +95,9 @@ function SettingsGroups({ groups, navigate }: {
         </button>;
       default: {
         const { label, keys } = bindings[item];
+        const caps = keys.startsWith('⌘') ? ['⌘', keys.slice(1)] : keys.split('+');
         return <div key={item} className="settings-row settings-binding" tabIndex={-1}>
-          <span>{label}</span><span className="settings-keys">{keys.split('+').map(key => <kbd key={key}>{key}</kbd>)}</span>
+          <span>{label}</span><span className="settings-keys">{caps.map(key => <kbd key={key}>{key}</kbd>)}</span>
         </div>;
       }
     }

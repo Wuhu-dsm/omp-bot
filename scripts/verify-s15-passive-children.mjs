@@ -1,11 +1,11 @@
 /** §5.2/5.5 编译态回归：派生作业的轮次与调用身份、后台 Eval 的退出事实。 */
 import assert from 'node:assert/strict';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bun } from './verify-s15-jobs-fixture.mjs';
+import { assertWorker } from './verification-platform.mjs';
+import { bun, shellQuote } from './verify-s15-jobs-fixture.mjs';
 import { bash, reply, requestHasText, runCases, tool, toolOutput, until } from './verify-s15-jobs-runtime.mjs';
 
-const quote = value => `'${value.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
 const pattern = '^PASSIVE_S15_NOTIFY_';
 const exists = path => Bun.file(path).exists();
 const fixturePath = fileURLToPath(new URL('./verify-s15-passive-fixture.mjs', import.meta.url));
@@ -18,7 +18,7 @@ async function probe(runtime, label) {
   await Bun.write(`${root}.input`, JSON.stringify(marker));
   const fixture = {
     label, marker,
-    command: [bun, '--no-env-file', fixturePath, root].map(quote).join(' '),
+    command: [bun, '--no-env-file', fixturePath, root].map(shellQuote).join(' '),
     async state() { return await exists(`${root}.ready`) ? Bun.file(`${root}.ready`).json() : null; },
     async launches() {
       const file = Bun.file(`${root}.starts`);
@@ -45,7 +45,7 @@ async function lateChild(runtime) {
   const late = await probe(runtime, 'late-child');
   const live = await probe(runtime, 'live-child');
   const parentGate = join(runtime.root, 'release-parent');
-  const parentCommand = `(while [ ! -f ${quote(parentGate)} ]; do sleep 0.05; done; ${late.command} & ) &`;
+  const parentCommand = `(while [ ! -f ${shellQuote(parentGate)} ]; do sleep 0.05; done; ${late.command} & ) &`;
   assert.equal((await runtime.send(tab, '让仅观察父作业暂不退出', [
     bash(parentCommand, { notify: pattern, timeout: 0 }), reply(),
   ])).completed, true);
@@ -221,11 +221,10 @@ throw new Error('验收用错误，干扰文本 exit 23');`;
   runtime.note('eval_cell_exit', { ref, status: row.status, exitCode: row.exitCode });
 }
 
-const [arg, option] = process.argv.slice(2);
-assert.ok(isAbsolute(arg ?? '') && arg.toLowerCase().endsWith('.exe') && await exists(arg),
-  '用法：bun --no-env-file scripts/verify-s15-passive-children.mjs <候选 Worker.exe 的绝对路径> [--baseline]');
-assert.ok(!option || option === '--baseline');
-await runCases(resolve(arg), option ? 'passive-children-baseline' : 'passive-children', [
+const [arg, option, ...extra] = process.argv.slice(2);
+assert.ok(arg && !extra.length && (option === undefined || option === '--baseline'),
+  '用法：bun --no-env-file scripts/verify-s15-passive-children.mjs <候选 Worker 绝对路径> [--baseline]');
+await runCases(assertWorker(arg), option ? 'passive-children-baseline' : 'passive-children', [
   ['旧轮派生子作业不串入新主轮', lateChild],
   ['Eval sh 一对多派生保留真实工具调用标识', evalChildren],
   ['后台 Eval 单元真实退出码进入详情与冷读', evalExit],

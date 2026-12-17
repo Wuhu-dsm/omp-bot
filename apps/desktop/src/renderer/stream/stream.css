@@ -44,9 +44,10 @@
   margin: 0 0 12px auto;
   padding-block-end: 24px; /* 给操作预留固定位置，不覆盖相邻回复。 */
 }
-.desktop-stream .stream-turn:not([data-stage=work]):has(.stream-head) > .user-message { margin-block-end: 0; }
+.desktop-stream .stream-turn:not([data-stage=work]):has(.stream-head) > .user-message:not([data-editing]) { margin-block-end: -11px; }
+.desktop-stream .stream-head > * { position: relative; z-index: 1; }
 .desktop-stream .user-message[data-inserted] { margin-block: 12px 0; }
-.desktop-stream .stream-turn .user-message > .stream-user.user-bubble { margin: 0 0 0 auto; max-width: 100%; }
+.desktop-stream .stream-turn .user-message > .stream-user { margin: 0 0 0 auto; max-width: 100%; }
 .desktop-stream .user-message > .user-message-actions {
   position: absolute; inset-inline-end: 0; inset-block-end: 0;
   display: flex; gap: 4px;

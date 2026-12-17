@@ -1,6 +1,7 @@
 /** 一律以真实窗口控件操作；只在最后一个隔离进程控制剪贴板失败条件。 */
 import assert from 'node:assert/strict';
 import { withClipboardRestore } from './chat-motion.mjs';
+import { primaryName } from './shortcuts.mjs';
 
 export const latest = '.stream-turn[data-latest]';
 export const editor = page => page.getByRole('textbox', { name: '编辑已发送的消息', exact: true });
@@ -23,13 +24,13 @@ export async function beginEdit(bubble) {
 /** 用真正输入和按键选择普通文本，确保全局快捷键不吞掉选区。 */
 export async function selectInput(field, expected) {
   await field.fill(expected);
-  await field.press('Control+a');
+  await field.press('ControlOrMeta+a');
   assert.equal(await field.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), expected);
 }
 
 /** 设置正常会话偏好，不直接改写存储。 */
 export async function preference(page, name, value) {
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   const option = page.locator(`#overlay input[name=${name}][value=${value}]`);
   await option.press('Space');
   await page.locator(`#overlay input[name=${name}][value=${value}]:checked`).waitFor({ state: 'attached' });
@@ -99,14 +100,17 @@ export async function copyMessage(win, bubble, expected, fallbackEvidence) {
   if (await manual.isVisible()) {
     assert.equal(await manual.inputValue(), expected);
     assert.equal(await manual.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), expected);
-    if (fallbackEvidence) await win.shot(fallbackEvidence);
+    if (fallbackEvidence) {
+      await page.getByText(`未能写入剪贴板。原文已选中，可按 ${primaryName('C')} 复制。`, { exact: true }).waitFor();
+      await win.shot(fallbackEvidence);
+    }
     await page.keyboard.press('Escape');
     await manual.waitFor({ state: 'hidden' });
     await bubble.locator('[aria-label="复制消息"]:focus').waitFor();
     return 'manual';
   }
   assert.ok(!fallbackEvidence, '禁用剪贴板后未显示手动选区');
-  assert.equal(await app.evaluate(async ({ clipboard }) => (await clipboard.readText()).replaceAll('\r\n', '\n')), expected);
+  assert.ok(await app.evaluate(async ({ clipboard }, text) => (await clipboard.readText()).replaceAll('\r\n', '\n') === text, expected));
   return 'native';
 }
 
@@ -119,7 +123,7 @@ export async function denyClipboard(app) {
 
 /** 只查正文会话分组，等待宿主检索完成，避免把加载中的空列表当成通过。 */
 export async function search(page, query, title, { open = false, select = false } = {}) {
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const input = page.locator('.search-input');
   await input.waitFor();
   await page.locator('.search-scope').click();
@@ -144,7 +148,7 @@ export async function search(page, query, title, { open = false, select = false 
 
 /** 正文改发不影响独立项目搜索范围。 */
 export async function projectSearch(page, name) {
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const input = page.locator('.search-input');
   await input.waitFor();
   await page.locator('.search-scope').click();

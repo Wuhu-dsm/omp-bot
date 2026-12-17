@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { writeClipboardText } from '../components/markdown/copy';
 import { DropdownMenu, HoverCard, message } from '../components/ui';
 import type { Chat } from '../model';
+import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
 import { DeleteSessionDialog } from './delete-session-dialog';
 
@@ -141,7 +142,7 @@ export function SessionRow({ chat, now, interactive, menu, menuChange, go, hover
                 selected.current = 'pin';
                 manage(chat.id, 'pin');
               }}>
-                <SessionIcon><path d="M5.5 2.5h5l-.8 3.6 2.1 2.2H4.2l2.1-2.2-.8-3.6ZM8 8.3v5.2" /></SessionIcon><span>{chat.pinned ? '取消置顶' : '置顶此会话'}</span><span className="m2-menu-kbd">Alt+Shift+P</span>
+                <SessionIcon><path d="M5.5 2.5h5l-.8 3.6 2.1 2.2H4.2l2.1-2.2-.8-3.6ZM8 8.3v5.2" /></SessionIcon><span>{chat.pinned ? '取消置顶' : '置顶此会话'}</span><span className="m2-menu-kbd">{isMac ? '⌥⇧P' : 'Alt+Shift+P'}</span>
               </DropdownMenu.Item>
               {(path || canSleep) && <DropdownMenu.Separator className="m2-menu-sep" />}
               {path && <DropdownMenu.Item className="m2-menu-item" data-act="copy" onSelect={() => {

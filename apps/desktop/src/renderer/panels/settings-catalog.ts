@@ -3,6 +3,7 @@ import { Boxes, Keyboard, KeyRound, Moon, Send, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Preferences, Setting } from '../model';
 import { computerAccess, computerSetting, computerTakeover, takeoverOptions } from './computer-settings/options';
+import { primaryShortcut } from '../shortcuts';
 
 const computerSearchFields = {
   computerAccess: [computerAccess.label, computerAccess.hint, ...computerSetting.keywords],
@@ -46,17 +47,17 @@ export const preferences: { [K in PreferenceKey]: PreferenceEntry<K> } = {
   },
   sendKey: {
     label: '发送快捷键', icon: Keyboard, hint: '按 Shift+Enter 可以换行。',
-    choices: [{ value: 'enter', label: 'Enter' }, { value: 'ctrl_enter', label: 'Ctrl+Enter' }],
+    choices: [{ value: 'enter', label: 'Enter' }, { value: 'ctrl_enter', label: primaryShortcut('Enter') }],
   },
 };
 
 export const preferenceKeys = ['theme', 'mode', 'sendKey'] as const;
 export const bindings = {
   newline: { label: '插入换行', keys: 'Shift+Enter' },
-  search: { label: '全局搜索', keys: 'Ctrl+K' },
-  sidebar: { label: '切换左侧栏', keys: 'Ctrl+B' },
-  settings: { label: '打开设置', keys: 'Ctrl+,' },
-  find: { label: '在设置中搜索', keys: 'Ctrl+F' },
+  search: { label: '全局搜索', keys: primaryShortcut('K') },
+  sidebar: { label: '切换左侧栏', keys: primaryShortcut('B') },
+  settings: { label: '打开设置', keys: primaryShortcut(',') },
+  find: { label: '在设置中搜索', keys: primaryShortcut('F') },
   dismiss: { label: '关闭弹窗', keys: 'Esc' },
 };
 
