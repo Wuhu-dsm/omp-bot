@@ -25,7 +25,7 @@ async function inWorkerProcess(name: string, run: (root: string) => Promise<void
       cwd: temporary,
       env: { OMP_PROVIDER_TEST_ROOT: temporary, PI_CODING_AGENT_DIR: join(temporary, "agent"),
         HOME: temporary, USERPROFILE: temporary, TEMP: temporary, TMP: temporary, TMPDIR: temporary,
-        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+        PI_NO_TITLE: "1", PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
     });
     if (child.exitCode !== 0) throw new Error(child.stderr.toString() + child.stdout.toString());
   } finally {
