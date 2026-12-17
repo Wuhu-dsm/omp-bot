@@ -1,7 +1,7 @@
 /** 只从隔离模板读取字段元数据，然后用 React 重建白名单控件。 */
 import { MessageSquare, TriangleAlert } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { ChangeEvent, FormEvent } from 'react';
+import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import type { Request } from '../model';
 import { useWorkbench } from '../store';
 import type { Reply } from './controls';
@@ -55,11 +55,13 @@ function formFields(source: string): Field[] | undefined {
 interface FieldsProps {
   /** 输入、编辑器或表单请求。 */ request: Request;
   /** 答复等候宿主送达。 */ busy: boolean;
-  /** 仅处理当前请求的答复。 */ reply: Reply;
+  /** 处理当前选中请求的答复。 */ reply: Reply;
+  /** 停驻卡顶部的并发切换与来源栏插槽。 */ headerSlot?: ReactNode;
+  /** 字段值发生变化时通知外层标记草稿已编辑。 */ onDirtyChange?(dirty: boolean): void;
 }
 
 /** 展示普通输入、秘密输入、多行编辑或安全表单。 */
-export function FieldsCard({ request, busy, reply }: FieldsProps) {
+export function FieldsCard({ request, busy, reply, headerSlot, onDirtyChange }: FieldsProps) {
   const body = request.request;
   const secret = body.method === 'input' && body.meta?.secret === true;
   const title = body.title || (body.method === 'form' ? '填写表单' : body.method === 'editor' ? '编辑回复' : '填写回复');
@@ -81,6 +83,7 @@ export function FieldsCard({ request, busy, reply }: FieldsProps) {
     drafts.set(request, next);
     setEntries(next);
     setInvalid(undefined);
+    onDirtyChange?.(true);
   };
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -116,6 +119,7 @@ export function FieldsCard({ request, busy, reply }: FieldsProps) {
     onSubmit={submit} onKeyDown={(event) => {
       if (event.key === 'Enter' && (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
     }}>
+    {headerSlot}
     <header><MessageSquare size={17} aria-hidden="true" /><h3 id="dockTitle">{title}</h3></header>
     <div className="dk-content">{fields ? <div className="dk-fields">
       {fields.map((field, index) => {

@@ -128,7 +128,8 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
     ...toolPolicy.options(desktopImageTool(settings)),
     // SDK 每次从原对象读取准入名单，运行中撤权不重建会话。
     get allowedEvalPreludes() { return toolPolicy.evalPreludes; },
-    autoApprove: false, disableModelFallback: true, disableServerSideFallback: true, cacheWarming: "off",
+    autoApprove: false, disableModelFallback: true, disableServerSideFallback: true,
+    cacheWarming: requireS2 ? "streaming" : "off",
   });
   const { session } = created;
   if (selectedModel && (selectedModel.provider !== session.model?.provider || selectedModel.id !== session.model.id)) {

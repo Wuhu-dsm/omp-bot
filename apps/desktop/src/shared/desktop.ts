@@ -6,7 +6,8 @@ export type { GitDiffFileItem, GitDiffScope, GitFileDiffDetail, GitFileStatus, G
 import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
   ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, ProviderApi, ProviderScope,
-  HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionJobInspectionResult, SessionJobsListResult,
+  HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionCloneBranchParams,
+  SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
   SessionInitParams, SessionPromptParams, SessionStateSnapshot, UiResponseBody, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
@@ -210,6 +211,8 @@ export interface Desktop {
     /** 停止当前轮。 */ abortSession(id: string): Promise<void>;
     /** 仅向原轮的指定实例补充消息或发送停止请求。 */
     controlSubagent(id: string, epoch: number, command: SubagentCommand): Promise<boolean>;
+    /** 在不中断当前流式运行的前提下，从指定已完成历史节点克隆独立分支。 */
+    cloneBranch(id: string, epoch: number, params: SessionCloneBranchParams): Promise<SessionCloneBranchResult>;
     /** 按原生对应界面获取作业，不传任意查询或生成参数。 */
     listSessionJobs(id: string, display?: 'overview' | 'full'): Promise<SessionJobsListResult>;
     /** 非消费式输出检查。 */ inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;

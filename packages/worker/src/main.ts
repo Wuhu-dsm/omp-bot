@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { M1_WORKER_CAPABILITIES, M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY } from "@omp-bot/protocol";
+import { CLONE_BRANCH_CAPABILITY, M1_WORKER_CAPABILITIES, M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY } from "@omp-bot/protocol";
 import {
   OmpSdkAdapter,
   getOmpVersion,
@@ -173,7 +173,7 @@ async function main(): Promise<void> {
     ompVersion: getOmpVersion(),
     cwd: args.cwd,
     nativeInfo,
-    capabilities: args.requireS2 ? [...M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY]
+    capabilities: args.requireS2 ? [...M2_S2_REQUIRED_CAPABILITIES, PROMPT_EDIT_CAPABILITY, CLONE_BRANCH_CAPABILITY]
       : args.requireS15 ? undefined : M1_WORKER_CAPABILITIES,
     onRequest: (requestId, body) => {
       dispatcher?.handleRequest(requestId, body);

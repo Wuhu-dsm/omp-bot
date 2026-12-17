@@ -48,6 +48,7 @@ function createMockController(): SdkSessionController {
     async setComputer() {},
     async listProjectServices() { return { status: "inactive", items: [] }; },
     async stopProjectService() { return { outcome: "inactive" }; },
+    async cloneBranch() { return { sessionPath: "mock-branch.jsonl", sessionId: "mock-branch-1", title: "分支" }; },
     getState() {
       return state;
     },

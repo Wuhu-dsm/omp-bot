@@ -1,5 +1,5 @@
 /** 一条读取调用对应一个预览按钮；请求中和未完成的记录没有预览能力。 */
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { CircleAlert, Database, FileArchive, FileAudio, FileImage, Files, FileText, FileVideo, Folder, GitMerge, Globe, Link } from 'lucide-react';
 import type { Snapshot, Tool } from '../model';
 import { useWorkbench } from '../store';
@@ -38,11 +38,12 @@ function readIcon({ result, source }: ReadLabel) {
 }
 
 /** 预览接收对应调用的只读数据，不使用显示名生成文件授权。 */
-export function ReadRow({ chatId, tool, status, shortName }: {
+export function ReadRow({ chatId, tool, status, shortName, badge }: {
   /** 所属会话。 */ chatId: string;
   /** 当次调用。 */ tool: Tool;
   /** 同时考虑了轮次是否仍活跃的行状态。 */ status: ToolRowStatus;
   /** 用于区别同名文件的短身份。 */ shortName?: string;
+  /** 若该调用关联待处理审批，在行尾呈现联动徽标。 */ badge?: ReactNode;
 }) {
   const label = readLabel(tool, status, shortName);
   const read = tool.read ?? tool.snapshot?.read;
@@ -77,5 +78,6 @@ export function ReadRow({ chatId, tool, status, shortName }: {
       </button>
     </Tooltip>
     <span className="tool-activity" aria-hidden="true" />
+    {badge}
   </div>;
 }

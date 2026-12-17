@@ -22,3 +22,18 @@ export function isBlockingRequest({ request }: Request): boolean {
     default: return false;
   }
 }
+
+/** 计算多请求队列变更后停驻区应聚焦的活跃请求标识，避免并发新请求抢走正在作答的焦点。 */
+export function selectNextRequestId(
+  requests: Request[],
+  currentActiveId?: string,
+  removedIndex?: number,
+): string | undefined {
+  const blocking = requests.filter(isBlockingRequest);
+  if (!blocking.length) return undefined;
+  if (currentActiveId && blocking.some(req => req.requestId === currentActiveId)) return currentActiveId;
+  if (removedIndex !== undefined && removedIndex >= 0) {
+    return blocking[Math.min(removedIndex, blocking.length - 1)]?.requestId;
+  }
+  return blocking[0]?.requestId;
+}

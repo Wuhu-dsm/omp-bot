@@ -131,6 +131,7 @@ const desktop: Desktop = {
     sendPrompt: (id, params) => call('host:sendPrompt', id, params),
     abortSession: id => call('host:abortSession', id),
     controlSubagent: (id, epoch, command) => call('host:controlSubagent', id, epoch, command),
+    cloneBranch: (id, epoch, params) => call('host:cloneBranch', id, epoch, params),
     listSessionJobs: (id, display) => call('host:listSessionJobs', id, display),
     inspectSessionJob: ref => call('host:inspectSessionJob', ref),
     cancelSessionJob: ref => call('host:cancelSessionJob', ref),

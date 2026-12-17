@@ -85,7 +85,8 @@ function boundToolText(text: string): string {
   return `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}${TOOL_OUTPUT_TRUNCATED_SUFFIX}`;
 }
 
-function toolOutput(raw: unknown, name: string, sanitize: (text: string) => string): ToolEventPayload {
+/** 标准化工具输出与退出码，供主事件和嵌套子工具投影共用。 */
+export function projectToolOutput(raw: unknown, name: string, sanitize: (text: string) => string): ToolEventPayload {
   const result = object(raw);
   const details = object(result?.details);
   const text = textContent(result?.content) ?? (typeof raw === "string" ? raw : undefined);
@@ -210,7 +211,7 @@ export class SessionEvents {
         const { toolCallId, toolName, partialResult } = raw;
         // 生图工具没有可报告的进度，不把部分结果误作用户可见输出。
         if (toolName === IMAGE_TOOL_NAME) return undefined;
-        const payload = toolOutput(partialResult, toolName, sanitize);
+        const payload = projectToolOutput(partialResult, toolName, sanitize);
         if (toolName === "read" && payload.text) payload.text = cleanReadText(payload.text, this.reads.get(toolCallId));
         return { type: "tool_update", toolCallId, toolName, payload };
       }
@@ -226,7 +227,7 @@ export class SessionEvents {
           const cancelled = output?.startsWith("Aborted: ") || object(sdkResult?.details)?.source === "interrupt_skipped";
           return { ...event, payload: { text: cancelled ? "已停止生成图片" : IMAGE_GENERATION_FAILED } };
         }
-        const payload = toolOutput(result, toolName, sanitize);
+        const payload = projectToolOutput(result, toolName, sanitize);
         const path = this.reads.get(toolCallId);
         this.reads.delete(toolCallId);
         const baseline = this.writes.get(toolCallId);
@@ -253,6 +254,19 @@ export class SessionEvents {
         const specializedError = projectSpecialized(payload, toolName, details, isError, sanitize);
         return { type: "tool_end", toolCallId, toolName, payload, isError: isError || specializedError };
       }
+      case "cache_warming_start":
+        return { type: "cache_warming", cacheWarming: { phase: "start" } };
+      case "cache_warming_end":
+        return { type: "cache_warming", cacheWarming: { phase: "end" } };
+      case "auto_compaction_end":
+        if (raw.aborted || raw.skipped || !raw.result) return undefined;
+        return {
+          type: "compaction",
+          compaction: {
+            ...(typeof raw.result.tokensBefore === "number" && Number.isFinite(raw.result.tokensBefore) && { tokensBefore: raw.result.tokensBefore }),
+            reason: raw.action,
+          },
+        };
       case "auto_retry_start":
         return { type: "notice", message: `模型请求重试 ${raw.attempt}/${raw.maxAttempts}` };
       case "notice":

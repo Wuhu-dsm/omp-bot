@@ -1,4 +1,5 @@
 export {
+  CLONE_BRANCH_CAPABILITY,
   DESKTOP_POLICY_VERSION,
   LOCKED_OMP_VERSION,
   M1_WORKER_CAPABILITIES,
@@ -63,6 +64,8 @@ export {
   type NativeRuntimeInfo,
   type RequestBody,
   type ResultBody,
+  type SessionCloneBranchParams,
+  type SessionCloneBranchResult,
   type SessionInitParams,
   type SessionPromptParams,
   type SessionStateSnapshot,

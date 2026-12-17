@@ -10,6 +10,46 @@
 .desktop-stream .mixed-flow .mixed-title { justify-content: flex-start; }
 .desktop-stream .mixed-title > span { flex: 0 1 auto; }
 .desktop-stream .mixed-title > time { margin: 0; }
+.desktop-stream .mixed-title > .stream-warming-note {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 6px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.desktop-stream .mixed-title > .stream-warming-note::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--prism-violet);
+  opacity: .72;
+}
+.desktop-stream .stream-compaction {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  user-select: none;
+}
+.desktop-stream .stream-compaction::before,
+.desktop-stream .stream-compaction::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-hairline);
+}
+.desktop-stream .stream-compaction > span {
+  flex: none;
+  white-space: nowrap;
+}
 .desktop-stream .mixed-title > svg { margin-inline-start: auto; }
 .desktop-stream .mixed-title :is(time, svg) { flex: none; white-space: nowrap; }
 .desktop-stream .mixed-title:focus-visible { outline: 2px solid var(--stream-accent); }

@@ -5,6 +5,7 @@ import { message } from './components/ui';
 import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
 import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
+import { bindBranchActions } from './runtime/branch';
 import { bindSubmit } from './runtime/submit';
 import { WorkspaceModels } from './provider-scope';
 import { worktreeActions } from './worktree-actions';
@@ -101,6 +102,8 @@ export async function boot(client: Desktop) {
     // 只暂存未发送的内容，不创建空会话，也不把附件带到另一个入口。
     const drafts = new Map<string, Draft>();
     const trees = worktreeActions({ get, set, change, client, drafts, project });
+    const branches = bindBranchActions({ client, get, set, catalogs, project, blank });
+    let locateSeq = 0;
     const hasContent = (draft: Draft) => Boolean(draft.text || draft.files.length);
     function remember(cwd: string) {
       if (cwd && cwd !== (get().prefs.recentProject ?? current)) void save({ recentProject: cwd });
@@ -325,6 +328,16 @@ export async function boot(client: Desktop) {
         void runtime.start(chat.id, draft.model === model ? draft : { ...draft, model }, editing);
       },
       stop: runtime.stop, respond: runtime.respond, resume: runtime.resume, reconnect: runtime.reconnect,
+      selectRequest(chatId, requestId) {
+        const chat = find(chatId);
+        if (!chat || !chat.requests.some(item => item.requestId === requestId)) return;
+        if (chat.activeRequestId !== requestId) change(chatId, { activeRequestId: requestId });
+      },
+      locateToolCall(chatId, callId, parentId) {
+        const chat = find(chatId);
+        if (!chat) return;
+        change(chatId, { locatedCall: { id: callId, ...(parentId && { parentId }), seq: ++locateSeq } });
+      },
       pending(id, patch) {
         const chat = find();
         const queue = patch ? chat.queue.map(p => p.id === id ? { ...p, ...patch } : p) : chat.queue.filter(p => p.id !== id);
@@ -340,30 +353,8 @@ export async function boot(client: Desktop) {
           return { ...t, answerVotes: { ...t.answerVotes, [answerIndex]: next } };
         }) });
       },
-      fork(turnId, through) {
-        const source = find();
-        const id = crypto.randomUUID();
-        const turns = source.turns!.slice(0, source.turns!.findIndex(t => t.id === turnId) + 1)
-          .map(t => t.vote || t.answerVotes || t.workerTurnId || t.blocks.some(b => b.kind === 'subagent-event')
-            ? { ...t, vote: undefined, answerVotes: undefined, replayed: true as const } : t);
-        const last = turns.at(-1)!;
-        const sourcePath = source.path ?? source.fork?.sourcePath;
-        const anchorId = last.anchorId;
-        if (!anchorId || !sourcePath) return void message.warning('该轮尚无可继承的记录');
-        let answerIndex = source.fork?.anchorId === anchorId ? source.fork.answerIndex : undefined;
-        if (through !== undefined) {
-          const blocks = last.blocks.slice(0, through + 1);
-          answerIndex = blocks.filter(b => b.kind === 'answers' && b.rows[0].operation === undefined).length - 1;
-          turns[turns.length - 1] = { ...last, blocks, context: undefined, usage: undefined, usageCoverage: undefined, error: undefined };
-        }
-        const title = `分支 · ${source.title}`;
-        const branch: Chat = { ...project(source.cwd), id, turns, source: source.id, pinned: false, title,
-          fork: { sourcePath, anchorId, settlementId: last.settlementId, answerIndex, title },
-          draft: { ...blank(source.draft.model), choices: source.draft.choices },
-          updated: Date.now(), queue: [], requests: [], running: false, paused: false };
-        set({ chats: [branch, ...get().chats] });
-        get().open(id);
-      },
+      fork: branches.fork,
+      forkSession: branches.forkSession,
     };
   });
   // 先订阅再查询；启动期间的推送比异步查询返回的快照更新。

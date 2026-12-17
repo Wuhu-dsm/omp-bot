@@ -197,3 +197,22 @@ html[data-theme=dark] .desktop-confirm-danger {
 .desktop-confirm-danger:focus-visible { outline: 2px solid var(--prism-violet); outline-offset: 2px; }
 .desktop-confirm-cancel:disabled,
 .desktop-confirm-danger:disabled { opacity: .55; cursor: default; }
+
+/* 状态栏缓存保活轻量提示，不抢占焦点、结束后自动移除。 */
+.m2-sb-warming {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.m2-sb-warming::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--prism-violet);
+  opacity: .72;
+}

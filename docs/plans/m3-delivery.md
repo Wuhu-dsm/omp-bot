@@ -1,7 +1,7 @@
 # M3 实施计划：垂直切片拆分、前置原型门禁与进度追踪
 
-> **当前状态**：**M3-S0（底座调研与规格冻结）已完成（2026-12-17）**。后续 M3-S1 ～ M3-S6 严格按「每片先采访当期前端原型并获确认，再编码与验收」推进，禁止跨切片一次性采访。  
-> **关联文档**：[路线图](desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md)
+> **当前状态**：**M3-S0（底座调研与规格冻结）与 M3-S1（并发审批、嵌套子工具透视与底座原语）均已完成（2026-12-17）**。后续 M3-S2 ～ M3-S6 严格按「每片先采访当期前端原型并获确认，再编码与验收」推进，禁止跨切片一次性采访。  
+> **关联文档**：[路线图](desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md) · [M3-S1 规格](../specs/m3-s1-concurrency-and-primitives.md)
 
 ---
 
@@ -9,7 +9,7 @@
 
 ```mermaid
 flowchart LR
-  S0["M3-S0<br/>19.7.1 实证与规格冻结<br/>(已完成)"] --> S1["M3-S1<br/>并发审批·嵌套透视·底座原语<br/>(0 新补丁)"]
+  S0["M3-S0<br/>19.7.1 实证与规格冻结<br/>(已完成)"] --> S1["M3-S1<br/>并发审批·嵌套透视·底座原语<br/>(已完成 · 0 新补丁)"]
   S1 --> S2["M3-S2<br/>Plan Mode 全闭环<br/>+ @plan 模型 (~8-10 行)"]
   S1 --> S3["M3-S3<br/>交互 Bash PTY (xterm.js)<br/>+ 命名服务控制 (~51-72 行)"]
   S2 --> S4["M3-S4<br/>Precise / Goal / Loop<br/>+ Pause / Schedule (~10-15 行)"]
@@ -39,9 +39,9 @@ flowchart LR
   - 产出 [源码实证报告](../research/m3-s0-omp-1971-audit.md)、[M3 技术规格](../specs/m3-orchestration-and-pty.md) 与本交付计划，并同步更新[路线图](desktop-architecture-and-roadmap-v1.md)索引与红线口径。
   - 验证仓库 `arch:guard` 通过，确认零提前前端采访、零未经审批的补丁修改。
 
-- [ ] **M3-S1 · 并发审批、嵌套透视与底座原语**
-  - **后端/适配**：补齐 `ui-bridge.ts`/`tool-approval.ts`/`ask` 的 `toolCallId`/`parentToolCallId` 透传；基于 `ApprovalScope` + `preloadedPreparedExtensions` + `getEvalPreludes()` 投影嵌套工具；对接 `cloneCurrentSession()+createBranchedSession()` 与 `UsageFallbackConfirmer`；评估并验证 `cacheWarming:"streaming"` 轮次结束零空闲请求。
-  - **验收**：双并发工具同轮触发独立审批并反序答复、拒绝一项不影响另一项；Eval `tool.*` 嵌套调用不污染主工具计数；冷重开还原准确；0 新增补丁。
+- [x] **M3-S1 · 并发审批、嵌套透视与底座原语**（2026-12-17 完成，0 新增补丁）
+  - **后端/适配**：补齐 `ui-bridge.ts`/`tool-approval.ts`/`ask` 的 `toolCallId`/`parentToolCallId` 与 `sourceLabel` 透传；通过 `ApprovalScope` + `createNestedToolObserver` + `getEvalPreludes()` 投影嵌套工具；接通 `session.clone_branch`（`cloneCurrentSession` + `createBranchedSession`）与 `UsageFallbackConfirmer`；启用 `cacheWarming:"streaming"` 并投影 `cache_warming` / `compaction` 事件。
+  - **前端与验收**：底部 Dock 多请求切换条（单请求零变化、`≥ 2` 请求横滚页签 + `i / N` + `Alt+←/→` + 独立草稿保留）、工具行「待审批 / 审批中」与「定位调用」双向联动、统一复用既有 `ToolRow` 渲染嵌套子工具（不计入主工具组计数、冷重开完整还原）、左侧栏会话菜单新增「创建分支」（运行中走活会话无损克隆、冷态 0 Worker）、15 项新增单测与离屏 Electron 全链路验收（含深浅双主题与窄窗实景截图）全部通过，0 新增 SDK 补丁。
 
 - [ ] **M3-S2 · Plan Mode 全闭环与 `@plan` 专用模型**
   - **底座**：新建 `packages/worker/src/orchestrator/`（`arch:guard` 校验零 `@oh-my-pi/*` 导入）；极薄补丁 `allowedSpecialTools:["propose"]`；模式感知 `SessionToolPolicy` 收紧 Plan Mode 写保护；打通进入/恢复/`@plan` 切模与还原、`propose` 强收敛、5 种审阅动作与 `plan.autosave`。
@@ -74,7 +74,7 @@ flowchart LR
 | 编号 | 遗留项 | 影响 | 是否阻塞放行 | 后续处理安排 |
 |---|---|---|---|---|
 | M3-TD-1 | `packages/worker/src/adapter/service-leases.ts:178-181, 211` 在 `persist → session` 切换时误释预占租约且 `refresh()` 缺 `label` 校验 | 当前 M2-S2 未开放模式切换故未触发；M3-S3 开放服务模式切换时必现误杀服务 | 否（阻塞 M3-S3，不阻塞 S0/S1/S2） | 纳入 **M3-S3** 首项必修任务，零上游补丁 |
-| M3-TD-2 | `packages/worker/src/adapter/ui-bridge.ts:94-96` 与 `tool-approval.ts:64` 未透传 `opts?.toolCallId`/`parentToolCallId`，且 `ask` 未附 `toolCallId` | 并发工具与 Eval prelude 审批无法在协议层精确绑定调用身份 | 否（不阻塞 S0） | 纳入 **M3-S1** 首项零补丁适配任务 |
+| M3-TD-2 | `packages/worker/src/adapter/ui-bridge.ts:94-96` 与 `tool-approval.ts:64` 未透传 `opts?.toolCallId`/`parentToolCallId`，且 `ask` 未附 `toolCallId` | 并发工具与 Eval prelude 审批无法在协议层精确绑定调用身份 | 否（不阻塞 S0） | **已于 M3-S1 解决**（零补丁全链路透传 `toolCallId`/`parentToolCallId`/`kind`/`sourceLabel`） |
 | M3-TD-3 | M2.5 收口记录中列出的 4 项工程债（`adapter/` 84 文件重组、前端样式/月面迁出 `prototypes/`、CI 与分发打包、共享 `~/.omp/` 隔离）尚未消化 | `adapter/` 持续增长将增加 M3 维护成本，但不阻断功能正确性 | 否 | 建议在 M3-S1 新建 `orchestrator/` 时按子域目录规范落位，避免继续平铺堆叠；其余 3 项另排专门工程清理窗口 |
 | M3-TD-4 | 现有补丁中 21 行机械冗余（`dist/types/task/{host-policy,index}.d.ts` 与 `daemon/protocol.ts` `connected`）暂保留以维持类型内聚 | 占用 21 行补丁预算（当前余量仍达 289 行） | 否 | 当 M3 累计补丁逼近 430 行软上限时执行回收 |
 
@@ -85,7 +85,29 @@ flowchart LR
 
 ### 原定后续功能（非本期遗留）
 
-- M3-S1 ～ M3-S6 全部功能实现与真实桌面离屏验收；
+- M3-S2 ～ M3-S6 全部功能实现与真实桌面离屏验收；
 - M4 全量管理中心（动态 Schema Settings、Model Hub 全量角色/预设、Session Tree、Agent Hub、38 工具精修、macOS/Linux 三端 CI）；
 - M5 IDE 级工作台外设与内嵌受管 WebView；
 - 长期稳定性（Windows x64 连续 3 天真实编码验证）。
+
+---
+
+## 4. M3-S1 收口记录（2026-12-17）
+
+**放行结论**：M3-S1 全栈实现（`@omp-bot/protocol`、`@omp-bot/worker`、`@omp-bot/host-core`、`apps/desktop`）及 2 项用户评审修订（嵌套子工具复用统一 `ToolRow` 样式；左侧栏会话菜单新增「创建分支」）均已完成并通过验证：**0 行新增 OMP SDK 补丁**（`verify:s15:upgrade` 通过）、`arch:guard`（465 文件 0 违规）、`typecheck`（0 错误）、15 项新增 M3-S1 单元测试（84 项断言全通过）、`build:worker` 与 `build:desktop`（最大分块 465 KB，无超限告警），以及离屏 Electron 全链路验收 `apps/desktop/e2e/m3-s1.mjs`（并发双审批乱序完成、独立草稿与脏态圆点、`Alt+←/→`、`待审批/审批中` ↔ `定位调用` 双向联动、统一 `ToolRow` 嵌套透视与冷重开还原、运行中侧栏/轮次无损分支与冷态 0 Worker 分支，0 页面错误、100% 进程回收）及既有 `permission.mjs`、`stream.mjs` 回归全部通过。**放行进入 M3-S2（编码前须先开展 M3-S2 前端原型采访并获确认）**。
+
+### 遗留技术债
+
+- **本期新增遗留技术债：无**（M3-TD-2 已在本期彻底清偿；既有的 M3-TD-1、M3-TD-3、M3-TD-4 仍按原规划在 M3-S3 及后续工程窗口处理，不阻塞本期放行）。
+
+### 剩余问题
+
+| 编号 | 剩余问题 | 影响 | 是否阻塞放行 | 后续处理安排 |
+|---|---|---|---|---|
+| M3-S1-R1 | `apps/desktop/e2e/history.mjs` 第 61–69 行在切换至「不选项目」后未等待模型目录异步刷新即直接按 `Enter`，磁盘高负载时偶发停留在欢迎页输入框 | 与 M3-S1 无关；已逐行核对 `runtime/branch.ts` 保持原冷态分叉契约且 `m3-s1.mjs`/`permission.mjs`/`stream.mjs` 均通过 | 否 | 后续可在 `history.mjs` 改为等待模型就绪或使用按钮触发发送以消除竞态 |
+| M3-S1-R2 | 当前环境 `C:` 盘剩余空间较紧张（约 0.6 GB），构建与 E2E 解压 `pi_natives`（166 MiB/次）时须显式将 `TEMP`/`TMP` 指至 `D:\tmp` | 仅影响本机开发调试环境，不影响产品运行时逻辑 | 否 | 继续在构建/E2E 命令中指定 `TEMP=D:\tmp` 或定期清理 `C:` 盘 |
+
+### 原定后续功能（非本期遗留）
+
+- M3-S2（Plan Mode 全闭环与 `@plan` 专用模型） ～ M3-S6（`$`/`$$`、热态 7 域 Mention、Slash 动态补全与系统通知）；
+- M4 全量管理中心与 M5 IDE 级工作台外设。

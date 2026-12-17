@@ -1,5 +1,5 @@
 /** 专项卡与普通工具共享时间线、展开选择和原文，不替换执行事实。 */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { ChevronRight, CircleAlert, CodeXml, Files, Globe, ListTodo, Search, SquarePen, type LucideIcon } from 'lucide-react';
 import type { ToolPresentation } from '@omp-bot/protocol';
 import type { Tool } from '../../model';
@@ -81,6 +81,8 @@ interface Props {
   shortName?: string;
   /** 通用工具行计算的真实状态。 */
   status: ToolRowStatus;
+  /** 若该调用关联待处理审批，在标题行尾呈现联动徽标。 */
+  badge?: ReactNode;
 }
 
 function Duration({ tool, running }: {
@@ -97,7 +99,7 @@ function Duration({ tool, running }: {
 }
 
 /** 卡片保持单行折叠；只有展开且可见时才挂载较大的原文和逐项结果。 */
-export function SpecializedRecord({ chatId, tool, visible, live, disclosures, shortName, status }: Props) {
+export function SpecializedRecord({ chatId, tool, visible, live, disclosures, shortName, status, badge }: Props) {
   const kind = kindOf(tool);
   const review = useOpenReview();
   const failed = status === 'error';
@@ -148,6 +150,7 @@ export function SpecializedRecord({ chatId, tool, visible, live, disclosures, sh
       </button>
       {singleSnapshot && <ChangeDiff chatId={chatId} snapshot={singleSnapshot} redacted={single?.redacted} />}
       {!!totals?.checked && review && <ReviewButton review={review} id={tool.id} />}
+      {badge}
     </div>
     <div className="tool-slide" id={id} inert={!open}>
       <div>{show && <div className="tool-detail specialized-detail">
