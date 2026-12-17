@@ -38,11 +38,12 @@ function AnswerRows({ rows }: {
   </article>;
 }
 
-/** 收起整轮执行记录时清空所有嵌套工具组、读取段、明细与思考展开状态。 */
+/** 收起整轮执行记录时清空所有嵌套工具组、明细、滚动记忆与思考展开状态。 */
 export function resetTurnHistoryExpansions(memory: TurnViewState) {
   memory.groups.clear();
   memory.readBundles?.clear();
   memory.disclosures.clear();
+  memory.offsets.clear();
   memory.openThoughtKey = undefined;
 }
 
@@ -82,12 +83,12 @@ interface Props {
   /** 仅属于本轮的历史编辑稿。 */ editing?: Chat['editing'];
   /** 当前编辑能否提交。 */ editReady: boolean;
   /** 当前编辑正在等待写入回执。 */ editSubmitting: boolean;
-  /** 手动展开读取段时不跟随虚拟列表尾端。 */ preserveReadPosition?(group: HTMLDivElement): void;
+  /** 展开整轮执行记录或工具组时通知外层对话流在贴底态同步滚至底部。 */ onExpand?(): void;
 }
 
 /** 同一轮的正文、工具和结算共用原位时间线。 */
 export const TurnView = memo(function TurnView({
-  chatId, cwd = '', turn, pending, warming, latest, memory, editable, editing, editReady, editSubmitting, preserveReadPosition,
+  chatId, cwd = '', turn, pending, warming, latest, memory, editable, editing, editReady, editSubmitting, onExpand,
 }: Props) {
   const [historyChoice, setHistory] = useState(memory.historyOpen);
   const flowId = useId();
@@ -168,6 +169,7 @@ export const TurnView = memo(function TurnView({
             const next = !history;
             memory.historyOpen = next;
             if (!next) resetTurnHistoryExpansions(memory);
+            else onExpand?.();
             setHistory(next);
           }}>
           {duration ? <time>{duration}</time> : <span>执行记录</span>}<ChevronRight size={14} />
@@ -180,7 +182,7 @@ export const TurnView = memo(function TurnView({
           const active = !finished && part === activeGroup;
           return <Fragment key={`group:${part.id}`}>
             {(!finished || history) && <ToolGroup chatId={chatId} tools={part.tools} names={names}
-              memory={memory} live={!finished} active={active} preserveReadPosition={preserveReadPosition}
+              memory={memory} live={!finished} active={active} onExpand={onExpand}
               progress={active ? turn.progress : undefined} pending={active && pending} warming={active && warming} />}
             {part.image && <GeneratedImage key={part.image.id} chatId={chatId} tool={part.image}
               finished={finished} stopped={turn.error === '已停止'} />}

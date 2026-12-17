@@ -1,6 +1,7 @@
 /** 图片只在实际展示时加载。普通读取结果不添加行号，不将摘要当作文件正文。 */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EvalImageScope } from '../../shared/desktop';
+import { LoadingState } from '../components/ui';
 import type { Snapshot } from '../model';
 import { useWorkbench } from '../store';
 
@@ -35,7 +36,9 @@ function ImageContent({ reference, name }: {
 }) {
   const { src, onError } = useSnapshotImage(reference);
   if (src) return <img alt={name} src={src} draggable={false} onError={onError} />;
-  return <p className="desktop-preview-empty" role="status">{src === null ? '图片快照不可用' : '正在加载图片…'}</p>;
+  return src === null
+    ? <p className="desktop-preview-empty" role="status">图片快照不可用</p>
+    : <LoadingState variant="panel" className="desktop-preview-empty" label="正在加载图片…" />;
 }
 
 /** 复用文件预览的定位、布局、全屏和关闭操作。 */

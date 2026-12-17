@@ -34,23 +34,62 @@ test('Bash、Read、Write 连续执行；跳过空白、子轮及拒绝；补文
   expect(parts[0]).toMatchObject({ id: 'b', tools: [{ status: 'error' }, { status: 'running' }, { status: 'running' }] });
 });
 
-test('读取段不跨工具、提问、已关联审批、正文或委派；失败仍保留原调用位置', () => {
+test('检索、读取、写入、编辑与补丁统一留在同组平铺；正文、独立问答与子代理委派正常断组', () => {
   const failure = { ...call('failure'), status: 'error' as const };
   const blocks: Block[] = [
+    row(call('g1', 'grep', '')),
     row(call('a')), { kind: 'text', text: ' \n' }, row(failure), row(call('b', 'Read')),
     row(call('bash', 'bash')), row(call('c')),
     { kind: 'answers', toolCallId: 'c', rows: [{ title: '审批', operation: '读取', text: '允许' }] },
     row(call('d')), row(call('e')),
+    row(call('p1', 'apply_patch', '')),
     { kind: 'text', text: '继续。' }, row(call('f')),
     { kind: 'answers', rows: [{ title: '问题', text: '答复' }] }, row(call('g')),
     { kind: 'subagent-batch', batchId: 'delegation' }, row(call('h')), row(call('i')),
   ];
   expect(segments(blocks).map(part => part.kind === 'group'
-    ? toolEntries(part.tools).map(entry => Array.isArray(entry) ? entry.map(t => t.id) : entry.id)
+    ? toolEntries(part.tools).map(entry => entry.id)
     : part.block.kind)).toEqual([
-    [['a', 'failure', 'b'], 'bash', 'c'], 'answers', [['d', 'e']], 'text', ['f'],
-    'answers', ['g'], 'subagent-batch', [['h', 'i']],
+    ['g1', 'a', 'failure', 'b', 'bash', 'c', 'd', 'e', 'p1'], 'answers', 'text', ['f'],
+    'answers', ['g'], 'subagent-batch', ['h', 'i'],
   ]);
+});
+
+test('分类计数涵盖 glob/ast_grep/web_search 搜索与 apply_patch/ast_edit 多文件改动并正确消歧短名', () => {
+  const tools: Tool[] = [
+    call('s1', 'glob', ''),
+    call('s2', 'ast_grep', ''),
+    call('s3', 'web_search', ''),
+    {
+      ...call('p1', 'apply_patch', ''),
+      args: {},
+      presentation: {
+        kind: 'changes',
+        total: 2,
+        files: [
+          { path: 'packages/host/src/index.ts', state: 'updated', snapshot: 0 },
+          { path: 'packages/worker/src/index.ts', state: 'created', snapshot: 1 },
+        ],
+      },
+    },
+    {
+      ...call('p2', 'ast_edit', ''),
+      args: {},
+      presentation: {
+        kind: 'changes',
+        total: 2,
+        files: [
+          { path: 'packages/host/src/index.ts', state: 'updated', snapshot: 0 },
+          { path: 'packages/protocol/src/types.ts', state: 'updated', snapshot: 1 },
+        ],
+      },
+    },
+  ];
+  expect(groupSummary(tools, false)).toEqual({ text: '搜索了 3 次，修改了 3 个文件', failures: 0 });
+  const names = shortNames(tools.map(row));
+  expect(names.get('p1\0packages/host/src/index.ts')).toBe('host/src/index.ts');
+  expect(names.get('p1\0packages/worker/src/index.ts')).toBe('worker/src/index.ts');
+  expect(names.get('p2\0packages/protocol/src/types.ts')).toBe('types.ts');
 });
 
 test('技能读取、思考与生图共用标题和组；成图独立于记录，后续执行另起一组', () => {

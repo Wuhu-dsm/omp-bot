@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { File, FileWarning } from 'lucide-react';
 import type { FileTarget, LocalFile } from '../../shared/local-file';
+import { LoadingState } from '../components/ui';
 import type { Preview, Snapshot } from '../model';
 import { useWorkbench } from '../store';
 import { usePreviewRoute } from './preview-origin';
@@ -46,8 +47,9 @@ export function WebPage({ html, target, hidden }: {
       void page.then(value => workspace.releasePage(value), () => undefined);
     };
   }, [workspace, html, target]);
-  if (!url) return hidden ? null : <p className="desktop-preview-empty" role="status">
-    {url === null ? '无法载入网页，请切换到源码查看' : '正在载入网页…'}</p>;
+  if (!url) return hidden ? null : url === null
+    ? <p className="desktop-preview-empty" role="status">无法载入网页，请切换到源码查看</p>
+    : <LoadingState variant="panel" className="desktop-preview-empty" label="正在载入网页…" />;
   return <iframe hidden={hidden} title="网页预览" className="pv-web" sandbox="allow-scripts" referrerPolicy="no-referrer" src={url} />;
 }
 
@@ -67,7 +69,13 @@ export function LocalContent({ file, name }: {
       return <div className="pv-result pv-image"><Media controls preload="metadata" src={file.src} onError={onError} /></div>;
     }
   }
-  const status = file === null ? '无法读取文件，请检查路径和访问权限' : !file ? '正在读取文件…'
+  if (file === undefined) {
+    return <div className="pv-file-info">
+      <File size={28} /><strong>{name}</strong>
+      <LoadingState variant="inline" label="正在读取文件…" />
+    </div>;
+  }
+  const status = file === null ? '无法读取文件，请检查路径和访问权限'
     : file.kind === 'large' ? '文件较大，无法在此完整预览' : '暂不支持预览此格式';
   return <div className="pv-file-info" role="status">
     {file === null ? <FileWarning size={28} /> : <File size={28} />}<strong>{name}</strong>

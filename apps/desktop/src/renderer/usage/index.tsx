@@ -3,6 +3,7 @@ import type { ProviderScope, ProviderUsage } from '@omp-bot/protocol';
 import { ArrowUpDown, Check, RefreshCw, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { useMemo, useState, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { LoadingState } from '../components/ui';
 import { ProviderAvatar } from '../panels/provider-avatar';
 import { providerScope } from '../provider-scope';
 import { useWorkbench } from '../store';
@@ -73,7 +74,9 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
         <button type="button" aria-pressed={!detailed} onClick={() => setDetailed(false)}>精简</button>
       </div>
       {failed && <p role="status">{rows.length ? '刷新失败，显示上次结果' : '未能读取使用量，请重试'}</p>}
-      {!rows.length && !failed && <p role="status">{busy ? '正在查询…' : '暂无可查询的使用量'}</p>}
+      {!rows.length && !failed && (busy
+        ? <LoadingState variant="inline" label="正在查询…" />
+        : <p role="status">暂无可查询的使用量</p>)}
       {open && <UsageList rows={rows} used={used} detailed={detailed} />}
     </section>
     <div id="quota-choices" className="quota-panel quota-choices" popover="auto" ref={choices} role="group" aria-label="底栏用量展示项">
@@ -83,7 +86,9 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
         <span title={provider.name}>{provider.name}</span>使用量
       </button>)}
       {!rows.length && <button type="button" disabled={busy || refreshing} onClick={refresh}>
-        <RefreshCw size={14} />{busy || refreshing ? '正在查询…' : failed ? '重试查询使用量' : '查询供应商使用量'}
+        {busy || refreshing
+          ? <LoadingState variant="compact" label="正在查询…" />
+          : <><RefreshCw size={14} />{failed ? '重试查询使用量' : '查询供应商使用量'}</>}
       </button>}
     </div>
   </>;

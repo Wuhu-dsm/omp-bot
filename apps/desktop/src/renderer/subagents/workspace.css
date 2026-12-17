@@ -165,7 +165,11 @@
 .sa-receipt { margin: 5px 0; padding-left: 8px; border-left: 1px solid var(--sa-line); font-size: 12px; color: var(--ink-secondary); }
 .sa-receipt :is(p, pre) { margin: 3px 0; }
 .sa-receipt pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.sa-composer { flex: none; align-self: center; width: min(100%, 840px); box-sizing: border-box; padding: 5px clamp(10px, 1.65vw, 20px) 14px; }
+.sa-composer,
+.sa-composer.cp-wrap.composer-wrap:not(:has(.cp-targets)) {
+  flex: none; align-self: center; width: min(100%, 840px); box-sizing: border-box;
+  padding: 6px clamp(10px, 1.65vw, 20px) 14px;
+}
 .sa-composer .cp-editor textarea { max-height: min(145px, 26vh); }
 .sa-composer .cp-editor textarea:read-only { color: var(--ink-secondary); }
 .sa-composer .cp-bar { align-items: center; gap: 8px; }

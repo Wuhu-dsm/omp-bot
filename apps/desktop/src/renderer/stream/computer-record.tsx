@@ -2,7 +2,7 @@
 import { useId, useState } from 'react';
 import { ChevronRight, ImageIcon, Maximize2, Monitor, Square } from 'lucide-react';
 import type { ComputerActivity, ToolImageRef } from '@omp-bot/protocol';
-import { message } from '../components/ui';
+import { LoadingState, message } from '../components/ui';
 import type { Tool } from '../model';
 import { useWorkbench } from '../store';
 import { openFilePreview } from './preview-origin';
@@ -83,10 +83,13 @@ function Picture({ chatId, callId, image, name }: {
     {src ? <button type="button" className="computer-shot" aria-label={`预览${name}`} onClick={event => {
       openFilePreview({ chatId, diff: false, snapshot: { path: name, text: '', result: true, image, imageSrc: src } }, event.currentTarget);
     }}><img src={src} alt={name} draggable={false} onError={onError} /><Maximize2 size={13} aria-hidden="true" /></button>
-      : <span className="computer-photo-placeholder" aria-label={name} role="status"
-        data-computer-shot-unavailable={src === null ? 'expired' : undefined}>
-        <ImageIcon size={14} aria-hidden="true" />{src === null ? '图片快照不可用或已过期' : '正在加载图片…'}
-      </span>}
+      : src === null
+        ? <span className="computer-photo-placeholder" aria-label={name} role="status" data-computer-shot-unavailable="expired">
+          <ImageIcon size={14} aria-hidden="true" />图片快照不可用或已过期
+        </span>
+        : <span className="computer-photo-placeholder" aria-label={name}>
+          <LoadingState variant="compact" label="正在加载图片…" />
+        </span>}
   </li>;
 }
 

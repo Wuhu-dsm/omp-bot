@@ -3,7 +3,7 @@ import { memo, useEffect, useState } from 'react';
 import { CircleAlert, Clock3, Download, ImageIcon, Maximize2 } from 'lucide-react';
 import type { Tool } from '../model';
 import { useWorkbench } from '../store';
-import { message, Tooltip } from '../components/ui';
+import { LoadingState, message, Tooltip } from '../components/ui';
 import { openFilePreview } from './preview-origin';
 import { useSnapshotImage } from './read-result';
 import { durationLabel, elapsed } from './tool-data';
@@ -47,7 +47,9 @@ function Result({ image, chatId, index, reveal }: {
   /** 只在等待中收到成图时播放淡入。 */ reveal: boolean;
 }) {
   const { src, onError } = useSnapshotImage(image.ref);
-  if (!src) return <div className="image-unavailable" role="status">{src === null ? '图片快照不可用' : '正在加载图片…'}</div>;
+  if (!src) return src === null
+    ? <div className="image-unavailable" role="status">图片快照不可用</div>
+    : <div className="image-unavailable"><LoadingState variant="inline" label="正在加载图片…" /></div>;
   const path = `生成图片-${index}.${image.mimeType.slice(6)}`;
   function preview(anchor: HTMLButtonElement) {
     openFilePreview({ chatId, diff: false, snapshot: { path, text: '', image, result: true, generatedSrc: src! } }, anchor);

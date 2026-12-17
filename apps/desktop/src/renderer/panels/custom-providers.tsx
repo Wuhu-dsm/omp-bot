@@ -8,6 +8,7 @@ import type {
   ProviderModelOverride,
   ProviderSummary,
 } from '../../shared/desktop';
+import { LoadingState } from '../components/ui';
 import { useWorkbench } from '../store';
 import './custom-providers.css';
 
@@ -213,7 +214,7 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
     }
   }
 
-  if (loading) return <p className="custom-provider-muted">正在读取供应商配置…</p>;
+  if (loading) return <LoadingState variant="panel" className="custom-provider-muted" label="正在读取供应商配置…" />;
 
   return <div className="custom-provider-panel" data-custom-provider-panel data-settings-write-pending={saving ? '' : undefined}>
     <div className="custom-provider-tabs" role="tablist" aria-label="已配置供应商">

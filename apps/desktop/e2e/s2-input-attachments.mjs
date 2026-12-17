@@ -91,8 +91,8 @@ async function layout(ctx) {
     windowFits: document.documentElement.scrollWidth <= innerWidth,
   }));
   check(geometry.bar === 'none' && geometry.overflowing && geometry.windowFits && geometry.border === '1px' &&
-    geometry.cards.every(([top, height]) => top === geometry.cards[0][0] && height === 56) &&
-    geometry.cards[0][2] === 56 && geometry.cards.slice(1).every(item => item[3] === 40), '窄窗附件不是单行 56 像素轨道、有分隔或文件图标尺寸错误');
+    geometry.cards.every(([top, height]) => top === geometry.cards[0][0] && height === 40) &&
+    geometry.cards[0][2] === 40 && geometry.cards.slice(1).every(item => item[3] === 28), '窄窗附件不是单行 40 像素轨道、有分隔或文件图标尺寸错误');
   await ctx.shot('input-attachments-narrow-first');
   await next.click();
   await observed(ctx, () => rail.evaluate(node => node.scrollLeft >= node.clientWidth - 1), '附件箭头未按一页推进');

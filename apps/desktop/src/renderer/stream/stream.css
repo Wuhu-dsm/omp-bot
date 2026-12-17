@@ -35,8 +35,33 @@
 .desktop-stream .stream-turn:not([data-latest]) { min-height: 0; }
 .desktop-stream .stream-turn[data-latest] { min-height: max(0px, calc(100cqh - 72px)); }
 .desktop-stream .desktop-stream-receipt:empty { display: none; }
+/* 对话流字号层级：正文/用户气泡/顶部过程标题(15px) > 工具组标题(14px) > 工具明细行(13.5px) > 底部指标(12.5px)。 */
+.desktop-stream .stream-head,
+.desktop-stream .stream-head .stream-duration,
+.desktop-stream .stream-head time {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.desktop-stream .stream-prose,
+.desktop-stream .stream-user {
+  font-size: 15px;
+}
 .desktop-stream .mixed-prompt .mixed-title { display: flex; align-items: center; }
 .desktop-stream .mixed-flow .mixed-title { justify-content: flex-start; }
+.desktop-stream .mixed-flow .mixed-title,
+.desktop-stream .mixed-flow .mixed-title > span {
+  font-size: 14px;
+  font-weight: 500;
+}
+.desktop-stream .tool-row,
+.desktop-stream .mixed-thought {
+  font-size: var(--text-base);
+  font-weight: 400;
+}
+.desktop-stream .tool-row :where(.tool-summary, .tool-file, .desktop-file-result) {
+  font-size: inherit;
+}
 .desktop-stream .mixed-title > span { flex: 0 1 auto; }
 .desktop-stream .mixed-title > time { margin: 0; }
 .desktop-stream .mixed-title > .stream-warming-note {
@@ -155,7 +180,7 @@
 .desktop-stream .desktop-file-result { height: 30px; flex: none; padding-inline: 4px; }
 .desktop-stream .tool-toolbar > span { min-width: 0; }
 .desktop-stream .stream-footer { flex-flow: row wrap; justify-content: flex-start; align-items: center; gap: 6px 14px; }
-.desktop-stream .stream-metrics { min-width: 0; }
+.desktop-stream .stream-metrics { min-width: 0; font-size: 12.5px; }
 .desktop-stream .stream-metrics > span { white-space: nowrap; }
 .desktop-stream .stream-actions button::after { content: none; }
 .desktop-stream .stream-bottom { z-index: 1; }
@@ -223,6 +248,8 @@
 @container (max-width: 640px) {
   .desktop-stream .desktop-stream-virtual { padding-inline: 20px; }
   .desktop-stream .desktop-stream-item { inset-inline: 20px; }
+  .desktop-stream .mixed-flow .mixed-title,
+  .desktop-stream .mixed-flow .mixed-title > span { font-size: 14px; }
   .desktop-stream .user-message { max-width: 92%; margin-block-end: 4px; }
   .desktop-stream .user-message-editor { padding-inline: 12px; }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { MermaidConfig } from '@streamdown/mermaid';
 import { useWorkbench } from '../../store';
+import { LoadingState } from '../ui';
 import { CopyButton } from './copy';
 import { VisualZoom } from './visual-zoom';
 
@@ -55,7 +56,9 @@ export function MermaidFigure({ source, fallback }: {
   const result = latest?.source === source ? latest : undefined;
   if (!result?.drawing) return <>
     {fallback}
-    <span className="desktop-diagram-status" role="status">{result ? '无法绘制图表，已保留源码' : '正在绘制图表'}</span>
+    {result
+      ? <span className="desktop-diagram-status" role="status">无法绘制图表，已保留源码</span>
+      : <LoadingState variant="compact" className="desktop-diagram-status" label="正在绘制图表" />}
   </>;
   const graphic = <img {...result.drawing} alt="Mermaid 图表" draggable={false} />;
   return <figure className="desktop-diagram" data-md-diagram>

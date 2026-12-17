@@ -2,6 +2,7 @@
 import { Activity, ArrowDown, ChevronRight, MemoryStick, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Desktop, ProcessSample, Resources as ResourceSample } from '../../shared/desktop';
+import { LoadingState } from '../components/ui';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
 
@@ -186,7 +187,9 @@ export function Resources() {
             <span className="pool-size">{format(subtotal)}</span>
           </summary>
           {rows.map(item => <ProcessRow key={item.pid} item={item} chat={item.tabId ? byTab.get(item.tabId) : undefined} />)}
-        </details>) : <div className="pool-empty" role="status">{sample === null ? '暂时无法读取进程数据' : sample ? '暂无进程数据' : '正在读取进程数据…'}</div>}
+        </details>) : sample === undefined
+          ? <LoadingState variant="panel" className="pool-empty" label="正在读取进程数据…" />
+          : <div className="pool-empty" role="status">{sample === null ? '暂时无法读取进程数据' : '暂无进程数据'}</div>}
       </div>
     </section>
   </>;

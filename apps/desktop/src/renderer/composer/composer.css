@@ -8,8 +8,61 @@
 .cp-menu button:disabled:hover { background: transparent; color: var(--ink-secondary); }
 .cp-editor textarea { field-sizing: content; }
 .cp-bar #attachmentInput[hidden] { display: none; }
+
+/* 单层输入器外框：.cp-wrap 退化为透明布局容器，由 .cp-edge 承载唯一 1px 圆角边框与阴影。 */
+.cp-wrap.composer-wrap,
+.cp-wrap.composer-wrap:not(:has(.cp-targets)) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.cp-wrap.composer-wrap .cp-targets {
+  margin-bottom: 6px;
+}
+.cp-wrap.composer-wrap .cp-edge {
+  position: relative;
+  padding: 1px;
+  border-radius: 20px;
+  background: transparent;
+  box-shadow: var(--cp-shadow);
+  transition: box-shadow .16s;
+}
+/* 用 1px 遮罩环承载静止与聚焦描边，避免渐变背景透出半透明磨砂编辑面。 */
+.cp-wrap.composer-wrap .cp-edge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--cp-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.cp-wrap.composer-wrap .cp-edge:has(textarea:focus) {
+  background: transparent;
+  box-shadow: var(--cp-shadow), var(--cp-focus);
+}
+.cp-wrap.composer-wrap .cp-edge:has(textarea:focus)::before {
+  background: var(--prism-grad-h);
+}
+.cp-wrap.composer-wrap .cp-editor {
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--cp-field) 94%, transparent);
+  backdrop-filter: blur(18px);
+}
+html[data-theme="dark"] .cp-wrap.composer-wrap .cp-editor {
+  background: color-mix(in srgb, var(--surface-popover) 82%, transparent);
+  backdrop-filter: blur(16px);
+}
+
 .sa-running-bar {
-  display: flex; align-items: center; gap: 6px; padding: 0 2px 6px; min-width: 0;
+  display: flex; align-items: center; gap: 6px; padding: 0 2px; margin-bottom: 6px; min-width: 0;
   font: 400 12px/1.4 var(--font-sans);
 }
 .sa-running-count {

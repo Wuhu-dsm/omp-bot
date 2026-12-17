@@ -3,6 +3,7 @@ import { LockKeyhole, ShieldCheck, Terminal } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { LoadingState } from '../components/ui';
 import { localIntent } from '../runtime/input';
 import { useInputActions } from './actions';
 import { useAttachments } from './attachments';
@@ -162,7 +163,7 @@ function MainComposer() {
         if (state.active === active) state.edit(patch);
       }}
       files={<>{attachments.row}{completion.popup}
-        {worktreeBusy && <div className="cp-local-hint" role="status">正在处理工作树…</div>}
+        {worktreeBusy && <div className="cp-local-hint"><LoadingState variant="compact" label="正在处理工作树…" /></div>}
         {local && <div className="cp-local-hint" data-local-hint={local}><Terminal size={14} aria-hidden="true" />
           <strong>本地运行</strong><span>{local === 'private' ? '仅自己可见' : '结果会发给模型'}</span></div>}</>}
       editing={{ ...attachments.editing, onKeyDown: event => {

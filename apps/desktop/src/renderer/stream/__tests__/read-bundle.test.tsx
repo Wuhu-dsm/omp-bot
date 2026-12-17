@@ -25,7 +25,7 @@ function render(tools: Tool[], memory: TurnViewState, live = false) {
     live={live} active={live} names={shortNames(blocks)} /></SystemUI>);
 }
 
-test('单次读取保留原预览；连续读取冷读默认折叠，不把段落计为不同文件', () => {
+test('连续读取取消二次折叠：展开工具组后按顺序直接平铺每项读取，组头仍按文件去重计数', () => {
   const [cold] = historyTurns([{ role: 'user', text: '读两个文件', messageCount: 1, recording: {
     anchorId: 'read-history', started: 1, ended: 8,
     activities: ['first', 'same', 'other'].flatMap((id, index) => {
@@ -45,51 +45,48 @@ test('单次读取保留原预览；连续读取冷读默认折叠，不把段�
   expect(single).toContain('first.ts 的第 7–9 行');
   const memory = view();
   memory.groups.set('first', true);
-  const collapsed = render(tools, memory);
-  expect(collapsed).toContain('data-read-bundle="first"');
-  expect(collapsed).toContain('已读取 2 个文件');
-  expect(collapsed).not.toContain('data-call="first"');
-  expect(collapsed).not.toContain('data-call="same"');
-  expect(collapsed).not.toContain('data-call="other"');
+  const expanded = render(tools, memory);
+  expect(expanded).not.toContain('data-read-bundle');
+  expect(expanded).not.toContain('已读取 2 个文件');
+  expect(expanded).toContain('读取了 2 个文件');
+  expect([...expanded.matchAll(/data-call="([^"]+)"/g)].map(match => match[1])).toEqual(['first', 'same', 'other']);
+  expect(expanded).toContain('first.ts 的第 7–9 行');
 });
 
-test('收起时仍保留真实失败和执行中，显式展开回放逐项保留顺序及行段', () => {
+test('包含失败与运行中的连续读取在同组按顺序平铺，不生成二次读取折叠段', () => {
   const successful = read('ok');
   const failure = read('denied', { read: { source: 'file', target: 'denied.ts', result: 'error' }, output: '拒绝访问' });
   const running = read('last', { status: 'running' });
   const memory = view();
-  const collapsed = render([successful, failure, running], memory, true);
-  expect(collapsed).toContain('1 次失败');
-  expect(collapsed).toContain('data-call="denied" data-tool="read" data-state="error"');
-  expect(collapsed).toContain('拒绝访问');
-  expect(collapsed).toContain('data-call="last" data-tool="read" data-state="running"');
-  expect(collapsed).not.toContain('data-call="ok"');
-  memory.readBundles = new Map([['ok', true]]);
-  const replay = render([successful, failure, { ...running, status: 'success' }], memory);
-  expect([...replay.matchAll(/data-call="([^"]+)"/g)].map(match => match[1])).toEqual(['ok', 'denied', 'last']);
-  expect(replay).toContain('ok.ts 的第 7–9 行');
+  const liveHtml = render([successful, failure, running], memory, true);
+  expect(liveHtml).not.toContain('data-read-bundle');
+  expect(liveHtml).toContain('data-call="ok"');
+  expect(liveHtml).toContain('data-call="denied" data-tool="read" data-state="error"');
+  expect(liveHtml).toContain('拒绝访问');
+  expect(liveHtml).toContain('data-call="last" data-tool="read" data-state="running"');
+  expect([...liveHtml.matchAll(/data-call="([^"]+)"/g)].map(match => match[1])).toEqual(['ok', 'denied', 'last']);
 });
 
-test('流式阶段后续工具不收起用户打开的读取段，轮次结束后默认收起，显式展开后再按手选显示', () => {
-  const tools = [read('first'), read('second'), read('shell-a', { name: 'bash' }), read('shell-b', { name: 'bash' })];
+test('检索、读取、写入与命令在同组按顺序平铺，轮次结束后默认收起，手动展开组后完整平铺', () => {
+  const tools = [
+    read('search-1', { name: 'grep', args: { pattern: 'foo' }, read: undefined, presentation: { kind: 'grep', matches: 2, fileCount: 1, files: [] } }),
+    read('first'),
+    read('second'),
+    read('write-1', { name: 'write', args: { path: 'out.ts' }, read: undefined }),
+    read('shell-a', { name: 'bash', args: { command: 'bun test' }, read: undefined }),
+  ];
   const memory = view();
   delete memory.historyOpen;
-  expect(render(tools, memory, true)).not.toContain('data-read-bundle');
-  memory.readBundles = new Map([['first', true]]);
-  expect(render(tools, memory, true)).toContain('data-call="first"');
   const turn: Turn = { id: 'done', user: '', started: 1, ended: 2, blocks: tools.map(tool => ({ kind: 'tool', tool })) };
   const settled = () => renderToStaticMarkup(<SystemUI theme="light"><TurnView chatId="read-bundle" turn={turn}
     pending={false} latest memory={memory} editable={false} editReady={false} editSubmitting={false} /></SystemUI>);
-  // 整轮结束后默认收起，不因流式期间展开过读取段而强行展开整轮过程。
-  expect(settled()).not.toContain('data-read-bundle');
-  memory.historyOpen = true;
-  expect(settled()).toContain('data-call="first"');
-  memory.readBundles.set('first', false);
+  // 整轮结束后默认收起
   expect(settled()).not.toContain('data-call="first"');
-  memory.readBundles.set('first', true);
-  memory.groups.set('first', false);
-  expect(settled()).not.toContain('data-read-bundle');
-  memory.groups.delete('first');
-  memory.historyOpen = false;
-  expect(settled()).not.toContain('data-read-bundle');
+  memory.historyOpen = true;
+  memory.groups.set('search-1', true);
+  const expanded = settled();
+  expect(expanded).not.toContain('data-read-bundle');
+  expect([...expanded.matchAll(/data-call="([^"]+)"/g)].map(match => match[1])).toEqual(['search-1', 'first', 'second', 'write-1', 'shell-a']);
+  memory.groups.set('search-1', false);
+  expect(settled()).not.toContain('data-call="first"');
 });

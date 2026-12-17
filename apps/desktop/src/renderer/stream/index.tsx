@@ -6,6 +6,7 @@ import { canEdit } from '../runtime/edit';
 import { useWorkbench } from '../store';
 import { useSubagents } from '../subagents/context';
 import { FileLinkSession } from '../components/markdown/file-links';
+import { LoadingState } from '../components/ui';
 import { TurnView } from './turn';
 import type { TurnViewState } from './tool-group';
 import './stream.css';
@@ -34,6 +35,39 @@ export function evictStreamPosition(id: string): void {
   positions.delete(id);
 }
 
+/** 外层对话流展开自动滚底所需的最小上下文。 */
+export interface ExpandFollowContext {
+  /** 读取当前是否仍处于贴底跟随态。 */ isFollowing(): boolean;
+  /** 执行虚拟列表与滚动容器的滚到底部操作。 */ scrollToBottom(): void;
+  /** 调度下一动画帧回调。 */ requestFrame(callback: () => void): number;
+  /** 取消已调度的动画帧回调。 */ cancelFrame(frameId: number): void;
+}
+
+/** 当外层对话流处于贴底跟随态时，在展开后的连续动画帧同步滚至底部；用户已上翻时不抢滚动。 */
+export function scheduleExpandFollow(context: ExpandFollowContext): () => void {
+  if (!context.isFollowing()) return () => {};
+  let cancelled = false;
+  let frameId: number | undefined;
+  context.scrollToBottom();
+  frameId = context.requestFrame(() => {
+    frameId = undefined;
+    if (cancelled || !context.isFollowing()) return;
+    context.scrollToBottom();
+    frameId = context.requestFrame(() => {
+      frameId = undefined;
+      if (cancelled || !context.isFollowing()) return;
+      context.scrollToBottom();
+    });
+  });
+  return () => {
+    cancelled = true;
+    if (frameId !== undefined) {
+      context.cancelFrame(frameId);
+      frameId = undefined;
+    }
+  };
+}
+
 function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const scroll = useRef<HTMLDivElement>(null);
   const turns = chat.turns ?? noTurns;
@@ -47,6 +81,7 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const [pinned, setPinned] = useState(saved.follow);
   const needsInitialEnd = useRef(saved.follow);
   const scrollTimer = useRef<number | undefined>(undefined);
+  const cancelExpand = useRef<(() => void) | undefined>(undefined);
   const draggingScrollbar = useRef(false);
   const releaseDrag = useRef<(() => void) | undefined>(undefined);
   const currentTurn = turns.at(-1);
@@ -131,25 +166,21 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
     if (covered) report(chat.id, false);
   }, [covered, chat.id, report]);
 
-  // 用户打开旧工具行时同步实测本轮，不让尾端锚定抢走刚操作的标题。
-  const preserveReadPosition = useCallback((group: HTMLDivElement) => {
-    const area = scroll.current;
-    if (!area || !saved.follow) return;
-    const row = group.closest<HTMLDivElement>('.desktop-stream-item');
-    if (!row) return;
-    const options = virtual.options;
-    virtual.setOptions({ ...options, anchorTo: 'start' });
-    try {
-      virtual.resizeItem(virtual.indexFromElement(row), row.offsetHeight);
-    } finally {
-      virtual.setOptions(options);
-    }
-    if (virtual.getTotalSize() - area.clientHeight - area.scrollTop <= endThreshold) return;
-    saved.follow = false;
-    reported.current = false;
-    setPinned(false);
-    report(chat.id, false);
-  }, [chat.id, report, saved, virtual]);
+  // 仅在外层对话流处于贴底跟随态时，展开分组/轮次后将新露出的底部内容滚回视野；已上翻时绝不抢滚。
+  const handleExpand = useCallback(() => {
+    cancelExpand.current?.();
+    cancelExpand.current = scheduleExpandFollow({
+      isFollowing: () => saved.follow,
+      scrollToBottom: () => {
+        const area = scroll.current;
+        if (!area) return;
+        virtual.scrollToEnd();
+        area.scrollTop = area.scrollHeight;
+      },
+      requestFrame: cb => requestAnimationFrame(cb),
+      cancelFrame: frame => cancelAnimationFrame(frame),
+    });
+  }, [saved, virtual]);
 
   // 滚动意图不代表末行已经显示。虚拟行挂载和尺寸校正可能分两帧提交。
   useLayoutEffect(() => {
@@ -163,6 +194,8 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
     const element = scroll.current;
     return () => {
       window.clearTimeout(scrollTimer.current);
+      cancelExpand.current?.();
+      cancelExpand.current = undefined;
       releaseDrag.current?.();
       if (!element) return;
       saved.offset = element.scrollTop;
@@ -247,6 +280,8 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
           saved.follow = follow;
           setPinned(follow);
           if (!follow) {
+            cancelExpand.current?.();
+            cancelExpand.current = undefined;
             reported.current = false;
             report(chat.id, false);
           }
@@ -260,12 +295,13 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
           return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className="desktop-stream-item"
             style={{ top: item.start }}>
             <TurnView chatId={chat.id} cwd={chat.cwd} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
-              editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running} preserveReadPosition={preserveReadPosition}
+              editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running} onExpand={handleExpand}
               pending={item.index === turns.length - 1 && chat.requests.length > 0}
               warming={item.index === turns.length - 1 && Boolean(chat.warming)} latest={item.index === turns.length - 1} />
           </div>;
         })}
-      </div> : <p className="desktop-stream-empty">{chat.turns ? '还没有消息' : '正在读取对话…'}</p>}
+      </div> : chat.turns ? <p className="desktop-stream-empty">还没有消息</p>
+        : <LoadingState variant="panel" label="正在读取对话…" className="desktop-stream-empty" />}
     </div>
     {chat.source && <button type="button" className="stream-parent" onClick={() => openChat(chat.source)}><ArrowLeft size={15} />返回来源</button>}
     {!pinned && !editor && <button type="button" className="stream-bottom" aria-label={bottomLabel} onClick={toBottom}><ArrowDown size={15} /><span>{bottomLabel}</span></button>}

@@ -2,6 +2,7 @@
 import type { ProviderAccount } from '@omp-bot/protocol';
 import { KeyRound, LogOut, Plus, Search, X } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
+import { LoadingState } from '../components/ui';
 import type { ProviderDetailView } from './provider-directory';
 
 /** 在当前层过滤，不把筛选词写入设置。 */
@@ -68,7 +69,9 @@ export function ProviderAccounts({ view, absent, canAdd, add, busy, pending, sel
         <Plus size={15} />添加账号
       </button>}
     </div>
-    {!accounts ? <p className="provider-note" role="status">{view?.failed ? '未能读取账号。' : '正在读取账号…'}</p>
+    {!accounts ? (view?.failed
+      ? <p className="provider-note" role="status">未能读取账号。</p>
+      : <LoadingState variant="inline" className="provider-note" label="正在读取账号…" />)
       : !accounts.length ? <p className="provider-note" role="status">没有可在此管理的账号。</p>
         : <ul className="provider-box provider-rows" aria-label="账号">
           {accounts.map(account => <li key={account.credentialId} className="provider-account">

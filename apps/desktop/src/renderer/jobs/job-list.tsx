@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { AlertCircle, Check, ChevronRight, CircleDot, Clock3, Server, SquareTerminal, Workflow } from 'lucide-react';
 import type { ServiceDirectory, ServiceItem } from '@omp-bot/protocol';
+import { LoadingState } from '../components/ui';
 import { jobState, jobTitle, serviceKey, type JobRow } from './job-model';
 
 interface ListProps {
@@ -139,6 +140,6 @@ export function JobList({ active, recent, services, openJob, openService, uncert
     </Group>}
     {services?.status === 'unknown' && <p className="job-list-note">暂时无法确认项目服务状态。</p>}
     {uncertain && <p className="job-list-note">暂时无法确认后台命令状态。</p>}
-    {loading && !active.length && !recent.length && !liveServices?.length && <p className="job-list-note">正在查看后台活动…</p>}
+    {loading && !active.length && !recent.length && !liveServices?.length && <LoadingState variant="inline" className="job-list-note" label="正在查看后台活动…" />}
   </div>;
 }

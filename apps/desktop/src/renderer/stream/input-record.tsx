@@ -7,7 +7,7 @@ import {
 import type { InputReceipt, LocalShellFact, TurnSettlement, UserEntryTarget } from '@omp-bot/protocol';
 import type { Desktop } from '../../shared/desktop';
 import { CopyButton } from '../components/markdown/copy';
-import { Dialog } from '../components/ui';
+import { Dialog, LoadingState } from '../components/ui';
 import { useWorkbench } from '../store';
 import { usePreviewRoute } from './preview-origin';
 import { elapsed } from './tool-data';
@@ -159,7 +159,9 @@ function SentImageModal({ target, route, previewFile, close }: ModalProps) {
         <div className={`input-record-dialog-body${zoomed ? ' is-zoomed' : ''}`} tabIndex={0} role="region" aria-label="图片画布">
           {src
             ? <img src={src} alt={target.name} draggable={false} onClick={() => setZoomed(value => !value)} />
-            : <p role="status">{src === null ? '无法预览图片，原件可能已被移除' : '正在读取图片…'}</p>}
+            : src === null
+              ? <p role="status">无法预览图片，原件可能已被移除</p>
+              : <LoadingState variant="panel" label="正在读取图片…" />}
         </div>
       </Dialog.Content>
     </Dialog.Portal>

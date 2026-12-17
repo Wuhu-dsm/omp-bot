@@ -2,6 +2,7 @@
 import { ArrowLeft, ChevronLeft, Plus, RotateCw, Search, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
+import { LoadingState } from '../../components/ui';
 import { useWorkbench } from '../../store';
 import { Catalog } from './catalog';
 import { modelKey } from './catalog-data';
@@ -197,10 +198,10 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
       </div>
       <div className="agent-settings-catalog" ref={catalog} aria-busy={busy === 'read' || undefined}>
         {data ? <Catalog key={tab} tab={tab} data={data} query={query} selected={current} select={select} clear={clear} />
-          : !error && <p className="agent-setting-note">正在读取原生配置…</p>}
+          : !error && <LoadingState variant="panel" className="agent-setting-note" label="正在读取原生配置…" />}
       </div>
       <footer className="agent-settings-location">
-        <span title={cwd || data?.projectAgentsPath}>{cwd || (data ? '临时工作区' : '正在读取项目配置…')}</span>
+        <span title={cwd || data?.projectAgentsPath}>{cwd || (data ? '临时工作区' : <LoadingState variant="compact" label="正在读取项目配置…" />)}</span>
         <button type="button" className="agent-settings-icon" aria-label="重新读取配置" title="重新读取配置"
           aria-disabled={!!busy} onClick={() => { if (!busy) void session.read(); }}><RotateCw size={16} /></button>
       </footer>
@@ -212,13 +213,15 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
         {data && agent ? <AgentInspector key={current} agent={agent} data={data} locked={locked} open={open} save={save} />
           : data && role ? <RoleInspector key={current} role={role} data={data} locked={locked} open={open} go={id => navigate('agents', id)} />
             : data && model ? <ModelInspector key={current} model={model} data={data} go={id => navigate('models', id)} />
-              : <p className="agent-setting-note">{error ? '配置暂不可用。' : data ? '没有可展示的配置。' : '正在读取配置…'}</p>}
+              : error || data
+                ? <p className="agent-setting-note">{error ? '配置暂不可用。' : '没有可展示的配置。'}</p>
+                : <LoadingState variant="panel" className="agent-setting-note" label="正在读取配置…" />}
       </div>
     </div>
     <button type="button" className="agent-settings-close agent-settings-icon" aria-label="关闭设置" title="关闭设置"
       disabled={writing} onClick={() => show()}><X size={21} /></button>
-    {!editor && (error || notice || writing) && <div className="agent-settings-notice" role={error ? 'alert' : 'status'}>
-      <span>{error || notice || '正在保存并重新读取配置…'}</span>
+    {!editor && (error || notice || writing) && <div className="agent-settings-notice" role={error ? 'alert' : writing ? undefined : 'status'}>
+      {error || notice ? <span>{error || notice}</span> : <LoadingState variant="inline" label="正在保存并重新读取配置…" />}
       {error && <button type="button" onClick={() => void session.read()}>重新读取</button>}
       {!error && !writing && <button type="button" className="agent-settings-icon" aria-label="关闭提示" onClick={session.clearFeedback}><X size={15} /></button>}
     </div>}

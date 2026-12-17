@@ -3,7 +3,6 @@ import { beforeAll, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SystemUI } from '../../components/ui';
 import type { Tool } from '../../model';
-import { ReadBundle } from '../read-bundle';
 import { ToolRow } from '../tool-row';
 import { bootTestWorkbench } from './boot';
 
@@ -75,17 +74,34 @@ test('写入与编辑文件行（含运行中与失败态）最左侧显示统�
   }
 });
 
-test('连续读取段、生图行与电脑操作记录均在最左侧显示图标，可展开项箭头在右', () => {
-  const r1: Tool = { id: 'r1', name: 'read', status: 'success', started: 1, ended: 2, args: { path: 'a.ts' }, output: '' };
-  const r2: Tool = { id: 'r2', name: 'read', status: 'success', started: 2, ended: 3, args: { path: 'b.ts' }, output: '' };
-  const bundleHtml = renderToStaticMarkup(
-    <SystemUI theme="light">
-      <ReadBundle entry={[r1, r2]} live={false} open={false} toggle={() => {}} renderRow={t => <span key={t.id} />} />
-    </SystemUI>,
-  );
-  const bundleBtn = /<button[^>]*class="read-bundle-toggle[^"]*"[^>]*>([\s\S]*?)<\/button>/.exec(bundleHtml)?.[1] ?? '';
-  expect(bundleBtn.indexOf('<svg')).toBe(0);
-  expect(bundleBtn.indexOf('read-bundle-chevron')).toBeGreaterThan(bundleBtn.indexOf('<span>'));
+test('多文件改动平铺行、生图行与电脑操作记录均在最左侧显示图标，可展开项箭头在右', () => {
+  const patchTool: Tool = {
+    id: 'p1', name: 'apply_patch', status: 'success', started: 1, ended: 2, args: {}, output: 'ok',
+    snapshots: [
+      { path: 'src/a.ts', before: 'a\n', text: 'b\n' },
+      { path: 'src/b.ts', before: '', text: 'c\n' },
+      { path: 'src/c.ts', before: 'd\n', text: '' },
+    ],
+    presentation: {
+      kind: 'changes', total: 3, files: [
+        { path: 'src/a.ts', state: 'updated', snapshot: 0 },
+        { path: 'src/b.ts', state: 'created', snapshot: 1 },
+        { path: 'src/c.ts', state: 'deleted', snapshot: 2 },
+      ],
+    },
+  };
+  const patchHtml = renderTool(patchTool);
+  const flatRows = [...patchHtml.matchAll(/<div class="tool-file-row flat-change-row"[^>]*>([\s\S]*?)<\/div>/g)].map(m => m[1]);
+  expect(flatRows).toHaveLength(3);
+  for (const row of flatRows) {
+    const iconIdx = row.indexOf('tool-lead-icon');
+    const verbIdx = row.indexOf('tool-verb');
+    expect(iconIdx).toBeGreaterThan(-1);
+    expect(verbIdx).toBeGreaterThan(iconIdx);
+  }
+  expect(patchHtml).toContain('已编辑');
+  expect(patchHtml).toContain('已写入');
+  expect(patchHtml).toContain('已删除');
 
   const imgTool: Tool = { id: 'img1', name: 'generate_image', status: 'success', started: 1, ended: 2, args: { aspect_ratio: '16:9' }, output: '' };
   const imgHtml = renderTool(imgTool);

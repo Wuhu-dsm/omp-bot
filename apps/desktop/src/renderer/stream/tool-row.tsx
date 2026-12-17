@@ -11,13 +11,14 @@ import { isBlockingRequest } from '../runtime/attention';
 import { CopyButton } from '../components/markdown/copy';
 import { fileInfo, HighlightedText } from '../components/markdown/syntax';
 import { Tooltip } from '../components/ui';
-import { arg, elapsed, snapshotDiff, toolInfo, type ToolInfo, type ToolRowStatus } from './tool-data';
+import { arg, elapsed, toolInfo, type ToolInfo, type ToolRowStatus } from './tool-data';
 import { FileMark } from './file-mark';
 import { ToolOutput } from './tool-output';
 import { openFilePreview } from './preview-origin';
 import { ReadRow } from './read-row';
 import { ComputerRecord } from './computer-record';
 import { isSpecialized, SpecializedRecord } from './specialized';
+import { ChangeDiff, verifiedSnapshot } from './specialized/changes';
 import { ToolTarget } from './tool-target';
 import { NestedTools } from './nested-tools';
 import './tool-row.css';
@@ -70,9 +71,13 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
   const running = status === 'running';
   const failed = status === 'error';
   const unfinished = status === 'unfinished';
-  const snap = tool.snapshot;
-  const file = isFile && info.path ? fileInfo(info.path) : undefined;
-  const name = file && (shortName || file.name || info.path);
+  const singleChange = isFile && tool.presentation?.kind === 'changes' && tool.presentation.files.length === 1
+    ? tool.presentation.files[0] : undefined;
+  const targetPath = info.path || singleChange?.path || '';
+  const snap = tool.snapshot ?? (singleChange ? verifiedSnapshot(tool, singleChange) : undefined);
+  const file = isFile && targetPath ? fileInfo(targetPath) : undefined;
+  const name = file && (shortName || file.name || targetPath);
+  const redacted = Boolean(singleChange?.redacted);
   const view = useWorkbench(s => snap && s.preview?.snapshot === snap && s.preview.chatId === chatId ? s.preview.diff : undefined);
   const [manual, setManual] = useState(() => disclosures.get(tool.id));
   const [revealedError, setRevealedError] = useState(() => !shell && live && failed);
@@ -90,7 +95,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
   }
 
   const activity = <span className="tool-activity" aria-hidden="true" />;
-  const change = visible && snap?.before !== undefined && status === 'done' ? snapshotDiff(snap) : undefined;
+  const hasDiff = visible && Boolean(snap && snap.before !== undefined && status === 'done');
   const fileResult = file && !running && (failed || (!snap && Boolean(tool.output)));
   const canDisclose = !file || fileResult;
   const showContent = visible && open && canDisclose;
@@ -109,23 +114,20 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
     {file && name ? <div className="tool-file-row">
       {leadIcon}
       <span className="tool-verb">{verb}</span>
-      <Tooltip text={info.path}>
+      <Tooltip text={targetPath}>
         <button type="button" className="tool-file tool-mutation" data-language={file.language}
-          aria-label={info.path} aria-current={view === false || undefined} aria-disabled={!snap || status !== 'done' || undefined}
+          aria-label={targetPath} aria-current={view === false || undefined} aria-disabled={!snap || status !== 'done' || undefined}
           onClick={event => { if (snap && status === 'done') openFilePreview({ chatId, snapshot: snap, diff: false }, event.currentTarget); }}>
           <FileMark language={file.language} /><ToolTarget name={name} />
         </button>
       </Tooltip>
-      {snap && change && <Tooltip text="查看本次差异">
-        <button type="button" className="tool-changes" aria-current={view === true || undefined}
-          aria-label={`查看 ${name} 的差异，新增 ${change.added} 行，删除 ${change.removed} 行`}
-          onClick={event => openFilePreview({ chatId, snapshot: snap, diff: true }, event.currentTarget)}>
-          <span className="tool-add">+{change.added}</span><span className="tool-remove">-{change.removed}</span>
-        </button>
-      </Tooltip>}
+      {hasDiff && snap && <ChangeDiff chatId={chatId} snapshot={snap} redacted={redacted} />}
       {activity}
       {failed && <span className="tool-problem"><CircleAlert size={15} aria-hidden="true" /><span>失败</span></span>}
       {unfinished && <span className="tool-exit">未完成</span>}
+      {!snap && !failed && (singleChange?.state === 'unverified' || singleChange?.state === 'proposed') &&
+        <span className="specialized-file-state">{singleChange.state === 'unverified' ? '未核验' : '待应用'}</span>}
+      {redacted && !snap && <span className="specialized-file-state">内容已脱敏</span>}
       {fileResult && <button type="button" className="desktop-file-result"
         aria-expanded={open} aria-controls={detailId} onClick={toggle}>{open ? '收起结果' : '查看结果'}</button>}
       {badge}

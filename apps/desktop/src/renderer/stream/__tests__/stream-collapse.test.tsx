@@ -2,7 +2,8 @@ import { beforeAll, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SystemUI } from '../../components/ui';
 import type { Tool, Turn } from '../../model';
-import { resetGroupExpansions, ToolGroup, type TurnViewState } from '../tool-group';
+import { scheduleExpandFollow } from '../index';
+import { resetGroupExpansions, syncGroupScroll, ToolGroup, type TurnViewState } from '../tool-group';
 import { resetTurnHistoryExpansions, TurnView } from '../turn';
 import { bootTestWorkbench } from './boot';
 
@@ -197,7 +198,7 @@ test('纯单段正文回复没有过程记录时不显示折叠按钮', () => {
   expect(html).toContain('你好，请问有什么需要帮忙？');
 });
 
-test('收起单个工具组时清空该组内子工具、电脑操作、读取段与思考明细展开状态，不影响其他组', () => {
+test('收起单个工具组时清空该组内子工具、电脑操作、思考明细展开状态及滚动记忆，不影响其他组', () => {
   const t1: Tool = { id: 'r1', name: 'read', status: 'success', started: 1, ended: 2, args: { path: 'a.ts' }, output: '' };
   const t2: Tool = { id: 'r2', name: 'read', status: 'success', started: 2, ended: 3, args: { path: 'b.ts' }, output: '' };
   const t3: Tool = { id: 'c1', name: 'eval', status: 'success', started: 3, ended: 4, args: { code: '1' }, output: '1' };
@@ -206,6 +207,8 @@ test('收起单个工具组时清空该组内子工具、电脑操作、读取�
   memory.disclosures.set('c1', true);
   memory.disclosures.set('c1:computer', true);
   memory.disclosures.set('other-group-tool', true);
+  memory.offsets.set('r1', 120);
+  memory.offsets.set('other-group', 64);
   memory.readBundles = new Map([['r1', true], ['other-bundle', true]]);
   memory.openThoughtKey = '1:100';
 
@@ -215,19 +218,103 @@ test('收起单个工具组时清空该组内子工具、电脑操作、读取�
   expect(memory.disclosures.has('c1')).toBe(false);
   expect(memory.disclosures.has('c1:computer')).toBe(false);
   expect(memory.disclosures.get('other-group-tool')).toBe(true);
+  expect(memory.offsets.has('r1')).toBe(false);
+  expect(memory.offsets.get('other-group')).toBe(64);
   expect(memory.readBundles.has('r1')).toBe(false);
   expect(memory.readBundles.get('other-bundle')).toBe(true);
   expect(memory.openThoughtKey).toBeUndefined();
 
-  // 重新展开该组后，内部读取段与工具详情均回到收起态
+  // 重新展开该组后，所有读取与执行工具均按顺序平铺，且工具详情回到收起态
   memory.groups.set('r1', true);
   const reopened = renderToStaticMarkup(
     <SystemUI theme="light">
       <ToolGroup chatId="g" tools={[t1, t2, t3]} names={new Map()} memory={memory} live={false} active={false} />
     </SystemUI>,
   );
-  expect(reopened).toContain('data-read-bundle="r1"');
-  expect(reopened).not.toContain('data-call="r1"');
+  expect(reopened).not.toContain('data-read-bundle');
+  expect(reopened).toContain('data-call="r1"');
+  expect(reopened).toContain('data-call="r2"');
   expect(reopened).toContain('data-call="c1"');
   expect(reopened).toContain('aria-expanded="false"');
+});
+
+test('展开已结算工具组时在未手动上翻的情况下自动滚到底部；手动上翻保留位置，收起后重置', () => {
+  const memory = state();
+  const area = { scrollTop: 0, scrollHeight: 420, clientHeight: 170 };
+
+  // 已结算组（active=false）首次展开且无手动上翻偏移：应自动滚到底部
+  const expanded = syncGroupScroll({
+    area, id: 'g1', active: false, opening: true, failures: 0, choice: true,
+    memory, following: true, revealed: false,
+  });
+  expect(area.scrollTop).toBe(420);
+  expect(expanded.following).toBe(true);
+
+  // 用户手动上翻至 80px 并保存偏移后重新挂载/展开：应恢复到 80px 且不抢滚到底部
+  area.scrollTop = 0;
+  memory.offsets.set('g1', 80);
+  const restored = syncGroupScroll({
+    area, id: 'g1', active: false, opening: true, failures: 0, choice: true,
+    memory, following: false, revealed: false,
+  });
+  expect(area.scrollTop).toBe(80);
+  expect(restored.following).toBe(false);
+
+  // 仍打开且用户未回到底部（following=false）时新增渲染不抢滚动
+  const kept = syncGroupScroll({
+    area, id: 'g1', active: true, opening: false, failures: 0, choice: true,
+    memory, following: false, revealed: false,
+  });
+  expect(area.scrollTop).toBe(80);
+  expect(kept.following).toBe(false);
+
+  // 收起整轮时同步清空组内滚动偏移记忆
+  resetTurnHistoryExpansions(memory);
+  expect(memory.offsets.size).toBe(0);
+});
+
+test('外层对话流展开分组时仅在贴底跟随态同步滚底，用户已上翻时不抢滚动', () => {
+  let pinned = false;
+  let scrolls = 0;
+  const frames = new Map<number, () => void>();
+  let nextId = 1;
+  const ctx = {
+    isFollowing: () => pinned,
+    scrollToBottom: () => { scrolls++; },
+    requestFrame: (cb: () => void) => { const id = nextId++; frames.set(id, cb); return id; },
+    cancelFrame: (id: number) => { frames.delete(id); },
+  };
+
+  // 用户已上翻（pinned=false）：绝不触发滚底
+  scheduleExpandFollow(ctx);
+  expect(scrolls).toBe(0);
+  expect(frames.size).toBe(0);
+
+  // 用户位于底部（pinned=true）：展开后立即及后续重排帧同步滚到底部
+  pinned = true;
+  const cancel = scheduleExpandFollow(ctx);
+  expect(scrolls).toBe(1);
+  expect(frames.size).toBe(1);
+  const f1 = [...frames.values()][0];
+  frames.clear();
+  f1();
+  expect(scrolls).toBe(2);
+  expect(frames.size).toBe(1);
+
+  // 若在第二帧前用户手动上翻，第二帧停止抢滚
+  pinned = false;
+  const f2 = [...frames.values()][0];
+  frames.clear();
+  f2();
+  expect(scrolls).toBe(2);
+  cancel();
+});
+
+test('对话流字号层级单调递减：顶部过程标题(15px) > 工具组标题(14px) > 工具明细行(13.5px) > 底部指标(12.5px)', async () => {
+  const css = await Bun.file(new URL('../stream.css', import.meta.url)).text();
+  expect(css).toMatch(/\.desktop-stream\s+\.stream-head[\s\S]*?\.desktop-stream\s+\.stream-head\s+time[\s\S]*?font-size:\s*15px;[\s\S]*?font-weight:\s*500;/);
+  expect(css).toMatch(/\.desktop-stream\s+\.mixed-flow\s+\.mixed-title[\s\S]*?font-size:\s*14px;[\s\S]*?font-weight:\s*500;/);
+  expect(css).toMatch(/\.desktop-stream\s+\.tool-row[\s\S]*?font-size:\s*var\(--text-base\);/);
+  expect(css).toMatch(/\.desktop-stream\s+\.stream-prose[\s\S]*?\.desktop-stream\s+\.stream-user[\s\S]*?font-size:\s*15px;/);
+  expect(css).toMatch(/\.desktop-stream\s+\.stream-metrics[\s\S]*?font-size:\s*12\.5px;/);
 });

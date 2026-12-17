@@ -20,7 +20,8 @@
    - 渲染层零 Node 权限（`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`）。
 2. **渲染层技术栈与视觉基调**：
    - 渲染层使用 **React 19 + TypeScript + Vite + Tailwind CSS v4 + Zustand + `@tanstack/react-virtual`**。
-   - 通用组件采用 **shadcn/ui（Radix UI 版）**，轻消息使用 **Sonner**。Tooltip、Message、菜单、弹窗等由项目按[双主题规范](./ui-design-tokens.md)统一封装，业务页面只调用项目组件。
+   - 通用组件采用 **shadcn/ui（Radix UI 版）**，轻消息使用 **Sonner**。Tooltip、Message、菜单、弹窗与统一加载态（`LoadingState`）等由项目按[双主题规范](./ui-design-tokens.md)统一封装，业务页面只调用项目组件。
+   - **统一渐变加载态（`LoadingState`）**：所有面板空态、行内状态条、紧凑徽标/浮层与预览加载区统一使用 `components/ui/loading.tsx` 的 `LoadingState` 组件，禁止使用裸纯文本加载提示。组件提供 `panel`（面板居中留白态）、`inline`（行内水平态，默认）和 `compact`（12px 紧致态）三种变体，以工作台棱镜三色渐变（`--prism-pink` → `--prism-violet` → `--prism-cyan`）渲染旋转弧环（独立 SVG `linearGradient`）与渐变流光文案，声明 `role="status"`、`aria-live="polite"` 与 `data-loading-state`，并在 `prefers-reduced-motion: reduce` 及 `forced-colors: active` 下平滑回落为 `--ink-secondary` 静态文字。
    - 正式端流式回复与历史 Markdown 统一由 **Streamdown** 渲染，代码高亮使用 **`@streamdown/code`（Shiki）**。渲染与复制规则见[中央对话流](./m2-s1-review/stream.md)。
    - 视觉继承 `s1-prototype` 深色曜石（`#070708`）/ 浅色纯白（`#ffffff`）双主题、顶部 2px OMP 三段棱镜流光（`#f84fcc` / `#9362f4` / `#00dbe4`），**保留深色欢迎页 WebGL2 月面粒子与 π 雕塑**；
    - 只显示可操作的入口。第 5 项允许从工具记录打开右侧只读文件和差异预览。通用工作台抽屉、定时任务、扩展与能力、外部终端导入等后续入口仍不展示。第 3 项原型展示的目标与权限选择仅用于评审，不授予系统权限或执行 Git 写入。

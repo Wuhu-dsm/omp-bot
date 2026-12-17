@@ -15,28 +15,9 @@ interface Reply {
   /** 分支、投票、复制的原始位置。 */ index: number;
 }
 
-function isRead(tool: Tool) {
-  return tool.name.toLowerCase() === 'read';
-}
-
-/** 连续真实读取以首个调用为稳定身份，单次调用不伪装成批量。 */
-export function toolEntries(tools: Tool[]): (Tool | Tool[])[] {
-  const entries: (Tool | Tool[])[] = [];
-  let run: Tool[] | undefined;
-  for (const tool of tools) {
-    if (!isRead(tool)) {
-      run = undefined;
-      entries.push(tool);
-    } else if (run) run.push(tool);
-    else {
-      const previous = entries.at(-1);
-      if (previous && !Array.isArray(previous) && isRead(previous)) {
-        run = [previous, tool];
-        entries[entries.length - 1] = run;
-      } else entries.push(tool);
-    }
-  }
-  return entries;
+/** 按开始顺序直接平铺本组全部工具调用，不再将连续读取二次折叠为嵌套段。 */
+export function toolEntries(tools: Tool[]): Tool[] {
+  return tools.slice();
 }
 
 /** 空白和子轮边界不产生段落。 */
@@ -51,10 +32,8 @@ export function segments(blocks: Block[]) {
     }
     if (block.kind !== 'tool') {
       parts.push({ kind: 'reply', block, index });
-      // 关联审批和异步子级消息允许普通工具继续成组，但读取段不得跨过可见回执。
-      const previous = group?.tools.at(-1);
-      if ((previous && isRead(previous)) ||
-          (block.kind !== 'subagent-event' && (block.kind !== 'answers' || (!block.origin && !block.toolCallId)))) group = undefined;
+      // 关联审批和异步子级消息允许连续检索、读取、写入与补丁继续留在同一工具组。
+      if (block.kind !== 'subagent-event' && (block.kind !== 'answers' || (!block.origin && !block.toolCallId))) group = undefined;
       continue;
     }
     // 生图调用归入前组，结果占位留在组后；后续工具不能穿过这张图。
@@ -73,24 +52,34 @@ function normalize(path: string) {
   return /^[a-z]:\//i.test(value) ? value.toLowerCase() : value;
 }
 
-/** 短名按本轮已知身份消歧。相同完整路径的多次读取不增加父级，嵌套子工具共用同一规则。 */
+/** 短名按本轮已知身份消歧。相同完整路径的多次读取与改动不增加父级，多文件改动与嵌套子工具共用同一规则。 */
 export function shortNames(blocks: Block[]) {
   const names = new Map<string, string>();
   const buckets = new Map<string, Map<string, string[]>>();
+  const register = (id: string, path: string, source?: NonNullable<Tool['read']>['source'], folder = false) => {
+    const short = shortReadTarget(path, source, folder);
+    names.set(id, short);
+    const key = normalize(short) + (folder ? '/' : '');
+    let bucket = buckets.get(key);
+    if (!bucket) buckets.set(key, bucket = new Map());
+    const target = path.replaceAll('\\', '/').replace(/\/+$/, '');
+    const ids = bucket.get(target);
+    if (ids) ids.push(id);
+    else bucket.set(target, [id]);
+  };
   const visit = (tool: Tool) => {
-    if (['read', 'ls', 'write', 'edit'].includes(tool.name)) {
+    const lower = tool.name.toLowerCase();
+    if (['read', 'ls', 'write', 'edit'].includes(lower)) {
       const { path } = toolInfo(tool);
       if (path) {
-        const folder = tool.name === 'ls' || tool.read?.source === 'directory' || tool.read?.result === 'directory';
-        const short = shortReadTarget(path, tool.read?.source, folder);
-        names.set(tool.id, short);
-        const key = normalize(short) + (folder ? '/' : '');
-        let bucket = buckets.get(key);
-        if (!bucket) buckets.set(key, bucket = new Map());
-        const target = path.replaceAll('\\', '/').replace(/\/+$/, '');
-        const ids = bucket.get(target);
-        if (ids) ids.push(tool.id);
-        else bucket.set(target, [tool.id]);
+        const folder = lower === 'ls' || tool.read?.source === 'directory' || tool.read?.result === 'directory';
+        register(tool.id, path, tool.read?.source, folder);
+      }
+    }
+    if (tool.presentation?.kind === 'changes') {
+      for (const entry of tool.presentation.files) {
+        if (entry.path) register(`${tool.id}\0${entry.path}`, entry.path);
+        if (entry.sourcePath) register(`${tool.id}\0src:${entry.sourcePath}`, entry.sourcePath);
       }
     }
     if (tool.nested?.length) {
@@ -151,14 +140,14 @@ function category(tool: Tool, name: string, live: boolean): Category {
     }
     case 'ls': return 'directory';
     case 'generate_image': return 'image';
-    case 'write': case 'edit': return 'change';
+    case 'write': case 'edit': case 'apply_patch': case 'ast_edit': return 'change';
     case 'bash': case 'eval': case 'ask': return name;
-    case 'grep': case 'find': return 'search';
+    case 'grep': case 'find': case 'glob': case 'ast_grep': case 'web_search': return 'search';
     default: return 'other';
   }
 }
 
-/** 同一文件跨范围去重，不把失败或未完成计为已读；批量只按调用计数。 */
+/** 同一文件跨范围去重，不把失败或未完成计为已读；多文件改动按逐文件去重，批量只按调用计数。 */
 export function groupSummary(tools: Tool[], live: boolean, readBundle = false) {
   const categories = new Map<Category, Set<string>>();
   let failures = 0;
@@ -166,6 +155,17 @@ export function groupSummary(tools: Tool[], live: boolean, readBundle = false) {
     const { name, state, path } = toolInfo(tool);
     if (state === 'error') { failures++; continue; }
     let kind = category(tool, name, live);
+    if (kind === 'change' && tool.presentation?.kind === 'changes') {
+      const changedPaths = tool.presentation.files
+        .filter(entry => entry.state !== 'failed' && Boolean(entry.path))
+        .map(entry => `${normalize(entry.path)}\0`);
+      if (changedPaths.length > 0) {
+        let set = categories.get('change');
+        if (!set) categories.set('change', set = new Set());
+        for (const key of changedPaths) set.add(key);
+        continue;
+      }
+    }
     const targeted = ['directory', 'file', 'web', 'resource', 'change'].includes(kind);
     if (targeted && !path) kind = 'other';
     let set = categories.get(kind);

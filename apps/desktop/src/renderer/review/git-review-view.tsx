@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Info, RefreshCw } from 'lucide-react';
 import type { GitDiffFileItem, GitDiffScope } from '../../shared/desktop';
 import { fileInfo } from '../components/markdown/syntax';
-import { Tooltip } from '../components/ui';
+import { LoadingState, Tooltip } from '../components/ui';
 import { FileMark } from '../stream/file-mark';
 import { PreviewCode } from '../stream/preview-code';
 import type { GitReviewController } from './use-git-review';
@@ -87,15 +87,19 @@ export function GitReviewView({ git }: {
     {git.error && <p className="rv-notice"><Info size={14} aria-hidden="true" />{git.error}</p>}
 
     {!current ? (
-      <p className="rv-empty" data-git-empty="">
-        {git.loading
-          ? '正在读取工作区 Git 改动…'
-          : git.scope === 'branch'
+      git.loading ? (
+        <div className="rv-empty" data-git-empty="">
+          <LoadingState variant="panel" label="正在读取工作区 Git 改动…" />
+        </div>
+      ) : (
+        <p className="rv-empty" data-git-empty="">
+          {git.scope === 'branch'
             ? (summary?.unborn || !summary?.baseCandidates.length
               ? '当前仓库尚未找到可供对比的基线分支。'
               : `相对 ${summary.baseRef ?? '基线分支'} 暂无改动。`)
             : '当前工作区干净，暂无未提交改动。'}
-      </p>
+        </p>
+      )
     ) : (
       <div className="rv-body">
         <nav className="rv-files" aria-label="工作区改动文件">
@@ -155,7 +159,7 @@ export function GitReviewView({ git }: {
           </div>
 
           {detailLoading ? (
-            <p className="rv-empty">正在读取文件差异…</p>
+            <LoadingState variant="panel" className="rv-empty" label="正在读取文件差异…" />
           ) : detailError ? (
             <p className="rv-notice"><Info size={14} aria-hidden="true" />{detailError}</p>
           ) : detail?.reason ? (

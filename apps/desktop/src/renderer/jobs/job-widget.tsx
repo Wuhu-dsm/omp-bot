@@ -1,4 +1,5 @@
 import type { JobWidgetView } from '@omp-bot/protocol';
+import { LoadingState } from '../components/ui';
 
 type Block = JobWidgetView['blocks'][number];
 
@@ -61,7 +62,7 @@ export function JobWidget({ view, compact }: {
       {view.headline && <span className="job-widget-headline" title={view.headline.label}>{view.headline.text}
         {view.headline.trend && <small data-tone={view.headline.trend.tone}>{view.headline.trend.text}</small>}</span>}
     </div>
-    {view.state === 'authoring' && <p className="job-widget-note">正在准备监测视图</p>}
+    {view.state === 'authoring' && <LoadingState variant="inline" className="job-widget-note" label="正在准备监测视图" />}
     {view.stage && <p className="job-widget-note" title={view.stage}>{view.stage}</p>}
     {blocks.map((block, index) => <WidgetBlock key={`${block.kind}-${index}`} block={block} />)}
   </section>;

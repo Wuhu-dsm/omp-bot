@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { lazy, Suspense, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { LoadingState } from '../components/ui';
 import { providerScope } from '../provider-scope';
 import { useWorkbench } from '../store';
 import { ModelCatalog } from './model-catalog';
@@ -263,7 +264,7 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
               <span className="provider-signed-in">已登录</span><ChevronRight size={14} aria-hidden="true" />
             </button></li>;
           })}
-        </ul> : !readFailed && <p className="provider-read-status" role="status">正在读取登录入口…</p>}
+        </ul> : !readFailed && <LoadingState variant="panel" className="provider-read-status" label="正在读取登录入口…" />}
         {catalog && !brands.length && !extra.length && <p className="provider-read-status" role="status">
           {needle ? '没有匹配的供应商。' : '没有可显示的登录入口。'}</p>}
       </>}
@@ -285,7 +286,7 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
       </ul> : <p className="provider-read-status" role="status">登录方式已不在当前列表中，请返回重新选择。</p>)}
       {route.page === 'login' && <ProviderLoginFlow key={login.step?.operation ?? route.entry.id} api={api} step={login.step}
         retry={busy ? undefined : () => start(route.entry)} />}
-      {route.page === 'custom' && <Suspense fallback={<p className="provider-read-status" role="status">正在加载供应商配置…</p>}>
+      {route.page === 'custom' && <Suspense fallback={<LoadingState variant="panel" className="provider-read-status" label="正在加载供应商配置…" />}>
         <CustomProviderSettings onSaved={finishCustom}
           onChanged={() => { void directory.read(); }}
           onBusyChange={active => { customBusy.current = active; }} />
