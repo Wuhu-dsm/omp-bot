@@ -20,7 +20,7 @@
 .quota-strip .quota-refresh:enabled:hover, .quota-button[aria-expanded=true] { background: var(--surface-selected); }
 .quota-refresh:disabled { opacity: .5; cursor: wait; }
 @media (prefers-reduced-motion: no-preference) {
-  .quota-refresh:disabled svg { animation: quota-spin 1.2s linear infinite; }
+  .quota-refresh[data-refreshing=true] .quota-spin-icon { animation: quota-spin 1.2s linear infinite; }
   @keyframes quota-spin { to { transform: rotate(360deg); } }
 }
 

@@ -1,11 +1,11 @@
 /** 桌面主进程认领一次性 Worker 成功创建的 Git 工作树。 */
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { WorktreeResult } from '@omp-bot/protocol';
 import type { Repository } from '../shared/desktop';
 import { atomicWriteFileSync } from './atomic-file';
-import { git, identity, inventory, verifyClean } from './worktrees/git';
+import { git, identity, inventory, linkedWorktreeParent, verifyClean } from './worktrees/git';
 
 const invalid = '不是本应用创建的工作树，或工作树的身份已变化';
 
@@ -62,6 +62,29 @@ export class Worktrees {
     const registered = await inventory(source);
     if (owned !== await identity(registered, target, branch)) throw new Error(invalid);
     if (registered.trees.get(target)?.blocked) throw new Error('工作树已锁定或登记已失效，无法移除');
+  }
+
+  /** 解析已链接工作树所属主仓库根目录；目录已清理时回退查本地归属登记。 */
+  parentOf(cwd: string): string | undefined {
+    const direct = linkedWorktreeParent(cwd);
+    if (direct) return direct;
+    try {
+      const target = resolve(cwd);
+      const owned = this.read();
+      let record = owned.get(target);
+      if (!record && process.platform === 'win32') {
+        const lower = target.toLowerCase();
+        for (const [key, value] of owned) if (key.toLowerCase() === lower) { record = value; break; }
+      }
+      if (!record) return;
+      const parsed: unknown = JSON.parse(record);
+      const common = Array.isArray(parsed) && typeof parsed[0] === 'string' ? parsed[0] : undefined;
+      if (!common || basename(common).toLowerCase() !== '.git') return;
+      const parent = dirname(common);
+      return statSync(parent).isDirectory() ? parent : undefined;
+    } catch {
+      return;
+    }
   }
 
   /** 移除无会话使用且没有本地内容的工作树，不删除它的分支。 */

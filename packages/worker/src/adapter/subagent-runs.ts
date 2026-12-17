@@ -12,8 +12,10 @@ import {
 import { TASK_SUBAGENT_EVENT_CHANNEL } from "@oh-my-pi/pi-coding-agent/task/types";
 import type { EventBody, SubagentCommand, SubagentEvent, UiRequestBody } from "@omp-bot/protocol";
 import { redactContextText } from "./context-privacy.ts";
+import { SessionEvents } from "./session-events.ts";
 import {
-  displayAssignment, displayOutcome, outcomeStatus, peerMessage, projectChildEvidence, taskDisplayItems, taskPreflightError,
+  displayAssignment, displayOutcome, isDurableSubagentStream, outcomeStatus, peerMessage, projectChildEvidence,
+  sanitizeSubagentStream, taskDisplayItems, taskPreflightError,
   type PeerMessage, type RetryEvidence, type SubagentOutcome, type TaskDisplayItem,
 } from "./subagent-evidence.ts";
 
@@ -42,44 +44,28 @@ interface NativeIdentity {
 }
 
 interface Run extends RetryEvidence {
-  /** 当前派发或父调用所属轮次。 */
-  turn: Turn;
-  /** 交给桌面的不透明实例身份。 */
-  id: string;
-  /** 只保存注册身份，不延长原生会话对象的寿命。 */
-  native?: NativeIdentity;
-  /** 本次派发批次的身份。 */
-  batchId: string;
-  /** SDK 发起调用身份，用于区分保活代理多次执行。 */
-  call?: string;
-  /** SDK 在同一个 Eval 调用内发出的独立工作池批次。 */
-  batchKey?: string;
-  /** SDK 发起方和执行器共享的本次派发身份。 */
-  outcomeId?: string;
-  /** 同时可见的原生父实例。 */
-  parentId?: string;
-  /** 挂在主对话中的根工具调用。 */
-  toolCallId?: string;
-  /** 脱敏展示名。 */
-  name: string;
-  /** 脱敏定义名。 */
-  role: string;
-  /** 整个实例历史共享头像。 */
-  avatar: number;
-  /** 该次执行进入原生观察的时间。 */
-  startedAt: number;
-  /** 最近一次实际生效的模型。 */
-  model?: string;
-  /** SDK 报告的实际思考等级。 */
-  effort?: string;
-  /** 不让持续输出的任务占满持久记录；终态不受限。 */
-  detailCount: number;
-  /** 已有 executor 生命周期终态，不再投递控制。 */
-  ended?: true;
-  /** 已投影提交结果。 */
-  finished?: true;
-  /** 已有真实 stop 请求尚待 SDK 终态。 */
-  stopping?: true;
+  /** 当前派发或父调用所属轮次。 */ turn: Turn;
+  /** 交给桌面的不透明实例身份。 */ id: string;
+  /** 只保存注册身份，不延长原生会话对象的寿命。 */ native?: NativeIdentity;
+  /** 本次派发批次的身份。 */ batchId: string;
+  /** SDK 发起调用身份，用于区分保活代理多次执行。 */ call?: string;
+  /** SDK 在同一个 Eval 调用内发出的独立工作池批次。 */ batchKey?: string;
+  /** SDK 发起方和执行器共享的本次派发身份。 */ outcomeId?: string;
+  /** 同时可见的原生父实例。 */ parentId?: string;
+  /** 挂在主对话中的根工具调用。 */ toolCallId?: string;
+  /** 脱敏展示名。 */ name: string;
+  /** 脱敏定义名。 */ role: string;
+  /** 整个实例历史共享头像。 */ avatar: number;
+  /** 该次执行进入原生观察的时间。 */ startedAt: number;
+  /** 最近一次实际生效的模型。 */ model?: string;
+  /** SDK 报告的实际思考等级。 */ effort?: string;
+  /** 独立子会话流式事件投影器。 */ projector?: SessionEvents;
+  /** 不让持续输出的任务占满持久记录；终态不受限。 */ detailCount: number;
+  /** 已投影的可持久化流式边界条数。 */ durableStreams: number;
+  /** 已投影的实时增量条数。 */ liveStreams: number;
+  /** 已有 executor 生命周期终态，不再投递控制。 */ ended?: true;
+  /** 已投影提交结果。 */ finished?: true;
+  /** 已有真实 stop 请求尚待 SDK 终态。 */ stopping?: true;
 }
 
 type Lifecycle = SubagentLifecyclePayload & { assignment?: string; observation?: { outcomeId: string; batchKey?: string } };
@@ -269,7 +255,7 @@ export class SubagentRuns {
       native: ref?.session && ref.parentId ? { id: ref.id, generation: ref.generation, parentId: ref.parentId,
         instanceKey: ref.session.instanceKey, parentSessionKey: ref.parentSessionKey } : undefined,
       toolCallId: parent ? parent.toolCallId : call, name: label ?? this.clean(ref?.displayName ?? role ?? "子代理", 512),
-      role: this.clean(role ?? "子代理", 128), avatar: this.avatar(), startedAt: Date.now(), detailCount: 0,
+      role: this.clean(role ?? "子代理", 128), avatar: this.avatar(), startedAt: Date.now(), detailCount: 0, durableStreams: 0, liveStreams: 0,
     };
   }
 
@@ -298,6 +284,20 @@ export class SubagentRuns {
     this.committedTaskError(id, event);
     const detail = projectChildEvidence(event, run);
     if (detail) this.detail(run, detail);
+    this.projectStream(run, event);
+  }
+
+  private projectStream(run: Run, event: AgentSessionEvent): void {
+    const projector = run.projector ??= new SessionEvents(this.session.sessionManager?.getCwd?.() ?? "", this.childSession(run));
+    const mapped = projector.map(event);
+    if (!mapped) return;
+    const stream = sanitizeSubagentStream(mapped, (text, limit) => this.clean(text, limit, run));
+    if (!stream) return;
+    const durable = isDurableSubagentStream(stream);
+    if (run.turn.closed && !durable) return;
+    if (durable ? run.durableStreams >= 512 : run.liveStreams >= 8192) return;
+    if (durable) run.durableStreams++; else run.liveStreams++;
+    this.publish(run, { kind: "stream", stream });
   }
 
   private committedTaskError(parentId: string, event: AgentSessionEvent): void {
@@ -378,11 +378,14 @@ export class SubagentRuns {
     return this.avatars.pop()!;
   }
 
-  private clean(text: string, limit: number, run?: Run): string {
+  private childSession(run?: Run): AgentSession | undefined {
     const ref = run?.native ? this.registry.get(run.native.id) : undefined;
     const session = ref?.generation === run?.native?.generation ? ref?.session : undefined;
-    const child = session && "obfuscator" in session ? session as AgentSession : undefined;
-    const value = child?.obfuscator?.obfuscate(text) ?? text;
+    return session && "obfuscator" in session ? session as AgentSession : undefined;
+  }
+
+  private clean(text: string, limit: number, run?: Run): string {
+    const value = this.childSession(run)?.obfuscator?.obfuscate(text) ?? text;
     return redactContextText(value, this.session).slice(0, limit);
   }
 

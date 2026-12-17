@@ -114,6 +114,12 @@ function updateThought(turn: Turn, event: EventBody, now: number) {
     ...(id !== undefined && { id }), ...(summary !== undefined && { summary }), ...(end && { ended: prior?.ended ?? now }) };
 }
 
+/** 缺失 thinking_end 时在消息或子轮次边界补齐停表；无文本的空思考直接清理。 */
+function finalizeThought(turn: Turn, now: number) {
+  if (turn.progress?.kind !== 'thinking' || turn.progress.ended !== undefined) return;
+  turn.progress = turn.progress.text.trim() ? { ...turn.progress, ended: now } : undefined;
+}
+
 /** 记录当前消息在正文里的偏移，末帧可能补回没有发送增量的叙述。 */
 function appendDelta(turn: Turn, text: string) {
   const blocks = turn.blocks;
@@ -172,9 +178,13 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         turn.progress ??= { kind: 'waiting' };
         turn.diffReady = undefined;
         break;
+      case 'turn_end':
+        finalizeThought(turn, now);
+        break;
       case 'message_start':
         // 新消息可以复用块序号；没有新进展时保留上一段的标题。
         if (event.role === 'assistant') {
+          finalizeThought(turn, now);
           turn.thinkingThrough = turn.messageBlock = turn.messageOffset = turn.diffReady = undefined;
           if (turn.usageCoverage !== 'incomplete') turn.usageCoverage = 'pending';
         }
@@ -195,6 +205,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         accumulate(turn, data?.usage, emptyError && !streamed);
         finishText(turn, data?.text);
         if (data?.error) turn.progress = undefined;
+        else finalizeThought(turn, now);
         if (data?.toolUse === false && !data.error && hasMessageText) turn.diffReady = true;
         else if (data?.toolUse === true || data?.error) turn.diffReady = undefined;
         // 同一轮重试可能成功，终态以最新一次模型消息为准。

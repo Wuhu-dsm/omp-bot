@@ -142,6 +142,7 @@ export interface MessageEdit {
 }
 export interface Chat extends Project {
   /** 会话标识。 */ id: string;
+  /** 若会话在已链接工作树运行，则指向所属主仓库根目录，供侧栏归组与最近项目使用。 */ projectCwd?: string;
   /** 显示标题。 */ title: string;
   /** 持久化路径。 */ path?: string;
   /** 最后活跃毫秒。 */ updated: number;
@@ -179,6 +180,7 @@ export interface Workbench {
   /** 仅对用户未查看的会话派发实时提醒。 */ notifySession(id: string, kind: SessionNotice): void;
   /** 会话导航列表。 */ chats: Chat[];
   /** 已知项目。 */ projects: Project[];
+  /** 已链接工作树到所属主仓库根目录的映射，保证侧栏与偏好归属一致。 */ worktreeParents: Record<string, string>;
   /** 欢迎页目标。 */ project: Project;
   /** 当前仓库信息。 */ repo: Repository | null;
   /** 首发前只保留基线选择，未创建任何工作树。 */
@@ -192,6 +194,7 @@ export interface Workbench {
   /** 新项目目录尚未返回，不能误报为无模型。 */ loadingModels?: boolean;
   /** 当前工作区启用的原生词形及色谱。 */ magicKeywords: readonly MagicKeyword[];
   /** 收起侧栏。 */ collapsed: boolean;
+  /** 右侧概览面板是否显示。 */ overviewOpen: boolean;
   /** 弹窗状态。 */ modal?: 'search' | Setting;
   /** 只读预览。 */ preview?: Preview;
   /** 从侧栏添加项目，或为当前草稿改选本机目录。 */ pickDirectory(mode: 'new' | 'retarget'): Promise<void>;
@@ -200,6 +203,8 @@ export interface Workbench {
   /** 进入冷历史、已开会话或欢迎页。 */ open(id?: string): void;
   /** 设置覆盖层。 */ show(modal?: 'search' | Setting): void;
   /** 侧栏显示控制。 */ collapse(value: boolean): void;
+  /** 切换右侧概览面板显隐。 */ toggleOverview(): void;
+  /** 显式设置右侧概览面板显隐。 */ setOverviewOpen(open: boolean): void;
   /** 立即保存偏好。 */ prefer(patch: Partial<Pick<Preferences,
     'theme' | 'mode' | 'sendKey' | 'hiddenUsageProviders' | 'computer'>>): void;
   /** 供应商变更后同步模型目录与当前草稿引用。 */ applyModels(models: ModelSummary[]): void;

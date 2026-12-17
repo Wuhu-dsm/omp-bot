@@ -11,9 +11,30 @@
 .desktop-stream .tool-target > :nth-child(2) { flex: none; max-inline-size: 100%; }
 .desktop-stream .tool-row .tool-file[aria-disabled=true] { cursor: default; }
 .desktop-stream .tool-row .tool-file[aria-disabled=true]:hover:not(:focus-visible) { background: transparent; }
-.desktop-stream .tool-summary > .tool-chevron { color: inherit; margin-right: 0; }
+/* 所有工具行左侧图标对齐同一基线，展开时仅旋转右侧箭头。 */
+.desktop-stream .tool-file-row { padding-inline: 0 3px; }
+.desktop-stream .tool-file-row > .tool-read { padding-inline: 0 5px; }
+.desktop-stream .tool-read .tool-verb { margin-right: 0; }
+.desktop-stream .tool-summary > .tool-verb { padding-left: 0; }
+.desktop-stream .tool-summary > .tool-lead-icon,
+.desktop-stream .tool-file-row > .tool-lead-icon {
+  flex: none;
+  color: var(--tool-accent);
+  margin-right: 0;
+  transform: none;
+}
+.desktop-stream .tool-summary > .tool-chevron {
+  color: inherit;
+  flex: none;
+  margin-right: 0;
+  margin-left: -3px;
+}
+.desktop-stream .tool-summary[aria-expanded=true] > svg:first-of-type { transform: none; }
+.desktop-stream .tool-summary[aria-expanded=true] > .tool-chevron { transform: rotate(90deg); }
 .desktop-stream .tool-row[data-state=running] .tool-title { color: var(--ink-primary); }
 .desktop-stream .tool-row[data-state=error] .tool-read :is(.tool-mark, .tool-verb, .tool-range),
+.desktop-stream .tool-row[data-state=error] .tool-file-row > .tool-lead-icon,
+.desktop-stream .tool-row[data-state=error] .tool-summary > .tool-lead-icon,
 .desktop-stream .tool-row[data-state=error] .tool-summary .tool-verb { color: var(--tool-bad); }
 .desktop-stream .tool-row[data-state=unfinished] .tool-exit { color: var(--stream-secondary); }
 /* 13px 状态字的可见中心比行框略低，只校正图标，不移动整行。 */

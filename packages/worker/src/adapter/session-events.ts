@@ -167,7 +167,9 @@ export class SessionEvents {
       case "message_end": {
         const message = raw.message;
         if (message.role !== "assistant" && message.role !== "user") return undefined;
-        const payload: MessageEndPayload = { text: sanitize(textContent(message.content) ?? "") };
+        const rawText = textContent(message.content) ?? "";
+        const text = message.role === "user" ? rawText.replace(/(?:\r?\n[ \t]*)+$/u, "") : rawText;
+        const payload: MessageEndPayload = { text: sanitize(text) };
         if (message.role === "assistant") {
           const { usage, duration, stopReason, errorMessage } = message;
           if (usage && Number.isSafeInteger(usage.input) && usage.input >= 0 &&

@@ -15,16 +15,16 @@ interface BarProps {
   /** 允许从底栏任意位置右键打开选择菜单。 */ choices: RefObject<HTMLDivElement | null>;
 }
 
-/** 按项目、冷会话或临时标签隔离展示，避免闪现上一范围的账号。 */
+/** 常驻挂载底栏用量区；切换聊天或工作区由内部静默重查，避免卸载清空闪烁。 */
 export function ProviderUsageBar({ choices }: BarProps) {
   const scope = useWorkbench(useShallow(providerScope));
-  return <UsageWorkspace key={JSON.stringify([scope.cwd, scope.tabId, scope.sessionPath])} scope={scope} choices={choices} />;
+  return <UsageWorkspace scope={scope} choices={choices} />;
 }
 
 const allVisible: string[] = [];
 
 function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核验的范围。 */ scope: ProviderScope }) {
-  const { rows, busy, failed, refresh } = useUsage(scope);
+  const { rows, busy, refreshing, failed, refresh } = useUsage(scope);
   const hidden = useWorkbench(s => s.prefs.hiddenUsageProviders ?? allVisible);
   const prefer = useWorkbench(s => s.prefer);
   const [open, setOpen] = useState(false);
@@ -36,8 +36,9 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
     return limit ? [{ provider, limit }] : [];
   }), [rows, hidden]);
   const retry = failed ? '用量刷新失败，点击重试' : '刷新使用量';
-  const refreshButton = <button type="button" className="quota-refresh" disabled={busy} title={retry} aria-label={retry} onClick={refresh}>
-    {failed ? <TriangleAlert size={15} /> : <RefreshCw size={14} />}
+  const refreshButton = <button type="button" className="quota-refresh" disabled={refreshing}
+    data-refreshing={refreshing ? 'true' : undefined} title={retry} aria-label={retry} onClick={refresh}>
+    {refreshing ? <RefreshCw size={14} className="quota-spin-icon" /> : failed ? <TriangleAlert size={15} /> : <RefreshCw size={14} />}
   </button>;
 
   function toggle(provider: ProviderUsage) {
@@ -81,8 +82,8 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
         <Check size={15} /><ProviderAvatar icon={provider.icon} name={provider.name} />
         <span title={provider.name}>{provider.name}</span>使用量
       </button>)}
-      {!rows.length && <button type="button" disabled={busy} onClick={refresh}>
-        <RefreshCw size={14} />{busy ? '正在查询…' : failed ? '重试查询使用量' : '查询供应商使用量'}
+      {!rows.length && <button type="button" disabled={busy || refreshing} onClick={refresh}>
+        <RefreshCw size={14} />{busy || refreshing ? '正在查询…' : failed ? '重试查询使用量' : '查询供应商使用量'}
       </button>}
     </div>
   </>;

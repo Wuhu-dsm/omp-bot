@@ -69,16 +69,23 @@ test('继承来的冷记录保留退出码，却没有可用的实时输出或�
   expect(body).not.toContain('data-job-output=');
 });
 
-test('未展开概览不绘制原生组件；展开后仅把闭合视图的文本当作文本', () => {
+test('概览紧凑列表不渲染额外监测说明卡片并保留最近结束分组，抽屉详情中仍安全渲染组件', () => {
   const job: SessionJobItem = { ...running, widget: { title: '真实测试阶段', state: 'live', updatedAt: 30,
     blocks: [{ kind: 'text', text: '<img src=\"https://sample.invalid/pixel.png\">' }] } };
-  const rows = jobRows({ status: 'ready', sessionInstanceId: 'live', running: [job], recent: [],
+  const rows = jobRows({ status: 'ready', sessionInstanceId: 'live', running: [job], recent: [failed],
     summary: { known: true, running: 1, pendingDelivery: 0 } }, []);
   const view = (activeExpanded: boolean) => renderToStaticMarkup(<JobList {...rows} compact activeExpanded={activeExpanded}
     openJob={() => {}} openService={() => {}} />);
   expect(view(false)).not.toContain('data-job-widget');
   const shown = view(true);
-  expect(shown).toContain('data-job-widget=\"live\"');
-  expect(shown).toContain('&lt;img');
-  expect(shown).not.toContain('<img');
+  expect(shown).not.toContain('data-job-widget');
+  expect(shown).toContain('data-job-row="first"');
+  expect(shown).toContain('data-job-group="recent"');
+  expect(shown).toContain('最近结束');
+
+  const detail = renderToStaticMarkup(<JobDetails detail={{ row: { kind: 'live', key: 'job', job },
+    offline: false, loading: false }} />);
+  expect(detail).toContain('data-job-widget="live"');
+  expect(detail).toContain('&lt;img');
+  expect(detail).not.toContain('<img');
 });

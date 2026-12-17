@@ -1,39 +1,30 @@
 /** 正式会话概览只组合当前会话确有内容的导航和事实。 */
-import { ChevronDown, ChevronRight, PanelsTopLeft, UsersRound } from 'lucide-react';
+import { ChevronRight, PanelsTopLeft, UsersRound } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
 import type { Chat } from '../model';
 import { AgentAvatar } from '../subagents/avatar';
-import { isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from '../subagents/model';
+import { agentIntent, isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from '../subagents/model';
 import './overview.css';
 
-/** 仅投影本实例的最新工具说明，避免把聊天或最终输出当作操作意图。 */
-function agentIntent(agent: AgentView) {
-  const tool = isActiveAgent(agent) ? agent.events.findLast(event => event.kind === 'tool') : undefined;
-  const text = (tool?.text?.trim() || agent.task?.trim() || '').replace(/\s+/g, ' ');
-  return text.length > 160 ? Array.from(text).slice(0, 160).join('') + '…' : text;
-}
-
-/** 概览和触发器使用同一节点，收展后键盘焦点不丢。 */
+/** 概览由顶栏按钮控制显隐；隐藏时整块卸载以重置子分组的展开状态。 */
 export function SessionOverview({ shown, trigger, show, children }: {
   /** 概览内容是否实际展开。 */ shown: boolean;
-  /** 抽屉关闭时可以回到概览的按钮。 */ trigger: RefObject<HTMLButtonElement | null>;
+  /** 抽屉关闭时的焦点回退引用（兼容保留）。 */ trigger: RefObject<HTMLButtonElement | null>;
   /** 用户手动开关概览。 */ show(open: boolean): void;
   /** 差异、子代理、后台命令和项目服务的真实内容。 */ children: ReactNode;
 }) {
-  return <aside className="sa-top overview" data-session-overview data-open={shown} aria-label="会话概览"
+  if (!shown) return null;
+  return <aside className="sa-top overview" data-session-overview data-open="true" aria-label="概览"
     onKeyDown={event => {
-      if (!shown || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
       event.preventDefault();
-      trigger.current?.focus({ preventScroll: true });
+      (trigger.current ?? document.querySelector<HTMLButtonElement>('[data-overview-toggle]'))?.focus({ preventScroll: true });
       show(false);
     }}>
-    <button ref={trigger} className="overview-toggle" type="button" data-overview-toggle
-      aria-label={shown ? '收起会话概览' : '会话概览'} aria-expanded={shown} aria-controls="sessionOverview"
-      onClick={() => show(!shown)}>
-      <PanelsTopLeft size={15} aria-hidden="true" /> <span>会话概览</span>
-      <ChevronDown size={13} aria-hidden="true" className="overview-chevron" />
-    </button>
-    <div className="overview-body" id="sessionOverview" hidden={!shown}>{children}</div>
+    <header className="overview-head">
+      <PanelsTopLeft size={15} aria-hidden="true" /> <span>概览</span>
+    </header>
+    <div className="overview-body" id="sessionOverview">{children}</div>
   </aside>;
 }
 
@@ -65,7 +56,7 @@ export function AgentSummary({ view, requests, read, stopping, pane, openList, o
       return <li key={agent.key}><button type="button" className="overview-agent" data-overview-agent={agent.id}
         data-overview-agent-turn={agent.turnId} data-subagent-open={`overview:${agent.key}`} title={agent.name}
         aria-label={`${agent.name} · ${label}${unseen ? '，有未读动态' : ''}${intent && `，${intent}`}`} onClick={event => open(agent.key, event.currentTarget)}>
-        <AgentAvatar avatar={agent.avatar} size={22} />
+        <AgentAvatar avatar={agent.avatar} size={22} active={isActiveAgent(agent)} />
         <span className="overview-agent-name">{agent.name}
           {parent && <small title={`上级：${parent.name}`}>上级：{parent.name}</small>}
           {intent && <small className="overview-agent-intent" title={intent}>{intent}</small>}</span>

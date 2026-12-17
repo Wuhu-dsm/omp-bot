@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react';
 import { AlertCircle, Check, ChevronRight, CircleDot, Clock3, Server, SquareTerminal, Workflow } from 'lucide-react';
 import type { ServiceDirectory, ServiceItem } from '@omp-bot/protocol';
 import { jobState, jobTitle, serviceKey, type JobRow } from './job-model';
-import { JobWidget } from './job-widget';
 
 interface ListProps {
   /** 活动的普通作业，不包括子代理本身和服务。 */ active: readonly JobRow[];
@@ -71,14 +70,13 @@ function byOwner(rows: readonly JobRow[]) {
   return { owners: root, historical };
 }
 
-function JobButton({ row, openJob, compact, uncertain }: Pick<ListProps, 'openJob' | 'compact' | 'uncertain'> & {
+function JobButton({ row, openJob, uncertain }: Pick<ListProps, 'openJob' | 'uncertain'> & {
   /** 具体作业。 */ row: JobRow;
 }) {
   const state = uncertain && row.job.status === 'running' ? 'unknown' : jobState(row);
   const title = jobTitle(row);
   const id = row.kind === 'live' ? row.job.ref.jobId : row.job.jobId;
   const percent = row.kind === 'live' && typeof row.job.completionPercent === 'number' ? row.job.completionPercent : undefined;
-  const widget = row.kind === 'live' && row.job.widget;
   return <li className="job-task">
     <button type="button" className="job-row" onClick={event => openJob(row, event.currentTarget)} data-job-row={id} data-job-status={state}
       title={`${title} · ${jobStatusText[state]}`}>
@@ -87,7 +85,6 @@ function JobButton({ row, openJob, compact, uncertain }: Pick<ListProps, 'openJo
       <span className="job-row-state"><JobStatus state={state} />
         {percent !== undefined && <span className="job-row-progress" data-job-progress>{percent}%</span>}</span>
     </button>
-    {compact && !uncertain && widget && <JobWidget view={widget} compact />}
   </li>;
 }
 
@@ -97,36 +94,36 @@ export function JobStatus({ state }: { /** 经过排队投影的作业状态。 
   return <span className="job-status" data-job-status={state}><Icon size={12} aria-hidden="true" />{jobStatusText[state]}</span>;
 }
 
-function Owners({ nodes, openJob, compact, uncertain }: Pick<ListProps, 'openJob' | 'compact' | 'uncertain'> & {
+function Owners({ nodes, openJob, uncertain }: Pick<ListProps, 'openJob' | 'uncertain'> & {
   /** 当前一层的真实作业所有者。 */ nodes: ReadonlyMap<string, OwnerNode>;
 }) {
   return <ul className="job-owner-tree">
     {Array.from(nodes.values(), node => <li key={node.id}>
       <div className="job-owner" data-job-owner data-owner-id={node.id} title={node.name}>{node.name}</div>
-      {!!node.jobs.length && <ul>{node.jobs.map(row => <JobButton row={row} key={row.key} openJob={openJob} compact={compact} uncertain={uncertain} />)}</ul>}
-      {!!node.children.size && <Owners nodes={node.children} openJob={openJob} compact={compact} uncertain={uncertain} />}
+      {!!node.jobs.length && <ul>{node.jobs.map(row => <JobButton row={row} key={row.key} openJob={openJob} uncertain={uncertain} />)}</ul>}
+      {!!node.children.size && <Owners nodes={node.children} openJob={openJob} uncertain={uncertain} />}
     </li>)}
   </ul>;
 }
 
-function Jobs({ rows, openJob, compact, uncertain }: Pick<ListProps, 'openJob' | 'compact' | 'uncertain'> & {
+function Jobs({ rows, openJob, uncertain }: Pick<ListProps, 'openJob' | 'uncertain'> & {
   /** 同生命周期分组的条目。 */ rows: readonly JobRow[];
 }) {
   const { owners, historical } = byOwner(rows);
   return <>
-    {!!owners.size && <Owners nodes={owners} openJob={openJob} compact={compact} uncertain={uncertain} />}
+    {!!owners.size && <Owners nodes={owners} openJob={openJob} uncertain={uncertain} />}
     {!!historical.length && <ul>{historical.map(row => <JobButton row={row} key={row.key} openJob={openJob} />)}</ul>}
   </>;
 }
 
 /** 将状态分组分别呈现于综合概览和抽屉，活动迁入最近结束时不影响抽屉选中项。 */
-export function JobList({ active, recent, services, openJob, openService, compact, uncertain, loading,
+export function JobList({ active, recent, services, openJob, openService, uncertain, loading,
   activeExpanded, onActiveExpanded }: ListProps) {
   const failed = recent.reduce((count, row) => count + Number(row.job.status === 'failed'), 0);
   const liveServices = services?.status === 'ready' ? services.items : undefined;
   return <div className="job-list">
     {!!active.length && <Group group="active" label="后台命令" count={active.length} expanded={activeExpanded} onExpanded={onActiveExpanded}>
-      <Jobs rows={active} openJob={openJob} compact={compact} uncertain={uncertain} />
+      <Jobs rows={active} openJob={openJob} uncertain={uncertain} />
     </Group>}
     {!!recent.length && <Group group="recent" label="最近结束" count={recent.length} note={failed ? `${failed} 项失败` : undefined}>
       <Jobs rows={recent} openJob={openJob} />

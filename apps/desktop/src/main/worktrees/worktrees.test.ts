@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Repository } from '../../shared/desktop';
 import { Worktrees } from '../worktrees';
+import { linkedWorktreeParent } from './git';
 
 function git(cwd: string, ...args: string[]): string {
   const { exitCode, stdout, stderr } = Bun.spawnSync(['git', ...args], { cwd, stderr: 'pipe' });
@@ -175,4 +176,20 @@ test('拒绝公用 Git 管理目录已被改指向另一仓库的检出', () => 
   } finally {
     await writeFile(common, original);
   }
+}));
+
+test('通过 .git 指针文件零子进程解析已链接工作树的主仓库根目录，主仓库与普通目录返回空', () => fixture(async (root, source, data) => {
+  const tree = add(source, join(root, 'linked'), 'wt/linked');
+  const plain = join(root, 'plain');
+  await mkdir(plain);
+  expect(linkedWorktreeParent(tree.cwd)).toBe(source);
+  expect(linkedWorktreeParent(source)).toBeUndefined();
+  expect(linkedWorktreeParent(plain)).toBeUndefined();
+
+  const manager = new Worktrees(data, async () => false);
+  await manager.remember(source, tree);
+  expect(manager.parentOf(tree.cwd)).toBe(source);
+  await rm(join(tree.cwd, '.git'));
+  expect(linkedWorktreeParent(tree.cwd)).toBeUndefined();
+  expect(manager.parentOf(tree.cwd)).toBe(source);
 }));

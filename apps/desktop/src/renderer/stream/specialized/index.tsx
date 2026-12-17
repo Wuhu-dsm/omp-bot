@@ -81,6 +81,8 @@ interface Props {
   shortName?: string;
   /** 通用工具行计算的真实状态。 */
   status: ToolRowStatus;
+  /** 详情开合变更后通知所属工具组重新评估自动折叠。 */
+  onDisclosureChange?(toolId: string, open: boolean): void;
 }
 
 function Duration({ tool, running }: {
@@ -97,7 +99,7 @@ function Duration({ tool, running }: {
 }
 
 /** 卡片保持单行折叠；只有展开且可见时才挂载较大的原文和逐项结果。 */
-export function SpecializedRecord({ chatId, tool, visible, live, disclosures, shortName, status }: Props) {
+export function SpecializedRecord({ chatId, tool, visible, live, disclosures, shortName, status, onDisclosureChange }: Props) {
   const kind = kindOf(tool);
   const review = useOpenReview();
   const failed = status === 'error';
@@ -132,7 +134,12 @@ export function SpecializedRecord({ chatId, tool, visible, live, disclosures, sh
     <div className="specialized-heading">
       <button type="button" className="tool-summary specialized-toggle" data-specialized-toggle=""
         aria-expanded={open} aria-controls={id} title={summary ? `${captions[kind]} · ${summary}` : captions[kind]}
-        onClick={() => { disclosures.set(tool.id, !open); setManual(!open); }}>
+        onClick={() => {
+          const next = !open;
+          disclosures.set(tool.id, next);
+          setManual(next);
+          onDisclosureChange?.(tool.id, next);
+        }}>
         <Icon className="specialized-icon" size={15} aria-hidden="true" />
         <span className="tool-verb">{captions[kind]}</span>
         {summary && <bdi className="tool-title">{summary}</bdi>}

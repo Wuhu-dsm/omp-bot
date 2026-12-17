@@ -72,5 +72,5 @@ export function worktreeBridge(ctx: Context) {
       });
     },
   };
-  return { actions, operations };
+  return { actions, operations, parentOf: (cwd: string) => managed.parentOf(cwd) };
 }

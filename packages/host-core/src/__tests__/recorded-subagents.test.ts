@@ -45,3 +45,38 @@ it("冷重开保持批次、像素头像和来源；只把当前分支的晚到�
   expect(b.recording!.activities.map(row => row.event?.subagent?.id)).toEqual(["s2"]);
   expect(JSON.stringify(projectTranscript(raw, 1))).not.toContain("晚到回复");
 });
+
+it("冷读接纳合法的子会话流式边界事件，拒绝含非法载荷或嵌套子代理的流事件", () => {
+  const start: SubagentEvent = { kind: "start", id: "s1", agentId: "task1", turnId: "t1", at: 1, batchId: "b1", name: "甲", text: "核对接口" };
+  const toolStart: SubagentEvent = {
+    kind: "stream", id: "st1", agentId: "task1", turnId: "t1", at: 2, batchId: "b1",
+    stream: { type: "tool_start", toolCallId: "c1", toolName: "bash", intent: "运行检查", payload: { command: "bun test" } },
+  };
+  const toolEnd: SubagentEvent = {
+    kind: "stream", id: "st2", agentId: "task1", turnId: "t1", at: 3, batchId: "b1",
+    stream: { type: "tool_end", toolCallId: "c1", toolName: "bash", isError: false, payload: { text: "全部通过", exitCode: 0 } },
+  };
+  const badStream = { ...toolStart, id: "bad1", stream: { type: "subagent", subagent: start } };
+  const badField = { ...toolStart, id: "bad2", stream: { type: "tool_start", rawSecret: "泄露" } };
+  const entries = [
+    { id: "u1", parentId: null, type: "message", message: { role: "user", content: "检查" } },
+    {
+      id: "end-u1", parentId: "u1", type: "custom", customType: DESKTOP_TURN,
+      data: {
+        anchorId: "u1", turnId: "t1",
+        activities: [
+          { at: 1, after: 0, event: { type: "subagent", subagent: start } },
+          { at: 2, after: 0, event: { type: "subagent", subagent: toolStart } },
+          { at: 3, after: 0, event: { type: "subagent", subagent: badStream } },
+          { at: 4, after: 0, event: { type: "subagent", subagent: badField } },
+        ],
+      },
+    },
+    { id: "late-st2", parentId: "end-u1", type: "custom", customType: "omp-bot.subagent.v1", data: toolEnd },
+  ];
+  const [turn] = projectTranscript(entries.map(row => JSON.stringify(row)).join("\n"));
+  const ids = turn.recording!.activities.map(row => row.event?.subagent?.id);
+  expect(ids).toEqual(["s1", "st1", "st2"]);
+  expect(turn.recording!.activities[1].event?.subagent?.stream).toMatchObject({ type: "tool_start", toolName: "bash", intent: "运行检查" });
+  expect(turn.recording!.activities[2].event?.subagent?.stream).toMatchObject({ type: "tool_end", toolName: "bash" });
+});

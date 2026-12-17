@@ -70,7 +70,7 @@ test('收起时仍保留真实失败和执行中，显式展开回放逐项保�
   expect(replay).toContain('ok.ts 的第 7–9 行');
 });
 
-test('后续工具与轮次结算不收起用户打开的读取段，手动关闭优先', () => {
+test('流式阶段后续工具不收起用户打开的读取段，轮次结束后默认收起，显式展开后再按手选显示', () => {
   const tools = [read('first'), read('second'), read('shell-a', { name: 'bash' }), read('shell-b', { name: 'bash' })];
   const memory = view();
   delete memory.historyOpen;
@@ -80,9 +80,12 @@ test('后续工具与轮次结算不收起用户打开的读取段，手动关�
   const turn: Turn = { id: 'done', user: '', started: 1, ended: 2, blocks: tools.map(tool => ({ kind: 'tool', tool })) };
   const settled = () => renderToStaticMarkup(<SystemUI theme="light"><TurnView chatId="read-bundle" turn={turn}
     pending={false} latest memory={memory} editable={false} editReady={false} editSubmitting={false} /></SystemUI>);
+  // 整轮结束后默认收起，不因流式期间展开过读取段而强行展开整轮过程。
+  expect(settled()).not.toContain('data-read-bundle');
+  memory.historyOpen = true;
   expect(settled()).toContain('data-call="first"');
   memory.readBundles.set('first', false);
-  expect(settled()).not.toContain('data-read-bundle');
+  expect(settled()).not.toContain('data-call="first"');
   memory.readBundles.set('first', true);
   memory.groups.set('first', false);
   expect(settled()).not.toContain('data-read-bundle');

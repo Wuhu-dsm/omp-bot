@@ -275,3 +275,58 @@ test('实时和冷读只登记成功的普通本地读取凭据及写入、编�
     }
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test('实时结算与冷读登记的已发送图片附件按会话授权预览，拒绝跨会话与越界协议', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'omp-input-preview-'));
+  try {
+    const cwd = join(root, 'ws');
+    const sessionA = join(root, 'sessions', 'a.jsonl');
+    const sessionB = join(root, 'sessions', 'b.jsonl');
+    const localA = join(root, 'sessions', 'a', 'local');
+    await Promise.all([mkdir(cwd, { recursive: true }), mkdir(localA, { recursive: true })]);
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64');
+    await Promise.all([
+      writeFile(sessionA, '{"type":"session","id":"a"}\n'),
+      writeFile(sessionB, '{"type":"session","id":"b"}\n'),
+      writeFile(join(localA, 'attached-image-live.png'), tinyPng),
+      writeFile(join(localA, 'attached-image-cold.png'), tinyPng),
+      writeFile(join(root, 'secret.png'), tinyPng),
+    ]);
+
+    const files = new PreviewFiles();
+    files.session('tab-a', cwd, sessionA, 'a');
+    files.session('tab-b', cwd, sessionB, 'b');
+
+    // 实时 agent_end.settlement.inputs 登记 local:// 图片附件
+    files.record('tab-a', {
+      type: 'agent_end',
+      settlement: {
+        anchorId: 'u1',
+        started: 1,
+        ended: 2,
+        inputs: [{
+          entryId: 'u1',
+          items: [
+            { kind: 'image', name: '截图.png', delivery: 'original', ref: 'local://attached-image-live.png' },
+            { kind: 'image', name: '伪造外链.png', delivery: 'reference', ref: join(root, 'secret.png') },
+          ],
+        }],
+      },
+    });
+    const live = await files.read({ chatId: 'tab-a', path: 'local://attached-image-live.png' });
+    expect(live).toMatchObject({ kind: 'image' });
+    expect(live.kind === 'image' && live.src.startsWith('data:image/png;base64,')).toBe(true);
+    await expect(files.read({ chatId: 'tab-b', path: 'local://attached-image-live.png' })).rejects.toThrow('当前会话');
+    await expect(files.read({ chatId: 'tab-a', path: join(root, 'secret.png') })).rejects.toThrow('当前会话');
+
+    // 冷读通过 registerInputs 登记 entry.recording.inputs
+    const coldSession = files.session(sessionA, cwd, sessionA, 'a');
+    coldSession.registerInputs([{
+      entryId: 'u2',
+      items: [{ kind: 'image', name: '历史图.png', delivery: 'original', ref: 'local://attached-image-cold.png' }],
+    }]);
+    const cold = await files.read({ chatId: sessionA, path: 'local://attached-image-cold.png' });
+    expect(cold).toMatchObject({ kind: 'image' });
+    expect(cold.kind === 'image' && cold.src.startsWith('data:image/png;base64,')).toBe(true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

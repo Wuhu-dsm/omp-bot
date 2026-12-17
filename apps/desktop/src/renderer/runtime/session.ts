@@ -28,6 +28,11 @@ function localQueueItem(draft: Draft) {
   return localIntent(draft.text) || draft.text.trimStart().startsWith('/');
 }
 
+/** 裁去末尾纯空行，避免展示层渲染附件分隔符或多余尾部空行。 */
+function trimTrailingBlankLines(text: string): string {
+  return text.replace(/(?:\r?\n[ \t]*)+$/u, '');
+}
+
 /** 统一处理宿主事件和命令回执，不依赖当前可见的会话投递。 */
 export function createRuntime(client: Desktop, get: () => Workbench,
   change: (id: string, patch: Partial<Chat>) => void, catalogs: WorkspaceModels,
@@ -198,7 +203,8 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (event.type === 'message_end' && event.role === 'user') {
       if (run.users++ > 0) {
         if (chat.pendingSteers) change(id, { pendingSteers: chat.pendingSteers - 1 });
-        const text = (event.payload as MessageEndPayload).text;
+        const raw = (event.payload as MessageEndPayload).text;
+        const text = raw === undefined ? undefined : trimTrailingBlankLines(raw);
         flush(id, run);
         if (text?.trim()) update(id, t => ({ ...t, progress: undefined, blocks: [...t.blocks, { kind: 'user', text }] }));
         else run.reconcile = true;
@@ -235,7 +241,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     const chat = find(id);
     const params = sendInput(draft, editing?.text);
     const started = Date.now();
-    const turn: Turn = { id: crypto.randomUUID(), started, user: params.localBash ? '' : params.message, blocks: [] };
+    const turn: Turn = { id: crypto.randomUUID(), started, user: params.localBash ? '' : trimTrailingBlankLines(params.message), blocks: [] };
     if (params.localBash) turn.localShell = { id: turn.id, started, mode: params.localBash, status: 'running',
       cwd: chat.cwd, command: '', output: '' };
     const run: Run = { stopped: false, submitted: false, steering: false, batch: [], users: 0, publish: catalogs.capture(chat),

@@ -1,4 +1,5 @@
 /** 自绘标题栏将窗口生命周期委托给原生桥接。 */
+import { PanelRight } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Tooltip } from '../components/ui';
@@ -26,6 +27,8 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
     return item ? { cwd: item.cwd, name: item.name, title: item.title } : null;
   }));
   const collapsed = useWorkbench(s => s.collapsed);
+  const overviewOpen = useWorkbench(s => s.overviewOpen);
+  const toggleOverview = useWorkbench(s => s.toggleOverview);
   const unread = useWorkbench(s => s.collapsed && s.chats.some(item => item.unread));
   const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
   const target = chat ?? fallback;
@@ -90,6 +93,10 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
             <path d="M9 2v3M5 5h8v2h2v6h-2v2H5v-2H3V7h2zM1 9v2m16-2v2" />
             <path d="M7 9v2m4-2v2" strokeWidth="1.9" />
           </svg>
+        </button></Tooltip>
+        <Tooltip text={overviewOpen ? '隐藏概览' : '显示概览'}><button type="button" className="m2-tb-icon"
+          aria-label="切换概览" aria-pressed={overviewOpen} data-overview-toggle onClick={toggleOverview}>
+          <PanelRight size={16} strokeWidth={1.45} aria-hidden="true" />
         </button></Tooltip>
       </div>
       <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className="m2-tb-icon" id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>

@@ -21,16 +21,11 @@ const perSecond = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, max
 const dollars = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 8 });
 const rateDescription = '生成速度（含首字等待，不含工具执行或审批等待）';
 
-/** 问答操作以此处为截止点，不把后续工具或正文混进问答副本。 */
-function AnswerRows({ rows, turn, index }: {
+/** 展示问答或审批回执；回复级操作统一留在整轮底部结算栏。 */
+function AnswerRows({ rows }: {
   /** 已经送达的答案及审批结果。 */ rows: Answer[];
-  /** 本次对话。 */ turn: Turn;
-  /** 在本轮中的位置。 */ index: number;
 }) {
-  const fork = useWorkbench(s => s.fork);
-  const vote = useWorkbench(s => s.vote);
   const [row] = rows;
-  const reaction = turn.answerVotes?.[index];
   if (row.operation !== undefined) return <details className="dk-log dk-result">
     <summary>{row.title}　{row.text}<ChevronRight size={14} /></summary>
     <div className="dk-result-code"><code>{row.operation}</code></div>
@@ -40,14 +35,15 @@ function AnswerRows({ rows, turn, index }: {
       <dl aria-label="提问与答复">{rows.map(({ title, text }, i) =>
         <div key={i}><dt>{title}</dt><dd className={text === '未作答' ? 'dk-unanswered' : undefined}>{text}</dd></div>)}</dl>
     </section>
-    {turn.ended !== undefined && <footer className="dk-receipt-actions">
-      <CopyButton label="复制问答" kind="answers" className="dk-icon" text={() => rows.map(r => `${r.title}\n${r.text}`).join('\n\n')} />
-      <Tooltip text="从此处分支"><button className="dk-icon" aria-label="从问答处分支" onClick={() => fork(turn.id, index)}><GitFork size={15} /></button></Tooltip>
-      <Tooltip text="点赞"><button className="dk-icon" aria-label="点赞" aria-pressed={reaction === 'up'} onClick={() => vote(turn.id, 'up', index)}><ThumbsUp size={15} /></button></Tooltip>
-      <Tooltip text="点踩"><button className="dk-icon" aria-label="点踩" aria-pressed={reaction === 'down'} onClick={() => vote(turn.id, 'down', index)}><ThumbsDown size={15} /></button></Tooltip>
-      <time>{new Date(turn.ended).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
-    </footer>}
   </article>;
+}
+
+/** 收起整轮执行记录时清空所有嵌套工具组、读取段、明细与思考展开状态。 */
+export function resetTurnHistoryExpansions(memory: TurnViewState) {
+  memory.groups.clear();
+  memory.readBundles?.clear();
+  memory.disclosures.clear();
+  memory.openThoughtKey = undefined;
 }
 
 function Receipt({ turn, hasText }: { /** 完整轮次与真用量。 */ turn: Turn; /** 存在可复制的助手原文。 */ hasText: boolean }) {
@@ -98,13 +94,31 @@ export const TurnView = memo(function TurnView({
   const finished = ended !== undefined;
   const parts = useMemo(() => segments(turn.blocks), [turn.blocks]);
   const names = useMemo(() => shortNames(turn.blocks), [turn.blocks]);
-  // 实时查看中的读取段在结算后仍保持可见；显式收起执行记录或工具组优先。
-  const history = historyChoice ?? Boolean(finished && memory.readBundles?.size && parts.some(part =>
-    part.kind === 'group' && memory.groups.get(part.id) !== false && part.tools.some(tool => memory.readBundles?.get(tool.id))));
+  // 整轮结束后默认收起全部过程内容，仅在用户主动展开时显示。
+  const history = historyChoice === true;
   const agents = turnCollaboration(turn);
   const last = parts.at(-1);
-  const hasTools = parts.some(part => part.kind === 'group');
-  const hasText = parts.some(part => part.kind === 'reply' && part.block.kind === 'text');
+  let finalTextIndex = -1;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    if (part.kind === 'reply' && part.block.kind === 'text') {
+      finalTextIndex = part.index;
+      break;
+    }
+  }
+  const isCollapsiblePart = (part: (typeof parts)[number]) => {
+    if (part.kind === 'group') return true;
+    const { block, index } = part;
+    switch (block.kind) {
+      case 'text': return index !== finalTextIndex;
+      case 'subagent-batch': return agents.batches.has(block.batchId);
+      case 'subagent-event': return agents.agents.has(agentKey(block.event.turnId, block.event.agentId));
+      case 'answers': return Boolean(block.origin) || (block.rows.length > 0 && block.rows.every(row => row.operation !== undefined));
+      case 'user': return false;
+    }
+  };
+  const hasProcess = parts.some(isCollapsiblePart);
+  const hasText = finalTextIndex !== -1;
   const hasGeneration = parts.some(part => part.kind === 'group' && part.image?.generatedImages?.length);
   const stage = finished ? 'done' : hasText || hasGeneration ? 'answer' : 'work';
   const duration = finished && turn.started > 0 && ended > turn.started ? `用时 ${durationLabel(ended - turn.started)}` : undefined;
@@ -127,9 +141,14 @@ export const TurnView = memo(function TurnView({
     {turn.user && <UserMessage turnId={turn.id} text={turn.user} editable={editable && Boolean(turn.userEntry)}
       draft={editing?.blockIndex === undefined ? editing?.text : undefined} ready={editReady} submitting={editSubmitting} />}
     {finished && <div className="stream-head desktop-stream-receipt">
-      {hasTools ? <Tooltip text={history ? '收起执行记录' : '查看执行记录'}>
+      {hasProcess ? <Tooltip text={history ? '收起执行记录' : '查看执行记录'}>
         <button type="button" className="stream-duration" aria-controls={flowId} aria-expanded={history}
-          onClick={() => { memory.historyOpen = !history; setHistory(!history); }}>
+          onClick={() => {
+            const next = !history;
+            memory.historyOpen = next;
+            if (!next) resetTurnHistoryExpansions(memory);
+            setHistory(next);
+          }}>
           {duration ? <time>{duration}</time> : <span>执行记录</span>}<ChevronRight size={14} />
         </button>
       </Tooltip> : duration && <time>{duration}</time>}
@@ -146,13 +165,14 @@ export const TurnView = memo(function TurnView({
               finished={finished} stopped={turn.error === '已停止'} />}
           </Fragment>;
         }
+        if (finished && !history && isCollapsiblePart(part)) return null;
         const { block, index } = part;
         switch (block.kind) {
           case 'text': return <MarkdownBody key={index} text={block.text} live={memory.live}
             streaming={!finished && !pending && !turn.progress && !turn.error && index === turn.messageBlock} />;
           case 'answers': return block.origin
             ? <AgentReceipt key={index} origin={block.origin} rows={block.rows} showOrigin />
-            : <AnswerRows key={index} rows={block.rows} turn={turn} index={index} />;
+            : <AnswerRows key={index} rows={block.rows} />;
           case 'subagent-batch': {
             const batch = agents.batches.get(block.batchId);
             return batch && <BatchCard key={`subagent:${batch.id}`} batch={batch} memory={memory} />;

@@ -25,17 +25,17 @@ function childTokens(html: string) {
   return tokens;
 }
 
-test('有目标名时图标紧贴目标名称前方，与写入和编辑行一致', () => {
+test('所有读取行均将图标固定在最左侧，动作词与目标名紧随其后', () => {
   const base: Tool = {
     id: 'r1', name: 'read', status: 'success', output: '', started: 1, args: { path: 'src/app.ts' },
     read: { source: 'file', target: 'src/app.ts', result: 'lines', ranges: [{ start: 2, end: 8 }] },
   };
-  expect(childTokens(renderRow(base, 'done'))).toEqual(['verb', 'icon', 'name', 'range']);
-  expect(childTokens(renderRow({ ...base, status: 'running' }, 'running'))).toEqual(['verb', 'icon', 'name']);
+  expect(childTokens(renderRow(base, 'done'))).toEqual(['icon', 'verb', 'name', 'range']);
+  expect(childTokens(renderRow({ ...base, status: 'running' }, 'running'))).toEqual(['icon', 'verb', 'name']);
   expect(childTokens(renderRow({ ...base, status: 'error', read: { source: 'file', target: 'src/app.ts', result: 'error' } }, 'error')))
-    .toEqual(['verb', 'icon', 'name', 'range']);
+    .toEqual(['icon', 'verb', 'name', 'range']);
   expect(childTokens(renderRow({ ...base, args: { path: 'docs' }, read: { source: 'directory', target: 'docs', result: 'directory' } }, 'done')))
-    .toEqual(['verb', 'icon', 'name']);
+    .toEqual(['icon', 'verb', 'name']);
   expect(childTokens(renderRow({ ...base, read: { source: 'file', target: 'src/app.ts', result: 'empty' } }, 'done')))
     .toEqual(['icon', 'name', 'range']);
 });

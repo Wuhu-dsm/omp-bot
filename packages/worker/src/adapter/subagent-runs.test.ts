@@ -239,8 +239,66 @@ it("只保存真实的补充、阶段回报、子工具、重试与已提交结�
     expect(terminal[0].text).toStartWith("提交结果");
     expect(terminal[0].text!.length).toBeLessThanOrEqual(8192);
     expect(f.events.find(event => event.kind === "handoff")?.text).toContain("后台检查");
-    expect(JSON.stringify(f.events)).not.toMatch(/首条密钥|不应读取|私密文件内容|隐私令牌|不展示 SDK 封装/);
+    expect(JSON.stringify(f.events)).not.toMatch(/首条密钥|不应读取|隐私令牌|不展示 SDK 封装/);
+    expect(JSON.stringify(f.events.filter(event => event.kind !== "stream"))).not.toContain("私密文件内容");
   } finally { f.dispose(); }
+});
+
+it("子会话原生流事件按主会话规则投影并脱敏，落盘仅保留终态边界跳过高频增量", async () => {
+  const sessionManager = SessionManager.inMemory();
+  const f = fixture(undefined, sessionManager);
+  const history = new JobHistory(f.session);
+  try {
+    const turnId = f.runs.begin();
+    const capture = new DesktopRecording(f.session, 1, "always-ask-cached", undefined, turnId);
+    sessionManager.appendMessage({ role: "user", content: "派发分析", timestamp: Date.now() });
+    const a = f.child();
+    f.start(a.id, "stream-task", "分析仓库");
+    const raw = (event: object) => f.bus.emit(RAW, { id: a.id, event });
+    raw({ type: "message_start", message: { role: "assistant", content: [] } });
+    raw({
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "thinking_delta", contentIndex: 0, delta: "先查看代码",
+        partial: { content: [{ type: "thinking", thinking: "先查看代码" }] },
+      },
+    });
+    raw({
+      type: "tool_execution_start", toolCallId: "bash-1", toolName: "bash", intent: "运行测试套件",
+      args: { command: "echo ok", password: "绝密密码" },
+    });
+    raw({
+      type: "tool_execution_update", toolCallId: "bash-1", toolName: "bash",
+      partialResult: { content: [{ type: "text", text: "进度 50%" }] },
+    });
+    raw({
+      type: "tool_execution_end", toolCallId: "bash-1", toolName: "bash", isError: false,
+      result: { content: [{ type: "text", text: "token=secret123 全部通过" }], details: { exitCode: 0 } },
+    });
+    raw({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: "已完成分析。", partial: { content: [] } },
+    });
+    raw({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "已完成分析。" }], stopReason: "stop" },
+    });
+    const streamEvents = f.events.filter(event => event.kind === "stream").map(event => event.stream!);
+    expect(streamEvents.map(e => e.type)).toEqual([
+      "message_start", "message_delta", "tool_start", "tool_update", "tool_end", "message_delta", "message_end",
+    ]);
+    expect(streamEvents[2]).toMatchObject({ type: "tool_start", toolCallId: "bash-1", toolName: "bash", intent: "运行测试套件" });
+    expect(streamEvents[4]).toMatchObject({ type: "tool_end", toolCallId: "bash-1", toolName: "bash", isError: false });
+    expect(JSON.stringify(streamEvents)).not.toMatch(/绝密密码|secret123/);
+    for (const fact of f.events) capture.observe({ type: "subagent", subagent: fact });
+    capture.observe({ type: "agent_end" });
+    await capture.finish(false, history);
+    const entry = sessionManager.getEntriesView().find(e => e.type === "custom" && e.customType === DESKTOP_TURN);
+    const recorded = (entry?.type === "custom" ? entry.data : undefined) as RecordedTurn;
+    const savedStreams = recorded.activities
+      .flatMap(row => row.event?.subagent?.kind === "stream" ? [row.event.subagent.stream!.type] : []);
+    expect(savedStreams).toEqual(["tool_start", "tool_end", "message_end"]);
+  } finally { f.dispose(); await history.close(); await sessionManager.close(); }
 });
 
 it("向选中实例补充，停止只中断该实例；无权、陈旧及重复操作都不会投递", async () => {

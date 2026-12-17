@@ -14,12 +14,12 @@ import { useWorkspaceNavigation } from '../overview/use-navigation';
 import { ReviewDrawer, ReviewSummary, useReviewPanel } from '../review';
 import { useWorkbench } from '../store';
 import { elapsed } from '../stream/tool-data';
+import type { TurnViewState } from '../stream/tool-group';
 import { AgentAvatar } from './avatar';
 import { AgentCommands } from './commands';
 import { SubagentContext } from './context';
-import { agentKey, collaboration, controlTarget, descendants, isActiveAgent, requestFor, statusText, type AgentView } from './model';
+import { agentIntent, agentKey, collaboration, controlTarget, descendants, isActiveAgent, requestFor, statusText, type AgentView } from './model';
 import { AgentDetail, AgentTree } from './rail';
-import type { DisclosureMemory } from './timeline';
 import './workspace.css';
 
 interface RailMemory {
@@ -28,7 +28,7 @@ interface RailMemory {
   /** 是否处于通栏详情。 */ expanded: boolean;
   /** 各实例已阅的最新事件。 */ read: Map<string, string>;
   /** 列表树的手动开合。 */ branches: Map<string, boolean>;
-  /** 各详情独立的正文开合。 */ detail: Map<string, DisclosureMemory>;
+  /** 各详情独立的流式与折叠状态。 */ detail: Map<string, TurnViewState>;
   /** 列表和各详情独立的阅读位置。 */ positions: Map<string, { /** 顶部偏移。 */ top: number; /** 是否正跟随尾部。 */ follow: boolean }>;
   /** 跨视图保留每个实例的草稿和原生命令状态。 */ commands: AgentCommands;
 }
@@ -248,8 +248,11 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
   const controls = selected && controlTarget(chat, selected) !== undefined;
   const selectedPending = selected && requestFor(chat.requests, selected);
   const showingStop = selected && stopping(selected);
-  const detailMemory = selected && (memory.detail.get(selected.key) ?? { disclosures: new Map(), offsets: new Map() });
+  const detailMemory = selected && (memory.detail.get(selected.key) ?? {
+    live: !selected.replayed, groups: new Map(), readBundles: new Map(), disclosures: new Map(), offsets: new Map(),
+  });
   if (selected && detailMemory && !memory.detail.has(selected.key)) memory.detail.set(selected.key, detailMemory);
+  const detailIntent = pane === 'detail' && selected ? agentIntent(selected) : undefined;
 
   return <SubagentContext.Provider value={navigation}>
     <div className="desktop-chat sa-workspace" ref={root} data-workspace-layout={workspace.narrow ? 'narrow' : 'wide'}
@@ -278,8 +281,11 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
         <header className="sa-pane-header">
           {pane === 'detail' && <Tooltip text="返回子代理列表"><button type="button" className="sa-icon" aria-label="返回子代理列表"
             onClick={() => showList()}><ArrowLeft size={17} /></button></Tooltip>}
-          {pane === 'detail' && <AgentAvatar avatar={selected?.avatar} size={28} />}
-          <h2 title={pane === 'detail' ? selected?.name : undefined}>{pane === 'detail' ? selected?.name : '子代理'}</h2>
+          {pane === 'detail' && <AgentAvatar avatar={selected?.avatar} size={28} active={Boolean(selected && isActiveAgent(selected))} />}
+          <div className="sa-pane-title">
+            <h2 title={pane === 'detail' ? selected?.name : undefined}>{pane === 'detail' ? selected?.name : '子代理'}</h2>
+            {detailIntent && <p className="sa-pane-intent" title={detailIntent}>{detailIntent}</p>}
+          </div>
           {pane === 'detail' && <Tooltip text={expanded ? '还原动态' : '放大动态'}><button type="button" className="sa-icon"
             aria-label={expanded ? '还原动态' : '放大动态'} onClick={() => expandAgent(!expanded)}>
             {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button></Tooltip>}

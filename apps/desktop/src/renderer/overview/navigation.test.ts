@@ -31,3 +31,16 @@ test('宽窗可以从详情切换抽屉；迟到的关闭和放大事件不影�
   const expanded = navigateWorkspace(stillReview, { type: 'expand', drawer: 'review', expanded: true });
   expect(workspaceLayout(expanded, false, true)).toMatchObject({ overview: false, display: undefined, covered: true });
 });
+
+test('顶栏概览开关可显式隐藏或显示概览，打开右抽屉时自动让位并在关闭后恢复', () => {
+  const base = initialNavigation();
+  expect(workspaceLayout(base, false, true, false)).toMatchObject({ overview: false, display: undefined, covered: false });
+  expect(workspaceLayout(base, true, true, true)).toMatchObject({ overview: true, display: 'overview', covered: false });
+  expect(workspaceLayout(base, true, true, false)).toMatchObject({ overview: false, display: undefined, covered: false });
+
+  const withDrawer = navigateWorkspace(base, { type: 'open', drawer: 'jobs', fromOverview: true });
+  expect(workspaceLayout(withDrawer, false, true, true)).toMatchObject({ overview: false, display: 'full', covered: false });
+  const closedDrawer = navigateWorkspace(withDrawer, { type: 'close', drawer: 'jobs' });
+  expect(workspaceLayout(closedDrawer, false, true, true)).toMatchObject({ overview: true, display: 'overview', covered: false });
+  expect(workspaceLayout(closedDrawer, false, true, false)).toMatchObject({ overview: false, display: undefined, covered: false });
+});

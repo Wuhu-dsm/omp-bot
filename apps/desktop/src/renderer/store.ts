@@ -7,7 +7,7 @@ import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
 import { bindSubmit } from './runtime/submit';
 import { WorkspaceModels } from './provider-scope';
-import { worktreeActions } from './worktree-actions';
+import { owningProjectCwd, partitionBootWorkspaces, resolveTargetProject, worktreeActions } from './worktree-actions';
 import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
 import { canEdit, messageEdit } from './runtime/edit';
@@ -16,6 +16,11 @@ import { evictStreamPosition } from './stream';
 
 /** 窗口挂载前由 boot 绑定唯一客户端。 */
 export let useWorkbench: UseBoundStore<StoreApi<Workbench>>;
+
+/** 仅供无头单测同步状态快照到 SSR 渲染，不改变正式运行时生命周期。 */
+export function setWorkbenchForTest(state: Workbench) {
+  useWorkbench = create<Workbench>()(() => state);
+}
 
 function project(cwd: string): Project {
   return cwd ? { cwd, name: cwd.split(/[\\/]/).at(-1) || cwd } : noProject;
@@ -30,17 +35,17 @@ export async function boot(client: Desktop) {
   const [prefs, current, history] = await Promise.all([
     client.prefs.get(), client.workspace.current(), client.cold.listSessions(),
   ]);
-  const directories = new Set([current, ...prefs.workspaces]);
-  for (const session of history) if (session.cwd) directories.add(session.cwd);
-  const projects = Array.from(directories, project);
-  const initial = projects.find(p => p.cwd === prefs.recentProject) ?? projects[0];
+  const { projects, worktreeParents } = partitionBootWorkspaces(current, prefs.workspaces, history, project);
+  const initial = projects.find(p => p.cwd === (prefs.recentProject && owningProjectCwd(prefs.recentProject, worktreeParents))) ?? projects[0];
   const catalogs = new WorkspaceModels(() => useWorkbench.getState(), patch => useWorkbench.setState(patch));
   const unread = new Set(prefs.unread);
-  const chats: Chat[] = history.filter(s => !prefs.hidden.includes(s.sessionPath)).map(s => ({
-    ...project(s.cwd), id: s.sessionPath, path: s.sessionPath, title: prefs.titles[s.sessionPath] || s.title,
-    pinned: prefs.pinned.includes(s.sessionPath), unread: unread.has(s.sessionPath), updated: s.updatedAtMs,
-    requests: [], queue: [], running: false, paused: false, draft: blank(),
-  }));
+  const chats: Chat[] = history.filter(s => !prefs.hidden.includes(s.sessionPath)).map(s => {
+    const ownerCwd = s.projectCwd && s.projectCwd !== s.cwd ? s.projectCwd : undefined;
+    return { cwd: s.cwd, name: project(ownerCwd ?? s.cwd).name, ...(ownerCwd && { projectCwd: ownerCwd }),
+      id: s.sessionPath, path: s.sessionPath, title: prefs.titles[s.sessionPath] || s.title,
+      pinned: prefs.pinned.includes(s.sessionPath), unread: unread.has(s.sessionPath), updated: s.updatedAtMs,
+      requests: [], queue: [], running: false, paused: false, draft: blank() };
+  });
   const narrow = matchMedia('(max-width: 850px)');
   useWorkbench = create<Workbench>()((set, get) => {
     const find = (id = get().active) => get().chats.find(c => c.id === id)!;
@@ -103,15 +108,16 @@ export async function boot(client: Desktop) {
     const trees = worktreeActions({ get, set, change, client, drafts, project });
     const hasContent = (draft: Draft) => Boolean(draft.text || draft.files.length);
     function remember(cwd: string) {
-      if (cwd && cwd !== (get().prefs.recentProject ?? current)) void save({ recentProject: cwd });
+      const owner = owningProjectCwd(cwd, get().worktreeParents);
+      if (owner && owner !== (get().prefs.recentProject ?? current)) void save({ recentProject: owner });
     }
     async function select(target: Project, welcome: Draft) {
-      const { projects: known, welcome: currentDraft } = get();
+      const state = get();
+      const { ownerCwd, projects, worktreeParents } = resolveTargetProject(target, state, project);
       drafts.delete(target.cwd);
-      set({ project: target, welcome: { ...welcome, model: currentDraft.model }, repo: null, worktree: undefined,
-        projects: !target.cwd || known.some(p => p.cwd === target.cwd) ? known : [target, ...known] });
+      set({ project: target, welcome: { ...welcome, model: state.welcome.model }, repo: null, worktree: undefined, projects, worktreeParents });
       if (!target.cwd) return;
-      remember(target.cwd);
+      remember(ownerCwd);
       try {
         const repo = await client.workspace.repository(target.cwd);
         if (get().project === target) set({ repo });
@@ -120,8 +126,8 @@ export async function boot(client: Desktop) {
       }
     }
     return {
-      ...trees.actions, client, prefs, chats, projects, project: initial, repo: null, foreground: false,
-      welcome: blank(), models: [], magicKeywords: [], collapsed: narrow.matches,
+      ...trees.actions, client, prefs, chats, projects, worktreeParents, project: initial, repo: null, foreground: false,
+      welcome: blank(), models: [], magicKeywords: [], collapsed: narrow.matches, overviewOpen: true,
       async pickDirectory(mode) {
         const cwd = await client.workspace.pickDirectory();
         if (!cwd) return;
@@ -181,7 +187,7 @@ export async function boot(client: Desktop) {
           if (trimmed) set({ chats: trimmed });
         };
         const chat = find(id);
-        remember(chat.cwd);
+        remember(chat.projectCwd ?? chat.cwd);
         if (chat.turns || !chat.path) {
           trimCold();
           return;
@@ -205,6 +211,7 @@ export async function boot(client: Desktop) {
         trimCold();
       },
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
+      toggleOverview: () => set(s => ({ overviewOpen: !s.overviewOpen })), setOverviewOpen: overviewOpen => set({ overviewOpen }),
       applyModels(nextModels) {
         const sync = (current?: ModelSummary) =>
           (current && nextModels.find(m => m.provider === current.provider && m.id === current.id)) ?? nextModels[0];
@@ -357,10 +364,9 @@ export async function boot(client: Desktop) {
           turns[turns.length - 1] = { ...last, blocks, context: undefined, usage: undefined, usageCoverage: undefined, error: undefined };
         }
         const title = `分支 · ${source.title}`;
-        const branch: Chat = { ...project(source.cwd), id, turns, source: source.id, pinned: false, title,
-          fork: { sourcePath, anchorId, settlementId: last.settlementId, answerIndex, title },
-          draft: { ...blank(source.draft.model), choices: source.draft.choices },
-          updated: Date.now(), queue: [], requests: [], running: false, paused: false };
+        const branch: Chat = { ...project(source.cwd), name: source.name, ...(source.projectCwd && { projectCwd: source.projectCwd }),
+          id, turns, source: source.id, pinned: false, title, fork: { sourcePath, anchorId, settlementId: last.settlementId, answerIndex, title },
+          draft: { ...blank(source.draft.model), choices: source.draft.choices }, updated: Date.now(), queue: [], requests: [], running: false, paused: false };
         set({ chats: [branch, ...get().chats] });
         get().open(id);
       },
@@ -382,12 +388,7 @@ export async function boot(client: Desktop) {
     state.open(id);
     useWorkbench.setState({ jumpToLatest: id });
   });
-  window.addEventListener('pagehide', () => {
-    offForeground();
-    offClick();
-    offModels();
-    offScope();
-  }, { once: true });
+  window.addEventListener('pagehide', () => { offForeground(); offClick(); offModels(); offScope(); }, { once: true });
   const [, foreground] = await Promise.all([catalogs.sync(), client.window.isForeground()]);
   if (initialForeground) useWorkbench.setState({ foreground });
   const state = useWorkbench.getState();

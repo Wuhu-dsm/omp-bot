@@ -12,6 +12,11 @@ import type {
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
 
+/** 桌面冷读会话摘要：当会话位于已链接工作树时附带所属主仓库根目录。 */
+export interface DesktopColdSessionSummary extends ColdSessionSummary {
+  /** 所属主仓库根目录；非链接工作树会话省略。 */ projectCwd?: string;
+}
+
 /** Eval 图片仅能按本会话本次调用读取。 */
 export interface EvalImageScope {
   /** 已投递的会话路径，未落盘时为运行会话身份。 */ session: string;
@@ -158,7 +163,7 @@ export interface Desktop {
   };
   /** 冷态阅读，不启动内核。 */
   cold: {
-    /** 全部历史。 */ listSessions(): Promise<ColdSessionSummary[]>;
+    /** 全部历史。 */ listSessions(): Promise<DesktopColdSessionSummary[]>;
     /** 正文与元信息检索。 */ searchSessions(query: string): Promise<ColdSearchHit[]>;
     /** 已索引的历史记录。 */ readTranscript(path: string): Promise<ColdTranscriptEntry[]>;
     /** 永久删除本地已索引会话文件。 */ deleteSession(path: string): Promise<void>;

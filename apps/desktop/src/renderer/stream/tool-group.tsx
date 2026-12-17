@@ -20,6 +20,16 @@ export interface TurnViewState {
   /** 本窗口内曾经实时渲染，保留 Markdown 的增量节点结构。 */ live: boolean;
 }
 
+/** 收起工具组时清空该组下属工具详情、电脑操作明细、读取段与思考展开状态。 */
+export function resetGroupExpansions(memory: TurnViewState, tools: Tool[], thoughtKey?: string) {
+  for (const tool of tools) {
+    memory.disclosures.delete(tool.id);
+    memory.disclosures.delete(`${tool.id}:computer`);
+    memory.readBundles?.delete(tool.id);
+  }
+  if (thoughtKey && memory.openThoughtKey === thoughtKey) memory.openThoughtKey = undefined;
+}
+
 const Clock = memo(function Clock({ start, end }: {
   /** 当前动作的事件起点。 */ start: number;
   /** 思考段已收到末帧时停止计时。 */ end?: number;
@@ -129,7 +139,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
   const [choice, setChoice] = useState(() => memory.groups.get(id));
   const [clipped, setClipped] = useState(false);
   const [focus, setFocus] = useState<ReadFocus>();
-  const [readRevision, updateReadBundles] = useReducer((version: number) => version + 1, 0);
+  const [readRevision, bumpView] = useReducer((version: number) => version + 1, 0);
   const expandingRead = useRef(false);
   const loading = active && !pending;
   const single = !active && tools.length === 1;
@@ -189,7 +199,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
 
   function renderRow(tool: Tool) {
     return <ToolRow key={tool.id} tool={tool} chatId={chatId} visible live={live}
-      shortName={names.get(tool.id)} disclosures={memory.disclosures} />;
+      shortName={names.get(tool.id)} disclosures={memory.disclosures} onDisclosureChange={bumpView} />;
   }
 
   function toggleRead(bundleId: string, next: boolean) {
@@ -200,7 +210,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
       following.current = false;
       memory.offsets.set(id, list.current.scrollTop);
     }
-    updateReadBundles();
+    bumpView();
   }
 
   useLayoutEffect(() => {
@@ -222,8 +232,13 @@ export function ToolGroup({ chatId, tools, active, live, pending, progress, name
     {id ? <Tooltip text={path || title}>
       <button type="button" className="mixed-title stream-toggle" data-active={loading ? 'true' : undefined}
         aria-controls={listId} aria-expanded={open} onClick={() => {
-          memory.groups.set(id, !open);
-          setChoice(!open);
+          const next = !open;
+          memory.groups.set(id, next);
+          if (!next) {
+            resetGroupExpansions(memory, tools, thoughtKey);
+            setFocus(undefined);
+          }
+          setChoice(next);
         }}>{heading}<ChevronRight size={15} /></button>
       </Tooltip>
       : <div className={'mixed-title' + hint} data-active={loading ? 'true' : undefined} role="status" title={title}>{heading}</div>}

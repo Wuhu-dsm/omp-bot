@@ -38,9 +38,14 @@ interface Message {
   };
 }
 
+/** 裁去用户消息附带媒体分隔符产生的末尾纯空行，保留内部换行与末尾行内空格。 */
+function trimUserTrailingBlankLines(text: string): string {
+  return text.replace(/(?:\r?\n[ \t]*)+$/u, "");
+}
+
 /** 助手分块与实时增量一样直接相连；用户的独立内容项按行分隔。 */
 function messageText(content: unknown, assistant: boolean): string {
-  if (typeof content === "string") return content;
+  if (typeof content === "string") return assistant ? content : trimUserTrailingBlankLines(content);
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
   for (const item of content) {
@@ -50,7 +55,9 @@ function messageText(content: unknown, assistant: boolean): string {
       parts.push(item.thinking);
     }
   }
-  return parts.join(assistant ? "" : "\n");
+  if (assistant) return parts.join("");
+  while (parts.length > 0 && !/\S/.test(parts[parts.length - 1])) parts.pop();
+  return trimUserTrailingBlankLines(parts.join("\n"));
 }
 
 /** 正文搜索和无独立标题时的首问，都从同一条活动路径取值。 */

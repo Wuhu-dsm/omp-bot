@@ -4,6 +4,7 @@
 .agent-shortcuts { display: flex; align-items: center; gap: 4px; }
 .agent-shortcuts::after { content: ''; width: 1px; height: 14px; margin-left: 4px; background: var(--border-hairline); }
 .agent-shortcuts button:is(:hover, :focus-visible) svg { stroke: url(#m2PrismGrad); }
+.agent-shortcuts button[aria-pressed="true"] { background: var(--surface-hover); color: var(--ink-primary); }
 .agent-shortcuts button:focus-visible { outline: 2px solid var(--prism-violet); outline-offset: -1px; }
 @media (prefers-reduced-motion: no-preference) {
   .agent-shortcuts svg { transition: transform 180ms ease; }
@@ -106,6 +107,57 @@
 
 /* 紫点单独占位，不进入标题渐隐区或时间与菜单的切换区。 */
 .m2-session-row[data-unread] .m2-session-title { color: var(--ink-primary); font-weight: 600; }
+/* 运行中会话：左灯柔和呼吸闪烁 + 标题平滑扫光，遵守减少动态与高对比度模式。 */
+.m2-session-row {
+  --session-shimmer-base: var(--ink-secondary);
+  --session-shimmer-peak: color-mix(in srgb, var(--ink-faint) 75%, #fff);
+}
+.m2-session-row:is(.active, :hover, .is-hovered, [data-unread]) {
+  --session-shimmer-base: var(--ink-primary);
+}
+html[data-theme=dark] .m2-session-row {
+  --session-shimmer-peak: #fff;
+}
+html[data-theme=dark] .m2-session-row:is(.active, :hover, .is-hovered, [data-unread]) {
+  --session-shimmer-base: color-mix(in srgb, var(--ink-primary) 76%, var(--ink-secondary));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .m2-session-row[data-session-running="true"] .status-lamp.active {
+    animation: omp-session-lamp-pulse 1.6s ease-in-out infinite;
+  }
+  .m2-session-row[data-session-running="true"] .m2-session-title {
+    background: linear-gradient(
+      105deg,
+      var(--session-shimmer-base) 0%,
+      var(--session-shimmer-base) 36%,
+      var(--session-shimmer-peak) 50%,
+      var(--session-shimmer-base) 64%,
+      var(--session-shimmer-base) 100%
+    ) 100% 0 / 260% 100% repeat-x;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: omp-session-title-shimmer 2.1s linear infinite;
+  }
+}
+@keyframes omp-session-lamp-pulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 3px var(--status-active-halo); }
+  50% { opacity: .42; box-shadow: 0 0 0 5px color-mix(in srgb, var(--status-active-halo) 45%, transparent); }
+}
+@keyframes omp-session-title-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+@media (forced-colors: active) {
+  .m2-session-row[data-session-running="true"] .m2-session-title {
+    background: none;
+    color: CanvasText;
+    animation: none;
+  }
+  .m2-session-row[data-session-running="true"] .status-lamp.active {
+    animation: none;
+  }
+}
 .session-unread, #sidebarToggleBtn[data-unread]::before {
   width: 6px;
   height: 6px;
@@ -140,6 +192,7 @@
 }
 /* Radix 的浮层容器定位，内容必须参与其尺寸计算。 */
 #hoverCardLayer .m2-hover-bubble, #actionMenuLayer .m2-action-menu { position: relative; }
+#hoverCardLayer, #hoverCardLayer [data-radix-popper-content-wrapper], #hoverCardLayer .m2-hover-bubble { pointer-events: none; }
 .m2-hover-lamp { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
 .m2-menu-item[data-highlighted] { background: var(--surface-hover); outline: none; }
 

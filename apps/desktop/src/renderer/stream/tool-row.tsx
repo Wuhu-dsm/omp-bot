@@ -1,6 +1,9 @@
 /** 分组只管理显隐，每个工具保留独立的详情与预览入口。 */
 import { memo, useEffect, useId, useState } from 'react';
-import { Braces, Check, ChevronRight, CircleAlert, ImageIcon, Search, Terminal as TerminalIcon } from 'lucide-react';
+import {
+  Braces, Check, ChevronRight, CircleAlert, FilePenLine, FilePlus2, FolderSearch, ImageIcon, MessageSquare, Search,
+  Terminal as TerminalIcon, Wrench,
+} from 'lucide-react';
 import type { Tool } from '../model';
 import { useWorkbench } from '../store';
 import { CopyButton } from '../components/markdown/copy';
@@ -23,6 +26,21 @@ interface Props {
   /** 所属轮次是否仍在运行。 */ live: boolean;
   /** 工具详情的手动选择，保留在本轮。 */ disclosures: Map<string, boolean>;
   /** 与同一组内其他目标足以区分的短身份。 */ shortName?: string;
+  /** 详情开合变更后通知所属工具组重新评估自动折叠。 */ onDisclosureChange?(toolId: string, open: boolean): void;
+}
+
+/** 根据工具名返回最左侧固定栏位使用的语义图标。 */
+function operationIcon(name: string) {
+  switch (name) {
+    case 'bash': return TerminalIcon;
+    case 'grep': case 'find': return Search;
+    case 'ls': return FolderSearch;
+    case 'eval': return Braces;
+    case 'write': return FilePlus2;
+    case 'edit': return FilePenLine;
+    case 'ask': return MessageSquare;
+    default: return Wrench;
+  }
 }
 
 function CommandTime({ tool, running }: {
@@ -38,7 +56,7 @@ function CommandTime({ tool, running }: {
   return <time>{elapsed(tool.started, tool.ended ?? now)}</time>;
 }
 
-function OperationRow({ chatId, tool, visible, live, disclosures, shortName, info, status }: Props & {
+function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onDisclosureChange, info, status }: Props & {
   /** 单次操作的安全摘要和原始详情。 */ info: ToolInfo;
   /** 当前记录的真实执行状况。 */ status: ToolRowStatus;
 }) {
@@ -60,8 +78,10 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
   }, [failed, live, shell]);
 
   function toggle() {
-    disclosures.set(tool.id, !open);
-    setManual(!open);
+    const next = !open;
+    disclosures.set(tool.id, next);
+    setManual(next);
+    onDisclosureChange?.(tool.id, next);
   }
 
   const activity = <span className="tool-activity" aria-hidden="true" />;
@@ -72,8 +92,9 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
   const input = info.input || (showContent && info.name !== 'eval' && !shell && Object.keys(tool.args).length ? JSON.stringify(tool.args, null, 2) : '');
   const language = shell ? 'bash' : info.name === 'eval' ? arg(tool, 'language', 'lang') : 'json';
   const context = shell ? arg(tool, 'cwd', 'workdir', 'workingDirectory') : info.name === 'eval' ? language : '';
-  const Mark = shell ? TerminalIcon : info.name === 'grep' || info.name === 'find' ? Search : Braces;
-  const icon = <Mark size={15} aria-hidden="true" />;
+  const Mark = operationIcon(info.name);
+  const leadIcon = <Mark className="tool-lead-icon" size={15} aria-hidden="true" />;
+  const toolbarIcon = <Mark size={15} aria-hidden="true" />;
   const statusText = failed ? '失败' : unfinished ? '未完成' : '成功';
   const exit = tool.exitCode === undefined ? undefined : `退出码 ${tool.exitCode}`;
   const verb = unfinished ? info.verb.slice('正在'.length) : info.verb;
@@ -81,6 +102,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
 
   return <div>
     {file && name ? <div className="tool-file-row">
+      {leadIcon}
       <span className="tool-verb">{verb}</span>
       <Tooltip text={info.path}>
         <button type="button" className="tool-file tool-mutation" data-language={file.language}
@@ -103,7 +125,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
         aria-expanded={open} aria-controls={detailId} onClick={toggle}>{open ? '收起结果' : '查看结果'}</button>}
     </div> : <button type="button" className="tool-summary" aria-expanded={open} aria-controls={detailId}
       title={summaryVerb ? `${summaryVerb} ${info.detail}` : info.detail} onClick={toggle}>
-      {summaryVerb && <span className="tool-verb">{summaryVerb}</span>}{!info.hasIntent && icon}<span className="tool-title">{info.detail}</span>
+      {leadIcon}{summaryVerb && <span className="tool-verb">{summaryVerb}</span>}<span className="tool-title">{info.detail}</span>
       <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />{activity}
       {!running && <span className="tool-exit" aria-label={exit ? `${statusText}，${exit}` : statusText}>
         {failed ? <CircleAlert size={15} aria-hidden="true" /> : !unfinished && <Check size={15} aria-hidden="true" />}
@@ -113,7 +135,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
     {canDisclose && <div className="tool-slide" id={detailId} inert={!open}>
       <div>{showContent && <div className="tool-detail tool-syntax">
         <div className="tool-toolbar">
-          {icon}<strong>{shell ? 'Bash' : info.name === 'eval' ? 'Eval' : tool.name}</strong>
+          {toolbarIcon}<strong>{shell ? 'Bash' : info.name === 'eval' ? 'Eval' : tool.name}</strong>
           {context && <span title={context}>{context}</span>}
           {(tool.ended !== undefined || running) && <CommandTime tool={tool} running={running} />}
           {input && <CopyButton label={shell ? '复制命令' : '复制代码'} text={() => input} className="tool-icon" kind="input" />}
@@ -134,7 +156,7 @@ function ImageRow({ tool, status }: {
 }) {
   const size = arg(tool, 'aspect_ratio', 'image_size');
   const label = status === 'running' ? '画幅' : status === 'done' ? '图片生成完成' : status === 'error' ? '图片生成失败' : '图片生成未完成';
-  return <div className="image-caption"><ImageIcon size={16} aria-hidden="true" />{label}
+  return <div className="image-caption"><ImageIcon size={15} aria-hidden="true" />{label}
     {(size || status === 'running') && <span>{size || '默认'}</span>}
   </div>;
 }

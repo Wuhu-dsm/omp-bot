@@ -321,4 +321,56 @@ describe("ColdReadService 冷态历史读取与精准检索", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it("用户消息附带媒体分隔空行时裁去末尾空白段，同时保留正文内部换行", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cold-trailing-blank-"));
+    try {
+      const file = path.join(root, "media.jsonl");
+      const rows = [
+        { type: "session", version: 3, id: "media-trim", cwd: "D:\\work\\app" },
+        {
+          type: "message",
+          id: "u1",
+          parentId: null,
+          message: {
+            role: "user",
+            content: [
+              { type: "text", text: "第一行\n\n第二行" },
+              { type: "text", text: "\n\n" },
+              { type: "image", data: "abc", mimeType: "image/png" },
+              { type: "text", text: "\n\n" },
+              { type: "image", data: "def", mimeType: "image/png" },
+            ],
+          },
+        },
+        {
+          type: "message",
+          id: "u2",
+          parentId: "u1",
+          message: {
+            role: "user",
+            content: "请看这个截图\n\n   \n\n",
+          },
+        },
+        {
+          type: "message",
+          id: "a1",
+          parentId: "u2",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "收到\n\n" }],
+          },
+        },
+      ];
+      await fs.writeFile(file, rows.map(row => JSON.stringify(row)).join("\n"));
+      const entries = await new ColdReadService(root).readTranscript(file);
+      expect(entries.map(({ role, text }) => [role, text])).toEqual([
+        ["user", "第一行\n\n第二行"],
+        ["user", "请看这个截图"],
+        ["assistant", "收到\n\n"],
+      ]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

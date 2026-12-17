@@ -15,6 +15,7 @@ import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
 import { ComposerFrame } from './frame';
 import { Targets } from './targets';
+import { RunningSubagentsBar } from '../subagents/running-bar';
 import './composer.css';
 
 const permissions = {
@@ -151,6 +152,7 @@ function MainComposer() {
 
   return <div className="cp-wrap composer-wrap" aria-busy={worktreeBusy} {...worktreeBusy ? {} : attachments.drop}>
     {!active && <Targets menus={menus} />}
+    {active && <RunningSubagentsBar />}
     <ComposerFrame input={input} inputId={active ? 'chatInput' : 'welcomeInput'}
       buttonId={active ? 'sendChatBtn' : 'welcomeSendBtn'} draft={draft} sendKey={sendKey}
       action={action} allowed={allowed && !worktreeBusy} readOnly={worktreeBusy} hint={worktreeBusy ? '工作树处理中' : hint}
