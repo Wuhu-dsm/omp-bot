@@ -155,6 +155,7 @@ export {
   isScheduleAddParams,
   isScheduleRunNowParams,
   type GoalActionOp,
+  type GoalHistoryItem,
   type GoalModeSnapshot,
   type GoalModeStatus,
   type PauseModeSnapshot,

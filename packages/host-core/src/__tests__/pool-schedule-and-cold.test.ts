@@ -43,7 +43,38 @@ describe("PoolScheduleManager 跨休眠定时闹钟与冷读投影", () => {
     expect(tail.goal?.turns).toBe(2);
     expect(tail.goal?.tokensUsed).toBe(15200);
     expect(tail.goal?.tokenBudget).toBe(100000);
+    expect(tail.goal?.history).toHaveLength(1);
+    expect(tail.goal?.history?.[0]?.status).toBe("active");
+    expect(tail.goal?.history?.[0]?.turns).toBe(2);
     expect(tail.schedule?.items).toHaveLength(1);
     expect(tail.schedule?.items[0]?.text).toBe("到点复查测试报告");
+  });
+
+  it("冷读多目标历史（含已完成与已放弃）在全部结束后仍保留完整 history 供概览展示", () => {
+    const lines = [
+      JSON.stringify({ type: "session", version: 3, id: "s2", timestamp: "2026-12-18T00:00:00Z", cwd: "/tmp/demo" }),
+      JSON.stringify({ type: "mode_change", id: "m1", parentId: null, mode: "goal", data: {
+        goal: { id: "g1", objective: "验收条件：1. 完成 M3-S3 所有内容", status: "active", tokensUsed: 8000, updatedAt: 1700000001000 },
+      } }),
+      JSON.stringify({ type: "message", id: "u1", parentId: "m1", message: { role: "user", content: "执行目标一" } }),
+      JSON.stringify({ type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "已完成目标一" }] } }),
+      JSON.stringify({ type: "mode_change", id: "m2", parentId: "a1", mode: "none" }),
+      JSON.stringify({ type: "custom", id: "c1", parentId: "m2", customType: "goal-completed", data: {
+        id: "g1", objective: "验收条件：1. 完成 M3-S3 所有内容", tokensUsed: 12400, timeUsedSeconds: 32, updatedAt: 1700000033000,
+      } }),
+      JSON.stringify({ type: "mode_change", id: "m3", parentId: "c1", mode: "goal", data: {
+        goal: { id: "g2", objective: "验收条件：2. 压测回归", status: "active", tokensUsed: 2000, updatedAt: 1700000050000 },
+      } }),
+      JSON.stringify({ type: "mode_change", id: "m4", parentId: "m3", mode: "none", data: {
+        goal: { id: "g2", objective: "验收条件：2. 压测回归", status: "dropped", tokensUsed: 2000, updatedAt: 1700000060000 },
+      } }),
+    ].join("\n");
+
+    const tail = projectTranscript(lines).at(-1)!;
+    expect(tail.goal?.status).toBe("inactive");
+    expect(tail.goal?.history?.map(item => [item.id, item.status, item.turns, item.tokensUsed])).toEqual([
+      ["g2", "dropped", 0, 2000],
+      ["g1", "complete", 1, 12400],
+    ]);
   });
 });

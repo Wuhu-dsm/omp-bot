@@ -79,16 +79,51 @@ async function run() {
     assert.ok(popText.includes('已执行轮次'), '浮层应展示已执行轮次');
     await shot('02-goal-capsule-popover-dark');
 
-    // 暂停 -> 恢复 -> 放弃目标
+    // 验证右侧概览「目标」分组实时展示运行中目标及运行态动效
+    const goalOverview = page.locator('[data-goal-overview]');
+    await goalOverview.waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('[data-goal-overview-count]').innerText(), '1');
+    const firstGoalRow = page.locator('[data-overview-goal-item]').first();
+    assert.equal(await firstGoalRow.getAttribute('data-goal-status'), 'active');
+    assert.equal(await firstGoalRow.locator('[data-goal-animated="true"]').count(), 1, '运行中目标应展示运行态动效图标');
+
+    // 暂停 -> 验证右侧概览切为静态暂停态图标 -> 点击目标项展示目标全貌弹窗
     await page.locator('[data-goal-toggle-pause]').click();
     await page.locator('#modeTrigger[data-mode-kind="goal-paused"]').waitFor({ timeout: 10000 });
-    await page.locator('#modeTrigger').click();
-    await page.locator('[data-goal-toggle-pause]').click();
+    await page.locator('[data-overview-goal-item][data-goal-status="paused"]').waitFor({ timeout: 5000 });
+    assert.equal(await firstGoalRow.locator('[data-goal-animated="false"]').count(), 1, '暂停态目标不应播放运行动效');
+    await firstGoalRow.click();
+    const detailDialog = page.locator('[data-goal-detail-dialog]');
+    await detailDialog.waitFor({ timeout: 5000 });
+    assert.ok((await page.locator('[data-goal-detail-objective]').innerText()).includes('补齐全部 M3-S4 单元测试'), '全貌弹窗应完整展示目标正文');
+    assert.equal(await detailDialog.getAttribute('data-goal-detail-status'), 'paused');
+    await shot('02b-goal-overview-detail-dark');
+
+    // 在全貌弹窗内直接点击「继续目标」恢复运行，再关闭弹窗并放弃目标
+    await page.locator('[data-goal-detail-toggle-pause]').click();
     await page.locator('#modeTrigger[data-mode-kind="goal"]').waitFor({ timeout: 10000 });
+    await page.locator('[data-goal-detail-dialog][data-goal-detail-status="active"]').waitFor({ timeout: 5000 });
+    await page.locator('[data-goal-detail-ask-drop]').click();
+    await page.locator('[data-goal-detail-confirm-drop]').click();
+    await page.locator('#modeTrigger[data-mode-kind="idle"]').waitFor({ timeout: 10000 });
+    await page.locator('[data-goal-detail-close]').click();
+    await detailDialog.waitFor({ state: 'hidden', timeout: 5000 });
+
+    // 创建第 2 个目标，验证概览保留本会话全部目标（运行中 + 历史已放弃共 2 项）
+    stub.queue.push({ parts: ['目标二首轮已推进。'] });
+    stub.queue.push({ parts: ['目标二第 2 轮已核验。'] });
+    await send(page, '/goal 验收条件：1. 核验多目标历史 2. 支持点击展示全貌');
+    await settled(page, '目标二第 2 轮已核验。', 25000);
+    await page.locator('[data-goal-overview-count]').filter({ hasText: '2' }).waitFor({ timeout: 8000 });
+    assert.equal(await page.locator('[data-overview-goal-item][data-goal-status="active"]').count(), 1);
+    assert.equal(await page.locator('[data-overview-goal-item][data-goal-status="dropped"]').count(), 1);
+    await shot('02c-goal-overview-multi-dark');
+    // 放弃第 2 个目标继续后续模式互斥测试
     await page.locator('#modeTrigger').click();
     await page.locator('[data-goal-ask-drop]').click();
     await page.locator('[data-goal-confirm-drop]').click();
     await page.locator('#modeTrigger[data-mode-kind="idle"]').waitFor({ timeout: 10000 });
+    stub.queue.length = 0;
 
     // 2. 验证 Precise 模式复用同一互斥胶囊位，并与 /plan 严格互斥
     await send(page, '/precise');

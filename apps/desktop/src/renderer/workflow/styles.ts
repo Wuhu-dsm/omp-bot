@@ -55,6 +55,7 @@ export const WF_POP_PILL_CLASS = cn(
   'data-[tone=warn]:bg-[color-mix(in_srgb,var(--status-attention,#f59e0b)_15%,transparent)] data-[tone=warn]:text-[var(--status-attention,#f59e0b)]',
   'data-[tone=cyan]:bg-[color-mix(in_srgb,var(--status-active,#22d3ee)_15%,transparent)] data-[tone=cyan]:text-[var(--status-active,#22d3ee)]',
   'data-[tone=violet]:bg-[color-mix(in_srgb,var(--prism-violet,#9b6dff)_15%,transparent)] data-[tone=violet]:text-[var(--prism-violet,#9b6dff)]',
+  'data-[tone=muted]:bg-[color-mix(in_srgb,var(--ink-muted)_16%,transparent)] data-[tone=muted]:text-ink-muted',
 );
 
 /** 模式浮层目标摘要区。 */

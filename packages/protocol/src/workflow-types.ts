@@ -16,7 +16,29 @@ export type GoalModeStatus =
   | "complete"
   | "dropped";
 
-/** 目标自治模式状态快照（用于底栏胶囊与点击详情浮层）。 */
+/** 会话内单条目标历史记录（供右侧概览目标列表与目标全貌弹窗展示）。 */
+export interface GoalHistoryItem {
+  /** 目标唯一标识（引导访谈尚未落盘正式 ID 时为 "guided"）。 */
+  id: string;
+  /** 完整目标描述与验收条件文本。 */
+  objective: string;
+  /** 目标当前或最终状态。 */
+  status: Exclude<GoalModeStatus, "inactive">;
+  /** 该目标累计推进轮次数。 */
+  turns: number;
+  /** 该目标累计消耗词元数。 */
+  tokensUsed: number;
+  /** 可选词元预算上限。 */
+  tokenBudget?: number;
+  /** 累计耗时（秒）。 */
+  timeUsedSeconds?: number;
+  /** 创建时间戳（毫秒）。 */
+  createdAt?: number;
+  /** 最近更新时间戳（毫秒）。 */
+  updatedAt?: number;
+}
+
+/** 目标自治模式状态快照（用于底栏胶囊、点击详情浮层与右侧概览目标列表）。 */
 export interface GoalModeSnapshot {
   /** 当前目标运行状态。 */
   status: GoalModeStatus;
@@ -34,6 +56,8 @@ export interface GoalModeSnapshot {
   timeUsedSeconds?: number;
   /** 最近一次更新时间戳（毫秒）。 */
   updatedAt?: number;
+  /** 当前会话内设置的全部目标列表（按最新优先排列，含运行中、暂停、已完成与已放弃）。 */
+  history?: GoalHistoryItem[];
 }
 
 /** 全局暂停闸门状态快照。 */

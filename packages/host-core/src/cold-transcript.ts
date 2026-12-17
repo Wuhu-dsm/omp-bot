@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import {
   DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF,
-  type GoalModeSnapshot, type LocalShellFact, type PlanModeSnapshot, type PreciseModeSnapshot,
+  type GoalHistoryItem, type GoalModeSnapshot, type LocalShellFact, type PlanModeSnapshot, type PreciseModeSnapshot,
   type RecordedTurn, type ScheduleSnapshot, type ScheduledPromptItem, type SubagentEvent,
 } from "@omp-bot/protocol";
 import { RecordedSubagents } from "./recorded-subagents.ts";
@@ -146,6 +146,8 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
   let coldPrecise: PreciseModeSnapshot | undefined;
   let coldGoal: GoalModeSnapshot | undefined;
   let countingGoal = false;
+  const goalHistoryMap = new Map<string, GoalHistoryItem>();
+  let activeGoalId: string | undefined;
   const coldSchedule = parseLatestSchedules(raw);
   for (const row of rows) {
     if (row.type === "mode_change") {
@@ -161,9 +163,22 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
         coldPrecise = undefined;
         coldPlan = undefined;
         const parsed = parseColdGoal(data);
-        if (parsed) {
-          const same = coldGoal?.id === parsed.id;
-          coldGoal = { ...parsed, turns: same ? coldGoal!.turns : 0 };
+        if (parsed && parsed.id && parsed.objective && parsed.status !== "inactive") {
+          const prev = goalHistoryMap.get(parsed.id);
+          const turns = coldGoal?.id === parsed.id ? coldGoal.turns : (prev?.turns ?? 0);
+          coldGoal = { ...parsed, turns };
+          goalHistoryMap.set(parsed.id, {
+            id: parsed.id,
+            objective: parsed.objective,
+            status: parsed.status,
+            turns,
+            tokensUsed: parsed.tokensUsed,
+            ...(parsed.tokenBudget !== undefined ? { tokenBudget: parsed.tokenBudget } : {}),
+            ...(parsed.timeUsedSeconds !== undefined ? { timeUsedSeconds: parsed.timeUsedSeconds } : {}),
+            createdAt: prev?.createdAt ?? parsed.updatedAt,
+            updatedAt: parsed.updatedAt,
+          });
+          activeGoalId = parsed.id;
           countingGoal = true;
         }
       } else {
@@ -171,10 +186,44 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
         coldPlan = approved ? { status: "inactive", approvedPlanFilePath: approved } : undefined;
         coldPrecise = undefined;
         const parsedGoal = parseColdGoal(data);
+        if (parsedGoal && parsedGoal.id && parsedGoal.objective && parsedGoal.status !== "inactive") {
+          const prev = goalHistoryMap.get(parsedGoal.id);
+          goalHistoryMap.set(parsedGoal.id, {
+            id: parsedGoal.id,
+            objective: parsedGoal.objective,
+            status: parsedGoal.status,
+            turns: prev?.turns ?? coldGoal?.turns ?? 0,
+            tokensUsed: parsedGoal.tokensUsed,
+            ...(parsedGoal.tokenBudget !== undefined ? { tokenBudget: parsedGoal.tokenBudget } : {}),
+            ...(parsedGoal.timeUsedSeconds !== undefined ? { timeUsedSeconds: parsedGoal.timeUsedSeconds } : {}),
+            createdAt: prev?.createdAt ?? parsedGoal.updatedAt,
+            updatedAt: parsedGoal.updatedAt,
+          });
+        }
         if (!parsedGoal || parsedGoal.status === "complete" || parsedGoal.status === "dropped") {
           coldGoal = undefined;
           countingGoal = false;
+          activeGoalId = undefined;
         }
+      }
+      continue;
+    }
+    if (row.type === "custom" && row.customType === "goal-completed") {
+      const d = row.data as Record<string, unknown> | undefined;
+      if (d && typeof d.objective === "string") {
+        const targetId = typeof d.id === "string" && d.id ? d.id : (activeGoalId ?? [...goalHistoryMap.keys()].at(-1) ?? `completed-${goalHistoryMap.size + 1}`);
+        const prev = goalHistoryMap.get(targetId);
+        goalHistoryMap.set(targetId, {
+          id: targetId,
+          objective: d.objective,
+          status: "complete",
+          turns: prev?.turns ?? 0,
+          tokensUsed: typeof d.tokensUsed === "number" ? d.tokensUsed : (prev?.tokensUsed ?? 0),
+          ...(typeof d.tokenBudget === "number" ? { tokenBudget: d.tokenBudget } : (prev?.tokenBudget !== undefined ? { tokenBudget: prev.tokenBudget } : {})),
+          ...(typeof d.timeUsedSeconds === "number" ? { timeUsedSeconds: d.timeUsedSeconds } : {}),
+          createdAt: prev?.createdAt ?? (typeof d.updatedAt === "number" ? d.updatedAt : undefined),
+          updatedAt: typeof d.updatedAt === "number" ? d.updatedAt : prev?.updatedAt,
+        });
       }
       continue;
     }
@@ -241,17 +290,29 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
         snapshot: snapshot ??= createHash("sha256").update(raw).digest("hex"), messageIndex: row.messageIndex!,
       };
     }
-    if (countingGoal && msg.role === "assistant" && coldGoal) coldGoal = { ...coldGoal, turns: coldGoal.turns + 1 };
+    if (countingGoal && msg.role === "assistant" && coldGoal) {
+      coldGoal = { ...coldGoal, turns: coldGoal.turns + 1 };
+      if (activeGoalId) {
+        const cur = goalHistoryMap.get(activeGoalId);
+        if (cur) goalHistoryMap.set(activeGoalId, { ...cur, turns: cur.turns + 1 });
+      }
+    }
     entries.push(entry);
   }
   jobs?.merge(entries, anchors);
   const sliced = limit && limit > 0 && entries.length > limit ? entries.slice(-limit) : entries;
-  if (sliced.length > 0 && (coldPlan || coldPrecise || coldGoal || coldSchedule)) {
+  const coldGoalHistory = goalHistoryMap.size > 0 ? [...goalHistoryMap.values()].reverse() : undefined;
+  const finalColdGoal: GoalModeSnapshot | undefined = coldGoal
+    ? { ...coldGoal, ...(coldGoalHistory ? { history: coldGoalHistory } : {}) }
+    : coldGoalHistory
+      ? { status: "inactive", turns: 0, tokensUsed: 0, history: coldGoalHistory }
+      : undefined;
+  if (sliced.length > 0 && (coldPlan || coldPrecise || finalColdGoal || coldSchedule)) {
     sliced[sliced.length - 1] = {
       ...sliced[sliced.length - 1],
       ...(coldPlan ? { plan: coldPlan } : {}),
       ...(coldPrecise ? { precise: coldPrecise } : {}),
-      ...(coldGoal ? { goal: coldGoal } : {}),
+      ...(finalColdGoal ? { goal: finalColdGoal } : {}),
       ...(coldSchedule ? { schedule: coldSchedule } : {}),
     };
   }

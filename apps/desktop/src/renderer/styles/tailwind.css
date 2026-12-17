@@ -727,3 +727,17 @@ html[data-bg] {
   0%, 72% { transform: translateX(-140%); }
   90%, 100% { transform: translateX(160%); }
 }
+
+@keyframes wf-goal-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes wf-goal-breathe {
+  0%, 100% { opacity: 0.95; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.72); }
+}
+
+@keyframes wf-goal-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

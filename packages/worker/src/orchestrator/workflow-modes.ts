@@ -16,10 +16,12 @@ import type {
   SessionScheduleRunNowResult,
 } from "@omp-bot/protocol";
 import type { WorkflowModeGuard } from "./mode-guard.ts";
+import { GoalHistoryLedger } from "./goal-history.ts";
 import type { KernelGoalState, WorkflowSessionPort } from "./workflow-ports.ts";
 
 /** 管理 Precise / Goal & Guided Goal / Pause / Schedule 的无 SDK 状态编排与互斥协调。 */
 export class WorkflowModeOrchestrator {
+  private readonly ledger = new GoalHistoryLedger();
   private guidedInterview = false;
   private goalTurns = 0;
   private goalId?: string;
@@ -53,9 +55,11 @@ export class WorkflowModeOrchestrator {
     return this.port.readPreciseSnapshot();
   }
 
-  /** 读取当前目标自治快照。 */
+  /** 读取当前目标自治快照（附带当前会话全部目标历史列表）。 */
   public getGoalSnapshot(): GoalModeSnapshot {
-    return this.port.readGoalSnapshot(this.goalTurns, this.guidedInterview);
+    const base = this.port.readGoalSnapshot(this.goalTurns, this.guidedInterview);
+    const history = this.ledger.list();
+    return history ? { ...base, history } : base;
   }
 
   /** 读取当前全局暂停快照。 */
@@ -72,6 +76,7 @@ export class WorkflowModeOrchestrator {
   public async reconcileFromHistory(): Promise<void> {
     const history = this.port.readHistoryWorkflow();
     this.goalTurns = history.goalTurns;
+    if (history.goalHistory?.length) this.ledger.seed(history.goalHistory);
     if (history.precise && this.guard.active === "none") {
       this.guard.enter("precise");
       this.port.setKernelPrecise(true, false);
@@ -79,6 +84,7 @@ export class WorkflowModeOrchestrator {
     const kernelGoal = history.goal ?? this.port.getKernelGoalState();
     if (kernelGoal && (kernelGoal.goal.status === "active" || kernelGoal.goal.status === "paused" || kernelGoal.goal.status === "budget-limited")) {
       this.goalId = kernelGoal.goal.id;
+      this.ledger.upsert(kernelGoal.goal, this.goalTurns);
       if (kernelGoal.enabled && this.guard.active === "none") {
         this.guard.enter("goal");
         this.goalToolAdded = true;
@@ -122,6 +128,7 @@ export class WorkflowModeOrchestrator {
     this.cancelPendingContinuation();
     if (this.guidedInterview) {
       this.guidedInterview = false;
+      this.ledger.clearGuided();
       await this.deactivateGoalTool();
       this.guard.leave("goal");
       this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
@@ -129,7 +136,8 @@ export class WorkflowModeOrchestrator {
     }
     const state = this.port.getKernelGoalState();
     if (state && (state.enabled || state.goal.status === "active" || state.goal.status === "budget-limited")) {
-      await this.port.pauseGoal();
+      const paused = await this.port.pauseGoal();
+      if (paused) this.ledger.upsert(paused.goal, this.goalTurns);
       await this.deactivateGoalTool();
       this.guard.leave("goal");
       this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
@@ -156,6 +164,7 @@ export class WorkflowModeOrchestrator {
         this.cancelPendingContinuation();
         const created = await this.port.createOrReplaceGoal(objective, budget);
         this.syncGoalIdentity(created);
+        this.ledger.upsert(created.goal, this.goalTurns, { markOthersDropped: true });
         this.guard.enter("goal");
         this.goalToolAdded = true;
         await this.port.setGoalToolActive(true);
@@ -171,6 +180,7 @@ export class WorkflowModeOrchestrator {
         this.guidedInterview = true;
         this.goalTurns = 0;
         this.goalId = undefined;
+        this.ledger.startGuided(params.initialPrompt);
         this.guard.enter("goal");
         this.goalToolAdded = true;
         await this.port.setGoalToolActive(true);
@@ -188,6 +198,7 @@ export class WorkflowModeOrchestrator {
         this.lastContinuationActivity = undefined;
         const resumed = await this.port.resumeGoal();
         this.syncGoalIdentity(resumed);
+        this.ledger.upsert(resumed.goal, this.goalTurns);
         this.guard.enter("goal");
         this.goalToolAdded = true;
         await this.port.setGoalToolActive(true);
@@ -198,7 +209,9 @@ export class WorkflowModeOrchestrator {
       case "pause": {
         this.cancelPendingContinuation();
         this.guidedInterview = false;
-        await this.port.pauseGoal();
+        this.ledger.clearGuided();
+        const paused = await this.port.pauseGoal();
+        if (paused) this.ledger.upsert(paused.goal, this.goalTurns);
         await this.deactivateGoalTool();
         this.guard.leave("goal");
         const snap = this.getGoalSnapshot();
@@ -208,7 +221,9 @@ export class WorkflowModeOrchestrator {
       case "drop": {
         this.cancelPendingContinuation();
         this.guidedInterview = false;
-        await this.port.dropGoal();
+        this.ledger.clearGuided();
+        const dropped = await this.port.dropGoal();
+        if (dropped) this.ledger.upsert(dropped, this.goalTurns, { status: "dropped" });
         await this.deactivateGoalTool();
         this.guard.leave("goal");
         this.goalTurns = 0;
@@ -223,7 +238,8 @@ export class WorkflowModeOrchestrator {
           : typeof params.tokenBudget === "number" && params.tokenBudget > 0
             ? Math.floor(params.tokenBudget)
             : undefined;
-        await this.port.updateGoalBudget(nextBudget);
+        const updated = await this.port.updateGoalBudget(nextBudget);
+        if (updated) this.ledger.upsert(updated.goal, this.goalTurns);
         const snap = this.getGoalSnapshot();
         this.emit({ type: "goal_state", goal: snap });
         return snap;
@@ -269,6 +285,7 @@ export class WorkflowModeOrchestrator {
     if (state) {
       this.guidedInterview = false;
       this.syncGoalIdentity(state);
+      this.ledger.upsert(state.goal, this.goalTurns, { markOthersDropped: state.enabled && state.mode === "active" });
       if (state.goal.status === "dropped" || state.goal.status === "paused") {
         await this.deactivateGoalTool();
         this.guard.leave("goal");
@@ -292,6 +309,8 @@ export class WorkflowModeOrchestrator {
     if (!state) return;
     if (state.mode === "exiting" || state.goal.status === "complete") {
       this.cancelPendingContinuation();
+      this.goalTurns += 1;
+      this.ledger.upsert(state.goal, this.goalTurns, { status: "complete" });
       this.port.finalizeCompletedGoal(state.goal);
       await this.deactivateGoalTool();
       this.guard.leave("goal");
@@ -301,6 +320,7 @@ export class WorkflowModeOrchestrator {
     if (state.enabled && state.goal.status === "active") {
       this.syncGoalIdentity(state);
       this.goalTurns += 1;
+      this.ledger.upsert(state.goal, this.goalTurns);
       this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
       if (this.hostStopped || this.suppressContinuation || this.isPaused) return;
       const activity = this.port.computeContinuationActivity();
