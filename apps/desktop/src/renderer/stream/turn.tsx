@@ -170,7 +170,8 @@ export const TurnView = memo(function TurnView({
     <ShellRecord fact={turn.localShell} error={turn.error} />
   </section>;
   return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
-    {turn.inputs && <InputRecords inputs={turn.inputs} target={turn.userEntry} />}
+    {(turn.inputs || turn.pendingInputs?.length) && <InputRecords chatId={chatId} inputs={turn.inputs} target={turn.userEntry}
+      pending={turn.pendingInputs} thumbnails={turn.inputThumbnails} />}
     {turn.user && <UserMessage turnId={turn.id} text={turn.user} editable={editable && Boolean(turn.userEntry)}
       draft={editing?.blockIndex === undefined ? editing?.text : undefined} ready={editReady} submitting={editSubmitting} />}
     {finished && <div className="stream-head desktop-stream-receipt">
@@ -223,7 +224,8 @@ export const TurnView = memo(function TurnView({
             return agent && <AgentMessage key={`subagent-message:${event.id}`} event={event} agent={agent} side="main" memory={memory} />;
           }
           case 'user': return <Fragment key={index}>
-            {turn.inputs && <InputRecords inputs={turn.inputs} target={block.userEntry} />}
+            {(turn.inputs || block.pendingInputs?.length) && <InputRecords chatId={chatId} inputs={turn.inputs} target={block.userEntry}
+              pending={block.pendingInputs} thumbnails={turn.inputThumbnails} />}
             <UserMessage turnId={turn.id} blockIndex={index} text={block.text}
               editable={editable && Boolean(block.userEntry)} draft={editing?.blockIndex === index ? editing.text : undefined}
               ready={editReady} submitting={editSubmitting} /></Fragment>;

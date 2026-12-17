@@ -14,10 +14,14 @@ export function messageEdit(chat: Chat, turnId: string, blockIndex?: number): Me
   const turn = chat.turns?.find(t => t.id === turnId);
   if (!turn) return;
   if (blockIndex === undefined) {
-    if (turn.userEntry) return { turnId, target: turn.userEntry, text: turn.user };
-  } else {
-    const block = turn.blocks[blockIndex];
-    if (block?.kind === 'user' && block.userEntry) return { turnId, blockIndex, target: block.userEntry, text: block.text };
+    if (!turn.userEntry) return;
+    const inputs = turn.inputs?.find(i => i.entryId === turn.userEntry)?.items;
+    return { turnId, target: turn.userEntry, text: turn.user, ...(inputs?.length && { inputs }) };
+  }
+  const block = turn.blocks[blockIndex];
+  if (block?.kind === 'user' && block.userEntry) {
+    const inputs = turn.inputs?.find(i => i.entryId === block.userEntry)?.items;
+    return { turnId, blockIndex, target: block.userEntry, text: block.text, ...(inputs?.length && { inputs }) };
   }
 }
 
@@ -42,8 +46,10 @@ export function commitEdit(chat: Chat, next: Turn, event: EventBody): Partial<Ch
   const index = source.findIndex(t => t.id === turnId);
   const turns = source.slice(0, index);
   if (blockIndex !== undefined) {
-    const { id, userEntry, user, started, anchorId, blocks } = source[index];
+    const { id, userEntry, user, started, anchorId, blocks, inputs } = source[index];
+    const keptInputs = inputs?.filter(item => item.entryId === userEntry);
     turns.push({ id, userEntry, user, started, ended: started, anchorId, replayed: true,
+      ...(keptInputs?.length && { inputs: keptInputs }),
       settlementId: event.partialSettlementId, blocks: blocks.slice(0, blockIndex) });
   }
   turns.push({ ...next, userEntry: event.userEntryId });

@@ -195,6 +195,16 @@ export function insertionRecord(branch: readonly SessionEntry[], targetIndex: nu
   }
 }
 
+/** 在目标用户条目之后的桌面结算中查找该条目的已核实附件回执。 */
+export function entryInputs(branch: readonly SessionEntry[], targetIndex: number, targetId: string): InputReceipt[] | undefined {
+  for (let i = targetIndex + 1; i < branch.length; i++) {
+    const record = desktopTurn(branch[i]);
+    if (!record?.inputs?.length) continue;
+    const hit = record.inputs.find(item => item.entryId === targetId);
+    if (hit?.items.length) return hit.items;
+  }
+}
+
 /** 仅写入 SDK 导航后仍存在的半轮边界，不继承被截轮的状态、计费或作业。 */
 export function retainInsertionPrefix(manager: SessionManager, record: RecordedTurn, oldLeaf: string): string | undefined {
   const branch = manager.getBranchView();

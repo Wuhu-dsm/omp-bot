@@ -234,14 +234,14 @@ export class OmpSdkAdapter implements SdkSessionController {
         }
       }
       const previous = queued ? undefined : session.getLastAssistantMessage();
-      const ticket = this.events?.recording?.submit(prepared?.receipts);
+      const ticket = this.events?.recording?.submit(prepared?.receipts ?? edit?.preservedReceipts);
       const forwarded = await session.prompt(prepared?.message ?? params.message, {
         streamingBehavior,
         throwOnDrop: true,
         // 文本输入不会隐式触发本地扩展命令或改变工作台授权。
         runCommands: false,
         expandPromptTemplates: edit ? false : undefined,
-        richText: edit?.literalInput(params.message), ...prepared?.options,
+        ...edit?.promptOptions(params.message), ...prepared?.options,
       }).catch(error => { ticket?.(); throw error; });
       if (!forwarded && !edit) return true;
       if (queued || generation !== this.generation) return false;
