@@ -249,7 +249,7 @@ flowchart LR
 - 详见 [M3-S0 源码实证](../research/m3-s0-omp-1971-audit.md)、[M3 技术规格](../specs/m3-orchestration-and-pty.md)与 [M3 垂直切片计划（S0–S6）](m3-delivery.md)。沿用 M2-S1.5 准入和作业所有权，分模式启停 `propose`、`goal`、`vibe_*` 等能力；区分交互 PTY 与只读终端；补齐命名服务输入、终端流接管/断开、外源收编/解除收编、重启与持久化模式切换。运行策略默认保持关闭模型/服务端静默回退、Worker 永久保留 `PI_NOTIFICATIONS=off`（桌面通知统一由 Electron 主进程驱动），评估放开 `cacheWarming: "streaming"`（严禁 `"idle"`）。
 - **前置放行门禁（硬契约）**：M3-S1 ～ M3-S6 严禁跨切片提前采访；每进入一个切片前，仅针对本切片触碰的 UI 承接面（并发审批卡、计划审阅视图、`xterm.js` 抽屉、非阻塞 Dock 槽位、7 域 Mention 弹层等）完成原型与交互确认并获放行。
 - **`WorkflowOrchestrator`（`packages/worker/src/orchestrator/`，禁止直接导入 `@oh-my-pi/*`）**：经 `adapter/` 窄原语端口补齐 Plan Mode 全闭环（审阅/批注/批准压缩执行/打回/`@plan` 切模）、Vibe / Precise / Goal & Guided Goal / Loop、BTW / Tan / OMFG / Cleanse、Pause 全局暂停闸门、Schedule 跨休眠定时提示、Python Eval 快捷输入 (`$`/`$$`)、热态 7 域 `@` Mention 与 Slash 动态参数补全；
-- **工作流专用模型**：扩充 M2-S2 `AgentModelRole` 接入 `@plan`（优先），验收规划、批准压缩执行和退出还原时的实际用模，确认规划模型不覆盖主会话与子代理默认配置；
+- **工作流专用模型**：复用 M2-S2 已动态加载全部可见角色的冷配置（`86d1177` 已原生覆盖 `@plan`），在运行时优先打通 Plan 的 `@plan` 临时切换与还原，验收规划、批准压缩执行和退出还原时的实际用模，确认规划模型不覆盖主会话与子代理默认配置；
 - **极薄 TS `bun patch`（统一口径：增删合计 < 600 行、零 Rust；M3 软上限 ≤ 430 行，现状 `19.7.1` 基线 311 行）**：
   - **已实证零补丁（移除原路线图旧假设）**：并发 `toolCallId` 审批与结果观察（`19.7.1` 原生 `presentApproval` + `ApprovalBroker` + `ApprovalScope` ALS）、嵌套子工具透视（`ApprovalScope` + `preloadedPreparedExtensions` + `getEvalPreludes()`）、非破坏性 `cloneBranch` / 队列 UUID / 限额确认 / `backgroundLifecycle: "desktop"`、Chat 截断与 `renderBlocks`。
   - **经 M3-S0 批准的 3 类极薄补丁（合计预估 +77 ~ +109 行）**：

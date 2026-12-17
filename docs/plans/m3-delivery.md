@@ -22,7 +22,7 @@ flowchart LR
 | 切片 | 核心交付范围 | 预计新增补丁 | 前置依赖 | 当期前端原型采访门禁（仅限本片，严禁提前） |
 |---|---|---:|---|---|
 | **M3-S0** | OMP `19.7.1` 四域源码实证、补丁预算锁定、M3 技术规格与切片计划冻结 | **0 行**（基线 311） | Phase 1 + `19.7.1` | 纯底座，无前端改动，不采访 |
-| **M3-S1** | 并发 `toolCallId` 审批与嵌套子工具透视、活会话非破坏性 `cloneBranch`、`UsageFallbackConfirmer`、`cacheWarming:"streaming"` 评估、`@plan` 角色底座 | **0 行** | S0 | 并发工具气泡内嵌审批卡、嵌套子工具折叠行、`@plan` 设置项展示、缓存预热状态提示 |
+| **M3-S1** | 并发 `toolCallId` 审批与嵌套子工具透视、活会话非破坏性 `cloneBranch`、`UsageFallbackConfirmer`、`cacheWarming:"streaming"` 评估（注：`@plan` 冷配置已由 `86d1177` 原生覆盖） | **0 行** | S0 | 并发工具气泡内嵌审批卡、嵌套子工具折叠行、缓存预热状态提示 |
 | **M3-S2** | `packages/worker/src/orchestrator/` 首片落地：Plan Mode 全闭环（进入/退出/恢复、`propose` 强收敛、Plan 写保护收紧、`@plan` 临时切模、5 动作审阅与压缩执行、`plan.autosave`） | **~8–10 行** | S1 | Plan 模式常驻态、计划审阅/编辑/批注视图（右抽屉 vs Dock）、执行模型档位与压缩/清会话确认流 |
 | **M3-S3** | 交互式 Bash PTY（`interactivePtyRunners`、Windows ConPTY 与 PID `killTree`、非串行通道、`active_terminals` 休眠保护）；修复 `service-leases.ts` 杀服 Bug；命名服务输入/接管/断开/重启/收编/解除收编/持久化切换 | **~51–72 行** | S1 | 统一右抽屉内 `xterm.js` 交互终端视图（PTY 与服务接管共用能力差异提示）、服务操作按钮与不可逆模式二次确认 |
 | **M3-S4** | 自主模式与全局控制：Precise、Goal & Guided Goal、Loop（含条件命令审批）、Pause 全局冻结闸门、Schedule（跨休眠唤醒闹钟 + 经适配器统一录制）；强制四模式互斥 | **~10–15 行** | S2 | 活跃模式状态条与互斥切换提示、Goal 进度/预算与暂停恢复、Loop 条件与计数、Pause 冻结态、Schedule 定时队列管理 |
@@ -40,7 +40,7 @@ flowchart LR
   - 验证仓库 `arch:guard` 通过，确认零提前前端采访、零未经审批的补丁修改。
 
 - [ ] **M3-S1 · 并发审批、嵌套透视与底座原语**
-  - **后端/适配**：补齐 `ui-bridge.ts`/`tool-approval.ts`/`ask` 的 `toolCallId`/`parentToolCallId` 透传；基于 `ApprovalScope` + `preloadedPreparedExtensions` + `getEvalPreludes()` 投影嵌套工具；对接 `cloneCurrentSession()+createBranchedSession()` 与 `UsageFallbackConfirmer`；扩充 `AgentModelRole` 支持 `'plan'`；评估并验证 `cacheWarming:"streaming"` 轮次结束零空闲请求。
+  - **后端/适配**：补齐 `ui-bridge.ts`/`tool-approval.ts`/`ask` 的 `toolCallId`/`parentToolCallId` 透传；基于 `ApprovalScope` + `preloadedPreparedExtensions` + `getEvalPreludes()` 投影嵌套工具；对接 `cloneCurrentSession()+createBranchedSession()` 与 `UsageFallbackConfirmer`；评估并验证 `cacheWarming:"streaming"` 轮次结束零空闲请求。
   - **验收**：双并发工具同轮触发独立审批并反序答复、拒绝一项不影响另一项；Eval `tool.*` 嵌套调用不污染主工具计数；冷重开还原准确；0 新增补丁。
 
 - [ ] **M3-S2 · Plan Mode 全闭环与 `@plan` 专用模型**

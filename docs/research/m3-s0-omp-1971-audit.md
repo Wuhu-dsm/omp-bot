@@ -1,7 +1,7 @@
 # M3-S0 源码实证报告：OMP 19.7.1 原语核验、补丁预算与能力边界
 
 > **锁定版本**：`@oh-my-pi/pi-coding-agent@19.7.1`（全套 13 个 `@oh-my-pi/*` 包锁定 `19.7.1`）  
-> **基准提交**：本地 `dev` `743d3d0`（Phase 1 M0–M2-S2 全验收 + OMP `19.7.1` 升级自动化 + M2.5 第一波止血）  
+> **基准提交**：本地 `dev` `86d1177`（Phase 1 M0–M2-S2 全验收 + OMP `19.7.1` 升级自动化 + M2.5 第一波止血 + 全量可见角色动态加载）  
 > **关联文档**：[路线图](../plans/desktop-architecture-and-roadmap-v1.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md) · [M3 切片交付计划](../plans/m3-delivery.md) · [升级自动化规格](../specs/omp-upgrade-automation.md)
 
 以下全部结论均经 `@oh-my-pi/pi-coding-agent@19.7.1/src/`（简写 `omp/src/`）、`@oh-my-pi/pi-natives@19.7.1`、`@oh-my-pi/pi-agent-core@19.7.1`、`@oh-my-pi/pi-tui@19.7.1` 与本仓现有源码、`patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch`（311 行 / 23 文件）只读实证得出，无猜测、无旧版推演。
@@ -57,7 +57,7 @@
 | **Schedule (`/schedule`)** | **SDK 原生无 UI** `session.scheduledPrompts` (`session/scheduled-prompts.ts`，已导出) | 无工具依赖，但有**休眠与录制双冲突** | 默认惰性需调 `.start()`；支持相对时间、钟点与 `reset`/`limit`（+30s 宽限）。① Worker 休眠会丢内存定时器，须由 `host-core` 托管闹钟或阻睡；② `#deliverScheduledPrompt` 直调内部 `session.prompt` 绕过 `OmpSdkAdapter.prompt()` 的 `DesktopRecording` 与权限绑定，须经适配器统一派发 |
 
 - **模式互斥矩阵**：`plan` / `vibe` / `precise` / `goal` 四模式严格互斥；`loop` 可正交叠加，但禁止与 `goal` 自动续跑同时触发（`interactive-mode.ts:3081`），且 `reset` 型 loop 禁止与 `vibe` 并存（`:3175`）。
-- **`@plan` 专用模型**：OMP `config/model-roles.ts:61` 已内置 `plan` 角色；`plan-mode/model-transition.ts` 与 `plan-mode/journal.ts` 提供无 UI 切换决策与 `mode_change` 持久化；本仓 `packages/protocol/src/agent-settings.ts:4` 当前仅枚举 `['smol','slow','task','advisor']`，扩充 `'plan'` 即可无缝复用 M2-S2 冷配置读写链路。
+- **`@plan` 专用模型**：OMP `config/model-roles.ts:61` 已内置 `plan` 角色；`plan-mode/model-transition.ts` 与 `plan-mode/journal.ts` 提供无 UI 切换决策与 `mode_change` 持久化；本仓 `86d1177` 已将 `AgentModelRole` 改为动态加载 OMP `/model` 全部可见角色（`visibleRoles()`），**冷配置侧已原生覆盖 `@plan`**，M3-S2 只需在运行时接入临时切模、延迟恢复与 `mode_change` 落盘。
 
 ### 2.2 `openDesktopSession` 四项关闭策略的 M3 评估结论
 

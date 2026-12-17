@@ -1,7 +1,7 @@
 # M3 技术规格：Worker 工作流编排、交互式 Bash PTY 与底座契约
 
 > **状态：M3-S0 底座契约已冻结（2026-12-17），各切片前端交互细节按「用到多少采访多少」门禁在进入对应切片前单独确认并补入切片规格。**  
-> **锁定基线**：Windows x64 · OMP `19.7.1` · 本地 `dev` `743d3d0`  
+> **锁定基线**：Windows x64 · OMP `19.7.1` · 本地 `dev` `86d1177`  
 > **关联文档**：[路线图](../plans/desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 交付计划](../plans/m3-delivery.md) · [升级自动化规格](omp-upgrade-automation.md)
 
 ---
@@ -70,7 +70,7 @@ M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台�
    - **Vibe Mode**：收缩主会话工具至 `read`（及可选 `todo`）+ `vibe_{spawn,send,wait,kill,list}`；持久化 Vibe worker 仍必须受桌面目录、角色与审批边界约束，退出时通过 `withQueueDrainPaused` 停止并回收全部 Vibe worker。
    - **Tan / Cleanse 安全修补（硬要求）**：禁止复用上游未受限构造路径。Tan 克隆会话与 Cleanse 修复子代理**必须**注入桌面 `cwd`、`agentDir`、`restrictToolNames: true`、`SessionToolPolicy` 与子代理审批桥接，绝不允许以 `hasUI: false` 裸跑无审批工具。
 3. **`@plan` 与工作流专用模型**：
-   - 扩充 `AgentModelRole` 支持 `'plan'`（复用 M2-S2 冷读写接口直连 OMP 原生 `modelRoles.plan`）。
+   - `86d1177` 已通过动态 `visibleRoles()` 在冷设置页原生覆盖 `@plan` 等全部可见角色（直连 OMP 原生 `modelRoles.plan`），无需再硬编码扩展枚举。
    - 进入 Plan Mode 按 `resolvePlanModelTransition` 切临时模型（流式中延迟至 `agent_pause`/`agent_end` 执行），批准压缩执行（`compact`）时延后至压缩结束后再恢复/切执行模型，防止破坏规划期 Prompt Cache。退出或异常回滚必须还原进入前的模型与思考档位，**绝不覆盖主会话与子代理持久化默认配置**。
 
 ### 4.2 并发审批与嵌套子工具透视（零补丁）
