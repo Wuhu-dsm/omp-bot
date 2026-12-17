@@ -98,6 +98,7 @@
 .overview-agent-name { flex: 1; min-width: 0; }
 .overview-agent-name, .overview-agent-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .overview-agent-name small { display: block; font-size: 10px; color: var(--ink-muted); }
+.overview-agent-name .overview-agent-intent { margin-top: 2px; font-size: 12px; color: var(--ink-secondary); }
 .overview-status { flex: none; color: var(--ink-secondary); font-size: 11px; }
 .overview-status[data-event-status='running']::before {
   display: inline-block;

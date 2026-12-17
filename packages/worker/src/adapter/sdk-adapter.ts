@@ -200,6 +200,8 @@ export class OmpSdkAdapter implements SdkSessionController {
       }
       if (!queued) {
         const turnId = this.events!.begin(params.startedAt !== undefined);
+        await this.events!.ready();
+        if (generation !== this.generation) return false;
         if (params.startedAt !== undefined) {
           const model = session.model!;
           this.events!.recording = new DesktopRecording(session, params.startedAt, permission, {
@@ -242,7 +244,7 @@ export class OmpSdkAdapter implements SdkSessionController {
           if (recording && (!edit || edit.committed)) {
             // 中止时 prompt 会先返回；要等 SDK 终态，而不能等反向依赖 primary 的宿主回执。
             if (!edit && this.stopping) await session.waitForIdle();
-            const end = await recording.finish(generation !== this.generation, runtime.history);
+            const end = await recording.finish(generation !== this.generation, runtime.history, this.events?.diffs);
             if (end) {
               if (this.session === session && end.event.settlement) this.readContext = end.preview;
               this.emit(end.event);

@@ -56,12 +56,12 @@ async function thoughtFrames({ page, app, shot }, state) {
         const lead = tool.firstElementChild;
         const label = el.querySelector('span');
         const dots = el.querySelector('.omp-think-dots').getBoundingClientRect();
-        const time = el.querySelector('time');
+        const arrow = el.querySelector('svg');
         return {
           aligned: label.getBoundingClientRect().left === lead.getBoundingClientRect().left,
-          sameSize: [label, time].every(item => getComputedStyle(item).fontSize === getComputedStyle(tool.querySelector('.tool-title')).fontSize),
+          sameSize: getComputedStyle(label).fontSize === getComputedStyle(tool.querySelector('.tool-title')).fontSize,
           sameHeight: el.offsetHeight === tool.offsetHeight,
-          trailingDots: dots.left > label.getBoundingClientRect().right && dots.right < time.getBoundingClientRect().left,
+          trailingDots: dots.left > label.getBoundingClientRect().right && dots.right < arrow.getBoundingClientRect().left,
         };
       });
       assert.deepEqual(layout, { aligned: true, sameSize: true, sameHeight: true, trailingDots: true });
@@ -87,8 +87,7 @@ async function active(win) {
   const waiting = turn.locator('.stream-waiting');
   const label = waiting.getByText('工作中', { exact: true });
   await label.waitFor();
-  assert.equal(await waiting.locator('time').count(), 1);
-  await checkTimer(label);
+  assert.equal(await waiting.locator('time').count(), 0);
   assert.ok(await label.evaluate(el => el.getAnimations().some(a => a.playState === 'running')));
   await shot('working', true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -112,9 +111,10 @@ async function active(win) {
   const title = turn.locator('.mixed-title');
   await title.getByText(heading, { exact: true }).waitFor();
   assert.equal(await thinking.locator('span').innerText(), heading);
+  await title.locator('time').waitFor();
   await checkTimer(title.locator('span'));
   assert.equal(await title.locator('time').count(), 1);
-  assert.equal(await thinking.locator('time').count(), 1);
+  assert.equal(await thinking.locator('time').count(), 0);
   await checkTitleMotion(title, { active: true });
   await checkDots(thinking);
   await page.emulateMedia({ reducedMotion: 'reduce' });

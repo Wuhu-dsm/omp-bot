@@ -5,6 +5,7 @@ import type { DelegationPreview, SubagentEvent, SubagentOrigin } from "./subagen
 import type { SessionJobsSummary, SessionServicesSummary } from "./jobs.ts";
 import type { ComputerPreferences } from "./computer.ts";
 import type { AnswerRow, TurnSettlement } from "./recording.ts";
+import type { TurnDiffSummary } from "./turn-diff.ts";
 
 export {
   DESKTOP_TURN,
@@ -220,6 +221,7 @@ export type WorkerEventType =
   | "tool_end"
   | "turn_end"
   | "agent_end"
+  | "turn_diff"
   | "ui_cancelled"
   | "subagent"
   | "session_title"
@@ -249,6 +251,8 @@ export interface EventBody {
   /** 改发插话时保留的前半轮桌面记录标识。 */ partialSettlementId?: string;
   /** 整轮结束时的持久化锚点、计时和上下文窗口。 */
   settlement?: TurnSettlement;
+  /** 本轮全树全工具产生的最新净文件改动摘要（turn_diff）。 */
+  turnDiff?: TurnDiffSummary;
   /** 原生请求探测完成后的单模型能力修订（notice）。 */
   modelUpdate?: ModelSummary;
   /** 后台作业全树摘要全量快照（适用于 jobs_changed，按纪元和 seq 替换）。 */

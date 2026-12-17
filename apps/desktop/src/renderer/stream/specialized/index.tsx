@@ -133,10 +133,10 @@ export function SpecializedRecord({ chatId, tool, visible, live, disclosures, sh
       <button type="button" className="tool-summary specialized-toggle" data-specialized-toggle=""
         aria-expanded={open} aria-controls={id} title={summary ? `${captions[kind]} · ${summary}` : captions[kind]}
         onClick={() => { disclosures.set(tool.id, !open); setManual(!open); }}>
-        <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />
         <Icon className="specialized-icon" size={15} aria-hidden="true" />
         <span className="tool-verb">{captions[kind]}</span>
         {summary && <bdi className="tool-title">{summary}</bdi>}
+        <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />
         {count && <span className="specialized-count" data-specialized-count="">{count}</span>}
         {!singleSnapshot && totals?.complete && (totals.added > 0 || totals.removed > 0) && <span className="specialized-deltas"
           aria-label={`新增 ${totals.added} 行，删除 ${totals.removed} 行`}>

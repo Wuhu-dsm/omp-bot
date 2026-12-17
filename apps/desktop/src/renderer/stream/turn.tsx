@@ -5,13 +5,13 @@ import { useWorkbench } from '../store';
 import { MarkdownBody } from '../components/markdown';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
-import { elapsed } from './tool-data';
+import { durationLabel } from './tool-data';
 import { ToolGroup, type TurnViewState } from './tool-group';
 import { segments, shortNames } from './groups';
 import { GeneratedImage } from './generated-image';
 import { UserMessage } from './user-message';
 import { InputRecords, ShellRecord } from './input-record';
-import { sessionReview } from '../review/review-data';
+import { turnReview } from '../review/turn-diff-adapter';
 import { TurnDiffCard } from './turn-diff-card';
 import { AgentMessage, AgentReceipt, BatchCard } from '../subagents/timeline';
 import { agentKey, turnCollaboration } from '../subagents/model';
@@ -107,9 +107,9 @@ export const TurnView = memo(function TurnView({
   const hasText = parts.some(part => part.kind === 'reply' && part.block.kind === 'text');
   const hasGeneration = parts.some(part => part.kind === 'group' && part.image?.generatedImages?.length);
   const stage = finished ? 'done' : hasText || hasGeneration ? 'answer' : 'work';
-  const duration = finished && turn.started > 0 && ended > turn.started ? `用时 ${elapsed(turn.started, ended)}` : undefined;
+  const duration = finished && turn.started > 0 && ended > turn.started ? `用时 ${durationLabel(ended - turn.started)}` : undefined;
   const receipt = hasText || hasGeneration || turn.usage;
-  // 审批回执可能排在调用后方，获准后生成中的组仍持有整轮计时。
+  // 审批回执可能排在调用后方，获准后生成中的组仍为活动组。
   const tail = last?.kind === 'reply' && last.block.kind === 'answers' ? parts.at(-2) : last;
   const activeGroup = tail?.kind === 'group' && (tail.image ? tail.image.status === 'running' : tail === last) ? tail : undefined;
   const prompt = !finished && !turn.error && !activeGroup &&
@@ -117,7 +117,7 @@ export const TurnView = memo(function TurnView({
   // 活跃轮需确认最终正文且无运行中前台工具才展示；已结算及冷读轮次直接展示真实改动。
   const hasRunningTool = !finished && turn.blocks.some(block => block.kind === 'tool' && block.tool.status === 'running');
   const diffEligible = !turn.localShell && (finished || (Boolean(turn.diffReady) && !hasRunningTool));
-  const turnDiff = useMemo(() => (diffEligible ? sessionReview([turn], cwd) : undefined), [diffEligible, turn, cwd]);
+  const turnDiff = useMemo(() => (diffEligible ? turnReview(turn, cwd) : undefined), [diffEligible, turn, cwd]);
 
   if (turn.localShell) return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     <ShellRecord fact={turn.localShell} error={turn.error} />
@@ -140,7 +140,7 @@ export const TurnView = memo(function TurnView({
           const active = !finished && part === activeGroup;
           return <Fragment key={`group:${part.id}`}>
             {(!finished || history) && <ToolGroup chatId={chatId} tools={part.tools} names={names}
-              memory={memory} live={!finished} started={active ? turn.started : undefined} preserveReadPosition={preserveReadPosition}
+              memory={memory} live={!finished} active={active} preserveReadPosition={preserveReadPosition}
               progress={active ? turn.progress : undefined} pending={active && pending} />}
             {part.image && <GeneratedImage key={part.image.id} chatId={chatId} tool={part.image}
               finished={finished} stopped={turn.error === '已停止'} />}
@@ -170,10 +170,10 @@ export const TurnView = memo(function TurnView({
         }
       })}
       {prompt && <ToolGroup chatId={chatId} tools={[]} names={names} memory={memory} live
-        started={turn.started} progress={turn.progress} pending={pending} />}
+        active progress={turn.progress} pending={pending} />}
     </div>
     {turn.error && <p className="stream-error" role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
-    {turnDiff && turnDiff.files.length > 0 && <TurnDiffCard review={turnDiff} memory={memory} />}
+    {turnDiff && turnDiff.files.length > 0 && <TurnDiffCard turnId={turn.id} review={turnDiff} memory={memory} />}
     {finished && receipt && <Receipt turn={turn} hasText={hasText} />}
   </section>;
 });

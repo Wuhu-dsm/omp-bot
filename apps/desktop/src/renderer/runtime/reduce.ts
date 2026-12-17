@@ -44,7 +44,8 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
       const turn: Turn = { id: record.anchorId, ...(record.turnId && { workerTurnId: record.turnId }),
         anchorId: record.anchorId, user: entry.text, blocks: [], inputs: record.inputs,
         userEntry: entry.entryId ?? entry.legacyTarget, settlementId: entry.settlementId,
-        started: record.started, ended: record.ended, context: record.context, replayed: true, jobs: record.jobs };
+        started: record.started, ended: record.ended, context: record.context, replayed: true, jobs: record.jobs,
+        ...(record.turnDiff && { turnDiff: record.turnDiff }) };
       let cursor = 0;
       let after = 0;
       const end = i + entry.messageCount;
@@ -163,6 +164,9 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         break;
       case 'subagent':
         if (event.subagent) applySubagent(turn, event.subagent);
+        break;
+      case 'turn_diff':
+        if (event.turnDiff) turn.turnDiff = event.turnDiff;
         break;
       case 'turn_start':
         turn.progress ??= { kind: 'waiting' };

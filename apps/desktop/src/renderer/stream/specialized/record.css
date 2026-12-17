@@ -7,7 +7,7 @@
   min-inline-size: 0;
   align-items: center;
   gap: 6px;
-  padding-inline: 2px 5px;
+  padding-inline: 0 5px;
   text-align: start;
 }
 .desktop-stream .specialized-toggle :is(.tool-title, .specialized-count) {
@@ -18,14 +18,15 @@
 }
 .desktop-stream .specialized-toggle .tool-title { flex: 0 1 auto; }
 .desktop-stream .specialized-toggle .tool-verb, .desktop-stream .specialized-deltas { flex: none; }
+.desktop-stream .specialized-toggle > :is(.specialized-icon, .tool-chevron) { flex: none; }
 .desktop-stream .specialized-icon { color: var(--tool-accent); }
 .desktop-stream .specialized-count { color: var(--ink-secondary); font-size: var(--text-xs); }
 .desktop-stream .specialized-deltas { display: inline-flex; gap: 5px; font: var(--text-xs)/1.4 var(--stream-mono); }
 .desktop-stream .specialized-warning {
   color: var(--tool-bad);
   font-size: var(--text-xs);
-  flex: 0 1 auto;
-  min-inline-size: 0;
+  flex: none;
+  max-inline-size: 32%;
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;

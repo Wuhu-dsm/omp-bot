@@ -6,6 +6,13 @@ import { AgentAvatar } from '../subagents/avatar';
 import { isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from '../subagents/model';
 import './overview.css';
 
+/** 仅投影本实例的最新工具说明，避免把聊天或最终输出当作操作意图。 */
+function agentIntent(agent: AgentView) {
+  const tool = isActiveAgent(agent) ? agent.events.findLast(event => event.kind === 'tool') : undefined;
+  const text = (tool?.text?.trim() || agent.task?.trim() || '').replace(/\s+/g, ' ');
+  return text.length > 160 ? Array.from(text).slice(0, 160).join('') + '…' : text;
+}
+
 /** 概览和触发器使用同一节点，收展后键盘焦点不丢。 */
 export function SessionOverview({ shown, trigger, show, children }: {
   /** 概览内容是否实际展开。 */ shown: boolean;
@@ -53,13 +60,15 @@ export function AgentSummary({ view, requests, read, stopping, pane, openList, o
       const status = stopping(agent) ? 'stopping' : requestFor(requests, agent) ? 'approval' : agent.status;
       const label = status === 'approval' ? '等待确认' : statusText[status];
       const unseen = hasUnread(agent);
+      const intent = agentIntent(agent);
       const parent = agent.parent && view.agents.get(agent.parent);
       return <li key={agent.key}><button type="button" className="overview-agent" data-overview-agent={agent.id}
         data-overview-agent-turn={agent.turnId} data-subagent-open={`overview:${agent.key}`} title={agent.name}
-        aria-label={`${agent.name} · ${label}${unseen ? '，有未读动态' : ''}`} onClick={event => open(agent.key, event.currentTarget)}>
+        aria-label={`${agent.name} · ${label}${unseen ? '，有未读动态' : ''}${intent && `，${intent}`}`} onClick={event => open(agent.key, event.currentTarget)}>
         <AgentAvatar avatar={agent.avatar} size={22} />
         <span className="overview-agent-name">{agent.name}
-          {parent && <small title={`上级：${parent.name}`}>上级：{parent.name}</small>}</span>
+          {parent && <small title={`上级：${parent.name}`}>上级：{parent.name}</small>}
+          {intent && <small className="overview-agent-intent" title={intent}>{intent}</small>}</span>
         {unseen && <span className="sa-unread" title="未读动态" />}
         <span className="overview-status" data-event-status={status}>{label}</span>
       </button></li>;

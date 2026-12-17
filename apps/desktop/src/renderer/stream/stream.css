@@ -91,6 +91,19 @@
 .desktop-stream .stream-actions button::after { content: none; }
 .desktop-stream .stream-bottom { z-index: 1; }
 .desktop-stream .stream-notice { margin: 0; }
+/* 在工具组内隔开高亮壁纸，保留原来的标题起点和滚动行高。 */
+.desktop-stream .mixed-flow :is(.mixed-group, .mixed-prompt) {
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-popover) 94%, transparent);
+  --stream-secondary: color-mix(in srgb, var(--ink-secondary) 55%, var(--ink-primary));
+}
+.desktop-stream .mixed-group :is(.tool-row, .read-bundle-toggle),
+.desktop-stream .mixed-thought .stream-thinking,
+.desktop-stream .mixed-flow .mixed-title { font-size: max(15px, var(--text-md)); }
+.desktop-stream .mixed-group :where(.tool-title, .mixed-title > time) { color: var(--stream-secondary); }
+.desktop-stream .mixed-group :is(.specialized-count, .specialized-warning) { font-size: var(--text-base); }
 .desktop-stream .mixed-list > .tool-row { min-width: 0; }
 /* 先取能放下的整行数，再让滚轮、键盘和贴底共用同一组停靠点。 */
 .desktop-stream .mixed-list.is-full {

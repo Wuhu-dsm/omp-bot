@@ -8,7 +8,7 @@ import { openWindow, send, settled, assertFlow } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { offline } from './offline.mjs';
 import { addColdProject, coldNavigation } from './navigation.mjs';
-import { checkGrid, checkTimer, compareRate, inspectEntries, narrowUsage, windowStats } from './usage.mjs';
+import { checkGrid, compareRate, inspectEntries, narrowUsage, windowStats } from './usage.mjs';
 
 const live = process.argv.includes('--live');
 const root = await mkdtemp(join(tmpdir(), 'omp-desktop-'));
@@ -131,7 +131,7 @@ async function real(win) {
   await send(page, prompt);
   const working = page.locator('.stream-turn[data-stage=work] .stream-waiting');
   await working.getByText('工作中', { exact: true }).waitFor();
-  await checkTimer(working.getByText('工作中', { exact: true }));
+  assert.equal(await working.locator('time').count(), 0);
   await shot('working', true);
   // 取真实增量已经呈现、尚未结算的一帧，不能把一次性渲染当作流式输出。
   const partial = await page.waitForFunction(() => {

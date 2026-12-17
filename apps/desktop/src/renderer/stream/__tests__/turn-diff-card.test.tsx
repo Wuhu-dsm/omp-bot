@@ -104,3 +104,56 @@ test('缺少基线与无快照文件如实标注待核验和降级状态，冷�
   expect(html).toContain('无快照');
   expect(html).not.toContain('data-turn-diff-counts');
 });
+
+test('主代理仅委派子代理或通过 bash 写文件时，依赖 turnDiff 全树摘要完整展示并区分脱敏/超大/二进制降级', () => {
+  const turn: Turn = {
+    id: 'sub-only',
+    user: '让子代理和脚本改代码',
+    started: 1,
+    ended: 50,
+    blocks: [{ kind: 'text', text: '子代理与脚本均已完成修改。' }],
+    turnDiff: {
+      turnId: 'w-sub',
+      source: 'journal',
+      partial: true,
+      totals: { added: 5, removed: 1 },
+      files: [
+        {
+          path: 'D:/AI-STUDY/omp-bot/src/sub-worker.ts',
+          state: 'created',
+          added: 3,
+          removed: 0,
+          tools: ['write'],
+          snapshot: { path: 'D:/AI-STUDY/omp-bot/src/sub-worker.ts', before: '', text: 'a\nb\nc\n' },
+        },
+        {
+          path: 'D:/AI-STUDY/omp-bot/src/big.ts',
+          state: 'updated',
+          added: 2,
+          removed: 1,
+          reason: 'too_large',
+          tools: ['bash'],
+        },
+        {
+          path: 'D:/AI-STUDY/omp-bot/src/secret.env',
+          state: 'updated',
+          redacted: true,
+          tools: ['edit'],
+          snapshot: { path: 'D:/AI-STUDY/omp-bot/src/secret.env', before: '', text: 'KEY=[REDACTED]\n' },
+        },
+        {
+          path: 'D:/AI-STUDY/omp-bot/assets/logo.png',
+          state: 'unverified',
+          reason: 'binary',
+          tools: ['bash'],
+        },
+      ],
+    },
+  };
+  const html = renderTurn(turn, memory(true));
+  expect(html).toContain('4 个文件已改动');
+  expect(html).toContain('data-added="5" data-removed="1"');
+  expect(html).toContain('sub-worker.ts');
+  expect(html).toContain('已脱敏');
+  expect(html).toContain('二进制文件');
+});

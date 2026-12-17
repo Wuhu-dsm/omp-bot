@@ -59,9 +59,8 @@ try {
   await writeFile(join(workspace, files.pkg), '{\n  "name": "omp-bot",\n  "version": "0.1.0"\n}\n');
   await writeFile(join(workspace, files.lease), 'export const leases = [];\n');
   await writeFile(join(workspace, files.script), 'export const ready = false;\n');
-  await writeFile(join(workspace, 'bg-gate.mjs'), `import { existsSync, writeFileSync } from 'node:fs';
+  await writeFile(join(workspace, 'bg-gate.mjs'), `import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
-writeFileSync('bg-started.txt', String(process.pid));
 console.log('BG_TASK_RUNNING');
 for (let i = 0; i < 600 && !existsSync('release.gate'); i++) {
   if (i % 4 === 0) console.log('BG_TICK_' + i);
@@ -74,7 +73,7 @@ console.log('BG_TASK_DONE');
   // 禁用原生组件模型调用，避免消耗离线队列步骤。
   await writeFile(join(agent, 'config.yml'), 'retry:\n  enabled: false\ntitle:\n  icons: boring\nasync:\n  widgets: false\n');
 
-  await run(async ({ page, shot, app }) => {
+  await run(async ({ page, shot, app, events }) => {
     const holdMiddle = Promise.withResolvers();
     const holdWake = Promise.withResolvers();
 
@@ -110,7 +109,10 @@ console.log('BG_TASK_DONE');
     holdMiddle.resolve();
 
     // 等后台脚本真实启动后发送插话，使 SDK 将 Bash 转入后台并保持本轮运行中。
-    await until(() => readFile(join(workspace, 'bg-started.txt'), 'utf8').then(Boolean, () => false), '后台检查脚本未启动');
+    await until(() => events.some(e => e.kind === 'session_event' && e.event.type === 'tool_update'
+      && e.event.payload?.text?.includes('BG_TASK_RUNNING')), '后台检查脚本未启动');
+    // 同时模拟外部/并发进程写入无关文件，验证基于 ChangeJournal 的本轮卡片不串台。
+    await writeFile(join(workspace, 'external-untouched.ts'), 'export const foreign = true;\n');
     await page.locator('#chatInput').fill('先总结已完成的文件改动，后台检查继续跑。');
     await page.locator('#sendChatBtn[data-action=steer]').click();
 
@@ -187,11 +189,12 @@ console.log('BG_TASK_DONE');
     assert.ok(await pkgRow.evaluate(el => el === document.activeElement), '关闭审阅抽屉后应回焦至原文件行按钮');
 
     // 点击卡片右侧「审阅」按钮，验证打开抽屉并关闭后回焦至「审阅」按钮。
+    const firstListed = await diffCard.locator('[data-turn-diff-file]').first().getAttribute('data-turn-diff-file');
     const reviewBtn = diffCard.locator('[data-turn-diff-review]');
     await reviewBtn.click();
     await drawer.waitFor();
     const firstSelected = await drawer.locator('[data-review-file][aria-current=true]').getAttribute('data-review-file');
-    assert.ok(firstSelected?.replaceAll('\\', '/').endsWith('/pipe-client.ts'), `审阅按钮应定位本轮首个文件，实际为 ${firstSelected}`);
+    assert.equal(firstSelected, firstListed, `审阅按钮应定位本轮首个文件 ${firstListed}，实际为 ${firstSelected}`);
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'detached' });
     assert.ok(await reviewBtn.evaluate(el => el === document.activeElement), '关闭审阅抽屉后应回焦至审阅按钮');

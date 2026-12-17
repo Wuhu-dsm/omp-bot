@@ -106,12 +106,9 @@ async function capture(win, name, size, gates) {
   await readBundle.press('Space');
   await first.locator(rowSelector).first().waitFor({ state: 'detached' });
   assert.equal(await turn.locator('.mixed-summary, .mixed-thought, .stream-thinking, .stream-prose').count(), 0);
-  await page.waitForFunction(selector => {
-    const time = document.querySelector(`${selector} .mixed-title time`);
-    return Number.parseFloat(time?.textContent) >= 1;
-  }, latest);
+  assert.equal(await turn.locator('.stream-thinking time').count(), 0);
   await frame('waiting');
-  const waitingTime = Number.parseFloat(await firstTitle.locator('time').innerText());
+  assert.equal(await turn.locator('.stream-duration').count(), 0);
 
   publish.resolve();
   await firstTitle.getByText(summaryTitle, { exact: true }).waitFor();
@@ -138,9 +135,8 @@ async function capture(win, name, size, gates) {
   assert.ok(await body.evaluate(el => el.clientHeight < el.scrollHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 1));
   await body.press('Home');
   await page.waitForFunction(el => el.scrollTop === 0, await body.elementHandle());
-  assert.equal(await firstTitle.locator('time').count(), 1);
-  assert.equal(await toggle.locator('time').count(), 1);
-  assert.ok(Number.parseFloat(await firstTitle.locator('time').innerText()) >= waitingTime, '摘要到达不重置累计用时');
+  assert.equal(await toggle.locator('time').count(), 0, '摘要明细不重复组头动作计时');
+  assert.equal(await turn.locator('.stream-duration').count(), 0);
   assert.equal(await turn.locator('.stream-prose').count(), 0);
   await frame('summary');
   await toggle.click();

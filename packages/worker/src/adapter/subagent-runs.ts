@@ -106,7 +106,8 @@ export class SubagentRuns {
   private readonly launched = new Map<string, Run>();
   private current?: Turn;
 
-  constructor(private readonly session: AgentSession, private readonly emit: (event: EventBody) => void, bus: EventBusLike) {
+  constructor(private readonly session: AgentSession, private readonly emit: (event: EventBody) => void, bus: EventBusLike,
+    private readonly hooks?: { onStart?: (id: string, turnId: string, at: number) => void; onFinish?: (id: string, turnId: string, at: number) => void }) {
     observers.set(session, this);
     this.unsubscribe = [
       bus.on(TASK_SUBAGENT_LIFECYCLE_CHANNEL, data => this.lifecycle(data as Lifecycle)),
@@ -256,6 +257,7 @@ export class SubagentRuns {
     const assignment = frame.assignment && displayAssignment(frame.assignment, item?.steps);
     this.publish(run, { kind: "start", from: "parent", text: assignment && this.clean(assignment, 8192, run),
       canControl: !turn.closed });
+    this.hooks?.onStart?.(ref.id, turn.id, run.startedAt);
   }
 
   private createRun(turn: Turn, call?: string, batchKey?: string, parent?: Run, ref?: AgentRef, role?: string, label?: string): Run {
@@ -350,6 +352,7 @@ export class SubagentRuns {
     run.finished = true;
     run.turn.runs.delete(run.id);
     this.publish(run, { kind: "finish", status, text: text ? this.clean(text, 8192, run) : undefined, beforeStart, canControl: false });
+    if (run.native) this.hooks?.onFinish?.(run.native.id, run.turn.id, Date.now());
   }
 
   private detail(run: Run, event: Pick<SubagentEvent, "kind"> & Partial<SubagentEvent>): void {

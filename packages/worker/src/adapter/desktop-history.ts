@@ -12,6 +12,7 @@ import { contextSnapshot } from "./context-snapshot.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
 import { redactSdkText, textContent } from "./session-events.ts";
 import { agentSnapshot, type JobHistory } from "./job-history.ts";
+import type { TurnDiffTracker } from "./turn-diff-tracker.ts";
 
 /** 只定位 SDK 明确允许链接的本机资源；缺失引用不能使本轮结算失败。 */
 async function linkedFiles(session: AgentSession, refs: Set<string>): Promise<TurnSettlement["linkedFiles"]> {
@@ -121,7 +122,7 @@ export class DesktopRecording {
   }
 
   /** 先持久化再发结算；只有内核持有预览，历史条目只保存统计。 */
-  public async finish(stopped: boolean, history: JobHistory): Promise<{
+  public async finish(stopped: boolean, history: JobHistory, diffs?: TurnDiffTracker): Promise<{
     /** 可向桌面发送的结算事件。 */ event: EventBody;
     /** 只在内核内持有的预览读取函数。 */ preview?: ReadContextPreview;
   } | undefined> {
@@ -147,10 +148,14 @@ export class DesktopRecording {
     }
     if (this.references) settlement.linkedFiles = await linkedFiles(this.session, this.references);
     const jobs = history.settle();
+    const turnId = this.turnId;
+    const turnDiff = turnId ? await diffs?.sampleTurn(turnId, anchorId) : undefined;
+    if (turnDiff) settlement.turnDiff = turnDiff;
     const settlementId = manager.appendCustomEntry(DESKTOP_TURN, {
-      ...settlement, turnId: this.turnId, permission: this.permission, selection: this.selection, activities: this.activities,
+      ...settlement, turnId, permission: this.permission, selection: this.selection, activities: this.activities,
       stopped: stopped || undefined, jobs: jobs?.[0]?.anchorId === anchorId ? jobs : undefined,
     } satisfies RecordedTurn);
+    if (turnId) diffs?.bindSettlement(turnId, anchorId, turnDiff);
     this.turnId = undefined;
     await manager.flush();
     return { event: { type: "agent_end", settlement: { ...settlement, settlementId } }, preview: sampled?.preview };

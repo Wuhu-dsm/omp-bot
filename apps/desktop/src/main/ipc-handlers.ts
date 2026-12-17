@@ -17,6 +17,7 @@ import { openInBrowser } from './file-browser';
 import { PreviewFiles } from './preview-files';
 import { installPages } from './preview-pages';
 import { sampleResources } from './resources';
+import { readGitFileDiff, readGitReviewSummary } from './git-review';
 import { createSessionNotices } from './session-notices';
 import type { WindowLifecycle } from './window-lifecycle';
 
@@ -145,6 +146,9 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         return cwd;
       },
       ...worktrees.actions,
+      gitDiffSummary: async (scope, mode, baseRef) => readGitReviewSummary(await resolveWorkspace(scope), mode, baseRef),
+      gitFileDiff: async (scope, path, mode, baseRef, oldPath) =>
+        readGitFileDiff(await resolveWorkspace(scope), path, mode, baseRef, oldPath),
       resources: () => sampleResources(host.listTabs()),
       existingFiles: (chatId, paths) => files.existing(chatId, paths),
       previewFile: target => files.read(target),

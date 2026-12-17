@@ -54,6 +54,15 @@ function scenario({ name, settings, cases, seed = prepare }) {
           await row.scrollIntoViewIfNeeded();
         } else {
           const view = await card(root, records[i], { ...spec, count });
+          const readable = await view.toggle.evaluate(button => {
+            const arrow = button.querySelector('.tool-chevron');
+            const title = button.querySelector('.tool-title') ?? button.querySelector('.tool-verb');
+            const group = button.closest('.mixed-group');
+            return arrow && title && group && arrow.getBoundingClientRect().left >= title.getBoundingClientRect().right - 1
+              && parseFloat(getComputedStyle(title).fontSize) >= 15
+              && getComputedStyle(group).backgroundColor !== 'rgba(0, 0, 0, 0)';
+          });
+          check(readable, '检索行的展开箭头应紧随标题，工具组应有可读字号和底色');
           if (spec.details) await spec.details(view.panel, result);
           if (spec.notice) check(spec.notice.test(await view.panel.innerText()), '真实检索截断未在专项卡显示');
           await view.panel.scrollIntoViewIfNeeded();

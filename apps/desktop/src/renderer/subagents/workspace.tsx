@@ -155,11 +155,15 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
     onClose: () => closeDrawer('jobs'),
     onExpand: value => expandDrawer('jobs', value),
   });
+  const foreground = useWorkbench(state => state.foreground);
+  const client = useWorkbench(state => state.client);
   const review = useReviewPanel(chat, {
     open: drawer === 'review',
     onOpen: source => openDrawer('review', source),
     onClose: () => closeDrawer('review'),
     onExpand: value => expandDrawer('review', value),
+    workspace: client.workspace,
+    foreground,
   });
   const overviewAvailable = !previewing && (view.agents.size > 0 || jobs.available || review.available);
   let liveClock = pane === 'detail' && selected !== undefined && isActiveAgent(selected);

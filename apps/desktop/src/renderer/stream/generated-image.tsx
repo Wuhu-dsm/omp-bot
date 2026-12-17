@@ -6,7 +6,7 @@ import { useWorkbench } from '../store';
 import { message, Tooltip } from '../components/ui';
 import { openFilePreview } from './preview-origin';
 import { useSnapshotImage } from './read-result';
-import { elapsed } from './tool-data';
+import { durationLabel, elapsed } from './tool-data';
 import './generated-image.css';
 
 type Picture = NonNullable<Tool['generatedImages']>[number];
@@ -36,7 +36,7 @@ function Progress({ started }: { /** 工具开始时间，切换会话不重置�
     return () => window.clearInterval(timer);
   }, []);
   return <div className="image-progress" aria-label="生成进度">
-    <time><Clock3 size={15} />{Math.max(0, Math.floor((now - started) / 1000))} 秒</time>
+    {now - started >= 3000 && <time><Clock3 size={15} />{durationLabel(now - started)}</time>}
   </div>;
 }
 

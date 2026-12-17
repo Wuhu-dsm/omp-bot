@@ -1,6 +1,8 @@
 /** 主进程和沙箱共享的最小可序列化接口。 */
 import type { FileTarget, LocalFile } from './local-file';
 import type { ComposerAsset, InputApi } from './input';
+import type { GitDiffScope, GitFileDiffDetail, GitReviewSummary } from './git-review';
+export type { GitDiffFileItem, GitDiffScope, GitFileDiffDetail, GitFileStatus, GitReviewSummary, GitStagingState } from './git-review';
 import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
   ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, ProviderApi, ProviderScope,
@@ -118,6 +120,10 @@ export interface Desktop {
     agentSettings(cwd: string, change: AgentSettingsChange, scope?: Pick<ProviderScope, 'tabId' | 'sessionPath'>): Promise<AgentSettingsResult>;
     /** 原生目录选择器。 */ pickDirectory(): Promise<string | null>;
     /** 查询本机仓库，普通目录返回空。 */ repository(cwd: string): Promise<Repository | null>;
+    /** 只读查询工作区实时 Git 差异摘要（不启动内核、不改写仓库）。 */
+    gitDiffSummary(scope: ProviderScope, mode: GitDiffScope, baseRef?: string): Promise<GitReviewSummary>;
+    /** 只读读取单个 Git 改动文件的前后纯文本详情。 */
+    gitFileDiff(scope: ProviderScope, path: string, mode: GitDiffScope, baseRef?: string, oldPath?: string): Promise<GitFileDiffDetail>;
     /** 新建工作树；仅首发可携带当前目录下的草稿附件票据。 */
     createWorktree(cwd: string, request: WorktreeRequest, assetIds: string[]): Promise<WorktreeResult>;
     /** 按确认时的完整目录和分支复核后清理。 */

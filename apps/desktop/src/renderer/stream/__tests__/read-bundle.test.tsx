@@ -22,7 +22,7 @@ function read(id: string, patch: Partial<Tool> = {}): Tool {
 function render(tools: Tool[], memory: TurnViewState, live = false) {
   const blocks: Turn['blocks'] = tools.map(tool => ({ kind: 'tool', tool }));
   return renderToStaticMarkup(<SystemUI theme="light"><ToolGroup chatId="read-bundle" tools={tools} memory={memory}
-    live={live} started={live ? 1 : undefined} names={shortNames(blocks)} /></SystemUI>);
+    live={live} active={live} names={shortNames(blocks)} /></SystemUI>);
 }
 
 test('单次读取保留原预览；连续读取冷读默认折叠，不把段落计为不同文件', () => {

@@ -81,6 +81,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       message.warning('待发消息的模型已不可用，请恢复供应商或撤回后重新选模');
       return;
     }
+    if (item.mode === 'steer' && get().active === id) message.info('上一轮已结束，插话改为新一轮发送');
     change(id, { queue });
     void start(id, { ...item, model }, undefined, item);
   }
@@ -91,12 +92,14 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     const item = chat.queue.find(p => p.mode === 'steer');
     if (!item || localQueueItem(item) || chat.turns?.at(-1)?.localShell) return;
     run.steering = true;
-    change(id, { queue: chat.queue.filter(p => p !== item) });
+    change(id, { queue: chat.queue.filter(p => p !== item), pendingSteers: (chat.pendingSteers ?? 0) + 1 });
     const params = sendInput(item);
     try {
       await host.sendPrompt(id, { ...params, streamingBehavior: 'steer' });
     } catch (error) {
-      change(id, { queue: [item, ...find(id).queue], paused: true });
+      const current = find(id);
+      change(id, { queue: [item, ...current.queue], paused: true,
+        ...(runs.get(id) === run && { pendingSteers: Math.max(0, (current.pendingSteers ?? 0) - 1) }) });
       message.error(`插话未送达，待发消息已暂停：${(error as Error).message}`);
     } finally {
       run.steering = false;
@@ -161,6 +164,15 @@ export function createRuntime(client: Desktop, get: () => Workbench,
         return;
       }
     }
+    if (event.type === 'turn_diff' && event.turnDiff) {
+      const turns = chat.turns;
+      const targetId = event.turnId ?? event.turnDiff.turnId;
+      const index = turns && targetId ? turns.findLastIndex(t => t.workerTurnId === targetId) : -1;
+      if (turns && index >= 0 && (!run || run.pending || index < turns.length - 1 || turns[index].ended !== undefined)) {
+        change(id, { turns: turns.with(index, reduceEvents(turns[index], [event], Date.now())) });
+        return;
+      }
+    }
     if (!run) return;
     if (event.type === 'edit_committed') {
       if (!run.pending || !event.userEntryId) return;
@@ -185,6 +197,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     // steer 的命令回执只表示入队；用户消息事件才给出实际交付位置。
     if (event.type === 'message_end' && event.role === 'user') {
       if (run.users++ > 0) {
+        if (chat.pendingSteers) change(id, { pendingSteers: chat.pendingSteers - 1 });
         const text = (event.payload as MessageEndPayload).text;
         flush(id, run);
         if (text?.trim()) update(id, t => ({ ...t, progress: undefined, blocks: [...t.blocks, { kind: 'user', text }] }));
@@ -288,7 +301,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
           message.error('无法核对会话记录，请检查本地历史');
         }
       }
-      change(id, { running: false, requests: [] });
+      change(id, { running: false, requests: [], pendingSteers: undefined });
       // 未提交的改发仍显示原轮；不能以原轮的状态通知本次结果。
       // 下一条排队消息会同步追加新轮，先结算当前主请求。
       const final = find(id);

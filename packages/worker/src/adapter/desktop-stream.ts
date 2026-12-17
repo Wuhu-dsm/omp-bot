@@ -1,5 +1,5 @@
 /** 把 SDK 主会话及其真实后代的事件汇入一条桌面时间线。 */
-import type { EventBody, ToolEventPayload } from "@omp-bot/protocol";
+import type { EventBody, MessageEndPayload, ToolEventPayload } from "@omp-bot/protocol";
 import type { DesktopRecording } from "./desktop-history.ts";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import type { EventBusLike } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
@@ -8,13 +8,19 @@ import type { ComputerTrace } from "./computer-trace.ts";
 import type { SessionRuntime } from "./session-runtime.ts";
 import { SubagentRuns } from "./subagent-runs.ts";
 import { redactContextText } from "./context-privacy.ts";
+import { TurnDiffTracker } from "./turn-diff-tracker.ts";
 
 /** 实时控制由当前根轮拥有；迟到事件按原始身份投递，不加入新轮改发缓冲。 */
 export class DesktopStream extends SessionEvents {
   /** 只在协商委派协议成功后创建，代次按 SDK 注册对象核对。 */
   readonly agents?: SubagentRuns;
+  /** 基于 OMP 原生 ChangeJournal 追踪每轮主代理与递归子代理的净文件改动。 */
+  readonly diffs: TurnDiffTracker;
   /** 桌面主请求的活动记录，插话和问答与同一主轮关联。 */
   recording?: DesktopRecording;
+  private readonly runtime: SessionRuntime;
+  private readonly send: (event: EventBody) => void;
+  private readonly forward: (event: EventBody) => void;
   private readonly unsubscribe: () => void;
   private turnId?: string;
   private recorded?: Set<string>;
@@ -23,7 +29,14 @@ export class DesktopStream extends SessionEvents {
     send: (event: EventBody) => void, forward: (event: EventBody) => void, computer?: ComputerTrace) {
     const { sessionManager } = session;
     super(sessionManager.getCwd(), session, computer);
+    this.runtime = runtime;
+    this.send = send;
+    this.forward = forward;
+    this.diffs = new TurnDiffTracker(session);
     const offComputer = computer?.bind(forward);
+    runtime.history.setOnJobSettled(turnId => {
+      if (turnId) void this.refreshDiff(turnId);
+    });
     if (bus) {
       this.agents = new SubagentRuns(session, event => {
         const fact = event.subagent;
@@ -35,7 +48,13 @@ export class DesktopStream extends SessionEvents {
           return;
         }
         forward(event);
-      }, bus);
+      }, bus, {
+        onStart: (id, turnId, at) => this.diffs.registerAgent(id, turnId, at),
+        onFinish: (id, turnId, at) => {
+          this.diffs.finishAgent(id, at);
+          void this.refreshDiff(turnId);
+        },
+      });
     }
     const off = session.subscribe(raw => {
       runtime.observe(raw);
@@ -52,6 +71,12 @@ export class DesktopStream extends SessionEvents {
       if (event.type === "agent_end") this.agents?.settle();
       this.recording?.observe(event);
       if (!this.recording || event.type !== "agent_end") forward(event);
+      if (event.type === "message_end" && event.role === "assistant" && this.turnId) {
+        const payload = event.payload as MessageEndPayload | undefined;
+        if (payload?.toolUse === false && !payload.error && payload.text?.trim()) {
+          void this.refreshDiff(this.turnId);
+        }
+      }
     });
     const offTitle = sessionManager.onSessionNameChanged(() => {
       const title = sessionManager.getSessionName();
@@ -61,16 +86,36 @@ export class DesktopStream extends SessionEvents {
   }
 
   /** 在 SDK 首帧前分配身份，不用等待第一个子工具启动。 */
-  begin(record: boolean): string | undefined {
-    this.turnId = this.agents?.begin();
-    if (record && this.turnId) (this.recorded ??= new Set()).add(this.turnId);
+  begin(record: boolean): string {
+    this.turnId = this.agents?.begin() ?? crypto.randomUUID();
+    this.runtime.history.bindTurnId(this.turnId);
+    this.diffs.beginTurn(this.turnId);
+    if (record) (this.recorded ??= new Set()).add(this.turnId);
     return this.turnId;
+  }
+
+  /** 等待本轮 ChangeJournal 起始游标就绪。 */
+  ready(): Promise<void> {
+    return this.diffs.ready();
   }
 
   /** 解除所有后代观察，释放尚未完成的事件等待。 */
   dispose(): void {
+    this.runtime.history.setOnJobSettled(undefined);
+    this.diffs.dispose();
     this.unsubscribe();
     this.agents?.dispose();
     this.stopWaiting();
+  }
+
+  private refreshDiff(turnId: string): Promise<void> {
+    const owned = Boolean(this.recording?.owns(turnId));
+    const late = !owned && Boolean(this.recorded?.has(turnId));
+    if (!owned && !late && turnId !== this.turnId) return Promise.resolve();
+    return this.diffs.publishTurn(
+      turnId,
+      late ? this.send : this.forward,
+      late ? diff => this.runtime.history.appendTurnDiff(diff) : undefined,
+    );
   }
 }

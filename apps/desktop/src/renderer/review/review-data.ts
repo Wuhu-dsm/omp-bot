@@ -22,6 +22,10 @@ export interface ReviewFile {
   /** 各段按工具完成顺序排列。 */ versions: ReviewVersion[];
   /** 合计独立可核验段，不包含段与段之间的差异。 */ counts?: ReviewCounts;
   /** 至少一次实际操作的文件快照已留存。 */ verified: boolean;
+  /** 可选净变动状态（来自 OMP 原生 ChangeJournal）。 */ state?: 'created' | 'updated' | 'deleted' | 'unverified';
+  /** 内容经过脱敏处理，不宣称未脱敏前的真实行数。 */ redacted?: true;
+  /** 缺失完整纯文本快照时的明确退化原因。 */ reason?: 'binary' | 'too_large' | 'unverified';
+  /** 参与修改该文件的工具类别。 */ tools?: string[];
 }
 
 export interface SessionReview {
@@ -70,7 +74,8 @@ function writes(blocks: Block[]) {
   return ready;
 }
 
-function fileKey(path: string, cwd: string) {
+/** 规范化路径身份用于跨调用去重与定位，Windows 大小写不敏感。 */
+export function fileKey(path: string, cwd: string) {
   const windows = /^(?:[a-z]:[/\\]|\\\\|\/\/)/i;
   const local = windows.test(path) || windows.test(cwd);
   let key = local ? path.replaceAll('\\', '/') : path;

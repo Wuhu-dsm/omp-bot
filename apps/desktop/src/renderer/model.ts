@@ -4,7 +4,7 @@ import type { FileReference, LocalShellFact, RecordedJobOutcome, SessionServices
 import type { ComposerAsset } from '../shared/input';
 import type {
   AnswerRow, MagicKeyword, MessageEndPayload, ModelSummary, SessionInitParams, SessionJobsSummary, SessionPromptParams,
-  SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnSettlement, UiResponseBody, UserEntryTarget,
+  SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary, TurnSettlement, UiResponseBody, UserEntryTarget,
 } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionNotice, TabDescriptor } from '../shared/desktop';
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
@@ -117,6 +117,7 @@ export interface Turn {
   /** 当前消息在连续正文中的起始偏移。 */ messageOffset?: number;
   /** 本轮累计收到的有效工具终态数。 */ completions?: number;
   /** 活跃轮已产出无后续工具调用的最终正文，可提前展示本轮改动卡（不受后台任务阻塞）。 */ diffReady?: boolean;
+  /** 本轮全树净文件改动摘要（来自 OMP 原生 ChangeJournal，含主代理、后台任务及递归子代理）。 */ turnDiff?: TurnDiffSummary;
   /** 终态提示。 */ error?: string;
   /** 本轮已知用量，耗时只累加 SDK 消息的模型请求耗时。 */ usage?: MessageEndPayload['usage'];
   /** 当前模型请求未结算，或本轮有消息没有可靠词元数。 */ usageCoverage?: 'pending' | 'incomplete';
@@ -151,6 +152,7 @@ export interface Chat extends Project {
   /** 表示投递、启动中或运行中。 */ running: boolean;
   /** 等待用户交互。 */ requests: Request[];
   /** 待发队列。 */ queue: Pending[];
+  /** 已提交宿主、尚无同轮用户消息事件的插话数。 */ pendingSteers?: number;
   /** 需手动恢复。 */ paused: boolean;
   /** 写保护。 */ blocked?: 'offline' | 'unknown';
   /** 独立草稿。 */ draft: Draft;

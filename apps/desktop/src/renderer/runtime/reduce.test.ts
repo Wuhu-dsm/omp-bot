@@ -411,3 +411,40 @@ test('无后续工具调用的正文结束后立即允许展示改动卡，后�
   ], 380);
   expect(errored.diffReady).toBeUndefined();
 });
+
+test('turn_diff 实时事件、agent_end 结算携带以及冷读历史均正确保留本轮全树改动摘要', () => {
+  const summary = {
+    turnId: 'w-turn',
+    anchorId: 'u1',
+    source: 'journal' as const,
+    files: [{
+      path: '/repo/subagent-out.ts',
+      state: 'created' as const,
+      added: 4,
+      removed: 0,
+      tools: ['task', 'write'],
+      snapshot: { path: '/repo/subagent-out.ts', before: '', text: 'a\nb\nc\nd\n' },
+    }],
+    totals: { added: 4, removed: 0 },
+  };
+  const live = reduceEvents(first, [
+    { type: 'agent_start', turnId: 'w-turn' },
+    { type: 'turn_diff', turnId: 'w-turn', turnDiff: summary },
+  ], 120);
+  expect(live.workerTurnId).toBe('w-turn');
+  expect(live.turnDiff).toEqual(summary);
+
+  const settledSummary = { ...summary, totals: { added: 6, removed: 1 } };
+  const settled = reduceEvents(live, [
+    { type: 'agent_end', settlement: { anchorId: 'u1', started: 100, ended: 200, turnDiff: settledSummary } },
+  ], 200);
+  expect(settled.turnDiff).toEqual(settledSummary);
+
+  const [cold] = historyTurns([
+    { role: 'user', text: '委托子代理', messageCount: 2, recording: {
+      anchorId: 'u1', turnId: 'w-turn', started: 100, ended: 200, activities: [], turnDiff: settledSummary,
+    } },
+    { role: 'assistant', text: '全部子代理已完成。' },
+  ]);
+  expect(cold.turnDiff).toEqual(settledSummary);
+});

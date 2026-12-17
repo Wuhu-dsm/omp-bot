@@ -19,7 +19,7 @@ export async function checkTitleMotion(title, { active, playing = true, reduced 
     const titleStyle = getComputedStyle(el);
     const probe = document.createElement('span');
     probe.style.color = 'var(--stream-secondary)';
-    stage.append(probe);
+    (el.closest('.mixed-group, .mixed-prompt') ?? stage).append(probe);
     const muted = getComputedStyle(probe).color;
     probe.remove();
     const spanRect = span.getBoundingClientRect();

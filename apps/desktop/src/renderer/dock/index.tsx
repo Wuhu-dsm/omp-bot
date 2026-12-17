@@ -76,6 +76,9 @@ export function Dock({ chat }: { /** 当前处于前台的会话。 */ chat: Cha
     <section id="dockRequest" aria-label="当前请求" tabIndex={-1} hidden={!key}>
       {chat.blocked ? <Protection key={key} blocked={chat.blocked} /> : request && <CurrentRequest key={key} request={request} />}
     </section>
+    {!!chat.pendingSteers && !chat.blocked && <section className="dk-steer-status" role="status">
+      {chat.pendingSteers > 1 ? `${chat.pendingSteers} 条插话` : '插话'}已提交，等待本轮接收
+    </section>}
     <Queue key={chat.id} chat={chat} />
   </div>;
 }

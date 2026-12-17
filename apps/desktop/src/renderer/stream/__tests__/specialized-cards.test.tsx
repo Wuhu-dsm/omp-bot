@@ -64,6 +64,11 @@ test('部分的空检索不是确定无结果，收起时不渲染工具原文',
   } }, { args: { path: 'src/**/*.ts' } });
   expect(html).toContain('data-specialized="glob"');
   expect(html).toContain('src/**/*.ts');
+  const row = html.slice(html.indexOf('data-specialized-toggle'), html.indexOf('</button>'));
+  expect(row.indexOf('specialized-icon')).toBeGreaterThan(-1);
+  expect(row.indexOf('tool-title')).toBeGreaterThan(row.indexOf('specialized-icon'));
+  expect(row.indexOf('tool-chevron')).toBeGreaterThan(row.indexOf('tool-title'));
+  expect(row.indexOf('specialized-warning')).toBeGreaterThan(row.indexOf('tool-chevron'));
   expect(html).toContain('结果不完整');
   expect(html).not.toContain('未找到文件');
   expect(html).not.toContain('原生超时说明');

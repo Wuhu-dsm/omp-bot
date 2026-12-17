@@ -5,6 +5,7 @@ import type { RecordedJobOutcome } from "./jobs.ts";
 import type { SubagentOrigin } from "./subagents.ts";
 import type { ContextSnapshot } from "./context.ts";
 import type { ModelOptions, ModelSummary } from "./models.ts";
+import type { TurnDiffSummary } from "./turn-diff.ts";
 
 /** SDK 自定义条目类型，不进入模型上下文。 */
 export const DESKTOP_TURN = "omp-bot.turn.v1";
@@ -43,6 +44,8 @@ export interface TurnSettlement {
     /** 正文中的协议地址，不含行定位。 */ uri: string;
     /** 解析时普通文件的真实路径，打开前仍需核验。 */ path: string;
   }[];
+  /** 本轮由主 Agent、后台任务与递归子代理产生的净文件改动摘要。 */
+  turnDiff?: TurnDiffSummary;
 }
 
 /** 只存桌面增量信息，普通正文仍由 SDK 原始消息提供。 */

@@ -3,7 +3,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, u
 import { ChevronRight } from 'lucide-react';
 import type { Tool, Turn } from '../model';
 import { Tooltip } from '../components/ui';
-import { toolInfo } from './tool-data';
+import { durationLabel, toolInfo } from './tool-data';
 import { activeTools, actionTitle, groupSummary, splitSummary, toolEntries } from './groups';
 import { ReadBundle } from './read-bundle';
 import { ToolRow } from './tool-row';
@@ -21,7 +21,7 @@ export interface TurnViewState {
 }
 
 const Clock = memo(function Clock({ start, end }: {
-  /** 整轮或当前思考的起点。 */ start: number;
+  /** 当前动作的事件起点。 */ start: number;
   /** 思考段已收到末帧时停止计时。 */ end?: number;
 }) {
   const [now, setNow] = useState(Date.now);
@@ -30,7 +30,8 @@ const Clock = memo(function Clock({ start, end }: {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [end]);
-  return <time>{Math.max(0, Math.floor(((end ?? now) - start) / 1000))} 秒</time>;
+  const ms = (end ?? now) - start;
+  return ms < 3000 ? null : <time>{durationLabel(ms)}</time>;
 });
 
 /** 纯装饰，不改变标题文本、读屏名称或计时节点。 */
@@ -87,8 +88,7 @@ function ThoughtRow({ thought, title, body, clipped, memory }: {
         memory.openThoughtKey = open ? undefined : key;
         setOpen(!open);
       }}>
-      {body ? <><span>{title}</span>{active && prismDots}
-        <Clock start={thought.started} end={thought.ended} /></> : open ? '收起标题' : '展开完整标题'}
+      {body ? <><span>{title}</span>{active && prismDots}</> : open ? '收起标题' : '展开完整标题'}
       <ChevronRight size={14} />
     </button>
     <ThoughtContent id={id} summary={thought.summary} text={open ? body : undefined} heading={open && clipped ? title : undefined} />
@@ -98,7 +98,7 @@ function ThoughtRow({ thought, title, body, clipped, memory }: {
 interface Props {
   /** 当前会话。 */ chatId: string;
   /** 本组按开始顺序排列的调用。 */ tools: Tool[];
-  /** 仅活动段接收整轮起点。 */ started?: number;
+  /** 仅当前活动段展示进度。 */ active: boolean;
   /** 前段关闭后仍可能有工具正在执行。 */ live: boolean;
   /** 当前模型的暂态信息。 */ progress?: Turn['progress'];
   /** 等待用户决策优先于模型进展。 */ pending?: boolean;
@@ -121,7 +121,7 @@ function preparing(name?: string) {
 }
 
 /** 只有实际工具才产生可回看的组；空列表仅用于实时等待或思考。 */
-export function ToolGroup({ chatId, tools, started, live, pending, progress, names, memory, preserveReadPosition }: Props) {
+export function ToolGroup({ chatId, tools, active, live, pending, progress, names, memory, preserveReadPosition }: Props) {
   const id = tools[0]?.id;
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -131,20 +131,20 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
   const [focus, setFocus] = useState<ReadFocus>();
   const [readRevision, updateReadBundles] = useReducer((version: number) => version + 1, 0);
   const expandingRead = useRef(false);
-  const active = started !== undefined;
   const loading = active && !pending;
   const single = !active && tools.length === 1;
   const { latest, recent } = useMemo(() => activeTools(tools), [tools]);
   const { text, failures } = useMemo(() => groupSummary(tools, live), [tools, live]);
   const entries = useMemo(() => toolEntries(tools), [tools]);
-  const open = choice ?? (single || failures > 0);
+  // 断组后单次成功操作也收起；结束后回看才默认展开单次操作。
+  const open = choice ?? ((!live && single) || failures > 0);
   const readBundles = memory.readBundles;
   // 仅未操作的组显示自动预览；手动收起优先于运行、失败和读取段的保留规则。
   const selected = choice === undefined && !open ? new Set(active ? recent : tools.filter(t => live && t.status === 'running')) : undefined;
   const visibleEntries = choice === false ? [] : selected ? entries.filter(entry => Array.isArray(entry)
     ? readBundles?.get(entry[0].id) || focus?.run === entry[0].id ||
       entry.some(tool => selected.has(tool) || (failures > 0 && toolInfo(tool).state === 'error'))
-    : selected.has(entry) || focus?.run === entry.id) : entries;
+    : selected.has(entry) || focus?.run === entry.id || (live && memory.disclosures.get(entry.id))) : entries;
   const hasBundles = visibleEntries.some(Array.isArray);
   const holdingRead = Boolean(focus?.run || (readBundles?.size && visibleEntries.some(entry =>
     Array.isArray(entry) && readBundles.get(entry[0].id))));
@@ -213,7 +213,11 @@ export function ToolGroup({ chatId, tools, started, live, pending, progress, nam
     return () => observer.disconnect();
   }, [summary?.heading]);
 
-  const heading = <><span ref={label}>{title}</span>{active && <Clock start={started} />}</>;
+  // 只计标题对应的动作。生图进度已有独立计时，已完成的工具不再走表。
+  const action = thought ?? (latest?.status === 'running' && latest.name !== 'generate_image' ? latest : undefined);
+  const heading = <><span ref={label}>{title}</span>
+    {active && !pending && action && <Clock key={action.started} start={action.started} end={action.ended} />}
+  </>;
   return <div className={id ? 'mixed-group' : 'mixed-prompt'} data-group={id}>
     {id ? <Tooltip text={path || title}>
       <button type="button" className="mixed-title stream-toggle" data-active={loading ? 'true' : undefined}

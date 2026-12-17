@@ -43,6 +43,7 @@ export { isComputerPreferences, type ComputerActivity, type ComputerPreferences 
 export type {
   ToolChangeFile, ToolChanges, ToolPresentation, ToolSearchFile, ToolSearchResults, ToolTodoItem, ToolWebSource,
 } from "./specialized.ts";
+export { DESKTOP_TURN_DIFF, type TurnDiffFile, type TurnDiffSummary } from "./turn-diff.ts";
 export { isServiceTarget, type ServiceDirectory, type ServiceItem, type ServiceStopResult } from "./services.ts";
 export {
   DESKTOP_TURN,

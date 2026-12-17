@@ -5,6 +5,8 @@ import { SystemUI } from '../../components/ui';
 import type { Chat } from '../../model';
 import { historyTurns } from '../../runtime/reduce';
 import { ReviewDrawer, ReviewSummary, useReviewPanel } from '../index';
+import { GitReviewView } from '../git-review-view';
+import type { GitReviewController } from '../use-git-review';
 
 function replay(snapshot?: ToolSnapshot, name = 'write'): Chat {
   const path = '/项目/脚本.ts';
@@ -60,4 +62,55 @@ test('只有读取记录的会话不显示审阅入口，已打开的抽屉切�
   const open = render(chat, true);
   expect(open).toContain('当前会话还没有可审阅的文件改动');
   expect(open).not.toContain('data-review-file=');
+});
+
+test('GitReviewView 完整呈现未提交与对比分支视图的中文状态徽标、基线选择与只读差异正文', () => {
+  const controller: GitReviewController = {
+    isRepo: true,
+    scope: 'uncommitted',
+    baseRef: 'main',
+    loading: false,
+    selectedPath: 'src/app.ts',
+    detailLoading: false,
+    summary: {
+      isRepo: true,
+      repoRoot: '/repo',
+      head: 'feat/demo',
+      scope: 'uncommitted',
+      baseCandidates: ['main', 'dev'],
+      totals: { added: 4, removed: 1 },
+      sampledAt: 1,
+      files: [
+        { path: 'src/app.ts', status: 'modified', staging: 'staged', added: 2, removed: 1 },
+        { path: 'src/partial.ts', status: 'modified', staging: 'partial', added: 1, removed: 0 },
+        { path: 'src/new.ts', status: 'untracked', staging: 'untracked', added: 1, removed: 0 },
+        { path: 'src/old.ts', status: 'deleted', staging: 'unstaged', added: 0, removed: 0 },
+      ],
+    },
+    detail: {
+      path: 'src/app.ts',
+      status: 'modified',
+      before: 'const a = 1;\n',
+      text: 'const a = 2;\nconst b = 3;\n',
+    },
+    setScope() {},
+    setBaseRef() {},
+    selectPath() {},
+    refresh() {},
+  };
+  const uncommittedHtml = renderToStaticMarkup(<SystemUI theme="light"><GitReviewView git={controller} /></SystemUI>);
+  expect(uncommittedHtml).toContain('已暂存');
+  expect(uncommittedHtml).toContain('部分暂存');
+  expect(uncommittedHtml).toContain('新增');
+  expect(uncommittedHtml).toContain('已删除');
+  expect(uncommittedHtml).toContain('实时只读');
+  expect(uncommittedHtml).toContain('data-review-diff="verified"');
+
+  const branchHtml = renderToStaticMarkup(<SystemUI theme="light">
+    <GitReviewView git={{ ...controller, scope: 'branch', summary: { ...controller.summary!, scope: 'branch', baseRef: 'main' } }} />
+  </SystemUI>);
+  expect(branchHtml).toContain('对比 main');
+  expect(branchHtml).toContain('data-git-base');
+  expect(branchHtml).toContain('>main</option>');
+  expect(branchHtml).toContain('>dev</option>');
 });

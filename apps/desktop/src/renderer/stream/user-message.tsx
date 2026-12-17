@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { Pencil } from 'lucide-react';
+import { Check, Pencil } from 'lucide-react';
+import './steer-feedback.css';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
 import { isSendKey } from '../composer/send-key';
@@ -98,6 +99,9 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
   return <div ref={root} className="user-message" data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
     {editing ? <MessageEditor draft={draft} ready={ready} submitting={submitting} field={field} copy={copy} cancel={cancel} /> : <>
+      {blockIndex !== undefined && <div className="stream-steer-receipt" role="status">
+        <Check size={14} aria-hidden="true" />插话已送达
+      </div>}
       <div className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}><MagicText text={text} /></div>
       <div className="user-message-actions">
         {copy}

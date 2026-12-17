@@ -119,7 +119,10 @@ export async function afterMiddle(win, context) {
     trigger.resolve('。');
     // 增量帧触发投递，模型流结束后 SDK 才把已接收的插话发成用户消息。
     await page.locator('#dockQueue').waitFor({ state: 'hidden' });
+    await page.locator('.dk-steer-status').filter({ hasText: '等待本轮接收' }).waitFor();
     release.resolve('');
+    await page.locator(`${latest} .stream-steer-receipt`).filter({ hasText: '插话已送达' }).waitFor();
+    await page.locator('.dk-steer-status').waitFor({ state: 'hidden' });
     await page.locator(`${latest} .stream-steer`).filter({ hasText: '实际已送达的插话' }).waitFor();
     await requests.next('真实插话到达同轮模型', [...prefix, modelSteer], priorReceipts);
     await answer(page, removedLabel);

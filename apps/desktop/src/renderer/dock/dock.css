@@ -1,5 +1,10 @@
 /* 请求逻辑的边界不增加布局层级，维持原型的卡内滚动与高度。 */
 .dk-current { display: contents; }
+.dk-steer-status {
+  flex: none; align-self: center; padding: 5px 12px; border-radius: 16px;
+  color: var(--ink-primary); background: var(--dk-panel); border: 1px solid var(--border-hairline);
+  font-size: 13px; line-height: 1.5;
+}
 .dk-subagent-source {
   display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
   padding: 3px 9px; color: var(--ink-secondary); font-size: 12px; overflow-wrap: anywhere;

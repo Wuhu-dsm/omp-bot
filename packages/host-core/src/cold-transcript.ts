@@ -1,12 +1,13 @@
 /** 把活动父链投影为桌面可回看内容；正文检索不解析回看工具、图片或作业。 */
 import { createHash } from "node:crypto";
 import {
-  DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN,
+  DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF,
   type LocalShellFact, type RecordedTurn, type SubagentEvent,
 } from "@omp-bot/protocol";
 import { RecordedSubagents } from "./recorded-subagents.ts";
 import { RecordedImages } from "./recorded-images.ts";
 import { RecordedJobs } from "./recorded-jobs.ts";
+import { RecordedTurnDiffs } from "./recorded-turn-diffs.ts";
 import { readSessionPath } from "./session-path.ts";
 import type { ColdTranscriptEntry } from "./types.ts";
 
@@ -90,6 +91,7 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
   const anchors = new Map<string, number>();
   let jobs: RecordedJobs | undefined;
   let agents: RecordedSubagents | undefined;
+  let diffs: RecordedTurnDiffs | undefined;
   let images: RecordedImages | undefined;
   let snapshot: string | undefined;
   for (const row of rows) {
@@ -106,12 +108,17 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
       (jobs ??= new RecordedJobs()).observe(row.data);
       continue;
     }
+    if (row.type === "custom" && row.customType === DESKTOP_TURN_DIFF) {
+      diffs?.append(row.data);
+      continue;
+    }
     if (row.type === "custom" && row.customType === DESKTOP_TURN) {
       const record = row.data as RecordedTurn | undefined;
       if (!record?.anchorId || !Array.isArray(record.activities)) continue;
       const first = anchors.get(record.anchorId);
       if (first === undefined) continue;
       if (record.turnId || record.activities.length) (agents ??= new RecordedSubagents()).bind(record, entries.length - first - 1);
+      (diffs ??= new RecordedTurnDiffs()).bind(record);
       // 首轮缺少原生结果时也必须撤下未核实的图片，不能跳过验证。
       if (images || record.activities.length) (images ??= new RecordedImages()).restore(record, first);
       const anchor = entries[first];
