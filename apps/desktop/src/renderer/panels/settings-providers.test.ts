@@ -2,10 +2,11 @@ import type { ProviderBrand, ProviderModel } from '@omp-bot/protocol';
 import { expect, test } from 'bun:test';
 import { matchesProviderBrand, matchesProviderModel, providerLabel } from './provider-filters';
 import { searchGroups } from './search-data';
-import { findSettings, settingsDestination } from './settings-catalog';
+import { findSettings, settingsDestination, settingsPages } from './settings-catalog';
 
 test('设置内搜索和全局搜索各自打开认证和模型目录，而非模型角色', () => {
-  for (const [query, destination] of [['供应商', 'providers'], ['provider', 'providers'], ['模型目录', 'modelCatalog'], ['向量', 'modelCatalog']] as const) {
+  expect('customProviders' in settingsPages).toBe(false);
+  for (const [query, destination] of [['供应商', 'providers'], ['自定义供应商', 'providers'], ['provider', 'providers'], ['模型目录', 'modelCatalog'], ['向量', 'modelCatalog']] as const) {
     expect(findSettings(query).flatMap(group => group.items)).toEqual([destination]);
     const rows = searchGroups({ scope: 'all', query, project: '', theme: 'dark', chats: [], files: [], projects: [], cold: [] })
       .flatMap(group => group.rows);

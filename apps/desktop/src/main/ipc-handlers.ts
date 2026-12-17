@@ -275,13 +275,13 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       list: async () => listProviders(agentDir),
       save: async input => {
         const list = await saveProvider(agentDir, input);
-        await host.invalidateModels();
+        await providers.invalidate();
         const catalog = await providers.models({ cwd: process.cwd() });
         return { providers: list, models: catalog.models };
       },
       remove: async id => {
         const list = await removeProvider(agentDir, id);
-        await host.invalidateModels();
+        await providers.invalidate();
         const catalog = await providers.models({ cwd: process.cwd() });
         return { providers: list, models: catalog.models };
       },

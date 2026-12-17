@@ -11,12 +11,12 @@ const computerSearchFields = {
 };
 
 export type PreferenceKey = 'theme' | 'mode' | 'sendKey';
-export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | 'customProviders' | keyof typeof directorySettings;
+export type SettingsPage = 'general' | 'appearance' | 'shortcuts' | keyof typeof directorySettings;
 
 /** 各独立设置页的标题和搜索词，两处搜索共用。 */
 export const directorySettings = {
-  providers: { title: '供应商', summary: '登录供应商或退出账号。',
-    keywords: ['提供商', '账号', '授权', 'API 密钥', 'provider'], icon: KeyRound },
+  providers: { title: '供应商', summary: '登录供应商、退出账号或配置自定义供应商。',
+    keywords: ['提供商', '账号', '授权', 'API 密钥', 'provider', '自定义供应商', 'openai', 'responses', 'completions', 'claude', 'anthropic', '思考', 'workbuddy'], icon: KeyRound },
   modelCatalog: { title: '模型', summary: '查找模型、刷新目录或管理扩展插件。',
     keywords: ['模型目录', '图片', '语音', '向量', '扩展插件', 'model'], icon: Boxes },
   computer: { ...computerSetting, keywords: [...computerSearchFields.computerAccess, ...computerSearchFields.computerTakeover] },
@@ -60,7 +60,7 @@ export const bindings = {
   dismiss: { label: '关闭弹窗', keys: 'Esc' },
 };
 
-type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | 'providers' | 'customProviders' | 'modelCatalog' | keyof typeof computerSearchFields;
+type SettingItem = PreferenceKey | keyof typeof bindings | 'allKeys' | 'preview' | 'providers' | 'modelCatalog' | keyof typeof computerSearchFields;
 export interface SettingsGroup {
   /** 分组名称。 */ label: string;
   /** 渲染顺序及设置条目标识。 */ items: readonly SettingItem[];
@@ -76,9 +76,6 @@ const themes: SettingsGroup = { label: preferences.theme.label, items: ['theme']
 export const settingsPages: Record<SettingsPage, Page> = {
   general: { title: '常规', summary: '调整工作台外观和消息发送方式。', groups: [
     themes, { label: '输入框', items: ['mode', 'sendKey', 'allKeys'] },
-  ] },
-  customProviders: { title: '自定义供应商', summary: '配置已有或自定义模型供应商、接口格式与思考支持。', groups: [
-    { label: '自定义模型供应商', items: ['customProviders'] },
   ] },
   appearance: { title: '外观', summary: '选择工作台主题，预览对话和侧栏的显示效果。', groups: [
     themes, { label: '工作台预览', items: ['preview'] },
@@ -110,7 +107,6 @@ export function findSettings(query: string): SettingsGroup[] {
         if (seen.has(item) || item === 'allKeys') continue;
         const fields = [page.title, group.label];
         if (item === 'providers' || item === 'modelCatalog') fields.push(directorySettings[item].summary, ...directorySettings[item].keywords);
-        else if (item === 'customProviders') fields.push('自定义供应商', '模型', 'openai', 'responses', 'completions', 'claude', 'anthropic', '思考', 'workbuddy');
         else if (item === 'computerAccess' || item === 'computerTakeover') fields.push(...computerSearchFields[item]);
         else if (item === 'preview') fields.push('工作台预览');
         else if (item === 'theme' || item === 'mode' || item === 'sendKey') {

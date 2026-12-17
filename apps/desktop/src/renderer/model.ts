@@ -10,7 +10,7 @@ import type { Desktop, HostControlEvent, Mode, Preferences, Repository, SessionN
 export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
-export type Setting = 'providers' | 'customProviders' | 'modelCatalog'
+export type Setting = 'providers' | 'modelCatalog'
   | 'agents' | 'models' | 'computer'
   | 'general' | 'theme' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {

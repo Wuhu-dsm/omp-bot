@@ -244,10 +244,14 @@ export function createProviders(win: BrowserWindow, host: HostControlFacade, wor
     const { models, magicKeywords } = catalog;
     return { models, magicKeywords };
   }
+  async function invalidate() {
+    if (current) current.invalidated = true;
+    await changed();
+  }
   async function disposeWindow() {
     await Promise.all([dispose(), usage.dispose()]);
   }
   win.webContents.on('did-start-loading', () => { void disposeWindow(); });
   win.on('hide', () => { if (operation || pendingLogin) void dispose(); });
-  return { actions, paths, models, dispose: disposeWindow };
+  return { actions, paths, models, invalidate, dispose: disposeWindow };
 }

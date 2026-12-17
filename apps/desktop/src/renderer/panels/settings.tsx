@@ -1,14 +1,12 @@
 /** 工作台偏好面板：导航与检索留在本地，偏好始终由工作台状态控制。 */
 import { ArrowUp, Check, ChevronRight, CircleAlert, Folder, Pi, Search, X } from 'lucide-react';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { Preferences, Setting } from '../model';
 import { useWorkbench } from '../store';
 import { ComputerControl } from './computer-settings';
 import { ProviderSettings } from './provider-settings';
 import type { ProviderSettingsHandle } from './provider-directory';
-
-const CustomProviderSettings = lazy(() => import('./custom-providers').then(m => ({ default: m.CustomProviderSettings })));
 import { bindings, findSettings, preferences, settingsDestination, settingsPages } from './settings-catalog';
 import type { PreferenceKey, SettingsGroup, SettingsPage } from './settings-catalog';
 
@@ -86,8 +84,6 @@ function SettingsGroups({ groups, navigate }: {
         return <ComputerControl key={item} item={item} computer={computer} change={value => prefer({ computer: value })} />;
       case 'preview':
         return <ThemePreview key={item} />;
-      case 'customProviders':
-        return <Suspense key={item} fallback={<p className="settings-note">正在加载供应商配置…</p>}><CustomProviderSettings /></Suspense>;
       case 'allKeys':
         return <button key={item} type="button" className="settings-link" onClick={() => navigate('shortcuts', true)}>
           查看全部快捷键<ChevronRight size={15} />

@@ -1,7 +1,7 @@
 /** 供应商页只消费 OMP 原生登录菜单和实际存储账号。 */
 import type { ProviderApi, ProviderBrand, ProviderLogin, ProviderScope, ProviderStep } from '@omp-bot/protocol';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
-import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { lazy, Suspense, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { providerScope } from '../provider-scope';
@@ -16,11 +16,14 @@ import { ProviderLoginFlow, providerLoginResults, useProviderLogin } from './pro
 import type { ProviderLoginSession } from './provider-login';
 import './provider-settings.css';
 
+const CustomProviderSettings = lazy(() => import('./custom-providers').then(m => ({ default: m.CustomProviderSettings })));
+
 type Route = { /** 原生菜单。 */ page: 'list' }
   | { /** 原生接入方式。 */ page: 'methods'; /** 选择器标题。 */ title: string; /** 有序入口标识。 */ ids: readonly string[];
     /** 从账号页重新登录，不再转入账号页。 */ adding?: boolean }
   | { /** 受管账号。 */ page: 'accounts'; /** 实际存储目标。 */ id: string }
-  | { /** 原生授权步骤。 */ page: 'login'; /** SDK 入口。 */ entry: ProviderLogin };
+  | { /** 原生授权步骤。 */ page: 'login'; /** SDK 入口。 */ entry: ProviderLogin }
+  | { /** 自定义供应商配置。 */ page: 'custom' };
 type Frame = { /** 页面路由。 */ route: Route; /** 滚动位置。 */ scroll: number; /** 返回时聚焦的控件。 */ focus?: string };
 const root: Frame = { route: { page: 'list' }, scroll: 0 };
 const noEntries: readonly ProviderLogin[] = [];
@@ -87,8 +90,10 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
   const { route } = frame;
   const [query, setQuery] = useState('');
   const [account, setAccount] = useState<number>();
+  const section = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const customBusy = useRef(false);
   const menu = useMemo(() => {
     const brands: ProviderBrand[] = [];
     const entries = new Map<string, ProviderLogin>();
@@ -121,7 +126,7 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
 
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = frame.scroll;
-    const target = frame.focus ? body.current?.querySelector<HTMLElement>(`[data-provider-focus="${CSS.escape(frame.focus)}"]`) : null;
+    const target = frame.focus ? section.current?.querySelector<HTMLElement>(`[data-provider-focus="${CSS.escape(frame.focus)}"]`) : null;
     if (target?.checkVisibility()) target.focus({ preventScroll: true });
     else if (frame !== root) heading.current?.focus({ preventScroll: true });
   }, [frame]);
@@ -147,12 +152,19 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
       return true;
     }
     if (stack.length === 1) return false;
+    if (route.page === 'custom' && customBusy.current) return true;
     if (route.page === 'login') void login.cancel(() => { void directory.read(); });
     directory.setNotice(undefined);
     setStack(current => current.slice(0, -1));
     return true;
   }
   useImperativeHandle(navigation, () => ({ back }));
+
+  function finishCustom(text: string) {
+    void directory.read();
+    directory.setNotice({ text });
+    setStack(current => current.length > 1 ? current.slice(0, -1) : current);
+  }
 
   function start(entry: ProviderLogin) {
     void login.start(entry.id, (step: ProviderStep) => {
@@ -196,9 +208,19 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
   }
 
   const title = route.page === 'accounts' ? menu.configured.get(route.id)?.name ?? route.id
-    : route.page === 'login' ? route.entry.name : route.page === 'methods' ? route.title : undefined;
-  return <section className="provider-settings" data-provider-settings data-provider-page={route.page} aria-busy={busy}>
-    <header className="provider-header"><h2>供应商</h2></header>
+    : route.page === 'login' ? route.entry.name
+      : route.page === 'methods' ? route.title
+        : route.page === 'custom' ? '自定义供应商' : undefined;
+  return <section className="provider-settings" ref={section} data-provider-settings data-provider-page={route.page} aria-busy={busy}>
+    <header className="provider-header">
+      <h2>供应商</h2>
+      {route.page === 'list' && <div className="provider-actions">
+        <button type="button" className="provider-button" data-provider-custom data-provider-focus="custom-providers"
+          disabled={directory.busy} onClick={() => enter({ page: 'custom' }, 'custom-providers')}>
+          <SlidersHorizontal size={15} />自定义供应商
+        </button>
+      </div>}
+    </header>
     {notice && <div className="provider-notices" role="status"><p data-error={!!notice.error}>{notice.text}</p></div>}
     <div className="provider-body" ref={body} onKeyDown={menuKeys}>
       {title && <div className="provider-page-heading">
@@ -263,6 +285,11 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
       </ul> : <p className="provider-read-status" role="status">登录方式已不在当前列表中，请返回重新选择。</p>)}
       {route.page === 'login' && <ProviderLoginFlow key={login.step?.operation ?? route.entry.id} api={api} step={login.step}
         retry={busy ? undefined : () => start(route.entry)} />}
+      {route.page === 'custom' && <Suspense fallback={<p className="provider-read-status" role="status">正在加载供应商配置…</p>}>
+        <CustomProviderSettings onSaved={finishCustom}
+          onChanged={() => { void directory.read(); }}
+          onBusyChange={active => { customBusy.current = active; }} />
+      </Suspense>}
       {accountId && <ProviderAccounts view={views.get(accountId)} absent={!targets.length && !busy}
         canAdd={accountMethods.some(entry => !entry.unavailable)}
         add={() => {
