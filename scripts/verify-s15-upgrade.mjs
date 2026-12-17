@@ -47,6 +47,30 @@ export function assessStatic(expected, actual) {
   return changes;
 }
 
+/** 按当前平台合并已审核的运行时差异；只允许覆写既有标量字段，不得新增或改写结构。 */
+export function expectedRuntime(expected, platform = process.platform) {
+  const override = expected.platformOverrides?.[platform];
+  if (!override) return expected.runtime;
+  const apply = (base, patch, path) => {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new Error(`平台覆盖必须为对象：${path || platform}`);
+    }
+    const next = { ...base };
+    for (const [key, value] of Object.entries(patch)) {
+      const target = path ? `${path}/${key}` : key;
+      if (!Object.hasOwn(base, key)) throw new Error(`平台覆盖不得新增字段：${target}`);
+      const current = base[key];
+      const bothObjects = current && value && typeof current === 'object' && typeof value === 'object'
+        && !Array.isArray(current) && !Array.isArray(value);
+      if (bothObjects) next[key] = apply(current, value, target);
+      else if (typeof current === typeof value && (!current || typeof current !== 'object')) next[key] = value;
+      else throw new Error(`平台覆盖类型不匹配：${target}`);
+    }
+    return next;
+  };
+  return apply(expected.runtime, override, '');
+}
+
 async function gate() {
   const expected = await Bun.file(new URL('./verify-s15-upgrade.allowlist.json', import.meta.url)).json();
   const out = join(repo, 'out/m2-s1.5/unit-g');
@@ -56,7 +80,7 @@ async function gate() {
     evidence.differences = assessStatic(expected, evidence.static);
     if (!evidence.differences.length) {
       evidence.runtime = await runIsolatedRuntime();
-      evidence.differences = differences(expected.runtime, evidence.runtime, 'runtime');
+      evidence.differences = differences(expectedRuntime(expected), evidence.runtime, 'runtime');
     }
     evidence.passed = evidence.differences.length === 0;
   } catch (error) {
