@@ -118,8 +118,11 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
 
   const head = second.locator('.m2-proj-head');
   await head.click();
+  const more = second.locator('[data-project-more]');
   const plus = second.getByRole('button', { name: '在对照项目中新建会话' });
   await head.press('Tab');
+  assert.ok(await more.evaluate(el => el.matches(':focus') && getComputedStyle(el).opacity === '1'));
+  await more.press('Tab');
   assert.ok(await plus.evaluate(el => el.matches(':focus') && getComputedStyle(el).opacity === '1'));
   await page.keyboard.press('Enter');
   await target(page, '对照项目');

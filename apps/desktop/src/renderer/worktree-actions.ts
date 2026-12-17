@@ -28,7 +28,9 @@ export function partitionBootWorkspaces<T extends { cwd: string; projectCwd?: st
   workspaces: readonly string[],
   history: readonly T[],
   toProject: (cwd: string) => Project,
+  hiddenProjects?: readonly string[],
 ) {
+  const hidden = new Set(hiddenProjects ?? []);
   const worktreeParents: Record<string, string> = {};
   const directories = new Set([current, ...workspaces]);
   for (const session of history) {
@@ -39,6 +41,7 @@ export function partitionBootWorkspaces<T extends { cwd: string; projectCwd?: st
       if (session.cwd !== current) directories.delete(session.cwd);
     } else directories.add(session.cwd);
   }
+  for (const cwd of hidden) directories.delete(cwd);
   return { projects: Array.from(directories, toProject), worktreeParents };
 }
 

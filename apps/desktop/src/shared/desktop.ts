@@ -59,6 +59,12 @@ export interface Preferences {
   mode: Mode;
   /** 用户通过系统目录选择器添加的路径。 */
   workspaces: string[];
+  /** 置顶的项目工作区目录路径列表。 */
+  pinnedProjects?: string[];
+  /** 按项目工作区路径保存的侧栏自定义展示别名。 */
+  projectNames?: Record<string, string>;
+  /** 仅从左侧项目列表移除关联的工作区路径，不删除本地文件。 */
+  hiddenProjects?: string[];
   /** 最近使用的项目，仅从已知目录中恢复，不能据此授予访问权限。 */
   recentProject?: string;
   /** 上次手动点选的模型身份；新会话从当前目录解析模型摘要。 */
@@ -149,6 +155,8 @@ export interface Desktop {
     /** 不激活对话，由内核发现、修改或生成需要复核的定义。 */
     agentSettings(cwd: string, change: AgentSettingsChange, scope?: Pick<ProviderScope, 'tabId' | 'sessionPath'>): Promise<AgentSettingsResult>;
     /** 原生目录选择器。 */ pickDirectory(): Promise<string | null>;
+    /** 在系统访达或文件管理器中定位显示已登记的项目目录。 */ revealDirectory(cwd: string): Promise<void>;
+    /** 从左侧项目列表移除已登记的工作区关联，绝不删除磁盘文件。 */ removeDirectory(cwd: string): Promise<void>;
     /** 查询本机仓库，普通目录返回空。 */ repository(cwd: string): Promise<Repository | null>;
     /** 只读查询工作区实时 Git 差异摘要（不启动内核、不改写仓库）。 */
     gitDiffSummary(scope: ProviderScope, mode: GitDiffScope, baseRef?: string): Promise<GitReviewSummary>;
@@ -168,7 +176,7 @@ export interface Desktop {
   /** 本机偏好。 */
   prefs: {
     /** 读取已保存偏好。 */ get(): Promise<Preferences>;
-    /** 工作区仅由原生选择器追加。 */ update(patch: Partial<Omit<Preferences, 'workspaces'>>): Promise<void>;
+    /** 工作区与隐藏列表由具名工作区操作维护。 */ update(patch: Partial<Omit<Preferences, 'workspaces' | 'hiddenProjects'>>): Promise<void>;
   };
   /** 具名会话操作，不暴露任意命令通道。 */
   host: {

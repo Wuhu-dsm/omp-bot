@@ -33,7 +33,7 @@ async function start() {
   const win = new BrowserWindow({
     title: appName, width: 1392, height: 900, minWidth: 320, minHeight: 420,
     icon: mac ? undefined : appIcon,
-    frame: false, show: false, focusable: !hidden, skipTaskbar: hidden, backgroundColor: '#070708',
+    frame: false, fullscreenable: true, show: false, focusable: !hidden, skipTaskbar: hidden, backgroundColor: '#070708',
     webPreferences: {
       // 仅隐藏原生窗口时 Chromium 仍会降到每秒一帧，离屏渲染才能正常采集过渡与流式状态。
       offscreen: hidden, backgroundThrottling: !hidden,

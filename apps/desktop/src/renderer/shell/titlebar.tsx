@@ -36,6 +36,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
   const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
   const target = chat ?? fallback;
   const [maximized, setMaximized] = useState(false);
+  const maximizeLabel = isMac ? (maximized ? '退出全屏' : '进入全屏') : (maximized ? '还原窗口' : '最大化');
 
   useEffect(() => {
     // 先接收状态推送，避免首个异步查询覆盖刚刚发生的最大化。
@@ -111,7 +112,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
         <button type="button" className="win-ctl-btn" title="最小化" aria-label="最小化" onClick={() => void native.minimize()}>
           <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><line x1="1.5" y1="6" x2="10.5" y2="6" /></svg>
         </button>
-        <button type="button" className="win-ctl-btn" title={maximized ? '还原窗口' : '最大化'} aria-label={maximized ? '还原窗口' : '最大化'} onClick={() => void native.toggleMaximize()}>
+        <button type="button" className="win-ctl-btn" title={maximizeLabel} aria-label={maximizeLabel} onClick={() => void native.toggleMaximize()}>
           <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.15" aria-hidden="true">
             {maximized ? <><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" /><path d="M3.8 3.5V2.4c0-.4.3-.7.7-.7h5.1c.4 0 .7.3.7.7v5.1c0 .4-.3.7-.7.7H8.5" /></> : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8" />}
           </svg>

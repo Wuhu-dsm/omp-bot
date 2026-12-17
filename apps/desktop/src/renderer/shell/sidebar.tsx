@@ -1,10 +1,14 @@
-/** 侧栏按真实项目分组，置顶会话不重复出现。 */
-import { ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react';
+/** 侧栏按真实项目分组，置顶会话不重复出现；项目支持置顶、重命名、访达定位与安全移除。 */
+import { ChevronDown, ChevronRight, Folder, FolderPlus, Pin, Plus } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { noProject, type Chat, type Project } from '../model';
+import { displayProjectName, orderProjects } from '../project-actions';
 import { useWorkbench } from '../store';
 import { owningProjectCwd } from '../worktree-actions';
+import { ProjectMenu } from './project-menu';
+import { ProjectSettingsDialog } from './project-settings-dialog';
+import { RemoveProjectDialog } from './remove-project-dialog';
 import { awaiting, SessionRow } from './session-row';
 
 interface SidebarProps {
@@ -30,32 +34,66 @@ interface SidebarProps {
 
 interface SidebarGroup {
   /** 项目描述。 */ project: Project;
-  /** 组内会话 ID 顺序。 */ ids: string[];
+  /** 组内未置顶会话 ID 顺序。 */ ids: string[];
+  /** 归属该项目的全部会话数（含置顶会话）。 */ totalCount: number;
   /** 是否存在待处理请求。 */ pending: boolean;
   /** 是否存在未读消息。 */ unread: boolean;
 }
 
-function groups(projects: Project[], chats: Chat[], worktreeParents: Readonly<Record<string, string>>) {
+function groups(
+  projects: Project[],
+  chats: Chat[],
+  worktreeParents: Readonly<Record<string, string>>,
+  pinnedProjects?: readonly string[],
+  hiddenProjects?: readonly string[],
+  projectNames?: Readonly<Record<string, string>>,
+) {
+  const hidden = new Set(hiddenProjects ?? []);
+  const ordered = orderProjects(
+    projects.filter(item => item.cwd && !hidden.has(item.cwd)),
+    pinnedProjects,
+  );
   const byProject = new Map<string, SidebarGroup>(
-    projects.map(project => [project.cwd, { project, ids: [], pending: false, unread: false }]),
+    ordered.map(project => [
+      project.cwd,
+      {
+        project: { cwd: project.cwd, name: displayProjectName(project.cwd, projectNames) },
+        ids: [],
+        totalCount: 0,
+        pending: false,
+        unread: false,
+      },
+    ]),
   );
   const pinned: string[] = [];
   const temporary: { ids: string[]; pending: boolean; unread: boolean } = { ids: [], pending: false, unread: false };
   for (const chat of chats) {
+    const ownerCwd = owningProjectCwd(chat.cwd, worktreeParents, chat.projectCwd);
+    if (ownerCwd && hidden.has(ownerCwd)) continue;
     if (chat.pinned) {
       pinned.push(chat.id);
+      if (ownerCwd) {
+        const group = byProject.get(ownerCwd);
+        if (group) group.totalCount += 1;
+      }
       continue;
     }
-    const ownerCwd = owningProjectCwd(chat.cwd, worktreeParents, chat.projectCwd);
     let target: { ids: string[]; pending: boolean; unread: boolean };
     if (!ownerCwd) {
       target = temporary;
     } else {
       let group = byProject.get(ownerCwd);
       if (!group) {
-        group = { project: { cwd: ownerCwd, name: ownerCwd.split(/[\\/]/).at(-1) || ownerCwd }, ids: [], pending: false, unread: false };
+        group = {
+          project: { cwd: ownerCwd, name: displayProjectName(ownerCwd, projectNames) },
+          ids: [],
+          totalCount: 0,
+          pending: false,
+          unread: false,
+        };
         byProject.set(ownerCwd, group);
       }
+      group.totalCount += 1;
       target = group;
     }
     target.ids.push(chat.id);
@@ -79,14 +117,26 @@ function sidebarLayoutKey(chats: Chat[], worktreeParents: Readonly<Record<string
 /** 分组折叠不改变会话或项目，状态灯可在后台安静更新。 */
 export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverLayer, menuLayer, menu, setMenu }: SidebarProps) {
   const projects = useWorkbench(s => s.projects);
+  const pinnedProjects = useWorkbench(s => s.prefs.pinnedProjects);
+  const hiddenProjects = useWorkbench(s => s.prefs.hiddenProjects);
+  const projectNames = useWorkbench(s => s.prefs.projectNames);
+  const togglePinProject = useWorkbench(s => s.togglePinProject);
+  const renameProject = useWorkbench(s => s.renameProject);
+  const revealProject = useWorkbench(s => s.revealProject);
+  const removeProject = useWorkbench(s => s.removeProject);
   const worktreeParents = useWorkbench(s => s.worktreeParents);
   const layoutKey = useWorkbench(s => sidebarLayoutKey(s.chats, s.worktreeParents));
   const modal = useWorkbench(s => s.modal);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const [projectMenu, setProjectMenu] = useState<string>();
+  const [settingsCwd, setSettingsCwd] = useState<string>();
+  const [removingProject, setRemovingProject] = useState<Project>();
   const [now, setNow] = useState(Date.now);
+
+  const pinnedSet = useMemo(() => new Set(pinnedProjects ?? []), [pinnedProjects]);
   const { pinned, byProject, temporary } = useMemo(
-    () => groups(projects, useWorkbench.getState().chats, worktreeParents),
-    [projects, worktreeParents, layoutKey],
+    () => groups(projects, useWorkbench.getState().chats, worktreeParents, pinnedProjects, hiddenProjects, projectNames),
+    [projects, worktreeParents, layoutKey, pinnedProjects, hiddenProjects, projectNames],
   );
   const active = useWorkbench(s => s.active);
   const interactive = !collapsed && !modal;
@@ -111,6 +161,7 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
 
   function toggle(cwd: string) {
     setMenu(undefined);
+    setProjectMenu(undefined);
     setFolded(previous => {
       const next = new Set(previous);
       if (next.has(cwd)) next.delete(cwd); else next.add(cwd);
@@ -127,23 +178,37 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
   }, [collapsed]);
 
   useEffect(() => {
-    if (!interactive) setMenu(undefined);
+    if (!interactive) {
+      setMenu(undefined);
+      setProjectMenu(undefined);
+    }
   }, [interactive, setMenu]);
 
+  useEffect(() => {
+    if (menu) setProjectMenu(undefined);
+  }, [menu]);
+
   const menuChange = useCallback(
-    (id: string, open: boolean) => setMenu(current => open ? id : current === id ? undefined : current),
+    (id: string, open: boolean) => {
+      if (open) setProjectMenu(undefined);
+      setMenu(current => open ? id : current === id ? undefined : current);
+    },
     [setMenu],
   );
   const handleGo = useCallback((id: string, keyboard: boolean) => {
     setMenu(undefined);
+    setProjectMenu(undefined);
     go(id, keyboard);
   }, [setMenu, go]);
-  const hasMenu = Boolean(menu);
+
+  const hasMenu = Boolean(menu || projectMenu);
   const row = (id: string) => <SessionRow key={id} id={id} now={now} interactive={interactive}
     menuOpen={interactive && menu === id} hasMenu={hasMenu} menuChange={menuChange} go={handleGo}
     hoverLayer={hoverLayer} menuLayer={menuLayer} />;
 
-  return <aside className="sidebar m2-sidebar" id="sidebar" aria-label="项目与会话导航" inert={collapsed}>
+  const settingsGroup = settingsCwd ? byProject.get(settingsCwd) : undefined;
+
+  return <><aside className="sidebar m2-sidebar" id="sidebar" aria-label="项目与会话导航" inert={collapsed}>
     <div className="m2-sidebar-tools">
       <button type="button" className="m2-new-btn" id="newChatBtn" onClick={() => newChat()}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
@@ -152,20 +217,44 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
     </div>
     <div className="sidebar-scroll m2-sidebar-scroll" id="sidebarTree">
       {pinned.length > 0 && <><div className="m2-sec-label">置顶</div>{pinned.map(row)}</>}
-      <div className="m2-sec-label">项目</div>
+      <div className="sidebar-sec-head">
+        <div className="m2-sec-label">项目</div>
+        <button type="button" className="sidebar-sec-action" id="addProjectBtn" aria-label="添加项目" title="添加项目" onClick={addWorkspace}>
+          <FolderPlus size={14} aria-hidden="true" />
+        </button>
+      </div>
       {[...byProject.values()].map(({ project, ids, pending: hasPending, unread: hasUnread }) => {
         const { cwd, name } = project;
         const isFolded = folded.has(cwd);
+        const isPinned = pinnedSet.has(cwd);
         const pending = isFolded && hasPending;
         const unread = isFolded && hasUnread;
+        const menuOpen = interactive && projectMenu === cwd;
         return <div className="m2-proj-group" key={cwd}>
-          <div className="sidebar-group-head">
+          <div className={`sidebar-group-head${menuOpen ? ' menu-open' : ''}`}>
             <button type="button" className="m2-proj-head" data-toggle-ws={cwd} data-pending={pending ? '' : undefined}
-              data-unread={unread ? '' : undefined} aria-expanded={!isFolded} title={cwd} onClick={() => toggle(cwd)}
-              aria-label={`${name}${pending ? '，有请求待处理' : ''}${unread ? '，有未读消息' : ''}`}>
-              <Folder size={14} aria-hidden="true" /><span>{name}</span>
+              data-unread={unread ? '' : undefined} data-project-pinned={isPinned ? '' : undefined}
+              aria-expanded={!isFolded} title={cwd} onClick={() => toggle(cwd)}
+              aria-label={`${name}${isPinned ? '，已置顶' : ''}${pending ? '，有请求待处理' : ''}${unread ? '，有未读消息' : ''}`}>
+              <Folder size={14} aria-hidden="true" />
+              <span className="m2-proj-name">{name}</span>
+              {isPinned && <Pin size={11} className="m2-proj-pin" aria-hidden="true" />}
               {unread && <span className="session-unread" aria-hidden="true" />}
             </button>
+            <ProjectMenu
+              project={project}
+              pinned={isPinned}
+              open={menuOpen}
+              onOpenChange={open => {
+                if (open) setMenu(undefined);
+                setProjectMenu(current => open ? cwd : current === cwd ? undefined : current);
+              }}
+              menuLayer={menuLayer}
+              onTogglePin={() => void togglePinProject(cwd)}
+              onOpenSettings={() => setSettingsCwd(cwd)}
+              onReveal={() => void revealProject(cwd)}
+              onRequestRemove={() => setRemovingProject(project)}
+            />
             <button type="button" className="sidebar-create" aria-label={`在${name}中新建会话`} title={`在 ${cwd} 中新建会话`}
               onClick={() => newChat(project)}><Plus size={15} aria-hidden="true" /></button>
           </div>
@@ -202,5 +291,25 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
         <span>设置</span>
       </button>
     </div>
-  </aside>;
+  </aside>
+  {settingsGroup && <ProjectSettingsDialog
+    open
+    project={settingsGroup.project}
+    customAlias={projectNames?.[settingsGroup.project.cwd]}
+    sessionCount={settingsGroup.totalCount}
+    pinned={pinnedSet.has(settingsGroup.project.cwd)}
+    onClose={() => setSettingsCwd(undefined)}
+    onSave={alias => renameProject(settingsGroup.project.cwd, alias)}
+  />}
+  {removingProject && <RemoveProjectDialog
+    open
+    name={removingProject.name}
+    cwd={removingProject.cwd}
+    onCancel={() => setRemovingProject(undefined)}
+    onConfirm={async () => {
+      const ok = await removeProject(removingProject.cwd);
+      if (ok) setRemovingProject(undefined);
+      return ok;
+    }}
+  />}</>;
 });

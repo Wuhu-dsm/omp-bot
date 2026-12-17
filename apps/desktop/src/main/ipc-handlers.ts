@@ -1,9 +1,9 @@
 /** 只有主窗口的主帧可调用已注册操作。路径权限来自目录选择器、当前目录和宿主索引。 */
-import { app, clipboard, dialog, ipcMain, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { HostError, type HostControlFacade } from '@omp-bot/host-core';
-import type { Desktop, Preferences, Registration } from '../shared/desktop';
+import type { Desktop, Registration } from '../shared/desktop';
 import { worktreeBridge } from './worktree-bridge';
 import { runWorktree } from './worktree-worker';
 import { createProviders } from './providers';
@@ -11,9 +11,9 @@ import { fetchProviderModels, listProviders, removeProvider, saveProvider } from
 import { createInputs } from './inputs';
 import { runAgentSettings } from './agent-settings';
 import { deleteSessionFile } from './delete-session';
-import { openPreferences } from './preferences';
+import { openPreferences, sanitizePreferencesPatch } from './preferences';
 import { PreviewImages } from './preview-images';
-import { isComputerPreferences, recordReferences, type ProviderScope } from '@omp-bot/protocol';
+import { recordReferences, type ProviderScope } from '@omp-bot/protocol';
 import { openInBrowser } from './file-browser';
 import { PreviewFiles } from './preview-files';
 import { installPages } from './preview-pages';
@@ -21,6 +21,8 @@ import { sampleResources } from './resources';
 import { readGitFileDiff, readGitReviewSummary } from './git-review';
 import { createSessionNotices } from './session-notices';
 import { createUsageStats } from './usage-stats';
+import { createWindowMaximizeControls } from './window-controls';
+import { createWorkspaceDirectoryActions, recordPickedDirectory } from './workspace-directory-actions';
 import type { WindowLifecycle } from './window-lifecycle';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
@@ -103,13 +105,17 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     run: (cwd, request) => runWorktree(win, workerExecutable, agentDir, cwd, request),
   });
   const preparing = new Set<string>();
+  const maximizeControls = createWindowMaximizeControls(win);
+  const directoryActions = createWorkspaceDirectoryActions({
+    checkedDirectory, prefs, showItemInFolder: target => shell.showItemInFolder(target),
+  });
   const actions: Handlers = {
     providers: providers.actions,
     input: inputs.actions,
     window: {
       minimize: async () => win.minimize(),
-      toggleMaximize: async () => win.isMaximized() ? win.unmaximize() : win.maximize(),
-      close: async () => win.close(), isMaximized: async () => win.isMaximized(),
+      toggleMaximize: async () => maximizeControls.toggleMaximize(),
+      close: async () => win.close(), isMaximized: async () => maximizeControls.isMaximized(),
       isForeground: async () => lifecycle.isForeground(),
       setSessionNotice: async (id, kind) => notices.set(id, kind),
       copyText: async text => {
@@ -120,28 +126,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     prefs: {
       get: async () => prefs.current,
       update: async patch => {
-        const clean: Partial<Preferences> = {};
-        if (patch.recentProject) clean.recentProject = checkedDirectory(patch.recentProject);
-        if (Array.isArray(patch.unread) && patch.unread.every(path => typeof path === 'string')) {
-          clean.unread = [...new Set(patch.unread)];
-        }
-        const hidden = patch.hiddenUsageProviders;
-        if (Array.isArray(hidden) && hidden.every(id => typeof id === 'string')) {
-          clean.hiddenUsageProviders = [...new Set(hidden)];
-        }
-        const { defaultModel } = patch;
-        if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
-          clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
-        }
-        if (typeof patch.hideTodayToken === 'boolean') clean.hideTodayToken = patch.hideTodayToken;
-        for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
-          if (key in patch) Object.assign(clean, { [key]: patch[key] });
-        }
-        if (patch.computer !== undefined) {
-          if (!isComputerPreferences(patch.computer)) throw new Error('电脑操作设置无效');
-          const { enabled, takeover } = patch.computer;
-          clean.computer = { enabled, takeover };
-        }
+        const clean = sanitizePreferencesPatch(patch, checkedDirectory);
         prefs.save(clean);
         if (clean.computer) await host.setComputer(clean.computer);
       },
@@ -154,10 +139,10 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         const result = await dialog.showOpenDialog(win, { title: '添加工作区', properties: ['openDirectory'] });
         if (result.canceled) return null;
         const cwd = resolve(result.filePaths[0]);
-        directories.add(cwd);
-        if (!prefs.current.workspaces.includes(cwd)) prefs.save({ workspaces: [cwd, ...prefs.current.workspaces] });
+        recordPickedDirectory(cwd, directories, prefs);
         return cwd;
       },
+      ...directoryActions,
       ...worktrees.actions,
       gitDiffSummary: async (scope, mode, baseRef) => readGitReviewSummary(await resolveWorkspace(scope), mode, baseRef),
       gitFileDiff: async (scope, path, mode, baseRef, oldPath) =>
@@ -355,8 +340,6 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       } else ipcMain.handle(channel, handle);
     }
   }
-  win.on('maximize', () => win.webContents.send('window:maximized', true));
-  win.on('unmaximize', () => win.webContents.send('window:maximized', false));
   const onReload = () => {
     pages.clear();
     files.clear();
@@ -387,6 +370,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     if (!win.webContents.isDestroyed()) win.webContents.send('host:event', event);
   });
   return () => {
+    maximizeControls.dispose();
     win.webContents.off('did-start-loading', onReload);
     unsubscribe();
     notices.dispose();

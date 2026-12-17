@@ -9,6 +9,7 @@ import { bindBranchActions } from './runtime/branch';
 import { bindPlanActions } from './runtime/plan';
 import { bindSubmit } from './runtime/submit';
 import { WorkspaceModels } from './provider-scope';
+import { bindProjectActions, displayProjectName, orderProjects } from './project-actions';
 import { owningProjectCwd, partitionBootWorkspaces, resolveTargetProject, worktreeActions } from './worktree-actions';
 import { isViewing } from './runtime/attention';
 import { historyTurns } from './runtime/reduce';
@@ -24,8 +25,8 @@ export function setWorkbenchForTest(state: Workbench) {
   useWorkbench = create<Workbench>()(() => state);
 }
 
-function project(cwd: string): Project {
-  return cwd ? { cwd, name: cwd.split(/[\\/]/).at(-1) || cwd } : noProject;
+function makeProject(cwd: string, projectNames?: Readonly<Record<string, string>>): Project {
+  return cwd ? { cwd, name: displayProjectName(cwd, projectNames) } : noProject;
 }
 
 function blank(model?: ModelSummary): Draft {
@@ -37,13 +38,18 @@ export async function boot(client: Desktop) {
   const [prefs, current, history] = await Promise.all([
     client.prefs.get(), client.workspace.current(), client.cold.listSessions(),
   ]);
-  const { projects, worktreeParents } = partitionBootWorkspaces(current, prefs.workspaces, history, project);
-  const initial = projects.find(p => p.cwd === (prefs.recentProject && owningProjectCwd(prefs.recentProject, worktreeParents))) ?? projects[0];
+  const bootProject = (cwd: string) => makeProject(cwd, prefs.projectNames);
+  const { projects: rawProjects, worktreeParents } = partitionBootWorkspaces(
+    current, prefs.workspaces, history, bootProject, prefs.hiddenProjects,
+  );
+  const projects = orderProjects(rawProjects, prefs.pinnedProjects);
+  const initial = projects.find(p => p.cwd === (prefs.recentProject && owningProjectCwd(prefs.recentProject, worktreeParents)))
+    ?? projects[0] ?? noProject;
   const catalogs = new WorkspaceModels(() => useWorkbench.getState(), patch => useWorkbench.setState(patch));
   const unread = new Set(prefs.unread);
   const chats: Chat[] = history.filter(s => !prefs.hidden.includes(s.sessionPath)).map(s => {
     const ownerCwd = s.projectCwd && s.projectCwd !== s.cwd ? s.projectCwd : undefined;
-    return { cwd: s.cwd, name: project(ownerCwd ?? s.cwd).name, ...(ownerCwd && { projectCwd: ownerCwd }),
+    return { cwd: s.cwd, name: bootProject(ownerCwd ?? s.cwd).name, ...(ownerCwd && { projectCwd: ownerCwd }),
       id: s.sessionPath, path: s.sessionPath, title: prefs.titles[s.sessionPath] || s.title,
       pinned: prefs.pinned.includes(s.sessionPath), unread: unread.has(s.sessionPath), updated: s.updatedAtMs,
       requests: [], queue: [], running: false, paused: false, draft: blank() };
@@ -78,7 +84,7 @@ export async function boot(client: Desktop) {
       void save(changes);
     }
     let saving = 0;
-    async function save(patch: Partial<Omit<Preferences, 'workspaces'>>) {
+    async function save(patch: Partial<Omit<Preferences, 'workspaces' | 'hiddenProjects'>>) {
       // 涉及电脑控制时只展示宿主已经确认的偏好，不能先把界面变成“已关闭”。
       if (patch.computer) {
         try {
@@ -105,6 +111,7 @@ export async function boot(client: Desktop) {
       if (pendingTitles.has(id) || (chat.path && get().prefs.titles[chat.path])) return;
       change(id, { title });
     });
+    const project = (cwd: string) => makeProject(cwd, get().prefs.projectNames);
     // 只暂存未发送的内容，不创建空会话，也不把附件带到另一个入口。
     const drafts = new Map<string, Draft>();
     const trees = worktreeActions({ get, set, change, client, drafts, project });
@@ -118,9 +125,10 @@ export async function boot(client: Desktop) {
     }
     async function select(target: Project, welcome: Draft) {
       const state = get();
-      const { ownerCwd, projects, worktreeParents } = resolveTargetProject(target, state, project);
+      const { ownerCwd, projects: nextProjects, worktreeParents } = resolveTargetProject(target, state, project);
+      const ordered = orderProjects(nextProjects, state.prefs.pinnedProjects);
       drafts.delete(target.cwd);
-      set({ project: target, welcome: { ...welcome, model: state.welcome.model }, repo: null, worktree: undefined, projects, worktreeParents });
+      set({ project: target, welcome: { ...welcome, model: state.welcome.model }, repo: null, worktree: undefined, projects: ordered, worktreeParents });
       if (!target.cwd) return;
       remember(ownerCwd);
       try {
@@ -130,19 +138,14 @@ export async function boot(client: Desktop) {
         if (get().project === target) message.error('无法读取该目录的分支与工作树');
       }
     }
+    const projectActions = bindProjectActions({ client, get, set, save, select, drafts, blank });
     return {
-      ...trees.actions, client, prefs, chats, projects, worktreeParents, project: initial, repo: null, foreground: false,
+      ...trees.actions, ...projectActions, client, prefs, chats, projects, worktreeParents, project: initial, repo: null, foreground: false,
       welcome: blank(), models: [], magicKeywords: [], collapsed: narrow.matches, overviewOpen: true,
-      async pickDirectory(mode) {
-        const cwd = await client.workspace.pickDirectory();
-        if (!cwd) return;
-        if (mode === 'new') get().newChat(project(cwd));
-        else get().choose(project(cwd));
-      },
       newChat(target) {
         const state = get();
         if (state.worktreeBusy) return;
-        const next = target ?? state.projects.find(p => p.cwd === state.prefs.recentProject) ?? projects[0];
+        const next = target ?? state.projects.find(p => p.cwd === state.prefs.recentProject) ?? state.projects[0] ?? noProject;
         state.open();
         if (next.cwd === state.project.cwd) {
           remember(next.cwd);

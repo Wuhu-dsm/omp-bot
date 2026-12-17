@@ -214,6 +214,10 @@ export interface Workbench {
   /** 弹窗状态。 */ modal?: 'search' | Setting;
   /** 只读预览。 */ preview?: Preview;
   /** 从侧栏添加项目，或为当前草稿改选本机目录。 */ pickDirectory(mode: 'new' | 'retarget'): Promise<void>;
+  /** 切换指定项目在侧栏的置顶状态。 */ togglePinProject(cwd: string): Promise<void>;
+  /** 修改或恢复指定项目在侧栏的展示别名。 */ renameProject(cwd: string, alias: string): Promise<void>;
+  /** 在系统访达或文件管理器中显示项目目录。 */ revealProject(cwd: string): Promise<void>;
+  /** 从侧栏项目列表移除工作区关联（不删除磁盘文件），并安全切换选中项目。 */ removeProject(cwd: string): Promise<boolean>;
   /** 打开指定目标的草稿；省略目标时沿用最近项目。 */ newChat(target?: Project): void;
   /** 在输入器中主动改选当前草稿的目标。 */ choose(project: Project): void;
   /** 进入冷历史、已开会话或欢迎页。 */ open(id?: string): void;

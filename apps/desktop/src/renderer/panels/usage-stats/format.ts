@@ -99,5 +99,6 @@ export function useTodaySummary(): UsageTodaySummary | null {
       };
     },
     () => todaySummary,
+    () => todaySummary,
   );
 }

@@ -41,6 +41,9 @@ export function openPreferences(path: string) {
     sendKey: raw.sendKey === 'ctrl_enter' ? 'ctrl_enter' : 'enter',
     mode: raw.mode === 'followUp' ? 'followUp' : 'steer',
     workspaces: stringArray(raw.workspaces),
+    pinnedProjects: stringArray(raw.pinnedProjects),
+    projectNames: stringRecord(raw.projectNames),
+    hiddenProjects: stringArray(raw.hiddenProjects),
     titles: stringRecord(raw.titles),
     pinned: stringArray(raw.pinned),
     hidden: stringArray(raw.hidden),
@@ -59,4 +62,46 @@ export function openPreferences(path: string) {
     Object.assign(current, patch);
   }
   return { current, save };
+}
+
+/** 校验并清洗渲染进程提交的偏好更新补丁，拒绝未登记目录和非法字段。 */
+export function sanitizePreferencesPatch(
+  patch: Partial<Preferences>,
+  checkedDirectory: (cwd: string) => string,
+): Partial<Preferences> {
+  const clean: Partial<Preferences> = {};
+  if (patch.recentProject) clean.recentProject = checkedDirectory(patch.recentProject);
+  if (Array.isArray(patch.unread) && patch.unread.every(item => typeof item === 'string')) {
+    clean.unread = [...new Set(patch.unread)];
+  }
+  const hidden = patch.hiddenUsageProviders;
+  if (Array.isArray(hidden) && hidden.every(id => typeof id === 'string')) {
+    clean.hiddenUsageProviders = [...new Set(hidden)];
+  }
+  const { defaultModel } = patch;
+  if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
+    clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
+  }
+  if (typeof patch.hideTodayToken === 'boolean') clean.hideTodayToken = patch.hideTodayToken;
+  for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
+    if (key in patch) Object.assign(clean, { [key]: patch[key] });
+  }
+  if (Array.isArray(patch.pinnedProjects) && patch.pinnedProjects.every(item => typeof item === 'string')) {
+    clean.pinnedProjects = [...new Set(patch.pinnedProjects.map(checkedDirectory))];
+  }
+  if (patch.projectNames && typeof patch.projectNames === 'object' && !Array.isArray(patch.projectNames)) {
+    const names: Record<string, string> = {};
+    for (const [key, value] of Object.entries(patch.projectNames)) {
+      if (typeof value !== 'string') continue;
+      const trimmed = value.trim();
+      if (trimmed) names[checkedDirectory(key)] = trimmed;
+    }
+    clean.projectNames = names;
+  }
+  if (patch.computer !== undefined) {
+    if (!isComputerPreferences(patch.computer)) throw new Error('电脑操作设置无效');
+    const { enabled, takeover } = patch.computer;
+    clean.computer = { enabled, takeover };
+  }
+  return clean;
 }
