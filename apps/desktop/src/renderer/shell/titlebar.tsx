@@ -2,9 +2,27 @@
 import { memo, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
 import { OverviewIcon } from '../overview/icon';
 import { isMac, primaryShortcut } from '../shortcuts';
 import { useWorkbench } from '../store';
+import {
+  AGENT_SHORTCUT_BTN_CLASS,
+  AGENT_SHORTCUTS_CLASS,
+  PI_LOGO_WRAP_CLASS,
+  PI_SHINE_SWEEP_CLASS,
+  SIDEBAR_TOGGLE_BTN_CLASS,
+  TITLEBAR_BASE_CLASS,
+  TITLEBAR_BRAND_BTN_CLASS,
+  TITLEBAR_CENTER_CLASS,
+  TITLEBAR_EXPANDED_CLASS,
+  TITLEBAR_ICON_BTN_CLASS,
+  TITLEBAR_LEFT_CLASS,
+  TITLEBAR_RIGHT_CLASS,
+  WIN_CONTROLS_CLASS,
+  WIN_CTL_BTN_CLASS,
+  WIN_CTL_CLOSE_BTN_CLASS,
+} from './shell.styles';
 
 const closeLabel = isMac ? '隐藏主窗口' : '关闭到系统托盘';
 
@@ -46,10 +64,10 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
     return () => { initial = false; off(); };
   }, [native]);
 
-  return <header className="m2-titlebar" id="titlebar">
-    <div className="m2-titlebar-left">
-      <Tooltip text="返回欢迎页"><button type="button" className="m2-tb-brand" id="brandHomeBtn" aria-label="返回欢迎页" onClick={home}>
-        <span className="pi-logo-wrap" aria-hidden="true">
+  return <header className={cn(TITLEBAR_BASE_CLASS, !collapsed && TITLEBAR_EXPANDED_CLASS)} id="titlebar">
+    <div className={TITLEBAR_LEFT_CLASS}>
+      <Tooltip text="返回欢迎页"><button type="button" className={TITLEBAR_BRAND_BTN_CLASS} id="brandHomeBtn" aria-label="返回欢迎页" onClick={home}>
+        <span className={PI_LOGO_WRAP_CLASS} aria-hidden="true">
           <svg viewBox="0 0 64 64" width="18" height="18" className="pi-svg">
             <defs>
               <linearGradient id="m2PrismGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -60,10 +78,10 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
             <rect x="19" y="39" width="9" height="3" fill="url(#m2PrismGrad)" opacity="0.65" />
             <rect x="19" y="43" width="9" height="2.5" fill="url(#m2PrismGrad)" opacity="0.32" />
           </svg>
-          <span className="pi-shine-sweep" />
+          <span className={PI_SHINE_SWEEP_CLASS} />
         </span>
       </button></Tooltip>
-      <Tooltip text={collapsed ? '展开左侧栏' : '收起左侧栏'} shortcut={primaryShortcut('B')}><button type="button" className="m2-tb-icon" id="sidebarToggleBtn" aria-controls="sidebar" aria-expanded={!collapsed}
+      <Tooltip text={collapsed ? '展开左侧栏' : '收起左侧栏'} shortcut={primaryShortcut('B')}><button type="button" className={SIDEBAR_TOGGLE_BTN_CLASS} id="sidebarToggleBtn" aria-controls="sidebar" aria-expanded={!collapsed}
         aria-label={`${collapsed ? '展开' : '收起'}左侧栏${pending ? '，有后台请求待处理' : ''}${unread ? '，有未读消息' : ''}`}
         data-unread={unread ? '' : undefined} data-pending={pending ? '' : undefined} onClick={toggle}>
         <span id="sidebarToggleIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.35">
@@ -71,18 +89,20 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
           {collapsed ? <line x1="6.5" y1="2.5" x2="6.5" y2="13.5" /> : <path d="M3.8 2.5H6.5V13.5H3.8A1.8 1.8 0 0 1 2 11.7V4.3A1.8 1.8 0 0 1 3.8 2.5Z" fill="currentColor" stroke="none" />}
         </svg></span>
       </button></Tooltip>
-      <Tooltip text="全局搜索会话" shortcut={primaryShortcut('K')}><button type="button" className="m2-tb-icon" id="searchBtn" aria-label="全局搜索会话" onClick={search}>
+      <Tooltip text="全局搜索会话" shortcut={primaryShortcut('K')}><button type="button" className={TITLEBAR_ICON_BTN_CLASS} id="searchBtn" aria-label="全局搜索会话" onClick={search}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <circle cx="7.2" cy="7.2" r="4.6" /><line x1="10.8" y1="10.8" x2="13.8" y2="13.8" />
         </svg>
       </button></Tooltip>
     </div>
-    <div className="m2-titlebar-center" id="headerBreadcrumb" title={target.cwd}>
-      <span>{target.name || '无项目'}</span><span className="m2-crumb-sep">/</span><span className="m2-crumb-title">{chat?.title ?? '新建会话'}</span>
+    <div className={TITLEBAR_CENTER_CLASS} id="headerBreadcrumb" title={target.cwd}>
+      <span className="whitespace-nowrap overflow-hidden text-ellipsis max-[850px]:shrink-0 max-[540px]:hidden">{target.name || '无项目'}</span>
+      <span className="m2-crumb-sep text-ink-faint max-[540px]:hidden">/</span>
+      <span className="m2-crumb-title text-ink font-medium overflow-hidden text-ellipsis whitespace-nowrap">{chat?.title ?? '新建会话'}</span>
     </div>
-    <div className="m2-titlebar-right">
-      <div className="agent-shortcuts">
-        <Tooltip text="模型角色"><button type="button" className="m2-tb-icon" aria-label="模型角色"
+    <div className={TITLEBAR_RIGHT_CLASS}>
+      <div className={AGENT_SHORTCUTS_CLASS}>
+        <Tooltip text="模型角色"><button type="button" className={AGENT_SHORTCUT_BTN_CLASS} aria-label="模型角色"
           aria-haspopup="dialog" onClick={() => configure('models')}>
           <svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.4"
             strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
@@ -90,7 +110,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
             <path d="m2 9 7 4 7-4m-14 3 7 4 7-4" />
           </svg>
         </button></Tooltip>
-        <Tooltip text="子代理设置"><button type="button" className="m2-tb-icon" aria-label="子代理设置"
+        <Tooltip text="子代理设置"><button type="button" className={AGENT_SHORTCUT_BTN_CLASS} aria-label="子代理设置"
           aria-haspopup="dialog" onClick={() => configure('agents')}>
           <svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.35"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -98,26 +118,26 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
             <path d="M7 9v2m4-2v2" strokeWidth="1.9" />
           </svg>
         </button></Tooltip>
-        <Tooltip text={overviewOpen ? '隐藏概览' : '显示概览'}><button type="button" className="m2-tb-icon"
+        <Tooltip text={overviewOpen ? '隐藏概览' : '显示概览'}><button type="button" className={AGENT_SHORTCUT_BTN_CLASS}
           aria-label="切换概览" aria-pressed={overviewOpen} data-overview-toggle onClick={toggleOverview}>
           <OverviewIcon size={16} />
         </button></Tooltip>
       </div>
-      <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className="m2-tb-icon" id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
+      <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className={TITLEBAR_ICON_BTN_CLASS} id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
         <span id="themeIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
           {theme === 'dark' ? <><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" /></> : <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7Z" />}
         </svg></span>
       </button></Tooltip>
-      <div className="m2-win-controls" aria-label="窗口控制">
-        <button type="button" className="win-ctl-btn" title="最小化" aria-label="最小化" onClick={() => void native.minimize()}>
+      <div className={WIN_CONTROLS_CLASS} aria-label="窗口控制">
+        <button type="button" className={WIN_CTL_BTN_CLASS} title="最小化" aria-label="最小化" onClick={() => void native.minimize()}>
           <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><line x1="1.5" y1="6" x2="10.5" y2="6" /></svg>
         </button>
-        <button type="button" className="win-ctl-btn" title={maximizeLabel} aria-label={maximizeLabel} onClick={() => void native.toggleMaximize()}>
+        <button type="button" className={WIN_CTL_BTN_CLASS} title={maximizeLabel} aria-label={maximizeLabel} onClick={() => void native.toggleMaximize()}>
           <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.15" aria-hidden="true">
             {maximized ? <><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" /><path d="M3.8 3.5V2.4c0-.4.3-.7.7-.7h5.1c.4 0 .7.3.7.7v5.1c0 .4-.3.7-.7.7H8.5" /></> : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8" />}
           </svg>
         </button>
-        <button type="button" className="win-ctl-btn close" title={closeLabel} aria-label={closeLabel} onClick={() => void native.close()}>
+        <button type="button" className={WIN_CTL_CLOSE_BTN_CLASS} title={closeLabel} aria-label={closeLabel} onClick={() => void native.close()}>
           <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true"><path d="m2.2 2.2 7.6 7.6m0-7.6-7.6 7.6" /></svg>
         </button>
       </div>

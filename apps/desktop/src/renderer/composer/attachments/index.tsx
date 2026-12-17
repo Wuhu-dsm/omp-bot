@@ -9,7 +9,6 @@ import { useWorkbench } from '../../store';
 import { FolderSelection, ImagePreview, SensitivePaste } from './dialogs';
 import { pastePresentation, replaceSelection, type SelectionEdit } from './layout';
 import { AddAttachments, AttachmentRail, type PasteAsset } from './rail';
-import './attachments.css';
 
 interface AttachmentBindings {
   /** 正文前的附件条和当前附件对话框。 */ row: ReactNode;

@@ -1,3 +1,4 @@
+import 'katex/dist/katex.min.css';
 import { createContext, memo, useContext, type ComponentProps } from 'react';
 import { Streamdown, useIsCodeFenceIncomplete, type ExtraProps, type StreamdownProps } from 'streamdown';
 import { CopyButton } from './copy';
@@ -7,8 +8,15 @@ import { isOfflineDiagram } from './mermaid-policy';
 import { richContent } from './rich-content';
 import { HighlightedText } from './syntax';
 import { FormulaElement } from './visual-zoom';
-import './markdown.css';
-import './visual-content.css';
+import {
+  DIAGRAM_STATUS,
+  MD_IMAGE_ALT,
+  MD_PROSE,
+  MD_SNIPPET,
+  MD_SNIPPET_COPY,
+  MD_SNIPPET_HEAD,
+  MD_TABLE,
+} from './styles';
 
 const Streaming = createContext(false);
 const noRawHtml = { allowDangerousHtml: false };
@@ -30,16 +38,16 @@ function CodeFence({ node, children }: ComponentProps<'pre'> & ExtraProps) {
   const info = code.properties.metastring;
   const incomplete = streaming && incompleteFence;
   const diagram = language.toLowerCase() === 'mermaid';
-  const snippet = <div className="stream-snippet" data-streamdown="code-block" data-language={language || undefined}>
-    <div className="stream-file">
+  const snippet = <div className={MD_SNIPPET} data-streamdown="code-block" data-language={language || undefined}>
+    <div className={MD_SNIPPET_HEAD}>
       <span>{[language, typeof info === 'string' ? info : ''].filter(Boolean).join(' ') || '纯文本'}</span>
-      {!incomplete && <CopyButton label="复制代码" text={() => text} className="stream-copy" kind="code" showLabel />}
+      {!incomplete && <CopyButton label="复制代码" text={() => text} className={MD_SNIPPET_COPY} kind="code" showLabel />}
     </div>
     <pre tabIndex={0} dir="ltr" aria-label="代码"><code>{diagram ? text
       : <HighlightedText text={text} language={language} streaming={incomplete} />}</code></pre>
   </div>;
   if (!diagram || incomplete || node?.properties.dataMdDiagramClosed !== true) return snippet;
-  if (!isOfflineDiagram(text)) return <>{snippet}<span className="desktop-diagram-status" role="status">
+  if (!isOfflineDiagram(text)) return <>{snippet}<span className={DIAGRAM_STATUS} role="status">
     图表含不支持的配置、交互或资源，已保留源码
   </span></>;
   return <MermaidFigure source={text} fallback={snippet} />;
@@ -49,10 +57,10 @@ const components = {
   pre: CodeFence,
   'md-formula': FormulaElement,
   button: MarkdownFile,
-  img: ({ alt }: ComponentProps<'img'>) => <span className="desktop-md-image">{alt || '图片'}</span>,
+  img: ({ alt }: ComponentProps<'img'>) => <span className={MD_IMAGE_ALT}>{alt || '图片'}</span>,
   a: ({ href, children, title }: ComponentProps<'a'>) => href && /^(https?:\/\/|mailto:)/i.test(href)
     ? <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
-  table: ({ children }: ComponentProps<'table'>) => <div className="stream-table" tabIndex={0} role="region" aria-label="表格"><table>{children}</table></div>,
+  table: ({ children }: ComponentProps<'table'>) => <div className={MD_TABLE} tabIndex={0} role="region" aria-label="表格"><table>{children}</table></div>,
 } as StreamdownProps['components'];
 
 interface MarkdownProps {
@@ -63,7 +71,7 @@ interface MarkdownProps {
 
 /** 渲染离线正文；禁止原始 HTML，只保留 Markdown 图片的替代文字。 */
 export const MarkdownBody = memo(function MarkdownBody({ text, streaming = false, live = false }: MarkdownProps) {
-  return <article className="stream-prose desktop-markdown" data-streaming={streaming ? 'true' : undefined}>
+  return <article className={MD_PROSE} data-streaming={streaming ? 'true' : undefined}>
     <Streaming.Provider value={streaming}>
       <Streamdown mode={live || streaming ? 'streaming' : 'static'} isAnimating={streaming}
         parseIncompleteMarkdown={streaming} remend={preserveMathFences} plugins={richContent}

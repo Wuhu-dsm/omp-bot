@@ -3,14 +3,20 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileDiff, Info, Maximize2, Minimize2, X } from 'lucide-react';
 import type { Desktop } from '../../shared/desktop';
 import { Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
 import type { Chat } from '../model';
 import { GitReviewView } from './git-review-view';
 import type { OpenReview } from './open';
 import { fileKey, reviewTarget, sessionReview, type ReviewFile, type ReviewVersion, type SessionReview } from './review-data';
 import { ReviewCountsView, SnapshotReviewView } from './snapshot-review-view';
+import {
+  RV_DRAWER_CLASS, RV_HEADER_CLASS, RV_HEADER_TITLE_CLASS, RV_ICON_BTN_CLASS,
+  RV_MODES_CLASS, RV_MODE_BTN_ACTIVE, RV_MODE_BTN_BASE, RV_MODE_BTN_IDLE,
+  RV_NOTICE_CLASS, RV_RECEIPT_CLASS, RV_RECEIPT_SMALL_CLASS, RV_SUMMARY_CLASS,
+  RV_SUMMARY_LABEL_CLASS, RV_SUMMARY_SMALL_CLASS,
+} from './styles';
 import { turnReview } from './turn-diff-adapter';
 import { useGitReview, type GitReviewController } from './use-git-review';
-import './review.css';
 
 /** 审阅抽屉的四种只读视图模式。 */
 export type ReviewMode = 'uncommitted' | 'branch' | 'turn' | 'session';
@@ -182,20 +188,20 @@ export function ReviewSummary({ panel }: Props) {
   if (panel.git.isRepo && panel.git.summary) {
     const { files, totals, scope, baseRef } = panel.git.summary;
     const tag = scope === 'branch' && baseRef ? `对比 ${baseRef} · ${files.length} 个文件` : `${files.length} 个文件`;
-    return <button type="button" className="rv-summary" data-review-summary="" data-review-source="git"
+    return <button type="button" className={RV_SUMMARY_CLASS} data-review-summary="" data-review-source="git"
       aria-expanded={panel.open} onClick={event => panel.show(event.currentTarget)}>
       <FileDiff size={16} aria-hidden="true" />
-      <span className="rv-summary-label">改动审阅</span>
-      <small title="当前工作区实时 Git 改动文件数（只读）">{tag}</small>
+      <span className={RV_SUMMARY_LABEL_CLASS}>改动审阅</span>
+      <small className={RV_SUMMARY_SMALL_CLASS} title="当前工作区实时 Git 改动文件数（只读）">{tag}</small>
       <ReviewCountsView values={totals} />
       <ChevronRight size={14} aria-hidden="true" />
     </button>;
   }
-  return <button type="button" className="rv-summary" data-review-summary="" data-review-source="session"
+  return <button type="button" className={RV_SUMMARY_CLASS} data-review-summary="" data-review-source="session"
     aria-expanded={panel.open} onClick={event => panel.show(event.currentTarget)}>
     <FileDiff size={16} aria-hidden="true" />
-    <span className="rv-summary-label">改动审阅</span>
-    <small title={panel.verified ? '留有历史快照的文件数' : '写入调用没有留存可核对的快照'}>{sessionLabel(panel)}</small>
+    <span className={RV_SUMMARY_LABEL_CLASS}>改动审阅</span>
+    <small className={RV_SUMMARY_SMALL_CLASS} title={panel.verified ? '留有历史快照的文件数' : '写入调用没有留存可核对的快照'}>{sessionLabel(panel)}</small>
     {panel.totals && <ReviewCountsView values={panel.totals} />}
     <ChevronRight size={14} aria-hidden="true" />
   </button>;
@@ -220,10 +226,14 @@ function ModeTabs({ panel }: Props) {
     tabs.push({ mode: 'session', label: '会话快照' });
   }
   if (tabs.length <= 1) return null;
-  return <div className="rv-modes" role="tablist" aria-label="审阅范围">
-    {tabs.map(tab => <button key={tab.mode} type="button" role="tab" data-review-mode={tab.mode}
-      aria-selected={panel.mode === tab.mode} disabled={tab.disabled} title={tab.title}
-      onClick={() => panel.setMode(tab.mode)}>{tab.label}</button>)}
+  return <div className={RV_MODES_CLASS} role="tablist" aria-label="审阅范围">
+    {tabs.map(tab => {
+      const selected = panel.mode === tab.mode;
+      return <button key={tab.mode} type="button" role="tab" data-review-mode={tab.mode}
+        className={cn(RV_MODE_BTN_BASE, selected ? RV_MODE_BTN_ACTIVE : RV_MODE_BTN_IDLE)}
+        aria-selected={selected} disabled={tab.disabled} title={tab.title}
+        onClick={() => panel.setMode(tab.mode)}>{tab.label}</button>;
+    })}
   </div>;
 }
 
@@ -241,7 +251,7 @@ function DrawerView({ panel }: Props) {
   const isTurn = panel.mode === 'turn';
   const activeSnapshotData = isTurn ? panel.turnData : panel;
 
-  return <aside className="sa-workspace-drawer rv-drawer desktop-file-preview" aria-label="改动审阅"
+  return <aside className={RV_DRAWER_CLASS} aria-label="改动审阅"
     data-review-drawer="" data-review-active-mode={panel.mode} data-expanded={expanded ? 'true' : undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -250,17 +260,17 @@ function DrawerView({ panel }: Props) {
       if (expanded) resize(false);
       else panel.close();
     }}>
-    <header className="rv-header">
+    <header className={RV_HEADER_CLASS}>
       <FileDiff size={17} aria-hidden="true" />
-      <h2 ref={heading} tabIndex={-1}>改动审阅</h2>
+      <h2 ref={heading} className={RV_HEADER_TITLE_CLASS} tabIndex={-1}>改动审阅</h2>
       <Tooltip text={expanded ? '还原审阅' : '放大审阅'}>
-        <button type="button" className="rv-icon" data-review-expand=""
+        <button type="button" className={RV_ICON_BTN_CLASS} data-review-expand=""
           aria-label={expanded ? '还原审阅' : '放大审阅'} aria-pressed={expanded} onClick={() => resize(!expanded)}>
           {expanded ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
         </button>
       </Tooltip>
       <Tooltip text="收起审阅" shortcut="Esc">
-        <button type="button" className="rv-icon" data-review-close="" aria-label="收起审阅" onClick={panel.close}>
+        <button type="button" className={RV_ICON_BTN_CLASS} data-review-close="" aria-label="收起审阅" onClick={panel.close}>
           <X size={16} aria-hidden="true" />
         </button>
       </Tooltip>
@@ -272,10 +282,10 @@ function DrawerView({ panel }: Props) {
       <GitReviewView git={panel.git} />
     ) : isTurn && activeSnapshotData ? (
       <>
-        <div className="rv-receipt">
+        <div className={RV_RECEIPT_CLASS}>
           <span>本轮 {activeSnapshotData.files.length} 个文件</span>
           {activeSnapshotData.totals && <ReviewCountsView values={activeSnapshotData.totals} />}
-          <small title={activeSnapshotData.partial ? '部分文件为二进制、过大、已脱敏或含外部改写' : '仅包含本轮主代理与子代理产生的改动'}>
+          <small className={RV_RECEIPT_SMALL_CLASS} title={activeSnapshotData.partial ? '部分文件为二进制、过大、已脱敏或含外部改写' : '仅包含本轮主代理与子代理产生的改动'}>
             本轮全树改动 · 只读
           </small>
         </div>
@@ -285,14 +295,14 @@ function DrawerView({ panel }: Props) {
       </>
     ) : (
       <>
-        {(panel.files.length > 0 || panel.unlocated > 0) && <div className="rv-receipt">
+        {(panel.files.length > 0 || panel.unlocated > 0) && <div className={RV_RECEIPT_CLASS}>
           <span>{sessionLabel(panel)}</span>
           {panel.totals && <ReviewCountsView values={panel.totals} />}
-          <small title={panel.partial ? '部分版本未留存或不连续，段间变化不计入' : '以会话留存的历史快照为准'}>
+          <small className={RV_RECEIPT_SMALL_CLASS} title={panel.partial ? '部分版本未留存或不连续，段间变化不计入' : '以会话留存的历史快照为准'}>
             仅统计可核验的改动 · 只读
           </small>
         </div>}
-        {panel.unlocated > 0 && <p className="rv-notice">
+        {panel.unlocated > 0 && <p className={RV_NOTICE_CLASS}>
           <Info size={14} aria-hidden="true" />有 {panel.unlocated} 次调用未保留可核对的文件路径。
         </p>}
         <SnapshotReviewView data={panel} scopeTitle="会话文件"

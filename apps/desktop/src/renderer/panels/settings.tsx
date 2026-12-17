@@ -3,6 +3,7 @@ import { ArrowUp, Check, ChevronRight, CircleAlert, Folder, Pi, Search, X } from
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { DEFAULT_BACKGROUND_THEME } from '../../shared/desktop';
+import { cn } from '../lib/cn';
 import type { Preferences, Setting } from '../model';
 import { useWorkbench } from '../store';
 import { BackgroundPicker } from './background-picker';
@@ -11,26 +12,93 @@ import { ProviderSettings } from './provider-settings';
 import type { ProviderSettingsHandle } from './provider-directory';
 import { bindings, findSettings, preferences, settingsDestination, settingsPages } from './settings-catalog';
 import type { PreferenceKey, SettingsGroup, SettingsPage } from './settings-catalog';
+import {
+  SETTINGS_BINDING_CLASS,
+  SETTINGS_BRAND_CLASS,
+  SETTINGS_CAPTION_CLASS,
+  SETTINGS_CARD_CLASS,
+  SETTINGS_CATEGORIES_CLASS,
+  SETTINGS_CATEGORIES_HEADING_CLASS,
+  SETTINGS_CATEGORY_BTN_CLASS,
+  SETTINGS_CHOICE_INPUT_CLASS,
+  SETTINGS_CLOSE_CLASS,
+  SETTINGS_CONTENT_CLASS,
+  SETTINGS_DEMO_BUBBLE_CLASS,
+  SETTINGS_DEMO_CHAT_CLASS,
+  SETTINGS_DEMO_CLASS,
+  SETTINGS_DEMO_INPUT_CLASS,
+  SETTINGS_DEMO_NAV_ACTIVE_CLASS,
+  SETTINGS_DEMO_NAV_BRAND_CLASS,
+  SETTINGS_DEMO_NAV_CLASS,
+  SETTINGS_DEMO_NAV_DOT_CLASS,
+  SETTINGS_DEMO_NAV_ITEM_CLASS,
+  SETTINGS_DEMO_NAV_LABEL_CLASS,
+  SETTINGS_DEMO_SEND_ICON_CLASS,
+  SETTINGS_GROUP_CLASS,
+  SETTINGS_GROUP_HEADING_CLASS,
+  SETTINGS_ITEMS_CLASS,
+  SETTINGS_KBD_CLASS,
+  SETTINGS_KEYS_CLASS,
+  SETTINGS_LINK_CLASS,
+  SETTINGS_MAIN_CLASS,
+  SETTINGS_MINI_BAR_CLASS,
+  SETTINGS_MINI_BUBBLE_CLASS,
+  SETTINGS_MINI_CHAT_CLASS,
+  SETTINGS_MINI_CLASS,
+  SETTINGS_MINI_INPUT_CLASS,
+  SETTINGS_MINI_NAV_CLASS,
+  SETTINGS_MINI_SEND_ICON_CLASS,
+  SETTINGS_PANEL_CLASS,
+  SETTINGS_RESET_CLASS,
+  SETTINGS_ROW_CLASS,
+  SETTINGS_ROW_HINT_CLASS,
+  SETTINGS_SCROLL_CLASS,
+  SETTINGS_SEARCH_CLASS,
+  SETTINGS_SEARCH_CLEAR_CLASS,
+  SETTINGS_SEARCH_INPUT_CLASS,
+  SETTINGS_SEGMENTS_CLASS,
+  SETTINGS_SEGMENT_LABEL_CLASS,
+  SETTINGS_SEGMENT_SPAN_CLASS,
+  SETTINGS_SIDEBAR_CLASS,
+  SETTINGS_SUMMARY_CLASS,
+  SETTINGS_THEMES_CLASS,
+  SETTINGS_THEMES_LABEL_CLASS,
+  SETTINGS_TICK_CLASS,
+  SETTINGS_TITLE_CLASS,
+  SETTINGS_WARNING_CLASS,
+} from './settings.styles';
 import { UsageStatsPanel } from './usage-stats';
 
 function Miniature({ theme }: { /** 缩略图独立配色。 */ theme: Preferences['theme'] }) {
-  return <span className="settings-mini" data-theme={theme} aria-hidden="true">
-    <span className="settings-mini-nav"><Pi size={13} /><i /><i /><i /></span>
-    <span className="settings-mini-chat"><b /><i /><i /><span><ArrowUp size={11} /></span></span>
+  return <span className={SETTINGS_MINI_CLASS} data-theme={theme} aria-hidden="true">
+    <span className={SETTINGS_MINI_NAV_CLASS}>
+      <Pi size={13} />
+      <i className={SETTINGS_MINI_BAR_CLASS} />
+      <i className={cn(SETTINGS_MINI_BAR_CLASS, 'w-[77%]')} />
+      <i className={cn(SETTINGS_MINI_BAR_CLASS, 'w-[88%]')} />
+    </span>
+    <span className={SETTINGS_MINI_CHAT_CLASS}>
+      <b className={SETTINGS_MINI_BUBBLE_CLASS} />
+      <i className={cn(SETTINGS_MINI_BAR_CLASS, 'w-[82%]')} />
+      <i className={cn(SETTINGS_MINI_BAR_CLASS, 'w-[56%]')} />
+      <span className={SETTINGS_MINI_INPUT_CLASS}><ArrowUp size={11} className={SETTINGS_MINI_SEND_ICON_CLASS} /></span>
+    </span>
   </span>;
 }
 
 function ThemePreview() {
-  return <div className="settings-demo" role="img" tabIndex={-1} aria-label="当前主题下的侧栏和对话示意">
-    <div className="settings-demo-nav" aria-hidden="true">
-      <span><Pi size={16} />omp-bot</span>
-      <small>置顶</small><span><i />工作台主题</span>
-      <small>项目</small><span><Folder size={14} />工作区</span>
+  return <div className={SETTINGS_DEMO_CLASS} role="img" tabIndex={-1} aria-label="当前主题下的侧栏和对话示意">
+    <div className={SETTINGS_DEMO_NAV_CLASS} aria-hidden="true">
+      <span className={SETTINGS_DEMO_NAV_BRAND_CLASS}><Pi size={16} />omp-bot</span>
+      <small className={SETTINGS_DEMO_NAV_LABEL_CLASS}>置顶</small>
+      <span className={SETTINGS_DEMO_NAV_ACTIVE_CLASS}><i className={SETTINGS_DEMO_NAV_DOT_CLASS} />工作台主题</span>
+      <small className={SETTINGS_DEMO_NAV_LABEL_CLASS}>项目</small>
+      <span className={SETTINGS_DEMO_NAV_ITEM_CLASS}><Folder size={14} />工作区</span>
     </div>
-    <div className="settings-demo-chat" aria-hidden="true">
-      <span>如何快速切换主题？</span>
+    <div className={SETTINGS_DEMO_CHAT_CLASS} aria-hidden="true">
+      <span className={SETTINGS_DEMO_BUBBLE_CLASS}>如何快速切换主题？</span>
       <p>点击顶栏的主题按钮，就能在浅色和深色之间切换。</p>
-      <div>描述你的任务… <ArrowUp size={20} /></div>
+      <div className={SETTINGS_DEMO_INPUT_CLASS}>描述你的任务… <ArrowUp size={20} className={SETTINGS_DEMO_SEND_ICON_CLASS} /></div>
     </div>
   </div>;
 }
@@ -44,17 +112,17 @@ interface ChoiceProps<K extends PreferenceKey> {
 
 function Choice<K extends PreferenceKey>({ name, value, pick, card }: ChoiceProps<K>) {
   const { choices, hint, label } = preferences[name];
-  const radio = <div className={`settings-choice settings-${card ? 'themes' : 'segments'}`} role="radiogroup"
+  const radio = <div className={card ? SETTINGS_THEMES_CLASS : SETTINGS_SEGMENTS_CLASS} role="radiogroup"
     aria-label={label} aria-describedby={hint ? `hint-${name}` : undefined}>
-    {choices.map(option => <label key={option.value}>
-      <input type="radio" name={name} value={option.value} checked={value === option.value}
-        onChange={() => pick(option.value)} />
-      {card ? card(option) : <span>{option.label}</span>}
+    {choices.map(option => <label key={option.value} className={card ? SETTINGS_THEMES_LABEL_CLASS : SETTINGS_SEGMENT_LABEL_CLASS}>
+      <input type="radio" className={SETTINGS_CHOICE_INPUT_CLASS} name={name} value={option.value}
+        checked={value === option.value} onChange={() => pick(option.value)} />
+      {card ? card(option) : <span className={SETTINGS_SEGMENT_SPAN_CLASS}>{option.label}</span>}
     </label>)}
   </div>;
   if (card) return radio;
-  return <div className="settings-row">
-    <div><span>{label}</span><p id={`hint-${name}`}>{hint}</p></div>{radio}
+  return <div className={SETTINGS_ROW_CLASS}>
+    <div><span>{label}</span><p className={SETTINGS_ROW_HINT_CLASS} id={`hint-${name}`}>{hint}</p></div>{radio}
   </div>;
 }
 
@@ -73,10 +141,10 @@ function SettingsGroups({ groups, navigate }: {
     switch (item) {
       case 'theme':
         return <Choice key={item} name={item} value={theme} pick={value => prefer({ theme: value })}
-          card={({ value, label, icon: Icon }) => <span className="settings-card">
+          card={({ value, label, icon: Icon }) => <span className={SETTINGS_CARD_CLASS}>
             <Miniature theme={value} />
-            <span className="settings-caption">{Icon && <Icon size={17} />}{label}
-              <span className="settings-tick"><Check size={13} /></span>
+            <span className={SETTINGS_CAPTION_CLASS}>{Icon && <Icon size={17} />}{label}
+              <span className={SETTINGS_TICK_CLASS}><Check size={13} /></span>
             </span>
           </span>} />;
       case 'background':
@@ -91,27 +159,28 @@ function SettingsGroups({ groups, navigate }: {
       case 'preview':
         return <ThemePreview key={item} />;
       case 'allKeys':
-        return <button key={item} type="button" className="settings-link" onClick={() => navigate('shortcuts', true)}>
+        return <button key={item} type="button" className={SETTINGS_LINK_CLASS} onClick={() => navigate('shortcuts', true)}>
           查看全部快捷键<ChevronRight size={15} />
         </button>;
       case 'providers':
       case 'modelCatalog':
       case 'usageStats':
-        return <button key={item} type="button" className="settings-link" onClick={() => navigate(item)}>
+        return <button key={item} type="button" className={SETTINGS_LINK_CLASS} onClick={() => navigate(item)}>
           {item === 'providers' ? '管理供应商' : item === 'modelCatalog' ? '浏览模型目录' : '查看用量统计'}<ChevronRight size={15} />
         </button>;
       default: {
         const { label, keys } = bindings[item];
         const caps = keys.startsWith('⌘') ? ['⌘', keys.slice(1)] : keys.split('+');
-        return <div key={item} className="settings-row settings-binding" tabIndex={-1}>
-          <span>{label}</span><span className="settings-keys">{caps.map(key => <kbd key={key}>{key}</kbd>)}</span>
+        return <div key={item} className={SETTINGS_BINDING_CLASS} tabIndex={-1}>
+          <span>{label}</span><span className={SETTINGS_KEYS_CLASS}>{caps.map(key => <kbd className={SETTINGS_KBD_CLASS} key={key}>{key}</kbd>)}</span>
         </div>;
       }
     }
   }
 
-  return groups.map(({ label, items }) => <section className="settings-group" key={label}>
-    <h3>{label}</h3><div className="settings-items">{items.map(control)}</div>
+  return groups.map(({ label, items }) => <section className={SETTINGS_GROUP_CLASS} key={label}>
+    <h3 className={SETTINGS_GROUP_HEADING_CLASS}>{label}</h3>
+    <div className={SETTINGS_ITEMS_CLASS}>{items.map(control)}</div>
   </section>);
 }
 
@@ -185,11 +254,12 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
     }
   }
 
-  return <section className="settings-panel" tabIndex={-1} ref={panel} onKeyDown={onKeyDown}>
-    <aside className="settings-sidebar">
-      <div className="settings-search">
+  return <section className={SETTINGS_PANEL_CLASS} tabIndex={-1} ref={panel} onKeyDown={onKeyDown}>
+    <aside className={SETTINGS_SIDEBAR_CLASS}>
+      <div className={SETTINGS_SEARCH_CLASS}>
         <Search size={16} />
-        <input ref={input} value={text} placeholder="搜索设置" aria-label="搜索设置" autoComplete="off" spellCheck={false}
+        <input ref={input} className={SETTINGS_SEARCH_INPUT_CLASS} value={text} placeholder="搜索设置" aria-label="搜索设置"
+          autoComplete="off" spellCheck={false}
           onCompositionStart={() => { composing.current = true; }}
           onCompositionEnd={event => {
             composing.current = false;
@@ -201,32 +271,35 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
               setQuery(event.currentTarget.value.trim().toLowerCase());
             }
           }} />
-        <button type="button" hidden={!text} aria-label="清除搜索" onClick={clear}><X size={15} /></button>
+        <button type="button" className={SETTINGS_SEARCH_CLEAR_CLASS} hidden={!text} aria-label="清除搜索" onClick={clear}><X size={15} /></button>
       </div>
-      <nav className="settings-categories" aria-label="设置分类">
-        <div>设置</div>
-        {(Object.keys(settingsPages) as SettingsPage[]).map(id => <button key={id} type="button" data-page={id}
-          aria-current={!query && page === id ? 'page' : undefined} onClick={() => navigate(id)}>{settingsPages[id].title}</button>)}
-        <button type="button" data-page="models" onClick={() => show('models')}>模型角色</button>
-        <button type="button" data-page="agents" onClick={() => show('agents')}>子代理</button>
+      <nav className={SETTINGS_CATEGORIES_CLASS} aria-label="设置分类">
+        <div className={SETTINGS_CATEGORIES_HEADING_CLASS}>设置</div>
+        {(Object.keys(settingsPages) as SettingsPage[]).map(id => <button key={id} type="button" className={SETTINGS_CATEGORY_BTN_CLASS}
+          data-page={id} aria-current={!query && page === id ? 'page' : undefined} onClick={() => navigate(id)}>
+          {settingsPages[id].title}
+        </button>)}
+        <button type="button" className={SETTINGS_CATEGORY_BTN_CLASS} data-page="models" onClick={() => show('models')}>模型角色</button>
+        <button type="button" className={SETTINGS_CATEGORY_BTN_CLASS} data-page="agents" onClick={() => show('agents')}>子代理</button>
       </nav>
-      <div className="settings-brand"><Pi size={20} />omp-bot</div>
+      <div className={SETTINGS_BRAND_CLASS}><Pi size={20} />omp-bot</div>
     </aside>
-    <div className="settings-main">
-      {!directoryPage && !usagePage && saveError && <div className="settings-warning" role="status"><CircleAlert size={16} />{saveError}</div>}
-      {directoryPage ? <ProviderSettings page={directoryPage} ref={providers} /> : usagePage ? <UsageStatsPanel /> : <div className="settings-scroll" ref={scroll}>
-        <div className="settings-content">
-          <header><h2>{query ? '搜索结果' : category.title}</h2>
-            <p aria-live="polite">{!query ? category.summary : count ? `找到 ${count} 项相关设置` : '没有匹配的设置，试试其他关键词。'}</p>
+    <div className={SETTINGS_MAIN_CLASS}>
+      {!directoryPage && !usagePage && saveError && <div className={SETTINGS_WARNING_CLASS} role="status"><CircleAlert size={16} />{saveError}</div>}
+      {directoryPage ? <ProviderSettings page={directoryPage} ref={providers} /> : usagePage ? <UsageStatsPanel /> : <div className={SETTINGS_SCROLL_CLASS} ref={scroll}>
+        <div className={SETTINGS_CONTENT_CLASS}>
+          <header>
+            <h2 className={SETTINGS_TITLE_CLASS}>{query ? '搜索结果' : category.title}</h2>
+            <p className={SETTINGS_SUMMARY_CLASS} aria-live="polite">{!query ? category.summary : count ? `找到 ${count} 项相关设置` : '没有匹配的设置，试试其他关键词。'}</p>
           </header>
           <div className="settings-groups" ref={list}>
             {count ? <SettingsGroups groups={groups} navigate={navigate} />
-              : <button type="button" className="settings-reset" onClick={clear}>清除搜索</button>}
+              : <button type="button" className={SETTINGS_RESET_CLASS} onClick={clear}>清除搜索</button>}
           </div>
         </div>
       </div>}
     </div>
-    <button type="button" className="settings-close" aria-label="关闭设置" title="关闭设置"
+    <button type="button" className={SETTINGS_CLOSE_CLASS} aria-label="关闭设置" title="关闭设置"
       onClick={() => show()}><X size={21} /></button>
   </section>;
 }

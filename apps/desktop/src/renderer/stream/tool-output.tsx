@@ -2,8 +2,21 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type UIEv
 import { ArrowDown } from 'lucide-react';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
 import { useDemandScrollbar } from './scrollbar';
 import { TerminalBuffer, terminalText, type TerminalLine } from './terminal-buffer';
+import {
+  TERM_CARET_CLASS,
+  TOOL_OUTPUT_BASE_CLASS,
+  TOOL_OUTPUT_COPY_CLASS,
+  TOOL_OUTPUT_DOWN_CLASS,
+  TOOL_OUTPUT_EMPTY_CLASS,
+  TOOL_OUTPUT_SHELL_CLASS,
+  TOOL_OUTPUT_SHELL_EMPTY_DONE_CLASS,
+  TOOL_OUTPUT_SHELL_EMPTY_RUNNING_CLASS,
+  TOOL_OUTPUT_SHELL_RUNNING_CLASS,
+  TOOL_OUTPUT_WRAP_CLASS,
+} from './tool.styles';
 
 const noLines: TerminalLine[] = [];
 
@@ -13,7 +26,7 @@ const OutputLine = memo(function OutputLine({ line, isFirst }: {
 }) {
   return <Fragment>
     {!isFirst && !line.wrapped && '\n'}
-    <span>{line.runs.map((run, index) => run.cursor ? <i className="term-caret" aria-hidden="true" key={index} />
+    <span>{line.runs.map((run, index) => run.cursor ? <i className={TERM_CARET_CLASS} aria-hidden="true" key={index} />
       : run.style ? <span style={run.style} key={index}>{run.text}</span> : <Fragment key={index}>{run.text}</Fragment>)}</span>
   </Fragment>;
 });
@@ -79,8 +92,15 @@ export function ToolOutput({ text, shell, running }: OutputProps) {
     if (element) element.scrollTop = element.scrollHeight;
   };
 
-  return <div className="tool-output-wrap" data-more={!following ? '' : undefined}>
-    <pre ref={output} tabIndex={0} className={`tool-output${empty ? ' is-empty' : ''}`} aria-label="执行输出"
+  const outputClass = cn(
+    TOOL_OUTPUT_BASE_CLASS,
+    shell && TOOL_OUTPUT_SHELL_CLASS,
+    shell && running && TOOL_OUTPUT_SHELL_RUNNING_CLASS,
+    empty && (shell ? (running ? TOOL_OUTPUT_SHELL_EMPTY_RUNNING_CLASS : TOOL_OUTPUT_SHELL_EMPTY_DONE_CLASS) : TOOL_OUTPUT_EMPTY_CLASS),
+  );
+
+  return <div className={TOOL_OUTPUT_WRAP_CLASS} data-more={!following ? '' : undefined}>
+    <pre ref={output} tabIndex={0} className={outputClass} aria-label="执行输出"
       data-next-line={nextLine ? '' : undefined}
       onWheel={scrollbar.onWheel} onTouchMove={scrollbar.onTouchMove} onKeyDown={scrollbar.onKeyDown}
       onPointerMove={scrollbar.onPointerMove} onPointerDown={scrollbar.onPointerDown} onPointerLeave={scrollbar.onPointerLeave}
@@ -88,8 +108,8 @@ export function ToolOutput({ text, shell, running }: OutputProps) {
       {shell ? lines.map((line, index) => <OutputLine key={line.id} line={line} isFirst={index === 0} />)
         : text || (running ? '等待输出…' : '无输出')}
     </pre>
-    {!empty && <CopyButton text={copy} label="复制输出" className="tool-icon" kind="output" />}
-    {!following && <Tooltip text="回到输出底部"><button type="button" className="tool-icon term-down"
+    {!empty && <CopyButton text={copy} label="复制输出" className={TOOL_OUTPUT_COPY_CLASS} kind="output" />}
+    {!following && <Tooltip text="回到输出底部"><button type="button" className={TOOL_OUTPUT_DOWN_CLASS}
       aria-label="回到输出底部" onClick={toEnd}><ArrowDown size={15} /></button></Tooltip>}
   </div>;
 }

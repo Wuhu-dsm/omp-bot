@@ -7,7 +7,9 @@ import { RoleMark } from './catalog';
 import { catalogFilter, modelKey, propertyLabels, roleLabel, roleReferences, resolvedModel } from './catalog-data';
 import { EditorActions, EditorTitle } from './definition-editor';
 import type { EditorFormProps } from './definition-editor';
+import * as E from './editor.styles';
 import type { EditorTarget } from './inspector';
+import { AGENT_FINDER, AGENT_FINDER_INPUT } from './styles';
 
 interface Option {
   /** 原生选择值，空项仅清除一层绑定或一个覆盖。 */ value: string;
@@ -76,11 +78,11 @@ export function ModelPicker({ target, data, cwd, form }: {
   }
 
   const scope = project ? `当前项目 · ${cwd || data.projectAgentsPath}` : '全局 · 所有项目';
-  return <form onSubmit={submit} aria-busy={form.busy || undefined}>
+  return <form className={E.AGENT_EDITOR_FORM} onSubmit={submit} aria-busy={form.busy || undefined}>
     <EditorTitle heading={title}>{binding ? `@${target.role.id} · ${scope}` : `${target.agent.name} · 全局覆盖`}</EditorTitle>
-    <div className="agent-editor-body agent-model-picker">
-      <label className="agent-settings-finder"><Search size={16} />
-        <input type="search" aria-label="搜索可用模型" data-agent-editor-focus autoComplete="off" spellCheck={false}
+    <div className={E.AGENT_MODEL_PICKER_BODY}>
+      <label className={AGENT_FINDER}><Search size={16} />
+        <input className={AGENT_FINDER_INPUT} type="search" aria-label="搜索可用模型" data-agent-editor-focus autoComplete="off" spellCheck={false}
           placeholder="搜索名称或供应商" value={query} readOnly={form.busy} onChange={event => setQuery(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.keyCode === 229 || !['Enter', 'ArrowDown'].includes(event.key)) return;
@@ -91,25 +93,25 @@ export function ModelPicker({ target, data, cwd, form }: {
             first?.focus();
           }} />
       </label>
-      <div className="agent-model-options" ref={options} role="group" aria-label="可选模型">
+      <div className={E.AGENT_MODEL_OPTIONS} ref={options} role="group" aria-label="可选模型">
         {Array.from(results, ([group, rows]) => <div className="agent-model-group" key={group}>
-          {group && <small>{group}</small>}
-          {rows.map(entry => <label className="agent-model-option" data-model-option={entry.value} key={entry.value}>
-            <input type="radio" name="agent-model-option" checked={picked.kind === 'option' && picked.value === entry.value}
+          {group && <small className={E.AGENT_MODEL_GROUP_TITLE}>{group}</small>}
+          {rows.map(entry => <label className={E.AGENT_MODEL_OPTION} data-model-option={entry.value} key={entry.value}>
+            <input className={E.AGENT_MODEL_OPTION_RADIO} type="radio" name="agent-model-option" checked={picked.kind === 'option' && picked.value === entry.value}
               onChange={() => pick({ kind: 'option', value: entry.value })} disabled={form.busy} />
             {entry.mark}<span>{entry.title}</span>{entry.note && <small>{entry.note}</small>}
-            <Check size={15} className="agent-model-tick" />
+            <Check size={15} className={E.AGENT_MODEL_TICK} />
           </label>)}
         </div>)}
         {!results.size && <p className="agent-setting-note">没有匹配的模型。</p>}
       </div>
-      {binding ? <div className="agent-setting-note">
+      {binding ? <div className={E.AGENT_EDITOR_NOTE}>
         {!project && target.role.project && <p>当前项目已单独绑定，仍使用项目设置。</p>}
         <p>{references.length ? `当前直接引用：${references.map(agent => agent.name).join('、')}。` : '当前没有代理直接引用此角色。'}</p>
-      </div> : <div className="agent-model-expression">
-        <label><input type="radio" name="agent-model-option" checked={picked.kind === 'custom'} disabled={form.busy}
+      </div> : <div className={E.AGENT_MODEL_EXPRESSION}>
+        <label className={E.AGENT_MODEL_EXPRESSION_LABEL}><input className={E.AGENT_EDITOR_RADIO} type="radio" name="agent-model-option" checked={picked.kind === 'custom'} disabled={form.busy}
           onChange={() => pick({ kind: 'custom', value: '' })} />输入选择表达式</label>
-        <input type="text" aria-label="选择表达式" autoComplete="off" spellCheck={false} maxLength={512}
+        <input className={E.AGENT_EDITOR_INPUT} type="text" aria-label="选择表达式" autoComplete="off" spellCheck={false} maxLength={512}
           placeholder="@smol:medium, @slow" readOnly={form.busy} value={expression} onChange={event => {
             pick({ kind: 'custom', value: '' });
             setExpression(event.currentTarget.value);

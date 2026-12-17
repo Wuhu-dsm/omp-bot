@@ -3,6 +3,22 @@ import { Check, ChevronDown, Search } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
 import { Popover, Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
+import {
+  cpChoiceButtonClass,
+  cpChoiceSubtitleClass,
+  cpControlBaseClass,
+  cpControlKindClasses,
+  cpDownIconClass,
+  cpFilterClass,
+  cpFilterIconClass,
+  cpFilterInputClass,
+  cpIconClass,
+  cpMenuBaseClass,
+  cpMenuKindClasses,
+  cpMenuLabelClass,
+  cpTickIconClass,
+} from './composer.styles';
 
 export type PickerKind = 'host' | 'projects' | 'branches' | 'models' | 'permissions' | 'plan' | 'context';
 export interface Menus {
@@ -32,10 +48,10 @@ export function Picker({ id, label, hint, kind, menus, alignEnd, onOpen, onEscap
     if (open || menus.current === kind) menus.set(open ? kind : null);
   }}>
     <Tooltip text={hint ?? label}>
-      <Popover.Trigger asChild><button type="button" className="cp-control" id={id} aria-label={label} {...triggerProps}>{trigger}</button></Popover.Trigger>
+      <Popover.Trigger asChild><button type="button" className={cn(cpControlBaseClass, cpControlKindClasses[kind])} id={id} aria-label={label} {...triggerProps}>{trigger}</button></Popover.Trigger>
     </Tooltip>
     <Popover.Portal>
-      <Popover.Content className={`cp-menu cp-menu-${kind}${className ? ` ${className}` : ''}`}
+      <Popover.Content className={cn(cpMenuBaseClass, cpMenuKindClasses[kind], className)}
         aria-label={label} side="top" sideOffset={7} align={alignEnd ? 'end' : 'start'} collisionPadding={10}
         onEscapeKeyDown={(event) => {
           if (event.isComposing || event.keyCode === 229) event.preventDefault();
@@ -79,7 +95,7 @@ function navigate(event: KeyboardEvent<HTMLDivElement>) {
 
 /** 与原型相同的行尾展开符号。 */
 export function Down() {
-  return <ChevronDown className="cp-icon cp-down" aria-hidden="true" />;
+  return <ChevronDown className={cpDownIconClass} aria-hidden="true" />;
 }
 
 interface ChoiceProps {
@@ -94,10 +110,10 @@ interface ChoiceProps {
 
 /** 为项目、权限和工作树复用同一个选择行。 */
 export function Choice({ value, label, selected = false, subtitle, icon: Icon, disabled, onChoose }: ChoiceProps) {
-  return <button type="button" data-choice={value} aria-pressed={selected} disabled={disabled} onClick={onChoose}>
-    {Icon && <Icon className="cp-icon" aria-hidden="true" />}
-    <span className="cp-label">{label}{subtitle && <small title={subtitle}>{subtitle}</small>}</span>
-    {selected && <Check className="cp-icon cp-tick" aria-hidden="true" />}
+  return <button type="button" className={cpChoiceButtonClass} data-choice={value} aria-pressed={selected} disabled={disabled} onClick={onChoose}>
+    {Icon && <Icon className={cpIconClass} aria-hidden="true" />}
+    <span className={cpMenuLabelClass}>{label}{subtitle && <small className={cpChoiceSubtitleClass} title={subtitle}>{subtitle}</small>}</span>
+    {selected && <Check className={cpTickIconClass} aria-hidden="true" />}
   </button>;
 }
 
@@ -108,8 +124,8 @@ export function Filter({ id, label, value, set }: {
   /** 当前关键词。 */ value: string;
   /** 更新关键词。 */ set(value: string): void;
 }) {
-  return <label className="cp-filter"><Search className="cp-icon" aria-hidden="true" />
-    <input type="search" id={id} aria-label={label} placeholder={label} autoComplete="off" data-cp-autofocus
+  return <label className={cpFilterClass}><Search className={cpFilterIconClass} aria-hidden="true" />
+    <input type="search" className={cpFilterInputClass} id={id} aria-label={label} placeholder={label} autoComplete="off" data-cp-autofocus
       value={value} onChange={(event) => set(event.currentTarget.value)} />
   </label>;
 }

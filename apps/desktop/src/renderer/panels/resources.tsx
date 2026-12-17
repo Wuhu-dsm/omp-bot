@@ -5,6 +5,39 @@ import type { Desktop, ProcessSample, Resources as ResourceSample } from '../../
 import { LoadingState } from '../components/ui';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
+import {
+  POOL_CLOSE_CLASS,
+  POOL_COLUMNS_CLASS,
+  POOL_COLUMNS_PID_CLASS,
+  POOL_COUNT_CLASS,
+  POOL_DETAILS_CLASS,
+  POOL_EMPTY_CLASS,
+  POOL_HEAD_CLASS,
+  POOL_LIST_CLASS,
+  POOL_METER_CLASS,
+  POOL_METER_SEGMENT_CLASS,
+  POOL_NAME_CLASS,
+  POOL_NAME_SUB_CLASS,
+  POOL_NAME_TITLE_CLASS,
+  POOL_OVERVIEW_CLASS,
+  POOL_PANEL_CLASS,
+  POOL_PROCESS_CLASS,
+  POOL_PROCESS_PID_CLASS,
+  POOL_SIZE_CLASS,
+  POOL_SORT_CLASS,
+  POOL_STATE_CLASS,
+  POOL_STATUS_LABEL_CLASS,
+  POOL_SUMMARY_CHEVRON_CLASS,
+  POOL_SUMMARY_CLASS,
+  POOL_SUMMARY_COUNT_CLASS,
+  POOL_SUMMARY_DOT_CLASS,
+  POOL_SUMMARY_LABEL_CLASS,
+  POOL_TITLE_CLASS,
+  POOL_TRIGGER_CLASS,
+  POOL_USAGE_CLASS,
+  POOL_USAGE_SMALL_CLASS,
+  POOL_USAGE_STRONG_CLASS,
+} from './resources.styles';
 
 const groupLabels = { worker: '会话内核', workbench: '工作台', helper: '辅助进程' };
 const groupKeys = Object.keys(groupLabels) as GroupKey[];
@@ -83,11 +116,14 @@ function ProcessRow({ item, chat }: {
   const state = chat?.requests.length ? 'pending' : chat?.tab?.status === 'starting' ? 'starting'
     : chat?.running || chat?.tab?.isStreaming ? 'running' : chat?.tab?.status === 'ready' ? 'ready' : undefined;
   const project = chat?.name;
-  return <div className="pool-grid pool-process" title={[name, project, `PID ${item.pid}`].filter(Boolean).join(' · ')}>
-    <div className="pool-name"><strong>{name}</strong>{project && <small>{project}</small>}
-      {state && <span className="pool-state" data-state={state}>{stateLabels[state]}</span>}
+  return <div className={POOL_PROCESS_CLASS} title={[name, project, `PID ${item.pid}`].filter(Boolean).join(' · ')}>
+    <div className={POOL_NAME_CLASS}>
+      <strong className={POOL_NAME_TITLE_CLASS}>{name}</strong>
+      {project && <small className={POOL_NAME_SUB_CLASS}>{project}</small>}
+      {state && <span className={POOL_STATE_CLASS} data-state={state}>{stateLabels[state]}</span>}
     </div>
-    <span className="pool-pid">{item.pid}</span><span className="pool-size">{format(item.bytes)}</span>
+    <span className={POOL_PROCESS_PID_CLASS}>{item.pid}</span>
+    <span className={POOL_SIZE_CLASS}>{format(item.bytes)}</span>
   </div>;
 }
 
@@ -133,12 +169,12 @@ export function Resources() {
   }
 
   return <>
-    <button type="button" id="workerPoolBtn" className="m2-sb-item pool-trigger" ref={trigger}
+    <button type="button" id="workerPoolBtn" className={POOL_TRIGGER_CLASS} ref={trigger}
       popoverTarget="resource-view" aria-controls="resource-view" aria-expanded={open}
       aria-label={`资源占用，内存 ${percent}，${detail}`} title={detail}>
       <MemoryStick size={15} />内存 <b>{percent}</b>
     </button>
-    <section id="resource-view" className="pool-panel" popover="auto" aria-labelledby="resource-title" ref={panel}
+    <section id="resource-view" className={POOL_PANEL_CLASS} popover="auto" aria-labelledby="resource-title" ref={panel}
       onBeforeToggle={event => {
         if (event.target === event.currentTarget && event.newState === 'open') refresh.current?.();
       }}
@@ -149,47 +185,55 @@ export function Resources() {
         if (!visible) { setHover(undefined); setFocus(undefined); }
       }} onPointerOver={event => setHover(groupOf(event.target))} onPointerLeave={() => setHover(undefined)}
       onFocus={event => setFocus(groupOf(event.target))} onBlur={event => setFocus(groupOf(event.relatedTarget))}>
-      <header className="pool-head">
-        <Activity size={17} /><h2 id="resource-title">资源占用</h2>
-        <span className="pool-count">{sample ? `${count} 个进程` : '— 个进程'}</span>
-        <button type="button" className="pool-close" aria-label="关闭资源占用" title="关闭 (Esc)" onClick={() => {
+      <header className={POOL_HEAD_CLASS}>
+        <Activity size={17} /><h2 className={POOL_TITLE_CLASS} id="resource-title">资源占用</h2>
+        <span className={POOL_COUNT_CLASS}>{sample ? `${count} 个进程` : '— 个进程'}</span>
+        <button type="button" className={POOL_CLOSE_CLASS} aria-label="关闭资源占用" title="关闭 (Esc)" onClick={() => {
           panel.current?.hidePopover();
           trigger.current?.focus({ preventScroll: true });
         }}><X size={16} /></button>
       </header>
-      <div className="pool-overview">
-        <div className="pool-usage"><strong>{format(bytes)}</strong><span>应用内存</span>
-          <small>{groupShare ?? `系统内存 ${format(physical)}`}</small>
+      <div className={POOL_OVERVIEW_CLASS}>
+        <div className={POOL_USAGE_CLASS}>
+          <strong className={POOL_USAGE_STRONG_CLASS}>{format(bytes)}</strong>
+          <span>应用内存</span>
+          <small className={POOL_USAGE_SMALL_CLASS}>{groupShare ?? `系统内存 ${format(physical)}`}</small>
         </div>
-        {Boolean(bytes) && <div className="pool-meter" role="img"
+        {Boolean(bytes) && <div className={POOL_METER_CLASS} role="img"
           aria-label={`应用内存分布，${groups.map(group => `${groupLabels[group.key]} ${format(group.bytes)}`).join('，')}`}>
-          {groups.map(group => <i key={group.key} style={{ flexGrow: group.bytes ?? 0 }} data-group={cssGroup[group.key]}
-            data-highlight={highlight === cssGroup[group.key] ? '' : undefined} />)}
+          {groups.map(group => <i key={group.key} className={POOL_METER_SEGMENT_CLASS} style={{ flexGrow: group.bytes ?? 0 }}
+            data-group={cssGroup[group.key]} data-highlight={highlight === cssGroup[group.key] ? '' : undefined} />)}
         </div>}
       </div>
-      <div className="pool-columns pool-grid">
-        <span>进程名称{groups.some(group => group.key === 'worker') && <span className="pool-status-label">状态</span>}</span>
-        <span className="pool-pid" title="进程号">PID</span>
-        <button type="button" className="pool-sort" data-direction={descending ? 'desc' : 'asc'}
+      <div className={POOL_COLUMNS_CLASS}>
+        <span>进程名称{groups.some(group => group.key === 'worker') && <span className={POOL_STATUS_LABEL_CLASS}>状态</span>}</span>
+        <span className={POOL_COLUMNS_PID_CLASS} title="进程号">PID</span>
+        <button type="button" className={POOL_SORT_CLASS} data-direction={descending ? 'desc' : 'asc'}
           title={direction} aria-label={direction} onClick={() => {
             setDescending(value => !value);
             if (list.current) list.current.scrollTop = 0;
           }}><ArrowDown size={13} />内存</button>
       </div>
-      <div className="pool-list" ref={list}>
-        {groups.length ? groups.map(({ key, rows, bytes: subtotal }) => <details key={key} data-group={cssGroup[key]}
-          data-highlight={highlight === cssGroup[key] ? '' : undefined} open={expanded[key]} onToggle={event => {
+      <div className={POOL_LIST_CLASS} ref={list}>
+        {groups.length ? groups.map(({ key, rows, bytes: subtotal }) => <details key={key} className={POOL_DETAILS_CLASS}
+          data-group={cssGroup[key]} data-highlight={highlight === cssGroup[key] ? '' : undefined} open={expanded[key]}
+          onToggle={event => {
             const value = event.currentTarget.open;
             setExpanded(current => current[key] === value ? current : { ...current, [key]: value });
           }}>
-          <summary className="pool-grid">
-            <span><ChevronRight size={14} /><i />{groupLabels[key]}<small>{rows.length}</small></span>
-            <span className="pool-size">{format(subtotal)}</span>
+          <summary className={POOL_SUMMARY_CLASS}>
+            <span className={POOL_SUMMARY_LABEL_CLASS}>
+              <ChevronRight size={14} className={POOL_SUMMARY_CHEVRON_CLASS} />
+              <i className={POOL_SUMMARY_DOT_CLASS} />
+              {groupLabels[key]}
+              <small className={POOL_SUMMARY_COUNT_CLASS}>{rows.length}</small>
+            </span>
+            <span className={POOL_SIZE_CLASS}>{format(subtotal)}</span>
           </summary>
           {rows.map(item => <ProcessRow key={item.pid} item={item} chat={item.tabId ? byTab.get(item.tabId) : undefined} />)}
         </details>) : sample === undefined
-          ? <LoadingState variant="panel" className="pool-empty" label="正在读取进程数据…" />
-          : <div className="pool-empty" role="status">{sample === null ? '暂时无法读取进程数据' : '暂无进程数据'}</div>}
+          ? <LoadingState variant="panel" className={POOL_EMPTY_CLASS} label="正在读取进程数据…" />
+          : <div className={POOL_EMPTY_CLASS} role="status">{sample === null ? '暂时无法读取进程数据' : '暂无进程数据'}</div>}
       </div>
     </section>
   </>;

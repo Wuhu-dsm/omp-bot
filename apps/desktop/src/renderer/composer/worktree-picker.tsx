@@ -5,7 +5,24 @@ import type { Repository } from '../../shared/desktop';
 import type { Project, Workbench } from '../model';
 import { Down, Picker, type Menus } from './picker';
 import { WorktreeRemove } from './worktree-remove';
-import './worktree-picker.css';
+import { cpChoiceSubtitleClass, cpDividerClass, cpIconClass, cpLabelClass, cpMenuLabelClass } from './composer.styles';
+import {
+  wtBranchBtnClass,
+  wtCheckboxClass,
+  wtCleanBtnClass,
+  wtHeadingClass,
+  wtMenuBodyClass,
+  wtNewOptionBtnClass,
+  wtNewOptionNoteClass,
+  wtOpenBtnClass,
+  wtOpenPathClass,
+  wtPickerPanelClass,
+  wtRefsListClass,
+  wtRowClass,
+  wtTickIconClass,
+  wtTreesListClass,
+  wtTriggerNoteClass,
+} from './worktree.styles';
 
 type Tree = Repository['trees'][number];
 
@@ -45,7 +62,7 @@ export function WorktreePicker({ project, repo, menus, worktree, busy, plan, cho
   }
 
   return <Picker id="branchTrigger" label="选择分支与工作树" hint={hint} kind="branches" menus={menus}
-    className="cp-worktree-picker" onOpen={() => {
+    className={wtPickerPanelClass} onOpen={() => {
       setRestorePath(undefined);
       setClean(undefined);
     }} onEscape={event => {
@@ -54,8 +71,8 @@ export function WorktreePicker({ project, repo, menus, worktree, busy, plan, cho
       if (!locked) back(clean.cwd);
     }}
     triggerProps={{ 'data-worktree': worktree ? 'new' : undefined, disabled: locked, 'aria-description': hint }}
-    trigger={<><Icon className="cp-icon" aria-hidden="true" /><span className="cp-label">{branch}</span>
-      {worktree && <span className="worktree-trigger-note">· 新工作树</span>}<Down /></>}>
+    trigger={<><Icon className={cpIconClass} aria-hidden="true" /><span className={cpLabelClass}>{branch}</span>
+      {worktree && <span className={wtTriggerNoteClass}>· 新工作树</span>}<Down /></>}>
     {(close) => clean ? <WorktreeRemove tree={clean} busy={locked} onCancel={() => back(clean.cwd)} onConfirm={confirm} />
       : <WorktreeMenu project={project} repo={repo} worktree={worktree} busy={locked}
         plan={plan} choose={choose} onClean={setClean} close={close} restorePath={restorePath} />}
@@ -88,53 +105,53 @@ Omit<WorktreePickerProps, 'menus' | 'remove'> & {
     }
   }, [restorePath]);
 
-  return <div className="worktree-menu-body" ref={root}>
-    <div className="cp-heading" id={projectId}>
-      <Folder className="cp-icon" aria-hidden="true" /><span className="cp-label" title={project.name}>{project.name}</span>
+  return <div className={wtMenuBodyClass} ref={root}>
+    <div className={wtHeadingClass} id={projectId}>
+      <Folder className={cpIconClass} aria-hidden="true" /><span className={cpLabelClass} title={project.name}>{project.name}</span>
     </div>
-    <div className="cp-list cp-refs" role="group" aria-labelledby={projectId}>
-      {branches.map(ref => <button key={ref} type="button" data-choice={ref} data-branch={ref} disabled={busy}
+    <div className={wtRefsListClass} role="group" aria-labelledby={projectId}>
+      {branches.map(ref => <button key={ref} type="button" className={wtBranchBtnClass} data-choice={ref} data-branch={ref} disabled={busy}
         data-cp-autofocus={ref === branch && !busy ? '' : undefined} aria-pressed={ref === branch}
         onClick={() => {
           plan(checked || ref !== repo.head ? ref : undefined, worktree?.branch);
           close();
         }}>
-        <GitBranch className="cp-icon" aria-hidden="true" />
-        <span className="cp-label" title={ref}>{ref}{repo.unborn && <small>尚无提交</small>}</span>
-        {ref === branch && <Check className="cp-icon cp-tick" aria-hidden="true" />}
+        <GitBranch className={cpIconClass} aria-hidden="true" />
+        <span className={cpMenuLabelClass} title={ref}>{ref}{repo.unborn && <small className={cpChoiceSubtitleClass}>尚无提交</small>}</span>
+        {ref === branch && <Check className={wtTickIconClass} aria-hidden="true" />}
       </button>)}
     </div>
     {!repo.unborn && <>
-      <div className="cp-divider" />
+      <div className={cpDividerClass} />
       <button type="button" role="checkbox" aria-label="使用新工作树" aria-checked={checked} aria-describedby={noteId}
-        className="worktree-new-option" data-choice="new" data-value="new" disabled={busy}
+        className={wtNewOptionBtnClass} data-choice="new" data-value="new" disabled={busy}
         onClick={() => plan(checked ? undefined : repo.head)}>
-        <GitFork className="cp-icon" aria-hidden="true" />
-        <span className="cp-label">使用新工作树<small id={noteId}>
+        <GitFork className={cpIconClass} aria-hidden="true" />
+        <span className={cpMenuLabelClass}>使用新工作树<small className={wtNewOptionNoteClass} id={noteId}>
           {branch === repo.head ? '首次发送时创建，带上当前目录的改动' : '首次发送时创建，不带当前目录的改动'}
         </small></span>
-        <span className="worktree-checkbox" aria-hidden="true">{checked && <Check />}</span>
+        <span className={wtCheckboxClass} aria-hidden="true">{checked && <Check />}</span>
       </button>
     </>}
     {repo.trees.length > 0 && <>
-      <div className="cp-divider" /><div className="cp-heading" id={treesId}>已有工作树</div>
-      <div className="cp-list cp-trees" role="group" aria-labelledby={treesId}>
-        {repo.trees.map(tree => <div key={tree.cwd} className="worktree-row">
-          <button type="button" className="worktree-open" data-choice={tree.cwd} data-tree-path={tree.cwd}
+      <div className={cpDividerClass} /><div className={wtHeadingClass} id={treesId}>已有工作树</div>
+      <div className={wtTreesListClass} role="group" aria-labelledby={treesId}>
+        {repo.trees.map(tree => <div key={tree.cwd} className={wtRowClass}>
+          <button type="button" className={wtOpenBtnClass} data-choice={tree.cwd} data-tree-path={tree.cwd}
             aria-pressed={tree.cwd === project.cwd} disabled={busy} onClick={() => {
               close();
               choose(tree);
             }}>
-            <GitFork className="cp-icon" aria-hidden="true" />
-            <span className="cp-label" title={tree.name}>{tree.name}<small title={tree.cwd}>{tree.cwd}</small></span>
-            {tree.cwd === project.cwd && <Check className="cp-icon cp-tick" aria-hidden="true" />}
+            <GitFork className={cpIconClass} aria-hidden="true" />
+            <span className={cpMenuLabelClass} title={tree.name}>{tree.name}<small className={wtOpenPathClass} title={tree.cwd}>{tree.cwd}</small></span>
+            {tree.cwd === project.cwd && <Check className={wtTickIconClass} aria-hidden="true" />}
           </button>
-          {tree.managed && <button type="button" className="worktree-clean" title="清理工作树"
+          {tree.managed && <button type="button" className={wtCleanBtnClass} title="清理工作树"
             aria-label={`清理工作树 ${tree.name}`} data-remove-tree={tree.cwd} disabled={busy}
             onClick={event => {
               event.stopPropagation();
               onClean(tree);
-            }}><Trash2 className="cp-icon" aria-hidden="true" /></button>}
+            }}><Trash2 className={cpIconClass} aria-hidden="true" /></button>}
         </div>)}
       </div>
     </>}

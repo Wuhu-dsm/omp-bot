@@ -1,4 +1,5 @@
 import type { ToolPresentation, ToolTodoItem } from '@omp-bot/protocol';
+import { SPECIALIZED_LIST_CLASS, SPECIALIZED_NOTE_CLASS, SPECIALIZED_PATH_CLASS } from './styles';
 
 const taskState: Record<ToolTodoItem['state'], string> = {
   pending: '待处理', in_progress: '进行中', completed: '已完成', abandoned: '已放弃',
@@ -29,32 +30,32 @@ export function ResultDetails({ fact }: { /** 本次调用的原生事实。 */ 
     case 'glob':
     case 'grep':
     case 'ast_grep': return <>
-      {fact.scope && <p className="specialized-note">范围 <bdi>{fact.scope}</bdi>
+      {fact.scope && <p className={SPECIALIZED_NOTE_CLASS}>范围 <bdi>{fact.scope}</bdi>
         {fact.kind !== 'glob' && fact.fileCount !== undefined ? ` · ${fact.fileCount} 个文件` : ''}</p>}
-      {fact.files.length > 0 && <ul className="specialized-list" aria-label="匹配位置">
+      {fact.files.length > 0 && <ul className={SPECIALIZED_LIST_CLASS} aria-label="匹配位置">
         {fact.files.map(({ path, matches }, index) => <li key={index}>
-          <bdi className="specialized-path">{path}</bdi>
+          <bdi className={SPECIALIZED_PATH_CLASS}>{path}</bdi>
           {matches !== undefined && <span>{matches} 处匹配</span>}
         </li>)}
       </ul>}
       {fact.fileCount !== undefined && fact.fileCount > fact.files.length &&
-        <p className="specialized-note">这里只列出前 {fact.files.length} 个文件，详见原文。</p>}
+        <p className={SPECIALIZED_NOTE_CLASS}>这里只列出前 {fact.files.length} 个文件，详见原文。</p>}
     </>;
-    case 'lsp': return fact.server && <p className="specialized-note">语言服务 <bdi>{fact.server}</bdi></p>;
+    case 'lsp': return fact.server && <p className={SPECIALIZED_NOTE_CLASS}>语言服务 <bdi>{fact.server}</bdi></p>;
     case 'todo': return <>
-      {fact.items.length > 0 && <ul className="specialized-list" aria-label="任务进度">
+      {fact.items.length > 0 && <ul className={SPECIALIZED_LIST_CLASS} aria-label="任务进度">
         {fact.items.map(({ text, phase, state }, index) => <li key={index} data-task-state={state}>
           <bdi>{text}</bdi><span>{phase && <bdi>{phase} · </bdi>}{taskState[state]}</span>
         </li>)}
       </ul>}
-      {fact.total > fact.items.length && <p className="specialized-note">仅列出前 {fact.items.length} 项任务</p>}
+      {fact.total > fact.items.length && <p className={SPECIALIZED_NOTE_CLASS}>仅列出前 {fact.items.length} 项任务</p>}
     </>;
     case 'web_search': return <>
-      {fact.provider && <p className="specialized-note">搜索服务 <bdi>{fact.provider}</bdi></p>}
-      {fact.sources.length > 0 && <ul className="specialized-list" aria-label="网页来源">
+      {fact.provider && <p className={SPECIALIZED_NOTE_CLASS}>搜索服务 <bdi>{fact.provider}</bdi></p>}
+      {fact.sources.length > 0 && <ul className={SPECIALIZED_LIST_CLASS} aria-label="网页来源">
         {fact.sources.map(({ title, host }, index) => <li key={index}><bdi>{title}</bdi><span>{host}</span></li>)}
       </ul>}
-      {fact.total > fact.sources.length && <p className="specialized-note">仅列出前 {fact.sources.length} 个来源</p>}
+      {fact.total > fact.sources.length && <p className={SPECIALIZED_NOTE_CLASS}>仅列出前 {fact.sources.length} 个来源</p>}
     </>;
   }
 }

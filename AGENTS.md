@@ -44,6 +44,7 @@ omp-bot/
 - **中文注释**：模块、导出的类/函数/方法及有意义的实现边界使用简洁的中文注释，说明用途、约束或设计原因。所有 TypeScript 接口（含内部接口）的字段与成员，以及公开契约中的对象类型字段（含内联与嵌套字段），使用中文 TSDoc（`/** 中文说明 */`），便于 IDE 展示。保留既有有效说明，避免逐行复述代码。
 - **全系统中文界面展示**：所有面向用户的界面文案（桌面端主界面及后续前端模块的导航、按钮、标签页、标题、占位符、状态徽标、空态提示、弹窗、筛选器与错误提示）一律使用简洁自然的**简体中文**，禁止在界面展示英文文案；仅保留技术专有标识符（项目/品牌名 `omp-bot`、模型 ID、文件路径/文件名、数据库表名/列名、API 路径、`INSERT`/`UPDATE`/`DELETE` 等 SQL 操作词、工具名 `Read`/`Write`/`Edit`/`Bash` 与 `[REDACTED]`）。
 - **前端实景渲染截图交付**：凡涉及前端或界面视觉变更的需求，在原型定稿、PR 交付与收口验收阶段均须附带关键页面与核心状态的真实浏览器（如无头 Chrome）实景渲染截图。
+- **桌面端 Tailwind CSS v4 样式强约束**：桌面端（`apps/desktop/src/renderer/`）一律使用 **Tailwind CSS v4**（`tailwindcss` + `@tailwindcss/vite`）原子工具类编写样式，禁止新建或引入业务组件 `.css` / `.scss` / `.less` 文件，禁止导入 `prototypes/` 下的任何样式文件（由 `bun run arch:guard` 自动拦截）。全局仅允许保留唯一入口 `apps/desktop/src/renderer/styles/tailwind.css`（仅承载 `@import`、`@source`、`@custom-variant`、`@property`、`@theme`、双主题 CSS Token、`@layer base` 重置与 `@keyframes`，禁止写入组件级 CSS 选择器规则）；第三方包样式仅允许按需引入白名单 npm CSS（`streamdown/styles.css`、`katex/dist/katex.min.css`、`@xterm/xterm/css/xterm.css`）。复用或较长的工具类抽离至同目录 `*.styles.ts` 静态常量并用 `cn()` 组合，禁止动态拼接 Tailwind 类名字符串，并避免混用 CSS 简写与长写属性（如 `mask` 与 `mask-composite` 一律使用完整长写）。详见 [UI 设计 Token 与 Tailwind 规范](docs/specs/ui-design-tokens.md)。
 - **桌面 E2E 默认离屏**：使用 Playwright/CDP 驱动从创建起就隐藏的 Electron 窗口，隔离用户配置与测试目录。不得手动启动可见窗口、激活窗口或占用用户的键鼠焦点；用真实页面操作、截图与宿主状态验收。只有用户明确要求验证原生交互时才允许前台运行。
 
 ## 4. 仓库与开发约定

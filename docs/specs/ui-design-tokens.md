@@ -136,3 +136,27 @@
 ### 6.3 验收
 
 在深浅主题下用鼠标和键盘分别触发提示、菜单和弹窗。显示轻消息时检查输入焦点与读屏播报。保持浮层或消息打开并切换主题，确认配色即时更新、消息不重播、焦点与阅读位置不变。窄窗检查边缘避让，开启减少动态效果时关闭非必要动画。
+
+---
+
+## 7. Tailwind CSS v4 样式工程规范（正式桌面端强制执行）
+
+正式桌面端（`apps/desktop/src/renderer/`）已全面迁移至 **Tailwind CSS v4**（`tailwindcss@4.3.5` + `@tailwindcss/vite`），彻底移除组件级 `.css` 文件与对 `prototypes/` 原型样式表的依赖。后续所有新功能与改动必须严格遵守以下规范（由 `bun run arch:guard` 机械拦截）：
+
+1. **零组件 CSS 文件**：`apps/desktop/src/renderer/` 下禁止新建或保留任何业务组件 `.css` / `.scss` / `.less` 文件，禁止在源码或样式中导入 `prototypes/` 下的任何样式表。
+2. **唯一样式入口**：仅允许保留 `apps/desktop/src/renderer/styles/tailwind.css` 作为 Tailwind CSS v4 入口，内容严格限定为：
+   - `@import 'tailwindcss'` 与第三方库样式（`streamdown/styles.css`）及 `@source` 扫描源；
+   - 自定义主题变体：`@custom-variant dark`、`@custom-variant light`、`@custom-variant playing`；
+   - `@property`（如 `--shimmer-angle`、`--sidebar-open`）、`@theme` / `@theme inline` 语义 Token 映射；
+   - `:root`、`[data-theme="dark"]`、`[data-theme="light"]` 双主题 CSS 变量；
+   - 极简 `@layer base` 全局重置与共享 `@keyframes`。
+   - **禁止**在 `tailwind.css` 中编写任何业务组件类或 ID 选择器规则。
+3. **第三方库 CSS 白名单**：除 `tailwind.css` 内的 `streamdown/styles.css` 外，仅允许按需引入 npm 包内置 CSS（当前白名单：`katex/dist/katex.min.css`、`@xterm/xterm/css/xterm.css`），保持按块懒加载。
+4. **样式组织与组合**：
+   - 使用 `apps/desktop/src/renderer/lib/cn.ts` 的 `cn(...)` 组合条件类名；
+   - 复用或较长的 Tailwind 工具类集中抽离到同目录 `*.styles.ts`（或 `styles.ts`）静态常量，附简洁中文 TSDoc，保持所有 `.ts`/`.tsx` 文件不超过 400 行；
+   - 优先消费 `@theme inline` 语义类（如 `bg-canvas`、`bg-chrome`、`bg-control`、`bg-popover`、`bg-hover`、`bg-selected`、`text-ink`、`text-ink-secondary`、`text-ink-muted`、`border-hairline`、`border-border-control`、`shadow-ui-popover`）及 `dark:` / `light:` / `playing:` / `motion-safe:` / `motion-reduce:` 变体；
+   - 必须使用完整的静态字符串字面量，禁止模板字符串动态拼接 Tailwind 类名（如 `` `bg-${tone}` ``）；
+   - 避免在 Tailwind 任意属性中混用 CSS 简写与对应长写（因 Tailwind 产物的属性排序可能让简写重置长写，例如 `mask` 与 `mask-composite` 须统一写为 `mask-image` + `mask-clip` + `mask-origin` + `mask-composite`）；
+   - 需要仅修改字号且继承父级行高时，使用 `text-[length:var(--text-xs)]` / `text-[length:var(--text-sm)]` 而非自带默认行高的 `text-xs` / `text-sm`；
+   - E2E 与单元测试依赖的语义标记类名（如 `m2-session-row`、`cp-edge`、`stream-turn`、`qa-card` 等）作为纯 DOM 钩子保留在 `cn('marker', ...)` 首位，不为其编写传统 CSS 规则。

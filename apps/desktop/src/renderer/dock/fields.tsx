@@ -2,10 +2,16 @@
 import { MessageSquare, TriangleAlert } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, ReactNode } from 'react';
+import { cn } from '../lib/cn';
 import type { Request } from '../model';
 import { useWorkbench } from '../store';
 import type { Reply } from './controls';
 import { secretInput } from './secret-input';
+import {
+  DK_CARD, DK_CARD_FOOTER, DK_CARD_HEADER, DK_CARD_TITLE, DK_CHECK_BASE, DK_CHECK_INPUT,
+  DK_CONTENT, DK_ERROR, DK_FIELD, DK_FIELDS, DK_FIELD_CONTROL, DK_FIELD_LABEL,
+  DK_FOOTER_CHECK_INPUT, DK_PRIMARY, DK_SECONDARY,
+} from './styles';
 
 type Value = string | boolean;
 interface Field {
@@ -115,44 +121,44 @@ export function FieldsCard({ request, busy, reply, headerSlot, onDirtyChange }: 
         (typeof value === 'boolean' ? value ? '是' : '否' : value || '未作答') };
     }));
   }
-  return <form className="dk-card" tabIndex={-1} aria-labelledby="dockTitle" aria-busy={busy} autoComplete="off" noValidate
+  return <form className={DK_CARD} tabIndex={-1} aria-labelledby="dockTitle" aria-busy={busy} autoComplete="off" noValidate
     onSubmit={submit} onKeyDown={(event) => {
       if (event.key === 'Enter' && (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
     }}>
     {headerSlot}
-    <header><MessageSquare size={17} aria-hidden="true" /><h3 id="dockTitle">{title}</h3></header>
-    <div className="dk-content">{fields ? <div className="dk-fields">
+    <header className={DK_CARD_HEADER}><MessageSquare size={17} aria-hidden="true" /><h3 id="dockTitle" className={DK_CARD_TITLE}>{title}</h3></header>
+    <div className={DK_CONTENT}>{fields ? <div className={DK_FIELDS}>
       {fields.map((field, index) => {
         const attributes = { 'data-field': index, 'aria-required': field.required, 'aria-invalid': invalid === index || undefined,
           'aria-labelledby': field.label ? undefined : 'dockTitle', disabled: busy };
         const value = entries[field.name];
-        if (field.type === 'checkbox') return <label className="dk-check" key={field.name}>
-          <input {...attributes} type="checkbox" checked={value === true} onChange={(event) => update(field.name, event.currentTarget.checked)} />
+        if (field.type === 'checkbox') return <label className={cn(DK_CHECK_BASE, 'w-full')} key={field.name}>
+          <input {...attributes} className={DK_CHECK_INPUT} type="checkbox" checked={value === true} onChange={(event) => update(field.name, event.currentTarget.checked)} />
           <span>{field.label}</span>
         </label>;
         const text = typeof value === 'string' ? value : '';
         const change = (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
           update(field.name, event.currentTarget.value);
-        return <label className="dk-field" key={field.name}>
-          {field.label && <span>{field.label}</span>}
-          {field.options ? <select {...attributes} value={text} onChange={change}>
+        return <label className={DK_FIELD} key={field.name}>
+          {field.label && <span className={DK_FIELD_LABEL}>{field.label}</span>}
+          {field.options ? <select {...attributes} className={DK_FIELD_CONTROL} value={text} onChange={change}>
             {field.options.map(([option, label, disabled], i) => <option key={i} value={option} disabled={disabled}>{label}</option>)}
           </select> : field.type === 'textarea' ?
-            <textarea {...attributes} rows={3} spellCheck={false} value={text} placeholder={field.placeholder} onChange={change} /> :
-            field.type === 'password' ? <input {...attributes} {...secretInput} ref={password}
+            <textarea {...attributes} className={DK_FIELD_CONTROL} rows={3} spellCheck={false} value={text} placeholder={field.placeholder} onChange={change} /> :
+            field.type === 'password' ? <input {...attributes} {...secretInput} className={DK_FIELD_CONTROL} ref={password}
               placeholder={field.placeholder} onChange={() => setInvalid(undefined)} /> :
-              <input {...attributes} type="text" value={text} placeholder={field.placeholder} onChange={change} />}
+              <input {...attributes} className={DK_FIELD_CONTROL} type="text" value={text} placeholder={field.placeholder} onChange={change} />}
         </label>;
       })}
     </div> : <p>此表单含有暂不支持的字段，无法提交。</p>}</div>
-    <footer>
-      <span className="dk-error" role="alert">{invalid !== undefined && `请填写或选择${fields?.[invalid]?.label || '回复内容'}`}</span>
-      <button type="button" className="dk-secondary" data-decline disabled={busy} onClick={(event) => {
+    <footer className={DK_CARD_FOOTER}>
+      <span className={DK_ERROR} role="alert">{invalid !== undefined && `请填写或选择${fields?.[invalid]?.label || '回复内容'}`}</span>
+      <button type="button" className={DK_SECONDARY} data-decline disabled={busy} onClick={(event) => {
         if (event.detail >= 2) return;
         if (password.current) password.current.value = '';
         reply({ cancelled: true }, [{ title, text: '已取消' }]);
       }}>取消</button>
-      <button type="submit" className="dk-primary" disabled={busy || !fields} onClick={ignoreDouble}>提交</button>
+      <button type="submit" className={DK_PRIMARY} disabled={busy || !fields} onClick={ignoreDouble}>提交</button>
     </footer>
   </form>;
 }
@@ -165,20 +171,20 @@ function ignoreDouble(event: { /** 点击次数。 */ detail: number; /** 阻止
 export function Protection({ blocked }: { /** 会话写保护类型。 */ blocked: 'unknown' | 'offline' }) {
   const unknown = blocked === 'unknown';
   const [checked, check] = useState(false);
-  return <form className="dk-card" aria-labelledby="dockTitle" onSubmit={(event) => {
+  return <form className={DK_CARD} aria-labelledby="dockTitle" onSubmit={(event) => {
     event.preventDefault();
     if (!unknown || checked) useWorkbench.getState().reconnect();
   }} onKeyDown={(event) => {
     if (event.key === 'Enter' && (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
   }}>
-    <header><TriangleAlert size={17} aria-hidden="true" />
-      <h3 id="dockTitle">{unknown ? '执行结果未知，已暂停发送' : '会话连接已断开'}</h3></header>
-    <div className="dk-content"><p>{unknown ? '连接中断，命令可能已执行。请先核对本地结果，避免重复操作。' :
+    <header className={DK_CARD_HEADER}><TriangleAlert size={17} aria-hidden="true" />
+      <h3 id="dockTitle" className={DK_CARD_TITLE}>{unknown ? '执行结果未知，已暂停发送' : '会话连接已断开'}</h3></header>
+    <div className={DK_CONTENT}><p>{unknown ? '连接中断，命令可能已执行。请先核对本地结果，避免重复操作。' :
       '草稿与待发消息已保留。重新连接后可手动继续发送。'}</p></div>
-    <footer>
-      {unknown && <label className="dk-check"><input type="checkbox" checked={checked}
+    <footer className={DK_CARD_FOOTER}>
+      {unknown && <label className={cn(DK_CHECK_BASE, 'mr-auto')}><input className={DK_FOOTER_CHECK_INPUT} type="checkbox" checked={checked}
         onChange={(event) => check(event.currentTarget.checked)} />我已核对执行结果</label>}
-      <button type="submit" className="dk-primary" onClick={ignoreDouble} disabled={unknown && !checked}>
+      <button type="submit" className={DK_PRIMARY} onClick={ignoreDouble} disabled={unknown && !checked}>
         {unknown ? '解除保护' : '重新连接'}
       </button>
     </footer>

@@ -10,7 +10,14 @@ import { Sidebar } from './sidebar';
 import { Statusbar } from './statusbar';
 import { Titlebar } from './titlebar';
 import { WindowLayout } from './window-layout';
-import './shell.css';
+import {
+  HOVER_CARD_LAYER_CLASS,
+  MAIN_STAGE_CLASS,
+  STAGE_BODY_CLASS,
+  TOP_PRISM_BEAM_CLASS,
+  WELCOME_DRAFT_SLOT_CLASS,
+  WELCOME_STAGE_CLASS,
+} from './shell.styles';
 
 const narrow = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   ? window.matchMedia('(max-width: 850px)')
@@ -116,21 +123,21 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
 
   return <>
     <Backdrop />
-    <div className="top-prism-beam" aria-hidden="true" />
+    <div className={TOP_PRISM_BEAM_CLASS} aria-hidden="true" />
     <WindowLayout collapsed={collapsed} statusbar={<Statusbar onOpenUsage={() => show('usageStats')} />}
       titlebar={<Titlebar home={openHome} toggle={flipSidebar} search={openSearch} configure={show} />}
       sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
         addWorkspace={addWorkspace} settings={openSettings} go={goChat} />}>
-      <main className="main-stage m2-main" id="mainStage" onPointerDown={dismissNarrowSidebar}>
-        <div className="stage-body" id="stageBody">
-          {active ? children : <div className="welcome-stage" id="welcomeStage">
+      <main className={MAIN_STAGE_CLASS} id="mainStage" onPointerDown={dismissNarrowSidebar}>
+        <div className={STAGE_BODY_CLASS} id="stageBody">
+          {active ? children : <div className={WELCOME_STAGE_CLASS} id="welcomeStage">
             <Sculpture />
-            <div className="cp-slot" id="draftSlot">{children}</div>
+            <div className={WELCOME_DRAFT_SLOT_CLASS} id="draftSlot">{children}</div>
           </div>}
         </div>
       </main>
     </WindowLayout>
-    <div id="hoverCardLayer" ref={setHoverLayer} />
+    <div id="hoverCardLayer" className={HOVER_CARD_LAYER_CLASS} ref={setHoverLayer} />
     <div id="actionMenuLayer" ref={setMenuLayer} />
   </>;
 }

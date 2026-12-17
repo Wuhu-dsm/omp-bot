@@ -9,7 +9,32 @@ import { arg, elapsed, type ToolRowStatus } from '../tool-data';
 import { ToolOutput } from '../tool-output';
 import { ChangeDiff, changeTotals, FlatChangedFiles, label, ReviewButton, verifiedSnapshot } from './changes';
 import { ResultDetails, resultCount } from './details';
-import './record.css';
+import {
+  TOOL_ACTIVITY_CLASS,
+  TOOL_CHEVRON_CLASS,
+  TOOL_EXIT_CLASS,
+  TOOL_ICON_BTN_CLASS,
+  TOOL_INPUT_CLASS,
+  TOOL_SLIDE_CLASS,
+  TOOL_SUMMARY_VERB_CLASS,
+  TOOL_TITLE_CLASS,
+  TOOL_TOOLBAR_CLASS,
+} from '../tool.styles';
+import {
+  FLAT_CHANGES_META_CLASS,
+  FLAT_CHANGES_RECORD_CLASS,
+  FLAT_RAW_TOGGLE_CLASS,
+  SPECIALIZED_COUNT_CLASS,
+  SPECIALIZED_DELTAS_CLASS,
+  SPECIALIZED_DETAIL_CLASS,
+  SPECIALIZED_HEADING_CLASS,
+  SPECIALIZED_ICON_CLASS,
+  SPECIALIZED_RECORD_CLASS,
+  SPECIALIZED_TOGGLE_CLASS,
+  SPECIALIZED_WARNING_CLASS,
+  TOOL_ADD_CLASS,
+  TOOL_REMOVE_CLASS,
+} from './styles';
 
 type Kind = ToolPresentation['kind'];
 const kinds: Partial<Record<string, Kind>> = {
@@ -150,62 +175,62 @@ export function SpecializedRecord({ chatId, tool, visible, live, disclosures, sh
   // 已产出逐文件列表的文件改动（多文件 write/edit、apply_patch、ast_edit）直接平铺文件行，不再二次折叠。
   if (kind === 'changes' && changes && changes.files.length > 0) {
     const hasRaw = failed || status === 'unfinished' || Boolean(tool.output) || Object.keys(tool.args).length > 0;
-    return <section className="specialized-record flat-changes" data-specialized="changes">
+    return <section className={FLAT_CHANGES_RECORD_CLASS} data-specialized="changes">
       <FlatChangedFiles chatId={chatId} tool={tool} result={changes} names={names} review={review} badge={badge} />
-      {(hasRaw || state || running || (fact && 'partial' in fact && fact.partial)) && <div className="flat-changes-meta">
-        {fact && 'partial' in fact && fact.partial && <span className="specialized-warning">结果不完整</span>}
-        {running && <span className="tool-activity" aria-hidden="true" />}
-        {state && <span className="tool-exit">{failed && <CircleAlert size={14} aria-hidden="true" />}{state}</span>}
-        {hasRaw && <button type="button" className="flat-raw-toggle" data-specialized-toggle=""
+      {(hasRaw || state || running || (fact && 'partial' in fact && fact.partial)) && <div className={FLAT_CHANGES_META_CLASS}>
+        {fact && 'partial' in fact && fact.partial && <span className={SPECIALIZED_WARNING_CLASS}>结果不完整</span>}
+        {running && <span className={TOOL_ACTIVITY_CLASS} aria-hidden="true" />}
+        {state && <span className={TOOL_EXIT_CLASS}>{failed && <CircleAlert size={14} aria-hidden="true" />}{state}</span>}
+        {hasRaw && <button type="button" className={FLAT_RAW_TOGGLE_CLASS} data-specialized-toggle=""
           aria-expanded={open} aria-controls={id} onClick={toggle}>
-          <span>原始记录</span><ChevronRight className="tool-chevron" size={13} aria-hidden="true" />
+          <span>原始记录</span><ChevronRight className={TOOL_CHEVRON_CLASS} size={13} aria-hidden="true" />
         </button>}
       </div>}
-      {hasRaw && <div className="tool-slide" id={id} inert={!open}>
-        <div>{show && <div className="tool-detail specialized-detail">
-          <div className="tool-toolbar">
+      {hasRaw && <div className={TOOL_SLIDE_CLASS} id={id} inert={!open}>
+        <div>{show && <div className={SPECIALIZED_DETAIL_CLASS}>
+          <div className={TOOL_TOOLBAR_CLASS}>
             <Icon size={14} aria-hidden="true" /><strong>{tool.name}</strong><span>原始记录</span>
             {(tool.ended !== undefined || running) && <Duration tool={tool} running={running} />}
-            {input && <CopyButton text={() => input} label="复制参数" className="tool-icon" kind="input" />}
+            {input && <CopyButton text={() => input} label="复制参数" className={TOOL_ICON_BTN_CLASS} kind="input" />}
           </div>
-          {input && <pre className="tool-input" tabIndex={0} aria-label="执行参数"><code>{input}</code></pre>}
+          {input && <pre className={TOOL_INPUT_CLASS} tabIndex={0} aria-label="执行参数"><code>{input}</code></pre>}
           <div data-specialized-output=""><ToolOutput text={tool.output} shell={false} running={running} /></div>
         </div>}</div>
       </div>}
     </section>;
   }
 
-  return <section className="specialized-record" data-specialized={kind}>
-    <div className="specialized-heading">
-      <button type="button" className="tool-summary specialized-toggle" data-specialized-toggle=""
+  return <section className={SPECIALIZED_RECORD_CLASS} data-specialized={kind}>
+    <div className={SPECIALIZED_HEADING_CLASS}>
+      <button type="button" className={SPECIALIZED_TOGGLE_CLASS} data-specialized-toggle=""
         aria-expanded={open} aria-controls={id} title={summary ? `${captions[kind]} · ${summary}` : captions[kind]}
         onClick={toggle}>
-        <Icon className="specialized-icon" size={15} aria-hidden="true" />
-        <span className="tool-verb">{captions[kind]}</span>
-        {summary && <bdi className="tool-title">{summary}</bdi>}
-        <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />
-        {count && <span className="specialized-count" data-specialized-count="">{count}</span>}
-        {!singleSnapshot && totals?.complete && (totals.added > 0 || totals.removed > 0) && <span className="specialized-deltas"
+        <Icon className={SPECIALIZED_ICON_CLASS} size={15} aria-hidden="true" />
+        <span className={TOOL_SUMMARY_VERB_CLASS}>{captions[kind]}</span>
+        {summary && <bdi className={TOOL_TITLE_CLASS}>{summary}</bdi>}
+        <ChevronRight className={TOOL_CHEVRON_CLASS} size={14} aria-hidden="true" />
+        {count && <span className={SPECIALIZED_COUNT_CLASS} data-specialized-count="">{count}</span>}
+        {!singleSnapshot && totals?.complete && (totals.added > 0 || totals.removed > 0) && <span className={SPECIALIZED_DELTAS_CLASS}
           aria-label={`新增 ${totals.added} 行，删除 ${totals.removed} 行`}>
-          <span className="tool-add">+{totals.added}</span><span className="tool-remove">-{totals.removed}</span>
+          <span className={TOOL_ADD_CLASS}>+{totals.added}</span><span className={TOOL_REMOVE_CLASS}>-{totals.removed}</span>
         </span>}
-        {warning && <span className="specialized-warning">{warning}</span>}
-        {running && <span className="tool-activity" aria-hidden="true" />}
-        {state && <span className="tool-exit">{failed && <CircleAlert size={14} aria-hidden="true" />}{state}</span>}
+        {warning && <span className={SPECIALIZED_WARNING_CLASS}>{warning}</span>}
+        {running && <span className={TOOL_ACTIVITY_CLASS} aria-hidden="true" />}
+        {state && <span className={TOOL_EXIT_CLASS}>{failed && <CircleAlert size={14} aria-hidden="true" />}{state}</span>}
       </button>
       {singleSnapshot && <ChangeDiff chatId={chatId} snapshot={singleSnapshot} redacted={single?.redacted} />}
       {!!totals?.checked && review && <ReviewButton review={review} id={tool.id} />}
       {badge}
     </div>
-    <div className="tool-slide" id={id} inert={!open}>
-      <div>{show && <div className="tool-detail specialized-detail">
+    <div className={TOOL_SLIDE_CLASS} id={id} inert={!open}>
+      <div>{show && <div className={SPECIALIZED_DETAIL_CLASS}>
         {search && <ResultDetails fact={search} />}
-        <div className="tool-toolbar">
+        <div className={TOOL_TOOLBAR_CLASS}>
           <Icon size={14} aria-hidden="true" /><strong>{tool.name}</strong><span>原始记录</span>
           {(tool.ended !== undefined || running) && <Duration tool={tool} running={running} />}
-          {input && <CopyButton text={() => input} label="复制参数" className="tool-icon" kind="input" />}
+          {input && <CopyButton text={() => input} label="复制参数" className={TOOL_ICON_BTN_CLASS} kind="input" />}
         </div>
-        {input && <pre className="tool-input" tabIndex={0} aria-label="执行参数"><code>{input}</code></pre>}
+        {input && <pre className={TOOL_INPUT_CLASS} tabIndex={0} aria-label="执行参数"><code>{input}</code></pre>}
         <div data-specialized-output=""><ToolOutput text={tool.output} shell={false} running={running} /></div>
       </div>}</div>
     </div>

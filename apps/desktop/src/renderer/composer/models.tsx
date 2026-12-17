@@ -6,14 +6,41 @@ import type { ModelSummary } from '../model';
 import { modelKey, selectedOptions, type Choices } from '../model-options';
 import { ModelControls, modelDetail } from './model-controls';
 import { useWorkbench } from '../store';
+import { cn } from '../lib/cn';
 import { Down, Filter, Picker } from './picker';
 import type { Menus } from './picker';
+import {
+  cpDetailClass,
+  cpIconClass,
+  cpLabelClass,
+  cpListEmptyClass,
+  cpMenuButtonClass,
+  cpMenuLabelClass,
+  cpModelPlanTagClass,
+  cpNextIconClass,
+  cpTickIconClass,
+} from './composer.styles';
+import {
+  cpCurrentModelBtnClass,
+  cpMiniIconBtnClass,
+  cpModelIconClass,
+  cpModelListClass,
+  cpModelNavClass,
+  cpModelRowBtnClass,
+  cpModelsThemeClass,
+  cpNoEffortClass,
+  cpProvidersClass,
+  cpProviderTabClass,
+  cpProviderTagClass,
+  cpSparkIconClass,
+  cpStarIconClass,
+} from './models.styles';
 
 function Mark({ model }: { /** 真实模型摘要。 */ model: ModelSummary }) {
   const id = model.id.toLowerCase();
-  if (id.includes('claude')) return <Asterisk className="cp-icon cp-spark" aria-hidden="true" />;
-  if (id.includes('gemini')) return <Sparkle className="cp-icon cp-star" aria-hidden="true" />;
-  return <Box className="cp-icon cp-model" aria-hidden="true" />;
+  if (id.includes('claude')) return <Asterisk className={cpSparkIconClass} aria-hidden="true" />;
+  if (id.includes('gemini')) return <Sparkle className={cpStarIconClass} aria-hidden="true" />;
+  return <Box className={cpModelIconClass} aria-hidden="true" />;
 }
 
 interface ModelPickerProps {
@@ -51,28 +78,28 @@ export function ModelPicker({ model, choices, menus, plan }: ModelPickerProps) {
   };
   return <Picker id="modelTrigger" label="选择模型与思考等级" hint={triggerHint}
     triggerProps={{ disabled: loading }}
-    kind="models" menus={menus} className={list ? 'is-list' : undefined} onOpen={() => showList(false)}
+    kind="models" menus={menus} className={cn(cpModelsThemeClass, list && 'is-list')} onOpen={() => showList(false)}
     onEscape={(event) => { if (list) { event.preventDefault(); back(); } }}
     trigger={<>
-      {model && <Mark model={model} />}<span className="cp-label">{triggerLabel}</span>
-      {tempPlanModel ? <span className="cp-model-plan-tag">计划</span> : detail && <span className="cp-detail">{detail}</span>}<Down />
+      {model && <Mark model={model} />}<span className={cpLabelClass}>{triggerLabel}</span>
+      {tempPlanModel ? <span className={cpModelPlanTagClass}>计划</span> : detail && <span className={cpDetailClass}>{detail}</span>}<Down />
     </>}>
     {close => <>{list ? <ModelList models={models} current={id} back={back} choose={(next) => {
       useWorkbench.getState().chooseModel(next);
       back();
     }} /> : model && id ? <>
-      <button type="button" id="currentModel" ref={current} data-cp-autofocus={!model.efforts.length ? '' : undefined}
+      <button type="button" id="currentModel" className={cpCurrentModelBtnClass} ref={current} data-cp-autofocus={!model.efforts.length ? '' : undefined}
         title={`${model.provider} · ${model.name}`} aria-label={`切换模型，当前为 ${model.name}`} onClick={() => showList(true)}>
-        <Mark model={model} /><span className="cp-label">{model.name}</span><span className="cp-provider">{model.provider}</span>
-        <ChevronRight className="cp-icon cp-next" aria-hidden="true" />
+        <Mark model={model} /><span className={cpMenuLabelClass}>{model.name}</span><span className={cpProviderTagClass}>{model.provider}</span>
+        <ChevronRight className={cpNextIconClass} aria-hidden="true" />
       </button>
       <ModelControls model={model} choices={choices} options={options} />
     </> : <>
-      <p className="cp-no-effort">没有可用的当前模型</p>
-      {models.length > 0 && <button type="button" id="currentModel" onClick={() => showList(true)}>选择模型<ChevronRight className="cp-icon cp-next" aria-hidden="true" /></button>}
+      <p className={cpNoEffortClass}>没有可用的当前模型</p>
+      {models.length > 0 && <button type="button" id="currentModel" className={cpCurrentModelBtnClass} onClick={() => showList(true)}>选择模型<ChevronRight className={cpNextIconClass} aria-hidden="true" /></button>}
     </>}
-      <button type="button" id="manageProviders" onClick={() => { close(); useWorkbench.getState().show('providers'); }}>
-        管理供应商<ChevronRight className="cp-icon cp-next" aria-hidden="true" />
+      <button type="button" id="manageProviders" className={cpMenuButtonClass} onClick={() => { close(); useWorkbench.getState().show('providers'); }}>
+        管理供应商<ChevronRight className={cpNextIconClass} aria-hidden="true" />
       </button>
     </>}
   </Picker>;
@@ -104,12 +131,13 @@ function ModelList({ models, current, back, choose }: ListProps) {
   const matches = models.filter((model) => (!provider || provider === model.provider) &&
     `${model.provider} ${model.name} ${model.id}`.toLowerCase().includes(term));
   return <>
-    <div className="cp-model-nav">
-      <button type="button" id="backToEffort" aria-label="返回当前模型" title="返回当前模型" onClick={back}>
-        <ChevronLeft className="cp-icon" aria-hidden="true" />
+    <div className={cpModelNavClass}>
+      <button type="button" id="backToEffort" className={cpMiniIconBtnClass} aria-label="返回当前模型" title="返回当前模型" onClick={back}>
+        <ChevronLeft className={cpIconClass} aria-hidden="true" />
       </button>
-      <div className="cp-providers" role="tablist" aria-label="模型提供商" ref={filters}>
+      <div className={cpProvidersClass} role="tablist" aria-label="模型提供商" ref={filters}>
         {['', ...providers].map((name, index) => <button key={name} type="button" role="tab" id={`provider-${index}`}
+          className={cpProviderTabClass}
           title={name || '全部'} aria-controls="modelList" aria-selected={providerIndex === index} tabIndex={providerIndex === index ? 0 : -1}
           onClick={() => setProvider(name)} onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -131,17 +159,17 @@ function ModelList({ models, current, back, choose }: ListProps) {
       </div>
     </div>
     <Filter id="modelSearch" label="搜索模型或提供商" value={search} set={setSearch} />
-    <div className="cp-list" role="tabpanel" id="modelList" aria-labelledby={`provider-${providerIndex}`} ref={panel}
+    <div className={cpModelListClass} role="tabpanel" id="modelList" aria-labelledby={`provider-${providerIndex}`} ref={panel}
       style={{ height: Math.min(324, Math.max(42, models.length * 36)) }}>
       {matches.length ? matches.map((model) => {
         const key = modelKey(model);
-        return <button key={key} type="button" data-model={model.id} data-provider={model.provider}
+        return <button key={key} type="button" className={cpModelRowBtnClass} data-model={model.id} data-provider={model.provider}
           title={`${model.provider} · ${model.id}`} aria-pressed={current === key} onClick={() => choose(model)}>
-          <Mark model={model} /><span className="cp-label">{model.name}</span>
-          {!provider && providers.length > 1 && <span className="cp-provider">{model.provider}</span>}
-          {current === key && <Check className="cp-icon cp-tick" aria-hidden="true" />}
+          <Mark model={model} /><span className={cpMenuLabelClass}>{model.name}</span>
+          {!provider && providers.length > 1 && <span className={cpProviderTagClass}>{model.provider}</span>}
+          {current === key && <Check className={cpTickIconClass} aria-hidden="true" />}
         </button>;
-      }) : <p role="status">没有匹配的模型</p>}
+      }) : <p className={cpListEmptyClass} role="status">没有匹配的模型</p>}
     </div>
   </>;
 }

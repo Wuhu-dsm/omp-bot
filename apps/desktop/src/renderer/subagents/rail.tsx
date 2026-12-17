@@ -1,12 +1,18 @@
 /** 详情是子代理的对话；树按实例划分活跃、已结束两组。 */
 import { ChevronRight } from 'lucide-react';
 import { memo, useId, useState } from 'react';
+import { cn } from '../lib/cn';
 import type { Chat, Turn } from '../model';
 import { elapsed } from '../stream/tool-data';
 import type { TurnViewState } from '../stream/tool-group';
 import { AgentAvatar } from './avatar';
 import { SubagentDetailStream } from './detail-stream';
 import { agentIntent, isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from './model';
+import {
+  SA_ACTIVE_SHIMMER, SA_BRANCH_BTN, SA_TREE_AGENT, SA_TREE_BRANCH, SA_TREE_COUNT, SA_TREE_EMPTY,
+  SA_TREE_HEADING, SA_TREE_LIST, SA_TREE_NAME, SA_TREE_ROW, SA_TREE_SECTION, SA_TREE_STATUS,
+  SA_TREE_SUB, SA_TREE_TIME, SA_TREE_TITLE, SA_UNREAD,
+} from './styles';
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
@@ -60,8 +66,8 @@ function TreeItem({ props, agent, present, group, defaultOpen = true }: {
   const label = request && status !== 'stopping' ? '等待确认' : statusText[status];
   return <li data-subagent-id={agent.id} data-subagent-parent={agent.parentId ?? ''} data-subagent-turn={agent.turnId}
     data-subagent-status={status} data-subagent-active={active ? 'true' : undefined} data-subagent-unread={hasUnread ? 'true' : undefined}>
-    <div className="sa-tree-row">
-      {children?.length ? <button type="button" className="sa-icon sa-branch" aria-label={`${agent.name}的下级（${children.length} 位）`}
+    <div className={SA_TREE_ROW}>
+      {children?.length ? <button type="button" className={SA_BRANCH_BTN} aria-label={`${agent.name}的下级（${children.length} 位）`}
         aria-expanded={isOpen} aria-controls={id} onClick={() => {
           const next = !isOpen;
           setExpanded(next);
@@ -71,21 +77,21 @@ function TreeItem({ props, agent, present, group, defaultOpen = true }: {
             setResetChildren(true);
           }
         }}><ChevronRight size={14} aria-hidden="true" /></button> : null}
-      <button type="button" className="sa-tree-agent" aria-label={`${agent.name}，${label}${intent ? `，${intent}` : ''}，打开动态${hasUnread ? '，有未读消息' : ''}`}
+      <button type="button" className={cn(SA_TREE_AGENT, active && SA_ACTIVE_SHIMMER)} aria-label={`${agent.name}，${label}${intent ? `，${intent}` : ''}，打开动态${hasUnread ? '，有未读消息' : ''}`}
         onClick={event => open(agent.key, event.currentTarget)}>
         <AgentAvatar avatar={agent.avatar} size={32} active={active} />
-        <span className="sa-tree-name"><strong>{agent.name}</strong>
-          {intent && <small className="sa-tree-intent" title={intent}>{intent}</small>}
-          {parent && <small className="sa-parent-clue">上级：{parent.name}</small>}
+        <span className={SA_TREE_NAME}><strong className={SA_TREE_TITLE}>{agent.name}</strong>
+          {intent && <small className={cn('sa-tree-intent', SA_TREE_SUB)} title={intent}>{intent}</small>}
+          {parent && <small className={cn('sa-parent-clue', SA_TREE_SUB)}>上级：{parent.name}</small>}
         </span>
-        {hasUnread && <span className="sa-unread" aria-hidden="true" />}
-        <span className="sa-tree-status" data-event-status={request && status !== 'stopping' ? 'approval' : status}>
-          {label}{time && <small>{time}</small>}
+        {hasUnread && <span className={SA_UNREAD} aria-hidden="true" />}
+        <span className={SA_TREE_STATUS} data-event-status={request && status !== 'stopping' ? 'approval' : status}>
+          {label}{time && <small className={SA_TREE_TIME}>{time}</small>}
         </span>
         <ChevronRight size={13} aria-hidden="true" />
       </button>
     </div>
-    {children?.length ? <ul id={id} className="sa-tree-branch" hidden={!isOpen}>
+    {children?.length ? <ul id={id} className={SA_TREE_BRANCH} hidden={!isOpen}>
       {isOpen && children.map(child => <TreeItem key={child.key} props={props} agent={child} present={present} group={group}
         defaultOpen={!resetChildren} />)}
     </ul> : null}
@@ -110,10 +116,10 @@ export function AgentTree(props: TreeProps) {
       if (list) list.push(agent);
       else group.set(parent, [agent]);
     }
-    return <section className="sa-tree-section" key={section.title}>
-      <h3>{section.title}<small> · {section.agents.length}</small></h3>
-      {section.agents.length ? <ul>{group.get(undefined)?.map(agent =>
-        <TreeItem key={agent.key} props={props} agent={agent} present={present} group={group} />)}</ul> : <p>{section.empty}</p>}
+    return <section className={SA_TREE_SECTION} key={section.title}>
+      <h3 className={SA_TREE_HEADING}>{section.title}<small className={SA_TREE_COUNT}> · {section.agents.length}</small></h3>
+      {section.agents.length ? <ul className={SA_TREE_LIST}>{group.get(undefined)?.map(agent =>
+        <TreeItem key={agent.key} props={props} agent={agent} present={present} group={group} />)}</ul> : <p className={SA_TREE_EMPTY}>{section.empty}</p>}
     </section>;
   })}</div>;
 }

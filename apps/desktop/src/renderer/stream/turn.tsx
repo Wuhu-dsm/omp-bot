@@ -16,6 +16,13 @@ import { PlanProposeCard } from '../plan';
 import { TurnDiffCard } from './turn-diff-card';
 import { AgentMessage, AgentReceipt, BatchCard } from '../subagents/timeline';
 import { agentKey, turnCollaboration } from '../subagents/model';
+import {
+  STREAM_COMPACTION,
+  STREAM_ERROR,
+  STREAM_HEAD,
+  STREAM_MIXED_FLOW,
+  STREAM_TURN,
+} from './stream.styles';
 
 const number = new Intl.NumberFormat('zh-CN');
 const noTools: never[] = [];
@@ -166,15 +173,15 @@ export const TurnView = memo(function TurnView({
   }, [turn.blocks]);
   const chatPlan = useWorkbench(s => proposeTool ? s.chats.find(c => c.id === chatId)?.plan : undefined);
 
-  if (turn.localShell) return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
+  if (turn.localShell) return <section className={STREAM_TURN} data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     <ShellRecord fact={turn.localShell} error={turn.error} />
   </section>;
-  return <section className="stream-turn" data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
+  return <section className={STREAM_TURN} data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     {(turn.inputs || turn.pendingInputs?.length) && <InputRecords chatId={chatId} inputs={turn.inputs} target={turn.userEntry}
       pending={turn.pendingInputs} thumbnails={turn.inputThumbnails} />}
     {turn.user && <UserMessage turnId={turn.id} text={turn.user} editable={editable && Boolean(turn.userEntry)}
       draft={editing?.blockIndex === undefined ? editing?.text : undefined} ready={editReady} submitting={editSubmitting} />}
-    {finished && <div className="stream-head desktop-stream-receipt">
+    {finished && <div className={STREAM_HEAD}>
       {hasProcess ? <Tooltip text={history ? '收起执行记录' : '查看执行记录'}>
         <button type="button" className="stream-duration" aria-controls={flowId} aria-expanded={history}
           onClick={() => {
@@ -188,7 +195,7 @@ export const TurnView = memo(function TurnView({
         </button>
       </Tooltip> : duration && <time>{duration}</time>}
     </div>}
-    <div id={flowId} className="mixed-flow" tabIndex={-1}>
+    <div id={flowId} className={STREAM_MIXED_FLOW} tabIndex={-1}>
       {flowItems.map(part => {
         if (part.kind === 'pending-group') {
           return <Fragment key={part.slotKey}>
@@ -233,14 +240,14 @@ export const TurnView = memo(function TurnView({
             const label = block.tokensBefore !== undefined
               ? `已自动压缩上下文（压缩前 ${number.format(block.tokensBefore)} 词元）`
               : '已自动压缩上下文';
-            return <div key={index} className="stream-compaction" data-compaction="" role="separator" aria-label={label}>
+            return <div key={index} className={STREAM_COMPACTION} data-compaction="" role="separator" aria-label={label}>
               <span>{label}</span>
             </div>;
           }
         }
       })}
     </div>
-    {turn.error && <p className="stream-error" role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
+    {turn.error && <p className={STREAM_ERROR} role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
     {turnDiff && turnDiff.files.some(f => !f.path.startsWith('local://')) && <TurnDiffCard turnId={turn.id} review={turnDiff} memory={memory} />}
     {proposeTool && <PlanProposeCard
       title={(latest ? chatPlan?.review?.title ?? chatPlan?.title : undefined)

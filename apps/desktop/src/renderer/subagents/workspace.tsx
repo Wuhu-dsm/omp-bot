@@ -22,7 +22,11 @@ import { AgentCommands } from './commands';
 import { SubagentContext } from './context';
 import { agentIntent, agentKey, collaboration, controlTarget, descendants, isActiveAgent, requestFor, statusText, type AgentView } from './model';
 import { AgentDetail, AgentTree } from './rail';
-import './workspace.css';
+import {
+  SA_COMPOSER_FACTS, SA_COMPOSER_MODEL, SA_COMPOSER_PARENT, SA_COMPOSER_STATUS,
+  SA_CONFIRM, SA_CONFIRM_ACTIONS, SA_CONFIRM_BTN, SA_CONFIRM_DANGER, SA_CONFIRM_DESC, SA_CONFIRM_OVERLAY, SA_CONFIRM_TITLE,
+  SA_ICON, SA_MAIN, SA_PANE_HEADER, SA_PANE_HEADING, SA_PANE_INTENT, SA_PANE_TITLE, SA_RAIL_SCROLL, SA_WORKSPACE,
+} from './styles';
 
 interface RailMemory {
   /** 上次打开的区域；未打开时为空。 */ pane?: 'list' | 'detail';
@@ -71,7 +75,7 @@ function RailScroll({ children, memory, identity, latest, markRead }: {
     observer.observe(area.current!);
     return () => observer.disconnect();
   }, [report]);
-  return <div className="sa-rail-scroll" ref={area} tabIndex={0} aria-label={identity === 'list' ? '子代理列表' : '子代理对话记录'}
+  return <div className={SA_RAIL_SCROLL} ref={area} tabIndex={0} aria-label={identity === 'list' ? '子代理列表' : '子代理对话记录'}
     onScroll={report}>{children}</div>;
 }
 
@@ -98,20 +102,20 @@ function StopDialog({ count, agent, valid, close, stop, restore }: {
   const fallback = useRef<HTMLButtonElement>(null);
   return <Dialog.Root open={Boolean(agent)} onOpenChange={open => { if (!open) close(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="sa-confirm-overlay" />
-      <Dialog.Content className="sa-confirm" onOpenAutoFocus={event => {
+      <Dialog.Overlay className={SA_CONFIRM_OVERLAY} />
+      <Dialog.Content className={SA_CONFIRM} onOpenAutoFocus={event => {
         event.preventDefault();
         fallback.current?.focus();
       }} onCloseAutoFocus={event => {
         event.preventDefault();
         restore();
       }}>
-        <Dialog.Title>停止此代理</Dialog.Title>
-        <Dialog.Description>{valid
+        <Dialog.Title className={SA_CONFIRM_TITLE}>停止此代理</Dialog.Title>
+        <Dialog.Description className={SA_CONFIRM_DESC}>{valid
           ? `「${agent?.name}」还有 ${count} 个活跃下级。停止可能中断它负责的任务；不会向其他代理发送停止请求。`
           : '此代理的控制状态已变化，当前不能停止。'}</Dialog.Description>
-        <div className="sa-confirm-actions"><button ref={fallback} type="button" onClick={close}>取消</button>
-          <button type="button" disabled={!valid} className="sa-confirm-danger" onClick={stop}>确认停止</button></div>
+        <div className={SA_CONFIRM_ACTIONS}><button ref={fallback} type="button" className={SA_CONFIRM_BTN} onClick={close}>取消</button>
+          <button type="button" disabled={!valid} className={SA_CONFIRM_DANGER} onClick={stop}>确认停止</button></div>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
@@ -293,10 +297,10 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
   const detailIntent = pane === 'detail' && selected ? agentIntent(selected) : undefined;
 
   return <SubagentContext.Provider value={navigation}>
-    <div className="desktop-chat sa-workspace" ref={root} data-workspace-layout={workspace.narrow ? 'narrow' : 'wide'}
+    <div className={SA_WORKSPACE} ref={root} data-workspace-layout={workspace.narrow ? 'narrow' : 'wide'}
       data-workspace-drawer={drawer} data-workspace-covered={covered || undefined}
       data-subagent-covered={pane && covered ? 'true' : undefined}>
-      <div className="sa-main" inert={covered} data-overview-side={overviewAvailable && workspace.overview && !drawer || undefined}>
+      <div className={SA_MAIN} inert={covered} data-overview-side={overviewAvailable && workspace.overview && !drawer || undefined}>
         {overviewAvailable && <SessionOverview shown={workspace.overview} trigger={trigger} show={workspace.showOverview}>
           {planAvailable && chat.plan && <PlanSummary plan={chat.plan} onOpen={source => openDrawer('plan', source)} />}
           {review.available && <ReviewSummary panel={review} />}
@@ -319,18 +323,18 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
           else if (pane === 'detail') showList();
           else closeDrawer('subagent');
         }}>
-        <header className="sa-pane-header">
-          {pane === 'detail' && <Tooltip text="返回子代理列表"><button type="button" className="sa-icon" aria-label="返回子代理列表"
+        <header className={SA_PANE_HEADER}>
+          {pane === 'detail' && <Tooltip text="返回子代理列表"><button type="button" className={SA_ICON} aria-label="返回子代理列表"
             onClick={() => showList()}><ArrowLeft size={17} /></button></Tooltip>}
           {pane === 'detail' && <AgentAvatar avatar={selected?.avatar} size={28} active={Boolean(selected && isActiveAgent(selected))} />}
-          <div className="sa-pane-title">
-            <h2 title={pane === 'detail' ? selected?.name : undefined}>{pane === 'detail' ? selected?.name : '子代理'}</h2>
-            {detailIntent && <p className="sa-pane-intent" title={detailIntent}>{detailIntent}</p>}
+          <div className={SA_PANE_TITLE}>
+            <h2 className={SA_PANE_HEADING} title={pane === 'detail' ? selected?.name : undefined}>{pane === 'detail' ? selected?.name : '子代理'}</h2>
+            {detailIntent && <p className={SA_PANE_INTENT} title={detailIntent}>{detailIntent}</p>}
           </div>
-          {pane === 'detail' && <Tooltip text={expanded ? '还原动态' : '放大动态'}><button type="button" className="sa-icon"
+          {pane === 'detail' && <Tooltip text={expanded ? '还原动态' : '放大动态'}><button type="button" className={SA_ICON}
             aria-label={expanded ? '还原动态' : '放大动态'} onClick={() => expandAgent(!expanded)}>
             {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button></Tooltip>}
-          <Tooltip text="收起子代理"><button type="button" className="sa-icon" aria-label="收起子代理" onClick={() => closeDrawer('subagent')}><X size={17} /></button></Tooltip>
+          <Tooltip text="收起子代理"><button type="button" className={SA_ICON} aria-label="收起子代理" onClick={() => closeDrawer('subagent')}><X size={17} /></button></Tooltip>
         </header>
         {pane === 'list' ? <RailScroll key="list" memory={memory} identity="list"><AgentTree chat={chat} view={view}
           branches={memory.branches} read={memory.read} open={open} stopping={stopping} now={now} /></RailScroll>
@@ -348,15 +352,15 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
                   setConfirm(selected.key);
                 } else void run(selected, 'stop');
               },
-              status: <div className="sa-composer-facts">
-                <span className="sa-model" title={selected.model} data-subagent-model={selected.model}>{selected.model ?? '未记录模型'}</span>
-                {selected.effort && <span data-subagent-effort={selected.effort}>思考：{effortLabels.get(selected.effort) ?? '自定义'}</span>}
+              status: <div className={SA_COMPOSER_FACTS}>
+                <span className={SA_COMPOSER_MODEL} title={selected.model} data-subagent-model={selected.model}>{selected.model ?? '未记录模型'}</span>
+                {selected.effort && <span className="whitespace-nowrap" data-subagent-effort={selected.effort}>思考：{effortLabels.get(selected.effort) ?? '自定义'}</span>}
                 {selected.started !== undefined && selected.status !== 'unrecorded' &&
-                  <time>{elapsed(selected.started, selected.ended ?? Math.max(selected.started, now))}</time>}
-                <span data-event-status={showingStop ? 'stopping' : selectedPending ? 'approval' : selected.status}>
+                  <time className="whitespace-nowrap tabular-nums">{elapsed(selected.started, selected.ended ?? Math.max(selected.started, now))}</time>}
+                <span className={SA_COMPOSER_STATUS} data-event-status={showingStop ? 'stopping' : selectedPending ? 'approval' : selected.status}>
                   {showingStop ? '停止中' : selectedPending ? '等待确认' : statusText[selected.status]}</span>
                 {!controls && !showingStop && <span>只读</span>}
-                {selected.parent && <span className="sa-parent-clue">上级：{view.agents.get(selected.parent)?.name ?? '代理'}</span>}
+                {selected.parent && <span className={SA_COMPOSER_PARENT}>上级：{view.agents.get(selected.parent)?.name ?? '代理'}</span>}
               </div>,
             }} />
           </>}

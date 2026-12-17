@@ -2,6 +2,7 @@
 import { CircleAlert, LocateFixed, ShieldCheck } from 'lucide-react';
 import { Fragment, useMemo, type ReactNode } from 'react';
 import type { EventBody, SubagentEvent } from '@omp-bot/protocol';
+import { cn } from '../lib/cn';
 import { MarkdownBody } from '../components/markdown';
 import type { Chat, Turn } from '../model';
 import { reduceEvents } from '../runtime/reduce';
@@ -11,6 +12,7 @@ import { segments, shortNames } from '../stream/groups';
 import { ToolGroup, type TurnViewState } from '../stream/tool-group';
 import { UserMessage } from '../stream/user-message';
 import { agentKey, isActiveAgent, requestFor, turnCollaboration, type AgentView } from './model';
+import { SA_DETAIL_STREAM, SA_LINK, SA_LOCATE } from './styles';
 import { AgentEvent, AgentMessage, AgentReceipt, BatchCard } from './timeline';
 
 interface ProjectedDetail {
@@ -156,7 +158,7 @@ export function SubagentDetailStream({ agent, turn, memory, expanded, chat, loca
     return rendered;
   };
 
-  return <div className="desktop-stream sa-detail-stream">
+  return <div className={SA_DETAIL_STREAM}>
     <section className="stream-turn" data-turn={subTurn.id} data-stage={finished ? 'done' : 'work'}>
       {subTurn.user && <UserMessage turnId={subTurn.id} text={subTurn.user} editable={false} ready={false} submitting={false} />}
       <div className="mixed-flow">
@@ -208,7 +210,7 @@ export function SubagentDetailStream({ agent, turn, memory, expanded, chat, loca
           progress={subTurn.progress} pending={Boolean(pending)} />}
       </div>
       {subTurn.error && <p className="stream-error" role="status"><CircleAlert size={16} /><span>{subTurn.error}</span></p>}
-      {pending && <button type="button" className="sa-link sa-locate" onClick={locate}>
+      {pending && <button type="button" className={cn(SA_LINK, SA_LOCATE)} onClick={locate}>
         <ShieldCheck size={15} aria-hidden="true" />
         {position > 0 ? `审批队列第 ${position + 1} 项 · 到主输入器查看` : '到主输入器查看待确认请求'}
         <LocateFixed size={14} aria-hidden="true" />

@@ -5,6 +5,24 @@ import type { ContextCategory, ContextPreviewPage } from '@omp-bot/protocol';
 import { LoadingState } from '../components/ui';
 import { useWorkbench } from '../store';
 import { count, labels } from './context-map';
+import {
+  cpPreviewBackBtnClass,
+  cpPreviewBodyClass,
+  cpPreviewClass,
+  cpPreviewEntryBtnClass,
+  cpPreviewEstimateClass,
+  cpPreviewExcerptClass,
+  cpPreviewHeaderClass,
+  cpPreviewIndexClass,
+  cpPreviewItemClass,
+  cpPreviewItemHeadClass,
+  cpPreviewItemTitleClass,
+  cpPreviewLabelClass,
+  cpPreviewListClass,
+  cpPreviewMessageClass,
+  cpPreviewMoreBtnClass,
+  cpPreviewPreClass,
+} from './context.styles';
 
 export interface PreviewSource {
   /** 当前会话槽位。 */ id: string;
@@ -45,24 +63,24 @@ function usePreview({ id, anchorId, category, entry }: Target) {
     return () => { active = false; };
   }, [id, anchorId, category, entry, offset]);
   const pending = !page || offset === next;
-  const tail = error ? <p role="status">{error}</p> : pending ? <LoadingState variant="compact" label="正在读取…" /> :
-    next !== undefined && <button type="button" className="cp-preview-more" onClick={() => load(next)}>加载更多</button>;
+  const tail = error ? <p className={cpPreviewMessageClass} role="status">{error}</p> : pending ? <LoadingState variant="compact" label="正在读取…" /> :
+    next !== undefined && <button type="button" className={cpPreviewMoreBtnClass} onClick={() => load(next)}>加载更多</button>;
   return { page, tail };
 }
 
 function EntryBody({ target }: { /** 选中条目的读取位置。 */ target: Target }) {
   const { page, tail } = usePreview(target);
-  return <div className="cp-preview-body" tabIndex={0} role="region" aria-label="条目正文"
+  return <div className={cpPreviewBodyClass} tabIndex={0} role="region" aria-label="条目正文"
     onKeyDown={event => {
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) event.stopPropagation();
     }}>
-    {page && 'text' in page && (page.text ? <pre>{page.text}</pre> : <p>此条目没有文本内容</p>)}
+    {page && 'text' in page && (page.text ? <pre className={cpPreviewPreClass}>{page.text}</pre> : <p className={cpPreviewMessageClass}>此条目没有文本内容</p>)}
     {tail}
   </div>;
 }
 
 function Estimate({ item }: { /** 条目的原始估算，不作分类占用二次分摊。 */ item: List['entries'][number] }) {
-  return <span className="cp-preview-estimate">{item.tokens === undefined ? '合并计量' : `约 ${count(item.tokens)} 词元`}</span>;
+  return <span className={cpPreviewEstimateClass}>{item.tokens === undefined ? '合并计量' : `约 ${count(item.tokens)} 词元`}</span>;
 }
 
 interface PreviewProps extends Target {
@@ -84,26 +102,26 @@ export function ContextPreview({ id, anchorId, category, entry, open, back }: Pr
     container.querySelector<HTMLElement>(focus)?.focus();
     previous.current = entry;
   }, [entry]);
-  return <div className="cp-preview" ref={root}>
-    <header>
-      <button className="cp-context-back" type="button" onClick={back} aria-label={item ? '返回条目列表' : '返回上下文概览'}>
+  return <div className={cpPreviewClass} ref={root}>
+    <header className={cpPreviewHeaderClass}>
+      <button className={cpPreviewBackBtnClass} type="button" onClick={back} aria-label={item ? '返回条目列表' : '返回上下文概览'}>
         <ChevronLeft size={16} />{labels[category]}
       </button>
       {item ? <Estimate item={item} /> : list && <span>{count(list.total)} 个条目</span>}
     </header>
     {item ? <>
-      <b className="cp-preview-label" title={item.label}>{item.label}</b>
+      <b className={cpPreviewLabelClass} title={item.label}>{item.label}</b>
       <EntryBody key={entry} target={{ id, anchorId, category, entry }} />
-    </> : <div className="cp-preview-list">
-      {list?.entries.map((row, index) => <button key={index} data-entry={index} type="button" onClick={() => open(index)}>
-        <span className="cp-preview-index">{index + 1}</span>
-        <span className="cp-preview-item">
-          <span><b title={row.label}>{row.label}</b><Estimate item={row} /></span>
-          {row.preview && <span className="cp-preview-excerpt">{row.preview}</span>}
+    </> : <div className={cpPreviewListClass}>
+      {list?.entries.map((row, index) => <button key={index} className={cpPreviewEntryBtnClass} data-entry={index} type="button" onClick={() => open(index)}>
+        <span className={cpPreviewIndexClass}>{index + 1}</span>
+        <span className={cpPreviewItemClass}>
+          <span className={cpPreviewItemHeadClass}><b className={cpPreviewItemTitleClass} title={row.label}>{row.label}</b><Estimate item={row} /></span>
+          {row.preview && <span className={cpPreviewExcerptClass}>{row.preview}</span>}
         </span>
         <ChevronRight size={14} />
       </button>)}
-      {list?.total === 0 && <p role="status">此分类没有可预览的条目</p>}
+      {list?.total === 0 && <p className={cpPreviewMessageClass} role="status">此分类没有可预览的条目</p>}
       {tail}
     </div>}
   </div>;

@@ -14,7 +14,10 @@ import { FieldsCard, Protection } from './fields';
 import { PromptCard } from './prompt';
 import { Queue } from './queue';
 import { formatSourceLabel, RequestSwitcher } from './switcher';
-import './dock.css';
+import {
+  DK_CURRENT, DK_LOCATE_BTN, DK_PANELS, DK_REQUEST, DK_SOURCE_BAR,
+  DK_SOURCE_TEXT, DK_STEER_STATUS, DK_SUBAGENT_BTN, DK_SUBAGENT_SMALL, DK_SUBAGENT_SOURCE,
+} from './styles';
 
 const pendingReplies = new WeakSet<Request>();
 const dirtyRequests = new WeakSet<Request>();
@@ -68,7 +71,7 @@ function CurrentRequest({ request, requests, dirtyIds, onSelect, onDirty }: Curr
   };
 
   const locateButton = locateCallId ? (
-    <button type="button" className="dk-locate-btn" data-locate-call={locateCallId}
+    <button type="button" className={DK_LOCATE_BTN} data-locate-call={locateCallId}
       onClick={() => useWorkbench.getState().locateToolCall(request.tabId, locateCallId, locateParentId)}>
       <LocateFixed size={12} aria-hidden="true" /><span>定位调用</span>
     </button>
@@ -79,18 +82,18 @@ function CurrentRequest({ request, requests, dirtyIds, onSelect, onDirty }: Curr
   const headerSlot = (requests.length >= 2 || showSourceBar) ? <>
     {requests.length >= 2 && <RequestSwitcher requests={requests} activeId={request.requestId}
       dirtyIds={dirtyIds} onSelect={onSelect} />}
-    {showSourceBar && <div className="dk-source-bar" data-request-source="">
-      <span className="dk-source-text">{sourceLabel ?? (locateParentId ? '来自嵌套子调用' : '来自工具调用')}</span>
+    {showSourceBar && <div className={DK_SOURCE_BAR} data-request-source="">
+      <span className={DK_SOURCE_TEXT}>{sourceLabel ?? (locateParentId ? '来自嵌套子调用' : '来自工具调用')}</span>
       {locateButton}
     </div>}
   </> : undefined;
 
-  return <div className="dk-current" ref={body}>
-    {origin && <div className="dk-subagent-source" data-subagent-origin={origin.agentId} data-subagent-turn={origin.turnId}>
+  return <div className={DK_CURRENT} ref={body}>
+    {origin && <div className={DK_SUBAGENT_SOURCE} data-subagent-origin={origin.agentId} data-subagent-turn={origin.turnId}>
       <AgentAvatar avatar={agent?.avatar} size={18} />
-      {agent ? <button type="button" aria-label={`查看请求来源${agent.name}`} data-subagent-open={`approval:${request.requestId}`}
+      {agent ? <button type="button" className={DK_SUBAGENT_BTN} aria-label={`查看请求来源${agent.name}`} data-subagent-open={`approval:${request.requestId}`}
         onClick={event => navigation?.open(agent.key, event.currentTarget)}>{agent.name}</button> : <span>{origin.name}</span>}
-      <small>{stopping ? '正在停止，此请求暂不能授权' : '子代理请求'}</small>
+      <small className={DK_SUBAGENT_SMALL}>{stopping ? '正在停止，此请求暂不能授权' : '子代理请求'}</small>
       {locateButton}
     </div>}
     {prompt ? <PromptCard request={request} prompt={prompt} busy={busy || stopping} reply={reply}
@@ -138,8 +141,8 @@ export function Dock({ chat }: { /** 当前处于前台的会话。 */ chat: Cha
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [blocking, chat.blocked, chat.id, request, selectRequest]);
 
-  return <div className="dk-panels" ref={panels}>
-    <section id="dockRequest" aria-label="当前请求" tabIndex={-1} hidden={!key}>
+  return <div className={DK_PANELS} ref={panels}>
+    <section id="dockRequest" className={DK_REQUEST} aria-label="当前请求" tabIndex={-1} hidden={!key}>
       {chat.blocked ? <Protection key={key} blocked={chat.blocked} /> : request && (
         <CurrentRequest key={key} request={request} requests={blocking} dirtyIds={dirtyIds}
           onSelect={requestId => selectRequest(chat.id, requestId)}
@@ -152,7 +155,7 @@ export function Dock({ chat }: { /** 当前处于前台的会话。 */ chat: Cha
           }} />
       )}
     </section>
-    {!!chat.pendingSteers && !chat.blocked && <section className="dk-steer-status" role="status">
+    {!!chat.pendingSteers && !chat.blocked && <section className={DK_STEER_STATUS} role="status">
       {chat.pendingSteers > 1 ? `${chat.pendingSteers} 条插话` : '插话'}已提交，等待本轮接收
     </section>}
     <Queue key={chat.id} chat={chat} />

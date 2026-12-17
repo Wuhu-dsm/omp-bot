@@ -10,6 +10,14 @@ import { openFilePreview } from './preview-origin';
 import { readLabel, type ReadLabel } from './read-label';
 import type { ToolRowStatus } from './tool-data';
 import { ToolTarget } from './tool-target';
+import {
+  FILE_MARK_CLASS,
+  TOOL_ACTIVITY_CLASS,
+  TOOL_FILE_ROW_CLASS,
+  TOOL_RANGE_CLASS,
+  TOOL_READ_BTN_CLASS,
+  TOOL_READ_VERB_CLASS,
+} from './tool.styles';
 
 function readIcon({ result, source }: ReadLabel) {
   switch (result) {
@@ -58,20 +66,20 @@ export function ReadRow({ chatId, tool, status, shortName, badge }: {
   // 旧记录没有来源字段，仅凭当次文件快照区分文件和普通返回文本。
   const source = label.source ?? (snapshot && (!snapshot.result || snapshot.image || snapshot.rangeIssue) ? 'file' : undefined);
 
-  const icon = Mark ? <Mark className="tool-mark" size={15} aria-hidden="true" /> : <FileMark language={language ?? ''} />;
+  const icon = Mark ? <Mark className={FILE_MARK_CLASS} size={15} aria-hidden="true" /> : <FileMark language={language ?? ''} />;
 
-  return <div className="tool-file-row">
+  return <div className={TOOL_FILE_ROW_CLASS}>
     <Tooltip text={label.description}>
-      <button type="button" className="tool-file tool-read" data-source={source} data-language={language} aria-label={label.description}
+      <button type="button" className={TOOL_READ_BTN_CLASS} data-source={source} data-language={language} aria-label={label.description}
         aria-current={current || undefined} aria-disabled={!canPreview || undefined}
         onClick={event => { if (canPreview) openFilePreview({ chatId, snapshot, diff: false }, event.currentTarget); }}>
         {icon}
-        {label.before && <span className="tool-verb">{label.before}</span>}
+        {label.before && <span className={TOOL_READ_VERB_CLASS}>{label.before}</span>}
         {label.name && <ToolTarget name={label.name} />}
-        {label.after && <span className="tool-range">{label.after}</span>}
+        {label.after && <span className={TOOL_RANGE_CLASS}>{label.after}</span>}
       </button>
     </Tooltip>
-    <span className="tool-activity" aria-hidden="true" />
+    <span className={TOOL_ACTIVITY_CLASS} aria-hidden="true" />
     {badge}
   </div>;
 }

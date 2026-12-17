@@ -1,8 +1,14 @@
 /** 多请求并发时在停驻卡顶部呈现紧凑的页签切换条，单请求时不渲染。 */
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { cn } from '../lib/cn';
 import type { Request } from '../model';
 import { IconButton } from './controls';
+import {
+  DK_SWITCHER, DK_SWITCHER_COUNT, DK_SWITCHER_PAGER, DK_SWITCHER_TABS,
+  DK_SWITCHER_TAB_ACTIVE, DK_SWITCHER_TAB_BASE, DK_SWITCHER_TAB_INACTIVE,
+  DK_TAB_DOT, DK_TAB_INDEX_ACTIVE, DK_TAB_INDEX_BASE, DK_TAB_INDEX_INACTIVE, DK_TAB_LABEL,
+} from './styles';
 
 interface SwitcherProps {
   /** 当前会话全部等待答复的阻塞请求。 */ requests: Request[];
@@ -55,25 +61,26 @@ export function RequestSwitcher({ requests, activeId, dirtyIds, onSelect }: Swit
     if (next) onSelect(next.requestId);
   };
 
-  return <div className="dk-switcher" data-request-switcher="">
-    <div className="dk-switcher-tabs" ref={tabsRef} role="tablist" aria-label="并发待处理请求">
+  return <div className={DK_SWITCHER} data-request-switcher="">
+    <div className={DK_SWITCHER_TABS} ref={tabsRef} role="tablist" aria-label="并发待处理请求">
       {requests.map((req, index) => {
         const active = req.requestId === activeId;
         const dirty = dirtyIds.has(req.requestId);
         const label = requestTabLabel(req, index);
-        return <button key={req.requestId} type="button" role="tab" className="dk-switcher-tab"
+        return <button key={req.requestId} type="button" role="tab"
+          className={cn(DK_SWITCHER_TAB_BASE, active ? DK_SWITCHER_TAB_ACTIVE : DK_SWITCHER_TAB_INACTIVE)}
           aria-selected={active} data-req-tab={req.requestId} data-dirty={dirty ? '' : undefined}
           title={req.request.title || label} onClick={() => onSelect(req.requestId)}>
-          <span className="dk-tab-index">{index + 1}</span>
-          <span className="dk-tab-label">{label}</span>
-          {dirty && <span className="dk-tab-dot" aria-label="有未提交草稿" />}
+          <span className={cn(DK_TAB_INDEX_BASE, active ? DK_TAB_INDEX_ACTIVE : DK_TAB_INDEX_INACTIVE)}>{index + 1}</span>
+          <span className={DK_TAB_LABEL}>{label}</span>
+          {dirty && <span className={DK_TAB_DOT} aria-label="有未提交草稿" />}
         </button>;
       })}
     </div>
-    <div className="dk-switcher-pager">
-      <IconButton label="上一个待处理请求（Alt+←）" icon={ArrowLeft} size={14} data-switcher-prev="" onClick={() => step(-1)} />
-      <span className="dk-switcher-count" aria-live="polite">{activeIndex + 1} / {total}</span>
-      <IconButton label="下一个待处理请求（Alt+→）" icon={ArrowRight} size={14} data-switcher-next="" onClick={() => step(1)} />
+    <div className={DK_SWITCHER_PAGER}>
+      <IconButton label="上一个待处理请求（Alt+←）" icon={ArrowLeft} size={14} variant="switcher" data-switcher-prev="" onClick={() => step(-1)} />
+      <span className={DK_SWITCHER_COUNT} aria-live="polite">{activeIndex + 1} / {total}</span>
+      <IconButton label="下一个待处理请求（Alt+→）" icon={ArrowRight} size={14} variant="switcher" data-switcher-next="" onClick={() => step(1)} />
     </div>
   </div>;
 }

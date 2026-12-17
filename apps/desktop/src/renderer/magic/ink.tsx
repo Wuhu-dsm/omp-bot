@@ -3,7 +3,7 @@ import { magicKeywordRanges, type MagicKeyword } from '@omp-bot/protocol';
 import type { CSSProperties, ReactNode } from 'react';
 import { watchMagicWord } from './motion';
 import { magicSpectrum } from './spectrum';
-import './ink.css';
+import { MAGIC_WORD } from './styles';
 
 const catalogs = new WeakMap<readonly MagicKeyword[], { words: string[]; keywords: Map<string, MagicKeyword> }>();
 const inks = new WeakMap<MagicKeyword, CSSProperties>();
@@ -42,7 +42,7 @@ export function magicInk(text: string, catalog: readonly MagicKeyword[]): ReactN
   let cursor = 0;
   for (const { from, to, word } of ranges) {
     if (cursor < from) ink.push(text.slice(cursor, from));
-    ink.push(<span key={from} data-magic-word={word} style={styleFor(indexed.keywords.get(word)!)} ref={watchMagicWord}>
+    ink.push(<span key={from} className={MAGIC_WORD} data-magic-word={word} style={styleFor(indexed.keywords.get(word)!)} ref={watchMagicWord}>
       {text.slice(from, to)}
     </span>);
     cursor = to;

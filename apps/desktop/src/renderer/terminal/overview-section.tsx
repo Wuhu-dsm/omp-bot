@@ -7,6 +7,13 @@ import { ServiceImpact } from '../jobs/job-details';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
 import { useTerminalStore } from './state';
+import {
+  OVERVIEW_COUNT_CLASS, OVERVIEW_ROSTER_BTN_CLASS, OVERVIEW_SERVICES_HEAD_CLASS,
+  OVERVIEW_SERVICES_LIST_CLASS, OVERVIEW_SERVICE_GLYPH_CLASS, OVERVIEW_SERVICE_OPEN_CLASS,
+  OVERVIEW_SERVICE_ROW_CLASS, OVERVIEW_SERVICE_STOP_CLASS, TERM_CONFIRM_ACTIONS_CLASS,
+  TERM_CONFIRM_CANCEL_CLASS, TERM_CONFIRM_CONTENT_CLASS, TERM_CONFIRM_DANGER_CLASS,
+  TERM_CONFIRM_OVERLAY_CLASS, TERM_CONFIRM_TITLE_CLASS,
+} from './styles';
 
 interface TerminalOverviewProps {
   /** 当前会话对象。 */ chat: Chat;
@@ -52,7 +59,7 @@ export function TerminalOverviewSection({ chat, services, onOpenTerminal, onServ
 
   return <>
     <section className="overview-terminal" data-overview-terminal>
-      <button type="button" className="overview-roster" data-overview-terminal-btn
+      <button type="button" className={OVERVIEW_ROSTER_BTN_CLASS} data-overview-terminal-btn
         aria-label={localCount ? `新建终端（已有 ${localCount} 个本机终端）` : '新建终端'}
         title="点击新建一个本机终端标签"
         onClick={event => {
@@ -63,29 +70,29 @@ export function TerminalOverviewSection({ chat, services, onOpenTerminal, onServ
         }}>
         <SquareTerminal size={15} aria-hidden="true" />
         <span>终端</span>
-        {localCount > 0 && <span className="overview-count" data-overview-terminal-count>{localCount}</span>}
+        {localCount > 0 && <span className={OVERVIEW_COUNT_CLASS} data-overview-terminal-count>{localCount}</span>}
       </button>
     </section>
 
     {runningServices.length > 0 && <section className="overview-services" data-overview-services aria-label="后台服务">
-      <div className="overview-services-head">
+      <div className={OVERVIEW_SERVICES_HEAD_CLASS}>
         <span>后台服务</span>
-        <span className="overview-count">{runningServices.length}</span>
+        <span className={OVERVIEW_COUNT_CLASS}>{runningServices.length}</span>
       </div>
-      <ul className="overview-services-list">
-        {runningServices.map(service => <li key={`${service.project}:${service.id}:${service.generation}`} className="overview-service-row">
-          <button type="button" className="overview-service-open" data-overview-service-open={service.id}
+      <ul className={OVERVIEW_SERVICES_LIST_CLASS}>
+        {runningServices.map(service => <li key={`${service.project}:${service.id}:${service.generation}`} className={OVERVIEW_SERVICE_ROW_CLASS}>
+          <button type="button" className={OVERVIEW_SERVICE_OPEN_CLASS} data-overview-service-open={service.id}
             title={`查看「${service.name}」只读实时输出`}
             onClick={event => {
               if (chat.tab?.runtimeEpoch === undefined) return;
               openServiceTab(chat.id, chat.tab.runtimeEpoch, service);
               onOpenTerminal(event.currentTarget);
             }}>
-            <span className="overview-service-glyph" aria-hidden="true">&gt;_</span>
+            <span className={OVERVIEW_SERVICE_GLYPH_CLASS} aria-hidden="true">&gt;_</span>
             <span>{service.name}</span>
           </button>
           {service.canStop && <Tooltip text="停止此后台服务">
-            <button type="button" className="overview-service-stop" data-overview-service-stop={service.id}
+            <button type="button" className={OVERVIEW_SERVICE_STOP_CLASS} data-overview-service-stop={service.id}
               aria-label={`停止后台服务 ${service.name}`} onClick={() => setPendingStop(service)}>
               <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
                 <circle cx="9" cy="9" r="6.5" />
@@ -99,14 +106,14 @@ export function TerminalOverviewSection({ chat, services, onOpenTerminal, onServ
 
     <Dialog.Root open={Boolean(pendingStop)} onOpenChange={open => { if (!open) setPendingStop(undefined); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="sa-confirm-overlay" />
-        <Dialog.Content className="sa-confirm" onOpenAutoFocus={e => { e.preventDefault(); cancelRef.current?.focus(); }}>
-          <Dialog.Title className="term-confirm-title"><AlertTriangle size={16} aria-hidden="true" />停止后台服务？</Dialog.Title>
+        <Dialog.Overlay className={TERM_CONFIRM_OVERLAY_CLASS} />
+        <Dialog.Content className={TERM_CONFIRM_CONTENT_CLASS} onOpenAutoFocus={e => { e.preventDefault(); cancelRef.current?.focus(); }}>
+          <Dialog.Title className={TERM_CONFIRM_TITLE_CLASS}><AlertTriangle size={16} aria-hidden="true" />停止后台服务？</Dialog.Title>
           <Dialog.Description>停止「{pendingStop?.name}」会立即结束对应后台进程；退出桌面端时也会自动清理全部托管服务。</Dialog.Description>
           {pendingStop && <ServiceImpact item={pendingStop} />}
-          <div className="sa-confirm-actions">
-            <button ref={cancelRef} type="button" onClick={() => setPendingStop(undefined)}>取消</button>
-            <button type="button" className="sa-confirm-danger" data-overview-service-confirm disabled={stopping}
+          <div className={TERM_CONFIRM_ACTIONS_CLASS}>
+            <button ref={cancelRef} type="button" className={TERM_CONFIRM_CANCEL_CLASS} onClick={() => setPendingStop(undefined)}>取消</button>
+            <button type="button" className={TERM_CONFIRM_DANGER_CLASS} data-overview-service-confirm disabled={stopping}
               onClick={() => void confirmStop()}>确认停止</button>
           </div>
         </Dialog.Content>

@@ -1,5 +1,7 @@
 /** 原生 textarea 持有输入、选区、焦点和滚动；镜像仅在安全时替它绘制字形。 */
 import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from 'react';
+import { cn } from '../lib/cn';
+import { MAGIC_PREVIEW, MAGIC_PREVIEW_MIRROR, MAGIC_TEXTAREA } from './styles';
 
 type TextareaProps = Omit<ComponentPropsWithoutRef<'textarea'>, 'defaultValue' | 'value'> & {
   /** 调用方继续操作同一个原生输入节点。 */ ref: RefObject<HTMLTextAreaElement | null>;
@@ -64,7 +66,7 @@ export function PaintedTextarea({ ref, value, ink, onCompositionStart, onComposi
     if (copy.current) syncOffset(ref.current!, copy.current);
   }, [ref, value]);
 
-  return <div className="magic-textarea">
+  return <div className={cn('magic-textarea', MAGIC_TEXTAREA)}>
     <textarea {...props} value={value} ref={ref} onCompositionStart={event => {
       composing.current = true;
       if (pane.current) pane.current.hidden = true;
@@ -74,8 +76,8 @@ export function PaintedTextarea({ ref, value, ink, onCompositionStart, onComposi
       if (pane.current) showPreview(event.currentTarget, pane.current, false);
       onCompositionEnd?.(event);
     }} />
-    {ink && <div ref={pane} data-magic-preview aria-hidden="true" inert hidden>
-      <div ref={copy}>{ink}</div>
+    {ink && <div ref={pane} className={MAGIC_PREVIEW} data-magic-preview aria-hidden="true" inert hidden>
+      <div ref={copy} className={MAGIC_PREVIEW_MIRROR}>{ink}</div>
     </div>}
   </div>;
 }

@@ -15,7 +15,23 @@ import type { ProviderDirectory, ProviderSettingsHandle } from './provider-direc
 import { matchesProviderBrand, providerLabel, visibleProvider } from './provider-filters';
 import { ProviderLoginFlow, providerLoginResults, useProviderLogin } from './provider-login';
 import type { ProviderLoginSession } from './provider-login';
-import './provider-settings.css';
+import {
+  PROVIDER_ACTIONS,
+  PROVIDER_BACK_BUTTON,
+  PROVIDER_BODY,
+  PROVIDER_BUTTON,
+  PROVIDER_HEADER,
+  PROVIDER_HEADER_TITLE,
+  PROVIDER_MENU,
+  PROVIDER_NOTICES,
+  PROVIDER_OPTION,
+  PROVIDER_OPTION_METHOD,
+  PROVIDER_PAGE_HEADING,
+  PROVIDER_PAGE_TITLE,
+  PROVIDER_READ_STATUS,
+  PROVIDER_SETTINGS,
+  PROVIDER_SIGNED_IN,
+} from './provider-settings.styles';
 
 const CustomProviderSettings = lazy(() => import('./custom-providers').then(m => ({ default: m.CustomProviderSettings })));
 
@@ -212,31 +228,31 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
     : route.page === 'login' ? route.entry.name
       : route.page === 'methods' ? route.title
         : route.page === 'custom' ? '自定义供应商' : undefined;
-  return <section className="provider-settings" ref={section} data-provider-settings data-provider-page={route.page} aria-busy={busy}>
-    <header className="provider-header">
-      <h2>供应商</h2>
-      {route.page === 'list' && <div className="provider-actions">
-        <button type="button" className="provider-button" data-provider-custom data-provider-focus="custom-providers"
+  return <section className={PROVIDER_SETTINGS} ref={section} data-provider-settings data-provider-page={route.page} aria-busy={busy}>
+    <header className={PROVIDER_HEADER}>
+      <h2 className={PROVIDER_HEADER_TITLE}>供应商</h2>
+      {route.page === 'list' && <div className={PROVIDER_ACTIONS}>
+        <button type="button" className={PROVIDER_BUTTON} data-provider-custom data-provider-focus="custom-providers"
           disabled={directory.busy} onClick={() => enter({ page: 'custom' }, 'custom-providers')}>
           <SlidersHorizontal size={15} />自定义供应商
         </button>
       </div>}
     </header>
-    {notice && <div className="provider-notices" role="status"><p data-error={!!notice.error}>{notice.text}</p></div>}
-    <div className="provider-body" ref={body} onKeyDown={menuKeys}>
-      {title && <div className="provider-page-heading">
-        <button type="button" className="provider-button provider-back" data-provider-back onClick={back}>
+    {notice && <div className={PROVIDER_NOTICES} role="status"><p data-error={!!notice.error}>{notice.text}</p></div>}
+    <div className={PROVIDER_BODY} ref={body} onKeyDown={menuKeys}>
+      {title && <div className={PROVIDER_PAGE_HEADING}>
+        <button type="button" className={PROVIDER_BACK_BUTTON} data-provider-back onClick={back}>
           <ArrowLeft size={16} />{route.page === 'login' && !login.step?.result ? '取消登录' : '返回'}
         </button>
-        <h3 ref={heading} tabIndex={-1} title={providerLabel(title)} data-provider-method-heading={route.page === 'methods' ? '' : undefined}>
+        <h3 className={PROVIDER_PAGE_TITLE} ref={heading} tabIndex={-1} title={providerLabel(title)} data-provider-method-heading={route.page === 'methods' ? '' : undefined}>
           {providerLabel(title)}
         </h3>
       </div>}
       {route.page === 'list' && <>
         <ProviderSearch label="搜索供应商" value={query} change={setQuery} />
-        {readFailed && <p className="provider-read-status" role="status">未能读取登录入口。<button type="button"
-          className="provider-button" disabled={busy} onClick={() => { void directory.read(); }}>重试</button></p>}
-        {catalog ? <ul className="provider-menu" aria-label="登录供应商">
+        {readFailed && <p className={PROVIDER_READ_STATUS} role="status">未能读取登录入口。<button type="button"
+          className={PROVIDER_BUTTON} disabled={busy} onClick={() => { void directory.read(); }}>重试</button></p>}
+        {catalog ? <ul className={PROVIDER_MENU} aria-label="登录供应商">
           {brands.map(brand => {
             const name = providerLabel(brand.title);
             const first = brand.entries[0]!;
@@ -245,48 +261,48 @@ function ProviderAuth({ scope, api, directory, login, navigation, busy }: {
             const disabled = !signedIn && brand.entries.every(entry => entry.unavailable);
             const method = single ? loginMethod(first) : `${brand.entries.length} 种登录方式`;
             const focus = `brand:${brand.title}`;
-            return <li key={focus}><button className="provider-option" type="button" aria-disabled={disabled || undefined}
+            return <li key={focus}><button className={PROVIDER_OPTION} type="button" aria-disabled={disabled || undefined}
               data-provider-option data-provider-brand={brand.title} data-provider-target={single ? first.target : undefined} data-provider-focus={focus}
               onClick={() => { if (!disabled) chooseBrand(brand, focus); }}>
               <ProviderAvatar icon={brand.icon} name={name} /><strong title={name}>{name}</strong>
-              <span className="provider-option-method" title={disabled ? first.unavailable : method}>
+              <span className={PROVIDER_OPTION_METHOD} title={disabled ? first.unavailable : method}>
                 {disabled ? '暂不可登录' : method}</span>
-              {signedIn && <span className="provider-signed-in">已登录</span>}
+              {signedIn && <span className={PROVIDER_SIGNED_IN}>已登录</span>}
               <ChevronRight size={14} aria-hidden="true" />
             </button></li>;
           })}
           {extra.map(item => {
             const name = providerLabel(item.name);
             const focus = `account:${item.id}`;
-            return <li key={focus}><button className="provider-option" type="button" data-provider-option data-provider-focus={focus}
+            return <li key={focus}><button className={PROVIDER_OPTION} type="button" data-provider-option data-provider-focus={focus}
               onClick={() => { if (!busy) enter({ page: 'accounts', id: item.id }, focus); }}>
               <ProviderAvatar icon={item.icon} name={name} /><strong title={name}>{name}</strong>
-              <span className="provider-signed-in">已登录</span><ChevronRight size={14} aria-hidden="true" />
+              <span className={PROVIDER_SIGNED_IN}>已登录</span><ChevronRight size={14} aria-hidden="true" />
             </button></li>;
           })}
-        </ul> : !readFailed && <LoadingState variant="panel" className="provider-read-status" label="正在读取登录入口…" />}
-        {catalog && !brands.length && !extra.length && <p className="provider-read-status" role="status">
+        </ul> : !readFailed && <LoadingState variant="panel" className={PROVIDER_READ_STATUS} label="正在读取登录入口…" />}
+        {catalog && !brands.length && !extra.length && <p className={PROVIDER_READ_STATUS} role="status">
           {needle ? '没有匹配的供应商。' : '没有可显示的登录入口。'}</p>}
       </>}
-      {route.page === 'methods' && (methodEntries.length ? <ul className="provider-menu" aria-label="登录方式">
+      {route.page === 'methods' && (methodEntries.length ? <ul className={PROVIDER_MENU} aria-label="登录方式">
         {methodEntries.map(entry => {
           const { id } = entry;
           const name = providerLabel(entry.name);
           const signedIn = menu.configured.get(entry.target)?.signedIn;
           const disabled = !!entry.unavailable && (route.adding || !signedIn);
           const focus = `login:${id}`;
-          return <li key={id}><button className="provider-option" type="button" data-provider-option data-provider-login={id}
+          return <li key={id}><button className={PROVIDER_OPTION} type="button" data-provider-option data-provider-login={id}
             aria-disabled={disabled || undefined} data-provider-focus={focus} onClick={() => chooseMethod(entry, focus, route.adding)}>
             <strong title={name}>{name}</strong>
-            <span className="provider-option-method" title={entry.unavailable}>{entry.unavailable ? '暂不可登录' : loginMethod(entry)}</span>
-            {signedIn && <span className="provider-signed-in">已登录</span>}
+            <span className={PROVIDER_OPTION_METHOD} title={entry.unavailable}>{entry.unavailable ? '暂不可登录' : loginMethod(entry)}</span>
+            {signedIn && <span className={PROVIDER_SIGNED_IN}>已登录</span>}
             <ChevronRight size={14} aria-hidden="true" />
           </button></li>;
         })}
-      </ul> : <p className="provider-read-status" role="status">登录方式已不在当前列表中，请返回重新选择。</p>)}
+      </ul> : <p className={PROVIDER_READ_STATUS} role="status">登录方式已不在当前列表中，请返回重新选择。</p>)}
       {route.page === 'login' && <ProviderLoginFlow key={login.step?.operation ?? route.entry.id} api={api} step={login.step}
         retry={busy ? undefined : () => start(route.entry)} />}
-      {route.page === 'custom' && <Suspense fallback={<LoadingState variant="panel" className="provider-read-status" label="正在加载供应商配置…" />}>
+      {route.page === 'custom' && <Suspense fallback={<LoadingState variant="panel" className={PROVIDER_READ_STATUS} label="正在加载供应商配置…" />}>
         <CustomProviderSettings onSaved={finishCustom}
           onChanged={() => { void directory.read(); }}
           onBusyChange={active => { customBusy.current = active; }} />

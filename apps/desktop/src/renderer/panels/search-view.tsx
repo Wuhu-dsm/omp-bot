@@ -1,10 +1,24 @@
-/** 搜索结果与菜单使用现有原型样式；可见文字始终作为 React 文本节点渲染。 */
+/** 搜索结果与菜单使用 Tailwind CSS v4 工具类；可见文字始终作为 React 文本节点渲染。 */
 import { Check, FileCode, FileJson, FileText, Folder } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { excerpt } from './search-data';
 import type { SearchRow } from './search-data';
+import {
+  SEARCH_CONTENT_CLASS,
+  SEARCH_DETAIL_CLASS,
+  SEARCH_KBD_CLASS,
+  SEARCH_MARK_CLASS,
+  SEARCH_MENU_CLASS,
+  SEARCH_MENU_ITEM_CLASS,
+  SEARCH_ROW_CLASS,
+  SEARCH_SNIPPET_CLASS,
+  SEARCH_TIME_CLASS,
+  SEARCH_TITLE_CLASS,
+  SEARCH_TITLE_STRONG_CLASS,
+  SEARCH_TRUNCATE_CLASS,
+} from './search.styles';
 
 function Highlight({ text, query }: { /** 显示文本。 */ text: string; /** 字面关键词。 */ query: string }) {
   if (!query) return text;
@@ -14,7 +28,7 @@ function Highlight({ text, query }: { /** 显示文本。 */ text: string; /** �
   for (const match of matches) {
     const start = match.index;
     if (start > end) parts.push(text.slice(end, start));
-    parts.push(<mark key={start}>{match[0]}</mark>);
+    parts.push(<mark className={SEARCH_MARK_CLASS} key={start}>{match[0]}</mark>);
     end = start + match[0].length;
   }
   if (end === 0) return text;
@@ -40,21 +54,21 @@ export function SearchResult({ row, index, selected, query, run }: {
     : language === 'markdown' ? FileText : undefined;
   const Icon = fileIcon ?? row.icon;
 
-  return <div className="search-row" role="option" id={`search-result-${index}`} data-index={index}
+  return <div className={SEARCH_ROW_CLASS} role="option" id={`search-result-${index}`} data-index={index}
     data-language={language} title={path ?? row.title} aria-selected={selected} onClick={() => run(row)}>
     <Icon size={16} className={fileIcon ? 'tool-mark' : undefined} />
-    <div className="search-content">
-      <div className="search-title">
-        <strong><Highlight text={title} query={needle} /></strong>
-        {row.detail && !pathMatch && <span className="search-detail">
+    <div className={SEARCH_CONTENT_CLASS}>
+      <div className={SEARCH_TITLE_CLASS}>
+        <strong className={SEARCH_TITLE_STRONG_CLASS}><Highlight text={title} query={needle} /></strong>
+        {row.detail && !pathMatch && <span className={SEARCH_DETAIL_CLASS}>
           {row.kind === 'sessions' && <Folder size={13} />}
-          <span><Highlight text={excerpt(row.detail, needle, 17)} query={needle} /></span>
+          <span className={SEARCH_TRUNCATE_CLASS}><Highlight text={excerpt(row.detail, needle, 17)} query={needle} /></span>
         </span>}
       </div>
-      {row.snippet && <div className="search-snippet"><Highlight text={row.snippet} query={needle} /></div>}
+      {row.snippet && <div className={SEARCH_SNIPPET_CLASS}><Highlight text={row.snippet} query={needle} /></div>}
     </div>
-    {row.keys && <kbd><Highlight text={row.keys} query={needle} /></kbd>}
-    {row.tail && <span className="search-time">{row.tail}</span>}
+    {row.keys && <kbd className={SEARCH_KBD_CLASS}><Highlight text={row.keys} query={needle} /></kbd>}
+    {row.tail && <span className={SEARCH_TIME_CLASS}>{row.tail}</span>}
   </div>;
 }
 
@@ -95,11 +109,11 @@ export function SearchMenu({ kind, items, selected, choose, close }: {
     buttons[next]?.focus();
   }
 
-  return <div className="search-menu" id="search-menu" role="menu" data-type={kind} data-search-menu
+  return <div className={SEARCH_MENU_CLASS} id="search-menu" role="menu" data-type={kind} data-search-menu
     ref={root} aria-label={kind === 'scope' ? '搜索范围' : '按项目筛选'} onKeyDown={onKeyDown}>
-    {items.map(({ value, label, title, icon: Icon }, index) => <button key={value} type="button" role="menuitemradio"
-      aria-checked={selected === value} title={title} data-index={index} tabIndex={-1} onClick={() => choose(value)}>
-      <Icon size={15} /><span>{label}</span><Check size={15} />
+    {items.map(({ value, label, title, icon: Icon }, index) => <button key={value} type="button" className={SEARCH_MENU_ITEM_CLASS}
+      role="menuitemradio" aria-checked={selected === value} title={title} data-index={index} tabIndex={-1} onClick={() => choose(value)}>
+      <Icon size={15} /><span className={SEARCH_TRUNCATE_CLASS}>{label}</span><Check size={15} />
     </button>)}
   </div>;
 }

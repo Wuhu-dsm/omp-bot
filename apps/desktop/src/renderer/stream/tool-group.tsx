@@ -10,6 +10,20 @@ import { durationLabel, toolInfo } from './tool-data';
 import { activeTools, actionTitle, groupSummary, splitSummary, toolEntries } from './groups';
 import { useDemandScrollbar } from './scrollbar';
 import { ToolRow } from './tool-row';
+import { cn } from '../lib/cn';
+import {
+  MIXED_GROUP_CLASS,
+  MIXED_LIST_CLASS,
+  MIXED_LIST_FULL_CLASS,
+  MIXED_THOUGHT_CLASS,
+  MIXED_TITLE_BTN_CLASS,
+  MIXED_TITLE_CLASS,
+  OMP_THINK_DOTS_CLASS,
+  STREAM_THINKING_TOGGLE_CLASS,
+  STREAM_THOUGHT_CLASS,
+  STREAM_TITLE_TOGGLE_CLASS,
+  STREAM_WARMING_NOTE_CLASS,
+} from './tool-group.styles';
 
 /** 仅本窗口使用。轮次对象在会话切换和虚拟行卸载后仍保留交互状态。 */
 export interface TurnViewState {
@@ -96,7 +110,7 @@ const Clock = memo(function Clock({ start, end }: {
 });
 
 /** 纯装饰，不改变标题文本、读屏名称或计时节点。 */
-const prismDots = <em className="omp-think-dots" aria-hidden="true"><i /><i /><i /></em>;
+const prismDots = <em className={OMP_THINK_DOTS_CLASS} aria-hidden="true"><i /><i /><i /></em>;
 
 /** 只跟随本段的新增内容；上翻阅读或主动展开完整标题时不抢回底部。 */
 function ThoughtContent({ id, text, heading, summary }: {
@@ -122,7 +136,7 @@ function ThoughtContent({ id, text, heading, summary }: {
     else if (following.current) area.scrollTop = area.scrollHeight;
   }, [text, heading]);
 
-  return <div ref={content} id={id} className="stream-thought" hidden={!text && !heading}
+  return <div ref={content} id={id} className={cn(STREAM_THOUGHT_CLASS, !summary && 'text-[length:var(--text-sm)]')} hidden={!text && !heading}
     role="region" aria-label={summary ? '思考摘要' : '思考内容'} tabIndex={0}
     onWheel={scrollbar.onWheel} onTouchMove={scrollbar.onTouchMove} onKeyDown={scrollbar.onKeyDown}
     onPointerMove={scrollbar.onPointerMove} onPointerDown={scrollbar.onPointerDown} onPointerLeave={scrollbar.onPointerLeave}
@@ -147,8 +161,8 @@ function ThoughtRow({ thought, title, body, clipped, memory }: {
   const key = `${thought.id}:${thought.started}`;
   const [open, setOpen] = useState(memory.openThoughtKey === key);
   const active = thought.ended === undefined;
-  return <div className={thought.summary ? 'mixed-thought mixed-summary' : 'mixed-thought'}>
-    <button type="button" className={body ? 'stream-thinking stream-toggle' : 'stream-toggle'}
+  return <div className={cn(MIXED_THOUGHT_CLASS, thought.summary && 'mixed-summary')}>
+    <button type="button" className={body ? STREAM_THINKING_TOGGLE_CLASS : STREAM_TITLE_TOGGLE_CLASS}
       data-active={body && active ? 'true' : undefined} title={title}
       aria-expanded={open} aria-controls={id} onClick={() => {
         memory.openThoughtKey = open ? undefined : key;
@@ -244,7 +258,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
   const summary = thought && splitSummary(thought.text, !!thought.summary);
   const title = !active ? text : pending ? '等待你的答复' : thought ? summary?.heading || '思考中'
     : latest ? actionTitle(latest, names.get(latest.id)) : progress?.kind === 'tool' ? preparing(progress.name) : '工作中';
-  const hint = !id && !thought && !pending ? progress?.kind === 'tool' ? ' stream-preparing' : ' stream-waiting' : '';
+  const hint = !id && !thought && !pending ? progress?.kind === 'tool' ? 'stream-preparing' : 'stream-waiting' : undefined;
   const following = useRef(id ? !memory.offsets.has(id) : true);
   const revealed = useRef(id ? memory.offsets.has(id) : false);
   const prevId = useRef(id);
@@ -295,11 +309,11 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
   const action = thought ?? (latest?.status === 'running' && latest.name !== 'generate_image' ? latest : undefined);
   const heading = <><span ref={label}>{title}</span>
     {active && !pending && action && <Clock key={action.started} start={action.started} end={action.ended} />}
-    {active && !pending && warming && <span className="stream-warming-note" data-cache-warming="">保活上下文缓存</span>}
+    {active && !pending && warming && <span className={STREAM_WARMING_NOTE_CLASS} data-cache-warming="">保活上下文缓存</span>}
   </>;
-  return <div className="mixed-group" data-group={id}>
+  return <div className={MIXED_GROUP_CLASS} data-group={id}>
     {id ? <Tooltip text={path || title}>
-      <button type="button" className="mixed-title stream-toggle" data-active={loading ? 'true' : undefined}
+      <button type="button" className={MIXED_TITLE_BTN_CLASS} data-active={loading ? 'true' : undefined}
         aria-controls={listId} aria-expanded={open} onClick={() => {
           const next = !open;
           memory.groups.set(id, next);
@@ -313,9 +327,9 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
           setChoiceState({ id, value: next });
         }}>{heading}<ChevronRight size={15} /></button>
       </Tooltip>
-      : <div className={'mixed-title' + hint} data-active={loading ? 'true' : undefined} role="status" title={title}>{heading}</div>}
+      : <div className={cn(MIXED_TITLE_CLASS, hint)} data-active={loading ? 'true' : undefined} role="status" title={title}>{heading}</div>}
 
-    <div ref={list} className={`mixed-list${open && !single ? ' is-full' : ''}`} id={listId}
+    <div ref={list} className={cn(MIXED_LIST_CLASS, open && !single && MIXED_LIST_FULL_CLASS)} id={listId}
       onWheel={listScrollbar.onWheel} onTouchMove={listScrollbar.onTouchMove} onKeyDown={listScrollbar.onKeyDown}
       onPointerMove={listScrollbar.onPointerMove} onPointerDown={listScrollbar.onPointerDown} onPointerLeave={listScrollbar.onPointerLeave}
       onScroll={event => {

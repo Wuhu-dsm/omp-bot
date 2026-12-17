@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { formatCompact, formatCost, publishTodaySummary, useTodaySummary } from '../panels/usage-stats/format';
 import { useWorkbench } from '../store';
+import { TODAY_TOKEN_BTN, TODAY_TOKEN_DOT, TODAY_TOKEN_STRIP } from './styles';
 
 const MIN_REFRESH_GAP_MS = 15_000;
 
@@ -71,16 +72,16 @@ export function TodayTokenBar({ onOpen }: { /** 点击直达设置页用量统�
     : '点击查看用量统计与活跃热力图';
 
   return (
-    <div className="today-token-strip">
+    <div className={TODAY_TOKEN_STRIP}>
       <button
         type="button"
         id="todayTokenBtn"
-        className="m2-sb-item today-token-btn"
+        className={TODAY_TOKEN_BTN}
         title={title}
         aria-label={title}
         onClick={onOpen}
       >
-        <i className="today-token-dot" aria-hidden="true" />
+        <i className={TODAY_TOKEN_DOT} aria-hidden="true" />
         <span>今日</span>
         <b>{tokenText}</b>
       </button>

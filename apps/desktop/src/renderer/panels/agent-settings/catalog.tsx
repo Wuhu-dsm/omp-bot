@@ -6,6 +6,7 @@ import type { AgentModelRole, AgentSettingsSnapshot } from '@omp-bot/protocol';
 import { AgentAvatar } from '../../subagents/avatar';
 import { catalogFilter, definitionAvatar, modelKey, roleLabel, sourceLabels } from './catalog-data';
 import type { SettingsTab } from './catalog-data';
+import * as S from './styles';
 
 const tones = {
   smol: ['#8ce8ff', '#319dfe', '#2251c9'], slow: ['#95f3bc', '#35c384', '#108067'],
@@ -58,14 +59,14 @@ export function Catalog({ tab, data, query, selected, select, clear }: CatalogPr
   const matches = catalogFilter(query);
   const groups: ReactNode[] = [];
   const row = (id: string, label: string, symbol: ReactNode, hint?: string, source?: string) => (
-    <button type="button" key={id} data-settings-entry={id} data-source={source} aria-current={id === selected || undefined}
-      onClick={() => select(id)}><span className="agent-catalog-symbol">{symbol}</span>
-      <span className="agent-catalog-name" title={label}>{label}</span>{hint && <small>{hint}</small>}
+    <button type="button" className={S.AGENT_CATALOG_ROW} key={id} data-settings-entry={id} data-source={source} aria-current={id === selected || undefined}
+      onClick={() => select(id)}><span className={S.AGENT_CATALOG_SYMBOL}>{symbol}</span>
+      <span className={S.AGENT_CATALOG_NAME} title={label}>{label}</span>{hint && <small>{hint}</small>}
     </button>
   );
   const group = (title: string, mark: ReactNode, rows: ReactNode[], key = title) => {
     if (!rows.length) return;
-    groups.push(<details key={key} open><summary><ChevronDown size={13} />{mark}<span>{title}</span><small>{rows.length}</small></summary>{rows}</details>);
+    groups.push(<details className={S.AGENT_CATALOG_DETAILS} key={key} open><summary className={S.AGENT_CATALOG_SUMMARY}><ChevronDown size={13} />{mark}<span>{title}</span><small>{rows.length}</small></summary>{rows}</details>);
   };
 
   if (tab === 'agents') {
@@ -93,6 +94,6 @@ export function Catalog({ tab, data, query, selected, select, clear }: CatalogPr
     for (const [provider, rows] of providers) group(provider, <Cpu size={15} />, rows, `provider:${provider}`);
   }
   if (groups.length) return groups;
-  return <div className="agent-catalog-empty"><p>{query ? '没有匹配的结果。' : '当前没有可浏览的配置。'}</p>
-    {query && <button type="button" onClick={clear}>清除搜索</button>}</div>;
+  return <div className={S.AGENT_CATALOG_EMPTY}><p>{query ? '没有匹配的结果。' : '当前没有可浏览的配置。'}</p>
+    {query && <button type="button" className={S.AGENT_CATALOG_EMPTY_BTN} onClick={clear}>清除搜索</button>}</div>;
 }

@@ -10,8 +10,25 @@ import { useWorkbench } from '../store';
 import { reading, tightest } from './amounts';
 import { UsageList } from './list';
 import { publishSharedQuota } from './shared-quota';
+import {
+  QUOTA_BUTTON,
+  QUOTA_CHOICES_PANEL,
+  QUOTA_CHOICE_BTN,
+  QUOTA_ERROR_MSG,
+  QUOTA_PANEL_BTN,
+  QUOTA_PANEL_HEADER,
+  QUOTA_PANEL_TITLE,
+  QUOTA_REFRESH_PANEL,
+  QUOTA_REFRESH_STRIP,
+  QUOTA_SPIN_ICON,
+  QUOTA_STATUS_MSG,
+  QUOTA_STRIP,
+  QUOTA_TABS,
+  QUOTA_TAB_BTN,
+  QUOTA_VALUES,
+  QUOTA_VIEW_PANEL,
+} from './styles';
 import { useUsage } from './use-usage';
-import './usage.css';
 
 export { TodayTokenBar } from './today-token';
 
@@ -47,10 +64,19 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
     return limit ? [{ provider, limit }] : [];
   }), [rows, hidden]);
   const retry = failed ? '用量刷新失败，点击重试' : '刷新使用量';
-  const refreshButton = <button type="button" className="quota-refresh" disabled={refreshing}
-    data-refreshing={refreshing ? 'true' : undefined} title={retry} aria-label={retry} onClick={refresh}>
-    {refreshing ? <RefreshCw size={14} className="quota-spin-icon" /> : failed ? <TriangleAlert size={15} /> : <RefreshCw size={14} />}
-  </button>;
+  const renderRefreshButton = (className: string) => (
+    <button
+      type="button"
+      className={className}
+      disabled={refreshing}
+      data-refreshing={refreshing ? 'true' : undefined}
+      title={retry}
+      aria-label={retry}
+      onClick={refresh}
+    >
+      {refreshing ? <RefreshCw size={14} className={QUOTA_SPIN_ICON} /> : failed ? <TriangleAlert size={15} /> : <RefreshCw size={14} />}
+    </button>
+  );
 
   function toggle(provider: ProviderUsage) {
     prefer({ hiddenUsageProviders: hidden.includes(provider.id)
@@ -71,50 +97,50 @@ function UsageWorkspace({ choices, scope }: BarProps & { /** 宿主将二次核�
   }
 
   return <>
-    {(!!rows.length || failed) && <div className="quota-strip">
-      <button type="button" className="m2-sb-item quota-button" popoverTarget="quota-view" aria-expanded={open}
+    {(!!rows.length || failed) && <div className={QUOTA_STRIP}>
+      <button type="button" className={QUOTA_BUTTON} popoverTarget="quota-view" aria-expanded={open}
         aria-label="供应商使用量" title="查看使用量，右键选择底栏展示项">
-        {summaries.length ? <>剩余<span className="quota-values">
+        {summaries.length ? <>剩余<span className={QUOTA_VALUES}>
           {summaries.map(({ provider, limit }) => <span key={provider.id} data-quota={provider.id}
             title={`${provider.name} · ${limit.label} · 剩余 ${reading(limit, false)}`}>
             <ProviderAvatar icon={provider.icon} name={provider.name} />{reading(limit, false)}
           </span>)}
         </span></> : '使用量'}
       </button>
-      {refreshButton}
+      {renderRefreshButton(QUOTA_REFRESH_STRIP)}
     </div>}
-    <section id="quota-view" className="quota-panel" popover="auto" aria-label="供应商使用量" onToggle={event => {
+    <section id="quota-view" className={QUOTA_VIEW_PANEL} popover="auto" aria-label="供应商使用量" onToggle={event => {
       if (event.target === event.currentTarget) setOpen(event.newState === 'open');
     }}>
-      <header><h2>使用量</h2>{refreshButton}
-        <button type="button" onClick={() => setUsed(!used)} aria-label={used ? '切换为剩余' : '切换为已用'}>
+      <header className={QUOTA_PANEL_HEADER}><h2 className={QUOTA_PANEL_TITLE}>使用量</h2>{renderRefreshButton(QUOTA_REFRESH_PANEL)}
+        <button type="button" className={QUOTA_PANEL_BTN} onClick={() => setUsed(!used)} aria-label={used ? '切换为剩余' : '切换为已用'}>
           {used ? '已用' : '剩余'}<ArrowUpDown size={13} />
         </button>
-        <button type="button" popoverTarget="quota-choices" title="选择底栏展示项" aria-label="选择底栏展示项"><SlidersHorizontal size={15} /></button>
+        <button type="button" className={QUOTA_PANEL_BTN} popoverTarget="quota-choices" title="选择底栏展示项" aria-label="选择底栏展示项"><SlidersHorizontal size={15} /></button>
       </header>
-      <div className="quota-tabs">
-        <button type="button" aria-pressed={detailed} onClick={() => setDetailed(true)}>详细</button>
-        <button type="button" aria-pressed={!detailed} onClick={() => setDetailed(false)}>精简</button>
+      <div className={QUOTA_TABS}>
+        <button type="button" className={QUOTA_TAB_BTN} aria-pressed={detailed} onClick={() => setDetailed(true)}>详细</button>
+        <button type="button" className={QUOTA_TAB_BTN} aria-pressed={!detailed} onClick={() => setDetailed(false)}>精简</button>
       </div>
-      {failed && <p role="status">{rows.length ? '刷新失败，显示上次结果' : '未能读取使用量，请重试'}</p>}
-      {switchError && <p role="status" className="quota-error">{switchError}</p>}
+      {failed && <p className={QUOTA_STATUS_MSG} role="status">{rows.length ? '刷新失败，显示上次结果' : '未能读取使用量，请重试'}</p>}
+      {switchError && <p role="status" className={QUOTA_ERROR_MSG}>{switchError}</p>}
       {!rows.length && !failed && (busy
         ? <LoadingState variant="inline" label="正在查询…" />
-        : <p role="status">暂无可查询的使用量</p>)}
+        : <p className={QUOTA_STATUS_MSG} role="status">暂无可查询的使用量</p>)}
       {open && <UsageList rows={rows} used={used} detailed={detailed} switching={switching} onPrefer={switchAccount} />}
     </section>
-    <div id="quota-choices" className="quota-panel quota-choices" popover="auto" ref={choices} role="group" aria-label="底栏用量展示项">
-      {rows.map(provider => <button type="button" role="checkbox" key={provider.id} aria-checked={!hidden.includes(provider.id)}
+    <div id="quota-choices" className={QUOTA_CHOICES_PANEL} popover="auto" ref={choices} role="group" aria-label="底栏用量展示项">
+      {rows.map(provider => <button type="button" className={QUOTA_CHOICE_BTN} role="checkbox" key={provider.id} aria-checked={!hidden.includes(provider.id)}
         onClick={() => toggle(provider)}>
         <Check size={15} /><ProviderAvatar icon={provider.icon} name={provider.name} />
         <span title={provider.name}>{provider.name}</span>使用量
       </button>)}
-      {!rows.length && <button type="button" disabled={busy || refreshing} onClick={refresh}>
+      {!rows.length && <button type="button" className={QUOTA_CHOICE_BTN} disabled={busy || refreshing} onClick={refresh}>
         {busy || refreshing
           ? <LoadingState variant="compact" label="正在查询…" />
           : <><RefreshCw size={14} />{failed ? '重试查询使用量' : '查询供应商使用量'}</>}
       </button>}
-      <button type="button" role="checkbox" aria-checked={!hideTodayToken}
+      <button type="button" className={QUOTA_CHOICE_BTN} role="checkbox" aria-checked={!hideTodayToken}
         onClick={() => prefer({ hideTodayToken: !hideTodayToken })}>
         <Check size={15} /><BarChart3 size={14} />
         <span>今日 Token 用量</span>

@@ -8,6 +8,31 @@ import { useWorkbench } from '../store';
 import { indexFiles, indexProjects, scopeKeys, scopes, searchGroups, supportsProject } from './search-data';
 import type { SearchRow, SearchScope } from './search-data';
 import { SearchMenu, SearchResult } from './search-view';
+import {
+  SEARCH_BAR_CLASS,
+  SEARCH_CLEAR_CLASS,
+  SEARCH_CONFIRM_KBD_CLASS,
+  SEARCH_EMPTY_BTN_CLASS,
+  SEARCH_EMPTY_CLASS,
+  SEARCH_EMPTY_TITLE_CLASS,
+  SEARCH_FILTER_CLASS,
+  SEARCH_GROUP_CLASS,
+  SEARCH_HEADING_BTN_CLASS,
+  SEARCH_HEADING_CLASS,
+  SEARCH_HINTS_CLASS,
+  SEARCH_HINT_CLOSE_CLASS,
+  SEARCH_HINT_CONFIRM_CLASS,
+  SEARCH_HINT_ICON_KBD_CLASS,
+  SEARCH_HINT_SPAN_CLASS,
+  SEARCH_HINT_TEXT_KBD_CLASS,
+  SEARCH_INPUT_CLASS,
+  SEARCH_LIVE_CLASS,
+  SEARCH_PANEL_CLASS,
+  SEARCH_PROJECT_CLASS,
+  SEARCH_RESULTS_CLASS,
+  SEARCH_SCOPE_CLASS,
+  SEARCH_TRUNCATE_CLASS,
+} from './search.styles';
 
 interface ColdResults {
   /** 归属关键词。 */ query: string;
@@ -182,19 +207,19 @@ export function SearchPanel() {
   const recover = project ? '取消项目筛选' : query ? '清除关键词' : '搜索全部';
   let offset = 0;
 
-  return <section className="search-panel" aria-label="全局搜索" onKeyDown={onKeyDown} onPointerDown={event => {
+  return <section className={SEARCH_PANEL_CLASS} aria-label="全局搜索" onKeyDown={onKeyDown} onPointerDown={event => {
     if (menu && !(event.target as Element).closest('[data-search-menu], [data-search-trigger]')) setMenu(undefined);
   }} onBlur={event => {
     if (menu && (event.target as Element).closest('[data-search-menu]')
       && !(event.relatedTarget as Element | null)?.closest('[data-search-menu], [data-search-trigger]')) setMenu(undefined);
   }}>
-    <div className="search-bar">
-      <button type="button" className="search-scope" aria-haspopup="menu" aria-expanded={menu === 'scope'}
+    <div className={SEARCH_BAR_CLASS}>
+      <button type="button" className={SEARCH_SCOPE_CLASS} aria-haspopup="menu" aria-expanded={menu === 'scope'}
         aria-controls={menu === 'scope' ? 'search-menu' : undefined} data-search-trigger="scope"
         aria-label={`搜索范围，${scopes[scope][0]}`} onClick={() => menu === 'scope' ? closeMenu() : setMenu('scope')}>
         <span>{scopes[scope][0]}</span><ChevronDown size={14} />
       </button>
-      <input className="search-input" ref={input} value={text} role="combobox" type="text" aria-label="搜索内容"
+      <input className={SEARCH_INPUT_CLASS} ref={input} value={text} role="combobox" type="text" aria-label="搜索内容"
         aria-expanded={Boolean(rows.length)} aria-controls="search-results" aria-autocomplete="list"
         aria-activedescendant={active ? `search-result-${activeIndex}` : undefined} autoComplete="off" spellCheck={false}
         placeholder={project && scope === 'all' ? '搜索会话或文件…' : scopes[scope][2]}
@@ -206,13 +231,13 @@ export function SearchPanel() {
           setText(event.currentTarget.value);
           if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) commit(event.currentTarget.value);
         }} />
-      <button type="button" className="search-clear search-icon" hidden={!text} aria-label="清除搜索" title="清除搜索"
+      <button type="button" className={SEARCH_CLEAR_CLASS} hidden={!text} aria-label="清除搜索" title="清除搜索"
         onClick={reset}><X size={15} /></button>
-      {activeProject && <button type="button" className="search-project" title={`移除项目筛选 ${activeProject.name}`}
+      {activeProject && <button type="button" className={SEARCH_PROJECT_CLASS} title={`移除项目筛选 ${activeProject.name}`}
         aria-label={`移除项目筛选 ${activeProject.name}`} onClick={() => change(scope, '')}>
-        <Folder size={13} /><span>{activeProject.name}</span><X size={13} />
+        <Folder size={13} /><span className={SEARCH_TRUNCATE_CLASS}>{activeProject.name}</span><X size={13} />
       </button>}
-      <button type="button" className="search-filter search-icon" hidden={!supportsProject(scope)}
+      <button type="button" className={SEARCH_FILTER_CLASS} hidden={!supportsProject(scope)}
         data-active={project ? '' : undefined} aria-label="按项目筛选" title="按项目筛选" data-search-trigger="project"
         aria-haspopup="menu" aria-expanded={menu === 'project'} aria-controls={menu === 'project' ? 'search-menu' : undefined}
         onClick={() => menu === 'project' ? closeMenu() : setMenu('project')}><Filter size={18} /></button>
@@ -220,34 +245,41 @@ export function SearchPanel() {
         selected={menu === 'scope' ? scope : project} close={closeMenu}
         choose={value => menu === 'scope' ? change(value as SearchScope) : change(scope, value)} />}
     </div>
-    <div className="search-results" id="search-results" role="listbox" aria-label="搜索结果" hidden={!rows.length}
+    <div className={SEARCH_RESULTS_CLASS} id="search-results" role="listbox" aria-label="搜索结果" hidden={!rows.length}
       ref={list} onPointerMove={onPointerMove}>
       {groups.map(group => {
         const start = offset;
         offset += group.rows.length;
-        return <div className="search-group" role="group" aria-label={group.title} data-kind={group.kind} key={group.kind}>
-          <div className="search-heading">{scope === 'all' ? <button type="button" aria-label={`查看全部${scopes[group.kind][0]}`}
-            onClick={() => change(group.kind)}>{group.title}<ChevronRight size={12} /></button> : group.title}</div>
+        return <div className={SEARCH_GROUP_CLASS} role="group" aria-label={group.title} data-kind={group.kind} key={group.kind}>
+          <div className={SEARCH_HEADING_CLASS}>{scope === 'all' ? <button type="button" className={SEARCH_HEADING_BTN_CLASS}
+            aria-label={`查看全部${scopes[group.kind][0]}`} onClick={() => change(group.kind)}>
+            {group.title}<ChevronRight size={12} />
+          </button> : group.title}</div>
           {group.rows.map((row, i) => <SearchResult key={row.id} row={row} index={start + i} selected={row.id === active?.id}
             query={query} run={activate} />)}
         </div>;
       })}
     </div>
-    {!rows.length && <div className="search-empty">
+    {!rows.length && <div className={SEARCH_EMPTY_CLASS}>
       {loading ? <LoadingState variant="panel" label="正在搜索历史会话…" /> : <>
-        <Search size={23} /><strong>{empty}</strong>
-        {failed && <button type="button" onClick={cold.refresh}>重新搜索历史正文</button>}
-        {(project || query || scope !== 'all') && <button type="button"
+        <Search size={23} /><strong className={SEARCH_EMPTY_TITLE_CLASS}>{empty}</strong>
+        {failed && <button type="button" className={SEARCH_EMPTY_BTN_CLASS} onClick={cold.refresh}>重新搜索历史正文</button>}
+        {(project || query || scope !== 'all') && <button type="button" className={SEARCH_EMPTY_BTN_CLASS}
           onClick={() => project ? change(scope, '') : query ? reset() : change('all')}>{recover}</button>}
       </>}
     </div>}
-    <footer className="search-hints">
-      <span><kbd><ArrowUp size={12} /></kbd><kbd><ArrowDown size={12} /></kbd>选择</span>
-      <button type="button" className="search-close" aria-label="关闭搜索" onClick={close}><kbd>Esc</kbd>关闭</button>
-      {active && <button type="button" className="search-confirm" onClick={() => activate(active)}>
-        <span>{verbs[active.kind]}</span><kbd><CornerDownLeft size={13} /></kbd>
+    <footer className={SEARCH_HINTS_CLASS}>
+      <span className={SEARCH_HINT_SPAN_CLASS}>
+        <kbd className={SEARCH_HINT_ICON_KBD_CLASS}><ArrowUp size={12} /></kbd>
+        <kbd className={SEARCH_HINT_ICON_KBD_CLASS}><ArrowDown size={12} /></kbd>选择
+      </span>
+      <button type="button" className={SEARCH_HINT_CLOSE_CLASS} aria-label="关闭搜索" onClick={close}>
+        <kbd className={SEARCH_HINT_TEXT_KBD_CLASS}>Esc</kbd>关闭
+      </button>
+      {active && <button type="button" className={SEARCH_HINT_CONFIRM_CLASS} onClick={() => activate(active)}>
+        <span>{verbs[active.kind]}</span><kbd className={SEARCH_CONFIRM_KBD_CLASS}><CornerDownLeft size={13} /></kbd>
       </button>}
     </footer>
-    <div className="search-live" role="status">{rows.length ? `${rows.length} 条结果${failed ? '，历史正文搜索不可用' : ''}` : empty}</div>
+    <div className={SEARCH_LIVE_CLASS} role="status">{rows.length ? `${rows.length} 条结果${failed ? '，历史正文搜索不可用' : ''}` : empty}</div>
   </section>;
 }

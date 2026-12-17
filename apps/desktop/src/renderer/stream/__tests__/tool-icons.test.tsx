@@ -66,7 +66,7 @@ test('写入与编辑文件行（含运行中与失败态）最左侧显示统�
   };
   for (const [tool, live] of [[failedWrite, false], [runningEdit, true]] as const) {
     const html = renderTool(tool, live);
-    const row = /<div class="tool-file-row">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
+    const row = /<div class="[^"]*\btool-file-row\b[^"]*">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
     const iconIdx = row.indexOf('tool-lead-icon');
     const verbIdx = row.indexOf('tool-verb');
     expect(iconIdx).toBeGreaterThan(-1);
@@ -91,7 +91,7 @@ test('多文件改动平铺行、生图行与电脑操作记录均在最左侧�
     },
   };
   const patchHtml = renderTool(patchTool);
-  const flatRows = [...patchHtml.matchAll(/<div class="tool-file-row flat-change-row"[^>]*>([\s\S]*?)<\/div>/g)].map(m => m[1]);
+  const flatRows = [...patchHtml.matchAll(/<div class="[^"]*\btool-file-row\b[^"]*\bflat-change-row\b[^"]*"[^>]*>([\s\S]*?)<\/div>/g)].map(m => m[1]);
   expect(flatRows).toHaveLength(3);
   for (const row of flatRows) {
     const iconIdx = row.indexOf('tool-lead-icon');
@@ -105,7 +105,7 @@ test('多文件改动平铺行、生图行与电脑操作记录均在最左侧�
 
   const imgTool: Tool = { id: 'img1', name: 'generate_image', status: 'success', started: 1, ended: 2, args: { aspect_ratio: '16:9' }, output: '' };
   const imgHtml = renderTool(imgTool);
-  const caption = /<div class="image-caption">([\s\S]*?)<\/div>/.exec(imgHtml)?.[1] ?? '';
+  const caption = /<div class="[^"]*\bimage-caption\b[^"]*">([\s\S]*?)<\/div>/.exec(imgHtml)?.[1] ?? '';
   expect(caption.startsWith('<svg')).toBe(true);
 
   const computerTool: Tool = {
@@ -116,7 +116,7 @@ test('多文件改动平铺行、生图行与电脑操作记录均在最左侧�
     ],
   };
   const computerHtml = renderTool(computerTool);
-  const compBtn = /<button[^>]*class="computer-disclosure"[^>]*>([\s\S]*?)<\/button>/.exec(computerHtml)?.[1] ?? '';
+  const compBtn = /<button[^>]*class="[^"]*\bcomputer-disclosure\b[^"]*"[^>]*>([\s\S]*?)<\/button>/.exec(computerHtml)?.[1] ?? '';
   expect(compBtn.startsWith('<svg')).toBe(true);
   expect(compBtn.lastIndexOf('<svg')).toBeGreaterThan(compBtn.indexOf('电脑操作'));
 });

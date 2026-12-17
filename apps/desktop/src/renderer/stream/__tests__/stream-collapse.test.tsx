@@ -2,7 +2,9 @@ import { beforeAll, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SystemUI } from '../../components/ui';
 import type { Tool, Turn } from '../../model';
+import { MD_PROSE } from '../../components/markdown/styles';
 import { scheduleExpandFollow } from '../index';
+import { STREAM_HEAD, STREAM_STAGE, STREAM_TURN, USER_BUBBLE } from '../stream.styles';
 import { resetGroupExpansions, syncGroupScroll, ToolGroup, type TurnViewState } from '../tool-group';
 import { resetTurnHistoryExpansions, TurnView } from '../turn';
 import { bootTestWorkbench } from './boot';
@@ -310,11 +312,14 @@ test('外层对话流展开分组时仅在贴底跟随态同步滚底，用户�
   cancel();
 });
 
-test('对话流字号层级单调递减：顶部过程标题(15px) > 工具组标题(14px) > 工具明细行(13.5px) > 底部指标(12.5px)', async () => {
-  const css = await Bun.file(new URL('../stream.css', import.meta.url)).text();
-  expect(css).toMatch(/\.desktop-stream\s+\.stream-head[\s\S]*?\.desktop-stream\s+\.stream-head\s+time[\s\S]*?font-size:\s*15px;[\s\S]*?font-weight:\s*500;/);
-  expect(css).toMatch(/\.desktop-stream\s+\.mixed-flow\s+\.mixed-title[\s\S]*?font-size:\s*14px;[\s\S]*?font-weight:\s*500;/);
-  expect(css).toMatch(/\.desktop-stream\s+\.tool-row[\s\S]*?font-size:\s*var\(--text-base\);/);
-  expect(css).toMatch(/\.desktop-stream\s+\.stream-prose[\s\S]*?\.desktop-stream\s+\.stream-user[\s\S]*?font-size:\s*15px;/);
-  expect(css).toMatch(/\.desktop-stream\s+\.stream-metrics[\s\S]*?font-size:\s*12\.5px;/);
+test('对话流字号层级单调递减：顶部过程标题(15px) > 工具组标题(14px) > 工具明细行(13.5px) > 底部指标(12.5px)', () => {
+  expect(STREAM_HEAD).toContain('text-[15px]');
+  expect(STREAM_HEAD).toContain('font-medium');
+  expect(STREAM_HEAD).toContain('[&_time]:text-[15px]');
+  expect(STREAM_STAGE).toContain('[&_.mixed-flow_.mixed-title]:text-[14px]');
+  expect(STREAM_STAGE).toContain('[&_.mixed-flow_.mixed-title]:font-medium');
+  expect(STREAM_STAGE).toContain('[&_.tool-row]:text-[var(--text-base)]');
+  expect(MD_PROSE).toContain('[.desktop-stream_&]:text-[15px]');
+  expect(USER_BUBBLE).toContain('text-[15px]');
+  expect(STREAM_TURN).toContain('[&_.stream-metrics]:text-[12.5px]');
 });

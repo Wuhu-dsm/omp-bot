@@ -11,6 +11,8 @@ import { commitEdit, messageEdit } from '../../runtime/edit';
 import { TurnView } from '../turn';
 import { UserMessage } from '../user-message';
 import { clearInputImageCache } from '../input-record';
+import { SENT_ASSETS } from '../records.styles';
+import { USER_BUBBLE } from '../stream.styles';
 import { bindOutsideCollapse, hasSelectedText, measureBubbleOverflow } from '../user-bubble-collapse';
 import type { TurnViewState } from '../tool-group';
 import { bootTestWorkbench } from './boot';
@@ -341,19 +343,17 @@ test('用户气泡展开态：点击外部区域缩回，气泡内点击/拖选�
   expect(hasSelectedText({ getSelection: () => ({ toString: () => '' } as Selection) })).toBeFalse();
 });
 
-test('用户气泡与已发送附件样式同时兼容亮色与暗色双主题', async () => {
-  const userCss = await Bun.file(new URL('../user-message.css', import.meta.url)).text();
-  expect(userCss).toContain('--user-bubble-max-height');
-  expect(userCss).toContain('[data-collapsed="true"]');
-  expect(userCss).toContain('[data-collapsed="true"]::after');
-  expect(userCss).toContain('[data-expanded="true"]');
-  expect(userCss).toContain('html[data-theme=dark]');
-  expect(userCss).toContain('html[data-theme=light]');
-  expect(userCss).toContain('linear-gradient');
+test('用户气泡与已发送附件样式同时兼容亮色与暗色双主题', () => {
+  expect(USER_BUBBLE).toContain('--user-bubble-max-height');
+  expect(USER_BUBBLE).toContain('data-[collapsed=true]:cursor-pointer');
+  expect(USER_BUBBLE).toContain('data-[collapsed=true]:after:');
+  expect(USER_BUBBLE).toContain('data-[expanded=true]:max-h-none');
+  expect(USER_BUBBLE).toContain('dark:');
+  expect(USER_BUBBLE).toContain('light:');
+  expect(USER_BUBBLE).toContain('linear-gradient');
 
-  const inputCss = await Bun.file(new URL('../input-record.css', import.meta.url)).text();
-  expect(inputCss).toContain('.sent-assets');
-  expect(inputCss).toContain('justify-content: flex-end');
-  expect(inputCss).toContain('html[data-theme=dark]');
-  expect(inputCss).toContain('html[data-theme=light]');
+  expect(SENT_ASSETS).toContain('sent-assets');
+  expect(SENT_ASSETS).toContain('justify-end');
+  expect(SENT_ASSETS).toContain('dark:');
+  expect(SENT_ASSETS).toContain('light:');
 });

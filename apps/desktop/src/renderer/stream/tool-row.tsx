@@ -22,7 +22,35 @@ import { ChangeDiff, verifiedSnapshot } from './specialized/changes';
 import { ToolTarget } from './tool-target';
 import { NestedTools } from './nested-tools';
 import { useTerminalStore } from '../terminal/state';
-import './tool-row.css';
+import { cn } from '../lib/cn';
+import {
+  BASH_ANSI_VARS,
+  IMAGE_CAPTION_CLASS,
+  TOOL_ACTIVITY_CLASS,
+  TOOL_APPROVAL_PILL_CLASS,
+  TOOL_CHEVRON_CLASS,
+  TOOL_DETAIL_CLASS,
+  TOOL_EXIT_CLASS,
+  TOOL_FILE_MUTATION_CLASS,
+  TOOL_FILE_RESULT_BTN_CLASS,
+  TOOL_FILE_ROW_CLASS,
+  TOOL_FILE_VERB_CLASS,
+  TOOL_ICON_BTN_CLASS,
+  TOOL_INPUT_CLASS,
+  TOOL_LEAD_ICON_CLASS,
+  TOOL_PROBLEM_CLASS,
+  TOOL_PTY_BADGE_CLASS,
+  TOOL_PTY_FOCUS_CLASS,
+  TOOL_PTY_PILL_CLASS,
+  TOOL_ROW_CLASS,
+  TOOL_SLIDE_CLASS,
+  TOOL_SUMMARY_CLASS,
+  TOOL_SUMMARY_LINE_CLASS,
+  TOOL_SUMMARY_VERB_CLASS,
+  TOOL_TITLE_CLASS,
+  TOOL_TOOLBAR_CLASS,
+} from './tool.styles';
+import { SPECIALIZED_FILE_STATE_CLASS } from './specialized/styles';
 
 interface Props {
   /** 所属会话。 */ chatId: string;
@@ -95,7 +123,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
     onDisclosureChange?.(tool.id, next);
   }
 
-  const activity = <span className="tool-activity" aria-hidden="true" />;
+  const activity = <span className={TOOL_ACTIVITY_CLASS} aria-hidden="true" />;
   const hasDiff = visible && Boolean(snap && snap.before !== undefined && status === 'done');
   const fileResult = file && !running && (failed || (!snap && Boolean(tool.output)));
   const canDisclose = !file || fileResult;
@@ -104,7 +132,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
   const language = shell ? 'bash' : info.name === 'eval' ? arg(tool, 'language', 'lang') : 'json';
   const context = shell ? arg(tool, 'cwd', 'workdir', 'workingDirectory') : info.name === 'eval' ? language : '';
   const Mark = operationIcon(info.name);
-  const leadIcon = <Mark className="tool-lead-icon" size={15} aria-hidden="true" />;
+  const leadIcon = <Mark className={TOOL_LEAD_ICON_CLASS} size={15} aria-hidden="true" />;
   const toolbarIcon = <Mark size={15} aria-hidden="true" />;
   const statusText = failed ? '失败' : unfinished ? '未完成' : '成功';
   const exit = tool.exitCode === undefined ? undefined : `退出码 ${tool.exitCode}`;
@@ -112,11 +140,11 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
   const summaryVerb = info.hasIntent ? '' : verb;
 
   return <div>
-    {file && name ? <div className="tool-file-row">
+    {file && name ? <div className={TOOL_FILE_ROW_CLASS}>
       {leadIcon}
-      <span className="tool-verb">{verb}</span>
+      <span className={TOOL_FILE_VERB_CLASS}>{verb}</span>
       <Tooltip text={targetPath}>
-        <button type="button" className="tool-file tool-mutation" data-language={file.language}
+        <button type="button" className={TOOL_FILE_MUTATION_CLASS} data-language={file.language}
           aria-label={targetPath} aria-current={view === false || undefined} aria-disabled={!snap || status !== 'done' || undefined}
           onClick={event => { if (snap && status === 'done') openFilePreview({ chatId, snapshot: snap, diff: false }, event.currentTarget); }}>
           <FileMark language={file.language} /><ToolTarget name={name} />
@@ -124,35 +152,35 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onD
       </Tooltip>
       {hasDiff && snap && <ChangeDiff chatId={chatId} snapshot={snap} redacted={redacted} />}
       {activity}
-      {failed && <span className="tool-problem"><CircleAlert size={15} aria-hidden="true" /><span>失败</span></span>}
-      {unfinished && <span className="tool-exit">未完成</span>}
+      {failed && <span className={TOOL_PROBLEM_CLASS}><CircleAlert size={15} aria-hidden="true" /><span>失败</span></span>}
+      {unfinished && <span className={TOOL_EXIT_CLASS}>未完成</span>}
       {!snap && !failed && (singleChange?.state === 'unverified' || singleChange?.state === 'proposed') &&
-        <span className="specialized-file-state">{singleChange.state === 'unverified' ? '未核验' : '待应用'}</span>}
-      {redacted && !snap && <span className="specialized-file-state">内容已脱敏</span>}
-      {fileResult && <button type="button" className="desktop-file-result"
+        <span className={SPECIALIZED_FILE_STATE_CLASS}>{singleChange.state === 'unverified' ? '未核验' : '待应用'}</span>}
+      {redacted && !snap && <span className={SPECIALIZED_FILE_STATE_CLASS}>内容已脱敏</span>}
+      {fileResult && <button type="button" className={TOOL_FILE_RESULT_BTN_CLASS}
         aria-expanded={open} aria-controls={detailId} onClick={toggle}>{open ? '收起结果' : '查看结果'}</button>}
       {badge}
-    </div> : <div className={badge ? 'tool-summary-line' : undefined}>
-      <button type="button" className="tool-summary" aria-expanded={open} aria-controls={detailId}
+    </div> : <div className={badge ? TOOL_SUMMARY_LINE_CLASS : undefined}>
+      <button type="button" className={TOOL_SUMMARY_CLASS} aria-expanded={open} aria-controls={detailId}
         title={summaryVerb ? `${summaryVerb} ${info.detail}` : info.detail} onClick={toggle}>
-        {leadIcon}{summaryVerb && <span className="tool-verb">{summaryVerb}</span>}<span className="tool-title">{info.detail}</span>
-        <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />{activity}
-        {!running && <span className="tool-exit" aria-label={exit ? `${statusText}，${exit}` : statusText}>
+        {leadIcon}{summaryVerb && <span className={TOOL_SUMMARY_VERB_CLASS}>{summaryVerb}</span>}<span className={TOOL_TITLE_CLASS}>{info.detail}</span>
+        <ChevronRight className={TOOL_CHEVRON_CLASS} size={14} aria-hidden="true" />{activity}
+        {!running && <span className={TOOL_EXIT_CLASS} aria-label={exit ? `${statusText}，${exit}` : statusText}>
           {failed ? <CircleAlert size={15} aria-hidden="true" /> : !unfinished && <Check size={15} aria-hidden="true" />}
           {exit && (failed || unfinished) ? `${statusText}，${exit}` : exit ?? statusText}
         </span>}
       </button>
       {badge}
     </div>}
-    {canDisclose && <div className="tool-slide" id={detailId} inert={!open}>
-      <div>{showContent && <div className="tool-detail tool-syntax">
-        <div className="tool-toolbar">
+    {canDisclose && <div className={TOOL_SLIDE_CLASS} id={detailId} inert={!open}>
+      <div>{showContent && <div className={TOOL_DETAIL_CLASS}>
+        <div className={TOOL_TOOLBAR_CLASS}>
           {toolbarIcon}<strong>{shell ? 'Bash' : info.name === 'eval' ? 'Eval' : tool.name}</strong>
           {context && <span title={context}>{context}</span>}
           {(tool.ended !== undefined || running) && <CommandTime tool={tool} running={running} />}
-          {input && <CopyButton label={shell ? '复制命令' : '复制代码'} text={() => input} className="tool-icon" kind="input" />}
+          {input && <CopyButton label={shell ? '复制命令' : '复制代码'} text={() => input} className={TOOL_ICON_BTN_CLASS} kind="input" />}
         </div>
-        {input && <pre className="tool-input" tabIndex={0} aria-label={shell ? '执行命令' : '执行参数'}>
+        {input && <pre className={TOOL_INPUT_CLASS} tabIndex={0} aria-label={shell ? '执行命令' : '执行参数'}>
           <code><HighlightedText text={input} language={language} /></code>
         </pre>}
         <ToolOutput text={tool.output} shell={shell} running={running} />
@@ -169,7 +197,7 @@ function ImageRow({ tool, status, badge }: {
 }) {
   const size = arg(tool, 'aspect_ratio', 'image_size');
   const label = status === 'running' ? '画幅' : status === 'done' ? '图片生成完成' : status === 'error' ? '图片生成失败' : '图片生成未完成';
-  return <div className="image-caption"><ImageIcon size={15} aria-hidden="true" />{label}
+  return <div className={IMAGE_CAPTION_CLASS}><ImageIcon size={15} aria-hidden="true" />{label}
     {(size || status === 'running') && <span>{size || '默认'}</span>}
     {badge}
   </div>;
@@ -217,7 +245,7 @@ export const ToolRow = memo(function ToolRow(props: Props) {
     : undefined);
   const status: ToolRowStatus = info.state === 'running' ? live ? 'running' : 'unfinished' : info.state === 'error' ? 'error' : 'done';
   const approvalBadge = pendingRequestId ? (
-    <button type="button" className="tool-approval-pill" data-active={activeRequest ? '' : undefined}
+    <button type="button" className={TOOL_APPROVAL_PILL_CLASS} data-active={activeRequest ? '' : undefined}
       data-approval-badge={tool.id} aria-label={activeRequest ? '当前正在审批此调用' : '切换到此调用的审批卡片'}
       onClick={event => {
         event.stopPropagation();
@@ -228,11 +256,11 @@ export const ToolRow = memo(function ToolRow(props: Props) {
     </button>
   ) : undefined;
   const ptyBadge = ptyTab && ptyTab.kind === 'pty' ? (
-    <span className="tool-pty-badge" data-tool-pty-badge={tool.id}>
-      <span className="tool-pty-pill">
+    <span className={TOOL_PTY_BADGE_CLASS} data-tool-pty-badge={tool.id}>
+      <span className={TOOL_PTY_PILL_CLASS}>
         {ptyTab.status === 'running' ? '交互终端运行中' : ptyTab.status === 'aborted' ? '已中止命令' : '交互已完成'}
       </span>
-      <button type="button" className="tool-pty-focus" data-tool-pty-focus={tool.id}
+      <button type="button" className={TOOL_PTY_FOCUS_CLASS} data-tool-pty-focus={tool.id}
         onClick={event => {
           event.stopPropagation();
           useTerminalStore.getState().focusPtyByToolCall(chatId, tool.id);
@@ -241,7 +269,7 @@ export const ToolRow = memo(function ToolRow(props: Props) {
   ) : undefined;
   const badge = approvalBadge || ptyBadge ? <>{approvalBadge}{ptyBadge}</> : undefined;
 
-  return <div ref={rowRef} className="tool-row stream-fold" data-call={tool.id} data-tool={info.name}
+  return <div ref={rowRef} className={cn(TOOL_ROW_CLASS, info.name === 'bash' && BASH_ANSI_VARS)} data-call={tool.id} data-tool={info.name}
     data-state={status} data-awaiting={pendingRequestId ? (activeRequest ? 'active' : 'pending') : undefined}
     data-located={highlighted ? 'true' : undefined} aria-busy={status === 'running'} inert={!visible}>
     {info.name === 'generate_image' ? <ImageRow tool={tool} status={status} badge={badge} />

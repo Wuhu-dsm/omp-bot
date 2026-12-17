@@ -8,7 +8,24 @@ import { reviewDegradedLabel } from '../review/turn-diff-adapter';
 import { FileMark } from './file-mark';
 import { label } from './specialized/changes';
 import type { TurnViewState } from './tool-group';
-import './turn-diff-card.css';
+import {
+  TURN_DIFF_ADD_CLASS,
+  TURN_DIFF_BODY_CLASS,
+  TURN_DIFF_CARD_CLASS,
+  TURN_DIFF_CHEVRON_CLASS,
+  TURN_DIFF_COUNTS_CLASS,
+  TURN_DIFF_DIR_CLASS,
+  TURN_DIFF_HEAD_CLASS,
+  TURN_DIFF_LIST_CLASS,
+  TURN_DIFF_META_CLASS,
+  TURN_DIFF_NAME_CLASS,
+  TURN_DIFF_REMOVE_CLASS,
+  TURN_DIFF_REVIEW_BTN_CLASS,
+  TURN_DIFF_ROW_BUTTON_CLASS,
+  TURN_DIFF_ROW_CLASS,
+  TURN_DIFF_SUMMARY_CLASS,
+  TURN_DIFF_TOGGLE_CLASS,
+} from './turn-diff.styles';
 
 interface Props {
   /** 所属轮次的稳定标识，供审阅抽屉定位到「本轮改动」视图。 */
@@ -32,11 +49,11 @@ function latestCall(file: ReviewFile | undefined) {
 function DiffCounts({ values }: {
   /** 可核验的增删行数。 */ values: ReviewCounts;
 }) {
-  return <span className="turn-diff-counts" data-turn-diff-counts=""
+  return <span className={TURN_DIFF_COUNTS_CLASS} data-turn-diff-counts=""
     data-added={values.added} data-removed={values.removed}
     aria-label={`新增 ${values.added} 行，删除 ${values.removed} 行`}>
-    <span className="turn-diff-add" aria-hidden="true">+{values.added}</span>
-    <span className="turn-diff-remove" aria-hidden="true">-{values.removed}</span>
+    <span className={TURN_DIFF_ADD_CLASS} aria-hidden="true">+{values.added}</span>
+    <span className={TURN_DIFF_REMOVE_CLASS} aria-hidden="true">-{values.removed}</span>
   </span>;
 }
 
@@ -63,23 +80,23 @@ export function TurnDiffCard({ turnId, review, memory }: Props) {
     setOpen(next);
   };
 
-  return <section className="turn-diff-card" data-turn-diff="" data-open={open ? 'true' : undefined} aria-label="本轮文件改动">
-    <div className="turn-diff-head">
-      <button type="button" className="turn-diff-toggle" data-turn-diff-toggle=""
+  return <section className={TURN_DIFF_CARD_CLASS} data-turn-diff="" data-open={open ? 'true' : undefined} aria-label="本轮文件改动">
+    <div className={TURN_DIFF_HEAD_CLASS}>
+      <button type="button" className={TURN_DIFF_TOGGLE_CLASS} data-turn-diff-toggle=""
         aria-expanded={open} aria-controls={listId} onClick={toggle}>
-        <span className="turn-diff-summary">{review.files.length} 个文件已改动</span>
+        <span className={TURN_DIFF_SUMMARY_CLASS}>{review.files.length} 个文件已改动</span>
         {review.totals ? <DiffCounts values={review.totals} />
-          : <span className="turn-diff-meta" title="本轮存在脱敏、二进制、超大或缺少基线的改动">待核验</span>}
-        <ChevronRight size={14} className="turn-diff-chevron" aria-hidden="true" />
+          : <span className={TURN_DIFF_META_CLASS} title="本轮存在脱敏、二进制、超大或缺少基线的改动">待核验</span>}
+        <ChevronRight size={14} className={TURN_DIFF_CHEVRON_CLASS} aria-hidden="true" />
       </button>
-      {canOpenFile(first) && <button type="button" className="turn-diff-review-btn" data-turn-diff-review=""
+      {canOpenFile(first) && <button type="button" className={TURN_DIFF_REVIEW_BTN_CLASS} data-turn-diff-review=""
         aria-label="审阅本轮改动" onClick={event => launch(event.currentTarget, first)}>
         <FileDiff size={14} aria-hidden="true" />
         <span>审阅</span>
       </button>}
     </div>
-    {open && <div className="turn-diff-body" id={listId}>
-      <ul className="turn-diff-list" aria-label="本轮改动文件列表">
+    {open && <div className={TURN_DIFF_BODY_CLASS} id={listId}>
+      <ul className={TURN_DIFF_LIST_CLASS} aria-label="本轮改动文件列表">
         {review.files.map(file => {
           const cleanPath = label(file.path);
           const info = fileInfo(file.path);
@@ -90,16 +107,16 @@ export function TurnDiffCard({ turnId, review, memory }: Props) {
             : `，${metaLabel}`;
           const row = <>
             <FileMark language={info.language} />
-            <span className="turn-diff-name">{name}</span>
-            {dir && <span className="turn-diff-dir" title={cleanPath}><bdi dir="ltr">{dir}</bdi></span>}
+            <span className={TURN_DIFF_NAME_CLASS}>{name}</span>
+            {dir && <span className={TURN_DIFF_DIR_CLASS} title={cleanPath}><bdi dir="ltr">{dir}</bdi></span>}
             {file.counts ? <DiffCounts values={file.counts} />
-              : <span className="turn-diff-meta">{metaLabel}</span>}
+              : <span className={TURN_DIFF_META_CLASS}>{metaLabel}</span>}
           </>;
           return <li key={file.key}>
-            {canOpenFile(file) ? <button type="button" className="turn-diff-row" data-turn-diff-file={file.path}
+            {canOpenFile(file) ? <button type="button" className={TURN_DIFF_ROW_BUTTON_CLASS} data-turn-diff-file={file.path}
               data-language={info.language || undefined} title={cleanPath} aria-label={`审阅 ${name}${detail}`}
               onClick={event => launch(event.currentTarget, file)}>{row}</button>
-              : <div className="turn-diff-row" data-turn-diff-file={file.path} data-language={info.language || undefined}
+              : <div className={TURN_DIFF_ROW_CLASS} data-turn-diff-file={file.path} data-language={info.language || undefined}
                 title={cleanPath}>{row}</div>}
           </li>;
         })}

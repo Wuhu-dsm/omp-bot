@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { CodeHighlighterPlugin, HighlightResult } from '@streamdown/code';
 import type { BundledLanguage, ThemedToken } from 'shiki';
+import { MD_SYNTAX_TOKEN } from './styles';
 
 let highlighter: CodeHighlighterPlugin | undefined;
 let loadingHighlighter: Promise<CodeHighlighterPlugin> | undefined;
@@ -55,7 +56,7 @@ export function SyntaxLine({ tokens, plain }: {
   if (!tokens) return plain;
   return tokens.map((token, index) => {
     const style = typeof token.htmlStyle === 'object' ? token.htmlStyle : undefined;
-    return <span key={index} className="desktop-syntax-token" style={{
+    return <span key={index} className={MD_SYNTAX_TOKEN} style={{
       '--syntax-light': style?.color ?? token.color,
       '--syntax-dark': style?.['--shiki-dark'] ?? style?.color ?? token.color,
       fontStyle: style?.['font-style'], fontWeight: style?.['font-weight'],

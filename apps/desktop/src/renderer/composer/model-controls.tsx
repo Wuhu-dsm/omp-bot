@@ -5,7 +5,27 @@ import type { Effort, ModelOptions, ModelSpeed, ModelSummary } from '@omp-bot/pr
 import type { Choices } from '../model-options';
 import { modelKey } from '../model-options';
 import { useWorkbench } from '../store';
-import './model-controls.css';
+import { cn } from '../lib/cn';
+import { cpIconClass } from './composer.styles';
+import {
+  cpEffortSliderClass,
+  cpFillClass,
+  cpFillFlowClass,
+  cpKnobClass,
+  cpLevelHeadClass,
+  cpLevelSectionClass,
+  cpOptionNoteClass,
+  cpPointClass,
+  cpPointFilledClass,
+  cpPointsClass,
+  cpResetEffortBtnClass,
+  cpScaleClass,
+  cpSegmentBtnClass,
+  cpSegmentsClass,
+  cpStopBtnClass,
+  cpStopsClass,
+  cpTrackClass,
+} from './models.styles';
 
 const levels = {
   off: '关闭', auto: '自动', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大', persistent: '持续',
@@ -43,32 +63,32 @@ export function ModelControls({ model, choices, options }: ControlsProps) {
     ...options, thinkingLevel: next, manual: next === 'auto' || next === 'off' ? fixed ?? remembered : next,
   });
   return <>
-    {efforts.length > 0 && <div className="cp-level">
-      <div className="cp-level-head">
+    {efforts.length > 0 && <div className={cpLevelSectionClass}>
+      <div className={cpLevelHeadClass}>
         <span id="effortTitle">思考模式</span>
-        <div className="cp-segments" role="group" aria-labelledby="effortTitle">
+        <div className={cpSegmentsClass} role="group" aria-labelledby="effortTitle">
           {(['off', 'auto', 'manual'] as const).map(value => {
             if (value === 'off' && !model.supportsOff) return null;
             const active = value === 'manual' ? !!fixed : level === value;
-            return <button key={value} type="button" aria-pressed={active} data-mode={value}
+            return <button key={value} type="button" className={cpSegmentBtnClass} aria-pressed={active} data-mode={value}
               data-cp-autofocus={active && (!fixed || efforts.length < 2) ? '' : undefined}
               onClick={() => change(value === 'manual' ? manual : value)}>{modes[value]}</button>;
           })}
         </div>
-        <button type="button" id="resetEffort" aria-label="恢复默认等级" title="恢复默认等级"
+        <button type="button" id="resetEffort" className={cpResetEffortBtnClass} aria-label="恢复默认等级" title="恢复默认等级"
           disabled={level === defaultLevel} onClick={() => update({ modelSpeed: options.modelSpeed })}>
-          <RotateCcw className="cp-icon" aria-hidden="true" />
+          <RotateCcw className={cpIconClass} aria-hidden="true" />
         </button>
       </div>
       {fixed && (efforts.length > 1 ? <Rail efforts={efforts} level={fixed} change={change} />
-        : <p className="cp-option-note">固定等级：{levels[fixed]}</p>)}
+        : <p className={cpOptionNoteClass}>固定等级：{levels[fixed]}</p>)}
     </div>}
-    {model.speeds.length > 1 && <div className="cp-level">
-      <div className="cp-level-head">
+    {model.speeds.length > 1 && <div className={cpLevelSectionClass}>
+      <div className={cpLevelHeadClass}>
         <span id="speedTitle">响应速度</span>
-        <div className="cp-segments" role="group" aria-labelledby="speedTitle">
+        <div className={cpSegmentsClass} role="group" aria-labelledby="speedTitle">
           {speedOrder.filter(value => model.speeds.includes(value)).map(value =>
-            <button type="button" key={value} data-speed={value} aria-pressed={value === speed}
+            <button type="button" key={value} className={cpSegmentBtnClass} data-speed={value} aria-pressed={value === speed}
               onClick={() => update({ ...choices[key], modelSpeed: value })}>{speeds[value]}</button>)}
         </div>
       </div>
@@ -93,17 +113,17 @@ function Rail({ efforts, level, change }: RailProps) {
       if (animation instanceof CSSAnimation && animation.animationName === 'cp-flow') animation.updatePlaybackRate(flow);
     }
   }, [flow]);
-  return <div className="cp-scale">
-    <div ref={track} className={`cp-track${flow ? ' has-flow' : ''}`} aria-hidden="true"
+  return <div className={cpScaleClass}>
+    <div ref={track} className={cn(cpTrackClass, flow > 0 && 'has-flow')} aria-hidden="true"
       style={{ '--ratio': index / (efforts.length - 1) } as CSSProperties}>
-      <div className="cp-fill" /><div className="cp-points">{efforts.map((key, i) =>
-        <i key={key} className={i < index ? 'filled' : undefined} />)}</div>
-      <div className="cp-knob" />
+      <div className={cn(cpFillClass, flow > 0 && cpFillFlowClass)} /><div className={cpPointsClass}>{efforts.map((key, i) =>
+        <i key={key} className={i < index ? cpPointFilledClass : cpPointClass} />)}</div>
+      <div className={cpKnobClass} />
     </div>
-    <input id="effortSlider" ref={slider} type="range" min={0} max={efforts.length - 1} step={1}
+    <input id="effortSlider" className={cpEffortSliderClass} ref={slider} type="range" min={0} max={efforts.length - 1} step={1}
       aria-label="思考等级" aria-valuetext={levels[level]} value={index} data-cp-autofocus
       onChange={event => change(efforts[event.currentTarget.valueAsNumber]!)} />
-    <div className="cp-stops">{efforts.map(key => <button type="button" key={key} tabIndex={-1}
+    <div className={cpStopsClass}>{efforts.map(key => <button type="button" key={key} className={cpStopBtnClass} tabIndex={-1}
       data-level={key} aria-pressed={key === level} onClick={() => {
         change(key);
         slider.current?.focus({ preventScroll: true });

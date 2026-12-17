@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Folder, FolderPlus, Pin, Plus } from 'lucide
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { noProject, type Chat, type Project } from '../model';
+import { cn } from '../lib/cn';
 import { displayProjectName, orderProjects } from '../project-actions';
 import { useWorkbench } from '../store';
 import { owningProjectCwd } from '../worktree-actions';
@@ -10,6 +11,26 @@ import { ProjectMenu } from './project-menu';
 import { ProjectSettingsDialog } from './project-settings-dialog';
 import { RemoveProjectDialog } from './remove-project-dialog';
 import { awaiting, SessionRow } from './session-row';
+import { STATUS_LAMP_BASE_CLASS, STATUS_LAMP_KIND_CLASS } from './shell.styles';
+import {
+  PROJ_HEAD_CLASS,
+  SESSION_UNREAD_DOT_CLASS,
+  SIDEBAR_BASE_CLASS,
+  SIDEBAR_CIRCLE_ICON_BTN_CLASS,
+  SIDEBAR_COLLAPSED_CLASS,
+  SIDEBAR_CONVERSATIONS_CLASS,
+  SIDEBAR_CONVERSATIONS_LABEL_CLASS,
+  SIDEBAR_FOOTER_BTN_CLASS,
+  SIDEBAR_FOOTER_CLASS,
+  SIDEBAR_GROUP_HEAD_CLASS,
+  SIDEBAR_GROUP_HEAD_IDLE_HIDE_CLASS,
+  SIDEBAR_NEW_BTN_CLASS,
+  SIDEBAR_SCROLL_CLASS,
+  SIDEBAR_SEC_ACTION_CLASS,
+  SIDEBAR_SEC_HEAD_CLASS,
+  SIDEBAR_SEC_LABEL_CLASS,
+  SIDEBAR_TOOLS_CLASS,
+} from './sidebar.styles';
 
 interface SidebarProps {
   /** 是否折叠主侧栏。 */
@@ -208,18 +229,18 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
 
   const settingsGroup = settingsCwd ? byProject.get(settingsCwd) : undefined;
 
-  return <><aside className="sidebar m2-sidebar" id="sidebar" aria-label="项目与会话导航" inert={collapsed}>
-    <div className="m2-sidebar-tools">
-      <button type="button" className="m2-new-btn" id="newChatBtn" onClick={() => newChat()}>
+  return <><aside className={cn(SIDEBAR_BASE_CLASS, collapsed ? SIDEBAR_COLLAPSED_CLASS : 'overflow-auto')} id="sidebar" aria-label="项目与会话导航" inert={collapsed}>
+    <div className={SIDEBAR_TOOLS_CLASS}>
+      <button type="button" className={SIDEBAR_NEW_BTN_CLASS} id="newChatBtn" onClick={() => newChat()}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
         <span>新建会话</span>
       </button>
     </div>
-    <div className="sidebar-scroll m2-sidebar-scroll" id="sidebarTree">
-      {pinned.length > 0 && <><div className="m2-sec-label">置顶</div>{pinned.map(row)}</>}
-      <div className="sidebar-sec-head">
-        <div className="m2-sec-label">项目</div>
-        <button type="button" className="sidebar-sec-action" id="addProjectBtn" aria-label="添加项目" title="添加项目" onClick={addWorkspace}>
+    <div className={SIDEBAR_SCROLL_CLASS} id="sidebarTree">
+      {pinned.length > 0 && <><div className={SIDEBAR_SEC_LABEL_CLASS}>置顶</div>{pinned.map(row)}</>}
+      <div className={SIDEBAR_SEC_HEAD_CLASS}>
+        <div className={SIDEBAR_SEC_LABEL_CLASS}>项目</div>
+        <button type="button" className={SIDEBAR_SEC_ACTION_CLASS} id="addProjectBtn" aria-label="添加项目" title="添加项目" onClick={addWorkspace}>
           <FolderPlus size={14} aria-hidden="true" />
         </button>
       </div>
@@ -230,16 +251,16 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
         const pending = isFolded && hasPending;
         const unread = isFolded && hasUnread;
         const menuOpen = interactive && projectMenu === cwd;
-        return <div className="m2-proj-group" key={cwd}>
-          <div className={`sidebar-group-head${menuOpen ? ' menu-open' : ''}`}>
-            <button type="button" className="m2-proj-head" data-toggle-ws={cwd} data-pending={pending ? '' : undefined}
+        return <div className="m2-proj-group mb-[6px]" key={cwd}>
+          <div className={cn(SIDEBAR_GROUP_HEAD_CLASS, menuOpen ? 'menu-open bg-hover' : SIDEBAR_GROUP_HEAD_IDLE_HIDE_CLASS)}>
+            <button type="button" className={PROJ_HEAD_CLASS} data-toggle-ws={cwd} data-pending={pending ? '' : undefined}
               data-unread={unread ? '' : undefined} data-project-pinned={isPinned ? '' : undefined}
               aria-expanded={!isFolded} title={cwd} onClick={() => toggle(cwd)}
               aria-label={`${name}${isPinned ? '，已置顶' : ''}${pending ? '，有请求待处理' : ''}${unread ? '，有未读消息' : ''}`}>
               <Folder size={14} aria-hidden="true" />
-              <span className="m2-proj-name">{name}</span>
-              {isPinned && <Pin size={11} className="m2-proj-pin" aria-hidden="true" />}
-              {unread && <span className="session-unread" aria-hidden="true" />}
+              <span className="m2-proj-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>
+              {isPinned && <Pin size={11} className="m2-proj-pin text-ink-muted opacity-75 shrink-0" aria-hidden="true" />}
+              {unread && <span className={cn(SESSION_UNREAD_DOT_CLASS, 'ml-auto')} aria-hidden="true" />}
             </button>
             <ProjectMenu
               project={project}
@@ -255,36 +276,36 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
               onReveal={() => void revealProject(cwd)}
               onRequestRemove={() => setRemovingProject(project)}
             />
-            <button type="button" className="sidebar-create" aria-label={`在${name}中新建会话`} title={`在 ${cwd} 中新建会话`}
+            <button type="button" className={cn('sidebar-create', SIDEBAR_CIRCLE_ICON_BTN_CLASS)} aria-label={`在${name}中新建会话`} title={`在 ${cwd} 中新建会话`}
               onClick={() => newChat(project)}><Plus size={15} aria-hidden="true" /></button>
           </div>
           {!isFolded && ids.map(row)}
         </div>;
       })}
-      <section className="sidebar-conversations" aria-label="无项目会话">
-        <div className="sidebar-group-head">
-          <button type="button" className="m2-sec-label" aria-expanded={!temporaryFolded} onClick={() => toggle(noProject.cwd)}
+      <section className={SIDEBAR_CONVERSATIONS_CLASS} aria-label="无项目会话">
+        <div className={SIDEBAR_GROUP_HEAD_CLASS}>
+          <button type="button" className={SIDEBAR_CONVERSATIONS_LABEL_CLASS} aria-expanded={!temporaryFolded} onClick={() => toggle(noProject.cwd)}
             data-unread={temporaryUnread ? '' : undefined}
             aria-label={`会话${temporaryPending ? '，有请求待处理' : ''}${temporaryUnread ? '，有未读消息' : ''}`}>
             会话
             {temporaryFolded ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-            {temporaryPending && <span className="status-lamp attention" aria-hidden="true" />}
-            {temporaryUnread && <span className="session-unread" aria-hidden="true" />}
+            {temporaryPending && <span className={cn('status-lamp attention', STATUS_LAMP_BASE_CLASS, STATUS_LAMP_KIND_CLASS.attention)} aria-hidden="true" />}
+            {temporaryUnread && <span className={SESSION_UNREAD_DOT_CLASS} aria-hidden="true" />}
           </button>
-          <button type="button" className="sidebar-create" aria-label="新建临时会话" title="新建临时会话（不选项目）"
+          <button type="button" className={cn('sidebar-create', SIDEBAR_CIRCLE_ICON_BTN_CLASS)} aria-label="新建临时会话" title="新建临时会话（不选项目）"
             onClick={() => newChat(noProject)}><Plus size={15} aria-hidden="true" /></button>
         </div>
         {!temporaryFolded && temporary.ids.map(row)}
       </section>
     </div>
-    <div className="m2-sidebar-footer">
-      <button type="button" className="m2-footer-btn" id="addWorkspaceBtn" title="添加本地工作区目录" onClick={addWorkspace}>
+    <div className={SIDEBAR_FOOTER_CLASS}>
+      <button type="button" className={SIDEBAR_FOOTER_BTN_CLASS} id="addWorkspaceBtn" title="添加本地工作区目录" onClick={addWorkspace}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.4h4.7A1.5 1.5 0 0 1 14 5.9v5.6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7ZM8 7v3.6m-1.8-1.8h3.6" />
         </svg>
         <span>添加工作区</span>
       </button>
-      <button type="button" className="m2-footer-btn" id="openSettingsBtn" onClick={settings}>
+      <button type="button" className={SIDEBAR_FOOTER_BTN_CLASS} id="openSettingsBtn" onClick={settings}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
         </svg>

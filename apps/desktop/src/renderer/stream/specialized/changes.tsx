@@ -11,6 +11,21 @@ import { openFilePreview } from '../preview-origin';
 import { shortReadTarget } from '../read-target';
 import { snapshotDiff } from '../tool-data';
 import { ToolTarget } from '../tool-target';
+import {
+  TOOL_FILE_MUTATION_CLASS,
+  TOOL_FILE_VERB_CLASS,
+  TOOL_LEAD_ICON_CLASS,
+  TOOL_PROBLEM_CLASS,
+} from '../tool.styles';
+import {
+  CHANGE_DIFF_BTN_CLASS,
+  FLAT_CHANGE_ROW_CLASS,
+  SPECIALIZED_FILE_STATE_CLASS,
+  SPECIALIZED_NOTE_CLASS,
+  SPECIALIZED_REVIEW_BTN_CLASS,
+  TOOL_ADD_CLASS,
+  TOOL_REMOVE_CLASS,
+} from './styles';
 
 const fileStates: Record<ToolChangeFile['state'], string> = {
   created: '新增', updated: '修改', moved: '移动', deleted: '删除', failed: '失败', unverified: '未核验', proposed: '待应用',
@@ -67,7 +82,7 @@ interface ReviewProps {
 
 /** 打开现有审阅面板，由工作区恢复关闭后的焦点。 */
 export function ReviewButton({ review, id, path }: ReviewProps) {
-  return <button type="button" className="specialized-review" data-tool-review=""
+  return <button type="button" className={SPECIALIZED_REVIEW_BTN_CLASS} data-tool-review=""
     aria-label={path ? `审阅 ${label(path)}` : '审阅本次改动'}
     onClick={event => review(event.currentTarget, id, path)}>审阅<ChevronRight size={13} aria-hidden="true" /></button>;
 }
@@ -81,10 +96,10 @@ export function ChangeDiff({ chatId, snapshot, redacted }: {
   const current = useWorkbench(s => s.preview?.chatId === chatId && s.preview.snapshot === snapshot && !!s.preview.diff);
   const path = label(snapshot.path);
   const diff = redacted ? undefined : snapshotDiff(snapshot);
-  return <button type="button" className="tool-changes" aria-current={current || undefined}
+  return <button type="button" className={CHANGE_DIFF_BTN_CLASS} aria-current={current || undefined}
     aria-label={diff ? `查看 ${path} 的差异，新增 ${diff.added} 行，删除 ${diff.removed} 行` : `查看 ${path} 的脱敏差异`}
     onClick={event => openFilePreview({ chatId, snapshot, diff: true }, event.currentTarget)}>
-    {diff ? <><span className="tool-add">+{diff.added}</span><span className="tool-remove">-{diff.removed}</span></> : '脱敏差异'}
+    {diff ? <><span className={TOOL_ADD_CLASS}>+{diff.added}</span><span className={TOOL_REMOVE_CLASS}>-{diff.removed}</span></> : '脱敏差异'}
   </button>;
 }
 
@@ -160,11 +175,11 @@ function FlatChangeRow({ chatId, tool, entry, shortName, sourceShortName, review
   const Icon = changeIcons[entry.state];
   const verb = changeVerbs[entry.state];
 
-  return <div className="tool-file-row flat-change-row" data-file-state={entry.state}>
-    <Icon className="tool-lead-icon" size={15} aria-hidden="true" />
-    <span className="tool-verb">{verb}</span>
+  return <div className={FLAT_CHANGE_ROW_CLASS} data-file-state={entry.state}>
+    <Icon className={TOOL_LEAD_ICON_CLASS} size={15} aria-hidden="true" />
+    <span className={TOOL_FILE_VERB_CLASS}>{verb}</span>
     <Tooltip text={fullTitle}>
-      <button type="button" className="tool-file tool-mutation" data-language={file.language}
+      <button type="button" className={TOOL_FILE_MUTATION_CLASS} data-language={file.language}
         aria-label={snapshot ? `查看 ${fullTitle} 的本次版本` : fullTitle}
         aria-current={view === false || undefined}
         aria-disabled={!snapshot || undefined}
@@ -173,9 +188,9 @@ function FlatChangeRow({ chatId, tool, entry, shortName, sourceShortName, review
       </button>
     </Tooltip>
     {snapshot && <ChangeDiff chatId={chatId} snapshot={snapshot} redacted={entry.redacted} />}
-    {entry.state === 'failed' && <span className="tool-problem"><CircleAlert size={15} aria-hidden="true" /><span>失败</span></span>}
-    {(entry.state === 'unverified' || entry.state === 'proposed') && <span className="specialized-file-state">{fileStates[entry.state]}</span>}
-    {entry.redacted && !snapshot && <span className="specialized-file-state">内容已脱敏</span>}
+    {entry.state === 'failed' && <span className={TOOL_PROBLEM_CLASS}><CircleAlert size={15} aria-hidden="true" /><span>失败</span></span>}
+    {(entry.state === 'unverified' || entry.state === 'proposed') && <span className={SPECIALIZED_FILE_STATE_CLASS}>{fileStates[entry.state]}</span>}
+    {entry.redacted && !snapshot && <span className={SPECIALIZED_FILE_STATE_CLASS}>内容已脱敏</span>}
     {snapshot && review && <ReviewButton review={review} id={tool.id} path={entry.path} />}
     {badge}
   </div>;
@@ -193,6 +208,6 @@ export function FlatChangedFiles({ chatId, tool, result, names, review, badge }:
       return <FlatChangeRow key={`${entry.path}:${index}`} chatId={chatId} tool={tool} entry={entry}
         shortName={shortName} sourceShortName={sourceShortName} review={review} badge={index === 0 ? badge : undefined} />;
     })}
-    {result.total > result.files.length && <p className="specialized-note">仅列出前 {result.files.length} 项文件结果</p>}
+    {result.total > result.files.length && <p className={SPECIALIZED_NOTE_CLASS}>仅列出前 {result.files.length} 项文件结果</p>}
   </>;
 }

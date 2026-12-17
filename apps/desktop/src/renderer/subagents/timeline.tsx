@@ -2,12 +2,20 @@
 import { ArrowUpRight, ChevronRight, CircleAlert, Clock3, CornerDownLeft, LocateFixed, Terminal } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { SubagentEvent, SubagentOrigin } from '@omp-bot/protocol';
+import { cn } from '../lib/cn';
 import { MarkdownBody } from '../components/markdown';
 import { MagicText } from '../magic/text';
 import type { Answer } from '../model';
 import { AgentAvatar } from './avatar';
 import { useSubagents } from './context';
 import { agentIntent, agentKey, isActiveAgent, statusText, type AgentView, type BatchView } from './model';
+import {
+  SA_ACTIVE_DOT_BEFORE, SA_ACTIVE_SHIMMER, SA_BATCH, SA_BATCH_AVATARS, SA_BATCH_EVENTS, SA_BATCH_ITEM,
+  SA_BATCH_NAME, SA_BATCH_RESULT, SA_BATCH_STATUS, SA_BUBBLE, SA_CHEVRON, SA_DISCLOSURE, SA_DISCLOSURE_BODY,
+  SA_DISCLOSURE_BODY_IN, SA_DISCLOSURE_BODY_OWN, SA_EVENT_AGENT, SA_EVENT_INTENT, SA_EVENT_LINE,
+  SA_EVENT_NAME, SA_EVENT_STATUS, SA_FINAL, SA_LINK, SA_MESSAGE, SA_MESSAGE_BODY, SA_MESSAGE_SCROLL,
+  SA_OWN_MESSAGE, SA_PLAIN, SA_REASON, SA_RECEIPT, SA_RECORD, SA_RECORD_TITLE, SA_TIME,
+} from './styles';
 
 export interface DisclosureMemory {
   /** 用户显式选择的开合状态。 */ disclosures: Map<string, boolean>;
@@ -21,24 +29,26 @@ const toolActions = new Map(Object.entries({
   task: '派发子代理', yield: '提交回报', generate_image: '生成图片',
 }));
 
-function Disclosure({ memory, identity, initiallyOpen = false, onToggle, label, children }: {
+function Disclosure({ memory, identity, initiallyOpen = false, onToggle, label, children, buttonClass, bodyClass }: {
   /** 所属位置的开合状态。 */ memory: DisclosureMemory;
   /** 当前条目的稳定身份。 */ identity: string;
   /** 默认是否展开。 */ initiallyOpen?: boolean;
   /** 开合状态切换后的联动回调。 */ onToggle?: (nextOpen: boolean) => void;
   /** 折叠标题。 */ label: ReactNode;
   /** 展开正文按需挂载。 */ children: ReactNode;
+  /** 折叠按钮附加样式。 */ buttonClass?: string;
+  /** 展开正文容器覆盖样式。 */ bodyClass?: string;
 }) {
   const id = useId();
   const [open, setOpen] = useState(() => memory.disclosures.get(identity) ?? initiallyOpen);
   return <>
-    <button type="button" className="sa-disclosure" aria-expanded={open} aria-controls={id} onClick={() => {
+    <button type="button" className={cn(SA_DISCLOSURE, buttonClass)} aria-expanded={open} aria-controls={id} onClick={() => {
       const next = !open;
       memory.disclosures.set(identity, next);
       onToggle?.(next);
       setOpen(next);
-    }}>{label}<ChevronRight className="sa-chevron" size={13} aria-hidden="true" /></button>
-    <div id={id} className="sa-disclosure-body" hidden={!open}>{open && children}</div>
+    }}>{label}<ChevronRight className={SA_CHEVRON} size={13} aria-hidden="true" /></button>
+    <div id={id} className={bodyClass ?? SA_DISCLOSURE_BODY} hidden={!open}>{open && children}</div>
   </>;
 }
 
@@ -86,15 +96,16 @@ export function BatchCard({ batch, memory }: {
   ].filter(Boolean).join(' · ') || '已完成';
   const allNames = agents.map(agent => agent.name);
   const names = allNames.length > 3 ? `${allNames.slice(0, 2).join('、')}等 ${allNames.length} 位` : allNames.join('、');
-  return <section className="sa-batch" data-subagent-batch={batch.id} data-subagent-active={running ? 'true' : undefined}>
+  return <section className={SA_BATCH} data-subagent-batch={batch.id} data-subagent-active={running ? 'true' : undefined}>
     <Disclosure memory={memory} identity={`batch:${batch.id}`}
       onToggle={next => { if (!next) collapseBatchDisclosures(memory, batch); }}
       label={<>
-        <span className="sa-batch-avatars">{agents.slice(0, 3).map(agent =>
+        <span className={SA_BATCH_AVATARS}>{agents.slice(0, 3).map(agent =>
           <AgentAvatar key={agent.key} avatar={agent.avatar} size={20} active={isActiveAgent(agent)} />)}</span>
-        <span className="sa-batch-name" title={allNames.join('、')}>{names}</span><span className="sa-batch-status">{summary}</span>
+        <span className={SA_BATCH_NAME} title={allNames.join('、')}>{names}</span>
+        <span className={cn(SA_BATCH_STATUS, running > 0 && SA_ACTIVE_DOT_BEFORE)}>{summary}</span>
       </>}>
-      <ol className="sa-batch-events">{agents.map(agent => {
+      <ol className={SA_BATCH_EVENTS}>{agents.map(agent => {
         const active = isActiveAgent(agent);
         const status = navigation?.stopping(agent) ? 'stopping' : agent.status;
         const finish = agent.events.findLast(event => event.kind === 'finish');
@@ -104,21 +115,22 @@ export function BatchCard({ batch, memory }: {
           : status === 'retry' && latestRetry ? retryLabel(latestRetry) : statusText[status];
         const intent = agentIntent(agent);
         const timestamp = finish?.at ?? stoppingEvent?.at ?? latestRetry?.at ?? agent.started;
-        return <li key={agent.key} data-subagent-id={agent.id} data-subagent-status={status}
+        return <li key={agent.key} className={SA_BATCH_ITEM} data-subagent-id={agent.id} data-subagent-status={status}
           data-subagent-active={active ? 'true' : undefined}>
-          <button type="button" className="sa-event-agent" data-subagent-open={`batch:${agent.id}`}
+          <button type="button" className={cn(SA_EVENT_AGENT, active && SA_ACTIVE_SHIMMER)} data-subagent-open={`batch:${agent.id}`}
             aria-label={`${agent.name} · ${detail}${intent ? `，${intent}` : ''}，打开动态`}
             onClick={e => navigation?.open(agent.key, e.currentTarget)}>
             <AgentAvatar avatar={agent.avatar} size={20} active={active} />
-            <span className="sa-event-name">{agent.name}</span>
-            <span className="sa-event-status" data-event-status={status}>{detail}</span>
-            {intent && <span className="sa-event-intent" title={intent}>{intent}</span>}
-            {timestamp !== undefined && <time dateTime={new Date(timestamp).toISOString()}>{clock.format(timestamp)}</time>}
+            <span className={SA_EVENT_NAME}>{agent.name}</span>
+            <span className={SA_EVENT_STATUS} data-event-status={status}>{detail}</span>
+            {intent && <span className={SA_EVENT_INTENT} title={intent}>{intent}</span>}
+            {timestamp !== undefined && <time className={SA_TIME} dateTime={new Date(timestamp).toISOString()}>{clock.format(timestamp)}</time>}
           </button>
           {latestRetry?.text && (status === 'retry' || latestRetry.kind === 'retry-failed') &&
-            <small className="sa-reason">{retryLabel(latestRetry)} · {latestRetry.text}</small>}
-          {finish?.text && <div data-subagent-result={finish.id} className="sa-batch-result">
-            <Disclosure memory={memory} identity={`result:${finish.id}`} label={finish.status === 'done' ? '查看结果' : '查看原因'}>
+            <small className={SA_REASON}>{retryLabel(latestRetry)} · {latestRetry.text}</small>}
+          {finish?.text && <div data-subagent-result={finish.id} className={SA_BATCH_RESULT}>
+            <Disclosure memory={memory} identity={`result:${finish.id}`} buttonClass="min-h-[25px]"
+              label={finish.status === 'done' ? '查看结果' : '查看原因'}>
               <MessageBody memory={memory} identity={`result:${finish.id}`} text={finish.text} scroll />
             </Disclosure>
           </div>}
@@ -140,10 +152,10 @@ function MessageBody({ memory, identity, text, plain, scroll, bubble }: {
   useLayoutEffect(() => {
     if (body.current && scroll) body.current.scrollTop = memory.offsets.get(identity) ?? 0;
   }, [identity, memory, scroll]);
-  return <div className={`sa-message-body${bubble ? ' sa-bubble' : ''}${scroll ? ' sa-message-scroll' : ''}`} ref={body}
+  return <div className={cn(SA_MESSAGE_BODY, bubble && SA_BUBBLE, scroll && SA_MESSAGE_SCROLL)} ref={body}
     aria-label={scroll ? '消息正文' : undefined} role={scroll ? 'region' : undefined} tabIndex={scroll ? 0 : undefined}
     onScroll={scroll ? e => memory.offsets.set(identity, e.currentTarget.scrollTop) : undefined}>
-    {plain ? <p className="sa-plain"><MagicText text={text} /></p> : <MarkdownBody text={text} />}
+    {plain ? <p className={SA_PLAIN}><MagicText text={text} /></p> : <MarkdownBody text={text} />}
   </div>;
 }
 
@@ -165,14 +177,17 @@ export function AgentMessage({ event, agent, memory, side, own = false, expanded
     ? from === 'user' ? '来自你的定向补充 · 经主代理' : incoming ? `来自${parent}的消息` : `发给${parent}的消息`
     : incoming ? `来自 ${agent.name} 的消息` : `发给 ${agent.name} 的${from === 'user' ? '补充' : '消息'}`;
   const key = `message:${event.id}`;
-  return <div className={`sa-message${own ? ' sa-own-message' : ''}`} data-subagent-message={event.id} data-subagent-side={side}
+  return <div className={cn(SA_MESSAGE, own && SA_OWN_MESSAGE)} data-subagent-message={event.id} data-subagent-side={side}
     data-subagent-from={from} data-direction={incoming ? 'in' : 'out'}>
-    <Disclosure memory={memory} identity={key} initiallyOpen={side === 'detail'} label={<>
-      {!own && (incoming ? <CornerDownLeft size={15} aria-hidden="true" /> : <ArrowUpRight size={15} aria-hidden="true" />)}
-      <span>{label}</span>{side === 'detail' && <time dateTime={new Date(event.at).toISOString()}>{clock.format(event.at)}</time>}
-    </>}>
+    <Disclosure memory={memory} identity={key} initiallyOpen={side === 'detail'}
+      buttonClass={cn(own && 'text-[var(--sa-subtle)]', own && incoming && 'ml-auto')}
+      bodyClass={own ? SA_DISCLOSURE_BODY_OWN : cn(SA_DISCLOSURE_BODY, incoming && SA_DISCLOSURE_BODY_IN)}
+      label={<>
+        {!own && (incoming ? <CornerDownLeft size={15} aria-hidden="true" /> : <ArrowUpRight size={15} aria-hidden="true" />)}
+        <span>{label}</span>{side === 'detail' && <time className={SA_TIME} dateTime={new Date(event.at).toISOString()}>{clock.format(event.at)}</time>}
+      </>}>
       <MessageBody memory={memory} identity={key} text={event.text} plain={from === 'user'} bubble={own && incoming} scroll={!expanded} />
-      {!own && <button type="button" className="sa-link" data-subagent-open={`message:${side}:${event.id}`}
+      {!own && <button type="button" className={SA_LINK} data-subagent-open={`message:${side}:${event.id}`}
         onClick={e => navigation?.open(agent.key, e.currentTarget)}>
         <LocateFixed size={14} aria-hidden="true" />查看子代理
       </button>}
@@ -189,24 +204,24 @@ export function AgentEvent({ event, memory, expanded }: {
   if (event.kind === 'tool') {
     const name = event.toolName;
     const label = name && toolActions.get(name.toLowerCase());
-    return <div className="sa-record" data-subagent-event="tool">
+    return <div className={SA_RECORD} data-subagent-event="tool">
       <Disclosure memory={memory} identity={`tool:${event.id}`} label={<>
         <Terminal size={15} aria-hidden="true" />
-        <span className="sa-record-title" title={name}>{label || <>调用工具{name && <> <code>{name}</code></>}</>}</span>
-        <time dateTime={new Date(event.at).toISOString()}>{clock.format(event.at)}</time>
+        <span className={SA_RECORD_TITLE} title={name}>{label || <>调用工具{name && <> <code>{name}</code></>}</>}</span>
+        <time className={SA_TIME} dateTime={new Date(event.at).toISOString()}>{clock.format(event.at)}</time>
       </>}>
         {event.text && <MessageBody memory={memory} identity={event.id} text={event.text} scroll={!expanded} />}
       </Disclosure>
     </div>;
   }
-  if (event.kind === 'finish' && event.status === 'done' && event.text) return <div className="sa-final" data-subagent-result={event.id}>
+  if (event.kind === 'finish' && event.status === 'done' && event.text) return <div className={SA_FINAL} data-subagent-result={event.id}>
     <MarkdownBody text={event.text} />
   </div>;
-  return <div className="sa-event-line" data-subagent-event={event.kind} data-event-status={event.status ?? event.kind}
+  return <div className={SA_EVENT_LINE} data-subagent-event={event.kind} data-event-status={event.status ?? event.kind}
     data-subagent-result={event.kind === 'finish' ? event.id : undefined}>
     {event.status === 'failed' ? <CircleAlert size={15} aria-hidden="true" /> : <Clock3 size={15} aria-hidden="true" />}
     <div><strong>{stageLabel(event)}</strong>{event.text && <MarkdownBody text={event.text} />}</div>
-    <time>{clock.format(event.at)}</time>
+    <time className={SA_TIME}>{clock.format(event.at)}</time>
   </div>;
 }
 
@@ -219,8 +234,8 @@ export function AgentReceipt({ rows, origin, showOrigin = false }: {
   const navigation = useSubagents();
   const key = agentKey(origin.turnId, origin.agentId);
   const agent = navigation?.view.agents.get(key);
-  return <div className="sa-receipt" data-subagent-receipt={origin.agentId}>
-    {showOrigin && (agent ? <button type="button" className="sa-link" onClick={e => navigation?.open(key, e.currentTarget)}>
+  return <div className={SA_RECEIPT} data-subagent-receipt={origin.agentId}>
+    {showOrigin && (agent ? <button type="button" className={SA_LINK} onClick={e => navigation?.open(key, e.currentTarget)}>
       <AgentAvatar avatar={agent.avatar} size={16} />{agent.name}
     </button> : <strong>{origin.name}</strong>)}
     {rows.map((row, index) => row.operation === undefined

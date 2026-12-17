@@ -3,11 +3,22 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleHelp, CornerDownLeft, 
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { message } from '../components/ui';
+import { cn } from '../lib/cn';
 import type { Request } from '../model';
 import { chosenValues, initialDraft, promptReply } from './answers';
 import type { Prompt, PromptDraft, Selection } from './answers';
 import { Command, IconButton } from './controls';
 import type { Reply } from './controls';
+import {
+  QA_ACTIONS, QA_BOTTOM_MULTI, QA_BOTTOM_SINGLE, QA_CARD_BASE, QA_CARD_EXPANDED,
+  QA_CARD_FOLDED, QA_CHECK_ICON, QA_CODE, QA_COMMIT_BTN, QA_CUSTOM_BASE,
+  QA_FOLD_AUTO_HIDE, QA_FOLD_BTN, QA_HEADING_BASE, QA_HEADING_MULTI, QA_HEAD_BASE,
+  QA_HEAD_EXPANDED, QA_HEAD_FOLDED, QA_HEAD_MULTI_WRAP, QA_INFO_BOX, QA_INFO_MODELS,
+  QA_INFO_REASON, QA_KEY_BASE, QA_LABEL, QA_LIST, QA_MESSAGE, QA_NEXT, QA_PAGER,
+  QA_PAGER_TEXT, QA_PREV, QA_RECOMMEND, QA_ROW_BASE, QA_ROW_IDLE, QA_ROW_PRESSED,
+  QA_SCROLL, QA_SKIP_BTN, QA_SYMBOL_BASE, QA_TAG, QA_TITLE, QA_TITLE_FOLDED,
+  QA_TOOLS, QA_WINDOW, QA_WRITE_BASE, QA_WRITE_TEXTAREA_BASE,
+} from './prompt-styles';
 
 const saved = new WeakMap<Request, PromptDraft>();
 interface PromptProps {
@@ -181,72 +192,82 @@ export function PromptCard({ request, prompt, busy, reply, headerSlot, onDirtyCh
 
   const row = (label: string, index: number) => {
     const scope = prompt.scopes?.[index];
-    return <button key={index} type="button" className="qa-row" data-pick={index} aria-pressed={answer.selected.includes(index)}
-      disabled={busy} onClick={() => pick(index, { toggle: true })}>
-      <span className="qa-key">{index + 1}</span><span className="qa-label">
-        {question.recommended === index && <span className="qa-recommend">（推荐）</span>}{label}
+    const pressed = answer.selected.includes(index);
+    return <button key={index} type="button" className={cn(QA_ROW_BASE, pressed ? QA_ROW_PRESSED : QA_ROW_IDLE)}
+      data-pick={index} aria-pressed={pressed} disabled={busy} onClick={() => pick(index, { toggle: true })}>
+      <span className={cn(QA_KEY_BASE, pressed ? 'text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]')}>{index + 1}</span>
+      <span className={QA_LABEL}>
+        {question.recommended === index && <span className={QA_RECOMMEND}>（推荐）</span>}{label}
         {(scope === 'session' || scope === 'always') && prompt.target && <> <b>「{prompt.target}」</b></>}
-      </span>{question.multi && <Check size={15} aria-hidden="true" />}
+      </span>{question.multi && <Check size={15} aria-hidden="true" className={cn(QA_CHECK_ICON, !pressed && 'invisible')} />}
     </button>;
   };
-  const write = custom < 0 ? null : <div className="qa-write">
-    <button type="button" className="qa-custom" aria-label={customName} data-pick={custom} aria-pressed={selectedCustom} disabled={busy}
-      onClick={() => pick(custom, { focus: true, toggle: true })}>
-      <span className="qa-key">{custom + 1}</span>{approval && <span className="qa-label">{question.options[custom]}</span>}
+  const write = custom < 0 ? null : <div className={cn(QA_WRITE_BASE, selectedCustom ? QA_ROW_PRESSED : QA_ROW_IDLE)}>
+    <button type="button" className={cn(QA_CUSTOM_BASE, approval ? 'pr-[4px]' : 'pr-0')} aria-label={customName} data-pick={custom}
+      aria-pressed={selectedCustom} disabled={busy} onClick={() => pick(custom, { focus: true, toggle: true })}>
+      <span className={cn(QA_KEY_BASE, 'text-[var(--ink-secondary)]')}>{custom + 1}</span>
+      {approval && <span className={QA_LABEL}>{question.options[custom]}</span>}
     </button>
-    <textarea rows={1} ref={other} aria-label={customName} spellCheck={false} disabled={busy}
+    <textarea rows={1} ref={other} className={cn(QA_WRITE_TEXTAREA_BASE, approval ? 'pl-0' : 'pl-[8px]')}
+      aria-label={customName} spellCheck={false} disabled={busy}
       placeholder={approval ? '（告诉助手可以怎么做）' : '其他（填写你的答案）'} value={selectedCustom ? answer.text : ''}
       onPointerDown={(event) => { if (event.button === 0 && !selectedCustom) pick(custom); }} onChange={(event) => {
         update({ ...draft, answers: replaced({ ...choose(custom, false), text: event.currentTarget.value }) });
       }} />
-    <IconButton label="使用系统听写（Win + H）" icon={Mic} data-dictate disabled={busy} onClick={() => {
+    <IconButton label="使用系统听写（Win + H）" icon={Mic} variant="default" data-dictate disabled={busy} onClick={() => {
       pick(custom, { focus: true });
       message.info('按 Win + H 开始系统听写');
     }} />
   </div>;
   const inList = question.options.map((label, index) => index === custom ? null : row(label, index));
   const tail = write ?? inList.pop();
-  return <form ref={card} className={`qa-card${folded ? ' is-folded' : ''}`} tabIndex={-1}
+  const symbolTone = fallbackInfo ? 'text-[var(--status-attention)] after:bg-[var(--status-attention)]'
+    : approval ? 'text-[var(--ink-primary)] after:bg-[var(--prism-violet)]'
+    : 'text-[var(--ink-secondary)] after:bg-[var(--prism-violet)]';
+  return <form ref={card} className={cn(QA_CARD_BASE, folded ? QA_CARD_FOLDED : QA_CARD_EXPANDED)} tabIndex={-1}
     data-prompt={fallbackInfo ? 'usage_fallback' : approval ? 'approval' : 'ask'} data-pages={pages} aria-busy={busy}
     aria-labelledby="dockTitle" autoComplete="off" onKeyDown={keyboard} onSubmit={(event) => { event.preventDefault(); finish(); }}>
     {headerSlot}
-    <header className="qa-head">
-      <span className="qa-symbol">{fallbackInfo ? <ShieldAlert size={17} aria-hidden="true" /> : approval ? <SquareTerminal size={17} aria-hidden="true" /> : <CircleHelp size={17} aria-hidden="true" />}</span>
-      <div className="qa-heading"><h3 id="dockTitle" title={question.title}>{question.title}</h3>
-        {question.multi && <span className="qa-tag">多选</span>}
-        {answer.skipped && <span className="qa-tag qa-skipped">已跳过</span>}
+    <header className={cn(QA_HEAD_BASE, folded ? QA_HEAD_FOLDED : QA_HEAD_EXPANDED, pages !== 1 && !folded && QA_HEAD_MULTI_WRAP)}>
+      <span className={cn(QA_SYMBOL_BASE, symbolTone)}>{fallbackInfo ? <ShieldAlert size={17} aria-hidden="true" /> : approval ? <SquareTerminal size={17} aria-hidden="true" /> : <CircleHelp size={17} aria-hidden="true" />}</span>
+      <div className={cn(QA_HEADING_BASE, pages !== 1 && !folded && QA_HEADING_MULTI)}>
+        <h3 id="dockTitle" title={question.title} className={cn(QA_TITLE, folded && QA_TITLE_FOLDED)}>{question.title}</h3>
+        {question.multi && <span className={QA_TAG}>多选</span>}
+        {answer.skipped && <span className={cn(QA_TAG, 'qa-skipped')}>已跳过</span>}
       </div>
-      <div className="qa-tools">
-        {pages > 1 && <div className="qa-pager">
-          <IconButton label="上一题" icon={ArrowLeft} data-move="-1" disabled={page === 0 || busy} onClick={() => go(-1)} />
-          <span aria-live="polite">{page + 1}/{pages}</span>
-          <IconButton label="下一题" icon={ArrowRight} data-move="1" disabled={last || busy} onClick={() => go(1)} />
+      <div className={cn(QA_TOOLS, pages !== 1 && !folded && '[@container_dock_(max-width:560px)]:ml-auto')}>
+        {pages > 1 && <div className={QA_PAGER}>
+          <IconButton label="上一题" icon={ArrowLeft} variant="pager" data-move="-1" disabled={page === 0 || busy} onClick={() => go(-1)} />
+          <span className={QA_PAGER_TEXT} aria-live="polite">{page + 1}/{pages}</span>
+          <IconButton label="下一题" icon={ArrowRight} variant="pager" data-move="1" disabled={last || busy} onClick={() => go(1)} />
         </div>}
-        <IconButton label={folded ? '展开' : '收起'} icon={ChevronDown} data-fold aria-expanded={!folded}
+        <IconButton label={folded ? '展开' : '收起'} icon={ChevronDown} variant="tool"
+          className={cn(QA_FOLD_BTN, approval && !fallbackInfo && !folded && QA_FOLD_AUTO_HIDE)}
+          data-fold aria-expanded={!folded}
           onClick={() => { setDirection(0); update({ ...draft, folded: !folded }); }} />
-        {!approval && <IconButton label="关闭问题" icon={X} data-close size={17} disabled={busy} onClick={(event) => {
+        {!approval && <IconButton label="关闭问题" icon={X} variant="tool" data-close size={17} disabled={busy} onClick={(event) => {
           if (event.detail < 2) reply(...promptReply(prompt, draft.answers, true));
         }} />}
       </div>
     </header>
     {!folded && <>
-      <div className="qa-window"><div className="qa-scroll" ref={scroll} role="group" aria-labelledby="dockTitle">
-        {fallbackInfo && <div className="qa-info-box" data-usage-fallback="">
-          <p className="qa-info-reason">{fallbackInfo.reason}</p>
-          <dl className="qa-info-models">
+      <div className={QA_WINDOW}><div className={QA_SCROLL} ref={scroll} role="group" aria-labelledby="dockTitle">
+        {fallbackInfo && <div className={QA_INFO_BOX} data-usage-fallback="">
+          <p className={QA_INFO_REASON}>{fallbackInfo.reason}</p>
+          <dl className={QA_INFO_MODELS}>
             <div><dt>当前模型</dt><dd><code>{fallbackInfo.currentModel}</code></dd></div>
             <div><dt>备用模型</dt><dd><code>{fallbackInfo.fallbackModel}</code></dd></div>
           </dl>
         </div>}
         {prompt.command && <Command command={prompt.command} cwd={prompt.cwd} />}
         {prompt.message && prompt.message !== prompt.command && (approval && prompt.method === 'select'
-          ? <code className="qa-message qa-code">{prompt.message}</code>
-          : <p className="qa-message">{prompt.message}</p>)}
-        <div key={page} className={`qa-list${direction ? direction > 0 ? ' qa-next' : ' qa-prev' : ''}`}>{inList}</div>
+          ? <code className={cn('qa-message', QA_CODE)}>{prompt.message}</code>
+          : <p className={QA_MESSAGE}>{prompt.message}</p>)}
+        <div key={page} className={cn(QA_LIST, direction ? (direction > 0 ? QA_NEXT : QA_PREV) : undefined)}>{inList}</div>
       </div></div>
-      <div className="qa-bottom">{tail}<footer className="qa-actions">
-        <button type="button" data-skip disabled={busy} onClick={(event) => { if (event.detail < 2) finish(answer, true); }}>跳过</button>
-        <button type="submit" className="qa-commit" disabled={busy || !valid} onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
+      <div className={pages !== 1 ? QA_BOTTOM_MULTI : QA_BOTTOM_SINGLE}>{tail}<footer className={QA_ACTIONS}>
+        <button type="button" className={QA_SKIP_BTN} data-skip disabled={busy} onClick={(event) => { if (event.detail < 2) finish(answer, true); }}>跳过</button>
+        <button type="submit" className={QA_COMMIT_BTN} disabled={busy || !valid} onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}>
           {last ? '提交' : '下一题'}<CornerDownLeft size={12} aria-hidden="true" />
         </button>
       </footer></div>

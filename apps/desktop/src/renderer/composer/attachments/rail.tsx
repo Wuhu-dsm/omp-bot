@@ -5,23 +5,55 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 import type { ComposerAsset, InputFile } from '../../../shared/input';
 import { DropdownMenu, Tooltip } from '../../components/ui';
+import { cn } from '../../lib/cn';
 import { attachmentPage } from './layout';
+import {
+  ATTACH_CARD_BASE,
+  ATTACH_CARD_DEFAULT,
+  ATTACH_CARD_IMAGE,
+  ATTACH_GLYPH_BASE,
+  ATTACH_GLYPH_TONES,
+  ATTACH_INDENT,
+  ATTACH_ITEM_BASE,
+  ATTACH_ITEM_IMAGE,
+  ATTACH_ITEM_INTERACTIVE,
+  ATTACH_LABEL,
+  ATTACH_LABEL_SMALL,
+  ATTACH_LABEL_STRONG,
+  ATTACH_MENU,
+  ATTACH_MENU_ITEM,
+  ATTACH_MENU_SEPARATOR,
+  ATTACH_PAGE_BTN,
+  ATTACH_REMOVE_BTN,
+  ATTACH_REMOVE_REST_DEFAULT,
+  ATTACH_REMOVE_REST_IMAGE,
+  ATTACH_SCROLL,
+  ATTACH_STRIP,
+  ATTACH_TRACK,
+  ATTACH_TRIGGER_BTN,
+} from './styles';
 
 export type PasteAsset = Extract<ComposerAsset, { kind: 'paste' }>;
+type GlyphTone = keyof typeof ATTACH_GLYPH_TONES;
 
-const fileTypes = [
+const fileTypes: ReadonlyArray<{
+  /** 类型图标组件。 */ icon: typeof FileText;
+  /** 简短格式标签。 */ label: string;
+  /** 文件名匹配模式。 */ pattern: RegExp;
+  /** 图标色调键。 */ tone: GlyphTone;
+}> = [
   { icon: FileText, label: '文档', pattern: /\.(pdf|docx?|md|rtf|txt|odt|pptx?)$/i, tone: 'violet' },
   { icon: FileSpreadsheet, label: '表格', pattern: /\.(csv|tsv|xlsx?|ods)$/i, tone: 'mint' },
   { icon: FileArchive, label: '压缩文件', pattern: /\.(zip|7z|rar|tgz|gz|tar)$/i, tone: 'amber' },
   { icon: FileCode, label: '代码或配置', pattern: /\.(json|ya?ml|toml|[cm]?[jt]sx?|css|html?|py|rs|go|java|[ch](pp)?|sh|ps1|sql|xml)$/i, tone: 'blue' },
 ];
 const media = {
-  image: { icon: FileImage, label: '图片', tone: 'violet' },
-  audio: { icon: FileAudio, label: '音频', tone: 'mint' },
-  video: { icon: FileVideo, label: '视频', tone: 'blue' },
-  folder: { icon: Folder, label: '文件夹 · 路径引用', tone: 'amber' },
+  image: { icon: FileImage, label: '图片', tone: 'violet' as GlyphTone },
+  audio: { icon: FileAudio, label: '音频', tone: 'mint' as GlyphTone },
+  video: { icon: FileVideo, label: '视频', tone: 'blue' as GlyphTone },
+  folder: { icon: Folder, label: '文件夹 · 路径引用', tone: 'amber' as GlyphTone },
 };
-const generic = { icon: File, label: '文件', tone: 'blue' };
+const generic = { icon: File, label: '文件', tone: 'blue' as GlyphTone };
 const modes: Record<PasteAsset['mode'], string> = { inline: '保留折叠', xml: '包裹为 XML', file: '保存为会话文件' };
 
 /** 工具栏添加入口不会替代原生文件或目录选择。 */
@@ -32,14 +64,14 @@ export function AddAttachments({ pick, copy }: {
   return <DropdownMenu.Root>
     <Tooltip text="添加附件">
       <DropdownMenu.Trigger asChild>
-        <button type="button" id="attachBtn" className="cp-control" aria-label="添加附件"><Plus aria-hidden="true" /></button>
+        <button type="button" id="attachBtn" className={cn('cp-control', ATTACH_TRIGGER_BTN)} aria-label="添加附件"><Plus aria-hidden="true" /></button>
       </DropdownMenu.Trigger>
     </Tooltip>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content className="cp-attach-menu" sideOffset={8} collisionPadding={10} align="start">
-        <DropdownMenu.Item onSelect={() => pick('file')}><File size={16} />选择文件</DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={() => pick('folder')}><Folder size={16} />选择文件夹</DropdownMenu.Item>
-        {copy && <><DropdownMenu.Separator /><DropdownMenu.Item onSelect={copy}><ClipboardCopy size={16} />复制草稿和附件</DropdownMenu.Item></>}
+      <DropdownMenu.Content className={cn('cp-attach-menu', ATTACH_MENU)} sideOffset={8} collisionPadding={10} align="start">
+        <DropdownMenu.Item className={ATTACH_MENU_ITEM} onSelect={() => pick('file')}><File size={16} />选择文件</DropdownMenu.Item>
+        <DropdownMenu.Item className={ATTACH_MENU_ITEM} onSelect={() => pick('folder')}><Folder size={16} />选择文件夹</DropdownMenu.Item>
+        {copy && <><DropdownMenu.Separator className={ATTACH_MENU_SEPARATOR} /><DropdownMenu.Item className={ATTACH_MENU_ITEM} onSelect={copy}><ClipboardCopy size={16} />复制草稿和附件</DropdownMenu.Item></>}
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>;
@@ -104,23 +136,23 @@ export function AttachmentRail(props: RailProps) {
     props.copy(asset);
   }
 
-  return <div className="cp-files cp-attach-strip" data-input-attachments>
-    <button ref={back} type="button" hidden={!(directions & 1)} className="cp-attach-page cp-attach-prev"
+  return <div className={cn('cp-files cp-attach-strip', ATTACH_STRIP)} data-input-attachments>
+    <button ref={back} type="button" hidden={!(directions & 1)} className={cn('cp-attach-page cp-attach-prev', ATTACH_PAGE_BTN)}
       aria-label="上一页附件" onClick={() => page('back')}><ChevronLeft size={15} aria-hidden="true" /></button>
-    <div className="cp-attach-scroll" data-input-attachment-scroll ref={viewport} tabIndex={0} role="region" aria-label="待发送附件"
+    <div className={cn('cp-attach-scroll', ATTACH_SCROLL)} data-input-attachment-scroll ref={viewport} tabIndex={0} role="region" aria-label="待发送附件"
       onScroll={sync} onKeyDown={navigate} onCopy={copy}>
-      <div className="cp-attach-track" role="list" ref={track}>
-        {props.files.map((asset, index) => <div className="cp-attach-card" role="listitem" key={asset.id} data-input-asset={asset.kind}
+      <div className={cn('cp-attach-track', ATTACH_TRACK)} role="list" ref={track}>
+        {props.files.map((asset, index) => <div className={cn('cp-attach-card', ATTACH_CARD_BASE, asset.kind === 'image' ? ATTACH_CARD_IMAGE : ATTACH_CARD_DEFAULT)} role="listitem" key={asset.id} data-input-asset={asset.kind}
           data-asset-name={asset.kind === 'paste' ? undefined : asset.name}
           data-input-mode={asset.kind === 'paste' ? asset.mode : undefined} onCopy={event => copy(event, asset)}>
           {asset.kind === 'paste' ? <PasteCard asset={asset} {...props} /> : <FileCard file={asset} open={props.open} image={props.image} />}
-          <button className="cp-attach-remove" type="button" data-remove={index}
+          <button className={cn('cp-attach-remove', ATTACH_REMOVE_BTN, asset.kind === 'image' ? ATTACH_REMOVE_REST_IMAGE : ATTACH_REMOVE_REST_DEFAULT)} type="button" data-remove={index}
             aria-label={asset.kind === 'paste' ? '移除折叠文本' : `移除 ${asset.name}`}
             onClick={() => props.remove(asset.id)}><X size={10} strokeWidth={2.25} aria-hidden="true" /></button>
         </div>)}
       </div>
     </div>
-    <button ref={next} type="button" hidden={!(directions & 2)} className="cp-attach-page cp-attach-next"
+    <button ref={next} type="button" hidden={!(directions & 2)} className={cn('cp-attach-page cp-attach-next', ATTACH_PAGE_BTN)}
       aria-label="下一页附件" onClick={() => page('next')}><ChevronRight size={15} aria-hidden="true" /></button>
   </div>;
 }
@@ -129,7 +161,10 @@ function CardLabel({ name, label }: {
   /** 卡片主名称。 */ name: string;
   /** 简短格式或预期投递方式。 */ label: string;
 }) {
-  return <span className="cp-attach-label"><strong>{name}</strong><small>{label}</small></span>;
+  return <span className={cn('cp-attach-label', ATTACH_LABEL)}>
+    <strong className={ATTACH_LABEL_STRONG}>{name}</strong>
+    <small className={ATTACH_LABEL_SMALL}>{label}</small>
+  </span>;
 }
 
 function FileCard({ file, open, image }: {
@@ -153,15 +188,17 @@ function FileCard({ file, open, image }: {
   const info = file.kind === 'file' ? fileTypes.find(type => type.pattern.test(file.name)) ?? generic : media[file.kind];
   const src = file.thumbnail ?? preview;
   const bits = file.kind === 'image' && src ? <img src={src} alt="" draggable={false} /> : <>
-    <span className="cp-attach-glyph" data-tone={info.tone}><info.icon size={15} aria-hidden="true" /></span>
+    <span className={cn('cp-attach-glyph', ATTACH_GLYPH_BASE, ATTACH_GLYPH_TONES[info.tone])} data-tone={info.tone}><info.icon size={15} aria-hidden="true" /></span>
     {file.kind !== 'image' && <CardLabel name={file.name} label={info.label} />}
   </>;
   const title = file.displayPath ?? file.name;
   return file.kind === 'image' || file.kind === 'folder'
-    ? <button ref={target} type="button" className="cp-attach-item" title={title}
+    ? <button ref={target} type="button"
+      className={cn('cp-attach-item', file.kind === 'image' ? ATTACH_ITEM_IMAGE : cn(ATTACH_ITEM_BASE, ATTACH_ITEM_INTERACTIVE))}
+      title={title}
       aria-label={`${file.kind === 'image' ? '预览图片' : '展开文件夹'} ${file.name}`}
       onClick={event => open(file, event.currentTarget)}>{bits}</button>
-    : <div className="cp-attach-item" title={title}>{bits}</div>;
+    : <div className={cn('cp-attach-item', ATTACH_ITEM_BASE)} title={title}>{bits}</div>;
 }
 
 function PasteCard({ asset, menu, showMenu, configure, restore }: RailProps & {
@@ -170,21 +207,21 @@ function PasteCard({ asset, menu, showMenu, configure, restore }: RailProps & {
   const restoring = useRef(false);
   return <DropdownMenu.Root open={menu === asset.id} onOpenChange={open => showMenu(open ? asset.id : undefined)}>
     <DropdownMenu.Trigger asChild>
-      <button type="button" className="cp-attach-item" aria-label="粘贴文本，选择处理方式">
-        <span className="cp-attach-glyph" data-tone="violet"><FileText size={15} aria-hidden="true" /></span>
+      <button type="button" className={cn('cp-attach-item', ATTACH_ITEM_BASE, ATTACH_ITEM_INTERACTIVE)} aria-label="粘贴文本，选择处理方式">
+        <span className={cn('cp-attach-glyph', ATTACH_GLYPH_BASE, ATTACH_GLYPH_TONES.violet)} data-tone="violet"><FileText size={15} aria-hidden="true" /></span>
         <CardLabel name="粘贴文本" label={asset.mode === 'inline' ? '已折叠' : modes[asset.mode]} />
       </button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content className="cp-attach-menu" data-input-paste-menu sideOffset={8} collisionPadding={10} align="start"
+      <DropdownMenu.Content className={cn('cp-attach-menu', ATTACH_MENU)} data-input-paste-menu sideOffset={8} collisionPadding={10} align="start"
         onCloseAutoFocus={event => {
           if (restoring.current) { event.preventDefault(); restoring.current = false; }
         }}>
-        {(['inline', 'xml', 'file'] as const).map(mode => <DropdownMenu.Item key={mode} onSelect={() => configure(asset, mode)}>
-          {mode === asset.mode ? <Check size={16} aria-hidden="true" /> : <span className="cp-attach-indent" />}{modes[mode]}
+        {(['inline', 'xml', 'file'] as const).map(mode => <DropdownMenu.Item key={mode} className={ATTACH_MENU_ITEM} onSelect={() => configure(asset, mode)}>
+          {mode === asset.mode ? <Check size={16} aria-hidden="true" /> : <span className={cn('cp-attach-indent', ATTACH_INDENT)} />}{modes[mode]}
         </DropdownMenu.Item>)}
-        <DropdownMenu.Item onSelect={() => { restoring.current = true; restore(asset); }}>还原为可编辑文本</DropdownMenu.Item>
-        <DropdownMenu.Separator /><DropdownMenu.Item>取消</DropdownMenu.Item>
+        <DropdownMenu.Item className={ATTACH_MENU_ITEM} onSelect={() => { restoring.current = true; restore(asset); }}>还原为可编辑文本</DropdownMenu.Item>
+        <DropdownMenu.Separator className={ATTACH_MENU_SEPARATOR} /><DropdownMenu.Item className={ATTACH_MENU_ITEM}>取消</DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>;

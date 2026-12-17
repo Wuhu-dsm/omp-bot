@@ -1,8 +1,0 @@
-/* 桌面继续使用评审版原生浮层；这些规则补齐接入后的少量状态。 */
-@import './agent-settings/settings.css';
-@import './agent-settings/editor.css';
-
-#overlay:has(> .search-panel) { max-width: calc(100vw - 12px); }
-.settings-panel .lucide-pi { color: var(--prism-violet); }
-.pool-empty { padding: 8px var(--gutter); color: var(--ink-secondary); }
-.pool-state[data-state=starting] { color: var(--desktop-color); }

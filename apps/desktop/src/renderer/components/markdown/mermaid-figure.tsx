@@ -3,6 +3,13 @@ import type { MermaidConfig } from '@streamdown/mermaid';
 import { useWorkbench } from '../../store';
 import { LoadingState } from '../ui';
 import { CopyButton } from './copy';
+import {
+  DIAGRAM_CONTROLS,
+  DIAGRAM_FIGURE,
+  DIAGRAM_SCROLL,
+  DIAGRAM_STATUS,
+  VISUAL_ZOOM_BTN,
+} from './styles';
 import { VisualZoom } from './visual-zoom';
 
 type Theme = 'light' | 'dark';
@@ -57,15 +64,15 @@ export function MermaidFigure({ source, fallback }: {
   if (!result?.drawing) return <>
     {fallback}
     {result
-      ? <span className="desktop-diagram-status" role="status">无法绘制图表，已保留源码</span>
-      : <LoadingState variant="compact" className="desktop-diagram-status" label="正在绘制图表" />}
+      ? <span className={DIAGRAM_STATUS} role="status">无法绘制图表，已保留源码</span>
+      : <LoadingState variant="compact" className={DIAGRAM_STATUS} label="正在绘制图表" />}
   </>;
   const graphic = <img {...result.drawing} alt="Mermaid 图表" draggable={false} />;
-  return <figure className="desktop-diagram" data-md-diagram>
-    <figcaption><span>Mermaid 图表</span><div className="desktop-diagram-controls">
-      <CopyButton label="复制图表源码" text={() => source} className="desktop-visual-zoom" kind="diagram" />
+  return <figure className={DIAGRAM_FIGURE} data-md-diagram>
+    <figcaption><span>Mermaid 图表</span><div className={DIAGRAM_CONTROLS}>
+      <CopyButton label="复制图表源码" text={() => source} className={VISUAL_ZOOM_BTN} kind="diagram" />
       <VisualZoom kind="图表">{graphic}</VisualZoom>
     </div></figcaption>
-    <div className="desktop-diagram-scroll" role="region" tabIndex={0} aria-label="图表画布">{graphic}</div>
+    <div className={DIAGRAM_SCROLL} role="region" tabIndex={0} aria-label="图表画布">{graphic}</div>
   </figure>;
 }

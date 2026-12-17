@@ -2,8 +2,18 @@
 import type { ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
 import type { Draft, Preferences } from '../model';
 import { Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
 import { MagicTextarea } from '../magic/text';
 import { primaryShortcut } from '../shortcuts';
+import {
+  cpBarClass,
+  cpEdgeClass,
+  cpEditorClass,
+  cpSendClass,
+  cpSendIconClass,
+  cpStopIconClass,
+  cpTextareaClass,
+} from './composer.styles';
 import { composerKeystroke } from './send-key';
 
 interface FrameProps {
@@ -34,9 +44,9 @@ function selectionOf(input: HTMLTextAreaElement): NonNullable<Draft['selection']
 export function ComposerFrame({ input, inputId, buttonId, draft, readOnly, sendKey, action, allowed, hint, placeholder,
   label, files, controls, edit, execute, localEscape, editing }: FrameProps) {
   const shortcut = action === 'stop' ? 'Esc' : sendKey === 'ctrl_enter' ? primaryShortcut('Enter') : 'Enter';
-  return <div className="cp-edge"><div className="cp-editor">
+  return <div className={cpEdgeClass}><div className={cpEditorClass}>
     {files}
-    <MagicTextarea {...editing} id={inputId} ref={input} rows={1} placeholder={placeholder} aria-label={label}
+    <MagicTextarea {...editing} className={cn(cpTextareaClass, editing?.className)} id={inputId} ref={input} rows={1} placeholder={placeholder} aria-label={label}
       value={draft.text} readOnly={readOnly} onKeyDown={event => {
         editing?.onKeyDown?.(event);
         if (event.defaultPrevented) return;
@@ -50,12 +60,12 @@ export function ComposerFrame({ input, inputId, buttonId, draft, readOnly, sendK
         const next = selectionOf(event.currentTarget);
         if (next.some((value, index) => value !== draft.selection?.[index])) edit({ selection: next });
       }} />
-    <div className="cp-bar">
+    <div className={cpBarClass}>
       {controls}
       <Tooltip text={hint} shortcut={allowed ? shortcut : undefined}>
-        <button type="button" id={buttonId} className="cp-send" disabled={!allowed}
+        <button type="button" id={buttonId} className={cpSendClass} disabled={!allowed}
           data-action={action} aria-label={hint} onClick={event => { if (event.detail < 2) execute(); }}>
-          <svg className={`cp-icon cp-${action === 'stop' ? 'stop' : 'arrowUp'}`} viewBox="0 0 24 24" aria-hidden="true"
+          <svg className={cn(cpSendIconClass, action === 'stop' ? cpStopIconClass : 'cp-arrowUp')} viewBox="0 0 24 24" aria-hidden="true"
             fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
             <path d={action === 'stop' ? 'M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z' : 'M12 20V4m-7 7 7-7 7 7'} />
           </svg>

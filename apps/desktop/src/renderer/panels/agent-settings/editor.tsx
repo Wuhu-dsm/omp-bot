@@ -7,6 +7,7 @@ import type { EditorFormProps } from './definition-editor';
 import type { EditorTarget } from './inspector';
 import { ModelPicker } from './model-picker';
 import type { SettingsSession } from './settings-session';
+import { AGENT_EDITOR_CLOSE, AGENT_EDITOR_DIALOG } from './editor.styles';
 
 /** 嵌套的模型选择、草稿、编辑和删除对话框复用焦点边界。 */
 export function SettingsEditor({ target, data, cwd, session, close }: {
@@ -51,7 +52,7 @@ export function SettingsEditor({ target, data, cwd, session, close }: {
     async save(change) { if (await session.save(change)) close(); },
   };
 
-  return <dialog className="agent-settings-editor" ref={dialog} aria-labelledby="agent-settings-editor-title"
+  return <dialog className={AGENT_EDITOR_DIALOG} ref={dialog} aria-labelledby="agent-settings-editor-title"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); cancel(); }}
     onClick={event => event.stopPropagation()}
     onKeyDown={event => {
@@ -69,7 +70,7 @@ export function SettingsEditor({ target, data, cwd, session, close }: {
     {target.kind === 'create' ? <CreateEditor data={data} form={form} session={session} generating={generating} />
       : target.kind === 'role' || target.kind === 'override' ? <ModelPicker target={target} data={data} cwd={cwd} form={form} />
         : <ManageEditor agent={target.agent} action={target.kind} form={form} />}
-    <button type="button" className="agent-settings-icon agent-editor-close" title="关闭编辑" aria-label="关闭编辑"
+    <button type="button" className={AGENT_EDITOR_CLOSE} title="关闭编辑" aria-label="关闭编辑"
       disabled={writing} onClick={cancel}><X size={18} /></button>
   </dialog>;
 }

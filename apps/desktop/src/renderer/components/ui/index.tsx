@@ -2,6 +2,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Tooltip as Primitive } from 'radix-ui';
 import { Toaster, toast } from 'sonner';
+import { cn } from '../../lib/cn';
 export { Dialog, HoverCard, Popover, DropdownMenu } from 'radix-ui';
 export { LoadingState, type LoadingStateProps, type LoadingStateVariant } from './loading';
 
@@ -11,13 +12,27 @@ interface TipProps {
   /** 具名触发控件。 */ children: ReactElement;
 }
 
+const TOOLTIP_CLASS = cn(
+  'desktop-tip z-[200] text-[var(--popover-foreground)] bg-[var(--popover)]',
+  'border border-border-popover shadow-ui-popover font-sans font-normal text-[length:var(--text-xs)] leading-[1.5]',
+  'rounded-sm py-[5px] px-[9px] max-w-[min(360px,90vw)] [overflow-wrap:anywhere]',
+);
+
+const TOOLTIP_KBD_CLASS = '[font:inherit] ml-2 text-ink-muted';
+
+const TOAST_MESSAGE_CLASS = cn(
+  'desktop-message z-[200]! text-[var(--popover-foreground)]! bg-[var(--popover)]!',
+  'border! border-solid! border-border-popover! shadow-ui-popover!',
+  'font-sans! font-normal! text-[length:var(--text-sm)]! leading-[1.5]! rounded-md!',
+);
+
 /** 使用原按钮而不增加外层节点，避免改变焦点和排版。 */
 export function Tooltip({ text, shortcut, children }: TipProps) {
   return <Primitive.Root>
     <Primitive.Trigger asChild>{children}</Primitive.Trigger>
     <Primitive.Portal>
-      <Primitive.Content sideOffset={6} collisionPadding={8} className="desktop-tip">
-        {text}{shortcut && <kbd>{shortcut}</kbd>}
+      <Primitive.Content sideOffset={6} collisionPadding={8} className={TOOLTIP_CLASS}>
+        {text}{shortcut && <kbd className={TOOLTIP_KBD_CLASS}>{shortcut}</kbd>}
       </Primitive.Content>
     </Primitive.Portal>
   </Primitive.Root>;
@@ -35,6 +50,6 @@ export function SystemUI({ children, theme }: {
     {children}
     <Toaster containerAriaLabel="工作台消息" theme={theme} position="top-center" duration={2800}
       offset={{ top: 46 }} mobileOffset={{ top: 46 }} visibleToasts={2} expand
-      toastOptions={{ className: 'desktop-message' }} />
+      toastOptions={{ className: TOAST_MESSAGE_CLASS }} />
   </Primitive.Provider>;
 }

@@ -18,7 +18,21 @@ import type { PickerKind } from './picker';
 import { ComposerFrame } from './frame';
 import { Targets } from './targets';
 import { RunningSubagentsBar } from '../subagents/running-bar';
-import './composer.css';
+import { cn } from '../lib/cn';
+import {
+  cpIconClass,
+  cpLabelClass,
+  cpLocalHintClass,
+  cpLocalHintStrongClass,
+  cpPlanDotClass,
+  cpPlanPopHeadClass,
+  cpPlanPopSubClass,
+  cpPlanPopTitleClass,
+  cpPlanSepClass,
+  cpSpaceClass,
+  cpWrapAgentClass,
+  cpWrapMainClass,
+} from './composer.styles';
 
 const permissions = {
   'always-ask-cached': { name: '请求批准', icon: LockKeyhole, hint: '未获授权的操作先询问' },
@@ -55,7 +69,7 @@ function AgentComposer({ target }: { /** 实例隔离的输入器。 */ target: 
     if (field) field.setSelectionRange(...(draft.selection ?? [field.value.length, field.value.length, 'none']));
   }, [key]);
   const action = stopping || (!readOnly && !draft.text.trim()) ? 'stop' : 'send';
-  return <div className="cp-wrap composer-wrap sa-composer">
+  return <div className={cpWrapAgentClass}>
     <ComposerFrame input={input} inputId="subagentInput" buttonId="subagentAction" draft={draft} readOnly={readOnly}
       sendKey={sendKey} action={action} allowed={!readOnly && !busy}
       hint={stopping ? '正在停止此代理' : action === 'stop' ? '停止此代理' : '发送给子代理'}
@@ -158,7 +172,7 @@ function MainComposer() {
     else state.submit();
   }
 
-  return <div className="cp-wrap composer-wrap" aria-busy={worktreeBusy} {...worktreeBusy ? {} : attachments.drop}>
+  return <div className={cpWrapMainClass} aria-busy={worktreeBusy} {...worktreeBusy ? {} : attachments.drop}>
     {!active && <Targets menus={menus} />}
     {active && <RunningSubagentsBar />}
     <ComposerFrame input={input} inputId={active ? 'chatInput' : 'welcomeInput'}
@@ -170,9 +184,9 @@ function MainComposer() {
         if (state.active === active) state.edit(patch);
       }}
       files={<>{attachments.row}{completion.popup}
-        {worktreeBusy && <div className="cp-local-hint"><LoadingState variant="compact" label="正在处理工作树…" /></div>}
-        {local && <div className="cp-local-hint" data-local-hint={local}><Terminal size={14} aria-hidden="true" />
-          <strong>本地运行</strong><span>{local === 'private' ? '仅自己可见' : '结果会发给模型'}</span></div>}</>}
+        {worktreeBusy && <div className={cpLocalHintClass}><LoadingState variant="compact" label="正在处理工作树…" /></div>}
+        {local && <div className={cpLocalHintClass} data-local-hint={local}><Terminal size={14} aria-hidden="true" />
+          <strong className={cpLocalHintStrongClass}>本地运行</strong><span>{local === 'private' ? '仅自己可见' : '结果会发给模型'}</span></div>}</>}
       editing={{ ...attachments.editing, onKeyDown: event => {
         attachments.editing.onKeyDown?.(event);
         if (!event.defaultPrevented) completion.onKeyDown(event);
@@ -184,9 +198,9 @@ function MainComposer() {
       controls={<>
         {attachments.button}
         <ModelPicker model={model} choices={draft.choices} menus={menus} plan={plan} />
-        <div className="cp-space" />
+        <div className={cpSpaceClass} />
         <Picker kind="permissions" id="permissionTrigger" label="选择权限" hint={permission.name} alignEnd menus={menus}
-          trigger={<><PermissionIcon className="cp-icon" aria-hidden="true" /><span className="cp-label">{permission.name}</span><Down /></>}>
+          trigger={<><PermissionIcon className={cpIconClass} aria-hidden="true" /><span className={cpLabelClass}>{permission.name}</span><Down /></>}>
           {(close) => permissionOrder.map((value) => {
             const item = permissions[value];
             return <Choice key={value} value={value} label={item.name}
@@ -197,14 +211,14 @@ function MainComposer() {
           })}
         </Picker>
         {planActive && <>
-          <span className="cp-plan-sep" aria-hidden="true" />
+          <span className={cpPlanSepClass} aria-hidden="true" />
           <Picker kind="plan" id="planTrigger" label="计划模式状态" hint={planReviewing ? '计划待审阅 · 点击打开或退出' : '计划模式 · 只读规划'}
             alignEnd menus={menus} triggerProps={{ 'data-plan-status': plan?.status }}
-            trigger={<><Lightbulb className="cp-icon cp-plan-icon" aria-hidden="true" /><span className="cp-label">计划</span>{planReviewing && <span className="cp-plan-dot" aria-hidden="true" />}</>}>
+            trigger={<><Lightbulb className={cn(cpIconClass, 'cp-plan-icon')} aria-hidden="true" /><span className={cpLabelClass}>计划</span>{planReviewing && <span className={cpPlanDotClass} aria-hidden="true" />}</>}>
             {(close) => <>
-              <div className="cp-plan-pop-head">
-                <strong>计划模式 · 只读规划</strong>
-                <small>{plan?.planModelActive && plan.planModel ? `临时模型 @plan · ${plan.planModel.modelName || plan.planModel.modelId}` : (plan?.planFilePath || '只读调研并起草计划')}</small>
+              <div className={cpPlanPopHeadClass}>
+                <strong className={cpPlanPopTitleClass}>计划模式 · 只读规划</strong>
+                <small className={cpPlanPopSubClass}>{plan?.planModelActive && plan.planModel ? `临时模型 @plan · ${plan.planModel.modelName || plan.planModel.modelId}` : (plan?.planFilePath || '只读调研并起草计划')}</small>
               </div>
               <Choice value="open" label={planReviewing ? '打开计划审阅' : '查看计划草案'} icon={FileText}
                 subtitle={plan?.planFilePath || '在右侧面板查看'} onChoose={() => {

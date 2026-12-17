@@ -14,7 +14,7 @@ function renderRow(tool: Tool, status: ToolRowStatus = 'done') {
 }
 
 function childTokens(html: string) {
-  const button = /<button[^>]*class="tool-file tool-read"[^>]*>([\s\S]*?)<\/button>/.exec(html)?.[1] ?? '';
+  const button = /<button[^>]*class="[^"]*\btool-file\b[^"]*\btool-read\b[^"]*"[^>]*>([\s\S]*?)<\/button>/.exec(html)?.[1] ?? '';
   const tokens: string[] = [];
   for (const match of button.matchAll(/<svg[^>]*class="[^"]*tool-mark[^"]*"|<span[^>]*class="([^"]+)"/g)) {
     if (!match[1]) tokens.push('icon');

@@ -5,11 +5,18 @@ import type { PlanReviewChoiceId } from '@omp-bot/protocol';
 import { MarkdownBody } from '../components/markdown';
 import { FileLinkSession } from '../components/markdown/file-links';
 import { Popover, Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
 import { PlanFooter } from './footer';
+import {
+  PL_BADGE_CLASS, PL_BODY_CLASS, PL_DRAWER_CLASS, PL_EDITOR_CLASS, PL_EMPTY_CLASS,
+  PL_HEADER_CLASS, PL_HEADER_TITLE_CLASS, PL_HEAD_ICON_CLASS, PL_ICON_BTN_CLASS,
+  PL_MENU_ITEM_CLASS, PL_PATH_CLASS, PL_PREVIEW_CLASS, PL_SUBBAR_BTN_CLASS, PL_SUBBAR_CLASS,
+  PL_SYNC_CLASS, PL_SYNC_OK_CLASS, PL_TABS_CLASS, PL_TAB_BTN_ACTIVE, PL_TAB_BTN_BASE,
+  PL_TAB_BTN_IDLE, PL_TOC_LEVEL_CLASS, PL_TOC_MENU_CLASS,
+} from './styles';
 import { extractPlanHeadings } from './toc';
-import './plan.css';
 
 interface PlanDrawerProps {
   /** 当前会话。 */ chat: Chat;
@@ -103,7 +110,7 @@ export function PlanDrawer({ chat, expanded, onExpand, onClose }: PlanDrawerProp
     }
   }
 
-  return <aside id="planDrawer" className="pl-drawer sa-workspace-drawer" aria-label="计划审阅"
+  return <aside id="planDrawer" className={PL_DRAWER_CLASS} aria-label="计划审阅"
     data-plan-drawer={plan?.status ?? 'inactive'} data-expanded={expanded || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -112,40 +119,45 @@ export function PlanDrawer({ chat, expanded, onExpand, onClose }: PlanDrawerProp
       if (expanded) onExpand(false);
       else onClose();
     }}>
-    <header className="pl-header">
-      <Lightbulb className="pl-head-icon" size={15} aria-hidden="true" />
-      <h2 title={filePath}>{title}</h2>
-      <span className="pl-badge" data-tone={statusTone}>{statusLabel}</span>
-      {review && <div className="pl-tabs" role="tablist" aria-label="计划视图切换">
-        <button type="button" role="tab" id="planTabPreview" aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>预览</button>
-        <button type="button" role="tab" id="planTabSource" aria-selected={tab === 'source'} onClick={() => { setTocOpen(false); setTab('source'); }}>源码</button>
+    <header className={PL_HEADER_CLASS}>
+      <Lightbulb className={PL_HEAD_ICON_CLASS} size={15} aria-hidden="true" />
+      <h2 className={PL_HEADER_TITLE_CLASS} title={filePath}>{title}</h2>
+      <span className={PL_BADGE_CLASS} data-tone={statusTone}>{statusLabel}</span>
+      {review && <div className={PL_TABS_CLASS} role="tablist" aria-label="计划视图切换">
+        <button type="button" role="tab" id="planTabPreview"
+          className={cn(PL_TAB_BTN_BASE, tab === 'preview' ? PL_TAB_BTN_ACTIVE : PL_TAB_BTN_IDLE)}
+          aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>预览</button>
+        <button type="button" role="tab" id="planTabSource"
+          className={cn(PL_TAB_BTN_BASE, tab === 'source' ? PL_TAB_BTN_ACTIVE : PL_TAB_BTN_IDLE)}
+          aria-selected={tab === 'source'} onClick={() => { setTocOpen(false); setTab('source'); }}>源码</button>
       </div>}
       <Tooltip text={expanded ? '还原面板' : '放大面板'}>
-        <button type="button" className="pl-icon" aria-label={expanded ? '还原面板' : '放大面板'} onClick={() => onExpand(!expanded)}>
+        <button type="button" className={PL_ICON_BTN_CLASS} aria-label={expanded ? '还原面板' : '放大面板'} onClick={() => onExpand(!expanded)}>
           {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
         </button>
       </Tooltip>
       <Tooltip text="收起计划面板">
-        <button type="button" className="pl-icon" id="planCloseBtn" aria-label="收起计划面板" onClick={onClose}>
+        <button type="button" className={PL_ICON_BTN_CLASS} id="planCloseBtn" aria-label="收起计划面板" onClick={onClose}>
           <X size={16} />
         </button>
       </Tooltip>
     </header>
 
-    <div className="pl-subbar">
-      <code className="pl-path" title={filePath}>{filePath}</code>
-      {syncState === 'saving' && <span className="pl-sync">同步中…</span>}
-      {syncState === 'saved' && <span className="pl-sync is-ok">已同步草案</span>}
+    <div className={PL_SUBBAR_CLASS}>
+      <code className={PL_PATH_CLASS} title={filePath}>{filePath}</code>
+      {syncState === 'saving' && <span className={PL_SYNC_CLASS}>同步中…</span>}
+      {syncState === 'saved' && <span className={PL_SYNC_OK_CLASS}>已同步草案</span>}
       {review && tab === 'preview' && headings.length > 0 && <Popover.Root open={tocOpen} onOpenChange={setTocOpen}>
         <Popover.Trigger asChild>
-          <button type="button" className="pl-subbar-btn" id="planTocTrigger" aria-label="章节目录">
+          <button type="button" className={PL_SUBBAR_BTN_CLASS} id="planTocTrigger" aria-label="章节目录">
             <span>目录 · {headings.length} 节</span>
             <ChevronDown size={12} aria-hidden="true" />
           </button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content className="pl-float-menu pl-toc-menu" side="bottom" align="end" sideOffset={5} collisionPadding={10}>
-            {headings.map(item => <button key={item.index} type="button" className="pl-menu-item pl-toc-item"
+          <Popover.Content className={PL_TOC_MENU_CLASS} side="bottom" align="end" sideOffset={5} collisionPadding={10}>
+            {headings.map(item => <button key={item.index} type="button"
+              className={cn(PL_MENU_ITEM_CLASS, 'pl-toc-item', PL_TOC_LEVEL_CLASS[item.level])}
               data-level={item.level} onClick={() => jumpToHeading(item.index)}>
               <span>{item.text}</span>
             </button>)}
@@ -154,14 +166,14 @@ export function PlanDrawer({ chat, expanded, onExpand, onClose }: PlanDrawerProp
       </Popover.Root>}
     </div>
 
-    <div className="pl-body">
+    <div className={PL_BODY_CLASS}>
       {review ? (tab === 'preview'
-        ? <div className="pl-preview" ref={bodyRef} tabIndex={0} aria-label="计划正文预览">
+        ? <div className={PL_PREVIEW_CLASS} ref={bodyRef} tabIndex={0} aria-label="计划正文预览">
             <FileLinkSession chat={chat}><MarkdownBody text={content} /></FileLinkSession>
           </div>
-        : <textarea id="planSourceEditor" className="pl-editor" value={draft} spellCheck={false}
+        : <textarea id="planSourceEditor" className={PL_EDITOR_CLASS} value={draft} spellCheck={false}
             aria-label="编辑计划源码" onChange={e => handleSourceChange(e.currentTarget.value)} />)
-        : <div className="pl-empty">
+        : <div className={PL_EMPTY_CLASS}>
             <Lightbulb size={20} aria-hidden="true" />
             <p>{plan?.status === 'planning'
               ? (chat.running ? '正在规划并整理方案草案，提交审阅后将自动呈现至此。' : '计划模式已开启。描述你的目标后，助手将在只读调研后把方案草案提交至此审阅。')

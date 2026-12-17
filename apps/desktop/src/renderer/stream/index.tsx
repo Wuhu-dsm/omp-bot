@@ -8,10 +8,19 @@ import { useWorkbench } from '../store';
 import { useSubagents } from '../subagents/context';
 import { FileLinkSession } from '../components/markdown/file-links';
 import { LoadingState } from '../components/ui';
+import { cn } from '../lib/cn';
 import { TurnView } from './turn';
 import type { TurnViewState } from './tool-group';
 import { SCROLLBAR_EDGE_PX, useDemandScrollbar } from './scrollbar';
-import './stream.css';
+import {
+  STREAM_BOTTOM,
+  STREAM_EMPTY,
+  STREAM_ITEM,
+  STREAM_PARENT,
+  STREAM_SCROLL,
+  STREAM_STAGE,
+  STREAM_VIRTUAL,
+} from './stream.styles';
 
 export { FilePreview } from './file-preview';
 
@@ -213,8 +222,8 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   const bottomLabel = chat.unread ? '查看新消息' : '回到底部';
   // 请求停驻时保留轮次计时，但不播放动效。
   const playing = currentTurn && currentTurn.ended === undefined && !chat.blocked && !chat.paused && !chat.requests.length;
-  return <div className={`stream-stage stream-reader desktop-stream${playing ? ' is-playing' : ''}`}>
-    <div className="stream-scroll" ref={scroll} tabIndex={0} aria-label="对话记录"
+  return <div className={cn(STREAM_STAGE, playing && 'is-playing')}>
+    <div className={STREAM_SCROLL} ref={scroll} tabIndex={0} aria-label="对话记录"
       onWheel={scrollbar.onWheel}
       onTouchMove={scrollbar.onTouchMove}
       onPointerMove={scrollbar.onPointerMove}
@@ -252,11 +261,11 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
         }
         if (follow) confirmBottom();
       }}>
-      {turns.length ? <div className="stream-column desktop-stream-virtual" style={{ height: totalSize }}>
+      {turns.length ? <div className={STREAM_VIRTUAL} style={{ height: totalSize }}>
         {items.map(item => {
           const turn = turns[item.index];
           const editing = editor === turn.id ? chat.editing : undefined;
-          return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className="desktop-stream-item"
+          return <div ref={virtual.measureElement} key={item.key} data-index={item.index} className={STREAM_ITEM}
             style={{ top: item.start }}>
             <TurnView chatId={chat.id} cwd={chat.cwd} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
               editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running} onExpand={handleExpand}
@@ -264,11 +273,11 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
               warming={item.index === turns.length - 1 && Boolean(chat.warming)} latest={item.index === turns.length - 1} />
           </div>;
         })}
-      </div> : chat.turns ? <p className="desktop-stream-empty">还没有消息</p>
-        : <LoadingState variant="panel" label="正在读取对话…" className="desktop-stream-empty" />}
+      </div> : chat.turns ? <p className={STREAM_EMPTY}>还没有消息</p>
+        : <LoadingState variant="panel" label="正在读取对话…" className={STREAM_EMPTY} />}
     </div>
-    {chat.source && <button type="button" className="stream-parent" onClick={() => openChat(chat.source)}><ArrowLeft size={15} />返回来源</button>}
-    {!pinned && !editor && <button type="button" className="stream-bottom" aria-label={bottomLabel} onClick={toBottom}><ArrowDown size={15} /><span>{bottomLabel}</span></button>}
+    {chat.source && <button type="button" className={STREAM_PARENT} onClick={() => openChat(chat.source)}><ArrowLeft size={15} />返回来源</button>}
+    {!pinned && !editor && <button type="button" className={STREAM_BOTTOM} aria-label={bottomLabel} onClick={toBottom}><ArrowDown size={15} /><span>{bottomLabel}</span></button>}
   </div>;
 }
 

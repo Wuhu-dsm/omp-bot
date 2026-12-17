@@ -3,8 +3,18 @@ import { Copy, RotateCcw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { writeClipboardText } from '../components/markdown/copy';
 import { Dialog, message } from '../components/ui';
+import { cn } from '../lib/cn';
 import type { Project } from '../model';
 import { defaultProjectName } from '../project-actions';
+import {
+  CONFIRM_ACTIONS_CLASS,
+  CONFIRM_CANCEL_BTN_CLASS,
+  CONFIRM_DESC_CLASS,
+  CONFIRM_DIALOG_CLASS,
+  CONFIRM_OVERLAY_CLASS,
+  CONFIRM_TITLE_CLASS,
+  DIALOG_CLOSE_BTN_CLASS,
+} from './shell.styles';
 
 interface ProjectSettingsDialogProps {
   /** 是否打开弹窗。 */ open: boolean;
@@ -15,6 +25,30 @@ interface ProjectSettingsDialogProps {
   /** 关闭弹窗。 */ onClose(): void;
   /** 保存新的侧栏展示别名（空字符串代表恢复默认目录名）。 */ onSave(alias: string): Promise<void>;
 }
+
+const SETTINGS_DIALOG_CLASS = cn(CONFIRM_DIALOG_CLASS, 'project-settings-dialog w-[min(460px,calc(100%-32px))]');
+const SETTINGS_INPUT_CLASS = cn(
+  'project-settings-input flex-1 min-w-0 h-[34px] px-[10px] border border-border-control rounded-sm',
+  'bg-control text-ink text-[length:var(--text-sm)]',
+  'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:-outline-offset-1',
+);
+const SETTINGS_RESET_CLASS = cn(
+  'project-settings-reset inline-flex items-center gap-[5px] h-[34px] px-[10px] shrink-0',
+  'border border-border-control rounded-sm bg-control text-ink-secondary text-[length:var(--text-xs)]',
+  '[transition:background-color_0.12s,color_0.12s,opacity_0.12s]',
+  'enabled:hover:bg-control-hover enabled:hover:text-ink disabled:opacity-45 disabled:cursor-default',
+);
+const SETTINGS_META_CLASS = 'project-settings-meta flex flex-col gap-[10px] m-0 p-3 border border-hairline rounded-md bg-control';
+const SETTINGS_META_ROW_CLASS = 'project-settings-meta-row flex flex-col gap-[3px] min-w-0';
+const SETTINGS_META_DT_CLASS = 'text-[length:var(--text-2xs)] text-ink-muted';
+const SETTINGS_META_DD_CLASS = 'm-0 text-[length:var(--text-xs)] text-ink break-all';
+const SETTINGS_COPY_CLASS = 'project-settings-copy grid place-items-center w-6 h-6 shrink-0 rounded-xs text-ink-muted hover:bg-hover hover:text-ink';
+const SETTINGS_SAVE_CLASS = cn(
+  'project-settings-save h-8 px-[14px] border border-transparent rounded-sm bg-prism-violet text-white',
+  'text-[length:var(--text-sm)] font-medium [transition:opacity_0.12s]',
+  'enabled:hover:opacity-90 focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:outline-offset-2',
+  'disabled:opacity-55 disabled:cursor-default',
+);
 
 /** 展示项目只读元信息并允许修改或恢复侧栏展示名称。 */
 export function ProjectSettingsDialog({
@@ -46,18 +80,18 @@ export function ProjectSettingsDialog({
 
   return <Dialog.Root open={open} onOpenChange={next => { if (!next && !saving) onClose(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="desktop-confirm-overlay" />
-      <Dialog.Content className="desktop-confirm-dialog project-settings-dialog" data-project-settings-dialog>
-        <Dialog.Title>项目设置</Dialog.Title>
-        <Dialog.Description>查看工作区目录信息，或自定义该项目在侧栏中的显示名称。</Dialog.Description>
-        <form className="project-settings-form" onSubmit={event => void handleSubmit(event)}>
-          <div className="project-settings-field">
-            <label htmlFor="projectAliasInput">侧栏显示名称</label>
-            <div className="project-settings-input-row">
+      <Dialog.Overlay className={CONFIRM_OVERLAY_CLASS} />
+      <Dialog.Content className={SETTINGS_DIALOG_CLASS} data-project-settings-dialog>
+        <Dialog.Title className={CONFIRM_TITLE_CLASS}>项目设置</Dialog.Title>
+        <Dialog.Description className={CONFIRM_DESC_CLASS}>查看工作区目录信息，或自定义该项目在侧栏中的显示名称。</Dialog.Description>
+        <form className="project-settings-form flex flex-col gap-[14px] mt-[14px]" onSubmit={event => void handleSubmit(event)}>
+          <div className="project-settings-field flex flex-col gap-[6px]">
+            <label htmlFor="projectAliasInput" className="text-[length:var(--text-xs)] font-medium text-ink-secondary">侧栏显示名称</label>
+            <div className="project-settings-input-row flex items-center gap-2">
               <input
                 id="projectAliasInput"
                 type="text"
-                className="project-settings-input"
+                className={SETTINGS_INPUT_CLASS}
                 value={alias}
                 placeholder={fallbackName}
                 disabled={saving}
@@ -65,7 +99,7 @@ export function ProjectSettingsDialog({
               />
               <button
                 type="button"
-                className="project-settings-reset"
+                className={SETTINGS_RESET_CLASS}
                 title="恢复默认目录名"
                 disabled={saving || !canReset}
                 onClick={() => setAlias(fallbackName)}
@@ -74,17 +108,17 @@ export function ProjectSettingsDialog({
                 <span>恢复默认</span>
               </button>
             </div>
-            <span className="project-settings-hint">留空或点击「恢复默认」将显示原始目录名「{fallbackName}」。</span>
+            <span className="project-settings-hint text-[length:var(--text-2xs)] text-ink-muted">留空或点击「恢复默认」将显示原始目录名「{fallbackName}」。</span>
           </div>
 
-          <dl className="project-settings-meta">
-            <div className="project-settings-meta-row">
-              <dt>工作区路径</dt>
-              <dd className="project-settings-path-row">
-                <code className="project-settings-path" title={project.cwd}>{project.cwd}</code>
+          <dl className={SETTINGS_META_CLASS}>
+            <div className={SETTINGS_META_ROW_CLASS}>
+              <dt className={SETTINGS_META_DT_CLASS}>工作区路径</dt>
+              <dd className={cn(SETTINGS_META_DD_CLASS, 'project-settings-path-row flex items-center gap-[6px]')}>
+                <code className="project-settings-path flex-1 min-w-0 font-mono text-[length:var(--text-2xs)] text-ink-secondary [overflow-wrap:anywhere]" title={project.cwd}>{project.cwd}</code>
                 <button
                   type="button"
-                  className="project-settings-copy"
+                  className={SETTINGS_COPY_CLASS}
                   aria-label="复制项目路径"
                   title="复制项目路径"
                   onClick={() => {
@@ -98,30 +132,30 @@ export function ProjectSettingsDialog({
                 </button>
               </dd>
             </div>
-            <div className="project-settings-meta-grid">
-              <div className="project-settings-meta-row">
-                <dt>默认目录名</dt>
-                <dd>{fallbackName}</dd>
+            <div className="project-settings-meta-grid grid grid-cols-3 gap-[10px]">
+              <div className={SETTINGS_META_ROW_CLASS}>
+                <dt className={SETTINGS_META_DT_CLASS}>默认目录名</dt>
+                <dd className={SETTINGS_META_DD_CLASS}>{fallbackName}</dd>
               </div>
-              <div className="project-settings-meta-row">
-                <dt>会话数量</dt>
-                <dd>{sessionCount} 个会话</dd>
+              <div className={SETTINGS_META_ROW_CLASS}>
+                <dt className={SETTINGS_META_DT_CLASS}>会话数量</dt>
+                <dd className={SETTINGS_META_DD_CLASS}>{sessionCount} 个会话</dd>
               </div>
-              <div className="project-settings-meta-row">
-                <dt>置顶状态</dt>
-                <dd>{pinned ? '已置顶' : '未置顶'}</dd>
+              <div className={SETTINGS_META_ROW_CLASS}>
+                <dt className={SETTINGS_META_DT_CLASS}>置顶状态</dt>
+                <dd className={SETTINGS_META_DD_CLASS}>{pinned ? '已置顶' : '未置顶'}</dd>
               </div>
             </div>
           </dl>
 
-          <div className="desktop-confirm-actions">
-            <button type="button" className="desktop-confirm-cancel" disabled={saving} onClick={onClose}>取消</button>
-            <button type="submit" className="project-settings-save" data-project-settings-save disabled={saving}>
+          <div className={CONFIRM_ACTIONS_CLASS}>
+            <button type="button" className={CONFIRM_CANCEL_BTN_CLASS} disabled={saving} onClick={onClose}>取消</button>
+            <button type="submit" className={SETTINGS_SAVE_CLASS} data-project-settings-save disabled={saving}>
               {saving ? '正在保存…' : '保存'}
             </button>
           </div>
         </form>
-        <Dialog.Close type="button" aria-label="关闭项目设置" className="desktop-copy-close" disabled={saving}>
+        <Dialog.Close type="button" aria-label="关闭项目设置" className={DIALOG_CLOSE_BTN_CLASS} disabled={saving}>
           <X size={16} />
         </Dialog.Close>
       </Dialog.Content>

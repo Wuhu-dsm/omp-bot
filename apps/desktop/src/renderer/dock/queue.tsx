@@ -1,11 +1,18 @@
 /** 本地待发消息的编辑和时机切换独立于聊天草稿。 */
 import { ArrowDown, ArrowRight, Check, ChevronDown, FileText, Pencil, Trash2, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { cn } from '../lib/cn';
 import type { Chat, Pending } from '../model';
 import { useWorkbench } from '../store';
 import { MagicText, MagicTextarea } from '../magic/text';
 import { IconButton } from './controls';
 import { assetName } from '../runtime/input';
+import {
+  DK_BADGE, DK_COUNT, DK_FILES, DK_ITEMS_BASE, DK_ITEMS_SINGLE_INLINE,
+  DK_MODE_FOLLOWUP, DK_MODE_STEER, DK_OPENING, DK_PREVIEW, DK_QUEUE_BASE,
+  DK_QUEUE_COLLAPSED, DK_QUEUE_EXPANDED, DK_QUEUE_SINGLE_INLINE, DK_RESUME,
+  DK_ROW, DK_ROW_TEXTAREA, DK_SUMMARY, DK_TOGGLE,
+} from './styles';
 
 interface QueueDraft {
   /** 仅用户明确展开或收起时覆盖默认。 */ expanded?: boolean;
@@ -53,19 +60,23 @@ export function Queue({ chat }: { /** 当前会话的队列状态。 */ chat: Ch
     update({ ...draft, edit: undefined, text: '' });
   }
 
-  return <section id="dockQueue" ref={root} aria-label="待发消息" hidden={count === 0}>
+  const singleInline = expanded && count === 1 && !(paused && !blocked);
+
+  return <section id="dockQueue" ref={root} aria-label="待发消息" hidden={count === 0}
+    className={cn(DK_QUEUE_BASE, !expanded ? DK_QUEUE_COLLAPSED : singleInline ? DK_QUEUE_SINGLE_INLINE : DK_QUEUE_EXPANDED)}>
     {count > 0 && <>
-      <div className="dk-summary">
-        <button type="button" className="dk-toggle" data-queue="toggle" aria-expanded={expanded} aria-controls="dockItems"
+      <div className={DK_SUMMARY}>
+        <button type="button" className={DK_TOGGLE} data-queue="toggle" aria-expanded={expanded} aria-controls="dockItems"
           onClick={() => update({ ...draft, scroll: list.current?.scrollTop ?? draft.scroll, expanded: !expanded })}>
-          <strong>待发消息</strong><span className="dk-badge">{count}</span><span className="dk-count">{paused ? '已暂停' : timing}</span>
+          <strong>待发消息</strong><span className={DK_BADGE}>{count}</span><span className={DK_COUNT}>{paused ? '已暂停' : timing}</span>
           <ChevronDown size={15} aria-hidden="true" />
         </button>
-        {paused && !blocked && <button type="button" className="dk-resume" data-queue="resume" disabled={Boolean(editing)} onClick={(event) => {
+        {paused && !blocked && <button type="button" className={DK_RESUME} data-queue="resume" disabled={Boolean(editing)} onClick={(event) => {
           if (event.detail < 2) useWorkbench.getState().resume();
         }}>继续发送</button>}
       </div>
-      <div id="dockItems" ref={list} hidden={!expanded} className={expanded && draft.expanded ? 'dk-opening' : undefined}
+      <div id="dockItems" ref={list} hidden={!expanded}
+        className={cn(DK_ITEMS_BASE, expanded && count === 1 && DK_ITEMS_SINGLE_INLINE, expanded && draft.expanded && DK_OPENING)}
         onScroll={(event) => {
           const view = views.get(id) ?? draft;
           view.scroll = event.currentTarget.scrollTop;
@@ -75,29 +86,29 @@ export function Queue({ chat }: { /** 当前会话的队列状态。 */ chat: Ch
           const editing = editingId === item.id;
           const files = item.files.map(assetName).join('、');
           const steerMode = item.mode === 'steer';
-          return <div className="dk-row" key={item.id} data-index={index}>
-            {mixed && <span className="dk-mode" data-mode={item.mode}>{steerMode ? '插话' : '排队'}</span>}
-            {editing ? <MagicTextarea rows={1} ref={input} aria-label="编辑待发消息" value={draft.text} onChange={(event) =>
+          return <div className={DK_ROW} key={item.id} data-index={index}>
+            {mixed && <span className={steerMode ? DK_MODE_STEER : DK_MODE_FOLLOWUP} data-mode={item.mode}>{steerMode ? '插话' : '排队'}</span>}
+            {editing ? <MagicTextarea rows={1} ref={input} className={DK_ROW_TEXTAREA} aria-label="编辑待发消息" value={draft.text} onChange={(event) =>
               update({ ...draft, text: event.currentTarget.value })} onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key !== 'Escape' && (event.key !== 'Enter' || event.shiftKey)) return;
               event.preventDefault();
               event.stopPropagation();
               if (!event.repeat) apply(item, index, event.key === 'Enter');
-            }} /> : <span className="dk-preview" title={item.text}><MagicText text={item.text} /></span>}
-            {files && <span className="dk-files" title={files}><FileText size={14} aria-hidden="true" /><span>{files}</span></span>}
+            }} /> : <span className={DK_PREVIEW} title={item.text}><MagicText text={item.text} /></span>}
+            {files && <span className={DK_FILES} title={files}><FileText size={14} aria-hidden="true" /><span>{files}</span></span>}
             {editing ? <>
-              <IconButton label="取消编辑" icon={X} data-queue="discard" onClick={() => apply(item, index, false)} />
-              <IconButton label="保存修改" icon={Check} data-queue="save" disabled={!draft.text.trim() && !files}
+              <IconButton label="取消编辑" icon={X} variant="queueRow" className="ml-auto" data-queue="discard" onClick={() => apply(item, index, false)} />
+              <IconButton label="保存修改" icon={Check} variant="queueRow" data-queue="save" disabled={!draft.text.trim() && !files}
                 onClick={() => apply(item, index, true)} />
             </> : <>
-              <IconButton label={steerMode ? '改为排队' : '改为插话'} icon={steerMode ? ArrowDown : ArrowRight} data-queue="mode"
+              <IconButton label={steerMode ? '改为排队' : '改为插话'} icon={steerMode ? ArrowDown : ArrowRight} variant="queueRow" className="ml-auto" data-queue="mode"
                 onClick={() => useWorkbench.getState().pending(item.id, { mode: steerMode ? 'followUp' : 'steer' })} />
-              <IconButton label="编辑待发消息" icon={Pencil} size={15} data-queue="edit" onClick={() => {
+              <IconButton label="编辑待发消息" icon={Pencil} size={15} variant="queueRow" data-queue="edit" onClick={() => {
                 update({ ...draft, edit: item.id, text: item.text });
                 requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.select(); });
               }} />
-              <IconButton label="撤回待发消息" icon={Trash2} data-queue="withdraw" data-cancel-queue={item.id} onClick={(event) => {
+              <IconButton label="撤回待发消息" icon={Trash2} variant="queueRowDanger" data-queue="withdraw" data-cancel-queue={item.id} onClick={(event) => {
                 if (event.detail > 1) return;
                 refocus.current = index;
                 useWorkbench.getState().pending(item.id);

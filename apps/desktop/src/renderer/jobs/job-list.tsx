@@ -3,6 +3,10 @@ import { AlertCircle, Check, ChevronRight, CircleDot, Clock3, Server, SquareTerm
 import type { ServiceDirectory, ServiceItem } from '@omp-bot/protocol';
 import { LoadingState } from '../components/ui';
 import { jobState, jobTitle, serviceKey, type JobRow } from './job-model';
+import {
+  JOB_CHEVRON, JOB_COUNT, JOB_FAILURES, JOB_GROUP, JOB_GROUP_SUMMARY, JOB_LIST, JOB_LIST_NOTE,
+  JOB_OWNER, JOB_OWNER_TREE, JOB_ROW, JOB_ROW_PROGRESS, JOB_ROW_STATE, JOB_ROW_TITLE, JOB_STATUS, JOB_TASK,
+} from './styles';
 
 interface ListProps {
   /** 活动的普通作业，不包括子代理本身和服务。 */ active: readonly JobRow[];
@@ -36,10 +40,10 @@ function Group({ group, label, count, note, children, expanded, onExpanded }: {
 }) {
   const [open, setOpen] = useState(group !== 'recent');
   const revealed = expanded ?? open;
-  return <details className="job-group" data-job-group={group} open={revealed}>
-    <summary onClick={event => { event.preventDefault(); (onExpanded ?? setOpen)(!revealed); }}>
-      <ChevronRight className="job-chevron" size={13} /><span>{label}</span><small className="job-count">{count}</small>
-      {note && <small className="job-failures">{note}</small>}</summary>
+  return <details className={JOB_GROUP} data-job-group={group} open={revealed}>
+    <summary className={JOB_GROUP_SUMMARY} onClick={event => { event.preventDefault(); (onExpanded ?? setOpen)(!revealed); }}>
+      <ChevronRight className={JOB_CHEVRON} size={13} /><span>{label}</span><small className={JOB_COUNT}>{count}</small>
+      {note && <small className={JOB_FAILURES}>{note}</small>}</summary>
     {revealed && children}
   </details>;
 }
@@ -78,13 +82,13 @@ function JobButton({ row, openJob, uncertain }: Pick<ListProps, 'openJob' | 'unc
   const title = jobTitle(row);
   const id = row.kind === 'live' ? row.job.ref.jobId : row.job.jobId;
   const percent = row.kind === 'live' && typeof row.job.completionPercent === 'number' ? row.job.completionPercent : undefined;
-  return <li className="job-task">
-    <button type="button" className="job-row" onClick={event => openJob(row, event.currentTarget)} data-job-row={id} data-job-status={state}
+  return <li className={JOB_TASK}>
+    <button type="button" className={JOB_ROW} onClick={event => openJob(row, event.currentTarget)} data-job-row={id} data-job-status={state}
       title={`${title} · ${jobStatusText[state]}`}>
       {row.job.type === 'eval' ? <Workflow size={15} /> : <SquareTerminal size={15} />}
-      <span className="job-row-title" data-job-caption={row.kind === 'live' && row.job.caption ? true : undefined}>{title}</span>
-      <span className="job-row-state"><JobStatus state={state} />
-        {percent !== undefined && <span className="job-row-progress" data-job-progress>{percent}%</span>}</span>
+      <span className={JOB_ROW_TITLE} data-job-caption={row.kind === 'live' && row.job.caption ? true : undefined}>{title}</span>
+      <span className={JOB_ROW_STATE}><JobStatus state={state} />
+        {percent !== undefined && <span className={JOB_ROW_PROGRESS} data-job-progress>{percent}%</span>}</span>
     </button>
   </li>;
 }
@@ -92,15 +96,15 @@ function JobButton({ row, openJob, uncertain }: Pick<ListProps, 'openJob' | 'unc
 /** 显示原生状态，弱动效只用于真正运行的实例。 */
 export function JobStatus({ state }: { /** 经过排队投影的作业状态。 */ state: keyof typeof jobStatusText }) {
   const Icon = state === 'failed' ? AlertCircle : state === 'completed' ? Check : state === 'queued' ? Clock3 : CircleDot;
-  return <span className="job-status" data-job-status={state}><Icon size={12} aria-hidden="true" />{jobStatusText[state]}</span>;
+  return <span className={JOB_STATUS} data-job-status={state}><Icon size={12} aria-hidden="true" />{jobStatusText[state]}</span>;
 }
 
 function Owners({ nodes, openJob, uncertain }: Pick<ListProps, 'openJob' | 'uncertain'> & {
   /** 当前一层的真实作业所有者。 */ nodes: ReadonlyMap<string, OwnerNode>;
 }) {
-  return <ul className="job-owner-tree">
+  return <ul className={JOB_OWNER_TREE}>
     {Array.from(nodes.values(), node => <li key={node.id}>
-      <div className="job-owner" data-job-owner data-owner-id={node.id} title={node.name}>{node.name}</div>
+      <div className={JOB_OWNER} data-job-owner data-owner-id={node.id} title={node.name}>{node.name}</div>
       {!!node.jobs.length && <ul>{node.jobs.map(row => <JobButton row={row} key={row.key} openJob={openJob} uncertain={uncertain} />)}</ul>}
       {!!node.children.size && <Owners nodes={node.children} openJob={openJob} uncertain={uncertain} />}
     </li>)}
@@ -122,7 +126,7 @@ export function JobList({ active, recent, services, openJob, openService, uncert
   activeExpanded, onActiveExpanded }: ListProps) {
   const failed = recent.reduce((count, row) => count + Number(row.job.status === 'failed'), 0);
   const liveServices = services?.status === 'ready' ? services.items : undefined;
-  return <div className="job-list">
+  return <div className={JOB_LIST}>
     {!!active.length && <Group group="active" label="后台命令" count={active.length} expanded={activeExpanded} onExpanded={onActiveExpanded}>
       <Jobs rows={active} openJob={openJob} uncertain={uncertain} />
     </Group>}
@@ -131,15 +135,15 @@ export function JobList({ active, recent, services, openJob, openService, uncert
     </Group>}
     {!!liveServices?.length && <Group group="services" label="项目服务" count={liveServices.length}>
       <ul>{liveServices.map(service => <li key={serviceKey(service)}>
-        <button type="button" className="job-row" data-service-row={service.id} data-service-status={service.status}
+        <button type="button" className={JOB_ROW} data-service-row={service.id} data-service-status={service.status}
           onClick={event => openService(service, event.currentTarget)} title={`${service.name} · ${service.project}`}>
-          <Server size={15} /><span className="job-row-title">{service.name}<small>{service.project}</small></span>
-          <span className="job-row-state"><span>{serviceStatusText[service.status]}</span><small data-service-leases>{service.leases} 份租约</small></span>
+          <Server size={15} /><span className={JOB_ROW_TITLE}>{service.name}<small>{service.project}</small></span>
+          <span className={JOB_ROW_STATE}><span>{serviceStatusText[service.status]}</span><small data-service-leases>{service.leases} 份租约</small></span>
         </button>
       </li>)}</ul>
     </Group>}
-    {services?.status === 'unknown' && <p className="job-list-note">暂时无法确认项目服务状态。</p>}
-    {uncertain && <p className="job-list-note">暂时无法确认后台命令状态。</p>}
-    {loading && !active.length && !recent.length && !liveServices?.length && <LoadingState variant="inline" className="job-list-note" label="正在查看后台活动…" />}
+    {services?.status === 'unknown' && <p className={JOB_LIST_NOTE}>暂时无法确认项目服务状态。</p>}
+    {uncertain && <p className={JOB_LIST_NOTE}>暂时无法确认后台命令状态。</p>}
+    {loading && !active.length && !recent.length && !liveServices?.length && <LoadingState variant="inline" className={JOB_LIST_NOTE} label="正在查看后台活动…" />}
   </div>;
 }

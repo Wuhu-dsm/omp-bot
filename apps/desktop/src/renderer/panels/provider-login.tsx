@@ -3,6 +3,21 @@ import { Copy, ExternalLink } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { secretInput } from '../dock/secret-input';
+import {
+  PROVIDER_ACTIONS,
+  PROVIDER_BUTTON,
+  PROVIDER_CHOICE,
+  PROVIDER_CHOICE_INPUT,
+  PROVIDER_CODE,
+  PROVIDER_FIELD,
+  PROVIDER_FIELD_INPUT,
+  PROVIDER_LOGIN,
+  PROVIDER_MESSAGE,
+  PROVIDER_NOTE,
+  PROVIDER_QUESTION,
+  PROVIDER_QUESTION_FIELDSET,
+  PROVIDER_QUESTION_LEGEND,
+} from './provider-settings.styles';
 
 export const providerLoginResults = {
   saved: { text: '账号已保存。' },
@@ -132,22 +147,22 @@ function Question({ api, operation, question }: {
     });
   }
 
-  return <form className="provider-question" ref={form} autoComplete="off" onSubmit={answer}>
-    {choices?.length ? <fieldset disabled={answering}>
-      <legend>{question.label}{question.optional && '（可跳过）'}</legend>
-      {choices.map(({ label, value }) => <label key={value} className="provider-choice">
-        <input name={field} type="radio" value={value} required={!question.optional} />{label}
+  return <form className={PROVIDER_QUESTION} ref={form} autoComplete="off" onSubmit={answer}>
+    {choices?.length ? <fieldset className={PROVIDER_QUESTION_FIELDSET} disabled={answering}>
+      <legend className={PROVIDER_QUESTION_LEGEND}>{question.label}{question.optional && '（可跳过）'}</legend>
+      {choices.map(({ label, value }) => <label key={value} className={PROVIDER_CHOICE}>
+        <input className={PROVIDER_CHOICE_INPUT} name={field} type="radio" value={value} required={!question.optional} />{label}
       </label>)}
-    </fieldset> : <label className="provider-field">
+    </fieldset> : <label className={PROVIDER_FIELD}>
       <span>{question.label}{question.optional && '（可留空）'}</span>
-      <input {...secretInput} name={field} required={!question.optional} disabled={answering} data-provider-answer />
+      <input className={PROVIDER_FIELD_INPUT} {...secretInput} name={field} required={!question.optional} disabled={answering} data-provider-answer />
     </label>}
-    {error && <p role="alert" className="provider-note">未能提交答复，请再试一次。</p>}
-    <div className="provider-actions">
-      <button type="submit" className="provider-button" data-primary="true" data-provider-submit disabled={answering}>
+    {error && <p role="alert" className={PROVIDER_NOTE}>未能提交答复，请再试一次。</p>}
+    <div className={PROVIDER_ACTIONS}>
+      <button type="submit" className={PROVIDER_BUTTON} data-primary="true" data-provider-submit disabled={answering}>
         {answering ? '等待下一步…' : '继续'}
       </button>
-      {question.optional && <button type="submit" className="provider-button" data-provider-skip disabled={answering}>跳过</button>}
+      {question.optional && <button type="submit" className={PROVIDER_BUTTON} data-provider-skip disabled={answering}>跳过</button>}
     </div>
   </form>;
 }
@@ -177,17 +192,17 @@ export function ProviderLoginFlow({ api, step, retry }: {
     }
   }
 
-  return <section className="provider-box provider-login" data-provider-step={result ?? (step?.question ? 'question' : 'waiting')}>
-    <p className="provider-message" role="status">{message}</p>
-    {step?.code && <div className="provider-code"><span>设备授权码</span><code>{step.code}</code></div>}
-    {step?.link && <div className="provider-actions">
-      <button type="button" className="provider-button" data-provider-link="open" disabled={linking}
+  return <section className={PROVIDER_LOGIN} data-provider-step={result ?? (step?.question ? 'question' : 'waiting')}>
+    <p className={PROVIDER_MESSAGE} role="status">{message}</p>
+    {step?.code && <div className={PROVIDER_CODE}><span>设备授权码</span><code>{step.code}</code></div>}
+    {step?.link && <div className={PROVIDER_ACTIONS}>
+      <button type="button" className={PROVIDER_BUTTON} data-provider-link="open" disabled={linking}
         onClick={() => void link('open')}><ExternalLink size={15} />打开链接</button>
-      <button type="button" className="provider-button" data-provider-link="copy" disabled={linking}
+      <button type="button" className={PROVIDER_BUTTON} data-provider-link="copy" disabled={linking}
         onClick={() => void link('copy')}><Copy size={15} />复制链接</button>
     </div>}
-    {step?.link && feedback && <p className="provider-note" role="status">{feedback}</p>}
+    {step?.link && feedback && <p className={PROVIDER_NOTE} role="status">{feedback}</p>}
     {step?.question && <Question key={step.question.id} api={api} operation={step.operation} question={step.question} />}
-    {result && <button type="button" className="provider-button" disabled={!retry} onClick={retry}>重新接入</button>}
+    {result && <button type="button" className={PROVIDER_BUTTON} disabled={!retry} onClick={retry}>重新接入</button>}
   </section>;
 }

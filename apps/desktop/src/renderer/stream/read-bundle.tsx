@@ -4,7 +4,12 @@ import { ChevronRight, Files } from 'lucide-react';
 import type { Tool } from '../model';
 import { groupSummary } from './groups';
 import { toolInfo } from './tool-data';
-import './read-bundle.css';
+import {
+  READ_BUNDLE_CLASS,
+  READ_BUNDLE_ROWS_CLASS,
+  READ_BUNDLE_TOGGLE_CLASS,
+  READ_RUN_SINGLE_CLASS,
+} from './tool-group.styles';
 
 interface Props {
   /** 至少两次连续调用才显示收展；单次读使用同一位置以保留焦点。 */ entry: Tool | Tool[];
@@ -24,13 +29,13 @@ export function ReadBundle({ entry, live, open, focusedCall, toggle, renderRow }
   const rows = Array.isArray(entry) ? (open ? entry : entry.filter(tool =>
     tool.id === focusedCall || tool.status === 'running' || toolInfo(tool).state === 'error')).map(renderRow) : renderRow(entry);
 
-  return <div className={bundle ? 'read-bundle' : 'read-run-single'} data-read-run={id} data-read-bundle={bundle && id}>
-    {summary && <button type="button" className="read-bundle-toggle stream-toggle" aria-expanded={open}
+  return <div className={bundle ? READ_BUNDLE_CLASS : READ_RUN_SINGLE_CLASS} data-read-run={id} data-read-bundle={bundle && id}>
+    {summary && <button type="button" className={READ_BUNDLE_TOGGLE_CLASS} aria-expanded={open}
       aria-controls={listId} onClick={() => toggle(!open)} title={summary.text}>
       <Files size={15} aria-hidden="true" /><span>{summary.text}</span>
       {summary.failures > 0 && <strong>{summary.failures} 次失败</strong>}
       <ChevronRight className="read-bundle-chevron" size={14} aria-hidden="true" />
     </button>}
-    <div id={listId} className="read-bundle-rows">{rows}</div>
+    <div id={listId} className={READ_BUNDLE_ROWS_CLASS}>{rows}</div>
   </div>;
 }

@@ -4,12 +4,21 @@ import { useEffect, useRef } from 'react';
 import { CopyButton } from '../components/markdown/copy';
 import { HighlightedText } from '../components/markdown/syntax';
 import { Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
 import { ServiceOutputView } from './service-view';
 import { useTerminalStore, type TerminalTab } from './state';
+import {
+  TERM_BAR_RIGHT_CLASS, TERM_BODY_PANE_CLASS, TERM_CMDBAR_CLASS, TERM_COPY_BTN_CLASS,
+  TERM_DANGER_BTN_CLASS, TERM_DRAWER_CLASS, TERM_EMPTY_BTN_CLASS, TERM_EMPTY_CLASS,
+  TERM_ICON_BTN_CLASS, TERM_PILL_CLASS, TERM_SUBBAR_CLASS, TERM_SUB_LEFT_CLASS,
+  TERM_SUB_PATH_CLASS, TERM_SUB_TITLE_CLASS, TERM_TABBAR_CLASS, TERM_TABS_CLASS,
+  TERM_TAB_ACTIVE_CLASS, TERM_TAB_BADGE_PTY_CLASS, TERM_TAB_BADGE_SERVICE_CLASS,
+  TERM_TAB_BASE_CLASS, TERM_TAB_CLOSE_CLASS, TERM_TAB_GLYPH_CLASS, TERM_TAB_IDLE_CLASS,
+  TERM_TAB_LABEL_CLASS,
+} from './styles';
 import { XtermView } from './xterm-view';
-import './terminal.css';
 
 interface TerminalDrawerProps {
   /** 当前会话对象。 */ chat: Chat;
@@ -43,7 +52,7 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
     if (isLast) onClose();
   };
 
-  return <aside className="sa-workspace-drawer term-drawer" id="terminalDrawer" aria-label="终端与服务输出"
+  return <aside className={TERM_DRAWER_CLASS} id="terminalDrawer" aria-label="终端与服务输出"
     data-terminal-drawer data-expanded={expanded ? 'true' : undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -54,13 +63,13 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
       if (expanded) onExpand(false);
       else onClose();
     }}>
-    <header className="term-tabbar">
-      <div className="term-tabs" role="tablist" aria-label="终端标签">
+    <header className={TERM_TABBAR_CLASS}>
+      <div className={TERM_TABS_CLASS} role="tablist" aria-label="终端标签">
         {tabs.map(tab => {
           const isActive = tab.id === activeTab?.id;
           const closable = tab.kind !== 'pty' || tab.status !== 'running';
           return <div key={tab.id} ref={isActive ? activeRef : undefined}
-            className={`term-tab${isActive ? ' is-active' : ''}`} role="tab" aria-selected={isActive}
+            className={cn(TERM_TAB_BASE_CLASS, isActive ? TERM_TAB_ACTIVE_CLASS : TERM_TAB_IDLE_CLASS)} role="tab" aria-selected={isActive}
             data-terminal-tab={tab.id} data-terminal-kind={tab.kind} tabIndex={0}
             title={tab.kind === 'pty' ? tab.command : tab.title}
             onClick={() => selectTab(chat.id, tab.id)}
@@ -70,11 +79,11 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
                 selectTab(chat.id, tab.id);
               }
             }}>
-            <span className="term-tab-glyph" aria-hidden="true">&gt;_</span>
-            <span className="term-tab-label">{tab.title}</span>
-            {tab.kind === 'pty' && <span className="term-tab-badge is-pty">代理</span>}
-            {tab.kind === 'service' && <span className="term-tab-badge is-service">只读</span>}
-            {closable && <button type="button" className="term-tab-close" data-terminal-tab-close={tab.id}
+            <span className={TERM_TAB_GLYPH_CLASS} aria-hidden="true">&gt;_</span>
+            <span className={TERM_TAB_LABEL_CLASS}>{tab.title}</span>
+            {tab.kind === 'pty' && <span className={TERM_TAB_BADGE_PTY_CLASS}>代理</span>}
+            {tab.kind === 'service' && <span className={TERM_TAB_BADGE_SERVICE_CLASS}>只读</span>}
+            {closable && <button type="button" className={TERM_TAB_CLOSE_CLASS} data-terminal-tab-close={tab.id}
               aria-label={`关闭 ${tab.title}`} title={tab.kind === 'local' ? '关闭标签并清理进程' : '关闭日志标签（不停服）'}
               onClick={e => { e.stopPropagation(); void handleCloseTab(tab); }}>
               <X size={12} aria-hidden="true" />
@@ -83,29 +92,29 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
         })}
       </div>
       <Tooltip text="新建本机终端">
-        <button type="button" className="term-icon-btn" data-terminal-add aria-label="新建本机终端"
+        <button type="button" className={TERM_ICON_BTN_CLASS} data-terminal-add aria-label="新建本机终端"
           onClick={() => void openNewLocal(client, chat.id, chat.cwd)}>
           <Plus size={15} aria-hidden="true" />
         </button>
       </Tooltip>
-      <div className="term-bar-right">
+      <div className={TERM_BAR_RIGHT_CLASS}>
         <Tooltip text={expanded ? '还原终端' : '放大终端'}>
-          <button type="button" className="term-icon-btn" data-terminal-expand aria-label={expanded ? '还原终端' : '放大终端'}
+          <button type="button" className={TERM_ICON_BTN_CLASS} data-terminal-expand aria-label={expanded ? '还原终端' : '放大终端'}
             aria-pressed={expanded} onClick={() => onExpand(!expanded)}>
             {expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
           </button>
         </Tooltip>
         <Tooltip text="收起抽屉（终端后台保活）">
-          <button type="button" className="term-icon-btn" data-terminal-close aria-label="收起终端抽屉" onClick={onClose}>
+          <button type="button" className={TERM_ICON_BTN_CLASS} data-terminal-close aria-label="收起终端抽屉" onClick={onClose}>
             <X size={16} aria-hidden="true" />
           </button>
         </Tooltip>
       </div>
     </header>
 
-    {!activeTab ? <div className="term-empty">
+    {!activeTab ? <div className={TERM_EMPTY_CLASS}>
       <p>当前会话暂无打开的终端标签。</p>
-      <button type="button" className="term-empty-btn" onClick={() => void openNewLocal(client, chat.id, chat.cwd)}>
+      <button type="button" className={TERM_EMPTY_BTN_CLASS} onClick={() => void openNewLocal(client, chat.id, chat.cwd)}>
         <Plus size={14} aria-hidden="true" />新建本机终端
       </button>
     </div> : activeTab.kind === 'service' ? <ServiceOutputView
@@ -114,13 +123,13 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
       runtimeEpoch={activeTab.runtimeEpoch}
       service={activeTab.service}
       onStopped={onServiceStopped}
-    /> : activeTab.kind === 'local' ? <div className="term-body-pane" data-terminal-view="local">
-      <div className="term-subbar">
-        <div className="term-sub-left">
-          <span className="term-sub-title">{activeTab.title}</span>
-          <span className="term-sub-path" title={activeTab.cwd}>{activeTab.cwd}</span>
+    /> : activeTab.kind === 'local' ? <div className={TERM_BODY_PANE_CLASS} data-terminal-view="local">
+      <div className={TERM_SUBBAR_CLASS}>
+        <div className={TERM_SUB_LEFT_CLASS}>
+          <span className={TERM_SUB_TITLE_CLASS}>{activeTab.title}</span>
+          <span className={TERM_SUB_PATH_CLASS} title={activeTab.cwd}>{activeTab.cwd}</span>
         </div>
-        <span className="term-pill" data-state={activeTab.status === 'running' ? 'running' : 'stopped'}>
+        <span className={TERM_PILL_CLASS} data-state={activeTab.status === 'running' ? 'running' : 'stopped'}>
           {activeTab.status === 'running'
             ? '本机交互 · 关标签即清理'
             : activeTab.error
@@ -136,25 +145,25 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
         onInput={data => void client.terminal.write(activeTab.id, data)}
         onResize={(cols, rows) => void client.terminal.resize(activeTab.id, cols, rows)}
       />
-    </div> : <div className="term-body-pane" data-terminal-view="pty">
-      <div className="term-subbar">
-        <div className="term-sub-left">
-          <span className="term-sub-title">代理交互终端</span>
-          <span className="term-pill" data-state={activeTab.status}>
+    </div> : <div className={TERM_BODY_PANE_CLASS} data-terminal-view="pty">
+      <div className={TERM_SUBBAR_CLASS}>
+        <div className={TERM_SUB_LEFT_CLASS}>
+          <span className={TERM_SUB_TITLE_CLASS}>代理交互终端</span>
+          <span className={TERM_PILL_CLASS} data-state={activeTab.status}>
             {activeTab.status === 'running' ? '等待键盘交互'
               : activeTab.status === 'aborted' ? '已中止 · 未打断本轮'
                 : activeTab.status === 'timed_out' ? '已超时'
                   : activeTab.exitCode !== undefined ? `已完成 · 退出码 ${activeTab.exitCode}` : '已完成'}
           </span>
         </div>
-        {activeTab.status === 'running' && <button type="button" className="term-danger-btn" data-terminal-pty-kill
+        {activeTab.status === 'running' && <button type="button" className={TERM_DANGER_BTN_CLASS} data-terminal-pty-kill
           onClick={() => void killPty(client, chat.id, activeTab.id)}>
           <Square size={11} aria-hidden="true" /><span>终止命令</span>
         </button>}
       </div>
-      <div className="term-cmdbar" data-terminal-pty-command>
+      <div className={TERM_CMDBAR_CLASS} data-terminal-pty-command>
         <code title={activeTab.command}><HighlightedText text={activeTab.command} language="bash" /></code>
-        <CopyButton className="term-copy-btn" kind="pty-command" text={() => activeTab.command} label="复制命令" showLabel />
+        <CopyButton className={TERM_COPY_BTN_CLASS} kind="pty-command" text={() => activeTab.command} label="复制命令" showLabel />
       </div>
       <XtermView
         key={activeTab.id}

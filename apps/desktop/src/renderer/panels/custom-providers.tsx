@@ -17,7 +17,7 @@ import {
   FetchedModelsPanel,
   mergeFetchedModelIntoConfig,
 } from './custom-provider-model-editor';
-import './custom-providers.css';
+import * as S from './custom-providers.styles';
 
 function asFormat(value?: string): ProviderApiFormat {
   return API_FORMATS.some(item => item.value === value) ? (value as ProviderApiFormat) : 'openai-completions';
@@ -246,68 +246,68 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
     }
   }
 
-  if (loading) return <LoadingState variant="panel" className="custom-provider-muted" label="正在读取供应商配置…" />;
+  if (loading) return <LoadingState variant="panel" className={S.CP_MUTED} label="正在读取供应商配置…" />;
 
   const existingIds = new Set(draft.models.map(m => m.id.trim()).filter(Boolean));
 
-  return <div className="custom-provider-panel" data-custom-provider-panel data-settings-write-pending={saving ? '' : undefined}>
-    <div className="custom-provider-tabs" role="tablist" aria-label="已配置供应商">
+  return <div className={S.CP_PANEL} data-custom-provider-panel data-settings-write-pending={saving ? '' : undefined}>
+    <div className={S.CP_TABS} role="tablist" aria-label="已配置供应商">
       {providers.map(item => <button key={item.id} type="button" role="tab"
         aria-selected={draft.originalId === item.id}
-        className={`custom-provider-tab${draft.originalId === item.id ? ' is-active' : ''}`}
+        className={S.cpTabClass(draft.originalId === item.id)}
         onClick={() => selectProvider(item)}>
         <span className="custom-provider-tab-id">{item.id}</span>
-        <span className="custom-provider-tab-meta">{formatLabel(item.api)}</span>
+        <span className={S.CP_TAB_META}>{formatLabel(item.api)}</span>
       </button>)}
-      <button type="button" className={`custom-provider-tab is-new${!draft.originalId ? ' is-active' : ''}`} onClick={startNew}>
+      <button type="button" className={S.cpTabClass(!draft.originalId, true)} onClick={startNew}>
         <Plus size={14} />新增供应商
       </button>
     </div>
 
-    <div className="custom-provider-form">
-      <div className="custom-provider-grid">
-        <label className="custom-provider-field">
+    <div className={S.CP_FORM}>
+      <div className={S.CP_GRID}>
+        <label className={S.CP_FIELD}>
           <span>供应商标识</span>
-          <input type="text" value={draft.id} disabled={Boolean(draft.originalId)} placeholder="例如 custom-openai"
+          <input className={S.CP_FIELD_INPUT} type="text" value={draft.id} disabled={Boolean(draft.originalId)} placeholder="例如 custom-openai"
             onChange={e => setDraft({ ...draft, id: e.currentTarget.value })} />
         </label>
-        <label className="custom-provider-field">
+        <label className={S.CP_FIELD}>
           <span>Base URL</span>
-          <input type="url" value={draft.baseUrl} placeholder="https://api.openai.com/v1"
+          <input className={S.CP_FIELD_INPUT} type="url" value={draft.baseUrl} placeholder="https://api.openai.com/v1"
             onChange={e => setDraft({ ...draft, baseUrl: e.currentTarget.value })} />
         </label>
       </div>
 
-      <div className="custom-provider-field">
+      <div className={S.CP_FIELD}>
         <span>接口格式</span>
-        <div className="custom-provider-formats" role="radiogroup" aria-label="接口格式">
-          {API_FORMATS.map(option => <label key={option.value} className={draft.api === option.value ? 'is-selected' : undefined}>
-            <input type="radio" name="provider-api" value={option.value} checked={draft.api === option.value}
+        <div className={S.CP_FORMATS} role="radiogroup" aria-label="接口格式">
+          {API_FORMATS.map(option => <label key={option.value} className={S.cpFormatOptionClass(draft.api === option.value)}>
+            <input className={S.CP_FORMAT_RADIO} type="radio" name="provider-api" value={option.value} checked={draft.api === option.value}
               onChange={() => setDraft({ ...draft, api: option.value })} />
             <span>{option.label}</span>
           </label>)}
         </div>
       </div>
 
-      <div className="custom-provider-field">
+      <div className={S.CP_FIELD}>
         <span>API Key</span>
-        <div className="custom-provider-key-row">
-          <input type="password" value={draft.apiKey} autoComplete="off"
+        <div className={S.CP_KEY_ROW}>
+          <input className={S.CP_KEY_INPUT} type="password" value={draft.apiKey} autoComplete="off"
             placeholder={draft.hasApiKey && !draft.clearApiKey ? `已配置（${draft.apiKeyHint ?? '••••'}），留空保持不变` : '输入 API Key'}
             onChange={e => setDraft({ ...draft, apiKey: e.currentTarget.value, clearApiKey: false })} />
-          {draft.hasApiKey && !draft.clearApiKey && <button type="button" className="custom-provider-btn"
+          {draft.hasApiKey && !draft.clearApiKey && <button type="button" className={S.CP_BTN}
             onClick={() => setDraft({ ...draft, apiKey: '', clearApiKey: true })}>清除密钥</button>}
         </div>
       </div>
 
-      <div className="custom-provider-section-head">
+      <div className={S.CP_SECTION_HEAD}>
         <span>模型列表（上下文与思考等级）</span>
-        <div className="custom-provider-section-actions">
-          <button type="button" className="custom-provider-btn" disabled={fetching || !draft.baseUrl.trim()} onClick={onFetchModels}>
-            <RefreshCw size={13} className={fetching ? 'custom-provider-spin' : undefined} />
+        <div className={S.CP_SECTION_ACTIONS}>
+          <button type="button" className={S.CP_BTN} disabled={fetching || !draft.baseUrl.trim()} onClick={onFetchModels}>
+            <RefreshCw size={13} className={fetching ? S.CP_SPIN : undefined} />
             {fetching ? '拉取中…' : '拉取模型列表'}
           </button>
-          <button type="button" className="custom-provider-btn"
+          <button type="button" className={S.CP_BTN}
             onClick={() => setDraft({ ...draft, models: [...draft.models, { id: '', name: '', reasoning: true }] })}>
             <Plus size={13} />添加模型
           </button>
@@ -328,8 +328,8 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
         onSyncExisting={syncExistingMetadata}
       />}
 
-      <div className="custom-provider-models">
-        {draft.models.length === 0 ? <p className="custom-provider-muted">暂无静态配置模型，可点击「添加模型」或「拉取模型列表」。</p>
+      <div className={S.CP_MODELS}>
+        {draft.models.length === 0 ? <p className={S.CP_MUTED}>暂无静态配置模型，可点击「添加模型」或「拉取模型列表」。</p>
           : draft.models.map((model, index) => <CustomProviderModelCard key={index} model={model}
             onChange={next => {
               const models = [...draft.models];
@@ -340,23 +340,23 @@ export function CustomProviderSettings({ onSaved, onChanged, onBusyChange }: Cus
       </div>
 
       {draft.cachedModels.length > 0 && <>
-        <div className="custom-provider-section-head"><span>已发现模型覆盖（上下文 / 思考等级 / 格式）</span></div>
-        <div className="custom-provider-models">
+        <div className={S.CP_SECTION_HEAD}><span>已发现模型覆盖（上下文 / 思考等级 / 格式）</span></div>
+        <div className={S.CP_MODELS}>
           {draft.cachedModels.map(cached => <CachedModelOverrideCard key={cached.id} cached={cached}
             override={draft.modelOverrides[cached.id] ?? {}}
             onChange={nextOverride => setDraft({ ...draft, modelOverrides: { ...draft.modelOverrides, [cached.id]: nextOverride } })} />)}
         </div>
       </>}
 
-      {status && <p className={`custom-provider-status is-${status.kind}`} role="status">
+      {status && <p className={S.cpStatusClass(status.kind)} role="status">
         {status.kind === 'ok' && <Check size={14} />}{status.text}
       </p>}
 
-      <div className="custom-provider-footer">
-        <button type="button" className="custom-provider-btn is-primary" disabled={saving} onClick={onSave}>
+      <div className={S.CP_FOOTER}>
+        <button type="button" className={S.CP_BTN_PRIMARY} disabled={saving} onClick={onSave}>
           {saving ? '保存中…' : '保存配置'}
         </button>
-        {draft.originalId && <button type="button" className="custom-provider-btn is-danger" disabled={saving} onClick={onRemove}>
+        {draft.originalId && <button type="button" className={S.CP_BTN_DANGER} disabled={saving} onClick={onRemove}>
           {confirmDelete ? '确认删除该供应商' : '删除供应商'}
         </button>}
       </div>

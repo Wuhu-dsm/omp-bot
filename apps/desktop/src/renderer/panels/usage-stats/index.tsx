@@ -7,7 +7,36 @@ import { UsageBreakdown, type BreakdownTab } from './breakdown';
 import { ActivityHeatmap, Sparkline, UsageTrendChart, type UsageChartMetric } from './charts';
 import { formatCompact, formatCost, formatPercent, formatSyncAge, localIsoDay, publishTodaySummary } from './format';
 import { WrappedView } from './wrapped';
-import './usage-stats.css';
+import {
+  US_BTN,
+  US_CARD,
+  US_CARD_HEAD,
+  US_CARD_META,
+  US_CONTROLS,
+  US_EMPTY,
+  US_HEAD,
+  US_KPI,
+  US_KPI_GRID,
+  US_KPI_SUB,
+  US_KPI_TOP,
+  US_KPI_VAL,
+  US_KPI_VAL_ROW,
+  US_LEGEND,
+  US_LEGEND_DOT,
+  US_LEGEND_ITEM,
+  US_MIX_BAR,
+  US_NOTE,
+  US_ROOT,
+  US_SCROLL,
+  US_SEG,
+  US_SEG_BTN,
+  US_SPIN,
+  US_STACK,
+  US_SUB,
+  US_SYNC_DOT,
+  US_SYNC_PILL,
+  US_TITLE_WRAP,
+} from './styles';
 
 const RANGES: readonly [UsageStatsRange, string][] = [
   ['24h', '今日'],
@@ -127,40 +156,40 @@ export function UsageStatsPanel() {
   const mixTotal = Math.max(1, totals?.totalTokens ?? 0);
 
   return (
-    <div className="us-root" data-usage-stats-panel="">
-      <header className="us-head">
-        <div className="us-title-wrap">
+    <div className={US_ROOT} data-usage-stats-panel="">
+      <header className={US_HEAD}>
+        <div className={US_TITLE_WRAP}>
           <h2>{isWrapped ? `${wrapped?.year ?? new Date().getFullYear()} 年度回顾` : '用量统计'}</h2>
-          <p className="us-sub">
+          <p className={US_SUB}>
             <span>{isWrapped ? '对应 omp /wrapped 全年协作统计' : '查看近期 Token 消耗、每日热力图与供应商配额'}</span>
-            <span className="us-sync-pill">
-              <i className="us-sync-dot" data-state={syncing ? 'syncing' : error ? 'error' : 'ready'} />
+            <span className={US_SYNC_PILL}>
+              <i className={US_SYNC_DOT} data-state={syncing ? 'syncing' : error ? 'error' : 'ready'} />
               {syncLabel}
             </span>
           </p>
         </div>
-        <div className="us-controls">
+        <div className={US_CONTROLS}>
           {!isWrapped && (
-            <div className="us-seg" role="group" aria-label="时间范围">
+            <div className={US_SEG} role="group" aria-label="时间范围">
               {RANGES.map(([id, label]) => (
-                <button key={id} type="button" aria-pressed={range === id} onClick={() => setRange(id)}>
+                <button key={id} type="button" className={US_SEG_BTN} aria-pressed={range === id} onClick={() => setRange(id)}>
                   {label}
                 </button>
               ))}
             </div>
           )}
-          <button type="button" className="us-btn" onClick={() => setSubview(isWrapped ? 'overview' : 'wrapped')}>
+          <button type="button" className={US_BTN} onClick={() => setSubview(isWrapped ? 'overview' : 'wrapped')}>
             {isWrapped ? <ChevronLeft size={14} /> : <Sparkles size={14} />}
             <span>{isWrapped ? '用量总览' : '年度回顾'}</span>
           </button>
-          <button type="button" className="us-btn" disabled={syncing} onClick={() => (isWrapped ? loadWrapped(true) : loadOverview(range, true))}>
-            <RefreshCw size={14} className={syncing ? 'us-spin' : undefined} />
+          <button type="button" className={US_BTN} disabled={syncing} onClick={() => (isWrapped ? loadWrapped(true) : loadOverview(range, true))}>
+            <RefreshCw size={14} className={syncing ? US_SPIN : undefined} />
             <span>刷新</span>
           </button>
         </div>
       </header>
 
-      <div className="us-scroll">
+      <div className={US_SCROLL}>
         {isWrapped ? (
           <WrappedView
             data={wrapped}
@@ -170,62 +199,62 @@ export function UsageStatsPanel() {
             onRetry={() => loadWrapped(true)}
           />
         ) : error && !overview ? (
-          <div className="us-empty" role="status">
+          <div className={US_EMPTY} role="status">
             <BarChart3 size={34} />
             <h3>无法读取用量统计</h3>
             <p>{error}</p>
-            <button type="button" className="us-btn" onClick={() => loadOverview(range, true)}>重试</button>
+            <button type="button" className={US_BTN} onClick={() => loadOverview(range, true)}>重试</button>
           </div>
         ) : !overview ? (
-          <div className="us-empty" role="status">
+          <div className={US_EMPTY} role="status">
             <BarChart3 size={34} />
             <h3>正在读取本地用量统计…</h3>
             <p>正在从 ~/.omp/stats.db 聚合历史会话记录。</p>
           </div>
         ) : !hasAnyData ? (
-          <div className="us-empty" role="status">
+          <div className={US_EMPTY} role="status">
             <BarChart3 size={34} />
             <h3>暂无用量统计记录</h3>
             <p>开始一次对话后，omp-bot 会自动从本地会话日志（~/.omp/stats.db）增量汇总每日 Token、缓存命中率与估算费用，并与 omp 终端数据互通。</p>
           </div>
         ) : (
-          <div className="us-stack">
-            <div className="us-kpi-grid">
-              <div className="us-kpi">
-                <div className="us-kpi-top"><span>总对话 Token</span></div>
-                <div className="us-kpi-val-row">
-                  <span className="us-kpi-val">{formatCompact(totals!.totalTokens)}</span>
+          <div className={US_STACK}>
+            <div className={US_KPI_GRID}>
+              <div className={US_KPI}>
+                <div className={US_KPI_TOP}><span>总对话 Token</span></div>
+                <div className={US_KPI_VAL_ROW}>
+                  <span className={US_KPI_VAL}>{formatCompact(totals!.totalTokens)}</span>
                   <Sparkline values={overview.series.map(p => p.tokens)} color="var(--chart-cache-read)" />
                 </div>
-                <div className="us-kpi-sub">
+                <div className={US_KPI_SUB}>
                   输入 {formatCompact(totals!.inputTokens)} · 输出 {formatCompact(totals!.outputTokens)}
                 </div>
               </div>
 
-              <div className="us-kpi">
-                <div className="us-kpi-top"><span>API 等价估算</span></div>
-                <div className="us-kpi-val-row">
-                  <span className="us-kpi-val">{formatCost(totals!.totalCost, totals!.unpricedRequests)}</span>
+              <div className={US_KPI}>
+                <div className={US_KPI_TOP}><span>API 等价估算</span></div>
+                <div className={US_KPI_VAL_ROW}>
+                  <span className={US_KPI_VAL}>{formatCost(totals!.totalCost, totals!.unpricedRequests)}</span>
                   <Sparkline values={overview.series.map(p => p.cost)} color="var(--chart-cost)" />
                 </div>
-                <div className="us-kpi-sub">按公开费率折算，非订阅实付账单</div>
+                <div className={US_KPI_SUB}>按公开费率折算，非订阅实付账单</div>
               </div>
 
-              <div className="us-kpi">
-                <div className="us-kpi-top"><span>缓存命中率</span></div>
-                <div className="us-kpi-val-row">
-                  <span className="us-kpi-val">{formatPercent(totals!.cacheRate)}</span>
+              <div className={US_KPI}>
+                <div className={US_KPI_TOP}><span>缓存命中率</span></div>
+                <div className={US_KPI_VAL_ROW}>
+                  <span className={US_KPI_VAL}>{formatPercent(totals!.cacheRate)}</span>
                 </div>
-                <div className="us-kpi-sub">预计节省提示词成本 {formatPercent(totals!.cacheSavings)}</div>
+                <div className={US_KPI_SUB}>预计节省提示词成本 {formatPercent(totals!.cacheSavings)}</div>
               </div>
 
-              <div className="us-kpi">
-                <div className="us-kpi-top"><span>请求与速度</span></div>
-                <div className="us-kpi-val-row">
-                  <span className="us-kpi-val">{totals!.requests.toLocaleString('zh-CN')}</span>
+              <div className={US_KPI}>
+                <div className={US_KPI_TOP}><span>请求与速度</span></div>
+                <div className={US_KPI_VAL_ROW}>
+                  <span className={US_KPI_VAL}>{totals!.requests.toLocaleString('zh-CN')}</span>
                   <Sparkline values={overview.series.map(p => p.requests)} color="var(--chart-output)" />
                 </div>
-                <div className="us-kpi-sub">
+                <div className={US_KPI_SUB}>
                   {totals!.avgTokensPerSecond !== null ? `均速 ${totals!.avgTokensPerSecond.toFixed(1)} t/s` : '均速 —'}
                   {' · '}
                   {totals!.avgTtftMs !== null ? `首字 ${(totals!.avgTtftMs / 1000).toFixed(1)}s` : '首字 —'}
@@ -234,35 +263,35 @@ export function UsageStatsPanel() {
               </div>
             </div>
 
-            <section className="us-card">
-              <div className="us-card-head">
+            <section className={US_CARD}>
+              <div className={US_CARD_HEAD}>
                 <h3>Token 构成</h3>
-                <span className="us-card-meta">包含主会话与子代理累计消耗</span>
+                <span className={US_CARD_META}>包含主会话与子代理累计消耗</span>
               </div>
-              <div className="us-mix-bar">
+              <div className={US_MIX_BAR}>
                 {mixItems.map(([label, val, color]) =>
                   val > 0 ? <i key={label} style={{ flexGrow: Math.max(val, mixTotal * 0.008), background: color }} /> : null,
                 )}
               </div>
-              <div className="us-legend">
+              <div className={US_LEGEND}>
                 {mixItems.map(([label, val, color]) => (
-                  <span className="us-legend-item" key={label}>
-                    <i className="us-legend-dot" style={{ background: color }} />
+                  <span className={US_LEGEND_ITEM} key={label}>
+                    <i className={US_LEGEND_DOT} style={{ background: color }} />
                     {label} <strong>{formatCompact(val)}</strong>
                   </span>
                 ))}
               </div>
             </section>
 
-            <section className="us-card">
-              <div className="us-card-head">
+            <section className={US_CARD}>
+              <div className={US_CARD_HEAD}>
                 <div>
                   <h3>每日活跃热力图</h3>
-                  <span className="us-card-meta">过去 53 周 · 点击任意日期查看当日明细</span>
+                  <span className={US_CARD_META}>过去 53 周 · 点击任意日期查看当日明细</span>
                 </div>
-                <div className="us-seg" role="group" aria-label="热力图指标">
+                <div className={US_SEG} role="group" aria-label="热力图指标">
                   {METRICS.map(([id, label]) => (
-                    <button key={id} type="button" aria-pressed={heatMetric === id} onClick={() => setHeatMetric(id)}>
+                    <button key={id} type="button" className={US_SEG_BTN} aria-pressed={heatMetric === id} onClick={() => setHeatMetric(id)}>
                       {label}
                     </button>
                   ))}
@@ -271,15 +300,15 @@ export function UsageStatsPanel() {
               <ActivityHeatmap daily={overview.daily} metric={heatMetric} selectedDay={selectedDay} onSelect={setSelectedDay} />
             </section>
 
-            <section className="us-card">
-              <div className="us-card-head">
+            <section className={US_CARD}>
+              <div className={US_CARD_HEAD}>
                 <div>
                   <h3>用量动态趋势</h3>
-                  <span className="us-card-meta">{bucketDesc} · 悬停柱条查看明细</span>
+                  <span className={US_CARD_META}>{bucketDesc} · 悬停柱条查看明细</span>
                 </div>
-                <div className="us-seg" role="group" aria-label="趋势图指标">
+                <div className={US_SEG} role="group" aria-label="趋势图指标">
                   {METRICS.map(([id, label]) => (
-                    <button key={id} type="button" aria-pressed={trendMetric === id} onClick={() => setTrendMetric(id)}>
+                    <button key={id} type="button" className={US_SEG_BTN} aria-pressed={trendMetric === id} onClick={() => setTrendMetric(id)}>
                       {label}
                     </button>
                   ))}
@@ -288,12 +317,12 @@ export function UsageStatsPanel() {
               <UsageTrendChart series={overview.series} bucketMs={overview.bucketMs} metric={trendMetric} />
             </section>
 
-            <section className="us-card">
-              <div className="us-card-head">
+            <section className={US_CARD}>
+              <div className={US_CARD_HEAD}>
                 <h3>分布明细</h3>
-                <div className="us-seg" role="tablist" aria-label="分布维度">
+                <div className={US_SEG} role="tablist" aria-label="分布维度">
                   {TABS.map(([id, label]) => (
-                    <button key={id} type="button" role="tab" aria-pressed={tab === id} onClick={() => setTab(id)}>
+                    <button key={id} type="button" role="tab" className={US_SEG_BTN} aria-pressed={tab === id} onClick={() => setTab(id)}>
                       {label}
                     </button>
                   ))}
@@ -302,7 +331,7 @@ export function UsageStatsPanel() {
               <UsageBreakdown tab={tab} byModel={overview.byModel} byProject={overview.byProject} />
             </section>
 
-            <div className="us-note">
+            <div className={US_NOTE}>
               <span>数据源：~/.omp/stats.db（与 omp 终端共享统计，纯本地计算）</span>
               <span>点击底栏「今日 Token」或按 Ctrl+, 进入设置查看</span>
             </div>

@@ -9,10 +9,25 @@ import type { Desktop } from '../../shared/desktop';
 import type { PendingInput } from '../model';
 import { CopyButton } from '../components/markdown/copy';
 import { Dialog, LoadingState } from '../components/ui';
+import { cn } from '../lib/cn';
 import { useWorkbench } from '../store';
 import { usePreviewRoute } from './preview-origin';
+import {
+  INPUT_DIALOG_ACTIONS,
+  INPUT_DIALOG_BODY,
+  INPUT_DIALOG_BODY_ZOOMED,
+  INPUT_DIALOG_BTN,
+  INPUT_DIALOG_CONTENT,
+  INPUT_DIALOG_HEAD,
+  INPUT_DIALOG_SCRIM,
+  INPUT_DIALOG_TITLE,
+  INPUT_META,
+  INPUT_THUMB_IMG,
+  INPUT_THUMB_WRAP,
+  LOCAL_RUN_CARD,
+  SENT_ASSETS,
+} from './records.styles';
 import { elapsed } from './tool-data';
-import './input-record.css';
 
 const outcomes = { running: '运行中', succeeded: '已完成', failed: '执行失败', stopped: '已停止' };
 const kinds = { image: Image, video: Film, audio: Music, file: File, folder: Folder, paste: Text };
@@ -103,11 +118,11 @@ function SentImageAsset({ route, name, delivery, refPath, fallbackSrc, pending, 
     aria-label={`预览图片 ${name}`} title={refPath ? `${name} · ${refPath}` : name}
     onClick={event => onOpen(src, event.currentTarget)}>
     {src && !broken
-      ? <span className="input-record-thumb-wrap">
-          <img className="input-record-thumb" src={src} alt={name} draggable={false} onError={() => setBroken(true)} />
+      ? <span className={INPUT_THUMB_WRAP}>
+          <img className={INPUT_THUMB_IMG} src={src} alt={name} draggable={false} onError={() => setBroken(true)} />
         </span>
       : <Image aria-hidden="true" size={15} />}
-    <span className="input-record-meta">
+    <span className={INPUT_META}>
       <span>{name}</span>
       <small>{delivery ? modes[delivery] : '发送中'}</small>
     </span>
@@ -141,27 +156,27 @@ function SentImageModal({ target, route, previewFile, close }: ModalProps) {
 
   return <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="input-record-scrim" />
-      <Dialog.Content className="input-record-dialog" onCloseAutoFocus={event => {
+      <Dialog.Overlay className={INPUT_DIALOG_SCRIM} />
+      <Dialog.Content className={INPUT_DIALOG_CONTENT} onCloseAutoFocus={event => {
         event.preventDefault();
         if (target.anchor.isConnected) target.anchor.focus({ preventScroll: true });
       }}>
-        <header className="input-record-dialog-head">
-          <div className="input-record-dialog-title">
+        <header className={INPUT_DIALOG_HEAD}>
+          <div className={INPUT_DIALOG_TITLE}>
             <Dialog.Title>{target.name}</Dialog.Title>
             <Dialog.Description>已发送图片预览</Dialog.Description>
           </div>
-          <div className="input-record-dialog-actions">
-            {src && <button type="button" className="input-record-dialog-btn" aria-label={zoomed ? '适应窗口' : '放大查看'}
+          <div className={INPUT_DIALOG_ACTIONS}>
+            {src && <button type="button" className={INPUT_DIALOG_BTN} aria-label={zoomed ? '适应窗口' : '放大查看'}
               title={zoomed ? '适应窗口' : '放大查看'} onClick={() => setZoomed(value => !value)}>
               {zoomed ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
             </button>}
-            <Dialog.Close type="button" className="input-record-dialog-btn" aria-label="关闭预览" title="关闭预览">
+            <Dialog.Close type="button" className={INPUT_DIALOG_BTN} aria-label="关闭预览" title="关闭预览">
               <X size={18} aria-hidden="true" />
             </Dialog.Close>
           </div>
         </header>
-        <div className={`input-record-dialog-body${zoomed ? ' is-zoomed' : ''}`} tabIndex={0} role="region" aria-label="图片画布">
+        <div className={cn(INPUT_DIALOG_BODY, zoomed && INPUT_DIALOG_BODY_ZOOMED)} tabIndex={0} role="region" aria-label="图片画布">
           {src
             ? <img src={src} alt={target.name} draggable={false} onClick={() => setZoomed(value => !value)} />
             : src === null
@@ -191,7 +206,7 @@ export function InputRecords({ inputs, target, chatId, pending, thumbnails }: {
   const items = settled?.length ? settled : pending;
   if (!items?.length) return null;
   return <>
-    <div className="sent-assets" aria-label="已发送的附件">{items.map((item, i) => {
+    <div className={SENT_ASSETS} aria-label="已发送的附件">{items.map((item, i) => {
       const fallbackSrc = isPending
         ? (item as PendingInput).thumbnail
         : (item.ref ? thumbnails?.[item.ref] : undefined);
@@ -225,7 +240,7 @@ export function ShellRecord({ fact, error }: {
   const privateRun = fact.mode === 'private';
   const Mark = privateRun ? LockKeyhole : MessageSquare;
   const Status = fact.status === 'succeeded' ? Check : fact.status === 'failed' ? CircleAlert : fact.status === 'stopped' ? Square : Terminal;
-  return <article className="local-run" data-status={fact.status} data-local-shell={fact.mode}>
+  return <article className={LOCAL_RUN_CARD} data-status={fact.status} data-local-shell={fact.mode}>
     <header><Terminal size={16} aria-hidden="true" /><strong>本地运行</strong>
       <span title={fact.cwd} dir="auto">{fact.cwd}</span>
       <small><Mark size={13} aria-hidden="true" />{privateRun ? '仅自己可见' : '结果会发给模型'}</small>

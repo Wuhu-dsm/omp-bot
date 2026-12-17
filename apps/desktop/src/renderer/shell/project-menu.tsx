@@ -2,8 +2,11 @@
 import { Copy, FolderOpen, Pin, PinOff, Settings, Trash2 } from 'lucide-react';
 import { writeClipboardText } from '../components/markdown/copy';
 import { DropdownMenu, message } from '../components/ui';
+import { cn } from '../lib/cn';
 import type { Project } from '../model';
 import { isMac } from '../shortcuts';
+import { ACTION_MENU_CLASS, MENU_ITEM_CLASS, MENU_ITEM_DANGER_CLASS } from './shell.styles';
+import { SIDEBAR_CIRCLE_ICON_BTN_CLASS } from './sidebar.styles';
 
 interface ProjectMenuProps {
   /** 目标项目。 */ project: Project;
@@ -28,7 +31,7 @@ export function ProjectMenu({
     <DropdownMenu.Trigger asChild>
       <button
         type="button"
-        className="sidebar-proj-more"
+        className={cn('sidebar-proj-more', SIDEBAR_CIRCLE_ICON_BTN_CLASS, open && 'bg-selected text-ink')}
         data-project-more={project.cwd}
         aria-label={`更多项目操作：${project.name}`}
         title="更多项目操作"
@@ -43,7 +46,7 @@ export function ProjectMenu({
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal container={menuLayer}>
       <DropdownMenu.Content
-        className="m2-action-menu m2-project-menu"
+        className={cn(ACTION_MENU_CLASS, 'm2-project-menu')}
         data-project-menu={project.cwd}
         align="start"
         alignOffset={8}
@@ -51,11 +54,11 @@ export function ProjectMenu({
         collisionPadding={8}
         onClick={event => event.stopPropagation()}
       >
-        <DropdownMenu.Item className="m2-menu-item" data-proj-act="pin" onSelect={onTogglePin}>
+        <DropdownMenu.Item className={MENU_ITEM_CLASS} data-proj-act="pin" onSelect={onTogglePin}>
           {pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
           <span>{pinned ? '取消置顶' : '置顶项目'}</span>
         </DropdownMenu.Item>
-        <DropdownMenu.Item className="m2-menu-item" data-proj-act="copy" onSelect={() => {
+        <DropdownMenu.Item className={MENU_ITEM_CLASS} data-proj-act="copy" onSelect={() => {
           void writeClipboardText(project.name).then(
             () => message.success('已复制项目名称'),
             () => message.error('无法复制项目名称'),
@@ -64,15 +67,15 @@ export function ProjectMenu({
           <Copy size={14} aria-hidden="true" />
           <span>复制项目名称</span>
         </DropdownMenu.Item>
-        <DropdownMenu.Item className="m2-menu-item" data-proj-act="settings" onSelect={onOpenSettings}>
+        <DropdownMenu.Item className={MENU_ITEM_CLASS} data-proj-act="settings" onSelect={onOpenSettings}>
           <Settings size={14} aria-hidden="true" />
           <span>项目设置</span>
         </DropdownMenu.Item>
-        <DropdownMenu.Item className="m2-menu-item" data-proj-act="reveal" onSelect={onReveal}>
+        <DropdownMenu.Item className={MENU_ITEM_CLASS} data-proj-act="reveal" onSelect={onReveal}>
           <FolderOpen size={14} aria-hidden="true" />
           <span>{revealLabel}</span>
         </DropdownMenu.Item>
-        <DropdownMenu.Item className="m2-menu-item danger" data-proj-act="remove" onSelect={onRequestRemove}>
+        <DropdownMenu.Item className={MENU_ITEM_DANGER_CLASS} data-proj-act="remove" onSelect={onRequestRemove}>
           <Trash2 size={14} aria-hidden="true" />
           <span>移除项目</span>
         </DropdownMenu.Item>

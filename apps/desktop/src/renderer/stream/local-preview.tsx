@@ -6,6 +6,14 @@ import { LoadingState } from '../components/ui';
 import type { Preview, Snapshot } from '../model';
 import { useWorkbench } from '../store';
 import { usePreviewRoute } from './preview-origin';
+import { cn } from '../lib/cn';
+import {
+  PV_EMPTY_CLASS,
+  PV_FILE_INFO_CLASS,
+  PV_IMAGE_CLASS,
+  PV_RESULT_CLASS,
+  PV_WEB_CLASS,
+} from './preview.styles';
 
 /** 以来源对象而非文件名区分每次点击，包括重新打开同一路径。 */
 export function usePreviewContent({ chatId, snapshot: source }: Preview) {
@@ -48,9 +56,9 @@ export function WebPage({ html, target, hidden }: {
     };
   }, [workspace, html, target]);
   if (!url) return hidden ? null : url === null
-    ? <p className="desktop-preview-empty" role="status">无法载入网页，请切换到源码查看</p>
-    : <LoadingState variant="panel" className="desktop-preview-empty" label="正在载入网页…" />;
-  return <iframe hidden={hidden} title="网页预览" className="pv-web" sandbox="allow-scripts" referrerPolicy="no-referrer" src={url} />;
+    ? <p className={PV_EMPTY_CLASS} role="status">无法载入网页，请切换到源码查看</p>
+    : <LoadingState variant="panel" className={PV_EMPTY_CLASS} label="正在载入网页…" />;
+  return <iframe hidden={hidden} title="网页预览" className={PV_WEB_CLASS} sandbox="allow-scripts" referrerPolicy="no-referrer" src={url} />;
 }
 
 /** 展示真实媒体，无法内嵌的格式仍可查看文件名、大小和浏览器入口。 */
@@ -61,23 +69,23 @@ export function LocalContent({ file, name }: {
   const [failed, setFailed] = useState(false);
   const onError = () => setFailed(true);
   if (file && !failed) {
-    if (file.kind === 'image') return <div className="pv-result pv-image" role="region" aria-label="图片预览">
+    if (file.kind === 'image') return <div className={cn(PV_RESULT_CLASS, PV_IMAGE_CLASS)} role="region" aria-label="图片预览">
       <img src={file.src} alt={name} draggable={false} onError={onError} />
     </div>;
     if (file.kind === 'audio' || file.kind === 'video') {
       const Media = file.kind;
-      return <div className="pv-result pv-image"><Media controls preload="metadata" src={file.src} onError={onError} /></div>;
+      return <div className={cn(PV_RESULT_CLASS, PV_IMAGE_CLASS)}><Media controls preload="metadata" src={file.src} onError={onError} /></div>;
     }
   }
   if (file === undefined) {
-    return <div className="pv-file-info">
+    return <div className={PV_FILE_INFO_CLASS}>
       <File size={28} /><strong>{name}</strong>
       <LoadingState variant="inline" label="正在读取文件…" />
     </div>;
   }
   const status = file === null ? '无法读取文件，请检查路径和访问权限'
     : file.kind === 'large' ? '文件较大，无法在此完整预览' : '暂不支持预览此格式';
-  return <div className="pv-file-info" role="status">
+  return <div className={PV_FILE_INFO_CLASS} role="status">
     {file === null ? <FileWarning size={28} /> : <File size={28} />}<strong>{name}</strong>
     {file && <span>{file.size.toLocaleString('zh-CN')} 字节</span>}<span>{status}</span>
   </div>;

@@ -3,6 +3,27 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { UsageDailyPoint, UsageSeriesPoint } from '@omp-bot/protocol';
 import { formatBucketTick, formatBucketTitle, formatCnDay, formatCompact, formatCost, formatShortDay, localIsoDay } from './format';
+import {
+  US_CELL,
+  US_CHART_BAR,
+  US_CHART_BOX,
+  US_CHART_EMPTY,
+  US_CHART_SVG,
+  US_DAY_DETAIL,
+  US_DAY_METRICS,
+  US_HEAT_BODY,
+  US_HEAT_FOOT,
+  US_HEAT_GRID,
+  US_HEAT_INNER,
+  US_HEAT_MONTHS,
+  US_HEAT_SCALE,
+  US_HEAT_WEEKDAYS,
+  US_HEAT_WRAP,
+  US_SPARK,
+  US_TOOLTIP,
+  US_TOOLTIP_DATE,
+  US_TOOLTIP_ROW,
+} from './styles';
 
 /** 图表支持的统计指标。 */
 export type UsageChartMetric = 'tokens' | 'cost' | 'requests';
@@ -30,7 +51,7 @@ export function Sparkline({ values, color }: { /** 序列数值。 */ values: re
     })
     .join(' ');
   return (
-    <svg className="us-spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+    <svg className={US_SPARK} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
       <polyline fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" points={points} />
     </svg>
   );
@@ -42,10 +63,10 @@ function ChartTooltip({ tip }: { /** 悬停气泡状态。 */ tip: TooltipState 
   const x = Math.max(8, Math.min(window.innerWidth - 210, tip.x + 14));
   const y = Math.max(8, Math.min(window.innerHeight - 130, tip.y + 14));
   return (
-    <div className="us-tooltip" style={{ left: x, top: y }} role="tooltip">
-      <div className="us-tooltip-date">{tip.title}</div>
+    <div className={US_TOOLTIP} style={{ left: x, top: y }} role="tooltip">
+      <div className={US_TOOLTIP_DATE}>{tip.title}</div>
       {tip.rows.map(([label, val]) => (
-        <div className="us-tooltip-row" key={label}>
+        <div className={US_TOOLTIP_ROW} key={label}>
           <span>{label}</span>
           <strong>{val}</strong>
         </div>
@@ -147,24 +168,24 @@ export function ActivityHeatmap({ daily, metric, selectedDay, onSelect }: Heatma
 
   return (
     <>
-      <div className="us-heat-wrap" ref={wrapRef} onPointerLeave={() => setTip(null)}>
-        <div className="us-heat-inner" style={{ '--weeks': calendar.weeks } as React.CSSProperties}>
-          <div className="us-heat-months">
+      <div className={US_HEAT_WRAP} ref={wrapRef} onPointerLeave={() => setTip(null)}>
+        <div className={US_HEAT_INNER} style={{ '--weeks': calendar.weeks } as React.CSSProperties}>
+          <div className={US_HEAT_MONTHS}>
             {calendar.months.map((label, idx) => (
               <span key={idx}>{label}</span>
             ))}
           </div>
-          <div className="us-heat-body">
-            <div className="us-heat-weekdays">
+          <div className={US_HEAT_BODY}>
+            <div className={US_HEAT_WEEKDAYS}>
               <span>一</span><span /><span>三</span><span /><span>五</span><span /><span />
             </div>
-            <div className="us-heat-grid">
+            <div className={US_HEAT_GRID}>
               {calendar.cells.map((d, idx) =>
                 d ? (
                   <button
                     key={d.day}
                     type="button"
-                    className="us-cell"
+                    className={US_CELL}
                     data-level={calendar.levelOf(calendar.metricOf(d))}
                     aria-selected={d.day === chosen?.day}
                     aria-label={`${formatCnDay(d.day)}，${formatCompact(d.totalTokens)} tokens`}
@@ -172,7 +193,7 @@ export function ActivityHeatmap({ daily, metric, selectedDay, onSelect }: Heatma
                     onClick={() => onSelect(d.day)}
                   />
                 ) : (
-                  <span key={`pad-${idx}`} className="us-cell" data-empty="true" />
+                  <span key={`pad-${idx}`} className={US_CELL} data-empty="true" />
                 ),
               )}
             </div>
@@ -180,14 +201,14 @@ export function ActivityHeatmap({ daily, metric, selectedDay, onSelect }: Heatma
         </div>
       </div>
 
-      <div className="us-heat-foot">
+      <div className={US_HEAT_FOOT}>
         <span>
           近一年活跃 <strong>{calendar.activeDays}</strong> 天 · 最长连续 <strong>{calendar.maxStreak}</strong> 天
           {calendar.busiest ? (
             <> · 最忙 <strong>{formatShortDay(calendar.busiest.day)}</strong>（{formatCompact(calendar.busiest.totalTokens)} tokens）</>
           ) : null}
         </span>
-        <span className="us-heat-scale">
+        <span className={US_HEAT_SCALE}>
           少 <i style={{ background: 'var(--heat-0)' }} /><i style={{ background: 'var(--heat-1)' }} />
           <i style={{ background: 'var(--heat-2)' }} /><i style={{ background: 'var(--heat-3)' }} />
           <i style={{ background: 'var(--heat-4)' }} /> 多
@@ -195,9 +216,9 @@ export function ActivityHeatmap({ daily, metric, selectedDay, onSelect }: Heatma
       </div>
 
       {chosen && (
-        <div className="us-day-detail">
+        <div className={US_DAY_DETAIL}>
           <strong>{formatCnDay(chosen.day)}</strong>
-          <div className="us-day-metrics">
+          <div className={US_DAY_METRICS}>
             <span>总 Token <strong>{formatCompact(chosen.totalTokens)}</strong></span>
             <span>输入 / 输出 <strong>{formatCompact(chosen.inputTokens)} / {formatCompact(chosen.outputTokens)}</strong></span>
             <span>缓存读取 <strong>{formatCompact(chosen.cacheReadTokens)}</strong></span>
@@ -228,7 +249,7 @@ export function UsageTrendChart({ series, bucketMs, metric }: TrendChartProps) {
   const color = metric === 'tokens' ? 'var(--chart-cache-read)' : metric === 'cost' ? 'var(--chart-cost)' : 'var(--chart-output)';
 
   if (!series.length) {
-    return <div className="us-chart-empty">当前时间范围内暂无调用记录</div>;
+    return <div className={US_CHART_EMPTY}>当前时间范围内暂无调用记录</div>;
   }
 
   const max = Math.max(1, ...series.map(valOf));
@@ -246,8 +267,8 @@ export function UsageTrendChart({ series, bucketMs, metric }: TrendChartProps) {
 
   return (
     <>
-      <div className="us-chart-box" onPointerLeave={() => setTip(null)}>
-        <svg className="us-chart-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+      <div className={US_CHART_BOX} onPointerLeave={() => setTip(null)}>
+        <svg className={US_CHART_SVG} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
           {[0, 0.5, 1].map(t => {
             const y = padT + plotH * (1 - t);
             return (
@@ -268,7 +289,7 @@ export function UsageTrendChart({ series, bucketMs, metric }: TrendChartProps) {
             return (
               <g key={p.timestamp}>
                 <rect
-                  className="us-chart-bar"
+                  className={US_CHART_BAR}
                   x={x}
                   y={y}
                   width={barW}

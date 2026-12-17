@@ -54,8 +54,8 @@ describe('嵌套子工具、审批联动、压缩分隔与缓存保活', () => {
     expect(html).toContain('data-call="sub-2"');
     expect(html).toContain('data-call="sub-3"');
     expect(html).toContain('data-call="sub-4"');
-    // 复用既有 ToolRow（class="tool-row stream-fold"）而非自造样式
-    expect(html).toContain('class="tool-row stream-fold" data-call="sub-2"');
+    // 复用既有 ToolRow（包含 tool-row 与 stream-fold 标记类）而非自造样式
+    expect(html).toMatch(/class="[^"]*\btool-row\b[^"]*\bstream-fold\b[^"]*" data-call="sub-2"/);
     // 压缩分隔线与缓存保活提示
     expect(html).toContain('data-compaction');
     expect(html).toContain('已自动压缩上下文');

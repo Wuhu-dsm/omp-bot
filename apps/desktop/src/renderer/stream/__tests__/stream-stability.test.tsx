@@ -12,6 +12,7 @@ import {
   type ScrollbarClock,
   type ScrollbarTarget,
 } from '../scrollbar';
+import { STREAM_STAGE } from '../stream.styles';
 import type { TurnViewState } from '../tool-group';
 import { TurnView } from '../turn';
 import { bootTestWorkbench } from './boot';
@@ -84,8 +85,8 @@ describe('Bug 7a：思考过程始终归属统一工具组，不外置跳变与�
       blocks: [],
     };
     const waitingHtml = renderTurn(waitingTurn);
-    expect(waitingHtml).toContain('class="mixed-group"');
-    expect(waitingHtml).not.toContain('class="mixed-prompt"');
+    expect(waitingHtml).toMatch(/class="mixed-group(?:"| )/);
+    expect(waitingHtml).not.toMatch(/class="mixed-prompt(?:"| )/);
 
     const thinkingTurn: Turn = {
       id: 't-think', user: '检查配置', started: 1000,
@@ -93,10 +94,10 @@ describe('Bug 7a：思考过程始终归属统一工具组，不外置跳变与�
       blocks: [],
     };
     const thinkingHtml = renderTurn(thinkingTurn);
-    expect(thinkingHtml).toContain('class="mixed-group"');
-    expect(thinkingHtml).not.toContain('class="mixed-prompt"');
-    expect(thinkingHtml).toContain('class="mixed-list"');
-    expect(thinkingHtml).toContain('class="mixed-thought"');
+    expect(thinkingHtml).toMatch(/class="mixed-group(?:"| )/);
+    expect(thinkingHtml).not.toMatch(/class="mixed-prompt(?:"| )/);
+    expect(thinkingHtml).toMatch(/class="mixed-list(?:"| )/);
+    expect(thinkingHtml).toMatch(/class="mixed-thought(?:"| )/);
   });
 
   test('整轮多阶段流转中过程槽位键稳定一致，首条工具到达与跨段思考均不触发卸载重挂', () => {
@@ -240,10 +241,10 @@ describe('Bug 7a：思考过程始终归属统一工具组，不外置跳变与�
       ],
     };
     const approvalHtml = renderTurn(afterApprovalTurn);
-    expect(approvalHtml).not.toContain('class="mixed-prompt"');
-    expect(approvalHtml.match(/class="mixed-group"/g)).toHaveLength(1);
+    expect(approvalHtml).not.toMatch(/class="mixed-prompt(?:"| )/);
+    expect(approvalHtml.match(/class="mixed-group(?:"| )/g)).toHaveLength(1);
     const receiptPos = approvalHtml.indexOf('<details class="dk-log dk-result">');
-    const thoughtPos = approvalHtml.indexOf('class="mixed-thought"');
+    const thoughtPos = approvalHtml.search(/class="mixed-thought(?:"| )/);
     expect(thoughtPos).toBeGreaterThan(-1);
     expect(receiptPos).toBeGreaterThan(-1);
     expect(thoughtPos).toBeLessThan(receiptPos);
@@ -260,9 +261,9 @@ describe('Bug 7a：思考过程始终归属统一工具组，不外置跳变与�
       ],
     };
     const subagentHtml = renderTurn(afterSubagentTurn);
-    expect(subagentHtml).not.toContain('class="mixed-prompt"');
-    expect(subagentHtml.match(/class="mixed-group"/g)).toHaveLength(1);
-    expect(subagentHtml).toContain('class="mixed-thought"');
+    expect(subagentHtml).not.toMatch(/class="mixed-prompt(?:"| )/);
+    expect(subagentHtml.match(/class="mixed-group(?:"| )/g)).toHaveLength(1);
+    expect(subagentHtml).toMatch(/class="mixed-thought(?:"| )/);
   });
 
   test('中间正文后再次思考也在统一 .mixed-group 内，不落入外置 .mixed-prompt', () => {
@@ -279,26 +280,24 @@ describe('Bug 7a：思考过程始终归属统一工具组，不外置跳变与�
       ],
     };
     const html = renderTurn(midThinkingTurn);
-    expect(html).not.toContain('class="mixed-prompt"');
-    expect(html.match(/class="mixed-group"/g)).toHaveLength(2);
+    expect(html).not.toMatch(/class="mixed-prompt(?:"| )/);
+    expect(html.match(/class="mixed-group(?:"| )/g)).toHaveLength(2);
   });
 
-  test('stream.css 禁止 .mixed-group 挂载位移抖动并稳定思考容器锚定', async () => {
-    const css = await Bun.file(new URL('../stream.css', import.meta.url)).text();
-    expect(css).toMatch(/\.desktop-stream\s+\.mixed-group\s*\{[^}]*animation:\s*none;/);
-    expect(css).toMatch(/\.desktop-stream\s+\.stream-thought\s*\{[^}]*overflow-anchor:\s*none;/);
+  test('对话流样式禁止 .mixed-group 挂载位移抖动并稳定思考容器锚定', () => {
+    expect(STREAM_STAGE).toContain('[&_.mixed-group]:animate-none');
+    expect(STREAM_STAGE).toContain('[&_.stream-thought]:[overflow-anchor:none]');
   });
 });
 
 describe('Bug 7b：代码滚底不显滚动条，仅用户手动滚动显示并在空闲后淡出', () => {
-  test('stream.css 滚动条显隐规则不含容器 :active，且覆盖内部可滚区域', async () => {
-    const css = await Bun.file(new URL('../stream.css', import.meta.url)).text();
-    expect(css).not.toMatch(/\.stream-scroll:is\([^)]*:active[^)]*\)::-webkit-scrollbar-thumb/);
-    expect(css).toContain('[data-scrolling="true"]');
-    expect(css).toContain('.mixed-list.is-full');
-    expect(css).toContain('.stream-thought');
-    expect(css).toContain('.tool-output');
-    expect(css).not.toMatch(/\.desktop-stream\s+\.stream-thought\s*\{[^}]*scrollbar-width:\s*thin;/);
+  test('对话流滚动条显隐规则不含容器 :active，且覆盖内部可滚区域', () => {
+    expect(STREAM_STAGE).not.toMatch(/stream-scroll[^ ]*:active[^ ]*::-webkit-scrollbar-thumb/);
+    expect(STREAM_STAGE).toContain('[data-scrolling="true"]');
+    expect(STREAM_STAGE).toContain('.mixed-list.is-full');
+    expect(STREAM_STAGE).toContain('.stream-thought');
+    expect(STREAM_STAGE).toContain('.tool-output');
+    expect(STREAM_STAGE).not.toContain('[&_.stream-thought]:[scrollbar-width:thin]');
   });
 
   test('程序化滚动（流式撑高贴底/切换会话/展开自动滚底）不触发 data-scrolling', () => {

@@ -1,12 +1,37 @@
 /** 搜索与设置复用同一个原生对话框；切换面板期间保留原工作台焦点。 */
 import { useLayoutEffect, useRef } from 'react';
+import { cn } from '../lib/cn';
 import { useWorkbench } from '../store';
 import { AgentSettingsPanel } from './agent-settings';
 import { SearchPanel } from './search';
 import { SettingsPanel } from './settings';
-import './panels.css';
 
 export { Resources } from './resources';
+
+const OVERLAY_BASE_CLASS = cn(
+  'p-0 text-left text-ink bg-popover border border-border-popover shadow-ui-popover',
+  'backdrop:bg-[var(--scrim)]',
+);
+
+const OVERLAY_SEARCH_CLASS = cn(
+  'mx-auto mt-[max(25px,50dvh-265px)] mb-auto overflow-visible max-w-[calc(100vw-12px)] rounded-[18px]',
+  'shadow-[var(--shadow-popover),0_0_0_4px_color-mix(in_srgb,var(--surface-canvas)_32%,transparent)]',
+  'backdrop:backdrop-blur-[1.5px]',
+);
+
+const OVERLAY_SETTINGS_CLASS = cn(
+  'm-auto w-[min(1080px,100vw-64px)] h-[min(684px,100dvh-64px)] overflow-hidden rounded-[24px]',
+  'backdrop:backdrop-blur-[1.5px]',
+  'max-[960px]:w-[calc(100vw-36px)]',
+  '[@media(max-height:740px)_and_(min-width:721px)]:h-[calc(100dvh-36px)] [@media(max-height:740px)_and_(min-width:721px)]:max-h-none',
+  'max-[720px]:w-[calc(100vw-20px)] max-[720px]:h-[min(780px,100dvh-20px)] max-[720px]:max-w-none max-[720px]:max-h-none max-[720px]:rounded-[18px]',
+);
+
+const OVERLAY_AGENT_CLASS = cn(
+  'm-auto w-[min(1096px,94vw)] h-[min(748px,92dvh)] max-w-[calc(100vw-20px)] max-h-[calc(100dvh-20px)]',
+  'overflow-hidden rounded-[19px] backdrop:backdrop-blur-[4px]',
+  'max-[700px]:w-[calc(100vw-20px)] max-[700px]:h-[calc(100dvh-20px)]',
+);
 
 /** 根布局只挂载一次，每次打开独立初始化面板内部导航。 */
 export function Panels() {
@@ -15,6 +40,12 @@ export function Panels() {
   const dialog = useRef<HTMLDialogElement>(null);
   const borderPress = useRef(false);
   const visible = modal !== undefined;
+  const isSearch = modal === 'search';
+  const isAgent = modal === 'models' || modal === 'agents';
+  const dialogClass = cn(
+    OVERLAY_BASE_CLASS,
+    isSearch ? OVERLAY_SEARCH_CLASS : isAgent ? OVERLAY_AGENT_CLASS : modal ? OVERLAY_SETTINGS_CLASS : 'm-auto',
+  );
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -33,7 +64,7 @@ export function Panels() {
     };
   }, [visible]);
 
-  return <dialog id="overlay" ref={dialog} aria-label={modal === 'search' ? '全局搜索' : '设置'}
+  return <dialog id="overlay" ref={dialog} className={dialogClass} aria-label={isSearch ? '全局搜索' : '设置'}
     onCancel={event => {
       event.preventDefault();
       if (!event.currentTarget.querySelector('[data-settings-write-pending]')) show();
@@ -45,8 +76,8 @@ export function Panels() {
       const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
       if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) show();
     }}>
-    {modal === 'search' ? <SearchPanel />
-      : modal === 'models' || modal === 'agents' ? <AgentSettingsPanel key={modal} setting={modal} />
+    {isSearch ? <SearchPanel />
+      : isAgent ? <AgentSettingsPanel key={modal} setting={modal} />
         : modal ? <SettingsPanel key={modal} setting={modal} /> : null}
   </dialog>;
 }

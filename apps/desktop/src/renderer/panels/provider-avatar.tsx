@@ -4,6 +4,7 @@ import {
   Moon, Rocket, Server, Shield, Sparkle, Star, Sun, Terminal, Wrench, Zap, type LucideIcon,
 } from 'lucide-react';
 import { useState } from 'react';
+import { PROVIDER_AVATAR, PROVIDER_AVATAR_IMG } from './provider-settings.styles';
 
 const glyphs = new Map<string, LucideIcon>(Object.entries({
   cpu: Cpu, brain: Brain, sparkle: Sparkle, bolt: Zap, flame: Flame, star: Star, diamond: Diamond, sun: Sun,
@@ -27,9 +28,9 @@ export function ProviderAvatar({ icon = '', name }: {
   const Glyph = glyphs.get(icon);
   const src = imageSource(icon);
   const [initial] = name;
-  return <span className="provider-avatar" aria-hidden="true">
+  return <span className={PROVIDER_AVATAR} aria-hidden="true">
     {Glyph ? <Glyph /> : src && src !== failed
-      ? <img src={src} alt="" draggable={false} onError={() => setFailed(src)} />
+      ? <img className={PROVIDER_AVATAR_IMG} src={src} alt="" draggable={false} onError={() => setFailed(src)} />
       : initial?.toUpperCase()}
   </span>;
 }

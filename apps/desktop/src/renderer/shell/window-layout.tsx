@@ -1,5 +1,13 @@
 /** 栏宽只影响布局层；拖动时复用上层传入的会话列表、对话和输入器。 */
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { cn } from '../lib/cn';
+import {
+  SIDEBAR_RESIZE_CLASS,
+  WINDOW_ROOT_CLASS,
+  WINDOW_SHELL_BASE_CLASS,
+  WINDOW_SHELL_COLLAPSED_CLASS,
+  WINDOW_SHELL_RESIZING_CLASS,
+} from './shell.styles';
 
 const defaultWidth = 268;
 const minWidth = 216;
@@ -54,11 +62,11 @@ export function WindowLayout({ collapsed, titlebar, sidebar, children, statusbar
     };
   }, [drag]);
 
-  return <div className="m2-window" id="m2Window" style={{ '--session-width': `${width}px` } as CSSProperties}>
+  return <div className={WINDOW_ROOT_CLASS} id="m2Window" style={{ '--session-width': `${width}px` } as CSSProperties}>
     {titlebar}
-    <div className={`m2-shell${collapsed ? ' sidebar-collapsed' : ''}`} id="m2Shell">
+    <div className={cn(WINDOW_SHELL_BASE_CLASS, collapsed && WINDOW_SHELL_COLLAPSED_CLASS, Boolean(drag) && WINDOW_SHELL_RESIZING_CLASS)} id="m2Shell">
       {sidebar}
-      <div className="sidebar-resize" role="separator" aria-label="调整会话栏宽度" aria-controls="sidebar"
+      <div className={cn(SIDEBAR_RESIZE_CLASS, collapsed && 'hidden')} role="separator" aria-label="调整会话栏宽度" aria-controls="sidebar"
         tabIndex={0} aria-orientation="vertical" aria-valuemin={minWidth} aria-valuemax={maximum}
         aria-valuenow={width} aria-valuetext={`${width} 像素`} title="拖动调整会话栏宽度，双击还原"
         data-measure={drag ? `${width} 像素` : undefined}

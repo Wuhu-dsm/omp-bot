@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Link2, X } from 'lucide-react';
 import { primaryShortcut } from '../../shortcuts';
 import { Dialog, Tooltip } from '../ui';
+import { COPY_CLOSE, COPY_DIALOG, COPY_OVERLAY, STREAM_NOTICE } from './styles';
 
 interface CopyProps {
   /** 操作与无障碍名称。 */ label: string;
@@ -51,11 +52,11 @@ export function CopyButton({ label, text, className, kind, showLabel }: CopyProp
         {copied ? <Check size={15} /> : kind === 'path' ? <Link2 size={15} /> : <Copy size={15} />}{showLabel && name}
       </button>
     </Tooltip>
-    {copied && <span className="stream-notice" role="status">已复制</span>}
+    {copied && <span className={STREAM_NOTICE} role="status">已复制</span>}
     <Dialog.Root open={manual !== undefined} onOpenChange={open => { if (!open) setManual(undefined); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="desktop-copy-overlay" />
-        <Dialog.Content className="desktop-copy-dialog" onOpenAutoFocus={event => {
+        <Dialog.Overlay className={COPY_OVERLAY} />
+        <Dialog.Content className={COPY_DIALOG} onOpenAutoFocus={event => {
           event.preventDefault();
           source.current?.focus();
           source.current?.select();
@@ -66,7 +67,7 @@ export function CopyButton({ label, text, className, kind, showLabel }: CopyProp
           <Dialog.Title>手动复制</Dialog.Title>
           <Dialog.Description>未能写入剪贴板。原文已选中，可按 {primaryShortcut('C')} 复制。</Dialog.Description>
           <textarea ref={source} value={manual ?? ''} readOnly aria-label="待复制的原文" />
-          <Dialog.Close type="button" aria-label="关闭手动复制" className="desktop-copy-close"><X size={16} /></Dialog.Close>
+          <Dialog.Close type="button" aria-label="关闭手动复制" className={COPY_CLOSE}><X size={16} /></Dialog.Close>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -61,7 +61,7 @@ test('单文件编辑与写入直接呈现为平铺文件行，支持差异预�
   const payload: ToolEventPayload = { snapshot: { path: '/项目/a.ts', before: '旧行\n', text: '新行\n' },
     presentation: { kind: 'changes', total: 1, files: [{ path: '/项目/a.ts', state: 'updated', snapshot: 0 }] } };
   const normal = render('edit', payload);
-  expect(normal).toContain('class="tool-file-row"');
+  expect(normal).toMatch(/class="[^"]*\btool-file-row\b[^"]*"/);
   expect(normal).toContain('已编辑');
   expect(normal).not.toContain('文件改动');
   expect(normal).toContain('查看 /项目/a.ts 的差异，新增 1 行，删除 1 行');
@@ -70,7 +70,7 @@ test('单文件编辑与写入直接呈现为平铺文件行，支持差异预�
     snapshot: { path: '/项目/new.ts', before: '', text: 'export const x = 1;\n' },
     presentation: { kind: 'changes', total: 1, files: [{ path: '/项目/new.ts', state: 'created', snapshot: 0 }] },
   });
-  expect(written).toContain('class="tool-file-row"');
+  expect(written).toMatch(/class="[^"]*\btool-file-row\b[^"]*"/);
   expect(written).toContain('已写入');
   expect(written).not.toContain('文件改动');
 

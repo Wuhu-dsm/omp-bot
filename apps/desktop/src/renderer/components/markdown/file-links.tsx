@@ -7,6 +7,7 @@ import { useWorkbench } from '../../store';
 import { FileMark } from '../../stream/file-mark';
 import { openFilePreview, usePreviewRoute } from '../../stream/preview-origin';
 import { Tooltip } from '../ui';
+import { MD_FILE_LINK } from './styles';
 import { fileInfo } from './syntax';
 
 type Element = NonNullable<ExtraProps['node']>;
@@ -112,7 +113,7 @@ export function MarkdownFile({ node, children }: ExtraProps & { /** 原文或链
   const customLabel = dataNamed && children && !(typeof children === 'string' && protocolReference(children.trim()));
   const accessible = customLabel && typeof children === 'string' ? children : label;
   return <Tooltip text={path}>
-    <button type="button" className="md-file-link" aria-label={`预览 ${accessible}`}
+    <button type="button" className={MD_FILE_LINK} aria-label={`预览 ${accessible}`}
       aria-current={selected || undefined} onClick={event => {
         openFilePreview({ chatId: batch.chatId, snapshot: { path, start: line, end: last }, diff: false }, event.currentTarget);
       }}>

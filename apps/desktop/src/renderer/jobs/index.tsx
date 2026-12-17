@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Maximize2, Minimize2, SquareTerminal, X } from 'lucide-react';
 import { JobDetails, ServiceDetails } from './job-details';
 import { JobList } from './job-list';
+import { JOB_DRAWER, JOB_DRAWER_BODY, JOB_DRAWER_HEAD, JOB_ICON_BUTTON, JOB_LIST_NOTE, JOB_SUMMARY } from './styles';
 import type { JobPanel } from './use-job-panel';
-import './jobs.css';
 
 export { useJobPanel, type JobNavigation, type JobPanel } from './use-job-panel';
 
@@ -14,7 +14,7 @@ export function JobSummary({ panel, hideServices }: {
 }) {
   if (!panel.available) return null;
   if (hideServices && !panel.active.length && !panel.recent.length && !panel.uncertain && !panel.loading) return null;
-  return <section className="job-summary" aria-label="后台活动" data-job-summary>
+  return <section className={JOB_SUMMARY} aria-label="后台活动" data-job-summary>
     <JobList active={panel.active} recent={panel.recent} services={hideServices ? undefined : panel.services} loading={panel.loading} uncertain={panel.uncertain}
       compact activeExpanded={panel.overviewActiveOpen} onActiveExpanded={panel.setOverviewActive}
       openJob={panel.openJob} openService={panel.openService} />
@@ -39,7 +39,7 @@ function DrawerContents({ panel }: { /** 当前会话已打开的抽屉。 */ pa
     else closeButton.current?.focus({ preventScroll: true });
   }, [detail]);
 
-  return <aside className="sa-workspace-drawer job-drawer" aria-label="后台活动" data-job-drawer data-expanded={expanded ? 'true' : undefined}
+  return <aside className={JOB_DRAWER} aria-label="后台活动" data-job-drawer data-expanded={expanded ? 'true' : undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
         !event.currentTarget.contains(event.target as Node)) return;
@@ -48,25 +48,25 @@ function DrawerContents({ panel }: { /** 当前会话已打开的抽屉。 */ pa
       if (detail) panel.back();
       else panel.close();
     }}>
-    <header className="job-drawer-head">
-      {detail ? <button type="button" ref={backButton} className="job-icon-button" data-job-back title="返回后台列表"
+    <header className={JOB_DRAWER_HEAD}>
+      {detail ? <button type="button" ref={backButton} className={JOB_ICON_BUTTON} data-job-back title="返回后台列表"
         aria-label="返回后台列表" onClick={panel.back}><ArrowLeft size={16} /></button> : <SquareTerminal size={16} aria-hidden="true" />}
       <h2>{panel.job ? '后台命令' : panel.service ? '项目服务' : '后台活动'}</h2>
-      <button type="button" className="job-icon-button" data-job-expand title={expanded ? '还原后台抽屉' : '放大后台抽屉'}
+      <button type="button" className={JOB_ICON_BUTTON} data-job-expand title={expanded ? '还原后台抽屉' : '放大后台抽屉'}
         aria-label={expanded ? '还原后台抽屉' : '放大后台抽屉'} aria-pressed={expanded} onClick={() => {
           setExpanded(!expanded);
           panel.expand(!expanded);
         }}>{expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
-      <button type="button" ref={closeButton} className="job-icon-button" data-job-close aria-label="关闭后台抽屉"
+      <button type="button" ref={closeButton} className={JOB_ICON_BUTTON} data-job-close aria-label="关闭后台抽屉"
         title="关闭后台抽屉" onClick={panel.close}><X size={17} /></button>
     </header>
-    <div className="job-drawer-body" hidden={detail}>
+    <div className={JOB_DRAWER_BODY} hidden={detail}>
       <JobList active={panel.active} recent={panel.recent} services={panel.services} loading={panel.loading} uncertain={panel.uncertain}
         openJob={(row, source) => { listOrigin.current = source; panel.openJob(row, source); }}
         openService={(item, source) => { listOrigin.current = source; panel.openService(item, source); }} />
-      {!panel.available && !panel.loading && <p className="job-list-note">没有可查看的后台命令或项目服务。</p>}
+      {!panel.available && !panel.loading && <p className={JOB_LIST_NOTE}>没有可查看的后台命令或项目服务。</p>}
     </div>
-    {panel.job && <div className="job-drawer-body"><JobDetails key={panel.job.row.key} detail={panel.job} /></div>}
-    {panel.service && <div className="job-drawer-body"><ServiceDetails key={panel.service.item.id} detail={panel.service} /></div>}
+    {panel.job && <div className={JOB_DRAWER_BODY}><JobDetails key={panel.job.row.key} detail={panel.job} /></div>}
+    {panel.service && <div className={JOB_DRAWER_BODY}><ServiceDetails key={panel.service.item.id} detail={panel.service} /></div>}
   </aside>;
 }

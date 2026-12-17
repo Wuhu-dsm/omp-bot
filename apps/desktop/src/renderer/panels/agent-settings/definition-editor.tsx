@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { AgentDefinitionScope, AgentSettingsAgent, AgentSettingsDraft, AgentSettingsSnapshot } from '@omp-bot/protocol';
 import { definitionDestination, sourceLabels } from './catalog-data';
+import * as E from './editor.styles';
 import type { SettingsSession, SettingsWrite } from './settings-session';
 
 /** 所有编辑状态复用同一个标题、反馈与表单底栏。 */
@@ -25,12 +26,12 @@ export function EditorActions({ form, label, disabled, extra, danger = false }: 
   /** 删除等不可逆操作使用危险色。 */ danger?: boolean;
 }) {
   return <>
-    {form.error && <p role="alert" className="agent-editor-error">{form.error}</p>}
-    <footer className="agent-editor-actions">
+    {form.error && <p role="alert" className={E.AGENT_EDITOR_ERROR}>{form.error}</p>}
+    <footer className={E.AGENT_EDITOR_ACTIONS}>
       {!form.needsRead && extra}
-      <button type="button" data-agent-cancel disabled={form.busy} onClick={form.cancel}>取消</button>
-      {form.needsRead ? <button type="button" className="agent-editor-primary" onClick={form.reload}>关闭并重新读取</button>
-        : <button type="submit" className={danger ? 'agent-editor-danger' : 'agent-editor-primary'}
+      <button type="button" className={E.AGENT_EDITOR_BTN} data-agent-cancel disabled={form.busy} onClick={form.cancel}>取消</button>
+      {form.needsRead ? <button type="button" className={E.AGENT_EDITOR_BTN_PRIMARY} onClick={form.reload}>关闭并重新读取</button>
+        : <button type="submit" className={danger ? E.AGENT_EDITOR_BTN_DANGER : E.AGENT_EDITOR_BTN_PRIMARY}
           disabled={form.busy || disabled}>{form.busy ? '正在处理…' : label}</button>}
     </footer>
   </>;
@@ -41,7 +42,7 @@ export function EditorTitle({ heading, children }: {
   /** 当前操作名称。 */ heading: string;
   /** 显示目标范围或操作说明。 */ children: ReactNode;
 }) {
-  return <header className="agent-editor-heading"><h2 id="agent-settings-editor-title">{heading}</h2><p>{children}</p></header>;
+  return <header className={E.AGENT_EDITOR_HEADING}><h2 className={E.AGENT_EDITOR_TITLE} id="agent-settings-editor-title">{heading}</h2><p className={E.AGENT_EDITOR_SUBTITLE}>{children}</p></header>;
 }
 
 type DefinitionFields = Omit<AgentSettingsDraft, 'identifier'>;
@@ -54,10 +55,10 @@ function DefinitionInputs({ values, set, busy, focus }: {
   /** 编辑定义时直接聚焦用途。 */ focus?: boolean;
 }) {
   return <>
-    <label>适用场景<textarea data-agent-editor-focus={focus || undefined} rows={3} value={values.whenToUse}
+    <label className={E.AGENT_EDITOR_FIELD_LABEL}>适用场景<textarea className={E.AGENT_EDITOR_TEXTAREA} data-agent-editor-focus={focus || undefined} rows={3} value={values.whenToUse}
       placeholder="说明主代理何时应派发这个任务" required readOnly={busy}
       onChange={event => set({ whenToUse: event.currentTarget.value })} /></label>
-    <label>系统提示词<textarea rows={7} value={values.systemPrompt} placeholder="描述职责、工作边界和期望的输出格式…"
+    <label className={E.AGENT_EDITOR_FIELD_LABEL}>系统提示词<textarea className={E.AGENT_EDITOR_TEXTAREA} rows={7} value={values.systemPrompt} placeholder="描述职责、工作边界和期望的输出格式…"
       required readOnly={busy} onChange={event => set({ systemPrompt: event.currentTarget.value })} /></label>
   </>;
 }
@@ -67,9 +68,9 @@ function ScopeInput({ scope, select, disabled }: {
   /** 生成与保存可共用该选择，不发出 IPC。 */ select(scope: AgentDefinitionScope): void;
   /** 写入期间锁定保存范围。 */ disabled: boolean;
 }) {
-  return <fieldset className="agent-editor-scope" disabled={disabled}><legend>保存位置</legend>
-    <label><input type="radio" name="agent-save-scope" checked={scope === 'project'} onChange={() => select('project')} /><Folder size={16} />当前项目</label>
-    <label><input type="radio" name="agent-save-scope" checked={scope === 'user'} onChange={() => select('user')} /><UserRound size={16} />全局</label>
+  return <fieldset className={E.AGENT_EDITOR_SCOPE} disabled={disabled}><legend className={E.AGENT_EDITOR_SCOPE_LEGEND}>保存位置</legend>
+    <label className={E.AGENT_EDITOR_SCOPE_OPTION}><input className={E.AGENT_EDITOR_RADIO} type="radio" name="agent-save-scope" checked={scope === 'project'} onChange={() => select('project')} /><Folder size={16} />当前项目</label>
+    <label className={E.AGENT_EDITOR_SCOPE_OPTION}><input className={E.AGENT_EDITOR_RADIO} type="radio" name="agent-save-scope" checked={scope === 'user'} onChange={() => select('user')} /><UserRound size={16} />全局</label>
   </fieldset>;
 }
 
@@ -117,14 +118,14 @@ export function CreateEditor({ data, form, session, generating }: {
 
   // 生成可取消等待，写入不可中断；取消不会保存当前草稿。
   const controls = { ...form, busy: form.busy && !generating };
-  return <form onSubmit={submit} aria-busy={form.busy || undefined}>
+  return <form className={E.AGENT_EDITOR_FORM} onSubmit={submit} aria-busy={form.busy || undefined}>
     <EditorTitle heading={stage === 'describe' ? '新建子代理' : stage === 'manual' ? '手动新建子代理' : '复核子代理草稿'}>
       {stage === 'describe' ? '描述你要委派的工作，再复核并保存代理定义。' : '确认位置与内容后创建定义，命令行和桌面共用。'}
     </EditorTitle>
-    <div className="agent-editor-body" key={stage} ref={body}>
+    <div className={E.AGENT_EDITOR_BODY} key={stage} ref={body}>
       <ScopeInput scope={scope} select={selectScope} disabled={form.busy} />
       {stage === 'describe' ? <>
-        <label>职责描述<textarea data-agent-editor-focus rows={5} placeholder="描述代理的职责、适用场景和预期输出…"
+        <label className={E.AGENT_EDITOR_FIELD_LABEL}>职责描述<textarea className={E.AGENT_EDITOR_TEXTAREA} data-agent-editor-focus rows={5} placeholder="描述代理的职责、适用场景和预期输出…"
           value={description} maxLength={8000} readOnly={generating} onChange={event => setDescription(event.currentTarget.value)}
           onKeyDown={event => {
             if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -132,14 +133,14 @@ export function CreateEditor({ data, form, session, generating }: {
               if (!form.busy) void generate();
             }
           }} /></label>
-        <p className="agent-setting-note">生成会单独调用配置中的模型，可能产生费用；不会提交定义或派发任务。</p>
+        <p className={E.AGENT_EDITOR_NOTE}>生成会单独调用配置中的模型，可能产生费用；不会提交定义或派发任务。</p>
       </> : <>
-        {notice && <p role="status" className="agent-setting-note">{notice}</p>}
-        <label>代理标识<input type="text" data-agent-editor-focus autoComplete="off" spellCheck={false} maxLength={80}
+        {notice && <p role="status" className={E.AGENT_EDITOR_NOTE}>{notice}</p>}
+        <label className={E.AGENT_EDITOR_FIELD_LABEL}>代理标识<input className={E.AGENT_EDITOR_INPUT} type="text" data-agent-editor-focus autoComplete="off" spellCheck={false} maxLength={80}
           value={draft.identifier} required readOnly={form.busy} placeholder="例如：test-reviewer"
           aria-invalid={!!destination?.issue || undefined} aria-describedby="agent-create-destination"
           onChange={event => setDraft({ ...draft, identifier: event.currentTarget.value })} /></label>
-        {destination && <div className="agent-create-location" id="agent-create-destination">
+        {destination && <div className={E.AGENT_CREATE_LOCATION} id="agent-create-destination">
           <small title={destination.target}>{destination.target}</small>
           {!id && <small>用连字符连接 2 至 6 组小写字母或数字，最长 80 个字符。</small>}
           {destination.issue && <small>{destination.issue}</small>}
@@ -150,8 +151,8 @@ export function CreateEditor({ data, form, session, generating }: {
     </div>
     <EditorActions form={controls} label={generating ? '正在生成…' : stage === 'describe' ? '生成草稿' : '创建子代理'}
       disabled={generating || (stage === 'describe' ? !description.trim() : !ready)}
-      extra={stage === 'describe' ? <button type="button" disabled={generating} onClick={manual}>手动填写</button>
-        : stage === 'generated' ? <button type="button" disabled={form.busy || form.needsRead} onClick={() => void generate()}>
+      extra={stage === 'describe' ? <button type="button" className={E.AGENT_EDITOR_BTN} disabled={generating} onClick={manual}>手动填写</button>
+        : stage === 'generated' ? <button type="button" className={E.AGENT_EDITOR_BTN} disabled={form.busy || form.needsRead} onClick={() => void generate()}>
           重新生成</button> : undefined} />
   </form>;
 }
@@ -168,7 +169,7 @@ export function ManageEditor({ agent, action, form }: {
   if (!definition || source === 'bundled') return null;
   const ready = !!values.whenToUse.trim() && !!values.systemPrompt.trim();
   const changed = values.whenToUse !== agent.description || values.systemPrompt !== (agent.systemPrompt ?? '');
-  return <form aria-busy={form.busy || undefined} onSubmit={event => {
+  return <form className={E.AGENT_EDITOR_FORM} aria-busy={form.busy || undefined} onSubmit={event => {
     event.preventDefault();
     if (form.busy || form.needsRead || (!removing && (!ready || !changed))) return;
     const target = { name, scope: source, revision: definition.revision };
@@ -177,14 +178,14 @@ export function ManageEditor({ agent, action, form }: {
     <EditorTitle heading={removing ? '删除子代理定义' : '编辑子代理定义'}>
       {name} · {sourceLabels[source]} · {definition.path}
     </EditorTitle>
-    <div className="agent-editor-body">
+    <div className={E.AGENT_EDITOR_BODY}>
       {removing ? <>
         <p>永久删除所选定义，不移除同名覆盖、其他来源的定义或任务历史。</p>
-        <p className="agent-setting-note">{definition.fallback ? `删除后同名${sourceLabels[definition.fallback]}定义可能生效。`
+        <p className={E.AGENT_EDITOR_NOTE}>{definition.fallback ? `删除后同名${sourceLabels[definition.fallback]}定义可能生效。`
           : '未发现同名回退定义。删除后此代理将不再注册。'}</p>
       </> : <>
         <DefinitionInputs values={values} set={patch => setValues({ ...values, ...patch })} busy={form.busy} focus />
-        <p className="agent-setting-note">标识与所属目录不变，原有工具、派发范围及其他声明原样保留。下次派发起生效。</p>
+        <p className={E.AGENT_EDITOR_NOTE}>标识与所属目录不变，原有工具、派发范围及其他声明原样保留。下次派发起生效。</p>
       </>}
     </div>
     <EditorActions form={form} label={removing ? '确认删除' : '保存更改'} danger={removing} disabled={!removing && (!ready || !changed)} />

@@ -1,12 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Pencil } from 'lucide-react';
-import './steer-feedback.css';
-import './user-message.css';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
 import { isSendKey } from '../composer/send-key';
+import { cn } from '../lib/cn';
 import { MagicText, MagicTextarea } from '../magic/text';
 import { useWorkbench } from '../store';
+import {
+  USER_BUBBLE,
+  USER_EDIT_ACTIONS,
+  USER_MESSAGE_ACTIONS,
+  USER_MESSAGE_EDITOR,
+  USER_MESSAGE_WRAP,
+  USER_STEER_RECEIPT,
+} from './stream.styles';
 import { bindOutsideCollapse, hasSelectedText, measureBubbleOverflow } from './user-bubble-collapse';
 
 interface Props {
@@ -39,7 +46,7 @@ function MessageEditor({ draft, ready, submitting, field, copy, cancel }: Editor
     useWorkbench.getState().sendEdit();
   }
 
-  return <form className="user-message-editor" aria-busy={submitting || undefined}
+  return <form className={USER_MESSAGE_EDITOR} aria-busy={submitting || undefined}
     onSubmit={event => { event.preventDefault(); send(); }}
     onKeyDown={event => {
       if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node) ||
@@ -58,7 +65,7 @@ function MessageEditor({ draft, ready, submitting, field, copy, cancel }: Editor
         event.preventDefault();
         if (!event.repeat) send();
       }} />
-    <div className="user-edit-actions">
+    <div className={USER_EDIT_ACTIONS}>
       <div className="user-message-actions">{copy}</div>
       <button type="button" disabled={submitting} onClick={cancel}>取消</button>
       <button type="submit" disabled={!allowed} onClick={event => { if (event.detail > 1) event.preventDefault(); }}>发送</button>
@@ -138,13 +145,13 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
 
   const collapsed = overflowing && !expanded;
   const copy = <CopyButton label="复制消息" text={() => displayText} kind="user" />;
-  return <div ref={root} className="user-message" data-inserted={blockIndex !== undefined ? '' : undefined}
+  return <div ref={root} className={USER_MESSAGE_WRAP} data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
     {editing ? <MessageEditor draft={draft} ready={ready} submitting={submitting} field={field} copy={copy} cancel={cancel} /> : <>
-      {blockIndex !== undefined && <div className="stream-steer-receipt" role="status">
+      {blockIndex !== undefined && <div className={USER_STEER_RECEIPT} role="status">
         <Check size={12} strokeWidth={2.25} aria-hidden="true" />插话已送达
       </div>}
-      <div ref={bubble} className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}
+      <div ref={bubble} className={cn(USER_BUBBLE, blockIndex !== undefined && 'stream-steer')}
         data-collapsed={collapsed ? 'true' : undefined}
         data-expanded={overflowing && expanded ? 'true' : undefined}
         aria-expanded={overflowing ? expanded : undefined}
@@ -157,7 +164,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
             setExpanded(true);
           }
         } : undefined}><MagicText text={displayText} /></div>
-      <div ref={actions} className="user-message-actions">
+      <div ref={actions} className={USER_MESSAGE_ACTIONS}>
         {copy}
         {editable && <Tooltip text="编辑消息">
           <button ref={trigger} type="button" aria-label="编辑消息" onClick={() => {

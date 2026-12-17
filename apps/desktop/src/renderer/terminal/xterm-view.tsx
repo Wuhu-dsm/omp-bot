@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef } from 'react';
 import { useWorkbench } from '../store';
 import { readTerminalBuffer, subscribeTerminalOutput } from './state';
+import { TERM_XTERM_HOST_CLASS } from './styles';
 
 const DARK_THEME: ITheme = {
   background: '#08090c',
@@ -169,5 +170,5 @@ export function XtermView({ terminalId, interactive, active, onInput, onResize }
     return () => window.cancelAnimationFrame(id);
   }, [active, interactive, terminalId]);
 
-  return <div className="term-xterm-host" ref={containerRef} data-xterm-host={terminalId} />;
+  return <div className={TERM_XTERM_HOST_CLASS} ref={containerRef} data-xterm-host={terminalId} />;
 }

@@ -1,4 +1,5 @@
 import { FileCode } from 'lucide-react';
+import { FILE_MARK_CLASS } from './tool.styles';
 
 /** 与评审稿 tools/surface.js 共用图形；未知类型仍显示通用文件标记。 */
 export function FileMark({ language }: { /** 从文件路径识别的语言。 */ language: string }) {
@@ -10,6 +11,6 @@ export function FileMark({ language }: { /** 从文件路径识别的语言。 *
   } else if (language === 'json') {
     mark = <path fill="none" stroke="currentColor" strokeLinejoin="round" strokeLinecap="round" strokeWidth="1.45"
       d="m10 1 8 4.5v9L10 19l-8-4.5v-9zM8 6.8v5c0 2-2 2-2.8.9m9-5.2c-2.7-2.1-5.9.8-2.2 2.2 4.9 1.8 1.2 4.8-1.6 2.6" />;
-  } else return <FileCode size={15} className="tool-mark" aria-hidden="true" />;
-  return <svg className="tool-mark" width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">{mark}</svg>;
+  } else return <FileCode size={15} className={FILE_MARK_CLASS} aria-hidden="true" />;
+  return <svg className={FILE_MARK_CLASS} width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">{mark}</svg>;
 }

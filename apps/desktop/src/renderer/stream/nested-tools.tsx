@@ -6,6 +6,7 @@ import type { Tool } from '../model';
 import { useWorkbench } from '../store';
 import { isBlockingRequest } from '../runtime/attention';
 import { toolInfo } from './tool-data';
+import { NESTED_TOGGLE_CLASS, NESTED_TOOLS_CLASS, NESTED_TOOLS_LIST_CLASS } from './tool-group.styles';
 
 interface NestedToolsProps {
   /** 所属会话标识。 */ chatId: string;
@@ -59,8 +60,8 @@ export function NestedTools({ chatId, parentId, nested, live, visible, disclosur
           item.id === locatedId,
         );
 
-  return <div className="nested-tools" data-nested-parent={parentId} data-nested-count={nested.length}>
-    {collapsible && <button type="button" className="nested-toggle" aria-expanded={expanded} aria-controls={listId}
+  return <div className={NESTED_TOOLS_CLASS} data-nested-parent={parentId} data-nested-count={nested.length}>
+    {collapsible && <button type="button" className={NESTED_TOGGLE_CLASS} aria-expanded={expanded} aria-controls={listId}
       onClick={() => {
         const next = !expanded;
         disclosures.set(key, next);
@@ -69,7 +70,7 @@ export function NestedTools({ chatId, parentId, nested, live, visible, disclosur
       <ChevronRight size={13} aria-hidden="true" />
       <span>内部调用 · {nested.length} 项</span>
     </button>}
-    {items.length > 0 && <div id={listId} className="nested-tools-list" inert={!visible}>
+    {items.length > 0 && <div id={listId} className={NESTED_TOOLS_LIST_CLASS} inert={!visible}>
       {items.map(renderChild)}
     </div>}
   </div>;

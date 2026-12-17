@@ -12,6 +12,7 @@ import { AgentInspector, ModelInspector, RoleInspector } from './inspector';
 import type { EditorTarget } from './inspector';
 import { createSettingsSession } from './settings-session';
 import type { SettingsWrite } from './settings-session';
+import * as S from './styles';
 
 /** 每次打开都读取当前会话或欢迎页作用域，不启动交互 Worker。 */
 export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目录。 */ setting: SettingsTab }) {
@@ -165,20 +166,20 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
     }
   }
 
-  return <section className="agent-settings" data-agent-settings data-detail={detail && !!current || undefined}
+  return <section className={S.AGENT_SETTINGS_ROOT} data-agent-settings data-detail={detail && !!current || undefined}
     data-settings-write-pending={writing || undefined} onKeyDown={onKeyDown}>
-    <aside className="agent-settings-library" aria-label="配置目录">
-      <div className="agent-settings-library-top">
-        <button type="button" className="agent-settings-icon" aria-label="返回工作台设置" title="返回工作台设置"
+    <aside className={S.AGENT_LIBRARY} aria-label="配置目录">
+      <div className={S.AGENT_LIBRARY_TOP}>
+        <button type="button" className={S.AGENT_ICON_BTN} aria-label="返回工作台设置" title="返回工作台设置"
           disabled={writing} onClick={() => show('general')}><ChevronLeft size={20} /></button>
-        <nav aria-label="协作设置" className="agent-settings-tabs">
-          <button type="button" aria-pressed={tab === 'models'} onClick={() => navigate('models')}>模型角色</button>
-          <button type="button" aria-pressed={tab === 'agents'} onClick={() => navigate('agents')}>子代理</button>
+        <nav aria-label="协作设置" className={S.AGENT_TABS}>
+          <button type="button" className={S.AGENT_TAB_BTN} aria-pressed={tab === 'models'} onClick={() => navigate('models')}>模型角色</button>
+          <button type="button" className={S.AGENT_TAB_BTN} aria-pressed={tab === 'agents'} onClick={() => navigate('agents')}>子代理</button>
         </nav>
       </div>
-      <div className="agent-settings-library-tools">
-        <div className="agent-settings-finder"><Search size={16} />
-          <input type="search" ref={input} aria-label={searchLabel} placeholder={searchLabel} value={search} autoComplete="off" spellCheck={false}
+      <div className={S.AGENT_LIBRARY_TOOLS}>
+        <div className={S.AGENT_FINDER}><Search size={16} />
+          <input className={S.AGENT_FINDER_INPUT} type="search" ref={input} aria-label={searchLabel} placeholder={searchLabel} value={search} autoComplete="off" spellCheck={false}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={event => {
               composing.current = false;
               setSearch(event.currentTarget.value);
@@ -191,39 +192,39 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
                 if (catalog.current) for (const section of catalog.current.querySelectorAll('details')) section.open = true;
               }
             }} />
-          {search && <button type="button" className="agent-settings-icon" aria-label="清除搜索" onClick={clear}><X size={14} /></button>}
+          {search && <button type="button" className={S.AGENT_FINDER_CLEAR} aria-label="清除搜索" onClick={clear}><X size={14} /></button>}
         </div>
-        {tab === 'agents' && <button type="button" className="agent-settings-add" aria-label="新建子代理" title="新建子代理"
+        {tab === 'agents' && <button type="button" className={S.AGENT_ADD_BTN} aria-label="新建子代理" title="新建子代理"
           disabled={locked || !data} onClick={() => open({ kind: 'create' })}><Plus size={17} /><span>新建</span></button>}
       </div>
-      <div className="agent-settings-catalog" ref={catalog} aria-busy={busy === 'read' || undefined}>
+      <div className={S.AGENT_CATALOG} ref={catalog} aria-busy={busy === 'read' || undefined}>
         {data ? <Catalog key={tab} tab={tab} data={data} query={query} selected={current} select={select} clear={clear} />
-          : !error && <LoadingState variant="panel" className="agent-setting-note" label="正在读取原生配置…" />}
+          : !error && <LoadingState variant="panel" className={S.AGENT_NOTE} label="正在读取原生配置…" />}
       </div>
-      <footer className="agent-settings-location">
+      <footer className={S.AGENT_LOCATION}>
         <span title={cwd || data?.projectAgentsPath}>{cwd || (data ? '临时工作区' : <LoadingState variant="compact" label="正在读取项目配置…" />)}</span>
-        <button type="button" className="agent-settings-icon" aria-label="重新读取配置" title="重新读取配置"
+        <button type="button" className={S.AGENT_ICON_BTN} aria-label="重新读取配置" title="重新读取配置"
           aria-disabled={!!busy} onClick={() => { if (!busy) void session.read(); }}><RotateCw size={16} /></button>
       </footer>
     </aside>
-    <div className="agent-settings-main">
-      <button type="button" className="agent-settings-back agent-settings-icon" ref={back}
+    <div className={S.AGENT_MAIN}>
+      <button type="button" className={S.AGENT_BACK_BTN} ref={back}
         title="返回目录" aria-label="返回目录" onClick={goBack}><ArrowLeft size={18} /></button>
-      <div className="agent-settings-inspector" ref={inspector}>
+      <div className={S.AGENT_INSPECTOR} ref={inspector}>
         {data && agent ? <AgentInspector key={current} agent={agent} data={data} locked={locked} open={open} save={save} />
           : data && role ? <RoleInspector key={current} role={role} data={data} locked={locked} open={open} go={id => navigate('agents', id)} />
             : data && model ? <ModelInspector key={current} model={model} data={data} go={id => navigate('models', id)} />
               : error || data
-                ? <p className="agent-setting-note">{error ? '配置暂不可用。' : '没有可展示的配置。'}</p>
-                : <LoadingState variant="panel" className="agent-setting-note" label="正在读取配置…" />}
+                ? <p className={S.AGENT_NOTE}>{error ? '配置暂不可用。' : '没有可展示的配置。'}</p>
+                : <LoadingState variant="panel" className={S.AGENT_NOTE} label="正在读取配置…" />}
       </div>
     </div>
-    <button type="button" className="agent-settings-close agent-settings-icon" aria-label="关闭设置" title="关闭设置"
+    <button type="button" className={S.AGENT_CLOSE_BTN} aria-label="关闭设置" title="关闭设置"
       disabled={writing} onClick={() => show()}><X size={21} /></button>
-    {!editor && (error || notice || writing) && <div className="agent-settings-notice" role={error ? 'alert' : writing ? undefined : 'status'}>
+    {!editor && (error || notice || writing) && <div className={S.AGENT_NOTICE} role={error ? 'alert' : writing ? undefined : 'status'}>
       {error || notice ? <span>{error || notice}</span> : <LoadingState variant="inline" label="正在保存并重新读取配置…" />}
-      {error && <button type="button" onClick={() => void session.read()}>重新读取</button>}
-      {!error && !writing && <button type="button" className="agent-settings-icon" aria-label="关闭提示" onClick={session.clearFeedback}><X size={15} /></button>}
+      {error && <button type="button" className={S.AGENT_NOTICE_BTN} onClick={() => void session.read()}>重新读取</button>}
+      {!error && !writing && <button type="button" className={S.AGENT_NOTICE_CLOSE_BTN} aria-label="关闭提示" onClick={session.clearFeedback}><X size={15} /></button>}
     </div>}
     {data && editor && <SettingsEditor target={editor} data={data} cwd={cwd} session={session} close={() => setEditor(undefined)} />}
   </section>;

@@ -4,8 +4,13 @@ import type { ReactNode, RefObject } from 'react';
 import type { Chat } from '../model';
 import { AgentAvatar } from '../subagents/avatar';
 import { agentIntent, isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from '../subagents/model';
+import { SA_UNREAD } from '../subagents/styles';
 import { OverviewIcon } from './icon';
-import './overview.css';
+import {
+  OVERVIEW_AGENT, OVERVIEW_AGENT_INTENT, OVERVIEW_AGENT_LIST, OVERVIEW_AGENT_NAME, OVERVIEW_AGENT_PARENT,
+  OVERVIEW_ASIDE, OVERVIEW_BODY, OVERVIEW_COUNT, OVERVIEW_DETAILS, OVERVIEW_ROSTER, OVERVIEW_ROSTER_ARROW,
+  OVERVIEW_STATUS, OVERVIEW_SUMMARY,
+} from './styles';
 
 /** 概览由顶栏按钮控制显隐；隐藏时整块卸载以重置子分组的展开状态。 */
 export function SessionOverview({ shown, trigger, show, children }: {
@@ -15,7 +20,7 @@ export function SessionOverview({ shown, trigger, show, children }: {
   /** 差异、子代理、后台命令和项目服务的真实内容。 */ children: ReactNode;
 }) {
   if (!shown) return null;
-  return <aside className="sa-top overview" data-session-overview data-open="true" aria-label="概览"
+  return <aside className={OVERVIEW_ASIDE} data-session-overview data-open="true" aria-label="概览"
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
       event.preventDefault();
@@ -25,7 +30,7 @@ export function SessionOverview({ shown, trigger, show, children }: {
     <header className="overview-head">
       <OverviewIcon size={15} /> <span>概览</span>
     </header>
-    <div className="overview-body" id="sessionOverview">{children}</div>
+    <div className={OVERVIEW_BODY} id="sessionOverview">{children}</div>
   </aside>;
 }
 
@@ -48,39 +53,39 @@ export function AgentSummary({ view, requests, read, stopping, pane, openList, o
     if (agent.status === 'failed') failed++;
   }
   function rows(agents: readonly AgentView[]) {
-    return <ul className="overview-agent-list">{agents.map(agent => {
+    return <ul className={OVERVIEW_AGENT_LIST}>{agents.map(agent => {
       const status = stopping(agent) ? 'stopping' : requestFor(requests, agent) ? 'approval' : agent.status;
       const label = status === 'approval' ? '等待确认' : statusText[status];
       const unseen = hasUnread(agent);
       const intent = agentIntent(agent);
       const parent = agent.parent && view.agents.get(agent.parent);
-      return <li key={agent.key}><button type="button" className="overview-agent" data-overview-agent={agent.id}
+      return <li key={agent.key}><button type="button" className={OVERVIEW_AGENT} data-overview-agent={agent.id}
         data-overview-agent-turn={agent.turnId} data-subagent-open={`overview:${agent.key}`} title={agent.name}
         aria-label={`${agent.name} · ${label}${unseen ? '，有未读动态' : ''}${intent && `，${intent}`}`} onClick={event => open(agent.key, event.currentTarget)}>
         <AgentAvatar avatar={agent.avatar} size={22} active={isActiveAgent(agent)} />
-        <span className="overview-agent-name">{agent.name}
-          {parent && <small title={`上级：${parent.name}`}>上级：{parent.name}</small>}
-          {intent && <small className="overview-agent-intent" title={intent}>{intent}</small>}</span>
-        {unseen && <span className="sa-unread" title="未读动态" />}
-        <span className="overview-status" data-event-status={status}>{label}</span>
+        <span className={OVERVIEW_AGENT_NAME}>{agent.name}
+          {parent && <small className={OVERVIEW_AGENT_PARENT} title={`上级：${parent.name}`}>上级：{parent.name}</small>}
+          {intent && <small className={OVERVIEW_AGENT_INTENT} title={intent}>{intent}</small>}</span>
+        {unseen && <span className={SA_UNREAD} title="未读动态" />}
+        <span className={OVERVIEW_STATUS} data-event-status={status}>{label}</span>
       </button></li>;
     })}</ul>;
   }
   return <section className="overview-agents" data-overview-agents>
-    <button className="overview-roster" type="button" aria-label="子代理" aria-controls="subagentRail" aria-expanded={pane}
+    <button className={OVERVIEW_ROSTER} type="button" aria-label="子代理" aria-controls="subagentRail" aria-expanded={pane}
       onClick={event => openList(event.currentTarget)}>
       <UsersRound size={15} aria-hidden="true" /> <span>子代理</span>
-      <span className="overview-count" aria-label={`${view.agents.size} 位子代理`}>{view.agents.size}</span>
-      {unread && <span className="sa-unread" title="未读动态" />}
-      <ChevronRight size={13} className="overview-roster-arrow" aria-hidden="true" />
+      <span className={OVERVIEW_COUNT} aria-label={`${view.agents.size} 位子代理`}>{view.agents.size}</span>
+      {unread && <span className={SA_UNREAD} title="未读动态" />}
+      <ChevronRight size={13} className={OVERVIEW_ROSTER_ARROW} aria-hidden="true" />
     </button>
-    {active.length > 0 && <details open data-overview-agent-group="active">
-      <summary><ChevronRight size={12} aria-hidden="true" />活跃 <span className="overview-count">{active.length}</span></summary>
+    {active.length > 0 && <details className={OVERVIEW_DETAILS} open data-overview-agent-group="active">
+      <summary className={OVERVIEW_SUMMARY}><ChevronRight size={12} aria-hidden="true" />活跃 <span className={OVERVIEW_COUNT}>{active.length}</span></summary>
       {rows(active)}
     </details>}
-    {settled.length > 0 && <details data-overview-agent-group="settled">
-      <summary><ChevronRight size={12} aria-hidden="true" />已结束 <span className="overview-count">{settled.length}</span>
-        {failed > 0 && <span data-event-status="failed">{failed} 位未完成</span>}
+    {settled.length > 0 && <details className={OVERVIEW_DETAILS} data-overview-agent-group="settled">
+      <summary className={OVERVIEW_SUMMARY}><ChevronRight size={12} aria-hidden="true" />已结束 <span className={OVERVIEW_COUNT}>{settled.length}</span>
+        {failed > 0 && <span className="text-status-error" data-event-status="failed">{failed} 位未完成</span>}
       </summary>
       {rows(settled)}
     </details>}

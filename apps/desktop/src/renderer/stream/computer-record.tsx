@@ -7,8 +7,22 @@ import type { Tool } from '../model';
 import { useWorkbench } from '../store';
 import { openFilePreview } from './preview-origin';
 import { useSnapshotImage } from './read-result';
+import {
+  COMPUTER_COUNT,
+  COMPUTER_ENTRIES,
+  COMPUTER_ENTRY,
+  COMPUTER_FACT,
+  COMPUTER_HEAD,
+  COMPUTER_HEADING,
+  COMPUTER_PHOTO_PLACEHOLDER,
+  COMPUTER_PICTURE,
+  COMPUTER_PICTURES,
+  COMPUTER_RECORD,
+  COMPUTER_SHOT,
+  COMPUTER_STOP,
+  COMPUTER_TIMESTAMP,
+} from './records.styles';
 import { elapsed } from './tool-data';
-import './computer-record.css';
 
 interface Props {
   /** 所属的桌面会话。 */ chatId: string;
@@ -50,22 +64,22 @@ function Entry({ activity, live }: {
   const confirmLabel = confirmation ? confirmationLabels[confirmation] : undefined;
   const label = status === 'awaiting' ? (confirmLabel?.awaiting ?? '等待确认电脑操作')
     : status === 'denied' && confirmLabel ? confirmLabel.denied : statusLabels[status];
-  return <li className="computer-entry" data-computer-action={action} data-computer-status={status}>
-    <div className="computer-timestamp">
+  return <li className={COMPUTER_ENTRY} data-computer-action={action} data-computer-status={status}>
+    <div className={COMPUTER_TIMESTAMP}>
       <span>{actionLabels[action]}</span><strong>{label}</strong>
       <time dateTime={new Date(started).toISOString()} title={ended === undefined ? undefined : `用时 ${elapsed(started, ended)}`}>
         {clock.format(started)}
       </time>
     </div>
-    {capabilities && <div className="computer-fact">
+    {capabilities && <div className={COMPUTER_FACT}>
       截图{capabilities.capture ? '可用' : '不可用'} · 输入{capabilities.input ? '可用' : '不可用'} · 辅助功能{capabilities.accessibility ? '可用' : '不可用'}
     </div>}
-    {status === 'unavailable' && <div className="computer-fact">
+    {status === 'unavailable' && <div className={COMPUTER_FACT}>
       {action === 'control' ? '无法请求前台接管确认' : '当前系统会话未提供电脑操作能力'}
     </div>}
-    {control && <div className="computer-fact">{control === 'active' ? '当时已持有前台控制' : '当时未持有前台控制'}</div>}
-    {conditionMet !== undefined && <div className="computer-fact">{conditionMet ? '符合检查条件' : '不符合检查条件'}</div>}
-    {capture && <div className="computer-fact" data-computer-shot-unavailable={capture}>
+    {control && <div className={COMPUTER_FACT}>{control === 'active' ? '当时已持有前台控制' : '当时未持有前台控制'}</div>}
+    {conditionMet !== undefined && <div className={COMPUTER_FACT}>{conditionMet ? '符合检查条件' : '不符合检查条件'}</div>}
+    {capture && <div className={COMPUTER_FACT} data-computer-shot-unavailable={capture}>
       {capture === 'protected' ? '受保护的画面不可预览' : capture === 'unattributed'
         ? '混合输出无法核对截图来源' : '未返回可预览的截图'}
     </div>}
@@ -79,15 +93,15 @@ function Picture({ chatId, callId, image, name }: {
   /** 不披露目标或文件路径的序号名称。 */ name: string;
 }) {
   const { src, onError } = useSnapshotImage(image.ref, { session: chatId, callId });
-  return <li className="computer-picture" data-computer-shot>
-    {src ? <button type="button" className="computer-shot" aria-label={`预览${name}`} onClick={event => {
+  return <li className={COMPUTER_PICTURE} data-computer-shot>
+    {src ? <button type="button" className={COMPUTER_SHOT} aria-label={`预览${name}`} onClick={event => {
       openFilePreview({ chatId, diff: false, snapshot: { path: name, text: '', result: true, image, imageSrc: src } }, event.currentTarget);
     }}><img src={src} alt={name} draggable={false} onError={onError} /><Maximize2 size={13} aria-hidden="true" /></button>
       : src === null
-        ? <span className="computer-photo-placeholder" aria-label={name} role="status" data-computer-shot-unavailable="expired">
+        ? <span className={COMPUTER_PHOTO_PLACEHOLDER} aria-label={name} role="status" data-computer-shot-unavailable="expired">
           <ImageIcon size={14} aria-hidden="true" />图片快照不可用或已过期
         </span>
-        : <span className="computer-photo-placeholder" aria-label={name}>
+        : <span className={COMPUTER_PHOTO_PLACEHOLDER} aria-label={name}>
           <LoadingState variant="compact" label="正在加载图片…" />
         </span>}
   </li>;
@@ -103,24 +117,24 @@ export function ComputerRecord({ chatId, tool, live, visible, disclosures }: Pro
   const last = actions?.at(-1);
   const canStop = Boolean(live && tool.status === 'running' && actions?.some(activity =>
     activity.status === 'running' || activity.status === 'awaiting' || activity.status === 'approved'));
-  return <div className="computer-record" data-computer-record={last ? '' : undefined}>
+  return <div className={COMPUTER_RECORD} data-computer-record={last ? '' : undefined}>
     {last && <>
-      <div className="computer-head">
+      <div className={COMPUTER_HEAD}>
         {actions && actions.length > 1 ? <button type="button" className="computer-disclosure" aria-expanded={open} aria-controls={listId}
           onClick={() => { disclosures.set(key, !open); setOpen(!open); }}>
-          <Monitor size={14} aria-hidden="true" /><span>电脑操作</span><span className="computer-count">{actions.length} 项</span>
+          <Monitor size={14} aria-hidden="true" /><span>电脑操作</span><span className={COMPUTER_COUNT}>{actions.length} 项</span>
           <ChevronRight size={13} aria-hidden="true" />
-        </button> : <span className="computer-heading"><Monitor size={14} aria-hidden="true" />电脑操作</span>}
-        {canStop && <button type="button" className="computer-stop" onClick={() => {
+        </button> : <span className={COMPUTER_HEADING}><Monitor size={14} aria-hidden="true" />电脑操作</span>}
+        {canStop && <button type="button" className={COMPUTER_STOP} onClick={() => {
           const state = useWorkbench.getState();
           if (state.active === chatId) void Promise.resolve(state.stop()).catch(() => { message.error('无法停止当前操作'); });
         }}><Square size={12} aria-hidden="true" />停止当前操作</button>}
       </div>
-      <ol id={listId} className="computer-entries" aria-label="电脑操作记录">
+      <ol id={listId} className={COMPUTER_ENTRIES} aria-label="电脑操作记录">
         {(open ? actions : [last])?.map(activity => <Entry key={activity.id} activity={activity} live={live} />)}
       </ol>
     </>}
-    {visible && pictures?.length ? <ol className="computer-pictures" aria-label={last ? '操作图片' : 'Eval 图片'}>
+    {visible && pictures?.length ? <ol className={COMPUTER_PICTURES} aria-label={last ? '操作图片' : 'Eval 图片'}>
       {pictures.map((image, index) => {
         const screenshot = actions?.some(activity => activity.images?.some(shot => shot.ref === image.ref && shot.mimeType === image.mimeType));
         return <Picture key={`${index}:${image.ref}`} chatId={chatId} callId={tool.id} image={image}

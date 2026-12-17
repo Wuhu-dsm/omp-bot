@@ -6,8 +6,17 @@ import { useWorkbench } from '../store';
 import { LoadingState, message, Tooltip } from '../components/ui';
 import { openFilePreview } from './preview-origin';
 import { useSnapshotImage } from './read-result';
+import {
+  GENERATED_IMAGE_WRAP,
+  IMAGE_ACTIONS,
+  IMAGE_CAPTION,
+  IMAGE_OPEN_BTN,
+  IMAGE_PROGRESS,
+  IMAGE_RESULT,
+  IMAGE_UNAVAILABLE,
+} from './records.styles';
+import { STREAM_ERROR } from './stream.styles';
 import { durationLabel, elapsed } from './tool-data';
-import './generated-image.css';
 
 type Picture = NonNullable<Tool['generatedImages']>[number];
 
@@ -35,7 +44,7 @@ function Progress({ started }: { /** 工具开始时间，切换会话不重置�
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  return <div className="image-progress" aria-label="生成进度">
+  return <div className={IMAGE_PROGRESS} aria-label="生成进度">
     {now - started >= 3000 && <time><Clock3 size={15} />{durationLabel(now - started)}</time>}
   </div>;
 }
@@ -48,17 +57,17 @@ function Result({ image, chatId, index, reveal }: {
 }) {
   const { src, onError } = useSnapshotImage(image.ref);
   if (!src) return src === null
-    ? <div className="image-unavailable" role="status">图片快照不可用</div>
-    : <div className="image-unavailable"><LoadingState variant="inline" label="正在加载图片…" /></div>;
+    ? <div className={IMAGE_UNAVAILABLE} role="status">图片快照不可用</div>
+    : <div className={IMAGE_UNAVAILABLE}><LoadingState variant="inline" label="正在加载图片…" /></div>;
   const path = `生成图片-${index}.${image.mimeType.slice(6)}`;
   function preview(anchor: HTMLButtonElement) {
     openFilePreview({ chatId, diff: false, snapshot: { path, text: '', image, result: true, generatedSrc: src! } }, anchor);
   }
-  return <div className="image-result" data-reveal={reveal || undefined}>
-    <button type="button" className="image-open" aria-label={`预览${path}`} onClick={e => preview(e.currentTarget)}>
+  return <div className={IMAGE_RESULT} data-reveal={reveal || undefined}>
+    <button type="button" className={IMAGE_OPEN_BTN} aria-label={`预览${path}`} onClick={e => preview(e.currentTarget)}>
       <img src={src} onError={onError} alt={`生成的图片 ${index}`} draggable={false} />
     </button>
-    <div className="image-actions">
+    <div className={IMAGE_ACTIONS}>
       <Tooltip text="放大预览"><button type="button" className="tool-icon" aria-label="放大预览"
         onClick={e => preview(e.currentTarget)}><Maximize2 size={15} /></button></Tooltip>
       <SaveImage reference={image.ref} />
@@ -78,16 +87,16 @@ export const GeneratedImage = memo(function GeneratedImage({ chatId, tool, finis
   const approval = useWorkbench(s => running && s.chats.find(c => c.id === chatId)?.requests.some(
     r => r.request.meta?.approval && r.request.meta.toolCallId === tool.id));
   if (stopped && !tool.generatedImages?.length) return null;
-  if (running && approval) return <div className="image-caption" role="status"><ImageIcon size={17} />等待批准生成图片</div>;
-  if (tool.status === 'error' || (finished && running)) return <div className="stream-error" role="status">
+  if (running && approval) return <div className={IMAGE_CAPTION} role="status"><ImageIcon size={17} />等待批准生成图片</div>;
+  if (tool.status === 'error' || (finished && running)) return <div className={STREAM_ERROR} role="status">
     <CircleAlert size={16} />{tool.output || '图片生成已中断'}
   </div>;
-  return <div className="generated-image" aria-busy={running}>
-    {!running && <div className="image-caption" role="status"><ImageIcon size={17} />已生成图片
+  return <div className={GENERATED_IMAGE_WRAP} aria-busy={running}>
+    {!running && <div className={IMAGE_CAPTION} role="status"><ImageIcon size={17} />已生成图片
       {tool.ended !== undefined && <span>用时 {elapsed(tool.started, tool.ended)}</span>}
     </div>}
     {running ? <Progress started={tool.started} /> : tool.generatedImages?.length ? tool.generatedImages.map((image, i) =>
       <Result key={`${i}:${image.ref}`} chatId={chatId} image={image} index={i + 1} reveal={reveal} />)
-      : <div className="image-unavailable">图片快照不可用</div>}
+      : <div className={IMAGE_UNAVAILABLE}>图片快照不可用</div>}
   </div>;
 });

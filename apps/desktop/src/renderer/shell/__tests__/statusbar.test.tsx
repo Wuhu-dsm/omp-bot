@@ -10,7 +10,7 @@ beforeAll(bootShellWorkbench);
 test('底部状态栏不再显示 Enter 发送 · 插话模式/排队模式 文案及右侧按钮', () => {
   const html = renderToStaticMarkup(<SystemUI theme="dark"><Statusbar onOpenUsage={() => {}} /></SystemUI>);
   expect(html).toContain('id="statusBar"');
-  expect(html).toContain('class="m2-sb-left"');
+  expect(html).toMatch(/class="[^"]*\bm2-sb-left\b[^"]*"/);
   expect(html).not.toContain('sbSendModeText');
   expect(html).not.toContain('sbSendModeBtn');
   expect(html).not.toContain('插话模式');

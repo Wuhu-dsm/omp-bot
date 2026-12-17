@@ -3,7 +3,18 @@ import { createTwoFilesPatch } from 'diff';
 import type { ReadRange } from '@omp-bot/protocol';
 import type { Snapshot } from '../model';
 import { SyntaxLine, useSyntax } from '../components/markdown/syntax';
+import { cn } from '../lib/cn';
 import { snapshotDiff } from './tool-data';
+import {
+  PV_CODE_CLASS,
+  PV_EMPTY_CLASS,
+  PV_LINE_CLASS,
+  PV_LINES_CLASS,
+  PV_LINES_NOWRAP_CLASS,
+  PV_ROW_CLASS,
+  PV_SIGN_CLASS,
+  PV_WRAP_CODE_CLASS,
+} from './preview.styles';
 
 interface Line {
   /** 新文件行号，删除行不含。 */ next?: number;
@@ -85,14 +96,14 @@ export function PreviewCode({ snapshot, diff, name, language, wrap, ranges, jump
   }, [snapshot, diff, ranges, jump]);
 
   const hasOld = diff && rows.some(row => row.previous !== undefined);
-  return <div ref={region} className={`pv-code tool-syntax${wrap ? ' pv-wrap' : ''}`} data-mode={diff ? 'diff' : 'file'}
+  return <div ref={region} className={cn(PV_CODE_CLASS, wrap && PV_WRAP_CODE_CLASS)} data-mode={diff ? 'diff' : 'file'}
     tabIndex={0} role="region" aria-label={`${name} ${diff ? '差异' : '文件内容'}`}>
-    {rows.length ? <div className="pv-lines">{rows.map((row, index) =>
-      <div key={index} className="pv-row" data-mark={row.mark || ''} data-line={row.next} ref={index === firstChanged ? first : undefined}>
-        {hasOld && <span className="pv-line" aria-hidden="true">{row.previous}</span>}
-        <span className="pv-line" aria-hidden="true">{row.next}</span>
-        {diff && <span className="pv-sign" aria-hidden="true">{row.mark === 'add' ? '+' : row.mark === 'remove' ? '-' : ''}</span>}
+    {rows.length ? <div className={cn(PV_LINES_CLASS, !wrap && PV_LINES_NOWRAP_CLASS)}>{rows.map((row, index) =>
+      <div key={index} className={PV_ROW_CLASS} data-mark={row.mark || ''} data-line={row.next} ref={index === firstChanged ? first : undefined}>
+        {hasOld && <span className={PV_LINE_CLASS} aria-hidden="true">{row.previous}</span>}
+        <span className={PV_LINE_CLASS} aria-hidden="true">{row.next}</span>
+        {diff && <span className={PV_SIGN_CLASS} aria-hidden="true">{row.mark === 'add' ? '+' : row.mark === 'remove' ? '-' : ''}</span>}
         <code><SyntaxLine plain={row.text} tokens={row.next !== undefined ? next?.[row.next - 1] : previous?.[(row.previous ?? 1) - 1]} /></code>
-      </div>)}</div> : <p className="desktop-preview-empty">{diff ? '没有差异' : '空文件'}</p>}
+      </div>)}</div> : <p className={PV_EMPTY_CLASS}>{diff ? '没有差异' : '空文件'}</p>}
   </div>;
 }

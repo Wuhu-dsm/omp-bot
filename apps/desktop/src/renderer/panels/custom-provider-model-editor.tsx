@@ -11,6 +11,7 @@ import {
   type ProviderModelThinking,
   type ProviderThinkingEffort,
 } from '../../shared/desktop';
+import * as S from './custom-providers.styles';
 
 /** 可选供应商接口格式及中文展示标签。 */
 export const API_FORMATS: readonly { /** 接口格式值。 */ value: ProviderApiFormat; /** 展示名称。 */ label: string }[] = [
@@ -115,10 +116,11 @@ interface TokenLimitInputProps {
   /** 控件无障碍名称。 */ label: string;
   /** 当前已解析的词元数值。 */ value?: number;
   /** 输入框占位提示。 */ placeholder: string;
+  /** 尺寸变体（默认卡片格 / 上下文窗口 / 最大输出）。 */ size?: 'default' | 'context' | 'output';
   /** 数值变更回调（空值表示恢复默认）。 */ onChange(value?: number): void;
 }
 
-function TokenLimitInput({ label, value, placeholder, onChange }: TokenLimitInputProps) {
+function TokenLimitInput({ label, value, placeholder, size = 'default', onChange }: TokenLimitInputProps) {
   const [text, setText] = useState(value ? String(value) : '');
   const [invalid, setInvalid] = useState(false);
 
@@ -162,7 +164,7 @@ function TokenLimitInput({ label, value, placeholder, onChange }: TokenLimitInpu
     inputMode="numeric"
     aria-label={label}
     aria-invalid={invalid || undefined}
-    className={invalid ? 'is-invalid' : undefined}
+    className={S.cpLimitInputClass(size, invalid)}
     placeholder={placeholder}
     value={text}
     onChange={e => handleChange(e.currentTarget.value)}
@@ -188,26 +190,26 @@ function ThinkingEditor({
   onThinkingChange,
 }: ThinkingEditorProps) {
   const efforts = thinking?.efforts ?? [];
-  return <div className="custom-provider-thinking">
-    <label className="custom-provider-switch">
+  return <div className={S.CP_THINKING}>
+    <label className={S.CP_SWITCH}>
       <input type="checkbox" checked={reasoning} onChange={e => onReasoningChange(e.currentTarget.checked)} />
       <span>支持思考</span>
     </label>
     {reasoning && <>
-      <div className="custom-provider-efforts" role="group" aria-label={`${modelLabel} 思考等级`}>
+      <div className={S.CP_EFFORTS} role="group" aria-label={`${modelLabel} 思考等级`}>
         {PROVIDER_THINKING_EFFORTS.map(level => {
           const active = efforts.includes(level);
-          return <button key={level} type="button" className={`custom-provider-pill${active ? ' is-active' : ''}`}
+          return <button key={level} type="button" className={S.cpPillClass(active)}
             aria-pressed={active} data-effort={level}
             onClick={() => onThinkingChange(toggleThinkingEffort(thinking, level))}>
             {EFFORT_LABELS[level]}
           </button>;
         })}
       </div>
-      {efforts.length > 0 ? <div className="custom-provider-thinking-meta">
-        <label className="custom-provider-inline-select">
+      {efforts.length > 0 ? <div className={S.CP_THINKING_META}>
+        <label className={S.CP_INLINE_SELECT}>
           <span>默认</span>
-          <select aria-label={`${modelLabel} 默认思考等级`} value={thinking?.defaultLevel ?? ''}
+          <select className={S.CP_INLINE_SELECT_CONTROL} aria-label={`${modelLabel} 默认思考等级`} value={thinking?.defaultLevel ?? ''}
             onChange={e => {
               const level = e.currentTarget.value ? (e.currentTarget.value as ProviderThinkingEffort) : undefined;
               onThinkingChange({ ...thinking, efforts, defaultLevel: level });
@@ -216,16 +218,16 @@ function ThinkingEditor({
             {efforts.map(level => <option key={level} value={level}>{EFFORT_LABELS[level]}</option>)}
           </select>
         </label>
-        <label className="custom-provider-switch" title="勾选后该模型将强制开启思考，不允许关闭">
+        <label className={S.CP_SWITCH} title="勾选后该模型将强制开启思考，不允许关闭">
           <input type="checkbox" checked={Boolean(thinking?.requiresEffort)}
             onChange={e => onThinkingChange({ ...thinking, efforts, requiresEffort: e.currentTarget.checked })} />
           <span>不可关闭</span>
         </label>
-        <button type="button" className="custom-provider-link-btn" title="清除自定义思考等级，恢复默认推导"
+        <button type="button" className={S.CP_LINK_BTN} title="清除自定义思考等级，恢复默认推导"
           onClick={() => onThinkingChange(undefined)}>
           <RotateCcw size={12} />恢复默认
         </button>
-      </div> : <span className="custom-provider-hint">
+      </div> : <span className={S.CP_HINT}>
         {fallbackEfforts?.length
           ? `当前沿用发现档位（${fallbackEfforts.map(e => EFFORT_LABELS[e as ProviderThinkingEffort] ?? e).join('/')}），点击档位可覆盖`
           : '未限定等级（将使用默认档位，点击上方档位可自定义）'}
@@ -253,29 +255,29 @@ export function FetchedModelsPanel({
   onSyncExisting,
 }: FetchedModelsPanelProps) {
   const overlapCount = fetched.filter(m => existingIds.has(m.id)).length;
-  return <div className="custom-provider-fetched">
-    <div className="custom-provider-fetched-head">
+  return <div className={S.CP_FETCHED}>
+    <div className={S.CP_FETCHED_HEAD}>
       <span>拉取到 {fetched.length} 个模型</span>
-      <div className="custom-provider-section-actions">
-        {overlapCount > 0 && <button type="button" className="custom-provider-btn" onClick={onSyncExisting}>
+      <div className={S.CP_SECTION_ACTIONS}>
+        {overlapCount > 0 && <button type="button" className={S.CP_BTN} onClick={onSyncExisting}>
           <RefreshCw size={12} />同步已有元数据（{overlapCount}）
         </button>}
-        <button type="button" className="custom-provider-btn is-primary" disabled={selected.size === 0} onClick={onImport}>
+        <button type="button" className={S.CP_BTN_PRIMARY} disabled={selected.size === 0} onClick={onImport}>
           <Download size={13} />导入所选（{selected.size}）
         </button>
       </div>
     </div>
-    <div className="custom-provider-fetched-list">
+    <div className={S.CP_FETCHED_LIST}>
       {fetched.map(m => {
         const ctxLabel = m.contextWindow ? formatTokenCount(m.contextWindow) : '未返回上下文';
         const isExisting = existingIds.has(m.id);
-        return <label key={m.id} className="custom-provider-fetched-item" title={m.id}>
+        return <label key={m.id} className={S.CP_FETCHED_ITEM} title={m.id}>
           <input type="checkbox" checked={selected.has(m.id)} onChange={e => onToggle(m.id, e.currentTarget.checked)} />
-          <span className="custom-provider-fetched-id">{m.id}</span>
-          <span className="custom-provider-fetched-tags">
-            <span className="custom-provider-tag">{ctxLabel}</span>
-            <span className="custom-provider-tag">{summarizeFetchedThinking(m)}</span>
-            {isExisting && <span className="custom-provider-tag is-existing">已有</span>}
+          <span className={S.CP_FETCHED_ID}>{m.id}</span>
+          <span className={S.CP_FETCHED_TAGS}>
+            <span className={S.CP_TAG}>{ctxLabel}</span>
+            <span className={S.CP_TAG}>{summarizeFetchedThinking(m)}</span>
+            {isExisting && <span className={S.CP_TAG_EXISTING}>已有</span>}
           </span>
         </label>;
       })}
@@ -292,45 +294,45 @@ interface CustomProviderModelCardProps {
 /** 单个静态自定义模型的完整编辑卡片（标识、上下文窗口、最大输出、思考能力与等级）。 */
 export function CustomProviderModelCard({ model, onChange, onRemove }: CustomProviderModelCardProps) {
   const label = model.name?.trim() || model.id.trim() || '新模型';
-  return <div className="custom-provider-model-card" data-custom-model-card={model.id || undefined}>
-    <div className="custom-provider-model-row">
-      <input type="text" placeholder="模型 ID（必填）" value={model.id}
+  return <div className={S.CP_MODEL_CARD} data-custom-model-card={model.id || undefined}>
+    <div className={S.CP_MODEL_ROW}>
+      <input className={S.CP_CARD_CONTROL} type="text" placeholder="模型 ID（必填）" value={model.id}
         onChange={e => onChange({ ...model, id: e.currentTarget.value })} />
-      <input type="text" placeholder="显示名称（可选）" value={model.name ?? ''}
+      <input className={S.CP_CARD_CONTROL} type="text" placeholder="显示名称（可选）" value={model.name ?? ''}
         onChange={e => onChange({ ...model, name: e.currentTarget.value })} />
-      <select aria-label="模型接口格式" value={model.api ?? ''}
+      <select className={S.CP_CARD_CONTROL} aria-label="模型接口格式" value={model.api ?? ''}
         onChange={e => onChange({ ...model, api: e.currentTarget.value ? (e.currentTarget.value as ProviderApiFormat) : undefined })}>
         <option value="">跟随供应商</option>
         {API_FORMATS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
       </select>
-      <button type="button" className="custom-provider-icon-btn" aria-label="删除模型" title="删除模型" onClick={onRemove}>
+      <button type="button" className={S.CP_ICON_BTN} aria-label="删除模型" title="删除模型" onClick={onRemove}>
         <Trash2 size={14} />
       </button>
     </div>
 
-    <div className="custom-provider-model-limits">
-      <div className="custom-provider-limit-group">
-        <span className="custom-provider-mini-label">上下文窗口</span>
-        <TokenLimitInput label={`${label} 上下文窗口`} value={model.contextWindow}
+    <div className={S.CP_MODEL_LIMITS}>
+      <div className={S.CP_LIMIT_GROUP}>
+        <span className={S.CP_MINI_LABEL}>上下文窗口</span>
+        <TokenLimitInput size="context" label={`${label} 上下文窗口`} value={model.contextWindow}
           placeholder="默认 128K（如 200K / 1M）"
           onChange={contextWindow => onChange({ ...model, contextWindow })} />
-        <span className="custom-provider-limit-badge">
+        <span className={S.CP_LIMIT_BADGE}>
           {model.contextWindow ? formatTokenCount(model.contextWindow) : '默认 128K'}
         </span>
-        <div className="custom-provider-presets" role="group" aria-label={`${label} 常用上下文窗口`}>
+        <div className={S.CP_PRESETS} role="group" aria-label={`${label} 常用上下文窗口`}>
           {CONTEXT_WINDOW_PRESETS.map(preset => <button key={preset.label} type="button"
-            className={`custom-provider-pill${model.contextWindow === preset.value ? ' is-active' : ''}`}
+            className={S.cpPillClass(model.contextWindow === preset.value)}
             onClick={() => onChange({ ...model, contextWindow: preset.value })}>
             {preset.label}
           </button>)}
         </div>
       </div>
-      <div className="custom-provider-limit-group is-output">
-        <span className="custom-provider-mini-label">最大输出</span>
-        <TokenLimitInput label={`${label} 最大输出`} value={model.maxTokens}
+      <div className={S.CP_LIMIT_GROUP_OUTPUT}>
+        <span className={S.CP_MINI_LABEL}>最大输出</span>
+        <TokenLimitInput size="output" label={`${label} 最大输出`} value={model.maxTokens}
           placeholder="默认自动"
           onChange={maxTokens => onChange({ ...model, maxTokens })} />
-        {model.maxTokens && <span className="custom-provider-limit-badge">{formatTokenCount(model.maxTokens)}</span>}
+        {model.maxTokens && <span className={S.CP_LIMIT_BADGE}>{formatTokenCount(model.maxTokens)}</span>}
       </div>
     </div>
 
@@ -354,10 +356,10 @@ interface CachedModelOverrideCardProps {
 export function CachedModelOverrideCard({ cached, override, onChange }: CachedModelOverrideCardProps) {
   const reasoning = override.reasoning ?? cached.reasoning;
   const label = cached.name || cached.id;
-  return <div className="custom-provider-model-card is-cached">
-    <div className="custom-provider-model-row is-cached">
-      <span className="custom-provider-cached-name" title={cached.id}>{label}</span>
-      <select aria-label={`${cached.id} 接口格式`} value={override.api ?? ''}
+  return <div className={S.CP_MODEL_CARD_CACHED}>
+    <div className={S.CP_MODEL_ROW_CACHED}>
+      <span className={S.CP_CACHED_NAME} title={cached.id}>{label}</span>
+      <select className={S.CP_CARD_CONTROL} aria-label={`${cached.id} 接口格式`} value={override.api ?? ''}
         onChange={e => onChange({ ...override, api: e.currentTarget.value ? (e.currentTarget.value as ProviderApiFormat) : undefined })}>
         <option value="">跟随供应商</option>
         {API_FORMATS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}

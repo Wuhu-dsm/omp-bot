@@ -3,6 +3,14 @@ import { Check, ChevronDown, Download } from 'lucide-react';
 import { useState } from 'react';
 import type { PlanReviewChoiceId, PlanReviewState } from '@omp-bot/protocol';
 import { Popover } from '../components/ui';
+import {
+  PL_BTN_SOFT_CLASS, PL_BTN_TEXT_CLASS, PL_CTA_CARET_CLASS, PL_CTA_MAIN_CLASS,
+  PL_FOOTER_ACTIONS_CLASS, PL_FOOTER_CLASS, PL_FOOTER_META_CLASS, PL_GHOST_ACTION_CLASS,
+  PL_INLINE_SELECT_CLASS, PL_MENU_ITEM_CLASS, PL_MENU_ROW_CLASS, PL_REFINE_ACTIONS_CLASS,
+  PL_REFINE_BOX_CLASS, PL_REFINE_HINT_CLASS, PL_REFINE_TEXTAREA_CLASS, PL_SPLIT_CTA_CLASS,
+  PL_STRATEGY_MENU_CLASS, PL_TIER_LABEL_CLASS, PL_TIER_MENU_CLASS, PL_TIER_SPACER_CLASS,
+  PL_TIER_WRAP_CLASS,
+} from './styles';
 
 type ExecuteStrategy = Exclude<PlanReviewChoiceId, 'refine' | 'save'>;
 
@@ -55,9 +63,9 @@ export function PlanFooter({ review, edited, busy, onSave, onResolve }: PlanFoot
     onResolve('refine', { feedback: text });
   }
 
-  return <footer className="pl-footer" data-plan-footer="">
-    {refineOpen && <div className="pl-refine-box" data-plan-refine="">
-      <textarea id="planRefineInput" rows={2} value={feedback} disabled={busy}
+  return <footer className={PL_FOOTER_CLASS} data-plan-footer="">
+    {refineOpen && <div className={PL_REFINE_BOX_CLASS} data-plan-refine="">
+      <textarea id="planRefineInput" className={PL_REFINE_TEXTAREA_CLASS} rows={2} value={feedback} disabled={busy}
         placeholder="写下修改意见、边界约束或补充要求，提交后留在计划模式继续迭代…"
         onChange={e => setFeedback(e.currentTarget.value)}
         onKeyDown={e => {
@@ -69,34 +77,34 @@ export function PlanFooter({ review, edited, busy, onSave, onResolve }: PlanFoot
             setRefineOpen(false);
           }
         }} />
-      <div className="pl-refine-actions">
-        <span className="pl-refine-hint">{edited ? '将一并携带源码改动' : 'Ctrl+Enter 快速发送'}</span>
-        <button type="button" className="pl-btn-text" onClick={() => setRefineOpen(false)}>取消</button>
-        <button type="button" className="pl-btn-soft" id="planSubmitRefine" disabled={busy || !feedback.trim()}
+      <div className={PL_REFINE_ACTIONS_CLASS}>
+        <span className={PL_REFINE_HINT_CLASS}>{edited ? '将一并携带源码改动' : 'Ctrl+Enter 快速发送'}</span>
+        <button type="button" className={PL_BTN_TEXT_CLASS} onClick={() => setRefineOpen(false)}>取消</button>
+        <button type="button" className={PL_BTN_SOFT_CLASS} id="planSubmitRefine" disabled={busy || !feedback.trim()}
           onClick={submitRefine}>发送修订意见</button>
       </div>
     </div>}
 
-    <div className="pl-footer-meta">
-      {multiTier && selectedTier ? <div className="pl-tier-wrap">
-        <span className="pl-tier-label">执行模型</span>
+    <div className={PL_FOOTER_META_CLASS}>
+      {multiTier && selectedTier ? <div className={PL_TIER_WRAP_CLASS}>
+        <span className={PL_TIER_LABEL_CLASS}>执行模型</span>
         <Popover.Root open={tierOpen} onOpenChange={setTierOpen}>
           <Popover.Trigger asChild>
-            <button type="button" className="pl-inline-select" id="planTierTrigger" disabled={busy} aria-label="选择执行模型档位">
+            <button type="button" className={PL_INLINE_SELECT_CLASS} id="planTierTrigger" disabled={busy} aria-label="选择执行模型档位">
               <span>{selectedTier.label} · {selectedTier.modelName}</span>
               <ChevronDown size={13} aria-hidden="true" />
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content className="pl-float-menu pl-tier-menu" side="top" align="start" sideOffset={6} collisionPadding={10}>
-              {tiers.map((tier, idx) => <button key={`${tier.role}-${tier.modelId}`} type="button" className="pl-menu-item"
+            <Popover.Content className={PL_TIER_MENU_CLASS} side="top" align="start" sideOffset={6} collisionPadding={10}>
+              {tiers.map((tier, idx) => <button key={`${tier.role}-${tier.modelId}`} type="button" className={PL_MENU_ITEM_CLASS}
                 data-selected={idx === tierIndex || undefined}
                 onClick={() => {
                   setTierIndex(idx);
                   if (strategy === 'keep' && tier.keepDisabledReason) setStrategy('compact');
                   setTierOpen(false);
                 }}>
-                <span className="pl-menu-row">
+                <span className={PL_MENU_ROW_CLASS}>
                   <strong>{tier.label} · {tier.modelName}</strong>
                   {idx === tierIndex && <Check size={13} aria-hidden="true" />}
                 </span>
@@ -105,42 +113,42 @@ export function PlanFooter({ review, edited, busy, onSave, onResolve }: PlanFoot
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
-      </div> : <span className="pl-tier-spacer" />}
-      <button type="button" className="pl-ghost-action" id="planSaveBtn" disabled={busy} onClick={onSave}
+      </div> : <span className={PL_TIER_SPACER_CLASS} />}
+      <button type="button" className={PL_GHOST_ACTION_CLASS} id="planSaveBtn" disabled={busy} onClick={onSave}
         title="导出计划为本地文件（不关闭审阅）">
         <Download size={13} aria-hidden="true" />
         <span>另存</span>
       </button>
     </div>
 
-    <div className="pl-footer-actions">
-      <button type="button" className="pl-btn-soft" id="planRefineBtn" disabled={busy}
+    <div className={PL_FOOTER_ACTIONS_CLASS}>
+      <button type="button" className={PL_BTN_SOFT_CLASS} id="planRefineBtn" disabled={busy}
         aria-expanded={refineOpen} onClick={() => setRefineOpen(open => !open)}>批注打回</button>
-      <div className="pl-split-cta">
-        <button type="button" className="pl-cta-main" id="planExecuteBtn" disabled={busy}
+      <div className={PL_SPLIT_CTA_CLASS}>
+        <button type="button" className={PL_CTA_MAIN_CLASS} id="planExecuteBtn" disabled={busy}
           data-plan-strategy={effectiveStrategy}
           onClick={() => onResolve(effectiveStrategy, { ...(multiTier ? { tierIndex } : {}) })}>
           {activeStrategy.label}
         </button>
         <Popover.Root open={strategyOpen} onOpenChange={setStrategyOpen}>
           <Popover.Trigger asChild>
-            <button type="button" className="pl-cta-caret" id="planStrategyTrigger" disabled={busy}
+            <button type="button" className={PL_CTA_CARET_CLASS} id="planStrategyTrigger" disabled={busy}
               aria-label="选择执行上下文策略">
               <ChevronDown size={13} aria-hidden="true" />
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content className="pl-float-menu pl-strategy-menu" side="top" align="end" sideOffset={8} collisionPadding={10}>
+            <Popover.Content className={PL_STRATEGY_MENU_CLASS} side="top" align="end" sideOffset={8} collisionPadding={10}>
               {STRATEGIES.map(item => {
                 const disabled = item.id === 'keep' && Boolean(keepDisabledReason);
                 const detail = disabled ? keepDisabledReason : (item.id === 'keep' && keepUsage ? `${item.desc}（${keepUsage}）` : item.desc);
-                return <button key={item.id} type="button" className="pl-menu-item" disabled={disabled}
+                return <button key={item.id} type="button" className={PL_MENU_ITEM_CLASS} disabled={disabled}
                   data-plan-choice={item.id} data-selected={item.id === effectiveStrategy || undefined}
                   onClick={() => {
                     setStrategy(item.id);
                     setStrategyOpen(false);
                   }}>
-                  <span className="pl-menu-row">
+                  <span className={PL_MENU_ROW_CLASS}>
                     <strong>{item.label}</strong>
                     {item.id === effectiveStrategy && <Check size={13} aria-hidden="true" />}
                   </span>

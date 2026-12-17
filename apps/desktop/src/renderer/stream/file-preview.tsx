@@ -13,7 +13,29 @@ import { legacyReadText, withDirectorySlash } from './read-target';
 import { SaveImage } from './generated-image';
 import { forgetPreviewOrigin, hasPreviewOrigin, restorePreviewFocus } from './preview-origin';
 import { readRangeHint, snapshotDiff } from './tool-data';
-import './read-preview.css';
+import { cn } from '../lib/cn';
+import {
+  PV_ACTIONS_CLASS,
+  PV_ADD_CLASS,
+  PV_BROWSER_CLASS,
+  PV_HEAD_CLASS,
+  PV_ICON_BTN_CLASS,
+  PV_JUMP_DIFF_CLASS,
+  PV_JUMP_ITEM_CLASS,
+  PV_JUMPS_CLASS,
+  PV_MODE_BTN_CLASS,
+  PV_MODE_GROUP_CLASS,
+  PV_MODES_CLASS,
+  PV_OVERLAY_CLASS,
+  PV_PANEL_CLASS,
+  PV_PATH_CLASS,
+  PV_RANGE_NOTE_CLASS,
+  PV_READ_FACTS_CLASS,
+  PV_READ_MODES_CLASS,
+  PV_REMOVE_CLASS,
+  PV_RESIZE_CLASS,
+  PV_STATS_CLASS,
+} from './preview.styles';
 
 const compactWidth = 800;
 const minPane = 380;
@@ -31,7 +53,7 @@ function PreviewAction({ label, action, children, pressed, hidden, onClick }: {
   /** 操作回调。 */ onClick(): void;
 }) {
   return !hidden && <Tooltip text={label} shortcut={action === 'close' ? 'Esc' : undefined}>
-    <button type="button" className={`tool-icon pv-${action}`} data-action={action}
+    <button type="button" className={cn(PV_ICON_BTN_CLASS, `pv-${action}`)} data-action={action}
       aria-label={label} aria-pressed={pressed} onClick={onClick}>{children}</button>
   </Tooltip>;
 }
@@ -160,7 +182,7 @@ function Pane({ current, cover }: {
   });
 
   return <>
-    {!overlay && size > 0 && <div className="pv-resize" role="separator" tabIndex={0} aria-label="调整预览宽度"
+    {!overlay && size > 0 && <div className={PV_RESIZE_CLASS} role="separator" tabIndex={0} aria-label="调整预览宽度"
       aria-orientation="vertical" aria-valuemin={minPane} aria-valuemax={size - minPane} aria-valuenow={width}
       aria-valuetext={`${width} 像素`} title="拖动调整宽度，双击还原"
       onDoubleClick={() => setWidth(undefined)}
@@ -182,58 +204,58 @@ function Pane({ current, cover }: {
         event.preventDefault();
         setWidth(next[event.key as keyof typeof next]);
       }} />}
-    <aside ref={panel} className={`pv-panel desktop-file-preview${overlay ? ' is-overlay' : ''}`}
+    <aside ref={panel} className={cn(PV_PANEL_CLASS, overlay && PV_OVERLAY_CLASS)}
       style={{ width: overlay ? '100%' : size ? width : '49%' }} aria-label="文件预览" tabIndex={-1}>
-      <div className="pv-head">
-        <div className="pv-path" data-language={language} title={path} aria-label={path}>
+      <div className={PV_HEAD_CLASS}>
+        <div className={PV_PATH_CLASS} data-language={language} title={path} aria-label={path}>
           {directory && <Directory directory={directory} chatId={chatId} />}
           {folder ? <Folder size={15} aria-hidden="true" /> : <FileMark language={language} />}<strong>{name}</strong>
         </div>
-        <div className="pv-actions">
+        <div className={PV_ACTIONS_CLASS}>
           {showTextControls && <>
             <PreviewAction label="自动换行" action="wrap" pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={15} /></PreviewAction>
             <CopyButton label={diff ? '复制差异' : result ? '复制读取结果' : '复制文件内容'}
-              text={() => result ? text : previewText(snapshot, diff)} className="tool-icon" kind="preview" />
+              text={() => result ? text : previewText(snapshot, diff)} className={PV_ICON_BTN_CLASS} kind="preview" />
           </>}
-          {local && file && <CopyButton label="复制文件路径" text={() => path} className="tool-icon" kind="path" />}
+          {local && file && <CopyButton label="复制文件路径" text={() => path} className={PV_ICON_BTN_CLASS} kind="path" />}
           {snapshot?.generatedSrc && snapshot.image && <SaveImage reference={snapshot.image.ref} />}
           <PreviewAction label={expanded ? '恢复分栏' : '展开预览'} action="expand" hidden={compact || cover}
             pressed={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</PreviewAction>
           <PreviewAction label="关闭预览" action="close" onClick={close}><X size={15} /></PreviewAction>
         </div>
       </div>
-      <div className={`pv-modes${read || hint || ranges?.length ? ' pv-read-modes' : ''}`}>
+      <div className={cn(PV_MODES_CLASS, Boolean(read || hint || ranges?.length) && PV_READ_MODES_CLASS)}>
         {change || html ? <>
-          <div role="group" aria-label="预览内容">
-            {html && <button type="button" data-mode="web" aria-pressed={!!web} onClick={() => selectMode('web')}>网页</button>}
-            <button type="button" data-mode="file" aria-pressed={!diff && !web} onClick={() => selectMode('file')}>{html ? '源码' : '文件'}</button>
-            {change && <button type="button" data-mode="diff" aria-pressed={diff} onClick={() => selectMode('diff')}>差异</button>}
+          <div className={PV_MODE_GROUP_CLASS} role="group" aria-label="预览内容">
+            {html && <button type="button" className={PV_MODE_BTN_CLASS} data-mode="web" aria-pressed={!!web} onClick={() => selectMode('web')}>网页</button>}
+            <button type="button" className={PV_MODE_BTN_CLASS} data-mode="file" aria-pressed={!diff && !web} onClick={() => selectMode('file')}>{html ? '源码' : '文件'}</button>
+            {change && <button type="button" className={PV_MODE_BTN_CLASS} data-mode="diff" aria-pressed={diff} onClick={() => selectMode('diff')}>差异</button>}
           </div>
-          {change && <div className="pv-stats" aria-label={`新增 ${change.added} 行，删除 ${change.removed} 行`}>
-            <span className="tool-add">+{change.added}</span><span className="tool-remove">-{change.removed}</span>
+          {change && <div className={PV_STATS_CLASS} aria-label={`新增 ${change.added} 行，删除 ${change.removed} 行`}>
+            <span className={PV_ADD_CLASS}>+{change.added}</span><span className={PV_REMOVE_CLASS}>-{change.removed}</span>
           </div>}
         </> : <span>{local ? '本地文件' : snapshot?.failed ? '读取失败' : ranges?.length ? '读取范围'
           : read?.result === 'directory' ? '目录清单' : read?.result === 'answer' ? '问答结果'
           : snapshot?.image ? '图片快照' : result ? '读取结果' : '文件快照'}</span>}
-        {hint && <span className="pv-range-note">{hint}</span>}
-        {!web && !diff && !!ranges?.length && <div className="pv-jumps" role="group" aria-label="定位到读取范围">
+        {hint && <span className={PV_RANGE_NOTE_CLASS}>{hint}</span>}
+        {!web && !diff && !!ranges?.length && <div className={PV_JUMPS_CLASS} role="group" aria-label="定位到读取范围">
           {ranges.map(({ start, end }, index) => {
             const label = `第 ${start}${end === start ? '' : `–${end}`} 行`;
-            return <button key={index} type="button" className="pv-jump" onClick={() => setJump({ source, line: start })}
+            return <button key={index} type="button" className={PV_JUMP_ITEM_CLASS} onClick={() => setJump({ source, line: start })}
               aria-label={`定位到${label}`}><LocateFixed size={14} aria-hidden="true" />{label}</button>;
           })}
         </div>}
-        {diff && change && (change.added > 0 || change.removed > 0) && <button type="button" className="pv-jump"
+        {diff && change && (change.added > 0 || change.removed > 0) && <button type="button" className={PV_JUMP_DIFF_CLASS}
           onClick={() => setJump({ source })} title="定位到本次变更">
           <LocateFixed size={14} aria-hidden="true" />定位到变更
         </button>}
         {diskTarget && !diff && <Tooltip text={local ? '在浏览器中打开' : '在浏览器中打开当前磁盘文件'}>
-          <button type="button" className="pv-browser" aria-label="在浏览器中打开"
+          <button type="button" className={PV_BROWSER_CLASS} aria-label="在浏览器中打开"
             onClick={() => void client.workspace.openInBrowser(diskTarget).catch(() => message.error('无法打开文件，请检查文件路径和默认浏览器'))}>
             <ExternalLink size={14} />{(local || html) && !change && !ranges?.length && <span>在浏览器中打开</span>}
           </button>
         </Tooltip>}
-        {(read?.selector || read?.conflicts !== undefined) && <div className="pv-read-facts">
+        {(read?.selector || read?.conflicts !== undefined) && <div className={PV_READ_FACTS_CLASS}>
           {read.selector && <span>请求选择器：<code>{read.selector}</code></span>}
           {read.conflicts !== undefined && <span>{read.conflicts ? `本次发现 ${read.conflicts} 处合并冲突` : '本次未发现合并冲突'}</span>}
         </div>}
