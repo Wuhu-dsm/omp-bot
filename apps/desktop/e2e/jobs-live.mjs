@@ -354,7 +354,7 @@ try {
     jobs.some(row => row.fail === 1 && row.pass === 0 && row.read === 1) && jobs.at(-1).fail === 1 &&
     jobs.at(-1).pass === 1 && jobs.at(-1).read === 1 && proof.requests.filter(row => row.other === 1).length === 1 &&
     proof.requests.every(row => row.expectedModel && (row.kind === 'session' ?
-      row.http === 200 && row.job + row.other === 1 && row.tools.bash && row.tools.read && row.tools.wait && !row.tools.task &&
+      row.http === 200 && row.job + row.other === 1 && row.tools.bash && row.tools.read && row.tools.wait && row.tools.task &&
       (!row.other || !(row.fail || row.pass || row.read)) : !(row.job || row.other || row.fail || row.pass || row.read))),
   '真实模型请求数、工具声明或结果归属异常（见脱敏回环请求记录）');
   const counts = await Promise.all([launches('fail'), launches('pass')]);

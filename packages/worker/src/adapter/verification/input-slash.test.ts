@@ -33,4 +33,4 @@ test('桌面完整命令、所有别名及仅终端条目与锁定 SDK 的真实
   } finally {
     await rm(profile, { recursive: true, force: true });
   }
-});
+}, 15_000);

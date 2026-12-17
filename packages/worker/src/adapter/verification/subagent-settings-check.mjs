@@ -1,6 +1,6 @@
 /** 以两个隔离配置层与多个 Bun 进程验收原生设置写入、回读和重启。 */
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { verifyColdSettings } from './subagent-settings-cold.mjs';
@@ -239,7 +239,7 @@ async function child(phase, root) {
 }
 
 async function verify() {
-  const root = await mkdtemp(join(tmpdir(), 'omp-subagent-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'omp-subagent-')));
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       /^(systemroot|windir|comspec|pathext|systemdrive|processor_architecture|number_of_processors)$/i.test(key)));

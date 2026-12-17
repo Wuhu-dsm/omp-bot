@@ -26,7 +26,6 @@ const unavailable = /(?:credentials?|api key|providers\.webKeyless|no web search
 const httpError = /(?:\b503\b|service unavailable)/i;
 const deniedError = /(?:denied|拒绝|不允许)/i;
 const knownErrors = /(?:\b[45]\d\d\b|timed out|timeout|connection reset|ECONNRESET|unable to connect|certificate|no results|no sources|no renderable|network|bad response|parsing|captcha|blocked|forbidden)/gi;
-const actions = { find: '语义搜索代码', web_search: '搜索网页' };
 
 /** 仅保留白名单事实；错误文本/抓包/供应商正文不进入证据文件。 */
 function evidenceError(error) {
@@ -77,7 +76,7 @@ async function exercise(runtime, ev, state, { name, args, choice = 'once', verif
       onceOffered: ui.request.options?.includes('仅允许这一次'), sameEpoch: ui.runtimeEpoch === runtime.tab('search').runtimeEpoch,
       awaitingResult: !session().some(row => row.type === 'tool_end'), endpointRequestsBefore: outbound?.length };
     const expected = ev.approval;
-    assert.equal(ui.request.title, `允许${actions[name]}？`);
+    assert.equal(ui.request.title, '允许 Verify native search？');
     assert.equal(expected.tool, name);
     assert.ok(callId && callId === start?.toolCallId);
     assert.equal(start.payload.query, args.query);

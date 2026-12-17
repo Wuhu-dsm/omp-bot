@@ -89,8 +89,12 @@ async function command(name, args, longSocket = false) {
       const log = `${stdout}\n${stderr}`;
       if (code !== 0) {
         // 公开作业只输出定位信息，不打印模型载荷、环境或会话内容。
-        if (process.env.GITHUB_ACTIONS) console.error([...new Set(log.match(/[\w.-]+\.(?:mjs|tsx?|js):\d+(?::\d+)?/g))].slice(0, 10));
-        else console.error(log.slice(-4000));
+        if (process.env.GITHUB_ACTIONS) {
+          const locs = [...new Set(log.match(/[\w.-]+\.(?:mjs|tsx?|js):\d+(?::\d+)?/g))].slice(0, 10);
+          const fails = (name === 'test' || name === 'upgrade-tests')
+            ? log.split(/\r?\n/).filter(l => /^\(fail\)|^error:|\b\d+ (?:pass|fail|skip)\b/.test(l.trim())).slice(0, 20) : [];
+          console.error(locs, fails);
+        } else console.error(log.slice(-4000));
         throw new Error(`${name} 失败（退出码 ${code}）`);
       }
       if (name === 'test' || name === 'upgrade-tests') {

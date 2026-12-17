@@ -169,7 +169,8 @@ export async function readFrames(win, provider) {
 /** 仅在主进程内保存可还原的剪贴板快照；文件和未知格式不写入、不计为通过。 */
 export async function withClipboardRestore(app, samples, run) {
   const handle = await app.evaluateHandle(async ({ clipboard, ClipboardItem }, list) => {
-    const items = await clipboard.read();
+    // 空剪贴板在 Electron 中可能返回不含任何类型的占位项，先过滤后再检查可还原性。
+    const items = (await clipboard.read()).filter(item => item.types.length > 0);
     // 只处理空剪贴板或纯文本，保留 Chromium 选区复制附带的来源标记。
     const restorableTypes = new Set(['text/plain',
       'electron application/osclipboard;format="Chromium internal source URL"',

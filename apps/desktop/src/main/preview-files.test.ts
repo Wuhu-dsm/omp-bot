@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -68,7 +68,7 @@ test('批量识别只返回本会话的真实文件，技术名不设黑名单�
 });
 
 test('受支持的只读协议文件按会话根解析并隔离，缺失、越界和非协议均不升级', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'omp-protocol-files-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'omp-protocol-files-')));
   try {
     const cwd = join(root, 'ws');
     const agentDir = join(root, 'agent');

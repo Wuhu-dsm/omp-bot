@@ -133,7 +133,7 @@ async function verifyTool(events, step, turn, state) {
   } else {
     const file = step.read ?? step.write.file;
     if (step.write) state.files[file] = start.payload.content;
-    check(payload.snapshot?.path === join(state.workspace, file) && payload.snapshot.text === state.files[file], '工具快照与临时文件不符');
+    check(resolve(payload.snapshot?.path ?? '') === join(state.workspace, file) && payload.snapshot.text === state.files[file], '工具快照与临时文件不符');
     await turn.locator('.dk-result summary').filter({ hasText: /已允许本次操作|仅允许这一次/ }).waitFor();
   }
 }

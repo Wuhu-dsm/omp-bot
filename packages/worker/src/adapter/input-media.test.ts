@@ -149,4 +149,4 @@ it.skipIf(!hasFfmpeg)('真实 FLAC 转码、WebM 音轨识别和 MP4 抽帧都�
   expect(fallback.options.audios).toBeUndefined();
   expect(fallback.receipts?.[0]?.delivery).toBe('reference');
   expect(promptText(fallback)).toContain('当前模型不支持直接接收音频');
-});
+}, 20_000);

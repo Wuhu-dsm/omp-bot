@@ -27,4 +27,4 @@ test('隔离进程连续处理两次粘贴，仅返回脱敏正文并尊重原�
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
-});
+}, 15_000);

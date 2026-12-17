@@ -11,8 +11,10 @@ const desktop = resolve(import.meta.dirname, '..');
 
 /** 子进程只继承系统运行所需的变量；离线端点来自夹具配置或显式传入的回环授权地址。 */
 export async function desktopEnvironment(root, kimiOAuthHost) {
+  const live = process.argv.includes('--live');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    /^(systemroot|windir|comspec|pathext|systemdrive|programfiles(?:\(x86\))?|programw6432|lang|lc_all|lc_ctype)$/i.test(key)));
+    /^(systemroot|windir|comspec|pathext|systemdrive|programfiles(?:\(x86\))?|programw6432|lang|lc_all|lc_ctype)$/i.test(key)
+    || (live && /^(?:https?|all|no)_proxy$/i.test(key))));
   const dirs = { HOME: 'home', USERPROFILE: 'home', APPDATA: 'appdata', LOCALAPPDATA: 'localappdata',
     XDG_CONFIG_HOME: 'xdg-config', XDG_CACHE_HOME: 'xdg-cache', XDG_DATA_HOME: 'xdg-data', XDG_STATE_HOME: 'xdg-state',
     XDG_RUNTIME_DIR: 'runtime', BUN_INSTALL_CACHE_DIR: 'bun-cache', PI_CODING_AGENT_DIR: 'agent', PI_NATIVES_DIR: 'natives',

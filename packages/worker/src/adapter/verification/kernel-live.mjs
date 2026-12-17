@@ -115,9 +115,17 @@ async function relay() {
     process.exitCode = 1;
   } finally {
     await server?.stop(true);
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await Bun.write(output, JSON.stringify(proof, null, 2));
     console.log({ realModel: proof.passed, requests: proof.requests.length, failure: proof.failure });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rm(root, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (process.platform !== 'win32' || !/^(?:EPERM|EBUSY|ENOTEMPTY)$/.test(error?.code) || attempt >= 15) throw error;
+        await Bun.sleep(400);
+      }
+    }
   }
 }
 
