@@ -1,58 +1,40 @@
-/** 桌面端像素背景场景注册表与设置卡片静态缩略预览渲染器。 */
+/** 桌面端原生 Retina 高清 PixiJS v8 场景注册表与设置卡片缩略图桥接。 */
 import type { BackgroundTheme } from '../../../shared/desktop';
-import { createGameboyScene } from './scene-gameboy';
-import { createHyruleScene } from './scene-hyrule';
-import { createKingdomScene } from './scene-kingdom';
-import { createViceScene } from './scene-vice';
-import type { PixelRenderState, PixelScene } from './types';
+import { PixiHdStageHost, type HdSceneFactory } from './pixi-stage';
+import { createGameboyHdScene } from './scene-gameboy-hd';
+import { createHyruleHdScene } from './scene-hyrule-hd';
+import { createKingdomHdScene } from './scene-kingdom-hd';
+import { createViceHdScene } from './scene-vice-hd';
 
-export { BACKGROUND_THEMES, type BackgroundThemeInfo, type PixelScene } from './types';
-export { PixelStageHost } from './core';
-export { PixiPixelStageHost } from './pixi-stage';
+export { BACKGROUND_THEMES, type BackgroundThemeInfo } from './types';
+export { PixiHdStageHost } from './pixi-stage';
 
-/** 已注册的全部正式桌面端像素背景工厂。 */
-export const PIXEL_SCENE_FACTORIES: Record<BackgroundTheme, () => PixelScene> = {
-  vice: createViceScene,
-  kingdom: createKingdomScene,
-  hyrule: createHyruleScene,
-  gameboy: createGameboyScene,
+/** 已注册的全部正式桌面端原生高清 PixiJS v8 场景工厂。 */
+export const PIXI_HD_SCENE_FACTORIES: Record<BackgroundTheme, HdSceneFactory> = {
+  vice: createViceHdScene,
+  kingdom: createKingdomHdScene,
+  hyrule: createHyruleHdScene,
+  gameboy: createGameboyHdScene,
 };
 
+let activeHost: PixiHdStageHost | null = null;
+
+/** 绑定当前窗口唯一的 PixiJS v8 宿主实例，供设置卡片复用 GPU 提取高清缩略图。 */
+export function registerActivePixiHost(host: PixiHdStageHost | null): void {
+  activeHost = host;
+}
+
 /**
- * 为设置面板预览卡片一次性绘制某主题的真实像素缩略图（随深浅主题实时重绘，零外部图资产）。
+ * 为设置面板预览卡片渲染与桌面主舞台完全一致的高清缩略图（零额外 WebGL 上下文）。
  */
 export function renderBackgroundPreview(
   canvas: HTMLCanvasElement,
   themeId: BackgroundTheme,
   theme: 'dark' | 'light',
 ): void {
-  const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) return;
-  const bw = 240;
-  const bh = 136;
-  canvas.width = bw;
-  canvas.height = bh;
-  ctx.imageSmoothingEnabled = false;
-
-  const scene = PIXEL_SCENE_FACTORIES[themeId]();
-  const state: PixelRenderState = {
-    w: bw,
-    h: bh,
-    time: 1.8,
-    mode: 'hero',
-    runState: 'idle',
-    theme,
-    isLight: theme === 'light',
-    bloom: 1.0,
-    pointer: { nx: 0.66, ny: 0.44, sx: 0.66, sy: 0.44, x: bw * 0.66, y: bh * 0.44, active: false, down: false },
-    pixelSize: 2,
-  };
-
-  scene.resize(bw, bh, state);
-  // 推进数帧让海鸥、跑车、云朵、小冒险家和萤火虫落位到最具代表性的构图瞬间
-  for (let i = 0; i < 12; i++) {
-    state.time += 0.05;
-    scene.update(0.05, state);
-  }
-  scene.render(ctx, state);
+  if (activeHost?.renderPreview(canvas, themeId, theme)) return;
+  // 若恰逢首帧异步初始化瞬间打开设置，延后一帧重试提取。
+  window.requestAnimationFrame(() => {
+    activeHost?.renderPreview(canvas, themeId, theme);
+  });
 }

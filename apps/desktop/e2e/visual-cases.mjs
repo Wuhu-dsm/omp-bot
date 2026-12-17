@@ -49,7 +49,7 @@ export async function visualCases({ product: p, prototype: r, visit, matrix, cap
     await r.locator('#welcomeInput').waitFor();
     await p.locator('#welcomeInput').waitFor();
     for (const page of [r, p]) {
-      await page.waitForFunction(() => window.OmpParticles && Boolean(document.querySelector('#welcomeHero')));
+      await page.waitForFunction(() => window.OmpParticles && document.querySelector('#piHeroCanvas')?.width > 0);
       assert.ok(await page.locator('#welcomeInput').isEditable());
     }
     await capture('01-titlebar');

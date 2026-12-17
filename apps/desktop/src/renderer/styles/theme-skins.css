@@ -27,7 +27,7 @@ html[data-bg="vice"][data-theme="dark"] {
   --status-idle: #a78bfa;
   --theme-veil-0: rgb(14 8 26 / 46%);
   --theme-veil-1: rgb(14 8 26 / 20%);
-  --theme-term-bg: rgb(14 8 26 / 80%);
+  --theme-term-bg: rgb(14 8 26 / 58%);
 }
 
 html[data-bg="vice"][data-theme="light"] {
@@ -54,7 +54,7 @@ html[data-bg="vice"][data-theme="light"] {
   --status-active-halo: rgb(0 163 180 / 24%);
   --theme-veil-0: rgb(255 248 246 / 74%);
   --theme-veil-1: rgb(255 248 246 / 38%);
-  --theme-term-bg: rgb(252 243 240 / 82%);
+  --theme-term-bg: rgb(252 243 240 / 64%);
 }
 
 /* ================= 2. 任天堂《星耀蘑菇王国》 ================= */
@@ -84,7 +84,7 @@ html[data-bg="kingdom"][data-theme="dark"] {
   --status-idle: #7ca7f5;
   --theme-veil-0: rgb(9 14 31 / 46%);
   --theme-veil-1: rgb(9 14 31 / 20%);
-  --theme-term-bg: rgb(10 16 36 / 80%);
+  --theme-term-bg: rgb(10 16 36 / 58%);
 }
 
 html[data-bg="kingdom"][data-theme="light"] {
@@ -111,7 +111,7 @@ html[data-bg="kingdom"][data-theme="light"] {
   --status-active-halo: rgb(37 99 235 / 22%);
   --theme-veil-0: rgb(246 250 255 / 74%);
   --theme-veil-1: rgb(246 250 255 / 38%);
-  --theme-term-bg: rgb(238 246 255 / 82%);
+  --theme-term-bg: rgb(238 246 255 / 64%);
 }
 
 /* ================= 3. 任天堂《海拉鲁静夜》 ================= */
@@ -141,7 +141,7 @@ html[data-bg="hyrule"][data-theme="dark"] {
   --status-idle: #5eead4;
   --theme-veil-0: rgb(7 17 21 / 46%);
   --theme-veil-1: rgb(7 17 21 / 20%);
-  --theme-term-bg: rgb(8 19 24 / 80%);
+  --theme-term-bg: rgb(8 19 24 / 58%);
 }
 
 html[data-bg="hyrule"][data-theme="light"] {
@@ -168,7 +168,7 @@ html[data-bg="hyrule"][data-theme="light"] {
   --status-active-halo: rgb(8 145 178 / 22%);
   --theme-veil-0: rgb(243 249 245 / 74%);
   --theme-veil-1: rgb(243 249 245 / 36%);
-  --theme-term-bg: rgb(236 246 240 / 82%);
+  --theme-term-bg: rgb(236 246 240 / 64%);
 }
 
 /* ================= 4. 任天堂《掌机星海》（暗夜背光 / 初代 DMG-01 液晶） ================= */
@@ -198,7 +198,7 @@ html[data-bg="gameboy"][data-theme="dark"] {
   --status-idle: #6ee7b7;
   --theme-veil-0: rgb(5 15 9 / 48%);
   --theme-veil-1: rgb(5 15 9 / 22%);
-  --theme-term-bg: rgb(6 18 11 / 82%);
+  --theme-term-bg: rgb(6 18 11 / 60%);
 }
 
 html[data-bg="gameboy"][data-theme="light"] {
@@ -226,7 +226,7 @@ html[data-bg="gameboy"][data-theme="light"] {
   --status-idle: #4d7a53;
   --theme-veil-0: rgb(235 242 220 / 74%);
   --theme-veil-1: rgb(235 242 220 / 36%);
-  --theme-term-bg: rgb(228 238 211 / 84%);
+  --theme-term-bg: rgb(228 238 211 / 66%);
 }
 
 /* ================= 5. 全窗半透染色毛玻璃联动（左栏 / 顶栏 / 底栏 / 右侧抽屉 / 终端） ================= */
@@ -241,18 +241,30 @@ html[data-bg] {
 }
 
 html[data-bg] .m2-titlebar {
-  background: color-mix(in srgb, var(--surface-chrome) 78%, transparent);
-  backdrop-filter: blur(20px) saturate(135%);
+  background: color-mix(in srgb, var(--surface-chrome) 52%, transparent);
+  backdrop-filter: blur(8px) saturate(126%);
 }
 
 html[data-bg] .m2-sidebar {
-  background: color-mix(in srgb, var(--surface-chrome) 78%, transparent);
-  backdrop-filter: blur(22px) saturate(136%);
+  background: color-mix(in srgb, var(--surface-chrome) 46%, transparent);
+  backdrop-filter: blur(7px) saturate(126%);
+}
+
+html[data-bg][data-theme="light"] .m2-sidebar {
+  background: color-mix(in srgb, var(--surface-chrome) 54%, transparent);
+}
+
+html[data-bg][data-theme="dark"] .m2-sidebar :is(.m2-sec-label, .m2-proj-head, .m2-session-title, .m2-session-time, .m2-sidebar-footer button) {
+  text-shadow: 0 1px 4px rgb(4 4 10 / 82%);
+}
+
+html[data-bg][data-theme="light"] .m2-sidebar :is(.m2-sec-label, .m2-proj-head, .m2-session-title, .m2-session-time, .m2-sidebar-footer button) {
+  text-shadow: 0 0 3px rgb(255 255 255 / 92%), 0 1px 6px rgb(255 255 255 / 85%);
 }
 
 html[data-bg] .m2-statusbar {
-  background: color-mix(in srgb, var(--surface-chrome) 82%, transparent);
-  backdrop-filter: blur(18px) saturate(130%);
+  background: color-mix(in srgb, var(--surface-chrome) 56%, transparent);
+  backdrop-filter: blur(8px) saturate(124%);
 }
 
 html[data-bg] .top-prism-beam {
@@ -260,49 +272,81 @@ html[data-bg] .top-prism-beam {
   box-shadow: var(--prism-glow);
 }
 
-/* 右侧概览、审阅、子代理、计划与终端抽屉全部联动主题毛玻璃底色与边框 */
+/* 右侧概览、审阅、子代理、计划与终端抽屉使用同款轻磨砂透光玻璃，清晰延续右侧场景地标 */
 html[data-bg] .sa-workspace {
-  --sa-panel: color-mix(in srgb, var(--surface-chrome) 84%, transparent);
+  --sa-panel: color-mix(in srgb, var(--surface-chrome) 58%, transparent);
   --sa-line: var(--border-hairline);
   --sa-link: var(--status-active);
 }
 
 html[data-bg] :is(.sa-drawer, .rv-drawer, .plan-drawer) {
-  background: color-mix(in srgb, var(--surface-chrome) 84%, transparent);
-  backdrop-filter: blur(22px) saturate(132%);
+  background: color-mix(in srgb, var(--surface-chrome) 58%, transparent);
+  backdrop-filter: blur(9px) saturate(126%);
 }
 
 html[data-bg] .overview {
   --overview-border: var(--border-control);
-  --overview-surface: color-mix(in srgb, var(--surface-popover) 82%, transparent);
-  backdrop-filter: blur(20px) saturate(132%);
+  --overview-surface: color-mix(in srgb, var(--surface-popover) 68%, transparent);
+  backdrop-filter: blur(10px) saturate(126%);
 }
 
-html[data-bg] .term-drawer {
+:root[data-bg][data-theme] .term-drawer {
   --term-bg: var(--theme-term-bg, var(--surface-chrome));
-  --term-bar-bg: color-mix(in srgb, var(--surface-chrome) 86%, transparent);
-  --term-sub-bg: color-mix(in srgb, var(--surface-popover) 82%, transparent);
-  backdrop-filter: blur(22px) saturate(132%);
+  --term-bar-bg: color-mix(in srgb, var(--surface-chrome) 58%, transparent);
+  --term-sub-bg: color-mix(in srgb, var(--surface-popover) 52%, transparent);
+  backdrop-filter: blur(8px) saturate(126%);
 }
 
-html[data-bg] .term-drawer :is(.term-xterm-host, .term-xterm-host .xterm-viewport, .term-pane) {
+:root[data-bg][data-theme] .term-drawer :is(.term-xterm-host, .term-xterm-host .xterm-viewport, .term-pane) {
   background: transparent !important;
 }
 
-html[data-bg] .cp-wrap {
-  background: color-mix(in srgb, var(--surface-chrome) 80%, transparent);
-  border-color: var(--border-control);
-  backdrop-filter: blur(24px) saturate(136%);
+/* 欢迎页恢复原版 π 雕塑并将输入器紧贴其下居中偏上，既消除大空白又完整露出底部全景 */
+.m2-main .welcome-stage.welcome-centered {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 8px clamp(16px, 3.6cqw, 44px) clamp(110px, 23vh, 210px);
+}
+
+.welcome-center-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: var(--cp-width);
+  gap: 12px;
+}
+
+.welcome-centered .pi-sculpture-stage {
+  margin: 0;
+  padding-block: 0;
+}
+
+.welcome-centered .pi-hero-canvas {
+  width: min(316px, 72%, 34vh);
+}
+
+.welcome-centered .pi-sculpture-wordmark {
+  margin-top: -12px;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 55%);
+}
+
+html[data-theme="light"] .welcome-centered .pi-sculpture-wordmark {
+  text-shadow: 0 0 4px rgb(255 255 255 / 92%), 0 1px 8px rgb(255 255 255 / 88%);
 }
 
 html[data-bg] .cp-editor {
-  background: color-mix(in srgb, var(--surface-popover) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-popover) 80%, transparent);
+  backdrop-filter: blur(18px) saturate(132%);
 }
 
 html[data-bg] .settings-panel,
 html[data-bg] .search-panel {
-  background: color-mix(in srgb, var(--surface-popover) 92%, transparent);
-  backdrop-filter: blur(24px) saturate(132%);
+  background: color-mix(in srgb, var(--surface-popover) 88%, transparent);
+  backdrop-filter: blur(20px) saturate(128%);
 }
 
 html[data-bg] .desktop-chat .m2-chat-layout {
@@ -310,7 +354,7 @@ html[data-bg] .desktop-chat .m2-chat-layout {
 }
 
 html[data-bg="gameboy"][data-theme="light"] .desktop-chat :is(.stream-user, .user-message-editor) {
-  background: rgb(212 226 188 / 86%);
+  background: rgb(212 226 188 / 84%);
   border-color: rgb(25 60 32 / 18%);
 }
 

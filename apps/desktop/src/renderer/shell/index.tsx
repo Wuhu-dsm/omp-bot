@@ -1,7 +1,7 @@
 /** 桌面壳层负责导航、快捷键和舞台位置，不接管会话内容与弹窗。 */
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Backdrop } from '../effects';
+import { Backdrop, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
@@ -9,7 +9,6 @@ import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
 import { Statusbar } from './statusbar';
 import { Titlebar } from './titlebar';
-import { WelcomeStage } from './welcome-hero';
 import { WindowLayout } from './window-layout';
 import './shell.css';
 
@@ -124,7 +123,12 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
         addWorkspace={addWorkspace} settings={openSettings} go={goChat} />}>
       <main className="main-stage m2-main" id="mainStage" onPointerDown={dismissNarrowSidebar}>
         <div className="stage-body" id="stageBody">
-          {active ? children : <WelcomeStage>{children}</WelcomeStage>}
+          {active ? children : <div className="welcome-stage welcome-centered" id="welcomeStage">
+            <div className="welcome-center-stack">
+              <Sculpture />
+              <div className="cp-slot" id="draftSlot">{children}</div>
+            </div>
+          </div>}
         </div>
       </main>
     </WindowLayout>

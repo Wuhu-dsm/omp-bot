@@ -1,13 +1,13 @@
-/** 窗口级 PixiJS v8 HD-2D 像素动态背景（支持 GTA 6 与任天堂三套双主题），响应全窗空白区互动与运行态。 */
+/** 窗口级原生 Retina 高清 PixiJS v8 动态背景（4 套全窗全景双主题）与欢迎页流光 π 雕塑。 */
 import { useEffect, useRef } from 'react';
 import { DEFAULT_BACKGROUND_THEME } from '../../shared/desktop';
 import { useWorkbench } from '../store';
-import { PIXEL_SCENE_FACTORIES, PixiPixelStageHost } from './pixel-bg';
+import '../../../../../prototypes/s1-prototype/pi-sculpture.js';
+import { PIXI_HD_SCENE_FACTORIES, PixiHdStageHost, registerActivePixiHost } from './pixel-bg';
 
 const INTERACTIVE_SELECTOR = [
   'button', 'a', 'select', 'textarea', 'input', '[role="button"]', '[role="dialog"]',
   '.composer-wrap', '.cp-wrap', '.cp-slot', '.new-session-controls', '.shared-warn-bar',
-  '.welcome-hero-card', '.welcome-chips', '.welcome-scene-pill',
   '.overview-popover', '.overview', '.rv-drawer', '.sa-drawer', '.term-drawer', '.plan-drawer',
   '.playback-pill', '.pinned-card', '.card', '.turn-user', '.stream-user',
   '.thinking-box', '.tool-stream-card', '.assistant-prose', '.stream-prose', '.plan-doc-card',
@@ -15,17 +15,17 @@ const INTERACTIVE_SELECTOR = [
   '.goal-card', '.aborted-card', '.turn-diff-bar', '.settings-panel', '.search-panel',
 ].join(',');
 
-/** 仅允许在主舞台空白处响应指针互动，不抢占消息、卡片、欢迎控件与输入操作。 */
+/** 仅允许在主舞台空白处响应指针互动，不抢占消息、卡片与输入控件操作。 */
 function onBackdropBlank(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (!target.closest('.main-stage')) return false;
   return !target.closest(INTERACTIVE_SELECTOR);
 }
 
-/** 窗口级 PixiJS v8 HD-2D 像素动态背景：自动联动深浅主题、偏好选定主题与会话运行态。 */
+/** 窗口级原生高清 PixiJS v8 动态背景：贯穿左栏、主舞台与右侧抽屉。 */
 export function Backdrop() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const hostRef = useRef<PixiPixelStageHost | null>(null);
+  const hostRef = useRef<PixiHdStageHost | null>(null);
   const active = useWorkbench(s => s.active !== undefined);
   const theme = useWorkbench(s => s.prefs.theme);
   const background = useWorkbench(s => s.prefs.background ?? DEFAULT_BACKGROUND_THEME);
@@ -43,8 +43,9 @@ export function Backdrop() {
     if (!canvas) return;
     const initialPrefs = useWorkbench.getState().prefs;
     const initialBg = initialPrefs.background ?? DEFAULT_BACKGROUND_THEME;
-    const host = new PixiPixelStageHost(canvas, PIXEL_SCENE_FACTORIES, initialBg, initialPrefs.theme);
+    const host = new PixiHdStageHost(canvas, PIXI_HD_SCENE_FACTORIES, initialBg, initialPrefs.theme);
     hostRef.current = host;
+    registerActivePixiHost(host);
 
     window.OmpParticles = {
       get backend() { return host.backend; },
@@ -62,25 +63,18 @@ export function Backdrop() {
       const blank = onBackdropBlank(event.target);
       host.setPointer(event.clientX, event.clientY, blank);
     };
-    const onLeave = () => {
-      host.pointer.active = false;
-      host.setPointerDown(false);
-    };
+    const onLeave = () => host.clearPointer();
     const onDown = (event: PointerEvent) => {
       if (event.button !== 0 || !onBackdropBlank(event.target)) return;
       host.setPointer(event.clientX, event.clientY, true);
-      host.setPointerDown(true);
       host.impact(event.clientX / Math.max(1, window.innerWidth), event.clientY / Math.max(1, window.innerHeight));
     };
-    const onUp = () => host.setPointerDown(false);
 
     window.addEventListener('resize', onResize);
     document.addEventListener('visibilitychange', onVisibility);
     document.addEventListener('pointermove', onMove);
     document.documentElement.addEventListener('pointerleave', onLeave);
     document.addEventListener('pointerdown', onDown);
-    document.addEventListener('pointerup', onUp);
-    document.addEventListener('pointercancel', onUp);
 
     void host.start();
     return () => {
@@ -89,8 +83,7 @@ export function Backdrop() {
       document.removeEventListener('pointermove', onMove);
       document.documentElement.removeEventListener('pointerleave', onLeave);
       document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('pointerup', onUp);
-      document.removeEventListener('pointercancel', onUp);
+      registerActivePixiHost(null);
       host.dispose();
       hostRef.current = null;
       delete window.OmpParticles;
@@ -110,4 +103,17 @@ export function Backdrop() {
   }, [active, background, state, theme]);
 
   return <canvas ref={canvasRef} id="particleCanvas" className="global-particle-canvas pixel-bg-canvas" aria-hidden="true" />;
+}
+
+/** 欢迎页流光 π 雕塑：进入会话后立即卸载以零开销释放画布。 */
+export function Sculpture() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    window.OmpPiSculpture.mount(canvas.current!);
+    return () => window.OmpPiSculpture.unmount();
+  }, []);
+  return <div className="pi-sculpture-stage">
+    <canvas ref={canvas} id="piHeroCanvas" className="pi-hero-canvas" aria-label="omp-bot π 雕塑" />
+    <div className="pi-sculpture-wordmark">omp-bot</div>
+  </div>;
 }
