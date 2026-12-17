@@ -105,6 +105,7 @@ export function createHyruleHdScene(shared: HdSharedTextures): HdScene {
   container.addChild(skySprite, staticG, glowLayer, dynamicG);
 
   let skyTex: Texture | null = null;
+  let texTheme: 'dark' | 'light' | null = null;
   let w = 1280;
   let h = 800;
   let theme: 'dark' | 'light' = 'dark';
@@ -122,11 +123,16 @@ export function createHyruleHdScene(shared: HdSharedTextures): HdScene {
     const light = theme === 'light';
     const groundY = h * 0.84;
 
-    skyTex?.destroy(true);
-    skyTex = makeVerticalGradientTexture(light
-      ? [[0, '#5bb9e8'], [0.44, '#9ee0f4'], [0.78, '#d5f3ed'], [1, '#edf8f2']]
-      : [[0, '#040b14'], [0.38, '#0a1d2d'], [0.74, '#113344'], [1, '#194554']]);
-    skySprite.texture = skyTex;
+    if (texTheme !== nextTheme || !skyTex) {
+      const nextSky = makeVerticalGradientTexture(light
+        ? [[0, '#5bb9e8'], [0.44, '#9ee0f4'], [0.78, '#d5f3ed'], [1, '#edf8f2']]
+        : [[0, '#040b14'], [0.38, '#0a1d2d'], [0.74, '#113344'], [1, '#194554']]);
+      const oldSky = skyTex;
+      skyTex = nextSky;
+      skySprite.texture = nextSky;
+      oldSky?.destroy(true);
+      texTheme = nextTheme;
+    }
     skySprite.width = w;
     skySprite.height = h;
 

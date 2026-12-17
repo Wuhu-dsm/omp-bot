@@ -58,7 +58,11 @@ export function Backdrop() {
     };
 
     const onResize = () => host.resize();
-    const onVisibility = () => host.redraw();
+    const onWake = () => { if (!document.hidden) host.resize(); };
+    const onContextLost = (event: Event) => { event.preventDefault(); };
+    const onContextRestored = () => { host.recover(true); };
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : null;
+    resizeObserver?.observe(document.documentElement);
     const onMove = (event: PointerEvent) => {
       const blank = onBackdropBlank(event.target);
       host.setPointer(event.clientX, event.clientY, blank);
@@ -71,15 +75,24 @@ export function Backdrop() {
     };
 
     window.addEventListener('resize', onResize);
-    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onWake);
+    window.addEventListener('pageshow', onWake);
+    document.addEventListener('visibilitychange', onWake);
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
     document.addEventListener('pointermove', onMove);
     document.documentElement.addEventListener('pointerleave', onLeave);
     document.addEventListener('pointerdown', onDown);
 
     void host.start();
     return () => {
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', onResize);
-      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('pageshow', onWake);
+      document.removeEventListener('visibilitychange', onWake);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       document.removeEventListener('pointermove', onMove);
       document.documentElement.removeEventListener('pointerleave', onLeave);
       document.removeEventListener('pointerdown', onDown);

@@ -128,6 +128,7 @@ export function createViceHdScene(shared: HdSharedTextures): HdScene {
   container.addChild(skySprite, waterSprite, staticG, glowLayer, dynamicG, palmG);
   let skyTex: Texture | null = null;
   let waterTex: Texture | null = null;
+  let texTheme: 'dark' | 'light' | null = null;
   let w = 1280, h = 800, chaseTimer = 0, heliX = 0.35;
   let theme: 'dark' | 'light' = 'dark';
 
@@ -154,22 +155,29 @@ export function createViceHdScene(shared: HdSharedTextures): HdScene {
     const horizonY = h * 0.60;
     const roadY = h * 0.855;
 
-    skyTex?.destroy(true);
-    waterTex?.destroy(true);
-    skyTex = makeVerticalGradientTexture(light
-      ? [[0, '#3ca2f0'], [0.42, '#88d5fb'], [0.78, '#d4f2ff'], [1, '#ffe6d6']]
-      : [[0, '#070516'], [0.34, '#1c0c36'], [0.68, '#69195c'], [0.88, '#c93472'], [1, '#ff7d6b']]);
-    waterTex = makeVerticalGradientTexture(light
-      ? [[0, '#43bfd8'], [0.48, '#289ec2'], [1, '#1d7fa5']]
-      : [[0, '#3a154d'], [0.42, '#1d1038'], [1, '#0c0820']]);
-
-    skySprite.texture = skyTex;
+    // 垂直渐变纹理与分辨率无关，仅在深浅主题切换时重建且先换绑再释放旧纹理，杜绝缩放/最大化黑屏。
+    if (texTheme !== nextTheme || !skyTex || !waterTex) {
+      const nextSky = makeVerticalGradientTexture(light
+        ? [[0, '#3ca2f0'], [0.42, '#88d5fb'], [0.78, '#d4f2ff'], [1, '#ffe6d6']]
+        : [[0, '#070516'], [0.34, '#1c0c36'], [0.68, '#69195c'], [0.88, '#c93472'], [1, '#ff7d6b']]);
+      const nextWater = makeVerticalGradientTexture(light
+        ? [[0, '#43bfd8'], [0.48, '#289ec2'], [1, '#1d7fa5']]
+        : [[0, '#3a154d'], [0.42, '#1d1038'], [1, '#0c0820']]);
+      const oldSky = skyTex;
+      const oldWater = waterTex;
+      skyTex = nextSky;
+      waterTex = nextWater;
+      skySprite.texture = nextSky;
+      waterSprite.texture = nextWater;
+      oldSky?.destroy(true);
+      oldWater?.destroy(true);
+      texTheme = nextTheme;
+    }
     skySprite.x = 0;
     skySprite.y = 0;
     skySprite.width = w;
     skySprite.height = horizonY + 2;
 
-    waterSprite.texture = waterTex;
     waterSprite.x = 0;
     waterSprite.y = horizonY;
     waterSprite.width = w;

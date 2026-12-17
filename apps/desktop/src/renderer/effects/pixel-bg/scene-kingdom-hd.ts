@@ -100,6 +100,7 @@ export function createKingdomHdScene(shared: HdSharedTextures): HdScene {
   container.addChild(skySprite, glowLayer, staticG, dynamicG);
 
   let skyTex: Texture | null = null;
+  let texTheme: 'dark' | 'light' | null = null;
   let w = 1280;
   let h = 800;
   let theme: 'dark' | 'light' = 'dark';
@@ -135,11 +136,16 @@ export function createKingdomHdScene(shared: HdSharedTextures): HdScene {
     const light = theme === 'light';
     const groundY = h * 0.875;
 
-    skyTex?.destroy(true);
-    skyTex = makeVerticalGradientTexture(light
-      ? [[0, '#3ca8ff'], [0.46, '#84d0ff'], [0.82, '#c8edff'], [1, '#e8f8ff']]
-      : [[0, '#070b22'], [0.42, '#111e4a'], [0.78, '#1b356e'], [1, '#234682']]);
-    skySprite.texture = skyTex;
+    if (texTheme !== nextTheme || !skyTex) {
+      const nextSky = makeVerticalGradientTexture(light
+        ? [[0, '#3ca8ff'], [0.46, '#84d0ff'], [0.82, '#c8edff'], [1, '#e8f8ff']]
+        : [[0, '#070b22'], [0.42, '#111e4a'], [0.78, '#1b356e'], [1, '#234682']]);
+      const oldSky = skyTex;
+      skyTex = nextSky;
+      skySprite.texture = nextSky;
+      oldSky?.destroy(true);
+      texTheme = nextTheme;
+    }
     skySprite.width = w;
     skySprite.height = h;
 

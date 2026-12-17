@@ -132,12 +132,34 @@ export class PixiHdStageHost {
     if (forceRender) this.app.render();
   }
 
-  /** 窗口缩放时以原生 DPR 同步调整渲染器并重建矢量场景。 */
+  /** 窗口缩放时以原生 DPR 同步调整渲染器并重建矢量场景；最小化产生的极小尺寸直接忽略。 */
   resize(): void {
+    if (window.innerWidth < 16 || window.innerHeight < 16) return;
+    const prevW = this.width;
+    const prevH = this.height;
     this.measureViewport();
     if (!this.app || !this.scene) return;
-    this.app.renderer.resize(this.width, this.height);
-    this.scene.rebuild(this.width, this.height, this.theme);
+    if (this.width !== prevW || this.height !== prevH) {
+      this.app.renderer.resize(this.width, this.height);
+      this.scene.rebuild(this.width, this.height, this.theme);
+    }
+    this.redraw();
+  }
+
+  /** 从最小化、最大化动画或 WebGL 上下文恢复后强制同步尺寸并重绘一帧，防止黑屏。 */
+  recover(rebuildScene = false): void {
+    if (!this.ready || this.disposed || !this.app) return;
+    if (window.innerWidth >= 16 && window.innerHeight >= 16) {
+      this.measureViewport();
+      this.app.renderer.resize(this.width, this.height);
+    }
+    if (rebuildScene) {
+      this.shared?.dispose();
+      this.shared = createSharedTextures();
+      this.mountScene(this.sceneKey);
+    } else {
+      this.scene?.rebuild(this.width, this.height, this.theme);
+    }
     this.redraw();
   }
 

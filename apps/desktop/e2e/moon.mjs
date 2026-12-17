@@ -74,6 +74,16 @@ try {
   const viceDark = await inspect(win, '01-vice-dark-welcome', 'vice', false);
   assert.ok(viceDark.tint > 0.25, '默认 GTA 6 高清深色欢迎页应呈现鲜明迈阿密霓虹色彩');
 
+  // 1b. 回归检验最小化 → 恢复 → 最大化 → 还原后画面绝不黑屏
+  await win.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize());
+  await page.waitForTimeout(200);
+  await win.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore());
+  await win.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize());
+  const viceMax = await inspect(win, '01b-vice-after-max', 'vice', false);
+  assert.ok(viceMax.tint > 0.25, '最小化恢复并最大化后 PixiJS 画布不得黑屏');
+  await win.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].unmaximize());
+  await win.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1392, 900));
+
   // 2. 验证任天堂三套高清全景欢迎页（蘑菇王国浅色 / 海拉鲁深色 / 掌机星海浅色）
   await pickTheme(page, 'kingdom', 'light');
   await inspect(win, '02-kingdom-light-welcome', 'kingdom', true);

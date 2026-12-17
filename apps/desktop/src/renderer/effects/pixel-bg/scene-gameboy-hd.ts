@@ -57,6 +57,7 @@ export function createGameboyHdScene(shared: HdSharedTextures): HdScene {
   container.addChild(skySprite, glowLayer, staticG, dynamicG);
 
   let skyTex: Texture | null = null;
+  let texTheme: 'dark' | 'light' | null = null;
   let w = 1280;
   let h = 800;
   let theme: 'dark' | 'light' = 'dark';
@@ -88,11 +89,16 @@ export function createGameboyHdScene(shared: HdSharedTextures): HdScene {
     theme = nextTheme;
     const light = theme === 'light';
 
-    skyTex?.destroy(true);
-    skyTex = makeVerticalGradientTexture(light
-      ? [[0, '#dce8c8'], [0.55, '#e8f1d8'], [1, '#d3e1bc']]
-      : [[0, '#040e08'], [0.52, '#071b10'], [1, '#05140c']]);
-    skySprite.texture = skyTex;
+    if (texTheme !== nextTheme || !skyTex) {
+      const nextSky = makeVerticalGradientTexture(light
+        ? [[0, '#dce8c8'], [0.55, '#e8f1d8'], [1, '#d3e1bc']]
+        : [[0, '#040e08'], [0.52, '#071b10'], [1, '#05140c']]);
+      const oldSky = skyTex;
+      skyTex = nextSky;
+      skySprite.texture = nextSky;
+      oldSky?.destroy(true);
+      texTheme = nextTheme;
+    }
     skySprite.width = w;
     skySprite.height = h;
 
