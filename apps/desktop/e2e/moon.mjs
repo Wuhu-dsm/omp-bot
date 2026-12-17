@@ -1,4 +1,4 @@
-/** 离屏检验真实桌面启动尺寸、会话合成帧、主题和无 WebGL 时的原型静态月面。 */
+/** 离屏检验真实桌面启动默认 GTA 6 像素背景、深浅双主题联动与设置面板四主题切换。 */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,94 +16,99 @@ async function inspect(win, name, backend, light = false) {
     const canvas = document.getElementById('particleCanvas');
     return window.OmpParticles?.backend === backend
       && document.documentElement.dataset.theme === (light ? 'light' : 'dark')
-      && (light || backend === 'moon-poster' || (canvas.hasAttribute('data-live')
-        && canvas.width === Math.round(innerWidth * Math.min(devicePixelRatio, 2))
-        && canvas.height === Math.round(innerHeight * Math.min(devicePixelRatio, 2))));
+      && canvas?.hasAttribute('data-live')
+      && canvas.width === Math.round(innerWidth)
+      && canvas.height === Math.round(innerHeight);
   }, { backend, light });
+  await page.waitForTimeout(160);
   const { x, y, width, height } = await page.locator('#mainStage').boundingBox();
-  // 仅取右侧未被顶栏、正文或输入框占据的月面；不用画布的内部像素代替最终合成图。
-  const region = [x + width * .81, y + height * .56, x + width * .98, y + height * .72].map(Math.round);
+  const region = [x + width * 0.72, y + height * 0.56, x + width * 0.96, y + height * 0.78].map(Math.round);
   await win.shot(name);
   const pixels = await app.evaluate(({ nativeImage }, { file, region: [left, top, right, bottom] }) => {
     const image = nativeImage.createFromPath(file);
     const bitmap = image.toBitmap();
     const { width } = image.getSize();
-    let tint = 0, white = 0, chroma = 0;
+    let tint = 0, bright = 0, chroma = 0;
     for (let y = top; y < bottom; y++) {
       for (let x = left; x < right; x++) {
         const i = (y * width + x) * 4;
         const max = Math.max(bitmap[i], bitmap[i + 1], bitmap[i + 2]);
         const min = Math.min(bitmap[i], bitmap[i + 1], bitmap[i + 2]);
         chroma += max - min;
-        if (max - min >= 12 && max >= 26) tint++;
-        if (min >= 245) white++;
+        if (max - min >= 10 && max >= 24) tint++;
+        if (max >= 165) bright++;
       }
     }
-    const count = (right - left) * (bottom - top);
-    return { tint: tint / count, white: white / count, chroma: chroma / count };
+    const count = Math.max(1, (right - left) * (bottom - top));
+    return { tint: tint / count, bright: bright / count, chroma: chroma / count };
   }, { file: join(output, `${name}.png`), region });
   console.log(`${name} (${backend}): ${JSON.stringify(pixels)}`);
   return pixels;
 }
 
-async function resize(win, width, height) {
-  await win.app.evaluate(({ BrowserWindow }, [width, height]) =>
-    BrowserWindow.getAllWindows()[0].setContentSize(width, height), [width, height]);
-  // 无边框离屏窗口在 Windows 上的原生尺寸与渲染视口可能相差 1–2 像素。
-  await win.page.waitForFunction(([width, height]) =>
-    Math.abs(innerWidth - width) <= 2 && Math.abs(innerHeight - height) <= 2, [width, height]);
-}
+const root = await mkdtemp(join(tmpdir(), 'omp-pixel-bg-'));
+const workspace = join(root, '像素背景回归');
+const agent = join(root, 'agent');
+let provider, win;
+try {
+  await Promise.all([workspace, agent, join(root, 'natives')].map(path => mkdir(path)));
+  provider = await offlineProvider(agent);
+  win = await openWindow(root, workspace, output, false);
+  const { page } = win;
+  assert.match(page.url(), /^file:/);
 
-async function verify(backend, switches) {
-  const root = await mkdtemp(join(tmpdir(), 'omp-moon-'));
-  const workspace = join(root, '月面回归');
-  const agent = join(root, 'agent');
-  let provider, win;
-  try {
-    await Promise.all([workspace, agent, join(root, 'natives')].map(path => mkdir(path)));
-    provider = await offlineProvider(agent);
-    win = await openWindow(root, workspace, output, false, { switches });
-    const { page } = win;
-    assert.match(page.url(), /^file:/);
-    const initial = await page.evaluate(() => [innerWidth, innerHeight]);
-    assert.ok(initial[0] >= 1280 && initial[1] >= 800, `启动时应使用正式宽窗尺寸：${initial.join('×')}`);
+  // 1. 默认启动应为 GTA 6 罪恶海滨（深色）
+  const welcomeDark = await inspect(win, '01-vice-dark-welcome', 'pixel-2d-vice', false);
+  assert.ok(welcomeDark.tint > 0.2, '启动默认深色 GTA 6 罪恶海滨右侧应有清晰像素色彩');
 
-    const prefix = backend === 'moon-poster' ? 'poster' : 'webgl';
-    const welcome = await inspect(win, `${prefix}-welcome`, backend);
-    provider.queue.push({ parts: ['已进入会话。'] });
-    await send(page, '查看月面背景');
-    await settled(page, '已进入会话。');
-    const session = await inspect(win, `${prefix}-session`, backend);
-    await page.locator('#themeToggleBtn').click();
-    const light = await inspect(win, `${prefix}-light-session`, backend, true);
-    // 在浅色完成窄窗缩放，然后回到深色，覆盖隐藏时没有画布帧的情况。
-    if (backend !== 'moon-poster') await resize(win, 680, 600);
-    await page.locator('#themeToggleBtn').click();
-    const narrow = backend !== 'moon-poster' ? await inspect(win, `${prefix}-narrow-session`, backend) : undefined;
-    if (narrow) await resize(win, ...initial);
-    if (!await page.locator('#newChatBtn').isVisible()) await page.locator('#sidebarToggleBtn').click();
-    await page.locator('#newChatBtn').click();
-    await page.locator('#welcomeInput').waitFor();
-    const returned = await inspect(win, `${prefix}-new-chat`, backend);
-    assert.ok(welcome.tint > .25 && returned.tint > .25, '启动和返回新会话的右侧应有清晰可见的月面');
-    assert.ok(light.white > .99, '浅色会话应保留白底且不显示深色月面');
-    assert.ok(session.tint > .25, '深色会话正文后方应保留清晰明亮的月面与棱镜光污染');
-    assert.ok(session.chroma >= welcome.chroma * .65, '深色会话月面不应过度压暗，应保留鲜明棱镜光晕');
-    if (narrow) assert.ok(narrow.tint > .1, '窄窗恢复深色后应重新绘出月面');
-    await win.close();
-    win = undefined;
-  } finally {
-    if (win && !win.page.isClosed()) await win.app.close();
-    provider?.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 3 });
-  }
-}
+  // 2. 打开设置面板，确认 4 套预览卡渲染并截图
+  await page.keyboard.press('ControlOrMeta+,');
+  await page.locator('.bg-picker-grid').waitFor();
+  assert.equal(await page.locator('.bg-picker-canvas').count(), 4);
+  await page.locator('.bg-picker-grid').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(180);
+  await win.shot('02-settings-dark-picker');
 
-const failures = [];
-// 禁用硬件和软件图形路径，避免 Chromium 默默回退到 SwiftShader。
-for (const [backend, switches] of [['webgl2-moon-28k', []], ['moon-poster', ['--disable-gpu', '--disable-software-rasterizer']]]) {
-  try { await verify(backend, switches); }
-  catch (error) { failures.push(error); }
+  // 3. 在设置面板内切换为「海拉鲁静夜」，再切浅色主题检查 4 张预览图实时联动
+  await page.locator('[data-bg-option="hyrule"]').click();
+  await page.waitForFunction(() => window.OmpParticles?.backend === 'pixel-2d-hyrule');
+  await page.locator('input[name="theme"][value="light"]').click({ force: true });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  await page.locator('.bg-picker-grid').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(180);
+  await win.shot('03-settings-light-picker');
+
+  // 4. 关闭设置，验证浅色海拉鲁对话流可读性与像素背景可见
+  await page.keyboard.press('Escape');
+  provider.queue.push({ parts: ['已完成浅色与深色像素动态背景切换验证。'] });
+  await send(page, '验证海拉鲁浅色背景与文字可读性');
+  await settled(page, '已完成浅色与深色像素动态背景切换验证。');
+  const hyruleLight = await inspect(win, '04-hyrule-light-chat', 'pixel-2d-hyrule', true);
+  assert.ok(hyruleLight.bright > 0.4, '浅色主题下应渲染明亮通透的白昼像素背景');
+
+  // 5. 切回默认 GTA 6 罪恶海滨（浅色）并验证会话画布
+  await page.keyboard.press('ControlOrMeta+,');
+  await page.locator('[data-bg-option="vice"]').click();
+  await page.keyboard.press('Escape');
+  const viceLight = await inspect(win, '05-vice-light-chat', 'pixel-2d-vice', true);
+  assert.ok(viceLight.tint > 0.15 && viceLight.bright > 0.4, '浅色 GTA 6 罪恶海滨应呈现清晰海滨色彩');
+
+  // 6. 验证星耀蘑菇王国（浅色经典 1-1）与掌机星海（浅色初代 DMG 液晶）
+  await page.keyboard.press('ControlOrMeta+,');
+  await page.locator('[data-bg-option="kingdom"]').click();
+  await page.keyboard.press('Escape');
+  await inspect(win, '06-kingdom-light-chat', 'pixel-2d-kingdom', true);
+
+  await page.keyboard.press('ControlOrMeta+,');
+  await page.locator('[data-bg-option="gameboy"]').click();
+  await page.keyboard.press('Escape');
+  await inspect(win, '07-gameboy-light-chat', 'pixel-2d-gameboy', true);
+
+  await win.close();
+  win = undefined;
+  console.log(`桌面像素背景验收截图：${output}`);
+} finally {
+  if (win && !win.page.isClosed()) await win.app.close();
+  provider?.close();
+  await rm(root, { recursive: true, force: true, maxRetries: 3 });
 }
-console.log(`桌面月面截图：${output}`);
-if (failures.length) throw new AggregateError(failures, '桌面月面回归未通过');

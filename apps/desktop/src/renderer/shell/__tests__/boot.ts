@@ -20,7 +20,7 @@ async function initialize() {
       Object.defineProperty(globalThis, key, { value, configurable: true });
     }
     await boot({
-      prefs: { get: async () => ({ workspaces: [], unread: [], hidden: [], pinned: [], titles: {}, theme: 'dark', sendKey: 'enter', mode: 'steer' }) },
+      prefs: { get: async () => ({ workspaces: [], unread: [], hidden: [], pinned: [], titles: {}, theme: 'dark', background: 'vice', sendKey: 'enter', mode: 'steer' }) },
       workspace: { current: async () => 'C:/repo', repository: async () => null },
       cold: { listSessions: async () => [], models: async () => ({ models: [], magicKeywords: [] }) },
       providers: { onChange: unsubscribe },

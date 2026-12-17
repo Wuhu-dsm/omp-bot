@@ -1,7 +1,7 @@
 /** 只存工作台偏好，不改写 SDK 会话或持久化单次操作的确认。 */
 import { isComputerPreferences } from '@omp-bot/protocol';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
-import type { Preferences } from '../shared/desktop';
+import { DEFAULT_BACKGROUND_THEME, isBackgroundTheme, type Preferences } from '../shared/desktop';
 import { atomicWriteFileSync } from './atomic-file';
 
 function stringArray(value: unknown): string[] {
@@ -38,6 +38,7 @@ export function openPreferences(path: string) {
   const raw = readPreferencesFile(path);
   const current: Preferences = {
     theme: raw.theme === 'light' ? 'light' : 'dark',
+    background: isBackgroundTheme(raw.background) ? raw.background : DEFAULT_BACKGROUND_THEME,
     sendKey: raw.sendKey === 'ctrl_enter' ? 'ctrl_enter' : 'enter',
     mode: raw.mode === 'followUp' ? 'followUp' : 'steer',
     workspaces: stringArray(raw.workspaces),
@@ -83,6 +84,7 @@ export function sanitizePreferencesPatch(
     clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
   }
   if (typeof patch.hideTodayToken === 'boolean') clean.hideTodayToken = patch.hideTodayToken;
+  if (isBackgroundTheme(patch.background)) clean.background = patch.background;
   for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
     if (key in patch) Object.assign(clean, { [key]: patch[key] });
   }

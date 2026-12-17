@@ -47,12 +47,22 @@ export interface EvalImageScope {
 }
 
 export type Mode = 'steer' | 'followUp';
+/** 桌面端可选的低开销 2D 像素动态背景主题。 */
+export type BackgroundTheme = 'vice' | 'kingdom' | 'hyrule' | 'gameboy';
+/** 默认采用 GTA 6 风格的罪恶海滨背景。 */
+export const DEFAULT_BACKGROUND_THEME: BackgroundTheme = 'vice';
+/** 校验输入值是否为已支持的动态背景主题标识。 */
+export function isBackgroundTheme(value: unknown): value is BackgroundTheme {
+  return value === 'vice' || value === 'kingdom' || value === 'hyrule' || value === 'gameboy';
+}
 /** 系统通知只接受事件类型，文案由主进程决定。 */
 export type SessionNotice = 'complete' | 'failed' | 'review' | 'request';
 export interface Preferences {
   /** 用户显式启用的电脑操作与原生前台策略。 */ computer?: ComputerPreferences;
   /** 工作台配色。 */
   theme: 'dark' | 'light';
+  /** 动态背景主题（支持深浅双主题联动，默认 GTA 6 罪恶海滨）。 */
+  background: BackgroundTheme;
   /** 发送组合键。 */
   sendKey: 'enter' | 'ctrl_enter';
   /** 运行中新增消息默认时机。 */

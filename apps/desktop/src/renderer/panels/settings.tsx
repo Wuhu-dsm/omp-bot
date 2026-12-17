@@ -2,8 +2,10 @@
 import { ArrowUp, Check, ChevronRight, CircleAlert, Folder, Pi, Search, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
+import { DEFAULT_BACKGROUND_THEME } from '../../shared/desktop';
 import type { Preferences, Setting } from '../model';
 import { useWorkbench } from '../store';
+import { BackgroundPicker } from './background-picker';
 import { ComputerControl } from './computer-settings';
 import { ProviderSettings } from './provider-settings';
 import type { ProviderSettingsHandle } from './provider-directory';
@@ -61,6 +63,7 @@ function SettingsGroups({ groups, navigate }: {
   /** 导航到指定设置分类。 */ navigate(page: SettingsPage, focusCategory?: boolean): void;
 }) {
   const theme = useWorkbench(state => state.prefs.theme);
+  const background = useWorkbench(state => state.prefs.background ?? DEFAULT_BACKGROUND_THEME);
   const mode = useWorkbench(state => state.prefs.mode);
   const sendKey = useWorkbench(state => state.prefs.sendKey);
   const computer = useWorkbench(state => state.prefs.computer);
@@ -76,6 +79,8 @@ function SettingsGroups({ groups, navigate }: {
               <span className="settings-tick"><Check size={13} /></span>
             </span>
           </span>} />;
+      case 'background':
+        return <BackgroundPicker key={item} value={background} theme={theme} pick={value => prefer({ background: value })} />;
       case 'mode':
         return <Choice key={item} name={item} value={mode} pick={value => prefer({ mode: value })} />;
       case 'sendKey':
@@ -142,7 +147,7 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
   }, [page, query]);
 
   useEffect(() => {
-    if (setting === 'mode' || setting === 'sendKey' || setting === 'theme') locate(setting);
+    if (setting === 'mode' || setting === 'sendKey' || setting === 'theme' || setting === 'background') locate(setting);
     else panel.current?.focus({ preventScroll: true });
   }, [setting]);
 

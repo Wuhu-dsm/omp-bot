@@ -29,19 +29,20 @@ test('偏好文件 JSON 损坏或字段类型非法时自动备份并回退默�
     writeFileSync(path, '{broken-json');
     const recovered = openPreferences(path);
     expect(recovered.current).toMatchObject({
-      theme: 'dark', sendKey: 'enter', mode: 'steer', workspaces: [], titles: {}, pinned: [], hidden: [], unread: [],
+      theme: 'dark', background: 'vice', sendKey: 'enter', mode: 'steer', workspaces: [], titles: {}, pinned: [], hidden: [], unread: [],
     });
     expect(existsSync(path)).toBe(false);
     expect(readdirSync(root).some(name => name.startsWith('preferences.json.corrupt.'))).toBe(true);
 
     // 正常保存新偏好后应可重新读取
-    recovered.save({ theme: 'light', workspaces: ['D:\\work\\a'] });
-    expect(openPreferences(path).current).toMatchObject({ theme: 'light', workspaces: ['D:\\work\\a'] });
+    recovered.save({ theme: 'light', background: 'hyrule', workspaces: ['D:\\work\\a'] });
+    expect(openPreferences(path).current).toMatchObject({ theme: 'light', background: 'hyrule', workspaces: ['D:\\work\\a'] });
 
-    // 非法数组/字典字段不会导致启动崩溃
-    writeFileSync(path, JSON.stringify({ theme: 'unknown', workspaces: 'bad', titles: ['bad'], pinned: [123, 'ok'] }));
+    // 非法数组/字典与非法背景字段不会导致启动崩溃，自动回退默认 GTA 6 罪恶海滨
+    writeFileSync(path, JSON.stringify({ theme: 'unknown', background: 'invalid-bg', workspaces: 'bad', titles: ['bad'], pinned: [123, 'ok'] }));
     const sanitized = openPreferences(path);
     expect(sanitized.current.theme).toBe('dark');
+    expect(sanitized.current.background).toBe('vice');
     expect(sanitized.current.workspaces).toEqual([]);
     expect(sanitized.current.titles).toEqual({});
     expect(sanitized.current.pinned).toEqual(['ok']);

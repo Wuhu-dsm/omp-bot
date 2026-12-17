@@ -1,7 +1,7 @@
 /** 桌面壳层负责导航、快捷键和舞台位置，不接管会话内容与弹窗。 */
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Moon, Sculpture } from '../effects';
+import { Backdrop, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
@@ -112,7 +112,7 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
   }, []);
 
   return <>
-    <Moon />
+    <Backdrop />
     <div className="top-prism-beam" aria-hidden="true" />
     <WindowLayout collapsed={collapsed} statusbar={<Statusbar onOpenUsage={() => show('usageStats')} />}
       titlebar={<Titlebar home={openHome} toggle={flipSidebar} search={openSearch} configure={show} />}
