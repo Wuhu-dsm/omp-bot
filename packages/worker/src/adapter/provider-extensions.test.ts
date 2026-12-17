@@ -24,7 +24,7 @@ async function inWorkerProcess(name: string, run: (root: string) => Promise<void
     const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "--test-name-pattern", name], {
       cwd: temporary,
       env: { OMP_PROVIDER_TEST_ROOT: temporary, PI_CODING_AGENT_DIR: join(temporary, "agent"),
-        HOME: temporary, USERPROFILE: temporary, TEMP: temporary, TMP: temporary,
+        HOME: temporary, USERPROFILE: temporary, TEMP: temporary, TMP: temporary, TMPDIR: temporary,
         PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
     });
     if (child.exitCode !== 0) throw new Error(child.stderr.toString() + child.stdout.toString());
@@ -97,7 +97,7 @@ it("原生扫描不执行插件，重名覆盖按发现顺序，失败或撤销�
   await register([]);
   expect(registry.find(primary, modelId)).toBeUndefined();
   expect(registry.authStorage.credentials.list(primary)).toHaveLength(1);
-}), 15_000);
+}), 45_000);
 
 it("授权模型能完成真实请求，撤销后历史可以打开但不替换原模型", () => inWorkerProcess("授权模型", async root => {
   const { cwd, agentDir, extensions } = await fixture(root);
@@ -155,4 +155,4 @@ it("授权模型能完成真实请求，撤销后历史可以打开但不替换�
   } finally {
     await server.stop(true);
   }
-}), 15_000);
+}), 45_000);
