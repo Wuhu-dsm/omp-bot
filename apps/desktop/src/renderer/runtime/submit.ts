@@ -5,6 +5,7 @@ import { message } from '../components/ui';
 import { currentModel } from '../model-options';
 import { routeSlash } from '../composer/actions/routing';
 import { assetName, localIntent } from './input';
+import { formatDeferredQueueNotice, runningConfigDiff } from './model-switch';
 
 interface SubmitBindings {
   /** 读取最新的项目、模型和队列。 */ get: StoreApi<Workbench>['getState'];
@@ -47,7 +48,10 @@ export function bindSubmit({ get, set, change, remember, start, firstSend, narro
       return state.worktree ? void firstSend(draft, send) : send(state.project);
     }
     if (chat.running || chat.requests.length) {
-      change(chat.id, { draft: clear, queue: [...chat.queue, { ...draft, id: crypto.randomUUID(), mode: state.prefs.mode }] });
+      const diff = runningConfigDiff(chat.runningConfig, draft);
+      const mode = state.prefs.mode === 'steer' && diff !== 'none' ? 'followUp' : state.prefs.mode;
+      change(chat.id, { draft: clear, queue: [...chat.queue, { ...draft, id: crypto.randomUUID(), mode }] });
+      if (state.prefs.mode === 'steer' && diff !== 'none') message.info(formatDeferredQueueNotice(diff, 'submit'));
     } else {
       change(chat.id, { draft: clear });
       void start(chat.id, draft);

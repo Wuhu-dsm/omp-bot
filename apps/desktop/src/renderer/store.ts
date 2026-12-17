@@ -8,6 +8,7 @@ import { createRuntime } from './runtime/session';
 import { bindBranchActions } from './runtime/branch';
 import { bindPlanActions } from './runtime/plan';
 import { bindSubmit } from './runtime/submit';
+import { deferredToggleNotice, formatModelSwitchNotice } from './runtime/model-switch';
 import { WorkspaceModels } from './provider-scope';
 import { bindProjectActions, displayProjectName, orderProjects } from './project-actions';
 import { owningProjectCwd, partitionBootWorkspaces, resolveTargetProject, worktreeActions } from './worktree-actions';
@@ -309,11 +310,13 @@ export async function boot(client: Desktop) {
         else set({ welcome: { ...get().welcome, ...patch } });
       },
       chooseModel(model) {
-        const chat = find();
+        const chat = find(), prev = chat ? chat.draft.model : get().welcome.model;
         if (chat) change(chat.id, { draft: { ...chat.draft, model } });
         set(s => ({ welcome: { ...s.welcome, model } }));
-        const { provider, id } = model;
-        void save({ defaultModel: { provider, id } });
+        if ((chat || prev) && (!prev || prev.provider !== model.provider || prev.id !== model.id)) {
+          message.info(formatModelSwitchNotice(model, Boolean(chat)));
+        }
+        void save({ defaultModel: { provider: model.provider, id: model.id } });
       },
       submit: bindSubmit({ get, set, change, remember, start: runtime.start, firstSend: trees.firstSend, narrow }),
       beginEdit(turnId, blockIndex) {
@@ -327,32 +330,27 @@ export async function boot(client: Desktop) {
         const chat = find();
         if (chat?.editing && !chat.running) change(chat.id, { editing: { ...chat.editing, text } });
       },
-      cancelEdit() {
-        const chat = find();
-        if (chat?.editing && !chat.running) change(chat.id, { editing: undefined });
-      },
+      cancelEdit() { const chat = find(); if (chat?.editing && !chat.running) change(chat.id, { editing: undefined }); },
       sendEdit() {
         const chat = find();
         if (!chat?.editing?.text.trim() || !canEdit(chat)) return;
         if (chat.editing.text.trimStart().startsWith('/')) return void message.info('请从主输入框执行快捷操作');
-        const { draft, editing } = chat;
-        const model = currentModel(get().models, draft.model);
+        const { draft, editing } = chat, model = currentModel(get().models, draft.model);
         if (!model) return void message.error('请先选择可用模型');
         void runtime.start(chat.id, draft.model === model ? draft : { ...draft, model }, editing);
       },
       stop: runtime.stop, respond: runtime.respond, resume: runtime.resume, reconnect: runtime.reconnect,
       selectRequest(chatId, requestId) {
         const chat = find(chatId);
-        if (!chat || !chat.requests.some(item => item.requestId === requestId)) return;
-        if (chat.activeRequestId !== requestId) change(chatId, { activeRequestId: requestId });
+        if (chat && chat.requests.some(item => item.requestId === requestId) && chat.activeRequestId !== requestId) change(chatId, { activeRequestId: requestId });
       },
       locateToolCall(chatId, callId, parentId) {
-        const chat = find(chatId);
-        if (!chat) return;
-        change(chatId, { locatedCall: { id: callId, ...(parentId && { parentId }), seq: ++locateSeq } });
+        if (find(chatId)) change(chatId, { locatedCall: { id: callId, ...(parentId && { parentId }), seq: ++locateSeq } });
       },
       pending(id, patch) {
         const chat = find();
+        const blocked = deferredToggleNotice(chat.running, chat.runningConfig, chat.queue, id, patch?.mode);
+        if (blocked) return void message.info(blocked);
         const queue = patch ? chat.queue.map(p => p.id === id ? { ...p, ...patch } : p) : chat.queue.filter(p => p.id !== id);
         change(chat.id, { queue, paused: chat.paused && queue.length > 0 });
       },

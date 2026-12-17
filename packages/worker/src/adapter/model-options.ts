@@ -128,28 +128,33 @@ interface NativeOptions {
   level?: ResolvedThinkingLevel | 'auto';
   /** 已通过原生速度能力检查的后缀。 */
   modelSpeed?: ModelOptions['modelSpeed'];
+  /** 不兼容参数已温和回落时的中文提示。 */
+  fallbackNotice?: string;
 }
 
-/** 在切换模型前校验完整选择，防止 SDK 静默钳制到别的档位或留下部分修改。 */
+/** 校验目标模型的思考等级与速度；遇到目录过期或跨模不兼容参数时温和回落，不阻断切模。 */
 export function resolveOptions(model: Model, options: ModelOptions, dbPath?: string): NativeOptions {
   const { thinkingLevel, modelSpeed } = options;
   let level: NativeOptions['level'];
+  let resolvedSpeed = modelSpeed;
+  const notices: string[] = [];
   if (thinkingLevel !== undefined) {
     const { efforts, supportsOff, pendingProbe } = thinkingControls(model, dbPath);
     if (thinkingLevel === 'off' && supportsOff) level = 'off';
     else if (thinkingLevel === 'auto' && efforts.length) level = 'auto';
     else level = efforts.find(value => value === thinkingLevel);
-    // 临时证据可能在面板打开后到期。丢弃旧选择，放行原生默认请求才能重新探测。
-    if (!level && !pendingProbe) throw new Error('当前模型不支持所选思考等级');
+    // 临时证据可能在面板打开后到期或切模后目录尚未刷新；回落至模型默认档位，不阻断本轮。
+    if (!level && !pendingProbe) notices.push('目标模型不支持所选思考等级，已按模型默认档位继续');
   }
-  if (modelSpeed !== undefined && !availableSpeeds(model).includes(modelSpeed)) {
-    throw new Error('当前模型不支持所选响应速度');
+  if (resolvedSpeed !== undefined && !availableSpeeds(model).includes(resolvedSpeed)) {
+    resolvedSpeed = undefined;
+    notices.push('目标模型不支持所选响应速度，已按标准速度继续');
   }
-  return { level, modelSpeed };
+  return { level, modelSpeed: resolvedSpeed, ...(notices.length ? { fallbackNotice: notices.join('；') } : {}) };
 }
 
-/** 速度在上游按模型族生效；切换同族模型时恢复配置，避免把上一个模型的提速带过去。 */
-export function applyOptions(session: AgentSession, next: NativeOptions, previous: ModelOptions, switched: boolean) {
+/** 速度在上游按模型族生效；切换同族模型时恢复配置，无法启用所选速度时温和回落。 */
+export function applyOptions(session: AgentSession, next: NativeOptions, previous: ModelOptions, switched: boolean): string | undefined {
   const model = session.model!;
   if (next.level !== undefined) {
     if (session.configuredThinkingLevel() !== next.level) session.setThinkingLevel(next.level);
@@ -158,7 +163,7 @@ export function applyOptions(session: AgentSession, next: NativeOptions, previou
   }
   if (next.modelSpeed !== undefined) {
     if ((switched || previous.modelSpeed !== next.modelSpeed) && !session.setModelSpeed(next.modelSpeed)) {
-      throw new Error('无法启用所选响应速度');
+      return '当前模型暂不支持所选响应速度，已按标准速度继续';
     }
   } else {
     const family = serviceTierFamily(model);
@@ -167,4 +172,5 @@ export function applyOptions(session: AgentSession, next: NativeOptions, previou
       if (session.serviceTierByFamily[family] !== tier) session.setServiceTierFamily(family, tier);
     }
   }
+  return undefined;
 }

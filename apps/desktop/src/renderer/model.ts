@@ -3,7 +3,7 @@ import type { Choices } from './model-options';
 import type { FileReference, InputReceipt, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
 import type { ComposerAsset } from '../shared/input';
 import type {
-  AnswerRow, MagicKeyword, MessageEndPayload, ModelSummary, PlanModeSnapshot, SessionInitParams,
+  AnswerRow, MagicKeyword, MessageEndPayload, ModelOptions, ModelSummary, PlanModeSnapshot, SessionInitParams,
   SessionJobsSummary, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult,
   SessionPromptParams, SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary,
   TurnSettlement, UiResponseBody, UserEntryTarget,
@@ -35,6 +35,13 @@ export interface Draft {
   /** 每个提供商和模型独立的思考模式、手动位置与速度。 */ choices: Choices;
   /** 工具能力选择。 */ permission: Permission;
   /** 输入框选区。 */ selection?: [number, number, 'forward' | 'backward' | 'none'];
+}
+export interface RunningConfig {
+  /** 当前运行轮使用的模型供应商。 */ provider?: string;
+  /** 当前运行轮使用的模型标识。 */ modelId?: string;
+  /** 当前运行轮使用的思考等级。 */ thinkingLevel?: ModelOptions['thinkingLevel'];
+  /** 当前运行轮使用的响应速度。 */ modelSpeed?: ModelOptions['modelSpeed'];
+  /** 当前运行轮使用的工具权限。 */ permission: Permission;
 }
 export interface Pending extends Draft {
   /** 本地未交付消息标识。 */ id: string;
@@ -174,6 +181,7 @@ export interface Chat extends Project {
   /** 有尚未查看的回复，与历史是否加载无关。 */ unread?: boolean;
   /** 未加载冷历史时不创建数组。 */ turns?: Turn[];
   /** 表示投递、启动中或运行中。 */ running: boolean;
+  /** 当前运行轮锁定的模型与参数快照，用于运行中切换配置时自动转为下一轮排队。 */ runningConfig?: RunningConfig;
   /** 等待用户交互。 */ requests: Request[];
   /** 多请求并发时停驻区当前选中的请求标识。 */ activeRequestId?: string;
   /** 当前是否正在保活上下文缓存（仅实时展示，不落盘）。 */ warming?: boolean;
