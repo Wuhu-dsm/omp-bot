@@ -7,8 +7,8 @@
     "lockIntegrity": "sha512-Dvp++M7SzcvF4iVpHOh/ceSwqif3WoMJ91/yujBXmQxDm2FZCzjVP0p3XgyuppDO1baqxZnqwMYGVZD1ZTRB1g==",
     "patch": {
       "path": "patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch",
-      "changed": 359,
-      "sha256": "27088241264f86b7e0ad189dcdfe294b905200188f570832d1cb5e54e81efe09",
+      "changed": 368,
+      "sha256": "ba9521740619e66fb760e63a3f532c508a9abdb0e03a97641c9a359eda6dda20",
       "files": {
         "dist/types/sdk.d.ts": {
           "kind": "modified",
@@ -33,10 +33,10 @@
         },
         "package.json": {
           "kind": "modified",
-          "added": 7,
+          "added": 8,
           "removed": 0,
-          "diffSha256": "f461161088ed4a4778d9bf9a0e0f986503c9fb84ba3470cda912c58a440b66d2",
-          "sha256": "f3752de71adb25d57fdf5af15674ae53909a6d18f7ea1497e31257896adbcc90"
+          "diffSha256": "3b27f0f790ad57c711623481300be6b9ec526ad65f7130146cf1bfd871775822",
+          "sha256": "ebce79715e4b0fec87185358ef0abbc22b58dd944849197d9c148f040843197a"
         },
         "src/daemon/client.ts": {
           "kind": "modified",
@@ -117,10 +117,10 @@
         },
         "src/sdk.ts": {
           "kind": "modified",
-          "added": 15,
-          "removed": 7,
-          "diffSha256": "b23c2b9f8c0e14c6cb2c1e5c36c3ba99cdb28a96d64d4126c7de5ec1569f5771",
-          "sha256": "9e90497b1c62e6d7e048ff117f8966e1d27a1ea052b6a34bb2bfcdbf9c790b9d"
+          "added": 17,
+          "removed": 9,
+          "diffSha256": "830546a84f681b34efc1063b47a64fb321d489e99d06adc1be55a60c7e40fe6d",
+          "sha256": "1fdb0c2b575fe989179ad80153846fe3f98ecfe563b3a6e91760a338b85cadb4"
         },
         "src/task/discovery-cache.ts": {
           "kind": "modified",
@@ -194,10 +194,10 @@
         },
         "src/tools/registry.ts": {
           "kind": "modified",
-          "added": 4,
-          "removed": 1,
-          "diffSha256": "1637df4ad66fec43106fd0e15c1f36802d85a194c1c0995ede8f6ddac8f7fbed",
-          "sha256": "86d3253691ffdea18342b470bfb88d44f59f896149ee04229a6d029c1fd0febd"
+          "added": 6,
+          "removed": 3,
+          "diffSha256": "d9f119d82940de679584eb41ad842fa8ed5b357e038328766e971a960cd21e58",
+          "sha256": "ae57797565847425b53ae1f21782e34ff017ae183b82e55dec1f241c1901ce6c"
         }
       }
     },

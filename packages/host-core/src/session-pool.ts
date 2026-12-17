@@ -2,12 +2,15 @@ import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { isSubagentCommand, PROMPT_EDIT_CAPABILITY, type SubagentCommand } from "@omp-bot/protocol";
 import type {
-  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, HostJobRef, ModelSummary, PlanModeSnapshot,
-  SessionCancelJobResult, SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, GoalModeSnapshot, HostJobRef, ModelSummary,
+  PauseModeSnapshot, PlanModeSnapshot, PreciseModeSnapshot, ScheduleSnapshot, SessionCancelJobResult,
+  SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult, SessionGoalActionParams,
   ServiceDirectory, ServiceItem, ServiceStopResult, SessionInitParams, SessionJobInspectionResult,
-  SessionJobsListResult, SessionListJobsParams, SessionPlanEnterParams, SessionPlanReviewResolveParams,
-  SessionPlanReviewResolveResult, SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams,
-  SessionPlanUpdateDraftResult, SessionPromptParams, SessionReadServiceLogsParams, SessionReadServiceLogsResult,
+  SessionJobsListResult, SessionListJobsParams, SessionPauseSetParams, SessionPlanEnterParams,
+  SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveParams, SessionPlanSaveResult,
+  SessionPlanUpdateDraftParams, SessionPlanUpdateDraftResult, SessionPreciseToggleParams, SessionPromptParams,
+  SessionReadServiceLogsParams, SessionReadServiceLogsResult, SessionScheduleAddParams, SessionScheduleAddResult,
+  SessionScheduleCancelParams, SessionScheduleCancelResult, SessionScheduleRunNowParams, SessionScheduleRunNowResult,
   SessionStateSnapshot, TerminalKillParams, TerminalResizeParams, TerminalWriteParams, UiResponseBody,
 } from "@omp-bot/protocol";
 import { readLiveContextPreview } from "./context-preview.ts";
@@ -16,12 +19,13 @@ import {
   toTabDescriptor, type TabSlot,
 } from "./pool-guards.ts";
 import { bindSessionFile, callSessionState, PoolLifecycle, waitForSleepDecision } from "./pool-lifecycle.ts";
+import { executePlanEnter, executePlanExit, executePlanReviewResolve, executePlanSave, executePlanUpdateDraft } from "./pool-plan.ts";
+import { PoolScheduleManager } from "./pool-schedule.ts";
+import { executeTerminalKill, executeTerminalResize, executeTerminalWrite, queryProjectServiceLogs } from "./pool-terminal.ts";
 import {
-  executePlanEnter, executePlanExit, executePlanReviewResolve, executePlanSave, executePlanUpdateDraft,
-} from "./pool-plan.ts";
-import {
-  executeTerminalKill, executeTerminalResize, executeTerminalWrite, queryProjectServiceLogs,
-} from "./pool-terminal.ts";
+  executeGoalAction, executePauseSet, executePreciseToggle, executeScheduleAdd,
+  executeScheduleCancel, executeScheduleList, executeScheduleRunNow,
+} from "./pool-workflow.ts";
 import {
   executeCancelSessionJob, executeCloneBranch, executeStopService, queryInspectSessionJob, queryProjectServices,
   querySessionCapabilities, querySessionJobs,
@@ -57,9 +61,18 @@ export class SessionProcessPool {
   private readonly listeners = new Set<(event: HostControlEvent) => void>();
   /** 空闲自动休眠定时器。 */
   private readonly idleTimer?: ReturnType<typeof setInterval>;
+  /** 跨休眠定时提示唤醒闹钟管理器。 */
+  private readonly schedules: PoolScheduleManager;
 
   public constructor(config: WorkerLaunchConfig) {
     this.config = { ...config, requireS15: config.requireS2 || config.requireS15 !== false };
+    this.schedules = new PoolScheduleManager(async (tabId) => {
+      const slot = this.tabs.get(tabId);
+      if (!slot || slot.closing || slot.agentPaused || slot.status !== "asleep") return;
+      await this.runTabOperation(tabId, async (s) => {
+        if (s.status === "asleep" && !s.agentPaused) await this.getModelWorker(s, true);
+      }, true, true);
+    });
     this.lifecycle = new PoolLifecycle(this.config, this.guards, (slot) => {
       const limit = config.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS;
       if (limit > 0 && this.getActiveWorkerCount() > limit) return this.makeRoom(slot);
@@ -88,38 +101,21 @@ export class SessionProcessPool {
     return snapshot;
   }
 
-  /** 显式激活 Tab（若已休眠则按需拉起独立 Worker 进程并恢复会话）。 */
   public async activateTab(tabId: string): Promise<TabDescriptor> {
-    return this.runTabOperation(tabId, async (slot) => {
-      await this.lifecycle.getWorker(slot, true);
-      return toTabDescriptor(slot);
-    });
+    return this.runTabOperation(tabId, async (slot) => { await this.lifecycle.getWorker(slot, true); return toTabDescriptor(slot); });
   }
-
-  /** 优雅休眠指定 Tab，彻底释放其 OS 进程与内存。 */
-  public async sleepTab(tabId: string): Promise<void> {
-    await this.lifecycle.sleep(this.requireTab(tabId));
-  }
-
-  /** 关闭并销毁 Tab，释放全部进程与写者锁。 */
+  public async sleepTab(tabId: string): Promise<void> { await this.lifecycle.sleep(this.requireTab(tabId)); }
   public async closeTab(tabId: string): Promise<void> {
     const slot = this.tabs.get(tabId);
     if (!slot) return;
+    this.schedules.clearTab(tabId);
     await this.lifecycle.close(slot);
     if (this.tabs.get(tabId) === slot) this.tabs.delete(tabId);
   }
-
-  /** 返回全部已注册 Tab 的快照。 */
-  public listTabs(): TabDescriptor[] {
-    return Array.from(this.tabs.values(), toTabDescriptor);
-  }
-
-  /** 返回当前活跃（starting 或 ready）的 Worker 进程总数。 */
+  public listTabs(): TabDescriptor[] { return Array.from(this.tabs.values(), toTabDescriptor); }
   public getActiveWorkerCount(): number {
     let count = 0;
-    for (const slot of this.tabs.values()) {
-      if (slot.worker || slot.startingPromise) count += 1;
-    }
+    for (const slot of this.tabs.values()) if (slot.worker || slot.startingPromise) count += 1;
     return count;
   }
 
@@ -143,6 +139,7 @@ export class SessionProcessPool {
         slot.ephemeral = !state.sessionFile && params.ephemeral !== false;
         slot.hasMemoryContent = false;
         slot.lastInitParams = { ...init };
+        if (state.schedule) this.schedules.sync(tabId, state.schedule.items);
         this.emitTabStatus(slot);
         return state;
       } catch (err) {
@@ -251,6 +248,13 @@ export class SessionProcessPool {
   public planUpdateDraft(tabId: string, params: SessionPlanUpdateDraftParams): Promise<SessionPlanUpdateDraftResult> { return executePlanUpdateDraft(this.requireTab(tabId), params); }
   public planReviewResolve(tabId: string, params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult> { return executePlanReviewResolve(this.requireTab(tabId), params); }
   public planSave(tabId: string, params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult> { return executePlanSave(this.requireTab(tabId), params); }
+  public preciseToggle(tabId: string, params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot> { return this.runTabOperation(tabId, (slot) => executePreciseToggle(slot, () => this.getModelWorker(slot, true), params), true, true); }
+  public goalAction(tabId: string, params: SessionGoalActionParams): Promise<GoalModeSnapshot> { return this.runTabOperation(tabId, (slot) => executeGoalAction(slot, () => this.getModelWorker(slot, true), params), true, true); }
+  public pauseSet(tabId: string, params: SessionPauseSetParams): Promise<PauseModeSnapshot> { return executePauseSet(this.requireTab(tabId), params); }
+  public async scheduleList(tabId: string): Promise<ScheduleSnapshot> { const s = await executeScheduleList(this.requireTab(tabId)); return s.items.length ? s : { items: this.schedules.list(tabId) }; }
+  public async scheduleAdd(tabId: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult> { const r = await this.runTabOperation(tabId, (slot) => executeScheduleAdd(slot, () => this.getModelWorker(slot, true), params), true, true); this.schedules.sync(tabId, r.snapshot.items); return r; }
+  public async scheduleCancel(tabId: string, params?: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult> { const r = await this.runTabOperation(tabId, (slot) => executeScheduleCancel(slot, () => this.getModelWorker(slot, true), params), true, true); this.schedules.sync(tabId, r.snapshot.items); return r; }
+  public async scheduleRunNow(tabId: string, params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult> { const r = await this.runTabOperation(tabId, (slot) => executeScheduleRunNow(slot, () => this.getModelWorker(slot, true), params), true, true); this.schedules.sync(tabId, r.snapshot.items); return r; }
   public previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null> { return readLiveContextPreview(this.tabs.get(tabId), query); }
 
   /** F-UI-ORIGIN：将 UI 交互答复精准回发给原 Tab 及原纪元 Worker。 */
@@ -273,6 +277,7 @@ export class SessionProcessPool {
   /** 停止巡检定时器并优雅关闭全部活跃 Worker。 */
   public async dispose(): Promise<void> {
     if (this.idleTimer) clearInterval(this.idleTimer);
+    this.schedules.dispose();
     await Promise.all(Array.from(this.tabs.keys(), (id) => this.closeTab(id)));
     this.guards.clearAll();
   }
@@ -369,6 +374,9 @@ export class SessionProcessPool {
 
   /** 广播控制面事件（单个监听器异常不中断其他监听器）。 */
   private emit(event: HostControlEvent): void {
+    if (event.kind === "session_event" && event.event.type === "schedule_state" && event.event.schedule) {
+      this.schedules.sync(event.tabId, event.event.schedule.items);
+    }
     for (const listener of this.listeners) {
       try {
         listener(event);

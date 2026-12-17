@@ -7,12 +7,15 @@ import type { LocalTerminalApi } from './terminal';
 export type { LocalTerminalApi, LocalTerminalEvent, LocalTerminalInfo } from './terminal';
 import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
-  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, ModelSummary, OfflineCatalog, PlanModeSnapshot,
-  ProviderApi, ProviderScope, HostJobRef, ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult,
-  SessionCloneBranchParams, SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
-  SessionInitParams, SessionPlanEnterParams, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult,
-  SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams, SessionPlanUpdateDraftResult,
-  SessionPromptParams, SessionReadServiceLogsParams, SessionReadServiceLogsResult, SessionStateSnapshot,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, GoalModeSnapshot, ModelSummary, OfflineCatalog,
+  PauseModeSnapshot, PlanModeSnapshot, PreciseModeSnapshot, ProviderApi, ProviderScope, HostJobRef, ScheduleSnapshot,
+  ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionCloneBranchParams,
+  SessionCloneBranchResult, SessionGoalActionParams, SessionJobInspectionResult, SessionJobsListResult,
+  SessionInitParams, SessionPauseSetParams, SessionPlanEnterParams, SessionPlanReviewResolveParams,
+  SessionPlanReviewResolveResult, SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams,
+  SessionPlanUpdateDraftResult, SessionPreciseToggleParams, SessionPromptParams, SessionReadServiceLogsParams,
+  SessionReadServiceLogsResult, SessionScheduleAddParams, SessionScheduleAddResult, SessionScheduleCancelParams,
+  SessionScheduleCancelResult, SessionScheduleRunNowParams, SessionScheduleRunNowResult, SessionStateSnapshot,
   TerminalKillParams, TerminalResizeParams, TerminalWriteParams, UiResponseBody, UsageOverviewSnapshot,
   UsageStatsRange, UsageTodaySummary, UsageWrappedSnapshot, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
@@ -212,6 +215,13 @@ export interface Desktop {
       /** 是否通过系统保存框选择导出路径。 */ pickPath?: boolean;
       /** 系统保存框默认建议文件名。 */ suggestedName?: string;
     }): Promise<SessionPlanSaveResult | null>;
+    /** 开关或切换精准模式。 */ preciseToggle(id: string, params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot>;
+    /** 控制目标自治模式生命周期。 */ goalAction(id: string, params: SessionGoalActionParams): Promise<GoalModeSnapshot>;
+    /** 设置当前会话全局暂停闸门状态。 */ pauseSet(id: string, params: SessionPauseSetParams): Promise<PauseModeSnapshot>;
+    /** 列出待触发定时提示。 */ scheduleList(id: string): Promise<ScheduleSnapshot>;
+    /** 添加跨休眠定时提示。 */ scheduleAdd(id: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult>;
+    /** 取消单条或全部定时提示。 */ scheduleCancel(id: string, params?: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult>;
+    /** 立即派发指定定时提示。 */ scheduleRunNow(id: string, params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult>;
     /** 按原生对应界面获取作业，不传任意查询或生成参数。 */
     listSessionJobs(id: string, display?: 'overview' | 'full'): Promise<SessionJobsListResult>;
     /** 非消费式输出检查。 */ inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult>;

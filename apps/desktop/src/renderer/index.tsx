@@ -10,12 +10,14 @@ import { ChatStream, FilePreview } from './stream';
 import { SystemUI } from './components/ui';
 import { useWorkbench, boot } from './store';
 import { SubagentWorkspace } from './subagents/workspace';
+import { PauseNoticeBar } from './workflow/pause-bar';
 
 function Stage() {
   const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
   if (!chat) return <Composer />;
   return <SubagentWorkspace key={chat.id} chat={chat} FilePane={FilePreview}>
     <div className="m2-chat-layout">
+      <PauseNoticeBar chat={chat} />
       <ChatStream chat={chat} />
       <div className="m2-composer-zone"><div className="m2-composer-center">
         <Dock chat={chat} />

@@ -8,84 +8,49 @@ import type { AnswerRow, TurnSettlement } from "./recording.ts";
 import type { TurnDiffSummary } from "./turn-diff.ts";
 import type { PlanModeSnapshot, PlanReviewResolvedPayload, PlanReviewState } from "./plan-types.ts";
 import type { TerminalClosedPayload, TerminalDataPayload, TerminalOpenedPayload } from "./terminal.ts";
+import type { GoalModeSnapshot, PauseModeSnapshot, PreciseModeSnapshot, ScheduleFiredPayload, ScheduleSnapshot } from "./workflow-types.ts";
 
-export {
-  DESKTOP_TURN,
-  type AnswerRow,
-  type RecordedTurn,
-  type TurnSettlement,
-} from "./recording.ts";
+export { DESKTOP_TURN, type AnswerRow, type RecordedTurn, type TurnSettlement } from "./recording.ts";
 export type { MessageEndPayload, ToolEventPayload, ToolImageRef, ToolSnapshot } from "./turn-payloads.ts";
 
 /** 协议版本号，用于宿主与 Worker 握手协商。 */
 export const PROTOCOL_VERSION = 1;
-
 /** 单条逻辑二进制帧的最大字节数（16 MiB）。 */
 export const MAX_FRAME_PAYLOAD_BYTES = 16 * 1024 * 1024;
-
 /** 线缆帧类型枚举。 */
-export type FrameKind =
-  | "hello"
-  | "hello_ack"
-  | "request"
-  | "accepted"
-  | "result"
-  | "event"
-  | "ui_request"
-  | "ui_response";
+export type FrameKind = "hello" | "hello_ack" | "request" | "accepted" | "result" | "event" | "ui_request" | "ui_response";
 
 /** 二进制帧头结构（位于 8 字节长度前缀之后）。 */
 export interface FrameHeader {
-  /** 帧类型标识。 */
-  kind: FrameKind;
-  /** 关联请求 ID（适用于 request/accepted/result/ui_request/ui_response）。 */
-  requestId?: string;
-  /** 单调递增的运行时纪元编号。 */
-  runtimeEpoch?: number;
-  /** 单调递增的事件序号（仅 event 帧携带）。 */
-  seq?: number;
-  /** 发送时间戳（毫秒 Unix 时间戳）。 */
-  timestamp: number;
+  /** 帧类型标识。 */ kind: FrameKind;
+  /** 关联请求 ID（适用于 request/accepted/result/ui_request/ui_response）。 */ requestId?: string;
+  /** 单调递增的运行时纪元编号。 */ runtimeEpoch?: number;
+  /** 单调递增的事件序号（仅 event 帧携带）。 */ seq?: number;
+  /** 发送时间戳（毫秒 Unix 时间戳）。 */ timestamp: number;
 }
-
 /** 解码后的完整协议帧对象。 */
 export interface DecodedFrame<TBody = unknown> {
-  /** 帧头元数据。 */
-  header: FrameHeader;
-  /** JSON 解码后的帧体负载。 */
-  body: TBody;
+  /** 帧头元数据。 */ header: FrameHeader;
+  /** JSON 解码后的帧体负载。 */ body: TBody;
 }
-
 /** 宿主发送给 Worker 的鉴权握手请求体。 */
 export interface HelloRequestBody {
-  /** 一次性认证令牌（来自宿主临时令牌文件）。 */
-  token: string;
-  /** 客户端名称标识。 */
-  clientName: string;
-  /** 客户端声明的协议版本号。 */
-  protocolVersion: number;
+  /** 一次性认证令牌（来自宿主临时令牌文件）。 */ token: string;
+  /** 客户端名称标识。 */ clientName: string;
+  /** 客户端声明的协议版本号。 */ protocolVersion: number;
 }
-
 /** 原生插件装载状态诊断摘要。 */
 export interface NativeRuntimeInfo {
-  /** 原生插件是否已成功加载。 */
-  loaded: boolean;
-  /** 宿主显式传入的原生插件缓存目录（PI_NATIVES_DIR）。 */
-  nativesDir: string | null;
-  /** 原生插件加载版本或状态说明。 */
-  detail: string;
+  /** 原生插件是否已成功加载。 */ loaded: boolean;
+  /** 宿主显式传入的原生插件缓存目录（PI_NATIVES_DIR）。 */ nativesDir: string | null;
+  /** 原生插件加载版本或状态说明。 */ detail: string;
 }
-
 /** Worker 返回给宿主的握手确认响应体。 */
 export interface HelloAckBody {
-  /** 协商通过的协议版本号。 */
-  protocolVersion: number;
-  /** 当前 Worker 运行时纪元号。 */
-  runtimeEpoch: number;
-  /** 内嵌的 @oh-my-pi/pi-coding-agent 版本号。 */
-  ompVersion: string;
-  /** Worker 当前进程 PID。 */
-  pid: number;
+  /** 协商通过的协议版本号。 */ protocolVersion: number;
+  /** 当前 Worker 运行时纪元号。 */ runtimeEpoch: number;
+  /** 内嵌的 @oh-my-pi/pi-coding-agent 版本号。 */ ompVersion: string;
+  /** Worker 当前进程 PID。 */ pid: number;
   /** Worker 当前工作目录。 */
   cwd: string;
   /** 原生插件加载摘要。 */
@@ -111,6 +76,8 @@ export type WorkerCommandName =
   | "session.control_subagent"
   | "session.clone_branch"
   | "session.plan_enter" | "session.plan_exit" | "session.plan_update_draft" | "session.plan_review_resolve" | "session.plan_save"
+  | "session.precise_toggle" | "session.goal_action" | "session.pause_set"
+  | "session.schedule_list" | "session.schedule_add" | "session.schedule_cancel" | "session.schedule_run_now"
   | "terminal.write" | "terminal.resize" | "terminal.kill"
   | "runtime.sleep_if_idle"
   | "runtime.shutdown";
@@ -227,6 +194,14 @@ export interface SessionStateSnapshot {
   services?: SessionServicesSummary;
   /** 当前会话计划模式状态与待审阅快照（M3-S2 新增）。 */
   plan?: PlanModeSnapshot;
+  /** 当前会话精准模式状态快照（M3-S4 新增）。 */
+  precise?: PreciseModeSnapshot;
+  /** 当前会话目标自治模式快照（M3-S4 新增）。 */
+  goal?: GoalModeSnapshot;
+  /** 当前会话全局暂停闸门状态快照（M3-S4 新增）。 */
+  pause?: PauseModeSnapshot;
+  /** 当前会话待触发定时任务快照（M3-S4 新增）。 */
+  schedule?: ScheduleSnapshot;
 }
 
 /** Worker 推送的实时会话事件类型。 */
@@ -238,6 +213,7 @@ export type WorkerEventType =
   | "turn_diff" | "ui_cancelled" | "subagent" | "session_title"
   | "jobs_changed" | "services_changed" | "cache_warming" | "compaction"
   | "plan_state" | "plan_review_requested" | "plan_review_resolved"
+  | "precise_state" | "goal_state" | "pause_state" | "schedule_state" | "schedule_fired"
   | "terminal_opened" | "terminal_data" | "terminal_closed"
   | "notice";
 
@@ -293,6 +269,16 @@ export interface EventBody {
   planReview?: PlanReviewState;
   /** 计划审阅关闭/决策回执（适用于 plan_review_resolved）。 */
   planReviewResolved?: PlanReviewResolvedPayload;
+  /** 精准模式最新状态快照（适用于 precise_state）。 */
+  precise?: PreciseModeSnapshot;
+  /** 目标自治最新状态快照（适用于 goal_state）。 */
+  goal?: GoalModeSnapshot;
+  /** 全局暂停闸门最新状态快照（适用于 pause_state）。 */
+  pause?: PauseModeSnapshot;
+  /** 待触发定时提示最新列表快照（适用于 schedule_state）。 */
+  schedule?: ScheduleSnapshot;
+  /** 定时提示到期派发回执（适用于 schedule_fired）。 */
+  scheduleFired?: ScheduleFiredPayload;
   /** 交互式终端启动事件（terminal_opened）。 */ terminalOpened?: TerminalOpenedPayload;
   /** 交互式终端输出增量（terminal_data）。 */ terminalData?: TerminalDataPayload;
   /** 交互式终端结束事件（terminal_closed）。 */ terminalClosed?: TerminalClosedPayload;

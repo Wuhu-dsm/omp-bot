@@ -98,6 +98,7 @@ export function missingCapabilities(
 export function toolAction(name: string): string | undefined {
   if (name === IMAGE_TOOL_NAME) return "生成图片";
   if (name === "propose") return "提交计划审阅";
+  if (name === "goal") return "更新目标状态";
   return Object.hasOwn(builtin, name) ? builtin[name as BuiltinToolName]?.action : undefined;
 }
 
@@ -125,9 +126,11 @@ export function validateToolCatalog(
       (sourceInfo.path === `<extension:${name}>` || sourceInfo.path === `<sdk:${name}>`);
     const nativePropose = root && allowPropose && name === "propose" && sourceInfo.source === "builtin" &&
       sourceInfo.path === "<builtin:propose>" && session.hasBuiltInTool("propose");
+    const nativeGoal = root && allowPropose && name === "goal" && sourceInfo.source === "builtin" &&
+      sourceInfo.path === "<builtin:goal>" && session.hasBuiltInTool("goal");
     const native = allowed.includes(name as BuiltinToolName) && sourceInfo.source === "builtin" &&
       sourceInfo.path === `<builtin:${name}>` && session.hasBuiltInTool(name);
-    if (!native && !explicitImage && !nativePropose) return reject(name, "来源或名称未经准入");
+    if (!native && !explicitImage && !nativePropose && !nativeGoal) return reject(name, "来源或名称未经准入");
     byName.add(name);
     wireNames.add(name);
     if (tool.customWireName) wireNames.add(tool.customWireName);

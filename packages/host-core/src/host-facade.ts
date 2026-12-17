@@ -112,6 +112,13 @@ export function createHostControlFacade(
     planUpdateDraft: (id, params) => pool.planUpdateDraft(id, params),
     planReviewResolve: (id, params) => pool.planReviewResolve(id, params),
     planSave: (id, params) => pool.planSave(id, params),
+    preciseToggle: (id, params) => pool.preciseToggle(id, params),
+    goalAction: (id, params) => pool.goalAction(id, params),
+    pauseSet: (id, params) => pool.pauseSet(id, params),
+    scheduleList: id => pool.scheduleList(id),
+    scheduleAdd: (id, params) => pool.scheduleAdd(id, params),
+    scheduleCancel: (id, params) => pool.scheduleCancel(id, params),
+    scheduleRunNow: (id, params) => pool.scheduleRunNow(id, params),
     respondUi(requestId: string, response: UiResponseBody): boolean {
       return pool.respondUi(requestId, response);
     },

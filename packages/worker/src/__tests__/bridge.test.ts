@@ -58,6 +58,13 @@ function createMockController(): SdkSessionController {
     async planUpdateDraft() { return { planFilePath: "local://PLAN.md", bytes: 0 }; },
     async planReviewResolve() { return { accepted: false, plan: { status: "inactive" }, dispatched: false }; },
     async planSave() { return { savedPath: "PLAN.md", bytes: 0 }; },
+    async preciseToggle() { return { enabled: false }; },
+    async goalAction() { return { status: "inactive", turns: 0, tokensUsed: 0 }; },
+    pauseSet() { return { paused: false }; },
+    scheduleList() { return { items: [] }; },
+    async scheduleAdd(params) { const item = { id: 1, text: params.text, dueAt: Date.now() + 60_000, createdAt: Date.now() }; return { item, snapshot: { items: [item] } }; },
+    scheduleCancel() { return { cancelled: 0, snapshot: { items: [] } }; },
+    async scheduleRunNow() { return { fired: false, snapshot: { items: [] } }; },
     getState() {
       return state;
     },

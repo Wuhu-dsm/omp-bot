@@ -71,9 +71,10 @@ export function attachAdapterPlanHost(options: {
   /** 工具变更后重新核验并绑定审批作用域。 */ rebindTools: () => Promise<void>;
   /** 协议事件推送函数。 */ emit: (event: EventBody) => void;
   /** 触发新的受管轮次（用于批注打回与批准执行）。 */ dispatchTurn: (message: string, startedAt?: number) => Promise<void>;
+  /** 可选注入的会话级共享模式守卫（用于与 Precise / Goal 协同互斥）。 */ guard?: WorkflowModeGuard;
 }): AdapterPlanHost {
   const { session, modelRegistry, rebindTools, emit, dispatchTurn } = options;
-  const guard = new WorkflowModeGuard();
+  const guard = options.guard ?? new WorkflowModeGuard();
   let pendingProposal: PlanProposalReceipt | undefined;
 
   const localOpts = () => ({

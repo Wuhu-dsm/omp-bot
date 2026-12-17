@@ -30,7 +30,7 @@ interface PlanBindings {
   /** 更新窗口级导航。 */ set: StoreApi<Workbench>['setState'];
   /** 更新单个会话状态。 */ change(id: string, patch: Partial<Chat>): void;
   /** 记录最近使用目录。 */ remember(cwd: string): void;
-  /** 发起普通用户轮次（用于 /plan <任务>）。 */ start(id: string, draft: Draft): Promise<void>;
+  /** 发起普通用户轮次（用于 /plan <任务>）。 */ start(id: string, draft: Draft, editing?: unknown, queued?: unknown, displayPrefix?: string): Promise<void>;
   /** 接管由 Worker 触发的执行/修订轮次（流式投影至对话流）。 */
   runExternal<T extends { dispatched: boolean }>(id: string, label: string, launch: (startedAt: number) => Promise<T>): Promise<T>;
   /** 窄窗适配句柄。 */ narrow: MediaQueryList;
@@ -120,7 +120,7 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
         if (latest.running || latest.requests.length) {
           change(chat.id, { queue: [...latest.queue, { ...draft, id: crypto.randomUUID(), mode: get().prefs.mode }] });
         } else {
-          void start(chat.id, draft);
+          void start(chat.id, draft, undefined, undefined, '/plan');
         }
       }
     } catch (error) {

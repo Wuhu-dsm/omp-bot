@@ -103,6 +103,7 @@ export type SlashName = typeof entries[number][0];
 const destinations = {
   settings: 'general', setup: 'providers', login: 'providers', logout: 'providers', computer: 'computer',
   plan: 'plan', 'plan-review': 'planReview',
+  precise: 'precise', goal: 'goal', 'guided-goal': 'guidedGoal', pause: 'pause', schedule: 'schedule',
   model: 'model', effort: 'effort', agents: 'agents', hotkeys: 'shortcuts', new: 'new', resume: 'search',
   session: 'overview', jobs: 'jobs', hub: 'hub', context: 'context', usage: 'usage',
   rename: 'rename', pin: 'pin', unpin: 'unpin', move: 'project', wt: 'worktrees', dirs: 'project', fork: 'fork', copy: 'copy',
@@ -110,7 +111,10 @@ const destinations = {
 
 /** 面向中文检索的命令关键词映射（支持输入 /计划 等中文匹配，界面展示使用无前导斜杠的指令名称）。 */
 const searchHints: Partial<Record<SlashName, string>> = {
-  plan: '计划模式', 'plan-review': '计划审阅', pin: '置顶会话', unpin: '取消置顶',
+  plan: '计划模式', 'plan-review': '计划审阅',
+  precise: '精准模式 裁判复核', goal: '目标模式 自主运行', 'guided-goal': '引导目标 访谈',
+  pause: '全局暂停 冻结 恢复', schedule: '定时任务 跨休眠 闹钟',
+  pin: '置顶会话', unpin: '取消置顶',
   fork: '创建分支', compact: '压缩上下文', settings: '设置', setup: '配置供应商',
   model: '切换模型', effort: '思考等级', new: '新建会话', resume: '搜索历史',
   jobs: '后台作业', hub: '子代理动态', context: '上下文用量', usage: '额度用量',

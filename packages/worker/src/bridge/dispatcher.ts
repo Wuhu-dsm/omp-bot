@@ -10,6 +10,7 @@ import type {
   UiRequestBody, UiResponseBody, WorkerCommandName,
 } from "@omp-bot/protocol";
 import { EditResultUnknown, type SdkSessionController } from "../adapter/sdk-types.ts";
+import { dispatchWorkflowCommand, WORKFLOW_MODE_COMMANDS } from "./workflow-dispatch.ts";
 
 /** 向当前活跃连接发送协议帧的底层回调。 */
 export type FrameSender = (
@@ -191,6 +192,7 @@ export class WorkerDispatcher {
       command === "session.plan_update_draft" ||
       command === "session.plan_review_resolve" ||
       command === "session.plan_save" ||
+      WORKFLOW_MODE_COMMANDS.has(command) ||
       command === "terminal.write" ||
       command === "terminal.resize" ||
       command === "terminal.kill" ||
@@ -354,8 +356,12 @@ export class WorkerDispatcher {
           await this.onShutdown();
           return;
         }
-        default:
-          throw new Error(`不支持的命令：${String(command)}`);
+        default: {
+          const workflow = await dispatchWorkflowCommand(this.controller, command, params);
+          if (!workflow.handled) throw new Error(`不支持的命令：${String(command)}`);
+          data = workflow.data;
+          break;
+        }
       }
 
       const result: ResultBody = { ok: true, command, data };

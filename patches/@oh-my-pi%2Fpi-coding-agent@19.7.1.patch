@@ -51,7 +51,7 @@ diff --git a/package.json b/package.json
 index 72435f7fa12633471c63ebcdb8edd918a134ec1c..ae1e4f3ed6a4480fe95a22b9350a8ad8dcb81781 100644
 --- a/package.json
 +++ b/package.json
-@@ -209,6 +209,13 @@
+@@ -209,6 +209,14 @@
  			"types": "./dist/types/exa/*.d.ts",
  			"import": "./src/exa/*.ts"
  		},
@@ -62,6 +62,7 @@ index 72435f7fa12633471c63ebcdb8edd918a134ec1c..ae1e4f3ed6a4480fe95a22b9350a8ad8
 +		"./thread/*": { "types": "./dist/types/thread/*.d.ts", "import": "./src/thread/*.ts" },
 +		"./tools/computer/*": { "types": "./dist/types/tools/computer/*.d.ts", "import": "./src/tools/computer/*.ts" },
 +		"./tools/browser/*": { "types": "./dist/types/tools/browser/*.d.ts", "import": "./src/tools/browser/*.ts" },
++		"./goals/*": { "types": "./dist/types/goals/*.d.ts", "import": "./src/goals/*.ts" },
  		"./exec/*": {
  			"types": "./dist/types/exec/*.d.ts",
  			"import": "./src/exec/*.ts"
@@ -439,6 +440,24 @@ index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d92
  				dsmPrelude ??= createDsmPrelude(toolSession);
  				builtins.push(dsmPrelude);
  			}
+@@ -4493,7 +4501,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 		for (const [name, tool] of toolRegistry) {
+ 			nativeToolsByName.set(name, tool);
+ 		}
+-		if (!restrictToolNames && !toolRegistry.has("goal") && cfgGoalEnabled.get(settings)) {
++		if ((!restrictToolNames || options.allowedSpecialTools?.includes("goal")) && !toolRegistry.has("goal") && cfgGoalEnabled.get(settings)) {
+ 			const goalTool = await logger.time("createTools:goal:session", HIDDEN_TOOLS.goal, toolSession);
+ 			if (goalTool) {
+ 				const wrapped = wrapToolWithMetaNotice(goalTool);
+@@ -4596,7 +4604,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 		let goalRegistration: Promise<boolean> | undefined;
+ 		const ensureGoalRegistered = (): Promise<boolean> => {
+ 			if (toolRegistry.has("goal")) return Promise.resolve(true);
+-			if (restrictToolNames || !cfgGoalEnabled.get(settings)) return Promise.resolve(false);
++			if ((restrictToolNames && !options.allowedSpecialTools?.includes("goal")) || !cfgGoalEnabled.get(settings)) return Promise.resolve(false);
+ 			goalRegistration ??= (async () => {
+ 				const goalTool = await logger.time("createTools:goal:session", HIDDEN_TOOLS.goal, toolSession);
+ 				if (!goalTool || toolRegistry.has("goal")) return toolRegistry.has("goal");
 diff --git a/src/task/discovery-cache.ts b/src/task/discovery-cache.ts
 index 02f2d296925f04d647160a0cd8fb878d1c49fd6e..49d2bd4b084227e18e7fab075fd9e390ed5d8a48 100644
 --- a/src/task/discovery-cache.ts
@@ -1170,6 +1189,24 @@ index ad6333749eab95879bc224bacfb303da765f3cc4..1c3eeb99dd7a76f33d750d69a2e0abe9
  	/** Restricted session that admits its bound extensions' tools; restricted task subagents inherit it. */
  	allowRestrictedExtensionTools?: boolean;
  	/** Task recursion depth (0 = top-level, 1 = first child, etc.) */
+@@ -737,7 +739,7 @@ export async function createTools(
+ 			? normalizeToolNames(toolNames)
+ 			: undefined;
+ 	const goalEnabled = cfgGoalEnabled.get(session.settings);
+-	const goalModeActive = !restrictToolNames && goalEnabled && session.getGoalModeState?.()?.enabled === true;
++	const goalModeActive = (!restrictToolNames || session.allowedSpecialTools?.includes("goal")) && goalEnabled && session.getGoalModeState?.()?.enabled === true;
+ 	const externalThinkingActive =
+ 		cfgExternalThinking.get(session.settings) && supportsExternalThinking(session.getActiveModel?.());
+ 	const videoReadActive = !restrictToolNames && supportsVideoRead(session.getActiveModel?.());
+@@ -849,7 +851,7 @@ export async function createTools(
+ 		// a goal record exists, only an enabled goal keeps the tool: a completed
+ 		// (exiting) or paused goal must stop advertising it on the next rebuild.
+ 		if (name === "goal") {
+-			if (!goalEnabled || restrictToolNames) return false;
++			if (!goalEnabled || (restrictToolNames && !session.allowedSpecialTools?.includes("goal"))) return false;
+ 			const goalState = session.getGoalModeState?.();
+ 			return goalState === undefined || goalState.enabled === true || goalState.goal.status === "dropped";
+ 		}
 @@ -1016,12 +1018,13 @@ export async function createTools(
  		session.toolCommands = createToolCommandState(session, toolRegistry, builtInNames, mountedNames);
  		tools = kept;

@@ -6,6 +6,7 @@ import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
 import { isSendKey } from '../composer/send-key';
 import { MagicText, MagicTextarea } from '../magic/text';
+import { BubbleSlashToken, parseLeadingSlashToken } from '../workflow/slash-token';
 import { useWorkbench } from '../store';
 import { bindOutsideCollapse, hasSelectedText, measureBubbleOverflow } from './user-bubble-collapse';
 
@@ -137,6 +138,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
   }
 
   const collapsed = overflowing && !expanded;
+  const slashPrefix = parseLeadingSlashToken(displayText, 'bubble');
   const copy = <CopyButton label="复制消息" text={() => displayText} kind="user" />;
   return <div ref={root} className="user-message" data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
@@ -156,7 +158,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
             event.preventDefault();
             setExpanded(true);
           }
-        } : undefined}><MagicText text={displayText} /></div>
+        } : undefined}>{slashPrefix ? <><BubbleSlashToken command={slashPrefix.command} label={slashPrefix.label} />{slashPrefix.rest && <MagicText text={slashPrefix.rest} />}</> : <MagicText text={displayText} />}</div>
       <div ref={actions} className="user-message-actions">
         {copy}
         {editable && <Tooltip text="编辑消息">

@@ -1,0 +1,186 @@
+/* M3-S4 自主模式胶囊、顶部全局暂停条、概览定时任务与斜杠内联指令样式（双主题零 CLS）。 */
+
+/* 1. 会话顶部全局暂停 NoticeBar */
+.wf-pause-notice {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 32px; padding: 5px 16px; flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--status-attention, #f59e0b) 34%, transparent);
+  background: color-mix(in srgb, var(--status-attention, #f59e0b) 12%, var(--surface-canvas));
+  font: 400 12px/1.45 var(--font-sans);
+}
+.wf-pause-badge {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  font-weight: 640; color: var(--status-attention, #f59e0b);
+}
+.wf-pause-desc {
+  color: var(--ink-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 2. 底栏独立全局暂停/继续按钮（位于发送/停止按钮旁） */
+.cp-pause-btn {
+  width: 28px; height: 28px; flex: none; border-radius: 999px;
+  display: inline-grid; place-items: center; padding: 0; border: 1px solid var(--border-control);
+  background: var(--surface-control, var(--surface-hover)); color: var(--ink-primary); cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.cp-pause-btn:hover:not(:disabled) { background: var(--surface-selected); }
+.cp-pause-btn[data-paused="true"] {
+  background: var(--status-attention, #f59e0b);
+  border-color: var(--status-attention, #f59e0b);
+  color: #161107;
+}
+.cp-pause-btn:disabled { opacity: .45; cursor: default; }
+
+/* 3. 工具栏唯一互斥模式胶囊与点击详情浮层 */
+.wf-mode-trigger[data-mode-kind="goal"] {
+  color: var(--status-success, #34d399);
+  background: color-mix(in srgb, var(--status-success, #34d399) 12%, transparent);
+  font-weight: 560;
+}
+.wf-mode-trigger[data-mode-kind="goal-paused"],
+.wf-mode-trigger[data-mode-kind="goal-limited"] {
+  color: var(--status-attention, #f59e0b);
+  background: color-mix(in srgb, var(--status-attention, #f59e0b) 13%, transparent);
+  font-weight: 560;
+}
+.wf-mode-trigger[data-mode-kind="guided"],
+.wf-mode-trigger[data-mode-kind="plan"] {
+  color: var(--prism-violet, #9b6dff);
+  background: color-mix(in srgb, var(--prism-violet, #9b6dff) 13%, transparent);
+  font-weight: 560;
+}
+.wf-mode-trigger[data-mode-kind="precise"] {
+  color: var(--status-active, #22d3ee);
+  background: color-mix(in srgb, var(--status-active, #22d3ee) 13%, transparent);
+  font-weight: 560;
+}
+.wf-mode-pop {
+  width: 308px; padding: 10px; border-radius: 13px;
+  border: 1px solid var(--border-control); background: var(--surface-popover);
+  box-shadow: var(--shadow-float, 0 12px 32px rgb(0 0 0 / 35%));
+  display: flex; flex-direction: column; gap: 9px; z-index: 60;
+  font: 400 12.5px/1.45 var(--font-sans); color: var(--ink-primary);
+}
+.wf-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wf-pop-head strong { font-size: 13px; font-weight: 600; color: var(--ink-primary); }
+.wf-pop-pill {
+  padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 580;
+  background: color-mix(in srgb, var(--status-success, #34d399) 14%, transparent);
+  color: var(--status-success, #34d399);
+}
+.wf-pop-pill[data-tone="warn"] {
+  background: color-mix(in srgb, var(--status-attention, #f59e0b) 15%, transparent);
+  color: var(--status-attention, #f59e0b);
+}
+.wf-pop-pill[data-tone="cyan"] {
+  background: color-mix(in srgb, var(--status-active, #22d3ee) 15%, transparent);
+  color: var(--status-active, #22d3ee);
+}
+.wf-pop-pill[data-tone="violet"] {
+  background: color-mix(in srgb, var(--prism-violet, #9b6dff) 15%, transparent);
+  color: var(--prism-violet, #9b6dff);
+}
+.wf-pop-objective {
+  font-size: 12.5px; color: var(--ink-secondary); line-height: 1.48;
+  padding: 7px 9px; border-radius: 8px;
+  background: var(--surface-canvas); border: 1px solid var(--border-hairline);
+  max-height: 92px; overflow-y: auto; word-break: break-word;
+}
+.wf-pop-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.wf-pop-metric {
+  padding: 6px 8px; border-radius: 8px;
+  background: var(--surface-canvas); border: 1px solid var(--border-hairline);
+}
+.wf-pop-metric span { display: block; font-size: 10.5px; color: var(--ink-muted); }
+.wf-pop-metric strong { display: block; margin-top: 1px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wf-pop-bar { height: 4px; border-radius: 999px; background: var(--surface-selected); overflow: hidden; }
+.wf-pop-bar-fill { height: 100%; border-radius: inherit; background: var(--status-success, #34d399); }
+.wf-pop-actions { display: flex; align-items: center; gap: 6px; }
+.wf-pop-btn {
+  flex: 1; padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 560;
+  border: 1px solid var(--border-control); background: var(--surface-hover); color: var(--ink-primary);
+  cursor: pointer; text-align: center;
+}
+.wf-pop-btn:hover:not(:disabled) { background: var(--surface-selected); }
+.wf-pop-btn.danger {
+  color: var(--status-danger, #f87171);
+  border-color: color-mix(in srgb, var(--status-danger, #f87171) 35%, transparent);
+  background: color-mix(in srgb, var(--status-danger, #f87171) 10%, transparent);
+}
+.wf-pop-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-danger, #f87171) 18%, transparent);
+}
+
+/* 4. 输入框与用户气泡内联 /指令徽标 */
+.cp-input-shell {
+  display: flex; align-items: flex-start; gap: 6px; width: 100%; min-width: 0;
+}
+.cp-input-shell > .magic-textarea { flex: 1; min-width: 0; }
+.cp-input-shell > .magic-textarea > textarea { width: 100%; }
+.cp-input-shell.has-slash { padding-left: 12px; }
+.cp-input-shell.has-slash > .magic-textarea > textarea { padding-left: 2px; }
+.wf-slash-chip {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  margin-top: 10px; padding: 2px 7px 2px 6px; border-radius: 7px;
+  background: color-mix(in srgb, var(--ink-primary) 7%, transparent);
+  font: 660 13.5px/1.4 var(--font-sans); color: var(--ink-primary);
+  letter-spacing: -0.01em; user-select: none;
+}
+.wf-slash-chip[data-slash-chip="goal"] svg { color: var(--status-success, #34d399); }
+.wf-slash-chip[data-slash-chip="guided-goal"] svg,
+.wf-slash-chip[data-slash-chip="plan"] svg { color: var(--prism-violet, #9b6dff); }
+.wf-slash-chip[data-slash-chip="precise"] svg { color: var(--status-active, #22d3ee); }
+.wf-slash-chip[data-slash-chip="schedule"] svg { color: var(--status-active, #63b3ff); }
+.wf-slash-chip-clear {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0;
+  border-radius: 4px; background: transparent; color: var(--ink-muted); cursor: pointer;
+}
+.wf-slash-chip-clear:hover { color: var(--ink-primary); background: var(--surface-hover); }
+
+.wf-bubble-slash {
+  display: inline-flex; align-items: center; gap: 4px; margin-right: 6px;
+  vertical-align: -2px; font-weight: 660; color: var(--ink-primary);
+}
+.wf-bubble-slash[data-bubble-slash="goal"] svg { color: var(--status-success, #34d399); }
+.wf-bubble-slash[data-bubble-slash="guided-goal"] svg,
+.wf-bubble-slash[data-bubble-slash="plan"] svg { color: var(--prism-violet, #9b6dff); }
+.wf-bubble-slash[data-bubble-slash="precise"] svg { color: var(--status-active, #22d3ee); }
+.wf-bubble-slash[data-bubble-slash="schedule"] svg { color: var(--status-active, #63b3ff); }
+
+/* 5. 右侧概览「定时任务」分组 */
+.ov-schedule-section { display: flex; flex-direction: column; gap: 5px; }
+.ov-schedule-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 4px; font-size: 11.5px; font-weight: 560; color: var(--ink-muted);
+}
+.ov-schedule-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.ov-schedule-item {
+  display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border-radius: 9px;
+  border: 1px solid var(--border-hairline); background: var(--surface-canvas);
+}
+.ov-schedule-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ov-schedule-time {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600;
+  color: var(--status-active, #63b3ff); font-variant-numeric: tabular-nums;
+}
+.ov-schedule-wake {
+  font-size: 10px; font-weight: 520; padding: 0 4px; border-radius: 4px;
+  background: color-mix(in srgb, var(--status-active, #63b3ff) 12%, transparent);
+  color: var(--status-active, #63b3ff);
+}
+.ov-schedule-actions { display: flex; align-items: center; gap: 2px; }
+.ov-schedule-btn {
+  padding: 2px 5px; border: 0; border-radius: 5px; background: transparent;
+  font-size: 11px; color: var(--ink-muted); cursor: pointer;
+}
+.ov-schedule-btn:hover { background: var(--surface-hover); color: var(--ink-primary); }
+.ov-schedule-btn.danger:hover {
+  color: var(--status-danger, #f87171);
+  background: color-mix(in srgb, var(--status-danger, #f87171) 12%, transparent);
+}
+.ov-schedule-text {
+  font-size: 12px; color: var(--ink-secondary); line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  word-break: break-word;
+}
+.ov-schedule-sub { font-size: 10.5px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }

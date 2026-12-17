@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import {
   DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF,
-  type LocalShellFact, type PlanModeSnapshot, type RecordedTurn, type SubagentEvent,
+  type GoalModeSnapshot, type LocalShellFact, type PlanModeSnapshot, type PreciseModeSnapshot,
+  type RecordedTurn, type ScheduleSnapshot, type ScheduledPromptItem, type SubagentEvent,
 } from "@omp-bot/protocol";
 import { RecordedSubagents } from "./recorded-subagents.ts";
 import { RecordedImages } from "./recorded-images.ts";
@@ -92,6 +93,46 @@ function localShellFact(data: unknown): LocalShellFact | undefined {
 }
 
 /** 按活动路径绑定用户定位、回看快照及终态，最后才截取所需消息。 */
+function parseColdGoal(data: Record<string, unknown> | undefined): Omit<GoalModeSnapshot, "turns"> | undefined {
+  const g = (data?.goal && typeof data.goal === "object" ? data.goal : data) as Record<string, unknown> | undefined;
+  if (!g || typeof g.id !== "string" || typeof g.objective !== "string") return undefined;
+  const status = g.status;
+  if (status !== "active" && status !== "paused" && status !== "budget-limited" && status !== "complete" && status !== "dropped") return undefined;
+  return {
+    status,
+    id: g.id,
+    objective: g.objective,
+    tokensUsed: typeof g.tokensUsed === "number" && Number.isFinite(g.tokensUsed) ? g.tokensUsed : 0,
+    ...(typeof g.tokenBudget === "number" && Number.isFinite(g.tokenBudget) ? { tokenBudget: g.tokenBudget } : {}),
+    ...(typeof g.timeUsedSeconds === "number" && Number.isFinite(g.timeUsedSeconds) ? { timeUsedSeconds: g.timeUsedSeconds } : {}),
+    ...(typeof g.updatedAt === "number" && Number.isFinite(g.updatedAt) ? { updatedAt: g.updatedAt } : {}),
+  };
+}
+
+/** 扫描整文件最新 scheduled_prompts 快照（与 OMP 分支无关语义一致）。 */
+function parseLatestSchedules(raw: string): ScheduleSnapshot | undefined {
+  let latest: ScheduledPromptItem[] | undefined;
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.includes('"scheduled_prompts"')) continue;
+    try {
+      const row = JSON.parse(line) as { type?: string; customType?: string; data?: { prompts?: unknown } };
+      if (row.type !== "custom" || row.customType !== "scheduled_prompts") continue;
+      const list = Array.isArray(row.data?.prompts) ? row.data.prompts : [];
+      latest = list
+        .filter((item): item is ScheduledPromptItem => Boolean(
+          item && typeof item === "object" &&
+          Number.isSafeInteger((item as ScheduledPromptItem).id) &&
+          typeof (item as ScheduledPromptItem).text === "string" &&
+          Number.isFinite((item as ScheduledPromptItem).dueAt) &&
+          Number.isFinite((item as ScheduledPromptItem).createdAt),
+        ))
+        .map(item => ({ id: item.id, text: item.text, dueAt: item.dueAt, createdAt: item.createdAt }))
+        .sort((a, b) => a.dueAt - b.dueAt || a.id - b.id);
+    } catch {}
+  }
+  return latest && latest.length > 0 ? { items: latest } : undefined;
+}
+
 export function projectTranscript(raw: string, limit?: number): ColdTranscriptEntry[] {
   const { rows, unindexed } = readSessionPath(raw);
   const entries: ColdTranscriptEntry[] = [];
@@ -102,14 +143,38 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
   let images: RecordedImages | undefined;
   let snapshot: string | undefined;
   let coldPlan: PlanModeSnapshot | undefined;
+  let coldPrecise: PreciseModeSnapshot | undefined;
+  let coldGoal: GoalModeSnapshot | undefined;
+  let countingGoal = false;
+  const coldSchedule = parseLatestSchedules(raw);
   for (const row of rows) {
     if (row.type === "mode_change") {
       const data = row.data as Record<string, unknown> | undefined;
       if (row.mode === "plan" || row.mode === "plan_paused") {
         coldPlan = { status: "planning", ...(typeof data?.planFilePath === "string" && { planFilePath: data.planFilePath }) };
+        coldPrecise = undefined;
+      } else if (row.mode === "precise") {
+        coldPrecise = { enabled: true };
+        coldPlan = undefined;
+        countingGoal = false;
+      } else if (row.mode === "goal" || row.mode === "goal_paused") {
+        coldPrecise = undefined;
+        coldPlan = undefined;
+        const parsed = parseColdGoal(data);
+        if (parsed) {
+          const same = coldGoal?.id === parsed.id;
+          coldGoal = { ...parsed, turns: same ? coldGoal!.turns : 0 };
+          countingGoal = true;
+        }
       } else {
         const approved = typeof data?.approvedPlanFilePath === "string" ? data.approvedPlanFilePath : undefined;
         coldPlan = approved ? { status: "inactive", approvedPlanFilePath: approved } : undefined;
+        coldPrecise = undefined;
+        const parsedGoal = parseColdGoal(data);
+        if (!parsedGoal || parsedGoal.status === "complete" || parsedGoal.status === "dropped") {
+          coldGoal = undefined;
+          countingGoal = false;
+        }
       }
       continue;
     }
@@ -176,10 +241,19 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
         snapshot: snapshot ??= createHash("sha256").update(raw).digest("hex"), messageIndex: row.messageIndex!,
       };
     }
+    if (countingGoal && msg.role === "assistant" && coldGoal) coldGoal = { ...coldGoal, turns: coldGoal.turns + 1 };
     entries.push(entry);
   }
   jobs?.merge(entries, anchors);
   const sliced = limit && limit > 0 && entries.length > limit ? entries.slice(-limit) : entries;
-  if (coldPlan && sliced.length > 0) sliced[sliced.length - 1] = { ...sliced[sliced.length - 1], plan: coldPlan };
+  if (sliced.length > 0 && (coldPlan || coldPrecise || coldGoal || coldSchedule)) {
+    sliced[sliced.length - 1] = {
+      ...sliced[sliced.length - 1],
+      ...(coldPlan ? { plan: coldPlan } : {}),
+      ...(coldPrecise ? { precise: coldPrecise } : {}),
+      ...(coldGoal ? { goal: coldGoal } : {}),
+      ...(coldSchedule ? { schedule: coldSchedule } : {}),
+    };
+  }
   return sliced;
 }

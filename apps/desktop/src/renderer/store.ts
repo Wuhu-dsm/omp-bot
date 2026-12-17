@@ -7,6 +7,7 @@ import { choicesFromHistory, currentModel } from './model-options';
 import { createRuntime } from './runtime/session';
 import { bindBranchActions } from './runtime/branch';
 import { bindPlanActions } from './runtime/plan';
+import { bindWorkflowActions, extractColdWorkflowPatch } from './runtime/workflow';
 import { bindSubmit } from './runtime/submit';
 import { deferredToggleNotice, formatModelSwitchNotice } from './runtime/model-switch';
 import { WorkspaceModels } from './provider-scope';
@@ -119,6 +120,7 @@ export async function boot(client: Desktop) {
     const trees = worktreeActions({ get, set, change, client, drafts, project });
     const branches = bindBranchActions({ client, get, set, catalogs, project, blank });
     const plan = bindPlanActions({ client, get, set, change, remember, start: runtime.start, runExternal: runtime.runExternal, narrow });
+    const workflow = bindWorkflowActions({ client, get, set, change, remember, start: runtime.start, runExternal: runtime.runExternal, narrow });
     let locateSeq = 0;
     const hasContent = (draft: Draft) => Boolean(draft.text || draft.files.length);
     function remember(cwd: string) {
@@ -213,8 +215,7 @@ export async function boot(client: Desktop) {
         const model = latest && models.find(m => m.id === (selection?.id ?? latest.modelId) &&
           m.provider === (selection?.provider ?? latest.provider));
         const permission = entries.findLast(e => e.recording?.permission)?.recording?.permission;
-        const coldPlan = entries.findLast(e => e.plan)?.plan;
-        change(id, { turns: historyTurns(entries), ...(coldPlan && !current.plan && { plan: coldPlan }), draft: { ...draft,
+        change(id, { turns: historyTurns(entries), ...extractColdWorkflowPatch(entries, current), draft: { ...draft,
           model: draft.model ?? (latest ? model : models[0]),
           choices: { ...choicesFromHistory(entries), ...draft.choices },
           permission: permission && chat.draft.permission === draft.permission ? permission : draft.permission,
@@ -224,13 +225,8 @@ export async function boot(client: Desktop) {
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       toggleOverview: () => set(s => ({ overviewOpen: !s.overviewOpen })), setOverviewOpen: overviewOpen => set({ overviewOpen }),
       applyModels(nextModels) {
-        const sync = (current?: ModelSummary) =>
-          (current && nextModels.find(m => m.provider === current.provider && m.id === current.id)) ?? nextModels[0];
-        set(s => ({
-          models: nextModels,
-          welcome: { ...s.welcome, model: sync(s.welcome.model) },
-          chats: s.chats.map(c => ({ ...c, draft: { ...c.draft, model: sync(c.draft.model) } })),
-        }));
+        const sync = (current?: ModelSummary) => (current && nextModels.find(m => m.provider === current.provider && m.id === current.id)) ?? nextModels[0];
+        set(s => ({ models: nextModels, welcome: { ...s.welcome, model: sync(s.welcome.model) }, chats: s.chats.map(c => ({ ...c, draft: { ...c.draft, model: sync(c.draft.model) } })) }));
       },
       async manage(id, action, title) {
         if (get().worktreeBusy) return false;
@@ -368,6 +364,7 @@ export async function boot(client: Desktop) {
       fork: branches.fork,
       forkSession: branches.forkSession,
       ...plan,
+      ...workflow,
     };
   });
   // 先订阅再查询；启动期间的推送比异步查询返回的快照更新。

@@ -1,41 +1,18 @@
 import type {
-  ComputerPreferences,
-  ContextPreviewPage,
-  ContextPreviewQuery,
-  EventBody,
-  MessageEndPayload,
-  HostJobRef,
-  LocalShellFact,
-  ModelSummary,
-  PlanModeSnapshot,
-  RecordedJobOutcome,
-  RecordedTurn,
-  ServiceDirectory, ServiceItem, ServiceStopResult,
-  SessionCancelJobResult,
-  SessionCapabilitiesSnapshot,
-  SessionCloneBranchParams,
-  SessionCloneBranchResult,
-  SessionInitParams,
-  SessionJobInspectionResult,
-  SessionJobsListResult,
-  SessionListJobsParams,
-  SessionPlanEnterParams,
-  SessionPlanReviewResolveParams,
-  SessionPlanReviewResolveResult,
-  SessionPlanSaveParams,
-  SessionPlanSaveResult,
-  SessionPlanUpdateDraftParams,
-  SessionPlanUpdateDraftResult,
-  SessionPromptParams,
-  SessionReadServiceLogsParams,
-  SessionReadServiceLogsResult,
-  SessionStateSnapshot,
-  SubagentCommand,
-  TerminalKillParams,
-  TerminalResizeParams,
-  TerminalWriteParams,
-  UiRequestBody,
-  UiResponseBody,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, EventBody, GoalModeSnapshot,
+  HostJobRef, LocalShellFact, MessageEndPayload, ModelSummary, PauseModeSnapshot, PlanModeSnapshot,
+  PreciseModeSnapshot, RecordedJobOutcome, RecordedTurn, ScheduleSnapshot, ServiceDirectory,
+  ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionCapabilitiesSnapshot,
+  SessionCloneBranchParams, SessionCloneBranchResult, SessionGoalActionParams, SessionInitParams,
+  SessionJobInspectionResult, SessionJobsListResult, SessionListJobsParams, SessionPauseSetParams,
+  SessionPlanEnterParams, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult,
+  SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams,
+  SessionPlanUpdateDraftResult, SessionPreciseToggleParams, SessionPromptParams,
+  SessionReadServiceLogsParams, SessionReadServiceLogsResult, SessionScheduleAddParams,
+  SessionScheduleAddResult, SessionScheduleCancelParams, SessionScheduleCancelResult,
+  SessionScheduleRunNowParams, SessionScheduleRunNowResult, SessionStateSnapshot,
+  SubagentCommand, TerminalKillParams, TerminalResizeParams, TerminalWriteParams,
+  UiRequestBody, UiResponseBody,
 } from "@omp-bot/protocol";
 
 /** 控制面结构化错误码枚举。 */
@@ -262,6 +239,12 @@ export interface ColdTranscriptEntry {
   timestamp?: string;
   /** 历史活动分支末尾记录的计划模式冷态指示（不唤醒 Worker）。 */
   plan?: PlanModeSnapshot;
+  /** 历史活动分支末尾记录的精准模式冷态指示（不唤醒 Worker）。 */
+  precise?: PreciseModeSnapshot;
+  /** 历史活动分支末尾记录的目标自治模式冷态快照（不唤醒 Worker）。 */
+  goal?: GoalModeSnapshot;
+  /** 历史会话末尾记录的待触发定时任务冷态快照（不唤醒 Worker）。 */
+  schedule?: ScheduleSnapshot;
 }
 
 /** 面向桌面壳（Electron IPC）及未来远端传输的统一控制面接口。 */
@@ -311,6 +294,20 @@ export interface HostControlFacade {
   planReviewResolve(tabId: string, params: SessionPlanReviewResolveParams): Promise<SessionPlanReviewResolveResult>;
   /** 另存当前计划文件到本地路径，不关闭审阅。 */
   planSave(tabId: string, params?: SessionPlanSaveParams): Promise<SessionPlanSaveResult>;
+  /** 开关或切换精准模式（冷会话按需唤醒）。 */
+  preciseToggle(tabId: string, params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot>;
+  /** 控制目标自治模式生命周期。 */
+  goalAction(tabId: string, params: SessionGoalActionParams): Promise<GoalModeSnapshot>;
+  /** 设置当前会话全局暂停闸门状态。 */
+  pauseSet(tabId: string, params: SessionPauseSetParams): Promise<PauseModeSnapshot>;
+  /** 查询当前会话待触发定时任务。 */
+  scheduleList(tabId: string): Promise<ScheduleSnapshot>;
+  /** 添加跨休眠定时提示。 */
+  scheduleAdd(tabId: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult>;
+  /** 取消单条或全部定时提示。 */
+  scheduleCancel(tabId: string, params?: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult>;
+  /** 立即派发指定定时提示。 */
+  scheduleRunNow(tabId: string, params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult>;
   /** 查询指定 Tab 的实时会话状态。 */
   getSessionState(tabId: string): Promise<SessionStateSnapshot>;
   /** 查询指定 Tab 当前可用模型摘要列表。 */

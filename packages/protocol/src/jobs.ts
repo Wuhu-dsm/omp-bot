@@ -228,6 +228,8 @@ export type SleepBusyReason =
   | "services_unknown"
   | "artifact_cleanup"
   | "plan_active"
+  | "goal_active"
+  | "agent_paused"
   | "active_terminals"
   | "shutting_down";
 
