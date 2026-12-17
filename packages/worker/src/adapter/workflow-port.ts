@@ -2,7 +2,7 @@
 import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
 import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
 import { renderGuidedGoalInterview } from "@oh-my-pi/pi-coding-agent/goals/guided-interview";
-import { goalContinuationActivity, goalFromModeData, type GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
+import { goalContinuationActivity, type GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
 import { resolveScheduleWhen, type ScheduledPrompt } from "@oh-my-pi/pi-coding-agent/session/scheduled-prompts";
 import type {
   EventBody,
@@ -14,7 +14,8 @@ import type {
 } from "@omp-bot/protocol";
 import type { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
 import { WorkflowModeOrchestrator } from "../orchestrator/workflow-modes.ts";
-import type { KernelGoalRecord, KernelGoalState, WorkflowHistorySnapshot, WorkflowSessionPort } from "../orchestrator/workflow-ports.ts";
+import type { KernelGoalRecord, KernelGoalState, WorkflowSessionPort } from "../orchestrator/workflow-ports.ts";
+import { readSessionWorkflowHistory } from "./workflow-history.ts";
 
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -77,58 +78,7 @@ export function attachAdapterWorkflowHost(options: {
   let firingSchedule = false;
   let disposed = false;
 
-  const readHistoryWorkflow = (): WorkflowHistorySnapshot => {
-    const branch = session.sessionManager.getBranch();
-    let precise = false;
-    let goal: KernelGoalState | undefined;
-    let goalTurns = 0;
-    let countingGoal = false;
-    for (const entry of branch) {
-      if (entry.type === "mode_change") {
-        const mode = (entry as { mode?: string }).mode;
-        const data = (entry as { data?: Record<string, unknown> }).data;
-        if (mode === "precise") {
-          precise = true;
-          countingGoal = false;
-        } else if (mode === "goal" || mode === "goal_paused") {
-          precise = false;
-          const parsed = goalFromModeData(data);
-          if (parsed) {
-            const same = goal?.goal.id === parsed.id;
-            if (!same) goalTurns = 0;
-            goal = {
-              enabled: mode === "goal" && parsed.status === "active",
-              mode: "active",
-              goal: {
-                id: parsed.id,
-                objective: parsed.objective,
-                status: parsed.status,
-                tokensUsed: parsed.tokensUsed,
-                tokenBudget: parsed.tokenBudget,
-                timeUsedSeconds: parsed.timeUsedSeconds,
-                updatedAt: parsed.updatedAt,
-              },
-            };
-            countingGoal = true;
-          }
-        } else {
-          precise = false;
-          if (mode === "none") {
-            const parsed = goalFromModeData(data);
-            if (!parsed || parsed.status === "complete" || parsed.status === "dropped") {
-              goal = undefined;
-              countingGoal = false;
-              goalTurns = 0;
-            }
-          }
-        }
-      } else if (countingGoal && entry.type === "message") {
-        const role = (entry as { message?: { role?: string } }).message?.role;
-        if (role === "assistant") goalTurns++;
-      }
-    }
-    return { precise, goal, goalTurns };
-  };
+  const readHistoryWorkflow = () => readSessionWorkflowHistory(session);
 
   const clearScheduleTimer = (): void => {
     if (scheduleTimer) {
@@ -213,10 +163,12 @@ export function attachAdapterWorkflowHost(options: {
       session.setGoalModeState(undefined);
       session.sessionManager.appendModeChange("none");
       session.sessionManager.appendCustomEntry("goal-completed", {
+        id: goal.id,
         objective: goal.objective,
         tokensUsed: goal.tokensUsed,
         tokenBudget: goal.tokenBudget,
         timeUsedSeconds: goal.timeUsedSeconds,
+        updatedAt: goal.updatedAt,
       });
     },
     createOrReplaceGoal: async (objective, tokenBudget) => {

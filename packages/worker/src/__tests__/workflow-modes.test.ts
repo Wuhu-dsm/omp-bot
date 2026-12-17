@@ -11,6 +11,7 @@ function createMockPort() {
   let goalToolActive = false;
   let otherModeExited = 0;
   let activity = "turn-1";
+  let goalSeq = 0;
   const dispatched: string[] = [];
   const completedLogs: KernelGoalRecord[] = [];
   const schedules: ScheduleSnapshot["items"] = [];
@@ -30,7 +31,7 @@ function createMockPort() {
         enabled: true,
         mode: "active",
         goal: {
-          id: "g-1", objective, status: "active", tokensUsed: 1200,
+          id: `g-${++goalSeq}`, objective, status: "active", tokensUsed: 1200,
           tokenBudget, timeUsedSeconds: 10, updatedAt: Date.now(),
         },
       };
@@ -176,12 +177,26 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     await new Promise(r => setTimeout(r, 420));
     expect(mock.dispatched).toHaveLength(1);
 
-    // 模型标记 goal complete 时自动收口并撤回 goal 工具
+    // 模型标记 goal complete 时自动收口并撤回 goal 工具，且保留会话目标历史供概览展示
     mock.markGoalComplete();
     await orch.onTurnSettled();
     expect(mock.completedLogs).toHaveLength(1);
     expect(mock.goalToolActive).toBe(false);
     expect(guard.active).toBe("none");
+    const afterComplete = orch.getGoalSnapshot();
+    expect(afterComplete.history).toHaveLength(1);
+    expect(afterComplete.history?.[0]?.status).toBe("complete");
+    expect(afterComplete.history?.[0]?.objective).toBe("通过集成验收");
+    expect(afterComplete.history?.[0]?.turns).toBe(4);
+
+    // 同一会话再设第二个目标并放弃后，历史按最新优先完整保留全部目标状态
+    await orch.goalAction({ op: "create", objective: "第二个验证目标" });
+    await orch.goalAction({ op: "drop" });
+    const afterSecond = orch.getGoalSnapshot();
+    expect(afterSecond.history?.map(h => [h.objective, h.status])).toEqual([
+      ["第二个验证目标", "dropped"],
+      ["通过集成验收", "complete"],
+    ]);
     orch.dispose();
   });
 

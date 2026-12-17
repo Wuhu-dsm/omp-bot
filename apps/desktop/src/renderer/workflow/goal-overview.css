@@ -1,0 +1,302 @@
+/* 右侧概览「目标」分组、运行态动效/暂停态图标与点击全貌弹窗（双主题零 CLS）。 */
+
+@keyframes wf-goal-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes wf-goal-breathe {
+  0%, 100% { opacity: 0.95; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.72); }
+}
+
+@keyframes wf-goal-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.ov-goal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ov-goal-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-primary);
+  font: 600 12px/1.4 var(--font-sans);
+  cursor: pointer;
+  text-align: start;
+  user-select: none;
+}
+.ov-goal-toggle:hover { background: var(--surface-hover); }
+
+.ov-goal-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-primary) 9%, transparent);
+  color: var(--ink-secondary);
+  font-size: 10.5px;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-goal-chevron {
+  color: var(--ink-muted);
+  transition: transform 150ms ease;
+}
+.ov-goal-toggle[aria-expanded="false"] .ov-goal-chevron {
+  transform: rotate(-90deg);
+}
+
+.ov-goal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ov-goal-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-primary);
+  font: 400 12px/1.4 var(--font-sans);
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background-color 140ms ease;
+}
+.ov-goal-item:hover { background: var(--surface-hover); }
+
+.ov-goal-item[data-goal-status="active"] {
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--status-success, #34d399) 7%, transparent) 0%,
+    color-mix(in srgb, var(--status-success, #34d399) 14%, transparent) 45%,
+    color-mix(in srgb, var(--status-success, #34d399) 7%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  animation: wf-goal-sweep 3.2s ease-in-out infinite;
+}
+.ov-goal-item[data-goal-status="active"]:hover {
+  background: color-mix(in srgb, var(--status-success, #34d399) 15%, var(--surface-hover));
+}
+.ov-goal-item[data-goal-status="guided"] {
+  background: color-mix(in srgb, var(--prism-violet, #9b6dff) 9%, transparent);
+}
+.ov-goal-item[data-goal-status="paused"],
+.ov-goal-item[data-goal-status="budget-limited"] {
+  background: color-mix(in srgb, var(--status-attention, #f59e0b) 8%, transparent);
+}
+.ov-goal-item[data-goal-status="dropped"] .ov-goal-title {
+  color: var(--ink-muted);
+}
+
+.ov-goal-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.ov-goal-spinner {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.ov-goal-spinner-arc {
+  transform-origin: 8px 8px;
+  animation: wf-goal-spin 1.15s linear infinite;
+}
+.ov-goal-spinner-core {
+  transform-origin: 8px 8px;
+  animation: wf-goal-breathe 1.6s ease-in-out infinite;
+}
+.ov-goal-glyph[data-status="active"] { color: var(--status-success, #34d399); }
+.ov-goal-glyph[data-status="guided"] { color: var(--prism-violet, #9b6dff); }
+.ov-goal-glyph[data-status="paused"],
+.ov-goal-glyph[data-status="budget-limited"] { color: var(--status-attention, #f59e0b); }
+.ov-goal-glyph[data-status="complete"] { color: var(--ink-secondary); }
+.ov-goal-glyph[data-status="dropped"] { color: var(--ink-muted); }
+
+.ov-goal-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-primary);
+}
+
+.ov-goal-tag {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.ov-goal-tag[data-status="active"] {
+  color: var(--status-success, #34d399);
+  background: color-mix(in srgb, var(--status-success, #34d399) 14%, transparent);
+}
+.ov-goal-tag[data-status="guided"] {
+  color: var(--prism-violet, #9b6dff);
+  background: color-mix(in srgb, var(--prism-violet, #9b6dff) 14%, transparent);
+}
+.ov-goal-tag[data-status="paused"],
+.ov-goal-tag[data-status="budget-limited"] {
+  color: var(--status-attention, #f59e0b);
+  background: color-mix(in srgb, var(--status-attention, #f59e0b) 15%, transparent);
+}
+
+/* 点击概览目标项弹出的「目标全貌」模态框 */
+.wf-goal-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: color-mix(in srgb, #000 52%, transparent);
+  backdrop-filter: blur(5px);
+}
+
+.wf-goal-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 81;
+  width: min(540px, calc(100vw - 32px));
+  max-height: min(76vh, 640px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 15px;
+  border: 1px solid var(--border-control);
+  background: var(--surface-popover);
+  color: var(--ink-primary);
+  box-shadow: 0 22px 60px -12px rgb(0 0 0 / 48%);
+  font: 400 13px/1.5 var(--font-sans);
+}
+.wf-goal-dialog:focus { outline: none; }
+
+.wf-goal-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wf-goal-dialog-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 620;
+  color: var(--ink-primary);
+}
+.wf-goal-dialog-close {
+  margin-inline-start: auto;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.wf-goal-dialog-close:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+.wf-goal-dialog-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--ink-muted);
+}
+
+.wf-goal-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: var(--surface-canvas);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.wf-goal-copy-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+.wf-goal-dialog-body {
+  margin: 0;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  font: 400 13px/1.62 var(--font-sans);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  max-height: 40vh;
+}
+
+.wf-goal-dialog-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.wf-goal-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+.wf-goal-dialog-footer .wf-pop-btn {
+  flex: none;
+  min-width: 84px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-goal-item[data-goal-status="active"],
+  .ov-goal-spinner-arc,
+  .ov-goal-spinner-core {
+    animation: none;
+  }
+}

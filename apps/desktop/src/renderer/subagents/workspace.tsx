@@ -14,6 +14,7 @@ import { useWorkspaceNavigation } from '../overview/use-navigation';
 import { ReviewDrawer, ReviewSummary, useReviewPanel } from '../review';
 import { PlanDrawer, PlanSummary } from '../plan';
 import { TerminalDrawer, TerminalOverviewSection, useTerminalStore } from '../terminal';
+import { GoalOverviewSection } from '../workflow/goal-overview';
 import { ScheduleOverviewSection } from '../workflow/schedule-overview';
 import { useWorkbench } from '../store';
 import { elapsed } from '../stream/tool-data';
@@ -303,6 +304,7 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
           {review.available && <ReviewSummary panel={review} />}
           <TerminalOverviewSection chat={chat} services={jobs.services} onOpenTerminal={source => openDrawer('terminal', source)}
             onServiceStopped={jobs.refreshServices} />
+          <GoalOverviewSection chat={chat} />
           <ScheduleOverviewSection chat={chat} />
           {view.agents.size > 0 && <AgentSummary view={view} requests={chat.requests} read={memory.read} stopping={stopping}
             pane={Boolean(pane)} openList={showList} open={open} />}

@@ -1,5 +1,6 @@
 /** M3-S4 自主模式与全局控制编排层窄端口（严禁导入任何 @oh-my-pi/* 上游包）。 */
 import type {
+  GoalHistoryItem,
   GoalModeSnapshot,
   PauseModeSnapshot,
   PreciseModeSnapshot,
@@ -31,6 +32,7 @@ export interface WorkflowHistorySnapshot {
   /** 是否处于精准模式。 */ precise: boolean;
   /** 若历史存在未结束的目标，还原其内核快照。 */ goal?: KernelGoalState;
   /** 历史分支中本次目标已执行的助手轮次数。 */ goalTurns: number;
+  /** 历史分支中按创建顺序记录的全部目标列表。 */ goalHistory?: GoalHistoryItem[];
 }
 
 /** 编排层依赖的自主模式与全局控制会话宿主端口（由 adapter/workflow-port.ts 实现）。 */
