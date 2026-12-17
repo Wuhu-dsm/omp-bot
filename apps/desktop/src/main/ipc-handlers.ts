@@ -7,6 +7,7 @@ import type { Desktop, Preferences, Registration } from '../shared/desktop';
 import { worktreeBridge } from './worktree-bridge';
 import { runWorktree } from './worktree-worker';
 import { createProviders } from './providers';
+import { fetchProviderModels, listProviders, removeProvider, saveProvider } from './custom-providers';
 import { createInputs } from './inputs';
 import { runAgentSettings } from './agent-settings';
 import { deleteSessionFile } from './delete-session';
@@ -269,6 +270,22 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         awaiting.delete(requestId);
         return host.respondUi(requestId, response);
       },
+    },
+    customProviders: {
+      list: async () => listProviders(agentDir),
+      save: async input => {
+        const list = await saveProvider(agentDir, input);
+        await host.invalidateModels();
+        const catalog = await providers.models({ cwd: process.cwd() });
+        return { providers: list, models: catalog.models };
+      },
+      remove: async id => {
+        const list = await removeProvider(agentDir, id);
+        await host.invalidateModels();
+        const catalog = await providers.models({ cwd: process.cwd() });
+        return { providers: list, models: catalog.models };
+      },
+      fetchModels: async input => fetchProviderModels(agentDir, input),
     },
   };
   for (const [group, methods] of Object.entries(actions)) {

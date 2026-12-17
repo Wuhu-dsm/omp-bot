@@ -205,6 +205,15 @@ export async function boot(client: Desktop) {
         trimCold();
       },
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
+      applyModels(nextModels) {
+        const sync = (current?: ModelSummary) =>
+          (current && nextModels.find(m => m.provider === current.provider && m.id === current.id)) ?? nextModels[0];
+        set(s => ({
+          models: nextModels,
+          welcome: { ...s.welcome, model: sync(s.welcome.model) },
+          chats: s.chats.map(c => ({ ...c, draft: { ...c.draft, model: sync(c.draft.model) } })),
+        }));
+      },
       async manage(id, action, title) {
         if (get().worktreeBusy) return false;
         const chat = find(id);

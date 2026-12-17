@@ -141,5 +141,11 @@ const desktop: Desktop = {
     respondUi: (id, epoch, key, value) => call('host:respondUi', id, epoch, key, value),
     onEvent: cb => listen('host:event', cb),
   },
+  customProviders: {
+    list: () => call('customProviders:list'),
+    save: input => call('customProviders:save', input),
+    remove: id => call('customProviders:remove', id),
+    fetchModels: input => call('customProviders:fetchModels', input),
+  },
 };
 contextBridge.exposeInMainWorld('ompDesktop', desktop);

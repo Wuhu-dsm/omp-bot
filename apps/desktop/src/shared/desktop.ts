@@ -21,6 +21,60 @@ export interface EvalImageScope {
 export type Mode = 'steer' | 'followUp';
 /** 系统通知只接受事件类型，文案由主进程决定。 */
 export type SessionNotice = 'complete' | 'failed' | 'review' | 'request';
+/** 支持的供应商接口格式。 */
+export type ProviderApiFormat = 'openai-responses' | 'openai-completions' | 'anthropic-messages';
+/** 供应商下单个模型的配置。 */
+export interface ProviderModelConfig {
+  /** 模型唯一标识。 */ id: string;
+  /** 可选显示名称。 */ name?: string;
+  /** 是否支持思考推理能力。 */ reasoning: boolean;
+  /** 可选覆盖接口格式。 */ api?: ProviderApiFormat;
+  /** 可选上下文窗口大小。 */ contextWindow?: number;
+}
+/** 已有或动态发现模型的覆盖配置。 */
+export interface ProviderModelOverride {
+  /** 覆盖显示名称。 */ name?: string;
+  /** 覆盖接口格式。 */ api?: ProviderApiFormat;
+  /** 覆盖思考推理能力开关。 */ reasoning?: boolean;
+  /** 覆盖上下文窗口大小。 */ contextWindow?: number;
+}
+/** 投影到前端的供应商脱敏摘要（绝不含明文密钥）。 */
+export interface ProviderSummary {
+  /** 供应商唯一标识。 */ id: string;
+  /** 默认接口格式。 */ api?: string;
+  /** 接口基础地址。 */ baseUrl?: string;
+  /** 是否已配置 API Key。 */ hasApiKey: boolean;
+  /** 脱敏后的密钥提示。 */ apiKeyHint?: string;
+  /** 是否启用了动态发现。 */ hasDiscovery: boolean;
+  /** 静态配置的模型列表。 */ models: ProviderModelConfig[];
+  /** 对缓存或内置模型的覆盖项。 */ modelOverrides: Record<string, ProviderModelOverride>;
+  /** 缓存中已知的模型摘要。 */ cachedModels: ModelSummary[];
+}
+/** 保存供应商配置的请求参数。 */
+export interface SaveProviderInput {
+  /** 供应商唯一标识。 */ id: string;
+  /** 编辑前的原供应商标识（为空表示新建）。 */ originalId?: string;
+  /** 供应商默认接口格式。 */ api: ProviderApiFormat;
+  /** 接口基础地址。 */ baseUrl: string;
+  /** 新输入的 API Key；未传时保留既有密钥。 */ apiKey?: string;
+  /** 是否显式清除既有 API Key。 */ clearApiKey?: boolean;
+  /** 静态模型列表。 */ models: ProviderModelConfig[];
+  /** 对缓存或内置模型的覆盖项。 */ modelOverrides?: Record<string, ProviderModelOverride>;
+}
+/** 拉取上游模型列表的请求参数。 */
+export interface FetchProviderModelsInput {
+  /** 若为已有供应商，未输入新密钥时可复用已保存密钥。 */ providerId?: string;
+  /** 接口格式。 */ api: ProviderApiFormat;
+  /** 接口基础地址。 */ baseUrl: string;
+  /** 临时输入的 API Key。 */ apiKey?: string;
+}
+/** 从上游拉取到的候选模型。 */
+export interface DiscoveredProviderModel {
+  /** 模型唯一标识。 */ id: string;
+  /** 展示名称。 */ name: string;
+  /** 上下文窗口大小。 */ contextWindow?: number;
+  /** 建议的思考支持标记。 */ reasoning: boolean;
+}
 export interface Preferences {
   /** 用户显式启用的电脑操作与原生前台策略。 */ computer?: ComputerPreferences;
   /** 工作台配色。 */
@@ -167,6 +221,13 @@ export interface Desktop {
     previewContext(id: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
     /** 按归属回传答复。 */ respondUi(id: string, epoch: number, requestId: string, response: UiResponseBody): Promise<boolean>;
     /** 实时推送。 */ onEvent(cb: (event: HostControlEvent) => void): () => void;
+  };
+  /** 自定义模型供应商配置（models.yml），密钥仅留在主进程与配置文件。 */
+  customProviders: {
+    /** 列出所有已配置供应商的脱敏摘要。 */ list(): Promise<ProviderSummary[]>;
+    /** 新增或更新供应商并刷新冷态模型目录。 */ save(input: SaveProviderInput): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
+    /** 删除指定供应商并刷新冷态模型目录。 */ remove(id: string): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
+    /** 测试连接并从上游拉取可用模型列表。 */ fetchModels(input: FetchProviderModelsInput): Promise<DiscoveredProviderModel[]>;
   };
 }
 
