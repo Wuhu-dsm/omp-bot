@@ -1,10 +1,8 @@
 /** 外部 stdout 见证：由真实 Bash/服务启动，随机标记不进工具调用参数。 */
 import { appendFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bun } from './verify-s15-jobs-fixture.mjs';
+import { bun, shellQuote } from './verify-s15-jobs-fixture.mjs';
 import { until } from './verify-s15-jobs-runtime.mjs';
-
-const quote = value => `'${value.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
 
 /** 在 D 的进程残留检查中登记夹具；每个输出阶段由独立文件闸门触发。 */
 export function notificationFixture(runtime, label, { service = false, exitCode = 0 } = {}) {
@@ -13,7 +11,7 @@ export function notificationFixture(runtime, label, { service = false, exitCode 
   let sequence = 0;
   const fixture = {
     label, marker,
-    command: [bun, '--no-env-file', import.meta.path, '--child', prefix, service ? 'service' : 'bash', String(exitCode)].map(quote).join(' '),
+    command: [bun, '--no-env-file', import.meta.path, '--child', prefix, service ? 'service' : 'bash', String(exitCode)].map(shellQuote).join(' '),
     async launches() {
       const file = Bun.file(`${prefix}.starts`);
       return (await file.exists()) ? (await file.text()).trim().split('\n').map(Number) : [];

@@ -4,10 +4,11 @@ import { randomBytes } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { openWindow, send, settled, assertFlow } from './desktop.mjs';
+import { openWindow, send, settled, assertFlow, isUnexpectedNotice } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { offline } from './offline.mjs';
 import { addColdProject, coldNavigation } from './navigation.mjs';
+import { firstMessage, lastMessage, primaryName } from './shortcuts.mjs';
 import { checkGrid, compareRate, inspectEntries, narrowUsage, windowStats } from './usage.mjs';
 
 const live = process.argv.includes('--live');
@@ -164,7 +165,7 @@ async function real(win) {
   assert.ok(text.length > (await partial.jsonValue()).length, '生成截图应早于最终正文');
   assert.ok(text.indexOf(ids[0]) >= 0 && text.indexOf(ids[0]) < text.indexOf(ids[1]));
   assert.ok(ids.every(id => rendered.code.some(code => code.includes(id))));
-  const report = assertFlow(win, true);
+  const report = assertFlow(win, true, { provider, model });
   assert.equal(report.completed, 1);
   const reads = events.filter(e => e.event?.type === 'tool_end' && e.event.toolName === 'read');
   for (const [i, file] of files.entries()) {
@@ -211,9 +212,9 @@ async function real(win) {
 async function reopen(win, sessionPath) {
   const { page, shot } = win;
   assert.equal(await page.locator('html').getAttribute('data-theme'), live ? 'light' : 'dark');
-  if (!live) assert.match(await page.locator('#sbSendModeText').innerText(), /Ctrl\+Enter.*排队/);
+  if (!live) assert.equal(await page.locator('#sbSendModeText').innerText(), `${primaryName('Enter')} 发送 · 排队模式`);
   if (live) await defaultModel(win, 'default-after-restart');
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const query = live ? '读取结果' : '中文检索命中';
   await page.locator('.search-input').fill(query);
   await page.locator('.search-row mark').first().waitFor();
@@ -223,12 +224,13 @@ async function reopen(win, sessionPath) {
     await page.locator('.stream-turn[data-latest] .stream-user').filter({ hasText: '断连回归' }).waitFor();
     await page.locator('.stream-turn[data-latest] .stream-error').filter({ hasText: '未收到回复' }).waitFor();
     const scroll = page.locator('.stream-scroll');
-    await scroll.press('Control+Home');
+    await scroll.press(firstMessage);
     await page.locator('.stream-bottom').waitFor();
     await page.waitForFunction(() => document.querySelector('.stream-scroll').scrollTop === 0);
-    await scroll.press('Control+End');
+    await scroll.press(lastMessage);
     await page.locator('.stream-bottom').waitFor({ state: 'hidden' });
     await page.locator('.stream-turn[data-latest] .stream-user').filter({ hasText: '断连回归' }).waitFor();
+    // 保留原 Control+Home 的跨平台兼容验证。
     await scroll.press('Control+Home');
     await page.waitForFunction(() => document.querySelector('.stream-scroll').scrollTop === 0);
   }
@@ -249,7 +251,7 @@ async function reopen(win, sessionPath) {
     await send(page, '请仅依据刚才的对话，不使用工具。原样输出下面一行 Markdown，只有末尾的问号替换成第一个文件的完整校验值：\n分支 `origin/dev`，目录 `D:\\AI-STUDY\\omp-bot`，文件 `probe.txt`，校验值 ?');
     await settled(page, ids[0], 90000);
     assert.equal(await page.locator('.stream-error').count(), 0);
-    assert.ok(!win.events.some(e => e.event?.payload?.error || e.event?.type === 'notice' || e.event?.type === 'tool_start'));
+    assert.ok(!win.events.some(e => e.event?.payload?.error || isUnexpectedNotice(e.event, provider, model) || e.event?.type === 'tool_start'));
     const prose = page.locator('.stream-turn[data-latest] .stream-prose');
     assert.ok((await prose.innerText()).includes('origin/dev'));
     assert.ok((await prose.innerText()).includes('D:\\AI-STUDY\\omp-bot'));
@@ -264,6 +266,7 @@ async function reopen(win, sessionPath) {
     continuedMetrics = await page.locator('.stream-turn[data-latest] .stream-metrics').innerText();
   } else {
     stub.queue.push({ parts: ['冷读续写完成'] });
+    // 冷重开后也继续接受原 Control+Enter。
     await send(page, '继续上一段对话', 'Control+Enter');
     await settled(page, '冷读续写完成');
     assert.ok(JSON.stringify(stub.calls.at(-1).messages).includes(query));

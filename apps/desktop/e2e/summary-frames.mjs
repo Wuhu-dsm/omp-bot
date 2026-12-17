@@ -96,15 +96,10 @@ async function capture(win, name, size, gates) {
   const groupId = await first.getAttribute('data-group');
   assert.ok(groupId);
   assert.equal(await groups.count(), 1);
-  const readBundle = first.locator('[data-read-bundle] > button');
-  assert.equal(await readBundle.getAttribute('aria-expanded'), 'false');
-  assert.match(await readBundle.innerText(), /已读取 2 个文件/);
-  await readBundle.press('Enter');
+  assert.equal(await first.locator('[data-read-bundle]').count(), 0, '连续读取不再二次折叠为已读取 N 个文件');
   assert.deepEqual(await first.locator(`${rowSelector}[data-tool=read][data-state=done] .tool-name`).allTextContents(),
     [checklist, notes]);
   assert.deepEqual(await first.locator(`${rowSelector} .tool-range`).allInnerTexts(), ['的第 1 行', '的第 1 行']);
-  await readBundle.press('Space');
-  await first.locator(rowSelector).first().waitFor({ state: 'detached' });
   assert.equal(await turn.locator('.mixed-summary, .mixed-thought, .stream-thinking, .stream-prose').count(), 0);
   assert.equal(await turn.locator('.stream-thinking time').count(), 0);
   await frame('waiting');
@@ -189,7 +184,6 @@ async function capture(win, name, size, gates) {
   await frame('history');
 
   await firstTitle.press('Enter');
-  await readBundle.press('Enter');
   await first.locator(`${rowSelector}[data-tool=read]`).last().waitFor();
   assert.equal(await firstTitle.getAttribute('aria-expanded'), 'true');
   await firstTitle.press('Space');

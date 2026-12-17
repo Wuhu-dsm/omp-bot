@@ -21,8 +21,16 @@ function bubble(blockIndex?: number) {
 test('同轮插话送达时始终显示反馈，首条消息没有插话标记', () => {
   const html = bubble(0);
   expect(html).toContain('stream-steer');
+  expect(html).toContain('role="status"');
   expect(html).toContain('插话已送达');
   expect(bubble()).not.toContain('插话已送达');
+});
+
+test('用户气泡显示时裁去附件分隔残留的末尾空行，保留正文内部换行', () => {
+  const html = renderToStaticMarkup(<SystemUI theme="dark"><UserMessage turnId="turn" text={'第一行\n\n第二行\n\n\n   \n'}
+    editable={false} ready={false} submitting={false} /></SystemUI>);
+  expect(html).toContain('第一行\n\n第二行</div>');
+  expect(html).not.toContain('第二行\n\n');
 });
 test('命令受理后保留插话进度，收到同轮用户消息才显示送达', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -57,7 +65,7 @@ test('命令受理后保留插话进度，收到同轮用户消息才显示送�
     expect(chat.queue).toHaveLength(0);
     expect(dock()).toContain('等待本轮接收');
     expect(chat.turns![0].blocks).toHaveLength(0);
-    emit({ type: 'message_end', role: 'user', payload: { text: '补充' } });
+    emit({ type: 'message_end', role: 'user', payload: { text: '补充\n\n\n' } });
     expect(dock()).not.toContain('等待本轮接收');
     expect(chat.turns![0].blocks).toEqual([{ kind: 'user', text: '补充' }]);
     head.resolve();

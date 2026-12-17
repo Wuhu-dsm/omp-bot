@@ -135,8 +135,10 @@ export async function moveWorktreeSession(agentDir: string, sessionPath: string,
   const oldLocalRoot = resolveLocalRoot({ getArtifactsDir: () => resourceDir(source.path), getSessionId: () => source.id });
   const newLocalRoot = resolveLocalRoot({ getArtifactsDir: () => resourceDir(target), getSessionId: () => source.id });
   // 跨过 Windows 180 字符阈值时，local:// 会在 <artifacts>/local 与 %TEMP%/omp-local/<id> 之间切换。
-  const localTransfer = !samePath(oldLocalRoot, newLocalRoot)
-    ? { from: samePath(oldLocalRoot, oldArtifactsLocal) ? newArtifactsLocal : oldLocalRoot, to: newLocalRoot }
+  // 当两侧均位于各自 <artifacts>/local 时，manager.moveTo() 已随资源目录整体迁走，不得对同路径重复搬移。
+  const transferFrom = samePath(oldLocalRoot, oldArtifactsLocal) ? newArtifactsLocal : oldLocalRoot;
+  const localTransfer = !samePath(transferFrom, newLocalRoot)
+    ? { from: transferFrom, to: newLocalRoot }
     : undefined;
 
   const manager = await SessionManager.open(source.path, dirname(source.path), new FileSessionStorage(source.sessions), {

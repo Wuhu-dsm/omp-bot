@@ -1,7 +1,7 @@
 /** 静态核对实际安装，并以内存候选复现生产门禁拒绝的漂移。 */
 import { describe, expect, test } from 'bun:test';
 import { differences, observeSelectors, observeStatic, patchStats, sha256 } from './verify-s15-upgrade-static.mjs';
-import { assessStatic } from './verify-s15-upgrade.mjs';
+import { assessStatic, expectedRuntime } from './verify-s15-upgrade.mjs';
 
 const patchBlock = (file, added = 1, removed = 1) =>
   `diff --git a/${file} b/${file}\nindex 1111..2222 100644\n--- a/${file}\n+++ b/${file}\n@@ -1,${removed} +1,${added} @@\n` +
@@ -93,5 +93,18 @@ describe('SDK 入口与供应商契约漂移', () => {
       ['catalog/read/surface', 'modified'], ['preludes/computer', 'added'], ['settings/wait.idleTimeout', 'modified'],
       ['version', 'modified'], ['wire/read/hash', 'modified'],
     ]);
+  });
+  test('平台运行时覆盖只允许覆写既有标量字段且保留 Windows 基线', async () => {
+    const expected = await Bun.file(new URL('./verify-s15-upgrade.allowlist.json', import.meta.url)).json();
+    expect(expectedRuntime(expected, 'win32').wire.declarations.bash.descriptionSha256)
+      .toBe(expected.runtime.wire.declarations.bash.descriptionSha256);
+    expect(expectedRuntime(expected, 'darwin').wire.declarations.bash.descriptionSha256)
+      .toBe('4d0136379f9720dd6dd7743ee80d8c4fb1f98fb02cd86968b99378cd8df8dcf3');
+    expect(expectedRuntime(expected, 'darwin').wire.declarations.read)
+      .toEqual(expected.runtime.wire.declarations.read);
+    expect(() => expectedRuntime({ ...expected, platformOverrides: { darwin: { unknown: true } } }, 'darwin'))
+      .toThrow('不得新增字段');
+    expect(() => expectedRuntime({ ...expected, platformOverrides: { darwin: { wire: 'bad' } } }, 'darwin'))
+      .toThrow('类型不匹配');
   });
 });

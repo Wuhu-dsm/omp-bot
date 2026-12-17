@@ -4,18 +4,19 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { newRuntime, setup, cleanup, until, tool, reply } from '../../../../../scripts/verify-s15-jobs-runtime.mjs';
 import { addJudgeRoute, discoverSearchProviders } from './search-providers.mjs';
+import { assertWorker, lockedOmpVersion, samePath, tempBase } from '../../../../../scripts/verification-platform.mjs';
 
 const [candidate, suite = 'all'] = process.argv.slice(2);
 assert(candidate && ['all', 'find', 'web'].includes(suite), '提供候选二进制及 all / find / web');
-for (const dir of ['TEMP', 'TMP', 'TMPDIR']) assert.equal(process.env[dir], 'D:/tmp');
+for (const dir of ['TEMP', 'TMP', 'TMPDIR']) assert.ok(samePath(process.env[dir], tempBase));
 assert.equal(Bun.version, '1.4.5');
-const executable = resolve(candidate);
+const executable = assertWorker(candidate);
 const hash = new Bun.CryptoHasher('sha256');
 for await (const chunk of Bun.file(executable).stream()) hash.update(chunk);
 // 首个隔离场景会清空非系统环境变量，供应商和复核策略须在此之前一次性取定。
 const routes = await discoverSearchProviders(suite !== 'web');
 const verifyPassages = suite !== 'web' && process.env.OMP_S15_FIND_VERIFY === '1';
-const report = { sdk: '19.6.1', bun: Bun.version, candidateSha256: hash.digest('hex'),
+const report = { sdk: lockedOmpVersion, bun: Bun.version, candidateSha256: hash.digest('hex'),
   providers: routes.evidence, verifyPassages, cases: [] };
 const output = resolve(import.meta.dir, '../../../../../out/m2-s1.5/unit-e', `search-${suite}.json`);
 await mkdir(dirname(output), { recursive: true });
@@ -25,7 +26,6 @@ const unavailable = /(?:credentials?|api key|providers\.webKeyless|no web search
 const httpError = /(?:\b503\b|service unavailable)/i;
 const deniedError = /(?:denied|拒绝|不允许)/i;
 const knownErrors = /(?:\b[45]\d\d\b|timed out|timeout|connection reset|ECONNRESET|unable to connect|certificate|no results|no sources|no renderable|network|bad response|parsing|captcha|blocked|forbidden)/gi;
-const actions = { find: '语义搜索代码', web_search: '搜索网页' };
 
 /** 仅保留白名单事实；错误文本/抓包/供应商正文不进入证据文件。 */
 function evidenceError(error) {
@@ -42,7 +42,7 @@ function requestText(result) {
 async function capability(runtime, state, ev, name, active, reason) {
   const snapshot = await runtime.facade.getSessionCapabilities('search');
   assert.equal(snapshot.status, 'ready');
-  assert.equal(snapshot.ompVersion, '19.6.1');
+  assert.equal(snapshot.ompVersion, lockedOmpVersion);
   assert.equal(snapshot.sessionInstanceId, state.sessionInstanceId);
   const item = snapshot.capabilities.find(row => row.name === name && row.surface === 'top_level');
   const denial = snapshot.denials.find(row => row.name === name && row.surface === 'top_level');
@@ -76,7 +76,7 @@ async function exercise(runtime, ev, state, { name, args, choice = 'once', verif
       onceOffered: ui.request.options?.includes('仅允许这一次'), sameEpoch: ui.runtimeEpoch === runtime.tab('search').runtimeEpoch,
       awaitingResult: !session().some(row => row.type === 'tool_end'), endpointRequestsBefore: outbound?.length };
     const expected = ev.approval;
-    assert.equal(ui.request.title, `允许${actions[name]}？`);
+    assert.equal(ui.request.title, '允许 Verify native search？');
     assert.equal(expected.tool, name);
     assert.ok(callId && callId === start?.toolCallId);
     assert.equal(start.payload.query, args.query);

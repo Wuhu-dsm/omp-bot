@@ -159,7 +159,7 @@ async function second({ page, shot }) {
   assert.equal(await group.locator('[data-session-row]').count(), 2);
   await group.getByText(scratchTitles[0], { exact: true }).click();
   await page.locator(`${last} .stream-duration`).click();
-  await page.locator(`${last} [data-tool=write] button.tool-file`).click();
+  await page.locator(`${last} [data-tool=write] .tool-changes`).click();
   await page.locator('.pv-panel').getByText(scratch[0], { exact: false }).first().waitFor();
   await shot('original-snapshot');
   await page.locator('.pv-close').click();
@@ -226,7 +226,7 @@ async function second({ page, shot }) {
 
 async function third(win) {
   const { page, app, shot } = win;
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   await page.locator('.search-input').fill('从答案续写成功');
   await page.locator('.search-row mark').first().waitFor();
   await page.locator('.search-input').press('Enter');
@@ -254,7 +254,7 @@ async function third(win) {
     await activeRow.locator('[data-session-more]').click();
     await page.locator('[data-act=copy]').click();
     await page.getByText('已复制会话路径').waitFor();
-    assert.equal(await app.evaluate(async ({ clipboard }) => await clipboard.readText()), answerBranch);
+    assert.ok(await app.evaluate(async ({ clipboard }, path) => await clipboard.readText() === path, answerBranch));
   });
 
   // 验证「从列表隐藏」为普通样式、新增红色「删除」经二次确认后永久删除磁盘 .jsonl 文件。

@@ -58,7 +58,7 @@ function assertMinBunVersion(current: string): void {
     (major === 1 && minor === 4 && patch >= 4);
   if (!ok) {
     throw new Error(
-      `当前 Bun 版本为 ${current}，OMP SDK 要求 Bun >= 1.4.4（请使用 ~/.bun/bin/bun.exe）`,
+      `当前 Bun 版本为 ${current}，OMP SDK 要求 Bun >= 1.4.4`,
     );
   }
 }
@@ -298,7 +298,11 @@ async function buildWorker(): Promise<void> {
     throw: false,
   });
   let bunBuildMs: number;
+  // Windows 版 Bun 在当前工作目录写入完整镜像，再重命名到编译目标。
+  const cwd = process.cwd();
+  const changeDrive = process.platform === "win32" && path.parse(cwd).root.toLowerCase() !== path.parse(compiled).root.toLowerCase();
   try {
+    if (changeDrive) process.chdir(path.dirname(compiled));
     const result = await compile();
     bunBuildMs = Math.round(performance.now() - buildStart);
     if (!result.success) {
@@ -315,6 +319,7 @@ async function buildWorker(): Promise<void> {
       }
     }
   } finally {
+    if (changeDrive) process.chdir(cwd);
     if (stage) await fs.rm(stage, { recursive: true, force: true });
   }
 

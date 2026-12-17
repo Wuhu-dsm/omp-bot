@@ -91,12 +91,16 @@ const noRecords: readonly RecordedJobOutcome[] = [];
 /** 只读查询限于当前可见布局；任何控制同时绑定 Tab、纪元与具体实例。 */
 export function useJobPanel(chat: Chat, display: JobDisplay | undefined, navigation?: JobNavigation): JobPanel {
   const host = useWorkbench(state => state.client.host);
+  const overviewOpen = useWorkbench(state => state.overviewOpen);
   const tabId = chat.tab?.tabId;
   const runtimeEpoch = chat.tab?.runtimeEpoch;
   const scope = tabId && runtimeEpoch !== undefined && chat.tab?.status === 'ready' ? JSON.stringify([tabId, runtimeEpoch]) : undefined;
   const open = navigation?.open ?? (display === 'full');
   const [selection, setSelection] = useState<Selection>();
   const [fold, setFold] = useState<{ chatId: string; open: boolean }>();
+  useLayoutEffect(() => {
+    if (!overviewOpen) setFold(undefined);
+  }, [overviewOpen]);
   const overviewActiveOpen = fold?.chatId !== chat.id || fold.open;
   const selected = open && selection?.chatId === chat.id ? selection : undefined;
   const mode = display === 'overview' && !overviewActiveOpen || display === 'full' && selected ? undefined : display;

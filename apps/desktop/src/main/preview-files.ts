@@ -75,8 +75,24 @@ class SessionFiles {
     }
   }
 
+  /** 登记已送达用户消息中的会话附件引用，仅放行本会话 local:// 原件。 */
+  registerInputs(inputs?: TurnSettlement['inputs']) {
+    if (!Array.isArray(inputs)) return;
+    for (const entry of inputs) {
+      if (!Array.isArray(entry?.items)) continue;
+      for (const item of entry.items) {
+        if (typeof item?.ref !== 'string' || protocolReference(item.ref)?.scheme !== 'local') continue;
+        this.paths.add(item.ref);
+        this.checks.delete(item.ref);
+      }
+    }
+  }
+
   record(event: EventBody) {
-    if (event.type === 'agent_end') this.bindLinks(event.settlement?.linkedFiles);
+    if (event.type === 'agent_end') {
+      this.bindLinks(event.settlement?.linkedFiles);
+      this.registerInputs(event.settlement?.inputs);
+    }
     if (event.type === 'agent_start' || event.type === 'tool_end' || event.type === 'agent_end') this.checks.clear();
     if (event.type === 'message_delta' && event.deltaKind === 'text') {
       this.partial += event.delta ?? '';
@@ -184,6 +200,11 @@ export class PreviewFiles {
   /** 不扫描后台目录；事件只归入已登记的会话。 */
   record(id: string, event: EventBody) {
     this.sessions.get(id)?.record(event);
+  }
+
+  /** 按会话登记冷读历史中的已发送附件引用。 */
+  registerInputs(id: string, inputs?: TurnSettlement['inputs']) {
+    this.sessions.get(id)?.registerInputs(inputs);
   }
 
   /** 只回传原候选，不暴露真实路径；长回复按批限制并行磁盘操作。 */

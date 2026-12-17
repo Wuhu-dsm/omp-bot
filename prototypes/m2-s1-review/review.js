@@ -1,6 +1,9 @@
 /** 独立原型评审容器。页面只交换会话快照与意图，不相互引用内部节点。 */
 (() => {
   const $ = id => document.getElementById(id);
+  const { primaryShortcut } = window.reviewShortcuts;
+  $("collapse").title = `切换左侧栏 (${primaryShortcut("B")})`;
+  $("searchTrigger").title = `全局搜索 (${primaryShortcut("K")})`;
   // 默认评审页不创建 WebGL 上下文；亮月入口只替换承载样例的阅读表面。
   if (new URLSearchParams(location.search).get("surface") === "moon") {
     document.documentElement.dataset.surface = "moon";
@@ -54,7 +57,7 @@
     document.documentElement.dataset.theme = prefs.theme;
     window.OmpParticles?.redraw();
     $("theme").innerHTML = icon(prefs.theme === "dark" ? "sun" : "moon");
-    $("preferences").textContent = (prefs.sendKey === "enter" ? "Enter" : "Ctrl+Enter") +
+    $("preferences").textContent = (prefs.sendKey === "enter" ? "Enter" : primaryShortcut("Enter")) +
       " 发送 · " + (prefs.mode === "steer" ? "插话" : "排队") + "模式";
   }
 
@@ -162,8 +165,8 @@
   function searchActions() {
     const light = prefs.theme === "light";
     return [
-      { label: "打开设置", icon: "settings", key: "Ctrl+,", run: () => show("settings", "theme") },
-      { label: $("sidebar").hidden ? "展开左侧栏" : "收起左侧栏", icon: "sidebar", key: "Ctrl+B",
+      { label: "打开设置", icon: "settings", key: primaryShortcut(","), run: () => show("settings", "theme") },
+      { label: $("sidebar").hidden ? "展开左侧栏" : "收起左侧栏", icon: "sidebar", key: primaryShortcut("B"),
         run: () => { close(); $("collapse").click(); } },
       { label: light ? "切换到深色主题" : "切换到浅色主题", icon: light ? "moon" : "sun",
         run: () => { close(); $("theme").click(); } },

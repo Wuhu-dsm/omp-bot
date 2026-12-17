@@ -3,6 +3,7 @@ import type { ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
 import type { Draft, Preferences } from '../model';
 import { Tooltip } from '../components/ui';
 import { MagicTextarea } from '../magic/text';
+import { primaryShortcut } from '../shortcuts';
 import { composerKeystroke } from './send-key';
 
 interface FrameProps {
@@ -32,7 +33,7 @@ function selectionOf(input: HTMLTextAreaElement): NonNullable<Draft['selection']
 /** 空输入的 Enter 不触发停止；保留换行、输入法和辅助技术触发。 */
 export function ComposerFrame({ input, inputId, buttonId, draft, readOnly, sendKey, action, allowed, hint, placeholder,
   label, files, controls, edit, execute, localEscape, editing }: FrameProps) {
-  const shortcut = action === 'stop' ? 'Esc' : sendKey === 'ctrl_enter' ? 'Ctrl+Enter' : 'Enter';
+  const shortcut = action === 'stop' ? 'Esc' : sendKey === 'ctrl_enter' ? primaryShortcut('Enter') : 'Enter';
   return <div className="cp-edge"><div className="cp-editor">
     {files}
     <MagicTextarea {...editing} id={inputId} ref={input} rows={1} placeholder={placeholder} aria-label={label}

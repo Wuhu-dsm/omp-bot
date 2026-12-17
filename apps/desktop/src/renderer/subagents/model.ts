@@ -121,6 +121,50 @@ export function isActiveAgent(agent: AgentView): boolean {
   return agent.ended === undefined && agent.status !== 'unrecorded';
 }
 
+function clipIntent(text: string): string | undefined {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  const chars = Array.from(clean);
+  return chars.length > 160 ? `${chars.slice(0, 160).join('')}…` : clean;
+}
+
+function taskSummary(task?: string): string | undefined {
+  if (!task) return undefined;
+  const lines = task.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!lines.length) return undefined;
+  const stepHeading = /^#{1,6}\s*(?:第\s*\d+\s*步|Step\s+\d+)\s*$/i;
+  const chosen = lines.find(line => !stepHeading.test(line)) ?? lines[0];
+  return clipIntent(chosen.replace(/^(?:#{1,6}|>|[-*+])\s+/, ''));
+}
+
+function streamToolIntent(event: SubagentEvent): string | undefined {
+  if (event.kind === 'tool') return event.text?.trim() || undefined;
+  if (event.kind !== 'stream' || event.stream?.type !== 'tool_start') return undefined;
+  if (event.stream.intent?.trim()) return event.stream.intent.trim();
+  const args = event.stream.payload as Record<string, unknown> | undefined;
+  switch (event.stream.toolName?.toLowerCase()) {
+    case 'read': case 'write': case 'edit': case 'find': case 'ls':
+      return typeof args?.path === 'string' && args.path.trim() ? args.path.trim() : undefined;
+    case 'grep':
+      return typeof args?.pattern === 'string' && args.pattern.trim() ? args.pattern.trim() : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** 活跃时优先采用最近一次工具活动的脱敏意图，缺失或已结束时回退首次委派任务的首行标题。 */
+export function agentIntent(agent: AgentView): string | undefined {
+  if (isActiveAgent(agent)) {
+    const latestTool = agent.events.findLast(event =>
+      event.kind === 'tool' || (event.kind === 'stream' && event.stream?.type === 'tool_start'));
+    if (latestTool) {
+      const live = streamToolIntent(latestTool);
+      if (live) return clipIntent(live);
+    }
+  }
+  return taskSummary(agent.task);
+}
+
 /** 确认框只统计可能受影响的活跃下级，不因此停止或结算它们。 */
 export function descendants(view: Collaboration, agent: AgentView): AgentView[] {
   const pending = [...(view.children.get(agent.key) ?? [])];

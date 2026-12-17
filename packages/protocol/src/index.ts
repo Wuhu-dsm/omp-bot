@@ -120,3 +120,16 @@ export {
   type SessionPlanUpdateDraftParams,
   type SessionPlanUpdateDraftResult,
 } from "./plan-types.ts";
+export type {
+  UsageDailyPoint,
+  UsageModelRow,
+  UsageOverviewSnapshot,
+  UsageProjectRow,
+  UsageSeriesPoint,
+  UsageStatsRange,
+  UsageStatsReply,
+  UsageStatsRequest,
+  UsageStatsTotals,
+  UsageTodaySummary,
+  UsageWrappedSnapshot,
+} from "./usage-stats.ts";

@@ -3,6 +3,7 @@ import type { ProviderScope } from '@omp-bot/protocol';
 import { FileText, GitFork, Lightbulb, Pin, Settings, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
+import { LoadingState } from '../../components/ui';
 import type { Draft } from '../../model';
 import { useWorkbench } from '../../store';
 import { slashCompletions, slashTitle, type SlashEntry } from './catalog';
@@ -173,11 +174,12 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
   const slash = visible.kind === 'slash';
   const label = slash ? '斜杠命令' : '项目文件补全';
   const noProject = visible.kind === 'file' && !(visible.scope.cwd || visible.scope.tabId || visible.scope.sessionPath);
+  const searching = !length && !slash && !noProject && !result;
   const status = length ? `${length} 项` : slash ? '没有匹配的命令' : noProject ? '请先选择项目' :
     !result ? '正在查找项目文件…' : !result.paths ? '无法查找项目文件' : '没有匹配的项目文件';
   return { onKeyDown, popup: <section className="input-actions" aria-label={label} data-input-actions={visible.kind}>
     <header><span>{slash ? <Terminal size={15} aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />}{label}</span>
-      <small role="status">{status}</small></header>
+      {searching ? <LoadingState variant="compact" label="正在查找项目文件…" /> : <small role="status">{status}</small>}</header>
     <div className="input-actions-list" role="listbox" aria-label={label} id={listId} ref={list}>
       {commands?.map((entry, row) => {
         const title = slashTitle(entry);

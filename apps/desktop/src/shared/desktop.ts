@@ -10,10 +10,16 @@ import type {
   SessionCloneBranchParams, SessionCloneBranchResult, SessionJobInspectionResult, SessionJobsListResult,
   SessionInitParams, SessionPlanEnterParams, SessionPlanReviewResolveParams, SessionPlanReviewResolveResult,
   SessionPlanSaveParams, SessionPlanSaveResult, SessionPlanUpdateDraftParams, SessionPlanUpdateDraftResult,
-  SessionPromptParams, SessionStateSnapshot, UiResponseBody, WorktreeRequest, WorktreeResult,
+  SessionPromptParams, SessionStateSnapshot, UiResponseBody, UsageOverviewSnapshot, UsageStatsRange,
+  UsageTodaySummary, UsageWrappedSnapshot, WorktreeRequest, WorktreeResult,
 } from '@omp-bot/protocol';
 import type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor } from '../main/host-types';
 export type { ColdSearchHit, ColdSessionSummary, ColdTranscriptEntry, HostControlEvent, TabDescriptor };
+
+/** 桌面冷读会话摘要：当会话位于已链接工作树时附带所属主仓库根目录。 */
+export interface DesktopColdSessionSummary extends ColdSessionSummary {
+  /** 所属主仓库根目录；非链接工作树会话省略。 */ projectCwd?: string;
+}
 
 /** Eval 图片仅能按本会话本次调用读取。 */
 export interface EvalImageScope {
@@ -94,6 +100,8 @@ export interface Preferences {
   defaultModel?: Pick<ModelSummary, 'provider' | 'id'>;
   /** 底栏取消勾选的供应商，不保存账号或额度。 */
   hiddenUsageProviders?: string[];
+  /** 是否在底部状态栏隐藏「今日 Token」轻入口。 */
+  hideTodayToken?: boolean;
   /** 按会话文件路径保存别名。 */
   titles: Record<string, string>;
   /** 置顶的会话路径。 */
@@ -119,7 +127,7 @@ export interface Repository {
 export interface ProcessSample {
   /** 系统进程号。 */
   pid: number;
-  /** 专用工作集字节数，缺失时不估算。 */
+  /** Windows 专用工作集或 macOS 物理内存足迹（字节），缺失时不估算。 */
   bytes: number | null;
   /** 分组。 */
   group: 'worker' | 'workbench' | 'helper';
@@ -161,7 +169,7 @@ export interface Desktop {
   };
   /** 冷态阅读，不启动内核。 */
   cold: {
-    /** 全部历史。 */ listSessions(): Promise<ColdSessionSummary[]>;
+    /** 全部历史。 */ listSessions(): Promise<DesktopColdSessionSummary[]>;
     /** 正文与元信息检索。 */ searchSessions(query: string): Promise<ColdSearchHit[]>;
     /** 已索引的历史记录。 */ readTranscript(path: string): Promise<ColdTranscriptEntry[]>;
     /** 永久删除本地已索引会话文件。 */ deleteSession(path: string): Promise<void>;
@@ -246,6 +254,12 @@ export interface Desktop {
     /** 新增或更新供应商并刷新冷态模型目录。 */ save(input: SaveProviderInput): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
     /** 删除指定供应商并刷新冷态模型目录。 */ remove(id: string): Promise<{ providers: ProviderSummary[]; models: ModelSummary[] }>;
     /** 测试连接并从上游拉取可用模型列表。 */ fetchModels(input: FetchProviderModelsInput): Promise<DiscoveredProviderModel[]>;
+  };
+  /** 本地会话用量统计、53 周热力图与年度回顾（与 omp 终端共享 ~/.omp/stats.db）。 */
+  usageStats: {
+    /** 查询指定时间范围的总览、时间序列、热力图与模型/项目明细。 */ overview(range: UsageStatsRange, sync?: boolean): Promise<UsageOverviewSnapshot>;
+    /** 查询指定年份的年度回顾（对齐 omp /wrapped）。 */ wrapped(year?: number, sync?: boolean): Promise<UsageWrappedSnapshot>;
+    /** 查询今日轻量汇总（用于底部状态栏常驻显示）。 */ today(sync?: boolean): Promise<UsageTodaySummary>;
   };
 }
 

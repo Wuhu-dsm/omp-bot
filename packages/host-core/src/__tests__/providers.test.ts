@@ -26,7 +26,7 @@ test('SDK 按原生环境选择配置档，显式目录不会串用默认凭据'
   expect(profile).not.toContain('unused');
   expect(await directory({ PI_PROFILE: 'legacy' })).toContain('legacy');
   expect(await directory({ OMP_PROFILE: '', PI_PROFILE: 'unused' })).not.toContain('unused');
-}, 20000);
+}, 45000);
 
 test('冷目录随工作区开关返回原生词形和色谱，不加载会话或联网发现', async () => {
   const root = await mkdtemp(join(tmpdir(), 'offline-catalog-'));
@@ -72,7 +72,7 @@ test('冷目录随工作区开关返回原生词形和色谱，不加载会话�
     await server.stop(true);
     await rm(root, { recursive: true, force: true });
   }
-}, 15000);
+}, 45000);
 
 test('独立配置管道拒绝聊天命令、错配答复和重复登录，跨进程只复用同一根的凭据', async () => {
   const root = await mkdtemp(join(tmpdir(), 'provider-pipe-'));

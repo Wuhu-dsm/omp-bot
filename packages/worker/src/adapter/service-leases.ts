@@ -69,6 +69,7 @@ const held = (u: UnitSnapshot) => u.policy.hold === "leases" && (!TERMINAL_STATE
 /** 宿主按会话显式订阅：只保存本连接取得的租约，不从项目服务总数猜测归属。 */
 export class SessionServiceLeases implements ServiceLeaseHook {
   readonly #leases = new Map<string, TrackedLease>();
+  readonly #pending = new Map<string, Set<string>>();
   #starting = 0;
   /** 冻结后续新启动（进入条件休眠或退出前设为 true）。 */
   public frozen = false;
@@ -96,6 +97,15 @@ export class SessionServiceLeases implements ServiceLeaseHook {
       starting: this.#starting,
       heldLeases: this.#leases.size,
     };
+  }
+
+  /** 判断守护进程单元是否属于当前会话正在启动或仍持有有效租约的服务。 */
+  public tracksUnit(unit: UnitSnapshot): boolean {
+    if (unit.kind !== SERVICE_KIND || !held(unit)) return false;
+    const key = slot(unit);
+    const row = this.#leases.get(key);
+    if (row && row.ref.label === unit.label && (!row.id || row.id === unit.id)) return true;
+    return typeof unit.label === "string" && this.#pending.get(key)?.has(unit.label) === true;
   }
 
   /** 绑定展示时的真实租约，续租、冻结或替换后旧确认自动失效。 */
@@ -172,21 +182,28 @@ export class SessionServiceLeases implements ServiceLeaseHook {
     });
     if (op.lease === false) return client.open(op, signal);
     const { kind, scope, key, owner } = op;
-    const ref: OpenRequest = { kind, scope, key, owner, label: `${key} · ${crypto.randomUUID()}`, awaitReady: false };
+    const label = `${key} · ${crypto.randomUUID()}`;
+    const ref: OpenRequest = { kind, scope, key, owner, label, awaitReady: false };
+    const slotId = slot(op);
+    let pending = this.#pending.get(slotId);
+    if (!pending) this.#pending.set(slotId, (pending = new Set()));
+    pending.add(label);
     try {
-      const result = await client.open({ ...op, label: ref.label }, signal);
+      const result = await client.open({ ...op, label }, signal);
       if (result.lease && held(result.unit)) {
-        this.#leases.set(slot(op), { ref, id: result.unit.id, lease: result.lease });
+        this.#leases.set(slotId, { ref, id: result.unit.id, lease: result.lease });
       } else if (result.lease) {
         await client.release(result.lease);
       }
       return result;
     } catch (error) {
       if (error instanceof DaemonTimeoutError || (error instanceof Error && error.message === "Daemon connection closed")) {
-        this.#leases.set(slot(op), { ref, unknown: true });
+        this.#leases.set(slotId, { ref, unknown: true });
       }
       throw error;
     } finally {
+      pending.delete(label);
+      if (pending.size === 0) this.#pending.delete(slotId);
       await this.refresh();
     }
   }

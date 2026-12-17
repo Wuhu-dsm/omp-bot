@@ -2,6 +2,7 @@
 import type { ProviderAccount } from '@omp-bot/protocol';
 import { KeyRound, LogOut, Plus, Search, X } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
+import { LoadingState } from '../components/ui';
 import type { ProviderDetailView } from './provider-directory';
 
 /** 在当前层过滤，不把筛选词写入设置。 */
@@ -50,7 +51,7 @@ function LogoutConfirm({ label, remote, busy, unavailable, confirm, cancel }: {
 }
 
 /** 账号操作只接收脱敏身份和可由主进程复核的凭据编号。 */
-export function ProviderAccounts({ view, absent, canAdd, add, busy, pending, select, logout }: {
+export function ProviderAccounts({ view, absent, canAdd, add, busy, pending, select, logout, prefer }: {
   /** 当前账号的读取结果。 */ view?: ProviderDetailView;
   /** 退出后目标不再出现在实际目录。 */ absent: boolean;
   /** 是否存在可用的原生登录方式。 */ canAdd: boolean;
@@ -59,8 +60,10 @@ export function ProviderAccounts({ view, absent, canAdd, add, busy, pending, sel
   /** 当前等待确认的凭据编号。 */ pending?: number;
   /** 选择或清除待确认账号。 */ select(credentialId?: number): void;
   /** 按当前账号实际支持的方式退出。 */ logout(account: ProviderAccount, remote: boolean): void;
+  /** 设置或取消该供应商的全局默认优先账号。 */ prefer(credentialId: number | null, label?: string): void;
 }) {
   const accounts = absent ? [] : view?.detail?.accounts;
+  const hasSwitchable = !!accounts?.some(account => account.switchable);
   return <section className="provider-section">
     <div className="provider-section-heading"><h3>登录账号</h3>
       {canAdd && <button type="button" className="provider-button" aria-disabled={busy || undefined} onClick={add}
@@ -68,15 +71,31 @@ export function ProviderAccounts({ view, absent, canAdd, add, busy, pending, sel
         <Plus size={15} />添加账号
       </button>}
     </div>
-    {!accounts ? <p className="provider-note" role="status">{view?.failed ? '未能读取账号。' : '正在读取账号…'}</p>
+    {hasSwitchable && <p className="provider-note">默认按剩余额度自动选择账号；设为优先后，所有新会话及未固定会话将优先使用该账号，限额后自动切换。</p>}
+    {!accounts ? (view?.failed
+      ? <p className="provider-note" role="status">未能读取账号。</p>
+      : <LoadingState variant="inline" className="provider-note" label="正在读取账号…" />)
       : !accounts.length ? <p className="provider-note" role="status">没有可在此管理的账号。</p>
         : <ul className="provider-box provider-rows" aria-label="账号">
-          {accounts.map(account => <li key={account.credentialId} className="provider-account">
+          {accounts.map(account => <li key={account.credentialId} className="provider-account" data-provider-account={account.credentialId}>
             <div className="provider-account-row">
-              <KeyRound size={15} aria-hidden="true" /><span title={account.label}>{account.label}</span>
-              {pending !== account.credentialId && <button type="button" className="provider-button" disabled={busy || view?.failed}
-                data-provider-logout={account.credentialId} aria-label={`退出账号 ${account.label}`}
-                onClick={() => select(account.credentialId)}><LogOut size={14} />退出</button>}
+              <div className="provider-account-main">
+                <KeyRound size={15} aria-hidden="true" />
+                <span className="provider-account-label" title={account.label}>{account.label}</span>
+                {account.plan && <span className="provider-badge provider-badge-plan">{account.plan}</span>}
+                {account.preferred && <span className="provider-badge provider-badge-preferred" data-provider-preferred>当前优先</span>}
+              </div>
+              {pending !== account.credentialId && <div className="provider-account-actions">
+                {account.switchable && (account.preferred
+                  ? <button type="button" className="provider-button provider-button-subtle" disabled={busy || view?.failed}
+                    data-provider-prefer="auto" onClick={() => prefer(null)}>恢复自动</button>
+                  : <button type="button" className="provider-button" disabled={busy || view?.failed}
+                    data-provider-prefer={account.credentialId} aria-label={`将 ${account.label} 设为默认优先账号`}
+                    onClick={() => prefer(account.credentialId, account.label)}>设为优先</button>)}
+                <button type="button" className="provider-button" disabled={busy || view?.failed}
+                  data-provider-logout={account.credentialId} aria-label={`退出账号 ${account.label}`}
+                  onClick={() => select(account.credentialId)}><LogOut size={14} />退出</button>
+              </div>}
             </div>
             {pending === account.credentialId && <LogoutConfirm label={account.label} remote={account.remote} busy={busy} unavailable={!!view?.failed}
               cancel={() => select()} confirm={remote => logout(account, remote)} />}

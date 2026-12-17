@@ -20,6 +20,7 @@ import { installPages } from './preview-pages';
 import { sampleResources } from './resources';
 import { readGitFileDiff, readGitReviewSummary } from './git-review';
 import { createSessionNotices } from './session-notices';
+import { createUsageStats } from './usage-stats';
 import type { WindowLifecycle } from './window-lifecycle';
 
 /** 从预加载契约推导请求和返回类型，订阅和 File 对象不跨 IPC。 */
@@ -45,8 +46,17 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   // 无项目不是启动目录的别名。以应用数据目录中的独立子目录承接相对路径，退出不删用户文件。
   const scratch = join(app.getPath('userData'), 'workspaces');
   const unassigned = (cwd: string) => dirname(cwd) === scratch && basename(cwd).startsWith('chat-');
-  function displayProject<T extends { cwd: string }>(session: T) {
-    return unassigned(session.cwd) ? { ...session, cwd: '' } : session;
+  const canonicalDirectory = (target: string) => {
+    if (process.platform === 'win32') {
+      const lower = target.toLowerCase();
+      for (const existing of directories) if (existing.toLowerCase() === lower) return existing;
+    }
+    return target;
+  };
+  function displayProject<T extends { cwd: string }>(session: T): T & { projectCwd?: string } {
+    if (unassigned(session.cwd)) return { ...session, cwd: '' };
+    const parent = worktrees.parentOf(resolve(session.cwd));
+    return parent ? { ...session, projectCwd: canonicalDirectory(parent) } : session;
   }
   const checkedDirectory = (cwd: string) => {
     if (!cwd) throw new Error('请先选择工作区');
@@ -87,6 +97,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   }
   const providers = createProviders(win, host, workerExecutable, agentDir, resolveWorkspace, nativesDir);
   const inputs = createInputs(win, resolveWorkspace, workerExecutable, agentDir);
+  const usageStats = createUsageStats(workerExecutable, agentDir);
   const worktrees = worktreeBridge({
     dataDir: app.getPath('userData'), host, directories, sessions, checkedDirectory, prefs, moveDraft: inputs.moveDraft,
     run: (cwd, request) => runWorktree(win, workerExecutable, agentDir, cwd, request),
@@ -122,6 +133,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         if (typeof defaultModel?.provider === 'string' && typeof defaultModel.id === 'string') {
           clean.defaultModel = { provider: defaultModel.provider, id: defaultModel.id };
         }
+        if (typeof patch.hideTodayToken === 'boolean') clean.hideTodayToken = patch.hideTodayToken;
         for (const key of ['theme', 'sendKey', 'mode', 'titles', 'hidden', 'pinned'] as const) {
           if (key in patch) Object.assign(clean, { [key]: patch[key] });
         }
@@ -161,7 +173,12 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       listSessions: async () => {
         const list = await host.listColdSessions({ limit: 0 });
         for (const { cwd, sessionPath, sessionId } of list) {
-          if (!unassigned(cwd)) directories.add(resolve(cwd));
+          if (!unassigned(cwd)) {
+            const resolved = resolve(cwd);
+            directories.add(resolved);
+            const parent = worktrees.parentOf(resolved);
+            if (parent) directories.add(canonicalDirectory(parent));
+          }
           sessions.set(sessionPath, { cwd: resolve(cwd), sessionId });
         }
         return list.map(displayProject);
@@ -181,6 +198,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
           if (entry.role === 'assistant') recordReferences(entry.text, session.paths);
           if (!entry.recording) continue;
           session.bindLinks(entry.recording.linkedFiles);
+          session.registerInputs(entry.recording.inputs);
           for (const item of entry.recording.activities) if (item.event) {
             images.record(item.event, path);
             session.record(item.event);
@@ -313,6 +331,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       },
       fetchModels: async input => fetchProviderModels(agentDir, input),
     },
+    usageStats,
   };
   for (const [group, methods] of Object.entries(actions)) {
     for (const [name, invoke] of Object.entries(methods)) {

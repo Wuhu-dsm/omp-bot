@@ -76,6 +76,7 @@ const desktop: Desktop = {
     link: (operation, action) => call('providers:link', operation, action),
     cancel: operation => call('providers:cancel', operation),
     logout: (scope, id, credentialId, remote) => call('providers:logout', scope, id, credentialId, remote),
+    prefer: (scope, id, credentialId) => call('providers:prefer', scope, id, credentialId),
     trust: (scope, path, enabled) => call('providers:trust', scope, path, enabled),
     close: scope => call('providers:close', scope),
     onChange: cb => listen('providers:change', cb),
@@ -152,6 +153,11 @@ const desktop: Desktop = {
     save: input => call('customProviders:save', input),
     remove: id => call('customProviders:remove', id),
     fetchModels: input => call('customProviders:fetchModels', input),
+  },
+  usageStats: {
+    overview: (range, sync) => call('usageStats:overview', range, sync),
+    wrapped: (year, sync) => call('usageStats:wrapped', year, sync),
+    today: sync => call('usageStats:today', sync),
   },
 };
 contextBridge.exposeInMainWorld('ompDesktop', desktop);

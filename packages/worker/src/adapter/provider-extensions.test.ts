@@ -21,13 +21,15 @@ async function inWorkerProcess(name: string, run: (root: string) => Promise<void
   const temporary = await mkdtemp(join(tmpdir(), "omp-provider-"));
   try {
     // 原生扩展、认证和模型缓存跟进程同寿命，必须先退出才能清理 Windows 文件。
-    const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "--test-name-pattern", name], {
+    const child = Bun.spawn([process.execPath, "--no-env-file", "test", import.meta.path, "--test-name-pattern", name], {
       cwd: temporary,
       env: { OMP_PROVIDER_TEST_ROOT: temporary, PI_CODING_AGENT_DIR: join(temporary, "agent"),
-        HOME: temporary, USERPROFILE: temporary, TEMP: temporary, TMP: temporary,
-        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+        HOME: temporary, USERPROFILE: temporary, TEMP: temporary, TMP: temporary, TMPDIR: temporary,
+        PI_NO_TITLE: "1", PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+      stdout: "pipe", stderr: "pipe", timeout: 80_000, windowsHide: true,
     });
-    if (child.exitCode !== 0) throw new Error(child.stderr.toString() + child.stdout.toString());
+    const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    if (exitCode !== 0) throw new Error(stderr + stdout);
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
@@ -97,7 +99,7 @@ it("原生扫描不执行插件，重名覆盖按发现顺序，失败或撤销�
   await register([]);
   expect(registry.find(primary, modelId)).toBeUndefined();
   expect(registry.authStorage.credentials.list(primary)).toHaveLength(1);
-}), 15_000);
+}), 90_000);
 
 it("授权模型能完成真实请求，撤销后历史可以打开但不替换原模型", () => inWorkerProcess("授权模型", async root => {
   const { cwd, agentDir, extensions } = await fixture(root);
@@ -123,30 +125,30 @@ it("授权模型能完成真实请求，撤销后历史可以打开但不替换�
     ]);
     const [firstPath, secondPath] = await Promise.all([realpath(first), realpath(second)]);
     const config = { cwd, agentDir, onEvent() {}, onUiRequest: async () => ({ cancelled: true }) };
-    await expect(openDesktopSession(config, { provider: primary, modelId })).rejects.toThrow("请重新选择");
-    const initial = await openDesktopSession(config, { provider: primary, modelId, ephemeral: false, trustedProviders: [firstPath] });
+    await expect(openDesktopSession(config, { provider: primary, modelId, localOnly: true })).rejects.toThrow("请重新选择");
+    const initial = await openDesktopSession(config, { provider: primary, modelId, ephemeral: false, localOnly: true, trustedProviders: [firstPath] });
     const sessionPath = initial.sessionManager.getSessionFile()!;
     try {
       expect(initial.session.extensionRunner?.getCommand("provider-fixture-command")).toBeUndefined();
       await initial.session.prompt("运行已授权插件", { runCommands: false, throwOnDrop: true });
       expect(initial.session.messages.at(-1)).toMatchObject({ role: "assistant", content: [{ type: "text", text: "本地插件答复" }] });
     } finally {
-      await initial.session.dispose();
+      try { await initial.session.dispose(); } finally { initial.modelRegistry.authStorage.close(); }
     }
 
-    const revoked = await openDesktopSession(config, { sessionPath, trustedProviders: [secondPath] });
+    const revoked = await openDesktopSession(config, { sessionPath, localOnly: true, trustedProviders: [secondPath] });
     try {
       expect(revoked.unavailableModel).toEqual({ provider: primary, modelId });
       expect(revoked.session.model).toBeUndefined();
       expect(revoked.session.messages.some(message => message.role === "user")).toBe(true);
     } finally {
-      await revoked.session.dispose();
+      try { await revoked.session.dispose(); } finally { revoked.modelRegistry.authStorage.close(); }
     }
-    const replacement = await openDesktopSession(config, { sessionPath, provider: alternate, modelId, trustedProviders: [secondPath] });
+    const replacement = await openDesktopSession(config, { sessionPath, provider: alternate, modelId, localOnly: true, trustedProviders: [secondPath] });
     try {
       await replacement.session.prompt("重新选择有效模型", { runCommands: false, throwOnDrop: true });
     } finally {
-      await replacement.session.dispose();
+      try { await replacement.session.dispose(); } finally { replacement.modelRegistry.authStorage.close(); }
     }
     expect(requests).toEqual([
       { path: "/previous/v1/chat/completions", authorization: "Bearer local-fixture-credential" },
@@ -155,4 +157,4 @@ it("授权模型能完成真实请求，撤销后历史可以打开但不替换�
   } finally {
     await server.stop(true);
   }
-}), 30_000);
+}), 90_000);

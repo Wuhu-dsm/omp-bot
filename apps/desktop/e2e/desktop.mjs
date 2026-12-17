@@ -1,24 +1,52 @@
 /** 实际运行桌面产物；只读观测预加载桥事件，不向页面注入业务状态。 */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { _electron } from 'playwright-core';
 import { desktopExecutable } from '../runtime.mjs';
+import { assertScratch } from '../../../scripts/verification-platform.mjs';
 
 const desktop = resolve(import.meta.dirname, '..');
 
+/** 子进程只继承系统运行所需的变量；离线端点来自夹具配置或显式传入的回环授权地址。 */
+export async function desktopEnvironment(root, kimiOAuthHost) {
+  const live = process.argv.includes('--live');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(systemroot|windir|comspec|pathext|systemdrive|programfiles(?:\(x86\))?|programw6432|lang|lc_all|lc_ctype)$/i.test(key)
+    || (live && /^(?:https?|all|no)_proxy$/i.test(key))));
+  const dirs = { HOME: 'home', USERPROFILE: 'home', APPDATA: 'appdata', LOCALAPPDATA: 'localappdata',
+    XDG_CONFIG_HOME: 'xdg-config', XDG_CACHE_HOME: 'xdg-cache', XDG_DATA_HOME: 'xdg-data', XDG_STATE_HOME: 'xdg-state',
+    XDG_RUNTIME_DIR: 'runtime', BUN_INSTALL_CACHE_DIR: 'bun-cache', PI_CODING_AGENT_DIR: 'agent', PI_NATIVES_DIR: 'natives',
+    TEMP: 'tmp', TMP: 'tmp', TMPDIR: 'tmp' };
+  for (const [key, dir] of Object.entries(dirs)) env[key] = join(root, dir);
+  await Promise.all([...new Set(Object.values(dirs))].map(dir => mkdir(join(root, dir), { recursive: true, mode: 0o700 })));
+  Object.assign(env, { PATH: process.env.PATH, OMP_BOT_AGENT_DIR: env.PI_CODING_AGENT_DIR, PI_AUTH_NO_BORROW: '1',
+    PI_NOTIFICATIONS: 'off', ...(process.env.PI_NO_TITLE === '1' && { PI_NO_TITLE: '1' }) });
+  const daemon = process.env.OMP_BOT_E2E_DAEMON_DIR;
+  // 验收编排负责它创建的守护根；直接调用则由 SDK 使用隔离用户目录，不借用本机守护进程。
+  if (daemon) env.OMP_DAEMON_DIR = assertScratch(daemon, 'omp-daemon-smoke-');
+  if (kimiOAuthHost) env.KIMI_CODE_OAUTH_HOST = kimiOAuthHost;
+  return env;
+}
+
+/** 截图禁止包含真实用户目录或凭据。 */
+export const privateScreenText = /\/Users\/|[a-z]:[\\/]Users[\\/]|Bearer\s+\S+|api[_-]?key\s*[:=]/i;
+
 /** 测试进程与正式用户配置隔离，记录本次创建的 PID 以检验退出。 */
-export async function openWindow(root, workspace, output, pick = false, { switches = [], media, initialSize } = {}) {
-  const env = { ...process.env, OMP_BOT_AGENT_DIR: join(root, 'agent'), PI_NATIVES_DIR: join(root, 'natives') };
-  delete env.ELECTRON_RUN_AS_NODE;
+export async function openWindow(root, workspace, output, pick = false, { switches = [], media, initialSize, kimiOAuthHost } = {}) {
+  const env = await desktopEnvironment(root, kimiOAuthHost);
   // Playwright 通过 CDP 驱动隐藏页面。仅显式的原生选目录验收需要前台窗口。
   env.OMP_BOT_E2E_HIDDEN = pick ? '0' : '1';
   if (!process.argv.includes('--live')) env.PI_EDIT_VARIANT = 'sloppy';
-  delete env.OPENAI_API_KEY;
-  delete env.OPENAI_API_BASE;
-  delete env.OPENAI_BASE_URL;
+  const beforeHandles = process.platform === 'win32' ? new Set(process._getActiveHandles?.() ?? []) : null;
   const app = await _electron.launch({ executablePath: desktopExecutable, cwd: pick ? root : workspace,
     args: [`--user-data-dir=${join(root, 'profile')}`, ...switches, desktop], env, timeout: 20000 });
+  const child = app.process();
+  const electronSockets = beforeHandles
+    ? (process._getActiveHandles?.() ?? []).filter(handle => !beforeHandles.has(handle) &&
+        handle?.remoteAddress === '127.0.0.1' && typeof handle.remotePort === 'number' && typeof handle.destroy === 'function')
+    : [];
   const errors = [];
   const page = await app.firstWindow();
   page.setDefaultTimeout(12000);
@@ -36,7 +64,7 @@ export async function openWindow(root, workspace, output, pick = false, { switch
   };
   async function close() {
     if (!page.isClosed()) {
-      const closed = once(app.process(), 'exit', { signal: AbortSignal.timeout(12000) });
+      const closed = once(child, 'exit', { signal: AbortSignal.timeout(12000) });
       // 关窗只驻留；离屏验收调用与托盘相同的原生退出菜单项。
       if (pick) await app.close();
       else await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('quit').click());
@@ -44,6 +72,12 @@ export async function openWindow(root, workspace, output, pick = false, { switch
     }
     for (const pid of pids) assert.throws(() => process.kill(pid, 0), `未回收的内核 ${pid}`);
     assert.deepEqual(errors, []);
+    if (process.platform === 'win32') {
+      // Windows 脱离的守护进程或输入法可能继承宿主管道与调试套接字；宿主及内核退出后释放测试端句柄。
+      for (const stream of child.stdio) stream?.destroy();
+      for (const socket of electronSockets) socket.destroy();
+      child.unref();
+    }
     console.log(`退出后 ${pids.size} 个内核均已回收，页面错误 0`);
   }
   async function failure(error) {
@@ -107,12 +141,26 @@ export async function settled(page, expected, timeout = 30000) {
 export async function send(page, text, key = 'Enter') {
   const input = page.locator('#welcomeInput, #chatInput');
   await input.fill(text);
-  if (key === 'button') await page.locator('#welcomeSendBtn, #sendChatBtn').click();
-  else await input.press(key);
+  // 切换工作区后模型目录异步刷新；键盘操作不像 click 那样自动等待按钮可用。
+  const ready = page.locator(':is(#welcomeSendBtn, #sendChatBtn):enabled:not([data-action=stop])');
+  if (key === 'button') await ready.click();
+  else {
+    await ready.waitFor();
+    await input.press(key);
+  }
+}
+
+/** 原生档位探测会在结算时静默刷新当前模型能力；重试、降级告警和其他通知仍视作异常。 */
+export function isUnexpectedNotice(event, provider, model) {
+  if (event?.type !== 'notice') return false;
+  if (!event.modelUpdate || event.message) return true;
+  if (provider && event.modelUpdate.provider !== provider) return true;
+  if (model && event.modelUpdate.id !== model) return true;
+  return false;
 }
 
 /** 日志仅报告计数，原始载荷和凭证不进入报告。 */
-export function assertFlow(win, live) {
+export function assertFlow(win, live, target) {
   const events = win.events.filter(e => e.kind === 'session_event').map(e => e.event);
   const deltas = events.filter(e => e.type === 'message_delta' && e.deltaKind === 'text' && e.delta);
   const tools = events.filter(e => e.type === 'tool_end');
@@ -120,7 +168,7 @@ export function assertFlow(win, live) {
   assert.ok(tools.some(e => e.toolName === 'read' && !e.isError), '没有真实的读取结果');
   if (live) {
     assert.ok(!tools.some(e => e.isError), '有失败工具');
-    assert.ok(!events.some(e => e.payload?.error || e.type === 'notice'), '真实链路出现错误或重试');
+    assert.ok(!events.some(e => e.payload?.error || isUnexpectedNotice(e, target?.provider, target?.model)), '真实链路出现错误或重试');
     assert.ok(win.startups[0] < 1200, `冷启动握手 ${win.startups[0]} ms`);
   }
   assert.equal(events.filter(e => e.type === 'agent_start').length, events.filter(e => e.type === 'agent_end').length);

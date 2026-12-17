@@ -1,13 +1,13 @@
 /** 离屏正式桌面：实时消息、冷重开、工具快照、隔离网页和本机浏览器。 */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertExecutable, tempBase } from '../../../scripts/verification-platform.mjs';
 import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 
-const root = await mkdtemp(join(tmpdir(), 'omp-preview-'));
+const root = await mkdtemp(join(tempBase, 'omp-preview-'));
 const workspace = join(root, '观测手记');
 const agent = join(root, 'agent');
 const folder = join(workspace, '夜航 计划');
@@ -42,33 +42,92 @@ const answer = `已完成，页面位于 \`${html}\`，可以直接预览。\n\n
 let provider;
 let win;
 
-// 不替换浏览器或目标 URL，只在进程启动边界强制 Chromium 离屏并隔离测试目录。
+/** 核对系统浏览器和完整目标，再在启动边界改为隔离的无头 Chromium，始终保留原文件 URL。 */
 async function external({ app, page }) {
   const screenshot = join(output, 'browser.png');
+  const expected = pathToFileURL(html).href;
+  let openArgs;
+  let chrome;
   await rm(screenshot, { force: true });
-  await app.evaluate((_, { profile, screenshot, expected }) => {
+  if (process.platform === 'darwin') {
+    const browser = await app.evaluate(async ({ app }) => (await app.getApplicationInfoForProtocol('https://example.org')).path);
+    assert.ok(browser && isAbsolute(browser), '未找到默认 HTTPS 处理器');
+    await access(browser);
+    openArgs = ['/usr/bin/open', '-a', browser, expected];
+    chrome = assertExecutable(process.env.OMP_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+  }
+
+  await app.evaluate((_, { profile, screenshot, expected, openArgs, chrome }) => {
     const api = process.getBuiltinModule('node:child_process').ChildProcess.prototype;
     const original = api.spawn;
     const result = Promise.withResolvers();
-    globalThis.externalDone = result.promise;
-    const timeout = setTimeout(() => result.reject(new Error('未收到浏览器退出事件')), 12000);
+    // 点击返回前可能已收到启动失败，留给验收调用统一读取结果。
+    void result.promise.catch(() => {});
+    let child;
+    let exited = null;
+    let stderr = '';
+    const timeout = setTimeout(() => result.reject(new Error(`未收到浏览器退出事件（exited=${exited}）${stderr.trim().slice(-240)}`)), 25000);
+    globalThis.externalCheck = {
+      done: result.promise,
+      restore() {
+        api.spawn = original;
+        clearTimeout(timeout);
+        if (child?.exitCode === null && child.signalCode === null) child.kill();
+      },
+    };
     api.spawn = function (options) {
-      if (!/\b(?:chrome|msedge|brave)\.exe$/i.test(options.file) || options.args.at(-1) !== expected || !process.defaultApp) {
-        result.reject(new Error(`浏览器目标不符合离屏验收要求：${options.file} ${options.args.at(-1)}`));
+      const { args, file } = options;
+      const matches = openArgs
+        ? file === openArgs[0] && args.length === openArgs.length && openArgs.every((arg, index) => args[index] === arg)
+        : /\b(?:chrome|msedge|brave)\.exe$/i.test(file) && args.length === 2 && args[0] === file && args[1] === expected;
+      if (!matches || child || !process.defaultApp || process.env.OMP_BOT_E2E_HIDDEN !== '1') {
+        result.reject(new Error(`浏览器目标不符合离屏验收要求：${file} ${args.at(-1)}`));
         throw new Error('禁止前台打开');
       }
-      options.args.splice(1, 0, '--headless=new', '--no-first-run', '--disable-background-networking',
+      if (openArgs) {
+        options.file = chrome;
+        args.splice(0, openArgs.length - 1, chrome);
+      }
+      args.splice(1, 0, '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+        '--use-mock-keychain', '--disable-crash-reporter', '--disable-gpu', '--dump-dom',
         `--user-data-dir=${profile}`, `--screenshot=${screenshot}`, '--window-size=800,800');
-      this.once('exit', code => { clearTimeout(timeout); result.resolve(code); });
+      options.detached = false;
+      options.stdio = ['ignore', 'pipe', 'pipe'];
+      child = this;
+      let dom = '';
+      let exitTimer;
+      const settle = code => {
+        clearTimeout(exitTimer);
+        result.resolve({ code, dom });
+      };
+      this.once('close', code => settle(code));
+      this.once('exit', code => {
+        exited = code;
+        // 若 macOS 崩溃上报或辅助子进程仍持有管道写端，主进程退出后短等输出刷盘即结算。
+        exitTimer = setTimeout(() => settle(code), 1500);
+      });
       this.once('error', result.reject);
-      return original.call(this, options);
+      const status = original.call(this, options);
+      this.stdout?.setEncoding('utf8').on('data', text => { dom += text; });
+      this.stderr?.setEncoding('utf8').on('data', text => { stderr = (stderr + text).slice(-1000); });
+      return status;
     };
-  }, { profile: join(root, 'browser'), screenshot, expected: pathToFileURL(html).href });
-  await page.getByRole('button', { name: '在浏览器中打开', exact: true }).click();
-  const code = await app.evaluate(() => globalThis.externalDone);
-  assert.equal(code, 0);
+  }, { profile: join(root, 'browser'), screenshot, expected, openArgs, chrome });
+  let capture;
+  try {
+    await page.getByRole('button', { name: '在浏览器中打开', exact: true }).click();
+    capture = await app.evaluate(() => globalThis.externalCheck.done);
+  } finally {
+    await app.evaluate(() => {
+      globalThis.externalCheck.restore();
+      delete globalThis.externalCheck;
+    });
+  }
+  assert.equal(capture.code, 0);
+  assert.match(capture.dom, /<title>山谷观星手记<\/title>/);
+  assert.match(capture.dom, /<h1>暮色落入山谷<\/h1>/);
   const png = await readFile(screenshot);
-  assert.equal(png.toString('ascii', 1, 4), 'PNG');
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
 }
 
 async function checkReferences(page) {

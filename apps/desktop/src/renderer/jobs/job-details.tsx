@@ -3,7 +3,7 @@ import { AlertTriangle, Square } from 'lucide-react';
 import type { ServiceItem, SessionJobInspectionResult } from '@omp-bot/protocol';
 import { CopyButton } from '../components/markdown/copy';
 import { HighlightedText } from '../components/markdown/syntax';
-import { Dialog } from '../components/ui';
+import { Dialog, LoadingState } from '../components/ui';
 import { JobStatus, serviceStatusText } from './job-list';
 import { jobState, jobTitle } from './job-model';
 import { JobOutput } from './job-output';
@@ -66,7 +66,7 @@ export function JobDetails({ detail }: { /** 当前抽屉的具体作业。 */ d
     </section>}
     {live?.widget && <JobWidget view={live.widget} />}
     {outputNote && <p className="job-notice" data-job-output-status={inspection?.status}>{outputNote}</p>}
-    {detail.loading && <p className="job-notice" role="status">正在读取命令输出…</p>}
+    {detail.loading && <LoadingState variant="inline" className="job-notice" label="正在读取命令输出…" />}
     {(inspection?.status === 'ok' || expiredTail) && <JobOutput tail={inspection.outputTail} truncated={inspection.outputTruncated}
       firstLine={inspection.outputFirstLine} running={!expiredTail && active} />}
   </article>;

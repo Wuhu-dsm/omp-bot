@@ -4,8 +4,9 @@ import { copyFile, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { captureText, cases, externalFile } from './choice-cases.mjs';
+import { lockedOmpVersion } from '../../../../../scripts/verification-platform.mjs';
 
-export const version = '19.6.1';
+export const version = lockedOmpVersion;
 export const provider = 'choice-loopback';
 export const models = ['cn:deepseek-v4.1-flash', 'cn:deepseek-v4-pro'];
 export const modes = ['desktop', 'guided', 'native', 'desktop-disabled', 'guided-disabled'];

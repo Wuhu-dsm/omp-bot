@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { summaryFrames } from './summary-frames.mjs';
+import { firstMessage, lastMessage } from './shortcuts.mjs';
 import { checkTimer } from './usage.mjs';
 import { checkDots, checkRunning, checkSettled, checkTitleMotion, markdownFrames, readFrames } from './chat-motion.mjs';
 
@@ -32,7 +33,7 @@ async function checkBash(row) {
   assert.equal(await row.locator('.tool-title').innerText(), intent);
   assert.equal(await button.getAttribute('title'), intent);
   assert.equal(await button.locator('.tool-verb').count(), 0);
-  assert.equal(await button.locator('> svg').count(), 1, '带意图的工具摘要只保留折叠箭头');
+  assert.equal(await button.locator('> svg').count(), 2, '带意图的工具摘要左侧保留统一图标、右侧保留折叠箭头');
   assert.doesNotMatch(await row.innerText(), /已运行|已执行|正在运行|printf|desktop-result/);
   assert.match(await row.locator('.tool-exit').getAttribute('aria-label'), /^成功/);
   await button.click();
@@ -163,7 +164,7 @@ async function active(win) {
   assert.deepEqual(await rows.locator('.tool-title').allInnerTexts(), [intent, '确认运行目录']);
   assert.equal(events.filter(e => e.event?.type === 'tool_end' && !e.event.isError).length, 2);
   await shot('continued');
-  // 默认预览的两条不是手动收起后的保留项；再次展开也应恢复同段思考。
+  // 默认预览的两条不是手动收起后的保留项；收起分组后子项思考默认重置为收起。
   await title.click();
   await title.press('Space');
   assert.equal(await title.getAttribute('aria-expanded'), 'false');
@@ -171,7 +172,9 @@ async function active(win) {
   assert.equal(await thinking.isVisible(), false);
   await title.press('Enter');
   assert.deepEqual(await rows.locator('.tool-title').allInnerTexts(), [intent, '确认运行目录']);
-  await turn.locator('.stream-thought').filter({ hasText: '正在整理两次检查的结果。' }).waitFor();
+  await thinking.waitFor();
+  assert.equal(await thinking.getAttribute('aria-expanded'), 'false', '分组收起后子项思考应重置为收起');
+  assert.equal(await turn.locator('.stream-thought').filter({ hasText: '正在整理两次检查的结果。' }).isVisible(), false);
   await title.click();
   await page.locator('#sendChatBtn[data-action=stop]').click();
   await settled(page, '已停止');
@@ -194,7 +197,7 @@ async function active(win) {
   await running.waitFor();
   assert.equal(await running.locator('.tool-summary').getAttribute('aria-expanded'), 'false');
   assert.equal(await running.locator('.tool-summary .tool-verb').count(), 0);
-  assert.equal(await running.locator('.tool-summary > svg').count(), 1);
+  assert.equal(await running.locator('.tool-summary > svg').count(), 2);
   assert.equal(await running.locator('.tool-title').innerText(), '核对工具输出');
   assert.doesNotMatch(await running.innerText(), /正在运行|正在执行/);
   assert.equal(await title.locator('span').innerText(), '核对工具输出');
@@ -319,7 +322,7 @@ async function longAnswer({ page, shot, app }) {
       tool: 'bash', args: { command }, intent, waitForArgs: start.promise },
     { thinking: [summary], waitAfterThinking: finish.promise, parts: ['目录检查通过。'] },
   );
-  await scroll.press('Control+End');
+  await scroll.press(lastMessage);
   await page.locator('.stream-bottom').waitFor({ state: 'hidden' });
   await page.locator('#permissionTrigger').click();
   await page.locator('[data-choice=always-ask-cached]').click();
@@ -338,12 +341,12 @@ async function longAnswer({ page, shot, app }) {
   await turn.locator('.stream-thinking').click();
   await inView(turn.locator('.stream-thought').filter({ hasText: summary }));
   await shot('following');
-  await scroll.press('Control+Home');
+  await scroll.press(firstMessage);
   await page.locator('.stream-bottom').waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 760));
   await page.waitForFunction(() => innerHeight < 800);
   await inView(page.locator('.stream-user').first());
-  await scroll.press('Control+End');
+  await scroll.press(lastMessage);
   await inView(turn.locator('.stream-thinking'));
   finish.resolve();
   await settled(page, '目录检查通过。');
@@ -360,7 +363,7 @@ try {
   const { page } = win;
   await page.locator('[data-session-row]').click();
   await page.locator(`${latest} .stream-prose`).filter({ hasText: '检查通过。' }).waitFor();
-  await page.locator('.stream-scroll').press('Control+Home');
+  await page.locator('.stream-scroll').press(firstMessage);
   const first = page.locator('.stream-turn').filter({ hasText: '检查本地环境并说明结果' });
   await first.locator('.stream-duration').click();
   await first.locator('.mixed-title[aria-expanded=false]').filter({ hasText: '执行了 2 条命令' }).click();

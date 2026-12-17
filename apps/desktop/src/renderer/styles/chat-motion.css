@@ -30,7 +30,7 @@ html[data-theme=dark] .desktop-chat :is(.stream-user, .user-message-editor) {
 html[data-theme=dark] .desktop-stream :is(.stream-prose, .mixed-title, .tool-row, .mixed-thought, .stream-head, .stream-footer) {
   text-shadow: 0 0 2px #06070b, 0 1px 4px #06070b, 0 1px 10px rgb(6 7 11 / 72%);
 }
-html[data-theme=dark] .desktop-chat :is(.tool-detail, .stream-table, .dk-card, .qa-card, #dockQueue, .dk-receipt section, .dk-result-code, .cp-wrap) {
+html[data-theme=dark] .desktop-chat :is(.tool-detail, .stream-table, .dk-card, .qa-card, #dockQueue, .dk-receipt section, .dk-result-code, .cp-editor) {
   background: color-mix(in srgb, var(--surface-popover) 82%, transparent);
   backdrop-filter: blur(16px);
 }
@@ -43,8 +43,8 @@ html[data-theme=light] .desktop-chat :is(.dk-card, .qa-card, #dockQueue, .dk-rec
   background: color-mix(in srgb, var(--surface-popover) 90%, transparent);
   backdrop-filter: blur(10px);
 }
-html[data-theme=light] .desktop-chat .cp-wrap {
-  background: color-mix(in srgb, var(--surface-chrome) 92%, transparent);
+html[data-theme=light] .desktop-chat .cp-editor {
+  background: color-mix(in srgb, var(--surface-popover) 94%, transparent);
   backdrop-filter: blur(18px);
 }
 

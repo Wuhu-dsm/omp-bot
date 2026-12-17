@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { openWindow, send } from './desktop.mjs';
+import { isUnexpectedNotice, openWindow, send } from './desktop.mjs';
 import { LiveCheckError, makeCases, requireCheck } from './live-tools-cases.mjs';
 import { capture, chooseApproval, chooseSettings, coldTurn, fillAsk, inspectTurn, liveTurn, openCold, waitCard } from './live-tools-view.mjs';
 
@@ -30,7 +30,7 @@ async function afterEvents(win, offset, ready) {
   const deadline = Date.now() + 5000;
   do {
     const events = win.events.slice(offset);
-    requireCheck(!events.some(e => e.kind === 'tab_crashed' || e.event?.payload?.error || e.event?.type === 'notice'),
+    requireCheck(!events.some(e => e.kind === 'tab_crashed' || e.event?.payload?.error || isUnexpectedNotice(e.event, provider, model)),
       '模型或内核报告错误、重试或告警');
     if (ready(events)) return events;
     await delay(20);

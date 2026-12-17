@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { noProject, type Chat, type Project } from '../model';
 import { useWorkbench } from '../store';
+import { owningProjectCwd } from '../worktree-actions';
 import { awaiting, SessionRow } from './session-row';
 
 interface SidebarProps {
@@ -34,7 +35,7 @@ interface SidebarGroup {
   /** 是否存在未读消息。 */ unread: boolean;
 }
 
-function groups(projects: Project[], chats: Chat[]) {
+function groups(projects: Project[], chats: Chat[], worktreeParents: Readonly<Record<string, string>>) {
   const byProject = new Map<string, SidebarGroup>(
     projects.map(project => [project.cwd, { project, ids: [], pending: false, unread: false }]),
   );
@@ -45,7 +46,18 @@ function groups(projects: Project[], chats: Chat[]) {
       pinned.push(chat.id);
       continue;
     }
-    const target = chat.cwd ? byProject.get(chat.cwd)! : temporary;
+    const ownerCwd = owningProjectCwd(chat.cwd, worktreeParents, chat.projectCwd);
+    let target: { ids: string[]; pending: boolean; unread: boolean };
+    if (!ownerCwd) {
+      target = temporary;
+    } else {
+      let group = byProject.get(ownerCwd);
+      if (!group) {
+        group = { project: { cwd: ownerCwd, name: ownerCwd.split(/[\\/]/).at(-1) || ownerCwd }, ids: [], pending: false, unread: false };
+        byProject.set(ownerCwd, group);
+      }
+      target = group;
+    }
     target.ids.push(chat.id);
     if (awaiting(chat)) target.pending = true;
     if (chat.unread) target.unread = true;
@@ -54,11 +66,12 @@ function groups(projects: Project[], chats: Chat[]) {
 }
 
 /** 仅编码影响分组结构与折叠角标的字段，流式正文增量不触发侧栏重渲染。 */
-function sidebarLayoutKey(chats: Chat[]): string {
+function sidebarLayoutKey(chats: Chat[], worktreeParents: Readonly<Record<string, string>>): string {
   let out = '';
   for (let i = 0; i < chats.length; i += 1) {
     const c = chats[i]!;
-    out += `${c.id}\0${c.cwd}\0${c.pinned ? 1 : 0}${c.unread ? 1 : 0}${awaiting(c) ? 1 : 0}\n`;
+    const ownerCwd = owningProjectCwd(c.cwd, worktreeParents, c.projectCwd);
+    out += `${c.id}\0${ownerCwd}\0${c.pinned ? 1 : 0}${c.unread ? 1 : 0}${awaiting(c) ? 1 : 0}\n`;
   }
   return out;
 }
@@ -66,13 +79,14 @@ function sidebarLayoutKey(chats: Chat[]): string {
 /** 分组折叠不改变会话或项目，状态灯可在后台安静更新。 */
 export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorkspace, settings, hoverLayer, menuLayer, menu, setMenu }: SidebarProps) {
   const projects = useWorkbench(s => s.projects);
-  const layoutKey = useWorkbench(s => sidebarLayoutKey(s.chats));
+  const worktreeParents = useWorkbench(s => s.worktreeParents);
+  const layoutKey = useWorkbench(s => sidebarLayoutKey(s.chats, s.worktreeParents));
   const modal = useWorkbench(s => s.modal);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState(Date.now);
   const { pinned, byProject, temporary } = useMemo(
-    () => groups(projects, useWorkbench.getState().chats),
-    [projects, layoutKey],
+    () => groups(projects, useWorkbench.getState().chats, worktreeParents),
+    [projects, worktreeParents, layoutKey],
   );
   const active = useWorkbench(s => s.active);
   const interactive = !collapsed && !modal;
@@ -83,12 +97,14 @@ export const Sidebar = memo(function Sidebar({ collapsed, go, newChat, addWorksp
   // 只在切换或首发时展开归属组，后台增量不能打断用户主动折叠。
   useEffect(() => {
     if (!active) return;
-    const chat = useWorkbench.getState().chats.find(item => item.id === active);
+    const state = useWorkbench.getState();
+    const chat = state.chats.find(item => item.id === active);
     if (!chat || chat.pinned) return;
+    const ownerCwd = owningProjectCwd(chat.cwd, state.worktreeParents, chat.projectCwd);
     setFolded(previous => {
-      if (!previous.has(chat.cwd)) return previous;
+      if (!previous.has(ownerCwd)) return previous;
       const next = new Set(previous);
-      next.delete(chat.cwd);
+      next.delete(ownerCwd);
       return next;
     });
   }, [active]);

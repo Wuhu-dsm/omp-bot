@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
+import { firstMessage } from './shortcuts.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-tool-scroll-'));
 const workspace = join(root, '月面预览');
@@ -53,7 +54,7 @@ try {
   await send(page, '核对月面预览的贴图和主题文件，列出所有预览帧。');
   await settled(page, finished);
   const stream = page.locator('.stream-scroll');
-  await stream.press('Control+Home');
+  await stream.press(firstMessage);
   await page.locator('.stream-duration').click();
   await page.locator('.mixed-title').click();
   const list = page.locator('.mixed-list.is-full');

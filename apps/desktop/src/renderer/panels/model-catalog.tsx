@@ -3,6 +3,7 @@ import type { ProviderApi, ProviderCatalog, ProviderDetail, ProviderScope } from
 import { ArrowLeft, RefreshCw, Shield } from 'lucide-react';
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
+import { LoadingState } from '../components/ui';
 import { ProviderAvatar } from './provider-avatar';
 import { ProviderSearch } from './provider-details';
 import { useProviderDetails } from './provider-directory';
@@ -145,7 +146,9 @@ export function ModelCatalog({ api, scope, directory, navigation, busy }: {
         {matches.sections.map(({ id, item, state, models, filtered }) => <section className="model-catalog-section" key={id} data-provider-models={id}>
           <div className="model-catalog-heading">
             <ProviderAvatar icon={item.icon} name={item.name} /><h3 title={`${item.name} · ${id}`}>{item.name}</h3>
-            <span className="provider-tag" data-provider-state={state ?? 'loading'}>{state ? states[state] : '正在读取…'}</span>
+            <span className="provider-tag" data-provider-state={state ?? 'loading'}>
+              {state ? states[state] : <LoadingState variant="compact" label="正在读取…" />}
+            </span>
           </div>
           {models?.length ? <ul className="provider-rows provider-box" aria-label={`${item.name}模型`}>
             {models.map(model => {
@@ -158,8 +161,9 @@ export function ModelCatalog({ api, scope, directory, navigation, busy }: {
             })}
           </ul> : filtered && <p className="provider-note">没有匹配的模型。</p>}
         </section>)}
-        {!matches.sections.length && <p className="provider-read-status" role="status">{matches.reading || directory.reading || busy
-          ? '正在读取模型目录…' : catalog ? '没有匹配的模型。' : '无法读取模型目录。'}</p>}
+        {!matches.sections.length && (matches.reading || directory.reading || busy
+          ? <LoadingState variant="panel" className="provider-read-status" label="正在读取模型目录…" />
+          : <p className="provider-read-status" role="status">{catalog ? '没有匹配的模型。' : '无法读取模型目录。'}</p>)}
       </>}
     </div>
   </section>;

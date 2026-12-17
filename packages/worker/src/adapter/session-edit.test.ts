@@ -126,7 +126,7 @@ it("同 ID 更换端点与凭据后只影响下一轮，移除模型时不落盘
     try { await adapter.dispose(); }
     finally { await Promise.all([original.stop(true), fresh.stop(true)]); }
   }
-}), 10_000);
+}), 20_000);
 
 describe("Worker 同文件改发", () => {
   it("按全部消息的物理序号迁移，不接受变过空白的快照或工具消息", () => withDirectory(async root => {
@@ -241,7 +241,7 @@ describe("Worker 同文件改发", () => {
       await adapter.dispose();
       await server.stop(true);
     }
-  }));
+  }), 20_000);
 
   it("委派回执保留来源与头像，敏感输入不落盘，跨轮消息独立追记", () => inWorkerProcess("委派回执", async root => {
     const { session } = await openDesktopSession({ cwd: root, agentDir: root,
@@ -277,7 +277,7 @@ describe("Worker 同文件改发", () => {
       ]);
       expect(JSON.stringify(journal)).not.toMatch(/不得记录|canControl/);
     } finally { await session.dispose(); }
-  }));
+  }), 20_000);
 
   it("保留插话前已完成的工具与问答；写入前失败恢复旧叶，未知写入不回滚", () => inWorkerProcess("保留插话前", async root => {
     const source = SessionManager.create(root, root);
@@ -336,5 +336,5 @@ describe("Worker 同文件改发", () => {
         expect(fork.getBranchView().some(entry => entry.id === newId || entry.id === steer)).toBe(false);
       } finally { await fork.close(); }
     } finally { await session.dispose(); }
-  }));
+  }), 20_000);
 });

@@ -95,14 +95,15 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
     useWorkbench.getState().cancelEdit();
   }
 
-  const copy = <CopyButton label="复制消息" text={() => text} kind="user" />;
+  const displayText = text.replace(/(?:\r?\n[ \t]*)+$/u, '');
+  const copy = <CopyButton label="复制消息" text={() => displayText} kind="user" />;
   return <div ref={root} className="user-message" data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
     {editing ? <MessageEditor draft={draft} ready={ready} submitting={submitting} field={field} copy={copy} cancel={cancel} /> : <>
       {blockIndex !== undefined && <div className="stream-steer-receipt" role="status">
-        <Check size={14} aria-hidden="true" />插话已送达
+        <Check size={12} strokeWidth={2.25} aria-hidden="true" />插话已送达
       </div>}
-      <div className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}><MagicText text={text} /></div>
+      <div className={`user-bubble stream-user${blockIndex === undefined ? '' : ' stream-steer'}`}><MagicText text={displayText} /></div>
       <div className="user-message-actions">
         {copy}
         {editable && <Tooltip text="编辑消息">

@@ -102,8 +102,9 @@ it('通过冷重开保留同一 SDK 会话、历史和 local:// 附件，移走�
 });
 
 it.skipIf(process.platform !== 'win32')('Windows 跨 180 字符路径阈值双向迁移工作树后 local:// 附件仍可读', async () => {
-  // 在当前盘根目录创建短目录确保短工作树 < 180 字符、长工作树 >= 180 字符。
-  const shortRoot = await realpath(await mkdtemp(join(root.slice(0, 3), 'ow-')));
+  // 优先在临时目录创建短目录（避免非提权环境下写盘根目录报 EPERM），路径过长时再回退盘根目录。
+  const shortParent = tmpdir().length <= 42 ? tmpdir() : root.slice(0, 3);
+  const shortRoot = await realpath(await mkdtemp(join(shortParent, 'ow-')));
   try {
     const shortAgent = join(shortRoot, 'a');
     setAgentDir(shortAgent);

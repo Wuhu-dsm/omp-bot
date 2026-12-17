@@ -82,6 +82,8 @@ export function bindBranchActions({ client, get, set, catalogs, project, blank }
         });
         const branch: Chat = {
           ...project(source.cwd),
+          name: source.name,
+          ...(source.projectCwd && { projectCwd: source.projectCwd }),
           id: cloned.sessionPath,
           path: cloned.sessionPath,
           turns: cut.turns,
@@ -117,6 +119,8 @@ export function bindBranchActions({ client, get, set, catalogs, project, blank }
     const id = crypto.randomUUID();
     const branch: Chat = {
       ...project(source.cwd),
+      name: source.name,
+      ...(source.projectCwd && { projectCwd: source.projectCwd }),
       id,
       turns: cut.turns,
       source: source.id,

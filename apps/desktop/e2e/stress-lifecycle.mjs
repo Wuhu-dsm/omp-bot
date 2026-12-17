@@ -49,7 +49,7 @@ async function overlap(win, driver, report) {
     assert.ok(a?.isStreaming && b?.isStreaming && a.pid !== b.pid, '两条请求没有在独立 Worker 内同时流式运行');
     const switchMs = await driver.open(first);
     assert.equal(await input.inputValue(), draft);
-    await input.press('Control+a');
+    await input.press('ControlOrMeta+a');
     await page.locator('#chatInput:focus').waitFor();
     await shot('concurrent', true);
 

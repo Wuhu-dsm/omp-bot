@@ -80,7 +80,19 @@ async function sample(label) {
     assert.deepEqual(workers.map(p => `${p.tabId}:${p.pid}`).sort(), expected, '资源样本会话归属错误');
     assert.ok(processes.some(p => p.pid === mainPid && p.group === 'workbench'),
       `资源样本缺少 Electron 主进程 ${mainPid}：${JSON.stringify(processes)}`);
+    if (process.platform === 'darwin') {
+      if (attempt < 2 && (!processes.some(p => p.pid === mainPid && p.bytes > 0) || !workers.every(p => p.bytes > 0))) {
+        await delay(300);
+        continue;
+      }
+      assert.ok(processes.some(p => p.pid === mainPid && p.bytes > 0), '缺少主进程物理内存足迹');
+      assert.ok(workers.every(p => p.bytes > 0), '缺少活跃内核物理内存足迹');
+    }
     if (process.platform === 'win32' && workers.length) {
+      if (attempt < 2 && !workers.some(p => p.bytes > 0)) {
+        await delay(300);
+        continue;
+      }
       assert.ok(workers.some(p => p.bytes > 0), 'Windows 样本未采得任何 Worker 专用工作集');
     }
     for (const p of processes) if (p.group !== 'worker') electronPids.add(p.pid);

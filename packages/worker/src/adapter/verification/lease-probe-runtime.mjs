@@ -1,13 +1,26 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const bun = process.execPath.replaceAll('\\', '/');
-const tmp = 'D:/tmp';
 const host = '127.0.0.1';
+
+/** 为租约探针创建位于系统临时目录下的真实隔离目录，兼容 Windows 与 macOS。 */
+export async function createLeaseProbeRoot() {
+  const base = tmpdir();
+  await mkdir(base, { recursive: true });
+  return mkdtemp(path.join(await realpath(base), 'omp-lease-probe-'));
+}
+
+/** 校验租约探针根目录为临时目录直属的随机隔离目录，避免误触真实工作区。 */
+export function assertLeaseProbeRoot(root) {
+  assert.ok(typeof root === 'string' && path.isAbsolute(root), '隔离根目录必须是绝对路径');
+  assert.match(path.basename(root), /^omp-lease-probe-[A-Za-z0-9_-]+$/);
+}
 const entry = fileURLToPath(new URL('./lease-daemon-probe.mjs', import.meta.url));
 export const readyLog = '^LEASE_PROBE_READY$';
 export const graceMs = 15_000;
@@ -140,7 +153,7 @@ function scan(socket, visit) {
 
 export function assertIsolated() {
   const root = process.env.OMP_LEASE_PROBE_ROOT;
-  assert.match(root ?? '', /^D:[/\\]tmp[/\\]omp-lease-probe-[A-Za-z0-9]+$/i);
+  assertLeaseProbeRoot(root);
   assert.equal(process.env.OMP_DAEMON_DIR, path.join(root, 'daemon'));
   assert.equal(process.env.PI_CODING_AGENT_DIR, path.join(root, 'agent'));
   assert.equal(process.env.HOME, path.join(root, 'home'));
@@ -149,9 +162,10 @@ export function assertIsolated() {
 
 export async function setup(runtime, trace) {
   assert.equal(Bun.version, '1.4.5');
-  assert.equal(process.platform, 'win32');
-  assert.equal(process.arch, 'x64');
+  assert.ok(['win32-x64', 'darwin-arm64', 'darwin-x64'].includes(`${process.platform}-${process.arch}`));
   const root = runtime.root;
+  assertLeaseProbeRoot(root);
+  const tmp = path.dirname(root);
   const home = path.join(root, 'home');
   const agentDir = path.join(root, 'agent');
   runtime.projects = [path.join(root, 'work-a'), path.join(root, 'work-b')];

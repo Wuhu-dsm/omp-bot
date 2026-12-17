@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { writeClipboardText } from '../components/markdown/copy';
 import { DropdownMenu, HoverCard, message } from '../components/ui';
 import type { Chat } from '../model';
+import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
 import { DeleteSessionDialog } from './delete-session-dialog';
 
@@ -39,10 +40,10 @@ function SessionIcon({ children, size = 14 }: {
   return <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>;
 }
 
-function lamp(hasRequests: boolean, blocked: Chat['blocked'], tabStatus?: string) {
+function lamp(hasRequests: boolean, blocked: Chat['blocked'], tabStatus?: string, running?: boolean, tabStreaming?: boolean) {
   if (hasRequests || blocked === 'unknown') return ['attention', '等待处理'] as const;
-  if (tabStatus === 'ready') return ['active', '运行中（独立进程）'] as const;
-  if (tabStatus === 'starting') return ['active', '正在启动'] as const;
+  if (tabStatus === 'ready' || tabStreaming) return ['active', '运行中（独立进程）'] as const;
+  if (tabStatus === 'starting' || running) return ['active', '正在启动'] as const;
   if (blocked || tabStatus === 'crashed') return ['idle', '内核已断连'] as const;
   return ['idle', '冷态休眠（0 进程）'] as const;
 }
@@ -102,14 +103,18 @@ export const SessionRow = memo(function SessionRow({ id, now, interactive, menuO
 
   if (!rowData) return null;
   const { title, name, pinned, unread, updated, path, tabStatus, tabStreaming, running, hasRequests, blocked, active } = rowData;
-  const [kind, status] = lamp(hasRequests, blocked, tabStatus);
+  const awaitingConfirmation = hasRequests || blocked === 'unknown';
+  const sessionRunning = (running || tabStreaming) && !awaitingConfirmation;
+  const [kind, status] = lamp(hasRequests, blocked, tabStatus, running, tabStreaming);
   const hoverOpen = interactive && hovered && !hasMenu && !editing;
   const canSleep = tabStatus === 'ready' && !tabStreaming && !running && !hasRequests && !blocked;
 
   return <><HoverCard.Root open={hoverOpen} openDelay={0} closeDelay={0} onOpenChange={open => setHovered(open && interactive && !hasMenu && !editing)}>
     <HoverCard.Trigger asChild>
       <div ref={row} className={`m2-session-row${pinned ? ' is-pinned' : ''}${active ? ' active' : ''}${hoverOpen ? ' is-hovered' : ''}${menuOpen ? ' menu-open' : ''}`}
-        data-session-row={id} data-session-editing={editing ? '' : undefined} role={editing ? undefined : 'button'} tabIndex={editing ? -1 : 0} aria-current={active || undefined}
+        data-session-row={id} data-session-editing={editing ? '' : undefined}
+        data-session-running={sessionRunning ? 'true' : undefined}
+        role={editing ? undefined : 'button'} tabIndex={editing ? -1 : 0} aria-current={active || undefined}
         data-unread={unread ? '' : undefined} aria-label={unread && !editing ? `${title}，有未读消息，${status}` : undefined}
         onClick={() => { if (!editing) go(id, false); }}
         onKeyDown={event => {
@@ -163,7 +168,7 @@ export const SessionRow = memo(function SessionRow({ id, now, interactive, menuO
                 selected.current = 'pin';
                 manage(id, 'pin');
               }}>
-                <SessionIcon><path d="M5.5 2.5h5l-.8 3.6 2.1 2.2H4.2l2.1-2.2-.8-3.6ZM8 8.3v5.2" /></SessionIcon><span>{pinned ? '取消置顶' : '置顶此会话'}</span><span className="m2-menu-kbd">Alt+Shift+P</span>
+                <SessionIcon><path d="M5.5 2.5h5l-.8 3.6 2.1 2.2H4.2l2.1-2.2-.8-3.6ZM8 8.3v5.2" /></SessionIcon><span>{pinned ? '取消置顶' : '置顶此会话'}</span><span className="m2-menu-kbd">{isMac ? '⌥⇧P' : 'Alt+Shift+P'}</span>
               </DropdownMenu.Item>
               <DropdownMenu.Item className="m2-menu-item" data-act="fork" onSelect={() => {
                 selected.current = 'fork';

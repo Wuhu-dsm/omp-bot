@@ -106,7 +106,7 @@ export function AttachmentRail(props: RailProps) {
 
   return <div className="cp-files cp-attach-strip" data-input-attachments>
     <button ref={back} type="button" hidden={!(directions & 1)} className="cp-attach-page cp-attach-prev"
-      aria-label="上一页附件" onClick={() => page('back')}><ChevronLeft size={17} aria-hidden="true" /></button>
+      aria-label="上一页附件" onClick={() => page('back')}><ChevronLeft size={15} aria-hidden="true" /></button>
     <div className="cp-attach-scroll" data-input-attachment-scroll ref={viewport} tabIndex={0} role="region" aria-label="待发送附件"
       onScroll={sync} onKeyDown={navigate} onCopy={copy}>
       <div className="cp-attach-track" role="list" ref={track}>
@@ -116,12 +116,12 @@ export function AttachmentRail(props: RailProps) {
           {asset.kind === 'paste' ? <PasteCard asset={asset} {...props} /> : <FileCard file={asset} open={props.open} image={props.image} />}
           <button className="cp-attach-remove" type="button" data-remove={index}
             aria-label={asset.kind === 'paste' ? '移除折叠文本' : `移除 ${asset.name}`}
-            onClick={() => props.remove(asset.id)}><X size={13} aria-hidden="true" /></button>
+            onClick={() => props.remove(asset.id)}><X size={10} strokeWidth={2.25} aria-hidden="true" /></button>
         </div>)}
       </div>
     </div>
     <button ref={next} type="button" hidden={!(directions & 2)} className="cp-attach-page cp-attach-next"
-      aria-label="下一页附件" onClick={() => page('next')}><ChevronRight size={17} aria-hidden="true" /></button>
+      aria-label="下一页附件" onClick={() => page('next')}><ChevronRight size={15} aria-hidden="true" /></button>
   </div>;
 }
 
@@ -153,7 +153,7 @@ function FileCard({ file, open, image }: {
   const info = file.kind === 'file' ? fileTypes.find(type => type.pattern.test(file.name)) ?? generic : media[file.kind];
   const src = file.thumbnail ?? preview;
   const bits = file.kind === 'image' && src ? <img src={src} alt="" draggable={false} /> : <>
-    <span className="cp-attach-glyph" data-tone={info.tone}><info.icon size={19} aria-hidden="true" /></span>
+    <span className="cp-attach-glyph" data-tone={info.tone}><info.icon size={15} aria-hidden="true" /></span>
     {file.kind !== 'image' && <CardLabel name={file.name} label={info.label} />}
   </>;
   const title = file.displayPath ?? file.name;
@@ -171,7 +171,7 @@ function PasteCard({ asset, menu, showMenu, configure, restore }: RailProps & {
   return <DropdownMenu.Root open={menu === asset.id} onOpenChange={open => showMenu(open ? asset.id : undefined)}>
     <DropdownMenu.Trigger asChild>
       <button type="button" className="cp-attach-item" aria-label="粘贴文本，选择处理方式">
-        <span className="cp-attach-glyph" data-tone="violet"><FileText size={19} aria-hidden="true" /></span>
+        <span className="cp-attach-glyph" data-tone="violet"><FileText size={15} aria-hidden="true" /></span>
         <CardLabel name="粘贴文本" label={asset.mode === 'inline' ? '已折叠' : modes[asset.mode]} />
       </button>
     </DropdownMenu.Trigger>

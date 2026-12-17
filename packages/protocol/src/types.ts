@@ -97,7 +97,7 @@ export interface HelloAckBody {
 export type WorkerCommandName =
   | "ping"
   | "providers.catalog" | "providers.detail" | "providers.refresh" | "providers.usage"
-  | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout"
+  | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout" | "providers.prefer"
   | "session.invalidate_models"
   | "session.init" | "session.set_computer"
   | "session.prompt" | "session.abort" | "session.get_state"

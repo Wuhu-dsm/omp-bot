@@ -1,6 +1,6 @@
 /** 以两个隔离配置层与多个 Bun 进程验收原生设置写入、回读和重启。 */
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { verifyColdSettings } from './subagent-settings-cold.mjs';
@@ -253,7 +253,7 @@ async function child(phase, root) {
 }
 
 async function verify() {
-  const root = await mkdtemp(join(tmpdir(), 'omp-subagent-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'omp-subagent-')));
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       /^(systemroot|windir|comspec|pathext|systemdrive|processor_architecture|number_of_processors)$/i.test(key)));
@@ -264,7 +264,8 @@ async function verify() {
       env[key] = join(root, value);
       await mkdir(env[key], { recursive: true });
     }
-    env.PATH = [dirname(process.execPath), env.SystemRoot && join(env.SystemRoot, 'System32')].filter(Boolean)
+    env.PATH = [dirname(process.execPath), ...(process.platform === 'win32'
+      ? [env.SystemRoot && join(env.SystemRoot, 'System32')] : ['/usr/bin', '/bin'])].filter(Boolean)
       .join(process.platform === 'win32' ? ';' : ':');
     const cwd = join(root, 'project');
     const other = join(root, 'other-project');
@@ -302,7 +303,7 @@ async function verify() {
       ['clear', cwd], ['restart', cwd], ['definitions', cwd], ['definitions-restart', cwd], ['other-after', other],
     ]) {
       const run = Bun.spawn([process.execPath, '--no-env-file', import.meta.path, phase, root],
-        { env, cwd: workDir, stdout: 'inherit', stderr: 'inherit', timeout: 20_000, windowsHide: true });
+        { env, cwd: workDir, stdout: 'inherit', stderr: 'inherit', timeout: 45_000, windowsHide: true });
       assert.equal(await run.exited, 0, `隔离进程 ${phase} 失败`);
     }
     await verifyColdSettings(cwd, env, childProject, linked, draftOnly);

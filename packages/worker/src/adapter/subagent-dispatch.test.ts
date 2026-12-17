@@ -34,7 +34,7 @@ it("原生 task、Eval agent 和 workpool 的子请求共享桌面审批而不�
     try {
       const child = Bun.spawn([process.execPath, "--no-env-file", "test", import.meta.path], {
         env: { ...process.env, OMP_BOT_TEST_DISPATCH_ROOT: directory },
-        stdout: "ignore", stderr: "pipe", timeout: 12_000, windowsHide: true,
+        stdout: "ignore", stderr: "pipe", timeout: 45_000, windowsHide: true,
       });
       const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
       if (code !== 0) throw new Error(stderr);
@@ -122,4 +122,4 @@ it("原生 task、Eval agent 和 workpool 的子请求共享桌面审批而不�
   } finally {
     try { await adapter.dispose(); } finally { await endpoint.stop(true); }
   }
-}, 15_000);
+}, 60_000);

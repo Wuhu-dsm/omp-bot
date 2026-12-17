@@ -3,7 +3,7 @@ import type { EventBody, SubagentEvent } from '@omp-bot/protocol';
 import type { Turn } from '../model';
 import { segments } from '../stream/groups';
 import { historyTurns, reduceEvents } from './reduce';
-import { agentKey, collaboration, controlTarget, descendants, requestFor } from '../subagents/model';
+import { agentIntent, agentKey, collaboration, controlTarget, descendants, requestFor } from '../subagents/model';
 import { dropRequest, originatingTurn } from './subagents';
 
 const empty: Turn = { id: 'view-turn', started: 100, user: '核对文档', blocks: [] };
@@ -179,4 +179,44 @@ test('迟到阶段消息保留主流位置，却不切断后续相邻的主工�
   expect(parts.map(part => part.kind === 'group' ? part.tools.map(tool => tool.name) : part.block.kind)).toEqual([
     'subagent-batch', ['bash', 'write'], 'subagent-event',
   ]);
+});
+
+test('agentIntent 活跃时取最新工具或流式工具意图，结束或缺失时回退任务首行标题', () => {
+  const activeTurn = reduceEvents(empty, [
+    fact('s1', 'start', { text: '## 第 1 步\n核查协议定义\n详细说明第二行' }),
+    fact('t1', 'tool', { toolName: 'read', text: '读取协议文件' }),
+  ], 120);
+  const activeAgent = collaboration([activeTurn]).agents.get(agentKey('worker-turn', 'agent-a'))!;
+  expect(agentIntent(activeAgent)).toBe('读取协议文件');
+
+  const streamToolTurn = reduceEvents(empty, [
+    fact('s1', 'start', { text: '# 审查任务\n细节' }),
+    fact('st1', 'stream', { stream: { type: 'tool_start', toolCallId: 'c1', toolName: 'bash', intent: '运行回归测试' } }),
+  ], 120);
+  const streamAgent = collaboration([streamToolTurn]).agents.get(agentKey('worker-turn', 'agent-a'))!;
+  expect(agentIntent(streamAgent)).toBe('运行回归测试');
+
+  const emptyToolTurn = reduceEvents(empty, [
+    fact('s1', 'start', { text: '## 第 1 步\n核查协议定义\n详细说明第二行' }),
+    fact('t1', 'tool', { toolName: 'read', text: '旧意图' }),
+    fact('t2', 'tool', { toolName: 'bash' }),
+  ], 120);
+  expect(agentIntent(collaboration([emptyToolTurn]).agents.get(agentKey('worker-turn', 'agent-a'))!)).toBe('核查协议定义');
+
+  const settledTurn = reduceEvents(activeTurn, [fact('f1', 'finish', { status: 'done', text: '最终输出', at: 150 })], 150);
+  expect(agentIntent(collaboration([settledTurn]).agents.get(agentKey('worker-turn', 'agent-a'))!)).toBe('核查协议定义');
+
+  const blankTurn = reduceEvents(empty, [fact('s1', 'start')], 120);
+  expect(agentIntent(collaboration([blankTurn]).agents.get(agentKey('worker-turn', 'agent-a'))!)).toBeUndefined();
+});
+
+test('applySubagent 接收运行中的流式事件并在终态后拒绝迟到的流式增量', () => {
+  const turn = reduceEvents(empty, [
+    fact('s1', 'start', { text: '分析代码' }),
+    fact('st1', 'stream', { stream: { type: 'tool_start', toolCallId: 'c1', toolName: 'read', payload: { path: 'a.ts' } } }),
+    fact('f1', 'finish', { status: 'done', text: '完成', at: 200 }),
+    fact('late-st', 'stream', { stream: { type: 'message_delta', role: 'assistant', deltaKind: 'text', delta: '迟到' } }),
+  ], 210);
+  const agent = collaboration([turn]).agents.get(agentKey('worker-turn', 'agent-a'))!;
+  expect(agent.events.filter(e => e.kind === 'stream').map(e => e.id)).toEqual(['st1']);
 });

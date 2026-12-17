@@ -1,5 +1,6 @@
 /** 用 SDK 的结算和原始消息独立核准窗口图与模型请求用时，不记录预览正文。 */
 import assert from 'node:assert/strict';
+import { lastMessage } from './shortcuts.mjs';
 
 const order = ['system-prompt', 'instruction-files', 'skills', 'built-in-tools', 'custom-tools',
   'user-messages', 'assistant-messages', 'assistant-thinking', 'tool-calls', 'tool-output'];
@@ -116,7 +117,7 @@ export async function narrowUsage({ app, page, shot }) {
   const size = await page.evaluate(() => [innerWidth, innerHeight]);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(420, 800));
   await page.waitForFunction(() => innerWidth === 420);
-  await page.locator('.stream-scroll').press('Control+End');
+  await page.locator('.stream-scroll').press(lastMessage);
   await page.waitForFunction(() => {
     const footer = document.querySelector('.stream-turn[data-latest] .stream-footer');
     return footer && footer.getBoundingClientRect().bottom <= footer.closest('.stream-scroll').getBoundingClientRect().bottom;

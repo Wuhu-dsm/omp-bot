@@ -1607,5 +1607,16 @@
         }
       ]
     }
+  },
+  "platformOverrides": {
+    "darwin": {
+      "wire": {
+        "declarations": {
+          "bash": {
+            "descriptionSha256": "4d0136379f9720dd6dd7743ee80d8c4fb1f98fb02cd86968b99378cd8df8dcf3"
+          }
+        }
+      }
+    }
   }
 }

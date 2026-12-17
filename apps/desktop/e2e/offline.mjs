@@ -4,133 +4,25 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { send, settled, assertFlow } from './desktop.mjs';
 import { checkReply, checkSettled } from './chat-motion.mjs';
+import { appearance } from './offline-appearance.mjs';
+import { mac, primaryName } from './shortcuts.mjs';
 
 const ask = { tool: 'ask', args: { html: '<form><fieldset><legend>选择项目语言</legend><label><input type="radio" name="language" value="ts">TypeScript</label><label><input type="radio" name="language" value="js">JavaScript</label></fieldset><fieldset><legend>选择回归范围</legend><label><input type="checkbox" name="scope" value="unit">单元测试</label><label><input type="checkbox" name="scope" value="ui">界面检查</label></fieldset></form>' } };
-
-async function appearance({ page, shot, app }, workspace) {
-  const $ = selector => page.locator(selector);
-  await page.waitForFunction(() => window.OmpParticles && document.querySelector('#piHeroCanvas').width > 0);
-  await shot('welcome-dark');
-  assert.deepEqual(await page.evaluate(() => ['#titlebar', '#sidebar', '#statusBar', '.cp-send'].map((s, i) => {
-    const rect = document.querySelector(s).getBoundingClientRect();
-    return i === 1 ? rect.width : rect.height;
-  })), [38, 268, 26, 32]);
-  assert.equal(await $('#branchTrigger').count(), 0);
-  await $('#projectTrigger').click();
-  await page.getByText('不选项目', { exact: true }).click();
-  assert.equal(await $('#branchTrigger').count(), 0);
-  await $('#projectTrigger').click();
-  await $('#projectSearch').fill('验收项目');
-  await $('.cp-list').getByText('验收项目', { exact: true }).click();
-  await $('#modelTrigger').click();
-  assert.deepEqual(await $('.cp-stops button').allInnerTexts(), ['低', '高', '最大']);
-  assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '高');
-  assert.equal(await $('[data-mode=off], [data-speed]').count(), 0);
-  await $('[data-mode=auto]').click();
-  assert.equal(await $('#modelTrigger .cp-detail').innerText(), '自动');
-  await $('[data-mode=manual]').click();
-  await $('#effortSlider').press('Home');
-  const edge = async side => {
-    const offset = await $('.cp-track').evaluate(async (el, side) => {
-      await Promise.all(el.querySelector('.cp-knob').getAnimations().map(animation => animation.finished));
-      const track = el.getBoundingClientRect();
-      const knob = el.querySelector('.cp-knob').getBoundingClientRect();
-      return Math.abs(knob.left + knob.width / 2 - track[side]) - track.height / 2;
-    }, side);
-    assert.ok(Math.abs(offset) < 1, `滑块端点偏移 ${offset}px`);
-  };
-  await edge('left');
-  const track = await $('.cp-track').boundingBox();
-  await page.mouse.move(track.x + 12, track.y + 12);
-  await page.mouse.down();
-  await page.mouse.move(track.x + track.width - 12, track.y + 12, { steps: 6 });
-  await page.mouse.up();
-  await $('.cp-track.has-flow').waitFor();
-  await edge('right');
-  await $('#resetEffort').click();
-  await page.keyboard.press('Escape');
-  await $('#welcomeInput').fill('保留草稿');
-  await $('#welcomeInput').dispatchEvent('keydown', { key: 'Enter', isComposing: true });
-  assert.equal(await $('#welcomeInput').inputValue(), '保留草稿');
-  await $('#attachmentInput').setInputFiles([join(workspace, 'probe.txt'), join(workspace, 'second.txt')]);
-  await $('.cp-files [data-remove]').first().click();
-  assert.equal(await $('.cp-files [data-remove]').count(), 1);
-  await $('.cp-files [data-remove]').click();
-  await $('#themeToggleBtn').click();
-  await $('#modelTrigger').click();
-  await $('#effortSlider').press('End');
-  await $('.cp-track.has-flow').waitFor();
-  await edge('right');
-  await shot('model-light');
-  await $('#currentModel').click();
-  await $('#modelSearch').fill('offline-fast');
-  await $('#provider-1').click();
-  assert.equal(await $('#modelSearch').inputValue(), 'offline-fast');
-  await $('#modelList [data-model="offline-fast"]').click();
-  assert.equal(await $('.cp-level, .cp-no-effort, #modelTrigger .cp-detail').count(), 0);
-  await $('#currentModel').click();
-  await $('#modelList [data-model="gpt-5.4"]').click();
-  // 中转支持快速但没有极速通道；不能把回落别名作为第四个速度。
-  assert.deepEqual(await $('[data-speed]').allInnerTexts(), ['标准', '慢速', '快速']);
-  await $('[data-mode=off]').click();
-  assert.equal(await $('#effortSlider').count(), 0);
-  await $('[data-speed=fast]').click();
-  assert.equal(await $('#modelTrigger .cp-detail').innerText(), '关闭 · 快速');
-  await $('#currentModel').click();
-  await $('#modelList [data-model="offline-chat"]').click();
-  assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '最大');
-  await $('#effortSlider').press('Home');
-  await $('.cp-track:not(.has-flow)').waitFor();
-  await edge('left');
-  await $('#resetEffort').click();
-  assert.equal(await $('#effortSlider').getAttribute('aria-valuetext'), '高');
-  await $('#effortSlider').press('End');
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+,');
-  await $('#overlay[open] input[name=sendKey]').first().waitFor({ state: 'attached' });
-  await shot('settings-light');
-  await $('#overlay input[name=sendKey][value=ctrl_enter]').press('Space');
-  await page.keyboard.press('Escape');
-  assert.match(await $('#sbSendModeText').innerText(), /Ctrl\+Enter/);
-  assert.equal(await $('#welcomeInput').inputValue(), '保留草稿');
-  await $('#welcomeInput').press('Enter');
-  assert.ok((await $('#welcomeInput').inputValue()).includes('\n'));
-  await $('#themeToggleBtn').click();
-  await page.keyboard.press('Control+,');
-  await $('#overlay[open] input[name=sendKey]:checked').waitFor({ state: 'attached' });
-  await shot('settings-dark');
-  await page.keyboard.press('Escape');
-  await $('#workerPoolBtn').click();
-  await $('#resource-view').waitFor();
-  await $('#resource-view details[data-group=desktop] summary').filter({ hasText: '工作台' }).waitFor();
-  assert.equal(await $('#resource-view details[data-group=worker]').count(), 0);
-  // 首屏的 PID 列表可能早于系统工作集计数器，等本次打开触发的异步采样完成。
-  await $('.pool-usage strong').filter({ hasText: /^\d+(?:\.\d+)? (MB|GB)$/ }).waitFor();
-  const pids = await $('.pool-process .pool-pid').allTextContents();
-  assert.equal(new Set(pids).size, pids.length);
-  const mainPid = await app.evaluate(() => process.pid);
-  assert.equal(await $('.pool-process').filter({ hasText: '主进程' }).locator('.pool-pid').textContent(), String(mainPid));
-  assert.match(await $('#workerPoolBtn b').innerText(), /^\d+\.\d%$/);
-  await shot('resources-dark');
-  await page.keyboard.press('Escape');
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(850, 590));
-  await $('#m2Shell.sidebar-collapsed').waitFor();
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await shot('narrow');
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1392, 900));
-  await $('#m2Shell:not(.sidebar-collapsed)').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.ompDesktop.host.listTabs()), []);
-}
 
 /** 两种主题下实际打开系统浮层，不改写页面和剪贴板。 */
 async function overlays({ page, shot }, theme) {
   await page.locator('#searchBtn').hover();
-  await page.locator('.desktop-tip').filter({ hasText: '全局搜索会话' }).waitFor();
+  const tip = page.locator('.desktop-tip').filter({ hasText: '全局搜索会话' });
+  assert.equal(await tip.locator('kbd').innerText(), primaryName('K'));
   await shot(`tooltip-${theme}`);
   const row = page.locator('[data-session-row][aria-current=true]');
   await row.hover();
   await row.locator('[data-session-more]').click();
-  await page.locator('[data-session-menu] [data-act=sleep]').waitFor();
+  const menu = page.locator('[data-session-menu]');
+  await menu.locator('[data-act=sleep]').waitFor();
+  const pin = menu.locator('[data-act=pin]');
+  assert.equal(await pin.getAttribute('aria-keyshortcuts'), 'Alt+Shift+P');
+  assert.equal(await pin.locator('.m2-menu-kbd').innerText(), mac ? '⌥⇧P' : 'Alt+Shift+P');
   await shot(`menu-${theme}`);
   await page.keyboard.press('Escape');
   await page.locator('[data-session-menu]').waitFor({ state: 'hidden' });
@@ -147,7 +39,7 @@ export async function offline(win, provider, workspace) {
   provider.titleQueue.push({ parts: [`<title>${title}</title>`] });
   const parts = ['中文检索命中。\n\n', '```ts\n', 'const answer = 42;\n', '```\n\n', '![外部图片](https://example.invalid/remote) <b>不执行</b>'];
   queue.push({ parts: ['开始核对。'], tool: 'read', args: { path: 'probe.txt' } }, { parts });
-  await send(page, '离线检查读取', 'Control+Enter');
+  await send(page, '离线检查读取', 'ControlOrMeta+Enter');
   await settled(page, '中文检索命中');
   await page.getByText(title, { exact: true }).and($('.m2-session-title')).waitFor();
   assert.ok(JSON.stringify(calls[1].messages).includes('离线随机量'));
@@ -167,12 +59,13 @@ export async function offline(win, provider, workspace) {
   await overlays(win, 'dark');
   await $('#themeToggleBtn').click();
   await overlays(win, 'light');
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   await $('.search-input').fill('中文检索');
   await $('.search-row mark').first().waitFor();
   await shot('search-light');
   await page.keyboard.press('Escape');
   await $('#themeToggleBtn').click();
+  // Mac 也要兼容原有的 Control 组合。
   await page.keyboard.press('Control+k');
   await $('.search-input').fill('中文检索');
   await $('.search-row mark').first().waitFor();
@@ -216,17 +109,11 @@ export async function offline(win, provider, workspace) {
   const answers = $('.stream-turn[data-latest] .stream-answers');
   await answers.getByText('2 个问题').waitFor();
   assert.deepEqual(await answers.locator('dd').allTextContents(), ['TypeScript', '界面检查']);
-  await answers.getByLabel('点赞').click();
-  assert.equal(await answers.getByLabel('点赞').getAttribute('aria-pressed'), 'true');
-  assert.equal(await $('.stream-turn[data-latest] [data-action=like]').getAttribute('aria-pressed'), 'false');
+  assert.equal(await answers.locator('.dk-receipt-actions').count(), 0, '问答卡片下方不应再渲染多余操作菜单栏');
+  assert.equal(await answers.getByLabel('点赞').count(), 0);
+  assert.equal(await answers.getByLabel('从问答处分支').count(), 0);
   await shot('answers');
-  await answers.getByLabel('从问答处分支').click();
-  await $('.stream-parent').waitFor();
-  assert.equal(await $('.stream-turn[data-latest] .stream-prose').count(), 0);
-  assert.equal(await answers.getByLabel('点赞').getAttribute('aria-pressed'), 'false');
-  await $('.stream-parent').click();
-  await settled(page, '已接收回归选择');
-  console.log('多题问答、独立评价与分支、待发修改与撤回通过');
+  console.log('多题问答（无多余操作栏）、待发修改与撤回通过');
 
   await $('#permissionTrigger').click();
   await $('.cp-menu-permissions [data-choice="always-ask-cached"]').click();
@@ -299,6 +186,8 @@ export async function offline(win, provider, workspace) {
   await $('.qa-commit').click();
   await settled(page, '已取消写入');
   assert.equal((await readFile(join(workspace, 'second.txt'), 'utf8')).trim(), '编辑已完成');
+  assert.equal(await $('.stream-turn[data-latest] .dk-result').count(), 0, '审批回执应在回合结束后默认折叠');
+  await $('.stream-turn[data-latest] .stream-duration').click();
   await $('.stream-turn[data-latest] .dk-result summary').filter({ hasText: '已拒绝' }).click();
   await $('.stream-turn[data-latest] .dk-result code').filter({ hasText: '不应写入' }).waitFor();
   assert.equal(await $('.stream-turn[data-latest] .tool-row').count(), 0);
@@ -323,6 +212,7 @@ export async function offline(win, provider, workspace) {
   await send(page, '追加的引导内容', 'button');
   await $('.stream-steer').filter({ hasText: '追加的引导内容' }).waitFor();
   await settled(page, '已处理插话');
+  await shot('steer');
   assert.match(JSON.stringify(calls.at(-1).messages), /追加的引导内容/);
 
   const background = Promise.withResolvers();
@@ -366,7 +256,7 @@ export async function offline(win, provider, workspace) {
   await $('[data-queue=resume]').click();
   await settled(page, '暂停后手动续发成功');
   assert.ok(JSON.stringify(calls.at(-1).messages).includes('请继续'));
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await $('#overlay input[name=mode][value=followUp]').press('Space');
   await page.keyboard.press('Escape');
   const finish = Promise.withResolvers();

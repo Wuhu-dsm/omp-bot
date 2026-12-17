@@ -13,6 +13,7 @@ import { contextSnapshot } from "./context-snapshot.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
 import { redactSdkText, textContent } from "./session-events.ts";
 import { agentSnapshot, type JobHistory } from "./job-history.ts";
+import { isDurableSubagentStream } from "./subagent-evidence.ts";
 import type { TurnDiffTracker } from "./turn-diff-tracker.ts";
 
 /** 只定位 SDK 明确允许链接的本机资源；缺失引用不能使本轮结算失败。 */
@@ -88,9 +89,12 @@ export class DesktopRecording {
       }
       case "subagent": {
         const fact = event.subagent;
-        if (fact && this.owns(fact.turnId)) this.activities.push({
-          after: this.after, at: fact.at, event: { type: "subagent", subagent: agentSnapshot(fact) },
-        });
+        if (fact && this.owns(fact.turnId)) {
+          if (fact.kind === "stream" && (!fact.stream || !isDurableSubagentStream(fact.stream))) break;
+          this.activities.push({
+            after: this.after, at: fact.at, event: { type: "subagent", subagent: agentSnapshot(fact) },
+          });
+        }
         break;
       }
       case "tool_start":

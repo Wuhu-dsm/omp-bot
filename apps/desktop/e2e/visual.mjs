@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
+import { assertScratch } from '../../../scripts/verification-platform.mjs';
 import { openWindow } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
 import { visualCases } from './visual-cases.mjs';
@@ -244,7 +245,8 @@ async function runner(win, server, output, report) {
 const outputBase = join(repo, 'out', 'm1-s1.1', 'visual');
 await mkdir(outputBase, { recursive: true });
 const output = await mkdtemp(join(outputBase, 'run-'));
-const root = await mkdtemp(join(tmpdir(), 'omp-visual-'));
+const parentRoot = process.env.OMP_BOT_E2E_VISUAL_ROOT;
+const root = parentRoot ? assertScratch(parentRoot, 'omp-visual-') : await mkdtemp(join(tmpdir(), 'omp-visual-'));
 const report = { cases: [], problems: [], passed: false };
 let server;
 let provider;
@@ -295,7 +297,7 @@ try {
       await server?.close();
       await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
     } finally {
-      await rm(root, { recursive: true, force: true, maxRetries: 3 });
+      if (!parentRoot) await rm(root, { recursive: true, force: true, maxRetries: 3 });
     }
   }
 }

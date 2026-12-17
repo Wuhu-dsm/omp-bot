@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InputAssets } from './input-assets';
 
 test('工作树交接仅移交本次草稿的附件，不把同批选择或已确认会话的权限外借', async () => {
-  const cwd = await mkdtemp(join(tmpdir(), 'input-worktree-'));
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'input-worktree-')));
   const target = join(cwd, '新目录');
   const assets = new InputAssets(async scope => scope.cwd, { temporaryRoot: cwd });
   try {
@@ -29,7 +29,7 @@ test('工作树交接仅移交本次草稿的附件，不把同批选择或已�
 });
 
 test('跨次粘贴的媒体累计超过 256 MiB 不发送，也不把未投递的草稿锁到该会话', async () => {
-  const cwd = await mkdtemp(join(tmpdir(), 'input-total-'));
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'input-total-')));
   const assets = new InputAssets(async scope => scope.cwd, { temporaryRoot: cwd });
   try {
     const [audio] = await assets.stage({ cwd }, [{ name: '语音.wav', mime: 'audio/wav', bytes: Buffer.alloc(1024 * 1024) }]);

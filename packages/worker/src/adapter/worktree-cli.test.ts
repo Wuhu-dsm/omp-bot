@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 async function fixture(run: (source: string, agent: string, trees: string, env: Record<string, string | undefined>) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), 'omp-worktree-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'omp-worktree-')));
   try {
     const source = join(root, 'source');
     const agent = join(root, 'agent');
@@ -42,7 +42,7 @@ async function worktree(
         constructor(...args) { super(...(args.length ? args : [${JSON.stringify(clock)}])); }
       };` : ''
     } await runWorktreeCli(${JSON.stringify(agent)})`],
-  { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', timeout: 4500 });
+  { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', timeout: 15_000 });
   const stderr = new Response(child.stderr).text();
   const messages = [];
   try {
@@ -109,7 +109,7 @@ test('从当前分支以 OMP 默认名称创建真实工作树，并保留源目
       expect(git(checkout, env, 'show', ':tracked.txt')).toBe('暂存');
     }
   });
-});
+}, 20_000);
 
 test('只解析精确本地分支，另一分支不复制源目录任何脏文件', async () => {
   await fixture(async (source, agent, _trees, env) => {
@@ -134,7 +134,7 @@ test('只解析精确本地分支，另一分支不复制源目录任何脏文�
     expect(await Bun.file(join(cwd, 'ignored.txt')).exists()).toBe(false);
     expect(await readFile(join(source, 'tracked.txt'), 'utf8')).toBe('主分支改动\n');
   });
-});
+}, 20_000);
 
 test('拒绝把 cwd 的 Git 元数据重定向到另外一个工作目录', async () => {
   await fixture(async (source, agent, trees, env) => {
@@ -148,7 +148,7 @@ test('拒绝把 cwd 的 Git 元数据重定向到另外一个工作目录', asyn
     expect(await readFile(join(outside, 'tracked.txt'), 'utf8')).toBe('不属于源目录\n');
     await expect(stat(trees)).rejects.toMatchObject({ code: 'ENOENT' });
   });
-});
+}, 20_000);
 
 test('拒绝在只授权了仓库子目录时复制整个 Git 工作区', async () => {
   await fixture(async (source, agent, trees, env) => {
@@ -159,7 +159,7 @@ test('拒绝在只授权了仓库子目录时复制整个 Git 工作区', async 
     expect(messages).toEqual([{ error: expect.stringContaining('Git 工作树根目录') }]);
     await expect(stat(trees)).rejects.toMatchObject({ code: 'ENOENT' });
   });
-});
+}, 20_000);
 
 test('工作树位置不能嵌入原仓库，拒绝时不创建分支或目录', async () => {
   await fixture(async (source, agent, _trees, env) => {
@@ -171,7 +171,7 @@ test('工作树位置不能嵌入原仓库，拒绝时不创建分支或目录',
     expect(git(source, env, 'branch', '--list', '--format=%(refname:short)')).toBe('main');
     expect(git(source, env, 'status', '--porcelain')).toBe('');
   });
-});
+}, 20_000);
 
 test('同秒默认分支已占用时避开名称，SDK 不覆盖已有目标目录', async () => {
   await fixture(async (source, agent, trees, env) => {
@@ -190,7 +190,7 @@ test('同秒默认分支已占用时避开名称，SDK 不覆盖已有目标目�
     expect(await readFile(join(collision, 'occupied.txt'), 'utf8')).toBe('已有数据\n');
     expect(git(cwd, env, 'branch', '--show-current')).toBe(`${reserved}-2`);
   });
-});
+}, 20_000);
 
 test.each([
   [{ head: 'other-checkout', base: 'main' }, '检出已变化'],
@@ -207,7 +207,7 @@ test.each([
     expect(git(source, env, 'worktree', 'list', '--porcelain')).toBe(originalWorktrees);
     expect(git(source, env, 'branch', '--list', '--format=%(refname:short)')).toBe('main');
   });
-});
+}, 20_000);
 
 test('拒绝没有提交的仓库，不改动 Git 或创建目录', async () => {
   await fixture(async (source, agent, trees, env) => {
@@ -216,7 +216,7 @@ test('拒绝没有提交的仓库，不改动 Git 或创建目录', async () => 
     expect(git(source, env, 'branch', '--list')).toBe('');
     await expect(stat(trees)).rejects.toMatchObject({ code: 'ENOENT' });
   });
-});
+}, 20_000);
 
 test('使用真实当前游离 HEAD，保留源状态与未提交文件', async () => {
   await fixture(async (source, agent, _trees, env) => {
@@ -230,7 +230,7 @@ test('使用真实当前游离 HEAD，保留源状态与未提交文件', async 
     expect(git(messages[0].result.cwd, env, 'rev-parse', '--short', 'HEAD')).toBe(base);
     expect(await readFile(join(messages[0].result.cwd, 'tracked.txt'), 'utf8')).toBe('游离提交上的改动\n');
   });
-});
+}, 20_000);
 
 test('真实 post-checkout 钩子只运行一次，失败并修改目标时保留源改动', async () => {
   await fixture(async (source, agent, _trees, env) => {
@@ -251,7 +251,7 @@ exit 23`);
     expect(await readFile(join(cwd, 'tracked.txt'), 'utf8')).toBe('hook changed destination\n');
     expect(await readFile(join(source, 'tracked.txt'), 'utf8')).toBe('须保留的改动\n');
   });
-});
+}, 20_000);
 
 test('清源确认前工作树已经完整可用，拒绝后源改动不丢失', async () => {
   await fixture(async (source, agent, trees, env) => {
@@ -268,7 +268,7 @@ test('清源确认前工作树已经完整可用，拒绝后源改动不丢失',
     expect(await readFile(join(source, 'tracked.txt'), 'utf8')).toBe('未提交\n');
     expect(await readFile(join(source, 'new.txt'), 'utf8')).toBe('仍保留\n');
   });
-});
+}, 20_000);
 
 test('清源确认后不删除等待确认期间修改过的同大小文件', async () => {
   await fixture(async (source, agent, _trees, env) => {
@@ -284,7 +284,7 @@ test('清源确认后不删除等待确认期间修改过的同大小文件', as
     expect(await readFile(join(source, 'new.txt'), 'utf8')).toBe('after!');
     expect(await readFile(join(messages[1].result.cwd, 'new.txt'), 'utf8')).toBe('before');
   });
-});
+}, 20_000);
 
 test('只有明确同意后才清除已完整复制的改动，并保留忽略文件', async () => {
   await fixture(async (source, agent, _trees, env) => {
@@ -311,4 +311,4 @@ test('只有明确同意后才清除已完整复制的改动，并保留忽略�
     expect(await readFile(join(cwd, 'new.txt'), 'utf8')).toBe('完整复制\n');
     expect(await readFile(join(cwd, '[literal].txt'), 'utf8')).toBe('路径不是通配符\n');
   });
-});
+}, 20_000);

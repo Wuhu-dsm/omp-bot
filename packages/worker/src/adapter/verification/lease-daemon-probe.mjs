@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assertIsolated, bun, cleanup, eventually, fixture, graceMs, leaseFingerprint, readyLog, serveFixture, setup, terminal,
-  unitSummary,
+  assertIsolated, assertLeaseProbeRoot, bun, cleanup, createLeaseProbeRoot, eventually, fixture, graceMs,
+  leaseFingerprint, readyLog, serveFixture, setup, terminal, unitSummary,
 } from './lease-probe-runtime.mjs';
 import { verifyLateOpen, verifyReconnect } from './lease-probe-transport.mjs';
 import { verifyServiceOwnership } from './lease-probe-ownership.mjs';
@@ -24,7 +24,7 @@ if (entry === '--fixture') {
   await startDaemonFromEnvironment();
 } else if (entry === '--verify') {
   const root = process.argv[3];
-  assert.match(root, /^D:[/\\]tmp[/\\]omp-lease-probe-[A-Za-z0-9]+$/i);
+  assertLeaseProbeRoot(root);
   await verify(root);
 } else {
   assert.equal(entry, undefined, '未知专项入口');
@@ -34,8 +34,7 @@ if (entry === '--fixture') {
 // Win32 会锁住已加载的 native DLL；仅由不导入 SDK 的父进程删除临时树。
 async function supervise() {
   const output = fileURLToPath(new URL('../../../../../out/m2-s1.5/patch/lease-daemon.json', import.meta.url));
-  await mkdir('D:/tmp', { recursive: true });
-  const root = await mkdtemp('D:/tmp/omp-lease-probe-');
+  const root = await createLeaseProbeRoot();
   let report;
   try {
     const child = Bun.spawn([bun, '--no-env-file', fileURLToPath(import.meta.url), '--verify', root],

@@ -1,30 +1,22 @@
 /** G 单元升级门禁：先核对锁与补丁，再运行隔离的 SDK 回环协议探针。 */
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { assertScratch, tempBase } from './verification-platform.mjs';
+import { verificationEnv } from './verify-s15-environment.mjs';
 import { differences, observeStatic, repo } from './verify-s15-upgrade-static.mjs';
+
+const scratchPrefix = 'omp-s15-upgrade-';
 
 /** 子进程隔离用户目录、环境变量、守护进程、SQLite 和模型访问。 */
 export async function runIsolatedRuntime() {
   assert.ok(Bun.semver.satisfies(Bun.version, '>=1.4.4'), 'SDK 升级门禁要求 Bun 1.4.4 或更高版本');
-  const temp = tmpdir();
-  const root = await mkdtemp(join(temp, 'omp-s15-upgrade-'));
+  const root = await mkdtemp(join(tempBase, scratchPrefix));
   try {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(systemroot|windir|comspec|pathext|systemdrive|processor_architecture|number_of_processors)$/i.test(key)));
-    const systemRoot = Object.entries(env).find(([key]) => key.toLowerCase() === 'systemroot')?.[1];
-    Object.assign(env, {
-      PATH: [dirname(process.execPath), process.platform === 'win32' ? join(systemRoot, 'System32') : '/usr/bin'].join(delimiter),
-      TEMP: temp, TMP: temp, TMPDIR: temp, PI_NO_PTY: '1', PI_NOTIFICATIONS: 'off', PI_NO_TITLE: '1',
-    });
-    for (const [key, name] of Object.entries({ HOME: 'home', USERPROFILE: 'home', APPDATA: 'appdata',
-      LOCALAPPDATA: 'localappdata', XDG_CONFIG_HOME: 'config', XDG_CACHE_HOME: 'cache', XDG_DATA_HOME: 'data',
-      XDG_STATE_HOME: 'state', XDG_RUNTIME_DIR: 'runtime', PI_CODING_AGENT_DIR: 'agent', OMP_DAEMON_DIR: 'daemon',
-      PI_NATIVES_DIR: 'natives' })) {
-      env[key] = join(root, name);
-      await mkdir(env[key], { recursive: true });
-    }
+    const env = await verificationEnv(assertScratch(root, scratchPrefix));
+    Object.assign(env, { PI_NO_PTY: '1', PI_NOTIFICATIONS: 'off', PI_NO_TITLE: '1' });
+    await mkdir(env.OMP_DAEMON_DIR, { mode: 0o700 });
     const subprocess = Bun.spawn([process.execPath, '--no-env-file', import.meta.path, '--sdk-probe'], {
       cwd: root, env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', signal: AbortSignal.timeout(25_000),
     });
@@ -55,6 +47,30 @@ export function assessStatic(expected, actual) {
   return changes;
 }
 
+/** 按当前平台合并已审核的运行时差异；只允许覆写既有标量字段，不得新增或改写结构。 */
+export function expectedRuntime(expected, platform = process.platform) {
+  const override = expected.platformOverrides?.[platform];
+  if (!override) return expected.runtime;
+  const apply = (base, patch, path) => {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new Error(`平台覆盖必须为对象：${path || platform}`);
+    }
+    const next = { ...base };
+    for (const [key, value] of Object.entries(patch)) {
+      const target = path ? `${path}/${key}` : key;
+      if (!Object.hasOwn(base, key)) throw new Error(`平台覆盖不得新增字段：${target}`);
+      const current = base[key];
+      const bothObjects = current && value && typeof current === 'object' && typeof value === 'object'
+        && !Array.isArray(current) && !Array.isArray(value);
+      if (bothObjects) next[key] = apply(current, value, target);
+      else if (typeof current === typeof value && (!current || typeof current !== 'object')) next[key] = value;
+      else throw new Error(`平台覆盖类型不匹配：${target}`);
+    }
+    return next;
+  };
+  return apply(expected.runtime, override, '');
+}
+
 async function gate() {
   const expected = await Bun.file(new URL('./verify-s15-upgrade.allowlist.json', import.meta.url)).json();
   const out = join(repo, 'out/m2-s1.5/unit-g');
@@ -64,7 +80,7 @@ async function gate() {
     evidence.differences = assessStatic(expected, evidence.static);
     if (!evidence.differences.length) {
       evidence.runtime = await runIsolatedRuntime();
-      evidence.differences = differences(expected.runtime, evidence.runtime, 'runtime');
+      evidence.differences = differences(expectedRuntime(expected), evidence.runtime, 'runtime');
     }
     evidence.passed = evidence.differences.length === 0;
   } catch (error) {
@@ -84,13 +100,11 @@ async function gate() {
 
 if (import.meta.main) {
   if (process.argv[2]?.startsWith('__omp_worker_')) {
-    assert.ok(process.env.PI_CODING_AGENT_DIR && basenameMatchesRoot(dirname(process.env.PI_CODING_AGENT_DIR)),
-      '内部入口只能从升级门禁的隔离根调用');
+    assertUpgradeRoot(dirname(process.env.PI_CODING_AGENT_DIR ?? ''));
     const { maybeDispatchInternalWorker } = await import('../packages/worker/src/adapter/worker-host.ts');
     await maybeDispatchInternalWorker();
   } else if (process.argv[2] === '--sdk-probe') {
-    const root = process.cwd();
-    assert.ok(basenameMatchesRoot(root), 'SDK 探针必须从新建隔离根启动');
+    const root = assertUpgradeRoot(process.cwd());
     const { declareWorkerHostEntry } = await import(Bun.resolveSync('@oh-my-pi/pi-utils/worker-host', join(repo, 'packages/worker')));
     declareWorkerHostEntry();
     const { observeRuntime } = await import('./verify-s15-upgrade-runtime.mjs');
@@ -111,6 +125,11 @@ if (import.meta.main) {
   }
 }
 
-function basenameMatchesRoot(root) {
-  return /^omp-s15-upgrade-[\w]+$/.test(root.split(/[\\/]/).at(-1)) && process.env.PI_CODING_AGENT_DIR === join(root, 'agent');
+/** 子入口必须使用同一隔离根下的真实配置目录。 */
+function assertUpgradeRoot(path) {
+  const root = assertScratch(path, scratchPrefix);
+  const agent = process.env.PI_CODING_AGENT_DIR;
+  assert.ok(agent && !relative(realpathSync(agent), join(realpathSync(root), 'agent')),
+    'SDK 探针与内部入口必须使用本轮隔离配置目录');
+  return root;
 }

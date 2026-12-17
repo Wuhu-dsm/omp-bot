@@ -60,7 +60,8 @@ window.renderSettingsGroups = (groups, api) => {
     </div>`,
     keys: (_, item) => `<div class="settings-row settings-binding" tabindex="-1">
       <span>${item.label}</span>
-      <span class="settings-keys">${item.keys.split("+").map(key => `<kbd>${key}</kbd>`).join("")}</span>
+      <span class="settings-keys">${(item.keys.startsWith("⌘") ? ["⌘", item.keys.slice(1)] : item.keys.split("+"))
+        .map(key => `<kbd>${key}</kbd>`).join("")}</span>
     </div>`,
   };
 

@@ -50,7 +50,7 @@ async function readDirectory(session: AgentSession, monitor?: SessionServiceLeas
   }
 }
 
-/** 列出当前项目的原生服务；只对当前会话仍持有的实例标记可停止。 */
+/** 仅列出当前会话正在启动或仍持有有效租约的项目服务，并标记可停止项。 */
 export async function listProjectServices(session: AgentSession): Promise<ServiceDirectory> {
   if (!cfgLaunchEnabled.get(session.settings)) {
     listedStops.delete(session);
@@ -67,6 +67,7 @@ export async function listProjectServices(session: AgentSession): Promise<Servic
   const items: ServiceItem[] = [];
   for (const unit of units) {
     if (unit.kind !== "proc" || unit.scope.kind !== "project" || unit.scope.dir !== project) continue;
+    if (!monitor?.tracksUnit(unit)) continue;
     const { id, generation, key: name, leases, startedAt, exitCode } = unit;
     const item: ServiceItem = { id, generation, name, project, leases, status: status[unit.state] };
     if (startedAt > 0) item.startedAt = startedAt;

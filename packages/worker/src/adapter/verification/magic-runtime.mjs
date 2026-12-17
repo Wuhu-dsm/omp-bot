@@ -4,11 +4,12 @@ import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lockedOmpVersion } from '../../../../../scripts/verification-platform.mjs';
 
 const bun = process.execPath;
 const temp = 'D:/tmp';
 const repo = fileURLToPath(new URL('../../../../../', import.meta.url));
-export const sdkVersion = '19.6.1';
+export const sdkVersion = lockedOmpVersion;
 export const provider = 'magic-loopback';
 export const adjust = 'magic-adjustable';
 export const plain = 'magic-no-reasoning';

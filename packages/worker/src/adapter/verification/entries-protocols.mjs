@@ -7,6 +7,7 @@ import { smokeTestJudgmentCacheWorker } from "@oh-my-pi/pi-coding-agent/judgment
 import { SubagentWorker } from "@oh-my-pi/pi-coding-agent/thread/subagent-worker";
 import { isPidAlive } from "@oh-my-pi/pi-utils";
 import { SHELL_PROCESS_SELECTOR, workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import { forceKillProcessTree } from "@omp-bot/host-core";
 
 /** 按实际协议收取消息，同时用短时限让丢失首帧表现为失败。 */
 function mailbox(timeout = 6000) {
@@ -239,18 +240,28 @@ async function streamPing(exe, cwd, selector, env, encode) {
   }
 }
 
-/** 只向本次隔离目录中的守护进程发送 shutdown，并核对真实退出。 */
+/** 只关闭本轮隔离守护进程；无法优雅退出时回收进程，但保留验收失败。 */
 export async function stopDaemon(pid) {
-  await closeDaemonClient();
-  const cleanup = await probeDaemon();
-  if (cleanup) {
-    pid ??= cleanup.welcome.daemon.pid;
-    try { await cleanup.request({ op: "shutdown" }); }
-    finally { cleanup.close(); }
+  try {
+    await closeDaemonClient();
+    const cleanup = await probeDaemon();
+    if (cleanup) {
+      pid ??= cleanup.welcome.daemon.pid;
+      try { await withDeadline(cleanup.request({ op: "shutdown" }), "隔离 daemon 未响应关闭"); }
+      finally { cleanup.close(); }
+    }
+    if (pid) await daemonGone(pid);
+  } catch (error) {
+    if (pid && isPidAlive(pid)) {
+      await forceKillProcessTree(pid);
+      await daemonGone(pid);
+    }
+    throw error;
   }
-  if (pid) {
-    const end = Date.now() + 6000;
-    while (isPidAlive(pid) && Date.now() < end) await Bun.sleep(25);
-    assert.equal(isPidAlive(pid), false, `隔离 daemon ${pid} 未退出`);
-  }
+}
+
+async function daemonGone(pid) {
+  const end = Date.now() + 6000;
+  while (isPidAlive(pid) && Date.now() < end) await Bun.sleep(25);
+  assert.equal(isPidAlive(pid), false, `隔离 daemon ${pid} 未退出`);
 }

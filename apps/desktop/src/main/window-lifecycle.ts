@@ -1,5 +1,6 @@
 /** 关闭窗口只收起工作台。应用退出才结束订阅并等待会话内核回收。 */
-import { app, Menu, Tray, type BrowserWindow } from 'electron';
+import { app, Menu, nativeImage, Tray, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
+import { join } from 'node:path';
 import { appIcon, appName } from './app-identity';
 
 /** 托盘与会话通知共享主窗口的恢复和前台判定。 */
@@ -8,9 +9,19 @@ export interface WindowLifecycle {
   /** 当前窗口是否处于前台。 */ isForeground(): boolean;
 }
 
+/** 状态菜单图标交给 macOS 按系统主题着色；其他平台沿用原图。 */
+function trayIcon() {
+  if (process.platform !== 'darwin') return appIcon;
+  const icon = nativeImage.createFromPath(join(app.getAppPath(), 'assets', 'omp-botTemplate.png'));
+  if (icon.isEmpty()) throw new Error('无法加载菜单栏图标');
+  icon.setTemplateImage(true);
+  return icon;
+}
+
 /** 主窗口与托盘共用一条退出路径，不向渲染进程暴露应用退出能力。 */
 export function bindWindowLifecycle(win: BrowserWindow, dispose: () => Promise<void>): WindowLifecycle {
   const offscreen = win.webContents.isOffscreen();
+  const mac = process.platform === 'darwin';
   let quitting = false;
   let tray: Tray | undefined;
   let foreground: boolean | undefined;
@@ -46,19 +57,40 @@ export function bindWindowLifecycle(win: BrowserWindow, dispose: () => Promise<v
     } else win.hide();
   }
 
-  const menu = Menu.buildFromTemplate([
-    { id: 'show', label: '显示主窗口', click: show },
-    { type: 'separator' },
-    { id: 'quit', label: '退出', click: () => app.quit() },
-  ]);
-  if (offscreen) {
-    // 离屏窗口只切换合成帧，保留同一份原生菜单供 CDP 调用，不占用系统通知区域。
-    Menu.setApplicationMenu(menu);
-  } else {
-    tray = new Tray(appIcon);
+  function actions(accelerator?: string): MenuItemConstructorOptions[] {
+    return [
+      { id: 'show', label: '显示主窗口', click: show },
+      { type: 'separator' },
+      { id: 'quit', label: '退出', accelerator, click: () => app.quit() },
+    ];
+  }
+
+  // macOS 离屏验收保留正式应用菜单，其他平台保留平铺的托盘操作。
+  if (mac) {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { label: appName, submenu: actions('Command+Q') },
+      { label: '编辑', submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ] },
+      { label: '窗口', submenu: [
+        { role: 'minimize', label: '最小化' },
+        { id: 'close', label: '关闭窗口', accelerator: 'Command+W', click: () => win.close() },
+      ] },
+    ]));
+  } else if (offscreen) {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(actions()));
+  }
+  if (!offscreen) {
+    tray = new Tray(trayIcon());
     tray.setToolTip(appName);
-    tray.setContextMenu(menu);
-    tray.on('click', show);
+    tray.setContextMenu(Menu.buildFromTemplate(actions()));
+    // 状态图标打开菜单时不抢焦点；只有选择恢复或点击程序坞才唤起窗口。
+    if (!mac) tray.on('click', show);
     win.once('ready-to-show', show);
   }
   win.on('focus', publishForeground);

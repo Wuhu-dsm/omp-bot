@@ -18,9 +18,29 @@
 ## 底栏剩余用量
 
 - 只读当前配置的 OMP `/usage` 原生报告；由独立受管 Worker 查询，不占用登录管道、不启动聊天。`providers.usage` 按核验后的工作区返回脱敏展示快照。不得下发原始响应、凭据、邮箱或账号标识。切换工作区和凭据变更后丢弃旧结果，合并并发刷新。
+- 已认证的按需查询供应商（如 `google-ai-ultra`）在首次加载和定时自动轮询时均参与查询，并继续遵守原生缓存 TTL 与最小刷新间隔（`minRefreshIntervalMs`）；若单个已配置供应商出现瞬时失败或处于失败冷却期，主进程按供应商保留同一凭据版本下最近一次成功的快照并维持失败标记，避免状态栏突然消失，但退出登录、移除凭据或失效重建后必须立即清除该供应商。
+- 只读打开供应商设置且目录/凭据未实际变化时不得触发 `providers:change` 广播；同一工作区内切换聊天或新建会话不得卸载重置底栏用量条目，后台轮询与变更重查采用保留旧值再替换（stale-while-revalidate），且仅在用户主动点击刷新时展示刷新按钮禁用与旋转动画（告警图标不旋转）。
 - 只列原生有用量的供应商，无报告不补占位。状态栏右键或用量面板的选择菜单按品牌勾选，默认全选，本机只记选择；全取消也能重新勾选。紧凑栏展示图标与最紧张的剩余比例，没有比例时展示真实余额，不将未知当作零。窄窗收拢，保留资源与发送操作。
 - 点击展开精简或详细用量，按供应商、账号列出全部原生额度（小时、日、周、月、模型、共享额度、金额等），显示真实单位、重置或恢复时间、更新时间；可切换已用和剩余、主动刷新。没有上限不编造百分比，零值正常显示。失败可重试，不把缓存当新结果。只读，不兑换额度。
 - 验收覆盖原生不支持、多账号多周期、仅余额、耗尽、切换与刷新、勾选恢复、窄窗及双主题；离屏隔离配置截图，不使用真实账号凭据。
+
+## 多账号全局优先切换
+
+- **状态所有者**：直接读写同版本 OMP 全局配置 `<agentDir>/config.yml` 的 `auth.accountPolicies`，不维护第二份账号优先级配置，与 OMP TUI 完全互通。
+- **策略更新与字段保留**：
+  - 将某供应商下的目标 OAuth 账号设为默认优先时，按 SDK `AccountPolicies.validateFor` 约束构造无歧义账号选择器，写入正优先级（`priority: 10`），并清除同供应商其他账号策略的正优先级（若某条策略不再包含 `reservePct` / `reclaimAbovePct` 等自定义字段则移除该空条目）；**完整保留**其他供应商的策略以及同供应商上用户手写的 `reservePct` / `reclaimAbovePct`。
+  - 恢复自动（`credentialId: null`）时，清除该供应商下各账号策略中的 `priority`（保留其他自定义字段），回归 OMP 原生按剩余额度自动排序。
+  - 退出并移除账号时，自动清理该已删除账号对应的纯 `priority` 策略条目。
+- **生效与回落语义**：
+  - 变更后广播 `providers:change` 并调用 `host.invalidateModels`，同时清理该供应商的非显式会话粘滞（`sticky.explicit !== true`），使所有新会话与已打开的未固定会话从下一轮请求起立即优先使用新账号；不打断正在流式生成的当前轮，也不破坏用户在 OMP TUI 手动 `/session pin` 的显式会话固定。
+  - 优先账号耗尽限额（429 / `usage_limit_reached`）或不可用时，完全沿用 OMP SDK 原生轮换逻辑自动回落至同供应商其余可用账号。
+- **接口与安全边界**：
+  - `ProviderAccount` 增补脱敏字段 `preferred?: boolean`、`switchable?: boolean`、`plan?: string`；`ProviderUsage.accounts[]` 增补 `credentialId?: number`、`preferred?: boolean`、`switchable?: boolean`，并在匹配到本地唯一 OAuth 凭据时使用与设置账号页一致的脱敏标识（如 `a•••@g••• #1 · Plus`），绝不下发原始邮箱、`accountId`、`orgId` 或凭据。
+  - `ProviderApi` 新增 `prefer(scope: ProviderScope, id: string, credentialId: number | null): Promise<void>`；Worker 命令新增 `providers.prefer`。主进程核验工作区、供应商标识及凭据合法性后执行，既支持在设置页操作，也支持在未打开设置页时直接从底栏使用量浮层触发。
+- **界面交互**：
+  - 仅在某供应商本地拥有 ≥ 2 个受管 OAuth 账号时展示「当前优先」徽标与「设为优先 / 恢复自动」切换按钮；单账号或 API 密钥凭据不展示切换按钮。
+  - 「设置 → 供应商 → 账号页」与「底栏使用量浮层」两端展示状态与操作实时联动。
+- **验收场景**：双 OAuth 账号设为优先、切至另一账号、恢复自动、保留用户自定义策略字段、退出优先账号自动清理、已打开未固定会话下一轮切号、优先号触发 429 自动回落、显式 `/session pin` 不被破坏、设置页与底栏用量浮层双端联动与明暗双主题实景截图。
 
 ## 供应商头像
 
@@ -82,3 +102,19 @@
 ### 剩余问题
 
 无。供应商仅返回消耗、未返回余额或总额时，详情显示真实消耗，底栏不推算剩余比例。
+
+## 多账号全局优先切换增量验收
+
+**结论：通过。** 复用 OMP 原生 `<agentDir>/config.yml` 的 `auth.accountPolicies` 持久化，零第二份配置，与同版本 OMP TUI 完全互通。
+
+- `packages/worker/src/adapter/provider-priority.test.ts` 与 `apps/desktop/src/main/provider-usage.test.ts`：覆盖双 OAuth 账号设为优先、切至另一账号、恢复自动、保留其他供应商及用户手写 `reservePct` / `reclaimAbovePct`、退出优先账号自动清理纯 `priority` 策略、新会话与已打开未固定会话下一轮切号、保留显式 `/session pin`、优先号触发 429 自动回落、用量视图统一脱敏匹配与关闭自动刷新时的原地优先态同步。
+- `node apps/desktop/e2e/provider-priority.mjs`：隔离双 Codex OAuth 账号及真实格式本地用量缓存，离屏验证「设置 → 供应商 → 账号页」与「底栏使用量浮层」双端切换与双向同步、明暗双主题与 460px 窄窗布局、页面错误与残留内核为零。实景截图输出至 `out/m1-s1.1/provider-priority/`（`settings-light.png`、`settings-dark.png`、`usage-light.png`、`usage-dark.png`、`settings-narrow.png`）。
+- `bun run arch:guard`、`bun run typecheck`、`bun run build:worker`、`bun run build:desktop`、`bun run test` 及 `node apps/desktop/e2e/provider-usage.mjs` 回归通过。
+
+### 遗留技术债
+
+无。
+
+### 剩余问题
+
+无。本次为全局默认优先切换；如需在桌面端额外支持按单会话独立固定账号（对应 OMP TUI `/session pin`），可作为后续增量切片再行评审接入。

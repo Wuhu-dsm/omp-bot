@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderScope } from '@omp-bot/protocol';
@@ -8,7 +8,7 @@ import { InputAssets } from './input-assets';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB8sAAAAASUVORK5CYII=', 'base64');
 
 async function fixture(run: (root: string, service: InputAssets) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), 'omp-input-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'omp-input-')));
   const service = new InputAssets(async ({ cwd }: ProviderScope) => cwd || join(root, '临时项目'), { temporaryRoot: root });
   try { await run(root, service); }
   finally {

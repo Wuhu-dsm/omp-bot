@@ -59,6 +59,8 @@ interface VerifyStaticModule {
 interface VerifyGateModule {
   /** 在隔离临时目录运行 SDK 探针。 */
   runIsolatedRuntime(): Promise<Record<string, unknown>>;
+  /** 按当前平台合并已审核的运行时差异。 */
+  expectedRuntime(expected: Record<string, unknown>, platform?: string): Record<string, unknown>;
   /** 含选择器处置核对的静态差异评估。 */
   assessStatic(expected: Record<string, unknown>, actual: Record<string, unknown>): UpgradeDiffItem[];
 }
@@ -257,6 +259,7 @@ async function main(): Promise<void> {
         static: Record<string, unknown>;
         selectorDisposition: Record<string, string>;
         runtime: Record<string, unknown>;
+        platformOverrides?: Record<string, unknown>;
       };
 
       const candidateStaticSpec = {
@@ -270,7 +273,7 @@ async function main(): Promise<void> {
       const actualRuntime = await gateMod.runIsolatedRuntime();
 
       staticDifferences = gateMod.assessStatic(previous, actualStatic);
-      runtimeDifferences = staticMod.differences(previous.runtime, actualRuntime, "runtime");
+      runtimeDifferences = staticMod.differences(gateMod.expectedRuntime(previous), actualRuntime, "runtime");
       const totalDiffs = staticDifferences.length + runtimeDifferences.length;
 
       if (options.refreshAllowlist) {
@@ -284,6 +287,7 @@ async function main(): Promise<void> {
           static: actualStatic,
           selectorDisposition: previous.selectorDisposition,
           runtime: actualRuntime,
+          ...(previous.platformOverrides ? { platformOverrides: previous.platformOverrides } : {}),
         };
         await fs.writeFile(allowlistPath, `${JSON.stringify(nextAllowlist, null, 2)}\n`, "utf-8");
         console.log(`[upgrade-omp] 已刷新 allowlist（记录 ${totalDiffs} 项历史差异）`);

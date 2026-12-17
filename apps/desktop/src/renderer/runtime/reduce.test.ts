@@ -448,3 +448,31 @@ test('turn_diff 实时事件、agent_end 结算携带以及冷读历史均正确
   ]);
   expect(cold.turnDiff).toEqual(settledSummary);
 });
+
+test('缺失 thinking_end 时在 message_end、turn_end 与新 message_start 边界停表或清理空思考', () => {
+  const withText = reduceEvents(first, [{ type: 'message_delta', deltaKind: 'thinking', thinkingId: 1, delta: '排查原因' }], 120);
+  const emptyThought = reduceEvents(first, [{ type: 'message_delta', deltaKind: 'thinking', thinkingId: 1 }], 120);
+
+  // 非错误空 message_end：有文本的思考补齐 ended 停表，无文本的空思考直接清理。
+  expect(reduceEvents(withText, [{ type: 'message_end', role: 'assistant', payload: { text: '' } }], 220).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 220 });
+  expect(reduceEvents(emptyThought, [{ type: 'message_end', role: 'assistant', payload: { text: '  ' } }], 220).progress)
+    .toBeUndefined();
+
+  // turn_end 边界同样补齐停表或清理空思考。
+  expect(reduceEvents(withText, [{ type: 'turn_end' }], 240).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 240 });
+  expect(reduceEvents(emptyThought, [{ type: 'turn_end' }], 240).progress)
+    .toBeUndefined();
+
+  // 新助手消息开始（message_start）时先收尾上一段未结束的思考，避免计时器跨消息继续走表。
+  expect(reduceEvents(withText, [{ type: 'message_start', role: 'assistant' }], 260).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 260 });
+  expect(reduceEvents(emptyThought, [{ type: 'message_start', role: 'assistant' }], 260).progress)
+    .toBeUndefined();
+
+  // 正常已收到 thinking_end 的思考段在 message_end / turn_end 保持原始 ended 不被覆盖。
+  const endedNormally = reduceEvents(withText, [{ type: 'message_delta', deltaKind: 'thinking_end', thinkingId: 1 }], 180);
+  expect(reduceEvents(endedNormally, [{ type: 'message_end', role: 'assistant', payload: { text: '' } }, { type: 'turn_end' }], 250).progress)
+    .toEqual({ kind: 'thinking', id: 1, started: 120, text: '排查原因', ended: 180 });
+});

@@ -1,6 +1,9 @@
 /** 分组只管理显隐，每个工具保留独立的详情与预览入口，嵌套子工具直接复用同一组件。 */
 import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Braces, Check, ChevronRight, CircleAlert, ImageIcon, Search, Terminal as TerminalIcon } from 'lucide-react';
+import {
+  Braces, Check, ChevronRight, CircleAlert, FilePenLine, FilePlus2, FolderSearch, ImageIcon, MessageSquare, Search,
+  Terminal as TerminalIcon, Wrench,
+} from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Chat, Tool } from '../model';
 import { useWorkbench } from '../store';
@@ -8,13 +11,14 @@ import { isBlockingRequest } from '../runtime/attention';
 import { CopyButton } from '../components/markdown/copy';
 import { fileInfo, HighlightedText } from '../components/markdown/syntax';
 import { Tooltip } from '../components/ui';
-import { arg, elapsed, snapshotDiff, toolInfo, type ToolInfo, type ToolRowStatus } from './tool-data';
+import { arg, elapsed, toolInfo, type ToolInfo, type ToolRowStatus } from './tool-data';
 import { FileMark } from './file-mark';
 import { ToolOutput } from './tool-output';
 import { openFilePreview } from './preview-origin';
 import { ReadRow } from './read-row';
 import { ComputerRecord } from './computer-record';
 import { isSpecialized, SpecializedRecord } from './specialized';
+import { ChangeDiff, verifiedSnapshot } from './specialized/changes';
 import { ToolTarget } from './tool-target';
 import { NestedTools } from './nested-tools';
 import './tool-row.css';
@@ -26,7 +30,22 @@ interface Props {
   /** 所属轮次是否仍在运行。 */ live: boolean;
   /** 工具详情的手动选择，保留在本轮。 */ disclosures: Map<string, boolean>;
   /** 与同一组内其他目标足以区分的短身份。 */ shortName?: string;
+  /** 详情开合变更后通知所属工具组重新评估自动折叠。 */ onDisclosureChange?(toolId: string, open: boolean): void;
   /** 本轮短名映射表，供嵌套子工具沿用同一消歧结果。 */ names?: Map<string, string>;
+}
+
+/** 根据工具名返回最左侧固定栏位使用的语义图标。 */
+function operationIcon(name: string) {
+  switch (name) {
+    case 'bash': return TerminalIcon;
+    case 'grep': case 'find': return Search;
+    case 'ls': return FolderSearch;
+    case 'eval': return Braces;
+    case 'write': return FilePlus2;
+    case 'edit': return FilePenLine;
+    case 'ask': return MessageSquare;
+    default: return Wrench;
+  }
 }
 
 function CommandTime({ tool, running }: {
@@ -42,7 +61,7 @@ function CommandTime({ tool, running }: {
   return <time>{elapsed(tool.started, tool.ended ?? now)}</time>;
 }
 
-function OperationRow({ chatId, tool, visible, live, disclosures, shortName, info, status, badge }: Props & {
+function OperationRow({ chatId, tool, visible, live, disclosures, shortName, onDisclosureChange, info, status, badge }: Props & {
   /** 单次操作的安全摘要和原始详情。 */ info: ToolInfo;
   /** 当前记录的真实执行状况。 */ status: ToolRowStatus;
   /** 待审批联动徽标，位于首行末尾避免嵌套按钮。 */ badge?: ReactNode;
@@ -52,9 +71,13 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
   const running = status === 'running';
   const failed = status === 'error';
   const unfinished = status === 'unfinished';
-  const snap = tool.snapshot;
-  const file = isFile && info.path ? fileInfo(info.path) : undefined;
-  const name = file && (shortName || file.name || info.path);
+  const singleChange = isFile && tool.presentation?.kind === 'changes' && tool.presentation.files.length === 1
+    ? tool.presentation.files[0] : undefined;
+  const targetPath = info.path || singleChange?.path || '';
+  const snap = tool.snapshot ?? (singleChange ? verifiedSnapshot(tool, singleChange) : undefined);
+  const file = isFile && targetPath ? fileInfo(targetPath) : undefined;
+  const name = file && (shortName || file.name || targetPath);
+  const redacted = Boolean(singleChange?.redacted);
   const view = useWorkbench(s => snap && s.preview?.snapshot === snap && s.preview.chatId === chatId ? s.preview.diff : undefined);
   const [manual, setManual] = useState(() => disclosures.get(tool.id));
   const [revealedError, setRevealedError] = useState(() => !shell && live && failed);
@@ -65,20 +88,23 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
   }, [failed, live, shell]);
 
   function toggle() {
-    disclosures.set(tool.id, !open);
-    setManual(!open);
+    const next = !open;
+    disclosures.set(tool.id, next);
+    setManual(next);
+    onDisclosureChange?.(tool.id, next);
   }
 
   const activity = <span className="tool-activity" aria-hidden="true" />;
-  const change = visible && snap?.before !== undefined && status === 'done' ? snapshotDiff(snap) : undefined;
+  const hasDiff = visible && Boolean(snap && snap.before !== undefined && status === 'done');
   const fileResult = file && !running && (failed || (!snap && Boolean(tool.output)));
   const canDisclose = !file || fileResult;
   const showContent = visible && open && canDisclose;
   const input = info.input || (showContent && info.name !== 'eval' && !shell && Object.keys(tool.args).length ? JSON.stringify(tool.args, null, 2) : '');
   const language = shell ? 'bash' : info.name === 'eval' ? arg(tool, 'language', 'lang') : 'json';
   const context = shell ? arg(tool, 'cwd', 'workdir', 'workingDirectory') : info.name === 'eval' ? language : '';
-  const Mark = shell ? TerminalIcon : info.name === 'grep' || info.name === 'find' ? Search : Braces;
-  const icon = <Mark size={15} aria-hidden="true" />;
+  const Mark = operationIcon(info.name);
+  const leadIcon = <Mark className="tool-lead-icon" size={15} aria-hidden="true" />;
+  const toolbarIcon = <Mark size={15} aria-hidden="true" />;
   const statusText = failed ? '失败' : unfinished ? '未完成' : '成功';
   const exit = tool.exitCode === undefined ? undefined : `退出码 ${tool.exitCode}`;
   const verb = unfinished ? info.verb.slice('正在'.length) : info.verb;
@@ -86,31 +112,29 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
 
   return <div>
     {file && name ? <div className="tool-file-row">
+      {leadIcon}
       <span className="tool-verb">{verb}</span>
-      <Tooltip text={info.path}>
+      <Tooltip text={targetPath}>
         <button type="button" className="tool-file tool-mutation" data-language={file.language}
-          aria-label={info.path} aria-current={view === false || undefined} aria-disabled={!snap || status !== 'done' || undefined}
+          aria-label={targetPath} aria-current={view === false || undefined} aria-disabled={!snap || status !== 'done' || undefined}
           onClick={event => { if (snap && status === 'done') openFilePreview({ chatId, snapshot: snap, diff: false }, event.currentTarget); }}>
           <FileMark language={file.language} /><ToolTarget name={name} />
         </button>
       </Tooltip>
-      {snap && change && <Tooltip text="查看本次差异">
-        <button type="button" className="tool-changes" aria-current={view === true || undefined}
-          aria-label={`查看 ${name} 的差异，新增 ${change.added} 行，删除 ${change.removed} 行`}
-          onClick={event => openFilePreview({ chatId, snapshot: snap, diff: true }, event.currentTarget)}>
-          <span className="tool-add">+{change.added}</span><span className="tool-remove">-{change.removed}</span>
-        </button>
-      </Tooltip>}
+      {hasDiff && snap && <ChangeDiff chatId={chatId} snapshot={snap} redacted={redacted} />}
       {activity}
       {failed && <span className="tool-problem"><CircleAlert size={15} aria-hidden="true" /><span>失败</span></span>}
       {unfinished && <span className="tool-exit">未完成</span>}
+      {!snap && !failed && (singleChange?.state === 'unverified' || singleChange?.state === 'proposed') &&
+        <span className="specialized-file-state">{singleChange.state === 'unverified' ? '未核验' : '待应用'}</span>}
+      {redacted && !snap && <span className="specialized-file-state">内容已脱敏</span>}
       {fileResult && <button type="button" className="desktop-file-result"
         aria-expanded={open} aria-controls={detailId} onClick={toggle}>{open ? '收起结果' : '查看结果'}</button>}
       {badge}
     </div> : <div className={badge ? 'tool-summary-line' : undefined}>
       <button type="button" className="tool-summary" aria-expanded={open} aria-controls={detailId}
         title={summaryVerb ? `${summaryVerb} ${info.detail}` : info.detail} onClick={toggle}>
-        {summaryVerb && <span className="tool-verb">{summaryVerb}</span>}{!info.hasIntent && icon}<span className="tool-title">{info.detail}</span>
+        {leadIcon}{summaryVerb && <span className="tool-verb">{summaryVerb}</span>}<span className="tool-title">{info.detail}</span>
         <ChevronRight className="tool-chevron" size={14} aria-hidden="true" />{activity}
         {!running && <span className="tool-exit" aria-label={exit ? `${statusText}，${exit}` : statusText}>
           {failed ? <CircleAlert size={15} aria-hidden="true" /> : !unfinished && <Check size={15} aria-hidden="true" />}
@@ -122,7 +146,7 @@ function OperationRow({ chatId, tool, visible, live, disclosures, shortName, inf
     {canDisclose && <div className="tool-slide" id={detailId} inert={!open}>
       <div>{showContent && <div className="tool-detail tool-syntax">
         <div className="tool-toolbar">
-          {icon}<strong>{shell ? 'Bash' : info.name === 'eval' ? 'Eval' : tool.name}</strong>
+          {toolbarIcon}<strong>{shell ? 'Bash' : info.name === 'eval' ? 'Eval' : tool.name}</strong>
           {context && <span title={context}>{context}</span>}
           {(tool.ended !== undefined || running) && <CommandTime tool={tool} running={running} />}
           {input && <CopyButton label={shell ? '复制命令' : '复制代码'} text={() => input} className="tool-icon" kind="input" />}
@@ -144,7 +168,7 @@ function ImageRow({ tool, status, badge }: {
 }) {
   const size = arg(tool, 'aspect_ratio', 'image_size');
   const label = status === 'running' ? '画幅' : status === 'done' ? '图片生成完成' : status === 'error' ? '图片生成失败' : '图片生成未完成';
-  return <div className="image-caption"><ImageIcon size={16} aria-hidden="true" />{label}
+  return <div className="image-caption"><ImageIcon size={15} aria-hidden="true" />{label}
     {(size || status === 'running') && <span>{size || '默认'}</span>}
     {badge}
   </div>;

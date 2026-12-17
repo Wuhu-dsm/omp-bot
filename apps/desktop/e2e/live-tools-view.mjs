@@ -136,7 +136,7 @@ export async function inspectTurn(page, step, turn, record, shot) {
 
 /** 从冷搜索打开已写盘的对话，再按用户可用的滚动控件寻找虚拟行。 */
 export async function openCold(page, step) {
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const input = page.locator('.search-input');
   await input.fill(step.tag);
   await page.locator('.search-row mark').filter({ hasText: step.tag }).first().waitFor();

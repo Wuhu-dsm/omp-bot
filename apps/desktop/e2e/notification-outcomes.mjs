@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { send, settled } from './desktop.mjs';
 import { complete } from './notification-driver.mjs';
+import { firstMessage, lastMessage } from './shortcuts.mjs';
 
 /** 实际提交问卷与审批，停止时保留未答回显而不派发终态。 */
 export async function requests({ page, provider, shot, row, marked, current, click, expectNotices, emit }, request, workspace) {
@@ -49,7 +50,7 @@ export async function requests({ page, provider, shot, row, marked, current, cli
   queue.push({ tool: 'write', args: { path: 'second.txt', content: '不应写入' }, waitFor: stopGate.promise });
   await send(page, '再次确认后修改记录');
   await page.locator('#sendChatBtn[data-action=stop]').waitFor();
-  await page.locator('.stream-scroll').press('Control+Home');
+  await page.locator('.stream-scroll').press(firstMessage);
   await page.locator('.stream-bottom').waitFor();
   await row(3).click();
   stopGate.resolve();
@@ -61,7 +62,7 @@ export async function requests({ page, provider, shot, row, marked, current, cli
   await page.locator('#sendChatBtn[data-action=send]').waitFor();
   await marked(2, false);
   await expectNotices('上翻时主动停止');
-  await page.locator('.stream-scroll').press('Control+End');
+  await page.locator('.stream-scroll').press(lastMessage);
   await settled(page, '已停止');
   assert.equal((await readFile(file, 'utf8')).trim(), '核对完毕');
   await row(3).click();

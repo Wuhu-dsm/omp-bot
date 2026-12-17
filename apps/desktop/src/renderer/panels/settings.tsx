@@ -9,6 +9,7 @@ import { ProviderSettings } from './provider-settings';
 import type { ProviderSettingsHandle } from './provider-directory';
 import { bindings, findSettings, preferences, settingsDestination, settingsPages } from './settings-catalog';
 import type { PreferenceKey, SettingsGroup, SettingsPage } from './settings-catalog';
+import { UsageStatsPanel } from './usage-stats';
 
 function Miniature({ theme }: { /** 缩略图独立配色。 */ theme: Preferences['theme'] }) {
   return <span className="settings-mini" data-theme={theme} aria-hidden="true">
@@ -90,13 +91,15 @@ function SettingsGroups({ groups, navigate }: {
         </button>;
       case 'providers':
       case 'modelCatalog':
+      case 'usageStats':
         return <button key={item} type="button" className="settings-link" onClick={() => navigate(item)}>
-          {item === 'providers' ? '管理供应商' : '浏览模型目录'}<ChevronRight size={15} />
+          {item === 'providers' ? '管理供应商' : item === 'modelCatalog' ? '浏览模型目录' : '查看用量统计'}<ChevronRight size={15} />
         </button>;
       default: {
         const { label, keys } = bindings[item];
+        const caps = keys.startsWith('⌘') ? ['⌘', keys.slice(1)] : keys.split('+');
         return <div key={item} className="settings-row settings-binding" tabIndex={-1}>
-          <span>{label}</span><span className="settings-keys">{keys.split('+').map(key => <kbd key={key}>{key}</kbd>)}</span>
+          <span>{label}</span><span className="settings-keys">{caps.map(key => <kbd key={key}>{key}</kbd>)}</span>
         </div>;
       }
     }
@@ -122,6 +125,7 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
   const composing = useRef(false);
   const category = settingsPages[page];
   const directoryPage = !query && (page === 'providers' || page === 'modelCatalog') ? page : undefined;
+  const usagePage = !query && page === 'usageStats';
   const groups = useMemo(() => query ? findSettings(query) : category.groups, [query, category]);
   const count = groups.reduce((sum, group) => sum + group.items.length, 0);
 
@@ -204,8 +208,8 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
       <div className="settings-brand"><Pi size={20} />omp-bot</div>
     </aside>
     <div className="settings-main">
-      {!directoryPage && saveError && <div className="settings-warning" role="status"><CircleAlert size={16} />{saveError}</div>}
-      {directoryPage ? <ProviderSettings page={directoryPage} ref={providers} /> : <div className="settings-scroll" ref={scroll}>
+      {!directoryPage && !usagePage && saveError && <div className="settings-warning" role="status"><CircleAlert size={16} />{saveError}</div>}
+      {directoryPage ? <ProviderSettings page={directoryPage} ref={providers} /> : usagePage ? <UsageStatsPanel /> : <div className="settings-scroll" ref={scroll}>
         <div className="settings-content">
           <header><h2>{query ? '搜索结果' : category.title}</h2>
             <p aria-live="polite">{!query ? category.summary : count ? `找到 ${count} 项相关设置` : '没有匹配的设置，试试其他关键词。'}</p>

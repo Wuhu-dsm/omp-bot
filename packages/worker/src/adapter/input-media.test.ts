@@ -10,6 +10,7 @@ import { richTextToLlmText } from '@oh-my-pi/pi-coding-agent/atoms';
 import { normalizeModelContextImages } from '@oh-my-pi/pi-coding-agent/utils/image-loading';
 import { convertResponsesInputContent } from '@oh-my-pi/pi-ai/providers/openai-shared';
 import { prepareInput, type PreparedInput } from './input-media.ts';
+import { SessionEvents } from './session-events.ts';
 
 let root: string;
 let manager: SessionManager;
@@ -149,4 +150,40 @@ it.skipIf(!hasFfmpeg)('真实 FLAC 转码、WebM 音轨识别和 MP4 抽帧都�
   expect(fallback.options.audios).toBeUndefined();
   expect(fallback.receipts?.[0]?.delivery).toBe('reference');
   expect(promptText(fallback)).toContain('当前模型不支持直接接收音频');
+}, 20_000);
+
+it('SessionEvents 投影用户消息时裁去附件分隔产生的末尾空行，保留内部换行与助手原文', () => {
+  const events = new SessionEvents(root);
+  const userEnd = events.map({
+    type: 'message_end',
+    message: {
+      role: 'user',
+      timestamp: 1,
+      content: [
+        { type: 'text', text: '第一行\n\n第二行' },
+        { type: 'text', text: '\n\n' },
+        { type: 'image', data: 'abc', mimeType: 'image/png' },
+        { type: 'text', text: '\n\n   \n' },
+      ],
+    },
+  } as never);
+  expect(userEnd).toEqual({
+    type: 'message_end',
+    role: 'user',
+    payload: { text: '第一行\n\n第二行' },
+  });
+
+  const assistantEnd = events.map({
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      timestamp: 2,
+      content: [{ type: 'text', text: '回复正文\n\n' }],
+    },
+  } as never);
+  expect(assistantEnd).toEqual({
+    type: 'message_end',
+    role: 'assistant',
+    payload: { text: '回复正文\n\n' },
+  });
 });

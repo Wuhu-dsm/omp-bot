@@ -3,6 +3,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { Tooltip as Primitive } from 'radix-ui';
 import { Toaster, toast } from 'sonner';
 export { Dialog, HoverCard, Popover, DropdownMenu } from 'radix-ui';
+export { LoadingState, type LoadingStateProps, type LoadingStateVariant } from './loading';
 
 interface TipProps {
   /** 提示内容。 */ text: string;

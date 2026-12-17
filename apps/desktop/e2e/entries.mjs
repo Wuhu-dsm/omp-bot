@@ -169,11 +169,11 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   assert.ok(temporary.cwd.startsWith(join(root, 'profile', 'workspaces') + sep));
   scratch = temporary;
   const row = group.locator('[data-session-row]');
-  await row.press('Alt+Shift+p');
+  await row.press('Alt+Shift+KeyP');
   const pinned = page.locator('.m2-session-row.is-pinned');
   await pinned.getByText(titles.temporary).waitFor();
   assert.equal(await row.count(), 0);
-  await pinned.press('Alt+Shift+p');
+  await pinned.press('Alt+Shift+KeyP');
   await row.getByText(titles.temporary).waitFor();
   await second.getByText(titles.project, { exact: true }).click();
   await shownModel(page, 'offline-chat');

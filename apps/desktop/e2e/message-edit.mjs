@@ -9,6 +9,7 @@ import { checkDiscarded, checkUsers, logTree, modelRequests, seedLongHistory } f
 import { action, activeRow, beginEdit, capture, clipboard, copy, copyMessage, edit, editor, latest, preference,
   projectSearch, row, search, selectBubble, selectInput, selection, tabs } from './message-edit-ui.mjs';
 import { afterMiddle, coldFinish, coldLast } from './message-edit-branches.mjs';
+import { firstMessage, lastMessage, mac } from './shortcuts.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-message-edit-'));
 const agent = join(root, 'agent');
@@ -57,10 +58,18 @@ async function unchangedSideEffect() {
 
 async function fillOriginal(win) {
   const { page } = win;
-  await selectInput(page.locator('#welcomeInput'), '欢迎页选区');
+  const welcome = page.locator('#welcomeInput');
+  await selectInput(welcome, '欢迎页选区');
   await clipboard(win, ['欢迎页选区'], async () => {
-    await page.locator('#welcomeInput').press('Control+c');
-    assert.equal(await win.app.evaluate(({ clipboard }) => clipboard.readText()), '欢迎页选区');
+    await welcome.press('ControlOrMeta+c');
+    assert.ok(await win.app.evaluate(async ({ clipboard }) => await clipboard.readText() === '欢迎页选区'));
+    await selectInput(welcome, '粘贴前的草稿');
+    await welcome.press('ControlOrMeta+v');
+    // 正式输入器经 Worker 异步脱敏解码后再通过原生插入写入撤销栈。
+    await page.waitForFunction(expected => document.querySelector('#welcomeInput')?.value === expected, '欢迎页选区');
+    assert.equal(await welcome.inputValue(), '欢迎页选区');
+    await welcome.press('ControlOrMeta+z');
+    assert.equal(await welcome.inputValue(), '粘贴前的草稿');
   });
   provider.titleQueue.push({ parts: [`<title>${title}</title>`] });
   provider.queue.push({ parts: [aReply] });
@@ -125,8 +134,8 @@ async function editMiddle(win) {
   const fragment = '改发·重复正文';
   await selectBubble(page, bubble, fragment);
   await clipboard(win, [fragment], async () => {
-    await page.keyboard.press('Control+c');
-    assert.equal(await win.app.evaluate(({ clipboard }) => clipboard.readText()), fragment);
+    await page.keyboard.press('ControlOrMeta+c');
+    assert.ok(await win.app.evaluate(async ({ clipboard }, text) => await clipboard.readText() === text, fragment));
   });
   await capture(win, 'hover', async () => {
     const before = await position();
@@ -182,13 +191,15 @@ async function editMiddle(win) {
   });
 
   const before = provider.calls.length;
-  await field.press('Control+End');
+  await field.press(lastMessage);
   await field.press('Enter');
-  assert.equal(await field.inputValue(), middle + '\n', 'Ctrl+Enter 模式下 Enter 应插入换行');
+  await field.press('Shift+Enter');
+  assert.equal(await field.inputValue(), middle + '\n\n', '组合发送模式下 Enter 和 Shift+Enter 应插入换行');
   await field.fill(middle);
-  // 组字期间连同实际 Ctrl+Enter 键值送入编辑器，不触碰应用存储。
+  // 组字事件携带宿主实际会报告的发送组合键，不触碰应用存储。
   await field.dispatchEvent('compositionstart', { data: '中' });
-  await field.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, isComposing: true, bubbles: true, cancelable: true });
+  await field.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: !mac, metaKey: mac,
+    isComposing: true, bubbles: true, cancelable: true });
   await field.dispatchEvent('compositionend', { data: '中' });
   assert.equal(await field.inputValue(), middle);
   assert.equal(provider.calls.length, before);
@@ -197,12 +208,13 @@ async function editMiddle(win) {
   provider.queue.push({ parts: [bReply], waitFor: replyGate.promise });
   try {
     await field.focus();
-    await page.keyboard.down('Control');
+    const modifier = mac ? 'Meta' : 'Control';
+    await page.keyboard.down(modifier);
     try {
       await page.keyboard.down('Enter');
       await page.keyboard.down('Enter');
       await page.keyboard.up('Enter');
-    } finally { await page.keyboard.up('Control'); }
+    } finally { await page.keyboard.up(modifier); }
     await requests.next('编辑同文的第二轮', [common, aReply, middle]);
     // 模型尚未返回任何文字；必须已凭真实用户条目回执切换画面。
     await editor(page).waitFor({ state: 'detached' });
@@ -245,18 +257,22 @@ async function checkVirtual(win) {
   const scroll = page.locator('.stream-scroll');
   await search(page, virtualTitle, virtualTitle, { open: true });
   await page.locator(`${latest} .stream-prose`).getByText('虚拟列表回复 23', { exact: true }).waitFor();
-  await scroll.press('Control+Home');
+  await scroll.press(firstMessage);
   const firstRow = page.locator('.desktop-stream-item[data-index="0"]');
   const bubble = firstRow.locator('.user-message');
   await bubble.getByText(virtualFirst, { exact: true }).waitFor();
   await beginEdit(bubble);
-  await editor(page).fill('卸载后仍在原位的独立草稿');
-  await scroll.press('Control+End');
+  const field = editor(page);
+  const input = '卸载后仍在原位的独立草稿';
+  await selectInput(field, input);
+  await field.press(lastMessage);
+  assert.deepEqual((await selection(field)).slice(0, 2), [input.length, input.length], '编辑焦点下组合键应移动文本光标');
+  await scroll.press('ControlOrMeta+End');
   await firstRow.waitFor({ state: 'detached' });
-  await scroll.press('Control+Home');
-  await editor(page).waitFor();
-  assert.equal(await editor(page).inputValue(), '卸载后仍在原位的独立草稿');
-  await editor(page).press('Escape');
+  await scroll.press('ControlOrMeta+Home');
+  await field.waitFor();
+  assert.equal(await field.inputValue(), input);
+  await field.press('Escape');
   assert.equal(await readFile(virtual.path, 'utf8'), virtual.raw);
   assert.deepEqual(await tabs(page), []);
 }

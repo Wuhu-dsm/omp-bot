@@ -1,13 +1,67 @@
 /* 复用评审资产，只补虚拟列表、正式面板布局和真实状态。 */
 .stream-stage.desktop-stream { flex: 1; min-height: 0; min-width: 0; height: auto; }
-.desktop-stream .stream-scroll { flex: 1; min-width: 0; }
-.desktop-stream .desktop-stream-virtual { position: relative; padding-block: 0; box-sizing: content-box; }
-.desktop-stream .desktop-stream-item { position: absolute; inset-inline: 26px; }
+.desktop-stream .stream-scroll {
+  flex: 1;
+  min-width: 0;
+  /* 交由 ::-webkit-scrollbar 控制按需显隐与宽热区拖动，避免全局 scrollbar-width 接管。 */
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.desktop-stream .stream-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.desktop-stream .stream-scroll::-webkit-scrollbar-track { background: transparent; }
+.desktop-stream .stream-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 99px;
+  background-clip: padding-box;
+}
+.desktop-stream .stream-scroll:is([data-scrolling="true"], [data-scrollbar-hover="true"], :active)::-webkit-scrollbar-thumb {
+  background: var(--rule-strong);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.desktop-stream .stream-scroll:is([data-scrolling="true"], [data-scrollbar-hover="true"], :active)::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-faint);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.desktop-stream .stream-scroll::-webkit-scrollbar-thumb:active {
+  background: var(--ink-secondary);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.desktop-stream .desktop-stream-virtual { position: relative; padding: 0 36px; box-sizing: content-box; }
+.desktop-stream .desktop-stream-item { position: absolute; inset-inline: 36px; }
 .desktop-stream .stream-turn:not([data-latest]) { min-height: 0; }
 .desktop-stream .stream-turn[data-latest] { min-height: max(0px, calc(100cqh - 72px)); }
-.desktop-stream .desktop-stream-receipt:empty { pointer-events: none; }
+.desktop-stream .desktop-stream-receipt:empty { display: none; }
+/* 对话流字号层级：正文/用户气泡/顶部过程标题(15px) > 工具组标题(14px) > 工具明细行(13.5px) > 底部指标(12.5px)。 */
+.desktop-stream .stream-head,
+.desktop-stream .stream-head .stream-duration,
+.desktop-stream .stream-head time {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.desktop-stream .stream-prose,
+.desktop-stream .stream-user {
+  font-size: 15px;
+}
 .desktop-stream .mixed-prompt .mixed-title { display: flex; align-items: center; }
 .desktop-stream .mixed-flow .mixed-title { justify-content: flex-start; }
+.desktop-stream .mixed-flow .mixed-title,
+.desktop-stream .mixed-flow .mixed-title > span {
+  font-size: 14px;
+  font-weight: 500;
+}
+.desktop-stream .tool-row,
+.desktop-stream .mixed-thought {
+  font-size: var(--text-base);
+  font-weight: 400;
+}
+.desktop-stream .tool-row :where(.tool-summary, .tool-file, .desktop-file-result) {
+  font-size: inherit;
+}
 .desktop-stream .mixed-title > span { flex: 0 1 auto; }
 .desktop-stream .mixed-title > time { margin: 0; }
 .desktop-stream .mixed-title > .stream-warming-note {
@@ -81,12 +135,12 @@
   width: fit-content;
   min-width: 52px;
   max-width: 80%;
-  margin: 0 0 12px auto;
+  margin: 0 0 8px auto;
   padding-block-end: 24px; /* 给操作预留固定位置，不覆盖相邻回复。 */
 }
-.desktop-stream .stream-turn:not([data-stage=work]):has(.stream-head) > .user-message { margin-block-end: 0; }
+.desktop-stream .stream-turn:not([data-stage=work]):has(.stream-head:not(:empty)) > .user-message { margin-block-end: 0; }
 .desktop-stream .user-message[data-inserted] { margin-block: 12px 0; }
-.desktop-stream .stream-turn .user-message > .stream-user.user-bubble { margin: 0 0 0 auto; max-width: 100%; }
+.desktop-stream .stream-turn .user-message > .stream-user { margin: 0 0 0 auto; max-width: 100%; }
 .desktop-stream .user-message > .user-message-actions {
   position: absolute; inset-inline-end: 0; inset-block-end: 0;
   display: flex; gap: 4px;
@@ -126,7 +180,7 @@
 .desktop-stream .desktop-file-result { height: 30px; flex: none; padding-inline: 4px; }
 .desktop-stream .tool-toolbar > span { min-width: 0; }
 .desktop-stream .stream-footer { flex-flow: row wrap; justify-content: flex-start; align-items: center; gap: 6px 14px; }
-.desktop-stream .stream-metrics { min-width: 0; }
+.desktop-stream .stream-metrics { min-width: 0; font-size: 12.5px; }
 .desktop-stream .stream-metrics > span { white-space: nowrap; }
 .desktop-stream .stream-actions button::after { content: none; }
 .desktop-stream .stream-bottom { z-index: 1; }
@@ -192,7 +246,10 @@
 .desktop-file-preview .pv-file-info strong { color: var(--ink-primary); font-size: var(--text-md); }
 .pv-resize:hover::after, .pv-resize:focus-visible::after, .pv-dragging .pv-resize::after { background: var(--prism-violet); }
 @container (max-width: 640px) {
-  .desktop-stream .desktop-stream-item { inset-inline: 12px; }
+  .desktop-stream .desktop-stream-virtual { padding-inline: 20px; }
+  .desktop-stream .desktop-stream-item { inset-inline: 20px; }
+  .desktop-stream .mixed-flow .mixed-title,
+  .desktop-stream .mixed-flow .mixed-title > span { font-size: 14px; }
   .desktop-stream .user-message { max-width: 92%; margin-block-end: 4px; }
   .desktop-stream .user-message-editor { padding-inline: 12px; }
 }

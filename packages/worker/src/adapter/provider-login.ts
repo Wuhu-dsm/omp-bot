@@ -5,6 +5,7 @@ import type { ModelRegistry } from '@oh-my-pi/pi-coding-agent';
 import type { PrivateProviderStep, ProviderLogout, ProviderQuestion } from '@omp-bot/protocol';
 import { providerAuthorization, providerManualPrompt, providerProgress, providerQuestion,
   type ProviderAuthorization } from './provider-prompts.ts';
+import { cleanupRemovedAccountPolicy } from './provider-priority.ts';
 
 type NativeQuestion = Parameters<OAuthLoginController['onPrompt']>[0];
 type LoginResult = NonNullable<PrivateProviderStep['result']>;
@@ -155,15 +156,26 @@ export class ProviderLoginFlow {
 }
 
 /** 复核并移除一个原生凭据；远端失败与本地移除分别报告。 */
-export async function logoutProvider(registry: LoginRegistry, id: string, credentialId: number, remote: boolean): Promise<ProviderLogout> {
+export async function logoutProvider(
+  registry: LoginRegistry,
+  id: string,
+  credentialId: number,
+  remote: boolean,
+  agentDir?: string,
+  cwd?: string,
+): Promise<ProviderLogout> {
   const provider = getOAuthCredentialProvider(id);
   const { authStorage } = registry;
   await authStorage.credentials.reload();
-  const exists = authStorage.credentials.list(provider).some(entry => entry.id === credentialId);
-  if (!exists) return { removed: false, remoteFailed: false, remaining: authStorage.keys.describe(provider) !== undefined };
+  const targetRow = authStorage.credentials.list(provider).find(entry => entry.id === credentialId);
+  if (!targetRow) return { removed: false, remoteFailed: false, remaining: authStorage.keys.describe(provider) !== undefined };
   const result: OAuthSignOutResult = remote ? await authStorage.oauth.signOut(provider, credentialId) :
     { removed: await authStorage.credentials.removeById(provider, credentialId) };
   if (result.removed) {
+    if (agentDir && cwd && targetRow.credential.type === 'oauth') {
+      try { await cleanupRemovedAccountPolicy(agentDir, cwd, provider, targetRow.credential); }
+      catch { /* 清理策略失败不撤销已提交的凭据移除。 */ }
+    }
     try { await registry.refreshProvider(provider, 'online'); }
     catch { /* 模型发现失败不撤销已提交的凭据移除。 */ }
   }
