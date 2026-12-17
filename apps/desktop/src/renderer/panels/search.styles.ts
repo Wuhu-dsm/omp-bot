@@ -8,6 +8,7 @@ export const SEARCH_PANEL_CLASS = cn(
   'max-[540px]:grid-rows-[51px_minmax(0,1fr)_40px]',
   '[@media(max-height:420px)]:grid-rows-[48px_minmax(0,1fr)]',
   'font-normal text-[14px] leading-[1.5] tabular-nums text-ink text-left select-none',
+  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-popover)_88%,transparent)] [html[data-bg]_&]:backdrop-blur-[20px] [html[data-bg]_&]:backdrop-saturate-[128%]',
   '[font-family:"Segoe_UI_Variable_Text","Segoe_UI","PingFang_SC","Microsoft_YaHei_UI",var(--font-sans)]',
   '[--search-dim:color-mix(in_srgb,var(--ink-secondary)_63%,var(--ink-muted))]',
   '[--search-accent:color-mix(in_srgb,var(--prism-violet)_68%,var(--ink-primary))]',

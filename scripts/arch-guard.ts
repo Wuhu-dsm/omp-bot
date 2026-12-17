@@ -117,6 +117,7 @@ function findDisallowedTailwindCssRules(css: string): string[] {
     }
     const isAllowed =
       allowedBlockHeads.has(head) ||
+      /^html\[data-bg(?:="[a-z0-9_-]+")?\](?:\[data-theme="(?:dark|light)"\])?$/.test(head) ||
       /^@keyframes\s+[a-zA-Z0-9_-]+$/.test(head) ||
       /^@property\s+--[a-zA-Z0-9_-]+$/.test(head);
     if (!isAllowed) {

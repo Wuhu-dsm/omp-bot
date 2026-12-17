@@ -8,6 +8,7 @@ import { Dock } from './dock';
 import { Panels } from './panels';
 import { ChatStream, FilePreview } from './stream';
 import { SystemUI } from './components/ui';
+import { DEFAULT_BACKGROUND_THEME } from '../shared/desktop';
 import { cn } from './lib/cn';
 import { useWorkbench, boot } from './store';
 import { SubagentWorkspace } from './subagents/workspace';
@@ -24,6 +25,7 @@ const CHAT_LAYOUT_CLASS = cn(
   '[--dk-panel:var(--surface-popover)] [--dk-face:var(--font-sans)]',
   'dark:[background:linear-gradient(90deg,rgba(7,7,8,0.28),rgba(7,7,8,0.14)_48%,transparent_78%)]',
   'light:[background:linear-gradient(90deg,rgba(255,255,255,0.66),rgba(255,255,255,0.34)_52%,transparent_82%)]',
+  '[html[data-bg]_&]:[background:linear-gradient(90deg,var(--theme-veil-0),var(--theme-veil-1)_50%,transparent_82%)]',
   '[&_[hidden]]:hidden',
 );
 
@@ -57,7 +59,11 @@ function Stage() {
 
 function WorkbenchWindow() {
   const theme = useWorkbench(s => s.prefs.theme);
-  useLayoutEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  const background = useWorkbench(s => s.prefs.background ?? DEFAULT_BACKGROUND_THEME);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.bg = background;
+  }, [background, theme]);
   return <SystemUI theme={theme}>
     <Shell><Stage /></Shell>
     <Panels />

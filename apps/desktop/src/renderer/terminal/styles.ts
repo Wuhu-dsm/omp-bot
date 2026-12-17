@@ -16,6 +16,11 @@ export const TERM_DRAWER_CLASS = cn(
   '[--term-danger-tint:rgb(248_113_113/14%)]',
   'light:[--term-bg:#f9fafc] light:[--term-blue:#0284c7] light:[--term-blue-tint:rgb(2_132_199/11%)]',
   'light:[--term-green:#059669] light:[--term-green-tint:rgb(5_150_105/11%)] light:[--term-danger-tint:rgb(220_38_38/11%)]',
+  '[html[data-bg][data-theme]_&]:[--term-bg:var(--theme-term-bg,var(--surface-chrome))]',
+  '[html[data-bg][data-theme]_&]:[--term-bar-bg:color-mix(in_srgb,var(--surface-chrome)_58%,transparent)]',
+  '[html[data-bg][data-theme]_&]:[--term-sub-bg:color-mix(in_srgb,var(--surface-popover)_52%,transparent)]',
+  '[html[data-bg][data-theme]_&]:backdrop-blur-[8px] [html[data-bg][data-theme]_&]:backdrop-saturate-[126%]',
+  '[html[data-bg][data-theme]_&]:[&_:is(.term-xterm-host,.term-xterm-host_.xterm-viewport,.term-pane)]:bg-transparent!',
   'bg-[var(--term-bg)]! [contain:layout_style]',
 );
 

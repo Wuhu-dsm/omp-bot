@@ -15,6 +15,7 @@ import {
   MAIN_STAGE_CLASS,
   STAGE_BODY_CLASS,
   TOP_PRISM_BEAM_CLASS,
+  WELCOME_CENTER_STACK_CLASS,
   WELCOME_DRAFT_SLOT_CLASS,
   WELCOME_STAGE_CLASS,
 } from './shell.styles';
@@ -131,8 +132,10 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
       <main className={MAIN_STAGE_CLASS} id="mainStage" onPointerDown={dismissNarrowSidebar}>
         <div className={STAGE_BODY_CLASS} id="stageBody">
           {active ? children : <div className={WELCOME_STAGE_CLASS} id="welcomeStage">
-            <Sculpture />
-            <div className={WELCOME_DRAFT_SLOT_CLASS} id="draftSlot">{children}</div>
+            <div className={WELCOME_CENTER_STACK_CLASS}>
+              <Sculpture />
+              <div className={WELCOME_DRAFT_SLOT_CLASS} id="draftSlot">{children}</div>
+            </div>
           </div>}
         </div>
       </main>

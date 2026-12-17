@@ -14,6 +14,7 @@ export const TOP_PRISM_BEAM_CLASS = cn(
   '[html[data-shimmer="on"][data-run-state="pause"]_&]:animate-[prismSlide_9s_ease-in-out_infinite]',
   '[html[data-shimmer="on"][data-run-state="pending"]_&]:animate-[pulseGlow_1.8s_ease-in-out_infinite]',
   '[html[data-shimmer="on"][data-run-state="unknown"]_&]:animate-[pulseGlow_1.8s_ease-in-out_infinite]',
+  '[html[data-bg]_&]:[background-image:linear-gradient(90deg,var(--prism-pink),var(--prism-violet),var(--prism-cyan))] [html[data-bg]_&]:shadow-[var(--prism-glow)]',
   'motion-reduce:animate-none! motion-reduce:transition-none!',
 );
 
@@ -26,12 +27,15 @@ export const MAIN_STAGE_CLASS = cn(
 /** 主舞台内容区。 */
 export const STAGE_BODY_CLASS = 'stage-body relative z-[5] flex-1 min-h-0 flex flex-col';
 
-/** 欢迎舞台容器。 */
+/** 欢迎舞台容器（居中偏上排布 π 雕塑与输入器，保留底部全景视窗）。 */
 export const WELCOME_STAGE_CLASS = cn(
-  'welcome-stage flex-1 min-h-0 flex flex-col justify-start items-center overflow-y-auto',
-  'pt-0 px-[clamp(14px,3.2cqw,40px)] pb-[clamp(14px,2.6vh,32px)] text-center',
+  'welcome-stage welcome-centered flex-1 min-h-full flex flex-col justify-center items-center overflow-y-auto',
+  'pt-2 px-[clamp(16px,3.6cqw,44px)] pb-[clamp(110px,23vh,210px)] text-center',
   '[transition:opacity_0.24s_ease,transform_0.24s_cubic-bezier(0.22,1,0.36,1)] [&>*]:shrink-0',
 );
+
+/** 欢迎舞台中央垂直堆叠容器。 */
+export const WELCOME_CENTER_STACK_CLASS = 'welcome-center-stack flex flex-col items-center w-full max-w-[var(--cp-width)] gap-3';
 
 /** 欢迎页共享输入器槽位。 */
 export const WELCOME_DRAFT_SLOT_CLASS = 'cp-slot w-full max-w-[var(--cp-width)] [container-name:draft] [container-type:inline-size]';
@@ -77,6 +81,7 @@ export const TITLEBAR_BASE_CLASS = cn(
   'm2-titlebar h-[38px] shrink-0 grid grid-cols-[268px_minmax(0,1fr)_auto] max-[720px]:grid-cols-[auto_minmax(0,1fr)_auto]',
   'items-center border-b border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_92%,transparent)]',
   'backdrop-blur-[14px] select-none z-30',
+  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_52%,transparent)] [html[data-bg]_&]:backdrop-blur-[8px] [html[data-bg]_&]:backdrop-saturate-[126%]',
   '[-webkit-app-region:drag] [app-region:drag] [&_button]:[-webkit-app-region:no-drag] [&_button]:[app-region:no-drag]',
 );
 
@@ -159,6 +164,7 @@ export const WIN_CTL_CLOSE_BTN_CLASS = cn(WIN_CTL_BTN_CLASS, 'close hover:bg-[#e
 export const STATUSBAR_CLASS = cn(
   'm2-statusbar h-[26px] shrink-0 flex items-center justify-between px-3 max-[540px]:px-1',
   'border-t border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_95%,transparent)]',
+  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_56%,transparent)] [html[data-bg]_&]:backdrop-blur-[8px] [html[data-bg]_&]:backdrop-saturate-[124%]',
   'text-[length:var(--text-2xs)] text-ink-muted select-none z-30',
   '[&_:where(.m2-sb-item)]:inline-flex [&_:where(.m2-sb-item)]:items-center [&_:where(.m2-sb-item)]:gap-[6px]',
   '[&_:where(.m2-sb-item)]:h-5 [&_:where(.m2-sb-item)]:px-[6px] [&_:where(.m2-sb-item)]:rounded-xs',

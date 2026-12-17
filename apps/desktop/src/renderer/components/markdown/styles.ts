@@ -14,6 +14,7 @@ export const MD_PROSE = cn(
   '[.desktop-stream_&]:text-[15px]',
   '[.desktop-stream_&]:dark:[text-shadow:0_0_2px_#06070b,0_1px_4px_#06070b,0_1px_10px_rgb(6_7_11/72%)]',
   '[.desktop-stream_&]:light:[text-shadow:0_0_2px_rgb(255_255_255/92%),0_1px_6px_rgb(255_255_255/88%)]',
+  '[html[data-bg="gameboy"][data-theme="light"]_.desktop-stream_&]:[text-shadow:0_0_2px_rgb(235_242_220/92%),0_1px_5px_rgb(235_242_220/88%)]',
   'motion-safe:[.desktop-stream_.mixed-flow>&]:animate-[stream-enter_160ms_ease-out]',
   // Streamdown 根块与相邻块间距
   '[&>[data-streamdown]]:block',

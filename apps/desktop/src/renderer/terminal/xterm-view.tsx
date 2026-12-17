@@ -3,9 +3,40 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef } from 'react';
+import { DEFAULT_BACKGROUND_THEME, type BackgroundTheme } from '../../shared/desktop';
 import { useWorkbench } from '../store';
 import { readTerminalBuffer, subscribeTerminalOutput } from './state';
 import { TERM_XTERM_HOST_CLASS } from './styles';
+
+const TERM_ACCENTS: Record<BackgroundTheme, { darkCursor: string; lightCursor: string; darkSel: string; lightSel: string }> = {
+  vice: { darkCursor: '#1ae8f6', lightCursor: '#f43f7f', darkSel: 'rgba(255, 79, 163, 0.28)', lightSel: 'rgba(0, 163, 180, 0.22)' },
+  kingdom: { darkCursor: '#ffd447', lightCursor: '#2563eb', darkSel: 'rgba(96, 165, 250, 0.28)', lightSel: 'rgba(37, 99, 235, 0.20)' },
+  hyrule: { darkCursor: '#38e8ff', lightCursor: '#0891b2', darkSel: 'rgba(56, 232, 255, 0.25)', lightSel: 'rgba(15, 118, 110, 0.20)' },
+  gameboy: { darkCursor: '#4ade80', lightCursor: '#1f4d28', darkSel: 'rgba(74, 222, 128, 0.26)', lightSel: 'rgba(35, 83, 44, 0.22)' },
+};
+
+function buildTerminalTheme(theme: 'dark' | 'light', bg: BackgroundTheme): ITheme {
+  const accent = TERM_ACCENTS[bg] ?? TERM_ACCENTS.vice;
+  if (theme === 'light') {
+    const dmg = bg === 'gameboy';
+    return {
+      ...LIGHT_THEME,
+      background: 'rgba(0, 0, 0, 0)',
+      foreground: dmg ? '#142b19' : LIGHT_THEME.foreground,
+      cursor: accent.lightCursor,
+      cursorAccent: dmg ? '#ebf2dc' : '#ffffff',
+      selectionBackground: accent.lightSel,
+    };
+  }
+  return {
+    ...DARK_THEME,
+    background: 'rgba(0, 0, 0, 0)',
+    foreground: bg === 'gameboy' ? '#dff9e6' : DARK_THEME.foreground,
+    cursor: accent.darkCursor,
+    cursorAccent: '#08090c',
+    selectionBackground: accent.darkSel,
+  };
+}
 
 const DARK_THEME: ITheme = {
   background: '#08090c',
@@ -71,6 +102,7 @@ export function XtermView({ terminalId, interactive, active, onInput, onResize }
   const callbacks = useRef({ onInput, onResize, interactive });
   callbacks.current = { onInput, onResize, interactive };
   const theme = useWorkbench(s => s.prefs.theme);
+  const background = useWorkbench(s => s.prefs.background ?? DEFAULT_BACKGROUND_THEME);
   const copyText = useWorkbench(s => s.client.window.copyText);
 
   useEffect(() => {
@@ -84,7 +116,8 @@ export function XtermView({ terminalId, interactive, active, onInput, onResize }
       cursorStyle: 'block',
       scrollback: 4000,
       allowProposedApi: true,
-      theme: theme === 'light' ? LIGHT_THEME : DARK_THEME,
+      allowTransparency: true,
+      theme: buildTerminalTheme(theme, background),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -152,9 +185,9 @@ export function XtermView({ terminalId, interactive, active, onInput, onResize }
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    term.options.theme = theme === 'light' ? LIGHT_THEME : DARK_THEME;
+    term.options.theme = buildTerminalTheme(theme, background);
     term.options.cursorBlink = interactive;
-  }, [theme, interactive]);
+  }, [theme, background, interactive]);
 
   useEffect(() => {
     if (!active) return;

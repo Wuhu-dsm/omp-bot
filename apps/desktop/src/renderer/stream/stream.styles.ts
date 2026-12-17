@@ -93,9 +93,10 @@ const STREAM_PROCESS_AND_MOTION = cn(
   '[@media(forced-colors:active)]:playing:[&_:is(.mixed-title,.stream-thinking)[data-active]>span]:[background-image:none]',
   '[@media(forced-colors:active)]:playing:[&_:is(.mixed-title,.stream-thinking)[data-active]>span]:text-[CanvasText]',
   '[@media(forced-colors:active)]:playing:[&_:is(.mixed-title,.stream-thinking)[data-active]>span]:animate-none',
-  // 正式对话区文字对比阴影（深/浅双主题）
+  // 正式对话区文字对比阴影（深/浅双主题与掌机浅色液晶皮肤）
   'dark:[&_:is(.mixed-title,.mixed-thought,.stream-head,.stream-footer)]:[text-shadow:0_0_2px_#06070b,0_1px_4px_#06070b,0_1px_10px_rgb(6_7_11/72%)]',
   'light:[&_:is(.mixed-title,.mixed-thought,.stream-head,.stream-footer)]:[text-shadow:0_0_2px_rgb(255_255_255/92%),0_1px_6px_rgb(255_255_255/88%)]',
+  '[html[data-bg="gameboy"][data-theme="light"]_&]:[&_:is(.mixed-title,.mixed-thought,.stream-head,.stream-footer)]:[text-shadow:0_0_2px_rgb(235_242_220/92%),0_1px_5px_rgb(235_242_220/88%)]',
   // 工具行字号与局部布局对齐（13.5px，单调低于工具组标题 14px）
   '[&_.tool-row]:text-[var(--text-base)] [&_.tool-row]:font-normal',
   '[&_.tool-row_:where(.tool-summary,.tool-file,.desktop-file-result)]:[font-size:inherit]',
@@ -313,6 +314,7 @@ export const USER_BUBBLE = cn(
   '[--user-bubble-fade-rgb:241_243_247] dark:[--user-bubble-fade-rgb:22_24_33] light:[--user-bubble-fade-rgb:241_243_247]',
   '[.desktop-chat_&]:dark:bg-[rgb(26_28_38/78%)] [.desktop-chat_&]:dark:border-border-control [.desktop-chat_&]:dark:backdrop-blur-[12px]',
   '[.desktop-chat_&]:light:bg-[rgb(241_243_247/86%)] [.desktop-chat_&]:light:border-[rgb(15_23_42/9%)] [.desktop-chat_&]:light:backdrop-blur-[12px]',
+  '[html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:bg-[rgb(212_226_188/84%)] [html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:border-[rgb(25_60_32/18%)]',
   '[&:not([data-expanded="true"])]:max-h-[var(--user-bubble-max-height)] [&:not([data-expanded="true"])]:overflow-hidden',
   'data-[collapsed=true]:cursor-pointer',
   'data-[collapsed=true]:focus-visible:outline-2 data-[collapsed=true]:focus-visible:outline-[var(--stream-accent)] data-[collapsed=true]:focus-visible:outline-offset-2',
@@ -339,6 +341,7 @@ export const USER_MESSAGE_EDITOR = cn(
   '[@container_(max-width:640px)]:px-[12px]',
   '[.desktop-chat_&]:dark:bg-[rgb(26_28_38/78%)] [.desktop-chat_&]:dark:border-border-control [.desktop-chat_&]:dark:backdrop-blur-[12px]',
   '[.desktop-chat_&]:light:bg-[rgb(241_243_247/86%)] [.desktop-chat_&]:light:border-[rgb(15_23_42/9%)] [.desktop-chat_&]:light:backdrop-blur-[12px]',
+  '[html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:bg-[rgb(212_226_188/84%)] [html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:border-[rgb(25_60_32/18%)]',
   '[&_textarea]:block [&_textarea]:w-full [&_textarea]:min-h-[3lh] [&_textarea]:max-h-[min(16lh,max(3lh,40cqh))]',
   '[&_textarea]:[field-sizing:content] [&_textarea]:p-0 [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:outline-none',
   '[&_textarea]:leading-[1.58] [&_textarea]:resize-none [&_textarea]:overflow-auto [&_textarea]:overscroll-contain',

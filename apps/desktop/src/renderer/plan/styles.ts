@@ -6,6 +6,7 @@ export const PL_DRAWER_CLASS = cn(
   'pl-drawer sa-workspace-drawer',
   'flex flex-col flex-[0_0_clamp(344px,36%,520px)] min-w-0 min-h-0 overflow-hidden',
   'border-l border-[var(--sa-line,var(--border-hairline))] text-ink bg-[var(--sa-panel,var(--surface-canvas))]',
+  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_58%,transparent)] [html[data-bg]_&]:backdrop-blur-[9px] [html[data-bg]_&]:backdrop-saturate-[126%]',
   'font-sans text-[13px] leading-[1.5] z-[3]',
   'animate-[sa-enter_180ms_ease-out_both] motion-reduce:animate-none!',
   '[.sa-workspace[data-workspace-layout="narrow"]>&]:absolute [.sa-workspace[data-workspace-layout="narrow"]>&]:inset-0',

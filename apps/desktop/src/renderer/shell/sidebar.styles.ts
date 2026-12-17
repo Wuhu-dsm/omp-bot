@@ -5,6 +5,10 @@ import { cn } from '../lib/cn';
 export const SIDEBAR_BASE_CLASS = cn(
   'sidebar m2-sidebar h-full min-h-0 min-w-0 flex flex-col z-[15]',
   'bg-[color-mix(in_srgb,var(--surface-chrome)_92%,transparent)] backdrop-blur-[14px] border-r border-hairline',
+  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_46%,transparent)] [html[data-bg]_&]:backdrop-blur-[7px] [html[data-bg]_&]:backdrop-saturate-[126%]',
+  '[html[data-bg][data-theme="light"]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_54%,transparent)]',
+  '[html[data-bg][data-theme="dark"]_&]:[&_:is(.m2-sec-label,.m2-proj-head,.m2-session-title,.m2-session-time,.m2-sidebar-footer_button)]:[text-shadow:0_1px_4px_rgb(4_4_10/82%)]',
+  '[html[data-bg][data-theme="light"]_&]:[&_:is(.m2-sec-label,.m2-proj-head,.m2-session-title,.m2-session-time,.m2-sidebar-footer_button)]:[text-shadow:0_0_3px_rgb(255_255_255/92%),0_1px_6px_rgb(255_255_255/85%)]',
   'max-[850px]:absolute max-[850px]:top-0 max-[850px]:bottom-0 max-[850px]:left-0',
   'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12] max-[850px]:bg-chrome max-[850px]:shadow-ui-popover',
 );

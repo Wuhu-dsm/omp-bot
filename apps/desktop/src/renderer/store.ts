@@ -1,6 +1,6 @@
 /** 窗口级导航与草稿。冷态只访问索引，首次投递才交给运行时创建会话。 */
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
-import type { Desktop } from '../shared/desktop';
+import { DEFAULT_BACKGROUND_THEME, type Desktop } from '../shared/desktop';
 import { message } from './components/ui';
 import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
 import { choicesFromHistory, currentModel } from './model-options';
@@ -392,6 +392,7 @@ export async function boot(client: Desktop) {
   if (initialForeground) useWorkbench.setState({ foreground });
   const state = useWorkbench.getState();
   document.documentElement.dataset.theme = state.prefs.theme;
+  document.documentElement.dataset.bg = state.prefs.background ?? DEFAULT_BACKGROUND_THEME;
   state.choose(state.project);
   if (!state.models.length) message.warning('暂无可用模型，请登录供应商或刷新模型目录');
 }

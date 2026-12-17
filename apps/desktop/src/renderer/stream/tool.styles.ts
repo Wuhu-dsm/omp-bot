@@ -36,6 +36,7 @@ export const BASH_ANSI_VARS = cn(
 export const STREAM_TEXT_SHADOW = cn(
   'dark:[text-shadow:0_0_2px_#06070b,0_1px_4px_#06070b,0_1px_10px_rgb(6_7_11/72%)]',
   'light:[text-shadow:0_0_2px_rgb(255_255_255/92%),0_1px_6px_rgb(255_255_255/88%)]',
+  '[html[data-bg="gameboy"][data-theme="light"]_&]:[text-shadow:0_0_2px_rgb(235_242_220/92%),0_1px_5px_rgb(235_242_220/88%)]',
 );
 
 /** 按需显隐 8px 内部滚动条（工具组、思考区、终端输出共用）。 */

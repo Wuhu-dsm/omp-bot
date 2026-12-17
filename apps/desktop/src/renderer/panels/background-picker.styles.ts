@@ -26,8 +26,8 @@ export const BG_PICKER_CARD_CLASS = cn(
 /** 16:9 像素画布预览区域。 */
 export const BG_PICKER_THUMB_CLASS = 'bg-picker-thumb relative block aspect-video overflow-hidden border-b border-hairline bg-canvas';
 
-/** 实时像素预览画布。 */
-export const BG_PICKER_CANVAS_CLASS = 'bg-picker-canvas block w-full h-full object-cover [image-rendering:pixelated]';
+/** 实时高清预览画布。 */
+export const BG_PICKER_CANVAS_CLASS = 'bg-picker-canvas block w-full h-full object-cover';
 
 /** 预览图右上角主题徽标（深暗默认，浅色主题自适应高对比度底色）。 */
 export const BG_PICKER_BADGE_CLASS = cn(

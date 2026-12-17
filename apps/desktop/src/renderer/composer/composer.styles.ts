@@ -26,6 +26,7 @@ export const cpEditorClass = [
   'dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] dark:backdrop-blur-[16px]',
   '[.desktop-chat_&]:dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] [.desktop-chat_&]:dark:backdrop-blur-[16px]',
   '[.desktop-chat_&]:light:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)] [.desktop-chat_&]:light:backdrop-blur-[18px]',
+  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-popover)_80%,transparent)] [html[data-bg]_&]:backdrop-blur-[18px] [html[data-bg]_&]:backdrop-saturate-[132%]',
   'has-[.input-actions]:relative',
   '[[data-input-drop-active]_&]:outline-1 [[data-input-drop-active]_&]:outline-dashed [[data-input-drop-active]_&]:outline-prism-violet [[data-input-drop-active]_&]:-outline-offset-[3px]',
   '[@container_draft_(max-width:400px)]:px-[6px]',
