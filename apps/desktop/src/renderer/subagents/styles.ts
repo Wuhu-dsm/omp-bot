@@ -276,7 +276,7 @@ export const SA_RUNNING_PILL = cn(
   'sa-running-pill inline-flex items-center gap-[6px] flex-[0_1_auto] max-w-[240px] min-w-0',
   'pt-[3px] pr-[9px] pb-[3px] pl-[6px] rounded-full cursor-pointer [font:inherit] text-ink',
   'border border-[color-mix(in_srgb,var(--status-active)_28%,var(--border-control))]',
-  'bg-[color-mix(in_srgb,var(--status-active)_7%,var(--surface-canvas))]',
+  'bg-[color-mix(in_srgb,var(--status-active)_12%,transparent)]',
   'transition-[background-color,border-color] duration-[140ms] ease-[ease] motion-reduce:transition-none',
   'hover:bg-[color-mix(in_srgb,var(--status-active)_13%,var(--surface-hover))]',
   'hover:border-[color-mix(in_srgb,var(--status-active)_48%,var(--border-control))]',

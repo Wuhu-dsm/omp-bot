@@ -153,11 +153,11 @@ export const PV_LINES_NOWRAP_CLASS = 'w-max min-w-full';
 
 /** 单行代码容器。 */
 export const PV_ROW_CLASS = cn(
-  'pv-row flex items-start min-h-[1lh] [--pv-bg:var(--surface-canvas)] bg-[var(--pv-bg)]',
-  '[&[data-mark=focus]]:[--pv-bg:color-mix(in_srgb,var(--prism-violet)_10%,var(--surface-canvas))]',
+  'pv-row flex items-start min-h-[1lh] [--pv-bg:color-mix(in_srgb,var(--surface-canvas)_22%,transparent)] bg-[var(--pv-bg)]',
+  '[&[data-mark=focus]]:[--pv-bg:color-mix(in_srgb,var(--prism-violet)_12%,transparent)]',
   '[&[data-mark=focus]_.pv-line]:text-[var(--tool-accent)] [&[data-mark=focus]_.pv-line]:shadow-[inset_2px_0_var(--tool-accent)]',
-  '[&[data-mark=add]]:[--pv-bg:color-mix(in_srgb,var(--status-success)_11%,var(--surface-canvas))]',
-  '[&[data-mark=remove]]:[--pv-bg:color-mix(in_srgb,var(--status-error)_12%,var(--surface-canvas))]',
+  '[&[data-mark=add]]:[--pv-bg:color-mix(in_srgb,var(--status-success)_14%,transparent)]',
+  '[&[data-mark=remove]]:[--pv-bg:color-mix(in_srgb,var(--status-error)_14%,transparent)]',
   '[&[data-mark=add]_:is(.pv-sign,.pv-line)]:text-[var(--tool-good)]',
   '[&[data-mark=remove]_:is(.pv-sign,.pv-line)]:text-[var(--tool-bad)]',
   '[&_code]:py-0 [&_code]:pr-[20px] [&_code]:pl-[9px] [&_code]:[font:inherit]',

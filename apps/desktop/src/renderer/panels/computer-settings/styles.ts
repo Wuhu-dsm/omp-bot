@@ -11,10 +11,10 @@ export const COMPUTER_ACCESS_CLASS = cn(
 /** 启用电脑操作主图标徽章（开启时高亮为主题强调色）。 */
 export const COMPUTER_ACCESS_ICON_CLASS = cn(
   'computer-icon grid place-items-center w-[38px] h-[38px] rounded-[11px] text-ink-secondary',
-  'bg-[color-mix(in_srgb,var(--surface-control)_77%,var(--surface-popover))]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]',
   '[transition:background-color_140ms_ease,color_140ms_ease] motion-reduce:transition-none',
   'group-data-[enabled=true]/access:text-[var(--settings-accent)]',
-  'group-data-[enabled=true]/access:bg-[color-mix(in_srgb,var(--settings-accent)_14%,var(--surface-popover))]',
+  'group-data-[enabled=true]/access:bg-[color-mix(in_srgb,var(--settings-accent)_14%,transparent)]',
 );
 
 /** 开关/策略标题文字。 */
@@ -63,7 +63,7 @@ export const COMPUTER_OPTION_CARD_CLASS = cn(
   'peer-checked:bg-[color-mix(in_srgb,var(--settings-accent)_12%,transparent)]',
   'peer-checked:group-hover/option:bg-[color-mix(in_srgb,var(--settings-accent)_12%,transparent)]',
   'peer-checked:[&>.computer-icon]:text-[var(--settings-accent)]',
-  'peer-checked:[&>.computer-icon]:bg-[color-mix(in_srgb,var(--settings-accent)_14%,var(--surface-popover))]',
+  'peer-checked:[&>.computer-icon]:bg-[color-mix(in_srgb,var(--settings-accent)_14%,transparent)]',
   'peer-checked:[&_.computer-radio]:border-[var(--settings-accent)] peer-checked:[&_.computer-radio]:bg-[var(--settings-accent)]',
   'peer-checked:[&_.computer-radio_svg]:opacity-100',
   'peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--settings-accent)] peer-focus-visible:outline-offset-2',
@@ -72,7 +72,7 @@ export const COMPUTER_OPTION_CARD_CLASS = cn(
 /** 策略卡左侧图标徽章。 */
 export const COMPUTER_OPTION_ICON_CLASS = cn(
   'computer-icon grid place-items-center w-[34px] h-[34px] rounded-[9px] text-ink-secondary',
-  'bg-[color-mix(in_srgb,var(--surface-control)_77%,var(--surface-popover))]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]',
   '[transition:background-color_140ms_ease,color_140ms_ease] motion-reduce:transition-none',
 );
 

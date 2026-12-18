@@ -129,7 +129,7 @@ export const SETTINGS_ITEMS_CLASS = cn(
 export const SETTINGS_WARNING_CLASS = cn(
   'settings-warning flex items-center gap-2 mt-[14px] mr-[60px] mb-0 ml-[24px]',
   'max-[720px]:mt-2 max-[720px]:mx-3 max-[720px]:mb-0',
-  'text-ink text-[length:var(--text-sm)] bg-[color-mix(in_srgb,var(--status-attention)_8%,var(--surface-popover))]',
+  'text-ink text-[length:var(--text-sm)] bg-[color-mix(in_srgb,var(--status-attention)_8%,transparent)]',
   'border border-border-control rounded-md py-[9px] px-[14px] [&_svg]:text-status-attention',
 );
 

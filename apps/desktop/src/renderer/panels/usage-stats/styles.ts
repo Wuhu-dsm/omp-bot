@@ -4,7 +4,7 @@ import { cn } from '../../lib/cn';
 /** 用量统计根容器（承载双主题热力图与图表 CSS 变量）。 */
 export const US_ROOT = cn(
   'us-root h-full flex flex-col min-h-0 tabular-nums',
-  '[--us-card:color-mix(in_srgb,var(--surface-canvas)_45%,var(--surface-popover))]',
+  '[--us-card:color-mix(in_srgb,var(--surface-popover)_32%,transparent)]',
   '[--heat-0:rgba(255,255,255,0.055)]',
   '[--heat-1:rgba(147,98,244,0.26)]',
   '[--heat-2:rgba(147,98,244,0.5)]',
@@ -16,7 +16,7 @@ export const US_ROOT = cn(
   '[--chart-output:#a77bfa]',
   '[--chart-cost:#f472b6]',
   '[--chart-grid:rgba(255,255,255,0.06)]',
-  'light:[--us-card:#fafbfc]',
+  'light:[--us-card:color-mix(in_srgb,#ffffff_32%,transparent)]',
   'light:[--heat-0:rgba(15,23,42,0.06)]',
   'light:[--heat-1:rgba(147,98,244,0.22)]',
   'light:[--heat-2:rgba(147,98,244,0.44)]',
@@ -43,7 +43,7 @@ export const US_SUB =
 
 /** 同步状态胶囊徽章。 */
 export const US_SYNC_PILL =
-  'us-sync-pill inline-flex items-center gap-[5px] py-[1px] px-[7px] rounded-[99px] bg-[var(--surface-control)] text-[var(--ink-secondary)]';
+  'us-sync-pill inline-flex items-center gap-[5px] py-[1px] px-[7px] rounded-[99px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-[var(--ink-secondary)]';
 
 /** 同步状态圆点指示灯。 */
 export const US_SYNC_DOT = cn(

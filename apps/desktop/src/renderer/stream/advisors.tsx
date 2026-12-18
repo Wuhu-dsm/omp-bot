@@ -33,7 +33,7 @@ export function AdvisorNotes({ card, memory, onExpand }: {
   const key = `advisor:${card.id}`;
   const more = card.notes.length - visibleNotes;
   return <article data-advisor-card={card.id} aria-label="顾问意见"
-    className="rounded-xl border border-hairline bg-[color-mix(in_srgb,var(--surface-popover)_78%,transparent)] px-3.5 py-3">
+    className="rounded-xl border border-hairline bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] px-3.5 py-3">
     <header className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-ink">
       <Eye size={15} className="shrink-0 text-ink-secondary" aria-hidden="true" />顾问意见
       <span className="text-[11px] font-normal tabular-nums text-ink-muted">{card.notes.length} 条</span>

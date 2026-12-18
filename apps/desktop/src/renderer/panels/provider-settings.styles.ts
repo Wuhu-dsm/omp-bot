@@ -27,8 +27,8 @@ const PROVIDER_BUTTON_CORE = cn(
   'border rounded-md leading-[1.35] whitespace-nowrap',
   'enabled:hover:bg-[var(--surface-hover)]',
   'data-[primary=true]:text-[var(--settings-accent)]',
-  'data-[primary=true]:bg-[color-mix(in_srgb,var(--settings-accent)_8%,var(--surface-popover))]',
-  'data-[primary=true]:enabled:hover:bg-[color-mix(in_srgb,var(--settings-accent)_14%,var(--surface-popover))]',
+  'data-[primary=true]:bg-[color-mix(in_srgb,var(--settings-accent)_12%,transparent)]',
+  'data-[primary=true]:enabled:hover:bg-[color-mix(in_srgb,var(--settings-accent)_18%,transparent)]',
   'data-[danger=true]:text-[var(--status-error)]',
   '[&:is(:disabled,[aria-disabled=true])]:opacity-60 [&:is(:disabled,[aria-disabled=true])]:cursor-default',
 );

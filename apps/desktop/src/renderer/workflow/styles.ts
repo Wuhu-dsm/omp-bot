@@ -7,7 +7,7 @@ import { cpControlBaseClass } from '../composer/composer.styles';
 export const WF_PAUSE_NOTICE_CLASS = cn(
   'wf-pause-notice flex items-center justify-center gap-2 min-h-[32px] py-[5px] px-4 flex-none',
   'border-b border-[color-mix(in_srgb,var(--status-attention,#f59e0b)_34%,transparent)]',
-  'bg-[color-mix(in_srgb,var(--status-attention,#f59e0b)_12%,var(--surface-canvas))]',
+  'bg-[color-mix(in_srgb,var(--status-attention,#f59e0b)_12%,transparent)]',
   'font-sans font-normal text-[12px] leading-[1.45]',
 );
 
@@ -20,7 +20,7 @@ export const WF_PAUSE_DESC_CLASS = 'wf-pause-desc text-ink-secondary min-w-0 ove
 /** 底栏停止按钮旁的独立暂停/继续圆形按钮。 */
 export const CP_PAUSE_BTN_CLASS = cn(
   'cp-pause-btn w-[28px] h-[28px] flex-none rounded-full inline-grid place-items-center p-0',
-  'border border-border-control bg-[var(--surface-control,var(--surface-hover))] text-ink cursor-pointer',
+  'border border-border-control bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-ink cursor-pointer',
   'transition-[background-color,border-color,color] duration-[140ms] ease-out',
   'enabled:hover:bg-selected',
   'data-[paused=true]:bg-[var(--status-attention,#f59e0b)] data-[paused=true]:border-[var(--status-attention,#f59e0b)] data-[paused=true]:text-[#161107]',

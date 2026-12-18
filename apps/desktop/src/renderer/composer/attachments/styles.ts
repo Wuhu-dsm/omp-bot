@@ -59,7 +59,7 @@ export const ATTACH_ITEM_IMAGE = [
 /** 附件类型图标底座基础样式。 */
 export const ATTACH_GLYPH_BASE = [
   'grid flex-none place-items-center w-[28px] h-[28px] rounded-[6px]',
-  'bg-[color-mix(in_srgb,var(--glyph-tone)_15%,var(--surface-popover))]',
+  'bg-[color-mix(in_srgb,var(--glyph-tone)_18%,transparent)]',
   'text-[color-mix(in_srgb,var(--glyph-tone)_53%,var(--ink-primary))]',
 ].join(' ');
 

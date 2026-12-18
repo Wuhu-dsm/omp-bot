@@ -202,7 +202,7 @@ export const PL_TOC_LEVEL_CLASS: Record<number, string> = {
 /** 对话流内提案摘要卡容器。 */
 export const PL_STREAM_CARD_CLASS = cn(
   'pl-stream-card flex items-center justify-between gap-[12px] mt-[8px] py-[10px] px-[14px] rounded-[13px]',
-  'border border-hairline bg-[color-mix(in_srgb,var(--surface-panel)_72%,transparent)]',
+  'border border-hairline bg-[color-mix(in_srgb,var(--surface-panel)_32%,transparent)]',
 );
 
 /** 对话流提案摘要卡左侧信息列。 */

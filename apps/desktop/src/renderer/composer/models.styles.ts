@@ -9,15 +9,15 @@ export const cpModelsThemeClass = [
   '[--level-dot:#a9aebd]',
   '[--level-highlight:rgb(255_255_255/68%)]',
   '[--level-shadow:0_1px_3px_rgb(32_26_56/13%),0_2px_7px_rgb(32_26_56/12%)]',
-  '[--tab-selected:var(--surface-popover)]',
-  '[--tab-base:var(--surface-control)]',
+  '[--tab-selected:color-mix(in_srgb,var(--surface-popover)_48%,transparent)]',
+  '[--tab-base:color-mix(in_srgb,var(--surface-control)_42%,transparent)]',
   'dark:[--level-ink:#c6b3ff]',
   'dark:[--level-fill:linear-gradient(100deg,#925cef,#32bedb)]',
   'dark:[--level-track:#343743]',
   'dark:[--level-dot:#81889b]',
   'dark:[--level-shadow:0_1px_4px_rgb(0_0_0/26%),0_2px_9px_rgb(0_0_0/25%)]',
-  'dark:[--tab-selected:var(--level-track)]',
-  'dark:[--tab-base:var(--surface-canvas)]',
+  'dark:[--tab-selected:color-mix(in_srgb,var(--level-track)_72%,transparent)]',
+  'dark:[--tab-base:color-mix(in_srgb,var(--surface-canvas)_36%,transparent)]',
 ].join(' ');
 
 /** 模型品牌图标：Claude 星芒橙色描边。 */

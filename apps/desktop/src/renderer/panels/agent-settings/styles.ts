@@ -18,7 +18,7 @@ export const AGENT_BTN_BASE = cn(
 export const AGENT_SETTINGS_SURFACE = cn(
   'agent-settings',
   '[--agent-accent:#3e51ba] dark:[--agent-accent:#a9b6ff]',
-  '[--agent-accent-wash:color-mix(in_srgb,var(--agent-accent)_10%,var(--surface-popover))]',
+  '[--agent-accent-wash:color-mix(in_srgb,var(--agent-accent)_10%,transparent)]',
   '[--agent-focus:var(--prism-violet)]',
   'relative w-full h-full text-[var(--ink-primary)] bg-transparent',
   'font-sans font-normal text-[14px] leading-[1.55]',

@@ -224,7 +224,7 @@ export const TOOL_DETAIL_CLASS = cn(
 /** 工具详情顶部工具栏。 */
 export const TOOL_TOOLBAR_CLASS = cn(
   'tool-toolbar flex items-center gap-[7px] pt-[5px] pr-[7px] pb-0 pl-[13px]',
-  'text-[var(--stream-secondary)] text-[length:var(--text-xs)] bg-[var(--surface-chrome)]',
+  'text-[var(--stream-secondary)] text-[length:var(--text-xs)] bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)]',
   '[&_strong]:font-medium [&_time]:ml-auto [&_time]:whitespace-nowrap [&>svg]:text-[var(--tool-accent)]',
   '[&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap',
   '[[data-tool=bash]_&]:pt-[6px] [[data-tool=bash]_&]:pr-[8px] [[data-tool=bash]_&]:pb-0 [[data-tool=bash]_&]:pl-[14px] [[data-tool=bash]_&]:gap-[8px]',
@@ -244,7 +244,7 @@ export const TOOL_ICON_BTN_CLASS = cn(
 export const TOOL_INPUT_CLASS = cn(
   'tool-input m-0 pt-[8px] px-[14px] pb-[12px] max-h-[200px] overflow-auto',
   'whitespace-pre-wrap [overflow-wrap:anywhere] overscroll-x-contain [tab-size:2]',
-  'font-normal text-[13px] leading-[1.6] font-[family-name:var(--stream-mono)] [font-variant-ligatures:none] bg-[var(--surface-chrome)]',
+  'font-normal text-[13px] leading-[1.6] font-[family-name:var(--stream-mono)] [font-variant-ligatures:none] bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)]',
   '[[data-tool=bash]_&]:pt-[4px] [[data-tool=bash]_&]:px-[16px] [[data-tool=bash]_&]:pb-[12px]',
   '[[data-tool=bash]_&]:text-[13.5px] [[data-tool=bash]_&]:leading-[21px]',
   '[[data-tool=bash]_&_code]:before:content-["$_"] [[data-tool=bash]_&_code]:before:text-[var(--tool-accent)]',
@@ -257,7 +257,7 @@ export const TOOL_OUTPUT_WRAP_CLASS = cn(
   'tool-output-wrap relative border-t border-[var(--border-control)]',
   '[&[data-more]]:after:content-[""] [&[data-more]]:after:absolute [&[data-more]]:after:bottom-0',
   '[&[data-more]]:after:left-0 [&[data-more]]:after:right-[10px] [&[data-more]]:after:h-[20px]',
-  '[&[data-more]]:after:bg-[linear-gradient(transparent,var(--surface-canvas))] [&[data-more]]:after:pointer-events-none',
+  '[&[data-more]]:after:bg-[linear-gradient(transparent,color-mix(in_srgb,var(--surface-canvas)_42%,transparent))] [&[data-more]]:after:pointer-events-none',
 );
 
 /** 工具输出区基础样式（非 Bash）。 */
@@ -305,7 +305,7 @@ export const TOOL_OUTPUT_COPY_CLASS = cn(TOOL_ICON_BTN_CLASS, 'absolute right-[8
 export const TOOL_OUTPUT_DOWN_CLASS = cn(
   TOOL_ICON_BTN_CLASS,
   'term-down absolute top-auto bottom-[8px] right-[9px] z-[1] rounded-full',
-  'border border-[var(--border-control)] shadow-[var(--stream-shadow)] bg-[var(--surface-canvas)]',
+  'border border-[var(--border-control)] shadow-[var(--stream-shadow)] bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)]',
 );
 
 /** 终端行内定位光标。 */

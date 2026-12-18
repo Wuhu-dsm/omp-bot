@@ -82,7 +82,7 @@ export const wtRemoveHeadingClass = 'worktree-remove-heading flex gap-[10px] ite
 
 /** 清理确认 34x34 警示图标底块。 */
 export const wtRemoveMarkClass =
-  'worktree-remove-mark grid flex-none place-items-center w-[34px] h-[34px] text-status-error bg-[color-mix(in_srgb,var(--status-error)_11%,var(--surface-popover))] rounded-[8px]';
+  'worktree-remove-mark grid flex-none place-items-center w-[34px] h-[34px] text-status-error bg-[color-mix(in_srgb,var(--status-error)_14%,transparent)] rounded-[8px]';
 
 /** 清理确认标题。 */
 export const wtRemoveTitleClass = 'm-0 [font-size:var(--cp-font)] font-semibold';
@@ -112,9 +112,9 @@ export const wtRemoveCancelBtnClass = [
 export const wtRemoveConfirmBtnClass = [
   'flex items-center justify-center gap-[9px] w-auto min-h-[32px] py-[6px] px-[10px] rounded-[9px]',
   'border border-[color-mix(in_srgb,var(--status-error)_38%,var(--border-control))]',
-  'text-status-error bg-[color-mix(in_srgb,var(--status-error)_9%,var(--surface-popover))]',
+  'text-status-error bg-[color-mix(in_srgb,var(--status-error)_12%,transparent)]',
   'transition-[color,background-color] duration-[100ms]',
-  'enabled:hover:bg-[color-mix(in_srgb,var(--status-error)_17%,var(--surface-popover))]',
+  'enabled:hover:bg-[color-mix(in_srgb,var(--status-error)_20%,transparent)]',
   'enabled:focus-visible:outline-1 enabled:focus-visible:outline-prism-violet enabled:focus-visible:-outline-offset-1',
 ].join(' ');
 

@@ -10,7 +10,7 @@ export const QA_CARD_BASE = cn(
   '[--qa-active:color-mix(in_srgb,var(--ink-primary)_6.3%,var(--dk-panel))] [--qa-submit:#6544cf]',
   'dark:[--qa-active:color-mix(in_srgb,var(--ink-primary)_8.5%,var(--dk-panel))] dark:[--qa-submit:#7953dc]',
   'relative min-w-0 min-h-0 max-h-[min(460px,57dvh)] flex flex-col',
-  'border border-[var(--border-control)] text-[var(--ink-primary)] bg-[var(--dk-panel)] shadow-[var(--dk-shadow)]',
+  'border border-[var(--border-control)] text-[var(--ink-primary)] bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] shadow-[var(--dk-shadow)]',
   '[font-family:var(--dk-face)] font-normal text-[15px] leading-[1.52] tabular-nums',
   'animate-[dk-enter_0.19s_cubic-bezier(0.2,0.76,0.25,1)] focus:outline-none focus-visible:outline-none',
   '[@media(max-height:660px)]:[--row-h:29px] [@media(max-height:660px)]:text-[14px]',
@@ -88,7 +88,7 @@ export const QA_SCROLL = cn(
 /** 审批命令或代码提示块。 */
 export const QA_CODE = cn(
   'qa-code block rounded-[11px] mx-[4px] mt-0 mb-[12px] py-[6px] px-[11px]',
-  'bg-[color-mix(in_srgb,var(--surface-control)_72%,var(--dk-panel))] dark:bg-[var(--surface-canvas)]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]',
   'whitespace-pre-wrap [overflow-wrap:anywhere] font-mono font-normal text-[13.5px] leading-[20px] select-text',
   '[@media(max-height:660px)]:mb-[7px] [@media(max-height:660px)]:py-[4px] [@container_dock_(max-width:360px)]:text-[12.5px]',
 );
@@ -98,7 +98,7 @@ export const QA_MESSAGE = 'qa-message text-[var(--ink-secondary)] mx-[8px] mt-0 
 /** 模型额度回退结构化信息框。 */
 export const QA_INFO_BOX = cn(
   'qa-info-box mx-[4px] mt-0 mb-[10px] py-[9px] px-[12px] rounded-[12px] border border-[var(--border-hairline)]',
-  'bg-[color-mix(in_srgb,var(--surface-control)_65%,var(--dk-panel))] dark:bg-[color-mix(in_srgb,var(--surface-canvas)_82%,var(--dk-panel))]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]',
   'text-[13px] leading-[1.55]',
 );
 /** 模型额度回退原因说明。 */

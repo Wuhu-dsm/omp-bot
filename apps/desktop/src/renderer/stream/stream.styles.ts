@@ -299,7 +299,7 @@ export const USER_MESSAGE_WRAP = cn(
 export const USER_STEER_RECEIPT = cn(
   'stream-steer-receipt flex items-center gap-[4px] w-fit mt-0 mr-[4px] mb-[5px] ml-auto py-px pr-[8px] pl-[6px]',
   'border border-[color-mix(in_srgb,var(--status-success)_20%,var(--border-hairline))] rounded-[999px]',
-  'text-ink-secondary bg-[color-mix(in_srgb,var(--status-success)_8%,var(--surface-popover))] backdrop-blur-[8px]',
+  'text-ink-secondary bg-[color-mix(in_srgb,var(--status-success)_12%,transparent)] backdrop-blur-[8px]',
   'text-[11.5px] font-medium leading-[1.55] tracking-[0.01em] select-none',
   'dark:border-[color-mix(in_srgb,var(--status-success)_24%,rgb(255_255_255/10%))]',
   'dark:bg-[color-mix(in_srgb,var(--status-success)_10%,rgb(26_28_38/58%))]',

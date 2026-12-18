@@ -56,7 +56,7 @@ export const DK_CURRENT = 'dk-current contents';
 /** 已提交插话等待本轮接收的状态胶囊。 */
 export const DK_STEER_STATUS = cn(
   'dk-steer-status flex-none self-center py-[5px] px-[12px] rounded-[16px]',
-  'text-[var(--ink-primary)] bg-[var(--dk-panel)] border border-[var(--border-hairline)] text-[13px] leading-[1.5]',
+  'text-[var(--ink-primary)] bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] border border-[var(--border-hairline)] text-[13px] leading-[1.5]',
 );
 
 /** 子代理请求来源提示条。 */
@@ -169,7 +169,7 @@ export const DK_FIELD = 'dk-field flex flex-[1_1_132px] min-w-0 flex-col gap-[5p
 export const DK_FIELD_LABEL = 'text-[var(--ink-secondary)] text-[13px]';
 /** 单字段输入控件（input / select / textarea）。 */
 export const DK_FIELD_CONTROL = cn(
-  'bg-[var(--surface-canvas)] text-[var(--ink-primary)] rounded-[9px] border border-[var(--dk-edge)]',
+  'bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] text-[var(--ink-primary)] rounded-[8px] border border-[var(--dk-edge)]',
   'm-0 py-[7px] px-[10px] w-full min-w-0 leading-[20px] resize-none placeholder:text-[var(--dk-subtle)]',
   'aria-[invalid=true]:focus:outline aria-[invalid=true]:focus:outline-1 aria-[invalid=true]:focus:outline-[var(--status-error)] aria-[invalid=true]:focus:-outline-offset-1',
   '[@container_dock_(max-width:520px)]:py-[5px] [@container_dock_(max-width:520px)]:px-[7px]',
@@ -199,7 +199,7 @@ export const DK_SECONDARY = cn('dk-secondary', DK_FOOTER_BTN, 'hover:bg-[var(--s
 export const DK_QUEUE_BASE = cn(
   DK_VARS,
   'flex-[0_6_auto] flex flex-col py-[5px] px-[8px] text-[var(--ink-secondary)]',
-  'border border-[var(--border-hairline)] bg-[var(--dk-panel)] rounded-[17px] shadow-[var(--dk-shadow)]',
+  'border border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] rounded-[17px] shadow-[var(--dk-shadow)]',
   '[&[hidden]]:hidden [@media(max-height:660px)]:py-[2px]',
   DK_CHAT_GLASS,
 );
@@ -257,4 +257,4 @@ export const DK_PREVIEW = 'dk-preview overflow-hidden whitespace-nowrap text-ell
 /** 待发消息附件摘要。 */
 export const DK_FILES = 'dk-files flex min-w-0 items-center gap-[4px] text-[13px] ml-[6px] [&>svg]:flex-none [&>span]:overflow-hidden [&>span]:whitespace-nowrap [&>span]:text-ellipsis';
 /** 待发消息行内编辑文本框。 */
-export const DK_ROW_TEXTAREA = 'flex-1 min-w-0 resize-none py-[2px] px-[6px] border border-[var(--dk-edge)] rounded-[7px] bg-[var(--surface-canvas)] text-[var(--ink-primary)] leading-[21px]';
+export const DK_ROW_TEXTAREA = 'flex-1 min-w-0 resize-none py-[2px] px-[6px] border border-[var(--dk-edge)] rounded-[8px] bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] text-[var(--ink-primary)] leading-[21px]';
