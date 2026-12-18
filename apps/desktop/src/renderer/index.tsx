@@ -10,6 +10,7 @@ import { ChatStream } from './stream';
 import { SystemUI } from './components/ui';
 import { DEFAULT_BACKGROUND_THEME } from '../shared/desktop';
 import { cn } from './lib/cn';
+import { GLASS_READING_CLASS } from './lib/glass.styles';
 import { useWorkbench, boot } from './store';
 import { SubagentWorkspace } from './subagents/workspace';
 import { PauseNoticeBar } from './workflow/pause-bar';
@@ -28,6 +29,7 @@ const CHAT_LAYOUT_CLASS = cn(
   // 正文测量只改变绘制遮罩：固定坐标层不随首轮正文、滚动或结算回执移动。
   '[--land-bleed-x:clamp(24px,6vw,82px)] [--land-bleed-y:clamp(28px,8vh,68px)]',
   "before:content-[''] before:pointer-events-none before:absolute before:-z-10 before:bg-[var(--land-reading)]",
+  GLASS_READING_CLASS,
   'before:inset-x-[calc(-1_*_var(--land-bleed-x))] before:inset-y-[calc(-1_*_var(--land-bleed-y))]',
   'before:[mask-position:calc(var(--land-text-x,0px)_-_var(--land-stage-x,0px))_calc(var(--land-text-y,0px)_-_var(--land-stage-y,0px))]',
   'before:[mask-size:calc(var(--land-text-w,calc(-2_*_var(--land-bleed-x)))_+_2_*_var(--land-bleed-x))_calc(var(--land-text-h,calc(-2_*_var(--land-bleed-y)))_+_2_*_var(--land-bleed-y))] before:[mask-repeat:no-repeat]',

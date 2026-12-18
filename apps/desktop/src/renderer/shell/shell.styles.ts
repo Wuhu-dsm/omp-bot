@@ -1,5 +1,12 @@
 /** 桌面壳层共用 Tailwind v4 样式常量：窗口骨架、顶栏、状态栏、动作菜单、状态灯与确认/设置弹窗。 */
 import { cn } from '../lib/cn';
+import {
+  GLASS_CHROME_CLASS,
+  GLASS_CONTROL_CLASS,
+  GLASS_ICON_BTN_CLASS,
+  GLASS_PANEL_CLASS,
+  GLASS_POPOVER_CLASS,
+} from '../lib/glass.styles';
 
 /** 顶部 2px 四态语义流光光束。 */
 export const TOP_PRISM_BEAM_CLASS = cn(
@@ -20,7 +27,8 @@ export const TOP_PRISM_BEAM_CLASS = cn(
 
 /** 主舞台容器。 */
 export const MAIN_STAGE_CLASS = cn(
-  'main-stage m2-main relative flex flex-col min-w-0 min-h-0 h-full overflow-hidden bg-transparent',
+  'main-stage m2-main relative flex flex-col min-w-0 min-h-0 h-full overflow-hidden',
+  GLASS_PANEL_CLASS,
   '[container-name:stage] [container-type:inline-size] max-[850px]:col-start-1',
 );
 
@@ -81,9 +89,8 @@ export const SIDEBAR_RESIZE_CLASS = cn(
 /** 顶栏基础样式。 */
 export const TITLEBAR_BASE_CLASS = cn(
   'm2-titlebar h-[38px] shrink-0 grid grid-cols-[268px_minmax(0,1fr)_auto] max-[720px]:grid-cols-[auto_minmax(0,1fr)_auto]',
-  'items-center border-b border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_92%,transparent)]',
-  'backdrop-blur-[14px] select-none z-30',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_80%,transparent)] [html[data-bg]_&]:backdrop-blur-[8px]',
+  'items-center border-b border-hairline select-none z-30',
+  GLASS_CHROME_CLASS,
   '[-webkit-app-region:drag] [app-region:drag] [&_button]:[-webkit-app-region:no-drag] [&_button]:[app-region:no-drag]',
 );
 
@@ -110,6 +117,7 @@ export const PI_SHINE_SWEEP_CLASS = cn(
 /** 顶栏通用图标按钮。 */
 export const TITLEBAR_ICON_BTN_CLASS = cn(
   'm2-tb-icon w-7 h-7 rounded-xs inline-flex items-center justify-center text-ink',
+  GLASS_ICON_BTN_CLASS,
   '[transition:background_0.14s,color_0.14s] hover:bg-hover hover:text-ink',
   '[&>span]:inline-flex [&>span]:items-center [&>span]:justify-center',
 );
@@ -165,8 +173,8 @@ export const WIN_CTL_CLOSE_BTN_CLASS = cn(WIN_CTL_BTN_CLASS, 'close hover:bg-[#e
 /** 底部全局状态栏（含子级状态项共用基础规则）。 */
 export const STATUSBAR_CLASS = cn(
   'm2-statusbar h-[26px] shrink-0 flex items-center justify-between px-3 max-[540px]:px-1',
-  'border-t border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_95%,transparent)]',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_56%,transparent)] [html[data-bg]_&]:backdrop-blur-[8px] [html[data-bg]_&]:backdrop-saturate-[124%]',
+  'border-t border-hairline',
+  GLASS_CHROME_CLASS,
   'text-[length:var(--text-2xs)] text-ink-muted select-none z-30',
   '[&_:where(.m2-sb-item)]:inline-flex [&_:where(.m2-sb-item)]:items-center [&_:where(.m2-sb-item)]:gap-[6px]',
   '[&_:where(.m2-sb-item)]:h-5 [&_:where(.m2-sb-item)]:px-[6px] [&_:where(.m2-sb-item)]:rounded-xs',
@@ -195,7 +203,8 @@ export const STATUS_LAMP_KIND_CLASS = {
 /** 会话/项目操作浮层菜单容器。 */
 export const ACTION_MENU_CLASS = cn(
   'm2-action-menu relative z-[85] w-[224px] p-[6px] rounded-lg',
-  'bg-popover border border-border-popover shadow-ui-popover flex flex-col gap-px',
+  GLASS_POPOVER_CLASS,
+  'border border-border-popover flex flex-col gap-px',
 );
 
 /** 浮层菜单项。 */
@@ -221,7 +230,8 @@ export const CONFIRM_OVERLAY_CLASS = 'desktop-confirm-overlay fixed inset-0 z-[9
 /** 二次确认弹窗容器。 */
 export const CONFIRM_DIALOG_CLASS = cn(
   'desktop-confirm-dialog fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[91]',
-  'w-[min(420px,calc(100%-32px))] py-[18px] px-5 border border-border-popover rounded-xl bg-popover shadow-ui-popover text-ink',
+  'w-[min(420px,calc(100%-32px))] py-[18px] px-5 border border-border-popover rounded-xl text-ink',
+  GLASS_POPOVER_CLASS,
 );
 
 /** 弹窗标题。 */
@@ -236,7 +246,8 @@ export const CONFIRM_ACTIONS_CLASS = 'desktop-confirm-actions flex justify-end g
 /** 弹窗取消按钮。 */
 export const CONFIRM_CANCEL_BTN_CLASS = cn(
   'desktop-confirm-cancel h-8 px-[14px] rounded-sm text-[length:var(--text-sm)] font-medium [transition:background-color_0.12s,opacity_0.12s]',
-  'border border-border-control bg-control text-ink enabled:hover:bg-control-hover',
+  GLASS_CONTROL_CLASS,
+  'border border-border-control text-ink',
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:outline-offset-2 disabled:opacity-55 disabled:cursor-default',
 );
 

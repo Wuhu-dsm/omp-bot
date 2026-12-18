@@ -1,13 +1,14 @@
 /** 设置面板及预览缩略图、单选控件与快捷键表的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 设置面板根容器（定义浅色/深色设置专用变量与双栏网格）。 */
 export const SETTINGS_PANEL_CLASS = cn(
   'settings-panel outline-none relative w-full h-full grid',
   'grid-cols-[clamp(184px,20%,216px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]',
   'max-[720px]:grid-cols-[minmax(0,1fr)] max-[720px]:grid-rows-[auto_minmax(0,1fr)]',
-  'font-normal text-[14px] leading-[1.5] tabular-nums text-ink bg-popover',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-popover)_88%,transparent)] [html[data-bg]_&]:backdrop-blur-[20px] [html[data-bg]_&]:backdrop-saturate-[128%]',
+  'font-normal text-[14px] leading-[1.5] tabular-nums text-ink',
+  GLASS_POPOVER_CLASS,
   '[font-family:"Segoe_UI_Variable_Text","Segoe_UI","PingFang_SC","Microsoft_YaHei_UI",var(--font-sans)]',
   '[--settings-accent:#2c73c9]',
   '[--settings-note:color-mix(in_srgb,var(--ink-secondary)_48%,var(--ink-muted))]',

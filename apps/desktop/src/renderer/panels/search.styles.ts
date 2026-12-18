@@ -1,5 +1,6 @@
 /** 全局搜索面板、结果列表与内嵌单选菜单的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 搜索面板根容器（顶部范围栏与底栏固定，中间结果区独立滚动）。 */
 export const SEARCH_PANEL_CLASS = cn(
@@ -8,7 +9,7 @@ export const SEARCH_PANEL_CLASS = cn(
   'max-[540px]:grid-rows-[51px_minmax(0,1fr)_40px]',
   '[@media(max-height:420px)]:grid-rows-[48px_minmax(0,1fr)]',
   'font-normal text-[14px] leading-[1.5] tabular-nums text-ink text-left select-none',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-popover)_88%,transparent)] [html[data-bg]_&]:backdrop-blur-[20px] [html[data-bg]_&]:backdrop-saturate-[128%]',
+  GLASS_POPOVER_CLASS,
   '[font-family:"Segoe_UI_Variable_Text","Segoe_UI","PingFang_SC","Microsoft_YaHei_UI",var(--font-sans)]',
   '[--search-dim:color-mix(in_srgb,var(--ink-secondary)_63%,var(--ink-muted))]',
   '[--search-accent:color-mix(in_srgb,var(--prism-violet)_68%,var(--ink-primary))]',
@@ -66,7 +67,8 @@ export const SEARCH_TRUNCATE_CLASS = 'min-w-0 whitespace-nowrap overflow-hidden 
 export const SEARCH_MENU_CLASS = cn(
   'search-menu absolute z-[2] top-[calc(100%-2px)] left-[9px] p-[5px] w-[168px]',
   'max-h-[min(414px,100dvh-105px)] overflow-auto overscroll-contain',
-  'border border-border-popover shadow-ui-popover rounded-[13px] bg-popover',
+  'border border-border-popover rounded-[13px]',
+  GLASS_POPOVER_CLASS,
   'animate-[rv-open_0.12s_ease-out]',
   'data-[type=project]:left-auto data-[type=project]:right-[9px] data-[type=project]:w-[min(224px,100%-18px)]',
 );

@@ -1,12 +1,14 @@
 /** 统一右侧多标签抽屉的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_DRAWER_CLASS, GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 右侧抽屉主容器（支持 CSS 变量实时调宽、窄窗与放大态通栏覆盖）。 */
 export const RD_DRAWER_CLASS = cn(
   'sa-workspace-drawer right-drawer relative flex flex-col min-h-0 min-w-0',
   'flex-[0_0_var(--right-drawer-width,480px)]',
-  'border-l border-l-[color:var(--land-rule,var(--border-hairline))] bg-[var(--land-panel,var(--surface-canvas))] text-ink',
-  '[background-image:var(--land-grain,none)] [backdrop-filter:var(--land-filter,none)]',
+  'border-l border-l-[color:var(--land-rule,var(--border-hairline))] text-ink',
+  GLASS_DRAWER_CLASS,
+  '[background-image:var(--land-grain,none)]',
   'font-sans font-normal text-[13px] leading-[1.5] z-[4]',
   'motion-safe:animate-[sa-enter_160ms_ease-out_both]',
   "[.sa-workspace[data-workspace-layout='narrow']>&]:absolute [.sa-workspace[data-workspace-layout='narrow']>&]:inset-0",
@@ -83,7 +85,8 @@ export const RD_ICON_BTN_CLASS = cn(
 
 /** `+` 快捷新增标签菜单浮层。 */
 export const RD_ADD_POP_CLASS = cn(
-  'w-[184px] p-1.5 rounded-[11px] border border-border-control bg-popover text-ink',
+  'w-[184px] p-1.5 rounded-[11px] border border-border-control text-ink',
+  GLASS_POPOVER_CLASS,
   'shadow-[var(--shadow-float,0_12px_32px_rgb(0_0_0/35%))] flex flex-col gap-0.5 z-[70]',
   'font-sans text-[12.5px]',
 );

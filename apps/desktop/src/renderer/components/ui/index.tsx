@@ -3,6 +3,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { Tooltip as Primitive } from 'radix-ui';
 import { Toaster, toast } from 'sonner';
 import { cn } from '../../lib/cn';
+import { GLASS_BUBBLE_CLASS } from '../../lib/glass.styles';
 export { Dialog, HoverCard, Popover, DropdownMenu } from 'radix-ui';
 export { LoadingState, type LoadingStateProps, type LoadingStateVariant } from './loading';
 
@@ -13,15 +14,18 @@ interface TipProps {
 }
 
 const TOOLTIP_CLASS = cn(
-  'desktop-tip z-[200] text-[var(--popover-foreground)] bg-[var(--popover)]',
-  'border border-border-popover shadow-ui-popover font-sans font-normal text-[length:var(--text-xs)] leading-[1.5]',
+  'desktop-tip z-[200] text-[var(--popover-foreground)]',
+  GLASS_BUBBLE_CLASS,
+  'border border-border-popover font-sans font-normal text-[length:var(--text-xs)] leading-[1.5]',
   'rounded-sm py-[5px] px-[9px] max-w-[min(360px,90vw)] [overflow-wrap:anywhere]',
 );
 
 const TOOLTIP_KBD_CLASS = '[font:inherit] ml-2 text-ink-muted';
 
 const TOAST_MESSAGE_CLASS = cn(
-  'desktop-message z-[200]! text-[var(--popover-foreground)]! bg-[var(--popover)]!',
+  'desktop-message z-[200]! text-[var(--popover-foreground)]!',
+  'bg-[color-mix(in_srgb,var(--surface-popover)_66%,transparent)]! backdrop-blur-[24px]! backdrop-saturate-[160%]!',
+  'motion-reduce:bg-[color-mix(in_srgb,var(--surface-popover)_94%,transparent)]! motion-reduce:backdrop-blur-[6px]!',
   'border! border-solid! border-border-popover! shadow-ui-popover!',
   'font-sans! font-normal! text-[length:var(--text-sm)]! leading-[1.5]! rounded-md!',
 );

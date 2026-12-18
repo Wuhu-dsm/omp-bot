@@ -1,4 +1,5 @@
 /** 核心输入器、触发器控件与共用浮层菜单的 Tailwind v4 静态样式集合。 */
+import { GLASS_COMPOSER_CLASS, GLASS_CONTROL_CLASS, GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 import type { PickerKind } from './picker';
 
 /** 主对话与欢迎页输入器外层容器：透明无边框，仅由 `.cp-edge` 承载单层描边。 */
@@ -24,7 +25,8 @@ export const cpEdgeClass = [
 /** 高遮光编辑面板不再嵌套模糊，保留窄窗与拖放态。 */
 export const cpEditorClass = [
   'cp-editor rounded-[19px] pt-[12px] px-[9px] pb-[9px]',
-  'bg-[var(--land-input,var(--cp-field))] [background-image:var(--land-grain,none)]',
+  GLASS_COMPOSER_CLASS,
+  '[background-image:var(--land-grain,none)]',
   'has-[.input-actions]:relative',
   '[[data-input-drop-active]_&]:outline-1 [[data-input-drop-active]_&]:outline-dashed [[data-input-drop-active]_&]:outline-prism-violet [[data-input-drop-active]_&]:-outline-offset-[3px]',
   '[@container_draft_(max-width:400px)]:px-[6px]',
@@ -110,8 +112,9 @@ const cpControlPadClass = 'px-[8px] [@container_draft_(max-width:525px)]:px-[6px
 /** 所有 Picker 触发器共用的按钮基础样式。 */
 export const cpControlBaseClass = [
   'cp-control group/ctrl flex items-center rounded-sm h-[30px] min-w-[30px] gap-[7px] justify-center whitespace-nowrap',
+  GLASS_CONTROL_CLASS,
   'transition-[color,background-color] duration-[140ms] hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink',
-  '[.cp-targets_&]:bg-[var(--land-panel,var(--surface-chrome))] [.cp-targets_&]:hover:bg-[var(--land-picked-hover,var(--surface-control-hover))]',
+  '[.cp-targets_&]:hover:bg-[var(--land-picked-hover,var(--surface-control-hover))]',
   '[@container_draft_(max-width:525px)]:gap-[5px] [@container_draft_(max-width:400px)]:gap-[4px]',
 ].join(' ');
 
@@ -129,7 +132,8 @@ export const cpControlKindClasses: Record<PickerKind, string> = {
 /** 所有输入器浮层共用的面板容器样式。 */
 export const cpMenuBaseClass = [
   'cp-menu relative z-[70] flex flex-col max-h-[var(--radix-popover-content-available-height)]',
-  'bg-popover text-ink border border-border-popover rounded-xl shadow-ui-popover',
+  GLASS_POPOVER_CLASS,
+  'text-ink border border-border-popover rounded-xl',
   'font-normal [font-size:var(--cp-font)] leading-[20px] font-sans outline-none',
 ].join(' ');
 

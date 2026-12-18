@@ -1,5 +1,6 @@
 /** 底栏只读资源占用浮层与进程列表的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 状态栏资源占用触发按钮。 */
 export const POOL_TRIGGER_CLASS = cn(
@@ -15,7 +16,8 @@ export const POOL_PANEL_CLASS = cn(
   'pool-panel group/pool fixed top-auto right-auto bottom-[33px] left-3 w-[min(458px,100vw-24px)] max-h-[calc(100dvh-79px)]',
   'max-[450px]:left-2 max-[450px]:w-[calc(100vw-16px)]',
   '[@media(max-height:410px)]:max-h-[calc(100dvh-42px)]',
-  'm-0 p-0 overflow-hidden text-ink bg-popover border border-border-popover rounded-[16px] shadow-ui-popover',
+  'm-0 p-0 overflow-hidden text-ink border border-border-popover rounded-[16px]',
+  GLASS_POPOVER_CLASS,
   'font-normal text-[13px] leading-[1.5] font-sans tabular-nums [text-rendering:geometricPrecision]',
   '[--worker-color:#8661e1] [--desktop-color:#1299ad] [--helper-color:#a4aabc] [--gutter:17px]',
   'dark:[--worker-color:#a784f8] dark:[--desktop-color:#49cada] dark:[--helper-color:#737f98]',

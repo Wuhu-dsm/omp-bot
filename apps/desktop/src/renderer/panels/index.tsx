@@ -1,6 +1,7 @@
 /** 搜索、设置和全景探索复用原生对话框；切换面板期间保留原工作台焦点。 */
 import { useLayoutEffect, useRef } from 'react';
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 import { useWorkbench } from '../store';
 import { AgentSettingsPanel } from './agent-settings';
 import { ExplorePanel } from './explore';
@@ -12,7 +13,8 @@ import { SettingsPanel } from './settings';
 export { Resources } from './resources';
 
 const OVERLAY_BASE_CLASS = cn(
-  'p-0 text-left text-ink bg-popover border border-border-popover shadow-ui-popover',
+  'p-0 text-left text-ink border border-border-popover',
+  GLASS_POPOVER_CLASS,
   'backdrop:bg-[var(--scrim)]',
 );
 

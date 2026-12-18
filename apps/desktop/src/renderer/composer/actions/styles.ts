@@ -1,9 +1,11 @@
 /** 输入器斜杠命令与项目文件补全浮层的 Tailwind CSS 工具类集合。 */
+import { GLASS_POPOVER_CLASS } from '../../lib/glass.styles';
 
 /** 补全浮层的基础定位、容器尺寸、边框、阴影与排版样式。 */
 export const INPUT_ACTIONS_BASE = [
   'absolute z-[12] grid overflow-hidden',
-  'text-ink bg-popover border border-border-popover shadow-ui-popover',
+  GLASS_POPOVER_CLASS,
+  'text-ink border border-border-popover',
   'font-sans font-normal text-[length:var(--text-sm)] leading-[1.45] [text-shadow:none]',
 ].join(' ');
 

@@ -1,5 +1,6 @@
 /** 对话流主舞台、虚拟列表、轮次头部/结算、混合过程流、问答/审批回执与用户气泡的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_BUBBLE_CLASS, GLASS_CONTROL_CLASS } from '../lib/glass.styles';
 
 /** 对话流按需滚动条规则（禁止在滚动容器上使用 `:active`，覆盖主区与内部可滚列表/思考/输出）。 */
 const STREAM_DEMAND_SCROLLBAR = cn(
@@ -188,15 +189,15 @@ export const STREAM_EMPTY = 'desktop-stream-empty my-[44px] mx-[20px] text-cente
 /** 悬浮回到底部按钮。 */
 export const STREAM_BOTTOM = cn(
   'stream-bottom absolute left-1/2 bottom-[16px] -translate-x-1/2 z-[1]',
-  'py-[6px] px-[13px] bg-popover border border-border-popover text-ink shadow-ui-popover rounded-[99px] whitespace-nowrap',
-  'hover:bg-control-hover',
+  'py-[6px] px-[13px] border border-border-popover text-ink rounded-[99px] whitespace-nowrap',
+  GLASS_CONTROL_CLASS,
 );
 
 /** 悬浮返回来源会话按钮。 */
 export const STREAM_PARENT = cn(
   'stream-parent absolute left-[16px] bottom-[16px] translate-x-0',
-  'py-[6px] px-[13px] bg-popover border border-border-popover text-ink shadow-ui-popover rounded-[99px] whitespace-nowrap',
-  'hover:bg-control-hover',
+  'py-[6px] px-[13px] border border-border-popover text-ink rounded-[99px] whitespace-nowrap',
+  GLASS_CONTROL_CLASS,
 );
 
 /** 单轮容器（同时承接 `.stream-footer` / `.stream-actions` / `.stream-metrics` 样式以保持精确标记类名）。 */
@@ -310,14 +311,15 @@ export const USER_STEER_RECEIPT = cn(
 export const USER_BUBBLE = cn(
   'user-bubble stream-user relative box-border w-fit max-w-full m-0 ml-auto py-[12px] px-[17px]',
   '[.stream-turn:not([data-stage=work]):has(.stream-head)_&]:mb-[13px]',
-  'border border-border-control rounded-[21px] bg-[var(--stream-bubble)] [box-shadow:var(--stream-shadow)]',
+  'border border-border-control rounded-[21px] [box-shadow:var(--stream-shadow)]',
+  GLASS_BUBBLE_CLASS,
   'whitespace-pre-wrap text-[15px] leading-[1.58]',
   'motion-safe:transition-[margin-bottom] motion-safe:duration-[200ms] motion-safe:ease-out',
   '[@container_workspace_(max-width:640px)]:py-[11px] [@container_(max-width:640px)]:px-[14px]',
   '[--user-bubble-max-height:calc(6.5*1.58em+24px)]',
   '[--user-bubble-fade-rgb:241_243_247] dark:[--user-bubble-fade-rgb:22_24_33] light:[--user-bubble-fade-rgb:241_243_247]',
-  '[.desktop-chat_&]:dark:bg-[rgb(26_28_38/78%)] [.desktop-chat_&]:dark:border-border-control [.desktop-chat_&]:dark:backdrop-blur-[12px]',
-  '[.desktop-chat_&]:light:bg-[rgb(241_243_247/86%)] [.desktop-chat_&]:light:border-[rgb(15_23_42/9%)] [.desktop-chat_&]:light:backdrop-blur-[12px]',
+  '[.desktop-chat_&]:dark:border-border-control',
+  '[.desktop-chat_&]:light:border-[rgb(15_23_42/9%)]',
   '[html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:bg-[rgb(212_226_188/84%)] [html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:border-[rgb(25_60_32/18%)]',
   '[&:not([data-expanded="true"])]:max-h-[var(--user-bubble-max-height)] [&:not([data-expanded="true"])]:overflow-hidden',
   'data-[collapsed=true]:cursor-pointer',
@@ -340,11 +342,12 @@ export const USER_MESSAGE_ACTIONS = cn(
 /** 原位消息编辑框（共享 21px 圆角与双主题毛玻璃）。 */
 export const USER_MESSAGE_EDITOR = cn(
   'user-message-editor pt-[12px] px-[16px] pb-[8px] border border-border-control rounded-[21px]',
-  'bg-[var(--stream-bubble)] [box-shadow:var(--stream-shadow)]',
+  '[box-shadow:var(--stream-shadow)]',
+  GLASS_BUBBLE_CLASS,
   'focus-within:outline-1 focus-within:outline-[var(--stream-accent)]',
   '[@container_(max-width:640px)]:px-[12px]',
-  '[.desktop-chat_&]:dark:bg-[rgb(26_28_38/78%)] [.desktop-chat_&]:dark:border-border-control [.desktop-chat_&]:dark:backdrop-blur-[12px]',
-  '[.desktop-chat_&]:light:bg-[rgb(241_243_247/86%)] [.desktop-chat_&]:light:border-[rgb(15_23_42/9%)] [.desktop-chat_&]:light:backdrop-blur-[12px]',
+  '[.desktop-chat_&]:dark:border-border-control',
+  '[.desktop-chat_&]:light:border-[rgb(15_23_42/9%)]',
   '[html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:bg-[rgb(212_226_188/84%)] [html[data-bg="gameboy"][data-theme="light"]_.desktop-chat_&]:border-[rgb(25_60_32/18%)]',
   '[&_textarea]:block [&_textarea]:w-full [&_textarea]:min-h-[3lh] [&_textarea]:max-h-[min(16lh,max(3lh,40cqh))]',
   '[&_textarea]:[field-sizing:content] [&_textarea]:p-0 [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:outline-none',

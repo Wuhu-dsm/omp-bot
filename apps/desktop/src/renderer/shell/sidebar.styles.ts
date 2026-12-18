@@ -1,13 +1,15 @@
 /** 侧栏、项目分组、会话行与悬停信息气泡的 Tailwind v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_BUBBLE_CLASS, GLASS_CHROME_CLASS, GLASS_CONTROL_CLASS } from '../lib/glass.styles';
 
 /** 左侧栏容器基础样式。 */
 export const SIDEBAR_BASE_CLASS = cn(
   'sidebar m2-sidebar h-full min-h-0 min-w-0 flex flex-col z-[15]',
-  'bg-[var(--land-panel,var(--surface-chrome))] [background-image:var(--land-grain,none)] [backdrop-filter:var(--land-filter,none)]',
+  GLASS_CHROME_CLASS,
+  '[background-image:var(--land-grain,none)]',
   'border-r border-r-[color:var(--land-rule,var(--border-hairline))]',
   'max-[850px]:absolute max-[850px]:top-0 max-[850px]:bottom-0 max-[850px]:left-0',
-  'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12] max-[850px]:bg-[var(--land-float,var(--surface-chrome))] max-[850px]:shadow-ui-popover',
+  'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12] max-[850px]:shadow-ui-popover',
 );
 
 /** 侧栏收起态。 */
@@ -19,8 +21,9 @@ export const SIDEBAR_TOOLS_CLASS = 'm2-sidebar-tools pt-3 px-3 pb-[10px]';
 /** 侧栏新建会话全宽按钮。 */
 export const SIDEBAR_NEW_BTN_CLASS = cn(
   'm2-new-btn w-full h-9 flex items-center gap-[9px] px-[13px] rounded-md',
-  'bg-control border border-border-control shadow-ui-control text-ink text-[length:var(--text-base)] font-[450]',
-  '[transition:background_0.14s,border-color_0.14s] hover:bg-control-hover',
+  GLASS_CONTROL_CLASS,
+  'border border-border-control text-ink text-[length:var(--text-base)] font-[450]',
+  '[transition:background_0.14s,border-color_0.14s]',
 );
 
 /** 侧栏可滚动列表区。 */
@@ -145,7 +148,8 @@ export const SESSION_MORE_BTN_CLASS = cn(
 /** 右侧悬停信息气泡。 */
 export const HOVER_BUBBLE_CLASS = cn(
   'm2-hover-bubble relative z-[80] w-[286px] py-[13px] px-[15px] rounded-lg',
-  'bg-popover border border-border-popover shadow-ui-popover pointer-events-none',
+  GLASS_BUBBLE_CLASS,
+  'border border-border-popover pointer-events-none',
 );
 
 /** 悬停信息气泡标题。 */
