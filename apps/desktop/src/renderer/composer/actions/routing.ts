@@ -163,7 +163,7 @@ export function routeSlash(text: string, state: Workbench): boolean {
           const arg = argument.trim();
           const budgetMatch = /^budget(?:\s+(.*))?$/is.exec(arg);
           const setMatch = /^set(?:\s+(.*))?$/is.exec(arg);
-          if (!arg) state.beginGoalCompose();
+          if (!arg) void state.beginGoalCompose();
           else if (/^pause$/i.test(arg)) void state.goalPause();
           else if (/^resume$/i.test(arg)) void state.goalResume();
           else if (/^(drop|cancel|stop|exit)$/i.test(arg)) void state.goalDrop();
@@ -175,7 +175,7 @@ export function routeSlash(text: string, state: Workbench): boolean {
           } else if (setMatch) {
             const rest = (setMatch[1] ?? '').trim();
             if (rest) void state.goalCreate(rest);
-            else state.beginGoalCompose();
+            else void state.beginGoalCompose();
           } else void state.goalCreate(arg);
           return true;
         }

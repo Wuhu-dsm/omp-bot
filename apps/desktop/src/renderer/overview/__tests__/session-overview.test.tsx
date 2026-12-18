@@ -73,3 +73,16 @@ test('概览展开时使用静态「概览」标题、支持顶部分支与工�
   );
   expect(hidden).toBe('');
 });
+
+test('概览在任何布局下都是右上角绝对定位浮层，不参与主对话与输入器的流式布局', () => {
+  for (const floating of [false, true]) {
+    const html = renderToStaticMarkup(
+      <SessionOverview shown floating={floating} trigger={{ current: null }} show={() => {}}><div /></SessionOverview>,
+    );
+    const tokens = (/<aside[^>]*class="([^"]*)"/.exec(html)?.[1] ?? '').split(/\s+/);
+    expect(tokens).toContain('absolute');
+    expect(tokens).toContain('top-0');
+    expect(tokens).toContain('right-0');
+    expect(tokens.some(token => token.includes('overview-side'))).toBe(false);
+  }
+});

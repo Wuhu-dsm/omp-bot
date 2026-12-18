@@ -63,13 +63,8 @@ export const SA_WORKSPACE = cn(
   '[&_[data-event-status=retry]]:text-status-attention [&_[data-event-status=approval]]:text-status-attention [&_[data-event-status=stopping]]:text-status-attention',
 );
 
-/** 主对话区容器：侧栏概览展开时切换为两列网格而不挤压主对话；抽屉打开时允许概览作为浮层定位。 */
-export const SA_MAIN = cn(
-  'sa-main relative flex flex-1 flex-col min-w-0 min-h-0 [&>.m2-chat-layout]:h-auto',
-  'data-[overview-side]:grid data-[overview-side]:[grid-template-columns:minmax(0,1fr)_clamp(244px,27cqw,354px)] data-[overview-side]:[grid-template-rows:minmax(0,1fr)]',
-  '[&[data-overview-side]>.overview]:col-start-2 [&[data-overview-side]>.overview]:row-start-1',
-  '[&[data-overview-side]>.m2-chat-layout]:col-start-1 [&[data-overview-side]>.m2-chat-layout]:row-start-1',
-);
+/** 主对话区容器：概览以绝对定位浮层叠于右上角，主对话与输入器宽度不随概览开合变化。 */
+export const SA_MAIN = 'sa-main relative flex flex-1 flex-col min-w-0 min-h-0 [&>.m2-chat-layout]:h-auto';
 
 /** 未读圆点标记（子代理树与会话概览共用）。 */
 export const SA_UNREAD = 'sa-unread flex-[0_0_6px] w-[6px] h-[6px] rounded-full bg-[var(--sa-link)]';

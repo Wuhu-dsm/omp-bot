@@ -86,7 +86,6 @@ export function SubagentWorkspace({ chat, children }: {
   const covered = Boolean(drawerOpen && (narrow || expanded));
   const overviewShown = !covered && overviewOpen;
   const overviewFloating = overviewShown && drawerOpen;
-  const overviewSide = overviewShown && !drawerOpen && !narrow;
 
   const turns = chat.turns ?? noTurns;
   const view = useMemo(() => collaboration(turns), [turns]);
@@ -163,6 +162,11 @@ export function SubagentWorkspace({ chat, children }: {
       openTab({ id: 'plan', kind: 'plan', title: '计划审阅' });
     }
   }, [chat.planDrawerSeq, memory, openTab, planAvailable]);
+
+  // 计划模式退出且无已批准计划时，同步关闭右侧失效的计划标签，避免残留空白面板。
+  useEffect(() => {
+    if (!planAvailable && drawerState.tabs.some(tab => tab.kind === 'plan')) useRightDrawerStore.getState().closeTab(chat.id, 'plan');
+  }, [chat.id, drawerState.tabs, planAvailable]);
 
   useEffect(() => {
     if (termOpenSeq > memory.termSeq) {
@@ -278,7 +282,7 @@ export function SubagentWorkspace({ chat, children }: {
       data-workspace-covered={covered || undefined}
       data-subagent-covered={activeTab?.kind === 'subagent' && covered ? 'true' : undefined}
     >
-      <div className={SA_MAIN} inert={covered} data-overview-side={overviewSide || undefined}>
+      <div className={SA_MAIN} inert={covered}>
         <SessionOverview
           shown={overviewShown}
           floating={overviewFloating}

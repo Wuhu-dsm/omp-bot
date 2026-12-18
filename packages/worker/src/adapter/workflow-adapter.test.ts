@@ -94,18 +94,20 @@ describe("OMP 19.7.1 工作流宿主与目标模式适配器集成测试", () =>
         expect(hosts.sleepBlocker()).toBe("goal_active");
         expect(hosts.stateSnapshot().goal?.objective).toBe("核验目标上下文闭环");
 
-        // 2) preparePlanEnter 有序暂停 Goal 并隐藏 goal 工具，再进入 Plan
+        // 2) preparePlanEnter 彻底退出 Goal（inactive + dropped）并隐藏 goal 工具，再进入 Plan
         await hosts.preparePlanEnter();
         expect(session.getActiveToolNames()).not.toContain("goal");
-        expect(hosts.workflow.orchestrator.getGoalSnapshot().status).toBe("paused");
+        expect(hosts.workflow.orchestrator.getGoalSnapshot().status).toBe("inactive");
+        expect(hosts.workflow.orchestrator.getGoalSnapshot().history?.[0]?.status).toBe("dropped");
         const planSnap = await hosts.plan.orchestrator.enter();
         expect(planSnap.status).toBe("planning");
         expect(hosts.sleepBlocker()).toBe("plan_active");
 
-        // 3) 开启 Precise 自动有序退出 Plan
+        // 3) 开启 Precise 自动有序退出 Plan（且不会残留 paused goal）
         const preciseSnap = await hosts.workflow.orchestrator.togglePrecise({ enabled: true });
         expect(preciseSnap.enabled).toBe(true);
         expect(hosts.plan.orchestrator.getSnapshot().status).toBe("inactive");
+        expect(hosts.workflow.orchestrator.getGoalSnapshot().status).toBe("inactive");
         expect(hosts.sleepBlocker()).toBeUndefined();
 
         // 4) Pause 闸门生效时阻止休眠与立即触发定时任务；解除后可正常派发

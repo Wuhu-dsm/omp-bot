@@ -122,6 +122,7 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
 
   async function planEnter(task?: string): Promise<void> {
     if (get().worktreeBusy) return;
+    if (get().goalCompose !== undefined) set({ goalCompose: undefined });
     let ready: { chat: Chat; optimistic: boolean } | undefined;
     try {
       ready = await ensureReadyChat(task);

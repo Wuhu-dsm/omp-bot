@@ -19,6 +19,11 @@ import type { WorkflowModeGuard } from "./mode-guard.ts";
 import { GoalHistoryLedger } from "./goal-history.ts";
 import type { KernelGoalState, WorkflowSessionPort } from "./workflow-ports.ts";
 
+/** 活跃、暂停中或达预算的目标均视为占据互斥槽位的存续目标。 */
+function isLiveGoalStatus(status: string): boolean {
+  return status === "active" || status === "paused" || status === "budget-limited";
+}
+
 /** 管理 Precise / Goal & Guided Goal / Pause / Schedule 的无 SDK 状态编排与互斥协调。 */
 export class WorkflowModeOrchestrator {
   private readonly ledger = new GoalHistoryLedger();
@@ -82,31 +87,25 @@ export class WorkflowModeOrchestrator {
       this.port.setKernelPrecise(true, false);
     }
     const rawGoal = history.goal ?? this.port.getKernelGoalState();
-    if (!rawGoal || (rawGoal.goal.status !== "active" && rawGoal.goal.status !== "paused" && rawGoal.goal.status !== "budget-limited")) {
-      return;
-    }
+    if (!rawGoal || !isLiveGoalStatus(rawGoal.goal.status)) return;
     const restored = await this.port.resumeGoalFromHistory(rawGoal) ?? rawGoal;
     this.goalId = restored.goal.id;
     this.ledger.upsert(restored.goal, this.goalTurns);
-    if (restored.enabled && restored.goal.status === "active" && this.guard.active === "none") {
-      await this.activateGoalGuard();
-    }
+    if (this.guard.active !== "none" || !isLiveGoalStatus(restored.goal.status)) return;
+    // 暂停中或达预算的目标仍占据互斥槽位（不挂 goal 工具、不阻睡），切入其他模式时由 exitGoalIfActive 彻底结束。
+    if (restored.enabled && restored.goal.status === "active") await this.activateGoalGuard();
+    else this.guard.enter("goal");
   }
 
   /** 切换精准模式；启用前有序退出冲突模式（如 Plan 或 Goal）。 */
   public async togglePrecise(params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot> {
     const current = this.port.getKernelPrecise();
     const next = typeof params?.enabled === "boolean" ? params.enabled : !current;
-    if (next === current) {
-      const snap = this.getPreciseSnapshot();
-      this.emit({ type: "precise_state", precise: snap });
-      return snap;
-    }
-    if (next) {
+    if (next && !current) {
       await this.prepareExclusiveEntry("precise");
       this.guard.enter("precise");
       this.port.setKernelPrecise(true, true);
-    } else {
+    } else if (!next && current) {
       this.port.setKernelPrecise(false, true);
       this.guard.leave("precise");
     }
@@ -123,7 +122,7 @@ export class WorkflowModeOrchestrator {
     this.emit({ type: "precise_state", precise: this.getPreciseSnapshot() });
   }
 
-  /** 退出目标或引导目标模式（供 Plan/Precise 切换前有序退出）。 */
+  /** 彻底退出目标或引导目标模式（含暂停中/达预算目标，记为已放弃），供 Plan/Precise 切换前有序退出。 */
   public async exitGoalIfActive(): Promise<void> {
     this.cancelPendingContinuation();
     if (this.guidedInterview) {
@@ -135,13 +134,8 @@ export class WorkflowModeOrchestrator {
       return;
     }
     const state = this.port.getKernelGoalState();
-    if (state && (state.enabled || state.goal.status === "active" || state.goal.status === "budget-limited")) {
-      const paused = await this.port.pauseGoal();
-      if (paused) this.ledger.upsert(paused.goal, this.goalTurns);
-      await this.deactivateGoalTool();
-      this.guard.leave("goal");
-      this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
-    } else if (this.guard.active === "goal") {
+    if (state && (state.enabled || isLiveGoalStatus(state.goal.status))) await this.dropGoalRun();
+    else if (this.guard.active === "goal") {
       await this.deactivateGoalTool();
       this.guard.leave("goal");
     }
@@ -193,21 +187,16 @@ export class WorkflowModeOrchestrator {
         this.ledger.clearGuided();
         const paused = await this.port.pauseGoal();
         if (paused) this.ledger.upsert(paused.goal, this.goalTurns);
+        // 暂停仅撤回 goal 工具，互斥槽位保留给暂停中的目标，避免与其他模式并存。
         await this.deactivateGoalTool();
-        this.guard.leave("goal");
         return this.emitGoalSnapshot();
       }
       case "drop": {
         this.cancelPendingContinuation();
         this.guidedInterview = false;
         this.ledger.clearGuided();
-        const dropped = await this.port.dropGoal();
-        if (dropped) this.ledger.upsert(dropped, this.goalTurns, { status: "dropped" });
-        await this.deactivateGoalTool();
-        this.guard.leave("goal");
-        this.goalTurns = 0;
-        this.goalId = undefined;
-        return this.emitGoalSnapshot();
+        await this.dropGoalRun();
+        return this.getGoalSnapshot();
       }
       case "budget": {
         const nextBudget = params.tokenBudget === null || params.tokenBudget === 0
@@ -270,7 +259,7 @@ export class WorkflowModeOrchestrator {
       this.ledger.upsert(state.goal, this.goalTurns, { markOthersDropped: state.enabled && state.mode === "active" });
       if (state.goal.status === "dropped" || state.goal.status === "paused") {
         await this.deactivateGoalTool();
-        this.guard.leave("goal");
+        if (state.goal.status === "dropped") this.guard.leave("goal");
       } else if (state.enabled && state.mode === "active") {
         if (this.guard.active !== "goal") {
           await this.prepareExclusiveEntry("goal");
@@ -338,6 +327,17 @@ export class WorkflowModeOrchestrator {
     if (this.guard.active === "precise") this.exitPreciseIfActive();
     else if (this.guard.active === "goal") await this.exitGoalIfActive();
     else await this.port.exitOtherActiveMode();
+  }
+
+  /** 放弃当前目标：账本记为 dropped、撤回 goal 工具、释放互斥槽位并广播 goal_state。 */
+  private async dropGoalRun(): Promise<void> {
+    const dropped = await this.port.dropGoal();
+    if (dropped) this.ledger.upsert(dropped, this.goalTurns, { status: "dropped" });
+    await this.deactivateGoalTool();
+    this.guard.leave("goal");
+    this.goalTurns = 0;
+    this.goalId = undefined;
+    this.emitGoalSnapshot();
   }
 
   private syncGoalIdentity(state: KernelGoalState): void {

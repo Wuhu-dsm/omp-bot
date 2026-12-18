@@ -165,19 +165,29 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     expect(mock.goalToolActive).toBe(true);
     expect(orch.isGoalActive).toBe(true);
 
-    // 暂停 Goal 释放互斥占位与 goal 工具
+    // 暂停 Goal 释放 goal 工具且不阻睡，但仍占据互斥模式槽位
     const g2 = await orch.goalAction({ op: "pause" });
     expect(g2.status).toBe("paused");
-    expect(guard.active).toBe("none");
+    expect(guard.active).toBe("goal");
     expect(mock.goalToolActive).toBe(false);
     expect(orch.isGoalActive).toBe(false);
 
-    // 恢复后再次切回 Precise 自动暂停 Goal
-    await orch.goalAction({ op: "resume" });
+    // 从暂停中 Goal 切入 Precise 时，彻底退出 Goal（inactive + dropped）再激活 Precise
+    const pFromPaused = await orch.togglePrecise({ enabled: true });
+    expect(pFromPaused.enabled).toBe(true);
+    expect(guard.active).toBe("precise");
+    expect(orch.getGoalSnapshot().status).toBe("inactive");
+    expect(orch.getGoalSnapshot().history?.[0]?.status).toBe("dropped");
+    expect(mock.goalToolActive).toBe(false);
+
+    // 重新创建 Goal 并切回 Precise，同样彻底退出活跃 Goal（不再残留在 paused 态）
+    await orch.goalAction({ op: "create", objective: "第二轮互斥目标" });
     expect(guard.active).toBe("goal");
     const p2 = await orch.togglePrecise({ enabled: true });
     expect(p2.enabled).toBe(true);
     expect(guard.active).toBe("precise");
+    expect(orch.getGoalSnapshot().status).toBe("inactive");
+    expect(orch.getGoalSnapshot().history?.[0]?.status).toBe("dropped");
     expect(mock.goalToolActive).toBe(false);
     orch.dispose();
   });
@@ -274,7 +284,8 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     await orch.reconcileFromHistory();
     expect(mock.resumeHistoryCalls).toBe(1);
     expect(orch.getGoalSnapshot().status).toBe("paused");
-    expect(guard.active).toBe("none");
+    expect(guard.active).toBe("goal");
+    expect(orch.isGoalActive).toBe(false);
     expect(mock.goalToolActive).toBe(false);
 
     // 恢复目标并触发 sendGoalContext

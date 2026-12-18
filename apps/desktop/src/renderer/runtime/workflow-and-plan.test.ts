@@ -297,3 +297,53 @@ describe('bindWorkflowActions 与 bindPlanActions 状态机动作', () => {
     });
   });
 });
+
+const READY_TAB = { tabId: 'c1', cwd: '/ws/demo', status: 'ready' as const, runtimeEpoch: 1, sessionPath: '/ws/demo/s.jsonl', pid: 1, isStreaming: false, lastActiveAt: 1000 };
+
+function readyChat(overrides: Partial<Chat> = {}): Chat {
+  return makeChat({ id: 'c1', path: '/ws/demo/s.jsonl', tab: READY_TAB, ...overrides });
+}
+
+describe('模式两两互斥：切换时自动退出旧模式并清除残留界面状态', () => {
+  it('计划模式激活时进入目标撰写，自动退出计划模式并只保留目标撰写态', async () => {
+    await withDomShim(async () => {
+      const h = createHarness([readyChat({
+        plan: { status: 'planning', planFilePath: 'local://PLAN.md' },
+        draft: { ...makeDraft(), planModel: MODEL },
+      })], 'c1');
+      await h.workflow.beginGoalCompose();
+      expect(h.calls).toContain('planExit:c1');
+      expect(h.get().chats[0]?.plan?.status).toBe('inactive');
+      expect(h.get().chats[0]?.draft.planModel).toBeUndefined();
+      expect(h.get().goalCompose).toBe('c1');
+    });
+  });
+
+  it('精准模式激活时进入目标撰写，自动关闭精准模式', async () => {
+    await withDomShim(async () => {
+      const h = createHarness([readyChat({ precise: { enabled: true } })], 'c1');
+      await h.workflow.beginGoalCompose();
+      expect(h.calls).toContain('preciseToggle:c1:false');
+      expect(h.get().chats[0]?.precise?.enabled).toBe(false);
+      expect(h.get().goalCompose).toBe('c1');
+    });
+  });
+
+  it('目标撰写态切入计划、精准或引导目标时清除撰写态', async () => {
+    await withDomShim(async () => {
+      const h = createHarness([readyChat()], 'c1');
+      await h.workflow.beginGoalCompose();
+      expect(h.get().goalCompose).toBe('c1');
+      await h.plan.planEnter();
+      expect(h.get().goalCompose).toBeUndefined();
+
+      await h.workflow.beginGoalCompose();
+      await h.workflow.preciseToggle(true);
+      expect(h.get().goalCompose).toBeUndefined();
+
+      await h.workflow.beginGoalCompose();
+      await h.workflow.goalGuided('澄清目标');
+      expect(h.get().goalCompose).toBeUndefined();
+    });
+  });
+});

@@ -249,9 +249,14 @@ describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", 
       history: { precise: false, goal: pausedGoal, goalTurns: 1 },
     });
     await h3.orch.reconcileFromHistory();
-    expect(h3.guard.active).toBe("none");
+    expect(h3.guard.active).toBe("goal");
+    expect(h3.orch.isGoalActive).toBe(false);
     expect(h3.goalToolActive).toBe(false);
     expect(h3.orch.getGoalSnapshot().history?.[0]).toMatchObject({ id: "gh-p", status: "paused", turns: 1 });
+    await h3.orch.exitGoalIfActive();
+    expect(h3.guard.active).toBe("none");
+    expect(h3.orch.getGoalSnapshot().status).toBe("inactive");
+    expect(h3.orch.getGoalSnapshot().history?.[0]).toMatchObject({ id: "gh-p", status: "dropped" });
   });
 
   it("onKernelGoalUpdated 从引导态转正、处理外部切入与放弃/暂停，并同步互斥锁", async () => {
@@ -318,11 +323,12 @@ describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", 
     await new Promise(r => setTimeout(r, 400));
     expect(h.dispatched).toEqual([]);
 
-    // exitGoalIfActive 暂停活跃目标并释放锁
+    // exitGoalIfActive 彻底退出活跃目标（inactive + dropped）并释放锁
     await h.orch.exitGoalIfActive();
     expect(h.guard.active).toBe("none");
     expect(h.goalToolActive).toBe(false);
-    expect(h.orch.getGoalSnapshot().status).toBe("paused");
+    expect(h.orch.getGoalSnapshot().status).toBe("inactive");
+    expect(h.orch.getGoalSnapshot().history?.[0]?.status).toBe("dropped");
 
     // exitGoalIfActive 退出引导态并清理临时访谈项
     await h.orch.goalAction({ op: "guided" });

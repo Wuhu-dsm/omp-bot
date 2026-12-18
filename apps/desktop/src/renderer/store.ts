@@ -225,8 +225,6 @@ export async function boot(client: Desktop) {
       },
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       toggleOverview: () => set(s => ({ overviewOpen: !s.overviewOpen })), setOverviewOpen: overviewOpen => set({ overviewOpen }),
-      beginGoalCompose() { if (!get().worktreeBusy) set({ goalCompose: get().active ?? '' }); },
-      cancelGoalCompose() { if (get().goalCompose !== undefined) set({ goalCompose: undefined }); },
       applyModels: nextModels => set(s => ({ models: nextModels, welcome: syncDraftModels(s.welcome, nextModels), chats: s.chats.map(c => ({ ...c, draft: syncDraftModels(c.draft, nextModels) })) })),
       async manage(id, action, title) {
         if (get().worktreeBusy) return false;

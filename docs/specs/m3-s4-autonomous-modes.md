@@ -36,7 +36,7 @@ M3-S4 在 M3-S2（Plan Mode 与 `WorkflowModeGuard`）和 M3-S3（交互终端�
 
 | 状态 / 能力 | 唯一所有者 | 核心不变量 |
 |---|---|---|
-| 模式互斥状态机（`plan` / `precise` / `goal` / `vibe`） | `packages/worker/src/orchestrator/mode-guard.ts` + `workflow-modes.ts` | `WorkflowModeGuard` 提升至 `OmpSdkAdapter` 层由 Plan、Precise、Goal 共享；`orchestrator/` 零 `@oh-my-pi/*` 导入；任一时刻至多激活一种互斥模式，切换新模式时先有序退出旧模式并恢复工具与临时模型 |
+| 模式互斥状态机（`plan` / `precise` / `goal` / `vibe`） | `packages/worker/src/orchestrator/mode-guard.ts` + `workflow-modes.ts` + 前端 `runtime/{plan,workflow}.ts` | `WorkflowModeGuard` 提升至 `OmpSdkAdapter` 层由 Plan、Precise、Goal（含 Guided Goal 与暂停中 Goal）与 Vibe 槽位共享；`orchestrator/` 零 `@oh-my-pi/*` 导入；任一时刻至多激活一种互斥模式，切换新模式（含进入前端 `/goal` 撰写态）时先有序彻底退出旧模式（含已暂停的 Goal 置为 `dropped` 并清除活跃态）、恢复工具与临时模型、同步清除旧模式胶囊与失效的右侧计划标签 |
 | `goal` 工具准入与审批绑定 | `packages/worker/src/adapter/{session-tools,tool-policy,workflow-port}.ts` | `allowedSpecialTools: ["propose", "goal"]`；`validateToolCatalog` 白名单放行 `<builtin:goal>`；仅在 `goal` / `guided` 激活期间将 `"goal"` 加入活跃工具集，退出/完成/放弃时仅撤回 `"goal"` 并重建 `ApprovalScope` |
 | Goal 自动续跑与防空转 | `packages/worker/src/orchestrator/workflow-modes.ts` | 每轮 `agent_end` 后仅针对**本轮增量消息**计算 `goalContinuationActivity` 摘要（连续两轮无进展或空活动则抑制自动续跑，等待用户介入）；宿主主动 `abort()` 置位 `hostStopped` 立即止续跑；创建/恢复目标时调用 `session.sendGoalModeContext()` 注入官方目标上下文；引导访谈与自动续跑提示词以 `synthetic: true` 经 `OmpSdkAdapter.prompt()` 派发（SDK 写为 `role: "developer"`，冷重开不泄漏原始英文指令）；访谈期间若模型调用非 `goal` 工具则自动退出 `guided` 访谈态并解除阻睡；会话重开恢复历史活跃目标时调用 `goalRuntime.onThreadResumed()` 按官方默认策略自动暂停（`paused`）并重置墙钟计数 |
 | Pause 全局冻结闸门 | `packages/worker/src/adapter/workflow-port.ts` + `agentPauseGate` | 单 Worker = 单活跃会话，天然精确隔离至当前会话及子代理；暂停态向 `SleepBusyReason` 汇报 `"agent_paused"` 禁止空闲休眠；`dispose()` 兜底调用 `resume()` 防止进程退出挂起 |

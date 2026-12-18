@@ -241,8 +241,7 @@ export function ModeCapsule({ chat, menus, tempModel }: ModeCapsuleProps) {
             <div className={WF_POP_ACTIONS_CLASS}>
               <button type="button" className={WF_POP_BTN_CLASS} onClick={() => {
                 setOpen(false);
-                void useWorkbench.getState().preciseToggle(false);
-                useWorkbench.getState().beginGoalCompose();
+                void useWorkbench.getState().beginGoalCompose();
               }}>切至目标</button>
               <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-precise-exit=""
                 onClick={() => { void useWorkbench.getState().preciseToggle(false); setOpen(false); }}>退出精准</button>

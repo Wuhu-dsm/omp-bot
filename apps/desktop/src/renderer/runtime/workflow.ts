@@ -142,6 +142,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
       const chat = await ensureReadyChat(task || '精准模式会话');
       if (!chat) return;
       const target = task ? true : enabled;
+      if (target !== false) cancelGoalCompose();
       const snap = await client.host.preciseToggle(chat.id, target !== undefined ? { enabled: target } : undefined);
       change(chat.id, { precise: snap });
       const body = task?.trim();
@@ -151,8 +152,33 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     }
   }
 
+  /** 取消尚未发送的目标撰写态。 */
+  function cancelGoalCompose(): void {
+    if (get().goalCompose !== undefined) set({ goalCompose: undefined });
+  }
+
+  /** 进入目标撰写前按互斥契约退出计划或精准模式，确保底栏只呈现目标胶囊。 */
+  async function beginGoalCompose(): Promise<void> {
+    if (get().worktreeBusy) return;
+    set({ goalCompose: get().active ?? '' });
+    const chat = activeChat();
+    if (!chat) return;
+    try {
+      if (chat.plan && chat.plan.status !== 'inactive') {
+        const plan = await client.host.planExit(chat.id);
+        const latest = get().chats.find(c => c.id === chat.id) ?? chat;
+        change(chat.id, { plan, ...(latest.draft.planModel ? { draft: { ...latest.draft, planModel: undefined } } : {}) });
+      }
+      if (chat.precise?.enabled) change(chat.id, { precise: await client.host.preciseToggle(chat.id, { enabled: false }) });
+    } catch (error) {
+      cancelGoalCompose();
+      message.warning(error instanceof Error ? error.message : '无法切换至目标模式');
+    }
+  }
+
   async function goalCreate(objective: string, tokenBudget?: number): Promise<void> {
     if (get().worktreeBusy) return;
+    cancelGoalCompose();
     const text = objective.trim();
     if (!text) return void message.warning('请输入目标描述，例如 /goal 补齐全部单测');
     try {
@@ -168,6 +194,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
 
   async function goalGuided(initialPrompt?: string, files?: ComposerAsset[]): Promise<void> {
     if (get().worktreeBusy) return;
+    cancelGoalCompose();
     try {
       const chat = await ensureReadyChat(initialPrompt || '引导目标会话');
       if (!chat) return;
@@ -304,7 +331,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
   }
 
   return {
-    preciseToggle, goalCreate, goalGuided, goalPause, goalResume, goalDrop, goalBudget, goalShow,
+    preciseToggle, beginGoalCompose, cancelGoalCompose, goalCreate, goalGuided, goalPause, goalResume, goalDrop, goalBudget, goalShow,
     pauseToggle, scheduleAdd, scheduleCancel, scheduleRunNow,
   };
 }

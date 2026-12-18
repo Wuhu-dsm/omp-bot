@@ -211,3 +211,18 @@ flowchart LR
 
 - **本次收敛新增遗留技术债**：无。
 - **本次收敛新增剩余问题**：无（Windows ConPTY 项沿用既有 `M3-S3-R3` 登记）。
+
+### 7.2 模式两两互斥与概览浮层修复记录（2026-12-18）
+
+**修复范围（0 行新增 OMP SDK 补丁）**：
+1. **模式两两互斥彻底切换**：`/plan`、`/vibe`（预留槽位）、`/precise`、`/goal`（含 `/guided-goal` 与暂停中/达预算目标）严格两两互斥。暂停中目标继续占据 `WorkflowModeGuard` 槽位（不挂 `goal` 工具、不阻睡）；切入 Plan / Precise 时 `exitGoalIfActive()` 改为彻底放弃目标（状态归 `inactive`、历史记 `dropped`），不再残留 `paused` 目标在退出其他模式后重新冒出。
+2. **前端目标撰写态互斥**：`beginGoalCompose()` 迁入 `runtime/workflow.ts`，进入目标撰写前自动退出计划模式（清除临时计划模型）或关闭精准模式；`planEnter` / `preciseToggle(true)` / `goalCreate` / `goalGuided` 均先清除残留撰写态；计划退出且无已批准计划时同步关闭右侧失效的计划标签。
+3. **概览始终绝对定位浮层**：`SessionOverview` 在宽窗/窄窗、抽屉开合下均为主区右上角绝对定位浮层，移除 `data-overview-side` 两列网格占位，概览开合不再挤压主对话与输入框。
+
+**验收证据**：
+- TDD 新增/调整用例：`workflow-modes.test.ts`、`goal-history-and-guard.test.ts`、`workflow-adapter.test.ts`（真实 `createAgentSession`）、`workflow-and-plan.test.ts`（+3 互斥用例）、`session-overview.test.tsx`（+1 布局用例），均先红后绿。
+- `bun run arch:guard` 0 违规（`workflow-modes.ts` 397 行）；`bun run typecheck` 0 错误；桌面源码单测全通过；Worker 单测除既有 ConPTY / `model-switch.test.ts` 环境项外全通过（基线同样失败）。
+- 重建 `build:worker` 与 `build:desktop` 后，新增离屏 Electron `apps/desktop/e2e/mode-exclusion-overview.mjs` 全通过（概览开合输入框 `x`/`width` 零偏移、计划→目标→精准→计划互斥、暂停目标切计划后零残留、0 页面错误、内核全部回收），实景截图输出至 `out/mode-exclusion-overview/`（深/浅双主题）。
+
+- **本次修复新增遗留技术债**：无。
+- **本次修复新增剩余问题**：`apps/desktop/e2e/m3-s4.mjs` 第 104 行仍等待已下线的 `[data-goal-detail-dialog]` 全貌弹窗（目标全貌已改为右侧抽屉标签），该脚本在本次修复前即已过时；影响：M3-S4 旧 E2E 后半段无法执行，不阻塞本次放行；后续处理：将该段改为断言右侧抽屉「目标全貌」标签。

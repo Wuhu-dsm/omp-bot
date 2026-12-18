@@ -12,7 +12,7 @@ const OVERVIEW_ITEM_BASE = cn(
   OVERVIEW_FOCUS,
 );
 
-/** 会话概览外层面板：兼顾浮动展开态与宽屏侧栏占位态，同时承接子区共享的 .overview-roster / .overview-count 规则。 */
+/** 会话概览外层面板：始终为主区右上角绝对定位浮层（不挤压主对话与输入器），同时承接子区共享的 .overview-roster / .overview-count 规则。 */
 export const OVERVIEW_ASIDE = cn(
   'sa-top overview',
   '[--overview-border:color-mix(in_srgb,var(--ink-primary)_12%,transparent)]',
@@ -20,16 +20,12 @@ export const OVERVIEW_ASIDE = cn(
   '[html[data-bg]_&]:[--overview-border:var(--border-control)]',
   '[html[data-bg]_&]:[--overview-surface:color-mix(in_srgb,var(--surface-popover)_68%,transparent)]',
   '[html[data-bg]_&]:backdrop-blur-[10px] [html[data-bg]_&]:backdrop-saturate-[126%]',
-  'box-border self-end flex flex-col flex-none max-w-[calc(100%-24px)] max-h-[min(440px,43vh)] min-w-0',
-  'mt-[10px] mx-[12px] mb-0 border border-[var(--overview-border)] rounded-[13px]',
+  'absolute top-0 right-0 z-[12] box-border flex flex-col min-w-0',
+  'w-[min(356px,calc(100%-24px))] max-h-[min(460px,calc(100%-200px))]',
+  'mt-[10px] mr-[12px] border border-[var(--overview-border)] rounded-[13px]',
   'bg-[var(--overview-surface)] text-ink font-normal text-[12px] leading-[1.45] font-sans',
-  'data-[open=true]:w-[min(356px,calc(100%-24px))]',
-  'data-[open=true]:shadow-[0_5px_19px_-9px_color-mix(in_srgb,var(--ink-primary)_28%,transparent)]',
-  'data-[open=true]:backdrop-blur-[16px]',
-  '[.sa-main[data-overview-side]>&]:self-start [.sa-main[data-overview-side]>&]:justify-self-stretch',
-  '[.sa-main[data-overview-side]>&]:w-auto [.sa-main[data-overview-side]>&]:max-w-none [.sa-main[data-overview-side]>&]:ms-0',
-  'data-[floating=true]:absolute data-[floating=true]:top-0 data-[floating=true]:right-0 data-[floating=true]:z-[12]',
-  'data-[floating=true]:w-[min(328px,calc(100%-24px))] data-[floating=true]:max-h-[min(460px,calc(100%-24px))]',
+  'shadow-[0_5px_19px_-9px_color-mix(in_srgb,var(--ink-primary)_28%,transparent)] backdrop-blur-[16px]',
+  'data-[floating=true]:w-[min(328px,calc(100%-24px))]',
   '[&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-[var(--sa-link)] [&_button]:focus-visible:-outline-offset-2',
   '[&_summary]:focus-visible:outline-2 [&_summary]:focus-visible:outline-[var(--sa-link)] [&_summary]:focus-visible:-outline-offset-2',
   '[&>.overview-head]:flex [&>.overview-head]:items-center [&>.overview-head]:gap-[7px] [&>.overview-head]:flex-none',

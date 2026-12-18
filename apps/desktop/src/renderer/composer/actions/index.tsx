@@ -184,7 +184,7 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
     const slashEntry = visible.kind === 'slash' ? commands?.[index] : undefined;
     if (slashEntry?.name === 'goal') {
       dismiss(visible);
-      state.beginGoalCompose();
+      void state.beginGoalCompose();
       state.edit({ text: '', selection: [0, 0, 'none'] });
       input.current?.focus({ preventScroll: true });
       return;
