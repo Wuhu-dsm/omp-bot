@@ -1,6 +1,6 @@
 /** 聚合单会话共享的互斥模式守卫、Plan 编排宿主与 M3-S4 自主模式宿主。 */
 import type { AgentSession, ModelRegistry } from "@oh-my-pi/pi-coding-agent";
-import type { EventBody, SessionStateSnapshot, SleepBusyReason } from "@omp-bot/protocol";
+import type { EventBody, InputAttachment, SessionStateSnapshot, SleepBusyReason } from "@omp-bot/protocol";
 import { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
 import type { DesktopStream } from "./desktop-stream.ts";
 import { attachAdapterPlanHost, type AdapterPlanHost } from "./plan-port.ts";
@@ -30,7 +30,12 @@ export async function attachSessionWorkflowHosts(options: {
   /** 工具变更后重新核验并绑定审批作用域。 */ rebindTools: () => Promise<void>;
   /** 协议事件推送函数。 */ emit: (event: EventBody) => void;
   /** 派发受管轮次（统一经由 OmpSdkAdapter.prompt）。 */
-  dispatchTurn: (message: string, options?: { /** 发起时间。 */ startedAt?: number; /** 流式排队策略。 */ streamingBehavior?: "followUp" }) => Promise<void>;
+  dispatchTurn: (message: string, options?: {
+    /** 发起时间。 */ startedAt?: number;
+    /** 流式排队策略。 */ streamingBehavior?: "followUp";
+    /** 是否按 synthetic 开发者内部提示投递。 */ synthetic?: boolean;
+    /** 随轮次附带的已核验附件。 */ attachments?: InputAttachment[];
+  }) => Promise<void>;
 }): Promise<SessionWorkflowHosts> {
   const { session, modelRegistry, events, rebindTools, emit, dispatchTurn } = options;
   const guard = new WorkflowModeGuard();
@@ -43,7 +48,7 @@ export async function attachSessionWorkflowHosts(options: {
     exitOtherActiveMode: async () => {
       if (plan.orchestrator.isActive) await plan.orchestrator.exit();
     },
-    dispatchTurn: (message, streamingBehavior) => dispatchTurn(message, { streamingBehavior }),
+    dispatchTurn: (message, opts) => dispatchTurn(message, opts),
   });
   events.setRawObserver(raw => workflow.observeRawEvent(raw));
   await plan.orchestrator.reconcileFromHistory();

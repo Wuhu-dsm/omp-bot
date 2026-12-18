@@ -2,7 +2,7 @@
 import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Braces, Check, ChevronRight, CircleAlert, FilePenLine, FilePlus2, FolderSearch, ImageIcon, MessageSquare, Search,
-  Terminal as TerminalIcon, Wrench,
+  Target, Terminal as TerminalIcon, Wrench,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Chat, Tool } from '../model';
@@ -73,6 +73,7 @@ function operationIcon(name: string) {
     case 'write': return FilePlus2;
     case 'edit': return FilePenLine;
     case 'ask': return MessageSquare;
+    case 'goal': return Target;
     default: return Wrench;
   }
 }

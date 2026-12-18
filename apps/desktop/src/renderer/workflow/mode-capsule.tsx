@@ -29,6 +29,7 @@ import {
   WF_POP_OBJECTIVE_CLASS,
   WF_POP_PILL_CLASS,
 } from './styles';
+import { GoalBudgetEditor } from './goal-budget-editor';
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -45,6 +46,7 @@ interface ModeCapsuleProps {
 export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
   const [open, setOpen] = useState(false);
   const [dropConfirm, setDropConfirm] = useState(false);
+  const [budgetEditing, setBudgetEditing] = useState(false);
 
   const plan = chat?.plan;
   const planActive = Boolean(plan && plan.status !== 'inactive');
@@ -121,7 +123,7 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
 
   return <>
     <span className={cpPlanSepClass} aria-hidden="true" />
-    <Popover.Root open={open && (goalActive || preciseActive)} onOpenChange={next => { setOpen(next); if (!next) setDropConfirm(false); }}>
+    <Popover.Root open={open && (goalActive || preciseActive)} onOpenChange={next => { setOpen(next); if (!next) { setDropConfirm(false); setBudgetEditing(false); } }}>
       <Popover.Trigger asChild>
         <button type="button" id="modeTrigger" className={WF_MODE_TRIGGER_CLASS}
           data-mode-kind={modeKind} aria-label={goalActive ? '目标模式' : '精准模式'} aria-expanded={open}
@@ -151,6 +153,13 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
               </div>
             </div>
             {budgetPct !== undefined && <div className={WF_POP_BAR_CLASS}><div className={WF_POP_BAR_FILL_CLASS} style={{ width: `${budgetPct}%` }} /></div>}
+            {budgetEditing && (
+              <GoalBudgetEditor
+                currentBudget={goal.tokenBudget}
+                onSave={value => useWorkbench.getState().goalBudget(value)}
+                onCancel={() => setBudgetEditing(false)}
+              />
+            )}
             <div className={WF_POP_ACTIONS_CLASS}>
               <button type="button" className={WF_POP_BTN_CLASS} data-goal-toggle-pause=""
                 onClick={() => {
@@ -158,12 +167,16 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
                   void (goal.status === 'active' ? wb.goalPause() : wb.goalResume());
                   setOpen(false);
                 }}>{goal.status === 'active' ? '暂停目标' : '继续目标'}</button>
+              <button type="button" className={WF_POP_BTN_CLASS} data-goal-edit-budget=""
+                onClick={() => { setDropConfirm(false); setBudgetEditing(prev => !prev); }}>
+                调整预算
+              </button>
               {dropConfirm ? (
                 <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-confirm-drop=""
                   onClick={() => { void useWorkbench.getState().goalDrop(); setOpen(false); setDropConfirm(false); }}>确认放弃</button>
               ) : (
                 <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-ask-drop=""
-                  onClick={() => setDropConfirm(true)}>放弃目标</button>
+                  onClick={() => { setBudgetEditing(false); setDropConfirm(true); }}>放弃目标</button>
               )}
             </div>
           </>}

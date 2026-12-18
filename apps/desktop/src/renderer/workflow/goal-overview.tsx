@@ -1,10 +1,11 @@
 /** 右侧会话概览「目标」分组：列出本会话全部目标、运行态动效与暂停态图标，点击弹出目标全貌。 */
 import type { GoalHistoryItem, GoalModeStatus } from '@omp-bot/protocol';
 import { Check, CheckCircle2, ChevronDown, Copy, PauseCircle, X, XCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Dialog } from '../components/ui';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
+import { GoalBudgetEditor } from './goal-budget-editor';
 import {
   OV_GOAL_CHEVRON_CLASS,
   OV_GOAL_COUNT_CLASS,
@@ -125,13 +126,30 @@ export function resolveSessionGoals(chat: Pick<Chat, 'goal'>): GoalHistoryItem[]
 }
 
 /** 挂载于右侧 SessionOverview 的「目标」可折叠分组与点击全貌弹窗；无目标时自动隐藏。 */
-export function GoalOverviewSection({ chat }: { /** 当前会话状态。 */ chat: Pick<Chat, 'goal'> }) {
+export function GoalOverviewSection({ chat }: { /** 当前会话状态。 */ chat: Pick<Chat, 'goal' | 'goalDetailSeq'> }) {
   const [expanded, setExpanded] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dropConfirm, setDropConfirm] = useState(false);
+  const [budgetEditing, setBudgetEditing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const lastSeq = useRef(chat.goalDetailSeq ?? 0);
 
   const items = resolveSessionGoals(chat);
+
+  useEffect(() => {
+    const seq = chat.goalDetailSeq ?? 0;
+    if (seq <= lastSeq.current) return;
+    lastSeq.current = seq;
+    if (items.length === 0) return;
+    setExpanded(true);
+    const live = items.find(item => item.id === chat.goal?.id) ?? items[0];
+    if (live) {
+      setSelectedId(live.id);
+      setDropConfirm(false);
+      setBudgetEditing(false);
+      setCopied(false);
+    }
+  }, [chat.goalDetailSeq, chat.goal?.id, items]);
   if (items.length === 0) {
     return <section className={OV_GOAL_SECTION_CLASS} data-goal-overview aria-label="会话目标">
       <button type="button" className={OV_GOAL_TOGGLE_CLASS} data-goal-overview-toggle aria-expanded="false" disabled>
@@ -155,6 +173,7 @@ export function GoalOverviewSection({ chat }: { /** 当前会话状态。 */ cha
   const closeDialog = () => {
     setSelectedId(null);
     setDropConfirm(false);
+    setBudgetEditing(false);
     setCopied(false);
   };
 
@@ -181,7 +200,7 @@ export function GoalOverviewSection({ chat }: { /** 当前会话状态。 */ cha
                 <button type="button" className={OV_GOAL_ITEM_CLASS} data-overview-goal-item={item.id}
                   data-goal-status={item.status} title={`${meta.label} · ${summary}`}
                   aria-label={`${meta.label}：${summary}`}
-                  onClick={() => { setSelectedId(item.id); setDropConfirm(false); setCopied(false); }}>
+                  onClick={() => { setSelectedId(item.id); setDropConfirm(false); setBudgetEditing(false); setCopied(false); }}>
                   <GoalStatusGlyph status={item.status} />
                   <span className={OV_GOAL_TITLE_CLASS}>{summary}</span>
                   {showTag && <span className={OV_GOAL_TAG_CLASS} data-status={item.status}>{tagText}</span>}
@@ -244,6 +263,14 @@ export function GoalOverviewSection({ chat }: { /** 当前会话状态。 */ cha
                 </div>
               )}
 
+              {isCurrentLive && selected.status !== 'guided' && budgetEditing && (
+                <GoalBudgetEditor
+                  currentBudget={selected.tokenBudget}
+                  onSave={value => useWorkbench.getState().goalBudget(value)}
+                  onCancel={() => setBudgetEditing(false)}
+                />
+              )}
+
               <div className={WF_GOAL_DIALOG_FOOTER_CLASS}>
                 {isCurrentLive && selected.status !== 'guided' && !dropConfirm && (
                   <>
@@ -253,7 +280,10 @@ export function GoalOverviewSection({ chat }: { /** 当前会话状态。 */ cha
                     }}>
                       {selected.status === 'active' ? '暂停目标' : '继续目标'}
                     </button>
-                    <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-detail-ask-drop onClick={() => setDropConfirm(true)}>
+                    <button type="button" className={WF_POP_BTN_CLASS} data-goal-detail-edit-budget onClick={() => setBudgetEditing(prev => !prev)}>
+                      调整预算
+                    </button>
+                    <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-detail-ask-drop onClick={() => { setBudgetEditing(false); setDropConfirm(true); }}>
                       放弃目标
                     </button>
                   </>

@@ -119,7 +119,13 @@ export class OmpSdkAdapter implements SdkSessionController {
         session, modelRegistry, events: this.events!, emit: this.emit,
         rebindTools: () => toolPolicy.bind(session, ui, false),
         dispatchTurn: async (message, opts) => {
-          void this.prompt({ message, startedAt: opts?.startedAt ?? Date.now(), permission: toolPolicy.mode, ...(opts?.streamingBehavior ? { streamingBehavior: opts.streamingBehavior } : {}) })
+          void this.runPrompt({
+            message,
+            startedAt: opts?.startedAt ?? Date.now(),
+            permission: toolPolicy.mode,
+            ...(opts?.streamingBehavior ? { streamingBehavior: opts.streamingBehavior } : {}),
+            ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+          }, opts?.synthetic === true)
             .catch((err) => {
               this.emit({ type: "notice", message: localizeSdkError(redactSdkText(err instanceof Error ? err.message : String(err), session)) });
               if (!this.primary) this.emit({ type: "agent_end" });
@@ -139,7 +145,11 @@ export class OmpSdkAdapter implements SdkSessionController {
 
   /** 应用真实模型和工具设置，再让 SDK 决定直接运行或队列投递。 */
   public async prompt(params: SessionPromptParams): Promise<boolean> {
-    this.hosts?.workflow.orchestrator.onUserPromptSubmitted();
+    return this.runPrompt(params, false);
+  }
+
+  private async runPrompt(params: SessionPromptParams, synthetic: boolean): Promise<boolean> {
+    if (!synthetic) this.hosts?.workflow.orchestrator.onUserPromptSubmitted();
     const { editTarget } = params;
     if (this.writeProtected) throw new EditResultUnknown();
     if (this.edit && !this.edit.committed) throw new Error("正在改发，请稍后发送");
@@ -227,6 +237,7 @@ export class OmpSdkAdapter implements SdkSessionController {
         // 文本输入不会隐式触发本地扩展命令或改变工作台授权。
         runCommands: false,
         expandPromptTemplates: edit ? false : undefined,
+        ...(synthetic ? { synthetic: true } : {}),
         ...edit?.promptOptions(params.message), ...prepared?.options,
       }).catch(error => { ticket?.(); throw error; });
       if (!forwarded && !edit) return true;

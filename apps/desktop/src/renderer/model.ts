@@ -202,6 +202,7 @@ export interface Chat extends Project {
   /** 单调递增的计划抽屉打开信号（收到新提案或主动打开时自增）。 */ planDrawerSeq?: number;
   /** M3-S4 精准模式状态快照。 */ precise?: PreciseModeSnapshot;
   /** M3-S4 目标自治模式状态快照。 */ goal?: GoalModeSnapshot;
+  /** 单调递增的目标全貌弹窗打开信号（执行 /goal show 时自增）。 */ goalDetailSeq?: number;
   /** M3-S4 全局暂停闸门状态快照（与队列 paused 独立）。 */ agentPause?: PauseModeSnapshot;
   /** M3-S4 待触发跨休眠定时提示列表。 */ schedules?: ScheduledPromptItem[];
 }
@@ -287,10 +288,12 @@ export interface Workbench {
   /** 进入目标撰写：下一条普通正文成为目标说明。 */ beginGoalCompose(): void;
   /** 取消尚未发送的目标撰写。 */ cancelGoalCompose(): void;
   /** 创建并启动目标自治模式。 */ goalCreate(objective: string, tokenBudget?: number): Promise<void>;
-  /** 启动引导目标需求访谈。 */ goalGuided(initialPrompt?: string): Promise<void>;
+  /** 启动引导目标需求访谈（支持随附草稿附件）。 */ goalGuided(initialPrompt?: string, files?: ComposerAsset[]): Promise<void>;
   /** 暂停当前目标自治。 */ goalPause(): Promise<void>;
   /** 恢复当前暂停目标。 */ goalResume(): Promise<void>;
   /** 放弃当前目标或退出引导访谈。 */ goalDrop(): Promise<void>;
+  /** 动态调整或清除当前目标词元预算上限（null 表示不限）。 */ goalBudget(tokenBudget: number | null): Promise<void>;
+  /** 打开右侧概览并展开当前目标全貌弹窗（供 /goal show 调用）。 */ goalShow(): void;
   /** 切换当前会话全局暂停闸门。 */ pauseToggle(paused?: boolean): Promise<void>;
   /** 添加跨休眠定时提示。 */ scheduleAdd(when: string, text: string): Promise<void>;
   /** 取消单条或全部定时提示。 */ scheduleCancel(id?: number, all?: boolean): Promise<void>;

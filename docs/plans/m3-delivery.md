@@ -189,3 +189,25 @@ flowchart LR
 - **Loop 循环模式（`/loop`）**：经本片原型阶段用户明确拍板暂缓（「先不做 loop 吧」），延后至后续独立切片再行评估与接入；
 - M3-S5（旁支协作与高级编排：BTW / Tan / OMFG / Vibe / Cleanse） ～ M3-S6（`$`/`$$`、热态 7 域 Mention、Slash 动态补全与系统通知）；
 - M4 全量管理中心与 M5 IDE 级工作台外设。
+
+---
+
+### 7.1 M3-S4 目标模式 8 项缺口收敛补充记录（2026-12-18）
+
+**收敛范围（0 行新增 OMP SDK 补丁，仍维持 368 / 600 行）**：
+1. **`synthetic: true` 全链路透传**：引导访谈与目标自动续跑改为经由 `OmpSdkAdapter` 内部 synthetic 通道投递 `session.prompt(..., { synthetic: true })`，以 `role: "developer"` 落盘且跳过 `onUserPromptSubmitted()`，彻底杜绝英文模板泄漏至对话流气泡与冷读历史。
+2. **`sendGoalModeContext({ deliverAs: "steer" })` 实时注入**：流式运行期间执行目标 `create` / `resume` 时主动向 SDK 注入目标上下文 steer 消息，与官方 TUI/RPC 行为一致。
+3. **引导目标访谈越界兜底退出**：`workflow-port.ts` 追踪单轮非 `goal` 工具调用；引导访谈中若助手未调 `goal create` 却已调其他工具，轮次结束时自动退出 `guided` 态并回收 `goal` 工具与互斥占位。
+4. **防空转活动摘要按单轮切片**：`computeContinuationActivity()` 改为记录 `agent_start` 时的 `session.messages.length` 并仅对本轮新增消息切片计算，修复首轮有工具、次轮纯文本时误复用旧摘要导致提前停跑的缺陷。
+5. **会话重开经 `GoalRuntime.onThreadResumed()` 自动暂停**：`reconcileFromHistory()` 同步内核状态并调用官方 `onThreadResumed()` 默认策略，会话重开时自动将此前活跃目标切为 `paused` 并重置计时器，避免无人值守静默消耗 token。
+6. **词元预算 UI 调整 + `/goal budget|show|set` 补齐**：新增内联 `GoalBudgetEditor`（数字输入 + `50k / 100k / 200k / 不限` 快捷档位，零额外弹窗、零 CLS）挂载于底栏模式胶囊浮层与右侧概览目标全貌弹窗，后端从 `budget-limited` 调高预算后自动恢复 `active`、互斥守卫与 `goal` 工具；斜杠路由补齐 `/goal budget <上限|off|不限>`、`/goal show` 与 `/goal set <目标>`。
+7. **`goal` 工具对话流中文语义展示**：复用轻量化 `ToolRow`（`Target` 图标），按 `op` 呈现「设定/完成/暂停/恢复/放弃/查看 目标」中文动词与简洁目标摘要，严守零重卡片、零 CLS 契约。
+8. **`/guided-goal` 多行文本与草稿附件支持**：协议 `SessionGoalActionParams` 扩展 `attachments`，桌面主进程复用受控草稿附件核验器（仅 `op: "guided"` 放行并释放快照），斜杠路由支持 `/guided-goal` 多行输入与草稿附件。
+
+**验收证据**：
+- `bun run arch:guard` 通过（635 个 TS/TSX 文件，0 违规，所有业务文件 ≤ 400 行，Tailwind CSS v4 约束全通过）；`bun run typecheck` 0 错误。
+- 4 组目标专项单测（`workflow-modes.test.ts`、`pool-schedule-and-cold.test.ts`、`slash-token.test.ts`、`tool-data.test.ts`）**17 / 17 全通过**（130 项断言）；全仓 `bun run test` **700 / 706 通过**（剩余 6 项为 Windows 既有的 ConPTY `M3-S3-R3` 与 `model-switch.test.ts` `finally` 目录清理 `EBUSY`，22 项业务断言全通过）。
+- `bun run build:worker`（336.91 MiB 单文件）与 `bun run build:desktop`（727 分块，最大 465.7 KB）通过；离屏 Electron `apps/desktop/e2e/m3-s4.mjs` 全通过（**CLS = 0.0075**、0 页面错误、2/2 内核回收，含胶囊浮层与全貌弹窗内联预算编辑、`/goal budget 100k`、`/goal show` 与零 synthetic 泄漏实景截图核验）。
+
+- **本次收敛新增遗留技术债**：无。
+- **本次收敛新增剩余问题**：无（Windows ConPTY 项沿用既有 `M3-S3-R3` 登记）。

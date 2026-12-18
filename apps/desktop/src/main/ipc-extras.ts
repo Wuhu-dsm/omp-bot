@@ -1,8 +1,9 @@
 /** 主进程 IPC 辅助构造器：收敛计划另存对话框与自定义供应商操作，保持 ipc-handlers.ts 精简。 */
 import { dialog, type BrowserWindow } from 'electron';
 import type { HostControlFacade } from '@omp-bot/host-core';
-import type { ModelSummary, SessionPlanSaveParams, SessionPlanSaveResult } from '@omp-bot/protocol';
+import type { InputAttachment, ModelSummary, ProviderScope, SessionPlanSaveParams, SessionPlanSaveResult } from '@omp-bot/protocol';
 import type { FetchProviderModelsInput, ProviderSummary, SaveProviderInput } from '../shared/desktop';
+import type { ComposerAsset } from '../shared/input';
 import { fetchProviderModels, listProviders, removeProvider, saveProvider } from './custom-providers';
 
 /** 弹出系统保存框并委托内核写出计划正文。 */
@@ -25,6 +26,27 @@ export async function handlePlanSave(
     targetPath = picked.filePath;
   }
   return host.planSave(id, { targetPath, content: params?.content });
+}
+
+/** 构造带会话级防重入锁的草稿附件核验器（供 sendPrompt 与 guided-goal 共用）。 */
+export function createTabAssetResolver(
+  host: HostControlFacade,
+  preparing: Set<string>,
+  unassigned: (cwd: string) => boolean,
+  resolveAssets: (scope: ProviderScope, assets: ComposerAsset[]) => Promise<InputAttachment[]>,
+) {
+  return async (id: string, assets?: ComposerAsset[]): Promise<InputAttachment[] | undefined> => {
+    if (!assets?.length) return undefined;
+    const tab = host.listTabs().find(item => item.tabId === id);
+    if (!tab || preparing.has(id)) throw new Error('附件所属会话不可用');
+    preparing.add(id);
+    const scope: ProviderScope = { tabId: id, cwd: unassigned(tab.cwd) ? '' : tab.cwd, sessionPath: tab.sessionPath ?? undefined };
+    let verified: InputAttachment[];
+    try { verified = await resolveAssets(scope, assets); }
+    catch (error) { preparing.delete(id); throw error; }
+    if (!preparing.delete(id)) throw new Error('附件发送已停止');
+    return verified;
+  };
 }
 
 /** 构造自定义供应商配置 IPC 动作集合。 */

@@ -77,4 +77,23 @@ describe("PoolScheduleManager 跨休眠定时闹钟与冷读投影", () => {
       ["g1", "complete", 1, 12400],
     ]);
   });
+
+  it("冷读过滤 synthetic developer 内部提示（引导访谈与自动续跑），不泄漏英文模板到用户气泡", () => {
+    const lines = [
+      JSON.stringify({ type: "session", version: 3, id: "s3", timestamp: "2026-12-18T00:00:00Z", cwd: "/tmp/demo" }),
+      JSON.stringify({ type: "message", id: "d1", parentId: null, message: { role: "developer", synthetic: true, content: "You are conducting a guided goal interview..." } }),
+      JSON.stringify({ type: "message", id: "a1", parentId: "d1", message: { role: "assistant", content: [{ type: "text", text: "请告诉我你的目标与验收标准。" }] } }),
+      JSON.stringify({ type: "message", id: "u1", parentId: "a1", message: { role: "user", content: "补齐测试并验证构建" } }),
+      JSON.stringify({ type: "message", id: "d2", parentId: "u1", message: { role: "developer", synthetic: true, content: "Continue working toward the active goal..." } }),
+      JSON.stringify({ type: "message", id: "a2", parentId: "d2", message: { role: "assistant", content: [{ type: "text", text: "继续执行测试。" }] } }),
+    ].join("\n");
+
+    const entries = projectTranscript(lines);
+    const messages = entries.filter(e => e.role === "user" || e.role === "assistant").map(e => [e.role, e.text]);
+    expect(messages).toEqual([
+      ["assistant", "请告诉我你的目标与验收标准。"],
+      ["user", "补齐测试并验证构建"],
+      ["assistant", "继续执行测试。"],
+    ]);
+  });
 });

@@ -72,7 +72,7 @@ export class WorkflowModeOrchestrator {
     return this.port.listSchedules();
   }
 
-  /** 从会话历史还原精准模式与目标状态（零新写日志）。 */
+  /** 从会话历史还原精准模式与目标状态（活跃目标经 onThreadResumed 自动暂停并重置计时）。 */
   public async reconcileFromHistory(): Promise<void> {
     const history = this.port.readHistoryWorkflow();
     this.goalTurns = history.goalTurns;
@@ -81,15 +81,15 @@ export class WorkflowModeOrchestrator {
       this.guard.enter("precise");
       this.port.setKernelPrecise(true, false);
     }
-    const kernelGoal = history.goal ?? this.port.getKernelGoalState();
-    if (kernelGoal && (kernelGoal.goal.status === "active" || kernelGoal.goal.status === "paused" || kernelGoal.goal.status === "budget-limited")) {
-      this.goalId = kernelGoal.goal.id;
-      this.ledger.upsert(kernelGoal.goal, this.goalTurns);
-      if (kernelGoal.enabled && this.guard.active === "none") {
-        this.guard.enter("goal");
-        this.goalToolAdded = true;
-        await this.port.setGoalToolActive(true);
-      }
+    const rawGoal = history.goal ?? this.port.getKernelGoalState();
+    if (!rawGoal || (rawGoal.goal.status !== "active" && rawGoal.goal.status !== "paused" && rawGoal.goal.status !== "budget-limited")) {
+      return;
+    }
+    const restored = await this.port.resumeGoalFromHistory(rawGoal) ?? rawGoal;
+    this.goalId = restored.goal.id;
+    this.ledger.upsert(restored.goal, this.goalTurns);
+    if (restored.enabled && restored.goal.status === "active" && this.guard.active === "none") {
+      await this.activateGoalGuard();
     }
   }
 
@@ -157,54 +157,35 @@ export class WorkflowModeOrchestrator {
         if (!objective) throw new Error("创建目标需要填写目标描述");
         const budget = typeof params.tokenBudget === "number" && params.tokenBudget > 0 ? Math.floor(params.tokenBudget) : undefined;
         await this.prepareExclusiveEntry("goal");
-        this.guidedInterview = false;
-        this.hostStopped = false;
-        this.suppressContinuation = false;
-        this.lastContinuationActivity = undefined;
-        this.cancelPendingContinuation();
+        this.resetGoalRunFlags();
         const created = await this.port.createOrReplaceGoal(objective, budget);
         this.syncGoalIdentity(created);
         this.ledger.upsert(created.goal, this.goalTurns, { markOthersDropped: true });
-        this.guard.enter("goal");
-        this.goalToolAdded = true;
-        await this.port.setGoalToolActive(true);
-        const snap = this.getGoalSnapshot();
-        this.emit({ type: "goal_state", goal: snap });
-        return snap;
+        await this.activateGoalGuard();
+        await this.port.sendGoalContext();
+        return this.emitGoalSnapshot();
       }
       case "guided": {
         await this.prepareExclusiveEntry("goal");
-        this.cancelPendingContinuation();
-        this.hostStopped = false;
-        this.suppressContinuation = false;
-        this.guidedInterview = true;
+        this.resetGoalRunFlags(true);
         this.goalTurns = 0;
         this.goalId = undefined;
         this.ledger.startGuided(params.initialPrompt);
-        this.guard.enter("goal");
-        this.goalToolAdded = true;
-        await this.port.setGoalToolActive(true);
-        const snap = this.getGoalSnapshot();
-        this.emit({ type: "goal_state", goal: snap });
+        await this.activateGoalGuard();
+        this.emitGoalSnapshot();
         const prompt = this.port.renderGuidedGoalPrompt(params.initialPrompt?.trim() || undefined);
-        await this.port.dispatchManagedPrompt(prompt, true);
+        await this.port.dispatchManagedPrompt(prompt, { synthetic: true, attachments: params.attachments });
         return this.getGoalSnapshot();
       }
       case "resume": {
         await this.prepareExclusiveEntry("goal");
-        this.guidedInterview = false;
-        this.hostStopped = false;
-        this.suppressContinuation = false;
-        this.lastContinuationActivity = undefined;
+        this.resetGoalRunFlags();
         const resumed = await this.port.resumeGoal();
         this.syncGoalIdentity(resumed);
         this.ledger.upsert(resumed.goal, this.goalTurns);
-        this.guard.enter("goal");
-        this.goalToolAdded = true;
-        await this.port.setGoalToolActive(true);
-        const snap = this.getGoalSnapshot();
-        this.emit({ type: "goal_state", goal: snap });
-        return snap;
+        await this.activateGoalGuard();
+        await this.port.sendGoalContext();
+        return this.emitGoalSnapshot();
       }
       case "pause": {
         this.cancelPendingContinuation();
@@ -214,9 +195,7 @@ export class WorkflowModeOrchestrator {
         if (paused) this.ledger.upsert(paused.goal, this.goalTurns);
         await this.deactivateGoalTool();
         this.guard.leave("goal");
-        const snap = this.getGoalSnapshot();
-        this.emit({ type: "goal_state", goal: snap });
-        return snap;
+        return this.emitGoalSnapshot();
       }
       case "drop": {
         this.cancelPendingContinuation();
@@ -228,9 +207,7 @@ export class WorkflowModeOrchestrator {
         this.guard.leave("goal");
         this.goalTurns = 0;
         this.goalId = undefined;
-        const snap = this.getGoalSnapshot();
-        this.emit({ type: "goal_state", goal: snap });
-        return snap;
+        return this.emitGoalSnapshot();
       }
       case "budget": {
         const nextBudget = params.tokenBudget === null || params.tokenBudget === 0
@@ -239,10 +216,15 @@ export class WorkflowModeOrchestrator {
             ? Math.floor(params.tokenBudget)
             : undefined;
         const updated = await this.port.updateGoalBudget(nextBudget);
-        if (updated) this.ledger.upsert(updated.goal, this.goalTurns);
-        const snap = this.getGoalSnapshot();
-        this.emit({ type: "goal_state", goal: snap });
-        return snap;
+        if (updated) {
+          this.ledger.upsert(updated.goal, this.goalTurns);
+          if (updated.enabled && updated.goal.status === "active") {
+            this.resetGoalRunFlags();
+            if (this.guard.active !== "goal") await this.prepareExclusiveEntry("goal");
+            await this.activateGoalGuard();
+          }
+        }
+        return this.emitGoalSnapshot();
       }
     }
   }
@@ -303,10 +285,19 @@ export class WorkflowModeOrchestrator {
     this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
   }
 
-  /** 每轮结算钩子：累加目标轮次、处理目标完成收口或防空转自动续跑。 */
+  /** 每轮结算钩子：累加目标轮次、处理引导访谈越界兜底、目标完成收口或防空转自动续跑。 */
   public async onTurnSettled(): Promise<void> {
     const state = this.port.getKernelGoalState();
-    if (!state) return;
+    if (!state) {
+      if (this.guidedInterview && this.port.hasNonGoalToolCallInTurn()) {
+        this.guidedInterview = false;
+        this.ledger.clearGuided();
+        await this.deactivateGoalTool();
+        this.guard.leave("goal");
+        this.emitGoalSnapshot();
+      }
+      return;
+    }
     if (state.mode === "exiting" || state.goal.status === "complete") {
       this.cancelPendingContinuation();
       this.goalTurns += 1;
@@ -356,6 +347,26 @@ export class WorkflowModeOrchestrator {
     }
   }
 
+  private resetGoalRunFlags(guided = false): void {
+    this.cancelPendingContinuation();
+    this.guidedInterview = guided;
+    this.hostStopped = false;
+    this.suppressContinuation = false;
+    this.lastContinuationActivity = undefined;
+  }
+
+  private async activateGoalGuard(): Promise<void> {
+    if (this.guard.active !== "goal") this.guard.enter("goal");
+    this.goalToolAdded = true;
+    await this.port.setGoalToolActive(true);
+  }
+
+  private emitGoalSnapshot(): GoalModeSnapshot {
+    const snap = this.getGoalSnapshot();
+    this.emit({ type: "goal_state", goal: snap });
+    return snap;
+  }
+
   private async deactivateGoalTool(): Promise<void> {
     if (!this.goalToolAdded) return;
     this.goalToolAdded = false;
@@ -379,7 +390,7 @@ export class WorkflowModeOrchestrator {
       if (this.port.isDisposed() || this.port.isStreaming()) return;
       const state = this.port.getKernelGoalState();
       if (!state?.enabled || state.goal.status !== "active") return;
-      void this.port.dispatchManagedPrompt(prompt, true).catch(() => {});
+      void this.port.dispatchManagedPrompt(prompt, { synthetic: true }).catch(() => {});
     }, 350);
     this.continuationTimer.unref?.();
   }

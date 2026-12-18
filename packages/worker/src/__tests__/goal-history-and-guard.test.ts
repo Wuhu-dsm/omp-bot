@@ -74,6 +74,9 @@ function createHarness(opts: MockPortOptions = {}) {
       return goalState;
     },
     setGoalToolActive: async active => { goalToolActive = active; },
+    sendGoalContext: async () => {},
+    resumeGoalFromHistory: async raw => raw ?? goalState,
+    hasNonGoalToolCallInTurn: () => false,
     renderGuidedGoalPrompt: initial => `GUIDED:${initial ?? ""}`,
     buildGoalContinuationPrompt: () => "CONTINUE",
     computeContinuationActivity: () => activity,

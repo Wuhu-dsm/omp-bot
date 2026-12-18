@@ -2,17 +2,21 @@ import { describe, expect, it } from "bun:test";
 import type { EventBody, GoalModeSnapshot, PauseModeSnapshot, PreciseModeSnapshot, ScheduleSnapshot } from "@omp-bot/protocol";
 import { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
 import { WorkflowModeOrchestrator } from "../orchestrator/workflow-modes.ts";
-import type { KernelGoalRecord, KernelGoalState, WorkflowSessionPort } from "../orchestrator/workflow-ports.ts";
+import type { KernelGoalRecord, KernelGoalState, ManagedPromptOptions, WorkflowSessionPort } from "../orchestrator/workflow-ports.ts";
 
 function createMockPort() {
   let precise = false;
   let goalState: KernelGoalState | undefined;
+  let historyGoal: KernelGoalState | undefined;
   let pause: PauseModeSnapshot = { paused: false };
   let goalToolActive = false;
   let otherModeExited = 0;
+  let sendGoalContextCalls = 0;
+  let resumeHistoryCalls = 0;
+  let nonGoalToolInTurn = false;
   let activity = "turn-1";
   let goalSeq = 0;
-  const dispatched: string[] = [];
+  const dispatched: Array<{ message: string; options?: ManagedPromptOptions }> = [];
   const completedLogs: KernelGoalRecord[] = [];
   const schedules: ScheduleSnapshot["items"] = [];
 
@@ -54,10 +58,29 @@ function createMockPort() {
     },
     updateGoalBudget: async tokenBudget => {
       if (!goalState) return undefined;
-      goalState = { ...goalState, goal: { ...goalState.goal, tokenBudget } };
+      const exceeded = tokenBudget !== undefined && goalState.goal.tokensUsed >= tokenBudget;
+      const nextStatus = exceeded ? "budget-limited" : goalState.goal.status === "budget-limited" ? "active" : goalState.goal.status;
+      goalState = {
+        ...goalState,
+        enabled: nextStatus === "active" ? true : goalState.enabled,
+        goal: { ...goalState.goal, tokenBudget, status: nextStatus },
+      };
       return goalState;
     },
     setGoalToolActive: async active => { goalToolActive = active; },
+    sendGoalContext: async () => { sendGoalContextCalls++; },
+    resumeGoalFromHistory: async raw => {
+      resumeHistoryCalls++;
+      const target = raw ?? goalState;
+      if (!target) return undefined;
+      if (target.goal.status === "active") {
+        goalState = { ...target, enabled: false, goal: { ...target.goal, status: "paused" } };
+        return goalState;
+      }
+      goalState = target;
+      return goalState;
+    },
+    hasNonGoalToolCallInTurn: () => nonGoalToolInTurn,
     renderGuidedGoalPrompt: initial => `GUIDED:${initial ?? ""}`,
     buildGoalContinuationPrompt: () => "CONTINUE_GOAL",
     computeContinuationActivity: () => activity,
@@ -66,7 +89,7 @@ function createMockPort() {
       pause = paused ? { paused: true, pausedAt: Date.now() } : { paused: false };
       return pause;
     },
-    readHistoryWorkflow: () => ({ precise: false, goalTurns: 0 }),
+    readHistoryWorkflow: () => ({ precise: false, goal: historyGoal, goalTurns: historyGoal ? 2 : 0 }),
     listSchedules: () => ({ items: [...schedules] }),
     addSchedule: async (_when, text) => {
       const item = { id: schedules.length + 1, text, dueAt: Date.now() + 60_000, createdAt: Date.now() };
@@ -86,11 +109,11 @@ function createMockPort() {
       const idx = schedules.findIndex(item => item.id === id);
       if (idx < 0) return { fired: false, snapshot: { items: [...schedules] } };
       const [item] = schedules.splice(idx, 1);
-      dispatched.push(item.text);
+      dispatched.push({ message: item.text });
       return { fired: true, snapshot: { items: [...schedules] } };
     },
     exitOtherActiveMode: async () => { otherModeExited++; },
-    dispatchManagedPrompt: async msg => { dispatched.push(msg); },
+    dispatchManagedPrompt: async (msg, options) => { dispatched.push({ message: msg, options }); },
     readPreciseSnapshot: (): PreciseModeSnapshot => ({ enabled: precise }),
     readGoalSnapshot: (turns, guided): GoalModeSnapshot => {
       if (guided) return { status: "guided", turns, tokensUsed: 0 };
@@ -106,11 +129,18 @@ function createMockPort() {
     port,
     get goalToolActive() { return goalToolActive; },
     get otherModeExited() { return otherModeExited; },
+    get sendGoalContextCalls() { return sendGoalContextCalls; },
+    get resumeHistoryCalls() { return resumeHistoryCalls; },
     dispatched,
     completedLogs,
     setActivity(next: string) { activity = next; },
+    setNonGoalToolInTurn(called: boolean) { nonGoalToolInTurn = called; },
+    setHistoryGoal(next: KernelGoalState | undefined) { historyGoal = next; },
     markGoalComplete() {
       if (goalState) goalState = { ...goalState, enabled: false, mode: "exiting", reason: "completed", goal: { ...goalState.goal, status: "complete" } };
+    },
+    markGoalBudgetLimited() {
+      if (goalState) goalState = { ...goalState, enabled: false, goal: { ...goalState.goal, status: "budget-limited", tokensUsed: 5000, tokenBudget: 5000 } };
     },
   };
 }
@@ -158,10 +188,11 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     const orch = new WorkflowModeOrchestrator(mock.port, guard, () => {});
 
     await orch.goalAction({ op: "create", objective: "通过集成验收" });
+    expect(mock.sendGoalContextCalls).toBe(1);
     await orch.onTurnSettled();
     expect(orch.getGoalSnapshot().turns).toBe(1);
     await new Promise(r => setTimeout(r, 420));
-    expect(mock.dispatched).toEqual(["CONTINUE_GOAL"]);
+    expect(mock.dispatched).toEqual([{ message: "CONTINUE_GOAL", options: { synthetic: true } }]);
 
     // 活动摘要未变时抑制空转续跑
     await orch.onTurnSettled();
@@ -206,10 +237,18 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     const events: EventBody[] = [];
     const orch = new WorkflowModeOrchestrator(mock.port, guard, ev => events.push(ev));
 
-    const guided = await orch.goalAction({ op: "guided", initialPrompt: "迁移鉴权模块" });
+    const attachment = { kind: "image" as const, name: "spec.png", path: "/tmp/spec.png", mimeType: "image/png" };
+    const guided = await orch.goalAction({ op: "guided", initialPrompt: "迁移鉴权模块", attachments: [attachment] });
     expect(guided.status).toBe("guided");
     expect(mock.goalToolActive).toBe(true);
-    expect(mock.dispatched).toEqual(["GUIDED:迁移鉴权模块"]);
+    expect(mock.dispatched).toEqual([{ message: "GUIDED:迁移鉴权模块", options: { synthetic: true, attachments: [attachment] } }]);
+
+    // 引导访谈阶段若助手越界调用非 goal 工具且未创建目标，自动兜底退出访谈态
+    mock.setNonGoalToolInTurn(true);
+    await orch.onTurnSettled();
+    expect(orch.getGoalSnapshot().status).toBe("inactive");
+    expect(mock.goalToolActive).toBe(false);
+    expect(guard.active).toBe("none");
 
     const paused = orch.setPause({ paused: true });
     expect(paused.paused).toBe(true);
@@ -219,6 +258,38 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     const resumed = orch.setPause({ paused: false });
     expect(resumed.paused).toBe(false);
     expect(orch.isPaused).toBe(false);
+    orch.dispose();
+  });
+
+  it("重连恢复活跃目标经 onThreadResumed 自动暂停，且调高预算可从 budget-limited 恢复运行", async () => {
+    const mock = createMockPort();
+    mock.setHistoryGoal({
+      enabled: true,
+      mode: "active",
+      goal: { id: "g-old", objective: "过夜批量迁移", status: "active", tokensUsed: 8000, timeUsedSeconds: 120, updatedAt: Date.now() },
+    });
+    const guard = new WorkflowModeGuard();
+    const orch = new WorkflowModeOrchestrator(mock.port, guard, () => {});
+
+    await orch.reconcileFromHistory();
+    expect(mock.resumeHistoryCalls).toBe(1);
+    expect(orch.getGoalSnapshot().status).toBe("paused");
+    expect(guard.active).toBe("none");
+    expect(mock.goalToolActive).toBe(false);
+
+    // 恢复目标并触发 sendGoalContext
+    const resumed = await orch.goalAction({ op: "resume" });
+    expect(resumed.status).toBe("active");
+    expect(mock.sendGoalContextCalls).toBe(1);
+    expect(guard.active).toBe("goal");
+
+    // 触达预算后调高预算自动恢复 active 与 goal 工具
+    mock.markGoalBudgetLimited();
+    const raised = await orch.goalAction({ op: "budget", tokenBudget: 100_000 });
+    expect(raised.status).toBe("active");
+    expect(raised.tokenBudget).toBe(100_000);
+    expect(guard.active).toBe("goal");
+    expect(mock.goalToolActive).toBe(true);
     orch.dispose();
   });
 });

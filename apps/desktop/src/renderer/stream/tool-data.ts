@@ -15,8 +15,17 @@ const labels = {
   ask: ['正在提问', '已提问', '提问失败', '用户问答'],
   todo: ['正在更新', '已更新', '更新失败', '任务清单'],
   propose: ['正在提交', '已提交', '提交失败', '计划审阅'],
+  goal: ['正在更新', '已更新', '更新失败', '目标状态'],
   generate_image: ['正在生成', '已生成', '生成失败', '图片'],
 } as const;
+const goalOpLabels: Record<string, readonly [string, string, string, string]> = {
+  create: ['正在设定', '已设定', '设定失败', '目标'],
+  complete: ['正在完成', '已完成', '完成失败', '目标'],
+  pause: ['正在暂停', '已暂停', '暂停失败', '目标'],
+  resume: ['正在恢复', '已恢复', '恢复失败', '目标'],
+  drop: ['正在放弃', '已放弃', '放弃失败', '目标'],
+  get: ['正在查看', '已查看', '查看失败', '目标状态'],
+};
 const fallback = ['正在执行', '已执行', '执行失败', '工具调用'] as const;
 const intentKeys = ['i', 'summary', 'title', 'description'];
 
@@ -69,13 +78,18 @@ export function toolInfo(tool: Tool): ToolInfo {
     || (tool.exitCode !== undefined && tool.exitCode !== 0);
   const state = tool.status === 'success' && invalid ? 'error' : tool.status;
   const index = state === 'running' ? 0 : state === 'success' ? 1 : 2;
-  const words = Object.hasOwn(labels, name) ? labels[name as keyof typeof labels] : fallback;
+  const goalOp = name === 'goal' ? arg(tool, 'op').toLowerCase() : '';
+  const words = name === 'goal' && Object.hasOwn(goalOpLabels, goalOp)
+    ? goalOpLabels[goalOp]!
+    : Object.hasOwn(labels, name) ? labels[name as keyof typeof labels] : fallback;
   const path = name === 'read' ? readTarget(tool) : tool.snapshot?.path ?? arg(tool, 'path', 'file_path', 'filePath');
   const input = name === 'bash' ? arg(tool, 'command') : name === 'eval' ? arg(tool, 'code') : '';
   const intent = name === 'read' || name === 'write' || name === 'edit' ? undefined : safeIntent(tool);
+  const goalObjective = name === 'goal' ? arg(tool, 'objective').replace(/\s+/g, ' ').trim() : '';
   const detail = name === 'read' || name === 'write' || name === 'edit' ? path || '文件'
+    : goalObjective ? `目标 · ${goalObjective.slice(0, 72)}${goalObjective.length > 72 ? '…' : ''}`
     : intent ?? words[3];
-  return { name, state, verb: words[index], path, input, detail, hasIntent: Boolean(intent) };
+  return { name, state, verb: words[index], path, input, detail, hasIntent: Boolean(intent && !goalObjective) };
 }
 
 /** 文件行、悬停说明和右侧预览共用同一份读取原因，不从文件名或当前磁盘反推。 */
