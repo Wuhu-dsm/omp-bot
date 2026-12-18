@@ -73,10 +73,13 @@ export async function offlineProvider(agentDir) {
       if (schema?.properties?.i) args.i = step.intent ?? '检验桌面交互';
       const json = JSON.stringify(args);
       send({ tool_calls: [{ index: 0, id: `call_${calls.length}`, type: 'function',
-        function: { name, arguments: step.waitForArgs ? '{' : json } }] });
-      if (step.waitForArgs) {
-        await step.waitForArgs;
-        send({ tool_calls: [{ index: 0, function: { arguments: json.slice(1) } }] });
+        function: { name, arguments: step.waitForArgs || step.argChunks ? '{' : json } }] });
+      if (step.waitForArgs) await step.waitForArgs;
+      if (step.argChunks || step.waitForArgs) {
+        const rest = json.slice(1);
+        for await (const chunk of step.argChunks ? step.argChunks(rest) : [rest]) {
+          send({ tool_calls: [{ index: 0, function: { arguments: chunk } }] });
+        }
       }
     }
     send({}, step.tool ? 'tool_calls' : 'stop');

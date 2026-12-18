@@ -243,7 +243,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
       case 'message_delta':
         if (event.deltaKind === 'thinking' || event.deltaKind === 'thinking_end') updateThought(turn, event, now);
         else if (event.deltaKind === 'tool_call') {
-          turn.progress = { kind: 'tool', name: event.toolName };
+          turn.progress = { kind: 'tool', name: event.toolName, id: event.toolCallId, writeLines: event.writeLines };
           turn.diffReady = undefined;
         } else if (event.delta) appendDelta(turn, event.delta);
         break;
@@ -255,7 +255,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         const hasMessageText = Boolean(data?.text?.trim()) || streamed;
         accumulate(turn, data?.usage, emptyError && !streamed);
         finishText(turn, data?.text);
-        if (data?.error) turn.progress = undefined;
+        if (data?.error || (turn.progress?.kind === 'tool' && turn.progress.writeLines)) turn.progress = undefined;
         else finalizeThought(turn, now);
         if (data?.toolUse === false && !data.error && hasMessageText) turn.diffReady = true;
         else if (data?.toolUse === true || data?.error) turn.diffReady = undefined;

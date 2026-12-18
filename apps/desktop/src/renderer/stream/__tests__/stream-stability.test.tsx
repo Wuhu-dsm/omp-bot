@@ -100,6 +100,25 @@ describe('Bug 7a：思考过程始终归属统一工具组，不外置跳变与�
     expect(thinkingHtml).toMatch(/class="mixed-thought(?:"| )/);
   });
 
+  test('Write 草稿优先于前一次完成标题，不进入执行列表，审批、停止和实际执行均撤下计数', () => {
+    const base: Turn = { id: 'draft', user: '写入记录', started: 100, blocks: [] };
+    const draft = reduceEvents(base, [
+      { type: 'tool_start', toolName: 'read', toolCallId: 'r', payload: { path: 'old.txt' } },
+      { type: 'tool_end', toolName: 'read', toolCallId: 'r' },
+      { type: 'message_delta', deltaKind: 'tool_call', toolName: 'write', toolCallId: 'w', writeLines: 1 },
+    ], 200);
+    expect(renderTurn(draft)).toContain('正在生成写入内容');
+    expect(draft.blocks).toHaveLength(1);
+    expect(renderTurn(draft, createMemory(), true)).not.toContain('正在生成写入内容');
+    for (const event of [
+      { type: 'agent_end' }, { type: 'message_end', role: 'assistant', payload: { error: '模型请求失败' } },
+      { type: 'tool_start', toolName: 'write', toolCallId: 'w', payload: { path: 'new.txt' } },
+      { type: 'message_delta', deltaKind: 'tool_call', toolName: 'bash' },
+    ] as const) {
+      expect(renderTurn(reduceEvents(draft, [event], 300))).not.toContain('正在生成写入内容');
+    }
+  });
+
   test('整轮多阶段流转中过程槽位键稳定一致，首条工具到达与跨段思考均不触发卸载重挂', () => {
     const base: Turn = { id: 'lifecycle', user: '排查构建', started: 1000, blocks: [] };
 

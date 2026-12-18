@@ -141,7 +141,12 @@ export interface Turn {
         /** 仅 SDK 明示时按摘要显示。 */ summary?: boolean;
         /** 可见文字。 */ text: string;
       }
-    | { /** 正在生成参数，还未执行。 */ kind: 'tool'; /** 若已知，显示工具名。 */ name?: string }
+    | {
+        /** 正在生成参数，还未执行。 */ kind: 'tool';
+        /** 若已知，显示工具名。 */ name?: string;
+        /** 按调用隔离草稿计数动效。 */ id?: string;
+        /** 已收到的 Write 草稿行数。 */ writeLines?: number;
+      }
     | { /** 上个工具已结束，正在等下一次模型响应。 */ kind: 'waiting' };
   /** 当前消息已接收的最后思考块，防止旧块迟到抢回标题。 */ thinkingThrough?: number;
   /** 当前消息已追加的文本块下标，供末帧补文使用。 */ messageBlock?: number;

@@ -230,7 +230,8 @@ export interface EventBody {
   /** 当前消息内的公开思考块序号。 */ thinkingId?: number;
   /** 仅 SDK 明示为真时才作为服务商摘要。 */ thinkingSummary?: boolean;
   /** SDK 从工具参数 i 分离的脱敏意图，不属于执行参数。 */ intent?: string;
-  /** 工具调用唯一 ID（适用于 tool_* 事件）。 */ toolCallId?: string;
+  /** 工具调用唯一 ID，含生成中的 Write 草稿。 */ toolCallId?: string;
+  /** 仅 tool_call 实时提示使用的草稿行数，不是落盘差异。 */ writeLines?: number;
   /** 嵌套调用（Eval tool.* / Bash 挂载 / prelude）所属外层父工具调用标识；前端归入父行内部，不计入主工具组计数。 */
   parentToolCallId?: string;
   /** 工具名称（适用于 tool_* 事件）。 */ toolName?: string;

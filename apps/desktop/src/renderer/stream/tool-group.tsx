@@ -10,6 +10,7 @@ import { durationLabel, toolInfo } from './tool-data';
 import { activeTools, actionTitle, groupSummary, splitSummary, toolEntries } from './groups';
 import { useDemandScrollbar } from './scrollbar';
 import { ToolRow } from './tool-row';
+import { WriteCounter } from './write-counter';
 import { cn } from '../lib/cn';
 import {
   MIXED_GROUP_CLASS,
@@ -256,7 +257,8 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
   const thought = !pending && progress?.kind === 'thinking' ? progress : undefined;
   const thoughtKey = thought && `${thought.id}:${thought.started}`;
   const summary = thought && splitSummary(thought.text, !!thought.summary);
-  const title = !active ? text : pending ? '等待你的答复' : thought ? summary?.heading || '思考中'
+  const draft = loading && progress?.kind === 'tool' && progress.writeLines ? progress : undefined;
+  const title = !active ? text : pending ? '等待你的答复' : draft ? '正在生成写入内容' : thought ? summary?.heading || '思考中'
     : latest ? actionTitle(latest, names.get(latest.id)) : progress?.kind === 'tool' ? preparing(progress.name) : '工作中';
   const hint = !id && !thought && !pending ? progress?.kind === 'tool' ? 'stream-preparing' : 'stream-waiting' : undefined;
   const following = useRef(id ? !memory.offsets.has(id) : true);
@@ -268,7 +270,7 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
     following.current = id ? !memory.offsets.has(id) : true;
     revealed.current = id ? memory.offsets.has(id) : false;
   }
-  const path = active && latest && !thought && !pending && names.has(latest.id) ? toolInfo(latest).path : '';
+  const path = loading && latest && !thought && !draft && names.has(latest.id) ? toolInfo(latest).path : '';
 
   // 只移动组内滚动条；阅读旧输出和手动上翻时保留用户位置，展开且未上翻时滚至底部。
   useLayoutEffect(() => {
@@ -308,7 +310,8 @@ export function ToolGroup({ chatId, tools, active, live, pending, warming, progr
   // 只计标题对应的动作。生图进度已有独立计时，已完成的工具不再走表。
   const action = thought ?? (latest?.status === 'running' && latest.name !== 'generate_image' ? latest : undefined);
   const heading = <><span ref={label}>{title}</span>
-    {active && !pending && action && <Clock key={action.started} start={action.started} end={action.ended} />}
+    {draft?.writeLines ? <WriteCounter key={draft.id} lines={draft.writeLines} />
+      : loading && action && <Clock key={action.started} start={action.started} end={action.ended} />}
     {active && !pending && warming && <span className={STREAM_WARMING_NOTE_CLASS} data-cache-warming="">保活上下文缓存</span>}
   </>;
   return <div className={MIXED_GROUP_CLASS} data-group={id}>

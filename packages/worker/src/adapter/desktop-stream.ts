@@ -9,6 +9,7 @@ import type { SessionRuntime } from "./session-runtime.ts";
 import { SubagentRuns } from "./subagent-runs.ts";
 import { redactContextText } from "./context-privacy.ts";
 import { TurnDiffTracker } from "./turn-diff-tracker.ts";
+import { WriteDraft } from "./write-draft.ts";
 
 /** 实时控制由当前根轮拥有；迟到事件按原始身份投递，不加入新轮改发缓冲。 */
 export class DesktopStream extends SessionEvents {
@@ -63,11 +64,12 @@ export class DesktopStream extends SessionEvents {
         },
       });
     }
+    const draft = new WriteDraft();
     const off = session.subscribe(raw => {
       runtime.observe(raw);
       this.agents?.observe(raw);
       this.rawObserver?.(raw);
-      const event = this.map(raw);
+      const event = draft.observe(raw) ?? this.map(raw);
       if (!event) return;
       // 根 Task/Eval 预览可能重复携带子级正文，须与协作记录使用同一隐私边界。
       if (this.agents && (event.type === "tool_update" || event.type === "tool_end") &&
