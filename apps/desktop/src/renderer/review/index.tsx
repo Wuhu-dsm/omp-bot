@@ -42,7 +42,7 @@ export interface ReviewPanel extends SessionReview {
   /** 从单轮底部 Diff 卡直接打开「本轮改动」视图并定位目标文件。 */ openTurn(source: HTMLElement, turnId: string, path?: string): void;
   /** 事实与当前选择所属的会话。 */ chatId: string;
   /** 当前是否展示审阅抽屉。 */ open: boolean;
-  /** 概览入口是否可见（Git 仓库看实时未提交/对比分支改动；非 Git 或离线回退会话快照）。 */ available: boolean;
+  /** 概览入口始终可见；没有改动时抽屉只展示空态。 */ available: boolean;
   /** 当前抽屉激活的视图模式。 */ mode: ReviewMode;
   /** 切换抽屉视图模式。 */ setMode(mode: ReviewMode): void;
   /** 实时只读 Git 差异状态。 */ git: GitReviewController;
@@ -134,10 +134,8 @@ export function useReviewPanel(chat: Chat, navigation?: ReviewNavigation): Revie
   const turnFile = turnFiles[turnIndex];
   const turnVersion = turnFile?.versions.at(-1);
 
-  const sessionAvailable = sessionData.files.length > 0 || sessionData.unlocated > 0;
-  const gitAvailable = git.isRepo && (git.summary?.files.length ?? 0) > 0;
-  // Git 仓库按实时改动决定是否露出概览入口（干净即隐藏）；非 Git 或离线回放沿用历史快照。
-  const available = git.isRepo ? gitAvailable : sessionAvailable;
+  // 概览入口始终可打开；没有改动时抽屉只展示空态，不隐藏入口。
+  const available = true;
 
   return {
     ...sessionData,
@@ -184,14 +182,13 @@ function sessionLabel(data: SessionReview) {
 
 /** 概览顶部审阅入口：Git 仓库显示实时未提交/分支改动，非 Git 或离线显示会话快照摘要。 */
 export function ReviewSummary({ panel }: Props) {
-  if (!panel.available) return null;
-  if (panel.git.isRepo && panel.git.summary) {
+  if (panel.git.isRepo && panel.git.summary && panel.git.summary.files.length > 0) {
     const { files, totals, scope, baseRef } = panel.git.summary;
     const tag = scope === 'branch' && baseRef ? `对比 ${baseRef} · ${files.length} 个文件` : `${files.length} 个文件`;
     return <button type="button" className={RV_SUMMARY_CLASS} data-review-summary="" data-review-source="git"
       aria-expanded={panel.open} onClick={event => panel.show(event.currentTarget)}>
       <FileDiff size={16} aria-hidden="true" />
-      <span className={RV_SUMMARY_LABEL_CLASS}>改动审阅</span>
+      <span className={RV_SUMMARY_LABEL_CLASS}>审阅</span>
       <small className={RV_SUMMARY_SMALL_CLASS} title="当前工作区实时 Git 改动文件数（只读）">{tag}</small>
       <ReviewCountsView values={totals} />
       <ChevronRight size={14} aria-hidden="true" />
@@ -200,8 +197,8 @@ export function ReviewSummary({ panel }: Props) {
   return <button type="button" className={RV_SUMMARY_CLASS} data-review-summary="" data-review-source="session"
     aria-expanded={panel.open} onClick={event => panel.show(event.currentTarget)}>
     <FileDiff size={16} aria-hidden="true" />
-    <span className={RV_SUMMARY_LABEL_CLASS}>改动审阅</span>
-    <small className={RV_SUMMARY_SMALL_CLASS} title={panel.verified ? '留有历史快照的文件数' : '写入调用没有留存可核对的快照'}>{sessionLabel(panel)}</small>
+    <span className={RV_SUMMARY_LABEL_CLASS}>审阅</span>
+    <small className={RV_SUMMARY_SMALL_CLASS} title={panel.files.length || panel.unlocated ? '留有历史快照的文件数' : '当前没有可审阅的改动'}>{panel.files.length || panel.unlocated ? sessionLabel(panel) : '暂无改动'}</small>
     {panel.totals && <ReviewCountsView values={panel.totals} />}
     <ChevronRight size={14} aria-hidden="true" />
   </button>;

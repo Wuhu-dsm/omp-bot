@@ -6,7 +6,7 @@ export const wtTriggerNoteClass = 'worktree-trigger-note flex-none -ms-[3px] tex
 
 /** 工作树选择浮层容器扩展样式（入场动画与滚动隔离）。 */
 export const wtPickerPanelClass = [
-  'cp-worktree-picker box-border w-[min(318px,calc(100vw_-_20px))] overflow-auto overscroll-contain [scrollbar-width:thin]',
+  'cp-worktree-picker box-border w-[min(318px,calc(100vw_-_20px))] max-h-[min(72vh,480px)] overflow-auto overscroll-contain [scrollbar-width:thin]',
   '[transform-origin:var(--radix-popover-content-transform-origin)]',
   'data-[state=open]:animate-[worktree-picker-in_.15s_cubic-bezier(.2,.75,.35,1)_both] motion-reduce:data-[state=open]:animate-none',
   'data-[side=bottom]:[--worktree-entry-offset:-4px]',

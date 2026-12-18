@@ -224,6 +224,8 @@ export async function boot(client: Desktop) {
       },
       show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       toggleOverview: () => set(s => ({ overviewOpen: !s.overviewOpen })), setOverviewOpen: overviewOpen => set({ overviewOpen }),
+      beginGoalCompose() { if (!get().worktreeBusy) set({ goalCompose: get().active ?? '' }); },
+      cancelGoalCompose() { if (get().goalCompose !== undefined) set({ goalCompose: undefined }); },
       applyModels(nextModels) {
         const sync = (current?: ModelSummary) => (current && nextModels.find(m => m.provider === current.provider && m.id === current.id)) ?? nextModels[0];
         set(s => ({ models: nextModels, welcome: { ...s.welcome, model: sync(s.welcome.model) }, chats: s.chats.map(c => ({ ...c, draft: { ...c.draft, model: sync(c.draft.model) } })) }));

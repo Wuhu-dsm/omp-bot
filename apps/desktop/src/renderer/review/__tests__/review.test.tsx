@@ -56,9 +56,11 @@ test('成功调用没有快照时不能冒充文件内容或计入文件总数',
   expect(html).not.toContain('data-review-counts');
 });
 
-test('只有读取记录的会话不显示审阅入口，已打开的抽屉切为空态', () => {
+test('没有改动时仍显示审阅入口，已打开的抽屉切为空态', () => {
   const chat = replay({ path: '/项目/脚本.ts', text: '读取文本\n' }, 'read');
-  expect(render(chat, false)).not.toContain('data-review-summary');
+  const closed = render(chat, false);
+  expect(closed).toContain('data-review-summary');
+  expect(closed).toContain('暂无改动');
   const open = render(chat, true);
   expect(open).toContain('当前会话还没有可审阅的文件改动');
   expect(open).not.toContain('data-review-file=');

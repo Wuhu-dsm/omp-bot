@@ -110,6 +110,10 @@ const desktop: Desktop = {
     openInBrowser: target => call('workspace:openInBrowser', target),
     mountPage: (html, target) => call('workspace:mountPage', html, target),
     releasePage: url => call('workspace:releasePage', url),
+    listEntries: (cwd, dir) => call('workspace:listEntries', cwd, dir),
+    readEntry: (cwd, file) => call('workspace:readEntry', cwd, file),
+    browserShow: (bounds, url) => call('workspace:browserShow', bounds, url),
+    browserHide: () => call('workspace:browserHide'),
   },
   prefs: {
     get: () => call('prefs:get'), update: patch => call('prefs:update', patch),

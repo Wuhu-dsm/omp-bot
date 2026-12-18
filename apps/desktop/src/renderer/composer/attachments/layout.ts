@@ -30,6 +30,18 @@ export function pastePresentation(text: string, threshold = 100): 'text' | 'fold
   return lines > 10 || text.length > 1000 ? 'fold' : 'text';
 }
 
+/** 粘贴事件捕获的光标，与异步返回时的当前光标。 */
+export interface PastePoint {
+  /** 当时的正文。 */ text: string;
+  /** 选区起点。 */ start: number;
+  /** 选区终点。 */ end: number;
+}
+
+/** 迟到的粘贴落在当前光标。正文已变也不中止，图片和文本都继续插入。 */
+export function pasteAnchor(captured: PastePoint, live: PastePoint | undefined): PastePoint {
+  return live ?? captured;
+}
+
 /** 与原生 textarea 一样使用 UTF-16 选区索引，插入后折叠至末尾。 */
 export function replaceSelection(text: string, start: number, end: number, insert: string): SelectionEdit {
   const caret = start + insert.length;

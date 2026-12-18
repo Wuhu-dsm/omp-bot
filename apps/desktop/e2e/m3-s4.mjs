@@ -50,12 +50,11 @@ async function run() {
 
     await page.locator('#welcomeInput').waitFor({ timeout: 20000 });
 
-    // 1. 验证输入 /goal 空格后自动转为内联指令芯片，退格前可见芯片
+    // 1. /goal 正文直接进入目标模式，编辑框不再插入目标芯片
     const welcomeInput = page.locator('#welcomeInput');
     await welcomeInput.click();
     await welcomeInput.fill('/goal 补齐全部 M3-S4 单元测试');
-    await page.locator('.wf-slash-chip[data-slash-chip="goal"]').waitFor({ timeout: 5000 });
-    assert.equal(await page.locator('.wf-slash-chip[data-slash-chip="goal"]').innerText(), '目标');
+    assert.equal(await page.locator('.wf-slash-chip[data-slash-chip="goal"]').count(), 0);
     await shot('01-slash-chip-composer-dark');
 
     // 发送 /goal：验证用户气泡同款内联指令样式 + 目标胶囊实时轮次/词元 + 自动续跑第 2 轮 + 零额外卡片/横条
@@ -105,7 +104,7 @@ async function run() {
     await page.locator('[data-goal-detail-dialog][data-goal-detail-status="active"]').waitFor({ timeout: 5000 });
     await page.locator('[data-goal-detail-ask-drop]').click();
     await page.locator('[data-goal-detail-confirm-drop]').click();
-    await page.locator('#modeTrigger[data-mode-kind="idle"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('#modeTrigger').length === 0, undefined, { timeout: 10000 });
     await page.locator('[data-goal-detail-close]').click();
     await detailDialog.waitFor({ state: 'hidden', timeout: 5000 });
 
@@ -122,7 +121,7 @@ async function run() {
     await page.locator('#modeTrigger').click();
     await page.locator('[data-goal-ask-drop]').click();
     await page.locator('[data-goal-confirm-drop]').click();
-    await page.locator('#modeTrigger[data-mode-kind="idle"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('#modeTrigger').length === 0, undefined, { timeout: 10000 });
     stub.queue.length = 0;
 
     // 2. 验证 Precise 模式复用同一互斥胶囊位，并与 /plan 严格互斥
@@ -136,7 +135,7 @@ async function run() {
     await page.locator('#planTrigger[data-plan-status="planning"]').waitFor({ timeout: 15000 });
     assert.equal(await page.locator('#modeTrigger').count(), 0);
     await send(page, '/plan');
-    await page.locator('#modeTrigger[data-mode-kind="idle"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('#modeTrigger').length === 0, undefined, { timeout: 10000 });
 
     // 3. 验证全局暂停：独立暂停按钮 + 会话顶部单行 NoticeBar（无输入器上方横条）
     await page.locator('#permissionTrigger').click();

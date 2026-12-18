@@ -1,5 +1,5 @@
 /** 底栏唯一互斥模式胶囊：统一承载 Plan / Goal（含状态·轮次·词元）/ Guided Goal / Precise 与点击详情浮层。 */
-import { Compass, Crosshair, FileText, Lightbulb, LogOut, Target } from 'lucide-react';
+import { Compass, Crosshair, FileText, Lightbulb, LogOut, Target, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Chat } from '../model';
 import { Popover } from '../components/ui';
@@ -39,11 +39,10 @@ function formatCompactTokens(tokens: number): string {
 interface ModeCapsuleProps {
   /** 当前前台会话模式摘要（欢迎页为空）。 */ chat?: Pick<Chat, 'plan' | 'goal' | 'precise'> | null;
   /** 输入器浮层互斥状态。 */ menus: Menus;
-  /** 在输入框填入前导斜杠指令并聚焦。 */ onPrefillSlash(command: '/goal ' | '/guided-goal '): void;
 }
 
 /** 底栏权限选择器右侧的单一互斥模式胶囊槽位。 */
-export function ModeCapsule({ chat, menus, onPrefillSlash }: ModeCapsuleProps) {
+export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
   const [open, setOpen] = useState(false);
   const [dropConfirm, setDropConfirm] = useState(false);
 
@@ -53,6 +52,7 @@ export function ModeCapsule({ chat, menus, onPrefillSlash }: ModeCapsuleProps) {
   const goal = chat?.goal;
   const goalActive = Boolean(goal && (goal.status === 'active' || goal.status === 'paused' || goal.status === 'budget-limited' || goal.status === 'guided'));
   const preciseActive = Boolean(chat?.precise?.enabled);
+  const composing = useWorkbench(state => state.goalCompose === (state.active ?? ''));
 
   // Plan 激活时沿用既有 M3-S2 Picker 与 #planTrigger 标识，保证所有既有交互与验收完全一致。
   if (planActive) {
@@ -80,15 +80,17 @@ export function ModeCapsule({ chat, menus, onPrefillSlash }: ModeCapsuleProps) {
     </>;
   }
 
+  if (!planActive && !goalActive && !preciseActive && !composing) return null;
+
   const modeKind = goalActive
     ? (goal!.status === 'guided' ? 'guided' : goal!.status === 'paused' ? 'goal-paused' : goal!.status === 'budget-limited' ? 'goal-limited' : 'goal')
-    : preciseActive ? 'precise' : 'idle';
+    : composing ? 'goal' : 'precise';
 
   const triggerText = goalActive
     ? (goal!.status === 'guided'
       ? '引导目标 · 访谈中'
       : `${goal!.status === 'paused' ? '目标暂停' : goal!.status === 'budget-limited' ? '目标达预算' : '目标中'} · ${goal!.turns}轮 · ${formatCompactTokens(goal!.tokensUsed)}`)
-    : preciseActive ? '精准' : '目标';
+    : composing ? '目标' : '精准';
 
   const triggerIcon = modeKind === 'guided' ? <Compass className={cpIconClass} aria-hidden="true" />
     : modeKind === 'precise' ? <Crosshair className={cpIconClass} aria-hidden="true" />
@@ -98,17 +100,39 @@ export function ModeCapsule({ chat, menus, onPrefillSlash }: ModeCapsuleProps) {
     ? Math.min(100, Math.round((goal.tokensUsed / goal.tokenBudget) * 100))
     : undefined;
 
+  function exitGoal() {
+    const wb = useWorkbench.getState();
+    wb.cancelGoalCompose();
+    if (goalActive) void wb.goalDrop();
+    setOpen(false);
+  }
+
+  if (composing && !goalActive) {
+    return <>
+      <span className={cpPlanSepClass} aria-hidden="true" />
+      <span id="modeTrigger" className={WF_MODE_TRIGGER_CLASS} data-mode-kind="goal" aria-label="目标模式">
+        {triggerIcon}<span className={cpLabelClass}>目标</span>
+      </span>
+      <button type="button" className={WF_POP_BTN_CLASS} data-goal-exit="" aria-label="退出目标" title="退出目标" onClick={exitGoal}>
+        <X size={12} aria-hidden="true" />
+      </button>
+    </>;
+  }
+
   return <>
     <span className={cpPlanSepClass} aria-hidden="true" />
-    <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (!next) setDropConfirm(false); }}>
+    <Popover.Root open={open && (goalActive || preciseActive)} onOpenChange={next => { setOpen(next); if (!next) setDropConfirm(false); }}>
       <Popover.Trigger asChild>
         <button type="button" id="modeTrigger" className={WF_MODE_TRIGGER_CLASS}
-          data-mode-kind={modeKind} aria-label="自主运行模式" aria-expanded={open}
-          title={goalActive ? '点击查看目标详情与控制' : preciseActive ? '精准模式已激活 · 点击查看或退出' : '选择目标或精准模式'}>
+          data-mode-kind={modeKind} aria-label={goalActive ? '目标模式' : '精准模式'} aria-expanded={open}
+          title={goalActive ? '查看目标详情' : '精准模式已激活'}>
           {triggerIcon}
           <span className={cpLabelClass}>{triggerText}</span>
         </button>
       </Popover.Trigger>
+      {(goalActive || composing) && <button type="button" className={WF_POP_BTN_CLASS} data-goal-exit="" aria-label="退出目标" title="退出目标" onClick={exitGoal}>
+        <X size={12} aria-hidden="true" />
+      </button>}
       <Popover.Portal>
         <Popover.Content className={WF_MODE_POP_CLASS} side="top" align="end" sideOffset={8} collisionPadding={10} data-mode-popover={modeKind}>
           {goalActive && goal && goal.status !== 'guided' && <>
@@ -163,23 +187,14 @@ export function ModeCapsule({ chat, menus, onPrefillSlash }: ModeCapsuleProps) {
             </div>
             <div className={WF_POP_OBJECTIVE_CLASS}>每轮结束前由裁判模型自动复核是否完整达成要求，单轮最多自动纠偏 3 次。</div>
             <div className={WF_POP_ACTIONS_CLASS}>
-              <button type="button" className={WF_POP_BTN_CLASS} onClick={() => { setOpen(false); onPrefillSlash('/goal '); }}>切至目标</button>
+              <button type="button" className={WF_POP_BTN_CLASS} onClick={() => {
+                setOpen(false);
+                void useWorkbench.getState().preciseToggle(false);
+                useWorkbench.getState().beginGoalCompose();
+              }}>切至目标</button>
               <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-precise-exit=""
                 onClick={() => { void useWorkbench.getState().preciseToggle(false); setOpen(false); }}>退出精准</button>
             </div>
-          </>}
-
-          {!goalActive && !preciseActive && <>
-            <div className={cn(cpPlanPopHeadClass, 'mb-0')}>
-              <strong className={cpPlanPopTitleClass}>自主运行模式（互斥）</strong>
-              <small className={cpPlanPopSubClass}>目标 / 精准 / 计划 三者互斥，切换自动退出旧模式</small>
-            </div>
-            <Choice value="goal" label="开启目标模式" icon={Target} subtitle="持续推进并自动续跑（/goal）"
-              onChoose={() => { setOpen(false); onPrefillSlash('/goal '); }} />
-            <Choice value="guided" label="开启引导目标（先访谈）" icon={Compass} subtitle="先澄清边界，确认后自动建目标（/guided-goal）"
-              onChoose={() => { setOpen(false); onPrefillSlash('/guided-goal '); }} />
-            <Choice value="precise" label="开启精准模式" icon={Crosshair} subtitle="裁判自动复核纠偏，最多 3 次（/precise）"
-              onChoose={() => { setOpen(false); void useWorkbench.getState().preciseToggle(true); }} />
           </>}
         </Popover.Content>
       </Popover.Portal>

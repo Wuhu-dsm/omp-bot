@@ -182,7 +182,14 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
     if (!visible || !field || field.value !== text || field.selectionStart !== start || field.selectionEnd !== end || state.active !== active) return;
     if (!active && state.project.cwd !== cwd) return;
     const slashEntry = visible.kind === 'slash' ? commands?.[index] : undefined;
-    const needsSpace = !execute && slashEntry && (slashEntry.name === 'goal' || slashEntry.name === 'guided-goal' || slashEntry.name === 'precise' || slashEntry.name === 'plan' || slashEntry.name === 'schedule');
+    if (slashEntry?.name === 'goal') {
+      dismiss(visible);
+      state.beginGoalCompose();
+      state.edit({ text: '', selection: [0, 0, 'none'] });
+      input.current?.focus({ preventScroll: true });
+      return;
+    }
+    const needsSpace = !execute && slashEntry && (slashEntry.name === 'guided-goal' || slashEntry.name === 'precise' || slashEntry.name === 'plan' || slashEntry.name === 'schedule');
     const replacement = visible.kind === 'file' && files[index] !== undefined ? insertFile(text, visible.token, files[index]) :
       slashEntry ? { text: `/${slashEntry.name}${needsSpace ? ' ' : ''}`, caret: slashEntry.name.length + (needsSpace ? 2 : 1) } : undefined;
     if (!replacement) return;

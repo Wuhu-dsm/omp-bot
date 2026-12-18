@@ -119,10 +119,11 @@ function MainComposer() {
   const [menu, setMenu] = useState<PickerKind | null>(null);
   const menus = { current: menu, set: setMenu };
   const content = hasContent(draft);
+  const goalCompose = useWorkbench(state => state.goalCompose === (state.active ?? ''));
   const inShell = Boolean(chat?.inShell);
   const effectiveMode = mode === 'steer' && runningConfigDiff(chat?.runningConfig, draft) !== 'none' ? 'followUp' : mode;
   const action = !chat?.running || chat.blocked ? 'send' : !inShell && content && !chat.editing ? effectiveMode : 'stop';
-  const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && (Boolean(model) || slash || Boolean(local)));
+  const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && (Boolean(model) || slash || Boolean(local) || goalCompose));
   const hint = chat?.blocked ? '连接恢复后可发送' : action === 'stop' ? inShell ? '停止本地命令' : actions.stop
     : slash ? '执行快捷操作' : local ? '本地运行' : actions[action];
   const permission = permissions[draft.permission];
@@ -166,8 +167,18 @@ function MainComposer() {
     if (!allowed) return;
     const state = useWorkbench.getState();
     if (state.active !== active) return;
-    if (action === 'stop') state.stop();
-    else state.submit();
+    if (action === 'stop') {
+      state.stop();
+      return;
+    }
+    const text = draft.text.trim();
+    if (state.goalCompose === (active ?? '') && text && !text.startsWith('/')) {
+      state.edit({ text: '', selection: undefined });
+      state.cancelGoalCompose();
+      void state.goalCreate(text);
+      return;
+    }
+    state.submit();
   }
 
   return <div className={cpWrapMainClass} aria-busy={worktreeBusy} {...worktreeBusy ? {} : attachments.drop}>
@@ -176,7 +187,7 @@ function MainComposer() {
     <ComposerFrame input={input} inputId={active ? 'chatInput' : 'welcomeInput'}
       buttonId={active ? 'sendChatBtn' : 'welcomeSendBtn'} draft={draft} sendKey={sendKey}
       action={action} allowed={allowed && !worktreeBusy} readOnly={worktreeBusy} hint={worktreeBusy ? '工作树处理中' : hint}
-      placeholder={planActive ? '描述你的任务以生成计划…' : '描述你的任务…'} label="输入任务"
+      placeholder={goalCompose ? '描述要持续推进的目标…' : planActive ? '描述你的任务以生成计划…' : '描述你的任务…'} label="输入任务"
       extraAction={<PauseToggleButton chat={chat} />}
       execute={execute} edit={patch => {
         const state = useWorkbench.getState();
@@ -209,12 +220,7 @@ function MainComposer() {
               }} />;
           })}
         </Picker>
-        <ModeCapsule chat={chat} menus={menus} onPrefillSlash={cmd => {
-          const state = useWorkbench.getState();
-          if (state.active !== active) return;
-          state.edit({ text: cmd, selection: [cmd.length, cmd.length, 'none'] });
-          requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
-        }} />
+        <ModeCapsule chat={chat} menus={menus} />
         <ContextPicker key={source ? `${source.id}:${source.anchorId}` : 'cold'} source={source}
           usage={usage} limit={limit} menus={menus} />
       </>} />

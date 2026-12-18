@@ -8,7 +8,8 @@ describe("M3-S4 斜杠指令内联解析与路由", () => {
     expect(parseLeadingSlashToken("/plan ", "composer")).toEqual({
       command: "plan", label: "计划", rest: "", prefixLength: 6,
     });
-    expect(parseLeadingSlashToken("/goal 补齐单测", "composer")).toEqual({
+    expect(parseLeadingSlashToken("/goal 补齐单测", "composer")).toBeUndefined();
+    expect(parseLeadingSlashToken("/goal 补齐单测", "bubble")).toEqual({
       command: "goal", label: "目标", rest: "补齐单测", prefixLength: 6,
     });
     expect(parseLeadingSlashToken("/precise 检查竞态", "bubble")).toEqual({
@@ -33,6 +34,7 @@ describe("M3-S4 斜杠指令内联解析与路由", () => {
 
     expect(routeSlashCommand("/precise 检查幂等", false, handlers)).toBe(true);
     expect(routeSlashCommand("/goal 补齐支付单测", false, handlers)).toBe(true);
+    expect(routeSlashCommand("/goal 第一行\n第二行", false, handlers)).toBe(true);
     expect(routeSlashCommand("/guided-goal 重构队列", false, handlers)).toBe(true);
     expect(routeSlashCommand("/pause", false, handlers)).toBe(true);
     expect(routeSlashCommand("/schedule 30m 运行全量回归", false, handlers)).toBe(true);
@@ -40,6 +42,7 @@ describe("M3-S4 斜杠指令内联解析与路由", () => {
     expect(calls).toEqual([
       { action: "precise", argument: "检查幂等" },
       { action: "goal", argument: "补齐支付单测" },
+      { action: "goal", argument: "第一行\n第二行" },
       { action: "guidedGoal", argument: "重构队列" },
       { action: "pause", argument: "" },
       { action: "schedule", argument: "30m 运行全量回归" },

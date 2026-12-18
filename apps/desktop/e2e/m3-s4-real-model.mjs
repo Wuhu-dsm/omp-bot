@@ -73,7 +73,7 @@ async function run() {
     console.log(`[m3-s4-real] Goal 回合后模式胶囊态 = ${modeKind}`);
     if (modeKind === 'goal') {
       await send(page, '/goal drop');
-      await page.locator('#modeTrigger[data-mode-kind="idle"]').waitFor({ timeout: 10000 });
+      await page.waitForFunction(() => document.querySelectorAll('#modeTrigger').length === 0, undefined, { timeout: 10000 });
     }
 
     // 2. 真实模型 Precise 模式：开启精准模式并完成真实对话（验证裁判恢复钩子无报错）

@@ -25,7 +25,7 @@ const SLASH_META: Readonly<Record<InlineSlashCommand, { /** 中文展示名。 *
   schedule: { label: '定时' },
 };
 
-const COMPOSER_PREFIX_RE = /^(\s*)\/(goal|guided-goal|precise|plan|schedule)([ \t]+)([\s\S]*)$/u;
+const COMPOSER_PREFIX_RE = /^(\s*)\/(guided-goal|precise|plan|schedule)([ \t]+)([\s\S]*)$/u;
 const BUBBLE_PREFIX_RE = /^(\s*)\/(goal|guided-goal|precise|plan|schedule)(?:([ \t]+)([\s\S]*))?$/u;
 
 /** 解析文本开头是否命中受支持的斜杠指令；输入框模式要求键入空格后才转为芯片，气泡模式允许无参命中。 */

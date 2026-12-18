@@ -7,7 +7,7 @@ import { message } from '../../components/ui';
 import type { Draft, Workbench } from '../../model';
 import { useWorkbench } from '../../store';
 import { FolderSelection, ImagePreview, SensitivePaste } from './dialogs';
-import { pastePresentation, replaceSelection, type SelectionEdit } from './layout';
+import { pasteAnchor, pastePresentation, replaceSelection, type PastePoint, type SelectionEdit } from './layout';
 import { AddAttachments, AttachmentRail, type PasteAsset } from './rail';
 
 interface AttachmentBindings {
@@ -15,12 +15,6 @@ interface AttachmentBindings {
   /** 输入工具栏内的添加入口。 */ button: ReactNode;
   /** 输入器外框接收本机文件拖放。 */ drop: HTMLAttributes<HTMLDivElement>;
   /** 原生文字输入接收剪贴内容，不接管普通文字复制。 */ editing: TextareaHTMLAttributes<HTMLTextAreaElement>;
-}
-
-interface PastePoint {
-  /** 获取粘贴数据之前的正文。 */ text: string;
-  /** 原生选区起点。 */ start: number;
-  /** 原生选区终点。 */ end: number;
 }
 
 type Overlay = {
@@ -137,14 +131,14 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
 
   function applyPaste(result: PasteResult, point: PastePoint, time: number) {
     if (time !== revision.current) return;
-    if (activeDraft(useWorkbench.getState()).text !== point.text) {
-      message.info('正文已变化，请在新的光标位置重新粘贴');
-      return;
-    }
+    const field = input.current;
+    const anchor = pasteAnchor(point, field ? {
+      text: field.value, start: field.selectionStart, end: field.selectionEnd,
+    } : undefined);
     const presentation = pastePresentation(result.text, result.threshold);
     const folded: PasteAsset | undefined = presentation === 'text' ? undefined :
       { kind: 'paste', mode: 'inline', id: crypto.randomUUID(), text: result.text };
-    if (result.text && !insert(point, folded ? '' : result.text)) return;
+    if (result.text) insert(anchor, folded ? '' : result.text);
     add(folded ? [...result.files, folded] : result.files);
     if (folded && presentation === 'offer') setMenu(folded.id);
   }

@@ -27,8 +27,9 @@ export function routeSlashCommand(text: string, attached: boolean, handlers: Sla
       entry.name === 'setup' && /^providers$/i.test(argument) ||
       entry.name === 'session' && /^info$/i.test(argument) ||
       entry.name === 'usage' && /^show$/i.test(argument) ||
+      entry.name === 'goal' ||
       (entry.name === 'rename' || entry.name === 'wt' || entry.name === 'plan' || entry.name === 'precise' ||
-        entry.name === 'goal' || entry.name === 'guided-goal' || entry.name === 'schedule') && !/[\r\n]/u.test(argument)
+        entry.name === 'guided-goal' || entry.name === 'schedule') && !/[\r\n]/u.test(argument)
     )) handlers.warn('此命令不支持这些参数。');
     else if (entry.name === 'rename' && !argument) handlers.warn('请在命令后输入新的会话名称。');
     else if (!handlers.open(entry.destination, argument)) handlers.warn('当前没有可打开的目标。');
@@ -156,12 +157,10 @@ export function routeSlash(text: string, state: Workbench): boolean {
           return true;
         case 'goal': {
           clear();
+          state.cancelGoalCompose();
           const arg = argument.trim();
-          if (!arg) {
-            if (chat?.goal?.status === 'active') void state.goalPause();
-            else if (chat?.goal?.status === 'paused' || chat?.goal?.status === 'budget-limited') void state.goalResume();
-            else message.info('请输入目标描述，例如 /goal 补齐支付单测');
-          } else if (/^pause$/i.test(arg)) void state.goalPause();
+          if (!arg) state.beginGoalCompose();
+          else if (/^pause$/i.test(arg)) void state.goalPause();
           else if (/^resume$/i.test(arg)) void state.goalResume();
           else if (/^(drop|cancel|stop|exit)$/i.test(arg)) void state.goalDrop();
           else void state.goalCreate(arg);

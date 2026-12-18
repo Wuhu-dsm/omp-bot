@@ -132,7 +132,14 @@ export function GoalOverviewSection({ chat }: { /** 当前会话状态。 */ cha
   const [copied, setCopied] = useState(false);
 
   const items = resolveSessionGoals(chat);
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    return <section className={OV_GOAL_SECTION_CLASS} data-goal-overview aria-label="会话目标">
+      <button type="button" className={OV_GOAL_TOGGLE_CLASS} data-goal-overview-toggle aria-expanded="false" disabled>
+        <span>目标</span>
+        <span className={OV_GOAL_COUNT_CLASS} data-goal-overview-count>0</span>
+      </button>
+    </section>;
+  }
 
   const selected = selectedId ? items.find(item => item.id === selectedId) : undefined;
   const isCurrentLive = Boolean(

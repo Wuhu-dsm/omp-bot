@@ -95,14 +95,22 @@ Omit<WorktreePickerProps, 'menus' | 'remove'> & {
   const branches = repo.branches[0] === repo.head ? repo.branches : [repo.head, ...repo.branches.filter(ref => ref !== repo.head)];
 
   useLayoutEffect(() => {
-    const selected = root.current?.querySelector<HTMLButtonElement>('[data-cp-autofocus]');
-    if (restorePath === undefined) {
-      selected?.scrollIntoView({ block: 'nearest' });
-    } else {
-      const restore = restorePath &&
-        root.current?.querySelector<HTMLButtonElement>(`[data-remove-tree="${CSS.escape(restorePath)}"]`);
-      (restore || selected)?.focus();
+    const menu = root.current;
+    if (!menu) return;
+    const selected = menu.querySelector<HTMLButtonElement>('[data-cp-autofocus]');
+    const restore = restorePath
+      ? menu.querySelector<HTMLButtonElement>(`[data-remove-tree="${CSS.escape(restorePath)}"]`)
+      : undefined;
+    const target = restore || selected;
+    if (!target) return;
+    const scroller = target.closest<HTMLElement>('.cp-refs, .cp-trees, .cp-worktree-picker');
+    if (scroller) {
+      const box = target.getBoundingClientRect();
+      const frame = scroller.getBoundingClientRect();
+      if (box.top < frame.top) scroller.scrollTop -= frame.top - box.top;
+      else if (box.bottom > frame.bottom) scroller.scrollTop += box.bottom - frame.bottom;
     }
+    if (restorePath !== undefined) target.focus({ preventScroll: true });
   }, [restorePath]);
 
   return <div className={wtMenuBodyClass} ref={root}>

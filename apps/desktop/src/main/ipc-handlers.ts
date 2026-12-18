@@ -21,6 +21,9 @@ import { installPages } from './preview-pages';
 import { sampleResources } from './resources';
 import { readGitFileDiff, readGitReviewSummary } from './git-review';
 import { createSessionNotices } from './session-notices';
+import { allowedRoot, listWorkspace, readWorkspaceText } from './workspace-browse';
+import { createBrowserPanel } from './browser-panel';
+import { BROWSER_HOME } from './external-links';
 import { createUsageStats } from './usage-stats';
 import { createWindowMaximizeControls } from './window-controls';
 import { createWorkspaceDirectoryActions, recordPickedDirectory } from './workspace-directory-actions';
@@ -45,6 +48,12 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   const images = new PreviewImages(agentDir);
   const files = new PreviewFiles();
   const pages = installPages(win);
+  const browser = createBrowserPanel(win);
+  const browseRoots = () => {
+    const roots = [...directories];
+    for (const session of sessions.values()) roots.push(resolve(session.cwd));
+    return roots;
+  };
   const awaiting = new Map<string, { tabId: string; epoch: number }>();
   // 无项目不是启动目录的别名。以应用数据目录中的独立子目录承接相对路径，退出不删用户文件。
   const scratch = join(app.getPath('userData'), 'workspaces');
@@ -164,6 +173,12 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       openInBrowser: async target => openInBrowser((await files.locate(target)).path),
       mountPage: async (html, target) => pages.mount(html, target ? (await files.locate(target)).path : undefined),
       releasePage: async url => pages.release(url),
+      listEntries: (cwd: string, dir?: string) => listWorkspace(allowedRoot(cwd, browseRoots()), dir ?? ''),
+      readEntry: (cwd: string, file: string) => readWorkspaceText(allowedRoot(cwd, browseRoots()), file),
+      browserShow: async (bounds: { x: number; y: number; width: number; height: number }, url?: string) => {
+        browser.show(bounds, url || BROWSER_HOME);
+      },
+      browserHide: async () => { browser.hide(); },
     },
     cold: {
       listSessions: async () => {
@@ -346,6 +361,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     preparing.clear();
     inputs.reset();
     void terminals.dispose();
+    browser.dispose();
   };
   win.webContents.on('did-start-loading', onReload);
   const unsubscribe = host.subscribe(event => {

@@ -41,6 +41,19 @@ export type {
   SaveProviderInput,
 } from './custom-providers';
 
+/** 工作区目录中的一项。 */
+export interface WorkspaceEntry {
+  /** 显示名。 */ name: string;
+  /** 相对工作区根的路径，使用 /。 */ path: string;
+  /** 目录或普通文件。 */ kind: 'dir' | 'file';
+}
+
+/** 工作区文本预览。 */
+export interface WorkspaceText {
+  /** 可显示的 UTF-8 正文；二进制时省略。 */ text?: string;
+  /** 非文本或超过上限。 */ binary?: boolean;
+}
+
 /** 桌面冷读会话摘要：当会话位于已链接工作树时附带所属主仓库根目录。 */
 export interface DesktopColdSessionSummary extends ColdSessionSummary {
   /** 所属主仓库根目录；非链接工作树会话省略。 */ projectCwd?: string;
@@ -188,6 +201,10 @@ export interface Desktop {
     /** 在默认浏览器中打开磁盘文件。 */ openInBrowser(target: FileTarget): Promise<void>;
     /** 注册临时网页，历史快照不授予静态资源目录。 */ mountPage(html: string, target?: FileTarget): Promise<string>;
     /** 撤销临时网页来源。 */ releasePage(url: string): Promise<void>;
+    /** 列出已登记工作区的一层目录。 */ listEntries(cwd: string, dir?: string): Promise<WorkspaceEntry[]>;
+    /** 读取工作区内的文本预览。 */ readEntry(cwd: string, file: string): Promise<WorkspaceText>;
+    /** 在抽屉区域显示内嵌浏览器，默认打开 google.com。 */ browserShow(bounds: { x: number; y: number; width: number; height: number }, url?: string): Promise<void>;
+    /** 隐藏内嵌浏览器。 */ browserHide(): Promise<void>;
   };
   /** 本机偏好。 */
   prefs: {

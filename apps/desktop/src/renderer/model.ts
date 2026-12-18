@@ -283,6 +283,9 @@ export interface Workbench {
   /** 另存当前计划正文到本地文件（不关闭审阅）。 */
   planSave(options?: { /** 显式保存路径。 */ targetPath?: string; /** 最新正文。 */ content?: string; /** 是否弹出系统保存框。 */ pickPath?: boolean }): Promise<SessionPlanSaveResult | null>;
   /** 开关或切换精准模式（可附带任务）。 */ preciseToggle(enabled?: boolean, task?: string): Promise<void>;
+  /** 已点选目标指令、等待下一条正文。空字符串表示欢迎页。 */ goalCompose?: string;
+  /** 进入目标撰写：下一条普通正文成为目标说明。 */ beginGoalCompose(): void;
+  /** 取消尚未发送的目标撰写。 */ cancelGoalCompose(): void;
   /** 创建并启动目标自治模式。 */ goalCreate(objective: string, tokenBudget?: number): Promise<void>;
   /** 启动引导目标需求访谈。 */ goalGuided(initialPrompt?: string): Promise<void>;
   /** 暂停当前目标自治。 */ goalPause(): Promise<void>;

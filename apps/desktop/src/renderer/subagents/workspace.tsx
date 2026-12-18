@@ -10,6 +10,7 @@ import { JobDrawer, JobSummary, useJobPanel } from '../jobs';
 import type { Chat, Turn } from '../model';
 import { effortLabels } from '../model-options';
 import { AgentSummary, SessionOverview } from '../overview';
+import { OverviewLaunchers, WorkspaceToolDrawers } from '../overview/launchers';
 import { useWorkspaceNavigation } from '../overview/use-navigation';
 import { ReviewDrawer, ReviewSummary, useReviewPanel } from '../review';
 import { PlanDrawer, PlanSummary } from '../plan';
@@ -305,9 +306,11 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
       <div className={SA_MAIN} inert={covered} data-overview-side={overviewAvailable && workspace.overview && !drawer || undefined}>
         {overviewAvailable && <SessionOverview shown={workspace.overview} trigger={trigger} show={workspace.showOverview}>
           {planAvailable && chat.plan && <PlanSummary plan={chat.plan} onOpen={source => openDrawer('plan', source)} />}
-          {review.available && <ReviewSummary panel={review} />}
-          <TerminalOverviewSection chat={chat} services={jobs.services} onOpenTerminal={source => openDrawer('terminal', source)}
-            onServiceStopped={jobs.refreshServices} />
+          <ReviewSummary panel={review} />
+          <OverviewLaunchers open={openDrawer}>
+            <TerminalOverviewSection chat={chat} services={jobs.services} onOpenTerminal={source => openDrawer('terminal', source)}
+              onServiceStopped={jobs.refreshServices} />
+          </OverviewLaunchers>
           <GoalOverviewSection chat={chat} />
           <ScheduleOverviewSection chat={chat} />
           {view.agents.size > 0 && <AgentSummary view={view} requests={chat.requests} read={memory.read} stopping={stopping}
@@ -376,6 +379,7 @@ export function SubagentWorkspace({ chat, children, FilePane }: {
       {drawer === 'terminal' && <TerminalDrawer chat={chat} expanded={workspace.expanded}
         onExpand={value => expandDrawer('terminal', value)} onClose={() => closeDrawer('terminal')}
         onServiceStopped={jobs.refreshServices} />}
+      <WorkspaceToolDrawers chat={chat} drawer={drawer} expanded={workspace.expanded} onExpand={expandDrawer} onClose={closeDrawer} />
       <FilePane cover={Boolean(drawer)} />
       <StopDialog agent={confirmAgent} count={confirmAgent ? descendants(view, confirmAgent).length : 0}
         valid={Boolean(confirmAgent && controlTarget(chat, confirmAgent) !== undefined)}
