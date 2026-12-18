@@ -36,9 +36,9 @@ export function parseGoalBudgetInput(raw: string):
   return { ok: true, value };
 }
 
-const EDITOR_BOX_CLASS = 'wf-budget-editor flex flex-col gap-[7px] p-[8px] rounded-[9px] border border-hairline bg-canvas';
+const EDITOR_BOX_CLASS = 'wf-budget-editor flex flex-col gap-[7px] p-[8px] rounded-[9px] border border-hairline bg-[color-mix(in_srgb,var(--surface-canvas)_28%,transparent)]';
 const EDITOR_INPUT_CLASS = cn(
-  'wf-budget-input w-full h-[30px] px-[8px] rounded-[7px] border border-border-control bg-popover',
+  'wf-budget-input w-full h-[30px] px-[8px] rounded-[7px] border border-border-control bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)]',
   'text-[12.5px] text-ink tabular-nums outline-none focus:border-[var(--status-active,#22d3ee)]',
 );
 const EDITOR_PRESETS_CLASS = 'wf-budget-presets grid grid-cols-4 gap-[5px]';

@@ -88,7 +88,7 @@ export const CP_BTN_DANGER = cn(CP_BTN_CORE, 'is-danger bg-[var(--surface-popove
 export const CP_MODELS = 'custom-provider-models flex flex-col gap-[10px]';
 
 /** 单个静态或缓存模型配置卡片。 */
-export const CP_MODEL_CARD = 'custom-provider-model-card flex flex-col gap-[8px] p-[10px] rounded-md border border-[var(--border-hairline)] bg-[var(--surface-popover)]';
+export const CP_MODEL_CARD = 'custom-provider-model-card flex flex-col gap-[8px] p-[10px] rounded-md border border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)]';
 
 /** 已发现模型的覆盖配置卡片。 */
 export const CP_MODEL_CARD_CACHED = cn(CP_MODEL_CARD, 'is-cached');
@@ -172,7 +172,7 @@ export const CP_SWITCH = 'custom-provider-switch inline-flex items-center gap-[5
 export const CP_ICON_BTN = 'custom-provider-icon-btn grid place-items-center w-[30px] h-[30px] rounded-sm text-[var(--settings-note)] hover:bg-[var(--surface-hover)] hover:text-[var(--status-error)]';
 
 /** 拉取到的上游模型选择面板。 */
-export const CP_FETCHED = 'custom-provider-fetched py-[10px] px-[12px] rounded-md border border-[var(--settings-accent)] bg-[var(--surface-popover)] flex flex-col gap-[8px]';
+export const CP_FETCHED = 'custom-provider-fetched py-[10px] px-[12px] rounded-md border border-[var(--settings-accent)] bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] flex flex-col gap-[8px]';
 
 /** 拉取面板头部栏。 */
 export const CP_FETCHED_HEAD = 'custom-provider-fetched-head flex flex-wrap items-center justify-between gap-[8px] text-[length:var(--text-xs)]';

@@ -4,7 +4,7 @@ import { cn } from '../../lib/cn';
 /** 启用电脑操作主开关卡片。 */
 export const COMPUTER_ACCESS_CLASS = cn(
   'computer-access group/access grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 p-[14px] rounded-[14px]',
-  'border border-hairline bg-[color-mix(in_srgb,var(--settings-accent)_4%,var(--surface-popover))]',
+  'border border-hairline bg-[color-mix(in_srgb,var(--settings-accent)_8%,transparent)]',
   '[@container_(max-width:366px)]:grid-cols-[auto_minmax(0,1fr)] [@container_(max-width:366px)]:gap-y-1',
 );
 
@@ -60,8 +60,8 @@ export const COMPUTER_OPTION_CARD_CLASS = cn(
   '[transition:background-color_140ms_ease,border-color_140ms_ease] motion-reduce:transition-none',
   'group-hover/option:bg-hover',
   'peer-checked:border-[color-mix(in_srgb,var(--settings-accent)_60%,var(--border-control))]',
-  'peer-checked:bg-[color-mix(in_srgb,var(--settings-accent)_8%,var(--surface-popover))]',
-  'peer-checked:group-hover/option:bg-[color-mix(in_srgb,var(--settings-accent)_8%,var(--surface-popover))]',
+  'peer-checked:bg-[color-mix(in_srgb,var(--settings-accent)_12%,transparent)]',
+  'peer-checked:group-hover/option:bg-[color-mix(in_srgb,var(--settings-accent)_12%,transparent)]',
   'peer-checked:[&>.computer-icon]:text-[var(--settings-accent)]',
   'peer-checked:[&>.computer-icon]:bg-[color-mix(in_srgb,var(--settings-accent)_14%,var(--surface-popover))]',
   'peer-checked:[&_.computer-radio]:border-[var(--settings-accent)] peer-checked:[&_.computer-radio]:bg-[var(--settings-accent)]',

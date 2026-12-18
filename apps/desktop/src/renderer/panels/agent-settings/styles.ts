@@ -51,9 +51,10 @@ export const AGENT_BACK_BTN = cn(
   'flex-none w-[32px] h-[32px] text-[var(--ink-secondary)] absolute top-[13px] left-[12px] z-[1]',
 );
 
-/** 左侧目录栏。 */
+/** 左侧目录栏：半透明，避免盖住外层玻璃。 */
 export const AGENT_LIBRARY = cn(
-  'agent-settings-library flex flex-col min-h-0 min-w-0 bg-[var(--surface-chrome)]',
+  'agent-settings-library flex flex-col min-h-0 min-w-0',
+  'bg-[color-mix(in_srgb,var(--surface-chrome)_22%,transparent)]',
   'border-r border-[var(--border-hairline)] [@media(max-width:700px)]:border-0',
 );
 
@@ -274,7 +275,7 @@ export const AGENT_CAPTION = 'agent-setting-caption flex items-center font-[620]
 /** 系统提示词只读代码块。 */
 export const AGENT_PROMPT = cn(
   'agent-setting-prompt m-0 py-[13px] px-[15px] text-[var(--ink-secondary)] font-sans text-[13.5px] leading-[1.8]',
-  'bg-[var(--surface-chrome)] border border-[var(--border-hairline)] rounded-[9px]',
+  'bg-[color-mix(in_srgb,var(--surface-chrome)_28%,transparent)] border border-[var(--border-hairline)] rounded-[9px]',
   'max-h-[168px] overflow-auto whitespace-pre-wrap select-text',
 );
 
@@ -291,7 +292,7 @@ export const AGENT_NOTE = 'agent-setting-note mt-[10px] mx-0 mb-0';
 /** 面板底部状态/错误提示条。 */
 export const AGENT_NOTICE = cn(
   'agent-settings-notice col-span-full flex gap-[12px] items-center justify-between',
-  'py-[7px] px-[17px] border-t border-[var(--border-hairline)] bg-[var(--surface-chrome)] text-[13px]',
+  'py-[7px] px-[17px] border-t border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--surface-chrome)_24%,transparent)] text-[13px]',
   '[&>span]:min-w-0 [&>span]:[overflow-wrap:anywhere] [&[role=alert]]:text-[var(--status-error)]',
 );
 

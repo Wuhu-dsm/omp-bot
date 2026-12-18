@@ -1,12 +1,14 @@
 /** 模型角色与子代理次级编辑对话框的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../../lib/glass.styles';
 import { AGENT_BTN_BASE, AGENT_BTN_COMMON, AGENT_ICON_BTN } from './styles';
 
-/** 次级原生编辑对话框外壳。 */
+/** 次级原生编辑对话框外壳：单层玻璃，避免实心底盖住背景。 */
 export const AGENT_EDITOR_DIALOG = cn(
   'agent-settings-editor fixed w-[min(608px,calc(100vw-28px))] max-w-none max-h-[min(720px,calc(100dvh-30px))]',
   'm-auto p-0 border border-[var(--border-popover)] rounded-[16px]',
-  'text-[var(--ink-primary)] bg-[var(--surface-popover)] shadow-[var(--shadow-popover)] overflow-hidden text-left',
+  'text-[var(--ink-primary)] overflow-hidden text-left',
+  GLASS_POPOVER_CLASS,
   'backdrop:bg-[var(--scrim)] backdrop:backdrop-blur-[2px]',
   'open:motion-safe:animate-[agent-editor-in_0.16s_ease-out]',
 );
@@ -92,7 +94,7 @@ export const AGENT_EDITOR_BTN_DANGER = cn(
 /** 表单错误提示条。 */
 export const AGENT_EDITOR_ERROR = cn(
   'agent-editor-error py-[8px] px-[16px] max-h-[20dvh] overflow-auto',
-  'text-[var(--status-error)] bg-[var(--surface-chrome)] border-t border-[var(--border-hairline)]',
+  'text-[var(--status-error)] bg-[color-mix(in_srgb,var(--surface-chrome)_24%,transparent)] border-t border-[var(--border-hairline)]',
   '[overflow-wrap:anywhere] text-[13px]',
 );
 

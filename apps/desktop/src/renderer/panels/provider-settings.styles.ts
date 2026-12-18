@@ -146,7 +146,7 @@ export const PROVIDER_AVATAR = cn(
 export const PROVIDER_AVATAR_IMG = 'w-full h-full object-contain [color-scheme:light] dark:[color-scheme:dark]';
 
 /** 边框卡片外壳。 */
-export const PROVIDER_BOX = 'provider-box border border-[var(--border-control)] rounded-md bg-[var(--surface-popover)]';
+export const PROVIDER_BOX = 'provider-box border border-[var(--border-control)] rounded-md bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)]';
 
 /** 卡片行列表容器。 */
 export const PROVIDER_ROWS = cn(

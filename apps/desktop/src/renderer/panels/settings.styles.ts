@@ -151,7 +151,7 @@ export const SETTINGS_CARD_CLASS = cn(
   '[transition:background-color_0.13s,border-color_0.13s,color_0.13s]',
   'peer-[:hover:not(:checked)]:bg-hover',
   'peer-checked:border-[var(--settings-accent)]',
-  'peer-checked:bg-[color-mix(in_srgb,var(--settings-accent)_9%,var(--surface-popover))]',
+  'peer-checked:bg-[color-mix(in_srgb,var(--settings-accent)_12%,transparent)]',
   'peer-checked:shadow-[0_0_0_1px_color-mix(in_srgb,var(--settings-accent)_22%,transparent)]',
   'peer-checked:[&_.settings-tick]:bg-[var(--settings-accent)] peer-checked:[&_.settings-tick]:border-transparent peer-checked:[&_.settings-tick]:text-popover',
   'peer-checked:[&_.settings-tick_svg]:opacity-100',

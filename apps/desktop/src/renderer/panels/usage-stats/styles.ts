@@ -177,7 +177,7 @@ export const US_HEAT_SCALE =
 /** 选中日期明细条。 */
 export const US_DAY_DETAIL = cn(
   'us-day-detail mt-[12px] py-[10px] px-[14px] rounded-[var(--radius-md)] border border-[var(--border-control)]',
-  'bg-[var(--surface-popover)] flex items-center justify-between gap-[12px] flex-wrap text-[length:var(--text-xs)]',
+  'bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] flex items-center justify-between gap-[12px] flex-wrap text-[length:var(--text-xs)]',
 );
 
 /** 选中日期指标列表。 */
@@ -200,7 +200,7 @@ export const US_CHART_EMPTY =
 /** 固定定位悬停明细浮层。 */
 export const US_TOOLTIP = cn(
   'us-tooltip fixed z-[60] pointer-events-none py-[8px] px-[11px] rounded-[var(--radius-md)]',
-  'bg-[var(--surface-popover)] border border-[var(--border-popover)] shadow-[var(--shadow-popover)]',
+  'bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] backdrop-blur-[18px] border border-[var(--border-popover)] shadow-[var(--shadow-popover)]',
   'text-[length:var(--text-xs)] text-[var(--ink-primary)] min-w-[176px]',
 );
 
@@ -240,7 +240,7 @@ export const US_QUOTA_GRID = 'us-quota-grid grid grid-cols-2 gap-[12px] [@contai
 
 /** 单个供应商配额卡片。 */
 export const US_QUOTA_CARD =
-  'us-quota-card py-[13px] px-[15px] rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--surface-popover)] flex flex-col gap-[10px]';
+  'us-quota-card py-[13px] px-[15px] rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] flex flex-col gap-[10px]';
 
 /** 供应商配额卡片头部。 */
 export const US_QUOTA_HEAD = 'us-quota-head flex items-center justify-between gap-[8px] text-[length:var(--text-sm)] font-medium';

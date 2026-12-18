@@ -100,7 +100,7 @@ export const WF_POP_PILL_CLASS = cn(
 /** 模式浮层目标摘要区。 */
 export const WF_POP_OBJECTIVE_CLASS = cn(
   'wf-pop-objective text-[12.5px] text-ink-secondary leading-[1.48] py-[7px] px-[9px] rounded-[8px]',
-  'bg-canvas border border-hairline max-h-[92px] overflow-y-auto break-words',
+  'bg-[color-mix(in_srgb,var(--surface-canvas)_28%,transparent)] border border-hairline max-h-[92px] overflow-y-auto break-words',
 );
 
 /** 模式浮层指标双列网格。 */
@@ -108,7 +108,7 @@ export const WF_POP_METRICS_CLASS = 'wf-pop-metrics grid grid-cols-2 gap-[6px]';
 
 /** 模式浮层单个指标卡片。 */
 export const WF_POP_METRIC_CLASS = cn(
-  'wf-pop-metric py-[6px] px-[8px] rounded-[8px] bg-canvas border border-hairline',
+  'wf-pop-metric py-[6px] px-[8px] rounded-[8px] bg-[color-mix(in_srgb,var(--surface-canvas)_28%,transparent)] border border-hairline',
   '[&_span]:block [&_span]:text-[10.5px] [&_span]:text-ink-muted',
   '[&_strong]:block [&_strong]:mt-px [&_strong]:text-[12.5px] [&_strong]:font-semibold [&_strong]:tabular-nums',
 );
@@ -183,7 +183,7 @@ export const OV_SCHEDULE_HEAD_CLASS = 'ov-schedule-head flex items-center justif
 export const OV_SCHEDULE_LIST_CLASS = 'ov-schedule-list list-none m-0 p-0 flex flex-col gap-[5px]';
 
 /** 单条定时任务卡片。 */
-export const OV_SCHEDULE_ITEM_CLASS = 'ov-schedule-item flex flex-col gap-1 py-[7px] px-[8px] rounded-[9px] border border-hairline bg-canvas';
+export const OV_SCHEDULE_ITEM_CLASS = 'ov-schedule-item flex flex-col gap-1 py-[7px] px-[8px] rounded-[9px] border border-hairline bg-[color-mix(in_srgb,var(--surface-canvas)_28%,transparent)]';
 
 /** 定时任务顶部时间与操作行。 */
 export const OV_SCHEDULE_TOP_CLASS = 'ov-schedule-top flex items-center justify-between gap-[6px]';

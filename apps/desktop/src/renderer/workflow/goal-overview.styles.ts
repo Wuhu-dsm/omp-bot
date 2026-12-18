@@ -102,12 +102,12 @@ export const WF_GOAL_DIALOG_LABEL_CLASS = 'wf-goal-dialog-label flex items-cente
 /** 目标全文复制按钮。 */
 export const WF_GOAL_COPY_BTN_CLASS = cn(
   'wf-goal-copy-btn inline-flex items-center gap-1 py-[2px] px-[7px] border border-hairline rounded-[6px]',
-  'bg-canvas text-ink-secondary text-[11px] cursor-pointer hover:bg-hover hover:text-ink',
+  'bg-[color-mix(in_srgb,var(--surface-canvas)_28%,transparent)] text-ink-secondary text-[11px] cursor-pointer hover:bg-hover hover:text-ink',
 );
 
 /** 目标全文可滚动只读文本块。 */
 export const WF_GOAL_DIALOG_BODY_CLASS = cn(
-  'wf-goal-dialog-body m-0 py-[11px] px-[13px] rounded-[10px] border border-hairline bg-canvas text-ink',
+  'wf-goal-dialog-body m-0 py-[11px] px-[13px] rounded-[10px] border border-hairline bg-[color-mix(in_srgb,var(--surface-canvas)_28%,transparent)] text-ink',
   'font-sans font-normal text-[13px] leading-[1.62] whitespace-pre-wrap break-words overflow-y-auto max-h-[40vh]',
 );
 
