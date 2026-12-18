@@ -1,16 +1,16 @@
 # M3 技术规格：Worker 工作流编排、交互式 Bash PTY 与底座契约
 
-> **状态：M3-S0 底座契约已冻结（2026-12-17），各切片前端交互细节按「用到多少采访多少」门禁在进入对应切片前单独确认并补入切片规格。**  
-> **锁定基线**：Windows x64 · OMP `19.7.1` · 本地 `dev` `86d1177`  
+> **状态：M3-S0 至 M3-S4 已完成；M3-S5、M3-S6 未做。** 各切片前端交互细节仍按当期确认门禁处理。  
+> **锁定基线**：Windows x64 · OMP `19.7.1`。文中 `86d1177` 是当时冻结基线。现行补丁变更为 **574** 行 / 35 文件。
 > **关联文档**：[路线图](../plans/desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 交付计划](../plans/m3-delivery.md) · [升级自动化规格](omp-upgrade-automation.md)
 
 ---
 
 ## 1. 范围与研发硬门禁
 
-M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台作业、子代理与输入基线上，补齐对标满血 `omp tui`（显式剔除纯终端 TUI 专属特性）的核心工作流编排、交互式 Bash PTY、命名服务高级控制、并发工具审批与输入增强能力。
+M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台作业、子代理与输入基线上，复用 OMP 工作流编排、交互式 Bash PTY、并发工具审批与输入增强。当时范围曾写「对标满血 `omp tui`」和「命名服务高级控制」；现行服务交互以 M3-S3 为准：只读实时输出、确认停止与桌面退出即停。
 
-- **前端原型与交互先行（硬门禁）**：本规格冻结的是底座状态所有者、安全/隔离不变量、协议增量边界与补丁红线；**任何切片涉及前端界面的视觉布局、控件形态与交互细节，必须在该切片即将启动时先结合现有桌面基线与原型开展当期增量采访并获用户明确放行，严禁提前跨切片采访或在未放行时编写前端代码。**
+- **前端门禁**：新增界面先确认当期交互
 - **架构边界守卫（由 `scripts/arch-guard.ts` 强制校验）**：
   - `@omp-bot/protocol`：唯一线协议真相源，纯类型与编解码，禁止依赖 `@oh-my-pi/*` 或其他业务包；
   - `packages/worker/src/adapter/`：**全仓唯一允许导入 `@oh-my-pi/*` 的业务防腐层**，负责封装 SDK 原语、模式准入、PTY 运行器、守护进程客户端及无 UI 工具库；
@@ -26,14 +26,14 @@ M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台�
 
 按 `scripts/upgrade-omp-lib.ts` 与 `scripts/verify-s15-upgrade-static.mjs` 统一口径：**`changed = totalAdded + totalRemoved < 600` 行、零 Rust、单文件 ≥ 40 行瘦身提醒**（不再以文件数量阻断）。
 
-- **M3 内部软上限**：全仓补丁总量控制在 **≤ 430 行**（当前 `19.7.1` 基线 **311 行 / 23 文件**，M3 总新增预算 **~77–109 行**；触发软上限时优先执行 M3-S0 实证的 **21 行**纯类型/冗余声明机械回收），为 M4/M5 预留 ≥ 170 行安全垫。
+- **M3 内部软上限（当时规划）**：全仓补丁总量控制在 **≤ 430 行**。当时 `19.7.1` 基线为 **311 行 / 23 文件**，M3 总新增预算 **~77–109 行**。现行补丁变更为 **574** 行 / 35 文件，已高于 430 行软目标、低于 600 行硬线。
 - **经 M3-S0 源码实证批准的极薄补丁范围（仅限以下 3 类，其余一律零补丁）**：
   1. **交互式 Bash PTY 注入点（M3-S3，~35–42 行）**：`src/tools/bash-interactive.ts` + `src/tools/bash.ts` 导出 `BashInteractiveOptions`、`terminalEnv` 与 `interactivePtyRunners` WeakMap，保留原 TUI 路径零改动。
   2. **受限模式工具白名单与子路径导出（按切片分批引入，合计 ~26–37 行）**：
      - M3-S2（Plan Mode，~8–10 行）：`src/sdk.ts` + `src/tools/registry.ts:1019` 新增 `allowedSpecialTools?: readonly string[]`，在 `restrictToolNames:true` 下按白名单注册 `propose`（仅 `planModeEnabled === true` 呈现）；
      - M3-S4（Goal Mode，~10–15 行）：`src/tools/registry.ts:852` + `src/sdk.ts:4496,4599` 按白名单放行隐藏内置工具 `goal`，`package.json` 补 `./goals/*` 导出；
      - M3-S5（Vibe / Cleanse，~8–12 行）：`package.json` 补 `./vibe/*` 与 `./cleanse/*` 导出；调整现有 `src/task/executor.ts:557` patch 仅允许宿主显式放行的 Vibe worker 保留 `keepAlive`（常规子代理仍禁 `keepAlive`）。
-  3. **守护进程命名服务 PTY 接管（M3-S3，16–30 行，复用既有补丁文件）**：
+  3. **守护进程命名服务 PTY 接管（当时批准范围）**：M3-S3 最终裁剪为只读输出与停止，**0 行守护进程补丁**。下列条目是当时批准清单，不是现行补丁：
      - **必打（1 行）**：`src/daemon/units.ts:1888` 仅当 `entry.tunnels.size === 0` 时回写 `TerminalQueryResponder` 应答，防止与前端 `xterm.js` 产生双份 CSI 应答乱码；
      - **建议（~15 行）**：`src/daemon/{protocol,server,units}.ts` 新增 `{ op: "resize"; unit; cols; rows }` 解除服务 PTY 120×40 固定尺寸；
      - **可选（~14 行）**：为 `restart`/`mode`/`send`/`detach`/`attach` 增加可选 `generation` 原子守卫（若安全验收要求消除 `describe`→执行竞态窗）。
@@ -48,7 +48,7 @@ M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台�
 | 模式互斥状态机与工作流编排（Plan / Vibe / Precise / Goal / Loop / BTW / Tan / OMFG / Cleanse / Pause） | `packages/worker/src/orchestrator/` | 通过 `adapter/` 端口读写 SDK 状态；`plan`/`vibe`/`precise`/`goal` 严格互斥；不直接依赖 `@oh-my-pi/*` |
 | 模式工具准入、审批实例绑定、嵌套子工具观测、`@plan` 角色读写 | `packages/worker/src/adapter/` | `SessionToolPolicy` 按当前模式动态核验；每次模式切工具后重建 `ApprovalScope` 绑定；角色配置复用 OMP 原生 `config.yml` |
 | 交互式 Bash PTY 句柄与服务 `attach` 隧道 | `packages/worker/src/adapter/`（运行态）+ `SessionRuntime`（休眠/回收登记） | `terminal.*` 命令经 `bridge/dispatcher.ts` 非串行直通；Windows 必存 `onStart(pid)` 退出时 `killTree` |
-| 命名服务租约与模式切换一致性 | `packages/worker/src/adapter/service-leases.ts` + OMP 守护进程 | 修复 `persist → session` 切换时的租约误释与 `label` 校验；区分接管隧道、收编进程、脱管持久化三类语义 |
+| 命名服务租约与模式切换一致性 | `packages/worker/src/adapter/service-leases.ts` + OMP 守护进程 | 现行桌面只做只读输出与确认停止；接管、收编、持久化切换不是现行服务交互。租约误释与 `label` 校验仍按实例和代次处理 |
 | 定时提示调度与跨休眠唤醒 | SDK `session.scheduledPrompts`（持久化真相源）+ `@omp-bot/host-core`（跨休眠闹钟） | 到期投递必须经 `OmpSdkAdapter.prompt()` 统一录制与绑权，不得经内部 `session.prompt` 绕过 |
 | 本地 `$`/`$$` 执行态与 IPython 内核归属 | `packages/worker/src/adapter/local-shell.ts` + SDK `EvalRunner` | 严格空白分隔与提示符过滤；纳入 `isEvalRunning` 互斥与休眠保护；明确定界工具桥权限 |
 | 冷热态 `@` Mention 与 Slash 目录/动态补全 | 冷态：`apps/desktop/src/main/` + `host-core`；热态：`Worker` `UnifiedMentionEngine` / `SlashCommand` | 冷态严格 0 Worker、0 出站（禁止触发 `gh`）；`@s:` 强隔离不泄露机密 ID 与密文 |

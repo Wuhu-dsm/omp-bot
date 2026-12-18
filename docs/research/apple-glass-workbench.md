@@ -1,4 +1,6 @@
-# 对页：Apple 材质与交互研究
+# 对页：Apple 材质与交互研究（废案）
+
+> **废案说明**：对应原型 `prototypes/glass-workbench-prototype/` 按废案保留，不作正式 UI 规范，也不再作为待评审或可迁入正式端的入口。下文是当时研究笔记。
 
 **取舍：玻璃标出可以操作的地方，纸面负责阅读。** 资料页应让人知道它从哪一句打开，关掉后还能接着读、接着写。不靠壁纸、背景联动或跨屏连线解释关系。本笔记只服务于独立离线原型评审，不是正式 UI 规范。
 
@@ -39,9 +41,11 @@
 | [WebKit · Responsive Design for Motion / Example 5](https://webkit.org/blog/7551/responsive-design-for-motion/#dimensionality)、[Example 6](https://webkit.org/blog/7551/responsive-design-for-motion/#peripheral)，2017 年 Environment 官网默认/降动成对录像 | 例 5 的太阳能板阵列随滚动做 2.5D 倾斜，降动版改静态图；例 6 的可再生能源段落旁有持续飘动的叶片，降动版叶片停住。历史对照在文章内，不据此推断今天官网仍有这些效果。 | 两种主题一开始就不放全屏视差、滚动倾斜或飘动装饰。内容滚动就是滚动，不能触发背景表演。见步骤 1、6。 |
 | [同文 · Using Reduce Motion on the Web](https://webkit.org/blog/7551/responsive-design-for-motion/#using-reduce-motion-on-the-web)，以及 “Don’t Reduce Too Much” | 文章给出 CSS 的 `prefers-reduced-motion` 与 JavaScript 监听；必要含义应改用简单动画或其他状态提示，而不是随动画一起删掉。 | 运行中响应降动；取消空间位移后直接落位或短淡入。选择、来源、焦点、发送、停止、审批结果及可关闭性仍应可辨。见步骤 6。 |
 
-## 5. 试用步骤（预期，不是验收结果）
+## 5. 试用步骤（当时记录，不是现行入口）
 
-在仓库根目录运行 `bun prototypes/glass-workbench-prototype/preview.mjs`，打开 `out/glass-workbench/omp-bot.html`。在文件地址后加 `?variant=reading&theme=light&review=1`；下面的主题、重播和辅助显示切换可用评审条。没有 `review=1` 时不显示评审条。演示使用虚构的 `atlas / dev`，不读真实项目、不请求模型、不运行工具。更完整的路径见[离线试用约定](../../prototypes/glass-workbench-prototype/REVIEW.md)。
+对应原型已按废案处理，下列步骤只保留当时离线试用约定，不再作为待评审或迁入正式端的入口。目录仍保留在 `prototypes/glass-workbench-prototype/`。
+
+当时可在仓库根目录运行 `bun prototypes/glass-workbench-prototype/preview.mjs`，打开 `out/glass-workbench/omp-bot.html`。在文件地址后加 `?variant=reading&theme=light&review=1`；下面的主题、重播和辅助显示切换可用评审条。没有 `review=1` 时不显示评审条。演示使用虚构的 `atlas / dev`，不读真实项目、不请求模型、不运行工具。更完整的路径见[离线试用约定](../../prototypes/glass-workbench-prototype/REVIEW.md)。
 
 1. **读文字，不看背景。** 在「排查缓存穿透」停在首屏，再慢慢把段落滚到顶栏下，最后回到顶部；对比边缘遮光有无。打开输入器的模型菜单，切浅色/深色并重复，查看菜单字、正文、代码、宽表和右页仍有清楚边界。点击窗口外再切回，检查高光收敛而正文不变淡；滚轮不应擅自收导航或资料。
 2. **缩窗再放宽。** 左栏保持默认展开，点击 `src/cache.ts:42`。用窗口调整或开发者工具视口标尺比较客户区 1280、1080、908、907 CSS px：预期依次为满栏并排（268 + 532 + 480）、窄轨并排（56 + 544 + 480）、窄轨并排（56 + 512 + 340）、右页浮盖。回到 1280，应复原；拖过公开分隔线，记住自选宽度，缩窄再放宽，自动夹紧不应写回。再试方向键、`Shift` 大步、`Home/End` 到边、`Enter` 或双击复位，拖动中 `Esc` 取消。手动隐藏左栏再对比 851/852，右页应从浮盖变并排而左栏保持隐藏。680 和 320 的浮盖都应能关闭，且最上层之外不接受键盘焦点。

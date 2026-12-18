@@ -1,6 +1,6 @@
 # M3-S4 切片规格：自主模式与全局控制（Precise / Goal & Guided Goal / Pause / Schedule）
 
-> **状态：已冻结（2026-12-18，原型经用户终版确认通过）**  
+> **状态：已完成验收（2026-12-18）**。原型经用户终版确认后已交付；补丁累计数字见交付计划当时记录。现行补丁变更为 574 行。  
 > **关联文档**：[M3 总规格](m3-orchestration-and-pty.md) · [M3-S0 源码实证](../research/m3-s0-omp-1971-audit.md) · [M3 交付计划](../plans/m3-delivery.md) · [M3-S4 交互原型](../../prototypes/m3-s4-review/index.html)
 
 ---
@@ -22,7 +22,7 @@ M3-S4 在 M3-S2（Plan Mode 与 `WorkflowModeGuard`）和 M3-S3（交互终端�
 
 ## 2. OMP `19.7.1` 极薄补丁边界
 
-在既有的 `patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch`（M3-S3 收口基准 359 / 600 行）基础上，仅新增 **~9 行**纯 TypeScript 与导出补丁（0 Rust，累计 ~368 / 600 行，远低于 M3 软上限 430 行）：
+当时记录：在既有的 `patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch`（M3-S3 收口基准 359 / 600 行）基础上，仅新增 **~9 行**纯 TypeScript 与导出补丁（0 Rust，当时累计 ~368 / 600 行）。现行补丁变更为 574 行 / 35 文件：
 
 1. `package.json`：导出 `"./goals/*"`（映射 `./dist/types/goals/*.d.ts` 与 `./src/goals/*.ts`）；
 2. `src/tools/registry.ts`（2 处）：在 `restrictToolNames: true` 下允许 `session.allowedSpecialTools?.includes("goal")` 放行 `goalModeActive` 与 `isToolAllowed("goal")`；
@@ -117,7 +117,7 @@ M3-S4 在 M3-S2（Plan Mode 与 `WorkflowModeGuard`）和 M3-S3（交互终端�
 
 ## 6. 验收清单
 
-- **静态与补丁门禁**：`bun run arch:guard`（0 违规，全部业务文件 ≤ 400 行，`orchestrator/` 零 `@oh-my-pi/*` 导入）、`bun run typecheck`（0 错误）、OMP 补丁增量 ≤ 15 行（总计 < 400 / 600 行，0 Rust）、`scripts/verify-s15-upgrade.test.mjs` 全通过。
+- **静态与补丁门禁**：`bun run arch:guard`（0 违规，全部业务文件 ≤ 400 行，`orchestrator/` 零 `@oh-my-pi/*` 导入）、`bun run typecheck`（0 错误）、OMP 补丁增量 ≤ 15 行（当时总计 < 400 / 600 行，0 Rust；现行补丁变更为 574 行）、`scripts/verify-s15-upgrade.test.mjs` 全通过。
 - **单元与集成测试**：模式互斥守卫、Goal 生命周期/自动续跑/防空转/轮次统计、Precise 开关与冷读、Pause 阻睡与退出释放、Schedule 解析/统一派发/跨休眠唤醒、斜杠内联解析与组件测试全通过。
 - **离屏 Electron 全链路 E2E & 真实模型验收**：
   - 复用专项 V0 / F1：目标概览和 `/goal show` 均须选中右侧「目标全貌」标签，核对正文、暂停、预算编辑及取消、继续、关闭、放弃；实际续跑请求中的内部提示不进用户气泡。退出计划须等计划胶囊移除。联用 `mode-exclusion-overview.mjs`，验证互斥、全局暂停再恢复、两条定时项上的无效取消与单项/全部/按钮取消；2 秒定时须观察休眠、唤醒后的真实请求、回包、列表清空与进程回收。

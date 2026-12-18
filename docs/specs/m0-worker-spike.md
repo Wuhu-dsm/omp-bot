@@ -1,5 +1,7 @@
 # M0 技术规格：Windows x64 受管编译 SDK Worker 最小验证（Spike）
 
+> **非现行锁定。** 本文保留为 M0 历史规格。下文 `@oh-my-pi/pi-coding-agent@19.6.1` 是当时锁定版本。现行锁定为 OMP 19.7.1。
+>
 > **状态**：已完成（Phase 1 / M0 — Windows x64 实测全绿，详见 [m0-windows-x64-benchmark-report.md](../research/m0-windows-x64-benchmark-report.md)）  
 > **关联架构文档**：[desktop-architecture-and-roadmap-v1.md](../plans/desktop-architecture-and-roadmap-v1.md)
 

@@ -1,5 +1,7 @@
 # 工具行展示修复计划
 
+> **现行裁定**：读取行当前代码是图标在前，见 `apps/desktop/src/renderer/stream/read-row.tsx`。下文「修复 2」要把顺序改成动作在前，该计划未按原文落地；不要为对齐去改代码。样式文件 `stream/tool-row.css`、`stream/stream.css` 已不存在，现行样式在同目录 `*.styles.ts`。
+
 涉及两项改动：英文工具意图被过滤、读取行图标位置。
 
 ## 前置事实

@@ -1,6 +1,6 @@
 # M2-S1 技术与交互规格：Electron 桌面壳与核心对话工作台闭环
 
-> **评审进度 9/9（2026-12-16）**　顶栏、左侧栏与全局底部状态栏、欢迎页与新建会话输入器、中央对话流、基础工具卡片、全局搜索、资源占用、设置面板、[运行中队列与停驻交互（第二版）](./m2-s1-review/dock.md)均已通过。M2-S1 的原型与交互已确认，可按本规格进入正式前端实现。桌面端与真实 Worker 的联调及交付验收仍需单独完成。
+> **评审进度 9/9（2026-12-16，当时记录）**　顶栏、左侧栏与全局底部状态栏、欢迎页与新建会话输入器、中央对话流、基础工具卡片、全局搜索、资源占用、设置面板、[运行中队列与停驻交互（第二版）](./m2-s1-review/dock.md)均已通过。正式桌面端已落地于 `apps/desktop/`，并已与真实 Worker 联调；后续切片验收见 `docs/plans/`。
 > **前置基线**：
 > - 架构路线图：[desktop-architecture-and-roadmap-v1.md](../plans/desktop-architecture-and-roadmap-v1.md)
 > - M1 控制面规格与实测：[m1-host-control-plane.md](./m1-host-control-plane.md)
@@ -23,7 +23,7 @@
    - 通用组件采用 **shadcn/ui（Radix UI 版）**，轻消息使用 **Sonner**。Tooltip、Message、菜单、弹窗与统一加载态（`LoadingState`）等由项目按[双主题规范](./ui-design-tokens.md)统一封装，业务页面只调用项目组件。
    - **统一渐变加载态（`LoadingState`）**：所有面板空态、行内状态条、紧凑徽标/浮层与预览加载区统一使用 `components/ui/loading.tsx` 的 `LoadingState` 组件，禁止使用裸纯文本加载提示。组件提供 `panel`（面板居中留白态）、`inline`（行内水平态，默认）和 `compact`（12px 紧致态）三种变体，以工作台棱镜三色渐变（`--prism-pink` → `--prism-violet` → `--prism-cyan`）渲染旋转弧环（独立 SVG `linearGradient`）与渐变流光文案，声明 `role="status"`、`aria-live="polite"` 与 `data-loading-state`，并在 `prefers-reduced-motion: reduce` 及 `forced-colors: active` 下平滑回落为 `--ink-secondary` 静态文字。
    - 正式端流式回复与历史 Markdown 统一由 **Streamdown** 渲染，代码高亮使用 **`@streamdown/code`（Shiki）**。渲染与复制规则见[中央对话流](./m2-s1-review/stream.md)。
-   - 视觉继承 `s1-prototype` 深色曜石（`#070708`）/ 浅色纯白（`#ffffff`）双主题、顶部 2px OMP 三段棱镜流光（`#f84fcc` / `#9362f4` / `#00dbe4`），**保留深色欢迎页 WebGL2 月面粒子与 π 雕塑**；
+   - 视觉继承 `s1-prototype` 深色曜石（`#070708`）/ 浅色纯白（`#ffffff`）双主题、顶部 2px OMP 三段棱镜流光（`#f84fcc` / `#9362f4` / `#00dbe4`）。M2-S1 当时保留深色欢迎页 WebGL2 月面粒子与 π 雕塑；现行默认欢迎背景为 `vice`，四景见[双主题规范](./ui-design-tokens.md)。
    - 只显示可操作的入口。第 5 项允许从工具记录打开右侧只读文件和差异预览。通用工作台抽屉、定时任务、扩展与能力、外部终端导入等后续入口仍不展示。第 3 项原型展示的目标与权限选择仅用于评审，不授予系统权限或执行 Git 写入。
 3. **自定义无边框顶栏（✅ 第 1 项已通过）**：
    - 纯平一体 `38px` 无竖分割线，顶部保留 2px 棱镜流光；
@@ -44,9 +44,8 @@
    - **悬停信息气泡与 `⋮` 操作菜单**：悬停行右侧隐藏时间露出圆形 `⋮` 按钮并在左栏右侧浮出完整信息气泡卡片（完整标题 / 项目 / 更新时间 / 内核态）；点击 `⋮` 展开分组操作菜单（重命名、置顶/取消置顶 `Alt+Shift+P`、复制会话路径、休眠内核释放内存、从列表隐藏、红色「删除」）；「从列表隐藏」仅写入偏好隐藏列表、保留磁盘 `.jsonl` 文件且为普通样式，「删除」经二次确认弹窗后关闭关联内核并永久删除磁盘 `.jsonl` 文件；
    - **全局底部状态栏（`26px` 全宽贯穿窗口底部）**：左段展示应用内存占整机物理内存的百分比，点击查看[资源占用](./m2-s1-review/pool.md)（✅ 第 7 项已通过，2026-12-16）。浮层只读，按会话内核、工作台和辅助进程列出内存与进程号。右段展示当前发送快捷键与运行中发送模式快捷入口。
 5. **欢迎页 / 新建会话态与输入器（✅ 第 3 项已通过，2026-12-15）**
-   - 保留深色 WebGL2 月面、浅色纯白和主区域居中的 π 雕塑与字标。输入器在主区底部居中，上沿从左至右为主机、项目、分支与工作树。进入对话后固定目标，仅保留共享的正文与工具栏。
-   - 欢迎页与会话共用窗口级月面，进入深色会话不再整页压暗。保留明亮坑唇、地照光、28,000 颗星尘与沿月缘弥散的青紫粉三段棱镜光污染，左中阅读区局部衰减。输入聚焦仅轻微减光。月面不承载游戏或额外按键操作。
-   - 验收以桌面合成截图为准：深色会话右侧着色像素超过 25%，平均色度至少为欢迎页的 65%；浅色同区白色像素超过 99%。覆盖窄窗切换主题重绘、返回欢迎页和无 WebGL2 时的静态月面。
+   - 当时记录：保留深色 WebGL2 月面、浅色纯白和主区域居中的 π 雕塑与字标。现行默认背景为 `vice`，欢迎页与会话共用窗口级四景地景，π 雕塑与字标仍居中。输入器在主区底部居中，上沿从左至右为主机、项目、分支与工作树。进入对话后固定目标，仅保留共享的正文与工具栏。
+   - 当时月面验收（深色会话右侧着色像素、静态月面等）只适用于 M2-S1 当时背景；现行四景验收见设置规格与 `bun run verify:desktop:moon`。
    - 项目菜单按主机列出可搜索的项目，提供打开本机目录与「不选项目」。无项目、普通文件夹隐藏整个分支入口。Git 项目按分支、新建独立工作树、已有工作树分组展示，勾选当前项，换目标清除上个目录的分支和工作树选择。
    - 占位文案为「描述你的任务…」。左下角添加文件、选择模型与思考等级，右下角选择权限、查看上下文用量，最右侧只保留一个圆形主按钮。空闲时无内容禁用发送，有文字或附件时启用。运行中空稿显示停止，有内容时切换为插话或排队发送。支持多文件添加与单个移除。使用已设发送键，中文组字期间不发送。正式版首条发送才启动对应内核。
    - 点击工具栏模型入口先打开单面板，上行展示当前模型和提供商。无可调档位时隐藏整个思考区和工具栏等级。有明确档位时显示「自动 / 手动」，只有能真正禁用思考时才加「关闭」；关闭会转为最低档时不显示。手动按 omp 声明或探测的顺序展示极低、低、中、高、极高、最大、持续中的实际子集；只有一个固定档时不用滑杆。自动交给 omp 逐轮选择，持续不能当作最大或关闭。重置恢复该模型的可用默认，工具栏立即回显。
@@ -115,7 +114,7 @@ apps/desktop/
 │       ├── components/       # TitleBar / Sidebar / WelcomeStage / ChatStream / ToolCard / PinnedDock / Composer / ModelPicker / SearchModal / SettingsModal / PoolModal
 │       │   ├── ui/           # 按需引入的 shadcn/ui 源码和项目主题封装，统一导出通用组件与 message
 │       │   └── markdown/     # MarkdownBody 适配 Streamdown，复用 ui/ 控件，不持有会话状态
-│       └── effects/          # 窗口级 WebGL2 月面粒子与欢迎页 π 雕塑 React 包装
+│       └── effects/          # 窗口级四景地景与欢迎页 π 雕塑 React 包装
 ```
 
 - 严格遵守 `AGENTS.md`：单文件 ≤ 400 行、全中文界面文案、所有接口与公开对象字段中文 TSDoc、`arch-guard.ts` 扩展覆盖 `apps/desktop/src/**/*.ts(x)`（禁止任何 `@oh-my-pi/*` 导入，禁止 `renderer/` 导入 `@omp-bot/host-core` 或 Node 模块）。
@@ -144,9 +143,9 @@ apps/desktop/
 |---|---|---|
 | 窗口控制与剪贴板 | `window.minimize()` / `toggleMaximize()` / `close()` / `isMaximized()` / `copyText(text)` | 自定义无边框顶栏控制、最大化状态订阅与原生剪贴板纯文本写入 |
 | 工作区与冷读 | `cold.listSessions()` / `cold.searchSessions(query)` / `cold.readTranscript(path)` / `cold.deleteSession(path)` / `workspace.pickDirectory()` | 0 Worker 冷态浏览、正文检索、安全永久删除已索引会话文件与原生目录弹窗 |
-| 会话池与对话 | `host.registerTab(input)` / `activateTab(tabId)` / `sleepTab(tabId)` / `closeTab(tabId)` / `listTabs()` / `sendCommand(tabId, cmd)` / `respondUi(reqId, epoch, res)` | 1:1 直连 M1 `HostControlFacade` |
-| 偏好持久化 | `prefs.get()` / `prefs.update(patch)` | 读写主题、发送键、运行中发送模式与已添加工作区 |
-| 实时事件流 | `host.onEvent(cb)` | 订阅 `tab_status` / `worker_event` / `ui_request` / `tab_crashed` |
+| 会话池与对话 | `host.registerTab(input)` / `activateTab(tabId)` / `sleepTab(tabId)` / `closeTab(tabId)` / `listTabs()` / 具名会话方法 / `respondUi(id, epoch, requestId, response)` | 桌面 IPC 携带 tabId、epoch、requestId；宿主内部 `respondUi(requestId, response)` |
+| 偏好持久化 | `prefs.get()` / `prefs.update(patch)` | 读写主题、背景、发送键、运行中发送模式与已添加工作区 |
+| 实时事件流 | `host.onEvent(cb)` | 订阅 `tab_status` / `session_event` / `ui_request` / `tab_crashed` |
 
 ---
 
@@ -158,5 +157,5 @@ apps/desktop/
 4. **运行中 Steer / 停止中断**：流式输出期间输入新指令验证 Steer 队列与撤回；空输入框按 `Esc` 或点击停止按钮正常中止；
 5. **停驻交互卡与后台不抢焦点**　按[第 9 项](./m2-s1-review/dock.md)验证请求卡、待发消息、输入框的顺序。连续触发 `ui_request` 时逐项展示并向对应 Worker 回传答复。检查会话行、折叠项目和侧栏开关的提醒，确认后台请求不改变焦点、选区或阅读位置。
 6. **托盘驻留与优雅退出**：关闭窗口后任务继续，唤起时保留原会话与草稿。托盘菜单选择「退出」时主进程调用 `host.dispose()`，所有编译态 Worker 进程 0 残留；
-7. **视觉实景截图交付**：提供深色欢迎页、深色对话+停驻卡、浅色主题+模型选择器、设置/搜索弹窗的真实 Electron/浏览器实景截图，以及 `arch:guard` + `typecheck` + 单测全绿。
+7. **视觉实景截图交付**：提供默认 `vice` 欢迎页、深色对话+停驻卡、浅色主题+模型选择器、设置/搜索弹窗的真实 Electron/浏览器实景截图，以及 `arch:guard` + `typecheck` + 单测全绿。M2-S1 当时以深色月面欢迎页验收，属当时记录。
 8. **Markdown 与系统组件**　对照[对话流](./m2-s1-review/stream.md)检查流式和历史正文、离线高亮与复制范围。按[双主题规范](./ui-design-tokens.md)检查 Tooltip、Message、菜单和弹窗，留存深浅主题实景截图。

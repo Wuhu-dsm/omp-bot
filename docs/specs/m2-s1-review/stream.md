@@ -25,7 +25,7 @@
 已通过的浏览器原型沿用 [markdown-it 和 Highlight.js 离线包](../../../prototypes/m2-s1-review/stream/vendor/README.md)。正式端通过 `MarkdownBody` 统一接入 [Streamdown](https://streamdown.ai/docs/configuration)，沿用本页已确认的交互。
 
 - 对话流向组件传入当前正文段的 Markdown 原文与流式状态。正在生成的段落按 32 毫秒合批更新，冷读历史使用静态模式。工具行独立插入，不能拼进 Markdown。渲染器为未闭合语法补全的字符不写回原文，也不进入剪贴板。
-- 使用 [`@streamdown/code`](https://streamdown.ai/docs/plugins/code) 的 Shiki 双主题高亮，语法和主题资源随应用打包。按[安装说明](https://streamdown.ai/docs/getting-started)将两个包的样式来源加入 Tailwind v4 扫描。M2-S1 不启用公式和 Mermaid 插件。
+- 使用 [`@streamdown/code`](https://streamdown.ai/docs/plugins/code) 的 Shiki 双主题高亮，语法和主题资源随应用打包。按[安装说明](https://streamdown.ai/docs/getting-started)将两个包的样式来源加入 Tailwind v4 扫描。M2-S1 当时不启用公式和 Mermaid 插件（当时记录）。现行正式端已按 [M2-S2 输入规格](../m2-s2-input.md)接入 KaTeX 与 Mermaid。
 - 按[安全配置](https://streamdown.ai/docs/security)禁用原始 HTML，远程图片仅显示替代文字，不发起请求。代码围栏内的 HTML 按代码显示。仅保留已评审的操作，工具提示和复制反馈复用[项目组件](../ui-design-tokens.md)，控件文案和无障碍名称使用简体中文。
 
 ## 正文与工具交替

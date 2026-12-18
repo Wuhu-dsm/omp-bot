@@ -1,10 +1,12 @@
 # M3-S0 源码实证报告：OMP 19.7.1 原语核验、补丁预算与能力边界
 
+> **S0 快照。** 下文 311 行 / 23 文件是当时补丁记录，不是现行规模。现行补丁变更 574 行。
+>
 > **锁定版本**：`@oh-my-pi/pi-coding-agent@19.7.1`（全套 13 个 `@oh-my-pi/*` 包锁定 `19.7.1`）  
 > **基准提交**：本地 `dev` `86d1177`（Phase 1 M0–M2-S2 全验收 + OMP `19.7.1` 升级自动化 + M2.5 第一波止血 + 全量可见角色动态加载）  
 > **关联文档**：[路线图](../plans/desktop-architecture-and-roadmap-v1.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md) · [M3 切片交付计划](../plans/m3-delivery.md) · [升级自动化规格](../specs/omp-upgrade-automation.md)
 
-以下全部结论均经 `@oh-my-pi/pi-coding-agent@19.7.1/src/`（简写 `omp/src/`）、`@oh-my-pi/pi-natives@19.7.1`、`@oh-my-pi/pi-agent-core@19.7.1`、`@oh-my-pi/pi-tui@19.7.1` 与本仓现有源码、`patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch`（311 行 / 23 文件）只读实证得出，无猜测、无旧版推演。
+以下全部结论均经 `@oh-my-pi/pi-coding-agent@19.7.1/src/`（简写 `omp/src/`）、`@oh-my-pi/pi-natives@19.7.1`、`@oh-my-pi/pi-agent-core@19.7.1`、`@oh-my-pi/pi-tui@19.7.1` 与本仓现有源码、`patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch`（当时 311 行 / 23 文件）只读实证得出，无猜测、无旧版推演。
 
 ---
 
@@ -26,7 +28,7 @@
 
 仓库硬门禁按 `scripts/upgrade-omp-lib.ts:6` 与 `verify-s15-upgrade-static.mjs:47-61` 统一采用 **`changed = totalAdded + totalRemoved < 600`、零 Rust、单文件 ≥ 40 行瘦身提醒**（替代路线图早期 `≤ 8 文件 / < 500 行` 旧口径）：
 
-- **当前 `19.7.1` 基线**：**311 行 / 23 文件**（`+257 / -54`，净增 `+203`，单文件最大 39 行，余量 **289 行**）：
+- **当时 `19.7.1` 基线（S0 当时记录）**：**311 行 / 23 文件**（`+257 / -54`，净增 `+203`，单文件最大 39 行，余量 **289 行**）。现行补丁变更 574 行。下列 A 到 F 是当时 311 行的分项：
   - A. 子代理宿主策略与观测（12 文件，207 行）；
   - B. 守护进程租约与原子停服（5 文件，61 行）；
   - C. 受限 Eval 白名单与接线（`sdk.ts`，19 行）；

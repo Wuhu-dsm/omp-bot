@@ -1,6 +1,6 @@
 # M3 实施计划：垂直切片拆分、前置原型门禁与进度追踪
 
-> **当前状态**：**M3-S0、M3-S1、M3-S2、M3-S3 与 M3-S4（自主模式与全局控制：Goal / Guided Goal / Precise / Pause / Schedule 与斜杠内联指令）均已完成（2026-12-18）**。后续 M3-S5 ～ M3-S6 严格按「每片先采访当期前端原型并获确认，再编码与验收」推进，禁止跨切片一次性采访。  
+> **当前状态**：**M3-S0、M3-S1、M3-S2、M3-S3 与 M3-S4（自主模式与全局控制：Goal / Guided Goal / Precise / Pause / Schedule 与斜杠内联指令）均已完成（2026-12-18）**。后续 M3-S5 ～ M3-S6 仍按当期交互确认后推进。现行补丁变更为 **574** 行 / 35 文件；下文 311、321、359、368、598 等是各切片或批次的当时记录。  
 > **关联文档**：[路线图](desktop-architecture-and-roadmap-v1.md) · [M3-S0 源码实证报告](../research/m3-s0-omp-1971-audit.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md) · [M3-S1 规格](../specs/m3-s1-concurrency-and-primitives.md) · [M3-S2 规格](../specs/m3-s2-plan-mode.md) · [M3-S3 规格](../specs/m3-s3-terminal-and-services.md) · [M3-S4 规格](../specs/m3-s4-autonomous-modes.md)
 
 ---
@@ -29,7 +29,7 @@ flowchart LR
 | **M3-S5** | 旁支协作与高级编排：BTW（`?`/`/btw` 侧边问答、`<inject>`、历史、分支）、Tan（受限受控热分叉后台代理）、OMFG（TTSR 规则生成/回溯校验/落盘热加载）、Vibe 导演模式、Cleanse（受控并行修复，按需拆为 S5b） | **~8–12 行** | S2 | 非阻塞 Dock 业务槽位与阻塞审批卡/待发队列堆叠与 Esc 优先级、BTW 问答与历史抽屉、Tan/Vibe 展示、OMFG 规则审阅卡、Cleanse 检查器选择 |
 | **M3-S6** | 输入增强与通知收口：`$`/`$$` Python 快捷输入、热态 7 域 `@` Mention（冷热切换与 `@s:` 隔离）、Slash 动态参数补全与附件白名单细化、Electron 主进程 M3 系统通知整合 | **0 行** | S3, S4, S5 | `$`/`$$` 输入提示与本地记录卡、7 域 Mention 弹层/切域/芯片形态、Slash 参数下拉与内联 ghost hint、系统通知开关与点击定位 |
 
-> **补丁预算红线校验**：基线 `311` 行 + S1–S6 合计预估新增 `77–109` 行 = **`388–420` 行**（严守 M3 软上限 `≤ 430` 行与仓库硬红线 `< 600` 行，零 Rust；若逼近 430 行立即执行 21 行 `.d.ts`/`connected` 机械回收）。
+> **补丁预算红线校验（当时规划）**：基线 `311` 行 + S1–S6 合计预估新增 `77–109` 行 = **`388–420` 行**（严守 M3 软上限 `≤ 430` 行与仓库硬红线 `< 600` 行，零 Rust；若逼近 430 行立即执行 21 行 `.d.ts`/`connected` 机械回收）。现行补丁变更为 574 行。
 
 ---
 
@@ -43,15 +43,15 @@ flowchart LR
   - **后端/适配**：补齐 `ui-bridge.ts`/`tool-approval.ts`/`ask` 的 `toolCallId`/`parentToolCallId` 与 `sourceLabel` 透传；通过 `ApprovalScope` + `createNestedToolObserver` + `getEvalPreludes()` 投影嵌套工具；接通 `session.clone_branch`（`cloneCurrentSession` + `createBranchedSession`）与 `UsageFallbackConfirmer`；启用 `cacheWarming:"streaming"` 并投影 `cache_warming` / `compaction` 事件。
   - **前端与验收**：底部 Dock 多请求切换条（单请求零变化、`≥ 2` 请求横滚页签 + `i / N` + `Alt+←/→` + 独立草稿保留）、工具行「待审批 / 审批中」与「定位调用」双向联动、统一复用既有 `ToolRow` 渲染嵌套子工具（不计入主工具组计数、冷重开完整还原）、左侧栏会话菜单新增「创建分支」（运行中走活会话无损克隆、冷态 0 Worker）、15 项新增单测与离屏 Electron 全链路验收（含深浅双主题与窄窗实景截图）全部通过，0 新增 SDK 补丁。
 
-- [x] **M3-S2 · Plan Mode 全闭环与 `@plan` 专用模型**（2026-12-17 完成，+10 行补丁，总计 321 / 600 行）
+- [x] **M3-S2 · Plan Mode 全闭环与 `@plan` 专用模型**（2026-12-17 完成，当时 +10 行补丁，总计 321 / 600 行）
   - **底座与补丁**：新建 `packages/worker/src/orchestrator/{mode-guard,ports,plan-mode}.ts`（零 `@oh-my-pi/*` 导入，由 `arch:guard` 守护）；极薄 10 行 TS 补丁新增 `allowedSpecialTools?: readonly string[]`（`src/sdk.ts`、`src/tools/registry.ts`、`dist/types/sdk.d.ts`，零 Rust）；适配器 `adapter/plan-port.ts` 完整对接 OMP `19.7.1` 原生只读写保护、`propose` 强收敛与静默停轮（`markPlanInternalAbortPending` + `abort()`）、`@plan` 即时/流式延迟切模与原模型恢复、5 动作审阅（`compact` 延迟切模压缩 / `execute` 原生 `resetSessionContext()` 同会话清空 / `keep` 95% 窗口门禁 / `refine` 批注打回 / `save` 不关审阅另存与 `plan.autosave`）；Host-Core 新增 `plan_active` 防自动休眠与 JSONL `mode_change` 冷读还原。
   - **前端与验收**：清爽无多余按钮的默认底栏、`/p` 轻盈斜杠浮层（支持 `/plan <任务>` 与 `Shift+Tab`）、单层输入器激活态（`描述你的任务以生成计划…`、`| 💡 计划` 内联状态浮层、`#modelTrigger` `@plan` 临时徽标）、精修右侧 `PlanDrawer`（44px 无框顶栏、`目录 · N 节` 按需浮层、`<MarkdownBody>` 预览/实时防抖回写源码、极简双行底栏）与对话流 `PlanProposeCard`；576 项仓库单测全通过、`verify:s15:upgrade` 零未审差异、离屏 Electron `m3-s2.mjs`（含 7 张实景截图）及 `m3-s1.mjs`、`permission.mjs`、`stream.mjs` 回归全部通过。
 
-- [x] **M3-S3 · 本机多标签终端、交互式 Bash PTY 与后台服务只读输出**（2026-12-18 完成，+38 行补丁，总计 359 / 600 行，0 守护进程补丁）
+- [x] **M3-S3 · 本机多标签终端、交互式 Bash PTY 与后台服务只读输出**（2026-12-18 完成，当时 +38 行补丁，总计 359 / 600 行，0 守护进程补丁）
   - **底座**：`interactivePtyRunners` 极薄补丁（`src/tools/bash-interactive.ts` +6 行、`src/tools/bash.ts` +32 行，0 守护进程补丁、0 Rust）+ 永久保留 `PI_NO_PTY=1`（验证非交互 Bash、`!`/`!!`、子代理零 PTY 泄漏）；`packages/worker/src/adapter/interactive-pty.ts` 接管根会话 `PtySession`、`onStart(pid)` + `killTree` 清理、早期 `write`/`resize` 竞态缓冲、`active_terminals` 休眠保护；`packages/worker/src/adapter/local-pty-cli.ts`（`--local-pty`）与 `apps/desktop/src/main/local-terminal.ts` 落地零内核本机多标签终端（0 Worker），关闭标签及退出应用 100% 回收进程树与托管服务；`project-services.ts` 新增只读 `readProjectServiceLogs`（游标增量 + 剥离内部壳前缀 + 脱敏）。
   - **前端与验收**：顶栏概览图标升级为圆角三横线 SVG（不新增顶栏终端按钮），概览常驻「终端」连续新建入口与轻量「后台服务」只读/停止行，统一右侧 `@xterm/xterm` + `FitAddon` 多标签终端抽屉（双主题同步、边缘柔化、`CLS = 0.002`、Agent PTY 自动覆盖展开与单停不中断整轮）；离屏 Electron `m3-s3.mjs`（6 张实景截图 + CLS 门禁）、本地 `7863` 端口真实模型 `m3-s3-real-model.mjs`（`workbuddy/cn:deepseek-v4.1-flash` 实跑交互 PTY 回传 `TOKEN_7863_OK`）及 `m3-s2.mjs`、`m3-s1.mjs`、`stream.mjs` 回归全部通过。
 
-- [x] **M3-S4 · 自主模式与全局控制（Precise / Goal & Guided Goal / Pause / Schedule + 斜杠内联指令）**（2026-12-18 完成，+9 行补丁，总计 368 / 600 行，0 Rust）
+- [x] **M3-S4 · 自主模式与全局控制（Precise / Goal & Guided Goal / Pause / Schedule + 斜杠内联指令）**（2026-12-18 完成，当时 +9 行补丁，总计 368 / 600 行，0 Rust）
   - **底座与补丁**：极薄 +9 行补丁放行 `./goals/*` 导出与 `allowedSpecialTools` 隐藏 `goal` 工具；新建零 SDK 编排器 `packages/worker/src/orchestrator/{workflow-ports,workflow-modes}.ts` 与适配器 `adapter/{workflow-port,session-hosts}.ts`、`bridge/workflow-dispatch.ts`，接通 Precise 原生复核、Goal & Guided Goal 自动续跑与无进度防空转、Pause 全局冻结闸门（`agentPauseGate` + `dispose()` 强制 `resume()` + `agent_paused` 阻睡）、Schedule 经 `OmpSdkAdapter.prompt()` 统一派发录制；Host-Core 新增 `PoolScheduleManager` 跨休眠唤醒闹钟、`goal_active`/`agent_paused` 休眠保护与 `cold-transcript.ts` 冷读还原；强制 `Plan / Goal / Guided Goal / Precise` 严格互斥（Loop 依用户拍板延后）。
   - **前端与验收**：底栏唯一互斥模式胶囊 `ModeCapsule`（空闲/Goal 轮次与词元/Guided/Precise/Plan 共槽位 + 点击详情浮层）、会话顶部单行全局暂停 `PauseNoticeBar` + 停止旁独立 `⏸/▶` 按钮、右侧概览「定时任务」分组（空态自动隐藏，支持立即触发与取消）、输入框与用户气泡内联 `/指令` 徽标（零额外流内卡片、零输入器上方横条、实测 **CLS = 0.0044**）；离屏 Electron `m3-s4.mjs`（含 2s 跨休眠唤醒实测）、本地 `7863` 端口真实模型 `m3-s4-real-model.mjs`（`workbuddy/cn:deepseek-v4.1-flash` 实调原生 `goal` 工具完结目标并完成 Precise 问答）以及 `m3-s3.mjs`、`m3-s2.mjs`、`m3-s1.mjs`、`permission.mjs`、`stream.mjs` 回归全部通过。
 
@@ -75,7 +75,7 @@ flowchart LR
 |---|---|---|---|---|
 | M3-TD-1 | `packages/worker/src/adapter/service-leases.ts:178-181, 211` 在 `persist → session` 切换时误释预占租约且 `refresh()` 缺 `label` 校验 | 当前 M2-S2 未开放模式切换故未触发；M3-S3 开放服务模式切换时必现误杀服务 | 否（阻塞 M3-S3，不阻塞 S0/S1/S2） | 纳入 **M3-S3** 首项必修任务，零上游补丁 |
 | M3-TD-2 | `packages/worker/src/adapter/ui-bridge.ts:94-96` 与 `tool-approval.ts:64` 未透传 `opts?.toolCallId`/`parentToolCallId`，且 `ask` 未附 `toolCallId` | 并发工具与 Eval prelude 审批无法在协议层精确绑定调用身份 | 否（不阻塞 S0） | **已于 M3-S1 解决**（零补丁全链路透传 `toolCallId`/`parentToolCallId`/`kind`/`sourceLabel`） |
-| M3-TD-3 | M2.5 收口记录中列出的 4 项工程债（`adapter/` 84 文件重组、前端样式/月面迁出 `prototypes/`、CI 与分发打包、共享 `~/.omp/` 隔离）尚未消化 | `adapter/` 持续增长将增加 M3 维护成本，但不阻断功能正确性 | 否 | 建议在 M3-S1 新建 `orchestrator/` 时按子域目录规范落位，避免继续平铺堆叠；其余 3 项另排专门工程清理窗口 |
+| M3-TD-3 | 当时登记：M2.5 收口记录中列出的 4 项工程债（`adapter/` 84 文件重组、前端样式/月面迁出 `prototypes/`、CI 与分发打包、共享 `~/.omp/` 隔离）尚未消化。现行样式与四景背景已在正式桌面；CI 见 `.github/workflows/macos-dev.yml`。`adapter/` 重组与共享目录隔离仍待核对 | `adapter/` 持续增长将增加 M3 维护成本，但不阻断功能正确性 | 否 | 建议在 M3-S1 新建 `orchestrator/` 时按子域目录规范落位，避免继续平铺堆叠；其余未完成项另排专门工程清理窗口 |
 | M3-TD-4 | 现有补丁中 21 行机械冗余（`dist/types/task/{host-policy,index}.d.ts` 与 `daemon/protocol.ts` `connected`）暂保留以维持类型内聚 | 占用 21 行补丁预算（当前余量仍达 289 行） | 否 | 当 M3 累计补丁逼近 430 行软上限时执行回收 |
 
 ### 剩余问题
@@ -347,7 +347,7 @@ V0、目标修复、F1、F3 均无新增技术债。上游补丁总量已接近 
 #### 剩余问题
 
 - **F4**：另跑 `input-attachments` 在图片预览关闭后的焦点断言失败（`s2-input-attachments.mjs:75`），未走到该脚本后段。未改图片交互；独立粘贴专项通过，不代表附件全项通过。需单独处理焦点恢复后复跑。
-- **F5**：`bun run verify:desktop:history` 停在 `history.mjs:102`：已显示问答回执和收起的工具组，脚本仍等展开明细。与[流式工具组自动收起](../specs/stream-auto-collapse.md)的旧组规则不一致，后续分支步骤未执行。未修改 Ask 行为或放宽断言；需单独对齐后复跑。以上两项均不阻断各自专项结论，完整门禁未通过。
+- **F5（当时失败记录）**：`bun run verify:desktop:history` 停在 `history.mjs:102`：已显示问答回执和收起的工具组，脚本仍等展开明细。与[流式工具组自动收起](../specs/stream-auto-collapse.md)的旧组规则不一致，后续分支步骤未执行。未修改 Ask 行为或放宽断言；需单独对齐后复跑。以上两项均不阻断各自专项结论，完整门禁未通过。后续 §7.8 记录该阻断已解除，以较后一次复跑为准。
 
 ### 7.6 原生复用第四批：A4、A1、A3、A2、A5、B2（2026-12-19）
 
