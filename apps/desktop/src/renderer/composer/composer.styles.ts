@@ -70,7 +70,8 @@ export const cpSendClass = [
   'data-[action=stop]:[background-image:none] data-[action=stop]:bg-selected data-[action=stop]:text-status-error',
   'data-[action=stop]:hover:bg-[color-mix(in_srgb,var(--status-error)_12%,var(--cp-field))]',
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:outline-offset-[2px]',
-  'disabled:opacity-[0.74] disabled:saturate-[0.76] enabled:hover:brightness-110',
+  'disabled:opacity-[0.38] disabled:saturate-[0.42] disabled:cursor-default enabled:hover:brightness-110',
+  'enabled:active:brightness-[0.86] enabled:active:scale-[0.94] enabled:active:bg-[var(--bg-active)]',
 ].join(' ');
 
 /** 主按钮内 20px SVG 图标。 */

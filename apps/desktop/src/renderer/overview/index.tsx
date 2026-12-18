@@ -1,6 +1,7 @@
 /** 正式会话概览只组合当前会话确有内容的导航和事实。 */
 import { ChevronRight, UsersRound } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
+import { withViewTransition } from '../lib/view-transition';
 import type { Chat } from '../model';
 import { AgentAvatar } from '../subagents/avatar';
 import { agentIntent, isActiveAgent, requestFor, statusText, type AgentView, type Collaboration } from '../subagents/model';
@@ -29,7 +30,7 @@ export function SessionOverview({ shown, floating, context, trigger, show, child
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
       event.preventDefault();
       (trigger.current ?? document.querySelector<HTMLButtonElement>('[data-overview-toggle]'))?.focus({ preventScroll: true });
-      show(false);
+      withViewTransition(() => show(false));
     }}>
     <header className="overview-head">
       <OverviewIcon size={15} /> <span>概览</span>

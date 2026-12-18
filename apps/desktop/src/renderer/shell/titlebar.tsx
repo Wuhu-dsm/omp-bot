@@ -8,11 +8,13 @@ import { OverviewIcon } from '../overview/icon';
 import { selectChatRightDrawer, useRightDrawerStore } from '../right-drawer/store';
 import { isMac, primaryShortcut } from '../shortcuts';
 import { useWorkbench } from '../store';
+import { withViewTransition } from '../lib/view-transition';
 import {
   AGENT_SHORTCUT_BTN_CLASS,
   AGENT_SHORTCUTS_CLASS,
   PI_LOGO_WRAP_CLASS,
   PI_SHINE_SWEEP_CLASS,
+  PRESS_ACTIVE_CLASS,
   SIDEBAR_TOGGLE_BTN_CLASS,
   TITLEBAR_BASE_CLASS,
   TITLEBAR_BRAND_BTN_CLASS,
@@ -84,7 +86,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
           {collapsed ? <line x1="6.5" y1="2.5" x2="6.5" y2="13.5" /> : <path d="M3.8 2.5H6.5V13.5H3.8A1.8 1.8 0 0 1 2 11.7V4.3A1.8 1.8 0 0 1 3.8 2.5Z" fill="currentColor" stroke="none" />}
         </svg></span>
       </button></Tooltip>
-      <Tooltip text="全局搜索会话" shortcut={primaryShortcut('K')}><button type="button" className={TITLEBAR_ICON_BTN_CLASS} id="searchBtn" aria-label="全局搜索会话" onClick={search}>
+      <Tooltip text="全局搜索会话" shortcut={primaryShortcut('K')}><button type="button" className={cn(TITLEBAR_ICON_BTN_CLASS, PRESS_ACTIVE_CLASS)} id="searchBtn" aria-label="全局搜索会话" onClick={search}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <circle cx="7.2" cy="7.2" r="4.6" /><line x1="10.8" y1="10.8" x2="13.8" y2="13.8" />
         </svg>
@@ -114,7 +116,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
           </svg>
         </button></Tooltip>
         <Tooltip text={overviewOpen ? '隐藏概览' : '显示概览'}><button type="button" className={AGENT_SHORTCUT_BTN_CLASS}
-          aria-label="切换概览" aria-pressed={overviewOpen} data-overview-toggle onClick={toggleOverview}>
+          aria-label="切换概览" aria-pressed={overviewOpen} data-overview-toggle onClick={() => withViewTransition(toggleOverview)}>
           <OverviewIcon size={16} />
         </button></Tooltip>
         <Tooltip text={!activeId ? '进入会话后可打开右侧抽屉' : rightDrawerOpen ? '收起右侧抽屉' : '打开右侧抽屉'}><button
@@ -126,7 +128,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
           aria-expanded={Boolean(activeId && rightDrawerOpen)}
           data-right-drawer-toggle=""
           disabled={!activeId}
-          onClick={() => { if (activeId) toggleRightDrawer(activeId); }}
+          onClick={() => { if (activeId) withViewTransition(() => toggleRightDrawer(activeId)); }}
         >
           <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
             <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
@@ -137,14 +139,14 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
         </button></Tooltip>
       </div>
       <Tooltip text="探索背景"><button type="button" className={AGENT_SHORTCUT_BTN_CLASS} id="exploreBackgroundBtn"
-        aria-label="探索背景" aria-haspopup="dialog" onClick={() => show('explore')}
+        aria-label="探索背景" aria-haspopup="dialog" onClick={() => withViewTransition(() => show('explore'))}
         onPointerDown={event => {
           // 鼠标打开时保留输入器或正文的原焦点与选区；键盘打开时回到入口。
           if (event.isPrimary && event.button === 0) event.preventDefault();
         }}>
         <Mountain size={16} aria-hidden="true" />
       </button></Tooltip>
-      <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className={TITLEBAR_ICON_BTN_CLASS} id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
+      <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className={cn(TITLEBAR_ICON_BTN_CLASS, PRESS_ACTIVE_CLASS)} id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
         <span id="themeIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
           {theme === 'dark' ? <><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" /></> : <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7Z" />}
         </svg></span>

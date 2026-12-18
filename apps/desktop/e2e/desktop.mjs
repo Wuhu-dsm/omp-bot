@@ -12,6 +12,7 @@ const desktop = resolve(import.meta.dirname, '..');
 /** 子进程只继承系统运行所需的变量；离线端点来自夹具配置或显式传入的回环授权地址。 */
 export async function desktopEnvironment(root, kimiOAuthHost) {
   const live = process.argv.includes('--live');
+  const hostHome = process.env.HOME;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(systemroot|windir|comspec|pathext|systemdrive|programfiles(?:\(x86\))?|programw6432|lang|lc_all|lc_ctype)$/i.test(key)
     || (live && /^(?:https?|all|no)_proxy$/i.test(key))));
@@ -22,7 +23,11 @@ export async function desktopEnvironment(root, kimiOAuthHost) {
   for (const [key, dir] of Object.entries(dirs)) env[key] = join(root, dir);
   await Promise.all([...new Set(Object.values(dirs))].map(dir => mkdir(join(root, dir), { recursive: true, mode: 0o700 })));
   Object.assign(env, { PATH: process.env.PATH, OMP_BOT_AGENT_DIR: env.PI_CODING_AGENT_DIR, PI_AUTH_NO_BORROW: '1',
-    PI_NOTIFICATIONS: 'off', ...(process.env.PI_NO_TITLE === '1' && { PI_NO_TITLE: '1' }) });
+    PI_NOTIFICATIONS: 'off', ...(process.env.PI_NO_TITLE === '1' && { PI_NO_TITLE: '1' }),
+    // Linux 离屏 Electron 仍需继承显示服务；窗口本身保持隐藏，不占用前台。
+    ...(process.env.DISPLAY && { DISPLAY: process.env.DISPLAY }),
+    ...((process.env.XAUTHORITY || (hostHome && join(hostHome, '.Xauthority')))
+      && { XAUTHORITY: process.env.XAUTHORITY || join(hostHome, '.Xauthority') }) });
   const daemon = process.env.OMP_BOT_E2E_DAEMON_DIR;
   // 验收编排负责它创建的守护根；直接调用则由 SDK 使用隔离用户目录，不借用本机守护进程。
   if (daemon) env.OMP_DAEMON_DIR = assertScratch(daemon, 'omp-daemon-smoke-');

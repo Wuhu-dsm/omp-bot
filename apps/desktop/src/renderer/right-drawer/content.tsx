@@ -12,6 +12,7 @@ import { TerminalTabPane } from '../terminal';
 import { GoalDetailPane } from './goal-pane';
 import type { RightDrawerTab } from './model';
 import { PluginsPane } from './plugins-pane';
+import { RD_PANE_SWITCH_CLASS } from './styles';
 import { useRightDrawerStore } from './store';
 
 interface RightDrawerContentProps {
@@ -58,59 +59,62 @@ export function RightDrawerContent({
   onMarkRead,
   onCloseTab,
 }: RightDrawerContentProps) {
-  switch (activeTab.kind) {
-    case 'review':
-      return <ReviewDrawer panel={review} embedded />;
-    case 'files':
-      return <FilesTabPane chat={chat} />;
-    case 'plan':
-      return planAvailable ? (
-        <PlanDrawer
-          chat={chat}
-          expanded={expanded}
-          onExpand={value => useRightDrawerStore.getState().setExpanded(chat.id, value)}
-          onClose={() => onCloseTab(activeTab)}
-          embedded
-        />
-      ) : null;
-    case 'browser':
-      return <BrowserTabPane dragging={dragging} />;
-    case 'plugins':
-      return <PluginsPane chat={chat} />;
-    case 'jobs':
-      return <JobDrawer panel={jobs} embedded />;
-    case 'terminal':
-      return <TerminalTabPane chat={chat} terminalId={activeTab.terminalId} onServiceStopped={jobs.refreshServices} />;
-    case 'goal':
-      return <GoalDetailPane chat={chat} goalId={activeTab.goalId} />;
-    case 'subagent':
-      return (
-        <SubagentTabPane
-          chat={chat}
-          turns={turns}
-          view={view}
-          memory={memory}
-          agentKey={activeTab.agentKey}
-          expanded={expanded}
-          now={now}
-          stopping={stopping}
-          onOpenAgent={onOpenAgent}
-          onShowList={onShowAgentList}
-          onLocateApproval={onLocateApproval}
-          onRun={onRunAgent}
-          onAskStopConfirm={onAskStopConfirm}
-          onMarkRead={onMarkRead}
-        />
-      );
-    case 'preview':
-      return (
-        <StreamPreviewPane
-          key={activeTab.id}
-          current={activeTab.preview}
-          onChangeDiff={diff => useRightDrawerStore.getState().patchTab(chat.id, activeTab.id, {
-            preview: { ...activeTab.preview, diff },
-          })}
-        />
-      );
-  }
+  const pane = (() => {
+    switch (activeTab.kind) {
+      case 'review':
+        return <ReviewDrawer panel={review} embedded />;
+      case 'files':
+        return <FilesTabPane chat={chat} />;
+      case 'plan':
+        return planAvailable ? (
+          <PlanDrawer
+            chat={chat}
+            expanded={expanded}
+            onExpand={value => useRightDrawerStore.getState().setExpanded(chat.id, value)}
+            onClose={() => onCloseTab(activeTab)}
+            embedded
+          />
+        ) : null;
+      case 'browser':
+        return <BrowserTabPane dragging={dragging} />;
+      case 'plugins':
+        return <PluginsPane chat={chat} />;
+      case 'jobs':
+        return <JobDrawer panel={jobs} embedded />;
+      case 'terminal':
+        return <TerminalTabPane chat={chat} terminalId={activeTab.terminalId} onServiceStopped={jobs.refreshServices} />;
+      case 'goal':
+        return <GoalDetailPane chat={chat} goalId={activeTab.goalId} />;
+      case 'subagent':
+        return (
+          <SubagentTabPane
+            chat={chat}
+            turns={turns}
+            view={view}
+            memory={memory}
+            agentKey={activeTab.agentKey}
+            expanded={expanded}
+            now={now}
+            stopping={stopping}
+            onOpenAgent={onOpenAgent}
+            onShowList={onShowAgentList}
+            onLocateApproval={onLocateApproval}
+            onRun={onRunAgent}
+            onAskStopConfirm={onAskStopConfirm}
+            onMarkRead={onMarkRead}
+          />
+        );
+      case 'preview':
+        return (
+          <StreamPreviewPane
+            key={activeTab.id}
+            current={activeTab.preview}
+            onChangeDiff={diff => useRightDrawerStore.getState().patchTab(chat.id, activeTab.id, {
+              preview: { ...activeTab.preview, diff },
+            })}
+          />
+        );
+    }
+  })();
+  return <div key={activeTab.id} className={RD_PANE_SWITCH_CLASS}>{pane}</div>;
 }

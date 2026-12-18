@@ -1,16 +1,18 @@
 /** 侧栏、项目分组、会话行与悬停信息气泡的 Tailwind v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { PRESS_ACTIVE_CLASS } from './shell.styles';
 
 /** 左侧栏容器基础样式。 */
 export const SIDEBAR_BASE_CLASS = cn(
   'sidebar m2-sidebar h-full min-h-0 min-w-0 flex flex-col z-[15]',
   'bg-[var(--land-panel,var(--surface-chrome))] [background-image:var(--land-grain,none)] [backdrop-filter:var(--land-filter,none)]',
   'border-r border-r-[color:var(--land-rule,var(--border-hairline))]',
+  '[transition:opacity_0.16s_ease] motion-reduce:transition-none',
   'max-[850px]:absolute max-[850px]:top-0 max-[850px]:bottom-0 max-[850px]:left-0',
   'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12] max-[850px]:bg-[var(--land-float,var(--surface-chrome))] max-[850px]:shadow-ui-popover',
 );
 
-/** 侧栏收起态。 */
+/** 侧栏收起态：透明度与列宽同一时长收回。 */
 export const SIDEBAR_COLLAPSED_CLASS = 'overflow-hidden border-r-0 opacity-0 pointer-events-none max-[850px]:invisible';
 
 /** 侧栏顶部工具区。 */
@@ -21,6 +23,7 @@ export const SIDEBAR_NEW_BTN_CLASS = cn(
   'm2-new-btn w-full h-9 flex items-center gap-[9px] px-[13px] rounded-md',
   'bg-control border border-border-control shadow-ui-control text-ink text-[length:var(--text-base)] font-[450]',
   '[transition:background_0.14s,border-color_0.14s] hover:bg-control-hover',
+  PRESS_ACTIVE_CLASS,
 );
 
 /** 侧栏可滚动列表区。 */
@@ -86,6 +89,7 @@ export const SIDEBAR_FOOTER_BTN_CLASS = cn(
   'm2-footer-btn w-full h-8 flex items-center gap-[9px] px-[10px] rounded-sm',
   'text-ink-secondary text-[length:var(--text-sm)] font-[450] [transition:background_0.12s,color_0.12s]',
   'hover:bg-hover hover:text-ink [&_svg]:text-ink-muted [&_svg]:shrink-0',
+  PRESS_ACTIVE_CLASS,
 );
 
 /** 紫点未读角标基础样式。 */
@@ -96,6 +100,7 @@ export const SESSION_ROW_BASE_CLASS = cn(
   'm2-session-row group/row relative flex items-center h-[34px] my-px mx-0 pr-2 pl-[18px] rounded-sm',
   'text-ink-secondary text-[length:var(--text-base)] font-normal cursor-pointer [transition:background_0.12s,color_0.12s]',
   'hover:bg-hover hover:text-ink',
+  'active:bg-[var(--bg-active)] [&.active]:active:bg-[var(--bg-active)]',
   'focus-visible:outline-2 focus-visible:outline-[var(--land-focus,var(--prism-violet))] focus-visible:-outline-offset-2',
   '[--session-shimmer-base:var(--ink-secondary)] [--session-shimmer-peak:color-mix(in_srgb,var(--ink-faint)_75%,#fff)]',
   'dark:[--session-shimmer-peak:#fff]',

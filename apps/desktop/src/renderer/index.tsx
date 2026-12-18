@@ -34,6 +34,7 @@ const CHAT_LAYOUT_CLASS = cn(
   'before:[mask-image:linear-gradient(to_right,transparent,#000_var(--land-bleed-x),#000_calc(100%_-_var(--land-bleed-x)),transparent),linear-gradient(to_bottom,transparent,#000_var(--land-bleed-y),#000_calc(100%_-_var(--land-bleed-y)),transparent)] before:[mask-composite:intersect]',
   'forced-colors:bg-[Canvas] forced-colors:before:hidden',
   '[&_[hidden]]:hidden',
+  'motion-safe:starting:opacity-0 motion-safe:opacity-100 motion-safe:[transition:opacity_160ms_ease] motion-reduce:transition-none',
 );
 
 const COMPOSER_ZONE_CLASS = 'm2-composer-zone min-h-0 pt-0 px-[var(--dk-pad)] pb-[14px] [@media(max-height:660px)]:pb-[9px]';

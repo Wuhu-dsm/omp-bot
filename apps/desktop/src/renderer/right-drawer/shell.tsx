@@ -7,6 +7,7 @@ import {
   RIGHT_DRAWER_MIN_WIDTH,
   type RightDrawerTab,
 } from './model';
+import { withViewTransition } from '../lib/view-transition';
 import { RD_CONTENT_CLASS, RD_DRAWER_CLASS, RD_RESIZE_CLASS } from './styles';
 import { RightDrawerTabBar, type QuickAddKind } from './tab-bar';
 
@@ -98,7 +99,7 @@ export function RightDrawerShell({
       event.preventDefault();
       event.stopPropagation();
       if (expanded) onExpand(false);
-      else onCloseDrawer();
+      else withViewTransition(() => onCloseDrawer());
     }}
   >
     <div
@@ -167,11 +168,11 @@ export function RightDrawerShell({
       activeTabId={activeTab?.id}
       expanded={expanded}
       canCloseTab={canCloseTab}
-      onSelect={onSelectTab}
+      onSelect={tabId => withViewTransition(() => onSelectTab(tabId))}
       onCloseTab={onCloseTab}
       onQuickAdd={onQuickAdd}
       onExpand={onExpand}
-      onCloseDrawer={onCloseDrawer}
+      onCloseDrawer={() => withViewTransition(() => onCloseDrawer())}
     />
 
     <div className={RD_CONTENT_CLASS} role="tabpanel" tabIndex={-1} aria-label={activeTab?.title ?? '右侧抽屉内容'}>

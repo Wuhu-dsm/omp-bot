@@ -8,7 +8,7 @@ export const RD_DRAWER_CLASS = cn(
   'border-l border-l-[color:var(--land-rule,var(--border-hairline))] bg-[var(--land-panel,var(--surface-canvas))] text-ink',
   '[background-image:var(--land-grain,none)] [backdrop-filter:var(--land-filter,none)]',
   'font-sans font-normal text-[13px] leading-[1.5] z-[4]',
-  'motion-safe:animate-[sa-enter_160ms_ease-out_both]',
+  'motion-safe:animate-[sa-enter_220ms_ease-out_both]',
   "[.sa-workspace[data-workspace-layout='narrow']>&]:absolute [.sa-workspace[data-workspace-layout='narrow']>&]:inset-0",
   "[.sa-workspace[data-workspace-layout='narrow']>&]:w-auto [.sa-workspace[data-workspace-layout='narrow']>&]:flex-auto [.sa-workspace[data-workspace-layout='narrow']>&]:border-l-0",
   "data-[expanded='true']:absolute data-[expanded='true']:inset-0 data-[expanded='true']:w-auto data-[expanded='true']:flex-auto data-[expanded='true']:border-l-0",
@@ -92,6 +92,13 @@ export const RD_ADD_POP_CLASS = cn(
 export const RD_ADD_ITEM_CLASS = cn(
   'flex items-center gap-2 w-full h-[30px] px-2 rounded-[7px] border-0 bg-transparent text-ink text-left cursor-pointer',
   'hover:bg-hover [&_svg]:flex-none [&_svg]:text-ink-secondary',
+);
+
+/** 抽屉内切换标签时的内容入场。 */
+export const RD_PANE_SWITCH_CLASS = cn(
+  'flex-1 min-h-0 min-w-0 flex flex-col',
+  'motion-safe:starting:opacity-0 motion-safe:opacity-100',
+  'motion-safe:[transition:opacity_140ms_ease] motion-reduce:transition-none',
 );
 
 /** 抽屉主内容视口（填满剩余高度，供各子标签页内容渲染）。 */

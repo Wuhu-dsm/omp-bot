@@ -5,6 +5,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { DEFAULT_BACKGROUND_THEME } from '../../shared/desktop';
 import { cn } from '../lib/cn';
 import type { Preferences, Setting } from '../model';
+import { withViewTransition } from '../lib/view-transition';
 import { useWorkbench } from '../store';
 import { BackgroundPicker } from './background-picker';
 import { ComputerControl } from './computer-settings';
@@ -300,6 +301,6 @@ export function SettingsPanel({ setting }: { /** 宿主指定的分类或偏好�
       </div>}
     </div>
     <button type="button" className={SETTINGS_CLOSE_CLASS} aria-label="关闭设置" title="关闭设置"
-      onClick={() => show()}><X size={21} /></button>
+      onClick={() => withViewTransition(() => show())}><X size={21} /></button>
   </section>;
 }

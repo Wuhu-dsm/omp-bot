@@ -756,7 +756,7 @@ html[data-bg="gameboy"] {
 }
 
 @keyframes sa-enter {
-  from { opacity: 0.55; transform: translateX(8px); }
+  from { opacity: 0; transform: translateX(8px); }
   to { opacity: 1; transform: translateX(0); }
 }
 
