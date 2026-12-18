@@ -28,23 +28,23 @@ interface ProjectSettingsDialogProps {
 
 const SETTINGS_DIALOG_CLASS = cn(CONFIRM_DIALOG_CLASS, 'project-settings-dialog w-[min(460px,calc(100%-32px))]');
 const SETTINGS_INPUT_CLASS = cn(
-  'project-settings-input flex-1 min-w-0 h-[34px] px-[10px] border border-border-control rounded-sm',
-  'bg-control text-ink text-[length:var(--text-sm)]',
+  'project-settings-input flex-1 min-w-0 h-[34px] px-[10px] border border-border-control rounded-[8px]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-ink text-[length:var(--text-sm)]',
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:-outline-offset-1',
 );
 const SETTINGS_RESET_CLASS = cn(
   'project-settings-reset inline-flex items-center gap-[5px] h-[34px] px-[10px] shrink-0',
-  'border border-border-control rounded-sm bg-control text-ink-secondary text-[length:var(--text-xs)]',
+  'border border-border-control rounded-[9px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-ink-secondary text-[length:var(--text-xs)]',
   '[transition:background-color_0.12s,color_0.12s,opacity_0.12s]',
   'enabled:hover:bg-control-hover enabled:hover:text-ink disabled:opacity-45 disabled:cursor-default',
 );
-const SETTINGS_META_CLASS = 'project-settings-meta flex flex-col gap-[10px] m-0 p-3 border border-hairline rounded-md bg-control';
+const SETTINGS_META_CLASS = 'project-settings-meta flex flex-col gap-[10px] m-0 p-3 border border-hairline rounded-[10px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]';
 const SETTINGS_META_ROW_CLASS = 'project-settings-meta-row flex flex-col gap-[3px] min-w-0';
 const SETTINGS_META_DT_CLASS = 'text-[length:var(--text-2xs)] text-ink-muted';
 const SETTINGS_META_DD_CLASS = 'm-0 text-[length:var(--text-xs)] text-ink break-all';
-const SETTINGS_COPY_CLASS = 'project-settings-copy grid place-items-center w-6 h-6 shrink-0 rounded-xs text-ink-muted hover:bg-hover hover:text-ink';
+const SETTINGS_COPY_CLASS = 'project-settings-copy grid place-items-center w-6 h-6 shrink-0 rounded-[6px] text-ink-muted hover:bg-hover hover:text-ink';
 const SETTINGS_SAVE_CLASS = cn(
-  'project-settings-save h-8 px-[14px] border border-transparent rounded-sm bg-prism-violet text-white',
+  'project-settings-save h-8 px-[14px] border border-transparent rounded-[9px] bg-prism-violet text-white',
   'text-[length:var(--text-sm)] font-medium [transition:opacity_0.12s]',
   'enabled:hover:opacity-90 focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:outline-offset-2',
   'disabled:opacity-55 disabled:cursor-default',

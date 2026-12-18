@@ -134,7 +134,7 @@ export const SETTINGS_WARNING_CLASS = cn(
 );
 
 /** 空搜索结果重置按钮。 */
-export const SETTINGS_RESET_CLASS = 'settings-reset mt-5 py-[7px] px-4 bg-control rounded-[20px] hover:bg-control-hover';
+export const SETTINGS_RESET_CLASS = 'settings-reset mt-5 py-[7px] px-4 bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] rounded-[20px] hover:bg-control-hover';
 
 /** 原生单选隐藏输入（占满整个点击表面，通过 peer 驱动状态）。 */
 export const SETTINGS_CHOICE_INPUT_CLASS = 'peer absolute inset-0 w-full h-full p-0 m-0 border-0 bg-transparent cursor-pointer opacity-0';
@@ -224,7 +224,7 @@ export const SETTINGS_KBD_CLASS = cn(
 );
 
 const SETTINGS_PREVIEW_BASE = cn(
-  'relative overflow-hidden bg-canvas border border-border-control grid pointer-events-none select-none',
+  'relative overflow-hidden bg-[color-mix(in_srgb,var(--surface-canvas)_28%,transparent)] border border-border-control grid pointer-events-none select-none',
   'before:content-[""] before:absolute before:inset-x-0 before:top-0 before:h-[2px] before:[background:var(--settings-prism)] before:opacity-[0.68]',
 );
 
@@ -232,12 +232,12 @@ const SETTINGS_PREVIEW_BASE = cn(
 export const SETTINGS_MINI_CLASS = cn(
   'settings-mini',
   SETTINGS_PREVIEW_BASE,
-  'grid-cols-[23%_minmax(0,1fr)] rounded-sm h-[clamp(78px,16cqw,110px)] text-ink',
+  'grid-cols-[23%_minmax(0,1fr)] rounded-[10px] h-[clamp(78px,16cqw,110px)] text-ink',
 );
 
 /** 迷你缩略图左侧导航骨架。 */
 export const SETTINGS_MINI_NAV_CLASS = cn(
-  'settings-mini-nav border-r border-hairline bg-chrome flex flex-col gap-[10%] pt-[10px] px-[14%] pb-[6px]',
+  'settings-mini-nav border-r border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)] flex flex-col gap-[10%] pt-[10px] px-[14%] pb-[6px]',
   '[@container_(max-width:500px)]:py-2 [@container_(max-width:500px)]:px-[14%]',
   '[&_svg]:mt-0 [&_svg]:mr-0 [&_svg]:mb-[2px] [&_svg]:-ml-[2px] [@container_(max-width:500px)]:[&_svg]:w-[10px]',
 );
@@ -252,10 +252,10 @@ export const SETTINGS_MINI_CHAT_CLASS = cn(
 );
 
 /** 迷你缩略图右侧用户气泡占位块。 */
-export const SETTINGS_MINI_BUBBLE_CLASS = 'mt-0 mr-0 mb-[2%] ml-auto w-[43%] h-[20%] rounded-[12px] bg-control';
+export const SETTINGS_MINI_BUBBLE_CLASS = 'mt-0 mr-0 mb-[2%] ml-auto w-[43%] h-[20%] rounded-[12px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]';
 
 /** 迷你缩略图底部输入框骨架。 */
-export const SETTINGS_MINI_INPUT_CLASS = 'flex justify-end items-center mt-auto border border-border-control rounded-sm h-[28%] pr-[4px] bg-chrome';
+export const SETTINGS_MINI_INPUT_CLASS = 'flex justify-end items-center mt-auto border border-border-control rounded-[8px] h-[28%] pr-[4px] bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)]';
 
 /** 迷你缩略图发送圆点图标。 */
 export const SETTINGS_MINI_SEND_ICON_CLASS = '[background:var(--settings-prism)] text-white rounded-full [@container_(max-width:500px)]:w-2 [@container_(max-width:500px)]:h-2';
@@ -269,7 +269,7 @@ export const SETTINGS_DEMO_CLASS = cn(
 );
 
 /** 大预览左侧导航栏。 */
-export const SETTINGS_DEMO_NAV_CLASS = 'settings-demo-nav border-r border-hairline bg-chrome py-[14px] px-[9px] [@container_(max-width:500px)]:hidden';
+export const SETTINGS_DEMO_NAV_CLASS = 'settings-demo-nav border-r border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)] py-[14px] px-[9px] [@container_(max-width:500px)]:hidden';
 
 /** 大预览侧栏条目基础样式。 */
 export const SETTINGS_DEMO_NAV_ITEM_CLASS = 'flex items-center gap-2 py-[5px] px-2 text-[length:var(--text-xs)]';
@@ -290,10 +290,10 @@ export const SETTINGS_DEMO_NAV_DOT_CLASS = 'w-[6px] h-[6px] rounded-full bg-stat
 export const SETTINGS_DEMO_CHAT_CLASS = 'settings-demo-chat flex flex-col pt-6 px-[7%] pb-[18px] gap-5 [@container_(max-width:500px)]:py-[18px] [@container_(max-width:500px)]:px-[14px]';
 
 /** 大预览用户提问气泡。 */
-export const SETTINGS_DEMO_BUBBLE_CLASS = 'self-end py-[9px] px-[14px] rounded-[16px] bg-control';
+export const SETTINGS_DEMO_BUBBLE_CLASS = 'self-end py-[9px] px-[14px] rounded-[16px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]';
 
 /** 大预览底部输入条示意。 */
-export const SETTINGS_DEMO_INPUT_CLASS = 'flex items-center gap-2 mt-auto py-[10px] px-3 justify-between rounded-lg border border-border-control text-ink-muted bg-popover';
+export const SETTINGS_DEMO_INPUT_CLASS = 'flex items-center gap-2 mt-auto py-[10px] px-3 justify-between rounded-[8px] border border-border-control text-ink-muted bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)]';
 
 /** 大预览发送圆点图标。 */
 export const SETTINGS_DEMO_SEND_ICON_CLASS = '[background:var(--settings-prism)] text-white rounded-full p-[3px]';

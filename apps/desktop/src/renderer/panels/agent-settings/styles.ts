@@ -66,7 +66,7 @@ export const AGENT_LIBRARY_TOP = cn(
 );
 
 /** 协作设置分段器的尺寸与色板，伸缩由各目录布局决定。 */
-export const AGENT_TAB_GROUP = 'agent-settings-tabs flex min-w-0 p-[3px] bg-[var(--surface-control)] rounded-[9px] gap-[1px]';
+export const AGENT_TAB_GROUP = 'agent-settings-tabs flex min-w-0 p-[3px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] rounded-[9px] gap-[1px]';
 export const AGENT_TABS = cn(AGENT_TAB_GROUP, 'flex-1');
 
 /** 协作设置页签按钮。 */
@@ -74,21 +74,21 @@ export const AGENT_TAB_BTN = cn(
   AGENT_BTN_COMMON,
   'inline-flex rounded-[8px] flex-1 min-h-[34px] text-[var(--ink-secondary)] py-0 px-[6px] whitespace-nowrap',
   '[&:not([aria-pressed=true],[aria-disabled=true],:disabled)]:hover:bg-[var(--surface-hover)]',
-  'aria-pressed:bg-[var(--surface-popover)] aria-pressed:text-[var(--agent-accent)]',
+  'aria-pressed:bg-[color-mix(in_srgb,var(--surface-popover)_42%,transparent)] aria-pressed:text-[var(--agent-accent)]',
   'aria-pressed:[box-shadow:var(--shadow-control),0_0_0_1px_var(--border-hairline)] aria-pressed:font-semibold',
 );
 
 /** 模型目录中的独立设置入口。 */
 export const AGENT_SUBPAGE = 'px-4 pb-3';
 export const AGENT_SUBPAGE_BTN = cn(AGENT_BTN_BASE,
-  'w-full justify-start border border-hairline bg-popover px-2.5 py-2 text-sm [&>span]:flex-1 [&>span]:text-left');
+  'w-full justify-start border border-hairline bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] px-2.5 py-2 text-sm [&>span]:flex-1 [&>span]:text-left');
 
 /** 左侧搜索与新建工具栏。 */
 export const AGENT_LIBRARY_TOOLS = 'agent-settings-library-tools flex items-center py-0 px-[16px] gap-[8px]';
 
 const AGENT_TOOL_SHELL = cn(
   'flex items-center min-h-[36px] py-0 px-[9px] border border-[var(--border-control)] rounded-[9px]',
-  'bg-[var(--surface-popover)] text-[var(--ink-secondary)] shadow-[var(--shadow-control)] text-[13px]',
+  'bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] text-[var(--ink-secondary)] shadow-[var(--shadow-control)] text-[13px]',
 );
 
 /** 目录与模型选择器共用的搜索框外壳。 */
@@ -252,14 +252,14 @@ export const AGENT_PICK_BTN = cn(
 export const AGENT_RESET_BTN = cn(AGENT_ICON_BTN, 'agent-setting-reset ml-auto');
 
 /** 思考等级分段选择器。 */
-export const AGENT_LEVELS = 'agent-setting-levels flex flex-wrap w-fit max-w-full p-[3px] bg-[var(--surface-control)] rounded-[9px] gap-[1px] border border-[var(--border-hairline)]';
+export const AGENT_LEVELS = 'agent-setting-levels flex flex-wrap w-fit max-w-full p-[3px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] rounded-[9px] gap-[1px] border border-[var(--border-hairline)]';
 
 /** 思考等级单档位按钮。 */
 export const AGENT_LEVEL_BTN = cn(
   AGENT_BTN_COMMON,
   'inline-flex py-[3px] px-[10px] min-h-[28px] text-[var(--ink-secondary)] text-[13px] rounded-[6px]',
   '[&:not([aria-pressed=true],[aria-disabled=true],:disabled)]:hover:bg-[var(--surface-hover)]',
-  'aria-pressed:bg-[var(--surface-popover)] aria-pressed:text-[var(--agent-accent)]',
+  'aria-pressed:bg-[color-mix(in_srgb,var(--surface-popover)_42%,transparent)] aria-pressed:text-[var(--agent-accent)]',
   'aria-pressed:[box-shadow:var(--shadow-control),0_0_0_1px_var(--border-hairline)] aria-pressed:font-semibold',
 );
 

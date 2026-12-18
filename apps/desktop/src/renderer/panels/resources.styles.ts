@@ -107,7 +107,7 @@ export const POOL_DETAILS_CLASS = 'group/details m-0 p-0';
 /** 进程分组标题摘要行。 */
 export const POOL_SUMMARY_CLASS = cn(
   POOL_GRID_CLASS,
-  'mx-[6px] px-[calc(var(--gutter)-6px)] min-h-[35px] rounded-sm list-none [&::-webkit-details-marker]:hidden font-medium',
+  'mx-[6px] px-[calc(var(--gutter)-6px)] min-h-[35px] rounded-[9px] list-none [&::-webkit-details-marker]:hidden font-medium',
   'hover:bg-hover hover:text-ink',
   'group-data-[highlight]/details:group-has-[.pool-meter_[data-highlight]]/pool:bg-[color-mix(in_srgb,var(--group)_9%,transparent)]',
 );

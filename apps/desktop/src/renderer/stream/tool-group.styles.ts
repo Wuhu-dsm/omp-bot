@@ -47,7 +47,7 @@ export const MIXED_TITLE_CLASS = cn(
 /** 可展开的工具组标题按钮。 */
 export const MIXED_TITLE_BTN_CLASS = cn(
   MIXED_TITLE_CLASS,
-  'stream-toggle rounded-[var(--radius-sm)] select-none motion-safe:[transition:background-color_0.14s,color_0.14s]',
+  'stream-toggle rounded-[9px] select-none motion-safe:[transition:background-color_0.14s,color_0.14s]',
   'hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)] hover:[&_time]:text-[var(--ink-primary)]',
   'focus-visible:bg-[var(--surface-hover)] focus-visible:text-[var(--ink-primary)] focus-visible:[&_time]:text-[var(--ink-primary)]',
   'focus-visible:outline-2 focus-visible:outline-[var(--stream-accent)] focus-visible:[&_span]:underline focus-visible:[&_span]:underline-offset-[3px]',

@@ -96,7 +96,7 @@ export const cpUsageEmptyTdClass = 'text-left font-normal py-[3px] px-[4px] [@me
 
 /** 明细表可预览分类行内按钮，通过 `::after` 扩展热区至整行。 */
 export const cpUsageRowBtnClass = [
-  'inline-flex items-center gap-[3px] min-h-0 w-auto p-0 align-top text-left text-inherit rounded-sm',
+  'inline-flex items-center gap-[3px] min-h-0 w-auto p-0 align-top text-left text-inherit rounded-[6px]',
   'hover:bg-transparent focus-visible:bg-transparent focus-visible:outline-1 focus-visible:outline-border-control focus-visible:-outline-offset-1',
   "after:content-[''] after:absolute after:inset-0 [&_svg]:text-[var(--cp-muted)]",
   '[@media(max-width:605px)]:max-w-[calc(100%_-_16px)]',
@@ -129,7 +129,7 @@ export const cpPreviewHeaderClass = 'flex justify-between items-center gap-[6px]
 /** 预览返回上一级按钮。 */
 export const cpPreviewBackBtnClass = [
   'cp-context-back flex items-center w-auto -ml-[6px] py-[4px] px-[6px] min-h-[34px] gap-[4px]',
-  'text-ink text-md font-semibold rounded-sm transition-[color,background-color] duration-[100ms]',
+  'text-ink text-md font-semibold rounded-[9px] transition-[color,background-color] duration-[100ms]',
   'hover:bg-hover focus-visible:bg-hover focus-visible:outline-1 focus-visible:outline-border-control focus-visible:-outline-offset-1',
 ].join(' ');
 
@@ -161,7 +161,7 @@ export const cpPreviewExcerptClass = 'cp-preview-excerpt line-clamp-2 [overflow-
 export const cpPreviewLabelClass = 'cp-preview-label block text-ink font-semibold whitespace-nowrap overflow-hidden text-ellipsis mt-[6px] mb-[10px]';
 
 /** 条目正文滚动盒。 */
-export const cpPreviewBodyClass = 'cp-preview-body overflow-auto overscroll-contain min-h-0 rounded-sm bg-hover focus:outline-none';
+export const cpPreviewBodyClass = 'cp-preview-body overflow-auto overscroll-contain min-h-0 rounded-[8px] bg-hover focus:outline-none';
 
 /** 条目脱敏原文等宽排版。 */
 export const cpPreviewPreClass =

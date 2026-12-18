@@ -1,5 +1,6 @@
 /** 全局底栏原生配额条、配额详情浮层、右键选择浮层与今日 Token 入口的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 16px 供应商头像通用布局（底栏配额条与右键选择浮层共用）。 */
 const QUOTA_AVATAR_16 = cn(
@@ -35,14 +36,14 @@ export const QUOTA_VALUES = cn(
 
 /** 底栏内嵌手动刷新按钮。 */
 export const QUOTA_REFRESH_STRIP = cn(
-  'quota-refresh flex-none flex items-center py-[3px] px-[6px] text-[var(--ink-secondary)] rounded-[var(--radius-xs)]',
+  'quota-refresh flex-none flex items-center py-[3px] px-[6px] text-[var(--ink-secondary)] rounded-[6px]',
   'enabled:hover:bg-[var(--surface-selected)] disabled:opacity-50 disabled:cursor-wait',
   '[@media(max-width:500px)]:hidden',
 );
 
 /** 配额浮层标题栏手动刷新按钮。 */
 export const QUOTA_REFRESH_PANEL = cn(
-  'quota-refresh flex-none flex items-center gap-[8px] rounded-[var(--radius-sm)] p-[6px] me-auto',
+  'quota-refresh flex-none flex items-center gap-[8px] rounded-[9px] p-[6px] me-auto',
   'enabled:hover:bg-[var(--surface-hover)] enabled:hover:text-[var(--ink-primary)] disabled:opacity-50 disabled:cursor-wait',
 );
 
@@ -54,8 +55,9 @@ export const QUOTA_SPIN_ICON =
 const QUOTA_PANEL_BASE = cn(
   'fixed [inset:auto_auto_33px_clamp(8px,100vw_-_480px,110px)]',
   'max-h-[min(590px,100dvh_-_54px)] m-0',
-  'border border-[var(--border-popover)] shadow-[var(--shadow-popover)]',
-  'text-[var(--ink-primary)] bg-[var(--surface-popover)]',
+  'border border-[var(--border-popover)]',
+  GLASS_POPOVER_CLASS,
+  'text-[var(--ink-primary)]',
   'font-normal text-[length:var(--text-sm)] leading-[1.5] font-sans tabular-nums whitespace-normal',
   'dark:[--quota-accent:#80b4ff]',
   '[&:popover-open]:flex [&:popover-open]:flex-col',
@@ -77,7 +79,7 @@ export const QUOTA_PANEL_TITLE = 'font-semibold m-0 text-[length:var(--text-md)]
 
 /** 配额浮层通用工具按钮（已用/剩余切换、展示项设置）。 */
 export const QUOTA_PANEL_BTN = cn(
-  'flex items-center gap-[8px] rounded-[var(--radius-sm)] p-[6px]',
+  'flex items-center gap-[8px] rounded-[9px] p-[6px]',
   'enabled:hover:bg-[var(--surface-hover)] enabled:hover:text-[var(--ink-primary)]',
 );
 
@@ -87,7 +89,7 @@ export const QUOTA_TABS =
 
 /** 详细/精简切换分段按钮。 */
 export const QUOTA_TAB_BTN = cn(
-  'flex items-center gap-[8px] rounded-[var(--radius-sm)] flex-1 justify-center p-[3px] text-[var(--ink-secondary)]',
+  'flex items-center gap-[8px] rounded-[9px] flex-1 justify-center p-[3px] text-[var(--ink-secondary)]',
   'aria-pressed:bg-[var(--surface-selected)] aria-pressed:text-[var(--ink-primary)] aria-pressed:font-medium',
   'enabled:hover:bg-[var(--surface-hover)] enabled:hover:text-[var(--ink-primary)]',
 );
@@ -110,7 +112,7 @@ export const QUOTA_PROVIDER_TITLE =
 
 /** 精简模式下的供应商折叠摘要按钮。 */
 export const QUOTA_SUMMARY_BTN = cn(
-  'quota-summary flex items-center gap-[8px] rounded-[var(--radius-sm)] py-[10px] px-[12px] w-full text-start',
+  'quota-summary flex items-center gap-[8px] rounded-[9px] py-[10px] px-[12px] w-full text-start',
   'enabled:hover:bg-[var(--surface-hover)] enabled:hover:text-[var(--ink-primary)]',
   '[&_strong]:font-semibold [&_strong]:m-0 [&_strong]:overflow-hidden [&_strong]:whitespace-nowrap [&_strong]:text-ellipsis [&_strong]:me-auto',
   '[&>svg]:text-[var(--ink-secondary)] [&[aria-expanded=true]>svg]:rotate-90',
@@ -160,7 +162,7 @@ export const QUOTA_BADGE = cn(
 );
 
 const QUOTA_SWITCH_BASE = cn(
-  'flex items-center gap-[8px] min-h-[24px] py-[2px] px-[8px] border rounded-[var(--radius-sm)]',
+  'flex items-center gap-[8px] min-h-[24px] py-[2px] px-[8px] border rounded-[9px]',
   'text-[length:var(--text-xs)] leading-[1.3] whitespace-nowrap',
   'enabled:hover:bg-[var(--surface-hover)] enabled:hover:text-[var(--ink-primary)]',
   'disabled:opacity-[0.55] disabled:cursor-default',
@@ -197,7 +199,7 @@ export const QUOTA_CHOICES_PANEL = cn(
 
 /** 右键选择浮层单个复选/操作按钮。 */
 export const QUOTA_CHOICE_BTN = cn(
-  'flex items-center flex-none whitespace-nowrap pt-[7px] pr-[12px] pb-[7px] pl-[8px] gap-[7px] rounded-[var(--radius-sm)]',
+  'flex items-center flex-none whitespace-nowrap pt-[7px] pr-[12px] pb-[7px] pl-[8px] gap-[7px] rounded-[9px]',
   'enabled:hover:bg-[var(--surface-hover)] enabled:hover:text-[var(--ink-primary)]',
   '[&[aria-checked=false]>svg]:invisible',
   '[&>span:last-child]:overflow-hidden [&>span:last-child]:whitespace-nowrap [&>span:last-child]:text-ellipsis',

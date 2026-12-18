@@ -85,7 +85,7 @@ const ANSWER_FORK_MENU = cn(
   'z-[200] max-w-[min(360px,calc(100vw_-_24px))] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-auto rounded-[16px] p-1 text-[13px] text-ink',
   GLASS_POPOVER_CLASS,
 );
-const ANSWER_FORK_ITEM = 'cursor-pointer rounded-sm px-2 py-1.5 outline-none [overflow-wrap:anywhere] data-[highlighted]:bg-hover';
+const ANSWER_FORK_ITEM = 'cursor-pointer rounded-[9px] px-2 py-1.5 outline-none [overflow-wrap:anywhere] data-[highlighted]:bg-hover';
 
 function Receipt({ turn, hasText, hasReply, answerBranches }: {
   /** 完整轮次与真用量。 */ turn: Turn;

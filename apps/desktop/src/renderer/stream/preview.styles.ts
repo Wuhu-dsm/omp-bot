@@ -38,7 +38,7 @@ export const PV_PANEL_CLASS = cn(
   'pv-panel flex flex-col flex-1 min-h-0 min-w-0 text-ink overflow-hidden',
   GLASS_CLEAR_INNER_CLASS,
   '[&_.pv-modes_button]:inline-flex [&_.pv-modes_button]:items-center [&_.pv-modes_button]:gap-[5px]',
-  '[&_.pv-modes_button]:px-2 [&_.pv-modes_button]:py-1 [&_.pv-modes_button]:rounded-sm [&_.pv-modes_button:hover]:bg-hover',
+  '[&_.pv-modes_button]:px-2 [&_.pv-modes_button]:py-1 [&_.pv-modes_button]:rounded-[9px] [&_.pv-modes_button:hover]:bg-hover',
   PREVIEW_VARS,
 );
 

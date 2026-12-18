@@ -47,7 +47,7 @@ export const AGENT_EDITOR_FIELD_LABEL = 'grid gap-[5px] font-[550] min-w-0';
 
 const AGENT_EDITOR_CONTROL_BASE = cn(
   'w-full min-w-0 py-[7px] px-[9px] border border-[var(--border-control)] rounded-[8px]',
-  'text-[var(--ink-primary)] bg-[var(--surface-popover)] [font:inherit] font-normal select-text',
+  'text-[var(--ink-primary)] bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] [font:inherit] font-normal select-text',
   'placeholder:text-[var(--ink-muted)] focus-visible:outline-offset-0',
 );
 

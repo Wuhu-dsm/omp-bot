@@ -112,7 +112,7 @@ export function Queue({ chat }: { /** 当前会话的队列状态。 */ chat: Ch
               if (asset.offset === undefined) return <span key={i}>{asset.name}</span>;
               const number = ++imageNumber;
               return <span key={i} className="inline-flex shrink-0 items-center gap-0.5" aria-label={`图片 #${number} ${asset.name}`}>
-                {asset.thumbnail ? <img src={asset.thumbnail} alt="" className="size-4 rounded-sm object-cover" /> : <Image size={14} aria-hidden="true" />}
+                {asset.thumbnail ? <img src={asset.thumbnail} alt="" className="size-4 rounded-[4px] object-cover" /> : <Image size={14} aria-hidden="true" />}
                 #{number}
               </span>;
             }) : <><FileText size={14} aria-hidden="true" /><span>{files}</span></>}</span>}

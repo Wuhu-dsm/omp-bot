@@ -171,7 +171,7 @@ export function AttachmentRail(props: RailProps) {
             data-asset-name={asset.kind === 'paste' ? undefined : asset.name} data-input-image-thumbnail={number}
             data-input-mode={asset.kind === 'paste' ? asset.mode : undefined} onCopy={event => copy(event, asset, anchorIndex)}>
             {asset.kind === 'paste' ? <PasteCard asset={asset} {...props} /> : <FileCard file={asset} open={props.open} image={props.image} number={number} />}
-            {number !== undefined && <span aria-hidden="true" className="pointer-events-none absolute bottom-0.5 left-0.5 rounded-sm bg-popover px-0.5 text-[10px] leading-none text-ink">#{number}</span>}
+            {number !== undefined && <span aria-hidden="true" className="pointer-events-none absolute bottom-0.5 left-0.5 rounded-[4px] bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] px-0.5 text-[10px] leading-none text-ink">#{number}</span>}
             <button className={cn('cp-attach-remove', ATTACH_REMOVE_BTN, asset.kind === 'image' ? ATTACH_REMOVE_REST_IMAGE : ATTACH_REMOVE_REST_DEFAULT)} type="button" data-remove={index}
               aria-label={asset.kind === 'paste' ? '移除折叠文本' : number === undefined ? `移除 ${asset.name}` : `移除图片 #${number} ${asset.name}`}
               onClick={() => props.remove(asset.id, anchorIndex)}><X size={10} strokeWidth={2.25} aria-hidden="true" /></button>

@@ -145,7 +145,7 @@ export const STREAM_STAGE = cn(
   '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:gap-[6px]',
   '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:py-[4px]',
   '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:px-[8px]',
-  '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:rounded-[var(--radius-sm)]',
+  '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:rounded-[9px]',
   '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:text-[var(--stream-secondary)]',
   '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:text-[var(--text-sm)]',
   '[&_button:not(.md-file-link,.desktop-visual-zoom,.image-open,.input-record-image,.computer-disclosure,.computer-stop,.computer-shot,.tool-icon,.turn-diff-toggle,.turn-diff-row,.turn-diff-review-btn,.tool-summary,.tool-file,.desktop-file-result,.stream-thinking,.mixed-title,.stream-toggle,.specialized-toggle)]:leading-[1.5]',
@@ -258,8 +258,8 @@ export const STREAM_MIXED_FLOW = cn(
   '[&_.dk-result-code]:text-[13.5px] [&_.dk-result-code]:leading-[20px] [&_.dk-result-code]:font-mono [&_.dk-result-code]:mt-[6px]',
   '[&_.dk-result-code]:[box-shadow:0_1px_2px_rgb(0_0_0/4%)] [&_.dk-result-code]:max-h-[180px] [&_.dk-result-code]:overflow-auto',
   '[&_.dk-result-code_code]:[font:inherit] [&_.dk-result-code_code]:whitespace-pre-wrap',
-  '[.desktop-chat_&]:dark:[&_.dk-result-code]:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] [.desktop-chat_&]:dark:[&_.dk-result-code]:backdrop-blur-[16px]',
-  '[.desktop-chat_&]:light:[&_.dk-result-code]:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)] [.desktop-chat_&]:light:[&_.dk-result-code]:backdrop-blur-[10px]',
+  '[.desktop-chat_&]:dark:[&_.dk-result-code]:bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)] [.desktop-chat_&]:dark:[&_.dk-result-code]:backdrop-blur-[24px]',
+  '[.desktop-chat_&]:light:[&_.dk-result-code]:bg-[color-mix(in_srgb,#ffffff_32%,transparent)] [.desktop-chat_&]:light:[&_.dk-result-code]:backdrop-blur-[24px]',
   // 问答回执 .dk-receipt.stream-answers
   '[&_.stream-answers]:my-[12px] [&_.stream-answers]:mx-0 [&_.dk-receipt]:text-[15px] [&_.dk-receipt]:leading-[1.55]',
   '[&_.dk-receipt_section]:border [&_.dk-receipt_section]:border-hairline [&_.dk-receipt_section]:rounded-[14px] [&_.dk-receipt_section]:bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] [&_.dk-receipt_section]:overflow-hidden',
@@ -359,7 +359,7 @@ export const USER_EDIT_ACTIONS = cn(
   'user-edit-actions flex items-center gap-[4px] mt-[8px] min-h-[32px]',
   '[&_.user-message-actions]:relative [&_.user-message-actions]:mr-auto [&_.user-message-actions]:opacity-100 [&_.user-message-actions]:pointer-events-auto',
   '[&_.user-message-actions]:flex [&_.user-message-actions]:gap-[4px] [&_.user-message-actions_button]:w-[24px] [&_.user-message-actions_button]:h-[24px] [&_.user-message-actions_button]:p-0',
-  '[&>button]:px-[12px] [&>button[type=submit]]:bg-control [&>button[type=submit]]:text-ink',
+  '[&>button]:px-[12px] [&>button[type=submit]]:bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] [&>button[type=submit]]:text-ink',
   '[&>button[type=submit]:enabled:hover]:bg-control-hover [&>button[type=submit]:enabled:focus-visible]:bg-control-hover',
   '[&>button:disabled]:opacity-[0.55] [&>button:disabled]:cursor-default',
 );

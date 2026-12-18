@@ -15,8 +15,9 @@ export const TURN_DIFF_CARD_CLASS = cn(
   TURN_DIFF_VARS,
   'mt-[12px] mb-[6px] mx-0 min-w-0 overflow-clip',
   'border border-[var(--border-control)] rounded-[var(--radius-lg)]',
-  'bg-[color-mix(in_srgb,var(--surface-chrome)_52%,var(--surface-canvas))]',
-  'dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] dark:backdrop-blur-[16px]',
+  'bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)]',
+  'dark:bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)] dark:backdrop-blur-[24px]',
+  'light:bg-[color-mix(in_srgb,#ffffff_32%,transparent)] light:backdrop-blur-[24px]',
   'text-[var(--ink-primary)] font-sans font-normal text-[length:var(--text-sm)] leading-[1.45] tabular-nums',
   '[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[var(--sa-link,var(--status-active))] [&_button:focus-visible]:-outline-offset-2',
 );
@@ -31,7 +32,7 @@ export const TURN_DIFF_HEAD_CLASS = cn(
 export const TURN_DIFF_TOGGLE_CLASS = cn(
   'turn-diff-toggle group/tdc-toggle',
   'flex flex-[1_1_0] min-w-0 items-center justify-start gap-[8px] min-h-[30px] py-[2px] pr-[4px] pl-0',
-  'border-0 rounded-[var(--radius-sm)] bg-transparent text-inherit [font:inherit] text-start cursor-pointer',
+  'border-0 rounded-[9px] bg-transparent text-inherit [font:inherit] text-start cursor-pointer',
 );
 
 /** 改动卡头部文件数摘要文案。 */
@@ -48,8 +49,8 @@ export const TURN_DIFF_CHEVRON_CLASS = cn(
 export const TURN_DIFF_REVIEW_BTN_CLASS = cn(
   'turn-diff-review-btn',
   'inline-flex flex-none items-center gap-[5px] min-h-[28px] py-0 px-[10px]',
-  'border border-[var(--border-control)] rounded-[var(--radius-sm)]',
-  'bg-[var(--surface-control)] text-[var(--ink-primary)]',
+  'border border-[var(--border-control)] rounded-[9px]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-[var(--ink-primary)]',
   'font-sans font-medium text-[length:var(--text-xs)] leading-none whitespace-nowrap cursor-pointer',
   '[transition:background-color_120ms_ease] motion-reduce:transition-none hover:bg-[var(--surface-control-hover)]',
   '[&>svg]:flex-none [&>svg]:text-[var(--ink-secondary)]',

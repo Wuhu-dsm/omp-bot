@@ -46,7 +46,7 @@ export const INPUT_ACTIONS_LIST_FILE = [
 
 /** 斜杠命令列表滚动区与细滚动条样式。 */
 export const INPUT_ACTIONS_LIST_SLASH = [
-  'overflow-y-auto overscroll-contain py-[6px] px-0 empty:hidden',
+  'overflow-y-auto overscroll-contain py-[6px] px-[6px] empty:hidden',
   '[&::-webkit-scrollbar]:w-[8px]',
   '[&::-webkit-scrollbar-button]:hidden',
   '[&::-webkit-scrollbar-track]:bg-transparent',
@@ -63,7 +63,7 @@ export const INPUT_ACTION_OPTION_FILE = [
 
 /** 斜杠命令单行选项样式。 */
 export const INPUT_ACTION_OPTION_SLASH = [
-  'flex items-center gap-[10px] py-[7px] px-[16px] [min-block-size:35px] cursor-pointer rounded-none',
+  'flex items-center gap-[10px] py-[7px] px-[16px] [min-block-size:35px] cursor-pointer rounded-[9px]',
   'hover:bg-hover aria-selected:bg-selected aria-selected:hover:bg-selected',
   'data-[slash-disabled=true]:opacity-[0.56]',
   '[&>svg]:flex-none [&>svg]:text-[color-mix(in_srgb,var(--ink-primary)_78%,transparent)]',

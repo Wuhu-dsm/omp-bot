@@ -43,7 +43,7 @@ export const SPECIALIZED_WARNING_CLASS = 'specialized-warning flex-none text-[va
 /** 专项改动右侧审阅入口按钮。 */
 export const SPECIALIZED_REVIEW_BTN_CLASS = cn(
   'specialized-review inline-flex flex-none items-center justify-center gap-[2px] py-[3px] px-[5px]',
-  'text-[var(--tool-accent)] border border-transparent rounded-[var(--radius-sm)] whitespace-nowrap text-[length:var(--text-xs)]',
+  'text-[var(--tool-accent)] border border-transparent rounded-[9px] whitespace-nowrap text-[length:var(--text-xs)]',
   'hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]',
   'focus-visible:bg-[var(--surface-hover)] focus-visible:text-[var(--ink-primary)]',
 );
@@ -84,7 +84,7 @@ export const FLAT_CHANGES_META_CLASS = 'flat-changes-meta flex items-center gap-
 /** 平铺多文件改动展开原始记录按钮。 */
 export const FLAT_RAW_TOGGLE_CLASS = cn(
   'flat-raw-toggle inline-flex items-center gap-[2px] h-[22px] py-0 px-[5px]',
-  'text-[var(--ink-muted)] text-[length:var(--text-xs)] leading-none rounded-[var(--radius-sm)]',
+  'text-[var(--ink-muted)] text-[length:var(--text-xs)] leading-none rounded-[9px]',
   'hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]',
   'focus-visible:bg-[var(--surface-hover)] focus-visible:text-[var(--ink-primary)]',
   '[&>.tool-chevron]:[transition:transform_0.14s_ease] aria-[expanded=true]:[&>.tool-chevron]:rotate-90',

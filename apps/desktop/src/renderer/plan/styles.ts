@@ -34,7 +34,7 @@ export const PL_BADGE_CLASS = cn(
 export const PL_TABS_CLASS = 'pl-tabs inline-flex items-center gap-[2px] ms-[4px] flex-none';
 
 /** 预览/源码标签按钮基础样式。 */
-export const PL_TAB_BTN_BASE = 'min-h-[26px] px-[8px] rounded-sm text-[length:var(--text-xs)] font-[550] whitespace-nowrap';
+export const PL_TAB_BTN_BASE = 'min-h-[26px] px-[8px] rounded-[9px] text-[length:var(--text-xs)] font-[550] whitespace-nowrap';
 
 /** 未选中的视图标签按钮态。 */
 export const PL_TAB_BTN_IDLE = 'text-ink-secondary hover:bg-hover hover:text-ink';
@@ -43,7 +43,7 @@ export const PL_TAB_BTN_IDLE = 'text-ink-secondary hover:bg-hover hover:text-ink
 export const PL_TAB_BTN_ACTIVE = 'bg-selected text-ink';
 
 /** 顶栏图标按钮（放大/还原/收起）。 */
-export const PL_ICON_BTN_CLASS = 'pl-icon w-[28px] h-[28px] p-0 flex-none grid place-items-center rounded-sm text-ink-secondary hover:bg-hover hover:text-ink';
+export const PL_ICON_BTN_CLASS = 'pl-icon w-[28px] h-[28px] p-0 flex-none grid place-items-center rounded-[8px] text-ink-secondary hover:bg-hover hover:text-ink';
 
 /** 30px 路径与目录副栏。 */
 export const PL_SUBBAR_CLASS = 'pl-subbar flex items-center gap-[8px] flex-none min-h-[30px] pr-[10px] pl-[16px] border-b border-hairline';
@@ -62,7 +62,7 @@ export const PL_SYNC_OK_CLASS = 'pl-sync is-ok flex-none text-[11px] text-status
 
 /** 副栏目录触发按钮。 */
 export const PL_SUBBAR_BTN_CLASS = cn(
-  'pl-subbar-btn ms-auto flex-none inline-flex items-center gap-[4px] min-h-[22px] px-[7px] rounded-sm',
+  'pl-subbar-btn ms-auto flex-none inline-flex items-center gap-[4px] min-h-[22px] px-[7px] rounded-[9px]',
   'text-[11.5px] text-ink-secondary whitespace-nowrap',
   'hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink',
 );
@@ -122,7 +122,7 @@ export const PL_TIER_LABEL_CLASS = 'pl-tier-label flex-none text-[length:var(--t
 
 /** 内联执行模型下拉触发按钮。 */
 export const PL_INLINE_SELECT_CLASS = cn(
-  'pl-inline-select inline-flex items-center gap-[5px] min-h-[26px] px-[8px] rounded-sm',
+  'pl-inline-select inline-flex items-center gap-[5px] min-h-[26px] px-[8px] rounded-[8px]',
   'text-[length:var(--text-xs)] font-[550] text-ink max-w-[240px]',
   'hover:bg-hover aria-expanded:bg-hover',
   '[&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap',
@@ -130,7 +130,7 @@ export const PL_INLINE_SELECT_CLASS = cn(
 
 /** 弱化另存动作按钮。 */
 export const PL_GHOST_ACTION_CLASS = cn(
-  'pl-ghost-action inline-flex items-center gap-[5px] min-h-[26px] px-[8px] rounded-sm',
+  'pl-ghost-action inline-flex items-center gap-[5px] min-h-[26px] px-[8px] rounded-[9px]',
   'text-[length:var(--text-xs)] text-ink-secondary flex-none whitespace-nowrap hover:bg-hover hover:text-ink',
 );
 
@@ -139,7 +139,7 @@ export const PL_FOOTER_ACTIONS_CLASS = 'pl-footer-actions flex items-center just
 
 /** 轻量纯文本按钮（如取消）。 */
 export const PL_BTN_TEXT_CLASS = cn(
-  'pl-btn-text min-h-[28px] px-[8px] rounded-sm text-[length:var(--text-xs)] text-ink-secondary',
+  'pl-btn-text min-h-[28px] px-[8px] rounded-[9px] text-[length:var(--text-xs)] text-ink-secondary',
   'flex-none whitespace-nowrap hover:bg-hover hover:text-ink',
 );
 
@@ -185,7 +185,7 @@ export const PL_STRATEGY_MENU_CLASS = cn(PL_FLOAT_MENU_BASE, 'pl-strategy-menu w
 
 /** 浮层菜单选项行基础样式。 */
 export const PL_MENU_ITEM_CLASS = cn(
-  'pl-menu-item flex flex-col items-start gap-[2px] w-full py-[7px] px-[10px] rounded-sm text-start',
+  'pl-menu-item flex flex-col items-start gap-[2px] w-full py-[7px] px-[10px] rounded-[9px] text-start',
   'enabled:hover:bg-hover data-[selected=true]:bg-selected data-[selected=true]:enabled:hover:bg-selected',
   'disabled:opacity-45 disabled:cursor-not-allowed [&_small]:text-[11.5px] [&_small]:text-ink-secondary',
 );
@@ -225,7 +225,7 @@ export const PL_STREAM_BTN_CLASS = cn(
 
 /** 会话概览内计划入口行。 */
 export const PL_SUMMARY_CLASS = cn(
-  'pl-summary flex items-center gap-[8px] w-full min-w-0 min-h-[34px] py-[4px] px-[8px] rounded-sm',
+  'pl-summary flex items-center gap-[8px] w-full min-w-0 min-h-[34px] py-[4px] px-[8px] rounded-[9px]',
   'text-ink [font:inherit] text-start hover:bg-hover [&>svg]:flex-none [&>svg]:text-status-active',
   '[&_small]:text-ink-secondary [&_small]:text-[length:var(--text-xs)] [&_small]:whitespace-nowrap',
 );

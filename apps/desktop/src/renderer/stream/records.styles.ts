@@ -52,7 +52,7 @@ export const SENT_ASSETS = cn(
 
 /** 已发送图片缩略图外框。 */
 export const INPUT_THUMB_WRAP =
-  'input-record-thumb-wrap flex-none w-[44px] h-[44px] rounded-[8px] overflow-hidden bg-control border border-hairline';
+  'input-record-thumb-wrap flex-none w-[44px] h-[44px] rounded-[8px] overflow-hidden bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] border border-hairline';
 
 /** 已发送图片缩略图本身。 */
 export const INPUT_THUMB_IMG = 'input-record-thumb block w-full h-full object-cover';
@@ -88,7 +88,7 @@ export const INPUT_DIALOG_ACTIONS = 'input-record-dialog-actions flex items-cent
 
 /** 已发送图片预览弹层图标按钮。 */
 export const INPUT_DIALOG_BTN = cn(
-  'input-record-dialog-btn inline-grid place-items-center w-[30px] h-[30px] rounded-[var(--radius-sm)] text-ink-secondary',
+  'input-record-dialog-btn inline-grid place-items-center w-[30px] h-[30px] rounded-[9px] text-ink-secondary',
   'transition-[background-color,color] duration-[120ms] ease-out motion-reduce:transition-none',
   'hover:bg-control-hover hover:text-ink focus-visible:bg-control-hover focus-visible:text-ink',
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:-outline-offset-2',
@@ -171,7 +171,7 @@ export const COMPUTER_HEAD = cn(
   '[&_.computer-disclosure]:flex [&_.computer-disclosure]:items-center [&_.computer-disclosure]:gap-[6px]',
   '[&_.computer-disclosure]:text-inherit [&_.computer-disclosure]:bg-transparent [&_.computer-disclosure]:border-0',
   '[&_.computer-disclosure]:py-[3px] [&_.computer-disclosure]:px-[5px] [&_.computer-disclosure]:[font:inherit]',
-  '[&_.computer-disclosure]:cursor-pointer [&_.computer-disclosure]:rounded-[var(--radius-sm)]',
+  '[&_.computer-disclosure]:cursor-pointer [&_.computer-disclosure]:rounded-[9px]',
   '[&_.computer-disclosure:hover]:text-ink [&_.computer-disclosure:hover]:bg-[color-mix(in_srgb,currentColor_8%,transparent)]',
   '[&_.computer-disclosure[aria-expanded=true]>svg:last-child]:rotate-90',
 );
@@ -185,7 +185,7 @@ export const COMPUTER_COUNT = 'computer-count text-ink-muted';
 /** 电脑操作停止按钮。 */
 export const COMPUTER_STOP = cn(
   'computer-stop flex items-center gap-[6px] text-[var(--tool-bad,var(--status-error))] bg-transparent border-0',
-  'py-[3px] px-[5px] [font:inherit] cursor-pointer rounded-[var(--radius-sm)]',
+  'py-[3px] px-[5px] [font:inherit] cursor-pointer rounded-[9px]',
   'hover:text-ink hover:bg-[color-mix(in_srgb,currentColor_8%,transparent)]',
 );
 
@@ -219,7 +219,7 @@ export const COMPUTER_PICTURE = 'computer-picture min-w-0';
 /** 电脑截图缩略图预览按钮。 */
 export const COMPUTER_SHOT = cn(
   'computer-shot relative block p-0 cursor-zoom-in text-white',
-  'border border-[color-mix(in_srgb,var(--stream-secondary)_26%,transparent)] rounded-[var(--radius-sm)] overflow-hidden',
+  'border border-[color-mix(in_srgb,var(--stream-secondary)_26%,transparent)] rounded-[9px] overflow-hidden',
   'bg-[color-mix(in_srgb,var(--stream-secondary)_10%,transparent)] w-[min(6.5rem,100%)] h-[3.5rem]',
   '[&_img]:block [&_img]:w-full [&_img]:h-full [&_img]:object-contain',
   '[&_svg]:absolute [&_svg]:right-[2px] [&_svg]:bottom-[2px] [&_svg]:bg-[#0009] [&_svg]:p-[2px] [&_svg]:rounded-[3px]',

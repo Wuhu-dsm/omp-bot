@@ -21,7 +21,7 @@ export function PositionedText({ text, offsets, queue }: {
     start = end;
     const number = i + 1;
     return <Fragment key={i}>{part && <MagicText text={part} />}<span
-      className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-sm bg-selected px-0.5 align-baseline text-ink"
+      className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-[6px] bg-selected px-0.5 align-baseline text-ink"
       data-queue-image-anchor={queue ? number : undefined} data-sent-image-anchor={queue ? undefined : number}
       aria-label={`图片 #${number}`}><Image size={12} aria-hidden="true" />#{number}</span></Fragment>;
   });

@@ -63,7 +63,7 @@ export const cpOptionNoteClass = 'cp-option-note text-ink-secondary text-xs lead
 
 /** 复位思考等级与返回模型首页的 28x28 图标按钮。 */
 export const cpMiniIconBtnClass = [
-  'flex items-center justify-center w-[28px] min-h-[28px] flex-none p-0 rounded-sm text-ink-secondary',
+  'flex items-center justify-center w-[28px] min-h-[28px] flex-none p-0 rounded-[8px] text-ink-secondary',
   'transition-[color,background-color] duration-[100ms]',
   'hover:text-ink hover:bg-hover focus-visible:bg-hover',
   'focus-visible:outline-1 focus-visible:outline-border-control focus-visible:-outline-offset-1',
@@ -133,7 +133,7 @@ export const cpStopsClass = 'cp-stops flex items-center justify-between mt-[6px]
 
 /** 档位快捷点选按钮。 */
 export const cpStopBtnClass = [
-  'flex items-center justify-center min-h-[26px] w-[var(--stop-size)] p-0 rounded-sm text-[var(--cp-muted)] text-sm',
+  'flex items-center justify-center min-h-[26px] w-[var(--stop-size)] p-0 rounded-[8px] text-[var(--cp-muted)] text-sm',
   'transition-[color,background-color] duration-[100ms]',
   'hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:outline-1 focus-visible:outline-border-control focus-visible:-outline-offset-1',
   'aria-pressed:text-[var(--level-ink)] aria-pressed:font-medium',

@@ -36,14 +36,14 @@ export const SIDEBAR_SEC_HEAD_CLASS = 'sidebar-sec-head flex items-center justif
 
 /** 侧栏添加项目图标按钮。 */
 export const SIDEBAR_SEC_ACTION_CLASS = cn(
-  'sidebar-sec-action grid place-items-center w-6 h-6 mt-[5px] rounded-sm text-ink-muted',
+  'sidebar-sec-action grid place-items-center w-6 h-6 mt-[5px] rounded-[8px] text-ink-muted',
   '[transition:background-color_0.12s,color_0.12s] hover:bg-hover hover:text-ink',
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:-outline-offset-2',
 );
 
 /** 项目分组头外框（悬停项目名或菜单展开时绘制整行底色）。 */
 export const SIDEBAR_GROUP_HEAD_CLASS = cn(
-  'sidebar-group-head flex items-center gap-[2px] pr-1 rounded-sm',
+  'sidebar-group-head flex items-center gap-[2px] pr-1 rounded-[10px]',
   'has-[.m2-proj-head:hover]:bg-hover',
   '[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-prism-violet [&_button:focus-visible]:-outline-offset-2',
 );
@@ -56,7 +56,7 @@ export const SIDEBAR_GROUP_HEAD_IDLE_HIDE_CLASS = cn(
 
 /** 项目目录标题按钮。 */
 export const PROJ_HEAD_CLASS = cn(
-  'm2-proj-head min-w-0 flex-1 w-full h-[30px] flex items-center gap-2 px-[10px] rounded-sm',
+  'm2-proj-head min-w-0 flex-1 w-full h-[30px] flex items-center gap-2 px-[10px] rounded-[10px]',
   'text-ink-secondary text-[length:var(--text-sm)] font-medium [transition:background_0.12s,color_0.12s]',
   'hover:bg-transparent hover:text-ink [&_svg]:text-ink-muted [&_svg]:shrink-0',
   '[&_span]:whitespace-nowrap [&_span]:overflow-hidden [&_span]:text-ellipsis',
@@ -76,7 +76,7 @@ export const SIDEBAR_CONVERSATIONS_CLASS = 'sidebar-conversations mt-[10px] [&_.
 
 /** 无项目临时会话折叠按钮。 */
 export const SIDEBAR_CONVERSATIONS_LABEL_CLASS = cn(
-  'm2-sec-label flex flex-1 items-center gap-[6px] h-[30px] px-[10px] py-0 rounded-sm',
+  'm2-sec-label flex flex-1 items-center gap-[6px] h-[30px] px-[10px] py-0 rounded-[10px]',
   'text-[length:var(--text-sm)] font-medium text-ink-muted tracking-[0.02em] hover:bg-hover hover:text-ink',
 );
 

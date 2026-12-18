@@ -54,7 +54,7 @@ export const wtCheckboxClass = [
 ].join(' ');
 
 /** 已有工作树单行包装容器，悬停或获焦时显露清理键。 */
-export const wtRowClass = 'worktree-row group/wt-row relative rounded-sm hover:bg-hover focus-within:bg-hover';
+export const wtRowClass = 'worktree-row group/wt-row relative rounded-[9px] hover:bg-hover focus-within:bg-hover';
 
 /** 打开已有工作树主按钮，存在清理键时右侧预留 42px。 */
 export const wtOpenBtnClass = `${cpMenuButtonClass} worktree-open enabled:focus-visible:outline-prism-violet group-has-[.worktree-clean]/wt-row:pe-[42px]`;
@@ -65,7 +65,7 @@ export const wtOpenPathClass = 'block text-sm text-[var(--cp-muted)] overflow-hi
 /** 受管工作树行尾清理按钮（精准指针设备默认隐藏，悬停/聚焦显露）。 */
 export const wtCleanBtnClass = [
   'worktree-clean absolute top-1/2 right-[6px] -translate-y-1/2 grid place-items-center',
-  'w-[30px] min-h-[30px] p-0 rounded-sm text-ink-secondary',
+  'w-[30px] min-h-[30px] p-0 rounded-[8px] text-ink-secondary',
   'transition-[opacity,background-color,color] duration-[120ms]',
   'hover:text-status-error hover:bg-control focus-visible:text-status-error focus-visible:bg-control',
   'focus-visible:outline-1 focus-visible:outline-prism-violet focus-visible:-outline-offset-1',
@@ -82,7 +82,7 @@ export const wtRemoveHeadingClass = 'worktree-remove-heading flex gap-[10px] ite
 
 /** 清理确认 34x34 警示图标底块。 */
 export const wtRemoveMarkClass =
-  'worktree-remove-mark grid flex-none place-items-center w-[34px] h-[34px] text-status-error bg-[color-mix(in_srgb,var(--status-error)_11%,var(--surface-popover))] rounded-sm';
+  'worktree-remove-mark grid flex-none place-items-center w-[34px] h-[34px] text-status-error bg-[color-mix(in_srgb,var(--status-error)_11%,var(--surface-popover))] rounded-[8px]';
 
 /** 清理确认标题。 */
 export const wtRemoveTitleClass = 'm-0 [font-size:var(--cp-font)] font-semibold';
@@ -93,7 +93,7 @@ export const wtRemoveDescClass = 'm-0 text-ink-secondary text-sm';
 /** 清理目标分支与目录键值列表（子元素样式托管于父级以保持 `<dd>` 纯净标签）。 */
 export const wtRemoveTargetClass = [
   'worktree-remove-target grid grid-cols-[max-content_minmax(0,1fr)] gap-y-[4px] gap-x-[10px]',
-  'my-[12px] py-[8px] px-[10px] border border-hairline rounded-sm bg-chrome text-sm',
+  'my-[12px] py-[8px] px-[10px] border border-hairline rounded-[10px] bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)] text-sm',
   '[&_dt]:text-ink-secondary [&_dd]:m-0 [&_dd]:font-mono [&_dd]:[overflow-wrap:anywhere]',
 ].join(' ');
 
@@ -103,14 +103,14 @@ export const wtRemoveActionsClass =
 
 /** 取消清理按钮。 */
 export const wtRemoveCancelBtnClass = [
-  'flex items-center justify-center gap-[9px] w-auto min-h-[32px] py-[6px] px-[10px] rounded-sm',
-  'border border-border-control text-ink bg-control transition-[color,background-color] duration-[100ms]',
+  'flex items-center justify-center gap-[9px] w-auto min-h-[32px] py-[6px] px-[10px] rounded-[9px]',
+  'border border-border-control text-ink bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] transition-[color,background-color] duration-[100ms]',
   'enabled:hover:bg-control-hover enabled:focus-visible:outline-1 enabled:focus-visible:outline-prism-violet enabled:focus-visible:-outline-offset-1',
 ].join(' ');
 
 /** 确认清理危险操作按钮。 */
 export const wtRemoveConfirmBtnClass = [
-  'flex items-center justify-center gap-[9px] w-auto min-h-[32px] py-[6px] px-[10px] rounded-sm',
+  'flex items-center justify-center gap-[9px] w-auto min-h-[32px] py-[6px] px-[10px] rounded-[9px]',
   'border border-[color-mix(in_srgb,var(--status-error)_38%,var(--border-control))]',
   'text-status-error bg-[color-mix(in_srgb,var(--status-error)_9%,var(--surface-popover))]',
   'transition-[color,background-color] duration-[100ms]',

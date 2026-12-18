@@ -82,8 +82,8 @@ export const SIDEBAR_RESIZE_CLASS = cn(
   'data-[measure]:after:content-[attr(data-measure)] data-[measure]:after:absolute data-[measure]:after:top-3 data-[measure]:after:left-[14px]',
   'data-[measure]:after:py-1 data-[measure]:after:px-[9px] data-[measure]:after:whitespace-nowrap data-[measure]:after:pointer-events-none',
   'data-[measure]:after:text-[length:var(--text-xs)] data-[measure]:after:tabular-nums data-[measure]:after:text-ink',
-  'data-[measure]:after:bg-popover data-[measure]:after:border data-[measure]:after:border-border-popover',
-  'data-[measure]:after:rounded-sm data-[measure]:after:shadow-ui-popover',
+  'data-[measure]:after:bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] data-[measure]:after:border data-[measure]:after:border-border-popover',
+  'data-[measure]:after:rounded-[8px] data-[measure]:after:shadow-ui-popover',
 );
 
 /** 顶栏基础样式。 */
@@ -101,7 +101,7 @@ export const TITLEBAR_EXPANDED_CLASS = '[@media(width>850px)]:grid-cols-[var(--s
 export const TITLEBAR_LEFT_CLASS = 'm2-titlebar-left flex items-center gap-[6px] px-3 h-full max-[540px]:px-[5px] max-[540px]:gap-[2px]';
 
 /** 顶栏品牌首页按钮。 */
-export const TITLEBAR_BRAND_BTN_CLASS = 'm2-tb-brand inline-flex items-center justify-center w-7 h-7 rounded-xs mr-1 hover:bg-hover';
+export const TITLEBAR_BRAND_BTN_CLASS = 'm2-tb-brand inline-flex items-center justify-center w-7 h-7 rounded-[8px] mr-1 hover:bg-hover';
 
 /** 顶栏品牌 π 图标容器。 */
 export const PI_LOGO_WRAP_CLASS = 'pi-logo-wrap relative inline-flex items-center justify-center w-6 h-6 overflow-hidden rounded-[6px]';
@@ -177,7 +177,7 @@ export const STATUSBAR_CLASS = cn(
   GLASS_CHROME_CLASS,
   'text-[length:var(--text-2xs)] text-ink-muted select-none z-30',
   '[&_:where(.m2-sb-item)]:inline-flex [&_:where(.m2-sb-item)]:items-center [&_:where(.m2-sb-item)]:gap-[6px]',
-  '[&_:where(.m2-sb-item)]:h-5 [&_:where(.m2-sb-item)]:px-[6px] [&_:where(.m2-sb-item)]:rounded-xs',
+  '[&_:where(.m2-sb-item)]:h-5 [&_:where(.m2-sb-item)]:px-[6px] [&_:where(.m2-sb-item)]:rounded-[6px]',
   '[&_:where(.m2-sb-item)]:text-ink-secondary [&_:where(.m2-sb-item)]:text-[11.5px] [&_:where(.m2-sb-item)]:[transition:background_0.12s,color_0.12s]',
   '[&_:where(.m2-sb-item:not(.static)):hover]:bg-hover [&_:where(.m2-sb-item:not(.static)):hover]:text-ink',
   '[&_:where(.m2-sb-item_.mono)]:font-sans',
@@ -259,4 +259,4 @@ export const CONFIRM_DANGER_BTN_CLASS = cn(
 );
 
 /** 弹窗右上角关闭按钮。 */
-export const DIALOG_CLOSE_BTN_CLASS = 'desktop-copy-close absolute top-[10px] right-[10px] p-[5px] rounded-sm hover:bg-hover';
+export const DIALOG_CLOSE_BTN_CLASS = 'desktop-copy-close absolute top-[10px] right-[10px] p-[5px] rounded-[8px] hover:bg-hover';

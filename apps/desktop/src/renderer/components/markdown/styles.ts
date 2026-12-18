@@ -34,10 +34,10 @@ export const MD_PROSE = cn(
   // 表格排版
   '[&_table]:border-collapse [&_table]:w-full [&_table]:text-[var(--text-md)]',
   '[&_:is(th,td)]:py-[6px] [&_:is(th,td)]:px-[12px] [&_:is(th,td)]:text-left [&_:is(th,td)]:border [&_:is(th,td)]:border-[var(--border-control)]',
-  '[&_th]:bg-chrome',
+  '[&_th]:bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)]',
   // 行内代码与公式回退/辅助节点
   '[&_code]:[font-family:var(--stream-mono,var(--font-mono))]',
-  '[&_:not(pre)>code]:py-[2px] [&_:not(pre)>code]:px-[5px] [&_:not(pre)>code]:rounded-[var(--radius-xs)] [&_:not(pre)>code]:bg-control [&_:not(pre)>code]:text-[0.9em]',
+  '[&_:not(pre)>code]:py-[2px] [&_:not(pre)>code]:px-[5px] [&_:not(pre)>code]:rounded-[6px] [&_:not(pre)>code]:bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] [&_:not(pre)>code]:text-[0.9em]',
   '[&_.desktop-math-source]:whitespace-pre-wrap [&_.desktop-math-source]:[overflow-wrap:anywhere] [&_.desktop-math-source]:font-mono',
   '[&_.katex-mathml]:select-none',
   // 流式末尾光标（完整静态字面量，供 Tailwind v4 静态扫描提取）
@@ -57,13 +57,13 @@ export const MD_TABLE = cn(
   'stream-table overflow-x-auto [&:not(:has(tr:not([hidden])))]:hidden',
   '[&_th]:max-w-[36ch] [&_th]:[overflow-wrap:anywhere] [&_td]:max-w-[36ch] [&_td]:[overflow-wrap:anywhere]',
   '[.desktop-stream_&]:[text-shadow:none]',
-  '[.desktop-chat_&]:dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] [.desktop-chat_&]:dark:backdrop-blur-[16px]',
-  '[.desktop-chat_&]:light:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)] [.desktop-chat_&]:light:backdrop-blur-[10px]',
+  '[.desktop-chat_&]:dark:bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)] [.desktop-chat_&]:dark:backdrop-blur-[24px]',
+  '[.desktop-chat_&]:light:bg-[color-mix(in_srgb,#ffffff_32%,transparent)] [.desktop-chat_&]:light:backdrop-blur-[24px]',
 );
 
 /** 代码围栏外框，含 pre 排版与 hljs 语法兼容回退色。 */
 export const MD_SNIPPET = cn(
-  'stream-snippet my-[16px] overflow-hidden border border-border-control rounded-[var(--radius-lg)] bg-chrome',
+  'stream-snippet my-[16px] overflow-hidden border border-border-control rounded-[13px] bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)]',
   '[.desktop-stream_&]:[text-shadow:none]',
   '[&_pre]:pt-[13px] [&_pre]:px-[16px] [&_pre]:pb-[15px] [&_pre]:overflow-x-auto [&_pre]:whitespace-pre',
   '[&_pre]:font-normal [&_pre]:text-[13.5px] [&_pre]:leading-[1.62] [&_pre]:[font-family:var(--stream-mono,var(--font-mono))]',
@@ -94,7 +94,7 @@ export const MD_IMAGE_ALT = 'desktop-md-image text-ink-secondary';
 /** 本地文件路径内联跳转按钮。 */
 export const MD_FILE_LINK = cn(
   'md-file-link inline-flex items-center max-w-full gap-[4px] py-0 px-[2px]',
-  'text-[var(--syntax-call)] [font:inherit] font-medium align-bottom rounded-[var(--radius-xs)] cursor-pointer select-text',
+  'text-[var(--syntax-call)] [font:inherit] font-medium align-bottom rounded-[6px] cursor-pointer select-text',
   '[&_svg]:flex-none [&_span]:overflow-hidden [&_span]:whitespace-nowrap [&_span]:text-ellipsis',
   'hover:bg-[color-mix(in_srgb,var(--syntax-call)_11%,transparent)]',
   'focus-visible:bg-[color-mix(in_srgb,var(--syntax-call)_11%,transparent)]',
@@ -121,12 +121,12 @@ export const COPY_DIALOG = cn(
   '[&_h2]:m-0 [&_h2]:text-[var(--text-md)] [&_h2]:font-semibold',
   '[&_p]:my-[8px] [&_p]:mx-0 [&_p]:text-ink-secondary [&_p]:text-[var(--text-sm)]',
   '[&_textarea]:block [&_textarea]:w-full [&_textarea]:min-h-[132px] [&_textarea]:p-[8px] [&_textarea]:resize-y',
-  '[&_textarea]:border [&_textarea]:border-border-control [&_textarea]:rounded-[var(--radius-sm)]',
+  '[&_textarea]:border [&_textarea]:border-border-control [&_textarea]:rounded-[8px]',
   '[&_textarea]:bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)] [&_textarea]:text-[var(--text-sm)] [&_textarea]:leading-[1.55] [&_textarea]:font-mono',
 );
 
 /** 手动复制弹层关闭按钮。 */
-export const COPY_CLOSE = 'desktop-copy-close absolute top-[10px] right-[10px] p-[5px] rounded-[var(--radius-sm)] hover:bg-hover';
+export const COPY_CLOSE = 'desktop-copy-close absolute top-[10px] right-[10px] p-[5px] rounded-[9px] hover:bg-hover';
 
 /** 行内与块级公式容器基础样式。 */
 export const MATH_INLINE = cn(
@@ -152,7 +152,7 @@ export const MATH_SCROLL = cn(
 /** 公式与图表操作图标按钮（放大、复制源码）。 */
 export const VISUAL_ZOOM_BTN = cn(
   'desktop-visual-zoom inline-grid place-items-center flex-none w-[28px] h-[28px]',
-  'text-ink-secondary rounded-[var(--radius-sm)]',
+  'text-ink-secondary rounded-[9px]',
   'transition-[color,background-color,opacity] duration-[120ms] ease-out motion-reduce:transition-none',
   'hover:text-ink hover:bg-control-hover focus-visible:text-ink focus-visible:bg-control-hover',
 );
@@ -160,14 +160,14 @@ export const VISUAL_ZOOM_BTN = cn(
 /** 视觉放大弹层关闭按钮。 */
 export const VISUAL_CLOSE_BTN = cn(
   'desktop-visual-close inline-grid place-items-center flex-none w-[30px] h-[30px]',
-  'text-ink-secondary rounded-[var(--radius-sm)]',
+  'text-ink-secondary rounded-[9px]',
   'transition-[color,background-color,opacity] duration-[120ms] ease-out motion-reduce:transition-none',
   'hover:text-ink hover:bg-control-hover focus-visible:text-ink focus-visible:bg-control-hover',
 );
 
 /** Mermaid 图表外框与标题栏。 */
 export const DIAGRAM_FIGURE = cn(
-  'desktop-diagram min-w-0 mx-0 border border-border-control rounded-[var(--radius-lg)] bg-chrome',
+  'desktop-diagram min-w-0 mx-0 border border-border-control rounded-[13px] bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)]',
   '[&_figcaption]:flex [&_figcaption]:items-center [&_figcaption]:justify-between [&_figcaption]:gap-[8px]',
   '[&_figcaption]:pt-[5px] [&_figcaption]:pr-[6px] [&_figcaption]:pb-[5px] [&_figcaption]:pl-[12px]',
   '[&_figcaption]:border-b [&_figcaption]:border-hairline [&_figcaption]:text-ink-secondary [&_figcaption]:text-[var(--text-xs)] [&_figcaption]:font-medium',

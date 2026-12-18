@@ -3,7 +3,7 @@ import { cn } from '../lib/cn';
 
 /** 概览顶部审阅入口按钮。 */
 export const RV_SUMMARY_CLASS = cn(
-  'rv-summary flex items-center gap-[8px] w-full min-w-0 min-h-[34px] py-[4px] px-[8px] rounded-sm',
+  'rv-summary flex items-center gap-[8px] w-full min-w-0 min-h-[34px] py-[4px] px-[8px] rounded-[9px]',
   'text-ink [font:inherit] text-start hover:bg-hover [&>svg]:flex-none [&>svg]:text-ink-secondary',
   'focus-visible:outline-2 focus-visible:outline-[var(--sa-link,var(--status-active))] focus-visible:-outline-offset-2',
   'motion-safe:[transition:background-color_120ms_ease]',
@@ -51,7 +51,7 @@ export const RV_HEADER_TITLE_CLASS = 'flex-1 m-0 text-[length:var(--text-md)] fo
 
 /** 抽屉内 28px 图标按钮（放大、收起、刷新、跨文件翻页）。 */
 export const RV_ICON_BTN_CLASS = cn(
-  'rv-icon inline-flex items-center justify-center gap-[5px] border-0 rounded-sm select-none',
+  'rv-icon inline-flex items-center justify-center gap-[5px] border-0 rounded-[8px] select-none',
   'w-[28px] h-[28px] p-0 flex-none text-[var(--stream-secondary,var(--ink-secondary))]',
   'hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink',
   'aria-pressed:bg-selected aria-pressed:hover:bg-selected',
@@ -86,7 +86,7 @@ export const RV_MODES_CLASS = cn(
 /** 审阅范围切换按钮基础样式。 */
 export const RV_MODE_BTN_BASE = cn(
   'inline-flex items-center justify-center gap-[5px] border-0 select-none flex-none min-h-[26px]',
-  'py-[3px] px-[10px] rounded-sm text-[length:var(--text-xs)] font-[550] whitespace-nowrap',
+  'py-[3px] px-[10px] rounded-[9px] text-[length:var(--text-xs)] font-[550] whitespace-nowrap',
   'disabled:opacity-[0.42] disabled:cursor-not-allowed',
 );
 
@@ -143,7 +143,7 @@ export const RV_FILES_LIST_CLASS = cn(
 
 /** 文件清单单行按钮。 */
 export const RV_FILE_BTN_CLASS = cn(
-  'flex items-center justify-start gap-[8px] w-full min-h-[34px] py-[4px] pr-[8px] pl-[10px] border-0 rounded-sm',
+  'flex items-center justify-start gap-[8px] w-full min-h-[34px] py-[4px] pr-[8px] pl-[10px] border-0 rounded-[9px]',
   'text-start text-ink select-none hover:bg-hover',
   'aria-[current=true]:bg-selected aria-[current=true]:hover:bg-selected',
   'aria-[current=true]:shadow-[inset_2px_0_var(--sa-link,var(--status-active))]',
@@ -180,7 +180,7 @@ export const RV_VERSIONS_CLASS = cn(
 
 /** 历史快照段切换按钮。 */
 export const RV_VERSION_BTN_CLASS = cn(
-  'inline-flex items-center justify-center gap-[5px] border-0 py-[4px] px-[8px] rounded-sm select-none',
+  'inline-flex items-center justify-center gap-[5px] border-0 py-[4px] px-[8px] rounded-[9px] select-none',
   'flex-none min-h-[27px] whitespace-nowrap text-[length:var(--text-xs)] text-[var(--stream-secondary,var(--ink-secondary))]',
   'hover:bg-hover hover:text-ink aria-pressed:text-ink aria-pressed:bg-selected aria-pressed:hover:bg-selected',
   'motion-safe:[transition:background-color_120ms_ease]',

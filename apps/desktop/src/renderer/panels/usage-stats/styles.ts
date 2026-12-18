@@ -60,19 +60,19 @@ export const US_CONTROLS = 'us-controls flex items-center gap-[8px] flex-wrap';
 
 /** 分段切换条容器。 */
 export const US_SEG =
-  'us-seg inline-flex p-[3px] rounded-[10px] bg-[var(--surface-control)] border border-[var(--border-hairline)] gap-[2px]';
+  'us-seg inline-flex p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] border border-[var(--border-hairline)] gap-[2px]';
 
 /** 分段切换条按钮。 */
 export const US_SEG_BTN = cn(
   'h-[26px] py-0 px-[10px] rounded-[7px] text-[length:var(--text-xs)] text-[var(--ink-secondary)] whitespace-nowrap',
   'hover:text-[var(--ink-primary)]',
-  'aria-pressed:bg-[var(--surface-popover)] aria-pressed:text-[var(--ink-primary)] aria-pressed:font-medium aria-pressed:shadow-[var(--shadow-control)]',
+  'aria-pressed:bg-[color-mix(in_srgb,var(--surface-popover)_42%,transparent)] aria-pressed:text-[var(--ink-primary)] aria-pressed:font-medium aria-pressed:shadow-[var(--shadow-control)]',
 );
 
 /** 通用次级操作按钮。 */
 export const US_BTN = cn(
-  'us-btn h-[32px] py-0 px-[11px] rounded-[var(--radius-sm)] border border-[var(--border-control)]',
-  'bg-[var(--surface-control)] text-[var(--ink-primary)] text-[length:var(--text-xs)]',
+  'us-btn h-[32px] py-0 px-[11px] rounded-[9px] border border-[var(--border-control)]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-[var(--ink-primary)] text-[length:var(--text-xs)]',
   'inline-flex items-center gap-[6px] enabled:hover:bg-[var(--surface-control-hover)] disabled:opacity-[0.55] disabled:cursor-wait',
 );
 

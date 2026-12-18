@@ -29,8 +29,8 @@ export const RD_RESIZE_CLASS = cn(
   'data-[measure]:after:content-[attr(data-measure)] data-[measure]:after:absolute data-[measure]:after:top-3 data-[measure]:after:right-[14px]',
   'data-[measure]:after:py-1 data-[measure]:after:px-[9px] data-[measure]:after:whitespace-nowrap data-[measure]:after:pointer-events-none',
   'data-[measure]:after:text-[length:var(--text-xs)] data-[measure]:after:tabular-nums data-[measure]:after:text-ink',
-  'data-[measure]:after:bg-popover data-[measure]:after:border data-[measure]:after:border-border-popover',
-  'data-[measure]:after:rounded-sm data-[measure]:after:shadow-ui-popover',
+  'data-[measure]:after:bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] data-[measure]:after:border data-[measure]:after:border-border-popover',
+  'data-[measure]:after:rounded-[8px] data-[measure]:after:shadow-ui-popover',
 );
 
 /** 抽屉顶部统一标签栏。 */

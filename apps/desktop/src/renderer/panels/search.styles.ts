@@ -47,7 +47,7 @@ export const SEARCH_CLEAR_CLASS = cn(
 
 /** 项目筛选开关图标按钮。 */
 export const SEARCH_FILTER_CLASS = cn(
-  'search-filter search-icon flex items-center flex-none justify-center w-[30px] h-[30px] rounded-sm text-ink-secondary',
+  'search-filter search-icon flex items-center flex-none justify-center w-[30px] h-[30px] rounded-[8px] text-ink-secondary',
   'hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink',
   'data-[active]:text-[var(--search-accent)]',
 );
@@ -55,7 +55,7 @@ export const SEARCH_FILTER_CLASS = cn(
 /** 已选项目筛选移除徽章按钮。 */
 export const SEARCH_PROJECT_CLASS = cn(
   'search-project flex items-center gap-[5px] max-w-[28%] py-1 px-2 text-[12px]',
-  'text-[var(--search-accent)] bg-[var(--search-wash)] rounded-sm',
+  'text-[var(--search-accent)] bg-[var(--search-wash)] rounded-[6px]',
   'hover:bg-[color-mix(in_srgb,var(--prism-violet)_18%,transparent)]',
   'max-[540px]:gap-[3px] max-[540px]:p-1 max-[540px]:max-w-[24%] max-[540px]:[&_svg:first-child]:hidden',
 );
@@ -75,7 +75,7 @@ export const SEARCH_MENU_CLASS = cn(
 
 /** 菜单内单选项按钮。 */
 export const SEARCH_MENU_ITEM_CLASS = cn(
-  'flex items-center w-full gap-[10px] h-[34px] px-[10px] text-ink-secondary rounded-sm text-[13.5px]',
+  'flex items-center w-full gap-[10px] h-[34px] px-[10px] text-ink-secondary rounded-[9px] text-[13.5px]',
   'aria-checked:text-ink aria-checked:bg-selected hover:text-ink hover:bg-hover',
   'focus-visible:outline-[1.5px] focus-visible:outline-[var(--search-accent)]',
   '[&_svg:last-child]:ml-auto [&_svg:last-child]:invisible aria-checked:[&_svg:last-child]:visible',

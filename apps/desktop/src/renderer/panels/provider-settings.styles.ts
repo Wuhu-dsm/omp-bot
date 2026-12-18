@@ -101,8 +101,8 @@ export const PROVIDER_MODEL_STATUS = cn(
 /** 搜索输入框外壳。 */
 export const PROVIDER_SEARCH = cn(
   'provider-search flex items-center gap-[8px] min-w-0 min-h-[34px] pt-0 pr-[8px] pb-0 pl-[10px]',
-  'border border-[var(--border-hairline)] rounded-md text-[var(--settings-note)] bg-[var(--surface-hover)]',
-  'focus-within:border-[var(--settings-accent)] focus-within:bg-[var(--surface-popover)]',
+  'border border-[var(--border-hairline)] rounded-[8px] text-[var(--settings-note)] bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)]',
+  'focus-within:border-[var(--settings-accent)] focus-within:bg-[color-mix(in_srgb,var(--surface-popover)_48%,transparent)]',
 );
 
 /** 搜索框内输入元素。 */
@@ -112,7 +112,7 @@ export const PROVIDER_SEARCH_INPUT = cn(
 );
 
 /** 搜索框清除按钮。 */
-export const PROVIDER_SEARCH_CLEAR = 'grid place-items-center w-[24px] h-[24px] rounded-sm hover:bg-[var(--surface-hover)]';
+export const PROVIDER_SEARCH_CLEAR = 'grid place-items-center w-[24px] h-[24px] rounded-[8px] hover:bg-[var(--surface-hover)]';
 
 /** 供应商/登录方式菜单列表。 */
 export const PROVIDER_MENU = 'provider-menu m-0 p-0 list-none mt-[8px] [&>li+li]:border-t [&>li+li]:border-[var(--border-hairline)]';
@@ -186,7 +186,7 @@ export const PROVIDER_ACCOUNT_ACTIONS = 'provider-account-actions flex items-cen
 const PROVIDER_BADGE_BASE = 'provider-badge inline-flex items-center flex-none py-[1px] px-[7px] rounded-full text-[length:var(--text-2xs)] font-medium leading-[1.5] whitespace-nowrap';
 
 /** 套餐档位徽标。 */
-export const PROVIDER_BADGE_PLAN = cn(PROVIDER_BADGE_BASE, 'provider-badge-plan text-[var(--ink-secondary)] bg-[var(--surface-control)]');
+export const PROVIDER_BADGE_PLAN = cn(PROVIDER_BADGE_BASE, 'provider-badge-plan text-[var(--ink-secondary)] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]');
 
 /** 当前优先账号徽标。 */
 export const PROVIDER_BADGE_PREFERRED = cn(
@@ -197,7 +197,7 @@ export const PROVIDER_BADGE_PREFERRED = cn(
 );
 
 /** 退出账号二次确认框。 */
-export const PROVIDER_LOGOUT_CONFIRM = 'provider-logout-confirm grid gap-[8px] p-[10px] rounded-sm bg-[var(--surface-control)] [overflow-wrap:anywhere]';
+export const PROVIDER_LOGOUT_CONFIRM = 'provider-logout-confirm grid gap-[8px] p-[10px] rounded-[10px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] [overflow-wrap:anywhere]';
 
 /** 原生登录流程卡片。 */
 export const PROVIDER_LOGIN = cn(PROVIDER_BOX, 'provider-login grid gap-[8px] p-[12px] justify-items-start');
@@ -208,7 +208,7 @@ export const PROVIDER_MESSAGE = 'provider-message whitespace-pre-line [overflow-
 /** 设备授权码展示行。 */
 export const PROVIDER_CODE = cn(
   'provider-code flex items-baseline flex-wrap gap-[8px] text-[var(--ink-secondary)]',
-  '[&_code]:py-[2px] [&_code]:px-[6px] [&_code]:rounded-xs [&_code]:bg-[var(--surface-control)]',
+  '[&_code]:py-[2px] [&_code]:px-[6px] [&_code]:rounded-[6px] [&_code]:bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)]',
 );
 
 /** 登录交互问答表单。 */
@@ -223,7 +223,8 @@ export const PROVIDER_QUESTION_LEGEND = 'mb-[6px]';
 /** 登录问答单选项。 */
 export const PROVIDER_CHOICE = cn(
   'provider-choice flex gap-[8px] min-w-0 [overflow-wrap:anywhere] items-center',
-  'py-[5px] px-[8px] rounded-sm border border-[var(--border-hairline)]',
+  'py-[5px] px-[8px] rounded-[9px] border border-[var(--border-hairline)]',
+  'bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)]',
   'has-[input:checked]:bg-[var(--surface-selected)]',
 );
 
@@ -234,7 +235,7 @@ export const PROVIDER_CHOICE_INPUT = 'accent-[var(--settings-accent)]';
 export const PROVIDER_FIELD = 'provider-field flex flex-col gap-[8px] min-w-0 [overflow-wrap:anywhere] w-full';
 
 /** 登录问答文本输入框。 */
-export const PROVIDER_FIELD_INPUT = 'w-full py-[5px] px-[8px] border border-[var(--border-control)] rounded-sm bg-[var(--settings-rail)]';
+export const PROVIDER_FIELD_INPUT = 'w-full py-[5px] px-[8px] border border-[var(--border-control)] rounded-[8px] bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)]';
 
 /** 模型目录筛选栏。 */
 export const MODEL_CATALOG_FILTERS = cn(
@@ -246,7 +247,7 @@ export const MODEL_CATALOG_FILTERS = cn(
 /** 模型目录筛选下拉框。 */
 export const MODEL_CATALOG_SELECT = cn(
   PROVIDER_BUTTON,
-  'max-w-[164px] bg-[var(--surface-popover)] [color-scheme:light] dark:[color-scheme:dark]',
+  'max-w-[164px] bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] [color-scheme:light] dark:[color-scheme:dark]',
   '[@container_provider-settings_(max-width:480px)]:max-w-none [@container_provider-settings_(max-width:480px)]:min-w-0',
 );
 

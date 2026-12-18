@@ -23,7 +23,7 @@ export const ATTACH_STRIP = [
 /** 附件横向滚动视口样式（隐藏滚动条并启用平滑滚动）。 */
 export const ATTACH_SCROLL = [
   'flex-1 min-w-0 overflow-x-auto overflow-y-hidden [overscroll-behavior-inline:contain]',
-  'scroll-smooth motion-reduce:scroll-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-sm',
+  'scroll-smooth motion-reduce:scroll-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-[8px]',
 ].join(' ');
 
 /** 附件滚动轨道内容排布样式。 */
@@ -41,7 +41,7 @@ export const ATTACH_CARD_DEFAULT = 'w-[164px]';
 /** 常规附件项主体样式。 */
 export const ATTACH_ITEM_BASE = [
   'box-border flex items-center gap-[7px] w-full h-full max-w-none py-0 pr-[12px] pl-[6px] rounded-[8px]',
-  'bg-control shadow-[inset_0_0_0_1px_var(--border-hairline)] text-ink text-left',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] shadow-[inset_0_0_0_1px_var(--border-hairline)] text-ink text-left',
   'transition-[background-color,box-shadow] duration-[160ms]',
 ].join(' ');
 
@@ -51,7 +51,7 @@ export const ATTACH_ITEM_INTERACTIVE = 'hover:bg-control-hover';
 /** 图片附件项紧凑居中缩略图样式。 */
 export const ATTACH_ITEM_IMAGE = [
   'box-border grid place-items-center overflow-hidden w-full h-full max-w-none p-0 rounded-[8px]',
-  'bg-control shadow-[inset_0_0_0_1px_var(--border-hairline)] text-ink text-left',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] shadow-[inset_0_0_0_1px_var(--border-hairline)] text-ink text-left',
   'transition-[background-color,box-shadow] duration-[160ms] hover:bg-control-hover',
   '[&>img]:block [&>img]:w-full [&>img]:h-full [&>img]:object-cover',
 ].join(' ');
@@ -87,7 +87,7 @@ export const ATTACH_LABEL_SMALL = 'truncate text-[length:var(--text-2xs)] text-i
 /** 附件条左右翻页按钮样式。 */
 export const ATTACH_PAGE_BTN = [
   'grid place-items-center flex-none w-[24px] h-[28px] p-0 rounded-[7px]',
-  'text-ink-secondary bg-control shadow-[inset_0_0_0_1px_var(--border-control)]',
+  'text-ink-secondary bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] shadow-[inset_0_0_0_1px_var(--border-control)]',
   'transition-[color,background-color,opacity,box-shadow] duration-[160ms]',
   'hover:bg-selected hover:text-ink [&[hidden]]:hidden',
 ].join(' ');
@@ -170,13 +170,13 @@ export const ATTACH_DIALOG_ACTIONS = 'flex justify-end gap-[8px] mt-[18px]';
 
 /** 附件对话框次要取消按钮样式。 */
 export const ATTACH_DIALOG_CANCEL = [
-  'h-[32px] px-[14px] rounded-sm text-[length:var(--text-sm)] font-medium',
-  'border border-border-control bg-control text-ink',
+  'h-[32px] px-[14px] rounded-[9px] text-[length:var(--text-sm)] font-medium',
+  'border border-border-control bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-ink',
   'transition-[background-color,opacity] duration-[120ms] enabled:hover:bg-control-hover',
 ].join(' ');
 
 /** 图片预览容器样式。 */
-export const ATTACH_IMAGE_BOX = 'grid place-items-center overflow-auto mt-[12px] bg-control rounded-[8px]';
+export const ATTACH_IMAGE_BOX = 'grid place-items-center overflow-auto mt-[12px] bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] rounded-[8px]';
 
 /** 图片预览本体适配尺寸样式。 */
 export const ATTACH_IMAGE_IMG = 'block max-w-full max-h-[min(70dvh,780px)] object-contain';
@@ -206,12 +206,12 @@ export const ATTACH_FOLDER_EMPTY = 'my-[8px] mx-[6px] text-ink-secondary text-[l
 /** 脱敏粘贴提示横幅样式。 */
 export const ATTACH_PRIVACY = [
   'flex items-center gap-[8px] my-[13px] mx-0 p-[10px] rounded-[8px]',
-  'bg-control text-ink text-[length:var(--text-sm)]',
+  'bg-[color-mix(in_srgb,var(--surface-control)_42%,transparent)] text-ink text-[length:var(--text-sm)]',
   '[&_svg]:text-prism-violet [&_svg]:flex-none',
 ].join(' ');
 
 /** 附件对话框主确认提交按钮样式。 */
 export const ATTACH_COMMIT = [
-  'min-h-[32px] py-0 px-[12px] rounded-sm border border-border-control bg-selected text-ink',
+  'min-h-[32px] py-0 px-[12px] rounded-[9px] border border-border-control bg-selected text-ink',
   'text-[length:var(--text-sm)] font-semibold enabled:hover:bg-control-hover disabled:opacity-[0.55]',
 ].join(' ');

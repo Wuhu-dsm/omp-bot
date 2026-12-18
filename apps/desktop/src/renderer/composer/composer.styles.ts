@@ -150,7 +150,7 @@ export const cpMenuKindClasses: Record<PickerKind, string> = {
 
 /** 浮层内标准菜单项按钮样式。 */
 export const cpMenuButtonClass = [
-  'flex items-center gap-[9px] py-[6px] px-[10px] min-h-[34px] w-full text-left text-ink-secondary rounded-sm',
+  'flex items-center gap-[9px] py-[6px] px-[10px] min-h-[34px] w-full text-left text-ink-secondary rounded-[9px]',
   'transition-[color,background-color] duration-[100ms]',
   'aria-pressed:text-ink hover:text-ink aria-expanded:text-ink',
   'hover:bg-hover aria-expanded:bg-hover focus-visible:bg-hover',

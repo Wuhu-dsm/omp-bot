@@ -32,7 +32,7 @@ export function MagicTextarea({ images, imagePrefix = 0, ...props }: Omit<Compon
       const text = value.slice(cursor, start);
       if (text) contents.push(<Fragment key={cursor}>{magicInk(text, catalog) ?? text}</Fragment>);
       contents.push(<span key={`image-${index}`} data-input-image-anchor={index + 1} aria-label={`图片 #${index + 1}`}
-        className="rounded-sm bg-selected text-ink">{value.slice(start, end)}</span>);
+        className="rounded-[6px] bg-selected text-ink">{value.slice(start, end)}</span>);
       cursor = end;
     }
     const text = value.slice(cursor);

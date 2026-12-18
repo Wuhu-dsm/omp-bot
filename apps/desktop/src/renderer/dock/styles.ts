@@ -13,10 +13,10 @@ export const DK_VARS = cn(
 
 /** 正式对话区中停驻卡片与队列面板共用的双主题毛玻璃表面。 */
 export const DK_CHAT_GLASS = cn(
-  '[.desktop-chat_&]:dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)]',
-  '[.desktop-chat_&]:dark:backdrop-blur-[16px]',
-  '[.desktop-chat_&]:light:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)]',
-  '[.desktop-chat_&]:light:backdrop-blur-[10px]',
+  '[.desktop-chat_&]:dark:bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)]',
+  '[.desktop-chat_&]:dark:backdrop-blur-[24px]',
+  '[.desktop-chat_&]:light:bg-[color-mix(in_srgb,#ffffff_32%,transparent)]',
+  '[.desktop-chat_&]:light:backdrop-blur-[24px]',
 );
 
 /** 停驻区按钮通用交互过渡与焦点环。 */
@@ -149,7 +149,7 @@ export const DK_SWITCHER_COUNT = 'dk-switcher-count min-w-[34px] text-center tex
 export const DK_CARD = cn(
   'dk-card', DK_VARS,
   'flex flex-col min-h-0 max-h-[clamp(166px,40vh,352px)] pt-[14px] px-[16px] pb-[12px] gap-[10px]',
-  'border border-[var(--dk-edge)] rounded-[18px] bg-[var(--surface-popover)] shadow-[0_2px_6px_rgb(15_23_42/3%)]',
+  'border border-[var(--dk-edge)] rounded-[18px] bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] shadow-[0_2px_6px_rgb(15_23_42/3%)]',
   'animate-[dk-enter_0.19s_cubic-bezier(0.22,0.9,0.35,1)_both]',
   '[@container_dock_(max-width:520px)]:p-[12px] [@container_dock_(max-width:520px)]:gap-[8px]',
   '[@media(max-height:660px)]:py-[10px] [@media(max-height:660px)]:gap-[7px]',

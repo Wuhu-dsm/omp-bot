@@ -52,7 +52,7 @@ export const DEMAND_SCROLLBAR_CLASS = cn(
 
 /** 对话流内可交互按钮的通用悬停与过渡基线。 */
 export const TOOL_BTN_INTERACTIVE = cn(
-  'inline-flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--stream-secondary)] tabular-nums select-none',
+  'inline-flex items-center justify-center rounded-[9px] text-[var(--stream-secondary)] tabular-nums select-none',
   'motion-safe:[transition:background-color_0.14s,color_0.14s]',
   'hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]',
   'focus-visible:bg-[var(--surface-hover)] focus-visible:text-[var(--ink-primary)]',
@@ -140,9 +140,9 @@ export const TOOL_READ_BTN_CLASS = cn(
   '[&[title]:focus-visible]:after:content-[attr(title)] [&[title]:focus-visible]:after:absolute',
   '[&[title]:focus-visible]:after:bottom-[10px] [&[title]:focus-visible]:after:left-[14px]',
   '[&[title]:focus-visible]:after:max-w-[90%] [&[title]:focus-visible]:after:z-[2]',
-  '[&[title]:focus-visible]:after:bg-[var(--surface-popover)] [&[title]:focus-visible]:after:text-[var(--ink-primary)]',
+  '[&[title]:focus-visible]:after:bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] [&[title]:focus-visible]:after:text-[var(--ink-primary)]',
   '[&[title]:focus-visible]:after:py-[6px] [&[title]:focus-visible]:after:px-[10px]',
-  '[&[title]:focus-visible]:after:shadow-[var(--shadow-popover)] [&[title]:focus-visible]:after:rounded-[var(--radius-sm)]',
+  '[&[title]:focus-visible]:after:shadow-[var(--shadow-popover)] [&[title]:focus-visible]:after:rounded-[9px]',
   '[&[title]:focus-visible]:after:text-[length:var(--text-xs)]',
 );
 
@@ -215,8 +215,8 @@ export const TOOL_DETAIL_CLASS = cn(
   'tool-detail',
   TOOL_SYNTAX_CLASS,
   'mt-[4px] mb-[10px] mx-0 border border-[var(--border-control)] rounded-[var(--radius-md)] overflow-hidden text-[var(--ink-primary)] [text-shadow:none]',
-  'dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] dark:backdrop-blur-[16px]',
-  'light:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)] light:backdrop-blur-[10px]',
+  'dark:bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)] dark:backdrop-blur-[24px]',
+  'light:bg-[color-mix(in_srgb,#ffffff_32%,transparent)] light:backdrop-blur-[24px]',
   '[[data-tool=bash]_&]:rounded-[12px]',
   '[&_code]:[font:inherit]',
 );
