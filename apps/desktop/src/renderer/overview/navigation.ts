@@ -1,5 +1,5 @@
 /** 切换右栏不更改会话，也不把遮挡状态推断为作业终止。 */
-export type WorkspaceDrawer = 'subagent' | 'jobs' | 'review' | 'plan' | 'terminal' | 'files' | 'browser';
+export type WorkspaceDrawer = 'subagent' | 'jobs' | 'review' | 'plan' | 'terminal' | 'files' | 'browser' | 'plugins' | 'goal' | 'preview';
 type Disclosure = 'auto' | 'open' | 'closed';
 
 interface NavigationState {

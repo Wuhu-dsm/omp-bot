@@ -5,6 +5,7 @@ import { Backdrop, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
+import { registerRightDrawerOpenHook } from '../right-drawer/store';
 import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
 import { Statusbar } from './statusbar';
@@ -117,9 +118,15 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
     return () => narrow.removeEventListener('change', sync);
   }, []);
   useEffect(() => {
+    registerRightDrawerOpenHook(() => {
+      if (useWorkbench.getState().overviewOpen) useWorkbench.getState().setOverviewOpen(false);
+    });
     const keydown = (event: KeyboardEvent) => keyboard(event, () => setMenu(undefined));
     document.addEventListener('keydown', keydown);
-    return () => document.removeEventListener('keydown', keydown);
+    return () => {
+      registerRightDrawerOpenHook(undefined);
+      document.removeEventListener('keydown', keydown);
+    };
   }, []);
 
   return <>

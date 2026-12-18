@@ -38,6 +38,43 @@ export const WF_MODE_TRIGGER_CLASS = cn(
   'data-[mode-kind=precise]:text-[var(--status-active,#22d3ee)] data-[mode-kind=precise]:bg-[color-mix(in_srgb,var(--status-active,#22d3ee)_13%,transparent)] data-[mode-kind=precise]:font-[560]',
 );
 
+/** 对标 Codex 的紧凑一体化目标模式胶囊外壳（内置图标、标签与紧凑关闭按钮）。 */
+export const WF_MODE_CAPSULE_CLASS = cn(
+  'wf-mode-capsule inline-flex items-center flex-none h-[26px] rounded-full border select-none',
+  'text-[12px] leading-[1] font-[560] transition-[background-color,border-color,color] duration-[140ms]',
+  'data-[mode-kind=goal]:text-[var(--status-success,#34d399)]',
+  'data-[mode-kind=goal]:bg-[color-mix(in_srgb,var(--status-success,#34d399)_11%,transparent)]',
+  'data-[mode-kind=goal]:border-[color-mix(in_srgb,var(--status-success,#34d399)_28%,transparent)]',
+  'data-[mode-kind=goal-paused]:text-[var(--status-attention,#f59e0b)]',
+  'data-[mode-kind=goal-paused]:bg-[color-mix(in_srgb,var(--status-attention,#f59e0b)_12%,transparent)]',
+  'data-[mode-kind=goal-paused]:border-[color-mix(in_srgb,var(--status-attention,#f59e0b)_30%,transparent)]',
+  'data-[mode-kind=goal-limited]:text-[var(--status-attention,#f59e0b)]',
+  'data-[mode-kind=goal-limited]:bg-[color-mix(in_srgb,var(--status-attention,#f59e0b)_12%,transparent)]',
+  'data-[mode-kind=goal-limited]:border-[color-mix(in_srgb,var(--status-attention,#f59e0b)_30%,transparent)]',
+  'data-[mode-kind=guided]:text-[var(--prism-violet,#9b6dff)]',
+  'data-[mode-kind=guided]:bg-[color-mix(in_srgb,var(--prism-violet,#9b6dff)_12%,transparent)]',
+  'data-[mode-kind=guided]:border-[color-mix(in_srgb,var(--prism-violet,#9b6dff)_30%,transparent)]',
+);
+
+/** 一体化胶囊左侧主体（图标 + 状态文案，紧凑不撑宽）。 */
+export const WF_MODE_CAPSULE_MAIN_CLASS = cn(
+  'inline-flex items-center gap-[5px] h-full pl-[9px] pr-[6px] rounded-l-full border-0 bg-transparent text-inherit',
+  'font-[inherit] text-[12px] leading-[1] whitespace-nowrap',
+  'enabled:cursor-pointer enabled:hover:bg-[color-mix(in_srgb,currentColor_10%,transparent)]',
+  'focus-visible:outline-2 focus-visible:outline-current focus-visible:-outline-offset-2',
+);
+
+/** 一体化胶囊内嵌竖向细分隔线。 */
+export const WF_MODE_CAPSULE_DIVIDER_CLASS = 'w-px h-[12px] flex-none bg-[color-mix(in_srgb,currentColor_24%,transparent)]';
+
+/** 一体化胶囊内置紧凑圆形关闭按钮（严格固定 20×20，不参与 flex-1 拉伸）。 */
+export const WF_MODE_EXIT_BTN_CLASS = cn(
+  'wf-goal-exit inline-grid place-items-center flex-none w-[20px] h-[20px] mx-[3px] p-0 border-0 rounded-full',
+  'bg-transparent text-current opacity-75 cursor-pointer transition-[opacity,background-color] duration-[120ms]',
+  'hover:opacity-100 hover:bg-[color-mix(in_srgb,currentColor_16%,transparent)]',
+  'focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-current focus-visible:-outline-offset-1',
+);
+
 /** 模式胶囊点击展开的详情/切换浮层。 */
 export const WF_MODE_POP_CLASS = cn(
   'wf-mode-pop w-[308px] p-[10px] rounded-[13px] border border-border-control bg-popover',

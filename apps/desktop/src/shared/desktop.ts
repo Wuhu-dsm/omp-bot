@@ -48,9 +48,13 @@ export interface WorkspaceEntry {
   /** 目录或普通文件。 */ kind: 'dir' | 'file';
 }
 
-/** 工作区文本预览。 */
+/** 工作区文件预览结果（兼容文本、媒体与二进制元信息）。 */
 export interface WorkspaceText {
-  /** 可显示的 UTF-8 正文；二进制时省略。 */ text?: string;
+  /** 识别出的预览类型。 */ kind?: 'text' | 'image' | 'audio' | 'video' | 'binary' | 'large';
+  /** 可显示的 UTF-8/UTF-16 正文（SVG 同时携带源码与图像源）。 */ text?: string;
+  /** 图像或音视频的本地安全 data URI。 */ src?: string;
+  /** 真实文件大小（字节）。 */ size?: number;
+  /** 媒体 MIME 类型。 */ mime?: string;
   /** 非文本或超过上限。 */ binary?: boolean;
 }
 

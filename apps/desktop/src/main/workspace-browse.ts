@@ -1,11 +1,33 @@
 /** 只列出并读取已授权工作区内部的普通文件，不跟随符号链接。 */
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { WorkspaceEntry, WorkspaceText } from '../shared/desktop';
 
 export type { WorkspaceEntry, WorkspaceText };
 
-const textLimit = 256 * 1024;
+const textLimit = 1024 * 1024;
+const mediaLimit = 20 * textLimit;
+const maxTextLines = 12000;
+
+const mediaMimes: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+};
 
 /** 只允许已登记工作区或当前会话目录。 */
 export function allowedRoot(cwd: string, known: readonly string[]): string {
@@ -43,7 +65,7 @@ export async function listWorkspace(root: string, dir = ''): Promise<WorkspaceEn
   const entries = await readdir(located.absolute, { withFileTypes: true });
   const items: WorkspaceEntry[] = [];
   for (const file of entries) {
-    if (file.isSymbolicLink() || file.name === '.' || file.name === '..') continue;
+    if (file.isSymbolicLink() || file.name === '.' || file.name === '..' || file.name === '.git') continue;
     const path = located.relativePath ? `${located.relativePath}/${file.name}` : file.name;
     if (file.isDirectory()) items.push({ name: file.name, path, kind: 'dir' });
     else if (file.isFile()) items.push({ name: file.name, path, kind: 'file' });
@@ -52,13 +74,46 @@ export async function listWorkspace(root: string, dir = ''): Promise<WorkspaceEn
   return items.slice(0, 500);
 }
 
-/** 读取工作区内的文本预览。二进制和超限文件不返回正文。 */
+function decodeText(bytes: Buffer): string | undefined {
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+  let text: string;
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+  if (/[\x00-\x08\x0e-\x1f]/.test(text)) return undefined;
+  return text;
+}
+
+/** 读取工作区内的文本或媒体预览。二进制和超限文件仅返回安全元信息。 */
 export async function readWorkspaceText(root: string, file: string): Promise<WorkspaceText> {
   const located = await inside(root, file);
   if (!located || !located.relativePath) throw new Error('无权读取该文件');
   const stat = await lstat(located.absolute);
-  if (!stat.isFile() || stat.size > textLimit) return { binary: true };
+  if (!stat.isFile()) return { kind: 'binary', binary: true };
+  const ext = extname(located.absolute).toLowerCase();
+  const mime = mediaMimes[ext];
+  const limit = mime ? mediaLimit : textLimit;
+  if (stat.size > limit) return { kind: 'large', size: stat.size, binary: true };
+
   const bytes = await readFile(located.absolute);
-  if (bytes.includes(0)) return { binary: true };
-  return { text: bytes.toString('utf8') };
+  if (mime) {
+    const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : 'video';
+    const src = `data:${mime};base64,${bytes.toString('base64')}`;
+    // SVG 兼具矢量图与 XML 源码，体积在文本上限内时一并返回源码以支持切换。
+    const text = ext === '.svg' && stat.size <= textLimit ? decodeText(bytes) : undefined;
+    return { kind, src, mime, size: stat.size, ...(text !== undefined ? { text } : {}) };
+  }
+
+  const text = decodeText(bytes);
+  if (text === undefined) return { kind: 'binary', size: stat.size, binary: true };
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10 && ++lines > maxTextLines) {
+      return { kind: 'large', size: stat.size, binary: true };
+    }
+  }
+  return { kind: 'text', text, size: stat.size };
 }

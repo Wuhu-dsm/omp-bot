@@ -33,8 +33,14 @@ export interface GitReviewSummary {
   isRepo: boolean;
   /** 仓库根目录绝对路径。 */
   repoRoot?: string;
+  /** 当前工作树目录名（主仓库或独立工作树目录简称）。 */
+  worktreeName?: string;
+  /** 当前目录是否为独立链接工作树（`.git` 为文件而非目录）。 */
+  isLinkedWorktree?: boolean;
   /** 当前分支名或游离提交短 SHA。 */
   head?: string;
+  /** 当前是否处于游离 HEAD 状态（`head` 为短提交哈希而非分支名）。 */
+  detached?: boolean;
   /** 仓库尚无任何提交（unborn HEAD）。 */
   unborn?: boolean;
   /** 本次查询使用的对比范围。 */

@@ -176,3 +176,80 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
     </div>}
   </aside>;
 }
+
+/** 嵌入统一右侧抽屉的单终端标签页视图（不嵌套第二层终端标签栏）。 */
+export function TerminalTabPane({ chat, terminalId, onServiceStopped }: {
+  /** 当前会话。 */ chat: Chat;
+  /** 目标终端或服务日志标识。 */ terminalId: string;
+  /** 服务停止后的概览刷新回调。 */ onServiceStopped?: () => void;
+}) {
+  const client = useWorkbench(s => s.client);
+  const tab = useTerminalStore(s => s.sessions[chat.id]?.tabs.find(item => item.id === terminalId));
+  const openNewLocal = useTerminalStore(s => s.openNewLocal);
+  const killPty = useTerminalStore(s => s.killPty);
+
+  return <div id="terminalDrawer" className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden" data-terminal-drawer="">
+    {!tab ? <div className={TERM_EMPTY_CLASS}>
+      <p>该终端标签已关闭。</p>
+      <button type="button" className={TERM_EMPTY_BTN_CLASS} onClick={() => void openNewLocal(client, chat.id, chat.cwd)}>
+        <Plus size={14} aria-hidden="true" />新建本机终端
+      </button>
+    </div> : tab.kind === 'service' ? <ServiceOutputView
+      key={tab.id}
+      chatId={chat.id}
+      runtimeEpoch={tab.runtimeEpoch}
+      service={tab.service}
+      onStopped={onServiceStopped}
+    /> : tab.kind === 'local' ? <div className={TERM_BODY_PANE_CLASS} data-terminal-view="local">
+      <div className={TERM_SUBBAR_CLASS}>
+        <div className={TERM_SUB_LEFT_CLASS}>
+          <span className={TERM_SUB_TITLE_CLASS}>{tab.title}</span>
+          <span className={TERM_SUB_PATH_CLASS} title={tab.cwd}>{tab.cwd}</span>
+        </div>
+        <span className={TERM_PILL_CLASS} data-state={tab.status === 'running' ? 'running' : 'stopped'}>
+          {tab.status === 'running'
+            ? '本机交互 · 关标签即清理'
+            : tab.error
+              ? '异常退出'
+              : tab.exitCode !== undefined ? `已退出 · 退出码 ${tab.exitCode}` : '已退出'}
+        </span>
+      </div>
+      <XtermView
+        key={tab.id}
+        terminalId={tab.id}
+        interactive={tab.status === 'running'}
+        active
+        onInput={data => void client.terminal.write(tab.id, data)}
+        onResize={(cols, rows) => void client.terminal.resize(tab.id, cols, rows)}
+      />
+    </div> : <div className={TERM_BODY_PANE_CLASS} data-terminal-view="pty">
+      <div className={TERM_SUBBAR_CLASS}>
+        <div className={TERM_SUB_LEFT_CLASS}>
+          <span className={TERM_SUB_TITLE_CLASS}>代理交互终端</span>
+          <span className={TERM_PILL_CLASS} data-state={tab.status}>
+            {tab.status === 'running' ? '等待键盘交互'
+              : tab.status === 'aborted' ? '已中止 · 未打断本轮'
+                : tab.status === 'timed_out' ? '已超时'
+                  : tab.exitCode !== undefined ? `已完成 · 退出码 ${tab.exitCode}` : '已完成'}
+          </span>
+        </div>
+        {tab.status === 'running' && <button type="button" className={TERM_DANGER_BTN_CLASS} data-terminal-pty-kill
+          onClick={() => void killPty(client, chat.id, tab.id)}>
+          <Square size={11} aria-hidden="true" /><span>终止命令</span>
+        </button>}
+      </div>
+      <div className={TERM_CMDBAR_CLASS} data-terminal-pty-command>
+        <code title={tab.command}><HighlightedText text={tab.command} language="bash" /></code>
+        <CopyButton className={TERM_COPY_BTN_CLASS} kind="pty-command" text={() => tab.command} label="复制命令" showLabel />
+      </div>
+      <XtermView
+        key={tab.id}
+        terminalId={tab.id}
+        interactive={tab.status === 'running'}
+        active
+        onInput={data => void client.host.terminalWrite(chat.id, tab.runtimeEpoch, { terminalId: tab.id, data })}
+        onResize={(cols, rows) => void client.host.terminalResize(chat.id, tab.runtimeEpoch, { terminalId: tab.id, cols, rows })}
+      />
+    </div>}
+  </div>;
+}

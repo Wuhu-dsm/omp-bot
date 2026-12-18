@@ -16,6 +16,10 @@ import {
 } from '../composer/composer.styles';
 import { Choice, Picker, type Menus } from '../composer/picker';
 import {
+  WF_MODE_CAPSULE_CLASS,
+  WF_MODE_CAPSULE_DIVIDER_CLASS,
+  WF_MODE_CAPSULE_MAIN_CLASS,
+  WF_MODE_EXIT_BTN_CLASS,
   WF_MODE_POP_CLASS,
   WF_MODE_TRIGGER_CLASS,
   WF_POP_ACTIONS_CLASS,
@@ -29,6 +33,7 @@ import {
   WF_POP_OBJECTIVE_CLASS,
   WF_POP_PILL_CLASS,
 } from './styles';
+import { useRightDrawerStore } from '../right-drawer/store';
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -107,32 +112,64 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
     setOpen(false);
   }
 
+  function openGoalTab() {
+    const activeId = useWorkbench.getState().active;
+    if (!activeId || !goal) return;
+    const goalId = goal.id ?? 'guided';
+    const shortTitle = goal.objective ? goal.objective.replace(/\s+/g, ' ').trim().slice(0, 14) : '目标全貌';
+    useRightDrawerStore.getState().openTab(activeId, {
+      id: `goal:${goalId}`,
+      kind: 'goal',
+      goalId,
+      title: `目标 · ${shortTitle}`,
+    });
+    setOpen(false);
+  }
+
   if (composing && !goalActive) {
     return <>
       <span className={cpPlanSepClass} aria-hidden="true" />
-      <span id="modeTrigger" className={WF_MODE_TRIGGER_CLASS} data-mode-kind="goal" aria-label="目标模式">
-        {triggerIcon}<span className={cpLabelClass}>目标</span>
-      </span>
-      <button type="button" className={WF_POP_BTN_CLASS} data-goal-exit="" aria-label="退出目标" title="退出目标" onClick={exitGoal}>
-        <X size={12} aria-hidden="true" />
-      </button>
+      <div className={WF_MODE_CAPSULE_CLASS} data-mode-kind="goal">
+        <span id="modeTrigger" className={WF_MODE_CAPSULE_MAIN_CLASS} data-mode-kind="goal" aria-label="目标模式">
+          <Target size={13} className="flex-none" aria-hidden="true" />
+          <span className={cpLabelClass}>目标</span>
+        </span>
+        <span className={WF_MODE_CAPSULE_DIVIDER_CLASS} aria-hidden="true" />
+        <button type="button" className={WF_MODE_EXIT_BTN_CLASS} data-goal-exit="" aria-label="退出目标" title="退出目标" onClick={exitGoal}>
+          <X size={11} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </div>
     </>;
   }
 
   return <>
     <span className={cpPlanSepClass} aria-hidden="true" />
     <Popover.Root open={open && (goalActive || preciseActive)} onOpenChange={next => { setOpen(next); if (!next) setDropConfirm(false); }}>
-      <Popover.Trigger asChild>
-        <button type="button" id="modeTrigger" className={WF_MODE_TRIGGER_CLASS}
-          data-mode-kind={modeKind} aria-label={goalActive ? '目标模式' : '精准模式'} aria-expanded={open}
-          title={goalActive ? '查看目标详情' : '精准模式已激活'}>
-          {triggerIcon}
-          <span className={cpLabelClass}>{triggerText}</span>
-        </button>
-      </Popover.Trigger>
-      {(goalActive || composing) && <button type="button" className={WF_POP_BTN_CLASS} data-goal-exit="" aria-label="退出目标" title="退出目标" onClick={exitGoal}>
-        <X size={12} aria-hidden="true" />
-      </button>}
+      {goalActive ? (
+        <div className={WF_MODE_CAPSULE_CLASS} data-mode-kind={modeKind}>
+          <Popover.Trigger asChild>
+            <button type="button" id="modeTrigger" className={WF_MODE_CAPSULE_MAIN_CLASS}
+              data-mode-kind={modeKind} aria-label="目标模式" aria-expanded={open} title="查看目标详情">
+              {modeKind === 'guided'
+                ? <Compass size={13} className="flex-none" aria-hidden="true" />
+                : <Target size={13} className="flex-none" aria-hidden="true" />}
+              <span className={cpLabelClass}>{triggerText}</span>
+            </button>
+          </Popover.Trigger>
+          <span className={WF_MODE_CAPSULE_DIVIDER_CLASS} aria-hidden="true" />
+          <button type="button" className={WF_MODE_EXIT_BTN_CLASS} data-goal-exit="" aria-label="退出目标" title="退出目标" onClick={exitGoal}>
+            <X size={11} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
+      ) : (
+        <Popover.Trigger asChild>
+          <button type="button" id="modeTrigger" className={WF_MODE_TRIGGER_CLASS}
+            data-mode-kind={modeKind} aria-label="精准模式" aria-expanded={open} title="精准模式已激活">
+            {triggerIcon}
+            <span className={cpLabelClass}>{triggerText}</span>
+          </button>
+        </Popover.Trigger>
+      )}
       <Popover.Portal>
         <Popover.Content className={WF_MODE_POP_CLASS} side="top" align="end" sideOffset={8} collisionPadding={10} data-mode-popover={modeKind}>
           {goalActive && goal && goal.status !== 'guided' && <>
@@ -152,6 +189,7 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
             </div>
             {budgetPct !== undefined && <div className={WF_POP_BAR_CLASS}><div className={WF_POP_BAR_FILL_CLASS} style={{ width: `${budgetPct}%` }} /></div>}
             <div className={WF_POP_ACTIONS_CLASS}>
+              <button type="button" className={WF_POP_BTN_CLASS} data-goal-open-drawer="" onClick={openGoalTab}>查看全貌</button>
               <button type="button" className={WF_POP_BTN_CLASS} data-goal-toggle-pause=""
                 onClick={() => {
                   const wb = useWorkbench.getState();

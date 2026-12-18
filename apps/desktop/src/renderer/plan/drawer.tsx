@@ -23,10 +23,11 @@ interface PlanDrawerProps {
   /** 是否处于通栏放大态。 */ expanded: boolean;
   /** 切换通栏放大。 */ onExpand(value: boolean): void;
   /** 关闭抽屉。 */ onClose(): void;
+  /** 嵌入统一右侧抽屉时省去外层抽屉壳与放大/关闭按钮。 */ embedded?: boolean;
 }
 
 /** 与 ReviewDrawer 共享同一右栏几何与互斥导航，支持预览、实时源码回写与五动作闭环。 */
-export function PlanDrawer({ chat, expanded, onExpand, onClose }: PlanDrawerProps) {
+export function PlanDrawer({ chat, expanded, onExpand, onClose, embedded }: PlanDrawerProps) {
   const plan = chat.plan;
   const review = plan?.review;
   const [tab, setTab] = useState<'preview' | 'source'>('preview');
@@ -110,20 +111,13 @@ export function PlanDrawer({ chat, expanded, onExpand, onClose }: PlanDrawerProp
     }
   }
 
-  return <aside id="planDrawer" className={PL_DRAWER_CLASS} aria-label="计划审阅"
-    data-plan-drawer={plan?.status ?? 'inactive'} data-expanded={expanded || undefined}
-    onKeyDown={event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
-      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
-      event.preventDefault();
-      if (expanded) onExpand(false);
-      else onClose();
-    }}>
-    <header className={PL_HEADER_CLASS}>
-      <Lightbulb className={PL_HEAD_ICON_CLASS} size={15} aria-hidden="true" />
-      <h2 className={PL_HEADER_TITLE_CLASS} title={filePath}>{title}</h2>
-      <span className={PL_BADGE_CLASS} data-tone={statusTone}>{statusLabel}</span>
-      {review && <div className={PL_TABS_CLASS} role="tablist" aria-label="计划视图切换">
+  const contentView = <>
+    <div className={PL_SUBBAR_CLASS}>
+      {embedded && <span className={PL_BADGE_CLASS} data-tone={statusTone}>{statusLabel}</span>}
+      <code className={PL_PATH_CLASS} title={filePath}>{filePath}</code>
+      {syncState === 'saving' && <span className={PL_SYNC_CLASS}>同步中…</span>}
+      {syncState === 'saved' && <span className={PL_SYNC_OK_CLASS}>已同步草案</span>}
+      {embedded && review && <div className={PL_TABS_CLASS} role="tablist" aria-label="计划视图切换">
         <button type="button" role="tab" id="planTabPreview"
           className={cn(PL_TAB_BTN_BASE, tab === 'preview' ? PL_TAB_BTN_ACTIVE : PL_TAB_BTN_IDLE)}
           aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>预览</button>
@@ -131,22 +125,6 @@ export function PlanDrawer({ chat, expanded, onExpand, onClose }: PlanDrawerProp
           className={cn(PL_TAB_BTN_BASE, tab === 'source' ? PL_TAB_BTN_ACTIVE : PL_TAB_BTN_IDLE)}
           aria-selected={tab === 'source'} onClick={() => { setTocOpen(false); setTab('source'); }}>源码</button>
       </div>}
-      <Tooltip text={expanded ? '还原面板' : '放大面板'}>
-        <button type="button" className={PL_ICON_BTN_CLASS} aria-label={expanded ? '还原面板' : '放大面板'} onClick={() => onExpand(!expanded)}>
-          {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-        </button>
-      </Tooltip>
-      <Tooltip text="收起计划面板">
-        <button type="button" className={PL_ICON_BTN_CLASS} id="planCloseBtn" aria-label="收起计划面板" onClick={onClose}>
-          <X size={16} />
-        </button>
-      </Tooltip>
-    </header>
-
-    <div className={PL_SUBBAR_CLASS}>
-      <code className={PL_PATH_CLASS} title={filePath}>{filePath}</code>
-      {syncState === 'saving' && <span className={PL_SYNC_CLASS}>同步中…</span>}
-      {syncState === 'saved' && <span className={PL_SYNC_OK_CLASS}>已同步草案</span>}
       {review && tab === 'preview' && headings.length > 0 && <Popover.Root open={tocOpen} onOpenChange={setTocOpen}>
         <Popover.Trigger asChild>
           <button type="button" className={PL_SUBBAR_BTN_CLASS} id="planTocTrigger" aria-label="章节目录">
@@ -183,5 +161,45 @@ export function PlanDrawer({ chat, expanded, onExpand, onClose }: PlanDrawerProp
 
     {review && <PlanFooter key={review.reviewId} review={review} content={draft} edited={syncState !== 'idle'}
       busy={busy} onSave={() => void handleSave()} onResolve={(choice, opts) => void handleResolve(choice, opts)} />}
+  </>;
+
+  if (embedded) {
+    return <div id="planDrawer" className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden"
+      aria-label="计划审阅" data-plan-drawer={plan?.status ?? 'inactive'}>{contentView}</div>;
+  }
+
+  return <aside id="planDrawer" className={PL_DRAWER_CLASS} aria-label="计划审阅"
+    data-plan-drawer={plan?.status ?? 'inactive'} data-expanded={expanded || undefined}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
+      event.preventDefault();
+      if (expanded) onExpand(false);
+      else onClose();
+    }}>
+    <header className={PL_HEADER_CLASS}>
+      <Lightbulb className={PL_HEAD_ICON_CLASS} size={15} aria-hidden="true" />
+      <h2 className={PL_HEADER_TITLE_CLASS} title={filePath}>{title}</h2>
+      <span className={PL_BADGE_CLASS} data-tone={statusTone}>{statusLabel}</span>
+      {review && <div className={PL_TABS_CLASS} role="tablist" aria-label="计划视图切换">
+        <button type="button" role="tab" id="planTabPreview"
+          className={cn(PL_TAB_BTN_BASE, tab === 'preview' ? PL_TAB_BTN_ACTIVE : PL_TAB_BTN_IDLE)}
+          aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>预览</button>
+        <button type="button" role="tab" id="planTabSource"
+          className={cn(PL_TAB_BTN_BASE, tab === 'source' ? PL_TAB_BTN_ACTIVE : PL_TAB_BTN_IDLE)}
+          aria-selected={tab === 'source'} onClick={() => { setTocOpen(false); setTab('source'); }}>源码</button>
+      </div>}
+      <Tooltip text={expanded ? '还原面板' : '放大面板'}>
+        <button type="button" className={PL_ICON_BTN_CLASS} aria-label={expanded ? '还原面板' : '放大面板'} onClick={() => onExpand(!expanded)}>
+          {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+      </Tooltip>
+      <Tooltip text="收起计划面板">
+        <button type="button" className={PL_ICON_BTN_CLASS} id="planCloseBtn" aria-label="收起计划面板" onClick={onClose}>
+          <X size={16} />
+        </button>
+      </Tooltip>
+    </header>
+    {contentView}
   </aside>;
 }

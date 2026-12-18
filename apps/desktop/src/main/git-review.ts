@@ -142,7 +142,10 @@ export async function readGitReviewSummary(
   return {
     isRepo: true,
     repoRoot: probe.root,
+    worktreeName: probe.worktreeName,
+    isLinkedWorktree: probe.isLinkedWorktree,
     head: probe.head,
+    ...(probe.detached && { detached: true }),
     ...(probe.unborn && { unborn: true }),
     scope: mode,
     ...(activeBaseRef && { baseRef: activeBaseRef }),

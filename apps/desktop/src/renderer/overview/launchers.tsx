@@ -1,17 +1,16 @@
-/** 概览里始终可见的文件、浏览器和插件入口，以及对应右栏。 */
+/** 概览里始终可见的文件、浏览器和插件入口，均路由至统一右侧抽屉新增/激活标签。 */
 import type { ReactNode } from 'react';
 import { ChevronRight, Folder, Globe, Puzzle } from 'lucide-react';
 import type { Chat } from '../model';
-import { useWorkbench } from '../store';
 import { BrowserDrawer } from '../browser/drawer';
 import { FilesDrawer } from '../files/drawer';
 import { OVERVIEW_ROSTER_BTN_CLASS } from '../terminal/styles';
 import type { WorkspaceDrawer } from './navigation';
 
-/** 打开文件、浏览器或插件设置。 */
+/** 打开文件、浏览器或扩展插件标签页。 */
 export function OverviewLaunchers({ open, children }: {
-  /** 打开右栏。 */ open(drawer: WorkspaceDrawer, source?: HTMLElement): void;
-  /** 插在文件和浏览器之间，通常是终端入口。 */ children?: ReactNode;
+  /** 在统一右侧抽屉中新增或激活对应标签。 */ open(drawer: WorkspaceDrawer, source?: HTMLElement): void;
+  /** 插在文件和浏览器之间，通常是终端与后台服务入口。 */ children?: ReactNode;
 }) {
   return <>
     <button type="button" className={OVERVIEW_ROSTER_BTN_CLASS} data-overview-files="" onClick={event => open('files', event.currentTarget)}>
@@ -21,13 +20,13 @@ export function OverviewLaunchers({ open, children }: {
     <button type="button" className={OVERVIEW_ROSTER_BTN_CLASS} data-overview-browser="" onClick={event => open('browser', event.currentTarget)}>
       <Globe size={15} aria-hidden="true" /><span>浏览器</span><ChevronRight size={14} className="ms-auto" aria-hidden="true" />
     </button>
-    <button type="button" className={OVERVIEW_ROSTER_BTN_CLASS} data-overview-plugins="" onClick={() => useWorkbench.getState().show('modelCatalog')}>
+    <button type="button" className={OVERVIEW_ROSTER_BTN_CLASS} data-overview-plugins="" onClick={event => open('plugins', event.currentTarget)}>
       <Puzzle size={15} aria-hidden="true" /><span>插件</span><ChevronRight size={14} className="ms-auto" aria-hidden="true" />
     </button>
   </>;
 }
 
-/** 文件与浏览器右栏。浏览器打开后加载 google.com。 */
+/** 兼容旧独立抽屉入口。 */
 export function WorkspaceToolDrawers({ chat, drawer, expanded, onExpand, onClose }: {
   /** 当前会话。 */ chat: Chat;
   /** 当前右栏。 */ drawer?: WorkspaceDrawer;

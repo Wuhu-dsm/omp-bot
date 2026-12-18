@@ -6,7 +6,7 @@ import { Shell } from './shell';
 import { Composer } from './composer';
 import { Dock } from './dock';
 import { Panels } from './panels';
-import { ChatStream, FilePreview } from './stream';
+import { ChatStream } from './stream';
 import { SystemUI } from './components/ui';
 import { DEFAULT_BACKGROUND_THEME } from '../shared/desktop';
 import { cn } from './lib/cn';
@@ -47,7 +47,7 @@ const DESKTOP_ERROR_CLASS = 'desktop-error text-status-error text-[length:var(--
 function Stage() {
   const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
   if (!chat) return <Composer />;
-  return <SubagentWorkspace key={chat.id} chat={chat} FilePane={FilePreview}>
+  return <SubagentWorkspace key={chat.id} chat={chat}>
     <div className={CHAT_LAYOUT_CLASS}>
       <PauseNoticeBar chat={chat} />
       <ChatStream chat={chat} />

@@ -48,7 +48,7 @@ export const SA_WORKSPACE = cn(
   '[html[data-bg]_&]:[--sa-line:var(--border-hairline)]',
   '[html[data-bg]_&]:[--sa-link:var(--status-active)]',
   '[html[data-bg]_&]:[&>.sa-workspace-drawer]:backdrop-blur-[9px] [html[data-bg]_&]:[&>.sa-workspace-drawer]:backdrop-saturate-[126%]',
-  '[&>.sa-workspace-drawer]:flex [&>.sa-workspace-drawer]:flex-col [&>.sa-workspace-drawer]:flex-[0_0_clamp(344px,36%,520px)]',
+  '[&>.sa-workspace-drawer]:flex [&>.sa-workspace-drawer]:flex-col [&>.sa-workspace-drawer]:flex-[0_0_var(--right-drawer-width,480px)]',
   '[&>.sa-workspace-drawer]:min-h-0 [&>.sa-workspace-drawer]:min-w-0',
   '[&>.sa-workspace-drawer]:border-l [&>.sa-workspace-drawer]:border-l-[var(--sa-line)]',
   '[&>.sa-workspace-drawer]:bg-[var(--sa-panel)] [&>.sa-workspace-drawer]:text-ink',
@@ -63,9 +63,9 @@ export const SA_WORKSPACE = cn(
   '[&_[data-event-status=retry]]:text-status-attention [&_[data-event-status=approval]]:text-status-attention [&_[data-event-status=stopping]]:text-status-attention',
 );
 
-/** 主对话区容器：侧栏概览展开时切换为两列网格而不挤压主对话。 */
+/** 主对话区容器：侧栏概览展开时切换为两列网格而不挤压主对话；抽屉打开时允许概览作为浮层定位。 */
 export const SA_MAIN = cn(
-  'sa-main flex flex-1 flex-col min-w-0 min-h-0 [&>.m2-chat-layout]:h-auto',
+  'sa-main relative flex flex-1 flex-col min-w-0 min-h-0 [&>.m2-chat-layout]:h-auto',
   'data-[overview-side]:grid data-[overview-side]:[grid-template-columns:minmax(0,1fr)_clamp(244px,27cqw,354px)] data-[overview-side]:[grid-template-rows:minmax(0,1fr)]',
   '[&[data-overview-side]>.overview]:col-start-2 [&[data-overview-side]>.overview]:row-start-1',
   '[&[data-overview-side]>.m2-chat-layout]:col-start-1 [&[data-overview-side]>.m2-chat-layout]:row-start-1',

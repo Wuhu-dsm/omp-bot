@@ -18,6 +18,7 @@ import { historyTurns } from './runtime/reduce';
 import { canEdit, messageEdit } from './runtime/edit';
 import { catalogScopeChanged, evictColdTurns, removeRecentChat, touchRecentChat } from './chat-cache';
 import { evictStreamPosition } from './stream';
+import { useRightDrawerStore } from './right-drawer/store';
 import { initTerminalBridge } from './terminal';
 
 /** 窗口挂载前由 boot 绑定唯一客户端。 */
@@ -266,6 +267,7 @@ export async function boot(client: Desktop) {
           pendingTitles.delete(id);
           removeRecentChat(recentOpened, id);
           evictStreamPosition(id);
+          useRightDrawerStore.getState().purgeChat(id);
           set({ chats });
           void client.window.setSessionNotice(id, null);
           if (path) {

@@ -12,15 +12,19 @@ import {
   OVERVIEW_STATUS, OVERVIEW_SUMMARY,
 } from './styles';
 
+export { OverviewWorkspaceBanner } from './workspace-banner';
+
 /** 概览由顶栏按钮控制显隐；隐藏时整块卸载以重置子分组的展开状态。 */
-export function SessionOverview({ shown, trigger, show, children }: {
+export function SessionOverview({ shown, floating, context, trigger, show, children }: {
   /** 概览内容是否实际展开。 */ shown: boolean;
+  /** 右侧抽屉已打开时以浮层叠在主对话右上角，不挤压主对话。 */ floating?: boolean;
+  /** 位于概览标题下方的当前分支与工作树信息条。 */ context?: ReactNode;
   /** 抽屉关闭时的焦点回退引用（兼容保留）。 */ trigger: RefObject<HTMLButtonElement | null>;
   /** 用户手动开关概览。 */ show(open: boolean): void;
   /** 差异、子代理、后台命令和项目服务的真实内容。 */ children: ReactNode;
 }) {
   if (!shown) return null;
-  return <aside className={OVERVIEW_ASIDE} data-session-overview data-open="true" aria-label="概览"
+  return <aside className={OVERVIEW_ASIDE} data-session-overview data-open="true" data-floating={floating ? 'true' : undefined} aria-label="概览"
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
       event.preventDefault();
@@ -30,6 +34,7 @@ export function SessionOverview({ shown, trigger, show, children }: {
     <header className="overview-head">
       <OverviewIcon size={15} /> <span>概览</span>
     </header>
+    {context}
     <div className={OVERVIEW_BODY} id="sessionOverview">{children}</div>
   </aside>;
 }

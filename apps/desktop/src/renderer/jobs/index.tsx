@@ -22,22 +22,51 @@ export function JobSummary({ panel, hideServices }: {
 }
 
 /** 工作区提供统一宽度、互斥和覆盖；抽屉内保留列表折叠状态及阅读位置。 */
-export function JobDrawer({ panel }: { /** 同一工作区的作业面板。 */ panel: JobPanel }) {
-  if (!panel.open) return null;
-  return <DrawerContents key={panel.chatId} panel={panel} />;
+export function JobDrawer({ panel, embedded }: {
+  /** 同一工作区的作业面板。 */ panel: JobPanel;
+  /** 嵌入统一右侧抽屉时省略外层抽屉壳与放大/关闭按钮。 */ embedded?: boolean;
+}) {
+  if (!panel.open && !embedded) return null;
+  return <DrawerContents key={panel.chatId} panel={panel} embedded={embedded} />;
 }
 
-function DrawerContents({ panel }: { /** 当前会话已打开的抽屉。 */ panel: JobPanel }) {
+function DrawerContents({ panel, embedded }: {
+  /** 当前会话已打开的抽屉。 */ panel: JobPanel;
+  /** 是否嵌入统一右侧抽屉。 */ embedded?: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const backButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const listOrigin = useRef<HTMLElement | null>(null);
   const detail = !!(panel.job || panel.service);
   useLayoutEffect(() => {
+    if (embedded) return;
     if (detail) backButton.current?.focus({ preventScroll: true });
     else if (listOrigin.current?.getClientRects().length) listOrigin.current.focus({ preventScroll: true });
     else closeButton.current?.focus({ preventScroll: true });
-  }, [detail]);
+  }, [detail, embedded]);
+
+  const body = <>
+    <div className={JOB_DRAWER_BODY} hidden={detail}>
+      <JobList active={panel.active} recent={panel.recent} services={panel.services} loading={panel.loading} uncertain={panel.uncertain}
+        openJob={(row, source) => { listOrigin.current = source; panel.openJob(row, source); }}
+        openService={(item, source) => { listOrigin.current = source; panel.openService(item, source); }} />
+      {!panel.available && !panel.loading && <p className={JOB_LIST_NOTE}>没有可查看的后台命令或项目服务。</p>}
+    </div>
+    {panel.job && <div className={JOB_DRAWER_BODY}><JobDetails key={panel.job.row.key} detail={panel.job} /></div>}
+    {panel.service && <div className={JOB_DRAWER_BODY}><ServiceDetails key={panel.service.item.id} detail={panel.service} /></div>}
+  </>;
+
+  if (embedded) {
+    return <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden" aria-label="后台活动" data-job-drawer="">
+      {detail && <div className="flex items-center gap-2 h-9 px-3 border-b border-hairline flex-none">
+        <button type="button" ref={backButton} className={JOB_ICON_BUTTON} data-job-back title="返回后台列表"
+          aria-label="返回后台列表" onClick={panel.back}><ArrowLeft size={15} /></button>
+        <span className="text-[12.5px] font-semibold text-ink">{panel.job ? '后台命令详情' : '项目服务详情'}</span>
+      </div>}
+      {body}
+    </div>;
+  }
 
   return <aside className={JOB_DRAWER} aria-label="后台活动" data-job-drawer data-expanded={expanded ? 'true' : undefined}
     onKeyDown={event => {
@@ -60,13 +89,6 @@ function DrawerContents({ panel }: { /** 当前会话已打开的抽屉。 */ pa
       <button type="button" ref={closeButton} className={JOB_ICON_BUTTON} data-job-close aria-label="关闭后台抽屉"
         title="关闭后台抽屉" onClick={panel.close}><X size={17} /></button>
     </header>
-    <div className={JOB_DRAWER_BODY} hidden={detail}>
-      <JobList active={panel.active} recent={panel.recent} services={panel.services} loading={panel.loading} uncertain={panel.uncertain}
-        openJob={(row, source) => { listOrigin.current = source; panel.openJob(row, source); }}
-        openService={(item, source) => { listOrigin.current = source; panel.openService(item, source); }} />
-      {!panel.available && !panel.loading && <p className={JOB_LIST_NOTE}>没有可查看的后台命令或项目服务。</p>}
-    </div>
-    {panel.job && <div className={JOB_DRAWER_BODY}><JobDetails key={panel.job.row.key} detail={panel.job} /></div>}
-    {panel.service && <div className={JOB_DRAWER_BODY}><ServiceDetails key={panel.service.item.id} detail={panel.service} /></div>}
+    {body}
   </aside>;
 }

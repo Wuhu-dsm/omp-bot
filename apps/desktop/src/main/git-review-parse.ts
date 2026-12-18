@@ -1,7 +1,7 @@
 /** Git 差异解析、路径校验、仓库探测与本地未跟踪文件安全计数辅助模块。 */
 import { execFile } from 'node:child_process';
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { GitFileStatus, GitStagingState } from '../shared/git-review';
 import { git } from './worktrees/git';
@@ -25,8 +25,14 @@ export interface RepoProbe {
   root: string;
   /** 规范化后的物理根路径。 */
   realRoot: string;
+  /** 当前工作树目录简称。 */
+  worktreeName: string;
+  /** 是否为独立链接工作树（`.git` 为指针文件）。 */
+  isLinkedWorktree: boolean;
   /** 当前分支或游离提交短名。 */
   head?: string;
+  /** 是否处于游离 HEAD 状态。 */
+  detached: boolean;
   /** 尚无首个提交。 */
   unborn: boolean;
   /** 候选对比基线分支。 */
@@ -95,11 +101,15 @@ export async function probeRepo(cwd: string): Promise<RepoProbe | null> {
   }
   if (!root) return null;
   const realRoot = await realpath(root).catch(() => root);
+  const worktreeName = basename(root);
+  const isLinkedWorktree = await lstat(join(root, '.git')).then(stat => stat.isFile()).catch(() => false);
   let head: string | undefined;
+  let detached = false;
   try {
     head = (await git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')).trim() || undefined;
   } catch {
     head = await git(root, 'rev-parse', '--short', 'HEAD').then(v => v.trim() || undefined).catch(() => undefined);
+    detached = Boolean(head);
   }
   const unborn = await git(root, 'rev-parse', '--verify', '--quiet', 'HEAD').then(() => false).catch(() => true);
 
@@ -124,7 +134,7 @@ export async function probeRepo(cwd: string): Promise<RepoProbe | null> {
       push(ref);
     }
   }
-  return { root, realRoot, head, unborn, baseCandidates: candidates };
+  return { root, realRoot, worktreeName, isLinkedWorktree, head, detached, unborn, baseCandidates: candidates };
 }
 
 /** 计算指定基线引用与 HEAD 的合并基点。 */

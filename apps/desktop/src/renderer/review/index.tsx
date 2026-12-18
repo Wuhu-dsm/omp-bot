@@ -174,6 +174,7 @@ export function useReviewPanel(chat: Chat, navigation?: ReviewNavigation): Revie
 
 interface Props {
   /** 当前会话的共享审阅状态。 */ panel: ReviewPanel;
+  /** 嵌入统一右侧抽屉时省略外层抽屉壳与重复标题栏。 */ embedded?: boolean;
 }
 
 function sessionLabel(data: SessionReview) {
@@ -234,10 +235,10 @@ function ModeTabs({ panel }: Props) {
   </div>;
 }
 
-function DrawerView({ panel }: Props) {
+function DrawerView({ panel, embedded }: Props) {
   const [expanded, setExpanded] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
+  useLayoutEffect(() => { if (!embedded) heading.current?.focus({ preventScroll: true }); }, [embedded]);
 
   function resize(value: boolean) {
     setExpanded(value);
@@ -248,31 +249,7 @@ function DrawerView({ panel }: Props) {
   const isTurn = panel.mode === 'turn';
   const activeSnapshotData = isTurn ? panel.turnData : panel;
 
-  return <aside className={RV_DRAWER_CLASS} aria-label="改动审阅"
-    data-review-drawer="" data-review-active-mode={panel.mode} data-expanded={expanded ? 'true' : undefined}
-    onKeyDown={event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (expanded) resize(false);
-      else panel.close();
-    }}>
-    <header className={RV_HEADER_CLASS}>
-      <FileDiff size={17} aria-hidden="true" />
-      <h2 ref={heading} className={RV_HEADER_TITLE_CLASS} tabIndex={-1}>改动审阅</h2>
-      <Tooltip text={expanded ? '还原审阅' : '放大审阅'}>
-        <button type="button" className={RV_ICON_BTN_CLASS} data-review-expand=""
-          aria-label={expanded ? '还原审阅' : '放大审阅'} aria-pressed={expanded} onClick={() => resize(!expanded)}>
-          {expanded ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
-        </button>
-      </Tooltip>
-      <Tooltip text="收起审阅" shortcut="Esc">
-        <button type="button" className={RV_ICON_BTN_CLASS} data-review-close="" aria-label="收起审阅" onClick={panel.close}>
-          <X size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
-    </header>
-
+  const body = <>
     <ModeTabs panel={panel} />
 
     {isGit ? (
@@ -307,10 +284,42 @@ function DrawerView({ panel }: Props) {
           version={panel.version} selectFile={panel.selectFile} selectVersion={panel.selectVersion} />
       </>
     )}
+  </>;
+
+  if (embedded) {
+    return <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden" aria-label="改动审阅"
+      data-review-drawer="" data-review-active-mode={panel.mode}>{body}</div>;
+  }
+
+  return <aside className={RV_DRAWER_CLASS} aria-label="改动审阅"
+    data-review-drawer="" data-review-active-mode={panel.mode} data-expanded={expanded ? 'true' : undefined}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (expanded) resize(false);
+      else panel.close();
+    }}>
+    <header className={RV_HEADER_CLASS}>
+      <FileDiff size={17} aria-hidden="true" />
+      <h2 ref={heading} className={RV_HEADER_TITLE_CLASS} tabIndex={-1}>改动审阅</h2>
+      <Tooltip text={expanded ? '还原审阅' : '放大审阅'}>
+        <button type="button" className={RV_ICON_BTN_CLASS} data-review-expand=""
+          aria-label={expanded ? '还原审阅' : '放大审阅'} aria-pressed={expanded} onClick={() => resize(!expanded)}>
+          {expanded ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+        </button>
+      </Tooltip>
+      <Tooltip text="收起审阅" shortcut="Esc">
+        <button type="button" className={RV_ICON_BTN_CLASS} data-review-close="" aria-label="收起审阅" onClick={panel.close}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </Tooltip>
+    </header>
+    {body}
   </aside>;
 }
 
 /** 审阅与其他右侧抽屉互斥，关闭后仅保留会话内的文件和版本选择。 */
-export function ReviewDrawer({ panel }: Props) {
-  return panel.open ? <DrawerView key={panel.chatId} panel={panel} /> : null;
+export function ReviewDrawer({ panel, embedded }: Props) {
+  return panel.open || embedded ? <DrawerView key={panel.chatId} panel={panel} embedded={embedded} /> : null;
 }

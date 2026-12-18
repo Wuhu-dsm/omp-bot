@@ -28,6 +28,8 @@ export const OVERVIEW_ASIDE = cn(
   'data-[open=true]:backdrop-blur-[16px]',
   '[.sa-main[data-overview-side]>&]:self-start [.sa-main[data-overview-side]>&]:justify-self-stretch',
   '[.sa-main[data-overview-side]>&]:w-auto [.sa-main[data-overview-side]>&]:max-w-none [.sa-main[data-overview-side]>&]:ms-0',
+  'data-[floating=true]:absolute data-[floating=true]:top-0 data-[floating=true]:right-0 data-[floating=true]:z-[12]',
+  'data-[floating=true]:w-[min(328px,calc(100%-24px))] data-[floating=true]:max-h-[min(460px,calc(100%-24px))]',
   '[&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-[var(--sa-link)] [&_button]:focus-visible:-outline-offset-2',
   '[&_summary]:focus-visible:outline-2 [&_summary]:focus-visible:outline-[var(--sa-link)] [&_summary]:focus-visible:-outline-offset-2',
   '[&>.overview-head]:flex [&>.overview-head]:items-center [&>.overview-head]:gap-[7px] [&>.overview-head]:flex-none',
@@ -83,6 +85,27 @@ export const OVERVIEW_AGENT_PARENT = 'block overflow-hidden text-ellipsis whites
 
 /** 概览子代理当前意图副标。 */
 export const OVERVIEW_AGENT_INTENT = 'overview-agent-intent block overflow-hidden text-ellipsis whitespace-nowrap mt-[2px] text-[12px] text-ink-secondary';
+
+/** 概览顶部当前分支与工作树信息行容器。 */
+export const OVERVIEW_CONTEXT_CLASS = cn(
+  'overview-context flex items-center gap-1.5 min-w-0 px-[10px] py-[5px] border-t border-t-[var(--overview-border)]',
+  'bg-[color-mix(in_srgb,var(--surface-canvas)_45%,transparent)] text-[11.5px] leading-[1.35] flex-none select-none',
+);
+
+/** 当前分支标签容器。 */
+export const OVERVIEW_CONTEXT_BRANCH_CLASS = 'inline-flex items-center gap-1 min-w-0 flex-1 font-medium text-ink';
+
+/** 主工作区 / 非 Git 徽标。 */
+export const OVERVIEW_CONTEXT_BADGE_CLASS = cn(
+  'inline-flex items-center gap-1 max-w-[48%] min-w-0 flex-none px-1.5 py-[1px] rounded-full',
+  'bg-hover text-ink-secondary text-[10.5px] font-medium',
+);
+
+/** 独立工作树强调徽标。 */
+export const OVERVIEW_CONTEXT_LINKED_BADGE_CLASS = cn(
+  'inline-flex items-center gap-1 max-w-[54%] min-w-0 flex-none px-1.5 py-[1px] rounded-full',
+  'bg-[color-mix(in_srgb,var(--prism-violet)_14%,transparent)] text-[var(--sa-link,var(--prism-violet))] text-[10.5px] font-medium',
+);
 
 /** 概览子代理右侧状态文案与运行态脉冲圆点。 */
 export const OVERVIEW_STATUS = cn(

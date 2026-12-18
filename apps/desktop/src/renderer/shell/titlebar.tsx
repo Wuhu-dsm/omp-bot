@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Tooltip } from '../components/ui';
 import { cn } from '../lib/cn';
 import { OverviewIcon } from '../overview/icon';
+import { selectChatRightDrawer, useRightDrawerStore } from '../right-drawer/store';
 import { isMac, primaryShortcut } from '../shortcuts';
 import { useWorkbench } from '../store';
 import {
@@ -43,6 +44,7 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
   const theme = useWorkbench(s => s.prefs.theme);
   const prefer = useWorkbench(s => s.prefer);
   const fallback = useWorkbench(s => s.project);
+  const activeId = useWorkbench(s => s.active);
   const chat = useWorkbench(useShallow(s => {
     const item = s.chats.find(entry => entry.id === s.active);
     return item ? { cwd: item.cwd, name: item.name, title: item.title } : null;
@@ -50,6 +52,8 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
   const collapsed = useWorkbench(s => s.collapsed);
   const overviewOpen = useWorkbench(s => s.overviewOpen);
   const toggleOverview = useWorkbench(s => s.toggleOverview);
+  const rightDrawerOpen = useRightDrawerStore(s => selectChatRightDrawer(s, activeId).open);
+  const toggleRightDrawer = useRightDrawerStore(s => s.toggle);
   const unread = useWorkbench(s => s.collapsed && s.chats.some(item => item.unread));
   const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
   const target = chat ?? fallback;
@@ -121,6 +125,24 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
         <Tooltip text={overviewOpen ? '隐藏概览' : '显示概览'}><button type="button" className={AGENT_SHORTCUT_BTN_CLASS}
           aria-label="切换概览" aria-pressed={overviewOpen} data-overview-toggle onClick={toggleOverview}>
           <OverviewIcon size={16} />
+        </button></Tooltip>
+        <Tooltip text={!activeId ? '进入会话后可打开右侧抽屉' : rightDrawerOpen ? '收起右侧抽屉' : '打开右侧抽屉'}><button
+          type="button"
+          id="rightDrawerToggleBtn"
+          className={AGENT_SHORTCUT_BTN_CLASS}
+          aria-label="切换右侧抽屉"
+          aria-pressed={Boolean(activeId && rightDrawerOpen)}
+          aria-expanded={Boolean(activeId && rightDrawerOpen)}
+          data-right-drawer-toggle=""
+          disabled={!activeId}
+          onClick={() => { if (activeId) toggleRightDrawer(activeId); }}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+            {activeId && rightDrawerOpen
+              ? <path d="M9.5 2.5h2.7A1.8 1.8 0 0 1 14 4.3v7.4a1.8 1.8 0 0 1-1.8 1.8H9.5V2.5Z" fill="currentColor" stroke="none" />
+              : <line x1="9.5" y1="2.5" x2="9.5" y2="13.5" />}
+          </svg>
         </button></Tooltip>
       </div>
       <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className={TITLEBAR_ICON_BTN_CLASS} id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
