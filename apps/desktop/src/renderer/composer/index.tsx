@@ -8,13 +8,13 @@ import { useShallow } from 'zustand/react/shallow';
 import { LoadingState } from '../components/ui';
 import { localIntent } from '../runtime/input';
 import { runningConfigDiff } from '../runtime/model-switch';
+import { effectivePlanDraft, resolvePlanComposerModel } from '../runtime/plan-model';
 import { useInputActions } from './actions';
 import { useAttachments } from './attachments';
 import type { Draft, Permission } from '../model';
 import { useWorkbench } from '../store';
 import { ContextPicker } from './context';
 import { ModelPicker } from './models';
-import { currentModel } from '../model-options';
 import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
 import { ComposerFrame } from './frame';
@@ -104,7 +104,11 @@ function MainComposer() {
   }));
   const draft = useWorkbench((state) => state.chats.find((item) => item.id === state.active)?.draft ?? state.welcome);
   const models = useWorkbench((state) => state.models);
-  const model = currentModel(models, draft.model);
+  const plan = chat?.plan;
+  const planActive = Boolean(plan && plan.status !== 'inactive');
+  const resolvedModel = resolvePlanComposerModel(models, draft, plan);
+  const model = resolvedModel.model;
+  const effectiveDraft = effectivePlanDraft(models, draft, plan);
   const sendKey = useWorkbench((state) => state.prefs.sendKey);
   const mode = useWorkbench((state) => state.prefs.mode);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -121,15 +125,13 @@ function MainComposer() {
   const content = hasContent(draft);
   const goalCompose = useWorkbench(state => state.goalCompose === (state.active ?? ''));
   const inShell = Boolean(chat?.inShell);
-  const effectiveMode = mode === 'steer' && runningConfigDiff(chat?.runningConfig, draft) !== 'none' ? 'followUp' : mode;
+  const effectiveMode = mode === 'steer' && runningConfigDiff(chat?.runningConfig, effectiveDraft) !== 'none' ? 'followUp' : mode;
   const action = !chat?.running || chat.blocked ? 'send' : !inShell && content && !chat.editing ? effectiveMode : 'stop';
   const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && (Boolean(model) || slash || Boolean(local) || goalCompose));
   const hint = chat?.blocked ? '连接恢复后可发送' : action === 'stop' ? inShell ? '停止本地命令' : actions.stop
     : slash ? '执行快捷操作' : local ? '本地运行' : actions[action];
   const permission = permissions[draft.permission];
   const PermissionIcon = permission.icon;
-  const plan = chat?.plan;
-  const planActive = Boolean(plan && plan.status !== 'inactive');
   // 计费用量可能叠加了同一段前缀；窗口占用只使用同一模型最近一次 SDK 快照。
   const context = chat?.context;
   const usage = context && context.provider === model?.provider && context.modelId === model.id ? context : undefined;
@@ -207,7 +209,8 @@ function MainComposer() {
       } }}
       controls={<>
         {attachments.button}
-        <ModelPicker model={model} choices={draft.choices} menus={menus} plan={plan} />
+        <ModelPicker model={model} choices={resolvedModel.choices} menus={menus}
+          usingPlanRole={resolvedModel.usingPlanRole} manualPlanOverride={resolvedModel.manualOverride} />
         <div className={cpSpaceClass} />
         <Picker kind="permissions" id="permissionTrigger" label="选择权限" hint={permission.name} alignEnd menus={menus}
           trigger={<><PermissionIcon className={cpIconClass} aria-hidden="true" /><span className={cpLabelClass}>{permission.name}</span><Down /></>}>
@@ -220,7 +223,7 @@ function MainComposer() {
               }} />;
           })}
         </Picker>
-        <ModeCapsule chat={chat} menus={menus} />
+        <ModeCapsule chat={chat} menus={menus} tempModel={resolvedModel.manualOverride ? model : undefined} />
         <ContextPicker key={source ? `${source.id}:${source.anchorId}` : 'cold'} source={source}
           usage={usage} limit={limit} menus={menus} />
       </>} />

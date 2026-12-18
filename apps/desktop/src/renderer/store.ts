@@ -3,10 +3,11 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { DEFAULT_BACKGROUND_THEME, type Desktop } from '../shared/desktop';
 import { message } from './components/ui';
 import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
-import { choicesFromHistory, currentModel } from './model-options';
+import { choicesFromHistory } from './model-options';
 import { createRuntime } from './runtime/session';
 import { bindBranchActions } from './runtime/branch';
 import { bindPlanActions } from './runtime/plan';
+import { effectivePlanDraft, planModelChoiceNotice, syncDraftModels } from './runtime/plan-model';
 import { bindWorkflowActions, extractColdWorkflowPatch } from './runtime/workflow';
 import { bindSubmit } from './runtime/submit';
 import { deferredToggleNotice, formatModelSwitchNotice } from './runtime/model-switch';
@@ -226,10 +227,7 @@ export async function boot(client: Desktop) {
       toggleOverview: () => set(s => ({ overviewOpen: !s.overviewOpen })), setOverviewOpen: overviewOpen => set({ overviewOpen }),
       beginGoalCompose() { if (!get().worktreeBusy) set({ goalCompose: get().active ?? '' }); },
       cancelGoalCompose() { if (get().goalCompose !== undefined) set({ goalCompose: undefined }); },
-      applyModels(nextModels) {
-        const sync = (current?: ModelSummary) => (current && nextModels.find(m => m.provider === current.provider && m.id === current.id)) ?? nextModels[0];
-        set(s => ({ models: nextModels, welcome: { ...s.welcome, model: sync(s.welcome.model) }, chats: s.chats.map(c => ({ ...c, draft: { ...c.draft, model: sync(c.draft.model) } })) }));
-      },
+      applyModels: nextModels => set(s => ({ models: nextModels, welcome: syncDraftModels(s.welcome, nextModels), chats: s.chats.map(c => ({ ...c, draft: syncDraftModels(c.draft, nextModels) })) })),
       async manage(id, action, title) {
         if (get().worktreeBusy) return false;
         const chat = find(id);
@@ -309,12 +307,15 @@ export async function boot(client: Desktop) {
         else set({ welcome: { ...get().welcome, ...patch } });
       },
       chooseModel(model) {
-        const chat = find(), prev = chat ? chat.draft.model : get().welcome.model;
+        const chat = find(), planChoice = chat && planModelChoiceNotice(get().models, chat.draft, chat.plan, model, chat.running);
+        if (chat && planChoice?.temporary) {
+          change(chat.id, { draft: { ...chat.draft, planModel: model } });
+          return void (planChoice.notice && message.info(planChoice.notice));
+        }
+        const prev = chat ? chat.draft.model : get().welcome.model;
         if (chat) change(chat.id, { draft: { ...chat.draft, model } });
         set(s => ({ welcome: { ...s.welcome, model } }));
-        if ((chat || prev) && (!prev || prev.provider !== model.provider || prev.id !== model.id)) {
-          message.info(formatModelSwitchNotice(model, Boolean(chat)));
-        }
+        if ((chat || prev) && (!prev || prev.provider !== model.provider || prev.id !== model.id)) message.info(formatModelSwitchNotice(model, Boolean(chat)));
         void save({ defaultModel: { provider: model.provider, id: model.id } });
       },
       submit: bindSubmit({ get, set, change, remember, start: runtime.start, firstSend: trees.firstSend, narrow }),
@@ -334,9 +335,9 @@ export async function boot(client: Desktop) {
         const chat = find();
         if (!chat?.editing?.text.trim() || !canEdit(chat)) return;
         if (chat.editing.text.trimStart().startsWith('/')) return void message.info('请从主输入框执行快捷操作');
-        const { draft, editing } = chat, model = currentModel(get().models, draft.model);
-        if (!model) return void message.error('请先选择可用模型');
-        void runtime.start(chat.id, draft.model === model ? draft : { ...draft, model }, editing);
+        const { draft, editing } = chat, effective = effectivePlanDraft(get().models, draft, chat.plan);
+        if (!effective.model) return void message.error('请先选择可用模型');
+        void runtime.start(chat.id, effective, editing);
       },
       stop: runtime.stop, respond: runtime.respond, resume: runtime.resume, reconnect: runtime.reconnect,
       selectRequest(chatId, requestId) {

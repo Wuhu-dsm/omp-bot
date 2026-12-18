@@ -8,10 +8,11 @@ import { PIXI_HD_SCENE_FACTORIES, PixiHdStageHost, registerActivePixiHost } from
 
 const INTERACTIVE_SELECTOR = [
   'button', 'a', 'select', 'textarea', 'input', '[role="button"]', '[role="dialog"]',
-  '.composer-wrap', '.cp-wrap', '.cp-slot', '.new-session-controls', '.shared-warn-bar',
-  '.overview-popover', '.overview', '.rv-drawer', '.sa-drawer', '.term-drawer', '.plan-drawer',
+  '.composer-wrap', '.cp-wrap', '.cp-slot', '.cp-menu', '.wf-mode-pop', '.input-actions',
+  '.new-session-controls', '.shared-warn-bar', '.overview-popover', '.overview',
+  '.rv-drawer', '.sa-drawer', '.term-drawer', '.plan-drawer', '.pl-drawer', '.sa-workspace-drawer',
   '.playback-pill', '.pinned-card', '.card', '.turn-user', '.stream-user',
-  '.thinking-box', '.tool-stream-card', '.assistant-prose', '.stream-prose', '.plan-doc-card',
+  '.thinking-box', '.tool-stream-card', '.assistant-prose', '.stream-prose', '.plan-doc-card', '.pl-stream-card',
   '.subagent-inline-group', '.pause-card-cool', '.artifact-card', '.ttsr-card', '.retry-live-card',
   '.goal-card', '.aborted-card', '.turn-diff-bar', '.settings-panel', '.search-panel',
 ].join(',');

@@ -33,6 +33,7 @@ export interface Draft {
   /** 正文。 */ text: string;
   /** 只保留已授权文件的凭据与折叠的粘贴。 */ files: ComposerAsset[];
   /** 当前模型。 */ model?: ModelSummary;
+  /** 计划模式内手动临时选中的模型（退出或批准执行后清空，不覆盖原模型与全局默认）。 */ planModel?: ModelSummary;
   /** 每个提供商和模型独立的思考模式、手动位置与速度。 */ choices: Choices;
   /** 工具能力选择。 */ permission: Permission;
   /** 输入框选区。 */ selection?: [number, number, 'forward' | 'backward' | 'none'];

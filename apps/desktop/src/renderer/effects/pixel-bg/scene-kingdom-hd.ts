@@ -300,7 +300,8 @@ export function createKingdomHdScene(shared: HdSharedTextures): HdScene {
         dynamicG.star(p.x, p.y, 5, 13, 6, elapsed * 5).fill(0xfde047).stroke({ width: 1.5, color: 0xd97706 });
       } else {
         dynamicG.roundRect(p.x - 8, p.y - 2, 16, 12, 4).fill(0xfef3c7);
-        dynamicG.arc(p.x, p.y, 12, Math.PI, 0).closePath().fill(0xef4444);
+        // 先 moveTo 到圆弧左端点，避免 PixiJS v8 从原点 (0,0) 拉出红色斜角连线。
+        dynamicG.moveTo(p.x - 12, p.y).arc(p.x, p.y, 12, Math.PI, 0).closePath().fill(0xef4444);
         dynamicG.circle(p.x - 5, p.y - 5, 3).circle(p.x + 5, p.y - 5, 3).fill(0xffffff);
       }
     }

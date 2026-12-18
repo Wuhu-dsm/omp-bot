@@ -169,13 +169,10 @@ export class OmpSdkAdapter implements SdkSessionController {
     const modelRegistry = models.registry;
     if (!session || !modelRegistry || !toolPolicy || !runtime || !ui) throw new Error("会话尚未初始化");
     if (this.stopping) throw new Error("会话正在停止，请稍后发送");
-    const { provider: rawProvider, modelId: rawModelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
+    const { provider, modelId, thinkingLevel, modelSpeed, streamingBehavior } = params;
     const planSnap = this.hosts?.plan.orchestrator.getSnapshot();
-    const keepPlanModel = Boolean(planSnap?.planModelActive &&
-      (!rawProvider || (rawProvider === planSnap.previousModel?.provider && rawModelId === planSnap.previousModel?.modelId)));
-    const provider = keepPlanModel ? undefined : rawProvider;
-    const modelId = keepPlanModel ? undefined : rawModelId;
-    const { wantsModel, queued, permission } = planDelivery({ ...params, provider, modelId }, session, toolPolicy, this.requested,
+    const planActive = Boolean(planSnap && planSnap.status !== "inactive");
+    const { wantsModel, queued, permission } = planDelivery(params, session, toolPolicy, this.requested,
       !!this.config.requireS2, !!this.events?.active, runtime.history.writing);
     const edit = editTarget === undefined ? undefined : new SessionEdit(session, targetEntryId(editTarget, this.migratedUsers), this.emit);
     const primary = queued ? undefined : Promise.withResolvers<void>();
@@ -195,11 +192,12 @@ export class OmpSdkAdapter implements SdkSessionController {
         const next = resolveOptions(model, selection, modelRegistry.modelsDbPath);
         selection.thinkingLevel = next.level;
         selection.modelSpeed = next.modelSpeed;
-        const switched = await models.apply(session, model);
+        const switched = await models.apply(session, model, planActive);
         if (generation !== this.generation) return false;
         const noticeText = [next.fallbackNotice, applyOptions(session, next, this.requested, switched)].filter(Boolean).join("；");
         if (noticeText) this.emit({ type: "notice", message: noticeText, modelUpdate: modelSummary(model, session.settings, modelRegistry.modelsDbPath) });
         this.requested = selection;
+        if (planActive && switched) this.hosts?.plan.orchestrator.onManualModelOverride({ provider: model.provider, modelId: model.id });
         await toolPolicy.apply(permission);
         if (generation !== this.generation) return false;
       }

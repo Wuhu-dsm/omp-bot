@@ -1,7 +1,7 @@
 /** 底栏唯一互斥模式胶囊：统一承载 Plan / Goal（含状态·轮次·词元）/ Guided Goal / Precise 与点击详情浮层。 */
 import { Compass, Crosshair, FileText, Lightbulb, LogOut, Target, X } from 'lucide-react';
 import { useState } from 'react';
-import type { Chat } from '../model';
+import type { Chat, ModelSummary } from '../model';
 import { Popover } from '../components/ui';
 import { cn } from '../lib/cn';
 import { useWorkbench } from '../store';
@@ -40,10 +40,11 @@ function formatCompactTokens(tokens: number): string {
 interface ModeCapsuleProps {
   /** 当前前台会话模式摘要（欢迎页为空）。 */ chat?: Pick<Chat, 'plan' | 'goal' | 'precise'> | null;
   /** 输入器浮层互斥状态。 */ menus: Menus;
+  /** 若用户在计划模式内手动临时改选了模型，用于浮层副标回显。 */ tempModel?: ModelSummary;
 }
 
 /** 底栏权限选择器右侧的单一互斥模式胶囊槽位。 */
-export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
+export function ModeCapsule({ chat, menus, tempModel }: ModeCapsuleProps) {
   const [open, setOpen] = useState(false);
   const [dropConfirm, setDropConfirm] = useState(false);
   const [budgetEditing, setBudgetEditing] = useState(false);
@@ -66,7 +67,7 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
         {(close) => <>
           <div className={cpPlanPopHeadClass}>
             <strong className={cpPlanPopTitleClass}>计划模式 · 只读规划</strong>
-            <small className={cpPlanPopSubClass}>{plan?.planModelActive && plan.planModel ? `临时模型 @plan · ${plan.planModel.modelName || plan.planModel.modelId}` : (plan?.planFilePath || '只读调研并起草计划')}</small>
+            <small className={cpPlanPopSubClass}>{tempModel ? `临时模型 · ${tempModel.name}` : plan?.planModelActive && plan.planModel ? `临时模型 @plan · ${plan.planModel.modelName || plan.planModel.modelId}` : (plan?.planFilePath || '只读调研并起草计划')}</small>
           </div>
           <Choice value="open" label={planReviewing ? '打开计划审阅' : '查看计划草案'} icon={FileText}
             subtitle={plan?.planFilePath || '在右侧面板查看'} onChoose={() => {
