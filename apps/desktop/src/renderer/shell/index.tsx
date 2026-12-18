@@ -5,6 +5,7 @@ import { Backdrop, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
+import { withViewTransition } from '../lib/view-transition';
 import { registerRightDrawerOpenHook, useRightDrawerStore } from '../right-drawer/store';
 import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
@@ -39,18 +40,18 @@ function dismissNarrowSidebar() {
 
 function newChat(target?: Project) {
   dismissNarrowSidebar();
-  useWorkbench.getState().newChat(target);
+  withViewTransition(() => useWorkbench.getState().newChat(target));
   requestAnimationFrame(() => document.getElementById('welcomeInput')?.focus({ preventScroll: true }));
 }
 
 function show(panel: 'search' | 'general' | 'sendKey' | 'agents' | 'models' | 'usageStats') {
   dismissNarrowSidebar();
-  useWorkbench.getState().show(panel);
+  withViewTransition(() => useWorkbench.getState().show(panel));
 }
 
 function openHome() {
   dismissNarrowSidebar();
-  useWorkbench.getState().open();
+  withViewTransition(() => useWorkbench.getState().open());
 }
 
 function openSearch() { show('search'); }
@@ -61,7 +62,7 @@ function addWorkspace() {
 }
 function goChat(id: string, fromKeyboard: boolean) {
   dismissNarrowSidebar();
-  useWorkbench.getState().open(id);
+  withViewTransition(() => useWorkbench.getState().open(id));
   if (fromKeyboard) requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
 }
 
@@ -122,7 +123,7 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
   }, []);
   useEffect(() => {
     registerRightDrawerOpenHook(() => {
-      if (useWorkbench.getState().overviewOpen) useWorkbench.getState().setOverviewOpen(false);
+      if (useWorkbench.getState().overviewOpen) withViewTransition(() => useWorkbench.getState().setOverviewOpen(false));
     });
     const offChats = useWorkbench.subscribe((state, prev) => {
       if (state.chats === prev.chats) return;

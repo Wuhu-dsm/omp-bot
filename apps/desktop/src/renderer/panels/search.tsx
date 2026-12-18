@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { ColdSearchHit } from '../../shared/desktop';
 import { LoadingState } from '../components/ui';
+import { withViewTransition } from '../lib/view-transition';
 import { useWorkbench } from '../store';
 import { indexFiles, indexProjects, scopeKeys, scopes, searchGroups, supportsProject } from './search-data';
 import type { SearchRow, SearchScope } from './search-data';
@@ -141,17 +142,19 @@ export function SearchPanel() {
       return;
     }
     const state = useWorkbench.getState();
-    if (row.kind === 'settings') return state.show(row.setting);
-    if (row.kind === 'actions') {
-      if (row.action === 'settings') return state.show('general');
-      if (row.action === 'sidebar') state.collapse(!state.collapsed);
-      else state.prefer({ theme: state.prefs.theme === 'light' ? 'dark' : 'light' });
-    } else if (row.kind === 'sessions') state.open(row.chatId);
-    else {
-      if (state.active !== row.preview.chatId) state.open(row.preview.chatId);
-      state.inspect(row.preview);
-    }
-    state.show();
+    withViewTransition(() => {
+      if (row.kind === 'settings') return state.show(row.setting);
+      if (row.kind === 'actions') {
+        if (row.action === 'settings') return state.show('general');
+        if (row.action === 'sidebar') state.collapse(!state.collapsed);
+        else state.prefer({ theme: state.prefs.theme === 'light' ? 'dark' : 'light' });
+      } else if (row.kind === 'sessions') state.open(row.chatId);
+      else {
+        if (state.active !== row.preview.chatId) state.open(row.preview.chatId);
+        state.inspect(row.preview);
+      }
+      state.show();
+    });
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -200,7 +203,7 @@ export function SearchPanel() {
     if (found && found.id !== active?.id) setSelected(found.id);
   }
 
-  const close = () => useWorkbench.getState().show();
+  const close = () => withViewTransition(() => useWorkbench.getState().show());
   const projectMenu = menu === 'project' ? [{ value: '', label: '全部项目', icon: Layers },
     ...directory.map(item => ({ value: item.id, label: item.name, title: item.cwd, icon: Folder }))] : [];
   const empty = loading ? '正在搜索历史会话…' : failed ? '暂时无法搜索历史正文' : '没有匹配的结果';

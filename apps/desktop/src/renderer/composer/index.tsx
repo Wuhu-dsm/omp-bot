@@ -13,6 +13,7 @@ import { effectivePlanDraft, resolvePlanComposerModel } from '../runtime/plan-mo
 import { useInputActions } from './actions';
 import { useAttachments } from './attachments';
 import type { Draft, Permission } from '../model';
+import { withViewTransition } from '../lib/view-transition';
 import { useWorkbench } from '../store';
 import { ContextPicker } from './context';
 import { ModelPicker } from './models';
@@ -185,7 +186,8 @@ function MainComposer() {
       void state.goalCreate(text);
       return;
     }
-    state.submit();
+    if (!active) withViewTransition(() => state.submit());
+    else state.submit();
   }
 
   return <div className={cpWrapMainClass} aria-busy={worktreeBusy} {...worktreeBusy ? {} : attachments.drop}>

@@ -6,6 +6,7 @@ import { TOOL_SYNTAX_CLASS } from './preview.styles';
 export const TOOL_VARS = cn(
   '[--stream-mono:"JetBrains_Mono","Cascadia_Code",Consolas,"Microsoft_YaHei_UI",monospace]',
   '[--stream-secondary:color-mix(in_srgb,var(--ink-secondary)_72%,var(--ink-muted))]',
+  'light:[--stream-secondary:color-mix(in_srgb,var(--ink-secondary)_42%,var(--ink-primary))]',
   '[--stream-accent:color-mix(in_srgb,var(--prism-violet)_73%,var(--ink-primary))]',
   '[--stream-shadow:0_1px_2px_rgb(0_0_0/3%),0_9px_26px_-10px_rgb(26_30_49/11%)]',
   'dark:[--stream-shadow:0_6px_24px_-8px_rgb(0_0_0/35%)]',

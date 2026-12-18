@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Eye, Plus, RotateCw, Search, X } 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { LoadingState } from '../../components/ui';
+import { withViewTransition } from '../../lib/view-transition';
 import { useWorkbench } from '../../store';
 import { AdvisorSettingsPanel } from '../advisor-settings';
 import { createAdvisorSettingsSession } from '../advisor-settings/session';
@@ -185,7 +186,7 @@ export function AgentSettingsPanel({ setting, initialAdvisor, advisorClose }: {
 
   if (advisor) return <AdvisorSettingsPanel session={advisor} models={data} modelLoadFailed={!!error && !data}
     closeRequest={advisorClose} back={() => { returnToAdvisorEntry.current = true; setDetail(false); setAdvisor(undefined); }}
-    close={() => show()} search={() => show('search')} settings={() => show('general')} />;
+    close={() => withViewTransition(() => show())} search={() => show('search')} settings={() => show('general')} />;
 
   return <section className={S.AGENT_SETTINGS_ROOT} data-agent-settings data-detail={detail && !!current || undefined}
     data-settings-write-pending={writing || undefined} onKeyDown={onKeyDown}>
@@ -247,7 +248,7 @@ export function AgentSettingsPanel({ setting, initialAdvisor, advisorClose }: {
       </div>
     </div>
     <button type="button" className={S.AGENT_CLOSE_BTN} aria-label="关闭设置" title="关闭设置"
-      disabled={writing} onClick={() => show()}><X size={21} /></button>
+      disabled={writing} onClick={() => withViewTransition(() => show())}><X size={21} /></button>
     {!editor && (error || notice || writing) && <div className={S.AGENT_NOTICE} role={error ? 'alert' : writing ? undefined : 'status'}>
       {error || notice ? <span>{error || notice}</span> : <LoadingState variant="inline" label="正在保存并重新读取配置…" />}
       {error && <button type="button" className={S.AGENT_NOTICE_BTN} onClick={() => void session.read()}>重新读取</button>}

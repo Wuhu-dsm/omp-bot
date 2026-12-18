@@ -1,6 +1,7 @@
 /** 搜索、设置和全景探索复用原生对话框；切换面板期间保留原工作台焦点。 */
 import { useLayoutEffect, useRef } from 'react';
 import { cn } from '../lib/cn';
+import { withViewTransition } from '../lib/view-transition';
 import { useWorkbench } from '../store';
 import { AgentSettingsPanel } from './agent-settings';
 import { ExplorePanel } from './explore';
@@ -14,6 +15,12 @@ export { Resources } from './resources';
 const OVERLAY_BASE_CLASS = cn(
   'p-0 text-left text-ink bg-popover border border-border-popover shadow-ui-popover',
   'backdrop:bg-[var(--scrim)]',
+  'opacity-100 starting:opacity-0 starting:translate-y-1',
+  '[transition:opacity_160ms_ease,translate_160ms_ease,overlay_160ms_ease,display_160ms_ease] [transition-behavior:allow-discrete]',
+  'backdrop:opacity-100 backdrop:starting:opacity-0',
+  'backdrop:[transition:opacity_160ms_ease,overlay_160ms_ease,display_160ms_ease] backdrop:[transition-behavior:allow-discrete]',
+  'motion-reduce:transition-none motion-reduce:starting:opacity-100 motion-reduce:starting:translate-y-0',
+  'motion-reduce:backdrop:transition-none motion-reduce:backdrop:starting:opacity-100',
 );
 
 const OVERLAY_SEARCH_CLASS = cn(
@@ -45,7 +52,7 @@ export function Panels() {
   const borderPress = useRef(false);
   const requestClose = () => {
     if (advisorClose.current) advisorClose.current();
-    else show();
+    else withViewTransition(() => show());
   };
   const visible = modal !== undefined;
   const exploring = modal === 'explore';
@@ -82,7 +89,7 @@ export function Panels() {
       event.stopPropagation();
       if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return;
       event.preventDefault();
-      if (!event.repeat) show();
+      if (!event.repeat) withViewTransition(() => show());
     }}
     onCancel={event => {
       event.preventDefault();
@@ -95,7 +102,7 @@ export function Panels() {
       const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
       if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) requestClose();
     }}>
-    {exploring ? <ExplorePanel close={() => show()} />
+    {exploring ? <ExplorePanel close={() => withViewTransition(() => show())} />
       : isSearch ? <SearchPanel />
       : isAgent ? <AgentSettingsPanel key={modal} setting={modal === 'agents' ? 'agents' : 'models'}
         initialAdvisor={modal === 'advisorSettings'} advisorClose={advisorClose} />

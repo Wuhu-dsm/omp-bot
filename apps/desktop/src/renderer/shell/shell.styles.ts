@@ -32,6 +32,7 @@ export const WELCOME_STAGE_CLASS = cn(
   'welcome-stage welcome-centered flex-1 min-h-full flex flex-col justify-center items-center overflow-y-auto',
   'pt-2 px-[clamp(16px,3.6cqw,44px)] pb-[clamp(110px,23vh,210px)] text-center',
   '[transition:opacity_0.24s_ease,transform_0.24s_cubic-bezier(0.22,1,0.36,1)] [&>*]:shrink-0',
+  'motion-safe:starting:opacity-0 motion-safe:opacity-100 motion-reduce:transition-none',
 );
 
 /** 欢迎舞台中央垂直堆叠容器。 */
@@ -44,7 +45,10 @@ export const WELCOME_DRAFT_SLOT_CLASS = 'cp-slot w-full max-w-[var(--cp-width)] 
 export const HOVER_CARD_LAYER_CLASS = 'pointer-events-none [&_[data-radix-popper-content-wrapper]]:pointer-events-none [&_.m2-hover-bubble]:pointer-events-none';
 
 /** 探索时只隐藏前景，保留舞台的布局尺寸和焦点归还目标。 */
-export const WORKBENCH_CHROME_CLASS = 'data-[exploring]:opacity-0 data-[exploring]:pointer-events-none';
+export const WORKBENCH_CHROME_CLASS = cn(
+  'data-[exploring]:opacity-0 data-[exploring]:pointer-events-none',
+  '[transition:opacity_200ms_ease] motion-reduce:transition-none',
+);
 
 /** 窗口根骨架。 */
 export const WINDOW_ROOT_CLASS = 'm2-window relative z-[5] flex flex-col h-screen w-screen';
@@ -107,6 +111,12 @@ export const PI_SHINE_SWEEP_CLASS = cn(
   'motion-reduce:animate-none! motion-reduce:transition-none!',
 );
 
+/** 按下态背景，接上已定义的 --bg-active。 */
+export const PRESS_ACTIVE_CLASS = 'enabled:active:bg-[var(--bg-active)]';
+
+/** 禁用控件单独弱化，避免和可点态接近。 */
+export const PRESS_DISABLED_CLASS = 'disabled:opacity-[0.38] disabled:saturate-[0.45] disabled:cursor-default disabled:hover:bg-transparent';
+
 /** 顶栏通用图标按钮。 */
 export const TITLEBAR_ICON_BTN_CLASS = cn(
   'm2-tb-icon w-7 h-7 rounded-xs inline-flex items-center justify-center text-ink',
@@ -117,6 +127,7 @@ export const TITLEBAR_ICON_BTN_CLASS = cn(
 /** 顶栏侧栏切换按钮（含折叠时的待处理琥珀点与未读紫点）。 */
 export const SIDEBAR_TOGGLE_BTN_CLASS = cn(
   TITLEBAR_ICON_BTN_CLASS,
+  PRESS_ACTIVE_CLASS,
   'relative',
   'data-[pending]:after:content-[""] data-[pending]:after:absolute data-[pending]:after:top-[3px] data-[pending]:after:right-[2px]',
   'data-[pending]:after:w-[6px] data-[pending]:after:h-[6px] data-[pending]:after:rounded-full',
@@ -145,6 +156,7 @@ export const AGENT_SHORTCUTS_CLASS = cn(
 export const AGENT_SHORTCUT_BTN_CLASS = cn(
   TITLEBAR_ICON_BTN_CLASS,
   'aria-pressed:bg-hover aria-pressed:text-ink',
+  PRESS_DISABLED_CLASS,
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:-outline-offset-1',
   'hover:[&_svg]:[stroke:url(#m2PrismGrad)] focus-visible:[&_svg]:[stroke:url(#m2PrismGrad)]',
   'motion-safe:[&_svg]:[transition:transform_180ms_ease] motion-safe:hover:[&_svg]:-translate-y-px motion-safe:active:[&_svg]:scale-[0.92]',

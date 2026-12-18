@@ -21,6 +21,8 @@ export const OVERVIEW_ASIDE = cn(
   'mt-[10px] mr-[12px] border border-[var(--overview-border)] rounded-[13px]',
   'bg-[var(--land-float,var(--surface-popover))] [background-image:var(--land-grain,none)] text-ink font-normal text-[12px] leading-[1.45] font-sans',
   'shadow-[0_5px_19px_-9px_color-mix(in_srgb,var(--ink-primary)_28%,transparent)]',
+  'motion-safe:starting:opacity-0 motion-safe:starting:translate-y-1 motion-safe:opacity-100',
+  'motion-safe:[transition:opacity_160ms_ease,translate_160ms_ease] motion-reduce:transition-none',
   'data-[floating=true]:w-[min(328px,calc(100%-24px))]',
   '[&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-[var(--sa-link)] [&_button]:focus-visible:-outline-offset-2',
   '[&_summary]:focus-visible:outline-2 [&_summary]:focus-visible:outline-[var(--sa-link)] [&_summary]:focus-visible:-outline-offset-2',
