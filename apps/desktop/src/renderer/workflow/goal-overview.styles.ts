@@ -1,5 +1,6 @@
 /** 右侧概览「目标」分组、运行态动效图标与目标全貌弹窗的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 概览「目标」可折叠分组容器。 */
 export const OV_GOAL_SECTION_CLASS = 'ov-goal-section flex flex-col gap-[2px]';
@@ -78,7 +79,8 @@ export const WF_GOAL_DIALOG_OVERLAY_CLASS = 'wf-goal-dialog-overlay fixed inset-
 export const WF_GOAL_DIALOG_CLASS = cn(
   'wf-goal-dialog fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[81]',
   'w-[min(540px,calc(100vw-32px))] max-h-[min(76vh,640px)] flex flex-col gap-3 py-4 px-[18px] rounded-[15px]',
-  'border border-border-control bg-popover text-ink shadow-[0_22px_60px_-12px_rgb(0_0_0/48%)]',
+  'text-ink',
+  GLASS_POPOVER_CLASS,
   'font-sans font-normal text-[13px] leading-[1.5] focus:outline-none',
 );
 

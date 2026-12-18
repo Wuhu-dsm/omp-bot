@@ -1,5 +1,6 @@
 /** 会话概览侧栏与子代理摘要列表的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 import { SA_EVENT_STATUS_TONES } from '../subagents/styles';
 
 /** 概览内交互按钮与折叠摘要的通用焦点环。 */
@@ -18,8 +19,9 @@ export const OVERVIEW_ASIDE = cn(
   '[--overview-border:var(--sa-line,var(--border-hairline))]',
   'absolute top-0 right-0 z-[12] box-border flex flex-col min-w-0',
   'w-[min(356px,calc(100%-24px))] max-h-[min(460px,calc(100%-200px))]',
-  'mt-[10px] mr-[12px] border border-[var(--overview-border)] rounded-[13px]',
-  'bg-[var(--land-float,var(--surface-popover))] [background-image:var(--land-grain,none)] text-ink font-normal text-[12px] leading-[1.45] font-sans',
+  'mt-[10px] mr-[12px] rounded-[18px]',
+  GLASS_POPOVER_CLASS,
+  '[background-image:var(--land-grain,none)] text-ink font-normal text-[12px] leading-[1.45] font-sans',
   'shadow-[0_5px_19px_-9px_color-mix(in_srgb,var(--ink-primary)_28%,transparent)]',
   'data-[floating=true]:w-[min(328px,calc(100%-24px))]',
   '[&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-[var(--sa-link)] [&_button]:focus-visible:-outline-offset-2',

@@ -451,10 +451,10 @@ html[data-bg="gameboy"][data-theme="light"] {
 
 /* 栏面共用世界底图；纹样只画在材质上，阅读遮光与栏边响应由真实窗口坐标定位。 */
 html[data-bg] {
-  --land-panel: color-mix(in srgb, var(--land-stock) 83%, transparent);
-  --land-float: color-mix(in srgb, var(--land-stock) 96%, transparent);
-  --land-input: color-mix(in srgb, var(--surface-popover) 56%, var(--land-float));
-  --land-reading: color-mix(in srgb, var(--land-stock) 79%, transparent);
+  --land-panel: color-mix(in srgb, var(--land-stock) 28%, transparent);
+  --land-float: color-mix(in srgb, var(--land-stock) 32%, transparent);
+  --land-input: color-mix(in srgb, var(--surface-popover) 28%, transparent);
+  --land-reading: color-mix(in srgb, var(--land-stock) 22%, transparent);
   --land-picked: color-mix(in srgb, var(--land-foil) 15%, var(--land-stock));
   --land-picked-hover: color-mix(in srgb, var(--land-foil) 22%, var(--land-stock));
   --land-rule: color-mix(in srgb, var(--land-foil) 28%, var(--land-groove));
@@ -467,7 +467,7 @@ html[data-bg] {
 
 html[data-bg][data-theme="light"] {
   --land-rim-boost: .82;
-  --land-reading: color-mix(in srgb, var(--land-stock) 83%, transparent);
+  --land-reading: color-mix(in srgb, var(--land-stock) 26%, transparent);
   --land-cta: linear-gradient(135deg, var(--land-foil), color-mix(in srgb, var(--land-foil) 65%, var(--ink-primary)));
   --land-cta-ink: #fff;
 }

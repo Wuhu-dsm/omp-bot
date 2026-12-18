@@ -1,5 +1,6 @@
 /** Markdown 正文、代码围栏、文件链接、手动复制弹层与公式/图表预览的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../../lib/glass.styles';
 
 /**
  * 正文容器：含双主题语法变量、标题/列表/表格/行内代码排版、流式光标与入场动效。
@@ -114,13 +115,14 @@ export const COPY_OVERLAY = 'desktop-copy-overlay fixed inset-0 z-[60] bg-[color
 /** 手动复制弹层主卡片。 */
 export const COPY_DIALOG = cn(
   'desktop-copy-dialog fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[61]',
-  'w-[min(520px,calc(100%-32px))] p-[18px] border border-border-popover rounded-[var(--radius-xl)]',
-  'bg-popover shadow-ui-popover text-ink',
+  'w-[min(520px,calc(100%-32px))] p-[18px] rounded-[18px]',
+  GLASS_POPOVER_CLASS,
+  'text-ink',
   '[&_h2]:m-0 [&_h2]:text-[var(--text-md)] [&_h2]:font-semibold',
   '[&_p]:my-[8px] [&_p]:mx-0 [&_p]:text-ink-secondary [&_p]:text-[var(--text-sm)]',
   '[&_textarea]:block [&_textarea]:w-full [&_textarea]:min-h-[132px] [&_textarea]:p-[8px] [&_textarea]:resize-y',
   '[&_textarea]:border [&_textarea]:border-border-control [&_textarea]:rounded-[var(--radius-sm)]',
-  '[&_textarea]:bg-chrome [&_textarea]:text-[var(--text-sm)] [&_textarea]:leading-[1.55] [&_textarea]:font-mono',
+  '[&_textarea]:bg-[color-mix(in_srgb,var(--surface-chrome)_32%,transparent)] [&_textarea]:text-[var(--text-sm)] [&_textarea]:leading-[1.55] [&_textarea]:font-mono',
 );
 
 /** 手动复制弹层关闭按钮。 */
@@ -191,7 +193,8 @@ export const VISUAL_SCRIM = 'desktop-visual-scrim fixed inset-0 z-[62] bg-scrim 
 export const VISUAL_DIALOG = cn(
   'desktop-visual-dialog fixed top-1/2 left-1/2 z-[63] -translate-x-1/2 -translate-y-1/2',
   'flex flex-col w-[min(850px,calc(100vw-32px))] max-h-[calc(100vh-32px)] min-w-0',
-  'border border-border-popover rounded-[var(--radius-xl)] bg-popover shadow-ui-popover text-ink',
+  'rounded-[18px] text-ink',
+  GLASS_POPOVER_CLASS,
   'animate-[desktop-visual-appear_190ms_cubic-bezier(0.2,0.75,0.25,1)_both] motion-reduce:animate-none',
   '[&>header]:flex [&>header]:items-start [&>header]:justify-between [&>header]:gap-[14px]',
   '[&>header]:py-[15px] [&>header]:px-[17px] [&>header]:border-b [&>header]:border-hairline',
@@ -203,7 +206,7 @@ export const VISUAL_DIALOG = cn(
 /** 放大预览视口滚动画布。 */
 export const VISUAL_VIEWPORT = cn(
   'desktop-visual-viewport min-w-0 min-h-0 overflow-auto [overscroll-behavior-inline:contain] [scrollbar-width:thin]',
-  'p-[clamp(12px,3vw,28px)] rounded-b-[var(--radius-xl)] bg-chrome',
+  'p-[clamp(12px,3vw,28px)] rounded-b-[18px] bg-transparent',
 );
 
 /** 放大预览内容画纸（1.55x 缩放）。 */

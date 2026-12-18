@@ -1,15 +1,14 @@
 /** 侧栏、项目分组、会话行与悬停信息气泡的 Tailwind v4 样式常量。 */
 import { cn } from '../lib/cn';
-import { GLASS_BUBBLE_CLASS, GLASS_CHROME_CLASS, GLASS_CONTROL_CLASS } from '../lib/glass.styles';
+import { GLASS_BUBBLE_CLASS, GLASS_CONTROL_CLASS, GLASS_SIDEBAR_CLASS } from '../lib/glass.styles';
 
 /** 左侧栏容器基础样式。 */
 export const SIDEBAR_BASE_CLASS = cn(
-  'sidebar m2-sidebar h-full min-h-0 min-w-0 flex flex-col z-[15]',
-  GLASS_CHROME_CLASS,
+  'sidebar m2-sidebar min-h-0 min-w-0 flex flex-col z-[15]',
+  GLASS_SIDEBAR_CLASS,
   '[background-image:var(--land-grain,none)]',
-  'border-r border-r-[color:var(--land-rule,var(--border-hairline))]',
   'max-[850px]:absolute max-[850px]:top-0 max-[850px]:bottom-0 max-[850px]:left-0',
-  'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12] max-[850px]:shadow-ui-popover',
+  'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12]',
 );
 
 /** 侧栏收起态。 */
@@ -20,7 +19,7 @@ export const SIDEBAR_TOOLS_CLASS = 'm2-sidebar-tools pt-3 px-3 pb-[10px]';
 
 /** 侧栏新建会话全宽按钮。 */
 export const SIDEBAR_NEW_BTN_CLASS = cn(
-  'm2-new-btn w-full h-9 flex items-center gap-[9px] px-[13px] rounded-md',
+  'm2-new-btn w-full h-9 flex items-center gap-[9px] px-[13px] rounded-[12px]',
   GLASS_CONTROL_CLASS,
   'border border-border-control text-ink text-[length:var(--text-base)] font-[450]',
   '[transition:background_0.14s,border-color_0.14s]',
@@ -86,7 +85,7 @@ export const SIDEBAR_FOOTER_CLASS = 'm2-sidebar-footer py-2 px-[10px] border-t b
 
 /** 侧栏底部按钮。 */
 export const SIDEBAR_FOOTER_BTN_CLASS = cn(
-  'm2-footer-btn w-full h-8 flex items-center gap-[9px] px-[10px] rounded-sm',
+  'm2-footer-btn w-full h-8 flex items-center gap-[9px] px-[10px] rounded-[10px]',
   'text-ink-secondary text-[length:var(--text-sm)] font-[450] [transition:background_0.12s,color_0.12s]',
   'hover:bg-hover hover:text-ink [&_svg]:text-ink-muted [&_svg]:shrink-0',
 );
@@ -96,7 +95,7 @@ export const SESSION_UNREAD_DOT_CLASS = 'session-unread w-[6px] h-[6px] flex-non
 
 /** 会话行基础样式（含双主题扫光变量）。 */
 export const SESSION_ROW_BASE_CLASS = cn(
-  'm2-session-row group/row relative flex items-center h-[34px] my-px mx-0 pr-2 pl-[18px] rounded-sm',
+  'm2-session-row group/row relative flex items-center h-[34px] my-px mx-0 pr-2 pl-[18px] rounded-[10px]',
   'text-ink-secondary text-[length:var(--text-base)] font-normal cursor-pointer [transition:background_0.12s,color_0.12s]',
   'hover:bg-hover hover:text-ink',
   'focus-visible:outline-2 focus-visible:outline-[var(--land-focus,var(--prism-violet))] focus-visible:-outline-offset-2',
@@ -134,7 +133,7 @@ export const SESSION_TITLE_RUNNING_CLASS = cn(
 );
 
 /** 会话原地重命名输入框。 */
-export const SESSION_EDIT_INPUT_CLASS = 'm2-session-edit min-w-0 flex-1 ml-[9px] py-[3px] px-[5px] border border-border-popover rounded-xs bg-popover text-ink [font:inherit]';
+export const SESSION_EDIT_INPUT_CLASS = 'm2-session-edit min-w-0 flex-1 ml-[9px] py-[3px] px-[5px] border border-border-popover rounded-[8px] bg-[color-mix(in_srgb,var(--surface-popover)_42%,transparent)] text-ink [font:inherit]';
 
 /** 会话更新时间标签。 */
 export const SESSION_TIME_CLASS = 'm2-session-time ml-[6px] text-[length:var(--text-xs)] text-ink-muted tabular-nums shrink-0 group-hover/row:hidden group-focus-within/row:hidden';
@@ -147,7 +146,7 @@ export const SESSION_MORE_BTN_CLASS = cn(
 
 /** 右侧悬停信息气泡。 */
 export const HOVER_BUBBLE_CLASS = cn(
-  'm2-hover-bubble relative z-[80] w-[286px] py-[13px] px-[15px] rounded-lg',
+  'm2-hover-bubble relative z-[80] w-[286px] py-[13px] px-[15px] rounded-[16px]',
   GLASS_BUBBLE_CLASS,
   'border border-border-popover pointer-events-none',
 );

@@ -19,7 +19,7 @@ const OVERLAY_BASE_CLASS = cn(
 );
 
 const OVERLAY_SEARCH_CLASS = cn(
-  'mx-auto mt-[max(25px,50dvh-265px)] mb-auto overflow-visible max-w-[calc(100vw-12px)] rounded-[18px]',
+  'mx-auto mt-[max(25px,50dvh-265px)] mb-auto overflow-visible max-w-[calc(100vw-12px)] rounded-[22px]',
   'shadow-[var(--shadow-popover),0_0_0_4px_color-mix(in_srgb,var(--surface-canvas)_32%,transparent)]',
   'backdrop:backdrop-blur-[1.5px]',
 );

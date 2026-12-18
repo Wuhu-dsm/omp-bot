@@ -1,5 +1,6 @@
 /** 子代理工作区、树形抽屉、对话时间线、运行态胶囊条与停止确认弹窗的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 工作区共享 CSS 变量与通用交互按钮基线。 */
 const SA_INTERACTIVE_BASE = cn(
@@ -248,7 +249,8 @@ export const SA_CONFIRM_OVERLAY = 'sa-confirm-overlay fixed z-[210] inset-0 bg-[
 export const SA_CONFIRM = cn(
   'sa-confirm fixed z-[211] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2',
   'w-[min(400px,calc(100vw-24px))] box-border p-[18px]',
-  'border border-border-popover shadow-ui-popover rounded-[13px] bg-popover text-ink',
+  'rounded-[18px] text-ink',
+  GLASS_POPOVER_CLASS,
   'font-normal text-[14px] leading-[1.55] font-sans',
   '[&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-[var(--sa-link,var(--accent,#4269d0))] [&_button]:focus-visible:-outline-offset-2',
 );

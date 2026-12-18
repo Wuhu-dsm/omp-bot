@@ -1,12 +1,12 @@
 /** 右侧计划审阅抽屉、极简双行底栏、浮层菜单与概览/对话流入口的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 右侧计划审阅抽屉外壳（对齐 ReviewDrawer 几何与双主题底色）。 */
 export const PL_DRAWER_CLASS = cn(
   'pl-drawer sa-workspace-drawer',
   'flex flex-col flex-[0_0_clamp(344px,36%,520px)] min-w-0 min-h-0 overflow-hidden',
-  'border-l border-[var(--sa-line,var(--border-hairline))] text-ink bg-[var(--sa-panel,var(--surface-canvas))]',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_58%,transparent)] [html[data-bg]_&]:backdrop-blur-[9px] [html[data-bg]_&]:backdrop-saturate-[126%]',
+  'text-ink bg-transparent',
   'font-sans text-[13px] leading-[1.5] z-[3]',
   'animate-[sa-enter_180ms_ease-out_both] motion-reduce:animate-none!',
   '[.sa-workspace[data-workspace-layout="narrow"]>&]:absolute [.sa-workspace[data-workspace-layout="narrow"]>&]:inset-0',
@@ -80,7 +80,7 @@ export const PL_PREVIEW_CLASS = cn(
 
 /** 源码模式等宽文本编辑框。 */
 export const PL_EDITOR_CLASS = cn(
-  'pl-editor flex-1 w-full border-0 outline-0 resize-none py-[20px] px-[24px] bg-canvas text-ink',
+  'pl-editor flex-1 w-full border-0 outline-0 resize-none py-[20px] px-[24px] bg-transparent text-ink',
   'font-normal text-[12.5px] leading-[1.7] [font-family:var(--stream-mono,var(--font-mono))]',
 );
 
@@ -93,11 +93,11 @@ export const PL_EMPTY_CLASS = cn(
 /** 极简双行底栏。 */
 export const PL_FOOTER_CLASS = cn(
   'pl-footer flex-none pt-[10px] px-[18px] pb-[14px] flex flex-col gap-[10px]',
-  'border-t border-border-control bg-[var(--sa-panel,var(--surface-canvas))]',
+  'border-t border-border-control bg-transparent',
 );
 
 /** 批注打回输入卡片容器。 */
-export const PL_REFINE_BOX_CLASS = 'pl-refine-box flex flex-col gap-[8px] py-[10px] px-[12px] rounded-md border border-border-control bg-canvas';
+export const PL_REFINE_BOX_CLASS = 'pl-refine-box flex flex-col gap-[8px] py-[10px] px-[12px] rounded-[12px] border border-border-control bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)]';
 
 /** 批注打回多行输入框。 */
 export const PL_REFINE_TEXTAREA_CLASS = 'w-full border-0 outline-0 resize-none bg-transparent text-ink font-sans font-normal text-[length:var(--text-sm)] leading-[1.55]';
@@ -169,7 +169,8 @@ export const PL_CTA_CARET_CLASS = cn(
 
 /** Radix 浮层菜单通用面板样式。 */
 const PL_FLOAT_MENU_BASE = cn(
-  'pl-float-menu z-40 p-[5px] rounded-md border border-border-popover bg-popover shadow-ui-popover',
+  'pl-float-menu z-40 p-[5px] rounded-[16px]',
+  GLASS_POPOVER_CLASS,
   'flex flex-col gap-[2px] text-ink font-sans font-normal text-[length:var(--text-sm)] leading-[1.45]',
 );
 

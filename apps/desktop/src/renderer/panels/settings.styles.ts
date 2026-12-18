@@ -1,26 +1,26 @@
 /** 设置面板及预览缩略图、单选控件与快捷键表的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
-import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
+import { GLASS_CLEAR_INNER_CLASS } from '../lib/glass.styles';
 
-/** 设置面板根容器（定义浅色/深色设置专用变量与双栏网格）。 */
+/** 设置面板根容器（定义浅色/深色设置专用变量与双栏网格）。玻璃只铺在外层对话框。 */
 export const SETTINGS_PANEL_CLASS = cn(
   'settings-panel outline-none relative w-full h-full grid',
   'grid-cols-[clamp(184px,20%,216px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]',
   'max-[720px]:grid-cols-[minmax(0,1fr)] max-[720px]:grid-rows-[auto_minmax(0,1fr)]',
   'font-normal text-[14px] leading-[1.5] tabular-nums text-ink',
-  GLASS_POPOVER_CLASS,
+  GLASS_CLEAR_INNER_CLASS,
   '[font-family:"Segoe_UI_Variable_Text","Segoe_UI","PingFang_SC","Microsoft_YaHei_UI",var(--font-sans)]',
   '[--settings-accent:#2c73c9]',
   '[--settings-note:color-mix(in_srgb,var(--ink-secondary)_48%,var(--ink-muted))]',
-  '[--settings-rail:color-mix(in_srgb,var(--surface-chrome)_72%,var(--surface-popover))]',
-  '[--settings-track:color-mix(in_srgb,var(--surface-control)_80%,var(--surface-popover))]',
-  '[--settings-thumb:var(--surface-popover)]',
+  '[--settings-rail:color-mix(in_srgb,var(--surface-chrome)_22%,transparent)]',
+  '[--settings-track:color-mix(in_srgb,var(--surface-control)_42%,transparent)]',
+  '[--settings-thumb:color-mix(in_srgb,var(--surface-popover)_48%,transparent)]',
   '[--settings-prism:linear-gradient(105deg,var(--prism-pink),var(--prism-violet)_50%,var(--prism-cyan))]',
   'dark:[--settings-accent:#80b4ff]',
-  'dark:[--settings-rail:var(--surface-chrome)]',
+  'dark:[--settings-rail:color-mix(in_srgb,var(--surface-chrome)_18%,transparent)]',
   'dark:[--settings-note:var(--ink-secondary)]',
-  'dark:[--settings-track:color-mix(in_srgb,var(--surface-canvas)_56%,var(--surface-control))]',
-  'dark:[--settings-thumb:color-mix(in_srgb,var(--surface-control-hover)_92%,var(--ink-primary))]',
+  'dark:[--settings-track:color-mix(in_srgb,var(--surface-control)_36%,transparent)]',
+  'dark:[--settings-thumb:color-mix(in_srgb,var(--surface-control-hover)_48%,transparent)]',
   '[&_:where(button)]:select-none [&_:where(svg)]:flex-none [&_:where(svg)]:block',
   '[&_:where(:focus-visible)]:outline-2 [&_:where(:focus-visible)]:outline-[var(--settings-accent)] [&_:where(:focus-visible)]:-outline-offset-2',
   '[&_[hidden]]:!hidden [&_.lucide-pi]:text-[var(--prism-violet)]',
@@ -46,7 +46,7 @@ export const SETTINGS_SIDEBAR_CLASS = cn(
 export const SETTINGS_SEARCH_CLASS = cn(
   'settings-search flex-none flex items-center gap-[7px] h-9 rounded-[24px] border border-hairline',
   'mx-3 pr-[7px] pl-[11px] text-[var(--settings-note)] bg-hover',
-  'focus-within:border-[var(--settings-accent)] focus-within:bg-popover',
+  'focus-within:border-[var(--settings-accent)] focus-within:bg-hover',
   'max-[720px]:ml-0 max-[720px]:mr-10 max-[720px]:my-0 max-[720px]:h-[34px]',
 );
 

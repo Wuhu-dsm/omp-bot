@@ -1,12 +1,12 @@
 /** 统一右侧多标签抽屉的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
-import { GLASS_DRAWER_CLASS, GLASS_POPOVER_CLASS } from '../lib/glass.styles';
+import { GLASS_CLEAR_INNER_CLASS, GLASS_DRAWER_CLASS, GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 右侧抽屉主容器（支持 CSS 变量实时调宽、窄窗与放大态通栏覆盖）。 */
 export const RD_DRAWER_CLASS = cn(
   'sa-workspace-drawer right-drawer relative flex flex-col min-h-0 min-w-0',
   'flex-[0_0_var(--right-drawer-width,480px)]',
-  'border-l border-l-[color:var(--land-rule,var(--border-hairline))] text-ink',
+  'text-ink',
   GLASS_DRAWER_CLASS,
   '[background-image:var(--land-grain,none)]',
   'font-sans font-normal text-[13px] leading-[1.5] z-[4]',
@@ -46,7 +46,7 @@ export const RD_TABS_CLASS = cn(
 
 /** 单个标签基础样式。 */
 export const RD_TAB_BASE_CLASS = cn(
-  'rd-tab group inline-flex items-center gap-[5px] flex-none max-w-[168px] h-[28px] px-[8px] rounded-[7px]',
+  'rd-tab group inline-flex items-center gap-[5px] flex-none max-w-[168px] h-[28px] px-[8px] rounded-[10px]',
   'text-[12px] font-medium cursor-pointer select-none whitespace-nowrap',
   'transition-[background-color,color,border-color] duration-[120ms]',
   'focus-visible:outline-2 focus-visible:outline-[var(--sa-link,var(--prism-violet))] focus-visible:-outline-offset-2',
@@ -100,13 +100,14 @@ export const RD_ADD_ITEM_CLASS = cn(
 /** 抽屉主内容视口（填满剩余高度，供各子标签页内容渲染）。 */
 export const RD_CONTENT_CLASS = cn(
   'rd-content flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden',
+  GLASS_CLEAR_INNER_CLASS,
   // 终端字符区保留不透景的底色；原生网页与文件内容仍由各自视图绘制。
   '[.right-drawer[data-right-active-kind=terminal]_&]:[--term-bg:var(--surface-canvas)] [.right-drawer[data-right-active-kind=terminal]_&]:[--term-sub-bg:var(--surface-chrome)]',
 );
 
 /** 拖拽期间覆盖原生 Browser WebContentsView 的占位提示。 */
 export const RD_BROWSER_DRAG_SHIELD_CLASS = cn(
-  'flex-1 min-h-0 flex flex-col items-center justify-center gap-2 bg-canvas text-ink-muted text-[12.5px] select-none',
+  'flex-1 min-h-0 flex flex-col items-center justify-center gap-2 bg-transparent text-ink-muted text-[12.5px] select-none',
 );
 
 /** 内嵌目标详情 / 插件页通用滚动容器。 */

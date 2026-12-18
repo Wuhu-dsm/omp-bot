@@ -17,17 +17,17 @@ const TOOLTIP_CLASS = cn(
   'desktop-tip z-[200] text-[var(--popover-foreground)]',
   GLASS_BUBBLE_CLASS,
   'border border-border-popover font-sans font-normal text-[length:var(--text-xs)] leading-[1.5]',
-  'rounded-sm py-[5px] px-[9px] max-w-[min(360px,90vw)] [overflow-wrap:anywhere]',
+  'rounded-[12px] py-[5px] px-[9px] max-w-[min(360px,90vw)] [overflow-wrap:anywhere]',
 );
 
 const TOOLTIP_KBD_CLASS = '[font:inherit] ml-2 text-ink-muted';
 
 const TOAST_MESSAGE_CLASS = cn(
   'desktop-message z-[200]! text-[var(--popover-foreground)]!',
-  'bg-[color-mix(in_srgb,var(--surface-popover)_66%,transparent)]! backdrop-blur-[24px]! backdrop-saturate-[160%]!',
-  'motion-reduce:bg-[color-mix(in_srgb,var(--surface-popover)_94%,transparent)]! motion-reduce:backdrop-blur-[6px]!',
-  'border! border-solid! border-border-popover! shadow-ui-popover!',
-  'font-sans! font-normal! text-[length:var(--text-sm)]! leading-[1.5]! rounded-md!',
+  'bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)]! backdrop-blur-[24px]! backdrop-saturate-[170%]!',
+  'motion-reduce:bg-[color-mix(in_srgb,var(--surface-popover)_62%,transparent)]! motion-reduce:backdrop-blur-[8px]!',
+  'border! border-solid! border-[rgb(255_255_255/0.28)]! shadow-[inset_0_1px_0_rgb(255_255_255/0.4)]!',
+  'font-sans! font-normal! text-[length:var(--text-sm)]! leading-[1.5]! rounded-[14px]!',
 );
 
 /** 使用原按钮而不增加外层节点，避免改变焦点和排版。 */

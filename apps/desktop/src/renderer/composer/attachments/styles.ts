@@ -1,4 +1,6 @@
 /** 输入器附件条、附件菜单与附件对话框的 Tailwind CSS 工具类集合。 */
+import { GLASS_POPOVER_CLASS } from '../../lib/glass.styles';
+
 
 /** 工具栏附件触发按钮样式（保留圆形图标尺寸与悬停/展开高亮）。 */
 export const ATTACH_TRIGGER_BTN = [
@@ -110,8 +112,9 @@ export const ATTACH_REMOVE_REST_DEFAULT = 'opacity-0';
 
 /** 附件下拉菜单容器样式。 */
 export const ATTACH_MENU = [
-  'z-[88] min-w-[174px] p-[4px] border border-border-popover rounded-md',
-  'bg-popover shadow-ui-popover text-ink text-[length:var(--text-sm)]',
+  'z-[88] min-w-[174px] p-[4px] rounded-[16px]',
+  GLASS_POPOVER_CLASS,
+  'text-ink text-[length:var(--text-sm)]',
 ].join(' ');
 
 /** 附件下拉菜单选项样式。 */
@@ -132,7 +135,8 @@ export const ATTACH_DIALOG_OVERLAY = 'fixed inset-0 z-[90] bg-[rgb(15_23_42/26%)
 /** 附件对话框弹窗容器基础样式。 */
 export const ATTACH_DIALOG_CONTENT = [
   'fixed top-1/2 left-1/2 [transform:translate(-50%,-50%)] z-[91]',
-  'py-[18px] px-[20px] border border-border-popover rounded-xl bg-popover shadow-ui-popover text-ink',
+  'py-[18px] px-[20px] rounded-[18px] text-ink',
+  GLASS_POPOVER_CLASS,
   '[&_:is(button,input)]:focus-visible:outline-2',
   '[&_:is(button,input)]:focus-visible:outline-solid',
   '[&_:is(button,input)]:focus-visible:outline-prism-violet',

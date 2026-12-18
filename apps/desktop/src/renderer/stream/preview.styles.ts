@@ -1,5 +1,6 @@
 /** 文件与读取结果预览（StreamPreviewPane / PreviewCode / ReadResult / LocalPreview）的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_CLEAR_INNER_CLASS } from '../lib/glass.styles';
 
 /** 预览分栏与代码语法高亮共享变量。 */
 const PREVIEW_VARS = cn(
@@ -34,7 +35,8 @@ export const TOOL_SYNTAX_CLASS = cn(
 
 /** 右侧抽屉负责尺寸和覆盖层；代码、结果与快照共用语法变量。 */
 export const PV_PANEL_CLASS = cn(
-  'pv-panel flex flex-col flex-1 min-h-0 min-w-0 bg-canvas text-ink overflow-hidden',
+  'pv-panel flex flex-col flex-1 min-h-0 min-w-0 text-ink overflow-hidden',
+  GLASS_CLEAR_INNER_CLASS,
   '[&_.pv-modes_button]:inline-flex [&_.pv-modes_button]:items-center [&_.pv-modes_button]:gap-[5px]',
   '[&_.pv-modes_button]:px-2 [&_.pv-modes_button]:py-1 [&_.pv-modes_button]:rounded-sm [&_.pv-modes_button:hover]:bg-hover',
   PREVIEW_VARS,

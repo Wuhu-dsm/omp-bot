@@ -1,5 +1,6 @@
 /** 本机运行记录、已发送附件芯片与预览弹层、生图卡片与电脑操作时间线的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 本机手动命令运行记录卡片（支持公开/私密双色调）。 */
 export const LOCAL_RUN_CARD = cn(
@@ -67,7 +68,8 @@ export const INPUT_DIALOG_SCRIM =
 export const INPUT_DIALOG_CONTENT = cn(
   'input-record-dialog fixed top-1/2 left-1/2 z-[65] -translate-x-1/2 -translate-y-1/2 flex flex-col',
   'w-[min(920px,calc(100vw-36px))] max-h-[calc(100vh-36px)] min-w-0',
-  'border border-border-popover rounded-[var(--radius-xl)] bg-popover shadow-ui-popover text-ink',
+  'rounded-[18px] text-ink',
+  GLASS_POPOVER_CLASS,
   'animate-[input-record-appear_170ms_cubic-bezier(0.2,0.75,0.25,1)_both] motion-reduce:animate-none',
 );
 
@@ -95,7 +97,7 @@ export const INPUT_DIALOG_BTN = cn(
 /** 已发送图片预览画布主体。 */
 export const INPUT_DIALOG_BODY = cn(
   'input-record-dialog-body grid place-items-center min-h-[160px] overflow-auto',
-  'p-[clamp(12px,2.5vw,24px)] rounded-b-[var(--radius-xl)] bg-chrome',
+  'p-[clamp(12px,2.5vw,24px)] rounded-b-[18px] bg-transparent',
   '[&>img]:block [&>img]:max-w-full [&>img]:max-h-[min(74dvh,780px)] [&>img]:object-contain [&>img]:rounded-[8px] [&>img]:cursor-zoom-in',
   '[&>p]:m-0 [&>p]:text-ink-secondary [&>p]:text-[var(--text-sm)]',
 );

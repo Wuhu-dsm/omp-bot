@@ -1,5 +1,6 @@
 /** 后台命令、项目服务列表、抽屉详情、原始输出与监测组件的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 后台活动共享语义色彩变量，颜色自动适配工作台双主题。 */
 export const JOB_VARS = cn(
@@ -90,7 +91,7 @@ export const JOB_STATUS = cn(
 export const JOB_LIST_NOTE = 'job-list-note m-[8px] text-ink-secondary text-[var(--text-xs)]';
 
 /** 后台活动右侧抽屉容器。 */
-export const JOB_DRAWER = cn('sa-workspace-drawer job-drawer', JOB_VARS, 'flex min-w-0 min-h-0 flex-col bg-canvas text-ink font-normal text-[13px] leading-[1.55] font-sans');
+export const JOB_DRAWER = cn('sa-workspace-drawer job-drawer', JOB_VARS, 'flex min-w-0 min-h-0 flex-col bg-transparent text-ink font-normal text-[13px] leading-[1.55] font-sans');
 
 /** 后台活动抽屉顶栏。 */
 export const JOB_DRAWER_HEAD = cn(
@@ -157,9 +158,9 @@ export const JOB_IMPACT = cn('job-times job-impact', JOB_VARS, JOB_TIMES_LAYOUT,
 export const JOB_NOTICE = 'job-notice m-0 text-ink-secondary border-s-2 border-s-[var(--job-trace)] py-[4px] px-[8px] text-[12px]';
 
 /** 脱敏命令与原始输出卡片外壳。 */
-export const JOB_CARD = 'min-w-0 border border-hairline rounded-[var(--radius-md)] bg-canvas overflow-hidden';
+export const JOB_CARD = 'min-w-0 border border-hairline rounded-[14px] bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)] overflow-hidden';
 /** 卡片头部操作栏。 */
-export const JOB_OUTPUT_HEAD = 'job-output-head flex justify-between items-center min-h-[39px] pt-[3px] pr-[7px] pb-[3px] pl-[11px] border-b border-b-hairline bg-chrome [&_h3]:m-0 [&_h3]:text-[12px] [&_h3]:font-semibold';
+export const JOB_OUTPUT_HEAD = 'job-output-head flex justify-between items-center min-h-[39px] pt-[3px] pr-[7px] pb-[3px] pl-[11px] border-b border-b-hairline bg-transparent [&_h3]:m-0 [&_h3]:text-[12px] [&_h3]:font-semibold';
 
 const JOB_CODE_PRE = 'm-0 overflow-auto py-[8px] px-[11px] text-ink [tab-size:4] font-normal text-[12px] leading-[1.68] font-mono whitespace-pre select-text';
 
@@ -218,7 +219,8 @@ export const JOB_CONFIRM = cn(
   'job-confirm', JOB_VARS,
   'fixed z-[212] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2',
   'w-[min(450px,calc(100vw-24px))] max-h-[calc(100vh-32px)] overflow-auto p-[17px]',
-  'border border-border-popover rounded-[var(--radius-lg)] bg-popover shadow-ui-popover text-ink',
+  'rounded-[18px] text-ink',
+  GLASS_POPOVER_CLASS,
   '[&_h2]:flex [&_h2]:gap-[7px] [&_h2]:items-center [&_h2]:text-[16px] [&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-[5px] [&_h2_svg]:text-[var(--job-wait)]',
   '[&_p]:mt-0 [&_p]:mx-0 [&_p]:mb-[8px]',
 );

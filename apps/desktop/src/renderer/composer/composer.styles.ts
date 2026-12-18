@@ -12,7 +12,7 @@ export const cpWrapAgentClass =
 
 /** 单层 1px 材质边缘；悬停和聚焦只强调同一道嵌边。 */
 export const cpEdgeClass = [
-  'cp-edge relative p-px rounded-[20px] bg-transparent [box-shadow:var(--cp-shadow)] motion-safe:transition-[box-shadow] motion-safe:duration-[160ms]',
+  'cp-edge relative p-px rounded-[22px] bg-transparent [box-shadow:var(--cp-shadow),inset_0_1px_0_rgb(255_255_255/0.42)] motion-safe:transition-[box-shadow] motion-safe:duration-[160ms]',
   "before:content-[''] before:absolute before:inset-0 before:rounded-[inherit] before:p-px",
   'before:[background-image:var(--land-rim,linear-gradient(var(--cp-rim),var(--cp-rim)))]',
   'before:[mask-image:linear-gradient(#000_0_0),linear-gradient(#000_0_0)] before:[mask-clip:content-box,border-box]',
@@ -24,7 +24,7 @@ export const cpEdgeClass = [
 
 /** 高遮光编辑面板不再嵌套模糊，保留窄窗与拖放态。 */
 export const cpEditorClass = [
-  'cp-editor rounded-[19px] pt-[12px] px-[9px] pb-[9px]',
+  'cp-editor rounded-[21px] pt-[12px] px-[9px] pb-[9px]',
   GLASS_COMPOSER_CLASS,
   '[background-image:var(--land-grain,none)]',
   'has-[.input-actions]:relative',
@@ -111,7 +111,7 @@ const cpControlPadClass = 'px-[8px] [@container_draft_(max-width:525px)]:px-[6px
 
 /** 所有 Picker 触发器共用的按钮基础样式。 */
 export const cpControlBaseClass = [
-  'cp-control group/ctrl flex items-center rounded-sm h-[30px] min-w-[30px] gap-[7px] justify-center whitespace-nowrap',
+  'cp-control group/ctrl flex items-center rounded-[10px] h-[30px] min-w-[30px] gap-[7px] justify-center whitespace-nowrap',
   GLASS_CONTROL_CLASS,
   'transition-[color,background-color] duration-[140ms] hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink',
   '[.cp-targets_&]:hover:bg-[var(--land-picked-hover,var(--surface-control-hover))]',
@@ -133,7 +133,7 @@ export const cpControlKindClasses: Record<PickerKind, string> = {
 export const cpMenuBaseClass = [
   'cp-menu relative z-[70] flex flex-col max-h-[var(--radix-popover-content-available-height)]',
   GLASS_POPOVER_CLASS,
-  'text-ink border border-border-popover rounded-xl',
+  'text-ink rounded-[16px]',
   'font-normal [font-size:var(--cp-font)] leading-[20px] font-sans outline-none',
 ].join(' ');
 

@@ -20,7 +20,7 @@ export const AGENT_SETTINGS_SURFACE = cn(
   '[--agent-accent:#3e51ba] dark:[--agent-accent:#a9b6ff]',
   '[--agent-accent-wash:color-mix(in_srgb,var(--agent-accent)_10%,var(--surface-popover))]',
   '[--agent-focus:var(--prism-violet)]',
-  'relative w-full h-full text-[var(--ink-primary)] bg-[var(--surface-popover)]',
+  'relative w-full h-full text-[var(--ink-primary)] bg-transparent',
   'font-sans font-normal text-[14px] leading-[1.55]',
   '[&_:where(h2,h3,p,fieldset)]:m-0',
   '[&_:where(small,.agent-setting-note)]:text-[12px] [&_:where(small,.agent-setting-note)]:leading-[1.55]',

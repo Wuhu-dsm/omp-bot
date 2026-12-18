@@ -12,7 +12,7 @@ export const BG_PICKER_INPUT_CLASS = 'peer absolute inset-0 w-full h-full p-0 m-
 
 /** 动态背景预览卡片主体。 */
 export const BG_PICKER_CARD_CLASS = cn(
-  'bg-picker-card flex flex-col h-full rounded-xl border border-border-control bg-popover overflow-hidden',
+  'bg-picker-card flex flex-col h-full rounded-xl border border-border-control bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] overflow-hidden',
   '[transition:background-color_0.13s,border-color_0.13s,box-shadow_0.13s]',
   'peer-[:hover:not(:checked)]:bg-hover peer-[:hover:not(:checked)]:border-[color-mix(in_srgb,var(--ink-muted)_42%,transparent)]',
   'peer-checked:border-[var(--settings-accent)]',
@@ -24,7 +24,7 @@ export const BG_PICKER_CARD_CLASS = cn(
 );
 
 /** 16:9 像素画布预览区域。 */
-export const BG_PICKER_THUMB_CLASS = 'bg-picker-thumb relative block aspect-video overflow-hidden border-b border-hairline bg-canvas';
+export const BG_PICKER_THUMB_CLASS = 'bg-picker-thumb relative block aspect-video overflow-hidden border-b border-hairline bg-transparent';
 
 /** 像素画缩略图不使用双线性插值。 */
 export const BG_PICKER_IMAGE_CLASS = cn(

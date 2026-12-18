@@ -1,15 +1,15 @@
 /** 全局搜索面板、结果列表与内嵌单选菜单的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
-import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
+import { GLASS_CLEAR_INNER_CLASS, GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
-/** 搜索面板根容器（顶部范围栏与底栏固定，中间结果区独立滚动）。 */
+/** 搜索面板根容器（顶部范围栏与底栏固定，中间结果区独立滚动）。玻璃只铺在外层对话框。 */
 export const SEARCH_PANEL_CLASS = cn(
   'search-panel w-[min(680px,100vw-36px)] max-h-[min(528px,100dvh-52px)] grid',
   'grid-cols-[minmax(0,1fr)] grid-rows-[56px_minmax(0,1fr)_42px]',
   'max-[540px]:grid-rows-[51px_minmax(0,1fr)_40px]',
   '[@media(max-height:420px)]:grid-rows-[48px_minmax(0,1fr)]',
   'font-normal text-[14px] leading-[1.5] tabular-nums text-ink text-left select-none',
-  GLASS_POPOVER_CLASS,
+  GLASS_CLEAR_INNER_CLASS,
   '[font-family:"Segoe_UI_Variable_Text","Segoe_UI","PingFang_SC","Microsoft_YaHei_UI",var(--font-sans)]',
   '[--search-dim:color-mix(in_srgb,var(--ink-secondary)_63%,var(--ink-muted))]',
   '[--search-accent:color-mix(in_srgb,var(--prism-violet)_68%,var(--ink-primary))]',

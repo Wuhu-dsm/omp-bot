@@ -24,14 +24,14 @@ const SCULPTURE_STAGE_CLASS = cn(
 );
 const SCULPTURE_CANVAS_CLASS = cn(
   'pi-hero-canvas block w-[min(510px,100%,63vh)] h-auto aspect-[540/264]',
-  '[.welcome-centered_&]:w-[min(316px,72%,34vh)]',
+  '[.welcome-centered_&]:w-[min(448px,86%,48vh)]',
 );
 const SCULPTURE_WORDMARK_CLASS = cn(
-  'pi-sculpture-wordmark -mt-4 font-sans font-medium text-[16px] leading-[24px] tracking-[0.13em] lowercase opacity-92',
-  'text-ink-secondary dark:text-ink [text-shadow:0_1px_10px_color-mix(in_srgb,var(--bg)_90%,transparent)]',
-  '[.welcome-centered_&]:-mt-3 [.welcome-centered_&]:[text-shadow:0_1px_10px_rgb(0_0_0/55%)]',
-  '[.welcome-centered_&]:light:[text-shadow:0_0_4px_rgb(255_255_255/92%),0_1px_8px_rgb(255_255_255/88%)]',
-  '[html[data-bg=gameboy][data-theme=light]_&]:text-[#f2f5c8]',
+  'pi-sculpture-wordmark -mt-3 font-sans font-semibold text-[22px] leading-[30px] tracking-[0.32em] uppercase',
+  'bg-clip-text text-transparent [background-image:var(--prism-grad-h)]',
+  '[filter:drop-shadow(0_1px_10px_rgb(0_0_0/28%))]',
+  '[.welcome-centered_&]:-mt-2',
+  '[html[data-bg=gameboy][data-theme=light]_&]:[background-image:none] [html[data-bg=gameboy][data-theme=light]_&]:text-[#f2f5c8]',
   '[html[data-bg=gameboy][data-theme=light]_&]:[text-shadow:0_1px_2px_#122718,0_0_6px_#122718]',
 );
 

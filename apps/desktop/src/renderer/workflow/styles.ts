@@ -1,5 +1,6 @@
 /** 自主运行模式胶囊、全局暂停条、概览定时任务与斜杠内联指令的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 import { cpControlBaseClass } from '../composer/composer.styles';
 
 /** 会话顶部全局暂停 NoticeBar 容器。 */
@@ -77,7 +78,8 @@ export const WF_MODE_EXIT_BTN_CLASS = cn(
 
 /** 模式胶囊点击展开的详情/切换浮层。 */
 export const WF_MODE_POP_CLASS = cn(
-  'wf-mode-pop w-[308px] p-[10px] rounded-[13px] border border-border-control bg-popover',
+  'wf-mode-pop w-[308px] p-[10px] rounded-[16px]',
+  GLASS_POPOVER_CLASS,
   'shadow-[var(--shadow-float,0_12px_32px_rgb(0_0_0/35%))] flex flex-col gap-[9px] z-[60]',
   'font-sans font-normal text-[12.5px] leading-[1.45] text-ink',
 );

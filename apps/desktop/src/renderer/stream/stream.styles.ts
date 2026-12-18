@@ -135,7 +135,7 @@ export const STREAM_STAGE = cn(
   // 舞台布局、容器查询与基准排版
   'relative flex-1 min-h-0 min-w-0 h-auto [container-type:size]',
   'font-normal text-[15px] leading-[1.68] font-sans [font-variant-numeric:tabular-nums] [text-rendering:geometricPrecision] antialiased',
-  'text-ink bg-canvas [.desktop-chat_&]:dark:bg-transparent [.desktop-chat_&]:light:bg-transparent select-text',
+  'text-ink bg-transparent select-text',
   // 播放态流式光标闪烁变量
   'playing:motion-safe:[--omp-caret:omp-caret-blink_0.9s_steps(2,start)_infinite]',
   // 对话流通用按钮基线（排除已有独立尺寸、内边距与外框的专用按钮）
@@ -262,9 +262,9 @@ export const STREAM_MIXED_FLOW = cn(
   '[.desktop-chat_&]:light:[&_.dk-result-code]:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)] [.desktop-chat_&]:light:[&_.dk-result-code]:backdrop-blur-[10px]',
   // 问答回执 .dk-receipt.stream-answers
   '[&_.stream-answers]:my-[12px] [&_.stream-answers]:mx-0 [&_.dk-receipt]:text-[15px] [&_.dk-receipt]:leading-[1.55]',
-  '[&_.dk-receipt_section]:border [&_.dk-receipt_section]:border-hairline [&_.dk-receipt_section]:rounded-[14px] [&_.dk-receipt_section]:bg-canvas [&_.dk-receipt_section]:overflow-hidden',
-  '[.desktop-chat_&]:dark:[&_.dk-receipt_section]:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] [.desktop-chat_&]:dark:[&_.dk-receipt_section]:backdrop-blur-[16px]',
-  '[.desktop-chat_&]:light:[&_.dk-receipt_section]:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)] [.desktop-chat_&]:light:[&_.dk-receipt_section]:backdrop-blur-[10px]',
+  '[&_.dk-receipt_section]:border [&_.dk-receipt_section]:border-hairline [&_.dk-receipt_section]:rounded-[14px] [&_.dk-receipt_section]:bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] [&_.dk-receipt_section]:overflow-hidden',
+  '[.desktop-chat_&]:dark:[&_.dk-receipt_section]:bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)] [.desktop-chat_&]:dark:[&_.dk-receipt_section]:backdrop-blur-[16px]',
+  '[.desktop-chat_&]:light:[&_.dk-receipt_section]:bg-[color-mix(in_srgb,#ffffff_34%,transparent)] [.desktop-chat_&]:light:[&_.dk-receipt_section]:backdrop-blur-[16px]',
   '[&_.dk-receipt_header]:py-[6px] [&_.dk-receipt_header]:px-[11px] [&_.dk-receipt_header]:flex [&_.dk-receipt_header]:items-center [&_.dk-receipt_header]:gap-[7px] [&_.dk-receipt_header]:text-ink-secondary [&_.dk-receipt_header]:text-[13px]',
   '[&_.dk-receipt_header_svg]:text-[var(--dk-subtle)]',
   '[&_.dk-receipt_dl]:m-0 [&_.dk-receipt_dt]:m-0 [&_.dk-receipt_dd]:m-0',

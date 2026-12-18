@@ -56,7 +56,7 @@ export const COMPUTER_OPTION_CLASS = 'computer-option group/option relative grid
 /** 策略单选卡片主体。 */
 export const COMPUTER_OPTION_CARD_CLASS = cn(
   'computer-option-card grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-[9px] p-[11px] rounded-[12px]',
-  'border border-hairline bg-popover',
+  'border border-hairline bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)]',
   '[transition:background-color_140ms_ease,border-color_140ms_ease] motion-reduce:transition-none',
   'group-hover/option:bg-hover',
   'peer-checked:border-[color-mix(in_srgb,var(--settings-accent)_60%,var(--border-control))]',

@@ -180,7 +180,7 @@ export function StreamPreviewPane({ current, onChangeDiff }: {
         ? result
           ? <ReadResult snapshot={snapshot} text={text} name={name} wrap={wrap} />
           : markdownPreview
-            ? <div className="flex-1 min-h-0 overflow-auto p-5 bg-canvas" data-markdown-preview="">
+            ? <div className="flex-1 min-h-0 overflow-auto p-5 bg-transparent" data-markdown-preview="">
                 <MarkdownBody text={snapshot.text} />
               </div>
             : <PreviewCode snapshot={snapshot} diff={diff} name={name} language={language} wrap={wrap}

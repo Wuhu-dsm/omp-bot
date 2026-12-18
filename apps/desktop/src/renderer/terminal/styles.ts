@@ -1,5 +1,6 @@
 /** 终端抽屉、只读后台服务输出与概览服务入口的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
 
 /** 右侧多标签终端抽屉外壳（固定宽度与双主题变量，严格 containment 防止 CLS）。 */
 export const TERM_DRAWER_CLASS = cn(
@@ -16,10 +17,9 @@ export const TERM_DRAWER_CLASS = cn(
   '[--term-danger-tint:rgb(248_113_113/14%)]',
   'light:[--term-bg:#f9fafc] light:[--term-blue:#0284c7] light:[--term-blue-tint:rgb(2_132_199/11%)]',
   'light:[--term-green:#059669] light:[--term-green-tint:rgb(5_150_105/11%)] light:[--term-danger-tint:rgb(220_38_38/11%)]',
-  '[html[data-bg][data-theme]_&]:[--term-bg:var(--theme-term-bg,var(--surface-chrome))]',
-  '[html[data-bg][data-theme]_&]:[--term-bar-bg:color-mix(in_srgb,var(--surface-chrome)_58%,transparent)]',
-  '[html[data-bg][data-theme]_&]:[--term-sub-bg:color-mix(in_srgb,var(--surface-popover)_52%,transparent)]',
-  '[html[data-bg][data-theme]_&]:backdrop-blur-[8px] [html[data-bg][data-theme]_&]:backdrop-saturate-[126%]',
+  '[html[data-bg][data-theme]_&]:[--term-bg:transparent]',
+  '[html[data-bg][data-theme]_&]:[--term-bar-bg:transparent]',
+  '[html[data-bg][data-theme]_&]:[--term-sub-bg:color-mix(in_srgb,var(--surface-popover)_28%,transparent)]',
   '[html[data-bg][data-theme]_&]:[&_:is(.term-xterm-host,.term-xterm-host_.xterm-viewport,.term-pane)]:bg-transparent!',
   'bg-[var(--term-bg)]! [contain:layout_style]',
 );
@@ -189,7 +189,7 @@ export const OVERVIEW_SERVICES_LIST_CLASS = 'overview-services-list list-none m-
 /** 概览内单个后台服务行。 */
 export const OVERVIEW_SERVICE_ROW_CLASS = cn(
   'overview-service-row flex items-center gap-[6px] py-[4px] px-[6px] rounded-[8px]',
-  'border border-hairline bg-canvas hover:bg-hover',
+  'border border-hairline bg-[color-mix(in_srgb,var(--surface-popover)_28%,transparent)] hover:bg-hover',
 );
 
 /** 概览内打开后台服务只读输出的按钮。 */
@@ -214,8 +214,9 @@ export const TERM_CONFIRM_OVERLAY_CLASS = 'sa-confirm-overlay fixed z-[210] inse
 export const TERM_CONFIRM_CONTENT_CLASS = cn(
   'sa-confirm fixed z-[211] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2',
   'w-[min(400px,calc(100vw_-_24px))] box-border p-[18px]',
-  'border border-border-popover shadow-ui-popover rounded-[13px]',
-  'bg-popover text-ink font-sans text-[14px] leading-[1.55]',
+  'rounded-[18px]',
+  GLASS_POPOVER_CLASS,
+  'text-ink font-sans text-[14px] leading-[1.55]',
   '[&_p]:m-0 [&_p]:text-ink-secondary [&_p]:[overflow-wrap:anywhere]',
   '[&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[var(--sa-link,var(--prism-violet))] [&_button:focus-visible]:-outline-offset-2',
 );

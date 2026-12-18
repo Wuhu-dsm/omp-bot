@@ -25,8 +25,7 @@ export const RV_COUNTS_CLASS = cn(
 export const RV_DRAWER_CLASS = cn(
   'sa-workspace-drawer rv-drawer desktop-file-preview',
   'flex flex-col flex-[0_0_clamp(344px,36%,520px)] min-w-0 min-h-0 overflow-hidden',
-  'border-l border-[var(--sa-line,var(--border-hairline))] text-ink bg-[var(--sa-panel,var(--surface-canvas))]',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_58%,transparent)] [html[data-bg]_&]:backdrop-blur-[9px] [html[data-bg]_&]:backdrop-saturate-[126%]',
+  'text-ink bg-transparent',
   'font-sans text-[13px] leading-[1.5] z-[3] [container-type:inline-size] tabular-nums select-text',
   'animate-[sa-enter_180ms_ease-out_both] motion-reduce:animate-none!',
   '[.sa-workspace[data-workspace-layout="narrow"]>&]:absolute [.sa-workspace[data-workspace-layout="narrow"]>&]:inset-0',
@@ -101,7 +100,7 @@ export const RV_MODE_BTN_ACTIVE = 'bg-selected text-ink';
 export const RV_BASE_PICKER_CLASS = 'rv-base-picker inline-flex items-center gap-[4px] text-ink-secondary text-[length:var(--text-xs)]';
 
 /** 对比分支基线原生下拉框。 */
-export const RV_BASE_SELECT_CLASS = 'max-w-[150px] h-[24px] px-[6px] rounded-sm border border-border-control bg-canvas text-ink [font:inherit]';
+export const RV_BASE_SELECT_CLASS = 'max-w-[150px] h-[24px] px-[6px] rounded-[8px] border border-border-control bg-[color-mix(in_srgb,var(--surface-popover)_32%,transparent)] text-ink [font:inherit]';
 
 /** Git 文件状态语义徽标。 */
 export const RV_BADGE_CLASS = cn(

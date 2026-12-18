@@ -13,7 +13,7 @@ export const INPUT_ACTIONS_BASE = [
 export const INPUT_ACTIONS_FILE = [
   'start-0 [inset-block-end:calc(100%+8px)] [inline-size:min(100%,37rem)]',
   'grid-rows-[auto_minmax(0,1fr)_auto] has-[.input-actions-list:empty]:grid-rows-[auto_auto]',
-  '[max-block-size:min(22rem,44dvh)] rounded-md',
+  '[max-block-size:min(22rem,44dvh)] rounded-[16px]',
 ].join(' ');
 
 /** 极简斜杠命令浮层的全宽无顶底栏单段网格布局。 */

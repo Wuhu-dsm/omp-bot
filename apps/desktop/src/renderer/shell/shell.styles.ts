@@ -116,7 +116,7 @@ export const PI_SHINE_SWEEP_CLASS = cn(
 
 /** 顶栏通用图标按钮。 */
 export const TITLEBAR_ICON_BTN_CLASS = cn(
-  'm2-tb-icon w-7 h-7 rounded-xs inline-flex items-center justify-center text-ink',
+  'm2-tb-icon w-7 h-7 rounded-[8px] inline-flex items-center justify-center text-ink',
   GLASS_ICON_BTN_CLASS,
   '[transition:background_0.14s,color_0.14s] hover:bg-hover hover:text-ink',
   '[&>span]:inline-flex [&>span]:items-center [&>span]:justify-center',
@@ -202,14 +202,14 @@ export const STATUS_LAMP_KIND_CLASS = {
 
 /** 会话/项目操作浮层菜单容器。 */
 export const ACTION_MENU_CLASS = cn(
-  'm2-action-menu relative z-[85] w-[224px] p-[6px] rounded-lg',
+  'm2-action-menu relative z-[85] w-[224px] p-[6px] rounded-[16px]',
   GLASS_POPOVER_CLASS,
   'border border-border-popover flex flex-col gap-px',
 );
 
 /** 浮层菜单项。 */
 export const MENU_ITEM_CLASS = cn(
-  'm2-menu-item w-full h-[33px] flex items-center gap-[10px] px-[10px] rounded-sm',
+  'm2-menu-item w-full h-[33px] flex items-center gap-[10px] px-[10px] rounded-[10px]',
   'text-ink text-[length:var(--text-sm)] font-[450] text-left [transition:background_0.1s]',
   'hover:bg-hover data-[highlighted]:bg-hover data-[highlighted]:outline-none',
   '[&_svg]:text-ink-secondary [&_svg]:shrink-0',
@@ -230,7 +230,7 @@ export const CONFIRM_OVERLAY_CLASS = 'desktop-confirm-overlay fixed inset-0 z-[9
 /** 二次确认弹窗容器。 */
 export const CONFIRM_DIALOG_CLASS = cn(
   'desktop-confirm-dialog fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[91]',
-  'w-[min(420px,calc(100%-32px))] py-[18px] px-5 border border-border-popover rounded-xl text-ink',
+  'w-[min(420px,calc(100%-32px))] py-[18px] px-5 rounded-[20px] text-ink',
   GLASS_POPOVER_CLASS,
 );
 
@@ -245,7 +245,7 @@ export const CONFIRM_ACTIONS_CLASS = 'desktop-confirm-actions flex justify-end g
 
 /** 弹窗取消按钮。 */
 export const CONFIRM_CANCEL_BTN_CLASS = cn(
-  'desktop-confirm-cancel h-8 px-[14px] rounded-sm text-[length:var(--text-sm)] font-medium [transition:background-color_0.12s,opacity_0.12s]',
+  'desktop-confirm-cancel h-8 px-[14px] rounded-[10px] text-[length:var(--text-sm)] font-medium [transition:background-color_0.12s,opacity_0.12s]',
   GLASS_CONTROL_CLASS,
   'border border-border-control text-ink',
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:outline-offset-2 disabled:opacity-55 disabled:cursor-default',
@@ -253,7 +253,7 @@ export const CONFIRM_CANCEL_BTN_CLASS = cn(
 
 /** 弹窗危险确认按钮。 */
 export const CONFIRM_DANGER_BTN_CLASS = cn(
-  'desktop-confirm-danger h-8 px-[14px] rounded-sm text-[length:var(--text-sm)] font-medium [transition:background-color_0.12s,opacity_0.12s]',
+  'desktop-confirm-danger h-8 px-[14px] rounded-[10px] text-[length:var(--text-sm)] font-medium [transition:background-color_0.12s,opacity_0.12s]',
   'border border-transparent bg-status-error dark:bg-[color-mix(in_srgb,var(--status-error)_74%,#9f1239)] text-white',
   'enabled:hover:opacity-90 focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:outline-offset-2 disabled:opacity-55 disabled:cursor-default',
 );

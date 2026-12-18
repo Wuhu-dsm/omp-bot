@@ -5,6 +5,8 @@ import { useWorkbench } from '../store';
 import { MarkdownBody } from '../components/markdown';
 import { CopyButton } from '../components/markdown/copy';
 import { DropdownMenu, Tooltip } from '../components/ui';
+import { GLASS_POPOVER_CLASS } from '../lib/glass.styles';
+import { cn } from '../lib/cn';
 import { durationLabel } from './tool-data';
 import { ToolGroup, type TurnViewState } from './tool-group';
 import { resolveLiveProcess, segments, shortNames, type Segment } from './groups';
@@ -79,7 +81,10 @@ function answerForkPoints(blocks: Turn['blocks']) {
   return points;
 }
 
-const ANSWER_FORK_MENU = 'z-[200] max-w-[min(360px,calc(100vw_-_24px))] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-auto rounded-md border border-border-popover bg-popover p-1 text-[13px] text-ink shadow-ui-popover';
+const ANSWER_FORK_MENU = cn(
+  'z-[200] max-w-[min(360px,calc(100vw_-_24px))] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-auto rounded-[16px] p-1 text-[13px] text-ink',
+  GLASS_POPOVER_CLASS,
+);
 const ANSWER_FORK_ITEM = 'cursor-pointer rounded-sm px-2 py-1.5 outline-none [overflow-wrap:anywhere] data-[highlighted]:bg-hover';
 
 function Receipt({ turn, hasText, hasReply, answerBranches }: {

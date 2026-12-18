@@ -1,9 +1,10 @@
 /** 工作区文件树与 VS Code 风格预览器的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
+import { GLASS_CLEAR_INNER_CLASS } from '../lib/glass.styles';
 
 /** 兼容独立文件抽屉的外壳样式。 */
 export const FILE_DRAWER_CLASS = cn(
-  'sa-workspace-drawer flex flex-col flex-[0_0_clamp(400px,46%,640px)] min-h-0 min-w-0 bg-canvas text-ink',
+  'sa-workspace-drawer flex flex-col flex-[0_0_clamp(400px,46%,640px)] min-h-0 min-w-0 bg-transparent text-ink',
   'border-l border-hairline z-[3]',
   '[.sa-workspace[data-workspace-layout="narrow"]>&]:absolute [.sa-workspace[data-workspace-layout="narrow"]>&]:inset-0',
   'data-[expanded=true]:absolute data-[expanded=true]:inset-0 data-[expanded=true]:w-auto data-[expanded=true]:border-l-0',
@@ -19,12 +20,12 @@ export const FILE_ICON_CLASS = cn(
 );
 
 /** 左树右预览主分栏容器。 */
-export const FILE_BODY_CLASS = 'flex flex-1 min-h-0 min-w-0 overflow-hidden bg-canvas';
+export const FILE_BODY_CLASS = cn('flex flex-1 min-h-0 min-w-0 overflow-hidden', GLASS_CLEAR_INNER_CLASS);
 
 /** 左侧工作区目录树面板。 */
 export const FILE_TREE_PANE_CLASS = cn(
   'file-tree-pane flex flex-col flex-[0_0_220px] min-w-[170px] max-w-[44%] min-h-0',
-  'border-r border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_35%,var(--surface-canvas))]',
+  'border-r border-hairline bg-transparent',
 );
 
 /** 目录树顶栏。 */
@@ -55,12 +56,12 @@ export const FILE_TREE_CHEVRON_CLASS = cn(
 );
 
 /** 右侧 VS Code 风格文件预览容器。 */
-export const FILE_PREVIEW_PANE_CLASS = 'file-preview-pane flex flex-col flex-1 min-w-0 min-h-0 bg-canvas overflow-hidden';
+export const FILE_PREVIEW_PANE_CLASS = cn('file-preview-pane flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden', GLASS_CLEAR_INNER_CLASS);
 
 /** 预览顶部编辑器信息条（面包屑 + 语言 + 格式切换 + 工具按钮）。 */
 export const FILE_PREVIEW_BAR_CLASS = cn(
   'flex items-center gap-2 min-h-[34px] px-2.5 py-1 border-b border-hairline flex-none flex-wrap',
-  'bg-[color-mix(in_srgb,var(--surface-chrome)_40%,var(--surface-canvas))] text-[12px]',
+  'bg-transparent text-[12px]',
 );
 
 /** 路径面包屑容器。 */
@@ -81,18 +82,18 @@ export const FILE_SEG_GROUP_CLASS = cn(
 export const FILE_SEG_BTN_CLASS = cn(
   'h-[20px] px-2 rounded-[5px] border-0 text-[11.5px] font-medium cursor-pointer transition-colors',
   'bg-transparent text-ink-secondary hover:text-ink',
-  'aria-[pressed=true]:bg-canvas aria-[pressed=true]:text-ink aria-[pressed=true]:shadow-[0_1px_2px_rgba(0,0,0,0.12)]',
+  'aria-[pressed=true]:bg-[color-mix(in_srgb,var(--surface-popover)_36%,transparent)] aria-[pressed=true]:text-ink aria-[pressed=true]:shadow-[0_1px_2px_rgba(0,0,0,0.12)]',
 );
 
 /** Markdown 富文本预览滚动画布。 */
 export const FILE_MD_BODY_CLASS = cn(
-  'flex-1 min-h-0 overflow-auto overscroll-contain px-6 py-5 bg-canvas',
+  'flex-1 min-h-0 overflow-auto overscroll-contain px-6 py-5 bg-transparent',
   '[scrollbar-width:thin] [scrollbar-color:var(--border-control)_transparent]',
 );
 
 /** 图片与媒体预览居中画布（含透明棋盘格底纹容器）。 */
 export const FILE_MEDIA_STAGE_CLASS = cn(
-  'flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center gap-3 p-6 bg-canvas',
+  'flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center gap-3 p-6 bg-transparent',
 );
 
 /** 图片透明棋盘格画框。 */
@@ -104,9 +105,9 @@ export const FILE_IMAGE_FRAME_CLASS = cn(
 
 /** CSV/TSV 表格预览容器。 */
 export const FILE_TABLE_WRAP_CLASS = cn(
-  'flex-1 min-h-0 overflow-auto bg-canvas text-[12.5px] font-mono',
+  'flex-1 min-h-0 overflow-auto bg-transparent text-[12.5px] font-mono',
   '[&_table]:w-full [&_table]:border-collapse',
-  '[&_th]:sticky [&_th]:top-0 [&_th]:z-[1] [&_th]:bg-popover [&_th]:text-ink [&_th]:font-semibold [&_th]:text-left',
+  '[&_th]:sticky [&_th]:top-0 [&_th]:z-[1] [&_th]:bg-[color-mix(in_srgb,var(--surface-popover)_42%,transparent)] [&_th]:text-ink [&_th]:font-semibold [&_th]:text-left',
   '[&_th]:px-3 [&_th]:py-1.5 [&_th]:border-b [&_th]:border-r [&_th]:border-hairline [&_th]:whitespace-nowrap',
   '[&_td]:px-3 [&_td]:py-1 [&_td]:border-b [&_td]:border-r [&_td]:border-hairline [&_td]:text-ink-secondary [&_td]:whitespace-nowrap',
   '[&_tr:hover_td]:bg-hover/60',
