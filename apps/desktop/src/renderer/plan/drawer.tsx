@@ -3,7 +3,6 @@ import { ChevronDown, Lightbulb, Maximize2, Minimize2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlanReviewChoiceId } from '@omp-bot/protocol';
 import { MarkdownBody } from '../components/markdown';
-import { FileLinkSession } from '../components/markdown/file-links';
 import { Popover, Tooltip } from '../components/ui';
 import { cn } from '../lib/cn';
 import type { Chat } from '../model';
@@ -147,7 +146,7 @@ export function PlanDrawer({ chat, expanded, onExpand, onClose, embedded }: Plan
     <div className={PL_BODY_CLASS}>
       {review ? (tab === 'preview'
         ? <div className={PL_PREVIEW_CLASS} ref={bodyRef} tabIndex={0} aria-label="计划正文预览">
-            <FileLinkSession chat={chat}><MarkdownBody text={content} /></FileLinkSession>
+            <MarkdownBody text={content} />
           </div>
         : <textarea id="planSourceEditor" className={PL_EDITOR_CLASS} value={draft} spellCheck={false}
             aria-label="编辑计划源码" onChange={e => handleSourceChange(e.currentTarget.value)} />)

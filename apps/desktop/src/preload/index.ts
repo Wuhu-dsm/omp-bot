@@ -63,7 +63,7 @@ const desktop: Desktop = {
       }
       return call('input:paste', scope, { ...snapshot, files: bytes }, { paths, readRich: true });
     },
-    copy: (scope, text, files) => call('input:copy', scope, text, files),
+    copy: (scope, text, files, imageAnchors) => call('input:copy', scope, text, files, imageAnchors),
   },
   providers: {
     catalog: scope => call('providers:catalog', scope),
@@ -96,6 +96,7 @@ const desktop: Desktop = {
   workspace: {
     current: () => call('workspace:current'),
     agentSettings: (cwd, change, scope) => call('workspace:agentSettings', cwd, change, scope),
+    advisorSettings: (scope, change) => call('workspace:advisorSettings', scope, change),
     pickDirectory: () => call('workspace:pickDirectory'),
     revealDirectory: cwd => call('workspace:revealDirectory', cwd),
     removeDirectory: cwd => call('workspace:removeDirectory', cwd),

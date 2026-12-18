@@ -72,6 +72,7 @@ function createMockController(): SdkSessionController {
       return [];
     },
     invalidateModels() {},
+    async reloadAdvisors() { return null; },
     previewContext: () => null,
     getCapabilities() {
       return {
@@ -124,6 +125,7 @@ describe("Worker 桥接与鉴权单元验证", () => {
     const asked = Promise.withResolvers<string>();
     const preview = Promise.withResolvers<unknown>();
     const completed = Promise.withResolvers<unknown>();
+    const revoked: unknown[] = [];
     const api: WorkerDispatcher = new WorkerDispatcher({
       controller: {
         ...createMockController(),
@@ -137,6 +139,7 @@ describe("Worker 桥接与鉴权单元验证", () => {
       sendFrame(kind, body, extra) {
         if (kind === "ui_request") asked.resolve(extra!.requestId!);
         if (kind === "result" && extra?.requestId === "preview") preview.resolve(body);
+        if (kind === "event") revoked.push(body);
         if (kind === "result" && extra?.requestId === "prompt") {
           completed.resolve(body);
         }
@@ -152,6 +155,7 @@ describe("Worker 桥接与鉴权单元验证", () => {
     api.handleRequest("stop", { command: "session.abort" });
     api.handleUiResponse(id, { cancelled: false, value: { answers: [["接受"]] } });
     expect(await completed.promise).toMatchObject({ ok: true, data: { completed: false } });
+    expect(revoked).toContainEqual({ type: "ui_cancelled", requestId: id });
   });
 
   it("模型失效在当前轮等待答复期间即生效，下一轮使用新版本", async () => {

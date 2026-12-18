@@ -12,6 +12,7 @@ export interface ClipboardImage {
 export type ClipboardCopyPart = {
   /** 以 OMP 图片实体携带字节。 */ kind: 'image';
   /** 经授权的位图。 */ image: ClipboardImage;
+  /** 正文中原始 UTF-16 位置；旧附件不带位置。 */ offset?: number;
 } | {
   /** 原生只能复原引用文本的附件。 */ kind: 'reference';
   /** 已获授权的路径文本。 */ path: string;
@@ -26,6 +27,7 @@ export type ClipboardTextSource = Pick<PastedData, 'text' | 'html' | 'rich'>;
 export interface ClipboardDecoded {
   /** 已脱敏的编辑文本。 */ text: string;
   /** 从剪贴内容本身恢复的位图。 */ images: ClipboardImage[];
+  /** 与位图逐一对应的正文 UTF-16 偏移。 */ imageOffsets?: number[];
   /** 检测到疑似秘密。 */ sensitive: boolean;
   /** 原生大段粘贴设置。 */ threshold?: number;
 }

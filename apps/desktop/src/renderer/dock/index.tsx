@@ -36,10 +36,11 @@ function CurrentRequest({ request, requests, dirtyIds, onSelect, onDirty }: Curr
   const body = useRef<HTMLDivElement>(null);
   const navigation = useSubagents();
   const meta = request.request.meta;
-  const origin = meta?.subagent;
+  const advisor = meta?.advisor;
+  const origin = advisor ? undefined : meta?.subagent;
   const agent = origin && navigation?.view.agents.get(agentKey(origin.turnId, origin.agentId));
   const stopping = Boolean(agent && navigation?.stopping(agent));
-  const locateCallId = meta?.toolCallId;
+  const locateCallId = advisor ? undefined : meta?.toolCallId;
   const locateParentId = meta?.parentToolCallId;
 
   const reply: Reply = (response, rows) => {
@@ -77,7 +78,7 @@ function CurrentRequest({ request, requests, dirtyIds, onSelect, onDirty }: Curr
     </button>
   ) : null;
 
-  const sourceLabel = meta?.sourceLabel ? formatSourceLabel(meta.sourceLabel) : undefined;
+  const sourceLabel = advisor ? `来自审阅顾问 · ${advisor}` : meta?.sourceLabel ? formatSourceLabel(meta.sourceLabel) : undefined;
   const showSourceBar = !origin && Boolean(sourceLabel || locateCallId);
   const headerSlot = (requests.length >= 2 || showSourceBar) ? <>
     {requests.length >= 2 && <RequestSwitcher requests={requests} activeId={request.requestId}

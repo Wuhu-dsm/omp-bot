@@ -10,6 +10,7 @@ import { SubagentRuns } from "./subagent-runs.ts";
 import { redactContextText } from "./context-privacy.ts";
 import { TurnDiffTracker } from "./turn-diff-tracker.ts";
 import { WriteDraft } from "./write-draft.ts";
+import { AdvisorActivity } from "./advisor-activity.ts";
 
 /** 实时控制由当前根轮拥有；迟到事件按原始身份投递，不加入新轮改发缓冲。 */
 export class DesktopStream extends SessionEvents {
@@ -17,6 +18,10 @@ export class DesktopStream extends SessionEvents {
   readonly agents?: SubagentRuns;
   /** 基于 OMP 原生 ChangeJournal 追踪每轮主代理与递归子代理的净文件改动。 */
   readonly diffs: TurnDiffTracker;
+  /** 独立于主请求的原生顾问状态与已交付意见。 */
+  readonly advisors: AdvisorActivity;
+  /** 本次没有客户端请求的主轮确实由 SDK 顾问启动。 */
+  public advisorContinuation = false;
   /** 桌面主请求的活动记录，插话和问答与同一主轮关联。 */
   recording?: DesktopRecording;
   private readonly runtime: SessionRuntime;
@@ -41,6 +46,7 @@ export class DesktopStream extends SessionEvents {
     this.send = send;
     this.forward = forward;
     this.diffs = new TurnDiffTracker(session);
+    this.advisors = new AdvisorActivity(session, text => redactSdkText(text, session), forward);
     const offComputer = computer?.bind(forward);
     runtime.history.setOnJobSettled(turnId => {
       if (turnId) void this.refreshDiff(turnId);
@@ -69,7 +75,14 @@ export class DesktopStream extends SessionEvents {
       runtime.observe(raw);
       this.agents?.observe(raw);
       this.rawObserver?.(raw);
-      const event = draft.observe(raw) ?? this.map(raw);
+      const user = raw.type === "message_end" && raw.message.role === "user"
+        ? this.recording?.projectUser(raw.message) : undefined;
+      const event = draft.observe(raw) ?? this.map(raw, user);
+      if (event?.advisorCard) {
+        this.advisors.deliver(event.advisorCard, this.turnId);
+        return;
+      }
+      this.advisors.observe(raw);
       if (!event) return;
       // 根 Task/Eval 预览可能重复携带子级正文，须与协作记录使用同一隐私边界。
       if (this.agents && (event.type === "tool_update" || event.type === "tool_end") &&
@@ -77,8 +90,15 @@ export class DesktopStream extends SessionEvents {
         const payload = event.payload as ToolEventPayload | undefined;
         if (payload?.text) payload.text = redactContextText(payload.text, session);
       }
-      if (event.type === "agent_start" && this.turnId) event.turnId = this.turnId;
-      if (event.type === "agent_end") this.agents?.settle();
+      if (event.type === "agent_start") {
+        this.advisorContinuation = event.advisorContinuation === true && !this.recording;
+        if (this.advisorContinuation) this.begin(false);
+        if (this.turnId) event.turnId = this.turnId;
+      }
+      if (event.type === "agent_end") {
+        this.advisorContinuation = false;
+        this.agents?.settle();
+      }
       this.recording?.observe(event);
       if (!this.recording || event.type !== "agent_end") forward(event);
       if (event.type === "message_end" && event.role === "assistant" && this.turnId) {

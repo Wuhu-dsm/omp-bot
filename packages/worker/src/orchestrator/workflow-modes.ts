@@ -17,7 +17,7 @@ import type {
 } from "@omp-bot/protocol";
 import type { WorkflowModeGuard } from "./mode-guard.ts";
 import { GoalHistoryLedger } from "./goal-history.ts";
-import type { KernelGoalState, WorkflowSessionPort } from "./workflow-ports.ts";
+import { dispatchGuidedPrompt, type KernelGoalState, type WorkflowSessionPort } from "./workflow-ports.ts";
 
 /** 活跃、暂停中或达预算的目标均视为占据互斥槽位的存续目标。 */
 function isLiveGoalStatus(status: string): boolean {
@@ -167,8 +167,7 @@ export class WorkflowModeOrchestrator {
         this.ledger.startGuided(params.initialPrompt);
         await this.activateGoalGuard();
         this.emitGoalSnapshot();
-        const prompt = this.port.renderGuidedGoalPrompt(params.initialPrompt?.trim() || undefined);
-        await this.port.dispatchManagedPrompt(prompt, { synthetic: true, attachments: params.attachments });
+        await dispatchGuidedPrompt(this.port, params);
         return this.getGoalSnapshot();
       }
       case "resume": {

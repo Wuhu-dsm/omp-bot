@@ -150,6 +150,7 @@ describe("evaluateSleepIfIdle 条件休眠全组合判定", () => {
 
     // 全部忙态与未知态同时出现时逐一上报
     const busySession = {
+      isAdvisorEnabled: () => false,
       isStreaming: true,
       isRunActive: true,
       asyncJobManager: undefined,
@@ -164,6 +165,7 @@ describe("evaluateSleepIfIdle 条件休眠全组合判定", () => {
 
     // 存在运行中作业与在途交付
     const jobsSession = {
+      isAdvisorEnabled: () => false,
       isStreaming: false,
       isRunActive: false,
       asyncJobManager: {
@@ -179,6 +181,7 @@ describe("evaluateSleepIfIdle 条件休眠全组合判定", () => {
 
     // 全部就绪空闲放行休眠
     const idleSession = {
+      isAdvisorEnabled: () => false,
       isStreaming: false,
       isRunActive: false,
       asyncJobManager: {

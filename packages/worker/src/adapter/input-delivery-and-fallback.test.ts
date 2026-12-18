@@ -11,6 +11,7 @@ function fakeSession(overrides: Partial<AgentSession> = {}): AgentSession {
     isStreaming: false,
     isCompacting: false,
     isRetrying: false,
+    isAdvisorEnabled: () => false,
     model: { provider: "openai", id: "gpt-5" },
     getQueuedMessages: () => ({ steering: [], followUp: [] }),
     asyncJobManager: { getRunningJobs: () => [], getDeliveryState: () => ({ queued: 0, pendingJobIds: [] }) },
@@ -44,7 +45,7 @@ describe("planDelivery 投递契约校验", () => {
       .toEqual({ wantsModel: false, queued: false, permission: "always-ask-cached" });
   });
 
-  it("改发模式禁止插话、附件和空消息，并检查空闲边界", () => {
+  it("改发模式禁止插话和新附件，并检查空闲边界", () => {
     const session = fakeSession();
     const policy = fakePolicy("yolo");
 
@@ -54,8 +55,10 @@ describe("planDelivery 投递契约校验", () => {
       message: "改发", editTarget: "e1",
       attachments: [{ kind: "file", path: "a.txt", name: "a.txt", mimeType: "text/plain" }] as never,
     }, session, policy, {}, true, false, false)).toThrow("改发不能用于插话、排队或附加新文件");
-    expect(() => planDelivery({ message: "   ", editTarget: "e1" }, session, policy, {}, true, false, false))
-      .toThrow("消息不能为空");
+    expect(() => planDelivery({ message: "改发", editImageOffsets: [0] } as never, session, policy, {}, true, false, false))
+      .toThrow("只有改发可调整原图片位置");
+    expect(() => planDelivery({ message: "改发", editTarget: "e1", imagePositions: [] }, session, policy, {}, true, false, false))
+      .toThrow("改发不能用于插话、排队或附加新文件");
     expect(() => planDelivery({ message: "改发", editTarget: "e1" }, session, policy, {}, true, true, false))
       .toThrow();
     expect(planDelivery({ message: "改发正文", editTarget: "e1" }, session, policy, {}, true, false, false))

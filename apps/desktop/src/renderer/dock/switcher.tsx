@@ -33,6 +33,7 @@ export function formatSourceLabel(raw: string): string {
 export function requestTabLabel(req: Request, index: number): string {
   const { meta, title } = req.request;
   if (meta?.kind === 'usage_fallback') return '模型额度切换';
+  if (meta?.advisor) return `顾问 · ${meta.advisor}`;
   if (meta?.subagent?.name) return meta.subagent.name;
   if (meta?.sourceLabel) {
     const compact = formatSourceLabel(meta.sourceLabel).replace(/^来自\s*/, '').trim();

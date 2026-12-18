@@ -5,8 +5,9 @@ import { PauseToggleButton } from '../workflow/pause-bar';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { LoadingState } from '../components/ui';
+import { LoadingState, message } from '../components/ui';
 import { localIntent } from '../runtime/input';
+import { canStopAdvisor } from '../runtime/advisors';
 import { runningConfigDiff } from '../runtime/model-switch';
 import { effectivePlanDraft, resolvePlanComposerModel } from '../runtime/plan-model';
 import { useInputActions } from './actions';
@@ -18,6 +19,7 @@ import { ModelPicker } from './models';
 import { Choice, Down, Picker } from './picker';
 import type { PickerKind } from './picker';
 import { ComposerFrame } from './frame';
+import { useDraftEditor } from './use-draft-editor';
 import { Targets } from './targets';
 import { RunningSubagentsBar } from '../subagents/running-bar';
 import {
@@ -90,6 +92,7 @@ function MainComposer() {
       tabStatus: item.tab?.status,
       path: item.path,
       running: item.running,
+      advisorActive: canStopAdvisor(item),
       runningConfig: item.runningConfig,
       blocked: item.blocked,
       editing: Boolean(item.editing),
@@ -116,8 +119,9 @@ function MainComposer() {
   const tabId = chat?.tabId;
   const sessionPath = chat?.path;
   const scope = useMemo(() => ({ cwd, tabId, sessionPath }), [cwd, tabId, sessionPath]);
-  const attachments = useAttachments(input, draft, scope);
-  const completion = useInputActions(input, draft, scope);
+  const editor = useDraftEditor(input, draft, JSON.stringify([active, cwd]));
+  const attachments = useAttachments(input, draft, scope, editor);
+  const completion = useInputActions(input, draft, scope, editor);
   const local = localIntent(draft.text);
   const slash = draft.text.trimStart().startsWith('/');
   const [menu, setMenu] = useState<PickerKind | null>(null);
@@ -126,9 +130,11 @@ function MainComposer() {
   const goalCompose = useWorkbench(state => state.goalCompose === (state.active ?? ''));
   const inShell = Boolean(chat?.inShell);
   const effectiveMode = mode === 'steer' && runningConfigDiff(chat?.runningConfig, effectiveDraft) !== 'none' ? 'followUp' : mode;
-  const action = !chat?.running || chat.blocked ? 'send' : !inShell && content && !chat.editing ? effectiveMode : 'stop';
+  const action = !chat || chat.blocked ? 'send' : chat.running
+    ? !inShell && content && !chat.editing ? effectiveMode : 'stop'
+    : chat.advisorActive && !content ? 'stop' : 'send';
   const allowed = action === 'stop' || (!chat?.blocked && !chat?.editing && content && (Boolean(model) || slash || Boolean(local) || goalCompose));
-  const hint = chat?.blocked ? '连接恢复后可发送' : action === 'stop' ? inShell ? '停止本地命令' : actions.stop
+  const hint = chat?.blocked ? '连接恢复后可发送' : action === 'stop' ? inShell ? '停止本地命令' : chat?.running ? actions.stop : '停止顾问审阅'
     : slash ? '执行快捷操作' : local ? '本地运行' : actions[action];
   const permission = permissions[draft.permission];
   const PermissionIcon = permission.icon;
@@ -139,13 +145,7 @@ function MainComposer() {
   const source = usage?.categories && chat?.anchorId && chat.tabStatus === 'ready'
     ? { id: chat.id, anchorId: chat.anchorId } : undefined;
 
-  useLayoutEffect(() => {
-    setMenu(null);
-    const state = useWorkbench.getState();
-    const selection = (state.chats.find((item) => item.id === active)?.draft ?? state.welcome).selection;
-    const field = input.current;
-    if (field) field.setSelectionRange(...(selection ?? [field.value.length, field.value.length, 'none']));
-  }, [active, draftCwd]);
+  useLayoutEffect(() => { setMenu(null); }, [active, draftCwd]);
 
   useEffect(() => {
     // 编辑卡、浮层、系统对话框和输入法优先处理 Escape。
@@ -157,7 +157,7 @@ function MainComposer() {
       if (target instanceof Element && target !== input.current &&
           target.closest('input, textarea, select, [contenteditable=true], .dk-panels, [data-subagent-pane]')) return;
       const current = state.chats.find((item) => item.id === state.active);
-      if (!current?.running || current.blocked || (!current.editing && hasContent(current.draft))) return;
+      if (!current || current.blocked || (!current.running && !canStopAdvisor(current)) || (!current.editing && hasContent(current.draft))) return;
       event.preventDefault();
       state.stop();
     };
@@ -174,8 +174,13 @@ function MainComposer() {
       return;
     }
     const text = draft.text.trim();
-    if (state.goalCompose === (active ?? '') && text && !text.startsWith('/')) {
-      state.edit({ text: '', selection: undefined });
+    if (state.goalCompose === (active ?? '') && !text.startsWith('/')) {
+      if (draft.files.length) {
+        message.warning('目标不能携带附件，请先移除附件');
+        return;
+      }
+      if (!text) return;
+      state.edit({ text: '', imageAnchors: undefined, selection: undefined });
       state.cancelGoalCompose();
       void state.goalCreate(text);
       return;
@@ -187,7 +192,7 @@ function MainComposer() {
     {!active && <Targets menus={menus} />}
     {active && <RunningSubagentsBar />}
     <ComposerFrame input={input} inputId={active ? 'chatInput' : 'welcomeInput'}
-      buttonId={active ? 'sendChatBtn' : 'welcomeSendBtn'} draft={draft} sendKey={sendKey}
+      buttonId={active ? 'sendChatBtn' : 'welcomeSendBtn'} draft={draft} editor={editor} sendKey={sendKey}
       action={action} allowed={allowed && !worktreeBusy} readOnly={worktreeBusy} hint={worktreeBusy ? '工作树处理中' : hint}
       placeholder={goalCompose ? '描述要持续推进的目标…' : planActive ? '描述你的任务以生成计划…' : '描述你的任务…'} label="输入任务"
       extraAction={<PauseToggleButton chat={chat} />}

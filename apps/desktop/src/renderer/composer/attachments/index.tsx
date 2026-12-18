@@ -1,13 +1,15 @@
 /** 选取、拖入与剪贴内容只写入当前工作区的当前草稿。 */
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, HTMLAttributes, ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
-import type { ProviderScope } from '@omp-bot/protocol';
+import type { ImageAnchor, ProviderScope } from '@omp-bot/protocol';
 import type { ComposerAsset, InputFile, PasteResult } from '../../../shared/input';
 import { message } from '../../components/ui';
-import type { Draft, Workbench } from '../../model';
+import type { Draft } from '../../model';
 import { useWorkbench } from '../../store';
 import { FolderSelection, ImagePreview, SensitivePaste } from './dialogs';
-import { pasteAnchor, pastePresentation, replaceSelection, type PastePoint, type SelectionEdit } from './layout';
+import { copyDraftSelection, sameDraftPosition, withAssets } from '../image-editor';
+import { activeDraft, type DraftEditor, type DraftPoint } from '../use-draft-editor';
+import { pastePresentation } from './layout';
 import { AddAttachments, AttachmentRail, type PasteAsset } from './rail';
 
 interface AttachmentBindings {
@@ -26,22 +28,8 @@ type Overlay = {
   /** 确认后插入脱敏文本。 */ apply(): void;
 };
 
-function activeDraft(state: Workbench) {
-  return state.chats.find(chat => chat.id === state.active)?.draft ?? state.welcome;
-}
-
-/** 比较稳定授权 ID；目录替换后也不重复已选择过的文件。 */
-function withAssets(existing: ComposerAsset[], incoming: ComposerAsset[], replace?: string) {
-  if (!incoming.length && !replace) return existing;
-  const ids = new Set(existing.map(asset => asset.id));
-  const additions = incoming.filter(asset => !ids.has(asset.id) && ids.add(asset.id));
-  if (!replace) return additions.length ? [...existing, ...additions] : existing;
-  const at = existing.findIndex(asset => asset.id === replace);
-  return at < 0 ? existing : [...existing.slice(0, at), ...additions, ...existing.slice(at + 1)];
-}
-
-/** 受控正文仍通过原生文本编辑操作获得选区、输入事件和撤销栈。 */
-export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, draft: Draft, scope: ProviderScope): AttachmentBindings {
+/** 粘贴、删图及还原折叠文本都使用相同的图文选区和撤销记录。 */
+export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, draft: Draft, scope: ProviderScope, editor: DraftEditor): AttachmentBindings {
   const active = useWorkbench(state => state.active);
   const api = useWorkbench(state => state.client.input);
   const { cwd, tabId, sessionPath } = scope;
@@ -49,7 +37,9 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
   const key = JSON.stringify([active, cwd, tabId, sessionPath]);
   const revision = useRef(0);
   const pendingPaste = useRef<number | null>(null);
-  const pendingSelection = useRef<SelectionEdit | null>(null);
+  const deferredPaste = useRef<{ result: PasteResult; captured: DraftPoint; time: number }>(null);
+  const latest = useRef(editor);
+  useLayoutEffect(() => { latest.current = editor; }, [editor]);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState<string>();
@@ -61,7 +51,7 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
     setMenu(undefined);
     setDragging(false);
     dragDepth.current = 0;
-    pendingSelection.current = null;
+    deferredPaste.current = null;
     return () => { revision.current++; };
   }, [key]);
 
@@ -75,17 +65,11 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
     if (!after.text && !after.files.length && !after.selection && after.files !== before.files) {
       // 投递清空使用新的文件数组，迟到的拖放或解码不能进入下一轮。
       revision.current++;
+      deferredPaste.current = null;
       setOverlay(undefined);
       setMenu(undefined);
     }
   }), []);
-
-  useLayoutEffect(() => {
-    const patch = pendingSelection.current;
-    if (!patch || draft.text !== patch.text) return;
-    pendingSelection.current = null;
-    input.current?.setSelectionRange(...patch.selection);
-  }, [draft.text, input]);
 
   const readImage = useCallback((id: string) => api.image(authority, id), [api, authority]);
   const readChildren = useCallback((id: string) => api.children(authority, id), [api, authority]);
@@ -94,7 +78,7 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
     const state = useWorkbench.getState();
     const previous = activeDraft(state).files;
     const next = withAssets(previous, files, replace);
-    if (next !== previous) state.edit({ files: next });
+    if (next !== previous) latest.current.files(next);
   }
 
   async function collect(request: Promise<InputFile[]>) {
@@ -109,39 +93,40 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
     }
   }
 
-  function remove(id: string) {
-    const state = useWorkbench.getState();
-    state.edit({ files: activeDraft(state).files.filter(asset => asset.id !== id) });
+  function remove(id: string, index?: number) {
+    const point = editor.point();
+    const token = index === undefined ? undefined : point?.view.tokens[index];
+    if (point && token) editor.replace(point, token.from, token.to, '');
+    else if (index === undefined) editor.files(activeDraft(useWorkbench.getState()).files.filter(asset => asset.id !== id));
     input.current?.focus({ preventScroll: true });
   }
 
-  function insert(point: PastePoint, text: string) {
-    const field = input.current;
-    if (!field || field.value !== point.text) return false;
-    if (!text && point.start === point.end) return true;
-    field.focus({ preventScroll: true });
-    field.setSelectionRange(point.start, point.end);
-    if (!field.ownerDocument.execCommand(text ? 'insertText' : 'delete', false, text)) {
-      const patch = replaceSelection(point.text, point.start, point.end, text);
-      pendingSelection.current = patch;
-      useWorkbench.getState().edit(patch);
+  function applyPaste(result: PasteResult, captured: DraftPoint, time: number) {
+    if (time !== revision.current || input.current?.readOnly) return;
+    const live = latest.current.point();
+    if (!live) {
+      // A decoding result may arrive while the IME still owns the native edit buffer.
+      deferredPaste.current = { result, captured, time };
+      return;
     }
-    return true;
-  }
-
-  function applyPaste(result: PasteResult, point: PastePoint, time: number) {
-    if (time !== revision.current) return;
-    const field = input.current;
-    const anchor = pasteAnchor(point, field ? {
-      text: field.value, start: field.selectionStart, end: field.selectionEnd,
-    } : undefined);
-    const presentation = pastePresentation(result.text, result.threshold);
+    // Keep the original selection unless the text or the relative image positions changed.
+    const point = sameDraftPosition(live.draft, captured.draft) ? { ...live, selection: captured.selection } : live;
+    const presentation = result.imageAnchors?.length ? 'text' : pastePresentation(result.text, result.threshold);
     const folded: PasteAsset | undefined = presentation === 'text' ? undefined :
       { kind: 'paste', mode: 'inline', id: crypto.randomUUID(), text: result.text };
-    if (result.text) insert(anchor, folded ? '' : result.text);
-    add(folded ? [...result.files, folded] : result.files);
+    if (result.text || result.imageAnchors?.length) {
+      latest.current.replace(point, point.selection[0], point.selection[1], folded ? '' : result.text,
+        folded ? [...result.files, folded] : result.files, result.imageAnchors);
+    } else add(result.files);
     if (folded && presentation === 'offer') setMenu(folded.id);
   }
+
+  useLayoutEffect(() => {
+    const pending = deferredPaste.current;
+    if (!pending) return;
+    deferredPaste.current = null;
+    applyPaste(pending.result, pending.captured, pending.time);
+  });
 
   function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     if (event.currentTarget.readOnly) return;
@@ -151,12 +136,12 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
     if (!event.nativeEvent.isTrusted && !data.text && !data.html && !data.rich && !clip.files.length) return;
     event.preventDefault();
     const time = revision.current;
-    if (pendingPaste.current === time) {
+    if (pendingPaste.current === time || deferredPaste.current?.time === time) {
       message.info('正在识别上一次粘贴，请稍候');
       return;
     }
-    const field = event.currentTarget;
-    const point = { text: field.value, start: field.selectionStart, end: field.selectionEnd };
+    const point = editor.point();
+    if (!point) return;
     pendingPaste.current = time;
     // 必须在本次粘贴事件栈内进入 preload，真实剪贴文件不能由脚本冒充。
     void api.paste(authority, data).then(result => {
@@ -168,11 +153,37 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
     }).finally(() => { if (pendingPaste.current === time) pendingPaste.current = null; });
   }
 
-  function copy(asset?: ComposerAsset) {
+  function writeClipboard(text: string, files: ComposerAsset[], anchors?: ImageAnchor[]) {
+    return anchors?.length ? api.copy(authority, text, files, anchors) : api.copy(authority, text, files);
+  }
+
+  function copy(asset?: ComposerAsset, anchorIndex?: number) {
     const time = revision.current;
     const current = activeDraft(useWorkbench.getState());
-    void api.copy(authority, asset ? '' : current.text, asset ? [asset] : current.files).then(() => {
+    const anchors = asset ? (anchorIndex === undefined ? undefined : [{ assetId: asset.id, offset: 0 }]) : current.imageAnchors;
+    void writeClipboard(asset ? '' : current.text, asset ? [asset] : current.files, anchors).then(() => {
       if (time === revision.current) message.success(asset ? '已复制附件' : '已复制草稿和附件');
+    }, error => {
+      if (time === revision.current) message.error(error instanceof Error ? error.message : '无法复制附件');
+    });
+  }
+
+  function copySelection(event: ClipboardEvent<HTMLTextAreaElement>, cut = false) {
+    if (!editor.view.tokens.length) return;
+    const point = editor.point();
+    if (!point) {
+      // A native copy during IME must not leak the editor's projected image glyphs.
+      event.preventDefault();
+      return;
+    }
+    const [start, end] = point.selection;
+    if (start === end) return;
+    const selected = copyDraftSelection(point.draft, point.view, start, end);
+    if (!selected.imageAnchors.length) return; // Plain text and its usual clipboard semantics remain native.
+    event.preventDefault();
+    const time = revision.current;
+    void writeClipboard(selected.text, selected.files, selected.imageAnchors).then(() => {
+      if (cut && time === revision.current && !input.current?.readOnly) latest.current.replace(point, start, end, '');
     }, error => {
       if (time === revision.current) message.error(error instanceof Error ? error.message : '无法复制附件');
     });
@@ -181,18 +192,19 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
   function configure(asset: PasteAsset, mode: PasteAsset['mode']) {
     if (asset.mode !== mode) {
       const state = useWorkbench.getState();
-      state.edit({ files: activeDraft(state).files.map(file => file.id === asset.id ? { ...asset, mode } : file) });
+      editor.files(activeDraft(state).files.map(file => file.id === asset.id ? { ...asset, mode } : file));
     }
   }
 
   function restore(asset: PasteAsset) {
-    const field = input.current;
-    if (!field) return;
+    const point = editor.point();
+    if (!point) return;
     const time = revision.current;
-    const point = { text: field.value, start: field.selectionStart, end: field.selectionEnd };
     // 浮层释放焦点后再恢复输入，避免其焦点锁吞掉原生插入操作。
     requestAnimationFrame(() => {
-      if (time === revision.current && insert(point, asset.text)) remove(asset.id);
+      if (time !== revision.current || input.current?.readOnly) return;
+      input.current?.focus({ preventScroll: true });
+      latest.current.replace(point, point.selection[0], point.selection[1], asset.text, undefined, undefined, asset.id);
     });
   }
 
@@ -232,7 +244,7 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
   const close = () => setOverlay(undefined);
   return {
     row: <>
-      {draft.files.length > 0 && <AttachmentRail key={key} files={draft.files} menu={menu} showMenu={setMenu} image={readImage}
+      {draft.files.length > 0 && <AttachmentRail key={key} files={draft.files} imageAnchors={draft.imageAnchors} menu={menu} showMenu={setMenu} image={readImage}
         open={(file, origin) => setOverlay({ type: 'asset', file, origin })} remove={remove} copy={copy} configure={configure} restore={restore} />}
       {overlay?.type === 'asset' && (overlay.file.kind === 'folder'
         ? <FolderSelection key={overlay.file.id} folder={overlay.file} read={readChildren} close={close} returnFocus={returnFocus}
@@ -253,6 +265,6 @@ export function useAttachments(input: RefObject<HTMLTextAreaElement | null>, dra
       }} />
     </>,
     drop,
-    editing: { onPaste: paste },
+    editing: { onPaste: paste, onCopy: copySelection, onCut: event => copySelection(event, true) },
   };
 }

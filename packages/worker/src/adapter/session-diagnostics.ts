@@ -28,6 +28,7 @@ import {
 } from "@omp-bot/protocol";
 import { IMAGE_TOOL_NAME } from "./image-generation.ts";
 import { redactSdkText } from "./session-events.ts";
+import { hasAdvisorWork } from "./advisor-activity.ts";
 
 /** 单条作业详情输出尾部的最大保留字符数（防止突破协议帧上限）。 */
 const MAX_INSPECT_OUTPUT_CHARS = 16_384;
@@ -378,6 +379,7 @@ export function evaluateSleepIfIdle(
   if (isBusyStreaming || session?.isStreaming || session?.isRunActive) {
     reasons.push("streaming");
   }
+  if (hasAdvisorWork(session)) reasons.push("advisor_review");
   if (!jobs.known) reasons.push("jobs_unknown");
   if (jobs.running > 0) reasons.push("running_jobs");
   if (jobs.pendingDelivery > 0) reasons.push("pending_delivery");

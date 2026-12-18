@@ -7,6 +7,7 @@ import { SessionManager, Settings, type AgentSession } from "@oh-my-pi/pi-coding
 import { DESKTOP_TURN, type RecordedTurn } from "@omp-bot/protocol";
 import { branchSession, cloneLiveBranch, DesktopRecording, entryInputs, insertionRecord } from "./desktop-history.ts";
 import type { JobHistory } from "./job-history.ts";
+import { imageReferencePart, type NativeUser } from "./positioned-user-input.ts";
 
 function fakeAssistant(text: string) {
   return {
@@ -48,10 +49,12 @@ describe("DesktopRecording 录制与结算", () => {
 
     // 首次提交成功并带附件回执；第二次模拟失败并回滚不占用户位
     recording.submit([{ kind: "file", name: "a.txt", path: "a.txt", mimeType: "text/plain" } as never]);
-    const rollback = recording.submit([{ kind: "file", name: "dropped.txt", path: "dropped.txt", mimeType: "text/plain" } as never]);
-    rollback();
+    const rollback = recording.submit([{ kind: "file", name: "dropped.txt", path: "dropped.txt", mimeType: "text/plain" } as never], true);
+    rollback?.cancel();
 
-    const userId = manager.appendMessage({ role: "user", content: "检查配置", timestamp: 1001 });
+    const user = { role: "user" as const, content: "检查配置", timestamp: 1001 };
+    const userId = manager.appendMessage(user);
+    recording.projectUser(user);
     recording.observe({ type: "message_end", role: "user", payload: { text: "检查配置" } });
     recording.observe({ type: "tool_start", toolCallId: "t1", toolName: "read", payload: { path: "a.txt" } });
     recording.observe({ type: "tool_end", toolCallId: "t1", toolName: "read", payload: { text: "ok" }, isError: false });
@@ -97,6 +100,43 @@ describe("DesktopRecording 录制与结算", () => {
     const userIdx = branch.findIndex(e => e.id === userId);
     expect(entryInputs(branch, userIdx, userId)).toHaveLength(1);
     expect(insertionRecord(branch, userIdx)).toBeUndefined();
+  });
+
+  it("纯图插话计入活动序号，排队提交顺序不覆盖实际交付顺序，额外脱敏改变已保存位置", async () => {
+    const manager = SessionManager.inMemory(process.cwd());
+    const session = createFakeSession(manager);
+    const recording = new DesktopRecording(session, 1000, "yolo", undefined);
+    const send = (user: NativeUser) => {
+      const entryId = manager.appendMessage(user);
+      const payload = recording.projectUser(user);
+      recording.observe({ type: "message_end", role: "user", payload: payload ?? { text: String(user.content) } });
+      return { entryId, payload };
+    };
+    const first = send({ role: "user", content: "首问", timestamp: 1000 });
+    const makeQueued = (id: string, body: string) => {
+      const ref = `local://attached-image-${id}.png`;
+      const image = imageReferencePart(ref);
+      const user: NativeUser = { role: "user", content: body + image.data, timestamp: 1001, richText: [body, image] };
+      recording.submit([{ kind: "image", name: `${id}.png`, ref, delivery: "reference", offset: body.length }], true)?.queued([user]);
+      return user;
+    };
+    const followUp = makeQueued("later", "password=example-value");
+    const steer = makeQueued("earlier", "");
+    const inserted = send(steer);
+    recording.observe({ type: "tool_start", toolName: "read", toolCallId: "after-image-only" });
+    const queued = send(followUp);
+    recording.observe({ type: "agent_end" });
+    const history = { settle: () => undefined } as unknown as JobHistory;
+    const settlement = (await recording.finish(false, history))?.event.settlement;
+    expect(settlement?.userEntryIds).toEqual([first.entryId, inserted.entryId, queued.entryId]);
+    expect(inserted.payload).toMatchObject({ text: "", positionedInputs: [{ name: "earlier.png", offset: 0 }] });
+    expect(queued.payload).toMatchObject({ text: "password=[REDACTED]", positionedInputs: [{ name: "later.png", offset: 19 }] });
+    expect(settlement?.inputs).toMatchObject([
+      { entryId: inserted.entryId, items: [{ name: "earlier.png", offset: 0 }] },
+      { entryId: queued.entryId, items: [{ name: "later.png", offset: 19 }], displayText: "password=[REDACTED]" },
+    ]);
+    const end = manager.getBranchView().at(-1);
+    expect(end).toMatchObject({ data: { activities: [{ after: 1, event: { toolCallId: "after-image-only" } }] } });
   });
 });
 

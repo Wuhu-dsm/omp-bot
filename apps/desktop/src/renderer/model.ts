@@ -1,9 +1,9 @@
 /** 视图只消费投影后的页面状态；内核生命周期和事件序号由宿主决定。 */
 import type { Choices } from './model-options';
-import type { FileReference, InputReceipt, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
+import type { FileReference, ImageAnchor, InputReceipt, LocalShellFact, RecordedJobOutcome, SessionServicesSummary } from '@omp-bot/protocol';
 import type { ComposerAsset } from '../shared/input';
 import type {
-  AnswerRow, GoalModeSnapshot, MagicKeyword, MessageEndPayload, ModelOptions, ModelSummary, PauseModeSnapshot,
+  AdvisorCard, AdvisorSummary, AnswerRow, GoalModeSnapshot, MagicKeyword, MessageEndPayload, ModelOptions, ModelSummary, PauseModeSnapshot,
   PlanModeSnapshot, PreciseModeSnapshot, ScheduledPromptItem, SessionInitParams, SessionJobsSummary,
   SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult, SessionPromptParams,
   SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary, TurnSettlement, UiResponseBody,
@@ -14,7 +14,7 @@ export type { ModelSummary, Mode, Preferences, Repository, UiResponseBody };
 export type Request = Extract<HostControlEvent, { kind: 'ui_request' }>;
 export type Permission = NonNullable<SessionPromptParams['permission']>;
 export type Setting = 'providers' | 'modelCatalog' | 'usageStats'
-  | 'agents' | 'models' | 'computer'
+  | 'agents' | 'models' | 'advisorSettings' | 'computer'
   | 'general' | 'theme' | 'background' | 'sendKey' | 'mode' | 'shortcuts' | 'appearance';
 export interface Project {
   /** 目录名。 */ name: string;
@@ -30,13 +30,14 @@ export function newChatModel(models: ModelSummary[], preferred: Preferences['def
 }
 
 export interface Draft {
-  /** 正文。 */ text: string;
+  /** 正文，不包含图片标记。 */ text: string;
+  /** 已授权图片在正文中的有序 UTF-16 偏移；同位置保持引用顺序。 */ imageAnchors?: ImageAnchor[];
   /** 只保留已授权文件的凭据与折叠的粘贴。 */ files: ComposerAsset[];
   /** 当前模型。 */ model?: ModelSummary;
   /** 计划模式内手动临时选中的模型（退出或批准执行后清空，不覆盖原模型与全局默认）。 */ planModel?: ModelSummary;
   /** 每个提供商和模型独立的思考模式、手动位置与速度。 */ choices: Choices;
   /** 工具能力选择。 */ permission: Permission;
-  /** 输入框选区。 */ selection?: [number, number, 'forward' | 'backward' | 'none'];
+  /** 完整输入投影的选区（包括图片标记宽度及折叠的指令前缀）。 */ selection?: [number, number, 'forward' | 'backward' | 'none'];
 }
 export interface RunningConfig {
   /** 当前运行轮使用的模型供应商。 */ provider?: string;
@@ -88,6 +89,7 @@ export interface PendingInput {
   /** 安全展示名称。 */ name: string;
   /** 预期或继承的投递方式；待核实时省略。 */ delivery?: InputReceipt['delivery'];
   /** 已落盘的会话内协议引用（用于编辑保留的原附件）。 */ ref?: string;
+  /** 图片在可见原文中的 UTF-16 偏移，旧式附件不填。 */ offset?: number;
   /** 发送瞬间保留的本地缩略图数据网址，用于即时渲染与过渡防闪烁。 */ thumbnail?: string;
   /** 本窗口内已授权的文件标识，供大图无缩略图时按需预览。 */ assetId?: string;
 }
@@ -96,6 +98,7 @@ export type Block =
   | { /** 活动行。 */ kind: 'tool'; /** 单次调用。 */ tool: Tool }
   | { /** 派发的固定位置。 */ kind: 'subagent-batch'; /** 同批实例的标识。 */ batchId: string }
   | { /** 有序的子代理事实。 */ kind: 'subagent-event'; /** 实际收到的事件。 */ event: SubagentEvent }
+  | { /** 原生顾问意见。 */ kind: 'advisor'; /** 同一份原生记录可冷读或实时提交。 */ card: AdvisorCard }
   | {
       /** 问答记录。 */ kind: 'answers';
       /** 回显内容。 */ rows: Answer[];
@@ -176,6 +179,8 @@ export interface MessageEdit {
   /** 只能用这份真实历史定位提交，不能以视图位置寻址。 */ target: UserEntryTarget;
   /** 保留换行及空格的编辑稿。 */ text: string;
   /** 原消息已核实的附件列表，改发重跑时保留并乐观展示。 */ inputs?: InputReceipt[];
+  /** 原有原位图片按出现顺序的新偏移，不新增、删除或交换原件。 */ imageOffsets?: number[];
+  /** 已加载的原附件缩略图，独立于主输入框的授权凭据。 */ thumbnails?: Turn['inputThumbnails'];
 }
 export interface Chat extends Project {
   /** 会话标识。 */ id: string;
@@ -185,6 +190,7 @@ export interface Chat extends Project {
   /** 最后活跃毫秒。 */ updated: number;
   /** 是否置顶。 */ pinned: boolean;
   /** 宿主快照。 */ tab?: TabDescriptor;
+  /** 当前内核纪元的顾问摘要，不从历史意见推导。 */ advisors?: AdvisorSummary;
   /** 有尚未查看的回复，与历史是否加载无关。 */ unread?: boolean;
   /** 未加载冷历史时不创建数组。 */ turns?: Turn[];
   /** 表示投递、启动中或运行中。 */ running: boolean;
@@ -266,7 +272,7 @@ export interface Workbench {
   /** 手动切换当前模型，同时记作新会话默认。 */ chooseModel(model: ModelSummary): void;
   /** 提交当前草稿。 */ submit(): void;
   /** 在轮首或已送达插话处打开独立编辑稿。 */ beginEdit(turnId: string, blockIndex?: number): void;
-  /** 仅修改历史编辑稿。 */ changeEdit(text: string): void;
+  /** 仅修改历史编辑稿，原位图片按原回执顺序移动。 */ changeEdit(text: string, imageOffsets?: number[]): void;
   /** 放弃编辑，不提交请求。 */ cancelEdit(): void;
   /** 仅在本会话空闲时改发。 */ sendEdit(): void;
   /** 停止本轮。 */ stop(): void;
@@ -294,7 +300,8 @@ export interface Workbench {
   /** 进入目标撰写：先退出计划或精准模式，下一条普通正文成为目标说明。 */ beginGoalCompose(): Promise<void>;
   /** 取消尚未发送的目标撰写。 */ cancelGoalCompose(): void;
   /** 创建并启动目标自治模式。 */ goalCreate(objective: string, tokenBudget?: number): Promise<void>;
-  /** 启动引导目标需求访谈（支持随附草稿附件）。 */ goalGuided(initialPrompt?: string, files?: ComposerAsset[]): Promise<void>;
+  /** 启动引导目标访谈，图片坐标相对于去掉斜杠前缀的描述。 */
+  goalGuided(initialPrompt?: string, files?: ComposerAsset[], imageAnchors?: ImageAnchor[]): Promise<void>;
   /** 暂停当前目标自治。 */ goalPause(): Promise<void>;
   /** 恢复当前暂停目标。 */ goalResume(): Promise<void>;
   /** 放弃当前目标或退出引导访谈。 */ goalDrop(): Promise<void>;

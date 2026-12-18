@@ -6,6 +6,7 @@ import { message } from '../components/ui';
 import { JobSummary, useJobPanel } from '../jobs';
 import type { Chat, Turn } from '../model';
 import { AgentSummary, OverviewWorkspaceBanner, SessionOverview } from '../overview';
+import { AdvisorOverview } from '../overview/advisors';
 import { OverviewLaunchers } from '../overview/launchers';
 import { isNarrowWorkspace, type WorkspaceDrawer } from '../overview/navigation';
 import { PlanSummary } from '../plan';
@@ -301,6 +302,7 @@ export function SubagentWorkspace({ chat, children }: {
             />
           </OverviewLaunchers>
           <GoalOverviewSection chat={chat} onOpenGoal={openGoalTab} />
+          <AdvisorOverview summary={chat.advisors} />
           <ScheduleOverviewSection chat={chat} />
           {view.agents.size > 0 && <AgentSummary
             view={view}

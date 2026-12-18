@@ -1,5 +1,5 @@
 /** 只有用户在主输入框明确提交才授予本机执行意图；改发不继承该权限。 */
-import type { LocalShellMode } from '@omp-bot/protocol';
+import type { ImageAnchor, LocalShellMode } from '@omp-bot/protocol';
 import type { ComposerAsset } from '../../shared/input';
 import type { Draft } from '../model';
 import { selectedOptions } from '../model-options';
@@ -38,14 +38,24 @@ export function trimTrailingBlankLines(text: string): string {
   return text.replace(/(?:\r?\n[ \t]*)+$/u, '');
 }
 
+/** 把原有锚点裁进将要发送的正文范围，同时保留被裁空白上的图片。 */
+export function cropImageAnchors(anchors: readonly ImageAnchor[] | undefined, start: number, length: number): ImageAnchor[] | undefined {
+  return anchors?.length ? anchors.map(({ assetId, offset }) => ({
+    assetId, offset: Math.max(0, Math.min(length, offset - start)),
+  })) : undefined;
+}
+
 /** 主消息、改发与显式插话的入站快照。 */
 export function sendInput(draft: Draft, editedText?: string) {
   const localBash = editedText === undefined ? localIntent(draft.text) : undefined;
   const assets = editedText === undefined && draft.files.length ? draft.files.map(ticket) : undefined;
   if (localBash && assets) throw new Error('本地命令不能携带附件');
   const model = draft.model;
+  const right = editedText === undefined && !localBash ? draft.text.trimStart() : draft.text;
+  const message = editedText ?? (localBash ? right : right.trimEnd());
+  const imageAnchors = editedText === undefined && assets && cropImageAnchors(draft.imageAnchors, draft.text.length - right.length, message.length);
   return {
-    message: editedText ?? (localBash ? draft.text : draft.text.trim()),
+    message, ...(imageAnchors && { imageAnchors }),
     ...(assets && { assets }), ...(localBash && { localBash }),
     ...(model && { provider: model.provider, modelId: model.id, ...selectedOptions(model, draft.choices) }),
     permission: draft.permission,

@@ -38,10 +38,15 @@ export function Panels() {
   const modal = useWorkbench(state => state.modal);
   const show = useWorkbench(state => state.show);
   const dialog = useRef<HTMLDialogElement>(null);
+  const advisorClose = useRef<(() => void) | null>(null);
   const borderPress = useRef(false);
+  const requestClose = () => {
+    if (advisorClose.current) advisorClose.current();
+    else show();
+  };
   const visible = modal !== undefined;
   const isSearch = modal === 'search';
-  const isAgent = modal === 'models' || modal === 'agents';
+  const isAgent = modal === 'models' || modal === 'agents' || modal === 'advisorSettings';
   const dialogClass = cn(
     OVERLAY_BASE_CLASS,
     isSearch ? OVERLAY_SEARCH_CLASS : isAgent ? OVERLAY_AGENT_CLASS : modal ? OVERLAY_SETTINGS_CLASS : 'm-auto',
@@ -67,17 +72,18 @@ export function Panels() {
   return <dialog id="overlay" ref={dialog} className={dialogClass} aria-label={isSearch ? '全局搜索' : '设置'}
     onCancel={event => {
       event.preventDefault();
-      if (!event.currentTarget.querySelector('[data-settings-write-pending]')) show();
+      if (!event.currentTarget.querySelector('[data-settings-write-pending]')) requestClose();
     }}
     onPointerDown={event => { borderPress.current = event.target === event.currentTarget; }}
     onClick={event => {
       if (!borderPress.current || event.target !== event.currentTarget ||
         event.currentTarget.querySelector('[data-settings-write-pending]')) return;
       const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) show();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) requestClose();
     }}>
     {isSearch ? <SearchPanel />
-      : isAgent ? <AgentSettingsPanel key={modal} setting={modal} />
+      : isAgent ? <AgentSettingsPanel key={modal} setting={modal === 'agents' ? 'agents' : 'models'}
+        initialAdvisor={modal === 'advisorSettings'} advisorClose={advisorClose} />
         : modal ? <SettingsPanel key={modal} setting={modal} /> : null}
   </dialog>;
 }

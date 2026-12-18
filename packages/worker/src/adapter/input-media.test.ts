@@ -106,6 +106,27 @@ it('真实 PNG 交付可解码图片，SDK 会缩放上下文而不改变会话�
   }
 });
 
+it('首尾和相邻图片使用原生引用；重复原件共享真实图片块，非视觉只在原位发路径', async () => {
+  const path = join(root, '位置.png');
+  await writeFile(path, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64'));
+  const message = '甲🙂乙#1';
+  const params = { message, attachments: [{ kind: 'image' as const, path, name: '位置.png' }],
+    imagePositions: [0, 3, 3, message.length].map(offset => ({ index: 0, offset })) };
+  const native = await prepareInput(session('text', 'image'), params);
+  const wire = promptText(native);
+  expect(wire.replace(/<IMG id="1" size="1x1" path="local:\/\/attached-image-[\w.-]+"\/>/g, '◈')).toBe('◈甲🙂◈◈乙#1◈');
+  expect(native.options.images).toHaveLength(1);
+  expect(native.receipts?.map(({ offset }) => offset)).toEqual([0, 3, 3, 6]);
+  expect(new Set(native.receipts?.map(({ ref }) => ref)).size).toBe(1);
+
+  const fallback = await prepareInput(session('text'), params);
+  expect(fallback.options.images).toBeUndefined();
+  expect(promptText(fallback).replace(/附件（图片）：local:\/\/attached-image-[\w.-]+（[^）]+）/g, '◈')).toBe('◈甲🙂◈◈乙#1◈');
+  const only = await prepareInput(session('text', 'image'), { ...params, message: '', imagePositions: [{ index: 0, offset: 0 }] });
+  expect(promptText(only)).toMatch(/^<IMG [^>]+\/>$/u);
+  await expect(prepareInput(session('text'), { ...params, imagePositions: [{ index: 0, offset: 2 }] })).rejects.toThrow('图片位置');
+});
+
 it('折叠正文和 XML 包裹沿用 SDK 的富文本输出', async () => {
   const incoming = '原文\n@other.js\n';
   const value = await prepareInput(session('text'), { message: '', attachments: [

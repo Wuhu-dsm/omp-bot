@@ -80,8 +80,8 @@ const FileSession = createContext<FileBatch | null>(null);
 
 /** 会话切换隔离查询，轮次起止时复核可见引用，增量更新不重查已有节点。 */
 export function FileLinkSession({ chat, children }: {
-  /** 当前对话流的归属。 */ chat: Chat;
-  /** 仅包含该会话的消息。 */ children: ReactNode;
+  /** 当前工作区的会话。 */ chat: Chat;
+  /** 当前会话的正文、右侧预览及工具面板。 */ children: ReactNode;
 }) {
   const route = usePreviewRoute(chat.id);
   const batch = useMemo(() => fileBatch(chat.id, route), [chat.id, route, chat.running, chat.path]);
@@ -90,10 +90,11 @@ export function FileLinkSession({ chat, children }: {
 
 /** 只有本次会话的检查结果可以把原文升级为文件入口。 */
 export function MarkdownFile({ node, children }: ExtraProps & { /** 原文或链接标签。 */ children?: ReactNode }) {
-  const batch = useContext(FileSession)!;
+  const batch = useContext(FileSession);
   const path = String(node!.properties.value);
   const [available, setAvailable] = useState<{ path: string; route: string }>();
   useEffect(() => {
+    if (!batch) return;
     let active = true;
     const update = (files?: Set<string>) => {
       if (active) setAvailable(files?.has(path) ? { path, route: batch.route } : undefined);
@@ -102,7 +103,7 @@ export function MarkdownFile({ node, children }: ExtraProps & { /** 原文或链
     return () => { active = false; };
   }, [batch, path]);
   const selected = useWorkbench(s => s.preview?.snapshot.path === path && !('text' in s.preview.snapshot));
-  if (available?.path !== path || available.route !== batch.route) return <>{children}</>;
+  if (!batch || available?.path !== path || available.route !== batch.route) return <>{children}</>;
   const { dataLine, dataLast, dataNamed } = node!.properties;
   const line = typeof dataLine === 'number' ? dataLine : undefined;
   const last = typeof dataLast === 'number' ? dataLast : undefined;

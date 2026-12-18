@@ -3,6 +3,7 @@ import { SessionManager, type AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { realpath, stat } from "node:fs/promises";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
 import {
   DESKTOP_TURN, protocolReference, recordReferences, type EventBody, type MessageEndPayload, type RecordedTurn,
@@ -15,6 +16,7 @@ import { redactSdkText, textContent } from "./session-events.ts";
 import { agentSnapshot, type JobHistory } from "./job-history.ts";
 import { isDurableSubagentStream } from "./subagent-evidence.ts";
 import type { TurnDiffTracker } from "./turn-diff-tracker.ts";
+import { projectPositionedUser, type NativeUser } from "./positioned-user-input.ts";
 
 /** 只定位 SDK 明确允许链接的本机资源；缺失引用不能使本轮结算失败。 */
 async function linkedFiles(session: AgentSession, refs: Set<string>): Promise<TurnSettlement["linkedFiles"]> {
@@ -43,9 +45,10 @@ async function linkedFiles(session: AgentSession, refs: Set<string>): Promise<Tu
 export class DesktopRecording {
   private readonly activities: RecordedTurn["activities"] = [];
   private references?: Set<string>;
-  private seenUser = false;
-  private submitted = 0;
-  private attachments?: Map<number, InputReceipt[]>;
+  private seenUsers = 0;
+  private pending?: InputReceipt[];
+  private queued?: WeakMap<NativeUser, InputReceipt[]>;
+  private attachments?: Map<number, Omit<NonNullable<TurnSettlement["inputs"]>[number], "entryId">>;
   private after = 0;
   private ended?: number;
   private readonly previousLeaf: string | null;
@@ -62,15 +65,40 @@ export class DesktopRecording {
   /** 结算一经挂上父链，后续事实只能独立追记。 */
   public owns(turnId: string): boolean { return turnId === this.turnId; }
 
-  /** 会话内主消息、插话依交付顺序落盘；失败入队不占用用户位置。 */
-  public submit(items?: InputReceipt[]) {
-    const index = this.submitted++;
-    if (items?.length) (this.attachments ??= new Map()).set(index, items);
-    return () => {
-      if (this.submitted !== index + 1) return;
-      this.attachments?.delete(index);
-      this.submitted--;
+  /** 直发票据由首个用户事件认领，队列票据由 SDK 提供的消息身份认领。 */
+  public submit(items?: InputReceipt[], queued = false) {
+    if (!items?.length) return;
+    if (!queued) this.pending = items;
+    let user: NativeUser | undefined;
+    return {
+      queued: (messages: readonly AgentMessage[]) => {
+        user = messages.find((message): message is NativeUser => message.role === "user");
+        if (user) (this.queued ??= new WeakMap()).set(user, items);
+      },
+      cancel: () => {
+        if (user) this.queued?.delete(user);
+        else if (this.pending === items) this.pending = undefined;
+      },
     };
+  }
+
+  /** 以 SDK 实际交付顺序确认本机回执，但投影只返回作者正文与图片位置。 */
+  public projectUser(user: NativeUser): MessageEndPayload | undefined {
+    const items = this.queued?.get(user) ?? (this.seenUsers === 0 ? this.pending : undefined);
+    if (!items) return;
+    if (this.pending === items) this.pending = undefined;
+    this.queued?.delete(user);
+    const projected = projectPositionedUser(user, items, text => redactSdkText(text, this.session));
+    const confirmed = projected?.payload.positionedInputs;
+    let cursor = 0;
+    const updated = items.some(item => item.offset !== undefined) ? items.map(item => {
+      if (item.offset === undefined) return item;
+      const { offset: _offset, ...legacy } = item;
+      return confirmed?.[cursor++] ?? legacy;
+    }) : items;
+    const displayText = projected && projected.payload.text !== projected.nativeText ? projected.payload.text : undefined;
+    (this.attachments ??= new Map()).set(this.seenUsers, { items: updated, ...(displayText !== undefined && { displayText }) });
+    return projected?.payload;
   }
 
   /** 推理、增量和 UI 请求本身不持久化；只保留可回看的边界。 */
@@ -78,8 +106,9 @@ export class DesktopRecording {
     switch (event.type) {
       case "message_end": {
         const message = event.payload as MessageEndPayload;
-        if (event.role === "user" && !this.seenUser) this.seenUser = true;
-        else if (message.text?.trim()) {
+        if (event.role === "user") {
+          if (this.seenUsers++ > 0 && (message.text?.trim() || message.positionedInputs?.length)) this.after++;
+        } else if (message.text?.trim()) {
           this.after++;
           if (event.role === "assistant" && /(?:skill|rule|agent|memory|omp|history):\/\//i.test(message.text)) {
             recordReferences(message.text, this.references ??= new Set());
@@ -147,9 +176,9 @@ export class DesktopRecording {
       anchorId, userEntryIds, started: this.started, ended: this.ended, context: sampled?.context,
     };
     if (this.attachments?.size) {
-      for (const [index, items] of this.attachments) {
+      for (const [index, input] of this.attachments) {
         const entryId = userEntryIds[index];
-        if (entryId) (settlement.inputs ??= []).push({ entryId, items });
+        if (entryId) (settlement.inputs ??= []).push({ entryId, ...input });
       }
     }
     if (this.references) settlement.linkedFiles = await linkedFiles(this.session, this.references);
@@ -211,13 +240,15 @@ export function retainInsertionPrefix(manager: SessionManager, record: RecordedT
   const anchor = branch.findIndex(entry => entry.id === record.anchorId);
   if (anchor < 0) return;
   const toolResults = new Set<string>();
+  const positioned = new Set(record.inputs?.filter(input => input.items.some(item => item.offset !== undefined)).map(input => input.entryId));
   let visible = 0;
   for (let i = anchor + 1; i < branch.length; i++) {
     const entry = branch[i];
     if (entry.type !== "message") continue;
     const message = entry.message;
     if (message.role === "toolResult") toolResults.add(message.toolCallId);
-    else if ((message.role === "user" || message.role === "assistant") && textContent(message.content)?.trim()) visible++;
+    else if ((message.role === "user" || message.role === "assistant") &&
+        (textContent(message.content)?.trim() || (message.role === "user" && positioned.has(entry.id)))) visible++;
   }
   const open = new Set<string>();
   let retainedOpen = 0;

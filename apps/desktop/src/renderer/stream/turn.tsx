@@ -9,8 +9,10 @@ import { durationLabel } from './tool-data';
 import { ToolGroup, type TurnViewState } from './tool-group';
 import { resolveLiveProcess, segments, shortNames, type Segment } from './groups';
 import { GeneratedImage } from './generated-image';
+import { AdvisorNotes, AdvisorProgress } from './advisors';
 import { UserMessage } from './user-message';
 import { InputRecords, ShellRecord } from './input-record';
+import { inputReceipts } from '../runtime/pending-inputs';
 import { turnReview } from '../review/turn-diff-adapter';
 import { PlanProposeCard } from '../plan';
 import { TurnDiffCard } from './turn-diff-card';
@@ -86,6 +88,7 @@ interface Props {
   /** 数据层提供的整轮投影。 */ turn: Turn;
   /** 实时投影中有等待交互。 */ pending: boolean;
   /** 实时缓存保活进行中（仅尾轮活跃态呈现，不写入历史）。 */ warming?: boolean;
+  /** 当前会话的实时顾问状态，只传给尾轮。 */ advisors?: Chat['advisors'];
   /** 是否为时间线最新的一轮。 */ latest: boolean;
   /** 虚拟行卸载不重置本轮手动操作。 */ memory: TurnViewState;
   /** 是否能打开新的历史编辑。 */ editable: boolean;
@@ -97,7 +100,7 @@ interface Props {
 
 /** 同一轮的正文、工具和结算共用原位时间线。 */
 export const TurnView = memo(function TurnView({
-  chatId, cwd = '', turn, pending, warming, latest, memory, editable, editing, editReady, editSubmitting, onExpand,
+  chatId, cwd = '', turn, pending, warming, advisors, latest, memory, editable, editing, editReady, editSubmitting, onExpand,
 }: Props) {
   const [historyChoice, setHistory] = useState(memory.historyOpen);
   const flowId = useId();
@@ -144,7 +147,7 @@ export const TurnView = memo(function TurnView({
       case 'subagent-batch': return agents.batches.has(block.batchId);
       case 'subagent-event': return agents.agents.has(agentKey(block.event.turnId, block.event.agentId));
       case 'answers': return Boolean(block.origin) || (block.rows.length > 0 && block.rows.every(row => row.operation !== undefined));
-      case 'user': return false;
+      case 'advisor': case 'user': return false;
     }
   };
   const hasProcess = parts.some(isCollapsiblePart);
@@ -173,14 +176,18 @@ export const TurnView = memo(function TurnView({
   }, [turn.blocks]);
   const chatPlan = useWorkbench(s => proposeTool ? s.chats.find(c => c.id === chatId)?.plan : undefined);
 
+  const headInputs = inputReceipts(turn.inputs, turn.userEntry) ?? turn.pendingInputs;
   if (turn.localShell) return <section className={STREAM_TURN} data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     <ShellRecord fact={turn.localShell} error={turn.error} />
+    {turn.blocks.map(block => block.kind === 'advisor' && <AdvisorNotes key={block.card.id} card={block.card} memory={memory} onExpand={onExpand} />)}
+    <AdvisorProgress summary={advisors} />
   </section>;
   return <section className={STREAM_TURN} data-turn={turn.id} data-stage={stage} data-latest={latest ? '' : undefined}>
     {(turn.inputs || turn.pendingInputs?.length) && <InputRecords chatId={chatId} inputs={turn.inputs} target={turn.userEntry}
       pending={turn.pendingInputs} thumbnails={turn.inputThumbnails} />}
-    {turn.user && <UserMessage turnId={turn.id} text={turn.user} editable={editable && Boolean(turn.userEntry)}
-      draft={editing?.blockIndex === undefined ? editing?.text : undefined} ready={editReady} submitting={editSubmitting} />}
+    {(turn.user || headInputs?.some(item => item.offset !== undefined)) ? <UserMessage turnId={turn.id} text={turn.user} inputs={headInputs}
+      editable={editable && Boolean(turn.userEntry)} draft={editing?.blockIndex === undefined ? editing : undefined}
+      ready={editReady} submitting={editSubmitting} /> : null}
     {finished && <div className={STREAM_HEAD}>
       {hasProcess ? <Tooltip text={history ? '收起执行记录' : '查看执行记录'}>
         <button type="button" className="stream-duration" aria-controls={flowId} aria-expanded={history}
@@ -218,6 +225,7 @@ export const TurnView = memo(function TurnView({
         switch (block.kind) {
           case 'text': return <MarkdownBody key={index} text={block.text} live={memory.live}
             streaming={!finished && !pending && !turn.progress && !turn.error && index === turn.messageBlock} />;
+          case 'advisor': return <AdvisorNotes key={`advisor:${block.card.id}`} card={block.card} memory={memory} onExpand={onExpand} />;
           case 'answers': return block.origin
             ? <AgentReceipt key={index} origin={block.origin} rows={block.rows} showOrigin />
             : <AnswerRows key={index} rows={block.rows} />;
@@ -234,7 +242,8 @@ export const TurnView = memo(function TurnView({
             {(turn.inputs || block.pendingInputs?.length) && <InputRecords chatId={chatId} inputs={turn.inputs} target={block.userEntry}
               pending={block.pendingInputs} thumbnails={turn.inputThumbnails} />}
             <UserMessage turnId={turn.id} blockIndex={index} text={block.text}
-              editable={editable && Boolean(block.userEntry)} draft={editing?.blockIndex === index ? editing.text : undefined}
+              inputs={inputReceipts(turn.inputs, block.userEntry) ?? block.pendingInputs}
+              editable={editable && Boolean(block.userEntry)} draft={editing?.blockIndex === index ? editing : undefined}
               ready={editReady} submitting={editSubmitting} /></Fragment>;
           case 'compaction': {
             const label = block.tokensBefore !== undefined
@@ -247,6 +256,7 @@ export const TurnView = memo(function TurnView({
         }
       })}
     </div>
+    <AdvisorProgress summary={advisors} />
     {turn.error && <p className={STREAM_ERROR} role={latest ? 'status' : undefined}><CircleAlert size={16} /><span>{turn.error}</span></p>}
     {turnDiff && turnDiff.files.some(f => !f.path.startsWith('local://')) && <TurnDiffCard turnId={turn.id} review={turnDiff} memory={memory} />}
     {proposeTool && <PlanProposeCard

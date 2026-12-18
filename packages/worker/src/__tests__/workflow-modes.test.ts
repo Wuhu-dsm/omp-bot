@@ -252,6 +252,12 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     expect(guided.status).toBe("guided");
     expect(mock.goalToolActive).toBe(true);
     expect(mock.dispatched).toEqual([{ message: "GUIDED:迁移鉴权模块", options: { synthetic: true, attachments: [attachment] } }]);
+    const image = { kind: "image" as const, path: "受控图片.png", name: "受控图片.png" };
+    await orch.goalAction({ op: "guided", initialPrompt: " 甲🙂乙 ", attachments: [image], imagePositions: [{ index: 0, offset: 4 }] });
+    expect(mock.dispatched.at(-1)).toEqual({
+      message: "GUIDED:甲🙂乙",
+      options: { synthetic: true, attachments: [image], imagePositions: [{ index: 0, offset: "GUIDED:甲🙂".length }] },
+    });
 
     // 引导访谈阶段若助手越界调用非 goal 工具且未创建目标，自动兜底退出访谈态
     mock.setNonGoalToolInTurn(true);

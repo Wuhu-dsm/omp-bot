@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { attachmentPage, pasteAnchor, pastePresentation, replaceSelection } from './layout';
+import { attachmentPage, pastePresentation } from './layout';
 
 describe('输入附件可见范围', () => {
   test('窄处按整页前进，只保留可滚方向，末页不足一页不会越界', () => {
@@ -27,16 +27,5 @@ describe('粘贴正文与折叠卡', () => {
     expect(pastePresentation('行\n'.repeat(98) + '末尾')).toBe('fold');
     expect(pastePresentation('行\n'.repeat(99) + '末尾')).toBe('offer');
     expect(pastePresentation('行\n'.repeat(24) + '末尾', 25)).toBe('offer');
-  });
-
-  test('恢复正文替换选区，在混排中保留光标后内容', () => {
-    expect(replaceSelection('始🚀删尾', 3, 4, '插入\n正文')).toEqual({ text: '始🚀插入\n正文尾', selection: [8, 8, 'none'] });
-  });
-
-  test('正文已变时仍用当前光标继续粘贴，不中止图片', () => {
-    const captured = { text: '/goal 旧正文', start: 0, end: 0 };
-    const live = { text: '新光标处', start: 4, end: 4 };
-    expect(pasteAnchor(captured, live)).toEqual(live);
-    expect(pasteAnchor(captured, undefined)).toEqual(captured);
   });
 });

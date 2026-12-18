@@ -10,7 +10,7 @@ import { createProviders } from './providers';
 import { createCustomProviderActions, createTabAssetResolver, handlePlanSave } from './ipc-extras';
 import { createLocalTerminals } from './local-terminal';
 import { createInputs } from './inputs';
-import { runAgentSettings } from './agent-settings';
+import { runAdvisorSettings, runAgentSettings } from './agent-settings';
 import { deleteSessionFile } from './delete-session';
 import { openPreferences, sanitizePreferencesPatch } from './preferences';
 import { PreviewImages } from './preview-images';
@@ -156,6 +156,8 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       current: async () => process.cwd(),
       agentSettings: async (cwd, change, scope) => runAgentSettings(workerExecutable, agentDir,
         await resolveWorkspace({ cwd, tabId: scope?.tabId, sessionPath: scope?.sessionPath }), change),
+      advisorSettings: async (scope, change) => runAdvisorSettings(workerExecutable, agentDir,
+        await resolveWorkspace(scope), change, host, scope.tabId),
       pickDirectory: async () => {
         const result = await dialog.showOpenDialog(win, { title: '添加工作区', properties: ['openDirectory'] });
         if (result.canceled) return null;
@@ -270,10 +272,10 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
         }
         return state;
       },
-      sendPrompt: async (id, { assets, attachments, ...params }) => {
-        if (attachments !== undefined) throw new Error('请使用当前工作区的附件');
-        const verified = await resolveTabAssets(id, assets);
-        await host.sendPrompt(id, verified ? { ...params, attachments: verified } : params);
+      sendPrompt: async (id, { assets, attachments, imagePositions, imageAnchors, ...params }) => {
+        if (attachments !== undefined || imagePositions !== undefined) throw new Error('请使用当前工作区的附件');
+        const verified = await resolveTabAssets(id, assets, params.message, imageAnchors);
+        await host.sendPrompt(id, { ...params, ...verified });
         if (assets?.length) void inputs.releaseSnapshots(assets.map(item => item.id));
       },
       abortSession: async id => { preparing.delete(id); await host.abortSession(id); },
@@ -291,11 +293,12 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       planReviewResolve: (id, params) => host.planReviewResolve(id, params),
       planSave: (id, params) => handlePlanSave(win, host, id, params),
       preciseToggle: (id, params) => host.preciseToggle(id, params),
-      goalAction: async (id, { assets, attachments, ...params }) => {
-        if (attachments !== undefined) throw new Error('请使用当前工作区的附件');
-        const verified = params.op === 'guided' ? await resolveTabAssets(id, assets) : undefined;
-        const result = await host.goalAction(id, verified ? { ...params, attachments: verified } : params);
-        if (verified && assets?.length) void inputs.releaseSnapshots(assets.map(item => item.id));
+      goalAction: async (id, { assets, attachments, imagePositions, imageAnchors, ...params }) => {
+        if (attachments !== undefined || imagePositions !== undefined) throw new Error('请使用当前工作区的附件');
+        const verified = params.op === 'guided' ? await resolveTabAssets(id, assets, params.initialPrompt ?? '', imageAnchors) : undefined;
+        const result = await host.goalAction(id, verified ? { ...params, ...verified } : params);
+        // 内核完成附件准备才回执；不等待访谈首轮答复。
+        if (verified?.attachments && assets?.length) void inputs.releaseSnapshots(assets.map(item => item.id));
         return result;
       },
       pauseSet: (id, params) => host.pauseSet(id, params),

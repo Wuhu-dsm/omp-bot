@@ -13,6 +13,7 @@ import { cn } from './lib/cn';
 import { useWorkbench, boot } from './store';
 import { SubagentWorkspace } from './subagents/workspace';
 import { PauseNoticeBar } from './workflow/pause-bar';
+import { FileLinkSession } from './components/markdown/file-links';
 
 const CHAT_LAYOUT_CLASS = cn(
   'm2-chat-layout flex flex-col flex-1 min-w-0 h-full min-h-0 bg-transparent font-sans font-normal text-[14px] leading-[1.55] tabular-nums',
@@ -47,16 +48,18 @@ const DESKTOP_ERROR_CLASS = 'desktop-error text-status-error text-[length:var(--
 function Stage() {
   const chat = useWorkbench(s => s.chats.find(item => item.id === s.active));
   if (!chat) return <Composer />;
-  return <SubagentWorkspace key={chat.id} chat={chat}>
-    <div className={CHAT_LAYOUT_CLASS}>
-      <PauseNoticeBar chat={chat} />
-      <ChatStream chat={chat} />
-      <div className={COMPOSER_ZONE_CLASS}><div className={COMPOSER_CENTER_CLASS}>
-        <Dock chat={chat} />
-        <div className={COMPOSER_SLOT_CLASS} id="draftSlot"><Composer /></div>
-      </div></div>
-    </div>
-  </SubagentWorkspace>;
+  return <FileLinkSession key={chat.id} chat={chat}>
+    <SubagentWorkspace chat={chat}>
+      <div className={CHAT_LAYOUT_CLASS}>
+        <PauseNoticeBar chat={chat} />
+        <ChatStream chat={chat} />
+        <div className={COMPOSER_ZONE_CLASS}><div className={COMPOSER_CENTER_CLASS}>
+          <Dock chat={chat} />
+          <div className={COMPOSER_SLOT_CLASS} id="draftSlot"><Composer /></div>
+        </div></div>
+      </div>
+    </SubagentWorkspace>
+  </FileLinkSession>;
 }
 
 function WorkbenchWindow() {

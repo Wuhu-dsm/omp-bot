@@ -7,7 +7,7 @@ import { resolveScheduleWhen, type ScheduledPrompt } from "@oh-my-pi/pi-coding-a
 import type {
   EventBody,
   GoalModeSnapshot,
-  InputAttachment,
+  InputAttachment, InputImagePosition,
   PauseModeSnapshot,
   PreciseModeSnapshot,
   ScheduleSnapshot,
@@ -75,6 +75,7 @@ export function attachAdapterWorkflowHost(options: {
     /** 流式排队策略。 */ streamingBehavior?: "followUp";
     /** 是否按 synthetic 开发者内部提示投递。 */ synthetic?: boolean;
     /** 引导目标首轮随附的已核验附件。 */ attachments?: InputAttachment[];
+    /** 原生模板内部的图片坐标。 */ imagePositions?: InputImagePosition[];
   }) => Promise<void>;
 }): AdapterWorkflowHost {
   const { session, guard, rebindTools, emit, exitOtherActiveMode, dispatchTurn } = options;
@@ -288,7 +289,7 @@ export function attachAdapterWorkflowHost(options: {
       await dispatchTurn(message, {
         ...(session.isStreaming ? { streamingBehavior: "followUp" as const } : {}),
         ...(opts?.synthetic ? { synthetic: true } : {}),
-        ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+        ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}), imagePositions: opts?.imagePositions,
       });
     },
     readPreciseSnapshot: (): PreciseModeSnapshot => ({ enabled: session.getPreciseModeState()?.enabled === true }),

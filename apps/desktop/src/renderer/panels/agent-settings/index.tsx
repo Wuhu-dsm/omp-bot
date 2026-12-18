@@ -1,9 +1,11 @@
 /** 模型角色与子代理设置的正式入口，通过受限桌面 IPC 使用真实配置。 */
-import { ArrowLeft, ChevronLeft, Plus, RotateCw, Search, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Eye, Plus, RotateCw, Search, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, Ref } from 'react';
 import { LoadingState } from '../../components/ui';
 import { useWorkbench } from '../../store';
+import { AdvisorSettingsPanel } from '../advisor-settings';
+import { createAdvisorSettingsSession } from '../advisor-settings/session';
 import { Catalog } from './catalog';
 import { modelKey } from './catalog-data';
 import type { SettingsTab } from './catalog-data';
@@ -15,15 +17,20 @@ import type { SettingsWrite } from './settings-session';
 import * as S from './styles';
 
 /** 每次打开都读取当前会话或欢迎页作用域，不启动交互 Worker。 */
-export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目录。 */ setting: SettingsTab }) {
+export function AgentSettingsPanel({ setting, initialAdvisor, advisorClose }: {
+  /** 入口指定的初始目录。 */ setting: SettingsTab;
+  /** 概览快捷入口直接打开同一顾问页面。 */ initialAdvisor?: boolean;
+  /** 原生遮罩或 Esc 请求关闭顾问页。 */ advisorClose: Ref<() => void>;
+}) {
   const show = useWorkbench(state => state.show);
-  const [{ cwd, session }] = useState(() => {
+  const [{ cwd, session, openAdvisor }] = useState(() => {
     const { client, active, chats, project } = useWorkbench.getState();
     const chat = chats.find(item => item.id === active);
     const cwd = chat?.cwd ?? project.cwd;
     // 已登记会话由宿主核对实际工作区，空项目也不能退回应用启动目录。
     const scope = chat && (chat.tab || chat.path) ? { tabId: chat.tab?.tabId, sessionPath: chat.path } : undefined;
-    return { cwd, session: createSettingsSession(change => client.workspace.agentSettings(cwd, change, scope)) };
+    return { cwd, session: createSettingsSession(change => client.workspace.agentSettings(cwd, change, scope)),
+      openAdvisor: () => createAdvisorSettingsSession(change => client.workspace.advisorSettings({ cwd, ...scope }, change)) };
   });
   const { data, busy, error, notice, needsRead, reveal } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [tab, setTab] = useState(setting);
@@ -32,6 +39,9 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [editor, setEditor] = useState<EditorTarget>();
+  const [advisor, setAdvisor] = useState(() => initialAdvisor ? openAdvisor() : undefined);
+  const advisorEntry = useRef<HTMLButtonElement>(null);
+  const returnToAdvisorEntry = useRef(false);
   const catalog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -69,6 +79,13 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
   useLayoutEffect(() => {
     if (inspector.current) inspector.current.scrollTop = 0;
   }, [current, tab]);
+
+  useLayoutEffect(() => {
+    if (!advisor && returnToAdvisorEntry.current) {
+      returnToAdvisorEntry.current = false;
+      advisorEntry.current?.focus();
+    }
+  }, [advisor]);
 
   useLayoutEffect(() => {
     if (editor || !focus.current) return;
@@ -166,6 +183,10 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
     }
   }
 
+  if (advisor) return <AdvisorSettingsPanel session={advisor} models={data} modelLoadFailed={!!error && !data}
+    closeRequest={advisorClose} back={() => { returnToAdvisorEntry.current = true; setDetail(false); setAdvisor(undefined); }}
+    close={() => show()} search={() => show('search')} settings={() => show('general')} />;
+
   return <section className={S.AGENT_SETTINGS_ROOT} data-agent-settings data-detail={detail && !!current || undefined}
     data-settings-write-pending={writing || undefined} onKeyDown={onKeyDown}>
     <aside className={S.AGENT_LIBRARY} aria-label="配置目录">
@@ -177,6 +198,12 @@ export function AgentSettingsPanel({ setting }: { /** 入口指定的初始目�
           <button type="button" className={S.AGENT_TAB_BTN} aria-pressed={tab === 'agents'} onClick={() => navigate('agents')}>子代理</button>
         </nav>
       </div>
+      {tab === 'models' && <div className={S.AGENT_SUBPAGE}>
+        <button type="button" className={S.AGENT_SUBPAGE_BTN} ref={advisorEntry} data-open-advisor-settings
+          onClick={() => setAdvisor(openAdvisor())}>
+          <Eye size={16} aria-hidden="true" /><span>审阅顾问</span><ChevronRight size={15} aria-hidden="true" />
+        </button>
+      </div>}
       <div className={S.AGENT_LIBRARY_TOOLS}>
         <div className={S.AGENT_FINDER}><Search size={16} />
           <input className={S.AGENT_FINDER_INPUT} type="search" ref={input} aria-label={searchLabel} placeholder={searchLabel} value={search} autoComplete="off" spellCheck={false}

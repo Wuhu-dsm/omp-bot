@@ -35,7 +35,7 @@ export function bindSubmit({ get, set, change, remember, start, firstSend, narro
     if (!local && !effective.model) return;
     if (chat && !chat.turns) return void message.info('正在读取会话，请稍候');
     const kept = current.model === baseModel ? current : { ...current, model: baseModel };
-    const clear = { ...kept, files: [], text: '', selection: undefined };
+    const clear = { ...kept, files: [], text: '', imageAnchors: undefined, selection: undefined };
     const draft = effective;
     if (!chat) {
       const send = (target: Project) => {

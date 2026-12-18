@@ -85,7 +85,7 @@ export {
   type WorkerEventType,
 } from "./types.ts";
 export type { Effort, ModelOptions, ModelSpeed, ModelSummary } from "./models.ts";
-export type { InputAttachment, InputMediaKind, InputReceipt } from "./input.ts";
+export { isInputOffset, type ImageAnchor, type InputAttachment, type InputImagePosition, type InputMediaKind, type InputReceipt } from "./input.ts";
 export { DESKTOP_LOCAL_SHELL, type LocalShellMode, type LocalShellFact } from "./local-shell.ts";
 export type {
   ConfiguredProvider, PrivateProviderStep, ProviderAccount, ProviderApi, ProviderBrand, ProviderCatalog,
@@ -96,6 +96,13 @@ export type {
   AgentDefinitionScope, AgentModelRole, AgentOverrideProperty, AgentSettingsAgent, AgentSettingsChange,
   AgentSettingsDefinition, AgentSettingsDraft, AgentSettingsReply, AgentSettingsResult, AgentSettingsRole, AgentSettingsSnapshot,
 } from "./agent-settings.ts";
+export type {
+  AdvisorReloadRequest, AdvisorReloadResult, AdvisorSettingsChange, AdvisorSettingsDocument, AdvisorSettingsEntry,
+  AdvisorSettingsLayer, AdvisorSettingsScope, AdvisorSettingsSnapshot,
+} from "./advisor-settings.ts";
+export {
+  pendingAdvisorReview, projectAdvisorNotes, type AdvisorCard, type AdvisorNote, type AdvisorSeverity, type AdvisorStatus, type AdvisorSummary,
+} from "./advisors.ts";
 export * from "./subagents.ts";
 export type { WorktreeRequest, WorktreeResult } from "./worktrees.ts";
 export type { MagicKeyword, OfflineCatalog } from "./magic.ts";

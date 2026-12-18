@@ -153,7 +153,7 @@ export function bindProjectActions(
       set(s => ({
         prefs: nextPrefs,
         projects: remaining,
-        chats: s.chats.map(chat => ownedIds.has(chat.id) ? { ...chat, tab: undefined, jobs: undefined, services: undefined } : chat),
+        chats: s.chats.map(chat => ownedIds.has(chat.id) ? { ...chat, tab: undefined, jobs: undefined, services: undefined, advisors: undefined } : chat),
         ...(activeRemoved && { active: undefined, reading: undefined, jumpToLatest: undefined }),
         ...(previewRemoved && { preview: undefined }),
       }));

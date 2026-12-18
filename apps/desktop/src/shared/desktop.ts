@@ -5,9 +5,9 @@ import type { GitDiffScope, GitFileDiffDetail, GitReviewSummary } from './git-re
 export type { GitDiffFileItem, GitDiffScope, GitFileDiffDetail, GitFileStatus, GitReviewSummary, GitStagingState } from './git-review';
 import type { LocalTerminalApi } from './terminal';
 export type { LocalTerminalApi, LocalTerminalEvent, LocalTerminalInfo } from './terminal';
-import type { AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
+import type { AdvisorSettingsChange, AdvisorSettingsSnapshot, AgentSettingsChange, AgentSettingsResult, SubagentCommand } from '@omp-bot/protocol';
 import type {
-  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, GoalModeSnapshot, ModelSummary, OfflineCatalog,
+  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, GoalModeSnapshot, ImageAnchor, ModelSummary, OfflineCatalog,
   PauseModeSnapshot, PlanModeSnapshot, PreciseModeSnapshot, ProviderApi, ProviderScope, HostJobRef, ScheduleSnapshot,
   ServiceDirectory, ServiceItem, ServiceStopResult, SessionCancelJobResult, SessionCloneBranchParams,
   SessionCloneBranchResult, SessionGoalActionParams, SessionJobInspectionResult, SessionJobsListResult,
@@ -187,6 +187,8 @@ export interface Desktop {
     /** 默认工作区。 */ current(): Promise<string>;
     /** 不激活对话，由内核发现、修改或生成需要复核的定义。 */
     agentSettings(cwd: string, change: AgentSettingsChange, scope?: Pick<ProviderScope, 'tabId' | 'sessionPath'>): Promise<AgentSettingsResult>;
+    /** 在宿主核验的工作区读取、保存或重试应用 OMP 顾问设置。 */
+    advisorSettings(scope: ProviderScope, change: AdvisorSettingsChange): Promise<AdvisorSettingsSnapshot>;
     /** 原生目录选择器。 */ pickDirectory(): Promise<string | null>;
     /** 在系统访达或文件管理器中定位显示已登记的项目目录。 */ revealDirectory(cwd: string): Promise<void>;
     /** 从左侧项目列表移除已登记的工作区关联，绝不删除磁盘文件。 */ removeDirectory(cwd: string): Promise<void>;
@@ -226,7 +228,9 @@ export interface Desktop {
     /** 只接收本窗口文件凭据，系统路径由主进程核定。 */
     sendPrompt(id: string, params: SessionPromptParams & {
       /** 页面不能直接提交文件路径。 */ attachments?: never;
+      /** 页面不能绕过主进程指定 Worker 的附件下标。 */ imagePositions?: never;
       /** 当前草稿的附件引用。 */ assets?: ComposerAsset[];
+      /** 已发送正文坐标中的图片凭据。 */ imageAnchors?: ImageAnchor[];
     }): Promise<void>;
     /** 停止当前轮。 */ abortSession(id: string): Promise<void>;
     /** 仅向原轮的指定实例补充消息或发送停止请求。 */
@@ -250,7 +254,9 @@ export interface Desktop {
     /** 控制目标自治模式生命周期（引导访谈可携带当前草稿附件凭据）。 */
     goalAction(id: string, params: SessionGoalActionParams & {
       /** 页面不能直接提交文件路径。 */ attachments?: never;
+      /** 页面不能绕过主进程指定 Worker 的附件下标。 */ imagePositions?: never;
       /** 引导目标访谈首轮随附的草稿附件引用。 */ assets?: ComposerAsset[];
+      /** 相对于引导目标描述的图片凭据。 */ imageAnchors?: ImageAnchor[];
     }): Promise<GoalModeSnapshot>;
     /** 设置当前会话全局暂停闸门状态。 */ pauseSet(id: string, params: SessionPauseSetParams): Promise<PauseModeSnapshot>;
     /** 列出待触发定时提示。 */ scheduleList(id: string): Promise<ScheduleSnapshot>;

@@ -9,6 +9,8 @@ import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { LoadingState } from '../../components/ui';
 import { cn } from '../../lib/cn';
 import type { Draft } from '../../model';
+import { textOffset } from '../image-editor';
+import type { DraftEditor } from '../use-draft-editor';
 import { useWorkbench } from '../../store';
 import { slashCompletions, type SlashEntry } from './catalog';
 import { requestFileMatches } from './file-matches';
@@ -76,7 +78,7 @@ interface FileMatches {
 const empty: readonly string[] = [];
 
 /** 输入焦点、光标与作用域独立管理；Tab 补全，Enter 调用精选命令或插入文件。 */
-export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, draft: Draft, scope: ProviderScope): Suggestions {
+export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, draft: Draft, scope: ProviderScope, editor: DraftEditor): Suggestions {
   const active = useWorkbench(state => state.active);
   const planActive = useWorkbench(state => {
     const chat = state.chats.find(c => c.id === state.active);
@@ -95,21 +97,16 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
   const [chosen, choose] = useState<{ candidate: Candidate; index: number }>();
   const [matches, setMatches] = useState<FileMatches>();
   const { text } = draft;
-  const start = draft.selection?.[0] ?? text.length;
-  const end = draft.selection?.[1] ?? start;
+  const { view } = editor;
+  const projected = draft.selection?.[0] ?? view.value.length;
+  const start = textOffset(view, projected);
+  const end = textOffset(view, draft.selection?.[1] ?? projected);
   const { cwd, tabId, sessionPath } = scope;
   const target = JSON.stringify([active, cwd, tabId, sessionPath]);
 
   useLayoutEffect(() => {
-    const inserted = parked.current;
-    if (!inserted) return;
-    if (inserted.text !== text || inserted.target !== target) {
-      parked.current = null;
-      return;
-    }
-    const field = input.current;
-    if (field && field.ownerDocument.activeElement === field) field.setSelectionRange(inserted.caret, inserted.caret);
-  }, [input, target, text]);
+    if (parked.current?.text !== text || parked.current.target !== target) parked.current = null;
+  }, [target, text]);
 
   useLayoutEffect(() => {
     const field = input.current;
@@ -132,12 +129,16 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
   }, [input, active]);
 
   const candidate = useMemo<Candidate | undefined>(() => {
-    if (start !== end || parked.current?.text === text && parked.current.caret === start && parked.current.target === target) return;
-    const slash = start === text.length && /^\s*\/([^\s/]*)$/u.exec(text);
+    if (projected !== (draft.selection?.[1] ?? projected) ||
+        parked.current?.text === text && parked.current.caret === start && parked.current.target === target) return;
+    const slash = !view.tokens.length && start === text.length && /^\s*\/([^\s/]*)$/u.exec(text);
     if (slash) return { kind: 'slash', query: slash[1] };
-    const token = fileCompletion(text, start, end);
-    return token && { kind: 'file', token, scope: { cwd, tabId, sessionPath } };
-  }, [target, cwd, tabId, sessionPath, text, start, end]);
+    if (text.trimStart().startsWith('/')) return;
+    const before = view.tokens.findLast(token => token.to <= projected)?.offset ?? 0;
+    const after = view.tokens.find(token => token.from >= projected)?.offset ?? text.length;
+    const match = fileCompletion(text.slice(before, after), start - before, end - before);
+    return match && { kind: 'file', token: { ...match, from: match.from + before, to: match.to + before }, scope: { cwd, tabId, sessionPath } };
+  }, [target, cwd, tabId, sessionPath, text, start, end, view, projected, draft.selection?.[1]]);
   const visible = focused && !composing && dismissed !== candidate ? candidate : undefined;
   const commands = useMemo(() => visible?.kind === 'slash' ? slashCompletions(visible.query) : undefined, [visible]);
 
@@ -177,9 +178,9 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
   }, [input, visible, listId, optionId, index]);
 
   function accept(index: number, execute: boolean) {
-    const field = input.current;
     const state = useWorkbench.getState();
-    if (!visible || !field || field.value !== text || field.selectionStart !== start || field.selectionEnd !== end || state.active !== active) return;
+    const point = editor.point();
+    if (!visible || !point || point.selection[0] !== projected || point.selection[1] !== projected || state.active !== active) return;
     if (!active && state.project.cwd !== cwd) return;
     const slashEntry = visible.kind === 'slash' ? commands?.[index] : undefined;
     if (slashEntry?.name === 'goal') {
@@ -195,7 +196,9 @@ export function useInputActions(input: RefObject<HTMLTextAreaElement | null>, dr
     if (!replacement) return;
     dismiss(visible);
     parked.current = { ...replacement, target };
-    state.edit({ text: replacement.text, selection: [replacement.caret, replacement.caret, 'none'] });
+    const range = visible.kind === 'file' ? visible.token : { from: 0, to: text.length };
+    const shift = projected - start;
+    editor.replace(point, range.from + shift, range.to + shift, replacement.text.slice(range.from, replacement.caret));
     if (execute && visible.kind === 'slash') state.submit();
   }
 

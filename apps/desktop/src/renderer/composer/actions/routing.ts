@@ -1,12 +1,13 @@
 /** 主输入器的本机命令只能运行明确映射的桌面动作，绝不交给 Worker 或模型解析。 */
 import { message } from '../../components/ui';
 import type { Workbench } from '../../model';
+import { cropImageAnchors } from '../../runtime/input';
 import { currentModel } from '../../model-options';
 import { parseGoalBudgetInput } from '../../workflow/goal-budget-editor';
 import { lookupSlash, type SlashDestination } from './catalog';
 
 interface SlashHandlers {
-  /** 打开实际桌面目标；缺失目标不消费草稿。 */ open(action: SlashDestination, argument: string): boolean;
+  /** 打开实际目标；参数位置用于调整输入图片的坐标。 */ open(action: SlashDestination, argument: string, offset: number): boolean;
   /** 给出固定中文原因，避免回显命令参数或潜在机密。 */ warn(reason: string): void;
 }
 
@@ -34,7 +35,9 @@ export function routeSlashCommand(text: string, attached: boolean, handlers: Sla
         entry.name === 'schedule') && !/[\r\n]/u.test(argument)
     )) handlers.warn('此命令不支持这些参数。');
     else if (entry.name === 'rename' && !argument) handlers.warn('请在命令后输入新的会话名称。');
-    else if (!handlers.open(entry.destination, argument)) handlers.warn('当前没有可打开的目标。');
+    else if (!handlers.open(entry.destination, argument, text.length - command.length + 1 + input.length - argument.length)) {
+      handlers.warn('当前没有可打开的目标。');
+    }
   }
   return true;
 }
@@ -77,7 +80,7 @@ export function routeSlash(text: string, state: Workbench): boolean {
   const draft = chat?.draft ?? state.welcome;
   return routeSlashCommand(text, draft.files.length > 0, {
     warn: reason => message.warning(reason),
-    open(action, argument) {
+    open(action, argument, offset) {
       const clear = () => state.edit({ text: '', selection: undefined });
       switch (action) {
         case 'general': case 'providers': case 'computer': case 'agents': case 'shortcuts': case 'search':
@@ -180,9 +183,10 @@ export function routeSlash(text: string, state: Workbench): boolean {
           return true;
         }
         case 'guidedGoal': {
-          const files = draft.files.length ? draft.files.slice() : undefined;
-          state.edit({ text: '', files: [], selection: undefined });
-          void state.goalGuided(argument || undefined, files);
+          const files = draft.files.length ? draft.files : undefined;
+          const imageAnchors = cropImageAnchors(draft.imageAnchors, offset, argument.length);
+          state.edit({ text: '', files: [], imageAnchors: undefined, selection: undefined });
+          void state.goalGuided(argument || undefined, files, imageAnchors);
           return true;
         }
         case 'pause':

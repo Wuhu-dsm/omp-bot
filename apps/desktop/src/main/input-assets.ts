@@ -2,11 +2,34 @@
 import { randomUUID } from 'node:crypto';
 import { opendir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { InputAttachment, ProviderScope } from '@omp-bot/protocol';
+import { isInputOffset, type ImageAnchor, type InputAttachment, type InputImagePosition, type ProviderScope } from '@omp-bot/protocol';
 import type { ComposerAsset, InputFile, PastedData } from '../shared/input';
 import { fileKind, imageLimit, imageUrl, mediaLimit, pastedExtension, picture, thumbnailLimit } from './input-files/media';
 import { pathInfo, pinPath, sameObject, verifyPath, type PinnedPath } from './input-files/paths';
 import { InputStaging } from './input-files/staging';
+
+/** 只有已经通过原有窗口授权核验的图片才可以取得同帧下标。 */
+export function resolveImagePositions(
+  text: string, assets?: readonly ComposerAsset[], verified?: readonly InputAttachment[], anchors?: readonly ImageAnchor[],
+): InputImagePosition[] | undefined {
+  if (anchors === undefined) return;
+  if (!Array.isArray(anchors) || typeof text !== 'string') throw new Error('待发送的图片位置无效');
+  if (!anchors.length) return;
+  const images = new Map<string, number>();
+  verified?.forEach((item, index) => {
+    if (item.kind === 'image' && !images.has(assets![index]!.id)) images.set(assets![index]!.id, index);
+  });
+  let previous = 0;
+  return anchors.map(item => {
+    const index = images.get(item?.assetId);
+    const offset = item?.offset;
+    if (index === undefined || !isInputOffset(text, offset) || offset < previous) {
+      throw new Error('图片位置缺少已授权图片或超出正文');
+    }
+    previous = offset;
+    return { index, offset };
+  });
+}
 
 interface Owner {
   /** 主进程已确认的实际项目（含首发预约目录）。 */ cwd: string;

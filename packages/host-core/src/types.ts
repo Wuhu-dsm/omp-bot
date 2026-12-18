@@ -1,4 +1,5 @@
 import type {
+  AdvisorCard, AdvisorReloadRequest, AdvisorReloadResult, AdvisorSettingsSnapshot, AdvisorSummary,
   ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, EventBody, GoalModeSnapshot,
   HostJobRef, LocalShellFact, MessageEndPayload, ModelSummary, PauseModeSnapshot, PlanModeSnapshot,
   PreciseModeSnapshot, RecordedJobOutcome, RecordedTurn, ScheduleSnapshot, ServiceDirectory,
@@ -93,6 +94,7 @@ export interface TabDescriptor {
   isStreaming: boolean;
   /** 最近一次活跃交互的时间戳（毫秒）。 */
   lastActiveAt: number;
+  /** 当前进程里启用和活动的顾问快照；冷态不保留。 */ advisors?: AdvisorSummary;
 }
 
 /** 受管 Worker 启动配置（支持编译单文件或开发源码直跑）。 */
@@ -212,6 +214,8 @@ export interface ColdTranscriptEntry {
   jobs?: RecordedJobOutcome[];
   /** 同一桌面轮覆盖的连续消息数，含中途插话。 */
   messageCount?: number;
+  /** 原生活动父链中紧接此项交付的意见；不作为用户或助手消息计数。 */
+  advisorCards?: AdvisorCard[];
   /** 条目唯一 ID（若存在）。 */
   entryId?: string;
   /** 未索引旧日志的用户定位，提交时按原始快照交给 SDK 迁移。 */
@@ -245,6 +249,12 @@ export interface ColdTranscriptEntry {
   goal?: GoalModeSnapshot;
   /** 历史会话末尾记录的待触发定时任务冷态快照（不唤醒 Worker）。 */
   schedule?: ScheduleSnapshot;
+}
+
+/** 顾问热应用汇总；未启动的会话不纳入。 */
+export interface AdvisorApplyResult {
+  /** 指定会话的实际配置；尚未启动时不存在。 */ current?: AdvisorReloadResult;
+  /** 重载成功与失败数量。 */ application: NonNullable<AdvisorSettingsSnapshot["application"]>;
 }
 
 /** 面向桌面壳（Electron IPC）及未来远端传输的统一控制面接口。 */
@@ -314,6 +324,8 @@ export interface HostControlFacade {
   listModels(tabId: string): Promise<ModelSummary[]>;
   /** 通知活跃会话重读模型；传入插件清单时只替换指定工作区的 Worker，不唤醒冷会话。 */
   invalidateModels(cwd?: string, trustedProviders?: string[]): Promise<void>;
+  /** 查询指定热会话；或向当前配置目录内的热会话应用顾问设置。 */
+  reloadAdvisors(params: AdvisorReloadRequest, tabId?: string): Promise<AdvisorApplyResult>;
   /** 只读取已就绪 Tab 的最近结算预览，不启动 Worker。 */
   previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null>;
   /** 只读查询指定 Tab 的能力诊断快照（冷态返回 inactive，不拉起 Worker）。 */

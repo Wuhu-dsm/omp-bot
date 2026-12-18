@@ -3,6 +3,7 @@ import { fileCompletion, insertFile } from './tokens';
 import { lookupSlash, slashCompletions } from './catalog';
 import { routeSlashCommand } from './routing';
 import { requestFileMatches } from './file-matches';
+import { cropImageAnchors, sendInput } from '../../runtime/input';
 
 test('斜杠识别真实别名、无效参数拦截，并只向桌面提交已审定的导航动作', () => {
   const calls: string[] = [];
@@ -23,6 +24,29 @@ test('斜杠识别真实别名、无效参数拦截，并只向桌面提交已�
   expect(lookupSlash('force:')?.name).toBe('force');
   expect(slashCompletions('providers').map(row => row.name)).toEqual(['setup']);
   expect(slashCompletions('settings').map(row => row.tuiOnly)).toEqual([true]);
+});
+
+test('发送修剪正文或引导命令时仍把边界图片夹在原文字之间', () => {
+  const text = ' 甲🙂乙 ';
+  const imageAnchors = [0, 4, 6].map((offset, index) => ({ assetId: `图${index}`, offset }));
+  const files = imageAnchors.map(({ assetId: id }) => ({ id, name: '图', kind: 'image' as const }));
+  const sent = sendInput({ text, files, imageAnchors, choices: {}, permission: 'yolo' });
+  expect(sent.message).toBe('甲🙂乙');
+  expect(sent.imageAnchors?.map(row => row.offset)).toEqual([0, 3, 4]);
+
+  const command = '  /guided-goal:  甲🙂乙  ';
+  const from = command.indexOf('甲');
+  const anchors = [0, from + 3, command.length].map((offset, index) => ({ assetId: `图${index}`, offset }));
+  const calls: unknown[] = [];
+  const handled = routeSlashCommand(command, true, {
+    open: (action, argument, offset) => {
+      calls.push([action, argument, cropImageAnchors(anchors, offset, argument.length)?.map(item => item.offset)]);
+      return true;
+    },
+    warn: reason => { throw new Error(reason); },
+  });
+  expect(handled).toBe(true);
+  expect(calls).toEqual([['guidedGoal', '甲🙂乙', [0, 3, 4]]]);
 });
 
 test('工作树命令和长别名只调用本地目标，不允许跨行夹带正文', () => {

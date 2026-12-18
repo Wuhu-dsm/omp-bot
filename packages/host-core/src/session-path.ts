@@ -20,6 +20,8 @@ export interface SessionRow {
   mode?: string;
   /** 自定义条目载荷。 */
   data?: unknown;
+  /** SDK 自定义消息是否原生可见。 */ display?: boolean;
+  /** SDK 自定义消息的专用载荷。 */ details?: unknown;
   /** 条目时间戳。 */
   timestamp?: string;
   /** 原日志中的消息序号；工具等不可见消息也占位。 */

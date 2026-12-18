@@ -2,12 +2,15 @@
 import { beforeAll, beforeEach, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Desktop, HostControlEvent } from '../../../shared/desktop';
-import type { Chat, Draft, Turn, Workbench } from '../../model';
+import type { Chat, Draft, Pending, Turn, Workbench } from '../../model';
 import type { WorkspaceModels } from '../../provider-scope';
 import { SystemUI } from '../../components/ui';
 import { createRuntime } from '../../runtime/session';
-import { reduceEvents } from '../../runtime/reduce';
+import { historyTurns, reduceEvents } from '../../runtime/reduce';
 import { commitEdit, messageEdit } from '../../runtime/edit';
+import { projectDraft } from '../../composer/image-editor';
+import { Queue, queueTextPatch } from '../../dock/queue';
+import { replaceFixedImages } from '../positioned-input';
 import { TurnView } from '../turn';
 import { UserMessage } from '../user-message';
 import { clearInputImageCache } from '../input-record';
@@ -48,8 +51,9 @@ test('带图片发送后立即展示乐观缩略图，插话带图同步展示�
     } } as unknown as Desktop;
 
     const imageDraft: Draft = {
-      text: '看看这张截图',
+      text: '甲😀#1乙',
       files: [{ id: 'asset-1', kind: 'image', name: '界面截图.png', thumbnail: sampleThumb }],
+      imageAnchors: [{ assetId: 'asset-1', offset: 0 }, { assetId: 'asset-1', offset: 3 }],
       choices: {},
       permission: 'yolo',
     };
@@ -66,25 +70,32 @@ test('带图片发送后立即展示乐观缩略图，插话带图同步展示�
       receive({ kind: 'session_event', tabId: chat.id, runtimeEpoch: 1, event });
 
     // 1) 发送瞬间（agent_end 之前）即展示乐观图片缩略图
-    expect(chat.turns![0].pendingInputs).toHaveLength(1);
+    expect(chat.turns![0].pendingInputs?.map(input => input.offset)).toEqual([0, 3]);
     const liveHtml = renderTurn(chat.turns![0]);
     expect(liveHtml).toContain('data-input-asset="image"');
     expect(liveHtml).toContain('data-input-pending=""');
     expect(liveHtml).toContain(`src="${sampleThumb}"`);
     expect(liveHtml).toContain('界面截图.png');
+    expect(liveHtml).toMatch(/data-sent-image-anchor="1"[^]*甲😀[^]*data-sent-image-anchor="2"[^]*#1乙/u);
 
-    // 2) 运行中插话携带图片：交付 user message_end 后立即展示插话缩略图
-    emit({ type: 'message_end', role: 'user', payload: { text: '看看这张截图' } });
+    // SDK 脱敏改变正文长度，同一图片仍按两次出现的实际坐标交付。
+    const image = { kind: 'image', name: '界面截图.png', delivery: 'original', ref: 'local://attached-image-1.png' } as const;
+    const images = [{ ...image, offset: 0 }, { ...image, offset: 5 }];
+    emit({ type: 'message_end', role: 'user', payload: { text: '已隐藏😀#1乙', positionedInputs: images } });
     chat.queue = [{
-      id: 'steer-1', text: '再看这张补充图', mode: 'steer', choices: {}, permission: 'yolo',
+      id: 'steer-1', text: '', mode: 'steer', choices: {}, permission: 'yolo',
       files: [{ id: 'asset-2', kind: 'image', name: '补充图.png', thumbnail: steerThumb }],
+      imageAnchors: [{ assetId: 'asset-2', offset: 0 }],
     }];
     emit({ type: 'turn_start' });
     await Promise.resolve();
-    emit({ type: 'message_end', role: 'user', payload: { text: '再看这张补充图' } });
+    const supplement = { kind: 'image', name: '补充图.png', delivery: 'reference', ref: 'local://attached-image-2.png', offset: 0 } as const;
+    emit({ type: 'message_end', role: 'user', payload: { text: '', positionedInputs: [supplement] } });
 
     const steerHtml = renderTurn(chat.turns![0]);
-    expect(steerHtml.match(/data-input-asset="image"/g)?.length).toBe(2);
+    expect(steerHtml.match(/data-sent-image-anchor=/g)?.length).toBe(3);
+    expect(steerHtml).toMatch(/data-sent-image-anchor="1"[^]*已隐藏😀[^]*data-sent-image-anchor="2"[^]*#1乙/u);
+    expect(steerHtml.match(/data-input-asset="image"/g)?.length).toBe(3);
     expect(steerHtml).toContain('补充图.png');
     expect(steerHtml).toContain(`src="${steerThumb}"`);
 
@@ -97,8 +108,8 @@ test('带图片发送后立即展示乐观缩略图，插话带图同步展示�
         started: chat.turns![0].started,
         ended: Date.now(),
         inputs: [
-          { entryId: 'u1', items: [{ kind: 'image', name: '界面截图.png', delivery: 'original', ref: 'local://attached-image-1.png' }] },
-          { entryId: 'u2', items: [{ kind: 'image', name: '补充图.png', delivery: 'original', ref: 'local://attached-image-2.png' }] },
+          { entryId: 'u1', items: images },
+          { entryId: 'u2', items: [supplement] },
         ],
       },
     }], Date.now());
@@ -112,13 +123,26 @@ test('带图片发送后立即展示乐观缩略图，插话带图同步展示�
     });
 
     const settledHtml = renderTurn(settledTurn);
-    expect(settledHtml.match(/data-input-asset="image"/g)?.length).toBe(2);
+    expect(settledHtml.match(/data-input-asset="image"/g)?.length).toBe(3);
+    expect(settledHtml.match(/data-input-image-ref=/g)?.length).toBe(3);
     expect(settledHtml).not.toContain('data-input-pending=""');
     expect(settledHtml).toContain('local://attached-image-1.png');
     expect(settledHtml).toContain('local://attached-image-2.png');
     expect(settledHtml).toContain(`src="${sampleThumb}"`);
     expect(settledHtml).toContain(`src="${steerThumb}"`);
     expect(settledHtml).toContain('原生媒体');
+    expect(settledHtml).toContain('仅发送引用');
+    expect(settledHtml).not.toContain('href="local://');
+
+    const [cold] = historyTurns([
+      { role: 'user', entryId: 'u1', text: '已隐藏😀#1乙', messageCount: 3,
+        recording: { anchorId: 'u1', started: 1, ended: 2, inputs: settledTurn.inputs, activities: [] } },
+      { role: 'user', entryId: 'u2', text: '' },
+      { role: 'assistant', entryId: 'a1', text: '已收到' },
+    ]);
+    const coldHtml = renderTurn(cold);
+    expect(coldHtml.match(/data-sent-image-anchor=/g)?.length).toBe(3);
+    expect(coldHtml).toMatch(/data-inserted=""[^]*data-sent-image-anchor="1"[^]*已收到/u);
 
     head.resolve();
     await started;
@@ -171,6 +195,7 @@ test('仅发送图片无文字时也能在运行中立即渲染乐观图片，�
     chat.queue = [{
       id: 's-fail', text: '失败插话', mode: 'steer', choices: {}, permission: 'yolo',
       files: [{ id: 'fail-img', kind: 'image', name: '失败图.png', thumbnail: steerThumb }],
+      imageAnchors: [{ assetId: 'fail-img', offset: 2 }],
     }];
     emit({ type: 'turn_start' });
     await Promise.resolve();
@@ -178,6 +203,9 @@ test('仅发送图片无文字时也能在运行中立即渲染乐观图片，�
     expect(chat.paused).toBeTrue();
     const restored = chat.queue[0]?.files[0];
     expect(restored?.kind === 'image' && restored.name).toBe('失败图.png');
+    expect(chat.queue[0]?.imageAnchors).toEqual([{ assetId: 'fail-img', offset: 2 }]);
+    expect(renderToStaticMarkup(<SystemUI theme="dark"><Queue chat={chat} /></SystemUI>))
+      .toMatch(/失败[^]*data-queue-image-anchor="1"[^]*插话/u);
 
     chat = { ...chat, paused: false, queue: [{ id: 's-ok', text: '纯文字插话', mode: 'steer', choices: {}, permission: 'yolo', files: [] }] };
     emit({ type: 'turn_start' });
@@ -197,15 +225,16 @@ test('编辑带图片的历史消息保留原附件回执，重发期间乐观�
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), { clearTimeout }) });
   try {
-    const receipt = { kind: 'image' as const, name: '报错.png', delivery: 'original' as const, ref: 'local://attached-image-err.png' };
+    const receipt = { kind: 'image' as const, name: '报错.png', delivery: 'original' as const, ref: 'local://attached-image-err.png', offset: 2 };
     const head = Promise.withResolvers<void>();
     let receive!: (event: HostControlEvent) => void;
+    let request: Parameters<Desktop['host']['sendPrompt']>[1] | undefined;
     const client = { host: {
       onEvent(fn: typeof receive) { receive = fn; return () => {}; },
-      async sendPrompt() { await head.promise; },
+      async sendPrompt(_id: string, params: typeof request) { request = params; await head.promise; },
     } } as unknown as Desktop;
 
-    const draft: Draft = { text: '', files: [], choices: {}, permission: 'yolo' };
+    const draft: Draft = { text: '主输入框的草稿', files: [{ kind: 'image', id: 'unrelated', name: '无关图片.png' }], choices: {}, permission: 'yolo' };
     let chat = {
       id: 'chat-edit', name: '项目', cwd: '/project', title: '测试', updated: 1,
       running: false, pinned: false, paused: false, requests: [], queue: [], draft,
@@ -225,6 +254,7 @@ test('编辑带图片的历史消息保留原附件回执，重发期间乐观�
     // 1) 编辑轮首消息保留图片回执
     const editing = messageEdit(chat, 't1')!;
     expect(editing.inputs).toEqual([receipt]);
+    expect(editing.imageOffsets).toEqual([2]);
 
     // 2) 编辑插话提交时，保留前半轮轮首自己的附件回执
     const steerEdit = messageEdit(chat, 't1', 1)!;
@@ -234,14 +264,20 @@ test('编辑带图片的历史消息保留原附件回执，重发期间乐观�
     expect(committedPrefix.turns![0].inputs).toEqual([{ entryId: 'u1', items: [receipt] }]);
 
     // 3) 发起编辑重发并在 edit_committed 后检查运行中乐观附件立即存在
-    chat = { ...chat, editing: { ...editing, text: '换个问法看图' } };
+    chat = { ...chat, editing: { ...editing, text: '', imageOffsets: [0] } };
     const get = () => ({ active: chat.id, chats: [chat], notifySession() {} } as unknown as Workbench);
     const runtime = createRuntime(client, get, (_, patch) => { chat = { ...chat, ...patch }; },
       { capture: () => () => {} } as unknown as WorkspaceModels, () => {});
     const started = runtime.start(chat.id, draft, chat.editing);
+    expect(request).toMatchObject({ message: '', editTarget: 'u1', editImageOffsets: [0] });
+    expect(request).not.toHaveProperty('assets');
+    expect(request).not.toHaveProperty('imageAnchors');
+    expect(receipt.offset).toBe(2);
     receive({ kind: 'session_event', tabId: chat.id, runtimeEpoch: 1, event: { type: 'edit_committed', userEntryId: 'u-new' } });
-    expect(chat.turns![0].pendingInputs).toEqual([receipt]);
-    expect(renderTurn(chat.turns![0])).toContain('local://attached-image-err.png');
+    expect(chat.turns![0].pendingInputs).toEqual([{ ...receipt, offset: 0 }]);
+    const html = renderTurn(chat.turns![0]);
+    expect(html).toContain('local://attached-image-err.png');
+    expect(html).toContain('data-sent-image-anchor="1"');
 
     head.resolve();
     await started;
@@ -249,6 +285,41 @@ test('编辑带图片的历史消息保留原附件回执，重发期间乐观�
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else Reflect.deleteProperty(globalThis, 'window');
   }
+});
+
+test('待发改文按出现顺序保留重复原件，修剪后坐标仍对应当前消息', () => {
+  const item: Pending = {
+    id: 'queue', text: ' 甲😀乙 ', mode: 'followUp', choices: {}, permission: 'yolo',
+    files: [{ kind: 'video', id: 'video', name: '视频' }, { kind: 'image', id: 'b', name: 'B' }, { kind: 'image', id: 'a', name: 'A' }],
+    imageAnchors: [{ assetId: 'a', offset: 0 }, { assetId: 'b', offset: 4 }, { assetId: 'a', offset: 4 }],
+  };
+  const view = projectDraft(item), caret = view.tokens[2].to;
+  const next = replaceFixedImages(item.text, view, `${view.value.slice(0, caret)}新${view.value.slice(caret)}`, caret + 1, [caret, caret, 'none']);
+  const patched = { ...item, ...queueTextPatch(item, next.text, next.offsets) };
+  expect(patched.text).toBe('甲😀新乙');
+  expect(patched.imageAnchors).toEqual([{ assetId: 'a', offset: 0 }, { assetId: 'b', offset: 3 }, { assetId: 'a', offset: 3 }]);
+  const html = renderToStaticMarkup(<SystemUI theme="dark"><Queue chat={{ id: 'queue-test', queue: [patched] } as Chat} /></SystemUI>);
+  expect(html).toMatch(/data-queue-image-anchor="1"[^]*甲😀[^]*data-queue-image-anchor="2"[^]*data-queue-image-anchor="3"[^]*新乙/u);
+  expect(html).toMatch(/图片 #1 A[^]*图片 #2 B[^]*图片 #3 A[^]*视频/u);
+});
+
+test('历史选区覆盖相邻图片，只替换文字，手写编号不会变成附件', () => {
+  const text = '头😀尾';
+  const view = projectDraft({ text, imageAnchors: [{ assetId: '0', offset: 1 }, { assetId: '1', offset: 1 }] });
+  const next = replaceFixedImages(text, view, '新 #1 <IMG />', 12, [0, view.value.length, 'forward']);
+  expect(next.text).toBe('新 #1 <IMG />');
+  expect(next.offsets).toEqual([0, 0]);
+  const html = renderToStaticMarkup(<SystemUI theme="dark">
+    <UserMessage turnId="positioned" text={next.text} inputs={next.offsets.map(offset => ({ kind: 'image', name: '原图', offset }))}
+      editable ready submitting={false} />
+  </SystemUI>);
+  expect(html.match(/data-sent-image-anchor=/g)?.length).toBe(2);
+  expect(html).toContain('新 #1 &lt;IMG /&gt;');
+  const trailing = renderToStaticMarkup(<SystemUI theme="dark">
+    <UserMessage turnId="trailing" text={'第一行\n\n'} inputs={[{ kind: 'image', name: '原图', offset: 5 }]}
+      editable ready submitting={false} />
+  </SystemUI>);
+  expect(trailing).toMatch(/第一行\n\n<span[^>]+data-sent-image-anchor="1"/u);
 });
 
 test('用户气泡限高检测：短文不折叠，长文超限折叠，展开后窗口变宽自动退出折叠态', () => {

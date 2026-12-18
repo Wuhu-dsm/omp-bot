@@ -1,4 +1,6 @@
 import type {
+  AdvisorReloadRequest,
+  AdvisorReloadResult,
   ComputerPreferences,
   ContextPreviewPage,
   EventBody,
@@ -114,6 +116,8 @@ export interface SdkSessionController {
   listModels(): Promise<ModelSummary[]>;
   /** 标记凭据、模型设置及选择缓存失效，不打断当前请求。 */
   invalidateModels(): void;
+  /** 在已存在的 SDK 会话内查询或应用顾问配置，不主动启动会话。 */
+  reloadAdvisors(params: AdvisorReloadRequest): Promise<AdvisorReloadResult | null>;
   /** 从最近已结算的上下文查询脱敏分页，不唤醒会话。 */
   previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null;
   /** 只读获取当前会话的能力、入口与拒绝原因快照（不触发初始化或模型请求）。 */

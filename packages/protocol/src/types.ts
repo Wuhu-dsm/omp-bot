@@ -1,4 +1,5 @@
-import type { InputAttachment } from "./input.ts";
+import type { InputAttachment, InputImagePosition } from "./input.ts";
+import type { AdvisorCard, AdvisorSummary } from "./advisors.ts";
 import type { LocalShellFact, LocalShellMode } from "./local-shell.ts";
 import type { ModelOptions, ModelSummary } from "./models.ts";
 import type { DelegationPreview, SubagentEvent, SubagentOrigin } from "./subagents.ts";
@@ -64,7 +65,7 @@ export type WorkerCommandName =
   | "ping"
   | "providers.catalog" | "providers.detail" | "providers.refresh" | "providers.usage"
   | "providers.login" | "providers.next" | "providers.answer" | "providers.cancel" | "providers.logout" | "providers.prefer"
-  | "session.invalidate_models"
+  | "session.invalidate_models" | "session.reload_advisors"
   | "session.init" | "session.set_computer"
   | "session.prompt" | "session.abort" | "session.get_state"
   | "session.list_models"
@@ -112,6 +113,7 @@ export type UserEntryTarget = string | {
 export type SessionPromptParams = ModelOptions & {
   /** 用户输入的文本消息。 */ message: string;
   /** 由桌面端明确选择的真实附件。 */ attachments?: InputAttachment[];
+  /** 图片在正文的有序位置，附件下标只引用同一请求内的授权文件。 */ imagePositions?: InputImagePosition[];
   /** 仅显式手动提交可运行本机命令。 */ localBash?: LocalShellMode;
   /** 本轮选择的模型供应商；与 modelId 一同指定。 */ provider?: string;
   /** 本轮选择的模型 ID；与 provider 一同指定。 */ modelId?: string;
@@ -121,10 +123,12 @@ export type SessionPromptParams = ModelOptions & {
   | {
     /** 当模型正在流式输出时的投递策略。 */ streamingBehavior?: "steer" | "followUp";
     /** 普通投递不切换历史。 */ editTarget?: never;
+    /** 只有改发能提交历史原图的新坐标。 */ editImageOffsets?: never;
   }
   | {
     /** 改发必须独占主请求。 */ streamingBehavior?: never;
     /** 当前活动路径中要替换的用户条目。 */ editTarget: UserEntryTarget;
+    /** 改发只移动该条目原图的坐标；不能变更原件数量、顺序或身份。 */ editImageOffsets?: number[];
   }
 );
 
@@ -202,6 +206,7 @@ export interface SessionStateSnapshot {
   pause?: PauseModeSnapshot;
   /** 当前会话待触发定时任务快照（M3-S4 新增）。 */
   schedule?: ScheduleSnapshot;
+  /** 当前热会话实际顾问状态。 */ advisors?: AdvisorSummary;
 }
 
 /** Worker 推送的实时会话事件类型。 */
@@ -211,7 +216,7 @@ export type WorkerEventType =
   | "message_start" | "message_delta" | "message_end"
   | "tool_start" | "tool_update" | "tool_end"
   | "turn_diff" | "ui_cancelled" | "subagent" | "session_title"
-  | "jobs_changed" | "services_changed" | "cache_warming" | "compaction"
+  | "jobs_changed" | "services_changed" | "cache_warming" | "compaction" | "advisor_state" | "advisor_message"
   | "plan_state" | "plan_review_requested" | "plan_review_resolved"
   | "precise_state" | "goal_state" | "pause_state" | "schedule_state" | "schedule_fired"
   | "terminal_opened" | "terminal_data" | "terminal_closed"
@@ -224,6 +229,9 @@ export interface EventBody {
   /** 主轮开始时分配，用于关联异步抵达的子代理消息。 */ turnId?: string;
   /** 内核主动撤销的待答请求，只清除此项。 */ requestId?: string;
   /** 一次委派或对应的子级活动。 */ subagent?: SubagentEvent;
+  /** OMP 已确认开始的顾问续跑，不含桌面合成消息。 */ advisorContinuation?: boolean;
+  /** 实际顾问状态变化。 */ advisors?: AdvisorSummary;
+  /** 已交付的原生顾问意见卡。 */ advisorCard?: AdvisorCard;
   /** 消息角色或分类标签（如 assistant / toolResult）。 */ role?: string;
   /** 可见正文或思考增量；思考结束帧携带完整快照，不含签名和密文。 */ delta?: string;
   /** 思考和参数生成仅作实时提示。 */ deltaKind?: "text" | "thinking" | "thinking_end" | "tool_call";
@@ -332,6 +340,7 @@ export interface UiRequestBody {
   /** 扩展元数据。 */
   meta?: Record<string, unknown> & {
     /** 子代理交互的展示来源，答复仍按请求 ID 回源。 */ subagent?: SubagentOrigin;
+    /** 原生审阅顾问的名称，答复仅回到发出请求的原实例。 */ advisor?: string;
     /** 审批中每项实际委派的脱敏预览。 */ delegation?: DelegationPreview;
     /** 阻塞交互类别：工具审批、结构化提问或额度预留回退确认。 */
     kind?: "approval" | "ask" | "usage_fallback";

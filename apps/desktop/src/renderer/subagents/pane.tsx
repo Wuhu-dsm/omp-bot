@@ -2,7 +2,6 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Composer } from '../composer';
-import { FileLinkSession } from '../components/markdown/file-links';
 import { Tooltip } from '../components/ui';
 import type { Chat, Turn } from '../model';
 import { effortLabels } from '../model-options';
@@ -153,10 +152,8 @@ export function SubagentTabPane({
       <>
         <RailScroll key={selected.key} memory={memory} identity={selected.key} latest={selectedTurn}
           markRead={() => onMarkRead(selected)}>
-          <FileLinkSession chat={chat}>
-            <AgentDetail agent={selected} turn={selectedTurn} memory={detailMemory}
-              expanded={expanded} chat={chat} locate={onLocateApproval} />
-          </FileLinkSession>
+          <AgentDetail agent={selected} turn={selectedTurn} memory={detailMemory}
+            expanded={expanded} chat={chat} locate={onLocateApproval} />
         </RailScroll>
         <Composer target={{
           key: selected.key,

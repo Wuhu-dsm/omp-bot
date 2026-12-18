@@ -66,7 +66,7 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
       remember(target.cwd);
       const id = crypto.randomUUID();
       const model = currentModel(state.models, state.welcome.model);
-      const draft: Draft = { ...state.welcome, model, text: '', files: [], selection: undefined };
+      const draft: Draft = { ...state.welcome, model, text: '', files: [], imageAnchors: undefined, selection: undefined };
       const title = (initialTitle?.trim().split('\n')[0] || '计划模式会话').slice(0, 80);
       chat = {
         ...target, id, title, pinned: false, updated: Date.now(), turns: [],
@@ -107,6 +107,7 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
         change(chat.id, {
           fork: undefined,
           path: initState.sessionFile ?? chat.path,
+          advisors: get().chats.find(item => item.id === chat!.id)?.advisors ?? initState.advisors,
           jobs: chat.jobs ?? initState.jobs,
           services: chat.services ?? initState.services,
           ...(initState.plan && { plan: initState.plan }),
@@ -134,7 +135,7 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
       if (text) {
         const latest = get().chats.find(c => c.id === chat.id) ?? chat;
         const effective = effectivePlanDraft(get().models, latest.draft, snapshot);
-        const draft: Draft = { ...effective, text, files: [], selection: undefined };
+        const draft: Draft = { ...effective, text, files: [], imageAnchors: undefined, selection: undefined };
         if (latest.running || latest.requests.length) {
           change(chat.id, { queue: [...latest.queue, { ...draft, id: crypto.randomUUID(), mode: get().prefs.mode }] });
         } else {

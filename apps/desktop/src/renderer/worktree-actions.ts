@@ -131,7 +131,7 @@ export function worktreeActions({ client, get, set, change, drafts, project }: B
         if (!repo || repo.unborn) throw new Error('当前目录没有可用于创建工作树的提交');
         if (chat.tab) {
           await client.host.closeTab(chat.id);
-          change(chat.id, { tab: undefined, jobs: undefined, services: undefined });
+          change(chat.id, { tab: undefined, jobs: undefined, services: undefined, advisors: undefined });
         }
         const result = await client.workspace.createWorktree(chat.cwd, {
           base: repo.head, head: repo.head, branch, sessionPath: chat.path,
@@ -144,7 +144,7 @@ export function worktreeActions({ client, get, set, change, drafts, project }: B
           worktreeParents: { ...state.worktreeParents, [result.cwd]: owner.cwd },
           chats: state.chats.map(row => row.id === chat.id ? {
             ...row, cwd: result.cwd, name: owner.name, projectCwd: owner.cwd, path: result.sessionPath,
-            draft: { ...row.draft, text: '', selection: undefined },
+            draft: { ...row.draft, text: '', files: [], imageAnchors: undefined, selection: undefined },
           } : row),
         }));
         set({ prefs: await client.prefs.get() });

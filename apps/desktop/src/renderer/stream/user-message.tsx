@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Pencil } from 'lucide-react';
 import { CopyButton } from '../components/markdown/copy';
 import { Tooltip } from '../components/ui';
 import { isSendKey } from '../composer/send-key';
 import { cn } from '../lib/cn';
-import { MagicText, MagicTextarea } from '../magic/text';
-import { BubbleSlashToken, parseLeadingSlashToken } from '../workflow/slash-token';
+import type { MessageEdit, PendingInput } from '../model';
+import { positionedImageOffsets } from '../runtime/pending-inputs';
+import { FixedImageTextarea, PositionedText } from './positioned-input';
 import { useWorkbench } from '../store';
 import {
   USER_BUBBLE,
@@ -22,13 +23,14 @@ interface Props {
   /** 插话的原始块序号；轮首没有块序号。 */ blockIndex?: number;
   /** 已送达的原文；复制时不混入编辑稿。 */ text: string;
   /** 当前会话允许发起编辑且历史条目可以定位。 */ editable: boolean;
-  /** 仅被选中的气泡持有编辑稿。 */ draft?: string;
+  /** 以实际消息的附件出现顺序绘制图片标记。 */ inputs?: readonly PendingInput[];
+  /** 仅被选中的气泡持有编辑稿。 */ draft?: MessageEdit;
   /** 当前会话允许提交这份编辑稿。 */ ready: boolean;
   /** 改发正在等待写入回执，不允许取消或更改编辑稿。 */ submitting: boolean;
 }
 
 interface EditorProps {
-  /** 当前编辑稿，独立于底部输入器。 */ draft: string;
+  /** 当前编辑稿，独立于底部输入器。 */ draft: MessageEdit;
   /** 能否发送非空编辑稿。 */ ready: boolean;
   /** 正在等待改发回执。 */ submitting: boolean;
   /** 显式打开和提交失败时保留焦点所用的输入节点。 */ field: RefObject<HTMLTextAreaElement | null>;
@@ -39,7 +41,7 @@ interface EditorProps {
 function MessageEditor({ draft, ready, submitting, field, copy, cancel }: EditorProps) {
   const sendKey = useWorkbench(s => s.prefs.sendKey);
   const composing = useRef(false);
-  const allowed = ready && Boolean(draft.trim());
+  const allowed = ready && Boolean(draft.text.trim() || draft.imageOffsets?.length);
   function send() {
     if (!allowed || composing.current) return;
     // 等回执时按钮会禁用；失败保留编辑稿和输入焦点。
@@ -59,10 +61,10 @@ function MessageEditor({ draft, ready, submitting, field, copy, cancel }: Editor
         event.preventDefault();
       }
     }}>
-    <MagicTextarea ref={field} rows={3} aria-label="编辑已发送的消息" value={draft} readOnly={submitting}
+    <FixedImageTextarea ref={field} rows={3} aria-label="编辑已发送的消息" value={draft.text} offsets={draft.imageOffsets} readOnly={submitting}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
-      onChange={event => useWorkbench.getState().changeEdit(event.currentTarget.value)} onKeyDown={event => {
-        if (composing.current || !isSendKey(event, sendKey)) return;
+      onText={(text, offsets) => useWorkbench.getState().changeEdit(text, offsets)} onKeyDown={event => {
+        if (event.defaultPrevented || composing.current || !isSendKey(event, sendKey)) return;
         event.preventDefault();
         if (!event.repeat) send();
       }} />
@@ -75,7 +77,7 @@ function MessageEditor({ draft, ready, submitting, field, copy, cancel }: Editor
 }
 
 /** 轮首和已送达插话共用原文复制与原位编辑。 */
-export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, submitting }: Props) {
+export function UserMessage({ turnId, blockIndex, text, inputs, editable, draft, ready, submitting }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -85,7 +87,11 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
   const requested = useRef(false);
   const returning = useRef(false);
   const editing = draft !== undefined;
-  const displayText = text.replace(/(?:\r?\n[ \t]*)+$/u, '');
+  const imageOffsets = useMemo(() => positionedImageOffsets(inputs), [inputs]);
+  const copyText = text.replace(/(?:\r?\n[ \t]*)+$/u, '');
+  // 图片之前的空行属于图文排版，不能当作附件后的尾随空行裁掉。
+  const lastImage = imageOffsets?.at(-1) ?? 0;
+  const displayText = lastImage > copyText.length ? text.slice(0, lastImage) : copyText;
   const [overflowing, setOverflowing] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -127,7 +133,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
     const observer = new ResizeObserver(sync);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [displayText, editing, expanded]);
+  }, [displayText, imageOffsets, editing, expanded]);
 
   useEffect(() => {
     if (!expanded || editing || typeof document === 'undefined') return;
@@ -145,8 +151,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
   }
 
   const collapsed = overflowing && !expanded;
-  const slashPrefix = parseLeadingSlashToken(displayText, 'bubble');
-  const copy = <CopyButton label="复制消息" text={() => displayText} kind="user" />;
+  const copy = <CopyButton label="复制消息" text={() => copyText} kind="user" />;
   return <div ref={root} className={USER_MESSAGE_WRAP} data-inserted={blockIndex !== undefined ? '' : undefined}
     data-editing={editing ? '' : undefined}>
     {editing ? <MessageEditor draft={draft} ready={ready} submitting={submitting} field={field} copy={copy} cancel={cancel} /> : <>
@@ -165,7 +170,7 @@ export function UserMessage({ turnId, blockIndex, text, editable, draft, ready, 
             event.preventDefault();
             setExpanded(true);
           }
-        } : undefined}>{slashPrefix ? <><BubbleSlashToken command={slashPrefix.command} label={slashPrefix.label} />{slashPrefix.rest && <MagicText text={slashPrefix.rest} />}</> : <MagicText text={displayText} />}</div>
+        } : undefined}><PositionedText text={displayText} offsets={imageOffsets} /></div>
       <div ref={actions} className={USER_MESSAGE_ACTIONS}>
         {copy}
         {editable && <Tooltip text="编辑消息">

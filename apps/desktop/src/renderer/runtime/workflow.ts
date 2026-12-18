@@ -69,7 +69,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
       remember(target.cwd);
       const id = crypto.randomUUID();
       const model = currentModel(state.models, state.welcome.model);
-      const draft: Draft = { ...state.welcome, model, text: '', files: [], selection: undefined };
+      const draft: Draft = { ...state.welcome, model, text: '', files: [], imageAnchors: undefined, selection: undefined };
       const title = (initialTitle?.trim().split('\n')[0] || '新会话').slice(0, 80);
       chat = {
         ...target, id, title, pinned: false, updated: Date.now(), turns: [],
@@ -107,6 +107,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
       change(chat.id, {
         fork: undefined,
         path: initState.sessionFile ?? chat.path,
+        advisors: get().chats.find(item => item.id === chat!.id)?.advisors ?? initState.advisors,
         jobs: chat.jobs ?? initState.jobs,
         services: chat.services ?? initState.services,
         ...(initState.plan && { plan: initState.plan }),
@@ -123,7 +124,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
   function dispatchWithPrefix(chat: Chat, prefix: '/goal' | '/precise', bodyText: string) {
     const latest = get().chats.find(c => c.id === chat.id) ?? chat;
     const model = currentModel(get().models, latest.draft.model);
-    const draft: Draft = { ...latest.draft, model, text: bodyText, files: [], selection: undefined };
+    const draft: Draft = { ...latest.draft, model, text: bodyText, files: [], imageAnchors: undefined, selection: undefined };
     if (latest.running || latest.requests.length) {
       const item = {
         id: crypto.randomUUID(), text: bodyText, files: [],
@@ -192,7 +193,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     }
   }
 
-  async function goalGuided(initialPrompt?: string, files?: ComposerAsset[]): Promise<void> {
+  async function goalGuided(initialPrompt?: string, files?: ComposerAsset[], imageAnchors?: Draft['imageAnchors']): Promise<void> {
     if (get().worktreeBusy) return;
     cancelGoalCompose();
     try {
@@ -204,7 +205,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
         const snap = await client.host.goalAction(chat.id, {
           op: 'guided',
           initialPrompt: initialPrompt?.trim() || undefined,
-          ...(assets && { assets }),
+          ...(assets && { assets }), ...(imageAnchors && { imageAnchors }),
         });
         change(chat.id, { goal: snap });
         return { dispatched: true };

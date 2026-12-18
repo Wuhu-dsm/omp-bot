@@ -1,9 +1,9 @@
 /** 模型消息、工具节点、整轮是三个不同边界。只在整轮结束时结算。 */
-import type { EventBody, MessageEndPayload, ToolEventPayload } from '@omp-bot/protocol';
+import type { AdvisorCard, EventBody, MessageEndPayload, ToolEventPayload } from '@omp-bot/protocol';
 import type { ColdTranscriptEntry } from '../../shared/desktop';
-import type { Block, Tool, Turn } from '../model';
-import { settleTurnInputs } from './pending-inputs';
-import { applySubagent, hasDispatch } from './subagents';
+import type { Block, Chat, Tool, Turn } from '../model';
+import { inputReceipts, settleTurnInputs } from './pending-inputs';
+import { applySubagent, hasDispatch, originatingTurn } from './subagents';
 
 type Payload = ToolEventPayload & Partial<MessageEndPayload>;
 
@@ -31,6 +31,16 @@ function restoreAssistant(turn: Turn, { usage, outcome, text }: ColdTranscriptEn
 /** 从冷读消息重建静态轮次，保留原始 Markdown 与换行。 */
 export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
   const turns: Turn[] = [];
+  let seen: Set<string> | undefined;
+  function appendCards(turn: Turn, cards?: AdvisorCard[]) {
+    if (!cards?.length) return;
+    seen ??= new Set();
+    for (const card of cards) {
+      if (!card.notes.length || seen.has(card.id)) continue;
+      seen.add(card.id);
+      turn.blocks.push({ kind: 'advisor', card });
+    }
+  }
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const time = entry.timestamp ? Date.parse(entry.timestamp) : 0;
@@ -38,6 +48,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
       const localShell = entry.localShell;
       turns.push({ id: localShell.id, user: '', started: localShell.started, ended: localShell.ended,
         blocks: [], replayed: true, localShell });
+      appendCards(turns.at(-1)!, entry.advisorCards);
       continue;
     }
     if (entry.recording && entry.messageCount) {
@@ -47,6 +58,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
         userEntry: entry.entryId ?? entry.legacyTarget, settlementId: entry.settlementId,
         started: record.started, ended: record.ended, context: record.context, replayed: true, jobs: record.jobs,
         ...(record.turnDiff && { turnDiff: record.turnDiff }) };
+      appendCards(turn, entry.advisorCards);
       let cursor = 0;
       let after = 0;
       const end = i + entry.messageCount;
@@ -58,14 +70,15 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
           else if (event?.type === 'tool_start' || event?.type === 'tool_end' || event?.type === 'subagent' || event?.type === 'compaction') applyEvent(turn, event, at);
         }
         if (i === end) break;
-        const message = entries[i];
-        if (message.text.trim()) {
+        const message = entries[i], userEntry = message.entryId ?? message.legacyTarget;
+        if (message.text.trim() || (message.role === 'user' && inputReceipts(record.inputs, userEntry)?.some(item => item.offset !== undefined))) {
           turn.blocks.push(message.role === 'user'
-            ? { kind: 'user', text: message.text, userEntry: message.entryId ?? message.legacyTarget }
+            ? { kind: 'user', text: message.text, userEntry }
             : { kind: 'text', text: message.text });
           after++;
         }
         if (!record.partial && message.role === 'assistant') restoreAssistant(turn, message);
+        appendCards(turn, message.advisorCards);
       }
       i--;
       if (record.stopped) turn.error = '已停止';
@@ -84,6 +97,7 @@ export function historyTurns(entries: ColdTranscriptEntry[]): Turn[] {
       turn.ended = time;
       restoreAssistant(turn, entry);
     }
+    appendCards(turn, entry.advisorCards);
   }
   for (const turn of turns) {
     if (!turn.blocks.length && !turn.error) turn.error = '未收到回复';
@@ -97,6 +111,22 @@ export function reduceEvents(previous: Turn, events: EventBody[], now: number): 
   const turn = { ...previous, blocks };
   for (const event of events) applyEvent(turn, event, now);
   return turn;
+}
+
+/** 子代理与改动可按原轮补写；当前活跃尾轮仍由实时批处理提交。 */
+export function lateTurnPatch(chat: Chat, event: EventBody, batchActive: boolean): Pick<Chat, 'turns'> | undefined {
+  const { turns } = chat;
+  if (!turns?.length) return;
+  let index: number;
+  if (event.type === 'subagent' && event.subagent) {
+    index = originatingTurn(turns, event.subagent.turnId, event.subagent.toolCallId);
+  } else if (event.type === 'turn_diff' && event.turnDiff) {
+    const targetId = event.turnId ?? event.turnDiff.turnId;
+    index = targetId ? turns.findLastIndex(turn => turn.workerTurnId === targetId) : -1;
+  } else return;
+  if (index >= 0 && (!batchActive || index < turns.length - 1 || turns[index].ended !== undefined)) {
+    return { turns: turns.with(index, reduceEvents(turns[index], [event], Date.now())) };
+  }
 }
 
 /** 同一块末帧按快照替换；切到正文、参数或新块后不接受旧块迟到的内容。 */

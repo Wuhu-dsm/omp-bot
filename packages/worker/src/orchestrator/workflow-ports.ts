@@ -1,8 +1,10 @@
 /** M3-S4 自主模式与全局控制编排层窄端口（严禁导入任何 @oh-my-pi/* 上游包）。 */
+import { isInputOffset, type SessionGoalActionParams } from "@omp-bot/protocol";
 import type {
   GoalHistoryItem,
   GoalModeSnapshot,
   InputAttachment,
+  InputImagePosition,
   PauseModeSnapshot,
   PreciseModeSnapshot,
   ScheduleSnapshot,
@@ -15,6 +17,26 @@ export interface ManagedPromptOptions {
   synthetic?: boolean;
   /** 随引导目标首轮附带的已核验多媒体/文件附件。 */
   attachments?: InputAttachment[];
+  /** 原生模板包装完成后的图片坐标。 */ imagePositions?: InputImagePosition[];
+}
+
+/** 用原生模板计算正文位置；不把图片标记拼进文本后再扫描。 */
+export function dispatchGuidedPrompt(port: WorkflowSessionPort, params: SessionGoalActionParams): Promise<void> {
+  const { attachments, imagePositions, initialPrompt = "" } = params;
+  const rest = initialPrompt.trimStart();
+  const initial = rest.trimEnd();
+  if (!imagePositions?.length) return port.dispatchManagedPrompt(port.renderGuidedGoalPrompt(initial || undefined), { synthetic: true, attachments });
+  const marker = "\uE000omp-guided-body\uE001";
+  const wrapper = port.renderGuidedGoalPrompt(marker);
+  const at = wrapper.indexOf(marker);
+  if (at < 0) throw new Error("引导模板无法定位初始描述");
+  const leading = initialPrompt.length - rest.length;
+  const positions = imagePositions.map(({ index, offset }) => {
+    if (!isInputOffset(initialPrompt, offset)) throw new Error("引导目标的图片位置超出描述");
+    return { index, offset: at + Math.max(0, Math.min(initial.length, offset - leading)) };
+  });
+  return port.dispatchManagedPrompt(wrapper.slice(0, at) + initial + wrapper.slice(at + marker.length),
+    { synthetic: true, attachments, imagePositions: positions });
 }
 
 /** 底层 GoalRuntime 读取到的目标实体投影。 */

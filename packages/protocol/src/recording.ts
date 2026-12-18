@@ -32,6 +32,7 @@ export interface TurnSettlement {
   inputs?: {
     /** 活动路径中的原生条目标识。 */ entryId: string;
     /** 不含草稿路径凭据和媒体内容的发送摘要。 */ items: InputReceipt[];
+    /** 仅当原生正文仍需额外脱敏时保存；坐标与这段安全正文对应。 */ displayText?: string;
   }[];
   /** 桌面提交时间。 */
   started: number;

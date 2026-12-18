@@ -18,7 +18,7 @@ const regular = ["once", "session", "always", "deny"] as const;
 const perCall = ["once", "deny"] as const;
 
 /** 只翻译 SDK 标题字段，不替换用户文件内容和代码中的同名行。 */
-function details(full: string, offersFolder: boolean): string {
+export function approvalDetails(full: string, offersFolder: boolean): string {
   // 只有 SDK 为目录授权追加的末段可移除；文件正文中也可能写着 Folder:。
   const start = offersFolder ? full.lastIndexOf("\nFolder: ") : -1;
   if (start >= 0) full = full.slice(0, start);
@@ -86,7 +86,7 @@ export async function approveTool(
   const delegation = !prelude && name === "task" ? delegationPreview(args, sanitize) : undefined;
   const text = delegation ? "" : isImage ? imageApprovalDetails(args)
     : !prelude && name === "ast_edit" ? sanitize(`文件：${JSON.stringify(args.paths)}\n替换规则：${JSON.stringify(args.ops)}`)
-    : details(sanitize(prompt.full), !!prompt.grants?.some(grant => grant.scope === "folder"));
+    : approvalDetails(sanitize(prompt.full), !!prompt.grants?.some(grant => grant.scope === "folder"));
   const command = !prelude && name === "bash" ? (typeof args?.command === "string" ? sanitize(args.command) : /^命令：(.+)$/s.exec(text)?.[1]) : undefined;
   const message = stop?.kind === "service"
     ? `项目：${sanitize(stop.project)}\n服务：${sanitize(stop.name)}\n停止会影响所有使用者（当前租约：${stop.leases}）。`

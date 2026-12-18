@@ -14,6 +14,7 @@ import { imageDimensions, IMAGE_GENERATION_FAILED, IMAGE_TOOL_NAME } from "./ima
 import { imageRefs } from "./image-refs.ts";
 import { localizeSdkNotice } from "./sdk-messages.ts";
 import type { ComputerTrace } from "./computer-trace.ts";
+import { projectAdvisorCard } from "./advisor-activity.ts";
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
@@ -120,13 +121,13 @@ export class SessionEvents {
   public stopWaiting(): void { this.runEnd?.resolve(); }
 
   /** 保持调用与正文顺序，仅投影可显示的增量，不透传 SDK 对象。 */
-  public map(raw: AgentSessionEvent): EventBody | undefined {
+  public map(raw: AgentSessionEvent, user?: MessageEndPayload): EventBody | undefined {
     const sanitize = (text: string) => redactSdkText(text, this.session);
     switch (raw.type) {
       case "agent_start":
         if (this.active) return undefined;
         this.runEnd = Promise.withResolvers<void>();
-        return { type: "agent_start" };
+        return { type: "agent_start", ...(raw.advisorContinuation && { advisorContinuation: true }) };
       case "agent_end":
         this.runEnd?.resolve();
         this.runEnd = undefined;
@@ -166,9 +167,15 @@ export class SessionEvents {
         }
         return undefined;
       }
+      case "advisor_message_persisted": {
+        // 原生 message_end 兼供 SDK 观察；意见只在原条目已写入时投影一次。
+        const advisorCard = projectAdvisorCard(this.session?.sessionManager.getEntry(raw.entryId), sanitize);
+        return advisorCard && { type: "advisor_message", advisorCard };
+      }
       case "message_end": {
         const message = raw.message;
         if (message.role !== "assistant" && message.role !== "user") return undefined;
+        if (message.role === "user" && user) return { type: "message_end", role: "user", payload: user };
         const rawText = textContent(message.content) ?? "";
         const text = message.role === "user" ? rawText.replace(/(?:\r?\n[ \t]*)+$/u, "") : rawText;
         const payload: MessageEndPayload = { text: sanitize(text) };
@@ -273,6 +280,8 @@ export class SessionEvents {
       case "auto_retry_start":
         return { type: "notice", message: `模型请求重试 ${raw.attempt}/${raw.maxAttempts}` };
       case "notice":
+        // 顾问错误已投影成概览状态；原始网络诊断可含响应细节和本机日志路径。
+        if (raw.source === "advisor") return;
         return { type: "notice", message: localizeSdkNotice(sanitize(raw.message)) };
       default:
         return undefined;

@@ -1,51 +1,28 @@
 /** 同文件改发：SDK 负责导航和写入，确认新用户条目落盘前不投影新事件。 */
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
-import type { PromptOptions } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import { richTextToLlmText } from "@oh-my-pi/pi-coding-agent/atoms";
 import { extractFileMentions } from "@oh-my-pi/pi-coding-agent/utils/file-mentions";
 import { SessionManager, type AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { generateId } from "@oh-my-pi/pi-coding-agent/session/session-migrations";
-import type { EventBody, InputReceipt, RecordedTurn } from "@omp-bot/protocol";
+import type { EventBody, RecordedTurn } from "@omp-bot/protocol";
 import { entryInputs, insertionRecord, retainInsertionPrefix } from "./desktop-history.ts";
 import { EditResultUnknown } from "./sdk-types.ts";
 import { readJobsSummary } from "./session-diagnostics.ts";
+import { hasAdvisorWork } from "./advisor-activity.ts";
+import { prepareEditedInput } from "./session-edit-input.ts";
+import type { PreparedInput } from "./input-media.ts";
+import type { UserPart } from "./positioned-user-input.ts";
 
-interface PreservedAttachments {
-  /** 原用户消息保留的图像内容块。 */ images?: ImageContent[];
-  /** 原用户消息保留的音频内容块。 */ audios?: AudioContent[];
-  /** 原用户消息富文本中正文之后的附件尾部片段。 */ richSuffix?: NonNullable<PromptOptions["richText"]>;
-  /** 原用户消息已核实的附件回执。 */ receipts?: InputReceipt[];
-}
+type RichValue = Extract<UserPart, { type: "paste" }>["content"];
 
-/** 改发前从原用户条目及结算中提取既有附件，避免编辑文字时静默丢失图片。 */
-function extractPreservedAttachments(
-  message: Extract<AgentMessage, { role: "user" }>,
-  branch: readonly SessionEntry[],
-  index: number,
-  targetId: string,
-  model: AgentSession["model"],
-): PreservedAttachments | undefined {
-  const parts = Array.isArray(message.content) ? message.content : [];
-  const rawImages = parts.filter((part): part is ImageContent => part.type === "image");
-  const rawAudios = parts.filter((part): part is AudioContent => part.type === "audio");
-  const richText = (message as { richText?: PromptOptions["richText"] }).richText;
-  const richSuffix = Array.isArray(richText) && richText.length > 1 ? richText.slice(1) : undefined;
-  const rawReceipts = entryInputs(branch, index, targetId);
-  const supportsImage = Boolean(model?.input.includes("image"));
-  const images = rawImages.length && supportsImage ? rawImages : undefined;
-  const audios = rawAudios.length ? rawAudios : undefined;
-  const receipts = rawReceipts?.map(item =>
-    !supportsImage && item.kind === "image" && item.delivery === "original"
-      ? { ...item, delivery: "reference" as const }
-      : item);
-  if (!images?.length && !audios?.length && !richSuffix?.length && !receipts?.length) return undefined;
-  return {
-    ...(images?.length && { images }),
-    ...(audios?.length && { audios }),
-    ...(richSuffix?.length && { richSuffix }),
-    ...(receipts?.length && { receipts }),
-  };
+/** 纯文字和附件的字面 @ 都不能借改发触发隐式读取。 */
+function mapEditText(part: RichValue, map: (text: string) => string): RichValue {
+  if (typeof part === "string") return map(part);
+  if (Array.isArray(part)) return part.map(child => mapEditText(child, map));
+  const atom = part as Exclude<UserPart, string>;
+  if (atom.type === "md") return { ...atom, data: map(atom.data) };
+  if (atom.type === "paste") return { ...atom, content: mapEditText(atom.content, map) };
+  return atom;
 }
 
 const navigation = { requireIdle: true, summarize: false } as const;
@@ -54,7 +31,7 @@ const recoveryType = "omp-bot.edit-recovery.v1";
 /** 改发只接纳当前空闲实例，作业交付或写入不明时不得裁剪路径。 */
 export function assertEditIdle(session: AgentSession, busy: boolean, writing: boolean): void {
   const input = session.getQueuedMessages();
-  if (busy || session.isRunActive || session.isBusyForSnapshot || session.isAborting ||
+  if (busy || session.isRunActive || session.isBusyForSnapshot || session.isAborting || hasAdvisorWork(session) ||
       session.queuedMessageCount || input.steering.length || input.followUp.length) {
     throw new Error("会话正在运行，不能编辑并重发");
   }
@@ -73,7 +50,7 @@ export class SessionEdit {
   private detach?: () => void;
   private publishing?: Promise<void>;
   private failure?: EditResultUnknown;
-  private preserved?: PreservedAttachments;
+  private input?: PreparedInput;
   /** 已经确认新用户条目，后续失败或停止均不得回退。 */
   public committed = false;
 
@@ -83,7 +60,7 @@ export class SessionEdit {
   }
 
   /** 从忙闲复核后的原叶导航，按实际保留路径补写可回看的半轮。 */
-  async navigate(recheck: () => void): Promise<void> {
+  async navigate(recheck: () => void, text: string, offsets?: number[]): Promise<void> {
     const manager = this.manager;
     const branch = manager.getBranchView();
     const index = this.targetId === undefined ? -1 : branch.findIndex(entry => entry.id === this.targetId);
@@ -91,7 +68,8 @@ export class SessionEdit {
     if (target?.type !== "message" || target.message.role !== "user") {
       throw new Error("无法在当前对话路径定位要编辑的用户消息");
     }
-    this.preserved = extractPreservedAttachments(target.message, branch, index, target.id, this.session.model);
+    this.input = await prepareEditedInput(this.session, target.message, entryInputs(branch, index, target.id), text, offsets);
+    recheck();
     const oldLeaf = manager.getLeafId()!;
     const retained: RecordedTurn | undefined = insertionRecord(branch, index);
     this.oldLeaf = oldLeaf;
@@ -122,8 +100,9 @@ export class SessionEdit {
   }
 
   /** 锁定版 OMP（已核对至 19.7.1）即使禁用模板也会自动读取 @文件。只在本次预处理转义，保留 SDK 的密钥识别与脱敏。 */
-  literalInput(text: string): string[] | undefined {
-    if (!text.includes("@") || !extractFileMentions(text).length) return;
+  private escapeLiteralInput(rich: readonly UserPart[]): readonly UserPart[] {
+    const text = richTextToLlmText(rich);
+    if (!text.includes("@") || !extractFileMentions(text).length) return rich;
     const { agent } = this.session;
     const prompt = agent.prompt;
     const detach = this.detach;
@@ -137,30 +116,20 @@ export class SessionEdit {
           agent.prompt = prompt;
           if (typeof user.content === "string") user.content = restore(user.content);
           else for (const block of user.content) if (block.type === "text") block.text = restore(block.text);
-          user.richText = user.richText?.map(part => typeof part === "string" ? restore(part) : part);
+          if (user.richText) user.richText = mapEditText(user.richText, restore) as readonly UserPart[];
         }
         return Reflect.apply(target, receiver, args);
       },
     });
-    return [text.replace(/@(?!s:)/g, "\\@")];
+    return mapEditText(rich, value => value.replace(/@(?!s:)/g, "\\@")) as readonly UserPart[];
   }
 
-  /** 原用户消息已核实的附件回执，改发时重新写入新轮次结算。 */
-  public get preservedReceipts(): InputReceipt[] | undefined {
-    return this.preserved?.receipts;
-  }
-
-  /** 构造改发提示选项：无原附件时沿用纯文本转义，有原附件时保留媒体与富文本尾部。 */
-  promptOptions(text: string): Pick<PromptOptions, "richText" | "images" | "audios"> {
-    const escaped = this.literalInput(text);
-    if (!this.preserved) return { richText: escaped };
-    const head = escaped?.[0] ?? text;
-    const richText = this.preserved.richSuffix ? [head, ...this.preserved.richSuffix] : escaped;
-    return {
-      ...(richText && { richText }),
-      ...(this.preserved.images?.length && { images: this.preserved.images }),
-      ...(this.preserved.audios?.length && { audios: this.preserved.audios }),
-    };
+  /** 导航完成后应用本轮文字的字面转义；原生媒体原子不经过文本解析。 */
+  promptInput(): PreparedInput {
+    const input = this.input!;
+    const original = input.options.richText!;
+    const richText = this.escapeLiteralInput(original);
+    return richText === original ? input : { ...input, options: { ...input.options, richText } };
   }
 
   /** 保持 SDK 事件顺序，所有新轮事件都晚于 edit_committed。 */

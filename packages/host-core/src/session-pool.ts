@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { isSubagentCommand, PROMPT_EDIT_CAPABILITY, type SubagentCommand } from "@omp-bot/protocol";
 import type {
-  ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, GoalModeSnapshot, HostJobRef, ModelSummary,
+  AdvisorReloadRequest, ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, GoalModeSnapshot, HostJobRef, ModelSummary,
   PauseModeSnapshot, PlanModeSnapshot, PreciseModeSnapshot, ScheduleSnapshot, SessionCancelJobResult,
   SessionCapabilitiesSnapshot, SessionCloneBranchParams, SessionCloneBranchResult, SessionGoalActionParams,
   ServiceDirectory, ServiceItem, ServiceStopResult, SessionInitParams, SessionJobInspectionResult,
@@ -14,6 +14,7 @@ import type {
   SessionStateSnapshot, TerminalKillParams, TerminalResizeParams, TerminalWriteParams, UiResponseBody,
 } from "@omp-bot/protocol";
 import { readLiveContextPreview } from "./context-preview.ts";
+import { applyLiveAdvisors } from "./pool-advisors.ts";
 import {
   PoolCoordinationState, createInitialTabSlot, isSlotSafeToAutoSleep, lruIdleCandidates,
   toTabDescriptor, type TabSlot,
@@ -232,6 +233,10 @@ export class SessionProcessPool {
 
   /** 只读查询、作业、服务、分支、计划模式与预览委托至对应子模块。 */
   public getSessionCapabilities(tabId: string): Promise<SessionCapabilitiesSnapshot> { return querySessionCapabilities(this.requireTab(tabId)); }
+  /** 锁定热槽位后应用，已休眠的会话由下次启动读盘。 */
+  public reloadAdvisors(params: AdvisorReloadRequest, tabId?: string) {
+    return applyLiveAdvisors(this.tabs.values(), params, tabId, (id, run) => this.runTabOperation(id, run, false));
+  }
   public listSessionJobs(tabId: string, params?: SessionListJobsParams): Promise<SessionJobsListResult> { return querySessionJobs(this.requireTab(tabId), params); }
   public inspectSessionJob(ref: HostJobRef): Promise<SessionJobInspectionResult> { return queryInspectSessionJob(this.requireTab(ref.tabId), ref); }
   public cancelSessionJob(ref: HostJobRef): Promise<SessionCancelJobResult> { return executeCancelSessionJob(this.requireTab(ref.tabId), ref); }

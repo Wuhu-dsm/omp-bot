@@ -1,8 +1,9 @@
 /** 输入上方的一行附件：用实际视口翻页，不把发送控件卷入滚动。 */
 import { Check, ChevronLeft, ChevronRight, ClipboardCopy, File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet,
   FileText, FileVideo, Folder, Plus, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
+import type { ImageAnchor } from '@omp-bot/protocol';
 import type { ComposerAsset, InputFile } from '../../../shared/input';
 import { DropdownMenu, Tooltip } from '../../components/ui';
 import { cn } from '../../lib/cn';
@@ -79,23 +80,44 @@ export function AddAttachments({ pick, copy }: {
 
 interface RailProps {
   /** 当前草稿的附件顺序。 */ files: ComposerAsset[];
+  /** 内联图片引用（一个授权文件可能对应多个角标）。 */ imageAnchors?: readonly ImageAnchor[];
   /** 当前主动展开的粘贴卡。 */ menu?: string;
   /** 切换或关闭指定粘贴卡菜单。 */ showMenu(id: string | undefined): void;
   /** 预览完整图片或在文件夹中选择。 */ open(file: InputFile, button: HTMLButtonElement): void;
   /** 按需加载目录选中的图片。 */ image(id: string): Promise<string>;
-  /** 移除单张卡片。 */ remove(id: string): void;
+  /** 移除单张卡片或指定的图片引用。 */ remove(id: string, anchorIndex?: number): void;
   /** 选择粘贴内容的交付方式。 */ configure(asset: PasteAsset, mode: PasteAsset['mode']): void;
   /** 将标准或结构化的折叠正文还原为原始可编辑文本。 */ restore(asset: PasteAsset): void;
-  /** 复制指定卡片或整份草稿。 */ copy(asset?: ComposerAsset): void;
+  /** 复制指定卡片或整份草稿。 */ copy(asset?: ComposerAsset, anchorIndex?: number): void;
 }
 
 /** 原生触控滚动、键盘翻页与仅在未到边缘时出现的方向键。 */
+interface AttachmentCard {
+  /** 获授权的原件。 */ asset: ComposerAsset;
+  /** 在正文出现的位置序号；旧附件没有锚点。 */ anchorIndex?: number;
+}
+
 export function AttachmentRail(props: RailProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const [directions, setDirections] = useState(0);
+  const cards = useMemo<AttachmentCard[]>(() => {
+    const { files, imageAnchors } = props;
+    if (!imageAnchors?.length) return files.map(asset => ({ asset }));
+    const byId = new Map(files.map(asset => [asset.id, asset]));
+    const anchored = new Set<string>();
+    const items: AttachmentCard[] = [];
+    for (const [anchorIndex, { assetId }] of imageAnchors.entries()) {
+      const asset = byId.get(assetId);
+      if (asset?.kind !== 'image') continue;
+      anchored.add(assetId);
+      items.push({ asset, anchorIndex });
+    }
+    for (const asset of files) if (!anchored.has(asset.id)) items.push({ asset });
+    return items;
+  }, [props.files, props.imageAnchors]);
 
   function sync() {
     const element = viewport.current;
@@ -128,12 +150,12 @@ export function AttachmentRail(props: RailProps) {
     if (action) { event.preventDefault(); page(action); }
   }
 
-  function copy(event: ClipboardEvent, asset?: ComposerAsset) {
+  function copy(event: ClipboardEvent, asset?: ComposerAsset, anchorIndex?: number) {
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed) return;
     event.preventDefault();
     event.stopPropagation();
-    props.copy(asset);
+    props.copy(asset, anchorIndex);
   }
 
   return <div className={cn('cp-files cp-attach-strip', ATTACH_STRIP)} data-input-attachments>
@@ -142,14 +164,19 @@ export function AttachmentRail(props: RailProps) {
     <div className={cn('cp-attach-scroll', ATTACH_SCROLL)} data-input-attachment-scroll ref={viewport} tabIndex={0} role="region" aria-label="待发送附件"
       onScroll={sync} onKeyDown={navigate} onCopy={copy}>
       <div className={cn('cp-attach-track', ATTACH_TRACK)} role="list" ref={track}>
-        {props.files.map((asset, index) => <div className={cn('cp-attach-card', ATTACH_CARD_BASE, asset.kind === 'image' ? ATTACH_CARD_IMAGE : ATTACH_CARD_DEFAULT)} role="listitem" key={asset.id} data-input-asset={asset.kind}
-          data-asset-name={asset.kind === 'paste' ? undefined : asset.name}
-          data-input-mode={asset.kind === 'paste' ? asset.mode : undefined} onCopy={event => copy(event, asset)}>
-          {asset.kind === 'paste' ? <PasteCard asset={asset} {...props} /> : <FileCard file={asset} open={props.open} image={props.image} />}
-          <button className={cn('cp-attach-remove', ATTACH_REMOVE_BTN, asset.kind === 'image' ? ATTACH_REMOVE_REST_IMAGE : ATTACH_REMOVE_REST_DEFAULT)} type="button" data-remove={index}
-            aria-label={asset.kind === 'paste' ? '移除折叠文本' : `移除 ${asset.name}`}
-            onClick={() => props.remove(asset.id)}><X size={10} strokeWidth={2.25} aria-hidden="true" /></button>
-        </div>)}
+        {cards.map(({ asset, anchorIndex }, index) => {
+          const number = anchorIndex === undefined ? undefined : anchorIndex + 1;
+          return <div className={cn('cp-attach-card', ATTACH_CARD_BASE, asset.kind === 'image' ? ATTACH_CARD_IMAGE : ATTACH_CARD_DEFAULT)}
+            role="listitem" key={number === undefined ? asset.id : `${asset.id}:${number}`} data-input-asset={asset.kind}
+            data-asset-name={asset.kind === 'paste' ? undefined : asset.name} data-input-image-thumbnail={number}
+            data-input-mode={asset.kind === 'paste' ? asset.mode : undefined} onCopy={event => copy(event, asset, anchorIndex)}>
+            {asset.kind === 'paste' ? <PasteCard asset={asset} {...props} /> : <FileCard file={asset} open={props.open} image={props.image} number={number} />}
+            {number !== undefined && <span aria-hidden="true" className="pointer-events-none absolute bottom-0.5 left-0.5 rounded-sm bg-popover px-0.5 text-[10px] leading-none text-ink">#{number}</span>}
+            <button className={cn('cp-attach-remove', ATTACH_REMOVE_BTN, asset.kind === 'image' ? ATTACH_REMOVE_REST_IMAGE : ATTACH_REMOVE_REST_DEFAULT)} type="button" data-remove={index}
+              aria-label={asset.kind === 'paste' ? '移除折叠文本' : number === undefined ? `移除 ${asset.name}` : `移除图片 #${number} ${asset.name}`}
+              onClick={() => props.remove(asset.id, anchorIndex)}><X size={10} strokeWidth={2.25} aria-hidden="true" /></button>
+          </div>;
+        })}
       </div>
     </div>
     <button ref={next} type="button" hidden={!(directions & 2)} className={cn('cp-attach-page cp-attach-next', ATTACH_PAGE_BTN)}
@@ -167,10 +194,11 @@ function CardLabel({ name, label }: {
   </span>;
 }
 
-function FileCard({ file, open, image }: {
+function FileCard({ file, open, image, number }: {
   /** 主进程已准入的文件元数据。 */ file: InputFile;
   /** 打开图片或目录对话框。 */ open: RailProps['open'];
   /** 按需加载目录选中的图片。 */ image: RailProps['image'];
+  /** 与内联图片标记相同的编号。 */ number?: number;
 }) {
   const target = useRef<HTMLButtonElement>(null);
   const [preview, setPreview] = useState<string>();
@@ -196,7 +224,7 @@ function FileCard({ file, open, image }: {
     ? <button ref={target} type="button"
       className={cn('cp-attach-item', file.kind === 'image' ? ATTACH_ITEM_IMAGE : cn(ATTACH_ITEM_BASE, ATTACH_ITEM_INTERACTIVE))}
       title={title}
-      aria-label={`${file.kind === 'image' ? '预览图片' : '展开文件夹'} ${file.name}`}
+      aria-label={`${file.kind === 'image' ? number === undefined ? '预览图片' : `预览图片 #${number}` : '展开文件夹'} ${file.name}`}
       onClick={event => open(file, event.currentTarget)}>{bits}</button>
     : <div className={cn('cp-attach-item', ATTACH_ITEM_BASE)} title={title}>{bits}</div>;
 }

@@ -128,6 +128,67 @@ it("同 ID 更换端点与凭据后只影响下一轮，移除模型时不落盘
   }
 }), 20_000);
 
+it("首图改发按原件在视觉与非视觉模型间切换，提供方不接收原正文或额外图块", () => inWorkerProcess("首图改发", async root => {
+  const provider = "position-fixture";
+  const imageModel = "vision";
+  const textModel = "text-only";
+  const events: EventBody[] = [];
+  const requests: { text: string; images: number }[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
+    if (request.method !== "POST") return Response.json({ data: [{ id: imageModel }, { id: textModel }] });
+    const body = await request.json() as { messages?: { role: string; content: unknown }[] };
+    const content = body.messages?.findLast(item => item.role === "user")?.content;
+    const text = (textContent(content) ?? "").replace(/^<system-reminder>[\s\S]*?<\/system-reminder>/u, "");
+    if (/^(?:<IMG |甲🙂|新甲)/u.test(text)) {
+      requests.push({ text: text.replace(/<IMG [^>]+\/>/gu, "◈")
+        .replace(/附件（图片）：local:\/\/attached-image-[\w.-]+（[^）]+）/gu, "◈"),
+      images: Array.isArray(content) ? content.filter(part => part.type === "image_url").length : 0 });
+    }
+    return modelResponse();
+  } });
+  await Bun.write(join(root, "models.yml"), JSON.stringify({ providers: { [provider]: {
+    api: "openai-completions", apiKey: "test-key", baseUrl: `${server.url.origin}/v1`,
+    models: [{ id: imageModel, name: imageModel, input: ["text", "image"] }, { id: textModel, name: textModel, input: ["text"] }],
+  } } }));
+  await Bun.write(join(root, "config.yml"), JSON.stringify({ retry: { enabled: false }, rules: { enabled: false }, skills: { enabled: false } }));
+  const filename = join(root, "pixel.png");
+  await Bun.write(filename, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64"));
+  const adapter = new OmpSdkAdapter({ cwd: root, agentDir: root, onUiRequest: async () => ({ cancelled: true }),
+    onEvent: event => events.push(event) });
+  try {
+    await adapter.initSession({ provider, modelId: imageModel, ephemeral: false, deferProviderRefresh: false });
+    await expect(adapter.prompt({ message: "", startedAt: 1, attachments: [{ kind: "image", path: filename, name: "图.png" }],
+      imagePositions: [{ index: 0, offset: 0 }] })).resolves.toBe(true);
+    const first = events.findLast(event => event.settlement)?.settlement;
+    const target = first!.anchorId;
+    const ref = first!.inputs?.[0]?.items[0]?.ref;
+    expect(ref).toMatch(/^local:\/\/attached-image-/);
+    expect(events.findLast(event => event.type === "message_end" && event.role === "user")?.payload)
+      .toMatchObject({ text: "", positionedInputs: [{ offset: 0, ref, delivery: "original" }] });
+    await rm(filename);
+
+    await expect(adapter.prompt({ message: "甲🙂乙#1", provider, modelId: textModel, editTarget: target, editImageOffsets: [2],
+      startedAt: 2 })).rejects.toThrow("图片位置无效");
+    await expect(adapter.prompt({ message: "甲🙂乙#1", provider, modelId: textModel, editTarget: target, editImageOffsets: [0, 3],
+      startedAt: 3 })).rejects.toThrow("不能添加或删除原图片");
+
+    await expect(adapter.prompt({ message: "甲🙂乙#1", provider, modelId: textModel, editTarget: target, editImageOffsets: [3],
+      startedAt: 4 })).resolves.toBe(true);
+    const second = events.findLast(event => event.settlement)?.settlement;
+    expect(second?.inputs?.[0]?.items).toMatchObject([{ offset: 3, ref, delivery: "reference" }]);
+    expect(events.findLast(event => event.type === "message_end" && event.role === "user")?.payload)
+      .toMatchObject({ text: "甲🙂乙#1", positionedInputs: [{ offset: 3, ref, delivery: "reference" }] });
+    await expect(adapter.prompt({ message: "新甲", provider, modelId: imageModel, editTarget: second!.anchorId, editImageOffsets: [2],
+      startedAt: 5 })).resolves.toBe(true);
+    expect(events.findLast(event => event.settlement)?.settlement?.inputs?.[0]?.items)
+      .toMatchObject([{ offset: 2, ref, delivery: "original" }]);
+    expect(requests).toEqual([{ text: "◈", images: 1 }, { text: "甲🙂◈乙#1", images: 0 }, { text: "新甲◈", images: 1 }]);
+  } finally {
+    await adapter.dispose();
+    await server.stop(true);
+  }
+}), 20_000);
+
 describe("Worker 同文件改发", () => {
   it("按全部消息的物理序号迁移，不接受变过空白的快照或工具消息", () => withDirectory(async root => {
     const filename = join(root, "legacy.jsonl");
@@ -299,7 +360,7 @@ describe("Worker 同文件改发", () => {
     const events: EventBody[] = [];
     try {
       const failed = new SessionEdit(session, steer, event => events.push(event));
-      await failed.navigate(() => {});
+      await failed.navigate(() => {}, "新插话");
       manager.appendCustomMessageEntry("准备阶段的隐藏上下文", "准备内容", false);
       await manager.flush();
       expect(resolveSessionLeafId(diskJournal(file))).toBe(oldMarker);
@@ -311,7 +372,7 @@ describe("Worker 同文件改发", () => {
       expect(session.messages.some(message => message.role === "user" && textContent(message.content) === "原插话")).toBe(true);
 
       const unknown = new SessionEdit(session, steer, event => events.push(event));
-      await unknown.navigate(() => {});
+      await unknown.navigate(() => {}, "新插话");
       const partial = manager.getBranchView().at(-1)!;
       expect(partial).toMatchObject({ type: "custom", data: { anchorId: anchor, partial: true,
         userEntryIds: [anchor], started: 5, ended: 5, activities: tools("保留", 1) } });

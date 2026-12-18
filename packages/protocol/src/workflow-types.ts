@@ -1,5 +1,5 @@
 /** M3-S4 自主模式与全局控制协议契约（Precise / Goal & Guided Goal / Pause / Schedule）。 */
-import type { InputAttachment } from "./input.ts";
+import type { InputAttachment, InputImagePosition } from "./input.ts";
 
 /** 精准模式运行态快照。 */
 export interface PreciseModeSnapshot {
@@ -108,6 +108,8 @@ export interface SessionGoalActionParams {
   initialPrompt?: string;
   /** 引导目标访谈首轮随附的已核验附件（仅 op 为 guided 时生效）。 */
   attachments?: InputAttachment[];
+  /** 相对于初始描述的图片位置，由内核调整到原生模板内部。 */
+  imagePositions?: InputImagePosition[];
 }
 
 /** session.pause_set 命令参数。 */

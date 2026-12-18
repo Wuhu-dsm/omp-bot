@@ -1,6 +1,6 @@
 /** 聚合单会话共享的互斥模式守卫、Plan 编排宿主与 M3-S4 自主模式宿主。 */
 import type { AgentSession, ModelRegistry } from "@oh-my-pi/pi-coding-agent";
-import type { EventBody, InputAttachment, SessionStateSnapshot, SleepBusyReason } from "@omp-bot/protocol";
+import type { EventBody, InputAttachment, InputImagePosition, SessionStateSnapshot, SleepBusyReason } from "@omp-bot/protocol";
 import { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
 import type { DesktopStream } from "./desktop-stream.ts";
 import { attachAdapterPlanHost, type AdapterPlanHost } from "./plan-port.ts";
@@ -35,6 +35,7 @@ export async function attachSessionWorkflowHosts(options: {
     /** 流式排队策略。 */ streamingBehavior?: "followUp";
     /** 是否按 synthetic 开发者内部提示投递。 */ synthetic?: boolean;
     /** 随轮次附带的已核验附件。 */ attachments?: InputAttachment[];
+    /** 已核验的图片位置及同批附件下标。 */ imagePositions?: InputImagePosition[];
   }) => Promise<void>;
 }): Promise<SessionWorkflowHosts> {
   const { session, modelRegistry, events, rebindTools, emit, dispatchTurn } = options;

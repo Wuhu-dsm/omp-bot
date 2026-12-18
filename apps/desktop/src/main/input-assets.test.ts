@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, truncate, writ
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderScope } from '@omp-bot/protocol';
-import { InputAssets } from './input-assets';
+import { InputAssets, resolveImagePositions } from './input-assets';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB8sAAAAASUVORK5CYII=', 'base64');
 
@@ -34,6 +34,21 @@ test('只依据原窗口项目和原会话的资产凭据交付，不能用显�
   const otherWindow = new InputAssets(async () => root);
   await expect(otherWindow.resolve(scope, [asset!])).rejects.toThrow('无权');
   await otherWindow.dispose();
+}));
+
+test('图片位置只能引用同批已经核验的图片，允许同一原件重复用于同一选区', () => fixture(async (root, service) => {
+  const scope = { cwd: root, tabId: '图片会话' };
+  const path = join(root, '明示.png');
+  const textPath = join(root, '仅文字.txt');
+  await Promise.all([writeFile(path, png), writeFile(textPath, '不是图片')]);
+  const assets = await service.adopt(scope, [textPath, path]);
+  const verified = await service.resolve(scope, assets);
+  const image = assets[1]!.id;
+  expect(resolveImagePositions('甲🙂乙', assets, verified, [{ assetId: image, offset: 3 }, { assetId: image, offset: 3 }]))
+    .toEqual([{ index: 1, offset: 3 }, { index: 1, offset: 3 }]);
+  for (const anchor of [{ assetId: textPath, offset: 0 }, { assetId: assets[0]!.id, offset: 0 }, { assetId: image, offset: 2 }]) {
+    expect(() => resolveImagePositions('甲🙂乙', assets, verified, [anchor])).toThrow('已授权图片或超出正文');
+  }
 }));
 
 test('目录只授权逐层选择的直接子项，链接不能进入别处，替换目录使旧项失效', () => fixture(async (root, service) => {

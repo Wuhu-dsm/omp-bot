@@ -1,4 +1,5 @@
 import type { ComputerActivity } from "./computer.ts";
+import type { InputReceipt } from "./input.ts";
 import type { ReadFacts } from "./read.ts";
 import type { ToolPresentation } from "./specialized.ts";
 
@@ -6,6 +7,8 @@ import type { ToolPresentation } from "./specialized.ts";
 export interface MessageEndPayload {
   /** 正文，不包含推理内容。 */
   text: string;
+  /** 用户实际送达的原位图片回执，坐标与脱敏后的正文对应。 */
+  positionedInputs?: InputReceipt[];
   /** SDK 报告的用量；没有计量时不填。 */
   usage?: {
     /** 输入词元数。 */

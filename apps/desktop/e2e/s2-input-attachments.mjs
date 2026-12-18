@@ -207,8 +207,8 @@ async function clipboard(ctx) {
     'application/x-omp-richtext': JSON.stringify({ v: 1, parts: ['原生富文本', { type: 'image', n: 1 }] }),
     'text/html': `<div style="white-space: pre-wrap">原生富文本<img src="data:image/png;base64,${png}" data-omp-atom="{&quot;type&quot;:&quot;image&quot;,&quot;n&quot;:1}" alt=""></div>`,
   });
-  await value('原生富文本');
-  await observed(ctx, async () => await image.count() === 2, 'OMP 原生富文本中的附件未恢复');
+  await value('原生富文本▧\u00a0#1');
+  await observed(ctx, async () => await image.count() === 1, 'OMP 附件未恢复或前一次已移除的图片仍在');
 
   const fake = 'abcdefghijklmnopqrstuvwxyz1234567890';
   const sensitive = `Authorization: Bearer ${fake}`;

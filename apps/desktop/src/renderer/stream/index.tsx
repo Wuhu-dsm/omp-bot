@@ -6,7 +6,6 @@ import { canEdit } from '../runtime/edit';
 import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
 import { useSubagents } from '../subagents/context';
-import { FileLinkSession } from '../components/markdown/file-links';
 import { LoadingState } from '../components/ui';
 import { cn } from '../lib/cn';
 import { TurnView } from './turn';
@@ -77,7 +76,7 @@ export function scheduleExpandFollow(context: ExpandFollowContext): () => void {
   };
 }
 
-function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
+export function ChatStream({ chat }: { /** 正在阅读的会话。 */ chat: Chat }) {
   const scroll = useRef<HTMLDivElement>(null);
   const turns = chat.turns ?? noTurns;
   const openChat = useWorkbench(s => s.open);
@@ -270,7 +269,8 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
             <TurnView chatId={chat.id} cwd={chat.cwd} turn={turn} memory={remember(turn)} editable={idle && !editor} editing={editing}
               editReady={Boolean(editing) && idle} editSubmitting={Boolean(editing) && chat.running} onExpand={handleExpand}
               pending={item.index === turns.length - 1 && chat.requests.length > 0}
-              warming={item.index === turns.length - 1 && Boolean(chat.warming)} latest={item.index === turns.length - 1} />
+              warming={item.index === turns.length - 1 && Boolean(chat.warming)}
+              advisors={item.index === turns.length - 1 ? chat.advisors : undefined} latest={item.index === turns.length - 1} />
           </div>;
         })}
       </div> : chat.turns ? <p className={STREAM_EMPTY}>还没有消息</p>
@@ -281,7 +281,3 @@ function Stream({ chat }: { /** 当前会话。 */ chat: Chat }) {
   </div>;
 }
 
-/** 会话切换时保存独立阅读位置，主题和面板切换不重挂载。 */
-export function ChatStream({ chat }: { /** 正在阅读的会话。 */ chat: Chat }) {
-  return <FileLinkSession key={chat.id} chat={chat}><Stream chat={chat} /></FileLinkSession>;
-}

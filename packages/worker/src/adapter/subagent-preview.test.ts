@@ -10,7 +10,8 @@ import type { SessionRuntime } from "./session-runtime.ts";
 it("Task 的普通工具预览不会把已经脱敏的子级结果泄露给实时事件或回看", async () => {
   const sessionManager = SessionManager.inMemory();
   let observe: ((event: AgentSessionEvent) => void) | undefined;
-  const session = { sessionManager, getAgentId: () => "privacy-root", subscribe(listener: (event: AgentSessionEvent) => void) {
+  const session = { sessionManager, getAgentId: () => "privacy-root",
+    getAdvisorStatusOverview: () => ({ configured: false, catchingUp: false, advisors: [] }), subscribe(listener: (event: AgentSessionEvent) => void) {
     observe = listener;
     return () => { observe = undefined; };
   } } as unknown as AgentSession;

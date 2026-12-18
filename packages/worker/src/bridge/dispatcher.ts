@@ -4,7 +4,7 @@ import {
   isSubagentCommand, isTerminalKillParams, isTerminalResizeParams, isTerminalWriteParams,
 } from "@omp-bot/protocol";
 import type {
-  AcceptedBody, EventBody, FrameKind, RequestBody, ResultBody, RuntimeSleepIfIdleParams, RuntimeSleepIfIdleResult,
+  AcceptedBody, AdvisorReloadRequest, EventBody, FrameKind, RequestBody, ResultBody, RuntimeSleepIfIdleParams, RuntimeSleepIfIdleResult,
   SessionCancelJobParams, SessionCloneBranchParams, SessionInitParams, SessionInspectJobParams, SessionListJobsParams,
   SessionPlanEnterParams, SessionPlanSaveParams, SessionPlanUpdateDraftParams, SessionPromptParams,
   UiRequestBody, UiResponseBody, WorkerCommandName,
@@ -120,9 +120,10 @@ export class WorkerDispatcher {
   }
 
   /** 当连接断开时自动取消全部未决 UI 请求，防止会话永久挂起。 */
-  public cancelAllPendingUi(): void {
-    for (const finish of this.pendingUi.values()) {
+  public cancelAllPendingUi(notify = false): void {
+    for (const [requestId, finish] of this.pendingUi) {
       finish({ cancelled: true });
+      if (notify) this.emitEvent({ type: "ui_cancelled", requestId });
     }
   }
 
@@ -175,7 +176,7 @@ export class WorkerDispatcher {
       command === "ping" ||
       command === "session.get_state" ||
       command === "session.list_models" ||
-      command === "session.invalidate_models" ||
+      command === "session.invalidate_models" || command === "session.reload_advisors" ||
       command === "session.context_preview" ||
       command === "session.get_capabilities" ||
       command === "session.list_jobs" ||
@@ -242,7 +243,7 @@ export class WorkerDispatcher {
         }
         case "session.abort": {
           const abort = this.controller.abort();
-          this.cancelAllPendingUi();
+          this.cancelAllPendingUi(true);
           data = { aborted: await abort };
           break;
         }
@@ -254,6 +255,9 @@ export class WorkerDispatcher {
           break;
         case "session.invalidate_models":
           this.controller.invalidateModels();
+          break;
+        case "session.reload_advisors":
+          data = await this.controller.reloadAdvisors(params as unknown as AdvisorReloadRequest);
           break;
         case "session.context_preview":
           data = this.controller.previewContext(params);

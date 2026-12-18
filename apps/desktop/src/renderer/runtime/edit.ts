@@ -1,6 +1,11 @@
 /** 编辑只持有会话内位置和独立草稿，历史替换必须等内核确认真实写入。 */
-import type { EventBody, SessionStateSnapshot, UserEntryTarget } from '@omp-bot/protocol';
+import type { AdvisorCard, EventBody, SessionStateSnapshot, UserEntryTarget } from '@omp-bot/protocol';
+import type { Desktop } from '../../shared/desktop';
 import type { Chat, MessageEdit, Turn } from '../model';
+import { message } from '../components/ui';
+import { appendAdvisorCard } from './advisors';
+import { inputReceipts, positionedImageOffsets } from './pending-inputs';
+import { historyTurns } from './reduce';
 
 /** 仅未唤醒的冷历史可以没有作业快照；已报告未知时不可假定空闲。 */
 export function canEdit(chat: Chat): boolean {
@@ -13,16 +18,18 @@ export function canEdit(chat: Chat): boolean {
 export function messageEdit(chat: Chat, turnId: string, blockIndex?: number): MessageEdit | undefined {
   const turn = chat.turns?.find(t => t.id === turnId);
   if (!turn) return;
-  if (blockIndex === undefined) {
-    if (!turn.userEntry) return;
-    const inputs = turn.inputs?.find(i => i.entryId === turn.userEntry)?.items;
-    return { turnId, target: turn.userEntry, text: turn.user, ...(inputs?.length && { inputs }) };
+  const block = blockIndex === undefined ? undefined : turn.blocks[blockIndex];
+  const target = blockIndex === undefined ? turn.userEntry : block?.kind === 'user' ? block.userEntry : undefined;
+  if (!target) return;
+  let text = block?.kind === 'user' ? block.text : turn.user;
+  const inputs = inputReceipts(turn.inputs, target);
+  let imageOffsets = positionedImageOffsets(inputs);
+  if (imageOffsets && text.includes('\r')) {
+    imageOffsets = imageOffsets.map(offset => text.slice(0, offset).replace(/\r\n?/gu, '\n').length);
+    text = text.replace(/\r\n?/gu, '\n');
   }
-  const block = turn.blocks[blockIndex];
-  if (block?.kind === 'user' && block.userEntry) {
-    const inputs = turn.inputs?.find(i => i.entryId === block.userEntry)?.items;
-    return { turnId, blockIndex, target: block.userEntry, text: block.text, ...(inputs?.length && { inputs }) };
-  }
+  return { turnId, ...(blockIndex !== undefined && { blockIndex }), target, text,
+    ...(inputs?.length && { inputs, thumbnails: turn.inputThumbnails }), ...(imageOffsets && { imageOffsets }) };
 }
 
 /** 旧式平铺日志没有桌面结算分组，每条用户消息单独成轮。只接受同一快照的迁移结果。 */
@@ -46,11 +53,13 @@ export function commitEdit(chat: Chat, next: Turn, event: EventBody): Partial<Ch
   const index = source.findIndex(t => t.id === turnId);
   const turns = source.slice(0, index);
   if (blockIndex !== undefined) {
-    const { id, userEntry, user, started, anchorId, blocks, inputs } = source[index];
-    const keptInputs = inputs?.filter(item => item.entryId === userEntry);
+    const { id, userEntry, user, started, anchorId, blocks, inputs, inputThumbnails } = source[index];
+    const keptBlocks = blocks.slice(0, blockIndex);
+    const keptInputs = inputs?.filter(item => item.entryId === userEntry ||
+      keptBlocks.some(block => block.kind === 'user' && block.userEntry === item.entryId));
     turns.push({ id, userEntry, user, started, ended: started, anchorId, replayed: true,
-      ...(keptInputs?.length && { inputs: keptInputs }),
-      settlementId: event.partialSettlementId, blocks: blocks.slice(0, blockIndex) });
+      ...(keptInputs?.length && { inputs: keptInputs, ...(inputThumbnails && { inputThumbnails }) }),
+      settlementId: event.partialSettlementId, blocks: keptBlocks });
   }
   turns.push({ ...next, userEntry: event.userEntryId });
   return { turns, updated: next.started, editing: undefined };
@@ -66,6 +75,7 @@ export function reconcilePath(chat: Chat, turns: Turn[]): Partial<Chat> {
     const old = typeof turn.userEntry === 'string' && prior.get(turn.userEntry);
     if (old) {
       turn.id = old.id;
+      if (old.inputThumbnails) turn.inputThumbnails = old.inputThumbnails;
       if (old.settlementId === turn.settlementId) {
         turn.vote = old.vote;
         turn.answerVotes = old.answerVotes;
@@ -79,4 +89,34 @@ export function reconcilePath(chat: Chat, turns: Turn[]): Partial<Chat> {
     }
   }
   return { turns, editing };
+}
+
+/** 回读期间仍收到的原生意见，以同一分支的记录标识无损补到较早的冷快照。 */
+export function createPathReload(cold: Desktop['cold'], find: (id: string) => Chat,
+  change: (id: string, patch: Partial<Chat>) => void, owner: (id: string) => unknown) {
+  const inFlight = new Map<string, AdvisorCard[]>();
+  async function load(id: string) {
+    const { path, tab } = find(id), arrivals: AdvisorCard[] = [], captured = owner(id);
+    inFlight.set(id, arrivals);
+    try {
+      const entries = await cold.readTranscript(path!);
+      const chat = find(id);
+      if (!chat || chat.path !== path || chat.tab?.runtimeEpoch !== tab?.runtimeEpoch || owner(id) !== captured) return;
+      let turns = historyTurns(entries);
+      for (const card of arrivals) turns = appendAdvisorCard(turns, card) ?? turns;
+      change(id, reconcilePath(chat, turns));
+    } finally { if (inFlight.get(id) === arrivals) inFlight.delete(id); }
+  }
+  return {
+    arrived(id: string, card: AdvisorCard) { inFlight.get(id)?.push(card); },
+    load,
+    async settle(id: string, run: unknown) {
+      try { await load(id); }
+      catch {
+        if (owner(id) !== run) return;
+        change(id, { blocked: 'unknown' });
+        message.error('无法核对会话记录，请检查本地历史');
+      }
+    },
+  };
 }

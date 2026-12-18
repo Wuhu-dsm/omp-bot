@@ -1,5 +1,6 @@
 /** 窗口级导航与草稿。冷态只访问索引，首次投递才交给运行时创建会话。 */
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import { isInputOffset } from '@omp-bot/protocol';
 import { DEFAULT_BACKGROUND_THEME, type Desktop } from '../shared/desktop';
 import { message } from './components/ui';
 import { noProject, type Chat, type Draft, type ModelSummary, type Preferences, type Project, type Workbench } from './model';
@@ -244,7 +245,7 @@ export async function boot(client: Desktop) {
             }
             if (chat.tab) {
               await client.host.closeTab(id);
-              change(id, { tab: undefined, jobs: undefined });
+              change(id, { tab: undefined, jobs: undefined, advisors: undefined });
             }
             if (action === 'delete' && path) await client.cold.deleteSession(path);
           } catch (err) {
@@ -324,14 +325,16 @@ export async function boot(client: Desktop) {
         if (!editing) return void message.error('无法定位原消息，请重新打开会话核对');
         change(chat.id, { editing });
       },
-      changeEdit(text) {
-        const chat = find();
-        if (chat?.editing && !chat.running) change(chat.id, { editing: { ...chat.editing, text } });
+      changeEdit(text, imageOffsets) {
+        const chat = find(), editing = chat?.editing;
+        if (!editing || chat.running || imageOffsets?.length !== editing.imageOffsets?.length ||
+            imageOffsets?.some((offset, index) => !isInputOffset(text, offset) || offset < (imageOffsets[index - 1] ?? 0))) return;
+        change(chat.id, { editing: { ...editing, text, imageOffsets } });
       },
       cancelEdit() { const chat = find(); if (chat?.editing && !chat.running) change(chat.id, { editing: undefined }); },
       sendEdit() {
         const chat = find();
-        if (!chat?.editing?.text.trim() || !canEdit(chat)) return;
+        if (!chat?.editing || (!chat.editing.text.trim() && !chat.editing.imageOffsets?.length) || !canEdit(chat)) return;
         if (chat.editing.text.trimStart().startsWith('/')) return void message.info('请从主输入框执行快捷操作');
         const { draft, editing } = chat, effective = effectivePlanDraft(get().models, draft, chat.plan);
         if (!effective.model) return void message.error('请先选择可用模型');

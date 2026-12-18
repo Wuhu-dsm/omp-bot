@@ -1,5 +1,5 @@
 diff --git a/dist/types/sdk.d.ts b/dist/types/sdk.d.ts
-index 8d996bca1f918931fd62399bafceff8f2900fd4e..53b93f108aecd03e86177dcc579a59403f54452c 100644
+index 8d996bca1f918931fd62399bafceff8f2900fd4e..8090ab78ff33762487eccc17d56ea8b8c74150b4 100644
 --- a/dist/types/sdk.d.ts
 +++ b/dist/types/sdk.d.ts
 @@ -408,6 +408,8 @@ export interface CreateAgentSessionOptions {
@@ -11,6 +11,82 @@ index 8d996bca1f918931fd62399bafceff8f2900fd4e..53b93f108aecd03e86177dcc579a5940
      /**
       * Permit only caller-supplied SDK custom tools inside a restricted session.
       * They must still be named in {@link toolNames}; discovered extensions, MCP,
+@@ -514,6 +516,11 @@ export interface CreateAgentSessionOptions {
+     settingsManager?: Settings | Promise<Settings>;
+     /** Whether UI is available (enables interactive tools like ask). Default: false */
+     hasUI?: boolean;
++    /** Host-limited advisory tool catalog and isolated, per-call approval UI. */
++    advisorToolPolicy?: {
++        names: readonly string[];
++        approve(advisorName: string, toolName: string): NonNullable<ExtensionUIContext["approve"]>;
++    };
+     /**
+      * When a resumed session's saved models cannot be restored even after
+      * discovery, allow continuing with a warning on another model: the settings
+diff --git a/dist/types/session/agent-session-events.d.ts b/dist/types/session/agent-session-events.d.ts
+index 35ce4ee1dd27ff253d2c2e88911027eb09d22d60..bc9cd54c461663ebb8580ebd306bcd5eeba6787a 100644
+--- a/dist/types/session/agent-session-events.d.ts
++++ b/dist/types/session/agent-session-events.d.ts
+@@ -21,7 +21,7 @@ import type { CacheWarmingRefreshEnd, CacheWarmingRefreshStart } from "./cache-w
+  * dispose) abandons an open run without either. The RPC, JSON print and collab wires and
+  * the extension `agent_end` keep their per-loop `agent_end` shape (see `loop-end-wire.ts`).
+  */
+-export type AgentSessionEvent = AgentEvent | {
++export type AgentSessionEvent = (AgentEvent & { advisorContinuation?: true }) | {
+     type: "agent_pause";
+     /** Messages of the model loop that stopped, as its `agent_end` would carry them. */
+     messages: AgentMessage[];
+@@ -96,6 +96,11 @@ export type AgentSessionEvent = AgentEvent | {
+     type: "config_warnings_changed";
+ } | {
+     type: "advisor_cost_changed";
++} | {
++    type: "advisor_review_changed";
++} | {
++    type: "advisor_message_persisted";
++    entryId: string;
+ } | {
+     type: "advisor_yielded";
+ } | {
+diff --git a/dist/types/session/agent-session.d.ts b/dist/types/session/agent-session.d.ts
+index 827804eb29295a0267eeb78d064fc1d2cce14d0a..6df6cfc2b0db6b3f201a71919d91414a5d693b1e 100644
+--- a/dist/types/session/agent-session.d.ts
++++ b/dist/types/session/agent-session.d.ts
+@@ -1526,6 +1526,8 @@ export declare class AgentSession implements SettingsScope, AgentViewSession {
+     abort(options?: {
+         goalReason?: "interrupted" | "internal";
+         reason?: string;
++        /** Cancel scheduled and executing advisor work as part of this explicit stop. */
++        cancelAdvisorReviews?: boolean;
+         /** Force queued user follow-ups into the continuation after a user interrupt. */
+         deliverQueuedMessages?: boolean;
+         /**
+diff --git a/dist/types/session/client-bridge.d.ts b/dist/types/session/client-bridge.d.ts
+index f044e6d3a59dc3e9328467d795cc7a2f0e2a7574..5650438ef87f71dbadc9cd48965714a4b6c76123 100644
+--- a/dist/types/session/client-bridge.d.ts
++++ b/dist/types/session/client-bridge.d.ts
+@@ -74,6 +74,8 @@ export interface ClientBridge {
+     readonly capabilities: ClientBridgeCapabilities;
+     /** ACP v1 clients cannot show server-initiated turns as busy after prompt response. */
+     readonly deferAgentInitiatedTurns?: boolean;
++    /** The client can surface an idle advisor wake without admitting other autonomous work. */
++    readonly allowIdleAdvisorContinuation?: boolean;
+     /** Whether this tool call start was delivered to the ACP client in the current turn. */
+     isToolCallPublished?(toolCallId: string, toolName: string, customWireName?: string, emittedName?: string): boolean | Promise<boolean>;
+     /** Finish a permission-only tool call without exposing tool output. */
+diff --git a/dist/types/session/session-advisors.d.ts b/dist/types/session/session-advisors.d.ts
+index f7828a70ccf974bf2ce9fbbe4b896f6e1df6a51a..b60e84f049c5ad558645d29518e4c4aa7e80d65d 100644
+--- a/dist/types/session/session-advisors.d.ts
++++ b/dist/types/session/session-advisors.d.ts
+@@ -240,6 +240,8 @@ export interface AdvisorStatusOverviewEntry {
+     yielded: boolean;
+     backlog: number;
+     isPaused: boolean;
++    model?: string;
++    reviewing: boolean;
+ }
+ /** Owns advisor runtimes, delivery policy, context maintenance, and status reporting. */
+ export declare class SessionAdvisors {
 diff --git a/dist/types/task/host-policy.d.ts b/dist/types/task/host-policy.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..a14a5f15734b06aa4ed8ab81506cbbf5f06490f0
@@ -66,6 +142,56 @@ index 72435f7fa12633471c63ebcdb8edd918a134ec1c..ae1e4f3ed6a4480fe95a22b9350a8ad8
  		"./exec/*": {
  			"types": "./dist/types/exec/*.d.ts",
  			"import": "./src/exec/*.ts"
+diff --git a/src/atoms/session-refs.ts b/src/atoms/session-refs.ts
+index 771b53ae72156efd63f8c006c87922033c21455e..7f21d05d8d7586a8569b815982f67ba101b7a615 100644
+--- a/src/atoms/session-refs.ts
++++ b/src/atoms/session-refs.ts
+@@ -81,14 +81,14 @@ export class SessionAtomRefs {
+ 		this.#nextAudio = 0;
+ 		this.#nextAttachment = 0;
+ 		for (const entry of entries) {
+-			if (entry.type !== "message") continue;
+-			this.#observeMessage(entry.message);
++			if (entry.type === "message") this.#observeMessage(entry.message);
++			else if (entry.type === "custom_message") this.#observeMessage(entry);
+ 		}
+ 	}
+ 
+ 	/** Observe a queued or appended message so live counters stay ahead of pending messages. */
+-	#observeMessage(message: AgentMessage): void {
+-		if (message.role === "custom") {
++	#observeMessage(message: AgentMessage | Extract<SessionEntry, { type: "custom_message" }>): void {
++		if (!("role" in message) || message.role === "custom") {
+ 			if (
+ 				(message.customType === IMAGE_ATTACHMENT_TYPE ||
+ 					message.customType === VIDEO_ATTACHMENT_TYPE ||
+@@ -113,7 +113,7 @@ export class SessionAtomRefs {
+ 				return;
+ 			}
+ 		}
+-		if (message.role === "user" && message.richText) {
++		if ("role" in message && message.role === "user" && message.richText) {
+ 			this.#observeRichText(message.richText);
+ 		}
+ 	}
+@@ -317,7 +317,7 @@ export function buildWireReferenceResolver(
+ 		const isUser = message.role === "user";
+ 		const isUserSkill =
+ 			message.role === "custom" && message.customType === SKILL_PROMPT_TYPE && message.attribution === "user";
+-		if (!isUser && !isUserSkill) {
++		if (!isUser && !isUserSkill && !(message.role === "developer" && message.synthetic && pendingNotices.length)) {
+ 			if (message.role === "assistant") pendingNotices = [];
+ 			continue;
+ 		}
+@@ -329,7 +329,7 @@ export function buildWireReferenceResolver(
+ 		const rich = readAuthoredRichText(message);
+ 		if (rich) {
+ 			indexRichText(rich, images, notices);
+-		} else {
++		} else if (message.role !== "developer") {
+ 			const text = readMessageText(message.content);
+ 			if (text) indexRichText(legacyTextToRichText(text, { imageCount: images.length }), images, notices);
+ 		}
 diff --git a/src/daemon/client.ts b/src/daemon/client.ts
 index 049b19f3200db1360458b02b0dafc8784f4bc29d..0ba69ec682d6a94a3da812937a1c5f5b5ca8af71 100644
 --- a/src/daemon/client.ts
@@ -282,7 +408,7 @@ index 64ad86d39809b261ad32141fe603ab17bade01f5..cbeffed073b0d94bf36ddabee8685ccf
  				id,
  				label: sanitizeText(label),
 diff --git a/src/extensibility/extensions/wrapper.ts b/src/extensibility/extensions/wrapper.ts
-index ea9ef7c0fafb617db081eadd92bdb4ec995c3e11..c4e2703ce881066dfd7a2b92a3478b4ca46a984c 100644
+index ea9ef7c0fafb617db081eadd92bdb4ec995c3e11..475f35df72ccf9aa61fb16789ac95cf46c3592ee 100644
 --- a/src/extensibility/extensions/wrapper.ts
 +++ b/src/extensibility/extensions/wrapper.ts
 @@ -27,6 +27,7 @@ import {
@@ -293,15 +419,195 @@ index ea9ef7c0fafb617db081eadd92bdb4ec995c3e11..c4e2703ce881066dfd7a2b92a3478b4c
  import { withToolApprovalScope } from "../../tools/approval-scope";
  import { defaultLoadModeForToolName } from "../../tools/essential-tools";
  import { withFileMutationSession } from "../../tools/file-write-fallback";
-@@ -349,7 +350,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+@@ -243,6 +244,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		private tool: AgentTool<TParameters, TDetails>,
+ 		private runner: ExtensionRunner,
+ 		agent?: ExtensionAgentIdentity,
++		private scopedApproval?: { ui: ApprovalUI; readOnly(): boolean },
+ 	) {
+ 		this.#agent = agent;
+ 		applyToolProxy(tool, this);
+@@ -332,12 +334,13 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		// the loop never saw — tool commands run inside bash and direct
+ 		// (non-loop) execution such as Cursor exec handlers.
+ 		const inheritedLoopDispatch = (context as LoopAwareToolContext | undefined)?.[LOOP_DISPATCH_CONTEXT] === true;
++		const scoped = this.scopedApproval;
+ 		const loopDispatchedToolCall =
+-			(this.runner.consumeLoopToolCall?.(toolCallId, this.tool.name) ?? false) || inheritedLoopDispatch;
++			!scoped && ((this.runner.consumeLoopToolCall?.(toolCallId, this.tool.name) ?? false) || inheritedLoopDispatch);
+ 		if (loopDispatchedToolCall && context && !inheritedLoopDispatch) {
+ 			(context as LoopAwareToolContext)[LOOP_DISPATCH_CONTEXT] = true;
+ 		}
+-		const loopEmittedToolCall = this.runner.consumeToolCallEmitted(toolCallId, this.tool.name);
++		const loopEmittedToolCall = !scoped && this.runner.consumeToolCallEmitted(toolCallId, this.tool.name);
+ 		// Resolve approval settings up front. A `deny` on the original input short-circuits before the
+ 		// runner is touched — an already-denied tool never emits `tool_call` — while the full gate below
+ 		// re-resolves against the (possibly revised) input so a handler cannot rewrite into a denied or
+@@ -346,10 +349,11 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		const { approvalMode, userPolicies } = resolveApprovalFromContext(
+ 			context ?? (approvalSettings ? { settings: approvalSettings } : undefined),
+ 		);
++		const mode = scoped ? "always-ask" : approvalMode;
  		// `always-ask-cached` grants for this conversation, shared by the pre-check, the full gate,
  		// and the record after an approval.
  		const approvalGrants =
 -			approvalMode === "always-ask-cached"
-+			approvalMode === "always-ask-cached" && !(approvalSettings && subagentHostSettings.has(approvalSettings))
++			mode === "always-ask-cached" && !(approvalSettings && subagentHostSettings.has(approvalSettings))
  				? getApprovalGrants(approvalSettings?.getAgentDir(), this.runner.sessionId)
  				: undefined;
  		const restrictions = approvalRestrictions(approvalSettings, this.runner.cwd);
+@@ -361,7 +365,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		const preResolved = resolveApproval(
+ 			this.tool,
+ 			approvalArgs(originalPrivateParams, context),
+-			approvalMode,
++			mode,
+ 			userPolicies,
+ 			originalPrivateParams === params ? approvalGrants : undefined,
+ 			restrictions,
+@@ -383,7 +387,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		let effectiveParams = params;
+ 		let replacementInputProvided = false;
+ 		const cancelPreflight = (): void => {
+-			if (!loopDispatchedToolCall) this.runner.cancelToolCallPreflight?.(toolCallId);
++			if (!scoped && !loopDispatchedToolCall) this.runner.cancelToolCallPreflight?.(toolCallId);
+ 		};
+ 		const emitsLocalToolCall = !loopEmittedToolCall && this.runner.hasHandlers("tool_call");
+ 		if (emitsLocalToolCall) {
+@@ -427,7 +431,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 				throw new Error(`Extension failed, blocking execution: ${String(err)}`);
+ 			}
+ 		}
+-		if (!loopDispatchedToolCall) {
++		if (!scoped && !loopDispatchedToolCall) {
+ 			const preflight = await this.runner.runToolCallPreflightBefore?.(
+ 				toolCallId,
+ 				this.tool,
+@@ -457,7 +461,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		// consume or create a cached grant, or reuse approval of different ACP input.
+ 		const privateApproval = privateParams !== effectiveParams || observableArgs !== displayedArgs;
+ 		const acpBypass =
+-			!privateApproval &&
++			!scoped && !privateApproval &&
+ 			context !== undefined &&
+ 			Object.hasOwn(context, "acpApprovedArgs") &&
+ 			Bun.deepEquals(effectiveParams, context.acpApprovedArgs);
+@@ -466,7 +470,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		const resolved = resolveApproval(
+ 			this.tool,
+ 			resolvedArgs,
+-			approvalMode,
++			mode,
+ 			userPolicies,
+ 			privateApproval ? undefined : approvalGrants,
+ 			restrictions,
+@@ -478,6 +482,10 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 			throw denyError(resolved, this.tool.name);
+ 		}
+ 		const pendingSafetyChecks = computerSafetyChecks(context);
++		const requiresScopedConsent = scoped !== undefined && resolved.tier !== "read";
++		if (requiresScopedConsent && scoped.readOnly()) {
++			throw new Error("审阅顾问不能在计划模式下修改文件");
++		}
+ 		// Only a prompt `always-ask-cached` itself raised can be remembered by target; provider safety
+ 		// checks are per-call, so they never offer a grant of any kind.
+ 		const grantable =
+@@ -490,12 +498,12 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 		// A prompt the approval mode raised can be approved for the rest of the session — unless the call
+ 		// can be remembered by target instead, which keeps the grant to what it touches.
+ 		const sessionScope =
+-			!privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
++			!scoped && !privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
+ 				? sessionApprovalScope(resolved, toolName)
+ 				: undefined;
+ 		const sessionApproved = sessionScope !== undefined && this.runner.hasSessionApproval(sessionScope.key);
+ 		const approvalCheck = {
+-			required: pendingSafetyChecks.length > 0 || (resolved.policy === "prompt" && !acpBypass && !sessionApproved),
++			required: requiresScopedConsent || pendingSafetyChecks.length > 0 || (resolved.policy === "prompt" && !acpBypass && !sessionApproved),
+ 			reason:
+ 				resolved.reason === undefined ? undefined : (secrets?.sanitizeText(resolved.reason) ?? resolved.reason),
+ 		};
+@@ -547,7 +555,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 			}
+ 			const scheduledCall = context?.toolCall?.toolCalls[context.toolCall.index];
+ 			if (
+-				scheduledCall?.id === toolCallId &&
++				!scoped && scheduledCall?.id === toolCallId &&
+ 				(scheduledCall.name === this.tool.name || scheduledCall.name === this.tool.customWireName)
+ 			) {
+ 				await untilAborted(signal, () => this.runner.waitForToolApprovalPreview(toolCallId));
+@@ -557,15 +565,16 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 			// Cached grants (folder and persistent choices), restricted folders and provider safety checks have
+ 			// no ACP permission options; they keep the session UI path.
+ 			const acpApprovals =
+-				approvalMode !== "always-ask-cached" && resolved.source !== "restriction" && !safetyChecks
++				!scoped && mode !== "always-ask-cached" && resolved.source !== "restriction" && !safetyChecks
+ 					? this.runner.acpToolApprovals
+ 					: undefined;
+-			const hasUI = this.runner.hasUI() || acpApprovals !== undefined;
++			const hasUI = scoped !== undefined || this.runner.hasUI() || acpApprovals !== undefined;
+ 			// The broker reports the approval to handlers and the journal and settles it; this applies the answer.
+ 			// Named secrets never reach the prompt, an extension or the journal: the prompt renders the observable
+ 			// arguments and is redacted, `approvalCheck.reason` already is, and so is any resolution reason.
+ 			let outcome: ApprovalOutcome;
+ 			let releaseApprovalWait: (() => void) | undefined;
++			const approvalId = crypto.randomUUID();
+ 			try {
+ 				const askBroker = (ui: ApprovalUI | undefined, brokerSignal: AbortSignal | undefined) =>
+ 					this.runner.approvalBroker.request(
+@@ -586,18 +595,18 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 						{
+ 							subject: {
+ 								sessionId: context?.sessionManager?.getSessionId() ?? "",
+-								approvalId: crypto.randomUUID(),
++								approvalId,
+ 								toolName: this.tool.name,
+-								toolCallId,
++								toolCallId: scoped ? `advisor:${approvalId}` : toolCallId,
+ 								...(context?.parentToolCallId !== undefined && { parentToolCallId: context.parentToolCallId }),
+ 								...(approvalCheck.reason ? { reason: approvalCheck.reason } : {}),
+-								approvalMode,
++								approvalMode: mode,
+ 								safetyChecks,
+ 							},
+-							answerable: extensionAnswerable(resolved, { hasUI, safetyChecks }),
++							answerable: !scoped && extensionAnswerable(resolved, { hasUI, safetyChecks }),
+ 							...(brokerSignal ? { signal: brokerSignal } : {}),
+ 							...(secrets && { sanitizeText: secrets.sanitizeText }),
+-							onDialog: () => {
++							onDialog: scoped ? undefined : () => {
+ 								context?.onApprovalPrompt?.();
+ 								releaseApprovalWait = context?.awaitingApproval?.();
+ 							},
+@@ -620,7 +629,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 							},
+ 							askBroker,
+ 						)
+-					: await askBroker(hasUI ? this.runner.getUIContext() : undefined, signal);
++					: await askBroker(scoped?.ui ?? (hasUI ? this.runner.getUIContext() : undefined), signal);
+ 			} catch (err) {
+ 				cancelPreflight();
+ 				throw err;
+@@ -671,6 +680,10 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 			}
+ 		}
+ 
++		if (requiresScopedConsent && scoped.readOnly()) {
++			throw new Error("审阅顾问不能在计划模式下修改文件");
++		}
++
+ 		// Execute the actual tool
+ 		let result: AgentToolResult<TDetails, TParameters>;
+ 		let executionError: Error | undefined;
+@@ -695,7 +708,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
+ 			};
+ 		}
+ 		if (secrets) result = secrets.transformResult(result, toolName) as typeof result;
+-		if (!loopDispatchedToolCall) {
++		if (!scoped && !loopDispatchedToolCall) {
+ 			const postflight = await this.runner.runToolCallPreflightAfter?.(toolCallId, result, context);
+ 			if (postflight) result = postflight as AgentToolResult<TDetails, TParameters>;
+ 			if (secrets) result = secrets.transformResult(result, toolName) as typeof result;
 diff --git a/src/launch/services.ts b/src/launch/services.ts
 index e39fb87a162f9c4d057ec7c9a67f85288a50789a..551bf680e2abe3b15623f5b3cdaf60d2c3d5e145 100644
 --- a/src/launch/services.ts
@@ -367,7 +673,7 @@ index a0c1d561254700f736ae9238aa69262c7d8906df..667026a29c8b1eef0c7422b1e6250f9b
 -{% if externalHost %}Need a shell child's result before your final answer? `wait` now; it will not keep the run open.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 +{% if externalHost %}Check the shell receipt: results auto-deliver for jobs that keep the run open. For observe-only children (including jobs without a finite timeout), `wait` before your final answer if you need the result.{% else %}Results and messages auto-deliver; quick unattended successes stay in `proc://`.{% endif %}
 diff --git a/src/sdk.ts b/src/sdk.ts
-index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d9296ce0de6 100644
+index bf1c37c533f0e5691010c7676e936ebad57c6ea5..d7bc6a6a4f6435d4e5866d7fa2e663bec7f0a487 100644
 --- a/src/sdk.ts
 +++ b/src/sdk.ts
 @@ -1050,6 +1050,10 @@ export interface CreateAgentSessionOptions {
@@ -381,7 +687,19 @@ index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d92
  	/**
  	 * Permit only caller-supplied SDK custom tools inside a restricted session.
  	 * They must still be named in {@link toolNames}; discovered extensions, MCP,
-@@ -2460,6 +2464,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -1161,6 +1165,11 @@ export interface CreateAgentSessionOptions {
+ 
+ 	/** Whether UI is available (enables interactive tools like ask). Default: false */
+ 	hasUI?: boolean;
++	/** Host-limited advisory tool catalog and isolated, per-call approval UI. */
++	advisorToolPolicy?: {
++		names: readonly string[];
++		approve(advisorName: string, toolName: string): NonNullable<ExtensionUIContext["approve"]>;
++	};
+ 	/**
+ 	 * When a resumed session's saved models cannot be restored even after
+ 	 * discovery, allow continuing with a warning on another model: the settings
+@@ -2460,6 +2469,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			TaskTool.discoverAgents({
  				cwd: options.sessionManager?.getCwd() ?? cwd,
  				effectiveExtensionRoots: buildSessionExtensionRoots,
@@ -390,7 +708,7 @@ index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d92
  			}),
  		);
  		taskAgents.catch(() => {});
-@@ -3035,6 +3041,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3035,6 +3046,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				return session?.getFindHintVisible();
  			},
  			restrictToolNames,
@@ -398,7 +716,7 @@ index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d92
  			allowRestrictedExtensionTools,
  			get hasEditTool() {
  				if (options.hasEditTool !== undefined) return options.hasEditTool;
-@@ -3233,33 +3240,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3233,33 +3245,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// oxlint-disable-next-line prefer-const -- captured by getEvalPreludes before assignment
  		let mcpNamespaces: MCPEvalNamespaceCatalog | undefined;
  		let initialEvalBoundToolNames: readonly string[] = [];
@@ -440,7 +758,7 @@ index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d92
  				dsmPrelude ??= createDsmPrelude(toolSession);
  				builtins.push(dsmPrelude);
  			}
-@@ -4493,7 +4501,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4493,7 +4506,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		for (const [name, tool] of toolRegistry) {
  			nativeToolsByName.set(name, tool);
  		}
@@ -449,7 +767,7 @@ index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d92
  			const goalTool = await logger.time("createTools:goal:session", HIDDEN_TOOLS.goal, toolSession);
  			if (goalTool) {
  				const wrapped = wrapToolWithMetaNotice(goalTool);
-@@ -4596,7 +4604,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4596,7 +4609,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		let goalRegistration: Promise<boolean> | undefined;
  		const ensureGoalRegistered = (): Promise<boolean> => {
  			if (toolRegistry.has("goal")) return Promise.resolve(true);
@@ -458,6 +776,442 @@ index bf1c37c533f0e5691010c7676e936ebad57c6ea5..b281a28e815f55810961e546a5125d92
  			goalRegistration ??= (async () => {
  				const goalTool = await logger.time("createTools:goal:session", HIDDEN_TOOLS.goal, toolSession);
  				if (!goalTool || toolRegistry.has("goal")) return toolRegistry.has("goal");
+@@ -5969,8 +5982,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 		});
+ 		// Advisor rosters build synchronously; `task` is the one built-in that
+ 		// discovers asynchronously, so resolve its agents once up front.
+-		const advisorTaskAgents = await TaskTool.discoverAgents(createAdvisorToolSession());
+-		const advisorBuiltinNames = Object.keys(BUILTIN_TOOLS) as Array<keyof typeof BUILTIN_TOOLS>;
++		const advisorPolicy = options.advisorToolPolicy;
++		const advisorBuiltinNames = (Object.keys(BUILTIN_TOOLS) as Array<keyof typeof BUILTIN_TOOLS>)
++			.filter(name => !advisorPolicy || advisorPolicy.names.includes(name));
++		const advisorTaskAgents = advisorBuiltinNames.includes("task") ? await TaskTool.discoverAgents(createAdvisorToolSession()) : [];
+ 		const buildAdvisorTool = (name: keyof typeof BUILTIN_TOOLS, advisorSession: ToolSession): Tool | null => {
+ 			if (name === "task") return TaskTool.withAgents(advisorSession, advisorTaskAgents);
+ 			const tool = BUILTIN_TOOLS[name](advisorSession);
+@@ -5986,7 +6001,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 				}
+ 				return advisorAvailableToolNames;
+ 			},
+-			create: granted => {
++			create: (granted, advisorName) => {
++				const readOnly = () => session?.getPlanModeState()?.enabled === true;
+ 				const {
+ 					createBridgeEditTool,
+ 					createBridgeGrepFactory,
+@@ -6019,17 +6035,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 					// bridge both run these instances directly, so a raw one would execute a
+ 					// `bash`/`write` the user configured as `ask` or `deny`. Meta-notice
+ 					// first, matching the registry's wrap order.
+-					tools.push(new ExtensionToolWrapper(wrapToolWithMetaNotice(tool), extensionRunner, advisorAgent));
++					const scopedApproval = advisorPolicy && { readOnly,
++						ui: { approve: advisorPolicy.approve(advisorName, tool.name), select: async () => undefined } };
++					tools.push(new ExtensionToolWrapper(wrapToolWithMetaNotice(tool), extensionRunner, advisorAgent, scopedApproval));
+ 				}
+ 				return {
+ 					tools,
+ 					// Same per-call `grep` seam the primary bridge gets, built against the
+ 					// advisor's own tool session so a `pi_grep` frame's context width and
+ 					// match cap are honored there too.
+-					createGrepTool: createBridgeGrepFactory(advisorSession, extensionRunner, advisorAgent),
++					...(advisorPolicy && { scopedApproval: true as const }),
++					createGrepTool: advisorPolicy ? undefined : createBridgeGrepFactory(advisorSession, extensionRunner, advisorAgent),
+ 					// Same `replace`-mode requirement as the primary bridge; the advisor
+ 					// path gates it on the advisor's own `edit` grant.
+-					createEditTool: () => createBridgeEditTool(advisorSession, extensionRunner, advisorAgent),
++					createEditTool: advisorPolicy ? undefined : () => createBridgeEditTool(advisorSession, extensionRunner, advisorAgent),
+ 					resetState: () => {
+ 						// Closed first, like the primary's at /new: dropped, the store would keep its
+ 						// native snapshots, and what a call still in flight records into it, until a
+diff --git a/src/session/agent-session-events.ts b/src/session/agent-session-events.ts
+index 7cc56c1a90990d673bd2f6100958cd5ff748a455..7ca33e7b51cade3e8d845ba3424fd2e3950b341b 100644
+--- a/src/session/agent-session-events.ts
++++ b/src/session/agent-session-events.ts
+@@ -23,7 +23,7 @@ import type { CacheWarmingRefreshEnd, CacheWarmingRefreshStart } from "./cache-w
+  * the extension `agent_end` keep their per-loop `agent_end` shape (see `loop-end-wire.ts`).
+  */
+ export type AgentSessionEvent =
+-	| AgentEvent
++	| (AgentEvent & { advisorContinuation?: true })
+ 	| {
+ 			type: "agent_pause";
+ 			/** Messages of the model loop that stopped, as its `agent_end` would carry them. */
+@@ -96,6 +96,8 @@ export type AgentSessionEvent =
+ 	| { type: "model_changed" }
+ 	| { type: "config_warnings_changed" }
+ 	| { type: "advisor_cost_changed" }
++	| { type: "advisor_review_changed" }
++	| { type: "advisor_message_persisted"; entryId: string }
+ 	| { type: "advisor_yielded" }
+ 	// The primary loop is parked at a turn boundary until the listed advisors
+ 	// catch up on their review (`advisor.syncBacklog`); the matching end follows
+diff --git a/src/session/agent-session.ts b/src/session/agent-session.ts
+index e9c31178821ecd48895453248d0274d032f92d16..4ae63de247c322c8a005a3bf0eee19b92bae2b8e 100644
+--- a/src/session/agent-session.ts
++++ b/src/session/agent-session.ts
+@@ -815,6 +815,8 @@ const AGENT_START_POLICY_MAX_ATTEMPTS = 3;
+ export const MCP_DISCOVERY_TURN_WAIT_MS = 1500;
+ /** Marks work running inside the deferred extension load so it never waits on itself. */
+ const deferredExtensionLoadScope = new AsyncLocalStorage<true>();
++/** Only an actual agent_start inside this dispatch is an advisor continuation. */
++const advisorContinuationScope = new AsyncLocalStorage<{ session: AgentSession; queued: boolean; started: boolean }>();
+ /**
+  * One session transition in its session's tree of transitions. Transitions it starts itself queue
+  * on its `childTail`; it hands its parent's queue on once it and every one in `nested` settled.
+@@ -1338,6 +1340,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	 * command.
+ 	 */
+ 	readonly #queuedMessageRawText = new WeakMap<AgentMessage, string>();
++	readonly #queuedSyntheticMedia = new WeakSet<AgentMessage>();
+ 
+ 	// Event subscription state
+ 	#unsubscribeAgent?: () => void;
+@@ -2055,7 +2058,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		// so they neither auto-resume the run the user stopped (a non-empty steer queue
+ 		// otherwise bypasses the latch in #canAutoContinueForFollowUp) nor linger to
+ 		// flush at the next prompt. Real user steers/follow-ups are left untouched.
+-		if (this.#advisors.autoResumeSuppressed && !this.isStreaming) {
++		if ((this.#advisors.autoResumeSuppressed || this.#planModeState?.enabled) && !this.isStreaming) {
+ 			for (const card of this.#extractQueuedAdvisorCards()) {
+ 				this.#preserveAdvisorCard(card);
+ 			}
+@@ -2703,7 +2706,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		this.#reseedTokenRate();
+ 		this.agent.setQueuedMessageGrouping(
+ 			(previous, next) =>
+-				isHiddenUserCompanion(previous) && (isHiddenUserCompanion(next) || isUserQueuedMessage(next)),
++				isHiddenUserCompanion(previous) && (isHiddenUserCompanion(next) || isUserQueuedMessage(next) || this.#queuedSyntheticMedia.has(next)),
+ 		);
+ 		this.sessionManager = config.sessionManager;
+ 		// Only a recorded approval may turn a draft file into an execution reference.
+@@ -5800,7 +5803,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 				message.customType !== VIBE_MODE_CONTEXT_MESSAGE_TYPE &&
+ 				message.customType !== PLAN_MODE_CONTEXT_MESSAGE_TYPE
+ 			) {
+-				this.sessionManager.appendCustomMessageEntry(
++				const entryId = this.sessionManager.appendCustomMessageEntry(
+ 					message.customType,
+ 					message.content,
+ 					message.display,
+@@ -5813,6 +5816,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 					message.role === "custom" ? message.excludeFromContext : undefined,
+ 					this.#promptPreludes.get(message),
+ 				);
++				if (isAdvisorCard(message) && message.display === true) {
++					this.#emit({ type: "advisor_message_persisted", entryId });
++				}
+ 			}
+ 			if (message.role === "custom" && message.customType === "ttsr-injection") {
+ 				this.#ttsr.markInjectedFromDetails(message.details);
+@@ -6221,7 +6227,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 
+ 		if (event.type !== "agent_end") {
+ 			try {
+-				await this.#emitSessionEvent(event);
++				let advisorContinuation = false;
++				if (event.type === "agent_start") {
++					const origin = advisorContinuationScope.getStore();
++					if (origin?.session === this && !origin.started) {
++						origin.started = true;
++						const delivering = origin.queued ? this.agent.peekDeliveringMessages() : undefined;
++						advisorContinuation = !delivering || (delivering.length > 0 && delivering.every(isAdvisorCard));
++					}
++				}
++				await this.#emitSessionEvent(advisorContinuation ? { ...event, advisorContinuation: true } : event);
+ 			} catch (error) {
+ 				if (event.type === "message_end") {
+ 					try {
+@@ -6947,7 +6962,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			for (;;) {
+ 				try {
+ 					if (!this.agent.state.isStreaming) onStart?.();
+-					await this.agent.continue(signal, request.options);
++					const steering = queuedOnly ? this.agent.peekSteeringQueue() : undefined;
++					const queued = steering?.length === 0 ? this.agent.peekFollowUpQueue() : steering;
++					const resume = () => this.agent.continue(signal, request.options);
++					await (queued?.some(isAdvisorCard) ? advisorContinuationScope.run({ session: this, queued: true, started: false }, resume) : resume());
+ 					return { status: "completed" };
+ 				} catch (error) {
+ 					if (!(error instanceof AgentBusyError)) throw error;
+@@ -11230,7 +11248,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		let richText: readonly RichTextPart[] | undefined = hasRichText ? parts : undefined;
+ 		let imageRefs: number[] | undefined;
+ 		let audioRefs: number[] | undefined;
+-		if (user && !options?.deferMentions && sessionId === this.sessionId) {
++		if ((user || (document && (options?.images?.length || options?.audios?.length))) && !options?.deferMentions && sessionId === this.sessionId) {
+ 			const bound = this.#atomRefs.bindSubmission(richText, options?.images, options?.audios);
+ 			richText = bound.richText;
+ 			imageRefs = bound.imageRefs;
+@@ -11311,7 +11329,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		const expanded = this.#expandKeepingAtoms(
+ 			text,
+ 			typedText,
+-			options?.synthetic ? undefined : options?.richText,
++			options?.richText,
+ 			value => {
+ 				if (!expandPromptTemplates) return value;
+ 				const command = value.startsWith("/") ? expandSlashCommand(value, this.#slashCommands) : value;
+@@ -12699,8 +12717,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		// #queueUserMessage (which clears advisor auto-resume suppression and
+ 		// enqueues as a user-role message) and place the developer message
+ 		// directly on the follow-up queue.
++		const generation = this.#promptGeneration;
++		const expanded = this.#expandKeepingAtoms(text, text, options.richText, expand);
++		const input = expanded.richText && await this.#prepareUserInput(expanded.text, expanded.richText, false, { images });
+ 		const normalizedImages = await this.#normalizeImagesForModel(images);
+-		const content: (TextContent | ImageContent)[] = [{ type: "text", text: expand(text) }];
++		if (input && generation !== this.#promptGeneration) return;
++		const content: UserContentBlock[] = [{ type: "text", text: input?.model ?? expanded.text }];
+ 		if (normalizedImages?.length) {
+ 			content.push(...normalizedImages);
+ 		}
+@@ -12715,8 +12737,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			// user's prompt anchor, matching the live agent_start clear.
+ 			synthetic: true,
+ 		};
++		const notices = input ? this.#createAttachmentSourceNotices(images, submittedAt, input.imageRefs) : undefined;
++		if (notices?.length) this.#queuedSyntheticMedia.add(directive);
++		if (notices) for (const notice of notices) this.agent.followUp(notice);
+ 		this.agent.followUp(directive);
+-		options.onPromptQueued?.([directive]);
++		options.onPromptQueued?.(notices ? [...notices, directive] : [directive]);
+ 		this.#scheduleIdleQueueDrain();
+ 	}
+ 
+@@ -13250,8 +13275,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		// scheduler continuations) do not count: a drain there would be an
+ 		// autonomous run the client can neither see nor cancel. Inside a client
+ 		// bracket the ordinary streaming and user-interrupt gates still apply.
+-		if (this.#clientBridge?.deferAgentInitiatedTurns === true && this.#clientPromptInFlightCount === 0) {
+-			return false;
++		const bridge = this.#clientBridge;
++		if (bridge?.deferAgentInitiatedTurns === true && this.#clientPromptInFlightCount === 0) {
++			if (this.isStreaming || !bridge.allowIdleAdvisorContinuation || this.#advisors.autoResumeSuppressed || this.#planModeState?.enabled) return false;
++			const steering = this.agent.peekSteeringQueue();
++			const queued = steering.length > 0 ? steering : this.agent.peekFollowUpQueue();
++			return queued.length > 0 && queued.every(isAdvisorCard);
+ 		}
+ 		if (this.isStreaming) return false;
+ 		// A deliberate user interrupt holds follow-ups until explicit input resumes the
+@@ -13445,7 +13474,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 				this.#workPoolYieldItems.length === 0
+ 					? this.#startTurnObservation(prepared.length > 1 ? prepared : [message])
+ 					: undefined;
+-			const run = this.agent.prompt(prepared.length > 1 ? prepared : message);
++			const input = prepared.length > 1 ? prepared : message;
++			const run = isAdvisorCard(message)
++				? advisorContinuationScope.run({ session: this, queued: false, started: false }, () => this.agent.prompt(input))
++				: this.agent.prompt(input);
+ 			// No dispatch-live wake here: an agent-initiated turn has no
+ 			// client promptTurn, so steers parked on a dispatching CLIENT
+ 			// prompt must keep parking through it — waking on this claim
+@@ -13615,7 +13647,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	/** Append a custom message to the agent context and persist it as a session entry. */
+ 	#appendCustomMessage<T>(message: CustomMessage<T>): void {
+ 		this.agent.appendMessage(message);
+-		this.sessionManager.appendCustomMessageEntry(
++		const entryId = this.sessionManager.appendCustomMessageEntry(
+ 			message.customType,
+ 			message.content,
+ 			message.display,
+@@ -13626,6 +13658,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			message.timestamp,
+ 			message.excludeFromContext,
+ 		);
++		if (isAdvisorCard(message) && message.display === true) {
++			this.#emit({ type: "advisor_message_persisted", entryId });
++		}
+ 	}
+ 
+ 	async #sendCustomMessage<T = unknown>(
+@@ -13812,7 +13847,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		}
+ 
+ 		if (options?.triggerTurn) {
+-			if (this.#clientBridge?.deferAgentInitiatedTurns) {
++			const bridge = this.#clientBridge;
++			if (options.deliverAs === "steer" && isAdvisorCard(normalizedAppMessage)) {
++				if (this.#planModeState?.enabled || this.#advisors.autoResumeSuppressed || this.#abortInProgress ||
++					(bridge?.deferAgentInitiatedTurns && !bridge.allowIdleAdvisorContinuation)) {
++					this.#preserveAdvisorCard(normalizedAppMessage);
++					return false;
++				}
++			} else if (bridge?.deferAgentInitiatedTurns) {
+ 				this.#queueHiddenNextTurnMessage(normalizedAppMessage, false);
+ 				return false;
+ 			}
+@@ -15018,6 +15060,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	async abort(options?: {
+ 		goalReason?: "interrupted" | "internal";
+ 		reason?: string;
++		/** Cancel scheduled and executing advisor work as part of this explicit stop. */
++		cancelAdvisorReviews?: boolean;
+ 		/** Force queued user follow-ups into the continuation after a user interrupt. */
+ 		deliverQueuedMessages?: boolean;
+ 		/**
+@@ -15031,6 +15075,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	}): Promise<void> {
+ 		while (this.#projectMoveInput) await this.#projectMoveInput.promise;
+ 		const userInterrupt = isInterruptReason(options?.reason);
++		if (userInterrupt && options?.cancelAdvisorReviews && options.reason) {
++			this.#advisors.cancelPendingReviews(options.reason);
++		}
+ 		this.#pendingAbortErrorId = userInterrupt ? AIError.create(AIError.Flag.UserInterrupt) : undefined;
+ 		// Latch only when the interrupt stops something; an idle Esc would otherwise fold
+ 		// every later background completion for the rest of the session. A paused run counts:
+diff --git a/src/session/client-bridge.ts b/src/session/client-bridge.ts
+index a5dc7faf41ff6638cc204cc63a79d5ef4e7c33b5..641b9481fc7be75c18583fc867122cc58ee19d1d 100644
+--- a/src/session/client-bridge.ts
++++ b/src/session/client-bridge.ts
+@@ -74,6 +74,8 @@ export interface ClientBridge {
+ 	readonly capabilities: ClientBridgeCapabilities;
+ 	/** ACP v1 clients cannot show server-initiated turns as busy after prompt response. */
+ 	readonly deferAgentInitiatedTurns?: boolean;
++	/** The client can surface an idle advisor wake without admitting other autonomous work. */
++	readonly allowIdleAdvisorContinuation?: boolean;
+ 	/** Whether this tool call start was delivered to the ACP client in the current turn. */
+ 	isToolCallPublished?(
+ 		toolCallId: string,
+diff --git a/src/session/session-advisors.ts b/src/session/session-advisors.ts
+index f5cce3998c0edde7280e54a70db801f8e64c03ec..196d1e33774a819e5cc291f7800212f752b01cfc 100644
+--- a/src/session/session-advisors.ts
++++ b/src/session/session-advisors.ts
+@@ -453,6 +453,7 @@ export interface AdvisorCatchupOptions {
+ /** One advisor's tools, bound to a tool session no other advisor shares. */
+ export interface AdvisorToolSlate {
+ 	tools: AgentTool[];
++	scopedApproval?: true;
+ 	/**
+ 	 * Build a `grep` honoring a Cursor `pi_grep` frame's own context width and
+ 	 * match cap. The advisor's tools are fixed instances carrying session
+@@ -487,7 +488,7 @@ export interface AdvisorToolFactory {
+ 	/** Every tool name a slate can hold. */
+ 	names(): readonly string[];
+ 	/** Build the granted `names` against a new tool session. */
+-	create(names: ReadonlySet<string>): AdvisorToolSlate;
++	create(names: ReadonlySet<string>, advisorName: string): AdvisorToolSlate;
+ }
+ 
+ /** Inputs that configure the advisor roster owned by a session. */
+@@ -617,6 +618,8 @@ export interface AdvisorStatusOverviewEntry {
+ 	yielded: boolean;
+ 	backlog: number;
+ 	isPaused: boolean;
++	model?: string;
++	reviewing: boolean;
+ }
+ 
+ /** Owns advisor runtimes, delivery policy, context maintenance, and status reporting. */
+@@ -787,6 +790,7 @@ export class SessionAdvisors {
+ 				}
+ 			}
+ 			if (!scheduledAdvisors) return;
++			this.#notifyReviewChanged();
+ 			// Catch-up policy resolves per advisor at each boundary: a roster
+ 			// entry's `syncBacklog` override wins; omitted entries follow the
+ 			// global `advisor.syncBacklog` setting live (a settings change needs
+@@ -834,6 +838,22 @@ export class SessionAdvisors {
+ 		}
+ 	}
+ 
++	#notifyReviewChanged(): void {
++		void this.#host.emitSessionEvent({ type: "advisor_review_changed" })
++			.catch(err => logger.debug("advisor review notification failed", { err: String(err) }));
++	}
++
++	/** Drop outstanding reviews on explicit stop without discarding delivered cards or disabling advisors. */
++	cancelPendingReviews(reason: string): void {
++		this.#advisorAutoResumeSuppressed = true;
++		for (const { runtime } of this.#advisors) {
++			if (runtime.backlog === 0) continue;
++			runtime.reset(reason);
++			runtime.seedTo(this.#host.agent.state.messages.length);
++		}
++		this.#notifyReviewChanged();
++	}
++
+ 	/** Rebuilds live advisors when role assignments alter their resolved runtime inputs. */
+ 	reconcileModelRoles(): void {
+ 		if (!this.#advisorEnabled || this.#host.isDisposed()) return;
+@@ -1218,7 +1238,7 @@ export class SessionAdvisors {
+ 			// Per-advisor toggle: skip disabled advisors but keep them in the
+ 			// status map so they show `○` rather than disappearing.
+ 			if (config.enabled === false) {
+-				this.#advisorStatuses.set(slug, { name: config.name, status: "paused" });
++				this.#advisorStatuses.set(slug, { name: config.name, status: "paused", unavailableModel: config.model });
+ 				continue;
+ 			}
+ 			// Roster entries default to every-turn review; the roster-less default
+@@ -1456,7 +1476,7 @@ export class SessionAdvisors {
+ 				config.tools === undefined ? new Set([...ADVISOR_DEFAULT_TOOL_NAMES, "recall"]) : new Set(config.tools);
+ 			// A fresh slate per advisor: tool state such as repeat-read counts must
+ 			// reflect this advisor's own reads, not its siblings' (#18834).
+-			const slate = this.#advisorTools?.create(names);
++			const slate = this.#advisorTools?.create(names, advisorName);
+ 			const tools = (slate?.tools ?? []).filter(t => names.has(t.name));
+ 			const advisorLoopTools: AgentTool<any>[] = [adviseTool, ...tools];
+ 			const advisorToolMap = new Map<string, AgentTool<any>>();
+@@ -1506,7 +1526,7 @@ export class SessionAdvisors {
+ 			// tool map, so gate it on the advisor actually holding a file-mutating
+ 			// tool. A default read-only advisor (advise/read/grep/glob) never gets
+ 			// to delete workspace files it was never granted (issue #5680 review).
+-			const advisorCanMutateFiles = advisorToolMap.has("write") || advisorToolMap.has("edit");
++			const advisorCanMutateFiles = !slate?.scopedApproval && (advisorToolMap.has("write") || advisorToolMap.has("edit"));
+ 			// `pi_edit` speaks `replace`'s `old_string`/`new_string` schema, which the
+ 			// advisor's ordinary `EditTool` (built at the session's configured
+ 			// `edit.mode`) may not accept. The bridge map
+@@ -2068,8 +2088,9 @@ export class SessionAdvisors {
+ 			// Plan mode preserves would-be-steering advice as a visible card:
+ 			// only user-driven turns converge on ask/resolve.
+ 			const planModePreservesAdvice = this.#host.planModeState()?.enabled === true;
+-			const cannotAutoTrigger =
+-				!this.#host.agent.state.isStreaming && this.#host.clientBridge()?.deferAgentInitiatedTurns === true;
++			const bridge = this.#host.clientBridge();
++			const cannotAutoTrigger = !this.#host.agent.state.isStreaming &&
++				bridge?.deferAgentInitiatedTurns === true && bridge.allowIdleAdvisorContinuation !== true;
+ 			if (!planModePreservesAdvice && !cannotAutoTrigger) {
+ 				// Arm the post-interrupt immune window only now that a turn is actually
+ 				// being steered/triggered. A merely preserved card never interrupts, so
+@@ -2155,6 +2176,7 @@ export class SessionAdvisors {
+ 	 *  so the re-prime path can mute the feed across an abort-driven reset. */
+ 	#attachAdvisorRecorderFeed(advisor: ActiveAdvisor): void {
+ 		advisor.agentUnsubscribe = advisor.agent.subscribe(event => {
++			if (event.type === "agent_start" || event.type === "agent_end") queueMicrotask(() => this.#notifyReviewChanged());
+ 			if (event.type !== "message_end") return;
+ 			if (event.message.role === "assistant") this.#recordAdvisorCost(advisor, event.message);
+ 			advisor.recorder.record(event.message);
+@@ -3250,24 +3272,28 @@ export class SessionAdvisors {
+ 		// clear on reset() but #advisorStatuses lags until the next build.
+ 		const liveStatusBySlug = new Map<
+ 			string,
+-			{ status: AdvisorRuntimeStatus; yielded: boolean; canReview: boolean; backlog: number; isPaused: boolean }
++			{ status: AdvisorRuntimeStatus; yielded: boolean; canReview: boolean; backlog: number; isPaused: boolean; model: string; reviewing: boolean }
+ 		>();
+ 		for (const a of this.#advisors) {
+ 			liveStatusBySlug.set(a.slug, {
+ 				status: a.runtime.quotaExhausted ? "quota_exhausted" : a.runtime.failureNotified ? "error" : "running",
+-				backlog: a.runtime.backlog,
++				backlog: a.runtime.quotaExhausted || a.runtime.halted ? 0 : a.runtime.backlog,
+ 				yielded: a.runtime.yielded,
+ 				canReview: !a.runtime.quotaExhausted && !a.runtime.halted && !a.runtime.disposed,
+ 				isPaused: a.agent.isPaused,
++				model: formatModelStringWithRouting(a.agent.state.model ?? a.model),
++				reviewing: a.agent.state.isStreaming,
+ 			});
+ 		}
+-		const advisors = [...this.#advisorStatuses.entries()].map(([slug, { name, status }]) => {
++		const advisors = [...this.#advisorStatuses.entries()].map(([slug, { name, status, unavailableModel }]) => {
+ 			const live = liveStatusBySlug.get(slug);
+ 			return {
+ 				name,
+ 				status: live?.status ?? status,
+ 				backlog: live?.backlog ?? 0,
+ 				isPaused: live?.isPaused ?? false,
++				model: live?.model ?? unavailableModel,
++				reviewing: live?.reviewing ?? false,
+ 				// The eye only closes after the primary itself has yielded: while it
+ 				// is streaming, an advisor that can still accept review work may
+ 				// receive (and comment on) new deltas even when its backlog is
 diff --git a/src/task/discovery-cache.ts b/src/task/discovery-cache.ts
 index 02f2d296925f04d647160a0cd8fb878d1c49fd6e..49d2bd4b084227e18e7fab075fd9e390ed5d8a48 100644
 --- a/src/task/discovery-cache.ts

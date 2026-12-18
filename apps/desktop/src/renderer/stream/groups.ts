@@ -11,7 +11,7 @@ export interface Group {
   /** 末项生图的展示位置独立于执行记录的开合。 */ image?: Tool;
 }
 export interface Reply {
-  /** 助手正文、插话和回执。 */ kind: 'reply';
+  /** 助手正文、顾问意见、插话和回执。 */ kind: 'reply';
   /** 原始块，不拆开一份回执。 */ block: Exclude<Block, { kind: 'tool' }>;
   /** 分支、投票、复制的原始位置。 */ index: number;
 }

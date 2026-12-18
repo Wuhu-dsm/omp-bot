@@ -1,7 +1,7 @@
 /** 把活动父链投影为桌面可回看内容；正文检索不解析回看工具、图片或作业。 */
 import { createHash } from "node:crypto";
 import {
-  DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF,
+  DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF, projectAdvisorNotes,
   type GoalHistoryItem, type GoalModeSnapshot, type LocalShellFact, type PlanModeSnapshot, type PreciseModeSnapshot,
   type RecordedTurn, type ScheduleSnapshot, type ScheduledPromptItem, type SubagentEvent,
 } from "@omp-bot/protocol";
@@ -9,6 +9,7 @@ import { RecordedSubagents } from "./recorded-subagents.ts";
 import { RecordedImages } from "./recorded-images.ts";
 import { RecordedJobs } from "./recorded-jobs.ts";
 import { RecordedTurnDiffs } from "./recorded-turn-diffs.ts";
+import { hasNativeUserMedia, RecordedInputs } from "./recorded-inputs.ts";
 import { readSessionPath } from "./session-path.ts";
 import type { ColdTranscriptEntry } from "./types.ts";
 
@@ -64,11 +65,13 @@ function messageText(content: unknown, assistant: boolean): string {
 /** 正文搜索和无独立标题时的首问，都从同一条活动路径取值。 */
 export function readTranscriptText(raw: string, mode: "plainText" | "firstQuestion" = "plainText"): string {
   const lines: string[] | undefined = mode === "plainText" ? [] : undefined;
-  for (const row of readSessionPath(raw).rows) {
+  const { rows } = readSessionPath(raw);
+  const inputs = new RecordedInputs(rows);
+  for (const row of rows) {
     if (row.type !== "message" || !row.message || typeof row.message !== "object") continue;
     const msg = row.message as Message;
     if (msg.role !== "user" && (!lines || msg.role !== "assistant")) continue;
-    const text = messageText(msg.content, msg.role === "assistant");
+    const text = (msg.role === "user" ? inputs.text(row.id) : undefined) ?? messageText(msg.content, msg.role === "assistant");
     if (!/\S/.test(text)) continue;
     if (!lines) return text.trimStart().split("\n", 1)[0].trimEnd().slice(0, 80);
     lines.push(text);
@@ -135,6 +138,7 @@ function parseLatestSchedules(raw: string): ScheduleSnapshot | undefined {
 
 export function projectTranscript(raw: string, limit?: number): ColdTranscriptEntry[] {
   const { rows, unindexed } = readSessionPath(raw);
+  const inputs = new RecordedInputs(rows);
   const entries: ColdTranscriptEntry[] = [];
   const anchors = new Map<string, number>();
   let jobs: RecordedJobs | undefined;
@@ -227,6 +231,14 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
       }
       continue;
     }
+    if (row.type === "custom_message" && row.customType === "advisor" && row.display === true) {
+      const previous = entries.at(-1);
+      if (previous && row.id) {
+        const notes = projectAdvisorNotes(row.details);
+        if (notes.length) (previous.advisorCards ??= []).push({ id: row.id, at: Date.parse(row.timestamp ?? "") || 0, notes });
+      }
+      continue;
+    }
     if (row.type === "custom" && row.customType === DESKTOP_LOCAL_SHELL) {
       const localShell = localShellFact(row.data);
       if (localShell) entries.push({ role: "localShell", text: "", entryId: row.id, localShell });
@@ -254,7 +266,7 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
       // 首轮缺少原生结果时也必须撤下未核实的图片，不能跳过验证。
       if (images || record.activities.length) (images ??= new RecordedImages()).restore(record, first);
       const anchor = entries[first];
-      anchor.recording = record;
+      anchor.recording = inputs.record(record);
       anchor.messageCount = entries.length - first;
       anchor.settlementId = row.id;
       // 前缀保留读写回执和正文，不再呈现来自被截断轮的用量。
@@ -268,10 +280,11 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
       continue;
     }
     if (msg.role !== "user" && msg.role !== "assistant") continue;
-    const text = messageText(msg.content, msg.role === "assistant");
+    const authored = msg.role === "user" ? inputs.text(row.id) : undefined;
+    const text = authored ?? messageText(msg.content, msg.role === "assistant");
     const outcome = msg.stopReason === "aborted" || msg.stopReason === "error" ? msg.stopReason : undefined;
-    // 无正文的助手消息仍参与计量；缺失时不能高估生成速度。
-    if (msg.role === "user" && !/\S/.test(text)) continue;
+    // 空正文的图片消息仍为实际用户条目；无正文的助手仍参与计量。
+    if (msg.role === "user" && authored === undefined && !/\S/.test(text) && !hasNativeUserMedia(msg.content)) continue;
     const { usage, duration } = msg;
     const entryId = typeof row.id === "string" && row.id ? row.id : undefined;
     const entry: ColdTranscriptEntry = {

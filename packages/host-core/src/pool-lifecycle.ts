@@ -210,7 +210,7 @@ export class PoolLifecycle {
 
   private onUi(slot: TabSlot, epoch: number, requestId: string, request: UiRequestBody): void {
     if (slot.runtimeEpoch !== epoch || !slot.worker || slot.status === "crashed" || slot.closing) return;
-    if (!request.fireAndForget) this.guards.registerUiOrigin(requestId, slot.tabId, epoch);
+    if (!request.fireAndForget) this.guards.registerUiOrigin(requestId, slot.tabId, epoch, Boolean(request.meta?.advisor));
     this.emit({ kind: "ui_request", tabId: slot.tabId, runtimeEpoch: epoch, requestId, request });
   }
 
@@ -229,6 +229,7 @@ export class PoolLifecycle {
     slot.status = "crashed";
     slot.isStreaming = false;
     slot.sessionInstanceId = null;
+    slot.advisors = undefined;
     this.guards.clearTabUiOrigins(slot.tabId);
     const epoch = slot.runtimeEpoch;
     slot.retiring = reapManagedWorker(worker).then(() => {
@@ -248,6 +249,7 @@ export class PoolLifecycle {
     slot.sessionInstanceId = null;
     slot.jobs = undefined;
     slot.services = undefined;
+    slot.advisors = undefined;
     slot.agentPaused = false;
     slot.activeTerminals?.clear();
     slot.deferredExit = null;

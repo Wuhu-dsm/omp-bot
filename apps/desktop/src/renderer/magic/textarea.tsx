@@ -19,14 +19,15 @@ function syncOffset(field: HTMLTextAreaElement, mirror: HTMLDivElement) {
   mirror.style.setProperty('transform', `translate(${-field.scrollLeft}px, ${-field.scrollTop}px)`);
 }
 
-function showPreview(field: HTMLTextAreaElement, pane: HTMLDivElement, composing: boolean) {
+function showPreview(field: HTMLTextAreaElement, pane: HTMLDivElement, composing: boolean, keepPreviewOnSelection: boolean) {
   pane.hidden = !pane.style.getPropertyValue('width') || composing ||
-    (field.ownerDocument.activeElement === field && field.selectionStart !== field.selectionEnd);
+    (!keepPreviewOnSelection && field.ownerDocument.activeElement === field && field.selectionStart !== field.selectionEnd);
 }
 
 /** 不替换输入节点，也不拦截任何原生编辑、键盘或复制操作。 */
-export function PaintedTextarea({ ref, value, ink, onCompositionStart, onCompositionEnd, ...props }: TextareaProps & {
+export function PaintedTextarea({ ref, value, ink, keepPreviewOnSelection = false, onCompositionStart, onCompositionEnd, ...props }: TextareaProps & {
   /** 命中的原文字形，空值时只显示原生文本。 */ ink: ReactNode[] | null;
+  /** 图文输入选中时保留真实标记的样式。 */ keepPreviewOnSelection?: boolean;
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const copy = useRef<HTMLDivElement>(null);
@@ -39,7 +40,7 @@ export function PaintedTextarea({ ref, value, ink, onCompositionStart, onComposi
     const preview = pane.current!;
     const mirror = copy.current!;
     const scroll = () => syncOffset(field, mirror);
-    const syncSelection = () => showPreview(field, preview, composing.current);
+    const syncSelection = () => showPreview(field, preview, composing.current, keepPreviewOnSelection);
     const resize = new ResizeObserver(([{ contentRect }]) => {
       const style = field.ownerDocument.defaultView!.getComputedStyle(field);
       const pixels = (property: string) => parseFloat(style.getPropertyValue(property));
@@ -60,7 +61,7 @@ export function PaintedTextarea({ ref, value, ink, onCompositionStart, onComposi
       field.removeEventListener('scroll', scroll);
       for (const event of selectionEvents) field.removeEventListener(event, syncSelection);
     };
-  }, [painted, ref]);
+  }, [painted, ref, keepPreviewOnSelection]);
 
   useLayoutEffect(() => {
     if (copy.current) syncOffset(ref.current!, copy.current);
@@ -73,7 +74,7 @@ export function PaintedTextarea({ ref, value, ink, onCompositionStart, onComposi
       onCompositionStart?.(event);
     }} onCompositionEnd={event => {
       composing.current = false;
-      if (pane.current) showPreview(event.currentTarget, pane.current, false);
+      if (pane.current) showPreview(event.currentTarget, pane.current, false, keepPreviewOnSelection);
       onCompositionEnd?.(event);
     }} />
     {ink && <div ref={pane} className={MAGIC_PREVIEW} data-magic-preview aria-hidden="true" inert hidden>

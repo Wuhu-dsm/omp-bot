@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import {
-  M1_WORKER_CAPABILITIES,
-  type EventBody, type SessionInitParams, type SessionJobsSummary, type SessionServicesSummary,
+  M1_WORKER_CAPABILITIES, pendingAdvisorReview,
+  type AdvisorSummary, type EventBody, type SessionInitParams, type SessionJobsSummary, type SessionServicesSummary,
   type SessionStateSnapshot, type SleepBusyReason,
 } from "@omp-bot/protocol";
 import { normalizeLockPath, type RunningWorker } from "./process-tree.ts";
@@ -68,6 +68,7 @@ export interface TabSlot {
   jobs?: SessionJobsSummary;
   /** 当前纪元独立的命名服务全量摘要。 */
   services?: SessionServicesSummary;
+  /** 当前纪元的顾问快照。 */ advisors?: AdvisorSummary;
   /** 是否处于计划模式或计划审阅未决态（阻止空闲休眠）。 */
   planActive?: boolean;
   /** 是否处于目标自治或引导访谈活跃态（阻止空闲休眠）。 */
@@ -84,6 +85,7 @@ export interface UiOriginEntry {
   tabId: string;
   /** 发出请求时的运行时纪元号。 */
   runtimeEpoch: number;
+  /** 审阅工具的单次审批可晚于主轮结束。 */ advisor: boolean;
 }
 
 /** 将内部 TabSlot 转换为对外只读 TabDescriptor 快照。 */
@@ -97,6 +99,7 @@ export function toTabDescriptor(slot: TabSlot): TabDescriptor {
     sessionPath: slot.sessionPath,
     isStreaming: slot.isStreaming,
     lastActiveAt: slot.lastActiveAt,
+    ...(slot.advisors && { advisors: slot.advisors }),
   };
 }
 
@@ -138,8 +141,9 @@ export class PoolCoordinationState {
     requestId: string,
     tabId: string,
     runtimeEpoch: number,
+    advisor = false,
   ): void {
-    this.uiOrigins.set(requestId, { tabId, runtimeEpoch });
+    this.uiOrigins.set(requestId, { tabId, runtimeEpoch, advisor });
   }
 
   /** 消费并取出指定 UI 请求的归属信息。 */
@@ -167,10 +171,10 @@ export class PoolCoordinationState {
     return false;
   }
 
-  /** 清理指定 Tab 的全部挂起 UI 归属条目。 */
-  public clearTabUiOrigins(tabId: string): void {
+  /** 主轮结束时保留仍待答复的顾问审批；停止、断线及关闭清理全部。 */
+  public clearTabUiOrigins(tabId: string, preserveAdvisor = false): void {
     for (const [reqId, origin] of this.uiOrigins) {
-      if (origin.tabId === tabId) {
+      if (origin.tabId === tabId && (!preserveAdvisor || !origin.advisor)) {
         this.uiOrigins.delete(reqId);
       }
     }
@@ -196,6 +200,7 @@ export function getSleepBlocker(
   if (slot.goalActive) return "goal_active";
   if (slot.activeTerminals?.size) return "active_terminals";
   if (guards.hasPendingUi(slot.tabId)) return "pending_ui";
+  if (pendingAdvisorReview(slot.advisors)) return "advisor_review";
   if (requireS15) return jobsBlocker(slot.jobs) ?? servicesBlocker(slot.services);
   // 只对纯 M1 握手启用旧休眠策略，不能向混配 Worker 无条件发送 shutdown。
   const caps = slot.worker?.client.helloAck?.capabilities;
@@ -237,6 +242,7 @@ export function applySessionState(slot: TabSlot, state: SessionStateSnapshot): v
   slot.planActive = state.plan !== undefined && state.plan.status !== "inactive";
   slot.goalActive = state.goal !== undefined && (state.goal.status === "active" || state.goal.status === "guided");
   slot.agentPaused = state.pause?.paused === true;
+  slot.advisors = state.advisors;
   applySummaries(slot, { jobs: state.jobs, services: state.services });
 }
 
@@ -246,6 +252,9 @@ export function recordWorkerEvent(slot: TabSlot, event: EventBody, guards: PoolC
     applySummaries(slot, { jobs: event.jobs });
   } else if (event.type === "services_changed") {
     applySummaries(slot, { services: event.services });
+  } else if (event.type === "advisor_state") {
+    if (pendingAdvisorReview(slot.advisors) && !pendingAdvisorReview(event.advisors)) slot.lastActiveAt = Date.now();
+    slot.advisors = event.advisors;
   } else if (event.type !== "session_title") {
     slot.lastActiveAt = Date.now();
   }
@@ -261,7 +270,7 @@ export function recordWorkerEvent(slot: TabSlot, event: EventBody, guards: PoolC
   } else if (event.type === "agent_end") {
     if (event.settlement) slot.previewAnchor = event.settlement.anchorId;
     slot.isStreaming = false;
-    guards.clearTabUiOrigins(slot.tabId);
+    guards.clearTabUiOrigins(slot.tabId, true);
   } else if (event.type === "plan_state") {
     slot.planActive = event.plan !== undefined && event.plan.status !== "inactive";
   } else if (event.type === "plan_review_requested") {

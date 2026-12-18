@@ -1,9 +1,10 @@
 /** 桌面端核心会话运行时（createRuntime）单测：流式事件、纪元过滤、插话降级、外部轮次与断连恢复。 */
 import { describe, expect, it } from 'bun:test';
-import type { EventBody, ModelSummary, SessionPromptParams, SessionStateSnapshot } from '@omp-bot/protocol';
+import type { AdvisorCard, AdvisorSummary, EventBody, ModelSummary, SessionPromptParams, SessionStateSnapshot } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent } from '../../shared/desktop';
 import type { Chat, Draft, Request, Workbench } from '../model';
 import type { WorkspaceModels } from '../provider-scope';
+import { historyTurns } from './reduce';
 import { createRuntime } from './session';
 
 const MODEL_A: ModelSummary = {
@@ -52,11 +53,11 @@ function withWindowShim<T>(run: () => Promise<T>): Promise<T> {
   });
 }
 
-function setupRuntime(initialChat: Chat, hostOverrides: Record<string, unknown> = {}) {
+function setupRuntime(initialChat: Chat, hostOverrides: Record<string, unknown> = {}, otherChats: Chat[] = []) {
   let listener: ((ev: HostControlEvent) => void) | undefined;
   let state = {
     active: initialChat.id,
-    chats: [initialChat],
+    chats: [initialChat, ...otherChats],
     models: [MODEL_A, MODEL_B],
     prefs: { mode: 'steer' as const },
     notifySession: (id: string, kind: string) => notifications.push(`${id}:${kind}`),
@@ -108,10 +109,158 @@ function setupRuntime(initialChat: Chat, hostOverrides: Record<string, unknown> 
 
   return {
     runtime, emit, emitSession, prompts, aborts, notifications, titles,
-    chat: () => state.chats[0]!,
+    chat: (id = initialChat.id) => state.chats.find(chat => chat.id === id)!,
+    show: (id: string) => { state = { ...state, active: id }; },
     change,
   };
 }
+
+it('未交付图片消息失败后恢复原草稿，并按发生顺序重发已授权图片', async () => {
+  await withWindowShim(async () => {
+    const draft = makeDraft({
+      text: ' 甲😀乙 ',
+      files: [{ kind: 'image', id: 'again', name: '重发.png' }, { kind: 'file', id: 'report', name: '报告.md' }],
+      imageAnchors: [{ assetId: 'again', offset: 0 }, { assetId: 'again', offset: 4 }, { assetId: 'again', offset: 6 }],
+    });
+    let attempts = 0;
+    const h = setupRuntime(makeChat({ draft: makeDraft({ text: '' }) }), {
+      async sendPrompt(tabId: string, params: SessionPromptParams) {
+        h.prompts.push({ id: tabId, params });
+        if (++attempts === 1) throw new Error('未能交付');
+      },
+    });
+    await h.runtime.start('c1', draft);
+    expect(h.chat().draft).toMatchObject({ text: draft.text, files: draft.files, imageAnchors: draft.imageAnchors });
+    const [failed] = h.chat().turns!;
+    expect(failed.error).toBe('本轮失败：未能交付');
+    expect(failed.pendingInputs).toBeUndefined();
+    await h.runtime.start('c1', h.chat().draft);
+    const message = { message: '甲😀乙', imageAnchors: [
+      { assetId: 'again', offset: 0 }, { assetId: 'again', offset: 3 }, { assetId: 'again', offset: 4 },
+    ] };
+    expect(h.prompts[0].params).toMatchObject(message);
+    expect(h.prompts[1].params).toMatchObject(message);
+    expect(h.chat().turns?.at(-1)?.pendingInputs?.map(input => input.offset)).toEqual([0, 3, 4, undefined]);
+  });
+});
+
+const review: AdvisorSummary = { enabled: true, catchingUp: false,
+  advisors: [{ name: '校对', status: 'running', model: 'review/test', reviewing: true, backlog: 1, noteCount: 0 }] };
+
+function note(id: string): AdvisorCard {
+  return { id, at: 1200, notes: [{ note: id, severity: 'concern', advisor: '校对' }] };
+}
+
+describe('原生顾问实时会话', () => {
+  it('先接同纪元快照并保留自主清除状态，迟到意见不会伪造主轮次或重复展现', async () => {
+    await withWindowShim(async () => {
+      const old = note('旧记录'), late = note('迟到记录');
+      const other = makeChat({ id: 'c2', tab: undefined });
+      const h = setupRuntime(makeChat({ turns: historyTurns([
+        { role: 'user', entryId: 'u1', text: '检查方案' },
+        { role: 'assistant', entryId: 'a1', text: '第一版方案', advisorCards: [old] },
+      ]) }), {}, [other]);
+      const tab = h.chat().tab!;
+      h.emit({ kind: 'tab_status', tabId: 'c1', tab: { ...tab, advisors: review } });
+      expect(h.chat().advisors).toEqual(review);
+      h.emitSession({ type: 'advisor_state', advisors: { ...review, enabled: false } });
+      h.emit({ kind: 'tab_status', tabId: 'c1', tab });
+      expect(h.chat().advisors?.enabled).toBe(false);
+      h.show(other.id);
+      h.emitSession({ type: 'advisor_message', advisorCard: old });
+      h.emitSession({ type: 'advisor_message', advisorCard: late });
+      h.emit({ kind: 'tab_status', tabId: 'c1', tab: { ...tab, runtimeEpoch: 3 } });
+      h.emitSession({ type: 'advisor_state', advisors: review }, 2);
+      h.emitSession({ type: 'advisor_message', advisorCard: note('不应显示') }, 2);
+      h.emitSession({ type: 'advisor_message', advisorCard: late }, 3);
+      expect(h.chat().advisors).toBeUndefined();
+      expect(h.chat().running).toBe(false);
+      expect(h.chat().turns).toHaveLength(1);
+      expect(h.chat(other.id).turns).toEqual([]);
+      expect(h.chat().turns?.[0]?.blocks).toEqual([
+        { kind: 'text', text: '第一版方案' }, { kind: 'advisor', card: old }, { kind: 'advisor', card: late },
+      ]);
+    });
+  });
+
+  it('改发只保留原路径前缀，已离开分支的意见副本不污染新轮', async () => {
+    await withWindowShim(async () => {
+      const kept = note('分叉前'), removed = note('原分支'), fresh = note('新分支');
+      const turns = historyTurns([
+        { role: 'user', entryId: 'u1', text: '第一问', advisorCards: [kept] },
+        { role: 'assistant', entryId: 'a1', text: '第一答' },
+        { role: 'user', entryId: 'u2', text: '原问题' },
+        { role: 'assistant', entryId: 'a2', text: '原回答', advisorCards: [removed] },
+      ]);
+      const editing = { turnId: turns[1].id, target: 'u2', text: '新问题' };
+      const hold = Promise.withResolvers<void>();
+      const h = setupRuntime(makeChat({ turns, editing }), { sendPrompt: () => hold.promise });
+      const prompt = h.runtime.start('c1', makeDraft(), editing);
+      h.emitSession({ type: 'edit_committed', userEntryId: 'u3' });
+      h.emitSession({ type: 'advisor_message', advisorCard: removed });
+      h.emitSession({ type: 'advisor_message', advisorCard: fresh });
+      hold.resolve();
+      await prompt;
+      expect(h.chat().turns?.map(turn => turn.user)).toEqual(['第一问', '新问题']);
+      expect(h.chat().turns?.flatMap(turn => turn.blocks.flatMap(block => block.kind === 'advisor' ? [block.card.id] : [])))
+        .toEqual(['分叉前', '新分支']);
+    });
+  });
+
+  it('只有 SDK 明示的续跑创建空用户轮，先前命令的 IPC 回执不结束新轮', async () => {
+    await withWindowShim(async () => {
+      const hold = Promise.withResolvers<void>();
+      const h = setupRuntime(makeChat(), { sendPrompt: (id: string, params: SessionPromptParams) => {
+        h.prompts.push({ id, params });
+        return hold.promise;
+      } });
+      h.emitSession({ type: 'agent_start', turnId: 'not-advisor' });
+      expect(h.chat().turns).toEqual([]);
+      const prompt = h.runtime.start('c1', makeDraft({ text: '主问题' }));
+      h.emitSession({ type: 'message_end', role: 'assistant', payload: { text: '主回答' } });
+      h.emitSession({ type: 'agent_end' });
+      h.emitSession({ type: 'advisor_message', advisorCard: note('复核意见') });
+      h.emitSession({ type: 'agent_start', advisorContinuation: true, turnId: 'native' });
+      hold.resolve();
+      await prompt;
+      expect(h.chat().running).toBe(true);
+      h.emitSession({ type: 'message_end', role: 'assistant', payload: { text: '续跑的真实回答' } });
+      h.emitSession({ type: 'agent_end' });
+      expect(h.chat().running).toBe(false);
+      expect(h.chat().turns?.map(turn => turn.user)).toEqual(['主问题', '']);
+      expect(h.chat().turns?.[1]?.blocks).toEqual([{ kind: 'text', text: '续跑的真实回答' }]);
+      expect(h.prompts.map(prompt => prompt.params.message)).toEqual(['主问题']);
+    });
+  });
+
+  it('主轮结束时保留真实顾问审批，可答复或单独停止顾问活动', async () => {
+    await withWindowShim(async () => {
+      const h = setupRuntime(makeChat());
+      const prompt = h.runtime.start('c1', makeDraft());
+      h.emitSession({ type: 'advisor_state', advisors: review });
+      const request: Request = { kind: 'ui_request', tabId: 'c1', runtimeEpoch: 2, requestId: 'advisor-read',
+        request: { method: 'select', title: '允许读取？', options: ['仅允许这一次', '拒绝'], meta: { approval: true, advisor: '校对' } } };
+      h.emit(request);
+      h.emitSession({ type: 'agent_end' });
+      await prompt;
+      expect(h.chat().running).toBe(false);
+      expect(h.chat().requests).toEqual([request]);
+      await h.runtime.respond(request, { cancelled: false, value: '拒绝' }, [{ title: '读取', text: '拒绝' }]);
+      h.emit(request);
+      expect(h.chat().requests).toEqual([]);
+      expect(h.chat().turns?.[0]?.blocks.at(-1)).toMatchObject({ kind: 'answers', rows: [{ title: '审阅顾问 · 校对 · 读取', text: '拒绝' }] });
+      const later = { ...request, requestId: 'advisor-later' };
+      h.emit({ ...request, requestId: 'main-later', request: { ...request.request, meta: { sourceLabel: '来自审阅顾问' } } });
+      h.emit(later);
+      expect(h.chat().requests).toEqual([later]);
+      await h.runtime.stop();
+      expect(h.chat().requests).toEqual([]);
+      expect(h.aborts).toEqual(['c1']);
+      expect(h.chat().advisors?.advisors[0]?.reviewing).toBe(false);
+      expect(h.chat().turns?.[0]?.error).toBeUndefined();
+    });
+  });
+});
 
 describe('createRuntime 会话运行时状态机', () => {
   it('按 runtimeEpoch 过滤过期事件，支持外部目标轮次挂载、定时派发与 pause 解除后自动拉起队列', async () => {

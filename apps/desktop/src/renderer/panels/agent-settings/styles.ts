@@ -14,18 +14,23 @@ export const AGENT_BTN_BASE = cn(
   'inline-flex rounded-[8px] [&:not([aria-disabled=true],:disabled)]:hover:bg-[var(--surface-hover)]',
 );
 
-/** 面板根容器（定义双主题强调色变量与窄屏单栏切换规则）。 */
-export const AGENT_SETTINGS_ROOT = cn(
+/** 协作设置子页共用的表面、字号和双主题强调色，不预设布局。 */
+export const AGENT_SETTINGS_SURFACE = cn(
   'agent-settings',
   '[--agent-accent:#3e51ba] dark:[--agent-accent:#a9b6ff]',
   '[--agent-accent-wash:color-mix(in_srgb,var(--agent-accent)_10%,var(--surface-popover))]',
   '[--agent-focus:var(--prism-violet)]',
-  'grid grid-rows-[minmax(0,1fr)_auto] grid-cols-[clamp(248px,27%,293px)_minmax(0,1fr)]',
   'relative w-full h-full text-[var(--ink-primary)] bg-[var(--surface-popover)]',
   'font-sans font-normal text-[14px] leading-[1.55]',
   '[&_:where(h2,h3,p,fieldset)]:m-0',
   '[&_:where(small,.agent-setting-note)]:text-[12px] [&_:where(small,.agent-setting-note)]:leading-[1.55]',
   '[&_:where(small,.agent-setting-note)]:text-[var(--ink-secondary)]',
+);
+
+/** 模型与子代理目录使用可折入单栏的双栏布局。 */
+export const AGENT_SETTINGS_ROOT = cn(
+  AGENT_SETTINGS_SURFACE,
+  'grid grid-rows-[minmax(0,1fr)_auto] grid-cols-[clamp(248px,27%,293px)_minmax(0,1fr)]',
   '[@media(max-width:700px)]:grid-cols-[minmax(0,1fr)]',
   '[@media(max-width:700px)]:[&:not([data-detail])_.agent-settings-main]:hidden',
   '[@media(max-width:700px)]:[&[data-detail]_.agent-settings-library]:hidden',
@@ -59,8 +64,9 @@ export const AGENT_LIBRARY_TOP = cn(
   '[@media(max-width:370px)]:pt-[12px] [@media(max-width:370px)]:pr-[49px] [@media(max-width:370px)]:pb-[12px] [@media(max-width:370px)]:pl-[8px]',
 );
 
-/** 协作设置双页签分段器。 */
-export const AGENT_TABS = 'agent-settings-tabs flex flex-1 min-w-0 p-[3px] bg-[var(--surface-control)] rounded-[9px] gap-[1px]';
+/** 协作设置分段器的尺寸与色板，伸缩由各目录布局决定。 */
+export const AGENT_TAB_GROUP = 'agent-settings-tabs flex min-w-0 p-[3px] bg-[var(--surface-control)] rounded-[9px] gap-[1px]';
+export const AGENT_TABS = cn(AGENT_TAB_GROUP, 'flex-1');
 
 /** 协作设置页签按钮。 */
 export const AGENT_TAB_BTN = cn(
@@ -70,6 +76,11 @@ export const AGENT_TAB_BTN = cn(
   'aria-pressed:bg-[var(--surface-popover)] aria-pressed:text-[var(--agent-accent)]',
   'aria-pressed:[box-shadow:var(--shadow-control),0_0_0_1px_var(--border-hairline)] aria-pressed:font-semibold',
 );
+
+/** 模型目录中的独立设置入口。 */
+export const AGENT_SUBPAGE = 'px-4 pb-3';
+export const AGENT_SUBPAGE_BTN = cn(AGENT_BTN_BASE,
+  'w-full justify-start border border-hairline bg-popover px-2.5 py-2 text-sm [&>span]:flex-1 [&>span]:text-left');
 
 /** 左侧搜索与新建工具栏。 */
 export const AGENT_LIBRARY_TOOLS = 'agent-settings-library-tools flex items-center py-0 px-[16px] gap-[8px]';

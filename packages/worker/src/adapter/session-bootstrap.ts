@@ -25,6 +25,7 @@ import { registerProviderExtensions } from "./provider-extensions.ts";
 import { alignSessionAutomaticStickies } from "./provider-priority.ts";
 import type { AdapterConfig } from "./sdk-types.ts";
 import { SessionToolPolicy } from "./session-tools.ts";
+import { advisorToolPolicy } from "./advisor-approval.ts";
 
 /** 不在审批前执行项目提供的 Python。只用原生路径发现排除已知不存在的后端。 */
 function limitPython(settings: Settings, cwd: string): boolean {
@@ -126,6 +127,7 @@ export async function openDesktopSession(config: AdapterConfig, params: SessionI
     autoTitle: !params.sessionPath && !params.fork,
     get appendSystemPrompt() { return toolPolicy.appendPrompt(params.appendSystemPrompt); },
     hasUI: true, enableMCP: false, restrictToolNames: true, disableExtensionDiscovery: true,
+    advisorToolPolicy: advisorToolPolicy(config.onUiRequest, () => session),
     backgroundLifecycle: "externalHost", waitShellJobs: requireS15, timedPromotion: true,
     ...toolPolicy.options(desktopImageTool(settings)),
     // SDK 每次从原对象读取准入名单，运行中撤权不重建会话。

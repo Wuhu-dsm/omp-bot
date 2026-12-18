@@ -10,9 +10,12 @@ export function planDelivery(params: SessionPromptParams, session: AgentSession,
   const { provider, modelId, thinkingLevel, modelSpeed, streamingBehavior, editTarget } = params;
   if (desktop && params.message.trimStart().startsWith('/')) throw new Error('请从主输入框执行快捷操作');
   if (editTarget !== undefined) {
-    if (streamingBehavior !== undefined || params.attachments?.length) throw new Error('改发不能用于插话、排队或附加新文件');
-    if (!params.message.trim()) throw new Error('消息不能为空');
+    if (streamingBehavior !== undefined || params.attachments?.length || params.imagePositions !== undefined) {
+      throw new Error('改发不能用于插话、排队或附加新文件');
+    }
     assertEditIdle(session, active, writing);
+  } else if (params.editImageOffsets !== undefined) {
+    throw new Error('只有改发可调整原图片位置');
   }
   if (Boolean(provider) !== Boolean(modelId)) throw new Error('必须同时指定模型和提供商');
   if (params.permission !== undefined && !['yolo', 'always-ask-cached'].includes(params.permission)) {

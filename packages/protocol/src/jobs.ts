@@ -231,6 +231,7 @@ export type SleepBusyReason =
   | "goal_active"
   | "agent_paused"
   | "active_terminals"
+  | "advisor_review"
   | "shutting_down";
 
 /** runtime.sleep_if_idle 返回结果。 */

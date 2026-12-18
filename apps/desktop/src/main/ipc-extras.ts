@@ -1,10 +1,16 @@
 /** 主进程 IPC 辅助构造器：收敛计划另存对话框与自定义供应商操作，保持 ipc-handlers.ts 精简。 */
 import { dialog, type BrowserWindow } from 'electron';
 import type { HostControlFacade } from '@omp-bot/host-core';
-import type { InputAttachment, ModelSummary, ProviderScope, SessionPlanSaveParams, SessionPlanSaveResult } from '@omp-bot/protocol';
+import type { ImageAnchor, InputAttachment, InputImagePosition, ModelSummary, ProviderScope, SessionPlanSaveParams, SessionPlanSaveResult } from '@omp-bot/protocol';
 import type { FetchProviderModelsInput, ProviderSummary, SaveProviderInput } from '../shared/desktop';
 import type { ComposerAsset } from '../shared/input';
 import { fetchProviderModels, listProviders, removeProvider, saveProvider } from './custom-providers';
+import { resolveImagePositions } from './input-assets';
+
+interface ResolvedInput {
+  /** 原件经现有窗口/会话权限核验。 */ attachments?: InputAttachment[];
+  /** 定位结果只使用经核验的原件下标。 */ imagePositions?: InputImagePosition[];
+}
 
 /** 弹出系统保存框并委托内核写出计划正文。 */
 export async function handlePlanSave(
@@ -35,8 +41,11 @@ export function createTabAssetResolver(
   unassigned: (cwd: string) => boolean,
   resolveAssets: (scope: ProviderScope, assets: ComposerAsset[]) => Promise<InputAttachment[]>,
 ) {
-  return async (id: string, assets?: ComposerAsset[]): Promise<InputAttachment[] | undefined> => {
-    if (!assets?.length) return undefined;
+  return async (id: string, assets: ComposerAsset[] | undefined, text: string, anchors?: ImageAnchor[]): Promise<ResolvedInput> => {
+    if (!assets?.length) {
+      resolveImagePositions(text, undefined, undefined, anchors);
+      return {};
+    }
     const tab = host.listTabs().find(item => item.tabId === id);
     if (!tab || preparing.has(id)) throw new Error('附件所属会话不可用');
     preparing.add(id);
@@ -45,7 +54,8 @@ export function createTabAssetResolver(
     try { verified = await resolveAssets(scope, assets); }
     catch (error) { preparing.delete(id); throw error; }
     if (!preparing.delete(id)) throw new Error('附件发送已停止');
-    return verified;
+    const imagePositions = resolveImagePositions(text, assets, verified, anchors);
+    return { attachments: verified, ...(imagePositions && { imagePositions }) };
   };
 }
 

@@ -34,6 +34,8 @@ export class SessionRuntime {
       capabilities: {},
       // 暂停时仍可恢复本轮；停止和结算后禁止迟到的通知私自开启新请求。
       get deferAgentInitiatedTurns() { return runtime.stopped || runtime.closed || !session.isRunActive; },
+      // 桌面能呈现 SDK 原生顾问续跑；后台作业和协作通知仍走原来的闸门。
+      get allowIdleAdvisorContinuation() { return !runtime.stopped && !runtime.closed; },
     });
     let previous = readJobsSummary(session);
     const changed = () => {

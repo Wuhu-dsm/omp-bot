@@ -12,6 +12,7 @@ import { Dialog, LoadingState } from '../components/ui';
 import { cn } from '../lib/cn';
 import { useWorkbench } from '../store';
 import { usePreviewRoute } from './preview-origin';
+import { inputReceipts } from '../runtime/pending-inputs';
 import {
   INPUT_DIALOG_ACTIONS,
   INPUT_DIALOG_BODY,
@@ -89,11 +90,12 @@ interface SentImageProps {
   /** 会话内协议引用；运行中尚未落盘时可省略。 */ refPath?: string;
   /** 发送瞬间保留的缩略图地址，用于即时展示与过渡防闪烁。 */ fallbackSrc?: string;
   /** 当前是否处于运行中乐观展示态。 */ pending?: boolean;
+  /** 与正文图片标记相同的出现序号。 */ number?: number;
   /** 主进程文件预览接口。 */ previewFile?: Desktop['workspace']['previewFile'];
   /** 点击打开大图预览。 */ onOpen(src: string | undefined, anchor: HTMLButtonElement): void;
 }
 
-function SentImageAsset({ route, name, delivery, refPath, fallbackSrc, pending, previewFile, onOpen }: SentImageProps) {
+function SentImageAsset({ route, name, delivery, refPath, fallbackSrc, pending, number, previewFile, onOpen }: SentImageProps) {
   const key = route && refPath ? cacheKey(route, refPath) : '';
   const cached = key ? imageCache.get(key) : undefined;
   const [loaded, setLoaded] = useState<{ key: string; src: string }>();
@@ -114,7 +116,7 @@ function SentImageAsset({ route, name, delivery, refPath, fallbackSrc, pending, 
   }, [key, route, refPath, resolved, previewFile]);
 
   return <button type="button" className="input-record-item input-record-image" data-input-asset="image"
-    data-input-pending={pending ? '' : undefined}
+    data-input-pending={pending ? '' : undefined} data-input-image-ref={number}
     aria-label={`预览图片 ${name}`} title={refPath ? `${name} · ${refPath}` : name}
     onClick={event => onOpen(src, event.currentTarget)}>
     {src && !broken
@@ -123,7 +125,7 @@ function SentImageAsset({ route, name, delivery, refPath, fallbackSrc, pending, 
         </span>
       : <Image aria-hidden="true" size={15} />}
     <span className={INPUT_META}>
-      <span>{name}</span>
+      <span>{number !== undefined ? `#${number} ` : ''}{name}</span>
       <small>{delivery ? modes[delivery] : '发送中'}</small>
     </span>
   </button>;
@@ -201,25 +203,27 @@ export function InputRecords({ inputs, target, chatId, pending, thumbnails }: {
   const route = usePreviewRoute(resolvedChatId);
   const previewFile = useWorkbench(s => s.client?.workspace?.previewFile);
   const [opened, setOpened] = useState<ImagePreviewState>();
-  const settled = inputs?.find(input => input.entryId === target)?.items;
-  const isPending = !settled?.length;
-  const items = settled?.length ? settled : pending;
+  const settled = inputReceipts(inputs, target);
+  const isPending = !settled;
+  const items = settled ?? pending;
   if (!items?.length) return null;
+  let imageNumber = 0;
   return <>
     <div className={SENT_ASSETS} aria-label="已发送的附件">{items.map((item, i) => {
       const fallbackSrc = isPending
         ? (item as PendingInput).thumbnail
         : (item.ref ? thumbnails?.[item.ref] : undefined);
+      const number = item.kind === 'image' && item.offset !== undefined ? ++imageNumber : undefined;
       if (item.kind === 'image' && (item.ref || fallbackSrc || isPending)) {
         return <SentImageAsset key={`asset-${i}`} route={route} name={item.name} delivery={item.delivery}
-          refPath={item.ref} fallbackSrc={fallbackSrc} pending={isPending} previewFile={previewFile}
+          refPath={item.ref} fallbackSrc={fallbackSrc} pending={isPending} number={number} previewFile={previewFile}
           onOpen={(src, anchor) => setOpened({ name: item.name, ref: item.ref, src, anchor })} />;
       }
       const Icon = kinds[item.kind];
       return <div key={`asset-${i}`} className="input-record-item" data-input-asset={item.kind}
-        data-input-pending={isPending ? '' : undefined}
+        data-input-pending={isPending ? '' : undefined} data-input-image-ref={number}
         title={item.ref ? `${item.name} · ${item.ref}` : item.name}>
-        <Icon aria-hidden="true" size={15} /><span>{item.name}</span><small>{item.delivery ? modes[item.delivery] : '发送中'}</small>
+        <Icon aria-hidden="true" size={15} /><span>{number !== undefined ? `#${number} ` : ''}{item.name}</span><small>{item.delivery ? modes[item.delivery] : '发送中'}</small>
       </div>;
     })}</div>
     {opened && <SentImageModal target={opened} route={route} previewFile={previewFile} close={() => setOpened(undefined)} />}

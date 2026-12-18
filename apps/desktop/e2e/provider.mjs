@@ -6,9 +6,11 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** 可控的 OpenAI Chat Completions 服务，按测试脚本排队返回下一步动作。 */
-export async function offlineProvider(agentDir) {
+export async function offlineProvider(agentDir, { advisorModel, advisorSteps } = {}) {
   const queue = [];
   const calls = [];
+  const advisorQueue = [];
+  const advisorCalls = [];
   const titleQueue = [];
   const titleCalls = [];
   const unavailableEfforts = new Set();
@@ -29,7 +31,10 @@ export async function offlineProvider(agentDir) {
       m.role === 'system' && JSON.stringify(m.content).includes('<title>'));
     const probe = !body.tools?.length && body.messages?.length === 1 && body.messages[0].role === 'user';
     let step;
-    if (title) {
+    if ((body.model === advisorModel || advisorSteps?.has(body.model)) && body.tools?.some(tool => tool.function.name === 'advise')) {
+      advisorCalls.push(body);
+      step = (advisorSteps?.get(body.model) ?? advisorQueue).shift();
+    } else if (title) {
       titleCalls.push(body);
       step = titleQueue.shift() ?? { parts: ['<title>整理会话主题</title>'] };
     } else if (probe && unavailableEfforts.has(body.reasoning_effort)) {
@@ -43,15 +48,16 @@ export async function offlineProvider(agentDir) {
       step = queue.shift();
     }
     if (!step || step.error) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: step?.error ?? '没有匹配的回归步骤' } }));
+      res.writeHead(step?.status ?? 400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { type: step?.code ?? 'invalid_request_error', code: step?.code,
+        message: step?.error ?? '没有匹配的回归步骤' } }));
       return;
     }
     if (step.waitFor) await step.waitFor;
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     const id = `chatcmpl-${calls.length}`;
     const send = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({
-      id, model, created: Math.floor(Date.now() / 1000), object: 'chat.completion.chunk',
+      id, model: body.model ?? model, created: Math.floor(Date.now() / 1000), object: 'chat.completion.chunk',
       choices: [{ index: 0, finish_reason, delta }],
       ...(finish_reason ? { usage: step.usage ?? { prompt_tokens: 42, completion_tokens: 9, total_tokens: 51 } } : {}),
     }) + '\n\n');
@@ -101,5 +107,6 @@ export async function offlineProvider(agentDir) {
         thinking: { mode: 'effort', efforts: ['low', 'high'] },
         compat: { supportsReasoningEffort: true, reasoningDisableMode: 'none-effort' } }],
   } } }));
-  return { queue, calls, titleQueue, titleCalls, unavailableEfforts, close() { server.closeAllConnections(); server.close(); } };
+  return { queue, calls, titleQueue, titleCalls, advisorQueue, advisorCalls, unavailableEfforts,
+    close() { server.closeAllConnections(); server.close(); } };
 }

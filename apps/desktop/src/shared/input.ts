@@ -1,5 +1,5 @@
 /** 输入器只持有本窗口授权的文件标识或用户粘贴的文本。 */
-import type { InputAttachment, InputMediaKind, ProviderScope } from '@omp-bot/protocol';
+import type { ImageAnchor, InputAttachment, InputMediaKind, ProviderScope } from '@omp-bot/protocol';
 
 /** 选择、拖放和目录浏览的同一文件凭据。 */
 export interface InputFile {
@@ -32,6 +32,7 @@ export interface PastedData {
 export interface PasteResult {
   /** 可编辑文字。 */ text: string;
   /** 恢复的原生附件。 */ files: ComposerAsset[];
+  /** 各图片在本次纯文字中的原始位置。 */ imageAnchors?: ImageAnchor[];
   /** 是否需用户决定如何处理检测出的秘密。 */ sensitive: boolean;
   /** 当前 SDK 设置的大段粘贴选项阈值。 */ threshold?: number;
 }
@@ -44,5 +45,6 @@ export interface InputApi {
   /** 仅列出已授权的目录的直接子项。 */ children(scope: ProviderScope, id: string): Promise<InputFile[]>;
   /** 读取已获授权的本地图片数据网址。 */ image(scope: ProviderScope, id: string): Promise<string>;
   /** 合并真实粘贴事件与系统格式。 */ paste(scope: ProviderScope, data: PastedData): Promise<PasteResult>;
-  /** 复制文字及选中的附件。 */ copy(scope: ProviderScope, text: string, files: ComposerAsset[]): Promise<void>;
+  /** 复制文字及选中的附件，按原位保留图片。 */
+  copy(scope: ProviderScope, text: string, files: ComposerAsset[], imageAnchors?: ImageAnchor[]): Promise<void>;
 }
