@@ -3,7 +3,7 @@
 > **状态**：**已实现并验收通过（2026-12-17，0 行新增补丁；已完成 15 项新增单测与离屏 Electron 全链路验收 `apps/desktop/e2e/m3-s1.mjs`）**。  
 > **关联文档**：[M3 总技术规格](m3-orchestration-and-pty.md) · [M3 交付计划](../plans/m3-delivery.md) · [M3-S0 源码实证](../research/m3-s0-omp-1971-audit.md) · [双主题规范](ui-design-tokens.md) · [停驻交互基线](m2-s1-review/dock.md)  
 > **评审原型**：[M3-S1 独立交互原型](../../prototypes/m3-s1-review/index.html)（离线样例，零网络、零内核调用）  
-> **补丁预算**：**0 行新增补丁**（维持 `19.7.1` 基线 311 行 / 23 文件，零 Rust）
+> **补丁预算**：**0 行新增补丁**（切片当时维持 `19.7.1` 基线 311 行 / 23 文件，零 Rust）。现行补丁变更为 574 行 / 35 文件。
 
 ---
 
@@ -100,5 +100,5 @@
 ### 3.2 正式端验收（原型确认后实施）
 - **适配层复用验收**：在主、子执行器验证无参、字符串、选项和失败压缩；重绑不重复触发会话启动。并发同文审批分别核对原生调用标识、独立答复、缺失内层标识及命令脱敏。
 
-1. `bun run arch:guard`（0 违规，单文件 ≤ 400 行）、`bun run typecheck`、`bun run verify:s15:upgrade`（**新增补丁 0 行**，仍 311 行）全绿。
+1. `bun run arch:guard`（0 违规，单文件 ≤ 400 行）、`bun run typecheck`、`bun run verify:s15:upgrade`（**新增补丁 0 行**；当时仍 311 行）全绿。现行补丁变更为 574 行。
 2. 契约单测与离屏 Electron 编译态实机 E2E：真实模型同轮触发双并发工具审批反序答复、Eval 内部 `tool.*` 嵌套透视与冷重开、运行中对历史轮次执行 `session.clone_branch` 验证原会话不中断且分支独立可续聊、`cacheWarming:"streaming"` 轮次结束 0 空闲请求、退出 0 残留 Worker。

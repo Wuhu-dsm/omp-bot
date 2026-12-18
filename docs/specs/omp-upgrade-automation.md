@@ -32,7 +32,7 @@
    - 桌面线协议按首次供应商请求时已经挂载的能力验收。`PI_NO_PTY=1` 禁用原生 TUI 终端，不撤销桌面显式注册的执行器；禁用服务的探针中，Bash 相比无宿主时仅多可选布尔参数 `pty` 和对应说明。变更这两项指纹须用两个新会话分别在首请求前挂载和不挂载，对照完整声明，不能复用已缓存声明的会话或跳过哈希检查。
 5. **单文件编译与实机冒烟**（`--verify`）：执行 `bun run verify:s15:upgrade`、`bun run build:worker` 与编译态冒烟，记录总耗时对照 **≤ 30 分钟** SLO。
 
-## 3. 补丁瘦身设计（`19.6.1` 487 行 → `19.7.1` 实测 311 行）
+## 3. 补丁瘦身设计（当时记录：`19.6.1` 487 行 → `19.7.1` 初升实测 311 行）
 
 遵循「补丁只开极薄 TS 原语钩子与子路径导出，不写桌面业务逻辑」原则，将 4 处膨胀或业务逻辑迁回 `packages/worker/src/adapter/`：
 
@@ -74,9 +74,9 @@
     1. 移除 [computer-approval.ts](../../packages/worker/src/adapter/computer-approval.ts) 中 `computer.control: "allow" → "prompt"` 的配置叠层绕过与强转（`19.7.1` `supervisor.ts` 已原生强制所有确认不因 `allow` 跳过）。
     2. 移除 [provider-usage-view.ts](../../packages/worker/src/adapter/provider-usage-view.ts) 中硬编码 `litellm`/`openai-codex` 名称覆盖表（`19.7.0` `providerDisplayName` 已原生提供）。
     3. 核实并更新 4 处仍有效兼容项的过时 `19.6.1` 注释；路线图 M3 同步注明 `#22870` 与 `#22962` 已由上游原生满足。
-- **复用 Skill 沉淀**：已将完整 6 阶段升级 SOP（含自动化 Agent 监听脚本、多通道防限流 Changelog 抓取、四维审计清单、门禁与转人工闸门，以及预留的发布打包扩展位）沉淀为仓库级技能 [`.agents/skills/omp-sdk-upgrade/SKILL.md`](../../.agents/skills/omp-sdk-upgrade/SKILL.md)。
+- **复用 Skill 沉淀（当时记录）**：当时写明已将完整 6 阶段升级 SOP 沉淀为仓库级技能 `.agents/skills/omp-sdk-upgrade/SKILL.md`。该路径在现行仓库中不存在，不能当作现行入口。
 
-- **补丁瘦身实绩**：`patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch` 合计 **311 行（+257 / -54，23 文件，零 Rust，0 个文件 ≥ 40 行）**，较 `19.6.1`（487 行 / 25 文件）减少 **176 行（-36.1%）**，距 600 行红线余量 **289 行**。
+- **补丁瘦身实绩（当时记录）**：`19.7.1` 初升时 `patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch` 合计 **311 行（+257 / -54，23 文件，零 Rust，0 个文件 ≥ 40 行）**，较 `19.6.1`（487 行 / 25 文件）减少 **176 行（-36.1%）**，距 600 行红线余量 **289 行**。现行补丁变更为 **574** 行 / 35 文件。
 - **上游 `19.7.1` 实际变化适配**：
   - `SdkAdapter` 单点适配 3 处 API 变更：`refreshBaseSystemPrompt` → `proposeHeadRefresh`（`computer-policy.ts`、`session-tools.ts`）；`providerConnectedName` → `authPolicyFor(id) ? providerDisplayName(id) : ...`（`provider-directory.ts`、`provider-usage-view.ts`）；移除失效调用 `session.agent.appendOnlyContext?.invalidateForModelChange()`（`session-models.ts`）。
   - 桌面内置 Slash 目录同步 3 处上游变更：`+wrapped`（`tuiOnly`）、`+reload`（别名 `refresh`）、`-reload-plugins`（总计 96 条命令、45 条 `tuiOnly`、11 条别名）。
@@ -100,7 +100,7 @@
 
 | 编号 | 遗留项 | 影响 | 是否阻塞放行 | 后续处理安排 |
 | --- | --- | --- | --- | --- |
-| TD-1 | 现有 311 行 / 23 文件私有 TS 补丁仍依赖 `19.7.1` 内部实现接缝（以 `src/task/*`、`src/daemon/units.ts` 与 `src/sdk.ts` 为主） | 后续 OMP 大版本重构内部文件时需手工变基部分补丁分块 | 否（当前 311 < 600 行，余量 289 行） | M3 引入编排与 PTY 钩子时持续严守 < 600 行红线，并将通用原语向官方仓库上游收敛 |
+| TD-1 | 当时记录：311 行 / 23 文件私有 TS 补丁仍依赖 `19.7.1` 内部实现接缝（以 `src/task/*`、`src/daemon/units.ts` 与 `src/sdk.ts` 为主）。现行补丁变更为 574 行 / 35 文件 | 后续 OMP 大版本重构内部文件时需手工变基部分补丁分块 | 否（现行 574 < 600 行） | 持续严守 < 600 行红线，并将通用原语向官方仓库上游收敛 |
 | TD-2 | 部分 M2-S1.5 历史独立探针脚本（如 `packages/worker/src/adapter/verification/{entries,eval-isolation,magic-runtime,notify-widgets,search-gate}.mjs` 与 `scripts/verify-s15-{expiry,jobs-runtime,notify,notify-widgets}.mjs`）仍保留字面量 `'19.6.1'` | 常规回归与 `upgrade:omp` 不受影响；若直接重跑旧 M2-S1.5 独立验收脚本会因版本字面量报错 | 否 | 后续需要复用某条历史独立探针时一并改为读取 `@omp-bot/protocol` 的 `LOCKED_OMP_VERSION` |
 | TD-3 | `packages/worker/src/adapter/service-leases.ts` 含 4 行局部 `declare module "@oh-my-pi/pi-coding-agent/launch/services"` 声明补齐 `serviceLeaseHooks` | 仅限单一适配文件，无跨模块扩散 | 否 | 若后续为 `dist/types/launch/services.d.ts` 补齐类型或上游原生合入钩子后即可删除 |
 

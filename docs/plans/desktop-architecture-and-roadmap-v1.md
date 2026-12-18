@@ -1,6 +1,6 @@
 # 桌面端技术架构定型与 v1 迭代路线图
 
-> **当前进度**：Phase 1（M0 → M2-S2）与 M2.5 第一波止血已合入 `dev`（[M2-S1.5 A–G 验收](m2-s1.5-delivery.md)、[M2-S2 六项正式验收](m2-s2-delivery.md#windows-x64-正式验收)、[M2.5 止血规格](../specs/m2.5-stability-hardening.md)）。Phase 2（M3）已于 2026-12-17 完成 **M3-S0 源码实证与规格冻结**，待按切片逐项完成当期前端原型采访后进入实现。
+> **当前进度**：Phase 1（M0 → M2-S2）与 M2.5 第一波止血已合入 `dev`（[M2-S1.5 A–G 验收](m2-s1.5-delivery.md)、[M2-S2 六项正式验收](m2-s2-delivery.md#windows-x64-正式验收)、[M2.5 止血规格](../specs/m2.5-stability-hardening.md)）。Phase 2 中 **M3-S0 至 M3-S4 已完成**；M3-S5、M3-S6 未做。现行锁定 OMP 19.7.1，补丁变更 574 行 / 35 文件。
 > **M3**：[OMP 19.7.1 源码实证](../research/m3-s0-omp-1971-audit.md) · [M3 技术规格](../specs/m3-orchestration-and-pty.md) · [M3 垂直切片计划](m3-delivery.md)
 > **M2-S1.5**：[审计依据](../research/m2-s1.5-sdk-capability-audit.md) · [单元 A 实证与裁决](../research/m2-s1.5-unit-a-baseline-and-feasibility.md) · [技术规格](../specs/m2-s1.5-sdk-capabilities.md) · [执行顺序与进度](m2-s1.5-delivery.md)  
 > **前置调研依据**：[omp-rpc-ui-vs-tui-research-report.md](../research/omp-rpc-ui-vs-tui-research-report.md)（100% 外部源码实证：`can1357/oh-my-pi@5aef6af1`、`nornzach/oh-my-pi-gui@8797580d`、`the-snowpear/omp-studio@be472b3d`）
@@ -10,7 +10,7 @@
 ## 1. 产品目标与已确认的架构决策
 
 ### 1.1 核心目标
-打造一款**业务能力完全对标满血 `omp tui`（显式剔除纯终端 TUI 专属特性）、且具备长期桌面生态拓展能力**的桌面端 AI 编程工作台。
+打造一款**复用 OMP 业务流程、由桌面端负责交互与展示**的桌面端 AI 编程工作台。旧文「满血对标 `omp tui`」是当时目标表述，不构成自行编排授权。
 
 ### 1.2 核心架构选型定型
 > **「Electron + 独立控制面 + 自有强类型二进制协议（Named Pipe / UDS）+ 受管编译单文件 SDK Worker（1 活跃会话 = 1 进程）+ 极薄 `bun patch`（零 Rust）」**
@@ -147,8 +147,8 @@ flowchart LR
         S15 --> S2["M2-S2<br/>子代理、后台作业管理与专项交互"]
     end
 
-    subgraph P2["Phase 2: 满血业务能力对标 (6–8 周)"]
-        M3["M3 (3–4周)<br/>满血编排层 + 极薄 TS Patch<br/>+ xterm 交互 Bash PTY"] --> M4["M4 (3–4周)<br/>全量管理中心 + 38 工具卡<br/>+ macOS/Linux 三端补齐"]
+    subgraph P2["Phase 2: 当时目标「满血业务能力对标」(6–8 周)"]
+        M3["M3 (3–4周)<br/>OMP 工作流编排 + 极薄 TS Patch<br/>+ xterm 交互 Bash PTY"] --> M4["M4 (3–4周)<br/>全量管理中心 + 38 工具卡<br/>+ macOS/Linux 三端补齐"]
     end
 
     subgraph P3["Phase 3: 高阶外设与生态拓展 (持续迭代)"]
@@ -156,7 +156,7 @@ flowchart LR
     end
 
     S2 -->|"门禁: Windows x64 桌面联调通过，极薄 TS 补丁、零 Rust"| M3
-    M4 -->|"门禁: 满血业务 1:1 对标 + Patch<=10文件零Rust"| M5
+    M4 -->|"门禁: 当时「满血 1:1 对标」+ Patch<=10文件零Rust"| M5
 ```
 
 ### Phase 1：Windows x64 骨架闭环（M0–M2）
@@ -243,31 +243,33 @@ flowchart LR
 
 ---
 
-### Phase 2：满血 `omp tui` 业务能力对标版（6–8 周，M3–M4）
+### Phase 2：当时目标「满血 `omp tui` 业务能力对标」（6–8 周，M3–M4）
 
-#### M3：Worker 工作流编排与交互 Bash PTY（预计 3–4 周 · M3-S0 已冻结）
-- 详见 [M3-S0 源码实证](../research/m3-s0-omp-1971-audit.md)、[M3 技术规格](../specs/m3-orchestration-and-pty.md)与 [M3 垂直切片计划（S0–S6）](m3-delivery.md)。沿用 M2-S1.5 准入和作业所有权，分模式启停 `propose`、`goal`、`vibe_*` 等能力；区分交互 PTY 与只读终端；补齐命名服务输入、终端流接管/断开、外源收编/解除收编、重启与持久化模式切换。运行策略默认保持关闭模型/服务端静默回退、Worker 永久保留 `PI_NOTIFICATIONS=off`（桌面通知统一由 Electron 主进程驱动），评估放开 `cacheWarming: "streaming"`（严禁 `"idle"`）。
+现行定位仍是 OMP 负责业务流程、桌面端负责交互与展示；「满血对标」不构成自行编排授权。
+
+#### M3：Worker 工作流编排与交互 Bash PTY（M3-S0 至 M3-S4 已完成；S5、S6 未做）
+- 详见 [M3-S0 源码实证](../research/m3-s0-omp-1971-audit.md)、[M3 技术规格](../specs/m3-orchestration-and-pty.md)与 [M3 垂直切片计划（S0–S6）](m3-delivery.md)。沿用 M2-S1.5 准入和作业所有权，分模式启停 `propose`、`goal`、`vibe_*` 等能力；区分交互 PTY 与只读终端。当时规划曾写命名服务输入、接管、收编、重启与持久化；M3-S3 最终只交付只读输出、确认停止与退出即停。运行策略默认保持关闭模型/服务端静默回退、Worker 永久保留 `PI_NOTIFICATIONS=off`（桌面通知统一由 Electron 主进程驱动），评估放开 `cacheWarming: "streaming"`（严禁 `"idle"`）。
 - **前置放行门禁（硬契约）**：M3-S1 ～ M3-S6 严禁跨切片提前采访；每进入一个切片前，仅针对本切片触碰的 UI 承接面（并发审批卡、计划审阅视图、`xterm.js` 抽屉、非阻塞 Dock 槽位、7 域 Mention 弹层等）完成原型与交互确认并获放行。
 - **`WorkflowOrchestrator`（`packages/worker/src/orchestrator/`，禁止直接导入 `@oh-my-pi/*`）**：经 `adapter/` 窄原语端口补齐 Plan Mode 全闭环（审阅/批注/批准压缩执行/打回/`@plan` 切模）、Vibe / Precise / Goal & Guided Goal / Loop、BTW / Tan / OMFG / Cleanse、Pause 全局暂停闸门、Schedule 跨休眠定时提示、Python Eval 快捷输入 (`$`/`$$`)、热态 7 域 `@` Mention 与 Slash 动态参数补全；
 - **工作流专用模型**：复用 M2-S2 已动态加载全部可见角色的冷配置（`86d1177` 已原生覆盖 `@plan`），在运行时优先打通 Plan 的 `@plan` 临时切换与还原，验收规划、批准压缩执行和退出还原时的实际用模，确认规划模型不覆盖主会话与子代理默认配置；
-- **极薄 TS `bun patch`（统一口径：增删合计 < 600 行、零 Rust；M3 软上限 ≤ 430 行，现状 `19.7.1` 基线 311 行）**：
+- **极薄 TS `bun patch`（统一口径：增删合计 < 600 行、零 Rust；M3 软上限 ≤ 430 行是当时规划。当时 `19.7.1` 基线 311 行；现行补丁变更 574 行 / 35 文件）**：
   - **已实证零补丁（移除原路线图旧假设）**：并发 `toolCallId` 审批与结果观察（`19.7.1` 原生 `presentApproval` + `ApprovalBroker` + `ApprovalScope` ALS）、嵌套子工具透视（`ApprovalScope` + `preloadedPreparedExtensions` + `getEvalPreludes()`）、非破坏性 `cloneBranch` / 队列 UUID / 限额确认 / `backgroundLifecycle: "desktop"`、Chat 截断与 `renderBlocks`。
   - **经 M3-S0 批准的 3 类极薄补丁（合计预估 +77 ~ +109 行）**：
     1. `tools/bash-interactive.ts` + `tools/bash.ts`（~32–40 行）：注入 `interactivePtyRunners` WeakMap，保留 `PI_NO_PTY=1` 隔离非交互与子代理，前端落地 **`xterm.js` 统一多标签终端抽屉**（同步纳入零内核本机多标签终端与极简只读/停止后台服务输出，免除原计划的守护进程补丁）；
     2. `sdk.ts` + `tools/registry.ts` + `task/executor.ts` + `package.json`（~26–37 行，按切片分批引入）：受限模式白名单放行 `propose` / `goal`、调整 Vibe `keepAlive`、补齐 `./{goals,vibe,cleanse}/*` 导出；
-    3. `daemon/{protocol,server,units}.ts`（16–30 行，复用既有补丁文件）：1 行抑制已 `attach` 时的 `TerminalQueryResponder` 防双份 CSI 应答乱码、服务 PTY `resize` 及可选代次守卫。
+    3. 当时批准的 `daemon/{protocol,server,units}.ts` 补丁（16–30 行）未按该清单落地；M3-S3 为 0 行守护进程补丁。
 - 同步关注上游 `can1357/oh-my-pi` 新版原生能力，持续瘦身补丁（已标记 21 行机械冗余按需回收）。
 
 #### M4：全量管理中心、38 工具精修与跨平台补齐（预计 3–4 周 · v1.0 RC）
 - **前置放行门禁（硬契约）**：进入 M4 前必须基于 `prototypes/` 完成用户采访，逐项定稿 Settings 中心、Model Hub、Usage/Context 看板、Session Tree/Fork/Rewind、Agent Hub、扩展管理中心及新增工具精修卡片的**原型图、UI 与交互规范**并获放行；
-- 动态 Schema Settings 中心（消费官方 `orderedSettings()`，剔除 `tuiOnly` 噪音，提供简体中文覆盖）；
+- 动态 Schema Settings 中心（消费官方 `orderedSettings()`，剔除 `tuiOnly` 噪音，提供简体中文覆盖）。供应商、模型目录、电脑操作与用量统计已在正式桌面设置中交付，不把它们再写成尚未开始的未来项；
 - **Model Hub**：统一管理 M2-S2 的子代理配置与 M3 的工作流模型，保留已有绑定和思考等级，无需重新配置。补齐全量模型角色、模型预设、采样覆盖、供应商与 API Key 管理、Secrets 隐码与粘贴密钥拦截；
-- Usage 限流配额/重置积分/Context 构成看板；
+- Usage 限流配额/重置积分/Context 构成看板。底栏用量与用量统计页已交付，完整 Context 构成看板仍属后续；
 - 可视化 Session Tree / Fork / Rewind / Handoff / 外源会话导入（Claude/Codex/AGY）/ HTML 导出；
 - Agent Hub（主/子 Agent 树与 DAG、定向 Steer/Cancel/Revive）+ Skills / Hooks / MCP / Plugins / Marketplace / Memory / Security 管理中心；按来源授权与撤销动态工具、自动学习、`cfg://` 配置写入，验证旧会话不能沿用已撤销权限；
 - 补齐 38 个内置工具精修卡片（ShellViz 管道轨迹、PR/Issue 卡片、Memory/Debug/Autoresearch 等）；
 - 扩展 macOS（arm64/x64）与 Linux（x64）单文件 Worker 构建与实机冒烟 CI；
-- **Phase 2 出口门禁**：非 TUI 满血业务 100% 对标；`bun patch` 增删合计 < 600 行、零 Rust；常规升级耗时 ≤ 2 小时。
+- **Phase 2 出口门禁（当时表述）**：非 TUI 满血业务 100% 对标；`bun patch` 增删合计 < 600 行、零 Rust；常规升级耗时 ≤ 2 小时。现行仍以复用 OMP 业务流程为准。
 
 ---
 
@@ -289,7 +291,7 @@ flowchart LR
 
 ### 后续规划：升级自动化与长期稳定性
 
-- **升级自动化（已完成，2026-12-17）**：已按第 3.2 节交付 [`scripts/upgrade-omp.ts`](../../scripts/upgrade-omp.ts)、[`scripts/upgrade-omp-lib.ts`](../../scripts/upgrade-omp-lib.ts) 与 [`scripts/verify-omp-rollback.mjs`](../../scripts/verify-omp-rollback.mjs)（规格与验收见 [omp-upgrade-automation.md](../specs/omp-upgrade-automation.md)）；同步将私有 TS `bun patch` 从 `19.6.1` 的 **487 行 / 25 文件** 瘦身至 `19.7.1` 的 **311 行 / 23 文件（零 Rust，距 600 行红线余量 289 行）**；实测完成 `@oh-my-pi/*` `19.6.1 → 19.7.1` 真实升版演练（冷安装 438.7 s + 审计/契约/差异/编译/M0 冒烟 292.0 s，自动化全链路合计 **约 12.2 分钟 ≤ 30 分钟**）及 `19.6.1 ↔ 19.7.1` 双二进制成对回滚验证（错配报 `VERSION_MISMATCH`、跨版本冷读 0 Worker、会话文件零改动、后台作业零重放）。
+- **升级自动化（已完成，2026-12-17）**：已按第 3.2 节交付 [`scripts/upgrade-omp.ts`](../../scripts/upgrade-omp.ts)、[`scripts/upgrade-omp-lib.ts`](../../scripts/upgrade-omp-lib.ts) 与 [`scripts/verify-omp-rollback.mjs`](../../scripts/verify-omp-rollback.mjs)（规格与验收见 [omp-upgrade-automation.md](../specs/omp-upgrade-automation.md)）；当时记录：同步将私有 TS `bun patch` 从 `19.6.1` 的 **487 行 / 25 文件** 瘦身至 `19.7.1` 初升的 **311 行 / 23 文件（零 Rust，距 600 行红线余量 289 行）**。现行补丁变更为 **574** 行 / 35 文件。实测完成 `@oh-my-pi/*` `19.6.1 → 19.7.1` 真实升版演练（冷安装 438.7 s + 审计/契约/差异/编译/M0 冒烟 292.0 s，自动化全链路合计 **约 12.2 分钟 ≤ 30 分钟**）及 `19.6.1 ↔ 19.7.1` 双二进制成对回滚验证（错配报 `VERSION_MISMATCH`、跨版本冷读 0 Worker、会话文件零改动、后台作业零重放）。
 - **长期稳定性（未完成）**：在 Windows x64 连续 3 天真实编码，记录崩溃、资源占用、空闲回收、唤醒续写和退出残留。短时压力测试不抵扣连续运行时间。
 
 ## 5. 关键工程 SLO 与验收指标
@@ -297,7 +299,7 @@ flowchart LR
 | 指标 | 目标值 | 验证方式 |
 |---|---|---|
 | OMP 常规升级闭环耗时 | Phase 2+ ≤ 2 小时；小版本自动化演练目标 ≤ 30 分钟（`19.6.1 → 19.7.1` 实测约 12.2 分钟） | `upgrade-omp.ts` + `SdkAdapter` 契约单测 + 实机冒烟 |
-| `bun patch` 规模红线 | 增删合计 < 600 行、零 Rust（`19.7.1` 现状 311 行 / 23 文件，余量 289 行）；暂不以文件数量阻断 | [逐路径锁定](../specs/m2-s1.5-sdk-capabilities.md#m2-s2-同版升级门禁)必要 TS 原语、对应类型与入口；版本或未经审核的差异阻断 |
+| `bun patch` 规模红线 | 增删合计 < 600 行、零 Rust（现行补丁变更 574 行 / 35 文件；311 行 / 23 文件是 19.7.1 初升当时记录）；暂不以文件数量阻断 | [逐路径锁定](../specs/m2-s1.5-sdk-capabilities.md#m2-s2-同版升级门禁)必要 TS 原语、对应类型与入口；版本或未经审核的差异阻断 |
 | 冷态历史首屏与资源 | 0 活跃 Worker 进程，侧边栏 < 100 ms | `ColdReadService` + `deferStart` 压测 |
 | 活跃会话冷启速度 | 冷启握手 **~210 ms** + 离线 `session.init` **~300 ms**（全冷启 **~500 ms**，无需 `WarmSpare`） | Windows x64 实机基准 |
 | 多工作区并发隔离 | 0 跨项目 `skill://`/`rule://`/`cwd`/环境变量泄漏 | 双 `cwd` 并发集成测试 |

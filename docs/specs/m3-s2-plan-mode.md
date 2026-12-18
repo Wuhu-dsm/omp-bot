@@ -1,9 +1,9 @@
 # M3-S2 技术与交互规格：Plan Mode 全闭环与 `@plan` 专用模型
 
-> **状态**：**已完成验收（2026-12-17）**。全栈实现、576 项仓库测试、OMP 19.7.1 补丁门禁（321/600 行，零 Rust）与离屏 Electron 全链路验收（含 7 张实景截图）均已通过。  
+> **状态**：**已完成验收（2026-12-17，当时记录）**。全栈实现、576 项仓库测试、OMP 19.7.1 补丁门禁（当时 321/600 行，零 Rust）与离屏 Electron 全链路验收（含 7 张实景截图）均已通过。现行补丁变更为 574 行。  
 > **关联文档**：[M3 总技术规格](m3-orchestration-and-pty.md) · [M3 交付计划](../plans/m3-delivery.md) · [M3-S0 源码实证](../research/m3-s0-omp-1971-audit.md) · [双主题规范](ui-design-tokens.md)  
 > **评审原型**：[M3-S2 独立交互原型](../../prototypes/m3-s2-review/index.html)（离线样例，零网络、零内核调用）  
-> **补丁预算**：**~8–10 行极薄 TS 补丁**（`src/sdk.ts` + `src/tools/registry.ts` 新增 `allowedSpecialTools?: readonly string[]`，用于在 `restrictToolNames: true` 下仅按白名单注册 `propose`；总补丁维持 `~320 / 600` 行，远低于 430 行软上限，零 Rust）
+> **补丁预算（当时规划）**：**~8–10 行极薄 TS 补丁**（`src/sdk.ts` + `src/tools/registry.ts` 新增 `allowedSpecialTools?: readonly string[]`，用于在 `restrictToolNames: true` 下仅按白名单注册 `propose`；当时总补丁维持 `~320 / 600` 行，零 Rust）。现行补丁变更为 574 行。
 
 ---
 
@@ -85,7 +85,7 @@
 
 ## 3. 验收标准（DoD）
 
-1. **架构与补丁门禁**：`arch:guard` 通过（单文件 ≤ 400 行、`orchestrator/` 零 `@oh-my-pi/*` 导入）；`typecheck` 0 错误；`verify:s15:upgrade` 通过且补丁总行数 ≤ 330 行（零 Rust）。
+1. **架构与补丁门禁**：`arch:guard` 通过（单文件 ≤ 400 行、`orchestrator/` 零 `@oh-my-pi/*` 导入）；`typecheck` 0 错误；`verify:s15:upgrade` 通过。当时补丁总行数 ≤ 330 行（零 Rust）；现行补丁变更为 574 行。
 2. **单测与集成测试**：覆盖编排层状态机、`@plan` 即时/延迟切模与恢复、真实 `createAgentSession` 下 `propose` 准入与只读保护、Host-Core 审阅防休眠、`/plan` 路由与 `WorkspaceDrawer` 互斥。
 3. **离屏 Electron 全链路 E2E 与实景截图**：覆盖 `/p` 斜杠菜单、开启态 `| 💡 计划` 与占位符、暗/亮双主题精修右侧抽屉、目录/模型/策略浮层、源码编辑自动同步、另存不关抽屉、批注打回、`compact`/`execute` 批准执行与窄窗覆盖。
 4. **编辑行预览回归**：连续编辑同一路径，正序与逆序分别打开正文和差异，核对当次独有文字。覆盖行内路径、显式文件链接、`local://` 引用、双主题、窄窗、重开历史与普通 Markdown 文件；关预览后仍可输入，不发生未处理异常或渲染进程退出。

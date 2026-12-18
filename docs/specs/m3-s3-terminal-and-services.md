@@ -1,15 +1,15 @@
 # M3-S3 技术与交互规格：交互式 Bash PTY、本机多标签终端与后台服务只读输出
 
-> **状态**：**已完成验收（2026-12-18）**。全栈实现、OMP `19.7.1` 补丁（359/600 行，0 守护进程补丁、0 Rust）、360 项桌面与服务单测、离屏 Electron 全链路验收（实测 CLS = 0.002，含 6 张实景截图）与本地 `7863` 端口真实模型端到端验收均已通过。  
+> **状态**：**已完成验收（2026-12-18，当时记录）**。全栈实现、OMP `19.7.1` 补丁（当时 359/600 行，0 守护进程补丁、0 Rust）、360 项桌面与服务单测、离屏 Electron 全链路验收（当时实测 CLS = 0.002，含 6 张实景截图）与本地 `7863` 端口真实模型端到端验收均已通过。现行补丁变更为 574 行。后续交付记录中的 CLS 以各次实测为准，不以 0 为门槛。  
 > **关联文档**：[M3 总技术规格](m3-orchestration-and-pty.md) · [M3 交付计划](../plans/m3-delivery.md) · [M3-S0 源码实证](../research/m3-s0-omp-1971-audit.md) · [双主题规范](ui-design-tokens.md)  
 > **评审原型**：[M3-S3 独立交互原型](../../prototypes/m3-s3-review/index.html)（离线样例，含无头 Chrome 2x 双主题实景截图）  
-> **补丁预算**：**~32–40 行极薄 TS 补丁**（仅 `src/tools/bash-interactive.ts` + `src/tools/bash.ts` 注入 `interactivePtyRunners` WeakMap，**0 行守护进程补丁、0 Rust**；累计补丁 ~353–361 / 600 行，远低于 430 行软上限）
+> **补丁预算（当时规划）**：**~32–40 行极薄 TS 补丁**（仅 `src/tools/bash-interactive.ts` + `src/tools/bash.ts` 注入 `interactivePtyRunners` WeakMap，**0 行守护进程补丁、0 Rust**；当时累计补丁 ~353–361 / 600 行）。现行补丁变更为 574 行。
 
 ---
 
 ## 1. 产品与交互契约（已获用户确认）
 
-沿用工作台已定双主题 Token 与尺寸（顶栏 38px、底栏 26px、深色 `#070708` / 浅色 `#ffffff`、右侧分栏抽屉共享互斥与 `< 830px` 窄窗平滑覆盖、全简体中文、**零布局偏移 CLS = 0**）。
+沿用工作台已定双主题 Token 与尺寸（顶栏 38px、底栏 26px、深色 `#070708` / 浅色 `#ffffff`、右侧分栏抽屉共享互斥与 `< 830px` 窄窗平滑覆盖、全简体中文）。布局偏移以实测 CLS 对照当时门槛，不把 CLS 写成 0。
 
 ### 1.1 顶栏概览图标与常驻「终端」入口
 1. **顶栏保持极简**：**不在顶栏新增独立终端按钮**；将顶栏既有「概览」按钮图标替换为**圆角方框内三条横线（第三条较短）**，概览卡片标题同步使用同一图标。
@@ -29,7 +29,7 @@
 1. **固定结构骨架**：顶栏 `38px`、标签栏 `40px`、副栏 `34px`、命令条 `34px` 均为显式固定高度并声明 `contain: layout style`，所有动态数字（标签数、服务数、行号）启用 `font-variant-numeric: tabular-nums`。
 2. **终端视口稳定性**：`@xterm/xterm` 宿主容器严格 `flex: 1 1 0; min-height: 0; overflow: hidden; contain: strict;`，通过 `ResizeObserver` + 单帧 `requestAnimationFrame` 合批调用 `FitAddon.fit()` 并上报 `resize`，避免抖动与布局回流。
 3. **双主题 ANSI 调色板**：深色模式（`#08090c` 终端底色，柔和冷白 `#eceef4` 前景与高辨识度 16 色 ANSI）与浅色模式（`#f9fafc` 终端底色，深墨 `#141722` 前景与 WCGA AA 对比度校准的 16 色 ANSI）无缝随全局主题切换。
-4. **验收门禁**：离屏 Electron E2E 使用 `PerformanceObserver({ type: 'layout-shift', buffered: true })` 实测打开概览、新建多标签终端、切换标签、展开交互 PTY、查看服务输出、切换深浅主题全流程 **CLS = 0（允许阈值 < 0.01）**。
+4. **验收门禁（当时门槛）**：离屏 Electron E2E 使用 `PerformanceObserver({ type: 'layout-shift', buffered: true })` 实测打开概览、新建多标签终端、切换标签、展开交互 PTY、查看服务输出、切换深浅主题全流程 **CLS = 0（允许阈值 < 0.01）**。后续交付以各次实测 CLS 为准。
 
 ---
 
@@ -81,7 +81,7 @@
   - 新建 `terminal-ipc.ts`（保持 `ipc-handlers.ts` ≤ 400 行）：绑定 `desktop.terminal.*` 与 `host.readServiceLogs` IPC；
   - **退出全清理**：`ipc-handlers.ts` `dispose()` 链同时调用 `localTerminal.disposeAll()` 与 `host.dispose()`，确保关闭单标签与退出桌面端时，所有本机终端子进程树与托管后台服务进程 100% 回收零残留。
 
-服务进程状态和代次由守护进程写入。Worker 使用 19.7.1 `cli/ps-model` 的无 I/O 终态表投影退出码及日志可读性，不为格式化另查一次服务。显式重启可能短暂发出终态并带 `exitReason: "restarting"`；同一单元仍保留租约，换代后旧停止确认和日志请求均不跨代。自动重启等待态 `state: "restarting"` 也不等于停止。断线须用原单元身份核对并重新取得本连接租约；无法核对时不得建立停止授权。
+服务进程状态和代次由守护进程写入。Worker 使用 19.7.1 `cli/ps-model` 的无 I/O 终态表投影退出码及日志可读性，不为格式化另查一次服务。守护进程侧若出现 `exitReason: "restarting"` 或 `state: "restarting"`，只用于识别中间终态，不等于桌面提供重启入口。现行桌面服务交互仍是只读输出、确认停止与退出即停。同一单元仍保留租约，换代后旧停止确认和日志请求均不跨代。断线须用原单元身份核对并重新取得本连接租约；无法核对时不得建立停止授权。
 
 ### 2.5 桌面渲染层（`apps/desktop/src/renderer/`）
 - 安装 `@xterm/xterm` 与 `@xterm/addon-fit`（复用 `vite.config.ts` 已配置的 `terminal` 分块组，满足单块 ≤ 500 KB 红线）。
@@ -104,13 +104,13 @@
 1. **静态与补丁门禁**：
    - `bun run arch:guard`（0 违规，全部业务文件 ≤ 400 行）；
    - `bun run typecheck`（0 错误）；
-   - `bun run verify:s15:upgrade` 与 `scripts/verify-s15-upgrade.test.mjs` 全通过（补丁 ≤ 365 / 600 行，0 Rust，0 守护进程补丁）；
+   - `bun run verify:s15:upgrade` 与 `scripts/verify-s15-upgrade.test.mjs` 全通过（当时补丁 ≤ 365 / 600 行，0 Rust，0 守护进程补丁；现行补丁变更为 574 行）；
    - `bun run build:worker` 与 `bun run build:desktop` 全通过（单分块 ≤ 500 KB）。
 2. **单元测试与集成测试**：
    - 覆盖 `interactive-pty.ts`（根会话注册与子代理/非交互 `PI_NO_PTY=1` 零泄漏、输入/缩放/单停返回 `[aborted]` 不中断整轮、`abort`/`dispose` 杀进程树、`active_terminals` 防休眠）；
    - 覆盖 `--local-pty` CLI 生命周期（启动、读写、resize、关闭与 stdin 断开自清理）；
    - 覆盖 `read_service_logs` 的真实 PTY / 非 PTY 尾窗、游标与脱敏。只在日志正文验收：静默轮询不增长、追加仅一次、真实同文多行不丢、滑窗与清空不残留、换代不串读、ANSI 展示和复制一致，命令栏命中不算通过；
-   - 使用真实守护进程核对显式重启中间终态、同单元换代、旧确认拒绝、断线换租约和真实停止后的退出码及租约释放；
+   - 使用真实守护进程核对中间终态（含守护进程侧 `restarting`）、同单元换代、旧确认拒绝、断线换租约和真实停止后的退出码及租约释放；桌面不提供服务重启入口；
    - 覆盖渲染层多标签状态机（连续点击新建 3 个标签、切会话保活、关标签销毁、Agent PTY 自动覆盖展开）。
 3. **离屏 Electron 全链路 E2E（含真实模型 7863 端口验收 + CLS + 实景截图）**：
    - 新建 `apps/desktop/e2e/m3-s3.mjs`：
