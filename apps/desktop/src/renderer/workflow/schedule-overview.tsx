@@ -69,7 +69,7 @@ export function ScheduleOverviewSection({ chat }: { /** 当前前台会话。 */
               onClick={() => void useWorkbench.getState().scheduleRunNow(item.id)}>立即</button>
             <button type="button" className={OV_SCHEDULE_BTN_DANGER_CLASS} data-schedule-cancel={item.id}
               title="取消此定时提示"
-              onClick={() => void useWorkbench.getState().scheduleCancel(item.id)}>取消</button>
+              onClick={() => void useWorkbench.getState().scheduleCancel({ id: item.id })}>取消</button>
           </div>
         </div>
         <div className={OV_SCHEDULE_TEXT_CLASS} title={item.text}>{item.text}</div>

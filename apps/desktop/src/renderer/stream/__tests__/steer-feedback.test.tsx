@@ -56,6 +56,7 @@ test('命令受理后保留插话进度，收到同轮用户消息才显示送�
     const started = runtime.start(chat.id, draft);
     const emit = (event: Extract<HostControlEvent, { kind: 'session_event' }>['event']) =>
       receive({ kind: 'session_event', tabId: chat.id, runtimeEpoch: 1, event });
+    emit({ type: 'agent_start', turnId: 'native' });
     emit({ type: 'message_end', role: 'user', payload: { text: '任务' } });
     chat.queue = [{ ...draft, id: 'more', text: '补充', mode: 'steer' }];
     expect(dock()).toContain('在本轮插话');

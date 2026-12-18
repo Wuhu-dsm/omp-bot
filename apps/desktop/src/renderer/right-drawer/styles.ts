@@ -5,7 +5,8 @@ import { cn } from '../lib/cn';
 export const RD_DRAWER_CLASS = cn(
   'sa-workspace-drawer right-drawer relative flex flex-col min-h-0 min-w-0',
   'flex-[0_0_var(--right-drawer-width,480px)]',
-  'border-l border-l-[var(--sa-line,var(--border-hairline))] bg-[var(--sa-panel,var(--surface-canvas))] text-ink',
+  'border-l border-l-[color:var(--land-rule,var(--border-hairline))] bg-[var(--land-panel,var(--surface-canvas))] text-ink',
+  '[background-image:var(--land-grain,none)] [backdrop-filter:var(--land-filter,none)]',
   'font-sans font-normal text-[13px] leading-[1.5] z-[4]',
   'motion-safe:animate-[sa-enter_160ms_ease-out_both]',
   "[.sa-workspace[data-workspace-layout='narrow']>&]:absolute [.sa-workspace[data-workspace-layout='narrow']>&]:inset-0",
@@ -13,7 +14,7 @@ export const RD_DRAWER_CLASS = cn(
   "data-[expanded='true']:absolute data-[expanded='true']:inset-0 data-[expanded='true']:w-auto data-[expanded='true']:flex-auto data-[expanded='true']:border-l-0",
 );
 
-/** 抽屉左缘拖拽调宽分隔条（与左侧栏拖拽条保持一致的棱镜高亮和像素读数）。 */
+/** 抽屉左缘调宽分隔条：保留读数，按场景材质在指针高度产生局部边光。 */
 export const RD_RESIZE_CLASS = cn(
   'rd-resize absolute top-0 bottom-0 -left-[5px] w-[10px] z-[12] cursor-col-resize touch-none select-none outline-none',
   "[.sa-workspace[data-workspace-layout='narrow']_&]:hidden",
@@ -21,8 +22,8 @@ export const RD_RESIZE_CLASS = cn(
   '[&:is(:hover,:focus-visible,[data-measure])]:before:content-[""]',
   '[&:is(:hover,:focus-visible,[data-measure])]:before:absolute [&:is(:hover,:focus-visible,[data-measure])]:before:top-0 [&:is(:hover,:focus-visible,[data-measure])]:before:bottom-0',
   '[&:is(:hover,:focus-visible,[data-measure])]:before:left-[4px] [&:is(:hover,:focus-visible,[data-measure])]:before:w-[2px]',
-  '[&:is(:hover,:focus-visible,[data-measure])]:before:[background:linear-gradient(var(--prism-pink),var(--prism-violet),var(--prism-cyan))]',
-  '[&:is(:hover,:focus-visible,[data-measure])]:before:shadow-[var(--prism-glow)]',
+  '[&:is(:hover,:focus-visible,[data-measure])]:before:[background-image:var(--land-seam)]',
+  'forced-colors:focus-visible:before:bg-[Highlight]',
   'data-[measure]:after:content-[attr(data-measure)] data-[measure]:after:absolute data-[measure]:after:top-3 data-[measure]:after:right-[14px]',
   'data-[measure]:after:py-1 data-[measure]:after:px-[9px] data-[measure]:after:whitespace-nowrap data-[measure]:after:pointer-events-none',
   'data-[measure]:after:text-[length:var(--text-xs)] data-[measure]:after:tabular-nums data-[measure]:after:text-ink',
@@ -32,8 +33,7 @@ export const RD_RESIZE_CLASS = cn(
 
 /** 抽屉顶部统一标签栏。 */
 export const RD_TABBAR_CLASS = cn(
-  'rd-tabbar flex items-center gap-1 flex-none h-[40px] px-2 border-b border-hairline',
-  'bg-[color-mix(in_srgb,var(--surface-chrome)_65%,transparent)]',
+  'rd-tabbar flex items-center gap-1 flex-none h-[40px] px-2 border-b border-b-[color:var(--sa-line,var(--border-hairline))]',
 );
 
 /** 横向可滚动标签轨。 */
@@ -52,7 +52,9 @@ export const RD_TAB_BASE_CLASS = cn(
 
 /** 激活标签样式。 */
 export const RD_TAB_ACTIVE_CLASS = cn(
-  'bg-canvas text-ink border border-hairline shadow-[0_1px_2px_rgba(0,0,0,0.08)]',
+  'bg-[var(--land-picked,var(--surface-canvas))] hover:bg-[var(--land-picked-hover,var(--surface-hover))] text-ink',
+  'border border-[color:var(--land-rule,var(--border-hairline))] forced-colors:border-[Highlight]',
+  '[background-image:var(--land-rim)] [background-repeat:no-repeat] [background-position:bottom] [background-size:calc(100%_-_12px)_1px]',
 );
 
 /** 未激活标签样式。 */
@@ -93,7 +95,11 @@ export const RD_ADD_ITEM_CLASS = cn(
 );
 
 /** 抽屉主内容视口（填满剩余高度，供各子标签页内容渲染）。 */
-export const RD_CONTENT_CLASS = 'rd-content flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden';
+export const RD_CONTENT_CLASS = cn(
+  'rd-content flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden',
+  // 终端字符区保留不透景的底色；原生网页与文件内容仍由各自视图绘制。
+  '[.right-drawer[data-right-active-kind=terminal]_&]:[--term-bg:var(--surface-canvas)] [.right-drawer[data-right-active-kind=terminal]_&]:[--term-sub-bg:var(--surface-chrome)]',
+);
 
 /** 拖拽期间覆盖原生 Browser WebContentsView 的占位提示。 */
 export const RD_BROWSER_DRAG_SHIELD_CLASS = cn(

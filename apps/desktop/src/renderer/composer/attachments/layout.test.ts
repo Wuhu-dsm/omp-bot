@@ -23,9 +23,22 @@ describe('粘贴正文与折叠卡', () => {
     expect(pastePresentation('字'.repeat(1001))).toBe('fold');
   });
 
-  test('从一百行给出处理选项，使用 SDK 覆盖的门槛', () => {
+  test('默认九十九行只折叠，一百行打开菜单，混合换行按逻辑行计算', () => {
     expect(pastePresentation('行\n'.repeat(98) + '末尾')).toBe('fold');
-    expect(pastePresentation('行\n'.repeat(99) + '末尾')).toBe('offer');
+    expect(pastePresentation('行\n行\r\n行\r'.repeat(33) + '末尾')).toBe('offer');
+  });
+
+  test('正的自定义阈值只对已折叠的文本生效', () => {
+    expect(pastePresentation('行\n'.repeat(9) + '末尾', 10)).toBe('text');
+    expect(pastePresentation('行\n'.repeat(23) + '末尾', 25)).toBe('fold');
     expect(pastePresentation('行\n'.repeat(24) + '末尾', 25)).toBe('offer');
+  });
+
+  test('零阈值关闭自动菜单，不改变短文本和长文本的折叠门槛', () => {
+    expect(pastePresentation('行\n'.repeat(9) + '末尾', 0)).toBe('text');
+    expect(pastePresentation('行\n'.repeat(10) + '末尾', 0)).toBe('fold');
+    expect(pastePresentation('行\n'.repeat(99) + '末尾', 0)).toBe('fold');
+    expect(pastePresentation('字'.repeat(1000), 0)).toBe('text');
+    expect(pastePresentation('字'.repeat(1001), 0)).toBe('fold');
   });
 });

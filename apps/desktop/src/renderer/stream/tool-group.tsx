@@ -30,7 +30,6 @@ import {
 export interface TurnViewState {
   /** 用户是否手动打开或关闭已结束轮次的执行记录。 */ historyOpen?: boolean;
   /** 由用户明确设置过的组开合状态。 */ groups: Map<string, boolean>;
-  /** 历史遗留读取段状态槽位，仅保留兼容清空。 */ readBundles?: Map<string, boolean>;
   /** 上翻检查时保留组内阅读位置；贴底时不用记。 */ offsets: Map<string, number>;
   /** 仅记住手动展开的思考段标识，不保留文字。 */ openThoughtKey?: string;
   /** 显式修改的工具详情展开状态。 */ disclosures: Map<string, boolean>;
@@ -89,7 +88,6 @@ export function resetGroupExpansions(memory: TurnViewState, tools: Tool[], thoug
   for (const tool of tools) {
     memory.disclosures.delete(tool.id);
     memory.disclosures.delete(`${tool.id}:computer`);
-    memory.readBundles?.delete(tool.id);
   }
   const targetId = groupId ?? tools[0]?.id;
   if (targetId) memory.offsets.delete(targetId);

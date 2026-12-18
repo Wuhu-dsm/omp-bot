@@ -172,6 +172,7 @@ blocking: true
     assert.ok(await grandRow.evaluate(el => el === document.activeElement), '关闭抽屉后应回焦至被点击的孙代理文件行');
 
     // 3. 验收右上角 Overview 实时 Git 未提交改动入口与抽屉（「未提交改动」+「对比分支」）。
+    await page.locator('[data-overview-toggle][aria-pressed=false]').click();
     const overviewSummary = page.locator('[data-review-summary][data-review-source=git]');
     await overviewSummary.waitFor({ timeout: 15000 });
     assert.match(await overviewSummary.innerText(), /6 个文件/);
@@ -212,6 +213,8 @@ blocking: true
     const diffCard = page.locator('[data-turn-diff]').first();
     await diffCard.waitFor({ timeout: 15000 });
     assert.match(await diffCard.innerText(), /3 个文件已改动/);
+    const show = page.locator('[data-overview-toggle][aria-pressed=false]');
+    if (await show.isVisible()) await show.click();
     const overviewSummary = page.locator('[data-review-summary][data-review-source=git]');
     await overviewSummary.waitFor({ timeout: 15000 });
     assert.match(await overviewSummary.innerText(), /6 个文件/);

@@ -15,34 +15,34 @@ export interface BackgroundThemeInfo {
   keywords: readonly string[];
 }
 
-/** 桌面端正式内置的 4 套原生高清 2D 动态背景（默认 GTA 6 罪恶海滨）。 */
+/** 展示原创场景名；旧称仍可从设置搜索命中。 */
 export const BACKGROUND_THEMES: readonly BackgroundThemeInfo[] = [
   {
     id: 'vice',
-    label: '罪恶海滨 · 迈阿密霓虹',
-    badge: 'GTA 6',
-    description: '深色迈阿密紫粉霓虹晚霞与浅色烈日碧海全景，贯穿左右栏的棕榈大道与超跑警灯追逐彩蛋。',
-    keywords: ['gta', 'gta6', '罪恶都市', '迈阿密', '海滨', '棕榈', '超跑', '警车', '默认'],
+    label: '潮汐大道',
+    badge: '海滨插画',
+    description: '会话望向海湾，探索时沿岸跟车，等桥升起让船通过。',
+    keywords: ['gta', 'gta6', 'gta 6', '罪恶都市', '罪恶海滨', '迈阿密霓虹', '海滨', '棕榈', '超跑', '警车', '默认'],
   },
   {
     id: 'kingdom',
-    label: '星耀蘑菇王国',
-    badge: '任天堂',
-    description: '深色星夜关卡与浅色经典晴空全景，左右栏延续翠绿水管与山坡，点击问号砖顶出蘑菇与无敌星。',
-    keywords: ['任天堂', '马里奥', '蘑菇', '问号砖', '水管', '金币', '星夜', '晴空'],
+    label: '风车邮路',
+    badge: '像素田园',
+    description: '轻点栈道齿轮，让小信使跳上梯田，送达邮章点亮风车。',
+    keywords: ['任天堂', '马里奥', '星耀蘑菇王国', '问号砖', '水管', '金币', '星夜', '晴空'],
   },
   {
     id: 'hyrule',
-    label: '海拉鲁静夜',
-    badge: '任天堂',
-    description: '左栏远望希卡高塔、中景双子峰神庙光柱与右景精灵古树篝火，点击添柴爆火星或放符文波。',
-    keywords: ['任天堂', '塞尔达', '海拉鲁', '神庙', '篝火', '大师剑', '萤火虫', '极光'],
+    label: '云脊旷野',
+    badge: '山野绘景',
+    description: '掠过草坡惊起鸟群，轻点营火，让远方的石塔亮起信标。',
+    keywords: ['任天堂', '塞尔达', '海拉鲁静夜', '神庙', '篝火', '大师剑', '萤火虫', '极光'],
   },
   {
     id: 'gameboy',
     label: '掌机星海',
-    badge: '任天堂',
-    description: '深色背光荧光绿与浅色初代 DMG 高清矢量宇宙，全窗贯通律动声波与星际战机激光碎陨石。',
+    badge: '四色液晶',
+    description: '扫描矿带，派飞船采集，沿着轨道追踪回传的信号。',
     keywords: ['任天堂', 'gameboy', 'dmg', '掌机', '液晶', '太空', '战机', '星海'],
   },
 ] as const;

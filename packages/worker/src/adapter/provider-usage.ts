@@ -1,6 +1,6 @@
 /** 独立用量管道：同配置使用 OMP 的认证和用量缓存，不启动会话或发现模型。 */
 import { join } from 'node:path';
-import type { UsageCredential } from '@oh-my-pi/pi-ai';
+import { buildUsageCredential } from '@oh-my-pi/pi-ai/auth/usage-cache';
 import { ModelRegistry, Settings, discoverAuthStorage } from '@oh-my-pi/pi-coding-agent';
 import { cfgDisabledProviders, usageRefreshIntervalMs } from '@oh-my-pi/pi-coding-agent/config/model-settings';
 import { setCommandConfigValuesEnabled } from '@oh-my-pi/pi-coding-agent/config/resolve-config-value';
@@ -17,24 +17,9 @@ function supportsStoredUsage(authStorage: DiscoveredAuth, registry: ModelRegistr
   const impl = authStorage.usage.providerFor(entry.provider as Parameters<DiscoveredAuth['usage']['providerFor']>[0]);
   if (!impl) return false;
   if (!impl.supports) return true;
-  const credential: UsageCredential = entry.credential.type === 'oauth'
-    ? {
-        type: 'oauth',
-        accessToken: entry.credential.access,
-        refreshToken: entry.credential.refresh,
-        expiresAt: entry.credential.expires,
-        accountId: entry.credential.accountId,
-        projectId: entry.credential.projectId,
-        email: entry.credential.email,
-        orgId: entry.credential.orgId,
-        orgName: entry.credential.orgName,
-        enterpriseUrl: entry.credential.enterpriseUrl,
-        apiEndpoint: entry.credential.apiEndpoint,
-      }
-    : { type: 'api_key', apiKey: entry.credential.key };
   return impl.supports({
     provider: entry.provider,
-    credential,
+    credential: buildUsageCredential(entry.credential),
     baseUrl: registry.getProviderBaseUrl(entry.provider),
   });
 }

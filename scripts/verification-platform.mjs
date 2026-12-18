@@ -1,19 +1,20 @@
 /** 仅供验收脚本使用；解析依赖位置不加载 SDK 或用户配置。 */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import worker from '../packages/worker/package.json' with { type: 'json' };
 
 const windows = process.platform === 'win32';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 export const exeSuffix = windows ? '.exe' : '';
 export const workerPath = join(repo, `dist/worker/omp-bot-worker${exeSuffix}`);
-export const lockedOmpVersion = JSON.parse(readFileSync(join(repo, 'packages/worker/package.json'), 'utf8'))
-  .dependencies['@oh-my-pi/pi-coding-agent'];
+// 单文件探针的 import.meta.url 位于 Bun 虚拟文件系统内，不能向上查找仓库。
+export const lockedOmpVersion = worker.dependencies['@oh-my-pi/pi-coding-agent'];
 export const tempBase = realpathSync(tmpdir());
 const key = path => windows ? path.toLowerCase() : path;
 

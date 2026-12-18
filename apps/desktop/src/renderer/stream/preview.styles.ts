@@ -1,4 +1,4 @@
-/** 文件与读取结果分栏预览（FilePreview / PreviewCode / ReadResult / LocalPreview）的 Tailwind CSS v4 样式常量。 */
+/** 文件与读取结果预览（StreamPreviewPane / PreviewCode / ReadResult / LocalPreview）的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
 
 /** 预览分栏与代码语法高亮共享变量。 */
@@ -32,36 +32,13 @@ export const TOOL_SYNTAX_CLASS = cn(
   '[&_:is(.hljs-comment,.hljs-quote)]:text-[var(--syntax-note)]',
 );
 
-/** 分栏拖拽分隔条。 */
-export const PV_RESIZE_CLASS = cn(
-  'pv-resize relative flex-none w-px bg-[var(--border-control)] outline-none cursor-col-resize touch-none z-[1]',
-  '[--tool-accent:color-mix(in_srgb,var(--prism-violet)_78%,var(--ink-primary))]',
-  'before:content-[""] before:absolute before:inset-y-0 before:-inset-x-[4px]',
-  'after:content-[""] after:absolute after:inset-y-0 after:-inset-x-px after:opacity-0 after:bg-[var(--tool-accent)]',
-  'motion-safe:after:transition-opacity motion-safe:after:duration-[160ms]',
-  'hover:after:opacity-80 hover:after:bg-[var(--prism-violet)]',
-  'focus-visible:after:opacity-80 focus-visible:after:bg-[var(--prism-violet)]',
-  '[.pv-dragging_&]:after:opacity-80 [.pv-dragging_&]:after:bg-[var(--prism-violet)]',
-);
-
-/** 文件预览分栏外壳。 */
+/** 右侧抽屉负责尺寸和覆盖层；代码、结果与快照共用语法变量。 */
 export const PV_PANEL_CLASS = cn(
-  'pv-panel desktop-file-preview',
+  'pv-panel flex flex-col flex-1 min-h-0 min-w-0 bg-canvas text-ink overflow-hidden',
+  '[&_.pv-modes_button]:inline-flex [&_.pv-modes_button]:items-center [&_.pv-modes_button]:gap-[5px]',
+  '[&_.pv-modes_button]:px-2 [&_.pv-modes_button]:py-1 [&_.pv-modes_button]:rounded-sm [&_.pv-modes_button:hover]:bg-hover',
   PREVIEW_VARS,
-  'flex-none grid grid-rows-[auto_auto_minmax(0,1fr)] grid-cols-[minmax(0,1fr)] min-w-0 h-full',
-  'bg-[var(--surface-canvas)] text-[var(--ink-primary)] text-[length:var(--text-sm)] tabular-nums select-text',
-  'motion-safe:animate-[pv-enter_0.2s_ease-out]',
-  '[.pv-dragging_&]:cursor-col-resize [.pv-dragging_&]:select-none',
-  '[&_button]:inline-flex [&_button]:items-center [&_button]:justify-center [&_button]:gap-[5px]',
-  '[&_button]:border-0 [&_button]:py-[4px] [&_button]:px-[8px] [&_button]:rounded-[var(--radius-sm)]',
-  '[&_button]:text-[var(--stream-secondary)] [&_button]:select-none',
-  '[&_button:hover]:bg-[var(--surface-hover)] [&_button:hover]:text-[var(--ink-primary)]',
-  '[&_button:focus-visible]:bg-[var(--surface-hover)] [&_button:focus-visible]:text-[var(--ink-primary)]',
-  '[&_.tool-icon]:w-[28px] [&_.tool-icon]:h-[28px] [&_.tool-icon]:p-0 [&_.tool-icon]:flex-none',
 );
-
-/** 窄窗或展开态覆盖全区定位。 */
-export const PV_OVERLAY_CLASS = 'is-overlay absolute inset-0 z-[4]';
 
 /** 预览顶栏。 */
 export const PV_HEAD_CLASS = cn(

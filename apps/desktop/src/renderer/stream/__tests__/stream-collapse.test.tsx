@@ -64,22 +64,32 @@ test('手动查看的工具明细不随旧组自动隐藏，关闭明细或手�
   expect(render(memory, 'success', true)).not.toContain('data-call="first"');
 });
 
-test('问答回执卡不再渲染底部多余操作栏，保留轮末回复操作栏', () => {
+test('问答卡仍只读，只在已结算轮次底部提供可继承的问答分支', () => {
+  const asked: Tool = { id: 'ask-config', name: 'ask', status: 'success', started: 2, args: {}, output: '' };
   const turn: Turn = {
-    id: 'qa', user: '确认部署方式', started: 1, ended: 10000,
+    id: 'qa', anchorId: 'qa-anchor', user: '确认部署方式', started: 1, ended: 10000,
     blocks: [
-      { kind: 'answers', rows: [{ title: '是否覆盖现有配置？', text: '仅更新差异项' }] },
+      { kind: 'tool', tool: asked },
+      { kind: 'answers', toolCallId: asked.id, rows: [{ title: '是否覆盖现有配置？', text: '仅更新差异项' }] },
       { kind: 'text', text: '已按你的选择完成配置。' },
     ],
   };
   const html = renderTurn(turn, state());
-  expect(html).toContain('class="dk-receipt stream-answers"');
-  expect(html).toContain('是否覆盖现有配置？');
-  expect(html).toContain('仅更新差异项');
-  expect(html).not.toContain('dk-receipt-actions');
-  expect(html).not.toContain('从问答处分支');
-  expect(html).not.toContain('复制问答');
-  expect(html).toContain('class="stream-footer"');
+  const card = html.match(/<article class="dk-receipt stream-answers">.*?<\/article>/s)?.[0];
+  expect(card).toContain('是否覆盖现有配置？');
+  expect(card).toContain('仅更新差异项');
+  expect(card).not.toMatch(/<button|从问答处分支|复制问答/);
+  expect(html).toMatch(/<footer class="stream-footer">.*aria-label="从此处分支".*aria-label="从问答处分支".*<\/footer>/s);
+  expect(renderTurn({ ...turn, ended: undefined }, state())).not.toContain('从问答处分支');
+  const answeredOnly = renderTurn({ ...turn, blocks: turn.blocks.slice(0, 2) }, state());
+  expect(answeredOnly).toMatch(/<footer class="stream-footer">.*aria-label="从问答处分支".*<\/footer>/s);
+  expect(answeredOnly).not.toContain('aria-label="点赞"');
+
+  const skipped: Turn = { ...turn, blocks: [
+    { kind: 'tool', tool: asked },
+    { kind: 'answers', toolCallId: asked.id, rows: [{ title: '是否覆盖现有配置？', text: '已跳过' }] },
+  ] };
+  expect(renderTurn(skipped, state())).not.toContain('从问答处分支');
 });
 
 test('任务结束后默认折起工具组、中间正文、子代理与审批回执，保留最终正文、插话、问答、生图、报错与改动卡', () => {
@@ -113,7 +123,6 @@ test('任务结束后默认折起工具组、中间正文、子代理与审批�
   };
 
   const memory = state();
-  memory.readBundles = new Map([['r1', true]]);
   // 默认收起
   const collapsed = renderTurn(turn, memory);
   expect(collapsed).toContain('class="stream-duration"');
@@ -154,7 +163,6 @@ test('任务结束后默认折起工具组、中间正文、子代理与审批�
   resetTurnHistoryExpansions(memory);
   memory.historyOpen = false;
   expect(memory.groups.size).toBe(0);
-  expect(memory.readBundles.size).toBe(0);
   expect(memory.disclosures.size).toBe(0);
   expect(memory.openThoughtKey).toBeUndefined();
   expect(memory.diffOpen).toBe(true);
@@ -211,7 +219,6 @@ test('收起单个工具组时清空该组内子工具、电脑操作、思考�
   memory.disclosures.set('other-group-tool', true);
   memory.offsets.set('r1', 120);
   memory.offsets.set('other-group', 64);
-  memory.readBundles = new Map([['r1', true], ['other-bundle', true]]);
   memory.openThoughtKey = '1:100';
 
   resetGroupExpansions(memory, [t1, t2, t3], '1:100');
@@ -222,8 +229,6 @@ test('收起单个工具组时清空该组内子工具、电脑操作、思考�
   expect(memory.disclosures.get('other-group-tool')).toBe(true);
   expect(memory.offsets.has('r1')).toBe(false);
   expect(memory.offsets.get('other-group')).toBe(64);
-  expect(memory.readBundles.has('r1')).toBe(false);
-  expect(memory.readBundles.get('other-bundle')).toBe(true);
   expect(memory.openThoughtKey).toBeUndefined();
 
   // 重新展开该组后，所有读取与执行工具均按顺序平铺，且工具详情回到收起态

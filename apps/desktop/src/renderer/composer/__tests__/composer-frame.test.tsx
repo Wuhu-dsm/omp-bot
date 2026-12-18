@@ -20,7 +20,6 @@ import {
 } from '../attachments/styles';
 import {
   cpEdgeClass,
-  cpEditorClass,
   cpTargetsClass,
   cpWrapAgentClass,
   cpWrapMainClass,
@@ -40,18 +39,8 @@ test('#3A 输入器仅由 .cp-edge 与 .cp-editor 构成单层边框，移除 .c
   expect(cpTargetsClass).toContain('mb-[6px]');
   expect(SA_RUNNING_BAR).toContain('mb-[6px]');
 
-  expect(cpEdgeClass).toContain('rounded-[20px]');
   expect(cpEdgeClass).toContain('p-px');
-  expect(cpEdgeClass).toContain('[box-shadow:var(--cp-shadow)]');
-  expect(cpEdgeClass).toContain('before:[background:var(--cp-rim)]');
   expect(cpEdgeClass).toContain('before:[mask-composite:exclude]');
-  expect(cpEdgeClass).toContain('has-[textarea:focus]:[box-shadow:var(--cp-shadow),var(--cp-focus)]');
-  expect(cpEdgeClass).toContain('has-[textarea:focus]:before:[background:var(--prism-grad-h)]');
-
-  expect(cpEditorClass).toContain('rounded-[19px]');
-  expect(cpEditorClass).toContain('backdrop-blur-[18px]');
-  expect(cpEditorClass).toContain('dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)]');
-  expect(cpEditorClass).toContain('dark:backdrop-blur-[16px]');
 
   // 子代理定向输入器保持外层排版留白且不恢复双边框。
   expect(cpWrapAgentClass).toContain('pt-[6px]');

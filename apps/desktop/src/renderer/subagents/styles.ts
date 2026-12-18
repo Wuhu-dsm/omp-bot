@@ -36,35 +36,25 @@ export const SA_ACTIVE_DOT_BEFORE = cn(
 
 /** 子代理工作区根容器：注入共享变量、容器查询、右栏抽屉几何与覆盖层级。 */
 export const SA_WORKSPACE = cn(
-  'desktop-chat sa-workspace flex relative w-full h-full min-h-0 isolate [container-type:inline-size]',
+  'desktop-chat sa-workspace flex relative w-full h-full min-h-0 isolate [container-type:inline-size] [container-name:workspace]',
   'dark:[--surface-canvas:var(--stream-canvas)]',
   '[&.pv-dragging]:cursor-col-resize [&.pv-dragging]:select-none',
   '[--sa-panel:var(--surface-canvas)]',
   '[--sa-bubble:var(--surface-selected)]',
   '[--sa-link:color-mix(in_srgb,var(--prism-violet)_66%,var(--ink-primary))]',
-  '[--sa-line:var(--border-hairline)]',
+  '[--sa-line:color-mix(in_srgb,var(--land-rule,var(--border-hairline))_55%,transparent)]',
   '[--sa-subtle:var(--ink-muted)]',
-  '[html[data-bg]_&]:[--sa-panel:color-mix(in_srgb,var(--surface-chrome)_58%,transparent)]',
-  '[html[data-bg]_&]:[--sa-line:var(--border-hairline)]',
-  '[html[data-bg]_&]:[--sa-link:var(--status-active)]',
-  '[html[data-bg]_&]:[&>.sa-workspace-drawer]:backdrop-blur-[9px] [html[data-bg]_&]:[&>.sa-workspace-drawer]:backdrop-saturate-[126%]',
-  '[&>.sa-workspace-drawer]:flex [&>.sa-workspace-drawer]:flex-col [&>.sa-workspace-drawer]:flex-[0_0_var(--right-drawer-width,480px)]',
-  '[&>.sa-workspace-drawer]:min-h-0 [&>.sa-workspace-drawer]:min-w-0',
-  '[&>.sa-workspace-drawer]:border-l [&>.sa-workspace-drawer]:border-l-[var(--sa-line)]',
-  '[&>.sa-workspace-drawer]:bg-[var(--sa-panel)] [&>.sa-workspace-drawer]:text-ink',
-  '[&>.sa-workspace-drawer]:font-normal [&>.sa-workspace-drawer]:text-[13px] [&>.sa-workspace-drawer]:leading-[1.5] [&>.sa-workspace-drawer]:font-sans',
-  '[&>.sa-workspace-drawer]:z-[3] [&>.sa-workspace-drawer]:animate-[sa-enter_180ms_ease-out_both] motion-reduce:[&>.sa-workspace-drawer]:!animate-none',
-  "[&[data-workspace-layout='narrow']>.sa-workspace-drawer]:absolute [&[data-workspace-layout='narrow']>.sa-workspace-drawer]:inset-0",
-  "[&[data-workspace-layout='narrow']>.sa-workspace-drawer]:w-auto [&[data-workspace-layout='narrow']>.sa-workspace-drawer]:border-l-0",
-  "[&>.sa-workspace-drawer[data-expanded='true']]:absolute [&>.sa-workspace-drawer[data-expanded='true']]:inset-0",
-  "[&>.sa-workspace-drawer[data-expanded='true']]:w-auto [&>.sa-workspace-drawer[data-expanded='true']]:border-l-0",
   '[&>.pv-panel.is-overlay]:z-[4]',
   '[&_[data-event-status=failed]]:text-status-error [&_[data-event-status=retry-failed]]:text-status-error',
   '[&_[data-event-status=retry]]:text-status-attention [&_[data-event-status=approval]]:text-status-attention [&_[data-event-status=stopping]]:text-status-attention',
 );
 
-/** 主对话区容器：概览以绝对定位浮层叠于右上角，主对话与输入器宽度不随概览开合变化。 */
-export const SA_MAIN = 'sa-main relative flex flex-1 flex-col min-w-0 min-h-0 [&>.m2-chat-layout]:h-auto';
+/** 主列保留单栏左锚；并排时限制额外留白，全覆盖时保持原布局。 */
+export const SA_MAIN = cn(
+  'sa-main relative flex flex-1 flex-col min-w-0 min-h-0 [&[inert]]:invisible [&>.m2-chat-layout]:h-auto',
+  '[--reading-start:max(0px,calc((var(--workspace-inline-size,0px)_-_var(--cp-width))/2))]',
+  '[.sa-workspace[data-workspace-drawer]:not([data-workspace-covered])>&]:[--reading-gap-cap:12%]',
+);
 
 /** 未读圆点标记（子代理树与会话概览共用）。 */
 export const SA_UNREAD = 'sa-unread flex-[0_0_6px] w-[6px] h-[6px] rounded-full bg-[var(--sa-link)]';

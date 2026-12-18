@@ -80,6 +80,13 @@ describe("OMP 19.7.1 工作流宿主与目标模式适配器集成测试", () =>
         rebindTools: async () => { rebindCount++; },
         emit: ev => events.push(ev),
         dispatchTurn: async message => { dispatched.push(message); },
+        dispatchSchedule: async (item, receipt) => {
+          dispatched.push(item.text);
+          receipt.admitted(false);
+          receipt.delivered();
+          return undefined;
+        },
+        returnSchedule: async () => false,
       });
 
       try {
@@ -128,6 +135,17 @@ describe("OMP 19.7.1 工作流宿主与目标模式适配器集成测试", () =>
         expect(dispatched).toEqual(["定时巡检单测"]);
         expect(events.some(e => e.type === "schedule_fired" && e.scheduleFired?.item.id === added.item.id)).toBe(true);
 
+        const first = await hosts.workflow.orchestrator.addSchedule({ when: "30m", text: "只取消此项" });
+        const second = await hosts.workflow.orchestrator.addSchedule({ when: "31m", text: "保留此项" });
+        expect(hosts.workflow.orchestrator.cancelSchedule({ id: first.item.id })).toEqual({
+          cancelled: 1, snapshot: { items: [second.item] },
+        });
+        expect(session.scheduledPrompts.prompts).toEqual([second.item]);
+        expect(hosts.workflow.orchestrator.cancelSchedule({ all: true })).toEqual({
+          cancelled: 1, snapshot: { items: [] },
+        });
+        expect(session.scheduledPrompts.prompts).toEqual([]);
+
         // 5) 再次暂停后直接 dispose，必须兜底释放全局 agentPauseGate
         hosts.workflow.orchestrator.setPause({ paused: true });
         expect(agentPauseGate.paused).toBe(true);
@@ -137,6 +155,34 @@ describe("OMP 19.7.1 工作流宿主与目标模式适配器集成测试", () =>
       expect(agentPauseGate.paused).toBe(false);
     });
   }, 30_000);
+
+  it("扁平、缺时间与非目标模式均不恢复旧目标；无编号的完成回执只认对应目标", () => {
+    const manager = SessionManager.inMemory(process.cwd());
+    const session = { sessionManager: manager } as AgentSession;
+    const first = {
+      id: "g1", objective: "第一项目标", status: "active",
+      tokensUsed: 130, timeUsedSeconds: 12, createdAt: 1000, updatedAt: 2000,
+    };
+    manager.appendModeChange("goal", { goal: first });
+    manager.appendModeChange("none");
+    manager.appendCustomEntry("goal-completed", { objective: first.objective, tokensUsed: 155 });
+    manager.appendModeChange("goal", { ...first, id: "g2", objective: "扁平旧记录" });
+    manager.appendModeChange("none");
+    manager.appendModeChange("goal", { goal: { ...first, id: "g3", objective: "缺少时间", createdAt: undefined } });
+    const legacy = readSessionWorkflowHistory(session);
+    expect(legacy.goal).toBeUndefined();
+    expect(legacy.goalHistory?.map(g => [g.id, g.status, g.tokensUsed, g.createdAt])).toEqual([
+      ["g1", "complete", 155, 1000],
+      ["g2", "history", 130, 1000],
+      ["g3", "history", 130, undefined],
+    ]);
+    // 非目标退出和无关的完成回执不应被归到最后一条旧记录。
+    manager.appendModeChange("none", { approvedPlanFilePath: "local://PLAN.md" });
+    manager.appendCustomEntry("goal-completed", { objective: "独立的完成记录", tokensUsed: 20 });
+    const history = readSessionWorkflowHistory(session).goalHistory;
+    expect(history?.at(-2)).toMatchObject({ id: "g3", status: "history", objective: "缺少时间" });
+    expect(history?.at(-1)).toMatchObject({ status: "complete", objective: "独立的完成记录" });
+  });
 
   it("readSessionWorkflowHistory 从真实会话分支精确还原目标历史、轮次计数与精准模式", () => {
     const manager = SessionManager.inMemory(process.cwd());
@@ -197,6 +243,8 @@ describe("OMP 19.7.1 工作流宿主与目标模式适配器集成测试", () =>
     manager.appendMessage(assistantMsg("精准模式回复"));
     const snap2 = readSessionWorkflowHistory(fakeSession);
     expect(snap2.precise).toBe(true);
-    expect(snap2.goalTurns).toBe(1);
+    expect(snap2.goal).toBeUndefined();
+    expect(snap2.goalTurns).toBe(0);
+    expect(snap2.goalHistory?.at(-1)).toMatchObject({ id: "goal-2", status: "history", turns: 1, createdAt: 2900 });
   });
 });

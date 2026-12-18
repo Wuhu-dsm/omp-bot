@@ -52,7 +52,8 @@
   - `terminal.write`：`{ terminalId: string; data: string }`
   - `terminal.resize`：`{ terminalId: string; cols: number; rows: number }`
   - `terminal.kill`：`{ terminalId: string }`（仅中止对应 PTY，回传 `cancelled: true`）
-  - `session.read_service_logs`：`{ serviceId: string; generation: string; lines?: number; cursor?: number }` -> 只读返回脱敏日志与递增 `cursor`、服务状态及脱敏启动命令。
+  - `session.read_service_logs`：`{ serviceId: string; generation: string; lines?: number; cursor?: number }` -> 只读返回脱敏的完整尾窗、`cursor`、服务状态及脱敏启动命令。OMP 19.7.1 守护进程 `logs` 在 `follow: false` 时按行返回快照；游标是已写字节位置，不是分片起点。Worker 复核返回单元的标识和代次，不符返回 `changed`，不投影新实例内容；非空 `terminalOutput` 优先，否则取 `text`。界面仅把当次尾窗交给既有 `TerminalBuffer.update`，空窗也要清空，换代不复用旧内容；复制与可见正文以同一快照为准，不跨轮询拼接、不按行去重。
+  - 服务尾窗按去除 ANSI 样式后的可见文字执行既有脱敏规则，避免样式码干扰匹配。未命中保留 ANSI；命中则只下发同一尾窗脱敏后的纯文本，展示与复制均不得含敏感原文。
 - **下行事件**（经 16ms / 32–64 KiB 合批限流，防止击穿 16 MiB 单帧上限）：
   - `terminal_opened`：`{ terminalId, toolCallId?, command, cwd, cols, rows, startedAt }`
   - `terminal_data`：`{ terminalId, chunk }`
@@ -65,9 +66,11 @@
   - 使用 `@oh-my-pi/pi-natives` `PtySession.startArgv()` 启动交互 PTY，严格经过原生 `terminalEnv(options.env)`、`TerminalGraphicsDecoder`、`StreamNewlineNormalizer`、`OutputSink` 输出脱敏 `BashInteractiveResult` 回传模型；
   - 实时捕获 `onStart(pid)`；收到 `terminal.kill` 仅杀当前 PTY 并返回 `cancelled: true`；收到整轮 `signal.abort` 或 `dispose()` 时，同步调用 `ptySession.kill()` + `Process.fromPid(pid)?.killTree()`（兜底 Windows `listLeftoverProcesses()` 恒空及 macOS `/bin/sh` 环境变量受限问题）；
   - 统计活跃 PTY 数量，接入 `SessionRuntime` 与 `evaluateSleepIfIdle`（输出 `"active_terminals"`）。
-- 新建 `packages/worker/src/adapter/local-pty-cli.ts`（≤ 180 行），经 `packages/worker/src/main.ts` `--local-pty` 独立轻量入口暴露：
+  - 19.7.1 的完整交互入口 `runInteractiveBashPty` 绑定 `ui.custom`、终端网格、输入等待提示与终端浮层，不用于桌面。桌面只接管终端交互、事件合批和清理，共用原生环境与输出原语；没有提供独立、无界面输出管线以前，不接入 TUI 控制器。
+- `packages/worker/src/adapter/local-pty-cli.ts` 经 `packages/worker/src/main.ts` `--local-pty` 独立轻量入口暴露：
+  - 仍在第一个异步边界前分派原生内部选择器。源码与单文件均验证首帧、真实命令输出、主动停止和断开后子进程退出；轻量入口不得改变同一可执行文件的守护进程、索引和浏览器工作线程启动行为。
   - **不初始化 `OmpSdkAdapter`、不启会话 Worker**；直接调用预编译包内置 `@oh-my-pi/pi-natives` `PtySession` 启动本机默认 Shell（macOS/Linux `process.env.SHELL || /bin/zsh` / `/bin/sh` 交互登录壳；Windows `pwsh.exe` / `powershell.exe` / `cmd.exe`）；
-  - 经 stdio 行分隔 JSON 接收 `open` / `write` / `resize` / `kill`，实时合批吐出 `opened` / `data` / `exit`；父进程断开 stdin 时立即 `pty.kill()` + `Process.fromPid(pid)?.killTree()` 自清理零残留。
+  - 经 stdio 行分隔 JSON 接收 `open` / `write` / `resize` / `kill`，实时合批吐出 `opened` / `data` / `exit`。收到 `kill` 或父进程断开 stdin 时立即请求回收同一 PTY 进程树；辅助进程须等原生 PTY 结束。在 Windows 只回收该独立辅助进程直接拥有、仍存活的控制台子进程，并等其退出，不能按进程名全局清理或留下工作目录占用。
 
 ### 2.4 Host-Core 与桌面主进程（零内核本机终端外设）
 - **`packages/host-core/`**：
@@ -77,6 +80,8 @@
   - 新建 `local-terminal.ts`（≤ 250 行）：管理按会话隔离的本机终端 PTY 子进程（直接拉起 `workerExecutable --local-pty`，冷态 0 会话 Worker），提供 `openLocal` / `writeLocal` / `resizeLocal` / `closeLocal` / `listLocal` / `disposeAll`；
   - 新建 `terminal-ipc.ts`（保持 `ipc-handlers.ts` ≤ 400 行）：绑定 `desktop.terminal.*` 与 `host.readServiceLogs` IPC；
   - **退出全清理**：`ipc-handlers.ts` `dispose()` 链同时调用 `localTerminal.disposeAll()` 与 `host.dispose()`，确保关闭单标签与退出桌面端时，所有本机终端子进程树与托管后台服务进程 100% 回收零残留。
+
+服务进程状态和代次由守护进程写入。Worker 使用 19.7.1 `cli/ps-model` 的无 I/O 终态表投影退出码及日志可读性，不为格式化另查一次服务。显式重启可能短暂发出终态并带 `exitReason: "restarting"`；同一单元仍保留租约，换代后旧停止确认和日志请求均不跨代。自动重启等待态 `state: "restarting"` 也不等于停止。断线须用原单元身份核对并重新取得本连接租约；无法核对时不得建立停止授权。
 
 ### 2.5 桌面渲染层（`apps/desktop/src/renderer/`）
 - 安装 `@xterm/xterm` 与 `@xterm/addon-fit`（复用 `vite.config.ts` 已配置的 `terminal` 分块组，满足单块 ≤ 500 KB 红线）。
@@ -104,7 +109,8 @@
 2. **单元测试与集成测试**：
    - 覆盖 `interactive-pty.ts`（根会话注册与子代理/非交互 `PI_NO_PTY=1` 零泄漏、输入/缩放/单停返回 `[aborted]` 不中断整轮、`abort`/`dispose` 杀进程树、`active_terminals` 防休眠）；
    - 覆盖 `--local-pty` CLI 生命周期（启动、读写、resize、关闭与 stdin 断开自清理）；
-   - 覆盖 `read_service_logs` 只读增量游标与脱敏；
+   - 覆盖 `read_service_logs` 的真实 PTY / 非 PTY 尾窗、游标与脱敏。只在日志正文验收：静默轮询不增长、追加仅一次、真实同文多行不丢、滑窗与清空不残留、换代不串读、ANSI 展示和复制一致，命令栏命中不算通过；
+   - 使用真实守护进程核对显式重启中间终态、同单元换代、旧确认拒绝、断线换租约和真实停止后的退出码及租约释放；
    - 覆盖渲染层多标签状态机（连续点击新建 3 个标签、切会话保活、关标签销毁、Agent PTY 自动覆盖展开）。
 3. **离屏 Electron 全链路 E2E（含真实模型 7863 端口验收 + CLS + 实景截图）**：
    - 新建 `apps/desktop/e2e/m3-s3.mjs`：

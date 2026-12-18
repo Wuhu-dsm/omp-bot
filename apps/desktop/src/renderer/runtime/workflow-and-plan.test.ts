@@ -1,10 +1,11 @@
 /** 桌面端工作流（Goal/Precise/Pause/Schedule）与计划模式（Plan）动作绑定和事件投影单测。 */
 import { describe, expect, it } from 'bun:test';
-import type { EventBody, ModelSummary, SessionStateSnapshot } from '@omp-bot/protocol';
+import type { EventBody, ModelSummary, SessionScheduleCancelParams, SessionStateSnapshot } from '@omp-bot/protocol';
 import type { Desktop } from '../../shared/desktop';
 import type { Chat, Draft, Workbench } from '../model';
 import { applyPlanEvent, bindPlanActions } from './plan';
-import { applyWorkflowEvent, bindWorkflowActions, extractColdWorkflowPatch, initWorkflowPatch } from './workflow';
+import { applyWorkflowEvent, bindWorkflowActions, extractColdWorkflowPatch } from './workflow';
+import { initWorkflowPatch } from './session-init';
 
 const MODEL: ModelSummary = {
   provider: 'openai',
@@ -113,7 +114,7 @@ function createHarness(initialChats: Chat[], active?: string) {
         const item = { id: 1, text: params.text, dueAt: Date.now() + 60_000, createdAt: Date.now() };
         return { item, snapshot: { items: [item] } };
       },
-      scheduleCancel: async (id: string, params: { id?: number; all?: boolean }) => {
+      scheduleCancel: async (id: string, params: SessionScheduleCancelParams) => {
         calls.push(`scheduleCancel:${id}:${params.all ? 'all' : params.id}`);
         return { cancelled: 1, snapshot: { items: [] } };
       },
@@ -159,13 +160,35 @@ function createHarness(initialChats: Chat[], active?: string) {
   };
 
   return {
-    get, calls, remembered, started, externals,
+    get, set, change, client, calls, remembered, started, externals,
     workflow: bindWorkflowActions(common),
     plan: bindPlanActions(common),
   };
 }
 
 describe('冷读/初始化补丁与事件投影', () => {
+  it('欢迎页首建失败撤销计划态；重试后迟到的会话快照只作用于发起方', () => withDomShim(async () => {
+    const h = createHarness([]);
+    const init = h.client.host.initSession;
+    h.client.host.initSession = async () => { throw new Error('初始化失败'); };
+    await h.plan.planEnter();
+    const first = h.get().chats[0]!;
+    expect(first.plan).toBeUndefined();
+    expect(h.calls.filter(call => call.startsWith('planEnter:'))).toEqual([]);
+    const pending = Promise.withResolvers<SessionStateSnapshot>();
+    h.client.host.initSession = () => pending.promise;
+    const retry = h.plan.planEnter();
+    const other = makeChat({ id: 'other', path: '/other.jsonl' });
+    const advisors = { enabled: true, catchingUp: false, advisors: [] };
+    h.change(first.id, { advisors });
+    h.set({ active: other.id, chats: [other, ...h.get().chats] });
+    pending.resolve(await init(first.id, { ephemeral: false }));
+    await retry;
+    expect(h.get().active).toBe(other.id);
+    expect(h.get().chats[0]).toEqual(other);
+    expect(h.get().chats[1]).toMatchObject({ id: first.id, path: '/ws/demo/s1.jsonl', plan: { status: 'planning' }, advisors });
+    expect(h.calls.filter(call => call.startsWith('registerTab:'))).toEqual([`registerTab:${first.id}`]);
+  }));
   it('extractColdWorkflowPatch 不覆盖已有实时态；initWorkflowPatch、applyWorkflowEvent、applyPlanEvent 精确映射', () => {
     const existing = makeChat({ precise: { enabled: true } });
     const coldPatch = extractColdWorkflowPatch([
@@ -255,8 +278,10 @@ describe('bindWorkflowActions 与 bindPlanActions 状态机动作', () => {
       await h.workflow.scheduleAdd('10m', '检查 CI');
       expect(h.get().chats[0]?.schedules).toHaveLength(1);
       await h.workflow.scheduleRunNow(1);
-      expect(h.externals.at(-1)).toEqual({ id, label: '检查 CI' });
-      await h.workflow.scheduleCancel(undefined, true);
+      expect(h.calls.at(-1)).toBe(`scheduleRunNow:${id}:1`);
+      expect(h.externals).toEqual([{ id, label: '/guided-goal 梳理重构方案' }]);
+      expect(h.get().chats[0]?.schedules?.map(item => item.text)).toEqual(['检查 CI']);
+      await h.workflow.scheduleCancel({ all: true });
       expect(h.get().chats[0]?.schedules).toEqual([]);
     });
   });

@@ -15,7 +15,9 @@ export async function offlineProvider(agentDir, { advisorModel, advisorSteps } =
   const titleCalls = [];
   const unavailableEfforts = new Set();
   const model = 'offline-chat';
+  let requests = 0;
   const server = createServer(async (req, res) => {
+    requests++;
     if (req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ data: [{ id: model }] }));
@@ -108,5 +110,6 @@ export async function offlineProvider(agentDir, { advisorModel, advisorSteps } =
         compat: { supportsReasoningEffort: true, reasoningDisableMode: 'none-effort' } }],
   } } }));
   return { queue, calls, titleQueue, titleCalls, advisorQueue, advisorCalls, unavailableEfforts,
+    get requests() { return requests; },
     close() { server.closeAllConnections(); server.close(); } };
 }

@@ -1,274 +1,212 @@
-/** 原生 Retina 高清 PixiJS v8 主舞台宿主：按显示器原生 devicePixelRatio + 抗锯齿实时绘制 4 套全窗全景 2D 场景。 */
+/** 唯一的 Pixi 舞台：加载交接、画面调度和设备恢复统一在渲染器边界处理。 */
 import 'pixi.js/unsafe-eval';
-import { Application, Rectangle } from 'pixi.js';
+import { Application } from 'pixi.js';
 import type { BackgroundTheme } from '../../../shared/desktop';
-import { clamp, createSharedTextures, type HdFrameContext, type HdScene, type HdSharedTextures } from './hd-kit';
+import { clamp, createSharedTextures, type HdFrameContext, type HdScene, type HdSharedTextures, type Landscape, type SceneInput } from './hd-kit';
+import { FrameStats } from './frame-stats';
+import { SceneSlot } from './scene-slot';
 
-/** 高清场景工厂签名。 */
-export type HdSceneFactory = (shared: HdSharedTextures) => HdScene;
+/** 每次只解码当前选择的景和配色。 */
+export type HdSceneFactory = (shared: HdSharedTextures) => Promise<HdScene>;
+interface Mounted {
+  /** 完整就绪的场景。 */ scene: HdScene;
+  /** 场景持有的图集。 */ pool: HdSharedTextures;
+  /** 按子视图、父纹理顺序释放。 */ dispose(): void;
+}
 
-/** 原生 Retina 高清 PixiJS v8 舞台宿主。 */
+/** 共享一个手动驱动的 WebGL 渲染器，禁止 Pixi 自动 ticker 二次出帧。 */
 export class PixiHdStageHost {
-  private readonly canvas: HTMLCanvasElement;
-  private readonly factories: Record<BackgroundTheme, HdSceneFactory>;
-  private readonly reducedQuery: MediaQueryList | null;
-  private app: Application | null = null;
-  private shared: HdSharedTextures | null = null;
-  private scene: HdScene | null = null;
-  private sceneKey: BackgroundTheme;
-  private mode: 'hero' | 'ambient' = 'hero';
-  private runState = 'idle';
-  private theme: 'dark' | 'light' = 'dark';
+  private app?: Application;
+  private readonly slot = new SceneSlot<Mounted>();
+  private readonly stats = new FrameStats();
+  private readonly reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
   private disposed = false;
-  private ready = false;
-  private elapsed = 0;
-  private width = 1280;
-  private height = 800;
-  private nx = 0.58;
-  private ny = 0.44;
-  private sx = 0.58;
-  private sy = 0.44;
-  private pointerActive = false;
+  private lost = false;
+  private scene?: HdScene;
+  private foreground = false;
+  private next = 0;
+  private last = 0;
+  private raf = 0;
+  private dirty = true;
+  private interactiveUntil = 0;
+  private readonly ctx: HdFrameContext;
 
-  constructor(
-    canvas: HTMLCanvasElement,
-    factories: Record<BackgroundTheme, HdSceneFactory>,
-    initialScene: BackgroundTheme,
-    initialTheme: 'dark' | 'light',
-  ) {
-    this.canvas = canvas;
-    this.factories = factories;
-    this.sceneKey = initialScene;
-    this.theme = initialTheme;
-    this.reducedQuery = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)')
-      : null;
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly factories: Record<BackgroundTheme, HdSceneFactory>,
+    private key: BackgroundTheme, private tone: 'dark' | 'light') {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.ctx = { w, h, dpr: window.devicePixelRatio, theme: tone, isLight: tone === 'light', dt: 0, elapsed: 0,
+      mode: 'hero', runState: 'idle', px: .5, py: .5, pointerActive: false, exploring: false, reduced: this.reduce.matches,
+      layout: { stage: { x: 0, y: 0, w, h }, left: null, right: null, prose: null, composer: null, overlays: [] } };
   }
 
-  /** 当前渲染后端标识（如 `pixi-hd-vice`）。 */
-  get backend(): string {
-    return this.ready ? `pixi-hd-${this.sceneKey}` : `pixi-boot-${this.sceneKey}`;
-  }
+  /** 返回已上屏场景而非仍在解码的选择。 */
+  get backend() { return this.scene ? `pixi-hd-${this.scene.id}` : `pixi-boot-${this.key}`; }
+  /** 供真实窗口采集帧与纹理预算。 */
+  metrics(since?: number) { return this.stats.read(this.ctx.dpr, since); }
+  /** 当前可操作的画面范围。 */
+  get layout() { return this.ctx.layout; }
+  /** 探索与工作台不共享命中权限。 */
+  get exploring() { return this.ctx.exploring; }
 
-  /** 异步初始化对齐显示器原生 DPR 与硬件抗锯齿的 PixiJS v8 渲染器。 */
-  async start(): Promise<void> {
-    if (this.disposed) return;
-    this.measureViewport();
+  /** 图集尚未完成时可继续响应偏好更新，选择以当前值为准。 */
+  async start() {
     const app = new Application();
-    await app.init({
-      canvas: this.canvas,
-      width: this.width,
-      height: this.height,
-      preference: 'webgl',
-      antialias: true,
-      autoDensity: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
-      backgroundColor: this.theme === 'light' ? 0xf7f8fa : 0x070708,
-      backgroundAlpha: 1,
-      powerPreference: 'low-power',
-    });
-    if (this.disposed) {
-      app.destroy(false, { children: true, texture: true });
-      return;
-    }
+    await app.init({ canvas: this.canvas, width: this.ctx.w, height: this.ctx.h, resolution: this.ctx.dpr,
+      preference: 'webgl', autoStart: false, autoDensity: true, antialias: false, powerPreference: 'low-power',
+      backgroundColor: this.tone === 'light' ? 0xf7f8fa : 0x10111b });
+    if (this.disposed) { app.destroy(false, { children: true }); return; }
     this.app = app;
-    this.shared = createSharedTextures();
-    this.mountScene(this.sceneKey);
-    this.ready = true;
-    this.canvas.setAttribute('data-live', '1');
-    this.canvas.dataset.engine = 'pixi-v8-hd';
-
-    this.stepFrame(0.016, true);
-    app.ticker.maxFPS = 60;
-    app.ticker.add(ticker => {
-      if (this.disposed || document.hidden || this.reducedQuery?.matches) return;
-      const dt = Math.min(0.05, Math.max(0.004, ticker.deltaMS / 1000));
-      this.stepFrame(dt, false);
-    });
+    this.reduce.addEventListener('change', this.onMotion);
+    document.addEventListener('visibilitychange', this.visibility);
+    this.canvas.addEventListener('webglcontextlost', this.lose);
+    this.canvas.addEventListener('webglcontextrestored', this.restore);
+    this.resize();
+    this.load();
   }
 
-  private measureViewport(): void {
-    this.width = Math.max(320, Math.round(window.innerWidth));
-    this.height = Math.max(240, Math.round(window.innerHeight));
+  private load() {
+    if (!this.app || this.lost) return;
+    const { key, tone, app } = this;
+    void this.slot.replace(async signal => {
+      const pool = createSharedTextures(tone, signal);
+      try {
+        const scene = await this.factories[key](pool);
+        return { scene, pool, dispose() { scene.dispose(); pool.dispose(); } };
+      } catch (error) {
+        pool.dispose();
+        throw error;
+      }
+    }, ({ scene, pool }) => {
+      if (this.scene) app.stage.removeChild(this.scene.container);
+      app.stage.addChild(scene.container);
+      this.scene = scene;
+      this.ctx.theme = tone;
+      this.ctx.isLight = tone === 'light';
+      this.ctx.elapsed = 0;
+      this.ctx.pointerActive = false;
+      this.stats.reset(pool.bytes);
+      this.last = 0;
+      this.schedule(true);
+    }).catch(error => { console.error('无法加载地景', key, error); });
   }
 
-  private mountScene(key: BackgroundTheme): void {
-    if (!this.app || !this.shared) return;
-    if (this.scene) {
-      this.app.stage.removeChild(this.scene.container);
-      this.scene.dispose();
+  private onMotion = () => {
+    this.ctx.reduced = this.reduce.matches;
+    this.last = 0;
+    this.schedule(true);
+  };
+  private lose = (event: Event) => { event.preventDefault(); this.lost = true; this.stop(); };
+  private restore = () => { this.lost = false; this.resize(); this.load(); };
+  private visibility = () => {
+    this.stop();
+    if (this.foreground && !document.hidden) { this.resize(); this.schedule(true); }
+  };
+  private stop() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = this.last = this.next = 0;
+  }
+
+  /** 动画时钟仅在前台运转；减少动态允许显式动作触发单帧。 */
+  private schedule(dirty = false) {
+    this.dirty ||= dirty;
+    if (!this.scene || this.raf || this.disposed || this.lost || !this.foreground || document.hidden) return;
+    if (this.dirty || !this.ctx.reduced) this.raf = requestAnimationFrame(this.draw);
+  }
+
+  private draw = (now: number) => {
+    this.raf = 0;
+    if (!this.app || !this.scene || document.hidden) return;
+    const ctx = this.ctx;
+    if (!this.dirty && now < this.next - 1) { this.schedule(); return; }
+    const interval = this.last ? now - this.last : 0;
+    this.last = now;
+    const fps = ctx.exploring || now < this.interactiveUntil ? 60 : ctx.mode === 'hero' ? 30 : 20;
+    this.next = now + 1000 / fps;
+    this.dirty = false;
+    ctx.dt = ctx.reduced ? 0 : clamp(interval * .001, 0, .067);
+    ctx.elapsed += ctx.dt;
+    const start = performance.now();
+    this.scene.update(ctx);
+    this.app.render();
+    this.stats.sample(interval, performance.now() - start);
+    const data = this.canvas.dataset;
+    if (data.scene !== this.scene.id || data.light !== ctx.theme) {
+      data.scene = this.scene.id; data.light = ctx.theme; data.live = '1'; data.engine = 'pixi-v8-hd';
     }
-    const factory = this.factories[key] ?? this.factories.vice;
-    const next = factory(this.shared);
-    next.rebuild(this.width, this.height, this.theme);
-    this.app.stage.addChild(next.container);
-    this.scene = next;
-    this.sceneKey = key;
-  }
+    const mode = ctx.exploring ? '1' : '0';
+    if (data.exploring !== mode) data.exploring = mode;
+    if (data.phase !== this.scene.phase) data.phase = this.scene.phase;
+    this.schedule();
+  };
 
-  private buildFrameContext(dt: number): HdFrameContext {
-    return {
-      w: this.width,
-      h: this.height,
-      dt,
-      elapsed: this.elapsed,
-      theme: this.theme,
-      isLight: this.theme === 'light',
-      mode: this.mode,
-      runState: this.runState,
-      px: this.sx,
-      py: this.sy,
-      pointerActive: this.pointerActive,
-    };
-  }
-
-  private stepFrame(dt: number, forceRender: boolean): void {
-    if (!this.app || !this.scene) return;
-    this.elapsed += dt;
-    const k = 1 - Math.exp(-dt * 9);
-    this.sx += (this.nx - this.sx) * k;
-    this.sy += (this.ny - this.sy) * k;
-    this.scene.update(this.buildFrameContext(dt));
-    if (forceRender) this.app.render();
-  }
-
-  /** 窗口缩放时以原生 DPR 同步调整渲染器并重建矢量场景；最小化产生的极小尺寸直接忽略。 */
-  resize(): void {
-    if (window.innerWidth < 16 || window.innerHeight < 16) return;
-    const prevW = this.width;
-    const prevH = this.height;
-    this.measureViewport();
-    if (!this.app || !this.scene) return;
-    if (this.width !== prevW || this.height !== prevH) {
-      this.app.renderer.resize(this.width, this.height);
-      this.scene.rebuild(this.width, this.height, this.theme);
+  /** 布局变化只更新相机，不重建场景和当前动作。 */
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight, dpr = window.devicePixelRatio;
+    if (w < 16 || h < 16 || this.lost) return;
+    const ctx = this.ctx;
+    if (this.app && (this.app.screen.width !== w || this.app.screen.height !== h || this.app.renderer.resolution !== dpr)) {
+      this.app.renderer.resize(w, h, dpr);
     }
-    this.redraw();
+    ctx.w = w; ctx.h = h; ctx.dpr = dpr;
+    this.schedule(true);
   }
 
-  /** 从最小化、最大化动画或 WebGL 上下文恢复后强制同步尺寸并重绘一帧，防止黑屏。 */
-  recover(rebuildScene = false): void {
-    if (!this.ready || this.disposed || !this.app) return;
-    if (window.innerWidth >= 16 && window.innerHeight >= 16) {
-      this.measureViewport();
-      this.app.renderer.resize(this.width, this.height);
+  /** 接收一次提交中的工作台快照，防止昼夜与选景分别触发两次加载。 */
+  sync(key: BackgroundTheme, tone: 'dark' | 'light', ambient: boolean, runState: string, exploring: boolean, foreground: boolean) {
+    const switched = key !== this.key || tone !== this.tone;
+    this.key = key;
+    this.tone = tone;
+    this.ctx.mode = ambient ? 'ambient' : 'hero';
+    this.ctx.runState = runState;
+    this.ctx.exploring = exploring;
+    if (switched) this.load();
+    if (this.foreground !== foreground) {
+      this.foreground = foreground;
+      this.visibility();
     }
-    if (rebuildScene) {
-      this.shared?.dispose();
-      this.shared = createSharedTextures();
-      this.mountScene(this.sceneKey);
-    } else {
-      this.scene?.rebuild(this.width, this.height, this.theme);
+    this.schedule(true);
+  }
+
+  /** 栏宽或遮挡变动时安装新布局；真实位移也驱动机械、水面和风。 */
+  arrange(layout: Landscape) {
+    const prior = this.ctx.layout.stage;
+    const { stage } = layout;
+    this.ctx.layout = layout;
+    const left = stage.x - prior.x;
+    const right = stage.x + stage.w - prior.x - prior.w;
+    if (!this.exploring && (left || right)) {
+      this.input({ kind: 'edge', dx: left || right, dy: 0, x: left ? stage.x : stage.x + stage.w, y: this.ctx.h * .68 });
     }
-    this.redraw();
+    this.schedule(true);
   }
 
-  /** 切换当前高清 2D 动态背景主题。 */
-  setScene(key: BackgroundTheme): void {
-    if (this.sceneKey === key && this.scene) return;
-    this.sceneKey = key;
-    if (this.ready) {
-      this.mountScene(key);
-      this.redraw();
-    }
+  /** 按当前可见图素回查，不让新主题的按键作用于旧画面。 */
+  hit(x: number, y: number) { return this.scene?.id === this.key && this.tone === this.ctx.theme ? this.scene.hit(x, y) : null; }
+  /** 清空旧的悬停状态。 */
+  leave() { this.ctx.pointerActive = false; }
+  /** 将一次指针输入交给当前相机。 */
+  input(event: SceneInput) {
+    if (!this.scene || this.key !== this.scene.id || this.tone !== this.ctx.theme) return;
+    const ctx = this.ctx;
+    if (ctx.reduced && event.kind === 'move') return;
+    ctx.px = event.x / ctx.w; ctx.py = event.y / ctx.h; ctx.pointerActive = true;
+    this.scene.input(event, ctx);
+    this.interactiveUntil = performance.now() + 600;
+    this.schedule(true);
   }
-
-  /** 切换深浅配色并立即重建场景渐变与建筑光色。 */
-  setTheme(theme: 'dark' | 'light'): void {
-    if (this.theme === theme) return;
-    this.theme = theme;
-    if (this.app) this.app.renderer.background.color = theme === 'light' ? 0xf7f8fa : 0x070708;
-    if (this.ready && this.scene) {
-      this.scene.rebuild(this.width, this.height, theme);
-      this.redraw();
-    }
+  /** 键盘与辅助技术只可在探索中调用。 */
+  activate(target: string) {
+    if (this.exploring) this.input({ kind: 'activate', x: this.ctx.w / 2, y: this.ctx.h / 2, dx: 0, dy: 0, target });
   }
-
-  /** 设置舞台形态（欢迎页 / 会话阅读态）。 */
-  setMode(mode: 'hero' | 'ambient'): void {
-    this.mode = mode;
-  }
-
-  /** 设置会话运行态。 */
-  setRunState(state: string): void {
-    this.runState = state;
-  }
-
-  /** 更新空白舞台指针归一化坐标。 */
-  setPointer(clientX: number, clientY: number, active: boolean): void {
-    this.nx = clamp(clientX / Math.max(1, window.innerWidth), 0, 1);
-    this.ny = clamp(clientY / Math.max(1, window.innerHeight), 0, 1);
-    this.pointerActive = active;
-  }
-
-  /** 清除指针激活态。 */
-  clearPointer(): void {
-    this.pointerActive = false;
-  }
-
-  /** 在空白区域点击时触发场景互动彩蛋。 */
-  impact(nx: number, ny: number): void {
-    if (!this.ready || !this.scene) return;
-    this.scene.impact(clamp(nx, 0, 1), clamp(ny, 0, 1), this.buildFrameContext(0.016));
-    this.redraw();
-  }
-
-  /** 立即请求同步刷新一帧。 */
-  redraw(): void {
-    if (!this.ready || this.disposed) return;
-    this.stepFrame(0.016, true);
-  }
-
-  /**
-   * 复用唯一 PixiJS v8 GPU 渲染器，为设置面板 2×2 卡片提取与真实背景完全一致的高清缩略图（零额外 WebGL 上下文）。
-   */
-  renderPreview(target: HTMLCanvasElement, themeId: BackgroundTheme, theme: 'dark' | 'light'): boolean {
-    if (!this.ready || !this.app || !this.shared) return false;
-    const pw = 480;
-    const ph = 272;
-    const factory = this.factories[themeId] ?? this.factories.vice;
-    const temp = factory(this.shared);
-    temp.rebuild(pw, ph, theme);
-    const frameCtx: HdFrameContext = {
-      w: pw, h: ph, dt: 0.05, elapsed: 2.1, theme, isLight: theme === 'light',
-      mode: 'hero', runState: 'idle', px: 0.62, py: 0.42, pointerActive: false,
-    };
-    for (let i = 0; i < 6; i++) {
-      frameCtx.elapsed += 0.05;
-      temp.update(frameCtx);
-    }
-    const extracted = this.app.renderer.extract.canvas({
-      target: temp.container,
-      frame: new Rectangle(0, 0, pw, ph),
-      resolution: 1,
-    }) as HTMLCanvasElement;
-    temp.dispose();
-
-    target.width = pw;
-    target.height = ph;
-    const ctx = target.getContext('2d');
-    if (ctx) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(extracted, 0, 0, pw, ph);
-    }
-    return true;
-  }
-
-  /** 停止渲染循环并彻底释放 PixiJS WebGL 与纹理资源。 */
-  dispose(): void {
+  /** 销毁时先断开调度与解码，再销毁 GPU。 */
+  dispose() {
     this.disposed = true;
-    this.ready = false;
-    if (this.scene) {
-      this.scene.dispose();
-      this.scene = null;
-    }
-    this.shared?.dispose();
-    this.shared = null;
-    if (this.app) {
-      this.app.destroy(false, { children: true, texture: false });
-      this.app = null;
-    }
-    this.canvas.removeAttribute('data-live');
-    delete this.canvas.dataset.engine;
+    this.stop();
+    this.reduce.removeEventListener('change', this.onMotion);
+    document.removeEventListener('visibilitychange', this.visibility);
+    this.canvas.removeEventListener('webglcontextlost', this.lose);
+    this.canvas.removeEventListener('webglcontextrestored', this.restore);
+    this.slot.dispose();
+    this.app?.destroy(false, { children: true, texture: false });
   }
 }

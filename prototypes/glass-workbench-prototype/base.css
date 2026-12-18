@@ -1,0 +1,65 @@
+/* 两套光照独立调色，纸面永远不做背景采样。 */
+:root {
+  color-scheme:light;
+  --surface:#f7f9fc; --ink:#171c26; --sub:#49586b; --muted:#5b6879;
+  --accent:#065ec3; --on-accent:#fff; --line:#dce3eb; --hair:#2b425b21; --soft:#edf1f6;
+  --hover:#31557e10; --picked:#dcecff; --green:#006749; --red:#b22438; --amber:#8d4a00;
+  --solid:#fff; --glass:rgb(255 255 255 / 72%); --glint:#fffffffb; --glaze:#ffffff60; --depth:#27527224;
+  --edge:#415e811f; --shade:#153a651c;
+  --shadow:0 1px 3px #11315312,0 5px 12px -5px #183c6226,0 14px 36px -12px #1b436b22;
+  --lift:0 2px 5px -2px #11315324,0 14px 28px -8px #1b436b1c,0 32px 70px -22px #1b436b1a;
+  --touch:#fff9; --control:#ffffffad; --chip:#172a4310;
+  --mono:'SFMono-Regular','Cascadia Mono',Consolas,monospace;
+  font:15px/22px -apple-system,BlinkMacSystemFont,'Segoe UI Variable Text','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+  text-rendering:optimizeLegibility; -webkit-font-smoothing:antialiased;
+  background:var(--surface);color:var(--ink);
+}
+:root[data-theme=dark] {
+  color-scheme:dark;
+  --surface:#15181d; --ink:#f5f7fc; --sub:#b7c4d6; --muted:#9dacc1;
+  --accent:#8cc7ff; --on-accent:#06182c; --line:#353d47; --hair:#becde124; --soft:#212730;
+  --hover:#ccdcff15; --picked:#193d62; --green:#7fdbbb; --red:#ff9da5; --amber:#ffc47f;
+  --solid:#242933; --glass:rgb(40 46 57 / 78%); --glint:#ffffff40; --glaze:#ffffff0b; --depth:#0004;
+  --edge:#e3f0ff20; --shade:#0006;
+  --shadow:0 1px 1px #0004,0 3px 8px #0002,0 10px 24px -10px #0006;
+  --lift:0 2px 4px #0002,0 14px 30px -8px #0005,0 36px 80px -22px #0003;
+  --touch:#c5ecff47; --control:#ffffff0d; --chip:#c4ddff12;
+}
+* {box-sizing:border-box; scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 40%,transparent) transparent}
+[hidden] {display:none!important}
+body {height:100dvh;margin:0;overflow:hidden;display:flex;flex-direction:column}
+h1,h2,h3,p {margin:0}
+button,input,textarea {font:inherit;color:inherit}
+button {cursor:pointer;background:transparent;border:0;padding:0;-webkit-tap-highlight-color:transparent;transition:background-color 100ms,scale 160ms cubic-bezier(.25,1.55,.48,1)}
+button:disabled {cursor:default}
+button.icon {display:inline-grid;flex:0 0 36px;place-items:center;width:36px;height:36px;border-radius:50%;color:var(--ink)}
+button.icon:hover:not(:disabled),.plain:hover {background-color:var(--hover)}
+button:enabled:active:is(:hover,:focus-visible) {scale:.975;transition:scale 72ms ease-out;filter:brightness(1.06)}
+#app button.lit:enabled:active:hover,body>section button.lit:enabled:active:hover,#sidebar #newChat.lit:active:hover {background-image:radial-gradient(circle 60px at var(--contact),var(--touch),transparent 92%),var(--paint,linear-gradient(transparent,transparent))}
+button:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+svg {flex-shrink:0;vertical-align:middle;pointer-events:none}
+::selection {background:var(--picked);color:var(--ink)}
+.sr-only {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+.folio {width:34px;height:34px;filter:drop-shadow(0 2px 2px #0048b52b)}
+/* 圆角法线贴片覆盖边缘，不在子控件上做第二次模糊。 */
+.glass {
+  --rim:var(--rim-20); position:relative;isolation:isolate;
+  background:linear-gradient(134deg,var(--glaze),transparent 45%,var(--glaze)),var(--glass);
+  backdrop-filter:blur(var(--blur,18px)) saturate(150%);
+  box-shadow:0 0 0 1px var(--edge),inset 0 1px 1px var(--glint),inset 0 -1px 2px var(--depth),var(--shadow);
+}
+.glass::after {content:'';position:absolute;inset:0;z-index:2;pointer-events:none;border-image:var(--rim);border-radius:inherit}
+.island {display:flex;align-items:center;flex:none;border-radius:100px;padding:3px;gap:1px;min-height:42px}
+.island button {width:36px;height:36px}
+:root[data-blurred=true] {--glint:transparent;--shadow:0 2px 6px var(--shade)}
+:root[data-blurred=true] .glass::after {opacity:.3}
+:root[data-quality=low] {--blur:10px;--shadow:0 2px 5px var(--shade)}
+html[data-opaque=true] body :is(#app,#menu,.popup) .glass,html[data-opaque=true] body :is(#menu,.popup) {background:var(--solid);backdrop-filter:none;box-shadow:0 0 0 1px var(--muted)}
+html[data-opaque=true] .glass::after {display:none}
+html[data-reduce=true] *,html[data-reduce=true] *::before,html[data-reduce=true] *::after {animation:none!important;transition:none!important;scale:none!important}
+@media (forced-colors:active) {
+  :root,:root[data-theme=dark] {--surface:Canvas;--ink:CanvasText;--soft:Canvas;--sub:CanvasText;--muted:ButtonText;--line:ButtonText;--accent:LinkText;--picked:Canvas;--on-accent:Canvas;--solid:Canvas;--hair:CanvasText}
+  button[aria-current=true],button[aria-selected=true],button[aria-pressed=true] {outline:2px solid Highlight;outline-offset:-2px}
+  button:focus-visible,[tabindex]:focus-visible {outline-color:Highlight}
+  .paired::before,[data-origin][aria-current=true]::before {background:Highlight!important;forced-color-adjust:none}
+}

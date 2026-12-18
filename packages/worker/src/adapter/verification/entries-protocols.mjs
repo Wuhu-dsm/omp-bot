@@ -50,6 +50,17 @@ async function runThread(selector, run) {
   finally { child.terminate(); }
 }
 
+/** 源码动态导入与编译态的消息到达时机不同，两边均以 close 作为首帧。 */
+export function tabCase() {
+  return runThread("__omp_worker_tab", async (thread, inbox, closed) => {
+    thread.postMessage({ type: "close" });
+    await inbox.get(value => value.type === "closed");
+    thread.terminate();
+    const exit = await withDeadline(closed, "Tab 线程未回收");
+    return { sentBeforeOnline: "close", received: "closed", browserOpened: false, exit };
+  });
+}
+
 /** 用 SDK 的真实客户端双向观测租约与迁移；Computer 仅允许 ping / close。 */
 export async function threadCases(check, cwd) {
   await check("索引：首帧 ping 和关闭", () => runThread("__omp_worker_transcript_index", async (thread, inbox) => {
@@ -70,13 +81,7 @@ export async function threadCases(check, cwd) {
     return { sent: ["ping", "close"], received: ["pong", "closed"], sentBeforeOnline: "ping", exit,
       screenCapture: false, keyboard: false, mouse: false, desktopSessionOpened: false };
   }));
-  await check("Tab：不创建页面，首帧关闭", () => runThread("__omp_worker_tab", async (thread, inbox, closed) => {
-    thread.postMessage({ type: "close" });
-    await inbox.get(value => value.type === "closed");
-    thread.terminate();
-    const exit = await withDeadline(closed, "Tab 线程未回收");
-    return { sentBeforeOnline: "close", received: "closed", browserOpened: false, exit };
-  }));
+  await check("Tab：不创建页面，首帧关闭", tabCase);
   await check("JS Eval 线程：首帧转交端口并执行", () => runThread("__omp_worker_js_eval", async (thread, inbox, closed) => {
     const { port1, port2 } = new MessageChannel();
     port1.on("message", value => inbox.push(value));

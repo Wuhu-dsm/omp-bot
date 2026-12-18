@@ -102,13 +102,15 @@ export interface PlanSessionPort {
   /** 若用户配置了 plan.autosave，静默自动归档已批准计划。 */
   autosaveApprovedPlan(title: string, content: string): Promise<string | null>;
   /** 按 OMP 原生指令压缩规划期上下文，并在刷新前回调延迟切换执行模型。 */
-  compactForPlan(planFilePath: string, targetModel: PlanModelRef | undefined, onBeforeFlush: () => Promise<void>): Promise<PlanCompactionOutcome>;
-  /** 调用 OMP 原生 resetSessionContext 清空模型上下文，保持同会话文件与 local:// 计划完好。 */
-  resetContextForPlan(planFilePath: string, planContent: string): Promise<void>;
+  compactForPlan(planFilePath: string, targetModel: PlanModelRef | undefined, onBeforeFlush: (outcome: PlanCompactionOutcome) => Promise<void>): Promise<PlanCompactionOutcome>;
+  /** 用原生操作原地清空上下文；会话正忙而未清空时返回 false。 */
+  resetContextForPlan(): Promise<boolean>;
   /** 标记计划引用已批准且已送出，并按需为无标题会话填充计划标题。 */
   markPlanApprovedAndSent(planFilePath: string, title: string): Promise<void>;
-  /** 写入会话 JSONL 的 mode_change 记录。 */
-  appendModeChange(mode: "plan" | "none", data?: Record<string, unknown>): void;
+  /** 记录计划路径与进入前的模型，日志格式由原生适配器负责。 */
+  appendPlan(planFilePath: string, previous?: PlanPreModelSnapshot): void;
+  /** 记录退出计划模式，仅批准执行时保留计划引用。 */
+  appendPlanExit(approvedPlanFilePath?: string): void;
   /** 读取历史分支末条 mode_change 以支持冷重开还原。 */
   readHistoryMode(): PlanHistoryMode | undefined;
   /** 派发已批准计划的执行轮次（异步启动，不阻塞审阅回执太久）。 */

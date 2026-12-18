@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OAuthCredential, UsageReport } from '@oh-my-pi/pi-ai';
@@ -115,6 +115,90 @@ describe('多账号全局默认优先切换', () => {
         { provider: 'anthropic', account: { email: 'keep@anthropic.test' }, priority: 5 },
         { provider: 'openai-codex', account: { accountId: 'codex-acc-1' }, reservePct: 15 },
       ]);
+    } finally {
+      auth.close();
+    }
+  });
+
+  test('同邮箱按组织选中唯一账号，零命中策略和缺少选择字段不会误选', async () => {
+    const root = await tempDir();
+    const cwd = join(root, 'workspace');
+    const config = join(root, 'config.yml');
+    const provider = 'openai-codex';
+    const email = 'shared@example.test';
+    const unmatchedPolicy = [
+      'auth:',
+      '  accountPolicies:',
+      `    - provider: ${provider}`,
+      '      account:',
+      `        email: ${email}`,
+      '        orgId: other-org',
+      '      priority: 20',
+      '',
+    ].join('\n');
+    await writeFile(config, unmatchedPolicy);
+
+    const auth = await AuthStorage.create(join(root, 'agent.db'));
+    try {
+      const personalCred = { ...codexCred('personal', email, 'plus'), accountId: undefined, orgId: 'personal-org' };
+      await auth.credentials.set(provider, [
+        personalCred,
+        { ...codexCred('work', email, 'pro'), accountId: undefined, orgId: 'work-org' },
+        { ...codexCred('legacy', email, 'plus'), accountId: undefined },
+        { ...codexCred('org-only', email, 'pro'), email: undefined, accountId: undefined, orgId: 'org-only' },
+      ]);
+      const [personal, work, legacy, orgOnly] = auth.credentials.list(provider);
+      const initialSettings = await Settings.loadReadOnly({ cwd, agentDir: root });
+      expect(providerPriorityState(auth, initialSettings, provider)).toEqual({
+        preferredId: undefined,
+        switchableIds: new Set([personal!.id, work!.id]),
+      });
+
+      // 旧账号只剩共有邮箱，会命中多个账号；只有 orgId 的账号不能构造有效选择器。
+      for (const row of [legacy!, orgOnly!]) {
+        await expect(setPreferredProviderAccount(auth, root, cwd, provider, row.id)).rejects.toThrow('缺少唯一身份标识');
+      }
+      expect(await readFile(config, 'utf8')).toBe(unmatchedPolicy);
+
+      await setPreferredProviderAccount(auth, root, cwd, provider, work!.id);
+      // 另一个组织退出时，不能清掉仍登录的优先账号策略。
+      await cleanupRemovedAccountPolicy(root, cwd, provider, personalCred);
+
+      const reloaded = await Settings.loadReadOnly({ cwd, agentDir: root });
+      expect(providerPriorityState(auth, reloaded, provider).preferredId).toBe(work!.id);
+      expect(await auth.keys.get(provider, 'scoped-session')).toBe('access-token-work');
+    } finally {
+      auth.close();
+    }
+  });
+
+  test('拒绝提升同时命中多个组织的手写策略，并保留原配置', async () => {
+    const root = await tempDir();
+    const cwd = join(root, 'workspace');
+    const config = join(root, 'config.yml');
+    const provider = 'openai-codex';
+    const email = 'shared@example.test';
+    const broadPolicy = [
+      'auth:',
+      '  accountPolicies:',
+      `    - provider: ${provider}`,
+      '      account:',
+      `        email: ${email}`,
+      '      reservePct: 15',
+      '',
+    ].join('\n');
+    await writeFile(config, broadPolicy);
+
+    const auth = await AuthStorage.create(join(root, 'agent.db'));
+    try {
+      await auth.credentials.set(provider, [
+        { ...codexCred('personal', email, 'plus'), orgId: 'personal-org' },
+        { ...codexCred('work', email, 'pro'), orgId: 'work-org' },
+      ]);
+      const [personal] = auth.credentials.list(provider);
+      await expect(setPreferredProviderAccount(auth, root, cwd, provider, personal!.id))
+        .rejects.toThrow('matches 2 stored OAuth accounts');
+      expect(await readFile(config, 'utf8')).toBe(broadPolicy);
     } finally {
       auth.close();
     }

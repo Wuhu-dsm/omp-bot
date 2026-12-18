@@ -8,7 +8,7 @@ import { shellJobController, type ShellJobLaunch } from "@oh-my-pi/pi-coding-age
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { asyncJobTree } from "@oh-my-pi/pi-coding-agent/session/async-job-views";
 import { YieldQueue } from "@oh-my-pi/pi-coding-agent/session/yield-queue";
-import { Shell } from "@oh-my-pi/pi-natives";
+import { Process, Shell } from "@oh-my-pi/pi-natives";
 import { bindNativeJobs } from "./native-jobs.ts";
 import { SessionRuntime } from "./session-runtime.ts";
 
@@ -40,20 +40,31 @@ it("关闭正式会话终止实际后代 Shell，但不影响已转到其他根�
     const executable = JSON.stringify(process.execPath.replaceAll("\\", "/"));
     const result = await shell.run({ command: `${executable} -e 'await Bun.sleep(20000)' &`, cwd, observeJobs: true, jobLimit: admission.jobLimit });
     const [job] = controller.publish(shell, result.jobs, input, admission);
-    expect(job?.pid).toBeGreaterThan(0);
-    return job!;
+    if (!job?.pid) throw new Error("未登记真实 Shell 进程");
+    return { id: job.id, pid: job.pid };
   }
   try {
     const contained = await launch(children[0]!.id);
+    const newlyCancelled = await launch(children[0]!.id);
     const outgoing = await launch(children[1]!.id);
     expect(manager.transferJobs(children[1]!.id, foreign)).toMatchObject([{ id: outgoing.id }]);
-    expect(shell.heldProcesses().map(proc => proc.pid)).toEqual(expect.arrayContaining([contained.pid, outgoing.pid]));
+    expect(shell.heldProcesses().map(proc => proc.pid))
+      .toEqual(expect.arrayContaining([contained.pid, newlyCancelled.pid, outgoing.pid]));
+    const processRefs = [contained, newlyCancelled, outgoing].map(job => Process.fromPid(job.pid));
 
+    // 原生 cancel 先改逻辑状态；关闭必须继续等待已不在 running 列表里的真实进程。
+    expect(manager.cancel(contained.id, { ownerId: children[0]!.id })).toBe(true);
+    expect(manager.getJob(contained.id)?.status).toBe("cancelled");
+    expect(manager.getJob(contained.id)?.endTime).toBeUndefined();
     await runtime.close();
-    expect(manager.getJob(contained.id)).toMatchObject({ status: "cancelled", endTime: expect.any(Number) });
-    expect(shell.heldProcesses().some(proc => proc.pid === contained.pid)).toBe(false);
+    for (const job of [contained, newlyCancelled]) {
+      expect(manager.getJob(job.id)).toMatchObject({ status: "cancelled", endTime: expect.any(Number) });
+      expect(shell.heldProcesses().some(proc => proc.pid === job.pid)).toBe(false);
+    }
     expect(manager.getJob(outgoing.id)).toMatchObject({ status: "running", ownerId: foreign });
     expect(shell.heldProcesses().some(proc => proc.pid === outgoing.pid)).toBe(true);
+    expect(await Promise.all(processRefs.map(proc => proc?.waitForExit({ timeoutMs: 0 }))))
+      .toEqual([true, true, false]);
   } finally {
     await Promise.all([...children.map(ref => ref.id), foreign].map(ownerId => controller.terminate({ ownerId })));
     await manager.dispose();

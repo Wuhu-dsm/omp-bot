@@ -68,7 +68,8 @@ export async function approveTool(
   const prelude = !direct && outer?.tool.name === "eval";
   const call = direct ?? (prelude ? outer : undefined);
   if (!call || signal?.aborted) return "deny";
-  const effectiveCallId = opts?.toolCallId ?? call.id;
+  // 无 broker 的 prelude 仅知道外层身份，不把并发请求错误挂到同一条子工具行。
+  const effectiveCallId = opts?.toolCallId ?? direct?.id;
   const effectiveParentId = opts?.parentToolCallId ?? (prelude ? outer!.id : call.parentId);
   const cwd = call.session.sessionManager.getCwd();
   const procUrl = prelude ? undefined : invocationProcUrl(call);
@@ -87,7 +88,8 @@ export async function approveTool(
   const text = delegation ? "" : isImage ? imageApprovalDetails(args)
     : !prelude && name === "ast_edit" ? sanitize(`文件：${JSON.stringify(args.paths)}\n替换规则：${JSON.stringify(args.ops)}`)
     : approvalDetails(sanitize(prompt.full), !!prompt.grants?.some(grant => grant.scope === "folder"));
-  const command = !prelude && name === "bash" ? (typeof args?.command === "string" ? sanitize(args.command) : /^命令：(.+)$/s.exec(text)?.[1]) : undefined;
+  const rawCommand = !prelude && name === "bash" ? prompt.shellCommand ?? args.command : undefined;
+  const command = typeof rawCommand === "string" ? sanitize(rawCommand) : undefined;
   const message = stop?.kind === "service"
     ? `项目：${sanitize(stop.project)}\n服务：${sanitize(stop.name)}\n停止会影响所有使用者（当前租约：${stop.leases}）。`
     : stop?.kind === "job" ? `当前会话作业：${sanitize(stop.id)}`

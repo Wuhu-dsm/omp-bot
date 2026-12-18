@@ -31,10 +31,8 @@ export class WorkflowModeOrchestrator {
   private goalTurns = 0;
   private goalId?: string;
   private hostStopped = false;
-  private suppressContinuation = false;
   private lastContinuationActivity?: string;
   private continuationTimer?: ReturnType<typeof setTimeout>;
-  private continuationGen = 0;
   private goalToolAdded = false;
 
   public constructor(
@@ -77,24 +75,22 @@ export class WorkflowModeOrchestrator {
     return this.port.listSchedules();
   }
 
-  /** 从会话历史还原精准模式与目标状态（活跃目标经 onThreadResumed 自动暂停并重置计时）。 */
+  /** 按当前分支末尾模式恢复精准或目标；其他目标只进入历史账本。 */
   public async reconcileFromHistory(): Promise<void> {
-    const history = this.port.readHistoryWorkflow();
-    this.goalTurns = history.goalTurns;
-    if (history.goalHistory?.length) this.ledger.seed(history.goalHistory);
-    if (history.precise && this.guard.active === "none") {
+    const { precise, goal, goalTurns, goalHistory } = this.port.readHistoryWorkflow();
+    if (goalHistory?.length) this.ledger.seed(goalHistory);
+    if (this.guard.active !== "none") return;
+    if (precise) {
       this.guard.enter("precise");
       this.port.setKernelPrecise(true, false);
+      return;
     }
-    const rawGoal = history.goal ?? this.port.getKernelGoalState();
-    if (!rawGoal || !isLiveGoalStatus(rawGoal.goal.status)) return;
-    const restored = await this.port.resumeGoalFromHistory(rawGoal) ?? rawGoal;
-    this.goalId = restored.goal.id;
-    this.ledger.upsert(restored.goal, this.goalTurns);
-    if (this.guard.active !== "none" || !isLiveGoalStatus(restored.goal.status)) return;
-    // 暂停中或达预算的目标仍占据互斥槽位（不挂 goal 工具、不阻睡），切入其他模式时由 exitGoalIfActive 彻底结束。
-    if (restored.enabled && restored.goal.status === "active") await this.activateGoalGuard();
-    else this.guard.enter("goal");
+    if (!goal) return;
+    // 原生恢复会同步回灌暂停事件，先绑定目标身份、已完成轮次与互斥槽。
+    this.goalId = goal.goal.id;
+    this.goalTurns = goalTurns;
+    this.guard.enter("goal");
+    await this.port.resumeGoalFromHistory(goal);
   }
 
   /** 切换精准模式；启用前有序退出冲突模式（如 Plan 或 Goal）。 */
@@ -203,10 +199,11 @@ export class WorkflowModeOrchestrator {
           : typeof params.tokenBudget === "number" && params.tokenBudget > 0
             ? Math.floor(params.tokenBudget)
             : undefined;
+        const wasBudgetLimited = this.port.getKernelGoalState()?.goal.status === "budget-limited";
         const updated = await this.port.updateGoalBudget(nextBudget);
         if (updated) {
           this.ledger.upsert(updated.goal, this.goalTurns);
-          if (updated.enabled && updated.goal.status === "active") {
+          if (wasBudgetLimited && updated.enabled && updated.goal.status === "active") {
             this.resetGoalRunFlags();
             if (this.guard.active !== "goal") await this.prepareExclusiveEntry("goal");
             await this.activateGoalGuard();
@@ -229,8 +226,8 @@ export class WorkflowModeOrchestrator {
   public addSchedule(params: SessionScheduleAddParams): Promise<SessionScheduleAddResult> {
     return this.port.addSchedule(params.when, params.text);
   }
-  public cancelSchedule(params?: SessionScheduleCancelParams): SessionScheduleCancelResult {
-    return this.port.cancelSchedule(params?.id, params?.all);
+  public cancelSchedule(params: SessionScheduleCancelParams): SessionScheduleCancelResult {
+    return this.port.cancelSchedule(params);
   }
   public runScheduleNow(params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult> {
     return this.port.runScheduleNow(params.id);
@@ -239,14 +236,13 @@ export class WorkflowModeOrchestrator {
   /** 用户主动提交新一轮消息时清除宿主中止拦截并允许继续推进。 */
   public onUserPromptSubmitted(): void {
     this.hostStopped = false;
-    this.suppressContinuation = false;
+    this.lastContinuationActivity = undefined;
     this.cancelPendingContinuation();
   }
 
   /** 宿主中止当前轮次：立即取消目标自动续跑，防止中止后立刻重跑。 */
   public onHostAbort(): void {
     this.hostStopped = true;
-    this.suppressContinuation = true;
     this.cancelPendingContinuation();
   }
 
@@ -257,26 +253,22 @@ export class WorkflowModeOrchestrator {
       this.syncGoalIdentity(state);
       this.ledger.upsert(state.goal, this.goalTurns, { markOthersDropped: state.enabled && state.mode === "active" });
       if (state.goal.status === "dropped" || state.goal.status === "paused") {
+        this.cancelPendingContinuation();
         await this.deactivateGoalTool();
         if (state.goal.status === "dropped") this.guard.leave("goal");
       } else if (state.enabled && state.mode === "active") {
-        if (this.guard.active !== "goal") {
-          await this.prepareExclusiveEntry("goal");
-          this.guard.enter("goal");
-        }
-        if (!this.goalToolAdded) {
-          this.goalToolAdded = true;
-          await this.port.setGoalToolActive(true);
-        }
+        await this.prepareExclusiveEntry("goal");
+        await this.activateGoalGuard();
       }
     }
     this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
   }
 
-  /** 每轮结算钩子：累加目标轮次、处理引导访谈越界兜底、目标完成收口或防空转自动续跑。 */
-  public async onTurnSettled(): Promise<void> {
+  /** 原生轮次结束；只有实际续轮带摘要，宿主兜底只收口已完成的目标。 */
+  public async onTurnSettled(activity?: string, completedOnly = false): Promise<void> {
     const state = this.port.getKernelGoalState();
     if (!state) {
+      if (completedOnly) return;
       if (this.guidedInterview && this.port.hasNonGoalToolCallInTurn()) {
         this.guidedInterview = false;
         this.ledger.clearGuided();
@@ -296,21 +288,14 @@ export class WorkflowModeOrchestrator {
       this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
       return;
     }
-    if (state.enabled && state.goal.status === "active") {
+    if (!completedOnly && state.enabled && state.goal.status === "active") {
       this.syncGoalIdentity(state);
       this.goalTurns += 1;
       this.ledger.upsert(state.goal, this.goalTurns);
       this.emit({ type: "goal_state", goal: this.getGoalSnapshot() });
-      if (this.hostStopped || this.suppressContinuation || this.isPaused) return;
-      const activity = this.port.computeContinuationActivity();
-      if (this.lastContinuationActivity !== undefined && activity === this.lastContinuationActivity) {
-        this.suppressContinuation = true;
-        return;
-      }
+      const noProgress = activity !== undefined && (!activity || activity === this.lastContinuationActivity);
       this.lastContinuationActivity = activity;
-      const prompt = this.port.buildGoalContinuationPrompt();
-      if (!prompt) return;
-      this.scheduleContinuation(prompt);
+      if (!noProgress && !this.hostStopped && !this.isPaused) this.scheduleContinuation();
     }
   }
 
@@ -343,6 +328,8 @@ export class WorkflowModeOrchestrator {
     if (this.goalId !== state.goal.id) {
       this.goalId = state.goal.id;
       this.goalTurns = 0;
+      this.lastContinuationActivity = undefined;
+      this.cancelPendingContinuation();
     }
   }
 
@@ -350,12 +337,12 @@ export class WorkflowModeOrchestrator {
     this.cancelPendingContinuation();
     this.guidedInterview = guided;
     this.hostStopped = false;
-    this.suppressContinuation = false;
     this.lastContinuationActivity = undefined;
   }
 
   private async activateGoalGuard(): Promise<void> {
     if (this.guard.active !== "goal") this.guard.enter("goal");
+    if (this.goalToolAdded) return;
     this.goalToolAdded = true;
     await this.port.setGoalToolActive(true);
   }
@@ -373,23 +360,19 @@ export class WorkflowModeOrchestrator {
   }
 
   private cancelPendingContinuation(): void {
-    this.continuationGen++;
     if (this.continuationTimer) {
       clearTimeout(this.continuationTimer);
       this.continuationTimer = undefined;
     }
   }
 
-  private scheduleContinuation(prompt: string): void {
+  private scheduleContinuation(): void {
     this.cancelPendingContinuation();
-    const gen = this.continuationGen;
     this.continuationTimer = setTimeout(() => {
       this.continuationTimer = undefined;
-      if (gen !== this.continuationGen || this.hostStopped || this.suppressContinuation || this.isPaused) return;
-      if (this.port.isDisposed() || this.port.isStreaming()) return;
-      const state = this.port.getKernelGoalState();
-      if (!state?.enabled || state.goal.status !== "active") return;
-      void this.port.dispatchManagedPrompt(prompt, { synthetic: true }).catch(() => {});
+      if (this.hostStopped || this.isPaused || this.guard.active !== "goal" || !this.port.canDispatchGoalContinuation()) return;
+      const prompt = this.port.buildGoalContinuationPrompt();
+      if (prompt) void this.port.dispatchGoalContinuation(prompt).catch(() => {});
     }, 350);
     this.continuationTimer.unref?.();
   }

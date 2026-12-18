@@ -66,6 +66,7 @@
 1. **先同步到最新 `dev` 基线**：当前 worktree 位于旧提交 `09dc580`，正式开发前须基于最新 `dev`（含 `ProviderUsageBar` 与 6 项设置目录）开展实现。
 2. **后台统计服务**：通过受管 Worker 或独立 Bun 统计入口读取/增量同步 `~/.omp/stats.db`（复用 `@oh-my-pi/omp-stats` 聚合与 `computeWrappedReport`），经 Electron 主进程 IPC 向渲染层暴露只读快照及今日 Token 摘要。
 3. **渲染层模块化**：按 400 行上限拆分为 `apps/desktop/src/renderer/panels/usage-stats/` 子模块，并复用 `apps/desktop/src/renderer/usage/` 的配额 hook，不重复拉取网络数据。
+4. **统计口径**：总览、模型和项目用 OMP `sumConversationTokens` 合计非缓存输入、输出、缓存读取、缓存写入；分布按词元数、再按请求数排序，各取前 30 项，占比的分母仍是全量。趋势直接使用原生时间桶。原生日活动只含请求、词元总数和费用；当日四桶、失败数及请求最多的模型仍取本地明细，明细不可读时保留已汇总的活动量，不编造主力模型。验收包括非零缓存写入、零用量、并列排序、列表截断及明细缺项。
 
 ---
 

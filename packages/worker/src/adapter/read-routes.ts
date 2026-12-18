@@ -1,6 +1,7 @@
 /** 把 SDK Read 的结构化证据投影为桌面可用的当次事实，不访问源文件。 */
 import { parseArchivePathCandidates } from '@oh-my-pi/pi-utils/ar';
 import { splitPathAndSel, type ReadToolDetails } from '@oh-my-pi/pi-coding-agent/tools/details/read';
+import { splitJsonQueryTarget } from '@oh-my-pi/pi-coding-agent/tools/read-json';
 import { splitPdfImageReadPath } from '@oh-my-pi/pi-coding-agent/tools/read-pdf';
 import { getLanguageFromPath } from '@oh-my-pi/pi-coding-agent/utils/lang-from-path';
 import { parseVideoSelector } from '@oh-my-pi/pi-coding-agent/utils/video';
@@ -21,10 +22,9 @@ const locatedQuerySources = new Set<string>(['local', 'skill', 'rule', 'memory',
 const sqlStatement = /^\s*(?:select|with|values|explain|pragma)\s+(?!\s*\()/i;
 
 function isInternalJsonQuery(input: string, source: ReadFacts['source']): boolean {
-  const queryIndex = input.indexOf('?');
-  if (queryIndex === -1 || input.indexOf('#', queryIndex) !== -1) return false;
-  const queryString = input.slice(queryIndex + 1);
-  if (!readQuery.test(queryString)) return false;
+  const target = splitJsonQueryTarget(input);
+  if (!target || target.queryString.includes('#') || !readQuery.test(target.queryString)) return false;
+  const { queryString } = target;
   if (source === 'ssh' || (source === 'git' && /^git:\/\/show\//i.test(input))) {
     return queryString.split('&').every(part => {
       if (!part) return true;
@@ -98,9 +98,9 @@ interface LocalRead {
 
 function selectLocal(input: string, details: ReadToolDetails): LocalRead {
   const requested = fileRequest(input);
-  const queryStart = requested.indexOf('?');
-  const bare = queryStart < 0 ? requested : requested.slice(0, queryStart);
-  const query = queryStart < 0 ? '' : requested.slice(queryStart + 1);
+  const target = splitJsonQueryTarget(requested);
+  const bare = target?.jsonPath ?? requested;
+  const query = target?.queryString ?? '';
   // SDK 缓存名不能替换请求；路径仍需核对原始拼写或后缀补全。
   const source = details.meta?.source;
   const physical = source?.type === 'path' ? source.value : details.resolvedPath ?? details.displayTarget ?? details.mediaPath;

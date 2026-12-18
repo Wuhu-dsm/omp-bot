@@ -23,8 +23,8 @@ export interface GoalHistoryItem {
   id: string;
   /** 完整目标描述与验收条件文本。 */
   objective: string;
-  /** 目标当前或最终状态。 */
-  status: Exclude<GoalModeStatus, "inactive">;
+  /** 当前或最终状态；history 只供查看，不代表内核已接纳或可恢复。 */
+  status: Exclude<GoalModeStatus, "inactive"> | "history";
   /** 该目标累计推进轮次数。 */
   turns: number;
   /** 该目标累计消耗词元数。 */
@@ -134,13 +134,10 @@ export interface SessionScheduleAddResult {
   snapshot: ScheduleSnapshot;
 }
 
-/** session.schedule_cancel 命令参数。 */
-export interface SessionScheduleCancelParams {
-  /** 要取消的定时项编号（与 all 二选一）。 */
-  id?: number;
-  /** 为 true 时取消当前会话全部待触发定时项。 */
-  all?: boolean;
-}
+/** session.schedule_cancel 命令参数：只能选择单个编号或全部。 */
+export type SessionScheduleCancelParams =
+  | { /** 要取消的正安全整数编号。 */ id: number; /** 单项取消不得指定全部。 */ all?: never }
+  | { /** 显式取消当前会话全部待触发定时项。 */ all: true; /** 全部取消不得指定编号。 */ id?: never };
 
 /** session.schedule_cancel 返回结果。 */
 export interface SessionScheduleCancelResult {
@@ -158,7 +155,7 @@ export interface SessionScheduleRunNowParams {
 
 /** session.schedule_run_now 返回结果。 */
 export interface SessionScheduleRunNowResult {
-  /** 是否成功触发立即派发。 */
+  /** 本次请求是否触发原生接纳，不代表模型调用或轮次成功。 */
   fired: boolean;
   /** 更新后的完整定时列表快照。 */
   snapshot: ScheduleSnapshot;
@@ -168,6 +165,8 @@ export interface SessionScheduleRunNowResult {
 export interface ScheduleFiredPayload {
   /** 被触发派发的定时项。 */
   item: ScheduledPromptItem;
+  /** 原生已接纳为运行中会话的后续消息，不能据此新建主轮。 */
+  queued?: boolean;
   /** 若立即可关联主轮次时的轮次标识。 */
   turnId?: string;
 }
@@ -193,9 +192,20 @@ export function isScheduleAddParams(value: unknown): value is SessionScheduleAdd
     && typeof obj.text === "string" && obj.text.trim().length > 0;
 }
 
+function isScheduleId(id: unknown): id is number {
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+}
+
+/** 只接受一个有效编号或显式 all，不允许夹带其他字段。 */
+export function isScheduleCancelParams(value: unknown): value is SessionScheduleCancelParams {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 1) return false;
+  return keys[0] === "all" ? "all" in value && value.all === true
+    : keys[0] === "id" && "id" in value && isScheduleId(value.id);
+}
+
 /** 校验 session.schedule_run_now 入参结构是否合法。 */
 export function isScheduleRunNowParams(value: unknown): value is SessionScheduleRunNowParams {
-  if (!value || typeof value !== "object") return false;
-  const id = (value as { id?: unknown }).id;
-  return typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+  return !!value && typeof value === "object" && "id" in value && isScheduleId(value.id);
 }

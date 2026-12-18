@@ -1,13 +1,17 @@
 /** 将 OMP 19.7.1 原生 Plan Mode 能力适配为编排层零 SDK 依赖的窄端口。 */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { CompactionCancelledError, ManualCompactionNoOpError } from "@oh-my-pi/pi-agent-core/compaction";
 import type { Model } from "@oh-my-pi/pi-ai";
 import type { AgentSession, ModelRegistry } from "@oh-my-pi/pi-coding-agent";
-import { formatModelStringWithRouting, getModelMatchPreferences, resolveAllowedModels, resolveModelRoleValue, resolveSessionModelSelector } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
+import {
+  formatModelStringWithRouting, getModelMatchPreferences, resolveAllowedModels, resolveModelRoleValue,
+  resolveRoutedModelSelector, resolveSessionModelSelector,
+} from "@oh-my-pi/pi-coding-agent/config/model-resolver";
 import { cfgCycleOrder } from "@oh-my-pi/pi-coding-agent/config/model-settings";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { humanizePlanTitle, type PlanApprovalDetails } from "@oh-my-pi/pi-coding-agent/plan-mode/approved-plan";
-import { readPrePlanJournalData } from "@oh-my-pi/pi-coding-agent/plan-mode/journal";
+import { prePlanJournalData, readPrePlanJournalData } from "@oh-my-pi/pi-coding-agent/plan-mode/journal";
 import { resolvePlanModelTransition } from "@oh-my-pi/pi-coding-agent/plan-mode/model-transition";
 import { autosaveApprovedPlan, planSaveFileName } from "@oh-my-pi/pi-coding-agent/plan-mode/plan-autosave";
 import { readPlanFile, resolvePlanFilePath } from "@oh-my-pi/pi-coding-agent/plan-mode/plan-files";
@@ -24,6 +28,8 @@ import type {
   PlanCompactionOutcome, PlanHistoryMode, PlanPreModelSnapshot, PlanProposalReceipt,
   PlanRoleTransition, PlanSessionPort, PlanToolPresentation,
 } from "../orchestrator/ports.ts";
+import { localizeSdkError } from "./sdk-messages.ts";
+import { redactSdkText } from "./session-events.ts";
 
 /** 与 OMP InteractiveMode 一致的上下文保留禁用阈值（百分比）。 */
 const KEEP_CONTEXT_THRESHOLD = 95;
@@ -60,6 +66,8 @@ export interface AdapterPlanHost {
   onToolEnded(toolName: string, isError: boolean): void;
   /** 轮次结束后处理本轮捕获的 propose 提案或流式延迟切模。 */
   onTurnSettled(): Promise<void>;
+  /** 取消当前审批专属压缩，不影响其他自动压缩。 */
+  cancelReviewCompaction(): boolean;
   /** 释放句柄、清除提案回调与模式锁。 */
   dispose(): void;
 }
@@ -76,6 +84,7 @@ export function attachAdapterPlanHost(options: {
   const { session, modelRegistry, rebindTools, emit, dispatchTurn } = options;
   const guard = options.guard ?? new WorkflowModeGuard();
   let pendingProposal: PlanProposalReceipt | undefined;
+  let reviewCompaction: AbortController | undefined;
 
   const localOpts = () => ({
     localProtocolOptions: {
@@ -86,6 +95,17 @@ export function attachAdapterPlanHost(options: {
   });
 
   const findModel = (ref: PlanModelRef): Model | undefined => modelRegistry.find(ref.provider, ref.modelId);
+
+  // 角色切换与退出恢复不经过普通发送的错误出口，不向窗口透传 SDK 原始异常。
+  const setTemporary = async (model: Model, thinkingLevel?: string) => {
+    try {
+      await session.setModelTemporary(model, parseConfiguredThinkingLevel(thinkingLevel));
+    } catch (error) {
+      const message = error instanceof Error ? redactSdkText(error.message, session) : "";
+      const localized = localizeSdkError(message);
+      throw new Error(localized !== message ? localized : "临时切换模型失败，请检查供应商设置");
+    }
+  };
 
   const measureKeep = (model: Model | undefined) => {
     const window = model?.contextWindow;
@@ -163,7 +183,7 @@ export function attachAdapterPlanHost(options: {
       const prefs = getModelMatchPreferences(session.settings);
       const allowed = await resolveAllowedModels(modelRegistry, session.settings, prefs);
       const resolved = resolveModelRoleValue(roleValue, allowed, { settings: session.settings, matchPreferences: prefs });
-      if (resolved.warning) return { kind: "none", warning: `计划模型 @plan 不可用，继续使用当前模型：${resolved.warning}` };
+      if (resolved.warning) return { kind: "none", warning: "计划模型 @plan 不可用，继续使用当前模型，请检查模型与供应商设置" };
       const decision = resolvePlanModelTransition(session.model, resolved, isStreaming);
       if (decision.kind === "none") return { kind: "none" };
       if (decision.kind === "thinking") {
@@ -176,21 +196,22 @@ export function attachAdapterPlanHost(options: {
     async applyTemporaryModel(target: PlanModelRef): Promise<void> {
       const model = findModel(target);
       if (!model) throw new Error(`未找到目标模型：${target.provider}/${target.modelId}`);
-      await session.setModelTemporary(model, target.thinkingLevel ? parseConfiguredThinkingLevel(target.thinkingLevel) : undefined);
+      await setTemporary(model, target.thinkingLevel);
     },
     setTemporaryThinking(level: string): void {
       const parsed = parseConfiguredThinkingLevel(level);
       if (parsed) session.setThinkingLevel(parsed);
     },
     async restorePreviousModel(previous: PlanPreModelSnapshot): Promise<void> {
-      const target = findModel(previous.ref) ?? resolveSessionModelSelector(modelRegistry, previous.identity)?.model;
-      if (!target) return;
-      const level = previous.ref.thinkingLevel ? parseConfiguredThinkingLevel(previous.ref.thinkingLevel) : undefined;
-      if (session.model && formatModelStringWithRouting(session.model) === formatModelStringWithRouting(target)) {
+      if (session.model && formatModelStringWithRouting(session.model) === previous.identity) {
+        const level = parseConfiguredThinkingLevel(previous.ref.thinkingLevel);
         if (level) session.setThinkingLevel(level);
-      } else {
-        await session.setModelTemporary(target, level);
+        return;
       }
+      // 必须从完整标识解析；裸 provider/id 会丢失聚合供应商的上游固定路由。
+      const target = resolveRoutedModelSelector(modelRegistry, previous.identity);
+      if (!target) throw new Error("原模型已不可用，请检查供应商设置");
+      await setTemporary(target.model, previous.ref.thinkingLevel);
     },
     listExecutionTiers(fallbackModel?: PlanModelRef) {
       const cycle = session.getRoleModelCycle(cfgCycleOrder.get(session.settings));
@@ -242,29 +263,34 @@ export function attachAdapterPlanHost(options: {
       return autosaveApprovedPlan({ settings: session.settings, cwd: session.sessionManager.getCwd(), title, planContent: content });
     },
     async compactForPlan(planFilePath, targetModel, onBeforeFlush): Promise<PlanCompactionOutcome> {
-      session.markPlanInternalAbortPending();
+      const cancellation = new AbortController();
+      reviewCompaction = cancellation;
+      let outcome: PlanCompactionOutcome = "completed";
       try {
-        const compactionPrompt = prompt.render(planModeCompactInstructionsPrompt, { planFilePath });
-        session.setPlanReferencePath(planFilePath);
-        const readerModel = (targetModel ? findModel(targetModel) : undefined) ?? session.model;
-        await session.compact(undefined, {
-          internalGuidance: compactionPrompt,
-          readerModel,
-          suppressContinuation: true,
+        await session.withQueueDrainPaused(async () => {
+          session.markPlanInternalAbortPending();
+          try {
+            session.setPlanReferencePath(planFilePath);
+            await session.compact(undefined, {
+              internalGuidance: prompt.render(planModeCompactInstructionsPrompt, { planFilePath }),
+              readerModel: (targetModel && findModel(targetModel)) ?? session.model,
+              suppressContinuation: true, signal: cancellation.signal,
+            });
+          } catch (error) {
+            if (error instanceof CompactionCancelledError) outcome = "cancelled";
+            else if (!(error instanceof ManualCompactionNoOpError)) outcome = "failed";
+          } finally {
+            session.clearPlanInternalAbortPending();
+          }
+          await onBeforeFlush(cancellation.signal.aborted ? "cancelled" : outcome);
         });
-        await onBeforeFlush();
-        return "completed";
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (/abort|cancel/i.test(msg)) return "cancelled";
-        return "failed";
+        return cancellation.signal.aborted ? "cancelled" : outcome;
       } finally {
-        session.clearPlanInternalAbortPending();
+        reviewCompaction = undefined;
       }
     },
-    async resetContextForPlan(planFilePath: string, planContent: string): Promise<void> {
-      await session.resetSessionContext();
-      await port.writePlanFile(planFilePath, planContent);
+    async resetContextForPlan(): Promise<boolean> {
+      return (await session.resetSessionContext()) !== undefined;
     },
     async markPlanApprovedAndSent(planFilePath: string, title: string): Promise<void> {
       session.setPlanReferencePath(planFilePath);
@@ -274,8 +300,17 @@ export function attachAdapterPlanHost(options: {
       }
       session.markPlanReferenceSent();
     },
-    appendModeChange(mode, data) {
-      session.sessionManager.appendModeChange(mode, data);
+    appendPlan(planFilePath, previous) {
+      session.sessionManager.appendModeChange("plan", {
+        planFilePath,
+        ...prePlanJournalData(previous && {
+          identity: previous.identity, thinkingLevel: parseConfiguredThinkingLevel(previous.ref.thinkingLevel),
+        }),
+      });
+    },
+    appendPlanExit(approvedPlanFilePath) {
+      if (approvedPlanFilePath) session.setPlanReferencePath(approvedPlanFilePath);
+      session.sessionManager.appendModeChange("none", approvedPlanFilePath ? { approvedPlanFilePath } : undefined);
     },
     readHistoryMode(): PlanHistoryMode | undefined {
       const entries = session.sessionManager.getBranch();
@@ -333,7 +368,13 @@ export function attachAdapterPlanHost(options: {
         await orchestrator.onProposalReady(receipt);
       }
     },
+    cancelReviewCompaction(): boolean {
+      if (!reviewCompaction || reviewCompaction.signal.aborted) return false;
+      reviewCompaction.abort();
+      return true;
+    },
     dispose(): void {
+      reviewCompaction?.abort();
       pendingProposal = undefined;
       session.setPlanProposalHandler(null);
       orchestrator.dispose();

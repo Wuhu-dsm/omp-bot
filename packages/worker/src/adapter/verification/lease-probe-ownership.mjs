@@ -9,7 +9,13 @@ export async function verifyServiceOwnership({ api, check, describe, empty, isHe
     const { daemon } = await api.startService(s.tool, app.params);
     const before = await app.up();
     const offset = result.transitions.length;
+    const boundary = wire.length;
     await runtime.control.request({ op: 'restart', unit: daemon.id });
+    const restarting = await eventually('重启未观察到原代次的短暂终态', () => wire.slice(boundary).find(frame =>
+      frame.step === 'unit' && frame.unit.id === daemon.id &&
+      frame.unit.generation === daemon.generation && frame.unit.state === 'exited' &&
+      frame.unit.exitReason === 'restarting'));
+    assert.equal(restarting.unit.leases, 1);
     await eventually('未观察到新一代进程', app.state, state => state && state.pid !== before.pid);
     const replacement = await app.up();
     await s.monitor.refresh();

@@ -21,7 +21,6 @@ function createHarness(opts: MockPortOptions = {}) {
   let otherModeExited = 0;
   let streaming = opts.streaming ?? false;
   let disposed = false;
-  let activity = "act-1";
   let goalSeq = 0;
   const dispatched: string[] = [];
   const persistedPrecise: boolean[] = [];
@@ -30,8 +29,7 @@ function createHarness(opts: MockPortOptions = {}) {
   const events: EventBody[] = [];
 
   const port: WorkflowSessionPort = {
-    isStreaming: () => streaming,
-    isDisposed: () => disposed,
+    canDispatchGoalContinuation: () => !streaming && !disposed,
     getKernelPrecise: () => precise,
     setKernelPrecise: (enabled, persist) => {
       precise = enabled;
@@ -48,7 +46,7 @@ function createHarness(opts: MockPortOptions = {}) {
         mode: "active",
         goal: {
           id: `g-${++goalSeq}`, objective, status: "active", tokensUsed: 500,
-          tokenBudget, timeUsedSeconds: 12, updatedAt: 1000 + goalSeq,
+          tokenBudget, timeUsedSeconds: 12, createdAt: 1000 + goalSeq, updatedAt: 1000 + goalSeq,
         },
       };
       return goalState;
@@ -75,11 +73,16 @@ function createHarness(opts: MockPortOptions = {}) {
     },
     setGoalToolActive: async active => { goalToolActive = active; },
     sendGoalContext: async () => {},
-    resumeGoalFromHistory: async raw => raw ?? goalState,
+    resumeGoalFromHistory: async goal => {
+      goalState = goal.goal.status === "active"
+        ? { ...goal, enabled: false, goal: { ...goal.goal, status: "paused" } }
+        : goal;
+      await orch.onKernelGoalUpdated(goalState);
+    },
     hasNonGoalToolCallInTurn: () => false,
     renderGuidedGoalPrompt: initial => `GUIDED:${initial ?? ""}`,
     buildGoalContinuationPrompt: () => "CONTINUE",
-    computeContinuationActivity: () => activity,
+    dispatchGoalContinuation: async msg => { dispatched.push(msg); },
     getPauseState: () => pause,
     setPauseState: next => {
       pause = next ? { paused: true, pausedAt: 2000 } : { paused: false };
@@ -92,11 +95,11 @@ function createHarness(opts: MockPortOptions = {}) {
       schedules.push(item);
       return { item, snapshot: { items: [...schedules] } };
     },
-    cancelSchedule: (id, all) => {
+    cancelSchedule: params => {
       const before = schedules.length;
-      if (all) schedules.length = 0;
-      else if (typeof id === "number") {
-        const idx = schedules.findIndex(item => item.id === id);
+      if (params.all) schedules.length = 0;
+      else {
+        const idx = schedules.findIndex(item => item.id === params.id);
         if (idx >= 0) schedules.splice(idx, 1);
       }
       return { cancelled: before - schedules.length, snapshot: { items: [...schedules] } };
@@ -133,7 +136,6 @@ function createHarness(opts: MockPortOptions = {}) {
     setGoalState(next: KernelGoalState | undefined) { goalState = next; },
     setStreaming(next: boolean) { streaming = next; },
     setDisposed(next: boolean) { disposed = next; },
-    setActivity(next: string) { activity = next; },
   };
 }
 
@@ -173,16 +175,16 @@ describe("GoalHistoryLedger 目标历史账本", () => {
     expect(ledger.list()?.[0]?.status).toBe("guided");
 
     // 正式目标入账自动清除临时 guided 项
-    ledger.upsert({ id: "g1", objective: "完成单测", status: "active", tokensUsed: 300, timeUsedSeconds: 10, updatedAt: 100 }, 2);
+    ledger.upsert({ id: "g1", objective: "完成单测", status: "active", tokensUsed: 300, timeUsedSeconds: 10, createdAt: 100, updatedAt: 100 }, 2);
     expect(ledger.list()?.map(i => [i.id, i.status, i.turns, i.tokensUsed])).toEqual([["g1", "active", 2, 300]]);
 
     // 轮次与 tokensUsed 不因旧快照回退
-    ledger.upsert({ id: "g1", objective: "完成单测", status: "complete", tokensUsed: 150, timeUsedSeconds: 15, updatedAt: 200 }, 1);
+    ledger.upsert({ id: "g1", objective: "完成单测", status: "complete", tokensUsed: 150, timeUsedSeconds: 15, createdAt: 100, updatedAt: 200 }, 1);
     expect(ledger.list()?.[0]).toMatchObject({ id: "g1", status: "complete", turns: 2, tokensUsed: 300, createdAt: 100, updatedAt: 200 });
 
     // 新目标 markOthersDropped 只终结未完成目标，不影响已完成目标
-    ledger.upsert({ id: "g2", objective: "优化性能", status: "paused", tokensUsed: 100, timeUsedSeconds: 8, updatedAt: 300 }, 1);
-    ledger.upsert({ id: "g3", objective: "修上下文", status: "active", tokensUsed: 50, timeUsedSeconds: 4, updatedAt: 400 }, 0, { markOthersDropped: true });
+    ledger.upsert({ id: "g2", objective: "优化性能", status: "paused", tokensUsed: 100, timeUsedSeconds: 8, createdAt: 300, updatedAt: 300 }, 1);
+    ledger.upsert({ id: "g3", objective: "修上下文", status: "active", tokensUsed: 50, timeUsedSeconds: 4, createdAt: 400, updatedAt: 400 }, 0, { markOthersDropped: true });
     ledger.updateTurns("g3", 3);
     ledger.updateTurns("g3", 1);
 
@@ -206,7 +208,7 @@ describe("GoalHistoryLedger 目标历史账本", () => {
 });
 
 describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", () => {
-  it("reconcileFromHistory 还原精准模式、活跃目标与暂停目标且不写新日志", async () => {
+  it("还原精准模式不重记日志，原生暂停回灌保留目标与既有历史", async () => {
     const h1 = createHarness({
       history: { precise: true, goalTurns: 0 },
     });
@@ -218,7 +220,7 @@ describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", 
     const activeGoal: KernelGoalState = {
       enabled: true,
       mode: "active",
-      goal: { id: "gh-1", objective: "修复历史恢复", status: "active", tokensUsed: 800, timeUsedSeconds: 20, updatedAt: 500 },
+      goal: { id: "gh-1", objective: "修复历史恢复", status: "active", tokensUsed: 800, timeUsedSeconds: 20, createdAt: 400, updatedAt: 500 },
     };
     const h2 = createHarness({
       initialGoal: activeGoal,
@@ -231,18 +233,18 @@ describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", 
     });
     await h2.orch.reconcileFromHistory();
     expect(h2.guard.active).toBe("goal");
-    expect(h2.goalToolActive).toBe(true);
+    expect(h2.goalToolActive).toBe(false);
     const snap = h2.orch.getGoalSnapshot();
-    expect(snap.turns).toBe(3);
+    expect(snap).toMatchObject({ id: "gh-1", status: "paused", turns: 3 });
     expect(snap.history?.map(i => [i.id, i.status, i.turns])).toEqual([
-      ["gh-1", "active", 3],
+      ["gh-1", "paused", 3],
       ["gh-0", "complete", 2],
     ]);
 
     const pausedGoal: KernelGoalState = {
       enabled: false,
       mode: "active",
-      goal: { id: "gh-p", objective: "暂停中的目标", status: "paused", tokensUsed: 200, timeUsedSeconds: 12, updatedAt: 600 },
+      goal: { id: "gh-p", objective: "暂停中的目标", status: "paused", tokensUsed: 200, timeUsedSeconds: 12, createdAt: 500, updatedAt: 600 },
     };
     const h3 = createHarness({
       initialGoal: pausedGoal,
@@ -267,7 +269,7 @@ describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", 
     const created: KernelGoalState = {
       enabled: true,
       mode: "active",
-      goal: { id: "g-live", objective: "落地完整契约测试", status: "active", tokensUsed: 100, timeUsedSeconds: 5, updatedAt: 1000 },
+      goal: { id: "g-live", objective: "落地完整契约测试", status: "active", tokensUsed: 100, timeUsedSeconds: 5, createdAt: 900, updatedAt: 1000 },
     };
     h.setGoalState(created);
     await h.orch.onKernelGoalUpdated(created);
@@ -286,7 +288,7 @@ describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", 
     const nextGoal: KernelGoalState = {
       enabled: true,
       mode: "active",
-      goal: { id: "g-next", objective: "内核发起的新目标", status: "active", tokensUsed: 0, timeUsedSeconds: 0, updatedAt: 2000 },
+      goal: { id: "g-next", objective: "内核发起的新目标", status: "active", tokensUsed: 0, timeUsedSeconds: 0, createdAt: 2000, updatedAt: 2000 },
     };
     h.setGoalState(nextGoal);
     await h.orch.onKernelGoalUpdated(nextGoal);
@@ -317,8 +319,7 @@ describe("WorkflowModeOrchestrator 历史恢复、内核回调与异常边界", 
     h.orch.setPause({ paused: false });
 
     // 用户新消息取消尚未触发的续跑计时器
-    h.setActivity("act-2");
-    await h.orch.onTurnSettled();
+    await h.orch.onTurnSettled("act-2");
     h.orch.onUserPromptSubmitted();
     await new Promise(r => setTimeout(r, 400));
     expect(h.dispatched).toEqual([]);

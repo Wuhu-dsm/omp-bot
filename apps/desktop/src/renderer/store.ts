@@ -153,10 +153,7 @@ export async function boot(client: Desktop) {
         if (state.worktreeBusy) return;
         const next = target ?? state.projects.find(p => p.cwd === state.prefs.recentProject) ?? state.projects[0] ?? noProject;
         state.open();
-        if (next.cwd === state.project.cwd) {
-          remember(next.cwd);
-          return;
-        }
+        if (next.cwd === state.project.cwd) return void remember(next.cwd);
         const draft = state.welcome;
         if (hasContent(draft)) drafts.set(state.project.cwd, draft);
         const welcome = drafts.get(next.cwd) ?? { ...blank(), choices: draft.choices };
@@ -174,7 +171,7 @@ export async function boot(client: Desktop) {
       },
       reportReading(id, atBottom) {
         const state = get();
-        if (state.active !== id) return;
+        if (state.active !== id || state.modal === 'explore') return;
         const reading = atBottom ? id : undefined;
         if (state.reading !== reading) set({ reading });
         if (!atBottom || !isViewing(get(), id)) return;
@@ -224,7 +221,8 @@ export async function boot(client: Desktop) {
         } });
         trimCold();
       },
-      show: modal => set({ modal }), collapse: collapsed => set({ collapsed }), prefer: save,
+      // 探索会遮住底层会话；返回时须由主流重新确认是否真的看到末项。
+      show: modal => set(modal === 'explore' ? { modal, reading: undefined } : { modal }), collapse: collapsed => set({ collapsed }), prefer: save,
       toggleOverview: () => set(s => ({ overviewOpen: !s.overviewOpen })), setOverviewOpen: overviewOpen => set({ overviewOpen }),
       applyModels: nextModels => set(s => ({ models: nextModels, welcome: syncDraftModels(s.welcome, nextModels), chats: s.chats.map(c => ({ ...c, draft: syncDraftModels(c.draft, nextModels) })) })),
       async manage(id, action, title) {

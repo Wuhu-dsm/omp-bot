@@ -25,6 +25,7 @@ import {
   SESSION_EDIT_INPUT_CLASS,
   SESSION_LAMP_RUNNING_CLASS,
   SESSION_MORE_BTN_CLASS,
+  SESSION_ROW_ACTIVE_CLASS,
   SESSION_ROW_BASE_CLASS,
   SESSION_TIME_CLASS,
   SESSION_TITLE_BASE_CLASS,
@@ -136,7 +137,7 @@ export const SessionRow = memo(function SessionRow({ id, now, interactive, menuO
     SESSION_ROW_BASE_CLASS,
     pinned && 'is-pinned pl-[10px]',
     hoverOpen && 'is-hovered bg-hover text-ink',
-    active && 'active bg-selected text-ink font-medium',
+    active && SESSION_ROW_ACTIVE_CLASS,
     menuOpen && 'menu-open',
   );
   const lampClass = cn(

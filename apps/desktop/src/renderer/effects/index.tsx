@@ -6,16 +6,8 @@ import { useWorkbench } from '../store';
 import '../../../../../prototypes/s1-prototype/pi-sculpture.js';
 import { PIXI_HD_SCENE_FACTORIES, PixiHdStageHost, registerActivePixiHost } from './pixel-bg';
 
-const INTERACTIVE_SELECTOR = [
-  'button', 'a', 'select', 'textarea', 'input', '[role="button"]', '[role="dialog"]',
-  '.composer-wrap', '.cp-wrap', '.cp-slot', '.cp-menu', '.wf-mode-pop', '.input-actions',
-  '.new-session-controls', '.shared-warn-bar', '.overview-popover', '.overview',
-  '.rv-drawer', '.sa-drawer', '.term-drawer', '.plan-drawer', '.pl-drawer', '.sa-workspace-drawer',
-  '.playback-pill', '.pinned-card', '.card', '.turn-user', '.stream-user',
-  '.thinking-box', '.tool-stream-card', '.assistant-prose', '.stream-prose', '.plan-doc-card', '.pl-stream-card',
-  '.subagent-inline-group', '.pause-card-cool', '.artifact-card', '.ttsr-card', '.retry-live-card',
-  '.goal-card', '.aborted-card', '.turn-diff-bar', '.settings-panel', '.search-panel',
-].join(',');
+import { listenLandscape } from './landscape-input';
+import { observeLandscape } from './landscape-layout';
 
 const BACKDROP_CANVAS_CLASS = cn(
   'global-particle-canvas pixel-bg-canvas',
@@ -39,20 +31,17 @@ const SCULPTURE_WORDMARK_CLASS = cn(
   'text-ink-secondary dark:text-ink [text-shadow:0_1px_10px_color-mix(in_srgb,var(--bg)_90%,transparent)]',
   '[.welcome-centered_&]:-mt-3 [.welcome-centered_&]:[text-shadow:0_1px_10px_rgb(0_0_0/55%)]',
   '[.welcome-centered_&]:light:[text-shadow:0_0_4px_rgb(255_255_255/92%),0_1px_8px_rgb(255_255_255/88%)]',
+  '[html[data-bg=gameboy][data-theme=light]_&]:text-[#f2f5c8]',
+  '[html[data-bg=gameboy][data-theme=light]_&]:[text-shadow:0_1px_2px_#122718,0_0_6px_#122718]',
 );
 
-/** 仅允许在主舞台空白处响应指针互动，不抢占消息、卡片与输入控件操作。 */
-function onBackdropBlank(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (!target.closest('.main-stage')) return false;
-  return !target.closest(INTERACTIVE_SELECTOR);
-}
-
-/** 窗口级原生高清 PixiJS v8 动态背景：贯穿左栏、主舞台与右侧抽屉。 */
+/** 画布不接管 DOM 输入；同一场景在欢迎、阅读和探索之间保留状态。 */
 export function Backdrop() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hostRef = useRef<PixiHdStageHost | null>(null);
   const active = useWorkbench(s => s.active !== undefined);
+  const exploring = useWorkbench(s => s.modal === 'explore');
+  const foreground = useWorkbench(s => s.foreground);
   const theme = useWorkbench(s => s.prefs.theme);
   const background = useWorkbench(s => s.prefs.background ?? DEFAULT_BACKGROUND_THEME);
   const state = useWorkbench(s => {
@@ -75,53 +64,14 @@ export function Backdrop() {
 
     window.OmpParticles = {
       get backend() { return host.backend; },
-      setMode: mode => { host.setMode(mode); host.redraw(); },
-      setRunState: next => { host.setRunState(next); host.redraw(); },
-      setTheme: next => host.setTheme(next),
-      setBackground: next => host.setScene(next),
-      redraw: () => host.redraw(),
-      impact: (nx, ny) => host.impact(nx, ny),
+      metrics: since => host.metrics(since),
     };
-
-    const onResize = () => host.resize();
-    const onWake = () => { if (!document.hidden) host.resize(); };
-    const onContextLost = (event: Event) => { event.preventDefault(); };
-    const onContextRestored = () => { host.recover(true); };
-    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : null;
-    resizeObserver?.observe(document.documentElement);
-    const onMove = (event: PointerEvent) => {
-      const blank = onBackdropBlank(event.target);
-      host.setPointer(event.clientX, event.clientY, blank);
-    };
-    const onLeave = () => host.clearPointer();
-    const onDown = (event: PointerEvent) => {
-      if (event.button !== 0 || !onBackdropBlank(event.target)) return;
-      host.setPointer(event.clientX, event.clientY, true);
-      host.impact(event.clientX / Math.max(1, window.innerWidth), event.clientY / Math.max(1, window.innerHeight));
-    };
-
-    window.addEventListener('resize', onResize);
-    window.addEventListener('focus', onWake);
-    window.addEventListener('pageshow', onWake);
-    document.addEventListener('visibilitychange', onWake);
-    canvas.addEventListener('webglcontextlost', onContextLost);
-    canvas.addEventListener('webglcontextrestored', onContextRestored);
-    document.addEventListener('pointermove', onMove);
-    document.documentElement.addEventListener('pointerleave', onLeave);
-    document.addEventListener('pointerdown', onDown);
-
+    const stopObserving = observeLandscape(host);
+    const stopListening = listenLandscape(host);
     void host.start();
     return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('focus', onWake);
-      window.removeEventListener('pageshow', onWake);
-      document.removeEventListener('visibilitychange', onWake);
-      canvas.removeEventListener('webglcontextlost', onContextLost);
-      canvas.removeEventListener('webglcontextrestored', onContextRestored);
-      document.removeEventListener('pointermove', onMove);
-      document.documentElement.removeEventListener('pointerleave', onLeave);
-      document.removeEventListener('pointerdown', onDown);
+      stopListening();
+      stopObserving();
       registerActivePixiHost(null);
       host.dispose();
       hostRef.current = null;
@@ -131,15 +81,8 @@ export function Backdrop() {
 
   useEffect(() => {
     document.documentElement.dataset.runState = state;
-    document.documentElement.dataset.bg = background;
-    const host = hostRef.current;
-    if (!host) return;
-    host.setMode(active ? 'ambient' : 'hero');
-    host.setRunState(state);
-    host.setTheme(theme);
-    host.setScene(background);
-    host.redraw();
-  }, [active, background, state, theme]);
+    hostRef.current?.sync(background, theme, active, state, exploring, foreground);
+  }, [active, background, state, theme, exploring, foreground]);
 
   return <canvas ref={canvasRef} id="particleCanvas" className={BACKDROP_CANVAS_CLASS} aria-hidden="true" />;
 }

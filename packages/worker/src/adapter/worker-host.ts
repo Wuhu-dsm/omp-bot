@@ -45,7 +45,11 @@ const workerEntries = new Map<string, () => Promise<unknown>>([
   }],
   [SUBAGENT_WORKER_ARG, () => import("@oh-my-pi/pi-coding-agent/thread/subagent-worker-entry")],
   // 条件可达：PDF 页图、已配置的本地标题/判断模型、Shell 内置 say。
-  ["__omp_worker_tab", () => import("@oh-my-pi/pi-coding-agent/tools/browser/tab-worker-entry")],
+  ["__omp_worker_tab", async () => {
+    // inbox.bind 会在返回退订函数前回放首帧。同步加载，避免首帧 close 重入 WorkerCore 构造器。
+    if (process.env.PI_COMPILED === "true") require("@omp-bot/worker-native-tab");
+    else require(resolveWorkerNativeSource("@omp-bot/worker-native-tab"));
+  }],
   ["__omp_worker_tiny_inference", async () => {
     const { startTinyWorkerFromEnvironment }: typeof TinyWorker =
       process.env.PI_COMPILED === "true"

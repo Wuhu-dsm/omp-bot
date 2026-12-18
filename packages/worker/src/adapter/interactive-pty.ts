@@ -52,8 +52,6 @@ const MAX_PENDING_CHARS = 512 * 1024;
 
 /** 单个活跃交互式 PTY 的运行控制记录。 */
 interface ActivePty {
-  /** 协议分配的唯一终端标识。 */ readonly id: string;
-  /** 关联的模型工具调用标识。 */ readonly toolCallId?: string;
   /** 底层原生 PTY 句柄。 */ readonly pty: PtySession;
   /** 已捕获的进程 PID（用于跨平台进程树兜底回收）。 */ pid?: number;
   /** 当前尺寸。 */ cols: number;
@@ -61,7 +59,6 @@ interface ActivePty {
   /** 启动前暂存的早期输入（onStart 就绪后立即补发）。 */ pendingInput: string[];
   /** 是否在启动前收到过尺寸更新。 */ pendingResize: boolean;
   /** 是否由用户在终端抽屉主动终止单条命令。 */ killedByUser: boolean;
-  /** 强制刷新输出合批缓冲。 */ flush(): void;
 }
 
 /** 仅向桌面根会话注册交互式 PTY 运行器，并管理输入、缩放、单停与进程树清理。 */
@@ -184,15 +181,12 @@ export class InteractivePtyHost {
     };
 
     const entry: ActivePty = {
-      id: terminalId,
-      toolCallId: options.toolCallId,
       pty,
       cols: DEFAULT_COLS,
       rows: DEFAULT_ROWS,
       pendingInput: [],
       pendingResize: false,
       killedByUser: false,
-      flush,
     };
     this.active.set(terminalId, entry);
 

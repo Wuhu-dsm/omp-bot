@@ -2,11 +2,21 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SystemUI } from '../../components/ui';
+import { GoalDetailPane } from '../../right-drawer/goal-pane';
 import { bootShellWorkbench } from '../../shell/__tests__/boot';
 import { setWorkbenchForTest, useWorkbench } from '../../store';
 import { ModeCapsule } from '../mode-capsule';
 
 beforeAll(bootShellWorkbench);
+
+test('切叶后旧目标标签不展示其他分支的运行目标或操作按钮', () => {
+  const html = renderToStaticMarkup(<GoalDetailPane goalId="old" chat={{
+    goal: { id: 'new', status: 'active', objective: '另一个分支的目标', turns: 2, tokensUsed: 310 },
+  }} />);
+  expect(html).toContain('当前会话暂无目标记录');
+  expect(html).not.toContain('另一个分支的目标');
+  expect(html).not.toContain('放弃目标');
+});
 
 test('起草态与运行态目标胶囊的关闭按钮固定为紧凑圆形且不含 flex-1', () => {
   const base = useWorkbench.getState();

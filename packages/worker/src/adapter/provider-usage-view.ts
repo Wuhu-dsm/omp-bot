@@ -1,5 +1,5 @@
 /** 从 OMP 原生报告逐字段投影，不同步凭据、账号作用域或提供方说明。 */
-import { RETRY_AFTER_WINDOW_ID, usageSubscriptionPlan, type StoredAuthCredential, type UsageLimit, type UsageReport, type UsageUnit } from '@oh-my-pi/pi-ai';
+import { RETRY_AFTER_WINDOW_ID, resolveUsedFraction, usageSubscriptionPlan, type StoredAuthCredential, type UsageLimit, type UsageReport, type UsageUnit } from '@oh-my-pi/pi-ai';
 import { matchesUsageAccount } from '@oh-my-pi/pi-ai/auth/usage-report';
 import { getProviderDefinition } from '@oh-my-pi/pi-ai/registry';
 import { authPolicyFor, providerDisplayName } from '@oh-my-pi/pi-catalog/compat/auth';
@@ -96,8 +96,11 @@ function projectLimit(native: UsageLimit, identities: readonly string[]): Provid
   const usedFraction = finite(amount.usedFraction);
   const remainingFraction = finite(amount.remainingFraction);
   const hasCap = cap !== undefined && cap > 0;
-  const usedPercent = percentage(usedFraction !== undefined ? usedFraction * 100
-    : isPercent ? used : used !== undefined && hasCap ? used / cap * 100 : undefined);
+  // 百分单位的已用值本身就是百分值；绝对单位的有效用量与上限才交给原生换算。
+  const usedRatio = usedFraction ?? (!isPercent && used !== undefined && hasCap
+    ? resolveUsedFraction(amount.usedFraction === undefined ? native : { ...native, amount: { ...amount, usedFraction } })
+    : undefined);
+  const usedPercent = percentage(usedRatio !== undefined ? usedRatio * 100 : isPercent ? used : undefined);
   const remainingPercent = percentage(remainingFraction !== undefined ? remainingFraction * 100
     : isPercent ? available : available !== undefined && hasCap ? available / cap * 100 : undefined);
   const remaining = available ?? (cap !== undefined && used !== undefined ? Math.max(0, cap - used) : undefined);

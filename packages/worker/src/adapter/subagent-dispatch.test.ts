@@ -66,7 +66,7 @@ it("原生 task、Eval agent 和 workpool 的子请求共享桌面审批而不�
     }
     if (body.model === childModel && pool && tools.includes("yield") && !yielded) {
       yielded = true;
-      return modelResponse(body.model, { name: "yield", args: { data: { "desktop-pool#1": "已结束" } } });
+      return modelResponse(body.model, { name: "yield", args: { key: 1, data: "已结束" } });
     }
     return modelResponse(body.model);
   } });
@@ -83,10 +83,12 @@ it("原生 task、Eval agent 和 workpool 的子请求共享桌面审批而不�
       api: "openai-completions", apiKey: "fixture-key", baseUrl: `${endpoint.url.origin}/v1`,
       models: [{ id: rootModel, name: rootModel }, { id: childModel, name: childModel }],
     } } }));
-    await Bun.write(join(agentDir, "config.yml"), Bun.YAML.stringify({ retry: { enabled: false },
-      task: { batch: false }, eval: { py: false, js: true }, rules: { enabled: false }, skills: { enabled: false },
+    const configureDepth = (maxRecursionDepth: number) => Bun.write(join(agentDir, "config.yml"), Bun.YAML.stringify({
+      retry: { enabled: false }, task: { batch: false, maxRecursionDepth },
+      eval: { py: false, js: true }, rules: { enabled: false }, skills: { enabled: false },
     }));
-    await Bun.write(join(cwd, ".omp", "agents", "desktop-test.md"), `---\nname: desktop-test\ndescription: 测试子任务\nmodel: ${provider}/${childModel}\ntools: [write]\nblocking: true\n---\n\n执行本地测试。\n`);
+    await configureDepth(1);
+    await Bun.write(join(cwd, ".omp", "agents", "desktop-test.md"), `---\nname: desktop-test\ndescription: 测试子任务\nmodel: ${provider}/${childModel}\ntools: [write]\nspawns: [allowed-descendant]\nblocking: true\n---\n\n执行本地测试。\n`);
     await adapter.initSession({ provider, modelId: rootModel, ephemeral: true });
     const evalEntry = (code: string): FixtureTool => ({ name: "eval", args: { language: "js", code, timeout: 6 } });
     const dispatched = [
@@ -95,6 +97,7 @@ it("原生 task、Eval agent 和 workpool 的子请求共享桌面审批而不�
       evalEntry('await (await workpool("desktop-test", {name:"desktop-pool"})).push("写入测试文件")'),
     ];
     for (const [index, call] of dispatched.entries()) {
+      if (index === 1) await configureDepth(2);
       entry = call;
       wrote = false;
       yielded = false;
@@ -107,6 +110,8 @@ it("原生 task、Eval agent 和 workpool 的子请求共享桌面审批而不�
       }
       expect(tools).toContain("write");
       expect(tools).not.toContain("bash");
+      if (index === 0) expect(tools).not.toContain("task");
+      else expect(tools).toContain("task");
       const approval = approvals[index];
       if (!approval) {
         throw new Error(`入口 ${index} 没有收到子审批：${JSON.stringify(events.filter(event =>
@@ -116,6 +121,11 @@ it("原生 task、Eval agent 和 workpool 的子请求共享桌面审批而不�
       const origin = approval.meta?.subagent;
       expect(events.find(event => event.subagent?.agentId === origin?.agentId && event.subagent?.kind === "start")
         ?.subagent?.turnId).toBe(origin?.turnId);
+      if (pool) {
+        const finishes = events.flatMap(event => event.subagent?.kind === "finish" &&
+          event.subagent.turnId === origin?.turnId ? [event.subagent.status] : []);
+        expect(finishes).toEqual(["done"]);
+      }
       expect(await Bun.file(join(cwd, "denied-note.txt")).exists()).toBe(false);
     }
     expect(new Set(approvals.map(request => request.meta?.subagent?.agentId)).size).toBe(3);

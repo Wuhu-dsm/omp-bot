@@ -38,7 +38,7 @@ test('偏好文件 JSON 损坏或字段类型非法时自动备份并回退默�
     recovered.save({ theme: 'light', background: 'hyrule', workspaces: ['D:\\work\\a'] });
     expect(openPreferences(path).current).toMatchObject({ theme: 'light', background: 'hyrule', workspaces: ['D:\\work\\a'] });
 
-    // 非法数组/字典与非法背景字段不会导致启动崩溃，自动回退默认 GTA 6 罪恶海滨
+    // 非法数组、字典与背景字段不影响启动，自动回退潮汐大道。
     writeFileSync(path, JSON.stringify({ theme: 'unknown', background: 'invalid-bg', workspaces: 'bad', titles: ['bad'], pinned: [123, 'ok'] }));
     const sanitized = openPreferences(path);
     expect(sanitized.current.theme).toBe('dark');

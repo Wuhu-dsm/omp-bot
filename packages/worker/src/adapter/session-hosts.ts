@@ -1,10 +1,11 @@
 /** 聚合单会话共享的互斥模式守卫、Plan 编排宿主与 M3-S4 自主模式宿主。 */
 import type { AgentSession, ModelRegistry } from "@oh-my-pi/pi-coding-agent";
-import type { EventBody, InputAttachment, InputImagePosition, SessionStateSnapshot, SleepBusyReason } from "@omp-bot/protocol";
+import type { EventBody, SessionStateSnapshot, SleepBusyReason } from "@omp-bot/protocol";
 import { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
 import type { DesktopStream } from "./desktop-stream.ts";
 import { attachAdapterPlanHost, type AdapterPlanHost } from "./plan-port.ts";
 import { attachAdapterWorkflowHost, type AdapterWorkflowHost } from "./workflow-port.ts";
+import type { DispatchManagedTurn, DispatchSchedule, ReturnSchedule } from "./schedule-prompt.ts";
 
 /** 单会话的完整工作流编排宿主集合（Plan + Precise / Goal / Pause / Schedule）。 */
 export interface SessionWorkflowHosts {
@@ -16,7 +17,7 @@ export interface SessionWorkflowHosts {
   stateSnapshot(): Pick<SessionStateSnapshot, "plan" | "precise" | "goal" | "pause" | "schedule">;
   /** 检查是否因活跃工作流或暂停态禁止空闲休眠。 */
   sleepBlocker(): SleepBusyReason | undefined;
-  /** 轮次结束结算（Plan 提案 + Goal 续跑/计数 + 到期定时补发）。 */
+  /** 桌面轮次结束后结算 Plan 提案与到期定时补发；Goal 直接观察原生轮次。 */
   onTurnSettled(): Promise<void>;
   /** 释放全部宿主句柄与全局暂停闸门。 */
   dispose(): void;
@@ -29,27 +30,21 @@ export async function attachSessionWorkflowHosts(options: {
   /** 桌面事件流（绑定原始 SDK 事件观察）。 */ events: DesktopStream;
   /** 工具变更后重新核验并绑定审批作用域。 */ rebindTools: () => Promise<void>;
   /** 协议事件推送函数。 */ emit: (event: EventBody) => void;
-  /** 派发受管轮次（统一经由 OmpSdkAdapter.prompt）。 */
-  dispatchTurn: (message: string, options?: {
-    /** 发起时间。 */ startedAt?: number;
-    /** 流式排队策略。 */ streamingBehavior?: "followUp";
-    /** 是否按 synthetic 开发者内部提示投递。 */ synthetic?: boolean;
-    /** 随轮次附带的已核验附件。 */ attachments?: InputAttachment[];
-    /** 已核验的图片位置及同批附件下标。 */ imagePositions?: InputImagePosition[];
-  }) => Promise<void>;
+  /** Plan 与 Goal 的既有异步派发。 */ dispatchTurn: DispatchManagedTurn;
+  /** 经原生接纳回执投递定时项。 */ dispatchSchedule: DispatchSchedule;
+  /** 经原窗口确认后移交未送达的定时项。 */ returnSchedule: ReturnSchedule;
 }): Promise<SessionWorkflowHosts> {
-  const { session, modelRegistry, events, rebindTools, emit, dispatchTurn } = options;
+  const { session, modelRegistry, events, rebindTools, emit, dispatchTurn, dispatchSchedule, returnSchedule } = options;
   const guard = new WorkflowModeGuard();
   const plan = attachAdapterPlanHost({
     session, modelRegistry, rebindTools, emit, guard,
     dispatchTurn: (message, startedAt) => dispatchTurn(message, { startedAt }),
   });
   const workflow = attachAdapterWorkflowHost({
-    session, guard, rebindTools, emit,
+    session, guard, rebindTools, emit, dispatchTurn, dispatchSchedule, returnSchedule,
     exitOtherActiveMode: async () => {
       if (plan.orchestrator.isActive) await plan.orchestrator.exit();
     },
-    dispatchTurn: (message, opts) => dispatchTurn(message, opts),
   });
   events.setRawObserver(raw => workflow.observeRawEvent(raw));
   await plan.orchestrator.reconcileFromHistory();
@@ -74,7 +69,7 @@ export async function attachSessionWorkflowHosts(options: {
       if (workflow.orchestrator.isPaused) return "agent_paused";
       if (plan.orchestrator.isActive) return "plan_active";
       if (workflow.orchestrator.isGoalActive) return "goal_active";
-      return undefined;
+      return workflow.hasUnsettledSchedule() ? "pending_delivery" : undefined;
     },
     async onTurnSettled() {
       await plan.onTurnSettled();

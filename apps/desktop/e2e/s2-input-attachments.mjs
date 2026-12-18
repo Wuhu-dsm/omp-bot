@@ -16,6 +16,7 @@ const omitted = '不选记录.md';
 const row = page => page.locator('[data-input-attachments]');
 const cards = page => row(page).locator('[data-input-asset]');
 const card = (page, name) => row(page).locator(`[data-asset-name=${JSON.stringify(name)}]`);
+const pastedText = page => row(page).locator('[data-input-asset=paste]');
 const menu = page => page.locator('[data-input-paste-menu]');
 const assets = page => row(page).locator('[data-input-attachment-scroll]');
 
@@ -66,13 +67,20 @@ async function layout(ctx) {
   await observed(ctx, async () => await cards(page).count() === readyFiles.length + 1, '正式文件选择未把所有夹具放入附件条');
   const thumb = card(page, picture);
   await observed(ctx, () => thumb.locator('img').evaluate(img => img.complete && img.naturalWidth > 0), '可信图片缩略图不可见');
-  await thumb.getByRole('button', { name: `预览图片 ${picture}`, exact: true }).click();
+  const opener = thumb.getByRole('button', { name: `预览图片 ${picture}`, exact: true });
+  await opener.click();
   const photo = page.getByRole('dialog', { name: picture, exact: true });
+  const originalFocused = () => opener.evaluate(node => document.activeElement === node);
   await observed(ctx, () => photo.locator('img').evaluate(img => img.complete && img.naturalWidth > 0), '完整图片不可见');
   await page.keyboard.press('Escape');
   await photo.waitFor({ state: 'hidden' });
-  check(await thumb.getByRole('button', { name: `预览图片 ${picture}`, exact: true }).evaluate(node => document.activeElement === node),
-    '关闭图片没有恢复原卡片焦点');
+  await observed(ctx, originalFocused, '按 Escape 关闭图片没有恢复原卡片焦点', 1500);
+  // 用当前焦点直接再打开；不得借定位器的 press() 重新聚焦卡片。
+  await page.keyboard.press('Enter');
+  await photo.waitFor();
+  await photo.getByRole('button', { name: '关闭', exact: true }).click();
+  await photo.waitFor({ state: 'hidden' });
+  await observed(ctx, originalFocused, '点击关闭图片没有恢复原卡片焦点', 1500);
 
   await resize(ctx, narrow);
   await observed(ctx, () => page.evaluate(() => innerWidth <= 630), '未进入实际窄窗');
@@ -151,9 +159,93 @@ async function directory(ctx) {
   check(await folderCard.count() === 0 && await card(page, omitted).count() === 0, '目录路径没有被明确勾选的文件替换');
 }
 
+/** 只给隔离主项目写入原生设置；对照项目从同一隔离用户配置继承默认值。 */
+async function preparePasteThreshold({ workspace }) {
+  const config = join(workspace, '.omp');
+  await mkdir(config);
+  await writeFile(join(config, 'config.yml'), JSON.stringify({ paste: { largeMenuThreshold: 0 } }));
+}
+
+async function pasteThreshold(ctx) {
+  const { page } = ctx;
+  ctx.phase('离屏粘贴菜单门槛');
+  const silent = networkSnapshot(ctx);
+  const field = mainInput(page);
+  const folded = pastedText(page);
+  const trigger = button(folded, '粘贴文本，选择处理方式');
+  const options = menu(page);
+  const item = name => options.getByRole('menuitem', { name, exact: true });
+  const value = expected => observed(ctx, async () => await field.inputValue() === expected, '粘贴正文和预期原文不同');
+  const hundred = ' 首行\n' + '段\t内容\n'.repeat(98) + '末行 ';
+  const themes = ['dark', 'light'];
+  const theme = page.locator('html');
+  async function useTheme(name) {
+    if (await theme.getAttribute('data-theme') !== name) await button(page, '切换主题').click();
+    await page.locator(`html[data-theme=${name}]`).waitFor();
+  }
+  async function pasteText(text) {
+    await field.fill('');
+    await paste(field, { 'text/plain': text });
+  }
+  async function checkFoldedOnly(message) {
+    await trigger.waitFor();
+    check(await folded.getAttribute('data-input-mode') === 'inline' && await field.inputValue() === '' &&
+      await trigger.getAttribute('aria-expanded') === 'false' && !await options.isVisible(), message);
+  }
+  async function wrapAndRestore(expected) {
+    await trigger.click();
+    await item('包裹为 XML').click();
+    check(await folded.getAttribute('data-input-mode') === 'xml', '无法手动选择 XML 包裹');
+    await trigger.click();
+    await item('还原为可编辑文本').click();
+    await value(expected);
+    await folded.waitFor({ state: 'detached' });
+  }
+
+  await page.locator('#projectTrigger').getByText(basename(ctx.workspace), { exact: true }).waitFor();
+  await pasteText(hundred);
+  for (const name of themes) {
+    await useTheme(name);
+    await checkFoldedOnly('阈值为零时应保留折叠卡、且不自动打开菜单');
+    await ctx.shot(`input-attachments-paste-off-${name}`);
+  }
+  await wrapAndRestore(hundred);
+
+  await button(page, `在${basename(ctx.other)}中新建会话`).click();
+  await page.locator('#projectTrigger').getByText(basename(ctx.other), { exact: true }).waitFor();
+  check(await field.inputValue() === '' && !await folded.count(), '切换到默认项目后仍显示零阈值项目的草稿');
+  const ten = '界\r\n'.repeat(9) + '末';
+  for (const text of [ten, '字'.repeat(1000)]) {
+    await pasteText(text);
+    await value(text.replaceAll('\r\n', '\n'));
+    check(!await folded.count() && !await options.isVisible(), '未超过折叠门槛的正文被折叠或弹出菜单');
+  }
+  for (const [label, text] of [['十一行', '界\r\n'.repeat(10) + '末'],
+    ['一千零一个字符的单行', '字'.repeat(1001)], ['九十九行', '段\n'.repeat(98) + '末']]) {
+    await pasteText(text);
+    await checkFoldedOnly(`${label}应只折叠，不自动打开菜单`);
+    await button(folded, '移除折叠文本').press('Enter');
+    await folded.waitFor({ state: 'detached' });
+  }
+  for (const name of themes) {
+    await useTheme(name);
+    await pasteText(hundred);
+    await options.waitFor();
+    await ctx.shot(`input-attachments-paste-default-${name}`);
+    await item('取消').click();
+    await options.waitFor({ state: 'hidden' });
+    await checkFoldedOnly('取消菜单不能丢弃折叠内容或展开正文');
+    await wrapAndRestore(hundred);
+  }
+  silent();
+  check(!ctx.win.pids.size, '验收粘贴门槛不应启动会话 Worker');
+  ctx.passed('真实隔离项目设置从零切到默认：折叠边界、手动选择、取消原文无损、双主题、零模型出站');
+}
+
 async function clipboard(ctx) {
   const { page } = ctx;
   const field = mainInput(page);
+  const folded = pastedText(page);
   const plain = text => paste(field, { 'text/plain': text });
   const value = expected => observed(ctx, async () => await field.inputValue() === expected, '粘贴后的可编辑选区或正文不正确');
   await field.fill('始替尾');
@@ -166,34 +258,6 @@ async function clipboard(ctx) {
   await safeCopy(page, field, '始加入尾');
   await field.press('Control+z');
   await value('始替尾');
-
-  const ten = '界\r\n'.repeat(9) + '末';
-  await field.press('Control+a');
-  await plain(ten);
-  await value(ten.replaceAll('\r\n', '\n'));
-  const ninetyNine = '段\n'.repeat(98) + '末';
-  await plain(ninetyNine);
-  const folded = row(page).locator('[data-input-asset=paste]');
-  await folded.waitFor();
-  check(!await menu(page).isVisible(), '不足默认菜单阈值时自动打断输入');
-  await button(folded, '移除折叠文本').press('Enter');
-  await folded.waitFor({ state: 'detached' });
-
-  const hundred = '段\n'.repeat(99) + '末';
-  await field.fill('');
-  await plain(hundred);
-  await menu(page).waitFor();
-  await ctx.shot('input-attachments-paste-options');
-  await page.getByRole('menuitem', { name: '取消', exact: true }).click();
-  await menu(page).waitFor({ state: 'hidden' });
-  check(await folded.getAttribute('data-input-mode') === 'inline' && await field.inputValue() === '', '取消处理菜单不应丢弃折叠内容或展开正文');
-  await button(folded, '粘贴文本，选择处理方式').click();
-  await page.getByRole('menuitem', { name: '包裹为 XML', exact: true }).click();
-  check(await folded.getAttribute('data-input-mode') === 'xml', '没有记录结构化交付方式');
-  await button(folded, '粘贴文本，选择处理方式').click();
-  await page.getByRole('menuitem', { name: '还原为可编辑文本', exact: true }).click();
-  await value(hundred);
-  await folded.waitFor({ state: 'detached' });
 
   await field.fill('');
   await paste(field, { 'text/html': `<p>页面本地图片</p><img src="data:image/png;base64,${png}" alt="隔离图">` });
@@ -241,7 +305,7 @@ async function interact(ctx) {
   check(await cards(page).count() === 0 && await mainInput(page).inputValue() === '' && !ctx.win.pids.size,
     '切换工作区后附件、粘贴正文或 Worker 状态串入对照项目');
   silent();
-  ctx.passed('离屏双主题窄窗、原生选取与拖放、目录分层选择、图片预览、附件翻页、原生选区、门槛和脱敏取消');
+  ctx.passed('离屏双主题窄窗、原生选取与拖放、目录分层选择、图片预览、附件翻页、原生选区和脱敏取消');
 }
 
 const sendName = marks => `文本引用-${marks.file}.txt`;
@@ -274,6 +338,7 @@ async function sendCase(ctx) {
 
 export const scenarios = {
   'input-attachments': { budget: 0, offline: true, window: wide, prepare, run: interact },
+  'input-attachments-paste-threshold': { budget: 0, offline: true, window: wide, prepare: preparePasteThreshold, run: pasteThreshold },
   'input-attachments-send': { marks: ['draft', 'file'], budget: 1, window: wide,
     prepare: ctx => writeFile(join(ctx.workspace, sendName(ctx.marks)), '仅使用路径的隔离夹具\n'), run: sendCase },
 };

@@ -1,10 +1,10 @@
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronRight, CircleAlert, GitFork, ListChecks, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { generationRate, type Answer, type Chat, type Turn } from '../model';
+import { ChevronDown, ChevronRight, CircleAlert, GitFork, ListChecks, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { generationRate, type Answer, type Chat, type Tool, type Turn } from '../model';
 import { useWorkbench } from '../store';
 import { MarkdownBody } from '../components/markdown';
 import { CopyButton } from '../components/markdown/copy';
-import { Tooltip } from '../components/ui';
+import { DropdownMenu, Tooltip } from '../components/ui';
 import { durationLabel } from './tool-data';
 import { ToolGroup, type TurnViewState } from './tool-group';
 import { resolveLiveProcess, segments, shortNames, type Segment } from './groups';
@@ -52,26 +52,68 @@ function AnswerRows({ rows }: {
 /** 收起整轮执行记录时清空所有嵌套工具组、明细、滚动记忆与思考展开状态。 */
 export function resetTurnHistoryExpansions(memory: TurnViewState) {
   memory.groups.clear();
-  memory.readBundles?.clear();
   memory.disclosures.clear();
   memory.offsets.clear();
   memory.openThoughtKey = undefined;
 }
 
-function Receipt({ turn, hasText }: { /** 完整轮次与真用量。 */ turn: Turn; /** 存在可复制的助手原文。 */ hasText: boolean }) {
+interface AnswerBranch {
+  /** 用原轮次块索引切分，不能用菜单里的序号代替。 */ through: number;
+  /** 本轮顺序加题目，区分重名问答。 */ label: string;
+}
+
+/** 只列有成功工具结果且确有答复的主会话问答。 */
+function answerForkPoints(blocks: Turn['blocks']) {
+  let ask: Tool | undefined;
+  let number = 0;
+  let points: AnswerBranch[] | undefined;
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index];
+    if (block.kind === 'tool' && block.tool.name === 'ask') ask = block.tool;
+    if (block.kind !== 'answers' || block.origin || block.rows[0]?.operation !== undefined) continue;
+    number++;
+    if (ask?.status !== 'success' || (block.toolCallId && block.toolCallId !== ask.id)) continue;
+    const answered = block.rows.find(row => row.text && row.text !== '未作答' && row.text !== '已跳过' && row.text !== '已取消');
+    if (answered) (points ??= []).push({ through: index, label: `第 ${number} 次问答 · ${answered.title}` });
+  }
+  return points;
+}
+
+const ANSWER_FORK_MENU = 'z-[200] max-w-[min(360px,calc(100vw_-_24px))] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-auto rounded-md border border-border-popover bg-popover p-1 text-[13px] text-ink shadow-ui-popover';
+const ANSWER_FORK_ITEM = 'cursor-pointer rounded-sm px-2 py-1.5 outline-none [overflow-wrap:anywhere] data-[highlighted]:bg-hover';
+
+function Receipt({ turn, hasText, hasReply, answerBranches }: {
+  /** 完整轮次与真用量。 */ turn: Turn;
+  /** 存在可复制的助手原文。 */ hasText: boolean;
+  /** 存在最终正文或生成图片。 */ hasReply: boolean;
+  /** 当轮可继承的问答位置。 */ answerBranches?: AnswerBranch[];
+}) {
   const fork = useWorkbench(s => s.fork);
   const vote = useWorkbench(s => s.vote);
   const rate = generationRate(turn);
   const formattedRate = rate === undefined ? undefined : perSecond.format(rate);
   return <footer className="stream-footer">
-    {(hasText || turn.blocks.some(b => b.kind === 'tool' && b.tool.generatedImages?.length)) && <div className="stream-actions" role="group" aria-label="回复操作">
+    {(hasReply || answerBranches) && <div className="stream-actions" role="group" aria-label="回复操作">
       {hasText && <CopyButton label="复制回复" kind="reply" text={() => turn.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []).join('\n\n')} />}
-      <Tooltip text="点赞"><button type="button" data-action="like" aria-label="点赞" aria-pressed={turn.vote === 'up'}
-        onClick={() => vote(turn.id, 'up')}><ThumbsUp size={16} /></button></Tooltip>
-      <Tooltip text="点踩"><button type="button" data-action="dislike" aria-label="点踩" aria-pressed={turn.vote === 'down'}
-        onClick={() => vote(turn.id, 'down')}><ThumbsDown size={16} /></button></Tooltip>
-      <Tooltip text="从此处分支"><button type="button" data-action="fork" aria-label="从此处分支"
-        onClick={() => fork(turn.id)}><GitFork size={16} /></button></Tooltip>
+      {hasReply && <>
+        <Tooltip text="点赞"><button type="button" data-action="like" aria-label="点赞" aria-pressed={turn.vote === 'up'}
+          onClick={() => vote(turn.id, 'up')}><ThumbsUp size={16} /></button></Tooltip>
+        <Tooltip text="点踩"><button type="button" data-action="dislike" aria-label="点踩" aria-pressed={turn.vote === 'down'}
+          onClick={() => vote(turn.id, 'down')}><ThumbsDown size={16} /></button></Tooltip>
+        <Tooltip text="从此处分支"><button type="button" data-action="fork" aria-label="从此处分支"
+          onClick={() => fork(turn.id)}><GitFork size={16} /></button></Tooltip>
+      </>}
+      {answerBranches && <DropdownMenu.Root modal={false}>
+        <Tooltip text="从问答处分支"><DropdownMenu.Trigger asChild>
+          <button type="button" aria-label="从问答处分支"><ChevronDown size={16} aria-hidden="true" /></button>
+        </DropdownMenu.Trigger></Tooltip>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className={ANSWER_FORK_MENU} side="top" align="start" sideOffset={6} collisionPadding={8}>
+            {answerBranches.map(({ label, through }) => <DropdownMenu.Item key={through} className={ANSWER_FORK_ITEM}
+              onSelect={() => fork(turn.id, through)}>{label}</DropdownMenu.Item>)}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>}
     </div>}
     {turn.usage && <div className="stream-metrics">
       <span>输入 {number.format(turn.usage.input)} 词元</span><span>输出 {number.format(turn.usage.output)} 词元</span>
@@ -155,7 +197,7 @@ export const TurnView = memo(function TurnView({
   const hasGeneration = parts.some(part => part.kind === 'group' && part.image?.generatedImages?.length);
   const stage = finished ? 'done' : hasText || hasGeneration ? 'answer' : 'work';
   const duration = finished && turn.started > 0 && ended > turn.started ? `用时 ${durationLabel(ended - turn.started)}` : undefined;
-  const receipt = hasText || hasGeneration || turn.usage;
+  const answerBranches = useMemo(() => finished && turn.anchorId ? answerForkPoints(turn.blocks) : undefined, [finished, turn.anchorId, turn.blocks]);
   const { activeGroup, pendingSlotKey } = resolveLiveProcess(parts, {
     finished,
     hasError: Boolean(turn.error),
@@ -265,6 +307,7 @@ export const TurnView = memo(function TurnView({
       filePath={(typeof proposeTool.args.path === 'string' && proposeTool.args.path)
         || (latest ? chatPlan?.review?.planFilePath ?? chatPlan?.planFilePath ?? chatPlan?.approvedPlanFilePath : undefined)}
       pending={Boolean(latest && chatPlan?.status === 'reviewing')} />}
-    {finished && receipt && <Receipt turn={turn} hasText={hasText} />}
+    {finished && (hasText || hasGeneration || turn.usage || answerBranches) &&
+      <Receipt turn={turn} hasText={hasText} hasReply={hasText || hasGeneration} answerBranches={answerBranches} />}
   </section>;
 });

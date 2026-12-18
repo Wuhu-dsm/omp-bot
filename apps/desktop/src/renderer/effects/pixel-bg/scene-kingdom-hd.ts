@@ -1,336 +1,379 @@
-/** PixiJS v8 高清 2D 全景：任天堂《星耀蘑菇王国》（0%→100% 贯通左右栏的晴空/星夜山丘、翠绿水管、问号砖与星之子）。 */
-import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
-import { clamp, makeRng, makeVerticalGradientTexture, type HdFrameContext, type HdScene, type HdSharedTextures } from './hd-kit';
+/** 风车邮路：原色分层点阵、局部风与水、信使的两次实地落脚。 */
+import { Container, Graphics } from 'pixi.js';
+import type { HdFrameContext, HdScene, HdSharedTextures, SceneInput } from './hd-kit';
+import { PostalAtlas, PostalSprite } from './kingdom/atlas';
+import { POSTAL_ROUTE, PostalDelivery, PostalViewport } from './kingdom/route';
 
-interface QBlock {
-  /** 归一化 X。 */ nx: number;
-  /** 归一化 Y。 */ ny: number;
-  /** 顶起弹跳偏移。 */ bounce: number;
-}
+const art = {
+  light: new URL('./kingdom/light.png', import.meta.url).href,
+  dark: new URL('./kingdom/dark.png', import.meta.url).href,
+  courier: new URL('./kingdom/courier.png', import.meta.url).href,
+};
+const p = POSTAL_ROUTE;
+const between = (x: number, lo: number, hi: number) => x >= lo && x < hi;
 
-interface Cloud {
-  /** 位置 X。 */ x: number;
-  /** 归一化 Y。 */ ny: number;
-  /** 宽缩放。 */ scale: number;
-  /** 漂移速度。 */ speed: number;
-}
+// 山腰小村跟随天色换灯；各处仍在原画屋檐下，不飘进道路。
+const houses = [
+  [151, 206], [177, 203], [190, 204], [282, 181], [288, 183], [303, 179],
+] as const;
+const pierLamps = [31, 103, 175, 251, 326, 400];
 
-interface Coin {
-  /** 归一化 X。 */ nx: number;
-  /** 归一化 Y。 */ ny: number;
-  /** 旋转相位。 */ phase: number;
-  /** 吃掉冷却。 */ cooldown: number;
-}
-
-interface PopItem {
-  /** 位置 X。 */ x: number;
-  /** 位置 Y。 */ y: number;
-  /** 水平速度。 */ vx: number;
-  /** 垂直速度。 */ vy: number;
-  /** 是否为无敌星（否则蘑菇）。 */ star: boolean;
-  /** 剩余生命（秒）。 */ life: number;
-}
-
-function drawHill(g: Graphics, cx: number, baseY: number, rx: number, ry: number, fill: number, rim: number, spot: number): void {
-  g.moveTo(cx - rx, baseY).bezierCurveTo(cx - rx * 0.85, baseY - ry * 1.18, cx + rx * 0.85, baseY - ry * 1.18, cx + rx, baseY)
-    .closePath().fill(fill).stroke({ width: 2, color: rim, alpha: 0.72 });
-  g.ellipse(cx - rx * 0.24, baseY - ry * 0.42, rx * 0.08, ry * 0.14).fill({ color: spot, alpha: 0.45 });
-  g.ellipse(cx + rx * 0.18, baseY - ry * 0.28, rx * 0.065, ry * 0.11).fill({ color: spot, alpha: 0.42 });
-}
-
-function drawPipe(g: Graphics, cx: number, groundY: number, pipeW: number, pipeH: number, light: boolean): void {
-  const body = light ? 0x22a655 : 0x16804b;
-  const hi = light ? 0x6ee79c : 0x34d399;
-  const shade = light ? 0x146c38 : 0x0b4228;
-  const lipH = 18;
-  const lipW = pipeW + 12;
-  g.roundRect(cx - pipeW * 0.5, groundY - pipeH, pipeW, pipeH, 2).fill(body).stroke({ width: 2, color: shade });
-  g.rect(cx - pipeW * 0.34, groundY - pipeH + 2, pipeW * 0.16, pipeH - 4).fill({ color: hi, alpha: 0.72 });
-  g.rect(cx + pipeW * 0.22, groundY - pipeH + 2, pipeW * 0.22, pipeH - 4).fill({ color: shade, alpha: 0.35 });
-  g.roundRect(cx - lipW * 0.5, groundY - pipeH - lipH + 2, lipW, lipH, 4).fill(body).stroke({ width: 2, color: shade });
-  g.rect(cx - lipW * 0.36, groundY - pipeH - lipH + 4, lipW * 0.16, lipH - 4).fill({ color: hi, alpha: 0.78 });
-}
-
-function drawCastle(g: Graphics, x: number, groundY: number, cw: number, ch: number, light: boolean): void {
-  const stone = light ? 0xc29e86 : 0x3b4269;
-  const dark = light ? 0x8e6b54 : 0x1e2440;
-  const door = light ? 0x3d2a22 : 0x0d1022;
-  g.roundRect(x, groundY - ch * 0.62, cw, ch * 0.62, 2).fill(stone).stroke({ width: 2, color: dark });
-  g.roundRect(x + cw * 0.18, groundY - ch, cw * 0.64, ch * 0.42, 2).fill(stone).stroke({ width: 2, color: dark });
-  for (let i = 0; i < 5; i++) {
-    g.rect(x + i * (cw / 5) + 3, groundY - ch * 0.62 - 11, cw / 5 - 6, 11).fill(stone).stroke({ width: 1.5, color: dark });
-  }
-  for (let i = 0; i < 3; i++) {
-    g.rect(x + cw * 0.18 + i * (cw * 0.64 / 3) + 3, groundY - ch - 10, cw * 0.64 / 3 - 6, 10).fill(stone).stroke({ width: 1.5, color: dark });
-  }
-  // 拱门与窗洞
-  const dw = cw * 0.24;
-  const dh = ch * 0.3;
-  g.roundRect(x + cw * 0.5 - dw * 0.5, groundY - dh, dw, dh, dw * 0.5).fill(door);
-  g.roundRect(x + cw * 0.33, groundY - ch * 0.84, 10, 16, 4).fill(light ? 0x4b3328 : 0xffd447);
-  g.roundRect(x + cw * 0.58, groundY - ch * 0.84, 10, 16, 4).fill(light ? 0x4b3328 : 0xffd447);
-}
-
-/** 创建原生 Retina 高清任天堂《星耀蘑菇王国》PixiJS v8 全景场景。 */
-export function createKingdomHdScene(shared: HdSharedTextures): HdScene {
+/** 加载与图集纹理共用宿主的生命周期，视景只拥有帧与容器。 */
+export async function createKingdomHdScene(shared: HdSharedTextures): Promise<HdScene> {
+  const [terrainArt, courierArt] = await Promise.all([
+    shared.load(art[shared.theme], true), shared.load(art.courier, true),
+  ]);
+  const atlas = new PostalAtlas(terrainArt);
+  const character = new PostalAtlas(courierArt);
   const container = new Container();
-  const skySprite = new Sprite();
-  const staticG = new Graphics();
-  const glowLayer = new Container();
-  const dynamicG = new Graphics();
-
-  const orbGlow = new Sprite(shared.glow);
-  const starChildGlow = new Sprite(shared.glow);
-  orbGlow.anchor.set(0.5);
-  starChildGlow.anchor.set(0.5);
-  orbGlow.blendMode = 'add';
-  starChildGlow.blendMode = 'add';
-  glowLayer.addChild(orbGlow, starChildGlow);
-
-  const stars: Array<{ sprite: Sprite; nx: number; ny: number; phase: number; size: number }> = [];
-  const starRng = makeRng(1985);
-  for (let i = 0; i < 46; i++) {
-    const sprite = new Sprite(shared.star);
-    sprite.anchor.set(0.5);
-    sprite.blendMode = 'add';
-    glowLayer.addChild(sprite);
-    stars.push({ sprite, nx: starRng(), ny: 0.04 + starRng() * 0.54, phase: starRng() * 6.28, size: 6 + starRng() * 11 });
+  const camera = new PostalViewport();
+  const route = new PostalDelivery();
+  const day = shared.theme === 'light';
+  const hitables: PostalSprite[] = [];
+  function put(object: PostalSprite): PostalSprite {
+    container.addChild(object.sprite);
+    if (object.target) hitables.push(object);
+    return object;
   }
 
-  container.addChild(skySprite, glowLayer, staticG, dynamicG);
+  function terrain(sx: number, sy: number, w: number, h: number, x: number, y: number, target?: string): PostalSprite {
+    return put(new PostalSprite(atlas, atlas.strip(sx, sy, w, h), x, y, target));
+  }
 
-  let skyTex: Texture | null = null;
-  let texTheme: 'dark' | 'light' | null = null;
-  let w = 1280;
-  let h = 800;
-  let theme: 'dark' | 'light' = 'dark';
-  let childX = 0.55;
-  let childY = 0.42;
-
-  const qBlocks: QBlock[] = [
-    { nx: 0.145, ny: 0.61, bounce: 0 },
-    { nx: 0.46, ny: 0.67, bounce: 0 },
-    { nx: 0.525, ny: 0.67, bounce: 0 },
-    { nx: 0.72, ny: 0.57, bounce: 0 },
+  terrain(0, 0, 427, 154, 0, 0);
+  terrain(0, 176, 427, 76, 0, 154);
+  terrain(0, 252, 427, 44, 0, 230);
+  const celestial = terrain(244, 708, 16, 16, 95, 152, 'celestial');
+  const skyClouds = [
+    terrain(128, 676, 64, 16, 129, 151, 'cloud:0'),
+    terrain(192, 676, 64, 16, 238, 147, 'cloud:1'),
+    terrain(256, 676, 64, 16, 69, 165, 'cloud:2'),
   ];
-  const coins: Coin[] = [
-    { nx: 0.08, ny: 0.54, phase: 0.2, cooldown: 0 },
-    { nx: 0.19, ny: 0.52, phase: 1.1, cooldown: 0 },
-    { nx: 0.44, ny: 0.58, phase: 0.4, cooldown: 0 },
-    { nx: 0.49, ny: 0.55, phase: 1.0, cooldown: 0 },
-    { nx: 0.54, ny: 0.55, phase: 1.6, cooldown: 0 },
-    { nx: 0.59, ny: 0.58, phase: 2.2, cooldown: 0 },
+  const village = houses.map(([x, y]) => {
+    const window = new Graphics()
+      .rect(x, y, 1, 2).fill(day ? 0xffdc87 : 0xe9ac60)
+      .rect(x + 3, y + 1, 1, 1).fill(day ? 0xffc966 : 0xffdc89);
+    window.alpha = day ? 0.82 : 0.58;
+    return container.addChild(window);
+  });
+  const orchard = put(new PostalSprite(atlas, atlas.strip(0, 340, 84, 224, 5), 0, 0, 'orchard'));
+  const groves = [
+    put(new PostalSprite(atlas, atlas.strip(356, 676, 34, 31, 3, 3, 36), 304, 171, 'grove:0')),
+    put(new PostalSprite(atlas, atlas.strip(464, 676, 28, 37, 3, 3, 36), 399, 138, 'grove:1')),
   ];
-  const clouds: Cloud[] = [
-    { x: 90, ny: 0.18, scale: 1.05, speed: 12 },
-    { x: 420, ny: 0.13, scale: 1.3, speed: 9 },
-    { x: 860, ny: 0.21, scale: 1.15, speed: 14 },
-    { x: 1180, ny: 0.15, scale: 0.95, speed: 10 },
-  ];
-  const pops: PopItem[] = [];
+  const sails = put(new PostalSprite(atlas, atlas.strip(432, 0, 100, 100, 36, 7), 327, 62, 'sails'));
+  const windows = [terrain(48, 676, 16, 16, 370, 130), terrain(64, 676, 16, 16, 370, 146)];
+  const waterwheel = put(new PostalSprite(atlas, atlas.strip(0, 564, 40, 40, 16, 10), 337, 177, 'wheel'));
+  const spill = put(new PostalSprite(atlas, atlas.strip(0, 644, 48, 32, 8), 332, 206, 'stream'));
+  const ripples = atlas.strip(344, 676, 12, 12);
+  const ripple = put(new PostalSprite(atlas, ripples, 0, 0));
+  const wave = put(new PostalSprite(atlas, ripples, 0, 0));
+  // 栈道是可逐块受力的 16×16 瓦片；桥墩及斜撑在水波前遮挡。
+  terrain(0, 312, 427, 28, 0, 246, 'bridge');
+  const bridge = Array.from({ length: 27 }, (_, i) => terrain(i * 16, 296, 16, 16, i * 16, 230, `deck:${i}`));
+  const mailbox = put(new PostalSprite(atlas, atlas.strip(0, 676, 24, 48, 2), 91, 183, 'mail'));
+  const lamp = terrain(332, 676, 12, 12, 0, 0);
+  const fruit = terrain(320, 676, 12, 12, 0, 0, 'fruit');
+  const herbs = new Graphics()
+    .rect(1, 4, 1, 3).fill(day ? 0x63924e : 0x265f59)
+    .rect(2, 3, 1, 4).fill(day ? 0x9daf59 : 0x53896b)
+    .rect(3, 5, 3, 1).fill(day ? 0xc8b769 : 0x797866)
+    .rect(6, 2, 1, 5).fill(day ? 0x8d9f58 : 0x476b62)
+    .rect(7, 2, 2, 1).fill(day ? 0xf4d784 : 0xad9b6d)
+    .rect(9, 5, 2, 2).fill(day ? 0x718f47 : 0x326659);
+  container.addChild(herbs);
+  const platform = [188, 259].map((x, i) =>
+    Array.from({ length: 3 }, (_, j) => terrain(80 + j * 16, 676, 16, 16, x + j * 16, i ? p.lastY : p.firstY, `platform:${i}`)));
+  const shadow = new Graphics()
+    .rect(0, 1, 13, 1).fill({ color: 0x28182a, alpha: 0.28 })
+    .rect(3, 0, 7, 3).fill({ color: 0x28182a, alpha: 0.18 });
+  // 信使离地时阴影仍贴着桥面或下一阶跳台。
+  container.addChild(shadow);
+  const postage = character.strip(128, 0, 32, 32);
+  const courier = put(new PostalSprite(character, character.strip(0, 0, 32, 32, 3), p.startX - 16, p.groundY - 32, 'courier'));
+  const gear = put(new PostalSprite(atlas, atlas.strip(48, 708, 16, 16, 12), p.gearX - 8, p.gearY - 8, 'gear'));
+  const stamp = put(new PostalSprite(character, postage, p.stampX - 16, p.stampY - 26, 'stamp'));
+  const envelope = put(new PostalSprite(character, postage, 0, 0, 'mail'));
+  const signal = new Graphics()
+    .rect(0, 2, 5, 1).fill(0xffe4a3).rect(2, 0, 1, 5).fill(0xffe4a3)
+    .rect(10, 7, 3, 1).fill(0xffd778).rect(11, 6, 1, 3).fill(0xffd778)
+    .rect(-7, 12, 3, 1).fill(0xffcf7d).rect(-6, 11, 1, 3).fill(0xffcf7d);
+  container.addChild(signal);
 
-  function rebuild(vw: number, vh: number, nextTheme: 'dark' | 'light'): void {
-    w = vw;
-    h = vh;
-    theme = nextTheme;
-    const light = theme === 'light';
-    const groundY = h * 0.875;
+  let elapsed = 0;
+  let wind = 0;
+  let current = 0;
+  let mill = 0;
+  let wheel = 0;
+  let gearDrive = 0;
+  let orchardBeat = -1;
+  let orchardX = 55;
+  let orchardY = 137;
+  let orchardPicked = false;
+  const groveBeat = [0, 0];
+  const groveMoved = [false, false];
+  const cloudBeat = [0, 0, 0];
+  const cloudOffset = [0, 0, 0];
+  const firstCloudX = [129, 238, 69];
+  const platformBeat = [0, 0];
+  let mailOpen = false;
+  let mailTime = -1;
+  let courierBeat = 0;
+  let stampBeat = 0;
+  let villageLights = day ? 0 : (1 << houses.length) - 1;
+  let celestialWarm = false;
+  let windowBits = 0;
+  let herbTime = -1;
+  let herbX = 0;
+  let herbY = 0;
+  let rippleX = 0;
+  let rippleY = 0;
+  let rippleTime = -1;
+  let bridgeIndex = -1;
+  let bridgeTime = -1;
+  let hover: string | null = null;
 
-    if (texTheme !== nextTheme || !skyTex) {
-      const nextSky = makeVerticalGradientTexture(light
-        ? [[0, '#3ca8ff'], [0.46, '#84d0ff'], [0.82, '#c8edff'], [1, '#e8f8ff']]
-        : [[0, '#070b22'], [0.42, '#111e4a'], [0.78, '#1b356e'], [1, '#234682']]);
-      const oldSky = skyTex;
-      skyTex = nextSky;
-      skySprite.texture = nextSky;
-      oldSky?.destroy(true);
-      texTheme = nextTheme;
+  function hit(wx: number, wy: number): string | null {
+    const x = camera.worldX(wx);
+    const y = camera.worldY(wy);
+    if (!between(x, 0, 427) || !between(y, 0, 274)) return null;
+    for (let i = hitables.length - 1; i >= 0; i--) {
+      const object = hitables[i]!;
+      if (object.hit(x, y)) return object.target;
     }
-    skySprite.width = w;
-    skySprite.height = h;
-
-    staticG.clear();
-    // 太阳 / 弯月
-    const ox = w * 0.79;
-    const oy = h * 0.20;
-    if (light) {
-      staticG.circle(ox, oy, 38).fill(0xfff1a8).stroke({ width: 5, color: 0xfde047, alpha: 0.55 });
-    } else {
-      staticG.circle(ox, oy, 34).fill(0xffe999);
-      staticG.circle(ox + 12, oy - 7, 29).fill(0x111e4a);
+    if (between(x, 372, 385)) {
+      if (between(y, 132, 142)) return 'window:0';
+      if (between(y, 148, 159)) return 'window:1';
     }
+    if (x > 353 + Math.max(0, 160 - y) / 3 && x < 401 - Math.max(0, 167 - y) / 4 && between(y, 120, 177)) return 'mill';
+    if (y >= 248) return 'river';
+    if ((between(x, 335, 367) && between(y, 206, 223)) || (x > 207 && y > 221 && y < 230)) return 'stream';
+    for (let i = 0; i < houses.length; i++) {
+      const [hx, hy] = houses[i]!;
+      if (between(x, hx - 2, hx + 5) && between(y, hy - 4, hy + 3)) return `house:${i}`;
+    }
+    if (y > 194) return 'terrace';
+    return y > 173 ? 'ridges' : 'sky';
+  }
 
-    // 0%→100% 连续多层山丘（左侧栏下方 0%–24% 呈现明快绿山丘）
-    const hillBack = light ? 0x67cb85 : 0x163858;
-    const hillFront = light ? 0x45b86b : 0x1b4c68;
-    const hillRim = light ? 0x26894c : 0x2c6e8e;
-    const hillSpot = light ? 0x2a9453 : 0x0f2e42;
-    drawHill(staticG, w * 0.08, groundY, w * 0.18, h * 0.24, hillFront, hillRim, hillSpot);
-    drawHill(staticG, w * 0.27, groundY, w * 0.16, h * 0.16, hillBack, hillRim, hillSpot);
-    drawHill(staticG, w * 0.45, groundY, w * 0.18, h * 0.21, hillBack, hillRim, hillSpot);
-    drawHill(staticG, w * 0.70, groundY, w * 0.21, h * 0.27, hillFront, hillRim, hillSpot);
-    drawHill(staticG, w * 0.94, groundY, w * 0.16, h * 0.19, hillBack, hillRim, hillSpot);
+  function rippleAt(x: number, y: number, ctx: HdFrameContext): void {
+    rippleX = x;
+    rippleY = y;
+    rippleTime = ctx.reduced ? 0.24 : 0;
+    current = 1;
+  }
 
-    // 标志性翠绿水管（左侧 8% 专供左栏透出，中右 34% / 67%）
-    drawPipe(staticG, w * 0.085, groundY, 44, h * 0.13, light);
-    drawPipe(staticG, w * 0.34, groundY, 46, h * 0.10, light);
-    drawPipe(staticG, w * 0.67, groundY, 50, h * 0.145, light);
-
-    // 旗杆与城堡
-    const flagX = w * 0.805;
-    staticG.rect(flagX - 2.5, groundY - h * 0.28, 5, h * 0.28).fill(light ? 0x94a3b8 : 0x64748b);
-    staticG.circle(flagX, groundY - h * 0.28 - 4, 7).fill(0xfbbf24);
-    drawCastle(staticG, w * 0.84, groundY, Math.max(92, w * 0.095), h * 0.22, light);
-
-    // 0%→100% 贯通砖地与草皮边
-    staticG.rect(0, groundY, w, 9).fill(light ? 0x22c55e : 0x10b981);
-    staticG.rect(0, groundY + 9, w, h - groundY).fill(light ? 0xc87a4b : 0x1a2647);
-    const brickW = 40;
-    const brickH = 22;
-    const mortar = light ? 0x96532c : 0x0f172a;
-    for (let row = 0; row < 5; row++) {
-      const y = groundY + 9 + row * brickH;
-      const off = (row % 2) * (brickW * 0.5);
-      for (let x = -brickW; x < w + brickW; x += brickW) {
-        staticG.roundRect(x + off + 1, y + 1, brickW - 2, brickH - 2, 2)
-          .stroke({ width: 1.5, color: mortar, alpha: 0.72 });
+  function input(event: SceneInput, ctx: HdFrameContext): void {
+    if (event.kind === 'move') {
+      hover = ctx.exploring ? hit(event.x, event.y) : null;
+      return;
+    }
+    if (event.kind === 'edge') {
+      gearDrive = Math.max(gearDrive, Math.min(0.5, Math.hypot(event.dx, event.dy) * 0.045));
+      return;
+    }
+    if (event.kind === 'drag') {
+      if (ctx.exploring && !ctx.reduced) camera.drag(event.dx);
+      return;
+    }
+    const x = camera.worldX(event.x);
+    const y = camera.worldY(event.y);
+    const target = event.target ?? hit(event.x, event.y);
+    switch (target) {
+      case 'gear':
+        gearDrive = 1;
+        if (ctx.mode === 'hero' || ctx.exploring || ctx.reduced) route.start(ctx.reduced);
+        break;
+      case 'mail':
+        mailOpen = !mailOpen;
+        mailTime = ctx.reduced ? 0.28 : 0;
+        break;
+      case 'courier': courierBeat = 0.6; break;
+      case 'stamp': stampBeat = 0.7; break;
+      case 'platform:0': platformBeat[0] = 0.4; break;
+      case 'platform:1': platformBeat[1] = 0.4; break;
+      case 'orchard':
+        orchardBeat = ctx.reduced ? 1 : 0;
+        orchardPicked = !orchardPicked;
+        orchardX = x < 32 ? 19 : 55;
+        orchardY = y < 88 ? 69 : 137;
+        break;
+      case 'fruit': orchardPicked = false; break;
+      case 'grove:0': groveBeat[0] = 0.9; groveMoved[0] = !groveMoved[0]; current = Math.max(0.6, current); break;
+      case 'grove:1': groveBeat[1] = 0.9; groveMoved[1] = !groveMoved[1]; current = Math.max(0.6, current); break;
+      case 'celestial':
+        celestialWarm = !celestialWarm;
+        cloudBeat[2] = celestialWarm ? 1 : -1;
+        break;
+      case 'ridges': case 'sky': case 'cloud:0': case 'cloud:1': case 'cloud:2': {
+        const i = target.startsWith('cloud:') ? Number(target.slice(6)) : x < 110 ? 2 : x < 220 ? 0 : 1;
+        const dir = x > firstCloudX[i]! + 18 ? -1 : 1;
+        cloudBeat[i] = dir;
+        cloudOffset[i] = Math.max(-17, Math.min(17, cloudOffset[i]! + 8 * dir));
+        wind = Math.max(0.65, wind);
+        break;
       }
-    }
-
-    orbGlow.x = ox;
-    orbGlow.y = oy;
-    orbGlow.width = 260;
-    orbGlow.height = 260;
-    orbGlow.tint = light ? 0xfff0a0 : 0xffe484;
-
-    for (let i = 0; i < stars.length; i++) {
-      const s = stars[i];
-      s.sprite.x = s.nx * w;
-      s.sprite.y = s.ny * h;
-      s.sprite.visible = !light;
-      s.sprite.tint = i % 3 === 0 ? 0xffe066 : (i % 3 === 1 ? 0x93c5fd : 0xffffff);
+      case 'mill': case 'sails':
+        wind = 1;
+        current = Math.max(0.45, current);
+        if (ctx.reduced) mill = (mill + 3) % 36;
+        break;
+      case 'wheel':
+        current = 1;
+        if (ctx.reduced) wheel = (wheel + 3) % 16;
+        rippleAt(351, 222, ctx);
+        break;
+      case 'window:0': windowBits ^= 1; break;
+      case 'window:1': windowBits ^= 2; break;
+      case 'river': case 'stream': rippleAt(x, y, ctx); break;
+      case 'terrace':
+        herbX = x;
+        herbY = y;
+        herbTime = ctx.reduced ? 0.18 : 0;
+        current = Math.max(0.55, current);
+        break;
+      default:
+        if (target?.startsWith('house:')) {
+          villageLights ^= 1 << Number(target.slice(6));
+        } else if (target === 'bridge' || target?.startsWith('deck:')) {
+          if (bridgeIndex >= 0) {
+            const last = bridge[bridgeIndex]!.sprite;
+            last.y = 230;
+            last.tint = 0xffffff;
+          }
+          bridgeTime = ctx.reduced ? 0.2 : 0;
+          bridgeIndex = Math.min(26, Math.max(0, x >> 4));
+        }
     }
   }
 
   function update(ctx: HdFrameContext): void {
-    const { dt, elapsed, isLight, mode, px, py } = ctx;
-    const dim = mode === 'ambient' ? 0.74 : 1;
-    const groundY = h * 0.875;
-    orbGlow.alpha = (isLight ? 0.34 : 0.28) * (0.9 + Math.sin(elapsed * 1.2) * 0.1) * dim;
-
-    if (!isLight) {
-      for (const s of stars) {
-        const tw = 0.4 + 0.6 * Math.sin(elapsed * 2.1 + s.phase);
-        s.sprite.width = s.size * (0.75 + tw * 0.35);
-        s.sprite.height = s.sprite.width;
-        s.sprite.alpha = (0.25 + tw * 0.6) * dim;
+    camera.resize(ctx.w, ctx.h, ctx.dpr, ctx.exploring);
+    container.position.set(camera.x, camera.y);
+    container.scale.set(camera.scale);
+    const reduced = ctx.reduced;
+    const calm = ctx.mode === 'ambient' && !ctx.exploring;
+    const dt = reduced ? 0 : ctx.dt;
+    elapsed += dt * (calm ? 0.44 : 1);
+    const started = route.phase;
+    route.update(dt, reduced);
+    const phase = route.phase;
+    const lit = phase === 'lit';
+    if (started !== phase && phase === 'land') platformBeat[route.x === p.firstX ? 0 : 1] = 0.26;
+    if (started !== phase && lit && !reduced) wind = Math.max(0.4, wind);
+    if (mailTime >= 0) mailTime += dt;
+    if (rippleTime >= 0) rippleTime += dt;
+    if (orchardBeat >= 0) orchardBeat += dt;
+    if (bridgeTime >= 0) bridgeTime += dt;
+    if (herbTime >= 0) herbTime += dt;
+    courierBeat = Math.max(0, courierBeat - dt);
+    stampBeat = Math.max(0, stampBeat - dt);
+    gearDrive = Math.max(0, gearDrive - dt * 1.5);
+    wind = Math.max(0, wind - dt * 0.65);
+    current = Math.max(0, current - dt * 0.72);
+    const env = dt * (calm ? 0.45 : 1);
+    mill = (mill + env * (1 + wind * 9 + (lit ? 2 : 0))) % 36;
+    wheel = (wheel + env * (3 + current * 18)) % 16;
+    sails.pose(Math.floor(mill));
+    waterwheel.pose(Math.floor(wheel));
+    spill.pose(reduced ? (current ? 2 : 0) : Math.floor(elapsed * (day ? 7 : 5) + wheel / 4) % 8);
+    spill.sprite.alpha = current > 0 ? 0.72 + current * 0.28 : day ? 0.48 : 0.6;
+    for (let i = 0; i < skyClouds.length; i++) {
+      const beat = cloudBeat[i]!;
+      cloudBeat[i] = Math.sign(beat) * Math.max(0, Math.abs(beat) - dt * 0.44);
+      const drift = reduced ? 0 : 12 * Math.sin(elapsed * (0.07 + i * 0.02) + i);
+      const cloud = skyClouds[i]!.sprite;
+      cloud.x = firstCloudX[i]! + Math.round(cloudOffset[i]! + 6 * beat + drift);
+      cloud.y = (i === 0 ? 151 : i === 1 ? 147 : 165) + Math.round(Math.abs(beat) * 2);
+    }
+    celestial.sprite.tint = celestialWarm ? (day ? 0xffc976 : 0xc4d9ff) : 0xffffff;
+    for (let i = 0; i < village.length; i++) village[i]!.visible = (villageLights & (1 << i)) !== 0;
+    const flutter = orchardBeat >= 0 && orchardBeat < 1.2 ? Math.sin(orchardBeat * 13) * (1 - orchardBeat / 1.2) : 0;
+    const orchardPose = reduced ? (orchardPicked ? 1 : 0) : Math.round(1.75 * flutter + Math.sin(elapsed * 1.1) * 0.65);
+    orchard.pose(orchardPose < 0 ? 2 - orchardPose : orchardPose);
+    for (let i = 0; i < groves.length; i++) {
+      const beat = groveBeat[i]!;
+      groveBeat[i] = Math.max(0, beat - dt);
+      groves[i]!.pose(reduced ? (groveMoved[i] ? 1 : 0) : beat > 0 ? (Math.floor(beat * 11) % 2 + 1) : 0);
+    }
+    fruit.sprite.visible = orchardPicked;
+    if (orchardPicked) {
+      const f = Math.min(1, Math.max(0, orchardBeat));
+      fruit.sprite.position.set(orchardX + Math.round(10 * f) - 6, Math.round(orchardY + (224 - orchardY) * f * f) - 6);
+    }
+    for (let i = 0; i < platform.length; i++) {
+      const beat = platformBeat[i]!;
+      platformBeat[i] = Math.max(0, beat - dt);
+      const dip = !reduced && beat > 0.08 ? 1 : 0;
+      for (const tile of platform[i]!) {
+        tile.sprite.y = (i ? p.lastY : p.firstY) + dip;
+        tile.sprite.tint = beat > 0 ? 0xffd99d : 0xffffff;
       }
     }
-
-    dynamicG.clear();
-    // 柔和漂移的云朵
-    for (const c of clouds) {
-      c.x = (c.x + c.speed * dt) % (w + 180);
-      const cx = c.x - 90;
-      const cy = c.ny * h;
-      const r = 20 * c.scale;
-      const cloudCol = isLight ? 0xffffff : 0x264378;
-      dynamicG.circle(cx - r * 0.9, cy + 4, r * 0.75).circle(cx, cy - 4, r).circle(cx + r * 0.9, cy + 4, r * 0.75)
-        .roundRect(cx - r * 1.45, cy, r * 2.9, r * 0.78, r * 0.4)
-        .fill({ color: cloudCol, alpha: isLight ? 0.92 : 0.62 });
+    herbs.visible = herbTime >= 0 && herbTime < 0.8;
+    if (herbs.visible) {
+      const sway = reduced ? 1 : Math.round(Math.sin(herbTime * 14) * 2);
+      herbs.position.set(herbX - 5 + sway, herbY - 6);
+      herbs.alpha = Math.min(1, (0.8 - herbTime) * 4);
     }
-
-    // 旗帜迎风飘动
-    const flagX = w * 0.805;
-    const flagY = groundY - h * 0.26;
-    const wave = Math.sin(elapsed * 4.5) * 4;
-    dynamicG.moveTo(flagX + 2, flagY).lineTo(flagX + 38, flagY + 10 + wave).lineTo(flagX + 2, flagY + 22)
-      .closePath().fill(0xef4444);
-
-    // 问号砖块与普通砖
-    for (const qb of qBlocks) {
-      qb.bounce = Math.max(0, qb.bounce - dt * 55);
-      const bx = qb.nx * w;
-      const by = qb.ny * h - Math.sin(clamp(qb.bounce / 16, 0, 1) * Math.PI) * 14;
-      const sz = 30;
-      dynamicG.roundRect(bx - sz * 0.5, by - sz * 0.5, sz, sz, 4)
-        .fill(0xfbbf24).stroke({ width: 2, color: 0x92400e });
-      dynamicG.roundRect(bx - sz * 0.5 + 3, by - sz * 0.5 + 3, sz - 6, 4, 2).fill({ color: 0xfef3c7, alpha: 0.7 });
-      // 问号核心符号（先 moveTo 到圆弧起点，避免从原点拉出连线）
-      dynamicG.moveTo(bx - 5, by - 3).arc(bx, by - 3, 5, Math.PI, Math.PI * 0.25).lineTo(bx, by + 4)
-        .stroke({ width: 2.8, color: 0x78350f, cap: 'round' });
-      dynamicG.circle(bx, by + 9, 1.8).fill(0x78350f);
+    if (bridgeIndex >= 0) {
+      const beat = Math.max(0, 1 - bridgeTime * 1.2);
+      const tile = bridge[bridgeIndex]!.sprite;
+      tile.y = !reduced && beat > 0.72 ? 231 : 230;
+      tile.tint = beat > 0 ? 0xffddaa : 0xffffff;
+      const lampIndex = Math.min(5, Math.round((bridgeIndex * 16 - 23) / 74));
+      lamp.sprite.visible = beat > 0;
+      lamp.sprite.position.set(pierLamps[Math.max(0, lampIndex)]! - 6, 242);
+      if (beat <= 0) bridgeIndex = -1;
+    } else lamp.sprite.visible = false;
+    ripple.sprite.visible = rippleTime >= 0 && rippleTime < 1;
+    if (ripple.sprite.visible) {
+      ripple.sprite.position.set(rippleX - 6 + Math.floor(7 * rippleTime), rippleY - 6 + Math.floor(rippleTime * 3));
+      ripple.sprite.alpha = 1 - rippleTime * 0.75;
     }
-
-    // 星之子平滑追随指针，自动收集金币
-    const targetX = ctx.pointerActive ? px : 0.52 + Math.sin(elapsed * 0.65) * 0.14;
-    const targetY = ctx.pointerActive ? py : 0.52 + Math.cos(elapsed * 1.1) * 0.06;
-    childX += (targetX - childX) * Math.min(1, dt * 4.5);
-    childY += (targetY - childY) * Math.min(1, dt * 4.5);
-    const sx = childX * w;
-    const sy = childY * h;
-    starChildGlow.x = sx;
-    starChildGlow.y = sy;
-    starChildGlow.width = 96;
-    starChildGlow.height = 96;
-    starChildGlow.tint = isLight ? 0x38bdf8 : 0xffe066;
-    starChildGlow.alpha = (isLight ? 0.35 : 0.52) * dim;
-    dynamicG.star(sx, sy, 5, 11, 5, elapsed * 0.7).fill(isLight ? 0x38bdf8 : 0xffe484);
-
-    // 旋转金币
-    for (const coin of coins) {
-      if (coin.cooldown > 0) { coin.cooldown -= dt; continue; }
-      const cx = coin.nx * w;
-      const cy = coin.ny * h + Math.sin(elapsed * 3 + coin.phase) * 4;
-      if (Math.hypot(cx - sx, cy - sy) < 34) { coin.cooldown = 4.5; continue; }
-      const rx = Math.max(3, Math.abs(Math.cos(elapsed * 3.8 + coin.phase)) * 9);
-      dynamicG.ellipse(cx, cy, rx, 11).fill(0xfacc15).stroke({ width: 1.6, color: 0xb45309 });
+    wave.sprite.visible = current > 0;
+    wave.sprite.position.set(330 - Math.floor((1 - current) * 25), 219);
+    wave.sprite.alpha = current * 0.7;
+    for (let i = 0; i < windows.length; i++) {
+      const shutter = (windowBits & (1 << i)) !== 0;
+      windows[i]!.sprite.visible = lit || shutter;
+      windows[i]!.sprite.alpha = lit && shutter ? 0.42 : 1;
     }
-
-    // 顶出的蘑菇与无敌星
-    for (let i = pops.length - 1; i >= 0; i--) {
-      const p = pops[i];
-      p.life -= dt;
-      if (p.life <= 0) { pops.splice(i, 1); continue; }
-      p.vy += 320 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      if (p.y > groundY - 12) { p.y = groundY - 12; p.vy = p.star ? -220 : 0; }
-      if (p.star) {
-        dynamicG.star(p.x, p.y, 5, 13, 6, elapsed * 5).fill(0xfde047).stroke({ width: 1.5, color: 0xd97706 });
-      } else {
-        dynamicG.roundRect(p.x - 8, p.y - 2, 16, 12, 4).fill(0xfef3c7);
-        // 先 moveTo 到圆弧左端点，避免 PixiJS v8 从原点 (0,0) 拉出红色斜角连线。
-        dynamicG.moveTo(p.x - 12, p.y).arc(p.x, p.y, 12, Math.PI, 0).closePath().fill(0xef4444);
-        dynamicG.circle(p.x - 5, p.y - 5, 3).circle(p.x + 5, p.y - 5, 3).fill(0xffffff);
-      }
+    mailbox.pose(mailOpen || hover === 'mail' ? 1 : 0);
+    envelope.sprite.visible = mailOpen && mailTime < 1.1;
+    if (envelope.sprite.visible) envelope.sprite.position.set(89, 175 - Math.round(Math.min(1, mailTime * 3) * 11));
+    const landing = route.x >= 259 ? 1 : between(route.x, 188, 236) ? 0 : -1;
+    const ground = landing >= 0 ? platform[landing]![0]!.sprite.y : p.groundY;
+    shadow.position.set(route.x - 6, ground - 1);
+    shadow.alpha = route.phase === 'jump' ? 0.55 : 0.9;
+    const bounce = (phase === 'idle' || lit) && !reduced && courierBeat > 0 ? Math.round(Math.sin(courierBeat / 0.6 * Math.PI) * 5) : 0;
+    const feet = phase === 'land' || phase === 'stamp' || lit ? ground : route.y;
+    courier.sprite.position.set(route.x - 16, feet - 32 - bounce);
+    courier.pose(phase === 'charge' || phase === 'land' ? 2 : phase === 'jump' ? 1 + (Math.floor(elapsed * 13) % 2) : courierBeat > 0 ? 1 : 0);
+    const gearTurn = phase === 'charge' ? 3 + elapsed * 14 : lit ? 1 : 0;
+    gear.pose(reduced ? (lit || gearDrive ? 1 : 0) : Math.floor(gearDrive * 6 + gearTurn) % 12);
+    gear.sprite.tint = hover === 'gear' || phase === 'charge' ? 0xfee0a0 : 0xffffff;
+    const bob = !reduced && (phase === 'idle' || lit && stampBeat > 0)
+      ? Math.round(Math.sin(elapsed * 2.6) * (stampBeat > 0 ? 4 : 1)) : 0;
+    stamp.sprite.position.set(route.stampX - 16, route.stampY - 26 + bob);
+    stamp.sprite.tint = stampBeat > 0 ? 0xffe48d : 0xffffff;
+    signal.visible = lit || phase === 'stamp';
+    if (signal.visible) {
+      signal.position.set(route.stampX + (lit ? 13 : -11), route.stampY - (lit ? 8 : 1));
+      signal.alpha = lit && day ? 0.75 : 1;
     }
   }
 
-  function impact(nx: number, ny: number): void {
-    const tx = clamp(nx, 0, 1) * w;
-    const ty = clamp(ny, 0, 1) * h;
-    let best = qBlocks[0];
-    let bestD = Infinity;
-    for (const qb of qBlocks) {
-      const d = Math.hypot(qb.nx * w - tx, qb.ny * h - ty);
-      if (d < bestD) { bestD = d; best = qb; }
-    }
-    best.bounce = 16;
-    pops.push({
-      x: best.nx * w,
-      y: best.ny * h - 22,
-      vx: (Math.random() > 0.5 ? 1 : -1) * 58,
-      vy: -210,
-      star: pops.length % 2 === 1,
-      life: 6,
-    });
-  }
-
-  function dispose(): void {
-    skyTex?.destroy(true);
-    container.destroy({ children: true });
-  }
-
-  return { id: 'kingdom', container, rebuild, update, impact, dispose };
+  return {
+    id: 'kingdom', container, hit, input, update,
+    get phase() {
+      if (route.phase !== 'idle') return route.phase;
+      return mailOpen && mailTime >= 0 && mailTime < 1.1 ? 'mail' : 'idle';
+    },
+    dispose() {
+      container.destroy({ children: true });
+      character.dispose();
+      atlas.dispose();
+    },
+  };
 }

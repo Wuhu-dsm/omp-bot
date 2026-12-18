@@ -1,314 +1,290 @@
-/** PixiJS v8 高清 2D 全景：任天堂《海拉鲁静夜》（左栏远景希卡高塔、中景双子峰神庙光柱、右景古树篝火与萤火原野）。 */
-import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
-import { clamp, makeRng, makeVerticalGradientTexture, type HdFrameContext, type HdScene, type HdSharedTextures } from './hd-kit';
+/** 云脊旷野：远山托住活动天光，林沿与草坡共用同一片有方向的风。 */
+import { Container, Sprite } from 'pixi.js';
+import { clamp, makeRng, type Box, type HdFrameContext, type HdScene, type HdSharedTextures } from './hd-kit';
+import { HEIGHT, WIDTH, loadHyruleArt, type Part } from './hyrule/art';
+import { createFlock } from './hyrule/birds';
+import { createCampfire } from './hyrule/fire';
+import { createMeadow, meadowLine } from './hyrule/meadow';
+import { createMeadowLife, createRiverLight } from './hyrule/valley-life';
+import { WindField, type Airflow } from './hyrule/wind';
 
-interface Firefly {
-  /** GPU 萤火精灵。 */ sprite: Sprite;
-  /** 归一化 X。 */ nx: number;
-  /** 归一化 Y。 */ ny: number;
-  /** 水平漂移速度。 */ vx: number;
-  /** 垂直漂移速度。 */ vy: number;
-  /** 闪烁相位。 */ phase: number;
-  /** 基础尺寸。 */ size: number;
+interface PaintedObject {
+  /** 原画部件与输入标识。 */ name: Part;
+  /** 拥有独立位置及受风反馈的材质精灵。 */ image: Sprite;
+  /** 原画左沿。 */ x: number;
+  /** 原画上沿。 */ y: number;
+  /** 本物件最近一次触碰的场景时刻。 */ touch: number;
 }
 
-interface Ember {
-  /** 位置 X。 */ x: number;
-  /** 位置 Y。 */ y: number;
-  /** 速度 X。 */ vx: number;
-  /** 速度 Y。 */ vy: number;
-  /** 剩余生命。 */ life: number;
-  /** 最大生命。 */ maxLife: number;
+const CLOUDS = ['west', 'east', 'bank'] as const;
+const RUINS = ['stone3', 'stone4', 'stone1', 'stone2', 'stone0'] as const;
+const STAR_POSITIONS = [[153, 22], [194, 12], [389, 8], [438, 24], [553, 58], [636, 75],
+  [711, 16], [827, 104], [903, 90], [964, 114], [1156, 95], [1111, 21], [1213, 9]];
+
+function contains(box: Box | null, x: number, y: number): boolean {
+  return !!box && x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h;
 }
 
-interface PulseRing {
-  /** 圆心 X。 */ x: number;
-  /** 圆心 Y。 */ y: number;
-  /** 进度 0..1。 */ t: number;
-  /** 颜色。 */ color: number;
-}
+/** 创建同一投影下可逐物命中的昼间旷野或夜间星野。 */
+export async function createHyruleHdScene(shared: HdSharedTextures): Promise<HdScene> {
+  const art = await loadHyruleArt(shared);
+  const container = new Container({ eventMode: 'none' });
+  const light = shared.theme === 'light';
+  const rng = makeRng(16741319);
+  const wind = new WindField();
+  const air: Airflow = { x: 0, y: 0 };
+  const grass = createMeadow(art.textureFor('grass'));
+  const flock = createFlock(light, rng);
+  const campfire = createCampfire(shared, art, rng);
+  const life = createMeadowLife(shared, rng);
+  const water = createRiverLight(shared, rng);
+  const objects = new Map<Part, PaintedObject>();
 
-function drawTree(g: Graphics, cx: number, groundY: number, scale: number, light: boolean): void {
-  const trunk = light ? 0x6b4630 : 0x261a18;
-  const darkLeaf = light ? 0x246b44 : 0x0d2b2b;
-  const midLeaf = light ? 0x358d58 : 0x154542;
-  const hiLeaf = light ? 0x5ab879 : 0x22665c;
-  const th = 105 * scale;
-  const tw = 22 * scale;
-  g.moveTo(cx - tw * 0.75, groundY).quadraticCurveTo(cx - tw * 0.3, groundY - th * 0.5, cx - tw * 0.35, groundY - th)
-    .lineTo(cx + tw * 0.35, groundY - th).quadraticCurveTo(cx + tw * 0.3, groundY - th * 0.5, cx + tw * 0.75, groundY)
-    .closePath().fill(trunk);
-  const cy = groundY - th;
-  const blobs = [
-    [-46, 8, 42], [44, 10, 40], [0, -28, 52], [-30, -16, 44], [32, -14, 42],
-  ];
-  for (const [ox, oy, r] of blobs) g.circle(cx + ox * scale, cy + oy * scale, r * scale).fill(darkLeaf);
-  for (const [ox, oy, r] of blobs) g.circle(cx + ox * scale, cy + (oy - 7) * scale, r * 0.84 * scale).fill(midLeaf);
-  g.circle(cx - 8 * scale, cy - 36 * scale, 30 * scale).circle(cx + 22 * scale, cy - 22 * scale, 24 * scale).fill(hiLeaf);
-}
-
-function drawShrine(g: Graphics, cx: number, groundY: number, scale: number, light: boolean): void {
-  const stone = light ? 0x516878 : 0x162936;
-  const dark = light ? 0x364a59 : 0x0b161f;
-  const rune = light ? 0x0ea5e9 : 0x38e8ff;
-  const baseW = 54 * scale;
-  const h1 = 44 * scale;
-  const h2 = 34 * scale;
-  g.moveTo(cx - baseW * 0.5, groundY).lineTo(cx - baseW * 0.36, groundY - h1)
-    .lineTo(cx + baseW * 0.36, groundY - h1).lineTo(cx + baseW * 0.5, groundY).closePath().fill(stone).stroke({ width: 1.5, color: dark });
-  g.moveTo(cx - baseW * 0.32, groundY - h1).lineTo(cx - baseW * 0.18, groundY - h1 - h2)
-    .lineTo(cx + baseW * 0.18, groundY - h1 - h2).lineTo(cx + baseW * 0.32, groundY - h1).closePath().fill(stone).stroke({ width: 1.5, color: dark });
-  g.roundRect(cx - 5 * scale, groundY - h1 - h2 - 14 * scale, 10 * scale, 14 * scale, 2).fill(stone);
-  // 希卡青蓝符文纹路
-  g.roundRect(cx - 7 * scale, groundY - 22 * scale, 14 * scale, 22 * scale, 7 * scale).fill(rune);
-  g.rect(cx - 14 * scale, groundY - h1 + 8 * scale, 5 * scale, 14 * scale).fill(rune);
-  g.rect(cx + 9 * scale, groundY - h1 + 8 * scale, 5 * scale, 14 * scale).fill(rune);
-  g.rect(cx - 2.5 * scale, groundY - h1 - h2 + 6 * scale, 5 * scale, 16 * scale).fill(rune);
-}
-
-/** 创建原生 Retina 高清任天堂《海拉鲁静夜》PixiJS v8 全景场景。 */
-export function createHyruleHdScene(shared: HdSharedTextures): HdScene {
-  const container = new Container();
-  const skySprite = new Sprite();
-  const staticG = new Graphics();
-  const glowLayer = new Container();
-  const dynamicG = new Graphics();
-
-  const moonGlow = new Sprite(shared.glow);
-  const shrineBeam = new Sprite(shared.glow);
-  const towerGlow = new Sprite(shared.glow);
-  const fireGlow = new Sprite(shared.glow);
-  for (const s of [moonGlow, shrineBeam, towerGlow, fireGlow]) {
-    s.anchor.set(0.5);
-    s.blendMode = 'add';
-    glowLayer.addChild(s);
+  function painted(name: Part): PaintedObject {
+    const image = art.sprite(name);
+    const actor = { name, image, x: image.x, y: image.y, touch: -Infinity };
+    objects.set(name, actor);
+    return actor;
   }
 
-  const fireflies: Firefly[] = [];
-  const rng = makeRng(20170303);
-  for (let i = 0; i < 56; i++) {
-    const sprite = new Sprite(i % 4 === 0 ? shared.star : shared.glow);
-    sprite.anchor.set(0.5);
-    sprite.blendMode = 'add';
-    glowLayer.addChild(sprite);
-    fireflies.push({
-      sprite,
-      nx: rng(),
-      ny: 0.10 + rng() * 0.80,
-      vx: (rng() - 0.5) * 0.015,
-      vy: (rng() - 0.5) * 0.010,
-      phase: rng() * 6.28,
-      size: i % 4 === 0 ? 8 + rng() * 6 : 12 + rng() * 12,
-    });
+  function softLight(tint: number, w: number, h: number, additive = false): Sprite {
+    const image = new Sprite(shared.glow);
+    image.anchor.set(0.5);
+    image.tint = tint;
+    image.setSize(w, h);
+    if (additive) image.blendMode = 'add';
+    return image;
   }
 
-  container.addChild(skySprite, staticG, glowLayer, dynamicG);
+  const clouds = CLOUDS.map(painted);
+  const stones = RUINS.map(painted);
+  const tower = painted('tower');
+  const bridge = painted('bridge');
+  const river = painted('river');
+  const tree = painted('tree');
+  const cliff = painted('ledge');
+  const fireplace = painted('camp');
+  const shadows = [softLight(0x2b4a66, 310, 94), softLight(0x334e6b, 330, 75)];
+  const contact = softLight(light ? 0xf8d991 : 0x82a5bf, 75, 33, true);
+  const stars = light ? [] : STAR_POSITIONS.map(([x, y], i) => {
+    const star = new Sprite(shared.star);
+    star.anchor.set(0.5);
+    star.position.set(x, y);
+    star.setSize(i % 4 === 2 ? 12 : 7);
+    star.tint = 0xc5e4ff;
+    star.blendMode = 'add';
+    return star;
+  });
+  const meteor = softLight(light ? 0xe9f3f5 : 0xcceaff, light ? 92 : 53, light ? 15 : 2.2, true);
+  meteor.rotation = light ? -0.15 : -0.4;
+  meteor.visible = false;
 
-  let skyTex: Texture | null = null;
-  let texTheme: 'dark' | 'light' | null = null;
-  let w = 1280;
-  let h = 800;
-  let theme: 'dark' | 'light' = 'dark';
-  const embers: Ember[] = [];
-  const rings: PulseRing[] = [];
-  const grassBlades: Array<{ nx: number; h: number; phase: number }> = [];
-  for (let i = 0; i < 120; i++) {
-    grassBlades.push({ nx: i / 119 + (rng() - 0.5) * 0.008, h: 10 + rng() * 14, phase: rng() * 6.28 });
+  const waterMask = art.sprite('river');
+  water.container.setMask({ mask: waterMask, channel: 'alpha' });
+  const scenery = new Sprite(art.valley);
+  container.addChild(new Sprite(art.sky), ...stars, meteor, ...clouds.map(({ image }) => image), scenery,
+    ...shadows, bridge.image, river.image, waterMask, water.container,
+    ...stones.map(({ image }) => image), tower.image, campfire.summit, flock.container, campfire.sparkPath,
+    tree.image, cliff.image, contact, fireplace.image, campfire.camp, grass.mesh, life.container);
+
+  let now = 0;
+  let zoom = 1;
+  let ox = 0;
+  let oy = 0;
+  let pointerAt = -Infinity;
+  let contactAt = -Infinity;
+  let skyTouch = -Infinity;
+  let skyX = 854;
+  let skyY = 166;
+
+  function pulse(actor: PaintedObject, reduced: boolean): number {
+    const age = now - actor.touch;
+    if (age > 2.15) return 0;
+    return reduced ? 0.28 : Math.sin(age * 7) * Math.exp(-age * 1.8);
   }
 
-  function rebuild(vw: number, vh: number, nextTheme: 'dark' | 'light'): void {
-    w = vw;
-    h = vh;
-    theme = nextTheme;
-    const light = theme === 'light';
-    const groundY = h * 0.84;
-
-    if (texTheme !== nextTheme || !skyTex) {
-      const nextSky = makeVerticalGradientTexture(light
-        ? [[0, '#5bb9e8'], [0.44, '#9ee0f4'], [0.78, '#d5f3ed'], [1, '#edf8f2']]
-        : [[0, '#040b14'], [0.38, '#0a1d2d'], [0.74, '#113344'], [1, '#194554']]);
-      const oldSky = skyTex;
-      skyTex = nextSky;
-      skySprite.texture = nextSky;
-      oldSky?.destroy(true);
-      texTheme = nextTheme;
-    }
-    skySprite.width = w;
-    skySprite.height = h;
-
-    staticG.clear();
-    // 皎月 / 晨阳
-    const mx = w * 0.77;
-    const my = h * 0.19;
-    staticG.circle(mx, my, light ? 36 : 30).fill(light ? 0xfff5c0 : 0xeef6ff);
-
-    // 0%→100% 远景层叠山脉 + 双子峰（含左侧栏下方松林山脊与远景希卡高塔）
-    const farPeak = light ? 0xb4d7df : 0x0d2433;
-    const midPeak = light ? 0x8bc2be : 0x102d3b;
-    staticG.moveTo(0, groundY)
-      .lineTo(w * 0.09, h * 0.56).lineTo(w * 0.22, h * 0.68).lineTo(w * 0.36, h * 0.58)
-      .lineTo(w * 0.51, h * 0.67).lineTo(w * 0.595, h * 0.43).lineTo(w * 0.64, h * 0.59)
-      .lineTo(w * 0.695, h * 0.41).lineTo(w * 0.80, h * 0.65).lineTo(w * 0.93, h * 0.54)
-      .lineTo(w, h * 0.64).lineTo(w, groundY).closePath().fill(farPeak);
-
-    // 左侧希卡瞭望塔（x = 9.5%，直接从左侧毛玻璃侧栏透出！）
-    const tx = w * 0.095;
-    const ty = h * 0.56;
-    staticG.moveTo(tx - 10, ty + 40).lineTo(tx - 5, ty - 48).lineTo(tx + 5, ty - 48).lineTo(tx + 10, ty + 40).closePath()
-      .fill(light ? 0x4c6878 : 0x142c38);
-    staticG.roundRect(tx - 11, ty - 58, 22, 12, 3).fill(light ? 0x3b5463 : 0x0d1f29);
-    staticG.circle(tx, ty - 52, 3.5).fill(light ? 0x0ea5e9 : 0x38e8ff);
-
-    // 绵延缓坡草丘（0%→100%）
-    staticG.moveTo(0, groundY - h * 0.06)
-      .bezierCurveTo(w * 0.24, groundY - h * 0.14, w * 0.42, groundY - h * 0.03, w * 0.66, groundY - h * 0.10)
-      .bezierCurveTo(w * 0.84, groundY - h * 0.14, w * 0.94, groundY - h * 0.06, w, groundY - h * 0.09)
-      .lineTo(w, groundY).lineTo(0, groundY).closePath().fill(midPeak);
-
-    // 0%→100% 前景翠绿草地
-    staticG.rect(0, groundY, w, h - groundY).fill(light ? 0x6cb87a : 0x0c2426);
-    staticG.rect(0, groundY, w, 3).fill({ color: light ? 0x9ce0a4 : 0x205752, alpha: 0.72 });
-
-    // 左岸与右岸精灵古树（左侧 x = 6% 专供左栏透出，右侧 x = 86% 陪伴篝火）
-    drawTree(staticG, w * 0.06, groundY + 4, 0.82, light);
-    drawTree(staticG, w * 0.865, groundY + 4, 1.08, light);
-
-    // 希卡神庙与大师之剑石台
-    drawShrine(staticG, w * 0.635, groundY + 2, 1.05, light);
-    const swordX = w * 0.715;
-    staticG.roundRect(swordX - 24, groundY - 12, 48, 15, 3).fill(light ? 0x94a3b8 : 0x243b4a);
-    staticG.moveTo(swordX, groundY - 62).lineTo(swordX + 3.5, groundY - 12).lineTo(swordX - 3.5, groundY - 12)
-      .closePath().fill(light ? 0xe2e8f0 : 0xcbe8ff);
-    staticG.rect(swordX - 13, groundY - 46, 26, 4.5).fill(light ? 0x2563eb : 0x3b82f6);
-    staticG.rect(swordX - 2, groundY - 58, 4, 14).fill(light ? 0x1d4ed8 : 0x60a5fa);
-
-    // 篝火石圈与木柴
-    const fx = w * 0.78;
-    staticG.roundRect(fx - 15, groundY - 4, 30, 8, 4).fill(light ? 0x6b4226 : 0x3b2316);
-
-    moonGlow.x = mx;
-    moonGlow.y = my;
-    moonGlow.width = 240;
-    moonGlow.height = 240;
-    moonGlow.tint = light ? 0xfff3b0 : 0xdbeafe;
-
-    shrineBeam.x = w * 0.635;
-    shrineBeam.y = groundY - h * 0.30;
-    shrineBeam.width = 110;
-    shrineBeam.height = h * 0.72;
-    shrineBeam.tint = light ? 0x38bdf8 : 0x38e8ff;
-
-    towerGlow.x = tx;
-    towerGlow.y = ty - 52;
-    towerGlow.width = 120;
-    towerGlow.height = 120;
-    towerGlow.tint = 0x38e8ff;
-
-    fireGlow.x = fx;
-    fireGlow.y = groundY - 12;
-    fireGlow.width = 230;
-    fireGlow.height = 180;
-    fireGlow.tint = 0xff8a2b;
-
-    for (let i = 0; i < fireflies.length; i++) {
-      fireflies[i].sprite.tint = light
-        ? (i % 2 === 0 ? 0xfbbf24 : 0x38bdf8)
-        : (i % 3 === 0 ? 0x38e8ff : (i % 3 === 1 ? 0xfdba74 : 0x86efac));
-    }
+  function partHit(actor: PaintedObject, x: number, y: number, threshold?: number): boolean {
+    const image = actor.image;
+    const localY = (y - image.y) / Math.cos(image.skew.x);
+    return art.hasPixel(actor.name, x - image.x - Math.sin(image.skew.x) * localY, localY, threshold);
   }
 
-  function update(ctx: HdFrameContext): void {
-    const { dt, elapsed, isLight, mode, px, py } = ctx;
-    const dim = mode === 'ambient' ? 0.74 : 1;
-    const groundY = h * 0.84;
-    const fx = w * 0.78;
+  const grassPixel = (x: number, y: number) => art.hasPixel('grass', x, y, 75);
 
-    moonGlow.alpha = (isLight ? 0.28 : 0.30) * dim;
-    shrineBeam.alpha = (isLight ? 0.16 : 0.32) * (0.86 + Math.sin(elapsed * 1.4) * 0.14) * dim;
-    towerGlow.alpha = (isLight ? 0.14 : 0.28) * (0.82 + Math.cos(elapsed * 1.8) * 0.18) * dim;
-    const flicker = 0.82 + Math.sin(elapsed * 9.5) * 0.10 + Math.sin(elapsed * 16.3) * 0.08;
-    fireGlow.alpha = (isLight ? 0.22 : 0.44) * flicker * dim;
-
-    for (const ff of fireflies) {
-      ff.nx = (ff.nx + (ff.vx + Math.sin(elapsed * 0.8 + ff.phase) * 0.008) * dt + 1) % 1;
-      ff.ny = (ff.ny + (ff.vy + Math.cos(elapsed * 0.7 + ff.phase) * 0.005) * dt + 1) % 1;
-      const dx = ff.nx - px;
-      const dy = ff.ny - py;
-      if (dx * dx + dy * dy < 0.02) { ff.nx += dx * dt * 0.4; ff.ny += dy * dt * 0.4; }
-      const tw = 0.42 + 0.58 * Math.sin(elapsed * 2.5 + ff.phase);
-      ff.sprite.x = ff.nx * w;
-      ff.sprite.y = ff.ny * h;
-      ff.sprite.width = ff.size * (0.8 + tw * 0.35);
-      ff.sprite.height = ff.sprite.width;
-      ff.sprite.alpha = (isLight ? 0.35 : 0.65) * tw * dim;
-    }
-
-    dynamicG.clear();
-    // 摇曳的 0%→100% 高清草叶
-    const bladeCol = isLight ? 0x4ca361 : 0x1e5c55;
-    for (const b of grassBlades) {
-      const gx = b.nx * w;
-      const sway = Math.sin(elapsed * 2.1 + b.phase + gx * 0.01) * 5 + (px - 0.5) * 4;
-      dynamicG.moveTo(gx, groundY + 4).quadraticCurveTo(gx + sway * 0.5, groundY - b.h * 0.5, gx + sway, groundY - b.h)
-        .stroke({ width: 1.4, color: bladeCol, alpha: 0.75 });
-    }
-
-    // 摇曳多层篝火火焰
-    const fh = 24 * flicker;
-    dynamicG.moveTo(fx - 10, groundY - 2).quadraticCurveTo(fx - 4, groundY - fh * 0.7, fx + Math.sin(elapsed * 12) * 3, groundY - fh)
-      .quadraticCurveTo(fx + 6, groundY - fh * 0.65, fx + 10, groundY - 2).closePath().fill(0xff6b1a);
-    dynamicG.moveTo(fx - 5, groundY - 2).quadraticCurveTo(fx, groundY - fh * 0.6, fx + Math.cos(elapsed * 14) * 2, groundY - fh * 0.68)
-      .quadraticCurveTo(fx + 4, groundY - fh * 0.5, fx + 5, groundY - 2).closePath().fill(0xffe066);
-
-    // 篝火自然飘升火星
-    if (Math.random() < dt * 8) {
-      embers.push({ x: fx + (Math.random() - 0.5) * 10, y: groundY - 12, vx: (Math.random() - 0.5) * 24, vy: -35 - Math.random() * 45, life: 1.2, maxLife: 1.2 });
-    }
-    for (let i = embers.length - 1; i >= 0; i--) {
-      const e = embers[i];
-      e.life -= dt;
-      if (e.life <= 0) { embers.splice(i, 1); continue; }
-      e.x += (e.vx + Math.sin(elapsed * 4 + i) * 14) * dt;
-      e.y += e.vy * dt;
-      dynamicG.circle(e.x, e.y, 2.2 * (e.life / e.maxLife)).fill({ color: 0xffc857, alpha: e.life / e.maxLife });
-    }
-
-    // 希卡青蓝符文扩散波
-    for (let i = rings.length - 1; i >= 0; i--) {
-      const r = rings[i];
-      r.t += dt * 1.1;
-      if (r.t >= 1) { rings.splice(i, 1); continue; }
-      dynamicG.circle(r.x, r.y, 18 + r.t * 210).stroke({ width: 2.5 * (1 - r.t), color: r.color, alpha: (1 - r.t) * 0.85 });
-    }
+  function quietAt(ctx: HdFrameContext, x: number, y: number): number {
+    return protection(ctx, x * zoom + ox, y * zoom + oy);
   }
 
-  function impact(nx: number, ny: number): void {
-    const tx = clamp(nx, 0, 1) * w;
-    const ty = clamp(ny, 0, 1) * h;
-    const fx = w * 0.78;
-    const groundY = h * 0.84;
-    if (Math.hypot(tx - fx, ty - groundY) < w * 0.16) {
-      for (let i = 0; i < 20; i++) {
-        embers.push({
-          x: fx + (Math.random() - 0.5) * 12,
-          y: groundY - 10,
-          vx: (Math.random() - 0.5) * 90,
-          vy: -60 - Math.random() * 120,
-          life: 1.5,
-          maxLife: 1.5,
-        });
+  return {
+    id: 'hyrule', container,
+    get phase() {
+      const firePhase = campfire.phase;
+      return firePhase === 'idle' && wind.active(now) ? 'gust' : firePhase;
+    },
+    update(ctx) {
+      zoom = Math.max(ctx.w / WIDTH, ctx.h / HEIGHT);
+      // 窄屏优先同时容纳炉火和信标；拖栏不会重算构图或撕开地平线。
+      const visibleWidth = ctx.w / zoom;
+      const center = clamp(735, visibleWidth * 0.5, WIDTH - visibleWidth * 0.5);
+      ox = ctx.w * 0.5 - center * zoom;
+      oy = clamp(ctx.h * 0.8 - 684 * zoom, ctx.h - HEIGHT * zoom, 0);
+      container.scale.set(zoom);
+      container.position.set(ox, oy);
+      const dt = ctx.reduced ? 0 : ctx.dt;
+      now += dt;
+      const t = ctx.reduced ? 0 : now;
+      const activity = ctx.exploring ? 1 : ctx.mode === 'hero' ? 0.76 : 0.34;
+
+      for (let i = 0; i < clouds.length; i++) {
+        const cloud = clouds[i];
+        const hit = pulse(cloud, ctx.reduced);
+        wind.sample(now, cloud.x + 222, cloud.y + 153, air);
+        cloud.image.position.set(
+          cloud.x + (Math.sin(t * (0.13 + i * 0.035) + i * 0.95) - Math.sin(i * 0.95)) * (light ? 19 : 11) + air.x * 16 * activity + 12 * hit,
+          cloud.y + (Math.cos(t * 0.14 + i) - Math.cos(i)) * 5 + air.y * 9 * activity,
+        );
       }
-      rings.push({ x: fx, y: groundY - 12, t: 0, color: 0xffa94d });
-    } else {
-      rings.push({ x: tx, y: ty, t: 0, color: 0x38e8ff });
-      rings.push({ x: w * 0.635, y: groundY - 36, t: 0, color: 0x38e8ff });
-    }
-  }
+      for (let i = 0; i < shadows.length; i++) {
+        const shadow = shadows[i];
+        const cloud = clouds[i];
+        shadow.position.set((i === 0 ? 417 : 924) + (cloud.image.x - cloud.x) * 2.6, 419 + i * 33 + (cloud.image.y - cloud.y) * 2);
+        shadow.alpha = (light ? 0.13 : 0.06) * (0.78 + activity * 0.22);
+      }
+      for (let i = 0; i < stones.length; i++) {
+        const actor = stones[i];
+        const { image } = actor;
+        const weight = image.width / 154;
+        const hit = pulse(actor, ctx.reduced);
+        wind.sample(now, actor.x + image.width * 0.5, actor.y + image.height * 0.7, air);
+        image.position.set(actor.x + (air.x * 9 + hit * 14) * weight * activity,
+          actor.y + (Math.sin(t * 0.9 + i * 2) - Math.sin(i * 2)) * weight * 1.8 + (air.y * 4 - hit * 8) * weight * activity);
+      }
+      wind.sample(now, 53, 428, air);
+      tree.image.skew.x = (Math.sin(t * 1.3) * 0.0012 + air.x * 0.012 + pulse(tree, ctx.reduced) * 0.014) * activity;
+      bridge.image.alpha = 1 - Math.abs(pulse(bridge, ctx.reduced)) * 0.08 * activity;
+      cliff.image.alpha = 1 - Math.abs(pulse(cliff, ctx.reduced)) * 0.06 * activity;
 
-  function dispose(): void {
-    skyTex?.destroy(true);
-    container.destroy({ children: true });
-  }
+      const contactAge = now - contactAt;
+      contact.visible = contactAge < 1.5;
+      if (contact.visible) {
+        const age = ctx.reduced ? 0.38 : contactAge;
+        contact.setSize(65 + age * 49, 25 + age * 13);
+        contact.alpha = (1 - age / 1.5) * activity * quietAt(ctx, contact.x, contact.y) * 0.24;
+      }
+      for (let i = 0; i < stars.length; i++) {
+        const star = stars[i];
+        const twinkle = (Math.sin(t * (1.04 + i * 0.13) + i * 2) + 1) * 0.5;
+        star.alpha = (0.11 + twinkle * 0.32) * activity;
+      }
+      const touched = now - skyTouch < 1.3;
+      const age = touched ? (ctx.reduced ? 0.36 : now - skyTouch) : (t + 15) % 22;
+      meteor.visible = age < 1.24 && (touched || !light);
+      if (meteor.visible) {
+        const x = touched ? skyX : 854;
+        const y = touched ? skyY : 166;
+        meteor.position.set(x + age * 107, y - age * 45);
+        meteor.alpha = Math.sin(age / 1.24 * Math.PI) * (light ? 0.28 : 0.74) * activity;
+      }
 
-  return { id: 'hyrule', container, rebuild, update, impact, dispose };
+      water.draw(now, ctx.reduced, activity * quietAt(ctx, 710, 517));
+      flock.draw(wind, now, ctx.reduced, activity);
+      campfire.draw(wind, now, dt, ctx.reduced, activity * Math.min(quietAt(ctx, 448, 684), quietAt(ctx, 1028, 198)));
+      grass.draw(wind, now, ctx.reduced ? 0 : 1, activity);
+      life.draw(wind, now, ctx.reduced, activity);
+    },
+    hit(screenX, screenY) {
+      const x = (screenX - ox) / zoom;
+      const y = (screenY - oy) / zoom;
+      if (x < 0 || x > WIDTH || y < 0 || y > HEIGHT) return null;
+      if (grass.hit(x, y, grassPixel)) return 'grass';
+      const flame = campfire.hit(x, y);
+      if (flame) return flame;
+      if (partHit(fireplace, x, y)) return 'fire';
+      if (partHit(cliff, x, y)) return 'ledge';
+      if (partHit(tree, x, y)) return 'tree';
+      const bird = flock.hit(x, y);
+      if (bird >= 0) return `bird-${bird}`;
+      if (partHit(tower, x, y)) return 'tower';
+      for (let i = stones.length - 1; i >= 0; i--) {
+        if (partHit(stones[i], x, y)) return stones[i].name;
+      }
+      if (partHit(river, x, y, 105)) return 'river';
+      if (partHit(bridge, x, y)) return 'bridge';
+      if (y > meadowLine(x) - 6) return 'grass';
+      if (art.isLand(x, y)) return 'terrain';
+      for (let i = clouds.length - 1; i >= 0; i--) {
+        if (partHit(clouds[i], x, y, 49)) return clouds[i].name;
+      }
+      return 'sky';
+    },
+    input(event, ctx) {
+      const x = (event.x - ox) / zoom;
+      const y = (event.y - oy) / zoom;
+      if (event.kind !== 'activate') {
+        if (ctx.reduced || (!ctx.exploring && event.kind !== 'edge') || now - pointerAt < 0.036) return;
+        const speed = Math.hypot(event.dx, event.dy) / zoom;
+        if (speed < 1.5) return;
+        const edge = event.kind === 'edge';
+        const power = edge ? clamp(0.24 + speed / 74, 0.29, 0.73) : clamp(0.38 + speed / 62, 0.42, 1.21);
+        const originY = edge ? clamp(572 + y * 0.17, 565, 719) : y;
+        if (wind.push(now, x, originY, event.dx, event.dy, power)) pointerAt = now;
+        return;
+      }
+      const target = event.target;
+      if (!target) return;
+      if (target === 'fire') {
+        campfire.kindle(now, ctx.reduced);
+        return;
+      }
+      if (target === 'smoke') {
+        campfire.stirSmoke(now);
+        wind.push(now, x, y, 1, -0.2, 0.56, ctx.reduced);
+        return;
+      }
+      if (target === 'wind') {
+        wind.push(now, 265, 651, 1, -0.12, 1.18, ctx.reduced);
+        return;
+      }
+      if (target === 'river') {
+        water.ripple(now, x, y);
+        return;
+      }
+      if (target.startsWith('bird-')) {
+        flock.startle(Number(target.slice(5)), now, ctx.reduced);
+        wind.push(now, x, y, -1, -0.17, 0.41, ctx.reduced);
+        return;
+      }
+      const actor = objects.get(target as Part);
+      if (actor) actor.touch = now;
+      const direction = x > 774 ? -1 : 1;
+      if (target === 'sky') {
+        skyTouch = now;
+        skyX = x;
+        skyY = y;
+      } else if (target === 'tower' || target === 'ledge' || target === 'terrain' || target === 'bridge') {
+        contact.position.set(x, y);
+        contactAt = now;
+      }
+      if (target === 'tower') {
+        // 拨动塔顶仅令当地光色和风场响应，仍要从营火发送火种。
+        wind.push(now, x, y, direction, -0.1, 0.39, ctx.reduced);
+      } else {
+        wind.push(now, x, y, direction, (target === 'grass' || target === 'ledge') ? -0.12 : 0.18, 0.95, ctx.reduced);
+      }
+    },
+    dispose() {
+      container.destroy({ children: true });
+      flock.dispose();
+      grass.dispose();
+      life.dispose();
+      water.dispose();
+      art.dispose();
+    },
+  };
+}
+
+function protection(ctx: HdFrameContext, x: number, y: number): number {
+  if (ctx.exploring || ctx.mode !== 'ambient') return 1;
+  const layout = ctx.layout;
+  return contains(layout.prose, x, y) || contains(layout.composer, x, y) ? 0.42 : 1;
 }

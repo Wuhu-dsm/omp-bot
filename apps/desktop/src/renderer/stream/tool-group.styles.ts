@@ -1,4 +1,4 @@
-/** 工具分组、思考段、连续读取段与嵌套子工具的 Tailwind CSS v4 样式常量。 */
+/** 工具分组、思考段与嵌套子工具的 Tailwind CSS v4 样式常量。 */
 import { cn } from '../lib/cn';
 import {
   DEMAND_SCROLLBAR_CLASS,
@@ -19,26 +19,6 @@ export const NESTED_TOGGLE_CLASS = cn(
 
 /** 嵌套子工具列表容器。 */
 export const NESTED_TOOLS_LIST_CLASS = 'nested-tools-list flex flex-col min-w-0';
-
-/** 连续读取折叠段外壳。 */
-export const READ_BUNDLE_CLASS = 'read-bundle min-w-0 -ms-[11px]';
-
-/** 单次读取透明布局壳（保持子项焦点位置）。 */
-export const READ_RUN_SINGLE_CLASS = 'read-run-single contents [&>.read-bundle-rows]:contents';
-
-/** 连续读取折叠切换按钮。 */
-export const READ_BUNDLE_TOGGLE_CLASS = cn(
-  'read-bundle-toggle stream-toggle',
-  TOOL_BTN_INTERACTIVE,
-  'flex justify-start gap-[6px] min-w-0 max-w-full min-h-[var(--tool-row-height)] py-0 px-[5px] text-start text-[length:var(--text-sm)]',
-  '[&>span]:min-w-0 [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap',
-  '[&>:is(svg,strong)]:flex-none [&>strong]:text-[var(--status-error)] [&>strong]:font-medium',
-  'motion-safe:[&>svg]:[transition:transform_0.18s_ease] motion-reduce:[&>svg]:transition-none',
-  'aria-[expanded=true]:[&>svg:first-child]:transform-none aria-[expanded=true]:[&>.read-bundle-chevron]:rotate-90',
-);
-
-/** 连续读取展开子行容器。 */
-export const READ_BUNDLE_ROWS_CLASS = 'read-bundle-rows [&:not(:empty)]:ms-[4px] [&:not(:empty)]:ps-[6px] [&:not(:empty)]:border-s [&:not(:empty)]:border-[var(--border-control)] [&>.tool-row]:min-w-0';
 
 /** 活动标题与思考行共用的文字扫光样式。 */
 const ACTIVE_SHIMMER_CLASS = cn(

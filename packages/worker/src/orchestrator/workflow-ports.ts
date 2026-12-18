@@ -9,6 +9,8 @@ import type {
   PreciseModeSnapshot,
   ScheduleSnapshot,
   ScheduledPromptItem,
+  SessionScheduleCancelParams,
+  SessionScheduleCancelResult,
 } from "@omp-bot/protocol";
 
 /** 受管提示派发选项（用于引导访谈与目标自动续跑）。 */
@@ -47,6 +49,7 @@ export interface KernelGoalRecord {
   /** 累计消耗词元。 */ tokensUsed: number;
   /** 可选词元预算上限。 */ tokenBudget?: number;
   /** 累计耗时（秒）。 */ timeUsedSeconds: number;
+  /** 原生目标创建时间戳（毫秒）。 */ createdAt: number;
   /** 最近更新时间戳（毫秒）。 */ updatedAt: number;
 }
 
@@ -61,17 +64,15 @@ export interface KernelGoalState {
 /** 从历史会话末尾恢复出的自主模式状态。 */
 export interface WorkflowHistorySnapshot {
   /** 是否处于精准模式。 */ precise: boolean;
-  /** 若历史存在未结束的目标，还原其内核快照。 */ goal?: KernelGoalState;
+  /** 仅当前分支最末模式为有效 Goal 时提供内核快照。 */ goal?: KernelGoalState;
   /** 历史分支中本次目标已执行的助手轮次数。 */ goalTurns: number;
   /** 历史分支中按创建顺序记录的全部目标列表。 */ goalHistory?: GoalHistoryItem[];
 }
 
 /** 编排层依赖的自主模式与全局控制会话宿主端口（由 adapter/workflow-port.ts 实现）。 */
 export interface WorkflowSessionPort {
-  /** 当前会话是否正在流式执行。 */
-  isStreaming(): boolean;
-  /** 当前底层会话是否已销毁。 */
-  isDisposed(): boolean;
+  /** 原生会话已结算且无待执行输入、切换或压缩，方可开始目标续轮。 */
+  canDispatchGoalContinuation(): boolean;
   /** 读取内核精准模式开关状态。 */
   getKernelPrecise(): boolean;
   /** 设置内核精准模式开关，并按需写入 mode_change 日志。 */
@@ -94,16 +95,16 @@ export interface WorkflowSessionPort {
   setGoalToolActive(active: boolean): Promise<void>;
   /** 在流式运行中创建或恢复目标时，立即注入目标模式上下文消息（steer）。 */
   sendGoalContext(): Promise<void>;
-  /** 会话重载时按 GoalRuntime.onThreadResumed() 默认策略恢复并自动暂停活跃目标、重置计时器。 */
-  resumeGoalFromHistory(historyGoal?: KernelGoalState): Promise<KernelGoalState | undefined>;
+  /** 恢复最末模式的合法目标，由原生 onThreadResumed 默认暂停并发出 goal_updated。 */
+  resumeGoalFromHistory(historyGoal: KernelGoalState): Promise<void>;
   /** 本轮是否调用了非 goal 的其他工具（用于引导目标访谈越界兜底退出）。 */
   hasNonGoalToolCallInTurn(): boolean;
   /** 生成引导目标访谈提示词。 */
   renderGuidedGoalPrompt(initial?: string): string;
   /** 生成目标自动续跑提示词（无须续跑时返回 undefined）。 */
   buildGoalContinuationPrompt(): string | undefined;
-  /** 计算当前会话消息活动摘要，用于目标自动续跑防空转检查。 */
-  computeContinuationActivity(): string;
+  /** 经已有受管入口派发目标续轮；实际交付由原生事件确认。 */
+  dispatchGoalContinuation(message: string): Promise<void>;
   /** 读取当前全局暂停状态。 */
   getPauseState(): PauseModeSnapshot;
   /** 设置全局暂停闸门状态。 */
@@ -115,7 +116,7 @@ export interface WorkflowSessionPort {
   /** 解析时间并添加定时提示。 */
   addSchedule(when: string, text: string): Promise<{ /** 新建条目。 */ item: ScheduledPromptItem; /** 最新列表。 */ snapshot: ScheduleSnapshot }>;
   /** 取消单条或全部定时提示。 */
-  cancelSchedule(id?: number, all?: boolean): { /** 实际取消条数。 */ cancelled: number; /** 最新列表。 */ snapshot: ScheduleSnapshot };
+  cancelSchedule(params: SessionScheduleCancelParams): SessionScheduleCancelResult;
   /** 立即派发一条定时提示。 */
   runScheduleNow(id: number): Promise<{ /** 是否已派发。 */ fired: boolean; /** 最新列表。 */ snapshot: ScheduleSnapshot }>;
   /** 若其他互斥模式（如 Plan）正在激活，请求有序退出。 */

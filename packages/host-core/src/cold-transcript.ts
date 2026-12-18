@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import {
   DESKTOP_JOB, DESKTOP_LOCAL_SHELL, DESKTOP_SUBAGENT, DESKTOP_TURN, DESKTOP_TURN_DIFF, projectAdvisorNotes,
-  type GoalHistoryItem, type GoalModeSnapshot, type LocalShellFact, type PlanModeSnapshot, type PreciseModeSnapshot,
+  GoalBranchHistory, type LocalShellFact, type PlanModeSnapshot, type PreciseModeSnapshot,
   type RecordedTurn, type ScheduleSnapshot, type ScheduledPromptItem, type SubagentEvent,
 } from "@omp-bot/protocol";
 import { RecordedSubagents } from "./recorded-subagents.ts";
@@ -95,23 +95,6 @@ function localShellFact(data: unknown): LocalShellFact | undefined {
   };
 }
 
-/** 按活动路径绑定用户定位、回看快照及终态，最后才截取所需消息。 */
-function parseColdGoal(data: Record<string, unknown> | undefined): Omit<GoalModeSnapshot, "turns"> | undefined {
-  const g = (data?.goal && typeof data.goal === "object" ? data.goal : data) as Record<string, unknown> | undefined;
-  if (!g || typeof g.id !== "string" || typeof g.objective !== "string") return undefined;
-  const status = g.status;
-  if (status !== "active" && status !== "paused" && status !== "budget-limited" && status !== "complete" && status !== "dropped") return undefined;
-  return {
-    status,
-    id: g.id,
-    objective: g.objective,
-    tokensUsed: typeof g.tokensUsed === "number" && Number.isFinite(g.tokensUsed) ? g.tokensUsed : 0,
-    ...(typeof g.tokenBudget === "number" && Number.isFinite(g.tokenBudget) ? { tokenBudget: g.tokenBudget } : {}),
-    ...(typeof g.timeUsedSeconds === "number" && Number.isFinite(g.timeUsedSeconds) ? { timeUsedSeconds: g.timeUsedSeconds } : {}),
-    ...(typeof g.updatedAt === "number" && Number.isFinite(g.updatedAt) ? { updatedAt: g.updatedAt } : {}),
-  };
-}
-
 /** 扫描整文件最新 scheduled_prompts 快照（与 OMP 分支无关语义一致）。 */
 function parseLatestSchedules(raw: string): ScheduleSnapshot | undefined {
   let latest: ScheduledPromptItem[] | undefined;
@@ -136,6 +119,7 @@ function parseLatestSchedules(raw: string): ScheduleSnapshot | undefined {
   return latest && latest.length > 0 ? { items: latest } : undefined;
 }
 
+/** 按活动路径绑定用户定位、回看快照及终态，最后才截取所需消息。 */
 export function projectTranscript(raw: string, limit?: number): ColdTranscriptEntry[] {
   const { rows, unindexed } = readSessionPath(raw);
   const inputs = new RecordedInputs(rows);
@@ -148,87 +132,23 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
   let snapshot: string | undefined;
   let coldPlan: PlanModeSnapshot | undefined;
   let coldPrecise: PreciseModeSnapshot | undefined;
-  let coldGoal: GoalModeSnapshot | undefined;
-  let countingGoal = false;
-  const goalHistoryMap = new Map<string, GoalHistoryItem>();
-  let activeGoalId: string | undefined;
+  const goals = new GoalBranchHistory();
   const coldSchedule = parseLatestSchedules(raw);
   for (const row of rows) {
     if (row.type === "mode_change") {
+      goals.modeChanged(row.mode, row.data);
       const data = row.data as Record<string, unknown> | undefined;
+      coldPrecise = row.mode === "precise" ? { enabled: true } : undefined;
       if (row.mode === "plan" || row.mode === "plan_paused") {
         coldPlan = { status: "planning", ...(typeof data?.planFilePath === "string" && { planFilePath: data.planFilePath }) };
-        coldPrecise = undefined;
-      } else if (row.mode === "precise") {
-        coldPrecise = { enabled: true };
-        coldPlan = undefined;
-        countingGoal = false;
-      } else if (row.mode === "goal" || row.mode === "goal_paused") {
-        coldPrecise = undefined;
-        coldPlan = undefined;
-        const parsed = parseColdGoal(data);
-        if (parsed && parsed.id && parsed.objective && parsed.status !== "inactive") {
-          const prev = goalHistoryMap.get(parsed.id);
-          const turns = coldGoal?.id === parsed.id ? coldGoal.turns : (prev?.turns ?? 0);
-          coldGoal = { ...parsed, turns };
-          goalHistoryMap.set(parsed.id, {
-            id: parsed.id,
-            objective: parsed.objective,
-            status: parsed.status,
-            turns,
-            tokensUsed: parsed.tokensUsed,
-            ...(parsed.tokenBudget !== undefined ? { tokenBudget: parsed.tokenBudget } : {}),
-            ...(parsed.timeUsedSeconds !== undefined ? { timeUsedSeconds: parsed.timeUsedSeconds } : {}),
-            createdAt: prev?.createdAt ?? parsed.updatedAt,
-            updatedAt: parsed.updatedAt,
-          });
-          activeGoalId = parsed.id;
-          countingGoal = true;
-        }
       } else {
-        const approved = typeof data?.approvedPlanFilePath === "string" ? data.approvedPlanFilePath : undefined;
+        const approved = row.mode === "none" && typeof data?.approvedPlanFilePath === "string" && data.approvedPlanFilePath;
         coldPlan = approved ? { status: "inactive", approvedPlanFilePath: approved } : undefined;
-        coldPrecise = undefined;
-        const parsedGoal = parseColdGoal(data);
-        if (parsedGoal && parsedGoal.id && parsedGoal.objective && parsedGoal.status !== "inactive") {
-          const prev = goalHistoryMap.get(parsedGoal.id);
-          goalHistoryMap.set(parsedGoal.id, {
-            id: parsedGoal.id,
-            objective: parsedGoal.objective,
-            status: parsedGoal.status,
-            turns: prev?.turns ?? coldGoal?.turns ?? 0,
-            tokensUsed: parsedGoal.tokensUsed,
-            ...(parsedGoal.tokenBudget !== undefined ? { tokenBudget: parsedGoal.tokenBudget } : {}),
-            ...(parsedGoal.timeUsedSeconds !== undefined ? { timeUsedSeconds: parsedGoal.timeUsedSeconds } : {}),
-            createdAt: prev?.createdAt ?? parsedGoal.updatedAt,
-            updatedAt: parsedGoal.updatedAt,
-          });
-        }
-        if (!parsedGoal || parsedGoal.status === "complete" || parsedGoal.status === "dropped") {
-          coldGoal = undefined;
-          countingGoal = false;
-          activeGoalId = undefined;
-        }
       }
       continue;
     }
     if (row.type === "custom" && row.customType === "goal-completed") {
-      const d = row.data as Record<string, unknown> | undefined;
-      if (d && typeof d.objective === "string") {
-        const targetId = typeof d.id === "string" && d.id ? d.id : (activeGoalId ?? [...goalHistoryMap.keys()].at(-1) ?? `completed-${goalHistoryMap.size + 1}`);
-        const prev = goalHistoryMap.get(targetId);
-        goalHistoryMap.set(targetId, {
-          id: targetId,
-          objective: d.objective,
-          status: "complete",
-          turns: prev?.turns ?? 0,
-          tokensUsed: typeof d.tokensUsed === "number" ? d.tokensUsed : (prev?.tokensUsed ?? 0),
-          ...(typeof d.tokenBudget === "number" ? { tokenBudget: d.tokenBudget } : (prev?.tokenBudget !== undefined ? { tokenBudget: prev.tokenBudget } : {})),
-          ...(typeof d.timeUsedSeconds === "number" ? { timeUsedSeconds: d.timeUsedSeconds } : {}),
-          createdAt: prev?.createdAt ?? (typeof d.updatedAt === "number" ? d.updatedAt : undefined),
-          updatedAt: typeof d.updatedAt === "number" ? d.updatedAt : prev?.updatedAt,
-        });
-      }
+      goals.completed(row.data);
       continue;
     }
     if (row.type === "custom_message" && row.customType === "advisor" && row.display === true) {
@@ -303,23 +223,12 @@ export function projectTranscript(raw: string, limit?: number): ColdTranscriptEn
         snapshot: snapshot ??= createHash("sha256").update(raw).digest("hex"), messageIndex: row.messageIndex!,
       };
     }
-    if (countingGoal && msg.role === "assistant" && coldGoal) {
-      coldGoal = { ...coldGoal, turns: coldGoal.turns + 1 };
-      if (activeGoalId) {
-        const cur = goalHistoryMap.get(activeGoalId);
-        if (cur) goalHistoryMap.set(activeGoalId, { ...cur, turns: cur.turns + 1 });
-      }
-    }
+    if (msg.role === "assistant") goals.assistant();
     entries.push(entry);
   }
   jobs?.merge(entries, anchors);
   const sliced = limit && limit > 0 && entries.length > limit ? entries.slice(-limit) : entries;
-  const coldGoalHistory = goalHistoryMap.size > 0 ? [...goalHistoryMap.values()].reverse() : undefined;
-  const finalColdGoal: GoalModeSnapshot | undefined = coldGoal
-    ? { ...coldGoal, ...(coldGoalHistory ? { history: coldGoalHistory } : {}) }
-    : coldGoalHistory
-      ? { status: "inactive", turns: 0, tokensUsed: 0, history: coldGoalHistory }
-      : undefined;
+  const finalColdGoal = goals.snapshot();
   if (sliced.length > 0 && (coldPlan || coldPrecise || finalColdGoal || coldSchedule)) {
     sliced[sliced.length - 1] = {
       ...sliced[sliced.length - 1],

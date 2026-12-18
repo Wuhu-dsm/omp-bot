@@ -118,7 +118,7 @@ export function TerminalDrawer({ chat, expanded, onExpand, onClose, onServiceSto
         <Plus size={14} aria-hidden="true" />新建本机终端
       </button>
     </div> : activeTab.kind === 'service' ? <ServiceOutputView
-      key={activeTab.id}
+      key={`${chat.id}:${activeTab.runtimeEpoch}:${activeTab.id}`}
       chatId={chat.id}
       runtimeEpoch={activeTab.runtimeEpoch}
       service={activeTab.service}
@@ -195,7 +195,7 @@ export function TerminalTabPane({ chat, terminalId, onServiceStopped }: {
         <Plus size={14} aria-hidden="true" />新建本机终端
       </button>
     </div> : tab.kind === 'service' ? <ServiceOutputView
-      key={tab.id}
+      key={`${chat.id}:${tab.runtimeEpoch}:${tab.id}`}
       chatId={chat.id}
       runtimeEpoch={tab.runtimeEpoch}
       service={tab.service}

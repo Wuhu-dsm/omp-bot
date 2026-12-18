@@ -9,7 +9,7 @@ import { entryInputs, insertionRecord, retainInsertionPrefix } from "./desktop-h
 import { EditResultUnknown } from "./sdk-types.ts";
 import { readJobsSummary } from "./session-diagnostics.ts";
 import { hasAdvisorWork } from "./advisor-activity.ts";
-import { prepareEditedInput } from "./session-edit-input.ts";
+import { editInputSelection, prepareEditedInput } from "./session-edit-input.ts";
 import type { PreparedInput } from "./input-media.ts";
 import type { UserPart } from "./positioned-user-input.ts";
 
@@ -68,7 +68,8 @@ export class SessionEdit {
     if (target?.type !== "message" || target.message.role !== "user") {
       throw new Error("无法在当前对话路径定位要编辑的用户消息");
     }
-    this.input = await prepareEditedInput(this.session, target.message, entryInputs(branch, index, target.id), text, offsets);
+    const receipts = entryInputs(branch, index, target.id);
+    const selection = editInputSelection(target.message, receipts, text, offsets);
     recheck();
     const oldLeaf = manager.getLeafId()!;
     const retained: RecordedTurn | undefined = insertionRecord(branch, index);
@@ -78,6 +79,7 @@ export class SessionEdit {
     const result = await this.session.navigateTree(target.id, navigation);
     if (result.cancelled) throw new Error("无法切换到所选消息之前");
     this.navigated = true;
+    this.input = await prepareEditedInput(this.session, target.message, receipts, text, selection, result);
     recheck();
     const partialSettlementId = retained && retainInsertionPrefix(manager, retained, oldLeaf);
     const previous = manager.onEntryAppended;

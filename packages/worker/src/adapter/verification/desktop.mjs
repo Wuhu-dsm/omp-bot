@@ -1,11 +1,11 @@
 /** 仅用于离屏验收：每个正式桌面场景独占一个 SDK 守护根，退出后才删除。 */
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
-import { basename, delimiter, dirname, join } from 'node:path';
-import { samePath, tempBase } from '../../../../../scripts/verification-platform.mjs';
+import { lstat, mkdtemp, rm } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
+import { assertScratch, samePath, tempBase } from '../../../../../scripts/verification-platform.mjs';
 import { isolateDaemonForSmokeTest } from '@oh-my-pi/pi-coding-agent/daemon/client';
 
-const direct = new Set(['providers', 'provider-usage', 'file-preview', 'message-edit', 'jobs-tray', 'jobs-live']);
+const direct = new Set(['providers', 'provider-usage', 'file-preview', 'message-edit', 'jobs-tray', 'jobs-live', 'goal-history']);
 const scripts = new Set(['m1', 'offline', 'entries', 'thinking', 'sidebar', 'tray', 'notifications', 'history', 'read',
   'image', 'title', 'stream', 'tool-scroll', 'moon', 'permissions', 'visual', 'stress', 'tools', 'live']);
 const cases = process.argv.slice(2);
@@ -13,11 +13,10 @@ assert.ok(cases.length);
 if (cases[0] === 's2-daemon-owner') {
   // 目录由测试宿主在隔离临时根中创建；守护进程只由 SDK 在其私有 runtime 下另行分配。
   assert.equal(cases.length, 2);
-  const root = await realpath(cases[1]);
+  // S2 在 D:/tmp 下创建场景根；本进程的三个临时目录变量已指向根内的 runtime。
+  const root = assertScratch(cases[1], 'omp-s2-desktop-live-', 'D:/tmp');
   const runtime = join(root, 'runtime');
-  assert.ok(samePath(dirname(root), tempBase));
-  assert.match(basename(root), /^omp-s2-desktop-live-[\w-]{6}$/);
-  assert.ok(samePath(await realpath(runtime), runtime));
+  assert.ok((await lstat(runtime)).isDirectory() && samePath(runtime, tempBase));
   assert.ok(['TEMP', 'TMP', 'TMPDIR'].every(key => process.env[key] && samePath(process.env[key], runtime)));
   assert.equal(process.env.OMP_DAEMON_DIR, undefined);
   const cleanup = await isolateDaemonForSmokeTest();

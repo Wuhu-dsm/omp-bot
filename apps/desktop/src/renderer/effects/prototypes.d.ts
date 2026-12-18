@@ -1,5 +1,5 @@
 /** 桌面端动态背景与欢迎页 π 雕塑类型声明。 */
-import type { BackgroundTheme } from '../../shared/desktop';
+import type { StageMetrics } from './pixel-bg/frame-stats';
 
 declare module '*/s1-prototype/pi-sculpture.js';
 
@@ -9,18 +9,8 @@ declare global {
     OmpParticles?: {
       /** 当前生效的渲染后端标识（如 `pixi-hd-vice`）。 */
       readonly backend: string;
-      /** 切换舞台模式（欢迎页主角态或会话阅读环境态）。 */
-      setMode(mode: 'hero' | 'ambient'): void;
-      /** 切换会话运行态驱动粒子与彩蛋反馈。 */
-      setRunState(state: string): void;
-      /** 切换深浅视觉模式并即时重建图层。 */
-      setTheme(theme: 'dark' | 'light'): void;
-      /** 切换当前动态背景主题。 */
-      setBackground(theme: BackgroundTheme): void;
-      /** 立即重绘当前帧。 */
-      redraw(): void;
-      /** 触发指定归一化坐标处的交互爆发彩蛋。 */
-      impact(nx: number, ny: number): void;
+      /** 读取指定帧号之后的呈现与更新耗时，最多保留 120 帧。 */
+      metrics(since?: number): StageMetrics;
     };
     /** 欢迎页流光 π 雕塑模块。 */
     OmpPiSculpture: {

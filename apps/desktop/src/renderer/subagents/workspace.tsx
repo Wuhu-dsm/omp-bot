@@ -13,13 +13,15 @@ import { PlanSummary } from '../plan';
 import { ReviewSummary, useReviewPanel } from '../review';
 import { ReviewAccess } from '../review/open';
 import { RightDrawerContent } from '../right-drawer/content';
-import { activeRightDrawerTab, previewTabKey, type RightDrawerTab } from '../right-drawer/model';
+import { useDrawerFocus } from '../right-drawer/focus';
+import { activeRightDrawerTab, previewTabKey, RIGHT_DRAWER_MAIN_MIN_WIDTH, type RightDrawerTab } from '../right-drawer/model';
 import { RightDrawerShell } from '../right-drawer/shell';
 import { selectChatRightDrawer, useRightDrawerStore } from '../right-drawer/store';
 import type { QuickAddKind } from '../right-drawer/tab-bar';
 import { useWorkbench } from '../store';
 import { TerminalOverviewSection, useTerminalStore } from '../terminal';
 import { GoalOverviewSection } from '../workflow/goal-overview';
+import { goalTab } from '../workflow/goals';
 import { ScheduleOverviewSection } from '../workflow/schedule-overview';
 import { AgentCommands } from './commands';
 import { SubagentContext } from './context';
@@ -82,6 +84,7 @@ export function SubagentWorkspace({ chat, children }: {
   const drawerState = useRightDrawerStore(state => selectChatRightDrawer(state, chat.id));
   const preferredWidth = useRightDrawerStore(state => state.width);
   const activeTab = activeRightDrawerTab(drawerState);
+  const reviewOpener = useDrawerFocus(root, chat.id, activeTab);
   const drawerOpen = Boolean(activeTab);
   const expanded = drawerState.expanded;
   const covered = Boolean(drawerOpen && (narrow || expanded));
@@ -97,8 +100,14 @@ export function SubagentWorkspace({ chat, children }: {
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    setNarrow(isNarrowWorkspace(element.clientWidth));
-    const observer = new ResizeObserver(([entry]) => setNarrow(isNarrowWorkspace(entry.contentRect.width)));
+    element.style.setProperty('--split-main-min', `${RIGHT_DRAWER_MAIN_MIN_WIDTH}px`);
+    // 左锚取整个工作区的宽度，开抽屉时主列变窄也不用重测。
+    const measure = (width: number) => {
+      element.style.setProperty('--workspace-inline-size', `${width}px`);
+      setNarrow(isNarrowWorkspace(width));
+    };
+    measure(element.clientWidth);
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -139,7 +148,10 @@ export function SubagentWorkspace({ chat, children }: {
   });
   const review = useReviewPanel(chat, {
     open: activeTab?.kind === 'review',
-    onOpen: () => openWorkspaceEntry('review'),
+    onOpen: source => {
+      reviewOpener.current = source;
+      openWorkspaceEntry('review');
+    },
     onClose: closeDrawer,
     onExpand: value => useRightDrawerStore.getState().setExpanded(chat.id, value),
     workspace: client.workspace,
@@ -222,8 +234,7 @@ export function SubagentWorkspace({ chat, children }: {
   }, [openTab]);
 
   const openGoalTab = useCallback((item: GoalHistoryItem) => {
-    const shortTitle = item.objective.replace(/\s+/g, ' ').trim().slice(0, 14) || '目标全貌';
-    openTab({ id: `goal:${item.id}`, kind: 'goal', goalId: item.id, title: `目标 · ${shortTitle}` });
+    openTab(goalTab(item));
   }, [openTab]);
 
   const stopping = useCallback((agent: AgentView) => agent.status === 'stopping' ||

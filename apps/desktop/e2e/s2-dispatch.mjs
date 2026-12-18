@@ -261,6 +261,8 @@ async function rejected(ctx) {
     !run.steps().some(step => ['start', 'tool', 'message'].includes(step.kind)) &&
     !ctx.requests.some(row => row.top.includes('invalid') && !row.tools.includes('task')),
   '启动前失败生成虚假历史、执行工具或回退去请求其他代理');
+  const layout = await groupLayout(latest(ctx.page));
+  check(layout.length === 1 && layout[0] === `batch:${denied.batchId}`, '拒派记录未归入原批次');
   await batch(ctx.page).waitFor();
   await ctx.shot('dispatch-before-start-failed');
   ctx.passed('启动前拒绝不虚构开始或历史、不发子模型请求');

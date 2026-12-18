@@ -25,13 +25,13 @@ for await (const chunk of Bun.file(candidate).stream()) digest.update(chunk);
 const report = { candidate: { ...manifest, outfile: basename(candidate), sha256: digest.digest("hex") },
   bun: Bun.version, platform, passed: false,
   sdkSelection: {
-    jsEval: "19.6.1 context-manager.ts 先启动独立进程，仅 spawnProcess 同步抛错退至线程。分别直接发首帧，不以回退成功冒充进程成功。",
-    tab: "read 的 PDF 页图条件可达；只验收编译态启动和关闭，不启动用户浏览器。",
+    jsEval: "分别直接向独立进程和线程发送首帧，不以回退成功冒充进程成功。",
+    tab: "read 的 PDF 页图条件可达；源码和单文件均验证首帧关闭，不启动用户浏览器。",
     tiny: "本地标题/判断模型按配置选中时可达；只验收编译态首帧，不加载推理模型。",
     tts: "现有 Shell say 的本地模型按设置、角色或已缓存模型可达；只验收编译态首帧，不合成、不播放。",
     judgmentCache: "daemon 判断模块可启动缓存迁移；用隔离 SQLite 验证真实迁移。",
     excluded: "Mnemopi 由桌面会话设置覆写 memory.backend=off；统计、STT、更新仅属当前未开放的 CLI/TUI 能力。",
-    policy: "Computer 与 task 的内部派发不注册正式会话工具。子代理正例仅由编译探针隔离会话调度。",
+    policy: "内部入口可派发不等于会话有权调用。子代理正例使用隔离会话，正式权限另验。",
   } };
 const temp = assertScratch(await mkdtemp(join(tempBase, "omp-entries-")), "omp-entries-");
 const originalCwd = process.cwd();
@@ -53,6 +53,14 @@ try {
   }
   Object.assign(env, { TEMP: temp, TMP: temp, TMPDIR: temp, OMP_S15_BUN: bun, PATH: isolatedPath(),
     PI_NATIVES_DIR: await stageNatives(temp), PI_NO_PTY: "1", PI_NO_TITLE: "1", PI_NOTIFICATIONS: "off", NO_COLOR: "1" });
+
+  const source = Bun.spawn([bun, "--no-env-file", join(import.meta.dir, "entries-probe.mjs"), "source-tab"],
+    { cwd: temp, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(12000) });
+  const [tab, error, code] = await Promise.all([source.stdout.text(), source.stderr.text(), source.exited]);
+  assert.equal(code, 0, `源码 Tab 首帧失败：${error.slice(-1000)}`);
+  report.sourceTab = JSON.parse(tab);
+  assert.equal(report.sourceTab.sdk, lockedOmpVersion);
+  assert.equal(report.sourceTab.received, "closed");
 
   const probe = join(temp, `omp-entries-probe${exeSuffix}`);
   // Windows 的 Bun 编译临时文件落在当前目录，和探针使用同一个隔离盘。

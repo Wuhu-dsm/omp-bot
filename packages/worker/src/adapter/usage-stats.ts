@@ -2,6 +2,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import { getDashboardStats, getTimeRangeConfig, syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
+import { sumConversationTokens } from "@oh-my-pi/omp-stats/client/data/view-models";
 import { closeDb, currentDb, getDailyActivity, initDb } from "@oh-my-pi/omp-stats/db";
 import { computeWrappedReport } from "@oh-my-pi/omp-stats/wrapped";
 import { getAgentDir, getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
@@ -174,11 +175,7 @@ async function readOverview(range: UsageStatsRange): Promise<UsageOverviewSnapsh
   const dashboard = await getDashboardStats(safeRange);
   const windowConfig = getTimeRangeConfig(safeRange);
   const { overall } = dashboard;
-  const totalTokens =
-    overall.totalInputTokens +
-    overall.totalOutputTokens +
-    overall.totalCacheReadTokens +
-    overall.totalCacheWriteTokens;
+  const totalTokens = sumConversationTokens(overall);
 
   const sinceMs = Date.now() - HEATMAP_LOOKBACK_DAYS * 86_400_000;
   const baseDaily = await getDailyActivity();
@@ -213,11 +210,7 @@ async function readOverview(range: UsageStatsRange): Promise<UsageOverviewSnapsh
 
   const byModel: UsageModelRow[] = dashboard.byModel
     .map(item => {
-      const tokens =
-        item.totalInputTokens +
-        item.totalOutputTokens +
-        item.totalCacheReadTokens +
-        item.totalCacheWriteTokens;
+      const tokens = sumConversationTokens(item);
       return {
         model: item.model,
         provider: item.provider,
@@ -236,11 +229,7 @@ async function readOverview(range: UsageStatsRange): Promise<UsageOverviewSnapsh
 
   const byProject: UsageProjectRow[] = dashboard.byFolder
     .map(item => {
-      const tokens =
-        item.totalInputTokens +
-        item.totalOutputTokens +
-        item.totalCacheReadTokens +
-        item.totalCacheWriteTokens;
+      const tokens = sumConversationTokens(item);
       return {
         name: formatFolderName(item.folder),
         folder: item.folder,
@@ -275,13 +264,7 @@ async function readOverview(range: UsageStatsRange): Promise<UsageOverviewSnapsh
       avgTokensPerSecond: overall.avgTokensPerSecond,
       avgTtftMs: overall.avgTtft,
     },
-    series: dashboard.timeSeries.map(point => ({
-      timestamp: point.timestamp,
-      requests: point.requests,
-      errors: point.errors,
-      tokens: point.tokens,
-      cost: point.cost,
-    })),
+    series: dashboard.timeSeries,
     daily,
     byModel,
     byProject,

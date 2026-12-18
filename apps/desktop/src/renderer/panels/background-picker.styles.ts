@@ -1,4 +1,4 @@
-/** 动态背景 2×2 实时像素预览卡片选择器的 Tailwind CSS v4 样式常量。 */
+/** 动态背景双列单选卡与同源定帧缩略图。 */
 import { cn } from '../lib/cn';
 
 /** 2×2 动态背景预览网格容器。 */
@@ -26,8 +26,11 @@ export const BG_PICKER_CARD_CLASS = cn(
 /** 16:9 像素画布预览区域。 */
 export const BG_PICKER_THUMB_CLASS = 'bg-picker-thumb relative block aspect-video overflow-hidden border-b border-hairline bg-canvas';
 
-/** 实时高清预览画布。 */
-export const BG_PICKER_CANVAS_CLASS = 'bg-picker-canvas block w-full h-full object-cover';
+/** 像素画缩略图不使用双线性插值。 */
+export const BG_PICKER_IMAGE_CLASS = cn(
+  'block w-full h-full object-cover',
+  '[[data-bg-option=kingdom]_&]:[image-rendering:pixelated] [[data-bg-option=gameboy]_&]:[image-rendering:pixelated]',
+);
 
 /** 预览图右上角主题徽标（深暗默认，浅色主题自适应高对比度底色）。 */
 export const BG_PICKER_BADGE_CLASS = cn(

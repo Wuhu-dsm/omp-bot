@@ -5,7 +5,7 @@ import { cn } from '../lib/cn';
 const STREAM_DEMAND_SCROLLBAR = cn(
   '[&_:is(.stream-scroll,.mixed-list.is-full,.stream-thought,.tool-output)]:[scrollbar-width:auto]',
   '[&_:is(.stream-scroll,.mixed-list.is-full,.stream-thought,.tool-output)]:[scrollbar-color:auto]',
-  '[&_.stream-scroll::-webkit-scrollbar]:w-[10px] [&_.stream-scroll::-webkit-scrollbar]:h-[10px]',
+  '[&_.stream-scroll::-webkit-scrollbar]:w-[var(--stream-gutter)] [&_.stream-scroll::-webkit-scrollbar]:h-[var(--stream-gutter)]',
   '[&_:is(.mixed-list.is-full,.stream-thought,.tool-output)::-webkit-scrollbar]:w-[8px]',
   '[&_:is(.mixed-list.is-full,.stream-thought,.tool-output)::-webkit-scrollbar]:h-[8px]',
   '[&_:is(.stream-scroll,.mixed-list.is-full,.stream-thought,.tool-output)::-webkit-scrollbar-track]:bg-transparent',
@@ -168,15 +168,19 @@ export const STREAM_STAGE = cn(
 );
 
 /** 对话主滚动容器。 */
-export const STREAM_SCROLL =
-  'stream-scroll flex-1 min-w-0 h-full overflow-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]';
+export const STREAM_SCROLL = cn(
+  'stream-scroll flex-1 min-w-0 h-full overflow-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]',
+  '[--stream-gutter:10px] [--stream-pad:36px] [@container_workspace_(max-width:640px)]:[--stream-pad:20px]',
+);
 
 /** 虚拟列表内容列。 */
-export const STREAM_VIRTUAL =
-  'stream-column desktop-stream-virtual relative box-content max-w-[840px] mx-auto py-0 px-[36px] [overflow-wrap:anywhere] [@container_(max-width:640px)]:px-[20px]';
+export const STREAM_VIRTUAL = cn(
+  'stream-column desktop-stream-virtual relative box-content max-w-[var(--cp-width)] py-0 px-[var(--stream-pad)] [overflow-wrap:anywhere]',
+  'ml-[min(max(0px,calc(var(--reading-start)_-_var(--stream-pad)_-_var(--stream-gutter))),max(0px,calc(100%_+_2_*_var(--stream-gutter)_-_var(--split-main-min))),var(--reading-gap-cap,100%))]',
+);
 
 /** 虚拟列表单项定位容器。 */
-export const STREAM_ITEM = 'desktop-stream-item absolute inset-x-[36px] [@container_(max-width:640px)]:inset-x-[20px]';
+export const STREAM_ITEM = 'desktop-stream-item absolute inset-x-[var(--stream-pad)]';
 
 /** 空态或冷读加载占位。 */
 export const STREAM_EMPTY = 'desktop-stream-empty my-[44px] mx-[20px] text-center text-ink-muted';
@@ -287,7 +291,7 @@ export const USER_MESSAGE_WRAP = cn(
   'user-message group/user relative w-fit min-w-[52px] max-w-[80%] mt-0 mr-0 mb-[8px] ml-auto pb-[24px]',
   'data-[inserted]:mt-[12px] data-[inserted]:mb-0',
   'data-[editing]:w-full data-[editing]:max-w-none data-[editing]:pb-0 data-[editing]:[scroll-margin-block:12px]',
-  '[@container_(max-width:640px)]:max-w-[92%] [@container_(max-width:640px)]:mb-[4px]',
+  '[@container_(max-width:640px)]:max-w-[92%] [@container_workspace_(max-width:640px)]:mb-[4px]',
 );
 
 /** 插话送达胶囊回执（与气泡正文分离）。 */
@@ -309,7 +313,7 @@ export const USER_BUBBLE = cn(
   'border border-border-control rounded-[21px] bg-[var(--stream-bubble)] [box-shadow:var(--stream-shadow)]',
   'whitespace-pre-wrap text-[15px] leading-[1.58]',
   'motion-safe:transition-[margin-bottom] motion-safe:duration-[200ms] motion-safe:ease-out',
-  '[@container_(max-width:640px)]:py-[11px] [@container_(max-width:640px)]:px-[14px]',
+  '[@container_workspace_(max-width:640px)]:py-[11px] [@container_(max-width:640px)]:px-[14px]',
   '[--user-bubble-max-height:calc(6.5*1.58em+24px)]',
   '[--user-bubble-fade-rgb:241_243_247] dark:[--user-bubble-fade-rgb:22_24_33] light:[--user-bubble-fade-rgb:241_243_247]',
   '[.desktop-chat_&]:dark:bg-[rgb(26_28_38/78%)] [.desktop-chat_&]:dark:border-border-control [.desktop-chat_&]:dark:backdrop-blur-[12px]',

@@ -44,6 +44,9 @@ async function run(action) {
   });
   try {
     assert.equal(await win.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false);
+    // 概览为浮层，先用正式开关收起，避免遮住右上方消息的悬停与编辑按钮。
+    const overview = win.page.locator('[data-overview-toggle][aria-pressed=true]');
+    if (await overview.isVisible()) await overview.click();
     const result = await action(win);
     await win.close();
     return result;

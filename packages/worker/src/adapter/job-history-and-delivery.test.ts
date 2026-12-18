@@ -8,6 +8,60 @@ import { agentSnapshot, JobHistory, jobCalls } from "./job-history.ts";
 import { scopePassiveJobDelivery } from "./passive-job-delivery.ts";
 
 describe("JobHistory 作业证据账本与跨轮归属", () => {
+  it("已结束前台作业只在提升时记账，回收后同名代次不继承旧归属", async () => {
+    const manager = new AsyncJobManager({ backgroundLifecycle: "externalHost" });
+    const sessionManager = SessionManager.inMemory(process.cwd());
+    const session = { sessionManager, asyncJobManager: manager, inspectAsyncJob: () => undefined } as unknown as AgentSession;
+    const history = new JobHistory(session);
+    const settledTurns: (string | undefined)[] = [];
+    history.setOnJobSettled(turn => settledTurns.push(turn));
+    const outcomes = () => sessionManager.getBranchView()
+      .flatMap(entry => entry.type === "custom" && entry.customType === DESKTOP_JOB ? [entry.data as RecordedJobOutcome] : []);
+
+    try {
+      const id = "reused-foreground-slot";
+      history.begin(true);
+      history.bindTurnId("old-turn");
+      sessionManager.appendMessage({ role: "user", content: "前台执行", timestamp: 100 });
+      const register = () => {
+        const job = manager.getJob(manager.register("bash", "前台命令", async () => "完成", { id, foreground: true }))!;
+        history.register(job);
+        return job;
+      };
+      const foregroundOnly = register();
+      history.associate(foregroundOnly, "old-tool");
+      await foregroundOnly.promise;
+      manager.releaseForegroundJob(id);
+      expect(outcomes()).toEqual([]);
+
+      history.begin(true);
+      history.bindTurnId("promoted-turn");
+      const anchorId = sessionManager.appendMessage({ role: "user", content: "会提升的命令", timestamp: 200 });
+      const promoted = register();
+      expect(promoted.id).toBe(foregroundOnly.id);
+      expect(promoted.generation).not.toBe(foregroundOnly.generation);
+      history.associate(promoted, "new-tool");
+      await promoted.promise;
+      expect(outcomes()).toEqual([]);
+
+      history.begin(true);
+      history.bindTurnId("following-turn");
+      sessionManager.appendMessage({ role: "user", content: "下一轮", timestamp: 300 });
+      expect(manager.backgroundJob(id)).toBe(true);
+      expect(manager.backgroundJob(id)).toBe(true);
+      await history.close();
+
+      expect(outcomes().map(row => [row.generation, row.anchorId, row.toolCallId, row.status])).toEqual([
+        [promoted.generation, anchorId, "new-tool", "unknown"],
+        [promoted.generation, anchorId, "new-tool", "completed"],
+      ]);
+      expect(settledTurns).toEqual(["promoted-turn"]);
+    } finally {
+      await history.close();
+      await manager.dispose();
+    }
+  });
+
   it("追踪本轮/前轮归属、父子作业调用身份继承、结算快照、晚到终态回调与子代理只读化", async () => {
     const manager = new AsyncJobManager({ backgroundLifecycle: "externalHost" });
     const sessionManager = SessionManager.inMemory(process.cwd());
@@ -56,6 +110,13 @@ describe("JobHistory 作业证据账本与跨轮归属", () => {
       history.bindTurnId("turn-2");
       expect(history.owns(parentJob)).toBe(false);
       expect(history.owns(childJob)).toBe(false);
+      const lateId = manager.register("bash", "换轮后才出现的子进程", async () => "完成", {
+        parentJob: { id: parentId, generation: parentJob.generation },
+      });
+      const lateJob = manager.getJob(lateId)!;
+      history.register(lateJob, parentJob);
+      expect(history.owns(lateJob)).toBe(false);
+      await lateJob.promise;
 
       // 第 1 轮父作业在第 2 轮期间晚到结束：仍触发原 turnId 回调并写入终态证据
       parentHold.resolve("ok");
@@ -75,6 +136,8 @@ describe("JobHistory 作业证据账本与跨轮归属", () => {
       const branch = sessionManager.getBranchView();
       const jobEntries = branch.filter(e => e.type === "custom" && e.customType === DESKTOP_JOB) as Array<{ data: RecordedJobOutcome }>;
       expect(jobEntries.some(e => e.data.jobId === parentId && e.data.status === "completed" && e.data.exitCode === 0)).toBe(true);
+      expect(jobEntries.filter(e => e.data.jobId === lateId && e.data.status === "completed").map(e => e.data))
+        .toEqual([expect.objectContaining({ anchorId: anchor1, generation: lateJob.generation, toolCallId: "call-bash-1" })]);
       expect(branch.some(e => e.type === "custom" && e.customType === DESKTOP_SUBAGENT)).toBe(true);
       expect(branch.some(e => e.type === "custom" && e.customType === DESKTOP_TURN_DIFF)).toBe(true);
     } finally {

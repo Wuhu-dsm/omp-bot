@@ -14,14 +14,19 @@ export function attachmentPage(left: number, width: number, contentWidth: number
   };
 }
 
-/** 超出任一门槛先折叠；达到原生行数设置再主动提供处理选项。 */
+/** 超出任一门槛先折叠；仅在达到原生正行数阈值时自动打开处理菜单。 */
 export function pastePresentation(text: string, threshold = 100): 'text' | 'fold' | 'offer' {
+  const opensMenu = threshold > 0;
+  const long = text.length > 1000;
   let lines = 1;
   for (let i = 0; i < text.length; i++) {
     const unit = text.charCodeAt(i);
     if (unit === 10 || (unit === 13 && text.charCodeAt(i + 1) !== 10)) lines++;
-    if (lines >= threshold && (lines > 10 || text.length > 1000)) return 'offer';
+    if (lines > 10 || long) {
+      if (!opensMenu) return 'fold';
+      if (lines >= threshold) return 'offer';
+    }
   }
-  return lines > 10 || text.length > 1000 ? 'fold' : 'text';
+  return lines > 10 || long ? 'fold' : 'text';
 }
 

@@ -5,7 +5,7 @@ import type { ComposerAsset } from '../shared/input';
 import type {
   AdvisorCard, AdvisorSummary, AnswerRow, GoalModeSnapshot, MagicKeyword, MessageEndPayload, ModelOptions, ModelSummary, PauseModeSnapshot,
   PlanModeSnapshot, PreciseModeSnapshot, ScheduledPromptItem, SessionInitParams, SessionJobsSummary,
-  SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult, SessionPromptParams,
+  SessionPlanReviewResolveParams, SessionPlanReviewResolveResult, SessionPlanSaveResult, SessionPromptParams, SessionScheduleCancelParams,
   SubagentEvent, SubagentOrigin, ToolEventPayload, ToolSnapshot, TurnDiffSummary, TurnSettlement, UiResponseBody,
   UserEntryTarget,
 } from '@omp-bot/protocol';
@@ -201,7 +201,7 @@ export interface Chat extends Project {
   /** 从停驻卡定位到对话流工具调用的高亮目标。 */
   locatedCall?: { /** 目标调用标识。 */ id: string; /** 若为嵌套子调用，记录父调用标识。 */ parentId?: string; /** 触发序号。 */ seq: number };
   /** 待发队列。 */ queue: Pending[];
-  /** 已提交宿主、尚无同轮用户消息事件的插话数。 */ pendingSteers?: number;
+  /** 由当前轮的窗口在途插话票据投影，仅用于停驻区展示。 */ pendingSteers?: number;
   /** 需手动恢复。 */ paused: boolean;
   /** 写保护。 */ blocked?: 'offline' | 'unknown';
   /** 独立草稿。 */ draft: Draft;
@@ -214,7 +214,6 @@ export interface Chat extends Project {
   /** 单调递增的计划抽屉打开信号（收到新提案或主动打开时自增）。 */ planDrawerSeq?: number;
   /** M3-S4 精准模式状态快照。 */ precise?: PreciseModeSnapshot;
   /** M3-S4 目标自治模式状态快照。 */ goal?: GoalModeSnapshot;
-  /** 单调递增的目标全貌弹窗打开信号（执行 /goal show 时自增）。 */ goalDetailSeq?: number;
   /** M3-S4 全局暂停闸门状态快照（与队列 paused 独立）。 */ agentPause?: PauseModeSnapshot;
   /** M3-S4 待触发跨休眠定时提示列表。 */ schedules?: ScheduledPromptItem[];
 }
@@ -250,7 +249,7 @@ export interface Workbench {
   /** 当前工作区启用的原生词形及色谱。 */ magicKeywords: readonly MagicKeyword[];
   /** 收起侧栏。 */ collapsed: boolean;
   /** 右侧概览面板是否显示。 */ overviewOpen: boolean;
-  /** 弹窗状态。 */ modal?: 'search' | Setting;
+  /** 当前窗口的临时模态，不写入偏好。 */ modal?: 'search' | 'explore' | Setting;
   /** 只读预览。 */ preview?: Preview;
   /** 从侧栏添加项目，或为当前草稿改选本机目录。 */ pickDirectory(mode: 'new' | 'retarget'): Promise<void>;
   /** 切换指定项目在侧栏的置顶状态。 */ togglePinProject(cwd: string): Promise<void>;
@@ -260,7 +259,7 @@ export interface Workbench {
   /** 打开指定目标的草稿；省略目标时沿用最近项目。 */ newChat(target?: Project): void;
   /** 在输入器中主动改选当前草稿的目标。 */ choose(project: Project): void;
   /** 进入冷历史、已开会话或欢迎页。 */ open(id?: string): void;
-  /** 设置覆盖层。 */ show(modal?: 'search' | Setting): void;
+  /** 打开或关闭当前窗口的模态。 */ show(modal?: Workbench['modal']): void;
   /** 侧栏显示控制。 */ collapse(value: boolean): void;
   /** 切换右侧概览面板显隐。 */ toggleOverview(): void;
   /** 显式设置右侧概览面板显隐。 */ setOverviewOpen(open: boolean): void;
@@ -306,9 +305,9 @@ export interface Workbench {
   /** 恢复当前暂停目标。 */ goalResume(): Promise<void>;
   /** 放弃当前目标或退出引导访谈。 */ goalDrop(): Promise<void>;
   /** 动态调整或清除当前目标词元预算上限（null 表示不限）。 */ goalBudget(tokenBudget: number | null): Promise<void>;
-  /** 打开右侧概览并展开当前目标全貌弹窗（供 /goal show 调用）。 */ goalShow(): void;
+  /** 在右侧抽屉激活当前目标，只有历史时显示最新一条。 */ goalShow(): void;
   /** 切换当前会话全局暂停闸门。 */ pauseToggle(paused?: boolean): Promise<void>;
   /** 添加跨休眠定时提示。 */ scheduleAdd(when: string, text: string): Promise<void>;
-  /** 取消单条或全部定时提示。 */ scheduleCancel(id?: number, all?: boolean): Promise<void>;
+  /** 取消单条或全部定时提示。 */ scheduleCancel(params: SessionScheduleCancelParams): Promise<void>;
   /** 立即派发指定定时提示。 */ scheduleRunNow(id: number): Promise<void>;
 }

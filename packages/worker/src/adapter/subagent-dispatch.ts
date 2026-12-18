@@ -5,8 +5,6 @@ import { subagentHosts, type SubagentHostPolicy } from "@oh-my-pi/pi-coding-agen
 import { refreshAgentDiscovery } from "@oh-my-pi/pi-coding-agent/task";
 import { StructuredSubagentError, type StructuredSubagentRequest } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
 import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { cfgTaskMaxRecursionDepth } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { canSpawnAtDepth } from "@oh-my-pi/pi-coding-agent/task/types";
 import { type BuiltinToolName } from "@oh-my-pi/pi-coding-agent/tools/builtin-names";
 import { cfgLaunchEnabled, cfgToolsApprovalMode } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { EventBus, emitSubagentFrame } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
@@ -61,11 +59,7 @@ export class DesktopSubagentPolicy implements SubagentHostPolicy {
     if (request.isolation?.requested || request.customTools?.length) {
       throw new Error("桌面委派不允许隔离工作树或由 Eval 创建的工具");
     }
-    const childDepth = (session.taskDepth ?? 0) + 1;
-    const maySpawn = canSpawnAtDepth(cfgTaskMaxRecursionDepth.get(session.settings), childDepth);
-    return {
-      ...agent, ...narrowSubagentRole(agent, active, this.admitted, session.getSessionSpawns() ?? "", maySpawn),
-    };
+    return { ...agent, ...narrowSubagentRole(agent, active, this.admitted, session.getSessionSpawns() ?? "") };
   }
 
   /** 将受限构造固定到本项目，禁止任何外部工具或 UI 自动确认。 */

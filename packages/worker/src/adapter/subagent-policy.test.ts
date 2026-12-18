@@ -12,15 +12,17 @@ it("角色只能使用父级实际拥有的桌面准入工具，且不能扩大�
   const active = ["read", "bash", "task", "wait", "malicious"];
   const allowed = admittedBuiltinTools(false, true);
   const request = { tools: ["read", "write", "exec", "malicious"], spawns: ["scout", "other"] };
-  expect(narrowSubagentRole(request, active, allowed, "scout,worker", true)).toEqual({
-    tools: ["read", "bash", "task"], spawns: ["scout"],
+  expect(narrowSubagentRole(request, active, allowed, "scout,worker")).toEqual({
+    tools: ["read", "bash"], spawns: ["scout"],
   });
-  expect(narrowSubagentRole(request, active, allowed, "scout,worker", false)).toEqual({
+  expect(narrowSubagentRole(request, active, allowed, "another-agent")).toEqual({
     tools: ["read", "bash"], spawns: undefined,
   });
-  expect(narrowSubagentRole({ tools: ["task", "read"] }, active, allowed, "*", true)).toEqual({
+  expect(narrowSubagentRole(request, active, admittedBuiltinTools(false), "*").spawns).toBeUndefined();
+  expect(narrowSubagentRole(request, ["read", "bash"], allowed, "*").spawns).toBeUndefined();
+  expect(narrowSubagentRole({ tools: ["task", "read"] }, active, allowed, "*")).toEqual({
     tools: ["read"], spawns: undefined,
   });
-  expect(narrowSubagentRole({ tools: [] }, active, allowed, "*", true).tools).toEqual([]);
-  expect(narrowSubagentRole({}, active, allowed, "*", true).tools).toEqual(["read", "bash", "wait"]);
+  expect(narrowSubagentRole({ tools: [] }, active, allowed, "*").tools).toEqual([]);
+  expect(narrowSubagentRole({}, active, allowed, "*").tools).toEqual(["read", "bash", "wait"]);
 });

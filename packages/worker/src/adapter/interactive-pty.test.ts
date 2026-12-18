@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { interactivePtyRunners } from "@oh-my-pi/pi-coding-agent/tools/bash-interactive";
+import { Process } from "@oh-my-pi/pi-natives";
 import type { EventBody } from "@omp-bot/protocol";
 import { InteractivePtyHost } from "./interactive-pty.ts";
 
@@ -26,6 +27,8 @@ describe("InteractivePtyHost", () => {
     const cwd = await mkdtemp(join(tmpdir(), "omp-pty-rw-"));
     const rootSession = {} as AgentSession;
     const events: EventBody[] = [];
+    let sent = false;
+    let output = "";
     const host = new InteractivePtyHost(rootSession, (event) => {
       events.push(event);
       if (event.type === "terminal_opened" && event.terminalOpened) {
@@ -33,8 +36,12 @@ describe("InteractivePtyHost", () => {
         expect(host.activeCount).toBe(1);
         expect(host.resize(id, 120, 36)).toBe(true);
       }
-      if (event.type === "terminal_data" && event.terminalData?.chunk.includes("READY_FOR_INPUT")) {
-        host.write(event.terminalData.terminalId, "hello-pty\n");
+      if (event.type === "terminal_data" && event.terminalData) {
+        output += event.terminalData.chunk;
+        if (!sent && Bun.stripANSI(output).includes("READY_FOR_INPUT")) {
+          sent = true;
+          expect(host.write(event.terminalData.terminalId, "hello-pty\r")).toBe(true);
+        }
       }
     });
 
@@ -43,10 +50,19 @@ describe("InteractivePtyHost", () => {
       const result = await runner({
         toolCallId: "call-pty-1",
         command: "interactive read test",
-        application: "/bin/sh",
-        args: ["-c", "printf 'READY_FOR_INPUT\\n'; IFS= read -r line; printf 'ECHO:%s\\n' \"$line\""],
+        application: process.execPath,
+        args: ["--no-env-file", "-e", `
+          import { once } from "node:events";
+          import { createInterface } from "node:readline";
+          const input = createInterface({ input: process.stdin });
+          console.log("READY_FOR_INPUT");
+          const [line] = await once(input, "line");
+          input.close();
+          console.log("ECHO:" + line);
+        `],
         cwd,
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+        timeoutMs: 4_000,
+        env: {},
         sanitizeOutput: (text) => text.replace(/hello-pty/g, "[REDACTED]"),
       });
 
@@ -54,6 +70,8 @@ describe("InteractivePtyHost", () => {
       expect(result.timedOut).toBe(false);
       expect(result.exitCode).toBe(0);
       expect(result.output).toContain("ECHO:[REDACTED]");
+      expect(Bun.stripANSI(output)).toContain("ECHO:[REDACTED]");
+      expect(output).not.toContain("hello-pty");
       expect(host.activeCount).toBe(0);
 
       const opened = events.find((e) => e.type === "terminal_opened");
@@ -70,14 +88,24 @@ describe("InteractivePtyHost", () => {
   it("单停命令仅返回 cancelled=true 并彻底清理进程树", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "omp-pty-kill-"));
     const rootSession = {} as AgentSession;
-    let spawnedPid = 0;
+    let spawned: Process | null | undefined;
+    let descendant: Process | null | undefined;
     let terminalId = "";
+    let output = "";
+    let killSent = false;
+    const turn = new AbortController();
     const host = new InteractivePtyHost(rootSession, (event) => {
       if (event.type === "terminal_opened" && event.terminalOpened) {
         terminalId = event.terminalOpened.terminalId;
       }
-      if (event.type === "terminal_data" && event.terminalData?.chunk.includes("SLEEPING")) {
-        expect(host.kill(terminalId)).toBe(true);
+      if (event.type === "terminal_data" && event.terminalData) {
+        output += event.terminalData.chunk;
+        const childPid = /SLEEPING:(\d+)\r?\n/.exec(Bun.stripANSI(output))?.[1];
+        if (!killSent && childPid) {
+          killSent = true;
+          descendant = Process.fromPid(Number(childPid));
+          expect(host.kill(terminalId)).toBe(true);
+        }
       }
     });
 
@@ -85,23 +113,33 @@ describe("InteractivePtyHost", () => {
       const runner = interactivePtyRunners.get(rootSession)!;
       const result = await runner({
         toolCallId: "call-pty-kill",
-        command: "sleep 30",
-        application: "/bin/sh",
-        args: ["-c", "echo SLEEPING; exec sleep 30"],
+        command: "interactive wait test",
+        application: process.execPath,
+        args: ["--no-env-file", "-e", `
+          // 真实后代保持存活直到被回收；自身时限仅用于验收异常时避免残留。
+          const child = Bun.spawn([process.execPath, "--no-env-file", "-e", "await Bun.sleep(10000)"], {
+            stdin: "ignore", stdout: "ignore", stderr: "ignore",
+          });
+          console.log("SLEEPING:" + child.pid);
+          await child.exited;
+        `],
         cwd,
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
-        onStart: (pid) => { spawnedPid = pid; },
+        signal: turn.signal,
+        timeoutMs: 4_000,
+        env: {},
+        onStart: (pid) => { spawned = Process.fromPid(pid); },
       });
 
       expect(result.cancelled).toBe(true);
+      expect(result.timedOut).toBe(false);
+      expect(turn.signal.aborted).toBe(false);
       expect(host.activeCount).toBe(0);
-      expect(spawnedPid).toBeGreaterThan(0);
-      // 等待极短内核回收窗口后确认进程已彻底消失
-      await Bun.sleep(100);
-      expect(() => process.kill(spawnedPid, 0)).toThrow();
+      expect(await spawned?.waitForExit({ timeoutMs: 1_000 })).toBe(true);
+      expect(await descendant?.waitForExit({ timeoutMs: 1_000 })).toBe(true);
     } finally {
       host.dispose();
-      await rm(cwd, { recursive: true, force: true });
+      descendant?.killTree();
+      await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 15_000);
 });

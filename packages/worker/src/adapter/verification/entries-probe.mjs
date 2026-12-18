@@ -8,6 +8,11 @@ if (dispatched) {
     console.error(`内部 Worker 失败：${error instanceof Error ? error.stack : String(error)}`);
     process.exit(1);
   });
+} else if (process.argv[2] === "source-tab") {
+  // 与正式父进程和编译探针一致：SDK 已装载，启动线程后不等 online 就投首帧。
+  const { VERSION } = await import("@oh-my-pi/pi-coding-agent");
+  const { tabCase } = await import("./entries-protocols.mjs");
+  console.log(JSON.stringify({ sdk: VERSION, ...await tabCase() }));
 } else if (process.argv[2] === "watchdog") {
   const { startParentWatchdog } = await import("@oh-my-pi/pi-coding-agent/subprocess/parent-watchdog");
   startParentWatchdog(Number(process.argv[3]));

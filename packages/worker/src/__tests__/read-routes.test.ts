@@ -23,6 +23,8 @@ describe('Read 来源身份', () => {
         .toMatchObject({ source, target, result: 'resource' });
     }
     expect(readRequest('ssh://person:password@host:2222', sanitize)).toEqual({ source: 'ssh', target: 'ssh://host:2222' });
+    expect(readRequest('SSH://person:password@[2001:db8::1]:2222/docs/示例.txt:raw:4-6?token=private', sanitize))
+      .toEqual({ source: 'ssh', target: 'SSH://[2001:db8::1]:2222/docs/示例.txt', selector: 'raw:4-6' });
     expect(readRequest('skill://plugin:name/docs.md:3-7', sanitize))
       .toEqual({ source: 'skill', target: 'skill://plugin:name/docs.md', selector: '3-7' });
     expect(readRequest('attachment://abc:3-7', sanitize)).toEqual({ source: 'attachment', target: 'attachment://abc:3-7' });
@@ -34,6 +36,8 @@ describe('Read 来源身份', () => {
       .toMatchObject({ source: 'resource', target: 'custom:opaque:2', result: 'resource' });
     expect(readRequest('extension://service/view:5', sanitize))
       .toEqual({ source: 'resource', target: 'extension://service/view:5' });
+    expect(readRequest('git://show/feature/demo:docs/readme.md:7-9?credential=private', sanitize))
+      .toEqual({ source: 'git', target: 'git://show/feature/demo:docs/readme.md', selector: '7-9' });
   });
 
   it('核对带盘符、带冒号、文件 URI 和后缀补全，不把字面名称剥成选择器', () => {
@@ -124,6 +128,8 @@ describe('Read 返回证据', () => {
     expect(result('History?q=SELECT+title+FROM+urls', physical('/work/History')))
       .toEqual({ source: 'database', result: 'query', target: '/work/History' });
     expect(result('data?q=select%20(.someField)', physical('/work/data')).result).toBe('filter');
+    expect(result('data?q=.left+.right?', physical('/work/data')))
+      .toEqual({ source: 'file', result: 'filter', target: '/work/data' });
     expect(result('data?q=password.txt', { ...physical('/work/data?q=password.txt'), ...shown, fileSize: 9 }))
       .toMatchObject({ source: 'file', result: 'text', target: '/work/data' });
     expect(result('doc.pdf', { ...physical('/work/doc.pdf'), fileSize: 80 }).result).toBe('unknown');

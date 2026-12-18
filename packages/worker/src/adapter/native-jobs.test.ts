@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { LineJournal, runJobOutputs } from "@oh-my-pi/pi-coding-agent/async/job-output";
+import { shellJobController } from "@oh-my-pi/pi-coding-agent/exec/shell-job-controller";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { asyncJobTree, cancelOwnedAsyncJob, inspectAsyncJob } from "@oh-my-pi/pi-coding-agent/session/async-job-views";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { jobCalls } from "./job-history.ts";
 import { openDesktopSession } from "./session-bootstrap.ts";
-import { bindNativeJobs } from "./native-jobs.ts";
+import { bindNativeJobs, terminateNativeJobTree } from "./native-jobs.ts";
 import { cancelSessionJob, inspectSessionJob, listSessionJobs, readJobsSummary } from "./session-diagnostics.ts";
 
 interface Outbound {
@@ -260,6 +261,33 @@ it("原生作业的提升、树归属、移交、选择性取消与有界输出�
     journal.end();
     await manager.dispose();
     for (const ref of agents) registry.unregister(ref.id, ref);
+  }
+});
+
+it("已取消 Shell 还在收尾时，原生 terminate 返回不代表桌面可以关闭", async () => {
+  const manager = new AsyncJobManager({ backgroundLifecycle: "externalHost" });
+  const ownerId = "draining-shell";
+  const processExited = Promise.withResolvers<string>();
+  const session = {
+    getAgentId: () => ownerId,
+    asyncJobManager: manager,
+    getAsyncJobTree: options => asyncJobTree(manager, ownerId, options),
+  } satisfies Pick<AgentSession, "getAgentId" | "asyncJobManager" | "getAsyncJobTree"> as unknown as AgentSession;
+  const id = manager.register("bash", "尚未退出的子进程", () => processExited.promise, { ownerId, origin: "shellChild" });
+  const job = manager.getJob(id)!;
+  try {
+    expect(manager.cancel(id, { ownerId })).toBe(true);
+    let finished = false;
+    const closing = terminateNativeJobTree(session).then(() => { finished = true; });
+    await shellJobController(manager).terminate({ ownerId });
+    expect(job.endTime).toBeUndefined();
+    expect(finished).toBe(false);
+    processExited.resolve("");
+    await closing;
+    expect(job.endTime).toBeNumber();
+  } finally {
+    processExited.resolve("");
+    await manager.dispose();
   }
 });
 

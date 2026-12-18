@@ -174,7 +174,7 @@ export function RightDrawerShell({
       onCloseDrawer={onCloseDrawer}
     />
 
-    <div className={RD_CONTENT_CLASS} role="tabpanel" aria-label={activeTab?.title ?? '右侧抽屉内容'}>
+    <div className={RD_CONTENT_CLASS} role="tabpanel" tabIndex={-1} aria-label={activeTab?.title ?? '右侧抽屉内容'}>
       {children}
     </div>
   </aside>;

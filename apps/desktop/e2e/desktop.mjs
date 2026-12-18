@@ -34,8 +34,10 @@ export async function desktopEnvironment(root, kimiOAuthHost) {
 export const privateScreenText = /\/Users\/|[a-z]:[\\/]Users[\\/]|Bearer\s+\S+|api[_-]?key\s*[:=]/i;
 
 /** 测试进程与正式用户配置隔离，记录本次创建的 PID 以检验退出。 */
-export async function openWindow(root, workspace, output, pick = false, { switches = [], media, initialSize, kimiOAuthHost } = {}) {
+export async function openWindow(root, workspace, output, pick = false, { switches = [], media, initialSize, kimiOAuthHost, runtimeDaemon } = {}) {
   const env = await desktopEnvironment(root, kimiOAuthHost);
+  // S2 由场景持有私有守护根，不能把它当成系统临时目录下的普通验收根。
+  if (runtimeDaemon) env.OMP_DAEMON_DIR = assertScratch(runtimeDaemon, 'omp-daemon-smoke-', env.XDG_RUNTIME_DIR);
   // Playwright 通过 CDP 驱动隐藏页面。仅显式的原生选目录验收需要前台窗口。
   env.OMP_BOT_E2E_HIDDEN = pick ? '0' : '1';
   if (!process.argv.includes('--live')) env.PI_EDIT_VARIANT = 'sloppy';

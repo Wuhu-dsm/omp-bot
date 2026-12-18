@@ -19,11 +19,12 @@ const token = () => randomBytes(8).toString('hex');
 const scratch = [token(), token()];
 const scratchTitles = ['独立工作区记录甲', '独立工作区记录乙'];
 const sourceTitle = '来源分支归档';
-const [early, choice, later, excluded, onlyFork] = Array.from({ length: 5 }, token);
+const [early, choice, nextChoice, later, excluded, onlyFork] = Array.from({ length: 6 }, token);
 const file = 'record.txt';
 const tabs = page => page.evaluate(() => window.ompDesktop.host.listTabs());
 const last = '.stream-turn[data-latest]';
 const ask = { tool: 'ask', args: { html: `<form><fieldset><legend>确认分支颜色</legend><label><input type="radio" name="color" value="${choice}">海蓝</label><label><input type="radio" name="color" value="gray">银灰</label></fieldset></form>` } };
+const askAgain = { tool: 'ask', args: { html: `<form><fieldset><legend>确认分支字号</legend><label><input type="radio" name="size" value="${nextChoice}">小号</label><label><input type="radio" name="size" value="large">大号</label></fieldset></form>` } };
 let stub;
 let folders;
 let source;
@@ -53,6 +54,7 @@ function checkPrefix(includeAnswer) {
   const history = JSON.stringify(messages);
   assert.ok(history.includes(early), '没有继承更早的助手消息');
   assert.ok(messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes(choice)), '缺少实际表单结果');
+  assert.ok(messages.some(m => m.role === 'tool' && JSON.stringify(m.content).includes(nextChoice)), '分支没有继承到选中的第二次问答');
   assert.equal(history.includes(later), includeAnswer, '问答分支与整轮分支的截止位置应不同');
   assert.ok(!history.includes(excluded), '后续来源消息泄漏到分支');
 }
@@ -87,26 +89,40 @@ async function first({ page, shot, events, app }) {
   await settled(page, early);
   await page.getByText(sourceTitle, { exact: true }).and(page.locator('.m2-crumb-title')).waitFor();
   const resume = Promise.withResolvers();
+  const finish = Promise.withResolvers();
   // 不同输入长度和缓存率，区分最后一次请求、整轮相加和会话加权。
   stub.queue.push(
     { ...ask, usage: { prompt_tokens: 20000, prompt_tokens_details: { cached_tokens: 5000 }, completion_tokens: 9, total_tokens: 20009 } },
-    { waitFor: resume.promise, parts: [later], usage: { prompt_tokens: 30000, prompt_tokens_details: { cached_tokens: 22500 }, completion_tokens: 9, total_tokens: 30009 } },
+    { ...askAgain, waitFor: resume.promise, parts: ['继续确认排版。'],
+      usage: { prompt_tokens: 10000, prompt_tokens_details: { cached_tokens: 2500 }, completion_tokens: 9, total_tokens: 10009 } },
+    { waitFor: finish.promise, parts: [later], usage: { prompt_tokens: 30000, prompt_tokens_details: { cached_tokens: 22500 }, completion_tokens: 9, total_tokens: 30009 } },
   );
   await send(page, '请提问后给出结论');
   await page.locator('.qa-card [data-pick]').first().click();
-  const title = page.locator(`${last} .mixed-group > .mixed-title`);
-  const question = page.locator(`${last} [data-tool=ask][data-state=done]`);
+  const group = page.locator(`${last} .mixed-group[data-group]`).first();
+  const title = group.locator(':scope > button.mixed-title');
+  const question = group.locator('[data-tool=ask][data-state=done]');
   try {
     await page.locator('.qa-commit').click();
     await page.locator(`${last} .stream-answers dd`).getByText('海蓝').waitFor();
-    await question.waitFor();
-    assert.ok(await title.isVisible(), '回执断组后单条提问上方仍须有标题');
+    await title.waitFor();
     assert.equal(await title.locator('span').innerText(), '发起了 1 次提问');
+    // 回执已让提问成为旧组，模型仍在等待夹具继续回复。
+    await title.and(page.locator('[aria-expanded=false]')).waitFor();
+    await question.waitFor({ state: 'detached' });
+    await title.press('Enter');
+    await question.waitFor();
     assert.equal(await title.getAttribute('aria-expanded'), 'true');
     await title.press('Space');
     await question.waitFor({ state: 'detached' });
+    assert.equal(await title.getAttribute('aria-expanded'), 'false');
     await page.locator(`${last} .stream-answers dd`).getByText('海蓝').waitFor();
   } finally { resume.resolve(); }
+  try {
+    await page.locator('.qa-card').getByText('小号', { exact: true }).click();
+    await page.locator('.qa-commit').click();
+    await page.locator(`${last} .stream-answers dd`).getByText('小号', { exact: true }).waitFor();
+  } finally { finish.resolve(); }
   await settled(page, later);
   const history = page.locator(`${last} .stream-duration`);
   await history.click();
@@ -121,11 +137,11 @@ async function first({ page, shot, events, app }) {
   context = await meter(page);
   assert.ok(context.includes(`${windowTokens.toLocaleString('zh-CN')} / 64,000`),
     `窗口与结算不一致：${context}，${JSON.stringify(settlement.context)}`);
-  assert.ok(windowTokens < 50000, '窗口占用不能叠加两次模型计费');
+  assert.ok(windowTokens < 50000, '窗口占用不能叠加整轮模型计费');
   assert.deepEqual(settlement.context.lastCache, { read: 22500, total: 30000 });
-  assert.deepEqual(settlement.context.sessionCache, { read: 27500, total: 50042 });
+  assert.deepEqual(settlement.context.sessionCache, { read: 30000, total: 60042 });
   assert.match(context, /上轮缓存命中\s*75%/);
-  assert.match(context, /会话缓存命中\s*55%/);
+  assert.match(context, /会话缓存命中\s*50%/);
   assert.equal(Object.values(settlement.context.categories).reduce((a, b) => a + b, 0), windowTokens);
   await page.locator('#chatInput').fill('尚未发送'.repeat(120));
   assert.equal(await meter(page), context);
@@ -160,9 +176,11 @@ async function second({ page, shot }) {
   await group.getByText(scratchTitles[0], { exact: true }).click();
   await page.locator(`${last} .stream-duration`).click();
   await page.locator(`${last} [data-tool=write] .tool-changes`).click();
-  await page.locator('.pv-panel').getByText(scratch[0], { exact: false }).first().waitFor();
+  const preview = page.locator('#rightDrawer [data-stream-preview-pane]');
+  await preview.getByText(scratch[0], { exact: false }).first().waitFor();
   await shot('original-snapshot');
-  await page.locator('.pv-close').click();
+  await page.locator('#rightDrawer [data-right-tab-kind=preview][aria-selected=true] [data-right-tab-close]').click();
+  await preview.waitFor({ state: 'detached' });
   assert.deepEqual(await tabs(page), []);
   stub.queue.push({ tool: 'read', args: { path: file } }, { parts: ['原目录续读完成'] });
   await send(page, '继续读取相对路径');
@@ -174,8 +192,12 @@ async function second({ page, shot }) {
   assert.equal(await page.locator(`${last} .stream-head time`).innerText(), duration);
   const history = page.locator(`${last} .stream-duration`);
   await history.click();
-  await page.locator(`${last} .mixed-title[aria-expanded=true]`).filter({ hasText: '发起了 1 次提问' }).waitFor();
-  await page.locator(`${last} [data-tool=ask]`).waitFor();
+  const titles = page.locator(`${last} .mixed-title[aria-expanded=true]`).filter({ hasText: '发起了 1 次提问' });
+  const asked = page.locator(`${last} [data-tool=ask]`);
+  await titles.nth(1).waitFor();
+  await asked.nth(1).waitFor();
+  assert.equal(await titles.count(), 2);
+  assert.equal(await asked.count(), 2);
   await history.click();
   assert.equal(await meter(page), context);
   assert.equal((await tabs(page)).length, 1);
@@ -198,7 +220,10 @@ async function second({ page, shot }) {
   assert.equal(await readFile(source, 'utf8'), original);
   await shot('full-branch');
   await page.locator('.stream-parent').click();
-  await selected.getByLabel('从问答处分支').click();
+  await selected.locator('.stream-footer').getByRole('button', { name: '从问答处分支' }).press('Enter');
+  const choices = page.getByRole('menu', { name: '从问答处分支' });
+  await choices.getByRole('menuitem', { name: '第 1 次问答 · 确认分支颜色', exact: true }).waitFor();
+  await choices.getByRole('menuitem', { name: '第 2 次问答 · 确认分支字号', exact: true }).click();
   await page.locator('.stream-parent').waitFor();
   const row = page.locator('[data-session-row]').filter({ has: page.getByText(sourceTitle, { exact: true }) });
   await row.hover();
@@ -219,7 +244,7 @@ async function second({ page, shot }) {
   assert.equal(new Set([answerBranch, fullBranch, source]).size, 3);
   assert.equal(await readFile(source, 'utf8'), closed);
   const copy = await readFile(answerBranch, 'utf8');
-  assert.ok(copy.includes(choice) && ![excluded, onlyFork, later].some(value => copy.includes(value)));
+  assert.ok(copy.includes(choice) && copy.includes(nextChoice) && ![excluded, onlyFork, later].some(value => copy.includes(value)));
   await shot('answer-branch');
   console.log('工具快照不随磁盘变化、耗时与用量、两种分支请求和来源隐藏通过');
 }
@@ -231,6 +256,7 @@ async function third(win) {
   await page.locator('.search-row mark').first().waitFor();
   await page.locator('.search-input').press('Enter');
   await page.locator('.stream-answers dd').filter({ hasText: '海蓝' }).waitFor();
+  await page.locator('.stream-answers dd').getByText('小号', { exact: true }).waitFor();
   assert.ok(!(await page.locator('.stream-stage').innerText()).includes(later));
   assert.deepEqual(await tabs(page), []);
   stub.queue.push({ parts: ['```cpp\nint main() { return 42; }\n```\n\n```emacs-lisp\n(defun answer () 42)\n```\n\n高亮完成'] });

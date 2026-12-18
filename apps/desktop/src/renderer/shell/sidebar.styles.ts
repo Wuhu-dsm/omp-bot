@@ -4,13 +4,10 @@ import { cn } from '../lib/cn';
 /** 左侧栏容器基础样式。 */
 export const SIDEBAR_BASE_CLASS = cn(
   'sidebar m2-sidebar h-full min-h-0 min-w-0 flex flex-col z-[15]',
-  'bg-[color-mix(in_srgb,var(--surface-chrome)_92%,transparent)] backdrop-blur-[14px] border-r border-hairline',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_46%,transparent)] [html[data-bg]_&]:backdrop-blur-[7px] [html[data-bg]_&]:backdrop-saturate-[126%]',
-  '[html[data-bg][data-theme="light"]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_54%,transparent)]',
-  '[html[data-bg][data-theme="dark"]_&]:[&_:is(.m2-sec-label,.m2-proj-head,.m2-session-title,.m2-session-time,.m2-sidebar-footer_button)]:[text-shadow:0_1px_4px_rgb(4_4_10/82%)]',
-  '[html[data-bg][data-theme="light"]_&]:[&_:is(.m2-sec-label,.m2-proj-head,.m2-session-title,.m2-session-time,.m2-sidebar-footer_button)]:[text-shadow:0_0_3px_rgb(255_255_255/92%),0_1px_6px_rgb(255_255_255/85%)]',
+  'bg-[var(--land-panel,var(--surface-chrome))] [background-image:var(--land-grain,none)] [backdrop-filter:var(--land-filter,none)]',
+  'border-r border-r-[color:var(--land-rule,var(--border-hairline))]',
   'max-[850px]:absolute max-[850px]:top-0 max-[850px]:bottom-0 max-[850px]:left-0',
-  'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12] max-[850px]:bg-chrome max-[850px]:shadow-ui-popover',
+  'max-[850px]:w-[min(282px,84vw)] max-[850px]:z-[12] max-[850px]:bg-[var(--land-float,var(--surface-chrome))] max-[850px]:shadow-ui-popover',
 );
 
 /** 侧栏收起态。 */
@@ -99,10 +96,20 @@ export const SESSION_ROW_BASE_CLASS = cn(
   'm2-session-row group/row relative flex items-center h-[34px] my-px mx-0 pr-2 pl-[18px] rounded-sm',
   'text-ink-secondary text-[length:var(--text-base)] font-normal cursor-pointer [transition:background_0.12s,color_0.12s]',
   'hover:bg-hover hover:text-ink',
+  'focus-visible:outline-2 focus-visible:outline-[var(--land-focus,var(--prism-violet))] focus-visible:-outline-offset-2',
   '[--session-shimmer-base:var(--ink-secondary)] [--session-shimmer-peak:color-mix(in_srgb,var(--ink-faint)_75%,#fff)]',
   'dark:[--session-shimmer-peak:#fff]',
   '[&:is(.active,:hover,.is-hovered,[data-unread])]:[--session-shimmer-base:var(--ink-primary)]',
   'dark:[&:is(.active,:hover,.is-hovered,[data-unread])]:[--session-shimmer-base:color-mix(in_srgb,var(--ink-primary)_76%,var(--ink-secondary))]',
+);
+
+/** 激活会话以材质嵌片与独立短刻线区分，不复用状态灯的含义。 */
+export const SESSION_ROW_ACTIVE_CLASS = cn(
+  'active bg-[var(--land-picked,var(--surface-selected))] text-ink font-medium',
+  '[&.active:is(:hover,.is-hovered)]:bg-[var(--land-picked-hover,var(--surface-selected))]',
+  'shadow-[inset_0_0_0_1px_var(--land-rule,var(--border-control))]',
+  "before:content-[''] before:absolute before:pointer-events-none before:inset-y-[8px] before:left-px before:w-[2px]",
+  'before:[background-image:var(--land-index)] forced-colors:outline forced-colors:-outline-offset-1',
 );
 
 /** 运行中会话状态灯的呼吸动画与高对比度回退。 */

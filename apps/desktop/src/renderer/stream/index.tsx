@@ -21,8 +21,6 @@ import {
   STREAM_VIRTUAL,
 } from './stream.styles';
 
-export { FilePreview } from './file-preview';
-
 interface ReadingState {
   /** 最后阅读的像素位置。 */ offset: number;
   /** 位于底部时重新进入会话继续跟随。 */ follow: boolean;

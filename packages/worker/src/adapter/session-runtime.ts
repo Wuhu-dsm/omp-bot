@@ -180,6 +180,8 @@ export class SessionRuntime {
       }
     } finally {
       await Promise.all([this.leases.releaseSessionServiceLeases(), this.history.close()]);
+      // 首个定时项可能正在异步建档。AgentSession.dispose 会先 seal，使尚未提交的建档失效。
+      await session.sessionManager.flush();
     }
   }
 }

@@ -1,10 +1,11 @@
 import * as crypto from "node:crypto";
+import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
 import { applyOptions, capabilityNotice, modelSummary, resolveOptions } from "./model-options.ts";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { cloneLiveBranch, DesktopRecording } from "./desktop-history.ts";
 import { DesktopStream } from "./desktop-stream.ts";
 import { LocalShell } from "./local-shell.ts";
-import { planDelivery } from "./input-delivery.ts";
+import { planDelivery, steerDelivery } from "./input-delivery.ts";
 import { prepareInput } from "./input-media.ts";
 import type { ReadContextPreview } from "./context-preview.ts";
 import { VERSION as OMP_VERSION, type AgentSession, type ExtensionUIContext } from "@oh-my-pi/pi-coding-agent";
@@ -39,7 +40,7 @@ import { listProjectServices, readProjectServiceLogs, stopProjectService } from 
 import { bindUsageFallbackConfirmer } from "./usage-fallback.ts";
 import { reloadSessionAdvisors } from "./session-advisor-settings.ts";
 import { hasAdvisorWork } from "./advisor-activity.ts";
-
+import { promptWithoutScheduleScope, type SchedulePrompt, workflowPromptDispatch } from "./schedule-prompt.ts";
 /** 返回当前绑定的 @oh-my-pi/pi-coding-agent 版本号。 */
 export function getOmpVersion(): string { return OMP_VERSION; }
 export { probeNativeRuntime };
@@ -117,18 +118,8 @@ export class OmpSdkAdapter implements SdkSessionController {
       this.hosts = await attachSessionWorkflowHosts({
         session, modelRegistry, events: this.events!, emit: this.emit,
         rebindTools: () => toolPolicy.bind(session, ui, false),
-        dispatchTurn: async (message, opts) => {
-          const ready = opts?.attachments?.length ? Promise.withResolvers<void>() : undefined;
-          void this.runPrompt({
-            message, startedAt: opts?.startedAt ?? Date.now(), permission: toolPolicy.mode,
-            streamingBehavior: opts?.streamingBehavior, attachments: opts?.attachments, imagePositions: opts?.imagePositions,
-          }, opts?.synthetic === true, ready?.resolve).then(ready ? () => ready.resolve() : undefined, error => {
-            ready?.resolve();
-            this.emit({ type: "notice", message: localizeSdkError(redactSdkText(error instanceof Error ? error.message : String(error), session)) });
-            if (!this.primary) this.emit({ type: "agent_end" });
-          });
-          return ready?.promise;
-        },
+        ...workflowPromptDispatch(session, () => toolPolicy.mode, this.runPrompt.bind(this),
+          this.emit, this.config.onUiRequest.bind(this.config), () => !this.primary),
       });
     }
     return migratedUsers ? { ...this.getState(), migratedUsers } : this.getState();
@@ -140,12 +131,12 @@ export class OmpSdkAdapter implements SdkSessionController {
     this.config.onEvent(event);
     if (event.type === "tool_end") this.hosts?.plan.onToolEnded(event.toolName ?? "", event.isError === true);
   };
-
   /** 应用真实模型和工具设置，再让 SDK 决定直接运行或队列投递。 */
   public prompt(params: SessionPromptParams): Promise<boolean> { return this.runPrompt(params, false); }
-
-  private async runPrompt(params: SessionPromptParams, synthetic: boolean, attachmentsPrepared?: () => void): Promise<boolean> {
-    if (!synthetic) this.hosts?.workflow.orchestrator.onUserPromptSubmitted();
+  private async runPrompt(params: SessionPromptParams, synthetic: boolean, attachmentsPrepared?: () => void, schedule?: SchedulePrompt): Promise<boolean> {
+    schedule?.check();
+    if (schedule && (this.stopping || this.shell.active || this.primary && (!this.events?.active || this.edit))) throw new AgentBusyError();
+    if (!synthetic && !schedule) this.hosts?.workflow.orchestrator.onUserPromptSubmitted();
     const { editTarget } = params;
     if (this.writeProtected) throw new EditResultUnknown();
     if (this.edit && !this.edit.committed) throw new Error("正在改发，请稍后发送");
@@ -158,6 +149,8 @@ export class OmpSdkAdapter implements SdkSessionController {
     }
     // 普通新轮可以等待上一轮落盘；改发只能立即独占空闲会话。
     const generation = this.generation;
+    const steer = this.config.requireS2 && !synthetic && !schedule && editTarget === undefined && params.streamingBehavior === "steer"
+      ? steerDelivery(() => this.events?.steerTarget(params.steerTurnId), () => generation === this.generation && !this.stopping) : undefined;
     while (this.primary && !this.events?.active) await this.primary;
     if (this.writeProtected) throw new EditResultUnknown();
     if (generation !== this.generation) return false;
@@ -181,10 +174,8 @@ export class OmpSdkAdapter implements SdkSessionController {
       if (!queued) {
         const model = await models.resolve(session, modelRegistry, provider, modelId);
         if (generation !== this.generation) return false;
-        const selection: ModelOptions = {
-          thinkingLevel: wantsModel ? thinkingLevel : thinkingLevel ?? this.requested.thinkingLevel,
-          modelSpeed: wantsModel ? modelSpeed : modelSpeed ?? this.requested.modelSpeed,
-        };
+        const selection: ModelOptions = { thinkingLevel: wantsModel ? thinkingLevel : thinkingLevel ?? this.requested.thinkingLevel,
+          modelSpeed: wantsModel ? modelSpeed : modelSpeed ?? this.requested.modelSpeed };
         const next = resolveOptions(model, selection, modelRegistry.modelsDbPath);
         selection.thinkingLevel = next.level;
         selection.modelSpeed = next.modelSpeed;
@@ -198,11 +189,12 @@ export class OmpSdkAdapter implements SdkSessionController {
         if (generation !== this.generation) return false;
       }
       await toolPolicy.bind(session, ui, !queued);
+      steer?.check();
       if (generation !== this.generation) return false;
       const prepared = params.attachments?.length || params.imagePositions !== undefined ? await prepareInput(session, params) : undefined;
       attachmentsPrepared?.(); // 至此内核不再读取窗口的媒体快照，模型答复可继续异步执行。
-      if (generation !== this.generation) return false;
-      if (queued && prepared && !this.events?.active) throw new Error("本轮已结束，请重新发送附件");
+      if (!steer && generation !== this.generation) return false;
+      if (!steer && queued && prepared && !this.events?.active) throw new Error("本轮已结束，请重新发送附件");
       if (edit) {
         const recheck = () => {
           if (generation !== this.generation) throw new Error("改发已停止");
@@ -219,17 +211,17 @@ export class OmpSdkAdapter implements SdkSessionController {
         await this.events!.ready();
         if (generation !== this.generation) return false;
         if (params.startedAt !== undefined) {
-          const model = session.model!;
-          this.events!.recording = new DesktopRecording(session, params.startedAt, permission, {
-            provider: model.provider, id: model.id, ...this.requested,
-          }, turnId);
+          const { provider, id } = session.model!;
+          this.events!.recording = new DesktopRecording(session, params.startedAt, permission, { provider, id, ...this.requested }, turnId);
         }
       }
       const previous = queued ? undefined : session.getLastAssistantMessage();
       const input = edit?.promptInput() ?? prepared;
       const ticket = this.events?.recording?.submit(input?.receipts, queued);
-      const forwarded = await session.prompt(input?.message ?? params.message, {
+      const text = input?.message ?? params.message;
+      const options = {
         onPromptQueued: ticket?.queued,
+        onPromptAdmitted: schedule ? () => this.hosts?.workflow.orchestrator.onUserPromptSubmitted() : undefined,
         streamingBehavior,
         throwOnDrop: true,
         // 文本输入不会隐式触发本地扩展命令或改变工作台授权。
@@ -237,7 +229,11 @@ export class OmpSdkAdapter implements SdkSessionController {
         expandPromptTemplates: edit ? false : undefined,
         ...(synthetic ? { synthetic: true } : {}),
         ...input?.options,
-      }).catch(error => { ticket?.cancel(); throw error; });
+      };
+      const forwarded = await (schedule ? schedule.prompt(text, options, queued, this.events!)
+        : steer ? steer.prompt(options, native => promptWithoutScheduleScope(session, text, native),
+          error => this.emit({ type: "notice", message: `插话已入队，后续处理出错：${redactSdkText(String(error), session)}` }))
+        : promptWithoutScheduleScope(session, text, options)).catch(error => { ticket?.cancel(); throw error; });
       if (!forwarded && !edit) return true;
       if (queued || generation !== this.generation) return false;
       await this.events?.settled;
@@ -252,10 +248,12 @@ export class OmpSdkAdapter implements SdkSessionController {
       }
       return generation === this.generation;
     } catch (error) {
-      if (generation !== this.generation) return false;
+      if (schedule) { schedule.fail(error); throw error; }
+      if (!steer && generation !== this.generation) return false;
       throw new Error(localizeSdkError(redactSdkText(error instanceof Error ? error.message : String(error), session)));
     } finally {
       if (primary) {
+        let recordedEnd: EventBody | undefined, saveError: string | undefined;
         const recording = this.events?.recording;
         try {
           await edit?.finish();
@@ -266,18 +264,22 @@ export class OmpSdkAdapter implements SdkSessionController {
             const end = await recording.finish(generation !== this.generation, runtime.history, this.events?.diffs);
             if (end) {
               if (this.session === session && end.event.settlement) this.readContext = end.preview;
-              this.emit(end.event);
+              if (schedule) recordedEnd = end.event;
+              else this.emit(end.event);
             }
           }
-          if (this.session === session && !this.stopping) await this.hosts?.onTurnSettled();
+          if (this.session === session && !this.stopping && (!schedule || schedule.deliveredTurn)) await this.hosts?.onTurnSettled();
         } catch (error) {
           if (error instanceof EditResultUnknown) {
             this.writeProtected = true;
             throw error;
           }
-          this.emit({ type: "agent_end" });
-          throw new Error(`无法保存执行记录：${redactSdkText(String(error), session)}`);
+          saveError = `无法保存执行记录：${redactSdkText(String(error), session)}`;
+          if (!schedule) this.emit({ type: "agent_end" });
+          throw new Error(saveError);
         } finally {
+          const end = schedule?.end(recordedEnd, saveError);
+          if (end && this.session === session) this.emit(end);
           if (this.events) this.events.recording = undefined;
           this.edit = undefined;
           this.primary = undefined;
@@ -286,10 +288,10 @@ export class OmpSdkAdapter implements SdkSessionController {
       }
     }
   }
-
   /** 中断 SDK 运行，并取消等待发出或尚待答复的工具。 */
   public async abort(): Promise<boolean> {
     this.hosts?.workflow.orchestrator.onHostAbort();
+    if (this.hosts?.plan.cancelReviewCompaction()) return true;
     if (this.shell.active) return this.shell.stop();
     const session = this.session;
     if (!session || !(this.primary || this.events?.active || session.isStreaming || hasAdvisorWork(session))) return false;
@@ -333,7 +335,7 @@ export class OmpSdkAdapter implements SdkSessionController {
   public pauseSet(params: SessionPauseSetParams): PauseModeSnapshot { return this.requireHosts().workflow.orchestrator.setPause(params); }
   public scheduleList(): ScheduleSnapshot { return this.requireHosts().workflow.orchestrator.listSchedules(); }
   public scheduleAdd(params: SessionScheduleAddParams): Promise<SessionScheduleAddResult> { return this.requireHosts().workflow.orchestrator.addSchedule(params); }
-  public scheduleCancel(params?: SessionScheduleCancelParams): SessionScheduleCancelResult { return this.requireHosts().workflow.orchestrator.cancelSchedule(params); }
+  public scheduleCancel(params: SessionScheduleCancelParams): SessionScheduleCancelResult { return this.requireHosts().workflow.orchestrator.cancelSchedule(params); }
   public scheduleRunNow(params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult> { return this.requireHosts().workflow.orchestrator.runScheduleNow(params); }
   private requireHosts() { if (!this.hosts) throw new Error("当前会话未启用工作流编排"); return this.hosts; }
   public previewContext(query: Record<string, unknown> | undefined): ContextPreviewPage | null { return this.readContext?.(query) ?? null; }
@@ -346,7 +348,7 @@ export class OmpSdkAdapter implements SdkSessionController {
     }
     const model = this.models.current(this.session);
     return {
-      initialized: true, sessionId: this.session.sessionId, sessionInstanceId: this.sessionInstanceId, sessionFile: this.session.sessionFile ?? null,
+      initialized: true, sessionId: this.session.sessionManager.getSessionId(), sessionInstanceId: this.sessionInstanceId, sessionFile: this.session.sessionFile ?? null,
       provider: model?.provider ?? null, modelId: model?.id ?? null, isStreaming: this.shell.active || this.session.isStreaming, eventCount: this.eventCount,
       jobs: readJobsSummary(this.session), services: this.runtime!.services, advisors: this.events?.advisors.snapshot,
       ...(this.hosts ? this.hosts.stateSnapshot() : {}),

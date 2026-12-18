@@ -2,7 +2,7 @@
 import type { SessionNotice } from '../../shared/desktop';
 import type { Chat, Request, Workbench } from '../model';
 
-/** 对话末项可见且未被弹层或分栏预览打断，才视为正在阅读。 */
+/** 对话末项可见且未被探索等弹层或分栏预览打断，才视为正在阅读。 */
 export function isViewing(state: Pick<Workbench, 'active' | 'foreground' | 'reading' | 'modal' | 'preview'>, id: string): boolean {
   return state.foreground && state.active === id && state.reading === id && !state.modal && !state.preview;
 }

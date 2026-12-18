@@ -84,7 +84,9 @@ async function verifyPartial(page, sideContents) {
   if (!await read.isVisible()) await turn.locator('.mixed-title[aria-expanded=false]').click();
   await read.click();
   await page.locator('.pv-panel').getByText(sideContents.trim(), { exact: false }).first().waitFor();
-  await page.locator('.pv-close').click();
+  await page.getByRole('button', { name: '收起右侧抽屉', exact: true }).click();
+  await page.locator('[data-stream-preview-pane]').waitFor({ state: 'detached' });
+  assert.ok(await read.evaluate(el => el === document.activeElement), '改发前缀的读取行应恢复焦点');
   return turn;
 }
 

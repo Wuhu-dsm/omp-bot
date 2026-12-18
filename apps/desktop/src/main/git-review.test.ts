@@ -72,7 +72,8 @@ describe('git-review', () => {
     await writeFile(join(dir, 'keep.ts'), 'one\ntwo\nthree\n');
     await git(dir, 'add', 'keep.ts');
     // 部分暂存（MM）
-    await writeFile(join(dir, 'partial.ts'), 'a\nb-staged\n');
+    // 暂存区的临时行被工作区撤回，不能分别累加两个差异。
+    await writeFile(join(dir, 'partial.ts'), 'a\nb-staged\n暂存临时行\n');
     await git(dir, 'add', 'partial.ts');
     await writeFile(join(dir, 'partial.ts'), 'a\nb-staged\nc-work\n');
     // 已删除
@@ -161,5 +162,22 @@ describe('git-review', () => {
     if (symlinkCreated) {
       await expect(readGitFileDiff(repo, 'escape-link.txt', 'uncommitted')).rejects.toThrow();
     }
+  });
+
+  test('读取明细跟随仓内目录链接，并在读取前拒绝指向仓外的目录链接', async () => {
+    const root = await makeTemp('omp-git-directory-link-');
+    const repo = join(root, 'repo');
+    const inner = join(repo, 'inner');
+    const outer = join(root, 'outer');
+    await mkdir(inner, { recursive: true });
+    await mkdir(outer);
+    await initRepo(repo);
+    await writeFile(join(inner, 'note.txt'), '仓内内容\n');
+    await writeFile(join(outer, 'note.txt'), '独立目录内容\n');
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(inner, join(repo, 'inner-link'), type);
+    await symlink(outer, join(repo, 'outer-link'), type);
+    expect(await readGitFileDiff(repo, 'inner-link/note.txt')).toMatchObject({ text: '仓内内容\n' });
+    await expect(readGitFileDiff(repo, 'outer-link/note.txt')).rejects.toThrow('符号链接越出仓库范围');
   });
 });

@@ -119,7 +119,9 @@ async function child(phase, root) {
     await assert.rejects(request(create('user', 'one-two-three-four-five-six-seven', '超出段数')), /子代理标识/);
     await assert.rejects(request(create('project', 'empty-agent', ' ')), /系统提示词/);
     await assert.rejects(request(create('user', 'old-agent', '改写已有同名标识')), /已有同名/);
-    await request(create('user', globalOnly, '全局独有'));
+    const created = agent(await request(create('user', globalOnly, '全局独有')), globalOnly);
+    assert.equal(created.systemPrompt, '全局独有');
+    assert.equal(created.definition.path, join(agentDir, 'agents', `${globalOnly}.md`));
     await request(create('user', shared, '全局定义'));
     await request(create('project', projectOnly, '项目独有'));
     await request(create('project', shared, '项目定义'));
@@ -141,6 +143,12 @@ async function child(phase, root) {
     await assert.rejects(request(toggle('missing-agent', true)), /未找到/);
     const direct = await request(override(shared, 'model', `${second}:high`));
     assert.equal(agent(direct, shared).resolved, `${second}:high`);
+    const dependsOnRole = await request(override(shared, 'model', '@smol'));
+    assert.equal(agent(dependsOnRole, shared).resolved, second);
+    const rebound = await request(role('smol', 'project', first));
+    assert.equal(binding(rebound, 'smol').project, first);
+    assert.equal(agent(rebound, shared).resolved, first);
+    await request(role('smol', 'project', second));
     const nativePattern = await request(override(shared, 'model', `unmatched-fixture, @smol:high`));
     assert.equal(agent(nativePattern, shared).resolved, `${second}:high`);
     await request(override(shared, 'model', '@smol:high'));

@@ -1,5 +1,6 @@
 /** 多账号全局默认优先策略：复用 OMP 原生 config.yml 的 auth.accountPolicies，不另存配置。 */
 import type { AuthAccountPolicy, AuthAccountSelector, OAuthCredential, StoredAuthCredential } from '@oh-my-pi/pi-ai';
+import { matchesAuthAccountSelector } from '@oh-my-pi/pi-ai/auth/policy';
 import { getOAuthCredentialProvider } from '@oh-my-pi/pi-ai/oauth';
 import { Settings, type AuthStorage } from '@oh-my-pi/pi-coding-agent';
 import { cfgAuthAccountPolicies } from '@oh-my-pi/pi-coding-agent/config/model-settings';
@@ -9,14 +10,6 @@ import { cfgRetryUsageReservePct } from '@oh-my-pi/pi-coding-agent/session/setti
 const PREFERRED_PRIORITY = 10;
 
 type OAuthRow = StoredAuthCredential & { /** 受管 OAuth 凭据。 */ credential: OAuthCredential };
-
-/** 判断一个账号选择器是否与指定 OAuth 凭据匹配（与 SDK matchesAuthAccountSelector 保持一致）。 */
-function matchesSelector(selector: AuthAccountSelector, credential: OAuthCredential): boolean {
-  return (selector.email === undefined || selector.email === credential.email)
-    && (selector.accountId === undefined || selector.accountId === credential.accountId)
-    && (selector.projectId === undefined || selector.projectId === credential.projectId)
-    && (selector.orgId === undefined || selector.orgId === credential.orgId);
-}
 
 /** 构造能唯一命中目标 OAuth 凭据的最小无歧义选择器。 */
 function buildUniqueSelector(target: OAuthCredential, peers: readonly OAuthRow[]): AuthAccountSelector | undefined {
@@ -36,7 +29,7 @@ function buildUniqueSelector(target: OAuthCredential, peers: readonly OAuthRow[]
     if (!selector.accountId && !selector.email && !selector.projectId) continue;
     let count = 0;
     for (const peer of peers) {
-      if (matchesSelector(selector, peer.credential)) count += 1;
+      if (matchesAuthAccountSelector(selector, peer.credential)) count += 1;
     }
     if (count === 1) return selector;
   }
@@ -67,7 +60,7 @@ export function providerPriorityState(authStorage: AuthStorage, settings: Settin
   let bestPriority = 0;
   let tied = false;
   for (const row of oauthRows) {
-    const matched = policies.find(item => matchesSelector(item.account, row.credential));
+    const matched = policies.find(item => matchesAuthAccountSelector(item.account, row.credential));
     const priority = matched?.priority;
     if (typeof priority !== 'number' || !Number.isFinite(priority) || priority <= 0) continue;
     if (priority > bestPriority) {
@@ -147,7 +140,7 @@ export async function setPreferredProviderAccount(
       next.push(policy);
       continue;
     }
-    if (selectedRow && matchesSelector(policy.account, selectedRow.credential)) {
+    if (selectedRow && matchesAuthAccountSelector(policy.account, selectedRow.credential)) {
       next.push({ ...policy, priority: PREFERRED_PRIORITY });
       updatedTarget = true;
       continue;
@@ -216,7 +209,7 @@ export async function cleanupRemovedAccountPolicy(
   let changed = false;
   const next: AuthAccountPolicy[] = [];
   for (const policy of existing) {
-    if (policy.provider === target && matchesSelector(policy.account, removed)) {
+    if (policy.provider === target && matchesAuthAccountSelector(policy.account, removed)) {
       const kept = stripPriority(policy);
       if (kept) next.push(kept);
       if (!kept || policy.priority !== undefined) changed = true;

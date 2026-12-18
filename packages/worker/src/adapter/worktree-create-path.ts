@@ -1,10 +1,10 @@
 /** 在原生 SDK 创建分支之前，确认工作树放置目录不会嵌入现有检出。 */
 import { lstat, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { resolveAvailableWorktreePath } from '@oh-my-pi/pi-coding-agent/worktree/paths';
 import type { VcsGitRepo } from '@oh-my-pi/pi-natives';
 import { git } from '@oh-my-pi/pi-natives/vcs';
-import { getWorktreeDir, getWorktreesDir, hashPath } from '@oh-my-pi/pi-utils';
+import { getWorktreeDir, getWorktreesDir, hashPath, pathIsWithinLexical } from '@oh-my-pi/pi-utils';
 import { readWorktreeGit } from './worktree-create-git.ts';
 
 /** 防止 core.worktree 等配置使 Git 实际操作另一个未授权的目录。 */
@@ -37,11 +37,6 @@ async function absoluteDirectory(path: string): Promise<string> {
   return resolved;
 }
 
-function within(directory: string, target: string): boolean {
-  const diff = relative(directory, target);
-  return diff !== '..' && !diff.startsWith(`..${sep}`) && !isAbsolute(diff);
-}
-
 /** 检查 SDK 实际使用的根目录及候选位置，并返回规范化的受检根目录。 */
 export async function checkWorktreeDestination(repository: VcsGitRepo, branch: string): Promise<string> {
   let root: string;
@@ -51,7 +46,7 @@ export async function checkWorktreeDestination(repository: VcsGitRepo, branch: s
     throw new Error('工作树存放目录不可用，且不能位于现有 Git 工作区内');
   }
   const registered = await repository.worktrees();
-  if (registered.some(worktree => within(worktree.path, root))) throw new Error('工作树存放目录不能位于现有工作树内');
+  if (registered.some(worktree => pathIsWithinLexical(worktree.path, root))) throw new Error('工作树存放目录不能位于现有工作树内');
   // 与锁定 SDK 的 Git 后端使用同一选址规则；lstat 额外拦截 stat 看不到的失效链接。
   const slug = branch.replaceAll(/[^A-Za-z0-9._-]+/g, '-');
   const expected = getWorktreeDir(`${slug}-${hashPath(repository.primaryRoot())}`);

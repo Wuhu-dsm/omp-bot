@@ -155,9 +155,6 @@ export class SessionModels {
       session.providerSessionState.clear();
     }
     if (switched) {
-      if (this.registry && !this.registry.hasConfiguredAuth(model)) {
-        throw new Error(`模型 ${model.provider}/${model.id} 未配置鉴权或凭证已失效，请检查供应商设置后重试`);
-      }
       if (temporary) await session.setModelTemporary(model);
       else await session.setModel(model);
     } else if (this.rebind) session.agent.setModel(model);

@@ -29,6 +29,7 @@
 2. **补丁命中与规模审计**：解析补丁中每个文件分块的增删行数、文件类型与路径合规性（仅允许 TS 源码、`.d.ts`、`package.json` 导出或既有提示边界，禁止 Rust、删除、换名与二进制），严格校验增删合计 `< 600` 行；统计各文件改动量，标记超过阈值的膨胀文件便于持续瘦身。
 3. **`SdkAdapter` 契约与类型门禁**：依次运行 `bun run arch:guard`、`bun run typecheck`、协议/Worker/宿主单测及 Slash 目录一致性校验。
 4. **能力与 Schema 差异检查**：通过 `verify-s15-upgrade-static.mjs` 与隔离的 `verify-s15-upgrade-runtime.mjs` 采集实际静态与运行时事实（含补丁摘要、选择器、`BUILTIN_TOOL_NAMES`、`HIDDEN_TOOL_NAMES`、受限/关闭/白名单/挂载工具目录、核心设置 Schema、魔法关键词与线程阈值），与当前 `allowlist.json` 做逐路径比对并写入报告。未传 `--refresh-allowlist` 时，任意未审核差异均以非零退出码阻断。
+   - 桌面线协议按首次供应商请求时已经挂载的能力验收。`PI_NO_PTY=1` 禁用原生 TUI 终端，不撤销桌面显式注册的执行器；禁用服务的探针中，Bash 相比无宿主时仅多可选布尔参数 `pty` 和对应说明。变更这两项指纹须用两个新会话分别在首请求前挂载和不挂载，对照完整声明，不能复用已缓存声明的会话或跳过哈希检查。
 5. **单文件编译与实机冒烟**（`--verify`）：执行 `bun run verify:s15:upgrade`、`bun run build:worker` 与编译态冒烟，记录总耗时对照 **≤ 30 分钟** SLO。
 
 ## 3. 补丁瘦身设计（`19.6.1` 487 行 → `19.7.1` 实测 311 行）
@@ -41,6 +42,13 @@
 | 瘦身 `src/launch/services.ts` | 87 行 | 将 `SessionServiceLeases` 状态机迁回 `packages/worker/src/adapter/service-leases.ts`；补丁仅暴露 `serviceLeaseHooks` WeakMap 与 3 处单行钩子（`onReconnect`、`open`、`startService`），传出 `subscribe` 回调 | 保持 `snapshot`、`refresh`、断连续租、`stopCapability`、冻结与仅释本会话租约一致，移除 `session-runtime.ts` 中的手写 `declare module` |
 | 瘦身 `src/task/structured-subagent.ts` | 91 行 | 在 `SubagentHostPolicy` 增补可选 `run` / `outcome` 钩子；`task:subagent:outcome` 帧组装与 `try/catch` 结算迁入 `packages/worker/src/adapter/subagent-dispatch.ts`，`structured-subagent.ts` 仅保留薄委托 | 保持 `outcomeId`、`batchKey`、未获许可即中止及 WorkPool 续轮结算一致 |
 | 瘦身 `src/discovery/helpers.ts` | 26 行 | 不重写上游 19 行 `spawns` 解析，仅在 `spawns === undefined && Object.hasOwn(frontmatter, "spawns")` 时收窄为 `[]` 并修剪空项 | 显式空值或无效 `spawns` 仍禁派，缺省 `spawns` 且含 `task` 仍保留原兼容逻辑 |
+
+### 3.1 同版补丁回收与接入实验（19.7.1）
+
+- 原版、项目基线和每张候选在独立安装目录验证。逐项审阅安装来源、导出、类型、选择器、运行时差异和单文件首帧；所有门槛沿用正式升级流程，禁止在项目安装目录手改 SDK。失败候选不带回补丁、锁或指纹。
+- 单文件首帧探针不依赖源码目录；锁定版本从 Worker 清单静态导入。候选路径、实际版本、首帧协议和根目录隔离仍逐项核验。
+- 导出映射只在源码、声明及运行时均由原生通配路径等价提供时移除，生产和验证入口同查。桌面 WorkPool 每项新建，首轮必须保留所属 Eval 调用、批次、取消与唯一结算；不注册桌面宿主时仍可续轮，不能影响别处的共享任务内容。
+- 热调度只在隔离副本验证同一实例能否接入受管投递，不改原生策略。若需变更原生移除、重试语义或扩大权限，撤候选；不以回收额度批准新补丁。批准切换前须保全未确认退回、跨会话唤醒与桌面记录。
 
 ## 4. 验收与回滚标准
 

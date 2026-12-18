@@ -263,6 +263,48 @@ describe("Worker 桥接与鉴权单元验证", () => {
     }
   }, 1200);
 
+  it("拒绝缺失、非法和混合定时取消目标，单项不会清空列表", async () => {
+    let items = [3, 4].map(id => ({ id, text: `任务 ${id}`, dueAt: 10_000, createdAt: 1 }));
+    let cancelCalls = 0;
+    let reply: (body: unknown) => void;
+    const api = new WorkerDispatcher({
+      controller: {
+        ...createMockController(),
+        scheduleCancel(params) {
+          cancelCalls++;
+          const before = items.length;
+          items = params.all ? [] : items.filter(item => item.id !== params.id);
+          return { cancelled: before - items.length, snapshot: { items } };
+        },
+      },
+      sendFrame(kind, body) { if (kind === "result") reply(body); },
+      onShutdown: async () => {},
+    });
+    const cancel = (params?: Record<string, unknown>) => {
+      const { promise, resolve } = Promise.withResolvers<unknown>();
+      reply = resolve;
+      api.handleRequest("cancel", { command: "session.schedule_cancel", params });
+      return promise;
+    };
+
+    for (const params of [
+      undefined, {}, { id: "3" }, { id: 0 }, { id: -3 }, { id: 3.5 },
+      { id: Number.MAX_SAFE_INTEGER + 1 }, { all: false }, { all: 1 },
+      { id: 3, all: true }, { id: 3, all: false }, { id: 3, all: undefined },
+      { all: true, id: null }, { all: true, extra: 1 },
+    ]) {
+      expect(await cancel(params)).toMatchObject({ ok: false, errorCode: "COMMAND_FAILED" });
+    }
+    expect(cancelCalls).toBe(0);
+
+    expect(await cancel({ id: 3 })).toMatchObject({
+      ok: true, data: { cancelled: 1, snapshot: { items: [{ id: 4 }] } },
+    });
+    expect(await cancel({ all: true })).toMatchObject({
+      ok: true, data: { cancelled: 1, snapshot: { items: [] } },
+    });
+  });
+
   it("即刻拒绝排队改发，且未知落盘不按普通失败回执", async () => {
     const previous = Promise.withResolvers<void>();
     const done = Promise.withResolvers<void>();

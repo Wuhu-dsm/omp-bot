@@ -3,9 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { EventBody } from "@omp-bot/protocol";
+import { isolatedSession } from "../__tests__/isolated-session.ts";
 import { OmpSdkAdapter } from "./sdk-adapter.ts";
 import { localizeSdkError, localizeSdkNotice } from "./sdk-messages.ts";
 import { SessionEvents } from "./session-events.ts";
@@ -137,8 +137,8 @@ async function startMultiProviderStub(agentDir: string) {
 }
 
 describe("同一会话切换模型 Worker 集成测试", () => {
-  test("场景 A & C：空闲时同供应商与跨供应商切模（思考↔非思考），不兼容旧思考/速度参数温和回落并在下轮立即生效", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-model-switch-"));
+  const scenario = isolatedSession(import.meta.path);
+  scenario("空闲切模", "同供应商与跨供应商切模（思考↔非思考），不兼容旧思考/速度参数温和回落并在下轮立即生效", async root => {
     const cwd = path.join(root, "ws");
     const agentDir = path.join(root, "agent");
     await fs.mkdir(cwd, { recursive: true });
@@ -193,12 +193,10 @@ describe("同一会话切换模型 Worker 集成测试", () => {
     } finally {
       await adapter.dispose();
       stub.close();
-      await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
-  }, 30_000);
+  });
 
-  test("场景 C：切换到内置目录中未配置 API Key 的模型（openai/gpt-4o）时不得向外透出英文 No API key 错误", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-model-nokey-"));
+  scenario("切模缺凭据", "普通和计划内手动切换都保留原选择，不写错误模型记录，不向模型发送原文", async root => {
     const cwd = path.join(root, "ws");
     const agentDir = path.join(root, "agent");
     await fs.mkdir(cwd, { recursive: true });
@@ -207,33 +205,32 @@ describe("同一会话切换模型 Worker 集成测试", () => {
     const adapter = new OmpSdkAdapter({
       cwd,
       agentDir,
-      requireS15: true,
+      requireS2: true,
       onEvent: () => {},
       onUiRequest: async () => ({ cancelled: true }),
     });
     try {
-      await adapter.initSession({ provider: "providerA", modelId: "alpha-think", ephemeral: false });
-      let caught: Error | undefined;
-      try {
-        await adapter.prompt({
-          provider: "openai",
-          modelId: "gpt-4o",
-          message: "尝试切到无鉴权内置模型",
-          startedAt: Date.now(),
-        });
-      } catch (err) {
-        caught = err as Error;
+      const original = { provider: "providerA", modelId: "alpha-think" };
+      const { sessionFile } = await adapter.initSession({ ...original, localOnly: true, ephemeral: false });
+      await adapter.prompt({ message: "此前已完成的一轮", startedAt: Date.now() });
+      for (const plan of [false, true]) {
+        if (plan) await adapter.planEnter();
+        await expect(adapter.prompt({
+          provider: "openai", modelId: "gpt-4o", message: "尝试切到无鉴权内置模型", startedAt: Date.now(),
+        })).rejects.toThrow("模型 openai/gpt-4o 未配置鉴权或凭证已失效，请检查供应商设置后重试");
+        expect(adapter.getState()).toMatchObject(original);
       }
-      expect(caught).toBeDefined();
-      expect(caught!.message).not.toContain("No API key");
-      expect(caught!.message).toContain("openai/gpt-4o");
-      expect(caught!.message).toContain("未配置鉴权");
+      await adapter.planExit();
+      expect(stub.calls.map(call => call.model)).toEqual(["alpha-think"]);
+      await adapter.dispose();
+      const journal = await Bun.file(sessionFile!).text();
+      expect(journal).not.toContain("openai/gpt-4o");
+      expect(journal).not.toContain("尝试切到无鉴权内置模型");
     } finally {
       await adapter.dispose();
       stub.close();
-      await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
-  }, 30_000);
+  });
 
   test("场景 C：SDK 英文 notice 与英文错误本地化为简体中文且保留模型标识", () => {
     const mapper = new SessionEvents(process.cwd());

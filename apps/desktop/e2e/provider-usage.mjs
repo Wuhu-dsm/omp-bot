@@ -63,7 +63,8 @@ async function exercise({ page, app, shot }) {
   assert.match(await panel.innerText(), /78%/);
   await panel.getByRole('button', { name: '切换为剩余' }).click();
   await panel.getByRole('button', { name: '选择底栏展示项' }).click();
-  const items = choices.getByRole('checkbox');
+  const items = choices.getByRole('checkbox', { name: /^(edge|LiteLLM) 使用量$/i });
+  const today = choices.getByRole('checkbox', { name: '今日 Token 用量' });
   await items.first().waitFor();
   assert.equal(await items.count(), 2);
   await items.first().click();
@@ -79,7 +80,8 @@ async function exercise({ page, app, shot }) {
   assert.equal(await strip.locator('[data-quota]').count(), 0);
   await footer.click({ button: 'right', position: { x: 15, y: 12 } });
   await items.first().waitFor();
-  assert.equal(await choices.locator('[aria-checked=false]').count(), 2);
+  assert.equal(await items.and(choices.locator('[aria-checked=false]')).count(), 2);
+  assert.equal(await today.getAttribute('aria-checked'), 'true');
   await items.first().click();
   await items.last().click();
   await escape();

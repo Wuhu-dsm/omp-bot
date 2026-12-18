@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Process } from "@oh-my-pi/pi-natives";
 
 const workerMain = fileURLToPath(new URL("../main.ts", import.meta.url));
 
@@ -20,29 +21,31 @@ async function readLines(stream: ReadableStream<Uint8Array>, onFrame: (frame: Re
       const line = buf.slice(0, idx).trim();
       buf = buf.slice(idx + 1);
       if (!line) continue;
-      try {
-        onFrame(JSON.parse(line) as Record<string, unknown>);
-      } catch {
-        // 忽略非 JSON 行
-      }
+      onFrame(JSON.parse(line) as Record<string, unknown>);
     }
   }
+}
+
+function startLocalPty(cwd: string) {
+  return Bun.spawn([process.execPath, "--no-env-file", workerMain, "--local-pty"], {
+    cwd,
+    env: { ...process.env, HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd, ZDOTDIR: cwd },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+    signal: AbortSignal.timeout(8_000),
+  });
 }
 
 describe("local-pty-cli", () => {
   it("可启动真实本机 Shell、执行命令并干净退出", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "omp-local-pty-"));
-    const child = Bun.spawn([process.execPath, workerMain, "--local-pty"], {
-      cwd,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
+    const child = startLocalPty(cwd);
 
     let openedPid = 0;
     let output = "";
     let exitedCode: number | undefined;
-    let commandSent = false;
+    let exitSent = false;
 
     try {
       await readLines(child.stdout, (frame) => {
@@ -51,12 +54,13 @@ describe("local-pty-cli", () => {
         } else if (frame.type === "opened") {
           openedPid = Number(frame.pid);
           child.stdin.write(`${JSON.stringify({ op: "resize", cols: 110, rows: 30 })}\n`);
-          if (!commandSent) {
-            commandSent = true;
-            child.stdin.write(`${JSON.stringify({ op: "write", data: "echo LOCAL_PTY_MARKER_OK; exit 0\n" })}\n`);
-          }
+          child.stdin.write(`${JSON.stringify({ op: "write", data: "echo LOCAL_PTY_MARKER_OK\r" })}\n`);
         } else if (frame.type === "data" && typeof frame.chunk === "string") {
           output += frame.chunk;
+          if (!exitSent && Bun.stripANSI(output).split(/\r?\n/).some(line => line.trim() === "LOCAL_PTY_MARKER_OK")) {
+            exitSent = true;
+            child.stdin.write(`${JSON.stringify({ op: "write", data: "exit 0\r" })}\n`);
+          }
         } else if (frame.type === "exit") {
           exitedCode = typeof frame.exitCode === "number" ? frame.exitCode : undefined;
         }
@@ -65,42 +69,43 @@ describe("local-pty-cli", () => {
       const code = await child.exited;
       expect(code).toBe(0);
       expect(openedPid).toBeGreaterThan(0);
-      expect(output).toContain("LOCAL_PTY_MARKER_OK");
+      expect(exitSent).toBe(true);
       expect(exitedCode).toBe(0);
     } finally {
-      try { child.kill(); } catch { /* 已退出 */ }
-      await rm(cwd, { recursive: true, force: true });
+      if (child.exitCode === null) child.kill();
+      await child.exited;
+      await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 15_000);
 
-  it("收到 kill 指令后立即回收底层本机 Shell 进程树", async () => {
+  it.each(["kill", "disconnect"])("%s 后回收底层本机 Shell 进程", async (closeBy) => {
     const cwd = await mkdtemp(join(tmpdir(), "omp-local-pty-kill-"));
-    const child = Bun.spawn([process.execPath, workerMain, "--local-pty"], {
-      cwd,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
+    const child = startLocalPty(cwd);
 
     let openedPid = 0;
+    const owned: Process[] = [];
+
     try {
       await readLines(child.stdout, (frame) => {
         if (frame.type === "ready") {
           child.stdin.write(`${JSON.stringify({ op: "open", cwd, cols: 80, rows: 24 })}\n`);
         } else if (frame.type === "opened") {
           openedPid = Number(frame.pid);
-          child.stdin.write(`${JSON.stringify({ op: "kill" })}\n`);
-          child.stdin.end();
+          owned.push(...(Process.fromPid(child.pid)?.children() ?? []));
+          if (closeBy === "kill") child.stdin.write(`${JSON.stringify({ op: "kill" })}\n`);
+          else child.stdin.end();
         }
       });
 
-      await child.exited;
-      expect(openedPid).toBeGreaterThan(0);
-      await Bun.sleep(100);
-      expect(() => process.kill(openedPid, 0)).toThrow();
+      expect(await child.exited).toBe(0);
+      expect(owned.map(process => process.pid)).toContain(openedPid);
+      expect(await Promise.all(owned.map(process => process.waitForExit({ timeoutMs: 1_000 }))))
+        .toEqual(owned.map(() => true));
     } finally {
-      try { child.kill(); } catch { /* 已退出 */ }
-      await rm(cwd, { recursive: true, force: true });
+      if (child.exitCode === null) child.kill();
+      await child.exited;
+      for (const process of owned) process.killTree();
+      await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 15_000);
 });

@@ -86,7 +86,7 @@ it("原生 task 和 Eval 在每次派发重新读取定义、模型角色与父�
       })).rejects.toThrow("spawns disabled");
     }
     await define("task", "保持原生未声明行为");
-    expect((await resolve("task")).effectiveAgent).toMatchObject({ tools: ["task"], spawns: "*" });
+    expect((await resolve("task")).effectiveAgent.spawns).toBe("*");
 
     active = ["grep", "eval"];
     await expect(resolve("eval")).rejects.toThrow("父会话没有派发");

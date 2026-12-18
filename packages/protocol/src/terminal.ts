@@ -71,9 +71,9 @@ export interface SessionReadServiceLogsParams {
   serviceId: string;
   /** 服务实例代次（防止跨重启误读）。 */
   generation: string;
-  /** 首次读取拉取的最大尾部行数，默认 400。 */
+  /** 本次读取的最大尾部行数，默认 400。 */
   lines?: number;
-  /** 增量游标；传入时仅拉取该游标之后的新增日志。 */
+  /** 上次读取的已写字节位置；非跟随读取始终返回完整尾窗。 */
   cursor?: number;
 }
 
@@ -81,9 +81,9 @@ export interface SessionReadServiceLogsParams {
 export interface SessionReadServiceLogsResult {
   /** 当前查询状态。 */
   status: "ready" | "inactive" | "not_found" | "changed" | "unknown";
-  /** 已脱敏的日志正文（增量或尾部快照，保留 ANSI 色彩）。 */
+  /** 脱敏后的完整日志尾窗，保留 ANSI 色彩；空字符串表示当前无可见输出。 */
   text?: string;
-  /** 下一次增量拉取使用的字节游标。 */
+  /** 守护进程本次读取对应的已写字节位置，不是分片起点。 */
   cursor?: number;
   /** 已脱敏的服务启动命令。 */
   command?: string;

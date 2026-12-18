@@ -1,5 +1,6 @@
 /** 自绘标题栏将窗口生命周期委托给原生桥接。 */
 import { memo, useEffect, useState } from 'react';
+import { Mountain } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Tooltip } from '../components/ui';
 import { cn } from '../lib/cn';
@@ -40,9 +41,9 @@ interface TitlebarProps {
 
 /** 保留独立于窗口控件的标题栏拖动与系统双击区域。 */
 export const Titlebar = memo(function Titlebar({ home, toggle, search, configure }: TitlebarProps) {
-  const native = useWorkbench(s => s.client.window);
   const theme = useWorkbench(s => s.prefs.theme);
   const prefer = useWorkbench(s => s.prefer);
+  const show = useWorkbench(s => s.show);
   const fallback = useWorkbench(s => s.project);
   const activeId = useWorkbench(s => s.active);
   const chat = useWorkbench(useShallow(s => {
@@ -57,16 +58,6 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
   const unread = useWorkbench(s => s.collapsed && s.chats.some(item => item.unread));
   const pending = useWorkbench(s => s.collapsed && s.chats.some(item => item.id !== s.active && (item.requests.length > 0 || item.blocked === 'unknown')));
   const target = chat ?? fallback;
-  const [maximized, setMaximized] = useState(false);
-  const maximizeLabel = isMac ? (maximized ? '退出全屏' : '进入全屏') : (maximized ? '还原窗口' : '最大化');
-
-  useEffect(() => {
-    // 先接收状态推送，避免首个异步查询覆盖刚刚发生的最大化。
-    let initial = true;
-    const off = native.onMaximized(value => { initial = false; setMaximized(value); });
-    void native.isMaximized().then(value => { if (initial) setMaximized(value); });
-    return () => { initial = false; off(); };
-  }, [native]);
 
   return <header className={cn(TITLEBAR_BASE_CLASS, !collapsed && TITLEBAR_EXPANDED_CLASS)} id="titlebar">
     <div className={TITLEBAR_LEFT_CLASS}>
@@ -145,24 +136,48 @@ export const Titlebar = memo(function Titlebar({ home, toggle, search, configure
           </svg>
         </button></Tooltip>
       </div>
+      <Tooltip text="探索背景"><button type="button" className={AGENT_SHORTCUT_BTN_CLASS} id="exploreBackgroundBtn"
+        aria-label="探索背景" aria-haspopup="dialog" onClick={() => show('explore')}
+        onPointerDown={event => {
+          // 鼠标打开时保留输入器或正文的原焦点与选区；键盘打开时回到入口。
+          if (event.isPrimary && event.button === 0) event.preventDefault();
+        }}>
+        <Mountain size={16} aria-hidden="true" />
+      </button></Tooltip>
       <Tooltip text={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}><button type="button" className={TITLEBAR_ICON_BTN_CLASS} id="themeToggleBtn" aria-label="切换主题" onClick={() => prefer({ theme: theme === 'dark' ? 'light' : 'dark' })}>
         <span id="themeIcon" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
           {theme === 'dark' ? <><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" /></> : <path d="M12.8 9.9A5.4 5.4 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7Z" />}
         </svg></span>
       </button></Tooltip>
-      <div className={WIN_CONTROLS_CLASS} aria-label="窗口控制">
-        <button type="button" className={WIN_CTL_BTN_CLASS} title="最小化" aria-label="最小化" onClick={() => void native.minimize()}>
-          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><line x1="1.5" y1="6" x2="10.5" y2="6" /></svg>
-        </button>
-        <button type="button" className={WIN_CTL_BTN_CLASS} title={maximizeLabel} aria-label={maximizeLabel} onClick={() => void native.toggleMaximize()}>
-          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.15" aria-hidden="true">
-            {maximized ? <><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" /><path d="M3.8 3.5V2.4c0-.4.3-.7.7-.7h5.1c.4 0 .7.3.7.7v5.1c0 .4-.3.7-.7.7H8.5" /></> : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8" />}
-          </svg>
-        </button>
-        <button type="button" className={WIN_CTL_CLOSE_BTN_CLASS} title={closeLabel} aria-label={closeLabel} onClick={() => void native.close()}>
-          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true"><path d="m2.2 2.2 7.6 7.6m0-7.6-7.6 7.6" /></svg>
-        </button>
-      </div>
+      <WindowControls />
     </div>
   </header>;
 });
+
+/** 工作台与探索使用同一套原生窗控；不代理其他工作台动作。 */
+export function WindowControls({ className }: { /** 探索模式的独立摆放与表面样式。 */ className?: string }) {
+  const native = useWorkbench(s => s.client.window);
+  const [maximized, setMaximized] = useState(false);
+  const maximizeLabel = isMac ? (maximized ? '退出全屏' : '进入全屏') : (maximized ? '还原窗口' : '最大化');
+  useEffect(() => {
+    // 先接收状态推送，避免首个异步查询覆盖刚刚发生的最大化。
+    let initial = true;
+    const off = native.onMaximized(value => { initial = false; setMaximized(value); });
+    void native.isMaximized().then(value => { if (initial) setMaximized(value); });
+    return () => { initial = false; off(); };
+  }, [native]);
+
+  return <div className={cn(WIN_CONTROLS_CLASS, className)} role="group" aria-label="窗口控制">
+    <button type="button" className={WIN_CTL_BTN_CLASS} title="最小化" aria-label="最小化" onClick={() => void native.minimize()}>
+      <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><line x1="1.5" y1="6" x2="10.5" y2="6" /></svg>
+    </button>
+    <button type="button" className={WIN_CTL_BTN_CLASS} title={maximizeLabel} aria-label={maximizeLabel} onClick={() => void native.toggleMaximize()}>
+      <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.15" aria-hidden="true">
+        {maximized ? <><rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" /><path d="M3.8 3.5V2.4c0-.4.3-.7.7-.7h5.1c.4 0 .7.3.7.7v5.1c0 .4-.3.7-.7.7H8.5" /></> : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="0.8" />}
+      </svg>
+    </button>
+    <button type="button" className={WIN_CTL_CLOSE_BTN_CLASS} title={closeLabel} aria-label={closeLabel} onClick={() => void native.close()}>
+      <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true"><path d="m2.2 2.2 7.6 7.6m0-7.6-7.6 7.6" /></svg>
+    </button>
+  </div>;
+}

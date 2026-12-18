@@ -160,7 +160,7 @@ export function SubagentDetailStream({ agent, turn, memory, expanded, chat, loca
 
   return <div className={SA_DETAIL_STREAM}>
     <section className="stream-turn" data-turn={subTurn.id} data-stage={finished ? 'done' : 'work'}>
-      {subTurn.user && <UserMessage turnId={subTurn.id} text={subTurn.user} editable={false} ready={false} submitting={false} />}
+      {subTurn.user && <UserMessage fromParent turnId={subTurn.id} text={subTurn.user} editable={false} ready={false} submitting={false} />}
       <div className="mixed-flow">
         {parts.map((part, partIndex) => {
           if (part.kind === 'group') {
@@ -183,11 +183,13 @@ export function SubagentDetailStream({ agent, turn, memory, expanded, chat, loca
               body = <MarkdownBody key={`text:${index}`} text={block.text} live={memory.live}
                 streaming={!finished && !pending && !subTurn.progress && !subTurn.error && index === subTurn.messageBlock} />;
               break;
-            case 'user':
-              body = <UserMessage key={`user:${index}`} turnId={subTurn.id}
-                blockIndex={steers.has(index) ? index : undefined} text={block.text}
+            case 'user': {
+              const directed = steers.has(index);
+              body = <UserMessage key={`user:${index}`} turnId={subTurn.id} fromParent={!directed}
+                blockIndex={directed ? index : undefined} text={block.text}
                 editable={false} ready={false} submitting={false} />;
               break;
+            }
             case 'answers':
               body = block.origin ? <AgentReceipt key={`receipt:${index}`} origin={block.origin} rows={block.rows} /> : null;
               break;

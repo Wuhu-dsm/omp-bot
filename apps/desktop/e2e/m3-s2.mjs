@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openWindow, send, settled } from './desktop.mjs';
+import { panoramaFixture, panoramaOutput } from './panorama-harness.mjs';
+import { migrateKingdom } from './panorama-scenes.mjs';
 import { offlineProvider } from './provider.mjs';
 
 const output = resolve(import.meta.dirname, '../../../out/m3-s2');
@@ -135,14 +137,8 @@ async function run() {
     await page.locator('#modelTrigger .cp-model-plan-tag').waitFor({ timeout: 10000 });
     await shot('02-plan-active-dark');
 
-    // 2b. 验证计划模式模型浮层绑定真实 @plan 模型（可调参数、可自由切模且不覆写默认模型）与星耀蘑菇王国浅色背景蘑菇无红带
-    await switchTheme(page, 'light');
-    await page.evaluate(() => {
-      document.documentElement.dataset.bg = 'kingdom';
-      window.OmpParticles?.setBackground('kingdom');
-      window.OmpParticles?.impact(0.5, 0.65);
-    });
-    await page.waitForTimeout(260);
+    // 2b. 真实选择风车邮路并点亮风车，返回后验证 @plan 模型浮层不受探索影响。
+    await migrateKingdom(win);
     await page.locator('#modelTrigger').click();
     const currentModelBtn = page.locator('#currentModel');
     await currentModelBtn.waitFor({ timeout: 5000 });
@@ -193,7 +189,7 @@ async function run() {
     await page.locator('#sendChatBtn:not([data-action="stop"])').waitFor({ timeout: 15000 });
     assert.equal(await page.locator('.stream-error').count(), 0, '提交计划审阅后不得出现任何红字报错或多余续写');
     assert.equal(await planDrawer.getAttribute('data-plan-drawer'), 'reviewing');
-    assert.ok((await planDrawer.locator('.pl-header h2').textContent())?.includes('重构冷读索引与会话缓存'));
+    await planDrawer.getByRole('heading', { name: '重构冷读索引与会话缓存', exact: true }).waitFor();
     await page.locator('[data-plan-propose-card]').first().waitFor({ timeout: 5000 });
     await page.locator('#planTrigger .cp-plan-dot').waitFor({ timeout: 5000 });
     await shot('03-plan-review-dark-wide');
@@ -264,7 +260,7 @@ async function run() {
     await planDrawer.waitFor({ timeout: 30000 });
     await page.locator('#sendChatBtn:not([data-action="stop"])').waitFor({ timeout: 15000 });
     assert.equal(await page.locator('.stream-error').count(), 0, '修订提交后不得出现报错');
-    assert.ok((await planDrawer.locator('.pl-header h2').textContent())?.includes('含压测门禁'));
+    await planDrawer.getByRole('heading', { name: '重构冷读索引与会话缓存（含压测门禁）', exact: true }).waitFor();
 
     // 6. 窄窗覆盖层实景验证（< 830px）
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(680, 820));
@@ -305,4 +301,8 @@ async function run() {
   }
 }
 
-await run();
+if (process.argv.includes('--panorama-only')) {
+  await panoramaFixture(panoramaOutput('m3-s2/panorama-only'), migrateKingdom);
+} else {
+  await run();
+}

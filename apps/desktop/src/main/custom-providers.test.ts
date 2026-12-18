@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { parse } from 'yaml';
+import type { ProviderSummary } from '../shared/desktop';
 import { fetchProviderModels, listProviders, removeProvider, saveProvider } from './custom-providers';
 
 const dirs: string[] = [];
@@ -21,6 +22,96 @@ afterEach(() => {
 });
 
 describe('providers config', () => {
+  test('同名供应商从各自配置读旧缓存，移除表单覆盖不会改库或串目录', async () => {
+    const fixtures = ['alpha', 'beta'].map((model) => {
+      const dir = makeAgentDir();
+      const baseUrl = `https://${model}.example.test/v1`;
+      const configPath = join(dir, 'models.yml');
+      const dbPath = join(dir, 'models.db');
+      writeFileSync(configPath, JSON.stringify({ providers: { gateway: {
+        api: 'openai-completions', baseUrl, discovery: { type: 'openai-models-list' },
+        modelOverrides: { [model]: { contextWindow: 128000 } },
+      } } }));
+      const db = new Database(dbPath);
+      try {
+        db.exec('CREATE TABLE model_cache (provider_id TEXT, models TEXT, updated_at INTEGER)');
+        db.prepare('INSERT INTO model_cache VALUES (?, ?, ?)').run('gateway', JSON.stringify([
+          { id: model, name: '缓存模型', contextWindow: 64000, headers: { 'X-Private': 'never-return' } },
+        ]), 1000);
+      } finally {
+        db.close();
+      }
+      return { dir, dbPath, baseUrl, configPath, model };
+    });
+
+    for (const { dir, dbPath, baseUrl, configPath, model } of fixtures) {
+      const originalDb = new Bun.CryptoHasher('sha256').update(readFileSync(dbPath)).digest('hex');
+      const savedConfig = readFileSync(configPath, 'utf8');
+      const originalFiles = readdirSync(dir);
+      const outbound = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('离线预览不得查询远端'));
+      let listed: ProviderSummary | undefined;
+      try {
+        [listed] = listProviders(dir);
+        expect(outbound).not.toHaveBeenCalled();
+      } finally {
+        outbound.mockRestore();
+      }
+      expect(listed).toMatchObject({
+        id: 'gateway', baseUrl, modelOverrides: { [model]: { contextWindow: 128000 } },
+        cachedModels: [{ id: model, contextWindow: 64000 }],
+      });
+      expect(JSON.stringify(listed)).not.toContain('never-return');
+      expect(readdirSync(dir)).toEqual(originalFiles);
+      expect(readFileSync(configPath, 'utf8')).toBe(savedConfig);
+
+      const [cleared] = await saveProvider(dir, {
+        id: 'gateway', api: 'openai-completions', baseUrl, modelOverrides: {}, models: [],
+      });
+      expect(cleared?.modelOverrides).toEqual({});
+      expect(cleared?.cachedModels).toEqual(listed?.cachedModels ?? []);
+      expect(new Bun.CryptoHasher('sha256').update(readFileSync(dbPath)).digest('hex')).toBe(originalDb);
+      expect(readdirSync(dir)).toEqual(originalFiles);
+    }
+
+    const emptyDir = makeAgentDir();
+    writeFileSync(join(emptyDir, 'models.yml'), 'providers: { gateway: { api: openai-completions } }');
+    expect(listProviders(emptyDir)[0]?.cachedModels).toEqual([]);
+    expect(existsSync(join(emptyDir, 'models.db'))).toBe(false);
+  });
+
+  test('Anthropic 草稿用专用请求头，404 后按原根地址回退，查询不写配置或缓存', async () => {
+    const dir = makeAgentDir();
+    const urls: string[] = [];
+    const models = await fetchProviderModels(
+      dir,
+      { api: 'anthropic-messages', baseUrl: 'https://draft.example.test', apiKey: 'draft-key' },
+      (async (url, init) => {
+        urls.push(String(url));
+        const headers = new Headers(init?.headers);
+        expect(headers.get('anthropic-version')).toBe('2023-06-01');
+        expect(headers.get('x-api-key')).toBe('draft-key');
+        expect(headers.has('authorization')).toBe(false);
+        return urls.length === 1
+          ? new Response(null, { status: 404 })
+          : Response.json({ result: [{ id: 'draft-model', name: '草稿模型' }] });
+      }) as typeof fetch,
+    );
+    expect(urls).toEqual(['https://draft.example.test/v1/models', 'https://draft.example.test/models']);
+    expect(models).toEqual([{ id: 'draft-model', name: '草稿模型', reasoning: true }]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test.each([
+    ['数组', [{ id: 'wrapped' }]],
+    ['models', { models: [{ id: 'wrapped' }] }],
+    ['items', { items: [{ id: 'wrapped' }] }],
+  ] as const)('识别显式模型预览的 %s 响应', async (_wrapper, body) => {
+    const result = await fetchProviderModels(makeAgentDir(), {
+      api: 'openai-completions', baseUrl: 'https://draft.example.test/v1',
+    }, (async (_url: string | URL | Request) => Response.json(body)) as typeof fetch);
+    expect(result.map(model => model.id)).toEqual(['wrapped']);
+  });
+
   test('masks apiKey and preserves existing discovery fields on update', async () => {
     const dir = makeAgentDir();
     writeFileSync(

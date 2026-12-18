@@ -45,7 +45,7 @@ export const preferences: { [K in PreferenceKey]: PreferenceEntry<K> } = {
     choices: [{ value: 'light', label: '浅色', icon: Sun }, { value: 'dark', label: '深色', icon: Moon }],
   },
   background: {
-    label: '动态背景', icon: Image, hint: '低开销 2D 像素主题，自动随深浅色切换昼夜画面。',
+    label: '动态背景', icon: Image, hint: '随深浅配色切换昼夜。点顶栏「探索背景」与景物互动。',
     choices: BACKGROUND_THEMES.map(item => ({ value: item.id, label: item.label })),
   },
   mode: {
@@ -86,7 +86,7 @@ export const settingsPages: Record<SettingsPage, Page> = {
   general: { title: '常规', summary: '调整工作台外观、动态背景和消息发送方式。', groups: [
     themes, backgrounds, { label: '输入框', items: ['mode', 'sendKey', 'allKeys'] },
   ] },
-  appearance: { title: '外观', summary: '选择工作台配色与低开销 2D 像素动态背景，实时预览显示效果。', groups: [
+  appearance: { title: '外观', summary: '选择工作台配色，预览四种地景的昼夜变化。', groups: [
     themes, backgrounds, { label: '工作台预览', items: ['preview'] },
   ] },
   computer: { ...computerSetting, groups: [

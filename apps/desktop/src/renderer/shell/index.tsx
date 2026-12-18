@@ -16,6 +16,7 @@ import {
   MAIN_STAGE_CLASS,
   STAGE_BODY_CLASS,
   TOP_PRISM_BEAM_CLASS,
+  WORKBENCH_CHROME_CLASS,
   WELCOME_CENTER_STACK_CLASS,
   WELCOME_DRAFT_SLOT_CLASS,
   WELCOME_STAGE_CLASS,
@@ -73,6 +74,7 @@ function keyboard(event: KeyboardEvent, closeMenu: () => void) {
   const key = event.key.toLowerCase();
   const cmd = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   const state = useWorkbench.getState();
+  if (state.modal === 'explore') return;
   if (cmd && key === 'k') {
     event.preventDefault();
     show('search');
@@ -106,6 +108,7 @@ function keyboard(event: KeyboardEvent, closeMenu: () => void) {
 export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ children: ReactNode }) {
   const active = useWorkbench(s => s.active);
   const collapsed = useWorkbench(s => s.collapsed);
+  const exploring = useWorkbench(s => s.modal === 'explore');
   const [hoverLayer, setHoverLayer] = useState<HTMLDivElement | null>(null);
   const [menuLayer, setMenuLayer] = useState<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<string>();
@@ -139,23 +142,25 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
 
   return <>
     <Backdrop />
-    <div className={TOP_PRISM_BEAM_CLASS} aria-hidden="true" />
-    <WindowLayout collapsed={collapsed} statusbar={<Statusbar onOpenUsage={() => show('usageStats')} />}
-      titlebar={<Titlebar home={openHome} toggle={flipSidebar} search={openSearch} configure={show} />}
-      sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
-        addWorkspace={addWorkspace} settings={openSettings} go={goChat} />}>
-      <main className={MAIN_STAGE_CLASS} id="mainStage" onPointerDown={dismissNarrowSidebar}>
-        <div className={STAGE_BODY_CLASS} id="stageBody">
-          {active ? children : <div className={WELCOME_STAGE_CLASS} id="welcomeStage">
-            <div className={WELCOME_CENTER_STACK_CLASS}>
-              <Sculpture />
-              <div className={WELCOME_DRAFT_SLOT_CLASS} id="draftSlot">{children}</div>
-            </div>
-          </div>}
-        </div>
-      </main>
-    </WindowLayout>
-    <div id="hoverCardLayer" className={HOVER_CARD_LAYER_CLASS} ref={setHoverLayer} />
-    <div id="actionMenuLayer" ref={setMenuLayer} />
+    <div className={WORKBENCH_CHROME_CLASS} data-exploring={exploring ? '' : undefined}>
+      <div className={TOP_PRISM_BEAM_CLASS} aria-hidden="true" />
+      <WindowLayout collapsed={collapsed} statusbar={<Statusbar onOpenUsage={() => show('usageStats')} />}
+        titlebar={<Titlebar home={openHome} toggle={flipSidebar} search={openSearch} configure={show} />}
+        sidebar={<Sidebar collapsed={collapsed} hoverLayer={hoverLayer} menuLayer={menuLayer} menu={menu} setMenu={setMenu} newChat={newChat}
+          addWorkspace={addWorkspace} settings={openSettings} go={goChat} />}>
+        <main className={MAIN_STAGE_CLASS} id="mainStage" onPointerDown={dismissNarrowSidebar}>
+          <div className={STAGE_BODY_CLASS} id="stageBody">
+            {active ? children : <div className={WELCOME_STAGE_CLASS} id="welcomeStage">
+              <div className={WELCOME_CENTER_STACK_CLASS}>
+                <Sculpture />
+                <div className={WELCOME_DRAFT_SLOT_CLASS} id="draftSlot">{children}</div>
+              </div>
+            </div>}
+          </div>
+        </main>
+      </WindowLayout>
+      <div id="hoverCardLayer" className={HOVER_CARD_LAYER_CLASS} ref={setHoverLayer} />
+      <div id="actionMenuLayer" ref={setMenuLayer} />
+    </div>
   </>;
 }

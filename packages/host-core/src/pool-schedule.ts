@@ -1,84 +1,53 @@
-/** 跨休眠定时提示唤醒闹钟管理器：由 Host-Core 统一托管最早触发点，到期自动唤醒沉睡会话。 */
-import type { ScheduledPromptItem } from "@omp-bot/protocol";
+import type { TabSlot } from "./pool-guards.ts";
 
 const MAX_TIMER_MS = 2_147_483_647;
 
-/** 维护全池待触发定时提示并在到期时唤醒对应休眠 Tab。 */
+/** 仅扫描可唤醒槽位的原生列表快照，不维护另一份待发队列。 */
 export class PoolScheduleManager {
-  private readonly schedulesByTab = new Map<string, ScheduledPromptItem[]>();
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
 
-  public constructor(private readonly onWakeDueTab: (tabId: string) => Promise<void>) {}
+  public constructor(
+    private readonly tabs: ReadonlyMap<string, TabSlot>,
+    private readonly wake: (slot: TabSlot) => Promise<unknown>,
+  ) {}
 
-  /** 更新指定 Tab 的待触发定时列表并重算全池最早闹钟。 */
-  public sync(tabId: string, items: readonly ScheduledPromptItem[]): void {
+  /** 生命周期交接后重选闹钟；已启动及失败槽由 Worker 或手动打开接管。 */
+  public rearm(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
     if (this.disposed) return;
-    if (items.length === 0) {
-      this.schedulesByTab.delete(tabId);
-    } else {
-      const sorted = [...items].sort((a, b) => a.dueAt - b.dueAt || a.id - b.id);
-      this.schedulesByTab.set(tabId, sorted);
+    let next: TabSlot | undefined;
+    let dueAt = Infinity;
+    for (const slot of this.tabs.values()) {
+      if (!slot.schedule || !canWake(slot)) continue;
+      for (const item of slot.schedule.items) {
+        if (item.dueAt >= dueAt) continue;
+        next = slot;
+        dueAt = item.dueAt;
+      }
     }
-    this.rearm();
-  }
-
-  /** 移除指定 Tab 的全部闹钟（仅在 closeTab/dispose 调用，休眠时不清除）。 */
-  public clearTab(tabId: string): void {
-    if (this.schedulesByTab.delete(tabId)) this.rearm();
-  }
-
-  /** 查询指定 Tab 当前托管的待触发定时项。 */
-  public list(tabId: string): ScheduledPromptItem[] {
-    return this.schedulesByTab.get(tabId) ?? [];
-  }
-
-  /** 清理定时器与状态。 */
-  public dispose(): void {
-    this.disposed = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
-    this.schedulesByTab.clear();
-  }
-
-  private rearm(): void {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
-    if (this.disposed) return;
-    let earliest: { tabId: string; dueAt: number } | undefined;
-    for (const [tabId, items] of this.schedulesByTab) {
-      const head = items[0];
-      if (!head) continue;
-      if (!earliest || head.dueAt < earliest.dueAt) earliest = { tabId, dueAt: head.dueAt };
-    }
-    if (!earliest) return;
-    const delay = Math.max(0, earliest.dueAt - Date.now());
-    const clamped = Math.min(delay, MAX_TIMER_MS);
-    const targetTabId = earliest.tabId;
-    const targetDueAt = earliest.dueAt;
+    if (!next) return;
+    const target = next;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      if (this.disposed) return;
-      if (targetDueAt > Date.now()) {
-        this.rearm();
-        return;
+      if (dueAt <= Date.now() && canWake(target)) {
+        // 启动事务同步占位；无须等某个进程初始化完再为其他槽设闹钟。
+        void this.wake(target).catch(() => {});
       }
-      void this.trigger(targetTabId);
-    }, clamped);
+      this.rearm();
+    }, Math.min(Math.max(0, dueAt - Date.now()), MAX_TIMER_MS));
     this.timer.unref?.();
   }
 
-  private async trigger(tabId: string): Promise<void> {
-    try {
-      await this.onWakeDueTab(tabId);
-    } catch {
-      // 唤醒失败时避免死循环刷屏，留待下次状态更新或用户手动打开处理。
-    } finally {
-      if (!this.disposed) this.rearm();
-    }
+  /** 停止全池跨休眠闹钟。 */
+  public dispose(): void {
+    this.disposed = true;
+    clearTimeout(this.timer);
+    this.timer = undefined;
   }
+}
+
+function canWake(slot: TabSlot): boolean {
+  return slot.status === "asleep" && !slot.closing && !slot.startingPromise && !slot.agentPaused;
 }

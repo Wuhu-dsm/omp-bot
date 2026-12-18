@@ -15,13 +15,18 @@ interface SlashHandlers {
 export function routeSlashCommand(text: string, attached: boolean, handlers: SlashHandlers): boolean {
   const command = text.trimStart();
   if (!command.startsWith('/')) return false;
-  const input = command.slice(1).trimEnd();
+  const raw = command.slice(1);
+  const input = raw.trimEnd();
   if (!input) handlers.warn('请先选择一条本机命令。');
   else {
     const exact = lookupSlash(input);
     const split = input.search(/[\s:]/u);
     const entry = exact ?? lookupSlash(split < 0 ? input : input.slice(0, split));
-    const argument = exact || split < 0 ? '' : input.slice(split + 1).trim();
+    const rest = exact || split < 0 ? '' : input.slice(split + 1).trimStart();
+    // 定时命令的换行边界不能被通用参数清理吞掉。
+    const argument = entry?.name === 'schedule'
+      ? raw.slice(split < 0 ? input.length : split).replace(/^:?[^\S\r\n\u2028\u2029]*/u, '')
+      : rest.trimEnd();
     if (!entry) handlers.warn('未知命令，不会发送给模型。');
     else if (!entry.destination) handlers.warn('桌面版未启用此命令。');
     else if (attached && entry.name !== 'guided-goal') handlers.warn('本机命令不能带附件，请先移除附件或编辑正文。');
@@ -31,8 +36,8 @@ export function routeSlashCommand(text: string, attached: boolean, handlers: Sla
       entry.name === 'usage' && /^show$/i.test(argument) ||
       entry.name === 'goal' ||
       entry.name === 'guided-goal' ||
-      (entry.name === 'rename' || entry.name === 'wt' || entry.name === 'plan' || entry.name === 'precise' ||
-        entry.name === 'schedule') && !/[\r\n]/u.test(argument)
+      entry.name === 'schedule' ||
+      (entry.name === 'rename' || entry.name === 'wt' || entry.name === 'plan' || entry.name === 'precise') && !/[\r\n]/u.test(argument)
     )) handlers.warn('此命令不支持这些参数。');
     else if (entry.name === 'rename' && !argument) handlers.warn('请在命令后输入新的会话名称。');
     else if (!handlers.open(entry.destination, argument, text.length - command.length + 1 + input.length - argument.length)) {
@@ -195,34 +200,40 @@ export function routeSlash(text: string, state: Workbench): boolean {
           void state.pauseToggle();
           return true;
         case 'schedule': {
-          const arg = argument.trim();
-          if (!arg || /^list$/i.test(arg)) {
+          const split = argument.search(/\s/u);
+          const head = split < 0 ? argument : argument.slice(0, split);
+          const body = split < 0 ? '' : argument.slice(split).trim();
+          const cancel = /^cancel$/i.test(head);
+          const list = /^list$/i.test(head);
+          if (split === 0 || ((cancel || list) && /[\r\n\u2028\u2029]/u.test(argument))) {
+            message.warning('只有新增定时任务的提示词可以跨行。');
+            return true;
+          }
+          if (!head || list) {
+            if (body) {
+              message.warning('查看定时任务不需要额外参数。');
+              return true;
+            }
             if (!overview('schedule', state)) return false;
             break;
           }
-          const cancelMatch = /^cancel(?:\s+(\S+))?$/i.exec(arg);
-          if (cancelMatch) {
+          if (cancel) {
+            const id = /^#?\d+$/u.test(body) ? Number(body.replace(/^#/u, '')) : 0;
+            if (body !== 'all' && (!Number.isSafeInteger(id) || id <= 0)) {
+              message.warning('请输入一个定时编号（如 3 或 #3），或用 all 取消全部。');
+              return true;
+            }
             if (!chat) return false;
             clear();
-            const target = cancelMatch[1];
-            if (!target || /^all$/i.test(target)) void state.scheduleCancel(undefined, true);
-            else if (/^\d+$/.test(target)) void state.scheduleCancel(Number(target), false);
-            else message.warning('请指定要取消的定时编号或 all');
+            void state.scheduleCancel(body === 'all' ? { all: true } : { id });
             return true;
           }
-          const split = arg.search(/\s/u);
-          if (split < 0) {
+          if (!body) {
             message.warning('请输入时间与提示词，例如 /schedule 30m 运行全量测试');
             return true;
           }
-          const when = arg.slice(0, split).trim();
-          const body = arg.slice(split + 1).trim();
-          if (!body) {
-            message.warning('请在时间后填写要定时发送的提示词');
-            return true;
-          }
           clear();
-          void state.scheduleAdd(when, body);
+          void state.scheduleAdd(head, body);
           return true;
         }
       }

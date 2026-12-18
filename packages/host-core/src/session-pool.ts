@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
-import { isSubagentCommand, PROMPT_EDIT_CAPABILITY, type SubagentCommand } from "@omp-bot/protocol";
+import { isScheduleCancelParams, isSubagentCommand, PROMPT_EDIT_CAPABILITY, type SubagentCommand } from "@omp-bot/protocol";
 import type {
   AdvisorReloadRequest, ComputerPreferences, ContextPreviewPage, ContextPreviewQuery, GoalModeSnapshot, HostJobRef, ModelSummary,
   PauseModeSnapshot, PlanModeSnapshot, PreciseModeSnapshot, ScheduleSnapshot, SessionCancelJobResult,
@@ -67,13 +67,8 @@ export class SessionProcessPool {
 
   public constructor(config: WorkerLaunchConfig) {
     this.config = { ...config, requireS15: config.requireS2 || config.requireS15 !== false };
-    this.schedules = new PoolScheduleManager(async (tabId) => {
-      const slot = this.tabs.get(tabId);
-      if (!slot || slot.closing || slot.agentPaused || slot.status !== "asleep") return;
-      await this.runTabOperation(tabId, async (s) => {
-        if (s.status === "asleep" && !s.agentPaused) await this.getModelWorker(s, true);
-      }, true, true);
-    });
+    this.schedules = new PoolScheduleManager(this.tabs, (slot) =>
+      this.runTabOperation(slot.tabId, (s) => this.getModelWorker(s, true), true, true));
     this.lifecycle = new PoolLifecycle(this.config, this.guards, (slot) => {
       const limit = config.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS;
       if (limit > 0 && this.getActiveWorkerCount() > limit) return this.makeRoom(slot);
@@ -109,8 +104,9 @@ export class SessionProcessPool {
   public async closeTab(tabId: string): Promise<void> {
     const slot = this.tabs.get(tabId);
     if (!slot) return;
-    this.schedules.clearTab(tabId);
-    await this.lifecycle.close(slot);
+    const closing = this.lifecycle.close(slot);
+    this.schedules.rearm();
+    await closing;
     if (this.tabs.get(tabId) === slot) this.tabs.delete(tabId);
   }
   public listTabs(): TabDescriptor[] { return Array.from(this.tabs.values(), toTabDescriptor); }
@@ -140,7 +136,6 @@ export class SessionProcessPool {
         slot.ephemeral = !state.sessionFile && params.ephemeral !== false;
         slot.hasMemoryContent = false;
         slot.lastInitParams = { ...init };
-        if (state.schedule) this.schedules.sync(tabId, state.schedule.items);
         this.emitTabStatus(slot);
         return state;
       } catch (err) {
@@ -256,13 +251,20 @@ export class SessionProcessPool {
   public preciseToggle(tabId: string, params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot> { return this.runTabOperation(tabId, (slot) => executePreciseToggle(slot, () => this.getModelWorker(slot, true), params), true, true); }
   public goalAction(tabId: string, params: SessionGoalActionParams): Promise<GoalModeSnapshot> { return this.runTabOperation(tabId, (slot) => executeGoalAction(slot, () => this.getModelWorker(slot, true), params), true, true); }
   public pauseSet(tabId: string, params: SessionPauseSetParams): Promise<PauseModeSnapshot> { return executePauseSet(this.requireTab(tabId), params); }
-  public async scheduleList(tabId: string): Promise<ScheduleSnapshot> { const s = await executeScheduleList(this.requireTab(tabId)); return s.items.length ? s : { items: this.schedules.list(tabId) }; }
-  public async scheduleAdd(tabId: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult> { const r = await this.runTabOperation(tabId, (slot) => executeScheduleAdd(slot, () => this.getModelWorker(slot, true), params), true, true); this.schedules.sync(tabId, r.snapshot.items); return r; }
-  public async scheduleCancel(tabId: string, params?: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult> { const r = await this.runTabOperation(tabId, (slot) => executeScheduleCancel(slot, () => this.getModelWorker(slot, true), params), true, true); this.schedules.sync(tabId, r.snapshot.items); return r; }
-  public async scheduleRunNow(tabId: string, params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult> { const r = await this.runTabOperation(tabId, (slot) => executeScheduleRunNow(slot, () => this.getModelWorker(slot, true), params), true, true); this.schedules.sync(tabId, r.snapshot.items); return r; }
+  public scheduleList(tabId: string): Promise<ScheduleSnapshot> { return executeScheduleList(this.requireTab(tabId)); }
+  public scheduleAdd(tabId: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult> {
+    return this.runTabOperation(tabId, (slot) => executeScheduleAdd(slot, () => this.getModelWorker(slot, true), params), true, true);
+  }
+  public async scheduleCancel(tabId: string, params: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult> {
+    if (!isScheduleCancelParams(params)) throw new HostError("COMMAND_FAILED", "请指定一个有效的定时编号或明确取消全部", { tabId });
+    return this.runTabOperation(tabId, slot => executeScheduleCancel(slot, () => this.getModelWorker(slot, true), params), true, true);
+  }
+  public scheduleRunNow(tabId: string, params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult> {
+    return this.runTabOperation(tabId, (slot) => executeScheduleRunNow(slot, () => this.getModelWorker(slot, true), params), true, true);
+  }
   public previewContext(tabId: string, query: ContextPreviewQuery): Promise<ContextPreviewPage | null> { return readLiveContextPreview(this.tabs.get(tabId), query); }
 
-  /** F-UI-ORIGIN：将 UI 交互答复精准回发给原 Tab 及原纪元 Worker。 */
+  /** F-UI-ORIGIN：按原 Tab 和纪元回送答复，初始化中的已握手 Worker 同样可收。 */
   public respondUi(requestId: string, response: UiResponseBody): boolean {
     const origin = this.guards.takeUiOrigin(requestId);
     if (!origin) return false;
@@ -379,9 +381,8 @@ export class SessionProcessPool {
 
   /** 广播控制面事件（单个监听器异常不中断其他监听器）。 */
   private emit(event: HostControlEvent): void {
-    if (event.kind === "session_event" && event.event.type === "schedule_state" && event.event.schedule) {
-      this.schedules.sync(event.tabId, event.event.schedule.items);
-    }
+    // 定时与暂停快照仅由热 Worker 更新；交接到休眠时才影响闹钟候选。
+    if (event.kind === "tab_status") this.schedules.rearm();
     for (const listener of this.listeners) {
       try {
         listener(event);

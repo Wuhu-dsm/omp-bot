@@ -21,6 +21,7 @@ import { bindOutsideCollapse, hasSelectedText, measureBubbleOverflow } from './u
 interface Props {
   /** 所在轮次的本地标识。 */ turnId: string;
   /** 插话的原始块序号；轮首没有块序号。 */ blockIndex?: number;
+  /** 父级代理发送的任务只复用气泡，不解释用户输入标记。 */ fromParent?: boolean;
   /** 已送达的原文；复制时不混入编辑稿。 */ text: string;
   /** 当前会话允许发起编辑且历史条目可以定位。 */ editable: boolean;
   /** 以实际消息的附件出现顺序绘制图片标记。 */ inputs?: readonly PendingInput[];
@@ -77,7 +78,7 @@ function MessageEditor({ draft, ready, submitting, field, copy, cancel }: Editor
 }
 
 /** 轮首和已送达插话共用原文复制与原位编辑。 */
-export function UserMessage({ turnId, blockIndex, text, inputs, editable, draft, ready, submitting }: Props) {
+export function UserMessage({ turnId, blockIndex, fromParent, text, inputs, editable, draft, ready, submitting }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -170,7 +171,7 @@ export function UserMessage({ turnId, blockIndex, text, inputs, editable, draft,
             event.preventDefault();
             setExpanded(true);
           }
-        } : undefined}><PositionedText text={displayText} offsets={imageOffsets} /></div>
+        } : undefined}>{fromParent ? displayText : <PositionedText text={displayText} offsets={imageOffsets} />}</div>
       <div ref={actions} className={USER_MESSAGE_ACTIONS}>
         {copy}
         {editable && <Tooltip text="编辑消息">

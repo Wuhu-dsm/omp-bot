@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import {
   M1_WORKER_CAPABILITIES, pendingAdvisorReview,
-  type AdvisorSummary, type EventBody, type SessionInitParams, type SessionJobsSummary, type SessionServicesSummary,
+  type AdvisorSummary, type EventBody, type ScheduleSnapshot, type SessionInitParams, type SessionJobsSummary, type SessionServicesSummary,
   type SessionStateSnapshot, type SleepBusyReason,
 } from "@omp-bot/protocol";
 import { normalizeLockPath, type RunningWorker } from "./process-tree.ts";
@@ -75,6 +75,8 @@ export interface TabSlot {
   goalActive?: boolean;
   /** 是否处于全局暂停冻结态（阻止空闲休眠）。 */
   agentPaused?: boolean;
+  /** 最近一次原生定时列表快照，仅作跨休眠唤醒与冷态展示。 */
+  schedule?: ScheduleSnapshot;
   /** 当前活跃的 Agent 交互式 PTY 标识集合（非空时阻止空闲休眠）。 */
   activeTerminals?: Set<string>;
 }
@@ -85,7 +87,8 @@ export interface UiOriginEntry {
   tabId: string;
   /** 发出请求时的运行时纪元号。 */
   runtimeEpoch: number;
-  /** 审阅工具的单次审批可晚于主轮结束。 */ advisor: boolean;
+  /** 顾问审批与定时退回不随主轮结束失效。 */
+  independentOfTurn: boolean;
 }
 
 /** 将内部 TabSlot 转换为对外只读 TabDescriptor 快照。 */
@@ -141,9 +144,9 @@ export class PoolCoordinationState {
     requestId: string,
     tabId: string,
     runtimeEpoch: number,
-    advisor = false,
+    independentOfTurn = false,
   ): void {
-    this.uiOrigins.set(requestId, { tabId, runtimeEpoch, advisor });
+    this.uiOrigins.set(requestId, { tabId, runtimeEpoch, independentOfTurn });
   }
 
   /** 消费并取出指定 UI 请求的归属信息。 */
@@ -171,10 +174,10 @@ export class PoolCoordinationState {
     return false;
   }
 
-  /** 主轮结束时保留仍待答复的顾问审批；停止、断线及关闭清理全部。 */
-  public clearTabUiOrigins(tabId: string, preserveAdvisor = false): void {
+  /** 主轮结束时保留独立交互；停止、断线及关闭清理全部。 */
+  public clearTabUiOrigins(tabId: string, preserveIndependent = false): void {
     for (const [reqId, origin] of this.uiOrigins) {
-      if (origin.tabId === tabId && (!preserveAdvisor || !origin.advisor)) {
+      if (origin.tabId === tabId && (!preserveIndependent || !origin.independentOfTurn)) {
         this.uiOrigins.delete(reqId);
       }
     }
@@ -242,6 +245,7 @@ export function applySessionState(slot: TabSlot, state: SessionStateSnapshot): v
   slot.planActive = state.plan !== undefined && state.plan.status !== "inactive";
   slot.goalActive = state.goal !== undefined && (state.goal.status === "active" || state.goal.status === "guided");
   slot.agentPaused = state.pause?.paused === true;
+  slot.schedule = state.schedule;
   slot.advisors = state.advisors;
   applySummaries(slot, { jobs: state.jobs, services: state.services });
 }
@@ -279,6 +283,8 @@ export function recordWorkerEvent(slot: TabSlot, event: EventBody, guards: PoolC
     slot.goalActive = event.goal !== undefined && (event.goal.status === "active" || event.goal.status === "guided");
   } else if (event.type === "pause_state") {
     slot.agentPaused = event.pause?.paused === true;
+  } else if (event.type === "schedule_state" && event.schedule) {
+    slot.schedule = event.schedule;
   } else if (event.type === "terminal_opened" && event.terminalOpened) {
     (slot.activeTerminals ??= new Set()).add(event.terminalOpened.terminalId);
   } else if (event.type === "terminal_closed" && event.terminalClosed) {

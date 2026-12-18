@@ -203,7 +203,6 @@ export async function runCase(name, spec) {
     restoreEnv = isolate(root);
     report.phase = '取得独立 SDK 守护目录';
     daemon = await ownS2Daemon(bun, root);
-    process.env.OMP_DAEMON_DIR = daemon.directory;
     if (!process.argv.includes('--live')) process.argv.push('--live');
     const { openWindow } = await import('./desktop.mjs');
     const ctx = {
@@ -224,7 +223,7 @@ export async function runCase(name, spec) {
       },
       async launch(options) {
         check(!win, '上一个桌面尚未退出');
-        win = await openWindow(root, workspaces[0], output, false, options);
+        win = await openWindow(root, workspaces[0], output, false, { ...options, runtimeDaemon: daemon.directory });
         const state = await win.app.evaluate(({ BrowserWindow }) => {
           const [window] = BrowserWindow.getAllWindows();
           return { offscreen: window.webContents.isPainting(), visible: window.isVisible(), focused: window.isFocused() };

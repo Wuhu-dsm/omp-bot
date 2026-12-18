@@ -102,8 +102,8 @@ M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台�
 
 1. **Pause 全局暂停闸门**：基于 `@oh-my-pi/pi-agent-core` `agentPauseGate`，单会话精确冻结主会话/子代理/Advisor 的下次模型与工具调用，已启流与工具自然跑完；暂停态必须阻止空闲休眠，`dispose()` 兜底调用 `resume()` 防止进程退出挂起。
 2. **Schedule 定时提示**：
-   - 会话激活时显式调用 `session.scheduledPrompts.start()`，同时拦截投递路径使其经 `OmpSdkAdapter.prompt()` 统一执行（保证 `DesktopRecording` 落盘、权限绑定与并发锁一致）。
-   - 为避免空闲休眠导致 Worker 内存定时器丢失，存在未到期定时项时由 `host-core` 记录最早触发时间（或阻睡直至触发），到期自动拉起对应会话 Worker 并补发。
+   - 按 [S4 受管投递契约](m3-s4-autonomous-modes.md#4-协议增量契约omp-botprotocol)，OMP 19.7.1 的 `session.scheduledPrompts.start()` 绑定内核内部发送，不能注入现有受管入口，故不启动。定时列表与持久化由原生实例独占；热态到期和立即执行共用桌面受管投递、权限绑定、录制与接纳回执。
+   - 定时列表不阻止休眠。`host-core` 只为可唤醒的休眠槽设闹钟，唤醒后由已恢复的 Worker 接管；热槽、暂停槽、关闭中或唤醒失败的槽不得阻塞其他会话。
 3. **运行策略裁决（`openDesktopSession`）**：
    - `disableModelFallback: true` 与 `disableServerSideFallback: true`：**默认保持 `true`**，不静默换模型扣费；
    - `cacheWarming`：**严禁开启 `"idle"`**；M3-S1 评估放开上限至 `"streaming"`（受用户 `providers.cacheWarming` 开关约束，仅在活跃等待期保活，轮次结束即停，并向前端投影 `cache_warming_start/end`）；
@@ -124,6 +124,11 @@ M3 在 Phase 1（M0–M2-S2）已验证的进程隔离、工具准入、后台�
    - 补全引擎接入 `getArgumentCompletions`、`getInlineHint`、`getAutocompleteDescription` 及 `/skill:` 句中补全。
 
 ---
+
+### 会话登记与快照
+
+- 普通发送、计划模式与自主模式共用按目标会话 ID 登记、按需初始化、分支来源传递与快照投影。只用现有 Host 的 `registerTab`、`initSession`；不缓存任务或另设就绪状态。已就绪且有文件的会话不重复初始化；结果只写回发起会话，不覆盖已到达的作业、服务与顾问事件。
+- 欢迎页第一次进入模式保留标题、输入焦点与计划乐观态；计划失败撤回乐观态，不丢普通草稿。普通发送仍单独处理本地命令、迁移定位、热目录校验。验证欢迎页、睡眠恢复、分支、失败重试、会话切换期间的迟到快照。
 
 ## 5. 协议兼容与统一验收原则
 

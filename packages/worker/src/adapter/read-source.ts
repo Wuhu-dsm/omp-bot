@@ -1,7 +1,8 @@
 /** Read 目标只用于展示；逻辑来源与 SDK 使用的磁盘路径分别处理。 */
 import { posix } from 'node:path';
 import { extractUriScheme } from '@oh-my-pi/pi-coding-agent/internal-urls/parse';
-import { splitInternalUrlSel, splitPathAndSel } from '@oh-my-pi/pi-coding-agent/tools/details/read';
+import { InternalUrlRouter } from '@oh-my-pi/pi-coding-agent/internal-urls/router';
+import { splitPathAndSel } from '@oh-my-pi/pi-coding-agent/tools/details/read';
 import { repairCollapsedScheme, tryExtractEmbeddedUrlSelector } from '@oh-my-pi/pi-coding-agent/tools/details/fetch';
 import type { ReadSource } from '@omp-bot/protocol';
 
@@ -120,8 +121,7 @@ export function readAddressParts(input: string, source: ReadSource): { path: str
     const parsed = tryExtractEmbeddedUrlSelector(bare);
     return parsed && parsed.path.length > slash ? { path: parsed.path, sel: parsed.sels.join(':') } : { path: bare };
   }
-  if (source === 'resource' || source === 'attachment' || source === 'mcp') return { path: bare };
-  return splitInternalUrlSel(bare, scheme => ({ selectors: 'lines', portAuthority: scheme === 'ssh' }));
+  return source === 'resource' ? { path: bare } : InternalUrlRouter.instance().split(bare);
 }
 
 /** 只在确证之前使用，避免把潜在的 SQL 键呈现在等待或错误行。 */

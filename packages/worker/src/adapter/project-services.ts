@@ -1,5 +1,6 @@
 /** 只读投影真实项目守护进程目录；控制权绑定当前会话的原生租约。 */
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
+import { TERMINAL_STATES } from "@oh-my-pi/pi-coding-agent/cli/ps-model";
 import { canonicalProjectDir, probeDaemon } from "@oh-my-pi/pi-coding-agent/daemon/client";
 import { projectScope, type DaemonClient, type UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
 import { cfgLaunchEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
@@ -78,7 +79,7 @@ export async function listProjectServices(session: AgentSession): Promise<Servic
     const { id, generation, key: name, leases, startedAt, exitCode } = unit;
     const item: ServiceItem = { id, generation, name, project, leases, status: status[unit.state] };
     if (startedAt > 0) item.startedAt = startedAt;
-    if (exitCode !== undefined && (unit.state === "exited" || unit.state === "failed")) item.exitCode = exitCode;
+    if (exitCode !== undefined && TERMINAL_STATES[unit.state]) item.exitCode = exitCode;
     const stop = monitor?.stopCapability(unit, daemon);
     if (stop) {
       item.canStop = true;
@@ -124,7 +125,7 @@ export async function stopProjectService(session: AgentSession, item: ServiceIte
   }
 }
 
-/** 只读读取本会话托管服务的脱敏日志输出，支持按游标增量拉取，不接管写入或续租。 */
+/** 只读获取本会话托管服务当前代次的脱敏日志尾窗，不接管写入或续租。 */
 export async function readProjectServiceLogs(
   session: AgentSession,
   params: SessionReadServiceLogsParams,
@@ -137,18 +138,18 @@ export async function readProjectServiceLogs(
     if (!client) return { status: "inactive" };
     try {
       const { units } = await client.request({ op: "list", scope: projectScope(project), kind: "proc" }, AbortSignal.timeout(2_000));
-      const unit = units.find((u) => u.id === params.serviceId);
-      if (!unit || unit.kind !== "proc" || unit.scope.kind !== "project" || unit.scope.dir !== project) {
+      const listed = units.find((u) => u.id === params.serviceId);
+      if (!listed || listed.kind !== "proc" || listed.scope.kind !== "project" || listed.scope.dir !== project) {
         return { status: "not_found" };
       }
-      if (!monitor?.tracksUnit(unit) && unit.state !== "exited" && unit.state !== "failed") {
+      if (!monitor?.tracksUnit(listed) && !TERMINAL_STATES[listed.state]) {
         return { status: "not_found" };
       }
-      if (unit.generation !== params.generation) return { status: "changed" };
+      if (listed.generation !== params.generation) return { status: "changed" };
       const logs = await client.request(
         {
           op: "logs",
-          unit: unit.id,
+          unit: listed.id,
           lines: params.lines ?? 400,
           head: false,
           follow: false,
@@ -157,6 +158,9 @@ export async function readProjectServiceLogs(
         },
         AbortSignal.timeout(3_000),
       );
+      // 列目录与读日志之间，同一单元可在原标识下重启并换代。
+      const { unit } = logs;
+      if (unit.id !== listed.id || unit.generation !== listed.generation) return { status: "changed" };
       const rawCmd = unit.command?.replace(/^.*__omp_worker_shell_process\b[\s\S]*?\s+--\s+/, "");
       const command = rawCmd ? redactSdkText(rawCmd, session) : undefined;
       const item: ServiceItem = {
@@ -167,13 +171,16 @@ export async function readProjectServiceLogs(
         leases: unit.leases,
         status: status[unit.state],
         ...(unit.startedAt > 0 ? { startedAt: unit.startedAt } : {}),
-        ...(unit.exitCode !== undefined && (unit.state === "exited" || unit.state === "failed") ? { exitCode: unit.exitCode } : {}),
+        ...(unit.exitCode !== undefined && TERMINAL_STATES[unit.state] ? { exitCode: unit.exitCode } : {}),
         ...(monitor?.stopCapability(unit, client.welcome.daemon) ? { canStop: true as const } : {}),
       };
-      const rawText = logs.terminalOutput ?? logs.text ?? "";
+      const styled = logs.terminalOutput;
+      // SGR 可紧贴或拆开敏感词；在同一尾窗的可见字符上脱敏，未命中时保留原色。
+      const visible = styled ? Bun.stripANSI(styled) : logs.text;
+      const redacted = visible ? redactSdkText(visible, session) : "";
       return {
         status: "ready",
-        text: rawText ? redactSdkText(rawText, session) : "",
+        text: styled && redacted === visible ? styled : redacted,
         cursor: logs.cursor,
         command,
         service: item,

@@ -1,6 +1,7 @@
 /** 正式离屏输入器：真实目录、原生按键、作用域隔离与上游边界。 */
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { slashCatalog } from '../src/renderer/composer/actions/catalog.ts';
 import { button, cold, mainInput, networkSnapshot, observed, pane, sessionFile, turn } from './s2-drive.mjs';
 import { approveExact } from './s2-overview-fixture.mjs';
 import { check } from './s2-profile.mjs';
@@ -34,8 +35,11 @@ async function slash(ctx) {
   const none = quiet(ctx);
   await field.fill('/');
   await options(page, 'slash').first().waitFor();
-  check(await options(page, 'slash').count() === 96 && await page.locator('[data-slash-tui=true]').count() === 45 &&
-    await page.locator('[data-slash-name] [title="原生别名"]').count() === 11, '锁定版目录、仅终端条目或别名计数不一致');
+  // input-slash.test.ts 已逐项核对原生注册表；这里核对实际窗口顺序、终端标记及全部别名检索。
+  const rows = await options(page, 'slash').evaluateAll(items => items.map(({ dataset }) =>
+    ({ name: dataset.slashName, tuiOnly: dataset.slashTui === 'true' })));
+  check(rows.length === slashCatalog.length && rows.every(({ name, tuiOnly }, i) =>
+    slashCatalog[i].name === name && slashCatalog[i].tuiOnly === tuiOnly), '窗口目录顺序或仅终端标记与锁定版不一致');
   await ctx.shot('input-slash-dark');
   await field.press('ArrowUp');
   check(await page.locator('[data-slash-name=quit]').getAttribute('aria-selected') === 'true' &&
@@ -45,6 +49,12 @@ async function slash(ctx) {
   await page.locator('[data-input-actions]').waitFor({ state: 'detached' });
   check(await focused(field) && await field.inputValue() === '/', '关闭命令目录改变了正文或焦点');
 
+  let aliases = 0;
+  for (const entry of slashCatalog) for (const alias of entry.aliases) {
+    await field.fill(`/${alias}`);
+    await page.locator(`[data-slash-name="${entry.name}"]`).waitFor();
+    aliases++;
+  }
   await field.fill('/hot');
   await field.press('Tab');
   check(await field.inputValue() === '/hotkeys' && await focused(field), 'Tab 未完整补全命令并留在输入框');
@@ -52,7 +62,7 @@ async function slash(ctx) {
   await page.locator('[data-page=shortcuts][aria-current=page]').waitFor();
   await button(page, '关闭设置').click();
   await field.fill('/providers');
-  await field.press('ArrowDown');
+  await page.locator('[data-slash-name=setup]').waitFor();
   check(await page.locator('[data-slash-name=setup]').getAttribute('aria-selected') === 'true', '原生别名未命中主命令');
   await field.press('Enter');
   await page.locator('[data-page=providers][aria-current=page]').waitFor();
@@ -72,8 +82,8 @@ async function slash(ctx) {
     check(await field.inputValue() === text, '拦截本机命令时丢失原始草稿');
   }
   await none();
-  ctx.passed('96 条命令、45 条原生仅终端、11 个原生别名，真实设置与模型面板可达；拒绝全部留稿',
-    { commands: 96, tuiOnly: 45, aliases: 11, outbound: 0 });
+  ctx.passed('完整原生目录与别名检索通过，真实设置与模型面板可达；拒绝全部留稿',
+    { commands: rows.length, tuiOnly: rows.filter(row => row.tuiOnly).length, aliases, outbound: 0 });
 }
 
 async function complete(ctx, field, query, path) {

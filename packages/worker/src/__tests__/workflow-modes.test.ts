@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { EventBody, GoalModeSnapshot, PauseModeSnapshot, PreciseModeSnapshot, ScheduleSnapshot } from "@omp-bot/protocol";
 import { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
 import { WorkflowModeOrchestrator } from "../orchestrator/workflow-modes.ts";
@@ -12,17 +12,15 @@ function createMockPort() {
   let goalToolActive = false;
   let otherModeExited = 0;
   let sendGoalContextCalls = 0;
-  let resumeHistoryCalls = 0;
   let nonGoalToolInTurn = false;
-  let activity = "turn-1";
+  let canDispatch = true;
   let goalSeq = 0;
   const dispatched: Array<{ message: string; options?: ManagedPromptOptions }> = [];
   const completedLogs: KernelGoalRecord[] = [];
   const schedules: ScheduleSnapshot["items"] = [];
 
   const port: WorkflowSessionPort = {
-    isStreaming: () => false,
-    isDisposed: () => false,
+    canDispatchGoalContinuation: () => canDispatch,
     getKernelPrecise: () => precise,
     setKernelPrecise: enabled => { precise = enabled; },
     getKernelGoalState: () => goalState,
@@ -31,12 +29,13 @@ function createMockPort() {
       goalState = undefined;
     },
     createOrReplaceGoal: async (objective, tokenBudget) => {
+      const now = Date.now();
       goalState = {
         enabled: true,
         mode: "active",
         goal: {
           id: `g-${++goalSeq}`, objective, status: "active", tokensUsed: 1200,
-          tokenBudget, timeUsedSeconds: 10, updatedAt: Date.now(),
+          tokenBudget, timeUsedSeconds: 10, createdAt: now, updatedAt: now,
         },
       };
       return goalState;
@@ -69,21 +68,15 @@ function createMockPort() {
     },
     setGoalToolActive: async active => { goalToolActive = active; },
     sendGoalContext: async () => { sendGoalContextCalls++; },
-    resumeGoalFromHistory: async raw => {
-      resumeHistoryCalls++;
-      const target = raw ?? goalState;
-      if (!target) return undefined;
-      if (target.goal.status === "active") {
-        goalState = { ...target, enabled: false, goal: { ...target.goal, status: "paused" } };
-        return goalState;
-      }
-      goalState = target;
-      return goalState;
+    resumeGoalFromHistory: async goal => {
+      goalState = goal.goal.status === "active"
+        ? { ...goal, enabled: false, goal: { ...goal.goal, status: "paused" } }
+        : goal;
     },
     hasNonGoalToolCallInTurn: () => nonGoalToolInTurn,
     renderGuidedGoalPrompt: initial => `GUIDED:${initial ?? ""}`,
-    buildGoalContinuationPrompt: () => "CONTINUE_GOAL",
-    computeContinuationActivity: () => activity,
+    buildGoalContinuationPrompt: () => goalState?.goal.status === "active" ? "CONTINUE_GOAL" : undefined,
+    dispatchGoalContinuation: async message => { dispatched.push({ message, options: { synthetic: true } }); },
     getPauseState: () => pause,
     setPauseState: paused => {
       pause = paused ? { paused: true, pausedAt: Date.now() } : { paused: false };
@@ -96,11 +89,11 @@ function createMockPort() {
       schedules.push(item);
       return { item, snapshot: { items: [...schedules] } };
     },
-    cancelSchedule: (id, all) => {
+    cancelSchedule: params => {
       const before = schedules.length;
-      if (all) schedules.length = 0;
-      else if (typeof id === "number") {
-        const idx = schedules.findIndex(item => item.id === id);
+      if (params.all) schedules.length = 0;
+      else {
+        const idx = schedules.findIndex(item => item.id === params.id);
         if (idx >= 0) schedules.splice(idx, 1);
       }
       return { cancelled: before - schedules.length, snapshot: { items: [...schedules] } };
@@ -130,10 +123,9 @@ function createMockPort() {
     get goalToolActive() { return goalToolActive; },
     get otherModeExited() { return otherModeExited; },
     get sendGoalContextCalls() { return sendGoalContextCalls; },
-    get resumeHistoryCalls() { return resumeHistoryCalls; },
     dispatched,
     completedLogs,
-    setActivity(next: string) { activity = next; },
+    setCanDispatch(next: boolean) { canDispatch = next; },
     setNonGoalToolInTurn(called: boolean) { nonGoalToolInTurn = called; },
     setHistoryGoal(next: KernelGoalState | undefined) { historyGoal = next; },
     markGoalComplete() {
@@ -146,6 +138,7 @@ function createMockPort() {
 }
 
 describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
+  afterEach(() => vi.useRealTimers());
   it("Precise 与 Goal 严格互斥且自动有序退出旧模式并维护 goal 工具激活态", async () => {
     const mock = createMockPort();
     const guard = new WorkflowModeGuard();
@@ -192,7 +185,8 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     orch.dispose();
   });
 
-  it("Goal 结算累加轮次、执行防空转自动续跑，并响应宿主中止与完成收口", async () => {
+  it("普通空轮仍续一次，空续轮立即停，并响应宿主中止与完成收口", async () => {
+    vi.useFakeTimers();
     const mock = createMockPort();
     const guard = new WorkflowModeGuard();
     const orch = new WorkflowModeOrchestrator(mock.port, guard, () => {});
@@ -201,21 +195,20 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     expect(mock.sendGoalContextCalls).toBe(1);
     await orch.onTurnSettled();
     expect(orch.getGoalSnapshot().turns).toBe(1);
-    await new Promise(r => setTimeout(r, 420));
+    vi.advanceTimersByTime(350);
     expect(mock.dispatched).toEqual([{ message: "CONTINUE_GOAL", options: { synthetic: true } }]);
 
-    // 活动摘要未变时抑制空转续跑
-    await orch.onTurnSettled();
+    // 第一次真实续跑无工具活动，立即停止。
+    await orch.onTurnSettled("");
     expect(orch.getGoalSnapshot().turns).toBe(2);
-    await new Promise(r => setTimeout(r, 420));
+    vi.advanceTimersByTime(350);
     expect(mock.dispatched).toHaveLength(1);
 
     // 用户新消息解除抑制，但宿主 abort 后立即阻断续跑
     orch.onUserPromptSubmitted();
-    mock.setActivity("turn-3-progress");
     orch.onHostAbort();
     await orch.onTurnSettled();
-    await new Promise(r => setTimeout(r, 420));
+    vi.advanceTimersByTime(350);
     expect(mock.dispatched).toHaveLength(1);
 
     // 模型标记 goal complete 时自动收口并撤回 goal 工具，且保留会话目标历史供概览展示
@@ -239,6 +232,55 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
       ["通过集成验收", "complete"],
     ]);
     orch.dispose();
+  });
+
+  it.each(["重复", "空"] as const)("工具续轮有变化才推进，遇到%s时停止；普通介入重新开始", async last => {
+    vi.useFakeTimers();
+    const mock = createMockPort();
+    const orch = new WorkflowModeOrchestrator(mock.port, new WorkflowModeGuard(), () => {});
+    try {
+      await orch.goalAction({ op: "create", objective: "续轮差分" });
+      for (const [index, activity] of [undefined, "工具甲", "工具乙", last === "重复" ? "工具乙" : ""].entries()) {
+        await orch.onTurnSettled(activity);
+        vi.advanceTimersByTime(350);
+        expect(mock.dispatched).toHaveLength(Math.min(3, index + 1));
+      }
+      // 用户在续轮中插话或原生自行交付的新轮不是续轮。
+      await orch.onTurnSettled();
+      vi.advanceTimersByTime(350);
+      expect(mock.dispatched).toHaveLength(4);
+    } finally {
+      orch.dispose();
+    }
+  });
+
+  it("实际派发前重新检查队列、暂停和预算，普通预算修改不能解除宿主停止", async () => {
+    vi.useFakeTimers();
+    const mock = createMockPort();
+    const orch = new WorkflowModeOrchestrator(mock.port, new WorkflowModeGuard(), () => {});
+    try {
+      await orch.goalAction({ op: "create", objective: "执行边界" });
+      await orch.onTurnSettled();
+      mock.setCanDispatch(false);
+      vi.advanceTimersByTime(350);
+      mock.setCanDispatch(true);
+      await orch.onTurnSettled();
+      orch.setPause({ paused: true });
+      vi.advanceTimersByTime(350);
+      orch.setPause({ paused: false });
+      await orch.onTurnSettled();
+      mock.markGoalBudgetLimited();
+      vi.advanceTimersByTime(350);
+      expect(mock.dispatched).toEqual([]);
+      await orch.goalAction({ op: "budget", tokenBudget: 100_000 });
+      orch.onHostAbort();
+      await orch.goalAction({ op: "budget", tokenBudget: 200_000 });
+      await orch.onTurnSettled();
+      vi.advanceTimersByTime(350);
+      expect(mock.dispatched).toEqual([]);
+    } finally {
+      orch.dispose();
+    }
   });
 
   it("支持 Guided Goal 访谈派发与 Pause 全局暂停状态事件", async () => {
@@ -282,14 +324,13 @@ describe("WorkflowModeOrchestrator（M3-S4 零 SDK 编排器）", () => {
     mock.setHistoryGoal({
       enabled: true,
       mode: "active",
-      goal: { id: "g-old", objective: "过夜批量迁移", status: "active", tokensUsed: 8000, timeUsedSeconds: 120, updatedAt: Date.now() },
+      goal: { id: "g-old", objective: "过夜批量迁移", status: "active", tokensUsed: 8000, timeUsedSeconds: 120, createdAt: 100, updatedAt: 200 },
     });
     const guard = new WorkflowModeGuard();
     const orch = new WorkflowModeOrchestrator(mock.port, guard, () => {});
 
     await orch.reconcileFromHistory();
-    expect(mock.resumeHistoryCalls).toBe(1);
-    expect(orch.getGoalSnapshot().status).toBe("paused");
+    expect(orch.getGoalSnapshot()).toMatchObject({ status: "paused", id: "g-old", turns: 2 });
     expect(guard.active).toBe("goal");
     expect(orch.isGoalActive).toBe(false);
     expect(mock.goalToolActive).toBe(false);

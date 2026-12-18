@@ -7,7 +7,7 @@ import { message } from '../components/ui';
 import { currentModel, selectedOptions } from '../model-options';
 import type { WorkspaceModels } from '../provider-scope';
 import { isBlockingRequest, selectNextRequestId, settledNotice } from './attention';
-import { bindMigration, commitEdit, createPathReload } from './edit';
+import { commitEdit, createPathReload } from './edit';
 import { alignDeliveredHead, pendingInputsFromDraft, pendingInputsFromReceipts, projectDeliveredUser } from './pending-inputs';
 import {
   classifySteerError, convertItemToFollowUp, formatDeferredQueueNotice,
@@ -15,9 +15,10 @@ import {
 } from './model-switch';
 import { lateTurnPatch, reduceEvents } from './reduce';
 import { appendAdvisorCard, canStopAdvisor, createAdvisorLedger, settledAdvisors } from './advisors';
-import { createResponder, settledRequests, stopRequestPatch } from './interaction';
+import { createResponder, receiveScheduleReturn, settledRequests, stopRequestPatch } from './interaction';
 import { applyPlanEvent } from './plan';
-import { applyWorkflowEvent, initWorkflowPatch } from './workflow';
+import { applyWorkflowEvent } from './workflow';
+import { initializeChat, needsSession } from './session-init';
 import { dropRequest } from './subagents';
 
 interface Run {
@@ -31,12 +32,11 @@ interface Run {
   /** 合批窗口。 */ timer?: number;
   /** 本轮开始时捕获的项目和目录版本。 */ publish(models: Workbench['models']): void;
   /** 已结算或撤销的请求不因迟到副本重新停驻。 */ closedRequests?: Set<string>;
-  /** 已提交宿主、待同轮用户消息事件领取的插话乐观附件队列。 */ steerInputs?: Array<{ /** 对应插话待发项。 */ id: string; /** 乐观附件快照。 */ inputs?: PendingInput[] }>;
+  /** 本轮尚未送达的插话票据，按提交顺序领取。 */ steerInputs?: Array<{ /** 乐观附件快照。 */ inputs?: PendingInput[] }>;
   /** 由宿主原生事件触发的外部轮次（由 agent_end 自动收尾）。 */ external?: boolean;
   /** SDK 已结算或正在回读此轮；命令回执仍可能在途。 */ ended?: boolean;
   /** 本轮已锁定的模型与参数快照。 */ config?: RunningConfig;
 }
-
 /** 统一处理宿主事件和命令回执，不依赖当前可见的会话投递。 */
 export function createRuntime(client: Desktop, get: () => Workbench,
   change: (id: string, patch: Partial<Chat>) => void, catalogs: WorkspaceModels,
@@ -52,7 +52,6 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (run) (run.closedRequests ??= new Set()).add(req.requestId);
     else void next(req.tabId);
   });
-
   function update(id: string, alter: (turn: Turn) => Turn) {
     const turns = find(id).turns!.slice();
     turns[turns.length - 1] = alter(turns.at(-1)!);
@@ -86,35 +85,39 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     change(id, { queue });
     void start(id, { ...item, model }, undefined, item);
   }
-
   async function steer(id: string, run: Run) {
-    const chat = find(id);
-    if (run.pending || run.steering || run.stopped || chat.blocked || chat.requests.length || chat.paused) return;
+    const chat = find(id), turn = chat.turns?.at(-1);
+    if (run.pending || run.steering || run.stopped || run.ended || chat.blocked || chat.requests.length || chat.paused) return;
     const item = chat.queue.find(p => p.mode === 'steer');
-    if (!item || isLocalQueueItem(item) || chat.turns?.at(-1)?.localShell) return;
+    if (!item || isLocalQueueItem(item) || !turn?.workerTurnId || turn.localShell) return;
     const diff = runningConfigDiff(run.config, item);
     if (diff !== 'none') {
       change(id, { queue: convertItemToFollowUp(chat.queue, item) });
       if (get().active === id) message.info(formatDeferredQueueNotice(diff, 'steer'));
       return;
     }
+    const input = sendInput(item), ticket = { inputs: pendingInputsFromDraft(item.files, input.imageAnchors) };
+    const tickets = (run.steerInputs ??= []);
     run.steering = true;
-    change(id, { queue: chat.queue.filter(p => p !== item), pendingSteers: (chat.pendingSteers ?? 0) + 1 });
-    const input = sendInput(item);
-    const steerTicket = { id: item.id, inputs: pendingInputsFromDraft(item.files, input.imageAnchors) };
-    (run.steerInputs ??= []).push(steerTicket);
+    tickets.push(ticket);
+    change(id, { queue: chat.queue.filter(p => p !== item), pendingSteers: tickets.length });
     try {
-      await host.sendPrompt(id, { ...input, streamingBehavior: 'steer' });
+      await host.sendPrompt(id, { ...input, streamingBehavior: 'steer', steerTurnId: turn.workerTurnId });
     } catch (error) {
-      const idx = run.steerInputs.indexOf(steerTicket);
-      if (idx >= 0) run.steerInputs.splice(idx, 1);
-      const current = find(id), { defer, notice } = classifySteerError(error);
-      const pendingPatch = runs.get(id) === run ? { pendingSteers: Math.max(0, (current.pendingSteers ?? 0) - 1) } : {};
-      change(id, { queue: [defer ? { ...item, mode: 'followUp' } : item, ...current.queue], ...(defer ? {} : { paused: true }), ...pendingPatch });
-      if (defer) { if (get().active === id) message.info(notice); } else message.error(notice);
+      const index = tickets.indexOf(ticket), current = find(id);
+      if (index < 0 || !current) return;
+      tickets.splice(index, 1);
+      const sameRun = runs.get(id) === run, waiting = sameRun && !run.ended ? { pendingSteers: tickets.length } : {};
+      if (String(error).includes('WORKER_CRASHED_UNKNOWN_OUTCOME')) {
+        change(id, { blocked: 'unknown', paused: true, ...waiting });
+        return void message.warning('插话结果未知，请核对记录后再继续');
+      }
+      const { defer, notice } = classifySteerError(error);
+      change(id, { queue: [defer ? { ...item, mode: 'followUp' } : item, ...current.queue],
+        ...((!defer || !sameRun) && { paused: true }), ...waiting });
+      if (defer) { if (sameRun && get().active === id) message.info(notice); } else message.error(notice);
     } finally { run.steering = false; }
   }
-
   function receive(ev: HostControlEvent) {
     const id = ev.tabId;
     const chat = find(id);
@@ -138,6 +141,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       return;
     }
     if (ev.kind === 'ui_request') {
+      if (ev.request.method === 'schedule_return') return void receiveScheduleReturn(host, chat, ev, change);
       if (ev.request.fireAndForget) {
         if (ev.request.method === 'notify' && ev.request.message) message.info(ev.request.message);
       } else if ((ev.request.meta?.advisor ? chat.tab?.status === 'ready' && !chat.blocked && !run?.stopped && !advisors.closed(id, ev.requestId)
@@ -188,16 +192,24 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       if (event.type === 'pause_state' && event.pause && !event.pause.paused) void next(id);
       return;
     }
-    if (event.type === 'schedule_fired' && event.scheduleFired && !run) { attachExternalRun(id, chat, event.scheduleFired.item.text); return; }
-    if (event.type === 'agent_start' && (event.advisorContinuation ? !run || run.ended
-      : !run && (chat.goal?.status === 'active' || chat.goal?.status === 'guided'))) {
-      const reconcile = run?.reconcile;
-      run = attachExternalRun(id, chat, '');
-      run.reconcile = reconcile;
+    if (event.type === 'schedule_fired' && event.scheduleFired) {
+      if (!event.scheduleFired.queued && (!run || run.ended)) attachExternalRun(id, chat, event.scheduleFired.item.text, run);
+      return;
     }
+    if (event.type === 'agent_start' && (event.advisorContinuation ? !run || run.ended
+      : !run && (chat.goal?.status === 'active' || chat.goal?.status === 'guided'))) run = attachExternalRun(id, chat, '', run);
     const late = lateTurnPatch(chat, event, Boolean(run && !run.pending));
     if (late) { change(id, late); return; }
-    if (!run) return;
+    if (event.type === 'notice') {
+      const revised = event.modelUpdate;
+      if (run && revised && get().active === id) {
+        const models = get().models, index = models.findIndex(m => m.provider === revised.provider && m.id === revised.id);
+        if (index !== -1) run.publish(models.with(index, revised));
+      }
+      if (event.message) message.warning(event.message);
+      return;
+    }
+    if (!run || event.type === 'terminal_opened' || event.type === 'terminal_data' || event.type === 'terminal_closed') return;
     if (event.type === 'edit_committed') {
       if (!run.pending || !event.userEntryId) return;
       advisors.rememberCards(id, chat.turns!);
@@ -206,24 +218,15 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       if (get().preview?.chatId === id) get().inspect();
       return flush(id, run);
     }
-    if (event.type === 'notice') {
-      const revised = event.modelUpdate;
-      if (revised && get().active === id) {
-        const models = get().models, index = models.findIndex(m => m.provider === revised.provider && m.id === revised.id);
-        if (index !== -1) run.publish(models.with(index, revised));
-      }
-      if (event.message) message.warning(event.message);
-      return;
-    }
-    if (event.type === 'terminal_opened' || event.type === 'terminal_data' || event.type === 'terminal_closed') return;
     if (event.type === 'turn_end' || (event.type === 'agent_start' && !event.turnId)) return;
     if (event.type === 'turn_start') void steer(id, run);
     // steer 的命令回执只表示入队；用户消息事件才给出实际交付位置。
     if (event.type === 'message_end' && event.role === 'user') {
       const payload = event.payload as MessageEndPayload;
       if (run.users++ > 0) {
-        if (chat.pendingSteers) change(id, { pendingSteers: chat.pendingSteers - 1 });
-        const { text, pendingInputs } = projectDeliveredUser(payload, run.steerInputs?.shift()?.inputs);
+        const tickets = payload.scheduleId === undefined && !run.ended && run.steerInputs?.length ? run.steerInputs : undefined;
+        const { text, pendingInputs } = projectDeliveredUser(payload, tickets?.shift()?.inputs);
+        if (tickets) change(id, { pendingSteers: tickets.length });
         flush(id, run);
         if (text.trim() || pendingInputs?.length) {
           update(id, t => ({ ...t, progress: undefined, blocks: [...t.blocks, { kind: 'user', text, ...(pendingInputs && { pendingInputs }) }] }));
@@ -246,15 +249,15 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       run.ended = true;
       const ids = event.settlement?.userEntryIds;
       if (ids && ids.length !== run.users) run.reconcile = true;
-      change(id, { ...settledRequests(find(id)), warming: false, locatedCall: undefined });
+      // 停止投影旧票据，仍允许未交付项的迟到拒收归还待发队列。
+      change(id, { ...settledRequests(find(id)), warming: false, locatedCall: undefined, pendingSteers: undefined });
       if (run.external) {
         if (run.reconcile && chat.path) void transcript.settle(id, run).then(() => { if (runs.get(id) === run) settleExternal(id, run); });
         else settleExternal(id, run);
       }
     }
   }
-  const unsubscribe = host.onEvent(receive);
-  window.addEventListener('pagehide', unsubscribe, { once: true });
+  window.addEventListener('pagehide', host.onEvent(receive), { once: true });
 
   function settleExternal(id: string, run: Run) {
     flush(id, run); runs.delete(id);
@@ -265,9 +268,10 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     if (kind) get().notifySession(id, kind);
     void next(id);
   }
-  function attachExternalRun(id: string, chat: Chat, label: string): Run {
+  function attachExternalRun(id: string, chat: Chat, label: string, previous?: Run): Run {
     const started = Date.now(), turn: Turn = { id: crypto.randomUUID(), started, user: label, blocks: [] };
-    const run: Run = { stopped: false, submitted: true, steering: false, batch: [], users: 0, external: true, publish: catalogs.capture(chat) };
+    const run: Run = { stopped: false, submitted: true, steering: false, batch: [], users: 0,
+      external: true, reconcile: previous?.reconcile, publish: catalogs.capture(chat) };
     runs.set(id, run); change(id, { running: true, runningConfig: undefined, updated: started, turns: [...(chat.turns ?? []), turn] });
     return run;
   }
@@ -280,9 +284,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
   }
 
   async function start(id: string, draft: Draft, editing?: MessageEdit, queued?: Chat['queue'][number], displayPrefix?: string) {
-    const chat = find(id);
-    const params = sendInput(draft, editing?.text);
-    const started = Date.now();
+    const chat = find(id), params = sendInput(draft, editing?.text), started = Date.now();
     const pendingInputs = editing ? pendingInputsFromReceipts(editing.inputs, editing.imageOffsets, editing.thumbnails)
       : params.localBash ? undefined : pendingInputsFromDraft(draft.files, params.imageAnchors);
     const userText = params.localBash ? '' : editing?.imageOffsets ? params.message : trimTrailingBlankLines(params.message);
@@ -296,13 +298,10 @@ export function createRuntime(client: Desktop, get: () => Workbench,
     runs.set(id, run);
     change(id, editing ? { running: true, runningConfig: config } : { running: true, runningConfig: config, updated: started, turns: [...chat.turns!, turn] });
     try {
-      if (!chat.tab) await host.registerTab({ tabId: id, cwd: chat.cwd, sessionPath: chat.path });
-      if (chat.tab?.status !== 'ready' || !chat.tab.sessionPath) {
-        const state = await host.initSession(id, { provider: params.provider, modelId: params.modelId, ephemeral: false,
-          localOnly: !!params.localBash, fork: chat.fork && { ...chat.fork, title: chat.title } });
-        const current = find(id);
-        change(id, { fork: undefined, jobs: current.jobs ?? state.jobs, services: current.services ?? state.services, advisors: current.advisors ?? state.advisors,
-          ...initWorkflowPatch(state), ...state.migratedUsers && bindMigration(current, state.migratedUsers) });
+      if (needsSession(chat)) {
+        await initializeChat(client, get, change, chat, {
+          provider: params.provider, modelId: params.modelId, localOnly: !!params.localBash,
+        });
         const models = params.localBash ? undefined : await host.listModels(id);
         if (models?.length) {
           run.publish(models);
@@ -356,6 +355,7 @@ export function createRuntime(client: Desktop, get: () => Workbench,
       error: run.stopped ? '已停止' : t.error }));
     const current = find(id);
     if (current.path && ((run.reconcile && !run.pending) || (editing && current.blocked === 'unknown'))) {
+      if (!run.ended && run.steerInputs?.length) change(id, { pendingSteers: undefined });
       run.ended = true;
       await transcript.settle(id, run);
     }

@@ -1,8 +1,8 @@
 /** 主进程 IPC 辅助构造器：收敛计划另存对话框与自定义供应商操作，保持 ipc-handlers.ts 精简。 */
 import { dialog, type BrowserWindow } from 'electron';
-import type { HostControlFacade } from '@omp-bot/host-core';
+import type { HostControlEvent, HostControlFacade } from '@omp-bot/host-core';
 import type { ImageAnchor, InputAttachment, InputImagePosition, ModelSummary, ProviderScope, SessionPlanSaveParams, SessionPlanSaveResult } from '@omp-bot/protocol';
-import type { FetchProviderModelsInput, ProviderSummary, SaveProviderInput } from '../shared/desktop';
+import type { Desktop, FetchProviderModelsInput, ProviderSummary, SaveProviderInput } from '../shared/desktop';
 import type { ComposerAsset } from '../shared/input';
 import { fetchProviderModels, listProviders, removeProvider, saveProvider } from './custom-providers';
 import { resolveImagePositions } from './input-assets';
@@ -10,6 +10,42 @@ import { resolveImagePositions } from './input-assets';
 interface ResolvedInput {
   /** 原件经现有窗口/会话权限核验。 */ attachments?: InputAttachment[];
   /** 定位结果只使用经核验的原件下标。 */ imagePositions?: InputImagePosition[];
+}
+
+/** 主窗口只能答复自己收到的请求。定时退回、顾问审批不随主轮结算或同代启动完成而失效。 */
+export function createUiRoutes(host: HostControlFacade) {
+  const awaiting = new Map<string, { tabId: string; epoch: number; independentOfTurn: boolean }>();
+  const respondUi: Desktop['host']['respondUi'] = async (id, epoch, requestId, response) => {
+    const route = awaiting.get(requestId);
+    if (route?.tabId !== id || route.epoch !== epoch) return false;
+    awaiting.delete(requestId);
+    return host.respondUi(requestId, response);
+  };
+  function observe(event: HostControlEvent) {
+    const { tabId } = event;
+    if (event.kind === 'ui_request') {
+      const { request, requestId, runtimeEpoch } = event;
+      if (!request.fireAndForget) awaiting.set(requestId, { tabId, epoch: runtimeEpoch,
+        independentOfTurn: request.method === 'schedule_return' || Boolean(request.meta?.advisor) });
+      return;
+    }
+    if (event.kind === 'session_event') {
+      const { type, requestId } = event.event;
+      if (type === 'ui_cancelled' && requestId) {
+        const route = awaiting.get(requestId);
+        if (route?.tabId === tabId && route.epoch === event.runtimeEpoch) awaiting.delete(requestId);
+      }
+      if (type !== 'agent_end') return;
+    }
+    for (const [key, origin] of awaiting) {
+      if (origin.tabId !== tabId) continue;
+      if (event.kind === 'session_event' && (origin.independentOfTurn || origin.epoch !== event.runtimeEpoch)) continue;
+      if (event.kind === 'tab_status' && event.tab.runtimeEpoch === origin.epoch &&
+        (event.tab.status === 'starting' || event.tab.status === 'ready')) continue;
+      awaiting.delete(key);
+    }
+  }
+  return { observe, respondUi, clear: () => awaiting.clear() };
 }
 
 /** 弹出系统保存框并委托内核写出计划正文。 */

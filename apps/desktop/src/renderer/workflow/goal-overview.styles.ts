@@ -45,7 +45,7 @@ export const OV_GOAL_GLYPH_CLASS = cn(
   'data-[status=guided]:text-[var(--prism-violet,#9b6dff)]',
   'data-[status=paused]:text-[var(--status-attention,#f59e0b)]',
   'data-[status=budget-limited]:text-[var(--status-attention,#f59e0b)]',
-  'data-[status=complete]:text-ink-secondary',
+  'data-[status=complete]:text-ink-secondary data-[status=history]:text-ink-secondary',
   'data-[status=dropped]:text-ink-muted',
 );
 
@@ -64,6 +64,7 @@ export const OV_GOAL_TITLE_CLASS = 'ov-goal-title flex-1 min-w-0 overflow-hidden
 /** 目标右侧状态/轮次标签。 */
 export const OV_GOAL_TAG_CLASS = cn(
   'ov-goal-tag flex-none text-[10.5px] font-[560] tabular-nums py-px px-[6px] rounded-full',
+  'data-[status=history]:text-ink-secondary data-[status=history]:bg-hover',
   'data-[status=active]:text-[var(--status-success,#34d399)] data-[status=active]:bg-[color-mix(in_srgb,var(--status-success,#34d399)_14%,transparent)]',
   'data-[status=guided]:text-[var(--prism-violet,#9b6dff)] data-[status=guided]:bg-[color-mix(in_srgb,var(--prism-violet,#9b6dff)_14%,transparent)]',
   'data-[status=paused]:text-[var(--status-attention,#f59e0b)] data-[status=paused]:bg-[color-mix(in_srgb,var(--status-attention,#f59e0b)_15%,transparent)]',

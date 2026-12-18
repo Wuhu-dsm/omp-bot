@@ -46,10 +46,8 @@ async function inspect({ page, shot, app }, cold) {
   const buttons = turn.locator(readButton);
   await turn.locator('.mixed-title[aria-expanded=false]').waitFor();
   assert.equal(await buttons.count(), 0, '成功组默认收起');
-  await group.click();
-  const bundle = turn.locator('[data-read-bundle] > button');
-  assert.equal(await bundle.getAttribute('aria-expanded'), 'false');
-  await bundle.press('Enter');
+  await group.press('Enter');
+  assert.equal(await turn.locator('[data-read-bundle]').count(), 0, '组内读取应直接平铺');
   await buttons.first().waitFor();
   assert.equal(await buttons.count(), requests.length);
   assert.deepEqual(await buttons.locator('.tool-name').allTextContents(),
@@ -66,19 +64,19 @@ async function inspect({ page, shot, app }, cold) {
     if (el.classList.contains('tool-range')) return 'range';
     return el.tagName.toLowerCase();
   }))), [
-    ['verb', 'icon', 'name', 'range'],
-    ['verb', 'icon', 'name', 'range'],
-    ['verb', 'icon', 'name', 'range'],
-    ['verb', 'icon', 'name', 'range'],
-    ['verb', 'icon', 'name'],
-    ['verb', 'icon', 'name', 'range'],
-    ['verb', 'icon', 'name', 'range'],
-    ['verb', 'icon', 'name', 'range'],
+    ['icon', 'verb', 'name', 'range'],
+    ['icon', 'verb', 'name', 'range'],
+    ['icon', 'verb', 'name', 'range'],
+    ['icon', 'verb', 'name', 'range'],
+    ['icon', 'verb', 'name'],
+    ['icon', 'verb', 'name', 'range'],
+    ['icon', 'verb', 'name', 'range'],
+    ['icon', 'verb', 'name', 'range'],
     ['icon', 'verb', 'range'],
-    ['verb', 'icon', 'name', 'range'],
-  ], '有目标名时图标应紧贴文件名前方，批量读取保留图标在动作前');
+    ['icon', 'verb', 'name', 'range'],
+  ], '读取图标在动作前，批量读取无单个名称');
   assert.doesNotMatch(await turn.locator('.mixed-group').innerText(), /超出快照上限|仅摘要/);
-  const panel = page.getByRole('complementary', { name: '文件预览' });
+  const panel = page.locator('[data-right-active-kind=preview] [data-stream-preview-pane]');
   const image = panel.getByRole('img', { name: picture });
   await buttons.first().click();
   await image.evaluate(img => img.decode());
@@ -151,7 +149,7 @@ async function inspect({ page, shot, app }, cold) {
     for (const [width, height] of [[680, 600], [1280, 800]]) {
       await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height]);
       await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
-      await page.locator(width === 680 ? '.pv-panel.is-overlay' : '.pv-panel:not(.is-overlay)').waitFor();
+      await page.locator(`[data-workspace-layout=${width === 680 ? 'narrow' : 'wide'}] [data-stream-preview-pane]`).waitFor();
       for (const theme of ['light', 'dark']) {
         if (await page.locator('html').getAttribute('data-theme') !== theme) await page.locator('#themeToggleBtn').click();
         await page.locator(`html[data-theme=${theme}]`).waitFor();
@@ -171,13 +169,13 @@ async function inspect({ page, shot, app }, cold) {
   assert.equal(await panel.locator('.pv-line, .pv-browser').count(), 0);
 
   if (!cold) {
-    await bundle.press('Space');
+    await group.press('Space');
     await buttons.first().waitFor({ state: 'detached' });
     await panel.getByRole('region').focus();
     await page.keyboard.press('Escape');
     await panel.waitFor({ state: 'detached' });
-    assert.ok(await bundle.evaluate(b => b === document.activeElement), '已收起的读取段仍可用键盘从预览回到标题');
-    assert.equal(await bundle.getAttribute('aria-expanded'), 'false');
+    assert.ok(await group.evaluate(b => b === document.activeElement), '工具组收起后键盘从预览回到组标题');
+    assert.equal(await group.getAttribute('aria-expanded'), 'false');
     await page.keyboard.press('Enter');
     await buttons.nth(9).press('Enter');
     await panel.getByText('本次发现 1 处合并冲突').waitFor();
@@ -189,7 +187,7 @@ async function inspect({ page, shot, app }, cold) {
     await panel.waitFor({ state: 'detached' });
     assert.ok(await group.evaluate(b => b === document.activeElement));
     await group.click();
-    assert.equal(await bundle.getAttribute('aria-expanded'), 'true', '恢复原先手动展开的读取段');
+    assert.equal(await buttons.count(), requests.length, '重开工具组直接恢复所有读取行');
     await buttons.nth(9).click();
     await duration.click();
     await panel.getByRole('region').focus();
@@ -204,20 +202,20 @@ async function inspect({ page, shot, app }, cold) {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(680, 600));
   await page.locator('#themeToggleBtn').click();
   await buttons.nth(2).press('Enter');
-  await page.locator('.pv-panel.is-overlay .pv-range-note').waitFor();
+  await page.locator('[data-workspace-covered=true] [data-stream-preview-pane] .pv-range-note').waitFor();
   assert.ok(await panel.locator('.pv-modes').evaluate(row => row.scrollWidth <= row.clientWidth));
   await shot('narrow-excerpt');
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'detached' });
   await buttons.first().press('Enter');
-  await page.locator('.pv-panel.is-overlay').waitFor();
+  await page.locator('[data-workspace-covered=true] [data-stream-preview-pane]').waitFor();
   await image.evaluate(img => img.decode());
   await shot('narrow');
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'detached' });
   assert.ok(await buttons.first().evaluate(b => b === document.activeElement));
   await buttons.nth(7).press('Enter');
-  await page.locator('.pv-panel.is-overlay .pv-jumps').waitFor();
+  await page.locator('[data-workspace-covered=true] [data-stream-preview-pane] .pv-jumps').waitFor();
   await jump('70–72', 70);
   await shot('narrow-segmented');
   await page.keyboard.press('Escape');
@@ -244,9 +242,9 @@ async function inspectFailure(page) {
       : el.classList.contains('tool-verb') ? 'verb'
         : el.classList.contains('tool-name') ? 'name'
           : el.classList.contains('tool-range') ? 'range' : el.tagName.toLowerCase())),
-  ['verb', 'icon', 'name', 'range'], '有目标名的失败读取行同样将图标放在目标名称前');
+  ['icon', 'verb', 'name', 'range'], '失败读取行同样将图标放在动作前');
   await button.click();
-  const panel = page.getByRole('complementary', { name: '文件预览' });
+  const panel = page.locator('[data-right-active-kind=preview] [data-stream-preview-pane]');
   await panel.getByText('读取失败', { exact: true }).waitFor();
   assert.match(await panel.locator('.pv-read-text').innerText(), /not found|ENOENT/i);
   assert.equal(await panel.locator('.pv-jump, .pv-line, .pv-browser, img').count(), 0);

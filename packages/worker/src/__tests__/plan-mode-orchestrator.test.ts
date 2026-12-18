@@ -44,10 +44,9 @@ interface MockHarness {
     restoredModels: PlanPreModelSnapshot[];
     steeredCount: number;
     abortedCount: number;
-    resetCalls: Array<{ planFilePath: string; planContent: string }>;
+    resetAllowed: boolean;
     dispatchedApproved: Array<{ planFilePath: string; planContent: string; contextPreserved: boolean }>;
     dispatchedRefine: string[];
-    modeChanges: Array<{ mode: string; data?: Record<string, unknown> }>;
     orderLog: string[];
   };
 }
@@ -72,10 +71,9 @@ function createHarness(): MockHarness {
     restoredModels: [],
     steeredCount: 0,
     abortedCount: 0,
-    resetCalls: [],
+    resetAllowed: true,
     dispatchedApproved: [],
     dispatchedRefine: [],
-    modeChanges: [],
     orderLog: [],
   };
 
@@ -105,19 +103,18 @@ function createHarness(): MockHarness {
     autosaveApprovedPlan: async () => null,
     compactForPlan: async (_p, _m, onBeforeFlush) => {
       state.orderLog.push("compact:start");
-      if (state.compactionOutcome === "completed") {
-        await onBeforeFlush();
-        state.orderLog.push("compact:done");
-      }
+      await onBeforeFlush(state.compactionOutcome);
+      if (state.compactionOutcome === "completed") state.orderLog.push("compact:done");
       return state.compactionOutcome;
     },
-    resetContextForPlan: async (planFilePath, planContent) => {
-      state.resetCalls.push({ planFilePath, planContent });
-      state.files.set(planFilePath, planContent);
+    resetContextForPlan: async () => {
+      if (!state.resetAllowed) return false;
       state.orderLog.push("resetContext");
+      return true;
     },
     markPlanApprovedAndSent: async () => { state.orderLog.push("markApproved"); },
-    appendModeChange: (mode, data) => { state.modeChanges.push({ mode, data }); },
+    appendPlan: () => { state.orderLog.push("plan"); },
+    appendPlanExit: () => { state.orderLog.push("exit"); },
     readHistoryMode: () => state.historyMode,
     dispatchApprovedPlan: async (input) => { state.dispatchedApproved.push(input); state.orderLog.push("dispatchApproved"); },
     dispatchRefine: async (feedback) => { state.dispatchedRefine.push(feedback); state.orderLog.push("dispatchRefine"); },
@@ -230,7 +227,7 @@ describe("PlanModeOrchestrator 计划模式闭环", () => {
     expect(h.state.dispatchedRefine).toEqual(["请补充回滚方案"]);
   });
 
-  test("compact 批准在压缩回调延迟切换执行模型；压缩取消时保留审阅不退出", async () => {
+  test("compact 压缩后切换执行模型；取消保留批准引用但不派发", async () => {
     const h = createHarness();
     h.state.roleTransition = { kind: "apply", model: PLAN_MODEL, deferred: false };
     h.state.tiers = [
@@ -266,16 +263,42 @@ describe("PlanModeOrchestrator 计划模式闭环", () => {
     expect(h.state.dispatchedApproved[0]?.contextPreserved).toBe(true);
   });
 
+  test("压缩失败保留已批准的最新稿且恢复模型，不执行也不接受重复确认", async () => {
+    const h = createHarness();
+    h.state.roleTransition = { kind: "apply", model: PLAN_MODEL, deferred: false };
+    h.state.compactionOutcome = "failed";
+    await h.orchestrator.enter();
+    const review = (await h.orchestrator.onProposalReady({ title: "失败回归", planFilePath: "local://PLAN.md" }))!;
+    const request = { reviewId: review.reviewId, choice: "compact" as const, editedContent: "# 保留本次编辑" };
+    const first = h.orchestrator.resolve(request);
+    expect(await h.orchestrator.resolve(request)).toMatchObject({ accepted: false, dispatched: false });
+    expect(await first).toMatchObject({
+      accepted: true, dispatched: false, notice: expect.stringContaining("压缩失败"),
+      plan: { status: "inactive", approvedPlanFilePath: review.planFilePath },
+    });
+    expect(h.state.files.get(review.planFilePath)).toBe(request.editedContent);
+    expect(h.state.restoredModels).toEqual([DEFAULT_MODEL]);
+    expect(h.state.dispatchedApproved).toEqual([]);
+    expect(h.state.orderLog).not.toContain("markApproved");
+    expect(await h.orchestrator.resolve(request)).toMatchObject({ accepted: false, dispatched: false });
+  });
+
   test("execute 清空上下文调用 resetContextForPlan 并保留同会话计划目录", async () => {
     const h = createHarness();
     await h.orchestrator.enter();
     await h.orchestrator.onProposalReady({ title: "清空执行方案", planFilePath: "local://PLAN.md" });
     const reviewId = h.orchestrator.getSnapshot().review!.reviewId;
 
+    h.state.resetAllowed = false;
+    expect(await h.orchestrator.resolve({ reviewId, choice: "execute", editedContent: "# 忙态最新稿" })).toMatchObject({
+      accepted: false, dispatched: false, plan: { status: "reviewing", review: { reviewId, planContent: "# 忙态最新稿" } },
+    });
+    expect(h.state.dispatchedApproved).toEqual([]);
+    h.state.resetAllowed = true;
     const approved = await h.orchestrator.resolve({ reviewId, choice: "execute" });
     expect(approved).toMatchObject({ accepted: true, dispatched: true });
-    expect(h.state.resetCalls.length).toBe(1);
-    expect(h.state.dispatchedApproved[0]?.contextPreserved).toBe(false);
+    expect(h.state.orderLog.indexOf("resetContext")).toBeLessThan(h.state.orderLog.indexOf("tools:restore:true"));
+    expect(h.state.dispatchedApproved).toEqual([{ planFilePath: "local://PLAN.md", planContent: "# 忙态最新稿", contextPreserved: false }]);
     expect(h.orchestrator.getSnapshot().approvedPlanFilePath).toBe("local://PLAN.md");
   });
 
@@ -287,6 +310,15 @@ describe("PlanModeOrchestrator 计划模式闭环", () => {
     expect(snap.status).toBe("planning");
     expect(snap.planFilePath).toBe("local://PLAN.md");
     expect(h.guard.active).toBe("plan");
+  });
+
+  test("无原模型的历史不能把重开后的当前模型误认作原模型", async () => {
+    const h = createHarness();
+    h.state.historyMode = { mode: "plan", planFilePath: "local://PLAN.md" };
+    await h.orchestrator.reconcileFromHistory();
+    expect(h.orchestrator.getSnapshot().previousModel).toBeUndefined();
+    await h.orchestrator.exit();
+    expect(h.state.restoredModels).toEqual([]);
   });
 
   test("计划模式内手动切模会清除延迟 @plan 切换并更新 planModelActive，退出时仍还原进入前原模型", async () => {

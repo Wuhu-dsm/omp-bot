@@ -87,15 +87,17 @@ export class PlanModeOrchestrator {
 
   /** 进入只读计划模式，保存原工具与原模型状态，并按空闲/流式策略切换 @plan 临时模型。 */
   public async enter(params?: SessionPlanEnterParams): Promise<PlanModeSnapshot> {
+    if (this.resolving) throw new Error("正在处理计划审阅，请等待本次操作结束");
     return this.enabled ? this.getSnapshot() : this.enterInternal({ planFilePath: params?.planFilePath, recordJournal: true });
   }
 
   /** 主动退出计划模式，关闭未决审阅并还原工具与原模型。 */
   public async exit(): Promise<PlanModeSnapshot> {
+    if (this.resolving) throw new Error("正在处理计划审阅，请等待本次操作结束");
     if (!this.enabled && !this.activeReview) return this.getSnapshot();
     this.cancelActiveReview();
-    if (this.port.isStreaming()) await this.port.abortForExit(() => this.tearDown(false));
-    else await this.tearDown(false);
+    if (this.port.isStreaming()) await this.port.abortForExit(() => this.tearDown());
+    else await this.tearDown();
     const snapshot = this.getSnapshot();
     this.emit({ type: "plan_state", plan: snapshot });
     return snapshot;
@@ -106,13 +108,8 @@ export class PlanModeOrchestrator {
     if (!this.enabled || !this.pendingPlanSwitch || this.port.isStreaming()) return;
     const target = this.pendingPlanSwitch;
     this.pendingPlanSwitch = undefined;
-    try {
-      await this.port.applyTemporaryModel(target);
-      this.planModelActive = true;
-      this.emit({ type: "plan_state", plan: this.getSnapshot() });
-    } catch (error) {
-      this.emit({ type: "notice", message: `切换 @plan 临时模型失败，继续使用当前模型：${String(error)}` });
-    }
+    await this.activatePlanModel(target);
+    if (this.planModelActive) this.emit({ type: "plan_state", plan: this.getSnapshot() });
   }
 
   /** 用户在计划模式内手动临时切换模型后，同步清除待延迟切换并刷新 planModelActive 快照。 */
@@ -136,7 +133,7 @@ export class PlanModeOrchestrator {
     if (this.planFilePath !== receipt.planFilePath) {
       this.planFilePath = receipt.planFilePath;
       this.port.setKernelPlanState({ enabled: true, planFilePath: receipt.planFilePath, reentry: this.hasEntered });
-      this.port.appendModeChange("plan", this.journalData(receipt.planFilePath));
+      this.port.appendPlan(receipt.planFilePath, this.previousModel);
     }
     this.title = receipt.title;
     this.editedContent = undefined;
@@ -202,6 +199,7 @@ export class PlanModeOrchestrator {
       if (params.editedContent !== undefined) {
         await this.port.writePlanFile(review.planFilePath, params.editedContent);
         this.editedContent = params.editedContent;
+        this.activeReview = { ...review, planContent: params.editedContent };
       }
 
       if (params.choice === "refine") {
@@ -226,39 +224,32 @@ export class PlanModeOrchestrator {
       const targetModel: PlanModelRef | undefined = pickedTier
         ? { provider: pickedTier.provider, modelId: pickedTier.modelId, modelName: pickedTier.modelName, thinkingLevel: pickedTier.thinkingLevel }
         : undefined;
-      const previousTools = this.previousTools ?? this.port.captureToolPresentation();
       const previousModel = this.previousModel;
-      const compactBeforeExecute = params.choice === "compact";
-      let transitioned = false;
+      let modelNotice: string | undefined;
       const transitionExecutionModel = async (outcome?: PlanCompactionOutcome): Promise<void> => {
-        if (transitioned || outcome === "failed") return;
-        transitioned = true;
-        if (targetModel) await this.port.applyTemporaryModel(targetModel);
-        else if (previousModel) await this.port.restorePreviousModel(previousModel);
+        try {
+          if (targetModel && outcome !== "failed") await this.port.applyTemporaryModel(targetModel);
+          else if (previousModel) await this.port.restorePreviousModel(previousModel);
+        } catch {
+          modelNotice = "未能切换或恢复执行模型，未自动执行；请检查模型设置后继续。";
+        }
       };
 
+      if (params.choice === "execute" && !await this.port.resetContextForPlan()) return {
+        accepted: false, plan: this.getSnapshot(), dispatched: false, notice: "会话正在运行，未清空上下文；请在本轮结束后再次确认。",
+      };
       this.activeReview = undefined;
       this.activeTiers = undefined;
-      await this.tearDown(compactBeforeExecute);
+      await this.tearDown(true);
 
       let compactOutcome: PlanCompactionOutcome | undefined;
-      if (params.choice === "execute") {
-        await this.port.resetContextForPlan(review.planFilePath, latestContent);
-      } else if (compactBeforeExecute) {
-        compactOutcome = await this.port.compactForPlan(
-          review.planFilePath,
-          targetModel ?? previousModel?.ref,
-          () => transitionExecutionModel(),
-        );
-      }
+      if (params.choice === "compact") {
+        compactOutcome = await this.port.compactForPlan(review.planFilePath, targetModel ?? previousModel?.ref, transitionExecutionModel);
+      } else await transitionExecutionModel();
 
-      await this.port.restoreTools(previousTools, true);
       this.approvedPlanFilePath = review.planFilePath;
-      this.port.appendModeChange("none", { approvedPlanFilePath: review.planFilePath });
+      this.port.appendPlanExit(review.planFilePath);
       await this.port.autosaveApprovedPlan(review.title, latestContent).catch(() => null);
-
-      if (compactBeforeExecute) await transitionExecutionModel(compactOutcome);
-      else await transitionExecutionModel();
 
       this.emit({
         type: "plan_review_resolved",
@@ -266,14 +257,14 @@ export class PlanModeOrchestrator {
       });
       this.emit({ type: "plan_state", plan: this.getSnapshot() });
 
-      if (compactOutcome === "cancelled") {
-        return {
-          accepted: true,
-          plan: this.getSnapshot(),
-          dispatched: false,
-          notice: "计划已批准，但上下文压缩已取消；可直接发送消息继续执行。",
-        };
-      }
+      const compactNotice = compactOutcome === "cancelled" ? "上下文压缩已取消"
+        : compactOutcome === "failed" ? "上下文压缩失败" : undefined;
+      if (compactNotice || modelNotice) return {
+        accepted: true, plan: this.getSnapshot(), dispatched: false,
+        notice: compactNotice
+          ? `计划已批准，但${compactNotice}，未自动执行。${modelNotice ?? "可直接发送消息继续执行。"}`
+          : modelNotice,
+      };
 
       await this.port.markPlanApprovedAndSent(review.planFilePath, review.title);
       await this.port.dispatchApprovedPlan({
@@ -285,6 +276,7 @@ export class PlanModeOrchestrator {
       return { accepted: true, plan: this.getSnapshot(), dispatched: true };
     } finally {
       this.resolving = false;
+      if (!this.enabled) this.guard.leave("plan");
     }
   }
 
@@ -322,9 +314,9 @@ export class PlanModeOrchestrator {
     }
     if (this.port.isStreaming()) await this.port.steerPlanContext();
     this.hasEntered = true;
-    this.previousModel = options.previousModelOverride ?? this.port.currentModel();
+    this.previousModel = options.preserveRestoredModel ? options.previousModelOverride : this.port.currentModel();
     if (!options.preserveRestoredModel) await this.applyPlanRoleModel();
-    if (options.recordJournal) this.port.appendModeChange("plan", this.journalData(planFilePath));
+    if (options.recordJournal) this.port.appendPlan(planFilePath, this.previousModel);
     const snapshot = this.getSnapshot();
     this.emit({ type: "plan_state", plan: snapshot });
     return snapshot;
@@ -347,31 +339,36 @@ export class PlanModeOrchestrator {
       this.planModelActive = false;
       return;
     }
+    await this.activatePlanModel(decision.model);
+  }
+
+  private async activatePlanModel(target: PlanModelRef): Promise<void> {
     try {
-      await this.port.applyTemporaryModel(decision.model);
+      await this.port.applyTemporaryModel(target);
       this.planModelActive = true;
     } catch (error) {
       this.planModelActive = false;
-      this.emit({ type: "notice", message: `切换 @plan 临时模型失败，继续使用当前模型：${String(error)}` });
+      const reason = error instanceof Error ? `：${error.message}` : "";
+      this.emit({ type: "notice", message: `切换 @plan 临时模型失败，继续使用当前模型${reason}` });
     }
   }
 
-  private async tearDown(deferModelRestore: boolean): Promise<void> {
+  private async tearDown(approving = false): Promise<void> {
     if (!this.enabled) return;
     const prevTools = this.previousTools;
     const prevModel = this.previousModel;
     this.port.setKernelPlanState(undefined);
     try {
-      if (prevTools) await this.port.restoreTools(prevTools, false);
-      if (prevModel && !deferModelRestore) await this.port.restorePreviousModel(prevModel);
+      if (prevTools) await this.port.restoreTools(prevTools, approving);
+      if (prevModel && !approving) await this.port.restorePreviousModel(prevModel);
     } finally {
       this.enabled = false; this.pendingPlanSwitch = undefined; this.planModelActive = false;
       this.planModel = undefined; this.previousTools = undefined; this.previousModel = undefined;
-      this.editedContent = undefined; this.guard.leave("plan");
-    }
-    if (!deferModelRestore) {
-      this.planFilePath = undefined;
-      this.port.appendModeChange("none");
+      this.editedContent = undefined; this.planFilePath = undefined;
+      if (!approving) {
+        this.guard.leave("plan");
+        this.port.appendPlanExit();
+      }
     }
   }
 
@@ -381,17 +378,5 @@ export class PlanModeOrchestrator {
     this.activeReview = undefined;
     this.activeTiers = undefined;
     this.emit({ type: "plan_review_resolved", planReviewResolved: { reviewId } });
-  }
-
-  private journalData(planFilePath: string): Record<string, unknown> {
-    return {
-      planFilePath,
-      ...(this.previousModel
-        ? {
-            prePlanModelIdentity: this.previousModel.identity,
-            ...(this.previousModel.ref.thinkingLevel ? { prePlanThinkingLevel: this.previousModel.ref.thinkingLevel } : {}),
-          }
-        : {}),
-    };
   }
 }

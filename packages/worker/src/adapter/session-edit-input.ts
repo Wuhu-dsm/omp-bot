@@ -4,7 +4,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
 import { richTextToPlainCopy } from "@oh-my-pi/pi-coding-agent/atoms";
 import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
 import { loadImageInput } from "@oh-my-pi/pi-coding-agent/utils/image-loading";
-import { tagImageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
+import { imageAttachmentSource, tagImageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
 import { isInputOffset, type InputReceipt } from "@omp-bot/protocol";
 import type { PreparedInput } from "./input-media.ts";
 import {
@@ -72,20 +72,47 @@ function editOffsets(text: string, expected: number[], supplied: number[] | unde
   });
 }
 
-/** 重建一次新提交的媒体数组和编号；复用原件时保持重复引用共用同一块。 */
-export async function prepareEditedInput(session: AgentSession, user: NativeUser, receipts: InputReceipt[] | undefined,
-  text: string, supplied?: number[]): Promise<PreparedInput> {
+type NativeDraft = Pick<Awaited<ReturnType<AgentSession["navigateTree"]>>, "editorImages" | "editorRichText">;
+
+interface EditInputSelection {
+  /** 经过旧回执验证的原生图片原子索引、尾部边界。 */
+  doc?: ReturnType<typeof positionedDocument>;
+  /** 已验证的新正文偏移。 */
+  offsets: number[];
+}
+
+/** 仅沿用由原附件原子指向的会话内来源，不把旧绝对路径带进新分支。 */
+function ownedSource(image: ImageContent, ref?: string, kind: "image" | "video" = "image"): ImageContent {
+  const source = imageAttachmentSource(image);
+  if (inputImageRef(ref) || (kind === "video" && ref && /^local:\/\/attached-video-[a-z0-9.-]+$/iu.test(ref))) {
+    const keptPath = kind === "video" ? ref : undefined;
+    if (source?.path === ref && source.kind === kind && source.keptPath === keptPath) return image;
+    return tagImageAttachmentSource(image, ref, kind, {
+      keptPath, videoId: source?.kind === kind && (source.path === ref || source.keptPath === ref) ? source.videoId : undefined,
+    });
+  }
+  // 原生导航还会从旧隐藏消息回收来源；未获该条目的会话内授权时只沿用图像内容。
+  return source ? { type: "image", data: image.data, mimeType: image.mimeType } : image;
+}
+
+/** 在改写叶之前校验用户提交的位置，避免非法偏移触发导航或写入。 */
+export function editInputSelection(user: NativeUser, receipts: InputReceipt[] | undefined, text: string, supplied?: number[]): EditInputSelection {
   const positioned = receipts?.filter(item => item.kind === "image" && item.offset !== undefined);
   const doc = positioned?.length && receipts ? positionedDocument(user, receipts) : undefined;
   if (positioned?.length && !doc) throw new Error("无法核对改发消息的原图片");
   const offsets = editOffsets(text, positioned?.map(item => item.offset!) ?? [], supplied);
   if (!text.trim() && !offsets.length) throw new Error("消息不能为空");
+  return { doc, offsets };
+}
 
-  const native = Array.isArray(user.content) ? user.content : [];
-  const originalImages = native.filter(part => part.type === "image");
-  const audios = native.filter(part => part.type === "audio");
+/** 复用导航回收的图文；只重建新正文、尾部与其本轮媒体编号。 */
+export async function prepareEditedInput(session: AgentSession, user: NativeUser, receipts: InputReceipt[] | undefined,
+  text: string, { doc, offsets }: EditInputSelection, draft: NativeDraft): Promise<PreparedInput> {
+  const originalImages = draft.editorImages ?? [];
+  const audios = Array.isArray(user.content) ? user.content.filter(part => part.type === "audio") : [];
   const vision = session.model?.input.includes("image") === true;
-  const rawTail = doc ? doc.parts.slice(doc.end) : legacyTail(user.richText ?? [], receipts);
+  // 导航目标限定为用户条目，原生 readMessageRichText 只返回平坦原子列表。定位图片沿用核过回执的同一文档。
+  const rawTail = doc ? doc.parts.slice(doc.end) : legacyTail(Array.isArray(draft.editorRichText) ? draft.editorRichText : [], receipts);
   const oldSuffix = doc ? undefined : richTextToPlainCopy(rawTail).trimEnd();
   // 旧版气泡显示附件的文本尾部；原样从编辑器带回时，不再次把它当作者正文。
   if (oldSuffix && text.endsWith(oldSuffix)) text = text.slice(0, -oldSuffix.length);
@@ -100,7 +127,7 @@ export async function prepareEditedInput(session: AgentSession, user: NativeUser
     let n = indexed.get(key);
     if (n === undefined) {
       const original = part && originalImages[part.n - 1];
-      const image = original ? tagImageAttachmentSource(original, ref, "image") : await loadOwnedImage(session, ref);
+      const image = original ? ownedSource(original, ref) : await loadOwnedImage(session, ref);
       n = images.push(image);
       indexed.set(key, n);
     }
@@ -131,9 +158,7 @@ export async function prepareEditedInput(session: AgentSession, user: NativeUser
       let n = indexed.get(part.n);
       const original = originalImages[part.n - 1];
       if (n === undefined && original && (part.type === "video" || vision)) {
-        const ref = part.link;
-        n = images.push(ref && (inputImageRef(ref) || /^local:\/\/attached-video-[a-z0-9.-]+$/iu.test(ref))
-          ? tagImageAttachmentSource(original, ref, part.type, part.type === "video" ? { keptPath: ref } : undefined) : original);
+        n = images.push(ownedSource(original, part.link, part.type));
         indexed.set(part.n, n);
       }
       const { ref: _ref, ...unbound } = part;
@@ -146,7 +171,7 @@ export async function prepareEditedInput(session: AgentSession, user: NativeUser
     } else richText.push(part);
   }
   if (!doc && vision) for (let i = 0; i < originalImages.length; i++) {
-    if (!indexed.has(i + 1)) images.push(originalImages[i]!);
+    if (!indexed.has(i + 1)) images.push(ownedSource(originalImages[i]!));
   }
   return { message: text.trim() ? text : "请查看所附内容。", options: { richText,
     ...(images.length && { images }), ...(audios.length && { audios }) }, receipts: mappedReceipts };

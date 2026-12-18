@@ -1,4 +1,5 @@
 /** 把 SDK 主会话及其真实后代的事件汇入一条桌面时间线。 */
+import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { EventBody, MessageEndPayload, ToolEventPayload } from "@omp-bot/protocol";
 import type { DesktopRecording } from "./desktop-history.ts";
 import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
@@ -11,6 +12,7 @@ import { redactContextText } from "./context-privacy.ts";
 import { TurnDiffTracker } from "./turn-diff-tracker.ts";
 import { WriteDraft } from "./write-draft.ts";
 import { AdvisorActivity } from "./advisor-activity.ts";
+import { observeScheduledUser } from "./schedule-prompt.ts";
 
 /** 实时控制由当前根轮拥有；迟到事件按原始身份投递，不加入新轮改发缓冲。 */
 export class DesktopStream extends SessionEvents {
@@ -30,6 +32,13 @@ export class DesktopStream extends SessionEvents {
   private readonly unsubscribe: () => void;
   private turnId?: string;
   private recorded?: Set<string>;
+  private scheduledUsers?: WeakMap<AgentMessage, number>;
+
+  /** 只标记内核本次实际排入的用户消息，不占用普通插话票据。 */
+  markScheduledQueue(messages: readonly AgentMessage[], id: number): void {
+    const user = messages.find(message => message.role === "user");
+    if (user) (this.scheduledUsers ??= new WeakMap()).set(user, id);
+  }
 
   private rawObserver?: (raw: AgentSessionEvent) => void;
 
@@ -84,6 +93,11 @@ export class DesktopStream extends SessionEvents {
       }
       this.advisors.observe(raw);
       if (!event) return;
+      if (raw.type === "message_end" && raw.message.role === "user") {
+        const scheduleId = this.scheduledUsers?.get(raw.message);
+        if (scheduleId !== undefined) (event.payload as MessageEndPayload).scheduleId = scheduleId;
+        else observeScheduledUser(session);
+      }
       // 根 Task/Eval 预览可能重复携带子级正文，须与协作记录使用同一隐私边界。
       if (this.agents && (event.type === "tool_update" || event.type === "tool_end") &&
           (event.toolName === "task" || event.toolName === "eval")) {
@@ -128,6 +142,11 @@ export class DesktopStream extends SessionEvents {
     this.diffs.beginTurn(this.turnId);
     if (record) (this.recorded ??= new Set()).add(this.turnId);
     return this.turnId;
+  }
+
+  /** 仅匹配已发出开始事件且未结算的轮次；内部调用可直接捕获当前运行。 */
+  steerTarget(turnId?: string): Promise<void> | undefined {
+    return turnId === undefined || turnId === this.turnId ? this.settled : undefined;
   }
 
   /** 等待本轮 ChangeJournal 起始游标就绪。 */

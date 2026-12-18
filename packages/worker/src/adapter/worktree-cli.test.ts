@@ -1,6 +1,6 @@
 /** 从一次性 Worker 管道验证锁定 SDK 与真实 Git 工作树的行为。 */
 import { expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -119,6 +119,8 @@ test('只解析精确本地分支，另一分支不复制源目录任何脏文�
     const feature = git(source, env, 'rev-parse', 'HEAD');
     git(source, env, 'switch', 'main');
     git(source, env, 'tag', 'feature');
+    git(source, env, 'pack-refs', '--all');
+    await writeFile(join(source, '.git', 'refs', 'tags', 'broken'), '无效标签\n');
     await writeFile(join(agent, 'config.yml'), 'worktree:\n  cleanSource: true\n');
     await writeFile(join(source, 'tracked.txt'), '主分支改动\n');
     await writeFile(join(source, 'new.txt'), '未跟踪\n');
@@ -161,15 +163,40 @@ test('拒绝在只授权了仓库子目录时复制整个 Git 工作区', async 
   });
 }, 20_000);
 
-test('工作树位置不能嵌入原仓库，拒绝时不创建分支或目录', async () => {
-  await fixture(async (source, agent, _trees, env) => {
+test('工作树位置不能嵌入原仓库或绕过真实路径检查', async () => {
+  await fixture(async (source, agent, trees, env) => {
     await commitFile(source, env);
     const nested = join(source, 'unsafe-worktrees');
-    await writeFile(join(agent, 'config.yml'), 'worktree:\n  clone: false\n');
-    const messages = await worktree(source, agent, { ...env, OMP_WORKTREE_DIR: nested }, { head: 'main', base: 'main' });
-    expect(messages).toEqual([{ error: expect.stringContaining('不能位于') }]);
+    const dangling = join(agent, 'dangling');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(source, trees, linkType);
+    await symlink(join(agent, 'missing'), dangling, linkType);
+    for (const root of [nested, join(trees, 'unsafe-worktrees'), dangling]) {
+      const messages = await worktree(source, agent, { ...env, OMP_WORKTREE_DIR: root }, { head: 'main', base: 'main' });
+      expect(messages).toEqual([{ error: expect.stringContaining('工作树存放目录不可用') }]);
+    }
     expect(git(source, env, 'branch', '--list', '--format=%(refname:short)')).toBe('main');
     expect(git(source, env, 'status', '--porcelain')).toBe('');
+    await expect(stat(nested)).rejects.toHaveProperty('code', 'ENOENT');
+  });
+}, 20_000);
+
+test('已登记工作树拦截自身和 ..name 子目录，但不拦截同前缀兄弟目录', async () => {
+  await fixture(async (source, agent, trees, env) => {
+    await commitFile(source, env);
+    git(source, env, 'worktree', 'add', '-b', 'registered', trees);
+    // 失去 .git 指针的工作树已不能被本地发现，但原仓库仍持有该检出的登记。
+    await rm(join(trees, '.git'));
+    const request = { head: 'main', base: 'main', branch: 'candidate' };
+    for (const root of [trees, join(trees, '..name')]) {
+      const messages = await worktree(source, agent, { ...env, OMP_WORKTREE_DIR: root }, request);
+      expect(messages).toEqual([{ error: '工作树存放目录不能位于现有工作树内' }]);
+    }
+    const sibling = `${trees}-sibling`;
+    const messages = await worktree(source, agent, { ...env, OMP_WORKTREE_DIR: sibling }, request);
+    expect(messages).toEqual([{ result: { branch: 'candidate', cwd: expect.any(String) } }]);
+    expect(messages[0].result.cwd.replaceAll('\\', '/')).toStartWith(`${sibling.replaceAll('\\', '/')}/`);
+    expect(git(messages[0].result.cwd, env, 'branch', '--show-current')).toBe('candidate');
   });
 }, 20_000);
 
@@ -206,6 +233,63 @@ test.each([
     expect(messages).toEqual([{ error: expect.stringContaining(diagnostic) }]);
     expect(git(source, env, 'worktree', 'list', '--porcelain')).toBe(originalWorktrees);
     expect(git(source, env, 'branch', '--list', '--format=%(refname:short)')).toBe('main');
+  });
+}, 20_000);
+
+test('仅有标签或远程引用、以及缺失对象的本地引用均不能作为创建来源', async () => {
+  await fixture(async (source, agent, trees, env) => {
+    await commitFile(source, env);
+    git(source, env, 'tag', 'tag-only');
+    git(source, env, 'tag', 'refs/heads/tag-only');
+    git(source, env, 'update-ref', 'refs/remotes/origin/remote-only', 'HEAD');
+    await writeFile(join(source, '.git', 'refs', 'heads', 'stale'), `${'1'.repeat(40)}\n`);
+    const original = git(source, env, 'worktree', 'list', '--porcelain');
+    for (const base of ['tag-only', 'remote-only', 'stale']) {
+      const messages = await worktree(source, agent, env, { head: 'main', base, branch: 'candidate' });
+      expect(messages).toEqual([{ error: '所选本地分支不存在或已变化，请重新选择' }]);
+    }
+    expect(git(source, env, 'worktree', 'list', '--porcelain')).toBe(original);
+    expect(git(source, env, 'for-each-ref', '--format=%(refname)', 'refs/heads/candidate')).toBe('');
+    await expect(stat(trees)).rejects.toHaveProperty('code', 'ENOENT');
+  });
+}, 20_000);
+
+test('按本地分支名拒绝两向层级冲突，Windows 也拒绝异大小写占名', async () => {
+  await fixture(async (source, agent, trees, env) => {
+    await commitFile(source, env);
+    git(source, env, 'branch', 'occupied');
+    git(source, env, 'branch', 'topic/child');
+    git(source, env, 'pack-refs', '--all');
+    const conflicts = ['occupied/new', 'topic'];
+    if (process.platform === 'win32') conflicts.push('OCCUPIED/new', 'TOPIC');
+    for (const branch of conflicts) {
+      const messages = await worktree(source, agent, env, { head: 'main', base: 'main', branch });
+      expect(messages).toEqual([{ error: expect.stringContaining('命名层级冲突') }]);
+    }
+    if (process.platform === 'win32') {
+      const messages = await worktree(source, agent, env, { head: 'main', base: 'main', branch: 'OCCUPIED' });
+      expect(messages).toEqual([{ error: expect.stringContaining('分支已存在') }]);
+    }
+    await expect(stat(trees)).rejects.toHaveProperty('code', 'ENOENT');
+  });
+}, 20_000);
+
+test('并发创建同一分支只登记一个检出，且不覆盖胜出的提交', async () => {
+  await fixture(async (source, agent, _trees, env) => {
+    await commitFile(source, env, '下一条分支的内容\n');
+    git(source, env, 'branch', 'other');
+    await commitFile(source, env, '主分支最新内容\n');
+    const branch = 'candidate';
+    const bases = ['main', 'other'];
+    const outcomes = await Promise.all(bases.map(base => worktree(source, agent, env, { head: 'main', base, branch })));
+    const winner = outcomes.findIndex(messages => messages[0]?.result);
+    expect(winner).not.toBe(-1);
+    const [success] = outcomes[winner];
+    expect(outcomes[1 - winner]).toEqual([{ error: expect.stringMatching(/分支已存在|Git 无法创建工作树/) }]);
+    const expected = git(source, env, 'show-ref', '--verify', '--hash', `refs/heads/${bases[winner]}`);
+    expect(git(source, env, 'show-ref', '--verify', '--hash', `refs/heads/${branch}`)).toBe(expected);
+    expect(git(success.result.cwd, env, 'rev-parse', 'HEAD')).toBe(expected);
+    expect(git(source, env, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
   });
 }, 20_000);
 

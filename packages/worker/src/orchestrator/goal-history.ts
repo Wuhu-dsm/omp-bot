@@ -26,7 +26,7 @@ export class GoalHistoryLedger {
     if (options?.markOthersDropped) {
       for (const [id, existing] of this.items) {
         if (id !== record.id && (existing.status === "active" || existing.status === "paused" || existing.status === "budget-limited")) {
-          this.items.set(id, { ...existing, status: "dropped", updatedAt: record.updatedAt || Date.now() });
+          this.items.set(id, { ...existing, status: "dropped", updatedAt: record.updatedAt });
         }
       }
     }
@@ -40,8 +40,8 @@ export class GoalHistoryLedger {
       tokensUsed: Math.max(prev?.tokensUsed ?? 0, record.tokensUsed),
       ...(record.tokenBudget !== undefined ? { tokenBudget: record.tokenBudget } : {}),
       ...(record.timeUsedSeconds !== undefined ? { timeUsedSeconds: record.timeUsedSeconds } : {}),
-      createdAt: prev?.createdAt ?? record.updatedAt ?? Date.now(),
-      updatedAt: record.updatedAt ?? Date.now(),
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
     });
   }
 

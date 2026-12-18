@@ -5,6 +5,21 @@ import type { Answer, Chat, Request, UiResponseBody } from '../model';
 import { selectNextRequestId } from './attention';
 import { originatingTurn } from './subagents';
 
+/** 定时退回独立于主轮和审批。先保存在原会话，再按原纪元确认，绝不带入输入框的附件。 */
+export async function receiveScheduleReturn(host: Desktop['host'], chat: Chat, req: Request,
+  change: (id: string, patch: Partial<Chat>) => void) {
+  const { request, requestId, runtimeEpoch } = req;
+  const item = request.scheduleReturn!;
+  const id = `schedule:${item.id}:${item.createdAt}`;
+  if (!chat.queue.some(entry => entry.id === id)) {
+    const { model, choices, permission } = chat.draft;
+    change(chat.id, { paused: true, queue: [...chat.queue, { id, model, choices, permission, mode: 'followUp', text: item.text, files: [] }] });
+    message.warning(request.message ?? '定时任务未送达，已退回待发队列并暂停');
+  }
+  const sent = await host.respondUi(chat.id, runtimeEpoch, requestId, { cancelled: false, value: true }).catch(() => false);
+  if (!sent) message.warning('定时任务已退回，未能确认原任务状态，请核对后再发送');
+}
+
 /** 主轮结束不取消原生顾问正在等待的审批。 */
 export function settledRequests(chat: Chat): Partial<Chat> {
   if (!chat.requests.length) return {};

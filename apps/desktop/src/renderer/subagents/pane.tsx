@@ -120,7 +120,7 @@ export function SubagentTabPane({
   const showingStop = selected ? stopping(selected) : false;
   const detailMemory = selected
     ? (memory.detail.get(selected.key) ?? {
-      live: !selected.replayed, groups: new Map(), readBundles: new Map(), disclosures: new Map(), offsets: new Map(),
+      live: !selected.replayed, groups: new Map(), disclosures: new Map(), offsets: new Map(),
     })
     : undefined;
   if (selected && detailMemory && !memory.detail.has(selected.key)) memory.detail.set(selected.key, detailMemory);

@@ -7,8 +7,8 @@
     "lockIntegrity": "sha512-Dvp++M7SzcvF4iVpHOh/ceSwqif3WoMJ91/yujBXmQxDm2FZCzjVP0p3XgyuppDO1baqxZnqwMYGVZD1ZTRB1g==",
     "patch": {
       "path": "patches/@oh-my-pi%2Fpi-coding-agent@19.7.1.patch",
-      "changed": 598,
-      "sha256": "bb63dc77d7b04c1bac526d94a833bbd65e69f12877ca79e44f8eb1990f8f2973",
+      "changed": 574,
+      "sha256": "4ed16680dce97b454aa195570b5ce75905b609bb377b82328f3f6295018ee557",
       "files": {
         "dist/types/sdk.d.ts": {
           "kind": "modified",
@@ -58,13 +58,6 @@
           "removed": 1,
           "diffSha256": "7764876d5bc130b032e2eded79a83d942d0ab74a6e67facba34f85c9fd03a372",
           "sha256": "bdd5dfb1817a0b8170255290801cc9595ee9b0567577fc1af64077cae49a7518"
-        },
-        "package.json": {
-          "kind": "modified",
-          "added": 8,
-          "removed": 0,
-          "diffSha256": "3b27f0f790ad57c711623481300be6b9ec526ad65f7130146cf1bfd871775822",
-          "sha256": "ebce79715e4b0fec87185358ef0abbc22b58dd944849197d9c148f040843197a"
         },
         "src/atoms/session-refs.ts": {
           "kind": "modified",
@@ -201,10 +194,10 @@
         },
         "src/task/executor.ts": {
           "kind": "modified",
-          "added": 28,
+          "added": 26,
           "removed": 7,
-          "diffSha256": "bb0c17b8a8278c034f39b5d66cb91a08c8f654d9c4636d22d985ea96a3c6bcea",
-          "sha256": "e602bf8d7cdfe13a3d9f943dfc25cf7b6187a49cef00079bd8e16f9451dc38b4"
+          "diffSha256": "50830b4f8ae5d572648a18208f1003958c8b548820eb38edae390ef4c0bf1741",
+          "sha256": "66dd309eef6ab40cbc7774eb986f01ffb4e719ec1b317eb440703aebd7c5b83a"
         },
         "src/task/host-policy.ts": {
           "kind": "added",
@@ -236,10 +229,10 @@
         },
         "src/task/workpool.ts": {
           "kind": "modified",
-          "added": 21,
-          "removed": 6,
-          "diffSha256": "b9a7c4ede8d6e3b45541865b6a36510423ba21967ae36d57f0b771bf4468704e",
-          "sha256": "9c73063087dd4bc4511b25159557c3e3333c380ea86cbdbc4e050b7cd5f420f2"
+          "added": 9,
+          "removed": 4,
+          "diffSha256": "18f6bf7123468b9bcd072365085d2a41abbb7c878df7e9a7bb5cada4612bdce5",
+          "sha256": "850a3a4c3ceaf73047bb418d6179b933c86077563cd9eca43cf886aedcfb065b"
         },
         "src/tools/bash-interactive.ts": {
           "kind": "modified",
@@ -347,7 +340,7 @@
         },
         "__omp_worker_tab": {
           "status": "dispatched",
-          "route": "1e09d5c4a8cc9f92d3be688dc6cf7dd7ffab8c2935e8f5eceb85d055aa5f58f9"
+          "route": "583b613b7a5859ed6708d0e0d4b7dceb4e2e37c2681341da380f40b317266c78"
         },
         "__omp_worker_tiny_inference": {
           "status": "dispatched",
@@ -1550,8 +1543,8 @@
         "bash": {
           "type": "function",
           "flags": {},
-          "schemaSha256": "a0df9aedb30037ee266a447a60141d5c41b2c18fe2faba674f3078c8a218ac20",
-          "descriptionSha256": "e7f61e3175a27848f1527d174e87dbad7a594ea8a2dd24adec489a6b404772d4"
+          "schemaSha256": "d2b279a5ff06bbbaaf3b1386a8e1a91ad5b18a9d34565be813a846ae32a5293d",
+          "descriptionSha256": "85f8eb442239b46f399d3499f5b1b251d89a5a80074cdbb96189ece568df49b8"
         },
         "edit": {
           "type": "function",

@@ -107,7 +107,7 @@ export interface SdkSessionController {
   /** 添加定时提示。 */
   scheduleAdd(params: SessionScheduleAddParams): Promise<SessionScheduleAddResult>;
   /** 取消单条或全部定时提示。 */
-  scheduleCancel(params?: SessionScheduleCancelParams): SessionScheduleCancelResult;
+  scheduleCancel(params: SessionScheduleCancelParams): SessionScheduleCancelResult;
   /** 立即派发指定定时提示。 */
   scheduleRunNow(params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult>;
   /** 获取当前会话状态快照（含可选作业与命名服务摘要）。 */

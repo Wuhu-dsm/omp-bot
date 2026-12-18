@@ -70,9 +70,9 @@ export interface EvalImageScope {
 }
 
 export type Mode = 'steer' | 'followUp';
-/** 桌面端可选的低开销 2D 像素动态背景主题。 */
+/** 桌面端的离线全景背景标识，兼容已有偏好。 */
 export type BackgroundTheme = 'vice' | 'kingdom' | 'hyrule' | 'gameboy';
-/** 默认采用 GTA 6 风格的罪恶海滨背景。 */
+/** 默认地景为潮汐大道。 */
 export const DEFAULT_BACKGROUND_THEME: BackgroundTheme = 'vice';
 /** 校验输入值是否为已支持的动态背景主题标识。 */
 export function isBackgroundTheme(value: unknown): value is BackgroundTheme {
@@ -84,7 +84,7 @@ export interface Preferences {
   /** 用户显式启用的电脑操作与原生前台策略。 */ computer?: ComputerPreferences;
   /** 工作台配色。 */
   theme: 'dark' | 'light';
-  /** 动态背景主题（支持深浅双主题联动，默认 GTA 6 罪恶海滨）。 */
+  /** 动态背景主题（随深浅配色切换昼夜，默认潮汐大道）。 */
   background: BackgroundTheme;
   /** 发送组合键。 */
   sendKey: 'enter' | 'ctrl_enter';
@@ -261,7 +261,7 @@ export interface Desktop {
     /** 设置当前会话全局暂停闸门状态。 */ pauseSet(id: string, params: SessionPauseSetParams): Promise<PauseModeSnapshot>;
     /** 列出待触发定时提示。 */ scheduleList(id: string): Promise<ScheduleSnapshot>;
     /** 添加跨休眠定时提示。 */ scheduleAdd(id: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult>;
-    /** 取消单条或全部定时提示。 */ scheduleCancel(id: string, params?: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult>;
+    /** 取消单条或全部定时提示。 */ scheduleCancel(id: string, params: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult>;
     /** 立即派发指定定时提示。 */ scheduleRunNow(id: string, params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult>;
     /** 按原生对应界面获取作业，不传任意查询或生成参数。 */
     listSessionJobs(id: string, display?: 'overview' | 'full'): Promise<SessionJobsListResult>;

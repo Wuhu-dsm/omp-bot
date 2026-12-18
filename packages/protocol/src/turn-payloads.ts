@@ -7,6 +7,8 @@ import type { ToolPresentation } from "./specialized.ts";
 export interface MessageEndPayload {
   /** 正文，不包含推理内容。 */
   text: string;
+  /** 原生后续消息实际送达的定时项编号，不消耗普通插话的附件回执。 */
+  scheduleId?: number;
   /** 用户实际送达的原位图片回执，坐标与脱敏后的正文对应。 */
   positionedInputs?: InputReceipt[];
   /** SDK 报告的用量；没有计量时不填。 */

@@ -1,11 +1,14 @@
 /** 桌面端核心会话运行时（createRuntime）单测：流式事件、纪元过滤、插话降级、外部轮次与断连恢复。 */
 import { describe, expect, it } from 'bun:test';
-import type { AdvisorCard, AdvisorSummary, EventBody, ModelSummary, SessionPromptParams, SessionStateSnapshot } from '@omp-bot/protocol';
+import type { AdvisorCard, AdvisorSummary, EventBody, ModelSummary, SessionStateSnapshot } from '@omp-bot/protocol';
 import type { Desktop, HostControlEvent } from '../../shared/desktop';
 import type { Chat, Draft, Request, Workbench } from '../model';
 import type { WorkspaceModels } from '../provider-scope';
 import { historyTurns } from './reduce';
 import { createRuntime } from './session';
+
+/** 窗口发送附件凭据和正文锚点，主进程才将其转换为 Worker 参数。 */
+type SessionPromptParams = Parameters<Desktop['host']['sendPrompt']>[1];
 
 const MODEL_A: ModelSummary = {
   provider: 'openai', id: 'gpt-5', name: 'GPT-5', reasoning: true,
@@ -262,6 +265,253 @@ describe('原生顾问实时会话', () => {
   });
 });
 
+describe('同轮插话票据', () => {
+  it('连续同文按票据保留不同附件；轮首与受理不消票，先送达再拒绝不重复归还', async () => {
+    await withWindowShim(async () => {
+      const main = Promise.withResolvers<void>(), accepted = Promise.withResolvers<void>(), late = Promise.withResolvers<void>();
+      const items = ['甲', '乙'].map((name, offset) => ({
+        ...makeDraft({ text: '同文', files: [{ kind: 'image', id: name, name: `${name}.png` }],
+          imageAnchors: [{ assetId: name, offset }] }),
+        id: name, mode: 'steer' as const,
+      }));
+      const h = setupRuntime(makeChat({ queue: items }), {
+        sendPrompt(id: string, params: SessionPromptParams) {
+          h.prompts.push({ id, params });
+          return !params.streamingBehavior ? main.promise : params.imageAnchors?.[0]?.assetId === '甲' ? accepted.promise : late.promise;
+        },
+      });
+      const running = h.runtime.start('c1', makeDraft({ text: '轮首' }));
+      h.emitSession({ type: 'agent_start', turnId: 'native' });
+      h.emitSession({ type: 'turn_start' });
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: '轮首' } });
+      expect(h.chat().pendingSteers).toBe(1);
+      expect(h.chat().turns?.[0].blocks).toEqual([]);
+      accepted.resolve();
+      await Promise.resolve();
+      expect(h.chat().pendingSteers).toBe(1);
+      h.emitSession({ type: 'turn_start' });
+      expect(h.chat().pendingSteers).toBe(2);
+      expect(h.prompts.map(p => p.params.imageAnchors)).toEqual([undefined, items[0].imageAnchors, items[1].imageAnchors]);
+      expect(h.prompts.map(p => p.params.steerTurnId)).toEqual([undefined, 'native', 'native']);
+
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: '同文' } });
+      expect(h.chat().pendingSteers).toBe(1);
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: '同文' } });
+      expect(h.chat().pendingSteers).toBe(0);
+      expect(h.chat().turns?.[0].blocks).toMatchObject([
+        { kind: 'user', text: '同文', pendingInputs: [{ assetId: '甲', name: '甲.png', offset: 0 }] },
+        { kind: 'user', text: '同文', pendingInputs: [{ assetId: '乙', name: '乙.png', offset: 1 }] },
+      ]);
+      late.reject(new Error('COMMAND_FAILED: 迟到拒绝'));
+      await Promise.resolve();
+      expect(h.chat()).toMatchObject({ queue: [], paused: false, pendingSteers: 0 });
+      h.emitSession({ type: 'agent_end' });
+      main.resolve();
+      await running;
+    });
+  });
+
+  it('后台会话明确拒收只归还对应原项并暂停，不动独立草稿或另一会话票据', async () => {
+    await withWindowShim(async () => {
+      const main = Promise.withResolvers<void>(), rejected = Promise.withResolvers<void>();
+      const rejectedItem = { ...makeDraft({ text: '未送达', files: [{ kind: 'file', id: '附件', name: '记录.md' }] }),
+        id: 'rejected', mode: 'steer' as const };
+      const accepted = { ...makeDraft({ text: '仍待交付' }), id: 'accepted', mode: 'steer' as const };
+      const draft = makeDraft({ text: '独立下一轮草稿' });
+      const c1 = makeChat({ draft, queue: [accepted, rejectedItem] });
+      const c2 = makeChat({ id: 'c2', tab: { ...c1.tab!, tabId: 'c2' }, queue: [accepted] });
+      const h = setupRuntime(c1, {
+        sendPrompt(_id: string, params: SessionPromptParams) {
+          return !params.streamingBehavior ? main.promise : params.message === rejectedItem.text ? rejected.promise : Promise.resolve();
+        },
+      }, [c2]);
+      const running = [c1, c2].map(({ id }) => {
+        const started = h.runtime.start(id, makeDraft());
+        h.emitSession({ type: 'agent_start', turnId: `native-${id}` }, 2, id);
+        h.emitSession({ type: 'message_end', role: 'user', payload: { text: '轮首' } }, 2, id);
+        h.emitSession({ type: 'turn_start' }, 2, id);
+        return started;
+      });
+      await Promise.resolve();
+      h.emitSession({ type: 'turn_start' });
+      h.show('c2');
+      expect(h.chat('c1').pendingSteers).toBe(2);
+      expect(h.chat('c2').pendingSteers).toBe(1);
+      rejected.reject(new Error('COMMAND_FAILED: 本轮拒收附件'));
+      await Promise.resolve();
+      expect(h.chat('c1')).toMatchObject({ queue: [rejectedItem], paused: true, pendingSteers: 1 });
+      expect(h.chat('c1').queue[0]).toBe(rejectedItem);
+      expect(h.chat('c1').draft).toBe(draft);
+      expect(h.chat('c2')).toMatchObject({ queue: [], paused: false, pendingSteers: 1 });
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: accepted.text } }, 2, 'c2');
+      expect(h.chat('c1').pendingSteers).toBe(1);
+      expect(h.chat('c2').pendingSteers).toBe(0);
+      h.emitSession({ type: 'agent_end' });
+      expect(h.chat('c1').pendingSteers).toBeUndefined();
+      main.resolve();
+      await Promise.all(running);
+    });
+  });
+
+  it('已受理后断连不重放带附件的插话，下一轮独立草稿仍在', async () => {
+    await withWindowShim(async () => {
+      const main = Promise.withResolvers<void>(), unclear = Promise.withResolvers<void>();
+      const draft = makeDraft({ text: '独立草稿' });
+      const item = { ...makeDraft({ text: '结果未知', files: [{ kind: 'file', id: 'proof', name: '附件.txt' }] }),
+        id: 'unclear', mode: 'steer' as const };
+      const h = setupRuntime(makeChat({ queue: [item], draft }), {
+        sendPrompt(id: string, params: SessionPromptParams) {
+          h.prompts.push({ id, params });
+          return params.streamingBehavior ? unclear.promise : main.promise;
+        },
+      });
+      const running = h.runtime.start('c1', makeDraft());
+      h.emitSession({ type: 'agent_start', turnId: 'native' });
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: '轮首' } });
+      h.emitSession({ type: 'turn_start' });
+      unclear.reject(new Error('WORKER_CRASHED_UNKNOWN_OUTCOME: 连接中断'));
+      await Promise.resolve();
+      h.emitSession({ type: 'agent_end' });
+      main.resolve();
+      await running;
+      expect(h.chat()).toMatchObject({ blocked: 'unknown', paused: true, queue: [], draft });
+      expect(h.prompts.map(p => p.params.streamingBehavior)).toEqual([undefined, 'steer']);
+    });
+  });
+
+  it('主轮结束先清停驻；迟到拒收保留原项但不扣新定时轮票据、不重播', async () => {
+    await withWindowShim(async () => {
+      const main = Promise.withResolvers<void>(), late = Promise.withResolvers<void>();
+      const old = { ...makeDraft({ text: '旧轮插话', files: [{ kind: 'file', id: 'old-file', name: '原稿.md' }] }),
+        id: 'old', mode: 'steer' as const };
+      const fresh = { ...makeDraft({ text: '新轮插话' }), id: 'fresh', mode: 'steer' as const };
+      const followUp = { ...makeDraft({ text: '独立下一轮' }), id: 'next', mode: 'followUp' as const };
+      const item = { id: 9, createdAt: 111, dueAt: 222, text: '定时轮首' };
+      const h = setupRuntime(makeChat({ queue: [old] }), {
+        sendPrompt(id: string, params: SessionPromptParams) {
+          h.prompts.push({ id, params });
+          return !params.streamingBehavior ? main.promise : params.message === old.text ? late.promise : Promise.resolve();
+        },
+      });
+      const running = h.runtime.start('c1', makeDraft({ text: '旧轮首' }));
+      h.emitSession({ type: 'agent_start', turnId: 'old-native' });
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: '旧轮首' } });
+      h.emitSession({ type: 'turn_start' });
+      expect(h.chat().pendingSteers).toBe(1);
+      h.emitSession({ type: 'agent_end' });
+      expect(h.chat().pendingSteers).toBeUndefined();
+
+      h.change('c1', { queue: [fresh, followUp] });
+      h.emitSession({ type: 'schedule_fired', scheduleFired: { item } });
+      h.emitSession({ type: 'turn_start' });
+      expect(h.chat().queue).toEqual([fresh, followUp]);
+      h.emitSession({ type: 'agent_start', turnId: 'schedule-native' });
+      h.emitSession({ type: 'turn_start' });
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: item.text, scheduleId: item.id } });
+      main.resolve();
+      await running;
+      late.reject(new Error('COMMAND_FAILED: 本轮已结束，请重新发送附件'));
+      await Promise.resolve();
+      expect(h.chat()).toMatchObject({ running: true, pendingSteers: 1, paused: true, queue: [old, followUp] });
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: fresh.text } });
+      expect(h.chat().pendingSteers).toBe(0);
+      expect(h.chat().turns?.at(-1)?.blocks).toEqual([{ kind: 'user', text: fresh.text }]);
+      h.emitSession({ type: 'agent_end' });
+      await Promise.resolve();
+      expect(h.chat().running).toBe(false);
+      expect(h.prompts.map(p => p.params.message)).toEqual(['旧轮首', old.text, fresh.text]);
+      expect(h.prompts.map(p => p.params.steerTurnId)).toEqual([undefined, 'old-native', 'schedule-native']);
+    });
+  });
+});
+
+describe('受管定时投递', () => {
+  const item = { id: 7, createdAt: 111, dueAt: 222, text: '定时原文\n含第二行' };
+
+  it('无主轮退回只暂停原会话：追加后回执，不抢草稿、图片、旧排队或审批', async () => {
+    await withWindowShim(async () => {
+      const draft = makeDraft({ text: '用户正在编辑', files: [{ kind: 'image', id: 'i', name: '甲.png' }],
+        imageAnchors: [{ assetId: 'i', offset: 2 }], selection: [0, 1, 'forward'] });
+      const queued = { ...makeDraft({ text: '旧队列' }), id: 'old', mode: 'followUp' as const };
+      const replies: unknown[] = [];
+      const h = setupRuntime(makeChat({ draft, queue: [queued] }), {
+        async respondUi(...args: unknown[]) {
+          replies.push([args, h.chat().paused, h.chat().queue.map(q => q.text)]);
+          return true;
+        },
+      }, [makeChat({ id: 'other' })]);
+      h.show('other');
+      const req: Request = { kind: 'ui_request', tabId: 'c1', requestId: 'return-7', runtimeEpoch: 2,
+        request: { method: 'schedule_return', scheduleReturn: item, message: '原模型不可用' } };
+      h.emit({ ...req, runtimeEpoch: 1 });
+      expect(h.chat().queue).toEqual([queued]);
+      h.emit(req);
+      expect(replies).toEqual([[['c1', 2, 'return-7', { cancelled: false, value: true }], true, ['旧队列', item.text]]]);
+      expect(h.chat().draft).toBe(draft);
+      expect(h.chat().queue[0]).toBe(queued);
+      expect(h.chat().queue[1]).toMatchObject({ text: item.text, mode: 'followUp', files: [] });
+      expect(h.chat().queue[1].imageAnchors).toBeUndefined();
+      expect(h.chat().queue[1].selection).toBeUndefined();
+      expect(h.chat()).toMatchObject({ requests: [], turns: [], running: false, paused: true });
+      expect(h.chat('other')).toMatchObject({ queue: [], paused: false });
+      h.emit({ ...req, requestId: 'return-again' });
+      h.emitSession({ type: 'pause_state', pause: { paused: false } });
+      await Promise.resolve();
+      expect(h.chat().queue).toHaveLength(2);
+      expect(h.prompts).toEqual([]);
+    });
+  });
+
+  it('空闲接纳可接在上一轮结束和命令返回之间；预检失败只结束定时轮一次', async () => {
+    await withWindowShim(async () => {
+      const hold = Promise.withResolvers<void>();
+      const h = setupRuntime(makeChat(), { sendPrompt: () => hold.promise });
+      const previous = h.runtime.start('c1', makeDraft({ text: '上一轮' }));
+      h.emitSession({ type: 'agent_end' });
+      h.emitSession({ type: 'schedule_fired', scheduleFired: { item } });
+      hold.resolve();
+      await previous;
+      expect(h.chat().running).toBe(true);
+      expect(h.chat().turns?.map(t => t.user)).toEqual(['上一轮', item.text]);
+      h.emitSession({ type: 'agent_end', isError: true, message: '模型预检未通过' });
+      expect(h.chat().turns?.at(-1)?.error).toBe('模型预检未通过');
+      expect(h.notifications).toEqual(['c1:failed']);
+      expect(h.chat().running).toBe(false);
+      expect(h.chat().queue).toEqual([]);
+    });
+  });
+
+  it('流中接纳不抢轮；真实定时消息不领取普通插话的附件和计数', async () => {
+    await withWindowShim(async () => {
+      const hold = Promise.withResolvers<void>();
+      const steer = { ...makeDraft({ text: '普通插话', files: [{ kind: 'file', id: 'file', name: '证明.md' }] }),
+        id: 'q1', mode: 'steer' as const };
+      const h = setupRuntime(makeChat({ queue: [steer] }), {
+        async sendPrompt(_id: string, params: SessionPromptParams) { if (!params.streamingBehavior) await hold.promise; },
+      });
+      h.emitSession({ type: 'schedule_fired', scheduleFired: { item, queued: true } });
+      expect(h.chat().turns).toEqual([]);
+      const running = h.runtime.start('c1', makeDraft({ text: '主请求' }));
+      h.emitSession({ type: 'agent_start', turnId: 'native' });
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: '主请求' } });
+      h.emitSession({ type: 'turn_start' });
+      h.emitSession({ type: 'schedule_fired', scheduleFired: { item, queued: true } });
+      expect(h.chat().turns?.[0].blocks).toEqual([]);
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: item.text, scheduleId: item.id } });
+      expect(h.chat().pendingSteers).toBe(1);
+      expect(h.chat().turns?.[0].blocks).toEqual([{ kind: 'user', text: item.text }]);
+      h.emitSession({ type: 'message_end', role: 'user', payload: { text: steer.text } });
+      expect(h.chat().pendingSteers).toBe(0);
+      expect(h.chat().turns?.[0].blocks[1]).toMatchObject({ kind: 'user', text: steer.text, pendingInputs: [{ name: '证明.md' }] });
+      h.emitSession({ type: 'agent_end' });
+      hold.resolve();
+      await running;
+      expect(h.chat().turns?.map(turn => turn.user)).toEqual(['主请求']);
+      expect(h.notifications).toEqual(['c1:complete']);
+    });
+  });
+});
+
 describe('createRuntime 会话运行时状态机', () => {
   it('按 runtimeEpoch 过滤过期事件，支持外部目标轮次挂载、定时派发与 pause 解除后自动拉起队列', async () => {
     await withWindowShim(async () => {
@@ -311,6 +561,7 @@ describe('createRuntime 会话运行时状态机', () => {
       expect(h.chat().running).toBe(true);
 
       // turn_start 尝试 steer：因待发项换了模型 MODEL_B，应降级为 followUp 不发送 steer 请求
+      h.emitSession({ type: 'agent_start', turnId: 'native' });
       h.emitSession({ type: 'turn_start' });
       await Promise.resolve();
       expect(h.chat().queue[0]?.mode).toBe('followUp');

@@ -30,7 +30,7 @@ async function subagent(ctx) {
   const pending = await approval(ctx, run, { tool: 'write', agent: child, target: leaseFile, seen: run.approved });
   await focusAgent(ctx, child);
   const panel = detail(page);
-  const parent = panel.locator('[data-subagent-from=parent]').filter({ hasText: '父级任务含 ultrathink' });
+  const parent = panel.locator('.stream-user:not(.stream-steer)').filter({ hasText: '父级任务含 ultrathink' });
   await parent.waitFor();
   check(!await parent.locator('[data-magic-word]').count(), '父级任务被装饰为用户的原词');
   const direct = fixture(ctx, 'direct', '请 chillax！再说 ultrathink。', ' ultrathink chillax');
@@ -60,7 +60,7 @@ async function subagent(ctx) {
   const denied = await approval(ctx, run, { tool: 'write', agent: child, target: leaseFile, seen: run.approved, decision: 'deny' });
   check(denied.requestId === pending.requestId, '拒批未匹配等待边界上的同一请求');
   const sent = await run.step('message', row => row.agentId === child.agentId && row.from === 'user' && row.text === direct.body);
-  const bubble = panel.locator(`[data-subagent-message=${JSON.stringify(sent.id)}] .sa-message-body`);
+  const bubble = panel.locator('.stream-user.stream-steer').filter({ hasText: marks.direct });
   await paint(ctx, bubble, ['chillax', 'ultrathink']);
   check(await bubble.innerText() === direct.body, '定向补充改写了原文');
   await ctx.shot('magic-subagent-sent');
@@ -74,10 +74,9 @@ async function subagent(ctx) {
     actual.tools.map(name => name.toLowerCase()).join(',') === 'write' &&
     ctx.requests.length === 4 && ctx.requests.every(row => row.http === 200 && row.forwardedHash === row.magic.hash && row.terminal),
   '定向补充未随拒绝结果投递给指定子级，或产生额外模型请求、缺少真实上游终态');
-  const result = panel.locator('.sa-final').filter({ hasText: direct.answer });
-  await result.waitFor();
-  check(!await result.locator('[data-magic-word]').count() &&
-    !await panel.locator('[data-subagent-from=child] [data-magic-word]').count(), '子代理回答被当作用户原词装饰');
+  const replies = panel.locator('.stream-prose');
+  await replies.filter({ hasText: direct.answer }).waitFor();
+  check(!await replies.locator('[data-magic-word]').count(), '子代理回答被当作用户原词装饰');
   check(await readFile(join(ctx.workspace, leaseFile)).then(() => false, error => error.code === 'ENOENT'), '拒绝操作仍写入隔离项目');
   ctx.passed('定向草稿和真实用户补充着色；父级任务、子级回答不着色；拒绝保持无副作用');
 }

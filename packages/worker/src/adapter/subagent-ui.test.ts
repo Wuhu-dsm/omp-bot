@@ -1,7 +1,57 @@
 import { expect, it } from "bun:test";
+import { SessionManager, type AgentSession } from "@oh-my-pi/pi-coding-agent";
+import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import type { UiRequestBody, UiResponseBody } from "@omp-bot/protocol";
 import { ApprovalScope } from "./approval-scope.ts";
-import { createProtocolUiContext, createSubagentUiContext } from "./ui-bridge.ts";
+import { bindRunnerUi, createProtocolUiContext, createSubagentUiContext } from "./ui-bridge.ts";
+
+it("主、子扩展压缩只调用各自的会话，重绑不重发启动，取消沿原生 Promise 返回", async () => {
+  const rootUi = createProtocolUiContext(async () => ({ cancelled: true }), text => text);
+  const childUi = createSubagentUiContext(rootUi, () => ({ agentId: "child", turnId: "turn", name: "执行者" }),
+    new AbortController().signal, text => text);
+  const startIds: string[] = [];
+  const failure = new Error("压缩取消");
+  const makeSession = async (id: string) => {
+    const manager = SessionManager.inMemory(process.cwd(), undefined, { sessionId: id });
+    const runtime = new ExtensionRuntime();
+    const extension = await loadExtensionFromFactory(pi => {
+      pi.on("session_start", (_event, ctx) => { startIds.push(ctx.sessionManager.getSessionId()); });
+    }, process.cwd(), new EventBus(), runtime);
+    const runner = new ExtensionRunner([extension], runtime, process.cwd(), manager, {} as AgentSession["modelRegistry"]);
+    const calls: Parameters<AgentSession["compact"]>[] = [];
+    const session = {
+      sessionManager: manager, extensionRunner: runner,
+      async compact(instructions?: string, options?: Parameters<AgentSession["compact"]>[1]) {
+        calls.push([instructions, options]);
+        options?.signal?.throwIfAborted();
+      },
+    } as unknown as AgentSession;
+    return { session, calls, runner, manager };
+  };
+  const root = await makeSession("root-compact");
+  const child = await makeSession("child-compact");
+  try {
+    bindRunnerUi(root.session, rootUi);
+    bindRunnerUi(child.session, childUi);
+    await root.runner.emit({ type: "session_start" });
+    await child.runner.emit({ type: "session_start" });
+    bindRunnerUi(root.session, rootUi);
+    bindRunnerUi(child.session, childUi);
+    const options = { internalGuidance: "保留任务约束" };
+    const cancelled = { signal: AbortSignal.abort(failure) };
+    await root.runner.createContext().compact();
+    await root.runner.createContext().compact("保留决策事件");
+    await child.runner.createContext().compact(options);
+    await expect(child.runner.createContext().compact(cancelled)).rejects.toBe(failure);
+    expect(root.calls).toEqual([[undefined, undefined], ["保留决策事件", undefined]]);
+    expect(child.calls).toEqual([[undefined, options], [undefined, cancelled]]);
+    expect(startIds).toEqual(["root-compact", "child-compact"]);
+  } finally {
+    await Promise.all([root.manager.close(), child.manager.close()]);
+  }
+});
 
 it("已开始的子请求带实例身份，单停只撤销该请求，迟到答复不能授权", async () => {
   const opened: { request: UiRequestBody; signal?: AbortSignal; reply: (result: UiResponseBody) => void }[] = [];

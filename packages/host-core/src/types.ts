@@ -315,7 +315,7 @@ export interface HostControlFacade {
   /** 添加跨休眠定时提示。 */
   scheduleAdd(tabId: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult>;
   /** 取消单条或全部定时提示。 */
-  scheduleCancel(tabId: string, params?: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult>;
+  scheduleCancel(tabId: string, params: SessionScheduleCancelParams): Promise<SessionScheduleCancelResult>;
   /** 立即派发指定定时提示。 */
   scheduleRunNow(tabId: string, params: SessionScheduleRunNowParams): Promise<SessionScheduleRunNowResult>;
   /** 查询指定 Tab 的实时会话状态。 */

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { desktopEnvironment, openWindow, send, settled } from './desktop.mjs';
 import { offlineProvider } from './provider.mjs';
+import { lockedOmpVersion } from '../../../scripts/verification-platform.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-providers-'));
 const workspace = join(root, 'workspace');
@@ -102,6 +103,16 @@ async function exercise(win, server, config, original, configure) {
   await configure();
   await settings();
   await verifyAuthOnly();
+  const requests = server.requests;
+  await click('[data-provider-custom]');
+  const custom = find('[data-provider-page=custom] [data-custom-provider-panel]');
+  await custom.getByRole('tab', { name: /tavily/i }).click();
+  await custom.locator('[data-custom-model-card="offline-chat"]').waitFor();
+  assert.equal(server.requests, requests, '只读配置不探测模型端点');
+  assert.deepEqual(win.startups, [], '只读配置不创建会话 Worker');
+  assert.deepEqual(await page.evaluate(() => window.ompDesktop.host.listTabs()), []);
+  await auth.getByRole('button', { name: '返回', exact: true }).click();
+  await brands.first().waitFor();
   await checkAvatars('add');
   const openAi = list.locator('[data-provider-brand=OpenAI]');
   const body = list.locator('.provider-body');
@@ -268,7 +279,7 @@ try {
   await once(authorization, 'listening');
   const kimiOAuthHost = `http://127.0.0.1:${authorization.address().port}`;
   terminalEnv = await desktopEnvironment(root, kimiOAuthHost);
-  assert.match(await terminal(['--version']), /19\.6\.1/);
+  assert.equal((await terminal(['--version'])).trim(), `omp/${lockedOmpVersion}`, '命令行必须来自项目锁定版 SDK');
   const config = join(agent, 'config.yml');
   const path = join(agent, 'models.yml');
   const { providers: { localtest } } = JSON.parse(await readFile(path, 'utf8'));

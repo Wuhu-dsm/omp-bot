@@ -156,10 +156,12 @@ export {
   type TerminalResizeParams,
   type TerminalWriteParams,
 } from "./terminal.ts";
+export { GoalBranchHistory } from "./goal-branch.ts";
 export {
   isGoalActionParams,
   isPauseSetParams,
   isScheduleAddParams,
+  isScheduleCancelParams,
   isScheduleRunNowParams,
   type GoalActionOp,
   type GoalHistoryItem,

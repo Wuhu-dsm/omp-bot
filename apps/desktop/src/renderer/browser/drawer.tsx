@@ -1,7 +1,8 @@
 /** 右侧浏览器标签视图：打开后默认加载 google.com，网页由主进程沙箱视图绘制。 */
 import { Globe, Home, Maximize2, Minimize2, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Tooltip } from '../components/ui';
+import { cn } from '../lib/cn';
 import { RD_BROWSER_DRAG_SHIELD_CLASS } from '../right-drawer/styles';
 import { useWorkbench } from '../store';
 import { FILE_DRAWER_CLASS, FILE_HEADER_CLASS, FILE_ICON_CLASS } from '../files/styles';
@@ -17,12 +18,9 @@ export function BrowserTabPane({ dragging = false }: {
   const frame = useRef<HTMLDivElement>(null);
   const visible = !dragging && !modalOpen;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = frame.current;
-    if (!node || !visible) {
-      void client.workspace.browserHide();
-      return;
-    }
+    if (!node || !visible) return;
     const sync = (url?: string) => {
       const box = node.getBoundingClientRect();
       if (box.width < 2 || box.height < 2) return;
@@ -57,12 +55,12 @@ export function BrowserTabPane({ dragging = false }: {
         </button>
       </Tooltip>
     </div>
-    {visible
-      ? <div ref={frame} className="flex-1 min-h-0" data-browser-frame="" />
-      : <div className={RD_BROWSER_DRAG_SHIELD_CLASS}>
-          <Globe size={20} className="opacity-60" aria-hidden="true" />
-          <span>{dragging ? '松开鼠标以恢复网页显示…' : '网页已暂时隐藏'}</span>
-        </div>}
+    <div ref={frame} className="relative flex-1 min-h-0" data-browser-frame="">
+      {!visible && <div className={cn(RD_BROWSER_DRAG_SHIELD_CLASS, 'absolute inset-0')}>
+        <Globe size={20} className="opacity-60" aria-hidden="true" />
+        <span>{dragging ? '松开鼠标以恢复网页显示…' : '网页已暂时隐藏'}</span>
+      </div>}
+    </div>
   </div>;
 }
 

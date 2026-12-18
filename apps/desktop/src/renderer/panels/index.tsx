@@ -1,8 +1,11 @@
-/** 搜索与设置复用同一个原生对话框；切换面板期间保留原工作台焦点。 */
+/** 搜索、设置和全景探索复用原生对话框；切换面板期间保留原工作台焦点。 */
 import { useLayoutEffect, useRef } from 'react';
 import { cn } from '../lib/cn';
 import { useWorkbench } from '../store';
 import { AgentSettingsPanel } from './agent-settings';
+import { ExplorePanel } from './explore';
+import { EXPLORE_DIALOG_CLASS } from './explore.styles';
+import { preserveReadingView } from './explore-return';
 import { SearchPanel } from './search';
 import { SettingsPanel } from './settings';
 
@@ -45,9 +48,10 @@ export function Panels() {
     else show();
   };
   const visible = modal !== undefined;
+  const exploring = modal === 'explore';
   const isSearch = modal === 'search';
   const isAgent = modal === 'models' || modal === 'agents' || modal === 'advisorSettings';
-  const dialogClass = cn(
+  const dialogClass = exploring ? EXPLORE_DIALOG_CLASS : cn(
     OVERLAY_BASE_CLASS,
     isSearch ? OVERLAY_SEARCH_CLASS : isAgent ? OVERLAY_AGENT_CLASS : modal ? OVERLAY_SETTINGS_CLASS : 'm-auto',
   );
@@ -56,6 +60,7 @@ export function Panels() {
     if (!visible) return;
     const node = dialog.current!;
     const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const restoreReadingView = exploring ? preserveReadingView(origin) : undefined;
     node.showModal();
     return () => {
       node.close();
@@ -64,24 +69,34 @@ export function Panels() {
       } else if (origin && origin !== document.body && origin.checkVisibility() && !origin.closest('[inert]')) {
         origin.focus({ preventScroll: true });
       } else {
-        document.getElementById('searchBtn')?.focus({ preventScroll: true });
+        document.getElementById(exploring ? 'exploreBackgroundBtn' : 'searchBtn')?.focus({ preventScroll: true });
       }
+      restoreReadingView?.();
     };
-  }, [visible]);
+  }, [visible, exploring]);
 
-  return <dialog id="overlay" ref={dialog} className={dialogClass} aria-label={isSearch ? '全局搜索' : '设置'}
+  return <dialog id="overlay" ref={dialog} className={dialogClass} data-landscape-explore={exploring ? '' : undefined}
+    aria-label={exploring ? '探索背景' : isSearch ? '全局搜索' : '设置'}
+    onKeyDown={event => {
+      if (!exploring) return;
+      event.stopPropagation();
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!event.repeat) show();
+    }}
     onCancel={event => {
       event.preventDefault();
       if (!event.currentTarget.querySelector('[data-settings-write-pending]')) requestClose();
     }}
     onPointerDown={event => { borderPress.current = event.target === event.currentTarget; }}
     onClick={event => {
-      if (!borderPress.current || event.target !== event.currentTarget ||
+      if (exploring || !borderPress.current || event.target !== event.currentTarget ||
         event.currentTarget.querySelector('[data-settings-write-pending]')) return;
       const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
       if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) requestClose();
     }}>
-    {isSearch ? <SearchPanel />
+    {exploring ? <ExplorePanel close={() => show()} />
+      : isSearch ? <SearchPanel />
       : isAgent ? <AgentSettingsPanel key={modal} setting={modal === 'agents' ? 'agents' : 'models'}
         initialAdvisor={modal === 'advisorSettings'} advisorClose={advisorClose} />
         : modal ? <SettingsPanel key={modal} setting={modal} /> : null}

@@ -14,7 +14,6 @@ import { setCommandConfigValuesEnabled } from '@oh-my-pi/pi-coding-agent/config/
 import { parseAgentFields } from '@oh-my-pi/pi-coding-agent/discovery/helpers';
 import { createAgentsHubDeps } from '@oh-my-pi/pi-coding-agent/modes/agents-hub-deps';
 import { buildSessionModelScope } from '@oh-my-pi/pi-coding-agent/modes/view-model/overlays/model-browser';
-import { refreshAgentDiscovery } from '@oh-my-pi/pi-coding-agent/task/index';
 import { parseAgent } from '@oh-my-pi/pi-coding-agent/task/agents';
 import type { AgentDefinition } from '@oh-my-pi/pi-coding-agent/task/types';
 import type { AgentsHubDeps, HubAgent } from '@oh-my-pi/pi-coding-agent/ui/overlays/pickers/agents-hub';
@@ -106,7 +105,7 @@ function validateOverride(settings: Settings, registry: ModelRegistry, property:
 }
 
 async function saveOverrides(readOnly: Settings, registry: ModelRegistry, source: AgentsHubDeps, cwd: string, agentDir: string,
-  discovered: NativeAgent[], change: Extract<AgentSettingsChange, { type: 'toggle' | 'override' | 'role' }>) {
+  change: Extract<AgentSettingsChange, { type: 'toggle' | 'override' | 'role' }>) {
   let selection: string | undefined;
   if (change.type === 'role') {
     const { role, scope, value } = change;
@@ -119,7 +118,7 @@ async function saveOverrides(readOnly: Settings, registry: ModelRegistry, source
   } else {
     const { name } = change;
     if (typeof name !== 'string' || ['constructor', '__proto__', 'prototype'].includes(name) ||
-      !discovered.some(agent => agent.name === name)) throw new AgentSettingsError('未找到可修改的子代理。');
+      !(await source.loadAgents()).some(agent => agent.name === name)) throw new AgentSettingsError('未找到可修改的子代理。');
     if (change.type === 'toggle') {
       if (typeof change.disabled !== 'boolean') throw new AgentSettingsError(invalidInput);
     } else {
@@ -234,22 +233,21 @@ export async function requestAgentSettings(scope: AgentSettingsScope, input: unk
     }
     let hub = createAgentsHubDeps(cwd, settings, registry, () => extensionRoots);
     const definitions = createDefinitionStore(cwd, agentDir);
-    const discovered = await hub.loadAgents();
     let selected: NativeAgent | undefined;
     let created: string | undefined;
     if (change.type === 'edit' || change.type === 'delete') {
-      selected = discovered.find(agent => agent.name === change.name);
+      selected = (await hub.loadAgents()).find(agent => agent.name === change.name);
       if (!selected) throw new AgentSettingsError('原定义已变化，请重新发现配置。');
       await definitions.change(selected, change);
     } else if (change.type === 'create') {
       created = await saveNewAgent(settings, registry, change, cwd, agentDir, paths);
     } else if (change.type === 'toggle' || change.type === 'override' || change.type === 'role') {
-      ({ settings, hub } = await saveOverrides(settings, registry, hub, cwd, agentDir, discovered, change));
+      ({ settings, hub } = await saveOverrides(settings, registry, hub, cwd, agentDir, change));
     }
     let snapshot: AgentSettingsSnapshot;
     try {
-      if (selected || created) await refreshAgentDiscovery(cwd, extensionRoots);
-      const agents = change.type === 'read' ? discovered : await hub.loadAgents();
+      // 冷进程只读取原生发现结果；活动任务工具由所属会话在派发前刷新。
+      const agents = await hub.loadAgents();
       const current = buildSessionModelScope(hub.browserSource, registry, []);
       if (current.error) throw new AgentSettingsError('模型配置加载失败。');
       const task = taskLayer(settings);

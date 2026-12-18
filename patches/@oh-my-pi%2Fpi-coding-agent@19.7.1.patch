@@ -123,25 +123,6 @@ index 0355b657cbeca6d2876104976279d5f3d17957f9..ee98573bd021bfa35bd0c352df8d484a
  /**
   * Task tool - Delegate tasks to specialized agents.
   *
-diff --git a/package.json b/package.json
-index 72435f7fa12633471c63ebcdb8edd918a134ec1c..ae1e4f3ed6a4480fe95a22b9350a8ad8dcb81781 100644
---- a/package.json
-+++ b/package.json
-@@ -209,6 +209,14 @@
- 			"types": "./dist/types/exa/*.d.ts",
- 			"import": "./src/exa/*.ts"
- 		},
-+		"./daemon/*": { "types": "./dist/types/daemon/*.d.ts", "import": "./src/daemon/*.ts" },
-+		"./launch/*": { "types": "./dist/types/launch/*.d.ts", "import": "./src/launch/*.ts" },
-+		"./judgment/*": { "types": "./dist/types/judgment/*.d.ts", "import": "./src/judgment/*.ts" },
-+		"./subprocess/*": { "types": "./dist/types/subprocess/*.d.ts", "import": "./src/subprocess/*.ts" },
-+		"./thread/*": { "types": "./dist/types/thread/*.d.ts", "import": "./src/thread/*.ts" },
-+		"./tools/computer/*": { "types": "./dist/types/tools/computer/*.d.ts", "import": "./src/tools/computer/*.ts" },
-+		"./tools/browser/*": { "types": "./dist/types/tools/browser/*.d.ts", "import": "./src/tools/browser/*.ts" },
-+		"./goals/*": { "types": "./dist/types/goals/*.d.ts", "import": "./src/goals/*.ts" },
- 		"./exec/*": {
- 			"types": "./dist/types/exec/*.d.ts",
- 			"import": "./src/exec/*.ts"
 diff --git a/src/atoms/session-refs.ts b/src/atoms/session-refs.ts
 index 771b53ae72156efd63f8c006c87922033c21455e..7f21d05d8d7586a8569b815982f67ba101b7a615 100644
 --- a/src/atoms/session-refs.ts
@@ -1254,7 +1235,7 @@ index 444e1b08c0c379a19a20844a06d525c705ac5822..421c34d18af118411559c83925575b0c
  
  	const project = findAllNearestProjectConfigDirs("agents", resolvedCwd)[0];
 diff --git a/src/task/executor.ts b/src/task/executor.ts
-index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fef235dcc0 100644
+index b03e7ec13ec363427cc88575830f3c203baae1ee..b703be31f7e7a2968ac76f00f68ad42062bd7c93 100644
 --- a/src/task/executor.ts
 +++ b/src/task/executor.ts
 @@ -218,6 +218,8 @@ import {
@@ -1309,15 +1290,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  		detached: start.detached,
  		agentSource: agent.source,
  		description: options.description,
-@@ -4664,6 +4672,7 @@ export interface FollowUpTurnOptions {
- 	eventBus?: EventBus;
- 	subagentEventBus?: EventBus;
- 	parentToolCallId?: string;
-+	observation?: SubagentLifecyclePayload["observation"];
- 	/**
- 	 * When set, a turn that yields or completes a successful, non-empty message
- 	 * result when requested by the parent (re)writes `<artifactsDir>/<id>.md` so
-@@ -4835,7 +4844,7 @@ async function driveFollowUpTurn(
+@@ -4835,7 +4843,7 @@ async function driveFollowUpTurn(
  		completionProbe: options.completionProbe ?? false,
  	});
  
@@ -1326,15 +1299,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  	let outcome: DriveOutcome | undefined;
  	let releaseIrcWakes: (() => void) | undefined;
  	try {
-@@ -4916,6 +4925,7 @@ async function driveFollowUpTurn(
- 			eventBus: options.eventBus,
- 			subagentEventBus: options.subagentEventBus,
- 			parentToolCallId: options.parentToolCallId,
-+			observation: options.observation,
- 			detached: true,
- 			followUpTurn: true,
- 			publishMessageResult: true,
-@@ -5403,7 +5413,8 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
+@@ -5403,7 +5411,8 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
  			options = { ...options, mcpManager: manager, mcpServers: intersectMCPServers(options.mcpServers, servers) };
  		}
  	}
@@ -1344,7 +1309,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  	return pool ? runSubprocessPlaced(pool, options, runSubprocessOnThisThread) : runSubprocessOnThisThread(options);
  }
  
-@@ -5518,6 +5529,9 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5518,6 +5527,9 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  	}
  
  	const settings = options.settings ?? Settings.isolated();
@@ -1354,7 +1319,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  	// Per-agent advisor: the agent definition's `advisor` frontmatter or the
  	// `task.agentAdvisor` settings override (agent name → "on"/"off"/model
  	// pattern) pairs the spawned session with an advisor. Subagents default to
-@@ -6159,6 +6173,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6159,6 +6171,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  				},
  			};
  
@@ -1363,7 +1328,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  			const sessionManager = await awaitAbortable(sessionManagerPromise);
  			if (options.parentArtifactManager) {
  				sessionManager.adoptArtifactManager(options.parentArtifactManager);
-@@ -6181,6 +6197,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6181,6 +6195,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					)
  				: undefined;
  			let session: AgentSession;
@@ -1371,7 +1336,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  			let modelFallbackMessage: string | undefined;
  			let sessionPromise: Promise<CreateAgentSessionResult> | undefined;
  			try {
-@@ -6197,7 +6214,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6197,7 +6212,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  						},
  					}),
  				);
@@ -1381,7 +1346,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  				// Stash the sibling family candidate once the child session exists,
  				// independent of its initial model, so a later model change (retry
  				// fallback, model switch) still finds it. Consumption is gated per
-@@ -6280,7 +6298,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6280,7 +6296,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			// except under prewalk, whose plan nudge + todo gate require the
  			// subagent to commit its own todo list before the hand-off.
  			const isParentOwnedTool = (name: string): boolean => !prewalk && name === "todo";
@@ -1390,7 +1355,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  				const reviveCapture: WarmReviveCapture = {
  					sessionFile,
  					driver,
-@@ -6307,6 +6325,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6307,6 +6323,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  				detached: options.detached,
  				sessionFile: subtaskSessionFile,
  				index,
@@ -1398,7 +1363,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  			});
  
  			const subagentToolNames = session.getEnabledToolNames();
-@@ -6403,6 +6422,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6403,6 +6420,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			while (pendingExtensionMessages.length > 0) {
  				await awaitAbortable(Promise.all(pendingExtensionMessages.splice(0)));
  			}
@@ -1406,7 +1371,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  
  			unsubscribe = attachDrivingMonitor(monitor, session);
  
-@@ -6548,7 +6568,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6548,7 +6566,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			const session = monitor.takeActiveSession();
  			if (session) {
  				monitor.captureSalvage(session);
@@ -1415,7 +1380,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  					attachIrcWakeTurnMonitor(session, wakeOptions);
  				}
  				await finalizeSubagentLifecycle({
-@@ -6556,7 +6576,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6556,7 +6574,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					session,
  					aborted,
  					abortKind: monitor.abortKind(),
@@ -1424,7 +1389,7 @@ index b03e7ec13ec363427cc88575830f3c203baae1ee..c1b20ba06bf1b66f209695b4b1a995fe
  					isolated: worktree !== undefined,
  					agentIdleTtlMs,
  					maxIdleAgents,
-@@ -6659,6 +6679,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6659,6 +6677,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			eventBus: options.eventBus,
  			subagentEventBus: options.subagentEventBus,
  			parentToolCallId: options.parentToolCallId,
@@ -1705,7 +1670,7 @@ index 3db4ef4c67fe3be188a3f0834675407725345c97..48febdb76a0732b463b39acb9d7e34e6
  			deferredCleanup = completion;
  		};
 diff --git a/src/task/workpool.ts b/src/task/workpool.ts
-index f39afbbf24a602a816dae7fd6ace21b624e965b3..55057361cf5e5b7cb0acf5b43ee1792520dd5cf0 100644
+index f39afbbf24a602a816dae7fd6ace21b624e965b3..79759d667ee341f4ec6eb08b28adf96909e46b2e 100644
 --- a/src/task/workpool.ts
 +++ b/src/task/workpool.ts
 @@ -10,6 +10,7 @@ import { isSessionIrcEnabled } from "../irc/messaging";
@@ -1750,64 +1715,24 @@ index f39afbbf24a602a816dae7fd6ace21b624e965b3..55057361cf5e5b7cb0acf5b43ee17925
  			this.items.push(item);
  			queued.push(item);
  		}
-@@ -327,7 +330,9 @@ export class WorkPool {
- 			this.#notifyDrained();
- 			return;
- 		}
--		const items = agent.queue.splice(0);
-+		const parentToolCallId = agent.queue[0]?.parentToolCallId;
-+		const split = agent.queue.findIndex(item => item.parentToolCallId !== parentToolCallId);
-+		const items = agent.queue.splice(0, split < 0 ? agent.queue.length : split);
- 		const id = `${agent.id}-b${agent.turns + 1}`;
- 		const batch: WorkPoolBatch = {
- 			id,
-@@ -366,6 +371,8 @@ export class WorkPool {
- 			index: index + 1,
- 		}));
- 		const outputSchema = buildWorkPoolOutputSchema(workPoolYieldItems);
-+		const parentToolCallId = batch.items[0]?.parentToolCallId;
-+		const observation = { outcomeId: crypto.randomUUID(), batchKey: batch.id };
- 		const jobId = manager.register(
- 			"task",
- 			batch.id,
-@@ -383,11 +390,15 @@ export class WorkPool {
- 					void reportProgress(`Running agent ${agent.id}...`, { ...details });
- 				};
- 				let result: SingleResult;
-+				const followUp = agent.turns > 0;
-+				const host = this.session.subagentEventBus ? subagentHosts.get(this.session.subagentEventBus) : undefined;
- 				try {
--					if (agent.turns === 0) {
-+					if (!followUp) {
+@@ -388,6 +391,8 @@ export class WorkPool {
  						const execution = await runStructuredSubagent({
  							session: this.session,
  							invocationKind: "eval",
-+							parentToolCallId,
++							parentToolCallId: batch.items[0]?.parentToolCallId,
 +							batchKey: batch.id,
  							assignment: message,
  							...(this.context ? { context: this.context } : {}),
  							agent: this.policy.agentName,
-@@ -409,6 +420,8 @@ export class WorkPool {
- 							id: agent.id,
- 							agent: this.policy.agent,
- 							message,
-+							parentToolCallId,
-+							observation,
- 							outputSchema,
- 							outputSchemaMode: "strict",
- 							outputSchemaSource: "caller",
-@@ -425,8 +438,10 @@ export class WorkPool {
+@@ -425,7 +430,7 @@ export class WorkPool {
  					}
  				} catch (error) {
  					const output = error instanceof Error ? error.message : String(error);
 -					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output });
-+					if (followUp) host?.outcome?.(this.session, observation, parentToolCallId, undefined, { id: agent.id, agent: this.policy.agentName, error, aborted: signal.aborted });
 +					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output, aborted: signal.aborted });
  				}
-+				if (followUp) host?.outcome?.(this.session, observation, parentToolCallId, result, { id: agent.id });
  				return this.#settleTurn(agent, batch, result);
  			},
- 			{ id: batch.id, agentId: agent.id, ownerId: this.ownerId },
 diff --git a/src/tools/bash-interactive.ts b/src/tools/bash-interactive.ts
 index 9bdee55c654eae3d01fa85e1e577f1c7bf4d6f6f..dfc79049f16994d68556c7e4a8167ff7708aa33a 100644
 --- a/src/tools/bash-interactive.ts

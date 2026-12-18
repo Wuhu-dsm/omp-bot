@@ -97,19 +97,23 @@ export async function executePauseSet(
     slot.agentPaused = false;
     return { paused: false };
   }
-  const snap = await ready.client.call<PauseModeSnapshot>(
-    "session.pause_set",
-    params as unknown as Record<string, unknown>,
+  return ready.client.call<PauseModeSnapshot>(
+    "session.pause_set", params as unknown as Record<string, unknown>, undefined,
+    (snap) => { if (slot.worker === ready && !slot.closing) slot.agentPaused = snap.paused; },
   );
-  slot.agentPaused = snap.paused;
-  return snap;
 }
 
-/** 列出当前会话定时提示（冷态返回空，由冷读提供历史快照）。 */
+/** 热态以原生应答为准（含空列表），休眠与失败仅保留只读快照。 */
 export async function executeScheduleList(slot: TabSlot): Promise<ScheduleSnapshot> {
   const ready = await requireReadyWorker(slot);
-  if (!ready) return { items: [] };
-  return ready.client.call<ScheduleSnapshot>("session.schedule_list");
+  if (!ready || slot.worker !== ready || slot.closing) {
+    const cold = !slot.closing && !slot.startingPromise && (slot.status === "asleep" || slot.status === "crashed");
+    return (cold ? slot.schedule : undefined) ?? { items: [] };
+  }
+  const snapshot = await ready.client.call<ScheduleSnapshot>("session.schedule_list", undefined, undefined, (state) => {
+    if (slot.worker === ready && !slot.closing) slot.schedule = state;
+  });
+  return slot.worker === ready && !slot.closing ? snapshot : { items: [] };
 }
 
 /** 添加跨休眠定时提示（冷会话自动唤醒以落盘至 session JSONL）。 */
@@ -130,14 +134,11 @@ export async function executeScheduleAdd(
 export async function executeScheduleCancel(
   slot: TabSlot,
   getWorker: () => Promise<RunningWorker>,
-  params?: SessionScheduleCancelParams,
+  params: SessionScheduleCancelParams,
 ): Promise<SessionScheduleCancelResult> {
   const worker = await getWorker();
   assertWorkflowCapability(slot, worker);
-  return worker.client.call<SessionScheduleCancelResult>(
-    "session.schedule_cancel",
-    params as unknown as Record<string, unknown>,
-  );
+  return worker.client.call<SessionScheduleCancelResult>("session.schedule_cancel", params);
 }
 
 /** 立即派发指定定时提示（冷会话按需唤醒并投递）。 */

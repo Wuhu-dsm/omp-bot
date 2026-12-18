@@ -9,7 +9,7 @@ import type { AnswerRow, TurnSettlement } from "./recording.ts";
 import type { TurnDiffSummary } from "./turn-diff.ts";
 import type { PlanModeSnapshot, PlanReviewResolvedPayload, PlanReviewState } from "./plan-types.ts";
 import type { TerminalClosedPayload, TerminalDataPayload, TerminalOpenedPayload } from "./terminal.ts";
-import type { GoalModeSnapshot, PauseModeSnapshot, PreciseModeSnapshot, ScheduleFiredPayload, ScheduleSnapshot } from "./workflow-types.ts";
+import type { GoalModeSnapshot, PauseModeSnapshot, PreciseModeSnapshot, ScheduledPromptItem, ScheduleFiredPayload, ScheduleSnapshot } from "./workflow-types.ts";
 
 export { DESKTOP_TURN, type AnswerRow, type RecordedTurn, type TurnSettlement } from "./recording.ts";
 export type { MessageEndPayload, ToolEventPayload, ToolImageRef, ToolSnapshot } from "./turn-payloads.ts";
@@ -122,11 +122,13 @@ export type SessionPromptParams = ModelOptions & {
 } & (
   | {
     /** 当模型正在流式输出时的投递策略。 */ streamingBehavior?: "steer" | "followUp";
+    /** 窗口发出插话时从 agent_start 获得的目标轮次，附件准备迟到时不得改投。 */ steerTurnId?: string;
     /** 普通投递不切换历史。 */ editTarget?: never;
     /** 只有改发能提交历史原图的新坐标。 */ editImageOffsets?: never;
   }
   | {
     /** 改发必须独占主请求。 */ streamingBehavior?: never;
+    /** 改发不指定正在运行的插话轮次。 */ steerTurnId?: never;
     /** 当前活动路径中要替换的用户条目。 */ editTarget: UserEntryTarget;
     /** 改发只移动该条目原图的坐标；不能变更原件数量、顺序或身份。 */ editImageOffsets?: number[];
   }
@@ -244,7 +246,7 @@ export interface EventBody {
   parentToolCallId?: string;
   /** 工具名称（适用于 tool_* 事件）。 */ toolName?: string;
   /** tool_start 的工具入参，或对应事件的 MessageEndPayload / ToolEventPayload。 */ payload?: unknown;
-  /** 工具执行是否报错（适用于 tool_end）。 */
+  /** 工具失败，或已接纳的轮次在正常结算前失败。 */
   isError?: boolean;
   /** 改发提交时新写入的用户条目标识。 */ userEntryId?: string;
   /** 改发插话时保留的前半轮桌面记录标识。 */ partialSettlementId?: string;
@@ -291,12 +293,13 @@ export interface EventBody {
   /** 交互式终端启动事件（terminal_opened）。 */ terminalOpened?: TerminalOpenedPayload;
   /** 交互式终端输出增量（terminal_data）。 */ terminalData?: TerminalDataPayload;
   /** 交互式终端结束事件（terminal_closed）。 */ terminalClosed?: TerminalClosedPayload;
-  /** 会话标题（session_title）或附加提示文本（notice）。 */
+  /** 会话标题、可见提示，或失败结算的中文原因。 */
   message?: string;
 }
 
 /** 双向 UI 交互请求方法枚举。 */
 export type UiRequestMethod =
+  | "schedule_return"
   | "select"
   | "confirm"
   | "input"
@@ -329,6 +332,8 @@ export interface UiFormAnswer {
 export interface UiRequestBody {
   /** UI 交互方法名。 */
   method: UiRequestMethod;
+  /** 确认未送达的定时项；原窗口将原文放入暂停队列后才可回执接收。 */
+  scheduleReturn?: ScheduledPromptItem;
   /** 弹窗标题或状态键名。 */
   title?: string;
   /** 正文提示或 HTML 表单源码。 */

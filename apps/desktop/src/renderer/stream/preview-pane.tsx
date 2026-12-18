@@ -24,6 +24,7 @@ import {
   PV_MODE_BTN_CLASS,
   PV_MODE_GROUP_CLASS,
   PV_MODES_CLASS,
+  PV_PANEL_CLASS,
   PV_PATH_CLASS,
   PV_RANGE_NOTE_CLASS,
   PV_READ_FACTS_CLASS,
@@ -115,7 +116,7 @@ export function StreamPreviewPane({ current, onChangeDiff }: {
     if (diff) onChangeDiff(false);
   }
 
-  return <div className="pv-panel flex flex-col flex-1 min-h-0 min-w-0 bg-canvas text-ink overflow-hidden" data-stream-preview-pane="" aria-label={`文件预览 ${name}`}>
+  return <div className={PV_PANEL_CLASS} data-stream-preview-pane="" aria-label={`文件预览 ${name}`}>
     <div className={PV_HEAD_CLASS}>
       <div className={PV_PATH_CLASS} data-language={language} title={path} aria-label={path}>
         {directory && <Directory directory={directory} chatId={chatId} />}

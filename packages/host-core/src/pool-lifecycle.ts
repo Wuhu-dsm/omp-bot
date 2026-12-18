@@ -29,7 +29,7 @@ export function callSessionState(
   slot: TabSlot, worker: RunningWorker, command: "session.init" | "session.get_state", params?: SessionInitParams,
 ): Promise<SessionStateSnapshot> {
   return worker.client.call<SessionStateSnapshot>(command, params as unknown as Record<string, unknown> | undefined,
-    undefined, (state) => applySessionState(slot, state));
+    undefined, (state) => { if (slot.worker === worker && !slot.closing) applySessionState(slot, state); });
 }
 
 /** 绑定最终会话文件，成功提交后才释放旧写者锁。 */
@@ -129,6 +129,9 @@ export class PoolLifecycle {
   /** 明确关闭阻止新派发，等待启动或休眠裁决后统一收尾。 */
   public close(slot: TabSlot): Promise<void> {
     slot.closing ??= Promise.resolve().then(async () => {
+      // 初始化期间的交互不再接收答复；先关闭原管道，不反等初始化命令结束。
+      const startingWorker = slot.startingPromise && slot.worker;
+      if (startingWorker) await stopManagedWorker(startingWorker);
       await slot.startingPromise?.catch(() => {});
       if (slot.sleeping && slot.worker?.client.connected) {
         const client = slot.worker.client;
@@ -137,7 +140,7 @@ export class PoolLifecycle {
       }
       await slot.sleeping?.catch(() => {});
       await slot.retiring?.catch(() => {});
-      if (slot.worker) await stopManagedWorker(slot.worker);
+      if (slot.worker && slot.worker !== startingWorker) await stopManagedWorker(slot.worker);
       this.finish(slot, "disposed");
     });
     return slot.closing;
@@ -148,7 +151,7 @@ export class PoolLifecycle {
     slot.workerTrustedProviders = slot.trustedProviders;
     slot.workerModelRevision = slot.modelRevision;
     slot.status = "starting";
-    this.emitStatus(slot);
+    if (!slot.closing) this.emitStatus(slot);
     try {
       if (restore && slot.sessionPath) this.guards.claimSessionOwner(slot.tabId, slot.sessionPath);
       await this.makeRoom(slot);
@@ -162,13 +165,17 @@ export class PoolLifecycle {
         onUnexpectedExit: (exitCode, reason) => this.onExit(slot, epoch, exitCode, reason),
       });
       slot.worker = worker;
+      if (slot.closing) return worker;
       if (restore && (slot.sessionPath || slot.lastInitParams)) {
         const params = await resolveWakeInitParams(slot, this.guards);
+        if (slot.closing) return worker;
         const state = await this.initialize(slot, worker, params);
+        if (slot.closing) return worker;
         bindSessionFile(slot, this.guards, state.sessionFile, slot.initializing);
       } else if (this.config.requireS15) {
         await callSessionState(slot, worker, "session.get_state");
       }
+      if (slot.closing) return worker;
       if (!worker.client.connected) {
         throw new HostError("WORKER_DISCONNECTED", "Worker 初始化时断开连接", { tabId: slot.tabId, runtimeEpoch: epoch });
       }
@@ -177,8 +184,10 @@ export class PoolLifecycle {
       this.emitStatus(slot);
       return worker;
     } catch (err) {
-      if (slot.worker) await stopManagedWorker(slot.worker);
-      this.finish(slot, "crashed");
+      if (!slot.closing) {
+        if (slot.worker) await stopManagedWorker(slot.worker);
+        this.finish(slot, "crashed");
+      }
       throw err;
     }
   }
@@ -210,7 +219,10 @@ export class PoolLifecycle {
 
   private onUi(slot: TabSlot, epoch: number, requestId: string, request: UiRequestBody): void {
     if (slot.runtimeEpoch !== epoch || !slot.worker || slot.status === "crashed" || slot.closing) return;
-    if (!request.fireAndForget) this.guards.registerUiOrigin(requestId, slot.tabId, epoch, Boolean(request.meta?.advisor));
+    if (!request.fireAndForget) {
+      const independentOfTurn = request.method === "schedule_return" || Boolean(request.meta?.advisor);
+      this.guards.registerUiOrigin(requestId, slot.tabId, epoch, independentOfTurn);
+    }
     this.emit({ kind: "ui_request", tabId: slot.tabId, runtimeEpoch: epoch, requestId, request });
   }
 
@@ -256,7 +268,8 @@ export class PoolLifecycle {
     this.guards.clearTabUiOrigins(slot.tabId);
     this.guards.releaseTabSessionOwner(slot.tabId);
     slot.status = status;
-    this.emitStatus(slot);
+    if (status === "disposed") slot.schedule = undefined;
+    if (!slot.closing || status === "disposed") this.emitStatus(slot);
   }
 
   private busy(slot: TabSlot, reasons?: readonly string[]): HostError {

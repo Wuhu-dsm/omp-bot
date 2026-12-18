@@ -13,7 +13,7 @@ import { AgentDetail, AgentTree, collapseTreeBranch } from '../rail';
 beforeAll(bootTestWorkbench);
 
 function memory(): TurnViewState {
-  return { live: true, groups: new Map(), readBundles: new Map(), offsets: new Map(), disclosures: new Map() };
+  return { live: true, groups: new Map(), offsets: new Map(), disclosures: new Map() };
 }
 
 function makeChat(turn: Turn): Chat {

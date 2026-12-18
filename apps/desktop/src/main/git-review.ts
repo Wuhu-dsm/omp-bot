@@ -201,21 +201,16 @@ export async function readGitFileDiff(
 
   let afterBuf: Buffer | null = null;
   try {
-    const info = await lstat(target.abs);
-    if (info.isSymbolicLink()) {
-      const real = await realpath(target.abs);
-      if (!insideRoot(probe.realRoot, real)) throw new Error('符号链接越出仓库范围');
-      const targetInfo = await lstat(real);
-      if (!targetInfo.isFile()) return { path: target.rel, status: fallbackStatus, reason: 'missing' };
-      if (targetInfo.size > MAX_DIFF_FILE_BYTES) return { path: target.rel, status: fallbackStatus, reason: 'too_large' };
-      afterBuf = await readFile(real);
-    } else if (!info.isFile()) {
-      return { path: target.rel, status: fallbackStatus, reason: 'missing' };
-    } else if (info.size > MAX_DIFF_FILE_BYTES) {
-      return { path: target.rel, status: beforeBuf ? 'modified' : 'added', reason: 'too_large' };
-    } else {
-      afterBuf = await readFile(target.abs);
+    // 父目录也可能是链接；只在物理路径通过同一仓库边界校验后读取。
+    const real = await realpath(target.abs);
+    if (!insideRoot(probe.realRoot, real)) throw new Error('符号链接越出仓库范围');
+    const info = await lstat(real);
+    if (!info.isFile()) return { path: target.rel, status: fallbackStatus, reason: 'missing' };
+    if (info.size > MAX_DIFF_FILE_BYTES) {
+      const link = real !== target.abs && (await lstat(target.abs)).isSymbolicLink();
+      return { path: target.rel, status: link ? fallbackStatus : beforeBuf ? 'modified' : 'added', reason: 'too_large' };
     }
+    afterBuf = await readFile(real);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     afterBuf = null;

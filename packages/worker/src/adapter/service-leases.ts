@@ -1,5 +1,6 @@
 /** 会话级命名服务租约状态机：通过 SDK 极薄钩子接管 open/重连/启动保护，不将业务状态写入补丁。 */
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent";
+import { TERMINAL_STATES } from "@oh-my-pi/pi-coding-agent/cli/ps-model";
 import { DaemonTimeoutError, daemonClient } from "@oh-my-pi/pi-coding-agent/daemon/client";
 import {
   scopeKey,
@@ -16,7 +17,6 @@ import { untilAborted } from "@oh-my-pi/pi-utils";
 import type { ServiceStopResult, SessionServicesSummary } from "@omp-bot/protocol";
 
 const SERVICE_KIND = "proc";
-const TERMINAL_STATES: Partial<Record<UnitSnapshot["state"], true>> = { exited: true, failed: true };
 
 /** SDK launch/services.ts 暴露的极薄租约钩子接口。 */
 export interface ServiceLeaseHook {

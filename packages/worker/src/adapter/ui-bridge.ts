@@ -3,6 +3,7 @@ import {
   type ExtensionUIContext,
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
+import { runExtensionCompact } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/compact-handler";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import type { UiRequestBody, UiResponseBody } from "@omp-bot/protocol";
 import { approvalInvocation } from "./approval-scope.ts";
@@ -237,10 +238,7 @@ export function bindRunnerUi(session: AgentSession, ui: ExtensionUIContext): voi
     hasPendingMessages: () => session.queuedMessageCount > 0,
     shutdown: () => { void session.abort({ reason: USER_INTERRUPT_LABEL }); },
     getContextUsage: () => session.getContextUsage(),
-    compact: async instructions => {
-      if (typeof instructions === "string") await session.compact(instructions);
-      else await session.compact(undefined, instructions);
-    },
+    compact: instructions => runExtensionCompact(session, instructions),
     getSystemPrompt: () => session.systemPrompt,
     getSkills: () => session.skills,
     setSkillHidden: (name, hidden) => session.setSkillHidden(name, hidden),

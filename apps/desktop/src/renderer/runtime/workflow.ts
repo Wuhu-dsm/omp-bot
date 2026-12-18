@@ -1,11 +1,13 @@
 /** 桌面端 M3-S4 自主模式与全局控制操作绑定（Precise / Goal & Guided Goal / Pause / Schedule）。 */
-import type { EventBody, SessionStateSnapshot } from '@omp-bot/protocol';
-import type { StoreApi } from 'zustand';
-import type { ColdTranscriptEntry, Desktop } from '../../shared/desktop';
+import type { EventBody, SessionScheduleCancelParams } from '@omp-bot/protocol';
+import type { ColdTranscriptEntry } from '../../shared/desktop';
+import { type ModeBindings, prepareModeChat } from './session-init';
 import type { ComposerAsset } from '../../shared/input';
 import { message } from '../components/ui';
-import type { Chat, Draft, Project, Workbench } from '../model';
+import type { Chat, Draft } from '../model';
 import { currentModel } from '../model-options';
+import { useRightDrawerStore } from '../right-drawer/store';
+import { goalTab, sessionGoal } from '../workflow/goals';
 import { assetTickets } from './input';
 
 /** 从冷读历史条目提取 M3-S2/S4 状态补丁（不覆盖已有的实时态）。 */
@@ -22,17 +24,6 @@ export function extractColdWorkflowPatch(entries: readonly ColdTranscriptEntry[]
   };
 }
 
-/** 从 initSession 快照提取 M3-S2/S4 工作流状态补丁。 */
-export function initWorkflowPatch(state: SessionStateSnapshot): Partial<Chat> {
-  return {
-    ...(state.plan ? { plan: state.plan } : {}),
-    ...(state.precise ? { precise: state.precise } : {}),
-    ...(state.goal ? { goal: state.goal } : {}),
-    ...(state.pause ? { agentPause: state.pause } : {}),
-    ...(state.schedule ? { schedules: state.schedule.items } : {}),
-  };
-}
-
 /** 将 Worker 推送的 M3-S4 实时事件投影为会话状态补丁。 */
 export function applyWorkflowEvent(event: EventBody): Partial<Chat> | undefined {
   if (event.type === 'precise_state' && event.precise) return { precise: event.precise };
@@ -42,84 +33,13 @@ export function applyWorkflowEvent(event: EventBody): Partial<Chat> | undefined 
   return undefined;
 }
 
-interface WorkflowBindings {
-  /** 受限宿主客户端。 */ client: Desktop;
-  /** 读取最新窗口状态。 */ get: StoreApi<Workbench>['getState'];
-  /** 更新窗口级导航。 */ set: StoreApi<Workbench>['setState'];
-  /** 更新单个会话状态。 */ change(id: string, patch: Partial<Chat>): void;
-  /** 记录最近使用目录。 */ remember(cwd: string): void;
-  /** 发起普通用户轮次（用于 /goal <目标>、/precise <任务>）。 */ start(id: string, draft: Draft, editing?: unknown, queued?: unknown, displayPrefix?: string): Promise<void>;
-  /** 接管由 Worker 触发的轮次（如 /guided-goal 访谈或定时立即发送）。 */
-  runExternal<T extends { dispatched: boolean }>(id: string, label: string, launch: (startedAt: number) => Promise<T>): Promise<T>;
-  /** 窄窗适配句柄。 */ narrow: MediaQueryList;
-}
-
-/** 绑定 Precise / Goal / Pause / Schedule 全部前端动作，保持 store.ts 精简。 */
-export function bindWorkflowActions({ client, get, set, change, remember, start, runExternal, narrow }: WorkflowBindings) {
+/** 绑定精准、目标、暂停及定时操作。 */
+export function bindWorkflowActions(bindings: ModeBindings) {
+  const { client, get, set, change, start, runExternal } = bindings;
   const activeChat = () => {
     const state = get();
     return state.chats.find(c => c.id === state.active);
   };
-
-  async function ensureReadyChat(initialTitle?: string): Promise<Chat | undefined> {
-    const state = get();
-    let chat = activeChat();
-    if (!chat) {
-      const target: Project = state.project;
-      remember(target.cwd);
-      const id = crypto.randomUUID();
-      const model = currentModel(state.models, state.welcome.model);
-      const draft: Draft = { ...state.welcome, model, text: '', files: [], imageAnchors: undefined, selection: undefined };
-      const title = (initialTitle?.trim().split('\n')[0] || '新会话').slice(0, 80);
-      chat = {
-        ...target, id, title, pinned: false, updated: Date.now(), turns: [],
-        draft, requests: [], queue: [], running: false, paused: false,
-      };
-      set(s => ({
-        chats: [chat!, ...s.chats],
-        active: id,
-        welcome: { ...draft, permission: 'yolo' },
-        collapsed: narrow.matches || s.collapsed,
-      }));
-      requestAnimationFrame(() => document.getElementById('chatInput')?.focus({ preventScroll: true }));
-    }
-    if (chat.blocked) {
-      message.warning('当前会话连接不可用，请先恢复连接');
-      return undefined;
-    }
-    if (!chat.turns) {
-      message.info('正在读取会话，请稍候');
-      return undefined;
-    }
-    if (!chat.tab) {
-      const tab = await client.host.registerTab({ tabId: chat.id, cwd: chat.cwd, sessionPath: chat.path });
-      change(chat.id, { tab });
-      chat = get().chats.find(c => c.id === chat!.id) ?? chat;
-    }
-    if (chat.tab?.status !== 'ready' || !chat.tab.sessionPath) {
-      const model = currentModel(get().models, chat.draft.model);
-      const initState = await client.host.initSession(chat.id, {
-        provider: model?.provider,
-        modelId: model?.id,
-        ephemeral: false,
-        fork: chat.fork && { ...chat.fork, title: chat.title },
-      });
-      change(chat.id, {
-        fork: undefined,
-        path: initState.sessionFile ?? chat.path,
-        advisors: get().chats.find(item => item.id === chat!.id)?.advisors ?? initState.advisors,
-        jobs: chat.jobs ?? initState.jobs,
-        services: chat.services ?? initState.services,
-        ...(initState.plan && { plan: initState.plan }),
-        ...(initState.precise && { precise: initState.precise }),
-        ...(initState.goal && { goal: initState.goal }),
-        ...(initState.pause && { agentPause: initState.pause }),
-        ...(initState.schedule && { schedules: initState.schedule.items }),
-      });
-      chat = get().chats.find(c => c.id === chat!.id) ?? chat;
-    }
-    return chat;
-  }
 
   function dispatchWithPrefix(chat: Chat, prefix: '/goal' | '/precise', bodyText: string) {
     const latest = get().chats.find(c => c.id === chat.id) ?? chat;
@@ -140,7 +60,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
   async function preciseToggle(enabled?: boolean, task?: string): Promise<void> {
     if (get().worktreeBusy) return;
     try {
-      const chat = await ensureReadyChat(task || '精准模式会话');
+      const chat = await prepareModeChat(bindings, task || '精准模式会话');
       if (!chat) return;
       const target = task ? true : enabled;
       if (target !== false) cancelGoalCompose();
@@ -183,7 +103,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     const text = objective.trim();
     if (!text) return void message.warning('请输入目标描述，例如 /goal 补齐全部单测');
     try {
-      const chat = await ensureReadyChat(text);
+      const chat = await prepareModeChat(bindings, text);
       if (!chat) return;
       const snap = await client.host.goalAction(chat.id, { op: 'create', objective: text, ...(tokenBudget ? { tokenBudget } : {}) });
       change(chat.id, { goal: snap });
@@ -197,7 +117,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     if (get().worktreeBusy) return;
     cancelGoalCompose();
     try {
-      const chat = await ensureReadyChat(initialPrompt || '引导目标会话');
+      const chat = await prepareModeChat(bindings, initialPrompt || '引导目标会话');
       if (!chat) return;
       const assets = assetTickets(files);
       const label = initialPrompt?.trim() ? `/guided-goal ${initialPrompt.trim()}` : '/guided-goal';
@@ -267,13 +187,12 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
 
   function goalShow(): void {
     const chat = activeChat();
-    const hasGoal = Boolean(chat?.goal && (chat.goal.history?.length || chat.goal.status !== 'inactive'));
-    if (!chat || !hasGoal) {
+    const item = chat && sessionGoal(chat);
+    if (!chat || !item) {
       message.info('当前会话尚未设置目标');
       return;
     }
-    set({ overviewOpen: true });
-    change(chat.id, { goalDetailSeq: (chat.goalDetailSeq ?? 0) + 1 });
+    useRightDrawerStore.getState().openTab(chat.id, goalTab(item));
   }
 
   async function pauseToggle(paused?: boolean): Promise<void> {
@@ -291,7 +210,7 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
   async function scheduleAdd(when: string, text: string): Promise<void> {
     if (get().worktreeBusy) return;
     try {
-      const chat = await ensureReadyChat(text);
+      const chat = await prepareModeChat(bindings, text);
       if (!chat) return;
       const result = await client.host.scheduleAdd(chat.id, { when, text });
       change(chat.id, { schedules: result.snapshot.items });
@@ -303,13 +222,13 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     }
   }
 
-  async function scheduleCancel(id?: number, all?: boolean): Promise<void> {
+  async function scheduleCancel(params: SessionScheduleCancelParams): Promise<void> {
     const chat = activeChat();
     if (!chat) return;
     try {
-      const result = await client.host.scheduleCancel(chat.id, { id, all });
+      const result = await client.host.scheduleCancel(chat.id, params);
       change(chat.id, { schedules: result.snapshot.items });
-      if (result.cancelled > 0) message.success(all ? `已取消 ${result.cancelled} 条定时任务` : `已取消定时任务 #${id}`);
+      if (result.cancelled > 0) message.success(params.all ? `已取消 ${result.cancelled} 条定时任务` : `已取消定时任务 #${params.id}`);
     } catch (error) {
       message.warning(error instanceof Error ? error.message : '无法取消定时任务');
     }
@@ -317,15 +236,10 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
 
   async function scheduleRunNow(id: number): Promise<void> {
     const chat = activeChat();
-    if (!chat) return;
-    const hit = chat.schedules?.find(item => item.id === id);
-    if (!hit) return;
+    if (!chat?.schedules?.some(item => item.id === id)) return;
     try {
-      await runExternal(chat.id, hit.text, async () => {
-        const result = await client.host.scheduleRunNow(chat.id, { id });
-        change(chat.id, { schedules: result.snapshot.items });
-        return { dispatched: result.fired };
-      });
+      // 轮次、列表只认有序事件；命令回执可能晚于下一次列表变更。
+      await client.host.scheduleRunNow(chat.id, { id });
     } catch (error) {
       message.warning(error instanceof Error ? error.message : '无法立即派发定时任务');
     }

@@ -10,10 +10,12 @@ import {
   M2_S15_REQUIRED_CAPABILITIES,
   M2_S2_REQUIRED_CAPABILITIES,
   PROTOCOL_VERSION,
+  WORKFLOW_MODES_CAPABILITY,
   encodeFrame,
   type DecodedFrame,
   type HelloRequestBody,
   type RequestBody,
+  type ScheduledPromptItem,
   type SessionJobItem,
   type SessionJobsSummary,
   type SessionServicesSummary,
@@ -60,6 +62,7 @@ async function main(): Promise<void> {
   let computerEnabled = false;
   let trustedProviders: string[] = [];
   let modelVersion = 1;
+  let schedule: ScheduledPromptItem[] = [];
   const job = (): SessionJobItem => ({
     ref: { sessionInstanceId: sessionInstanceId!, ownerId: "owner", jobId: "job", generation: 1 },
     type: "bash", origin: "shellChild", status: "running", queued: false, label: "fixture",
@@ -120,7 +123,8 @@ async function main(): Promise<void> {
             pid: process.pid,
             cwd,
             nativeInfo: { loaded: true, nativesDir: null, detail: "mock" },
-            capabilities: mockCase === "missing-capability" ? caps.slice(0, -1) : caps,
+            capabilities: mockCase === "missing-capability" ? caps.slice(0, -1)
+              : mockCase === "schedule" ? [...caps, WORKFLOW_MODES_CAPABILITY] : caps,
           }, undefined, mockCase === "wrong-header" ? epoch - 1 : epoch);
           if (mockCase?.startsWith("wrong-") || mockCase === "missing-capability") {
             socket.once("close", () => server.close(() => process.exit(0)));
@@ -166,12 +170,43 @@ async function main(): Promise<void> {
             services = { known: true, starting: 0, heldLeases: 0 };
             cancelled = false;
             sessionFile = params.sessionPath ?? (params.ephemeral === false ? path.join(cwd, `lazy-${crypto.randomUUID().slice(0, 6)}.jsonl`) : null);
+            if (mockCase === "schedule") {
+              const log = params.sessionPath ? await fs.readFile(params.sessionPath, "utf-8") : "";
+              schedule = log.trim().split("\n").filter(Boolean).map(line => JSON.parse(line))
+                .findLast(entry => entry.customType === "scheduled_prompts")?.data.prompts ?? [];
+              if (epoch > 1) {
+                // 在初始化回执之前模拟退回，首项等待答复，第二项跨到就绪后再答复。
+                const [first, second] = schedule.filter(item => item.text.startsWith("退回"));
+                if (first) {
+                  const requestReturn = (item: ScheduledPromptItem) => {
+                    const { promise, resolve } = Promise.withResolvers<UiResponseBody>();
+                    const id = `schedule-return-${epoch}-${item.id}`;
+                    pendingUi.set(id, resolve);
+                    send("ui_request", { method: "schedule_return", scheduleReturn: item, message: "模型不可用" }, id);
+                    return promise;
+                  };
+                  send("ui_request", { method: "schedule_return", scheduleReturn: first }, "old-return", epoch - 1);
+                  const answer = requestReturn(first);
+                  send("event", { type: "agent_end", isError: true });
+                  if (second) void requestReturn(second).then(result =>
+                    send("event", { type: "notice", message: `second-return:${result.value}` }));
+                  const result = await answer;
+                  send("event", { type: "notice", message: `first-return:${result.value}` });
+                }
+              }
+            }
             const snap: SessionStateSnapshot = {
               initialized, sessionId, sessionFile, provider: params.provider ?? "mock",
               modelId: params.modelId ?? "mock-1", isStreaming, eventCount: seq,
               ...(s15 ? { sessionInstanceId, jobs, services } : {}),
+              ...(mockCase === "schedule" ? { schedule: { items: schedule } } : {}),
             };
             ok(snap);
+            if (mockCase === "schedule" && epoch > 1) {
+              send("event", { type: "schedule_state", schedule: { items: [
+                { id: 999, text: "旧纪元", dueAt: 0, createdAt: 0 },
+              ] } }, undefined, epoch - 1);
+            }
             // 同一批流中，较新的作业摘要绝不能被 init 快照回写覆盖。
             if (params.modelId === "active-after-init") {
               jobs = { known: true, running: 1, pendingDelivery: 0 };
@@ -185,7 +220,11 @@ async function main(): Promise<void> {
           ok(found);
         } else if (req.command === "session.prompt") {
           const msg = String(req.params?.message ?? "");
-          if (msg.startsWith("SLEEP:")) {
+          if (msg === "CLEAR_SCHEDULE") {
+            schedule = [];
+            const row = { type: "custom", customType: "scheduled_prompts", data: { prompts: schedule } };
+            void fs.appendFile(sessionFile!, `\n${JSON.stringify(row)}\n`).then(() => ok({ completed: true }));
+          } else if (msg.startsWith("SLEEP:")) {
             sleepMode = msg.slice("SLEEP:".length);
             ok({ completed: true });
           } else if (msg.startsWith("SUMMARY:")) {
@@ -241,6 +280,21 @@ async function main(): Promise<void> {
             initialized, sessionId, sessionFile, provider: "mock", modelId: "mock-1",
             isStreaming, eventCount: seq, ...(s15 ? { sessionInstanceId, jobs, services } : {}),
           });
+        } else if (req.command === "session.schedule_add") {
+          const item = { id: schedule.length + 1, dueAt: Number(req.params?.when), text: String(req.params?.text), createdAt: 0 };
+          schedule = [...schedule, item];
+          const snapshot = { items: schedule };
+          const row = { type: "custom", customType: "scheduled_prompts", data: { prompts: schedule } };
+          void fs.appendFile(sessionFile!, `\n${JSON.stringify(row)}\n`).then(() => {
+            send("event", { type: "schedule_state", schedule: snapshot });
+            ok({ item, snapshot });
+          });
+        } else if (req.command === "session.schedule_list") {
+          ok({ items: schedule });
+        } else if (req.command === "session.pause_set") {
+          const pause = { paused: req.params?.paused === true };
+          send("event", { type: "pause_state", pause });
+          ok(pause);
         } else if (req.command === "session.set_computer") {
           computerEnabled = req.params?.enabled === true;
           ok(undefined);

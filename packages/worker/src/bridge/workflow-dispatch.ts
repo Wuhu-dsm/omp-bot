@@ -3,9 +3,9 @@ import {
   isGoalActionParams,
   isPauseSetParams,
   isScheduleAddParams,
+  isScheduleCancelParams,
   isScheduleRunNowParams,
   type SessionPreciseToggleParams,
-  type SessionScheduleCancelParams,
   type WorkerCommandName,
 } from "@omp-bot/protocol";
 import type { SdkSessionController } from "../adapter/sdk-types.ts";
@@ -42,7 +42,8 @@ export async function dispatchWorkflowCommand(
       if (!isScheduleAddParams(params)) throw new Error("session.schedule_add 需要提供时间 when 与提示词 text");
       return { handled: true, data: await controller.scheduleAdd(params) };
     case "session.schedule_cancel":
-      return { handled: true, data: controller.scheduleCancel(params as SessionScheduleCancelParams | undefined) };
+      if (!isScheduleCancelParams(params)) throw new Error("请指定一个有效的定时编号或明确取消全部");
+      return { handled: true, data: controller.scheduleCancel(params) };
     case "session.schedule_run_now":
       if (!isScheduleRunNowParams(params)) throw new Error("session.schedule_run_now 需要有效的定时编号 id");
       return { handled: true, data: await controller.scheduleRunNow(params) };

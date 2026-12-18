@@ -1,6 +1,34 @@
-/** PixiJS v8 原生高清 2D 场景共享基座：平滑渐变纹理、柔光粒子纹理、确定性随机与场景接口。 */
-import { CanvasSource, Container, Texture } from 'pixi.js';
+/** 地景与宿主共用一套视口坐标，物件命中与绘制使用同一相机。 */
+import { CanvasSource, type Container, Texture } from 'pixi.js';
 import type { BackgroundTheme } from '../../../shared/desktop';
+
+/** 窗口内实际可见的逻辑像素区域。 */
+export interface Box {
+  /** 左沿。 */ x: number;
+  /** 顶沿。 */ y: number;
+  /** 宽度。 */ w: number;
+  /** 高度。 */ h: number;
+}
+
+/** 由工作台持有；浮盖只遮挡，不移动世界原点。 */
+export interface Landscape {
+  /** 左栏。 */ left: Box | null;
+  /** 右栏。 */ right: Box | null;
+  /** 正文列。 */ prose: Box | null;
+  /** 输入器。 */ composer: Box | null;
+  /** 概览、浮盖和覆盖抽屉。 */ overlays: Box[];
+  /** 两侧固定栏之间的舞台。 */ stage: Box;
+}
+
+/** 按下到释放只保留目标标识，坐标均为整窗 CSS 像素。 */
+export interface SceneInput {
+  /** 移动、横拖、栏边交互或已确认的物件动作。 */ kind: 'move' | 'drag' | 'edge' | 'activate';
+  /** 横坐标。 */ x: number;
+  /** 纵坐标。 */ y: number;
+  /** 横向位移。 */ dx: number;
+  /** 纵向位移。 */ dy: number;
+  /** 已确认点击的物件或键盘动作。 */ target?: string;
+}
 
 /** 每帧传入高清 PixiJS 场景的只读上下文。 */
 export interface HdFrameContext {
@@ -15,18 +43,24 @@ export interface HdFrameContext {
   /** 平滑后的指针归一化 X（0..1）。 */ px: number;
   /** 平滑后的指针归一化 Y（0..1）。 */ py: number;
   /** 指针是否在空白舞台上激活。 */ pointerActive: boolean;
+  /** 设备比例，点阵相机在物理像素中对齐。 */ dpr: number;
+  /** 是否进入全景探索。 */ exploring: boolean;
+  /** 减少动态时动作直接落到静态结果。 */ reduced: boolean;
+  /** 工作台可见区域。 */ layout: Landscape;
 }
 
 /** 单个原生 PixiJS v8 高清 2D 全景场景接口。 */
 export interface HdScene {
   /** 场景主题标识。 */ readonly id: BackgroundTheme;
   /** PixiJS 场景根容器。 */ readonly container: Container;
-  /** 窗口尺寸或深浅模式变化时重建高清静态几何与渐变图层。 */
-  rebuild(w: number, h: number, theme: 'dark' | 'light'): void;
-  /** 推进一帧 60fps 动画与动态光效。 */
+  /** 布局变化用零时间更新，避免重建绘景。 */
   update(ctx: HdFrameContext): void;
-  /** 响应空白区域点击互动彩蛋。 */
-  impact(nx: number, ny: number, ctx: HdFrameContext): void;
+  /** 在当前画面上返回最上层可操作物件。 */
+  hit(x: number, y: number): string | null;
+  /** 响应场景局部事件。 */
+  input(event: SceneInput, ctx: HdFrameContext): void;
+  /** 对外可观察的动作阶段，用于无障碍反馈与验收。 */
+  readonly phase: string;
   /** 销毁场景容器与自建 GPU 纹理。 */
   dispose(): void;
 }
@@ -35,6 +69,10 @@ export interface HdScene {
 export interface HdSharedTextures {
   /** 平滑径向光晕贴图（用于霓虹泛光、篝火与体积光）。 */ glow: Texture;
   /** 高清四芒星贴图（用于星辰与金币闪光）。 */ star: Texture;
+  /** 当前加载批次的昼夜版本。 */ theme: 'light' | 'dark';
+  /** 独占纹理按解码后 RGBA 大小估算，不重复计算图集帧。 */ readonly bytes: number;
+  /** 当前场景私有的离线素材，随场景统一销毁。 */
+  load(url: string, nearest?: boolean): Promise<Texture>;
   /** 释放共享贴图。 */ dispose(): void;
 }
 
@@ -52,21 +90,9 @@ export function makeRng(seed: number): () => number {
   };
 }
 
-/** 生成丝滑无色带的垂直渐变 GPU 纹理（支持多色标）。 */
-export function makeVerticalGradientTexture(stops: ReadonlyArray<readonly [number, string]>, height = 512): Texture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 2;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 0, height);
-  for (const [at, color] of stops) grad.addColorStop(at, color);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 2, height);
-  return new Texture({ source: new CanvasSource({ resource: canvas, scaleMode: 'linear' }) });
-}
-
-/** 生成用于 GPU 加法混合的柔和径向光晕与高清四芒星共享纹理。 */
-export function createSharedTextures(): HdSharedTextures {
+/** 光晕和图集与加载批次同寿命；淘汰的批次不再上传纹理。 */
+export function createSharedTextures(theme: HdSharedTextures['theme'], signal: AbortSignal): HdSharedTextures {
+  const images: Texture[] = [];
   const gc = document.createElement('canvas');
   gc.width = 128;
   gc.height = 128;
@@ -103,7 +129,22 @@ export function createSharedTextures(): HdSharedTextures {
   return {
     glow,
     star,
+    theme,
+    get bytes() {
+      return images.reduce((sum, image) => sum + image.width * image.height * 4, (128 * 128 + 48 * 48) * 4);
+    },
+    async load(url, nearest) {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      signal.throwIfAborted();
+      const texture = Texture.from(image, true);
+      texture.source.scaleMode = nearest ? 'nearest' : 'linear';
+      images.push(texture);
+      return texture;
+    },
     dispose() {
+      for (const texture of images) texture.destroy(true);
       glow.destroy(true);
       star.destroy(true);
     },

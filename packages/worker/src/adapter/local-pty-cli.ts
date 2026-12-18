@@ -68,9 +68,24 @@ function resolveCwd(requested?: string): string {
   return os.homedir();
 }
 
+/** Windows 伪控制台是独立辅助进程的子进程，不一定随目标 Shell 退出。 */
+async function exitLocalPty(code: number): Promise<never> {
+  if (process.platform === "win32") {
+    const children = Process.fromPid(process.pid)?.children();
+    if (children?.length) {
+      await Promise.all(children.map(child => {
+        child.killTree();
+        return child.waitForExit();
+      }));
+    }
+  }
+  process.exit(code);
+}
+
 /** 运行单实例本机自用终端；主进程断开或发送 kill 时立即清理整个进程树。 */
 export async function runLocalPtyCli(): Promise<void> {
   let pty: PtySession | null = null;
+  let ptyDone: Promise<void> | undefined;
   let pid: number | undefined;
   let closing = false;
   let buffer = "";
@@ -87,16 +102,8 @@ export async function runLocalPtyCli(): Promise<void> {
     send({ type: "data", chunk });
   };
 
-  const cleanupAndExit = (code = 0) => {
-    if (closing) return;
-    closing = true;
-    flush();
-    try {
-      pty?.kill();
-    } catch {
-      // 忽略已退出
-    }
-    const targetPid = pid ?? pty?.pid() ?? undefined;
+  const terminateShell = () => {
+    const targetPid = pid ?? pty?.pid();
     if (targetPid && targetPid > 0) {
       try {
         Process.fromPid(targetPid)?.killTree();
@@ -104,7 +111,20 @@ export async function runLocalPtyCli(): Promise<void> {
         // 忽略已退出
       }
     }
-    process.exit(code);
+    try {
+      pty?.kill();
+    } catch {
+      // 忽略已退出
+    }
+  };
+
+  const cleanupAndExit = (code = 0) => {
+    if (closing) return;
+    closing = true;
+    flush();
+    terminateShell();
+    if (ptyDone) void ptyDone.then(() => exitLocalPty(code));
+    else void exitLocalPty(code);
   };
 
   process.on("SIGINT", () => cleanupAndExit(0));
@@ -115,14 +135,14 @@ export async function runLocalPtyCli(): Promise<void> {
   process.stdin.on("end", () => cleanupAndExit(0));
 
   const startShell = (msg: Extract<LocalPtyInbound, { op: "open" }>) => {
-    if (pty) return;
+    if (pty || closing) return;
     const { application, args, label } = resolveDefaultShell();
     const cwd = resolveCwd(msg.cwd);
     const cols = typeof msg.cols === "number" && msg.cols >= 2 ? Math.floor(msg.cols) : DEFAULT_COLS;
     const rows = typeof msg.rows === "number" && msg.rows >= 2 ? Math.floor(msg.rows) : DEFAULT_ROWS;
     pty = new PtySession();
 
-    void pty.startArgv(
+    ptyDone = pty.startArgv(
       { application, args, cwd, env: buildLocalShellEnv(), cols, rows },
       (error, chunk) => {
         if (error || !chunk || closing) return;
@@ -137,21 +157,22 @@ export async function runLocalPtyCli(): Promise<void> {
           return;
         }
         pid = spawnedPid;
-        send({ type: "opened", pid: spawnedPid, shell: label, cwd });
+        if (closing) terminateShell();
+        else send({ type: "opened", pid: spawnedPid, shell: label, cwd });
       },
     ).then((result) => {
       flush();
       if (!closing) {
         closing = true;
         send({ type: "exit", exitCode: result.exitCode, cancelled: result.cancelled });
-        process.exit(0);
+        return exitLocalPty(0);
       }
     }).catch((error: unknown) => {
       flush();
       if (!closing) {
         closing = true;
         send({ type: "error", message: error instanceof Error ? error.message : String(error) });
-        process.exit(1);
+        return exitLocalPty(1);
       }
     });
   };

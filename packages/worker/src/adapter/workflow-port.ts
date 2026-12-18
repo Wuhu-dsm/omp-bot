@@ -1,55 +1,41 @@
 /** M3-S4 自主模式与全局控制 SDK 适配器：桥接 Precise / Goal / Pause / Schedule 至 AgentSession。 */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
 import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
 import { renderGuidedGoalInterview } from "@oh-my-pi/pi-coding-agent/goals/guided-interview";
-import { goalContinuationActivity, goalFromModeData, type GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
+import { goalContinuationActivity } from "@oh-my-pi/pi-coding-agent/goals/state";
 import { resolveScheduleWhen, type ScheduledPrompt } from "@oh-my-pi/pi-coding-agent/session/scheduled-prompts";
+import { isSessionSettled } from "@oh-my-pi/pi-coding-agent/session/session-settle";
 import type {
   EventBody,
   GoalModeSnapshot,
-  InputAttachment, InputImagePosition,
   PauseModeSnapshot,
   PreciseModeSnapshot,
   ScheduleSnapshot,
-  ScheduledPromptItem,
 } from "@omp-bot/protocol";
 import type { WorkflowModeGuard } from "../orchestrator/mode-guard.ts";
 import { WorkflowModeOrchestrator } from "../orchestrator/workflow-modes.ts";
-import type { KernelGoalRecord, KernelGoalState, WorkflowSessionPort } from "../orchestrator/workflow-ports.ts";
+import type { WorkflowSessionPort } from "../orchestrator/workflow-ports.ts";
 import { readSessionWorkflowHistory } from "./workflow-history.ts";
+import { bindScheduledPromptDrops, type DispatchManagedTurn, type DispatchSchedule, type ReturnSchedule } from "./schedule-prompt.ts";
 
 const MAX_TIMER_MS = 2_147_483_647;
+const BUSY_RETRY_MS = 2_000;
 
 /** 桌面 Adapter 持有的自主模式与全局控制宿主句柄。 */
 export interface AdapterWorkflowHost {
   /** 纯编排状态机实例。 */
   readonly orchestrator: WorkflowModeOrchestrator;
-  /** 监听底层 SDK 原始事件（捕获 goal_updated）。 */
+  /** 监听 SDK 目标更新、原生提示交付和轮次结束。 */
   observeRawEvent(raw: AgentSessionEvent): void;
-  /** 轮次结束钩子（推进目标轮次计数与自动续跑，或补发到期定时项）。 */
+  /** 桌面轮次结算后允许补发到期定时项。 */
   onTurnSettled(): Promise<void>;
   /** 触发会话初始化后的历史恢复与逾期定时项补发。 */
   reconcileAfterInit(): Promise<void>;
+  /** 避免自动休眠重开后盲重投等待退回确认或结果未知的原项。 */
+  hasUnsettledSchedule(): boolean;
   /** 释放定时句柄、取消监听并兜底释放全局暂停闸门。 */
   dispose(): void;
-}
-
-function toKernelGoal(state: GoalModeState | undefined): KernelGoalState | undefined {
-  if (!state) return undefined;
-  return {
-    enabled: state.enabled,
-    mode: state.mode,
-    reason: state.reason,
-    goal: {
-      id: state.goal.id,
-      objective: state.goal.objective,
-      status: state.goal.status,
-      tokensUsed: state.goal.tokensUsed,
-      tokenBudget: state.goal.tokenBudget,
-      timeUsedSeconds: state.goal.timeUsedSeconds,
-      updatedAt: state.goal.updatedAt,
-    },
-  };
 }
 
 function toProtocolSchedule(items: readonly ScheduledPrompt[]): ScheduleSnapshot {
@@ -70,23 +56,23 @@ export function attachAdapterWorkflowHost(options: {
   /** 工具变更后重新核验并绑定审批作用域。 */ rebindTools: () => Promise<void>;
   /** 协议事件推送函数。 */ emit: (event: EventBody) => void;
   /** 退出其他冲突模式（如 Plan 模式）。 */ exitOtherActiveMode: () => Promise<void>;
-  /** 经由 OmpSdkAdapter.prompt() 派发受管轮次（统一录制与审批上下文）。 */
-  dispatchTurn: (message: string, options?: {
-    /** 流式排队策略。 */ streamingBehavior?: "followUp";
-    /** 是否按 synthetic 开发者内部提示投递。 */ synthetic?: boolean;
-    /** 引导目标首轮随附的已核验附件。 */ attachments?: InputAttachment[];
-    /** 原生模板内部的图片坐标。 */ imagePositions?: InputImagePosition[];
-  }) => Promise<void>;
+  /** Plan 与 Goal 的既有异步派发。 */ dispatchTurn: DispatchManagedTurn;
+  /** 经原生接纳回执投递定时项。 */ dispatchSchedule: DispatchSchedule;
+  /** 经原窗口确认后移交未送达的定时项。 */ returnSchedule: ReturnSchedule;
 }): AdapterWorkflowHost {
-  const { session, guard, rebindTools, emit, exitOtherActiveMode, dispatchTurn } = options;
+  const { session, guard, rebindTools, emit, exitOtherActiveMode, dispatchTurn, dispatchSchedule, returnSchedule } = options;
+  const scheduled = session.scheduledPrompts;
+  const unsettled = new WeakSet<ScheduledPrompt>();
+  const lifetime = new AbortController();
   let engagedPauseByHost = false;
   let scheduleTimer: ReturnType<typeof setTimeout> | undefined;
-  let firingSchedule = false;
+  let firingSchedule: ScheduledPrompt | undefined;
+  let retryAt = 0;
+  let recovered = false;
   let disposed = false;
-  let turnMessageStart = session.messages.length;
+  const continuationScope = new AsyncLocalStorage<{ pending: boolean }>();
+  let continuationDelivered = false;
   let turnCalledNonGoalTool = false;
-
-  const readHistoryWorkflow = () => readSessionWorkflowHistory(session);
 
   const clearScheduleTimer = (): void => {
     if (scheduleTimer) {
@@ -95,79 +81,80 @@ export function attachAdapterWorkflowHost(options: {
     }
   };
 
-  const fireOneScheduled = async (item: ScheduledPromptItem): Promise<boolean> => {
-    if (disposed || agentPauseGate.paused) return false;
-    const removed = session.scheduledPrompts.cancel(item.id);
-    if (!removed) return false;
-    const snapshot = toProtocolSchedule(session.scheduledPrompts.prompts);
-    emit({ type: "schedule_state", schedule: snapshot });
-    emit({ type: "schedule_fired", scheduleFired: { item } });
-    await dispatchTurn(item.text, session.isStreaming ? { streamingBehavior: "followUp" } : undefined);
-    return true;
-  };
-
   const armScheduleTimer = (): void => {
     clearScheduleTimer();
-    if (disposed || agentPauseGate.paused) return;
-    const next = session.scheduledPrompts.prompts[0];
+    if (!recovered || disposed || firingSchedule || agentPauseGate.paused) return;
+    const next = scheduled.prompts.find(item => !unsettled.has(item));
     if (!next) return;
-    const delay = Math.max(0, next.dueAt - Date.now());
-    const clamped = Math.min(delay, MAX_TIMER_MS);
+    const delay = Math.max(0, Math.max(next.dueAt, retryAt) - Date.now());
     scheduleTimer = setTimeout(() => {
       scheduleTimer = undefined;
-      void pumpDueSchedules();
-    }, clamped);
+      if (next.dueAt <= Date.now()) void fireOneScheduled(next);
+      else armScheduleTimer();
+    }, Math.min(delay, MAX_TIMER_MS));
     scheduleTimer.unref?.();
   };
 
-  const pumpDueSchedules = async (): Promise<void> => {
-    if (disposed || firingSchedule || agentPauseGate.paused) return;
-    const next = session.scheduledPrompts.prompts[0];
-    if (!next) return;
-    if (next.dueAt > Date.now()) {
+  const fireOneScheduled = (item: ScheduledPrompt): Promise<boolean> => {
+    if (!recovered || disposed || firingSchedule || agentPauseGate.paused || unsettled.has(item)) return Promise.resolve(false);
+    firingSchedule = item;
+    unsettled.add(item);
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const current = () => !disposed && !session.isDisposed && scheduled.prompts.includes(item);
+    const delivered = () => { if (current()) scheduled.cancel(item.id); };
+    const release = () => {
+      if (firingSchedule === item) firingSchedule = undefined;
       armScheduleTimer();
-      return;
-    }
-    if (session.isCompacting) {
-      scheduleTimer = setTimeout(() => {
-        scheduleTimer = undefined;
-        void pumpDueSchedules();
-      }, 2_000);
-      scheduleTimer.unref?.();
-      return;
-    }
-    firingSchedule = true;
-    try {
-      await fireOneScheduled({ id: next.id, text: next.text, dueAt: next.dueAt, createdAt: next.createdAt });
-    } finally {
-      firingSchedule = false;
-      armScheduleTimer();
-    }
+    };
+    void dispatchSchedule(item, {
+      current,
+      admitted(queued) {
+        if (!current()) return;
+        emit({ type: "schedule_fired", scheduleFired: { item, ...(queued && { queued }) } });
+        if (queued) delivered();
+        retryAt = 0;
+        resolve(true);
+        release();
+      },
+      delivered,
+    }).then(async result => {
+      resolve(false);
+      if (result === "busy") {
+        unsettled.delete(item);
+        retryAt = Date.now() + BUSY_RETRY_MS;
+      }
+      release();
+      if (!result || result === "busy" || result === "cancelled" || !current()) return;
+      if (result.rejected && await returnSchedule(item, result.message, lifetime.signal)) delivered();
+      else if (current()) emit({ type: "notice", message: `${result.message}；原文保留在定时任务中，不会自动重发` });
+    });
+    return promise;
   };
 
-  const offSchedule = session.scheduledPrompts.subscribe(() => {
+  const offDrops = bindScheduledPromptDrops(session);
+  const offSchedule = scheduled.subscribe(() => {
     if (disposed) return;
-    emit({ type: "schedule_state", schedule: toProtocolSchedule(session.scheduledPrompts.prompts) });
+    emit({ type: "schedule_state", schedule: toProtocolSchedule(scheduled.prompts) });
     armScheduleTimer();
   });
 
   const offPause = agentPauseGate.onChange(paused => {
     if (disposed) return;
     emit({ type: "pause_state", pause: { paused, ...(paused && agentPauseGate.pausedAt ? { pausedAt: agentPauseGate.pausedAt } : {}) } });
-    if (paused) clearScheduleTimer();
-    else void pumpDueSchedules();
+    if (!paused) retryAt = 0;
+    armScheduleTimer();
   });
 
   const port: WorkflowSessionPort = {
-    isStreaming: () => session.isStreaming,
-    isDisposed: () => session.isDisposed,
+    canDispatchGoalContinuation: () => !session.isDisposed && !session.isSessionTransitioning && !session.isCompacting
+      && !session.isAborting && isSessionSettled(session),
     getKernelPrecise: () => session.getPreciseModeState()?.enabled === true,
     setKernelPrecise: (enabled, persistModeChange) => {
       session.setPreciseModeState(enabled ? { enabled: true } : undefined);
       if (persistModeChange) session.sessionManager.appendModeChange(enabled ? "precise" : "none");
     },
-    getKernelGoalState: () => toKernelGoal(session.getGoalModeState()),
-    finalizeCompletedGoal: (goal: KernelGoalRecord) => {
+    getKernelGoalState: () => session.getGoalModeState(),
+    finalizeCompletedGoal: goal => {
       session.setGoalModeState(undefined);
       session.sessionManager.appendModeChange("none");
       session.sessionManager.appendCustomEntry("goal-completed", {
@@ -179,24 +166,17 @@ export function attachAdapterWorkflowHost(options: {
         updatedAt: goal.updatedAt,
       });
     },
-    createOrReplaceGoal: async (objective, tokenBudget) => {
+    createOrReplaceGoal: (objective, tokenBudget) => {
       const existing = session.getGoalModeState();
-      const result = existing && existing.goal.status !== "complete" && existing.goal.status !== "dropped"
-        ? await session.goalRuntime.replaceGoal({ objective, ...(tokenBudget !== undefined ? { tokenBudget } : {}) })
-        : await session.goalRuntime.createGoal({ objective, ...(tokenBudget !== undefined ? { tokenBudget } : {}) });
-      return toKernelGoal(result)!;
+      const input = { objective, tokenBudget };
+      return existing && existing.goal.status !== "complete" && existing.goal.status !== "dropped"
+        ? session.goalRuntime.replaceGoal(input)
+        : session.goalRuntime.createGoal(input);
     },
-    resumeGoal: async () => toKernelGoal(await session.goalRuntime.resumeGoal())!,
-    pauseGoal: async () => toKernelGoal(await session.goalRuntime.pauseGoal()),
-    dropGoal: async () => {
-      const dropped = await session.goalRuntime.dropGoal();
-      return dropped ? {
-        id: dropped.id, objective: dropped.objective, status: dropped.status,
-        tokensUsed: dropped.tokensUsed, tokenBudget: dropped.tokenBudget,
-        timeUsedSeconds: dropped.timeUsedSeconds, updatedAt: dropped.updatedAt,
-      } : undefined;
-    },
-    updateGoalBudget: async tokenBudget => toKernelGoal(await session.goalRuntime.onBudgetMutated(tokenBudget)),
+    resumeGoal: () => session.goalRuntime.resumeGoal(),
+    pauseGoal: () => session.goalRuntime.pauseGoal(),
+    dropGoal: () => session.goalRuntime.dropGoal(),
+    updateGoalBudget: tokenBudget => session.goalRuntime.onBudgetMutated(tokenBudget),
     setGoalToolActive: async active => {
       const current = session.getActiveToolNames();
       const next = active
@@ -211,38 +191,13 @@ export function attachAdapterWorkflowHost(options: {
       if (session.isStreaming) await session.sendGoalModeContext({ deliverAs: "steer" });
     },
     resumeGoalFromHistory: async historyGoal => {
-      if (!session.getGoalModeState()) {
-        const context = session.sessionManager.buildSessionContext();
-        const raw = goalFromModeData(context.modeData);
-        if (raw && (context.mode === "goal" || context.mode === "goal_paused")) {
-          session.setGoalModeState({ enabled: context.mode === "goal", mode: "active", goal: raw });
-        } else if (historyGoal) {
-          session.setGoalModeState({
-            enabled: historyGoal.enabled,
-            mode: historyGoal.mode,
-            reason: historyGoal.reason,
-            goal: {
-              id: historyGoal.goal.id,
-              objective: historyGoal.goal.objective,
-              status: historyGoal.goal.status,
-              tokensUsed: historyGoal.goal.tokensUsed,
-              tokenBudget: historyGoal.goal.tokenBudget,
-              timeUsedSeconds: historyGoal.goal.timeUsedSeconds,
-              createdAt: historyGoal.goal.updatedAt,
-              updatedAt: historyGoal.goal.updatedAt,
-            },
-          });
-        }
-      }
-      return toKernelGoal(await session.goalRuntime.onThreadResumed());
+      if (!session.getGoalModeState()) session.setGoalModeState(historyGoal);
+      await session.goalRuntime.onThreadResumed();
     },
     hasNonGoalToolCallInTurn: () => turnCalledNonGoalTool,
     renderGuidedGoalPrompt: initial => renderGuidedGoalInterview(initial),
     buildGoalContinuationPrompt: () => session.goalRuntime.buildContinuationPrompt(),
-    computeContinuationActivity: () => {
-      const start = Math.min(turnMessageStart, session.messages.length);
-      return goalContinuationActivity(session.messages.slice(start));
-    },
+    dispatchGoalContinuation: message => continuationScope.run({ pending: true }, () => dispatchTurn(message, { synthetic: true })),
     getPauseState: (): PauseModeSnapshot => ({
       paused: agentPauseGate.paused,
       ...(agentPauseGate.paused && agentPauseGate.pausedAt ? { pausedAt: agentPauseGate.pausedAt } : {}),
@@ -256,8 +211,8 @@ export function attachAdapterWorkflowHost(options: {
       }
       return port.getPauseState();
     },
-    readHistoryWorkflow,
-    listSchedules: () => toProtocolSchedule(session.scheduledPrompts.prompts),
+    readHistoryWorkflow: () => readSessionWorkflowHistory(session),
+    listSchedules: () => toProtocolSchedule(scheduled.prompts),
     addSchedule: async (when, text) => {
       const resolved = await resolveScheduleWhen(when, Date.now(), () => session.resolveRateLimitResetAt());
       if ("kind" in resolved) {
@@ -265,24 +220,23 @@ export function attachAdapterWorkflowHost(options: {
           ? "当前供应商未上报限额重置时间，请改用相对时长（如 30m）或具体时间（如 14:30）"
           : `定时时间格式无效：${resolved.message}`);
       }
-      const created = session.scheduledPrompts.add(text.trim(), resolved.dueAt);
-      const snapshot = toProtocolSchedule(session.scheduledPrompts.prompts);
+      const created = scheduled.add(text.trim(), resolved.dueAt);
+      const snapshot = toProtocolSchedule(scheduled.prompts);
       return {
         item: { id: created.id, text: created.text, dueAt: created.dueAt, createdAt: created.createdAt },
         snapshot,
       };
     },
-    cancelSchedule: (id, all) => {
-      const cancelled = all ? session.scheduledPrompts.cancelAll()
-        : (typeof id === "number" && session.scheduledPrompts.cancel(id) ? 1 : 0);
-      return { cancelled, snapshot: toProtocolSchedule(session.scheduledPrompts.prompts) };
+    cancelSchedule: params => {
+      const cancelled = params.all ? scheduled.cancelAll() : Number(scheduled.cancel(params.id));
+      return { cancelled, snapshot: toProtocolSchedule(scheduled.prompts) };
     },
     runScheduleNow: async id => {
-      const hit = session.scheduledPrompts.prompts.find(item => item.id === id);
-      if (!hit) return { fired: false, snapshot: toProtocolSchedule(session.scheduledPrompts.prompts) };
+      const hit = scheduled.prompts.find(item => item.id === id);
+      if (!hit) return { fired: false, snapshot: toProtocolSchedule(scheduled.prompts) };
       if (agentPauseGate.paused) throw new Error("当前处于全局暂停态，请先继续运行后再派发定时任务");
-      const fired = await fireOneScheduled({ id: hit.id, text: hit.text, dueAt: hit.dueAt, createdAt: hit.createdAt });
-      return { fired, snapshot: toProtocolSchedule(session.scheduledPrompts.prompts) };
+      const fired = await fireOneScheduled(hit);
+      return { fired, snapshot: toProtocolSchedule(scheduled.prompts) };
     },
     exitOtherActiveMode,
     dispatchManagedPrompt: async (message, opts) => {
@@ -315,27 +269,48 @@ export function attachAdapterWorkflowHost(options: {
   return {
     orchestrator,
     observeRawEvent(raw) {
-      if (raw.type === "agent_start") {
-        turnMessageStart = session.messages.length;
+      if (raw.type === "message_start") {
+        if (raw.message.role === "user") continuationDelivered = false;
+        if (raw.message.role === "developer" && raw.message.synthetic) {
+          // 受管派发回执并不代表真正开轮；只有本次异步调用交付的原生消息才认作续跑。
+          const scope = continuationScope.getStore();
+          if (scope?.pending) {
+            scope.pending = false;
+            continuationDelivered = true;
+          }
+        }
+      } else if (raw.type === "agent_end") {
+        const activity = continuationDelivered ? goalContinuationActivity(raw.messages) : undefined;
+        continuationDelivered = false;
+        void orchestrator.onTurnSettled(activity).catch(() => {});
         turnCalledNonGoalTool = false;
       } else if (raw.type === "tool_execution_start" && raw.toolName !== "goal") {
         turnCalledNonGoalTool = true;
       } else if (raw.type === "goal_updated") {
-        void orchestrator.onKernelGoalUpdated(toKernelGoal(raw.state)).catch(() => {});
+        void orchestrator.onKernelGoalUpdated(raw.state).catch(() => {});
       }
     },
     async onTurnSettled() {
-      await orchestrator.onTurnSettled();
-      void pumpDueSchedules();
+      // 原生结束事件可能未路由；仅收口已完成目标，不凭宿主结算回调增加轮次。
+      await orchestrator.onTurnSettled(undefined, true);
+      // 下一次时钟回调才派发，不能反等尚在调用本钩子的主轮。
+      retryAt = 0;
+      armScheduleTimer();
     },
     async reconcileAfterInit() {
       await orchestrator.reconcileFromHistory();
+      recovered = true;
+      // 下个任务才触发，确保适配器已保存完整的宿主句柄。
       armScheduleTimer();
-      void pumpDueSchedules();
+    },
+    hasUnsettledSchedule() {
+      return Boolean(firingSchedule) || scheduled.prompts.some(item => unsettled.has(item));
     },
     dispose() {
       disposed = true;
+      lifetime.abort();
       clearScheduleTimer();
+      offDrops();
       offSchedule();
       offPause();
       orchestrator.dispose();

@@ -16,7 +16,7 @@ import { PauseNoticeBar } from './workflow/pause-bar';
 import { FileLinkSession } from './components/markdown/file-links';
 
 const CHAT_LAYOUT_CLASS = cn(
-  'm2-chat-layout flex flex-col flex-1 min-w-0 h-full min-h-0 bg-transparent font-sans font-normal text-[14px] leading-[1.55] tabular-nums',
+  'm2-chat-layout relative isolate flex flex-col flex-1 min-w-0 h-full min-h-0 bg-transparent font-sans font-normal text-[14px] leading-[1.55] tabular-nums',
   '[text-rendering:geometricPrecision] antialiased',
   '[--dk-subtle:color-mix(in_srgb,var(--ink-secondary)_76%,var(--ink-muted))]',
   '[--dk-accent:color-mix(in_srgb,var(--prism-violet)_70%,var(--ink-primary))]',
@@ -25,16 +25,22 @@ const CHAT_LAYOUT_CLASS = cn(
   '[--dk-shadow:0_1px_2px_rgba(20,24,35,0.05),0_8px_24px_-10px_rgba(20,24,35,0.09)]',
   'dark:[--dk-shadow:0_3px_18px_-6px_rgba(0,0,0,0.32)]',
   '[--dk-panel:var(--surface-popover)] [--dk-face:var(--font-sans)]',
-  'dark:[background:linear-gradient(90deg,rgba(7,7,8,0.28),rgba(7,7,8,0.14)_48%,transparent_78%)]',
-  'light:[background:linear-gradient(90deg,rgba(255,255,255,0.66),rgba(255,255,255,0.34)_52%,transparent_82%)]',
-  '[html[data-bg]_&]:[background:linear-gradient(90deg,var(--theme-veil-0),var(--theme-veil-1)_50%,transparent_82%)]',
+  // 正文测量只改变绘制遮罩：固定坐标层不随首轮正文、滚动或结算回执移动。
+  '[--land-bleed-x:clamp(24px,6vw,82px)] [--land-bleed-y:clamp(28px,8vh,68px)]',
+  "before:content-[''] before:pointer-events-none before:absolute before:-z-10 before:bg-[var(--land-reading)]",
+  'before:inset-x-[calc(-1_*_var(--land-bleed-x))] before:inset-y-[calc(-1_*_var(--land-bleed-y))]',
+  'before:[mask-position:calc(var(--land-text-x,0px)_-_var(--land-stage-x,0px))_calc(var(--land-text-y,0px)_-_var(--land-stage-y,0px))]',
+  'before:[mask-size:calc(var(--land-text-w,calc(-2_*_var(--land-bleed-x)))_+_2_*_var(--land-bleed-x))_calc(var(--land-text-h,calc(-2_*_var(--land-bleed-y)))_+_2_*_var(--land-bleed-y))] before:[mask-repeat:no-repeat]',
+  'before:[mask-image:linear-gradient(to_right,transparent,#000_var(--land-bleed-x),#000_calc(100%_-_var(--land-bleed-x)),transparent),linear-gradient(to_bottom,transparent,#000_var(--land-bleed-y),#000_calc(100%_-_var(--land-bleed-y)),transparent)] before:[mask-composite:intersect]',
+  'forced-colors:bg-[Canvas] forced-colors:before:hidden',
   '[&_[hidden]]:hidden',
 );
 
 const COMPOSER_ZONE_CLASS = 'm2-composer-zone min-h-0 pt-0 px-[var(--dk-pad)] pb-[14px] [@media(max-height:660px)]:pb-[9px]';
 
 const COMPOSER_CENTER_CLASS = cn(
-  'm2-composer-center w-full max-w-[var(--cp-width)] mx-auto flex flex-col',
+  'm2-composer-center w-[calc(100%_-_var(--composer-left))] max-w-[var(--cp-width)] ml-[var(--composer-left)] flex flex-col',
+  '[--composer-left:min(max(0px,calc(var(--reading-start)_-_var(--dk-pad))),max(0px,calc(100%_+_2_*_var(--dk-pad)_-_var(--split-main-min))),var(--reading-gap-cap,100%))]',
   'max-h-[max(185px,calc(100dvh-78px-clamp(62px,21vh,222px)))]',
   '[@media(max-height:660px)]:has-[.cp-files:not(:empty)]:max-h-[calc(100dvh-143px)]',
   '[@media(max-height:510px)]:max-h-[calc(100dvh-123px)]',

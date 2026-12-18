@@ -33,7 +33,6 @@ import {
   WF_POP_OBJECTIVE_CLASS,
   WF_POP_PILL_CLASS,
 } from './styles';
-import { useRightDrawerStore } from '../right-drawer/store';
 import { GoalBudgetEditor } from './goal-budget-editor';
 
 function formatCompactTokens(tokens: number): string {
@@ -116,16 +115,7 @@ export function ModeCapsule({ chat, menus, tempModel }: ModeCapsuleProps) {
   }
 
   function openGoalTab() {
-    const activeId = useWorkbench.getState().active;
-    if (!activeId || !goal) return;
-    const goalId = goal.id ?? 'guided';
-    const shortTitle = goal.objective ? goal.objective.replace(/\s+/g, ' ').trim().slice(0, 14) : '目标全貌';
-    useRightDrawerStore.getState().openTab(activeId, {
-      id: `goal:${goalId}`,
-      kind: 'goal',
-      goalId,
-      title: `目标 · ${shortTitle}`,
-    });
+    useWorkbench.getState().goalShow();
     setOpen(false);
   }
 

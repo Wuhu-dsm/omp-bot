@@ -31,7 +31,6 @@ export function ServiceOutputView({ chatId, runtimeEpoch, service, onStopped }: 
   const client = useWorkbench(s => s.client);
   const [liveService, setLiveService] = useState<ServiceItem>(service);
   const [command, setCommand] = useState<string | undefined>(service.command);
-  const [rawText, setRawText] = useState('');
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState<string>();
   const [confirming, setConfirming] = useState(false);
@@ -42,8 +41,6 @@ export function ServiceOutputView({ chatId, runtimeEpoch, service, onStopped }: 
   const [lines, setLines] = useState<readonly TerminalLine[]>([]);
   const parserRef = useRef<TerminalBuffer | null>(null);
   const running = liveService.status === 'running' || liveService.status === 'starting';
-  const runningRef = useRef(running);
-  runningRef.current = running;
 
   useEffect(() => {
     setLiveService(prev => prev.id === service.id && prev.generation === service.generation ? { ...prev, ...service } : service);
@@ -56,7 +53,7 @@ export function ServiceOutputView({ chatId, runtimeEpoch, service, onStopped }: 
       if (!frame) {
         frame = window.requestAnimationFrame(() => {
           frame = 0;
-          setLines(buffer.read(runningRef.current).lines);
+          setLines(buffer.read(false).lines);
         });
       }
     });
@@ -66,55 +63,39 @@ export function ServiceOutputView({ chatId, runtimeEpoch, service, onStopped }: 
       buffer.dispose();
       parserRef.current = null;
     };
-  }, [service.id, service.generation]);
-
-  useEffect(() => {
-    if (!rawText) {
-      setLines([]);
-      return;
-    }
-    parserRef.current?.update(rawText);
-  }, [rawText]);
+  }, []);
 
   useEffect(() => {
     let active = true;
-    let cursor: number | undefined;
-    let accumulated = '';
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const poll = async (initial: boolean) => {
+    const poll = async () => {
       try {
         const res = await client.host.readProjectServiceLogs(chatId, runtimeEpoch, {
           serviceId: service.id,
           generation: service.generation,
-          ...(initial ? { lines: 400 } : {}),
-          ...(cursor !== undefined ? { cursor } : {}),
         });
         if (!active) return;
         setLoading(false);
         if (res.status === 'ready') {
           setNote(undefined);
           if (res.service) setLiveService(res.service);
-          if (res.command) setCommand(res.command);
-          if (typeof res.cursor === 'number') cursor = res.cursor;
-          if (res.text) {
-            accumulated = initial ? res.text : accumulated + res.text;
-            setRawText(accumulated);
-          } else if (initial) {
-            setRawText('');
-          }
+          setCommand(res.command);
+          // 守护进程返回完整尾窗；空快照也必须交给终端解析器替换旧输出。
+          parserRef.current?.update(res.text ?? '');
           const stillActive = res.service
             ? res.service.status === 'running' || res.service.status === 'starting'
             : service.status === 'running' || service.status === 'starting';
-          if (stillActive) timer = setTimeout(() => void poll(false), POLL_INTERVAL_MS);
+          if (stillActive) timer = setTimeout(poll, POLL_INTERVAL_MS);
         } else if (res.status === 'inactive') {
           setNote('会话已离线，无法继续读取实时输出。');
         } else if (res.status === 'not_found' || res.status === 'changed') {
+          parserRef.current?.update('');
           setLiveService(prev => ({ ...prev, status: 'stopped', canStop: undefined }));
           setNote('该服务已结束或实例已变更。');
         } else {
           setNote('暂时无法读取服务日志，稍后自动重试。');
-          timer = setTimeout(() => void poll(initial), 1800);
+          timer = setTimeout(poll, 1800);
         }
       } catch {
         if (!active) return;
@@ -123,7 +104,7 @@ export function ServiceOutputView({ chatId, runtimeEpoch, service, onStopped }: 
       }
     };
 
-    void poll(true);
+    void poll();
     return () => {
       active = false;
       if (timer) clearTimeout(timer);

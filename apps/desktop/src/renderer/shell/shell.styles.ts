@@ -43,6 +43,9 @@ export const WELCOME_DRAFT_SLOT_CLASS = 'cp-slot w-full max-w-[var(--cp-width)] 
 /** 悬浮信息卡层：穿透指针事件并保留子内容相对定位以参与尺寸测量。 */
 export const HOVER_CARD_LAYER_CLASS = 'pointer-events-none [&_[data-radix-popper-content-wrapper]]:pointer-events-none [&_.m2-hover-bubble]:pointer-events-none';
 
+/** 探索时只隐藏前景，保留舞台的布局尺寸和焦点归还目标。 */
+export const WORKBENCH_CHROME_CLASS = 'data-[exploring]:opacity-0 data-[exploring]:pointer-events-none';
+
 /** 窗口根骨架。 */
 export const WINDOW_ROOT_CLASS = 'm2-window relative z-[5] flex flex-col h-screen w-screen';
 
@@ -67,8 +70,7 @@ export const SIDEBAR_RESIZE_CLASS = cn(
   'cursor-col-resize touch-none select-none outline-none max-[850px]:hidden',
   '[&:is(:hover,:focus-visible,[data-measure])]:before:content-[""]',
   '[&:is(:hover,:focus-visible,[data-measure])]:before:absolute [&:is(:hover,:focus-visible,[data-measure])]:before:top-0 [&:is(:hover,:focus-visible,[data-measure])]:before:bottom-0 [&:is(:hover,:focus-visible,[data-measure])]:before:left-px [&:is(:hover,:focus-visible,[data-measure])]:before:w-[2px]',
-  '[&:is(:hover,:focus-visible,[data-measure])]:before:[background:linear-gradient(var(--prism-pink),var(--prism-violet),var(--prism-cyan))]',
-  '[&:is(:hover,:focus-visible,[data-measure])]:before:shadow-[var(--prism-glow)]',
+  '[&:is(:hover,:focus-visible,[data-measure])]:before:[background-image:var(--land-seam)]',
   'data-[measure]:after:content-[attr(data-measure)] data-[measure]:after:absolute data-[measure]:after:top-3 data-[measure]:after:left-[14px]',
   'data-[measure]:after:py-1 data-[measure]:after:px-[9px] data-[measure]:after:whitespace-nowrap data-[measure]:after:pointer-events-none',
   'data-[measure]:after:text-[length:var(--text-xs)] data-[measure]:after:tabular-nums data-[measure]:after:text-ink',
@@ -81,7 +83,7 @@ export const TITLEBAR_BASE_CLASS = cn(
   'm2-titlebar h-[38px] shrink-0 grid grid-cols-[268px_minmax(0,1fr)_auto] max-[720px]:grid-cols-[auto_minmax(0,1fr)_auto]',
   'items-center border-b border-hairline bg-[color-mix(in_srgb,var(--surface-chrome)_92%,transparent)]',
   'backdrop-blur-[14px] select-none z-30',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_52%,transparent)] [html[data-bg]_&]:backdrop-blur-[8px] [html[data-bg]_&]:backdrop-saturate-[126%]',
+  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-chrome)_80%,transparent)] [html[data-bg]_&]:backdrop-blur-[8px]',
   '[-webkit-app-region:drag] [app-region:drag] [&_button]:[-webkit-app-region:no-drag] [&_button]:[app-region:no-drag]',
 );
 
@@ -107,7 +109,7 @@ export const PI_SHINE_SWEEP_CLASS = cn(
 
 /** 顶栏通用图标按钮。 */
 export const TITLEBAR_ICON_BTN_CLASS = cn(
-  'm2-tb-icon w-7 h-7 rounded-xs inline-flex items-center justify-center text-ink-secondary',
+  'm2-tb-icon w-7 h-7 rounded-xs inline-flex items-center justify-center text-ink',
   '[transition:background_0.14s,color_0.14s] hover:bg-hover hover:text-ink',
   '[&>span]:inline-flex [&>span]:items-center [&>span]:justify-center',
 );
@@ -149,7 +151,7 @@ export const AGENT_SHORTCUT_BTN_CLASS = cn(
 );
 
 /** 窗口控制按钮组。 */
-export const WIN_CONTROLS_CLASS = 'm2-win-controls flex items-stretch h-full ml-[2px]';
+export const WIN_CONTROLS_CLASS = 'm2-win-controls flex items-stretch ml-[2px] [.m2-titlebar_&]:h-full';
 
 /** 窗口最小化/最大化按钮。 */
 export const WIN_CTL_BTN_CLASS = cn(

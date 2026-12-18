@@ -1,7 +1,7 @@
 /** 复用原生回环守护进程；所有服务都是带随机标识的本次临时子进程。 */
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { assertLeaseProbeRoot, cleanup, fixture, readyLog, setup } from "./lease-probe-runtime.mjs";
+import { assertLeaseProbeRoot, cleanup, eventually, fixture, readyLog, setup } from "./lease-probe-runtime.mjs";
 
 const root = process.argv[2];
 assertLeaseProbeRoot(root);
@@ -12,7 +12,7 @@ try {
   const { Settings } = await import("@oh-my-pi/pi-coding-agent");
   const { startService } = await import("@oh-my-pi/pi-coding-agent/launch/services");
   const { SessionServiceLeases } = await import("../service-leases.ts");
-  const { listProjectServices: list, stopProjectService: stop } = await import("../project-services.ts");
+  const { listProjectServices: list, readProjectServiceLogs: readLogs, stopProjectService: stop } = await import("../project-services.ts");
   const [project, otherProject] = await Promise.all(runtime.projects.map(runtime.clientApi.canonicalProjectDir));
   const primary = session(project);
   const sameProject = session(project);
@@ -38,7 +38,9 @@ try {
   assert.deepEqual(await list(disabled.agent), { status: "disabled", items: [] });
   assert.equal(wire.slice(cursor).some(frame => frame.op === "list"), false);
 
+  const beforeList = wire.length;
   const directory = await list(primary.agent);
+  assert.equal(wire.slice(beforeList).filter(frame => frame.step === "request" && frame.op === "list").length, 1);
   assert.equal(directory.status, "ready");
   assert.equal(directory.items.length, 1);
   const [item] = directory.items;
@@ -116,6 +118,92 @@ try {
   assert.deepEqual(await list(primary.agent), { status: "ready", items: [] });
   assert.equal(await siblingApp.reachable(sibling), true);
   assert.equal(await otherApp.reachable(unrelated), true);
+
+  for (const pty of [false, true]) {
+    const name = pty ? "tail-pty" : "tail-plain";
+    const logSession = session(project);
+    const service = fixture(runtime, name, name, true);
+    const secret = "password=omp-service-probe-only";
+    const { daemon } = await startService(logSession.tool, {
+      ...service.params, pty, command: `export OMP_PROBE_NOTE='${secret}'; ${service.command}`,
+    });
+    await service.up();
+    const initial = { serviceId: daemon.id, generation: daemon.generation, lines: 3 };
+    const read = (params = initial) => readLogs(logSession.agent, params);
+    const native = () => runtime.control.request({
+      op: "logs", unit: daemon.id, lines: 3, head: false, follow: false, timeoutMs: 2_000,
+    });
+    const plain = text => Bun.stripANSI(text).trimEnd();
+
+    const empty = await read();
+    assert.equal(empty.status, "ready");
+    assert.equal(empty.text, "");
+    // PTY 启动控制字节也计入游标，即使当前尚无可见文字。
+    assert.match(empty.command, /password=\[REDACTED\]/);
+    assert.ok(!empty.command.includes(secret));
+    assert.deepEqual(await readLogs(sameProject.agent, initial), { status: "not_found" });
+
+    await service.emit(`\x1b[31mFIRST\x1b[0m\nREPEATED\n`);
+    const first = await eventually(`${name} 首窗`, read, row => plain(row.text ?? "") === "FIRST\nREPEATED");
+    const nativeFirst = await native();
+    assert.equal(first.text, pty ? nativeFirst.terminalOutput : nativeFirst.text);
+    assert.equal(first.cursor, nativeFirst.cursor);
+    assert.equal(nativeFirst.terminalOutput !== "", pty);
+    if (pty) assert.match(first.text, /\x1b\[(?:31|38;5;1)mFIRST/);
+    assert.ok(first.cursor > empty.cursor);
+    const poll = { ...initial, cursor: first.cursor };
+    assert.deepEqual(await read(poll), first, "静默轮询返回原尾窗，不返回分片");
+
+    await service.emit("REPEATED\n");
+    const appended = await eventually(`${name} 追加同文`, () => read(poll),
+      row => plain(row.text ?? "") === "FIRST\nREPEATED\nREPEATED");
+    assert.ok(appended.cursor > first.cursor);
+    await service.emit(`${pty ? secret.replace("password", "pass\x1b[31mword\x1b[0m") : secret}\n`);
+    const redacted = "REPEATED\nREPEATED\npassword=[REDACTED]";
+    const tail = await eventually(`${name} 滑窗`, () => read({ ...poll, cursor: appended.cursor }),
+      row => plain(row.text ?? "") === redacted);
+    assert.equal(tail.text.trimEnd(), redacted);
+    assert.ok(tail.cursor > appended.cursor);
+    assert.equal(tail.cursor, (await native()).cursor);
+    await service.emit("\x1b[2J\x1b[H");
+    await eventually(`${name} 清空`, () => read({ ...poll, cursor: tail.cursor }),
+      row => row.status === "ready" && row.text === "" && row.cursor > tail.cursor);
+
+    if (pty) {
+      const prototype = Object.getPrototypeOf(runtime.client);
+      const request = prototype.request;
+      // Worker 的 list 已完成；同一原生单元在下一条 logs 到达前真实重启，不改回包。
+      let newGeneration;
+      prototype.request = async function (operation, signal) {
+        if (operation.op === "logs" && this !== runtime.control) {
+          const restarted = await runtime.control.request({ op: "restart", unit: daemon.id });
+          assert.equal(restarted.unit.id, daemon.id);
+          assert.notEqual(restarted.unit.generation, daemon.generation);
+          newGeneration = restarted.unit.generation;
+          await service.emit("NEXT_GENERATION_ONLY\n");
+          await eventually("换代后新日志", native, row => row.text.includes("NEXT_GENERATION_ONLY"));
+        }
+        return request.call(this, operation, signal);
+      };
+      try {
+        assert.deepEqual(await read(poll), { status: "changed" });
+      } finally {
+        prototype.request = request;
+      }
+      const current = await read({ ...initial, generation: newGeneration });
+      assert.equal(current.status, "ready");
+      assert.equal(current.service.generation, newGeneration);
+      assert.equal(plain(current.text), "NEXT_GENERATION_ONLY");
+    } else {
+      await service.trigger("crash");
+      const failed = await eventually("终止服务的日志仍可读", read, row => row.service?.status === "failed");
+      assert.equal(failed.service.exitCode, 37);
+      assert.equal(failed.service.canStop, undefined);
+      await eventually("终止后未清理租约", () => logSession.monitor.snapshot(), state => state.known && !state.heldLeases);
+      assert.deepEqual(await list(logSession.agent), { status: "ready", items: [] });
+    }
+    await logSession.monitor.releaseSessionServiceLeases();
+  }
 
   for (const s of [primary, sameProject, other, disabled]) await s.monitor.releaseSessionServiceLeases();
 

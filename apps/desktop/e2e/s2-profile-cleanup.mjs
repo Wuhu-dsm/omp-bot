@@ -82,7 +82,10 @@ async function cleanBranch(path, relative = '', resume = false) {
     } else if (resume) {
       // 已移交的目录只应含已知日志，不会清除重试时意外出现的其他资料。
       throw Object.assign(new Error('延期目录含非输入法日志'), { code: 'UNEXPECTED_DEFERRED_DATA' });
-    } else await rm(child, { recursive: true, force: true });
+    } else {
+      // Electron 已退出时 Windows 仍可能短暂占用配置目录；超过重试上限仍阻断。
+      await rm(child, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+    }
   }
   if (!remaining) await rmdir(path).catch(safeMissing);
   return remaining;

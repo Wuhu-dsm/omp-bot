@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -259,10 +259,10 @@ export async function cleanup(runtime) {
 
 const shellArg = value => `'${value.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
 
-export function fixture(runtime, name, label = name) {
+export function fixture(runtime, name, label = name, logs = false) {
   const marker = randomUUID();
   const prefix = path.join(runtime.root, `http-${label}`);
-  const command = [bun, '--no-env-file', entry, '--fixture', prefix, marker].map(shellArg).join(' ');
+  const command = [bun, '--no-env-file', entry, '--fixture', prefix, marker, ...(logs ? ['logs'] : [])].map(shellArg).join(' ');
   const probe = {
     name, marker, command,
     params: { name, command, pty: false },
@@ -294,17 +294,27 @@ export function fixture(runtime, name, label = name) {
       await eventually(`${label} HTTP/PID 未退出`, async () => pidAlive(state.pid) || await probe.reachable(state), alive => !alive);
     },
     trigger: kind => Bun.write(`${prefix}.${kind}`, '1'),
+    async emit(text) {
+      await Bun.write(`${prefix}.pending`, text);
+      await rename(`${prefix}.pending`, `${prefix}.logs`);
+    },
   };
   runtime.fixtureList.push(probe);
   return probe;
 }
 
-export async function serveFixture(prefix, marker) {
+export async function serveFixture(prefix, marker, logs) {
   const server = Bun.serve({ port: 0, hostname: host, fetch: () => new Response(marker) });
   await Bun.write(`${prefix}.json`, JSON.stringify({ port: server.port, marker, pid: process.pid }));
   let ready = false;
   let notified = false;
+  const output = `${prefix}.logs`;
   for (;;) {
+    if (logs && await Bun.file(output).exists()) {
+      const text = await readFile(output);
+      await unlink(output);
+      process.stdout.write(text);
+    }
     if (!ready && await Bun.file(`${prefix}.ready`).exists()) {
       ready = true;
       console.log('LEASE_PROBE_READY');

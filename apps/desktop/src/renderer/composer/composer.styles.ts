@@ -9,24 +9,22 @@ export const cpWrapMainClass =
 export const cpWrapAgentClass =
   'cp-wrap composer-wrap sa-composer text-left flex-none self-center w-[min(100%,840px)] max-w-none box-border pt-[6px] px-[clamp(10px,1.65vw,20px)] pb-[14px] border-0 rounded-none bg-transparent shadow-none backdrop-blur-none [font-size:var(--cp-font)] leading-[20px] text-ink';
 
-/** 单层 1px 圆角遮罩边框与聚焦棱镜光晕。 */
+/** 单层 1px 材质边缘；悬停和聚焦只强调同一道嵌边。 */
 export const cpEdgeClass = [
-  'cp-edge relative p-px rounded-[20px] bg-transparent [box-shadow:var(--cp-shadow)] transition-[box-shadow] duration-[160ms]',
-  "before:content-[''] before:absolute before:inset-0 before:rounded-[inherit] before:p-px before:[background:var(--cp-rim)]",
+  'cp-edge relative p-px rounded-[20px] bg-transparent [box-shadow:var(--cp-shadow)] motion-safe:transition-[box-shadow] motion-safe:duration-[160ms]',
+  "before:content-[''] before:absolute before:inset-0 before:rounded-[inherit] before:p-px",
+  'before:[background-image:var(--land-rim,linear-gradient(var(--cp-rim),var(--cp-rim)))]',
   'before:[mask-image:linear-gradient(#000_0_0),linear-gradient(#000_0_0)] before:[mask-clip:content-box,border-box]',
   'before:[mask-origin:content-box,border-box] before:[mask-composite:exclude] before:pointer-events-none',
-  'has-[textarea:focus]:bg-transparent has-[textarea:focus]:[box-shadow:var(--cp-shadow),var(--cp-focus)]',
-  'has-[textarea:focus]:before:[background:var(--prism-grad-h)]',
+  'hover:before:[filter:brightness(var(--land-rim-boost,1.2))]',
+  'has-[textarea:focus]:[box-shadow:var(--cp-shadow),var(--cp-focus)] has-[textarea:focus]:before:[filter:contrast(1.24)_brightness(var(--land-rim-boost,1.2))]',
+  'forced-colors:outline forced-colors:has-[textarea:focus]:outline-2',
 ].join(' ');
 
-/** 编辑面板表面：含默认双主题与 `.desktop-chat` 磨砂叠加，以及窄窗/拖放态响应。 */
+/** 高遮光编辑面板不再嵌套模糊，保留窄窗与拖放态。 */
 export const cpEditorClass = [
   'cp-editor rounded-[19px] pt-[12px] px-[9px] pb-[9px]',
-  'bg-[color-mix(in_srgb,var(--cp-field)_94%,transparent)] backdrop-blur-[18px]',
-  'dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] dark:backdrop-blur-[16px]',
-  '[.desktop-chat_&]:dark:bg-[color-mix(in_srgb,var(--surface-popover)_82%,transparent)] [.desktop-chat_&]:dark:backdrop-blur-[16px]',
-  '[.desktop-chat_&]:light:bg-[color-mix(in_srgb,var(--surface-popover)_90%,transparent)] [.desktop-chat_&]:light:backdrop-blur-[18px]',
-  '[html[data-bg]_&]:bg-[color-mix(in_srgb,var(--surface-popover)_80%,transparent)] [html[data-bg]_&]:backdrop-blur-[18px] [html[data-bg]_&]:backdrop-saturate-[132%]',
+  'bg-[var(--land-input,var(--cp-field))] [background-image:var(--land-grain,none)]',
   'has-[.input-actions]:relative',
   '[[data-input-drop-active]_&]:outline-1 [[data-input-drop-active]_&]:outline-dashed [[data-input-drop-active]_&]:outline-prism-violet [[data-input-drop-active]_&]:-outline-offset-[3px]',
   '[@container_draft_(max-width:400px)]:px-[6px]',
@@ -68,9 +66,9 @@ export const cpSpaceClass = 'cp-space flex-[1_0_4px]';
 export const cpSendClass = [
   'cp-send grid place-items-center flex-none border-0 p-0 leading-none rounded-full w-[32px] h-[32px] ml-[5px]',
   '[@container_draft_(max-width:400px)]:ml-[2px] [.sa-composer_&]:ms-0',
-  '[background:var(--prism-cta)] text-[var(--cp-white)] transition-[background-color,filter,color] duration-[140ms]',
-  'data-[action=stop]:[background:var(--surface-selected)] data-[action=stop]:text-status-error',
-  'data-[action=stop]:hover:[background:color-mix(in_srgb,var(--status-error)_12%,var(--cp-field))]',
+  '[background-image:var(--land-cta,var(--prism-cta))] text-[var(--land-cta-ink,var(--cp-white))] transition-[background-color,filter,color] duration-[140ms]',
+  'data-[action=stop]:[background-image:none] data-[action=stop]:bg-selected data-[action=stop]:text-status-error',
+  'data-[action=stop]:hover:bg-[color-mix(in_srgb,var(--status-error)_12%,var(--cp-field))]',
   'focus-visible:outline-2 focus-visible:outline-prism-violet focus-visible:outline-offset-[2px]',
   'disabled:opacity-[0.74] disabled:saturate-[0.76] enabled:hover:brightness-110',
 ].join(' ');
@@ -113,6 +111,7 @@ const cpControlPadClass = 'px-[8px] [@container_draft_(max-width:525px)]:px-[6px
 export const cpControlBaseClass = [
   'cp-control group/ctrl flex items-center rounded-sm h-[30px] min-w-[30px] gap-[7px] justify-center whitespace-nowrap',
   'transition-[color,background-color] duration-[140ms] hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink',
+  '[.cp-targets_&]:bg-[var(--land-panel,var(--surface-chrome))] [.cp-targets_&]:hover:bg-[var(--land-picked-hover,var(--surface-control-hover))]',
   '[@container_draft_(max-width:525px)]:gap-[5px] [@container_draft_(max-width:400px)]:gap-[4px]',
 ].join(' ');
 

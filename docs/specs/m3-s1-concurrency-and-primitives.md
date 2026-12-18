@@ -57,7 +57,7 @@
 ### 1.4 活会话非破坏性分支（`cloneBranch`）与侧栏会话菜单入口
 
 1. **双入口交互时机**：
-   - **对话流内入口**：沿用已结束轮次底部与已结束问答卡的 **`从此处分支`（`GitFork`）** 按钮，解除「当前会话运行中禁点」限制；尚未结算的当前轮仍不显示底部操作栏与分支按钮。
+   - **对话流内入口**：已结束轮次的底部 **「从此处分支」** 按钮仍一键继承整轮。相邻的 **「从问答处分支」** 菜单仅列可继承的已答问答，按本轮问答顺序与题目区分；它沿用既有问答截止位置，不新增一层权限或状态。问答卡仍只读。当前会话运行中可操作较早的已结算轮次；尚未结算的当前轮不显示底部操作栏与分支按钮。
    - **左侧栏会话菜单入口**：在左侧栏每个会话行的更多菜单（`SessionRow` `DropdownMenu`）新增 **`创建分支`** 项（位于「置顶此会话」下方），支持对该会话最新已完成轮次一键创建独立分支（未曾点开的冷态历史会话按需冷读恢复，0 Worker；活跃运行中会话走非破坏性 `session.clone_branch`；无已完成轮次时温和提示）。
 2. **行为边界**：
    - 空闲/冷态会话创建分支：沿用既有逻辑立即打开新分支会话（冷态 0 Worker）。
@@ -69,8 +69,9 @@
 
 | 状态 / 能力 | 唯一所有者 | 零补丁实现边界 |
 |---|---|---|
-| 审批调用身份（`toolCallId` / `parentToolCallId`） | `packages/worker/src/adapter/{ui-bridge,tool-approval,approval-scope}.ts` | `ui.approve` 透传 `opts?.toolCallId`/`opts?.parentToolCallId`（兼容外层 `eval` + 内层 prelude）；`ask` 经 `approvalInvocation("ask", ui)?.id` 补齐 `toolCallId` |
-| 嵌套子工具实时投影与历史摘要 | `packages/worker/src/adapter/{approval-scope,session-tools,session-events,desktop-history}.ts` | `ApprovalScope` 按 `parentId !== undefined` 捕获 Eval `tool.*` 与 Bash 挂载命令；包装 `session.getEvalPreludes()` 捕获 prelude；`preloadedPreparedExtensions` 订阅 `tool_call`/`tool_result` 捕获 Advisor；落盘至 `omp-bot.turn.v1` 可选脱敏 `nested` 字段 |
+| 审批调用身份（`toolCallId` / `parentToolCallId`）与命令 | OMP 执行器、`packages/worker/src/adapter/{ui-bridge,tool-approval,approval-scope}.ts` | 优先透传原生 ID；无 ID 的直接审批可取当前真实调用，无 broker 的 Eval prelude 仅保留外层关联，不把外层 ID 当成内层 ID。每条请求仍独立答复。命令优先用原生 `shellCommand`，缺失时用实际调用参数，展示再次脱敏，不从提示文案推断授权；`ask` 经 `approvalInvocation("ask", ui)?.id` 补齐 `toolCallId` |
+| 嵌套子工具实时投影与历史摘要 | `packages/worker/src/adapter/{approval-scope,nested-tools,session-tools,session-events,desktop-history}.ts` | `ApprovalScope` 按 `parentId !== undefined` 捕获 Eval `tool.*` 与 Bash 挂载命令；包装 `session.getEvalPreludes()` 并沿用原生回调的 prelude 调用 ID，不另编号；`preloadedPreparedExtensions` 订阅 `tool_call`/`tool_result` 捕获 Advisor；落盘至 `omp-bot.turn.v1` 可选脱敏 `nested` 字段 |
+| 扩展压缩 | OMP 当前会话 | 主、子会话的既有桌面 UI 绑定均用原生 `runExtensionCompact` 转接空参、指令字符串和选项对象，保留失败结果；重绑无需完整初始化扩展，也不重发启动事件 |
 | 活会话非破坏性分支 | `packages/worker/src/adapter/sdk-adapter.ts` + `@omp-bot/host-core` | Worker 新增 `session.clone_branch`（非串行直通命令，不排在运行中 `prompt` 后），调用原生 `session.sessionManager.cloneCurrentSession()` + `createBranchedSession(leafId)` + `clone.close()`，对原活会话零破坏 |
 | 额度预留回退确认 | `packages/worker/src/adapter/sdk-adapter.ts` | 注册原生 `session.setUsageFallbackConfirmer(...)`，映射为带 `meta.kind = 'usage_fallback'` 的 `ui_request` |
 | 流式缓存预热 | `packages/worker/src/adapter/session-bootstrap.ts` + `session-events.ts` | 会话上限放开至 `"streaming"`（与 `providers.cacheWarming` 取低值，永不开启 `"idle"`），转发 `cache_warming_start`/`cache_warming_end` 与桥接压缩事件 |
@@ -97,5 +98,7 @@
 2. 交互自测覆盖：3 条并发审批（含主 Bash、主 Write、Eval 嵌套 Edit）+ 1 条子代理审批 + 1 条额度预留回退确认的乱序切换、各自保留草稿、工具行与嵌套行「待审批」徽标双向定位、单条拒绝不影响其余项、嵌套列表折叠与失败/待审自动露出、缓存预热短暂提示与桥接压缩分割线、运行中点击第 1 轮「从此处分支」生成新分支且原会话保持运行态。
 
 ### 3.2 正式端验收（原型确认后实施）
+- **适配层复用验收**：在主、子执行器验证无参、字符串、选项和失败压缩；重绑不重复触发会话启动。并发同文审批分别核对原生调用标识、独立答复、缺失内层标识及命令脱敏。
+
 1. `bun run arch:guard`（0 违规，单文件 ≤ 400 行）、`bun run typecheck`、`bun run verify:s15:upgrade`（**新增补丁 0 行**，仍 311 行）全绿。
 2. 契约单测与离屏 Electron 编译态实机 E2E：真实模型同轮触发双并发工具审批反序答复、Eval 内部 `tool.*` 嵌套透视与冷重开、运行中对历史轮次执行 `session.clone_branch` 验证原会话不中断且分支独立可续聊、`cacheWarming:"streaming"` 轮次结束 0 空闲请求、退出 0 残留 Worker。

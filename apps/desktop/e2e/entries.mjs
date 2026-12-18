@@ -74,34 +74,47 @@ async function submit(page, group, question, reply, title) {
   return (await tabs(page)).find(tab => tab.tabId === id);
 }
 
+/** 等侧栏按钮的透明度和背景过渡结束，再检查键盘可见性和截图像素。 */
+async function settleButton(button) {
+  await button.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)).then(() => undefined));
+}
+
 /** 对照截图中的空白像素，避免只检查按钮可见却漏掉行尾断色或两层叠色。 */
 async function projectHover(app, shot, group, name) {
   const head = group.locator('.m2-proj-head');
   const plus = group.locator('.sidebar-create');
   const sample = async (control, file) => {
-    await control.hover();
+    if (control) await control.hover();
+    else await head.page().mouse.move(2, 2);
+    await settleButton(plus);
     await shot(file);
-    const row = await head.boundingBox();
     const button = await plus.boundingBox();
-    return app.evaluate(({ nativeImage }, { path, row, button }) => {
+    return app.evaluate(({ nativeImage }, { path, button }) => {
       const image = nativeImage.createFromPath(path);
       const { width } = image.getSize();
       const pixels = image.toBitmap();
       const color = (x, y) => pixels.readUInt32LE((Math.floor(y) * width + Math.floor(x)) * 4);
       const middle = button.y + button.height / 2;
       return {
-        sidebar: color(row.x - 4, middle), body: color(button.x - 16, middle),
-        inside: color(button.x + 3, middle), corner: color(button.x + 2, button.y + 3),
+        body: color(button.x - 36, middle), inside: color(button.x + 3, middle),
+        corner: color(button.x + 1, button.y + 1),
       };
-    }, { path: join(output, `${file}.png`), row, button });
+    }, { path: join(output, `${file}.png`), button });
   };
+  // 透明侧栏下的壁纸不是纯色。逐坐标对比悬停前后，并避开更多菜单的图标。
+  // 同一透明背景在合成层切换时会有单色阶舍入。反向也要求高亮超过这一误差。
+  const same = (a, b) => [0, 8, 16, 24].every(shift => Math.abs((a >>> shift & 255) - (b >>> shift & 255)) <= 1);
+  const idle = await sample(null, `${name}-idle`);
   const whole = await sample(head, name);
-  assert.notEqual(whole.body, whole.sidebar, '项目行应有悬停底色');
-  assert.equal(whole.inside, whole.body, '整行底色应连续覆盖加号');
+  assert.ok(!same(whole.body, idle.body), '项目行应有悬停底色');
+  assert.ok(!same(whole.inside, idle.inside), '整行底色应连续覆盖加号');
+  assert.ok(!same(whole.corner, idle.corner), '整行底色应覆盖加号圆角外侧');
+  assert.equal(await plus.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', '加号不得叠加第二层底色');
   const icon = await sample(plus, `${name}-plus`);
-  assert.equal(icon.body, icon.sidebar, '悬停加号时应撤下整行底色');
-  assert.notEqual(icon.inside, icon.sidebar, '加号应独立高亮');
-  assert.equal(icon.corner, icon.sidebar, '圆形高亮不应覆盖按钮四角');
+  assert.equal(await group.locator('.sidebar-group-head').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', '悬停加号时整行应完全透明');
+  assert.ok(same(icon.body, idle.body), '悬停加号时应撤下整行底色');
+  assert.ok(!same(icon.inside, idle.inside), '加号应独立高亮');
+  assert.ok(same(icon.corner, idle.corner), '圆形高亮不应覆盖按钮四角');
 }
 
 async function firstLaunch({ page, shot, app }, { top, input, scratch: group, create, first, second }) {
@@ -121,8 +134,10 @@ async function firstLaunch({ page, shot, app }, { top, input, scratch: group, cr
   const more = second.locator('[data-project-more]');
   const plus = second.getByRole('button', { name: '在对照项目中新建会话' });
   await head.press('Tab');
+  await settleButton(more);
   assert.ok(await more.evaluate(el => el.matches(':focus') && getComputedStyle(el).opacity === '1'));
   await more.press('Tab');
+  await settleButton(plus);
   assert.ok(await plus.evaluate(el => el.matches(':focus') && getComputedStyle(el).opacity === '1'));
   await page.keyboard.press('Enter');
   await target(page, '对照项目');

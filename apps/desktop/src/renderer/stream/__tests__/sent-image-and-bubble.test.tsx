@@ -81,6 +81,7 @@ test('带图片发送后立即展示乐观缩略图，插话带图同步展示�
     // SDK 脱敏改变正文长度，同一图片仍按两次出现的实际坐标交付。
     const image = { kind: 'image', name: '界面截图.png', delivery: 'original', ref: 'local://attached-image-1.png' } as const;
     const images = [{ ...image, offset: 0 }, { ...image, offset: 5 }];
+    emit({ type: 'agent_start', turnId: 'image-with-text' });
     emit({ type: 'message_end', role: 'user', payload: { text: '已隐藏😀#1乙', positionedInputs: images } });
     chat.queue = [{
       id: 'steer-1', text: '', mode: 'steer', choices: {}, permission: 'yolo',
@@ -191,6 +192,7 @@ test('仅发送图片无文字时也能在运行中立即渲染乐观图片，�
     expect(html).not.toContain('user-bubble');
 
     // 首次插话失败后恢复队列，不误把失败插话的图片绑给后续纯文字插话
+    emit({ type: 'agent_start', turnId: 'image-only' });
     emit({ type: 'message_end', role: 'user', payload: { text: '' } });
     chat.queue = [{
       id: 's-fail', text: '失败插话', mode: 'steer', choices: {}, permission: 'yolo',

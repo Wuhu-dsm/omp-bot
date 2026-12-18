@@ -7,7 +7,7 @@ import type { Desktop, Registration } from '../shared/desktop';
 import { worktreeBridge } from './worktree-bridge';
 import { runWorktree } from './worktree-worker';
 import { createProviders } from './providers';
-import { createCustomProviderActions, createTabAssetResolver, handlePlanSave } from './ipc-extras';
+import { createCustomProviderActions, createTabAssetResolver, createUiRoutes, handlePlanSave } from './ipc-extras';
 import { createLocalTerminals } from './local-terminal';
 import { createInputs } from './inputs';
 import { runAdvisorSettings, runAgentSettings } from './agent-settings';
@@ -54,7 +54,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     for (const session of sessions.values()) roots.push(resolve(session.cwd));
     return roots;
   };
-  const awaiting = new Map<string, { tabId: string; epoch: number }>();
+  const ui = createUiRoutes(host);
   // 无项目不是启动目录的别名。以应用数据目录中的独立子目录承接相对路径，退出不删用户文件。
   const scratch = join(app.getPath('userData'), 'workspaces');
   const unassigned = (cwd: string) => dirname(cwd) === scratch && basename(cwd).startsWith('chat-');
@@ -274,7 +274,9 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       },
       sendPrompt: async (id, { assets, attachments, imagePositions, imageAnchors, ...params }) => {
         if (attachments !== undefined || imagePositions !== undefined) throw new Error('请使用当前工作区的附件');
+        if (params.streamingBehavior === 'steer' && (typeof params.steerTurnId !== 'string' || !params.steerTurnId)) throw new Error('当前轮次尚未确认，无法插话');
         const verified = await resolveTabAssets(id, assets, params.message, imageAnchors);
+        // completed 为 false 也可能已入队。调用抛错时不释放快照，明确拒收后可用原附件重试。
         await host.sendPrompt(id, { ...params, ...verified });
         if (assets?.length) void inputs.releaseSnapshots(assets.map(item => item.id));
       },
@@ -317,12 +319,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       terminalKill: (id, epoch, params) => host.terminalKill(id, epoch, params),
       listModels: id => host.listModels(id),
       previewContext: (id, query) => host.previewContext(id, query),
-      respondUi: async (id, epoch, requestId, response) => {
-        const route = awaiting.get(requestId);
-        if (route?.tabId !== id || route.epoch !== epoch) return false;
-        awaiting.delete(requestId);
-        return host.respondUi(requestId, response);
-      },
+      respondUi: ui.respondUi,
     },
     terminal: terminals.actions,
     customProviders: createCustomProviderActions(
@@ -358,7 +355,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     pages.clear();
     files.clear();
     images.clear();
-    awaiting.clear();
+    ui.clear();
     preparing.clear();
     inputs.reset();
     void terminals.dispose();
@@ -366,14 +363,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
   };
   win.webContents.on('did-start-loading', onReload);
   const unsubscribe = host.subscribe(event => {
-    if (event.kind === 'ui_request' && !event.request.fireAndForget) {
-      awaiting.set(event.requestId, { tabId: event.tabId, epoch: event.runtimeEpoch });
-    } else if (event.kind === 'session_event' && event.event.type === 'ui_cancelled' && event.event.requestId) {
-      const route = awaiting.get(event.event.requestId);
-      if (route?.tabId === event.tabId && route.epoch === event.runtimeEpoch) awaiting.delete(event.event.requestId);
-    } else if (event.kind === 'tab_status' || (event.kind === 'session_event' && event.event.type === 'agent_end')) {
-      for (const [key, origin] of awaiting) if (origin.tabId === event.tabId) awaiting.delete(key);
-    }
+    ui.observe(event);
     if (event.kind === 'tab_status') {
       if (event.tab.sessionPath && !sessions.has(event.tab.sessionPath)) sessions.set(event.tab.sessionPath, { cwd: event.tab.cwd });
       files.session(event.tabId, event.tab.cwd, event.tab.sessionPath);

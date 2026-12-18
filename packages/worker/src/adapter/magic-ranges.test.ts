@@ -1,7 +1,9 @@
 import { deepStrictEqual } from "node:assert/strict";
 import { it } from "bun:test";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { MAGIC_KEYWORDS } from "@oh-my-pi/pi-coding-agent/modes/magic-keywords";
 import { magicKeywordRanges as sdkRanges } from "@oh-my-pi/pi-coding-agent/session/magic-keywords";
+import { enabledMagicKeywords } from "@oh-my-pi/pi-coding-agent/ui/composer/magic-keywords";
 import { magicKeywordRanges } from "@omp-bot/protocol";
 
 const words = MAGIC_KEYWORDS.map(({ word }) => word);
@@ -24,6 +26,17 @@ it("与锁定版 SDK 对照 UTF-16、目录子集、路径、标识符和末尾�
   for (let mask = 0; mask < 1 << words.length; mask++) {
     const enabled = words.filter((_, index) => mask & (1 << index));
     deepStrictEqual(magicKeywordRanges(text, enabled), sdkRanges(text, enabled), JSON.stringify(enabled));
+  }
+});
+
+it("原生逐项和总开关同时约束混排正文中的预览区间", () => {
+  const text = "😀 workflowz\r\n```md\r\njevify\r\n```\r\n<b>chillax</b> orchestrate. 再说 ultrathink。";
+  for (const [enabled, expected] of [[true, ["orchestrate", "ultrathink"]], [false, []]] as const) {
+    const settings = Settings.isolated({ magicKeywords: { enabled, workflow: false, ultrathink: true } });
+    const active = enabledMagicKeywords(settings).map(({ word }) => word);
+    const ranges = magicKeywordRanges(text, active);
+    deepStrictEqual(ranges, sdkRanges(text, active));
+    deepStrictEqual(ranges.map(({ from, to }) => text.slice(from, to)), expected);
   }
 });
 

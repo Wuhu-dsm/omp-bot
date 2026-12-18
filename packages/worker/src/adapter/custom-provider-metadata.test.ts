@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AuthStorage, ModelRegistry } from '@oh-my-pi/pi-coding-agent';
 import { offlineModelCatalog } from './model-options.ts';
 
 const dirs: string[] = [];
@@ -21,6 +22,42 @@ afterEach(() => {
 });
 
 describe('custom provider metadata in OMP ModelRegistry', () => {
+  test('原生离线目录各取本档端点；未带覆盖的缓存清除覆盖后恢复原值', async () => {
+    const auth = await AuthStorage.create(':memory:');
+    const seen: string[] = [];
+    try {
+      for (const [host, advertised] of [['first', 64000], ['second', 96000]] as const) {
+        const configPath = join(makeAgentDir(), 'models.yml');
+        const baseUrl = `https://${host}.example.test/v1`;
+        const provider = 'catalog-gateway';
+        const modelId = 'draft-model';
+        function configure(contextWindow?: number) {
+          writeFileSync(configPath, JSON.stringify({ providers: { [provider]: {
+            api: 'openai-completions', baseUrl, auth: 'none', discovery: { type: 'openai-models-list' },
+            ...(contextWindow ? { modelOverrides: { [modelId]: { contextWindow } } } : {}),
+          } } }));
+        }
+        async function lookup(strategy: 'online' | 'offline') {
+          const registry = new ModelRegistry(auth, configPath, { fetch: async url => {
+            seen.push(String(url));
+            return Response.json({ data: [{ id: modelId, context_length: advertised }] });
+          } });
+          await registry.refreshProvider(provider, strategy);
+          return registry.find(provider, modelId);
+        }
+        configure();
+        expect(await lookup('online')).toMatchObject({ baseUrl, contextWindow: advertised });
+        configure(128000);
+        expect(await lookup('offline')).toMatchObject({ baseUrl, contextWindow: 128000 });
+        configure();
+        expect(await lookup('offline')).toMatchObject({ baseUrl, contextWindow: advertised });
+      }
+      expect(seen).toEqual(['https://first.example.test/v1/models', 'https://second.example.test/v1/models']);
+    } finally {
+      auth.close();
+    }
+  });
+
   test('reads persisted contextWindow, maxTokens, and thinking efforts without falling back to 128k', async () => {
     const dir = makeAgentDir();
     // 与主进程 saveProvider 落盘的 models.yml 结构保持一致

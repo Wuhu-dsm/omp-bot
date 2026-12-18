@@ -375,6 +375,7 @@ function applyEvent(turn: Turn, event: EventBody, now: number) {
         break;
       }
       case 'agent_end':
+        if (event.isError) turn.error ??= event.message ?? '本轮失败';
         if (event.settlement) {
           const { userEntryIds, ...facts } = event.settlement;
           Object.assign(turn, facts);

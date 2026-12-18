@@ -13,7 +13,7 @@ test('只有前台当前会话到底且未被打断才静默', () => {
   expect(isViewing({ ...state, reading: '乙' }, '甲')).toBe(false);
   expect(isViewing({ ...state, active: '乙' }, '甲')).toBe(false);
   expect(isViewing({ ...state, active: undefined }, '甲')).toBe(false);
-  for (const modal of ['search', 'general', 'appearance'] as const) {
+  for (const modal of ['search', 'general', 'appearance', 'explore'] as const) {
     expect(isViewing({ ...state, modal }, '甲')).toBe(false);
   }
   const preview = { chatId: '甲', diff: false, snapshot: { path: '记录.txt' } };

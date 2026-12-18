@@ -36,7 +36,6 @@ export function createNestedToolObserver(
   const writes = new Map<string, WriteBaseline>();
   const reads = new Map<string, string>();
   const wrappedPreludes = new WeakSet<object>();
-  let preludeSeq = 0;
 
   const sanitize = (text: string) => redactSdkText(text, session);
 
@@ -115,7 +114,7 @@ export function createNestedToolObserver(
           const parentToolCallId = context.parentToolCallId
             ?? (outer?.tool.name === "eval" && !outer.subagent ? outer.id : undefined);
           if (!parentToolCallId) return invoke(parameters, context);
-          const toolCallId = context.toolCallId || `${parentToolCallId}:prelude:${prelude.name}:${++preludeSeq}`;
+          const { toolCallId } = context;
           const toolName = prelude.name;
           const described = prelude.describeCall?.(parameters, context.cellTimeoutMs)?.call;
           const intent = described ? sanitize(described) : undefined;
