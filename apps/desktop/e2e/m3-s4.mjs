@@ -69,13 +69,21 @@ async function run() {
     const pillText = await modeTrigger.innerText();
     assert.match(pillText, /目标中 · \d+轮 · /, `目标胶囊应展示状态/轮次/词元，实际：${pillText}`);
 
-    // 点击目标胶囊展开详情浮层，验证目标全文、轮次、词元与暂停/放弃动作
+    // 点击目标胶囊展开详情浮层，验证目标全文、轮次、词元、内联预算调整与暂停/放弃动作
     await modeTrigger.click();
     const goalPop = page.locator('[data-mode-popover="goal"]');
     await goalPop.waitFor({ timeout: 5000 });
     const popText = await goalPop.innerText();
     assert.ok(popText.includes('补齐全部 M3-S4 单元测试'), '浮层应展示目标全文');
     assert.ok(popText.includes('已执行轮次'), '浮层应展示已执行轮次');
+    // 确认自动续跑的 synthetic 开发者提示未泄漏到任何可见气泡
+    const bodyText = await page.locator('main').innerText();
+    assert.ok(!bodyText.includes('Continue working toward the active goal'), '目标自动续跑 synthetic 提示不应泄漏到用户气泡');
+    // 内联调整词元预算：展开编辑器 -> 选择 50k 预设 -> 验证预算显示与进度条
+    await page.locator('[data-goal-edit-budget]').click();
+    await page.locator('[data-goal-budget-editor]').waitFor({ timeout: 5000 });
+    await page.locator('[data-goal-budget-preset="50000"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-mode-popover="goal"]')?.textContent?.includes('50.0k'), undefined, { timeout: 8000 });
     await shot('02-goal-capsule-popover-dark');
 
     // 验证右侧概览「目标」分组实时展示运行中目标及运行态动效
@@ -96,12 +104,22 @@ async function run() {
     await detailDialog.waitFor({ timeout: 5000 });
     assert.ok((await page.locator('[data-goal-detail-objective]').innerText()).includes('补齐全部 M3-S4 单元测试'), '全貌弹窗应完整展示目标正文');
     assert.equal(await detailDialog.getAttribute('data-goal-detail-status'), 'paused');
+    // 在目标全貌弹窗中展开内联预算编辑器截图验收（零额外弹窗）
+    await page.locator('[data-goal-detail-edit-budget]').click();
+    await page.locator('[data-goal-detail-dialog] [data-goal-budget-editor]').waitFor({ timeout: 5000 });
     await shot('02b-goal-overview-detail-dark');
+    await page.locator('[data-goal-detail-dialog] [data-goal-budget-cancel]').click();
 
-    // 在全貌弹窗内直接点击「继续目标」恢复运行，再关闭弹窗并放弃目标
+    // 在全貌弹窗内直接点击「继续目标」恢复运行，再关闭弹窗测试 /goal budget 与 /goal show 斜杠指令
     await page.locator('[data-goal-detail-toggle-pause]').click();
     await page.locator('#modeTrigger[data-mode-kind="goal"]').waitFor({ timeout: 10000 });
     await page.locator('[data-goal-detail-dialog][data-goal-detail-status="active"]').waitFor({ timeout: 5000 });
+    await page.locator('[data-goal-detail-close]').click();
+    await detailDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    await send(page, '/goal budget 100k');
+    await send(page, '/goal show');
+    await detailDialog.waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector('[data-goal-detail-dialog]')?.textContent?.includes('100.0k'), undefined, { timeout: 8000 });
     await page.locator('[data-goal-detail-ask-drop]').click();
     await page.locator('[data-goal-detail-confirm-drop]').click();
     await page.waitForFunction(() => document.querySelectorAll('#modeTrigger').length === 0, undefined, { timeout: 10000 });

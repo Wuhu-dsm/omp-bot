@@ -135,6 +135,41 @@ async function run() {
     await page.locator('#modelTrigger .cp-model-plan-tag').waitFor({ timeout: 10000 });
     await shot('02-plan-active-dark');
 
+    // 2b. 验证计划模式模型浮层绑定真实 @plan 模型（可调参数、可自由切模且不覆写默认模型）与星耀蘑菇王国浅色背景蘑菇无红带
+    await switchTheme(page, 'light');
+    await page.evaluate(() => {
+      document.documentElement.dataset.bg = 'kingdom';
+      window.OmpParticles?.setBackground('kingdom');
+      window.OmpParticles?.impact(0.5, 0.65);
+    });
+    await page.waitForTimeout(260);
+    await page.locator('#modelTrigger').click();
+    const currentModelBtn = page.locator('#currentModel');
+    await currentModelBtn.waitFor({ timeout: 5000 });
+    assert.ok((await currentModelBtn.textContent())?.includes('兼容中转模型'), '计划模式点开模型面板应展示当前 @plan 模型');
+    await page.locator('[data-mode="manual"]').click();
+    await page.locator('[data-level="low"]').click();
+    assert.ok((await page.locator('#modelTrigger').textContent())?.includes('低'), '计划模式调节思考等级应实时回显到触发器');
+    await shot('02b-plan-kingdom-model-popover-light');
+
+    // 在计划模式内手动切换至其他模型及切回进入前原模型，最后切回 @plan 模型继续规划
+    await currentModelBtn.click();
+    await page.locator('#modelList [data-model="gpt-5.4"][aria-pressed="true"]').waitFor({ timeout: 5000 });
+    await page.locator('#modelList [data-model="offline-fast"]').click();
+    await page.waitForFunction(() => document.querySelector('#modelTrigger')?.textContent?.includes('快速模型'));
+    assert.equal(await page.locator('#modelTrigger .cp-model-plan-tag').count(), 0, '手动切离 @plan 模型后应移除计划角色标签');
+    assert.ok((await currentModelBtn.textContent())?.includes('快速模型'), '切模后模型面板应立即更新为新模型');
+
+    // 切回进入前的原模型（offline-chat）并验证确实可切，随后再切回 @plan 模型（gpt-5.4）
+    await currentModelBtn.click();
+    await page.locator('#modelList [data-model="offline-chat"]').click();
+    await page.waitForFunction(() => document.querySelector('#modelTrigger')?.textContent?.includes('离线模型'));
+    await currentModelBtn.click();
+    await page.locator('#modelList [data-model="gpt-5.4"]').click();
+    await page.locator('#modelTrigger .cp-model-plan-tag').waitFor({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await switchTheme(page, 'dark');
+
     // 点击 #planTrigger 验证轻量浮层文案后关闭
     await planTrigger.click();
     await page.locator('.cp-plan-pop-head').waitFor({ timeout: 5000 });

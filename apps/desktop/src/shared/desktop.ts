@@ -247,7 +247,11 @@ export interface Desktop {
       /** 系统保存框默认建议文件名。 */ suggestedName?: string;
     }): Promise<SessionPlanSaveResult | null>;
     /** 开关或切换精准模式。 */ preciseToggle(id: string, params?: SessionPreciseToggleParams): Promise<PreciseModeSnapshot>;
-    /** 控制目标自治模式生命周期。 */ goalAction(id: string, params: SessionGoalActionParams): Promise<GoalModeSnapshot>;
+    /** 控制目标自治模式生命周期（引导访谈可携带当前草稿附件凭据）。 */
+    goalAction(id: string, params: SessionGoalActionParams & {
+      /** 页面不能直接提交文件路径。 */ attachments?: never;
+      /** 引导目标访谈首轮随附的草稿附件引用。 */ assets?: ComposerAsset[];
+    }): Promise<GoalModeSnapshot>;
     /** 设置当前会话全局暂停闸门状态。 */ pauseSet(id: string, params: SessionPauseSetParams): Promise<PauseModeSnapshot>;
     /** 列出待触发定时提示。 */ scheduleList(id: string): Promise<ScheduleSnapshot>;
     /** 添加跨休眠定时提示。 */ scheduleAdd(id: string, params: SessionScheduleAddParams): Promise<SessionScheduleAddResult>;

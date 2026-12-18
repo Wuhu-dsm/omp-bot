@@ -1,7 +1,7 @@
-/** 右侧会话概览「目标」分组：列出本会话全部目标、运行态动效与暂停态图标，点击在统一右侧抽屉新增「目标全貌」标签。 */
+/** 右侧会话概览「目标」分组：列出本会话全部目标、运行态动效与暂停态图标，点击或 /goal show 在统一右侧抽屉新增「目标全貌」标签。 */
 import type { GoalHistoryItem, GoalModeStatus } from '@omp-bot/protocol';
 import { CheckCircle2, ChevronDown, PauseCircle, XCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Chat } from '../model';
 import {
   OV_GOAL_CHEVRON_CLASS,
@@ -85,13 +85,23 @@ export function resolveSessionGoals(chat: Pick<Chat, 'goal'>): GoalHistoryItem[]
   return [];
 }
 
-/** 挂载于右侧 SessionOverview 的「目标」可折叠分组；点击条目直接在右侧抽屉打开目标全貌标签。 */
+/** 挂载于右侧 SessionOverview 的「目标」可折叠分组；点击条目或 /goal show 直接在右侧抽屉打开目标全貌标签。 */
 export function GoalOverviewSection({ chat, onOpenGoal }: {
-  /** 当前会话状态。 */ chat: Pick<Chat, 'goal'>;
-  /** 在统一右侧抽屉中打开指定目标全貌标签。 */ onOpenGoal?(item: GoalHistoryItem, source: HTMLElement): void;
+  /** 当前会话状态。 */ chat: Pick<Chat, 'goal' | 'goalDetailSeq'>;
+  /** 在统一右侧抽屉中打开指定目标全貌标签。 */ onOpenGoal?(item: GoalHistoryItem, source?: HTMLElement): void;
 }) {
   const [expanded, setExpanded] = useState(true);
+  const lastSeq = useRef(chat.goalDetailSeq ?? 0);
   const items = resolveSessionGoals(chat);
+
+  useEffect(() => {
+    const seq = chat.goalDetailSeq ?? 0;
+    if (seq <= lastSeq.current) return;
+    lastSeq.current = seq;
+    if (items.length === 0) return;
+    const live = items.find(item => item.id === chat.goal?.id) ?? items[0];
+    if (live) onOpenGoal?.(live);
+  }, [chat.goalDetailSeq, chat.goal?.id, items, onOpenGoal]);
 
   if (items.length === 0) {
     return <section className={OV_GOAL_SECTION_CLASS} data-goal-overview aria-label="会话目标">
@@ -115,6 +125,7 @@ export function GoalOverviewSection({ chat, onOpenGoal }: {
         <ul className={OV_GOAL_LIST_CLASS} data-goal-overview-list>
           {items.map(item => {
             const summary = oneLineSummary(item.objective);
+            const meta = statusMeta[item.status];
             const tagText = item.status === 'active'
               ? `${item.turns}轮`
               : item.status === 'paused' ? '暂停'
@@ -125,7 +136,8 @@ export function GoalOverviewSection({ chat, onOpenGoal }: {
                 <button type="button" className={OV_GOAL_ITEM_CLASS}
                   data-overview-goal-item={item.id}
                   data-goal-status={item.status}
-                  title={`${statusMeta[item.status].label} · ${summary}`}
+                  title={`${meta.label} · ${summary}`}
+                  aria-label={`${meta.label}：${summary}`}
                   onClick={event => onOpenGoal?.(item, event.currentTarget)}>
                   <GoalStatusGlyph status={item.status} />
                   <span className={OV_GOAL_TITLE_CLASS}>{summary}</span>

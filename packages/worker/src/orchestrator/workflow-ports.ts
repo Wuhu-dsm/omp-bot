@@ -2,11 +2,20 @@
 import type {
   GoalHistoryItem,
   GoalModeSnapshot,
+  InputAttachment,
   PauseModeSnapshot,
   PreciseModeSnapshot,
   ScheduleSnapshot,
   ScheduledPromptItem,
 } from "@omp-bot/protocol";
+
+/** 受管提示派发选项（用于引导访谈与目标自动续跑）。 */
+export interface ManagedPromptOptions {
+  /** 是否作为 synthetic 开发者内部提示投递（不写入可见用户消息、不进入冷读历史）。 */
+  synthetic?: boolean;
+  /** 随引导目标首轮附带的已核验多媒体/文件附件。 */
+  attachments?: InputAttachment[];
+}
 
 /** 底层 GoalRuntime 读取到的目标实体投影。 */
 export interface KernelGoalRecord {
@@ -61,6 +70,12 @@ export interface WorkflowSessionPort {
   updateGoalBudget(tokenBudget: number | undefined): Promise<KernelGoalState | undefined>;
   /** 在当前活跃工具集中动态加入或撤回隐藏内置工具 goal，并重绑审批作用域。 */
   setGoalToolActive(active: boolean): Promise<void>;
+  /** 在流式运行中创建或恢复目标时，立即注入目标模式上下文消息（steer）。 */
+  sendGoalContext(): Promise<void>;
+  /** 会话重载时按 GoalRuntime.onThreadResumed() 默认策略恢复并自动暂停活跃目标、重置计时器。 */
+  resumeGoalFromHistory(historyGoal?: KernelGoalState): Promise<KernelGoalState | undefined>;
+  /** 本轮是否调用了非 goal 的其他工具（用于引导目标访谈越界兜底退出）。 */
+  hasNonGoalToolCallInTurn(): boolean;
   /** 生成引导目标访谈提示词。 */
   renderGuidedGoalPrompt(initial?: string): string;
   /** 生成目标自动续跑提示词（无须续跑时返回 undefined）。 */
@@ -84,7 +99,7 @@ export interface WorkflowSessionPort {
   /** 若其他互斥模式（如 Plan）正在激活，请求有序退出。 */
   exitOtherActiveMode(): Promise<void>;
   /** 经由 OmpSdkAdapter.prompt() 统一派发一轮受管提示（用于引导访谈与目标自动续跑）。 */
-  dispatchManagedPrompt(message: string, synthetic?: boolean): Promise<void>;
+  dispatchManagedPrompt(message: string, options?: ManagedPromptOptions): Promise<void>;
   /** 读取当前协议精准快照。 */
   readPreciseSnapshot(): PreciseModeSnapshot;
   /** 读取当前协议目标快照。 */

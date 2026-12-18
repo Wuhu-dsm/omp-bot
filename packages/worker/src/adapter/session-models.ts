@@ -146,8 +146,8 @@ export class SessionModels {
     return same && this.rebind && !this.unavailable ? withUpstreamPinOf(refreshed, current!) : refreshed;
   }
 
-  /** 恢复原选择时只更新内存对象与传输缓存，不追加模型历史或写入模型角色。 */
-  public async apply(session: AgentSession, model: Model): Promise<boolean> {
+  /** 恢复原选择时只更新内存对象与传输缓存，不追加模型历史或写入模型角色；计划模式内切模走临时切换。 */
+  public async apply(session: AgentSession, model: Model, temporary = false): Promise<boolean> {
     const current = session.model;
     const switched = Boolean(this.unavailable || current?.provider !== model.provider || current.id !== model.id);
     if (this.rebind) {
@@ -158,7 +158,8 @@ export class SessionModels {
       if (this.registry && !this.registry.hasConfiguredAuth(model)) {
         throw new Error(`模型 ${model.provider}/${model.id} 未配置鉴权或凭证已失效，请检查供应商设置后重试`);
       }
-      await session.setModel(model);
+      if (temporary) await session.setModelTemporary(model);
+      else await session.setModel(model);
     } else if (this.rebind) session.agent.setModel(model);
     this.rebind = false;
     this.unavailable = undefined;

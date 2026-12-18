@@ -6,6 +6,7 @@ import { currentModel } from '../model-options';
 import { routeSlash } from '../composer/actions/routing';
 import { assetName, localIntent } from './input';
 import { formatDeferredQueueNotice, runningConfigDiff } from './model-switch';
+import { effectivePlanDraft } from './plan-model';
 
 interface SubmitBindings {
   /** 读取最新的项目、模型和队列。 */ get: StoreApi<Workbench>['getState'];
@@ -29,11 +30,13 @@ export function bindSubmit({ get, set, change, remember, start, firstSend, narro
     const local = localIntent(current.text);
     if (local && current.files.length) return void message.warning('本地命令不能携带附件，请先移除附件');
     if (local && (chat?.running || chat?.requests.length)) return void message.info('请等当前任务结束后再运行本地命令');
-    const model = currentModel(state.models, current.model);
-    if (!local && !model) return;
+    const baseModel = currentModel(state.models, current.model);
+    const effective = effectivePlanDraft(state.models, current, chat?.plan);
+    if (!local && !effective.model) return;
     if (chat && !chat.turns) return void message.info('正在读取会话，请稍候');
-    const draft = current.model === model ? current : { ...current, model };
-    const clear = { ...draft, files: [], text: '', selection: undefined };
+    const kept = current.model === baseModel ? current : { ...current, model: baseModel };
+    const clear = { ...kept, files: [], text: '', selection: undefined };
+    const draft = effective;
     if (!chat) {
       const send = (target: Project) => {
         remember(target.cwd);

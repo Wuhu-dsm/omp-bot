@@ -2,11 +2,12 @@
 import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
 import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent";
 import { renderGuidedGoalInterview } from "@oh-my-pi/pi-coding-agent/goals/guided-interview";
-import { goalContinuationActivity, type GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
+import { goalContinuationActivity, goalFromModeData, type GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
 import { resolveScheduleWhen, type ScheduledPrompt } from "@oh-my-pi/pi-coding-agent/session/scheduled-prompts";
 import type {
   EventBody,
   GoalModeSnapshot,
+  InputAttachment,
   PauseModeSnapshot,
   PreciseModeSnapshot,
   ScheduleSnapshot,
@@ -70,13 +71,19 @@ export function attachAdapterWorkflowHost(options: {
   /** 协议事件推送函数。 */ emit: (event: EventBody) => void;
   /** 退出其他冲突模式（如 Plan 模式）。 */ exitOtherActiveMode: () => Promise<void>;
   /** 经由 OmpSdkAdapter.prompt() 派发受管轮次（统一录制与审批上下文）。 */
-  dispatchTurn: (message: string, streamingBehavior?: "followUp") => Promise<void>;
+  dispatchTurn: (message: string, options?: {
+    /** 流式排队策略。 */ streamingBehavior?: "followUp";
+    /** 是否按 synthetic 开发者内部提示投递。 */ synthetic?: boolean;
+    /** 引导目标首轮随附的已核验附件。 */ attachments?: InputAttachment[];
+  }) => Promise<void>;
 }): AdapterWorkflowHost {
   const { session, guard, rebindTools, emit, exitOtherActiveMode, dispatchTurn } = options;
   let engagedPauseByHost = false;
   let scheduleTimer: ReturnType<typeof setTimeout> | undefined;
   let firingSchedule = false;
   let disposed = false;
+  let turnMessageStart = session.messages.length;
+  let turnCalledNonGoalTool = false;
 
   const readHistoryWorkflow = () => readSessionWorkflowHistory(session);
 
@@ -94,7 +101,7 @@ export function attachAdapterWorkflowHost(options: {
     const snapshot = toProtocolSchedule(session.scheduledPrompts.prompts);
     emit({ type: "schedule_state", schedule: snapshot });
     emit({ type: "schedule_fired", scheduleFired: { item } });
-    await dispatchTurn(item.text, session.isStreaming ? "followUp" : undefined);
+    await dispatchTurn(item.text, session.isStreaming ? { streamingBehavior: "followUp" } : undefined);
     return true;
   };
 
@@ -199,9 +206,42 @@ export function attachAdapterWorkflowHost(options: {
         await rebindTools();
       }
     },
+    sendGoalContext: async () => {
+      if (session.isStreaming) await session.sendGoalModeContext({ deliverAs: "steer" });
+    },
+    resumeGoalFromHistory: async historyGoal => {
+      if (!session.getGoalModeState()) {
+        const context = session.sessionManager.buildSessionContext();
+        const raw = goalFromModeData(context.modeData);
+        if (raw && (context.mode === "goal" || context.mode === "goal_paused")) {
+          session.setGoalModeState({ enabled: context.mode === "goal", mode: "active", goal: raw });
+        } else if (historyGoal) {
+          session.setGoalModeState({
+            enabled: historyGoal.enabled,
+            mode: historyGoal.mode,
+            reason: historyGoal.reason,
+            goal: {
+              id: historyGoal.goal.id,
+              objective: historyGoal.goal.objective,
+              status: historyGoal.goal.status,
+              tokensUsed: historyGoal.goal.tokensUsed,
+              tokenBudget: historyGoal.goal.tokenBudget,
+              timeUsedSeconds: historyGoal.goal.timeUsedSeconds,
+              createdAt: historyGoal.goal.updatedAt,
+              updatedAt: historyGoal.goal.updatedAt,
+            },
+          });
+        }
+      }
+      return toKernelGoal(await session.goalRuntime.onThreadResumed());
+    },
+    hasNonGoalToolCallInTurn: () => turnCalledNonGoalTool,
     renderGuidedGoalPrompt: initial => renderGuidedGoalInterview(initial),
     buildGoalContinuationPrompt: () => session.goalRuntime.buildContinuationPrompt(),
-    computeContinuationActivity: () => goalContinuationActivity(session.messages),
+    computeContinuationActivity: () => {
+      const start = Math.min(turnMessageStart, session.messages.length);
+      return goalContinuationActivity(session.messages.slice(start));
+    },
     getPauseState: (): PauseModeSnapshot => ({
       paused: agentPauseGate.paused,
       ...(agentPauseGate.paused && agentPauseGate.pausedAt ? { pausedAt: agentPauseGate.pausedAt } : {}),
@@ -244,8 +284,12 @@ export function attachAdapterWorkflowHost(options: {
       return { fired, snapshot: toProtocolSchedule(session.scheduledPrompts.prompts) };
     },
     exitOtherActiveMode,
-    dispatchManagedPrompt: async message => {
-      await dispatchTurn(message, session.isStreaming ? "followUp" : undefined);
+    dispatchManagedPrompt: async (message, opts) => {
+      await dispatchTurn(message, {
+        ...(session.isStreaming ? { streamingBehavior: "followUp" as const } : {}),
+        ...(opts?.synthetic ? { synthetic: true } : {}),
+        ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+      });
     },
     readPreciseSnapshot: (): PreciseModeSnapshot => ({ enabled: session.getPreciseModeState()?.enabled === true }),
     readGoalSnapshot: (turns, guided): GoalModeSnapshot => {
@@ -270,7 +314,12 @@ export function attachAdapterWorkflowHost(options: {
   return {
     orchestrator,
     observeRawEvent(raw) {
-      if (raw.type === "goal_updated") {
+      if (raw.type === "agent_start") {
+        turnMessageStart = session.messages.length;
+        turnCalledNonGoalTool = false;
+      } else if (raw.type === "tool_execution_start" && raw.toolName !== "goal") {
+        turnCalledNonGoalTool = true;
+      } else if (raw.type === "goal_updated") {
         void orchestrator.onKernelGoalUpdated(toKernelGoal(raw.state)).catch(() => {});
       }
     },

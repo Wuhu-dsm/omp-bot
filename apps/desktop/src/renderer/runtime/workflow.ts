@@ -2,9 +2,11 @@
 import type { EventBody, SessionStateSnapshot } from '@omp-bot/protocol';
 import type { StoreApi } from 'zustand';
 import type { ColdTranscriptEntry, Desktop } from '../../shared/desktop';
+import type { ComposerAsset } from '../../shared/input';
 import { message } from '../components/ui';
 import type { Chat, Draft, Project, Workbench } from '../model';
 import { currentModel } from '../model-options';
+import { assetTickets } from './input';
 
 /** 从冷读历史条目提取 M3-S2/S4 状态补丁（不覆盖已有的实时态）。 */
 export function extractColdWorkflowPatch(entries: readonly ColdTranscriptEntry[], current: Chat): Partial<Chat> {
@@ -164,14 +166,19 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     }
   }
 
-  async function goalGuided(initialPrompt?: string): Promise<void> {
+  async function goalGuided(initialPrompt?: string, files?: ComposerAsset[]): Promise<void> {
     if (get().worktreeBusy) return;
     try {
       const chat = await ensureReadyChat(initialPrompt || '引导目标会话');
       if (!chat) return;
+      const assets = assetTickets(files);
       const label = initialPrompt?.trim() ? `/guided-goal ${initialPrompt.trim()}` : '/guided-goal';
       await runExternal(chat.id, label, async () => {
-        const snap = await client.host.goalAction(chat.id, { op: 'guided', initialPrompt: initialPrompt?.trim() || undefined });
+        const snap = await client.host.goalAction(chat.id, {
+          op: 'guided',
+          initialPrompt: initialPrompt?.trim() || undefined,
+          ...(assets && { assets }),
+        });
         change(chat.id, { goal: snap });
         return { dispatched: true };
       });
@@ -211,6 +218,34 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     } catch (error) {
       message.warning(error instanceof Error ? error.message : '无法放弃目标');
     }
+  }
+
+  async function goalBudget(tokenBudget: number | null): Promise<void> {
+    const chat = activeChat();
+    if (!chat) return;
+    const status = chat.goal?.status;
+    if (!status || status === 'inactive' || status === 'guided' || status === 'complete' || status === 'dropped') {
+      message.warning('当前没有可调整预算的目标');
+      return;
+    }
+    try {
+      const snap = await client.host.goalAction(chat.id, { op: 'budget', tokenBudget });
+      change(chat.id, { goal: snap });
+      message.success(tokenBudget ? `已更新目标词元预算为 ${tokenBudget.toLocaleString('zh-CN')}` : '已清除目标词元预算上限');
+    } catch (error) {
+      message.warning(error instanceof Error ? error.message : '无法调整目标预算');
+    }
+  }
+
+  function goalShow(): void {
+    const chat = activeChat();
+    const hasGoal = Boolean(chat?.goal && (chat.goal.history?.length || chat.goal.status !== 'inactive'));
+    if (!chat || !hasGoal) {
+      message.info('当前会话尚未设置目标');
+      return;
+    }
+    set({ overviewOpen: true });
+    change(chat.id, { goalDetailSeq: (chat.goalDetailSeq ?? 0) + 1 });
   }
 
   async function pauseToggle(paused?: boolean): Promise<void> {
@@ -268,5 +303,8 @@ export function bindWorkflowActions({ client, get, set, change, remember, start,
     }
   }
 
-  return { preciseToggle, goalCreate, goalGuided, goalPause, goalResume, goalDrop, pauseToggle, scheduleAdd, scheduleCancel, scheduleRunNow };
+  return {
+    preciseToggle, goalCreate, goalGuided, goalPause, goalResume, goalDrop, goalBudget, goalShow,
+    pauseToggle, scheduleAdd, scheduleCancel, scheduleRunNow,
+  };
 }

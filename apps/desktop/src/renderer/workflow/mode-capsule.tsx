@@ -1,7 +1,7 @@
 /** 底栏唯一互斥模式胶囊：统一承载 Plan / Goal（含状态·轮次·词元）/ Guided Goal / Precise 与点击详情浮层。 */
 import { Compass, Crosshair, FileText, Lightbulb, LogOut, Target, X } from 'lucide-react';
 import { useState } from 'react';
-import type { Chat } from '../model';
+import type { Chat, ModelSummary } from '../model';
 import { Popover } from '../components/ui';
 import { cn } from '../lib/cn';
 import { useWorkbench } from '../store';
@@ -34,6 +34,7 @@ import {
   WF_POP_PILL_CLASS,
 } from './styles';
 import { useRightDrawerStore } from '../right-drawer/store';
+import { GoalBudgetEditor } from './goal-budget-editor';
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -44,12 +45,14 @@ function formatCompactTokens(tokens: number): string {
 interface ModeCapsuleProps {
   /** 当前前台会话模式摘要（欢迎页为空）。 */ chat?: Pick<Chat, 'plan' | 'goal' | 'precise'> | null;
   /** 输入器浮层互斥状态。 */ menus: Menus;
+  /** 若用户在计划模式内手动临时改选了模型，用于浮层副标回显。 */ tempModel?: ModelSummary;
 }
 
 /** 底栏权限选择器右侧的单一互斥模式胶囊槽位。 */
-export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
+export function ModeCapsule({ chat, menus, tempModel }: ModeCapsuleProps) {
   const [open, setOpen] = useState(false);
   const [dropConfirm, setDropConfirm] = useState(false);
+  const [budgetEditing, setBudgetEditing] = useState(false);
 
   const plan = chat?.plan;
   const planActive = Boolean(plan && plan.status !== 'inactive');
@@ -69,7 +72,7 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
         {(close) => <>
           <div className={cpPlanPopHeadClass}>
             <strong className={cpPlanPopTitleClass}>计划模式 · 只读规划</strong>
-            <small className={cpPlanPopSubClass}>{plan?.planModelActive && plan.planModel ? `临时模型 @plan · ${plan.planModel.modelName || plan.planModel.modelId}` : (plan?.planFilePath || '只读调研并起草计划')}</small>
+            <small className={cpPlanPopSubClass}>{tempModel ? `临时模型 · ${tempModel.name}` : plan?.planModelActive && plan.planModel ? `临时模型 @plan · ${plan.planModel.modelName || plan.planModel.modelId}` : (plan?.planFilePath || '只读调研并起草计划')}</small>
           </div>
           <Choice value="open" label={planReviewing ? '打开计划审阅' : '查看计划草案'} icon={FileText}
             subtitle={plan?.planFilePath || '在右侧面板查看'} onChoose={() => {
@@ -144,7 +147,7 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
 
   return <>
     <span className={cpPlanSepClass} aria-hidden="true" />
-    <Popover.Root open={open && (goalActive || preciseActive)} onOpenChange={next => { setOpen(next); if (!next) setDropConfirm(false); }}>
+    <Popover.Root open={open && (goalActive || preciseActive)} onOpenChange={next => { setOpen(next); if (!next) { setDropConfirm(false); setBudgetEditing(false); } }}>
       {goalActive ? (
         <div className={WF_MODE_CAPSULE_CLASS} data-mode-kind={modeKind}>
           <Popover.Trigger asChild>
@@ -188,6 +191,13 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
               </div>
             </div>
             {budgetPct !== undefined && <div className={WF_POP_BAR_CLASS}><div className={WF_POP_BAR_FILL_CLASS} style={{ width: `${budgetPct}%` }} /></div>}
+            {budgetEditing && (
+              <GoalBudgetEditor
+                currentBudget={goal.tokenBudget}
+                onSave={value => useWorkbench.getState().goalBudget(value)}
+                onCancel={() => setBudgetEditing(false)}
+              />
+            )}
             <div className={WF_POP_ACTIONS_CLASS}>
               <button type="button" className={WF_POP_BTN_CLASS} data-goal-open-drawer="" onClick={openGoalTab}>查看全貌</button>
               <button type="button" className={WF_POP_BTN_CLASS} data-goal-toggle-pause=""
@@ -196,12 +206,16 @@ export function ModeCapsule({ chat, menus }: ModeCapsuleProps) {
                   void (goal.status === 'active' ? wb.goalPause() : wb.goalResume());
                   setOpen(false);
                 }}>{goal.status === 'active' ? '暂停目标' : '继续目标'}</button>
+              <button type="button" className={WF_POP_BTN_CLASS} data-goal-edit-budget=""
+                onClick={() => { setDropConfirm(false); setBudgetEditing(prev => !prev); }}>
+                调整预算
+              </button>
               {dropConfirm ? (
                 <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-confirm-drop=""
                   onClick={() => { void useWorkbench.getState().goalDrop(); setOpen(false); setDropConfirm(false); }}>确认放弃</button>
               ) : (
                 <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-ask-drop=""
-                  onClick={() => setDropConfirm(true)}>放弃目标</button>
+                  onClick={() => { setBudgetEditing(false); setDropConfirm(true); }}>放弃目标</button>
               )}
             </div>
           </>}

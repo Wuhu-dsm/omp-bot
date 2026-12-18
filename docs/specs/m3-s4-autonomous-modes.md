@@ -38,7 +38,7 @@ M3-S4 在 M3-S2（Plan Mode 与 `WorkflowModeGuard`）和 M3-S3（交互终端�
 |---|---|---|
 | 模式互斥状态机（`plan` / `precise` / `goal` / `vibe`） | `packages/worker/src/orchestrator/mode-guard.ts` + `workflow-modes.ts` | `WorkflowModeGuard` 提升至 `OmpSdkAdapter` 层由 Plan、Precise、Goal 共享；`orchestrator/` 零 `@oh-my-pi/*` 导入；任一时刻至多激活一种互斥模式，切换新模式时先有序退出旧模式并恢复工具与临时模型 |
 | `goal` 工具准入与审批绑定 | `packages/worker/src/adapter/{session-tools,tool-policy,workflow-port}.ts` | `allowedSpecialTools: ["propose", "goal"]`；`validateToolCatalog` 白名单放行 `<builtin:goal>`；仅在 `goal` / `guided` 激活期间将 `"goal"` 加入活跃工具集，退出/完成/放弃时仅撤回 `"goal"` 并重建 `ApprovalScope` |
-| Goal 自动续跑与防空转 | `packages/worker/src/orchestrator/workflow-modes.ts` | 每轮 `agent_end` 后校验 `goalContinuationActivity` 摘要（无进展则抑制自动续跑，等待用户介入）；宿主主动 `abort()` 置位 `hostStopped` 立即止续跑；续跑统一经 `OmpSdkAdapter.prompt()` 派发以完整保留录制与审批上下文 |
+| Goal 自动续跑与防空转 | `packages/worker/src/orchestrator/workflow-modes.ts` | 每轮 `agent_end` 后仅针对**本轮增量消息**计算 `goalContinuationActivity` 摘要（连续两轮无进展或空活动则抑制自动续跑，等待用户介入）；宿主主动 `abort()` 置位 `hostStopped` 立即止续跑；创建/恢复目标时调用 `session.sendGoalModeContext()` 注入官方目标上下文；引导访谈与自动续跑提示词以 `synthetic: true` 经 `OmpSdkAdapter.prompt()` 派发（SDK 写为 `role: "developer"`，冷重开不泄漏原始英文指令）；访谈期间若模型调用非 `goal` 工具则自动退出 `guided` 访谈态并解除阻睡；会话重开恢复历史活跃目标时调用 `goalRuntime.onThreadResumed()` 按官方默认策略自动暂停（`paused`）并重置墙钟计数 |
 | Pause 全局冻结闸门 | `packages/worker/src/adapter/workflow-port.ts` + `agentPauseGate` | 单 Worker = 单活跃会话，天然精确隔离至当前会话及子代理；暂停态向 `SleepBusyReason` 汇报 `"agent_paused"` 禁止空闲休眠；`dispose()` 兜底调用 `resume()` 防止进程退出挂起 |
 | Schedule 持久化与跨休眠唤醒 | `session.scheduledPrompts`（持久化）+ `Worker ScheduleHost`（热态计时与统一派发）+ `packages/host-core/src/pool-schedule.ts`（跨休眠闹钟） | 不调用 SDK `scheduledPrompts.start()`，杜绝绕过 `OmpSdkAdapter.prompt()`；待触发定时项**不阻塞空闲休眠**，休眠后由 `host-core` 托管最早触发闹钟，到期自动唤醒 Worker 并在初始化后经 `OmpSdkAdapter.prompt()` 派发；会话处于全局暂停态时暂缓派发直至恢复 |
 | 历史冷读（0 Worker） | `packages/host-core/src/cold-transcript.ts` | 冷读 `mode_change`（`precise`、`goal`、`goal_paused`）及活跃路径目标轮次计数，冷读全文件最新 `scheduled_prompts` 快照；未激活会话零 Worker 启动 |
@@ -51,7 +51,7 @@ M3-S4 在 M3-S2（Plan Mode 与 `WorkflowModeGuard`）和 M3-S3（交互终端�
 - **休眠阻断原因**：`SleepBusyReason` 新增 `"goal_active" | "agent_paused"`。
 - **非串行直通命令**（`packages/worker/src/bridge/dispatcher.ts` 绕过 `serialQueue`，确保流式与暂停期间可用）：
   - `session.precise_toggle`：`{ enabled?: boolean } -> PreciseModeSnapshot`
-  - `session.goal_action`：`{ op: "get" | "create" | "guided" | "resume" | "pause" | "drop" | "budget"; objective?: string; tokenBudget?: number; initialPrompt?: string } -> GoalModeSnapshot`
+  - `session.goal_action`：`{ op: "get" | "create" | "guided" | "resume" | "pause" | "drop" | "budget"; objective?: string; tokenBudget?: number | null; initialPrompt?: string; attachments?: PromptAttachment[] } -> GoalModeSnapshot`（其中 `attachments` 仅限主进程经凭据核定后下发，前端通过 `assets` 传参）
   - `session.pause_set`：`{ paused: boolean } -> PauseModeSnapshot`
   - `session.schedule_list`：`{} -> ScheduleSnapshot`
   - `session.schedule_add`：`{ when: string; text: string } -> { item: ScheduledPromptItem; snapshot: ScheduleSnapshot }`
@@ -65,7 +65,9 @@ M3-S4 在 M3-S2（Plan Mode 与 `WorkflowModeGuard`）和 M3-S3（交互终端�
 
 1. **零额外卡片与零输入器上方横条**：对话流不插入目标进度、暂停说明或定时回执自定义卡片；输入器上方不叠加目标或暂停横条，保持纯粹对话视口与零 CLS。
 2. **底栏唯一互斥模式胶囊**：在权限选择器右侧提供单一互斥模式胶囊槽位：
-   - Goal 起草/运行/暂停态（对标 Codex UI）：目标图标、状态标签（`目标` / `目标中 · N轮 · XXk` / `目标暂停 · N轮 · XXk` / `引导目标 · 访谈中`）与紧凑圆形退出 `×` 按钮一体化收束在同一颗固定高度紧凑胶囊内（严禁使用 `flex-1` 拉宽关闭按钮）；运行态点击主体区域弹出详情浮层展示目标摘要、轮次/词元/预算进度条、暂停/继续、放弃目标及「在右侧查看全貌」入口；
+   - Goal 起草/运行/暂停/达预算态（对标 Codex UI）：目标图标、状态标签（`目标` / `目标中 · N轮 · XXk` / `目标暂停 · N轮 · XXk` / `目标达预算 · N轮 · XXk` / `引导目标 · 访谈中`）与紧凑圆形退出 `×` 按钮一体化收束在同一颗固定高度紧凑胶囊内（严禁使用 `flex-1` 拉宽关闭按钮）；运行态点击主体区域弹出详情浮层展示目标全文、已执行轮次、词元消耗/预算进度条，以及 `查看全貌`（在右侧抽屉打开目标 Tab）、`暂停目标 / 继续目标`、`调整预算`（点击就地展开数字输入 + `50k / 100k / 200k / 不限` 快捷档位 + 确定/取消，零额外弹窗；`budget-limited` 调高预算后自动恢复运行）、`放弃目标`（内联二次确认）；
+   - `/goal` 子命令完整路由：支持 `/goal`（撰写态）、`/goal pause`、`/goal resume`、`/goal drop|cancel|stop|exit`、`/goal budget <数值|50k|off|不限>`、`/goal show`（在右侧抽屉打开当前目标全貌标签）、`/goal set <目标>`、`/goal <目标>`；`/guided-goal` 支持多行正文并允许携带当前草稿图片/文件附件进入访谈首轮；
+   - `goal` 工具对话流行：严守零大卡片与零 CLS 契约，复用现有轻量 `ToolRow` 折叠行，按 `op` 呈现中文语义标题（`设定目标` / `完成目标` / `暂停目标` / `恢复目标` / `放弃目标` / `查看目标`），展开展示结构化目标摘要、消耗/剩余词元与完成报告；
    - Precise 激活态：复用同一胶囊槽位展示 `精准`，点击弹出说明浮层并支持 `切至目标模式` / `退出精准`；
    - Plan 激活态：复用同一胶囊槽位展示 `计划`（完整保留 M3-S2 打开审阅/退出交互）。
 3. **全局暂停独立按钮 + 会话顶部单行 NoticeBar**：
@@ -77,7 +79,7 @@ M3-S4 在 M3-S2（Plan Mode 与 `WorkflowModeGuard`）和 M3-S3（交互终端�
 5. **右侧概览「目标」分组与全貌详情**：
    - 在 `SessionOverview` 内挂载可折叠「目标」分组（`目标 · N ⌄`，0 项时自动隐藏，不占空间），按最新优先展示当前会话内设置过的全部目标（含运行中、引导中、已暂停、已达预算、已完成、已放弃；冷读历史会话 0 Worker 同样完整还原）；
    - 状态与动效区分：运行中展示旋转轨道环 + 脉冲核心动效（遵循 `prefers-reduced-motion`），引导中展示紫罗兰呼吸动效，暂停/达预算展示静态琥珀色暂停图标，已完成展示勾选圆标，已放弃展示柔和终止圆标；
-   - 点击任意目标行在**统一右侧抽屉**内新增或激活对应「目标全貌」标签页（不再弹出独立居中模态框），完整展示目标全文与验收条件（支持一键复制）、状态、已执行轮次、词元消耗/预算进度条、耗时与更新时间；若点击的是当前活跃或暂停目标，支持直接执行暂停/继续与二次确认放弃，零布局偏移（CLS = 0）。
+   - 点击任意目标行或执行 `/goal show` 在**统一右侧抽屉**内新增或激活对应「目标全貌」标签页（不再弹出独立居中模态框），完整展示目标全文与验收条件（支持一键复制）、状态、已执行轮次、词元消耗/预算进度条、耗时与更新时间；若点击的是当前活跃、暂停或达预算目标，支持直接执行暂停/继续、就地「调整预算」（数字输入 + `50k / 100k / 200k / 不限` 快捷档位）与二次确认放弃，零布局偏移（CLS = 0）。
 6. **右侧概览「定时任务」分组**：
    - 在 `SessionOverview` 内挂载「定时任务」分组（0 项时自动隐藏，不占空间）；
    - 每条定时项展示触发时间、`跨休眠` 徽标、倒计时、提示词两行截断预览及 `立即` / `取消` 操作按钮；执行 `/schedule` 无参命令时自动打开概览并定位至定时任务分组。

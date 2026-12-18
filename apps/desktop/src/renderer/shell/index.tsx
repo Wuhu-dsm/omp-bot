@@ -5,7 +5,7 @@ import { Backdrop, Sculpture } from '../effects';
 import type { Project } from '../model';
 import { isMac } from '../shortcuts';
 import { useWorkbench } from '../store';
-import { registerRightDrawerOpenHook } from '../right-drawer/store';
+import { registerRightDrawerOpenHook, useRightDrawerStore } from '../right-drawer/store';
 import { restoreRowFocus } from './session-row';
 import { Sidebar } from './sidebar';
 import { Statusbar } from './statusbar';
@@ -121,10 +121,18 @@ export function Shell({ children }: { /** 欢迎输入器或当前会话。 */ c
     registerRightDrawerOpenHook(() => {
       if (useWorkbench.getState().overviewOpen) useWorkbench.getState().setOverviewOpen(false);
     });
+    const offChats = useWorkbench.subscribe((state, prev) => {
+      if (state.chats === prev.chats) return;
+      const alive = new Set(state.chats.map(c => c.id));
+      for (const chatId of Object.keys(useRightDrawerStore.getState().sessions)) {
+        if (!alive.has(chatId)) useRightDrawerStore.getState().purgeChat(chatId);
+      }
+    });
     const keydown = (event: KeyboardEvent) => keyboard(event, () => setMenu(undefined));
     document.addEventListener('keydown', keydown);
     return () => {
       registerRightDrawerOpenHook(undefined);
+      offChats();
       document.removeEventListener('keydown', keydown);
     };
   }, []);

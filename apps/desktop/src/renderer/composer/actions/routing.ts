@@ -2,6 +2,7 @@
 import { message } from '../../components/ui';
 import type { Workbench } from '../../model';
 import { currentModel } from '../../model-options';
+import { parseGoalBudgetInput } from '../../workflow/goal-budget-editor';
 import { lookupSlash, type SlashDestination } from './catalog';
 
 interface SlashHandlers {
@@ -15,7 +16,6 @@ export function routeSlashCommand(text: string, attached: boolean, handlers: Sla
   if (!command.startsWith('/')) return false;
   const input = command.slice(1).trimEnd();
   if (!input) handlers.warn('请先选择一条本机命令。');
-  else if (attached) handlers.warn('本机命令不能带附件，请先移除附件或编辑正文。');
   else {
     const exact = lookupSlash(input);
     const split = input.search(/[\s:]/u);
@@ -23,13 +23,15 @@ export function routeSlashCommand(text: string, attached: boolean, handlers: Sla
     const argument = exact || split < 0 ? '' : input.slice(split + 1).trim();
     if (!entry) handlers.warn('未知命令，不会发送给模型。');
     else if (!entry.destination) handlers.warn('桌面版未启用此命令。');
+    else if (attached && entry.name !== 'guided-goal') handlers.warn('本机命令不能带附件，请先移除附件或编辑正文。');
     else if (argument && !(
       entry.name === 'setup' && /^providers$/i.test(argument) ||
       entry.name === 'session' && /^info$/i.test(argument) ||
       entry.name === 'usage' && /^show$/i.test(argument) ||
       entry.name === 'goal' ||
+      entry.name === 'guided-goal' ||
       (entry.name === 'rename' || entry.name === 'wt' || entry.name === 'plan' || entry.name === 'precise' ||
-        entry.name === 'guided-goal' || entry.name === 'schedule') && !/[\r\n]/u.test(argument)
+        entry.name === 'schedule') && !/[\r\n]/u.test(argument)
     )) handlers.warn('此命令不支持这些参数。');
     else if (entry.name === 'rename' && !argument) handlers.warn('请在命令后输入新的会话名称。');
     else if (!handlers.open(entry.destination, argument)) handlers.warn('当前没有可打开的目标。');
@@ -159,17 +161,30 @@ export function routeSlash(text: string, state: Workbench): boolean {
           clear();
           state.cancelGoalCompose();
           const arg = argument.trim();
+          const budgetMatch = /^budget(?:\s+(.*))?$/is.exec(arg);
+          const setMatch = /^set(?:\s+(.*))?$/is.exec(arg);
           if (!arg) state.beginGoalCompose();
           else if (/^pause$/i.test(arg)) void state.goalPause();
           else if (/^resume$/i.test(arg)) void state.goalResume();
           else if (/^(drop|cancel|stop|exit)$/i.test(arg)) void state.goalDrop();
-          else void state.goalCreate(arg);
+          else if (/^show$/i.test(arg)) state.goalShow();
+          else if (budgetMatch) {
+            const parsed = parseGoalBudgetInput(budgetMatch[1] ?? '');
+            if (!parsed.ok) message.warning(parsed.error);
+            else void state.goalBudget(parsed.value);
+          } else if (setMatch) {
+            const rest = (setMatch[1] ?? '').trim();
+            if (rest) void state.goalCreate(rest);
+            else state.beginGoalCompose();
+          } else void state.goalCreate(arg);
           return true;
         }
-        case 'guidedGoal':
-          clear();
-          void state.goalGuided(argument || undefined);
+        case 'guidedGoal': {
+          const files = draft.files.length ? draft.files.slice() : undefined;
+          state.edit({ text: '', files: [], selection: undefined });
+          void state.goalGuided(argument || undefined, files);
           return true;
+        }
         case 'pause':
           if (!chat) return false;
           clear();

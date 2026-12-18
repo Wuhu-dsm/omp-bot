@@ -7,7 +7,7 @@ import type { Desktop, Registration } from '../shared/desktop';
 import { worktreeBridge } from './worktree-bridge';
 import { runWorktree } from './worktree-worker';
 import { createProviders } from './providers';
-import { createCustomProviderActions, handlePlanSave } from './ipc-extras';
+import { createCustomProviderActions, createTabAssetResolver, handlePlanSave } from './ipc-extras';
 import { createLocalTerminals } from './local-terminal';
 import { createInputs } from './inputs';
 import { runAgentSettings } from './agent-settings';
@@ -125,6 +125,7 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
     run: (cwd, request) => runWorktree(win, workerExecutable, agentDir, cwd, request),
   });
   const preparing = new Set<string>();
+  const resolveTabAssets = createTabAssetResolver(host, preparing, unassigned, (scope, assets) => inputs.resolve(scope, assets));
   const maximizeControls = createWindowMaximizeControls(win);
   const directoryActions = createWorkspaceDirectoryActions({
     checkedDirectory, prefs, showItemInFolder: target => shell.showItemInFolder(target),
@@ -271,18 +272,9 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       },
       sendPrompt: async (id, { assets, attachments, ...params }) => {
         if (attachments !== undefined) throw new Error('请使用当前工作区的附件');
-        if (!assets?.length) { await host.sendPrompt(id, params); return; }
-        const tab = host.listTabs().find(item => item.tabId === id);
-        if (!tab || preparing.has(id)) throw new Error('附件所属会话不可用');
-        preparing.add(id);
-        const scope = { tabId: id, cwd: unassigned(tab.cwd) ? '' : tab.cwd, sessionPath: tab.sessionPath ?? undefined };
-        let verified;
-        try { verified = await inputs.resolve(scope, assets); }
-        catch (error) { preparing.delete(id); throw error; }
-        if (!preparing.delete(id)) throw new Error('附件发送已停止');
-        await host.sendPrompt(id, { ...params, attachments: verified });
-        // Worker 已将媒体持久化至会话目录，释放本次发送生成的磁盘临时快照副本。
-        void inputs.releaseSnapshots(assets.map(item => item.id));
+        const verified = await resolveTabAssets(id, assets);
+        await host.sendPrompt(id, verified ? { ...params, attachments: verified } : params);
+        if (assets?.length) void inputs.releaseSnapshots(assets.map(item => item.id));
       },
       abortSession: async id => { preparing.delete(id); await host.abortSession(id); },
       controlSubagent: (id, epoch, command) => host.controlSubagent(id, epoch, command),
@@ -299,7 +291,13 @@ export function bindDesktop(win: BrowserWindow, host: HostControlFacade, agentDi
       planReviewResolve: (id, params) => host.planReviewResolve(id, params),
       planSave: (id, params) => handlePlanSave(win, host, id, params),
       preciseToggle: (id, params) => host.preciseToggle(id, params),
-      goalAction: (id, params) => host.goalAction(id, params),
+      goalAction: async (id, { assets, attachments, ...params }) => {
+        if (attachments !== undefined) throw new Error('请使用当前工作区的附件');
+        const verified = params.op === 'guided' ? await resolveTabAssets(id, assets) : undefined;
+        const result = await host.goalAction(id, verified ? { ...params, attachments: verified } : params);
+        if (verified && assets?.length) void inputs.releaseSnapshots(assets.map(item => item.id));
+        return result;
+      },
       pauseSet: (id, params) => host.pauseSet(id, params),
       scheduleList: id => host.scheduleList(id),
       scheduleAdd: (id, params) => host.scheduleAdd(id, params),

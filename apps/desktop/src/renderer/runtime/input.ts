@@ -18,6 +18,11 @@ function ticket(asset: ComposerAsset): ComposerAsset {
   return { id, name, kind };
 }
 
+/** 将草稿附件列表转为不含二进制预览的轻量凭据数组（供普通发送与引导目标共用）。 */
+export function assetTickets(files?: readonly ComposerAsset[]): ComposerAsset[] | undefined {
+  return files?.length ? files.map(ticket) : undefined;
+}
+
 /** 附件行与命令行共用的可读短名称。 */
 export function assetName(asset: ComposerAsset): string {
   return asset.kind === 'paste' ? '粘贴文本' : asset.name;

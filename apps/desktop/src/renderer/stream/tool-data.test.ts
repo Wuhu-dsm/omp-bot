@@ -54,3 +54,18 @@ test('截断、未核实和快照大小各自只报告有据原因', () => {
   expect(readRangeHint({ limitBytes: 256 * 1024 })).toEqual({ detail: '文件超过 256 KiB，未保存全文，无法定位行号。' });
   expect(readRangeHint(undefined, { source: 'file', result: 'lines' })).toBeUndefined();
 });
+
+test('goal 工具按操作类型展示中文动词与简洁目标摘要', () => {
+  expect(toolInfo(operation({ name: 'goal', status: 'running', args: { op: 'create', objective: '补齐全部单测\n并通过检查' } })))
+    .toMatchObject({ verb: '正在设定', detail: '目标 · 补齐全部单测 并通过检查', hasIntent: false });
+  expect(toolInfo(operation({ name: 'goal', status: 'success', args: { op: 'complete' } })))
+    .toMatchObject({ verb: '已完成', detail: '目标', hasIntent: false });
+  expect(toolInfo(operation({ name: 'goal', status: 'success', args: { op: 'pause' } })))
+    .toMatchObject({ verb: '已暂停', detail: '目标', hasIntent: false });
+  expect(toolInfo(operation({ name: 'goal', status: 'success', args: { op: 'resume' } })))
+    .toMatchObject({ verb: '已恢复', detail: '目标', hasIntent: false });
+  expect(toolInfo(operation({ name: 'goal', status: 'error', args: { op: 'drop' } })))
+    .toMatchObject({ verb: '放弃失败', detail: '目标', hasIntent: false });
+  expect(toolInfo(operation({ name: 'goal', status: 'success', args: { op: 'get' } })))
+    .toMatchObject({ verb: '已查看', detail: '目标状态', hasIntent: false });
+});

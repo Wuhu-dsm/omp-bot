@@ -115,6 +115,18 @@ export class PlanModeOrchestrator {
     }
   }
 
+  /** 用户在计划模式内手动临时切换模型后，同步清除待延迟切换并刷新 planModelActive 快照。 */
+  public onManualModelOverride(target: Pick<PlanModelRef, "provider" | "modelId">): void {
+    if (!this.enabled) return;
+    this.pendingPlanSwitch = undefined;
+    const matchesPlanRole = Boolean(
+      this.planModel && this.planModel.provider === target.provider && this.planModel.modelId === target.modelId,
+    );
+    if (this.planModelActive === matchesPlanRole) return;
+    this.planModelActive = matchesPlanRole;
+    this.emit({ type: "plan_state", plan: this.getSnapshot() });
+  }
+
   /** 收到模型 propose 提案回执后组装审阅快照并推往桌面端。 */
   public async onProposalReady(receipt: PlanProposalReceipt): Promise<PlanReviewState | null> {
     if (!this.enabled) return null;

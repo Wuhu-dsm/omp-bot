@@ -288,4 +288,34 @@ describe("PlanModeOrchestrator 计划模式闭环", () => {
     expect(snap.planFilePath).toBe("local://PLAN.md");
     expect(h.guard.active).toBe("plan");
   });
+
+  test("计划模式内手动切模会清除延迟 @plan 切换并更新 planModelActive，退出时仍还原进入前原模型", async () => {
+    const h = createHarness();
+    h.state.roleTransition = { kind: "apply", model: PLAN_MODEL, deferred: false };
+    await h.orchestrator.enter();
+    expect(h.orchestrator.getSnapshot().planModelActive).toBe(true);
+
+    // 手动切回原模型或第三方模型：planModelActive 置空并推送 plan_state
+    h.orchestrator.onManualModelOverride({ provider: "openai", modelId: "gpt-4.1" });
+    expect(h.orchestrator.getSnapshot().planModelActive).toBeUndefined();
+    expect(h.orchestrator.getSnapshot().previousModel?.modelId).toBe("gpt-4.1");
+
+    // 切回 @plan 模型本身时恢复 planModelActive
+    h.orchestrator.onManualModelOverride({ provider: "anthropic", modelId: "claude-opus-4" });
+    expect(h.orchestrator.getSnapshot().planModelActive).toBe(true);
+
+    // 退出时依然还原进入前原模型
+    await h.orchestrator.exit();
+    expect(h.state.restoredModels).toEqual([DEFAULT_MODEL]);
+
+    // 流式进入后手动切模，flushDeferredModelSwitch 不得覆盖用户选择
+    const h2 = createHarness();
+    h2.state.streaming = true;
+    h2.state.roleTransition = { kind: "apply", model: PLAN_MODEL, deferred: true };
+    await h2.orchestrator.enter();
+    h2.orchestrator.onManualModelOverride({ provider: "openai", modelId: "gpt-4.1" });
+    h2.state.streaming = false;
+    await h2.orchestrator.flushDeferredModelSwitch();
+    expect(h2.state.appliedModels).toEqual([]);
+  });
 });

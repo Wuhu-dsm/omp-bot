@@ -4,6 +4,7 @@ import { Check, CheckCircle2, Copy, PauseCircle, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import type { Chat } from '../model';
 import { useWorkbench } from '../store';
+import { GoalBudgetEditor } from '../workflow/goal-budget-editor';
 import { resolveSessionGoals } from '../workflow/goal-overview';
 import {
   OV_GOAL_GLYPH_CLASS,
@@ -80,6 +81,7 @@ export function GoalDetailPane({ chat, goalId }: {
   /** 要展示的目标标识。 */ goalId: string;
 }) {
   const [dropConfirm, setDropConfirm] = useState(false);
+  const [budgetEditing, setBudgetEditing] = useState(false);
   const [copied, setCopied] = useState(false);
   const items = resolveSessionGoals(chat);
   const selected = items.find(item => item.id === goalId) ?? items[0];
@@ -143,6 +145,14 @@ export function GoalDetailPane({ chat, goalId }: {
       </div>
     )}
 
+    {isCurrentLive && selected.status !== 'guided' && budgetEditing && (
+      <GoalBudgetEditor
+        currentBudget={selected.tokenBudget}
+        onSave={value => useWorkbench.getState().goalBudget(value)}
+        onCancel={() => setBudgetEditing(false)}
+      />
+    )}
+
     {isCurrentLive && (
       <div className="flex items-center gap-2 pt-2 border-t border-hairline">
         {selected.status !== 'guided' && !dropConfirm && (
@@ -153,7 +163,10 @@ export function GoalDetailPane({ chat, goalId }: {
             }}>
               {selected.status === 'active' ? '暂停目标' : '继续目标'}
             </button>
-            <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-detail-ask-drop="" onClick={() => setDropConfirm(true)}>
+            <button type="button" className={WF_POP_BTN_CLASS} data-goal-detail-edit-budget="" onClick={() => setBudgetEditing(prev => !prev)}>
+              调整预算
+            </button>
+            <button type="button" className={WF_POP_BTN_DANGER_CLASS} data-goal-detail-ask-drop="" onClick={() => { setBudgetEditing(false); setDropConfirm(true); }}>
               放弃目标
             </button>
           </>

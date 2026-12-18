@@ -5,10 +5,17 @@ import type { Desktop } from '../../shared/desktop';
 import { message } from '../components/ui';
 import type { Chat, Draft, Project, Workbench } from '../model';
 import { currentModel } from '../model-options';
+import { effectivePlanDraft } from './plan-model';
 
 /** 将 Worker 推送的计划模式实时事件投影为会话状态补丁。 */
 export function applyPlanEvent(chat: Chat, event: EventBody): Partial<Chat> | undefined {
-  if (event.type === 'plan_state' && event.plan) return { plan: event.plan };
+  if (event.type === 'plan_state' && event.plan) {
+    const clearOverride = event.plan.status === 'inactive' && chat.draft.planModel;
+    return {
+      plan: event.plan,
+      ...(clearOverride ? { draft: { ...chat.draft, planModel: undefined } } : {}),
+    };
+  }
   if (event.type === 'plan_review_requested' && event.planReview) {
     const review = event.planReview;
     return {
@@ -49,10 +56,11 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
     return state.chats.find(c => c.id === state.active);
   };
 
-  /** 确保目标会话已登记并完成 initSession，欢迎页开启 /plan 时自动建立会话。 */
-  async function ensureReadyChat(initialTitle?: string): Promise<Chat | undefined> {
+  /** 确保目标会话已登记并完成 initSession，欢迎页开启 /plan 时首帧即带计划态避免二次跳变。 */
+  async function ensureReadyChat(initialTitle?: string): Promise<{ /** 就绪会话。 */ chat: Chat; /** 是否为本次新建且带乐观计划态。 */ optimistic: boolean } | undefined> {
     const state = get();
     let chat = activeChat();
+    let optimistic = false;
     if (!chat) {
       const target: Project = state.project;
       remember(target.cwd);
@@ -63,7 +71,9 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
       chat = {
         ...target, id, title, pinned: false, updated: Date.now(), turns: [],
         draft, requests: [], queue: [], running: false, paused: false,
+        plan: { status: 'planning' },
       };
+      optimistic = true;
       set(s => ({
         chats: [chat!, ...s.chats],
         active: id,
@@ -80,43 +90,50 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
       message.info('正在读取会话，请稍候');
       return undefined;
     }
-    if (!chat.tab) {
-      const tab = await client.host.registerTab({ tabId: chat.id, cwd: chat.cwd, sessionPath: chat.path });
-      change(chat.id, { tab });
-      chat = get().chats.find(c => c.id === chat!.id) ?? chat;
+    try {
+      if (!chat.tab) {
+        const tab = await client.host.registerTab({ tabId: chat.id, cwd: chat.cwd, sessionPath: chat.path });
+        change(chat.id, { tab });
+        chat = get().chats.find(c => c.id === chat!.id) ?? chat;
+      }
+      if (chat.tab?.status !== 'ready' || !chat.tab.sessionPath) {
+        const model = currentModel(get().models, chat.draft.model);
+        const initState = await client.host.initSession(chat.id, {
+          provider: model?.provider,
+          modelId: model?.id,
+          ephemeral: false,
+          fork: chat.fork && { ...chat.fork, title: chat.title },
+        });
+        change(chat.id, {
+          fork: undefined,
+          path: initState.sessionFile ?? chat.path,
+          jobs: chat.jobs ?? initState.jobs,
+          services: chat.services ?? initState.services,
+          ...(initState.plan && { plan: initState.plan }),
+        });
+        chat = get().chats.find(c => c.id === chat!.id) ?? chat;
+      }
+      return { chat, optimistic };
+    } catch (error) {
+      if (optimistic) change(chat.id, { plan: undefined });
+      throw error;
     }
-    if (chat.tab?.status !== 'ready' || !chat.tab.sessionPath) {
-      const model = currentModel(get().models, chat.draft.model);
-      const initState = await client.host.initSession(chat.id, {
-        provider: model?.provider,
-        modelId: model?.id,
-        ephemeral: false,
-        fork: chat.fork && { ...chat.fork, title: chat.title },
-      });
-      change(chat.id, {
-        fork: undefined,
-        path: initState.sessionFile ?? chat.path,
-        jobs: chat.jobs ?? initState.jobs,
-        services: chat.services ?? initState.services,
-        ...(initState.plan && { plan: initState.plan }),
-      });
-      chat = get().chats.find(c => c.id === chat!.id) ?? chat;
-    }
-    return chat;
   }
 
   async function planEnter(task?: string): Promise<void> {
     if (get().worktreeBusy) return;
+    let ready: { chat: Chat; optimistic: boolean } | undefined;
     try {
-      const chat = await ensureReadyChat(task);
-      if (!chat) return;
+      ready = await ensureReadyChat(task);
+      if (!ready) return;
+      const { chat } = ready;
       const snapshot = await client.host.planEnter(chat.id);
       change(chat.id, { plan: snapshot });
       const text = task?.trim();
       if (text) {
         const latest = get().chats.find(c => c.id === chat.id) ?? chat;
-        const model = currentModel(get().models, latest.draft.model);
-        const draft: Draft = { ...latest.draft, model, text, files: [], selection: undefined };
+        const effective = effectivePlanDraft(get().models, latest.draft, snapshot);
+        const draft: Draft = { ...effective, text, files: [], selection: undefined };
         if (latest.running || latest.requests.length) {
           change(chat.id, { queue: [...latest.queue, { ...draft, id: crypto.randomUUID(), mode: get().prefs.mode }] });
         } else {
@@ -124,6 +141,7 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
         }
       }
     } catch (error) {
+      if (ready?.optimistic) change(ready.chat.id, { plan: undefined });
       message.error(`无法进入计划模式：${(error as Error).message.replace(/^\w+: /, '')}`);
     }
   }
@@ -133,7 +151,11 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
     if (!chat || !chat.plan || chat.plan.status === 'inactive') return;
     try {
       const snapshot = await client.host.planExit(chat.id);
-      change(chat.id, { plan: snapshot });
+      const latest = get().chats.find(c => c.id === chat.id) ?? chat;
+      change(chat.id, {
+        plan: snapshot,
+        ...(latest.draft.planModel ? { draft: { ...latest.draft, planModel: undefined } } : {}),
+      });
       message.info('已退出计划模式');
     } catch (error) {
       message.error(`退出计划模式失败：${(error as Error).message.replace(/^\w+: /, '')}`);
@@ -175,7 +197,12 @@ export function bindPlanActions({ client, get, set, change, remember, start, run
     try {
       const result = await runExternal(chat.id, label, (startedAt) =>
         client.host.planReviewResolve(chat.id, { ...params, startedAt }));
-      change(chat.id, { plan: result.plan });
+      const latest = get().chats.find(c => c.id === chat.id) ?? chat;
+      const clearOverride = result.plan.status === 'inactive' && latest.draft.planModel;
+      change(chat.id, {
+        plan: result.plan,
+        ...(clearOverride ? { draft: { ...latest.draft, planModel: undefined } } : {}),
+      });
       if (result.notice) message.warning(result.notice);
       return result;
     } catch (error) {
