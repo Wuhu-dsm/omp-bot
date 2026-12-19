@@ -3,25 +3,40 @@ import json
 from harness import Lab
 
 
+def open_providers(h):
+    """在首次启动的向导中进入提供商选择。"""
+    h.wait(lambda: any(n['p'].get('keys') == ['enter'] for n in h.nodes.values())
+           and h.opens[-1].get('role') == 'omp.app.setup')
+    h.raw(b'\r')
+    h.wait(lambda: any(n['k'] == 'picker' and any(a['id'] == 'skip'
+                       for a in n['p'].get('actions', [])) for n in h.nodes.values()))
+
+
+def skip_setup(h):
+    """空配置下依次跳过提供商、模型和自动更新设置。"""
+    for step in ('body:model', 'body:auto-update'):
+        h.raw(b'\x1b')
+        h.wait(lambda: any(step in i for i in h.nodes))
+    h.raw(b'\x1b')
+    h.wait(lambda: h.editor() and h.sf == h.opens[0]['id'] and 'No default model' in str(h.nodes))
+
+
+def cancel_login(h):
+    """在当前会话打开登录选择器并取消。"""
+    h.send('/login')
+    h.wait(lambda: any(n['k'] == 'picker' for n in h.nodes.values()))
+    h.raw(b'\x1b')
+    h.wait(lambda: not any(n['k'] == 'picker' for n in h.nodes.values()) and h.editor())
+
+
 def first_run():
     """空目录跳过供应商和模型。禁止在测试中启动浏览器登录。"""
     with Lab() as lab:
         (lab.agent / 'models.yml').unlink()
         with lab.start(setup=True) as h:
-            h.wait(lambda: any(n['p'].get('keys') == ['enter'] for n in h.nodes.values())
-                   and h.opens[-1].get('role') == 'omp.app.setup')
-            h.raw(b'\r')
-            h.wait(lambda: any(n['k'] == 'picker' and any(a['id'] == 'skip'
-                               for a in n['p'].get('actions', [])) for n in h.nodes.values()))
-            for step in ('body:model', 'body:auto-update'):
-                h.raw(b'\x1b')
-                h.wait(lambda: any(step in i for i in h.nodes))
-            h.raw(b'\x1b')
-            h.wait(lambda: h.editor() and h.sf == h.opens[0]['id'] and 'No default model' in str(h.nodes))
-            h.send('/login')
-            h.wait(lambda: any(n['k'] == 'picker' for n in h.nodes.values()))
-            h.raw(b'\x1b')
-            h.wait(lambda: not any(n['k'] == 'picker' for n in h.nodes.values()) and h.editor())
+            open_providers(h)
+            skip_setup(h)
+            cancel_login(h)
         assert not lab.requests and h.proc.returncode == 0
     print('首启通过，空配置进入向导，跳过登录，再次打开登录并取消，无模型请求')
 

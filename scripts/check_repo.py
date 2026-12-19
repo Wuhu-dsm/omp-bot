@@ -1,0 +1,152 @@
+"""在仓库根目录核对本地文档、命令和原生依赖。不导入或执行受检脚本。"""
+import ast
+from functools import cache
+import json
+from pathlib import Path
+import posixpath
+import re
+import subprocess
+import sys
+import tomllib
+from urllib.parse import unquote, urlsplit
+
+MATRIX = 'docs/2.0/native-selection/testing.md'
+PROVE = 'experiments/native-selection/prove.py'
+WEB = {'wry', 'webview2-com', 'webview2-sys', 'webkit2gtk', 'tauri-runtime-wry', 'cef'}
+
+
+@cache
+def read(path):
+    return Path(path).read_text(encoding='utf-8-sig')
+
+
+@cache
+def headings(path):
+    titles = re.findall(r'^#{1,6}[ \t]+(.+)$', read(path), re.M)
+    return {re.sub(r'[^\w -]', '', title.lower()).strip().replace(' ', '-') for title in titles}
+
+
+def check_link(doc, url, files, dirs):
+    target = urlsplit(url)
+    if target.scheme or target.netloc:
+        return
+    path = unquote(target.path)
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(doc), path)) if path else doc
+    if path not in files and path not in dirs:
+        yield f'本地目标不存在或大小写不符 {url}'
+        return
+    anchor = unquote(target.fragment)
+    if not anchor or path in dirs:
+        return
+    if path.endswith('.md'):
+        if anchor not in headings(path):
+            yield f'找不到标题 {url}'
+    elif lines := re.fullmatch(r'L(\d+)(?:-L(\d+))?', anchor):
+        if not 1 <= int(lines[1]) <= int(lines[2] or lines[1]) <= len(read(path).splitlines()):
+            yield f'行号越界 {url}'
+
+
+@cache
+def arguments(script):
+    """仅解析本仓库使用的固定开关和位置参数。"""
+    flags, positions = set(), []
+    for call in ast.walk(ast.parse(read(script), filename=script)):
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                and call.func.attr == 'add_argument'):
+            continue
+        for arg in call.args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                if arg.value.startswith('-'):
+                    flags.add(arg.value)
+                elif not any(k.arg == 'nargs' for k in call.keywords):
+                    positions.append(arg.value)
+    return flags, positions
+
+
+def commands(line):
+    # 只读行内代码和独占一行的命令，不把散落在说明里的开关拼成一次调用。
+    for text in re.findall(r'`([^`\n]+)`', line) or [line.strip()]:
+        if match := re.fullmatch(r'(?:py -3(?: -X utf8)?|python3?) ([\w./-]+\.py)( .*)?', text):
+            yield 'py', match[1], (match[2] or '').split()
+        elif match := re.match(r'bun run ([\w:-]+)', text):
+            yield 'task', match[1], []
+        elif match := re.match(r'bun (?:test )?([\w.-]+/[\w./-]+)', text):
+            yield 'bun', match[1], []
+
+
+def check_docs(docs, files, dirs):
+    tasks = json.loads(read('package.json')).get('scripts', {}) if 'package.json' in files else {}
+    protected = False
+    for doc in docs:
+        for number, line in enumerate(read(doc).splitlines(), 1):
+            at = f'{doc}:{number}'
+            if doc == 'AGENTS.md':
+                for path in re.findall(r'`((?:apps|packages|docs|scripts|experiments|prototypes)/[\w./-]+)`', line):
+                    if path not in files and path.rstrip('/') not in dirs:
+                        yield f'{at} 根指令引用了不存在的路径 {path}'
+            for url in re.findall(r'\]\(([^)\s]+)\)', line):
+                for error in check_link(doc, url, files, dirs):
+                    yield f'{at} {error}'
+            for kind, name, args in commands(line):
+                if kind == 'task':
+                    if name not in tasks:
+                        yield f'{at} 根 package.json 未声明 bun run {name}'
+                elif name not in files and not (kind == 'bun' and name in dirs):
+                    yield f'{at} 命令入口不存在 {name}'
+                elif kind == 'py':
+                    flags, positions = arguments(name)
+                    for flag in (a.partition('=')[0] for a in args if a.startswith('-')):
+                        if flag not in flags:
+                            yield f'{at} {name} 未声明开关 {flag}'
+                    if sum(not arg.startswith('-') for arg in args) != len(positions):
+                        yield f'{at} {name} 位置参数应为 {positions}'
+                    if doc == MATRIX and name == PROVE and {'--switch-control', '--ownership'} <= set(args):
+                        protected = True
+    if (MATRIX in docs or PROVE in files) and not protected:
+        yield f'{MATRIX} 输入验收须包含 {PROVE} --switch-control --ownership'
+
+
+def check_native(files):
+    for path in sorted(files):
+        if path.startswith('apps/desktop/src/renderer/'):
+            yield f'{path} 原生桌面禁用旧 renderer，请按 Rust + Rune 接入'
+        if path.endswith('/package.json') or path == 'package.json':
+            package = json.loads(read(path))
+            for key in ('dependencies', 'devDependencies', 'optionalDependencies'):
+                if 'electron' in package.get(key, {}):
+                    yield f'{path} 原生桌面禁止引入 electron'
+        if path.endswith('/Cargo.toml') or path == 'Cargo.toml':
+            manifest = tomllib.loads(read(path))
+            tables = [manifest, manifest.get('workspace', {}), *manifest.get('target', {}).values()]
+            for table in tables:
+                for name, dep in table.get('dependencies', {}).items():
+                    crate = dep.get('package', name) if isinstance(dep, dict) else name
+                    if crate in WEB:
+                        yield f'{path} 原生桌面禁用 {crate}，请按 Rust + Rune 接入'
+
+
+def main():
+    paths = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+    files = {p for p in paths.decode().split('\0') if p and Path(p).is_file() and not Path(p).is_symlink()}
+    dirs = {parent.as_posix() for p in files for parent in Path(p).parents}
+    docs = sorted(p for p in files if p in ('AGENTS.md', 'README.md') or
+                  (p.startswith('docs/') and p.endswith('.md')))
+    if 'AGENTS.md' not in docs:
+        sys.exit('请在含 AGENTS.md 的仓库根目录运行')
+    errors = list(check_docs(docs, files, dirs))
+    native = 'docs/2.0' in dirs or 'scripts/m0/run.py' in files or PROVE in files
+    if native:
+        errors.extend(check_native(files))
+    if 'scripts/m0/run.py' in files:
+        from check_coverage import load
+        try:
+            load()
+        except (OSError, ValueError, IndexError) as error:
+            errors.append(f'里程碑清单有误 {error}')
+    if errors:
+        sys.exit('\n'.join(errors))
+    print(f'静态检查通过，{len(docs)} 份文档，原生边界{"已检查" if native else "不适用"}。未运行产品验收。')
+
+
+if __name__ == '__main__':
+    main()

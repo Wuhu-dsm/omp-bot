@@ -1,0 +1,105 @@
+"""在隔离的临时仓库复验本地入口和原生边界，不执行文档里的脚本。"""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+CHECK = Path(__file__).with_name('check_repo.py').resolve()
+MATRIX = 'docs/2.0/native-selection/testing.md'
+PROVE = 'experiments/native-selection/prove.py'
+
+
+class RepoCheck(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        self.write('AGENTS.md', '[验收](docs/guide.md#复验步骤)')
+        self.write('docs/guide.md', '## 复验步骤\n[本节](#复验步骤)')
+
+    def write(self, name, text):
+        file = self.root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding='utf-8')
+
+    def verify(self, *errors):
+        proc = subprocess.run([sys.executable, '-X', 'utf8', CHECK], cwd=self.root,
+                              capture_output=True, encoding='utf-8')
+        output = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, int(bool(errors)), output)
+        for error in errors:
+            self.assertIn(error, output)
+
+    def test_removed_style_entry_and_skill(self):
+        style = 'apps/desktop/src/renderer/styles/tailwind.css'
+        skill = '.agents/skills/omp-sdk-upgrade/SKILL.md'
+        self.write('AGENTS.md', f'全局仅允许保留唯一入口 `{style}`')
+        self.write('docs/guide.md', f'[升级](../{skill})')
+        self.verify('AGENTS.md:1', style, skill)
+        self.write(style, '')
+        self.write(skill, '')
+        self.verify()
+
+    def test_old_instructions_survive_removal_of_desktop(self):
+        self.write('AGENTS.md', '[旧原型](docs/specs/m2-s1-desktop-workbench.md)\n'
+                   '`bun run arch:guard`\n`bun prototypes/m2-s1-prototype/preview.mjs`')
+        self.verify('AGENTS.md:1', 'm2-s1-desktop-workbench.md', 'arch:guard', 'preview.mjs')
+        self.write('docs/specs/m2-s1-desktop-workbench.md', '# 旧项目')
+        self.write('package.json', '{"scripts":{"arch:guard":"bun scripts/arch-guard.ts"}}')
+        self.write('prototypes/m2-s1-prototype/preview.mjs', '')
+        self.verify()
+
+    def test_links(self):
+        self.write('README.md', '[中文](docs/guide.md?test#%E5%A4%8D%E9%AA%8C%E6%AD%A5%E9%AA%A4)\n'
+                   '[外链](https://example.org/unknown) [源码](x.py#L1) [目录](docs/)')
+        self.write('x.py', 'pass')
+        self.verify()
+        self.write('docs/guide.md', '## 改名')
+        self.write('README.md', '[越界](x.py#L2) [越界](../secret) [大小写](docs/Guide.md)')
+        self.verify('AGENTS.md:1', '复验步骤', 'x.py#L2', '../secret', 'Guide.md')
+
+    def test_commands_are_not_executed(self):
+        self.write('run.py', "raise RuntimeError()\np.add_argument('--control', action='store_true')\n"
+                   "p.add_argument('replay')")
+        self.write('README.md', '```sh\npython3 run.py --control data\n```')
+        self.verify()
+        self.write('README.md', '`py -3 -X utf8 run.py --contrlo`\n`python3 lost.py`')
+        self.verify('README.md:1', '--contrlo', 'replay', 'lost.py')
+
+    def native(self):
+        self.write(PROVE, "p.add_argument('--ownership', action='store_true')\n"
+                   "p.add_argument('--switch-control', action='store_true')")
+        self.write(MATRIX, f'`py -3 -X utf8 {PROVE} --switch-control --ownership`')
+
+    def test_flag_with_attached_value(self):
+        self.write('check.py', "p.add_argument('--release')")
+        self.write('README.md', '`python3 check.py --release=M1`')
+        self.verify()
+        self.write('README.md', '`python3 check.py --relase=M1`')
+        self.verify('--relase')
+
+    def test_control_alone_is_not_protection(self):
+        self.native()
+        self.verify()
+        self.write(MATRIX, f'`py -3 -X utf8 {PROVE} --switch-control`。另见 `--ownership`。')
+        self.verify('--ownership')
+        (self.root / MATRIX).unlink()
+        self.verify(MATRIX)
+
+    def test_native_boundary(self):
+        self.native()
+        self.write('scripts/m0/package.json', '{"dependencies":{"@oh-my-pi/pi-coding-agent":"19.8.4"}}')
+        self.write('app/Cargo.toml', '[dependencies]\nrune="1"\nweb-sys="0.3"')
+        self.write('.gitignore', 'node_modules/\n')
+        self.write('node_modules/demo/package.json', '{"dependencies":{"electron":"*"}}')
+        self.verify()
+        self.write('apps/desktop/src/renderer/index.tsx', '')
+        self.write('apps/desktop/package.json', '{"devDependencies":{"electron":"45.7.0"}}')
+        self.write('app/Cargo.toml', '[target.\'cfg(windows)\'.dependencies]\nui={package="wry",version="1"}')
+        self.verify('renderer', 'electron', 'wry')
+
+
+if __name__ == '__main__':
+    unittest.main()

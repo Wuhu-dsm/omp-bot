@@ -1,5 +1,7 @@
 # OMP 19.8.2 的斜杠命令逐项对照
 
+> 本册保留 19.8.2 的参数和路由调查。当前 19.8.4 按[逐项清单](capabilities.md)的 95 个主名验收。旧版 `/wrapped` 已移除，在 M8.7 单列处理。
+
 **96 个内置主名中，51 个能通过 RPC 的 `prompt` 进入内置文本处理器。这个数字既低估可做的操作，也高估完整的交互。** 例如 `/branch` 没有文本处理器，RPC 有 `branch`。反过来，`/advisor configure` 出现在目录里，却只返回“需要 TUI”的提示。把这些字符串原样发给模型还可能把指令、附件或凭据当成普通用户消息。
 
 证据来自 OMP v19.8.2 未修改的发行源码。下文路径相对 [packages/coding-agent/src](https://github.com/can1357/oh-my-pi/tree/v19.8.2/packages/coding-agent/src)。查 [统一注册表](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/slash-commands/builtin-registry.ts#L52-L71) 的八个数组、[命令目录](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/slash-commands/available-commands.ts)、[文本派发](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/slash-commands/acp-builtins.ts) 和 [RPC 实际调用链](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/rpc-mode.ts#L2249-L2379)。表内数字指向对应 `slash-commands/builtin-*.ts` 主名行，工厂生成的两条用调用行。本文引用的运行验证仅覆盖命令目录，以下逐项行为是源码裁决，未逐个执行有外部影响的动作。

@@ -72,7 +72,7 @@
 | `omp stats`、`/stats`、`/trace`，`cli/stats-cli.ts`、`slash-commands/helpers/stats-dashboard.ts` | 可直接复用文本处理器启动或复用统计服务、打开仪表盘或取得会话追踪地址。`get_session_stats` 只返回单会话统计。嵌入时需由 OMP 返回实际地址并抑制重复外开，沿用既有数据同步、汇总与评估。CLI 的 JSON/summary 分支不打开面板 | 原版通过 Tern 或浏览器展示。桌面只需提供受限的页面容器或系统浏览器、前后台与关闭。验收端口已用、复用已有服务、无会话文件、关闭自有页面不杀掉别人的服务。评估类操作保持用户主动触发 |
 | `omp wrapped [year]`、`/wrapped`、季节性邀请，`cli/wrapped-cli.ts`、`modes/interactive-mode.ts`、`wrapped/{offer,play,share}.ts` | 无。复用同步、年度计算、资格、邀请标记、卡片顺序和隐私裁剪后的 GIF 导出，CLI 双 TTY。不得从当前会话统计外推全年 | 卡片动画、上一张/下一张、暂停、静音、收藏和保存提示。验收样本不足、跨年、同季不重复提示、末卡停止、含个人原文的卡片不能导出、并发保存以最后选择为准 |
 
-统计页另在 [packages/stats/src/client/app/nav.ts](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/stats/src/client/app/nav.ts) 注册了 12 个页面，覆盖概览、模型、供应商、成本、请求、错误、追踪、工具、挫折度、项目、增益和 Spotlight。直接复用该 Web 应用即可保留原功能。若要求全部中文，需另验收上游页面本地化，打开原页面本身不保证中文。
+统计页另在 [packages/stats/src/client/app/nav.ts](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/stats/src/client/app/nav.ts) 注册了 12 个页面，覆盖概览、模型、供应商、成本、请求、错误、追踪、工具、挫折度、项目、增益和 Spotlight。该版本的页面依赖 Web。2.0 原生桌面需核对上游数据与操作入口，逐页验证中文展示和功能结果。尚未验证的部分列入 [M3 功能缺口](native-selection/acceptance.md)，不得以嵌入原网页销项。
 
 ## 五个动态看板与非全屏入口
 

@@ -13,6 +13,8 @@ const files = [
 	"pi-coding-agent/src/ui/overlays/panels/approval-dialog.tsx",
 	"pi-tui/src/host.ts",
 	"pi-tui/src/term/projection.ts",
+	// 独立实验只追加各自改动的上游文件，不改变 M0 默认检查集合。
+	...process.argv.slice(2),
 ].map(file => join(packages, file));
 const options: import("typescript").CompilerOptions = {
 	target: ts.ScriptTarget.ES2024,
@@ -37,7 +39,7 @@ const options: import("typescript").CompilerOptions = {
 const assets = join(packages, "m0-assets.d.ts");
 const host = ts.createCompilerHost(options);
 const load = host.getSourceFile;
-host.getSourceFile = (name, version, ...args) => name === assets
+host.getSourceFile = (name, version, ...args) => resolve(name) === assets
 	? ts.createSourceFile(name, 'declare module "*.md" { const content: string; export default content; }', ts.ScriptTarget.ES2024)
 	: load(name, version, ...args);
 const program = ts.createProgram([...files, assets], options, host);
