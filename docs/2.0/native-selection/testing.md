@@ -12,6 +12,7 @@ M1 可以直接开发。日常检查只覆盖受影响的路径。[功能清单]
 | Windows 通信、输入或审批 | `py -3 -X utf8 experiments/native-selection/prove.py --switch-control --ownership` | 直传三轮复现串发。启用保护后核对两个根会话的历史、请求和文件，旧操作副作用为 0，有效提交只生效 1 次 |
 | 消息、选区或资源 | `py -3 -X utf8 experiments/native-selection/rune/verify.py $replay` | `content.json` 中的内容摘要与冻结样本一致。此项未渲染 |
 | Rune 绘制与交互 | `py -3 -X utf8 experiments/native-selection/rune/window_test.py $rune $replay` | 逐张对照原型核查离屏截图，核对宿主记录。只读操作不发送，拒绝审批后未写文件 |
+| 单对话客户端 | `cargo test --locked --offline --manifest-path apps/desktop/Cargo.toml`，再按 [M1 复验](../m1.md#复验)构建并运行 | 对照启动、拒绝重复写入、流式停止与再发、同根续聊的截图和原生日志。交付包另验原生启动与退出 |
 
 在 PowerShell 中将 `$rune` 设为 D 盘上与[窗口脚本](../../../experiments/native-selection/rune/window_test.py)锁定提交一致的 Rune 源码目录。两条 Rune 命令使用同一份冻结负载 `$replay`。缺少负载时运行 `py -3 -X utf8 experiments/native-selection/prove.py --replay`，取输出目录的 `replay` 子目录。
 
