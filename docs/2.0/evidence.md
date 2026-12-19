@@ -45,3 +45,31 @@
 ## 版本变动时如何复核
 
 锁定新标签及发布包版本，重取上表各集合，双向比较增加、删除、别名和来源变化。重读启动准入、分派和实际调用者，即使名称没变也要比较默认值、确认时机和持久化。复跑上面各组，另对同一份初始测试数据各用独立副本跑 TUI 与桌面。先比较模型轮数、工具调用、用户决定、文件副作用、日志和重开状态，再比较所见、焦点与手势。差异回填到对应分册，标明有意差异、阻塞或上游已补，不能用总覆盖百分数替代验收。
+
+## 19.8.4 补充复测与决策依据
+
+此节独立于上文 19.8.2 的原始盘点。对照 [19.8.4 对应源码](https://github.com/can1357/oh-my-pi/tree/8894f6f8e14a056e48b35d0c8d3dd7067f8b2cb2) 和原版发布包，使用 macOS arm64、Bun 1.4.5、独立 HOME、配置、工作目录和会话目录。模型服务只监听本机回环，使用 19.8.2 的[上游测试服务](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/test/rpc-wire/fake-openai-server.ts)。测试实际运行 OMP 及原工具流程，模型内容有脚本控制。没有连接真实模型，没有启动桌面 GUI。
+
+### 进程实验
+
+两个入口各启动两次。共同使用 `--offline --no-extensions --no-skills --no-context-files --no-prewalk --no-rules --no-lsp --model fake/fake-model`，不使用 `--no-tools`。单独保存各自会话。两组使用相同的命令和普通消息，工具白名单、退出方式及通信方式有下述差异。
+
+| 步骤 | RPC | 交互入口 |
+|---|---|---|
+| 启动 | `--mode rpc-ui --tools read,ask`，独立 `--session-dir` | 普通私有 PTY，`TERM_PROGRAM=omp-desktop-pty-audit`、`OMP_SKIP_SETUP=1`、`--tools read,ask,write --approval-mode always-ask`。完成 TSP 握手 |
+| 进入计划并发送 hello | `prompt` 发送 `/plan`，收到 `command_output`，内容为 `Plan mode on`，`agentInvoked=false`。核对 `get_state.planModeEnabled=true`。再发送普通消息，等其结束 | 通过当前输入节点提交 `/plan`，检查计划标志。提交同一普通消息并等待结束 |
+| 退出和重开 | 关闭 stdin。用 `--resume` 指定刚才的同一文件。核对实际会话路径后查状态，计划为 false。日志模式事件为 plan → none | `/quit` 退出，`--resume` 恢复此组同一文件。`omp.composer.fact` 仍有计划标识。日志为 plan → plan。再次主动输入 `/plan` 退出后才出现 none |
+| 代码复核 | [RpcPlanController](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/rpc/rpc-plan.ts#L228-L232) 在载入已记录的计划时显式追加 none。排除仅是客户端漏画标记 | 恢复与最终选择继续走 [InteractiveMode](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/interactive-mode.ts#L5210-L5249)。此次没有遍历所有执行档位或进行完整计划审阅 |
+
+随后在交互入口触发两次面向不同目标文件的写入，依次为 `proof-a.txt` 与 `proof-b.txt`。两张审批卡先后出现相同路径 `dock/composer/approval/0/actions/deny`。分别点击当次拒绝按钮，两次工具结果均为用户拒绝，两个目标都未生成。**这只证实控件路径会重复。** 尚未证实原版存在延迟点击误批。桌面实验组需额外注入第一次的滞后答复，验证不能结算第二次请求。
+
+### 版本差异
+
+| 对账集合 | 19.8.2 | 19.8.4 | 设计影响 |
+|---|---|---|---|
+| 内置命令 | 96 个主名，51 个带文本处理器 | 95 个主名，52 个带文本处理器，其中 39 个另有交互处理器，13 个只有共享处理器，43 个仅有交互实现。11 个别名，164 条子命令声明 | `/plan` 现在有文本入口。`/wrapped` 与相关年度回顾入口移除。带处理器也可能只提示用户打开交互界面 |
+| RPC 命令及键位动作 | 78、102 | 78、102 | 同数量不意味着实际行为一致 |
+| 设置总路径及面板行 | 713、540 | 714、541 | 增加 `paste.autoFileThreshold`。`providers.stencilDeltaTunnel` 变更为 `providers.deltaTunnel`。验证旧配置读取和热生效 |
+| TSP | 52 类节点、12 类操作、26 个事件名 | wire 定义相同 | [发送端](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/tui/src/native/backend.ts) 调整常规批次大小与慢输出处理，另验大历史、单次超大操作、重同步和焦点 |
+
+命令取内置注册表的主名、别名、子命令和实际处理器，设置分别读取 `orderedSettings` 与 `createSettingsHost().entries`。协议与键位按源码声明对照。以上只有所列场景进行了进程复测，不能推断所有入口都已完成桌面验收。下一步按[总方案](README.md)的 M0 使用同样输入验证拟议宿主。
