@@ -44,9 +44,11 @@ class InventoryTests(unittest.TestCase):
             self.assertIn(key, last)
         with tempfile.TemporaryDirectory() as folder:
             record = Path(folder) / 'M1.md'
-            with self.assertRaisesRegex(ValueError, 'M1.1'):
-                c.release('M1', self.slices, first, record)
             states = dict.fromkeys(self.slices, '通过')
+            # 逐个构造唯一未通过的切片，避免测试依赖当前开发进度。
+            for key in ('M1.1', 'M1.2', 'M1.3', 'M1.4'):
+                with self.subTest(pending=key), self.assertRaisesRegex(ValueError, f'未通过切片 {key}$'):
+                    c.release('M1', {**states, key: '待验'}, first, record)
             header = '构建 测试\n遗留技术债 无\n剩余问题 无\n'
             rows = ''.join(f'| `{key}` | 通过 | 样例记录 |\n' for key in first)
             record.write_text(header + rows.replace('| `F01` | 通过', '| `F01` | 待验'), encoding='utf8')
