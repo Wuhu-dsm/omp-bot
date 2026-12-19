@@ -33,6 +33,42 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exit.*stop'):
             c.compare('命令', ['exit', 'quit'], ['stop', 'quit'])
 
+    def test_slice_requires_closure_in_its_linked_evidence(self):
+        key = 'M1.1'
+        evidence = '| M1.1 | 无 | 无 | 原输入与复验记录 | dev 对照 | Rune 实景 | 光标与过渡 |'
+        pending = next(line for line in self.table.splitlines() if line.startswith('| M1.1 |'))
+        row = next(c.rows(pending))
+        row[3] = '通过'
+        row[4] = '[证据](../m1.md)'
+        passing = self.table.replace(pending, '| ' + ' | '.join(row) + ' |')
+        original = c.read
+        for bad in ('', evidence.replace(key, 'M1.2'), evidence.replace(' 无 ', ' 未解决 ', 1),
+                    evidence.replace(' 原输入与复验记录 ', ' 待验 '), evidence.replace(' Rune 实景 ', ' — '),
+                    evidence + '\n' + evidence, evidence.replace('光标与过渡', '待验')):
+            with self.subTest(bad=bad), patch.object(c, 'read', side_effect=lambda path:
+                    bad if path.name == 'm1.md' else original(path)):
+                with self.assertRaisesRegex(ValueError, key):
+                    c.plan(passing)
+        with patch.object(c, 'read', side_effect=lambda path: evidence if path.name == 'm1.md' else original(path)):
+            self.assertEqual(c.plan(passing)[0][key], '通过')
+
+    def test_round_requires_all_named_slices_even_before_signoff(self):
+        # 同一轮只验证本轮执行涉及的切片，不得把业务验收状态一并改为通过。
+        evidence = '| M1.1 | 无 | 无 | 原输入与复验记录 | dev 对照 | Rune 实景 | 光标与过渡 |'
+        keys = ['M1.1', 'M1.2']
+        valid = evidence + '\n' + evidence.replace('M1.1', 'M1.2')
+        original = c.read
+        for record in (evidence, valid.replace('| 无 | 无 |', '| 无 | 需裁决 |'),
+                       valid.replace('光标与过渡', '待验')):
+            with self.subTest(record=record), patch.object(c, 'read', side_effect=lambda path:
+                    record if path.name == 'm1.md' else original(path)), self.assertRaises(ValueError):
+                c.plan(self.table, keys)
+        with patch.object(c, 'read', side_effect=lambda path: valid if path.name == 'm1.md' else original(path)):
+            self.assertEqual(c.plan(self.table, keys)[0], self.slices)
+        for wrong in (['M0.1'], ['M1.9'], ['M1.2', 'M1.2']):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                c.plan(self.table, wrong)
+
     def test_cumulative_release(self):
         first = list(c.checklist('M1', self.slices, self.specials, self.items))
         last = list(c.checklist('M9', self.slices, self.specials, self.items))
@@ -51,6 +87,11 @@ class InventoryTests(unittest.TestCase):
                     c.release('M1', {**states, key: '待验'}, first, record)
             header = '构建 测试\n遗留技术债 无\n剩余问题 无\n'
             rows = ''.join(f'| `{key}` | 通过 | 样例记录 |\n' for key in first)
+            for field in ('遗留技术债', '剩余问题'):
+                for entry in ('待验', '后续处理', '无，但仍有问题', '无\n' + field + ' 未解决'):
+                    record.write_text(header.replace(field + ' 无', field + ' ' + entry) + rows, encoding='utf8')
+                    with self.subTest(field=field, entry=entry), self.assertRaisesRegex(ValueError, field):
+                        c.release('M1', states, first, record)
             record.write_text(header + rows.replace('| `F01` | 通过', '| `F01` | 待验'), encoding='utf8')
             with self.assertRaisesRegex(ValueError, 'F01'):
                 c.release('M1', states, first, record)

@@ -1,15 +1,19 @@
 //! 根据当前表面的语义角色排版，动作标识始终使用上游原值。只保留正在显示的内容。
 use super::State;
-use crate::label;
-use rune::{Color, El, Mark, MarkRange, TextEdit, col, row};
+mod effects;
+pub(super) use effects::apply;
+mod reading;
+pub(crate) use reading::render;
+use rune::{Mark, MarkRange, TextEdit};
 use rune_conversation::replay::offset;
-use rune_kit_core::{Markdown, MarkdownStyle};
+
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Timeline {
     rows: Vec<Line>,
+    reveal_end: Option<usize>,
     chips: Vec<String>,
 }
 
@@ -99,7 +103,26 @@ pub(crate) fn original(edit: &TextEdit) -> String {
 }
 
 /// 只从上游的节点角色和动作字段获取语义，绝不按回复顺序判断作者。
-pub(super) fn bind(s: &mut State, message: &Value) {
+pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::Targets> {
+    let mut targets = effects::Targets::requested(message);
+    let nodes = s.live.tree.update(message)?;
+    if s.live.client
+        && let Some(next) = message["binding"]["root"].as_str()
+        && !s.ui.current.is_empty()
+        && s.ui.current != next
+    {
+        // 仅暂存仍在输入框里的视图草稿。历史、已发送命令和文件选择不随草稿转移。
+        if !s.draft.text.is_empty()
+            && !s.draft.is_composing()
+            && !matches!(s.draft.text.trim(), "/new" | "/quit" | "/q" | "/exit")
+            && !s.draft.text.starts_with("/resume ")
+        {
+            s.ui.drafts
+                .insert(s.ui.current.clone(), std::mem::take(&mut s.draft));
+        }
+        s.draft = s.ui.drafts.remove(next).unwrap_or_default();
+    }
+    s.ui.bind(message);
     s.live.guide = None;
     let binding = &message["binding"];
     let current = &s.live.binding;
@@ -111,13 +134,17 @@ pub(super) fn bind(s: &mut State, message: &Value) {
         s.live.agents = Default::default();
     }
     if input_changed {
+        s.controls.pending_picker = None;
+        s.live.edit_waiting = false;
+        s.live.completing = None;
+        s.live.refused_edit = None;
         s.choice = Default::default();
         s.live.awaiting = false;
         s.intent = None;
     }
-    let nodes = message["nodes"].as_array().expect("缺少当前表面");
     let by_id: HashMap<_, _> = nodes
         .iter()
+        .copied()
         .filter_map(|n| Some((n["id"].as_str()?, n)))
         .collect();
     let ancestor = |node: &Value, choices: &[&str]| {
@@ -130,17 +157,36 @@ pub(super) fn bind(s: &mut State, message: &Value) {
         }
         None
     };
+    s.ui.model_picker = None;
+    s.ui.models.clone_from(&s.ui.available_models);
+    s.ui.completion = None;
+    s.ui.suggestions.clear();
+    s.ui.context = None;
+    s.ui.context_label.clear();
+    s.ui.context_limit.clear();
     let mut data = Timeline::default();
     let mut sample = json!({"actions":{}});
     let mut editor = Value::Null;
     let mut draft = &Value::Null;
     let mut tool = None;
     for n in nodes {
+        let first = data.rows.len();
         let p = &n["p"];
         let text = p["text"].as_str().unwrap_or("");
         if p["sendable"] == true {
             editor = n["id"].clone();
+            text.clone_into(&mut s.ui.editor_text);
+            s.ui.editor_cursor = p["cursor"].as_u64().unwrap_or_default() as usize;
             draft = p;
+        }
+        if n["k"] == "picker" && p["noun"] == "models" {
+            super::composer::picker(&mut s.ui, n);
+        }
+        if n["k"] == "list" && ancestor(n, &["omp.autocomplete"]).is_some() {
+            s.ui.completion = n["id"].as_str().map(String::from);
+        }
+        if n["k"] == "item" && s.ui.completion.is_some() {
+            super::composer::completion(&mut s.ui, n);
         }
         if n["k"] == "md" && !text.is_empty() {
             match ancestor(
@@ -180,6 +226,21 @@ pub(super) fn bind(s: &mut State, message: &Value) {
             }
         }
         match role(n) {
+            "omp.composer.context" => {
+                s.ui.context = p["value"].as_f64().map(|v| v.clamp(0., 1.) as f32);
+                p["label"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .clone_into(&mut s.ui.context_label);
+                if let Some(total) = p["total"].as_str() {
+                    total.clone_into(&mut s.ui.context_limit);
+                } else if let Some(total) = p["total"].as_array() {
+                    s.ui.context_limit = total.iter().filter_map(|i| i["t"].as_str()).collect();
+                }
+            }
+            "omp.composer.model" if p["actions"]["click"] == "status.model" => {
+                sample["actions"]["status.model"] = n["id"].clone();
+            }
             "omp.composer.stop" | "omp.working.stop"
                 if (s.live.local || s.live.client)
                     && p["actions"]["click"] == "interrupt"
@@ -214,6 +275,9 @@ pub(super) fn bind(s: &mut State, message: &Value) {
         {
             sample["actions"][act] = n["id"].clone();
         }
+        if first < data.rows.len() {
+            targets.remember(n, &by_id, first..data.rows.len());
+        }
     }
     if let Some((name, target)) = tool {
         sample["file"] = target.into();
@@ -226,23 +290,65 @@ pub(super) fn bind(s: &mut State, message: &Value) {
     }
     s.show_approval =
         sample["actions"]["deny"].is_string() || sample["actions"]["approve"].is_string();
-    s.read_only = binding["window"] != s.live.key || (!s.show_approval && editor.is_null());
     // 同一个原生草稿回显不应重建 TextEdit，避免清掉组合输入、选区和撤销栈。
-    if (input_changed || message["sync_draft"] == true)
+    if !s.live.client
+        && (input_changed || message["sync_draft"] == true)
         && (!editor.is_null() || current["root"] != binding["root"])
         && !s.draft.is_composing()
         && original(&s.draft) != draft["text"].as_str().unwrap_or_default()
     {
         s.draft = compose(draft);
     }
+    let reply = (message["sync_draft"] == true && s.live.client).then(|| draft.clone());
+    s.read_only = s.live.tree.suspended
+        || binding["window"] != s.live.key
+        || (!s.show_approval && editor.is_null());
+    if s.live.tree.suspended {
+        s.intent = None;
+        s.live.completing = None;
+        s.live.edit_waiting = false;
+    }
+    if let Some(reply) = reply {
+        super::composer::accept(s, &reply);
+    }
     s.live.binding = binding.clone();
     s.live.surface = message["sf"].clone();
     s.live.editor = editor;
+    if s.ui.last_title.is_empty()
+        && let Some(Line::User(_, text)) = data.rows.iter().find(|r| matches!(r, Line::User(..)))
+    {
+        s.ui.last_title = text
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect();
+    }
     s.live.timeline = data;
     s.sample = sample;
+    Ok(targets)
 }
 
 impl Timeline {
+    pub(super) fn search(&self, query: &str) -> Option<(String, String)> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        self.rows.iter().enumerate().find_map(|(i, line)| {
+            let (Line::User(_, body) | Line::Answer(body)) = line else {
+                return None;
+            };
+            body.to_lowercase()
+                .contains(&needle)
+                .then(|| (format!("line-{i}"), body.to_owned()))
+        })
+    }
+    pub(super) fn empty(&self) -> bool {
+        self.rows.is_empty() && self.chips.is_empty()
+    }
+
     #[cfg(feature = "snapshot")]
     pub(super) fn messages(&self) -> (Vec<&str>, Vec<&str>) {
         let mut users = Vec::new();
@@ -264,51 +370,4 @@ impl Timeline {
             .filter(|r| matches!(r, Line::Answer(_)))
             .count()
     }
-}
-
-pub(crate) fn render(s: &State) -> El {
-    let mut chat = col().w_full().py(8.0).gap(20.0);
-    for (index, line) in s.live.timeline.rows.iter().enumerate() {
-        let element = match line {
-            Line::User(key, body) => crate::conversation::bubble(s, key, body),
-            Line::Answer(body) => col()
-                .w_full()
-                .gap(8.0)
-                .child(label("omp-bot", 13.0, 600.0, 0x5f6477))
-                .child(
-                    Markdown::new(body)
-                        .selectable(true)
-                        .render(&MarkdownStyle::neutral(false)),
-                ),
-            Line::Item(title, description) => {
-                let mut card = col()
-                    .w_full()
-                    .padding(13.0)
-                    .gap(6.0)
-                    .radius(14.0)
-                    .border(1.0, Color::srgb(0xe4e7ec))
-                    .child(label(title, 14.0, 600.0, 0x32394c));
-                if !description.is_empty() {
-                    card = card.child(
-                        label(description, 14.0, 400.0, 0x5f6779)
-                            .wrap()
-                            .selectable(true),
-                    );
-                }
-                card
-            }
-        };
-        chat = chat.child(element.key(format!("line-{index}")));
-    }
-    for chip in &s.live.timeline.chips {
-        chat = chat.child(
-            row()
-                .px(12.0)
-                .py(7.0)
-                .radius(13.0)
-                .fill(Color::srgb(0xf1f3f7))
-                .child(label(chip, 13.0, 500.0, 0x434e64).wrap()),
-        );
-    }
-    chat
 }

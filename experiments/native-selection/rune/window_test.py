@@ -13,13 +13,14 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from prove import TEMP, command, configure, install
+from prove import ROOT, TEMP, command, configure, install
 from replay_load import LOCK
 from sample import record
 
+PRODUCT = ROOT / 'apps/desktop/rune'
 REV = '295c17c77be13f6477935de0b390af7b1debc760'
 TREE = '8196c4896d134e6a49760dc45836a7fe4a853342'
-LOCK_SHA256 = '84b45f65499311e2e202594e30fa61b39b6b41e2f8368146bd0d96d1b62d8631'
+LOCK_SHA256 = '875c4efc08fcaead0a1aa0827652ce4dcbd428aad5fdadf3db36d1b2861e8c6d'
 CACHE = Path('D:/Codex/cache/omp-rune/target199')
 
 
@@ -35,7 +36,7 @@ def verify_source(source, output):
                      '--no-textconv', REV, '--', *paths], source)
     if subprocess.check_output(['git', 'ls-files', '--others', '--', *paths], cwd=source):
         raise ValueError('Rune 源码含额外文件')
-    if hashlib.sha256((HERE / 'window/snapshot.lock').read_bytes()).hexdigest() != LOCK_SHA256:
+    if hashlib.sha256((PRODUCT / 'window/snapshot.lock').read_bytes()).hexdigest() != LOCK_SHA256:
         raise ValueError('窗口依赖锁不匹配')
 
 
@@ -45,17 +46,17 @@ def locked_project(source, output, temp=TEMP, *, binary='rune-window'):
     verify_source(source, output)
     with tempfile.TemporaryDirectory(prefix='rune-build-', dir=temp) as tmp:
         folder = Path(tmp)
-        manifest = (HERE / 'window/Cargo.toml').read_text(encoding='utf-8')
+        manifest = (PRODUCT / 'window/Cargo.toml').read_text(encoding='utf-8')
         git = f'git = "https://github.com/anomalyco/rune", rev = "{REV}"'
         for package in ('rune', 'rune-kit-core'):
             start = package + ' = { '
             if manifest.count(start + git) != 1:
                 raise ValueError(f'{package} 必须引用锁定的 Rune 版本')
             manifest = manifest.replace(start + git, start + f'path = "{source.as_posix()}/crates/{package}"')
-        manifest = manifest.replace('path = ".."', f'path = "{HERE.as_posix()}"')
-        manifest += f'\n[[bin]]\nname = "{binary}"\npath = "{HERE.as_posix()}/window/src/main.rs"\n'
+        manifest = manifest.replace('path = ".."', f'path = "{PRODUCT.as_posix()}"')
+        manifest += f'\n[[bin]]\nname = "{binary}"\npath = "{PRODUCT.as_posix()}/window/src/main.rs"\n'
         (folder / 'Cargo.toml').write_text(manifest, encoding='utf-8')
-        shutil.copyfile(HERE / 'window/snapshot.lock', folder / 'Cargo.lock')
+        shutil.copyfile(PRODUCT / 'window/snapshot.lock', folder / 'Cargo.lock')
         yield folder
 
 

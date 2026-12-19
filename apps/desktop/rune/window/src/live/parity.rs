@@ -1,0 +1,489 @@
+//! 复用本机客户端的挂载和实现。这里的标题、上下文、对话仅为同输入界面对照样本。
+use super::*;
+use rune::{
+    Cursor, Key, KeyEvent, Mods,
+    tooling::headless::{HeadlessStepper, HeadlessStepperConfig},
+};
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn frame(chat: bool) -> Value {
+    let mut nodes = vec![
+        json!({"id":"editor","parent":"surface","k":"editor","p":{"text":"","sendable":true}}),
+    ];
+    let messages = [
+        ("请算出 530 加 24 的结果，只回答数字。", "554"),
+        ("把刚才的结果再加 7，只回答数字。", "561"),
+        ("把上一个结果乘以 2，只回答数字。", "1122"),
+    ];
+    if chat {
+        for (i, (user, answer)) in messages.iter().enumerate() {
+            for (role, body) in [("user", user), ("assistant", answer)] {
+                let id = format!("{role}-{i}");
+                nodes.push(json!({"id":id,"k":"col","parent":"surface","p":{"role":format!("omp.{role}")}}));
+                nodes.push(
+                    json!({"id":format!("text-{id}"),"k":"md","parent":id,"p":{"text":body}}),
+                );
+            }
+        }
+    }
+    json!({"op":"bind","s":1,"sf":"surface","binding":{"root":if chat{"current"}else{"new"},"window":"main","host":"loop","epoch":1},
+        "model":"DeepSeek V4 Flash","cwd":"D:/isolated/workspace","permission":"免审批","usageToday":0,"git":false,
+        "sessions":[{"id":"current","title":messages[0].0,"updated":SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64}],"nodes":nodes})
+}
+
+fn mounted() -> rune::Runtime<State> {
+    let mut rt = rune::Runtime::new(
+        State {
+            live: Session {
+                client: true,
+                key: "main",
+                ..Session::default()
+            },
+            ..State::default()
+        },
+        view,
+        (960., 760.),
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.update(|s, tx| update(s, tx, frame(true)));
+    rt.frame(0.);
+    rt
+}
+
+fn apply_batch(rt: &mut rune::Runtime<State>, ops: Value) {
+    let n = rt.state.live.tree.last.unwrap();
+    let msg = json!({"op":"patch","sf":"surface","binding":rt.state.live.binding,"from":n,"s":n+1,"ops":ops});
+    rt.update(|s, tx| update(s, tx, msg));
+    for _ in 0..12 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.live.tree.last, Some(n + 1));
+    assert!(rt.state.live.tree.effects.is_empty());
+}
+
+#[test]
+fn focus_suspend_and_resume_do_not_send_or_overwrite_the_editor() {
+    let mut rt = mounted();
+    rt.update(|s, _| s.draft.replace_text("已输入"));
+    apply_batch(&mut rt, json!([["focus", null]]));
+    rt.update(|_, tx| assert_ne!(tx.focused(), Some("editor")));
+    apply_batch(&mut rt, json!([["focus", "editor"]]));
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("editor")));
+    rt.ime(rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+    rt.frame(0.);
+    assert!(rt.state.draft.is_composing());
+    apply_batch(&mut rt, json!([["focus", null]]));
+    rt.update(|s, tx| {
+        assert_eq!(tx.focused(), Some("editor"));
+        assert!(s.draft.is_composing());
+    });
+    rt.ime(rune::Ime::Commit("你".into()));
+    rt.frame(0.);
+    let draft = rt.state.draft.text.clone();
+    assert!(draft.contains('你'));
+    apply_batch(&mut rt, json!([["suspend"], ["focus", "editor"]]));
+    assert!(rt.state.read_only);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    rt.frame(0.);
+    assert!(rt.state.intent.is_none());
+    apply_batch(&mut rt, json!([["resume"]]));
+    assert!(!rt.state.read_only);
+    assert_eq!(rt.state.draft.text, draft);
+    assert!(rt.state.intent.is_none());
+}
+
+#[test]
+fn mounted_scroll_and_reveal_are_once_only_and_use_the_actual_row() {
+    fn offset(rt: &mut rune::Runtime<State>) -> f64 {
+        let v = std::rc::Rc::new(std::cell::Cell::new(None));
+        let out = v.clone();
+        rt.update(|_, tx| {
+            tx.read_scroll_offset("stream", move |_: &mut State, pos, _| {
+                out.set(pos.map(|p| p.offset[1] as f64))
+            })
+        });
+        rt.frame(0.);
+        v.get().unwrap()
+    }
+    let mut rt = mounted();
+    apply_batch(&mut rt, json!([["scroll", "user-1", "start"]]));
+    assert!(offset(&mut rt).abs() < 0.5);
+    apply_batch(
+        &mut rt,
+        json!([
+            ["scroll", "user-1", "line-down"],
+            ["scroll", "text-user-1", "line-down"]
+        ]),
+    );
+    assert!((offset(&mut rt) - 50.4).abs() < 0.5);
+    apply_batch(&mut rt, json!([["settle", "user-1"]]));
+    assert!((offset(&mut rt) - 50.4).abs() < 0.5);
+    apply_batch(&mut rt, json!([["reveal", "user-1", "start"]]));
+    let top = rt.presented("stream").unwrap().0[1];
+    let y = rt.presented("line-2").unwrap().0[1];
+    assert!((y - top).abs() < 0.5, "首行 {y}，视口 {top}");
+    apply_batch(&mut rt, json!([["reveal", "text-user-0", "nearest"]]));
+    assert!(rt.presented("line-0").unwrap().0[1] >= top - 0.5);
+    apply_batch(&mut rt, json!([["scroll", "user-1", "end"]]));
+    let bottom = offset(&mut rt);
+    assert!(bottom > 300.);
+    apply_batch(&mut rt, json!([["scroll", "user-1", "page-up"]]));
+    assert!(offset(&mut rt) < bottom - 200.);
+    apply_batch(&mut rt, json!([["scroll", "user-1", "page-down"]]));
+    assert!((offset(&mut rt) - bottom).abs() < 0.5);
+    apply_batch(&mut rt, json!([["scroll", "user-1", "line-up"]]));
+    assert!((offset(&mut rt) - bottom + 25.2).abs() < 0.5);
+    // 软换行合并后的目标距列表起点还不足一屏，不能把视口移到内容之外。
+    apply_batch(
+        &mut rt,
+        json!([
+            ["text", "text-assistant-0", "append", "内容\n".repeat(32)],
+            ["reveal", "text-assistant-1", "end"]
+        ]),
+    );
+    assert!(offset(&mut rt).abs() < 0.5);
+    let [_, y, _, height] = rt.presented("line-3").unwrap().0;
+    let [_, start, _, room] = rt.presented("stream").unwrap().0;
+    assert!(y >= start && y + height <= start + room);
+    // 真正超过一屏时，同批增高前一条消息并要求行尾对齐。
+    apply_batch(
+        &mut rt,
+        json!([
+            [
+                "text",
+                "text-assistant-0",
+                "replace",
+                "较长的上一条消息".repeat(120)
+            ],
+            ["reveal", "text-assistant-1", "end"]
+        ]),
+    );
+    let [_, y, _, height] = rt.presented("line-3").unwrap().0;
+    let [_, start, _, room] = rt.presented("stream").unwrap().0;
+    assert!(
+        (y + height - start - room).abs() < 0.5,
+        "行尾 {}，视口末尾 {}",
+        y + height,
+        start + room
+    );
+    assert!(rt.state.intent.is_none());
+}
+
+#[test]
+fn late_reply_never_replaces_newer_or_readonly_draft() {
+    let mut s = State::default();
+    s.live.client = true;
+    s.live.editor = json!("editor");
+    s.read_only = false;
+    s.draft.replace_text("/ne");
+    s.draft.set_caret(3);
+    let edit = composer::edit_event(&s).unwrap();
+    assert_eq!(edit["text"], "/ne");
+    assert_eq!(edit["cursor"], 3);
+    let response = json!({"text":"/new ","cursor":5});
+    s.live.completing = Some("/ne".into());
+    s.draft.replace_text("/newer");
+    composer::accept(&mut s, &response);
+    assert_eq!(s.draft.text, "/newer");
+    assert!(composer::edit_event(&s).is_none());
+    s.draft.replace_text("/ne");
+    s.live.completing = Some("/ne".into());
+    s.read_only = true;
+    composer::accept(&mut s, &response);
+    assert!(composer::edit_event(&s).is_none());
+    s.read_only = false;
+    composer::accept(&mut s, &response);
+    assert_eq!(s.draft.text, "/ne");
+    s.live.completing = Some("/ne".into());
+    composer::accept(&mut s, &response);
+    assert_eq!(s.draft.text, "/new ");
+    assert_eq!(s.draft.focus, 5);
+    s.draft.undo();
+    assert_eq!(s.draft.text, "/ne");
+    assert!(s.intent.is_none());
+}
+
+#[test]
+fn split_drag_and_keyboard_moves_keep_chat_and_draft() {
+    let mut rt = mounted();
+    rt.update(|s, _| s.draft.replace_text("草稿"));
+    let (x, y) = rt.find("width-handle").unwrap();
+    rt.pointer_move(x, y);
+    assert_eq!(rt.cursor(), Cursor::ResizeEw);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 48., y);
+    rt.pointer_up(x + 48., y);
+    rt.frame(0.05);
+    assert_eq!(rt.state.ui.sidebar, 316.);
+    rt.update(|_, tx| tx.focus("width-handle", true));
+    rt.frame(0.1);
+    for (key, mods, width) in [
+        (Key::Left, Mods::SHIFT, 284.),
+        (Key::Right, Mods::NONE, 292.),
+        (Key::Home, Mods::NONE, 216.),
+        (Key::End, Mods::NONE, 440.),
+        (Key::Enter, Mods::NONE, 268.),
+    ] {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.1);
+        assert_eq!(rt.state.ui.sidebar, width);
+    }
+    assert_eq!(rt.state.draft.text, "草稿");
+    assert_eq!(rt.state.live.timeline.answers(), 3);
+    assert!(rt.state.intent.is_none());
+}
+
+fn build(width: f32, height: f32, scale: f32) -> HeadlessStepper<State> {
+    let mut spec = AppSpec::without_init("omp-bot", (width, height), view);
+    spec.on_key = Some(crate::shell::key);
+    let mut engine = App::new_with(spec, || State {
+        live: Session {
+            key: "main",
+            client: true,
+            ..Default::default()
+        },
+        read_only: true,
+        ..Default::default()
+    })
+    .headless_stepper(HeadlessStepperConfig::default().dark(true).scale(scale))
+    .unwrap();
+    engine
+        .runtime_mut()
+        .update(|s, tx| update(s, tx, frame(false)));
+    engine.step_frames(14).unwrap();
+    engine
+}
+
+fn shot(e: &mut HeadlessStepper<State>, name: &str) {
+    let dir = PathBuf::from(std::env::var_os("OMP_PROOF").expect("请指定本次 UI 实测输出目录"));
+    let (pic, _) = e.step_and_read_rgba().unwrap();
+    let out = rune::encode_png_rgba8(pic.width, pic.height, &pic.bytes).unwrap();
+    std::fs::write(dir.join(format!("{name}.png")), out).unwrap();
+    let mut positions = serde_json::Map::new();
+    for key in [
+        "sidebar",
+        "new-chat",
+        "session-current",
+        "top",
+        "toggle",
+        "theme",
+        "width-handle",
+        "stream",
+        "latest",
+        "text-user-2",
+        "line-5",
+        "receipt-5",
+        "draft-slot",
+        "composer",
+        "editor",
+        "send",
+        "status",
+        "workerPoolBtn",
+        "quotaTrigger",
+        "todayTokenBtn",
+        "modelTrigger",
+        "overview",
+    ] {
+        if let Some((bounds, _)) = e.runtime_mut().presented(key) {
+            positions.insert(key.into(), json!(bounds));
+        }
+    }
+    println!("{name} {}", Value::Object(positions.clone()));
+    std::fs::write(
+        dir.join(format!("{name}.json")),
+        serde_json::to_vec_pretty(&positions).unwrap(),
+    )
+    .unwrap();
+}
+
+fn press(e: &mut HeadlessStepper<State>, key: &str) {
+    let rt = e.runtime_mut();
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("找不到 {key}"));
+    rt.pointer_move(x, y);
+    assert_eq!(rt.cursor(), Cursor::Pointer, "{key} 缺少手形光标");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.pointer_move(1., 1.);
+    e.step_frames(16).unwrap();
+}
+
+// dev c2fe659 的 DOMRect，按逻辑像素比较。文字宽度允许两套渲染器各自的亚像素舍入。
+fn bounds(e: &mut HeadlessStepper<State>, key: &str, expected: [f32; 4]) {
+    let actual = e
+        .runtime_mut()
+        .presented(key)
+        .unwrap_or_else(|| panic!("丢失 {key}"))
+        .0;
+    for (a, b) in actual.iter().zip(expected) {
+        assert!(
+            (a - b).abs() <= 0.5,
+            "{key} 实测 {actual:?}，dev {expected:?}"
+        );
+    }
+}
+
+fn close_overview(e: &mut HeadlessStepper<State>, w: f32) {
+    assert!(e.runtime_mut().presented("session-overview").is_some());
+    if w > 580. {
+        press(e, "overview");
+    } else {
+        e.runtime_mut().key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::NONE,
+        });
+        e.step_frames(16).unwrap();
+    }
+    assert!(!e.state().ui.overview);
+    e.step_frames(20).unwrap();
+    assert!(e.runtime_mut().presented("session-overview").is_none());
+}
+
+#[test]
+fn status_items_do_not_take_over_the_entire_bar_or_submit_a_draft() {
+    let mut rt = mounted();
+    rt.update(|s, _| {
+        s.ui.overview = false;
+        s.draft = rune::TextEdit::new("未发送的草稿");
+        s.ui.bind(&json!({"memoryPercent": 5., "resources": {
+            "physical": 1000, "rows":[[1,"window",10],[2,"omp",40]]
+        }}));
+    });
+    let rest = |rt: &mut rune::Runtime<State>| {
+        for _ in 0..24 {
+            rt.frame(1. / 60.);
+        }
+    };
+    rest(&mut rt);
+    rt.pointer_move(800., 746.);
+    assert_ne!(rt.cursor(), Cursor::Pointer);
+    rt.pointer_down(800., 746.);
+    rt.pointer_up(800., 746.);
+    rest(&mut rt);
+    assert!(!rt.state.ui.modal());
+    for (key, panel) in [
+        ("workerPoolBtn", "resource-view"),
+        ("quotaTrigger", "quota-view"),
+    ] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(rt.cursor(), Cursor::Pointer);
+        crate::click(&mut rt, key);
+        rest(&mut rt);
+        assert!(rt.presented(panel).is_some());
+        if key == "workerPoolBtn" {
+            assert!(rt.find("pid-1").unwrap().1 > rt.find("pid-2").unwrap().1);
+            crate::click(&mut rt, "memory-sort");
+            rest(&mut rt);
+            assert!(rt.find("pid-1").unwrap().1 < rt.find("pid-2").unwrap().1);
+        }
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::NONE,
+        });
+        rest(&mut rt);
+        assert!(!rt.state.ui.modal());
+        assert_eq!(rt.presented_focus_key(), Some(key));
+    }
+    crate::click(&mut rt, "todayTokenBtn");
+    rest(&mut rt);
+    assert!(rt.state.ui.modal());
+    assert_eq!(rt.state.draft.text, "未发送的草稿");
+    assert!(rt.state.intent.is_none());
+}
+
+#[test]
+#[ignore = "使用 OMP_PROOF 输出同尺寸 Rune 实际渲染"]
+fn reference_frames() {
+    for (name, w, h, scale) in [
+        ("", 960., 760., 1.),
+        ("wide-", 1280., 820., 1.),
+        ("narrow-", 680., 540., 1.),
+        ("scaled-", 960., 760., 1.5),
+        ("compact-", 420., 560., 1.),
+    ] {
+        let mut e = build(w, h, scale);
+        shot(&mut e, &format!("{name}welcome"));
+        let (welcome, latest, bubble, draft) = match w as u32 {
+            1280 => (
+                [354., 337.8, 840., 136.],
+                [354., 74., 840., 580.],
+                [920.8, 74., 273.2, 49.7],
+                [354., 690., 840., 90.],
+            ),
+            960 => (
+                [292.9, 309.8, 642.2, 136.],
+                [314., 74., 600., 520.],
+                [640.8, 74., 273.2, 49.7],
+                [296.8, 630., 634.4, 90.],
+            ),
+            680 => (
+                [24.5, 206.8, 631.1, 136.],
+                [46., 74., 588., 305.],
+                [360.8, 74., 273.2, 49.7],
+                [14., 415., 652., 90.],
+            ),
+            420 => (
+                [16., 216.1, 388., 136.],
+                [30., 74., 360., 325.],
+                [122.8, 74., 267.2, 47.7],
+                [10., 435., 400., 90.],
+            ),
+            _ => unreachable!(),
+        };
+        bounds(&mut e, "draft-slot", welcome);
+        bounds(&mut e, "top", [0., 0., w, 38.]);
+        bounds(&mut e, "status", [0., h - 26., w, 26.]);
+        let small = w <= 540.;
+        bounds(
+            &mut e,
+            "workerPoolBtn",
+            [if small { 4. } else { 12. }, h - 22.5, 73.5, 20.],
+        );
+        bounds(
+            &mut e,
+            "todayTokenBtn",
+            [if small { 134. } else { 183. }, h - 22.5, 57.4, 20.],
+        );
+        if w > 850. {
+            bounds(&mut e, "sidebar", [0., 38., 268., h - 64.]);
+        }
+        e.runtime_mut().update(|s, tx| update(s, tx, frame(true)));
+        e.step_frames(18).unwrap();
+        shot(&mut e, &format!("{name}overview"));
+        close_overview(&mut e, w);
+        shot(&mut e, &format!("{name}chat"));
+        bounds(&mut e, "latest", latest);
+        bounds(&mut e, "text-user-2", bubble);
+        bounds(&mut e, "draft-slot", draft);
+        if w == 960. {
+            bounds(&mut e, "modelTrigger", [339.8, 679., 173.9, 30.]);
+        } else if w == 420. {
+            bounds(&mut e, "modelTrigger", [48., 484., 157.5, 30.]);
+        }
+        press(&mut e, "theme");
+        shot(&mut e, &format!("{name}chat-light"));
+        bounds(&mut e, "draft-slot", draft);
+        bounds(&mut e, "text-user-2", bubble);
+        assert!(!e.state().ui.dark);
+        assert_eq!(e.state().live.timeline.answers(), 3);
+        assert!(e.state().intent.is_none());
+        if w == 960. && scale == 1. {
+            press(&mut e, "workerPoolBtn");
+            shot(&mut e, "memory-empty");
+            press(&mut e, "status-close");
+            press(&mut e, "quotaTrigger");
+            shot(&mut e, "quota-empty");
+            press(&mut e, "status-close");
+        }
+        e.finish().unwrap();
+    }
+}

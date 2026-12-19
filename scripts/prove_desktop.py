@@ -1,4 +1,4 @@
-"""同一 Rust 入口连接真实 OMP 和 Rune 离屏构建。测试只使用独立资料目录与合成问题。"""
+"""同一 Rust 入口连接真实 OMP 和 Rune。默认离屏，仅明确授权后使用 --foreground。"""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -21,12 +21,18 @@ def read(path):
 
 
 class Desktop:
-    def __init__(self, package, folder, profile, key, port):
+    def __init__(self, package, folder, profile, key, port, *, models=None, approve=False):
         self.folder = folder
         folder.mkdir()
         self.n = 0
         env = dict(os.environ, OMP_HEADLESS=str(folder), OMP_BOT_API_KEY=key, OMP_BOT_HOME=str(profile),
                    OMP_BOT_PORT=str(port), OMP_BOT_MODEL='cn:deepseek-v4-flash' if port == 7863 else 'fake-model')
+        for name in ('OMP_BOT_MODELS', 'OMP_BOT_APPROVAL'):
+            env.pop(name, None)
+        if models is not None:
+            env['OMP_BOT_MODELS'] = json.dumps(models)
+        if approve:
+            env['OMP_BOT_APPROVAL'] = 'write'
         self.proc = subprocess.Popen([package / 'omp-bot.exe'], cwd=package, env=env,
                                      creationflags=subprocess.CREATE_NO_WINDOW)
         self.tree = Tree(self.proc.pid)
@@ -125,10 +131,172 @@ def journal(profile):
     return root, [e['message'] for e in entries if e['type'] == 'message']
 
 
-def verify(package, output, live):
+def native_controls(package, output):
+    '''从 Rune 按下真实控件。只使用 OMP 的隔离目录、固定回环和合成附件。'''
+    import base64
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'm0'))
+    os.environ['M0_ROOT'] = str(package / 'omp')
+    from harness import Lab
+    from approval import reply
+    from queue_reload import PNG
+
+    profile = output / 'selection'
+    workspace = profile / 'workspace'
+    workspace.mkdir(parents=True)
+    (profile / '.omp-bot.lock').touch()
+    (workspace / 'document.txt').write_text('附件内容 DOC-728', encoding='utf8')
+    (workspace / 'photo.png').write_bytes(base64.b64decode(PNG))
+    (workspace / 'secret.txt').write_text('NOT-TO-SEND', encoding='utf8')
+    models = ['fake-model', {'id': 'fake-2', 'input': ['text', 'image']}]
+    with Lab() as model:
+        ui = Desktop(package, output / 'select', profile, 'fixture', model.server.server_port, models=models)
+        try:
+            def hit(name):
+                return ui.action('click', key=name)
+
+            def visible(name):
+                return ui.wait(lambda state: name in state['controls'], timeout=10)
+
+            initial = ui.wait(lambda s: s['editable'])
+            assert initial['files'] == ['document.txt']
+            ui.action('shot', name='welcome')
+            assert ui.action('text', text='/ne')['draft'] == '/ne'
+            visible('completion-0')
+            ui.action('shot', name='suggest')
+            hit('completion-0')
+            selected = ui.wait(lambda s: s['draft'].strip() == '/new' and not s['awaiting'], timeout=10)
+            assert not model.requests and selected['root'] == initial['root'] and selected['focus'] == 'editor'
+            ui.action('key', key='a', ctrl=True)
+            ui.ask('只发送这条消息')
+            ui.wait(lambda s: not s['stop'] and 'pong' in s['texts'], timeout=18)
+            assert len(model.requests) == 1 and '/new' not in str(model.requests[0]['messages'][-1])
+            print('原生补全仅插入，覆盖草稿后只发送确认过的正文', flush=True)
+            hit('overview')
+            hit('modelTrigger')
+            visible('picker-choice')
+            hit('picker-choice')
+            choices = visible('picker-item-1')
+            assert choices['picker'] and len(choices['models']) == 2
+            ui.action('shot', name='models')
+            hit('picker-item-' + str(choices['models'].index('localtest/fake-2')))
+            ready = ui.wait(lambda s: s['model'] == 'fake-2' and not s['picker'] and s['editable'], timeout=12)
+            assert sorted(ready['files']) == ['document.txt', 'photo.png']
+            assert len(model.requests) == 1
+            hit('attachBtn')
+            visible('picker-files')
+            hit('picker-files')
+            visible('picker-item-0')
+            ui.action('shot', name='picker')
+            hit('picker-item-0')
+            assert ui.wait(lambda s: s['attachments'], timeout=8)['attachments'] == ['document.txt']
+            hit('editor')
+            ui.action('text', text='读附件 @pho')
+            visible('completion-0')
+            hit('completion-0')
+            state = ui.wait(lambda s: len(s['attachments']) == 2, timeout=8)
+            assert state['draft'].strip() == '读附件' and state['attachments'][-1] == 'photo.png'
+            ui.action('shot', name='files')
+            hit('send')
+            state = ui.wait(lambda s: s['answers'] == 2 and not s['stop'] and not s['awaiting'], timeout=18)
+            assert not state['attachments'] and not state['draft']
+            assert len(model.requests) == 2 and model.requests[-1]['model'] == 'fake-2'
+            content = str(model.requests[-1]['messages'])
+            assert 'DOC-728' in content and 'image_url' in content and 'NOT-TO-SEND' not in content
+            print('模型切换和工作区显式图文附件均由 OMP 回环请求确认', flush=True)
+            origin = state['root']
+            assert ui.action('text', text='保留本会话草稿')['draft'] == '保留本会话草稿'
+            hit('new-chat')
+            new = ui.wait(lambda s: s['root'] != origin and s['editable'] and origin in s['sessions'], timeout=18)
+            assert not new['draft'] and not new['texts']
+            hit('session-' + origin)
+            restored = ui.wait(lambda s: s['root'] == origin and s['editable'] and s['answers'] == 2, timeout=18)
+            assert restored['draft'] == '保留本会话草稿' and len(model.requests) == 2
+            ui.action('shot', name='returned')
+            print('新建后恢复原会话，原稿和两轮回复完好，未触发追加请求', flush=True)
+            for button, name in [('workerPoolBtn', 'resources'), ('quotaTrigger', 'quota')]:
+                hit(button)
+                active = ui.action('shot', name=name)
+                assert active['focus'] == 'status-close' and active['root'] == origin
+                if name == 'resources':
+                    hit('memory-sort')
+                    ui.action('shot', name='ascending')
+                restored = ui.action('escape')
+                assert restored['focus'] == button and restored['draft'] == '保留本会话草稿'
+                assert restored['root'] == origin and len(model.requests) == 2
+            print('资源排序、使用量与 Esc 恢复原按钮及草稿，无额外请求', flush=True)
+            ui.action('hover', key='session-' + origin)
+            hit('session-more-' + origin)
+            menu = ui.action('shot', name='session-menu')
+            assert menu['focus'] == 'sidebar-copy' and menu['root'] == origin
+            ui.action('escape')
+            hit('editor')
+            ui.action('key', key='Home')
+            edited = ui.action('key', key='d', ctrl=True)
+            assert edited['draft'] == '留本会话草稿' and edited['root'] == origin
+            ui.action('key', key='a', ctrl=True)
+            assert not ui.action('key', key='Backspace')['draft']
+            ui.action('key', key='d', ctrl=True)
+            assert ui.proc.wait(timeout=20) == 0 and len(model.requests) == 2
+            print('会话菜单取消不切换，Ctrl+D 非空前删、空稿原生退出，无额外请求', flush=True)
+        finally:
+            ui.close()
+    with Lab(reply) as model:
+        home = output / 'approval-profile'
+        ui = Desktop(package, output / 'approval', home, 'fixture', model.server.server_port, approve=True)
+        try:
+            ui.wait(lambda s: s['editable'])
+            for index, (name, action) in enumerate([('first.txt', 'deny'), ('second.txt', 'approve')]):
+                path = home / 'workspace' / name
+                ui.ask('写入 ' + name)
+                state = ui.wait(lambda s: s['approval'] and action in s['controls'], timeout=15)
+                assert not path.exists() and len(model.requests) == 1 + index*2
+                time.sleep(.55)
+                ui.action('click', key=action)
+                ui.action('shot', name=action)
+                assert not path.exists()
+                ui.action('click', key='submit')
+                ui.wait(lambda s: not s['approval'] and not s['stop'] and len(model.requests) == (index+1)*2, timeout=20)
+                assert path.exists() == (action == 'approve')
+                if action == 'approve':
+                    assert path.read_text(encoding='utf8').strip() == 'M0'
+            assert not (home / 'workspace' / 'first.txt').exists()
+            print('两次独立审批实测，拒绝零写入，允许只写入 second.txt', flush=True)
+        finally:
+            ui.close()
+    return dict(model='fake-2', attachments=2, new_and_resume=True, refused_writes=0, approved_writes=1)
+
+
+def foreground_input(package, output):
+    """使用交付窗口和独立回环宿主。系统按键前逐次校验 HWND、前台和修饰键。"""
+    native = Path(__file__).resolve().parents[1] / 'experiments/native-selection'
+    sys.path.insert(0, str(native / 'rune'))
+    from native_package import configure
+    configure()
+    os.environ.update(M0_ROOT=str(package / 'omp'), M0_TYPES_ROOT=str(package / 'omp'))
+    from live_native import Dual, ime
+    from native_input import display
+    from native_window import Desktop as Window
+    from owner_window import switching
+    mode = display()
+    assert mode['hz'] == 240, mode
+    subprocess.run(['cargo', 'build', '--locked', '--offline', '--release'], cwd=native, check=True)
+    host = Path(os.environ['CARGO_TARGET_DIR']) / 'release/host.exe'
+    exe = package / 'rune-bin/rune-window.exe'
+    text = ime(host, exe, output)
+    print('系统候选窗、表情选区、撤销和多行单次发送通过', flush=True)
+    with Window(exe, output / 'dual', second=True, env={'OMP_FOCUS': '1'}) as window:
+        window.ready()
+        result = switching(host, output / 'switching', Dual(window))
+    assert display() == mode
+    print('双窗移交、失权只读和过期输入拦截通过', flush=True)
+    return dict(display=mode, ime=text, dual=result)
+
+
+def verify(package, output, live, *, foreground=False):
     manifest = read(package / 'desktop.json')
-    if not __debug__ or manifest['headless'] is not True or output.drive.lower() != 'd:':
-        raise ValueError('仅使用离屏包、启用断言和 D 盘新目录')
+    headless = not foreground
+    if not __debug__ or manifest['headless'] is not headless or output.drive.lower() != 'd:':
+        raise ValueError('需要启用断言和 D 盘新目录。仅 --foreground 使用原生包，其他检查使用离屏包')
     for name, expected in manifest['files'].items():
         with (package / name).open('rb') as f:
             assert hashlib.file_digest(f, 'sha256').hexdigest() == expected, name
@@ -144,7 +312,9 @@ def verify(package, output, live):
         finally:
             ui.close()
 
-    if live:
+    if foreground:
+        log['foreground'] = foreground_input(package, output)
+    elif live:
         key = os.environ['OMP_BOT_API_KEY']
         a, b = 100 + secrets.randbelow(800), 10 + secrets.randbelow(80)
         answer = a + b
@@ -164,6 +334,9 @@ def verify(package, output, live):
                     assert state['texts'][-1].strip() == str(expected), n
                     print('真实问答通过', n+1, q, expected, flush=True)
                 ui.action('shot', name=session)
+                if session == 'resume':
+                    ui.action('click', key='overview')
+                    ui.action('shot', name='conversation')
             root, rows = journal(profile)
             assert root == log['root']
             assert [r['role'] for r in rows] == ['user', 'assistant'] * (turns[-1]+1)
@@ -210,6 +383,7 @@ def verify(package, output, live):
             assert any(r.get('stopReason') == 'aborted' for r in rows)
             log.update(root=root, requests=len(server.calls), stop=[r.get('stopReason') for r in rows])
             print('重复启动、合成取消、换行、流式、停止保稿及再发通过', flush=True)
+        log['controls'] = native_controls(package, output)
     (output / 'result.json').write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding='utf8')
 
 
@@ -217,6 +391,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--live', action='store_true', help='对本机 7863 模型发起三次合成算术请求')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--live', action='store_true', help='对本机 7863 模型发起三次合成算术请求')
+    mode.add_argument('--foreground', action='store_true', help='仅限明确授权。原生包测试中文输入法和双窗焦点')
     args = parser.parse_args()
-    verify(args.package.resolve(), args.output.resolve(), args.live)
+    verify(args.package.resolve(), args.output.resolve(), args.live, foreground=args.foreground)

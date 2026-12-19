@@ -49,7 +49,7 @@ def manifest(output, exe, args):
 
     from omp_source import DIRECT, revision
 
-    files = [*sorted(HERE.glob('*.py')), *sorted(HERE.glob('src/*.rs')), HERE / 'Cargo.toml',
+    files = [ROOT / 'apps/desktop/src/rpc.rs', *sorted(HERE.glob('*.py')), *sorted(HERE.glob('src/*.rs')), HERE / 'Cargo.toml',
              HERE / 'Cargo.lock', M0 / 'package-lock.json', *sorted(HERE.glob('*.json')),
              M0 / 'check.mts', *sorted(M0.glob('*.py'))]
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}

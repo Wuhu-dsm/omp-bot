@@ -1,6 +1,6 @@
 # omp-bot 2.0
 
-Windows 桌面已锁定 **Rust + Rune**。`dev` 的 React 版本（`fe25c09`）仅供参考已验证的界面与交互，旧版的业务逻辑、状态、通信、存储和构建链均不复用。Bun 运行 OMP，每个活跃根会话只有一个写入宿主。已挂载控件通过 TSP 调用原回调，独立操作走同宿主 RPC。
+Windows 桌面已锁定 **Rust + Rune**。每个切片的界面与交互均须复刻 `dev`（本轮 `c2fe659`），旧版的业务逻辑、状态、通信、存储和构建链均不复用。Bun 运行 OMP，每个活跃根会话只有一个写入宿主。已挂载控件通过 TSP 调用原回调，独立操作走同宿主 RPC。
 
 **最终目标**是让用户在 omp-bot 中完成 Oh My Pi TUI 的全部操作，获得等价体验。M0 已完成，[M1 单对话](docs/2.0/m1.md)可试用，整期尚未放行。
 
@@ -14,9 +14,19 @@ Windows 桌面已锁定 **Rust + Rune**。`dev` 的 React 版本（`fe25c09`）�
 
 ## 运行单对话客户端
 
-本机可双击 `D:\Codex\outputs\omp-m1-slices\启动本机对话.lnk`。快捷方式读取本机已有服务配置，仅把密钥传给本次进程。服务需在 `127.0.0.1:7863` 运行。可以连续提问，生成时点停止，关窗后重开续聊。当前只接普通文本，工具、命令和扩展未开放。
+本机双击 `D:\Codex\outputs\omp-m1-ui\启动本机对话.lnk`。启动器从本机已有服务配置取密钥，仅传给本次进程。保持 `127.0.0.1:7863` 的本机服务可用。首次启动需等待输入框变为可编辑。按 Enter 发送，Shift+Enter 换行。生成时可停止，关窗后重开续聊。Ctrl+B 收放侧栏，Ctrl+K 搜索，Esc 关闭弹层。顶栏的概览按钮控制右上角面板。
 
-重新构建使用下方的 Windows 环境和一个全新的 D 盘目录。在启动进程的环境中设置 `OMP_BOT_API_KEY`，缺少时窗口只读。`OMP_BOT_PORT` 默认 `7863`，`OMP_BOT_MODEL` 默认 `cn:deepseek-v4-flash`。`OMP_BOT_HOME` 默认 `D:\Codex\work\omp-bot\profile`，首次使用须为空或不存在，历史仅保存在该专用目录。
+自行构建时使用下方 Windows 环境和全新的 D 盘输出目录。环境变量仅供桌面入口读取。
+
+| 名称 | 用途 |
+| --- | --- |
+| `OMP_BOT_API_KEY` | 本机服务密钥。缺少时显示只读引导，可直接关窗。不要提交到仓库 |
+| `OMP_BOT_HOME` | 独立资料目录，默认 `D:\Codex\work\omp-bot\profile`。首次使用须为空或不存在，历史和附件工作区在此隔离 |
+| `OMP_BOT_PORT`、`OMP_BOT_MODEL` | 默认 `7863`、`cn:deepseek-v4-flash` |
+| `OMP_BOT_MODELS` | 可选的本机模型 JSON 数组，如 `["fake-model",{"id":"fake-2","input":["text","image"]}]`。使用服务实际提供的 ID，须包含当前模型。图片只向声明可接收图片的模型提供 |
+| `OMP_BOT_APPROVAL` | 默认无写工具。显式设为 `write` 后，写入需逐次选择 OMP 给出的审批选项 |
+
+输入 `/` 可查看本期允许的命令。补全只插入文字。通过输入器的附件入口选择专用 `workspace` 中支持的文件，正文里的路径不会触发读取。每次执行和切片都须[核对遗留项和 UI 证据](docs/repository-checks.md)，未清零不合入。
 
 ```powershell
 $rune = 'D:\Codex\work\omp-rune\verified'

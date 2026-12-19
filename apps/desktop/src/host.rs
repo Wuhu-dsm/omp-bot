@@ -1,17 +1,18 @@
 //! 单对话宿主。锁只防止同一资料目录被重复打开，历史和会话租约归 OMP。
-use crate::rpc;
+use crate::{catalog::Catalog, rpc};
 use serde_json::json;
 use std::env;
 use std::fs::{self, File};
 use std::io;
-use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, Prefix};
 use std::process::{Child, Command, Stdio};
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+#[path = "job.rs"]
+mod job;
 
 pub struct Host {
     pub child: Child,
     pub pending: Option<rpc::Pending>,
+    _job: job::Job,
     _writer: File,
 }
 
@@ -25,7 +26,7 @@ impl Drop for Host {
     }
 }
 
-fn profile(home: &Path, model: &str, port: u16) -> io::Result<File> {
+fn profile(home: &Path, catalog: &Catalog, port: u16) -> io::Result<File> {
     let mut components = home.components();
     if !matches!(components.next(), Some(Component::Prefix(prefix)) if prefix.kind() == Prefix::Disk(b'D'))
         || !home.is_absolute()
@@ -38,6 +39,9 @@ fn profile(home: &Path, model: &str, port: u16) -> io::Result<File> {
         ));
     }
     fs::create_dir_all(home)?;
+    if !home.symlink_metadata()?.is_dir() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let marker = home.join(".omp-bot.lock");
     // OMP 和用户的独立资料目录也可能叫 agent。只接管空目录，保留锁文件作为后续启动的标识。
     if !marker.try_exists()? && home.read_dir()?.next().is_some() {
@@ -54,14 +58,18 @@ fn profile(home: &Path, model: &str, port: u16) -> io::Result<File> {
     writer.try_lock()?;
 
     for subdir in ["agent", "workspace", "sessions", "tmp", "daemon"] {
-        fs::create_dir_all(home.join(subdir))?;
+        let path = home.join(subdir);
+        fs::create_dir_all(&path)?;
+        if !path.symlink_metadata()?.is_dir() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
     }
     // 只向专用资料目录写入本机模型元数据。配置引用环境变量名，不保存密钥。
     let provider = json!({"providers": {"localtest": {
         "baseUrl": format!("http://127.0.0.1:{port}/v1"),
         "api": "openai-completions",
         "apiKey": "M0_LOCAL_KEY",
-        "models": [{"id": model, "name": "Rune", "reasoning": false}]
+        "models": catalog.models()
     }}});
     fs::write(home.join("agent/models.yml"), provider.to_string())?;
     let settings = home.join("agent/config.yml");
@@ -86,8 +94,16 @@ retry:
 }
 
 /// 私有标准流只承载 TSP。父进程处理窗口事件，Bun 不继承桌面驱动或其他账户凭据。
-pub fn start(bundle: &Path, home: &Path, key: &str, model: &str, port: u16) -> io::Result<Host> {
-    if key.trim().is_empty() || model.trim().is_empty() || port == 0 {
+pub fn start(
+    bundle: &Path,
+    home: &Path,
+    key: &str,
+    catalog: &Catalog,
+    port: u16,
+    resume: Option<&str>,
+    approval: bool,
+) -> io::Result<Host> {
+    if key.trim().is_empty() || catalog.active.trim().is_empty() || port == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "请检查本机模型配置",
@@ -99,7 +115,7 @@ pub fn start(bundle: &Path, home: &Path, key: &str, model: &str, port: u16) -> i
             "桌面端不接受外部驱动管道",
         ));
     }
-    let writer = profile(home, model, port)?;
+    let writer = profile(home, catalog, port)?;
     let (pipe, pending) = rpc::create()?;
     let tmp = home.join("tmp");
     let mut cmd = Command::new(bundle.join("bun.exe"));
@@ -109,14 +125,26 @@ pub fn start(bundle: &Path, home: &Path, key: &str, model: &str, port: u16) -> i
             cmd.env(name, value);
         }
     }
-    let child = cmd
-        .arg(bundle.join("omp/node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"))
-        .args(["--offline", "--continue", "--session-dir"])
+    cmd.arg(bundle.join("omp/node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"))
+        .arg("--offline");
+    if let Some(id) = resume {
+        if !crate::sessions::valid(id) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        cmd.args(["--session-id", id]);
+    } else {
+        cmd.arg("--continue");
+    }
+    if approval {
+        cmd.args(["--tools", "write", "--approval-mode", "always-ask"]);
+    } else {
+        cmd.arg("--no-tools");
+    }
+    cmd.arg("--session-dir")
         .arg(home.join("sessions"))
         .arg("--model")
-        .arg(format!("localtest/{model}"))
+        .arg(format!("localtest/{}", catalog.active))
         .args([
-            "--no-tools",
             "--no-extensions",
             "--no-skills",
             "--no-context-files",
@@ -138,19 +166,21 @@ pub fn start(bundle: &Path, home: &Path, key: &str, model: &str, port: u16) -> i
         .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", tmp.join("transpiler"))
         .env("PI_CODING_AGENT_DIR", home.join("agent"))
         .env("OMP_DAEMON_DIR", home.join("daemon"))
+        .env("OMP_DAEMON_RESUME_LEASE_GRACE_MS", "50")
+        .env("OMP_DAEMON_IDLE_GRACE_MS", "50")
         .env("OMP_SKIP_SETUP", "1")
         .env("TERM", "xterm-256color")
         .env("TERM_PROGRAM", "omp-bot")
         .env("M0_LOCAL_KEY", key)
         .env("M0_RPC_FD", pipe)
-        .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    let (guard, child) = job::Job::spawn(&mut cmd)?;
     Ok(Host {
         child,
         pending: Some(pending),
+        _job: guard,
         _writer: writer,
     })
 }

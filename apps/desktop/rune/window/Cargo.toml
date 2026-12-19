@@ -14,7 +14,7 @@ rune-conversation = { path = ".." }
 serde_json = "1"
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "295c17c77be13f6477935de0b390af7b1debc760", default-features = false, features = ["markdown"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "295c17c77be13f6477935de0b390af7b1debc760", default-features = false, features = [
-    "text-full", "text-edit", "virtual-list", "embedded-fonts", "png", "wgsl-compiler"
+    "text-full", "text-edit", "virtual-list", "embedded-fonts", "png", "svg", "webp", "layer-effects", "wgsl-compiler"
 ] }
 
 [profile.dev]

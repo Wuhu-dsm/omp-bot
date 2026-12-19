@@ -1,5 +1,7 @@
 //! Windows 无窗口验证入口。标准流仅传输 TSP，独立管道只查询本次宿主。
 
+mod driver;
+#[path = "../../../apps/desktop/src/rpc.rs"]
 mod rpc;
 
 use serde_json::{Value, json};
@@ -43,7 +45,7 @@ fn relay(mut from: impl Read, mut to: impl Write, count: &AtomicU64) -> io::Resu
 static TSP_IN: AtomicU64 = AtomicU64::new(0);
 static TSP_OUT: AtomicU64 = AtomicU64::new(0);
 
-fn drive(child: &mut Child, pipe: rpc::Pending, log: &mut File) -> io::Result<ExitStatus> {
+fn drive(child: &mut Child, pipe: driver::Pending, log: &mut File) -> io::Result<ExitStatus> {
     let (tx, rx) = mpsc::channel();
     let input = tx.clone();
     let mut stdin = child.stdin.take().unwrap();
@@ -60,7 +62,7 @@ fn drive(child: &mut Child, pipe: rpc::Pending, log: &mut File) -> io::Result<Ex
     let pid = child.id();
     let handle = child.as_handle().try_clone_to_owned()?;
     thread::spawn(move || {
-        let result = rpc::list(pipe, pid, handle);
+        let result = driver::list(pipe, pid, handle);
         let _ = tx.send(result.map(|(pipe, proof)| Event::Listed(pipe, proof)));
     });
 
@@ -89,7 +91,7 @@ fn drive(child: &mut Child, pipe: rpc::Pending, log: &mut File) -> io::Result<Ex
             Ok(Ok(Event::InputClosed(stdin))) => {
                 // 保持子进程标准输入开启，单独证明断开 RPC 能触发原生退出。
                 _held_input = Some(stdin);
-                rpc::disconnect(
+                driver::disconnect(
                     rpc.take()
                         .ok_or_else(|| io::Error::other("查询完成前驱动已断开"))?,
                 )?;
@@ -111,7 +113,7 @@ fn main() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("缺少 Bun 绝对路径"))?;
     let path = env::var_os("WIN_PROOF_TRACE").ok_or_else(|| io::Error::other("缺少记录路径"))?;
     let mut log = OpenOptions::new().create(true).append(true).open(path)?;
-    let (name, pipe) = rpc::create()?;
+    let (name, pipe) = driver::create()?;
     let mut child = Command::new(bun)
         .args(args)
         .env_remove("WIN_PROOF_TRACE")

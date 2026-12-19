@@ -328,6 +328,7 @@ dependencies = [
  "rune-paint",
  "rune-present",
  "rune-render-core",
+ "rune-render-fx",
  "rune-runtime",
  "rune-staging",
  "rune-text",
@@ -348,7 +349,9 @@ dependencies = [
  "rune-core",
  "rune-deflate",
  "rune-objc",
+ "rune-svg",
  "rune-vector",
+ "rune-webp",
  "rune-win32",
 ]
 
@@ -586,6 +589,7 @@ name = "rune-svg"
 version = "0.0.1"
 dependencies = [
  "rune-core",
+ "rune-deflate",
 ]
 
 [[package]]
@@ -710,6 +714,10 @@ version = "0.0.1"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rune-webp"
+version = "0.1.0"
 
 [[package]]
 name = "rune-wgsl"

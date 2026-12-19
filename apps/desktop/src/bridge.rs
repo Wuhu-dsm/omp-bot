@@ -1,44 +1,92 @@
-//! 将同一根的 TSP 视图转发给 Rune。消息、工具及审批都由 OMP 结算。
-use crate::{deliver, rpc, wire::Wire};
+//! 受保护的 OMP 管道和本窗口的回执。切换、授权与业务操作仍由 OMP 结算。
+use crate::{
+    deliver, sessions,
+    surface::{Surface, malformed},
+    wire::{self, Wire},
+};
 use serde_json::{Value, json};
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
-use std::process::ChildStdin;
-use std::time::{Duration, Instant};
+use std::{
+    fs::File,
+    io::{self, BufRead, BufReader, Write},
+    path::Path,
+    sync::mpsc::{self, Receiver, Sender},
+    thread,
+    time::{Duration, Instant},
+};
 
+const RPC_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// 唯一的管道所有者。超时时抛弃整条连接，不把迟到的授权当成下一次的结果。
 struct Connection {
-    stream: BufReader<File>,
-    root: String,
+    ask: Sender<()>,
+    replies: Receiver<io::Result<Value>>,
 }
 
 impl Connection {
-    fn grant(&mut self) -> io::Result<Value> {
-        self.stream.get_mut().write_all(b"{\"op\":\"binding\"}\n")?;
-        let mut line = String::new();
-        self.stream.read_line(&mut line)?;
-        let mut reply: Value = serde_json::from_str(&line)?;
-        let grant = reply["binding"].take();
-        if grant["root"] != self.root || grant["window"] != "main" {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        Ok(grant)
+    fn new(stream: File) -> Self {
+        let (ask, next) = mpsc::channel();
+        let (send, replies) = mpsc::channel();
+        thread::spawn(move || {
+            let mut stream = BufReader::new(stream);
+            while next.recv().is_ok() {
+                let answer = (|| -> io::Result<Value> {
+                    stream.get_mut().write_all(b"{\"op\":\"binding\"}\n")?;
+                    let mut line = String::new();
+                    stream.read_line(&mut line)?;
+                    if !line.ends_with('\n') {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    Ok(serde_json::from_str(&line)?)
+                })();
+                let failed = answer.is_err();
+                if send.send(answer).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Self { ask, replies }
+    }
+
+    fn inspect(&mut self) -> io::Result<Value> {
+        self.ask.send(()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+        self.replies
+            .recv_timeout(RPC_TIMEOUT)
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut,
+                mpsc::RecvTimeoutError::Disconnected => io::ErrorKind::BrokenPipe,
+            })?
     }
 }
 
-#[derive(Default)]
-pub struct Bridge {
+struct Receipt {
+    binding: Value,
+    prompts: usize,
+    rejected: u64,
+    action: String,
+    sent: Instant,
+    edit: Option<Value>,
+}
+
+pub(crate) struct Bridge<'a> {
     wire: Wire,
     connection: Option<Connection>,
+    root: Option<String>,
+    home: &'a Path,
+    catalog: crate::catalog::Catalog,
+    files: crate::attachments::Files,
+    approval: bool,
     mounted: Option<(String, Instant)>,
-    sent: Option<(Value, usize)>,
+    sent: Option<Receipt>,
+    exiting: bool,
+    pub(crate) checkpoint: Option<sessions::Checkpoint>,
+    pub(crate) recovered: Option<Value>,
+    metrics: sessions::Usage,
+    report_due: Option<Instant>,
+    list_due: bool,
 }
 
-fn nodes(view: &Value) -> impl Iterator<Item = &Value> {
-    view["nodes"].as_array().into_iter().flatten()
-}
-
-fn stop(view: &Value) -> Option<&Value> {
-    nodes(view).find(|n| {
+fn stop(surface: &Surface) -> Option<&Value> {
+    surface.nodes.values().map(|n| &n.data).find(|n| {
         matches!(
             n["p"]["role"].as_str(),
             Some("omp.composer.stop" | "omp.working.stop")
@@ -46,117 +94,486 @@ fn stop(view: &Value) -> Option<&Value> {
     })
 }
 
-fn prompts(view: &Value) -> usize {
-    nodes(view).filter(|n| n["p"]["role"] == "omp.user").count()
+fn prompts(surface: &Surface) -> usize {
+    surface
+        .nodes
+        .values()
+        .filter(|n| n.data["p"]["role"] == "omp.user")
+        .count()
 }
 
-impl Bridge {
-    pub fn connected(&self) -> bool {
+/// 当前只开放专用 workspace 下的单文件写入。只读操作、多个候选目标或路径不明时不代批。
+fn local_write(surface: &Surface, home: &Path) -> bool {
+    let mut tools = surface
+        .nodes
+        .values()
+        .map(|n| &n.data)
+        .filter(|n| n["k"] == "tool" && n["p"]["status"] == "running");
+    let Some(call) = tools.next() else {
+        return false;
+    };
+    let p = &call["p"];
+    if tools.next().is_some() || p["name"] != "write" || p["targetKind"] != "path" {
+        return false;
+    }
+    let Some(file) = p["target"].as_str() else {
+        return false;
+    };
+    crate::attachments::write_target(home, file)
+}
+
+fn permission() -> io::Error {
+    io::ErrorKind::PermissionDenied.into()
+}
+
+impl<'a> Bridge<'a> {
+    pub(crate) fn new(home: &'a Path, catalog: &crate::catalog::Catalog, approval: bool) -> Self {
+        Self {
+            wire: Wire::default(),
+            connection: None,
+            root: None,
+            home,
+            catalog: catalog.clone(),
+            files: Default::default(),
+            approval,
+            mounted: None,
+            sent: None,
+            exiting: false,
+            checkpoint: None,
+            recovered: None,
+            metrics: Default::default(),
+            report_due: None,
+            list_due: true,
+        }
+    }
+    pub(crate) fn model(&self) -> &str {
+        &self.catalog.active
+    }
+    pub(crate) fn root(&self) -> Option<&str> {
+        self.root.as_deref()
+    }
+    pub(crate) fn connected(&self) -> bool {
         self.connection.is_some()
     }
+    pub(crate) fn exiting(&self) -> bool {
+        self.exiting
+    }
 
-    pub fn connect(&mut self, pipe: File, identity: &Value, ui: &mut ChildStdin) -> io::Result<()> {
-        let root = identity["root"]
-            .as_str()
-            .ok_or(io::ErrorKind::InvalidData)?
-            .to_owned();
-        self.connection = Some(Connection {
-            stream: BufReader::new(pipe),
-            root,
-        });
+    pub(crate) fn connect(
+        &mut self,
+        pipe: File,
+        identity: &Value,
+        expected: Option<&str>,
+        ui: &mut impl Write,
+    ) -> io::Result<()> {
+        let root = identity["root"].as_str().ok_or_else(malformed)?;
+        if expected.is_some_and(|id| id != root) {
+            return Err(permission());
+        }
+        self.root = Some(root.into());
+        self.connection = Some(Connection::new(pipe));
         self.refresh(ui)
     }
 
-    pub fn feed(
+    pub(crate) fn feed(
         &mut self,
         bytes: &[u8],
-        input: &mut ChildStdin,
-        ui: &mut ChildStdin,
+        input: &mut impl Write,
+        ui: &mut impl Write,
     ) -> io::Result<()> {
-        if self.wire.feed(bytes, input)? && self.connected() {
+        if self.wire.feed(bytes, input)? && self.connected() && !self.exiting {
             self.refresh(ui)?;
         }
         Ok(())
     }
 
-    fn refresh(&mut self, ui: &mut ChildStdin) -> io::Result<()> {
-        let grant = self.connection.as_mut().unwrap().grant()?;
-        let Some(view) = self.wire.view(&grant) else {
+    pub(crate) fn poll(&mut self, ui: &mut impl Write) -> io::Result<()> {
+        if self.sent.is_some() || self.report_due.is_some_and(|due| Instant::now() >= due) {
+            self.refresh(ui)?;
+        }
+        Ok(())
+    }
+
+    fn inspect(&mut self) -> io::Result<(Value, u64)> {
+        let mut reply = self
+            .connection
+            .as_mut()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .inspect()?;
+        let grant = reply["binding"].take();
+        let rejected = reply["rejected"].as_u64().ok_or_else(malformed)?;
+        if !grant.is_null()
+            && (grant["window"] != "main"
+                || !grant["host"].is_string()
+                || !grant["epoch"].is_string()
+                || !grant["root"].is_string()
+                || !grant["approval"].is_string())
+        {
+            return Err(permission());
+        }
+        Ok((grant, rejected))
+    }
+
+    fn refresh(&mut self, ui: &mut impl Write) -> io::Result<()> {
+        let (grant, rejected) = self.inspect()?;
+        let switch = self.sent.as_ref().filter(|s| s.action.starts_with('/'));
+        if let Some(r) = &self.sent
+            && r.sent.elapsed() > Duration::from_secs(15)
+        {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        // OMP 在内部切根时暂停签发输入权。原根的事件不重新签发。
+        if grant.is_null() && switch.is_some() {
+            return Ok(());
+        }
+        let root = grant["root"].as_str().ok_or_else(permission)?;
+        let switched = Some(root) != self.root();
+        if switched {
+            let action = switch.ok_or_else(permission)?;
+            if (action.action != "/new" && action.action.strip_prefix("/resume ") != Some(root))
+                || action.binding["host"] != grant["host"]
+                || action.binding["epoch"] == grant["epoch"]
+            {
+                return Err(permission());
+            }
+            self.root = Some(root.to_owned());
+            self.wire.reset_view();
+            self.checkpoint = None;
+            self.report_due = None;
+            self.list_due = true;
+        }
+        let Some(surface) = self.wire.surface() else {
             return Ok(());
         };
-        let request = grant["approval"].as_str().unwrap_or_default();
+        let request = grant["approval"].as_str().ok_or_else(permission)?;
         if request.is_empty() {
             self.mounted = None;
         } else if self.mounted.as_ref().is_none_or(|(id, _)| id != request) {
             self.mounted = Some((request.into(), Instant::now()));
         }
-        // 管道写入成功仅代表已送达进程。等用户消息或忙态回显，避免在启动时误清草稿。
-        if let Some((original, count)) = &self.sent
-            && (prompts(&view) > *count || stop(&view).is_some() || original != &grant)
-        {
-            deliver(
-                ui,
-                &json!({"op":"ack","binding":original,"keep":original != &grant}),
-            )?;
-            self.sent = None;
-        }
-        deliver(ui, &view)
-    }
 
-    pub fn send(
-        &mut self,
-        intent: &Value,
-        input: &mut ChildStdin,
-        ui: &mut ChildStdin,
-    ) -> io::Result<()> {
-        let Some(peer) = &mut self.connection else {
-            return Ok(());
-        };
-        let grant = peer.grant()?;
-        let Some(view) = self.wire.view(&grant) else {
-            return Ok(());
-        };
-        let send = intent["event"]["ev"] == "send";
-        // 审批出现后 500ms 内，原对话框仍禁止允许。不得排队补点。
-        let early = intent["event"]["act"] == "approve"
-            && !self.mounted.as_ref().is_some_and(|(id, at)| {
-                grant["approval"] == *id && at.elapsed() >= Duration::from_millis(500)
-            });
-        let accepted = !early
-            && self.sent.is_none()
-            && (!send || stop(&view).is_none())
-            && self.wire.submit(intent, &grant, input)?;
-        if accepted && send {
-            self.sent = Some((grant, prompts(&view)));
-        } else {
-            deliver(
-                ui,
-                &json!({"op":"ack","binding":intent["binding"],"keep":true}),
-            )?;
-            if !accepted {
-                let text = if early {
-                    "请确认当前审批内容后再允许。"
+        let mut sync_draft = false;
+        let mut edit_ack = None;
+        let mut changed_model = switched;
+        if let Some(r) = &self.sent {
+            let refused =
+                rejected > r.rejected || (r.edit.is_some() && r.sent.elapsed() >= RPC_TIMEOUT);
+            let resolved = match r.action.as_str() {
+                "edit" => r.edit.as_ref().is_some_and(|expected| {
+                    expected["id"]
+                        .as_str()
+                        .and_then(|id| surface.nodes.get(id))
+                        .is_some_and(|n| {
+                            n.data["p"]["text"] == expected["text"]
+                                && n.data["p"]["cursor"] == expected["cursor"]
+                        })
+                }),
+                "send" => prompts(surface) > r.prompts || stop(surface).is_some(),
+                "interrupt" => stop(surface).is_none(),
+                "approve" | "deny" => r.binding["approval"] != grant["approval"],
+                "status.model" => surface.nodes.values().any(|n| wire::model_picker(&n.data)),
+                "activate" | "close" => {
+                    !surface.nodes.values().any(|n| wire::model_picker(&n.data))
+                }
+                "select" => !surface
+                    .nodes
+                    .values()
+                    .any(|n| n.data["p"]["role"] == "omp.autocomplete"),
+                _ => switched,
+            };
+            if refused || resolved || r.binding != grant {
+                sync_draft = r.action == "select" && resolved && !refused;
+                changed_model |= r.action == "activate" && resolved && !refused;
+                let keep =
+                    refused || !resolved || (r.action != "send" && !r.action.starts_with('/'));
+                let accepted = resolved && !refused;
+                if let Some(expected) = &r.edit {
+                    edit_ack = Some(
+                        json!({"op":"ack","binding":r.binding,"edit":true,"accepted":accepted,"keep":true,"text":expected["text"]}),
+                    );
                 } else {
-                    "未发送。请检查当前状态，单对话仅支持普通文本。"
-                };
-                deliver(ui, &json!({"op":"notice","text":text,"readonly":false}))?;
+                    deliver(
+                        ui,
+                        &json!({"op":"ack","binding":r.binding,"keep":keep,"accepted":accepted}),
+                    )?;
+                }
+                if refused {
+                    deliver(
+                        ui,
+                        &json!({"op":"notice","text":"原输入授权已失效，未重新发送。","readonly":false}),
+                    )?;
+                }
+                if r.action == "send" && r.prompts == 0 && resolved {
+                    self.list_due = true;
+                }
+                self.sent = None;
             }
+        }
+
+        let mut view = self.wire.view(&grant).ok_or_else(malformed)?;
+        if changed_model || view["op"] == "bind" {
+            let surface = self.wire.surface().unwrap();
+            if let Some(name) = surface
+                .nodes
+                .values()
+                .find(|n| {
+                    n.data["id"]
+                        .as_str()
+                        .is_some_and(|v| v.ends_with("/model/name"))
+                        && n.data["parent"]
+                            .as_str()
+                            .and_then(|id| surface.nodes.get(id))
+                            .is_some_and(|bar| bar.data["p"]["role"] == "omp.composer.model")
+                })
+                .and_then(|n| n.data["p"]["spans"].as_array())
+            {
+                let id = name
+                    .iter()
+                    .filter_map(|p| p["t"].as_str())
+                    .collect::<String>();
+                if self.catalog.contains(&id) {
+                    self.catalog.active = id;
+                }
+            }
+            let cwd = self.home.join("workspace");
+            view["git"] = cwd.ancestors().any(|p| p.join(".git").exists()).into();
+            view["models"] = json!(self.catalog.ids);
+            let files = self.files.scan(self.home, self.catalog.pictures())?;
+            if changed_model || self.recovered.is_some() {
+                view["files_reset"] = true.into();
+            }
+            if !files.is_empty() || changed_model {
+                view["files"] = json!(files);
+            }
+        }
+        view["sync_draft"] = sync_draft.into();
+        view["model"] = self.catalog.active.as_str().into();
+        view["cwd"] = self
+            .home
+            .join("workspace")
+            .to_string_lossy()
+            .as_ref()
+            .into();
+        view["permission"] = if self.approval {
+            "写入前审批"
+        } else {
+            "仅文本"
+        }
+        .into();
+        let settled = self.report_due.is_some_and(|due| Instant::now() >= due);
+        if settled {
+            self.report_due = if self.wire.surface().and_then(stop).is_some() {
+                Some(Instant::now() + Duration::from_millis(500))
+            } else {
+                None
+            };
+        }
+        if self.list_due || view["op"] == "bind" || (settled && self.report_due.is_none()) {
+            if settled && self.report_due.is_none() {
+                self.files.release();
+            }
+            self.metrics.append(self.home, &mut view)?;
+            self.list_due = false;
+        }
+        deliver(ui, &view)?;
+        if let Some(ack) = edit_ack {
+            deliver(ui, &ack)?;
+        }
+        if let Some(result) = self.recovered.take() {
+            deliver(ui, &result)?;
         }
         Ok(())
     }
 
-    pub fn close(&mut self, input: &mut ChildStdin) -> io::Result<()> {
-        let Some(mut peer) = self.connection.take() else {
+    pub(crate) fn send(
+        &mut self,
+        intent: &Value,
+        input: &mut impl Write,
+        ui: &mut impl Write,
+    ) -> io::Result<()> {
+        if !self.connected() || self.exiting {
+            return Ok(());
+        }
+        let (grant, rejected) = self.inspect()?;
+        let Some(surface) = self.wire.surface() else {
             return Ok(());
         };
-        let grant = peer.grant()?;
-        if let Some(view) = self.wire.view(&grant)
-            && let Some(button) = stop(&view)
+        let event = &intent["event"];
+        let send = event["ev"] == "send";
+        let text = event["text"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_end_matches(' ');
+        let act = event["act"].as_str().unwrap_or_default();
+        let edit = event["ev"] == "edit";
+        let picker = event["ev"] == "activate";
+        let select = event["ev"] == "select";
+        let early = act == "approve"
+            && grant == intent["binding"]
+            && !self.mounted.as_ref().is_some_and(|(id, at)| {
+                grant["approval"] == *id && at.elapsed() >= Duration::from_millis(500)
+            });
+        let target = if let Some(id) = text.strip_prefix("/resume ") {
+            Some(id) != self.root()
+                && sessions::valid(id)
+                && sessions::list(self.home)?.iter().any(|e| e["id"] == id)
+        } else {
+            true
+        };
+        let allowed = (act != "approve" || (self.approval && local_write(surface, self.home)))
+            && (!picker
+                || event["item"]
+                    .as_str()
+                    .and_then(|id| id.strip_prefix("localtest/"))
+                    .is_some_and(|id| self.catalog.contains(id)));
+        let eligible = allowed
+            && target
+            && !early
+            && self.sent.is_none()
+            && grant["root"].as_str() == self.root()
+            && intent["binding"] == grant
+            && (matches!(act, "approve" | "deny" | "interrupt") || stop(surface).is_none());
+        let files = if intent["files"].is_null() {
+            Some(String::new())
+        } else if eligible && send {
+            self.files
+                .select(self.home, self.catalog.pictures(), &intent["files"])
+        } else {
+            None
+        };
+        let checkpoint = if eligible && send && !text.starts_with('/') {
+            files.as_ref().map(|refs| {
+                let actual = if refs.is_empty() {
+                    text.into()
+                } else {
+                    format!("{text}\n{refs}")
+                };
+                sessions::Checkpoint::capture(self.home, self.root().unwrap_or_default(), &actual)
+            })
+        } else {
+            None
+        };
+        let accepted = if let Some(refs) = &files
+            && eligible
         {
-            let event = json!({"ev":"action","sf":view["sf"],"id":button["id"],"act":"interrupt"});
-            let intent = json!({"window":"main","binding":grant,"event":event});
-            self.wire.submit(&intent, &grant, input)?;
+            self.wire.submit_with_files(intent, &grant, input, refs)?
+        } else {
+            false
+        };
+        if edit && !accepted {
+            return deliver(
+                ui,
+                &json!({"op":"ack","edit":true,"binding":intent["binding"],"accepted":accepted,"keep":true}),
+            );
         }
-        rpc::disconnect(peer.stream.into_inner())
+        if accepted {
+            if let Some(mark) = checkpoint {
+                self.checkpoint = Some(mark);
+                self.report_due = Some(Instant::now() + Duration::from_millis(500));
+            }
+            if send && wire::exit(text) {
+                self.exiting = true;
+                return Ok(());
+            }
+            let action = if send {
+                if text.starts_with('/') { text } else { "send" }
+            } else if edit {
+                "edit"
+            } else if picker {
+                "activate"
+            } else if select {
+                "select"
+            } else {
+                act
+            };
+            self.sent = Some(Receipt {
+                binding: grant,
+                prompts: if send { prompts(surface) } else { 0 },
+                rejected,
+                action: action.into(),
+                sent: Instant::now(),
+                edit: edit.then(|| event.clone()),
+            });
+            if action.starts_with('/') {
+                deliver(
+                    ui,
+                    &json!({"op":"notice","text":"正在切换会话…","readonly":true}),
+                )?;
+            }
+        } else {
+            deliver(
+                ui,
+                &json!({"op":"ack","binding":intent["binding"],"keep":true,"accepted":false}),
+            )?;
+            if send && eligible && !intent["files"].is_null() {
+                self.files.release();
+            }
+            if eligible && files.is_none() && self.files.known(&intent["files"]) {
+                let mut update = self.wire.view(&grant).ok_or_else(malformed)?;
+                update["files_reset"] = true.into();
+                update["files"] = json!(self.files.scan(self.home, self.catalog.pictures())?);
+                deliver(ui, &update)?;
+            }
+            let message = if files.is_none() && eligible {
+                "附件已变化或不可用，请重新选择。"
+            } else if !allowed && act == "approve" {
+                "仅支持当前工作区内明确的单文件写入。"
+            } else if early {
+                "请确认当前审批内容后再允许。"
+            } else {
+                "未发送。请检查当前会话、权限和操作。"
+            };
+            deliver(ui, &json!({"op":"notice","text":message,"readonly":false}))?;
+        }
+        Ok(())
+    }
+
+    /// 生成中关窗先投递一次原生停止，等控件卸载再断 RPC，否则 EOF 可能早于操作撤权。
+    pub(crate) fn close(&mut self, input: &mut impl Write) -> io::Result<()> {
+        if !self.connected() || self.exiting {
+            return Ok(());
+        }
+        let Some(surface) = self.wire.surface() else {
+            self.connection.take();
+            return Ok(());
+        };
+        let Some(stop) = stop(surface) else {
+            if self
+                .sent
+                .as_ref()
+                .is_some_and(|r| r.action == "send" && prompts(surface) <= r.prompts)
+            {
+                return Ok(());
+            }
+            self.connection.take();
+            return Ok(());
+        };
+        if self.sent.as_ref().is_some_and(|r| r.action == "interrupt") {
+            return Ok(());
+        }
+        let event = json!({"ev":"action","sf":surface.id,"id":stop["id"],"act":"interrupt"});
+        let (grant, rejected) = self.inspect()?;
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        if grant["root"].as_str() != self.root() || !self.wire.submit(&intent, &grant, input)? {
+            return Err(permission());
+        }
+        self.sent = Some(Receipt {
+            binding: grant,
+            prompts: 0,
+            rejected,
+            action: "interrupt".into(),
+            sent: Instant::now(),
+            edit: None,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn drain(&mut self, bytes: &[u8], input: &mut impl Write) -> io::Result<()> {
+        self.wire.feed(bytes, input)?;
+        self.close(input)
     }
 }
+
+#[cfg(test)]
+#[path = "bridge_tests.rs"]
+mod tests;

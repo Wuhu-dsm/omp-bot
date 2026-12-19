@@ -130,7 +130,7 @@ def prepare(source, folder):
             shutil.copyfile(path, dest)
             files.append(dest)
     from omp_source import revision
-    compile_inputs = [M0 / 'omp_source.py',
+    compile_inputs = [M0 / 'omp_source.py', ROOT / 'apps/desktop/src/rpc.rs',
                       *sorted((HERE.parent / 'src').rglob('*.rs')), HERE.parent / 'Cargo.lock',
                       HERE.parent / 'Cargo.toml', M0 / 'check.mts']
     info = dict(bun=version, omp='19.8.4', omp_fork=revision(), bun_sha256=digest(shutil.which('bun')),

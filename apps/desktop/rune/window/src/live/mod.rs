@@ -1,11 +1,14 @@
 //! 原生实测入口。只在命令行明确指定时创建窗口，驱动使用本次启动的匿名管道。
 pub(crate) mod agents;
+mod composer;
 mod guide;
 #[cfg(feature = "snapshot")]
 mod headless;
 mod history;
 mod ime;
 mod meter;
+#[cfg(all(test, feature = "snapshot"))]
+mod parity;
 pub(crate) mod surface;
 use crate::{Intent, State, view};
 use rune::{App, AppHandle, AppSpec, TextEdit, Tx, WindowSpec};
@@ -32,20 +35,35 @@ pub(super) struct Session {
     surface: Value,
     editor: Value,
     awaiting: bool,
+    edit_waiting: bool,
+    refused_edit: Option<String>,
+    completing: Option<String>,
     timeline: surface::Timeline,
+    tree: crate::mounted::Surface,
     history: history::History,
     pub(super) resources: crate::resource::Resources,
     parked: HashMap<String, surface::Timeline>,
 }
 
 impl Session {
-    pub(super) fn caption(&self) -> &str {
-        if !self.notice.is_empty() {
-            &self.notice
+    pub(super) fn notify(&mut self, note: &str) {
+        note.clone_into(&mut self.notice);
+    }
+    pub(super) fn search(&self, query: &str) -> Option<(String, String)> {
+        self.timeline.search(query)
+    }
+    pub(super) fn empty(&self) -> bool {
+        self.timeline.empty()
+    }
+    pub(super) fn note(&self) -> Option<&str> {
+        if self.tree.suspended {
+            Some("会话已暂停，等待 OMP 恢复。")
+        } else if !self.notice.is_empty() {
+            Some(&self.notice)
         } else if self.attached() {
-            "本机模型"
+            None
         } else {
-            "正在连接本地 OMP…"
+            Some("正在连接本地 OMP…")
         }
     }
 
@@ -59,20 +77,51 @@ fn emit(event: Value) {
 }
 
 fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
-    let changed = history::tick(s, tx);
-    if s.live.awaiting || s.read_only {
+    let copied = s.ui.copying.is_some_and(|(_, due)| tx.clock() >= due);
+    if copied {
+        s.ui.copying = None;
+    }
+    let changed = history::tick(s, tx) | (s.live.client && s.scenery.tick(tx)) | copied;
+    if s.live.awaiting || s.live.edit_waiting || s.read_only {
         return changed;
     }
-    if let Some(intent) = s.intent.as_ref() {
+    crate::dock::close_unclaimed_picker(s);
+    if s.live
+        .refused_edit
+        .as_ref()
+        .is_some_and(|text| text != &s.draft.text)
+    {
+        s.live.refused_edit = None;
+    }
+    if let Some(event) = composer::edit_event(s) {
+        s.live.edit_waiting = true;
+        emit(
+            json!({"kind":"intent","window":s.live.key,"tag":s.live.tag,"binding":s.live.binding,
+            "event":event,"t":meter::seconds(Instant::now())}),
+        );
+    } else if let Some(intent) = s.intent.as_ref() {
+        if matches!(intent, Intent::Complete(..)) {
+            s.live.completing = Some(s.draft.text.clone());
+        }
         let event = match intent {
             Intent::Action(act, id) => json!({"ev":"action","sf":s.live.surface,"id":id,"act":act}),
-            Intent::Send(text) => {
+            Intent::Activate(id, item) => {
+                json!({"ev":"activate","sf":s.live.surface,"id":id,"item":item})
+            }
+            Intent::Complete(id, item) => {
+                json!({"ev":"select","sf":s.live.surface,"id":id,"item":item})
+            }
+            Intent::SendWithFiles(text, _) | Intent::Send(text) => {
                 json!({"ev":"send","sf":s.live.surface,"id":s.live.editor,"text":text})
             }
         };
         s.live.awaiting = true;
-        emit(json!({"kind":"intent","window":s.live.key,"tag":s.live.tag,
-            "binding":s.live.binding,"event":event,"t":meter::seconds(Instant::now())}));
+        let mut outbound = json!({"kind":"intent","window":s.live.key,"tag":s.live.tag,
+            "binding":s.live.binding,"event":event,"t":meter::seconds(Instant::now())});
+        if let Intent::SendWithFiles(_, files) = intent {
+            outbound["files"] = json!(files);
+        }
+        emit(outbound);
     }
     changed
 }
@@ -85,7 +134,11 @@ fn app(name: &'static str, title: &'static str) -> App<State> {
     if client {
         // 主对话失去编辑焦点后仍允许 Esc，先让选区、输入法和审批处理。
         spec.on_key = Some(|s, key, tx| {
+            if crate::shell::key(s, key, tx) {
+                return true;
+            }
             key.key == rune::Key::Escape
+                && !crate::dock::menu_open(s)
                 && !s.show_approval
                 && s.live.guide.is_none()
                 && crate::controls::editor_key(s, key, tx)
@@ -106,7 +159,7 @@ fn app(name: &'static str, title: &'static str) -> App<State> {
     .keep_running()
     .on_close(|s, _| emit(json!({"kind":"closed","window":s.live.key})));
     if client {
-        app
+        app.titlebar(rune::Titlebar::new(38.).controls(false))
     } else {
         meter::attach(app, name)
     }
@@ -154,33 +207,90 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
         }
         "notice" if s.live.client => {
             s.live.notice = message["text"].as_str().unwrap_or_default().to_owned();
+            if let Some(original) = message["recover"].as_str()
+                && s.draft.text.is_empty()
+                && !s.draft.is_composing()
+            {
+                s.draft.replace_text_recorded(original);
+                s.draft.set_caret(original.len());
+            }
             if message["readonly"] == true {
+                crate::dock::dismiss(s, tx);
                 s.read_only = true;
+                s.live.edit_waiting = false;
+                s.live.completing = None;
                 s.live.awaiting = false;
                 s.intent = None;
             }
         }
-        "bind" => {
+        "bind" | "patch" => {
             let restore_focus = s.read_only || s.show_approval;
-            surface::bind(s, &message);
+            let approving = s.show_approval;
+            let reset_attachments = message["files_reset"] == true && !s.ui.attachments.is_empty();
+            let readonly = s.read_only;
+            let Ok(targets) = surface::bind(s, &message) else {
+                s.read_only = true;
+                s.intent = None;
+                s.live.awaiting = false;
+                s.live.notice = "会话更新中断，请重开并核对历史。".into();
+                crate::dock::dismiss(s, tx);
+                return;
+            };
+            if message["files_reset"] == true {
+                s.ui.attachments.clear();
+            }
+            if !approving && s.show_approval && !s.ui.reduced {
+                tx.animated();
+            }
+            if s.read_only || s.show_approval {
+                crate::dock::dismiss(s, tx);
+            }
             if s.live.client && !s.read_only {
-                s.live.notice.clear();
-                if restore_focus && !s.show_approval {
+                if readonly {
+                    s.live.notice.clear();
+                }
+                if reset_attachments {
+                    s.live.notify("工作区附件已刷新，请重新选择。正文已保留。");
+                }
+                if restore_focus && !s.show_approval && !s.ui.modal() && !crate::dock::menu_open(s)
+                {
                     tx.focus("editor", false);
                 }
             }
+            surface::apply(s, tx, targets);
         }
         "agents" | "agent-ack" => agents::command(s, &message),
+        "ack" if message["edit"] == true => {
+            if message["binding"] == s.live.binding && s.live.edit_waiting {
+                s.live.edit_waiting = false;
+                if message["accepted"] != true {
+                    s.live.refused_edit = Some(s.draft.text.clone());
+                }
+            }
+        }
         "ack" => {
             if message["binding"] == s.live.binding && s.live.awaiting {
+                if message["keep"] != true {
+                    s.live.notice.clear();
+                }
+                if message["accepted"] == false {
+                    s.live.completing = None;
+                }
                 s.live.blocked = s.live.demo && message["blocked"] == true;
                 // 回执只消费那次发送的原文，停止、审批与新输入不清稿。
-                if let Some(Intent::Send(sent)) = &s.intent
+                if let Some(Intent::SendWithFiles(_, files)) = &s.intent
+                    && !s.live.blocked
+                    && message["keep"] != true
+                    && s.ui.attachments == *files
+                {
+                    s.ui.attachments.clear();
+                }
+                if let Some(Intent::Send(sent) | Intent::SendWithFiles(sent, _)) = &s.intent
                     && !s.live.blocked
                     && message["keep"] != true
                     && *sent == surface::original(&s.draft)
                 {
-                    s.draft = TextEdit::default();
+                    s.draft.replace_text("");
                     if s.live.client && !s.read_only && tx.focused() != Some("stream") {
                         tx.focus("editor", false);
                     }

@@ -77,16 +77,22 @@ class Keystroke(c.Structure):
 def press(pid, hwnd, vk=0, *, char='', shift=False, ctrl=False):
     """一次提交完整按下和抬起序列，不跨等待持有修饰键。"""
     assert c.sizeof(Keystroke) == 40
+    # 普通键要带扫描码。方向键等使用扩展标志，与数字小键盘区分。
+    # 否则在中文输入法下 Shift+左箭头可能只移动光标，丢失选区。
+    def key_event(key, flags=0):
+        extended = 0x21 <= key <= 0x28 or key in (0x2d, 0x2e)
+        return Keystroke(1, 0, key, user.MapVirtualKeyW(key, 0), flags | int(extended))
+
     mods = ([0x10] if shift else []) + ([0x11] if ctrl else [])
-    events = [Keystroke(1, 0, key) for key in mods]
+    events = [key_event(key) for key in mods]
     if char:
         units = char.encode('utf-16le')
         for i in range(0, len(units), 2):
             unit = int.from_bytes(units[i:i+2], 'little')
             events.extend([Keystroke(1, 0, 0, unit, flags) for flags in (4, 6)])
     else:
-        events.extend([Keystroke(1, 0, vk, 0, flags) for flags in (0, 2)])
-    events.extend(Keystroke(1, 0, key, 0, 2) for key in reversed(mods))
+        events.extend(key_event(vk, flags) for flags in (0, 2))
+    events.extend(key_event(key, 2) for key in reversed(mods))
     batch = (Keystroke * len(events))(*events)
     if not focused(pid, hwnd):
         raise RuntimeError('测试窗口已经失去焦点，中止输入')

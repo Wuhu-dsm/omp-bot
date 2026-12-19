@@ -1,8 +1,8 @@
 //! 上游虚拟行负责测高和回收，搜索与选区只读取该表面的原始节点。
+use crate::State;
 #[cfg(feature = "snapshot")]
 use crate::{Runtime, click};
-use crate::{State, label};
-use rune::{Color, El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, row, text_input};
+use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text_input};
 #[cfg(feature = "snapshot")]
 use rune_conversation::follows;
 use rune_kit_core::{Markdown, MarkdownStyle};
@@ -12,12 +12,20 @@ const LIMIT: f32 = LINE * 6.5;
 
 /// 只根据真实排版判定是否折叠，未裁切的原文仍由 Rune 负责排版和选中。
 pub(crate) fn bubble(s: &State, key: &str, message: &str) -> El {
+    let p = crate::skin::palette(s.ui.dark);
+    let narrow = s.ui.stage() <= 640.;
+    let fill = if s.ui.dark {
+        Color::srgb(0x1a1c26)
+    } else {
+        Color::srgb(0xf1f3f7)
+    };
     let expanded = s.controls.expanded.get(key).copied();
     let id = std::rc::Rc::<str>::from(key);
     let measured = id.clone();
     let released = id.clone();
-    let text = label(message, 15.0, 400.0, 0x1b2130)
-        .font(TextStyle::new(15.0, 400.).lh(LINE))
+    let text = rune::text(message.to_owned())
+        .color(p.ink)
+        .font(crate::skin::font(15.0, 400.).lh(LINE))
         .wrap()
         .selectable(true)
         .on_layout_tx(move |s: &mut State, rect, tx| {
@@ -37,7 +45,11 @@ pub(crate) fn bubble(s: &State, key: &str, message: &str) -> El {
     if expanded != Some(true) {
         body = body.max_h(LIMIT).clip_y();
         if expanded.is_some() {
-            let fill = Color::srgb(0xf1f3f7);
+            let fill = if s.ui.dark {
+                Color::srgb(0x161821)
+            } else {
+                fill
+            };
             let fade = el()
                 .absolute(0., LIMIT - 54.)
                 .w_full()
@@ -58,17 +70,32 @@ pub(crate) fn bubble(s: &State, key: &str, message: &str) -> El {
     }
     let mut card = col()
         .key(key)
-        .max_w_frac(1.)
-        .px(17.0)
-        .py(12.0)
+        .max_w_frac(if narrow { 0.92 } else { 0.80 })
+        .min_w(52.)
+        .px(if narrow { 15. } else { 18. })
+        .py(if narrow { 12. } else { 13. })
         .radius(21.0)
-        .fill(Color::srgb(0xf1f3f7))
-        .border(1.0, Color::srgb(0xe4e7ec))
+        .fill(fill.alpha(if s.ui.dark { 0.78 } else { 0.86 }))
+        .backdrop_blur(12.)
+        .border(
+            1.,
+            if s.ui.dark {
+                p.border
+            } else {
+                Color::srgb(0x0f172a).alpha(0.09)
+            },
+        )
         .child(body);
     if expanded.is_some() {
         let pressed = id.clone();
         let keyboard = id.clone();
         card = card
+            .cursor(if expanded == Some(true) {
+                rune::Cursor::Text
+            } else {
+                rune::Cursor::Pointer
+            })
+            .focus_ring(2., 2., p.violet)
             .focusable(true)
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 if tx.text_selection().is_none_or(|sel| sel.text().is_empty()) {
@@ -105,17 +132,24 @@ fn short(s: &State) -> El {
     if s.sample["question"].is_null() {
         return col();
     }
-    let mut chat = col().gap(22.0).w_full().py(8.0).child(bubble(
-        s,
-        "question",
-        s.sample["question"].as_str().unwrap(),
-    ));
-    let mut answer = col()
-        .gap(12.0)
+    let p = crate::skin::palette(s.ui.dark);
+    let mut chat = col()
+        .gap(22.0)
         .w_full()
-        .child(label("omp-bot", 13.0, 600.0, 0x5f6477));
+        .px(s.ui.stream_inset())
+        .py(36.)
+        .child(bubble(
+            s,
+            "question",
+            s.sample["question"].as_str().unwrap(),
+        ));
+    let mut answer = col().gap(12.0).w_full();
     for part in s.sample["answer"].as_str().unwrap().split("\n\n") {
-        answer = answer.child(label(part, 15.0, 400.0, 0x202636).wrap().selectable(true));
+        answer = answer.child(
+            crate::shell::label(part, 15., 400., p.ink)
+                .wrap()
+                .selectable(true),
+        );
     }
     chat = chat.child(answer);
     if s.show_approval {
@@ -160,7 +194,7 @@ fn content(s: &State) -> El {
                         .key(&message.id)
                         .selectable(true)
                         .copy_source(true)
-                        .render(&MarkdownStyle::neutral(false))
+                        .render(&MarkdownStyle::neutral(s.ui.dark))
                         .selection_group(false),
                 )
             },
@@ -188,6 +222,11 @@ pub fn messages(s: &State) -> El {
     col()
         .w_full()
         .key("stream")
+        .px(if s.page.is_some() {
+            s.ui.stream_inset()
+        } else {
+            0.
+        })
         .grow(1.0)
         .shrink()
         .min_h(0.0)
@@ -226,12 +265,12 @@ pub fn search(s: &State) -> El {
         .gap(8.0)
         .center_y()
         .child(
-            text_input(&s.query, TextStyle::new(14.0, 400.0))
+            text_input(&s.query, crate::skin::font(14.0, 400.0))
                 .key("query")
                 .w(210.0)
                 .h(33.0)
                 .px(10.0)
-                .color(Color::srgb(0x242936))
+                .color(crate::skin::palette(s.ui.dark).ink)
                 .radius(12.0)
                 .border(1.0, Color::srgb(0xe4e7ec))
                 .single_line()
@@ -240,19 +279,33 @@ pub fn search(s: &State) -> El {
                 .on_submit(locate),
         )
         .child(
-            label("查找", 14.0, 500.0, 0x504aba)
+            crate::shell::label("查找", 14., 500., crate::skin::palette(s.ui.dark).violet)
                 .key("find")
                 .on_press(locate),
         )
 }
 
 /// 回到底部并恢复对流式更新的跟随。
-pub fn bottom() -> El {
-    row().key("jump").w_full().center().child(
-        label("回到底部", 13.0, 500.0, 0x544eb4)
-            .key("bottom")
-            .on_press(|_: &mut State, tx: &mut Tx| tx.scroll_to_bottom_instant("stream")),
-    )
+pub fn bottom(s: &State) -> El {
+    let p = crate::skin::palette(s.ui.dark);
+    let x = (s.ui.stage() - 100.) / 2.;
+    let button = row()
+        .key("bottom")
+        .size(100., 32.)
+        .center()
+        .gap(6.)
+        .fill(p.popover)
+        .radius(9.)
+        .border(1., p.border)
+        .child(crate::skin::glyph("arrow-down", 14., p.ink))
+        .child(crate::shell::label("回到底部", 13.5, 500., p.ink));
+    row()
+        .key("jump")
+        .absolute(x, (s.ui.stream_height - 48.).max(0.))
+        .child(
+            crate::shell::action(s, button, "回到底部")
+                .on_press(|_: &mut State, tx: &mut Tx| tx.scroll_to_bottom_instant("stream")),
+        )
 }
 
 /// 逐帧驱动同一视图，跟随和上翻期间都不能丢失锚点。

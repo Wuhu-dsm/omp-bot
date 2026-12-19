@@ -8,13 +8,19 @@ mod dock;
 mod heavy;
 #[cfg(feature = "native")]
 mod live;
+#[cfg(feature = "native")]
+#[path = "../../../src/surface.rs"]
+mod mounted;
 mod resource;
 #[cfg(all(test, feature = "snapshot"))]
 mod scale_tests;
+mod scenery;
+mod shell;
+mod skin;
 
 #[cfg(feature = "snapshot")]
 use rune::{AppSpec, Env, Runtime};
-use rune::{Color, Cx, El, TextEdit, TextStyle, col, row, text};
+use rune::{Color, Cx, El, TextEdit, TextStyle, text};
 use rune_conversation::{Pick, replay::Page};
 use serde_json::Value;
 use std::{cell::RefCell, rc::Rc};
@@ -25,11 +31,16 @@ use std::{env, fs, path::PathBuf};
 #[derive(Debug, PartialEq)]
 enum Intent {
     Send(String),
+    SendWithFiles(String, Vec<String>),
+    Complete(String, String),
+    Activate(String, String),
     Action(&'static str, String),
 }
 
 #[derive(Default)]
 struct State {
+    ui: shell::Ui,
+    scenery: scenery::Scene,
     controls: controls::Controls,
     #[cfg(feature = "native")]
     live: live::Session,
@@ -72,7 +83,9 @@ fn label(content: impl Into<String>, size: f32, weight: f32, color: u32) -> El {
         .color(Color::srgb(color))
 }
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.press_cursor(rune::Cursor::Pointer);
+    cx.disabled_cursor(rune::Cursor::NotAllowed);
     #[cfg(feature = "native")]
     if let Some(page) = s.live.guide {
         return page.view();
@@ -81,66 +94,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     if !s.live.resources.is_empty() {
         return s.live.resources.view();
     }
-    let mut top = row()
-        .key("top")
-        .w_full()
-        .h(44.0)
-        .center_y()
-        .justify_between()
-        .child(label("omp-bot", 16.0, 650.0, 0x191c2a));
-    if s.page.is_some() {
-        top = top.child(conversation::search(s));
-    } else if s.read_only {
-        top = top.child(label("只读", 13.0, 500.0, 0x656c7c));
-    }
-    #[cfg(feature = "native")]
-    if s.live.client {
-        top = top.child(label(s.live.caption(), 13., 500., 0x5f6477).wrap());
-    } else if s.live.demo {
-        let note = if !s.live.attached() {
-            "正在连接本地 OMP…"
-        } else if s.live.blocked {
-            "仅支持普通文本，不能发送本地命令或文件引用"
-        } else if s.live.local {
-            "本机模型 · 7863 · 仅限文本 · 关窗清空"
-        } else {
-            "本地回环演示 · 发送“演示审批”体验写入 demo.txt · 关窗清空"
-        };
-        top = top.child(label(note, 13., 500., 0x5f6477));
-    }
-    let mut body = col()
-        .w_full()
-        .h_full()
-        .px(58.0)
-        .py(16.0)
-        .gap(12.0)
-        .fill(Color::srgb(0xffffff))
-        .child(top)
-        .child(conversation::messages(s));
-    if s.far {
-        body = body.child(conversation::bottom());
-    }
-    #[cfg(feature = "native")]
-    if let Some(strip) = s.live.agents.strip() {
-        body = body.child(strip);
-    }
-    let main = if s.show_approval {
-        body.child(dock::approval(s))
-    } else {
-        body.child(dock::composer(s))
-    };
-    #[cfg(feature = "native")]
-    if !s.live.agents.is_empty() {
-        let columns = row()
-            .w_full()
-            .h_full()
-            .child(main.key("conversation").min_w(0.).shrink());
-        return match live::agents::drawer(s) {
-            Some(pane) => columns.child(pane.key("drawer")),
-            None => columns,
-        };
-    }
-    main
+    shell::view(s, cx)
 }
 
 /// 无窗口 Runtime 实际分派鼠标按下和释放，输出原动作标识，绝不自行执行写入。

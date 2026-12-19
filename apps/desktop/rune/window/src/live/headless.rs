@@ -8,6 +8,20 @@ use std::{fs, path::PathBuf, thread, time::Duration};
 fn input(rt: &mut Runtime<State>, event: &Value) {
     let kind = event["type"].as_str().unwrap();
     match kind {
+        "key" => rt.key(KeyEvent {
+            key: match event["key"].as_str().unwrap() {
+                "Backspace" => Key::Backspace,
+                "Tab" => Key::Tab,
+                "Home" => Key::Home,
+                "End" => Key::End,
+                key => Key::Text(key.to_owned()),
+            },
+            mods: if event["ctrl"] == true {
+                Mods::CTRL
+            } else {
+                Mods::NONE
+            },
+        }),
         "text" => rt.paste(event["text"].as_str().unwrap()),
         "preedit" => rt.ime(rune::Ime::Preedit(
             event["text"].as_str().unwrap().into(),
@@ -27,12 +41,14 @@ fn input(rt: &mut Runtime<State>, event: &Value) {
                 Mods::NONE
             },
         }),
-        "click" => {
+        "click" | "hover" => {
             let key = event["key"].as_str().unwrap();
             let (x, y) = rt.find(key).expect("没有该控件");
             rt.pointer_move(x, y);
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
+            if kind == "click" {
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+            }
         }
         "shot" | "inspect" | "quit" => (),
         _ => panic!("未知测试事件"),
@@ -58,6 +74,7 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
         input(app.runtime_mut(), &event);
         app.step_frames(3).unwrap();
         if event["type"] == "shot" {
+            app.step_frames(14).unwrap();
             let name = event["name"].as_str().unwrap();
             assert!(
                 name.chars()
@@ -69,14 +86,36 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
         }
         let mut focus = None;
         app.update(|_, tx| focus = tx.focused().map(str::to_owned));
+        let controls_present: Vec<_> = [
+            "completion-0",
+            "picker-files",
+            "picker-choice",
+            "picker-item-0",
+            "picker-item-1",
+            "composer-menu",
+            "search-field",
+            "approve",
+            "deny",
+            "submit",
+            "bottom",
+            "settings",
+            "theme",
+        ]
+        .into_iter()
+        .filter(|id| app.runtime_mut().find(id).is_some())
+        .collect();
         let s = app.state();
         let (users, texts) = s.live.timeline.messages();
         let result = json!({
             "ready":true, "focus":focus, "composing":s.draft.is_composing(), "editable":controls::active(s) && !s.show_approval,
             "stop":controls::stopping(s), "approval":s.show_approval, "draft":s.draft.text,
-            "answers":texts.len(), "users":users, "texts":texts, "notice":s.live.caption(),
+            "answers":texts.len(), "users":users, "texts":texts, "notice":s.live.note().unwrap_or_default(),
             "attached":s.live.attached(), "root":s.live.binding["root"],
             "readonly":s.read_only, "awaiting":s.live.awaiting,
+            "model":s.ui.model,"files":s.ui.files,"attachments":s.ui.attachments,
+            "models":s.ui.models,"picker":s.ui.model_picker.is_some(),"controls":controls_present,
+            "sessions":s.ui.sessions.iter().map(|r|&r.id).collect::<Vec<_>>(),
+            "editing":s.live.edit_waiting,"history":s.far,"overview":s.ui.overview,
         });
         let tmp = dir.join("result.tmp");
         fs::write(&tmp, serde_json::to_vec(&result).unwrap()).unwrap();
