@@ -1,0 +1,26 @@
+运行 approval --control
+对照组复现，旧按钮命中第二次审批，仅写入临时文件
+运行 record --control
+原版录制 {'events': 0, 'cols': 80, 'rows': 24, 'duration_ms': 0, 'kinds': []}
+OMP 改动文件通过严格类型检查 6
+运行 session
+首启通过，空配置进入向导，跳过登录，再次打开登录并取消，无模型请求
+会话通过，中文及表情编辑与撤销，单轮聊天，模型选择器，主题持久化 titanium → alabaster
+运行 plan
+计划通过 ['write', 'propose'] 编辑、增删批注、另存、取消、切换会话、恢复、保留上下文并批准
+运行 agents
+代理通过：真实子代理 2 个，主会话生成期间定向发送 1 次，错误目标拒绝 2 次，三份日志无串发。
+运行 approval
+审批通过，旧点击未结算新审批，两次拒绝均送达模型，写入数为 0
+运行 record
+终端帧与 TSP 对照 {"name":"terminal","observed":3,"events":3} {"name":"tsp","observed":0,"events":0} {"name":"projection","observed":4,"events":3}
+投影录制及回放 {'events': 2, 'cols': 80, 'rows': 24, 'duration_ms': 44, 'kinds': ['history', 'viewport']}
+运行 extensions
+扩展通过，选择和取消各一次，自绘画布按 132 列裁剪，原始键、中文粘贴、重绘和销毁均生效。含指针回调的画布仅发出列数和行文本。
+运行 queue_reload
+带图排队通过，表面重建后原队列仍在，模型和日志各收到一份图文。
+运行 background
+后台作业通过，隐藏期间完成 1 次，整面重建后有对应的完成回执和模型回复
+运行 live
+真实模型通过 cn:deepseek-v4-flash 319 + 710 = 1029 结构化回复与会话记录一致
+M0 全部选定用例通过

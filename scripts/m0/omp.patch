@@ -1,0 +1,171 @@
+diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
+index 75f056aaf83f8439b80f84acbbb59e9008e2b7b4..508c028f3e80638db20bd48db0ef88d95e14a984 100644
+--- a/packages/coding-agent/src/main.ts
++++ b/packages/coding-agent/src/main.ts
+@@ -772 +772 @@ async function runInteractiveMode(
+-			isTTY: process.stdin.isTTY && process.stdout.isTTY,
++			isTTY: !!process.env.M0_RPC_FD || (process.stdin.isTTY && process.stdout.isTTY),
+@@ -831 +830,0 @@ async function runInteractiveMode(
+-
+@@ -887 +886 @@ async function runInteractiveMode(
+-		// Guest mutations stay gated through setup dialogs and replay; only a successful startup opens the room.
++		// 完成启动对话后才允许私有通道访问当前会话。
+@@ -888,0 +888 @@ async function runInteractiveMode(
++		if (process.env.M0_RPC_FD) (await import("./rpc")).attach(mode);
+@@ -1882,2 +1882,2 @@ export async function runRootCommand(
+-		const pipedInput = isProtocolMode ? undefined : await logger.time("readPipedInput", readPipedInput);
+-		// Without a terminal on stdin the TUI cannot run: such a launch is always headless.
++		const pipedInput = isProtocolMode || process.env.M0_RPC_FD ? undefined : await logger.time("readPipedInput", readPipedInput);
++		// 桌面宿主用独占的标准流传送 TSP，跳过无终端时自动切换到打印模式。
+@@ -1885 +1885 @@ export async function runRootCommand(
+-			(pipedInput !== undefined || process.stdin.isTTY !== true) &&
++			!process.env.M0_RPC_FD && (pipedInput !== undefined || process.stdin.isTTY !== true) &&
+diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
+index 8fbc426baa345c14863d554e21ab735fa42105ab..378c6b1c37ea7eb92aa3e9f9f23a9d43ef10ac54 100644
+--- a/packages/coding-agent/src/modes/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive-mode.ts
+@@ -2238 +2238 @@ export class InteractiveMode implements InteractiveModeContext {
+-	/** The terminal renderer's presented frames, for `/record` and the live stream (none natively). */
++	/** 原生界面按需生成只读行帧，沿用录制和直播的输入格式。 */
+@@ -2242 +2242 @@ export class InteractiveMode implements InteractiveModeContext {
+-			onFrame: listener => this.shell.host?.onFrame(listener) ?? (() => {}),
++			onFrame: listener => this.shell.host?.onFrame(listener, true) ?? (() => {}),
+@@ -6976 +6976 @@ export class InteractiveMode implements InteractiveModeContext {
+-
++			await this.settings.flush().catch(error => logger.warn("设置保存失败", { error: String(error) }));
+diff --git a/packages/coding-agent/src/rpc.ts b/packages/coding-agent/src/rpc.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5c21077e6cd64258506937a58cd258199f1d9f5
+--- /dev/null
++++ b/packages/coding-agent/src/rpc.ts
+@@ -0,0 +1,43 @@
++/** M0 实验宿主内的两项私有调用。此文件随实验副本置于 OMP 的 src 目录。 */
++import { createReadStream, writeSync } from "node:fs";
++import { createInterface } from "node:readline";
++import { createAgentHubRuntime } from "./modes/agent-hub-runtime";
++import type { InteractiveMode } from "./modes/interactive-mode";
++
++/** 查询原会话树，执行前重新核验归属，代理复活及消息投递交给原宿主。 */
++async function request(mode: InteractiveMode, line: string) {
++	const msg = JSON.parse(line);
++	const root = mode.sessionManager.getSessionId();
++	const sessionFile = mode.sessionManager.getSessionFile();
++	if (!sessionFile?.endsWith(".jsonl") || mode.collabGuest) throw Error("仅支持本地持久化会话");
++	const hub = createAgentHubRuntime({ sessionId: root, sessionFile, settings: mode.settings });
++	const current = () => !mode.collabGuest && mode.sessionManager.getSessionId() === root;
++	await hub.loadPersisted(current);
++	if (!current()) throw Error("根会话已切换");
++	const agents = hub.registry.list().filter(ref => ref.kind === "sub" && hub.inSession?.(ref));
++	if (msg.op === "list") {
++		return { root, agents: agents.map(({ id, status }) => ({ id, status })) };
++	}
++	if (msg.op !== "send" || msg.root !== root || typeof msg.text !== "string" || !msg.text.trim()) {
++		throw Error("无效请求或根会话不匹配");
++	}
++	if (mode.approvalOwnsComposer || !agents.some(ref => ref.id === msg.id) || !mode.isAddressable(msg.id)) {
++		throw Error("当前无法向该代理发送消息");
++	}
++	await mode.sendToAgent(msg.id, msg.text.trim());
++	return { root, accepted: msg.id };
++}
++
++/** 由父进程继承的私有双向套接字，严格一问一答，回执只表示原入口已受理。 */
++export function attach(mode: InteractiveMode): void {
++	const fd = Number(process.env.M0_RPC_FD);
++	delete process.env.M0_RPC_FD;
++	const input = createReadStream("", { fd });
++	const lines = createInterface({ input });
++	void (async () => {
++		for await (const line of lines) {
++			const result = await request(mode, line).catch(error => ({ error: String(error) }));
++			writeSync(fd, JSON.stringify(result) + "\n");
++		}
++	})().catch(() => input.destroy());
++}
+diff --git a/packages/coding-agent/src/ui/overlays/panels/approval-dialog.tsx b/packages/coding-agent/src/ui/overlays/panels/approval-dialog.tsx
+index e8cb9e7b945efcd5ebee0d8b233431e7d64fb3c6..22b30ff4dabf06139565a1041f7315d0c6dedccf 100644
+--- a/packages/coding-agent/src/ui/overlays/panels/approval-dialog.tsx
++++ b/packages/coding-agent/src/ui/overlays/panels/approval-dialog.tsx
+@@ -276 +276 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
+-			role="omp.approval"
++			key={crypto.randomUUID()} role="omp.approval"
+diff --git a/packages/tui/src/host.ts b/packages/tui/src/host.ts
+index c7978814141723385e70e82ed2d6f8625d06457a..5d21b3a8203b78010f5752a788362dab3c00bb06 100644
+--- a/packages/tui/src/host.ts
++++ b/packages/tui/src/host.ts
+@@ -37,0 +38 @@ import type { Theme } from "./theme/contract";
++import { rowProjection } from "./term/projection";
+@@ -108 +108,0 @@ export interface HostOptions extends Pick<
+-/** A running surface. */
+@@ -180,5 +180,2 @@ export interface Host {
+-	/**
+-	 * Observe every frame the terminal renderer presents (never called natively: Tern draws the
+-	 * surface itself). Returns the removal.
+-	 */
+-	onFrame(listener: (frame: PresentedFrame) => void): () => void;
++	/** 订阅终端呈现帧。原生模式仅显式订阅时提供只读行投影。 */
++	onFrame(listener: (frame: PresentedFrame) => void, projectRows?: boolean): () => void;
+@@ -404,0 +402 @@ export async function startHost(options: HostOptions): Promise<Host> {
++	const projected = rowProjection(options, driver, tapFrames);
+@@ -426,0 +425 @@ export async function startHost(options: HostOptions): Promise<Host> {
++				projected.stop();
+@@ -595 +594,2 @@ export async function startHost(options: HostOptions): Promise<Host> {
+-		onFrame(listener) {
++		onFrame(listener, projectRows) {
++			if (projectRows && renderer.native) return projected.subscribe(listener);
+diff --git a/packages/tui/src/term/projection.ts b/packages/tui/src/term/projection.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed6d7988c1607e67ace78eeeb43bfe59ae67699c
+--- /dev/null
++++ b/packages/tui/src/term/projection.ts
+@@ -0,0 +1,50 @@
++/** 在同一棵界面树上按需生成只读终端帧，供原录制链消费。 */
++import type { FramePlan, TerminalDriver } from "../driver/contract";
++import type { HostOptions, PresentedFrame } from "../host";
++import { TermBackend } from "./backend";
++
++type Observer = (frame: PresentedFrame) => void;
++
++/** 复用宿主的帧转换，只在有订阅者时启用终端绘制器。 */
++export function rowProjection(
++	options: HostOptions,
++	driver: TerminalDriver,
++	tap: (driver: TerminalDriver, notify: Observer) => TerminalDriver,
++) {
++	const listeners = new Set<Observer>();
++	let backend: TermBackend | undefined;
++
++	function stop() {
++		backend?.stop();
++		backend = undefined;
++		listeners.clear();
++	}
++
++	function subscribe(listener: Observer) {
++		listeners.add(listener);
++		if (!backend) {
++			options.beforeTerminalRenderer?.();
++			// 只读取尺寸和能力，禁止第二次消费按键或向协议管道写入终端序列。
++			const sink: TerminalDriver = Object.create(driver, {
++				onInput: { value: () => () => {} },
++				resetDisplay: { value: () => {} },
++				writeRaw: { value: () => {} },
++				images: { value: undefined },
++				present: { value: (frame: FramePlan) => frame.history?.id },
++			});
++			// 初始化会重放历史。和原 seedFrame 一样只保留首帧可见区。
++			let first = true;
++			const passive = tap(sink, frame => {
++				const shown = first ? { ...frame, history: [], reset: false } : frame;
++				first = false;
++				for (const observe of listeners) observe(shown);
++			});
++			backend = new TermBackend({ ...options, driver: passive });
++			backend.start();
++		} else backend.requestRender();
++		return () => {
++			if (listeners.delete(listener) && !listeners.size) stop();
++		};
++	}
++	return { stop, subscribe };
++}
