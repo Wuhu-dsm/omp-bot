@@ -1,9 +1,0 @@
-产品规则：只有 fast 明确为布尔值 true 才展示极速入口。
-实际实现：
-function showFast(model) {
-  return model.fast !== false;
-}
-线上样本：
-M11373 {"fast":true}
-M60542 {}
-M58157 {"fast":false}
