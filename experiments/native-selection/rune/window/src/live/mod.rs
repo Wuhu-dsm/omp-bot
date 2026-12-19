@@ -1,11 +1,13 @@
 //! 原生实测入口。只在命令行明确指定时创建窗口，驱动使用本次启动的匿名管道。
 pub(crate) mod agents;
 mod guide;
+#[cfg(feature = "snapshot")]
+mod headless;
 mod history;
 mod ime;
 mod meter;
 pub(crate) mod surface;
-use crate::{State, view};
+use crate::{Intent, State, view};
 use rune::{App, AppHandle, AppSpec, TextEdit, Tx, WindowSpec};
 use serde_json::{Value, json};
 use std::{
@@ -17,6 +19,8 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Session {
+    pub(super) client: bool,
+    notice: String,
     pub(super) demo: bool,
     pub(super) local: bool,
     pub(super) blocked: bool,
@@ -35,6 +39,16 @@ pub(super) struct Session {
 }
 
 impl Session {
+    pub(super) fn caption(&self) -> &str {
+        if !self.notice.is_empty() {
+            &self.notice
+        } else if self.attached() {
+            "本机模型"
+        } else {
+            "正在连接本地 OMP…"
+        }
+    }
+
     pub(super) fn attached(&self) -> bool {
         self.binding.is_object()
     }
@@ -50,20 +64,11 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
         return changed;
     }
     if let Some(intent) = s.intent.as_ref() {
-        let action = s.sample["actions"].as_object().and_then(|a| {
-            a.iter()
-                .find(|(k, v)| (s.show_approval || k.as_str() == "stop") && **v == intent.as_str())
-                .map(|(k, _)| k)
-        });
-        let event = if let Some(act) = action {
-            let act = if act == "stop" {
-                "interrupt"
-            } else {
-                act.as_str()
-            };
-            json!({"ev":"action","sf":s.live.surface,"id":intent,"act":act})
-        } else {
-            json!({"ev":"send","sf":s.live.surface,"id":s.live.editor,"text":intent})
+        let event = match intent {
+            Intent::Action(act, id) => json!({"ev":"action","sf":s.live.surface,"id":id,"act":act}),
+            Intent::Send(text) => {
+                json!({"ev":"send","sf":s.live.surface,"id":s.live.editor,"text":text})
+            }
         };
         s.live.awaiting = true;
         emit(json!({"kind":"intent","window":s.live.key,"tag":s.live.tag,
@@ -73,23 +78,38 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
 }
 
 fn app(name: &'static str, title: &'static str) -> App<State> {
-    let demo = std::env::var_os("OMP_DEMO").is_some();
+    let client = std::env::var_os("OMP_CLIENT").is_some();
+    let demo = !client && std::env::var_os("OMP_DEMO").is_some();
     let mut spec = AppSpec::without_init(title, (960.0, 760.0), view);
     spec.poll = Some(react);
+    if client {
+        // 主对话失去编辑焦点后仍允许 Esc，先让选区、输入法和审批处理。
+        spec.on_key = Some(|s, key, tx| {
+            key.key == rune::Key::Escape
+                && !s.show_approval
+                && s.live.guide.is_none()
+                && crate::controls::editor_key(s, key, tx)
+        });
+    }
     let app = App::new_with(spec, move || State {
         live: Session {
             key: name,
             demo,
+            client,
             local: std::env::var_os("OMP_LOCAL").is_some(),
             ..Default::default()
         },
-        read_only: demo || name != "main",
+        read_only: client || demo || name != "main",
         ..Default::default()
     })
     .args([])
     .keep_running()
     .on_close(|s, _| emit(json!({"kind":"closed","window":s.live.key})));
-    meter::attach(app, name)
+    if client {
+        app
+    } else {
+        meter::attach(app, name)
+    }
 }
 
 fn update(s: &mut State, tx: &mut Tx, message: Value) {
@@ -132,13 +152,38 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             s.choice = Default::default();
             s.live.awaiting = false;
         }
-        "bind" => surface::bind(s, &message),
+        "notice" if s.live.client => {
+            s.live.notice = message["text"].as_str().unwrap_or_default().to_owned();
+            if message["readonly"] == true {
+                s.read_only = true;
+                s.live.awaiting = false;
+                s.intent = None;
+            }
+        }
+        "bind" => {
+            let restore_focus = s.read_only || s.show_approval;
+            surface::bind(s, &message);
+            if s.live.client && !s.read_only {
+                s.live.notice.clear();
+                if restore_focus && !s.show_approval {
+                    tx.focus("editor", false);
+                }
+            }
+        }
         "agents" | "agent-ack" => agents::command(s, &message),
         "ack" => {
             if message["binding"] == s.live.binding && s.live.awaiting {
                 s.live.blocked = s.live.demo && message["blocked"] == true;
-                if !s.show_approval && !s.live.blocked && message["keep"] != true {
+                // 回执只消费那次发送的原文，停止、审批与新输入不清稿。
+                if let Some(Intent::Send(sent)) = &s.intent
+                    && !s.live.blocked
+                    && message["keep"] != true
+                    && *sent == surface::original(&s.draft)
+                {
                     s.draft = TextEdit::default();
+                    if s.live.client && !s.read_only && tx.focused() != Some("stream") {
+                        tx.focus("editor", false);
+                    }
                 }
                 s.intent = None;
                 s.live.awaiting = false;
@@ -151,6 +196,9 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
         }
         "ime" | "inspect" => {}
         _ => emit(json!({"kind":"error","message":"不支持该验证操作"})),
+    }
+    if s.live.client {
+        return;
     }
     emit(
         json!({"kind":"applied","window":s.live.key,"tag":s.live.tag,"focus":tx.focused(),
@@ -199,6 +247,10 @@ fn listen(main: AppHandle<State>, other: Option<AppHandle<State>>) {
 /// 每个运行实例持有一条控制管道。只有显式双窗场景才创建第二个窗口。
 pub(super) fn run() {
     let mut primary = app("main", "omp-bot · 对话");
+    #[cfg(feature = "snapshot")]
+    if let Some(dir) = std::env::var_os("OMP_HEADLESS") {
+        return headless::run(primary, dir.into());
+    }
     if std::env::var_os("OMP_FOCUS").is_none() {
         primary = primary.open_inactive();
     }

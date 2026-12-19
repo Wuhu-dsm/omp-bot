@@ -1,5 +1,5 @@
 //! 只发当前控件允许的操作。审批执行权和最终绑定由原宿主核对。
-use crate::State;
+use crate::{Intent, State};
 use rune::{Key, KeyEvent, Tx};
 use rune_conversation::{Action, Key as Chord, composer};
 
@@ -65,11 +65,9 @@ pub(crate) fn pick(s: &mut State, index: usize) {
 pub(crate) fn submit(s: &mut State) {
     let count = options(s).count();
     let writable = active(s) && selected(s).is_some();
-    if s.choice
-        .key("Enter", &Chord::default(), count, writable)
-        .is_some()
-    {
-        s.intent = s.controls.selection.clone();
+    if let Some(i) = s.choice.key("Enter", &Chord::default(), count, writable) {
+        let (name, _) = options(s).nth(i).unwrap();
+        s.intent = Some(Intent::Action(name, action(s, name).unwrap().to_owned()));
     }
 }
 
@@ -143,13 +141,13 @@ pub(crate) fn send(s: &mut State) {
         return;
     }
     if let Some(stop) = action(s, "stop") {
-        s.intent = Some(stop.to_owned());
+        s.intent = Some(Intent::Action("interrupt", stop.to_owned()));
     } else if !s.draft.text.trim().is_empty() {
         #[cfg(feature = "native")]
         let text = crate::live::surface::original(&s.draft);
         #[cfg(not(feature = "native"))]
         let text = s.draft.text.clone();
-        s.intent = Some(text);
+        s.intent = Some(Intent::Send(text));
     }
 }
 
@@ -162,13 +160,21 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let mut key = chord(ev, tx);
     key.composing = s.draft.is_composing();
+    #[cfg(feature = "native")]
+    let local_escape = if s.live.client {
+        s.draft.text.trim().is_empty()
+    } else {
+        s.controls.local_escape
+    };
+    #[cfg(not(feature = "native"))]
+    let local_escape = s.controls.local_escape;
     match composer(
         name,
         &key,
         s.draft.return_inserts_newline(),
         active(s),
         stopping(s),
-        s.controls.local_escape,
+        local_escape,
     ) {
         Action::Submit | Action::Stop => {
             send(s);

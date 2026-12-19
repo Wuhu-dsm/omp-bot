@@ -110,7 +110,7 @@ pub fn approval(s: &State) -> El {
 pub fn composer(s: &State) -> El {
     if s.read_only {
         #[cfg(feature = "native")]
-        if s.live.demo && !s.live.attached() {
+        if s.live.demo && !s.live.attached() && !s.live.client {
             return panel().child(label("正在启动 OMP…", 14.0, 400.0, 0x6c7283));
         }
         return panel().child(label("当前窗口只读", 14.0, 400.0, 0x6c7283));
@@ -123,6 +123,8 @@ pub fn composer(s: &State) -> El {
         .min_h(46.0)
         .on_edit(|s: &mut State| &mut s.draft)
         .on_key_preview(editor_key);
+    // Rune 按下鼠标时就会结束合成，必须核对按下之前的合成状态。
+    let composing = s.draft.is_composing();
     let button = row()
         .key("send")
         .size(64.0, 32.0)
@@ -135,9 +137,15 @@ pub fn composer(s: &State) -> El {
             600.0,
             0xffffff,
         ))
-        .on_press(send);
+        .preserve_focus_on_press(true)
+        .on_press(move |s: &mut State| {
+            if !composing {
+                send(s);
+            }
+        });
     panel().key("composer").child(input).child(
         row()
+            .key(if composing { "preedit" } else { "commands" })
             .center_y()
             .justify_between()
             .w_full()
@@ -179,5 +187,8 @@ pub fn exercise(rt: &mut rune::Runtime<State>) {
         mods: Mods::NONE,
     });
     rt.frame(0.0);
-    assert_eq!(rt.state.intent.as_deref(), Some("你好\n第二行"));
+    assert_eq!(
+        rt.state.intent,
+        Some(crate::Intent::Send("你好\n第二行".into()))
+    );
 }

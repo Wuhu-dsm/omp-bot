@@ -164,10 +164,16 @@ fn editor() {
     repeat(&mut rt, rune::PhysicalKeyCode::Enter, Key::Enter);
     assert!(rt.state.intent.is_none(), "长按回车误发");
     key(&mut rt, Key::Enter, Mods::NONE);
-    assert_eq!(rt.state.intent.as_deref(), Some("首行你好\n第二行"));
+    assert_eq!(
+        rt.state.intent,
+        Some(Intent::Send("首行你好\n第二行".into()))
+    );
     paste(&mut rt, "其他内容");
     click(&mut rt, "send");
-    assert_eq!(rt.state.intent.as_deref(), Some("首行你好\n第二行"));
+    assert_eq!(
+        rt.state.intent,
+        Some(Intent::Send("首行你好\n第二行".into()))
+    );
 }
 
 #[test]
@@ -181,7 +187,7 @@ fn ctrl_enter() {
     assert_eq!(rt.state.draft.text, "第一行\n尾行");
     assert!(rt.state.intent.is_none());
     key(&mut rt, Key::Enter, Mods::CTRL | Mods::CMD);
-    assert_eq!(rt.state.intent.as_deref(), Some("第一行\n尾行"));
+    assert_eq!(rt.state.intent, Some(Intent::Send("第一行\n尾行".into())));
 }
 
 #[test]
@@ -199,8 +205,59 @@ fn can_stop_only_from_the_authorized_composer() {
     repeat(&mut rt, rune::PhysicalKeyCode::Escape, Key::Escape);
     assert!(rt.state.intent.is_none(), "重复 Esc 被接收");
     key(&mut rt, Key::Escape, Mods::NONE);
-    assert_eq!(rt.state.intent.as_deref(), Some("cancel17"));
+    assert_eq!(
+        rt.state.intent,
+        Some(Intent::Action("interrupt", "cancel17".into()))
+    );
     assert_eq!(rt.state.draft.text, "未发草稿");
+}
+
+#[test]
+fn stop_click_keeps_editor_for_next_send() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.sample["actions"]["stop"] = "cancel17".into());
+    click(&mut rt, "editor");
+    paste(&mut rt, "继续");
+    click(&mut rt, "send");
+    assert_eq!(
+        rt.state.intent,
+        Some(Intent::Action("interrupt", "cancel17".into()))
+    );
+    assert_eq!(rt.presented_focus_key(), Some("editor"));
+    rt.update(|s, _| {
+        s.intent = None;
+        s.sample["actions"]["stop"] = serde_json::Value::Null;
+    });
+    rt.frame(0.);
+    key(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.intent, Some(Intent::Send("继续".into())));
+}
+
+#[test]
+fn preedit_blocks_stop_click() {
+    for stop in [false, true] {
+        for split_frames in [false, true] {
+            let mut rt = runtime();
+            if stop {
+                rt.update(|s, _| s.sample["actions"]["stop"] = "cancel17".into());
+            }
+            click(&mut rt, "editor");
+            rt.ime(rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+            rt.frame(0.);
+            assert!(rt.state.draft.is_composing());
+            let (x, y) = rt.find("send").unwrap();
+            rt.pointer_down(x, y);
+            if split_frames {
+                rt.frame(1. / 60.);
+            }
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            assert!(rt.state.intent.is_none());
+            // 按下鼠标时 Rune 的 FinishIme 将预编辑内容提交到文本框。
+            assert_eq!(rt.state.draft.text, "ni");
+            assert_eq!(rt.presented_focus_key(), Some("editor"));
+        }
+    }
 }
 
 fn prompt() -> Runtime<State> {
@@ -243,8 +300,11 @@ fn approval() {
     assert!(rt.state.intent.is_none());
     key(&mut rt, Key::Enter, Mods::NONE);
     assert_eq!(
-        rt.state.intent.as_deref(),
-        rt.state.sample["actions"]["deny"].as_str()
+        rt.state.intent,
+        Some(Intent::Action(
+            "deny",
+            rt.state.sample["actions"]["deny"].as_str().unwrap().into()
+        ))
     );
 }
 
@@ -266,7 +326,10 @@ fn missing_option_is_not_synthesized() {
     assert!(rt.state.intent.is_none(), "旧选择误交到新请求");
     click(&mut rt, "deny");
     click(&mut rt, "submit");
-    assert_eq!(rt.state.intent.as_deref(), Some("new-denial"));
+    assert_eq!(
+        rt.state.intent,
+        Some(Intent::Action("deny", "new-denial".into()))
+    );
 }
 
 #[test]

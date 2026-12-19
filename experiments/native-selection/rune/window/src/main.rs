@@ -21,6 +21,13 @@ use std::{cell::RefCell, rc::Rc};
 #[cfg(feature = "snapshot")]
 use std::{env, fs, path::PathBuf};
 
+/// 点击时确定发送还是调用已挂载动作。后到的表面更新不能把停止事件变成一条消息。
+#[derive(Debug, PartialEq)]
+enum Intent {
+    Send(String),
+    Action(&'static str, String),
+}
+
 #[derive(Default)]
 struct State {
     controls: controls::Controls,
@@ -31,7 +38,7 @@ struct State {
     choice: Pick,
     draft: TextEdit,
     query: TextEdit,
-    intent: Option<String>,
+    intent: Option<Intent>,
     far: bool,
     read_only: bool,
     show_approval: bool,
@@ -87,7 +94,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         top = top.child(label("只读", 13.0, 500.0, 0x656c7c));
     }
     #[cfg(feature = "native")]
-    if s.live.demo {
+    if s.live.client {
+        top = top.child(label(s.live.caption(), 13., 500., 0x5f6477).wrap());
+    } else if s.live.demo {
         let note = if !s.live.attached() {
             "正在连接本地 OMP…"
         } else if s.live.blocked {
@@ -172,7 +181,9 @@ fn drive(path: PathBuf) {
                 });
                 rt.frame(0.0);
             }
-            let intent = rt.state.intent.expect("未提交编辑框文本");
+            let Some(Intent::Send(intent)) = rt.state.intent else {
+                panic!("未提交编辑框文本")
+            };
             assert_eq!(intent, text);
             fs::write(path, intent).unwrap();
             return;
@@ -187,11 +198,11 @@ fn drive(path: PathBuf) {
     } else {
         assert_eq!(rt.state.choice.selected, Some(1));
         click(&mut rt, "submit");
-        assert_eq!(
-            rt.state.intent.as_deref(),
-            rt.state.sample["actions"]["deny"].as_str()
-        );
-        fs::write(path, rt.state.intent.as_deref().unwrap()).unwrap();
+        let Some(Intent::Action("deny", id)) = rt.state.intent else {
+            panic!("未拒绝审批")
+        };
+        assert_eq!(id, rt.state.sample["actions"]["deny"].as_str().unwrap());
+        fs::write(path, id).unwrap();
     }
 }
 

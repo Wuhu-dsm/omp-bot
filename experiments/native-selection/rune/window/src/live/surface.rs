@@ -180,9 +180,20 @@ pub(super) fn bind(s: &mut State, message: &Value) {
             }
         }
         match role(n) {
-            "omp.composer.stop" if s.live.local && p["actions"]["click"] == "interrupt" => {
+            "omp.composer.stop" | "omp.working.stop"
+                if (s.live.local || s.live.client)
+                    && p["actions"]["click"] == "interrupt"
+                    && (role(n) == "omp.composer.stop" || sample["actions"]["stop"].is_null()) =>
+            {
                 sample["actions"]["stop"] = n["id"].clone();
             }
+            "omp.error" | "omp.errorBanner" if s.live.client => data.rows.push(Line::Item(
+                "请求失败".into(),
+                "请检查本机模型服务与配置。".into(),
+            )),
+            "omp.assistant.abort" if s.live.client => data
+                .rows
+                .push(Line::Item("已停止生成".into(), String::new())),
             "omp.fleet.receipt" => data.rows.push(Line::Item(
                 format!("后台任务 · {}", status(&p["status"])),
                 p["ref"].as_str().unwrap_or("").into(),
@@ -232,6 +243,20 @@ pub(super) fn bind(s: &mut State, message: &Value) {
 }
 
 impl Timeline {
+    #[cfg(feature = "snapshot")]
+    pub(super) fn messages(&self) -> (Vec<&str>, Vec<&str>) {
+        let mut users = Vec::new();
+        let mut texts = Vec::new();
+        for line in &self.rows {
+            match line {
+                Line::User(_, text) => users.push(text.as_str()),
+                Line::Answer(text) => texts.push(text.as_str()),
+                _ => {}
+            }
+        }
+        (users, texts)
+    }
+
     /// 只计已分派到正文的助手段，单独核对思考区域不会再产生回复副本。
     pub(super) fn answers(&self) -> usize {
         self.rows

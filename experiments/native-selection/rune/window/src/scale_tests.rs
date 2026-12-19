@@ -70,8 +70,14 @@ fn scaled_hit_target() {
         assert!(before[0] > after[0] && before[1] > after[1] && after[2] > after[0]);
         hit(&mut engine, "submit", scale);
         assert_eq!(
-            engine.state().intent.as_deref(),
-            engine.state().sample["actions"]["deny"].as_str()
+            engine.state().intent,
+            Some(Intent::Action(
+                "deny",
+                engine.state().sample["actions"]["deny"]
+                    .as_str()
+                    .unwrap()
+                    .into()
+            ))
         );
         engine.runtime_mut().update(|s, _| {
             s.show_approval = false;
@@ -105,7 +111,10 @@ fn scaled_hit_target() {
             Some(&false)
         );
         hit(&mut engine, "send", scale);
-        assert_eq!(engine.state().intent.as_deref(), Some("在这个会话继续。"));
+        assert_eq!(
+            engine.state().intent,
+            Some(Intent::Send("在这个会话继续。".into()))
+        );
         engine.finish().unwrap();
     }
 }

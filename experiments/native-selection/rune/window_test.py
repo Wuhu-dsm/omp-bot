@@ -40,7 +40,7 @@ def verify_source(source, output):
 
 
 @contextmanager
-def locked_project(source, output, temp=TEMP):
+def locked_project(source, output, temp=TEMP, *, binary='rune-window'):
     """离屏和原生共用检查逻辑，临时清单只替换本地源码位置。"""
     verify_source(source, output)
     with tempfile.TemporaryDirectory(prefix='rune-build-', dir=temp) as tmp:
@@ -53,7 +53,7 @@ def locked_project(source, output, temp=TEMP):
                 raise ValueError(f'{package} 必须引用锁定的 Rune 版本')
             manifest = manifest.replace(start + git, start + f'path = "{source.as_posix()}/crates/{package}"')
         manifest = manifest.replace('path = ".."', f'path = "{HERE.as_posix()}"')
-        manifest += f'\n[[bin]]\nname = "rune-window"\npath = "{HERE.as_posix()}/window/src/main.rs"\n'
+        manifest += f'\n[[bin]]\nname = "{binary}"\npath = "{HERE.as_posix()}/window/src/main.rs"\n'
         (folder / 'Cargo.toml').write_text(manifest, encoding='utf-8')
         shutil.copyfile(HERE / 'window/snapshot.lock', folder / 'Cargo.lock')
         yield folder
