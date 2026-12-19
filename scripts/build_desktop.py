@@ -1,0 +1,72 @@
+"""构建可直接启动的 Windows 单对话包。运行期只需 Rust 窗口、入口和内置 Bun/OMP。"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNE = ROOT / 'experiments/native-selection/rune'
+sys.path[:0] = [str(RUNE), str(RUNE.parent), str(ROOT / 'scripts/m0')]
+from native_build import build_native
+from native_package import LOCAL, TEMP, configure
+from omp_source import revision
+from prove import install
+from window_test import CACHE, locked_project
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def build_client(output):
+    """成品和离屏验收包使用相同的 Rust 入口、Bun 和 OMP 提交。"""
+    target = LOCAL / 'desktop'
+    subprocess.run(['cargo', 'build', '--release', '--offline', '--locked', '--manifest-path',
+                    ROOT / 'apps/desktop/Cargo.toml'], check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
+    shutil.copyfile(target / 'release/omp-bot.exe', output / 'omp-bot.exe')
+
+
+def prepare(output):
+    configure()
+    if subprocess.check_output(['bun', '-v'], text=True).strip() != '1.4.5':
+        raise RuntimeError('桌面包需要 Bun 1.4.5')
+    if output.drive.lower() != 'd:' or output.is_relative_to(ROOT):
+        raise ValueError('请指定仓库外 D 盘新目录')
+    output.mkdir(parents=True)
+    shutil.copyfile(shutil.which('bun'), output / 'bun.exe')
+    (output / 'omp').mkdir()
+    install(output / 'omp', output)
+    build_client(output)
+
+
+def finish(source, output, headless):
+    if headless:
+        # 冻结回放也使用这个缓存。两个入口必须各自链接，避免覆盖运行中的窗口。
+        with locked_project(source, output, TEMP, binary='rune-client-check') as project:
+            subprocess.run(['cargo', 'build', '--offline', '--locked', '--features', 'native', '-j', '8'],
+                           cwd=project, check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(CACHE)))
+        (output / 'rune-bin').mkdir(exist_ok=True)
+        window = output / 'rune-bin/rune-window.exe'
+        shutil.copyfile(CACHE / 'debug/rune-client-check.exe', window)
+    else:
+        window = build_native(source, output, LOCAL / 'native')
+    files = [output / 'omp-bot.exe', output / 'bun.exe', window, output / 'omp/package-lock.json']
+    record = dict(headless=headless, omp_fork=revision(),
+                  files={file.relative_to(output).as_posix(): digest(file) for file in files})
+    (output / 'desktop.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf8')
+    print('离屏验收包' if headless else '可启动客户端', output / 'omp-bot.exe')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--headless', action='store_true', help='仅供自动化。编译支持 Rune 离屏交互的测试窗口')
+    args = parser.parse_args()
+    prepare(args.output.resolve())
+    finish(args.source.resolve(), args.output.resolve(), args.headless)
