@@ -22,6 +22,8 @@ pub(crate) struct Controls {
     pub expanded: std::collections::HashMap<std::rc::Rc<str>, bool>,
     /// 宿主允许当前目标接收本地停止快捷键。
     pub local_escape: bool,
+    /// 输入器无冲突 M2.1 编辑状态（KillRing、跳转、列保持）。
+    pub editor: crate::editor_ops::EditorOps,
     /// 选择只属于当时显示的动作。目标失效时不能拿旧序号提交新请求。
     selection: Option<String>,
 }
@@ -187,6 +189,17 @@ pub(crate) fn send(s: &mut State) {
     }
 }
 
+fn can_edit_composer(s: &State) -> bool {
+    active(s)
+        && !s.read_only
+        && s.controls.editor_focus
+        && !s.draft.is_composing()
+        && !s.show_approval
+        && s.ui.model_picker.is_none()
+        && !crate::dock::menu_open(s)
+        && s.intent.is_none()
+}
+
 /// Rune 先处理输入法确认，再分派预览按键。换行、撤销和文本选择交给 TextEdit。
 pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // 与上游 app.exit 共用前删键。长按即使删空也不能关闭会话。
@@ -198,6 +211,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && (matches!(ev.key, Key::Command('d' | 'D'))
             || matches!(&ev.key,Key::Text(t) if t.eq_ignore_ascii_case("d")))
     {
+        s.controls.editor.clear_transient();
         if !active(s)
             || s.draft.is_composing()
             || s.show_approval
@@ -221,9 +235,42 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if s.controls.editor.is_jump_armed() {
+        if !can_edit_composer(s) {
+            s.controls.editor.clear_transient();
+            return crate::editor_ops::classify(ev).is_some();
+        }
+        match s.controls.editor.finish_jump(&mut s.draft, &s.ui.current, ev) {
+            crate::editor_ops::JumpOutcome::Consumed => {
+                s.controls.completion_hidden = true;
+                return true;
+            }
+            crate::editor_ops::JumpOutcome::Cancelled | crate::editor_ops::JumpOutcome::NotArmed => {}
+        }
+    }
     if crate::dock::completion_key(s, ev, tx) {
+        s.controls.editor.clear_transient();
         return true;
     }
+    if let Some(action) = crate::editor_ops::classify(ev) {
+        if !can_edit_composer(s) {
+            s.controls.editor.clear_transient();
+            return true;
+        }
+        let outcome = s
+            .controls
+            .editor
+            .apply(&mut s.draft, &s.ui.current, action, ev);
+        if outcome.mutated {
+            s.controls.highlighted = 0;
+            s.controls.completion_hidden = false;
+        }
+        if outcome.hide_completion {
+            s.controls.completion_hidden = true;
+        }
+        return true;
+    }
+    s.controls.editor.clear_transient();
     let name = match ev.key {
         Key::Enter => "Enter",
         Key::Escape => "Escape",

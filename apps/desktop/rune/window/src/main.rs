@@ -8,6 +8,7 @@ mod controls;
 mod controls_tests;
 mod conversation;
 mod dock;
+mod editor_ops;
 #[cfg(feature = "snapshot")]
 mod heavy;
 #[cfg(feature = "native")]

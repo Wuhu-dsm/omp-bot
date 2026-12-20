@@ -967,3 +967,465 @@ fn composer_selection_cannot_follow_replaced_item() {
         assert!(rt.state.intent.is_none());
     }
 }
+
+fn ctrl_mods() -> Mods {
+    Mods::CTRL | Mods::CMD
+}
+
+fn set_draft(rt: &mut Runtime<State>, text: &str, anchor: usize, focus: usize) {
+    rt.update(|s, _| {
+        s.draft.replace_text_recorded(text);
+        s.draft.set_selection(anchor, focus);
+    });
+    rt.frame(0.);
+}
+
+#[test]
+fn editor_word_class_and_boundaries() {
+    use editor_ops::{WordClass, word_class, word_end_after, word_start_before};
+    assert_eq!(word_class(" "), WordClass::Blank);
+    assert_eq!(word_class("\u{3000}"), WordClass::Blank);
+    assert_eq!(word_class("中"), WordClass::Cjk);
+    assert_eq!(word_class("あ"), WordClass::Cjk);
+    assert_eq!(word_class("ア"), WordClass::Cjk);
+    assert_eq!(word_class("한"), WordClass::Cjk);
+    assert_eq!(word_class("a"), WordClass::Word);
+    assert_eq!(word_class("9"), WordClass::Word);
+    assert_eq!(word_class("_"), WordClass::Word);
+    assert_eq!(word_class("."), WordClass::Delimiter);
+    assert_eq!(word_class("!"), WordClass::Delimiter);
+    // 与锁定版 OMP `editor.ts:63`（Bun 验证 `/^[\p{P}\p{S}]/u.test("🐱") === true`）一致。
+    assert_eq!(word_class("🐱"), WordClass::Delimiter);
+    assert_eq!(word_class("\u{200b}"), WordClass::Other);
+
+    // 内部连字符与撇号连接词，双连字符与尾随连字符不连接。
+    assert_eq!(word_start_before("don't foo-bar", 13), 6);
+    assert_eq!(word_start_before("don't foo-bar", 5), 0);
+    assert_eq!(word_end_after("don't foo-bar", 0), 5);
+    assert_eq!(word_end_after("foo--bar foo-", 0), 3);
+    assert_eq!(word_start_before("foo--bar", 8), 5);
+
+    // CJK 与非 BMP / 肤色 / 国旗 / ZWJ emoji 绝不拆分字素或 UTF-8。
+    let sample = "中文 mixed 🐱👍🏽👨‍👩‍👧‍👦🇺🇸\n次行";
+    let mut pos = 0;
+    while pos < sample.len() {
+        let next = word_end_after(sample, pos);
+        assert!(next > pos && sample.is_char_boundary(next), "pos={pos} next={next}");
+        pos = next;
+    }
+    while pos > 0 {
+        let prev = word_start_before(sample, pos);
+        assert!(prev < pos && sample.is_char_boundary(prev), "pos={pos} prev={prev}");
+        pos = prev;
+    }
+    assert_eq!(word_start_before("a\r\nb", 3), 1);
+    assert_eq!(word_end_after("a\r\nb", 1), 3);
+}
+
+#[test]
+fn editor_non_conflicting_navigation_and_reverse_selection() {
+    let mut rt = dock_surface(960., 760., true, false);
+    click(&mut rt, "editor");
+    let text = "中文 mixed 🐱👨‍👩‍👧‍👦 don't\n第二行";
+    set_draft(&mut rt, text, text.len(), text.len());
+
+    key(&mut rt, Key::Command('b'), Mods::ALT);
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "第二行");
+    key(&mut rt, Key::Command('b'), Mods::ALT);
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "\n第二行");
+    key(&mut rt, Key::Left, ctrl_mods());
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "don't\n第二行");
+    key(&mut rt, Key::Left, Mods::ALT);
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "🐱👨‍👩‍👧‍👦 don't\n第二行");
+    key(&mut rt, Key::Command('f'), Mods::ALT);
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], " don't\n第二行");
+    key(&mut rt, Key::Right, ctrl_mods());
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "\n第二行");
+    key(&mut rt, Key::Right, Mods::ALT);
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "第二行");
+    key(&mut rt, Key::Command('e'), ctrl_mods());
+    assert_eq!(rt.state.draft.focus, text.len());
+
+    // Shift 反向选区在字素/词/行尾导航下保持 anchor > focus。
+    set_draft(&mut rt, text, text.len(), text.len());
+    key(&mut rt, Key::Command('b'), Mods::ALT | Mods::SHIFT);
+    assert!(rt.state.draft.anchor > rt.state.draft.focus);
+    assert_eq!(rt.state.draft.selected(), "第二行");
+    key(&mut rt, Key::Command('f'), ctrl_mods() | Mods::SHIFT);
+    assert_eq!(rt.state.draft.anchor, text.len());
+    assert_eq!(rt.state.draft.selected(), "二行");
+    // 不带 Shift 的 Ctrl+F 将选区折叠到末尾。
+    key(&mut rt, Key::Command('f'), ctrl_mods());
+    assert_eq!(rt.state.draft.anchor, text.len());
+    assert_eq!(rt.state.draft.focus, text.len());
+
+    // 确认 Ctrl+F 跳过完整 ZWJ emoji 字素而非拆开。
+    let zwj = "🐱👨‍👩‍👧‍👦中";
+    set_draft(&mut rt, zwj, 0, 0);
+    key(&mut rt, Key::Command('f'), ctrl_mods());
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "👨‍👩‍👧‍👦中");
+    key(&mut rt, Key::Command('f'), ctrl_mods());
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "中");
+
+    // Ctrl+E 停在逻辑行尾，不越过换行。
+    set_draft(&mut rt, text, 0, 0);
+    key(&mut rt, Key::Command('e'), ctrl_mods());
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "\n第二行");
+
+    // 冲突键保持原状：Ctrl+A 全选、Ctrl+C 复制、Ctrl+Z 撤销、Ctrl+Y 重做。
+    let clip = rune::clipboard::memory();
+    rt.use_clipboard(&clip);
+    set_draft(&mut rt, "甲乙丙", 0, 0);
+    key(&mut rt, Key::Command('a'), ctrl_mods());
+    assert_eq!(rt.state.draft.selected(), "甲乙丙");
+    key(&mut rt, Key::Command('c'), ctrl_mods());
+    assert_eq!(clip.text().as_deref().map(String::as_str), Some("甲乙丙"));
+    assert!(rt.state.intent.is_none());
+    key(&mut rt, Key::Delete, Mods::NONE);
+    assert_eq!(rt.state.draft.text, "");
+    key(&mut rt, Key::Command('z'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "甲乙丙");
+    key(&mut rt, Key::Command('y'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "");
+}
+
+#[test]
+fn editor_page_up_page_down_and_selection() {
+    let mut rt = dock_surface(960., 760., true, false);
+    click(&mut rt, "editor");
+    let lines = [
+        "line0-中文",
+        "line1",
+        "line2",
+        "line3-🐱",
+        "line4",
+        "line5",
+        "short",
+        "line7",
+        "line8",
+        "line9-尾",
+    ];
+    let text = lines.join("\n");
+    let start_col6 = 6;
+    set_draft(&mut rt, &text, start_col6, start_col6);
+    key(&mut rt, Key::PageDown, Mods::NONE);
+    assert_eq!(rt.state.draft.line_of_byte(rt.state.draft.focus), 6);
+    assert_eq!(
+        rt.state.draft.focus,
+        rt.state.draft.line_range(6).end,
+        "短行应钳制到行尾"
+    );
+    // 再次 PageDown 应钳制到末行并保留原先偏好列 6。
+    key(&mut rt, Key::PageDown, Mods::NONE);
+    assert_eq!(rt.state.draft.line_of_byte(rt.state.draft.focus), 9);
+    assert_eq!(rt.state.draft.focus, rt.state.draft.line_range(9).start + 6);
+    // PageUp 向上翻 6 行（9 -> 3）。
+    key(&mut rt, Key::PageUp, Mods::NONE);
+    assert_eq!(rt.state.draft.line_of_byte(rt.state.draft.focus), 3);
+    // 再次 PageUp 钳制到第 0 行。
+    key(&mut rt, Key::PageUp, Mods::NONE);
+    assert_eq!(rt.state.draft.line_of_byte(rt.state.draft.focus), 0);
+
+    // Shift+PageUp 保留反向选区。
+    let end = text.len();
+    set_draft(&mut rt, &text, end, end);
+    key(&mut rt, Key::PageUp, Mods::SHIFT);
+    assert_eq!(rt.state.draft.anchor, end);
+    assert!(rt.state.draft.focus < end);
+    assert_eq!(rt.state.draft.line_of_byte(rt.state.draft.focus), 3);
+    key(&mut rt, Key::PageDown, Mods::SHIFT);
+    assert_eq!(rt.state.draft.anchor, end);
+    assert_eq!(rt.state.draft.line_of_byte(rt.state.draft.focus), 9);
+}
+
+#[test]
+fn editor_jump_forward_backward_and_cancel() {
+    let mut rt = dock_surface(960., 760., true, false);
+    click(&mut rt, "editor");
+    let text = "a甲🐱b\nc甲d";
+    set_draft(&mut rt, text, 0, 2);
+
+    // 前向跳跳过当前字符，找到后续中文/emoji，清除选区且不插入目标字符。
+    key(&mut rt, Key::Text("]".into()), ctrl_mods());
+    key(&mut rt, Key::Text("🐱".into()), Mods::NONE);
+    assert_eq!(rt.state.draft.text, text);
+    assert_eq!(rt.state.draft.anchor, rt.state.draft.focus);
+    assert!(&rt.state.draft.text[rt.state.draft.focus..].starts_with('🐱'));
+
+    // 反向跳到前面的 'a'（验证单字符向前回看也能命中索引 0）。
+    set_draft(&mut rt, "abc", 1, 1);
+    key(&mut rt, Key::Text("]".into()), ctrl_mods() | Mods::ALT);
+    key(&mut rt, Key::Text("a".into()), Mods::NONE);
+    assert_eq!(rt.state.draft.focus, 0);
+
+    // 前向跳跳过光标处的同类字符。
+    set_draft(&mut rt, "aaa", 0, 0);
+    key(&mut rt, Key::Text("]".into()), ctrl_mods());
+    key(&mut rt, Key::Text("a".into()), Mods::NONE);
+    assert_eq!(rt.state.draft.focus, 1);
+
+    // 未命中仍清除选区且不改文本。
+    set_draft(&mut rt, "hello", 1, 4);
+    key(&mut rt, Key::Text("]".into()), ctrl_mods());
+    key(&mut rt, Key::Text("z".into()), Mods::NONE);
+    assert_eq!(rt.state.draft.text, "hello");
+    assert_eq!(rt.state.draft.anchor, rt.state.draft.focus);
+    assert_eq!(rt.state.draft.focus, 4);
+
+    // 非文本键取消跳转并保留原按键语义（Ctrl+E 仍跳到行尾）。
+    set_draft(&mut rt, "hello world", 0, 0);
+    key(&mut rt, Key::Text("]".into()), ctrl_mods());
+    key(&mut rt, Key::Command('e'), ctrl_mods());
+    assert!(!rt.state.controls.editor.is_jump_armed());
+    assert_eq!(rt.state.draft.focus, 11);
+
+    // 连续按两次 Ctrl+] 直接消费并取消，不插入也不移动。
+    set_draft(&mut rt, "abc", 0, 0);
+    key(&mut rt, Key::Text("]".into()), ctrl_mods());
+    key(&mut rt, Key::Text("]".into()), ctrl_mods());
+    assert!(!rt.state.controls.editor.is_jump_armed());
+    key(&mut rt, Key::Text("c".into()), Mods::NONE);
+    assert_eq!(rt.state.draft.text, "cabc");
+
+    // 会话根切换使挂起的跳转失效。
+    set_draft(&mut rt, "abc", 0, 0);
+    key(&mut rt, Key::Text("]".into()), ctrl_mods());
+    rt.update(|s, _| s.ui.current = "root-2".into());
+    key(&mut rt, Key::Text("c".into()), Mods::NONE);
+    assert_eq!(rt.state.draft.text, "cabc");
+}
+
+#[test]
+fn editor_kill_ring_merge_limit_and_yank_pop() {
+    let mut rt = dock_surface(960., 760., true, false);
+    click(&mut rt, "editor");
+
+    // 连续前删（Ctrl+W + Super+Alt+Backspace）前置合并为一条。
+    set_draft(&mut rt, "one two three", 13, 13);
+    key(&mut rt, Key::Command('w'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "one two ");
+    key(&mut rt, Key::Backspace, Mods::LOGO | Mods::ALT);
+    assert_eq!(rt.state.draft.text, "one ");
+    assert_eq!(rt.state.controls.editor.kill_ring.entries(), &["two three"]);
+
+    // 移动光标打断合并链；连续后删（Alt+D + Super+Alt+D + Super+Alt+Delete）追加合并。
+    key(&mut rt, Key::Home, Mods::NONE);
+    set_draft(&mut rt, "alpha beta gamma delta", 0, 0);
+    key(&mut rt, Key::Command('d'), Mods::ALT);
+    key(&mut rt, Key::Command('d'), Mods::LOGO | Mods::ALT);
+    key(&mut rt, Key::Delete, Mods::LOGO | Mods::ALT);
+    assert_eq!(rt.state.draft.text, " delta");
+    assert_eq!(
+        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        Some("alpha beta gamma")
+    );
+
+    // Ctrl+U 删除到行首；在列 0 删除上一行换行符（前置合并）。
+    set_draft(&mut rt, "first\nsecond", 12, 12);
+    key(&mut rt, Key::Command('u'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "first\n");
+    key(&mut rt, Key::Command('u'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "first");
+    assert_eq!(
+        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        Some("\nsecond")
+    );
+
+    // Ctrl+Backspace / Alt+Backspace / Ctrl+Delete / Alt+Delete 也记录进 KillRing 且保持原生删除。
+    set_draft(&mut rt, "foo bar baz", 11, 11);
+    key(&mut rt, Key::Backspace, ctrl_mods());
+    key(&mut rt, Key::Backspace, Mods::ALT);
+    assert_eq!(rt.state.draft.text, "foo ");
+    assert_eq!(
+        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        Some("bar baz")
+    );
+    set_draft(&mut rt, "one two three", 0, 0);
+    key(&mut rt, Key::Delete, ctrl_mods());
+    key(&mut rt, Key::Delete, Mods::ALT);
+    assert_eq!(rt.state.draft.text, "three");
+    assert_eq!(
+        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        Some("one two ")
+    );
+
+    // KillRing 上限 60：连续 65 次非相邻杀入仅保留最新 60 条。
+    rt.update(|s, _| s.controls.editor = Default::default());
+    for i in 0..65 {
+        let word = format!("w{i:02}");
+        set_draft(&mut rt, &word, word.len(), word.len());
+        key(&mut rt, Key::Command('w'), ctrl_mods());
+    }
+    assert_eq!(rt.state.controls.editor.kill_ring.len(), editor_ops::KILL_RING_LIMIT);
+    assert_eq!(rt.state.controls.editor.kill_ring.entries()[0], "w05");
+    assert_eq!(rt.state.controls.editor.kill_ring.entries()[59], "w64");
+
+    // yank() helper + Alt+Y（yankPop）循环回退，且 revision/text/cursor/root 失配时拒绝。
+    set_draft(&mut rt, "prefix ", 7, 7);
+    rt.update(|s, _| {
+        let root = s.ui.current.clone();
+        assert!(s.controls.editor.kill_ring.yank(&mut s.draft, &root));
+    });
+    assert_eq!(rt.state.draft.text, "prefix w64");
+    key(&mut rt, Key::Command('y'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, "prefix w63");
+    key(&mut rt, Key::Command('y'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, "prefix w62");
+
+    // 光标移动后 Alt+Y 必须拒绝。
+    key(&mut rt, Key::Left, Mods::NONE);
+    let after_move = rt.state.draft.text.clone();
+    key(&mut rt, Key::Command('y'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, after_move);
+
+    // 文本被直接篡改后 Alt+Y 必须拒绝。
+    set_draft(&mut rt, "x ", 2, 2);
+    rt.update(|s, _| {
+        let root = s.ui.current.clone();
+        assert!(s.controls.editor.kill_ring.yank(&mut s.draft, &root));
+        s.draft.text = "x tamper".into();
+        s.draft.anchor = s.draft.text.len();
+        s.draft.focus = s.draft.text.len();
+    });
+    key(&mut rt, Key::Command('y'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, "x tamper");
+
+    // revision 变更（Ctrl+Z）后 Alt+Y 必须拒绝。
+    set_draft(&mut rt, "y ", 2, 2);
+    rt.update(|s, _| {
+        let root = s.ui.current.clone();
+        assert!(s.controls.editor.kill_ring.yank(&mut s.draft, &root));
+    });
+    key(&mut rt, Key::Command('z'), ctrl_mods());
+    let undone = rt.state.draft.text.clone();
+    key(&mut rt, Key::Command('y'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, undone);
+
+    // 会话根切换后 Alt+Y 必须拒绝。
+    set_draft(&mut rt, "z ", 2, 2);
+    rt.update(|s, _| {
+        let root = s.ui.current.clone();
+        assert!(s.controls.editor.kill_ring.yank(&mut s.draft, &root));
+        s.ui.current = "root-other".into();
+    });
+    let switched = rt.state.draft.text.clone();
+    key(&mut rt, Key::Command('y'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, switched);
+
+    // 原子 Pill 在词导航与 Ctrl+W 下不被拆半。
+    rt.update(|s, _| {
+        s.draft.replace_text_recorded("ab ");
+        s.draft.set_caret(3);
+        s.draft.insert_pill("img-1", "图片 1");
+        s.draft.insert(" cd");
+        s.draft.set_caret(s.draft.text.find(" cd").unwrap());
+    });
+    rt.frame(0.);
+    assert_eq!(rt.state.draft.pills().count(), 1);
+    key(&mut rt, Key::Command('b'), Mods::ALT);
+    assert_eq!(rt.state.draft.focus, 3);
+    key(&mut rt, Key::Command('f'), Mods::ALT);
+    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], " cd");
+    key(&mut rt, Key::Command('w'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "ab  cd");
+}
+
+#[test]
+fn editor_alt_undo_redo_and_spelling_noop() {
+    let mut rt = dock_surface(960., 760., true, false);
+    click(&mut rt, "editor");
+    set_draft(&mut rt, "alpha beta", 10, 10);
+    key(&mut rt, Key::Command('w'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "alpha ");
+
+    // Ctrl+- 撤销，Ctrl+Shift+6 重做。
+    key(&mut rt, Key::Text("-".into()), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "alpha beta");
+    key(&mut rt, Key::Text("6".into()), ctrl_mods() | Mods::SHIFT);
+    assert_eq!(rt.state.draft.text, "alpha ");
+
+    // Ctrl+_ 撤销，Ctrl+^ 重做。
+    key(&mut rt, Key::Text("_".into()), ctrl_mods() | Mods::SHIFT);
+    assert_eq!(rt.state.draft.text, "alpha beta");
+    key(&mut rt, Key::Text("^".into()), ctrl_mods() | Mods::SHIFT);
+    assert_eq!(rt.state.draft.text, "alpha ");
+
+    // Ctrl+. 在 Windows 为显式无操作：不修改草稿、不产生提交意图。
+    key(&mut rt, Key::Text(".".into()), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "alpha ");
+    assert!(rt.state.intent.is_none());
+}
+
+#[test]
+fn editor_guards_prevent_mutation_and_clear_transient() {
+    for mode in [
+        "ime",
+        "read_only",
+        "approval",
+        "picker",
+        "menu",
+        "intent",
+        "unfocused",
+    ] {
+        let mut rt = dock_surface(960., 760., true, false);
+        click(&mut rt, "editor");
+        set_draft(&mut rt, "hello world", 11, 11);
+        key(&mut rt, Key::Text("]".into()), ctrl_mods());
+        assert!(rt.state.controls.editor.is_jump_armed());
+
+        if mode == "ime" {
+            rt.ime(rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+            rt.frame(0.);
+        } else {
+            rt.update(|s, _| match mode {
+                "read_only" => s.read_only = true,
+                "approval" => s.show_approval = true,
+                "picker" => s.ui.model_picker = Some("layer/1".into()),
+                "menu" => s.controls.menu = Some(dock::Menu::Model),
+                "intent" => s.intent = Some(Intent::Send("pending".into())),
+                "unfocused" => s.controls.editor_focus = false,
+                _ => unreachable!(),
+            });
+            rt.frame(0.);
+        }
+
+        // 在阻塞态下直接调用 editor_key（避免 read_only 未挂载输入框导致跳过验证）。
+        rt.update(|s, tx| {
+            let _ = controls::editor_key(
+                s,
+                &KeyEvent {
+                    key: Key::Command('w'),
+                    mods: ctrl_mods(),
+                },
+                tx,
+            );
+            let _ = controls::editor_key(
+                s,
+                &KeyEvent {
+                    key: Key::Command('d'),
+                    mods: Mods::ALT,
+                },
+                tx,
+            );
+            let _ = controls::editor_key(
+                s,
+                &KeyEvent {
+                    key: Key::Command('u'),
+                    mods: ctrl_mods(),
+                },
+                tx,
+            );
+            let _ = controls::editor_key(
+                s,
+                &KeyEvent {
+                    key: Key::Text("-".into()),
+                    mods: ctrl_mods(),
+                },
+                tx,
+            );
+        });
+        assert_eq!(rt.state.draft.text, "hello world", "mode={mode}");
+        assert!(!rt.state.controls.editor.is_jump_armed(), "mode={mode}");
+        assert_eq!(rt.state.controls.editor.kill_ring.len(), 0, "mode={mode}");
+    }
+}
