@@ -95,6 +95,7 @@ pub(super) fn overview(s: &State, p: Palette) -> El {
         )
         .shadow(5., 19., p.ink.alpha(0.08))
         .hit()
+        .on_press(|_: &mut State, tx: &mut Tx| tx.live_only())
         .child(
             row()
                 .h(32.)

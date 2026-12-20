@@ -374,6 +374,10 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.draft.is_composing() || s.ui.search.is_composing() {
         return false;
     }
+    #[cfg(feature = "native")]
+    if crate::live::surface::panel_key(s, event, tx) {
+        return true;
+    }
     if event.key == Key::Escape {
         if sidebar::cancel(s, tx) {
             return true;
@@ -495,6 +499,8 @@ fn note(s: &State) -> Option<&str> {
 }
 fn workspace(s: &State, p: Palette) -> El {
     let view = col().key("conversation").h_full().min_w(0.).grow(1.);
+    #[cfg(feature = "native")]
+    let view = crate::live::surface::pause_bar(s, view);
     let w = s.column_width();
     let mut draft = col()
         .key("draft-slot")
@@ -522,6 +528,8 @@ fn workspace(s: &State, p: Palette) -> El {
                 .fill(p.popover.alpha(0.96)),
         );
     }
+    #[cfg(feature = "native")]
+    let mut draft = crate::live::surface::notices(s, draft);
     draft = draft.child(if s.show_approval {
         dock::approval(s)
     } else {

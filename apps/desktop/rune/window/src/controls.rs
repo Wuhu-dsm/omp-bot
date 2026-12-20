@@ -52,6 +52,10 @@ pub(crate) fn options(s: &State) -> impl Iterator<Item = (&'static str, &'static
 
 /// 失权或等待回执时，所有写入入口共用此条件。
 pub(crate) fn active(s: &State) -> bool {
+    #[cfg(feature = "native")]
+    if crate::live::surface::editor_blocked(s) {
+        return false;
+    }
     !s.read_only && s.intent.is_none()
 }
 

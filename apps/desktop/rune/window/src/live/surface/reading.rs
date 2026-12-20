@@ -200,6 +200,7 @@ pub(crate) fn render(s: &State) -> El {
     let mut turn = col().w_full();
     for (i, line) in rows.iter().enumerate() {
         let elem = match line {
+            Line::Message(message) => super::messages::render(s, i, message),
             Line::User(key, body) => {
                 if i > 0 {
                     chat = chat.child(turn);
@@ -214,26 +215,7 @@ pub(crate) fn render(s: &State) -> El {
                 matches!(rows.get(i + 1), Some(Line::User(..)))
                     || (i + 1 == rows.len() && !controls::stopping(s)),
             ),
-            Line::Item(title, description) => {
-                let mut card = col()
-                    .key(format!("line-{i}"))
-                    .w_full()
-                    .padding(13.)
-                    .gap(6.)
-                    .radius(14.)
-                    .mb(8.)
-                    .fill(p.popover.alpha(0.68))
-                    .border(1., p.border)
-                    .child(label(title, 14., 600., p.ink));
-                if !description.is_empty() {
-                    card = card.child(
-                        label(description, 14., 400., p.secondary)
-                            .wrap_anywhere()
-                            .selectable(true),
-                    );
-                }
-                card
-            }
+            Line::Item(title, body) => super::messages::card(s, i, title, body, None),
         };
         turn = turn.child(elem);
         if s.live.timeline.reveal_end == Some(i) {

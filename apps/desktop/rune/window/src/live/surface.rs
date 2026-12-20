@@ -2,7 +2,12 @@
 use super::State;
 mod effects;
 pub(super) use effects::apply;
+mod messages;
+mod panels;
 mod reading;
+pub(crate) use panels::{editor_blocked, notices, panel_key, pause_bar, resume_button};
+#[cfg(all(test, feature = "snapshot"))]
+mod panel_tests;
 pub(crate) use reading::render;
 use rune::{Mark, MarkRange, TextEdit};
 use rune_conversation::replay::offset;
@@ -15,12 +20,14 @@ pub(super) struct Timeline {
     rows: Vec<Line>,
     reveal_end: Option<usize>,
     chips: Vec<String>,
+    panels: panels::Panels,
 }
 
 enum Line {
     User(String, String),
     Answer(String),
     Item(String, String),
+    Message(messages::Message),
 }
 
 fn role(node: &Value) -> &str {
@@ -133,7 +140,9 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     {
         s.live.agents = Default::default();
     }
-    if input_changed {
+    if input_changed
+        || (s.live.surface != message["sf"] && matches!(s.intent, Some(crate::Intent::Panel(_))))
+    {
         s.controls.pending_picker = None;
         s.live.edit_waiting = false;
         s.live.completing = None;
@@ -169,9 +178,55 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     let mut editor = Value::Null;
     let mut draft = &Value::Null;
     let mut tool = None;
-    for n in nodes {
+    let mut consumed = 0;
+    for (index, &n) in nodes.iter().enumerate() {
+        if index < consumed {
+            continue;
+        }
         let first = data.rows.len();
         let p = &n["p"];
+        if s.live.client
+            && matches!(
+                role(n),
+                "omp.advisor"
+                    | "omp.skill"
+                    | "omp.notice.info"
+                    | "omp.error"
+                    | "omp.errorBanner"
+                    | "omp.overlay.pause"
+                    | "omp.hook.loader"
+                    | "omp.toast.status"
+            )
+        {
+            // rows() 保证先序。只收本节点的子树，不能把标题、链接或提示词当普通消息再次显示。
+            let mut end = index + 1;
+            while let Some(next) = nodes.get(end) {
+                let mut current = next["parent"].as_str();
+                while current.is_some() && current != n["id"].as_str() {
+                    current = current
+                        .and_then(|id| by_id.get(id))
+                        .and_then(|v| v["parent"].as_str());
+                }
+                if current.is_none() {
+                    break;
+                }
+                end += 1;
+            }
+            consumed = end;
+            if p["hidden"] == true {
+                continue;
+            }
+            let group = &nodes[index..end];
+            if let Some(row) = messages::project(group) {
+                data.rows.push(row);
+                for &child in group {
+                    targets.remember(child, &by_id, first..data.rows.len());
+                }
+            } else {
+                data.panels.project(group);
+            }
+            continue;
+        }
         let text = p["text"].as_str().unwrap_or("");
         if p["sendable"] == true {
             editor = n["id"].clone();
@@ -248,10 +303,6 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             {
                 sample["actions"]["stop"] = n["id"].clone();
             }
-            "omp.error" | "omp.errorBanner" if s.live.client => data.rows.push(Line::Item(
-                "请求失败".into(),
-                "请检查本机模型服务与配置。".into(),
-            )),
             "omp.assistant.abort" if s.live.client => data
                 .rows
                 .push(Line::Item("已停止生成".into(), String::new())),
@@ -302,7 +353,21 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     let reply = (message["sync_draft"] == true && s.live.client).then(|| draft.clone());
     s.read_only = s.live.tree.suspended
         || binding["window"] != s.live.key
-        || (!s.show_approval && editor.is_null());
+        || (!s.show_approval
+            && editor.is_null()
+            && !data.panels.present()
+            && !data.rows.iter().any(|l| matches!(l, Line::Message(_))));
+    if data.panels.blocking() && s.live.tree.blocking_panel() {
+        editor = Value::Null;
+        s.ui.suggestions.clear();
+        s.ui.completion = None;
+    }
+    if let Some(crate::Intent::Panel(target)) = s.intent.as_ref()
+        && !s.live.awaiting
+        && s.live.tree.panel_action(&target.id).as_ref() != Some(target)
+    {
+        s.intent = None;
+    }
     if s.live.tree.suspended {
         s.intent = None;
         s.live.completing = None;
@@ -346,7 +411,7 @@ impl Timeline {
         })
     }
     pub(super) fn empty(&self) -> bool {
-        self.rows.is_empty() && self.chips.is_empty()
+        self.rows.is_empty() && self.chips.is_empty() && !self.panels.present()
     }
 
     #[cfg(feature = "snapshot")]

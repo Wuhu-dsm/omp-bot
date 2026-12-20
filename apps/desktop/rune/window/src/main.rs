@@ -30,6 +30,8 @@ use std::{env, fs, path::PathBuf};
 /// 点击时确定发送还是调用已挂载动作。后到的表面更新不能把停止事件变成一条消息。
 #[derive(Debug, PartialEq)]
 enum Intent {
+    #[cfg(feature = "native")]
+    Panel(mounted::mounted_panel::PanelAction),
     Send(String),
     SendWithFiles(String, Vec<String>),
     Complete(String, String),

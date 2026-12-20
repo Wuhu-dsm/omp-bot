@@ -105,6 +105,7 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
             s.live.completing = Some(s.draft.text.clone());
         }
         let event = match intent {
+            Intent::Panel(panel) => panel.event(&s.live.tree.id),
             Intent::Action(act, id) => json!({"ev":"action","sf":s.live.surface,"id":id,"act":act}),
             Intent::Activate(id, item) => {
                 json!({"ev":"activate","sf":s.live.surface,"id":id,"item":item})
@@ -227,7 +228,7 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             }
         }
         "bind" | "patch" => {
-            let restore_focus = s.read_only || s.show_approval;
+            let restore_focus = s.read_only || s.show_approval || surface::editor_blocked(s);
             let approving = s.show_approval;
             let reset_attachments = message["files_reset"] == true && !s.ui.attachments.is_empty();
             let readonly = s.read_only;
@@ -248,7 +249,7 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             if !approving && s.show_approval && !s.ui.reduced {
                 tx.animated();
             }
-            if s.read_only || s.show_approval {
+            if s.read_only || s.show_approval || surface::editor_blocked(s) {
                 crate::dock::dismiss(s, tx);
             }
             if s.live.client && !s.read_only {
@@ -258,7 +259,11 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                 if reset_attachments {
                     s.live.notify("工作区附件已刷新，请重新选择。正文已保留。");
                 }
-                if restore_focus && !s.show_approval && !s.ui.modal() && !crate::dock::menu_open(s)
+                if restore_focus
+                    && !surface::editor_blocked(s)
+                    && !s.show_approval
+                    && !s.ui.modal()
+                    && !crate::dock::menu_open(s)
                 {
                     tx.focus("editor", false);
                 }

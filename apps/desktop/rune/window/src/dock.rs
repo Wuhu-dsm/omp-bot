@@ -13,7 +13,7 @@ pub use approval::approval;
 pub(crate) use picker::{Menu, close_unclaimed_picker, dismiss, menu_open};
 use rune::{Anim, Color, Cursor, Curve, Easing, El, Shadow, Tx, col, el, row, text, text_input};
 
-fn tween(s: &State, seconds: f32) -> Anim {
+pub(crate) fn tween(s: &State, seconds: f32) -> Anim {
     if s.ui.reduced {
         Anim::INSTANT
     } else {
@@ -41,7 +41,11 @@ fn actionable(s: &State, item: El, enabled: bool) -> El {
 }
 
 /// 刷新列表会复用行号。按下/释放必须始终命中同一会话的同一项。
-fn bound_press(button: El, id: &str, action: impl Fn(&mut State, &mut Tx, &str) + 'static) -> El {
+pub(crate) fn bound_press(
+    button: El,
+    id: &str,
+    action: impl Fn(&mut State, &mut Tx, &str) + 'static,
+) -> El {
     let item = std::rc::Rc::<str>::from(id);
     let pressed = item.clone();
     button
@@ -89,7 +93,11 @@ fn editor(s: &State, p: &Palette) -> El {
     let field = col().w_full().min_h(min).max_h(max);
     let font = crate::skin::font(15., 400.).lh(line);
     let placeholder = mix(p.secondary, p.muted, 0.4).alpha(0.92);
-    if s.read_only {
+    #[cfg(feature = "native")]
+    let blocked = crate::live::surface::editor_blocked(s);
+    #[cfg(not(feature = "native"))]
+    let blocked = false;
+    if s.read_only || blocked {
         let (value, color) = if s.draft.text.is_empty() {
             ("当前窗口只读", placeholder)
         } else {
@@ -301,8 +309,10 @@ pub fn composer(s: &State) -> El {
         .child(picker::trigger(s, Menu::Model))
         .child(el().grow(1.).min_w(4.))
         .child(picker::trigger(s, Menu::Permission))
-        .child(picker::trigger(s, Menu::Context))
-        .child(primary(s, &p));
+        .child(picker::trigger(s, Menu::Context));
+    #[cfg(feature = "native")]
+    let bar = bar.children(crate::live::surface::resume_button(s));
+    let bar = bar.child(primary(s, &p));
     let body = col()
         .w_full()
         .radius(19.)
