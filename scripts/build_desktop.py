@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNE = ROOT / 'experiments/native-selection/rune'
@@ -14,7 +15,7 @@ sys.path[:0] = [str(RUNE), str(RUNE.parent), str(ROOT / 'scripts/m0')]
 from native_build import build_native
 from native_package import LOCAL, TEMP, configure
 from omp_source import revision
-from prove import install
+from prove import M0, command, install
 from window_test import CACHE, locked_project
 
 
@@ -31,6 +32,54 @@ def build_client(output):
     shutil.copyfile(target / 'release/omp-bot.exe', output / 'omp-bot.exe')
 
 
+BUNDLE = ROOT / 'scripts/bundle_omp.mts'
+
+
+def cache_key(bun, fork):
+    inputs = [bun, BUNDLE, M0 / 'package.json', M0 / 'package-lock.json',
+              M0 / 'omp_source.py', M0 / 'check.mts', RUNE.parent / 'prove.py']
+    return hashlib.sha256((fork + ''.join(map(digest, inputs))).encode()).hexdigest()
+
+
+def inventory(folder):
+    return {p.relative_to(folder).as_posix(): digest(p) for p in sorted(folder.rglob('*')) if p.is_file()}
+
+
+def prepare_omp(output):
+    bun = Path(shutil.which('bun'))
+    key = cache_key(bun, revision())
+    cache = LOCAL / 'bundles' / key
+    runtime = cache / 'omp'
+    if cache.exists():
+        if inventory(runtime) != json.loads((cache / 'files.json').read_bytes()):
+            raise RuntimeError(f'OMP 构建缓存损坏，请检查 {cache}')
+        print('复用 OMP', key, flush=True)
+    else:
+        print('预打包 OMP', key, flush=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+            stage = Path(tmp)
+            install(stage, output)
+            shutil.copyfile(BUNDLE, stage / BUNDLE.name)
+            command(output, [bun, '--no-install', BUNDLE.name], stage)
+            ready = stage / 'ready'
+            ready.mkdir()
+            dist = ready / 'omp'
+            (stage / 'dist').rename(dist)
+            (dist / 'omp.exe').stat()
+            shutil.copyfile(stage / 'package-lock.json', dist / 'package-lock.json')
+            leaf = stage / 'node_modules/@oh-my-pi/pi-natives-win32-x64'
+            version = json.loads((leaf / 'package.json').read_bytes())['version']
+            shutil.copytree(leaf, dist / version)
+            (ready / 'files.json').write_text(json.dumps(inventory(dist)), encoding='utf8')
+            try:
+                ready.rename(cache)
+            except FileExistsError:
+                if inventory(runtime) != inventory(dist):
+                    raise
+    shutil.copytree(runtime, output / 'omp')
+
+
 def prepare(output):
     configure()
     if subprocess.check_output(['bun', '-v'], text=True).strip() != '1.4.5':
@@ -38,9 +87,7 @@ def prepare(output):
     if output.drive.lower() != 'd:' or output.is_relative_to(ROOT):
         raise ValueError('请指定仓库外 D 盘新目录')
     output.mkdir(parents=True)
-    shutil.copyfile(shutil.which('bun'), output / 'bun.exe')
-    (output / 'omp').mkdir()
-    install(output / 'omp', output)
+    prepare_omp(output)
     build_client(output)
 
 
@@ -55,9 +102,10 @@ def finish(source, output, headless):
         shutil.copyfile(CACHE / 'debug/rune-client-check.exe', window)
     else:
         window = build_native(source, output, LOCAL / 'native')
-    files = [output / 'omp-bot.exe', output / 'bun.exe', window, output / 'omp/package-lock.json']
+    files = [output / 'omp-bot.exe', window]
     record = dict(headless=headless, omp_fork=revision(),
                   files={file.relative_to(output).as_posix(): digest(file) for file in files})
+    record['files'].update({'omp/' + name: value for name, value in inventory(output / 'omp').items()})
     (output / 'desktop.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf8')
     print('离屏验收包' if headless else '可启动客户端', output / 'omp-bot.exe')
 

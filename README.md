@@ -14,7 +14,9 @@ Windows 桌面已锁定 **Rust + Rune**。`dev` 的 React 版本（`fe25c09`）�
 
 ## 运行单对话客户端
 
-本机可双击 `D:\Codex\outputs\omp-m1-slices\启动本机对话.lnk`。快捷方式读取本机已有服务配置，仅把密钥传给本次进程。服务需在 `127.0.0.1:7863` 运行。可以连续提问，生成时点停止，关窗后重开续聊。当前只接普通文本，工具、命令和扩展未开放。
+本机可双击 `D:\Codex\outputs\omp-prepack\启动本机对话.lnk`。快捷方式读取本机已有服务配置，仅把密钥传给本次进程。服务需在 `127.0.0.1:7863` 运行。可以连续提问，生成时点停止，关窗后重开续聊。当前只接普通文本，工具、命令和扩展未开放。
+
+桌面构建将锁定的 OMP Fork 编译成含 Bun 运行时和 ESM 字节码的 `omp/omp.exe`，并附带 Windows x64 原生插件。首次构建需要 npm 和 Bun。以后构建复用 `D:\Codex\cache\omp-m1\bundles` 下按输入摘要保存的产物。只改 Rust 或 Rune 不会重编 OMP。启动时核对两个二进制文件的摘要，不安装依赖，不回退到源码。请保留整个客户端目录。
 
 重新构建使用下方的 Windows 环境和一个全新的 D 盘目录。在启动进程的环境中设置 `OMP_BOT_API_KEY`，缺少时窗口只读。`OMP_BOT_PORT` 默认 `7863`，`OMP_BOT_MODEL` 默认 `cn:deepseek-v4-flash`。`OMP_BOT_HOME` 默认 `D:\Codex\work\omp-bot\profile`，首次使用须为空或不存在，历史仅保存在该专用目录。
 
