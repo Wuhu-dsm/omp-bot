@@ -1141,3 +1141,163 @@ fn history_picker_forwards_raw_keys_and_ignores_invalid_or_repeated() {
         }
     });
 }
+
+#[test]
+fn history_and_hotkeys_narrow_scale_localize_age_and_allow_overview() {
+    let out = std::env::var_os("OMP_PROOF")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(r"D:\Codex\outputs\omp-m21-4ece922\narrow-checks")
+        });
+    std::fs::create_dir_all(&out).unwrap();
+
+    // 1. 窄窗 480×560、150% 缩放与 overview=true 下，history-search 仍可接收键盘事件并本地化相对时间。
+    let history_frame = json!({
+        "op":"bind","sf":"s","s":1,
+        "binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+        "nodes":[
+            {"id":"p","parent":"s","k":"picker","p":{
+                "title":"History","noun":"prompts","size":"md",
+                "query":"快捷键","cursor":3,"placeholder":"Search prompts…",
+                "selected":"10","empty":"No matching history",
+                "items":[
+                    {"id":"10","label":"修复快捷键浮层在窄窗口下的换行","detail":"D:/AI-STUDY/omp-bot","facts":{"when":"now"},"hits":[[2,5]]},
+                    {"id":"11","label":"检查 Ctrl+R 提示历史快捷键","detail":"D:/work","facts":{"when":"5m"},"hits":[[14,17]]},
+                    {"id":"12","label":"测试 3 小时前","facts":{"when":"3h"}},
+                    {"id":"13","label":"测试 2 天前","facts":{"when":"2d"}},
+                    {"id":"14","label":"测试 1 周前","facts":{"when":"1w"}},
+                    {"id":"15","label":"测试 4 个月前","facts":{"when":"4mo"}},
+                    {"id":"16","label":"测试 1 年前","facts":{"when":"1y"}},
+                    {"id":"17","label":"测试 custom","facts":{"when":"custom"}}
+                ],
+                "actions":[{"id":"insert","label":"Insert"},{"id":"close","label":"Close"}]
+            }}
+        ]
+    });
+    let mut spec = AppSpec::without_init("omp-bot", (480., 560.), view);
+    spec.on_key = Some(crate::shell::key);
+    let mut e = App::new_with(spec, || {
+        let mut ui = crate::shell::Ui::default();
+        ui.width = 480.;
+        ui.height = 560.;
+        ui.overview = true;
+        ui.collapsed = true;
+        State {
+            live: Session {
+                key: "main",
+                client: true,
+                ..Default::default()
+            },
+            ui,
+            ..State::default()
+        }
+    })
+    .headless_stepper(HeadlessStepperConfig::default().size(480., 560.).scale(1.5))
+    .unwrap();
+    e.runtime_mut().update(|s, tx| update(s, tx, history_frame));
+    e.step_frames(10).unwrap();
+    let (pic, _) = e.step_and_read_rgba().unwrap();
+    std::fs::write(
+        out.join("history-narrow-480.png"),
+        rune::encode_png_rgba8(pic.width, pic.height, &pic.bytes).unwrap(),
+    )
+    .unwrap();
+    let ages: Vec<String> = e.state().live.timeline.history_summary().unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| it["when"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        ages,
+        vec![
+            "刚刚",
+            "5 分钟前",
+            "3 小时前",
+            "2 天前",
+            "1 周前",
+            "4 个月前",
+            "1 年前",
+            "custom",
+        ]
+    );
+    e.runtime_mut().update(|s, tx| {
+        assert!(super::panel_key(
+            s,
+            &KeyEvent {
+                key: Key::Text("a".into()),
+                mods: Mods::NONE,
+            },
+            tx
+        ));
+        assert_eq!(s.intent.take(), Some(Intent::Raw("a".into())));
+        assert!(super::panel_key(
+            s,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::NONE,
+            },
+            tx
+        ));
+        assert_eq!(s.intent.take(), Some(Intent::Action("close", "p".into())));
+    });
+
+    // 2. 窄窗 480×560、150% 缩放与 overview=true 下，hotkeys-sheet 键帽换行与 Esc 关闭仍正常。
+    let hotkeys_frame = json!({
+        "op":"bind","sf":"s","s":1,
+        "binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+        "nodes":[
+            {"id":"ov","parent":"s","k":"overlay","p":{"role":"omp.overlay.hotkeys","head":"Keyboard shortcuts","modal":true}},
+            {"id":"col","parent":"ov","k":"col","p":{}},
+            {"id":"sec","parent":"col","k":"section","p":{"role":"omp.hotkeys.group","head":"Navigation"}},
+            {"id":"tbl","parent":"sec","k":"table","p":{"role":"omp.hotkeys.table",
+                "cols":[{"id":"keys","head":"Key"},{"id":"action","head":"Action","grow":true}],
+                "rows":[
+                    {"id":"0","cells":{"keys":[{"t":"up","s":"key"},{"t":" ","s":"dim"},{"t":"down","s":"key"},{"t":" ","s":"dim"},{"t":"left","s":"key"},{"t":" ","s":"dim"},{"t":"right","s":"key"}],"action":[{"t":"Move cursor / browse history"}]}},
+                    {"id":"1","cells":{"keys":[{"t":"ctrl+shift+6","s":"key"}],"action":[{"t":"Redo edit"}]}}
+                ]
+            }},
+            {"id":"act","parent":"col","k":"row","p":{"role":"omp.actions"}},
+            {"id":"close","parent":"act","k":"button","p":{"role":"omp.btn","text":"Close","title":"Close  esc","keys":["escape"],"actions":{"click":"close"}}}
+        ]
+    });
+    let mut spec2 = AppSpec::without_init("omp-bot", (480., 560.), view);
+    spec2.on_key = Some(crate::shell::key);
+    let mut e2 = App::new_with(spec2, || {
+        let mut ui = crate::shell::Ui::default();
+        ui.width = 480.;
+        ui.height = 560.;
+        ui.overview = true;
+        ui.collapsed = true;
+        State {
+            live: Session {
+                key: "main",
+                client: true,
+                ..Default::default()
+            },
+            ui,
+            ..State::default()
+        }
+    })
+    .headless_stepper(HeadlessStepperConfig::default().size(480., 560.).scale(1.5))
+    .unwrap();
+    e2.runtime_mut().update(|s, tx| update(s, tx, hotkeys_frame));
+    e2.step_frames(10).unwrap();
+    let (pic2, _) = e2.step_and_read_rgba().unwrap();
+    std::fs::write(
+        out.join("hotkeys-narrow-480.png"),
+        rune::encode_png_rgba8(pic2.width, pic2.height, &pic2.bytes).unwrap(),
+    )
+    .unwrap();
+    e2.runtime_mut().update(|s, tx| {
+        assert!(super::panel_key(
+            s,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::NONE,
+            },
+            tx
+        ));
+        assert_eq!(s.intent.take(), Some(Intent::Action("close", "close".into())));
+    });
+}

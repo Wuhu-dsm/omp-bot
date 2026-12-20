@@ -390,6 +390,29 @@ fn parse_hotkeys(group: &[&Value]) -> HotkeysSheet {
     }
 }
 
+fn localize_picker_age(raw: &str) -> String {
+    if raw == "now" {
+        return "刚刚".into();
+    }
+    let trimmed = raw.trim();
+    for (suffix, unit) in [
+        ("mo", " 个月前"),
+        ("m", " 分钟前"),
+        ("h", " 小时前"),
+        ("d", " 天前"),
+        ("w", " 周前"),
+        ("y", " 年前"),
+    ] {
+        if let Some(num) = trimmed.strip_suffix(suffix)
+            && !num.is_empty()
+            && num.chars().all(|c| c.is_ascii_digit())
+        {
+            return format!("{num}{unit}");
+        }
+    }
+    raw.into()
+}
+
 fn parse_history(root: &Value) -> Option<HistoryPicker> {
     let id = root["id"].as_str()?.to_owned();
     let p = &root["p"];
@@ -413,7 +436,7 @@ fn parse_history(root: &Value) -> Option<HistoryPicker> {
             let id = entry["id"].as_str()?.to_owned();
             let label = entry["label"].as_str().unwrap_or_default().to_owned();
             let detail = entry["detail"].as_str().map(String::from);
-            let when = entry["facts"]["when"].as_str().map(String::from);
+            let when = entry["facts"]["when"].as_str().map(localize_picker_age);
             let title = entry["title"].as_str().map(String::from);
             let hits = entry["hits"]
                 .as_array()
