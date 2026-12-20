@@ -258,6 +258,11 @@ fn main() -> io::Result<()> {
             io::ErrorKind::WouldBlock => "此会话已打开，请回到原窗口。",
             io::ErrorKind::InvalidInput => "请检查本机模型、端口及资料目录设置。",
             io::ErrorKind::TimedOut => "等待 OMP 超时，重开后请先核对历史。",
+            io::ErrorKind::InvalidData
+                if err.get_ref().is_some_and(|e| e.is::<host::BundleError>()) =>
+            {
+                host::BUNDLE_ERROR
+            }
             _ => "OMP 连接已断开，请重新打开并核对历史。消息不会自动重发。",
         };
         if deliver(

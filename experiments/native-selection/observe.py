@@ -121,9 +121,10 @@ class Tree:
         script = """
         $ErrorActionPreference='Stop'
         $ids=@(%s)
-        Get-CimInstance Win32_Process -Filter "Name='bun.exe'" |
+        Get-CimInstance Win32_Process -Filter "Name='bun.exe' OR Name='omp.exe'" |
           Where-Object { $_.ProcessId -in $ids } | ForEach-Object {
             $role=if ($_.CommandLine -match '__omp_worker_daemon') {'daemon'}
+              elseif ($_.Name -eq 'omp.exe' -and $_.CommandLine -match '--offline') {'cli'}
               elseif ($_.CommandLine -match 'cli\\.ts') {'cli'} else {'other'}
             Write-Output "$($_.ProcessId) $role"
           }

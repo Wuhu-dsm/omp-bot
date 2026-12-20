@@ -163,18 +163,30 @@ class Performance(unittest.TestCase):
               patch('prove_m1_perf.omp_source.git', side_effect=lambda *args: args[-1].encode())):
             root = Path(temp)
             files = {}
-            for name in ('omp-bot.exe', 'bun.exe', 'rune-bin/rune-window.exe', 'omp/package-lock.json'):
+            for name in ('omp-bot.exe', 'omp/omp.exe', 'rune-bin/rune-window.exe',
+                         'omp/19.8.4/pi_natives.win32-x64.node', 'omp/package-lock.json'):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'test')
                 files[name] = digest(path)
             manifest = dict(headless=False, omp_fork='locked', files=files)
             write(root/'desktop.json', manifest)
-            source = root / 'omp/node_modules/@oh-my-pi'
+            source = root / 'verification'
             path = source / records[0][0]
             path.parent.mkdir(parents=True)
             path.write_bytes(b'object1')
             self.assertEqual(package_manifest(root)['omp_sources'], {records[0][0]: 'object1'})
+            for binary in ('omp/omp.exe', 'omp/19.8.4/pi_natives.win32-x64.node'):
+                with self.subTest(binary=binary):
+                    filtered = {k: v for k, v in files.items() if k != binary}
+                    write(root/'desktop.json', dict(manifest, files=filtered))
+                    with self.assertRaisesRegex(ValueError, '清单不完整'):
+                        package_manifest(root)
+                    write(root/'desktop.json', manifest)
+                    (root/binary).write_bytes(b'changed')
+                    with self.assertRaisesRegex(ValueError, '文件与清单不符'):
+                        package_manifest(root)
+                    (root/binary).write_bytes(b'test')
             records.append(('pi-tui/src/driver/index.ts', 'old', 'object2'))
             second = source / records[1][0]
             with self.assertRaises(FileNotFoundError):

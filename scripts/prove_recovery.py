@@ -9,7 +9,7 @@ import time
 def stop_writer(ui):
     roles = ui.tree.roles()
     pid, = [pid for pid, role in roles.items() if role == 'cli']
-    assert pid in ui.tree.sample() and ui.tree.seen[pid] == (ui.proc.pid, 'bun.exe')
+    assert pid in ui.tree.sample() and ui.tree.seen[pid] == (ui.proc.pid, 'omp.exe')
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.OpenProcess.restype = wintypes.HANDLE
     handle = wintypes.HANDLE(kernel.OpenProcess(0x1001, False, pid))
@@ -20,9 +20,9 @@ def stop_writer(ui):
         length = wintypes.DWORD(len(image))
         if not kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(length)):
             raise ctypes.WinError(ctypes.get_last_error())
-        if Path(image.value).resolve() != (Path(ui.proc.args[0]).parent / 'bun.exe').resolve():
+        if Path(image.value).resolve() != (Path(ui.proc.args[0]).parent / 'omp/omp.exe').resolve():
             raise RuntimeError('写进程未从本次测试包启动')
-        if ui.proc.poll() is not None or pid not in ui.tree.sample() or ui.tree.seen[pid] != (ui.proc.pid, 'bun.exe'):
+        if ui.proc.poll() is not None or pid not in ui.tree.sample() or ui.tree.seen[pid] != (ui.proc.pid, 'omp.exe'):
             raise RuntimeError('测试宿主已退出，拒绝操作')
         if not kernel.TerminateProcess(handle, 1):
             raise ctypes.WinError(ctypes.get_last_error())

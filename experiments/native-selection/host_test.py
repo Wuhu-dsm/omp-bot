@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from agents import has_input
-from harness import Host, Lab, SRC
+from harness import Host, Lab, PACKAGED, ROOT, SRC
 from observe import Tree, family_members, kernel
 from session import cancel_login, open_providers, skip_setup
 
@@ -84,9 +84,14 @@ class WindowsHost(Host):
         flags.extend(extra_flags)
         if driver:
             env.update(driver.env())
+        if PACKAGED:
+            entry = [ROOT / 'omp.exe']
+            env.update(PI_NATIVES_DIR=ROOT, BUN_RUNTIME_TRANSPILER_CACHE_PATH='0')
+        else:
+            entry = [shutil.which('bun'), SRC / 'cli.ts']
         try:
             with (lab.root / 'stderr').open('wb') as err:
-                self.proc = subprocess.Popen([exe, shutil.which('bun'), SRC / 'cli.ts', *flags],
+                self.proc = subprocess.Popen([exe, *entry, *flags],
                                              cwd=lab.cwd, env={k: str(v) for k, v in env.items()},
                                              stdin=-1, stdout=-1, stderr=err,
                                              creationflags=subprocess.CREATE_NO_WINDOW,

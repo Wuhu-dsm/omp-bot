@@ -168,6 +168,73 @@ retry:
     Ok(writer)
 }
 
+pub const BUNDLE_ERROR: &str = "OMP 预打包入口缺失或损坏，请重新安装客户端。";
+
+#[derive(Debug)]
+pub struct BundleError;
+
+impl std::fmt::Display for BundleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(BUNDLE_ERROR)
+    }
+}
+
+impl std::error::Error for BundleError {}
+
+fn digest(path: &Path) -> io::Result<String> {
+    use std::io::Read;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Security::Cryptography::{
+        BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash,
+        BCryptHashData,
+    };
+    let mut file = File::open(path)?;
+    let mut handle = null_mut();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut hash = [0u8; 32];
+    // Windows 10+ SHA-256 伪句柄。分块读取，避免启动时把整个可执行文件复制到堆。
+    unsafe {
+        if BCryptCreateHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            &mut handle,
+            null_mut(),
+            0,
+            null(),
+            0,
+            0,
+        ) != 0
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let result = loop {
+            match file.read(&mut buf) {
+                Err(e) => break Err(e),
+                Ok(0) => break Ok(BCryptFinishHash(handle, hash.as_mut_ptr(), 32, 0)),
+                Ok(n) if BCryptHashData(handle, buf.as_ptr(), n as u32, 0) != 0 => {
+                    break Err(io::ErrorKind::InvalidData.into());
+                }
+                _ => {}
+            }
+        };
+        BCryptDestroyHash(handle);
+        if result? != 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn verify_bundle(bundle: &Path) -> io::Result<()> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(bundle.join("desktop.json"))?)?;
+    for name in ["omp/omp.exe", "omp/19.8.4/pi_natives.win32-x64.node"] {
+        if manifest["files"][name] != digest(&bundle.join(name))? {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(())
+}
+
 /// 私有标准流只承载 TSP。父进程处理窗口事件，Bun 不继承桌面驱动或其他账户凭据。
 pub fn start(
     bundle: &Path,
@@ -234,14 +301,15 @@ fn command(bundle: &Path) -> io::Result<Command> {
             "桌面端不接受外部驱动管道",
         ));
     }
-    let mut cmd = Command::new(bundle.join("bun.exe"));
+    verify_bundle(bundle).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, BundleError))?;
+    let mut cmd = Command::new(bundle.join("omp/omp.exe"));
     cmd.env_clear();
     for name in ["PATH", "SystemRoot", "COMSPEC", "PATHEXT"] {
         if let Some(value) = env::var_os(name) {
             cmd.env(name, value);
         }
     }
-    cmd.arg(bundle.join("omp/node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"))
+    cmd.env("PI_NATIVES_DIR", bundle.join("omp"))
         .arg("--offline");
     Ok(cmd)
 }
@@ -270,7 +338,7 @@ fn launch(mut cmd: Command, home: &Path, writer: File) -> io::Result<Host> {
         .env("TMPDIR", &tmp)
         .env("XDG_CACHE_HOME", &tmp)
         .env("BUN_INSTALL_CACHE_DIR", tmp.join("bun"))
-        .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", tmp.join("transpiler"))
+        .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0")
         .env("PI_CODING_AGENT_DIR", home.join("agent"))
         .env("OMP_DAEMON_DIR", home.join("daemon"))
         .env("OMP_DAEMON_RESUME_LEASE_GRACE_MS", "50")

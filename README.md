@@ -18,6 +18,8 @@ Windows 桌面已锁定 **Rust + Rune**。每个切片的界面与交互均须�
 
 在没有预设密钥的环境中直接运行 `omp-bot.exe`，可从欢迎页进入供应商设置。使用原有密码框连接已配置的本机模型，本次输入的密钥随进程退出清除。向导中的“自动更新”和“仅通知”只在确认时将更新偏好保存到专属资料的 `omp-bot-updates.yml`。跳过不改设置，锁定构建不会自行联网升级。详见[首启行为](docs/2.0/m1-startup.md)。
 
+桌面构建将锁定的 OMP Fork 编译成含 Bun 运行时和 ESM 字节码的 `omp/omp.exe`，并附带 Windows x64 原生插件。首次构建需要 npm 和 Bun。以后构建复用 `D:\Codex\cache\omp-m1\bundles` 下按输入摘要保存的产物。只改 Rust 或 Rune 不会重编 OMP。启动时核对两个二进制文件的摘要，不安装依赖，不回退到源码。请保留整个客户端目录。 `verification` 只用于复核编译输入。运行目录只需要 `desktop.json`、`omp-bot.exe`、`rune-bin` 和 `omp`。
+
 自行构建时使用下方 Windows 环境和全新的 D 盘输出目录。环境变量仅供桌面入口读取。
 
 | 名称 | 用途 |

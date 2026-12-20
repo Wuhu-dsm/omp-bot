@@ -50,15 +50,15 @@ def digest(file):
 
 @contextmanager
 def reference(package, path):
-    """只替换管道对端。锁、启动器、Bun 与 OMP 目录保持原样。"""
+    """只替换管道对端。锁、启动器、清单与预编译 OMP 目录保持原样。"""
     binary = Path(os.environ['CARGO_TARGET_DIR']) / 'release/examples/w0.exe'
     subprocess.run(['cargo', 'build', '--locked', '--release', '--offline',
                     '--manifest-path', NATIVE / 'Cargo.toml', '--example', 'w0'], check=True)
     (path / 'rune-bin').mkdir(parents=True)
     shutil.copyfile(binary, path / 'rune-bin/rune-window.exe')
-    for name in ('bun.exe', 'omp-bot.exe'):
+    for name in ('desktop.json', 'omp-bot.exe'):
         shutil.copyfile(package / name, path / name)
-    # 在专用临时目录映射同一份只读 OMP 源码，避免复制整个 node_modules。
+    # 在专用临时目录映射同一份只读预编译宿主与原生插件。
     _winapi.CreateJunction(str(package / 'omp'), str(path / 'omp'))
     assert (path / 'omp').resolve() == (package / 'omp').resolve()
     try:
@@ -97,7 +97,8 @@ def package_manifest(package):
     locked = omp_source.revision()
     if manifest['headless'] or manifest['omp_fork'] != locked:
         raise ValueError('需要父仓库锁定的原生发布包')
-    required = {'omp-bot.exe', 'bun.exe', 'rune-bin/rune-window.exe', 'omp/package-lock.json'}
+    required = {'omp-bot.exe', 'omp/omp.exe', 'rune-bin/rune-window.exe',
+                'omp/19.8.4/pi_natives.win32-x64.node', 'omp/package-lock.json'}
     if not required.issubset(manifest['files']):
         raise ValueError('发布包清单不完整')
     for name, expected in manifest['files'].items():
@@ -105,9 +106,9 @@ def package_manifest(package):
             raise ValueError(f'发布包文件与清单不符 {name}')
     protected = {}
     for name, _, blob in omp_source.source_files(omp_source.UPSTREAM, locked):
-        path = package / 'omp/node_modules/@oh-my-pi' / name
+        path = package / 'verification' / name
         if path.read_bytes() != omp_source.git('cat-file', 'blob', blob):
-            raise ValueError(f'发布包源码与锁定对象不符 {name}')
+            raise ValueError(f'预编译输入与锁定对象不符 {name}')
         protected[name] = blob
     if not protected:
         raise ValueError('没有受保护的 OMP 源码')
@@ -320,15 +321,15 @@ def exchange(window, model, profile, folder):
 
 
 def classify(leader, window):
-    # 沿用 observe.Tree 的角色规则。仅查询作业中的 Bun 进程，不保存命令行。
+    # 沿用 observe.Tree 的角色规则。仅统计作业中的预编译宿主，不保存命令行。
     ids = ','.join(str(pid) for pid in members(window.job))
     script = r"""
     $ErrorActionPreference='Stop'
     $ids=@(%s)
-    Get-CimInstance Win32_Process -Filter "Name='bun.exe'" |
+    Get-CimInstance Win32_Process -Filter "Name='omp.exe'" |
       Where-Object { $_.ProcessId -in $ids } | ForEach-Object {
         $role=if ($_.CommandLine -match '__omp_worker_daemon') {'daemon'}
-          elseif ($_.CommandLine -match 'cli\.ts') {'cli'} else {'tool'}
+          elseif ($_.CommandLine -match '--offline') {'cli'} else {'tool'}
         Write-Output "$($_.ProcessId) $role"
       }
     """ % ids
