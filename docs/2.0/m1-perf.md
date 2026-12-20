@@ -16,7 +16,7 @@
 
 **G4 正式计分已通过。** 候选包位于 `D:/Codex/outputs/omp-m1-r10/release`（基于 `2.0` 的 `9086665` 加 R10 改动，OMP `19.8.6` / Fork [2447d2b](https://github.com/Wuhu-dsm/oh-my-pi/commit/2447d2b9ab069b336d4340afaf38923eb05acc7a)）。`omp-bot.exe` SHA-256 前缀 `0698f6cb21f3`，`rune-window.exe` `e1e31156f30e`，`omp/omp.exe` `12bfbdb0d726`，`pi_natives.win32-x64.node` `51155a526b4e`。机器保持 2560 × 1440、240 Hz、150% 缩放，原生客户区 1440 × 1140，Windows 电源方案 `a1841308-3541-4fab-bc81-f71556f20b4a`，NVIDIA GeForce RTX 5070 Ti（驱动 `32.0.16.2101`）。
 
-本机正式证据位于 `D:/Codex/outputs/omp-m1-r10/formal-v2/`（`scores.json`、`costs.json`、`machine.json`、`manifest.json` 及 `0-reference` 至 `6-chat` 共 21 场原始目录）。1 轮预热 + 6 组正式配对全部完成，无丢样（`dropped=0`）、无失焦、无续测（`resumes=[]`）、无残留进程（`remaining=[]`）、全部自然退出（`exit_code=0`）。`manifest.json` 与 `release/desktop.json` 文件摘要及 10 份受保护 Fork 源码一致。
+本机正式证据位于 `D:/Codex/outputs/omp-m1-r10/formal-v2/`（`scores.json`、`costs.json`、`machine.json`、`manifest.json` 及 `0-reference` 至 `6-chat` 共 21 场原始目录）。1 轮预热 + 6 组正式配对全部完成，无丢样（`dropped=0`）、无失焦、无 `resume-*` 目录或 `interrupted.json`、无残留进程（`remaining=[]`）、全部自然退出（`exit_code=0`）。`manifest.json` 与 `release/desktop.json` 文件摘要及 10 份受保护 Fork 源码一致。
 
 | 指标 | 预算 | 预热 | 六组中位数 | 六组范围（最小–最大） | 判定 |
 | --- | ---: | ---: | ---: | --- | --- |
@@ -24,7 +24,7 @@
 | P02 创建进程至首个可交互响应 | ≤ 1,000 ms | 971.31 ms | **907.80 ms**（`907.803850`） | 892.62–988.35 ms | 通过 |
 | P03 空闲 60 秒单核 CPU | ≤ 2% | 0.729% | **0.599%**（`0.598935%`） | 0.365%–0.781% | 通过 |
 
-第 3 组空工作台 `3-empty` 稳态私有工作集中位数为 102.79 MiB（保留全部六组离群值，不剔除）：第 10–20 秒为 99.26–100.05 MiB，与其余轮次一致；第 63–123 秒 `gpu_shared` 由 30.77 MiB 单次跳升至 33.52 MiB（+2.75 MiB），私有工作集为 99.85 → 101.14 MiB（峰值 103.66 MiB），私有提交 196.80 → 197.66 MiB，无持续增长。R9 的 `empty-diag-2` 也出现相同 33.52 MiB `gpu_shared` 档位，属驱动共享显存离散分配。
+第 3 组空工作台 `3-empty` 稳态私有工作集中位数为 102.79 MiB（保留全部六组离群值，不剔除）：第 10–20 秒为 99.26–100.05 MiB，与其余轮次一致；`ready_s=3.128` 秒对应的稳态窗口 `[63.128, 123.128]` 秒内，`gpu_shared` 于 `68.489` 秒由 30.77 MiB 跳升至 33.52 MiB（+2.75 MiB，`90.091` 秒单样本回落至 32.52 MiB 后于 `90.250` 秒回到 33.52 MiB），私有工作集为 99.85 → 102.79 MiB（峰值 103.66 MiB），私有提交 196.80 → 199.93 MiB（峰值 200.80 MiB），稳定在 33.52 MiB 档位无持续增长。R9 的 `empty-diag-2` 也出现相同 33.52 MiB `gpu_shared` 档位，属驱动共享显存离散分配。
 
 全组与带短对话（1 次中文提问、1 次回环回复 `roles=['user', 'assistant']`）的独立费用（`costs.json` 六组中位数）：
 
@@ -40,7 +40,7 @@
 
 - **前台隔离修复**：本机 `SPI_GETFOREGROUNDLOCKTIMEOUT` 为 `2147483647` ms，同一 Python 进程内连续两次启动前台窗口时第二次 `SetForegroundWindow` 返回失败。[采集脚本](../../scripts/prove_m1_perf.py)改为每场前台用例使用独立子进程（`--single-case`，失焦退出码 `FOCUS_LOST_EXIT=75`），并由 `scripts/test_m1_perf.py` 补单测覆盖（8/8 通过）。
 - **R8 正式基线未通过 P03**：`D:/Codex/outputs/omp-m1-r8/formal-v2/`（`9086665` + `metrics.rs` + `prove_m1_perf.py`）7 组无失焦，P01 `97.63 MiB`（97.20–97.86）、P02 `900.77 ms`（891.52–917.25）通过，P03 `2.370%`（1.927%–2.727%）超限；同批 `chat.all` CPU 为 `0.625%`。
-- **R9 根因定位**：先对 `apps/desktop/rune/window/src/scenery/pi.rs` 做逐字节等价优化（预计算行缓冲 `floor_u8`、整行清零/拷贝、跳过零透明像素），深浅主题与悬停 720 帧零字节差异（`D:/Codex/outputs/omp-m1-r9/checks/pi-opt-verify.log`），独立微基准平均 2,080 µs → 868.6 µs；但 `empty-diag-2` 仍为 `2.656%`。进一步按 `QueryThreadCycleTime` 采样 10 秒定位 60 fps 唤醒开销：
+- **R9 根因定位**：先对 `apps/desktop/rune/window/src/scenery/pi.rs` 做逐字节等价优化（预计算行缓冲 `floor_u8`、整行清零/拷贝、跳过零透明像素），深浅主题与悬停 720 帧零字节差异（`D:/Codex/outputs/omp-m1-r9/checks/pi-opt-verify.log`），独立微基准平均 2,080.4 µs（原版，`pi-bench-compare.log`）→ 868.6 µs（含浮点边界保护，`pi-opt-verify.log`）；但 `empty-diag-2` 仍为 `2.656%`。进一步按 `QueryThreadCycleTime` 采样 10 秒定位 60 fps 唤醒开销（原始记录归档于 `D:/Codex/outputs/omp-m1-r9/checks/{cycle-ab-1,cycle-ab-2}.log`）：
 
   | 诊断构建 | 总周期（Mcyc / 10s） | 进程 CPU | 说明 |
   | --- | ---: | ---: | --- |
@@ -52,7 +52,7 @@
   | `pi-30fps-1` / `pi-30fps-2` | 3,364.5 / 3,371.3 | 0.62% / 0.31% | 空闲 π 同步 30 fps |
 
   可见即使零 CPU 栅格化，60 fps `Pixels` 提交仍迫使主线程与 D3D12 呈现线程逼近 2% 上限。用户裁决采用 **方案 A**：空闲欢迎页 π 动画与背景 30 fps 同拍（单次唤醒，内部 60 Hz 物理子步保留），悬停或交互时恢复 60 fps，`P03 ≤ 2%` 预算不变。`D:/Codex/outputs/omp-m1-r9/diag/pi-30fps-60s/0-empty/result.json` 单轮 60 秒诊断为 `0.935%`、`97.84 MiB`、`880.40 ms`。
-- **R10 首次尝试中断与重跑**：`D:/Codex/outputs/omp-m1-r10/formal/` 在 `0-empty` 初始取得前台时因外部窗口占用前景被系统拒绝，未投递键鼠即退出（退出码 0，`remaining=[]`）。待用户让出前台后改用全新目录 `formal-v2` 完成上述正式计分，P03 由 R8 的 `2.370%` 降至 `0.599%`（降幅 74.7%）。
+- **R10 首次尝试中断与重跑**：`D:/Codex/outputs/omp-m1-r10/formal/` 在 `0-empty` 初始取得前台时因外部窗口占用前景被系统拒绝，未投递键鼠即中止：应用自然退出（`0-empty/window.json`：`exit_code=0`，`remaining=[]`），采集脚本报错退出（`checks/formal.log`：`exit=1`）。待用户让出前台后改用全新目录 `formal-v2` 完成上述正式计分，P03 由 R8 的 `2.370%` 降至 `0.599%`（降幅 74.7%）。
 - **历史 R7 记录**：`D:/Codex/outputs/omp-m1-close/perf/formal-r7/` 预热因外部窗口接管中断（`0-empty/window.json` 38.315 秒）及二次未获初始前台（`resume-1/0-empty/window.json`），正式配对 0/6，已被 R10 `formal-v2` 取代。
 
 ## 图集驻留修复
