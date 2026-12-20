@@ -179,7 +179,9 @@ flowchart TB
 
 当前宿主锁定 **19.8.4**。保留 19.8.2 的原始能力清单做无损对照。19.8.4 移除了 `/wrapped`，须核定旧版年度回顾是否仍在对标范围。在确认前按缺口保留，不因上游删除自动销项。本次没有升级产品依赖。
 
-1. **源码归属**。上游为 [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi)，桌面适配直接提交到 [Wuhu-dsm/oh-my-pi](https://github.com/Wuhu-dsm/oh-my-pi) 的独立分支。主仓库用 `vendor/oh-my-pi` 子模块固定提交。业务状态仍由原交互宿主拥有。
+1. **源码归属**。Fork 的 [main](https://github.com/Wuhu-dsm/oh-my-pi/tree/main) 只从[上游 main](https://github.com/can1357/oh-my-pi/tree/main) 快进同步。桌面适配统一推送到 [omp-bot](https://github.com/Wuhu-dsm/oh-my-pi/tree/omp-bot)。同步上游不会升级桌面依赖。主仓库通过 `vendor/oh-my-pi` 固定构建提交，业务状态仍由原交互宿主拥有。
+
+   要更新桌面版本，在干净的开发工作区执行 `git submodule update --init --remote -- vendor/oh-my-pi`，按 `.gitmodules` 取 `omp-bot` 分支最新提交。用 `git diff --submodule=log -- vendor/oh-my-pi` 审查变更，再用 `git add vendor/oh-my-pi` 暂存新指针，按[验收矩阵](native-selection/testing.md#检查命令与证据)验证后提交。
 2. **每个缺口是一组可独立撤销的提交**。先行为对照，再共享原流程，再暴露协议。禁止在安装或构建时应用补丁。安装器核对 npm 锁定发行包与上游原文件后，只读取 Fork 的完整源文件。正常 Windows 构建始终使用子模块固定的受保护版本。原始启动、POSIX 和 Windows 未保护版本仅供隔离回归，按独立提交取用。源码不符、子模块缺失或版本错配时须明确失败。上游可以通用的 RPC 或无界面能力优先整理为独立变更，桌面外观和系统策略留本地。
 3. **优先把差异限制在入口和展示依赖**。最贵的是跟随 `InteractiveMode` 的内部状态变化、协议生成物、渲染协议和真实终端的跨平台差异。每次更新先重取[清单](evidence.md)，检查模式默认值、权限、模型调用次数和会话格式，再跑原 TUI、原 RPC 与桌面对照。旧版回退前核验会话格式可读，禁止用旧版强写新版日志。
 4. **删除条件**。上游提供相同语义、实际采用的发行物已包含它、对照用例通过，才移除 Fork 对应实现和客户端兼容分支。若业务确实要新增上游没有的状态机，先单独评估和确认。不能把一次 UI 接入变成长期自研编排。

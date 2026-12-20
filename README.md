@@ -10,7 +10,7 @@ Windows 桌面已锁定 **Rust + Rune**。每个切片的界面与交互均须�
 
 在主仓库根目录执行 `git submodule update --init -- vendor/oh-my-pi`。首次克隆支持 `--recurse-submodules`。需保留适配提交历史供回归，避免浅克隆子模块。切换主项目版本后重新同步，日常构建不跟随远端分支头。
 
-上游 [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi/tree/v19.8.4) 锁定 v19.8.4。在 [Fork 锁定版本](https://github.com/Wuhu-dsm/oh-my-pi/tree/be6ab7f2846c8ac834175c8d4e10e0e730591736) 上审查源码，在 Fork 分支直接修改并推送，再在主仓库用 `git add vendor/oh-my-pi` 更新指针。依赖按锁文件安装，按提交读取完整源码。未提交的子模块修改不进入构建。升级和移除适配见[版本与维护](docs/2.0/README.md#版本与维护)。
+当前构建基于 [Oh My Pi v19.8.4](https://github.com/can1357/oh-my-pi/tree/v19.8.4)，锁定 [Fork 提交 be6ab7f](https://github.com/Wuhu-dsm/oh-my-pi/tree/be6ab7f2846c8ac834175c8d4e10e0e730591736)。Fork 的 [main](https://github.com/Wuhu-dsm/oh-my-pi/tree/main) 只跟踪上游，桌面适配统一提交到 [omp-bot](https://github.com/Wuhu-dsm/oh-my-pi/tree/omp-bot)。依赖按锁文件安装，未提交的子模块修改不进入构建。更新指针和升级流程见[版本与维护](docs/2.0/README.md#版本与维护)。
 
 ## 运行单对话客户端
 
