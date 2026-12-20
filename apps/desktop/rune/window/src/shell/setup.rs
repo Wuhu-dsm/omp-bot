@@ -77,6 +77,11 @@ pub(crate) fn receive(s: &mut State, tx: &mut Tx, message: &Value) {
     if message["op"] == "notice" {
         if message["setup"] == true && s.live.setup.is_none() {
             s.live.setup = Some(Setup::initial(message));
+        } else if message["setup"] != true
+            && message["readonly"] == true
+            && s.live.setup.take().is_some()
+        {
+            super::end_setup(s, tx);
         }
         return;
     }
@@ -269,6 +274,16 @@ impl Setup {
                     .on_press(|s: &mut State, tx: &mut Tx| custom(s, tx, true)),
             );
         }
+        if !self.busy && self.page == "providers" {
+            title = title.child(
+                row()
+                    .gap(8.)
+                    .child(self.command(s, "skip", "暂时跳过", true))
+                    .child(self.command(s, "cancel", "结束引导", false)),
+            );
+        } else if !self.busy && self.page == "login" {
+            title = title.child(self.command(s, "cancel", "取消登录", false));
+        }
         if !small {
             title = title.pr(36.);
         }
@@ -299,32 +314,28 @@ impl Setup {
             .color(p.ink)
             .placeholder("搜索供应商", p.muted)
             .on_edit(|s: &mut State| &mut s.live.setup.as_mut().unwrap().filter);
-        let mut body = col().w_full().gap(10.).child(
-            row()
-                .w_full()
-                .h(34.)
-                .px(10.)
-                .gap(8.)
-                .center_y()
-                .radius(9.)
-                .fill(p.hover)
-                .border(1., p.border)
-                .child(glyph("search", 15., p.secondary))
-                .child(field),
-        );
+        let search = row()
+            .w_full()
+            .h(34.)
+            .px(10.)
+            .gap(8.)
+            .center_y()
+            .radius(9.)
+            .fill(p.hover)
+            .border(1., p.border)
+            .child(glyph("search", 15., p.secondary))
+            .child(field);
+        let mut body = col().w_full().gap(8.);
+        let show_list = matches!(self.page.as_str(), "providers" | "login");
+        if self.page == "ready" || show_list {
+            body = body.child(search);
+        }
         let query = self.filter.text.trim().to_lowercase();
-        let names = self
-            .names
-            .iter()
-            .filter(|n| n.to_lowercase().contains(&query))
-            .cloned()
-            .collect::<Vec<_>>();
         let (title, next) = match self.page.as_str() {
             "start" => ("欢迎使用 omp-bot", Some(("start", "继续"))),
-            "providers" => ("选择模型供应商", Some(("skip", "暂时跳过"))),
             "model" => ("默认模型", Some(("skip", "暂时跳过"))),
             "updates" => ("自动更新", Some(("skip", "暂时跳过"))),
-            "login" => ("登录供应商账号", None),
+            "providers" | "login" => ("", None),
             "loading" => ("正在加载…", None),
             _ => (
                 "本机模型可通过「自定义供应商」连接。",
@@ -338,7 +349,7 @@ impl Setup {
         if self.login && self.page == "ready" {
             buttons = buttons.child(self.command(s, "login", "查看登录选项", false));
         }
-        if self.active() {
+        if self.active() && !show_list {
             buttons = buttons.child(self.command(
                 s,
                 "cancel",
@@ -350,24 +361,75 @@ impl Setup {
                 false,
             ));
         }
-        body = body
-            .child(label(title, 14., 500., p.ink).wrap())
-            .child(buttons);
-        if self.page == "login" {
-            body = body.child(
-                label(
-                    "当前仅可查看登录选项，取消后返回设置。",
-                    13.,
-                    400.,
-                    p.secondary,
-                )
-                .wrap(),
-            );
+        if !show_list {
+            body = body
+                .child(label(title, 14., 500., p.ink).wrap())
+                .child(buttons);
         }
-        if !names.is_empty() {
-            body = body.child(label(names.join("  ·  "), 13., 400., p.secondary).wrap());
-        } else if !query.is_empty() {
-            body = body.child(label("没有匹配的供应商", 13., 400., p.secondary));
+        if self.page == "ready" {
+            if "本机模型 localtest".contains(&query) {
+                body = body.child(
+                    action(
+                        s,
+                        row().key("setup-local").h(36.).px(8.).gap(8.).center_y(),
+                        "连接本机模型",
+                    )
+                    .child(label("L", 14., 500., p.secondary).w(18.))
+                    .child(label("本机模型", 13., 500., p.ink).grow(1.))
+                    .child(label("API Key", 12., 400., p.secondary))
+                    .child(glyph("chevron-right", 14., p.secondary))
+                    .on_press(|s: &mut State, tx: &mut Tx| custom(s, tx, true)),
+                );
+            } else {
+                body = body.child(label("没有匹配的供应商", 13., 400., p.secondary));
+            }
+        } else if show_list {
+            let mut list = col().key("setup-options").w_full();
+            let mut count = 0;
+            for name in self
+                .names
+                .iter()
+                .filter(|n| n.to_lowercase().contains(&query))
+            {
+                if count > 0 {
+                    list = list.child(el().w_full().h(1.).fill(p.line));
+                }
+                let initial = name
+                    .chars()
+                    .next()
+                    .unwrap_or_default()
+                    .to_uppercase()
+                    .to_string();
+                list = list.child(
+                    row()
+                        .key(format!("setup-option-{count}"))
+                        .w_full()
+                        .h(36.)
+                        .px(8.)
+                        .gap(8.)
+                        .center_y()
+                        .help(name)
+                        .child(
+                            row()
+                                .w(18.)
+                                .center()
+                                .child(label(initial, 14., 400., p.secondary)),
+                        )
+                        .child(
+                            label(name, 13., 500., p.secondary)
+                                .min_w(0.)
+                                .grow(1.)
+                                .truncate(),
+                        )
+                        .child(label("暂不可登录", 12., 400., p.secondary))
+                        .child(glyph("chevron-right", 14., p.secondary)),
+                );
+                count += 1;
+            }
+            if count == 0 {
+                list = list.child(label("没有匹配的供应商", 13., 400., p.secondary));
+            }
+            body = body.child(list);
         }
         body
     }

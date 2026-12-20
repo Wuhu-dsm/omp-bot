@@ -89,6 +89,9 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
         app.update(|_, tx| focus = tx.focused().map(str::to_owned));
         let controls_present: Vec<_> = [
             "setup-open",
+            "setup-local",
+            "setup-option-0",
+            "setup-option-1",
             "setup-custom",
             "setup-back",
             "setup-key",

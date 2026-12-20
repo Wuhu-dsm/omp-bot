@@ -340,7 +340,7 @@ fn close(s: &mut State, tx: &mut Tx) {
 }
 
 #[cfg(feature = "native")]
-pub(crate) fn connected(s: &mut State, tx: &mut Tx) {
+pub(crate) fn end_setup(s: &mut State, tx: &mut Tx) {
     if s.ui.panel == Some(Panel::Settings) && s.ui.settings_page == 3 {
         close(s, tx);
     }
@@ -375,10 +375,6 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape {
-        #[cfg(feature = "native")]
-        if setup::escape(s, tx) {
-            return true;
-        }
         if sidebar::cancel(s, tx) {
             return true;
         }

@@ -920,6 +920,10 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
     .clip_rounded(if small { 18. } else { 24. })
     .padding(1.)
     .on_key_preview(|s: &mut State, key, tx| {
+        #[cfg(feature = "native")]
+        if key.key == Key::Escape && !s.ui.search.is_composing() && setup::escape(s, tx) {
+            return true;
+        }
         if !s.ui.search.is_composing()
             && key.mods.ctrl
             && matches!(&key.key,Key::Text(t) if t.eq_ignore_ascii_case("f"))

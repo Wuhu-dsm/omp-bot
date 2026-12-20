@@ -243,7 +243,7 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                 s.ui.attachments.clear();
             }
             if s.live.attached() && s.live.setup.take().is_some() {
-                crate::shell::connected(s, tx);
+                crate::shell::end_setup(s, tx);
             }
             if !approving && s.show_approval && !s.ui.reduced {
                 tx.animated();
