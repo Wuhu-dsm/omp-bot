@@ -44,8 +44,9 @@ def unique(title, entries):
 
 
 def compare(title, expected, actual):
-    """同数量改名也要指出真实差异。"""
-    missing, extra = set(expected) - set(actual), set(actual) - set(expected)
+    """同数量改名也要指出真实差异。先固化集合，避免生成器被二次遍历耗尽。"""
+    expected, actual = set(expected), set(actual)
+    missing, extra = expected - actual, actual - expected
     if missing or extra:
         raise ValueError(f'{title} 缺少 {sorted(missing)[:8]}，多出 {sorted(extra)[:8]}')
 
@@ -265,7 +266,7 @@ def main():
     elif args.round:
         print(f'{"、".join(args.round)} 本轮闭环记录齐备。仍须核实证据与验收状态。')
     elif args.release:
-        keys = checklist(args.release, slices, specials, items)
+        keys = list(checklist(args.release, slices, specials, items))
         release(args.release, slices, keys, DOCS / 'releases' / (args.release + '.md'))
     else:
         print(f'{len(slices)} 个切片、{len(specials)} 个专项与静态条目已核对。未运行产品验收。')

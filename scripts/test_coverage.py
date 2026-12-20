@@ -105,10 +105,10 @@ class InventoryTests(unittest.TestCase):
                         c.release('M1', states, first, record)
             record.write_text(header + rows.replace('| `F01` | 通过', '| `F01` | 待验'), encoding='utf8')
             with self.assertRaisesRegex(ValueError, 'F01'):
-                c.release('M1', states, first, record)
+                c.release('M1', states, c.checklist('M1', self.slices, self.specials, self.items), record)
             record.write_text(header + rows, encoding='utf8')
             with patch('builtins.print'):
-                c.release('M1', states, first, record)
+                c.release('M1', states, c.checklist('M1', self.slices, self.specials, self.items), record)
 
 
 class SourceTests(unittest.TestCase):
