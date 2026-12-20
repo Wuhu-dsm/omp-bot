@@ -424,6 +424,7 @@ pub(super) struct Sculpture {
     base: Vec<Ink>,
     surface: Vec<Ink>,
     floor: Vec<Ink>,
+    floor_u8: Vec<u8>,
     frame: Vec<u8>,
     image: Pixels,
     drawn: Option<(f32, bool)>,
@@ -442,9 +443,13 @@ impl Sculpture {
                 }
             }
         }
+        let mut floor_u8 = vec![0u8; (W - 2 * MARGIN) * (H - WATER) * 4];
         for y in WATER..H {
             for x in MARGIN..W - MARGIN {
-                floor.push(pool(x as f32 + 0.5, y as f32 + 0.5, dark));
+                let ink = pool(x as f32 + 0.5, y as f32 + 0.5, dark);
+                let i = (y - WATER) * (W - 2 * MARGIN) + x - MARGIN;
+                ink.write(&mut floor_u8[4 * i..4 * i + 4]);
+                floor.push(ink);
             }
         }
         Self {
@@ -456,10 +461,15 @@ impl Sculpture {
             surface: vec![Ink::default(); STRIDE * H],
             base,
             floor,
+            floor_u8,
             frame: Vec::new(),
             image: Pixels::new(),
             drawn: None,
         }
+    }
+    #[cfg(test)]
+    pub fn signature(&self) -> (u64, u64) {
+        self.image.signature()
     }
     pub fn advance(&mut self, dt: f32) {
         let frames = ((dt * 60.).round() as usize).clamp(1, 4);
@@ -477,14 +487,20 @@ impl Sculpture {
         self.drawn = Some((self.time, reduced));
         let t = self.time;
         let blade = (t * 0.34) % 1.8 - 0.35;
-        self.surface.fill(Ink::default());
-        for (y, row) in self.base.chunks_exact(FACE_WIDTH).enumerate() {
-            self.surface[at(FACE, y)..at(W - FACE, y)].copy_from_slice(row);
+        for y in 0..H {
+            if y < FACE_HEIGHT {
+                self.surface[at(PAD, y)..at(FACE, y)].fill(Ink::default());
+                let src = &self.base[y * FACE_WIDTH..(y + 1) * FACE_WIDTH];
+                self.surface[at(FACE, y)..at(W - FACE, y)].copy_from_slice(src);
+                self.surface[at(W - FACE, y)..at(W - PAD, y)].fill(Ink::default());
+            } else {
+                self.surface[at(PAD, y)..at(W - PAD, y)].fill(Ink::default());
+            }
         }
         let offset = (blade - 0.1) * EDGE * 1.45 * 84. / (84. * 84. + EDGE * EDGE);
+        let peak = if self.dark { 0.78 } else { 0.88 };
         for g in &self.glass {
             let c = g.shine - offset;
-            let peak = if self.dark { 0.78 } else { 0.88 };
             let a = if c < 0.45 {
                 0.18 * c / 0.45
             } else if c < 0.50 {
@@ -494,9 +510,13 @@ impl Sculpture {
             } else {
                 0.16 * (1. - c) / 0.44
             };
-            self.surface[g.idx] = g
-                .rim
-                .over(Ink::rgb(0xffffff, a.max(0.)).over(self.surface[g.idx]));
+            let px = &mut self.surface[g.idx];
+            if a > 0. {
+                *px = Ink::rgb(0xffffff, a).over(*px);
+            }
+            if g.rim.a > 0. {
+                *px = g.rim.over(*px);
+            }
         }
         for grain in &self.grains {
             grain.draw(&mut self.surface, self.dark, t, blade);
@@ -506,34 +526,62 @@ impl Sculpture {
     }
 
     fn composite(&mut self) {
+        const INNER: usize = W - 2 * MARGIN;
         self.frame.resize(W * H * 4, 0);
         let drift = (self.time * 1.45).sin() * 2.4;
+        let refl_scale = if self.dark { 0.46 } else { 0.34 };
         for y in 0..H {
             let dy = y as f32 - FLOOR;
             let progress = dy / (H as f32 - FLOOR - 6.);
-            let wave = (dy * 0.22 - self.time * 2.4).sin() * (0.6 + progress * 4.2);
             let reflection = if (0.0..=1.).contains(&progress) {
-                (1. - progress).powf(1.85) * if self.dark { 0.46 } else { 0.34 }
+                (1. - progress).powf(1.85) * refl_scale
             } else {
                 0.
             };
+            let body = ((y as f32 - drift).round() as usize).min(H - 1);
+            let body_row = &self.surface[at(MARGIN, body)..at(MARGIN, body) + INNER];
+            let dst_row = &mut self.frame[(y * W + MARGIN) * 4..(y * W + MARGIN + INNER) * 4];
+            if y < WATER {
+                dst_row.fill(0);
+            } else {
+                let row = y - WATER;
+                dst_row.copy_from_slice(&self.floor_u8[row * INNER * 4..(row + 1) * INNER * 4]);
+            }
+            let floor_row = (y >= WATER).then(|| {
+                let row = y - WATER;
+                &self.floor[row * INNER..(row + 1) * INNER]
+            });
+            if reflection <= 0.01 {
+                for (i, bp) in body_row.iter().enumerate() {
+                    if bp.a > 0. {
+                        let px = floor_row.map_or(*bp, |fr| bp.over(fr[i]));
+                        px.write(&mut dst_row[4 * i..4 * i + 4]);
+                    }
+                }
+                continue;
+            }
+            let wave = (dy * 0.22 - self.time * 2.4).sin() * (0.6 + progress * 4.2);
             let sy =
                 ((FLOOR - (dy / 2.5).floor() * 2.8 + dy % 2.5 - drift).round() as usize).min(H - 1);
-            let body = ((y as f32 - drift).round() as usize).min(H - 1);
-            for x in MARGIN..W - MARGIN {
-                let i = y * W + x;
-                let mut ink = if y < WATER {
-                    Ink::default()
-                } else {
-                    self.floor[(y - WATER) * (W - 2 * MARGIN) + x - MARGIN]
-                };
-                if reflection > 0.01 {
-                    let px = self.surface[at((x as f32 - wave).round() as usize, sy)];
-                    ink = px.opacity(reflection).over(ink);
+            // x ∈ [86, 454) 的 f32 最大 ULP 为 2^-15 ≈ 3.1e-5。远离半整数时整行偏移严格相同。
+            let safe_row = ((wave.abs().fract() - 0.5).abs() > 1e-4).then(|| {
+                let s0 = (MARGIN as f32 - wave).round() as usize;
+                &self.surface[at(s0, sy)..at(s0, sy) + INNER]
+            });
+            for (i, bp) in body_row.iter().enumerate() {
+                let rp = safe_row.map_or_else(
+                    || self.surface[at(((MARGIN + i) as f32 - wave).round() as usize, sy)],
+                    |row| row[i],
+                );
+                if bp.a > 0. || rp.a > 0. {
+                    let base = floor_row.map_or(Ink::default(), |fr| fr[i]);
+                    let ink = if rp.a > 0. {
+                        rp.opacity(reflection).over(base)
+                    } else {
+                        base
+                    };
+                    bp.over(ink).write(&mut dst_row[4 * i..4 * i + 4]);
                 }
-                self.surface[at(x, body)]
-                    .over(ink)
-                    .write(&mut self.frame[4 * i..4 * i + 4]);
             }
         }
         self.frame = self

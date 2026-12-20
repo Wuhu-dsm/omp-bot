@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from prove_m1_perf import (CASES, FocusLost, Window, aggregate, interruption, load, resume,
-                           check_display, digest, package_manifest, roles_for, summarize, write)
+from prove_m1_perf import (CASES, FOCUS_LOST_EXIT, FocusLost, Window, aggregate, interruption, load, resume,
+                           run_child, check_display, digest, package_manifest, roles_for, summarize, write)
 
 
 def samples():
@@ -200,6 +200,23 @@ class Performance(unittest.TestCase):
             write(root/'desktop.json', dict(manifest, omp_fork='other'))
             with self.assertRaises(ValueError):
                 package_manifest(root)
+
+    def test_run_child_maps_focus_loss_and_loads_result(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            expected = dict(case='chat', foreground=True)
+            write(folder / 'result.json', expected)
+            args = type('Args', (), dict(quick=True))()
+            with patch('prove_m1_perf.subprocess.run') as run:
+                run.return_value = type('Proc', (), dict(returncode=0))()
+                self.assertEqual(run_child(folder, folder, folder, 'chat', args, {'hz': 240}), expected)
+                self.assertIn('--single-case', run.call_args[0][0])
+                run.return_value = type('Proc', (), dict(returncode=FOCUS_LOST_EXIT))()
+                with self.assertRaises(FocusLost):
+                    run_child(folder, folder, folder, 'chat', args, {'hz': 240})
+                run.return_value = type('Proc', (), dict(returncode=1))()
+                with self.assertRaises(RuntimeError):
+                    run_child(folder, folder, folder, 'chat', args, {'hz': 240})
 
     def test_reject_reused_pid_focus_loss_and_missing_samples(self):
         for damage in ('birth', 'focus', 'dropped'):

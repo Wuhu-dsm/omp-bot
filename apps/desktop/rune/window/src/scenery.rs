@@ -141,21 +141,30 @@ impl Scene {
             };
             world.next = now + 1. / fps;
         }
-        // π 图层独立更新像素。两个全景帧之间不为粒子重新排版整个窗口。
+        // 空闲欢迎页 π 与背景同步 30 fps，悬停或交互时恢复 60 fps，物理子步仍按 60 Hz 推进。
         let mut next = world.next;
-        if world.pi.is_some() {
-            let previous = world.last_pi.unwrap_or(now);
-            let dt = (now - previous).clamp(0., 0.067);
-            if dt + 0.001 >= 1. / 60. {
-                if let Some(pi) = world.pi.as_mut() {
+        let interactive = world.time < world.interactive;
+        let last_pi = world.last_pi;
+        if let Some(pi) = world.pi.as_mut() {
+            let active = pi.mouse.is_some() || interactive;
+            if active {
+                let previous = last_pi.unwrap_or(now);
+                let dt = (now - previous).clamp(0., 0.067);
+                if dt + 0.001 >= 1. / 60. {
                     pi.advance(dt as f32);
+                    pi.render(false);
+                    world.last_pi = Some(now);
+                    next = next.min(now + 1. / 60.);
+                } else {
+                    world.last_pi = Some(previous);
+                    next = next.min(previous + 1. / 60.);
+                }
+            } else if due {
+                if let Some(previous) = last_pi {
+                    pi.advance((now - previous).clamp(0., 0.067) as f32);
                     pi.render(false);
                 }
                 world.last_pi = Some(now);
-                next = next.min(now + 1. / 60.);
-            } else {
-                world.last_pi = Some(previous);
-                next = next.min(previous + 1. / 60.);
             }
         }
         tx.wake_at_key(TIMER, next);

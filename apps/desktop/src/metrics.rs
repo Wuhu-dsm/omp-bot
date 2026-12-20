@@ -49,6 +49,16 @@ fn created(process: &OwnedHandle) -> Option<u64> {
     (ok != 0).then(|| ticks(start))
 }
 
+fn child_role(name: &[u16]) -> &'static str {
+    if name.iter().copied().eq("rune-window.exe".encode_utf16()) {
+        "window"
+    } else if name.iter().copied().eq("omp.exe".encode_utf16()) {
+        "omp"
+    } else {
+        "helper"
+    }
+}
+
 pub(crate) fn memory() -> Option<Memory> {
     let mut ram = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -73,13 +83,7 @@ pub(crate) fn memory() -> Option<Memory> {
     while found != 0 {
         if entry.th32ProcessID != root {
             let name = entry.szExeFile.split(|c| *c == 0).next()?;
-            let role = if name.iter().copied().eq("rune-window.exe".encode_utf16()) {
-                "window"
-            } else if name.iter().copied().eq("bun.exe".encode_utf16()) {
-                "omp"
-            } else {
-                "helper"
-            };
+            let role = child_role(name);
             family
                 .entry(entry.th32ParentProcessID)
                 .or_default()
@@ -105,11 +109,19 @@ fn working_set(
     while let Some((pid, role, parent_start)) = pending.pop() {
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
-            return None;
+            if pid == root {
+                return None;
+            }
+            continue;
         }
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
         // PPID 可能属于更早已退出的同号进程。验证同一句柄再读工作集并继续向下遍历。
-        let start = created(&handle)?;
+        let Some(start) = created(&handle) else {
+            if pid == root {
+                return None;
+            }
+            continue;
+        };
         if start < parent_start || start > cutoff {
             if pid == root {
                 return None;
@@ -132,7 +144,10 @@ fn working_set(
             )
         } == 0
         {
-            return None;
+            if pid == root {
+                return None;
+            }
+            continue;
         }
         let bytes = counters.WorkingSetSize as u64;
         sample.total = sample.total.checked_add(bytes)?;
@@ -203,4 +218,24 @@ fn memory_skips_prior_and_reused_processes_before_descending() -> std::io::Resul
         [root.id(), valid.id()]
     );
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn memory_classifies_omp_exe() {
+    let to_utf16 = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    assert_eq!(child_role(&to_utf16("omp.exe")), "omp");
+    assert_eq!(child_role(&to_utf16("bun.exe")), "helper");
+    assert_eq!(child_role(&to_utf16("rune-window.exe")), "window");
+}
+
+#[cfg(test)]
+#[test]
+fn memory_skips_unopenable_direct_child() {
+    let root = std::process::id();
+    let family = HashMap::from([(root, vec![(0, "helper")])]);
+    let sample =
+        working_set(root, 1, now(), family).expect("direct exited child must not fail root sample");
+    assert_eq!(sample.rows.iter().map(|r| r.0).collect::<Vec<_>>(), [root]);
+    assert!(working_set(0, 1, now(), HashMap::new()).is_none());
 }

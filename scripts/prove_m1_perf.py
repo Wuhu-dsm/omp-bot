@@ -512,6 +512,22 @@ def fingerprint():
                 fonts=hashlib.sha256(fonts.encode()).hexdigest())
 
 
+FOCUS_LOST_EXIT = 75
+
+
+def run_child(package, folder, profile, case, args, display):
+    cmd = [sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), str(package), str(folder),
+           '--case', case, '--foreground', '--single-case', str(profile), json.dumps(display)]
+    if args.quick:
+        cmd.append('--quick')
+    proc = subprocess.run(cmd, check=False)
+    if proc.returncode == FOCUS_LOST_EXIT:
+        raise FocusLost('本轮 Rune 已失去前台，停止输入')
+    if proc.returncode != 0:
+        raise RuntimeError(f'前台子进程失败 {case} exit={proc.returncode}')
+    return load(folder / 'result.json')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
@@ -519,10 +535,24 @@ def main():
     parser.add_argument('--case', choices=CASES, help='诊断时只运行指定场景')
     parser.add_argument('--foreground', action='store_true', help='经授权使用本轮的真实前台窗口')
     parser.add_argument('--resume', metavar='REASON', help='核实前台被接管的外因，保留完整配对并重测中断组')
+    parser.add_argument('--single-case', nargs=2, metavar=('PROFILE', 'DISPLAY'), help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--quick', action='store_true', help='仅验证采集和输入，等待 8 秒再采 6 秒')
     mode.add_argument('--formal', action='store_true', help='预热后六轮正式配对，需 --foreground')
     args = parser.parse_args()
+    if args.single_case is not None:
+        if not args.case or not args.foreground:
+            parser.error('子进程模式需要单个前台场景')
+        package, folder = args.package.resolve(strict=True), args.output.resolve()
+        profile, display = Path(args.single_case[0]).resolve(), json.loads(args.single_case[1])
+        os.environ['M0_ROOT'] = str(package / 'omp')
+        from harness import Lab
+        try:
+            with (nullcontext() if args.case == 'empty' else Lab()) as model:
+                measure(package, folder, profile, args.case, args, model, display)
+        except FocusLost:
+            raise SystemExit(FOCUS_LOST_EXIT)
+        return
     if args.formal and (args.case or not args.foreground):
         parser.error('正式计分需要全部场景和前台授权')
     if args.resume is not None and (not args.formal or not args.resume.strip()):
@@ -556,11 +586,17 @@ def main():
             for i in range(len(runs), 7 if args.formal else 1):
                 pair = {}
                 for case in cases:
-                    with tempfile.TemporaryDirectory(dir=work) as tmp, (nullcontext() if case == 'empty' else Lab()) as model:
-                        path = control if case == 'reference' else package
+                    folder = directory / f'{i}-{case}'
+                    with tempfile.TemporaryDirectory(dir=work) as tmp:
                         try:
-                            pair[case] = measure(path, directory / f'{i}-{case}', Path(tmp), case,
-                                                 args, model, machine['display'])
+                            if args.foreground and case != 'reference':
+                                # Windows 会消耗进程的前台激活资格，每个前台场景独立子进程运行。
+                                pair[case] = run_child(package, folder, Path(tmp), case, args, machine['display'])
+                            else:
+                                path = control if case == 'reference' else package
+                                with (nullcontext() if case == 'empty' else Lab()) as model:
+                                    pair[case] = measure(path, folder, Path(tmp), case,
+                                                         args, model, machine['display'])
                         except FocusLost:
                             if args.formal:
                                 record = interruption(directory, i, case, config)

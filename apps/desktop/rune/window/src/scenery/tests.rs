@@ -151,3 +151,42 @@ fn clock_tracks_focus_and_stops_waking_for_reduced_motion() {
         assert_eq!(rt.state.0.borrow().time > before, moves);
     }
 }
+
+#[test]
+fn idle_welcome_pi_syncs_to_30fps_and_hover_uses_60fps() {
+    let mut rt = Runtime::new(
+        Scene::default(),
+        |s, _| s.sculpture(316., true, false),
+        (400., 300.),
+        Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    rt.state.0.borrow_mut().view.welcome = true;
+    rt.state.0.borrow_mut().view.reduced = false;
+    rt.state.focused(true);
+    let sig = |rt: &Runtime<Scene>| rt.state.0.borrow().pi.as_ref().unwrap().signature();
+    rt.update(|s, tx| {
+        s.tick(tx);
+    });
+    let s0 = sig(&rt);
+    rt.frame(1. / 60.);
+    rt.update(|s, tx| {
+        s.tick(tx);
+    });
+    assert_eq!(sig(&rt), s0, "空闲 π 不应在 1/60s 单独刷新");
+    rt.frame(1. / 60.);
+    rt.update(|s, tx| {
+        s.tick(tx);
+    });
+    let s1 = sig(&rt);
+    assert_ne!(s1, s0, "空闲 π 应在 1/30s 随背景刷新");
+    rt.state.0.borrow_mut().pi.as_mut().unwrap().mouse = Some([270., 90.]);
+    rt.frame(1. / 60.);
+    rt.update(|s, tx| {
+        s.tick(tx);
+    });
+    assert_ne!(sig(&rt), s1, "悬停 π 应保持 60 fps 刷新");
+}
