@@ -1,4 +1,9 @@
 //! OMP TSP v1 的桌面端。只保存挂载树，不从屏幕文字推断模型状态或审批结论。
+use crate::surface::{
+    Node, Surface, accepts_input, malformed,
+    mounted_panel::{PanelAction, PanelControl},
+    string,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -6,36 +11,35 @@ use std::io::{self, Write};
 const START: &[u8] = b"\x1b_tsp;";
 const END: &[u8] = b"\x1b\\";
 
+#[path = "window_events.rs"]
+mod window_events;
+
 #[derive(Default)]
 pub(crate) struct Wire {
     pending: Vec<u8>,
     chunks: HashMap<String, String>,
     surfaces: Vec<Surface>,
+    setup: Option<String>,
+    published: Option<u64>,
+    changes: Vec<Value>,
+    lost: Vec<String>,
 }
 
-struct Surface {
-    id: String,
-    last: Option<u64>,
-    nodes: HashMap<String, Node>,
-}
-
-#[derive(Default)]
-struct Node {
-    data: Value,
-    children: Vec<String>,
-}
-
-fn malformed() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "OMP 表面数据无效")
-}
-
-fn string(v: &Value) -> io::Result<&str> {
-    v.as_str().ok_or_else(malformed)
-}
-
-fn packet(input: &mut impl Write, header: &str, payload: &Value) -> io::Result<()> {
+pub(crate) fn packet(input: &mut impl Write, header: &str, payload: &Value) -> io::Result<()> {
     input.write_all(format!("\x1b_tsp;{header};{payload}\x1b\\").as_bytes())?;
     input.flush()
+}
+
+pub(crate) fn bound_header(verb: &str, binding: &Value) -> Option<String> {
+    let mut header = String::from(verb);
+    for key in ["host", "root", "window", "epoch", "approval"] {
+        let value = binding[key].as_str()?;
+        if (key != "approval" && value.is_empty()) || value.contains([';', '\x1b', '\r', '\n']) {
+            return None;
+        }
+        header.push_str(&format!(";{key}={value}"));
+    }
+    Some(header)
 }
 
 impl Wire {
@@ -88,7 +92,7 @@ impl Wire {
                 joined = part;
                 body = &joined;
             }
-            let data: Value = serde_json::from_str(body)?;
+            let mut data: Value = serde_json::from_str(body)?;
             match verb {
                 "q" => match data["q"].as_str() {
                     Some("hello") => packet(
@@ -97,7 +101,7 @@ impl Wire {
                         &json!({
                             "r":"hello","v":1,"term":"omp-bot","features":["settle"],
                             "credits":12,"cols":132,"dark":false,
-                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list"]
+                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list","item","picker","rule"]
                         }),
                     )?,
                     Some("blobs") => packet(input, "r", &json!({"r":"blobs","have":[]}))?,
@@ -105,19 +109,32 @@ impl Wire {
                 },
                 "o" | "x" => {
                     let id = string(&data["id"])?;
+                    self.lost.retain(|v| v != id);
+                    self.published = None;
+                    self.changes.clear();
+                    if let Some(current) = self.surfaces.last_mut() {
+                        current.effects.clear();
+                    }
                     self.surfaces.retain(|s| s.id != id);
+                    if self.setup.as_deref() == Some(id) {
+                        self.setup = None;
+                    }
                     if verb == "o" {
-                        self.surfaces.push(Surface {
-                            id: id.into(),
-                            last: None,
-                            nodes: HashMap::from([(id.into(), Node::default())]),
-                        });
+                        if data["role"] == "omp.app.setup" {
+                            self.setup = Some(id.to_owned());
+                        }
+                        self.surfaces.push(Surface::new(id));
                     }
                     changed = true;
                 }
                 "f" => {
                     let sf = string(&data["sf"])?;
+                    // 请求新表面时旧增量可能已在管道内。不接收也不确认。
+                    if self.lost.iter().any(|id| id == sf) {
+                        continue;
+                    }
                     let s = data["s"].as_u64().ok_or_else(malformed)?;
+                    let active = self.surfaces.last().is_some_and(|v| v.id == sf);
                     let surface = self
                         .surfaces
                         .iter_mut()
@@ -134,6 +151,11 @@ impl Wire {
                     }
                     surface.last = Some(s);
                     packet(input, "e", &json!({"ev":"ack","sf":sf,"s":s}))?;
+                    if !active {
+                        surface.effects.clear();
+                    } else if self.published.is_some() {
+                        self.changes.append(data["ops"].as_array_mut().unwrap());
+                    }
                     changed = true;
                 }
                 _ => unreachable!(),
@@ -143,15 +165,45 @@ impl Wire {
         Ok(changed)
     }
 
-    pub(crate) fn view(&self, binding: &Value) -> Option<Value> {
-        let surface = self.surfaces.last()?;
-        surface.last?;
-        let mut nodes = Vec::new();
-        surface.walk(&surface.id, &mut nodes);
-        Some(
-            json!({"op":"bind","window":"main","binding":binding,"sf":surface.id,
-            "nodes":nodes,"sync_draft":false}),
-        )
+    pub(crate) fn reset_view(&mut self) {
+        self.published = None;
+        self.changes.clear();
+    }
+
+    pub(crate) fn surface(&self) -> Option<&Surface> {
+        if !self.lost.is_empty() {
+            return None;
+        }
+        self.surfaces.last().filter(|s| s.last.is_some())
+    }
+
+    pub(crate) fn in_setup(&self) -> bool {
+        self.surface()
+            .is_some_and(|s| self.setup.as_deref() == Some(&s.id))
+    }
+
+    /// 一次读取可能合并多个连续帧。Rune 校验接收端上一帧的序号。
+    pub(crate) fn view(&mut self, binding: &Value) -> Option<Value> {
+        self.surface()?;
+        let surface = self.surfaces.last_mut()?;
+        let seq = surface.last?;
+        let mut result = json!({"window":"main","binding":binding,"sf":surface.id,
+            "s":seq,"sync_draft":false});
+        if let Some(previous) = self.published.replace(seq) {
+            result["op"] = "patch".into();
+            result["from"] = previous.into();
+            result["ops"] = Value::Array(std::mem::take(&mut self.changes));
+        } else {
+            result["op"] = "bind".into();
+            result["nodes"] = json!(surface.rows());
+            result["suspended"] = surface.suspended.into();
+            if !surface.effects.is_empty() {
+                result["effects"] = Value::Array(std::mem::take(&mut surface.effects));
+            }
+        }
+        // patch 已携带原始操作。后续重挂或空更新不再触发前一批的焦点与滚动。
+        surface.effects.clear();
+        Some(result)
     }
 
     /// 授权来自意图产生时的窗口。只比较当前值，不改签，不重送未知结果。
@@ -161,36 +213,73 @@ impl Wire {
         binding: &Value,
         input: &mut impl Write,
     ) -> io::Result<bool> {
+        self.submit_with_files(intent, binding, input, "")
+    }
+
+    /// attachments::Files 独占生成附件引用；用户正文不能自带类似引用。
+    pub(crate) fn submit_with_files(
+        &self,
+        intent: &Value,
+        binding: &Value,
+        input: &mut impl Write,
+        refs: &str,
+    ) -> io::Result<bool> {
         let captured = &intent["binding"];
         let event = &intent["event"];
-        let Some(surface) = self.surfaces.last() else {
+        let Some(surface) = self.surface() else {
             return Ok(false);
         };
         if captured != binding
             || captured["window"] != "main"
             || intent["window"] != "main"
             || event["sf"] != surface.id
-            || !event["target"].is_null()
         {
             return Ok(false);
         }
-        let mut header = String::from("e");
-        for key in ["host", "root", "window", "epoch", "approval"] {
-            let Some(value) = captured[key].as_str() else {
-                return Ok(false);
-            };
-            if (key != "approval" && value.is_empty()) || value.contains([';', '\x1b', '\r', '\n'])
-            {
-                return Ok(false);
-            }
-            header.push_str(&format!(";{key}={value}"));
+        let Some(header) = bound_header("e", captured) else {
+            return Ok(false);
+        };
+        let count = event.as_object().map_or(0, |fields| fields.len());
+        if refs.is_empty() && count == 3 && surface.window_event(event, captured) {
+            packet(input, &header, event)?;
+            return Ok(true);
         }
-        if !surface.permitted(event, string(&captured["approval"])?) {
+        if surface.suspended
+            || count != if event["ev"] == "edit" { 8 } else { 4 }
+            || !event["target"].is_null()
+            || !surface.permitted(event, string(&captured["approval"])?, !refs.is_empty())
+        {
             return Ok(false);
         }
-        packet(input, &header, event)?;
+        if refs.is_empty() {
+            packet(input, &header, event)?;
+        } else {
+            let mut event = event.clone();
+            let text = string(&event["text"])?;
+            event["text"] = if text.trim().is_empty() {
+                refs.into()
+            } else {
+                format!("{text}\n{refs}").into()
+            };
+            packet(input, &header, &event)?;
+        }
         Ok(true)
     }
+}
+
+pub(crate) fn exit(text: &str) -> bool {
+    matches!(text, "/exit" | "/quit" | "/q")
+}
+
+/// 只有明确接入的原生操作可使用斜杠。恢复目标还须由 Bridge 核对资料目录。
+fn supported(text: &str) -> bool {
+    let text = text.trim_end_matches(' ');
+    plain(text)
+        || exit(text)
+        || text == "/new"
+        || text
+            .strip_prefix("/resume ")
+            .is_some_and(crate::sessions::valid)
 }
 
 /// 单对话阶段不接入本地命令、文件引用和排队。普通邮箱与变量名仍是正文。
@@ -220,21 +309,123 @@ fn plain(text: &str) -> bool {
     })
 }
 
+const COMMANDS: [&str; 5] = ["/new", "/resume", "/exit", "/quit", "/q"];
+
+/// Rune 只同步命令短前缀的整段替换。原文长度和新光标使用 TSP 规定的 UTF-16 单元。
+fn editor_edit(before: &str, event: &Value) -> bool {
+    let len = before.encode_utf16().count() as u64;
+    let Some(next) = event["text"].as_str() else {
+        return false;
+    };
+    event["len"] == len
+        && event["from"] == 0
+        && event["to"] == len
+        && event["cursor"]
+            .as_u64()
+            .is_some_and(|c| c <= next.encode_utf16().count() as u64)
+        && COMMANDS.iter().any(|cmd| cmd.starts_with(next))
+}
+
+pub(crate) fn model_picker(n: &Value) -> bool {
+    n["k"] == "picker" && n["p"]["noun"] == "models"
+}
+
 impl Surface {
-    fn permitted(&self, event: &Value, approval: &str) -> bool {
+    pub(crate) fn panel_event(&self, event: &Value) -> Option<PanelAction> {
+        if event["ev"] != "toggle" && event["ev"] != "action" {
+            return None;
+        }
+        let action = self.panel_action(event["id"].as_str()?)?;
+        (action.event(&self.id) == *event).then_some(action)
+    }
+
+    /// 文本流或时钟的无关补帧不能当作点击成功。撤下按钮或原位展开以实际节点为准。
+    pub(crate) fn panel_resolved(&self, action: &PanelAction) -> bool {
+        use PanelControl::*;
+        let Some(node) = self.nodes.get(&action.id) else {
+            return matches!(action.control, Dismiss | Resume | Cancel);
+        };
+        match action.control {
+            Toggle { collapsed } => node.data["p"]["collapsed"] == !collapsed,
+            Details { expanded } => self.panel_parent(node).is_some_and(|n| {
+                n.data["p"]["role"] == "omp.errorBanner"
+                    && n.data["p"]["align"] == if expanded { "center" } else { "start" }
+            }),
+            _ => false,
+        }
+    }
+
+    fn permitted(&self, event: &Value, approval: &str, attached: bool) -> bool {
         let Some(node) = event["id"].as_str().and_then(|id| self.nodes.get(id)) else {
             return false;
         };
         let props = &node.data["p"];
+        if !self.interactive(node) || (attached && event["ev"] != "send") {
+            return false;
+        }
+        if event["ev"] == "toggle"
+            || (event["ev"] == "action"
+                && matches!(
+                    event["act"].as_str(),
+                    Some("details" | "dismiss" | "cancel" | "resume")
+                ))
+        {
+            return approval.is_empty() && self.panel_event(event).is_some();
+        }
+        if self.blocking_panel() {
+            return false;
+        }
         match event["ev"].as_str() {
             Some("send") => {
                 approval.is_empty()
                     && node.data["k"] == "editor"
                     && props["sendable"] == true
-                    && event["text"].as_str().is_some_and(plain)
+                    && event["text"].as_str().is_some_and(|text| {
+                        if attached {
+                            text.trim().is_empty() || plain(text)
+                        } else {
+                            supported(text)
+                        }
+                    })
+            }
+            Some("edit") if approval.is_empty() => {
+                node.data["k"] == "editor"
+                    && props["sendable"] == true
+                    && editor_edit(props["text"].as_str().unwrap_or_default(), event)
+            }
+            Some("select") if approval.is_empty() && node.data["k"] == "list" => {
+                let Some(item) = event["item"].as_str().and_then(|key| self.nodes.get(key)) else {
+                    return false;
+                };
+                let parent = |n: &Node| n.data["parent"].as_str().and_then(|id| self.nodes.get(id));
+                item.data["k"] == "item"
+                    && self.interactive(item)
+                    && item.data["parent"] == node.data["id"]
+                    && parent(node)
+                        .and_then(parent)
+                        .is_some_and(|n| n.data["p"]["role"] == "omp.autocomplete")
+                    && COMMANDS
+                        .iter()
+                        .any(|cmd| event["item"].as_str().unwrap().ends_with(cmd))
+            }
+            Some("activate") if approval.is_empty() && model_picker(&node.data) => {
+                event["item"]
+                    .as_str()
+                    .is_some_and(|v| v.starts_with("localtest/"))
+                    && props["items"].as_array().is_some_and(|items| {
+                        items
+                            .iter()
+                            .any(|v| v["id"] == event["item"] && accepts_input(v))
+                    })
+            }
+            Some("action") if event["act"] == "close" => {
+                approval.is_empty() && model_picker(&node.data)
             }
             Some("action") if props["actions"]["click"] == event["act"] => {
                 match event["act"].as_str() {
+                    Some("status.model") => {
+                        approval.is_empty() && props["role"] == "omp.composer.model"
+                    }
                     Some("interrupt") => matches!(
                         props["role"].as_str(),
                         Some("omp.composer.stop" | "omp.working.stop")
@@ -259,119 +450,6 @@ impl Surface {
             }
             _ => false,
         }
-    }
-
-    fn walk<'a>(&'a self, parent: &str, out: &mut Vec<&'a Value>) {
-        for id in &self.nodes[parent].children {
-            out.push(&self.nodes[id].data);
-            self.walk(id, out);
-        }
-    }
-
-    fn insert(&mut self, id: &str, parent: &str, before: Option<&str>) -> io::Result<()> {
-        let children = &mut self.nodes.get_mut(parent).ok_or_else(malformed)?.children;
-        let at = match before {
-            Some(next) => children
-                .iter()
-                .position(|item| item == next)
-                .ok_or_else(malformed)?,
-            None => children.len(),
-        };
-        children.insert(at, id.into());
-        Ok(())
-    }
-
-    fn mount(&mut self, node: &Value, parent: &str, before: Option<&str>) -> io::Result<()> {
-        let id = string(&node["id"])?;
-        self.insert(id, parent, before)?;
-        let mut data = json!({"id":id,"k":string(&node["k"])?,"parent":parent,"p":{}});
-        if node["p"].is_object() {
-            data["p"] = node["p"].clone();
-        }
-        self.nodes.insert(
-            id.into(),
-            Node {
-                data,
-                children: Vec::new(),
-            },
-        );
-        for child in node["c"].as_array().into_iter().flatten() {
-            self.mount(child, id, None)?;
-        }
-        Ok(())
-    }
-
-    fn remove(&mut self, id: &str) {
-        if let Some(old) = self.nodes.remove(id) {
-            for child in old.children {
-                self.remove(&child);
-            }
-        }
-    }
-
-    fn apply(&mut self, op: &Value) -> io::Result<()> {
-        let kind = string(&op[0])?;
-        match kind {
-            "settle" | "focus" | "reveal" | "scroll" | "suspend" | "resume" => return Ok(()),
-            "add" => return self.mount(&op[4], string(&op[2])?, op[3].as_str()),
-            _ => (),
-        }
-        let id = string(&op[1])?;
-        let node = self.nodes.get_mut(id).ok_or_else(malformed)?;
-        let props = &mut node.data["p"];
-        match kind {
-            "move" | "del" => {
-                let parent = string(&node.data["parent"])?.to_owned();
-                self.nodes
-                    .get_mut(&parent)
-                    .ok_or_else(malformed)?
-                    .children
-                    .retain(|other| other != id);
-                if kind == "del" {
-                    self.remove(id);
-                } else {
-                    self.insert(id, string(&op[2])?, op[3].as_str())?;
-                    self.nodes.get_mut(id).unwrap().data["parent"] = op[2].clone();
-                }
-            }
-            "set" => {
-                let target = props.as_object_mut().ok_or_else(malformed)?;
-                for (key, value) in op[2].as_object().ok_or_else(malformed)? {
-                    if value.is_null() {
-                        target.remove(key);
-                    } else {
-                        target.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            "text" if op[2] == "replace" => props["text"] = string(&op[3])?.into(),
-            "text" if op[2] == "append" => {
-                let suffix = string(&op[3])?;
-                if let Value::String(text) = &mut props["text"] {
-                    text.push_str(suffix);
-                } else {
-                    props["text"] = suffix.into();
-                }
-            }
-            "splice" => {
-                // TSP 的索引按 UTF-16 单元计，包括中文和表情。
-                let mut units: Vec<_> = props["text"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .encode_utf16()
-                    .collect();
-                let at = op[2].as_u64().ok_or_else(malformed)? as usize;
-                let count = op[3].as_u64().ok_or_else(malformed)? as usize;
-                let end = at
-                    .checked_add(count)
-                    .filter(|n| *n <= units.len())
-                    .ok_or_else(malformed)?;
-                units.splice(at..end, string(&op[4])?.encode_utf16());
-                props["text"] = String::from_utf16(&units).map_err(|_| malformed())?.into();
-            }
-            _ => return Err(malformed()),
-        }
-        Ok(())
     }
 }
 

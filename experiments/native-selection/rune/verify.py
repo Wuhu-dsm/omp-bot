@@ -8,7 +8,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from prove import command, configure
+from prove import ROOT, command, configure
 from replay_load import LOCK
 
 
@@ -24,7 +24,7 @@ def verify(replay, output):
     for args in ('fmt --check', 'check --locked --all-targets', 'clippy --locked --all-targets -- -D warnings',
                  'test --locked', 'run --locked --bin check --'):
         extra = [replay, output] if args.startswith('run') else []
-        command(output, ['cargo', *args.split(), *extra], HERE)
+        command(output, ['cargo', *args.split(), *extra], ROOT / 'apps/desktop/rune')
     w2 = manifest['traces']['W2']['expected']
     w3 = manifest['traces']['W3']['expected']
     expected = {**w2['anchors'], 'selection': w2['selection']['sha256'],

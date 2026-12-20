@@ -50,8 +50,21 @@ def compare(title, expected, actual):
         raise ValueError(f'{title} 缺少 {sorted(missing)[:8]}，多出 {sorted(extra)[:8]}')
 
 
-def plan(text):
+def closed(key, evidence):
+    """切片证据必须同时给出清理和 UI 对照，不能用另一切片或整期结论代替。"""
+    entries = [r for r in rows(evidence) if len(r) == 7 and r[0] == key]
+    if len(entries) != 1:
+        raise ValueError(f'{key} 需要唯一的切片闭环记录')
+    _, debt, problems, *proof = entries[0]
+    if (debt, problems) != ('无', '无'):
+        raise ValueError(f'{key} 遗留技术债或剩余问题未闭环')
+    if any(not item or item in ('—', '无', '待验', '阻塞', '失败', '待补') for item in proof):
+        raise ValueError(f'{key} 缺少复验、dev 对照、Rune 实景或交互证据')
+
+
+def plan(text, round_slices=()):
     """每个切片只有一个负责阶段，每个专项只列一次首次完整验收阶段。"""
+    unique('本轮切片', round_slices)
     slices, specials = {}, {}
     for section in re.split(r'^## (?=M\d )', text, flags=re.M)[1:]:
         stage = section[:2]
@@ -62,10 +75,12 @@ def plan(text):
             if (key in slices or key.split('.')[0] != stage or not scope or not test or
                     status not in ('待验', '开发中', '通过', '失败', '阻塞')):
                 raise ValueError(f'{key} 切片重复、归属或验收字段有误')
-            if status == '通过':
+            if status == '通过' or key in round_slices:
                 match = re.fullmatch(r'\[.+?\]\(([^)#]+)(?:#[^)]+)?\)', link)
                 if not match or not (NATIVE / match[1]).is_file():
                     raise ValueError(f'{key} 缺少可复核的证据文件')
+                if stage != 'M0':
+                    closed(key, read(NATIVE / match[1]))
             slices[key] = status
         for line in section.splitlines():
             if '本期新增专项' in line:
@@ -73,6 +88,9 @@ def plan(text):
                     if key in specials:
                         raise ValueError(f'{key} 重复分配')
                     specials[key] = stage
+    for key in round_slices:
+        if key not in slices or key.startswith('M0.'):
+            raise ValueError(f'{key} 不是 M1 至 M9 的有效切片')
     compare('切片', [f'M{i}.{j+1}' for i, n in enumerate(SLICES) for j in range(n)], slices)
     compare('专项', [f'{k}{i+1:02}' for k, n in [('F', 17), ('P', 11)] for i in range(n)], specials)
     for prefix, source in [('F', text), ('P', read(NATIVE / 'performance.md'))]:
@@ -137,8 +155,8 @@ def inventory(slices, catalog, settings, views):
     return entries
 
 
-def load():
-    slices, specials = plan(read(NATIVE / 'acceptance.md'))
+def load(round_slices=()):
+    slices, specials = plan(read(NATIVE / 'acceptance.md'), round_slices)
     catalog = read(DOCS / 'capabilities.md')
     dynamic = [r[0] for r in rows(catalog) if r[0] in STAGES]
     unique('动态入口', dynamic)
@@ -213,9 +231,12 @@ def release(stage, slices, required, record):
     if not record.is_file():
         raise ValueError(f'缺少 {record}，请用 --list={stage} 展开清单')
     text = read(record)
-    for field in ('构建', '遗留技术债', '剩余问题'):
-        if not re.search(rf'^{field} +[^—\s].*$', text, re.M):
-            raise ValueError(f'放行记录缺少 {field}')
+    if not re.search(r'^构建 +[^—\s].*$', text, re.M):
+        raise ValueError('放行记录缺少 构建')
+    for field in ('遗留技术债', '剩余问题'):
+        entries = [line.strip() for line in text.splitlines() if line.lstrip().startswith(field)]
+        if entries != [f'{field} 无']:
+            raise ValueError(f'{stage} 禁止放行，{field} 须有唯一且已清零的记录')
     passed = []
     for row in rows(text):
         if len(row) == 3 and row[1] == '通过' and row[2] not in ('', '—', '待验'):
@@ -230,9 +251,10 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--upstream', action='store_true', help='用隔离的 19.8.4 发行包和子模块逐名对账')
     group.add_argument('--list', choices=STAGES, help='输出该阶段累计验收记录模板')
+    group.add_argument('--round', nargs='+', default=(), metavar='切片', help='逐个核对本轮切片的清理、复验和界面对照记录')
     group.add_argument('--release', choices=STAGES, help='检查该阶段的切片和逐项证据记录')
     args = parser.parse_args()
-    slices, specials, items = load()
+    slices, specials, items = load(args.round)
     if args.upstream:
         upstream(items)
     elif args.list:
@@ -240,6 +262,8 @@ def main():
         print('| 条目 | 判定 | 本版证据位置与结果 |\n| --- | --- | --- |')
         for key in checklist(args.list, slices, specials, items):
             print(f'| `{key}` | 待验 | — |')
+    elif args.round:
+        print(f'{"、".join(args.round)} 本轮闭环记录齐备。仍须核实证据与验收状态。')
     elif args.release:
         keys = checklist(args.release, slices, specials, items)
         release(args.release, slices, keys, DOCS / 'releases' / (args.release + '.md'))

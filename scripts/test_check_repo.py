@@ -80,6 +80,18 @@ class RepoCheck(unittest.TestCase):
         self.write('README.md', '`python3 check.py --relase=M1`')
         self.verify('--relase')
 
+    def test_option_values_do_not_consume_other_flags_or_mask_missing_arguments(self):
+        self.write('check.py', "raise RuntimeError()\np.add_argument('--round', nargs='+')\n"
+                   "p.add_argument('--prepare', nargs=2)\np.add_argument('--live', action='store_true')\n"
+                   "p.add_argument('output')")
+        self.write('README.md', '`py -3 -B -X utf8 check.py out --round M1.1 M1.2 --live`\n'
+                   '`python3 check.py --prepare src dist out`')
+        self.verify()
+        self.write('README.md', '`py -3 -B -X utf8 check.py out --round --live`\n'
+                   '`python3 check.py --round M1.2 --typo`\n'
+                   '`python3 check.py out --prepare src`')
+        self.verify('--round', '--typo', 'output', '--prepare')
+
     def test_control_alone_is_not_protection(self):
         self.native()
         self.verify()

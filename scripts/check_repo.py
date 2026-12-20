@@ -48,8 +48,8 @@ def check_link(doc, url, files, dirs):
 
 @cache
 def arguments(script):
-    """仅解析本仓库使用的固定开关和位置参数。"""
-    flags, positions = set(), []
+    """仅提取本仓库直接声明的参数数量，不执行受检代码。"""
+    flags, positions = {}, []
     for call in ast.walk(ast.parse(read(script), filename=script)):
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
                 and call.func.attr == 'add_argument'):
@@ -57,16 +57,43 @@ def arguments(script):
         for arg in call.args:
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 if arg.value.startswith('-'):
-                    flags.add(arg.value)
+                    options = {k.arg: k.value.value for k in call.keywords if isinstance(k.value, ast.Constant)}
+                    toggle = options.get('action') in ('store_true', 'store_false', 'count')
+                    flags[arg.value] = options.get('nargs', 0 if toggle else 1)
                 elif not any(k.arg == 'nargs' for k in call.keywords):
                     positions.append(arg.value)
     return flags, positions
 
 
+def check_arguments(script, args):
+    flags, positions = arguments(script)
+    index = count = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if not arg.startswith('-'):
+            count += 1
+            continue
+        flag, attached, value = arg.partition('=')
+        if flag not in flags:
+            yield f'未声明开关 {flag}'
+            continue
+        needed = flags[flag]
+        values = int(bool(attached and value))
+        if not attached:
+            while index < len(args) and not args[index].startswith('-') and (needed == '+' or values < needed):
+                values += 1
+                index += 1
+        if (needed == '+' and not values) or (needed != '+' and values != needed) or (attached and not value):
+            yield f'开关 {flag} 参数数量有误'
+    if count != len(positions):
+        yield f'位置参数应为 {positions}'
+
+
 def commands(line):
     # 只读行内代码和独占一行的命令，不把散落在说明里的开关拼成一次调用。
     for text in re.findall(r'`([^`\n]+)`', line) or [line.strip()]:
-        if match := re.fullmatch(r'(?:py -3(?: -X utf8)?|python3?) ([\w./-]+\.py)( .*)?', text):
+        if match := re.fullmatch(r'(?:py -3|python3?)(?: -B)?(?: -X utf8)? ([\w./-]+\.py)( .*)?', text):
             yield 'py', match[1], (match[2] or '').split()
         elif match := re.match(r'bun run ([\w:-]+)', text):
             yield 'task', match[1], []
@@ -94,12 +121,8 @@ def check_docs(docs, files, dirs):
                 elif name not in files and not (kind == 'bun' and name in dirs):
                     yield f'{at} 命令入口不存在 {name}'
                 elif kind == 'py':
-                    flags, positions = arguments(name)
-                    for flag in (a.partition('=')[0] for a in args if a.startswith('-')):
-                        if flag not in flags:
-                            yield f'{at} {name} 未声明开关 {flag}'
-                    if sum(not arg.startswith('-') for arg in args) != len(positions):
-                        yield f'{at} {name} 位置参数应为 {positions}'
+                    for error in check_arguments(name, args):
+                        yield f'{at} {name} {error}'
                     if doc == MATRIX and name == PROVE and {'--switch-control', '--ownership'} <= set(args):
                         protected = True
     if (MATRIX in docs or PROVE in files) and not protected:

@@ -13,7 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(os.environ['M0_ROOT']).resolve()
-PI = ROOT / 'node_modules/@oh-my-pi'
+PACKAGED = ROOT.name == 'omp' and (ROOT.parent / 'desktop.json').is_file()
+PI = ROOT.parent / 'verification' if PACKAGED else ROOT / 'node_modules/@oh-my-pi'
 SRC = PI / 'pi-coding-agent/src'
 WIRE = (PI / 'pi-wire/src/tsp.ts').read_text(encoding='utf-8')
 KINDS = re.findall(r'"([\w-]+)"', WIRE.split('export const TSP_KINDS = [')[1].split('] as const')[0])

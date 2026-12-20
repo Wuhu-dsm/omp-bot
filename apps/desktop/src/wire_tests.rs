@@ -85,6 +85,348 @@ fn binding(token: &str) -> Value {
 }
 
 #[test]
+fn mounted_permissions_cover_target_ancestors_and_individual_options() {
+    let mut wire = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true,"text":"/n"}},
+        {"id":"model","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
+        {"id":"stop","k":"text","p":{"role":"omp.working.stop","actions":{"click":"interrupt"}}},
+        {"id":"picker","k":"picker","p":{"noun":"models","items":[{"id":"localtest/a"},{"id":"localtest/b"}]}},
+        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete"},"c":[{"id":"col","k":"col","c":[
+            {"id":"list","k":"list","c":[{"id":"list/new","k":"item"},{"id":"list/q","k":"item"}]}
+        ]}]},
+        {"id":"request/once","k":"col","p":{"role":"omp.approval"},"c":[
+            {"id":"yes","k":"row","p":{"actions":{"click":"approve"}}},
+            {"id":"no","k":"button","p":{"actions":{"click":"deny"}}}
+        ]},
+        {"id":"banner","k":"row","p":{"role":"omp.errorBanner"},"c":[
+            {"id":"dismiss","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+        ]},
+        {"id":"advisor","k":"card","p":{"role":"omp.advisor","collapsible":true,"collapsed":false}}
+    ]));
+    let submit = |wire: &Wire, mut event: Value, expected: bool| {
+        event["sf"] = "s".into();
+        let grant = binding(
+            if matches!(event["act"].as_str(), Some("approve" | "deny")) {
+                "once"
+            } else {
+                ""
+            },
+        );
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut output = vec![];
+        assert_eq!(
+            wire.submit(&intent, &grant, &mut output).unwrap(),
+            expected,
+            "{event}"
+        );
+        assert_eq!(output.is_empty(), !expected, "{event}");
+    };
+    let select = json!({"ev":"select","id":"list","item":"list/new"});
+    let activate = json!({"ev":"activate","id":"picker","item":"localtest/a"});
+    let close = json!({"ev":"action","id":"picker","act":"close"});
+    for (prop, value) in [
+        ("hidden", json!(true)),
+        ("readonly", json!(true)),
+        ("busy", json!(true)),
+        ("disabled", json!(true)),
+        ("disabled", json!("暂不可用")),
+        ("disabled", json!("")),
+    ] {
+        for event in [
+            json!({"ev":"send","id":"editor","text":"试发"}),
+            json!({"ev":"edit","id":"editor","len":2,"from":0,"to":2,"text":"/ne","cursor":3}),
+            json!({"ev":"action","id":"model","act":"status.model"}),
+            json!({"ev":"action","id":"stop","act":"interrupt"}),
+            json!({"ev":"action","id":"yes","act":"approve"}),
+            json!({"ev":"action","id":"no","act":"deny"}),
+            json!({"ev":"action","id":"dismiss","act":"dismiss"}),
+            json!({"ev":"toggle","id":"advisor","collapsed":true}),
+            select.clone(),
+            activate.clone(),
+            close.clone(),
+        ] {
+            for id in [event["id"].as_str().unwrap(), "main"] {
+                wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = value.clone();
+                submit(&wire, event.clone(), false);
+                wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = false.into();
+                submit(&wire, event.clone(), true);
+            }
+        }
+        wire.surfaces[0].nodes.get_mut("list/new").unwrap().data["p"][prop] = value.clone();
+        wire.surfaces[0].nodes.get_mut("picker").unwrap().data["p"]["items"][0][prop] = value;
+        submit(&wire, select.clone(), false);
+        submit(&wire, activate.clone(), false);
+        submit(
+            &wire,
+            json!({"ev":"select","id":"list","item":"list/q"}),
+            true,
+        );
+        submit(
+            &wire,
+            json!({"ev":"activate","id":"picker","item":"localtest/b"}),
+            true,
+        );
+        submit(&wire, close.clone(), true);
+        wire.surfaces[0].nodes.get_mut("list/new").unwrap().data["p"][prop] = false.into();
+        wire.surfaces[0].nodes.get_mut("picker").unwrap().data["p"]["items"][0][prop] =
+            false.into();
+    }
+}
+
+#[test]
+fn window_events_are_scoped_to_the_displayed_editor() -> io::Result<()> {
+    let wire = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true}},
+        {"id":"blocked","k":"editor","p":{"sendable":true,"disabled":true}},
+    ]));
+    let grant = binding("");
+    let mut bytes = vec![];
+    for (ev, valid) in [
+        (json!({"ev":"focus","sf":"s","id":"editor"}), true),
+        (json!({"ev":"resize","sf":"s","cols":99}), true),
+        (json!({"ev":"visible","sf":"s","visible":false}), true),
+        (json!({"ev":"focus","sf":"s","id":"blocked"}), false),
+        (
+            json!({"ev":"focus","sf":"s","id":"editor","act":"approve"}),
+            false,
+        ),
+        (json!({"ev":"focus","sf":"s","id":"other"}), false),
+        (json!({"ev":"resize","sf":"s","cols":0}), false),
+        (json!({"ev":"resize","sf":"s","cols":65536}), false),
+        (json!({"ev":"visible","sf":"s","visible":1}), false),
+        (json!({"ev":"visible","sf":"other","visible":true}), false),
+        (json!({"ev":"features","sf":"s","features":["hold"]}), false),
+        (json!({"ev":"error","sf":"s","msg":"anything"}), false),
+        (json!({"ev":"gone","sf":"s","ids":["s"]}), false),
+    ] {
+        bytes.clear();
+        let req = json!({"window":"main","event":ev,"binding":grant});
+        assert!(!wire.submit(&req, &binding("stale"), &mut bytes)?);
+        assert!(bytes.is_empty());
+        assert_eq!(wire.submit(&req, &grant, &mut bytes)?, valid, "{ev}");
+        if valid {
+            assert_eq!(bytes, framed(&bound_header("e", &grant).unwrap(), ev));
+        } else {
+            assert!(bytes.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn m1_protocol_keeps_a_fixed_feature_set_and_rebinds_the_visible_surface() -> io::Result<()> {
+    let mut wire = Wire::default();
+    let mut out = vec![];
+    wire.feed(&framed("q", json!({"q":"hello","v":[1]})), &mut out)?;
+    let reply: Value = serde_json::from_slice(&out[START.len() + 2..out.len() - END.len()])?;
+    assert_eq!(reply["features"], json!(["settle"]));
+    assert_eq!(reply["v"], 1);
+    for id in ["chat", "sheet"] {
+        wire.feed(&framed("o", json!({"id":id})), &mut out)?;
+        wire.feed(&framed("f",json!({"sf":id,"s":1,"ops":[["add","caption",id,null,{"id":"caption","k":"text","p":{"text":id}}]]})), &mut out)?;
+        let shown = wire.view(&binding("")).unwrap();
+        assert_eq!(shown["op"], "bind");
+        assert_eq!(shown["nodes"][0]["p"]["text"], id);
+    }
+    wire.feed(
+        &framed(
+            "f",
+            json!({"sf":"chat","s":2,"ops":[["set","caption",{"text":"后台完成"}]]}),
+        ),
+        &mut out,
+    )?;
+    assert_eq!(wire.surface().unwrap().id, "sheet");
+    wire.feed(&framed("x", json!({"id":"sheet"})), &mut out)?;
+    let restored = wire.view(&binding("")).unwrap();
+    assert_eq!(restored["op"], "bind");
+    assert_eq!(restored["sf"], "chat");
+    assert_eq!(restored["nodes"][0]["p"]["text"], "后台完成");
+    wire.feed(&framed("x", json!({"id":"chat"})), &mut out)?;
+    assert!(wire.surface().is_none() && wire.view(&binding("")).is_none());
+    Ok(())
+}
+
+#[test]
+fn m1_protocol_distinguishes_display_fields_group_buttons_and_doc_editing() {
+    let wire = opened(json!([
+        {"id":"preview","k":"input","p":{"readonly":true,"text":"主题预览"}},
+        {"id":"editor","k":"editor","p":{"text":"","sendable":true}},
+        {"id":"doc","k":"doc","p":{"editable":true}},
+        {"id":"layer/current","k":"col","p":{"role":"omp.approval"},"c":[
+            {"id":"options","k":"buttons","p":{"variant":"joined"},"c":[
+                {"id":"decline","k":"button","p":{"actions":{"click":"deny"}}}
+            ]}
+        ]}
+    ]));
+    let accepts = |event: Value, approval: &str| {
+        let grant = binding(approval);
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut bytes = Vec::new();
+        let accepted = wire.submit(&intent, &grant, &mut bytes).unwrap();
+        assert_eq!(accepted, !bytes.is_empty());
+        accepted
+    };
+    assert!(!accepts(
+        json!({"sf":"s","id":"preview","ev":"send","text":"禁止发送"}),
+        ""
+    ));
+    for id in ["editor", "preview", "doc"] {
+        for on in [true, false] {
+            assert!(!accepts(
+                json!({"sf":"s","id":id,"ev":"editing","on":on}),
+                ""
+            ));
+        }
+    }
+    for (id, ok) in [("decline", true), ("options", false)] {
+        assert_eq!(
+            accepts(
+                json!({"sf":"s","id":id,"ev":"action","act":"deny"}),
+                "current"
+            ),
+            ok
+        );
+    }
+}
+
+#[test]
+fn mounted_panels_route_only_the_original_callbacks() {
+    let wire = opened(json!([
+        {"id":"advisor","k":"card","p":{"role":"omp.advisor","collapsible":true,"collapsed":true}},
+        {"id":"single","k":"card","p":{"role":"omp.advisor","collapsible":false}},
+        {"id":"skill","k":"card","p":{"role":"omp.skill"},"c":[
+            {"id":"prompt","k":"section","p":{"role":"omp.skill.prompt","collapsible":true,"collapsed":false}}
+        ]},
+        {"id":"banner","k":"row","p":{"role":"omp.errorBanner","align":"center"},"c":[
+            {"id":"details","k":"button","p":{"role":"omp.btn","actions":{"click":"details"}}},
+            {"id":"dismiss","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}},
+            {"id":"disabled","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"},"disabled":true}},
+            {"id":"run","k":"button","p":{"role":"omp.btn","actions":{"click":"run"}}}
+        ]},
+        {"id":"hidden","k":"row","p":{"role":"omp.errorBanner","hidden":true},"c":[
+            {"id":"invisible","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+        ]},
+        {"id":"spoof","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+    ]));
+    let toggle = |id, value| json!({"sf":"s","id":id,"ev":"toggle","collapsed":value});
+    let action = |id, act| json!({"sf":"s","id":id,"ev":"action","act":act});
+    let submit = |wire: &Wire, event: Value, expected: bool| {
+        for grant in [binding(""), binding("unrelated")] {
+            let intent = json!({"window":"main","binding":grant,"event":event});
+            let mut bytes = vec![];
+            assert!(!wire.submit(&intent, &binding("stale"), &mut bytes).unwrap());
+            assert!(bytes.is_empty());
+            let accepted = expected && grant["approval"] == "";
+            assert_eq!(
+                wire.submit(&intent, &grant, &mut bytes).unwrap(),
+                accepted,
+                "{event}"
+            );
+            if accepted {
+                assert_eq!(
+                    bytes,
+                    framed(
+                        "e;host=h;root=r;window=main;epoch=epoch;approval=",
+                        event.clone()
+                    )
+                );
+            } else {
+                assert!(bytes.is_empty());
+            }
+        }
+    };
+    for event in [
+        toggle("advisor", false),
+        toggle("prompt", true),
+        action("details", "details"),
+        action("dismiss", "dismiss"),
+    ] {
+        submit(&wire, event, true);
+    }
+    for event in [
+        toggle("single", false),
+        toggle("advisor", true),
+        toggle("prompt", false),
+        action("details", "dismiss"),
+        action("invisible", "dismiss"),
+        action("run", "run"),
+        action("disabled", "dismiss"),
+        action("spoof", "dismiss"),
+        action("advisor", "toggle"),
+        json!({"sf":"s","id":"advisor","ev":"toggle","open":true}),
+    ] {
+        submit(&wire, event, false);
+    }
+
+    let pause = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true}},
+        {"id":"sheet","k":"overlay","p":{"role":"omp.overlay.pause","modal":true},"c":[
+            {"id":"inner","k":"col","c":[{"id":"actions","k":"row","p":{"role":"omp.actions"},"c":[
+                {"id":"resume","k":"button","p":{"role":"omp.btn","actions":{"click":"resume"}}}
+            ]}]}
+        ]}
+    ]));
+    submit(&pause, action("resume", "resume"), true);
+    submit(&pause, action("sheet", "resume"), false);
+    submit(
+        &pause,
+        json!({"sf":"s","id":"editor","ev":"send","text":"穿透"}),
+        false,
+    );
+    let mut loader = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true}},
+        {"id":"wait","k":"card","p":{"role":"omp.hook.loader"},"c":[
+            {"id":"message","k":"row","p":{"role":"omp.loader"}}
+        ]}
+    ]));
+    submit(&loader, action("wait", "cancel"), true);
+    submit(&loader, action("message", "cancel"), false);
+    submit(&loader, action("wait", "interrupt"), false);
+    let send = json!({"sf":"s","id":"editor","ev":"send","text":"穿透"});
+    loader.surfaces[0].nodes.get_mut("wait").unwrap().data["p"]["busy"] = true.into();
+    submit(&loader, action("wait", "cancel"), false);
+    submit(&loader, send.clone(), false);
+    loader.surfaces[0].nodes.get_mut("wait").unwrap().data["p"]["hidden"] = true.into();
+    submit(&loader, send, true);
+}
+
+#[test]
+fn mounted_panels_wait_for_their_own_omp_update() {
+    let mut wire = opened(json!([
+        {"id":"card","k":"card","p":{"role":"omp.advisor","collapsible":true,"collapsed":true}},
+        {"id":"banner","k":"row","p":{"role":"omp.errorBanner","align":"center"},"c":[
+            {"id":"details","k":"button","p":{"role":"omp.btn","actions":{"click":"details"}}},
+            {"id":"dismiss","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+        ]}
+    ]));
+    let surface = wire.surface().unwrap();
+    let [card, details, dismiss] =
+        ["card", "details", "dismiss"].map(|id| surface.panel_action(id).unwrap());
+    for (i, changes) in [
+        json!([["set","banner",{"title":"无关变化"}]]),
+        json!([["set","card",{"collapsed":false}]]),
+        json!([["set","banner",{"align":"start"}]]),
+        json!([["del", "banner"]]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        wire.feed(
+            &framed("f", json!({"sf":"s","s":i+2,"ops":changes})),
+            &mut vec![],
+        )
+        .unwrap();
+        let surface = wire.surface().unwrap();
+        assert_eq!(surface.panel_resolved(&card), i >= 1);
+        assert_eq!(surface.panel_resolved(&details), i == 2);
+        assert_eq!(surface.panel_resolved(&dismiss), i == 3);
+        if i >= 1 {
+            assert!(surface.panel_event(&card.event("s")).is_none());
+        }
+    }
+}
+
+#[test]
 fn sends_capture_original_grant_and_reject_stale_or_unmounted_events() {
     let wire = opened(json!([
         {"id":"field","k":"editor","p":{"sendable":true}},
@@ -150,4 +492,290 @@ fn restrict_to_plain_conversation() {
     for input in ["a@b.com", "$HOME", "??test", "多行\n文字 🎯", "@@hello"] {
         assert!(plain(input), "{input}");
     }
+}
+
+#[test]
+fn rune_projection_is_incremental_ordered_and_rejects_replay() {
+    let history = "中文🚀".repeat(4096);
+    let mut wire = opened(
+        json!([{"id":"old","k":"md","p":{"text":history}},{"id":"tail","k":"md","p":{"text":"起"}}]),
+    );
+    let mut window = Surface::default();
+    let snapshot = wire.view(&binding("")).unwrap();
+    assert_eq!(window.update(&snapshot).unwrap()[1]["p"]["text"], history);
+    for (s, op) in [
+        (2, json!(["text", "tail", "append", "🎯"])),
+        (3, json!(["splice", "tail", 0, 1, "到"])),
+    ] {
+        wire.feed(
+            &framed("f", json!({"sf":"s","s":s,"ops":[op]})),
+            &mut vec![],
+        )
+        .unwrap();
+    }
+    let patch = wire.view(&binding("")).unwrap();
+    assert_eq!(patch["op"], "patch");
+    assert_eq!(patch["from"], 1);
+    assert_eq!(patch["s"], 3);
+    assert!(patch.to_string().len() < 512);
+    let rows = window.update(&patch).unwrap();
+    assert_eq!(rows[2]["p"]["text"], "到🎯");
+    assert_eq!(rows, wire.surface().unwrap().rows());
+    assert!(window.update(&patch).is_err());
+    let mut wrong = patch.clone();
+    wrong["from"] = 3.into();
+    assert!(window.update(&wrong).is_err());
+    wire.reset_view();
+    let next = wire.view(&binding("")).unwrap();
+    assert_eq!(next["op"], "bind");
+    assert_eq!(
+        window.update(&next).unwrap(),
+        wire.surface().unwrap().rows()
+    );
+}
+
+#[test]
+fn only_supported_commands_reach_the_editor() {
+    let wire = opened(json!([{"id":"edit","k":"editor","p":{"sendable":true}}]));
+    let grant = binding("");
+    for (text, ok) in [
+        ("/exit", true),
+        ("/q", true),
+        ("/quit", true),
+        ("/new", true),
+        ("/new ", true),
+        ("/exit ", true),
+        ("/quit ", true),
+        ("/q ", true),
+        ("/resume 01a28fbf-2398-7555-b0b2-7ff0ddb0815a", true),
+        ("/resume ../other", false),
+        ("/resume @codex", false),
+        ("/resume 01a28fbf", false),
+        ("/quit\nunsafe", false),
+        ("/clear", false),
+        ("/q extra", false),
+        (" /new", false),
+    ] {
+        let mut event = json!({"window":"main","binding":grant,"event":{"ev":"send","sf":"s","id":"edit","text":text}});
+        let mut output = vec![];
+        assert_eq!(
+            wire.submit(&event, &grant, &mut output).unwrap(),
+            ok,
+            "{text}"
+        );
+        assert_eq!(output.is_empty(), !ok);
+        event["event"]["attachments"] = json!(["file"]);
+        assert!(!wire.submit(&event, &grant, &mut vec![]).unwrap());
+    }
+}
+
+#[test]
+fn completion_only_inserts_and_the_model_picker_only_activates_a_current_local_option() {
+    let wire = opened(json!([
+        {"id":"edit","k":"editor","p":{"text":"/n","cursor":2,"sendable":true}},
+        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete"},"c":[{"id":"column","k":"col","c":[
+            {"id":"list","k":"list","c":[{"id":"list/new","k":"item"},{"id":"list/delete","k":"item"}]}
+        ]}]},
+        {"id":"chip","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
+        {"id":"picker","k":"picker","p":{"noun":"models","items":[{"id":"localtest/one"},{"id":"foreign/two"}]}}
+    ]));
+    let grant = binding("");
+    let accepted = |mut event: Value| {
+        event["sf"] = "s".into();
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut payload = Vec::new();
+        let ok = wire.submit(&intent, &grant, &mut payload).unwrap();
+        assert_eq!(ok, !payload.is_empty());
+        ok
+    };
+    assert!(accepted(
+        json!({"ev":"edit","id":"edit","len":2,"from":0,"to":2,"text":"/ne","cursor":3})
+    ));
+    assert!(!accepted(
+        json!({"ev":"edit","id":"edit","len":1,"from":0,"to":1,"text":"/ne","cursor":3})
+    ));
+    assert!(!accepted(
+        json!({"ev":"edit","id":"edit","len":2,"from":0,"to":2,"text":"/delete","cursor":7})
+    ));
+    assert!(accepted(
+        json!({"ev":"select","id":"list","item":"list/new"})
+    ));
+    assert!(!accepted(
+        json!({"ev":"activate","id":"list","item":"list/new"})
+    ));
+    assert!(!accepted(
+        json!({"ev":"select","id":"list","item":"list/delete"})
+    ));
+    assert!(accepted(
+        json!({"ev":"action","id":"chip","act":"status.model"})
+    ));
+    assert!(accepted(
+        json!({"ev":"activate","id":"picker","item":"localtest/one"})
+    ));
+    assert!(!accepted(
+        json!({"ev":"activate","id":"picker","item":"localtest/missing"})
+    ));
+    assert!(!accepted(
+        json!({"ev":"activate","id":"picker","item":"foreign/two"})
+    ));
+    assert!(accepted(json!({"ev":"action","id":"picker","act":"close"})));
+    assert!(!accepted(
+        json!({"ev":"send","id":"edit","text":"隐式 @secret.txt"})
+    ));
+    let intent = json!({"window":"main","binding":grant,"event":{"sf":"s","ev":"send","id":"edit","text":"新内容"}});
+    let mut sent = Vec::new();
+    assert!(
+        wire.submit_with_files(&intent, &grant, &mut sent, "@\"ok.txt\"")
+            .unwrap()
+    );
+    let sent = String::from_utf8(sent).unwrap();
+    assert!(sent.contains("新内容") && sent.contains("ok.txt") && !sent.contains("/n"));
+}
+
+#[test]
+fn tsp_raw_ops_suspend_input_and_keep_one_shot_effects() -> io::Result<()> {
+    let mut wire = Wire::default();
+    let grant = binding("");
+    let intent = json!({"window":"main","binding":grant,
+        "event":{"ev":"send","sf":"s","id":"field","text":"继续"}});
+    let mut acks = Vec::new();
+    let first = concat!(
+        "\x1b_tsp;o;{\"id\":\"s\",\"mode\":\"inline\"}\x1b\\",
+        "\x1b_tsp;f;",
+        r#"{"sf":"s","s":1,"ops":[
+             ["add","main","s",null,{"id":"main","k":"col","c":[
+                 {"id":"block","k":"col","c":[{"id":"a","k":"md","p":{"text":"A🎯"}}]},
+                 {"id":"b","k":"md"},{"id":"field","k":"editor","p":{"sendable":true}}]}],
+             ["set","a",{"role":"omp.assistant"}],["text","a","append","B"],
+             ["splice","a",1,2,"中"],["move","b","main","block"],
+             ["focus","field"],["reveal","a","nearest"],["scroll","a","page-down"],
+             ["settle","block"] ]}"#,
+        "\x1b\\"
+    );
+    wire.feed(first.as_bytes(), &mut acks)?;
+    let snapshot = wire.view(&grant).unwrap();
+    let mut window = Surface::default();
+    let rows = window.update(&snapshot)?;
+    assert_eq!(rows[1]["id"], "b");
+    assert_eq!(rows[2]["settled"], true);
+    assert_eq!(rows[3]["p"], json!({"text":"A中B","role":"omp.assistant"}));
+    assert_eq!(
+        snapshot["effects"],
+        json!([
+            ["focus", "field"],
+            ["reveal", "a", "nearest"],
+            ["scroll", "a", "page-down"]
+        ])
+    );
+    assert_eq!(
+        window.effects,
+        snapshot["effects"].as_array().unwrap().as_slice()
+    );
+    wire.reset_view();
+    let rebind = wire.view(&grant).unwrap();
+    assert_eq!(window.update(&rebind)?[2]["settled"], true);
+    assert!(window.effects.is_empty());
+    let hold = framed(
+        "f",
+        json!({"sf":"s","s":2,"ops":[["del","a"],["suspend"],["focus","field"]]}),
+    );
+    wire.feed(&hold, &mut acks)?;
+    let mut sent = Vec::new();
+    assert!(!wire.submit(&intent, &grant, &mut sent)?);
+    assert!(sent.is_empty());
+    let patch = wire.view(&grant).unwrap();
+    let rows = window.update(&patch)?;
+    assert!(rows[2].get("settled").is_none());
+    assert!(!rows.iter().any(|node| node["id"] == "a"));
+    assert!(window.suspended && window.effects.is_empty());
+    wire.reset_view();
+    let suspended = wire.view(&grant).unwrap();
+    assert_eq!(suspended["suspended"], true);
+    window.update(&suspended)?;
+    assert!(window.suspended && window.effects.is_empty());
+    let resume = framed(
+        "f",
+        json!({"sf":"s","s":3,"ops":[["resume"],["focus",null],["scroll","b","end"]]}),
+    );
+    wire.feed(&resume, &mut acks)?;
+    let update = wire.view(&grant).unwrap();
+    window.update(&update)?;
+    assert!(!window.suspended);
+    assert_eq!(
+        window.effects,
+        [json!(["focus", null]), json!(["scroll", "b", "end"])]
+    );
+    let empty = wire.view(&grant).unwrap();
+    window.update(&empty)?;
+    assert!(window.effects.is_empty());
+    assert!(!wire.submit(&intent, &binding("other"), &mut sent)?);
+    assert!(sent.is_empty());
+    assert!(wire.submit(&intent, &grant, &mut sent)?);
+    assert_eq!(
+        String::from_utf8(acks)
+            .unwrap()
+            .matches("\"ev\":\"ack\"")
+            .count(),
+        3
+    );
+    Ok(())
+}
+
+#[test]
+fn tsp_rejects_invalid_targets_and_retires_effects_with_their_nodes() -> io::Result<()> {
+    let mut wire = opened(json!([{"id":"block","k":"col","c":[{"id":"a","k":"md"}]}]));
+    let hello = framed("q", json!({"q":"hello","v":[1]}));
+    let mut response = Vec::new();
+    wire.feed(&hello, &mut response)?;
+    assert!(!String::from_utf8(response).unwrap().contains("scroll"));
+    for op in [
+        json!(["suspend", "extra"]),
+        json!(["resume", false]),
+        json!(["focus"]),
+        json!(["focus", "a"]),
+        json!(["focus", "absent"]),
+        json!(["reveal", "absent", "start"]),
+        json!(["reveal", "a", "middle"]),
+        json!(["scroll", "absent", "end"]),
+        json!(["scroll", "a", "nearest"]),
+        json!(["settle", "absent"]),
+        json!(["move", "block", "a", null]),
+    ] {
+        let mut out = Vec::new();
+        let packet = framed("f", json!({"sf":"s","s":2,"ops":[op]}));
+        assert!(wire.feed(&packet, &mut out).is_err(), "{op}");
+        assert!(out.is_empty());
+        wire = opened(json!([{"id":"block","k":"col","c":[{"id":"a","k":"md"}]}]));
+    }
+    let mut window = Surface::default();
+    let snapshot = wire.view(&binding("")).unwrap();
+    window.update(&snapshot)?;
+    for (i, dir) in [
+        "line-up",
+        "line-down",
+        "page-up",
+        "page-down",
+        "start",
+        "end",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let packet = framed("f", json!({"sf":"s","s":i+2,"ops":[["scroll","a",dir]]}));
+        wire.feed(&packet, &mut vec![])?;
+    }
+    window.update(&wire.view(&binding("")).unwrap())?;
+    assert_eq!(window.effects.len(), 6);
+    wire.feed(
+        &framed(
+            "f",
+            json!({"sf":"s","s":8,"ops":[
+                ["reveal","a","start"],["del","block"],["add","a","main",null,{"id":"a","k":"md"}]
+            ]}),
+        ),
+        &mut vec![],
+    )?;
+    window.update(&wire.view(&binding("")).unwrap())?;
+    assert!(window.effects.is_empty());
+    Ok(())
 }

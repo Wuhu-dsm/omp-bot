@@ -34,7 +34,7 @@
 
 ## 二、运行结构
 
-**桌面锁定 Rust + Rune。** 原型和交互以本地 `dev` 分支的 React 实现（`fe25c09`）为准。原生应用不引入 Electron、WebView 或 Web 前端依赖。OMP 继续在 Bun 子进程中执行原有 TypeScript 业务。[框架选型已结束](native-selection/overview.md)。M1 从单对话底座开始，按[验收矩阵](native-selection/testing.md)逐项回归。
+**桌面锁定 Rust + Rune。** 每个切片须复刻本地 `dev` 的界面与交互，本轮基准 `10ffa85`，不沿用旧业务。原生应用不引入 Electron、WebView 或 Web 前端依赖。OMP 继续在 Bun 子进程中执行原有 TypeScript 业务。[框架选型已结束](native-selection/overview.md)。M1 从单对话底座开始，按[验收矩阵](native-selection/testing.md)逐项回归。
 
 | 从上到下 | 职责和唯一所有者 |
 |---|---|

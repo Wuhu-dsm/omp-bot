@@ -49,7 +49,7 @@ def manifest(output, exe, args):
 
     from omp_source import DIRECT, revision
 
-    files = [*sorted(HERE.glob('*.py')), *sorted(HERE.glob('src/*.rs')), HERE / 'Cargo.toml',
+    files = [ROOT / 'apps/desktop/src/rpc.rs', *sorted(HERE.glob('*.py')), *sorted(HERE.glob('src/*.rs')), HERE / 'Cargo.toml',
              HERE / 'Cargo.lock', M0 / 'package-lock.json', *sorted(HERE.glob('*.json')),
              M0 / 'check.mts', *sorted(M0.glob('*.py'))]
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
@@ -79,9 +79,12 @@ def install(root, output, *, control=False):
 
 
 def check_types(root, output, *, protected):
-    """直接复用上游检查入口，受保护构建另检查两个输入模块。"""
+    """受保护构建另检查输入驱动、本机推理和离线模型发现。"""
     driver = Path('pi-tui/src/driver')
     extra = [driver / 'index.ts', driver / 'ownership.ts'] if protected else []
+    if protected:
+        extra.append(Path('pi-ai/src/providers/openai-completions.ts'))
+        extra.append(Path('pi-coding-agent/src/config/model-registry.ts'))
     command(output, ['bun', M0 / 'check.mts', *extra], root)
 
 

@@ -33,14 +33,15 @@ def revision():
 
 
 def source_files(before, after):
-    """从提交间枚举变更。越出两个包的源码目录或删除文件时须先评估升级。"""
+    """限定交互宿主、TUI 和桌面实际使用的本机推理适配器。"""
     changes = git('diff-tree', '-r', '--no-commit-id', '--no-renames', '--raw',
                   '--no-abbrev', before, after).decode().splitlines()
     for change in changes:
         info, name = change.split('\t', 1)
         _, mode, old, new, status = info.split()
-        if (mode != '100644' or status not in ('A', 'M') or
-                not re.fullmatch(r'packages/(coding-agent|tui)/src/[\w/-]+\.tsx?', name)):
+        source = re.fullmatch(r'packages/(coding-agent|tui)/src/[\w/-]+\.tsx?', name)
+        local = name == 'packages/ai/src/providers/openai-completions.ts' and status == 'M'
+        if mode != '100644' or status not in ('A', 'M') or not (source or local):
             raise ValueError(f'需复核的 Fork 变更 {name}')
         yield name.replace('packages/', 'pi-', 1), old, new
 

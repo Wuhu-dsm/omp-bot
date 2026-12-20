@@ -12,7 +12,7 @@ import tomllib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from window_test import HERE, LOCK_SHA256, REV, TREE, locked_project, verify_source
+from window_test import HERE, PRODUCT, ROOT, LOCK_SHA256, REV, TREE, locked_project, verify_source
 
 TOOLCHAIN = '1.99.1'
 FLAGS = ['--locked', '--offline', '--no-default-features', '--features', 'native']
@@ -39,11 +39,11 @@ def digest(path):
 
 
 def inputs():
-    files = [HERE / name for name in ('Cargo.toml', 'window/Cargo.toml', 'window/snapshot.lock',
-                                      'window_test.py', 'native_build.py')]
+    files = [PRODUCT / name for name in ('Cargo.toml', 'Cargo.lock', 'window/Cargo.toml', 'window/snapshot.lock')]
+    files.extend((HERE / 'window_test.py', HERE / 'native_build.py', ROOT / 'apps/desktop/src/surface.rs'))
     for src in ('src', 'window/src'):
-        files.extend(sorted((HERE / src).rglob('*.rs')))
-    return {file.relative_to(HERE).as_posix(): digest(file) for file in files}
+        files.extend(file for file in sorted((PRODUCT / src).rglob('*')) if file.is_file())
+    return {file.relative_to(ROOT).as_posix(): digest(file) for file in files}
 
 
 def dependencies(tree, manifest):
@@ -118,7 +118,7 @@ def distribution(folder, sha):
 def build_native(source, output, cache):
     """传入独立的证据目录与 CARGO_TARGET_DIR，返回仅含已审查窗口的目录中的 exe。"""
     source, output, cache = map(drive, (source, output, cache))
-    drive(HERE)
+    drive(PRODUCT)
     old_home = Path(os.environ.get('CARGO_HOME', ''))
     home = old_home if old_home.is_absolute() and old_home.drive.lower() == 'd:' else cache / 'cargo-home'
     temp = drive(cache / 'tmp')
@@ -129,7 +129,7 @@ def build_native(source, output, cache):
     env = dict(os.environ, CARGO_HOME=str(home), CARGO_TARGET_DIR=str(cache), RUSTUP_TOOLCHAIN=TOOLCHAIN,
                TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp), XDG_CACHE_HOME=str(cache), VSLANG='1033')
     require(re.search(r'\.args\(\s*\[\s*\]\s*\)',
-                      (HERE / 'window/src/live/mod.rs').read_text(encoding='utf-8')),
+                      (PRODUCT / 'window/src/live/mod.rs').read_text(encoding='utf-8')),
             '请核对原生 App 的参数入口')
     before = inputs()
     with locked_project(source, output, temp) as folder:
