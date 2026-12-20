@@ -1,8 +1,9 @@
 """W0 计量反例。无 GUI、无工作集调整、无应用进程。"""
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
-from prove_m1_perf import CASES, aggregate, summarize
+from prove_m1_perf import CASES, Window, aggregate, summarize
 
 
 def samples():
@@ -40,6 +41,24 @@ class Performance(unittest.TestCase):
         runs[2]['chat']['foreground'] = False
         with self.assertRaises(ValueError):
             aggregate(runs)
+
+    @patch('prove_m1_perf.members', return_value={12})
+    @patch('prove_m1_perf.ui.focused', side_effect=[False, True, False, True])
+    def test_foreground_loss_stops_input_even_after_refocus(self, focus, members):
+        window = Window.__new__(Window)
+        window.job, window.case, window.foreground = object(), 'empty', True
+        window.pid, window.hwnd, window.started = 12, 99, 0.
+        window.evidence = {}
+        self.assertFalse(window.visible())
+        self.assertNotIn('focus_lost_ms', window.evidence)
+        window.evidence['focused_ms'] = 10
+        self.assertEqual(window.own(), (12, 99))
+        self.assertFalse(window.visible())
+        self.assertIn('focus_lost_ms', window.evidence)
+        with self.assertRaises(RuntimeError):
+            window.own()
+        self.assertEqual(focus.call_count, 3)
+        members.assert_called_once_with(window.job)
 
     def test_reject_reused_pid_focus_loss_and_missing_samples(self):
         for damage in ('birth', 'focus', 'dropped'):

@@ -32,13 +32,13 @@ py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-empty" --case empty
 
 第一条覆盖超时、PID 复用、失焦、丢样和预热计分反例。第二条按纯宿主、空工作台、带宿主三个场景短跑，只等待 8 秒再采 6 秒。第三条只做一轮空工作台 60 秒安定与 60 秒采样。私有桌面上的真实进程可能因遮挡而停帧，结果只作诊断。
 
-已明确获得前台授权时用下列命令。运行期间保持窗口可见和前台，脚本不改刷新率。先预热一组，再跑六组，每组先测纯宿主，逐场重建进程和配置。任何缺测、失焦、尺寸或环境变化都应先查原始记录。
+已明确获得前台授权时用下列命令。运行期间保持窗口可见和前台，脚本不改刷新率。仅向作业内已核验的 Rune 窗口投递消息。取得前台后任何一次检测到失焦都中止本轮，不自动抢回焦点。保留已采样数据与 `window.json` 中的中止时间和原因。先预热一组，再跑六组，每组先测纯宿主，逐场重建进程和配置。任何缺测、失焦、尺寸或环境变化都应先查原始记录。
 
 ```powershell
 py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-formal" --formal --foreground
 ```
 
-[采集入口](../../scripts/prove_m1_perf.py)核对发布包文件哈希。纯宿主沿用同一启动器、Bun、OMP 和回环问答，仅以[轻量对端](../../experiments/native-selection/examples/w0.rs)取代 Rune。临时目录内用 Windows 目录联接指向同一份包内 OMP 源码。对端从挂载树取得编辑器和授权，发送一次“你好”，确认回复“pong”。对端和作业对象外的回环服务均不计入成本。带 Rune 的会话向本轮窗口投递同一文本，退出前后检查一次请求和两条消息。
+[采集入口](../../scripts/prove_m1_perf.py)核对发布包文件哈希。纯宿主沿用同一启动器、Bun、OMP 和回环问答，仅以[轻量对端](../../experiments/native-selection/examples/w0.rs)取代 Rune。临时目录内用 Windows 目录联接指向同一份包内 OMP 源码。对端从挂载树取得编辑器和授权，发送一次“你好”，确认回复“pong”。对端和作业对象外的回环服务均不计入成本。带 Rune 的会话向本轮窗口投递同一文本，退出前后检查一次请求和两条消息。带会话截图取自采样结束后、关闭之前的当前窗口，防止把写入历史与渲染完成混淆。
 
 [采样器](../../experiments/native-selection/rune/process_sample.py)先将挂起的启动器加入唯一作业对象，再放行子进程。按 PID 与创建时间追踪每个成员。`samples.jsonl` 只记录该作业成员的 CPU 累积时间、私有工作集、私有提交、独占和共享 GPU 字节。`window.json` 记录交互和自然退出。`result.json` 分组列出原始计数、峰值和稳态。CPU 按系统进程时间差除以实际采样秒数折算单核百分比。UI 组计启动器、Rune 和其控制台。Bun、守护进程、宿主控制台、工具另列。正式轮次另写 `costs.json` 与 `scores.json`，包含逐轮值及中位数、最小、最大。P02 从创建进程调用前开始计，按首次点击后侧栏由有字变为空白确认生效，包含等待前台的时间。恢复侧栏后再静置。
 
@@ -54,3 +54,19 @@ py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-formal" --formal --foregro
 | UI 单核占用 | 0.000% | 0.026% |
 
 P01 单轮诊断仍高于预算。证据目录 `D:\Codex\outputs\omp-m1-close\perf` 下有 `scenery-ab.json`、`sidebar-full-before.log`、`sidebar-full-after.log` 和 `native-pi\compare.log`。
+
+## 240 Hz 前台单轮诊断
+
+`release-offline` 候选包（OMP `e184d5d`，Rune 程序 SHA-256 前缀 `f3cde7efda3a`）用 `--case empty --foreground` 测量。保持 2560×1440、150% 缩放与 1440×1140 客户区。窗口 412 ms 可见，点击后侧栏文字亮像素 432 → 0，恢复到 432。侧栏复原后等 60 秒，再连续采 60.012 秒。376 个样本全部可见且聚焦，最大间隔 174 ms，无丢样、无宿主、无进程残留。
+
+| 预算 | 该轮结果 | 判定 |
+| --- | ---: | --- |
+| P01 私有工作集 ≤ 80 MiB | 91.41 MiB，启动峰值 166.68 MiB | 超出 11.41 MiB |
+| P02 首次交互 ≤ 1,000 ms | 982 ms | 单次在预算内，配对中位数待验 |
+| P03 单核 CPU ≤ 1% | 1.458% | 超出 0.458 个百分点 |
+
+私有提交中位数 193.81 MiB，独占与共享 GPU 内存分别为 91.67 和 30.77 MiB。上述分项不相加。D3D12 创建指令队列时出现的 16,740 KiB 私有分配已计入工作集。保留 `dev` 的前台动效，未改用空闲时暂停或纯 CPU 绘制。纯 CPU 窗口短测虽降到约 78 MiB，单核占用却升至约 47%。
+
+带会话另以 `--case chat --quick` 在专属桌面短测，发送一次“你好”并显示“pong”。全组私有工作集 527.02 MiB，UI 87.76 MiB，OMP CLI 368.00 MiB，守护进程 66.38 MiB，宿主控制台 4.88 MiB。该轮只验证完整链路与分组。正式结论仍需最终包的六组配对。
+
+同一证据目录下的 `release-focus-60` 保存机器、包和前台 `0-empty` 原始数据，`release-chat-render\0-chat` 保存会话结果和回复截图，`d3d-results.log` 和 `visible-only3.log` 分别记录队列、纯 CPU 对照。

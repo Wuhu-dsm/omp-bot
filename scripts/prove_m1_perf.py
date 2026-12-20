@@ -91,9 +91,15 @@ class Window:
     def visible(self):
         if self.case == 'reference':
             return True
-        if not self.hwnd or not ui.belongs(self.pid, self.hwnd) or not win32gui.IsWindowVisible(self.hwnd):
+        if not self.hwnd or 'focus_lost_ms' in self.evidence:
             return False
-        return not self.foreground or ui.focused(self.pid, self.hwnd)
+        if not self.foreground:
+            return ui.belongs(self.pid, self.hwnd) and win32gui.IsWindowVisible(self.hwnd)
+        if ui.focused(self.pid, self.hwnd):
+            return True
+        if 'focused_ms' in self.evidence:
+            self.evidence.setdefault('focus_lost_ms', (CLOCK()-self.started)*1000)
+        return False
 
     def own(self):
         if not self.visible() or self.pid not in members(self.job):
@@ -101,6 +107,7 @@ class Window:
         return self.pid, self.hwnd
 
     def locate(self, start):
+        self.started = start
         while CLOCK() - start < 12:
             try:
                 windows = self.desk.EnumDesktopWindows()
@@ -118,6 +125,7 @@ class Window:
                                          rect=win32gui.GetClientRect(self.hwnd))
                     if self.foreground:
                         ui.focus(pid, self.hwnd)
+                        self.evidence['focused_ms'] = (CLOCK()-start)*1000
                     return
             time.sleep(0.01)
         raise TimeoutError('未检测到本轮 Rune 窗口')
@@ -199,8 +207,6 @@ def exchange(window, model, profile, folder):
                     assert PROMPT in str(rows[0]['content']) and 'pong' in str(rows[1]['content'])
                     assert PROMPT in str(model.requests[0]['messages'][-1])
                     window.evidence.update(root=root, roles=['user', 'assistant'])
-                    if window.case == 'chat':
-                        ui.capture(*window.own(), folder / 'chat.png')
                     return
         time.sleep(0.1)
     raise TimeoutError('没有取得唯一的用户请求和完整的 OMP 回复')
@@ -294,6 +300,14 @@ def measure(package, folder, profile, case, config, model):
             finally:
                 done.set()
                 track.result()
+            if case == 'chat':
+                ui.capture(*window.own(), folder / 'chat.png')
+            if not window.visible():
+                raise RuntimeError('采样结束时失去本轮 Rune 窗口或前台')
+    except BaseException as error:
+        window.evidence['aborted'] = ('focus' if 'focus_lost_ms' in window.evidence
+                                     else type(error).__name__)
+        raise
     finally:
         try:
             window.close(profile)
