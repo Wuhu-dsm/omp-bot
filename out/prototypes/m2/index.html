@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>M2.2–M2.7 1:1 UI 设计稿</title>
+  <link rel="stylesheet" href="../assets/shell.css" />
+  <style>
+    body { padding: 28px 20px 40px; }
+    .portal {
+      width: min(1060px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .portal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 22px;
+      border-radius: 14px;
+      background: var(--popover-glass);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-popover);
+    }
+    .portal-head h1 { margin: 0; font-size: 19px; font-weight: 600; }
+    .portal-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 14px;
+    }
+    a.tile {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 18px 20px;
+      border-radius: 14px;
+      text-decoration: none;
+      color: inherit;
+      background: var(--popover-glass);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-composer);
+      transition: transform 0.14s, border-color 0.14s, background-color 0.14s;
+    }
+    a.tile:hover {
+      border-color: var(--border-strong);
+      background: var(--control);
+      transform: translateY(-2px);
+    }
+    .tile-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      color: var(--cyan);
+      background: rgba(26, 232, 246, 0.12);
+      border: 1px solid rgba(26, 232, 246, 0.30);
+    }
+    html[data-theme="light"] .tag {
+      background: rgba(0, 163, 180, 0.10);
+      border-color: rgba(0, 163, 180, 0.30);
+    }
+    .tag-src { font-size: 11px; color: var(--muted); }
+    .tile h2 { margin: 2px 0 0; font-size: 15.5px; font-weight: 600; }
+    .tile p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--secondary); }
+  </style>
+</head>
+<body>
+  <div class="portal">
+    <div class="portal-head">
+      <div>
+        <h1>omp-bot 2.0 · M2.2 至 M2.7 1:1 UI 设计稿</h1>
+        <p>全部挂载在真实 Vice 桌面壳体（含 <code>dev</code> 壁纸、标题栏、侧栏、输入器、状态栏）内。有既有样式参考 <code>dev 10ffa85</code>，其余参考 <code>Tern / OMP 2447d2b</code>。</p>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="spec-btn" id="pTheme" aria-pressed="false" style="border-color:var(--border)">切换浅色</button>
+        <button class="spec-btn" id="pMotion" aria-pressed="false" style="border-color:var(--border)">减少动效</button>
+      </div>
+    </div>
+    <div class="grid">
+      <a class="tile" href="../m2-2/index.html">
+        <div class="tile-top"><span class="tag">M2.2</span><span class="tag-src">dev actions + Tern popup</span></div>
+        <h2>输入补全、引用与预测</h2>
+        <p>7 分类 @ 范围条、Tab / Shift+Tab、单击插入与双击执行、^模型思考等级、整句与单词灰字预测。</p>
+      </a>
+      <a class="tile" href="../m2-3/index.html">
+        <div class="tile-top"><span class="tag">M2.3</span><span class="tag-src">dev dock + Tern secret/gallery</span></div>
+        <h2>粘贴、拖放、附件与预览</h2>
+        <p>100 行四选菜单、2,000 行自动存 local://、密钥打码确认卡、20 MiB 与非视觉警告、图片网格。</p>
+      </a>
+      <a class="tile" href="../m2-4/index.html">
+        <div class="tile-top"><span class="tag">M2.4</span><span class="tag-src">dev md/status + Tern request</span></div>
+        <h2>富内容、SVG、状态栏与连接提示</h2>
+        <p>代码、表格、SVG 直渲、Mermaid、公式、ANSI、29 项底栏右键设置与溢出适配、60s 连接行、iframe 提示卡。</p>
+      </a>
+      <a class="tile" href="../m2-5/index.html">
+        <div class="tile-top"><span class="tag">M2.5</span><span class="tag-src">dev drawer + Tern link-browser</span></div>
+        <h2>长对话、搜索、链接提示与 WebView2 抽屉</h2>
+        <p>Alt+/ 搜索条、Alt+O 标签与链接列表、滚动锚定与回到底部、右侧系统 WebView2 抽屉（无 /copy 与 /open）。</p>
+      </a>
+      <a class="tile" href="../m2-6/index.html">
+        <div class="tile-top"><span class="tag">M2.6</span><span class="tag-src">dev queue + 参考图 + Tern retry</span></div>
+        <h2>待发消息卡片、重试与 /usage</h2>
+        <p>对照参考图的可折叠待发消息卡片（切换、编辑、撤回三图标，无暂停继续）、F5 重试提示、/usage 直开面板。</p>
+      </a>
+      <a class="tile" href="../m2-7/index.html">
+        <div class="tile-top"><span class="tag">M2.7</span><span class="tag-src">Tern btw-aside.css / history</span></div>
+        <h2>侧问便笺、旁支回答与侧问历史</h2>
+        <p>可折叠便笺卡与追问聚焦、2px 状态轨旁支卡、居中双栏历史模态（单主题自动收起左栏）。</p>
+      </a>
+    </div>
+  </div>
+  <script>
+    const root = document.documentElement;
+    document.getElementById('pTheme').addEventListener('click', (e) => {
+      const light = root.dataset.theme !== 'light';
+      root.dataset.theme = light ? 'light' : 'dark';
+      e.currentTarget.setAttribute('aria-pressed', String(light));
+      e.currentTarget.textContent = light ? '切换深色' : '切换浅色';
+    });
+    document.getElementById('pMotion').addEventListener('click', (e) => {
+      const on = root.dataset.motion !== 'reduced';
+      root.dataset.motion = on ? 'reduced' : '';
+      e.currentTarget.setAttribute('aria-pressed', String(on));
+    });
+  </script>
+</body>
+</html>
