@@ -53,7 +53,7 @@ def created(pid):
     return None
 
 
-def family_members(snapshot, active, starts, lookup):
+def family_members(snapshot, active, starts, lookup, cutoff):
     """同名同父的进程也可能复用旧 PID。已退出的身份不重新认领。"""
     family = {pid for pid in active if pid in snapshot and lookup(pid) == starts[pid]}
     while True:
@@ -62,7 +62,7 @@ def family_members(snapshot, active, starts, lookup):
             if parent not in family or pid in starts:
                 continue
             start = lookup(pid)
-            if start is None or start < starts[parent]:
+            if start is None or not starts[parent] <= start <= cutoff:
                 continue
             starts[pid] = start
             family.add(pid)
@@ -88,12 +88,16 @@ class Tree:
     def sample(self):
         self.last = time.monotonic()
         self.samples += 1
+        # 进程也可能在读取快照和打开查询句柄之间退出，随后同号的新进程不能继承其父子关系。
+        clock = w.FILETIME()
+        kernel.GetSystemTimePreciseAsFileTime(c.byref(clock))
+        cutoff = (clock.dwHighDateTime << 32) | clock.dwLowDateTime
         snapshot = processes()
         # 后续程序可能复用已退出的 PID，不能以全部历史 PID 为父进程集合。
         active = {pid for pid in self.alive if snapshot.get(pid) == self.seen[pid]}
         if self.samples == 1:
             active.add(self.pid)
-        family = family_members(snapshot, active, self.starts, created)
+        family = family_members(snapshot, active, self.starts, created, cutoff)
         self.alive = family
         for pid in family:
             self.seen[pid] = snapshot[pid]
