@@ -1,9 +1,19 @@
-/* omp-bot 2.0 共享 1:1 真实外壳构造器（SVG 图标与 skin.rs 一致） */
+/* M2 交互稿共用窗口与输入栏。 */
 (function () {
   const ICONS = {
     'sidebar-open': '<path d="M5.7 3.75h12.6q2.7 0 2.7 2.7v11.1q0 2.7-2.7 2.7H5.7q-2.7 0-2.7-2.7V6.45q0-2.7 2.7-2.7M9 4v16M7 4v16M5 5v14"/>',
     'search': '<path d="M17.6 10.8a6.8 6.8 0 1 1-13.6 0 6.8 6.8 0 0 1 13.6 0M16 16l5 5"/>',
     'plus': '<path d="M4 12h16M12 4v16"/>',
+    'mic': '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>',
+    'wave': '<path d="M3 11v2m4-6v10m5-15v20m5-15v10m4-6v2"/>',
+    'brain': '<path d="M12 6a3.5 3.5 0 0 0-7-1 4 4 0 0 0-2 6.8A4 4 0 0 0 5 19a3.6 3.6 0 0 0 7-.8V6a3.5 3.5 0 0 1 7-1 4 4 0 0 1 2 6.8 4 4 0 0 1-2 7.2 3.6 3.6 0 0 1-7-.8M5 5l1 2M3 12l2-1m0 8 1-3M19 5l-1 2m3 5-2-1m0 8-1-3M12 9l-3-1m3 6 3-2"/>',
+    'chart': '<path d="M3 3v18h18M6 15l5-6 4 3 6-8"/><circle cx="11" cy="9" r="1"/><circle cx="15" cy="12" r="1"/>',
+    'group': '<circle cx="9" cy="7" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 4a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1"/>',
+    'bolt': '<path d="M14 2 4 14h7l-1 8 10-12h-7z"/>',
+    'gauge': '<path d="M6 20a10 10 0 1 1 12 0M12 13l5-5"/><circle cx="12" cy="13" r="1.5"/>',
+    'cycle': '<path d="M12 12C9 7 7 6 5.5 6a5.5 5.5 0 0 0 0 11C10 17 14 6 18.5 6a5.5 5.5 0 0 1 0 11c-2.5 0-4-2-6.5-5"/>',
+    'flame': '<path d="M11 2c6 5 3 8 5 10 1-1 2-2 2-4 5 7 2 14-6 14-6 0-10-6-6-13 0 3 1 4 2 4 3-3 4-6 3-11Z"/>',
+    'tree': '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/>',
     'folder': '<path d="M3 5Q3 3 5 3h5l3 3h7q2 0 2 2v11q0 2-2 2H5q-2 0-2-2z"/>',
     'folder-plus': '<path d="M3 5Q3 3 5 3h5l3 3h7q2 0 2 2v11q0 2-2 2H5q-2 0-2-2zM12 10v7m-3.5-3.5h7"/>',
     'chevron-down': '<path d="M6 9l6 6 6-6"/>',
@@ -175,18 +185,16 @@
                   </div>
                   <div class="cp-bar">
                     <button class="cp-attach" title="添加附件">${svg('plus', 'svg-ic-lg')}</button>
-                    <button class="cp-pill" title="选择模型">
-                      <span style="color:var(--violet)">${svg('box', 'svg-ic-sm')}</span>
-                      <span class="label-ink">DeepSeek V4 Flash</span>
-                      ${svg('chevron-down', 'svg-ic-sm')}
+                    <button class="cp-pill permission" title="审批模式">
+                      ${svg('shield-check', 'svg-ic-sm')}
+                      <span class="cp-perm-label">完全访问</span>
                     </button>
                     <div class="cp-space"></div>
-                    <button class="cp-pill" title="审批模式">
-                      ${svg('shield-check', 'svg-ic-sm')}
-                      <span class="cp-perm-label">免审批</span>
-                      ${svg('chevron-down', 'svg-ic-sm')}
+                    <button class="cp-pill model-trigger" title="选择模型" aria-expanded="false">
+                      <span class="label-ink">DeepSeek V4 Flash</span>
+                      <span class="level-name">高</span>
                     </button>
-                    <button class="cp-ring" title="上下文用量 24%">${contextRing(24)}</button>
+                    <button class="cp-attach dictate" title="语音输入">${svg('mic', 'svg-ic-lg')}</button>
                     <button class="cp-send" id="sendBtn" title="发送">${svg('arrow-up', 'svg-ic')}</button>
                   </div>
                 </div>
@@ -204,6 +212,7 @@
         <span class="st-div"></span>
         <button class="st-item"><span class="st-dot"></span><span>今日</span><strong>12.4k</strong></button>
         <div id="statusExtras" style="display:contents"></div>
+        <button class="cp-ring" title="上下文用量 24%">${contextRing(24)}</button>
       </footer>
     `;
 
@@ -235,6 +244,7 @@
       root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
       syncThemeBtn();
     }
+    syncThemeBtn();
     specBar.querySelector('#specTheme').addEventListener('click', toggleTheme);
     win.querySelector('#tbThemeBtn').addEventListener('click', toggleTheme);
 
@@ -263,7 +273,22 @@
       });
     });
 
+    const editor = win.querySelector('#chatInput');
+    const edge = win.querySelector('#cpEdge');
+    const models = mountModels(edge, editor, opts.slice === 'M2.2' ? 'gpt-6.3-astra' : 'deepseek-v4-flash');
+    const permission = edge.querySelector('.permission');
+    permission.onclick = () => {
+      if (editor.disabled) return;
+      const label = permission.querySelector('.cp-perm-label');
+      const ask = permission.classList.toggle('ask');
+      label.textContent = ask ? '请求批准' : '完全访问';
+      permission.title = `审批模式 · ${label.textContent}`;
+    };
+    edge.querySelector('.dictate').onclick = () => {
+      if (!editor.disabled) toast('语音输入预览，不会打开麦克风');
+    };
     return {
+      models,
       svg,
       toast,
       root,

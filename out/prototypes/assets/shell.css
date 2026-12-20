@@ -1,4 +1,5 @@
-/* omp-bot 2.0 共享 1:1 生产外壳样式（严格对照 dev 10ffa85 与 apps/desktop/rune/window/src/skin.rs） */
+/* M2 交互稿共用 dev 10ffa85 的 Vice 色板。 */
+@import url("./models.css");
 :root {
   color-scheme: dark;
   --font: "Segoe UI Variable Text", "Segoe UI", "DengXian", "Microsoft YaHei UI", sans-serif;
@@ -245,7 +246,7 @@ body {
 html[data-theme="light"] .app-window {
   box-shadow: 0 22px 60px rgba(27, 19, 34, 0.18), 0 0 0 1px rgba(255, 255, 255, 0.65) inset;
 }
-html[data-narrow="true"] .app-window { width: 500px; }
+html[data-narrow="true"] .app-window { width: min(500px, 100%); }
 
 .prism-beam {
   position: absolute;
@@ -444,11 +445,11 @@ html[data-narrow="true"] .composer-dock { padding: 0 10px 10px; }
 .cp-edge.is-focused, .cp-edge:focus-within { background: var(--rim-hover); box-shadow: var(--shadow-composer), var(--shadow-focus); }
 .cp-editor { position: relative; border-radius: 19px; padding: 12px 9px 9px; background: var(--field); backdrop-filter: blur(18px); }
 .cp-editor.is-drop-active { outline: 1.5px dashed var(--violet); outline-offset: -4px; }
-.cp-textarea-wrap { position: relative; padding: 0 7px; min-height: 29px; font-size: 15px; line-height: 24px; }
+.cp-textarea-wrap { position: relative; padding: 0 7px; min-height: 29px; font-size: 14px; line-height: 24px; }
 .cp-textarea {
   display: block; width: 100%; min-height: 29px; max-height: 168px;
   border: 0; outline: none; resize: none; background: transparent;
-  color: var(--ink); font: inherit; font-size: 15px; line-height: 24px;
+  color: var(--ink); font: inherit;
   padding: 0; caret-color: var(--violet);
 }
 .cp-textarea::placeholder { color: var(--muted); opacity: 0.9; }
@@ -468,7 +469,7 @@ html[data-narrow="true"] .composer-dock { padding: 0 10px 10px; }
 .cp-pill .label-ink { color: var(--ink); }
 .cp-space { flex: 1 0 4px; }
 .cp-ring {
-  width: 30px; height: 30px; display: grid; place-items: center;
+  width: 24px; height: 22px; margin-left: auto; display: grid; place-items: center;
   border-radius: 50%; border: 0; background: transparent; cursor: pointer; padding: 0; flex: none;
 }
 .cp-ring:hover { background: var(--hover); }
@@ -483,7 +484,35 @@ html[data-narrow="true"] .composer-dock { padding: 0 10px 10px; }
 .cp-send:hover { filter: brightness(1.08); }
 .cp-send:active { transform: scale(0.95); }
 .cp-send:disabled { opacity: 0.45; cursor: default; transform: none; }
-html[data-narrow="true"] .cp-perm-label { display: none; }
+.cp-editor { container: draft / inline-size; }
+.cp-bar { gap: 5px; }
+.cp-bar .svg-ic-lg { stroke-width: 1.7; }
+.cp-attach { color: var(--ink); }
+.cp-pill.permission { color: #ff946a; padding-inline: 4px 7px; gap: 4px; }
+html[data-theme="light"] .permission { color: #bc400b; }
+.cp-pill.permission.ask { color: var(--secondary); }
+.permission svg { display: none; }
+.model-trigger { min-width: 0; gap: 5px; }
+.model-trigger .label-ink { overflow: hidden; text-overflow: ellipsis; }
+.model-trigger[aria-expanded="true"] { background: var(--hover); }
+.level-name { color: var(--muted); }
+.cp-send, .cp-send.is-ready { color: var(--popover); background: var(--ink); }
+.cp-send[title^="停止"] { color: var(--err); background: var(--control); }
+.cp-bar button:focus-visible { outline: 2px solid var(--violet); }
+.cp-bar button:active:enabled { transform: scale(.96); }
+.cp-edge.is-disabled .cp-bar button { pointer-events: none; }
+@container draft (max-width: 395px) {
+  .cp-bar { gap: 1px; }
+  .cp-pill { padding-inline: 4px; }
+  .permission .cp-perm-label { display: none; }
+  .permission svg { display: block; }
+}
+@container draft (max-width: 300px) {
+  .cp-bar .dictate { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
 
 .statusbar {
   position: relative; z-index: 25; height: 26px; flex: none;
