@@ -97,7 +97,7 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 - 用户明确裁决不做 Vim 模式（保留原记录，标注“用户裁决排除”，不删历史条款）。
 - `F06` 前台中文输入法实机验证已获用户明确授权。
 - `M2.6` 队列确认按逐行编辑、切换、撤回实现（后续进入 `M2.6` 时补带稳定 ID 的最小同宿主操作）。
-- `M2.2` 至 `M2.7` 已按 [R2 定稿](m2-ui-decisions.md) 签收，原生验收单列。
+- 当时签收 R2。M2.2 保留原稿，M2.3 至 M2.7 已由 [R8 最终稿](m2-ui-decisions.md)取代，原生验收单列。
 
 ### M2.2 补全与预测
 
@@ -220,7 +220,7 @@ py -3 -X utf8 scripts/prove_desktop.py "$out/release" "$out/real" --foreground -
 | 斜杠、技能、路径、内部网址、表情 | **直** `get_available_commands`、`available_commands_update`。**改** 复用 `autocomplete/{autocomplete,prompt-actions,tokens,emoji}.ts` 及 `internal-urls/completion.ts`，覆盖命令频率、动态参数、行中技能、技能文件链接、目录继续补全、调用者作用域、表情短码和提交时转换 |
 | `@` 统一候选、`^` 指定模型、`#` 引用 | **改** 接 `autocomplete/mentions/{engine,parse,scopes,arbiter}.ts`，覆盖文件、`@m:` 模型、`@chat:` 代理/会话、`@git:` 分支/提交/标签/差异及工单、`@int:` 集成、`@ssh:`、`@s:` 秘密元数据。模型后缀、`#数字` 的 PR/议题按原生解析。**桌** Tab 及 Shift+Tab 切域，Shift+左右调候选思考档，显式选择与直接接受分开 |
 | `#` 文本动作、魔法词 | **桌** `autocomplete/prompt-actions.ts` 的 7 个本地动作涵盖复制行/全文、撤销、跳到全稿或当前行首尾。**直** 正常提交让 OMP 判定 `ultrathink`、`chillax`、`orchestrate`、`workflowz`、`jevify`。**改** 暴露生效配置与高亮范围，桌面不能注入第二份提示 |
-| 粘贴、拖放、复制、剪贴板恢复 | **桌** 处理系统富文本、HTML、文件 URL、图片、路径、原样文本、终端分段粘贴和跨应用回贴。**改** 复用 `#handleComposerTextPaste`、`presentLargePasteMenu` 的包裹附件、保存到本地文件、内联折叠、可编辑文本四选项及取消回退，含临界行数和粘贴紧跟提交 |
+| 粘贴、拖放、复制、剪贴板恢复 | **桌** 处理系统富文本、HTML、文件 URL、图片、路径、原样文本、终端分段粘贴和跨应用回贴。**改** 对照 `#handleComposerTextPaste` 和 `presentLargePasteMenu`，复用包裹附件、存本地文件、内联折叠和编辑原文的原生操作。桌面按 [R8](m2-ui-decisions.md#m23-粘贴拖放附件与预览)默认分流，满 100 行折为胶囊，满 1000 行转本地文件，不先弹四选菜单。验临界行数、取消回退及粘贴紧跟提交 |
 | 附件、音视频与秘密 | **直** 文字加图片数组。**改** 提交 `RichText` 的位置、引用和来源，接音频、视频路径原生解析、粘贴敏感值检测、命名/临时/复用/拒绝与会话隔离。**桌** 持有暂存和授权，加载期间后续输入有序，取消粘贴不丢文本。验多图夹文字、边编辑边回填、跨会话取消、历史与复制无秘密明文 |
 
 ## 4. 鼠标、停驻区和菜单活动
@@ -250,6 +250,8 @@ py -3 -X utf8 scripts/prove_desktop.py "$out/release" "$out/real" --foreground -
 | 听写、实时语音、播报 | `dictation_start`、`dictation_stop`、`dictation_state`、`dictation_transcript`、`dictation_end`，`live_start`、`live_connect`、`live_mute`、`live_stop` | 对照 TUI 的按键提交设置、播报停止、设备列表、语音与录音互斥、会话交接 | 麦克风权限、设备、按住松开、加载取消、录制和转录中防重复提交。点击听写只回填草稿。分别验 OMP 本机录音与 WebRTC 实时通话 |
 
 ### 状态栏、终端外观与鼠标
+
+以下是 OMP 事实与入口的对账清单，不是桌面底栏配置项。[M2.4](m2-ui-decisions.md#m24-富内容状态栏与连接提示)底栏左侧只显示模型用量和内存。模型、速率、审批、上下文移入编辑框，会话统计在上下文面板内。
 
 - `config/status-line-schema.ts:STATUS_LINE_SEGMENT_IDS` 的 29 项。**直** 从 `get_state`、调用统计、流和消息获取可见事实。**改** 用 `ui/status/{facts,segments}.ts` 和 `modes/view-model/status-line` 补预设、可选片段、会话累计、缓存及供应商语义，不能把空值补成零。**桌** 负责排布、省略、悬停、时钟、颜色及设备状态。
   - 身份、环境与路由包括 `pi`、`status`、`model`、`mode`、`path`、`git`、`pr`、`session`、`session_name`、`hostname`。

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>M2.2–M2.7 1:1 UI 设计稿</title>
+  <title>M2.2 至 M2.7 冻结设计稿</title>
   <link rel="stylesheet" href="../assets/shell.css" />
   <style>
     body { padding: 28px 20px 40px; }
@@ -74,8 +74,8 @@
   <div class="portal">
     <div class="portal-head">
       <div>
-        <h1>omp-bot 2.0 · M2.2 至 M2.7 1:1 UI 设计稿</h1>
-        <p>全部挂载在真实 Vice 桌面壳体（含 <code>dev</code> 壁纸、标题栏、侧栏、输入器、状态栏）内。有既有样式参考 <code>dev 10ffa85</code>，其余参考 <code>Tern / OMP 2447d2b</code>。</p>
+        <h1>omp-bot 2.0 · 冻结设计稿</h1>
+        <p>M2.2 保留已签收的 R2。M2.3 至 M2.7 共用 R8 最终稿，可在页内切换切片和场景。</p>
       </div>
       <div style="display:flex;gap:6px;">
         <button class="spec-btn" id="pTheme" aria-pressed="false" style="border-color:var(--border)">切换浅色</button>
@@ -84,34 +84,34 @@
     </div>
     <div class="grid">
       <a class="tile" href="../m2-2/index.html">
-        <div class="tile-top"><span class="tag">M2.2</span><span class="tag-src">dev actions + Tern popup</span></div>
+        <div class="tile-top"><span class="tag">M2.2</span><span class="tag-src">R2</span></div>
         <h2>输入补全、引用与预测</h2>
         <p>浏览命令与子命令，切换七类引用，拖动思考滑条对比模型，试用整句和单词预测。</p>
       </a>
-      <a class="tile" href="../m2-3/index.html">
-        <div class="tile-top"><span class="tag">M2.3</span><span class="tag-src">dev dock + Tern secret/gallery</span></div>
+      <a class="tile" href="../m2-3/index.html?slice=3">
+        <div class="tile-top"><span class="tag">M2.3</span><span class="tag-src">R8</span></div>
         <h2>粘贴、拖放、附件与预览</h2>
-        <p>100 行四选菜单、2,000 行自动存 local://、密钥打码确认卡、20 MiB 与非视觉警告、图片网格。</p>
+        <p>满 100 行折为胶囊，满 1000 行转本地文件。试试原位编辑、密钥保护和全屏翻图。</p>
       </a>
-      <a class="tile" href="../m2-4/index.html">
-        <div class="tile-top"><span class="tag">M2.4</span><span class="tag-src">dev md/status + Tern request</span></div>
-        <h2>富内容、SVG、状态栏与连接提示</h2>
-        <p>代码、表格、SVG 直渲、Mermaid、公式、ANSI、29 项底栏右键设置与溢出适配、60s 连接行、iframe 提示卡。</p>
+      <a class="tile" href="../m2-3/index.html?slice=4">
+        <div class="tile-top"><span class="tag">M2.4</span><span class="tag-src">R8</span></div>
+        <h2>富内容、用量与连接提示</h2>
+        <p>点击编辑框圆环查看上下文，点击左下角查看模型用量和内存。还可切换欢迎页与等待状态。</p>
       </a>
-      <a class="tile" href="../m2-5/index.html">
-        <div class="tile-top"><span class="tag">M2.5</span><span class="tag-src">dev drawer + Tern link-browser</span></div>
-        <h2>长对话、搜索、链接提示与 WebView2 抽屉</h2>
-        <p>Alt+/ 搜索条、Alt+O 标签与链接列表、滚动锚定与回到底部、右侧系统 WebView2 抽屉（无 /copy 与 /open）。</p>
+      <a class="tile" href="../m2-3/index.html?slice=5">
+        <div class="tile-top"><span class="tag">M2.5</span><span class="tag-src">R8</span></div>
+        <h2>长对话、搜索与阅读</h2>
+        <p>按 Alt+/ 打开搜索，按 Alt+O 查看链接。在右侧抽屉预览文档，关闭后回到阅读位置。</p>
       </a>
-      <a class="tile" href="../m2-6/index.html">
-        <div class="tile-top"><span class="tag">M2.6</span><span class="tag-src">dev queue + 参考图 + Tern retry</span></div>
-        <h2>待发消息卡片、重试与 /usage</h2>
-        <p>对照参考图的可折叠待发消息卡片（切换、编辑、撤回三图标，无暂停继续）、F5 重试提示、/usage 直开面板。</p>
+      <a class="tile" href="../m2-3/index.html?slice=6">
+        <div class="tile-top"><span class="tag">M2.6</span><span class="tag-src">R8</span></div>
+        <h2>待发消息、重试与用量</h2>
+        <p>逐条切换发送时机、编辑或撤回。按 F5 重试，生成中输入 /usage 查看额度。</p>
       </a>
-      <a class="tile" href="../m2-7/index.html">
-        <div class="tile-top"><span class="tag">M2.7</span><span class="tag-src">Tern btw-aside.css / history</span></div>
-        <h2>侧问便笺、旁支回答与侧问历史</h2>
-        <p>可折叠便笺卡与追问聚焦、2px 状态轨旁支卡、居中双栏历史模态（单主题自动收起左栏）。</p>
+      <a class="tile" href="../m2-3/index.html?slice=7">
+        <div class="tile-top"><span class="tag">M2.7</span><span class="tag-src">R8</span></div>
+        <h2>侧问、旁支与历史</h2>
+        <p>在概览选择历史主题，进入右侧详情追问、复制、转分支或确认注入主线。</p>
       </a>
     </div>
   </div>
