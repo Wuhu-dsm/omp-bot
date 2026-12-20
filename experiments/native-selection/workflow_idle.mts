@@ -16,7 +16,7 @@ if (
 	throw new Error("缺少独立实验目录");
 }
 
-const entry = join(env.M0_ROOT, "node_modules/@oh-my-pi/pi-coding-agent/src/daemon/client.ts");
+const entry = join(env.OMP_DAEMON_SOURCE || env.M0_ROOT, "node_modules/@oh-my-pi/pi-coding-agent/src/daemon/client.ts");
 const { probeDaemon } = await import(pathToFileURL(entry).href);
 const client = await probeDaemon({ strict: true });
 if (!client) throw new Error("未找到独立实验守护");

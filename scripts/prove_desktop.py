@@ -289,13 +289,17 @@ def native_controls(package, output):
     return dict(model='fake-2', attachments=2, new_and_resume=True, refused_writes=0, approved_writes=1)
 
 
-def foreground_input(package, output):
+def foreground_input(package, output, *, source=None):
     """使用交付窗口和独立回环宿主。系统按键前逐次校验 HWND、前台和修饰键。"""
     native = Path(__file__).resolve().parents[1] / 'experiments/native-selection'
     sys.path.insert(0, str(native / 'rune'))
     from native_package import configure
     configure()
     os.environ.update(M0_ROOT=str(package / 'omp'), M0_TYPES_ROOT=str(package / 'omp'))
+    if source is not None:
+        os.environ['OMP_DAEMON_SOURCE'] = str(source.resolve())
+    from workflow_idle import daemon_source
+    daemon_source()
     from live_native import Dual, ime
     from native_input import display
     from native_window import Desktop as Window
@@ -315,7 +319,7 @@ def foreground_input(package, output):
     return dict(display=mode, ime=text, dual=result)
 
 
-def verify(package, output, live, *, foreground=False, startup=False, recovery=False):
+def verify(package, output, live, *, foreground=False, startup=False, recovery=False, source=None):
     manifest = read(package / 'desktop.json')
     headless = not foreground
     if not __debug__ or manifest['headless'] is not headless or output.drive.lower() != 'd:':
@@ -346,7 +350,7 @@ def verify(package, output, live, *, foreground=False, startup=False, recovery=F
         with fixture() as server:
             log['updates'] = update_preferences(opened, output / 'preferences', server)
     elif foreground:
-        log['foreground'] = foreground_input(package, output)
+        log['foreground'] = foreground_input(package, output, source=source)
     elif live:
         key = os.environ['OMP_BOT_API_KEY']
         a, b = 100 + secrets.randbelow(800), 10 + secrets.randbelow(80)
@@ -424,6 +428,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--source', type=Path, help='OMP 源码目录，仅 --foreground 使用预编译包时用于定位 daemon/client.ts')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--live', action='store_true', help='对本机 7863 模型发起三次合成算术请求')
     mode.add_argument('--startup', action='store_true', help='空配置引导、取消、进程内凭据与首轮对话')
@@ -431,4 +436,4 @@ if __name__ == '__main__':
     mode.add_argument('--foreground', action='store_true', help='仅限明确授权。原生包测试中文输入法和双窗焦点')
     args = parser.parse_args()
     verify(args.package.resolve(), args.output.resolve(), args.live, foreground=args.foreground,
-           startup=args.startup, recovery=args.recovery)
+           startup=args.startup, recovery=args.recovery, source=args.source)
