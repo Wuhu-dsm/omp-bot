@@ -112,6 +112,22 @@ class RepoCheck(unittest.TestCase):
         self.write('app/Cargo.toml', '[target.\'cfg(windows)\'.dependencies]\nui={package="wry",version="1"}')
         self.verify('renderer', 'electron', 'wry')
 
+    def test_prototype_boundary(self):
+        self.native()
+        self.write('.gitignore', 'out/\n')
+        self.write('out/prototypes/m2-2/index.html', '<!doctype html>')
+        self.write('apps/desktop/src/main.rs', 'const S: &str = "js_prototypes/example";')
+        self.verify()
+        self.write('prototypes/m2-2/index.html', '<!doctype html>')
+        self.write('prototypes/m2-2/package.json', '{}')
+        self.write('apps/desktop/src/main.rs', 'const P: &str = "out/prototypes/m2-2/index.html";')
+        self.verify('prototypes/m2-2/index.html', 'prototypes/m2-2/package.json',
+                    'apps/desktop/src/main.rs', '原生桌面禁止引用原型目录')
+        (self.root / 'prototypes/m2-2/index.html').unlink()
+        (self.root / 'prototypes/m2-2/package.json').unlink()
+        self.write('apps/desktop/src/main.rs', 'const P: &str = "prototypes\\\\m2-2\\\\index.html";')
+        self.verify('apps/desktop/src/main.rs', '原生桌面禁止引用原型目录')
+
 
 if __name__ == '__main__':
     unittest.main()

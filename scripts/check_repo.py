@@ -13,6 +13,10 @@ from urllib.parse import unquote, urlsplit
 MATRIX = 'docs/2.0/native-selection/testing.md'
 PROVE = 'experiments/native-selection/prove.py'
 WEB = {'wry', 'webview2-com', 'webview2-sys', 'webkit2gtk', 'tauri-runtime-wry', 'cef'}
+PROTOTYPE_EXTS = ('.html', '.htm', '.css', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx')
+PROTOTYPE_MANIFESTS = ('package.json', 'package-lock.json', 'bun.lock', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.toml')
+DESKTOP_CODE_EXTS = ('.rs', '.toml', '.json', '.py', '.mts', '.mjs', '.js', '.ts', '.tsx')
+PROTOTYPE_REF = re.compile(r'(?<![\w-])(?:out[/\\]+)?prototypes[/\\]+')
 
 
 @cache
@@ -133,6 +137,13 @@ def check_native(files):
     for path in sorted(files):
         if path.startswith('apps/desktop/src/renderer/'):
             yield f'{path} 原生桌面禁用旧 renderer，请按 Rust + Rune 接入'
+        if path.startswith('prototypes/') and (
+            Path(path).name in PROTOTYPE_MANIFESTS or path.endswith(PROTOTYPE_EXTS)
+        ):
+            yield f'{path} 一次性 Web 原型请放入已忽略的 out/prototypes/<slice>/，不要提交进仓库'
+        if path.startswith('apps/desktop/') and path.endswith(DESKTOP_CODE_EXTS):
+            if PROTOTYPE_REF.search(read(path)):
+                yield f'{path} 原生桌面禁止引用原型目录，请将确认后的规格用 Rust + Rune 实现'
         if path.endswith('/package.json') or path == 'package.json':
             package = json.loads(read(path))
             for key in ('dependencies', 'devDependencies', 'optionalDependencies'):
