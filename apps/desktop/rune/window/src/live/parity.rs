@@ -736,3 +736,22 @@ fn update_choices_follow_the_mounted_page_and_never_commit_on_navigation() {
     }
     e.finish().unwrap();
 }
+
+#[test]
+fn readonly_transfer_unmounts_editor_without_exit_ghost() {
+    let mut rt = mounted();
+    rt.update(|s, _| s.draft.replace_text("接手窗口的草稿"));
+    crate::click(&mut rt, "editor");
+    rt.frame(0.0);
+    assert!(rt.presented("editor").is_some());
+    let mut transfer = frame(true);
+    transfer["binding"]["window"] = "second".into();
+    rt.update(|s, tx| update(s, tx, transfer));
+    rt.frame(0.0);
+    assert!(rt.state.read_only);
+    assert!(
+        rt.presented("editor").is_none(),
+        "readonly transfer left exiting editor ghost: {:?}",
+        rt.presented("editor")
+    );
+}

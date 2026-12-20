@@ -90,7 +90,11 @@ fn editor(s: &State, p: &Palette) -> El {
     } else {
         (s.ui.height * 0.28).min(168.)
     };
-    let field = col().w_full().min_h(min).max_h(max);
+    let field = col()
+        .w_full()
+        .min_h(min)
+        .max_h(max)
+        .child_exit_motion(Anim::INSTANT);
     let font = crate::skin::font(15., 400.).lh(line);
     let placeholder = mix(p.secondary, p.muted, 0.4).alpha(0.92);
     #[cfg(feature = "native")]
