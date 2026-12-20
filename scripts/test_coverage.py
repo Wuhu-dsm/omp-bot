@@ -17,6 +17,49 @@ class InventoryTests(unittest.TestCase):
     def check_inventory(self, text):
         c.inventory(self.slices, text, c.read(c.DOCS / 'settings.md'), c.read(c.DOCS / 'views.md'))
 
+    def check_views(self, text):
+        return c.inventory(self.slices, self.catalog, c.read(c.DOCS / 'settings.md'), text)['views']
+
+    def test_view_requires_single_valid_owner(self):
+        views = c.read(c.DOCS / 'views.md')
+        self.assertEqual(len(self.items['views']), 207)
+        expected = {
+            'ui/overlays/panels/hotkeys-sheet.tsx': 'M2.1',
+            'ui/overlays/pickers/history-search.tsx': 'M2.1',
+            'ui/overlays/panels/login-dialog.tsx': 'M5.1',
+            'ui/overlays/panels/move-overlay.tsx': 'M4.1',
+            'ui/overlays/pickers/copy-selector.tsx': 'M2.5',
+            'ui/overlays/pickers/link-browser.tsx': 'M2.5',
+            'cli/predict-cli.tsx': 'M2.2',
+            'cli/git-tui.tsx': 'M4.1',
+            'cli/session-picker.tsx': 'M4.2',
+            'ui/overlays/panels/secret-paste-prompt.tsx': 'M2.3',
+            'ui/overlays/panels/approval-dialog.tsx': 'M3.3',
+            'ui/overlays/panels/ask-dialog.tsx': 'M3.4',
+            'ui/dock/pending-shell.tsx': 'M8.1',
+            'ui/transcript/btw-aside.tsx': 'M2.7',
+            'ui/transcript/tool-block.tsx': 'M3.1',
+            'ui/transcript/messages/async-cards.tsx': 'M6.2',
+            'ui/transcript/messages/changelog.tsx': 'M7.1',
+            'ui/transcript/messages/mcp-auth.tsx': 'M7.4',
+            'ui/transcript/figures/collab.tsx': 'M6.5',
+            'ui/overlays/pickers/reset-usage-selector.tsx': 'M5.5',
+            'ui/overlays/pickers/jobs-panel.tsx': 'M6.2',
+            'ui/overlays/panels/pty-console.tsx': 'M8.1',
+            'ui/overlays/panels/mcp-add-wizard.tsx': 'M7.4',
+            'stream/console-tui.tsx': 'M8.4',
+        }
+        for path, owner in expected.items():
+            with self.subTest(path=path):
+                self.assertEqual(self.items['views'][path], owner)
+        for bad in ('M2.1、M2.5', 'M2.1/M2.5', 'M0.1', 'M9.1', 'M2.9', ''):
+            with self.subTest(owner=bad), self.assertRaisesRegex(ValueError, '唯一有效交付切片'):
+                self.check_views(views.replace('| M2.1 |', f'| {bad} |', 1))
+        self.assertEqual(
+            self.check_views(views.replace('| M2.1 |', '| M2.5 |', 1))['ui/overlays/panels/hotkeys-sheet.tsx'],
+            'M2.5',
+        )
+
     def test_missing_repeated_or_unowned(self):
         with self.assertRaisesRegex(ValueError, '切片'):
             c.plan(self.table.replace('| M1.2 |', '| 丢失 |', 1))
