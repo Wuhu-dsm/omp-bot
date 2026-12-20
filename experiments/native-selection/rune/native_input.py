@@ -131,12 +131,14 @@ def enter(pid, hwnd):
     win32gui.PostMessage(hwnd, 0x101, 13, 0xC01C0001)
 
 
-def capture(pid, hwnd, path):
-    """只读取指定 HWND。无实际像素的帧不能作为界面证据。"""
+def pixels(pid, hwnd, limit=None):
+    """只读取指定 HWND。延迟测量可仅读取左上角标记，排除 PNG 编码和磁盘写入。"""
     if not belongs(pid, hwnd):
         raise RuntimeError('拒绝截取外部窗口')
     # 不能按屏幕坐标裁切。被任务栏遮挡时只读指定窗口的客户区。
     _, _, width, height = win32gui.GetClientRect(hwnd)
+    if limit:
+        width, height = min(width, limit[0]), min(height, limit[1])
     hdc = win32gui.GetDC(hwnd)
     dc = win32ui.CreateDCFromHandle(hdc)
     memory = dc.CreateCompatibleDC()
@@ -151,5 +153,11 @@ def capture(pid, hwnd, path):
         win32gui.DeleteObject(bitmap.GetHandle())
         memory.DeleteDC()
         win32gui.ReleaseDC(hwnd, hdc)
+    return image
+
+
+def capture(pid, hwnd, path):
+    """无实际像素的帧不能作为界面证据。"""
+    image = pixels(pid, hwnd)
     image.save(path)
     assert image.width >= 420 and image.height >= 400 and sum(hi-lo for lo, hi in image.getextrema()) > 60
