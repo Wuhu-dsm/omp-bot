@@ -31,6 +31,18 @@ pub(crate) fn attach(s: &mut State, path: &str, tx: &mut Tx) -> bool {
     true
 }
 
+#[cfg(feature = "native")]
+use crate::live::surface::draft_chips;
+
+#[cfg(not(feature = "native"))]
+fn draft_chips(_: &State) -> &[(String, String)] {
+    &[]
+}
+
+pub(super) fn empty(s: &State) -> bool {
+    s.ui.attachments.is_empty() && draft_chips(s).is_empty()
+}
+
 pub(super) fn strip(s: &State) -> El {
     let p = palette(s.ui.dark);
     let mut list = row()
@@ -44,14 +56,19 @@ pub(super) fn strip(s: &State) -> El {
         .pr(4.)
         .pt(5.)
         .pb(2.);
-    for (index, name) in s.ui.attachments.iter().enumerate() {
+    // 原生标记和显式选择的本地文件共用外观。只有本地文件可移除或传给宿主。
+    let files = s.ui.attachments.iter().map(|name| (name, None));
+    let native = draft_chips(s)
+        .iter()
+        .map(|(name, detail)| (name, Some(detail.as_str())));
+    for (index, (name, detail)) in files.chain(native).enumerate() {
         let icon = el()
             .size(28., 28.)
             .radius(6.)
             .center()
             .fill(mix(p.popover, p.violet, 0.15))
             .child(glyph("file-text", 16., mix(p.ink, p.violet, 0.53)));
-        let available = s.ui.files.contains(name);
+        let available = detail.is_some() || s.ui.files.contains(name);
         let description = col()
             .grow(1.)
             .min_w(0.)
@@ -63,11 +80,11 @@ pub(super) fn strip(s: &State) -> El {
                     .color(p.ink),
             )
             .child(
-                text(if available {
+                text(detail.unwrap_or(if available {
                     "工作区文件"
                 } else {
                     "文件已不可用"
-                })
+                }))
                 .font(font(11., 400.).lh(14.))
                 .color(if available { p.secondary } else { p.pink }),
             );
@@ -86,7 +103,7 @@ pub(super) fn strip(s: &State) -> El {
             .hover_motion(tween(s, 0.16), tween(s, 0.16))
             .child(icon)
             .child(description);
-        if !s.read_only {
+        if !s.read_only && detail.is_none() {
             let remove = el()
                 .key(format!("remove-attachment-{index}"))
                 .label(format!("移除 {name}"))

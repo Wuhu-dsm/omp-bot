@@ -8,6 +8,8 @@ mod panels;
 mod reading;
 pub(crate) use panels::{editor_blocked, notices, panel_key, pause_bar, resume_button};
 #[cfg(all(test, feature = "snapshot"))]
+mod message_tests;
+#[cfg(all(test, feature = "snapshot"))]
 mod panel_tests;
 pub(crate) use reading::render;
 use rune::{Mark, MarkRange, TextEdit};
@@ -21,7 +23,12 @@ pub(super) struct Timeline {
     rows: Vec<Line>,
     reveal_end: Option<usize>,
     chips: Vec<String>,
+    draft_chips: Vec<(String, String)>,
     panels: panels::Panels,
+}
+
+pub(crate) fn draft_chips(s: &State) -> &[(String, String)] {
+    &s.live.timeline.draft_chips
 }
 
 enum Line {
@@ -189,18 +196,19 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         let p = &n["p"];
         let interactive = || path_allows(n, |id| by_id.get(id).copied(), accepts_input);
         let visible = || path_allows(n, |id| by_id.get(id).copied(), |p| p["hidden"] != true);
-        if s.live.client
-            && matches!(
-                role(n),
-                "omp.advisor"
-                    | "omp.skill"
-                    | "omp.notice.info"
-                    | "omp.error"
-                    | "omp.errorBanner"
-                    | "omp.overlay.pause"
-                    | "omp.hook.loader"
-                    | "omp.toast.status"
-            )
+        if role(n) == "omp.composer.chip"
+            || s.live.client
+                && matches!(
+                    role(n),
+                    "omp.advisor"
+                        | "omp.skill"
+                        | "omp.notice.info"
+                        | "omp.error"
+                        | "omp.errorBanner"
+                        | "omp.overlay.pause"
+                        | "omp.hook.loader"
+                        | "omp.toast.status"
+                )
         {
             // rows() 保证先序。只收本节点的子树，不能把标题、链接或提示词当普通消息再次显示。
             let mut end = index + 1;
@@ -221,7 +229,16 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 continue;
             }
             let group = &nodes[index..end];
-            if let Some(row) = messages::project(group) {
+            if role(n) == "omp.composer.chip" {
+                if ancestor(n, &["omp.composer.chips"]).is_some()
+                    && ancestor(n, &["omp.editor", "omp.user", "omp.assistant"]).map(role)
+                        == Some("omp.editor")
+                {
+                    data.draft_chips.extend(messages::chip(group));
+                } else if p["kind"] == "image" {
+                    data.chips.push("已附加图片".into());
+                }
+            } else if let Some(row) = messages::project(group) {
                 data.rows.push(row);
                 for &child in group {
                     targets.remember(child, &by_id, first..data.rows.len());
@@ -326,7 +343,6 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 format!("后台任务 · {}", status(&p["status"])),
                 p["ref"].as_str().unwrap_or("").into(),
             )),
-            "omp.composer.chip" if p["kind"] == "image" => data.chips.push("已附加图片".into()),
             "omp.approval.title" => sample["name"] = text.into(),
             _ => {}
         }

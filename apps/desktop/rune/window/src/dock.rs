@@ -337,7 +337,7 @@ pub fn composer(s: &State) -> El {
             col()
                 .key("draft-editor")
                 .w_full()
-                .child(if s.ui.attachments.is_empty() {
+                .child(if files::empty(s) {
                     el().h(0.)
                 } else {
                     files::strip(s)

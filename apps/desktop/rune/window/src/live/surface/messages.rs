@@ -56,6 +56,56 @@ fn advisor(group: &[&Value]) -> Message {
     }
 }
 
+/// 只显示原生卡片的编号和规格。粘贴片段、媒体正文和本地地址不进入标记或排队提示。
+pub(super) fn chip(group: &[&Value]) -> Option<(String, String)> {
+    let root = group[0];
+    let props = &root["p"];
+    let kind = match props["kind"].as_str()? {
+        "image" => "图片",
+        "paste" => "文本",
+        _ => return None,
+    };
+    let label = props["head"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|span| span["t"].as_str()?.strip_prefix('#')?.parse::<u32>().ok())
+        .map_or_else(|| format!("已附加{kind}"), |n| format!("{kind} #{n}"));
+    for node in group
+        .iter()
+        .skip(1)
+        .filter(|n| n["parent"] == root["id"] && n["p"]["hidden"] != true)
+    {
+        let p = &node["p"];
+        let caption = match node["k"].as_str() {
+            Some("image") => p["w"]
+                .as_u64()
+                .zip(p["h"].as_u64())
+                .map(|(w, h)| format!("{w}×{h}")),
+            Some("text") if p["spans"][0]["s"] == "dim" => {
+                let caption = span_text(p);
+                caption
+                    .strip_prefix('+')
+                    .and_then(|s| s.strip_suffix(" lines"))
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .map(|n| format!("{n} 行"))
+                    .or_else(|| {
+                        caption
+                            .strip_suffix(" chars")?
+                            .parse::<usize>()
+                            .ok()
+                            .map(|n| format!("{n} 字符"))
+                    })
+            }
+            _ => None,
+        };
+        if let Some(summary) = caption {
+            return Some((label, summary));
+        }
+    }
+    Some((label, "附件".into()))
+}
+
 pub(super) fn project(group: &[&Value]) -> Option<Line> {
     let root = group[0];
     match role(root) {
