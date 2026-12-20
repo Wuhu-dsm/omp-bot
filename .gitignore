@@ -9,6 +9,7 @@ dist/
 build/
 out/
 release/
+target/
 *.tsbuildinfo
 
 # Logs & caches
