@@ -20,7 +20,13 @@ class Flow(Writer):
     def __init__(self, lab, exe, folder, driver, ui, flags):
         self.ui = ui
         self.acks = []
+        self.features = ()
         super().__init__(lab, exe, folder, driver, *flags)
+
+    def receive(self, verb, data):
+        if verb == b'q' and data['q'] == 'hello':
+            self.features = data.get('features', ())
+        super().receive(verb, data)
 
     def notify(self, phase, **payload):
         """同步过渡点。测试回调只返回输入或记录画面，不得直接向 OMP 提交。"""

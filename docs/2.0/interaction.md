@@ -24,6 +24,31 @@
 
 **改** 让 OMP 返回生效键位、冲突、可用性和扩展快捷键，沿用 `KeybindingsManager` 对配置继承、`keybindings.yml` 与旧格式、空数组禁用和冲突让位的解释。**桌** 按焦点派发按下、重复、释放，显示本机键帽和系统占用的替代键。原生 `ui/keys/hotkeys.ts` 仅展示部分动作。注册项、界面显示键、真实消费点分别核对。扩展快捷键与局部手势不在 102 项内。
 
+### M2.1 离屏逐键对照
+
+本轮只验已有输入框的编辑路径。[M2.1 全表](native-selection/acceptance.md#m2-完整对话与输入体验)仍在开发。基准为 `2.0` 的 `9086665`、`dev` 的 `10ffa85` 和 OMP 19.8.6 的 `2447d2b`。`dev` 的 `composer/use-draft-editor.ts` 用 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。OMP 的 `config/keybindings/tui-keybindings.ts` 把 Ctrl+Y 设为粘回剪切内容。两端按动作对照，不能把同名按键当作相同行为。
+
+OMP 端由 `tui/src/native/backend.ts` 将授权按键交给 `term/widgets/editor.ts`，`ui/composer/composer.tsx` 持有草稿和历史。只对声明 `undo` 的宿主向当前 `editor` 发该事件。Rune 端用原窗口的 `TextEdit` 和 `editor_key`，离屏驱动只投递按键、读取选区和截图。普通未发文本仍在窗口内，不扩大当前只同步斜杠短前缀的接口。两端用同一离屏包，在不同的临时根和回环服务中分别运行。
+
+| 输入 | 预期 | 禁止副作用 | 验法 |
+| --- | --- | --- | --- |
+| 中文两行，第二行的甲和乙之间有一个非 BMP 表情，末尾为丙。左移一次，再按两次 Shift+左 | 反向选中表情和乙。Delete 后第二行只剩甲丙，光标在两字之间 | 不拆字符、不删相邻字、不发送 | 逐键对照 TSP 的 UTF-16 光标与 Rune 的 UTF-8 锚点和活动端。普通 TSP 不报告锚点，用删除结果验证选区 |
+| 撤销、重做，再经方向键和退格编辑 | 原文、光标及 Rune 反向选区能恢复。重做回到删除结果 | 不切根、不丢焦点、不提前发请求 | 检查每步实值与独立预期。原生走 `undo` 和 Ctrl+^，桌面走 Ctrl+Z 和 Ctrl+Y |
+| 最后按一次 Enter，等待回复并退出 | 每端模型只收到一次最终正文，该根历史恰有一问一答 | 不发送中间稿，不留窗口或进程 | 对照回环请求、实际 JSONL 和进程树。两端不能互作唯一判据 |
+
+在 Windows x64 上用[现有构建环境](m1.md#复验)运行，`$dir` 为 D 盘仓库外新目录。此入口不操作系统输入法，不能代替 F06 实机验收。
+
+```powershell
+py -3 -B -X utf8 scripts/build_desktop.py $rune "$dir\check" --headless
+py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
+```
+
+本轮记录只覆盖上面的离屏路径。`dev` 锁定 `10ffa85`，两端对照用同一份 OMP `2447d2b`。证据相对 `D:\Codex\outputs\omp-m2-composer-9086665`。请求里的系统提醒单独核对，不计作用户正文。分词、其他快捷键、输入法和实机放行不在这组结果内。
+
+| 切片 | 遗留技术债 | 剩余问题 | 原输入、处置和同路径复验 | dev 对照 | Rune 实景 | 交互与动效 |
+| --- | --- | --- | --- | --- | --- | --- |
+| M2.1 | 无 | 无 | `final/result.json` 两端各 11 步，编辑零请求，最终各一次请求、一条用户历史。`reject.log` 将反选锚点改为活动端后在第二次扩选被拒。 | `10ffa85` 的 `composer.styles.ts` 和 `use-draft-editor.ts`，同尺寸深浅色 `omp-m1-close/dev-ref/chat*.png`。 | `parity/chat.png`、`parity/chat-light.png`，960 × 760。`final/rune/select-two.png`、`undo.png`、`redo.png` 记录反选和恢复。 | `parity.log` 的 `composer_interaction_frames` 检查悬停、按下及减少动态效果。正常悬停在 70 ms 为 0.776，150 ms 为 1，减少动态效果在 70 ms 已为 1。 |
+
 ### 2.1 编辑、选项与草稿
 
 | 注册 ID | 处理、差异与验收 |
