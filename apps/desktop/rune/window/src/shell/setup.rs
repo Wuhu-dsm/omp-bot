@@ -7,6 +7,7 @@ use serde_json::json;
 pub(crate) struct Setup {
     rev: u64,
     page: String,
+    progress: Option<(u8, u8)>,
     names: Vec<String>,
     login: bool,
     busy: bool,
@@ -21,6 +22,68 @@ fn password() -> TextEdit {
     TextEdit::default().secure()
 }
 
+#[cfg(all(test, feature = "snapshot"))]
+#[test]
+fn setup_rules_track_the_mounted_wizard_and_clear_on_exit() {
+    use rune::{App, AppSpec, tooling::headless::HeadlessStepperConfig};
+    let spec = AppSpec::without_init("omp-bot", (960., 760.), crate::view);
+    let mut e = App::new_with(spec, State::default)
+        .headless_stepper(HeadlessStepperConfig::default().dark(true))
+        .unwrap();
+    e.runtime_mut().update(|s, tx| {
+        s.live.client = true;
+        s.read_only = true;
+        receive(s, tx, &json!({"op":"notice","setup":true}));
+        show_provider(s, tx);
+    });
+    for (rev, page) in ["providers", "model", "updates", "ready"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut msg = json!({"op":"setup","rev":rev+1,"page":page,"names":["localtest"]});
+        if rev < 3 {
+            msg["step"] = (rev + 1).into();
+            msg["steps"] = 3.into();
+        }
+        e.runtime_mut().update(|s, tx| receive(s, tx, &msg));
+        e.step_frames(16).unwrap();
+        let rt = e.runtime_mut();
+        assert_eq!(rt.find("setup-progress").is_some(), rev < 3, "{page}");
+        if rev < 3 {
+            let mut points = Vec::new();
+            for index in 0..3 {
+                let (x, y) = rt.find(&format!("setup-step-{index}")).unwrap();
+                points.push((x as usize, y as usize));
+            }
+            let (pic, _) = e.step_and_read_rgba().unwrap();
+            let colors: Vec<_> = points
+                .into_iter()
+                .map(|(x, y)| {
+                    let offset = (y * pic.width as usize + x) * 4;
+                    &pic.bytes[offset..offset + 3]
+                })
+                .collect();
+            assert!(
+                colors
+                    .iter()
+                    .enumerate()
+                    .all(|(i, c)| i == rev || *c != colors[rev]),
+                "{page} {colors:?}"
+            );
+            if let Some(out) = std::env::var_os("OMP_PROOF") {
+                let path = std::path::PathBuf::from(out).join(format!("setup-{page}.png"));
+                std::fs::write(
+                    path,
+                    rune::encode_png_rgba8(pic.width, pic.height, &pic.bytes).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+        assert!(e.state().intent.is_none());
+    }
+    e.finish().unwrap();
+}
+
 impl Setup {
     #[cfg(feature = "snapshot")]
     pub(crate) fn status(&self) -> Value {
@@ -31,6 +94,7 @@ impl Setup {
         Self {
             rev: 0,
             page: "ready".into(),
+            progress: None,
             names: Vec::new(),
             login: false,
             busy: false,
@@ -102,6 +166,17 @@ pub(crate) fn receive(s: &mut State, tx: &mut Tx, message: &Value) {
     }
     view.rev = rev;
     view.page = page.into();
+    view.progress = match (message["step"].as_u64(), message["steps"].as_u64()) {
+        (Some(step), Some(steps))
+            if matches!(page, "providers" | "model" | "updates")
+                && steps > 1
+                && steps <= u8::MAX as u64
+                && (1..=steps).contains(&step) =>
+        {
+            Some((step as u8, steps as u8))
+        }
+        _ => None,
+    };
     view.names = message["names"]
         .as_array()
         .into_iter()
@@ -326,6 +401,25 @@ impl Setup {
             .child(glyph("search", 15., p.secondary))
             .child(field);
         let mut body = col().w_full().gap(8.);
+        // 只反映本页 TSP 步骤和分隔线，不从页面名称推断进度。
+        if let Some((current, total)) = self.progress {
+            let mut line = row().key("setup-progress").w_full().gap(4.);
+            for i in 0..total {
+                let tone = match (i + 1).cmp(&current) {
+                    std::cmp::Ordering::Less => p.active,
+                    std::cmp::Ordering::Equal => accent(s),
+                    std::cmp::Ordering::Greater => p.rule.alpha(0.48),
+                };
+                line = line.child(
+                    el().key(format!("setup-step-{i}"))
+                        .grow(1.)
+                        .h(3.)
+                        .radius(1.5)
+                        .fill(tone),
+                );
+            }
+            body = body.child(line);
+        }
         let show_list = matches!(self.page.as_str(), "providers" | "login");
         if self.page == "ready" || show_list {
             body = body.child(search);
