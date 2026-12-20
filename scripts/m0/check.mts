@@ -35,7 +35,7 @@ const options: import("typescript").CompilerOptions = {
 	},
 };
 
-// 发布包未包含上游 types/assets，按 19.8.4 的声明为计划提示词提供字符串类型。
+// 发布包未包含上游 types/assets，按 19.8.6 的声明为计划提示词提供字符串类型。
 const assets = join(packages, "m0-assets.d.ts");
 const host = ts.createCompilerHost(options);
 const load = host.getSourceFile;

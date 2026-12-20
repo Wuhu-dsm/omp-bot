@@ -73,3 +73,17 @@
 | TSP | 52 类节点、12 类操作、26 个事件名 | wire 定义相同 | [发送端](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/tui/src/native/backend.ts) 调整常规批次大小与慢输出处理，另验大历史、单次超大操作、重同步和焦点 |
 
 命令取内置注册表的主名、别名、子命令和实际处理器，设置分别读取 `orderedSettings` 与 `createSettingsHost().entries`。协议与键位按源码声明对照。以上只有所列场景进行了进程复测，不能推断所有入口都已完成桌面验收。宿主验证见 [M0](m0.md)，后续交付按[各期验收表](native-selection/acceptance.md)逐项核对。
+
+## 19.8.6 升级回归
+
+主仓库从 `691385a` 合入 `56c38ef` 的分支配置。上游 [v19.8.6](https://github.com/can1357/oh-my-pi/tree/d2bc257862d32a378efb5d776714949235aa3153) 与原适配 `be6ab7f` 的试合并树和 [Fork 成品](https://github.com/Wuhu-dsm/oh-my-pi/commit/2447d2b9ab069b336d4340afaf38923eb05acc7a) 一致。启动、POSIX、Windows 直传对照分别锁定 `3629f8e`、`953ebbf`、`a246689`，均由成品提交可达。适配仍为 10 个文件，增加 315 行、删除 25 行。桌面生产源码只更换插件路径一行，没有新增状态或兼容分支。
+
+本机证据在 `D:/Codex/outputs/omp-1986/`。使用隔离配置与回环模型，未请求外部模型。能力归属见[本版变化](capabilities.md#1984-至-1986-的变化)。
+
+| 范围 | 同路径复验和实测 | 证据 |
+| --- | --- | --- |
+| 注册表 | `py -3 -X utf8 scripts/check_coverage.py --upstream` 先拦下三个缺项。更新后逐名一致，717 个设置、544 行面板，未删除路径 | `before.log`、`upstream.log`、`catalog.json` |
+| 上游变化 | 将标签内的 openai-completions-cache-affinity、provider-image-budget、prompt-cache-fanout、conversation-flow 和 request-line 测试及其辅助文件放到隔离的同版适配包，执行 `bun --no-install test --isolate ./pi-ai/test ./pi-coding-agent/test`，107 项通过 | `targeted.log` |
+| 宿主 | 按[验收矩阵](native-selection/testing.md#检查命令与证据)执行 WSL 控制组与八组用例，原版旧按钮误中、录制为空，保护版旧点击无写入且投影可回放。Windows 直传三轮复现误投，保护组三轮分别通过跨根、审批和丢回执检查。六个和十个文件严格类型检查通过 | `wsl.log`、`windows.log` |
+| 桌面 | 按[M1 复验](m1.md#复验)构建两包，基础交互、首启、更新偏好、失联恢复和脱敏通过。旧包发一条，新包恢复同根再发一条，共两次请求、四条消息。宿主和插件各自缺失或损坏均只读，未启动宿主 | `basic.log`、`startup.log`、`recovery.log`、`migration.py`、`migration.log`、`negative.log` |
+| 原生包 | `scripts/prove_m1_perf.py` 对发布包执行 `--quick --case chat`，核对十份打包源码和二进制，隔离桌面完成收发并退出。未进行前台性能计分，不改变 M1 放行状态 | `private/manifest.json`、`private/0-chat/chat.png`、`private.log` |

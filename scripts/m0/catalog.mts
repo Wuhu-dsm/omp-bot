@@ -7,7 +7,7 @@ if (!root) throw Error("请指定隔离安装目录 M0_ROOT");
 const packages = join(root, "node_modules", "@oh-my-pi");
 const agent = join(packages, "pi-coding-agent");
 const version = (await Bun.file(join(agent, "package.json")).json()).version;
-if (version !== "19.8.4") throw Error("清单需使用 OMP 19.8.4");
+if (version !== "19.8.6") throw Error("清单需使用 OMP 19.8.6");
 
 /** 从指定安装路径加载，避免误用工作区中其他分支留下的依赖。 */
 function load(name: string) {

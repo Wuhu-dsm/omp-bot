@@ -2,7 +2,7 @@
 
 [总方案](README.md) · [RPC 对照](rpc.md) · [桌面交互](interaction.md)
 
-以 [19.8.4 设置宿主](https://github.com/can1357/oh-my-pi/blob/8894f6f8e14a056e48b35d0c8d3dd7067f8b2cb2/packages/coding-agent/src/config/settings-ui.ts)的实际返回为准。在隔离配置下读取 `orderedSettings()` 与 `createSettingsHost().entries` 的元数据。前者 714 个设置，后者 541 个不同路径，分布在 10 个页签。其中 66 项有可见性条件，4 项标识为凭据。数量包括受条件限制的行，不能用一张截图枚举。末尾另列 173 个无通用设置行的路径，涵盖其他面板和配置文件使用的项。扩展安装后的插件页按运行时注册处理。
+以 [19.8.6 设置宿主](https://github.com/can1357/oh-my-pi/blob/d2bc257862d32a378efb5d776717949235aa3153/packages/coding-agent/src/config/settings-ui.ts)的实际返回为准。在隔离配置下读取 `orderedSettings()` 与 `createSettingsHost().entries` 的元数据。前者 717 个设置，后者 544 个不同路径，分布在 10 个页签。其中 66 项有可见性条件，4 项标识为凭据。数量包括受条件限制的行，不能用一张截图枚举。末尾另列 173 个无通用设置行的路径，涵盖其他面板和配置文件使用的项。扩展安装后的插件页按运行时注册处理。
 
 ## 交互如何复用
 
@@ -33,7 +33,7 @@
 下面每行是一个原生设置路径，列内“直”仅说明局部命令可以直接使用。“改”均指完整的设置发现、写入、重置与回读还需 OMP 提供接口。对于显示项，桌面实现效果并保留 TUI 偏好可往返。对于会影响模型、工具、执行和存储的项，生效由 OMP 决定。列为“协议默认”的项应按 `main.ts:applyProtocolDefaults` 复核，配置来源有明确值时仍要尊重。不要为了追求对齐全局改写用户配置。
 
 
-### 外观（63 项）
+### 外观（64 项）
 
 | 设置路径 | 类型 | 原生条件 | 迁移判定 |
 |---|---|---|---|
@@ -93,6 +93,7 @@
 | `display.usage.items` | array | usageLinesShown | 改设置读写，桌端呈现 |
 | `display.stepSummaries` | boolean | requestUsageShown | 改设置读写，桌端呈现 |
 | `display.cacheMissMarker` | boolean | — | 改设置读写，桌端呈现 |
+| `display.requestStatusDelaySeconds` | number | — | 无进展时显示请求说明的延迟，默认 60 秒 |
 | `display.shellVisualization` | boolean | — | 改设置读写，桌端呈现 |
 | `display.advisorCollapsedLines` | number | — | 改设置读写，桌端呈现 |
 | `display.collapseCompacted` | boolean | — | 改设置读写，桌端呈现 |
@@ -501,7 +502,7 @@
 | `spotlight.model` | string | spotlightEnabled | 改设置读写，原生生效 |
 | `dev.perfSampling` | boolean | — | 改设置读写，原生生效 |
 
-### 任务（48 项）
+### 任务（49 项）
 
 | 设置路径 | 类型 | 原生条件 | 迁移判定 |
 |---|---|---|---|
@@ -539,6 +540,7 @@
 | `task.softRequestBudget` | number | — | 改设置读写，原生生效 |
 | `task.softRequestBudgetNotice` | boolean | — | 改设置读写，原生生效 |
 | `task.maxEffort` | enum | — | 改设置读写，原生生效 |
+| `task.promptCacheFanout` | boolean | — | 同时启动的子代理共享提示缓存，默认关闭 |
 | `task.prewalk` | boolean | — | 改设置读写，原生生效 |
 | `plan.enabled` | boolean | — | 改设置读写，原生生效 |
 | `plan.defaultOnStartup` | boolean | planModeEnabled | 改设置读写，原生生效 |
@@ -554,7 +556,7 @@
 | `commands.enableClaudeProject` | boolean | — | 改设置读写，原生生效 |
 | `commands.enableOpencodeProject` | boolean | — | 改设置读写，原生生效 |
 
-### 供应商（65 项）
+### 供应商（66 项）
 
 | 设置路径 | 类型 | 原生条件 | 迁移判定 |
 |---|---|---|---|
@@ -594,6 +596,7 @@
 | `live.endpoint` | string | — | 改设置读写，原生生效，桌端配合 |
 | `live.apiKey` | string | — | 改设置读写，原生保管，桌端只写 |
 | `live.sleepPrevention` | enum | — | 改设置读写，原生生效，桌端配合 |
+| `live.idleStopMinutes` | number | — | 实时语音空闲挂断，默认 10 分钟，0 禁用 |
 | `tts.localVoice` | enum | — | 改设置读写，原生生效，桌端配合 |
 | `tts.localSpeed` | number | — | 改设置读写，原生生效，桌端配合 |
 | `speech.enabled` | boolean | — | 改设置读写，原生生效，桌端配合 |
@@ -656,4 +659,4 @@
 
 ## 升级核对
 
-38 项声明 RPC 协议默认，其中 26 项有通用设置行。按版本比较 714 个路径的新增、删除、条件、默认、层级和凭据标志。以注册表为准，不从说明文档推断默认值。逐页验证空配置、持久化重启、无权限以及隐藏后重新出现。插件、环境设备、模型和供应商返回的动态选项另按当次运行核对。以上是元数据盘点，并未对 541 行逐个执行写入。
+38 项声明 RPC 协议默认，其中 26 项有通用设置行。按版本比较 717 个路径的新增、删除、条件、默认、层级和凭据标志。以注册表为准，不从说明文档推断默认值。逐页验证空配置、持久化重启、无权限以及隐藏后重新出现。插件、环境设备、模型和供应商返回的动态选项另按当次运行核对。以上是元数据盘点，并未对 544 行逐个执行写入。

@@ -164,7 +164,7 @@ class Performance(unittest.TestCase):
             root = Path(temp)
             files = {}
             for name in ('omp-bot.exe', 'omp/omp.exe', 'rune-bin/rune-window.exe',
-                         'omp/19.8.4/pi_natives.win32-x64.node', 'omp/package-lock.json'):
+                         'omp/19.8.6/pi_natives.win32-x64.node', 'omp/package-lock.json'):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'test')
@@ -176,7 +176,7 @@ class Performance(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_bytes(b'object1')
             self.assertEqual(package_manifest(root)['omp_sources'], {records[0][0]: 'object1'})
-            for binary in ('omp/omp.exe', 'omp/19.8.4/pi_natives.win32-x64.node'):
+            for binary in ('omp/omp.exe', 'omp/19.8.6/pi_natives.win32-x64.node'):
                 with self.subTest(binary=binary):
                     filtered = {k: v for k, v in files.items() if k != binary}
                     write(root/'desktop.json', dict(manifest, files=filtered))

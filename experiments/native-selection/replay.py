@@ -114,7 +114,7 @@ def _play(folder, name, rows):
         last = row['us']
         verb, data = row['verb'], row['payload']
         if verb == 'q' and data['q'] == 'hello':
-            assert data['ver'] == '19.8.4'
+            assert data['ver'] == '19.8.6'
         player.consume(verb, data)
         if verb != 'f':
             continue
@@ -203,7 +203,7 @@ def verify(exe, output):
     write_trace(folder / 'W3.jsonl', heavy(folder))
     result = _pass(folder)
     assert [p['nodes'] for p in result['live']['checkpoints']] == recorded.pop('snapshots')
-    manifest = dict(version=1, omp='19.8.4', clock='us', files=_files(folder), capture=recorded,
+    manifest = dict(version=1, omp='19.8.6', clock='us', files=_files(folder), capture=recorded,
                     traces=result, negative=_missing(folder))
     (folder / 'manifest.json').write_bytes(encode(manifest) + b'\n')
     verify_saved(folder)

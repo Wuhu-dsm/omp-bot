@@ -7,10 +7,10 @@ import subprocess
 PROJECT = Path(__file__).resolve().parents[2]
 MODULE = 'vendor/oh-my-pi'
 FORK = PROJECT / MODULE
-UPSTREAM = '8894f6f8e14a056e48b35d0c8d3dd7067f8b2cb2'  # v19.8.4
-BOOTSTRAP = 'eda60fc1478796d8ae50e759009a366aac9f98b9'  # 仅注入宿主，复现原版反例
-POSIX = 'a2a6264a5245e768abd4baa8db7f43f3523befde'  # M0 继承套接字
-DIRECT = '8c2e6ed4cf079f7774fd13d549c3c16ee4bbce82'  # Windows 未保护直传
+UPSTREAM = 'd2bc257862d32a378efb5d776714949235aa3153'  # v19.8.6
+BOOTSTRAP = '3629f8eebff693967804967b3b808ade957512b7'  # 仅注入宿主，复现原版反例
+POSIX = '953ebbfd11048c113e6ae817894c0875e3d270b3'  # M0 继承套接字
+DIRECT = 'a2466890e7f18aa6d625daab5fd7d3f046d75477'  # Windows 未保护直传
 
 
 def git(*args):

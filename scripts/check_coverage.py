@@ -17,7 +17,7 @@ LABELS = dict(commands='命令', aliases='别名', subcommands='子命令', keys
               tools='内置工具', hidden='隐藏工具', special='特殊工具', extension='扩展接口',
               nodes='节点', ops='操作', events='事件', rpc='RPC')
 COUNTS = dict(commands=95, aliases=11, subcommands=164, keys=102, status=29, tools=30, hidden=4,
-              special=4, extension=35, nodes=52, ops=12, events=26, rpc=78, views=207, settings=714, panels=541)
+              special=4, extension=35, nodes=52, ops=12, events=26, rpc=78, views=207, settings=717, panels=544)
 TABS = ('appearance', 'model', 'interaction', 'context', 'memory', 'files', 'shell', 'tools', 'tasks', 'providers')
 SLICES = (2, 4, 7, 5, 6, 5, 5, 5, 7, 3)
 STAGES = [f'M{i}' for i in range(1, len(SLICES))]
@@ -249,7 +249,7 @@ def release(stage, slices, required, record):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--upstream', action='store_true', help='用隔离的 19.8.4 发行包和子模块逐名对账')
+    group.add_argument('--upstream', action='store_true', help='用隔离的 19.8.6 发行包和子模块逐名对账')
     group.add_argument('--list', choices=STAGES, help='输出该阶段累计验收记录模板')
     group.add_argument('--round', nargs='+', default=(), metavar='切片', help='逐个核对本轮切片的清理、复验和界面对照记录')
     group.add_argument('--release', choices=STAGES, help='检查该阶段的切片和逐项证据记录')

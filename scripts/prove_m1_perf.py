@@ -98,7 +98,7 @@ def package_manifest(package):
     if manifest['headless'] or manifest['omp_fork'] != locked:
         raise ValueError('需要父仓库锁定的原生发布包')
     required = {'omp-bot.exe', 'omp/omp.exe', 'rune-bin/rune-window.exe',
-                'omp/19.8.4/pi_natives.win32-x64.node', 'omp/package-lock.json'}
+                'omp/19.8.6/pi_natives.win32-x64.node', 'omp/package-lock.json'}
     if not required.issubset(manifest['files']):
         raise ValueError('发布包清单不完整')
     for name, expected in manifest['files'].items():

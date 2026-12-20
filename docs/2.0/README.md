@@ -48,10 +48,10 @@
 
 ### 只增加一个桌面启动入口
 
-1. 在 Fork 内复用 [main.ts 的交互启动和原输入循环](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/main.ts#L713-L941)。保留交互式设置、恢复、权限、扩展和后台生命周期。不要把 stdin 非 TTY 自动判为打印模式，也不要全局篡改 TTY 标志。
-2. 产品采用 [AppFrame 的可注入驱动](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/interactive/frame.tsx#L128-L138)，由桌面主进程与 OMP 之间的私有双向流承担 TSP、按键、粘贴和尺寸。另用独立的本地请求通道承载小范围 RPC。不得在 TSP 字节流中混入 JSONL。无需用户启动终端或对外监听服务。
-3. 实测使用的 PTY 是原版进程对照工具。产品驱动的参考是[原生界面测试助手](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/test/helpers/native-shell.ts)和 [内存终端回放](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/cli/render-cli.ts#L111-L115)。前者有模拟对端，后者专用于回放，均不能证明整个生产启动链已跑通。首次登录、启动选择器、设备探测和借出 TTY 的路径必须单独验证。
-4. **禁止同时运行 `runRpcMode`。** [它会接手标准流、建立独立计划控制器、安装工具 UI 并初始化扩展](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/rpc/rpc-mode.ts#L1728-L2150)。复用其中已有查询、类型、事件转换和原业务函数。现有 78 个命令不是新宿主自动拥有的能力，也不需要逐个搬过去。
+1. 在 Fork 内复用 [main.ts 的交互启动和原输入循环](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/main.ts#L713-L941)。保留交互式设置、恢复、权限、扩展和后台生命周期。不要把 stdin 非 TTY 自动判为打印模式，也不要全局篡改 TTY 标志。
+2. 产品采用 [AppFrame 的可注入驱动](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/modes/interactive/frame.tsx#L128-L138)，由桌面主进程与 OMP 之间的私有双向流承担 TSP、按键、粘贴和尺寸。另用独立的本地请求通道承载小范围 RPC。不得在 TSP 字节流中混入 JSONL。无需用户启动终端或对外监听服务。
+3. 实测使用的 PTY 是原版进程对照工具。产品驱动的参考是[原生界面测试助手](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/test/helpers/native-shell.ts)和 [内存终端回放](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/cli/render-cli.ts#L111-L115)。前者有模拟对端，后者专用于回放，均不能证明整个生产启动链已跑通。首次登录、启动选择器、设备探测和借出 TTY 的路径必须单独验证。
+4. **禁止同时运行 `runRpcMode`。** [它会接手标准流、建立独立计划控制器、安装工具 UI 并初始化扩展](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/modes/rpc/rpc-mode.ts#L1728-L2150)。复用其中已有查询、类型、事件转换和原业务函数。现有 78 个命令不是新宿主自动拥有的能力，也不需要逐个搬过去。
 
 ## 三、按用户操作划分接口
 
@@ -62,13 +62,13 @@
 | 在聊天框输入、图文、补全、粘贴、内联命令、插话、排队 | TSP 编辑器、原始按键与粘贴 | 原生 Composer 和 InputController。输入法合成期留桌面，提交后的草稿、附件引用与队列归 OMP。不能只传纯文本丢掉富文本和焦点语义 |
 | 当前对话、工具结果、思考、等待、活动提示 | TSP 主文档及实时节点 | 桌面自主排列消息和工具卡片。当前时间线只消费一份内容，不能再接 RPC 消息流拼第二份聊天记录 |
 | 点击固定的“进入计划”或“退出计划” | 同宿主 RPC，传目标状态 | 调用原 `sessionModes` 入口，读取真实结果和拒绝原因。不能用 toggle 猜状态。用户自己键入命令仍走原输入路径，按钮不再模拟打字 |
-| 计划正文、选区批注、编辑、保存、执行档位和审批 | 当前 TSP 文档与原生决定回调 | [PlanReview](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/ui/overlays/panels/plan-review.tsx#L272) 处理编辑与选择。侧栏可通过只读待审摘要定位会话，不再单独批准一次 |
-| 模型、设置、账号、额度、插件、工具开关 | 请求原宿主打开对应操作，后续走 TSP 的 `picker`、`prefs` 等 | 用原 [SelectorController](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/controllers/selector-controller.ts#L511-L565)。设置中心可独立布局，写入与实际生效由原回调处理，包括待办后端同步 |
+| 计划正文、选区批注、编辑、保存、执行档位和审批 | 当前 TSP 文档与原生决定回调 | [PlanReview](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/ui/overlays/panels/plan-review.tsx#L272) 处理编辑与选择。侧栏可通过只读待审摘要定位会话，不再单独批准一次 |
+| 模型、设置、账号、额度、插件、工具开关 | 请求原宿主打开对应操作，后续走 TSP 的 `picker`、`prefs` 等 | 用原 [SelectorController](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/modes/controllers/selector-controller.ts#L511-L565)。设置中心可独立布局，写入与实际生效由原回调处理，包括待办后端同步 |
 | 问答、授权、表单、配置写入、工具审批 | 当前宿主原生交互，绑定请求后答复 | 复用选项、倒计时、取消和原审批规则。后台仅显示待处理，点击先定位到有权处理的会话和视图 |
-| 项目与历史侧栏 | 只读 RPC | 复用 [SessionManager.listForPicker / listAllForPicker](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/session/session-manager.ts#L6116-L6139) 的首批与完整结果。限制到已授权目录。进程未启动时使用同包只读查询，不打开会话写租约 |
+| 项目与历史侧栏 | 只读 RPC | 复用 [SessionManager.listForPicker / listAllForPicker](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/session/session-manager.ts#L6116-L6139) 的首批与完整结果。限制到已授权目录。进程未启动时使用同包只读查询，不打开会话写租约 |
 | 项目固定、分栏、窗口、最近标签页 | 桌面本地 | 仅保存用户的工作台偏好。OMP 的会话固定、分支和历史修改仍由原生入口负责 |
 | 回退、重新作答、会话树、分叉、跨目录迁移 | 触发原宿主选择流程，后续 TSP | 原选择器决定忙态、撤销范围、文件和分支操作，保留取消与恢复。不要从桌面改日志父链 |
-| 常驻代理列表、作业进度、聚焦与定向发送 | 同宿主 RPC，按根会话和代理 ID 寻址 | [Agent Hub](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/agent-hub-runtime.ts#L85-L128) 过滤归属并加载已有记录。复用 `focusAgentSession` 与 `sendToAgent`。只看进程全局注册表会带出早先会话的代理 |
+| 常驻代理列表、作业进度、聚焦与定向发送 | 同宿主 RPC，按根会话和代理 ID 寻址 | [Agent Hub](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/modes/agent-hub-runtime.ts#L85-L128) 过滤归属并加载已有记录。复用 `focusAgentSession` 与 `sendToAgent`。只看进程全局注册表会带出早先会话的代理 |
 | 代理定义编辑、工作线程详情、交互式任务与作业 | TSP 原控件与动作 | 保持定义、运行实例和当前焦点彼此独立。后台手动管理功能按原资格开放 |
 | Goal、Vibe、Precise、Loop、旁问、清理、技能、MCP 和动态命令 | 保留原生输入与选择器流程 | 复用所有启用条件、提示、恢复和最终副作用。遇到真实独立按钮才公开原生具名动作 |
 | Git、诊断、实验、统计及独立全屏应用 | 原生页面的 TSP 或该应用自己的真实入口 | 可把原页面安置在桌面工作区。独立 CLI 的进程不应重复打开当前会话。具体限制见[附属应用](apps.md) |
@@ -79,7 +79,7 @@
 
 桌面写自己的组件库，选择布局、密度、窗口、键盘导航和语言。`prefs` 可画成设置中心，`doc` 可画为右侧审阅文档，`picker` 可画成搜索面板。桌面把动作回传到原控件，选项值、启用条件、字段可见性和提交副作用由 OMP 决定。**视觉位置可以改变，原生交互的有效期不能凭布局改变。**
 
-TSP 的 52 个节点是协议词汇，不能直接等同于 52 个独立业务页面。接收端要完整处理结构、顺序、焦点、资源和异常。只给当前需要的复合控件写专门的中文呈现，普通结构和内容共用基础控件。不能只读取浮层。提问可位于[主区尾部](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/ui/shell/dock.ts#L101)，工具审批可位于[输入框上方](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/interactive/frame.tsx#L683-L689)，回退等会另开 [screen 表面](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/tui/src/native/screens.ts#L1-L20)。
+TSP 的 52 个节点是协议词汇，不能直接等同于 52 个独立业务页面。接收端要完整处理结构、顺序、焦点、资源和异常。只给当前需要的复合控件写专门的中文呈现，普通结构和内容共用基础控件。不能只读取浮层。提问可位于[主区尾部](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/ui/shell/dock.ts#L101)，工具审批可位于[输入框上方](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/modes/interactive/frame.tsx#L683-L689)，回退等会另开 [screen 表面](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/tui/src/native/screens.ts#L1-L20)。
 
 中文显示优先用现有动作、枚举、字段路径及稳定角色。缺标识时在原产出处补标识和参数，禁止用英文句子、组件顺序或节点路径识别业务。内置界面中文化是实际维护成本，模型正文、用户内容及第三方自定义字符串需分别处理。
 
@@ -88,7 +88,7 @@ TSP 的 52 个节点是协议词汇，不能直接等同于 52 个独立业务�
 以「主对话正在生成，我查看代理并发送消息，再处理主会话审批，回到原草稿」为验收场景。
 
 1. 用户在主对话编辑，OMP 已接收的文本由原 Composer 保留。桌面保存此窗口的光标、滚动位置及尚未提交的输入法文字。代理输入框拥有单独的临时草稿。
-2. 侧栏订阅根会话范围内的代理摘要。只查看详情不修改 OMP 焦点。定向发送附带目标身份，调用原 [sendToAgent](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/modes/interactive-mode.ts#L1617)。让 OMP 决定接收、排队或拒绝。只有用户明确进入代理会话才请求切换。后台展示不等于后台可操作。
+2. 侧栏订阅根会话范围内的代理摘要。只查看详情不修改 OMP 焦点。定向发送附带目标身份，调用原 [sendToAgent](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/modes/interactive-mode.ts#L1620)。让 OMP 决定接收、排队或拒绝。只有用户明确进入代理会话才请求切换。后台展示不等于后台可操作。
 3. 主会话出现审批，侧栏只提示来源。点击定位后，从原会话当前有效的控件取选项。若原生全屏应用暂停了底层输入，先返回源视图。原生拒绝、超时和忙态要如实显示，不绕过限制。特别不能将用户的普通插话当作对审批的答复。
 4. 用户答复一次，由原请求结算。用户回来时，桌面用 OMP 现有编辑内容和窗口留存的交互位置恢复编辑。验证主会话没多发消息、代理没串会话、审批没有重复提交或隐式同意、草稿未丢。
 5. 若业务要求两个面板能同时做原生互斥的修改，需要先评估 OMP 能否支持。独立排版不自动赋予并发写权限。
@@ -96,7 +96,7 @@ TSP 的 52 个节点是协议词汇，不能直接等同于 52 个独立业务�
 ### 两条通道之间的规则
 
 - **身份和顺序**。请求携带宿主实例、根会话、目标、请求标识，必要时带原对象版本。宿主在动作执行处核验。RPC 的接收回执不代表对应 TSP 画面已经到达。只在确实需要关联结果的调用点带上关联标识，不能依赖两条流的到达先后。
-- **审批与过期**。原[审批系统](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/coding-agent/src/tools/approval.ts#L965-L980)有请求身份，但本地呈现入口只透传工具调用、父调用与取消信号等信息。Fork 应将原审批身份或绑定本次挂载的一次性标识透传到交互事件，源端校验后才调用原处理器。过期、重复、跨会话输入即使节点路径相同也不能生效。不能借扩展答复受限确认。计划审阅同理，复用原审阅身份与结束条件。
+- **审批与过期**。原[审批系统](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/coding-agent/src/tools/approval.ts#L965-L980)有请求身份，但本地呈现入口只透传工具调用、父调用与取消信号等信息。Fork 应将原审批身份或绑定本次挂载的一次性标识透传到交互事件，源端校验后才调用原处理器。过期、重复、跨会话输入即使节点路径相同也不能生效。不能借扩展答复受限确认。计划审阅同理，复用原审阅身份与结束条件。
 - **重连**。窗口刷新时先失效旧输入、重新绑定、重取已挂载表面和侧栏快照。进程退出后依原生恢复能力重开，禁止自动重发写入操作或根据上次画面恢复审批。结果未知时先查业务事实。不要给用户展示虚假的成功。
 - **扩展复用**。已有扩展上下文能提供的查询和模式操作直接复用其实现。独立扩展不能保证在禁用扩展、受保护审批、首启向导期间存在，不让桌面依赖额外的常驻扩展。
 
@@ -106,7 +106,7 @@ TSP 的 52 个节点是协议词汇，不能直接等同于 52 个独立业务�
 
 | 暂不能保证的能力 | 处理和放行标准 |
 |---|---|
-| 原录制、直播和回放 | [Host.onFrame](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/tui/src/host.ts#L181-L188) 依赖终端呈现帧。单独接收 TSP 不会得到相同帧。验证能否让同一画面树额外输出只读终端帧，检查原脱敏、尺寸、时序与回放。不得另开一套交互宿主或拿窗口录屏充数 |
+| 原录制、直播和回放 | [Host.onFrame](https://github.com/can1357/oh-my-pi/blob/v19.8.6/packages/tui/src/host.ts#L181-L188) 依赖终端呈现帧。单独接收 TSP 不会得到相同帧。验证能否让同一画面树额外输出只读终端帧，检查原脱敏、尺寸、时序与回放。不得另开一套交互宿主或拿窗口录屏充数 |
 | 第三方自定义行、画布及原始按键 | 行回退可能丢指针、特殊键或图形。先验原生结构化路径。缺少语义时需原控件补能力或受限兼容区。任意终端插件都能转为中文原生控件的承诺无法成立 |
 | 首次登录、外部编辑器、语音与交互式命令 | 验证首启阶段已有驱动、系统权限、临时文件与退出返还焦点。真正需要终端的工具可在任务内部使用 PTY。不得把整个工作台交给终端 |
 | 自定义时间线、长列表与未挂载详情 | 核对可见窗口之外的搜索、加载和历史跳转。缺少对象身份或语义内容时从 OMP 原数据源补字段或只读查询，禁止桌面从文本反推业务对象 |
@@ -177,7 +177,7 @@ flowchart TB
 
 ### 版本与维护
 
-当前宿主锁定 **19.8.4**。保留 19.8.2 的原始能力清单做无损对照。19.8.4 移除了 `/wrapped`，须核定旧版年度回顾是否仍在对标范围。在确认前按缺口保留，不因上游删除自动销项。本次没有升级产品依赖。
+当前宿主锁定 **19.8.6**，见[升级回归](evidence.md#1986-升级回归)。原版、POSIX、Windows 直传和保护版使用同一上游标签与发行包，沿用原生注册表和会话记录。新增设置由 OMP 持有，桌面不另存副本。保留 19.8.2 的原始能力清单做无损对照。19.8.4 移除了 `/wrapped`，须核定旧版年度回顾是否仍在对标范围。在确认前按缺口保留，不因上游删除自动销项。
 
 1. **源码归属**。Fork 的 [main](https://github.com/Wuhu-dsm/oh-my-pi/tree/main) 只从[上游 main](https://github.com/can1357/oh-my-pi/tree/main) 快进同步。桌面适配统一推送到 [omp-bot](https://github.com/Wuhu-dsm/oh-my-pi/tree/omp-bot)。同步上游不会升级桌面依赖。主仓库通过 `vendor/oh-my-pi` 固定构建提交，业务状态仍由原交互宿主拥有。
 
@@ -188,7 +188,7 @@ flowchart TB
 
 ## 按问题查阅
 
-下表保留 **19.8.2 原始盘点**，设置和界面路径已更新到 19.8.4。当前版本按[能力清单](capabilities.md)核对。各分册中“改 RPC”“桌面实现”等标记用于理解纯 RPC 路线的成本，不是本方案的开发任务。先按第三节找原生回调，再决定是否存在独立操作缺口。新版差异见[补充复测](evidence.md)。
+下表保留 **19.8.2 原始盘点**，设置和界面路径已更新到 19.8.6。当前版本按[能力清单](capabilities.md)核对。各分册中“改 RPC”“桌面实现”等标记用于理解纯 RPC 路线的成本，不是本方案的开发任务。先按第三节找原生回调，再决定是否存在独立操作缺口。新版差异见[补充复测](evidence.md)。
 
 | 要回答的问题 | 逐项清单 |
 |---|---|
@@ -196,7 +196,7 @@ flowchart TB
 | 输入每条斜杠命令会怎样 | [96 个主名、11 个别名、164 个子命令声明、动态及隐藏入口](commands.md) |
 | 模式、审批和恢复到底由谁触发 | [宿主差异、完整流程与运行中回调](workflows.md) |
 | 工具、代理、作业、扩展能复用到哪一步 | [工具、内部地址、扩展 UI 和钩子](tools.md) |
-| 设置、模型、供应商和账号能否完整操作 | [10 个页签 541 行和其余 173 个设置路径](settings.md) |
+| 设置、模型、供应商和账号能否完整操作 | [10 个页签 544 行和其余 173 个设置路径](settings.md) |
 | 不走命令的操作在哪里 | [102 个键位动作、局部按键、鼠标、输入法、状态栏及焦点](interaction.md) |
 | 聊天以外的终端体验如何处理 | [独立应用、启动向导、协作、直播录制、调试和基准](apps.md) |
 | 如何避免漏掉没有注册名的界面 | [207 个界面源文件和 TSP 的 52 种节点、26 种事件名](views.md) |

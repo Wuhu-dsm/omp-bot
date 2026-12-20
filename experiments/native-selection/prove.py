@@ -55,7 +55,7 @@ def manifest(output, exe, args):
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     record = dict(os=platform.platform(), cpu=platform.processor(), python=platform.python_version(),
                   commit=version('git', 'rev-parse', 'HEAD'), rust=version('rustc', '-V'),
-                  npm=version('npm.cmd', '-v'), bun=version('bun', '-v'), omp='19.8.4',
+                  npm=version('npm.cmd', '-v'), bun=version('bun', '-v'), omp='19.8.6',
                   control=args.switch_control, tasks=vars(args), sha256=hashes,
                   omp_fork=revision(), direct_control=DIRECT,
                   host_sha256=hashlib.sha256(exe.read_bytes()).hexdigest())
@@ -72,7 +72,7 @@ def install(root, output, *, control=False):
         shutil.copyfile(M0 / name, root / name)
     command(output, ['npm.cmd', 'ci', '--prefer-offline', '--ignore-scripts', '--no-fund', '--no-audit'], root)
     packages = root / 'node_modules/@oh-my-pi'
-    assert json.loads((packages / 'pi-coding-agent/package.json').read_bytes())['version'] == '19.8.4'
+    assert json.loads((packages / 'pi-coding-agent/package.json').read_bytes())['version'] == '19.8.6'
     materialize(root, UPSTREAM, DIRECT if control else revision())
     os.environ.update(M0_ROOT=str(root), M0_TYPES_ROOT=str(root))
     check_types(root, output, protected=not control)

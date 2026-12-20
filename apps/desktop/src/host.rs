@@ -227,7 +227,7 @@ fn digest(path: &Path) -> io::Result<String> {
 fn verify_bundle(bundle: &Path) -> io::Result<()> {
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(bundle.join("desktop.json"))?)?;
-    for name in ["omp/omp.exe", "omp/19.8.4/pi_natives.win32-x64.node"] {
+    for name in ["omp/omp.exe", "omp/19.8.6/pi_natives.win32-x64.node"] {
         if manifest["files"][name] != digest(&bundle.join(name))? {
             return Err(io::ErrorKind::InvalidData.into());
         }

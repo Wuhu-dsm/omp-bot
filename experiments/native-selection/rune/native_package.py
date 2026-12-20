@@ -133,7 +133,7 @@ def prepare(source, folder):
     compile_inputs = [M0 / 'omp_source.py', ROOT / 'apps/desktop/src/rpc.rs',
                       *sorted((HERE.parent / 'src').rglob('*.rs')), HERE.parent / 'Cargo.lock',
                       HERE.parent / 'Cargo.toml', M0 / 'check.mts']
-    info = dict(bun=version, omp='19.8.4', omp_fork=revision(), bun_sha256=digest(shutil.which('bun')),
+    info = dict(bun=version, omp='19.8.6', omp_fork=revision(), bun_sha256=digest(shutil.which('bun')),
                 host_sha256=digest(host), ui_sha256=digest(window),
                 host_inputs={f.relative_to(ROOT).as_posix(): digest(f) for f in compile_inputs},
                 files={f.relative_to(folder).as_posix(): digest(f) for f in files})

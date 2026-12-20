@@ -102,7 +102,7 @@ class RepoCheck(unittest.TestCase):
 
     def test_native_boundary(self):
         self.native()
-        self.write('scripts/m0/package.json', '{"dependencies":{"@oh-my-pi/pi-coding-agent":"19.8.4"}}')
+        self.write('scripts/m0/package.json', '{"dependencies":{"@oh-my-pi/pi-coding-agent":"19.8.6"}}')
         self.write('app/Cargo.toml', '[dependencies]\nrune="1"\nweb-sys="0.3"')
         self.write('.gitignore', 'node_modules/\n')
         self.write('node_modules/demo/package.json', '{"dependencies":{"electron":"*"}}')

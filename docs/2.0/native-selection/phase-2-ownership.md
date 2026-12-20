@@ -1,6 +1,6 @@
 # 输入归属
 
-同一根的多个窗口共享一个写入宿主。宿主在执行前核对输入授权。[保护实现](https://github.com/Wuhu-dsm/oh-my-pi/blob/0558c50cdcfafd16e069b37d81b06daabbe796dd/packages/tui/src/driver/ownership.ts)与[回归用例](../../../experiments/native-selection/ownership_test.py)共同维护此契约。
+同一根的多个窗口共享一个写入宿主。宿主在执行前核对输入授权。[保护实现](https://github.com/Wuhu-dsm/oh-my-pi/blob/2447d2b9ab069b336d4340afaf38923eb05acc7a/packages/tui/src/driver/ownership.ts)与[回归用例](../../../experiments/native-selection/ownership_test.py)共同维护此契约。
 
 **数据**。输入绑定包含宿主实例、根、获授权的窗口、绑定代次与目标。审批另取当前原生请求身份。代次只表示一次输入授权，避免 A 切到 B 再回 A 时旧输入复活。业务状态依旧由 OMP 决定。
 
