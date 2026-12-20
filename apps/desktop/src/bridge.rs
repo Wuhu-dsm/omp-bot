@@ -129,13 +129,20 @@ fn agent_entries(reply: &Value, root: &str) -> io::Result<Vec<Value>> {
         .collect()
 }
 
-fn stop(surface: &Surface) -> Option<&Value> {
-    surface.nodes.values().map(|n| &n.data).find(|n| {
-        matches!(
-            n["p"]["role"].as_str(),
-            Some("omp.composer.stop" | "omp.working.stop")
-        ) && n["p"]["actions"]["click"] == "interrupt"
-    })
+fn stop(surface: &Surface) -> Option<&crate::surface::Node> {
+    // 可见但暂不可按的停止控件仍说明正在生成。关窗优先使用另一个可用的原生目标。
+    surface
+        .nodes
+        .values()
+        .filter(|node| {
+            let props = &node.data["p"];
+            matches!(
+                props["role"].as_str(),
+                Some("omp.composer.stop" | "omp.working.stop")
+            ) && props["actions"]["click"] == "interrupt"
+                && surface.visible(node)
+        })
+        .max_by_key(|node| surface.interactive(node))
 }
 
 fn prompts(surface: &Surface) -> usize {
@@ -604,10 +611,11 @@ impl<'a> Bridge<'a> {
             self.connection.take();
             return Ok(());
         };
-        if self.sent.as_ref().is_some_and(|r| r.action == "interrupt") {
+        if !surface.interactive(stop) || self.sent.as_ref().is_some_and(|r| r.action == "interrupt")
+        {
             return Ok(());
         }
-        let event = json!({"ev":"action","sf":surface.id,"id":stop["id"],"act":"interrupt"});
+        let event = json!({"ev":"action","sf":surface.id,"id":stop.data["id"],"act":"interrupt"});
         let (grant, rejected) = self.inspect()?;
         let intent = json!({"window":"main","binding":grant,"event":event});
         if grant["root"].as_str() != self.root() || !self.wire.submit(&intent, &grant, input)? {

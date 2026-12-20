@@ -103,7 +103,11 @@ fn close(s: &mut State, tx: &mut Tx) {
 }
 
 fn open(s: &mut State, tx: &mut Tx, menu: Menu) {
-    if s.read_only || s.show_approval || s.draft.is_composing() {
+    if s.read_only
+        || s.show_approval
+        || s.draft.is_composing()
+        || (matches!(menu, Menu::Model | Menu::ModelList) && s.sample["model_blocked"] == true)
+    {
         return;
     }
     dismiss(s, tx);
@@ -345,7 +349,8 @@ pub(super) fn trigger(s: &State, menu: Menu) -> El {
     let selected = s.controls.menu.is_some_and(|m| m.key() == menu.key());
     let target = matches!(menu, Menu::Host | Menu::Projects);
     let model = menu == Menu::Model;
-    let enabled = !s.read_only && !(model && controls::stopping(s));
+    let enabled =
+        !s.read_only && !(model && (controls::stopping(s) || s.sample["model_blocked"] == true));
     let color = if selected || model {
         p.ink
     } else if target {

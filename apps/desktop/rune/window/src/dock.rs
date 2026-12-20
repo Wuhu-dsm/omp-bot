@@ -222,7 +222,7 @@ fn primary(s: &State, p: &Palette) -> El {
         .on_press(|s: &mut State, tx: &mut Tx| {
             let target_matches = tx.press_clicks() == 0
                 || s.controls.pointer_stop.as_deref() == controls::stop_target(s);
-            if tx.press_clicks() < 2 && target_matches && controls::active(s) {
+            if tx.press_clicks() < 2 && target_matches && controls::can_send(s) {
                 send(s);
                 tx.focus("editor", false);
             }

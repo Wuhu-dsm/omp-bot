@@ -13,6 +13,125 @@ use std::{
 };
 
 #[test]
+fn mounted_inputs_recheck_ancestors_siblings_and_request_identity() {
+    let mut s = State {
+        live: Session {
+            key: "main",
+            client: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut frame = json!({"op":"bind","sf":"s","s":1,"models":["a","b"],
+    "binding":{"window":"main","approval":"","root":"r","host":"h","epoch":"1"},
+    "nodes":[
+        {"id":"group","k":"col","parent":"s","p":{}},
+        {"id":"edit","k":"editor","parent":"group","p":{"sendable":true,"text":"/"}},
+        {"id":"model","k":"text","parent":"group","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
+        {"id":"picker","k":"picker","parent":"group","p":{"noun":"models","items":[{"id":"localtest/a","disabled":"不可选"},{"id":"localtest/b"}]}},
+        {"id":"popup","k":"overlay","parent":"group","p":{"role":"omp.autocomplete"}},
+        {"id":"col","k":"col","parent":"popup"},
+        {"id":"list","k":"list","parent":"col"},
+        {"id":"list/new","k":"item","parent":"list","p":{"busy":true}},
+        {"id":"list/q","k":"item","parent":"list"},
+        {"id":"request/once","k":"col","parent":"group","p":{"role":"omp.approval"}},
+        {"id":"no","k":"button","parent":"request/once","p":{"actions":{"click":"deny"}}},
+        {"id":"yes","k":"row","parent":"request/once","p":{"disabled":true,"actions":{"click":"approve"}}}
+    ]});
+    s.draft.replace_text("保留草稿");
+    for denied in [
+        json!({"hidden":true}),
+        json!({"readonly":true}),
+        json!({"busy":true}),
+        json!({"disabled":"暂不可用"}),
+    ] {
+        frame["nodes"][0]["p"] = denied;
+        super::bind(&mut s, &frame).unwrap();
+        assert!(s.live.editor.is_null() && s.ui.model_picker.is_none());
+        assert!(s.ui.completion.is_none() && s.ui.suggestions.is_empty());
+        assert!(s.sample["actions"]["status.model"].is_null() && !s.show_approval);
+        crate::controls::send(&mut s);
+        assert!(s.intent.is_none());
+    }
+    frame["nodes"][0]["p"] = json!({"busy":false});
+    super::bind(&mut s, &frame).unwrap();
+    assert_eq!(s.live.editor, "edit");
+    assert_eq!(s.sample["actions"]["status.model"], "model");
+    assert_eq!(s.ui.models, ["localtest/b"]);
+    assert_eq!(s.ui.suggestions.len(), 1);
+    assert_eq!(s.ui.suggestions[0].id, "list/q");
+    assert!(!s.show_approval);
+    frame["binding"]["approval"] = "once".into();
+    super::bind(&mut s, &frame).unwrap();
+    assert!(s.show_approval);
+    assert_eq!(
+        crate::controls::options(&s)
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>(),
+        ["deny"]
+    );
+    frame["nodes"][10]["p"]["busy"] = true.into();
+    super::bind(&mut s, &frame).unwrap();
+    assert!(s.read_only && !s.show_approval);
+    frame["nodes"][10]["p"]["busy"] = false.into();
+    frame["nodes"].as_array_mut().unwrap().push(json!({
+        "id":"wait","parent":"s","k":"card","p":{"role":"omp.hook.loader","busy":true}
+    }));
+    super::bind(&mut s, &frame).unwrap();
+    assert!(!s.show_approval && s.ui.model_picker.is_none() && s.live.editor.is_null());
+    assert_eq!(s.draft.text, "保留草稿");
+}
+
+#[test]
+fn disabled_stop_never_becomes_send_and_an_independent_stop_remains_clickable() {
+    let mut rt = rune::Runtime::new(
+        State {
+            live: Session {
+                key: "main",
+                client: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        view,
+        (960., 760.),
+        rune::Env::new(true, 1.),
+    );
+    let mut frame = json!({"op":"bind","sf":"s","s":1,"binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+        "nodes":[{"id":"edit","parent":"s","k":"editor","p":{"sendable":true}},
+        {"id":"stop","parent":"s","k":"text","p":{"role":"omp.composer.stop","busy":true,"actions":{"click":"interrupt"}}},
+        {"id":"fallback","parent":"s","k":"text","p":{"role":"omp.working.stop","hidden":true,"actions":{"click":"interrupt"}}}]});
+    for enabled in [false, true] {
+        frame["nodes"][0]["p"]["readonly"] = enabled.into();
+        frame["nodes"][2]["p"]["hidden"] = (!enabled).into();
+        rt.update(|s, tx| {
+            s.ui.overview = false;
+            s.draft.replace_text("保留草稿");
+            update(s, tx, frame.clone());
+        });
+        rt.frame(0.);
+        let (x, y) = rt.find("send").unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(
+            rt.cursor(),
+            if enabled {
+                Cursor::Pointer
+            } else {
+                Cursor::Default
+            }
+        );
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        assert_eq!(
+            rt.state.intent.take(),
+            enabled.then(|| Intent::Action("interrupt", "fallback".into()))
+        );
+        assert_eq!(rt.state.draft.text, "保留草稿");
+    }
+}
+
+#[test]
 fn panel_controls_never_send_a_draft_or_rebind_a_stale_press() {
     let mut rt = rune::Runtime::new(
         State {
@@ -132,6 +251,32 @@ fn mounted_panel_frames() {
             .map(|n| (&n["k"], &n["p"]["role"]))
             .collect();
         writeln!(log, "{}", json!({"case":name,"nodes":kinds})).unwrap();
+        if name == "error-open" {
+            let mut busy = frame.clone();
+            let dismiss = busy["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|n| n["p"]["actions"]["click"] == "dismiss")
+                .unwrap();
+            dismiss["p"]["busy"] = true.into();
+            e.runtime_mut().update(|s, tx| update(s, tx, busy));
+            e.step_frames(20).unwrap();
+            let rt = e.runtime_mut();
+            let (x, y) = rt.find("error-dismiss").unwrap();
+            rt.pointer_move(x, y);
+            assert_eq!(rt.cursor(), Cursor::Default);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+            assert!(rt.state.intent.is_none());
+            let (pic, _) = e.step_and_read_rgba().unwrap();
+            fs::write(
+                out.join("error-busy.png"),
+                rune::encode_png_rgba8(pic.width, pic.height, &pic.bytes).unwrap(),
+            )
+            .unwrap();
+        }
         e.runtime_mut().update(|s, tx| update(s, tx, frame));
         e.step_frames(20).unwrap();
         if name == "advisor" {

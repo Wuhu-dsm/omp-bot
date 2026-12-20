@@ -153,24 +153,28 @@ pub(crate) fn stop_target(s: &State) -> Option<&str> {
 }
 
 pub(crate) fn stopping(s: &State) -> bool {
-    stop_target(s).is_some()
+    stop_target(s).is_some() || s.sample["stop_blocked"] == true
 }
 
 pub(crate) fn can_send(s: &State) -> bool {
+    if stopping(s) {
+        // 停止是单独挂载的操作，编辑器只读时仍可用。忙碌或失权的按钮不能回退到发送。
+        return stop_target(s).is_some() && !s.read_only && !s.show_approval && s.intent.is_none();
+    }
     active(s)
-        && (stopping(s)
-            || s.ui.model_picker.is_none()
-                && (!s.draft.text.trim().is_empty() || !s.ui.attachments.is_empty()))
+        && !s.show_approval
+        && s.ui.model_picker.is_none()
+        && (!s.draft.text.trim().is_empty() || !s.ui.attachments.is_empty())
 }
 
 /// 输入法合成期间不提交草稿或停止操作。
 pub(crate) fn send(s: &mut State) {
-    if !active(s) || s.draft.is_composing() {
+    if !can_send(s) || s.draft.is_composing() {
         return;
     }
     if let Some(stop) = action(s, "stop") {
         s.intent = Some(Intent::Action("interrupt", stop.to_owned()));
-    } else if can_send(s) {
+    } else {
         #[cfg(feature = "native")]
         let text = crate::live::surface::original(&s.draft);
         #[cfg(not(feature = "native"))]

@@ -1,6 +1,6 @@
 //! OMP TSP v1 的桌面端。只保存挂载树，不从屏幕文字推断模型状态或审批结论。
 use crate::surface::{
-    Node, Surface, malformed,
+    Node, Surface, accepts_input, malformed,
     mounted_panel::{PanelAction, PanelControl},
     string,
 };
@@ -343,7 +343,7 @@ impl Surface {
             return false;
         };
         let props = &node.data["p"];
-        if attached && event["ev"] != "send" {
+        if !self.interactive(node) || (attached && event["ev"] != "send") {
             return false;
         }
         if event["ev"] == "toggle"
@@ -382,6 +382,7 @@ impl Surface {
                 };
                 let parent = |n: &Node| n.data["parent"].as_str().and_then(|id| self.nodes.get(id));
                 item.data["k"] == "item"
+                    && self.interactive(item)
                     && item.data["parent"] == node.data["id"]
                     && parent(node)
                         .and_then(parent)
@@ -394,9 +395,11 @@ impl Surface {
                 event["item"]
                     .as_str()
                     .is_some_and(|v| v.starts_with("localtest/"))
-                    && props["items"]
-                        .as_array()
-                        .is_some_and(|items| items.iter().any(|v| v["id"] == event["item"]))
+                    && props["items"].as_array().is_some_and(|items| {
+                        items
+                            .iter()
+                            .any(|v| v["id"] == event["item"] && accepts_input(v))
+                    })
             }
             Some("action") if event["act"] == "close" => {
                 approval.is_empty() && model_picker(&node.data)

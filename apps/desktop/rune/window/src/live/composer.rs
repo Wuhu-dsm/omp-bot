@@ -89,6 +89,7 @@ pub(super) fn picker(ui: &mut crate::shell::Ui, node: &Value) {
     ui.model_picker = Some(id.into());
     ui.models = items
         .iter()
+        .filter(|item| crate::mounted::accepts_input(item))
         .filter_map(|item| item["id"].as_str())
         .filter(|id| {
             id.strip_prefix("localtest/").is_some_and(|short| {

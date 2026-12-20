@@ -1,5 +1,6 @@
 //! 根据当前表面的语义角色排版，动作标识始终使用上游原值。只保留正在显示的内容。
 use super::State;
+use crate::mounted::{accepts_input, path_allows};
 mod effects;
 pub(super) use effects::apply;
 mod messages;
@@ -160,7 +161,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         let mut next = node["parent"].as_str();
         while let Some(item) = next.and_then(|id| by_id.get(id)) {
             if choices.contains(&role(item)) {
-                return Some(role(item).to_owned());
+                return Some(*item);
             }
             next = item["parent"].as_str();
         }
@@ -175,6 +176,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     s.ui.context_limit.clear();
     let mut data = Timeline::default();
     let mut sample = json!({"actions":{}});
+    let mut model_trigger = false;
     let mut editor = Value::Null;
     let mut draft = &Value::Null;
     let mut tool = None;
@@ -185,6 +187,8 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         }
         let first = data.rows.len();
         let p = &n["p"];
+        let interactive = || path_allows(n, |id| by_id.get(id).copied(), accepts_input);
+        let visible = || path_allows(n, |id| by_id.get(id).copied(), |p| p["hidden"] != true);
         if s.live.client
             && matches!(
                 role(n),
@@ -213,7 +217,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 end += 1;
             }
             consumed = end;
-            if p["hidden"] == true {
+            if !visible() {
                 continue;
             }
             let group = &nodes[index..end];
@@ -228,19 +232,23 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             continue;
         }
         let text = p["text"].as_str().unwrap_or("");
-        if p["sendable"] == true {
+        if n["k"] == "editor" && p["sendable"] == true && interactive() {
             editor = n["id"].clone();
             text.clone_into(&mut s.ui.editor_text);
             s.ui.editor_cursor = p["cursor"].as_u64().unwrap_or_default() as usize;
             draft = p;
         }
         if n["k"] == "picker" && p["noun"] == "models" {
-            super::composer::picker(&mut s.ui, n);
+            if interactive() {
+                super::composer::picker(&mut s.ui, n);
+            } else {
+                sample["model_blocked"] = true.into();
+            }
         }
-        if n["k"] == "list" && ancestor(n, &["omp.autocomplete"]).is_some() {
+        if n["k"] == "list" && ancestor(n, &["omp.autocomplete"]).is_some() && interactive() {
             s.ui.completion = n["id"].as_str().map(String::from);
         }
-        if n["k"] == "item" && s.ui.completion.is_some() {
+        if n["k"] == "item" && s.ui.completion.is_some() && interactive() {
             super::composer::completion(&mut s.ui, n);
         }
         if n["k"] == "md" && !text.is_empty() {
@@ -254,7 +262,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                     "omp.thinking.extension",
                 ],
             )
-            .as_deref()
+            .map(role)
             {
                 Some("omp.user") => data
                     .rows
@@ -294,14 +302,22 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 }
             }
             "omp.composer.model" if p["actions"]["click"] == "status.model" => {
-                sample["actions"]["status.model"] = n["id"].clone();
+                model_trigger = true;
+                if interactive() {
+                    sample["actions"]["status.model"] = n["id"].clone();
+                }
             }
             "omp.composer.stop" | "omp.working.stop"
                 if (s.live.local || s.live.client)
                     && p["actions"]["click"] == "interrupt"
-                    && (role(n) == "omp.composer.stop" || sample["actions"]["stop"].is_null()) =>
+                    && visible() =>
             {
-                sample["actions"]["stop"] = n["id"].clone();
+                if !interactive() {
+                    // 暂时失效的停止按钮不能变成可发送草稿的按钮。
+                    sample["stop_blocked"] = true.into();
+                } else if role(n) == "omp.composer.stop" || sample["actions"]["stop"].is_null() {
+                    sample["actions"]["stop"] = n["id"].clone();
+                }
             }
             "omp.assistant.abort" if s.live.client => data
                 .rows
@@ -322,7 +338,15 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             data.chips.push(format!("排队中 · {}", span_text(p)));
         }
         if let Some(act @ ("approve" | "deny")) = p["actions"]["click"].as_str()
-            && ancestor(n, &["omp.approval"]).is_some()
+            && let Some(request) = ancestor(n, &["omp.approval"])
+            && (!s.live.client
+                || binding["approval"].as_str().is_some_and(|token| {
+                    !token.is_empty()
+                        && request["id"]
+                            .as_str()
+                            .is_some_and(|id| id.rsplit('/').next() == Some(token))
+                }))
+            && interactive()
         {
             sample["actions"][act] = n["id"].clone();
         }
@@ -339,8 +363,9 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         }
         .into();
     }
-    s.show_approval =
-        sample["actions"]["deny"].is_string() || sample["actions"]["approve"].is_string();
+    if model_trigger && sample["actions"]["status.model"].is_null() {
+        sample["model_blocked"] = true.into();
+    }
     // 同一个原生草稿回显不应重建 TextEdit，避免清掉组合输入、选区和撤销栈。
     if !s.live.client
         && (input_changed || message["sync_draft"] == true)
@@ -351,14 +376,27 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         s.draft = compose(draft);
     }
     let reply = (message["sync_draft"] == true && s.live.client).then(|| draft.clone());
-    s.read_only = s.live.tree.suspended
-        || binding["window"] != s.live.key
-        || (!s.show_approval
-            && editor.is_null()
-            && !data.panels.present()
-            && !data.rows.iter().any(|l| matches!(l, Line::Message(_))));
     if data.panels.blocking() && s.live.tree.blocking_panel() {
         editor = Value::Null;
+        sample["actions"] = json!({});
+        sample["model_blocked"] = true.into();
+        s.ui.model_picker = None;
+    }
+    s.show_approval =
+        sample["actions"]["deny"].is_string() || sample["actions"]["approve"].is_string();
+    s.read_only = s.live.tree.suspended
+        || binding["window"] != s.live.key
+        || (s.live.client
+            && !s.show_approval
+            && binding["approval"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()))
+        || (!s.show_approval
+            && editor.is_null()
+            && sample["actions"]["stop"].is_null()
+            && !data.panels.present()
+            && !data.rows.iter().any(|l| matches!(l, Line::Message(_))));
+    if editor.is_null() {
         s.ui.suggestions.clear();
         s.ui.completion = None;
     }
@@ -416,9 +454,9 @@ impl Timeline {
 
     #[cfg(feature = "snapshot")]
     pub(super) fn has_request_error(&self) -> bool {
-        self.rows.iter().any(|line| {
-            matches!(line, Line::Item(title, _) if title.starts_with("请求失败"))
-        })
+        self.rows
+            .iter()
+            .any(|line| matches!(line, Line::Item(title, _) if title.starts_with("请求失败")))
     }
 
     #[cfg(feature = "snapshot")]

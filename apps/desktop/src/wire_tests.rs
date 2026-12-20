@@ -85,6 +85,95 @@ fn binding(token: &str) -> Value {
 }
 
 #[test]
+fn mounted_permissions_cover_target_ancestors_and_individual_options() {
+    let mut wire = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true,"text":"/n"}},
+        {"id":"model","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
+        {"id":"stop","k":"text","p":{"role":"omp.working.stop","actions":{"click":"interrupt"}}},
+        {"id":"picker","k":"picker","p":{"noun":"models","items":[{"id":"localtest/a"},{"id":"localtest/b"}]}},
+        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete"},"c":[{"id":"col","k":"col","c":[
+            {"id":"list","k":"list","c":[{"id":"list/new","k":"item"},{"id":"list/q","k":"item"}]}
+        ]}]},
+        {"id":"request/once","k":"col","p":{"role":"omp.approval"},"c":[
+            {"id":"yes","k":"row","p":{"actions":{"click":"approve"}}},
+            {"id":"no","k":"button","p":{"actions":{"click":"deny"}}}
+        ]},
+        {"id":"banner","k":"row","p":{"role":"omp.errorBanner"},"c":[
+            {"id":"dismiss","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+        ]},
+        {"id":"advisor","k":"card","p":{"role":"omp.advisor","collapsible":true,"collapsed":false}}
+    ]));
+    let submit = |wire: &Wire, mut event: Value, expected: bool| {
+        event["sf"] = "s".into();
+        let grant = binding(
+            if matches!(event["act"].as_str(), Some("approve" | "deny")) {
+                "once"
+            } else {
+                ""
+            },
+        );
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut output = vec![];
+        assert_eq!(
+            wire.submit(&intent, &grant, &mut output).unwrap(),
+            expected,
+            "{event}"
+        );
+        assert_eq!(output.is_empty(), !expected, "{event}");
+    };
+    let select = json!({"ev":"select","id":"list","item":"list/new"});
+    let activate = json!({"ev":"activate","id":"picker","item":"localtest/a"});
+    let close = json!({"ev":"action","id":"picker","act":"close"});
+    for (prop, value) in [
+        ("hidden", json!(true)),
+        ("readonly", json!(true)),
+        ("busy", json!(true)),
+        ("disabled", json!(true)),
+        ("disabled", json!("暂不可用")),
+        ("disabled", json!("")),
+    ] {
+        for event in [
+            json!({"ev":"send","id":"editor","text":"试发"}),
+            json!({"ev":"edit","id":"editor","len":2,"from":0,"to":2,"text":"/ne","cursor":3}),
+            json!({"ev":"action","id":"model","act":"status.model"}),
+            json!({"ev":"action","id":"stop","act":"interrupt"}),
+            json!({"ev":"action","id":"yes","act":"approve"}),
+            json!({"ev":"action","id":"no","act":"deny"}),
+            json!({"ev":"action","id":"dismiss","act":"dismiss"}),
+            json!({"ev":"toggle","id":"advisor","collapsed":true}),
+            select.clone(),
+            activate.clone(),
+            close.clone(),
+        ] {
+            for id in [event["id"].as_str().unwrap(), "main"] {
+                wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = value.clone();
+                submit(&wire, event.clone(), false);
+                wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = false.into();
+                submit(&wire, event.clone(), true);
+            }
+        }
+        wire.surfaces[0].nodes.get_mut("list/new").unwrap().data["p"][prop] = value.clone();
+        wire.surfaces[0].nodes.get_mut("picker").unwrap().data["p"]["items"][0][prop] = value;
+        submit(&wire, select.clone(), false);
+        submit(&wire, activate.clone(), false);
+        submit(
+            &wire,
+            json!({"ev":"select","id":"list","item":"list/q"}),
+            true,
+        );
+        submit(
+            &wire,
+            json!({"ev":"activate","id":"picker","item":"localtest/b"}),
+            true,
+        );
+        submit(&wire, close.clone(), true);
+        wire.surfaces[0].nodes.get_mut("list/new").unwrap().data["p"][prop] = false.into();
+        wire.surfaces[0].nodes.get_mut("picker").unwrap().data["p"]["items"][0][prop] =
+            false.into();
+    }
+}
+
+#[test]
 fn m1_protocol_keeps_a_fixed_feature_set_and_rebinds_the_visible_surface() -> io::Result<()> {
     let mut wire = Wire::default();
     let mut out = vec![];
@@ -244,7 +333,8 @@ fn mounted_panels_route_only_the_original_callbacks() {
         json!({"sf":"s","id":"editor","ev":"send","text":"穿透"}),
         false,
     );
-    let loader = opened(json!([
+    let mut loader = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true}},
         {"id":"wait","k":"card","p":{"role":"omp.hook.loader"},"c":[
             {"id":"message","k":"row","p":{"role":"omp.loader"}}
         ]}
@@ -252,6 +342,12 @@ fn mounted_panels_route_only_the_original_callbacks() {
     submit(&loader, action("wait", "cancel"), true);
     submit(&loader, action("message", "cancel"), false);
     submit(&loader, action("wait", "interrupt"), false);
+    let send = json!({"sf":"s","id":"editor","ev":"send","text":"穿透"});
+    loader.surfaces[0].nodes.get_mut("wait").unwrap().data["p"]["busy"] = true.into();
+    submit(&loader, action("wait", "cancel"), false);
+    submit(&loader, send.clone(), false);
+    loader.surfaces[0].nodes.get_mut("wait").unwrap().data["p"]["hidden"] = true.into();
+    submit(&loader, send, true);
 }
 
 #[test]

@@ -30,7 +30,38 @@ pub(crate) fn string(v: &Value) -> io::Result<&str> {
     v.as_str().ok_or_else(malformed)
 }
 
+/// disabled 也可携带文字原因。只有未设置或显式 false 才表示解除限制。
+pub(crate) fn accepts_input(props: &Value) -> bool {
+    ["hidden", "readonly", "busy", "disabled"]
+        .into_iter()
+        .all(|key| props[key].is_null() || props[key] == false)
+}
+
+/// 窗口按投影行查找祖先，写入端按原始挂载树查找。两端共用判定。
+pub(crate) fn path_allows<'a>(
+    node: &'a Value,
+    lookup: impl Fn(&str) -> Option<&'a Value>,
+    allows: fn(&Value) -> bool,
+) -> bool {
+    let mut current = Some(node);
+    while let Some(entry) = current {
+        if !allows(&entry["p"]) {
+            return false;
+        }
+        current = entry["parent"].as_str().and_then(&lookup);
+    }
+    true
+}
+
 impl Surface {
+    pub(crate) fn interactive(&self, node: &Node) -> bool {
+        path_allows(
+            &node.data,
+            |id| Some(&self.nodes.get(id)?.data),
+            accepts_input,
+        )
+    }
+
     pub(crate) fn new(id: &str) -> Self {
         Self {
             id: id.into(),

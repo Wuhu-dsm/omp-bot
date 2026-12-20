@@ -38,16 +38,13 @@ impl Surface {
         self.nodes.get(node.data["parent"].as_str()?)
     }
 
-    fn interactive(&self, node: &Node) -> bool {
-        let mut current = Some(node);
-        while let Some(entry) = current {
-            let p = &entry.data["p"];
-            if p["hidden"] == true || p["disabled"] == true || p["readonly"] == true {
-                return false;
-            }
-            current = self.panel_parent(entry);
-        }
-        true
+    // 忙碌、只读或禁用的遮罩仍然可见，不能让底下的控件接收输入。
+    pub(crate) fn visible(&self, node: &Node) -> bool {
+        super::path_allows(
+            &node.data,
+            |id| Some(&self.nodes.get(id)?.data),
+            |p| p["hidden"] != true,
+        )
     }
 
     /// 命令等待及全局暂停只接受各自的退出操作。其余会话输入须等 OMP 撤下遮罩。
@@ -56,7 +53,7 @@ impl Surface {
             matches!(
                 node.data["p"]["role"].as_str(),
                 Some("omp.hook.loader" | "omp.overlay.pause")
-            ) && self.interactive(node)
+            ) && self.visible(node)
         })
     }
 
@@ -110,7 +107,7 @@ impl Surface {
             let p = &entry.data["p"];
             (p["modal"] == true || p["role"] == "omp.hook.loader")
                 && !owner.is_some_and(|n| std::ptr::eq(n, entry))
-                && self.interactive(entry)
+                && self.visible(entry)
         }) {
             return None;
         }

@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn stop_prefers_an_enabled_target_and_retains_busy_until_hidden() -> io::Result<()> {
+    let mut surface = Surface::new("main");
+    surface.apply(&json!(["add","bar","main",null,{"id":"bar","k":"row","c":[
+        {"id":"disabled","k":"text","p":{"role":"omp.composer.stop","disabled":"正在停止","actions":{"click":"interrupt"}}},
+        {"id":"enabled","k":"text","p":{"role":"omp.working.stop","actions":{"click":"interrupt"}}}
+    ]}]))?;
+    assert_eq!(stop(&surface).unwrap().data["id"], "enabled");
+    surface.apply(&json!(["set","enabled",{"hidden":true}]))?;
+    let target = stop(&surface).unwrap();
+    assert_eq!(target.data["id"], "disabled");
+    assert!(!surface.interactive(target));
+    surface.apply(&json!(["set","bar",{"hidden":true}]))?;
+    assert!(stop(&surface).is_none());
+    Ok(())
+}
+
+#[test]
 fn agent_rows_are_bound_to_the_list_root_and_only_show_public_fields() -> io::Result<()> {
     let reply =
         json!({"root":"A","agents":[{"id":"task-1","status":"idle","sessionFile":"private"}]});
