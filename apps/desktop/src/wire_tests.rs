@@ -779,3 +779,104 @@ fn tsp_rejects_invalid_targets_and_retires_effects_with_their_nodes() -> io::Res
     assert!(window.effects.is_empty());
     Ok(())
 }
+
+#[test]
+fn undo_requires_unblocked_sendable_editor_without_extra_fields() -> io::Result<()> {
+    let mut wire = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true,"text":"原文"}},
+        {"id":"nosend","k":"editor","p":{"sendable":false,"text":"原文"}},
+        {"id":"missing_send","k":"editor","p":{"text":"原文"}},
+        {"id":"str_send","k":"editor","p":{"sendable":"true","text":"原文"}},
+        {"id":"input","k":"input","p":{"sendable":true,"text":"原文"}},
+        {"id":"doc","k":"doc","p":{"editable":true}},
+        {"id":"label","k":"text","p":{"text":"标签"}},
+    ]));
+    let grant = binding("");
+    let send = |wire: &Wire, event: Value, approval: &str, refs: &str| -> io::Result<bool> {
+        let grant = binding(approval);
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut out = vec![];
+        let ok = wire.submit_with_files(&intent, &grant, &mut out, refs)?;
+        assert_eq!(out.is_empty(), !ok, "{event}");
+        if ok {
+            assert_eq!(out, framed(&bound_header("e", &grant).unwrap(), event));
+        }
+        Ok(ok)
+    };
+    let valid = json!({"ev":"undo","sf":"s","id":"editor"});
+
+    // 正常路径：已挂载、可发送、可交互、无审批、无附件、未阻塞、精确 3 字段。
+    assert!(send(&wire, valid.clone(), "", "")?);
+
+    // 拒绝：未挂载节点、非 editor、sendable 非布尔 true、审批激活、携带附件、缺 id、错表面、额外字段。
+    for event in [
+        json!({"ev":"undo","sf":"s","id":"missing"}),
+        json!({"ev":"undo","sf":"s","id":"nosend"}),
+        json!({"ev":"undo","sf":"s","id":"missing_send"}),
+        json!({"ev":"undo","sf":"s","id":"str_send"}),
+        json!({"ev":"undo","sf":"s","id":"input"}),
+        json!({"ev":"undo","sf":"s","id":"doc"}),
+        json!({"ev":"undo","sf":"s","id":"label"}),
+        json!({"ev":"undo","sf":"other","id":"editor"}),
+        json!({"ev":"undo","sf":"s","target":null}),
+        json!({"ev":"undo","sf":"s","id":"editor","text":"tamper"}),
+        json!({"ev":"undo","sf":"s","id":"editor","act":"approve"}),
+        json!({"ev":"undo","sf":"s","id":"editor","item":"x"}),
+        json!({"ev":"undo","sf":"s","id":"editor","target":"other"}),
+    ] {
+        assert!(!send(&wire, event, "", "")?);
+    }
+    assert!(!send(&wire, valid.clone(), "once", "")?);
+    assert!(!send(&wire, valid.clone(), "", "@\"ok.txt\"")?);
+
+    // 拒绝：旧绑定。
+    let mut stale = grant.clone();
+    stale["epoch"] = "old".into();
+    let mut out = vec![];
+    assert!(!wire.submit(
+        &json!({"window":"main","binding":grant,"event":valid}),
+        &stale,
+        &mut out,
+    )?);
+    assert!(out.is_empty());
+
+    // 拒绝：节点或祖先不可交互。
+    for prop in ["hidden", "readonly", "busy", "disabled"] {
+        for id in ["editor", "main"] {
+            wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = true.into();
+            assert!(!send(&wire, valid.clone(), "", "")?, "{id}.{prop}");
+            wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = false.into();
+            assert!(send(&wire, valid.clone(), "", "")?, "{id}.{prop} cleared");
+        }
+    }
+
+    // 拒绝：表面挂起，恢复后重新允许。
+    wire.feed(&framed("f", json!({"sf":"s","s":2,"ops":[["suspend"]]})), &mut vec![])?;
+    assert!(!send(&wire, valid.clone(), "", "")?);
+    wire.feed(&framed("f", json!({"sf":"s","s":3,"ops":[["resume"]]})), &mut vec![])?;
+    assert!(send(&wire, valid.clone(), "", "")?);
+
+    // 拒绝：阻塞面板可见时拒收，隐藏后恢复。
+    for (seq_off, role) in [(0, "omp.hook.loader"), (2, "omp.overlay.pause")] {
+        wire.feed(
+            &framed(
+                "f",
+                json!({"sf":"s","s":4 + seq_off,"ops":[
+                    ["add","blocker","main",null,{"id":"blocker","k":"overlay","p":{"role":role,"modal":true}}]
+                ]}),
+            ),
+            &mut vec![],
+        )?;
+        assert!(!send(&wire, valid.clone(), "", "")?, "{role}");
+        wire.feed(
+            &framed("f", json!({"sf":"s","s":5 + seq_off,"ops":[["del","blocker"]]})),
+            &mut vec![],
+        )?;
+        assert!(send(&wire, valid.clone(), "", "")?, "{role} removed");
+    }
+
+    // 拒绝：节点删除后不可再发送。
+    wire.feed(&framed("f", json!({"sf":"s","s":8,"ops":[["del","editor"]]})), &mut vec![])?;
+    assert!(!send(&wire, valid, "", "")?);
+    Ok(())
+}

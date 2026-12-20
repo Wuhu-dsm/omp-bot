@@ -49,6 +49,47 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 | --- | --- | --- | --- | --- | --- | --- |
 | M2.1 | 无 | 无 | `final/result.json` 两端各 11 步，编辑零请求，最终各一次请求、一条用户历史。`reject.log` 将反选锚点改为活动端后在第二次扩选被拒。 | `10ffa85` 的 `composer.styles.ts` 和 `use-draft-editor.ts`，同尺寸深浅色 `omp-m1-close/dev-ref/chat*.png`。 | `parity/chat.png`、`parity/chat-light.png`，960 × 760。`final/rune/select-two.png`、`undo.png`、`redo.png` 记录反选和恢复。 | `parity.log` 的 `composer_interaction_frames` 检查悬停、按下及减少动态效果。正常悬停在 70 ms 为 0.776，150 ms 为 1，减少动态效果在 70 ms 已为 1。 |
 
+### M2.1 剩余范围与接口决策
+
+对照 `2.0` 与锁定版 OMP `2447d2b`（`v19.8.6-11-g2447d2b`）及 `dev` `10ffa85`，M2.1 剩余项按“本轮可执行、待裁决冲突、待确认界面、待前台授权”四类收口。
+
+#### 1. 本轮（Wave 2）不冲突编辑动作与 `undo` 协议契约
+
+| 动作 / 契约 | 键位或事件 | OMP `2447d2b` 入口 | 状态归属与实现约束 |
+| --- | --- | --- | --- |
+| 词级与字符移动 | `Alt+B` / `Alt+F`、`Ctrl+F`、`Ctrl+E`、`Ctrl+Left`/`Alt+Left`、`Ctrl+Right`/`Alt+Right`（带 `Shift` 扩选） | `config/keybindings/tui-keybindings.ts:18-37`、`packages/tui/src/term/widgets/editor.ts:59-110,331-354` | Rune `editor_ops.rs` + `controls.rs`。`word_class` 区分空白、CJK、词、分隔符和其他字符，跨行边界不拆字素或非 BMP 表情。 |
+| 多行翻页 | `PageUp` / `PageDown`（带 `Shift` 扩选） | `config/keybindings/tui-keybindings.ts:46-47`、`editor.ts:360-364` | Rune `editor_ops.rs` + `controls.rs`。锁定版 Rune `TextEdit` 在 Windows 忽略翻页键，由窗口层钳制在草稿范围内处理。 |
+| 跳字符 | `Ctrl+]`（前跳）、`Ctrl+Alt+]`（后跳） | `config/keybindings/tui-keybindings.ts:38-45`、`ui/composer/composer.tsx:2551-2571,2736-2737` | Rune `editor_ops.rs` 的 `JumpState`。等下一可打印字符，非文本取消；失焦、只读、IME、审批或浮层开启时清空。 |
+| 词与行首剪切及粘贴轮换 | `Ctrl+W`、`Super+Alt+Backspace`、`Alt+D`、`Super+Alt+Delete`、`Super+Alt+D`、`Ctrl+U`；`Alt+Y`（仅紧随 `yank` 后） | `config/keybindings/tui-keybindings.ts:56-67,73`、`composer.tsx:416,2747-2779` | Rune `editor_ops.rs` 的 `KillRing`（上限 60，连续前删前插、连续后删后追）。因 `Ctrl+Y` 冲突未裁决，`yank()` 先保留在 `editor_ops.rs` 内测，不劫持 `Ctrl+Y`。 |
+| 备选撤销与重做 | `Ctrl+-` / `Ctrl+_`（撤销）、`Ctrl+^` / `Ctrl+Shift+6`（重做） | `config/keybindings/tui-keybindings.ts:74-75`、`composer.tsx:745-770,2664-2667` | Rune `controls.rs` 转发至 `TextEdit` 的 `Ctrl+Z` / `Ctrl+Shift+Z`，保持单一撤销栈。 |
+| 拼写建议 | `Ctrl+.` | `config/keybindings/tui-keybindings.ts:76-79`、`ui/composer/spelling.ts:111-126`、`crates/natives/src/spelling.rs:51-53` | Windows 端显式无操作并消费按键，不修改草稿、不发请求（OMP 仅 macOS 启用系统拼写服务）。 |
+| TSP `ev: "undo"` 事件 | `{"ev":"undo","sf":"<surface>","id":"<editor>"}`（精确 3 字段） | `packages/wire/src/tsp.ts:1826-1830`、`packages/tui/src/native/apc.ts:288,343`、`packages/tui/src/native/backend.ts:156-157,656-660` | `apps/desktop/src/wire.rs`。`submit_with_files()` 限定 3 字段且拒绝挂起、旧绑定、错表面及任何额外字段；`permitted()` 严格要求 `approval.is_empty()`、`node.data["k"] == "editor"`、`props["sendable"] == true`、`!attached`、`!blocking_panel()` 和 `interactive(node)`。**特性归属**：`"undo"` 由 OMP 在 `q: "hello"`（`DEFAULT_HELLO_FEATURES = ["edit","undo","send"]`）中声明，桌面端 `r: "hello"` 的终端 `features` 保持 `["settle"]`（与 `wire_tests.rs:222` 及 [M1 放行记录](releases/M1.md) 一致）。 |
+
+#### 2. 待用户裁决的 6 项键位冲突（`dev` `10ffa85` vs OMP `2447d2b`）
+
+在用户裁决前，Rune 保留 `dev` `10ffa85` 现有行为，不擅自改键。
+
+| 按键 | `dev` `10ffa85` 语义 | OMP `2447d2b` 默认绑定 |
+| --- | --- | --- |
+| `Ctrl+A` | 全选草稿 | `tui.editor.cursorLineStart`（行首；全选为 `super+a`） |
+| `Ctrl+B` | 切换侧栏 | `tui.editor.cursorLeft`（左移） |
+| `Ctrl+C` | 复制选区 | `app.clear`（清空草稿，双击退出；`tui.input.copy` 同键冲突） |
+| `Ctrl+K` | 打开全局搜索 | `tui.editor.deleteToLineEnd`（删至行尾） |
+| `Ctrl+Y` | 重做 | `tui.editor.yank`（粘回剪切环） |
+| `Ctrl+Z` | 撤销 | `app.suspend`（挂起；撤销为 `ctrl+-` / `ctrl+_`） |
+
+#### 3. 待用户确认的 3 项新增界面（`dev` `10ffa85` 不存在）
+
+依 `AGENTS.md`，以下新增布局和交互须在用户确认后再写界面代码：
+
+1. `ui/overlays/panels/hotkeys-sheet.tsx`：独立键帽弹层，还是扩展 `dev` 现有“快捷键”设置页。
+2. `ui/overlays/pickers/history-search.tsx`：`Ctrl+R` 提示历史搜索弹层（含 `Delete` 末尾删条目与取消恢复草稿）。
+3. Vim 模式指示与光标形态（`ui/composer/{vim.ts,vim-editor.ts}` 及状态栏 `vim` 片段；`spellingSuggestions` 在 OMP Windows 端为无操作，仅在决定新增 Windows 弹窗时另行确认）。
+
+#### 4. 待用户前台授权项
+
+- `F06` 真实中文输入法实机验收（[phase-6-live.md](native-selection/phase-6-live.md)）：需前台授权后验证预编辑、候选框跟随、取消、表情、撤销及多行粘贴，期间零误发请求。
+
 ### 2.1 编辑、选项与草稿
 
 | 注册 ID | 处理、差异与验收 |
