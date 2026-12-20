@@ -7,6 +7,7 @@ mod headless;
 mod history;
 mod ime;
 mod meter;
+mod reveal;
 #[cfg(all(test, feature = "snapshot"))]
 mod parity;
 pub(crate) mod surface;
@@ -46,6 +47,8 @@ pub(super) struct Session {
     viewport: viewport::Viewport,
     pub(super) resources: crate::resource::Resources,
     parked: HashMap<String, surface::Timeline>,
+    /// 主窗口是否已经按启动契约显示过。只决定首次开窗，不参与会话或输入归属。
+    pub(super) revealed: bool,
 }
 
 impl Session {
@@ -420,7 +423,13 @@ fn listen(main: AppHandle<State>, other: Option<AppHandle<State>>) {
                     emit(json!({"kind":"loaded","window":s.live.key,"tag":s.live.tag,"resources":s.live.resources.counts()}));
                 });
             }
-            _ => handle.update(move |s, tx| update(s, tx, message)),
+            _ => {
+                let shown = handle.clone();
+                handle.update(move |s, tx| {
+                    update(s, tx, message);
+                    reveal::after_update(s, &shown);
+                });
+            }
         }
     }
     main.quit();
@@ -432,6 +441,10 @@ pub(super) fn run() {
     #[cfg(feature = "snapshot")]
     if let Some(dir) = std::env::var_os("OMP_HEADLESS") {
         return headless::run(primary, dir.into());
+    }
+    // 已配置启动先保持无窗口，避免用户看到连接中的等待画面。
+    if std::env::var_os("OMP_CLIENT").is_some() {
+        primary = primary.windowless();
     }
     if std::env::var_os("OMP_FOCUS").is_none() {
         primary = primary.open_inactive();
