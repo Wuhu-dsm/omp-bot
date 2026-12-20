@@ -11,17 +11,21 @@ fn input(rt: &mut Runtime<State>, event: &Value) {
         "key" => rt.key(KeyEvent {
             key: match event["key"].as_str().unwrap() {
                 "Backspace" => Key::Backspace,
+                "Delete" => Key::Delete,
                 "Tab" => Key::Tab,
                 "Home" => Key::Home,
                 "End" => Key::End,
                 "ArrowDown" => Key::Down,
                 "ArrowUp" => Key::Up,
+                "ArrowLeft" => Key::Left,
+                "ArrowRight" => Key::Right,
                 key => Key::Text(key.to_owned()),
             },
-            mods: if event["ctrl"] == true {
-                Mods::CTRL
-            } else {
-                Mods::NONE
+            mods: Mods {
+                ctrl: event["ctrl"] == true,
+                cmd: event["ctrl"] == true,
+                shift: event["shift"] == true,
+                ..Mods::NONE
             },
         }),
         "text" => rt.paste(event["text"].as_str().unwrap()),
@@ -141,6 +145,7 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
         let result = json!({
             "ready":true, "focus":focus, "composing":s.draft.is_composing(), "editable":controls::active(s) && !s.show_approval,
             "stop":controls::stopping(s), "approval":s.show_approval, "draft":s.draft.text,
+            "range":[s.draft.anchor,s.draft.focus],
             "answers":texts.len(), "users":users, "texts":texts, "notice":s.live.note().unwrap_or_default(),
             "requestFailed":s.live.timeline.has_request_error(),
             "frame":s.live.tree.last,
