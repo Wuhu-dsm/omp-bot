@@ -26,7 +26,7 @@
 
 ### M2.1 离屏逐键对照
 
-本轮只验已有输入框的编辑路径。[M2.1 全表](native-selection/acceptance.md#m2-完整对话与输入体验)仍在开发。基准为 `2.0` 的 `9086665`、`dev` 的 `10ffa85` 和 OMP 19.8.6 的 `2447d2b`。`dev` 的 `composer/use-draft-editor.ts` 用 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。OMP 的 `config/keybindings/tui-keybindings.ts` 把 Ctrl+Y 设为粘回剪切内容。两端按动作对照，不能把同名按键当作相同行为。
+本轮 M2.1 全表与放行状态见 [acceptance.md](native-selection/acceptance.md#m2-完整对话与输入体验)。基准为 `2.0` 的 `9086665`、`dev` 的 `10ffa85` 和 OMP 19.8.6 的 `2447d2b`。`dev` 的 `composer/use-draft-editor.ts` 用 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。OMP 的 `config/keybindings/tui-keybindings.ts` 把 Ctrl+Y 设为粘回剪切内容。两端按动作对照，不能把同名按键当作相同行为。
 
 OMP 端由 `tui/src/native/backend.ts` 将授权按键交给 `term/widgets/editor.ts`，`ui/composer/composer.tsx` 持有草稿和历史。只对声明 `undo` 的宿主向当前 `editor` 发该事件。Rune 端用原窗口的 `TextEdit` 和 `editor_key`，离屏驱动只投递按键、读取选区和截图。普通未发文本仍在窗口内，不扩大当前只同步斜杠短前缀的接口。两端用同一离屏包，在不同的临时根和回环服务中分别运行。
 
@@ -47,7 +47,7 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 
 | 切片 | 遗留技术债 | 剩余问题 | 原输入、处置和同路径复验 | dev 对照 | Rune 实景 | 交互与动效 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M2.1 | 无 | 待前台可取得焦点时补截 `history-search.tsx` 真机原生 DX12 截图并复跑 `prove_desktop.py --foreground --source`（本机 `SPI_GETFOREGROUNDLOCKTIMEOUT = 2147483647`，后台 `SetForegroundWindow` 被系统拒绝，未绕过系统前台锁） | `7df031f` 补齐 `history-search` 相对时间中文化（`刚刚`/`分钟前`等）与 `480×560` + `150%` 缩放回归（`rune-window` `71/71`、无 `snapshot` 特性检查 0 警告、`omp-m21-7df031f/overlays/result.json` 步骤 A–F 通过）；`4ece922` 宿主 `45/45`、`prove_editor.py` 默认 11 / `--extended` 38 / `--conflicts` 16 步（`omp-m21-4ece922/editor-{base,ext,cnf}`）、预编译包守护回收实测（`omp-m21-4ece922/daemon-proof/sess/{tree,idle,cleanup,exit}.json`，`shutdown: true`、`remaining: []`）；`1645a14`（输入/IME 代码零差异）通过 `F06` 前台真实中文输入法（`omp-m2-final/f06/ime.json`，`moved.screen == moved.candidate == 180`、`early == 0`、`requests == 1`、`remaining == []`）；旧 `reject.log` 保留反选负例。 | `10ffa85` 的 `composer.styles.ts` 和 `use-draft-editor.ts`（`omp-m1-close/dev-ref/chat*.png`）；6 项冲突键、独立键帽表与排除 Vim 按 2026-12-20 用户裁决执行（见第 5 节）。 | 真机原生 DX12（150% DPI）：`omp-m2-final/f06/native/{input-32,emoji-selected,multiline}.png`、`omp-m21-4ece922/native-shots-r2/{hotkeys-native-960x760,hotkeys-native-narrow}.png`；真实 `omp.exe` 离屏图：`omp-m21-7df031f/overlays/overlays/{hotkeys-live,history-live}.png`（已显示中文 `"刚刚"`）；`480×560` 150% 缩放单测图：`omp-m21-4ece922/narrow-checks/{history,hotkeys}-narrow-480.png`；深浅色单测图：`hotkeys-{dark,light}.png`、`history-{dark,light}.png`。 | `composer_interaction_frames`（悬停 `70 ms: 0.776`、`150 ms: 1`、减少动态 `70 ms: 1`）；`/hotkeys` 常规/窄窗 `Esc` 与按钮关闭；`Ctrl+R` 查词、末尾 `Delete`、`Esc` 保稿、`Enter` 仅插入；`overview=true` 不阻塞 `Ctrl+R` 与弹层键鼠；`s.ui.reduced` 生效。 |
+| M2.1 | 无 | 无 | `1c97e72` 修复切换只读时编辑器退出残影（`dock.rs` 为 `field` 加 `.child_exit_motion(Anim::INSTANT)`，先在 `parity.rs::readonly_transfer_unmounts_editor_without_exit_ghost` 复现 `Some(([306.79688, 643.0, 614.40625, 29.0], 1.0))` 后转绿），全套实测均退出 `0`：宿主单测 `45/45`、`rune-window` 单测 `72/72`（`--no-default-features --features native` 检查 0 警告）、`prove_editor.py` 默认 `11` / `--extended` `38` / `--conflicts` `16` 步（`omp-m21-1c97e72/editor-{base,ext,cnf}`）、`prove_m21_overlays.py` 步骤 A–F（`omp-m21-1c97e72/overlays/result.json`）、前台 `prove_desktop.py --foreground --source` 全通（`F06`：`omp-m21-1c97e72/foreground/ime.json`，`moved.screen == moved.candidate == 180`、`early == 0`、`requests == 1`、`ime/tree.json` `[]`；`F08`：`switching/idle.json` `shutdown: true`、`switching/cleanup.json` `remaining: []`、`dual/native.jsonl` 全部 `ro=True` 首帧即 `ed=False`）。面板代码自 `4ece922`/`7df031f` 未改动，中文化相对时间（`刚刚`/`分钟前`等）及 `480×560` 150% 缩放回归保持通过；旧 `reject.log` 保留反选负例。 | `10ffa85` 的 `composer.styles.ts` 和 `use-draft-editor.ts`（`omp-m1-close/dev-ref/chat*.png`）；6 项冲突键、独立键帽表与排除 Vim 按 2026-12-20 用户裁决执行（见第 5 节）。 | 真机原生 DX12（150% DPI）：`omp-m21-1c97e72/foreground/native/{input-32,emoji-selected,multiline,ime-sent}.png`、`omp-m21-1c97e72/foreground/dual/{readonly,second}.png`、`omp-m21-4ece922/native-shots-r2/{hotkeys-native-960x760,hotkeys-native-narrow}.png`、`omp-m21-7df031f/native-history-shots/{history-native-960x760,history-native-narrow}.png`（均已目视复核，无裁切重叠）；真实 `omp.exe` 离屏图：`omp-m21-7df031f/overlays/overlays/{hotkeys-live,history-live}.png`；`480×560` 150% 缩放单测图：`omp-m21-4ece922/narrow-checks/{history,hotkeys}-narrow-480.png`；深浅色单测图：`hotkeys-{dark,light}.png`、`history-{dark,light}.png`。 | `composer_interaction_frames`（悬停 `70 ms: 0.776`、`150 ms: 1`、减少动态 `70 ms: 1`）；`/hotkeys` 常规/窄窗 `Esc` 与按钮关闭；`Ctrl+R` 查词、末尾 `Delete`、`Esc` 保稿、`Enter` 仅插入；`overview=true` 不阻塞 `Ctrl+R` 与弹层键鼠；切换只读首帧即卸载编辑框无残影；`s.ui.reduced` 生效。 |
 
 ### M2.1 剩余范围与接口决策
 
@@ -83,7 +83,7 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 依 `AGENTS.md`，以下新增布局和交互须在用户确认后再写界面代码：
 
 1. `ui/overlays/panels/hotkeys-sheet.tsx`：独立键帽弹层，还是扩展 `dev` 现有“快捷键”设置页。（2026-12-20 用户已确认：采用独立键帽表浮层。）
-2. `ui/overlays/pickers/history-search.tsx`：`Ctrl+R` 提示历史搜索弹层（含 `Delete` 末尾删条目与取消恢复草稿）。（已按现有 Rune 浮层样式接入真实 OMP `omp.history` 挂载树并完成端到端离屏验证，待前台空闲时补真机原生 DX12 截图并由用户目视复核。）
+2. `ui/overlays/pickers/history-search.tsx`：`Ctrl+R` 提示历史搜索弹层（含 `Delete` 末尾删条目与取消恢复草稿）。（已按现有 Rune 浮层样式接入真实 OMP `omp.history` 挂载树，完成端到端离屏验证、相对时间中文化与真机原生 DX12 常规/窄窗截图目视复核。）
 3. Vim 模式指示与光标形态（`ui/composer/{vim.ts,vim-editor.ts}` 及状态栏 `vim` 片段；`spellingSuggestions` 在 OMP Windows 端为无操作，仅在决定新增 Windows 弹窗时另行确认）。（**用户裁决排除**：2026-12-20 用户明确裁决不做 Vim 模式，保留本条历史记录，不删原条款。）
 
 #### 4. 待用户前台授权项
