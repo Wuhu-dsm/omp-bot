@@ -101,6 +101,20 @@ class InventoryTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_local_provider_scope(self):
+        def read(name, status='M'):
+            change = f':100644 100644 {"0" * 40} {"1" * 40} {status}\tpackages/{name}\n'
+            with patch.object(omp_source, 'git', return_value=change.encode()):
+                return list(omp_source.source_files('old', 'new'))
+
+        provider = 'ai/src/providers/openai-completions.ts'
+        for name in (provider, 'coding-agent/src/config/model-registry.ts'):
+            self.assertEqual(read(name)[0][0], 'pi-' + name)
+        for name, status in ((provider, 'A'), (provider, 'D'), ('ai/src/providers/openai-responses.ts', 'M'),
+                             ('ai/src/providers/openai-completions.test.ts', 'M')):
+            with self.subTest(name=name, status=status), self.assertRaises(ValueError):
+                read(name, status)
+
     def test_no_partial_writes_on_mismatch(self):
         changes = [('a.ts', '0' * 40, 'a'), ('b.ts', '0' * 40, 'b')]
         with tempfile.TemporaryDirectory() as tmp, patch.object(omp_source, 'source_files', return_value=changes), \
