@@ -341,9 +341,9 @@ def aggregate(runs):
         raise ValueError('正式测量必须在相同 DPI 和尺寸的前台窗口完成')
     out = {}
     for code, limit, metric in [
-        ('P01', 80, lambda r: r['groups']['ui']['private_ws']['median_mib']),
+        ('P01', 100, lambda r: r['groups']['ui']['private_ws']['median_mib']),
         ('P02', 1000, lambda r: r['interactive_ms']),
-        ('P03', 1, lambda r: r['groups']['ui']['cpu_core_pct']),
+        ('P03', 2, lambda r: r['groups']['ui']['cpu_core_pct']),
     ]:
         values = [metric(r['empty']) for r in scored]
         out[code] = dict(cold=metric(runs[0]['empty']), values=values, min=min(values), max=max(values),

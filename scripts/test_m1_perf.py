@@ -42,6 +42,22 @@ class Performance(unittest.TestCase):
         with self.assertRaises(ValueError):
             aggregate(runs)
 
+    def test_calibrated_thresholds(self):
+        for mib, ms, cpu, failures in [
+            (99, 999, 1.99, set()),
+            (100, 1000, 2, set()),
+            (100 + 1/2**20, 1000, 2, {'P01'}),
+            (100, 1001, 2, {'P02'}),
+            (100, 1000, 2.0001, {'P03'}),
+        ]:
+            with self.subTest(mib=mib, ms=ms, cpu=cpu):
+                data = report(samples())
+                data.update(dpi=1.5, rect=[0, 0, 1440, 1140], foreground=True, interactive_ms=ms)
+                data['groups']['ui']['private_ws']['median_mib'] = mib
+                data['groups']['ui']['cpu_core_pct'] = cpu
+                scores, _ = aggregate([{case: data for case in CASES} for _ in range(7)])
+                self.assertEqual({k for k, v in scores.items() if not v['passed']}, failures)
+
     @patch('prove_m1_perf.members', return_value={12})
     @patch('prove_m1_perf.ui.focused', side_effect=[False, True, False, True])
     def test_foreground_loss_stops_input_even_after_refocus(self, focus, members):

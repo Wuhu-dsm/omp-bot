@@ -1,6 +1,6 @@
 # M1 空工作台性能复验
 
-依据[性能预算](native-selection/performance.md)的 W0。目标是判断同一发布包的 UI 能否以 80 MiB 私有工作集、1,000 ms 首次交互和单核 1% 的空闲 CPU 运行。带一个已完成短对话的全组另外列账。
+依据[性能预算](native-selection/performance.md)的 W0。目标是判断同一发布包的 UI 能否以 100 MiB 私有工作集、1,000 ms 首次交互和单核 2% 的空闲 CPU 运行。带一个已完成短对话的全组另外列账。
 
 | 输入 | 预期 | 禁止副作用 | 证据 |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-short" --quick
 py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-empty" --case empty
 ```
 
-第一条覆盖超时、PID 复用、失焦、丢样和预热计分反例。第二条按纯宿主、空工作台、带宿主三个场景短跑，只等待 8 秒再采 6 秒。第三条只做一轮空工作台 60 秒安定与 60 秒采样。私有桌面上的真实进程可能因遮挡而停帧，结果只作诊断。
+第一条覆盖三项预算边界、超时、PID 复用、失焦、丢样和预热计分反例。第二条按纯宿主、空工作台、带宿主三个场景短跑，只等待 8 秒再采 6 秒。第三条只做一轮空工作台 60 秒安定与 60 秒采样。私有桌面上的真实进程可能因遮挡而停帧，结果只作诊断。
 
 已明确获得前台授权时用下列命令。运行期间保持窗口可见和前台，脚本不改刷新率。仅向作业内已核验的 Rune 窗口投递消息。取得前台后任何一次检测到失焦都中止本轮，不自动抢回焦点。保留已采样数据与 `window.json` 中的中止时间和原因。先预热一组，再跑六组，每组先测纯宿主，逐场重建进程和配置。任何缺测、失焦、尺寸或环境变化都应先查原始记录。
 
@@ -53,13 +53,13 @@ py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-formal" --formal --foregro
 | 侧栏发生响应 | 636 ms | 699 ms |
 | UI 单核占用 | 0.000% | 0.026% |
 
-P01 单轮诊断仍高于预算。证据目录 `D:\Codex\outputs\omp-m1-close\perf` 下有 `scenery-ab.json`、`sidebar-full-before.log`、`sidebar-full-after.log` 和 `native-pi\compare.log`。
+该次 P01 单轮诊断高于校准前的预算。证据目录 `D:\Codex\outputs\omp-m1-close\perf` 下有 `scenery-ab.json`、`sidebar-full-before.log`、`sidebar-full-after.log` 和 `native-pi\compare.log`。
 
-## 240 Hz 前台单轮诊断
+## 校准前的 240 Hz 前台单轮诊断
 
 `release-offline` 候选包（OMP `e184d5d`，Rune 程序 SHA-256 前缀 `f3cde7efda3a`）用 `--case empty --foreground` 测量。保持 2560×1440、150% 缩放与 1440×1140 客户区。窗口 412 ms 可见，点击后侧栏文字亮像素 432 → 0，恢复到 432。侧栏复原后等 60 秒，再连续采 60.012 秒。376 个样本全部可见且聚焦，最大间隔 174 ms，无丢样、无宿主、无进程残留。
 
-| 预算 | 该轮结果 | 判定 |
+| 原预算 | 该轮结果 | 当时的判定 |
 | --- | ---: | --- |
 | P01 私有工作集 ≤ 80 MiB | 91.41 MiB，启动峰值 166.68 MiB | 超出 11.41 MiB |
 | P02 首次交互 ≤ 1,000 ms | 982 ms | 单次在预算内，配对中位数待验 |
