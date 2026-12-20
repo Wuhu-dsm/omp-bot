@@ -492,6 +492,16 @@ impl Timeline {
         (users, texts)
     }
 
+    #[cfg(feature = "snapshot")]
+    pub(super) fn hotkeys_summary(&self) -> Option<Value> {
+        self.panels.hotkeys_summary()
+    }
+
+    #[cfg(feature = "snapshot")]
+    pub(super) fn history_summary(&self) -> Option<Value> {
+        self.panels.history_summary()
+    }
+
     /// 只计已分派到正文的助手段，单独核对思考区域不会再产生回复副本。
     pub(super) fn answers(&self) -> usize {
         self.rows

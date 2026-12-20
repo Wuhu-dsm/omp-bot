@@ -100,6 +100,52 @@ impl Panels {
         self.hotkeys.is_some() || self.history.is_some()
     }
 
+    #[cfg(feature = "snapshot")]
+    pub(super) fn hotkeys_summary(&self) -> Option<Value> {
+        let sheet = self.hotkeys.as_ref()?;
+        let groups: Vec<Value> = sheet
+            .groups
+            .iter()
+            .map(|g| serde_json::json!({ "title": g.title, "rows": g.rows.len() }))
+            .collect();
+        let total_rows: usize = sheet.groups.iter().map(|g| g.rows.len()).sum();
+        Some(serde_json::json!({
+            "head": sheet.head,
+            "groups": groups,
+            "totalRows": total_rows,
+            "hasClose": sheet.close.is_some(),
+        }))
+    }
+
+    #[cfg(feature = "snapshot")]
+    pub(super) fn history_summary(&self) -> Option<Value> {
+        let history = self.history.as_ref()?;
+        let items: Vec<Value> = history
+            .items
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "id": item.id,
+                    "label": item.label,
+                    "detail": item.detail,
+                    "when": item.when,
+                    "enabled": item.enabled,
+                })
+            })
+            .collect();
+        Some(serde_json::json!({
+            "id": history.id,
+            "query": history.query,
+            "cursor": history.cursor,
+            "selected": history.selected,
+            "empty": history.empty,
+            "items": items,
+            "canInsert": history.can_insert,
+            "canClose": history.can_close,
+            "canClear": history.can_clear,
+        }))
+    }
+
     pub(super) fn project(&mut self, group: &[&Value]) {
         let root = group[0];
         let content = |n: &&Value| {

@@ -165,6 +165,12 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "bottom",
             "settings",
             "theme",
+            "hotkeys-close",
+            "hotkeys-close-icon",
+            "history-close",
+            "history-close-icon",
+            "history-clear",
+            "history-insert",
         ]
         .into_iter()
         .filter(|id| app.runtime_mut().find(id).is_some())
@@ -185,6 +191,8 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "models":s.ui.models,"picker":s.ui.model_picker.is_some(),"controls":controls_present,
             "sessions":s.ui.sessions.iter().map(|r|&r.id).collect::<Vec<_>>(),
             "editing":s.live.edit_waiting,"history":s.far,"overview":s.ui.overview,
+            "hotkeysSheet":s.live.timeline.hotkeys_summary(),
+            "historyPicker":s.live.timeline.history_summary(),
         });
         let tmp = dir.join("result.tmp");
         fs::write(&tmp, serde_json::to_vec(&result).unwrap()).unwrap();
