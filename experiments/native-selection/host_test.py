@@ -9,10 +9,27 @@ import time
 
 from agents import has_input
 from harness import Host, Lab, SRC
-from observe import Tree, kernel
+from observe import Tree, family_members, kernel
 from session import cancel_login, open_providers, skip_setup
 
 TEXT = '原生中文输入🎯'
+
+
+def test_tree_identity():
+    """同名同父的 PID 再用不接管新子树；父进程退出后仍跟踪原守护进程。"""
+    snapshot = {10: (0, 'app'), 11: (10, 'prior'), 12: (11, 'other'),
+                13: (10, 'bun'), 14: (13, 'daemon'), 15: (10, 'unknown')}
+    births = {10: 100, 11: 82, 12: 86, 13: 102, 14: 103}
+    starts = {10: 100}
+    family = family_members(snapshot, {10}, starts, births.get)
+    assert family == {10, 13, 14}
+    births.update({13: 110, 16: 119})
+    snapshot[16] = (13, 'late')
+    family = family_members(snapshot, family, starts, births.get)
+    assert family == {10, 14}
+    births.update({10: 140, 17: 145})
+    snapshot[17] = (10, 'other')
+    assert family_members(snapshot, family, starts, births.get) == {14}
 
 
 def request_kind(request):
@@ -173,6 +190,8 @@ class WindowsHost(Host):
 
 def verify(exe, output, setup, host_class=WindowsHost, on_result=None):
     """在进程结束后核对回环请求和原生日志，避免最后一帧之后的重复写入被漏掉。"""
+    if setup:
+        test_tree_identity()
     name = 'setup' if setup else 'chat'
     directory = output / name
     directory.mkdir()
