@@ -26,6 +26,9 @@ def first_run(opened, output, profile, server):
                         and (login is None or view['canLogin'] == login))
             state = ui.wait(matches)
             view = state['setup']
+            steps = ('providers', 'model', 'updates')
+            assert view['progress'] == ([steps.index(view['page']) + 1, len(steps)]
+                                        if view['page'] in steps else None), view['page']
             assert state['readonly'] and not state['draft'] and not state['attached']
             assert not profile.exists() and not server.calls
             assert not phases or phases[-1]['rev'] < view['rev']
@@ -67,6 +70,8 @@ def first_run(opened, output, profile, server):
         for target in ('model', 'updates', 'ready'):
             click('skip')
             page(target, login=True if target == 'ready' else None)
+            if target != 'ready':
+                ui.action('shot', name=target)
         click('login')
         assert page('login')['names'] > 0
         ui.action('shot', name='login')

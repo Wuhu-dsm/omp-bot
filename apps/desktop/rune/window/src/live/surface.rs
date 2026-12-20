@@ -456,6 +456,8 @@ impl Timeline {
     pub(super) fn has_request_error(&self) -> bool {
         self.rows
             .iter()
+            .rev()
+            .take_while(|line| !matches!(line, Line::User(..)))
             .any(|line| matches!(line, Line::Item(title, _) if title.starts_with("请求失败")))
     }
 

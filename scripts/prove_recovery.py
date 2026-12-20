@@ -111,12 +111,41 @@ def recover(opened, output, profile, server):
         ui.action('key', key='a', ctrl=True)
         ui.action('key', key='Backspace')
         ui.ask('恢复后继续')
-        ui.wait(lambda s: s['editable'] and not s['stop'] and s['texts'].count('收到，可以继续。') == 2)
+        ui.wait(lambda s: s['editable'] and not s['stop'] and not s['requestFailed']
+                and s['texts'].count('收到，可以继续。') == 2)
         assert len(server.calls) == 4
+        server.echo_errors = {5: 'http', 6: 'sse'}
+        for number, kind in server.echo_errors.items():
+            ui.action('click', key='editor')
+            question = '拒绝回显 ' + kind
+            ui.ask(question)
+            # OMP 在当前用户消息下挂错误行，只有另一个独立面板才含关闭按钮。
+            state = ui.wait(lambda s: s['editable'] and not s['stop'] and not s['awaiting']
+                            and s['users'][-1:] == [question] and s['requestFailed'], timeout=25)
+            assert len(server.calls) == number and state['root'] == root
+            ui.action('shot', name=kind + '-refused')
+            if 'error-dismiss' in state['controls']:
+                ui.action('click', key='error-dismiss')
+                ui.wait(lambda s: 'error-banner' not in s['controls'])
+    for file in output.rglob('*'):
+        if file.is_file():
+            data = file.read_bytes()
+            for marker in ('loopback-only-startup-fixture', 'fixture-echo'):
+                assert marker.encode() not in data and marker.encode('utf-16le') not in data, file.name
+    print('401 与流内错误各一次，检索输出及持久化目录无密钥或错误回显', flush=True)
+    for command in ('/exit', '/quit', '/q'):
+        with opened('command-' + command[1:], 'fixture', server.server_port) as ui:
+            state = ui.wait(lambda s: s['editable'] and s['focus'] == 'editor')
+            assert state['root'] == root
+            ui.ask(command + ' ')
+            assert ui.proc.wait(timeout=20) == 0 and len(server.calls) == 6
+        print(command, '含尾空格，原根重开与只退出，无请求和遗留进程', flush=True)
     log, = (profile / 'sessions').glob('*.jsonl')
     rows = [json.loads(line) for line in log.read_text(encoding='utf8').splitlines()]
     session, = [r for r in rows if r['type'] == 'session']
     assert session['id'] == root and Path(session['cwd']).resolve() == work.resolve()
+    errors = [row['message']['errorMessage'] for row in rows if row.get('message', {}).get('stopReason') == 'error']
+    assert len(errors) == 3 and '检查密钥' in errors[1] and all(text.startswith('本机模型') for text in errors)
     assert 'FIXTURE-CONTEXT-MUST-NOT-LEAK' not in json.dumps(server.calls)
     assert all(sum(question in json.dumps(r, ensure_ascii=False) for r in rows if r.get('type') == 'message') == 1
                for question in ('手动再试一次', '恢复后继续'))

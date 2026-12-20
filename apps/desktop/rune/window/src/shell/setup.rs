@@ -87,7 +87,7 @@ fn setup_rules_track_the_mounted_wizard_and_clear_on_exit() {
 impl Setup {
     #[cfg(feature = "snapshot")]
     pub(crate) fn status(&self) -> Value {
-        json!({"rev":self.rev,"page":self.page,"names":self.names.len(),"busy":self.busy,"canLogin":self.login,"canConnect":self.accepts("connect")})
+        json!({"rev":self.rev,"page":self.page,"progress":self.progress,"names":self.names.len(),"busy":self.busy,"canLogin":self.login,"canConnect":self.accepts("connect")})
     }
 
     fn initial(message: &Value) -> Self {
@@ -427,6 +427,10 @@ impl Setup {
         let query = self.filter.text.trim().to_lowercase();
         let (title, next) = match self.page.as_str() {
             "start" => ("欢迎使用 omp-bot", Some(("start", "继续"))),
+            "model" if self.names.is_empty() => (
+                "暂无可选的默认模型。跳过这一步，结束引导后可连接本机模型。",
+                Some(("skip", "暂时跳过")),
+            ),
             "model" => ("默认模型", Some(("skip", "暂时跳过"))),
             "updates" => ("自动更新", Some(("skip", "暂时跳过"))),
             "providers" | "login" => ("", None),

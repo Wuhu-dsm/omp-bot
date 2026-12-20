@@ -92,6 +92,21 @@ class Model(BaseHTTPRequestHandler):
         if n == getattr(self.server, 'offline_at', None):
             self.close_connection = True
             return
+        if n in getattr(self.server, 'echo_errors', {}):
+            # 只回显隔离包的合成凭据，断言失败时也不打印输入。
+            assert self.headers.get('Authorization') == 'Bearer loopback-only-startup-fixture'
+            error = {'error': {'message': 'fixture-echo ' + self.headers['Authorization'],
+                               'type': 'invalid_request_error', 'code': 'invalid_api_key'}}
+            stream = self.server.echo_errors[n] == 'sse'
+            data = json.dumps(error).encode()
+            if stream:
+                data = b'data: ' + data + b'\n\ndata: [DONE]\n\n'
+            self.send_response(200 if stream else 401)
+            self.send_header('Content-Type', 'text/event-stream' if stream else 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         body = {'model': 'fake-model', 'id': f'c{n}', 'created': int(time.time()), 'object': 'chat.completion.chunk'}
 
         def chunk(delta, finish=None):
