@@ -3,6 +3,9 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io;
 
+#[path = "mounted_panel.rs"]
+pub(crate) mod mounted_panel;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Surface {
     pub(crate) id: String,

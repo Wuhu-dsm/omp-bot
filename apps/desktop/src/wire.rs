@@ -1,5 +1,9 @@
 //! OMP TSP v1 的桌面端。只保存挂载树，不从屏幕文字推断模型状态或审批结论。
-use crate::surface::{Node, Surface, malformed, string};
+use crate::surface::{
+    Node, Surface, malformed,
+    mounted_panel::{PanelAction, PanelControl},
+    string,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -310,12 +314,48 @@ pub(crate) fn model_picker(n: &Value) -> bool {
 }
 
 impl Surface {
+    pub(crate) fn panel_event(&self, event: &Value) -> Option<PanelAction> {
+        if event["ev"] != "toggle" && event["ev"] != "action" {
+            return None;
+        }
+        let action = self.panel_action(event["id"].as_str()?)?;
+        (action.event(&self.id) == *event).then_some(action)
+    }
+
+    /// 文本流或时钟的无关补帧不能当作点击成功。撤下按钮或原位展开以实际节点为准。
+    pub(crate) fn panel_resolved(&self, action: &PanelAction) -> bool {
+        use PanelControl::*;
+        let Some(node) = self.nodes.get(&action.id) else {
+            return matches!(action.control, Dismiss | Resume | Cancel);
+        };
+        match action.control {
+            Toggle { collapsed } => node.data["p"]["collapsed"] == !collapsed,
+            Details { expanded } => self.panel_parent(node).is_some_and(|n| {
+                n.data["p"]["role"] == "omp.errorBanner"
+                    && n.data["p"]["align"] == if expanded { "center" } else { "start" }
+            }),
+            _ => false,
+        }
+    }
+
     fn permitted(&self, event: &Value, approval: &str, attached: bool) -> bool {
         let Some(node) = event["id"].as_str().and_then(|id| self.nodes.get(id)) else {
             return false;
         };
         let props = &node.data["p"];
         if attached && event["ev"] != "send" {
+            return false;
+        }
+        if event["ev"] == "toggle"
+            || (event["ev"] == "action"
+                && matches!(
+                    event["act"].as_str(),
+                    Some("details" | "dismiss" | "cancel" | "resume")
+                ))
+        {
+            return approval.is_empty() && self.panel_event(event).is_some();
+        }
+        if self.blocking_panel() {
             return false;
         }
         match event["ev"].as_str() {

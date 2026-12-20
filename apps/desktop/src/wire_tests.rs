@@ -85,6 +85,136 @@ fn binding(token: &str) -> Value {
 }
 
 #[test]
+fn mounted_panels_route_only_the_original_callbacks() {
+    let wire = opened(json!([
+        {"id":"advisor","k":"card","p":{"role":"omp.advisor","collapsible":true,"collapsed":true}},
+        {"id":"single","k":"card","p":{"role":"omp.advisor","collapsible":false}},
+        {"id":"skill","k":"card","p":{"role":"omp.skill"},"c":[
+            {"id":"prompt","k":"section","p":{"role":"omp.skill.prompt","collapsible":true,"collapsed":false}}
+        ]},
+        {"id":"banner","k":"row","p":{"role":"omp.errorBanner","align":"center"},"c":[
+            {"id":"details","k":"button","p":{"role":"omp.btn","actions":{"click":"details"}}},
+            {"id":"dismiss","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}},
+            {"id":"disabled","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"},"disabled":true}},
+            {"id":"run","k":"button","p":{"role":"omp.btn","actions":{"click":"run"}}}
+        ]},
+        {"id":"hidden","k":"row","p":{"role":"omp.errorBanner","hidden":true},"c":[
+            {"id":"invisible","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+        ]},
+        {"id":"spoof","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+    ]));
+    let toggle = |id, value| json!({"sf":"s","id":id,"ev":"toggle","collapsed":value});
+    let action = |id, act| json!({"sf":"s","id":id,"ev":"action","act":act});
+    let submit = |wire: &Wire, event: Value, expected: bool| {
+        for grant in [binding(""), binding("unrelated")] {
+            let intent = json!({"window":"main","binding":grant,"event":event});
+            let mut bytes = vec![];
+            assert!(!wire.submit(&intent, &binding("stale"), &mut bytes).unwrap());
+            assert!(bytes.is_empty());
+            let accepted = expected && grant["approval"] == "";
+            assert_eq!(
+                wire.submit(&intent, &grant, &mut bytes).unwrap(),
+                accepted,
+                "{event}"
+            );
+            if accepted {
+                assert_eq!(
+                    bytes,
+                    framed(
+                        "e;host=h;root=r;window=main;epoch=epoch;approval=",
+                        event.clone()
+                    )
+                );
+            } else {
+                assert!(bytes.is_empty());
+            }
+        }
+    };
+    for event in [
+        toggle("advisor", false),
+        toggle("prompt", true),
+        action("details", "details"),
+        action("dismiss", "dismiss"),
+    ] {
+        submit(&wire, event, true);
+    }
+    for event in [
+        toggle("single", false),
+        toggle("advisor", true),
+        toggle("prompt", false),
+        action("details", "dismiss"),
+        action("invisible", "dismiss"),
+        action("run", "run"),
+        action("disabled", "dismiss"),
+        action("spoof", "dismiss"),
+        action("advisor", "toggle"),
+        json!({"sf":"s","id":"advisor","ev":"toggle","open":true}),
+    ] {
+        submit(&wire, event, false);
+    }
+
+    let pause = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true}},
+        {"id":"sheet","k":"overlay","p":{"role":"omp.overlay.pause","modal":true},"c":[
+            {"id":"inner","k":"col","c":[{"id":"actions","k":"row","p":{"role":"omp.actions"},"c":[
+                {"id":"resume","k":"button","p":{"role":"omp.btn","actions":{"click":"resume"}}}
+            ]}]}
+        ]}
+    ]));
+    submit(&pause, action("resume", "resume"), true);
+    submit(&pause, action("sheet", "resume"), false);
+    submit(
+        &pause,
+        json!({"sf":"s","id":"editor","ev":"send","text":"穿透"}),
+        false,
+    );
+    let loader = opened(json!([
+        {"id":"wait","k":"card","p":{"role":"omp.hook.loader"},"c":[
+            {"id":"message","k":"row","p":{"role":"omp.loader"}}
+        ]}
+    ]));
+    submit(&loader, action("wait", "cancel"), true);
+    submit(&loader, action("message", "cancel"), false);
+    submit(&loader, action("wait", "interrupt"), false);
+}
+
+#[test]
+fn mounted_panels_wait_for_their_own_omp_update() {
+    let mut wire = opened(json!([
+        {"id":"card","k":"card","p":{"role":"omp.advisor","collapsible":true,"collapsed":true}},
+        {"id":"banner","k":"row","p":{"role":"omp.errorBanner","align":"center"},"c":[
+            {"id":"details","k":"button","p":{"role":"omp.btn","actions":{"click":"details"}}},
+            {"id":"dismiss","k":"button","p":{"role":"omp.btn","actions":{"click":"dismiss"}}}
+        ]}
+    ]));
+    let surface = wire.surface().unwrap();
+    let [card, details, dismiss] =
+        ["card", "details", "dismiss"].map(|id| surface.panel_action(id).unwrap());
+    for (i, changes) in [
+        json!([["set","banner",{"title":"无关变化"}]]),
+        json!([["set","card",{"collapsed":false}]]),
+        json!([["set","banner",{"align":"start"}]]),
+        json!([["del", "banner"]]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        wire.feed(
+            &framed("f", json!({"sf":"s","s":i+2,"ops":changes})),
+            &mut vec![],
+        )
+        .unwrap();
+        let surface = wire.surface().unwrap();
+        assert_eq!(surface.panel_resolved(&card), i >= 1);
+        assert_eq!(surface.panel_resolved(&details), i == 2);
+        assert_eq!(surface.panel_resolved(&dismiss), i == 3);
+        if i >= 1 {
+            assert!(surface.panel_event(&card.event("s")).is_none());
+        }
+    }
+}
+
+#[test]
 fn sends_capture_original_grant_and_reject_stale_or_unmounted_events() {
     let wire = opened(json!([
         {"id":"field","k":"editor","p":{"sendable":true}},

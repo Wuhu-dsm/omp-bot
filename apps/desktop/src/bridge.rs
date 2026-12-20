@@ -87,6 +87,7 @@ struct Receipt {
     action: String,
     sent: Instant,
     edit: Option<Value>,
+    panel: Option<crate::surface::mounted_panel::PanelAction>,
 }
 
 pub(crate) struct Bridge<'a> {
@@ -294,9 +295,8 @@ impl<'a> Bridge<'a> {
         let mut edit_ack = None;
         let mut changed_model = switched;
         if let Some(r) = &self.sent {
-            let refused =
-                rejected > r.rejected || (r.edit.is_some() && r.sent.elapsed() >= RPC_TIMEOUT);
             let resolved = match r.action.as_str() {
+                "panel" => r.panel.as_ref().is_some_and(|a| surface.panel_resolved(a)),
                 "edit" => r.edit.as_ref().is_some_and(|expected| {
                     expected["id"]
                         .as_str()
@@ -319,6 +319,10 @@ impl<'a> Bridge<'a> {
                     .any(|n| n.data["p"]["role"] == "omp.autocomplete"),
                 _ => switched,
             };
+            let panel_timeout = r.panel.is_some() && !resolved && r.sent.elapsed() >= RPC_TIMEOUT;
+            let refused = rejected > r.rejected
+                || panel_timeout
+                || (r.edit.is_some() && r.sent.elapsed() >= RPC_TIMEOUT);
             if refused || resolved || r.binding != grant {
                 sync_draft = r.action == "select" && resolved && !refused;
                 changed_model |= r.action == "activate" && resolved && !refused;
@@ -336,10 +340,12 @@ impl<'a> Bridge<'a> {
                     )?;
                 }
                 if refused {
-                    deliver(
-                        ui,
-                        &json!({"op":"notice","text":"原输入授权已失效，未重新发送。","readonly":false}),
-                    )?;
+                    let text = if panel_timeout {
+                        "未收到面板更新，请核对当前状态。未重新发送。"
+                    } else {
+                        "原输入授权已失效，未重新发送。"
+                    };
+                    deliver(ui, &json!({"op":"notice","text":text,"readonly":false}))?;
                 }
                 if r.action == "send" && r.prompts == 0 && resolved {
                     self.list_due = true;
@@ -452,6 +458,7 @@ impl<'a> Bridge<'a> {
         let edit = event["ev"] == "edit";
         let picker = event["ev"] == "activate";
         let select = event["ev"] == "select";
+        let panel = surface.panel_event(event);
         let early = act == "approve"
             && grant == intent["binding"]
             && !self.mounted.as_ref().is_some_and(|(id, at)| {
@@ -476,7 +483,9 @@ impl<'a> Bridge<'a> {
             && self.sent.is_none()
             && grant["root"].as_str() == self.root()
             && intent["binding"] == grant
-            && (matches!(act, "approve" | "deny" | "interrupt") || stop(surface).is_none());
+            && (panel.is_some()
+                || matches!(act, "approve" | "deny" | "interrupt")
+                || stop(surface).is_none());
         let files = if intent["files"].is_null() {
             Some(String::new())
         } else if eligible && send {
@@ -527,6 +536,8 @@ impl<'a> Bridge<'a> {
                 "activate"
             } else if select {
                 "select"
+            } else if panel.is_some() {
+                "panel"
             } else {
                 act
             };
@@ -537,6 +548,7 @@ impl<'a> Bridge<'a> {
                 action: action.into(),
                 sent: Instant::now(),
                 edit: edit.then(|| event.clone()),
+                panel,
             });
             if action.starts_with('/') {
                 deliver(
@@ -608,6 +620,7 @@ impl<'a> Bridge<'a> {
             action: "interrupt".into(),
             sent: Instant::now(),
             edit: None,
+            panel: None,
         });
         Ok(())
     }
