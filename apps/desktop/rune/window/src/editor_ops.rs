@@ -148,8 +148,7 @@ impl KillRing {
         let index = self.entries.len() - 1;
         let (a, b) = draft.range();
         let (from, to) = snap_range_for_pills(draft, a, b);
-        draft.set_selection(from, to);
-        draft.insert(&entry);
+        replace_range_recorded(draft, from, to, &entry);
         let cursor = draft.focus;
         self.last = Some(LastKillAction {
             snapshot: Snapshot::capture(draft, root),
@@ -182,8 +181,7 @@ impl KillRing {
         let next_index = (yank.index + self.entries.len() - 1) % self.entries.len();
         let entry = self.entries[next_index].clone();
         let (from, to) = snap_range_for_pills(draft, yank.from, yank.to);
-        draft.set_selection(from, to);
-        draft.insert(&entry);
+        replace_range_recorded(draft, from, to, &entry);
         let cursor = draft.focus;
         self.last = Some(LastKillAction {
             snapshot: Snapshot::capture(draft, root),
@@ -445,8 +443,7 @@ impl EditorOps {
             return false;
         }
         let deleted = draft.text[from..to].to_owned();
-        draft.set_selection(from, to);
-        draft.insert("");
+        replace_range_recorded(draft, from, to, "");
         self.kill_ring.record_kill(draft, root, &before, &deleted, merge);
         true
     }
@@ -624,6 +621,14 @@ fn snap_caret_out_of_pill(draft: &TextEdit, at: usize, forward: bool) -> usize {
         }
     }
     at
+}
+
+/// 用 `undo_group` 包裹临时选区替换，确保撤销恢复编辑前真实的光标/选区而非 `[from, to]`。
+fn replace_range_recorded(draft: &mut TextEdit, from: usize, to: usize, replacement: &str) {
+    draft.undo_group(|e| {
+        e.set_selection(from, to);
+        e.insert(replacement);
+    });
 }
 
 fn snap_range_for_pills(draft: &TextEdit, from: usize, to: usize) -> (usize, usize) {

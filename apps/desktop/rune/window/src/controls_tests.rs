@@ -1354,6 +1354,65 @@ fn editor_alt_undo_redo_and_spelling_noop() {
     key(&mut rt, Key::Text(".".into()), ctrl_mods());
     assert_eq!(rt.state.draft.text, "alpha ");
     assert!(rt.state.intent.is_none());
+
+    // 复现 extend 用例：连续 Ctrl+U 后经 Ctrl+- / Ctrl+_ / Ctrl+^ / Ctrl+Shift+6 恢复折叠光标而非临时选区。
+    let ext = "首行 ab\n甲乙🐱";
+    assert_eq!(ext.len(), 20);
+    set_draft(&mut rt, ext, ext.len(), ext.len());
+    key(&mut rt, Key::Command('u'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "首行 ab\n");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (10, 10));
+    key(&mut rt, Key::Command('u'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "首行 ab");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (9, 9));
+    key(&mut rt, Key::Command('-'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "首行 ab\n");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (10, 10));
+    key(&mut rt, Key::Command('_'), ctrl_mods() | Mods::SHIFT);
+    assert_eq!(rt.state.draft.text, ext);
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (20, 20));
+    key(&mut rt, Key::Command('^'), ctrl_mods() | Mods::SHIFT);
+    assert_eq!(rt.state.draft.text, "首行 ab\n");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (10, 10));
+    key(&mut rt, Key::Command('6'), ctrl_mods() | Mods::SHIFT);
+    assert_eq!(rt.state.draft.text, "首行 ab");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (9, 9));
+
+    // Ctrl+W 与 Alt+D 撤销均恢复折叠光标（无临时选区），且 yank/yank_pop 撤销同样恢复原光标。
+    set_draft(&mut rt, "one two three", 13, 13);
+    key(&mut rt, Key::Command('w'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "one two ");
+    key(&mut rt, Key::Command('-'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "one two three");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (13, 13));
+
+    set_draft(&mut rt, "one two three", 0, 0);
+    key(&mut rt, Key::Command('d'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, " two three");
+    key(&mut rt, Key::Command('-'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "one two three");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (0, 0));
+
+    // yank + yank_pop 撤销应分别恢复 yank_pop 前与 yank 前的折叠光标。
+    rt.update(|s, _| s.controls.editor = Default::default());
+    set_draft(&mut rt, "aa bb", 5, 5);
+    key(&mut rt, Key::Command('w'), ctrl_mods());
+    set_draft(&mut rt, "cc dd", 5, 5);
+    key(&mut rt, Key::Command('w'), ctrl_mods());
+    set_draft(&mut rt, "out ", 4, 4);
+    rt.update(|s, _| {
+        let root = s.ui.current.clone();
+        assert!(s.controls.editor.kill_ring.yank(&mut s.draft, &root));
+    });
+    assert_eq!(rt.state.draft.text, "out dd");
+    key(&mut rt, Key::Command('y'), Mods::ALT);
+    assert_eq!(rt.state.draft.text, "out bb");
+    key(&mut rt, Key::Command('-'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "out dd");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (6, 6));
+    key(&mut rt, Key::Command('-'), ctrl_mods());
+    assert_eq!(rt.state.draft.text, "out ");
+    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (4, 4));
 }
 
 #[test]
