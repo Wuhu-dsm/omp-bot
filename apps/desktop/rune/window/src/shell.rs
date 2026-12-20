@@ -477,7 +477,7 @@ fn spacer() -> El {
 fn note(s: &State) -> Option<&str> {
     #[cfg(feature = "native")]
     if s.live.client {
-        return s.live.note();
+        return s.live.note().or_else(|| s.controls.editor.notice());
     }
     #[cfg(feature = "native")]
     if s.live.demo {
@@ -494,7 +494,7 @@ fn note(s: &State) -> Option<&str> {
     if s.read_only {
         Some("当前窗口只读")
     } else {
-        None
+        s.controls.editor.notice()
     }
 }
 fn workspace(s: &State, p: Palette) -> El {

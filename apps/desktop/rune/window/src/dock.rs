@@ -136,6 +136,9 @@ fn editor(s: &State, p: &Palette) -> El {
         })
         .on_focus_change(|s: &mut State, focus, tx: &mut Tx| {
             s.controls.editor_focus = focus;
+            if !focus {
+                s.controls.editor.clear_transient();
+            }
             tx.motion_curve(tween(s, 0.16));
         });
     field.child(rune::auto_grow(input, 1, 7).max_h(max))
