@@ -17,20 +17,20 @@ use std::{
 const RPC_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// 唯一的管道所有者。超时时抛弃整条连接，不把迟到的授权当成下一次的结果。
-struct Connection {
-    ask: Sender<()>,
+pub(crate) struct Connection {
+    ask: Sender<&'static [u8]>,
     replies: Receiver<io::Result<Value>>,
 }
 
 impl Connection {
-    fn new(stream: File) -> Self {
-        let (ask, next) = mpsc::channel();
+    pub(crate) fn new(stream: File) -> Self {
+        let (ask, next) = mpsc::channel::<&'static [u8]>();
         let (send, replies) = mpsc::channel();
         thread::spawn(move || {
             let mut stream = BufReader::new(stream);
-            while next.recv().is_ok() {
+            while let Ok(request) = next.recv() {
                 let answer = (|| -> io::Result<Value> {
-                    stream.get_mut().write_all(b"{\"op\":\"binding\"}\n")?;
+                    stream.get_mut().write_all(request)?;
                     let mut line = String::new();
                     stream.read_line(&mut line)?;
                     if !line.ends_with('\n') {
@@ -48,7 +48,29 @@ impl Connection {
     }
 
     fn inspect(&mut self) -> io::Result<Value> {
-        self.ask.send(()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+        self.query(b"{\"op\":\"binding\"}\n")
+    }
+
+    pub(crate) fn grant(&mut self) -> io::Result<(Value, u64)> {
+        let mut reply = self.inspect()?;
+        let grant = reply["binding"].take();
+        let rejected = reply["rejected"].as_u64().ok_or_else(malformed)?;
+        if !grant.is_null()
+            && (grant["window"] != "main"
+                || !grant["host"].is_string()
+                || !grant["epoch"].is_string()
+                || !grant["root"].is_string()
+                || !grant["approval"].is_string())
+        {
+            return Err(permission());
+        }
+        Ok((grant, rejected))
+    }
+
+    fn query(&self, request: &'static [u8]) -> io::Result<Value> {
+        self.ask
+            .send(request)
+            .map_err(|_| io::ErrorKind::BrokenPipe)?;
         self.replies
             .recv_timeout(RPC_TIMEOUT)
             .map_err(|error| match error {
@@ -83,6 +105,27 @@ pub(crate) struct Bridge<'a> {
     metrics: sessions::Usage,
     report_due: Option<Instant>,
     list_due: bool,
+    agents: Option<Vec<Value>>,
+}
+
+/// 只向当前根交付已登记代理的公开字段。
+fn agent_entries(reply: &Value, root: &str) -> io::Result<Vec<Value>> {
+    if reply["root"] != root {
+        return Err(permission());
+    }
+    reply["agents"]
+        .as_array()
+        .ok_or_else(malformed)?
+        .iter()
+        .map(|item| {
+            let id = item["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(malformed)?;
+            let status = item["status"].as_str().ok_or_else(malformed)?;
+            Ok(json!({"id":id,"status":status}))
+        })
+        .collect()
 }
 
 fn stop(surface: &Surface) -> Option<&Value> {
@@ -144,6 +187,7 @@ impl<'a> Bridge<'a> {
             metrics: Default::default(),
             report_due: None,
             list_due: true,
+            agents: None,
         }
     }
     pub(crate) fn model(&self) -> &str {
@@ -171,6 +215,7 @@ impl<'a> Bridge<'a> {
             return Err(permission());
         }
         self.root = Some(root.into());
+        self.agents = Some(agent_entries(identity, root)?);
         self.connection = Some(Connection::new(pipe));
         self.refresh(ui)
     }
@@ -195,23 +240,10 @@ impl<'a> Bridge<'a> {
     }
 
     fn inspect(&mut self) -> io::Result<(Value, u64)> {
-        let mut reply = self
-            .connection
+        self.connection
             .as_mut()
             .ok_or(io::ErrorKind::NotConnected)?
-            .inspect()?;
-        let grant = reply["binding"].take();
-        let rejected = reply["rejected"].as_u64().ok_or_else(malformed)?;
-        if !grant.is_null()
-            && (grant["window"] != "main"
-                || !grant["host"].is_string()
-                || !grant["epoch"].is_string()
-                || !grant["root"].is_string()
-                || !grant["approval"].is_string())
-        {
-            return Err(permission());
-        }
-        Ok((grant, rejected))
+            .grant()
     }
 
     fn refresh(&mut self, ui: &mut impl Write) -> io::Result<()> {
@@ -237,6 +269,12 @@ impl<'a> Bridge<'a> {
                 return Err(permission());
             }
             self.root = Some(root.to_owned());
+            let list = self
+                .connection
+                .as_ref()
+                .ok_or(io::ErrorKind::NotConnected)?
+                .query(b"{\"op\":\"list\"}\n")?;
+            self.agents = Some(agent_entries(&list, root)?);
             self.wire.reset_view();
             self.checkpoint = None;
             self.report_due = None;
@@ -376,6 +414,12 @@ impl<'a> Bridge<'a> {
             self.list_due = false;
         }
         deliver(ui, &view)?;
+        if let Some(entries) = self.agents.take() {
+            deliver(
+                ui,
+                &json!({"op":"agents","binding":grant,"entries":entries}),
+            )?;
+        }
         if let Some(ack) = edit_ack {
             deliver(ui, &ack)?;
         }

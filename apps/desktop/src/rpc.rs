@@ -51,6 +51,14 @@ pub fn create() -> io::Result<(String, Pending)> {
 pub fn list(pending: Pending, expected: u32, child: OwnedHandle) -> io::Result<(File, Value)> {
     let Pending(mut pipe) = pending;
     let handle = pipe.as_raw_handle();
+    // 引导可能在 RPC 挂接前被取消。等待客户期间保留进程退出检查，
+    // 避免每次重开都留下一个永久堵在 ConnectNamedPipe 的线程。
+    let mut pid = 0;
+    while unsafe { GetNamedPipeClientProcessId(handle, &mut pid) } == 0 || pid == 0 {
+        if unsafe { WaitForSingleObject(child.as_raw_handle(), 25) } != WAIT_TIMEOUT {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+    }
     // 管道和进程句柄均由当前调用独占。客户端可能已在监听前连上。
     if unsafe { ConnectNamedPipe(handle, null_mut()) } == 0 {
         let error = io::Error::last_os_error();
@@ -58,7 +66,6 @@ pub fn list(pending: Pending, expected: u32, child: OwnedHandle) -> io::Result<(
             return Err(error);
         }
     }
-    let mut pid = 0;
     if unsafe { GetNamedPipeClientProcessId(handle, &mut pid) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -91,6 +98,28 @@ mod tests {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    #[test]
+    fn setup_exit_before_rpc_does_not_leave_a_listener() -> io::Result<()> {
+        let (_name, pending) = create()?;
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "exit 0"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        let id = child.id();
+        let handle = child.as_handle().try_clone_to_owned()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(list(pending, id, handle)).unwrap());
+        child.wait()?;
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap()
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        Ok(())
+    }
 
     #[test]
     fn rejects_a_client_other_than_the_live_child() -> io::Result<()> {

@@ -7,6 +7,7 @@ mod host;
 mod metrics;
 mod rpc;
 mod sessions;
+mod startup;
 mod surface;
 mod wire;
 
@@ -107,10 +108,6 @@ fn run(
     sender: SyncSender<Event>,
     ui: &mut ChildStdin,
 ) -> io::Result<()> {
-    let key = env::var("OMP_BOT_API_KEY").unwrap_or_default();
-    if key.trim().is_empty() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
     let home = env::var_os("OMP_BOT_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"D:\Codex\work\omp-bot\profile"));
@@ -118,8 +115,17 @@ fn run(
     let mut catalog = catalog::Catalog::new(&model, env::var("OMP_BOT_MODELS").ok().as_deref())?;
     let port = env::var("OMP_BOT_PORT")
         .unwrap_or_else(|_| "7863".into())
-        .parse()
-        .map_err(|_| io::ErrorKind::InvalidInput)?;
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let key = match env::var("OMP_BOT_API_KEY") {
+        Ok(key) if !key.trim().is_empty() => key,
+        _ => match startup::configure(dir, events, &sender, ui, &model, port)? {
+            Some(key) => key,
+            None => return Ok(()),
+        },
+    };
     let approval = env::var("OMP_BOT_APPROVAL").as_deref() == Ok("write");
     let mut resume: Option<String> = None;
     let mut checkpoint = None;
@@ -183,7 +189,9 @@ fn serve(
             Ok(Event::Output(source, bytes)) if source == pid => {
                 bridge.feed(&bytes, &mut input, ui)?
             }
-            Ok(Event::Intent(intent)) => bridge.send(&intent, &mut input, ui)?,
+            Ok(Event::Intent(intent)) if intent["event"]["ev"] != "setup" => {
+                bridge.send(&intent, &mut input, ui)?
+            }
             Ok(Event::Closed) => break,
             Ok(Event::End(source)) if source == pid => return Err(io::ErrorKind::BrokenPipe.into()),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -231,14 +239,6 @@ fn main() -> io::Result<()> {
     let result = run(dir, &events, sender, &mut ui);
     if let Err(ref err) = result {
         let message = match err.kind() {
-            io::ErrorKind::NotFound
-                if env::var("OMP_BOT_API_KEY")
-                    .unwrap_or_default()
-                    .trim()
-                    .is_empty() =>
-            {
-                "请设置本机模型密钥 OMP_BOT_API_KEY 后重新打开。"
-            }
             io::ErrorKind::WouldBlock => "此会话已打开，请回到原窗口。",
             io::ErrorKind::InvalidInput => "请检查本机模型、端口及资料目录设置。",
             io::ErrorKind::TimedOut => "等待 OMP 超时，重开后请先核对历史。",

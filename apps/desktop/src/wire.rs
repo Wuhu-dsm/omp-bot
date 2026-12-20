@@ -12,13 +12,26 @@ pub(crate) struct Wire {
     pending: Vec<u8>,
     chunks: HashMap<String, String>,
     surfaces: Vec<Surface>,
+    setup: Option<String>,
     published: Option<u64>,
     changes: Vec<Value>,
 }
 
-fn packet(input: &mut impl Write, header: &str, payload: &Value) -> io::Result<()> {
+pub(crate) fn packet(input: &mut impl Write, header: &str, payload: &Value) -> io::Result<()> {
     input.write_all(format!("\x1b_tsp;{header};{payload}\x1b\\").as_bytes())?;
     input.flush()
+}
+
+pub(crate) fn bound_header(verb: &str, binding: &Value) -> Option<String> {
+    let mut header = String::from(verb);
+    for key in ["host", "root", "window", "epoch", "approval"] {
+        let value = binding[key].as_str()?;
+        if (key != "approval" && value.is_empty()) || value.contains([';', '\x1b', '\r', '\n']) {
+            return None;
+        }
+        header.push_str(&format!(";{key}={value}"));
+    }
+    Some(header)
 }
 
 impl Wire {
@@ -94,7 +107,13 @@ impl Wire {
                         current.effects.clear();
                     }
                     self.surfaces.retain(|s| s.id != id);
+                    if self.setup.as_deref() == Some(id) {
+                        self.setup = None;
+                    }
                     if verb == "o" {
+                        if data["role"] == "omp.app.setup" {
+                            self.setup = Some(id.to_owned());
+                        }
                         self.surfaces.push(Surface::new(id));
                     }
                     changed = true;
@@ -140,6 +159,11 @@ impl Wire {
 
     pub(crate) fn surface(&self) -> Option<&Surface> {
         self.surfaces.last().filter(|s| s.last.is_some())
+    }
+
+    pub(crate) fn in_setup(&self) -> bool {
+        self.surface()
+            .is_some_and(|s| self.setup.as_deref() == Some(&s.id))
     }
 
     /// 一次读取可能合并多个连续帧。Rune 校验接收端上一帧的序号。
@@ -200,17 +224,9 @@ impl Wire {
         {
             return Ok(false);
         }
-        let mut header = String::from("e");
-        for key in ["host", "root", "window", "epoch", "approval"] {
-            let Some(value) = captured[key].as_str() else {
-                return Ok(false);
-            };
-            if (key != "approval" && value.is_empty()) || value.contains([';', '\x1b', '\r', '\n'])
-            {
-                return Ok(false);
-            }
-            header.push_str(&format!(";{key}={value}"));
-        }
+        let Some(header) = bound_header("e", captured) else {
+            return Ok(false);
+        };
         if !surface.permitted(event, string(&captured["approval"])?, !refs.is_empty()) {
             return Ok(false);
         }

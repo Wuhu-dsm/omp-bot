@@ -1,4 +1,20 @@
 use super::*;
+
+#[test]
+fn agent_rows_are_bound_to_the_list_root_and_only_show_public_fields() -> io::Result<()> {
+    let reply =
+        json!({"root":"A","agents":[{"id":"task-1","status":"idle","sessionFile":"private"}]});
+    assert_eq!(
+        agent_entries(&reply, "A")?,
+        [json!({"id":"task-1","status":"idle"})]
+    );
+    assert_eq!(
+        agent_entries(&reply, "B").unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert!(agent_entries(&json!({"root":"A","agents":[{"status":"running"}]}), "A").is_err());
+    Ok(())
+}
 #[test]
 fn unresponsive_grant_is_bounded_and_not_retried() {
     let (ask, received) = mpsc::channel();

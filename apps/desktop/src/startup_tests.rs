@@ -1,0 +1,98 @@
+use super::*;
+
+fn intent(rev: u64, key: &str) -> Value {
+    json!({"kind":"intent","window":"main","event":{"ev":"setup","rev":rev,"key":key}})
+}
+
+#[test]
+fn a_click_only_applies_to_its_own_page_and_window() {
+    let page = Page::new("providers");
+    let mut click = intent(4, "skip");
+    assert_eq!(action(&click, 4, &page), Some("skip"));
+    assert!(action(&click, 5, &Page::new("model")).is_none());
+    assert!(action(&click, 4, &Page::new("loading")).is_none());
+    assert!(action(&intent(4, "start"), 4, &page).is_none());
+    assert!(action(&intent(4, "login"), 4, &Page::new("ready")).is_none());
+    click["window"] = "other".into();
+    assert!(action(&click, 4, &page).is_none());
+    click["window"] = "main".into();
+    click["event"]["text"] = "/login".into();
+    assert!(action(&click, 4, &page).is_none());
+}
+
+#[test]
+fn first_use_accepts_only_a_current_nonempty_key_and_does_not_echo_it() -> io::Result<()> {
+    let (sender, events) = std::sync::mpsc::sync_channel(8);
+    for (rev, sample) in [
+        (1, "stale"),
+        (0, "  "),
+        (0, "invalid\ninput"),
+        (0, "fixture-only"),
+    ] {
+        let mut input = intent(rev, "connect");
+        input["event"]["secret"] = sample.into();
+        sender.send(Event::Intent(input)).unwrap();
+    }
+    sender.send(Event::Closed).unwrap();
+    let mut ui = Vec::new();
+    let key = configure(Path::new(""), &events, &sender, &mut ui, "test-model", 9000)?;
+    assert_eq!(key.as_deref(), Some("fixture-only"));
+    let notice: Value = serde_json::from_slice(&ui)?;
+    assert_eq!(notice["readonly"], true);
+    assert_eq!(notice["setup"], true);
+    assert_eq!(notice["rev"], 0);
+    assert_eq!(notice["port"], 9000);
+    assert_eq!(notice["model"], "test-model");
+    assert!(!String::from_utf8(ui).unwrap().contains("fixture-only"));
+    Ok(())
+}
+
+fn picker(role: &str, action: &str) -> io::Result<Wire> {
+    let mut bytes = Vec::new();
+    packet(&mut bytes, "o", &json!({"id":"sf","role":role}))?;
+    let node = json!({"k":"picker","id":"pick","p":{"noun":"providers","actions":[{"id":action}],
+        "items":[{"label":"Demo","detail":"sensitive"},{"label":"invalid\nlabel"}]}});
+    packet(
+        &mut bytes,
+        "f",
+        &json!({"sf":"sf","s":1,"ops":[["add","pick","sf",null,node]]}),
+    )?;
+    let mut wire = Wire::default();
+    wire.feed(&bytes, &mut Vec::new())?;
+    Ok(wire)
+}
+
+#[test]
+fn only_mounted_provider_labels_cross_the_window_boundary() -> io::Result<()> {
+    let setup = picker("omp.app.setup", "skip")?;
+    let providers = mounted(&setup, false).unwrap();
+    assert_eq!(providers.name, "providers");
+    assert_eq!(providers.names, ["Demo"]);
+    assert!(mounted(&setup, true).is_none());
+    assert!(mounted(&picker("omp.app.setup", "confirm")?, false).is_none());
+    assert!(mounted(&picker("omp.session", "skip")?, false).is_none());
+    let login = mounted(&picker("omp.session", "close")?, true).unwrap();
+    let mut ui = Vec::new();
+    let mut rev = 6;
+    login.show(&mut ui, &mut rev)?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ui)?,
+        json!({"op":"setup","page":"login","rev":7,"names":["Demo"]})
+    );
+    assert!(action(&intent(rev, "cancel"), rev, &login).is_some());
+    assert!(action(&intent(rev, "skip"), rev, &login).is_none());
+    Ok(())
+}
+
+#[test]
+fn temporary_profile_has_no_model_or_key_and_is_removed_on_drop() -> io::Result<()> {
+    let scratch = Scratch::create()?;
+    let home = scratch.0.clone();
+    assert!(home.starts_with(r"D:\"));
+    assert!(home.read_dir()?.next().is_none());
+    fs::create_dir(home.join("agent"))?;
+    fs::write(home.join("agent/setup.yml"), "setupVersion: 3\n")?;
+    drop(scratch);
+    assert!(!home.exists());
+    Ok(())
+}

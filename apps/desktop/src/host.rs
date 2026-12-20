@@ -26,7 +26,7 @@ impl Drop for Host {
     }
 }
 
-fn profile(home: &Path, catalog: &Catalog, port: u16) -> io::Result<File> {
+fn lock(home: &Path) -> io::Result<File> {
     let mut components = home.components();
     if !matches!(components.next(), Some(Component::Prefix(prefix)) if prefix.kind() == Prefix::Disk(b'D'))
         || !home.is_absolute()
@@ -64,6 +64,11 @@ fn profile(home: &Path, catalog: &Catalog, port: u16) -> io::Result<File> {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
+    Ok(writer)
+}
+
+fn profile(home: &Path, catalog: &Catalog, port: u16) -> io::Result<File> {
+    let writer = lock(home)?;
     // 只向专用资料目录写入本机模型元数据。配置引用环境变量名，不保存密钥。
     let provider = json!({"providers": {"localtest": {
         "baseUrl": format!("http://127.0.0.1:{port}/v1"),
@@ -109,24 +114,8 @@ pub fn start(
             "请检查本机模型配置",
         ));
     }
-    if env::var_os("WIN_PROOF_RPC_IO").is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "桌面端不接受外部驱动管道",
-        ));
-    }
+    let mut cmd = command(bundle)?;
     let writer = profile(home, catalog, port)?;
-    let (pipe, pending) = rpc::create()?;
-    let tmp = home.join("tmp");
-    let mut cmd = Command::new(bundle.join("bun.exe"));
-    cmd.env_clear();
-    for name in ["PATH", "SystemRoot", "COMSPEC", "PATHEXT"] {
-        if let Some(value) = env::var_os(name) {
-            cmd.env(name, value);
-        }
-    }
-    cmd.arg(bundle.join("omp/node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"))
-        .arg("--offline");
     if let Some(id) = resume {
         if !crate::sessions::valid(id) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -140,10 +129,44 @@ pub fn start(
     } else {
         cmd.arg("--no-tools");
     }
+    cmd.arg("--model")
+        .arg(format!("localtest/{}", catalog.active))
+        .env("OMP_SKIP_SETUP", "1")
+        .env("M0_LOCAL_KEY", key);
+    launch(cmd, home, writer)
+}
+
+/// 空配置单独启动，不加载已有账户、模型或会话。
+pub(crate) fn wizard(bundle: &Path, home: &Path, token: &str) -> io::Result<Host> {
+    let mut cmd = command(bundle)?;
+    cmd.arg("--no-tools").env("WIN_PROOF_WIZARD", token);
+    launch(cmd, home, lock(home)?)
+}
+
+fn command(bundle: &Path) -> io::Result<Command> {
+    if env::var_os("WIN_PROOF_RPC_IO").is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "桌面端不接受外部驱动管道",
+        ));
+    }
+    let mut cmd = Command::new(bundle.join("bun.exe"));
+    cmd.env_clear();
+    for name in ["PATH", "SystemRoot", "COMSPEC", "PATHEXT"] {
+        if let Some(value) = env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    cmd.arg(bundle.join("omp/node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"))
+        .arg("--offline");
+    Ok(cmd)
+}
+
+fn launch(mut cmd: Command, home: &Path, writer: File) -> io::Result<Host> {
+    let (pipe, pending) = rpc::create()?;
+    let tmp = home.join("tmp");
     cmd.arg("--session-dir")
         .arg(home.join("sessions"))
-        .arg("--model")
-        .arg(format!("localtest/{}", catalog.active))
         .args([
             "--no-extensions",
             "--no-skills",
@@ -168,10 +191,8 @@ pub fn start(
         .env("OMP_DAEMON_DIR", home.join("daemon"))
         .env("OMP_DAEMON_RESUME_LEASE_GRACE_MS", "50")
         .env("OMP_DAEMON_IDLE_GRACE_MS", "50")
-        .env("OMP_SKIP_SETUP", "1")
         .env("TERM", "xterm-256color")
         .env("TERM_PROGRAM", "omp-bot")
-        .env("M0_LOCAL_KEY", key)
         .env("M0_RPC_FD", pipe)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
