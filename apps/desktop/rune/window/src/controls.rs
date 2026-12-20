@@ -9,6 +9,10 @@ pub(crate) struct Controls {
     pub menu: Option<crate::dock::Menu>,
     /// 打开模型窗口后立即退出时，只清理本窗口请求的选择器。
     pub pending_picker: Option<String>,
+    pub model_highlight: Option<String>,
+    pub model_plot: bool,
+    #[cfg(feature = "native")]
+    pub completion_pointer: crate::dock::CompletionPointer,
     pub completion_hidden: bool,
     pub highlighted: usize,
     pub filter: rune::TextEdit,
@@ -17,7 +21,6 @@ pub(crate) struct Controls {
     pub pointer_stop: Option<String>,
     pub pressed_item: Option<(String, String)>,
     pub editor_focus: bool,
-    pub edge_hover: bool,
     /// 只保存已挂载且超出 6.5 行的气泡，布尔值表示用户是否展开。
     pub expanded: std::collections::HashMap<std::rc::Rc<str>, bool>,
     /// 宿主允许当前目标接收本地停止快捷键。
@@ -280,6 +283,23 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if crate::dock::completion_key(s, ev, tx) {
         s.controls.editor.clear_transient();
+        return true;
+    }
+    #[cfg(feature = "native")]
+    if ev.mods == rune::Mods::NONE
+        && matches!(ev.key, Key::Tab | Key::Right | Key::Escape)
+        && s.live.client
+        && can_edit_composer(s)
+        && crate::dock::visible_ghost(s).is_some()
+    {
+        if !tx.key_repeat() {
+            s.controls.editor.clear_transient();
+            match ev.key {
+                Key::Escape => s.controls.completion_hidden = true,
+                Key::Right => s.intent = Some(Intent::Raw("\x1b[C".into())),
+                _ => s.intent = Some(Intent::Raw("\t".into())),
+            }
+        }
         return true;
     }
     if !m.ctrl && !m.alt && !m.logo && !m.shift && can_edit_composer(s) {

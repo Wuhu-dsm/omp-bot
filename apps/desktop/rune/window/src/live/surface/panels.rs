@@ -694,7 +694,7 @@ pub(crate) fn panel_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     && let Some(idx) = current
                     && history_available(s, &picker_id)
                 {
-                    s.live.completing = Some(s.draft.text.clone());
+                    s.live.completing = Some(crate::live::composer::Pending::capture(s));
                     s.intent = Some(Intent::Activate(picker_id, enabled_ids[idx].clone()));
                 }
                 return true;
@@ -1145,7 +1145,7 @@ fn history_action_button(s: &State, el: El, picker_id: &str, act: &'static str, 
     dock::bound_press(el, &identity, move |s, _, _| {
         if history_available(s, &id) {
             if act == "insert" {
-                s.live.completing = Some(s.draft.text.clone());
+                s.live.completing = Some(crate::live::composer::Pending::capture(s));
             }
             s.intent = Some(Intent::Action(act, id.clone()));
         }
@@ -1307,7 +1307,7 @@ fn history_overlay(s: &State, history: &HistoryPicker) -> El {
                         return;
                     }
                     if selected {
-                        s.live.completing = Some(s.draft.text.clone());
+                        s.live.completing = Some(crate::live::composer::Pending::capture(s));
                         s.intent = Some(Intent::Activate(picker_id.clone(), item_id.clone()));
                     } else {
                         s.intent = Some(Intent::Complete(picker_id.clone(), item_id.clone()));

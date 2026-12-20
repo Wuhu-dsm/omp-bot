@@ -487,13 +487,13 @@ fn composer_geometry() {
         let [x, y, w, h] = rt.presented("composer").unwrap().0;
         let editor = rt.presented("editor").unwrap().0;
         let button = rt.presented("send").unwrap().0;
-        let inset = if w <= 400. { 7. } else { 10. };
+        let inset = if w <= 400. { 8. } else { 12. };
         println!("composer {width}x{height} {dark} {w}x{h} editor {editor:?} send {button:?}");
         let short = height <= 510.;
-        assert_eq!(h, if short { 74. } else { 90. });
-        assert_eq!(button[2..], [32., 32.]);
-        assert_eq!(button[0] + 32. + inset, x + w);
-        assert_eq!(button[1] + 32. + if short { 7. } else { 10. }, y + h);
+        assert_eq!(h, if short { 82. } else { 100. });
+        assert_eq!(button[2..], [34., 34.]);
+        assert_eq!(button[0] + 34. + inset, x + w);
+        assert_eq!(button[1] + 34. + if short { 7. } else { 11. }, y + h);
         let field = rt
             .elements()
             .into_iter()
@@ -502,7 +502,7 @@ fn composer_geometry() {
         assert_eq!(editor[0], x + inset);
         assert_eq!(editor[2], w - inset * 2.);
         assert_eq!(editor[0] + field.inset[0], x + inset + 7.);
-        assert_eq!(editor[1], y + if short { 9. } else { 13. });
+        assert_eq!(editor[1], y + if short { 9. } else { 17. });
         click(&mut rt, "editor");
         paste(&mut rt, &"测试\n".repeat(18));
         for _ in 0..30 {
@@ -510,13 +510,13 @@ fn composer_geometry() {
         }
         let expanded = rt.presented("composer").unwrap().0[3];
         let height_limit = if short {
-            44.
+            48.
         } else if height <= 660. {
             72.
         } else {
-            168.
+            140.
         };
-        assert_eq!(expanded, h + height_limit - if short { 24. } else { 29. });
+        assert_eq!(expanded, h + height_limit - 30.);
     }
 }
 
@@ -596,8 +596,18 @@ fn composer_menu_navigation() {
     click(&mut rt, "modelTrigger");
     click(&mut rt, "picker-choice");
     assert_eq!(rt.presented_focus_key(), Some("picker-filter"));
+    rt.update(|s, _| {
+        s.ui.model_picker = Some("models".into());
+        s.ui.models = vec!["localtest/reasoner".into()];
+    });
+    rt.frame(0.2);
+    assert!(rt.find("picker-item-0").is_some());
     paste(&mut rt, "无匹配");
-    assert!(rt.presented("picker-choice").is_none());
+    assert!(rt.find("picker-item-0").is_none());
+    assert!(rt.presented("picker-item-0").is_none());
+    key(&mut rt, Key::Enter, Mods::NONE);
+    assert!(rt.state.intent.is_none());
+    assert_eq!(rt.presented_focus_key(), Some("picker-filter"));
     key(&mut rt, Key::Escape, Mods::NONE);
     assert_eq!(rt.presented_focus_key(), Some("picker-choice"));
     click(&mut rt, "editor");
@@ -795,6 +805,8 @@ fn composer_commands_are_insert_only() {
                     id: format!("list/{name}"),
                     label: format!("/{name}"),
                     detail: "会话".to_owned(),
+                    command: Some(name.to_owned()),
+                    ..Default::default()
                 })
                 .collect();
         });
@@ -865,6 +877,8 @@ fn composer_model_picker_uses_attached_node() {
             key(&mut rt, Key::Escape, Mods::NONE);
         }
         if method == 2 {
+            let [_, top, _, height] = rt.presented("composer-menu").unwrap().0;
+            assert!(top + height <= rt.presented("composer").unwrap().0[1]);
             paste(&mut rt, "另");
             assert!(rt.find("picker-item-1").is_none());
             click(&mut rt, "picker-item-0");
@@ -886,6 +900,46 @@ fn composer_model_picker_uses_attached_node() {
             dock::close_unclaimed_picker(s);
         });
         assert!(rt.state.intent.is_none());
+    }
+}
+
+#[test]
+fn composer_frontier_only_previews_selectable_models_and_cancel_keeps_draft() {
+    for (width, dark) in [(1440., false), (500., true)] {
+        let mut rt = dock_surface(width, 760., dark, true);
+        click(&mut rt, "editor");
+        paste(&mut rt, "不切换模型");
+        click(&mut rt, "modelTrigger");
+        click(&mut rt, "picker-choice");
+        rt.update(|s, _| {
+            s.ui.model_picker = Some("models".into());
+            s.ui.models = vec!["localtest/a".into(), "localtest/b".into()];
+            s.ui.model_props = Some(serde_json::json!({
+                "selected":"localtest/a", "current":["localtest/a"],
+                "items":[{"id":"localtest/a","label":"A"},{"id":"localtest/b","label":"B"}]
+            }));
+            s.ui.model_chart = Some(serde_json::json!({
+                "kind":"scatter", "frontier":"up-left", "xLog":true, "points":[
+                    {"id":"localtest/a","x":1,"y":30},
+                    {"id":"unknown/c","x":2,"y":40},
+                    {"id":"localtest/b","x":4,"y":50}
+                ]
+            }));
+        });
+        rt.frame(0.);
+        if width < 600. {
+            assert!(rt.find("frontier-point-1").is_none());
+            click(&mut rt, "model-plot");
+        } else {
+            assert!(rt.find("picker-item-1").is_some());
+        }
+        assert!(rt.find("frontier-point-2").is_none());
+        click(&mut rt, "frontier-point-1");
+        assert_eq!(rt.state.intent, Some(Intent::Complete("models".into(), "localtest/b".into())));
+        rt.update(|s, _| s.intent = None);
+        key(&mut rt, Key::Escape, Mods::NONE);
+        assert_eq!(rt.state.ui.model, "本机模型");
+        assert_eq!(rt.state.draft.text, "不切换模型");
     }
 }
 

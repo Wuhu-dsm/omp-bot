@@ -149,6 +149,171 @@ fn edit_ack_follows_authoritative_patch_and_stale_input_writes_nothing() -> io::
 }
 
 #[test]
+fn composer_receipts_follow_editor_and_picker_transitions_without_switching_model() -> io::Result<()> {
+    let catalog = crate::catalog::Catalog::new("model", None)?;
+    let mut bridge = Bridge::new(Path::new(""), &catalog, false);
+    bridge.root = Some("r".into());
+    bridge.list_due = false;
+    let (ask, _held) = mpsc::channel();
+    let (ready, replies) = mpsc::channel();
+    bridge.connection = Some(Connection { ask, replies });
+    let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
+    for _ in 0..16 {
+        ready.send(Ok(json!({"binding":grant,"rejected":0}))).unwrap();
+    }
+
+    let mut input = Vec::new();
+    let mut ui = Vec::new();
+    let frame = |s: u64, ops| {
+        let payload = json!({"sf":"s","s":s,"ops":ops});
+        format!("\x1b_tsp;f;{payload}\x1b\\")
+    };
+    let init = frame(1, json!([
+        ["add","ed","s",null,{"id":"ed","k":"editor","p":{"text":"/s","cursor":2,"sendable":true}}],
+        ["add","pop","s",null,{"id":"pop","k":"overlay","p":{"role":"omp.autocomplete","anchor":{"caret":"ed"}},"c":[
+            {"id":"col","k":"col","c":[{"id":"list","k":"list","c":[{"id":"list/session","k":"item"}]}]}
+        ]}],
+        ["add","clock","s",null,{"id":"clock","k":"text","p":{"text":"tick"}}]
+    ]));
+    bridge.wire.feed(format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\{init}").as_bytes(), &mut input)?;
+    bridge.wire.view(&grant).unwrap();
+
+    let read = |ui: &[u8]| serde_json::Deserializer::from_slice(ui).into_iter::<Value>().collect::<Result<Vec<_>,_>>();
+    let check = |ui: &[u8], sync: bool| -> io::Result<()> {
+        let updates = read(ui)?;
+        assert_eq!(updates[0]["op"], "ack");
+        assert_eq!(updates[0]["accepted"], true);
+        assert_eq!(updates[0]["keep"], true);
+        assert_eq!(updates[1]["op"], "patch");
+        assert_eq!(updates[1]["sync_draft"], sync);
+        assert_eq!(updates[1]["model"], "model");
+        assert!(updates[1]["files_reset"].is_null());
+        Ok(())
+    };
+    let complete = json!({"window":"main","binding":grant,"composer":{"id":"ed","text":"/s","cursor":2,"ghost":""},
+        "event":{"sf":"s","ev":"select","id":"list","item":"list/session"}});
+    input.clear();
+    bridge.send(&complete, &mut input, &mut ui)?;
+    assert!(!input.is_empty() && ui.is_empty());
+    bridge.feed(frame(2, json!([["set","clock",{"text":"tock"}]])).as_bytes(), &mut input, &mut ui)?;
+    assert!(bridge.sent.is_some());
+    assert_eq!(read(&ui)?[0]["sync_draft"], false);
+    ui.clear();
+    bridge.feed(
+        frame(3, json!([
+            ["set","ed",{"text":"/session ","cursor":9}],
+            ["del","list/session"],["add","list/list","list",null,{"id":"list/list","k":"item"}]
+        ])).as_bytes(), &mut input, &mut ui
+    )?;
+    check(&ui, true)?;
+
+    ui.clear();
+    bridge.feed(frame(4, json!([
+        ["del","pop"],["set","ed",{"text":"^","cursor":1}],
+        ["add","mention","s",null,{"id":"mention","k":"picker","p":{"role":"omp.mention-picker","modal":false,
+            "anchor":{"caret":"ed"},"selected":"model:localtest/a","items":[{"id":"model:localtest/a"},{"id":"model:localtest/b"}]}}]
+    ])).as_bytes(), &mut input, &mut ui)?;
+    ui.clear();
+    let arrow = json!({"window":"main","binding":grant,"composer":{"id":"ed","text":"^","cursor":1,"ghost":""},
+        "event":{"sf":"s","ev":"raw","raw":"\x1b[A"}});
+    bridge.send(&arrow, &mut input, &mut ui)?;
+    bridge.feed(frame(5, json!([["set","mention",{"selected":"model:localtest/b"}]])).as_bytes(), &mut input, &mut ui)?;
+    check(&ui, false)?;
+
+    ui.clear();
+    let activate = json!({"window":"main","binding":grant,"composer":{"id":"ed","text":"^","cursor":1,"ghost":""},
+        "event":{"sf":"s","ev":"activate","id":"mention","item":"model:localtest/b"}});
+    bridge.send(&activate, &mut input, &mut ui)?;
+    bridge.feed(frame(6, json!([
+        ["del","mention"],["set","ed",{"text":"^localtest/b ","cursor":13,"ghost":"continue"}]
+    ])).as_bytes(), &mut input, &mut ui)?;
+    check(&ui, true)?;
+
+    ui.clear();
+    input.clear();
+    let ghost = json!({"window":"main","binding":grant,
+        "composer":{"id":"ed","text":"^localtest/b ","cursor":13,"ghost":"continue"},
+        "event":{"sf":"s","ev":"raw","raw":"\t"}});
+    bridge.send(&ghost, &mut input, &mut ui)?;
+    assert!(String::from_utf8_lossy(&input).starts_with("\x1b_tsp;raw;"));
+    bridge.feed(frame(7, json!([["set","ed",{"ghost":"fresh prediction"}]])).as_bytes(), &mut input, &mut ui)?;
+    assert!(bridge.sent.is_some(), "ghost repaint is not acceptance");
+    ui.clear();
+    input.clear();
+    bridge.sent.as_mut().unwrap().sent -= RPC_TIMEOUT;
+    bridge.poll(&mut ui)?;
+    let result = read(&ui)?;
+    assert_eq!(result[0]["op"], "ack");
+    assert_eq!(result[0]["accepted"], false);
+    assert_eq!(result.last().unwrap()["sync_draft"], false);
+    assert!(bridge.sent.is_none() && input.is_empty());
+
+    let mut next = ghost;
+    next["composer"]["ghost"] = "fresh prediction".into();
+    ui.clear();
+    bridge.send(&next, &mut input, &mut ui)?;
+    bridge.feed(frame(8, json!([
+        ["set","ed",{"text":"^localtest/b fresh prediction","cursor":29,"ghost":null}]
+    ])).as_bytes(), &mut input, &mut ui)?;
+    check(&ui, true)?;
+    assert!(bridge.checkpoint.is_none() && bridge.sent.is_none());
+    Ok(())
+}
+
+#[test]
+fn complete_activation_obeys_command_receipts_and_never_bypasses_send_policy() -> io::Result<()> {
+    let catalog = crate::catalog::Catalog::new("model", None)?;
+    let mut bridge = Bridge::new(Path::new(""), &catalog, false);
+    bridge.root = Some("r".into());
+    bridge.list_due = false;
+    let (ask, _held) = mpsc::channel();
+    let (ready, replies) = mpsc::channel();
+    bridge.connection = Some(Connection { ask, replies });
+    let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
+    for _ in 0..8 {
+        ready.send(Ok(json!({"binding":grant,"rejected":0}))).unwrap();
+    }
+    let init = json!({"sf":"s","s":1,"ops":[
+        ["add","ed","s",null,{"id":"ed","k":"editor","p":{"text":"/","cursor":1,"sendable":true}}],
+        ["add","pop","s",null,{"id":"pop","k":"overlay","p":{"role":"omp.autocomplete","anchor":{"caret":"ed"}},"c":[
+            {"id":"col","k":"col","c":[{"id":"list","k":"list","c":[
+                {"id":"list/hotkeys","k":"item"},{"id":"list/resume","k":"item"},{"id":"list/copy","k":"item"}
+            ]}]}
+        ]}]
+    ]});
+    let mut input = Vec::new();
+    let mut ui = Vec::new();
+    bridge.wire.feed(format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(), &mut input)?;
+    bridge.wire.view(&grant).unwrap();
+    input.clear();
+    for item in ["list/resume","list/copy","list/hotkeys"] {
+        let mut intent = json!({"window":"main","binding":grant,"composer":{"id":"ed","text":"/","cursor":1,"ghost":""},
+            "event":{"sf":"s","ev":"activate","id":"list","item":item}});
+        if item == "list/hotkeys" {
+            intent["binding"]["epoch"] = "old".into();
+        }
+        bridge.send(&intent, &mut input, &mut ui)?;
+        assert!(input.is_empty() && bridge.sent.is_none());
+        assert!(String::from_utf8_lossy(&ui).contains("\"accepted\":false"));
+        ui.clear();
+    }
+    bridge.send(&json!({"window":"main","binding":grant,"composer":{"id":"ed","text":"/","cursor":1,"ghost":""},
+        "event":{"sf":"s","ev":"activate","id":"list","item":"list/hotkeys"}}), &mut input, &mut ui)?;
+    assert!(!input.is_empty() && ui.is_empty());
+    let update = json!({"sf":"s","s":2,"ops":[["del","pop"],["set","ed",{"text":"","cursor":0}],
+        ["add","hk","s",null,{"id":"hk","k":"overlay","p":{"role":"omp.overlay.hotkeys","modal":true}}]
+    ]});
+    bridge.feed(format!("\x1b_tsp;f;{update}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let replies = serde_json::Deserializer::from_slice(&ui).into_iter::<Value>().collect::<Result<Vec<_>,_>>()?;
+    assert_eq!(replies[0]["op"], "ack");
+    assert_eq!(replies[0]["accepted"], true);
+    assert_eq!(replies[0]["keep"], false);
+    assert_eq!(replies[1]["sync_draft"], false);
+    assert!(bridge.sent.is_none() && !bridge.exiting());
+    Ok(())
+}
+
+#[test]
 fn resync_quarantines_bad_frames_and_never_replays_actions() -> io::Result<()> {
     let catalog = crate::catalog::Catalog::new("model", None)?;
     let home = std::env::temp_dir().join(format!("omp-resync-{}", std::process::id()));

@@ -36,6 +36,10 @@ pub struct Suggestion {
     pub id: String,
     pub label: String,
     pub detail: String,
+    pub icon: String,
+    pub status: String,
+    pub disabled: bool,
+    pub command: Option<String>,
 }
 pub(super) struct Ui {
     pub git: Option<bool>,
@@ -45,6 +49,10 @@ pub(super) struct Ui {
     pub suggestions: Vec<Suggestion>,
     pub completion: Option<String>,
     pub model_picker: Option<String>,
+    pub mention: Option<Value>,
+    pub model_props: Option<Value>,
+    pub model_chart: Option<Value>,
+    pub ghost: String,
     pub editor_text: String,
     pub editor_cursor: usize,
     pub ink_bottom: f32,
@@ -96,6 +104,10 @@ impl Default for Ui {
             suggestions: vec![],
             completion: None,
             model_picker: None,
+            mention: None,
+            model_props: None,
+            model_chart: None,
+            ghost: String::new(),
             editor_text: String::new(),
             editor_cursor: 0,
             ink_bottom: 0.,
@@ -159,6 +171,10 @@ impl Ui {
             self.suggestions.clear();
             self.completion = None;
             self.model_picker = None;
+            self.mention = None;
+            self.model_props = None;
+            self.model_chart = None;
+            self.ghost.clear();
             self.last_title.clear();
             self.feedback.clear();
             self.copying = None;
@@ -219,6 +235,14 @@ impl State {
             return !self.show_approval && self.live.empty();
         }
         false
+    }
+    pub(crate) fn welcome_list(&self) -> bool {
+        self.controls.menu == Some(dock::Menu::ModelList)
+            || (self.ui.completion.is_some()
+                && self.controls.editor_focus
+                && self.controls.menu.is_none()
+                && !self.controls.completion_hidden
+                && !self.draft.is_composing())
     }
     pub fn column_width(&self) -> f32 {
         let w = self.ui.width;
@@ -555,6 +579,17 @@ fn workspace(s: &State, p: Palette) -> El {
                     Color::WHITE.alpha(0.92)
                 },
             );
+        if s.welcome_list() {
+            // 保持编辑器的父节点和序号。候选需要完整行高，不能让锚点向下挤进光标。
+            let opacity = if s.ui.height < 700. { 0. } else { 1. };
+            return view
+                .items_center()
+                .pt(8.)
+                .pb(14.)
+                .child(hero.opacity(opacity))
+                .child(word.opacity(opacity))
+                .child(draft.grow(1.).justify_end());
+        }
         let bottom = (s.ui.height * 0.23).clamp(110., 210.);
         let padding = bottom.min((s.ui.height - 64. - size * 264. / 540. - 180.).max(8.));
         return view

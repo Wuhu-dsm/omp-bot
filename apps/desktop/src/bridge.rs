@@ -2,7 +2,7 @@
 use crate::{
     deliver, sessions,
     surface::{Surface, malformed},
-    wire::{self, Wire},
+    wire::{self, ComposerAction, ComposerReceipt, Submitted, Wire},
 };
 use serde_json::{Value, json};
 use std::{
@@ -89,6 +89,7 @@ struct Receipt {
     edit: Option<Value>,
     expected: Option<Value>,
     panel: Option<crate::surface::mounted_panel::PanelAction>,
+    composer: Option<ComposerReceipt>,
 }
 
 fn is_session_switch(action: &str) -> bool {
@@ -312,6 +313,14 @@ impl<'a> Bridge<'a> {
 
     fn refresh(&mut self, ui: &mut impl Write) -> io::Result<()> {
         let (grant, rejected) = self.inspect()?;
+        if self.sent.as_ref().is_some_and(|r| {
+            r.composer.is_some()
+                && (r.binding != grant
+                    || (self.wire.surface().is_none() && r.sent.elapsed() >= RPC_TIMEOUT))
+        }) {
+            let r = self.sent.take().unwrap();
+            deliver(ui, &json!({"op":"ack","binding":r.binding,"keep":true,"accepted":false}))?;
+        }
         let switch = self
             .sent
             .as_ref()
@@ -361,7 +370,10 @@ impl<'a> Bridge<'a> {
         let mut edit_ack = None;
         let mut changed_model = switched;
         if let Some(r) = &self.sent {
+            let (composer_resolved, draft_changed) = r.composer.as_ref()
+                .map_or((false, false), |receipt| receipt.resolved(surface));
             let resolved = match r.action.as_str() {
+                "composer" => composer_resolved,
                 "panel" => r.panel.as_ref().is_some_and(|a| surface.panel_resolved(a)),
                 "edit" => r.edit.as_ref().is_some_and(|expected| {
                     expected["id"]
@@ -394,10 +406,12 @@ impl<'a> Bridge<'a> {
                 "activate" | "close" => {
                     !surface.nodes.values().any(|n| wire::model_picker(&n.data))
                 }
-                "select" => !surface
-                    .nodes
-                    .values()
-                    .any(|n| n.data["p"]["role"] == "omp.autocomplete"),
+                "model.select" => r.expected.as_ref().is_some_and(|expected| {
+                    r.binding == grant
+                        && expected["id"].as_str().and_then(|id| surface.nodes.get(id))
+                            .is_some_and(|n| wire::model_picker(&n.data)
+                                && surface.visible(n) && n.data["p"]["selected"] == expected["item"])
+                }),
                 _ => switched,
             };
             let overlay_wait = matches!(
@@ -411,18 +425,18 @@ impl<'a> Bridge<'a> {
                     | "history.select"
                     | "history.clear"
                     | "raw.history.key"
+                    | "model.select"
             );
-            let panel_timeout =
-                (r.panel.is_some() || overlay_wait) && !resolved && r.sent.elapsed() >= RPC_TIMEOUT;
+            let panel_timeout = (r.panel.is_some() || r.composer.is_some() || overlay_wait)
+                && !resolved && r.sent.elapsed() >= RPC_TIMEOUT;
             let refused = rejected > r.rejected
                 || panel_timeout
                 || (r.edit.is_some() && r.sent.elapsed() >= RPC_TIMEOUT);
             if refused || resolved || r.binding != grant {
-                sync_draft = matches!(
+                sync_draft = (draft_changed || matches!(
                     r.action.as_str(),
-                    "select" | "history.activate" | "history.insert"
-                ) && resolved
-                    && !refused;
+                    "history.activate" | "history.insert"
+                )) && resolved && !refused;
                 changed_model |= r.action == "activate" && resolved && !refused;
                 let keep = refused
                     || !resolved
@@ -579,6 +593,8 @@ impl<'a> Bridge<'a> {
             && target_node.is_some_and(|node| surface.hotkeys_close_button(node));
         let is_history_node =
             target_node.is_some_and(|node| wire::history_picker(&node.data));
+        let is_model_row = (picker || select)
+            && target_node.is_some_and(|node| wire::model_picker(&node.data));
         let is_history_event = (is_history_node
             && (select
                 || picker
@@ -592,7 +608,7 @@ impl<'a> Bridge<'a> {
             && !self.mounted.as_ref().is_some_and(|(id, at)| {
                 grant["approval"] == *id && at.elapsed() >= Duration::from_millis(500)
             });
-        let target = if let Some(id) = text.strip_prefix("/resume ") {
+        let target = if send && let Some(id) = text.strip_prefix("/resume ") {
             Some(id) != self.root()
                 && sessions::valid(id)
                 && sessions::list(self.home)?.iter().any(|e| e["id"] == id)
@@ -600,8 +616,7 @@ impl<'a> Bridge<'a> {
             true
         };
         let allowed = (act != "approve" || (self.approval && local_write(surface, self.home)))
-            && (!picker
-                || is_history_node
+            && (!is_model_row
                 || event["item"]
                     .as_str()
                     .and_then(|id| id.strip_prefix("localtest/"))
@@ -639,29 +654,38 @@ impl<'a> Bridge<'a> {
         } else {
             None
         };
-        let accepted = if let Some(refs) = &files
+        let submitted = if let Some(refs) = &files
             && eligible
         {
             self.wire.submit_with_files(intent, &grant, input, refs)?
         } else {
-            false
+            None
         };
-        if edit && !accepted {
+        if edit && submitted.is_none() {
             return deliver(
                 ui,
-                &json!({"op":"ack","edit":true,"binding":intent["binding"],"accepted":accepted,"keep":true}),
+                &json!({"op":"ack","edit":true,"binding":intent["binding"],"accepted":false,"keep":true,"text":event["text"]}),
             );
         }
-        if accepted {
+        if let Some(submitted) = submitted {
             if let Some(mark) = checkpoint {
                 self.checkpoint = Some(mark);
                 self.report_due = Some(Instant::now() + Duration::from_millis(500));
             }
-            if send && wire::exit(text) {
+            let (command, composer) = match submitted {
+                Submitted::Composer(ComposerAction::Command(command)) => (Some(command), None),
+                Submitted::Composer(ComposerAction::Change(change)) => (None, Some(change.receipt(surface))),
+                Submitted::Legacy => (None, None),
+            };
+            if (send && wire::exit(text)) || command.is_some_and(wire::exit) {
                 self.exiting = true;
                 return Ok(());
             }
-            let action = if send {
+            let action = if let Some(command) = command {
+                command
+            } else if composer.is_some() {
+                "composer"
+            } else if send {
                 if text.starts_with('/') { text } else { "send" }
             } else if raw {
                 match event["raw"].as_str() {
@@ -688,8 +712,8 @@ impl<'a> Bridge<'a> {
                 }
             } else if picker {
                 "activate"
-            } else if select {
-                "select"
+            } else if is_model_row && select {
+                "model.select"
             } else if panel.is_some() {
                 "panel"
             } else {
@@ -698,6 +722,7 @@ impl<'a> Bridge<'a> {
             let expected = match action {
                 "history.select" => event.get("item").cloned(),
                 "raw.history.key" => history_snapshot(surface),
+                "model.select" => Some(json!({"id":event["id"],"item":event["item"]})),
                 _ => None,
             };
             self.sent = Some(Receipt {
@@ -709,6 +734,7 @@ impl<'a> Bridge<'a> {
                 edit: edit.then(|| event.clone()),
                 expected,
                 panel,
+                composer,
             });
             if is_session_switch(action) {
                 deliver(
@@ -783,6 +809,7 @@ impl<'a> Bridge<'a> {
             edit: None,
             expected: None,
             panel: None,
+            composer: None,
         });
         Ok(())
     }

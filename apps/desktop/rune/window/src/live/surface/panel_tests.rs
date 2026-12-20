@@ -626,7 +626,7 @@ fn history_picker_projects_hits_and_routes_select_activate_close() {
     rt.update(|s, tx| {
         assert!(super::panel_key(s, &KeyEvent { key: Key::Enter, mods: Mods::NONE }, tx));
         assert_eq!(s.intent.take(), Some(Intent::Activate("hp".into(), "10".into())));
-        assert_eq!(s.live.completing.as_deref(), Some("原草稿"));
+        assert_eq!(s.live.completing.as_ref().unwrap().text, "原草稿");
     });
     // sync_draft: true 接收 OMP 返回的正文并写入草稿。
     let close_sync = json!({

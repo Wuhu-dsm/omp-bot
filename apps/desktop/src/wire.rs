@@ -14,6 +14,17 @@ const END: &[u8] = b"\x1b\\";
 #[path = "window_events.rs"]
 mod window_events;
 
+#[path = "composer_events.rs"]
+mod composer_events;
+
+pub(crate) use composer_events::{ComposerAction, ComposerReceipt};
+use composer_events::editor_edit;
+
+pub(crate) enum Submitted<'a> {
+    Legacy,
+    Composer(ComposerAction<'a>),
+}
+
 #[derive(Default)]
 pub(crate) struct Wire {
     pending: Vec<u8>,
@@ -213,7 +224,7 @@ impl Wire {
         binding: &Value,
         input: &mut impl Write,
     ) -> io::Result<bool> {
-        self.submit_with_files(intent, binding, input, "")
+        Ok(self.submit_with_files(intent, binding, input, "")?.is_some())
     }
 
     /// attachments::Files 独占生成附件引用；用户正文不能自带类似引用。
@@ -223,45 +234,63 @@ impl Wire {
         binding: &Value,
         input: &mut impl Write,
         refs: &str,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<Submitted<'_>>> {
         let captured = &intent["binding"];
         let event = &intent["event"];
         let Some(surface) = self.surface() else {
-            return Ok(false);
+            return Ok(None);
         };
         if captured != binding
             || captured["window"] != "main"
             || intent["window"] != "main"
             || event["sf"] != surface.id
+            || intent.get("level").is_some()
         {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(header) = bound_header("e", captured) else {
-            return Ok(false);
+            return Ok(None);
         };
+        if intent.get("composer").is_some() {
+            if captured["approval"] != "" || !refs.is_empty() || !intent["files"].is_null() {
+                return Ok(None);
+            }
+            let Some(action) = surface.composer_action(intent) else {
+                return Ok(None);
+            };
+            if event["ev"] == "raw" {
+                let Some(raw_header) = bound_header("raw", captured) else {
+                    return Ok(None);
+                };
+                packet(input, &raw_header, &event["raw"])?;
+            } else {
+                packet(input, &header, event)?;
+            }
+            return Ok(Some(Submitted::Composer(action)));
+        }
         let count = event.as_object().map_or(0, |fields| fields.len());
         if refs.is_empty() && count == 3 && surface.window_event(event, captured) {
             packet(input, &header, event)?;
-            return Ok(true);
+            return Ok(Some(Submitted::Legacy));
         }
         if refs.is_empty() && count == 3 && event["ev"] == "raw" {
             if surface.suspended
                 || captured["approval"] != ""
                 || surface.blocking_panel()
             {
-                return Ok(false);
+                return Ok(None);
             }
             let Some(raw) = event["raw"].as_str() else {
-                return Ok(false);
+                return Ok(None);
             };
             if !surface.raw_permitted(raw) {
-                return Ok(false);
+                return Ok(None);
             }
             let Some(raw_header) = bound_header("raw", captured) else {
-                return Ok(false);
+                return Ok(None);
             };
-            packet(input, &raw_header, &Value::String(raw.into()))?;
-            return Ok(true);
+            packet(input, &raw_header, &event["raw"])?;
+            return Ok(Some(Submitted::Legacy));
         }
         let expected_fields = match event["ev"].as_str() {
             Some("edit") => 8,
@@ -273,7 +302,7 @@ impl Wire {
             || !event["target"].is_null()
             || !surface.permitted(event, string(&captured["approval"])?, !refs.is_empty())
         {
-            return Ok(false);
+            return Ok(None);
         }
         if refs.is_empty() {
             packet(input, &header, event)?;
@@ -287,7 +316,7 @@ impl Wire {
             };
             packet(input, &header, &event)?;
         }
-        Ok(true)
+        Ok(Some(Submitted::Legacy))
     }
 }
 
@@ -331,23 +360,6 @@ fn plain(text: &str) -> bool {
         left.is_none_or(|ch| space(ch) || "([{<\"'`".contains(ch))
             && right.is_some_and(|ch| !ch.is_whitespace() && ch != '@')
     })
-}
-
-const COMMANDS: [&str; 6] = ["/new", "/resume", "/hotkeys", "/exit", "/quit", "/q"];
-
-/// Rune 只同步命令短前缀的整段替换。原文长度和新光标使用 TSP 规定的 UTF-16 单元。
-fn editor_edit(before: &str, event: &Value) -> bool {
-    let len = before.encode_utf16().count() as u64;
-    let Some(next) = event["text"].as_str() else {
-        return false;
-    };
-    event["len"] == len
-        && event["from"] == 0
-        && event["to"] == len
-        && event["cursor"]
-            .as_u64()
-            .is_some_and(|c| c <= next.encode_utf16().count() as u64)
-        && COMMANDS.iter().any(|cmd| cmd.starts_with(next))
 }
 
 pub(crate) fn model_picker(n: &Value) -> bool {
@@ -539,26 +551,6 @@ impl Surface {
                     .as_str()
                     .is_some_and(|item| history_item_allowed(props, item))
             }
-            Some("select")
-                if approval.is_empty()
-                    && !hotkeys_open
-                    && !history_open
-                    && node.data["k"] == "list" =>
-            {
-                let Some(item) = event["item"].as_str().and_then(|key| self.nodes.get(key)) else {
-                    return false;
-                };
-                let parent = |n: &Node| n.data["parent"].as_str().and_then(|id| self.nodes.get(id));
-                item.data["k"] == "item"
-                    && self.interactive(item)
-                    && item.data["parent"] == node.data["id"]
-                    && parent(node)
-                        .and_then(parent)
-                        .is_some_and(|n| n.data["p"]["role"] == "omp.autocomplete")
-                    && COMMANDS
-                        .iter()
-                        .any(|cmd| event["item"].as_str().unwrap().ends_with(cmd))
-            }
             Some("activate")
                 if approval.is_empty() && !hotkeys_open && history_picker(&node.data) =>
             {
@@ -566,20 +558,15 @@ impl Surface {
                     .as_str()
                     .is_some_and(|item| history_item_allowed(props, item))
             }
-            Some("activate")
+            Some("select" | "activate")
                 if approval.is_empty()
                     && !hotkeys_open
                     && !history_open
                     && model_picker(&node.data) =>
             {
-                event["item"]
-                    .as_str()
-                    .is_some_and(|v| v.starts_with("localtest/"))
-                    && props["items"].as_array().is_some_and(|items| {
-                        items
-                            .iter()
-                            .any(|v| v["id"] == event["item"] && accepts_input(v))
-                    })
+                event["item"].as_str().is_some_and(|id| {
+                    id.starts_with("localtest/") && composer_events::picker_item(props, id).is_some()
+                })
             }
             Some("action") if event["act"] == "close" => {
                 approval.is_empty()

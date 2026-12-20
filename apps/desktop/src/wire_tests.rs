@@ -91,9 +91,6 @@ fn mounted_permissions_cover_target_ancestors_and_individual_options() {
         {"id":"model","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
         {"id":"stop","k":"text","p":{"role":"omp.working.stop","actions":{"click":"interrupt"}}},
         {"id":"picker","k":"picker","p":{"noun":"models","items":[{"id":"localtest/a"},{"id":"localtest/b"}]}},
-        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete"},"c":[{"id":"col","k":"col","c":[
-            {"id":"list","k":"list","c":[{"id":"list/new","k":"item"},{"id":"list/q","k":"item"}]}
-        ]}]},
         {"id":"request/once","k":"col","p":{"role":"omp.approval"},"c":[
             {"id":"yes","k":"row","p":{"actions":{"click":"approve"}}},
             {"id":"no","k":"button","p":{"actions":{"click":"deny"}}}
@@ -121,7 +118,7 @@ fn mounted_permissions_cover_target_ancestors_and_individual_options() {
         );
         assert_eq!(output.is_empty(), !expected, "{event}");
     };
-    let select = json!({"ev":"select","id":"list","item":"list/new"});
+    let select = json!({"ev":"select","id":"picker","item":"localtest/a"});
     let activate = json!({"ev":"activate","id":"picker","item":"localtest/a"});
     let close = json!({"ev":"action","id":"picker","act":"close"});
     for (prop, value) in [
@@ -152,13 +149,12 @@ fn mounted_permissions_cover_target_ancestors_and_individual_options() {
                 submit(&wire, event.clone(), true);
             }
         }
-        wire.surfaces[0].nodes.get_mut("list/new").unwrap().data["p"][prop] = value.clone();
         wire.surfaces[0].nodes.get_mut("picker").unwrap().data["p"]["items"][0][prop] = value;
         submit(&wire, select.clone(), false);
         submit(&wire, activate.clone(), false);
         submit(
             &wire,
-            json!({"ev":"select","id":"list","item":"list/q"}),
+            json!({"ev":"select","id":"picker","item":"localtest/b"}),
             true,
         );
         submit(
@@ -167,7 +163,6 @@ fn mounted_permissions_cover_target_ancestors_and_individual_options() {
             true,
         );
         submit(&wire, close.clone(), true);
-        wire.surfaces[0].nodes.get_mut("list/new").unwrap().data["p"][prop] = false.into();
         wire.surfaces[0].nodes.get_mut("picker").unwrap().data["p"]["items"][0][prop] =
             false.into();
     }
@@ -570,66 +565,232 @@ fn only_supported_commands_reach_the_editor() {
 }
 
 #[test]
-fn completion_only_inserts_and_the_model_picker_only_activates_a_current_local_option() {
-    let wire = opened(json!([
-        {"id":"edit","k":"editor","p":{"text":"/n","cursor":2,"sendable":true}},
-        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete"},"c":[{"id":"column","k":"col","c":[
-            {"id":"list","k":"list","c":[{"id":"list/new","k":"item"},{"id":"list/delete","k":"item"}]}
-        ]}]},
-        {"id":"chip","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
-        {"id":"picker","k":"picker","p":{"noun":"models","items":[{"id":"localtest/one"},{"id":"foreign/two"}]}}
-    ]));
+fn bounded_utf16_edits_never_authorize_unsupported_submissions() -> io::Result<()> {
+    let wire = opened(json!([{"id":"edit","k":"editor","p":{"text":"中🎯","cursor":3,"sendable":true}}]));
     let grant = binding("");
-    let accepted = |mut event: Value| {
-        event["sf"] = "s".into();
-        let intent = json!({"window":"main","binding":grant,"event":event});
-        let mut payload = Vec::new();
-        let ok = wire.submit(&intent, &grant, &mut payload).unwrap();
-        assert_eq!(ok, !payload.is_empty());
-        ok
-    };
-    assert!(accepted(
-        json!({"ev":"edit","id":"edit","len":2,"from":0,"to":2,"text":"/ne","cursor":3})
-    ));
-    assert!(!accepted(
-        json!({"ev":"edit","id":"edit","len":1,"from":0,"to":1,"text":"/ne","cursor":3})
-    ));
-    assert!(!accepted(
-        json!({"ev":"edit","id":"edit","len":2,"from":0,"to":2,"text":"/delete","cursor":7})
-    ));
-    assert!(accepted(
-        json!({"ev":"select","id":"list","item":"list/new"})
-    ));
-    assert!(!accepted(
-        json!({"ev":"activate","id":"list","item":"list/new"})
-    ));
-    assert!(!accepted(
-        json!({"ev":"select","id":"list","item":"list/delete"})
-    ));
-    assert!(accepted(
-        json!({"ev":"action","id":"chip","act":"status.model"})
-    ));
-    assert!(accepted(
-        json!({"ev":"activate","id":"picker","item":"localtest/one"})
-    ));
-    assert!(!accepted(
-        json!({"ev":"activate","id":"picker","item":"localtest/missing"})
-    ));
-    assert!(!accepted(
-        json!({"ev":"activate","id":"picker","item":"foreign/two"})
-    ));
-    assert!(accepted(json!({"ev":"action","id":"picker","act":"close"})));
-    assert!(!accepted(
-        json!({"ev":"send","id":"edit","text":"隐式 @secret.txt"})
-    ));
+    let huge = "a".repeat(64 * 1024 + 1);
+    for (text, len, from, to, cursor, allowed) in [
+        ("/delete --all", 3, 0, 3, 13, true),
+        ("/resume 01a28fbf", 3, 0, 3, 16, true),
+        ("引用 @\"带空格路径\" 🎯\n后文", 3, 0, 3, 16, true),
+        ("🎯a", 3, 0, 3, 1, false),
+        ("🎯a", 3, 0, 3, 4, false),
+        ("/ne", 2, 0, 2, 3, false),
+        ("/ne", 3, 1, 3, 3, false),
+        ("/ne", 3, 0, 2, 3, false),
+        ("a\u{1b}b", 3, 0, 3, 3, false),
+        (&huge, 3, 0, 3, 0, false),
+    ] {
+        let intent = json!({"window":"main","binding":grant,
+            "event":{"sf":"s","ev":"edit","id":"edit","text":text,"len":len,"from":from,"to":to,"cursor":cursor}
+        });
+        let mut sent = Vec::new();
+        assert_eq!(wire.submit(&intent, &grant, &mut sent)?, allowed, "{len}/{from}/{to}/{cursor}");
+        assert_eq!(sent.is_empty(), !allowed);
+    }
+    for text in ["/delete --all", "/copy", "/open", "!pwd", "隐式 @secret.txt"] {
+        let intent = json!({"window":"main","binding":grant,"event":{"sf":"s","ev":"send","id":"edit","text":text}});
+        let mut sent = Vec::new();
+        assert!(!wire.submit(&intent, &grant, &mut sent)?);
+        assert!(sent.is_empty(), "{text}");
+    }
     let intent = json!({"window":"main","binding":grant,"event":{"sf":"s","ev":"send","id":"edit","text":"新内容"}});
     let mut sent = Vec::new();
-    assert!(
-        wire.submit_with_files(&intent, &grant, &mut sent, "@\"ok.txt\"")
-            .unwrap()
-    );
+    assert!(wire.submit_with_files(&intent, &grant, &mut sent, "@\"ok.txt\"")?.is_some());
     let sent = String::from_utf8(sent).unwrap();
-    assert!(sent.contains("新内容") && sent.contains("ok.txt") && !sent.contains("/n"));
+    assert!(sent.contains("新内容") && sent.contains("ok.txt") && !sent.contains("中🎯"));
+    Ok(())
+}
+
+#[test]
+fn only_current_autocomplete_rows_can_insert_and_only_safe_commands_can_activate() -> io::Result<()> {
+    let mut wire = opened(json!([
+        {"id":"edit","k":"editor","p":{"text":"/","cursor":1,"sendable":true}},
+        {"id":"other","k":"editor","p":{"text":"/","cursor":1,"sendable":true}},
+        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete","anchor":{"caret":"edit"}},"c":[
+            {"id":"column","k":"col","c":[{"id":"list","k":"list","c":[
+                {"id":"list/new","k":"item"},{"id":"list/hotkeys","k":"item"},{"id":"list/q","k":"item"},
+                {"id":"list/delete","k":"item"},{"id":"list/copy","k":"item"},{"id":"list/open","k":"item"},
+                {"id":"list/resume","k":"item"},{"id":"list/one%2Fnew","k":"item"},
+                {"id":"list/disabled","k":"item","p":{"disabled":"unavailable"}}
+            ]}]}
+        ]},
+        {"id":"outside/list","k":"list","c":[{"id":"outside/list/new","k":"item"}]}
+    ]));
+    let grant = binding("");
+    let snapshot = json!({"id":"edit","text":"/","cursor":1,"ghost":""});
+    let check = |wire: &Wire, event: Value, composer: Value, expected: bool| -> io::Result<()> {
+        let intent = json!({"window":"main","binding":grant,"composer":composer,"event":event});
+        let mut sent = Vec::new();
+        assert_eq!(wire.submit(&intent, &grant, &mut sent)?, expected, "{intent}");
+        assert_eq!(sent.is_empty(), !expected);
+        Ok(())
+    };
+    for ev in ["select", "activate"] {
+        for item in ["new", "hotkeys", "q", "delete", "copy", "open", "resume", "one%2Fnew", "disabled", "forged"] {
+            check(&wire, json!({"sf":"s","ev":ev,"id":"list","item":format!("list/{item}")}), snapshot.clone(),
+                if ev == "select" { !matches!(item, "disabled" | "forged") }
+                else { matches!(item, "new" | "hotkeys" | "q") })?;
+        }
+    }
+    let select = json!({"sf":"s","ev":"select","id":"list","item":"list/new"});
+    for invalid in [
+        Value::Null,
+        json!({"id":"other","text":"/","cursor":1,"ghost":""}),
+        json!({"id":"edit","text":"/","cursor":0,"ghost":""}),
+        json!({"id":"edit","text":"/","cursor":1,"ghost":"old"}),
+        json!({"id":"edit","text":"/n","cursor":1,"ghost":""}),
+    ] {
+        check(&wire, select.clone(), invalid, false)?;
+    }
+    check(&wire, json!({"sf":"s","ev":"select","id":"list","item":"outside/list/new"}), snapshot, false)?;
+    wire.surfaces[0].nodes.get_mut("edit").unwrap().data["p"]["text"] = "/n argument".into();
+    wire.surfaces[0].nodes.get_mut("edit").unwrap().data["p"]["cursor"] = 2.into();
+    check(&wire, json!({"sf":"s","ev":"activate","id":"list","item":"list/new"}),
+        json!({"id":"edit","text":"/n argument","cursor":2,"ghost":""}), false)?;
+    wire.surfaces[0].nodes.get_mut("edit").unwrap().data["p"]["text"] = "(#copy".into();
+    wire.surfaces[0].nodes.get_mut("edit").unwrap().data["p"]["cursor"] = 6.into();
+    check(&wire, json!({"sf":"s","ev":"select","id":"list","item":"list/copy"}),
+        json!({"id":"edit","text":"(#copy","cursor":6,"ghost":""}), false)?;
+    Ok(())
+}
+
+#[test]
+fn mention_actions_are_limited_to_the_bound_nonmodal_picker_and_its_options() -> io::Result<()> {
+    let mut wire = opened(json!([
+        {"id":"ed","k":"editor","p":{"text":"🎯 ^a","cursor":5,"sendable":true}},
+        {"id":"mention","k":"picker","p":{"role":"omp.mention-picker","modal":false,"anchor":{"caret":"ed"},
+            "selected":"model:localtest/a","items":[{"id":"model:localtest/a"},{"id":"files:a"},{"id":"files:off","disabled":true}],
+            "scopes":[{"id":"files"},{"id":"models"}],"level":{"value":"auto","steps":[{"id":"auto"},{"id":"high"}]}}}
+    ]));
+    let grant = binding("");
+    let composer = json!({"id":"ed","text":"🎯 ^a","cursor":5,"ghost":""});
+    let check = |wire: &Wire, event: Value, binding: &Value, ok: bool| -> io::Result<()> {
+        let intent = json!({"window":"main","binding":binding,"composer":composer,"event":event});
+        let mut sent = vec![];
+        assert_eq!(wire.submit(&intent, binding, &mut sent)?, ok, "{event}");
+        assert_eq!(sent.is_empty(), !ok);
+        Ok(())
+    };
+    for (event, allowed) in [
+        (json!({"sf":"s","ev":"activate","id":"mention","item":"files:a"}), true),
+        (json!({"sf":"s","ev":"activate","id":"mention","item":"files:off"}), false),
+        (json!({"sf":"s","ev":"activate","id":"mention","item":"forged"}), false),
+        (json!({"sf":"s","ev":"action","id":"mention","act":"scope","value":"files"}), true),
+        (json!({"sf":"s","ev":"action","id":"mention","act":"scope","value":"secrets"}), false),
+        (json!({"sf":"s","ev":"action","id":"mention","act":"level","value":"high"}), true),
+        (json!({"sf":"s","ev":"action","id":"mention","act":"level","value":"persistent"}), false),
+        (json!({"sf":"s","ev":"action","id":"mention","act":"close"}), true),
+        (json!({"sf":"s","ev":"action","id":"mention","act":"close","value":"files"}), false),
+        (json!({"sf":"s","ev":"raw","raw":"\x1b[1;2D"}), true),
+        (json!({"sf":"s","ev":"raw","raw":"\x1b[1;2C"}), true),
+        (json!({"sf":"s","ev":"raw","raw":"\x1b[A"}), true),
+        (json!({"sf":"s","ev":"raw","raw":"\x1b[B"}), true),
+        (json!({"sf":"s","ev":"raw","raw":"\r"}), false),
+        (json!({"sf":"s","ev":"raw","raw":"\t"}), false),
+        (json!({"sf":"s","ev":"raw","raw":"\x1b"}), false),
+    ] {
+        check(&wire, event.clone(), &grant, allowed)?;
+        check(&wire, event, &binding("approval"), false)?;
+    }
+    wire.surfaces[0].nodes.get_mut("mention").unwrap().data["p"]["selected"] = "files:a".into();
+    check(&wire, json!({"sf":"s","ev":"raw","raw":"\x1b[A"}), &grant, true)?;
+    check(&wire, json!({"sf":"s","ev":"raw","raw":"\x1b[1;2C"}), &grant, false)?;
+    wire.surfaces[0].nodes.get_mut("mention").unwrap().data["p"]["items"][0]["disabled"] = true.into();
+    check(&wire, json!({"sf":"s","ev":"raw","raw":"\x1b[B"}), &grant, false)?;
+    wire.surfaces[0].nodes.get_mut("mention").unwrap().data["p"]["modal"] = true.into();
+    check(&wire, json!({"sf":"s","ev":"activate","id":"mention","item":"files:a"}), &grant, false)?;
+    Ok(())
+}
+
+#[test]
+fn ghost_keys_can_only_accept_current_nonempty_line_end_predictions() -> io::Result<()> {
+    let mut wire = opened(json!([
+        {"id":"ed","k":"editor","p":{"text":"🎯\n后文","cursor":2,"ghost":"续写","sendable":true}},
+        {"id":"popup","k":"overlay","p":{"hidden":true}}
+    ]));
+    let grant = binding("");
+    let mut intent = json!({"window":"main","binding":grant,
+        "composer":{"id":"ed","text":"🎯\n后文","cursor":2,"ghost":"续写"},
+        "event":{"sf":"s","ev":"raw","raw":"\t"}
+    });
+    let send = |wire: &Wire, intent: &Value, expected: bool| -> io::Result<()> {
+        let mut sent = vec![];
+        assert_eq!(wire.submit(intent, &grant, &mut sent)?, expected, "{intent}");
+        if expected {
+            assert_eq!(sent, framed(&bound_header("raw", &grant).unwrap(), intent["event"]["raw"].clone()));
+        } else {
+            assert!(sent.is_empty());
+        }
+        Ok(())
+    };
+    send(&wire, &intent, true)?;
+    intent["event"]["raw"] = "\x1b[C".into();
+    send(&wire, &intent, true)?;
+    intent["event"]["raw"] = "\x1b".into();
+    send(&wire, &intent, false)?;
+    intent["event"]["raw"] = "\x1b[C".into();
+    intent["binding"]["epoch"] = "old".into();
+    send(&wire, &intent, false)?;
+    intent["binding"] = grant.clone();
+    intent["files"] = json!(["staged"]);
+    send(&wire, &intent, false)?;
+    intent["files"] = Value::Null;
+
+    wire.surfaces[0].nodes.get_mut("popup").unwrap().data["p"]["hidden"] = false.into();
+    send(&wire, &intent, false)?;
+    wire.surfaces[0].nodes.get_mut("popup").unwrap().data["p"]["hidden"] = true.into();
+    wire.surfaces[0].nodes.get_mut("ed").unwrap().data["p"]["anchor"] = 0.into();
+    send(&wire, &intent, false)?;
+    wire.surfaces[0].nodes.get_mut("ed").unwrap().data["p"]["anchor"] = Value::Null;
+    for cursor in [0, 1] {
+        wire.surfaces[0].nodes.get_mut("ed").unwrap().data["p"]["cursor"] = cursor.into();
+        intent["composer"]["cursor"] = cursor.into();
+        send(&wire, &intent, false)?;
+    }
+    wire.surfaces[0].nodes.get_mut("ed").unwrap().data["p"]["cursor"] = 2.into();
+    intent["composer"]["cursor"] = 2.into();
+    wire.surfaces[0].nodes.get_mut("ed").unwrap().data["p"]["ghost"] = "过期".into();
+    send(&wire, &intent, false)?;
+    wire.surfaces[0].nodes.get_mut("ed").unwrap().data["p"]["ghost"] = "".into();
+    intent["composer"]["ghost"] = "".into();
+    send(&wire, &intent, false)?;
+    Ok(())
+}
+
+#[test]
+fn model_picker_only_routes_current_selectable_local_options() {
+    let wire = opened(json!([
+        {"id":"chip","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
+        {"id":"picker","k":"picker","p":{"noun":"models",
+            "items":[{"id":"localtest/one"},{"id":"localtest/hidden"},{"id":"localtest/removed"},{"id":"foreign/two"}],
+            "itemsAdd":[{"id":"localtest/disabled","disabled":"unavailable"},{"id":"localtest/added"}],
+            "itemsDel":["localtest/removed"],"order":["localtest/one","foreign/two","localtest/removed","localtest/added","localtest/disabled"]}}
+    ]));
+    let grant = binding("");
+    let check = |event: Value, allowed: bool| {
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut sent = Vec::new();
+        assert_eq!(wire.submit(&intent, &grant, &mut sent).unwrap(), allowed);
+        assert_eq!(sent.is_empty(), !allowed);
+    };
+    check(json!({"sf":"s","ev":"action","id":"chip","act":"status.model"}), true);
+    check(json!({"sf":"s","ev":"action","id":"picker","act":"close"}), true);
+    check(json!({"sf":"s","ev":"action","id":"picker","act":"level","value":"high"}), false);
+    let unprotected_level = json!({"window":"main","binding":grant,"level":"high",
+        "event":{"sf":"s","ev":"activate","id":"picker","item":"localtest/one"}});
+    let mut rejected = vec![];
+    assert!(!wire.submit(&unprotected_level, &grant, &mut rejected).unwrap());
+    assert!(rejected.is_empty());
+    for ev in ["select", "activate"] {
+        for (item, allowed) in [
+            ("localtest/one", true), ("localtest/added", true), ("localtest/missing", false),
+            ("localtest/hidden", false), ("localtest/removed", false), ("localtest/disabled", false),
+            ("foreign/two", false),
+        ] {
+            check(json!({"sf":"s","ev":ev,"id":"picker","item":item}), allowed);
+        }
+    }
 }
 
 #[test]
@@ -796,7 +957,7 @@ fn undo_requires_unblocked_sendable_editor_without_extra_fields() -> io::Result<
         let grant = binding(approval);
         let intent = json!({"window":"main","binding":grant,"event":event});
         let mut out = vec![];
-        let ok = wire.submit_with_files(&intent, &grant, &mut out, refs)?;
+        let ok = wire.submit_with_files(&intent, &grant, &mut out, refs)?.is_some();
         assert_eq!(out.is_empty(), !ok, "{event}");
         if ok {
             assert_eq!(out, framed(&bound_header("e", &grant).unwrap(), event));
@@ -894,10 +1055,10 @@ fn hotkeys_command_kinds_and_close_permissions() -> io::Result<()> {
     }
 
     let mut wire = opened(json!([
-        {"id":"editor","k":"editor","p":{"sendable":true,"text":"/h"}},
+        {"id":"editor","k":"editor","p":{"sendable":true,"text":"/h","cursor":2}},
         {"id":"model","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
-        {"id":"picker","k":"picker","p":{"noun":"models","items":[{"id":"localtest/a"}]}},
-        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete"},"c":[{"id":"col","k":"col","c":[
+        {"id":"picker","k":"picker","p":{"noun":"models","hidden":true,"items":[{"id":"localtest/a"}]}},
+        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete","anchor":{"caret":"editor"}},"c":[{"id":"col","k":"col","c":[
             {"id":"list","k":"list","c":[{"id":"list/hotkeys","k":"item"}]}
         ]}]},
         {"id":"spoof","k":"button","p":{"role":"omp.btn","actions":{"click":"close"}}}
@@ -905,9 +1066,12 @@ fn hotkeys_command_kinds_and_close_permissions() -> io::Result<()> {
     let grant = binding("");
     let send = |wire: &Wire, event: Value, approval: &str, refs: &str| -> io::Result<Option<Vec<u8>>> {
         let grant = binding(approval);
-        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut intent = json!({"window":"main","binding":grant,"event":event});
+        if event["ev"] == "select" && event["id"] == "list" {
+            intent["composer"] = json!({"id":"editor","text":"/h","cursor":2,"ghost":""});
+        }
         let mut bytes = vec![];
-        let ok = wire.submit_with_files(&intent, &grant, &mut bytes, refs)?;
+        let ok = wire.submit_with_files(&intent, &grant, &mut bytes, refs)?.is_some();
         assert_eq!(ok, !bytes.is_empty(), "{event}");
         Ok(ok.then_some(bytes))
     };
@@ -944,6 +1108,7 @@ fn hotkeys_command_kinds_and_close_permissions() -> io::Result<()> {
     )?.is_some());
 
     // 挂载与 OMP HotkeysSheet 完全一致的层级。
+    wire.surfaces[0].nodes.get_mut("picker").unwrap().data["p"]["hidden"] = false.into();
     wire.feed(
         &framed("f", json!({"sf":"s","s":2,"ops":[
             ["add","layer/^report","s",null,{"id":"layer/^report","k":"overlay","p":{"role":"omp.overlay.hotkeys","modal":true,"head":"Keyboard shortcuts"},"c":[

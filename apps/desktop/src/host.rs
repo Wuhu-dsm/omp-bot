@@ -149,14 +149,12 @@ fn profile(home: &Path, catalog: &Catalog, port: u16) -> io::Result<File> {
     fs::write(home.join("agent/models.yml"), provider.to_string())?;
     let settings = home.join("agent/config.yml");
     if !settings.try_exists()? {
-        // Rune 不使用终端行内补全。避免空闲 predict 单元在窗口关闭后继续保活 15 分钟。
+        // 词预测使用本机引擎。整句预测另计模型用量，只由用户显式开启。
         fs::write(
             settings,
             r#"input:
   bareExitOnEmptySession: false
   continueShortcuts: []
-spelling:
-  autocomplete: "off"
 composer:
   predictions: false
 retry:

@@ -1,4 +1,10 @@
 //! dev 的共用输入器弹层。列表仅展示当前本地宿主实际绑定的目标，不建立新的配置来源。
+mod effort;
+mod frontier;
+mod models;
+
+pub(crate) use effort::{effort_meter, effort_slider};
+
 use super::{actionable, attach, caption, completion, mix, tween};
 use crate::{Intent, controls};
 use crate::{
@@ -92,6 +98,8 @@ pub(crate) fn dismiss(s: &mut State, _: &mut Tx) {
     s.controls.menu = None;
     s.controls.filter = Default::default();
     s.controls.provider.clear();
+    s.controls.model_highlight = None;
+    s.controls.model_plot = false;
     close_unclaimed_picker(s);
 }
 
@@ -139,7 +147,6 @@ fn select(s: &mut State, tx: &mut Tx) {
     {
         match menu {
             Menu::Model if !s.ui.model.is_empty() => open(s, tx, Menu::ModelList),
-            Menu::ModelList => open(s, tx, Menu::Model),
             Menu::Attach => {
                 dismiss(s, tx);
                 tx.focus("editor", false);
@@ -162,62 +169,19 @@ fn select(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn rows(s: &State, menu: Menu) -> Vec<&String> {
-    match menu {
-        Menu::Files => completion::files(s, s.controls.filter.text.trim()),
-        Menu::ModelList if s.ui.model_picker.is_some() => {
-            let filter = s.controls.filter.text.trim().to_lowercase();
-            s.ui.models
-                .iter()
-                .filter(|id| {
-                    (s.controls.provider.is_empty() || provider(id) == s.controls.provider)
-                        && id.to_lowercase().contains(&filter)
-                })
-                .collect()
-        }
-        _ => vec![],
-    }
-}
-
-fn provider(id: &str) -> &str {
-    id.split_once('/').map_or("", |(name, _)| name)
-}
-fn providers(s: &State) -> Vec<&str> {
-    let mut names = vec![""];
-    if s.ui.model_picker.is_some() {
-        for model in &s.ui.models {
-            let name = provider(model);
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-    }
-    names
-}
-
-fn model_label(id: &str) -> &str {
-    id.split_once('/').map_or(id, |(_, name)| name)
-}
-
-fn choose(s: &mut State, tx: &mut Tx, index: usize, expect: Option<&str>) {
-    let Some(menu) = s.controls.menu else { return };
-    let Some(&id) = rows(s, menu).get(index) else {
-        return;
-    };
-    if expect.is_some_and(|value| value != id)
+fn choose_file(s: &mut State, tx: &mut Tx, index: usize, expect: Option<&str>) {
+    if s.controls.menu != Some(Menu::Files)
         || !controls::active(s)
         || s.show_approval
         || s.controls.filter.is_composing()
     {
         return;
     }
-    if menu == Menu::Files {
+    let files = completion::files(s, s.controls.filter.text.trim());
+    if let Some(&id) = files.get(index)
+        && expect.is_none_or(|value| value == id)
+    {
         attach(s, &id.clone(), tx);
-    } else if let Some(node) = &s.ui.model_picker {
-        s.intent = Some(Intent::Activate(node.clone(), id.clone()));
-        s.controls.pending_picker = None;
-        dismiss(s, tx);
-        tx.focus("editor", false);
     }
 }
 
@@ -225,50 +189,29 @@ fn key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(menu) = s.controls.menu else {
         return false;
     };
+    if menu == Menu::ModelList {
+        return models::key(s, key, tx);
+    }
     if s.controls.filter.is_composing() {
         return false;
     }
-    let count = rows(s, menu).len();
+    let count = if menu == Menu::Files {
+        completion::files(s, s.controls.filter.text.trim()).len()
+    } else {
+        0
+    };
     let focused = tx
         .focused()
         .and_then(|id| id.strip_prefix("picker-item-"))
         .and_then(|id| id.parse::<usize>().ok());
-    if let Some(index) = tx
-        .focused()
-        .and_then(|id| id.strip_prefix("provider-"))
-        .and_then(|id| id.parse::<usize>().ok())
-    {
-        let names = providers(s);
-        let count = names.len();
-        let next = match key.key {
-            Key::Left => (index + count - 1) % count,
-            Key::Right => (index + 1) % count,
-            Key::Home => 0,
-            Key::End => count - 1,
-            Key::Enter => return false,
-            _ => index,
-        };
-        if next != index {
-            s.controls.provider = names[next].into();
-            tx.focus(format!("provider-{next}"), true);
-            tx.scroll_to_y("picker-options", 0.);
-            return true;
-        }
-    }
     match key.key {
-        Key::Escape if menu == Menu::ModelList => open(s, tx, Menu::Model),
         Key::Escape if menu == Menu::Files => open(s, tx, Menu::Attach),
         Key::Escape => close(s, tx),
         Key::Enter if tx.key_repeat() => (),
-        Key::Enter if matches!(tx.focused(), Some("backToEffort" | "manageProviders")) => {
-            return false;
-        }
-        Key::Enter if count > 0 => choose(s, tx, focused.unwrap_or_default(), None),
+        Key::Enter if tx.focused() == Some("manageProviders") => return false,
+        Key::Enter if count > 0 => choose_file(s, tx, focused.unwrap_or_default(), None),
         Key::Enter if tx.focused() == Some("picker-files") => open(s, tx, Menu::Files),
-        Key::Enter
-            if menu == Menu::Files
-                || menu == Menu::ModelList
-                    && (s.ui.model_picker.is_some() || s.controls.pending_picker.is_some()) => {}
+        Key::Enter if menu == Menu::Files => {}
         Key::Enter => select(s, tx),
         Key::Down | Key::Up if count > 0 => {
             let increment = if key.key == Key::Down { 1 } else { count };
@@ -419,6 +362,14 @@ pub(super) fn trigger(s: &State, menu: Menu) -> El {
                         .truncate_fade(),
                 );
             }
+            if model
+                && !tiny
+                && let Some(effort) = s.sample["model_effort"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+            {
+                item = item.child(caption(effort, 12., 500., p.muted).truncate().shrink());
+            }
             if !hide {
                 item = item.child(
                     glyph("chevron-down", 13., color)
@@ -542,79 +493,6 @@ fn choice(s: &State, menu: Menu) -> El {
     }
 }
 
-fn model_nav(s: &State) -> El {
-    let p = palette(s.ui.dark);
-    let back = actionable(
-        s,
-        el().key("backToEffort")
-            .size(28., 28.)
-            .center()
-            .radius(8.)
-            .label("返回当前模型")
-            .help("返回当前模型")
-            .hover_fill(p.hover),
-        true,
-    )
-    .child(glyph("chevron-right", 16., p.secondary).rotate(std::f32::consts::PI))
-    .on_press(|s: &mut State, tx: &mut Tx| open(s, tx, Menu::Model));
-    let mut tabs = row()
-        .grow(1.)
-        .h(32.)
-        .min_w(0.)
-        .gap(2.)
-        .padding(3.)
-        .radius(10.)
-        .scroll_x()
-        .scroll_x_wheel(true)
-        .fill(if s.ui.dark { p.stock } else { p.control });
-    for (i, name) in providers(s).into_iter().enumerate() {
-        let chosen = name == s.controls.provider;
-        let tab = row()
-            .key(format!("provider-{i}"))
-            .center()
-            .grow(1.)
-            .min_h(26.)
-            .max_w(166.)
-            .px(9.)
-            .radius(7.)
-            .child(
-                caption(
-                    if name.is_empty() { "全部" } else { name },
-                    13.,
-                    if chosen { 500. } else { 400. },
-                    if chosen { p.ink } else { p.secondary },
-                )
-                .truncate()
-                .shrink(),
-            );
-        let tab = if chosen {
-            tab.fill(if s.ui.dark {
-                Color::srgb(0x343743)
-            } else {
-                p.popover
-            })
-        } else {
-            tab.hover_fill(p.hover)
-        };
-        let name = name.to_owned();
-        tabs = tabs.child(
-            actionable(s, tab, true).on_press(move |s: &mut State, tx: &mut Tx| {
-                s.controls.provider = name.clone();
-                tx.scroll_to_y("picker-options", 0.);
-            }),
-        );
-    }
-    row()
-        .w_full()
-        .gap(5.)
-        .center_y()
-        .pt(3.)
-        .pr(3.)
-        .pb(4.)
-        .child(back)
-        .child(tabs)
-}
-
 fn provider_link(s: &State) -> El {
     let p = palette(s.ui.dark);
     actionable(
@@ -643,37 +521,49 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
     let width: f32 = match menu {
         Menu::Host => 200.,
         Menu::Projects => 284.,
-        Menu::Model | Menu::ModelList => 328.,
+        Menu::Model => 328.,
+        Menu::ModelList => models::width(s),
         Menu::Permission => 240.,
         Menu::Attach => 188.,
         Menu::Files => 328.,
         Menu::Context => 376.,
     };
-    let align = if matches!(menu, Menu::Permission | Menu::Context) {
+    let align = if matches!(
+        menu,
+        Menu::Model | Menu::ModelList | Menu::Permission | Menu::Context
+    ) {
         Align::End
     } else {
         Align::Start
+    };
+    let paired = menu == Menu::ModelList && width >= models::TWO_PANES;
+    let anchor = if menu == Menu::ModelList {
+        "composer"
+    } else {
+        menu.key()
     };
     let mut card = col()
         .key("composer-menu")
         .transition(rune::Transition::none())
         .w(width.min(s.ui.width - 20.))
         .padding(match menu {
-            Menu::Model | Menu::ModelList | Menu::Files => 7.,
+            Menu::ModelList => 6.,
+            Menu::Model | Menu::Files => 7.,
             Menu::Attach => 4.,
             _ => 6.,
         })
         .pt(match menu {
             Menu::Projects => 0.,
-            Menu::Model | Menu::ModelList | Menu::Files => 7.,
+            Menu::Model | Menu::Files => 7.,
             Menu::Attach => 4.,
             _ => 6.,
         })
-        .radius(if menu == Menu::Attach { 12. } else { 16. })
-        .border(1., p.cyan.alpha(0.2))
-        .fill(p.popover)
-        .shadow(8., 24., Color::BLACK.alpha(0.22))
-        .anchored(menu.key(), Side::Top, align, 7.)
+        .radius(match menu {
+            Menu::Attach => 12.,
+            Menu::ModelList => 19.,
+            _ => 16.,
+        })
+        .anchored(anchor, Side::Top, align, 7.)
         .anchored_margin(10.)
         .raise()
         .on_key_preview(key)
@@ -682,23 +572,36 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
                 dismiss(s, tx);
             }
         });
+    if !paired {
+        card = card
+            .border(
+                1.,
+                if menu == Menu::ModelList {
+                    p.ink.alpha(0.09)
+                } else {
+                    p.cyan.alpha(0.2)
+                },
+            )
+            .fill(p.popover)
+            .shadow(8., 24., Color::BLACK.alpha(0.22));
+    }
     if menu == Menu::Model {
         return card.child(choice(s, menu)).child(provider_link(s));
     }
     if menu == Menu::ModelList {
-        card = card.child(model_nav(s));
+        return card.child(models::body(s, width));
     }
     if menu.search() {
-        let hint = match menu {
-            Menu::Projects => "搜索项目",
-            Menu::Files => "搜索工作区文件",
-            _ => "搜索模型或提供商",
+        let hint = if menu == Menu::Projects {
+            "搜索项目"
+        } else {
+            "搜索工作区文件"
         };
         card = card
             .child(
                 row()
                     .w_full()
-                    .h(if menu == Menu::ModelList { 38. } else { 42. })
+                    .h(42.)
                     .center_y()
                     .gap(9.)
                     .px(10.)
@@ -739,22 +642,13 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
         .on_press(|s: &mut State, tx: &mut Tx| open(s, tx, Menu::Files));
         return card.child(files).child(choice(s, menu));
     }
-    if menu == Menu::Files
-        || menu == Menu::ModelList
-            && (s.ui.model_picker.is_some() || s.controls.pending_picker.is_some())
-    {
-        let rows = rows(s, menu);
+    if menu == Menu::Files {
+        let rows = completion::files(s, s.controls.filter.text.trim());
         if rows.is_empty() {
-            let hint = if menu == Menu::Files {
-                if s.ui.files.is_empty() {
-                    "工作区没有可添加的文件"
-                } else {
-                    "没有匹配的项目文件"
-                }
-            } else if s.ui.model_picker.is_none() {
-                "正在获取模型…"
+            let hint = if s.ui.files.is_empty() {
+                "工作区没有可添加的文件"
             } else {
-                "没有匹配的模型"
+                "没有匹配的项目文件"
             };
             return card.child(caption(hint, 14., 400., p.muted).py(10.).px(10.));
         }
@@ -764,13 +658,11 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
             .max_h((s.ui.height * 0.44).min(324.))
             .scroll(rune::ScrollSpec::default());
         for (i, id) in rows.into_iter().enumerate() {
-            let file = menu == Menu::Files;
-            let label = if file { id.as_str() } else { model_label(id) };
-            let mut item = row()
+            let item = row()
                 .key(format!("picker-item-{i}"))
                 .center_y()
                 .w_full()
-                .min_h(if file { 34. } else { 36. })
+                .min_h(34.)
                 .gap(9.)
                 .radius(8.)
                 .px(10.)
@@ -778,41 +670,25 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
                 .hover_fill(p.hover)
                 .press_fill(p.hover)
                 .help(id.clone())
-                .child(glyph(
-                    if file { "file-text" } else { "box" },
-                    16.,
-                    if file { p.secondary } else { p.violet },
-                ))
+                .child(glyph("file-text", 16., p.secondary))
                 .child(
-                    caption(label, 14., 400., p.ink)
+                    caption(id.as_str(), 14., 400., p.ink)
                         .grow(1.)
                         .min_w(0.)
                         .wrap_anywhere(),
                 );
-            if !file && (s.ui.model == label || s.ui.model == *id) {
-                item = item.fill(p.hover).child(glyph("check", 16., p.ink));
-            }
-            let enabled = controls::active(s) && (!file || super::can_attach(s, id));
+            let enabled = controls::active(s) && super::can_attach(s, id);
             list = list.child(super::bound_press(
                 actionable(s, item, enabled),
                 id,
-                move |s, tx, id| choose(s, tx, i, Some(id)),
+                move |s, tx, id| choose_file(s, tx, i, Some(id)),
             ));
         }
-        return if menu == Menu::ModelList {
-            card.child(list).child(provider_link(s))
-        } else {
-            card.child(list)
-        };
+        return card.child(list);
     }
     if menu.matched(s) {
         card.child(choice(s, menu))
     } else {
-        let empty = if menu == Menu::Projects {
-            "没有匹配的项目"
-        } else {
-            "没有匹配的模型"
-        };
-        card.child(caption(empty, 14., 400., p.muted).py(10.))
+        card.child(caption("没有匹配的项目", 14., 400., p.muted).py(10.))
     }
 }

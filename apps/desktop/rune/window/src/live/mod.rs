@@ -7,9 +7,9 @@ mod headless;
 mod history;
 mod ime;
 mod meter;
-mod reveal;
 #[cfg(all(test, feature = "snapshot"))]
 mod parity;
+mod reveal;
 pub(crate) mod surface;
 pub(crate) mod viewport;
 use crate::{Intent, State, view};
@@ -34,13 +34,13 @@ pub(super) struct Session {
     pub(crate) agents: agents::Agents,
     key: &'static str,
     tag: u64,
-    binding: Value,
-    surface: Value,
+    pub(super) binding: Value,
+    pub(super) surface: Value,
     editor: Value,
     awaiting: bool,
     edit_waiting: bool,
     refused_edit: Option<String>,
-    completing: Option<String>,
+    completing: Option<composer::Pending>,
     timeline: surface::Timeline,
     tree: crate::mounted::Surface,
     history: history::History,
@@ -81,9 +81,7 @@ impl Session {
 pub(crate) fn can_open_history(s: &State) -> bool {
     let tree = &s.live.tree;
     let model_open = tree.nodes.values().any(|node| {
-        node.data["k"] == "picker"
-            && node.data["p"]["noun"] == "models"
-            && tree.visible(node)
+        node.data["k"] == "picker" && node.data["p"]["noun"] == "models" && tree.visible(node)
     });
     let hotkeys_open = tree.nodes.values().any(|node| {
         node.data["k"] == "overlay"
@@ -91,14 +89,10 @@ pub(crate) fn can_open_history(s: &State) -> bool {
             && tree.visible(node)
     });
     let history_open = tree.nodes.values().any(|node| {
-        node.data["k"] == "picker"
-            && node.data["p"]["noun"] == "prompts"
-            && tree.visible(node)
+        node.data["k"] == "picker" && node.data["p"]["noun"] == "prompts" && tree.visible(node)
     });
     let has_editor = tree.nodes.values().any(|node| {
-        node.data["k"] == "editor"
-            && node.data["p"]["sendable"] == true
-            && tree.interactive(node)
+        node.data["k"] == "editor" && node.data["p"]["sendable"] == true && tree.interactive(node)
     });
     s.live.client
         && !s.read_only
@@ -140,7 +134,10 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
     if copied {
         s.ui.copying = None;
     }
-    let changed = history::tick(s, tx) | (s.live.client && s.scenery.tick(tx)) | copied;
+    let changed = history::tick(s, tx)
+        | (s.live.client && s.scenery.tick(tx))
+        | crate::dock::completion_tick(s, tx)
+        | copied;
     if s.live.awaiting || s.live.edit_waiting || s.read_only {
         return changed;
     }
@@ -159,13 +156,32 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
             "event":event,"t":meter::seconds(Instant::now())}),
         );
     } else if let Some(intent) = s.intent.as_ref() {
-        if matches!(intent, Intent::Complete(..)) {
-            s.live.completing = Some(s.draft.text.clone());
+        let editor_action = composer::targets_editor(s, intent);
+        if editor_action {
+            if s.draft.is_composing()
+                || !s.ui.attachments.is_empty()
+                || s.show_approval
+                || s.ui.modal()
+                || s.draft.anchor != s.draft.focus
+                || s.ui.editor_text != s.draft.text
+                || s.draft
+                    .text
+                    .get(..s.draft.focus)
+                    .map(|prefix| prefix.encode_utf16().count())
+                    != Some(s.ui.editor_cursor)
+            {
+                s.intent = None;
+                return true;
+            }
+            s.live.completing = Some(composer::Pending::capture(s));
         }
         let event = match intent {
             Intent::Panel(panel) => panel.event(&s.live.tree.id),
             Intent::Raw(raw) => json!({"ev":"raw","sf":s.live.surface,"raw":raw}),
             Intent::Action(act, id) => json!({"ev":"action","sf":s.live.surface,"id":id,"act":act}),
+            Intent::ActionValue(act, id, value) => {
+                json!({"ev":"action","sf":s.live.surface,"id":id,"act":act,"value":value})
+            }
             Intent::Activate(id, item) => {
                 json!({"ev":"activate","sf":s.live.surface,"id":id,"item":item})
             }
@@ -179,6 +195,17 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
         s.live.awaiting = true;
         let mut outbound = json!({"kind":"intent","window":s.live.key,"tag":s.live.tag,
             "binding":s.live.binding,"event":event,"t":meter::seconds(Instant::now())});
+        if editor_action {
+            let ghost = s
+                .live
+                .editor
+                .as_str()
+                .and_then(|id| s.live.tree.nodes.get(id))
+                .and_then(|node| node.data["p"]["ghost"].as_str())
+                .unwrap_or_default();
+            outbound["composer"] = json!({"id":s.live.editor,"text":s.ui.editor_text,
+                "cursor":s.ui.editor_cursor,"ghost":ghost});
+        }
         if let Intent::SendWithFiles(_, files) = intent {
             outbound["files"] = json!(files);
         }
@@ -339,7 +366,7 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             if message["binding"] == s.live.binding && s.live.edit_waiting {
                 s.live.edit_waiting = false;
                 if message["accepted"] != true {
-                    s.live.refused_edit = Some(s.draft.text.clone());
+                    s.live.refused_edit = message["text"].as_str().map(str::to_owned);
                 }
             }
         }
@@ -352,6 +379,18 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                     s.live.completing = None;
                 }
                 s.live.blocked = s.live.demo && message["blocked"] == true;
+                if message["accepted"] == true
+                    && message["keep"] == false
+                    && matches!(&s.intent, Some(Intent::Activate(id, _)) if Some(id) == s.ui.completion.as_ref())
+                    && s.live
+                        .completing
+                        .as_ref()
+                        .is_some_and(|p| p.text == s.draft.text)
+                    && !s.draft.is_composing()
+                {
+                    s.draft.replace_text("");
+                    s.live.completing = None;
+                }
                 // 回执只消费那次发送的原文，停止、审批与新输入不清稿。
                 if let Some(Intent::SendWithFiles(_, files)) = &s.intent
                     && !s.live.blocked

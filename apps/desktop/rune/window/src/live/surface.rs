@@ -148,6 +148,15 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     {
         s.live.agents = Default::default();
     }
+    if input_changed || s.live.surface != message["sf"] || message["op"] == "bind" {
+        s.controls.completion_pointer = Default::default();
+        s.controls.pressed_item = None;
+        s.controls.highlighted = 0;
+        s.controls.completion_hidden = false;
+        s.controls.model_highlight = None;
+        s.controls.model_plot = false;
+        s.live.completing = None;
+    }
     if input_changed
         || (s.live.surface != message["sf"] && matches!(s.intent, Some(crate::Intent::Panel(_))))
     {
@@ -175,9 +184,13 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         None
     };
     s.ui.model_picker = None;
+    s.ui.model_props = None;
+    s.ui.model_chart = None;
     s.ui.models.clone_from(&s.ui.available_models);
+    let previous = s.ui.mention.take();
     s.ui.completion = None;
     s.ui.suggestions.clear();
+    s.ui.ghost.clear();
     s.ui.context = None;
     s.ui.context_label.clear();
     s.ui.context_limit.clear();
@@ -255,6 +268,40 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             text.clone_into(&mut s.ui.editor_text);
             s.ui.editor_cursor = p["cursor"].as_u64().unwrap_or_default() as usize;
             draft = p;
+        }
+        if n["k"] == "effort"
+            && (role(n) == "omp.composer.model.effort"
+                || ancestor(n, &["omp.composer.effort"]).is_some())
+            && visible()
+        {
+            sample["model_effort"] = p["level"].clone();
+        }
+        if n["k"] == "picker"
+            && role(n) == "omp.mention-picker"
+            && p["modal"] == false
+            && interactive()
+        {
+            super::composer::mentions(&mut s.ui, n);
+            if previous
+                .as_ref()
+                .is_none_or(|old| old["selected"] != p["selected"] || old["query"] != p["query"])
+            {
+                s.controls.highlighted = p["items"]
+                    .as_array()
+                    .and_then(|items| items.iter().position(|item| p["selected"] == item["id"]))
+                    .unwrap_or_default();
+            }
+        }
+        if n["k"] == "chart"
+            && p["kind"] == "scatter"
+            && p["frontier"] == "up-left"
+            && s.ui
+                .model_picker
+                .as_deref()
+                .is_some_and(|id| n["parent"] == id)
+            && visible()
+        {
+            s.ui.model_chart = Some(p.clone());
         }
         if n["k"] == "picker" && p["noun"] == "models" {
             if interactive() {
@@ -392,7 +439,19 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     {
         s.draft = compose(draft);
     }
-    let reply = (message["sync_draft"] == true && s.live.client).then(|| draft.clone());
+    if s.ui.completion.is_none()
+        && !s.ui.editor_text.trim_start().starts_with('/')
+        && let Some(ghost) = draft["ghost"].as_str()
+        && !(ghost.ends_with(" more")
+            && ghost
+                .trim_start()
+                .get(..4)
+                .is_some_and(|s| s.eq_ignore_ascii_case("tab ")))
+    {
+        ghost.clone_into(&mut s.ui.ghost);
+    }
+    let reply = (message["sync_draft"] == true && s.live.client && s.live.completing.is_some())
+        .then(|| draft.clone());
     if (data.panels.blocking() && s.live.tree.blocking_panel()) || data.panels.overlay_open() {
         editor = Value::Null;
         sample["actions"] = json!({});
@@ -416,6 +475,14 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     if editor.is_null() {
         s.ui.suggestions.clear();
         s.ui.completion = None;
+        s.ui.mention = None;
+        s.ui.editor_text.clear();
+        s.ui.editor_cursor = 0;
+        s.ui.ghost.clear();
+    }
+    if editor != s.live.editor {
+        s.controls.completion_pointer = Default::default();
+        s.controls.pressed_item = None;
     }
     if let Some(crate::Intent::Panel(target)) = s.intent.as_ref()
         && !s.live.awaiting
@@ -428,12 +495,12 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         s.live.completing = None;
         s.live.edit_waiting = false;
     }
+    s.live.editor = editor;
     if let Some(reply) = reply {
         super::composer::accept(s, &reply);
     }
     s.live.binding = binding.clone();
     s.live.surface = message["sf"].clone();
-    s.live.editor = editor;
     if s.ui.last_title.is_empty()
         && let Some(Line::User(_, text)) = data.rows.iter().find(|r| matches!(r, Line::User(..)))
     {

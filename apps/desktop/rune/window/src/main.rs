@@ -44,6 +44,7 @@ enum Intent {
     Complete(String, String),
     Activate(String, String),
     Action(&'static str, String),
+    ActionValue(&'static str, String, String),
 }
 
 #[derive(Default)]

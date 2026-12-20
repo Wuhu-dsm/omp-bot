@@ -190,26 +190,134 @@ fn late_reply_never_replaces_newer_or_readonly_draft() {
     assert_eq!(edit["text"], "/ne");
     assert_eq!(edit["cursor"], 3);
     let response = json!({"text":"/new ","cursor":5});
-    s.live.completing = Some("/ne".into());
+    s.live.completing = Some(composer::Pending::capture(&s));
     s.draft.replace_text("/newer");
     composer::accept(&mut s, &response);
     assert_eq!(s.draft.text, "/newer");
-    assert!(composer::edit_event(&s).is_none());
+    assert_eq!(composer::edit_event(&s).unwrap()["text"], "/newer");
     s.draft.replace_text("/ne");
-    s.live.completing = Some("/ne".into());
+    s.draft.set_caret(3);
+    s.live.completing = Some(composer::Pending::capture(&s));
+    s.draft.set_caret(1);
+    composer::accept(&mut s, &response);
+    assert_eq!((&*s.draft.text, s.draft.focus), ("/ne", 1));
+    s.live.completing = Some(composer::Pending::capture(&s));
+    s.draft.set_selection(0, 1);
+    composer::accept(&mut s, &response);
+    assert_eq!(s.draft.range(), (0, 1));
+    s.draft.set_caret(3);
+    s.live.completing = Some(composer::Pending::capture(&s));
     s.read_only = true;
     composer::accept(&mut s, &response);
     assert!(composer::edit_event(&s).is_none());
     s.read_only = false;
     composer::accept(&mut s, &response);
     assert_eq!(s.draft.text, "/ne");
-    s.live.completing = Some("/ne".into());
+    s.live.completing = Some(composer::Pending::capture(&s));
     composer::accept(&mut s, &response);
     assert_eq!(s.draft.text, "/new ");
     assert_eq!(s.draft.focus, 5);
     s.draft.undo();
     assert_eq!(s.draft.text, "/ne");
     assert!(s.intent.is_none());
+}
+
+#[test]
+fn composer_welcome_slash_keeps_complete_rows_above_the_editor() {
+    for (width, height, count) in [(1440., 880., 13), (960., 760., 13), (500., 620., 10)] {
+        let mut rt = rune::Runtime::new(
+            State {
+                live: Session {
+                    client: true,
+                    key: "main".into(),
+                    ..Default::default()
+                },
+                ..State::default()
+            },
+            view,
+            (width, height),
+            rune::Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        rt.update(|s, tx| {
+            update(s, tx, frame(false));
+            s.ui.collapsed = width < 850.;
+            s.draft.replace_text("/");
+            s.draft.set_caret(1);
+            s.ui.editor_text = "/".into();
+            s.ui.editor_cursor = 1;
+            s.ui.completion = Some("list".into());
+            s.ui.suggestions = (0..20)
+                .map(|i| crate::shell::Suggestion {
+                    id: format!("list/cmd{i}"),
+                    label: format!("指令 {i}"),
+                    ..Default::default()
+                })
+                .collect();
+            tx.focus("editor", false);
+        });
+        for _ in 0..12 {
+            rt.frame(1. / 60.);
+        }
+        let rect = |key: &str| {
+            rt.presented(key)
+                .unwrap_or_else(|| panic!("{width} 缺少 {key}"))
+                .0
+        };
+        let [_, top, _, h] = rect("completion-list");
+        let [_, y, _, row] = rect(&format!("completion-{}", count - 1));
+        let editor = rect("composer");
+        assert_eq!(row, 28.);
+        assert!(
+            top >= 38. && top + h + 6. <= editor[1],
+            "{width} {top} {h} {editor:?}"
+        );
+        assert!(y + row <= top + h && h < (count + 1) as f32 * row);
+        assert!(editor[1] + editor[3] <= height - 26.);
+        assert_eq!(rt.presented_focus_key(), Some("editor"));
+    }
+}
+
+#[test]
+fn composer_prediction_keeps_its_preview_until_the_matching_receipt() {
+    for (key, raw) in [(Key::Tab, "\t"), (Key::Right, "\x1b[C")] {
+        let mut rt = mounted();
+        let prefix = "检查𠀀";
+        let mut message = frame(true);
+        message["nodes"][0]["p"] =
+            json!({"sendable":true, "text":prefix, "cursor":4, "ghost":"结果"});
+        rt.update(|s, tx| {
+            update(s, tx, message);
+            s.draft.replace_text(prefix);
+            s.draft.set_caret(prefix.len());
+            tx.focus("editor", false);
+        });
+        rt.frame(0.);
+        assert!(rt.find("composer-ghost").is_some());
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::NONE,
+        });
+        rt.frame(0.);
+        assert_eq!(rt.state.intent, Some(Intent::Raw(raw.into())));
+        assert_eq!(rt.state.draft.text, prefix);
+        assert!(rt.find("composer-ghost").is_some());
+        rt.update(|s, tx| {
+            s.intent = None;
+            s.live.completing = Some(composer::Pending::capture(s));
+            let mut refreshed = frame(true);
+            refreshed["binding"]["epoch"] = 2.into();
+            refreshed["sync_draft"] = true.into();
+            refreshed["nodes"][0]["p"] = json!({"sendable":true, "text":"检查𠀀结果", "cursor":6});
+            update(s, tx, refreshed);
+        });
+        rt.frame(0.);
+        assert_eq!(rt.state.draft.text, prefix);
+        assert!(rt.find("composer-ghost").is_none());
+        assert!(rt.state.intent.is_none());
+    }
 }
 
 #[test]
@@ -419,28 +527,28 @@ fn reference_frames() {
         shot(&mut e, &format!("{name}welcome"));
         let (welcome, latest, bubble, draft) = match w as u32 {
             1280 => (
-                [354., 337.8, 840., 136.],
-                [354., 74., 840., 580.],
+                [354., 332.8, 840., 146.],
+                [354., 74., 840., 570.],
                 [920.8, 74., 273.2, 49.7],
-                [354., 690., 840., 90.],
+                [354., 680., 840., 100.],
             ),
             960 => (
-                [292.9, 309.8, 642.2, 136.],
-                [314., 74., 600., 520.],
+                [292.9, 304.8, 642.2, 146.],
+                [314., 74., 600., 510.],
                 [640.8, 74., 273.2, 49.7],
-                [296.8, 630., 634.4, 90.],
+                [296.8, 620., 634.4, 100.],
             ),
             680 => (
-                [24.5, 206.8, 631.1, 136.],
-                [46., 74., 588., 305.],
+                [24.5, 201.8, 631.1, 146.],
+                [46., 74., 588., 295.],
                 [360.8, 74., 273.2, 49.7],
-                [14., 415., 652., 90.],
+                [14., 405., 652., 100.],
             ),
             420 => (
-                [16., 216.1, 388., 136.],
-                [30., 74., 360., 325.],
+                [16., 211.1, 388., 146.],
+                [30., 74., 360., 315.],
                 [122.8, 74., 267.2, 47.7],
-                [10., 435., 400., 90.],
+                [10., 425., 400., 100.],
             ),
             _ => unreachable!(),
         };
@@ -469,11 +577,12 @@ fn reference_frames() {
         bounds(&mut e, "latest", latest);
         bounds(&mut e, "text-user-2", bubble);
         bounds(&mut e, "draft-slot", draft);
-        if w == 960. {
-            bounds(&mut e, "modelTrigger", [339.8, 679., 173.9, 30.]);
-        } else if w == 420. {
-            bounds(&mut e, "modelTrigger", [48., 484., 157.5, 30.]);
-        }
+        let rt = e.runtime_mut();
+        let [mx, my, mw, mh] = rt.presented("modelTrigger").unwrap().0;
+        let [px, _, pw, _] = rt.presented("permissionTrigger").unwrap().0;
+        let [sx, sy, _, sh] = rt.presented("send").unwrap().0;
+        assert!(px + pw <= mx && mx + mw <= sx && mw > 0.);
+        assert!((my + mh / 2. - sy - sh / 2.).abs() <= 0.5);
         press(&mut e, "theme");
         shot(&mut e, &format!("{name}chat-light"));
         bounds(&mut e, "draft-slot", draft);

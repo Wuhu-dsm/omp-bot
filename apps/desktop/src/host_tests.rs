@@ -18,7 +18,7 @@ fn lock_blocks_second_start_and_does_not_replace_live_config() -> io::Result<()>
     drop(lock);
     let config = home.join("agent/config.yml");
     let initial = fs::read_to_string(&config)?;
-    assert!(initial.contains("autocomplete: \"off\""));
+    assert!(!initial.contains("autocomplete: \"off\""));
     assert!(initial.contains("predictions: false"));
     assert!(initial.contains("modelFallback: false"));
     fs::write(&config, "setupVersion: 3\n")?;
@@ -64,17 +64,20 @@ fn unmanaged_or_relative_home_cannot_replace_existing_settings() -> io::Result<(
 fn configured_model_ids_are_scoped_to_one_local_provider() -> io::Result<()> {
     let mut catalog = Catalog::new(
         "local",
-        Some(r#"["local",{"id":"vision","input":["text","image"]}]"#),
+        Some(r#"["local",{"id":"vision","input":["text","image"],"reasoning":true}]"#),
     )?;
     assert_eq!(catalog.ids, ["local", "vision"]);
     assert!(!catalog.pictures());
     catalog.active = "vision".into();
     assert!(catalog.pictures());
     assert_eq!(catalog.models()[1]["input"], json!(["text", "image"]));
+    assert_eq!(catalog.models()[0]["reasoning"], false);
+    assert_eq!(catalog.models()[1]["reasoning"], true);
     for invalid in [
         "not json",
         r#"["--switch"]"#,
         r#"[{"id":"evil","input":["code"]}]"#,
+        r#"[{"id":"invalid","reasoning":"true"}]"#,
     ] {
         assert!(Catalog::new("local", Some(invalid)).is_err());
     }

@@ -109,6 +109,12 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 | `@`、`^`、中文和带空格路径 | 复用 `autocomplete/mentions` 的解析和范围。桌面原有文件附件菜单不等于 `@` 引用，`localtest` 名单不等于全部可用模型 | Tab 和 Shift+Tab 切域，Shift+左右调档，取消不写入。验证相同文本不同光标、选区、选中项变化与延迟到达 |
 | 空稿整句、词尾预测 | 整稿核对 `composer-prediction-controller.ts`。词预测核对 `predict_word`、`predict_word_feedback` 和专用进程退出。不可把独立 RPC 模式的接口当成已挂载控件 | 候选可见时优先处理候选。无候选时 Tab 或行末向右采纳，Esc 拒绝。两者均需验证反馈。宽窄窗对照采纳前后字形位置、换行及高度，误发送为零 |
 
+**桌面接入边界。** `editor` 回传正文和 UTF-16 光标，`omp.autocomplete` 只投影当前挂载的直接子项，`omp.mention-picker` 的分类、选中项和档位均以宿主为准。编辑同步限 64 KiB，不是发送。点击和采纳带上编辑器、正文、光标及当时的灰字，宿主在执行前重新核对。草稿、选区或授权发生变化就丢弃迟到回填。已有附件走原有的显式附件流程。
+
+新资料目录使用 OMP 的本机词预测，不下载权重。整句预测每轮可能产生一次额外计费请求，默认关闭。用户可在专用资料目录的 `agent/config.yml` 将 `composer.predictions` 设为 `true`，重启生效。启动不改写已有配置。`OMP_BOT_MODELS` 的对象项可用布尔字段 `reasoning` 声明模型推理能力，不据此推断具体档位。
+
+`2447d2b` 的 `model-picker.tsx` 在取消时可能提交当前模型的临时档位。`driver/ownership.ts` 对每包单独验权，不能把先调档再确认的两包当成一次事务。底栏档位写入须等上游提供单次确认入口。`^` 调档不写会话设置。`composer.tsx` 没有独立的灰字拒绝事件，取消只隐藏灰字，不向上游发送可能中止任务的通用 Esc。两项缺口均保留在验收范围内。
+
 ### 2.1 编辑、选项与草稿
 
 | 注册 ID | 处理、差异与验收 |

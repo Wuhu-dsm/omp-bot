@@ -148,10 +148,10 @@ fn scaled_hit_target() {
         }
         let button = engine.runtime_mut().presented("send").unwrap().0;
         let edge = engine.runtime_mut().presented("composer").unwrap().0;
-        assert_eq!(edge[3], 90.);
-        assert_eq!(button[2..], [32., 32.]);
-        assert!((button[0] + 42. - edge[0] - edge[2]).abs() < 0.01);
-        assert_eq!(button[1] + 42., edge[1] + edge[3]);
+        assert_eq!(edge[3], 100.);
+        assert_eq!(button[2..], [34., 34.]);
+        assert!((button[0] + 46. - edge[0] - edge[2]).abs() < 0.01);
+        assert_eq!(button[1] + 45., edge[1] + edge[3]);
         hit(&mut engine, "question", scale);
         for _ in 0..70 {
             engine.step_frame().unwrap();
@@ -235,6 +235,8 @@ fn scaled_hit_target() {
                     id: "list/new".into(),
                     label: "/new".into(),
                     detail: "新建会话".into(),
+                    command: Some("new".into()),
+                    ..Default::default()
                 }];
                 s.ui.editor_text = "/ne".into();
                 s.ui.editor_cursor = 3;
