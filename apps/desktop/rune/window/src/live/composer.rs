@@ -33,7 +33,9 @@ pub(super) fn edit_event(s: &State) -> Option<Value> {
         || s.ui.modal()
         || s.ui.model_picker.is_some()
         || s.draft.is_composing()
-        || s.draft.pills().next().is_some()
+        || s.draft
+            .pills()
+            .any(|(range, original)| &s.draft.text[range] != original)
         || !s.ui.attachments.is_empty()
         || s.draft.has_extra_carets()
         || crate::controls::stopping(s)
@@ -57,13 +59,19 @@ pub(super) fn edit_event(s: &State) -> Option<Value> {
 
 pub(super) fn targets_editor(s: &State, intent: &Intent) -> bool {
     match intent {
+        Intent::ActionValue(
+            act @ ("dismiss-ghost" | "history-previous" | "history-next"),
+            id,
+            _,
+        ) => s.sample["actions"][*act] == *id,
         Intent::Complete(id, _)
         | Intent::Activate(id, _)
         | Intent::Action(_, id)
         | Intent::ActionValue(_, id, _) => Some(id) == s.ui.completion.as_ref(),
         Intent::Raw(key) if !s.live.editor.is_null() && s.ui.model_picker.is_none() => {
             match key.as_str() {
-                "\t" | "\x1b[C" => !s.ui.ghost.is_empty() || s.ui.mention.is_some(),
+                "\t" => true,
+                "\x1b[C" => !s.ui.ghost.is_empty(),
                 "\x1b[A" | "\x1b[B" | "\x1b[1;2D" | "\x1b[1;2C" => s.ui.mention.is_some(),
                 _ => false,
             }
@@ -164,6 +172,23 @@ pub(super) fn completion(ui: &mut Ui, node: &Value) {
         }
         item.disabled |= matches!(key, "open" | "copy");
     }
+    if ui.editor_text.contains('#') {
+        let action = match key {
+            "Move cursor to message start" => Some(("移至草稿开头", "整篇", false)),
+            "Move cursor to message end" => Some(("移至草稿末尾", "整篇", false)),
+            "Move cursor to line start" => Some(("移至行首", "当前行", false)),
+            "Move cursor to line end" => Some(("移至行尾", "当前行", false)),
+            "Undo" => Some(("撤销", "请使用编辑器撤销", true)),
+            "Copy current line" => Some(("复制当前行", "请在编辑器中选择复制", true)),
+            "Copy whole prompt" => Some(("复制整篇", "请在编辑器中选择复制", true)),
+            _ => None,
+        };
+        if let Some((name, detail, disabled)) = action {
+            name.clone_into(&mut item.label);
+            detail.clone_into(&mut item.detail);
+            item.disabled |= disabled;
+        }
+    }
     ui.suggestions.push(item);
 }
 
@@ -223,6 +248,24 @@ pub(super) fn accept(s: &mut State, editor: &Value) {
     };
     if next != s.draft.text {
         s.draft.replace_text_recorded(next);
+        let mut marks = Vec::new();
+        for atom in editor["decor"].as_array().into_iter().flatten() {
+            if atom["atom"] == true
+                && atom["richAtom"].is_object()
+                && let (Some(a), Some(b)) = (atom["from"].as_u64(), atom["to"].as_u64())
+                && let (Ok(from), Ok(to)) = (
+                    rune_conversation::replay::offset(next, a),
+                    rune_conversation::replay::offset(next, b),
+                )
+                && from < to
+            {
+                marks.push(rune::MarkRange::new(
+                    from..to,
+                    rune::Mark::Pill(next[from..to].into()),
+                ));
+            }
+        }
+        s.draft.set_marks(marks);
         s.controls.completion_hidden = false;
         if s.ui.mention.is_none() {
             s.controls.highlighted = 0;

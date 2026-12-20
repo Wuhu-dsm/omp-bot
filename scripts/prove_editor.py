@@ -138,6 +138,12 @@ def submitted(lab, profile, root, expected_text=FINAL):
 
 def desktop(package, output, lab, steps=STEPS, final=FINAL, shots=('select-two', 'undo', 'redo')):
     profile = output / 'profile'
+    if steps is EXTENDED_STEPS:
+        # 原版在 ab 后可能给出 about，Ctrl+F 此时是采纳，不是跨行移动。
+        (profile / 'agent').mkdir(parents=True)
+        (profile / '.omp-bot.lock').touch()
+        (profile / 'agent/config.yml').write_text(
+            'spelling:\n  autocomplete: "off"\ncomposer:\n  predictions: false\n', encoding='utf8')
     trace = []
     with closing(Desktop(package, output / 'rune', profile, 'fixture', lab.server.server_port)) as ui:
         root = ui.wait(lambda s: s['editable'])['root']

@@ -4,7 +4,7 @@ use crate::{
     Intent, State, controls,
     skin::{Palette, glyph, palette},
 };
-use rune::{Cursor, El, Key, KeyEvent, Tx, col, el, row, text_input};
+use rune::{Cursor, El, Key, KeyEvent, Phase, Tx, col, el, row, text_input};
 use serde_json::Value;
 
 use super::{Menu, dismiss, effort, frontier, open};
@@ -122,6 +122,17 @@ fn scopes(s: &State) -> Vec<Scope<'_>> {
     scopes
 }
 
+fn model_data<'a>(props: &'a Value, id: &str) -> Option<&'a Value> {
+    if entries(&props["itemsDel"]).any(|deleted| deleted == id) {
+        return None;
+    }
+    let data = entries(&props["itemsAdd"])
+        .chain(entries(&props["items"]))
+        .find(|item| item["id"] == id)
+        .unwrap_or(&Value::Null);
+    (data["disabled"] != true && !data["disabled"].is_string()).then_some(data)
+}
+
 fn models(s: &State) -> Vec<Model<'_>> {
     if s.ui.model_picker.is_none() {
         return Vec::new();
@@ -139,17 +150,10 @@ fn models(s: &State) -> Vec<Model<'_>> {
     s.ui.models
         .iter()
         .filter_map(|id| {
-            if entries(&props["itemsDel"]).any(|deleted| deleted == id.as_str()) {
-                return None;
-            }
-            let data = entries(&props["itemsAdd"])
-                .chain(entries(&props["items"]))
-                .find(|item| item["id"] == id.as_str())
-                .unwrap_or(&Value::Null);
-            if data["disabled"] == true || data["disabled"].is_string() {
-                return None;
-            }
-            let model = Model { id, data };
+            let model = Model {
+                id,
+                data: model_data(props, id)?,
+            };
             let name = if query.is_empty() {
                 Cow::Borrowed("")
             } else {
@@ -202,6 +206,82 @@ fn allowed(s: &State, node: &str, item: &str) -> bool {
         && !s.controls.filter.is_composing()
         && !s.draft.is_composing()
         && s.ui.models.iter().any(|id| id == item)
+        && model_data(props(s), item).is_some()
+}
+
+fn effort_level<'a>(s: &'a State, id: &str) -> Option<&'a Value> {
+    let props = props(s);
+    let level = &props["level"];
+    (props["selected"] == id && level["detail"] == id).then_some(level)
+}
+
+fn step_allowed(level: &Value, step: &str) -> bool {
+    level["disabled"].is_null() && entries(&level["steps"]).any(|entry| entry["id"] == step)
+}
+
+fn preview<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    let (model, step) = s.controls.model_effort.as_ref()?;
+    (model == id && step_allowed(effort_level(s, id)?, step)).then_some(step.as_str())
+}
+
+fn clear_preview(s: &mut State) {
+    s.controls.model_effort = None;
+    s.controls.pressed_item = None;
+}
+
+fn clear_other_preview(s: &mut State, id: &str) {
+    if s.controls
+        .model_effort
+        .as_ref()
+        .is_some_and(|(model, _)| model != id)
+    {
+        clear_preview(s);
+    }
+}
+
+fn set_effort(s: &mut State, node: &str, id: &str, step: &str) {
+    if !allowed(s, node, id)
+        || !controls::active(s)
+        || s.controls
+            .model_highlight
+            .as_deref()
+            .is_some_and(|highlight| highlight != id)
+    {
+        return;
+    }
+    let Some(level) = effort_level(s, id).filter(|level| step_allowed(level, step)) else {
+        return;
+    };
+    if level["value"] == step {
+        s.controls.model_effort = None;
+    } else if preview(s, id) != Some(step) {
+        s.controls.model_effort = Some((id.to_owned(), step.to_owned()));
+    }
+}
+
+fn keyboard_effort(s: &mut State, node: &str, id: &str, key: &Key) {
+    let Some(level) = effort_level(s, id) else {
+        return;
+    };
+    let Some(steps) = level["steps"].as_array() else {
+        return;
+    };
+    let current = preview(s, id).or_else(|| level["value"].as_str());
+    let Some(index) = steps.iter().position(|step| step["id"].as_str() == current) else {
+        return;
+    };
+    let next = match key {
+        Key::Left => index.saturating_sub(1),
+        Key::Right => (index + 1).min(steps.len() - 1),
+        Key::Home => 0,
+        Key::End => steps.len() - 1,
+        _ => return,
+    };
+    if next != index
+        && let Some(step) = steps[next]["id"].as_str().map(str::to_owned)
+    {
+        set_effort(s, node, id, &step);
+    }
 }
 
 pub(super) fn highlight(s: &mut State, tx: &mut Tx, node: &str, id: &str) {
@@ -214,6 +294,7 @@ fn highlight_at(s: &mut State, tx: &mut Tx, node: &str, id: String, index: usize
     if !allowed(s, node, &id) {
         return;
     }
+    clear_other_preview(s, &id);
     s.controls.model_plot = false;
     tx.focus("picker-filter", true);
     tx.scroll_into_view_in("picker-options", format!("picker-item-{index}"));
@@ -227,25 +308,29 @@ fn activate(s: &mut State, tx: &mut Tx, node: &str, id: &str) {
     if !allowed(s, node, id) || !controls::active(s) {
         return;
     }
-    s.intent = Some(Intent::Activate(node.to_owned(), id.to_owned()));
+    s.intent = if s.controls.model_effort.is_some() {
+        let Some(step) = preview(s, id) else {
+            clear_preview(s);
+            return;
+        };
+        let value = serde_json::to_string(&(id, step)).expect("model effort contains only strings");
+        Some(Intent::ActionValue("confirm-level", node.to_owned(), value))
+    } else {
+        Some(Intent::Activate(node.to_owned(), id.to_owned()))
+    };
     s.controls.pending_picker = None;
     dismiss(s, tx);
     tx.focus("editor", false);
 }
 
 fn query_changed(s: &mut State, tx: &mut Tx) {
+    clear_preview(s);
     if s.controls.filter.is_composing() {
         return;
     }
+    s.controls.model_highlight = None;
     s.controls.model_plot = false;
     tx.scroll_to_y("picker-options", 0.);
-    let rows = models(s);
-    if let Some(node) = s.ui.model_picker.clone()
-        && let Some(i) = selected(s, &rows)
-    {
-        let id = rows[i].id.to_owned();
-        highlight_at(s, tx, &node, id, i);
-    }
 }
 
 fn set_scope(s: &mut State, tx: &mut Tx, scope: &str) {
@@ -267,6 +352,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let focused = tx.focused();
     match event.key {
         Key::Escape => {
+            clear_preview(s);
             if s.controls.model_plot {
                 s.controls.model_plot = false;
                 tx.focus("picker-filter", true);
@@ -276,10 +362,12 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         Key::Enter
-            if matches!(focused, Some("backToEffort" | "model-plot"))
-                || focused.is_some_and(|key| {
-                    key.starts_with("provider-") || key.starts_with("frontier-point-")
-                }) =>
+            if matches!(
+                focused,
+                Some("backToEffort" | "model-plot" | "model-effort-select")
+            ) || focused.is_some_and(|key| {
+                key.starts_with("provider-") || key.starts_with("frontier-point-")
+            }) =>
         {
             return false;
         }
@@ -316,6 +404,26 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(index) = selected(s, &rows) else {
         return event.key == Key::Enter;
     };
+    let effort_key = !event.mods.alt
+        && !event.mods.cmd
+        && !event.mods.ctrl
+        && !event.mods.logo
+        && (matches!(event.key, Key::Left | Key::Right)
+            && (event.mods.shift
+                || focused == Some("model-effort")
+                || s.controls.filter.text.is_empty())
+            || matches!(event.key, Key::Home | Key::End) && focused == Some("model-effort"));
+    if effort_key {
+        if let Some(node) = s.ui.model_picker.clone() {
+            let id = rows[index].id.to_owned();
+            if effort_level(s, &id).is_some() {
+                keyboard_effort(s, &node, &id, &event.key);
+            } else if matches!(event.key, Key::Left | Key::Right) && props(s)["level"].is_object() {
+                highlight_at(s, tx, &node, id, index);
+            }
+        }
+        return true;
+    }
     let last = rows.len() - 1;
     let next = match event.key {
         Key::Enter => index,
@@ -435,8 +543,6 @@ fn model_row(
     let current = current(s, model.id);
     let label = model.label();
     let node = s.ui.model_picker.clone().unwrap_or_default();
-    let hover_node = node.clone();
-    let id = model.id.to_owned();
     let mut name = caption(
         label.as_ref(),
         13.5,
@@ -524,18 +630,10 @@ fn model_row(
     } else {
         el().w(15.)
     };
-    item = actionable(s, item.child(status), buttons(s))
-        .preserve_focus_on_press(true)
-        .on_hover_change(move |s: &mut State, inside, tx| {
-            if inside && allowed(s, &hover_node, &id) {
-                // A hover must not race a click by taking the host's one pending event.
-                s.controls.model_highlight = Some(id.clone());
-            } else {
-                tx.live_only();
-            }
-        });
+    item = actionable(s, item.child(status), buttons(s)).preserve_focus_on_press(true);
     bound_press(item, model.id, move |s, tx, id| {
         if models(s).get(i).is_some_and(|model| model.id == id) {
+            clear_other_preview(s, id);
             activate(s, tx, &node, id);
         }
     })
@@ -553,6 +651,90 @@ pub(super) fn width(s: &State) -> f32 {
     } else {
         available.min(590.)
     }
+}
+
+fn effort_footer(s: &State, node: &str, id: &str) -> Option<El> {
+    let p = palette(s.ui.dark);
+    let footer = row()
+        .w_full()
+        .h(48.)
+        .gap(8.)
+        .center_y()
+        .px(8.)
+        .child(glyph("activity", 16., p.muted));
+    let button = |key, text, enabled| {
+        actionable(
+            s,
+            row()
+                .key(key)
+                .h(28.)
+                .px(9.)
+                .radius(8.)
+                .center()
+                .hover_fill(p.hover)
+                .press_fill(p.picked)
+                .child(caption(
+                    text,
+                    12.,
+                    500.,
+                    if enabled { p.ink } else { p.muted },
+                )),
+            enabled && buttons(s),
+        )
+    };
+    let Some(level) = effort_level(s, id) else {
+        if !props(s)["level"].is_object() {
+            return None;
+        }
+        let node = node.to_owned();
+        return Some(footer.child(bound_press(
+            button("model-effort-select", "调整档位", true),
+            id,
+            move |s, tx, id| highlight(s, tx, &node, id),
+        )));
+    };
+    let pending = preview(s, id);
+    let current = pending.or_else(|| level["value"].as_str())?;
+    let drag_node = node.to_owned();
+    let drag_id = id.to_owned();
+    let meter = effort::mounted_meter(
+        s,
+        level,
+        id,
+        current,
+        buttons(s) && !s.draft.is_composing() && level["disabled"].is_null(),
+        move |s, phase, step| {
+            if phase == &Phase::Down && allowed(s, &drag_node, &drag_id) {
+                s.controls.pressed_item = Some((s.ui.current.clone(), drag_node.clone()));
+            }
+            let held = s
+                .controls
+                .pressed_item
+                .as_ref()
+                .is_some_and(|(root, node)| root == &s.ui.current && node == &drag_node);
+            if held {
+                set_effort(s, &drag_node, &drag_id, step);
+                if phase == &Phase::Up {
+                    s.controls.pressed_item = None;
+                }
+            }
+        },
+    )?;
+    let node = node.to_owned();
+    let confirm = bound_press(
+        button("model-effort-confirm", "确认", pending.is_some()),
+        id,
+        move |s, tx, id| {
+            if s.controls
+                .model_effort
+                .as_ref()
+                .is_some_and(|(model, _)| model == id)
+            {
+                activate(s, tx, &node, id);
+            }
+        },
+    );
+    Some(footer.child(meter.grow(1.)).child(confirm))
 }
 
 pub(super) fn body(s: &State, width: f32) -> El {
@@ -714,24 +896,10 @@ pub(super) fn body(s: &State, width: f32) -> El {
         }
         pane = pane.child(body.child(list));
     }
-    let level = &props(s)["level"];
-    if selected_id.is_some_and(|id| level["detail"] == id)
-        && let Some(meter) = effort::mounted_meter(s, level)
+    if let (Some(id), Some(node)) = (selected_id, s.ui.model_picker.as_deref())
+        && let Some(footer) = effort_footer(s, node, id)
     {
-        let reason = level["disabled"].as_str().unwrap_or(
-            "此处显示当前档位；为避免取消时改动会话，请在输入框的 ^ 模型候选中调整本次指定的档位。",
-        );
-        pane = pane.child(el().w_full().h(1.).fill(p.line)).child(
-            row()
-                .w_full()
-                .h(48.)
-                .gap(8.)
-                .center_y()
-                .px(8.)
-                .help(reason)
-                .child(glyph("activity", 16., p.muted))
-                .child(meter.grow(1.)),
-        );
+        pane = pane.child(el().w_full().h(1.).fill(p.line)).child(footer);
     }
     if beside {
         let frame = |panel: El| {

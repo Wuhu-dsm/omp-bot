@@ -9,7 +9,13 @@ const FLAME: Icon = Icon {
     body: r#"<path fill="currentColor" d="M12 0c2 7 7 8 7 14 0 1-.2 2-.7 3 2-.9 3.6-2.8 3.7-5 3.2 7-1.2 12-10 12S-1.2 19.8 2 13c.5 2 1.6 3.2 3 4C4 12 11 8 12 0z"/>"#,
 };
 
-fn paint(s: &State, levels: &[&str], current: &str, label: &str) -> Option<El> {
+fn paint(
+    s: &State,
+    levels: &[&str],
+    current: &str,
+    label: &str,
+    detail: Option<&str>,
+) -> Option<El> {
     let index = levels.iter().position(|level| *level == current)?;
     let persistent = current == "persistent";
     let fill = if persistent {
@@ -36,45 +42,100 @@ fn paint(s: &State, levels: &[&str], current: &str, label: &str) -> Option<El> {
         .h_full()
         .radius(15.)
         .clip_rounded(15.)
-        .inert()
-        .linear_gradient(
-            if persistent { 0. } else { 1.9 },
-            [(0., a), (0.6, b), (1., a)],
-        );
+        .inert();
+    filled = if persistent {
+        filled.linear_gradient(
+            std::f32::consts::FRAC_PI_2,
+            [
+                (0., b),
+                (0.35, a),
+                (0.75, Color::srgb(0xe55d09)),
+                (1., Color::srgb(0xffb21f)),
+            ],
+        )
+    } else {
+        filled.linear_gradient(1.9, [(0., a), (0.6, b), (1., a)])
+    };
     if !s.ui.reduced && seconds > 0. {
-        filled = filled.child(
-            el().key("effort-flow")
-                .absolute(0., 0.)
-                .w_full()
-                .h_full()
-                .linear_gradient(
-                    1.9,
-                    [(0.2, b.alpha(0.)), (0.5, b.alpha(0.44)), (0.8, b.alpha(0.))],
-                )
-                .looping(LoopSpec::slide(seconds, [-1., 0.], [1., 0.]).fps(30.)),
-        );
-    }
-    if persistent {
-        let mut fire = row().w_full().h_full().justify_between().center_y().px(5.);
-        for i in 0..9 {
-            let size = 12. + (i % 3) as f32 * 3.;
-            let mut spark = icon(&FLAME, size)
-                .key(format!("effort-flame-{i}"))
-                .color(Color::srgb(0xffc845).alpha(0.74));
-            if !s.ui.reduced {
-                spark = spark.looping(
-                    LoopSpec::scale(
-                        0.65 + 0.11 * f64::from(i % 3),
-                        f64::from(i) * 0.06,
-                        0.68,
-                        1.15,
+        let opacity = if current == "medium" || persistent {
+            0.46
+        } else {
+            1.
+        };
+        for (i, (y, height, alpha, rate)) in [
+            (7., 4., 0.28, 1.),
+            (13., 8., 0.32, 1.26),
+            (20., 2., 0.48, 0.85),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let gleam = Color::WHITE.alpha(alpha * opacity);
+            filled = filled.child(
+                el().key(format!("effort-flow-{i}"))
+                    .absolute(0., y)
+                    .w_full()
+                    .h(height)
+                    .radius(height * 0.5)
+                    .linear_gradient(
+                        0.,
+                        [
+                            (0.15, gleam.alpha(0.)),
+                            (0.52, gleam),
+                            (0.88, gleam.alpha(0.)),
+                        ],
                     )
-                    .fps(30.),
+                    .looping(LoopSpec::slide(seconds * rate, [-0.8, 0.6], [0.8, -0.6]).fps(30.)),
+            );
+        }
+        if persistent {
+            let mut fire = row()
+                .absolute(0., 8.)
+                .w_full()
+                .h(24.)
+                .justify_between()
+                .px(4.);
+            for i in 0..9 {
+                let size = 13. + (i * 5 % 7) as f32;
+                fire = fire.child(
+                    icon(&FLAME, size)
+                        .key(format!("effort-flame-{i}"))
+                        .mt(if i % 2 == 0 { 4. } else { 0. })
+                        .color(
+                            Color::srgb(if i % 2 == 0 { 0xff9b18 } else { 0xffd24c }).alpha(0.82),
+                        )
+                        .looping(
+                            LoopSpec::scale(
+                                0.63 + 0.11 * f64::from(i % 3),
+                                f64::from(i) * 0.13,
+                                0.62,
+                                1.23,
+                            )
+                            .fps(30.),
+                        ),
                 );
             }
-            fire = fire.child(spark);
+            let mut embers = row()
+                .absolute(0., 20.)
+                .w_full()
+                .h(4.)
+                .justify_between()
+                .px(9.);
+            for i in 0..7 {
+                let spark = if i % 2 == 0 { 3. } else { 2. };
+                embers = embers.child(
+                    el().key(format!("effort-ember-{i}"))
+                        .size(spark, spark)
+                        .radius(2.)
+                        .fill(Color::srgb(0xffe860))
+                        .looping(
+                            LoopSpec::slide(0.8 + 0.17 * f64::from(i % 4), [0., 1.], [2., -6.])
+                                .fps(30.),
+                        ),
+                );
+            }
+            filled = filled.child(fire).child(embers);
         }
-        filled = filled.child(fire);
     }
     let mut ticks = row().absolute(0., 24.).w_full().h(2.).inert();
     for _ in levels {
@@ -84,6 +145,28 @@ fn paint(s: &State, levels: &[&str], current: &str, label: &str) -> Option<El> {
                 .min_w(0.)
                 .center()
                 .child(el().size(2., 2.).radius(1.).fill(p.ink.alpha(0.50))),
+        );
+    }
+    let mut badge = row()
+        .inert()
+        .min_w(0.)
+        .max_w_frac(0.94)
+        .center_y()
+        .gap(5.)
+        .px(9.)
+        .h(20.)
+        .radius(10.)
+        .fill(Color::srgb(0x120d1a).alpha(0.85));
+    if matches!(current, "max" | "persistent") {
+        badge = badge.child(icon(&FLAME, 11.).color(b));
+    }
+    badge = badge.child(caption(label, 12., 600., Color::WHITE).min_w(0.).truncate());
+    if let Some(detail) = detail {
+        badge = badge.child(
+            caption(format!("· {detail}"), 11.5, 400., Color::WHITE.alpha(0.78))
+                .min_w(0.)
+                .shrink()
+                .truncate(),
         );
     }
     Some(
@@ -96,24 +179,12 @@ fn paint(s: &State, levels: &[&str], current: &str, label: &str) -> Option<El> {
             .fill(p.ink.alpha(0.07))
             .child(filled)
             .child(ticks)
-            .child(
-                row()
-                    .inert()
-                    .min_w(0.)
-                    .max_w_frac(0.94)
-                    .center_y()
-                    .gap(4.)
-                    .px(9.)
-                    .h(20.)
-                    .radius(10.)
-                    .fill(Color::srgb(0x120d1a).alpha(0.85))
-                    .child(caption(label, 12., 600., Color::WHITE).min_w(0.).truncate()),
-            ),
+            .child(badge),
     )
 }
 
 pub(crate) fn effort_meter(s: &State, levels: &[&str], current: &str) -> Option<El> {
-    paint(s, levels, current, current)
+    paint(s, levels, current, current, None)
 }
 
 pub(crate) fn effort_slider(
@@ -170,13 +241,67 @@ pub(crate) fn effort_slider(
     )
 }
 
-pub(super) fn mounted_meter(s: &State, level: &serde_json::Value) -> Option<El> {
-    let current = level["value"].as_str()?;
+pub(super) fn mounted_meter(
+    s: &State,
+    level: &serde_json::Value,
+    selector: &str,
+    current: &str,
+    enabled: bool,
+    change: impl Fn(&mut State, &Phase, &str) + 'static,
+) -> Option<El> {
     let steps = level["steps"].as_array()?;
-    let label = steps.iter().find(|step| step["id"] == current)?["label"].as_str()?;
+    let label = match current {
+        "auto" => "自动",
+        "off" => "关闭",
+        "minimal" => "最低",
+        "low" => "低",
+        "medium" => "中",
+        "high" => "高",
+        "xhigh" => "极高",
+        "max" => "最大",
+        "persistent" => "持续",
+        _ => steps.iter().find(|step| step["id"] == current)?["label"].as_str()?,
+    };
     let levels: Vec<_> = steps
         .iter()
         .filter_map(|step| step["id"].as_str())
         .collect();
-    paint(s, &levels, current, label)
+    let meter = paint(s, &levels, current, label, Some(selector))?.key("model-effort");
+    if !enabled || levels.len() < 2 {
+        let reason = if !level["disabled"].is_null() || levels.len() < 2 {
+            "此模型不支持调整思考档位"
+        } else {
+            "当前无法调整思考档位"
+        };
+        return Some(meter.help(reason));
+    }
+    let active = levels.iter().position(|step| *step == current)?;
+    let levels: Vec<_> = levels.into_iter().map(str::to_owned).collect();
+    Some(
+        meter
+            .role("slider")
+            .label(format!("思考档位：{label}"))
+            .help("点击或拖动调整，按 ← / → 切换档位，确认后应用")
+            .range_value(active as f64, 0., (levels.len() - 1) as f64)
+            .range_step(1.)
+            .cursor(Cursor::ResizeEw)
+            .focusable(true)
+            .focus_ring(2., -2., palette(s.ui.dark).violet)
+            .on_drag(move |s: &mut State, drag: &mut Drag, tx| {
+                if drag.w <= 0. {
+                    return;
+                }
+                if drag.phase == Phase::Down {
+                    drag.data = active as f32;
+                    tx.focus("model-effort", true);
+                }
+                let next = if drag.phase == Phase::Up && (drag.cancelled || drag.escaped) {
+                    drag.data as usize
+                } else {
+                    (drag.x / drag.w * levels.len() as f32) as usize
+                };
+                let step = &levels[next.min(levels.len() - 1)];
+                change(s, &drag.phase, step);
+            }),
+    )
 }

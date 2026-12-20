@@ -19,7 +19,11 @@ fn decode_key_event(event: &Value) -> KeyEvent {
     let logo = event["logo"] == true;
     let mods = Mods {
         ctrl,
-        cmd: if cfg!(target_os = "macos") { logo } else { ctrl },
+        cmd: if cfg!(target_os = "macos") {
+            logo
+        } else {
+            ctrl
+        },
         alt,
         shift,
         logo,
@@ -77,13 +81,17 @@ fn input(rt: &mut Runtime<State>, event: &Value) {
                 Mods::NONE
             },
         }),
-        "click" | "hover" => {
+        "click" | "hover" | "double-click" => {
             let key = event["key"].as_str().unwrap();
             let (x, y) = rt.find(key).expect("没有该控件");
             rt.pointer_move(x, y);
-            if kind == "click" {
+            if kind != "hover" {
                 rt.pointer_down(x, y);
                 rt.pointer_up(x, y);
+                if kind == "double-click" {
+                    rt.pointer_down(x, y);
+                    rt.pointer_up(x, y);
+                }
             }
         }
         "lose-view" => rt.update(|s, tx| {
@@ -162,6 +170,10 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "mention-scope-secrets",
             "mention-effort",
             "completion-notice",
+            "completion-retry",
+            "model-effort",
+            "model-effort-confirm",
+            "model-effort-select",
             "picker-files",
             "picker-choice",
             "picker-item-0",
@@ -186,7 +198,7 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
         .collect();
         let s = app.state();
         let (users, texts) = s.live.timeline.messages();
-        let result = json!({
+        let mut result = json!({
             "ready":true, "focus":focus, "composing":s.draft.is_composing(), "editable":controls::active(s) && !s.show_approval,
             "stop":controls::stopping(s), "approval":s.show_approval, "draft":s.draft.text,
             "range":[s.draft.anchor,s.draft.focus],
@@ -208,12 +220,19 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
                 "scopes":s.ui.mention.as_ref().and_then(|p| p["scopes"].as_array()).map(Vec::len),
                 "level":s.ui.mention.as_ref().map(|p| &p["level"]["value"]),
                 "ghost":crate::dock::visible_ghost(s).is_some(),
+                "offeredGhost":!s.ui.ghost.is_empty(),
+                "state":s.ui.mention.as_ref().map(|p| &p["state"]),
                 "cursor":s.ui.editor_cursor,
                 "synced":s.draft.text == s.ui.editor_text,
             },
             "hotkeysSheet":s.live.timeline.hotkeys_summary(),
             "historyPicker":s.live.timeline.history_summary(),
         });
+        if let Some(p) = &s.ui.model_props {
+            result["selectedModel"] = p["selected"].clone();
+            result["modelLevel"] = p["level"].clone();
+            result["effortPreview"] = json!(s.controls.model_effort);
+        }
         let tmp = dir.join("result.tmp");
         fs::write(&tmp, serde_json::to_vec(&result).unwrap()).unwrap();
         fs::rename(tmp, dir.join(format!("result-{n}.json"))).unwrap();
@@ -299,7 +318,9 @@ mod tests {
     #[test]
     fn decodes_m21_ctrl_and_alt_chords_matching_rune() {
         let cmd = !cfg!(target_os = "macos");
-        for k in ["]", "-", "_", "^", "w", "u", "e", "f", ".", "z", "y", "a", "d"] {
+        for k in [
+            "]", "-", "_", "^", "w", "u", "e", "f", ".", "z", "y", "a", "d",
+        ] {
             let ev = decode_key_event(&json!({"type": "key", "key": k, "ctrl": true}));
             let c = k.chars().next().unwrap();
             assert_eq!(
@@ -321,9 +342,8 @@ mod tests {
             );
         }
 
-        let ctrl_alt_bracket = decode_key_event(
-            &json!({"type": "key", "key": "]", "ctrl": true, "alt": true}),
-        );
+        let ctrl_alt_bracket =
+            decode_key_event(&json!({"type": "key", "key": "]", "ctrl": true, "alt": true}));
         assert_eq!(
             ctrl_alt_bracket.key,
             if cmd {
@@ -342,9 +362,8 @@ mod tests {
             }
         );
 
-        let ctrl_shift_6 = decode_key_event(
-            &json!({"type": "key", "key": "6", "ctrl": true, "shift": true}),
-        );
+        let ctrl_shift_6 =
+            decode_key_event(&json!({"type": "key", "key": "6", "ctrl": true, "shift": true}));
         assert_eq!(
             ctrl_shift_6.key,
             if cmd {

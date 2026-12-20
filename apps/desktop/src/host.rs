@@ -251,6 +251,10 @@ pub fn start(
     }
     let mut cmd = command(bundle)?;
     let writer = profile(home, catalog, port)?;
+    let skills = home.join("agent/skills");
+    if skills.is_dir() {
+        cmd.arg("--skill").arg(skills);
+    }
     if let Some(auto) = update_choice(&home.join(UPDATES))? {
         cmd.env("OMP_BOT_UPDATE_AUTO", auto.to_string());
     }

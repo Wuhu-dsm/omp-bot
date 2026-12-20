@@ -175,6 +175,7 @@ pub(super) fn view(
     let current_point = selected
         .filter(|selected| props(s)["selected"] == *selected)
         .and_then(|_| chart["selected"].as_str());
+    let mut tag = None;
     // A point's id is its preferred route. No other route is selectable unless OMP maps it.
     for (i, point) in points.iter().enumerate() {
         let color = if let Some(group) = point.data["group"].as_str() {
@@ -190,8 +191,8 @@ pub(super) fn view(
             p.violet
         };
         let (x, y) = locate(point);
-        let active = selected == Some(point.id) || current_point == Some(point.id);
         let enabled = matches_search(point.id);
+        let active = enabled && (selected == Some(point.id) || current_point == Some(point.id));
         let size = point.data["size"]
             .as_f64()
             .filter(|size| *size > 0. && maximum > 0.)
@@ -208,6 +209,7 @@ pub(super) fn view(
             .radius(9.)
             .label(title)
             .help(title)
+            .a11y_selected(active)
             .child(
                 el().size(size, size)
                     .radius(size * 0.5)
@@ -221,6 +223,25 @@ pub(super) fn view(
             );
         if active {
             dot = dot.border(1.5, color);
+            let name = point.data["label"].as_str().unwrap_or(point.id);
+            let w = (area_w * 0.46).min(130.);
+            let left = if x + 12. + w <= 30. + area_w {
+                x + 12.
+            } else {
+                (x - 12. - w).max(26.)
+            };
+            tag = Some(
+                row()
+                    .absolute(left, (y - 10.).max(1.))
+                    .max_w(w)
+                    .h(20.)
+                    .px(4.)
+                    .radius(5.)
+                    .center_y()
+                    .fill(p.popover)
+                    .inert()
+                    .child(caption(name, 11.5, 500., p.ink).truncate()),
+            );
         }
         if enabled {
             let node = node.to_owned();
@@ -231,6 +252,9 @@ pub(super) fn view(
             );
         }
         plot = plot.child(dot);
+    }
+    if let Some(tag) = tag {
+        plot = plot.child(tag);
     }
     let mut legend = row()
         .w_full()

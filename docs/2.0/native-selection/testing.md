@@ -8,7 +8,7 @@ M1 可以直接开发。日常检查只覆盖受影响的路径。[功能清单]
 
 | 改动 | 复验入口 | 必须核对的结果 |
 | --- | --- | --- |
-| OMP 入口、协议、依赖或 Fork 指针 | WSL2 下运行 `python3 scripts/m0/run.py --control` | 原版复现审批误命中和录制空帧，POSIX 六个文件类型检查和八组回归通过。Windows 另以当前子模块的十个受保护文件做严格类型检查，逐一核对发布包字节 |
+| OMP 入口、协议、依赖或 Fork 指针 | WSL2 下运行 `python3 scripts/m0/run.py --control` | 原版复现审批误命中和录制空帧，POSIX 六个文件类型检查和八组回归通过。Windows 另以当前子模块相对 POSIX 基线的全部改动源码做严格类型检查，逐一核对发布包字节 |
 | Windows 通信、输入或审批 | `py -3 -X utf8 experiments/native-selection/prove.py --switch-control --ownership` | 直传三轮复现串发。启用保护后核对两个根会话的历史、请求和文件，旧操作副作用为 0，有效提交只生效 1 次 |
 | 消息、选区或资源 | `py -3 -X utf8 experiments/native-selection/rune/verify.py $replay` | `content.json` 中的内容摘要与冻结样本一致。此项未渲染 |
 | Rune 绘制与交互 | `py -3 -X utf8 experiments/native-selection/rune/window_test.py $rune $replay` | 逐张对照原型核查离屏截图，核对宿主记录。只读操作不发送，拒绝审批后未写文件。离屏截图仅作辅助，不能替代真机截图 |

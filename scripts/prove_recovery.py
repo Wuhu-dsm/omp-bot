@@ -73,8 +73,8 @@ def recover(opened, output, profile, server):
         assert restored['draft'] == preserved and restored['root'] == root and not server.calls
         print('挂载树丢失后原生重建，草稿保留，0 请求', before['frame'], restored['frame'], flush=True)
         ui.action('click', key='editor')
-        ui.action('key', key='a', ctrl=True)
-        ui.action('key', key='Backspace')
+        ui.action('key', key='a', logo=True)
+        assert ui.action('key', key='Backspace')['draft'] == ''
         ui.ask('测试模型连接中断')
         state = ui.wait(lambda s: (s['requestFailed'] or 'error-banner' in s['controls'])
                         and not s['stop'] and not s['awaiting'], timeout=25)
@@ -108,8 +108,8 @@ def recover(opened, output, profile, server):
         ui.action('shot', name='restored')
         print('异常退出后已核对原根，只有一个写进程，模型请求保持三次', flush=True)
         ui.action('click', key='editor')
-        ui.action('key', key='a', ctrl=True)
-        ui.action('key', key='Backspace')
+        ui.action('key', key='a', logo=True)
+        assert ui.action('key', key='Backspace')['draft'] == ''
         ui.ask('恢复后继续')
         ui.wait(lambda s: s['editable'] and not s['stop'] and not s['requestFailed']
                 and s['texts'].count('收到，可以继续。') == 2)

@@ -704,6 +704,79 @@ fn mention_actions_are_limited_to_the_bound_nonmodal_picker_and_its_options() ->
 }
 
 #[test]
+fn confirm_level_requires_the_selected_enabled_pair_and_current_grant() -> io::Result<()> {
+    let mut wire = opened(json!([
+        {"id":"models","k":"picker","p":{"noun":"models","selected":"localtest/a",
+            "items":[{"id":"localtest/a"},{"id":"localtest/b"}],
+            "level":{"detail":"localtest/a","steps":[{"id":"low"},{"id":"high","disabled":true}]}}}
+    ]));
+    let grant = binding("");
+    let check = |wire: &Wire, value: Value, expected: bool| -> io::Result<()> {
+        let event = json!({"ev":"action","sf":"s","id":"models","act":"confirm-level","value":value});
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut output = vec![];
+        let mut stale = grant.clone();
+        stale["epoch"] = "old".into();
+        assert!(!wire.submit(&intent, &stale, &mut output)?);
+        assert!(output.is_empty());
+        assert_eq!(wire.submit(&intent, &grant, &mut output)?, expected);
+        if expected {
+            assert_eq!(output, framed(&bound_header("e", &grant).unwrap(), event));
+        } else {
+            assert!(output.is_empty());
+        }
+        Ok(())
+    };
+    let valid = json!(r#"["localtest/a","low"]"#);
+    check(&wire, valid.clone(), true)?;
+    for value in [json!(r#"["localtest/b","low"]"#), json!(r#"["localtest/a","high"]"#),
+        json!(r#"["localtest/a","persistent"]"#), json!(["localtest/a","low"]), json!("[]")] {
+        check(&wire, value, false)?;
+    }
+    wire.surfaces[0].nodes.get_mut("models").unwrap().data["p"]["selected"] = "localtest/b".into();
+    check(&wire, valid, false)
+}
+
+#[test]
+fn composer_rejection_and_retry_require_the_original_offer_and_parent() -> io::Result<()> {
+    let mut wire = opened(json!([
+        {"id":"composer","k":"col","p":{"role":"omp.editor"},"c":[
+            {"id":"line","k":"row","p":{"role":"omp.composer.line"},"c":[
+                {"id":"ed","k":"editor","p":{"text":"前𠀀","cursor":3,"sendable":true,"ghost":"后"}}]},
+            {"id":"empty","k":"picker","p":{"role":"omp.mention-picker","modal":false,"hidden":true,
+                "anchor":{"caret":"ed"},"items":[]}}]},
+        {"id":"other","k":"col","p":{"role":"omp.editor"}}
+    ]));
+    let grant = binding("");
+    let event = json!({"ev":"action","id":"composer","sf":"s","act":"dismiss-ghost","value":r#"["前𠀀",3,"后"]"#});
+    let mut intent = json!({"window":"main","binding":grant,"event":event,
+        "composer":{"id":"ed","text":"前𠀀","cursor":3,"ghost":"后"}});
+    let send = |wire: &Wire, intent: &Value, expected: bool| -> io::Result<()> {
+        let mut output = vec![];
+        assert_eq!(wire.submit(intent, &grant, &mut output)?, expected);
+        assert_eq!(output.is_empty(), !expected);
+        Ok(())
+    };
+    send(&wire, &intent, true)?;
+    intent["event"]["id"] = "other".into();
+    send(&wire, &intent, false)?;
+    intent["event"]["id"] = "composer".into();
+    intent["event"]["value"] = r#"["前𠀀",3,"旧"]"#.into();
+    send(&wire, &intent, false)?;
+    intent["event"] = event;
+    wire.surfaces[0].nodes.get_mut("empty").unwrap().data["p"]["hidden"] = false.into();
+    send(&wire, &intent, false)?;
+    intent["event"] = json!({"ev":"action","id":"empty","sf":"s","act":"retry-completion"});
+    send(&wire, &intent, false)?;
+    wire.surfaces[0].nodes.get_mut("empty").unwrap().data["p"]["state"] = "error".into();
+    send(&wire, &intent, false)?;
+    wire.surfaces[0].nodes.get_mut("empty").unwrap().data["p"]["actions"] = json!([{"id":"retry-completion"}]);
+    send(&wire, &intent, true)?;
+    intent["composer"]["cursor"] = 1.into();
+    send(&wire, &intent, false)
+}
+
+#[test]
 fn ghost_keys_can_only_accept_current_nonempty_line_end_predictions() -> io::Result<()> {
     let mut wire = opened(json!([
         {"id":"ed","k":"editor","p":{"text":"🎯\n后文","cursor":2,"ghost":"续写","sendable":true}},

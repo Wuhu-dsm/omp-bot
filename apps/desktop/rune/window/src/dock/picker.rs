@@ -2,6 +2,8 @@
 mod effort;
 mod frontier;
 mod models;
+#[cfg(all(test, feature = "snapshot"))]
+mod tests;
 
 pub(crate) use effort::{effort_meter, effort_slider};
 
@@ -99,6 +101,8 @@ pub(crate) fn dismiss(s: &mut State, _: &mut Tx) {
     s.controls.filter = Default::default();
     s.controls.provider.clear();
     s.controls.model_highlight = None;
+    s.controls.model_effort = None;
+    s.controls.pressed_item = None;
     s.controls.model_plot = false;
     close_unclaimed_picker(s);
 }

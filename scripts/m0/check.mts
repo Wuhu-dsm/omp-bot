@@ -6,7 +6,7 @@ if (!process.env.M0_ROOT) throw new Error("请指定安装实验副本的 M0_ROO
 const packages = resolve(process.env.M0_ROOT, "node_modules/@oh-my-pi");
 const requireFrom = createRequire(resolve(process.env.M0_TYPES_ROOT ?? ".", "package.json"));
 const ts: typeof import("typescript") = requireFrom("typescript");
-const files = [
+const files = Array.from(new Set([
 	"pi-coding-agent/src/rpc.ts",
 	"pi-coding-agent/src/main.ts",
 	"pi-coding-agent/src/modes/interactive-mode.ts",
@@ -15,7 +15,7 @@ const files = [
 	"pi-tui/src/term/projection.ts",
 	// 独立实验只追加各自改动的上游文件，不改变 M0 默认检查集合。
 	...process.argv.slice(2),
-].map(file => join(packages, file));
+]), file => join(packages, file));
 const options: import("typescript").CompilerOptions = {
 	target: ts.ScriptTarget.ES2024,
 	module: ts.ModuleKind.ESNext,
@@ -30,6 +30,9 @@ const options: import("typescript").CompilerOptions = {
 	noEmit: true,
 	types: [requireFrom.resolve("@types/bun/package.json").replace(/package\.json$/, "index.d.ts")],
 	paths: {
+		// Effort 是 const enum。模型与档位必须同时解析源码，否则会生成两个类型身份。
+		"@oh-my-pi/pi-catalog": [join(packages, "pi-catalog/src/index.ts")],
+		"@oh-my-pi/pi-catalog/*": [join(packages, "pi-catalog/src/*")],
 		"@oh-my-pi/pi-tui": [join(packages, "pi-tui/src/index.ts")],
 		"@oh-my-pi/pi-tui/*": [join(packages, "pi-tui/src/*")],
 	},

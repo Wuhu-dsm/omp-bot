@@ -497,7 +497,7 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
             .and_then(|id| items.iter().position(|item| item["id"] == id));
         #[cfg(not(feature = "native"))]
         let hovered = None;
-        if scope_strip(s) {
+        if scope_strip(s) && !entries(props, "scopes").is_empty() {
             popup = popup.child(scope_header(
                 s,
                 p,
@@ -507,9 +507,43 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
                 width,
             ));
         }
+        if props["state"] == "error" {
+            if !entries(props, "actions")
+                .iter()
+                .any(|action| action["id"] == "retry-completion" && enabled(action))
+            {
+                return Some(popup.child(notice("未能加载候选项", p)));
+            }
+            let target = node.as_ref()?.to_string();
+            let retry = actionable(
+                s,
+                row()
+                    .key("completion-retry")
+                    .label("重试")
+                    .h(29.)
+                    .px(10.)
+                    .radius(10.)
+                    .center()
+                    .hover_fill(p.selected)
+                    .press_fill(p.hair)
+                    .child(line("重试", 13., 500., p.accent)),
+                true,
+            )
+            .focusable(false)
+            .preserve_focus_on_press(true);
+            let retry = bound_press(retry, &target, |s, tx, id| {
+                if let Some(Matches::Mention(current, props)) = candidates(s)
+                    && current == id
+                    && props["state"] == "error"
+                {
+                    s.intent = Some(crate::Intent::Action("retry-completion", id.to_owned()));
+                    tx.focus("editor", false);
+                }
+            });
+            return Some(popup.child(notice("未能加载候选项", p).justify_between().child(retry)));
+        }
         if let Some(message) = match props["state"].as_str() {
             Some("loading") => Some(Cow::Borrowed("正在查找候选项…")),
-            Some("error") => Some(Cow::Borrowed("未能加载候选项")),
             _ if items.is_empty() => Some(Cow::Borrowed("没有匹配的结果")),
             _ => None,
         } {

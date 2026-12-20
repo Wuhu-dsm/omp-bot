@@ -281,6 +281,54 @@ fn composer_welcome_slash_keeps_complete_rows_above_the_editor() {
 }
 
 #[test]
+fn composer_empty_and_failed_queries_preserve_the_draft_and_only_retry_failures() {
+    let mut rt = mounted();
+    rt.update(|s, tx| {
+        s.draft.replace_text("/zz");
+        s.draft.set_caret(3);
+        tx.focus("editor", false);
+    });
+    apply_batch(
+        &mut rt,
+        json!([
+            ["set","editor",{"text":"/zz","cursor":3}],
+            ["add","result","surface",null,{"id":"result","k":"picker","p":{
+                "role":"omp.mention-picker","modal":false,"anchor":{"caret":"editor"},"items":[],"query":"/zz"}}]
+        ]),
+    );
+    assert!(rt.find("completion-notice").is_some());
+    assert!(rt.find("mention-scope-files").is_none());
+    assert!(rt.find("completion-retry").is_none());
+    for key in [Key::Tab, Key::Enter] {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::NONE,
+        });
+        rt.frame(0.);
+        assert!(rt.state.intent.is_none());
+        assert_eq!(rt.state.draft.text, "/zz");
+    }
+    apply_batch(
+        &mut rt,
+        json!([["set","result",{"state":"error","actions":[{"id":"retry-completion"}]}]]),
+    );
+    let (x, y) = rt.find("completion-retry").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.);
+    assert_eq!(rt.cursor(), Cursor::Pointer, "{x} {y}");
+    rt.pointer_down(x, y);
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("editor"));
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert_eq!(
+        rt.state.intent,
+        Some(Intent::Action("retry-completion", "result".into()))
+    );
+    assert_eq!(rt.state.draft.text, "/zz");
+}
+
+#[test]
 fn composer_prediction_keeps_its_preview_until_the_matching_receipt() {
     for (key, raw) in [(Key::Tab, "\t"), (Key::Right, "\x1b[C")] {
         let mut rt = mounted();

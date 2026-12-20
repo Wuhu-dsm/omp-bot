@@ -10,6 +10,7 @@ pub(crate) struct Controls {
     /// 打开模型窗口后立即退出时，只清理本窗口请求的选择器。
     pub pending_picker: Option<String>,
     pub model_highlight: Option<String>,
+    pub model_effort: Option<(String, String)>,
     pub model_plot: bool,
     #[cfg(feature = "native")]
     pub completion_pointer: crate::dock::CompletionPointer,
@@ -273,21 +274,30 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.controls.editor.clear_transient();
             return crate::editor_ops::classify(ev).is_some();
         }
-        match s.controls.editor.finish_jump(&mut s.draft, &s.ui.current, ev) {
+        match s
+            .controls
+            .editor
+            .finish_jump(&mut s.draft, &s.ui.current, ev)
+        {
             crate::editor_ops::JumpOutcome::Consumed => {
                 s.controls.completion_hidden = true;
                 return true;
             }
-            crate::editor_ops::JumpOutcome::Cancelled | crate::editor_ops::JumpOutcome::NotArmed => {}
+            crate::editor_ops::JumpOutcome::Cancelled
+            | crate::editor_ops::JumpOutcome::NotArmed => {}
         }
     }
     if crate::dock::completion_key(s, ev, tx) {
         s.controls.editor.clear_transient();
         return true;
     }
+    let edit_action = crate::editor_ops::classify(ev);
     #[cfg(feature = "native")]
-    if ev.mods == rune::Mods::NONE
-        && matches!(ev.key, Key::Tab | Key::Right | Key::Escape)
+    if ((ev.mods == rune::Mods::NONE && matches!(ev.key, Key::Tab | Key::Right | Key::Escape))
+        || matches!(
+            edit_action,
+            Some(crate::editor_ops::EditAction::CursorRight { extend: false })
+        ))
         && s.live.client
         && can_edit_composer(s)
         && crate::dock::visible_ghost(s).is_some()
@@ -295,10 +305,48 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if !tx.key_repeat() {
             s.controls.editor.clear_transient();
             match ev.key {
-                Key::Escape => s.controls.completion_hidden = true,
-                Key::Right => s.intent = Some(Intent::Raw("\x1b[C".into())),
-                _ => s.intent = Some(Intent::Raw("\t".into())),
+                Key::Escape => {
+                    if let Some(target) = s.sample["actions"]["dismiss-ghost"].as_str() {
+                        let snapshot = serde_json::to_string(&(
+                            &s.draft.text,
+                            s.ui.editor_cursor,
+                            &s.ui.ghost,
+                        ))
+                        .expect("文本和光标可以编码为 JSON");
+                        s.intent = Some(Intent::ActionValue(
+                            "dismiss-ghost",
+                            target.into(),
+                            snapshot,
+                        ));
+                    }
+                }
+                Key::Tab => s.intent = Some(Intent::Raw("\t".into())),
+                _ => s.intent = Some(Intent::Raw("\x1b[C".into())),
             }
+        }
+        return true;
+    }
+    #[cfg(feature = "native")]
+    if ev.key == Key::Tab
+        && m == rune::Mods::NONE
+        && s.live.client
+        && can_edit_composer(s)
+        && !stopping(s)
+        && s.ui.attachments.is_empty()
+        && s.ui.completion.is_none()
+        && s.draft.anchor == s.draft.focus
+        && s.ui.ghost.is_empty()
+        && s.draft.text[..s.draft.focus]
+            .rsplit(char::is_whitespace)
+            .next()
+            .is_some_and(|token| {
+                ["./", "../", ".\\", "..\\"]
+                    .into_iter()
+                    .any(|prefix| token.starts_with(prefix))
+            })
+    {
+        if !tx.key_repeat() {
+            s.intent = Some(Intent::Raw("\t".into()));
         }
         return true;
     }
@@ -306,15 +354,9 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
             Key::Up if !s.controls.editor.clear_recall.is_empty() => {
                 let at_top = s.draft.text.is_empty()
-                    || tx
-                        .input_at_visual_edge("editor", true)
-                        .unwrap_or_else(|| {
-                            crate::editor_ops::at_logical_line_edge(
-                                &s.draft.text,
-                                s.draft.focus,
-                                true,
-                            )
-                        });
+                    || tx.input_at_visual_edge("editor", true).unwrap_or_else(|| {
+                        crate::editor_ops::at_logical_line_edge(&s.draft.text, s.draft.focus, true)
+                    });
                 if at_top {
                     s.controls.editor.clear_transient();
                     if s.controls
@@ -334,15 +376,9 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     .clear_recall
                     .is_browsing(&s.draft, &s.ui.current) =>
             {
-                let at_bottom = tx
-                    .input_at_visual_edge("editor", false)
-                    .unwrap_or_else(|| {
-                        crate::editor_ops::at_logical_line_edge(
-                            &s.draft.text,
-                            s.draft.focus,
-                            false,
-                        )
-                    });
+                let at_bottom = tx.input_at_visual_edge("editor", false).unwrap_or_else(|| {
+                    crate::editor_ops::at_logical_line_edge(&s.draft.text, s.draft.focus, false)
+                });
                 if at_bottom {
                     s.controls.editor.clear_transient();
                     if s.controls
@@ -359,7 +395,35 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => {}
         }
     }
-    if let Some(action) = crate::editor_ops::classify(ev) {
+    #[cfg(feature = "native")]
+    if s.live.client
+        && m == rune::Mods::NONE
+        && matches!(ev.key, Key::Up | Key::Down)
+        && can_edit_composer(s)
+        && !stopping(s)
+        && s.draft.anchor == s.draft.focus
+        && s.ui.attachments.is_empty()
+        && s.ui.completion.is_none()
+        && s.draft.text == s.ui.editor_text
+    {
+        let up = ev.key == Key::Up;
+        let act = if up {
+            "history-previous"
+        } else {
+            "history-next"
+        };
+        if let Some(target) = s.sample["actions"][act].as_str()
+            && (s.draft.text.is_empty() || tx.input_at_visual_edge("editor", up) == Some(true))
+        {
+            if !tx.key_repeat() {
+                let value = serde_json::to_string(&(&s.draft.text, s.ui.editor_cursor))
+                    .expect("文本和光标可以编码为 JSON");
+                s.intent = Some(Intent::ActionValue(act, target.into(), value));
+            }
+            return true;
+        }
+    }
+    if let Some(action) = edit_action {
         if !can_edit_composer(s) {
             s.controls.editor.clear_transient();
             return true;

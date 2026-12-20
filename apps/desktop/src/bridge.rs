@@ -426,6 +426,8 @@ impl<'a> Bridge<'a> {
                     | "history.clear"
                     | "raw.history.key"
                     | "model.select"
+                    | "activate"
+                    | "close"
             );
             let panel_timeout = (r.panel.is_some() || r.composer.is_some() || overlay_wait)
                 && !resolved && r.sent.elapsed() >= RPC_TIMEOUT;
@@ -585,7 +587,8 @@ impl<'a> Bridge<'a> {
         let act = event["act"].as_str().unwrap_or_default();
         let edit = event["ev"] == "edit";
         let raw = event["ev"] == "raw";
-        let picker = event["ev"] == "activate";
+        let confirming = event["ev"] == "action" && act == "confirm-level";
+        let picker = event["ev"] == "activate" || confirming;
         let select = event["ev"] == "select";
         let target_node = event["id"].as_str().and_then(|id| surface.nodes.get(id));
         let is_hotkeys_close = event["ev"] == "action"
@@ -615,11 +618,14 @@ impl<'a> Bridge<'a> {
         } else {
             true
         };
+        let model_id = if confirming {
+            target_node.and_then(|n| n.data["p"]["selected"].as_str())
+        } else {
+            event["item"].as_str()
+        };
         let allowed = (act != "approve" || (self.approval && local_write(surface, self.home)))
             && (!is_model_row
-                || event["item"]
-                    .as_str()
-                    .and_then(|id| id.strip_prefix("localtest/"))
+                || model_id.and_then(|id| id.strip_prefix("localtest/"))
                     .is_some_and(|id| self.catalog.contains(id)));
         let eligible = allowed
             && target

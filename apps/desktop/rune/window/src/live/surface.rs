@@ -154,6 +154,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         s.controls.highlighted = 0;
         s.controls.completion_hidden = false;
         s.controls.model_highlight = None;
+        s.controls.model_effort = None;
         s.controls.model_plot = false;
         s.live.completing = None;
     }
@@ -183,8 +184,8 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         }
         None
     };
-    s.ui.model_picker = None;
-    s.ui.model_props = None;
+    let old_picker = s.ui.model_picker.take();
+    let old_props = s.ui.model_props.take();
     s.ui.model_chart = None;
     s.ui.models.clone_from(&s.ui.available_models);
     let previous = s.ui.mention.take();
@@ -265,6 +266,16 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         let text = p["text"].as_str().unwrap_or("");
         if n["k"] == "editor" && p["sendable"] == true && interactive() {
             editor = n["id"].clone();
+            if let Some(composer) = ancestor(n, &["omp.editor"]) {
+                sample["actions"]["dismiss-ghost"] = composer["id"].clone();
+                if let Some(menu) = composer["p"]["actions"]["menu"].as_array() {
+                    for item in menu {
+                        if let Some(act @ ("history-previous" | "history-next")) = item.as_str() {
+                            sample["actions"][act] = composer["id"].clone();
+                        }
+                    }
+                }
+            }
             text.clone_into(&mut s.ui.editor_text);
             s.ui.editor_cursor = p["cursor"].as_u64().unwrap_or_default() as usize;
             draft = p;
@@ -479,6 +490,11 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         s.ui.editor_text.clear();
         s.ui.editor_cursor = 0;
         s.ui.ghost.clear();
+    }
+    if old_picker != s.ui.model_picker
+        || old_props.as_ref().map(|p| &p["level"]) != s.ui.model_props.as_ref().map(|p| &p["level"])
+    {
+        s.controls.model_effort = None;
     }
     if editor != s.live.editor {
         s.controls.completion_pointer = Default::default();

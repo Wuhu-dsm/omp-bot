@@ -295,6 +295,7 @@ impl Wire {
         let expected_fields = match event["ev"].as_str() {
             Some("edit") => 8,
             Some("undo") => 3,
+            Some("action") if event["act"] == "confirm-level" => 5,
             _ => 4,
         };
         if surface.suspended
@@ -567,6 +568,24 @@ impl Surface {
                 event["item"].as_str().is_some_and(|id| {
                     id.starts_with("localtest/") && composer_events::picker_item(props, id).is_some()
                 })
+            }
+            Some("action")
+                if event["act"] == "confirm-level"
+                    && approval.is_empty()
+                    && !hotkeys_open
+                    && !history_open
+                    && model_picker(&node.data) =>
+            {
+                let Some((id, level)) = event["value"].as_str()
+                    .and_then(|s| serde_json::from_str::<(String, String)>(s).ok())
+                else {
+                    return false;
+                };
+                id.starts_with("localtest/")
+                    && props["selected"] == id
+                    && props["level"]["detail"] == id
+                    && composer_events::picker_item(props, &id).is_some()
+                    && composer_events::has_step(props, &level)
             }
             Some("action") if event["act"] == "close" => {
                 approval.is_empty()

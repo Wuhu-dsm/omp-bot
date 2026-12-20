@@ -105,7 +105,7 @@ fn enabled(props: &Value) -> bool {
 fn scope_strip(s: &State) -> bool {
     let head = &s.draft.text[..s.draft.focus];
     let token = head.split_whitespace().next_back().unwrap_or_default();
-    !token.starts_with(['^', '#'])
+    !token.starts_with(['^', '#', '/']) && !head.starts_with('/')
         || head
             .rmatch_indices("@\"")
             .next()
@@ -296,6 +296,22 @@ pub(crate) fn completion_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool 
                 _ => None,
             };
             if let Some(raw) = raw {
+                if mods.shift
+                    && let Some(step) = props["level"]["value"].as_str()
+                {
+                    let steps = entries(&props["level"], "steps");
+                    let edge = if ev.key == Key::Left {
+                        steps.first()
+                    } else {
+                        steps.last()
+                    };
+                    if !enabled(&props["level"]) || edge.is_some_and(|s| s["id"] == step) {
+                        return true;
+                    }
+                }
+                if !mods.shift && list.len() < 2 {
+                    return true;
+                }
                 if let Some(index) = current.filter(|_| !mods.shift) {
                     reveal(tx, move_selection(&list, index, ev.key == Key::Up));
                 }
@@ -325,7 +341,7 @@ pub(crate) fn completion_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool 
                 accept(s, tx, current.unwrap(), None, ev.key == Key::Enter);
             }
         }
-        Key::Enter if list.len() > 0 => return true,
+        Key::Enter | Key::Tab | Key::Up | Key::Down => return true,
         _ => return false,
     }
     #[cfg(feature = "native")]

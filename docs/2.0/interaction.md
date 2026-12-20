@@ -111,9 +111,43 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 
 **桌面接入边界。** `editor` 回传正文和 UTF-16 光标，`omp.autocomplete` 只投影当前挂载的直接子项，`omp.mention-picker` 的分类、选中项和档位均以宿主为准。编辑同步限 64 KiB，不是发送。点击和采纳带上编辑器、正文、光标及当时的灰字，宿主在执行前重新核对。草稿、选区或授权发生变化就丢弃迟到回填。已有附件走原有的显式附件流程。
 
+技能从专用资料目录 `agent/skills` 通过 OMP 的 `--skill` 和 `loadSkillPath` 显式载入。仍关闭默认技能发现、项目扩展和上下文文件。`#` 菜单可执行当前行或全文首尾的光标移动，不借补全写系统剪贴板或撤销其他编辑。无候选和预测时，路径片段可用 Tab 向当前编辑器查询。无匹配时回车不发送。
+
 新资料目录使用 OMP 的本机词预测，不下载权重。整句预测每轮可能产生一次额外计费请求，默认关闭。用户可在专用资料目录的 `agent/config.yml` 将 `composer.predictions` 设为 `true`，重启生效。启动不改写已有配置。`OMP_BOT_MODELS` 的对象项可用布尔字段 `reasoning` 声明模型推理能力，不据此推断具体档位。
 
-`2447d2b` 的 `model-picker.tsx` 在取消时可能提交当前模型的临时档位。`driver/ownership.ts` 对每包单独验权，不能把先调档再确认的两包当成一次事务。底栏档位写入须等上游提供单次确认入口。`^` 调档不写会话设置。`composer.tsx` 没有独立的灰字拒绝事件，取消只隐藏灰字，不向上游发送可能中止任务的通用 Esc。两项缺口均保留在验收范围内。
+**底栏确认。** `2447d2b` 的 `model-picker.tsx` 取消时可能写入当前模型的临时档位，`driver/ownership.ts` 又对每包单独验权。Rune 暂存当前弹层、模型和档位，仅在确认时向已挂载的模型选择器发一次 `confirm-level`，值为 `[模型标识, 档位]` 的 JSON 字符串。宿主和选择器分别核对当前选中项、可选项、可调档位，再调用同一 `onPick`。取消、换行、换根和重绑丢弃预览。普通切换仍走 `activate`。`^` 的单次指定只修改草稿。
+
+**预测反馈与查询。** `2447d2b` 的 `composer.tsx` 没有独立的灰字拒绝事件。`Esc` 只向当前编辑器所属的 `omp.editor` 发 `dismiss-ghost`，按当时的正文、光标和灰字核对，调用同根整句控制器的拒绝入口或 `wordCompletionFeedback(..., false)`。禁止通用 Esc 中断任务。仅在 OMP 明确给出查询失败时显示「重试」，只重查同一位置的候选，不重试插入或提交。空列表不伪造命令。提示历史沿用 OMP 的召回和 `Ctrl+R`，不把搜索或撤回的内容写入新消息。
+
+**引用与召回。** 桌面包用锁定的 `pi-coding-agent` 自带的 `dist/docs-index.generated.txt` 构建 `PI_DOCS_EMBED`。`omp://` 不搜索用户项目的 `docs/`。技能、模型和引用的原子范围取自 `editor.decor`，输入后续正文时保留原负载。按上、下方向键召回时，Rune 只判断可视行边界，空稿或已在历史中时使用 `omp.editor` 提供的历史动作。可用方向和前后草稿归 OMP 的 `#entries`、`#historyIndex` 和 `#recall`，桌面不另存提示历史。取消模型选择返回上一级，悬停只高亮，不覆盖选中模型或未确认的档位。
+
+`Ctrl+F` 与右方向键同属 `tui.editor.cursorRight`。行尾已有可见预测时采纳，不补空格，保留后文。无预测时仍移动一个字素，`Ctrl+Shift+F` 仍扩选。M2.1 的 `--extended` 在两端使用相同的 `spelling.autocomplete: off` 做纯编辑对照，M2.2 在开启预测的真实回环包上单独验证同一行末。
+
+#### M2.2 切片复验
+
+本次只验 M2.2，不替代 M2 整期放行。基准 `791df37`，设计稿 `e9f1ca2`，Fork `660d847`，Rune `295c17c`。本机证据包 `out/m2-2-native/M2.2-660d847-native.zip`，SHA-256 为 `4b1ff68b5ad203a08a5687a2c8eb92bdbc3439b1c7d54a7fc8daf48041b0cd21`。`M2.2.json` 按用例列出预期、实测、原图和判定。`windows/` 只收录运行中客户端的真机窗口，`dev/`、`rune/` 和 `frozen/` 是对照帧。
+
+| 切片 | 遗留技术债 | 剩余问题 | 原输入、处置和同路径复验 | dev 对照 | Rune 实景 | 交互与动效 |
+| --- | --- | --- | --- | --- | --- | --- |
+| M2.2 | 无 | 无 | `counterexample.log` 记录原生行尾 `ab` 按 `Ctrl+F` 变为 `about`。复用右移绑定，开预测保留后两行，关预测跨行移动。见 `windows/ctrl-before.png`、`windows/ctrl-after.png` 和 `keys3-extended/result.json`。 | `dev-pairs.json` 用 `10ffa85` 对照同尺寸、缩放和主题的 16 个场景、194 个矩形。按 [R2 签收稿](m2-ui-decisions.md) 调整输入区、模型入口、发送按钮及相邻占位，其余差值不超过 0.106 DIP。 | `windows/evidence.json` 记录最终包指纹、键鼠操作、36 张原图和两组字形位移。`commands.png` 与 `commands-light.png` 均显示 13 行。`real-input/ime.json` 记录候选窗与插入点同移 168 像素。 | `window5.log` 覆盖悬停、拖动、过期授权、窄窗及减少动态效果。`fork4.log` 验证两种预测各回传拒绝和采纳。`windows/processes.json` 无残留。 |
+
+复验时在仓库根目录运行下列命令。`$rune` 指向锁定源码，`$env:OMP_DAEMON_SOURCE` 指向本版安装了 `node_modules` 的隔离 OMP 目录，`$out` 为新证据目录。最后一条只在获准前台操作的 Windows 真机上运行。
+
+```powershell
+py -3 -X utf8 scripts/build_desktop.py $rune "$out/check" --headless
+py -3 -X utf8 scripts/build_desktop.py $rune "$out/release"
+py -3 -X utf8 scripts/prove_m22_queries.py "$out/check" "$out/queries"
+py -3 -X utf8 scripts/prove_m22_composer.py "$out/check" "$out/composer"
+py -3 -X utf8 scripts/prove_editor.py "$out/check" "$out/extended" --extended
+py -3 -X utf8 scripts/prove_desktop.py "$out/release" "$out/real" --foreground --source $env:OMP_DAEMON_SOURCE
+```
+
+| 用例 | 实测和证据 |
+| --- | --- |
+| 01、02 命令、引用与路径 | `queries-7/result.json` 加一项隔离技能后显示 97 项，键鼠选择、别名、转义、空格路径、中文、内置文档都未发请求。`composer-6/result.json` 未加技能时为 96 项，七类正反循环和点击一致。让 `local://` 指向普通文件，读取报错后改回目录，点击重试再按 Tab 插入。 |
+| 03 模型与档位 | `windows/model-insert.png` 的单次档位不修改会话。`models-preview.png` 预览极高，Esc 后仍为高，`confirmed.png` 确认后变极高。`composer-6.log` 核对重开和跨模型确认。回环未提供 Frontier 数据和 persistent 档位，两者用 `window5.log` 的 Rune 挂载用例验证，不给真实菜单填假数据。 |
+| 04、05 预测与召回 | 单词和整句按 Tab 前后位移均为 0 像素，Esc 后原稿不变。`composer-6.log` 两次明确提交、两次显式开启的整句预测。该回环推理模型首次发送时 OMP 另做六次能力探测，不计为用户消息。采纳、拒绝、召回均未追加请求。`keys3-basic`、`keys3-extended`、`keys3-conflicts` 两端各 11、38、16 步，`history2` 搜索取消恢复原稿。 |
+| 06 至 08 输入保护、视觉与回归 | `ownership2.log` 对照切换、审批、回执丢失，`real-input/result.json` 复验双窗和输入法。`reference-3.log`、`window5.log` 覆盖缩放、窄窗和逐帧动效。`final-basic`、`final-startup`、`final-recovery`、`frozen3.log` 和 `posix4.log` 覆盖启动、停止后再发、同根恢复、审批及历史。 |
 
 ### 2.1 编辑、选项与草稿
 
