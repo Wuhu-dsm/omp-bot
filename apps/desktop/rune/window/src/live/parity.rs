@@ -653,3 +653,86 @@ fn viewport_tracks_click_resize_visibility_and_recovers_once() {
     assert_eq!(rt.state.draft.text, "保留未发送草稿");
     assert!(rt.state.live.notice.is_empty() && rt.state.intent.is_none() && take().is_empty());
 }
+
+#[test]
+fn update_choices_follow_the_mounted_page_and_never_commit_on_navigation() {
+    let spec = AppSpec::without_init("omp-bot", (420., 680.), crate::view);
+    let mut e = App::new_with(spec, State::default)
+        .headless_stepper(HeadlessStepperConfig::default().dark(true))
+        .unwrap();
+    let notice =
+        json!({"op":"notice","readonly":true,"setup":true,"rev":0,"port":7863,"model":"test"});
+    e.runtime_mut().update(|s, tx| {
+        s.live.client = true;
+        s.read_only = true;
+        update(s, tx, notice);
+    });
+    e.step_frames(14).unwrap();
+    press(&mut e, "setup-open");
+    let page = json!({"op":"setup","rev":3,"page":"updates","names":["auto","notify"],"selected":"notify","step":3,"steps":3});
+    e.runtime_mut().update(|s, tx| update(s, tx, page.clone()));
+    e.step_frames(16).unwrap();
+    for name in ["auto", "notify", "skip", "cancel"] {
+        let id = format!("setup-{name}");
+        let (x, y) = e
+            .runtime_mut()
+            .find(&id)
+            .unwrap_or_else(|| panic!("丢失 {id}"));
+        e.runtime_mut().pointer_move(x, y);
+        assert_eq!(e.runtime_mut().cursor(), Cursor::Pointer);
+    }
+    for (key, target) in [
+        (Key::Up, "auto"),
+        (Key::Up, "notify"),
+        (Key::Text("1".into()), "auto"),
+        (Key::Text("2".into()), "notify"),
+        (Key::Down, "auto"),
+    ] {
+        e.runtime_mut().key(KeyEvent {
+            key,
+            mods: Mods::NONE,
+        });
+        e.step_frames(5).unwrap();
+        let expected = format!("setup-{target}");
+        e.runtime_mut().update(|s, tx| {
+            assert_eq!(tx.focused(), Some(expected.as_str()));
+            let state = s.live.setup.as_ref().unwrap().status();
+            assert_eq!(state["selected"], target);
+            assert_eq!(state["busy"], false);
+            assert!(s.intent.is_none() && s.draft.text.is_empty());
+        });
+    }
+    e.runtime_mut().update(|s, tx| update(s, tx, page.clone()));
+    assert_eq!(
+        e.state().live.setup.as_ref().unwrap().status()["selected"],
+        "auto"
+    );
+    if std::env::var_os("OMP_PROOF").is_some() {
+        shot(&mut e, "narrow-updates");
+    }
+    e.runtime_mut().key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    e.step_frames(3).unwrap();
+    assert_eq!(
+        e.state().live.setup.as_ref().unwrap().status()["busy"],
+        true
+    );
+    for (rev, names, selected) in [
+        (4, json!(["auto", "unknown"]), "auto"),
+        (5, json!(["auto", "notify"]), "unknown"),
+        (6, json!([]), "notify"),
+    ] {
+        let mut msg = page.clone();
+        msg["rev"] = rev.into();
+        msg["names"] = names;
+        msg["selected"] = selected.into();
+        e.runtime_mut().update(|s, tx| update(s, tx, msg));
+        e.step_frames(12).unwrap();
+        assert!(e.runtime_mut().find("setup-skip").is_some());
+        assert!(e.runtime_mut().find("setup-auto").is_none());
+        assert!(e.runtime_mut().find("setup-notify").is_none());
+    }
+    e.finish().unwrap();
+}

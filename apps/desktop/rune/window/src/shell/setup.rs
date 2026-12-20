@@ -4,10 +4,14 @@ use crate::live;
 use rune::text_input;
 use serde_json::json;
 
+#[path = "setup_updates.rs"]
+mod updates;
+
 pub(crate) struct Setup {
     rev: u64,
     page: String,
     progress: Option<(u8, u8)>,
+    selected: Option<&'static str>,
     names: Vec<String>,
     login: bool,
     busy: bool,
@@ -41,6 +45,10 @@ fn setup_rules_track_the_mounted_wizard_and_clear_on_exit() {
         .enumerate()
     {
         let mut msg = json!({"op":"setup","rev":rev+1,"page":page,"names":["localtest"]});
+        if page == "updates" {
+            msg["names"] = json!(["auto", "notify"]);
+            msg["selected"] = "notify".into();
+        }
         if rev < 3 {
             msg["step"] = (rev + 1).into();
             msg["steps"] = 3.into();
@@ -87,7 +95,8 @@ fn setup_rules_track_the_mounted_wizard_and_clear_on_exit() {
 impl Setup {
     #[cfg(feature = "snapshot")]
     pub(crate) fn status(&self) -> Value {
-        json!({"rev":self.rev,"page":self.page,"progress":self.progress,"names":self.names.len(),"busy":self.busy,"canLogin":self.login,"canConnect":self.accepts("connect")})
+        json!({"rev":self.rev,"page":self.page,"progress":self.progress,"names":self.names.len(),
+            "selected":self.selected,"busy":self.busy,"canLogin":self.login,"canConnect":self.accepts("connect")})
     }
 
     fn initial(message: &Value) -> Self {
@@ -95,6 +104,7 @@ impl Setup {
             rev: 0,
             page: "ready".into(),
             progress: None,
+            selected: None,
             names: Vec::new(),
             login: false,
             busy: false,
@@ -119,6 +129,7 @@ impl Setup {
                 "begin" => self.page == "ready",
                 "login" => self.page == "ready" && self.login,
                 "start" => self.page == "start",
+                "auto" | "notify" => self.page == "updates" && self.selected.is_some(),
                 "skip" => matches!(self.page.as_str(), "providers" | "model" | "updates"),
                 "cancel" => self.active(),
                 "connect" => {
@@ -185,6 +196,8 @@ pub(crate) fn receive(s: &mut State, tx: &mut Tx, message: &Value) {
         .map(str::to_owned)
         .collect();
     view.login = message["canLogin"] == true;
+    view.selected = updates::mounted(message);
+    let choice = view.selected;
     view.password = password();
     view.filter = TextEdit::default();
     view.custom = false;
@@ -194,6 +207,8 @@ pub(crate) fn receive(s: &mut State, tx: &mut Tx, message: &Value) {
         tx.focus(
             match page {
                 "start" => "setup-start",
+                "updates" if choice == Some("notify") => "setup-notify",
+                "updates" if choice == Some("auto") => "setup-auto",
                 "providers" | "model" | "updates" => "setup-skip",
                 "ready" => "setup-custom",
                 _ => "setup-cancel",
@@ -390,6 +405,7 @@ impl Setup {
             .placeholder("搜索供应商", p.muted)
             .on_edit(|s: &mut State| &mut s.live.setup.as_mut().unwrap().filter);
         let search = row()
+            .key("setup-filter")
             .w_full()
             .h(34.)
             .px(10.)
@@ -432,7 +448,7 @@ impl Setup {
                 Some(("skip", "暂时跳过")),
             ),
             "model" => ("默认模型", Some(("skip", "暂时跳过"))),
-            "updates" => ("自动更新", Some(("skip", "暂时跳过"))),
+            "updates" => ("更新偏好", Some(("skip", "暂时跳过"))),
             "providers" | "login" => ("", None),
             "loading" => ("正在加载…", None),
             _ => (
@@ -440,9 +456,9 @@ impl Setup {
                 Some(("begin", "开始设置")),
             ),
         };
-        let mut buttons = row().w_full().flex_wrap().gap(8.);
+        let mut buttons = row().key("setup-actions").w_full().flex_wrap().gap(8.);
         if let Some((id, title)) = next {
-            buttons = buttons.child(self.command(s, id, title, true));
+            buttons = buttons.child(self.command(s, id, title, self.selected.is_none()));
         }
         if self.login && self.page == "ready" {
             buttons = buttons.child(self.command(s, "login", "查看登录选项", false));
@@ -460,9 +476,15 @@ impl Setup {
             ));
         }
         if !show_list {
-            body = body
-                .child(label(title, 14., 500., p.ink).wrap())
-                .child(buttons);
+            body = body.child(
+                label(title, 14., 500., p.ink)
+                    .key("setup-description")
+                    .wrap(),
+            );
+            if let Some(selected) = self.selected {
+                body = body.child(updates::choices(s, p, self.rev, selected));
+            }
+            body = body.child(buttons);
         }
         if self.page == "ready" {
             if "本机模型 localtest".contains(&query) {

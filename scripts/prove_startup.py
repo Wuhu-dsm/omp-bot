@@ -1,4 +1,5 @@
 """M1.1 用第二条路径进入同一真实客户端，密码只在测试进程内生成并比较。"""
+import json
 import secrets
 
 
@@ -29,6 +30,10 @@ def first_run(opened, output, profile, server):
             steps = ('providers', 'model', 'updates')
             assert view['progress'] == ([steps.index(view['page']) + 1, len(steps)]
                                         if view['page'] in steps else None), view['page']
+            if view['page'] == 'updates':
+                assert view['names'] == 2 and view['selected'] in ('auto', 'notify')
+                assert {'setup-auto', 'setup-notify', 'setup-skip'} <= set(state['controls'])
+                assert state['focus'] == 'setup-' + view['selected']
             assert state['readonly'] and not state['draft'] and not state['attached']
             assert not profile.exists() and not server.calls
             assert not phases or phases[-1]['rev'] < view['rev']
@@ -103,3 +108,57 @@ def first_run(opened, output, profile, server):
             assert token.encode() not in data and token.encode('utf-16le') not in data, path.name
     print('取消未发请求，密码未落盘，首条请求命中本机模型，重开须重新配置', flush=True)
     return dict(pages=phases, authenticated=True, requests=len(server.calls), persisted=False, root=root)
+
+
+def update_preferences(opened, home, server):
+    """三个新进程验证键盘、鼠标、冷启动、跳过。首次不创建资料。"""
+    path = home / 'omp-bot-updates.yml'
+
+    def persisted():
+        if not home.exists():
+            return None
+        assert sorted(p.name for p in home.iterdir()) == ['.omp-bot.lock', path.name]
+        assert (home / '.omp-bot.lock').stat().st_size == 0
+        data = json.loads(path.read_bytes())
+        flag = data['update']['auto']
+        assert type(flag) is bool and data == {'update': {'auto': flag}}
+        return flag
+
+    values = []
+    for mode, before, after in [('keyboard', None, True), ('pointer', True, False), ('skip', False, False)]:
+        assert persisted() is before
+        with opened('options-' + mode, '', server.server_port, home) as ui:
+            def page(*names):
+                return ui.wait(lambda s: s['setup'] and not s['setup']['busy']
+                               and s['setup']['page'] in names and not s['attached'])
+
+            def click(button):
+                return ui.action('click', key='setup-' + button)
+
+            page('ready')
+            click('open')
+            click('begin')
+            if page('start', 'providers')['setup']['page'] == 'start':
+                click('start')
+                page('providers')
+            click('skip')
+            page('model')
+            click('skip')
+            state = page('updates')
+            expected = 'auto' if before else 'notify'
+            assert state['focus'] == 'setup-' + expected and state['setup']['selected'] == expected
+            assert not state['draft'] and state['readonly'] and not server.calls
+            if mode == 'pointer':
+                click('notify')
+            else:
+                state = ui.action('key', key='ArrowUp')
+                assert state['setup']['selected'] == 'auto' and state['focus'] == 'setup-auto'
+                assert persisted() is before and not server.calls
+                ui.action('shot', name='highlight')
+                ui.action('enter' if mode == 'keyboard' else 'escape')
+            assert page('ready')['setup']['canLogin']
+            assert persisted() is after and not server.calls
+        assert persisted() is after and not server.calls
+        values.append(after)
+        print('更新偏好', mode, before, '→', after, '仅偏好落盘，无模型请求', flush=True)
+    return dict(values=values, requests=len(server.calls))

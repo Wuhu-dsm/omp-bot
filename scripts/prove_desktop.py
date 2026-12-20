@@ -328,8 +328,8 @@ def verify(package, output, live, *, foreground=False, startup=False, recovery=F
     log = dict(fork=manifest['omp_fork'], files=manifest['files'], live=live)
 
     @contextmanager
-    def opened(name, key, port):
-        ui = Desktop(package, output / name, profile, key, port)
+    def opened(name, key, port, home=profile):
+        ui = Desktop(package, output / name, home, key, port)
         try:
             yield ui
         finally:
@@ -340,9 +340,11 @@ def verify(package, output, live, *, foreground=False, startup=False, recovery=F
         with fixture() as server:
             log['recovery'] = recover(opened, output, profile, server)
     elif startup:
-        from prove_startup import first_run
+        from prove_startup import first_run, update_preferences
         with fixture() as server:
             log['startup'] = first_run(opened, output, profile, server)
+        with fixture() as server:
+            log['updates'] = update_preferences(opened, output / 'preferences', server)
     elif foreground:
         log['foreground'] = foreground_input(package, output)
     elif live:

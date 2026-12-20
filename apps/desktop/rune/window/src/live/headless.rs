@@ -14,6 +14,8 @@ fn input(rt: &mut Runtime<State>, event: &Value) {
                 "Tab" => Key::Tab,
                 "Home" => Key::Home,
                 "End" => Key::End,
+                "ArrowDown" => Key::Down,
+                "ArrowUp" => Key::Up,
                 key => Key::Text(key.to_owned()),
             },
             mods: if event["ctrl"] == true {
@@ -112,6 +114,8 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "setup-cancel",
             "setup-start",
             "setup-skip",
+            "setup-auto",
+            "setup-notify",
             "settings-close",
             "page-3",
             "settings-search",
