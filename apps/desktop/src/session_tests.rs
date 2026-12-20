@@ -1,5 +1,9 @@
 use super::*;
-use std::{env, io::Write};
+use std::{
+    env,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 #[test]
 fn only_native_records_from_this_workspace_count_once() -> io::Result<()> {
@@ -53,5 +57,69 @@ fn only_native_records_from_this_workspace_count_once() -> io::Result<()> {
     assert_eq!(view["usageToday"], 36);
     drop(other);
     drop(file);
+    fs::remove_dir_all(home)
+}
+
+fn write_session(
+    folder: &Path,
+    cwd: &Path,
+    id: &str,
+    title: &str,
+    stamp: &str,
+) -> io::Result<PathBuf> {
+    let path = folder.join(format!("time_{id}.jsonl"));
+    let mut file = File::create(&path)?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"session","id":id,"cwd":cwd,"timestamp":stamp})
+    )?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"message","timestamp":stamp,"message":{"role":"user","content":title}})
+    )?;
+    Ok(path)
+}
+
+#[test]
+fn switching_session_keeps_list_order() -> io::Result<()> {
+    let home = env::temp_dir().join(format!("omp-session-order-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir(&home)?;
+    let folder = home.join("sessions");
+    fs::create_dir(&folder)?;
+    fs::create_dir(home.join("workspace"))?;
+    let cwd = home.join("workspace");
+    let first = "01a28fbf-2398-7555-b0b2-7ff0ddb0815a";
+    let second = "01a28fbf-2398-7555-b0b2-7ff0ddb0815b";
+    let third = "01a28fbf-2398-7555-b0b2-7ff0ddb0815c";
+    write_session(&folder, &cwd, first, "会话甲", "2026-12-20T10:00:00.000Z")?;
+    write_session(&folder, &cwd, second, "会话乙", "2026-12-20T10:01:00.000Z")?;
+    write_session(&folder, &cwd, third, "会话丙", "2026-12-20T10:02:00.000Z")?;
+    let titles = |rows: Vec<Value>| {
+        rows.into_iter()
+            .map(|row| row["title"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    let before = titles(list(&home)?);
+    assert_eq!(before, ["会话丙", "会话乙", "会话甲"]);
+    let clicked = folder.join(format!("time_{first}.jsonl"));
+    let mut file = fs::OpenOptions::new().append(true).open(&clicked)?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"custom","customType":"session_activation","timestamp":"2026-12-20T14:30:00.000Z"})
+    )?;
+    drop(file);
+    assert_eq!(titles(list(&home)?), before, "仅仅切换会话改变了列表顺序");
+    let mut file = fs::OpenOptions::new().append(true).open(&clicked)?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"message","timestamp":"2026-12-20T15:00:00.000Z","message":{"role":"user","content":"新的提问"}})
+    )?;
+    drop(file);
+    assert_eq!(titles(list(&home)?), ["会话甲", "会话丙", "会话乙"]);
     fs::remove_dir_all(home)
 }
