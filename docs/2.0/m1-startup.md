@@ -1,11 +1,12 @@
 # M1.1 首次设置与同宿主查询
 
-关联 [M1.1 与 F01](native-selection/acceptance.md)。对照锁定的 OMP Fork `0558c50`，启动方式分两种。
+关联 [M1.1 与 F01](native-selection/acceptance.md)。当前 OMP Fork 以父仓库锁定提交为准，启动方式分两种。
 
 | 路径 | 原生入口 | 桌面边界 |
 | --- | --- | --- |
 | 已有本机配置 | `packages/coding-agent/src/main.ts` 第 764–831、888–889 行，`src/rpc.ts` 的 `attach` 和 `list` | 桌面保留 `--continue`、`--model localtest/<id>` 和 `OMP_SKIP_SETUP=1`。核实同进程 RPC、根和输入授权后才投递 TSP。模型选择继续使用已挂载的 `status.model` 和 `picker`，只接受本机目录中的条目。 |
 | 空配置 | `packages/coding-agent/src/modes/setup.ts` 的 `runSetupWizard`，`src/ui/setup/wizard.tsx` 的 `body:<id>`、`packages/tui/src/driver/ownership.ts` 的 `receiveBound` | 仅在用户选择开始后创建一次性 D 盘资料，独立离线 OMP 不传模型、密钥、继续或跳过设置参数。引导先于 RPC，启动凭证只在桌面宿主与此 OMP 间使用，根接管后永久失效。向导场景、跳过结果和完成条件都由 OMP 决定。 |
+| 更新偏好 | `src/ui/setup/scenes/updates.tsx` → `ChoiceList.onActivate` → `ChoiceModel.commit` → `src/modes/setup.ts` 的 `saveAutoUpdate` | 仅当用户选择真实挂载的 `auto` 或 `notify` 时向 OMP 发送 TSP `activate`。原生回调设置 `cfgUpdateAuto` 并等待 `settings.flush()`，临时根结束引导后只读复核该项。桌面锁定包不会在线更新。 |
 | 登录与取消 | `packages/coding-agent/src/slash-commands/builtin-session.ts` 第 829–854 行，`src/ui/overlays/pickers/oauth-selector.tsx` | 只在空配置宿主已挂载会话输入器时发送固定 `/login`。用该根当前授权取消选择器。此处不触发外部登录、不选择账号，完整账户管理归 M5.1。 |
 
 ## 窗口契约
@@ -15,6 +16,7 @@
 - `begin` 仅从初始提示或 `ready` 开启新向导。`loading` 表示等待原生控件。
 - `start` 等待 `ui/setup/splash.tsx` 的 2600 ms 自动切页，避免切页瞬间的 Enter 误触供应商确认。`skip` 只向已挂载的 `providers`、`model` 或 `updates` 发 Escape。原生场景可能因安装环境省略。
 - `ui/setup/wizard.tsx` 的 `StepMark` 为当前向导进度的唯一来源。`omp.setup.steps` 下 `rule` 的数量加一是 `steps`，其中 `tone=success` 的数量加一是 `step`。没有有效进度线时省略两字段，欢迎页、登录和普通会话不推算步数。
+- `updates` 页的 `names` 只含原生列表的可用选项 `auto`、`notify`，`selected` 指向真实选中项。窗口只传当前 `rev` 与 `key`。宿主核对活动表面、列表、子项和启用状态，独立启动凭证只允许这两个原生列表动作。合法激活后一次性凭证失效。跳过沿用原生 Escape。保存失败只输出只读 `notice`，不回传路径或输入内容。
 - `ready` 仍然只读。`canLogin=true` 时允许 `login`。在 `login` 页面 `cancel` 退出选择器，其他引导页面取消则关闭该临时宿主并清理资料。
 - 初始提示或 `ready` 的 `connect` 另带密码框的 `secret`。仅允许非空本机凭据，用于本次运行，先结束临时宿主，再走正常本机启动。凭据不进命令行、配置、历史、错误提示或诊断。临时宿主不接收此凭据。
 - 已配置宿主完成 `bind` 后投递 `agents`，携同一 `binding` 与 `entries`。条目来自同一 RPC `list`，只保留 `id` 和 `status`，切换根后不复用原列表。M1.1 仅查询。
@@ -23,6 +25,8 @@
 
 ## 隔离与重开
 
+- 未连接模型时，仅有效选择且原生写入后复核相符，才在 `OMP_BOT_HOME` 的排他锁内保存 `omp-bot-updates.yml`。只接受含一个 `update.auto` 布尔值的规范文件，拒绝额外设置、链接和其他用户目录。新目录仅有该文件和空的 `.omp-bot.lock`。启动、浏览、跳过及取消都不写入持久目录。再次启动向导只读回这个偏好，完成标记、密钥、账号及会话仍留在一次性资料中并随关闭清理。正式启动已有原生配置优先，未配置时才补入这一项。
+- 列表及两个子项都经 `Surface::interactive` 核实自身与祖先，顺序、数量或选中项异常以及表面暂停时均拒绝激活。回执由 OMP 自临时设置重新读取，只有匹配提交值才进入持久写入。宿主用固定布尔字面量在目标目录新建临时文件，同步后同目录原子更名。临时根和用户资料可位于不同卷，失败不替换现有偏好。
 - OMP `main.ts` 启动时直接调用 `checkForNewVersion`，稍后按 `update.auto` 调用 `runAutoUpdate`。插件市场由 `scheduleMarketplaceAutoUpdate` 另行调度。这些入口不检查 `--offline`。带有桌面标记和私有 RPC 句柄的锁定包不发起版本查询，不启动自动更新和市场刷新，不显示命令行升级提示。保留 OMP 自己保存的用户偏好，独立 CLI 沿用上游行为。
 - `packages/catalog/src/wire/codex-version.ts` 会独立从 npm 查询版本。桌面进程通过原生 `PI_AI_CODEX_CLIENT_VERSION` 使用当前包内版本。模型发现的在线回退没有等价环境开关，给 `ModelRegistry` 指定仅用原生 `offline` 刷新的构造选项，同时覆盖后台刷新、单供应商刷新和端点探测。正常发送仍走受限回环接口。
 - `src/sdk.ts` 的冷启动回退在无模型时会执行 `refresh("online-if-uncached")`。桌面版模型目录已统一按离线策略读取，无需再写三个空供应商占位。空白临时资料不创建 `models.yml`，验收时核对引导和登录供应商清单与原样空配置一致。
@@ -41,6 +45,7 @@
 | S5 | 选择已存在的非托管资料目录，或在缺少运行文件的测试包输入一次性凭据 | 只显示本地化只读错误，不提示 CLI 指令、不回显凭据、不改其他资料 | 检查非设置 `notice` 的完整字段、目录内容与进程退出 |
 | S6 | 在隔离资料中启用 `update.auto` 和插件自动更新，启动同一桌面包 | 不调用新版查询、自动更新、市场刷新，不向外请求，不改写这两项偏好 | 在独立发行包副本拦截并计数三个调用和外部 fetch，对照改动前后，复核用户配置 |
 | S7 | 开始后逐页跳过，使用缺少进度线或包含其他分隔线的挂载树对照 | 步数只来自当前原生进度条，遗漏原生场景时不虚构步骤，旧页点击无效 | 对照真实挂载树和窗口消息，单测含其他分隔线、无进度条和重新挂载 |
+| S8 | 由空白资料选择自动更新，再冷启改为仅通知，最后冷启跳过。另测取消、失效凭证、伪造子项、重放和锁冲突 | 原生选择与配置落盘、冷启高亮一致，旧页和非法动作无写入，跳过不建档或覆盖原值，正式配置不改，外部请求 0 | 实际 Windows 宿主、受控 TSP 和独立目录前后核对 |
 
 基线 `8a43794` 在 S1 提示后忽略 `begin`，不能进入 S2。验证使用同一套已安装的 Bun 与 OMP，合成窗口只验证宿主协议，Rune 交互与画面按 [实机方案](native-selection/phase-6-live.md) 单列。
 
@@ -51,3 +56,5 @@
 S6 在独立副本启用 `update.auto=true` 与 `marketplace.autoUpdate=auto`。对照 `23feb13`，在查询、自动更新与插件市场三个调用入口各观察到 1 次，联网前拦截 9 次外部 fetch，包含 2 次 npm 和 7 个模型目录。相同输入在 `e184d5d` 的三个入口与外部 fetch 计数均为 0。两项用户偏好未变，未执行真实更新。独立检查覆盖本次变化的两份源码和其余受保护文件，共 10 份。
 
 S7 在无临时模型清单的独立资料中，原生进度条和窗口消息均依次为供应商 1/3、模型 2/3、更新 3/3。欢迎页、等待、登录和退出设置后都没有进度字段。供应商和登录页与原样空配置的 78 项及顺序相同，回环请求与外部 fetch 均为 0。关闭后进程树无残留。
+
+S8 在 `be6ab7f` 的真实 OMP 上冷启三次，默认仅通知，选自动后重启高亮自动，改为仅通知后重启高亮仅通知。跳过前后偏好文件时间戳未变，三次均无外部请求。对照错窗、旧页、跨项替换、额外字段和重复提交，只有真实选择生效。另以错误回执、被占用的锁及同名临时文件核对失败时不改现有偏好。

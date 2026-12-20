@@ -139,7 +139,7 @@ fn run(
         .ok_or(io::ErrorKind::InvalidInput)?;
     let key = match env::var("OMP_BOT_API_KEY") {
         Ok(key) if !key.trim().is_empty() => key,
-        _ => match startup::configure(dir, events, &sender, ui, &model, port)? {
+        _ => match startup::configure(dir, &home, events, &sender, ui, &model, port)? {
             Some(key) => key,
             None => return Ok(()),
         },

@@ -51,7 +51,15 @@ fn first_use_accepts_only_a_current_nonempty_key_and_does_not_echo_it() -> io::R
     }
     sender.send(Event::Closed).unwrap();
     let mut ui = Vec::new();
-    let key = configure(Path::new(""), &events, &sender, &mut ui, "test-model", 9000)?;
+    let key = configure(
+        Path::new(""),
+        Path::new(""),
+        &events,
+        &sender,
+        &mut ui,
+        "test-model",
+        9000,
+    )?;
     assert_eq!(key.as_deref(), Some("fixture-only"));
     let notice: Value = serde_json::from_slice(&ui)?;
     assert_eq!(notice["readonly"], true);
@@ -137,6 +145,90 @@ fn progress_tracks_only_current_wizard_rules() -> io::Result<()> {
             .progress
             .is_none()
     );
+    Ok(())
+}
+
+#[test]
+fn update_choices_require_the_live_enabled_list_and_its_exact_selection() -> io::Result<()> {
+    const LIST: &str = "main/0/scene/body:auto-update/0/1/list";
+    let auto = format!("{LIST}/auto");
+    let notify = format!("{LIST}/notify");
+    let node = json!({"id":"updates","k":"col","p":{"role":"omp.setup.updates"},"c":[
+        {"id":"select","k":"col","p":{"role":"omp.select"},"c":[
+            {"id":LIST,"k":"list","p":{"selected":notify},"c":[
+                {"id":auto,"k":"item"},{"id":notify,"k":"item"}]}
+        ]}
+    ]});
+    let page = |changes: Vec<Value>| -> io::Result<Option<Page>> {
+        let mut bytes = Vec::new();
+        let mut ops = vec![json!(["add", "updates", "s:2", null, node])];
+        ops.extend(changes);
+        packet(&mut bytes, "o", &json!({"id":"s:2","role":"omp.app.setup"}))?;
+        packet(&mut bytes, "f", &json!({"sf":"s:2","s":1,"ops":ops}))?;
+        let mut wire = Wire::default();
+        wire.feed(&bytes, &mut Vec::new())?;
+        Ok(mounted(&wire, false))
+    };
+    let valid = page(vec![])?.unwrap();
+    assert_eq!(valid.selected.as_deref(), Some("notify"));
+    for key in ["auto", "notify", "skip"] {
+        let click = intent(7, key);
+        assert_eq!(action(&click, 7, &valid), Some(key));
+        assert!(action(&click, 8, &valid).is_none());
+    }
+    for op in [
+        json!(["suspend"]),
+        json!(["set","updates",{"hidden":true}]),
+        json!(["set","select",{"readonly":true}]),
+        json!(["set",LIST,{"busy":true}]),
+        json!(["set",auto,{"disabled":"blocked"}]),
+        json!(["set",notify,{"disabled":true}]),
+        json!(["set",LIST,{"selected":"other"}]),
+        json!(["move", notify, LIST, auto]),
+        json!(["del", auto]),
+        json!(["add","extra",LIST,null,{"k":"item","id":"extra"}]),
+    ] {
+        assert!(page(vec![op])?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn only_matching_update_receipts_can_replace_a_locked_preference() -> io::Result<()> {
+    let scratch = Scratch::create()?;
+    let dir = scratch.0.join("agent");
+    fs::create_dir(&dir)?;
+    let home = scratch.0.join("profile");
+    let receipt = dir.join("setup-update.json");
+    let save = |auto| host::save_update(&home, &scratch.0, auto);
+    let yes = r#"{"update":{"auto":true}}"#;
+    let no = r#"{"update":{"auto":false}}"#;
+    for value in [no, r#"{"update":{"auto":true},"other":1}"#] {
+        fs::write(&receipt, value)?;
+        assert!(save(true).is_err());
+        assert!(!home.exists());
+    }
+    fs::write(&receipt, yes)?;
+    save(true)?;
+    let dest = home.join("omp-bot-updates.yml");
+    assert_eq!(fs::read_to_string(&dest)?, yes);
+    assert_eq!(home.read_dir()?.count(), 2);
+    fs::write(&receipt, no)?;
+    let writer = fs::File::options()
+        .write(true)
+        .open(home.join(".omp-bot.lock"))?;
+    writer.try_lock()?;
+    assert_eq!(save(false).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    drop(writer);
+    let pending = home.join(format!(".omp-update-{}.tmp", std::process::id()));
+    fs::write(&pending, "another")?;
+    assert!(save(false).is_err());
+    assert_eq!(fs::read_to_string(&pending)?, "another");
+    assert_eq!(fs::read_to_string(&dest)?, yes);
+    fs::remove_file(pending)?;
+    save(false)?;
+    assert_eq!(fs::read_to_string(&dest)?, no);
+    assert_eq!(home.read_dir()?.count(), 2);
     Ok(())
 }
 

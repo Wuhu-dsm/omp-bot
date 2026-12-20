@@ -70,30 +70,32 @@ struct Trial {
     input: ChildStdin,
     host: host::Host,
     // Rust 按字段声明顺序释放。子树及资料锁必须在临时目录之前释放。
-    _scratch: Scratch,
+    scratch: Scratch,
+    update: Option<bool>,
     wire: Wire,
     token: String,
     grant: Value,
 }
 
 impl Trial {
-    fn new(bundle: &Path, sender: &SyncSender<Event>) -> io::Result<Self> {
+    fn new(bundle: &Path, home: &Path, sender: &SyncSender<Event>) -> io::Result<Self> {
         let scratch = Scratch::create()?;
         let token = nonce()?;
-        let mut host = host::wizard(bundle, &scratch.0, &token)?;
+        let mut host = host::wizard(bundle, home, &scratch.0, &token)?;
         connect(&mut host, sender.clone())?;
         Ok(Self {
             input: host.child.stdin.take().unwrap(),
             host,
             rpc: None,
-            _scratch: scratch,
+            scratch,
+            update: None,
             wire: Wire::default(),
             token,
             grant: Value::Null,
         })
     }
 
-    fn receive(&mut self, event: Event) -> io::Result<bool> {
+    fn receive(&mut self, event: Event, home: &Path) -> io::Result<bool> {
         if event.stale(self.host.source) {
             return Ok(false);
         }
@@ -106,6 +108,9 @@ impl Trial {
                 if grant["root"] != identity["root"] || grant["approval"] != "" {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
+                if let Some(auto) = self.update.take() {
+                    host::save_update(home, &self.scratch.0, auto)?;
+                }
                 self.grant = grant;
                 self.rpc = Some(rpc);
                 self.token.clear();
@@ -116,7 +121,7 @@ impl Trial {
         }
     }
 
-    fn press(&mut self, page: &Page) -> io::Result<()> {
+    fn press(&mut self, page: &Page, key: &str) -> io::Result<()> {
         let current = mounted(&self.wire, self.rpc.is_some()).ok_or_else(malformed)?;
         if &current != page {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -142,7 +147,18 @@ impl Trial {
             if page.name == "start" {
                 return Ok(());
             }
-            if !matches!(page.name, "providers" | "model" | "updates") {
+            if page.can_choose(key) {
+                packet(
+                    &mut self.input,
+                    &format!("e;wizard={}", self.token),
+                    &json!({"ev":"activate","sf":page.surface,"id":page.node,
+                    "item":format!("{}/{key}",page.node)}),
+                )?;
+                self.update = Some(key == "auto");
+                self.token.clear();
+                return Ok(());
+            }
+            if key != "skip" || !matches!(page.name, "providers" | "model" | "updates") {
                 return Err(malformed());
             }
             packet(
@@ -157,12 +173,21 @@ impl Trial {
 #[derive(Default, Eq, PartialEq)]
 struct Page {
     name: &'static str,
+    surface: String,
     node: String,
     names: Vec<String>,
+    selected: Option<String>,
     progress: Option<(usize, usize)>,
 }
 
 impl Page {
+    fn can_choose(&self, key: &str) -> bool {
+        self.name == "updates"
+            && matches!(key, "auto" | "notify")
+            && self.names == ["auto", "notify"]
+            && matches!(self.selected.as_deref(), Some("auto" | "notify"))
+    }
+
     fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -175,6 +200,9 @@ impl Page {
         let mut message = json!({"op":"setup","page":self.name,"rev":*rev,"names":self.names});
         if self.name == "ready" {
             message["canLogin"] = (!self.node.is_empty()).into();
+        }
+        if let Some(selected) = &self.selected {
+            message["selected"] = selected.clone().into();
         }
         if let Some((step, steps)) = self.progress {
             message["step"] = step.into();
@@ -214,10 +242,22 @@ fn mounted(wire: &Wire, connected: bool) -> Option<Page> {
         if let Some(splash) = role("omp.setup.splash") {
             ("start", splash)
         } else {
-            ("updates", role("omp.setup.updates")?)
+            let updates = role("omp.setup.updates")?;
+            let select =
+                rows().find(|n| n["p"]["role"] == "omp.select" && n["parent"] == updates["id"])?;
+            let list = surface
+                .nodes
+                .get("main/0/scene/body:auto-update/0/1/list")?;
+            if list.data["k"] != "list"
+                || list.data["parent"] != select["id"]
+                || !surface.interactive(list)
+            {
+                return None;
+            }
+            ("updates", &list.data)
         }
     };
-    let names = node["p"]["items"]
+    let mut names: Vec<String> = node["p"]["items"]
         .as_array()
         .into_iter()
         .flatten()
@@ -227,6 +267,29 @@ fn mounted(wire: &Wire, connected: bool) -> Option<Page> {
         })
         .map(str::to_owned)
         .collect();
+    let mut selected = None;
+    if name == "updates" {
+        names.clear();
+        let children = surface.rows();
+        let mut items = children.iter().filter(|n| n["parent"] == node["id"]);
+        for key in ["auto", "notify"] {
+            let item = items.next()?;
+            let id = format!("{}/{key}", node["id"].as_str()?);
+            if item["id"] != id
+                || item["k"] != "item"
+                || !surface.interactive(surface.nodes.get(&id)?)
+            {
+                return None;
+            }
+            names.push(key.into());
+            if node["p"]["selected"] == id {
+                selected = Some(key.into());
+            }
+        }
+        if items.next().is_some() || selected.is_none() {
+            return None;
+        }
+    }
     // StepMark 只在第二步起绘制前导线。实际步数取决于原生场景筛选。
     let progress = || {
         let strip = rows().find(|n| n["p"]["role"] == "omp.setup.steps")?;
@@ -248,8 +311,10 @@ fn mounted(wire: &Wire, connected: bool) -> Option<Page> {
     };
     Some(Page {
         name,
+        surface: surface.id.clone(),
         node: node["id"].as_str()?.into(),
         names,
+        selected,
         progress: if matches!(name, "providers" | "model" | "updates") {
             progress()
         } else {
@@ -273,6 +338,7 @@ fn action<'a>(intent: &'a Value, rev: u64, page: &Page) -> Option<&'a str> {
     let allowed = match key {
         "begin" | "connect" => matches!(page.name, "notice" | "ready"),
         "start" => page.name == "start",
+        "auto" | "notify" => page.can_choose(key),
         "skip" => matches!(page.name, "providers" | "model" | "updates"),
         "login" => page.name == "ready" && !page.node.is_empty(),
         "cancel" => page.name != "notice" && (page.name != "ready" || !page.node.is_empty()),
@@ -283,6 +349,7 @@ fn action<'a>(intent: &'a Value, rev: u64, page: &Page) -> Option<&'a str> {
 
 pub(crate) fn configure(
     dir: &Path,
+    home: &Path,
     events: &Receiver<Event>,
     sender: &SyncSender<Event>,
     ui: &mut impl Write,
@@ -334,7 +401,7 @@ pub(crate) fn configure(
                         let Some(active) = trial.as_mut() else {
                             continue;
                         };
-                        active.press(&page)?;
+                        active.press(&page, key)?;
                         submitted = page.name;
                     }
                 }
@@ -342,14 +409,14 @@ pub(crate) fn configure(
                 loading = Instant::now();
                 page.show(ui, &mut rev)?;
                 if trial.is_none() {
-                    trial = Some(Trial::new(dir, sender)?);
+                    trial = Some(Trial::new(dir, home, sender)?);
                 }
             }
             Ok(event) => {
                 let Some(active) = trial.as_mut() else {
                     continue;
                 };
-                if !active.receive(event)? {
+                if !active.receive(event, home)? {
                     continue;
                 }
                 let next = mounted(&active.wire, active.rpc.is_some())
