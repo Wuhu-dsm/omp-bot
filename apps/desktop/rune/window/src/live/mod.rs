@@ -75,6 +75,59 @@ impl Session {
     }
 }
 
+pub(crate) fn can_open_history(s: &State) -> bool {
+    let tree = &s.live.tree;
+    let model_open = tree.nodes.values().any(|node| {
+        node.data["k"] == "picker"
+            && node.data["p"]["noun"] == "models"
+            && tree.visible(node)
+    });
+    let hotkeys_open = tree.nodes.values().any(|node| {
+        node.data["k"] == "overlay"
+            && node.data["p"]["role"] == "omp.overlay.hotkeys"
+            && tree.visible(node)
+    });
+    let history_open = tree.nodes.values().any(|node| {
+        node.data["k"] == "picker"
+            && node.data["p"]["noun"] == "prompts"
+            && tree.visible(node)
+    });
+    let has_editor = tree.nodes.values().any(|node| {
+        node.data["k"] == "editor"
+            && node.data["p"]["sendable"] == true
+            && tree.interactive(node)
+    });
+    s.live.client
+        && !s.read_only
+        && !s.live.awaiting
+        && !s.live.edit_waiting
+        && s.intent.is_none()
+        && s.live.guide.is_none()
+        && s.live.binding["window"] == s.live.key
+        && s.live.binding["approval"]
+            .as_str()
+            .is_none_or(str::is_empty)
+        && !s.show_approval
+        && !s.ui.overview
+        && !s.ui.modal()
+        && s.ui.search_menu.is_none()
+        && s.ui.model_picker.is_none()
+        && !crate::dock::menu_open(s)
+        && !(s.ui.width <= 850. && !s.ui.collapsed)
+        && !crate::controls::stopping(s)
+        && !s.draft.is_composing()
+        && !s.ui.search.is_composing()
+        && !s.controls.filter.is_composing()
+        && tree.last.is_some()
+        && !tree.suspended
+        && !tree.blocking_panel()
+        && !s.live.editor.is_null()
+        && !model_open
+        && !hotkeys_open
+        && !history_open
+        && has_editor
+}
+
 pub(crate) fn emit(event: Value) {
     println!("{event}");
 }
@@ -109,6 +162,7 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
         }
         let event = match intent {
             Intent::Panel(panel) => panel.event(&s.live.tree.id),
+            Intent::Raw(raw) => json!({"ev":"raw","sf":s.live.surface,"raw":raw}),
             Intent::Action(act, id) => json!({"ev":"action","sf":s.live.surface,"id":id,"act":act}),
             Intent::Activate(id, item) => {
                 json!({"ev":"activate","sf":s.live.surface,"id":id,"item":item})

@@ -37,6 +37,8 @@ use std::{env, fs, path::PathBuf};
 enum Intent {
     #[cfg(feature = "native")]
     Panel(mounted::mounted_panel::PanelAction),
+    #[cfg(feature = "native")]
+    Raw(String),
     Send(String),
     SendWithFiles(String, Vec<String>),
     Complete(String, String),

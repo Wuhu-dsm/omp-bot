@@ -428,6 +428,8 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             ',' => open(s, Panel::Settings, tx),
             'n' => switch(s, None, tx),
+            #[cfg(feature = "native")]
+            'r' if crate::live::can_open_history(s) => s.intent = Some(Intent::Raw("\x12".into())),
             _ => return false,
         }
         return true;
