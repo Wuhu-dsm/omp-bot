@@ -3,13 +3,26 @@ use crate::{catalog::Catalog, rpc};
 use serde_json::json;
 use std::env;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, Prefix};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "job.rs"]
 mod job;
 
+/// 只在当前窗口进程内标记消息来源。Windows PID 可在旧通道排空前被复用。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Source(u64);
+
+impl Source {
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 pub struct Host {
+    pub(crate) source: Source,
     pub child: Child,
     pub pending: Option<rpc::Pending>,
     _job: job::Job,
@@ -140,7 +153,12 @@ pub fn start(
 pub(crate) fn wizard(bundle: &Path, home: &Path, token: &str) -> io::Result<Host> {
     let mut cmd = command(bundle)?;
     cmd.arg("--no-tools").env("WIN_PROOF_WIZARD", token);
-    launch(cmd, home, lock(home)?)
+    let writer = lock(home)?;
+    // 已显式声明的空清单不会触发 OMP 的本机自动探测，也不隐藏登录选择器中的供应商。
+    let empty = json!({"headers": {}, "models": []});
+    let config = json!({"providers": {"ollama": empty, "llama.cpp": empty, "lm-studio": empty}});
+    File::create_new(home.join("agent/models.yml"))?.write_all(config.to_string().as_bytes())?;
+    launch(cmd, home, writer)
 }
 
 fn command(bundle: &Path) -> io::Result<Command> {
@@ -199,6 +217,7 @@ fn launch(mut cmd: Command, home: &Path, writer: File) -> io::Result<Host> {
         .stderr(Stdio::null());
     let (guard, child) = job::Job::spawn(&mut cmd)?;
     Ok(Host {
+        source: Source::next(),
         child,
         pending: Some(pending),
         _job: guard,

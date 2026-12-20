@@ -94,12 +94,12 @@ impl Trial {
     }
 
     fn receive(&mut self, event: Event) -> io::Result<bool> {
-        let pid = self.host.child.id();
+        if event.stale(self.host.source) {
+            return Ok(false);
+        }
         match event {
-            Event::Output(source, bytes) if source == pid => {
-                self.wire.feed(&bytes, &mut self.input)
-            }
-            Event::Connected(source, result) if source == pid => {
+            Event::Output(_, bytes) => self.wire.feed(&bytes, &mut self.input),
+            Event::Connected(_, result) => {
                 let (pipe, identity) = result?;
                 let mut rpc = Connection::new(pipe);
                 let (grant, _) = rpc.grant()?;
@@ -111,7 +111,7 @@ impl Trial {
                 self.token.clear();
                 Ok(true)
             }
-            Event::End(source) if source == pid => Err(io::ErrorKind::BrokenPipe.into()),
+            Event::End(_) => Err(io::ErrorKind::BrokenPipe.into()),
             _ => Ok(false),
         }
     }

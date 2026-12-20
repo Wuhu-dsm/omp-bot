@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn stale_packets_do_not_cross_an_immediate_reopen() {
+    let old = host::Source::next();
+    let new = host::Source::next();
+    for event in [
+        Event::Output(old, b"late".to_vec()),
+        Event::End(old),
+        Event::Connected(old, Err(io::ErrorKind::BrokenPipe.into())),
+    ] {
+        assert!(event.stale(new));
+        assert!(!event.stale(old));
+    }
+    assert!(!Event::End(new).stale(new));
+    assert!(!Event::Closed.stale(new));
+}
+
 fn intent(rev: u64, key: &str) -> Value {
     json!({"kind":"intent","window":"main","event":{"ev":"setup","rev":rev,"key":key}})
 }

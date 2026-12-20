@@ -26,9 +26,20 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 enum Event {
     Intent(Value),
     Closed,
-    Output(u32, Vec<u8>),
-    End(u32),
-    Connected(u32, io::Result<(File, Value)>),
+    Output(host::Source, Vec<u8>),
+    End(host::Source),
+    Connected(host::Source, io::Result<(File, Value)>),
+}
+
+impl Event {
+    fn stale(&self, current: host::Source) -> bool {
+        match self {
+            Self::Output(source, _) | Self::End(source) | Self::Connected(source, _) => {
+                *source != current
+            }
+            Self::Intent(_) | Self::Closed => false,
+        }
+    }
 }
 
 fn deliver(out: &mut impl Write, message: &Value) -> io::Result<()> {
@@ -83,21 +94,26 @@ fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<Child> {
 fn connect(host: &mut host::Host, sender: SyncSender<Event>) -> io::Result<()> {
     let mut output = host.child.stdout.take().unwrap();
     let pid = host.child.id();
+    let source = host.source;
     let handle = host.child.as_handle().try_clone_to_owned()?;
     let pipe = host.pending.take().unwrap();
     let rpc = sender.clone();
     // 首帧握手早于 RPC 就绪。两条流都要从进程启动时开始排空。
     thread::spawn(move || {
-        let _ = rpc.send(Event::Connected(pid, rpc::list(pipe, pid, handle)));
+        let _ = rpc.send(Event::Connected(source, rpc::list(pipe, pid, handle)));
     });
     thread::spawn(move || {
         let mut buf = vec![0; 65536];
         while let Ok(n) = output.read(&mut buf) {
-            if n == 0 || sender.send(Event::Output(pid, buf[..n].to_vec())).is_err() {
+            if n == 0
+                || sender
+                    .send(Event::Output(source, buf[..n].to_vec()))
+                    .is_err()
+            {
                 break;
             }
         }
-        let _ = sender.send(Event::End(pid));
+        let _ = sender.send(Event::End(source));
     });
     Ok(())
 }
@@ -178,25 +194,23 @@ fn serve(
     resume: Option<&str>,
 ) -> io::Result<()> {
     let mut input = host.child.stdin.take().unwrap();
-    let pid = host.child.id();
     let start = Instant::now();
     loop {
         match events.recv_timeout(Duration::from_millis(250)) {
-            Ok(Event::Connected(source, result)) if source == pid => {
+            Ok(event) if event.stale(host.source) => continue,
+            Ok(Event::Connected(_, result)) => {
                 let (pipe, identity) = result?;
                 bridge.connect(pipe, &identity, resume, ui)?;
             }
-            Ok(Event::Output(source, bytes)) if source == pid => {
-                bridge.feed(&bytes, &mut input, ui)?
-            }
+            Ok(Event::Output(_, bytes)) => bridge.feed(&bytes, &mut input, ui)?,
             Ok(Event::Intent(intent)) if intent["event"]["ev"] != "setup" => {
                 bridge.send(&intent, &mut input, ui)?
             }
             Ok(Event::Closed) => break,
-            Ok(Event::End(source)) if source == pid => return Err(io::ErrorKind::BrokenPipe.into()),
+            Ok(Event::End(_)) => return Err(io::ErrorKind::BrokenPipe.into()),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => bridge.poll(ui)?,
-            _ => {} // 上次连接迟到的输出无权作用于新宿主
+            Ok(Event::Intent(_)) => {} // 配置完成后不再接受引导输入。
         }
         if bridge.exiting() {
             break;
@@ -222,7 +236,7 @@ fn serve(
             };
         }
         if let Ok(Event::Output(source, bytes)) = events.recv_timeout(Duration::from_millis(30))
-            && source == pid
+            && source == host.source
         {
             let _ = bridge.drain(&bytes, &mut input);
         }
