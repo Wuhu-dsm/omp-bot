@@ -244,8 +244,13 @@ impl Wire {
             packet(input, &header, event)?;
             return Ok(true);
         }
+        let expected_fields = match event["ev"].as_str() {
+            Some("edit") => 8,
+            Some("undo") => 3,
+            _ => 4,
+        };
         if surface.suspended
-            || count != if event["ev"] == "edit" { 8 } else { 4 }
+            || count != expected_fields
             || !event["target"].is_null()
             || !surface.permitted(event, string(&captured["approval"])?, !refs.is_empty())
         {
@@ -392,6 +397,9 @@ impl Surface {
                 node.data["k"] == "editor"
                     && props["sendable"] == true
                     && editor_edit(props["text"].as_str().unwrap_or_default(), event)
+            }
+            Some("undo") if approval.is_empty() => {
+                node.data["k"] == "editor" && props["sendable"] == true
             }
             Some("select") if approval.is_empty() && node.data["k"] == "list" => {
                 let Some(item) = event["item"].as_str().and_then(|key| self.nodes.get(key)) else {
