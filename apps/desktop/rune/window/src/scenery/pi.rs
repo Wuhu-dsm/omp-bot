@@ -5,6 +5,19 @@ use std::f32::consts::TAU;
 
 const W: usize = 540;
 const H: usize = 264;
+// 合成只写中间 368 列。倒影在有效区间的波幅不超过 0.6 + 4.2 像素。
+const MARGIN: usize = 86;
+const PAD: usize = MARGIN - 5;
+const STRIDE: usize = W - 2 * PAD;
+const FACE: usize = 150;
+const FACE_WIDTH: usize = W - 2 * FACE;
+const FACE_HEIGHT: usize = 205;
+const WATER: usize = 132;
+
+fn at(x: usize, y: usize) -> usize {
+    y * STRIDE + x - PAD
+}
+
 const EDGE: f32 = 166.;
 const OX: f32 = 187.;
 const OY: f32 = 16.;
@@ -199,7 +212,7 @@ fn glass(x: f32, y: f32, dark: bool) -> (Ink, Option<Glass>) {
     }
     .opacity(rim);
     let shine = ((x - OX + 42.) * 84. + (y - OY) * EDGE) / (84. * 84. + EDGE * EDGE);
-    let idx = y as usize * W + x as usize;
+    let idx = at(x as usize, y as usize);
     (ink, Some(Glass { idx, shine, rim }))
 }
 
@@ -393,9 +406,9 @@ impl Grain {
         let overlap = |v: f32| (v + 0.5 + r).min(0.5 + r - v).min(1.).min(2. * r).max(0.);
         for j in (y - r) as usize..((y + r).ceil() as usize).min(H) {
             let dy = overlap(j as f32 + 0.5 - y);
-            for i in (x - r) as usize..((x + r).ceil() as usize).min(W) {
+            for i in ((x - r) as usize).max(PAD)..((x + r).ceil() as usize).min(W - PAD) {
                 let c = ink.opacity(dy * overlap(i as f32 + 0.5 - x));
-                let px = &mut pixels[j * W + i];
+                let px = &mut pixels[at(i, j)];
                 *px = if dark { c.lighter(*px) } else { c.over(*px) };
             }
         }
@@ -417,23 +430,21 @@ pub(super) struct Sculpture {
 }
 impl Sculpture {
     pub fn new(dark: bool) -> Self {
-        let mut base = vec![Ink::default(); W * H];
-        let mut floor = base.clone();
+        let mut base = Vec::with_capacity(FACE_WIDTH * FACE_HEIGHT);
+        let mut floor = Vec::with_capacity((W - 2 * MARGIN) * (H - WATER));
         let mut material = Vec::new();
-        for y in 0..H {
-            for x in 86..454 {
-                let i = y * W + x;
-                let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-                if y > 132. {
-                    floor[i] = pool(x, y, dark);
+        for y in 0..FACE_HEIGHT {
+            for x in FACE..W - FACE {
+                let (ink, body) = glass(x as f32 + 0.5, y as f32 + 0.5, dark);
+                base.push(ink);
+                if let Some(body) = body {
+                    material.push(body);
                 }
-                if y <= 205. && (150.0..390.).contains(&x) {
-                    let (ink, body) = glass(x, y, dark);
-                    base[i] = ink;
-                    if let Some(body) = body {
-                        material.push(body);
-                    }
-                }
+            }
+        }
+        for y in WATER..H {
+            for x in MARGIN..W - MARGIN {
+                floor.push(pool(x as f32 + 0.5, y as f32 + 0.5, dark));
             }
         }
         Self {
@@ -442,7 +453,7 @@ impl Sculpture {
             time: 0.,
             grains: particles(dark),
             glass: material,
-            surface: base.clone(),
+            surface: vec![Ink::default(); STRIDE * H],
             base,
             floor,
             frame: Vec::new(),
@@ -466,7 +477,10 @@ impl Sculpture {
         self.drawn = Some((self.time, reduced));
         let t = self.time;
         let blade = (t * 0.34) % 1.8 - 0.35;
-        self.surface.copy_from_slice(&self.base);
+        self.surface.fill(Ink::default());
+        for (y, row) in self.base.chunks_exact(FACE_WIDTH).enumerate() {
+            self.surface[at(FACE, y)..at(W - FACE, y)].copy_from_slice(row);
+        }
         let offset = (blade - 0.1) * EDGE * 1.45 * 84. / (84. * 84. + EDGE * EDGE);
         for g in &self.glass {
             let c = g.shine - offset;
@@ -506,14 +520,18 @@ impl Sculpture {
             let sy =
                 ((FLOOR - (dy / 2.5).floor() * 2.8 + dy % 2.5 - drift).round() as usize).min(H - 1);
             let body = ((y as f32 - drift).round() as usize).min(H - 1);
-            for x in 86..454 {
+            for x in MARGIN..W - MARGIN {
                 let i = y * W + x;
-                let mut ink = self.floor[i];
+                let mut ink = if y < WATER {
+                    Ink::default()
+                } else {
+                    self.floor[(y - WATER) * (W - 2 * MARGIN) + x - MARGIN]
+                };
                 if reflection > 0.01 {
-                    let px = self.surface[sy * W + (x as f32 - wave).round() as usize];
+                    let px = self.surface[at((x as f32 - wave).round() as usize, sy)];
                     ink = px.opacity(reflection).over(ink);
                 }
-                self.surface[body * W + x]
+                self.surface[at(x, body)]
                     .over(ink)
                     .write(&mut self.frame[4 * i..4 * i + 4]);
             }

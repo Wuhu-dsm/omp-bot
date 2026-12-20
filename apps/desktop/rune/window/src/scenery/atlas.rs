@@ -132,6 +132,46 @@ pub(super) struct Atlas {
     glow: Pixels,
 }
 
+fn decode(bytes: &'static [u8]) -> (u32, u32, Vec<u8>) {
+    let source = ImageCache::new(Arc::new(|| {})).load(bytes);
+    source.wait().expect("Vice 图集解码");
+    source.to_rgba().expect("Vice RGBA")
+}
+
+fn crop(rgba: &[u8], stride: u32, [x, y, w, h]: [u32; 4], tint: u32) -> Vec<u8> {
+    let mut frame = Vec::with_capacity((w * h * 4) as usize);
+    for row in y..y + h {
+        let start = ((row * stride + x) * 4) as usize;
+        frame.extend_from_slice(&rgba[start..start + w as usize * 4]);
+    }
+    if tint != 0xffffff {
+        let [_, r, g, b] = tint.to_be_bytes();
+        for px in frame.as_chunks_mut::<4>().0 {
+            for (p, c) in px.iter_mut().zip([r, g, b]) {
+                *p = ((u16::from(*p) * u16::from(c) + 127) / 255) as u8;
+            }
+        }
+    }
+    frame
+}
+
+type Reload = (Pixels, [u32; 4], u32);
+
+// Rune 在上传后释放 CPU 副本。重置设备等情况会在 UI 线程索取图块，
+// 同批请求共用一次后台解码。最后一个图块释放时，发送端也一并释放。
+fn reloader(bytes: &'static [u8]) -> std::sync::mpsc::Sender<Reload> {
+    let (tx, rx) = std::sync::mpsc::channel::<Reload>();
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            let (stride, _, rgba) = decode(bytes);
+            for (pixels, rect, tint) in std::iter::once(first).chain(rx.try_iter()) {
+                pixels.set_gpu_only(rect[2], rect[3], crop(&rgba, stride, rect, tint));
+            }
+        }
+    });
+    tx
+}
+
 impl Atlas {
     pub fn load(dark: bool) -> Self {
         let bytes: &[u8] = if dark {
@@ -139,36 +179,33 @@ impl Atlas {
         } else {
             include_bytes!("light.webp")
         };
-        let source = ImageCache::new(Arc::new(|| {})).load(bytes);
-        source.wait().expect("Vice 图集解码");
-        let (stride, height, rgba) = source.to_rgba().expect("Vice RGBA");
-        let stride = stride as usize;
-        let mut mask = Vec::with_capacity(stride * height as usize / 4);
-        for rows in rgba.chunks_exact(8 * stride) {
-            for x in (0..stride * 4).step_by(8) {
-                let sum = [3, 7, stride * 4 + 3, stride * 4 + 7]
+        let (stride, height, rgba) = decode(bytes);
+        let size = (stride * height / 4) as usize;
+        let mut mask = vec![0; size.div_ceil(8)];
+        let mut bit = 0;
+        let width = stride as usize * 4;
+        for rows in rgba.chunks_exact(2 * width) {
+            for x in (0..width).step_by(8) {
+                let sum = [3, 7, width + 3, width + 7]
                     .iter()
                     .map(|i| u16::from(rows[x + i]))
                     .sum::<u16>();
-                mask.push(((sum + 2) / 4) as u8);
+                if (sum + 2) / 4 > 54 {
+                    mask[bit / 8] |= 1 << (bit % 8);
+                }
+                bit += 1;
             }
         }
+        let reload = reloader(bytes);
         let mut tiles = Vec::with_capacity(52);
-        let mut add = |[x, y, w, h]: [u32; 4], tint: u32| {
-            let mut frame = Vec::with_capacity((w * h * 4) as usize);
-            for row in y..y + h {
-                let start = (row as usize * stride + x as usize) * 4;
-                frame.extend_from_slice(&rgba[start..start + w as usize * 4]);
-            }
-            if tint != 0xffffff {
-                let [_, r, g, b] = tint.to_be_bytes();
-                for px in frame.as_chunks_mut::<4>().0 {
-                    for (p, c) in px.iter_mut().zip([r, g, b]) {
-                        *p = ((u16::from(*p) * u16::from(c) + 127) / 255) as u8;
-                    }
-                }
-            }
-            tiles.push(Pixels::from_rgba(w, h, frame));
+        let mut add = |rect: [u32; 4], tint: u32| {
+            let pixels =
+                Pixels::from_rgba_gpu_only(rect[2], rect[3], crop(&rgba, stride, rect, tint));
+            let tx = reload.clone();
+            pixels.on_reload(move |tile| {
+                let _ = tx.send((tile.clone(), rect, tint));
+            });
+            tiles.push(pixels);
         };
         for (i, rect) in FRAMES[..19].iter().enumerate() {
             add(
@@ -209,7 +246,7 @@ impl Atlas {
         Self {
             tiles,
             mask,
-            stride: stride / 2,
+            stride: stride as usize / 2,
             glow: Pixels::from_rgba(128, 128, glow),
         }
     }
@@ -273,7 +310,8 @@ impl Hit {
         }
         let col = (left + (u * w as f32) as u32) as usize / 2;
         let row = (top + (v * h as f32) as u32) as usize / 2;
-        if atlas.mask[row * atlas.stride + col] <= 54 {
+        let bit = row * atlas.stride + col;
+        if atlas.mask[bit / 8] & (1 << (bit % 8)) == 0 {
             return None;
         }
         if target != Target::Shore {

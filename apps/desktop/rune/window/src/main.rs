@@ -1,4 +1,8 @@
 //! 离屏和原生构建分离。只有原生构建能显式打开窗口。
+#![cfg_attr(
+    all(windows, feature = "native", not(feature = "snapshot")),
+    windows_subsystem = "windows"
+)]
 mod controls;
 #[cfg(all(test, feature = "snapshot"))]
 mod controls_tests;
