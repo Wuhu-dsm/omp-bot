@@ -60,6 +60,10 @@ def first_run(opened, output, profile, server):
             first = page('providers')
         assert first['names'] > 0
         ui.action('shot', name='choices')
+        click('search')
+        filtered = ui.action('text', text='openrouter')
+        assert 'setup-option-0' in filtered['controls'] and 'setup-option-1' not in filtered['controls']
+        assert not filtered['draft'] and not server.calls
         for target in ('model', 'updates', 'ready'):
             click('skip')
             page(target, login=True if target == 'ready' else None)
@@ -81,6 +85,8 @@ def first_run(opened, output, profile, server):
         state = ui.wait(lambda s: s['editable'] and not s['stop'] and '收到，可以继续。' in s['texts'])
         assert state['root'] == root and len(server.calls) == 1
         assert credentials == [(True, 'fake-model')]
+        if state['overview']:
+            ui.action('click', key='overview')
         ui.action('shot', name='first-message')
     with opened('reopen', '', port) as ui:
         state = ui.wait(lambda s: 'setup-open' in s['controls'])

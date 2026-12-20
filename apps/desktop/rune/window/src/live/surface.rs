@@ -415,6 +415,13 @@ impl Timeline {
     }
 
     #[cfg(feature = "snapshot")]
+    pub(super) fn has_request_error(&self) -> bool {
+        self.rows.iter().any(|line| {
+            matches!(line, Line::Item(title, _) if title.starts_with("请求失败"))
+        })
+    }
+
+    #[cfg(feature = "snapshot")]
     pub(super) fn messages(&self) -> (Vec<&str>, Vec<&str>) {
         let mut users = Vec::new();
         let mut texts = Vec::new();

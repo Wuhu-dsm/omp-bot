@@ -66,11 +66,14 @@ def recover(opened, output, profile, server):
         root = state['root']
         assert root and not server.calls
         ui.ask('测试模型连接中断')
-        state = ui.wait(lambda s: server.calls and s['editable'] and not s['stop'] and not s['awaiting'])
+        state = ui.wait(lambda s: (s['requestFailed'] or 'error-banner' in s['controls'])
+                        and not s['stop'] and not s['awaiting'], timeout=25)
         assert len(server.calls) == 1 and state['root'] == root
         if state['overview']:
             ui.action('click', key='overview')
         ui.action('shot', name='offline')
+        if 'error-dismiss' in state['controls']:
+            ui.action('click', key='error-dismiss')
         print('模型失联，未自动重发', flush=True)
         ui.action('click', key='editor')
         ui.ask('手动再试一次')
@@ -102,7 +105,8 @@ def recover(opened, output, profile, server):
         assert len(server.calls) == 4
     log, = (profile / 'sessions').glob('*.jsonl')
     rows = [json.loads(line) for line in log.read_text(encoding='utf8').splitlines()]
-    assert rows[0]['id'] == root and Path(rows[0]['cwd']).resolve() == work.resolve()
+    session, = [r for r in rows if r['type'] == 'session']
+    assert session['id'] == root and Path(session['cwd']).resolve() == work.resolve()
     assert 'FIXTURE-CONTEXT-MUST-NOT-LEAK' not in json.dumps(server.calls)
     assert all(sum(question in json.dumps(r, ensure_ascii=False) for r in rows if r.get('type') == 'message') == 1
                for question in ('手动再试一次', '恢复后继续'))

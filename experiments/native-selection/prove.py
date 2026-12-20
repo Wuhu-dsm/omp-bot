@@ -82,6 +82,8 @@ def check_types(root, output, *, protected):
     """直接复用上游检查入口，受保护构建另检查两个输入模块。"""
     driver = Path('pi-tui/src/driver')
     extra = [driver / 'index.ts', driver / 'ownership.ts'] if protected else []
+    if protected:
+        extra.append(Path('pi-ai/src/providers/openai-completions.ts'))
     command(output, ['bun', M0 / 'check.mts', *extra], root)
 
 
