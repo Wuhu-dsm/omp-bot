@@ -880,3 +880,229 @@ fn undo_requires_unblocked_sendable_editor_without_extra_fields() -> io::Result<
     assert!(!send(&wire, valid, "", "")?);
     Ok(())
 }
+
+#[test]
+fn hotkeys_command_kinds_and_close_permissions() -> io::Result<()> {
+    let mut wire = Wire::default();
+    let mut out = vec![];
+    wire.feed(&framed("q", json!({"q":"hello","v":[1]})), &mut out)?;
+    let reply: Value = serde_json::from_slice(&out[START.len() + 2..out.len() - END.len()])?;
+    assert_eq!(reply["features"], json!(["settle"]));
+    let kinds = reply["kinds"].as_array().unwrap();
+    for required in ["section", "table", "spacer", "button", "overlay", "picker"] {
+        assert!(kinds.iter().any(|k| k == required), "missing kind {required}");
+    }
+
+    let mut wire = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true,"text":"/h"}},
+        {"id":"model","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
+        {"id":"picker","k":"picker","p":{"noun":"models","items":[{"id":"localtest/a"}]}},
+        {"id":"overlay","k":"overlay","p":{"role":"omp.autocomplete"},"c":[{"id":"col","k":"col","c":[
+            {"id":"list","k":"list","c":[{"id":"list/hotkeys","k":"item"}]}
+        ]}]},
+        {"id":"spoof","k":"button","p":{"role":"omp.btn","actions":{"click":"close"}}}
+    ]));
+    let grant = binding("");
+    let send = |wire: &Wire, event: Value, approval: &str, refs: &str| -> io::Result<Option<Vec<u8>>> {
+        let grant = binding(approval);
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut bytes = vec![];
+        let ok = wire.submit_with_files(&intent, &grant, &mut bytes, refs)?;
+        assert_eq!(ok, !bytes.is_empty(), "{event}");
+        Ok(ok.then_some(bytes))
+    };
+    for (text, ok) in [
+        ("/hotkeys", true),
+        ("/hotkeys ", true),
+        ("/hotkeys extra", false),
+        (" /hotkeys", false),
+        ("/hotkeys\nunsafe", false),
+    ] {
+        assert_eq!(
+            send(&wire, json!({"ev":"send","sf":"s","id":"editor","text":text}), "", "")?.is_some(),
+            ok,
+            "{text}"
+        );
+    }
+    assert!(send(
+        &wire,
+        json!({"ev":"send","sf":"s","id":"editor","text":"/hotkeys"}),
+        "",
+        "@\"ok.txt\""
+    )?.is_none());
+    assert!(send(
+        &wire,
+        json!({"ev":"edit","sf":"s","id":"editor","len":2,"from":0,"to":2,"text":"/ho","cursor":3}),
+        "",
+        ""
+    )?.is_some());
+    assert!(send(
+        &wire,
+        json!({"ev":"select","sf":"s","id":"list","item":"list/hotkeys"}),
+        "",
+        ""
+    )?.is_some());
+
+    // 挂载与 OMP HotkeysSheet 完全一致的层级。
+    wire.feed(
+        &framed("f", json!({"sf":"s","s":2,"ops":[
+            ["add","layer/^report","s",null,{"id":"layer/^report","k":"overlay","p":{"role":"omp.overlay.hotkeys","modal":true,"head":"Keyboard shortcuts"},"c":[
+                {"id":"layer/^report/0","k":"col","c":[
+                    {"id":"layer/^report/0/g0","k":"section","p":{"head":"Navigation","role":"omp.hotkeys.group"},"c":[
+                        {"id":"layer/^report/0/g0/0","k":"table","p":{"role":"omp.hotkeys.table","cols":[{"id":"keys","head":"Key"},{"id":"action","head":"Action","grow":1}],"rows":[{"id":"0","cells":{"keys":[{"t":"ctrl+r","s":"key"}],"action":[{"t":"Search"}]}}]}}
+                    ]},
+                    {"id":"layer/^report/0/actions","k":"row","p":{"role":"omp.actions"},"c":[
+                        {"id":"layer/^report/0/actions/0","k":"spacer","p":{"grow":1}},
+                        {"id":"layer/^report/0/actions/close","k":"button","p":{"role":"omp.btn","text":"Close","keys":["escape"],"actions":{"click":"close"}}}
+                    ]}
+                ]}
+            ]}]
+        ]})),
+        &mut vec![],
+    )?;
+
+    let close_ev = json!({"ev":"action","sf":"s","id":"layer/^report/0/actions/close","act":"close"});
+    assert_eq!(
+        send(&wire, close_ev.clone(), "", "")?.unwrap(),
+        framed(&bound_header("e", &grant).unwrap(), close_ev.clone())
+    );
+    assert_eq!(
+        send(&wire, json!({"ev":"raw","sf":"s","raw":"\x1b"}), "", "")?.unwrap(),
+        framed(&bound_header("raw", &grant).unwrap(), Value::String("\x1b".into()))
+    );
+
+    // 拒绝：伪造按钮、非空审批、底层事件穿透、focus 泄漏、非法 raw。
+    for event in [
+        json!({"ev":"action","sf":"s","id":"spoof","act":"close"}),
+        json!({"ev":"action","sf":"s","id":"layer/^report/0/actions/close","act":"other"}),
+        json!({"ev":"action","sf":"s","id":"layer/^report","act":"close"}),
+        json!({"ev":"send","sf":"s","id":"editor","text":"穿透"}),
+        json!({"ev":"edit","sf":"s","id":"editor","len":2,"from":0,"to":2,"text":"/ho","cursor":3}),
+        json!({"ev":"undo","sf":"s","id":"editor"}),
+        json!({"ev":"action","sf":"s","id":"model","act":"status.model"}),
+        json!({"ev":"select","sf":"s","id":"list","item":"list/hotkeys"}),
+        json!({"ev":"activate","sf":"s","id":"picker","item":"localtest/a"}),
+        json!({"ev":"action","sf":"s","id":"picker","act":"close"}),
+        json!({"ev":"focus","sf":"s","id":"editor"}),
+        json!({"ev":"raw","sf":"s","raw":"\x12"}),
+        json!({"ev":"raw","sf":"s","raw":"a"}),
+        json!({"ev":"raw","sf":"s","raw":"\x1b[3~"}),
+        json!({"ev":"raw","sf":"s","raw":"\x1b","extra":1}),
+    ] {
+        assert!(send(&wire, event.clone(), "", "")?.is_none(), "{event}");
+    }
+    assert!(send(&wire, close_ev.clone(), "once", "")?.is_none());
+    assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":"\x1b"}), "once", "")?.is_none());
+
+    // 拒绝：过期授权。
+    let mut stale = grant.clone();
+    stale["epoch"] = "old".into();
+    let mut bytes = vec![];
+    assert!(!wire.submit(&json!({"window":"main","binding":grant,"event":close_ev}), &stale, &mut bytes)?);
+    assert!(bytes.is_empty());
+
+    // 拒绝：节点或祖先 busy/readonly/disabled，或阻塞面板覆盖。
+    for prop in ["busy", "readonly", "disabled"] {
+        for id in ["layer/^report/0/actions/close", "layer/^report"] {
+            wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = true.into();
+            assert!(send(&wire, close_ev.clone(), "", "")?.is_none(), "{id}.{prop}");
+            wire.surfaces[0].nodes.get_mut(id).unwrap().data["p"][prop] = false.into();
+        }
+    }
+    wire.feed(
+        &framed("f", json!({"sf":"s","s":3,"ops":[["add","wait","main",null,{"id":"wait","k":"card","p":{"role":"omp.hook.loader"}}]]})),
+        &mut vec![],
+    )?;
+    assert!(send(&wire, close_ev.clone(), "", "")?.is_none());
+    assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":"\x1b"}), "", "")?.is_none());
+    wire.feed(&framed("f", json!({"sf":"s","s":4,"ops":[["del","wait"]]})), &mut vec![])?;
+    assert!(send(&wire, close_ev, "", "")?.is_some());
+
+    // 卸载后恢复编辑发送。
+    wire.feed(&framed("f", json!({"sf":"s","s":5,"ops":[["del","layer/^report"]]})), &mut vec![])?;
+    assert!(send(&wire, json!({"ev":"send","sf":"s","id":"editor","text":"/hotkeys"}), "", "")?.is_some());
+    Ok(())
+}
+
+#[test]
+fn history_search_raw_trigger_and_picker_permissions() -> io::Result<()> {
+    let mut wire = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true,"text":"草稿"}},
+        {"id":"model","k":"row","p":{"role":"omp.composer.model","actions":{"click":"status.model"}}},
+        {"id":"mpicker","k":"picker","p":{"noun":"models","hidden":true,"items":[{"id":"localtest/a"}]}}
+    ]));
+    let grant = binding("");
+    let send = |wire: &Wire, event: Value, approval: &str| -> io::Result<Option<Vec<u8>>> {
+        let grant = binding(approval);
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut bytes = vec![];
+        let ok = wire.submit(&intent, &grant, &mut bytes)?;
+        assert_eq!(ok, !bytes.is_empty(), "{event}");
+        Ok(ok.then_some(bytes))
+    };
+
+    // 打开前仅放行 Ctrl+R。
+    assert_eq!(
+        send(&wire, json!({"ev":"raw","sf":"s","raw":"\x12"}), "")?.unwrap(),
+        framed(&bound_header("raw", &grant).unwrap(), Value::String("\x12".into()))
+    );
+    assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":"\x12"}), "once")?.is_none());
+    for raw in ["\x1b", "\x1b[3~", "\x03", "\x04", "\x1a", "a", "ab"] {
+        assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":raw}), "")?.is_none(), "{raw:?}");
+    }
+
+    // model_picker 可见时不允许 Ctrl+R。
+    wire.surfaces[0].nodes.get_mut("mpicker").unwrap().data["p"]["hidden"] = false.into();
+    assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":"\x12"}), "")?.is_none());
+    wire.surfaces[0].nodes.get_mut("mpicker").unwrap().data["p"]["hidden"] = true.into();
+
+    // 挂载 OMP HistorySearch 对应的 picker[noun="prompts"]。
+    wire.feed(
+        &framed("f", json!({"sf":"s","s":2,"ops":[
+            ["add","hp","s",null,{"id":"hp","k":"picker","p":{
+                "title":"History","noun":"prompts","query":"fix","cursor":3,"selected":"1",
+                "items":[{"id":"1","label":"fix bug"},{"id":"2","label":"blocked","disabled":true}],
+                "actions":[{"id":"insert","label":"Insert"},{"id":"close","label":"Close"}]
+            }}]
+        ]})),
+        &mut vec![],
+    )?;
+
+    for event in [
+        json!({"ev":"select","sf":"s","id":"hp","item":"1"}),
+        json!({"ev":"activate","sf":"s","id":"hp","item":"1"}),
+        json!({"ev":"action","sf":"s","id":"hp","act":"insert"}),
+        json!({"ev":"action","sf":"s","id":"hp","act":"close"}),
+        json!({"ev":"action","sf":"s","id":"hp","act":"clear"}),
+    ] {
+        assert!(send(&wire, event.clone(), "")?.is_some(), "{event}");
+        assert!(send(&wire, event, "once")?.is_none());
+    }
+    for raw in ["\x1b", "\x1b[3~", "\x7f", "\x08", "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b[H", "\x1b[F", "\r", "a", "中"] {
+        assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":raw}), "")?.is_some(), "{raw:?}");
+    }
+    for event in [
+        json!({"ev":"select","sf":"s","id":"hp","item":"2"}),
+        json!({"ev":"activate","sf":"s","id":"hp","item":"2"}),
+        json!({"ev":"activate","sf":"s","id":"hp","item":"999"}),
+        json!({"ev":"action","sf":"s","id":"hp","act":"delete"}),
+        json!({"ev":"send","sf":"s","id":"editor","text":"穿透"}),
+        json!({"ev":"edit","sf":"s","id":"editor","len":2,"from":0,"to":2,"text":"/n","cursor":2}),
+        json!({"ev":"focus","sf":"s","id":"editor"}),
+        json!({"ev":"action","sf":"s","id":"model","act":"status.model"}),
+        json!({"ev":"raw","sf":"s","raw":"\x12"}),
+        json!({"ev":"raw","sf":"s","raw":"\x03"}),
+        json!({"ev":"raw","sf":"s","raw":"\x04"}),
+        json!({"ev":"raw","sf":"s","raw":"\x1a"}),
+        json!({"ev":"raw","sf":"s","raw":"ab"}),
+        json!({"ev":"raw","sf":"s","raw":"\x1b[99~"}),
+        json!({"ev":"raw","sf":"s","raw":"\u{0}"}),
+        json!({"ev":"raw","sf":"s","raw":123}),
+    ] {
+        assert!(send(&wire, event.clone(), "")?.is_none(), "{event}");
+    }
+    wire.surfaces[0].nodes.get_mut("hp").unwrap().data["p"]["busy"] = true.into();
+    assert!(send(&wire, json!({"ev":"action","sf":"s","id":"hp","act":"close"}), "")?.is_none());
+    assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":"\x1b"}), "")?.is_none());
+    Ok(())
+}

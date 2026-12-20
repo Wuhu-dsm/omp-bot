@@ -101,7 +101,7 @@ impl Wire {
                         &json!({
                             "r":"hello","v":1,"term":"omp-bot","features":["settle"],
                             "credits":12,"cols":132,"dark":false,
-                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list","item","picker","rule"]
+                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list","item","picker","rule","section","table","spacer"]
                         }),
                     )?,
                     Some("blobs") => packet(input, "r", &json!({"r":"blobs","have":[]}))?,
@@ -244,6 +244,25 @@ impl Wire {
             packet(input, &header, event)?;
             return Ok(true);
         }
+        if refs.is_empty() && count == 3 && event["ev"] == "raw" {
+            if surface.suspended
+                || captured["approval"] != ""
+                || surface.blocking_panel()
+            {
+                return Ok(false);
+            }
+            let Some(raw) = event["raw"].as_str() else {
+                return Ok(false);
+            };
+            if !surface.raw_permitted(raw) {
+                return Ok(false);
+            }
+            let Some(raw_header) = bound_header("raw", captured) else {
+                return Ok(false);
+            };
+            packet(input, &raw_header, &Value::String(raw.into()))?;
+            return Ok(true);
+        }
         let expected_fields = match event["ev"].as_str() {
             Some("edit") => 8,
             Some("undo") => 3,
@@ -281,7 +300,7 @@ fn supported(text: &str) -> bool {
     let text = text.trim_end_matches(' ');
     plain(text)
         || exit(text)
-        || text == "/new"
+        || matches!(text, "/new" | "/hotkeys")
         || text
             .strip_prefix("/resume ")
             .is_some_and(crate::sessions::valid)
@@ -314,7 +333,7 @@ fn plain(text: &str) -> bool {
     })
 }
 
-const COMMANDS: [&str; 5] = ["/new", "/resume", "/exit", "/quit", "/q"];
+const COMMANDS: [&str; 6] = ["/new", "/resume", "/hotkeys", "/exit", "/quit", "/q"];
 
 /// Rune 只同步命令短前缀的整段替换。原文长度和新光标使用 TSP 规定的 UTF-16 单元。
 fn editor_edit(before: &str, event: &Value) -> bool {
@@ -335,7 +354,117 @@ pub(crate) fn model_picker(n: &Value) -> bool {
     n["k"] == "picker" && n["p"]["noun"] == "models"
 }
 
+pub(crate) fn history_picker(n: &Value) -> bool {
+    n["k"] == "picker" && n["p"]["noun"] == "prompts"
+}
+
+pub(crate) fn hotkeys_sheet(n: &Value) -> bool {
+    n["k"] == "overlay" && n["p"]["role"] == "omp.overlay.hotkeys"
+}
+
+fn history_item_allowed(props: &Value, item: &str) -> bool {
+    props["items"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|v| v["id"] == item && accepts_input(v)))
+}
+
+fn is_history_raw_key(raw: &str) -> bool {
+    if matches!(
+        raw,
+        "\x1b"
+            | "\x1b[3~"
+            | "\x7f"
+            | "\x08"
+            | "\x1b[A"
+            | "\x1b[B"
+            | "\x1b[C"
+            | "\x1b[D"
+            | "\x1b[5~"
+            | "\x1b[6~"
+            | "\x1b[H"
+            | "\x1b[F"
+            | "\r"
+    ) {
+        return true;
+    }
+    let mut chars = raw.chars();
+    let Some(ch) = chars.next() else {
+        return false;
+    };
+    chars.next().is_none() && !ch.is_control() && ch != '\x7f'
+}
+
 impl Surface {
+    pub(crate) fn has_hotkeys_sheet(&self) -> bool {
+        self.nodes
+            .values()
+            .any(|node| hotkeys_sheet(&node.data) && self.visible(node))
+    }
+
+    pub(crate) fn has_history_picker(&self) -> bool {
+        self.nodes
+            .values()
+            .any(|node| history_picker(&node.data) && self.visible(node))
+    }
+
+    /// 严格匹配 OMP `reportSheetView` + `HotkeysSheet` 的关闭按钮层级：
+    /// `overlay[role=omp.overlay.hotkeys] > col > row[role=omp.actions] > button[role=omp.btn, click=close]`。
+    pub(crate) fn hotkeys_close_button(&self, node: &Node) -> bool {
+        if node.data["k"] != "button"
+            || node.data["p"]["role"] != "omp.btn"
+            || node.data["p"]["actions"]["click"] != "close"
+        {
+            return false;
+        }
+        let Some(actions) = self.panel_parent(node) else {
+            return false;
+        };
+        if actions.data["k"] != "row" || actions.data["p"]["role"] != "omp.actions" {
+            return false;
+        }
+        let Some(body) = self.panel_parent(actions) else {
+            return false;
+        };
+        if body.data["k"] != "col" {
+            return false;
+        }
+        let Some(overlay) = self.panel_parent(body) else {
+            return false;
+        };
+        hotkeys_sheet(&overlay.data) && self.visible(overlay)
+    }
+
+    /// `raw` 通道仅放行与当前挂载状态匹配的最小按键集合，防止任意按键穿透归属校验。
+    fn raw_permitted(&self, raw: &str) -> bool {
+        let hotkeys = self
+            .nodes
+            .values()
+            .find(|node| hotkeys_sheet(&node.data) && self.visible(node));
+        let history = self
+            .nodes
+            .values()
+            .find(|node| history_picker(&node.data) && self.visible(node));
+        if let Some(sheet) = hotkeys {
+            return raw == "\x1b" && self.interactive(sheet);
+        }
+        if let Some(picker) = history {
+            return self.interactive(picker) && is_history_raw_key(raw);
+        }
+        if raw == "\x12" {
+            let model_open = self
+                .nodes
+                .values()
+                .any(|node| model_picker(&node.data) && self.visible(node));
+            return !model_open
+                && self.nodes.values().any(|node| {
+                    node.data["k"] == "editor"
+                        && node.data["p"]["sendable"] == true
+                        && self.interactive(node)
+                });
+        }
+        false
+    }
+
     pub(crate) fn panel_event(&self, event: &Value) -> Option<PanelAction> {
         if event["ev"] != "toggle" && event["ev"] != "action" {
             return None;
@@ -380,8 +509,10 @@ impl Surface {
         if self.blocking_panel() {
             return false;
         }
+        let hotkeys_open = self.has_hotkeys_sheet();
+        let history_open = self.has_history_picker();
         match event["ev"].as_str() {
-            Some("send") => {
+            Some("send") if !hotkeys_open && !history_open => {
                 approval.is_empty()
                     && node.data["k"] == "editor"
                     && props["sendable"] == true
@@ -393,15 +524,27 @@ impl Surface {
                         }
                     })
             }
-            Some("edit") if approval.is_empty() => {
+            Some("edit") if approval.is_empty() && !hotkeys_open && !history_open => {
                 node.data["k"] == "editor"
                     && props["sendable"] == true
                     && editor_edit(props["text"].as_str().unwrap_or_default(), event)
             }
-            Some("undo") if approval.is_empty() => {
+            Some("undo") if approval.is_empty() && !hotkeys_open && !history_open => {
                 node.data["k"] == "editor" && props["sendable"] == true
             }
-            Some("select") if approval.is_empty() && node.data["k"] == "list" => {
+            Some("select")
+                if approval.is_empty() && !hotkeys_open && history_picker(&node.data) =>
+            {
+                event["item"]
+                    .as_str()
+                    .is_some_and(|item| history_item_allowed(props, item))
+            }
+            Some("select")
+                if approval.is_empty()
+                    && !hotkeys_open
+                    && !history_open
+                    && node.data["k"] == "list" =>
+            {
                 let Some(item) = event["item"].as_str().and_then(|key| self.nodes.get(key)) else {
                     return false;
                 };
@@ -416,7 +559,19 @@ impl Surface {
                         .iter()
                         .any(|cmd| event["item"].as_str().unwrap().ends_with(cmd))
             }
-            Some("activate") if approval.is_empty() && model_picker(&node.data) => {
+            Some("activate")
+                if approval.is_empty() && !hotkeys_open && history_picker(&node.data) =>
+            {
+                event["item"]
+                    .as_str()
+                    .is_some_and(|item| history_item_allowed(props, item))
+            }
+            Some("activate")
+                if approval.is_empty()
+                    && !hotkeys_open
+                    && !history_open
+                    && model_picker(&node.data) =>
+            {
                 event["item"]
                     .as_str()
                     .is_some_and(|v| v.starts_with("localtest/"))
@@ -427,9 +582,21 @@ impl Surface {
                     })
             }
             Some("action") if event["act"] == "close" => {
-                approval.is_empty() && model_picker(&node.data)
+                approval.is_empty()
+                    && (self.hotkeys_close_button(node)
+                        || (!hotkeys_open && history_picker(&node.data))
+                        || (!hotkeys_open && !history_open && model_picker(&node.data)))
             }
-            Some("action") if props["actions"]["click"] == event["act"] => {
+            Some("action")
+                if matches!(event["act"].as_str(), Some("insert" | "clear")) =>
+            {
+                approval.is_empty() && !hotkeys_open && history_picker(&node.data)
+            }
+            Some("action")
+                if !hotkeys_open
+                    && !history_open
+                    && props["actions"]["click"] == event["act"] =>
+            {
                 match event["act"].as_str() {
                     Some("status.model") => {
                         approval.is_empty() && props["role"] == "omp.composer.model"
