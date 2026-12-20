@@ -39,13 +39,98 @@ fn first_user(row: &Value) -> Option<String> {
     )
 }
 
+/// 把 OMP 的 UTC ISO 时间转成毫秒。无法识别时返回空，交给调用方回退。
+fn iso_ms(text: &str) -> Option<u64> {
+    let (date, rest) = text.split_once('T')?;
+    let mut ymd = date.split('-');
+    let year = ymd.next()?.parse::<i32>().ok()?;
+    let month = ymd.next()?.parse::<u32>().ok()?;
+    let day = ymd.next()?.parse::<u32>().ok()?;
+    if ymd.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let time = rest.strip_suffix('Z')?;
+    let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
+    let mut parts = hms.split(':');
+    let hour = parts.next()?.parse::<u64>().ok()?;
+    let minute = parts.next()?.parse::<u64>().ok()?;
+    let second = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let millis = format!("{frac:0<3}").get(..3)?.parse::<u64>().ok()?;
+    // 按公历把 UTC 日期换成 Unix 日序，避免为列表排序再引入时间库。
+    let year = year - i32::from(month <= 2);
+    let era = year.div_euclid(400);
+    let yoe = (year - era * 400) as u32;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = i64::from(era) * 146097 + i64::from(doe) - 719468;
+    if days < 0 {
+        return None;
+    }
+    (days as u64)
+        .checked_mul(86400000)?
+        .checked_add(hour * 3600000 + minute * 60000 + second * 1000 + millis)
+}
+
+/// 取最后一条非激活记录的时间。切换会话写入的 `session_activation` 不参与排序。
+fn activity(file: &Path, fallback: u64) -> u64 {
+    let Ok(mut reader) = File::open(file) else {
+        return fallback;
+    };
+    let Ok(len) = reader.metadata().map(|m| m.len()) else {
+        return fallback;
+    };
+    let mut window = 64 * 1024;
+    loop {
+        let start = len.saturating_sub(window);
+        if reader.seek(SeekFrom::Start(start)).is_err() {
+            return fallback;
+        }
+        let mut buf = vec![0; (len - start) as usize];
+        if reader.read_exact(&mut buf).is_err() {
+            return fallback;
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let mut lines = text.split('\n');
+        if start > 0 {
+            lines.next();
+        }
+        let rows: Vec<&str> = lines.collect();
+        let mut reached_header = false;
+        for line in rows.iter().rev() {
+            let line = line.trim();
+            if !line.starts_with('{') {
+                continue;
+            }
+            let Ok(row) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            reached_header |= row["type"] == "session";
+            if row["type"] == "custom" && row["customType"] == "session_activation" {
+                continue;
+            }
+            if let Some(stamp) = row["timestamp"].as_str().and_then(iso_ms) {
+                return stamp;
+            }
+            return fallback;
+        }
+        if reached_header || window >= len {
+            return fallback;
+        }
+        window = window.saturating_mul(4);
+    }
+}
+
 fn entry(file: &Path, workspace: &Path) -> Option<Value> {
     let id = file.file_stem()?.to_str()?.rsplit('_').next()?;
     if !valid(id) || file.extension()? != "jsonl" || !fs::symlink_metadata(file).ok()?.is_file() {
         return None;
     }
     let reader = File::open(file).ok()?;
-    let updated = reader
+    let modified = reader
         .metadata()
         .ok()?
         .modified()
@@ -53,6 +138,7 @@ fn entry(file: &Path, workspace: &Path) -> Option<Value> {
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_millis() as u64;
+    let updated = activity(file, modified);
     let mut title = String::new();
     let mut verified = false;
     // 只读头部预览；历史内容由 OMP 自己恢复。
@@ -114,7 +200,7 @@ pub(crate) fn list(home: &Path) -> io::Result<Vec<Value>> {
     Ok(entries(home)?.into_iter().map(|(_, item)| item).collect())
 }
 
-/// 只读上游的用量，按文件修改时间和长度缓存同一天未变的记录。
+/// 只读上游的用量，按会话活动时间和长度缓存同一天未变的记录。
 #[derive(Default)]
 pub(crate) struct Usage {
     day: u64,
