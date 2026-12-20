@@ -85,6 +85,82 @@ fn binding(token: &str) -> Value {
 }
 
 #[test]
+fn m1_protocol_keeps_a_fixed_feature_set_and_rebinds_the_visible_surface() -> io::Result<()> {
+    let mut wire = Wire::default();
+    let mut out = vec![];
+    wire.feed(&framed("q", json!({"q":"hello","v":[1]})), &mut out)?;
+    let reply: Value = serde_json::from_slice(&out[START.len() + 2..out.len() - END.len()])?;
+    assert_eq!(reply["features"], json!(["settle"]));
+    assert_eq!(reply["v"], 1);
+    for id in ["chat", "sheet"] {
+        wire.feed(&framed("o", json!({"id":id})), &mut out)?;
+        wire.feed(&framed("f",json!({"sf":id,"s":1,"ops":[["add","caption",id,null,{"id":"caption","k":"text","p":{"text":id}}]]})), &mut out)?;
+        let shown = wire.view(&binding("")).unwrap();
+        assert_eq!(shown["op"], "bind");
+        assert_eq!(shown["nodes"][0]["p"]["text"], id);
+    }
+    wire.feed(
+        &framed(
+            "f",
+            json!({"sf":"chat","s":2,"ops":[["set","caption",{"text":"后台完成"}]]}),
+        ),
+        &mut out,
+    )?;
+    assert_eq!(wire.surface().unwrap().id, "sheet");
+    wire.feed(&framed("x", json!({"id":"sheet"})), &mut out)?;
+    let restored = wire.view(&binding("")).unwrap();
+    assert_eq!(restored["op"], "bind");
+    assert_eq!(restored["sf"], "chat");
+    assert_eq!(restored["nodes"][0]["p"]["text"], "后台完成");
+    wire.feed(&framed("x", json!({"id":"chat"})), &mut out)?;
+    assert!(wire.surface().is_none() && wire.view(&binding("")).is_none());
+    Ok(())
+}
+
+#[test]
+fn m1_protocol_distinguishes_display_fields_group_buttons_and_doc_editing() {
+    let wire = opened(json!([
+        {"id":"preview","k":"input","p":{"readonly":true,"text":"主题预览"}},
+        {"id":"editor","k":"editor","p":{"text":"","sendable":true}},
+        {"id":"doc","k":"doc","p":{"editable":true}},
+        {"id":"layer/current","k":"col","p":{"role":"omp.approval"},"c":[
+            {"id":"options","k":"buttons","p":{"variant":"joined"},"c":[
+                {"id":"decline","k":"button","p":{"actions":{"click":"deny"}}}
+            ]}
+        ]}
+    ]));
+    let accepts = |event: Value, approval: &str| {
+        let grant = binding(approval);
+        let intent = json!({"window":"main","binding":grant,"event":event});
+        let mut bytes = Vec::new();
+        let accepted = wire.submit(&intent, &grant, &mut bytes).unwrap();
+        assert_eq!(accepted, !bytes.is_empty());
+        accepted
+    };
+    assert!(!accepts(
+        json!({"sf":"s","id":"preview","ev":"send","text":"禁止发送"}),
+        ""
+    ));
+    for id in ["editor", "preview", "doc"] {
+        for on in [true, false] {
+            assert!(!accepts(
+                json!({"sf":"s","id":id,"ev":"editing","on":on}),
+                ""
+            ));
+        }
+    }
+    for (id, ok) in [("decline", true), ("options", false)] {
+        assert_eq!(
+            accepts(
+                json!({"sf":"s","id":id,"ev":"action","act":"deny"}),
+                "current"
+            ),
+            ok
+        );
+    }
+}
+
+#[test]
 fn mounted_panels_route_only_the_original_callbacks() {
     let wire = opened(json!([
         {"id":"advisor","k":"card","p":{"role":"omp.advisor","collapsible":true,"collapsed":true}},
