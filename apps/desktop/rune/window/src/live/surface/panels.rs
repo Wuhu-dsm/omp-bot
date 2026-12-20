@@ -584,12 +584,15 @@ fn single_printable_char(text: &str) -> bool {
 }
 
 pub(crate) fn panel_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.live.client || covered(s) || (s.ui.overview && !crate::controls::stopping(s)) {
+    if !s.live.client || covered(s) {
         return false;
     }
     let panels = &s.live.timeline.panels;
+    let block_overview = s.ui.overview && !crate::controls::stopping(s);
     let escape = ev.mods == Mods::NONE && ev.key == Key::Escape;
-    let target = if let Some(pause) = &panels.pause {
+    let target = if block_overview {
+        None
+    } else if let Some(pause) = &panels.pause {
         let key = ev.mods == Mods::NONE
             && (ev.key == Key::Enter || matches!(&ev.key, Key::Text(t) if t==" "));
         let ctrl_c = ev.mods.ctrl

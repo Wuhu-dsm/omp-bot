@@ -108,7 +108,6 @@ pub(crate) fn can_open_history(s: &State) -> bool {
             .as_str()
             .is_none_or(str::is_empty)
         && !s.show_approval
-        && !s.ui.overview
         && !s.ui.modal()
         && s.ui.search_menu.is_none()
         && s.ui.model_picker.is_none()

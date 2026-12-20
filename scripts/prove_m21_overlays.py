@@ -72,7 +72,7 @@ def verify(package, output):
 
     with fixture() as model:
         model.short_reply = True
-        ui = Desktop(package, output / 'overlays', profile, 'fixture', model.server.server_port)
+        ui = Desktop(package, output / 'overlays', profile, 'fixture', model.server_port)
         try:
             initial = ui.wait(lambda s: s['editable'])
             origin = initial['root']
@@ -131,8 +131,9 @@ def verify(package, output):
                 lambda s: s['historyPicker'] is not None and not s['awaiting'],
                 timeout=10,
             )
+            expected_initial = {'/hotkeys', PROMPT_1, PROMPT_2}
             labels = {item['label'] for item in opened['historyPicker']['items']}
-            assert labels == {PROMPT_1, PROMPT_2}, opened['historyPicker']
+            assert labels == expected_initial, opened['historyPicker']
 
             for i, ch in enumerate(QUERY, start=1):
                 history_step(ui, QUERY[:i], kind='key', key=ch)
@@ -165,7 +166,7 @@ def verify(package, output):
                     s['historyPicker'] is not None
                     and not s['awaiting']
                     and s['historyPicker']['query'] == ''
-                    and len(s['historyPicker']['items']) == 2
+                    and len(s['historyPicker']['items']) == len(expected_initial)
                 ),
                 timeout=10,
             )
@@ -173,7 +174,7 @@ def verify(package, output):
             sel_id = restored['historyPicker']['selected']
             deleted_label = next(item['label'] for item in items if item['id'] == sel_id)
             remaining_labels = [item['label'] for item in items if item['id'] != sel_id]
-            assert len(remaining_labels) == 1, items
+            assert len(remaining_labels) == len(expected_initial) - 1, items
             remaining_label = remaining_labels[0]
 
             ui.action('key', key='Delete')
@@ -181,12 +182,12 @@ def verify(package, output):
                 lambda s: (
                     s['historyPicker'] is not None
                     and not s['awaiting']
-                    and len(s['historyPicker']['items']) == 1
+                    and len(s['historyPicker']['items']) == len(remaining_labels)
                 ),
                 timeout=10,
             )
             after_labels = [item['label'] for item in after_del['historyPicker']['items']]
-            assert after_labels == [remaining_label] and deleted_label not in after_labels, after_labels
+            assert after_labels == remaining_labels and deleted_label not in after_labels, after_labels
             assert len(model.calls) == 2
             log['delete'] = dict(deleted=deleted_label, remaining=after_labels)
             print('步骤 D：查询末尾 Delete 删除真实历史记录通过', flush=True)
@@ -213,7 +214,7 @@ def verify(package, output):
             ui.action('key', key='r', ctrl=True)
             reopened = ui.wait(lambda s: s['historyPicker'] is not None and not s['awaiting'], timeout=10)
             reopened_labels = [item['label'] for item in reopened['historyPicker']['items']]
-            assert reopened_labels == [remaining_label], reopened_labels
+            assert reopened_labels == remaining_labels, reopened_labels
             ui.action('enter')
             inserted = ui.wait(
                 lambda s: (

@@ -808,7 +808,7 @@ fn ctrl_r_emits_raw_history_open_only_when_allowed() {
         mods: Mods::CTRL,
     };
 
-    // read_only / awaiting / overview / search_menu / model_picker / menu_open 均拒绝。
+    // read_only / awaiting / search_menu / model_picker / menu_open 均拒绝；默认打开的概览卡片不阻塞 Ctrl+R。
     rt.update(|s, tx| {
         s.read_only = true;
         assert!(!crate::shell::key(s, &ctrl_r, tx));
@@ -821,8 +821,8 @@ fn ctrl_r_emits_raw_history_open_only_when_allowed() {
         s.live.awaiting = false;
 
         s.ui.overview = true;
-        assert!(!crate::shell::key(s, &ctrl_r, tx));
-        assert!(s.intent.is_none());
+        assert!(crate::shell::key(s, &ctrl_r, tx));
+        assert_eq!(s.intent.take(), Some(Intent::Raw("\x12".into())));
         s.ui.overview = false;
 
         s.ui.search_menu = Some(true);
