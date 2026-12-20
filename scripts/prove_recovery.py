@@ -65,6 +65,16 @@ def recover(opened, output, profile, server):
         state = ui.wait(lambda s: s['editable'] and s['focus'] == 'editor')
         root = state['root']
         assert root and not server.calls
+        preserved = '保留未发送草稿'
+        ui.action('text', text=preserved)
+        before = ui.wait(lambda s: not s['editing'] and s['draft'] == preserved)
+        ui.action('lose-view')
+        restored = ui.wait(lambda s: s['editable'] and s['frame'] and s['frame'] > before['frame'], timeout=20)
+        assert restored['draft'] == preserved and restored['root'] == root and not server.calls
+        print('挂载树丢失后原生重建，草稿保留，0 请求', before['frame'], restored['frame'], flush=True)
+        ui.action('click', key='editor')
+        ui.action('key', key='a', ctrl=True)
+        ui.action('key', key='Backspace')
         ui.ask('测试模型连接中断')
         state = ui.wait(lambda s: (s['requestFailed'] or 'error-banner' in s['controls'])
                         and not s['stop'] and not s['awaiting'], timeout=25)

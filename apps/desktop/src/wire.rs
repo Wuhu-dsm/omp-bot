@@ -11,6 +11,9 @@ use std::io::{self, Write};
 const START: &[u8] = b"\x1b_tsp;";
 const END: &[u8] = b"\x1b\\";
 
+#[path = "window_events.rs"]
+mod window_events;
+
 #[derive(Default)]
 pub(crate) struct Wire {
     pending: Vec<u8>,
@@ -19,6 +22,7 @@ pub(crate) struct Wire {
     setup: Option<String>,
     published: Option<u64>,
     changes: Vec<Value>,
+    lost: Vec<String>,
 }
 
 pub(crate) fn packet(input: &mut impl Write, header: &str, payload: &Value) -> io::Result<()> {
@@ -105,6 +109,7 @@ impl Wire {
                 },
                 "o" | "x" => {
                     let id = string(&data["id"])?;
+                    self.lost.retain(|v| v != id);
                     self.published = None;
                     self.changes.clear();
                     if let Some(current) = self.surfaces.last_mut() {
@@ -124,6 +129,10 @@ impl Wire {
                 }
                 "f" => {
                     let sf = string(&data["sf"])?;
+                    // 请求新表面时旧增量可能已在管道内。不接收也不确认。
+                    if self.lost.iter().any(|id| id == sf) {
+                        continue;
+                    }
                     let s = data["s"].as_u64().ok_or_else(malformed)?;
                     let active = self.surfaces.last().is_some_and(|v| v.id == sf);
                     let surface = self
@@ -162,6 +171,9 @@ impl Wire {
     }
 
     pub(crate) fn surface(&self) -> Option<&Surface> {
+        if !self.lost.is_empty() {
+            return None;
+        }
         self.surfaces.last().filter(|s| s.last.is_some())
     }
 
@@ -172,6 +184,7 @@ impl Wire {
 
     /// 一次读取可能合并多个连续帧。Rune 校验接收端上一帧的序号。
     pub(crate) fn view(&mut self, binding: &Value) -> Option<Value> {
+        self.surface()?;
         let surface = self.surfaces.last_mut()?;
         let seq = surface.last?;
         let mut result = json!({"window":"main","binding":binding,"sf":surface.id,
@@ -213,25 +226,29 @@ impl Wire {
     ) -> io::Result<bool> {
         let captured = &intent["binding"];
         let event = &intent["event"];
-        let Some(surface) = self.surfaces.last() else {
+        let Some(surface) = self.surface() else {
             return Ok(false);
         };
-        if surface.suspended
-            || captured != binding
+        if captured != binding
             || captured["window"] != "main"
             || intent["window"] != "main"
             || event["sf"] != surface.id
-            || event
-                .as_object()
-                .is_none_or(|fields| fields.len() != if event["ev"] == "edit" { 8 } else { 4 })
-            || !event["target"].is_null()
         {
             return Ok(false);
         }
         let Some(header) = bound_header("e", captured) else {
             return Ok(false);
         };
-        if !surface.permitted(event, string(&captured["approval"])?, !refs.is_empty()) {
+        let count = event.as_object().map_or(0, |fields| fields.len());
+        if refs.is_empty() && count == 3 && surface.window_event(event, captured) {
+            packet(input, &header, event)?;
+            return Ok(true);
+        }
+        if surface.suspended
+            || count != if event["ev"] == "edit" { 8 } else { 4 }
+            || !event["target"].is_null()
+            || !surface.permitted(event, string(&captured["approval"])?, !refs.is_empty())
+        {
             return Ok(false);
         }
         if refs.is_empty() {

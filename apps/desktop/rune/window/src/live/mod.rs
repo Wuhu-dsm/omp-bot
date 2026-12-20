@@ -10,6 +10,7 @@ mod meter;
 #[cfg(all(test, feature = "snapshot"))]
 mod parity;
 pub(crate) mod surface;
+pub(crate) mod viewport;
 use crate::{Intent, State, view};
 use rune::{App, AppHandle, AppSpec, TextEdit, Tx, WindowSpec};
 use serde_json::{Value, json};
@@ -42,6 +43,7 @@ pub(super) struct Session {
     timeline: surface::Timeline,
     tree: crate::mounted::Surface,
     history: history::History,
+    viewport: viewport::Viewport,
     pub(super) resources: crate::resource::Resources,
     parked: HashMap<String, surface::Timeline>,
 }
@@ -78,6 +80,7 @@ pub(crate) fn emit(event: Value) {
 }
 
 fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
+    viewport::poll(s, tx.window_visible());
     let copied = s.ui.copying.is_some_and(|(_, due)| tx.clock() >= due);
     if copied {
         s.ui.copying = None;
@@ -228,6 +231,9 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             }
         }
         "bind" | "patch" => {
+            if message["op"] == "bind" || message["binding"] != s.live.binding {
+                s.live.viewport = Default::default();
+            }
             let restore_focus = s.read_only || s.show_approval || surface::editor_blocked(s);
             let approving = s.show_approval;
             let reset_attachments = message["files_reset"] == true && !s.ui.attachments.is_empty();
@@ -236,7 +242,9 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                 s.read_only = true;
                 s.intent = None;
                 s.live.awaiting = false;
-                s.live.notice = "会话更新中断，请重开并核对历史。".into();
+                s.live.edit_waiting = false;
+                s.live.completing = None;
+                viewport::lost(s, &message);
                 crate::dock::dismiss(s, tx);
                 return;
             };

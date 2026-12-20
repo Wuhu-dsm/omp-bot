@@ -51,6 +51,13 @@ fn input(rt: &mut Runtime<State>, event: &Value) {
                 rt.pointer_up(x, y);
             }
         }
+        "lose-view" => rt.update(|s, tx| {
+            // 仅测试包中模拟丢失本地挂载树后到达的空增量。由产品通道请求原生重建。
+            let seq = s.live.tree.last.take().unwrap();
+            let delta = json!({"op":"patch","sf":s.live.surface,"from":seq,"s":seq,
+                "binding":s.live.binding,"ops":[]});
+            super::update(s, tx, delta);
+        }),
         "shot" | "inspect" | "quit" => (),
         _ => panic!("未知测试事件"),
     }
@@ -132,6 +139,7 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "stop":controls::stopping(s), "approval":s.show_approval, "draft":s.draft.text,
             "answers":texts.len(), "users":users, "texts":texts, "notice":s.live.note().unwrap_or_default(),
             "requestFailed":s.live.timeline.has_request_error(),
+            "frame":s.live.tree.last,
             "attached":s.live.attached(), "root":s.live.binding["root"],
             "readonly":s.read_only, "awaiting":s.live.awaiting,
             "setup":s.live.setup.as_ref().map(|v| v.status()),

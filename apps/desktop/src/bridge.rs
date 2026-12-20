@@ -100,6 +100,7 @@ pub(crate) struct Bridge<'a> {
     approval: bool,
     mounted: Option<(String, Instant)>,
     sent: Option<Receipt>,
+    restore_started: Option<Instant>,
     exiting: bool,
     pub(crate) checkpoint: Option<sessions::Checkpoint>,
     pub(crate) recovered: Option<Value>,
@@ -189,6 +190,7 @@ impl<'a> Bridge<'a> {
             approval,
             mounted: None,
             sent: None,
+            restore_started: None,
             exiting: false,
             checkpoint: None,
             recovered: None,
@@ -234,13 +236,40 @@ impl<'a> Bridge<'a> {
         input: &mut impl Write,
         ui: &mut impl Write,
     ) -> io::Result<()> {
-        if self.wire.feed(bytes, input)? && self.connected() && !self.exiting {
-            self.refresh(ui)?;
+        match self.wire.feed(bytes, input) {
+            Ok(true) if self.connected() && !self.exiting => self.refresh(ui)?,
+            Ok(_) => {}
+            Err(e)
+                if self.connected()
+                    && !self.exiting
+                    && matches!(
+                        e.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                    ) =>
+            {
+                let (grant, _) = self.inspect()?;
+                if grant["root"].as_str() != self.root() {
+                    return Err(e);
+                }
+                self.wire.discard_broken_frames(&grant, input)?;
+                self.restore_started.get_or_insert_with(Instant::now);
+                deliver(
+                    ui,
+                    &json!({"op":"notice","text":"正在恢复会话画面…","readonly":true}),
+                )?;
+            }
+            Err(e) => return Err(e),
         }
         Ok(())
     }
 
     pub(crate) fn poll(&mut self, ui: &mut impl Write) -> io::Result<()> {
+        if self
+            .restore_started
+            .is_some_and(|started| started.elapsed() > Duration::from_secs(15))
+        {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         if self.sent.is_some() || self.report_due.is_some_and(|due| Instant::now() >= due) {
             self.refresh(ui)?;
         }
@@ -362,6 +391,7 @@ impl<'a> Bridge<'a> {
         }
 
         let mut view = self.wire.view(&grant).ok_or_else(malformed)?;
+        self.restore_started = None;
         if changed_model || view["op"] == "bind" {
             let surface = self.wire.surface().unwrap();
             if let Some(name) = surface
@@ -452,6 +482,18 @@ impl<'a> Bridge<'a> {
             return Ok(());
         }
         let (grant, rejected) = self.inspect()?;
+        if let Some("resize" | "visible" | "focus" | "gone") = intent["event"]["ev"].as_str() {
+            if grant["root"].as_str() == self.root() && intent["files"].is_null() {
+                if intent["event"]["ev"] == "gone" {
+                    if self.wire.viewport_lost(intent, &grant, input)? {
+                        self.restore_started.get_or_insert_with(Instant::now);
+                    }
+                } else {
+                    self.wire.submit(intent, &grant, input)?;
+                }
+            }
+            return Ok(());
+        }
         let Some(surface) = self.wire.surface() else {
             return Ok(());
         };

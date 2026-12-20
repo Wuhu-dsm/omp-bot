@@ -174,6 +174,46 @@ fn mounted_permissions_cover_target_ancestors_and_individual_options() {
 }
 
 #[test]
+fn window_events_are_scoped_to_the_displayed_editor() -> io::Result<()> {
+    let wire = opened(json!([
+        {"id":"editor","k":"editor","p":{"sendable":true}},
+        {"id":"blocked","k":"editor","p":{"sendable":true,"disabled":true}},
+    ]));
+    let grant = binding("");
+    let mut bytes = vec![];
+    for (ev, valid) in [
+        (json!({"ev":"focus","sf":"s","id":"editor"}), true),
+        (json!({"ev":"resize","sf":"s","cols":99}), true),
+        (json!({"ev":"visible","sf":"s","visible":false}), true),
+        (json!({"ev":"focus","sf":"s","id":"blocked"}), false),
+        (
+            json!({"ev":"focus","sf":"s","id":"editor","act":"approve"}),
+            false,
+        ),
+        (json!({"ev":"focus","sf":"s","id":"other"}), false),
+        (json!({"ev":"resize","sf":"s","cols":0}), false),
+        (json!({"ev":"resize","sf":"s","cols":65536}), false),
+        (json!({"ev":"visible","sf":"s","visible":1}), false),
+        (json!({"ev":"visible","sf":"other","visible":true}), false),
+        (json!({"ev":"features","sf":"s","features":["hold"]}), false),
+        (json!({"ev":"error","sf":"s","msg":"anything"}), false),
+        (json!({"ev":"gone","sf":"s","ids":["s"]}), false),
+    ] {
+        bytes.clear();
+        let req = json!({"window":"main","event":ev,"binding":grant});
+        assert!(!wire.submit(&req, &binding("stale"), &mut bytes)?);
+        assert!(bytes.is_empty());
+        assert_eq!(wire.submit(&req, &grant, &mut bytes)?, valid, "{ev}");
+        if valid {
+            assert_eq!(bytes, framed(&bound_header("e", &grant).unwrap(), ev));
+        } else {
+            assert!(bytes.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn m1_protocol_keeps_a_fixed_feature_set_and_rebinds_the_visible_surface() -> io::Result<()> {
     let mut wire = Wire::default();
     let mut out = vec![];

@@ -127,6 +127,13 @@ fn editor(s: &State, p: &Palette) -> El {
         .on_input_change(completion::reset)
         .on_input_selection(completion::reset)
         .on_key_preview(editor_key)
+        .on_input_press(|_s: &mut State, _, _| {
+            #[cfg(feature = "native")]
+            if !_s.controls.editor_focus {
+                crate::live::viewport::focus(_s);
+            }
+            false
+        })
         .on_focus_change(|s: &mut State, focus, tx: &mut Tx| {
             s.controls.editor_focus = focus;
             tx.motion_curve(tween(s, 0.16));

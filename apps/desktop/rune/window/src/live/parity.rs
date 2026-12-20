@@ -596,3 +596,60 @@ fn client_agent_summary_is_readonly_and_bound_to_the_listed_root() {
     rt.update(|s, tx| update(s, tx, frame(false)));
     assert!(rt.state.live.agents.is_empty());
 }
+
+#[test]
+fn viewport_tracks_click_resize_visibility_and_recovers_once() {
+    let mut rt = mounted();
+    let take = || viewport::EVENTS.with(|x| std::mem::take(&mut *x.borrow_mut()));
+    take();
+    viewport::poll(&mut rt.state, true);
+    let initial = take();
+    assert_eq!(initial.len(), 2);
+    let cols = initial[0]["event"]["cols"].as_u64().unwrap();
+    assert!(cols > 0);
+    assert_eq!(initial[1]["event"]["visible"], true);
+    viewport::poll(&mut rt.state, true);
+    assert!(take().is_empty());
+    rt.state.ui.width = 420.;
+    viewport::poll(&mut rt.state, false);
+    viewport::poll(&mut rt.state, false);
+    viewport::poll(&mut rt.state, true);
+    let resized = take();
+    assert_eq!(resized.len(), 3);
+    assert!(resized[0]["event"]["cols"].as_u64().unwrap() < cols);
+    assert_eq!(resized[1]["event"]["visible"], false);
+    assert_eq!(resized[2]["event"]["visible"], true);
+    apply_batch(&mut rt, json!([["focus", null]]));
+    assert!(!rt.state.controls.editor_focus);
+    let (x, y) = rt.find("editor").unwrap();
+    for _ in 0..2 {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+    }
+    assert!(rt.state.controls.editor_focus);
+    let events = take();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        events[0]["event"],
+        json!({"ev":"focus","sf":"surface","id":"editor"})
+    );
+    rt.state.draft.replace_text("保留未发送草稿");
+    let gap = json!({"op":"patch","sf":"surface","binding":rt.state.live.binding,"from":5,"s":6,"ops":[]});
+    rt.update(|s, tx| update(s, tx, gap));
+    assert!(rt.state.read_only && rt.state.intent.is_none());
+    let missing = take();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0]["seq"], 6);
+    assert_eq!(
+        missing[0]["event"],
+        json!({"ev":"gone","sf":"surface","ids":["surface"]})
+    );
+    let mut full = frame(true);
+    full["s"] = 7.into();
+    rt.update(|s, tx| update(s, tx, full));
+    assert!(!rt.state.read_only);
+    assert_eq!(rt.state.draft.text, "保留未发送草稿");
+    assert!(rt.state.live.notice.is_empty() && rt.state.intent.is_none() && take().is_empty());
+}
