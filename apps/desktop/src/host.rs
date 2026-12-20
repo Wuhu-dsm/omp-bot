@@ -3,7 +3,7 @@ use crate::{catalog::Catalog, rpc};
 use serde_json::json;
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Component, Path, Prefix};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -154,10 +154,6 @@ pub(crate) fn wizard(bundle: &Path, home: &Path, token: &str) -> io::Result<Host
     let mut cmd = command(bundle)?;
     cmd.arg("--no-tools").env("WIN_PROOF_WIZARD", token);
     let writer = lock(home)?;
-    // 已显式声明的空清单不会触发 OMP 的本机自动探测，也不隐藏登录选择器中的供应商。
-    let empty = json!({"headers": {}, "models": []});
-    let config = json!({"providers": {"ollama": empty, "llama.cpp": empty, "lm-studio": empty}});
-    File::create_new(home.join("agent/models.yml"))?.write_all(config.to_string().as_bytes())?;
     launch(cmd, home, writer)
 }
 

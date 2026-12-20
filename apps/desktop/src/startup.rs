@@ -159,6 +159,7 @@ struct Page {
     name: &'static str,
     node: String,
     names: Vec<String>,
+    progress: Option<(usize, usize)>,
 }
 
 impl Page {
@@ -174,6 +175,10 @@ impl Page {
         let mut message = json!({"op":"setup","page":self.name,"rev":*rev,"names":self.names});
         if self.name == "ready" {
             message["canLogin"] = (!self.node.is_empty()).into();
+        }
+        if let Some((step, steps)) = self.progress {
+            message["step"] = step.into();
+            message["steps"] = steps.into();
         }
         deliver(ui, &message)
     }
@@ -222,10 +227,34 @@ fn mounted(wire: &Wire, connected: bool) -> Option<Page> {
         })
         .map(str::to_owned)
         .collect();
+    // StepMark 只在第二步起绘制前导线。实际步数取决于原生场景筛选。
+    let progress = || {
+        let strip = rows().find(|n| n["p"]["role"] == "omp.setup.steps")?;
+        let mut step = 1;
+        let mut steps = 1;
+        for line in rows().filter(|n| {
+            n["parent"] == strip["id"]
+                && n["k"] == "rule"
+                && n["p"]["role"] == "omp.setup.step.line"
+        }) {
+            match line["p"]["tone"].as_str()? {
+                "success" => step += 1,
+                "muted" => (),
+                _ => return None,
+            }
+            steps += 1;
+        }
+        (steps > 1).then_some((step, steps))
+    };
     Some(Page {
         name,
         node: node["id"].as_str()?.into(),
         names,
+        progress: if matches!(name, "providers" | "model" | "updates") {
+            progress()
+        } else {
+            None
+        },
     })
 }
 

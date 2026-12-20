@@ -101,7 +101,7 @@ impl Wire {
                         &json!({
                             "r":"hello","v":1,"term":"omp-bot","features":["settle"],
                             "credits":12,"cols":132,"dark":false,
-                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list","item","picker"]
+                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list","item","picker","rule"]
                         }),
                     )?,
                     Some("blobs") => packet(input, "r", &json!({"r":"blobs","have":[]}))?,

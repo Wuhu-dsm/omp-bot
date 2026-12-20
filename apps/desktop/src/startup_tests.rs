@@ -101,6 +101,46 @@ fn only_mounted_provider_labels_cross_the_window_boundary() -> io::Result<()> {
 }
 
 #[test]
+fn progress_tracks_only_current_wizard_rules() -> io::Result<()> {
+    let mut wire = picker("omp.app.setup", "skip")?;
+    assert!(mounted(&wire, false).unwrap().progress.is_none());
+    let feed = |wire: &mut Wire, s: u64, ops: Value| -> io::Result<Page> {
+        let mut buf = Vec::new();
+        packet(&mut buf, "f", &json!({"sf":"sf","s":s,"ops":ops}))?;
+        wire.feed(&buf, &mut Vec::new())?;
+        mounted(wire, false).ok_or_else(malformed)
+    };
+    let line = |id: &str, tone: &str| {
+        json!({"k":"rule","id":id,
+        "p":{"role":"omp.setup.step.line","tone":tone}})
+    };
+    let steps = json!({"k":"row","id":"steps","p":{"role":"omp.setup.steps"},
+        "c":[line("first","muted"), line("second","muted")]});
+    let first = feed(
+        &mut wire,
+        2,
+        json!([
+            ["add", "other", "sf", null, line("other", "success")],
+            ["add", "steps", "sf", null, steps]
+        ]),
+    )?;
+    assert_eq!(first.progress, Some((1, 3)));
+    let second = feed(&mut wire, 3, json!([["set","first",{"tone":"success"}]]))?;
+    let mut ui = Vec::new();
+    second.show(&mut ui, &mut 2)?;
+    let msg: Value = serde_json::from_slice(&ui)?;
+    assert_eq!(msg["step"], 2);
+    assert_eq!(msg["steps"], 3);
+    assert!(action(&intent(2, "skip"), 3, &second).is_none());
+    assert!(
+        feed(&mut wire, 4, json!([["del", "steps"]]))?
+            .progress
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
 fn temporary_profile_has_no_model_or_key_and_is_removed_on_drop() -> io::Result<()> {
     let scratch = Scratch::create()?;
     let home = scratch.0.clone();
