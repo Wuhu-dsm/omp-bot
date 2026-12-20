@@ -52,6 +52,8 @@ fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<Child> {
         .arg("--native")
         .current_dir(dir)
         .env_clear()
+        // 清除系统环境后，DX12 驱动在缺少 ProgramData 时会尝试在安装目录写日志。
+        .env("ProgramData", env::temp_dir())
         .env("OMP_CLIENT", "1");
     // 窗口无需模型环境或用户的提供商配置。仅离屏构建读取 OMP_HEADLESS。
     for key in [

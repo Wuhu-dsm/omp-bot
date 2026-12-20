@@ -27,6 +27,8 @@ class Desktop:
         self.n = 0
         env = dict(os.environ, OMP_HEADLESS=str(folder), OMP_BOT_API_KEY=key, OMP_BOT_HOME=str(profile),
                    OMP_BOT_PORT=str(port), OMP_BOT_MODEL='cn:deepseek-v4-flash' if port == 7863 else 'fake-model')
+        env.update(USERPROFILE=str(folder), LOCALAPPDATA=str(folder / 'local'),
+                   APPDATA=str(folder / 'roaming'), TEMP=str(folder), TMP=str(folder))
         for name in ('OMP_BOT_MODELS', 'OMP_BOT_APPROVAL'):
             env.pop(name, None)
         if models is not None:
