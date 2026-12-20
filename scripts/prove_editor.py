@@ -24,18 +24,19 @@ DRAFT = '首行\n甲\U0001f431乙丙'
 SHORT = '首行\n甲丙'
 FINAL = '首行\n甲'
 # 期望位置按 Unicode 码点记。UTF-16 和 UTF-8 在两端分别换算，保留反向选择的顺序。
+# 键位遵循 OMP 2447d2b 默认绑定：Ctrl+- / Ctrl+_ 撤销，Ctrl+^ / Ctrl+Shift+6 重做。
 STEPS = (
     Step('paste', f'\x1b[200~{DRAFT}\x1b[201~', dict(kind='text', text=DRAFT), DRAFT, 7, 7),
     Step('left', '\x1b[D', dict(kind='key', key='ArrowLeft'), DRAFT, 6, 6),
     Step('select-one', '\x1b[1;2D', dict(kind='key', key='ArrowLeft', shift=True), DRAFT, 6, 5),
     Step('select-two', '\x1b[1;2D', dict(kind='key', key='ArrowLeft', shift=True), DRAFT, 6, 4),
     Step('delete', '\x1b[3~', dict(kind='key', key='Delete'), SHORT, 4, 4),
-    Step('undo', None, dict(kind='key', key='z', ctrl=True), DRAFT, 6, 4),
-    Step('redo', '\x1e', dict(kind='key', key='y', ctrl=True), SHORT, 4, 4),
+    Step('undo', None, dict(kind='key', key='-', ctrl=True), DRAFT, 6, 4),
+    Step('redo', '\x1e', dict(kind='key', key='^', ctrl=True), SHORT, 4, 4),
     Step('right', '\x1b[C', dict(kind='key', key='ArrowRight'), SHORT, 5, 5),
     Step('backspace', '\x7f', dict(kind='key', key='Backspace'), FINAL, 4, 4),
-    Step('undo-key', '\x1f', dict(kind='key', key='z', ctrl=True), SHORT, 5, 5),
-    Step('redo-key', '\x1e', dict(kind='key', key='z', ctrl=True, shift=True), FINAL, 4, 4),
+    Step('undo-key', '\x1f', dict(kind='key', key='_', ctrl=True), SHORT, 5, 5),
+    Step('redo-key', '\x1b[54;6u', dict(kind='key', key='6', ctrl=True, shift=True), FINAL, 4, 4),
 )
 
 EXT_DRAFT = '首行 ab\n甲乙\U0001f431丙丁\n尾行'
@@ -45,7 +46,7 @@ EXT_K2 = '首行 ab\n甲乙\U0001f431尾行'
 EXT_K3 = '首行 ab\n甲乙\U0001f431'
 EXT_K4 = '首行 ab\n'
 EXT_FINAL = '首行 ab'
-# 仅覆盖与 dev 无冲突的 M2.1 键位；终端转义序列按 OMP packages/tui/src/driver/input/keys.ts 核对。
+# M2.1 扩展编辑器动作对照；终端转义序列按 OMP packages/tui/src/driver/input/keys.ts 核对。
 # PageUp/PageDown 从行首列 0 出发，避免 monospace 与比例字体的列宽差异。
 EXTENDED_STEPS = (
     Step('ext-paste', f'\x1b[200~{EXT_DRAFT}\x1b[201~', dict(kind='text', text=EXT_DRAFT), EXT_DRAFT, 14, 14),
@@ -86,6 +87,35 @@ EXTENDED_STEPS = (
     Step('ext-redo-caret', '\x1e', dict(kind='key', key='^', ctrl=True), EXT_K4, 6, 6),
     Step('ext-redo-ctrl-shift-6', '\x1b[54;6u', dict(kind='key', key='6', ctrl=True, shift=True), EXT_FINAL, 5, 5),
     Step('ext-spelling-noop', '\x1b[46;5u', dict(kind='key', key='.', ctrl=True), EXT_FINAL, 5, 5),
+)
+
+CNF_DRAFT = '甲乙丙\n丁戊\U0001f431己'
+CNF_K1 = '甲乙\n丁戊\U0001f431己'
+CNF_K2 = '甲乙丁戊\U0001f431己'
+CNF_W = '甲乙丁戊\U0001f431'
+CNF_POP = '甲乙丁戊\U0001f431丙\n'
+CNF_FINAL = '甲乙\U0001f431'
+# 覆盖 2026-12-20 用户裁决遵循 OMP 2447d2b 默认绑定的 6 项原冲突键位：
+# Ctrl+A 行首 / Super+A 全选、Ctrl+B 左移、Ctrl+K 删至行尾与换行、Ctrl+Y 粘回 + Alt+Y 轮换、
+# Ctrl+Z Windows 平台挂起无操作、Ctrl+C 单按清空草稿 + Up 召回。
+# Ctrl+C 仅按一次以避免触发 500ms 双按退出；Super+A 在非末尾触发并用粘贴覆盖验证全选生效。
+CONFLICT_STEPS = (
+    Step('cnf-paste', f'\x1b[200~{CNF_DRAFT}\x1b[201~', dict(kind='text', text=CNF_DRAFT), CNF_DRAFT, 8, 8),
+    Step('cnf-ctrl-a', '\x01', dict(kind='key', key='a', ctrl=True), CNF_DRAFT, 4, 4),
+    Step('cnf-ctrl-b-nl', '\x02', dict(kind='key', key='b', ctrl=True), CNF_DRAFT, 3, 3),
+    Step('cnf-ctrl-b-cjk', '\x02', dict(kind='key', key='b', ctrl=True), CNF_DRAFT, 2, 2),
+    Step('cnf-ctrl-k-eol', '\x0b', dict(kind='key', key='k', ctrl=True), CNF_K1, 2, 2),
+    Step('cnf-ctrl-k-nl', '\x0b', dict(kind='key', key='k', ctrl=True), CNF_K2, 2, 2),
+    Step('cnf-ctrl-e', '\x05', dict(kind='key', key='e', ctrl=True), CNF_K2, 6, 6),
+    Step('cnf-ctrl-w', '\x17', dict(kind='key', key='w', ctrl=True), CNF_W, 5, 5),
+    Step('cnf-ctrl-y', '\x19', dict(kind='key', key='y', ctrl=True), CNF_K2, 6, 6),
+    Step('cnf-alt-y', '\x1by', dict(kind='key', key='y', alt=True), CNF_POP, 7, 7),
+    Step('cnf-ctrl-z', '\x1a', dict(kind='key', key='z', ctrl=True), CNF_POP, 7, 7),
+    Step('cnf-ctrl-b-before-all', '\x02', dict(kind='key', key='b', ctrl=True), CNF_POP, 6, 6),
+    Step('cnf-super-a', '\x1b[97;9u', dict(kind='key', key='a', logo=True), CNF_POP, 0, 7),
+    Step('cnf-replace-sel', f'\x1b[200~{CNF_FINAL}\x1b[201~', dict(kind='text', text=CNF_FINAL), CNF_FINAL, 3, 3),
+    Step('cnf-ctrl-c', '\x03', dict(kind='key', key='c', ctrl=True), '', 0, 0),
+    Step('cnf-up-recall', '\x1b[A', dict(kind='key', key='ArrowUp'), CNF_FINAL, 3, 3),
 )
 
 
@@ -160,7 +190,9 @@ def native(exe, output, lab, steps=STEPS, final=FINAL):
     return dict(steps=trace, **submitted(lab, lab.root, host.grant['root'], final))
 
 
-def verify(package, output, extended=False):
+def verify(package, output, extended=False, conflicts=False):
+    if extended and conflicts:
+        raise ValueError('--extended 与 --conflicts 不能同时指定')
     configure()
     manifest = read(package / 'desktop.json')
     if manifest['headless'] is not True or manifest['omp_fork'] != revision():
@@ -175,14 +207,19 @@ def verify(package, output, extended=False):
     from harness import Lab
     from workflow_live import save
 
-    if extended:
+    if conflicts:
+        steps, final, shots = CONFLICT_STEPS, CNF_FINAL, (
+            'cnf-alt-y', 'cnf-super-a', 'cnf-up-recall',
+        )
+        mode, label = 'conflicts', 'M2.1 conflicts'
+    elif extended:
         steps, final, shots = EXTENDED_STEPS, EXT_FINAL, (
             'ext-page-up-select', 'ext-undo-underscore', 'ext-redo-ctrl-shift-6',
         )
-        mode = 'extended'
+        mode, label = 'extended', 'M2.1 extended'
     else:
         steps, final, shots = STEPS, FINAL, ('select-two', 'undo', 'redo')
-        mode = 'default'
+        mode, label = 'default', 'M2.1'
     output.mkdir(parents=True)
     subprocess.run(['cargo', 'build', '--locked', '--offline', '--release'], cwd=RUNE.parent, check=True)
     exe = Path(os.environ['CARGO_TARGET_DIR']) / 'release/host.exe'
@@ -191,7 +228,6 @@ def verify(package, output, extended=False):
     with Lab() as lab:
         omp = native(exe, output, lab, steps=steps, final=final)
     save(output / 'result.json', dict(mode=mode, package=manifest, host=digest(exe), omp=omp, rune=rune))
-    label = 'M2.1 extended' if extended else 'M2.1'
     print(f'{label} 两端各 {len(steps)} 步编辑未发送，最终请求和用户历史各一次。证据目录 {output}')
 
 
@@ -199,6 +235,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--extended', action='store_true', help='运行与 dev 无冲突的 M2.1 扩展键位逐键对照')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--extended', action='store_true', help='运行 M2.1 扩展键位逐键对照')
+    group.add_argument('--conflicts', action='store_true', help='运行遵循 OMP 2447d2b 默认键位的 6 项原冲突键位逐键对照')
     args = parser.parse_args()
-    verify(args.package.resolve(strict=True), args.output.resolve(), extended=args.extended)
+    verify(
+        args.package.resolve(strict=True),
+        args.output.resolve(),
+        extended=args.extended,
+        conflicts=args.conflicts,
+    )
