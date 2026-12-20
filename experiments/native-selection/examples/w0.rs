@@ -28,8 +28,27 @@ fn main() -> io::Result<()> {
         match msg["op"].as_str() {
             Some("quit") => break,
             Some("bind" | "patch") => {
-                let rows = view.update(&msg)?;
-                if !sent && let Some(editor) = rows.iter().find(|row| row["p"]["sendable"] == true)
+                view.update(&msg)?;
+                if view.suspended || view.blocking_panel() {
+                    fs::write(dir.join("unexpected-panel"), b"blocked")?;
+                    return Err(io::Error::other("W0 会话被暂停或遮挡"));
+                }
+                if let Some(action) = view.nodes.keys().find_map(|id| view.panel_action(id)) {
+                    fs::write(
+                        dir.join("unexpected-panel"),
+                        action.event(&view.id).to_string(),
+                    )?;
+                    return Err(io::Error::other("W0 会话出现额外操作"));
+                }
+                let rows = view.rows();
+                if !sent
+                    && let Some(editor) = rows.iter().find(|row| {
+                        row["p"]["sendable"] == true
+                            && row["id"]
+                                .as_str()
+                                .and_then(|id| view.nodes.get(id))
+                                .is_some_and(|node| view.interactive(node))
+                    })
                 {
                     writeln!(
                         io::stdout(),
