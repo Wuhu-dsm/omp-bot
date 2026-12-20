@@ -235,6 +235,36 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    // 对齐 OMP `app.clear`（`Ctrl+C`）：清空草稿并入回溯环，500ms 内双击空闲空草稿请求退出。
+    if m.ctrl
+        && !m.logo
+        && !m.shift
+        && !m.alt
+        && (matches!(ev.key, Key::Command('c' | 'C'))
+            || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("c") || t == "\u{03}"))
+    {
+        if !can_edit_composer(s) {
+            s.controls.editor.clear_transient();
+            return true;
+        }
+        let can_exit = !stopping(s);
+        let has_attachments = !s.ui.attachments.is_empty();
+        let outcome = s.controls.editor.handle_ctrl_c(
+            &mut s.draft,
+            &s.ui.current,
+            can_exit,
+            has_attachments,
+            tx.key_repeat(),
+        );
+        if outcome.mutated {
+            s.controls.highlighted = 0;
+            s.controls.completion_hidden = false;
+        }
+        if outcome.exit {
+            s.intent = Some(Intent::Send("/exit".into()));
+        }
+        return true;
+    }
     if s.controls.editor.is_jump_armed() {
         if !can_edit_composer(s) {
             s.controls.editor.clear_transient();
@@ -251,6 +281,63 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::dock::completion_key(s, ev, tx) {
         s.controls.editor.clear_transient();
         return true;
+    }
+    if !m.ctrl && !m.alt && !m.logo && !m.shift && can_edit_composer(s) {
+        match ev.key {
+            Key::Up if !s.controls.editor.clear_recall.is_empty() => {
+                let at_top = s.draft.text.is_empty()
+                    || tx
+                        .input_at_visual_edge("editor", true)
+                        .unwrap_or_else(|| {
+                            crate::editor_ops::at_logical_line_edge(
+                                &s.draft.text,
+                                s.draft.focus,
+                                true,
+                            )
+                        });
+                if at_top {
+                    s.controls.editor.clear_transient();
+                    if s.controls
+                        .editor
+                        .clear_recall
+                        .recall_up(&mut s.draft, &s.ui.current)
+                    {
+                        s.controls.highlighted = 0;
+                        s.controls.completion_hidden = false;
+                        return true;
+                    }
+                }
+            }
+            Key::Down
+                if s.controls
+                    .editor
+                    .clear_recall
+                    .is_browsing(&s.draft, &s.ui.current) =>
+            {
+                let at_bottom = tx
+                    .input_at_visual_edge("editor", false)
+                    .unwrap_or_else(|| {
+                        crate::editor_ops::at_logical_line_edge(
+                            &s.draft.text,
+                            s.draft.focus,
+                            false,
+                        )
+                    });
+                if at_bottom {
+                    s.controls.editor.clear_transient();
+                    if s.controls
+                        .editor
+                        .clear_recall
+                        .recall_down(&mut s.draft, &s.ui.current)
+                    {
+                        s.controls.highlighted = 0;
+                        s.controls.completion_hidden = false;
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
     if let Some(action) = crate::editor_ops::classify(ev) {
         if !can_edit_composer(s) {
