@@ -141,15 +141,13 @@ def inventory(slices, catalog, settings, views):
         if line.startswith('- '):
             for name in names(line):
                 add('settings', name, 'M5.4')
-    for folder, files, _, group in rows(views.split('## 为什么')[0]):
+    for folder, files, _, owner in rows(views.split('## 为什么')[0]):
         if folder.startswith('`'):
-            owners = group.split('、')
-            for key in owners:
-                if key not in slices:
-                    raise ValueError(f'界面归属错误 {key}')
+            if '、' in owner or owner not in slices or owner[:2] in ('M0', 'M9'):
+                raise ValueError(f'界面归属必须为唯一有效交付切片 {owner}')
             for file in names(files):
                 path = Path(names(folder)[0], file + '.tsx').as_posix()
-                add('views', path, min(owners))
+                add('views', path, owner)
     for kind, count in COUNTS.items():
         if len(entries[kind]) != count:
             raise ValueError(f'{kind} 应有 {count} 项，实际 {len(entries[kind])} 项')
