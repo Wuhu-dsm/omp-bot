@@ -110,6 +110,8 @@ pub fn glyph(name: &str, size: f32, color: Color) -> El {
         "chevron-up"=>"M6 15l6-6 6 6",
         "chevron-right"=>"M9 6l6 6-6 6",
         "arrow-up"=>"M12 20V4m-8 8 8-8 8 8",
+        "arrow-left"=>"M20 12H4m8 8-8-8 8-8",
+        "sliders"=>"M21 4H9m-4 0H3m18 8h-2m-4 0H3m18 8H9m-4 0H3M9 2v4m6 4v4m-6 4v4",
         "arrow-down"=>"M12 4v16m-8-8 8 8 8-8",
         "activity"=>"M2 12h5l3-9 4 18 3-9h5",
         "corner-down-left"=>"M20 4v9q0 2-2 2H4l5 5m-5-5 5-5",

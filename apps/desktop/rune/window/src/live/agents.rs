@@ -23,6 +23,12 @@ impl Agents {
         self.entries.is_empty()
     }
 
+    pub(crate) fn listed(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries
+            .iter()
+            .map(|item| (item.id.as_str(), item.status))
+    }
+
     fn selected(&self) -> Option<&Entry> {
         self.current.and_then(|index| self.entries.get(index))
     }
@@ -151,7 +157,7 @@ fn close(s: &mut State, tx: &mut Tx) {
 
 /// 只在用户明确点击或按发送键时冻结 RPC 目标，不写主编辑器。
 fn send(s: &mut State) {
-    if s.show_approval || !controls::active(s) || s.live.agents.pending.is_some() {
+    if s.live.client || s.show_approval || !controls::active(s) || s.live.agents.pending.is_some() {
         return;
     }
     let Some(agent) = s.live.agents.selected() else {

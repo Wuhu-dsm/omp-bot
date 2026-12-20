@@ -85,6 +85,8 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if hasattr(self.server, 'check_auth'):
+            self.server.check_auth(self.headers.get('Authorization', ''), req['model'])
         self.server.calls.append(req['messages'])
         n = len(self.server.calls)
         body = {'model': 'fake-model', 'id': f'c{n}', 'created': int(time.time()), 'object': 'chat.completion.chunk'}
@@ -98,8 +100,9 @@ class Model(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         try:
-            chunk(dict(role='assistant', content='正在生成' if n == 1 else '收到'))
-            if n == 1:
+            stream = n == 1 and not getattr(self.server, 'short_reply', False)
+            chunk(dict(role='assistant', content='正在生成' if stream else '收到'))
+            if stream:
                 for _ in range(35):
                     time.sleep(.4)
                     chunk(dict(content='。'))
@@ -292,7 +295,7 @@ def foreground_input(package, output):
     return dict(display=mode, ime=text, dual=result)
 
 
-def verify(package, output, live, *, foreground=False):
+def verify(package, output, live, *, foreground=False, startup=False):
     manifest = read(package / 'desktop.json')
     headless = not foreground
     if not __debug__ or manifest['headless'] is not headless or output.drive.lower() != 'd:':
@@ -312,7 +315,11 @@ def verify(package, output, live, *, foreground=False):
         finally:
             ui.close()
 
-    if foreground:
+    if startup:
+        from prove_startup import first_run
+        with fixture() as server:
+            log['startup'] = first_run(opened, output, profile, server)
+    elif foreground:
         log['foreground'] = foreground_input(package, output)
     elif live:
         key = os.environ['OMP_BOT_API_KEY']
@@ -393,6 +400,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--live', action='store_true', help='对本机 7863 模型发起三次合成算术请求')
+    mode.add_argument('--startup', action='store_true', help='空配置引导、取消、进程内凭据与首轮对话')
     mode.add_argument('--foreground', action='store_true', help='仅限明确授权。原生包测试中文输入法和双窗焦点')
     args = parser.parse_args()
-    verify(args.package.resolve(), args.output.resolve(), args.live, foreground=args.foreground)
+    verify(args.package.resolve(), args.output.resolve(), args.live, foreground=args.foreground, startup=args.startup)

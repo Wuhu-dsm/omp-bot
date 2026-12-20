@@ -1,6 +1,8 @@
 //! 视图状态仅在当前窗口生效。会话列表和输入归属由同一 OMP 进程提供。
 mod chrome;
 mod panels;
+#[cfg(feature = "native")]
+pub(crate) mod setup;
 mod sidebar;
 mod status;
 use crate::{
@@ -291,6 +293,8 @@ fn open(s: &mut State, panel: Panel, tx: &mut Tx) {
         return;
     }
     dock::dismiss(s, tx);
+    #[cfg(feature = "native")]
+    setup::leave(s);
     s.ui.row_menu = None;
     s.ui.hovered_session = None;
     s.ui.panel = Some(panel);
@@ -323,6 +327,8 @@ pub(super) fn show_provider(s: &mut State, tx: &mut Tx) {
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
+    #[cfg(feature = "native")]
+    setup::leave(s);
     match s.ui.panel.take() {
         Some(Panel::Resources) => return tx.focus("workerPoolBtn", true),
         Some(Panel::Quota) => return tx.focus("quotaTrigger", true),
@@ -330,6 +336,13 @@ fn close(s: &mut State, tx: &mut Tx) {
     }
     if !s.read_only && !s.show_approval {
         tx.focus("editor", false);
+    }
+}
+
+#[cfg(feature = "native")]
+pub(crate) fn connected(s: &mut State, tx: &mut Tx) {
+    if s.ui.panel == Some(Panel::Settings) && s.ui.settings_page == 3 {
+        close(s, tx);
     }
 }
 
@@ -362,6 +375,10 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape {
+        #[cfg(feature = "native")]
+        if setup::escape(s, tx) {
+            return true;
+        }
         if sidebar::cancel(s, tx) {
             return true;
         }
@@ -488,7 +505,15 @@ fn workspace(s: &State, p: Palette) -> El {
         .frame_motion(Anim::INSTANT)
         .w(w)
         .max_w_frac(1.);
-    if let Some(msg) = note(s) {
+    #[cfg(feature = "native")]
+    let setup = s.live.setup.is_some();
+    #[cfg(not(feature = "native"))]
+    let setup = false;
+    #[cfg(feature = "native")]
+    if setup {
+        draft = draft.child(setup::welcome(s, p));
+    }
+    if !setup && let Some(msg) = note(s) {
         draft = draft.child(
             label(msg, 13., 450., p.ink)
                 .key("notice")
@@ -547,7 +572,9 @@ fn workspace(s: &State, p: Palette) -> El {
         content = content.child(conversation::bottom(s));
     }
     #[cfg(feature = "native")]
-    if let Some(strip) = s.live.agents.strip() {
+    if !s.live.client
+        && let Some(strip) = s.live.agents.strip()
+    {
         content = content.child(strip);
     }
     content.child(draft)
@@ -629,7 +656,8 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     area = area.child(workspace(s, p));
     #[cfg(feature = "native")]
-    if !s.live.agents.is_empty()
+    if !s.live.client
+        && !s.live.agents.is_empty()
         && let Some(pane) = crate::live::agents::drawer(s)
     {
         area = area.child(pane.key("drawer"));

@@ -23,6 +23,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Session {
     pub(super) client: bool,
+    pub(crate) setup: Option<crate::shell::setup::Setup>,
     notice: String,
     pub(super) demo: bool,
     pub(super) local: bool,
@@ -72,7 +73,7 @@ impl Session {
     }
 }
 
-fn emit(event: Value) {
+pub(crate) fn emit(event: Value) {
     println!("{event}");
 }
 
@@ -205,7 +206,9 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             s.choice = Default::default();
             s.live.awaiting = false;
         }
+        "setup" if s.live.client => crate::shell::setup::receive(s, tx, &message),
         "notice" if s.live.client => {
+            crate::shell::setup::receive(s, tx, &message);
             s.live.notice = message["text"].as_str().unwrap_or_default().to_owned();
             if let Some(original) = message["recover"].as_str()
                 && s.draft.text.is_empty()
@@ -238,6 +241,9 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             };
             if message["files_reset"] == true {
                 s.ui.attachments.clear();
+            }
+            if s.live.attached() && s.live.setup.take().is_some() {
+                crate::shell::connected(s, tx);
             }
             if !approving && s.show_approval && !s.ui.reduced {
                 tx.animated();

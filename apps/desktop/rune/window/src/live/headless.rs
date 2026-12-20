@@ -23,6 +23,7 @@ fn input(rt: &mut Runtime<State>, event: &Value) {
             },
         }),
         "text" => rt.paste(event["text"].as_str().unwrap()),
+        "fixture-key" => rt.paste("loopback-only-startup-fixture"),
         "preedit" => rt.ime(rune::Ime::Preedit(
             event["text"].as_str().unwrap().into(),
             None,
@@ -87,6 +88,20 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
         let mut focus = None;
         app.update(|_, tx| focus = tx.focused().map(str::to_owned));
         let controls_present: Vec<_> = [
+            "setup-open",
+            "setup-custom",
+            "setup-back",
+            "setup-key",
+            "setup-connect",
+            "setup-search",
+            "setup-begin",
+            "setup-login",
+            "setup-cancel",
+            "setup-start",
+            "setup-skip",
+            "settings-close",
+            "page-3",
+            "settings-search",
             "completion-0",
             "picker-files",
             "picker-choice",
@@ -112,6 +127,7 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "answers":texts.len(), "users":users, "texts":texts, "notice":s.live.note().unwrap_or_default(),
             "attached":s.live.attached(), "root":s.live.binding["root"],
             "readonly":s.read_only, "awaiting":s.live.awaiting,
+            "setup":s.live.setup.as_ref().map(|v| v.status()),
             "model":s.ui.model,"files":s.ui.files,"attachments":s.ui.attachments,
             "models":s.ui.models,"picker":s.ui.model_picker.is_some(),"controls":controls_present,
             "sessions":s.ui.sessions.iter().map(|r|&r.id).collect::<Vec<_>>(),

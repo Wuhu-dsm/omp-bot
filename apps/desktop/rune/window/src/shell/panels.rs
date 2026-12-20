@@ -916,7 +916,9 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
         [(ui.width - w) * 0.5, (ui.height - h) * 0.5, w, h],
         if small { 18. } else { 24. },
     )
+    .fill(p.popover)
     .clip_rounded(if small { 18. } else { 24. })
+    .padding(1.)
     .on_key_preview(|s: &mut State, key, tx| {
         if !s.ui.search.is_composing()
             && key.mods.ctrl
@@ -940,8 +942,8 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
         .child(
             row()
                 .mx(12.)
-                .mr(if small { 48. } else { 12. })
-                .h(36.)
+                .mr(if small { 52. } else { 12. })
+                .h(if small { 34. } else { 36. })
                 .px(11.)
                 .center_y()
                 .gap(7.)
@@ -949,10 +951,24 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
                 .border(1., p.line)
                 .fill(p.hover)
                 .child(glyph("search", 15., p.secondary))
-                .child(field(s, p, "settings-search", "搜索设置")),
+                .child(field(s, p, "settings-search", "搜索设置").on_input_change(
+                    |s: &mut State, _| {
+                        #[cfg(feature = "native")]
+                        if !s.ui.search.text.is_empty() {
+                            setup::leave(s);
+                        }
+                    },
+                )),
         );
     let mut links = if small {
-        row().flex_wrap().pt(8.).pb(8.).px(12.)
+        row()
+            .key("setting-tabs")
+            .scroll_x()
+            .scroll_x_wheel(true)
+            .gap(2.)
+            .pt(7.)
+            .pb(8.)
+            .px(12.)
     } else {
         col()
             .grow(1.)
@@ -972,7 +988,7 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
         let item = row()
             .key(format!("page-{i}"))
             .h(if small { 31. } else { 36. })
-            .px(11.)
+            .px(if small { 13. } else { 11. })
             .mt(if i > 0 && !small { 2. } else { 0. })
             .radius(10.)
             .center_y()
@@ -980,7 +996,7 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
                 *title,
                 14.,
                 if selected { 500. } else { 400. },
-                if selected { p.ink } else { p.secondary },
+                p.ink,
             ));
         links = links.child(
             action(
@@ -1008,7 +1024,9 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
         );
     }
     let main_w = (w - 2. - if small { 0. } else { rail_w }).max(0.);
-    let margin = if small {
+    let margin = if page == 3 {
+        if small { 12. } else { 24. }
+    } else if small {
         18.
     } else if page == 6 {
         28.
@@ -1018,7 +1036,9 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
         (ui.width * 0.052).clamp(36., 64.)
     };
     let width = (main_w - 2. * margin).clamp(0., 688.);
-    let pad = if small {
+    let pad = if page == 3 {
+        if small { 13. } else { 20. }
+    } else if small {
         18.
     } else if ui.height <= 740. || page == 6 {
         23.
@@ -1030,7 +1050,18 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
         .w(width)
         .pt(pad)
         .pb(40.);
-    if query.is_empty() {
+    #[cfg(feature = "native")]
+    let provider = s
+        .live
+        .setup
+        .as_ref()
+        .filter(|_| page == 3 && query.is_empty())
+        .map(|setup| setup.view(s, p, small));
+    #[cfg(not(feature = "native"))]
+    let provider: Option<El> = None;
+    if let Some(content) = provider {
+        body = body.child(content);
+    } else if query.is_empty() {
         body = body
             .child(label(PAGES[page], if small { 19. } else { 22. }, 600., p.ink).h(31.))
             .child(label(SUMMARY[page], 14., 400., p.secondary).mt(7.).wrap());
@@ -1093,6 +1124,10 @@ fn matches_setting(i: usize, q: &str) -> bool {
                 .any(|v| v.contains(q))
 }
 fn go_page(s: &mut State, i: usize, tx: &mut Tx) {
+    #[cfg(feature = "native")]
+    if s.ui.settings_page == 3 && i != 3 {
+        setup::leave(s);
+    }
     match i {
         7 => open(s, Panel::Models, tx),
         8 => open(s, Panel::Agents, tx),
@@ -1768,21 +1803,33 @@ fn roles(s: &State, p: Palette, agents: bool) -> El {
         .key("role-details")
         .grow(1.)
         .min_w(0.)
+        .min_h(0.)
         .padding(if small { 16. } else { 36. })
         .gap(12.)
-        .child(
-            label(
-                if agents {
-                    "当前会话未启用子代理。"
-                } else {
-                    "当前会话使用本机模型，未启用角色配置。"
-                },
-                13.,
-                400.,
-                p.muted,
-            )
-            .wrap(),
-        );
+        .scroll(ScrollSpec::default());
+    if agents {
+        #[cfg(feature = "native")]
+        let entries = s.live.agents.listed().collect::<Vec<_>>();
+        #[cfg(not(feature = "native"))]
+        let entries: Vec<(&str, &str)> = Vec::new();
+        if entries.is_empty() {
+            detail = detail.child(label("当前会话未启用子代理。", 13., 400., p.muted).wrap());
+        } else {
+            let mut count = 0;
+            for (id, status) in entries {
+                if id.to_lowercase().contains(&query) {
+                    detail = detail.child(info(p, id, status).key(format!("agent-{count}")));
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                detail = detail.child(label("没有匹配的子代理", 13., 400., p.muted));
+            }
+        }
+    } else {
+        detail = detail
+            .child(label("当前会话使用本机模型，未启用角色配置。", 13., 400., p.muted).wrap());
+    }
     if !agents && !ui.model.is_empty() {
         detail = detail.child(info(p, "当前模型", &ui.model));
     }

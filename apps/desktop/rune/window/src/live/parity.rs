@@ -292,6 +292,11 @@ fn shot(e: &mut HeadlessStepper<State>, name: &str) {
         "todayTokenBtn",
         "modelTrigger",
         "overview",
+        "settings-panel",
+        "setup-key",
+        "setup-search",
+        "setup-form",
+        "setup-connect",
     ] {
         if let Some((bounds, _)) = e.runtime_mut().presented(key) {
             positions.insert(key.into(), json!(bounds));
@@ -486,4 +491,108 @@ fn reference_frames() {
         }
         e.finish().unwrap();
     }
+}
+
+#[test]
+fn setup_controls_match_dev_and_clear_secrets_on_exit() {
+    for (prefix, width, height) in [("", 960., 760.), ("narrow-", 420., 680.)] {
+        let mut spec = AppSpec::without_init("omp-bot", (width, height), view);
+        spec.on_key = Some(crate::shell::key);
+        let mut e = App::new_with(spec, || State {
+            live: Session {
+                key: "main",
+                client: true,
+                ..Default::default()
+            },
+            read_only: true,
+            ..Default::default()
+        })
+        .headless_stepper(HeadlessStepperConfig::default().dark(true).scale(1.))
+        .unwrap();
+        e.runtime_mut().update(|s, tx| {
+            update(
+                s,
+                tx,
+                json!({
+                    "op":"notice","readonly":true,"setup":true,"rev":0,"port":7863,
+                    "model":"cn:deepseek-v4-flash","text":"请配置本机模型。"
+                }),
+            )
+        });
+        e.step_frames(16).unwrap();
+        press(&mut e, "setup-open");
+        if std::env::var_os("OMP_PROOF").is_some() {
+            shot(&mut e, &format!("{prefix}providers"));
+        }
+        press(&mut e, "setup-custom");
+        bounds(
+            &mut e,
+            "setup-key",
+            if width > 720. {
+                [258., 386.296875, 628., 34.]
+            } else {
+                [40., 479.296875, 340., 34.]
+            },
+        );
+        let (x, y) = e.runtime_mut().find("setup-key").unwrap();
+        let rt = e.runtime_mut();
+        rt.pointer_move(x, y);
+        assert_eq!(rt.cursor(), Cursor::Text);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.paste("temporary-fixture");
+        e.step_frames(14).unwrap();
+        assert!(e.runtime_mut().state.draft.text.is_empty());
+        if std::env::var_os("OMP_PROOF").is_some() {
+            shot(&mut e, &format!("{prefix}local-focus"));
+        }
+        let rt = e.runtime_mut();
+        let (x, y) = rt.find("setup-connect").unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(rt.cursor(), Cursor::Pointer);
+        press(&mut e, "setup-back");
+        press(&mut e, "setup-custom");
+        let rt = e.runtime_mut();
+        let (x, y) = rt.find("setup-connect").unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(rt.cursor(), Cursor::NotAllowed);
+        rt.update(|s, tx| update(s, tx, frame(false)));
+        e.step_frames(16).unwrap();
+        assert!(e.runtime_mut().state.live.setup.is_none());
+        assert!(e.runtime_mut().find("setup-key").is_none());
+        assert!(!e.runtime_mut().state.read_only);
+    }
+}
+
+#[test]
+fn client_agent_summary_is_readonly_and_bound_to_the_listed_root() {
+    let mut rt = mounted();
+    let binding = rt.state.live.binding.clone();
+    let reply = |binding| json!({"op":"agents", "binding":binding, "entries":[{"id":"worker", "status":"idle"}]});
+    let mut wrong = binding.clone();
+    wrong["epoch"] = json!(2);
+    rt.update(|s, tx| update(s, tx, reply(wrong)));
+    assert!(rt.state.live.agents.is_empty());
+    rt.update(|s, tx| update(s, tx, reply(binding)));
+    assert_eq!(
+        rt.state.live.agents.listed().collect::<Vec<_>>(),
+        vec![("worker", "空闲")]
+    );
+    for _ in 0..12 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("open-agent-0").is_none());
+    crate::click(&mut rt, "settings");
+    for _ in 0..12 {
+        rt.frame(1. / 60.);
+    }
+    crate::click(&mut rt, "page-8");
+    for _ in 0..12 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("agent-0").is_some());
+    assert!(rt.find("supplement").is_none());
+    assert!(rt.find("send-agent").is_none());
+    rt.update(|s, tx| update(s, tx, frame(false)));
+    assert!(rt.state.live.agents.is_empty());
 }
