@@ -78,6 +78,63 @@ def editor_row(frame, scale):
     return None
 
 
+class FocusLost(RuntimeError):
+    """只有已取得前台且仍存活的 Rune 被其他窗口接管时才允许核实外因。"""
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def evidence_hashes(directory):
+    paths = [*directory.glob('[0-6]-*/*'), directory/'reason.json']
+    return {p.relative_to(directory).as_posix(): digest(p) for p in paths if p.is_file()}
+
+
+def settings(machine, manifest):
+    files = [Path(__file__), NATIVE / 'rune/native_input.py', NATIVE / 'rune/process_sample.py',
+             HERE / 'm0/harness.py', HERE / 'prove_desktop.py']
+    return dict(machine=machine, package=manifest, harness={p.name: digest(p) for p in files})
+
+
+def interruption(directory, index, case, config):
+    folder = directory / f'{index}-{case}'
+    window = load(folder / 'window.json')
+    if (case not in ('empty', 'chat') or window['case'] != case or window.get('aborted') != 'focus'
+            or window['display'] != config['machine']['display'] or (folder / 'result.json').exists()
+            or (folder / 'samples.jsonl').stat().st_size == 0
+            or not window.get('external_focus') or not window['foreground']
+            or window['focus_lost_ms'] < window['focused_ms']
+            or window['remaining'] or window['exit_code'] != 0):
+        raise ValueError('无法证实外部失焦或正常退出，禁止补测')
+    return dict(index=index, case=case, config=config, files=evidence_hashes(directory))
+
+
+def resume(out, config, reason):
+    if not reason.strip() or any((out / f).exists() for f in ('costs.json', 'scores.json')):
+        raise ValueError('须说明外部干扰，计分结束后不得补测')
+    if load(out / 'manifest.json') != config['package'] or load(out / 'machine.json') != config['machine']:
+        raise ValueError('前后程序、对照端或机器不一致')
+    runs = []
+    directory = out
+    number = 0
+    while True:
+        record = load(directory / 'interrupted.json')
+        index = record['index']
+        if (not len(runs) <= index <= 6
+                or record != interruption(directory, index, record['case'], config)):
+            raise ValueError('原配对、采样配置或证据已发生变化')
+        for i in range(len(runs), index):
+            runs.append({case: restore_case(directory / f'{i}-{case}', case, config['machine']['display'])
+                         for case in CASES})
+        number += 1
+        directory = out / f'resume-{number}'
+        if not directory.exists():
+            directory.mkdir()
+            write(directory / 'reason.json', dict(reason=reason.strip(), restart=index))
+            return runs, directory
+
+
 class Window:
     def __init__(self, job, case, foreground):
         self.job, self.case, self.foreground = job, case, foreground
@@ -98,11 +155,21 @@ class Window:
         if ui.focused(self.pid, self.hwnd):
             return True
         if 'focused_ms' in self.evidence:
+            self.evidence.setdefault('external_focus', bool(
+                ui.belongs(self.pid, self.hwnd) and win32gui.IsWindowVisible(self.hwnd)
+                and win32gui.GetForegroundWindow() not in (0, None, self.hwnd)))
             self.evidence.setdefault('focus_lost_ms', (CLOCK()-self.started)*1000)
         return False
 
+    def require_visible(self):
+        if not self.visible():
+            if self.evidence.get('external_focus'):
+                raise FocusLost('本轮 Rune 已失去前台，停止输入')
+            raise RuntimeError('本轮窗口消失或焦点无法确认')
+
     def own(self):
-        if not self.visible() or self.pid not in members(self.job):
+        self.require_visible()
+        if self.pid not in members(self.job):
             raise RuntimeError('本轮 Rune 已失去窗口或前台，停止输入')
         return self.pid, self.hwnd
 
@@ -232,16 +299,38 @@ def classify(leader, window):
         roles = {int(pid): kind for pid, kind in (line.split() for line in lines.decode().splitlines())}
         assert list(roles.values()).count('cli') == 1
     window.evidence['bun_roles'] = roles
+    return roles_for(leader, window.case, window.pid, roles)
 
+
+def roles_for(leader, case, rune, roles):
     def role(p):
         if p['pid'] == leader:
             return 'launcher'
         if p['name'] == 'rune-window':
-            return 'test' if window.case == 'reference' else 'rune'
+            return 'test' if case == 'reference' else 'rune'
         if p['name'] == 'conhost':
-            return 'ui_console' if p['parent'] == window.pid else 'host_console'
+            return 'ui_console' if p['parent'] == rune else 'host_console'
         return roles.get(p['pid'], 'tool')
     return role
+
+
+def restore_case(folder, case, display):
+    window = load(folder / 'window.json')
+    if (window.get('aborted') or window['remaining'] or window['exit_code'] != 0
+            or window['case'] != case or window['foreground'] != (case != 'reference')
+            or window['display'] != display):
+        raise ValueError('已完成轮次的窗口或终态不一致')
+    rows = [json.loads(s) for s in (folder / 'samples.jsonl').read_bytes().splitlines()]
+    final = rows[-1]['rows']
+    leader, = (p['pid'] for p in final if p['name'] == 'omp-bot')
+    rune, = (p['pid'] for p in final if p['name'] == 'rune-window')
+    role = roles_for(leader, case, None if case == 'reference' else rune, {int(k): v for k, v in window['bun_roles'].items()})
+    ready = window['ready_s']
+    result = summarize(rows, ready + 60, 60, role, ready)
+    result.update(window)
+    if load(folder / 'result.json') != result:
+        raise ValueError('已完成配对的原始样本与记录不符')
+    return result
 
 
 def measure(package, folder, profile, case, config, model):
@@ -264,6 +353,7 @@ def measure(package, folder, profile, case, config, model):
     if not window.foreground:
         startup.lpDesktop = window.name
     done = Event()
+    proc = None
     wait, duration = (8, 6) if config.quick else (60, 60)
     window.evidence.update(case=case, foreground=window.foreground, display=ui.display())
     try:
@@ -293,7 +383,8 @@ def measure(package, folder, profile, case, config, model):
                         raise RuntimeError("采样期间窗口大小发生变化")
                     if track.done():
                         track.result()
-                    if not window.visible() or not members(job):
+                    window.require_visible()
+                    if not members(job):
                         raise RuntimeError('采样时窗口或进程消失')
                     time.sleep(0.1)
                 assert ui.display() == window.evidence['display']
@@ -302,15 +393,15 @@ def measure(package, folder, profile, case, config, model):
                 track.result()
             if case == 'chat':
                 ui.capture(*window.own(), folder / 'chat.png')
-            if not window.visible():
-                raise RuntimeError('采样结束时失去本轮 Rune 窗口或前台')
+            window.require_visible()
     except BaseException as error:
-        window.evidence['aborted'] = ('focus' if 'focus_lost_ms' in window.evidence
-                                     else type(error).__name__)
+        window.evidence['aborted'] = 'focus' if isinstance(error, FocusLost) else type(error).__name__
         raise
     finally:
         try:
             window.close(profile)
+            if proc is not None:
+                window.evidence['exit_code'] = win32process.GetExitCodeProcess(proc)
             write(folder / 'window.json', window.evidence)
         finally:
             job.Close()
@@ -373,7 +464,9 @@ def fingerprint():
                                     creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
     font_dir = Path(os.environ['SystemRoot']) / 'Fonts'
     fonts = '\n'.join(f'{p.name} {p.stat().st_size} {p.stat().st_mtime_ns}' for p in sorted(font_dir.iterdir()))
+    host = '|'.join(os.environ[k] for k in ('COMPUTERNAME', 'PROCESSOR_IDENTIFIER', 'NUMBER_OF_PROCESSORS'))
     return dict(display=ui.display(), windows=sys.getwindowsversion().build, gpu=json.loads(data),
+                host=hashlib.sha256(host.encode()).hexdigest(),
                 power=re.search(rb'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', power, re.I)[0].decode(),
                 fonts=hashlib.sha256(fonts.encode()).hexdigest())
 
@@ -384,12 +477,15 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--case', choices=CASES, help='诊断时只运行指定场景')
     parser.add_argument('--foreground', action='store_true', help='经授权使用本轮的真实前台窗口')
+    parser.add_argument('--resume', metavar='REASON', help='核实前台被接管的外因，保留完整配对并重测中断组')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--quick', action='store_true', help='仅验证采集和输入，等待 8 秒再采 6 秒')
     mode.add_argument('--formal', action='store_true', help='预热后六轮正式配对，需 --foreground')
     args = parser.parse_args()
     if args.formal and (args.case or not args.foreground):
         parser.error('正式计分需要全部场景和前台授权')
+    if args.resume is not None and (not args.formal or not args.resume.strip()):
+        parser.error('仅正式测量可续测，须说明可复核的外因')
     package, out = args.package.resolve(strict=True), args.output.resolve()
     if not __debug__ or sys.platform != 'win32' or sys.maxsize < 2**32:
         parser.error('请使用启用断言的 Windows x64 Python')
@@ -402,22 +498,35 @@ def main():
         assert digest(package / name) == manifest['files'][name]
     os.environ['M0_ROOT'] = str(package / 'omp')
     from harness import Lab
-    out.mkdir(parents=True)
+    if not args.resume:
+        out.mkdir(parents=True)
     cases = [args.case] if args.case else CASES
     runs = []
     machine = fingerprint()
-    write(out / 'machine.json', machine)
+    if not args.resume:
+        write(out / 'machine.json', machine)
     with tempfile.TemporaryDirectory(prefix='w0-', dir=os.environ['TEMP']) as work:
         control = Path(work) / 'ref'
         with (reference(package, control) if 'reference' in cases else nullcontext()) as control_hash:
             manifest['reference'] = control_hash
-            write(out / 'manifest.json', manifest)
-            for i in range(7 if args.formal else 1):
+            config = settings(machine, manifest)
+            directory = out
+            if args.resume:
+                runs, directory = resume(out, config, args.resume)
+            else:
+                write(out / 'manifest.json', manifest)
+            for i in range(len(runs), 7 if args.formal else 1):
                 pair = {}
                 for case in cases:
                     with tempfile.TemporaryDirectory(dir=work) as tmp, (nullcontext() if case == 'empty' else Lab()) as model:
                         path = control if case == 'reference' else package
-                        pair[case] = measure(path, out / f'{i}-{case}', Path(tmp), case, args, model)
+                        try:
+                            pair[case] = measure(path, directory / f'{i}-{case}', Path(tmp), case, args, model)
+                        except FocusLost:
+                            if args.formal:
+                                record = interruption(directory, i, case, config)
+                                write(directory / 'interrupted.json', record)
+                            raise
                 runs.append(pair)
                 for name, expected in manifest['files'].items():
                     if digest(package / name) != expected:

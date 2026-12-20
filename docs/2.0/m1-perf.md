@@ -38,6 +38,8 @@ py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-empty" --case empty
 py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-formal" --formal --foreground
 ```
 
+若前台被其他窗口接管，先人工复核 `window.json` 与 `interrupted.json`。确认外因后方可沿用原目录，增加 `--resume "已核实的外部打断及证据位置"`，把引号内文字换为实际原因。计量器核对机器、测量配置、程序和已保存证据的哈希。已完成配对全部保留，包含所有离群值。补测从受干扰组的纯宿主开始，在新建的 `resume-1` 等目录留存理由与数据。没有可核实的前台转移记录、程序异常退出、超时、预算失败、记录缺失或配置改变均不接受续测。脚本不会自行重试。
+
 [采集入口](../../scripts/prove_m1_perf.py)核对发布包文件哈希。纯宿主沿用同一启动器、Bun、OMP 和回环问答，仅以[轻量对端](../../experiments/native-selection/examples/w0.rs)取代 Rune。临时目录内用 Windows 目录联接指向同一份包内 OMP 源码。对端从挂载树取得编辑器和授权，发送一次“你好”，确认回复“pong”。对端和作业对象外的回环服务均不计入成本。带 Rune 的会话向本轮窗口投递同一文本，退出前后检查一次请求和两条消息。带会话截图取自采样结束后、关闭之前的当前窗口，防止把写入历史与渲染完成混淆。
 
 [采样器](../../experiments/native-selection/rune/process_sample.py)先将挂起的启动器加入唯一作业对象，再放行子进程。按 PID 与创建时间追踪每个成员。`samples.jsonl` 只记录该作业成员的 CPU 累积时间、私有工作集、私有提交、独占和共享 GPU 字节。`window.json` 记录交互和自然退出。`result.json` 分组列出原始计数、峰值和稳态。CPU 按系统进程时间差除以实际采样秒数折算单核百分比。UI 组计启动器、Rune 和其控制台。Bun、守护进程、宿主控制台、工具另列。正式轮次另写 `costs.json` 与 `scores.json`，包含逐轮值及中位数、最小、最大。P02 从创建进程调用前开始计，按首次点击后侧栏由有字变为空白确认生效，包含等待前台的时间。恢复侧栏后再静置。
