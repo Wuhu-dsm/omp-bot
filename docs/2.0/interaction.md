@@ -47,7 +47,7 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 
 | 切片 | 遗留技术债 | 剩余问题 | 原输入、处置和同路径复验 | dev 对照 | Rune 实景 | 交互与动效 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M2.1 | 无 | 无 | `final/result.json` 两端各 11 步，编辑零请求，最终各一次请求、一条用户历史。`reject.log` 将反选锚点改为活动端后在第二次扩选被拒。 | `10ffa85` 的 `composer.styles.ts` 和 `use-draft-editor.ts`，同尺寸深浅色 `omp-m1-close/dev-ref/chat*.png`。 | `parity/chat.png`、`parity/chat-light.png`，960 × 760。`final/rune/select-two.png`、`undo.png`、`redo.png` 记录反选和恢复。 | `parity.log` 的 `composer_interaction_frames` 检查悬停、按下及减少动态效果。正常悬停在 70 ms 为 0.776，150 ms 为 1，减少动态效果在 70 ms 已为 1。 |
+| M2.1 | 无 | 待桌面空闲时补截 `history-search.tsx` 真机原生 DX12 截图并复跑 `prove_desktop.py --foreground --source`（当前外部活动窗口占用前台导致 `SetForegroundWindow` 保护性退出） | `4ece922` 全部检查通过：宿主 `45/45`、`rune-window` `70/70`、`prove_editor.py` 默认 11 / `--extended` 38 / `--conflicts` 16 步（`omp-m21-4ece922/editor-{base,ext,cnf}`）、真实 `omp.exe` `prove_m21_overlays.py` 步骤 A–F（`omp-m21-4ece922/overlays/result.json`，含修复默认 `overview` 误拦截 `Ctrl+R` 与弹层按键）、预编译包守护回收实测（`omp-m21-4ece922/daemon-proof/sess/{tree,idle,cleanup,exit}.json`，`shutdown: true`、`remaining: []`）；`1645a14`（输入/IME 代码与 `4ece922` 零差异）通过 `F06` 前台真实中文输入法（`omp-m2-final/f06/ime.json`，`moved.screen == moved.candidate == 180`、`early == 0`、`requests == 1`、`remaining == []`）；旧 `reject.log` 保留反选负例。 | `10ffa85` 的 `composer.styles.ts` 和 `use-draft-editor.ts`（`omp-m1-close/dev-ref/chat*.png`）；6 项冲突键、独立键帽表与排除 Vim 按 2026-12-20 用户裁决执行（见第 5 节）。 | 真机原生 DX12（150% DPI）：`omp-m2-final/f06/native/{input-32,emoji-selected,multiline}.png`、`omp-m21-4ece922/native-shots-r2/{hotkeys-native-960x760,hotkeys-native-narrow}.png`；真实 `omp.exe` 离屏图：`omp-m21-4ece922/overlays/overlays/{hotkeys-live,history-live}.png`；深浅色单测图：`hotkeys-{dark,light}.png`、`history-{dark,light}.png`。 | `composer_interaction_frames`（悬停 `70 ms: 0.776`、`150 ms: 1`、减少动态 `70 ms: 1`）；`/hotkeys` 常规/窄窗 `Esc` 与按钮关闭；`Ctrl+R` 查词、末尾 `Delete`、`Esc` 保稿、`Enter` 仅插入；`s.ui.reduced` 生效。 |
 
 ### M2.1 剩余范围与接口决策
 
@@ -83,7 +83,7 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 依 `AGENTS.md`，以下新增布局和交互须在用户确认后再写界面代码：
 
 1. `ui/overlays/panels/hotkeys-sheet.tsx`：独立键帽弹层，还是扩展 `dev` 现有“快捷键”设置页。（2026-12-20 用户已确认：采用独立键帽表浮层。）
-2. `ui/overlays/pickers/history-search.tsx`：`Ctrl+R` 提示历史搜索弹层（含 `Delete` 末尾删条目与取消恢复草稿）。
+2. `ui/overlays/pickers/history-search.tsx`：`Ctrl+R` 提示历史搜索弹层（含 `Delete` 末尾删条目与取消恢复草稿）。（已按现有 Rune 浮层样式接入真实 OMP `omp.history` 挂载树并完成端到端离屏验证，待前台空闲时补真机原生 DX12 截图并由用户目视复核。）
 3. Vim 模式指示与光标形态（`ui/composer/{vim.ts,vim-editor.ts}` 及状态栏 `vim` 片段；`spellingSuggestions` 在 OMP Windows 端为无操作，仅在决定新增 Windows 弹窗时另行确认）。（**用户裁决排除**：2026-12-20 用户明确裁决不做 Vim 模式，保留本条历史记录，不删原条款。）
 
 #### 4. 待用户前台授权项
