@@ -529,6 +529,14 @@ pub(super) fn button(s: &State, el: El, id: &str, hint: &str) -> El {
     })
 }
 
+fn single_printable_char(text: &str) -> bool {
+    let mut chars = text.chars();
+    let Some(ch) = chars.next() else {
+        return false;
+    };
+    chars.next().is_none() && !ch.is_control() && ch != '\x7f'
+}
+
 pub(crate) fn panel_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.live.client || covered(s) || (s.ui.overview && !crate::controls::stopping(s)) {
         return false;
@@ -567,10 +575,10 @@ pub(crate) fn panel_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && !ev.mods.logo
         && (matches!(
             &ev.key,
-            Key::Command('b' | 'B' | 'k' | 'K' | ',' | 'n' | 'N')
+            Key::Command('b' | 'B' | 'k' | 'K' | ',' | 'n' | 'N' | 'r' | 'R')
         ) || matches!(
             &ev.key,
-            Key::Text(t) if matches!(t.as_str(), "b" | "B" | "k" | "K" | "," | "n" | "N")
+            Key::Text(t) if matches!(t.as_str(), "b" | "B" | "k" | "K" | "," | "n" | "N" | "r" | "R")
         ));
     if let Some(sheet) = &panels.hotkeys {
         if shell_chord {
@@ -635,6 +643,30 @@ pub(crate) fn panel_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 };
                 if current != Some(next) && history_available(s, &picker_id) {
                     s.intent = Some(Intent::Complete(picker_id, enabled_ids[next].clone()));
+                }
+                return true;
+            }
+            Key::Delete if ev.mods == Mods::NONE => {
+                if !tx.key_repeat() && history_available(s, &picker_id) {
+                    s.intent = Some(Intent::Raw("\x1b[3~".into()));
+                }
+                return true;
+            }
+            Key::Backspace if ev.mods == Mods::NONE => {
+                if !tx.key_repeat() && history_available(s, &picker_id) {
+                    s.intent = Some(Intent::Raw("\x7f".into()));
+                }
+                return true;
+            }
+            Key::Text(ref t)
+                if !ev.mods.ctrl
+                    && !ev.mods.alt
+                    && !ev.mods.logo
+                    && !ev.mods.cmd
+                    && single_printable_char(t) =>
+            {
+                if !tx.key_repeat() && history_available(s, &picker_id) {
+                    s.intent = Some(Intent::Raw(t.clone()));
                 }
                 return true;
             }
