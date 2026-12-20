@@ -2,7 +2,7 @@
 
 [总方案](README.md) · [RPC 对照](rpc.md) · [桌面交互](interaction.md)
 
-以 [19.8.2 设置宿主](https://github.com/can1357/oh-my-pi/blob/e3b95344b3f24c7bbe42c9e482b05419cd337a00/packages/coding-agent/src/config/settings-ui.ts)的实际返回为准。在隔离配置下读取 `orderedSettings()` 与 `createSettingsHost().entries` 的元数据。前者 713 个设置，后者 540 个不同路径，分布在 10 个页签。64 项有可见性条件，4 项标识为凭据。数量包括受条件限制的行，不能用一张截图枚举。末尾另列 173 个无通用设置行的路径，涵盖其他面板和配置文件使用的项。扩展安装后的插件页按运行时注册处理。
+以 [19.8.4 设置宿主](https://github.com/can1357/oh-my-pi/blob/8894f6f8e14a056e48b35d0c8d3dd7067f8b2cb2/packages/coding-agent/src/config/settings-ui.ts)的实际返回为准。在隔离配置下读取 `orderedSettings()` 与 `createSettingsHost().entries` 的元数据。前者 714 个设置，后者 541 个不同路径，分布在 10 个页签。其中 66 项有可见性条件，4 项标识为凭据。数量包括受条件限制的行，不能用一张截图枚举。末尾另列 173 个无通用设置行的路径，涵盖其他面板和配置文件使用的项。扩展安装后的插件页按运行时注册处理。
 
 ## 交互如何复用
 
@@ -27,6 +27,8 @@
 | 配置来源、实时刷新、恢复 | 配置域原生发现与文件监控，CLI `--profile`、`--config`、`--model` | **改**，向 UI 发脱敏有效快照与失败结果。**桌**只保留未提交编辑。用用户层、项目层、运行时覆盖、恢复默认、跨窗口更改核对读写层级 |
 
 ## 十个页签逐项盘点
+
+归入 [M5.3](native-selection/acceptance.md#m5-模型与运行配置)。M5.4 另查下方 173 个专用路径。粘贴运行效果在 M2 验证，设置变更与重启回读在 M5 验证。
 
 下面每行是一个原生设置路径，列内“直”仅说明局部命令可以直接使用。“改”均指完整的设置发现、写入、重置与回读还需 OMP 提供接口。对于显示项，桌面实现效果并保留 TUI 偏好可往返。对于会影响模型、工具、执行和存储的项，生效由 OMP 决定。列为“协议默认”的项应按 `main.ts:applyProtocolDefaults` 复核，配置来源有明确值时仍要尊重。不要为了追求对齐全局改写用户配置。
 
@@ -173,7 +175,7 @@
 | `images.urls.sshTarget` | string | — | 改设置读写，原生生效 |
 | `images.urls.sshRemotePort` | number | — | 改设置读写，原生生效 |
 
-### 交互（75 项）
+### 交互（76 项）
 
 | 设置路径 | 类型 | 原生条件 | 迁移判定 |
 |---|---|---|---|
@@ -210,6 +212,7 @@
 | `spelling.autocorrect` | boolean | macOS | 改设置读写，桌端呈现 |
 | `emojiAutocomplete` | boolean | — | 改设置读写，桌端呈现 |
 | `paste.largeMenuThreshold` | number | — | 改设置读写，桌端呈现 |
+| `paste.autoFileThreshold` | number | — | 原生判断超长粘贴转文件，0 关闭自动保存 |
 | `startup.quiet` | boolean | — | 改设置读写，原生生效，桌端配合 |
 | `startup.modelScopeNotice` | boolean | — | 改设置读写，原生生效，桌端配合 |
 | `startup.showSplash` | boolean | — | 改设置读写，原生生效，桌端配合 |
@@ -278,7 +281,7 @@
 | `compaction.idleTimeoutSeconds` | number | — | 改设置读写，原生生效 |
 | `compaction.supersedeReads` | boolean | — | 改设置读写，原生生效 |
 | `compaction.dropUseless` | boolean | — | 改设置读写，原生生效 |
-| `compaction.spotlightTargetTokens` | number | — | 改设置读写，原生生效 |
+| `compaction.spotlightTargetTokens` | number | spotlightEnabled | 改设置读写，原生生效 |
 | `snapcompact.systemPrompt` | enum | — | 改设置读写，原生生效 |
 | `snapcompact.toolResults` | boolean | — | 改设置读写，原生生效 |
 | `tools.textToolCalls` | boolean | — | 改设置读写，原生生效 |
@@ -495,7 +498,7 @@
 | `mcp.notifications` | boolean | — | 改设置读写，原生生效 |
 | `mcp.notificationDebounceMs` | number | — | 改设置读写，原生生效 |
 | `spotlight.experiment.enabled` | boolean | — | 改设置读写，原生生效 |
-| `spotlight.model` | string | — | 改设置读写，原生生效 |
+| `spotlight.model` | string | spotlightEnabled | 改设置读写，原生生效 |
 | `dev.perfSampling` | boolean | — | 改设置读写，原生生效 |
 
 ### 任务（48 项）
@@ -568,7 +571,7 @@
 | `providers.kimiApiFormat` | enum | — | 改设置读写，原生生效 |
 | `providers.openaiWebsockets` | enum | — | 改设置读写，原生生效 |
 | `providers.openaiResponsesWebsockets` | boolean | — | 改设置读写，原生生效 |
-| `providers.stencilDeltaTunnel` | boolean | — | 改设置读写，原生生效 |
+| `providers.deltaTunnel` | boolean | — | 改设置读写，原生生效 |
 | `providers.openaiLiveSteering` | boolean | — | 改设置读写，原生生效 |
 | `providers.geminiStreamToolArguments` | boolean | — | 改设置读写，原生生效 |
 | `providers.muse-code.storeResponses` | boolean | — | 改设置读写，原生生效 |
@@ -589,7 +592,7 @@
 | `live.noiseSuppression` | boolean | — | 改设置读写，原生生效，桌端配合 |
 | `live.autoGain` | boolean | — | 改设置读写，原生生效，桌端配合 |
 | `live.endpoint` | string | — | 改设置读写，原生生效，桌端配合 |
-| `live.apiKey` | string | — | 改设置读写，原生生效，桌端配合 |
+| `live.apiKey` | string | — | 改设置读写，原生保管，桌端只写 |
 | `live.sleepPrevention` | enum | — | 改设置读写，原生生效，桌端配合 |
 | `tts.localVoice` | enum | — | 改设置读写，原生生效，桌端配合 |
 | `tts.localSpeed` | number | — | 改设置读写，原生生效，桌端配合 |
@@ -653,4 +656,4 @@
 
 ## 升级核对
 
-按版本比较 713 个路径的新增、删除、条件、默认、层级和凭据标志。38 项声明 RPC 协议默认，其中 26 项有通用设置行。以注册表为准，不从说明文档推断默认值。逐页验证空配置、持久化重启、无权限以及隐藏后重新出现。插件、环境设备、模型和供应商返回的动态选项另按当次运行核对。以上是元数据盘点，并未对 540 行逐个执行写入。
+38 项声明 RPC 协议默认，其中 26 项有通用设置行。按版本比较 714 个路径的新增、删除、条件、默认、层级和凭据标志。以注册表为准，不从说明文档推断默认值。逐页验证空配置、持久化重启、无权限以及隐藏后重新出现。插件、环境设备、模型和供应商返回的动态选项另按当次运行核对。以上是元数据盘点，并未对 541 行逐个执行写入。

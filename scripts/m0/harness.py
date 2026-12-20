@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(os.environ['M0_ROOT']).resolve()
 PI = ROOT / 'node_modules/@oh-my-pi'
 SRC = PI / 'pi-coding-agent/src'
-WIRE = (PI / 'pi-wire/src/tsp.ts').read_text()
+WIRE = (PI / 'pi-wire/src/tsp.ts').read_text(encoding='utf-8')
 KINDS = re.findall(r'"([\w-]+)"', WIRE.split('export const TSP_KINDS = [')[1].split('] as const')[0])
 assert len(KINDS) == 52, KINDS
 START = b'\x1b_tsp;'
@@ -104,11 +104,15 @@ class Lab:
 class Host:
     """管理一个进程。TSP 和独立 RPC 分用标准流及继承的私有套接字。"""
 
-    def __init__(self, lab, args, tools, setup, extra, model):
+    def init_views(self, lab):
+        """初始挂载状态与传输方式无关。"""
         self.lab = lab
         self.views, self.frames, self.opens, self.chunks = {}, [], [], {}
         self.nodes = {}
         self.sf, self.buffer, self.noise = None, b'', b''
+
+    def __init__(self, lab, args, tools, setup, extra, model):
+        self.init_views(lab)
         self.rpc, child = socket.socketpair()
         self.rpc.settimeout(5)
         env = dict(PATH=os.environ['PATH'], HOME=str(lab.home), TMPDIR=str(lab.temp),
@@ -187,12 +191,16 @@ class Host:
                                    f'last={str(self.frames[-1:])[-380:]}, {self.noise[-260:]}, {err[-950:]}')
             self.pump(0.04)
 
+    def read_chunk(self, timeout):
+        """POSIX 管道可直接用 select 等待，Windows 实验替换这一处收包入口。"""
+        if select.select([self.proc.stdout], [], [], timeout)[0]:
+            return os.read(self.proc.stdout.fileno(), 65536)
+        return b''
+
     def pump(self, seconds):
         until = time.monotonic() + seconds
         while time.monotonic() < until:
-            if not select.select([self.proc.stdout], [], [], max(0, until - time.monotonic()))[0]:
-                return
-            data = os.read(self.proc.stdout.fileno(), 65536)
+            data = self.read_chunk(max(0, until - time.monotonic()))
             if not data:
                 return
             self.buffer += data
@@ -212,8 +220,13 @@ class Host:
                 body = self.chunks.pop(key, b'') + body
                 if b'm' in params:
                     self.chunks[key] = body
+                elif verb == b'b':
+                    self.blob(params, body)
                 elif verb in (b'q', b'o', b'f', b'x'):
                     self.receive(verb, json.loads(body))
+
+    def blob(self, params, body):
+        """普通交互测试不保留资源，录制端按原始字节核对资源摘要。"""
 
     def receive(self, verb, data):
         if verb == b'q':

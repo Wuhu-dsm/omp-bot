@@ -72,4 +72,4 @@
 | 设置总路径及面板行 | 713、540 | 714、541 | 增加 `paste.autoFileThreshold`。`providers.stencilDeltaTunnel` 变更为 `providers.deltaTunnel`。验证旧配置读取和热生效 |
 | TSP | 52 类节点、12 类操作、26 个事件名 | wire 定义相同 | [发送端](https://github.com/can1357/oh-my-pi/blob/v19.8.4/packages/tui/src/native/backend.ts) 调整常规批次大小与慢输出处理，另验大历史、单次超大操作、重同步和焦点 |
 
-命令取内置注册表的主名、别名、子命令和实际处理器，设置分别读取 `orderedSettings` 与 `createSettingsHost().entries`。协议与键位按源码声明对照。以上只有所列场景进行了进程复测，不能推断所有入口都已完成桌面验收。下一步按[总方案](README.md)的 M0 使用同样输入验证拟议宿主。
+命令取内置注册表的主名、别名、子命令和实际处理器，设置分别读取 `orderedSettings` 与 `createSettingsHost().entries`。协议与键位按源码声明对照。以上只有所列场景进行了进程复测，不能推断所有入口都已完成桌面验收。宿主验证见 [M0](m0.md)，后续交付按[各期验收表](native-selection/acceptance.md)逐项核对。

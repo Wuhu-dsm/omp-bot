@@ -1,38 +1,16 @@
-"""在新建的临时发行包副本上先跑反例，再打入剩余源码改动并复测。"""
+"""在隔离发行包上按 Fork 提交复现原版反例并回归 POSIX 宿主。"""
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+from omp_source import BOOTSTRAP, POSIX, UPSTREAM, materialize
+
 HERE = Path(__file__).resolve().parent
 TESTS = ('session', 'plan', 'agents', 'approval', 'record', 'extensions', 'queue_reload', 'background')
-
-
-def apply(root, bootstrap):
-    """把上游 Git 路径映射到同版源码发行包。逐文件校验前后 Git 对象，防止零上下文错位。"""
-    base = root / 'node_modules/@oh-my-pi'
-    patch = (HERE / 'omp.patch').read_text().replace('a/packages/', 'a/pi-').replace('b/packages/', 'b/pi-')
-    chunks = re.split(r'(?m)(?=^diff --git )', patch)
-    for diff in filter(None, chunks):
-        name = diff.splitlines()[0].split(' b/')[1]
-        if (name in ('pi-coding-agent/src/main.ts', 'pi-coding-agent/src/rpc.ts')) != bootstrap:
-            continue
-        path = base / name
-        before, after = diff.splitlines()[1 if 'new file mode' not in diff else 2].split()[1].split('..')
-
-        def verify(expected):
-            actual = subprocess.check_output(['git', 'hash-object', str(path)], cwd=base,
-                                             text=True).strip() if path.exists() else '0' * 40
-            if actual != expected:
-                raise ValueError(f'源码与锁定版本不一致，停止应用差异 {name}')
-
-        verify(before)
-        subprocess.run(['git', 'apply', '--unidiff-zero', '-'], input=diff, text=True, cwd=base, check=True)
-        verify(after)
 
 
 def run(root, control, live):
@@ -48,11 +26,11 @@ def run(root, control, live):
         shutil.copyfile(HERE / name, root / name)
     subprocess.run(['npm', 'ci', '--prefer-offline', '--ignore-scripts', '--no-fund', '--no-audit'],
                    cwd=root, env=env, check=True, timeout=300)
-    apply(root, True)
     if control:
+        materialize(root, UPSTREAM, BOOTSTRAP)
         for item in ('approval', 'record'):
             test(item, '--control')
-    apply(root, False)
+    materialize(root, BOOTSTRAP if control else UPSTREAM, POSIX)
     subprocess.run(['bun', str(HERE / 'check.mts')], cwd=root, env=env, check=True, timeout=150)
     for item in TESTS:
         test(item)
