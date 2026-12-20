@@ -7,7 +7,11 @@ impl Surface {
             Some("resize") => matches!(event["cols"].as_u64(), Some(1..=65535)),
             Some("visible") => event["visible"].is_boolean(),
             Some("focus")
-                if !self.suspended && grant["approval"] == "" && !self.blocking_panel() =>
+                if !self.suspended
+                    && grant["approval"] == ""
+                    && !self.blocking_panel()
+                    && !self.has_hotkeys_sheet()
+                    && !self.has_history_picker() =>
             {
                 event["id"]
                     .as_str()

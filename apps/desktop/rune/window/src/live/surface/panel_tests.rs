@@ -376,3 +376,354 @@ fn mounted_panel_frames() {
         ]
     );
 }
+
+#[test]
+fn hotkeys_sheet_renders_mounted_rows_only_and_routes_close_callback() {
+    let mut rt = rune::Runtime::new(
+        State {
+            live: Session {
+                key: "main",
+                client: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        view,
+        (960., 760.),
+        rune::Env::new(true, 1.),
+    );
+    let close_id = "layer/^report/0/actions/close";
+    let mut frame = json!({
+        "op":"bind","sf":"s","s":1,
+        "binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+        "nodes":[
+            {"id":"editor","parent":"s","k":"editor","p":{"sendable":true,"text":""}},
+            {"id":"layer/^report","parent":"s","k":"overlay","p":{"role":"omp.overlay.hotkeys","modal":true,"head":"Keyboard shortcuts"}},
+            {"id":"layer/^report/0","parent":"layer/^report","k":"col","p":{}},
+            {"id":"layer/^report/0/g0","parent":"layer/^report/0","k":"section","p":{"head":"Navigation","role":"omp.hotkeys.group"}},
+            {"id":"layer/^report/0/g0/0","parent":"layer/^report/0/g0","k":"table","p":{
+                "role":"omp.hotkeys.table",
+                "cols":[{"id":"keys","head":"Key"},{"id":"action","head":"Action","grow":1}],
+                "rows":[
+                    {"id":"0","cells":{"keys":[{"t":"ctrl+alt+z","s":"key"}],"action":[{"t":"Custom move "},{"t":"foo","s":"code"}]}},
+                    {"id":"1","cells":{"keys":[{"t":"Disabled","s":"dim"}],"action":[{"t":"Unbound action"}]}}
+                ]
+            }},
+            {"id":"layer/^report/0/g1","parent":"layer/^report/0","k":"section","p":{"head":"CustomGroup","role":"omp.hotkeys.group"}},
+            {"id":"layer/^report/0/g1/0","parent":"layer/^report/0/g1","k":"table","p":{
+                "role":"omp.hotkeys.table",
+                "cols":[{"id":"keys","head":"Key"},{"id":"action","head":"Action","grow":1}],
+                "rows":[
+                    {"id":"0","cells":{"keys":[{"t":"#<number>","s":"code"},{"t":" / ","s":"dim"},{"t":"ctrl+shift+k","s":"key"}],"action":[{"t":"Reference "},{"t":"#3164","s":"code"}]}}
+                ]
+            }},
+            {"id":"layer/^report/0/actions","parent":"layer/^report/0","k":"row","p":{"role":"omp.actions"}},
+            {"id":"layer/^report/0/actions/0","parent":"layer/^report/0/actions","k":"spacer","p":{"grow":1}},
+            {"id":close_id,"parent":"layer/^report/0/actions","k":"button","p":{"role":"omp.btn","text":"Close","keys":["escape"],"actions":{"click":"close"}}}
+        ]
+    });
+
+    rt.update(|s, tx| {
+        s.ui.overview = false;
+        s.draft.replace_text("保留草稿");
+        update(s, tx, frame.clone());
+    });
+    rt.frame(0.);
+
+    // 仅渲染 OMP 下发的分组和行，不硬编码默认快捷键表。
+    assert_eq!(rt.state.live.timeline.answers(), 0);
+    assert!(rt.state.live.editor.is_null());
+    assert!(!rt.state.read_only);
+    assert_eq!(rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups.len(), 2);
+    assert_eq!(rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups[0].title, "导航");
+    assert_eq!(rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups[1].title, "CustomGroup");
+    let first_key = &rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups[0].rows[0].cells[0].1[0];
+    assert_eq!(first_key.text, "ctrl+alt+z");
+    assert!(rt.find("hotkeys-sheet").is_some());
+    assert!(rt.find("hotkeys-group-0").is_some());
+    assert!(rt.find("hotkeys-group-1").is_some());
+    assert!(rt.find("hotkeys-group-2").is_none());
+
+    // 点击卡片内部不关闭。
+    let (sx, sy) = rt.find("hotkeys-sheet").unwrap();
+    rt.pointer_move(sx, sy);
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
+    rt.frame(0.);
+    assert!(rt.state.intent.is_none());
+
+    // 点击关闭按钮发出原 close 回调。
+    let (x, y) = rt.find("hotkeys-close").unwrap();
+    rt.pointer_move(x, y);
+    assert_eq!(rt.cursor(), Cursor::Pointer);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert_eq!(rt.state.intent.take(), Some(Intent::Action("close", close_id.into())));
+
+    // Esc 发出同一 close 回调，并保持草稿不动。
+    let escape = KeyEvent {
+        key: Key::Escape,
+        mods: Mods::NONE,
+    };
+    rt.update(|s, tx| {
+        assert!(super::panel_key(s, &escape, tx));
+        assert_eq!(s.intent.take(), Some(Intent::Action("close", close_id.into())));
+        // 浮层开启期间吞掉全局面板快捷键，防止穿透。
+        assert!(super::panel_key(s, &KeyEvent { key: Key::Command('k'), mods: Mods::CTRL }, tx));
+        assert!(s.intent.is_none());
+    });
+
+    // epoch 变更导致按下失效。
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frame["binding"]["epoch"] = json!("2");
+    rt.update(|s, tx| update(s, tx, frame.clone()));
+    rt.frame(0.);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(rt.state.intent.is_none());
+
+    // 禁用按钮或审批激活时均不发出动作。
+    frame["nodes"][9]["p"]["busy"] = true.into();
+    rt.update(|s, tx| {
+        update(s, tx, frame.clone());
+        assert!(super::panel_key(s, &escape, tx));
+        assert!(s.intent.is_none());
+    });
+    frame["nodes"][9]["p"]["busy"] = false.into();
+    frame["binding"]["approval"] = json!("req1");
+    rt.update(|s, tx| {
+        update(s, tx, frame.clone());
+        super::panel_key(s, &escape, tx);
+        assert!(s.intent.is_none());
+        assert_eq!(s.draft.text, "保留草稿");
+    });
+
+    // 可选输出 PNG 截图供视觉复核。
+    if let Some(dir) = std::env::var_os("OMP_OVERLAY_SHOT_DIR") {
+        let dir = PathBuf::from(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let shot_frame = json!({
+            "op":"bind","sf":"s","s":2,
+            "binding":{"root":"r","host":"h","epoch":"3","window":"main","approval":""},
+            "nodes":[
+                {"id":"editor","parent":"s","k":"editor","p":{"sendable":true,"text":""}},
+                {"id":"layer/^report","parent":"s","k":"overlay","p":{"role":"omp.overlay.hotkeys","modal":true,"head":"Keyboard shortcuts"}},
+                {"id":"layer/^report/0","parent":"layer/^report","k":"col","p":{}},
+                {"id":"layer/^report/0/g0","parent":"layer/^report/0","k":"section","p":{"head":"Navigation","role":"omp.hotkeys.group"}},
+                {"id":"layer/^report/0/g0/0","parent":"layer/^report/0/g0","k":"table","p":{
+                    "role":"omp.hotkeys.table",
+                    "cols":[{"id":"keys","head":"Key"},{"id":"action","head":"Action","grow":1}],
+                    "rows":[
+                        {"id":"0","cells":{"keys":[{"t":"up","s":"key"},{"t":" ","s":"dim"},{"t":"down","s":"key"},{"t":" ","s":"dim"},{"t":"left","s":"key"},{"t":" ","s":"dim"},{"t":"right","s":"key"}],"action":[{"t":"Move cursor / browse history"}]}},
+                        {"id":"1","cells":{"keys":[{"t":"ctrl+a","s":"key"},{"t":" ","s":"dim"},{"t":"home","s":"key"}],"action":[{"t":"Start of line"}]}}
+                    ]
+                }},
+                {"id":"layer/^report/0/g1","parent":"layer/^report/0","k":"section","p":{"head":"Editing","role":"omp.hotkeys.group"}},
+                {"id":"layer/^report/0/g1/0","parent":"layer/^report/0/g1","k":"table","p":{
+                    "role":"omp.hotkeys.table",
+                    "cols":[{"id":"keys","head":"Key"},{"id":"action","head":"Action","grow":1}],
+                    "rows":[
+                        {"id":"0","cells":{"keys":[{"t":"enter","s":"key"}],"action":[{"t":"Send message"}]}},
+                        {"id":"1","cells":{"keys":[{"t":"shift+enter","s":"key"},{"t":" ","s":"dim"},{"t":"alt+enter","s":"key"}],"action":[{"t":"New line"}]}},
+                        {"id":"2","cells":{"keys":[{"t":"ctrl+k","s":"key"}],"action":[{"t":"Delete to end of line"}]}}
+                    ]
+                }},
+                {"id":"layer/^report/0/g2","parent":"layer/^report/0","k":"section","p":{"head":"Other","role":"omp.hotkeys.group"}},
+                {"id":"layer/^report/0/g2/0","parent":"layer/^report/0/g2","k":"table","p":{
+                    "role":"omp.hotkeys.table",
+                    "cols":[{"id":"keys","head":"Key"},{"id":"action","head":"Action","grow":1}],
+                    "rows":[
+                        {"id":"0","cells":{"keys":[{"t":"ctrl+r","s":"key"}],"action":[{"t":"Search prompt history"}]}},
+                        {"id":"1","cells":{"keys":[{"t":"#<number>","s":"code"}],"action":[{"t":"GitHub issue/PR reference (e.g. "},{"t":"#3164","s":"code"},{"t":")"}]}},
+                        {"id":"2","cells":{"keys":[{"t":"Disabled","s":"dim"}],"action":[{"t":"Speech-to-text (push-to-talk)"}]}}
+                    ]
+                }},
+                {"id":"layer/^report/0/actions","parent":"layer/^report/0","k":"row","p":{"role":"omp.actions"}},
+                {"id":"layer/^report/0/actions/0","parent":"layer/^report/0/actions","k":"spacer","p":{"grow":1}},
+                {"id":close_id,"parent":"layer/^report/0/actions","k":"button","p":{"role":"omp.btn","text":"Close","keys":["escape"],"actions":{"click":"close"}}}
+            ]
+        });
+        for (dark, suffix) in [(true, "dark"), (false, "light")] {
+            let mut spec = AppSpec::without_init("omp-bot", (960., 760.), view);
+            spec.on_key = Some(crate::shell::key);
+            let mut app = App::new_with(spec, move || {
+                let mut ui = crate::shell::Ui::default();
+                ui.dark = dark;
+                ui.overview = false;
+                State {
+                    live: Session {
+                        key: "main",
+                        client: true,
+                        ..Default::default()
+                    },
+                    ui,
+                    ..State::default()
+                }
+            })
+            .headless_stepper(HeadlessStepperConfig::default().dark(dark))
+            .unwrap();
+            app.runtime_mut().update(|s, tx| update(s, tx, shot_frame.clone()));
+            app.step_frames(20).unwrap();
+            let (pic, _) = app.step_and_read_rgba().unwrap();
+            fs::write(
+                dir.join(format!("hotkeys-{suffix}.png")),
+                rune::encode_png_rgba8(pic.width, pic.height, &pic.bytes).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn history_picker_projects_hits_and_routes_select_activate_close() {
+    let mut rt = rune::Runtime::new(
+        State {
+            live: Session {
+                key: "main",
+                client: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        view,
+        (960., 760.),
+        rune::Env::new(true, 1.),
+    );
+    let frame = json!({
+        "op":"bind","sf":"s","s":1,
+        "binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+        "nodes":[
+            {"id":"hp","parent":"s","k":"picker","p":{
+                "title":"History","noun":"prompts","query":"🎯修复","cursor":4,"selected":"10",
+                "placeholder":"Search prompts…","empty":"No history yet",
+                "items":[
+                    {"id":"10","label":"🎯修复快捷键布局","detail":"D:/work","facts":{"when":"2m"},"hits":[[0,4]],"title":"2026-12-20 20:00"},
+                    {"id":"11","label":"禁用项","disabled":true},
+                    {"id":"12","label":"检查历史搜索","facts":{"when":"1h"}}
+                ],
+                "actions":[{"id":"insert","label":"Insert"},{"id":"close","label":"Close"},{"id":"clear","label":"Clear"}]
+            }}
+        ]
+    });
+    rt.update(|s, tx| {
+        s.ui.overview = false;
+        s.draft.replace_text("原草稿");
+        update(s, tx, frame);
+    });
+    rt.frame(0.);
+    assert!(!rt.state.read_only);
+    assert!(rt.state.live.editor.is_null());
+    assert!(rt.find("history-picker").is_some());
+
+    // Down 跳过禁用项，选中 12。
+    rt.update(|s, tx| {
+        assert!(super::panel_key(s, &KeyEvent { key: Key::Down, mods: Mods::NONE }, tx));
+        assert_eq!(s.intent.take(), Some(Intent::Complete("hp".into(), "12".into())));
+    });
+    // Enter 激活当前选中项并记录草稿基准。
+    rt.update(|s, tx| {
+        assert!(super::panel_key(s, &KeyEvent { key: Key::Enter, mods: Mods::NONE }, tx));
+        assert_eq!(s.intent.take(), Some(Intent::Activate("hp".into(), "10".into())));
+        assert_eq!(s.live.completing.as_deref(), Some("原草稿"));
+    });
+    // sync_draft: true 接收 OMP 返回的正文并写入草稿。
+    let close_sync = json!({
+        "op":"patch","sf":"s","from":1,"s":2,"sync_draft":true,
+        "binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+        "ops":[
+            ["del","hp"],
+            ["add","ed","s",null,{"id":"ed","k":"editor","p":{"sendable":true,"text":"🎯修复快捷键布局","cursor":9}}]
+        ]
+    });
+    rt.update(|s, tx| update(s, tx, close_sync));
+    assert_eq!(rt.state.draft.text, "🎯修复快捷键布局");
+    assert!(rt.state.live.timeline.panels.history.is_none());
+
+    // 重新挂载后点击清空与关闭按钮。
+    let reopen = json!({
+        "op":"bind","sf":"s","s":3,
+        "binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+        "nodes":[
+            {"id":"hp","parent":"s","k":"picker","p":{
+                "title":"History","noun":"prompts","query":"abc","cursor":3,"selected":"10",
+                "items":[{"id":"10","label":"abc prompt"}],
+                "actions":[{"id":"insert","label":"Insert"},{"id":"close","label":"Close"},{"id":"clear","label":"Clear"}]
+            }}
+        ]
+    });
+    rt.update(|s, tx| update(s, tx, reopen));
+    rt.frame(0.);
+    let (cx, cy) = rt.find("history-clear").unwrap();
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.);
+    let mut cleared = None;
+    rt.update(|s, _| cleared = s.intent.take());
+    assert_eq!(cleared, Some(Intent::Action("clear", "hp".into())));
+    rt.frame(0.);
+
+    if let Some(dir) = std::env::var_os("OMP_OVERLAY_SHOT_DIR") {
+        let dir = PathBuf::from(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let shot_frame = json!({
+            "op":"bind","sf":"s","s":4,
+            "binding":{"root":"r","host":"h","epoch":"1","window":"main","approval":""},
+            "nodes":[
+                {"id":"hp","parent":"s","k":"picker","p":{
+                    "title":"History","noun":"prompts","query":"快捷键","cursor":3,"selected":"10",
+                    "placeholder":"Search prompts…","empty":"No history yet",
+                    "items":[
+                        {"id":"10","label":"修复快捷键浮层布局","detail":"D:/AI-STUDY/omp-bot","facts":{"when":"2m"},"hits":[[2,5]],"title":"2026-12-20 20:00"},
+                        {"id":"11","label":"检查 Ctrl+R 提示历史快捷键","detail":"D:/work","facts":{"when":"1h"},"hits":[[14,17]]},
+                        {"id":"12","label":"不可用历史项","disabled":true,"facts":{"when":"3d"}}
+                    ],
+                    "actions":[{"id":"insert","label":"Insert"},{"id":"close","label":"Close"},{"id":"clear","label":"Clear"}]
+                }}
+            ]
+        });
+        for (dark, suffix) in [(true, "dark"), (false, "light")] {
+            let mut spec = AppSpec::without_init("omp-bot", (960., 760.), view);
+            spec.on_key = Some(crate::shell::key);
+            let mut app = App::new_with(spec, move || {
+                let mut ui = crate::shell::Ui::default();
+                ui.dark = dark;
+                ui.overview = false;
+                State {
+                    live: Session {
+                        key: "main",
+                        client: true,
+                        ..Default::default()
+                    },
+                    ui,
+                    ..State::default()
+                }
+            })
+            .headless_stepper(HeadlessStepperConfig::default().dark(dark))
+            .unwrap();
+            app.runtime_mut().update(|s, tx| update(s, tx, shot_frame.clone()));
+            app.step_frames(20).unwrap();
+            let (pic, _) = app.step_and_read_rgba().unwrap();
+            fs::write(
+                dir.join(format!("history-{suffix}.png")),
+                rune::encode_png_rgba8(pic.width, pic.height, &pic.bytes).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    let (x, y) = rt.find("history-close").unwrap();
+    rt.pointer_move(x, y);
+    let cursor_close = rt.cursor();
+    rt.pointer_down(x, y);
+    let pressed = rt.state.controls.pressed_item.clone();
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert_eq!(
+        rt.state.intent.take(),
+        Some(Intent::Action("close", "hp".into())),
+        "history-close ({x},{y}) cursor={cursor_close:?} pressed={pressed:?} clear=({cx},{cy}) intent_after_up"
+    );
+}

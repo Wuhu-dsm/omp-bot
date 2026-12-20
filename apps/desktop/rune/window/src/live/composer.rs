@@ -2,9 +2,10 @@
 use super::{State, Value, json};
 use crate::shell::Suggestion;
 
-const COMMANDS: [(&str, &str); 5] = [
+const COMMANDS: [(&str, &str); 6] = [
     ("new", "新建会话"),
     ("resume", "继续会话"),
+    ("hotkeys", "快捷键"),
     ("quit", "退出"),
     ("q", "退出"),
     ("exit", "退出"),

@@ -232,3 +232,123 @@ fn resync_quarantines_bad_frames_and_never_replays_actions() -> io::Result<()> {
     std::fs::remove_dir(home)?;
     Ok(())
 }
+
+#[test]
+fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> io::Result<()> {
+    let catalog = crate::catalog::Catalog::new("model", None)?;
+    let mut bridge = Bridge::new(Path::new(""), &catalog, false);
+    bridge.root = Some("r".into());
+    let (ask, _held) = mpsc::channel();
+    let (ready, replies) = mpsc::channel();
+    bridge.connection = Some(Connection { ask, replies });
+    let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
+    for _ in 0..20 {
+        ready
+            .send(Ok(json!({"binding":grant,"rejected":0})))
+            .unwrap();
+    }
+    let mut input = Vec::new();
+    let mut ui = Vec::new();
+    let init = json!({"sf":"s","s":1,"ops":[["add","ed","s",null,{"id":"ed","k":"editor","p":{"sendable":true,"cursor":0,"text":"/hotkeys"}}]]});
+    bridge.wire.feed(
+        format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(),
+        &mut input,
+    )?;
+    bridge.wire.view(&grant).unwrap();
+    bridge.list_due = false;
+    input.clear();
+    ui.clear();
+
+    // 1. /hotkeys 不触发切会话 readonly notice，挂载后解析且 keep=false。
+    let open_hk = json!({"window":"main","binding":grant,"event":{"ev":"send","sf":"s","id":"ed","text":"/hotkeys"}});
+    bridge.send(&open_hk, &mut input, &mut ui)?;
+    assert!(!input.is_empty());
+    assert!(ui.is_empty(), "不应输出切会话 readonly 提示");
+    let mount_hk = json!({"sf":"s","s":2,"ops":[
+        ["add","hk","s",null,{"id":"hk","k":"overlay","p":{"role":"omp.overlay.hotkeys","modal":true},"c":[
+            {"id":"hk/0","k":"col","c":[
+                {"id":"hk/0/actions","k":"row","p":{"role":"omp.actions"},"c":[
+                    {"id":"hk/0/actions/close","k":"button","p":{"role":"omp.btn","actions":{"click":"close"}}}
+                ]}
+            ]}
+        ]}]
+    ]});
+    bridge.feed(format!("\x1b_tsp;f;{mount_hk}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let updates = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0]["op"], "ack");
+    assert_eq!(updates[0]["accepted"], true);
+    assert_eq!(updates[0]["keep"], false);
+    assert_eq!(updates[1]["op"], "patch");
+
+    // 2. 关闭 hotkeys 在卸载前不误判 resolved，卸载后 keep=true。
+    input.clear();
+    ui.clear();
+    let close_hk = json!({"window":"main","binding":grant,"event":{"ev":"action","sf":"s","id":"hk/0/actions/close","act":"close"}});
+    bridge.send(&close_hk, &mut input, &mut ui)?;
+    assert!(bridge.sent.is_some());
+    let unrelated = json!({"sf":"s","s":3,"ops":[["set","ed",{"text":""}]]});
+    bridge.feed(format!("\x1b_tsp;f;{unrelated}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    assert!(bridge.sent.is_some(), "无关帧不应提前确认 hotkeys.close");
+    ui.clear();
+    let del_hk = json!({"sf":"s","s":4,"ops":[["del","hk"]]});
+    bridge.feed(format!("\x1b_tsp;f;{del_hk}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let updates = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(updates[0]["op"], "ack");
+    assert_eq!(updates[0]["accepted"], true);
+    assert_eq!(updates[0]["keep"], true);
+    assert_eq!(updates[1]["op"], "patch");
+
+    // 3. Ctrl+R raw 触发并解析 history_picker，随后 select / raw Delete / activate(sync_draft=true)。
+    input.clear();
+    ui.clear();
+    bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"raw","sf":"s","raw":"\x12"}}), &mut input, &mut ui)?;
+    assert!(String::from_utf8_lossy(&input).contains("raw;host=host;root=r;window=main;epoch=valid;approval=;\"\\u0012\""));
+    let mount_hp = json!({"sf":"s","s":5,"ops":[
+        ["add","hp","s",null,{"id":"hp","k":"picker","p":{"noun":"prompts","query":"","cursor":0,"selected":"1","items":[{"id":"1","label":"alpha"},{"id":"2","label":"beta"}]}}]
+    ]});
+    bridge.feed(format!("\x1b_tsp;f;{mount_hp}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let updates = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(updates[0]["op"], "ack");
+    assert_eq!(updates[0]["accepted"], true);
+    assert_eq!(updates[0]["keep"], true);
+
+    ui.clear();
+    bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"select","sf":"s","id":"hp","item":"2"}}), &mut input, &mut ui)?;
+    let sel_hp = json!({"sf":"s","s":6,"ops":[["set","hp",{"selected":"2"}]]});
+    bridge.feed(format!("\x1b_tsp;f;{sel_hp}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let updates = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(updates[0]["op"], "ack");
+    assert_eq!(updates[0]["accepted"], true);
+
+    ui.clear();
+    bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"raw","sf":"s","raw":"\x1b[3~"}}), &mut input, &mut ui)?;
+    let del_item = json!({"sf":"s","s":7,"ops":[["set","hp",{"selected":"1","items":[{"id":"1","label":"alpha"}]}]]});
+    bridge.feed(format!("\x1b_tsp;f;{del_item}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let updates = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(updates[0]["op"], "ack");
+    assert_eq!(updates[0]["accepted"], true);
+
+    ui.clear();
+    bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"activate","sf":"s","id":"hp","item":"1"}}), &mut input, &mut ui)?;
+    let close_hp = json!({"sf":"s","s":8,"ops":[["del","hp"],["set","ed",{"text":"alpha","cursor":5}]]});
+    bridge.feed(format!("\x1b_tsp;f;{close_hp}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let updates = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(updates[0]["op"], "ack");
+    assert_eq!(updates[0]["accepted"], true);
+    assert_eq!(updates[0]["keep"], true);
+    assert_eq!(updates[1]["sync_draft"], true);
+    Ok(())
+}

@@ -87,7 +87,34 @@ struct Receipt {
     action: String,
     sent: Instant,
     edit: Option<Value>,
+    expected: Option<Value>,
     panel: Option<crate::surface::mounted_panel::PanelAction>,
+}
+
+fn is_session_switch(action: &str) -> bool {
+    action == "/new" || wire::exit(action) || action.starts_with("/resume ")
+}
+
+fn history_snapshot(surface: &Surface) -> Option<Value> {
+    surface
+        .nodes
+        .values()
+        .find(|n| wire::history_picker(&n.data) && surface.visible(n))
+        .map(|n| {
+            let p = &n.data["p"];
+            let ids: Vec<_> = p["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| item["id"].clone())
+                .collect();
+            json!({
+                "query": p["query"],
+                "cursor": p["cursor"],
+                "selected": p["selected"],
+                "ids": ids,
+            })
+        })
 }
 
 pub(crate) struct Bridge<'a> {
@@ -285,7 +312,10 @@ impl<'a> Bridge<'a> {
 
     fn refresh(&mut self, ui: &mut impl Write) -> io::Result<()> {
         let (grant, rejected) = self.inspect()?;
-        let switch = self.sent.as_ref().filter(|s| s.action.starts_with('/'));
+        let switch = self
+            .sent
+            .as_ref()
+            .filter(|s| is_session_switch(&s.action));
         if let Some(r) = &self.sent
             && r.sent.elapsed() > Duration::from_secs(15)
         {
@@ -345,6 +375,21 @@ impl<'a> Bridge<'a> {
                 "send" => prompts(surface) > r.prompts || stop(surface).is_some(),
                 "interrupt" => stop(surface).is_none(),
                 "approve" | "deny" => r.binding["approval"] != grant["approval"],
+                "/hotkeys" => surface.has_hotkeys_sheet(),
+                "hotkeys.close" => !surface.has_hotkeys_sheet(),
+                "raw.history.open" => surface.has_history_picker(),
+                "history.close" | "history.activate" | "history.insert" => {
+                    !surface.has_history_picker()
+                }
+                "history.select" => history_snapshot(surface).is_some_and(|snap| {
+                    r.expected.as_ref().is_some_and(|item| snap["selected"] == *item)
+                }),
+                "history.clear" => {
+                    history_snapshot(surface).is_some_and(|snap| snap["query"] == "")
+                }
+                "raw.history.key" => {
+                    history_snapshot(surface).as_ref() != r.expected.as_ref()
+                }
                 "status.model" => surface.nodes.values().any(|n| wire::model_picker(&n.data)),
                 "activate" | "close" => {
                     !surface.nodes.values().any(|n| wire::model_picker(&n.data))
@@ -355,15 +400,35 @@ impl<'a> Bridge<'a> {
                     .any(|n| n.data["p"]["role"] == "omp.autocomplete"),
                 _ => switched,
             };
-            let panel_timeout = r.panel.is_some() && !resolved && r.sent.elapsed() >= RPC_TIMEOUT;
+            let overlay_wait = matches!(
+                r.action.as_str(),
+                "/hotkeys"
+                    | "hotkeys.close"
+                    | "raw.history.open"
+                    | "history.close"
+                    | "history.activate"
+                    | "history.insert"
+                    | "history.select"
+                    | "history.clear"
+                    | "raw.history.key"
+            );
+            let panel_timeout =
+                (r.panel.is_some() || overlay_wait) && !resolved && r.sent.elapsed() >= RPC_TIMEOUT;
             let refused = rejected > r.rejected
                 || panel_timeout
                 || (r.edit.is_some() && r.sent.elapsed() >= RPC_TIMEOUT);
             if refused || resolved || r.binding != grant {
-                sync_draft = r.action == "select" && resolved && !refused;
+                sync_draft = matches!(
+                    r.action.as_str(),
+                    "select" | "history.activate" | "history.insert"
+                ) && resolved
+                    && !refused;
                 changed_model |= r.action == "activate" && resolved && !refused;
-                let keep =
-                    refused || !resolved || (r.action != "send" && !r.action.starts_with('/'));
+                let keep = refused
+                    || !resolved
+                    || (r.action != "send"
+                        && !is_session_switch(&r.action)
+                        && r.action != "/hotkeys");
                 let accepted = resolved && !refused;
                 if let Some(expected) = &r.edit {
                     edit_ack = Some(
@@ -505,8 +570,22 @@ impl<'a> Bridge<'a> {
             .trim_end_matches(' ');
         let act = event["act"].as_str().unwrap_or_default();
         let edit = event["ev"] == "edit";
+        let raw = event["ev"] == "raw";
         let picker = event["ev"] == "activate";
         let select = event["ev"] == "select";
+        let target_node = event["id"].as_str().and_then(|id| surface.nodes.get(id));
+        let is_hotkeys_close = event["ev"] == "action"
+            && act == "close"
+            && target_node.is_some_and(|node| surface.hotkeys_close_button(node));
+        let is_history_node =
+            target_node.is_some_and(|node| wire::history_picker(&node.data));
+        let is_history_event = (is_history_node
+            && (select
+                || picker
+                || (event["ev"] == "action" && matches!(act, "close" | "insert" | "clear"))))
+            || (raw && surface.has_history_picker());
+        let is_raw_escape_hotkeys =
+            raw && event["raw"] == "\x1b" && surface.has_hotkeys_sheet();
         let panel = surface.panel_event(event);
         let early = act == "approve"
             && grant == intent["binding"]
@@ -522,6 +601,7 @@ impl<'a> Bridge<'a> {
         };
         let allowed = (act != "approve" || (self.approval && local_write(surface, self.home)))
             && (!picker
+                || is_history_node
                 || event["item"]
                     .as_str()
                     .and_then(|id| id.strip_prefix("localtest/"))
@@ -533,6 +613,10 @@ impl<'a> Bridge<'a> {
             && grant["root"].as_str() == self.root()
             && intent["binding"] == grant
             && (panel.is_some()
+                || is_hotkeys_close
+                || is_raw_escape_hotkeys
+                || is_history_event
+                || (send && text == "/hotkeys")
                 || matches!(act, "approve" | "deny" | "interrupt")
                 || stop(surface).is_none());
         let files = if intent["files"].is_null() {
@@ -579,8 +663,29 @@ impl<'a> Bridge<'a> {
             }
             let action = if send {
                 if text.starts_with('/') { text } else { "send" }
+            } else if raw {
+                match event["raw"].as_str() {
+                    Some("\x12") => "raw.history.open",
+                    Some("\x1b") if is_raw_escape_hotkeys => "hotkeys.close",
+                    Some("\x1b") => "history.close",
+                    _ => "raw.history.key",
+                }
             } else if edit {
                 "edit"
+            } else if is_hotkeys_close {
+                "hotkeys.close"
+            } else if is_history_node {
+                if select {
+                    "history.select"
+                } else if picker {
+                    "history.activate"
+                } else {
+                    match act {
+                        "insert" => "history.insert",
+                        "clear" => "history.clear",
+                        _ => "history.close",
+                    }
+                }
             } else if picker {
                 "activate"
             } else if select {
@@ -590,6 +695,11 @@ impl<'a> Bridge<'a> {
             } else {
                 act
             };
+            let expected = match action {
+                "history.select" => event.get("item").cloned(),
+                "raw.history.key" => history_snapshot(surface),
+                _ => None,
+            };
             self.sent = Some(Receipt {
                 binding: grant,
                 prompts: if send { prompts(surface) } else { 0 },
@@ -597,9 +707,10 @@ impl<'a> Bridge<'a> {
                 action: action.into(),
                 sent: Instant::now(),
                 edit: edit.then(|| event.clone()),
+                expected,
                 panel,
             });
-            if action.starts_with('/') {
+            if is_session_switch(action) {
                 deliver(
                     ui,
                     &json!({"op":"notice","text":"正在切换会话…","readonly":true}),
@@ -670,6 +781,7 @@ impl<'a> Bridge<'a> {
             action: "interrupt".into(),
             sent: Instant::now(),
             edit: None,
+            expected: None,
             panel: None,
         });
         Ok(())

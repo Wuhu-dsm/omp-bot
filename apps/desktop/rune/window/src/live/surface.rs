@@ -198,7 +198,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         let visible = || path_allows(n, |id| by_id.get(id).copied(), |p| p["hidden"] != true);
         if role(n) == "omp.composer.chip"
             || s.live.client
-                && matches!(
+                && (matches!(
                     role(n),
                     "omp.advisor"
                         | "omp.skill"
@@ -206,9 +206,10 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                         | "omp.error"
                         | "omp.errorBanner"
                         | "omp.overlay.pause"
+                        | "omp.overlay.hotkeys"
                         | "omp.hook.loader"
                         | "omp.toast.status"
-                )
+                ) || (n["k"] == "picker" && p["noun"] == "prompts"))
         {
             // rows() 保证先序。只收本节点的子树，不能把标题、链接或提示词当普通消息再次显示。
             let mut end = index + 1;
@@ -392,7 +393,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         s.draft = compose(draft);
     }
     let reply = (message["sync_draft"] == true && s.live.client).then(|| draft.clone());
-    if data.panels.blocking() && s.live.tree.blocking_panel() {
+    if (data.panels.blocking() && s.live.tree.blocking_panel()) || data.panels.overlay_open() {
         editor = Value::Null;
         sample["actions"] = json!({});
         sample["model_blocked"] = true.into();
