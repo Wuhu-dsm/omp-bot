@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from prove_m1_perf import (CASES, FocusLost, Window, aggregate, interruption, load, resume,
-                           roles_for, summarize, write)
+                           check_display, digest, package_manifest, roles_for, summarize, write)
 
 
 def samples():
@@ -122,26 +122,72 @@ class Performance(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resume(root, config, '已完成计分')
 
-    @patch('prove_m1_perf.members', return_value={12})
-    @patch('prove_m1_perf.ui.focused', side_effect=[False, True, False, True])
-    def test_foreground_loss_stops_input_even_after_refocus(self, focus, members):
-        window = Window.__new__(Window)
-        window.job, window.case, window.foreground = object(), 'empty', True
-        window.pid, window.hwnd, window.started = 12, 99, 0.
-        window.evidence = {}
-        self.assertFalse(window.visible())
-        self.assertNotIn('focus_lost_ms', window.evidence)
-        window.evidence['focused_ms'] = 10
-        self.assertEqual(window.own(), (12, 99))
-        with (patch('prove_m1_perf.ui.belongs', return_value=True),
-              patch('prove_m1_perf.win32gui.IsWindowVisible', return_value=True),
-              patch('prove_m1_perf.win32gui.GetForegroundWindow', return_value=101)):
-            self.assertFalse(window.visible())
-        self.assertIn('focus_lost_ms', window.evidence)
-        with self.assertRaises(FocusLost):
-            window.own()
-        self.assertEqual(focus.call_count, 3)
-        members.assert_called_once_with(window.job)
+    @patch('prove_m1_perf.members', return_value={12, 13})
+    @patch('prove_m1_perf.ui.belongs', return_value=True)
+    @patch('prove_m1_perf.win32gui.IsWindowVisible', return_value=True)
+    @patch('prove_m1_perf.win32gui.GetForegroundWindow', return_value=101)
+    def test_focus_loss_stops_input_and_only_another_job_permits_review(self, *_):
+        for pid, outside in [(12, False), (13, False), (0, False), (14, True)]:
+            with (self.subTest(pid=pid),
+                  patch('prove_m1_perf.ui.focused', side_effect=[False, True, False, True]) as focus,
+                  patch('prove_m1_perf.win32process.GetWindowThreadProcessId', return_value=(8, pid))):
+                window = Window.__new__(Window)
+                window.job, window.case, window.foreground = object(), 'empty', True
+                window.pid, window.hwnd, window.started = 12, 99, 0.
+                window.evidence = {}
+                self.assertFalse(window.visible())
+                self.assertNotIn('focus_lost_ms', window.evidence)
+                window.evidence['focused_ms'] = 10
+                self.assertEqual(window.own(), (12, 99))
+                self.assertFalse(window.visible())
+                self.assertIn('focus_lost_ms', window.evidence)
+                self.assertIs(window.evidence['external_focus'], outside)
+                with self.assertRaises(RuntimeError) as blocked:
+                    window.own()
+                self.assertEqual(isinstance(blocked.exception, FocusLost), outside)
+                self.assertEqual(focus.call_count, 3)
+
+    def test_display_must_match_machine_at_both_ends(self):
+        expected = {'hz': 240}
+        with patch('prove_m1_perf.ui.display', return_value=expected):
+            check_display(expected, expected)
+            with self.assertRaises(RuntimeError):
+                check_display({'hz': 120}, expected)
+        with patch('prove_m1_perf.ui.display', return_value={'hz': 60}), self.assertRaises(RuntimeError):
+            check_display(expected, expected)
+
+    def test_protected_files_follow_locked_git_objects(self):
+        records = [('pi-tui/src/driver/ownership.ts', 'old', 'object1')]
+        with (TemporaryDirectory() as temp, patch('prove_m1_perf.omp_source.revision', return_value='locked'),
+              patch('prove_m1_perf.omp_source.source_files', return_value=records),
+              patch('prove_m1_perf.omp_source.git', side_effect=lambda *args: args[-1].encode())):
+            root = Path(temp)
+            files = {}
+            for name in ('omp-bot.exe', 'bun.exe', 'rune-bin/rune-window.exe', 'omp/package-lock.json'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'test')
+                files[name] = digest(path)
+            manifest = dict(headless=False, omp_fork='locked', files=files)
+            write(root/'desktop.json', manifest)
+            source = root / 'omp/node_modules/@oh-my-pi'
+            path = source / records[0][0]
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'object1')
+            self.assertEqual(package_manifest(root)['omp_sources'], {records[0][0]: 'object1'})
+            records.append(('pi-tui/src/driver/index.ts', 'old', 'object2'))
+            second = source / records[1][0]
+            with self.assertRaises(FileNotFoundError):
+                package_manifest(root)
+            second.write_bytes(b'object2')
+            self.assertEqual(len(package_manifest(root)['omp_sources']), 2)
+            second.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                package_manifest(root)
+            second.write_bytes(b'object2')
+            write(root/'desktop.json', dict(manifest, omp_fork='other'))
+            with self.assertRaises(ValueError):
+                package_manifest(root)
 
     def test_reject_reused_pid_focus_loss_and_missing_samples(self):
         for damage in ('birth', 'focus', 'dropped'):

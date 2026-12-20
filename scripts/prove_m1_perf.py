@@ -30,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parent / 'experiments/native-selection'
 sys.path[:0] = [str(NATIVE / 'rune'), str(HERE / 'm0')]
 import native_input as ui
+import omp_source
 from process_sample import STEP, members, monitor, query, summarize
 from prove_desktop import journal
 
@@ -91,9 +92,36 @@ def evidence_hashes(directory):
     return {p.relative_to(directory).as_posix(): digest(p) for p in paths if p.is_file()}
 
 
+def package_manifest(package):
+    manifest = load(package / 'desktop.json')
+    locked = omp_source.revision()
+    if manifest['headless'] or manifest['omp_fork'] != locked:
+        raise ValueError('需要父仓库锁定的原生发布包')
+    required = {'omp-bot.exe', 'bun.exe', 'rune-bin/rune-window.exe', 'omp/package-lock.json'}
+    if not required.issubset(manifest['files']):
+        raise ValueError('发布包清单不完整')
+    for name, expected in manifest['files'].items():
+        if digest(package / name) != expected:
+            raise ValueError(f'发布包文件与清单不符 {name}')
+    protected = {}
+    for name, _, blob in omp_source.source_files(omp_source.UPSTREAM, locked):
+        path = package / 'omp/node_modules/@oh-my-pi' / name
+        if path.read_bytes() != omp_source.git('cat-file', 'blob', blob):
+            raise ValueError(f'发布包源码与锁定对象不符 {name}')
+        protected[name] = blob
+    if not protected:
+        raise ValueError('没有受保护的 OMP 源码')
+    return dict(manifest, omp_sources=protected)
+
+
+def check_display(recorded, expected):
+    if recorded != expected or ui.display() != expected:
+        raise RuntimeError('本场显示模式与初始机器记录不一致')
+
+
 def settings(machine, manifest):
     files = [Path(__file__), NATIVE / 'rune/native_input.py', NATIVE / 'rune/process_sample.py',
-             HERE / 'm0/harness.py', HERE / 'prove_desktop.py']
+             HERE / 'm0/harness.py', HERE / 'm0/omp_source.py', HERE / 'prove_desktop.py']
     return dict(machine=machine, package=manifest, harness={p.name: digest(p) for p in files})
 
 
@@ -145,6 +173,20 @@ class Window:
         self.pid = None
         self.evidence = {}
 
+    def external_focus(self):
+        # 仅核验接管者是否属于本轮作业，窗口归属不明时不能判作外部打断。
+        target = win32gui.GetForegroundWindow()
+        if not target or target == self.hwnd:
+            return False
+        try:
+            pid = win32process.GetWindowThreadProcessId(target)[1]
+            group = members(self.job)
+            return bool(pid and pid not in group and self.pid in group
+                        and ui.belongs(self.pid, self.hwnd) and win32gui.IsWindowVisible(self.hwnd)
+                        and win32gui.GetForegroundWindow() == target)
+        except pywintypes.error:
+            return False
+
     def visible(self):
         if self.case == 'reference':
             return True
@@ -155,9 +197,7 @@ class Window:
         if ui.focused(self.pid, self.hwnd):
             return True
         if 'focused_ms' in self.evidence:
-            self.evidence.setdefault('external_focus', bool(
-                ui.belongs(self.pid, self.hwnd) and win32gui.IsWindowVisible(self.hwnd)
-                and win32gui.GetForegroundWindow() not in (0, None, self.hwnd)))
+            self.evidence.setdefault('external_focus', self.external_focus())
             self.evidence.setdefault('focus_lost_ms', (CLOCK()-self.started)*1000)
         return False
 
@@ -333,7 +373,7 @@ def restore_case(folder, case, display):
     return result
 
 
-def measure(package, folder, profile, case, config, model):
+def measure(package, folder, profile, case, config, model, display):
     folder.mkdir()
     env = {k: os.environ[k] for k in ('SystemRoot', 'PATH', 'COMSPEC', 'PATHEXT')}
     env.update(TEMP=str(profile), TMP=str(profile), USERPROFILE=str(profile), OMP_BOT_HOME=str(profile / 'home'),
@@ -387,7 +427,7 @@ def measure(package, folder, profile, case, config, model):
                     if not members(job):
                         raise RuntimeError('采样时窗口或进程消失')
                     time.sleep(0.1)
-                assert ui.display() == window.evidence['display']
+                check_display(window.evidence['display'], display)
             finally:
                 done.set()
                 track.result()
@@ -492,10 +532,7 @@ def main():
     paths = (package, out, Path(os.environ['TEMP']), Path(os.environ['CARGO_TARGET_DIR']))
     if any(p.resolve().drive.lower() != 'd:' for p in paths) or out.is_relative_to(HERE.parent):
         parser.error('包、输出、临时目录与缓存须在 D 盘，输出须在仓库外')
-    manifest = json.loads((package / 'desktop.json').read_bytes())
-    assert not manifest['headless']
-    for name in ('omp-bot.exe', 'bun.exe', 'rune-bin/rune-window.exe', 'omp/package-lock.json'):
-        assert digest(package / name) == manifest['files'][name]
+    manifest = package_manifest(package)
     os.environ['M0_ROOT'] = str(package / 'omp')
     from harness import Lab
     if not args.resume:
@@ -521,16 +558,16 @@ def main():
                     with tempfile.TemporaryDirectory(dir=work) as tmp, (nullcontext() if case == 'empty' else Lab()) as model:
                         path = control if case == 'reference' else package
                         try:
-                            pair[case] = measure(path, directory / f'{i}-{case}', Path(tmp), case, args, model)
+                            pair[case] = measure(path, directory / f'{i}-{case}', Path(tmp), case,
+                                                 args, model, machine['display'])
                         except FocusLost:
                             if args.formal:
                                 record = interruption(directory, i, case, config)
                                 write(directory / 'interrupted.json', record)
                             raise
                 runs.append(pair)
-                for name, expected in manifest['files'].items():
-                    if digest(package / name) != expected:
-                        raise RuntimeError('采样时发布包发生变化')
+                if dict(package_manifest(package), reference=control_hash) != manifest:
+                    raise RuntimeError('采样时发布包或源码锁定对象发生变化')
                 if fingerprint() != machine:
                     raise RuntimeError('机器、显示或电源配置变化，停止计分')
     if args.formal:
