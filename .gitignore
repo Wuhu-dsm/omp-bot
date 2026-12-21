@@ -1,7 +1,5 @@
 # Dependencies
 node_modules/
-.pnpm-store/
-.vite/
 .bun-cache/
 
 # Build & TypeScript outputs
@@ -20,7 +18,6 @@ npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
 .cache/
-.eslintcache
 coverage/
 
 # Environment & secrets
@@ -37,5 +34,4 @@ Thumbs.db
 !.vscode/settings.json
 
 # Coding agent intermediate artifacts
-attachments/
-!apps/desktop/src/attachments/
+/attachments/
