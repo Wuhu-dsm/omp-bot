@@ -123,3 +123,17 @@ fn switching_session_keeps_list_order() -> io::Result<()> {
     assert_eq!(titles(list(&home)?), ["会话甲", "会话丙", "会话乙"]);
     fs::remove_dir_all(home)
 }
+
+#[test]
+fn iso_ms_accepts_utc_stamps_and_rejects_impossible_dates() {
+    assert_eq!(iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
+    assert_eq!(iso_ms("2026-12-20T10:00:00.000Z"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T10:00:00Z"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T10:00:00.1Z"), Some(1_797_760_800_100));
+    assert_eq!(iso_ms("2024-02-29T00:00:00.000Z"), Some(1_709_164_800_000));
+    assert_eq!(iso_ms("2026-02-31T00:00:00.000Z"), None);
+    assert_eq!(iso_ms("2026-04-31T00:00:00.000Z"), None);
+    assert_eq!(iso_ms("2025-02-29T00:00:00.000Z"), None);
+    assert_eq!(iso_ms("2026-12-20T10:00:60.000Z"), None);
+    assert_eq!(iso_ms("2026-12-20T10:00:00+00:00"), None);
+}
