@@ -10,18 +10,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNE = ROOT / 'experiments/native-selection/rune'
-sys.path[:0] = [str(RUNE), str(RUNE.parent), str(ROOT / 'scripts/m0')]
-from native_build import build_native
-from native_package import LOCAL, TEMP, configure
-from omp_source import UPSTREAM, revision, source_files
-from prove import M0, command, install
-from window_test import CACHE, locked_project
-
-
-def digest(path):
-    with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+DESKTOP = ROOT / 'scripts/desktop'
+if str(ROOT / 'scripts') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+from desktop.native_build import build_native  # noqa: E402
+from desktop.native_package import LOCAL, M0, TEMP, command, configure, digest, install  # noqa: E402
+from desktop.omp_source import UPSTREAM, revision, source_files  # noqa: E402
+from desktop.rune_project import default_cache, locked_project, require_d_drive  # noqa: E402
 
 
 def build_client(output):
@@ -37,7 +32,7 @@ BUNDLE = ROOT / 'scripts/bundle_omp.mts'
 
 def cache_key(bun, fork):
     inputs = [bun, BUNDLE, Path(__file__), M0 / 'package.json', M0 / 'package-lock.json',
-              M0 / 'omp_source.py', M0 / 'check.mts', RUNE.parent / 'prove.py']
+              DESKTOP / 'omp_source.py', M0 / 'check.mts', DESKTOP / 'native_package.py']
     return hashlib.sha256((fork + ''.join(map(digest, inputs))).encode()).hexdigest()
 
 
@@ -95,8 +90,8 @@ def prepare(output):
     configure()
     if subprocess.check_output(['bun', '-v'], text=True).strip() != '1.4.5':
         raise RuntimeError('桌面包需要 Bun 1.4.5')
-    if output.drive.lower() != 'd:' or output.is_relative_to(ROOT):
-        raise ValueError('请指定仓库外 D 盘新目录')
+    if output.is_relative_to(ROOT) or (require_d_drive() and output.drive.lower() != 'd:'):
+        raise ValueError('请指定仓库外新目录' + ('（D 盘）' if require_d_drive() else ''))
     output.mkdir(parents=True)
     prepare_omp(output)
     build_client(output)
@@ -104,13 +99,15 @@ def prepare(output):
 
 def finish(source, output, headless):
     if headless:
+        cache = default_cache()
         # 冻结回放也使用这个缓存。两个入口必须各自链接，避免覆盖运行中的窗口。
         with locked_project(source, output, TEMP, binary='rune-client-check') as project:
-            subprocess.run(['cargo', 'build', '--offline', '--locked', '--features', 'native', '-j', '8'],
-                           cwd=project, check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(CACHE)))
+            subprocess.run(['cargo', 'build', '--offline', '--locked', '--no-default-features',
+                            '--features', 'native,snapshot', '-j', '8'],
+                           cwd=project, check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(cache)))
         (output / 'rune-bin').mkdir(exist_ok=True)
         window = output / 'rune-bin/rune-window.exe'
-        shutil.copyfile(CACHE / 'debug/rune-client-check.exe', window)
+        shutil.copyfile(cache / 'debug/rune-client-check.exe', window)
     else:
         window = build_native(source, output, LOCAL / 'native')
     files = [output / 'omp-bot.exe', window]

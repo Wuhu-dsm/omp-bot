@@ -1,4 +1,4 @@
-use crate::surface::{Node, Surface, accepts_input};
+use omp_protocol::surface::{Node, Surface, accepts_input};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -226,7 +226,7 @@ impl ComposerReceipt {
         if changed {
             return (true, true);
         }
-        let popup = surface.composer_popup(editor);
+        let popup = composer_popup(surface, editor);
         (
             self.popup
                 .as_ref()
@@ -236,248 +236,261 @@ impl ComposerReceipt {
     }
 }
 
-impl Surface {
-    fn composer_popup(&self, editor: &Node) -> Option<&Node> {
-        self.nodes.values().find(|node| {
-            self.visible(node)
-                && ((mention_picker(node) && anchored_to(node, editor))
-                    || self
-                        .completion_overlay(node)
-                        .is_some_and(|overlay| anchored_to(overlay, editor)))
-        })
-    }
+fn composer_popup<'a>(surface: &'a Surface, editor: &Node) -> Option<&'a Node> {
+    surface.nodes.values().find(|node| {
+        surface.visible(node)
+            && ((mention_picker(node) && anchored_to(node, editor))
+                || completion_overlay(surface, node)
+                    .is_some_and(|overlay| anchored_to(overlay, editor)))
+    })
+}
 
-    fn completion_overlay(&self, list: &Node) -> Option<&Node> {
-        if list.data["k"] != "list" {
+fn completion_overlay<'a>(surface: &'a Surface, list: &Node) -> Option<&'a Node> {
+    if list.data["k"] != "list" {
+        return None;
+    }
+    let body = surface.panel_parent(list)?;
+    let overlay = surface.panel_parent(body)?;
+    (body.data["k"] == "col" && autocomplete(overlay)).then_some(overlay)
+}
+
+fn other_popup(surface: &Surface, allowed: Option<&Node>) -> bool {
+    surface.nodes.values().any(|node| {
+        matches!(node.data["k"].as_str(), Some("overlay" | "picker"))
+            && allowed.is_none_or(|allowed| !std::ptr::eq(allowed, node))
+            && surface.visible(node)
+    })
+}
+
+pub(super) fn composer_action<'a>(surface: &'a Surface, intent: &Value) -> Option<ComposerAction<'a>> {
+    let snapshot = &intent["composer"];
+    if snapshot.as_object()?.len() != 4 || surface.suspended || surface.blocking_panel() {
+        return None;
+    }
+    let editor = surface.nodes.get(snapshot["id"].as_str()?)?;
+    let field = &editor.data["p"];
+    let text = field["text"].as_str()?;
+    let cursor = field["cursor"].as_u64()?;
+    let at = utf16_boundary(text, cursor)?;
+    let ghost = field["ghost"].as_str().unwrap_or_default();
+    if editor.data["k"] != "editor"
+        || field["sendable"] != true
+        || !surface.interactive(editor)
+        || snapshot["text"].as_str()? != text
+        || snapshot["cursor"].as_u64()? != cursor
+        || snapshot["ghost"].as_str()? != ghost
+    {
+        return None;
+    }
+    let change = |popup| {
+        Some(ComposerAction::Change(ComposerChange {
+            editor,
+            popup,
+            dismiss_ghost: false,
+        }))
+    };
+    let event = &intent["event"];
+    let shape = event.as_object()?.len();
+    if event["ev"] == "raw" {
+        if shape != 3 || (!field["anchor"].is_null() && field["anchor"] != cursor) {
             return None;
         }
-        let body = self.panel_parent(list)?;
-        let overlay = self.panel_parent(body)?;
-        (body.data["k"] == "col" && autocomplete(overlay)).then_some(overlay)
-    }
-
-    fn other_popup(&self, allowed: Option<&Node>) -> bool {
-        self.nodes.values().any(|node| {
-            matches!(node.data["k"].as_str(), Some("overlay" | "picker"))
-                && allowed.is_none_or(|allowed| !std::ptr::eq(allowed, node))
-                && self.visible(node)
-        })
-    }
-
-    pub(super) fn composer_action(&self, intent: &Value) -> Option<ComposerAction<'_>> {
-        let snapshot = &intent["composer"];
-        if snapshot.as_object()?.len() != 4 || self.suspended || self.blocking_panel() {
-            return None;
-        }
-        let editor = self.nodes.get(snapshot["id"].as_str()?)?;
-        let field = &editor.data["p"];
-        let text = field["text"].as_str()?;
-        let cursor = field["cursor"].as_u64()?;
-        let at = utf16_boundary(text, cursor)?;
-        let ghost = field["ghost"].as_str().unwrap_or_default();
-        if editor.data["k"] != "editor"
-            || field["sendable"] != true
-            || !self.interactive(editor)
-            || snapshot["text"].as_str()? != text
-            || snapshot["cursor"].as_u64()? != cursor
-            || snapshot["ghost"].as_str()? != ghost
-        {
-            return None;
-        }
-        let change = |popup| {
-            Some(ComposerAction::Change(ComposerChange {
-                editor,
-                popup,
-                dismiss_ghost: false,
-            }))
-        };
-        let event = &intent["event"];
-        let shape = event.as_object()?.len();
-        if event["ev"] == "raw" {
-            if shape != 3 || (!field["anchor"].is_null() && field["anchor"] != cursor) {
-                return None;
+        return match event["raw"].as_str()? {
+            "\t" | "\x1b[C"
+                if !ghost.is_empty()
+                    && !other_popup(surface, None)
+                    && !text.trim_start().starts_with('/')
+                    && !field["omp"]["moreCount"].as_u64().is_some_and(|n| n > 0)
+                    && !(field["omp"]["moreCount"].is_null()
+                        && ghost.ends_with(" more")
+                        && ghost
+                            .trim_start()
+                            .get(..4)
+                            .is_some_and(|s| s.eq_ignore_ascii_case("tab ")))
+                    && matches!(text.as_bytes().get(at), None | Some(b'\n')) =>
+            {
+                change(None)
             }
-            return match event["raw"].as_str()? {
-                "\t" | "\x1b[C"
-                    if !ghost.is_empty()
-                        && !self.other_popup(None)
-                        && !text.trim_start().starts_with('/')
-                        && !(ghost.ends_with(" more")
-                            && ghost
-                                .trim_start()
-                                .get(..4)
-                                .is_some_and(|s| s.eq_ignore_ascii_case("tab ")))
-                        && matches!(text.as_bytes().get(at), None | Some(b'\n')) =>
-                {
-                    change(None)
+            "\t" if ghost.is_empty()
+                && !other_popup(surface, None)
+                && text[..at]
+                    .rsplit(char::is_whitespace)
+                    .next()
+                    .is_some_and(|token| {
+                        ["./", "../", ".\\", "..\\"]
+                            .into_iter()
+                            .any(|prefix| token.starts_with(prefix))
+                    }) =>
+            {
+                change(None)
+            }
+            key @ ("\x1b[A" | "\x1b[B" | "\x1b[1;2D" | "\x1b[1;2C") => {
+                let picker = composer_popup(surface, editor).filter(|p| mention_picker(p))?;
+                if !surface.interactive(picker) || other_popup(surface, Some(picker)) {
+                    return None;
                 }
-                "\t" if ghost.is_empty()
-                    && !self.other_popup(None)
-                    && text[..at]
-                        .rsplit(char::is_whitespace)
-                        .next()
-                        .is_some_and(|token| {
-                            ["./", "../", ".\\", "..\\"]
-                                .into_iter()
-                                .any(|prefix| token.starts_with(prefix))
-                        }) =>
-                {
-                    change(None)
-                }
-                key @ ("\x1b[A" | "\x1b[B" | "\x1b[1;2D" | "\x1b[1;2C") => {
-                    let picker = self.composer_popup(editor).filter(|p| mention_picker(p))?;
-                    if !self.interactive(picker) || self.other_popup(Some(picker)) {
+                let p = &picker.data["p"];
+                let model_row =
+                    |id: &str| id.starts_with("model:") && picker_item(p, id).is_some();
+                let kind = if matches!(key, "\x1b[A" | "\x1b[B") {
+                    if !p["items"]
+                        .as_array()?
+                        .iter()
+                        .any(|row| row["id"].as_str().is_some_and(model_row))
+                    {
                         return None;
                     }
-                    let p = &picker.data["p"];
-                    let model_row =
-                        |id: &str| id.starts_with("model:") && picker_item(p, id).is_some();
-                    let kind = if matches!(key, "\x1b[A" | "\x1b[B") {
-                        if !p["items"]
-                            .as_array()?
-                            .iter()
-                            .any(|row| row["id"].as_str().is_some_and(model_row))
-                        {
-                            return None;
-                        }
-                        PopupChange::Selection
-                    } else {
-                        if !p["selected"].as_str().is_some_and(model_row) {
-                            return None;
-                        }
-                        PopupChange::Level
-                    };
-                    change(Some((picker, kind)))
-                }
-                _ => None,
-            };
-        }
-        let target = self.nodes.get(event["id"].as_str()?)?;
-        if !self.interactive(target) {
+                    PopupChange::Selection
+                } else {
+                    if !p["selected"].as_str().is_some_and(model_row) {
+                        return None;
+                    }
+                    PopupChange::Level
+                };
+                change(Some((picker, kind)))
+            }
+            _ => None,
+        };
+    }
+    let target = surface.nodes.get(event["id"].as_str()?)?;
+    if !surface.interactive(target) {
+        return None;
+    }
+    if event["ev"] == "action"
+        && let Some(act @ ("dismiss-ghost" | "history-previous" | "history-next")) =
+            event["act"].as_str()
+        && shape == 5
+    {
+        let line = surface.panel_parent(editor)?;
+        if target.data["k"] != "col"
+            || target.data["p"]["role"] != "omp.editor"
+            || line.data["p"]["role"] != "omp.composer.line"
+            || !std::ptr::eq(surface.panel_parent(line)?, target)
+            || other_popup(surface, None)
+            || (!field["anchor"].is_null() && field["anchor"] != cursor)
+        {
             return None;
         }
-        if event["ev"] == "action"
-            && let Some(act @ ("dismiss-ghost" | "history-previous" | "history-next")) =
-                event["act"].as_str()
-            && shape == 5
-        {
-            let line = self.panel_parent(editor)?;
-            if target.data["k"] != "col"
-                || target.data["p"]["role"] != "omp.editor"
-                || line.data["p"]["role"] != "omp.composer.line"
-                || !std::ptr::eq(self.panel_parent(line)?, target)
-                || self.other_popup(None)
-                || (!field["anchor"].is_null() && field["anchor"] != cursor)
-            {
-                return None;
-            }
-            if act != "dismiss-ghost" {
-                let (draft, caret): (String, u64) =
-                    serde_json::from_str(event["value"].as_str()?).ok()?;
-                let menu = target.data["p"]["actions"]["menu"].as_array()?;
-                return (draft == text && caret == cursor && menu.iter().any(|entry| entry == act))
-                    .then(|| change(None))?;
-            }
-            if ghost.is_empty() || !matches!(text.as_bytes().get(at), None | Some(b'\n')) {
-                return None;
-            }
-            let (draft, caret, suffix): (String, u64, String) =
+        if act != "dismiss-ghost" {
+            let (draft, caret): (String, u64) =
                 serde_json::from_str(event["value"].as_str()?).ok()?;
-            return (draft == text && caret == cursor && suffix == ghost).then_some(
-                ComposerAction::Change(ComposerChange {
-                    editor,
-                    popup: None,
-                    dismiss_ghost: true,
-                }),
-            );
+            let menu = target.data["p"]["actions"]["menu"].as_array()?;
+            return (draft == text && caret == cursor && menu.iter().any(|entry| entry == act))
+                .then(|| change(None))?;
         }
-        if mention_picker(target) {
-            if !anchored_to(target, editor) || self.other_popup(Some(target)) {
-                return None;
+        if ghost.is_empty() || !matches!(text.as_bytes().get(at), None | Some(b'\n')) {
+            return None;
+        }
+        let (draft, caret, suffix): (String, u64, String) =
+            serde_json::from_str(event["value"].as_str()?).ok()?;
+        return (draft == text && caret == cursor && suffix == ghost).then_some(
+            ComposerAction::Change(ComposerChange {
+                editor,
+                popup: None,
+                dismiss_ghost: true,
+            }),
+        );
+    }
+    if mention_picker(target) {
+        if !anchored_to(target, editor) || other_popup(surface, Some(target)) {
+            return None;
+        }
+        let props = &target.data["p"];
+        return match (event["ev"].as_str()?, event["act"].as_str(), shape) {
+            ("activate", None, 4) => picker_item(props, event["item"].as_str()?)
+                .and_then(|()| change(Some((target, PopupChange::Rows)))),
+            ("action", Some("close"), 4) => change(Some((target, PopupChange::Close))),
+            ("action", Some("retry-completion"), 4)
+                if props["state"] == "error"
+                    && props["items"].as_array()?.is_empty()
+                    && props["actions"]
+                        .as_array()?
+                        .iter()
+                        .any(|a| a["id"] == "retry-completion" && accepts_input(a)) =>
+            {
+                change(Some((target, PopupChange::Retry)))
             }
-            let props = &target.data["p"];
-            return match (event["ev"].as_str()?, event["act"].as_str(), shape) {
-                ("activate", None, 4) => picker_item(props, event["item"].as_str()?)
-                    .and_then(|()| change(Some((target, PopupChange::Rows)))),
-                ("action", Some("close"), 4) => change(Some((target, PopupChange::Close))),
-                ("action", Some("retry-completion"), 4)
-                    if props["state"] == "error"
-                        && props["items"].as_array()?.is_empty()
-                        && props["actions"]
-                            .as_array()?
-                            .iter()
-                            .any(|a| a["id"] == "retry-completion" && accepts_input(a)) =>
-                {
-                    change(Some((target, PopupChange::Retry)))
-                }
-                ("action", Some("scope"), 5)
-                    if props["scopes"].as_array()?.iter().any(|scope| {
-                        event["value"].is_string()
-                            && scope["id"] == event["value"]
-                            && accepts_input(scope)
-                    }) =>
-                {
-                    change(Some((target, PopupChange::Scope)))
-                }
-                ("action", Some("level"), 5)
-                    if props["selected"].as_str().is_some_and(|id| {
-                        id.starts_with("model:") && picker_item(props, id).is_some()
-                    }) && has_step(props, event["value"].as_str()?) =>
-                {
-                    change(Some((target, PopupChange::Level)))
-                }
-                _ => None,
-            };
-        }
-        let overlay = self.completion_overlay(target)?;
-        if shape != 4 || !anchored_to(overlay, editor) || self.other_popup(Some(overlay)) {
-            return None;
-        }
-        let id = event["item"].as_str()?;
-        let item = self.nodes.get(id)?;
-        if item.data["k"] != "item" || item.data["parent"] != event["id"] || !self.interactive(item)
-        {
-            return None;
-        }
-        let key = id.strip_prefix(event["id"].as_str()?)?.strip_prefix('/')?;
-        match event["ev"].as_str()? {
-            "select" => {
-                // 不把 # 的剪贴板写入或历史撤销当作补全。
-                let before = &text[..at];
-                if let Some((_, suffix)) = before.rsplit_once('#')
-                    && !suffix.chars().any(char::is_whitespace)
-                    && !matches!(
+            ("action", Some("scope"), 5)
+                if props["scopes"].as_array()?.iter().any(|scope| {
+                    event["value"].is_string()
+                        && scope["id"] == event["value"]
+                        && accepts_input(scope)
+                }) =>
+            {
+                change(Some((target, PopupChange::Scope)))
+            }
+            ("action", Some("level"), 5)
+                if props["selected"].as_str().is_some_and(|id| {
+                    id.starts_with("model:") && picker_item(props, id).is_some()
+                }) && has_step(props, event["value"].as_str()?) =>
+            {
+                change(Some((target, PopupChange::Level)))
+            }
+            _ => None,
+        };
+    }
+    let overlay = completion_overlay(surface, target)?;
+    if shape != 4 || !anchored_to(overlay, editor) || other_popup(surface, Some(overlay)) {
+        return None;
+    }
+    let id = event["item"].as_str()?;
+    let item = surface.nodes.get(id)?;
+    if item.data["k"] != "item" || item.data["parent"] != event["id"] || !surface.interactive(item)
+    {
+        return None;
+    }
+    let key = id.strip_prefix(event["id"].as_str()?)?.strip_prefix('/')?;
+    match event["ev"].as_str()? {
+        "select" => {
+            // 不把 # 的剪贴板写入或历史撤销当作补全。
+            let before = &text[..at];
+            let action_kind = item.data["p"]["omp"]["actionKind"].as_str();
+            let allowed_hash_action = match action_kind {
+                Some(kind) => matches!(
+                    kind,
+                    "cursor-message-end"
+                        | "cursor-message-start"
+                        | "cursor-line-start"
+                        | "cursor-line-end"
+                        | "pr"
+                        | "issue"
+                ),
+                None => {
+                    matches!(
                         key,
                         "Move cursor to message end"
                             | "Move cursor to message start"
                             | "Move cursor to line start"
                             | "Move cursor to line end"
-                    )
-                    && !["pr:%2F%2F", "issue:%2F%2F", "%2F", "\""]
+                    ) || ["pr:%2F%2F", "issue:%2F%2F", "%2F", "\""]
                         .iter()
                         .any(|p| key.starts_with(p))
-                {
-                    return None;
                 }
-                change(Some((target, PopupChange::Rows)))
+            };
+            if let Some((_, suffix)) = before.rsplit_once('#')
+                && !suffix.chars().any(char::is_whitespace)
+                && !allowed_hash_action
+            {
+                return None;
             }
-            "activate" => {
-                // Enter may submit the draft. Only exact registered keys in a whole command-name context qualify.
-                let prefix = text.strip_prefix('/')?;
-                if at != text.len() || !key.starts_with(prefix) {
-                    return None;
-                }
-                let command = match key {
-                    "new" => "/new",
-                    "hotkeys" => "/hotkeys",
-                    "quit" => "/quit",
-                    "q" => "/q",
-                    "exit" => "/exit",
-                    _ => return None,
-                };
-                Some(ComposerAction::Command(command))
-            }
-            _ => None,
+            change(Some((target, PopupChange::Rows)))
         }
+        "activate" => {
+            // Enter may submit the draft. Only exact registered keys in a whole command-name context qualify.
+            let prefix = text.strip_prefix('/')?;
+            if at != text.len() || !key.starts_with(prefix) {
+                return None;
+            }
+            let command = match key {
+                "new" => "/new",
+                "hotkeys" => "/hotkeys",
+                "quit" => "/quit",
+                "q" => "/q",
+                "exit" => "/exit",
+                _ => return None,
+            };
+            Some(ComposerAction::Command(command))
+        }
+        _ => None,
     }
 }

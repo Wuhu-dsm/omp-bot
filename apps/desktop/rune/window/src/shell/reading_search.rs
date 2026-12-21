@@ -107,9 +107,11 @@ impl View {
 }
 
 fn entries(s: &State) -> usize {
-    s.page
-        .as_ref()
-        .map_or_else(|| surface::reading_count(s), |p| p.borrow().rows.len())
+    #[cfg(feature = "snapshot")]
+    if let Some(p) = &s.page {
+        return p.borrow().rows.len();
+    }
+    surface::reading_count(s)
 }
 
 fn with_entry<R>(
@@ -117,6 +119,7 @@ fn with_entry<R>(
     i: usize,
     f: impl FnOnce(&str, Option<Author>, &str) -> R,
 ) -> Option<R> {
+    #[cfg(feature = "snapshot")]
     if let Some(p) = &s.page {
         let page = p.borrow();
         let row = page.rows.get(i)?;
@@ -157,12 +160,13 @@ pub(crate) fn start(s: &mut State, tx: &mut Tx) {
         crate::shell::reading_return_focus(s, tx).map(str::to_owned)
     };
     tx.instant();
+    let follow = !s.is_far();
     let find = &mut s.ui.reading_search;
     *find = View {
         origin: Some(Origin {
             focus,
             kept: find.active.take(),
-            follow: !s.far,
+            follow,
             anchor: None,
             offset: 0.,
         }),
@@ -171,7 +175,7 @@ pub(crate) fn start(s: &mut State, tx: &mut Tx) {
     };
     s.ui.panel = Some(Panel::ReadingSearch);
     crate::live::reading_input(s, tx, "search-open");
-    let scope = if s.page.is_some() {
+    let scope = if s.has_page() {
         "rows"
     } else {
         "reading-rows"
@@ -250,7 +254,7 @@ fn restart(s: &mut State, tx: &mut Tx) {
     find.rows.clear();
     find.items.clear();
     find.active = None;
-    if search_history && s.page.is_none() {
+    if search_history && !s.has_page() {
         surface::request_reading(s);
     }
     tx.scroll_to_y(LIST, 0.);
@@ -424,7 +428,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     if tx.clock() < build.due
-        || (s.page.is_none()
+        || (!s.has_page()
             && surface::reading_loading(s)
             && matches!(s.ui.reading_search.scope, 0 | 1 | 3 | 5 | 6))
     {
@@ -452,9 +456,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let recent = empty && scope == 0;
     let mut matches = |text: &str| empty || build.needle.contains(text, &mut build.scratch);
     if include(2) {
-        if s.live.client
+        if s.live.is_client()
             && s.live.attached()
-            && s.page.is_none()
+            && !s.has_page()
             && !crate::live::side::detail_open(s)
         {
             if (matches("查看历史链接") || matches("Alt+O")) && links::has_links(s) {
@@ -538,14 +542,21 @@ fn jump(s: &mut State, tx: &mut Tx, hit: Hit, stay: bool) {
             .as_ref()
             .is_none_or(|r| source.get(r.clone()) == Some(hit.matched.as_str()))
     };
-    let valid = if let Some(page) = &s.page {
-        page.borrow()
-            .rows
-            .iter()
-            .find(|r| r.id == hit.key)
-            .is_some_and(|r| check(&r.text))
-    } else {
-        surface::reading_lookup(s, &hit.key, check).unwrap_or(false)
+    let valid = {
+        #[cfg(feature = "snapshot")]
+        if let Some(page) = &s.page {
+            page.borrow()
+                .rows
+                .iter()
+                .find(|r| r.id == hit.key)
+                .is_some_and(|r| check(&r.text))
+        } else {
+            surface::reading_lookup(s, &hit.key, check).unwrap_or(false)
+        }
+        #[cfg(not(feature = "snapshot"))]
+        {
+            surface::reading_lookup(s, &hit.key, check).unwrap_or(false)
+        }
     };
     if !valid {
         s.ui.reading_search.preview = false;
@@ -583,7 +594,7 @@ fn activate(s: &mut State, tx: &mut Tx, stay: bool) {
     cancel(s, tx);
     match action {
         Destination::Top => {
-            if s.page.is_none() {
+            if !s.has_page() {
                 surface::request_reading_top(s);
             }
             tx.scroll_to_y("stream", 0.);
@@ -765,6 +776,7 @@ fn choose(s: &mut State, tx: &mut Tx, scope: usize) {
     tx.focus(FIELD, false);
 }
 
+#[cfg(all(feature = "native", feature = "test-harness"))]
 pub(crate) fn status(s: &State) -> serde_json::Value {
     let v = &s.ui.reading_search;
     serde_json::json!({
@@ -848,10 +860,19 @@ fn tools(s: &State, p: Palette, mut controls: El) -> El {
     .child(glyph("search", 12., ink))
     .child(label("搜索", 12., 400., ink));
     if s.ui.stage() > 450. {
-        let total = s.page.as_ref().map_or_else(
-            || surface::reading_messages(s),
-            |page| page.borrow().rows.len(),
-        );
+        let total = {
+            #[cfg(feature = "snapshot")]
+            {
+                s.page.as_ref().map_or_else(
+                    || surface::reading_messages(s),
+                    |page| page.borrow().rows.len(),
+                )
+            }
+            #[cfg(not(feature = "snapshot"))]
+            {
+                surface::reading_messages(s)
+            }
+        };
         controls = controls.child(
             label(format!("{total} 条消息"), 11., 400., p.muted)
                 .key("reading-total")

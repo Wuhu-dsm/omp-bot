@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parent / 'experiments/native-selection'
 sys.path[:0] = [str(NATIVE / 'rune'), str(HERE / 'm0')]
 import native_input as ui
-import omp_source
+from desktop import omp_source
 from process_sample import STEP, members, monitor, query, summarize
 from prove_desktop import journal
 
@@ -123,7 +123,7 @@ def check_display(recorded, expected):
 
 def settings(machine, manifest):
     files = [Path(__file__), NATIVE / 'rune/native_input.py', NATIVE / 'rune/process_sample.py',
-             HERE / 'm0/harness.py', HERE / 'm0/omp_source.py', HERE / 'prove_desktop.py']
+             HERE / 'm0/harness.py', HERE / 'desktop/omp_source.py', HERE / 'prove_desktop.py']
     return dict(machine=machine, package=manifest, harness={p.name: digest(p) for p in files})
 
 

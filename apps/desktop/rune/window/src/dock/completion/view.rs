@@ -545,7 +545,7 @@ fn bind_row(
         item
     };
     #[cfg(feature = "native")]
-    if s.live.client
+    if s.live.is_client()
         && let Some(node) = node
     {
         let id = Rc::<str>::from(id);

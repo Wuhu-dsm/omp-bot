@@ -190,6 +190,20 @@ fn update_choices_require_the_live_enabled_list_and_its_exact_selection() -> io:
     ] {
         assert!(page(vec![op])?.is_none());
     }
+    // 新版 OMP 发出 omp.setup.auto-update 语义角色，即使路径变动也能识别。
+    let role_list = "main/0/scene/renamed/list";
+    let role_node = json!({"id":"updates","k":"col","p":{"role":"omp.setup.updates"},"c":[
+        {"id":"select","k":"col","p":{"role":"omp.select"},"c":[
+            {"id":role_list,"k":"list","p":{"role":"omp.setup.auto-update","selected":format!("{role_list}/auto")},"c":[
+                {"id":format!("{role_list}/auto"),"k":"item"},{"id":format!("{role_list}/notify"),"k":"item"}]}
+        ]}
+    ]});
+    let mut bytes = Vec::new();
+    packet(&mut bytes, "o", &json!({"id":"s:2","role":"omp.app.setup"}))?;
+    packet(&mut bytes, "f", &json!({"sf":"s:2","s":1,"ops":[["add","updates","s:2",null,role_node]]}))?;
+    let mut wire = Wire::default();
+    wire.feed(&bytes, &mut Vec::new())?;
+    assert_eq!(mounted(&wire, false).unwrap().selected.as_deref(), Some("auto"));
     Ok(())
 }
 
@@ -236,7 +250,10 @@ fn only_matching_update_receipts_can_replace_a_locked_preference() -> io::Result
 fn temporary_profile_has_no_model_or_key_and_is_removed_on_drop() -> io::Result<()> {
     let scratch = Scratch::create()?;
     let home = scratch.0.clone();
-    assert!(home.starts_with(r"D:\"));
+    let expected_parent = env::var_os("OMP_BOT_TMP")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    assert!(home.starts_with(&expected_parent));
     assert!(home.read_dir()?.next().is_none());
     fs::create_dir(home.join("agent"))?;
     fs::write(home.join("agent/setup.yml"), "setupVersion: 3\n")?;

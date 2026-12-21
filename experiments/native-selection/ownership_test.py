@@ -64,7 +64,7 @@ def first_run(exe, output, setup, ui=None):
 
     class StartupDriver(RpcDriver):
         def env(self):
-            return dict(super().env(), WIN_PROOF_WIZARD=token)
+            return dict(super().env(), OMP_WIZARD_TOKEN=token)
 
     class Startup(Writer):
         grant = None

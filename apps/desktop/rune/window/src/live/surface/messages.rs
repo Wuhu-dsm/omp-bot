@@ -144,26 +144,53 @@ pub(super) struct Message {
 fn advisor(group: &[&Value]) -> Message {
     let collapsed = group[0]["p"]["collapsed"] == true;
     let mut source = String::new();
+    let mut source_kind = None;
     let mut notes = Vec::new();
     let mut rank = "";
     for &node in group {
         let p = &node["p"];
+        let omp = &p["omp"];
         if role(node) == "omp.advisor.source" {
-            source = span_text(p);
+            source_kind = omp["sourceKind"].as_str().map(str::to_owned);
+            source = omp["source"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| span_text(p));
         } else if node["k"] == "icon" {
-            rank = match p["aria"].as_str() {
-                Some("Blocker") => "阻塞 · ",
-                Some("Concern") => "关注 · ",
-                Some("Nit") => "细节 · ",
-                Some("Note") => "提示 · ",
+            rank = match omp["severity"].as_str().or_else(|| p["aria"].as_str()) {
+                Some("blocker" | "Blocker") => "阻塞 · ",
+                Some("concern" | "Concern") => "关注 · ",
+                Some("nit" | "Nit") => "细节 · ",
+                Some("note" | "Note") => "提示 · ",
                 _ => "",
             };
+        } else if node["k"] == "row" && role(node) == "omp.advisor.note" {
+            if let Some(sev) = omp["severity"].as_str() {
+                rank = match sev {
+                    "blocker" => "阻塞 · ",
+                    "concern" => "关注 · ",
+                    "nit" => "细节 · ",
+                    "note" => "提示 · ",
+                    _ => "",
+                };
+            }
         } else if node["k"] == "text" && (role(node) == "omp.advisor.note" || !rank.is_empty()) {
-            notes.push(format!("{rank}{}", span_text(p)));
+            let note_rank = match omp["severity"].as_str() {
+                Some("blocker") => "阻塞 · ",
+                Some("concern") => "关注 · ",
+                Some("nit") => "细节 · ",
+                Some("note") => "提示 · ",
+                _ => rank,
+            };
+            notes.push(format!("{note_rank}{}", span_text(p)));
             rank = "";
         }
     }
-    let who = if source == "Advisor" || source.is_empty() {
+    let who = if source_kind.as_deref() == Some("default")
+        || (source_kind.is_none() && (source == "Advisor" || source.is_empty()))
+    {
+        "顾问".into()
+    } else if source.is_empty() {
         "顾问".into()
     } else {
         format!("顾问 · {source}")
@@ -193,12 +220,25 @@ pub(super) fn chip(group: &[&Value]) -> Option<(String, String)> {
         "paste" => "文本",
         _ => return None,
     };
-    let label = props["head"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find_map(|span| span["t"].as_str()?.strip_prefix('#')?.parse::<u32>().ok())
+    let omp = &props["omp"];
+    let label = omp["index"]
+        .as_u64()
+        .or_else(|| {
+            props["head"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find_map(|span| span["t"].as_str()?.strip_prefix('#')?.parse::<u64>().ok())
+        })
         .map_or_else(|| format!("已附加{kind}"), |n| format!("{kind} #{n}"));
+    if props["kind"] == "paste" {
+        if let Some(lines) = omp["lineCount"].as_u64() {
+            return Some((label, format!("{lines} 行")));
+        }
+        if let Some(chars) = omp["charCount"].as_u64() {
+            return Some((label, format!("{chars} 字符")));
+        }
+    }
     for node in group
         .iter()
         .skip(1)

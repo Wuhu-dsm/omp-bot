@@ -16,6 +16,8 @@ MATRIX = 'docs/2.0/native-selection/testing.md'
 PROVE = 'experiments/native-selection/prove.py'
 WEB = {'wry', 'webview2-com', 'webview2-sys', 'webkit2gtk', 'tauri-runtime-wry', 'cef', 'tauri', 'libcef'}
 WEBVIEW_MODULE = 'apps/desktop/rune/window/src/live/webview.rs'
+LIVE_MOD = 'apps/desktop/rune/window/src/live/mod.rs'
+VENDOR_RPC = 'vendor/oh-my-pi/packages/coding-agent/src/rpc.ts'
 WEBVIEW_MARKERS = ('embeddedbrowserwebview.dll', 'createwebviewenvironmentwithoptionsinternal')
 FORBIDDEN_WEBVIEW_APIS = (
     'AddHostObjectToScript',
@@ -33,50 +35,165 @@ FORBIDDEN_SLOT_RE = re.compile(
 CONCAT_RE = re.compile(r'\bconcat!\s*\(([^)]*)\)', re.S)
 PROTOTYPE_EXTS = ('.html', '.htm', '.css', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx')
 PROTOTYPE_MANIFESTS = ('package.json', 'package-lock.json', 'bun.lock', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.toml')
-DESKTOP_CODE_EXTS = ('.rs', '.toml', '.json', '.py', '.mts', '.mjs', '.js', '.ts', '.tsx')
+DESKTOP_CODE_EXTS = ('.rs', '.toml', '.json', '.py', '.mts', '.mjs', '.cjs', '.js', '.jsx', '.ts', '.tsx')
 NATIVE_SCAN_EXTS = ('.rs', '.c', '.cc', '.cpp', '.h', '.hpp', '.ps1', '.cs')
+JS_TS_EXTS = ('.mts', '.mjs', '.cjs', '.js', '.jsx', '.ts', '.tsx')
 PROTOTYPE_REF = re.compile(r'(?<![\w-])(?:out[/\\]+)?prototypes[/\\]+')
+RUN_RPC_MODE = re.compile(
+    r'\b(?:import|export)\s*(?:type\s+)?\{[^}]*\brunRpcMode\b'
+    r'|\b(?:import|export)\b[^;\n]*\brunRpcMode\b'
+    r'|\brunRpcMode\s*\('
+)
+CROSS_CRATE_PATH_ATTR = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]*[/\\]src[/\\][^"]*)"\s*\]')
+BARE_PANIC_RE = re.compile(r'\.unwrap\s*\(|\.expect\s*\(|\bassert(?:_eq|_ne)?\s*!')
 DEP_SECTIONS = ('dependencies', 'dev-dependencies', 'build-dependencies')
 PACKAGE_DEP_SECTIONS = ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides')
 HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 LOCKED_FORK_RE = re.compile(r'锁定\s*\[?Fork\s*提交\s*([0-9a-f]{7,40})', re.I)
 
 
-def strip_comments(text):
-    """剥离行内 // 与块 /* */ 注释，保留字符串字面量与换行数。"""
+def _is_ident_char(ch):
+    return ch.isalnum() or ch == '_'
+
+
+def strip_rust_code(text, *, mask_strings=False):
+    """剥离 Rust 行注释和可嵌套块注释，按需保留或遮蔽字符串与字符字面量。"""
     out = []
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
         nxt = text[i + 1] if i + 1 < n else ''
-        if ch == '"' or ch == "'":
-            out.append(ch)
-            i += 1
-            while i < n:
-                c = text[i]
-                out.append(c)
-                if c == '\\' and i + 1 < n:
-                    out.append(text[i + 1])
-                    i += 2
-                    continue
-                i += 1
-                if c == ch:
-                    break
-        elif ch == '/' and nxt == '/':
+        if ch == '/' and nxt == '/':
             i += 2
             while i < n and text[i] != '\n':
                 i += 1
-        elif ch == '/' and nxt == '*':
+            out.append(' ')
+            continue
+        if ch == '/' and nxt == '*':
+            depth = 1
             i += 2
-            while i + 1 < n and not (text[i] == '*' and text[i + 1] == '/'):
+            while i < n and depth:
+                if text[i] == '/' and i + 1 < n and text[i + 1] == '*':
+                    depth += 1
+                    i += 2
+                elif text[i] == '*' and i + 1 < n and text[i + 1] == '/':
+                    depth -= 1
+                    i += 2
+                else:
+                    if text[i] == '\n':
+                        out.append('\n')
+                    i += 1
+            out.append(' ')
+            continue
+        if ch in ('r', 'b', 'c') and (i == 0 or not _is_ident_char(text[i - 1])):
+            j = i + 2 if (ch in ('b', 'c') and nxt == 'r') else (i + 1 if ch == 'r' else i)
+            if j > i:
+                hashes = 0
+                while j + hashes < n and text[j + hashes] == '#':
+                    hashes += 1
+                if j + hashes < n and text[j + hashes] == '"':
+                    end_delim = '"' + '#' * hashes
+                    start = j + hashes + 1
+                    out.append(text[i:start])
+                    i = start
+                    while i < n and not text.startswith(end_delim, i):
+                        c = text[i]
+                        out.append(c if (not mask_strings or c == '\n') else ' ')
+                        i += 1
+                    if text.startswith(end_delim, i):
+                        out.append(end_delim)
+                        i += len(end_delim)
+                    continue
+        if ch == '"':
+            out.append('"')
+            i += 1
+            while i < n:
+                c = text[i]
+                if c == '\\' and i + 1 < n:
+                    out.append(text[i:i + 2] if not mask_strings else ('\n' if text[i + 1] == '\n' else '  '))
+                    i += 2
+                elif c == '"':
+                    out.append('"')
+                    i += 1
+                    break
+                else:
+                    out.append(c if (not mask_strings or c == '\n') else ' ')
+                    i += 1
+            continue
+        if ch == "'":
+            end = None
+            if nxt == '\\' and i + 2 < n:
+                if text[i + 2] == 'u' and i + 3 < n and text[i + 3] == '{':
+                    close = text.find('}', i + 4)
+                    if close != -1 and close + 1 < n and text[close + 1] == "'":
+                        end = close + 2
+                elif text[i + 2] == 'x' and i + 5 < n and text[i + 5] == "'":
+                    end = i + 6
+                elif i + 3 < n and text[i + 3] == "'":
+                    end = i + 4
+            elif i + 2 < n and text[i + 1] not in ("'", '\n') and text[i + 2] == "'":
+                end = i + 3
+            if end is not None:
+                lit = text[i:end]
+                out.append(lit if not mask_strings else "'" + ' ' * (len(lit) - 2) + "'")
+                i = end
+                continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def strip_c_comments(text):
+    """剥离 JS/TS/C 类行注释和块注释，保留字符串与模板字符串内容。"""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ''
+        if ch == '/' and nxt == '/':
+            i += 2
+            while i < n and text[i] != '\n':
+                i += 1
+            out.append(' ')
+            continue
+        if ch == '/' and nxt == '*':
+            i += 2
+            while i < n and not (text[i] == '*' and i + 1 < n and text[i + 1] == '/'):
                 if text[i] == '\n':
                     out.append('\n')
                 i += 1
-            i += 2
-        else:
-            out.append(ch)
+            if i < n:
+                i += 2
+            out.append(' ')
+            continue
+        if ch in ('"', "'", '`'):
+            quote = ch
+            out.append(quote)
             i += 1
+            while i < n:
+                c = text[i]
+                if c == '\\' and i + 1 < n:
+                    out.append(text[i:i + 2])
+                    i += 2
+                elif c == quote:
+                    out.append(quote)
+                    i += 1
+                    break
+                else:
+                    out.append(c)
+                    i += 1
+            continue
+        out.append(ch)
+        i += 1
     return ''.join(out)
+
+
+def strip_comments(path, text):
+    if path.lower().endswith('.rs'):
+        return strip_rust_code(text)
+    if path.lower().endswith(JS_TS_EXTS + ('.c', '.cc', '.cpp', '.h', '.hpp', '.cs')):
+        return strip_c_comments(text)
+    return re.sub(r'(?m)^\s*//.*$', '', text)
 
 
 def collapse_concats(code):
@@ -85,6 +202,50 @@ def collapse_concats(code):
         parts = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', match[1])
         return '"' + ''.join(parts) + '"' if parts else match[0]
     return CONCAT_RE.sub(join, code)
+
+
+def extract_rust_fn_bodies(masked_code, names):
+    """在已剥离注释并遮蔽字符串的 Rust 源码中提取目标函数体。"""
+    target = '|'.join(re.escape(name) for name in names)
+    pattern = re.compile(rf'\bfn\s+({target})\s*(?:<[^>]*>)?\s*\(')
+    for match in pattern.finditer(masked_code):
+        idx = match.end() - 1
+        paren = 0
+        while idx < len(masked_code):
+            c = masked_code[idx]
+            if c == '(':
+                paren += 1
+            elif c == ')':
+                paren -= 1
+                if paren == 0:
+                    idx += 1
+                    break
+            idx += 1
+        else:
+            continue
+        brace = -1
+        while idx < len(masked_code):
+            c = masked_code[idx]
+            if c == ';':
+                break
+            if c == '{':
+                brace = idx
+                break
+            idx += 1
+        if brace == -1:
+            continue
+        depth = 0
+        end = brace
+        while end < len(masked_code):
+            c = masked_code[end]
+            if c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+                if depth == 0:
+                    yield match[1], masked_code[brace:end + 1]
+                    break
+            end += 1
 
 
 @cache
@@ -306,7 +467,8 @@ def check_native(files):
         ):
             yield f'{path} 一次性 Web 原型请放入已忽略的 out/prototypes/<slice>/，不要提交进仓库'
         if path.startswith('apps/desktop/') and lower.endswith(DESKTOP_CODE_EXTS):
-            code = collapse_concats(strip_comments(read(path)))
+            text = read(path)
+            code = collapse_concats(strip_comments(path, text))
             if PROTOTYPE_REF.search(code):
                 yield f'{path} 原生桌面禁止引用原型目录，请将确认后的规格用 Rust + Rune 实现'
             if path == WEBVIEW_MODULE:
@@ -316,8 +478,22 @@ def check_native(files):
                         yield f'{path} M2.5 隔离 WebView2 禁止调用或暴露 {api}'
                 if slot_hit := FORBIDDEN_SLOT_RE.search(code):
                     yield f'{path} M2.5 隔离 WebView2 禁止调用禁用 COM 槽位 {slot_hit[1]}'
+            if RUN_RPC_MODE.search(code):
+                yield f'{path} 原生桌面禁止调用或导入 runRpcMode'
+            if path.startswith('apps/desktop/rune/') and lower.endswith('.rs'):
+                for match in CROSS_CRATE_PATH_ATTR.finditer(code):
+                    rel = match[1].replace('\\', '/')
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), rel))
+                    if not target.startswith('apps/desktop/rune/'):
+                        yield f'{path} 禁止跨 crate #[path = "{match[1]}"] 指向 rune/ 外部 ({target})'
+            if path == LIVE_MOD:
+                masked = strip_rust_code(text, mask_strings=True)
+                for fn_name, body in extract_rust_fn_bodies(masked, ('listen', 'update')):
+                    hits = sorted({m[0].strip() for m in BARE_PANIC_RE.finditer(body)})
+                    if hits:
+                        yield f'{path} fn {fn_name} 禁止使用裸 panic/断言：{", ".join(hits)}'
         if lower.endswith(NATIVE_SCAN_EXTS) and not lower.startswith('vendor/') and path != WEBVIEW_MODULE:
-            code = collapse_concats(strip_comments(read(path))).lower()
+            code = collapse_concats(strip_comments(path, read(path))).lower()
             if Path(path).name.lower() == 'webview.rs' or any(mark in code for mark in WEBVIEW_MARKERS):
                 yield f'{path} WebView2 动态加载仅允许隔离在 {WEBVIEW_MODULE}'
         if path.endswith('/package.json') or path == 'package.json':
@@ -329,11 +505,26 @@ def check_native(files):
             manifest = tomllib.loads(read(path))
             tables = [manifest, manifest.get('workspace', {}), *manifest.get('target', {}).values()]
             for table in tables:
+                if not isinstance(table, dict):
+                    continue
                 for section in DEP_SECTIONS:
                     for name, dep in table.get(section, {}).items():
                         crate = dep.get('package', name) if isinstance(dep, dict) else name
                         if crate.lower() in WEB:
                             yield f'{path} 原生桌面禁用 {crate}（{section}），请按 Rust + Rune 接入'
+        if path.endswith('/Cargo.lock') or path == 'Cargo.lock' or (
+            path.startswith('apps/desktop/') and path.endswith('/snapshot.lock')
+        ):
+            lock = tomllib.loads(read(path))
+            for pkg in lock.get('package', []):
+                crate = pkg.get('name')
+                if isinstance(crate, str) and crate.lower() in WEB:
+                    yield f'{path} 锁文件包含禁用依赖 {crate}，请按 Rust + Rune 接入'
+    vendor_rpc = Path(VENDOR_RPC)
+    if vendor_rpc.is_file():
+        code = strip_c_comments(read(VENDOR_RPC))
+        if RUN_RPC_MODE.search(code):
+            yield f'{VENDOR_RPC} 禁止调用或导入 runRpcMode'
 
 
 def main():

@@ -74,7 +74,7 @@ impl Matches<'_> {
 
     fn can_run(&self, s: &State, index: usize) -> bool {
         #[cfg(feature = "native")]
-        if s.live.client
+        if s.live.is_client()
             && let Self::List(_, rows) = self
             && let Some(command @ ("hotkeys" | "new" | "exit" | "quit" | "q")) =
                 rows.get(index).and_then(|item| item.command.as_deref())
@@ -95,9 +95,7 @@ fn entries<'a>(props: &'a Value, key: &str) -> &'a [Value] {
 }
 
 fn enabled(props: &Value) -> bool {
-    ["disabled", "hidden", "readonly", "busy"]
-        .into_iter()
-        .all(|key| props[key].is_null() || props[key] == false)
+    crate::mounted::accepts_input(props)
 }
 
 // The mounted picker uses the same role for @, ^, and GitHub # shortcuts.
@@ -151,7 +149,7 @@ fn candidates(s: &State) -> Option<Matches<'_>> {
         return None;
     }
     #[cfg(feature = "native")]
-    if s.live.client && s.ui.attachments.is_empty() {
+    if s.live.is_client() && s.ui.attachments.is_empty() {
         return None;
     }
     let (left, token) = value[..a].rsplit_once('@')?;
@@ -195,7 +193,7 @@ fn accept(s: &mut State, tx: &mut Tx, index: usize, expect: Option<&str>, run: b
             let caret = s.draft.focus;
             if attach(s, &id, tx) {
                 #[cfg(feature = "native")]
-                if s.live.client {
+                if s.live.is_client() {
                     super::files::replace_on_pick(s, start..caret);
                     reset(s, tx);
                     return;
@@ -289,7 +287,7 @@ pub(crate) fn completion_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool 
             return true;
         }
         #[cfg(feature = "native")]
-        if s.live.client && props["state"] != "loading" && props["state"] != "error" {
+        if s.live.is_client() && props["state"] != "loading" && props["state"] != "error" {
             let models = entries(props, "items").iter().any(model);
             let selected_model = current
                 .and_then(|i| entries(props, "items").get(i))
@@ -523,7 +521,7 @@ fn effort_slider(
     current: &str,
 ) -> Option<rune::El> {
     let model = props["selected"].as_str()?;
-    if !s.live.client
+    if !s.live.is_client()
         || !enabled(&props["level"])
         || !entries(props, "items")
             .iter()

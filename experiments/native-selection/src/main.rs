@@ -114,12 +114,18 @@ fn main() -> io::Result<()> {
     let path = env::var_os("WIN_PROOF_TRACE").ok_or_else(|| io::Error::other("缺少记录路径"))?;
     let mut log = OpenOptions::new().create(true).append(true).open(path)?;
     let (name, pipe) = driver::create()?;
+    let rpc_env = if env::var_os("OMP_CONTROL_LEGACY_ENV").is_some() {
+        "M0_RPC_FD"
+    } else {
+        "OMP_RPC_PIPE"
+    };
     let mut child = Command::new(bun)
         .args(args)
         .env_remove("WIN_PROOF_TRACE")
         .env_remove("WIN_PROOF_TIMEOUT_SECS")
         .env_remove("WIN_PROOF_RPC_IO")
-        .env("M0_RPC_FD", &name)
+        .env_remove("OMP_CONTROL_LEGACY_ENV")
+        .env(rpc_env, &name)
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

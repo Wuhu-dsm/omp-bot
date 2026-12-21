@@ -23,7 +23,10 @@ pub struct Pending(File);
 
 /// 启动前独占本地名称，不共享实例，不接受远程连接。
 pub fn create() -> io::Result<(String, Pending)> {
-    let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let stamp = SystemTime::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_nanos();
     let name = format!(r"\\.\pipe\omp-bot-{}-{stamp}", std::process::id());
     let path: Vec<_> = name.encode_utf16().chain([0]).collect();
     // 路径以零结尾。空安全属性让句柄保持不可继承。

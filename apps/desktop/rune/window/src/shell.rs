@@ -2,10 +2,12 @@
 mod chrome;
 pub(crate) use chrome::caption_span;
 mod panels;
+#[cfg(all(feature = "native", feature = "test-harness"))]
+pub(crate) use panels::reading_search::status as reading_status;
 #[cfg(feature = "native")]
 pub(crate) use panels::reading_search::{
     HIT as READING_HIT, highlight as reading_highlight, invalidate as invalidate_reading,
-    key as reading_key, poll as poll_reading, status as reading_status,
+    key as reading_key, poll as poll_reading,
 };
 #[cfg(feature = "native")]
 pub(crate) mod setup;
@@ -48,14 +50,43 @@ pub struct Suggestion {
     pub command: Option<String>,
 }
 pub(super) struct Ui {
+    // ── Layout & appearance ──
+    pub width: f32,
+    pub height: f32,
+    pub dark: bool,
+    pub reduced: bool,
+    pub show_scenery: bool,
+    pub collapsed: bool,
+    pub sidebar: f32,
+    pub stream_height: f32,
+    pub draft_room: f32,
+    pub draft_rise: f32,
+    resizing: bool,
+    probe_appearance: bool,
+
+    // ── Session & workspace context ──
+    pub current: String,
+    pub sessions: Vec<SessionItem>,
+    pub project: String,
+    #[cfg(feature = "native")]
+    pub workspace_dir: Option<std::path::PathBuf>,
     #[cfg(feature = "native")]
     pub git: Option<bool>,
+    pub permission: String,
+    pub last_title: String,
+    pub overview: bool,
+    row_menu: Option<sidebar::RowMenu>,
+    hovered_session: Option<String>,
+    project_closed: bool,
+    loose_closed: bool,
+
+    // ── Composer, attachments & pickers ──
     pub files: Vec<String>,
     pub attachments: Vec<String>,
     pub attachment_view: dock::FilesView,
-    #[cfg(feature = "native")]
-    pub workspace_dir: Option<std::path::PathBuf>,
     pub models: Vec<String>,
+    pub available_models: Vec<String>,
+    pub model: String,
     pub suggestions: Vec<Suggestion>,
     pub completion: Option<String>,
     pub model_picker: Option<String>,
@@ -66,47 +97,27 @@ pub(super) struct Ui {
     pub speech_hint: Option<&'static str>,
     pub editor_text: String,
     pub editor_cursor: usize,
-    pub show_scenery: bool,
-    pub width: f32,
-    pub height: f32,
-    pub dark: bool,
-    pub reduced: bool,
-    pub collapsed: bool,
-    pub sidebar: f32,
-    row_menu: Option<sidebar::RowMenu>,
-    hovered_session: Option<String>,
-    pub project: String,
-    pub model: String,
-    pub context_label: String,
-    pub context_limit: String,
-    pub available_models: Vec<String>,
-    pub permission: String,
+    #[cfg(feature = "native")]
+    pub drafts: std::collections::HashMap<String, TextEdit>,
+
+    // ── Panels, search & transient feedback ──
+    panel: Option<Panel>,
+    pub settings_page: usize,
     pub search: TextEdit,
     #[cfg(feature = "native")]
     pub reading_search: panels::reading_search::View,
     pub selected_search: usize,
     pub search_kind: usize,
-    pub settings_page: usize,
     pub search_menu: Option<bool>,
     pub project_filter: bool,
-    pub current: String,
-    pub sessions: Vec<SessionItem>,
-    panel: Option<Panel>,
-    pub overview: bool,
-    #[cfg(feature = "native")]
-    pub drafts: std::collections::HashMap<String, TextEdit>,
-    pub stream_height: f32,
-    pub draft_room: f32,
-    pub draft_rise: f32,
-    probe_appearance: bool,
     #[cfg(feature = "native")]
     pub copying: Option<(String, f64)>,
     #[cfg(feature = "native")]
     pub feedback: std::collections::HashMap<String, bool>,
-    project_closed: bool,
-    loose_closed: bool,
-    resizing: bool,
-    pub last_title: String,
+
+    // ── Status, quota & resources ──
+    pub context_label: String,
+    pub context_limit: String,
     pub usage: Option<u64>,
     pub status: status::View,
     resources: status::Resources,
@@ -182,7 +193,6 @@ impl Default for Ui {
 }
 
 impl Ui {
-    #[cfg(feature = "native")]
     pub fn bind(&mut self, msg: &Value) {
         if let Some(n) = msg["usageToday"].as_u64() {
             self.usage = Some(n);
@@ -271,7 +281,7 @@ impl Ui {
 impl State {
     pub fn welcome(&self) -> bool {
         #[cfg(feature = "native")]
-        if self.live.client {
+        if self.live.is_client() {
             return !self.show_approval && self.live.empty();
         }
         false
@@ -650,16 +660,16 @@ fn spacer() -> El {
 }
 fn note(s: &State) -> Option<&str> {
     #[cfg(feature = "native")]
-    if s.live.client {
+    if s.live.is_client() {
         return s.live.note().or_else(|| s.controls.editor.notice());
     }
     #[cfg(feature = "native")]
-    if s.live.demo {
+    if s.live.is_demo() {
         return Some(if !s.live.attached() {
             "正在连接本地 OMP…"
-        } else if s.live.blocked {
+        } else if s.live.is_blocked() {
             "仅支持普通文本，不能发送本地命令或文件引用"
-        } else if s.live.local {
+        } else if s.live.is_local() {
             "本机模型 · 7863 · 仅限文本 · 关窗清空"
         } else {
             "本地回环演示 · 发送“演示审批”体验写入 demo.txt · 关窗清空"
@@ -778,7 +788,7 @@ fn workspace(s: &State, p: Palette, reduced_transparency: bool) -> El {
     });
     let content = view.items_center().pb(pad).child(reading);
     #[cfg(feature = "native")]
-    let content = if !s.live.client && let Some(strip) = s.live.agents.strip() {
+    let content = if !s.live.is_client() && let Some(strip) = s.live.agents.strip() {
         content.child(strip)
     } else {
         content
@@ -889,7 +899,7 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
         });
     }
     #[cfg(feature = "native")]
-    if !s.live.client
+    if !s.live.is_client()
         && !s.live.agents.is_empty()
         && let Some(pane) = crate::live::agents::drawer(s)
     {
@@ -901,11 +911,11 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
     #[cfg(feature = "native")]
     if crate::live::side::overviewing(s) {
         area = area.child(panels::side_overview(s, p));
-    } else if s.live.client
+    } else if s.live.is_client()
         && !crate::live::side::enabled(s)
         && !s.welcome()
         && s.ui.overview
-        && s.page.is_none()
+        && !s.has_page()
     {
         area = area.child(panels::overview(s, p));
     }

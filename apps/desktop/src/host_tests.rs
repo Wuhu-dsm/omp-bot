@@ -62,9 +62,17 @@ fn missing_key_never_initializes_a_profile() -> io::Result<()> {
 
 #[test]
 fn unmanaged_or_relative_home_cannot_replace_existing_settings() -> io::Result<()> {
-    for path in [r"C:\profiles", "relative", r"D:\", r"D:\client\..\profile"] {
+    for path in [
+        r"C:\",
+        r"D:\",
+        "relative",
+        r"D:\client\..\profile",
+        r"C:\Windows\foo",
+        r"C:\Program Files\foo",
+        r"C:\Program Files (x86)\foo",
+    ] {
         let error = profile(Path::new(path), &Catalog::new("demo", None)?, 7863).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{path}");
     }
     let scratch = TempHome::create("omp-existing-test")?;
     let home = &scratch.0;

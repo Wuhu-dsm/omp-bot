@@ -1645,3 +1645,44 @@ fn history_search_raw_trigger_and_picker_permissions() -> io::Result<()> {
     assert!(send(&wire, json!({"ev":"raw","sf":"s","raw":"\x1b"}), "")?.is_none());
     Ok(())
 }
+
+#[test]
+fn wire_enforces_framing_caps_and_multi_window_bindings() -> io::Result<()> {
+    let mut wire = Wire::default();
+    let oversize = vec![b'a'; MAX_PENDING_BYTES + 1];
+    assert!(wire.feed(&oversize, &mut vec![]).is_err());
+
+    let mut chunked = Wire::default();
+    for i in 0..MAX_ACTIVE_CHUNKS {
+        let pkt = format!("\x1b_tsp;f;c=c{i};m=1;{{}}\x1b\\");
+        chunked.feed(pkt.as_bytes(), &mut vec![])?;
+    }
+    let extra = format!("\x1b_tsp;f;c=c{MAX_ACTIVE_CHUNKS};m=1;{{}}\x1b\\");
+    assert!(chunked.feed(extra.as_bytes(), &mut vec![]).is_err());
+
+    let mut huge_chunk = Wire::default();
+    let half = "x".repeat(MAX_CHUNK_BYTES / 2 + 1);
+    huge_chunk.feed(format!("\x1b_tsp;f;c=big;m=1;{half}\x1b\\").as_bytes(), &mut vec![])?;
+    assert!(
+        huge_chunk
+            .feed(format!("\x1b_tsp;f;c=big;m=1;{half}\x1b\\").as_bytes(), &mut vec![])
+            .is_err()
+    );
+
+    let mut multi = opened(json!([{"id":"editor","k":"editor","p":{"sendable":true}}]));
+    let grant = json!({"host":"h","root":"r","epoch":"epoch","approval":"","window":"win-2"});
+    let view = multi.view(&grant).unwrap();
+    assert_eq!(view["window"], "win-2");
+    let intent = json!({"window":"win-2","binding":grant,"event":{"sf":"s","ev":"send","id":"editor","text":"hi"}});
+    let mut out = vec![];
+    assert!(
+        multi
+            .submit_rendered_files_with_req(&intent, &grant, &mut out, "", None, Some("r-42"))?
+            .is_some()
+    );
+    let sent = String::from_utf8(out).unwrap();
+    assert!(sent.contains("e;host=h;root=r;window=win-2;epoch=epoch;approval=;req=r-42;"));
+    let mismatch = json!({"window":"main","binding":grant,"event":{"sf":"s","ev":"send","id":"editor","text":"hi"}});
+    assert!(!multi.submit(&mismatch, &grant, &mut vec![])?);
+    Ok(())
+}

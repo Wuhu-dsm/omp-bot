@@ -35,7 +35,7 @@ fn setup_rules_track_the_mounted_wizard_and_clear_on_exit() {
         .headless_stepper(HeadlessStepperConfig::default().dark(true))
         .unwrap();
     e.runtime_mut().update(|s, tx| {
-        s.live.client = true;
+        s.live.origin = crate::live::Origin::Client;
         s.read_only = true;
         receive(s, tx, &json!({"op":"notice","setup":true}));
         show_provider(s, tx);
@@ -146,7 +146,7 @@ impl Setup {
 }
 
 pub(crate) fn receive(s: &mut State, tx: &mut Tx, message: &Value) {
-    if !s.live.client || s.live.attached() || !s.read_only {
+    if !s.live.is_client() || s.live.attached() || !s.read_only {
         return;
     }
     if message["op"] == "notice" {
@@ -239,7 +239,7 @@ pub(super) fn leave(s: &mut State) {
 }
 
 fn send(s: &mut State, key: &str) {
-    if s.live.attached() || !s.read_only || !s.live.client || (key != "cancel" && !visible(s)) {
+    if s.live.attached() || !s.read_only || !s.live.is_client() || (key != "cancel" && !visible(s)) {
         return;
     }
     let Some(view) = &mut s.live.setup else {

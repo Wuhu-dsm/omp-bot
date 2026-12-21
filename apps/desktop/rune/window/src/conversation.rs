@@ -2,13 +2,17 @@
 use crate::State;
 #[cfg(feature = "snapshot")]
 use crate::{Runtime, click};
+#[cfg(feature = "snapshot")]
+use rune::{GrowthSpec, text_input};
 use rune::{
-    Anim, Color, Cursor, Curve, Easing, El, Family, GrowthSpec, Icon, Live, ScrollSpec, Shadow,
-    TextStyle, Transition, Tx, col, el, row, text_input,
+    Anim, Color, Cursor, Curve, Easing, El, Family, Icon, Live, ScrollSpec, Shadow, TextStyle,
+    Transition, Tx, col, el, row,
 };
 #[cfg(feature = "snapshot")]
 use rune_conversation::follows;
-use rune_kit_core::{Markdown, MarkdownStyle, markdown::Syntax};
+#[cfg(feature = "snapshot")]
+use rune_kit_core::Markdown;
+use rune_kit_core::{MarkdownStyle, markdown::Syntax};
 
 const MESSAGE_SIZE: f32 = 14.;
 pub(crate) const LINE: f32 = MESSAGE_SIZE * 1.46;
@@ -103,6 +107,7 @@ pub(crate) fn markdown_style(s: &State) -> MarkdownStyle {
 }
 
 /// 只根据真实排版判定是否折叠，未裁切的原文仍由 Rune 负责排版和选中。
+#[cfg(feature = "snapshot")]
 pub(crate) fn bubble(s: &State, key: &str, message: &str) -> El {
     marked_bubble(s, key, message, None)
 }
@@ -222,115 +227,132 @@ fn short(s: &State) -> El {
     if s.live.attached() {
         return crate::live::surface::render(s);
     }
-    if s.sample["question"].is_null() {
-        return col();
+    #[cfg(not(feature = "snapshot"))]
+    {
+        let _ = s;
+        col()
     }
-    let p = crate::skin::palette(s.ui.dark);
-    let mut chat = col()
-        .gap(MESSAGE_GAP)
-        .w_full()
-        .px(s.conversation_inset())
-        .child(bubble(
-            s,
-            "question",
-            s.sample["question"].as_str().unwrap(),
-        ));
-    let mut answer = col().gap(10.).w_full();
-    for part in s.sample["answer"].as_str().unwrap().split("\n\n") {
-        answer = answer.child(
-            rune::text(part.to_owned())
-                .color(p.ink)
-                .font(message_font())
-                .wrap_anywhere()
-                .selectable(true),
-        );
+    #[cfg(feature = "snapshot")]
+    {
+        if s.sample["question"].is_null() {
+            return col();
+        }
+        let p = crate::skin::palette(s.ui.dark);
+        let mut chat = col()
+            .gap(MESSAGE_GAP)
+            .w_full()
+            .px(s.conversation_inset())
+            .child(bubble(
+                s,
+                "question",
+                s.sample["question"].as_str().unwrap(),
+            ));
+        let mut answer = col().gap(10.).w_full();
+        for part in s.sample["answer"].as_str().unwrap().split("\n\n") {
+            answer = answer.child(
+                rune::text(part.to_owned())
+                    .color(p.ink)
+                    .font(message_font())
+                    .wrap_anywhere()
+                    .selectable(true),
+            );
+        }
+        chat = chat.child(answer);
+        if s.show_approval {
+            chat = chat.child(bubble(s, "request", s.sample["request"].as_str().unwrap()));
+        }
+        chat
     }
-    chat = chat.child(answer);
-    if s.show_approval {
-        chat = chat.child(bubble(s, "request", s.sample["request"].as_str().unwrap()));
-    }
-    chat
 }
 
 #[cfg(test)]
 thread_local! {pub(crate) static KEY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };}
 
 fn content(s: &State) -> El {
-    let Some(page) = s.page.clone() else {
-        return short(s);
-    };
-    let (count, frame, keys) = {
-        let data = page.borrow();
-        (
-            data.rows.len(),
-            data.frame,
-            (std::rc::Rc::as_ptr(&page), data.key_revision),
-        )
-    };
-    col()
-        .w_full()
-        .key("rows")
-        .selection_group(true)
-        .caret_browsing(true)
-        .growth(GrowthSpec::default())
-        .virtual_rows_key_with(
-            count,
-            140.0,
-            |s: &State, i, emit| {
-                #[cfg(test)]
-                KEY_READS.set(KEY_READS.get() + 1);
-                emit(&s.page.as_ref().unwrap().borrow().rows[i].id)
-            },
-            |s: &State, i| {
-                let page = s.page.as_ref().unwrap().borrow();
-                let message = &page.rows[i];
-                col().w_full().py(10.0).child(
-                    Markdown::new(&message.text)
-                        .key(&message.id)
-                        .selectable(true)
-                        .copy_source(true)
-                        .highlights({
-                            #[cfg(feature = "native")]
-                            {
-                                crate::shell::reading_highlight(s, &message.id, &message.text).map(
-                                    |r| {
-                                        (
-                                            r,
-                                            rune_kit_core::markdown::Highlight::current()
-                                                .key(crate::shell::READING_HIT),
-                                        )
-                                    },
-                                )
-                            }
-                            #[cfg(not(feature = "native"))]
-                            {
-                                None::<(std::ops::Range<usize>, rune_kit_core::markdown::Highlight)>
-                            }
-                        })
-                        .render(
-                            &markdown_style(s)
-                                .text_width(s.conversation_width() - 2. * s.conversation_inset()),
-                        )
-                        .selection_group(false),
-                )
-            },
-        )
-        .virtual_rows_version(keys)
-        .virtual_rows_append_only()
-        .virtual_document_copy(frame, move |range| {
-            let (start, end) = (range.start(), range.end());
-            // Rune 的 byte_offset 只在该子元素中有效。仅整条选区取原文，局部交给原生选区。
-            if start.row_index() >= end.row_index()
-                || ![start, end].iter().all(|point| {
-                    point.byte_offset() == 0
-                        && point.child_path().strip_prefix(point.row_key()) == Some("/b0")
-                })
-            {
-                return None;
-            }
-            page.borrow()
-                .selected(start.row_index()..=end.row_index() - 1)
-        })
+    #[cfg(not(feature = "snapshot"))]
+    {
+        short(s)
+    }
+    #[cfg(feature = "snapshot")]
+    {
+        let Some(page) = s.page.clone() else {
+            return short(s);
+        };
+        let (count, frame, keys) = {
+            let data = page.borrow();
+            (
+                data.rows.len(),
+                data.frame,
+                (std::rc::Rc::as_ptr(&page), data.key_revision),
+            )
+        };
+        col()
+            .w_full()
+            .key("rows")
+            .selection_group(true)
+            .caret_browsing(true)
+            .growth(GrowthSpec::default())
+            .virtual_rows_key_with(
+                count,
+                140.0,
+                |s: &State, i, emit| {
+                    #[cfg(test)]
+                    KEY_READS.set(KEY_READS.get() + 1);
+                    emit(&s.page.as_ref().unwrap().borrow().rows[i].id)
+                },
+                |s: &State, i| {
+                    let page = s.page.as_ref().unwrap().borrow();
+                    let message = &page.rows[i];
+                    col().w_full().py(10.0).child(
+                        Markdown::new(&message.text)
+                            .key(&message.id)
+                            .selectable(true)
+                            .copy_source(true)
+                            .highlights({
+                                #[cfg(feature = "native")]
+                                {
+                                    crate::shell::reading_highlight(s, &message.id, &message.text)
+                                        .map(|r| {
+                                            (
+                                                r,
+                                                rune_kit_core::markdown::Highlight::current()
+                                                    .key(crate::shell::READING_HIT),
+                                            )
+                                        })
+                                }
+                                #[cfg(not(feature = "native"))]
+                                {
+                                    None::<(
+                                        std::ops::Range<usize>,
+                                        rune_kit_core::markdown::Highlight,
+                                    )>
+                                }
+                            })
+                            .render(
+                                &markdown_style(s)
+                                    .text_width(s.conversation_width() - 2. * s.conversation_inset()),
+                            )
+                            .selection_group(false),
+                    )
+                },
+            )
+            .virtual_rows_version(keys)
+            .virtual_rows_append_only()
+            .virtual_document_copy(frame, move |range| {
+                let (start, end) = (range.start(), range.end());
+                // Rune 的 byte_offset 只在该子元素中有效。仅整条选区取原文，局部交给原生选区。
+                if start.row_index() >= end.row_index()
+                    || ![start, end].iter().all(|point| {
+                        point.byte_offset() == 0
+                            && point.child_path().strip_prefix(point.row_key()) == Some("/b0")
+                    })
+                {
+                    return None;
+                }
+                page.borrow()
+                    .selected(start.row_index()..=end.row_index() - 1)
+            })
+    }
 }
 
 #[cfg(feature = "native")]
@@ -396,7 +418,7 @@ fn stream_key(_s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         && !m.ctrl
         && !m.shift
         && matches!(ev.key, Key::PageUp | Key::PageDown)
-        && s.page.is_none()
+        && !s.has_page()
     {
         let forward = ev.key == Key::PageDown;
         crate::live::reading_input(
@@ -427,7 +449,7 @@ fn stream_key(_s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
             #[cfg(feature = "native")]
             {
                 crate::live::reading_input(s, tx, "top");
-                if s.page.is_none() {
+                if !s.has_page() {
                     crate::live::surface::request_reading_top(s);
                 }
             }
@@ -451,7 +473,7 @@ fn stream_key(_s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
                 },
             );
             #[cfg(feature = "native")]
-            if direction < 0 && s.page.is_none() {
+            if direction < 0 && !s.has_page() {
                 tx.read_scroll_offset("stream", |s: &mut State, pos, tx| {
                     if pos.is_some_and(|pos| pos.offset[1] <= pos.viewport[1]) {
                         crate::live::surface::request_reading(s);
@@ -478,7 +500,7 @@ pub fn messages(s: &State, reduced_transparency: bool) -> El {
         .frame_motion(Anim::INSTANT)
         .pt(if compact { 14. } else { 20. })
         .pb(if compact { 10. } else { 12. })
-        .px(if s.page.is_some() {
+        .px(if s.has_page() {
             s.conversation_inset()
         } else {
             0.
@@ -495,14 +517,12 @@ pub fn messages(s: &State, reduced_transparency: bool) -> El {
             }
             stream_key(s, ev, tx)
         })
-        .on_scroll_tail_gap_if(TAIL_GAP, |s: &mut State, far| {
-            std::mem::replace(&mut s.far, far) != far
-        })
+        .on_scroll_tail_gap_if(TAIL_GAP, |s: &mut State, far| s.set_far(far))
         .child(content(s));
     #[cfg(feature = "native")]
     let stream = stream.on_scroll_offset_state(|s: &mut State, pos, tx| {
         crate::live::reading_scroll(s, pos.offset[1]);
-        if s.page.is_none() && pos.offset[1] <= 120. && pos.source == rune::ScrollSource::Direct {
+        if !s.has_page() && pos.offset[1] <= 120. && pos.source == rune::ScrollSource::Direct {
             crate::live::surface::request_reading(s);
         }
         crate::live::links::observe_stream(s, pos, tx);
@@ -516,13 +536,14 @@ pub fn messages(s: &State, reduced_transparency: bool) -> El {
         .shrink()
         .min_h(0.)
         .child(stream);
-    if s.far {
+    if s.is_far() {
         viewport.child(bottom(s, reduced_transparency))
     } else {
         viewport
     }
 }
 
+#[cfg(feature = "snapshot")]
 fn locate(s: &mut State, tx: &mut Tx) {
     let page = s.page.as_ref().unwrap().borrow();
     let query = s.query.text.as_str();
@@ -535,6 +556,7 @@ fn locate(s: &mut State, tx: &mut Tx) {
 }
 
 /// 在完整内容中定位首条匹配消息。
+#[cfg(feature = "snapshot")]
 pub fn search(s: &State) -> El {
     row()
         .gap(8.0)

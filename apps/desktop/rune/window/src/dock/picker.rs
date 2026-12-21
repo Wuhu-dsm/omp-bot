@@ -130,7 +130,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, menu: Menu) {
         || s.draft.is_composing()
         || (s.read_only && menu != Menu::Context)
         || (menu.location() && (!s.welcome() || !s.ui.status.show_location()))
-        || (matches!(menu, Menu::Model | Menu::ModelList) && s.sample["model_blocked"] == true)
+        || (matches!(menu, Menu::Model | Menu::ModelList) && s.model_blocked())
     {
         return;
     }
@@ -143,12 +143,13 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, menu: Menu) {
         && controls::active(s)
         && !controls::stopping(s)
         && s.ui.model_picker.is_none()
-        && let Some(id) = s.sample["actions"]["status.model"]
-            .as_str()
+        && let Some(id) = s
+            .action_target("status.model")
             .filter(|id| !id.is_empty())
+            .map(str::to_owned)
     {
         s.controls.pending_picker = Some(s.ui.current.clone());
-        s.intent = Some(Intent::Action("status.model", id.into()));
+        s.intent = Some(Intent::Action("status.model", id));
     }
     s.controls.menu = Some(menu);
     tx.focus(
@@ -172,7 +173,7 @@ fn select(s: &mut State, tx: &mut Tx) {
                 tx.focus("editor", false);
                 if !s.read_only && !s.draft.is_composing() {
                     #[cfg(feature = "native")]
-                    if s.live.client {
+                    if s.live.is_client() {
                         super::paste::read_clipboard(s, tx, false);
                         return;
                     }
@@ -267,7 +268,7 @@ fn key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Down | Key::Up if menu == Menu::Attach && controls::active(s) => {
             #[cfg(feature = "native")]
-            let native = s.live.client;
+            let native = s.live.is_client();
             #[cfg(not(feature = "native"))]
             let native = false;
             let items: &[_] = if native {
@@ -366,7 +367,7 @@ fn model_face(s: &State, base: El, label: &str, width: f32, color: Color) -> El 
     let current = label == s.ui.model;
     if current
         && width > 335.
-        && let Some(level) = s.sample["model_effort"].as_str()
+        && let Some(level) = s.model_effort()
         && let Some(glyph) = effort::trigger_glyph(s, level)
     {
         item = item.child(glyph);
@@ -466,7 +467,7 @@ pub(super) fn trigger(s: &State, menu: Menu) -> El {
     let model = menu == Menu::Model;
     let enabled = !s.show_approval
         && (menu == Menu::Context || !s.read_only)
-        && !(model && (controls::stopping(s) || s.sample["model_blocked"] == true));
+        && !(model && (controls::stopping(s) || s.model_blocked()));
     let color = if selected && enabled {
         p.ink
     } else {
@@ -769,7 +770,7 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
     }
     if menu == Menu::Attach {
         #[cfg(feature = "native")]
-        let card = if s.live.client {
+        let card = if s.live.is_client() {
             card.child(
                 actionable(
                     s,

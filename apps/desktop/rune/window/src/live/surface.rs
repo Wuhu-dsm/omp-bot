@@ -23,7 +23,9 @@ pub(crate) use reading::render;
 use rune::{Mark, MarkRange, TextEdit};
 use rune_conversation::replay::offset;
 
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     rc::Rc,
@@ -275,6 +277,36 @@ enum Projection {
     Updated,
 }
 
+fn needs_link_rescan(body: &str, prev_len: usize, had_links: bool) -> bool {
+    let delta = &body[prev_len..];
+    if delta.is_empty() {
+        return false;
+    }
+    // Check an overlap across the append boundary for split schemes like "ht" + "tp://".
+    let overlap_start = body.floor_char_boundary(prev_len.saturating_sub(12));
+    if super::links::might_contain_links(&body[overlap_start..]) {
+        return true;
+    }
+    let before = &body[..prev_len];
+    let trailing_token = !before.ends_with(char::is_whitespace);
+    if trailing_token {
+        let word_start = before
+            .rfind(char::is_whitespace)
+            .map_or(0, |at| at + before[at..].chars().next().map_or(1, char::len_utf8));
+        if super::links::might_contain_links(&before[word_start..]) {
+            return true;
+        }
+    }
+    if had_links {
+        delta
+            .as_bytes()
+            .iter()
+            .any(|&b| matches!(b, b'[' | b']' | b'(' | b')' | b'<' | b'>' | b'`' | b'~' | b'\n'))
+    } else {
+        delta.as_bytes().iter().any(|&b| matches!(b, b'`' | b'~'))
+    }
+}
+
 // A packet that only edits already projected answer bodies cannot affect tree structure,
 // approval, visibility, composer props or focus. All mixed batches use the full projector.
 fn text_patch(s: &mut State, msg: &Value) -> std::io::Result<Projection> {
@@ -283,7 +315,7 @@ fn text_patch(s: &mut State, msg: &Value) -> std::io::Result<Projection> {
         || msg["sf"] != s.live.surface
         || msg["sync_draft"] == true
         || s.live.tree.suspended
-        || s.live.guide.is_some()
+        || s.live.has_guide()
     {
         return Ok(Projection::Full);
     }
@@ -335,18 +367,29 @@ fn text_patch(s: &mut State, msg: &Value) -> std::io::Result<Projection> {
             let next = s.live.tree.nodes[id].data["p"]["text"]
                 .as_str()
                 .unwrap_or_default();
-            if append_only {
-                body.push_str(&next[body.len()..]);
+            let prev_len = body.len();
+            let had_links = t.link_rows.contains_key(&i);
+            let rescan = if append_only {
+                body.push_str(&next[prev_len..]);
+                needs_link_rescan(body, prev_len, had_links)
             } else {
                 if let Some(source) = t.sources.get_mut(&i) {
                     source.epoch = source.epoch.wrapping_add(1);
                 }
                 next.clone_into(body);
-            }
-            if super::links::might_contain_links(body) {
-                t.link_rows.insert(i, super::links::extract(body));
-            } else {
-                t.link_rows.remove(&i);
+                true
+            };
+            if rescan {
+                if super::links::might_contain_links(body) {
+                    let extracted = super::links::extract(body);
+                    if extracted.is_empty() {
+                        t.link_rows.remove(&i);
+                    } else {
+                        t.link_rows.insert(i, extracted);
+                    }
+                } else {
+                    t.link_rows.remove(&i);
+                }
             }
         }
     }
@@ -355,15 +398,8 @@ fn text_patch(s: &mut State, msg: &Value) -> std::io::Result<Projection> {
     Ok(Projection::Updated)
 }
 
-/// 只从上游的节点角色和动作字段获取语义，绝不按回复顺序判断作者。
-pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::Targets> {
-    let mut targets = effects::Targets::requested(message);
-    let nodes = match text_patch(s, message)? {
-        Projection::Full => s.live.tree.update(message)?,
-        Projection::Applied => s.live.tree.rows(),
-        Projection::Updated => return Ok(targets),
-    };
-    if s.live.client
+fn stash_draft_if_switching(s: &mut State, message: &Value) {
+    if s.live.is_client()
         && let Some(next) = message["binding"]["root"].as_str()
         && !s.ui.current.is_empty()
         && s.ui.current != next
@@ -382,20 +418,11 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         }
         s.draft = s.ui.drafts.remove(next).unwrap_or_default();
     }
-    let same_document = s.live.binding["host"] == message["binding"]["host"]
-        && s.live.binding["root"] == message["binding"]["root"]
-        && s.live.surface == message["sf"];
-    if !same_document {
-        crate::shell::invalidate_reading(&mut s.ui);
-        s.controls.expanded.clear();
-        s.ui.copying = None;
-        s.ui.feedback.clear();
-    }
-    s.ui.bind(message);
-    s.live.guide = None;
+}
+
+fn reset_turn_state(s: &mut State, message: &Value, input_changed: bool) {
     let binding = &message["binding"];
     let current = &s.live.binding;
-    let input_changed = current != binding;
     if ["host", "root", "window", "epoch"]
         .iter()
         .any(|&k| current[k] != binding[k])
@@ -427,13 +454,41 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             ))
     {
         s.controls.pending_picker = None;
-        s.live.edit_waiting = false;
+        s.live.clear_waiting();
         s.live.completing = None;
         s.live.refused_edit = None;
         s.choice = Default::default();
-        s.live.awaiting = false;
         s.intent = None;
     }
+}
+
+struct Projected<'a> {
+    data: Timeline,
+    meta: super::LiveMeta,
+    rows: Vec<Line>,
+    ids: Vec<String>,
+    editor: Value,
+    draft: &'a Value,
+    tool: Option<(&'a str, &'a str)>,
+    model_trigger: bool,
+}
+
+fn insert_action(meta: &mut super::LiveMeta, name: &str, id: &Value) {
+    if let Some(id) = id.as_str() {
+        meta.actions.insert(name.to_owned(), id.to_owned());
+    }
+}
+
+fn project_rows<'a>(
+    s: &mut State,
+    nodes: &[&'a Value],
+    binding: &Value,
+    same_root: bool,
+    previous: Option<Value>,
+    targets: &mut effects::Targets,
+) -> Projected<'a> {
+    let is_client = s.live.is_client();
+    let is_local = s.live.is_local();
     let by_id: HashMap<_, _> = nodes
         .iter()
         .copied()
@@ -449,19 +504,6 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         }
         None
     };
-    let old_picker = s.ui.model_picker.take();
-    let old_props = s.ui.model_props.take();
-    s.ui.model_chart = None;
-    s.ui.models.clone_from(&s.ui.available_models);
-    let previous = s.ui.mention.take();
-    s.ui.completion = None;
-    s.ui.suggestions.clear();
-    s.ui.ghost.clear();
-    s.ui.context_label.clear();
-    s.ui.context_limit.clear();
-    let same_root = ["host", "root", "window"]
-        .iter()
-        .all(|&key| current[key] == binding[key]);
     let mut prior = HashMap::new();
     if same_root {
         let mut slots = std::mem::take(&mut s.live.timeline.sources);
@@ -489,7 +531,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     let mut last_user = None;
     let mut rows = Vec::new();
     let mut ids = Vec::new();
-    let mut sample = json!({"actions":{}});
+    let mut meta = super::LiveMeta::default();
     let mut model_trigger = false;
     let mut editor = Value::Null;
     let mut draft = &Value::Null;
@@ -505,7 +547,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         let interactive = || path_allows(n, |id| by_id.get(id).copied(), accepts_input);
         let visible = || path_allows(n, |id| by_id.get(id).copied(), |p| p["hidden"] != true);
         if role(n) == "omp.composer.chip"
-            || s.live.client
+            || is_client
                 && (matches!(
                     role(n),
                     "omp.advisor"
@@ -546,7 +588,8 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             if role(n) == "omp.notice.info"
                 && ancestor(n, &["omp.status-block"]).is_some()
                 && let Some(spans) = group.iter().find_map(|node| node["p"]["spans"].as_array())
-                && spans.first().is_some_and(|span| span["t"] == "Read")
+                && (p["omp"]["fileMention"].is_object()
+                    || spans.first().is_some_and(|span| span["t"] == "Read"))
                 && let Some(path_index) = spans.iter().position(|span| span["s"] == "path")
                 && let Some(path) = spans[path_index]["t"].as_str()
             {
@@ -554,24 +597,59 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                     .last()
                     .and_then(|span| span["t"].as_str())
                     .unwrap_or_default();
-                let detail = match detail {
-                    "image" => "图片".into(),
-                    "unknown lines" => "行数未知".into(),
-                    _ => detail
-                        .strip_prefix("skipped: binary, ")
-                        .map(|size| format!("已跳过 · 二进制文件 · {size}"))
-                        .or_else(|| {
-                            detail
-                                .strip_prefix("skipped: ")
-                                .map(|size| format!("已跳过 · {size}"))
-                        })
-                        .or_else(|| {
-                            detail
-                                .strip_suffix(" lines")
-                                .or_else(|| detail.strip_suffix(" line"))
-                                .map(|count| format!("{count} 行"))
-                        })
-                        .unwrap_or_else(|| detail.to_owned()),
+                let meta = &p["omp"]["fileMention"];
+                let detail = if meta.is_object() {
+                    match meta["status"].as_str() {
+                        Some("read") if meta["isImage"] == true => "图片".into(),
+                        Some("read") if meta["unknownLines"] == true => "行数未知".into(),
+                        Some("read") if meta["lines"].is_u64() => {
+                            format!("{} 行", meta["lines"].as_u64().unwrap_or_default())
+                        }
+                        Some("skipped") => {
+                            let size = detail
+                                .strip_prefix("skipped: binary, ")
+                                .or_else(|| detail.strip_prefix("skipped: "))
+                                .map(str::to_owned)
+                                .or_else(|| {
+                                    meta["byteSize"]
+                                        .as_u64()
+                                        .map(|bytes| format!("{bytes} B"))
+                                })
+                                .unwrap_or_default();
+                            if meta["binary"] == true || meta["skipReason"] == "binary" {
+                                if size.is_empty() {
+                                    "已跳过 · 二进制文件".into()
+                                } else {
+                                    format!("已跳过 · 二进制文件 · {size}")
+                                }
+                            } else if size.is_empty() {
+                                "已跳过".into()
+                            } else {
+                                format!("已跳过 · {size}")
+                            }
+                        }
+                        _ => detail.to_owned(),
+                    }
+                } else {
+                    match detail {
+                        "image" => "图片".into(),
+                        "unknown lines" => "行数未知".into(),
+                        _ => detail
+                            .strip_prefix("skipped: binary, ")
+                            .map(|size| format!("已跳过 · 二进制文件 · {size}"))
+                            .or_else(|| {
+                                detail
+                                    .strip_prefix("skipped: ")
+                                    .map(|size| format!("已跳过 · {size}"))
+                            })
+                            .or_else(|| {
+                                detail
+                                    .strip_suffix(" lines")
+                                    .or_else(|| detail.strip_suffix(" line"))
+                                    .map(|count| format!("{count} 行"))
+                            })
+                            .unwrap_or_else(|| detail.to_owned()),
+                    }
                 };
                 rows.push(Line::FileMention(path.to_owned(), detail));
                 ids.push(n["id"].as_str().unwrap_or_default().to_owned());
@@ -631,11 +709,11 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         if n["k"] == "editor" && p["sendable"] == true && interactive() {
             editor = n["id"].clone();
             if let Some(composer) = ancestor(n, &["omp.editor"]) {
-                sample["actions"]["dismiss-ghost"] = composer["id"].clone();
+                insert_action(&mut meta, "dismiss-ghost", &composer["id"]);
                 if let Some(menu) = composer["p"]["actions"]["menu"].as_array() {
                     for item in menu {
                         if let Some(act @ ("history-previous" | "history-next")) = item.as_str() {
-                            sample["actions"][act] = composer["id"].clone();
+                            insert_action(&mut meta, act, &composer["id"]);
                         }
                     }
                 }
@@ -649,7 +727,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 || ancestor(n, &["omp.composer.effort"]).is_some())
             && visible()
         {
-            sample["model_effort"] = p["level"].clone();
+            meta.model_effort = p["level"].as_str().map(str::to_owned);
         }
         if n["k"] == "picker"
             && role(n) == "omp.mention-picker"
@@ -682,7 +760,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             if interactive() {
                 super::composer::picker(&mut s.ui, n);
             } else {
-                sample["model_blocked"] = true.into();
+                meta.model_blocked = true;
             }
         }
         if n["k"] == "list" && ancestor(n, &["omp.autocomplete"]).is_some() && interactive() {
@@ -712,13 +790,14 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                     let stream =
                         p["stream"] == true && n["settled"] != true && node["settled"] != true;
                     let owner = node["id"].as_str().unwrap_or_default();
-                    let (meta, body) = Source::update(prior.remove(id), id, owner, source, stream);
+                    let (src_meta, body) =
+                        Source::update(prior.remove(id), id, owner, source, stream);
                     if let Some(last) = answer_tails.insert(owner, first)
                         && let Some(prev) = data.sources.get_mut(&last)
                     {
                         prev.tail = false;
                     }
-                    data.sources.insert(first, meta);
+                    data.sources.insert(first, src_meta);
                     rows.push(Line::Answer(body));
                 }
                 None => (),
@@ -729,7 +808,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 data.link_rows.insert(first, super::links::extract(source));
             }
         }
-        if s.live.client && visible() {
+        if is_client && visible() {
             let inside_tool = ancestor(n, &["omp.tool.bash"]).is_some()
                 || n["parent"]
                     .as_str()
@@ -781,29 +860,29 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             "omp.composer.model" if p["actions"]["click"] == "status.model" => {
                 model_trigger = true;
                 if interactive() {
-                    sample["actions"]["status.model"] = n["id"].clone();
+                    insert_action(&mut meta, "status.model", &n["id"]);
                 }
             }
             "omp.composer.stop" | "omp.working.stop"
-                if (s.live.local || s.live.client)
+                if (is_local || is_client)
                     && p["actions"]["click"] == "interrupt"
                     && visible() =>
             {
                 if !interactive() {
                     // 暂时失效的停止按钮不能变成可发送草稿的按钮。
-                    sample["stop_blocked"] = true.into();
-                } else if role(n) == "omp.composer.stop" || sample["actions"]["stop"].is_null() {
-                    sample["actions"]["stop"] = n["id"].clone();
+                    meta.stop_blocked = true;
+                } else if role(n) == "omp.composer.stop" || !meta.actions.contains_key("stop") {
+                    insert_action(&mut meta, "stop", &n["id"]);
                 }
             }
-            "omp.assistant.abort" if s.live.client => {
+            "omp.assistant.abort" if is_client => {
                 rows.push(Line::Item("已停止生成".into(), String::new()))
             }
             "omp.fleet.receipt" => rows.push(Line::Item(
                 format!("后台任务 · {}", status(&p["status"])),
                 p["ref"].as_str().unwrap_or("").into(),
             )),
-            "omp.approval.title" => sample["name"] = text.into(),
+            "omp.approval.title" => meta.approval_name = Some(text.to_owned()),
             _ => {}
         }
         if p["spans"]
@@ -820,13 +899,13 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 ],
             )
             .is_none()
-            && (!s.live.client || ancestor(n, &["omp.queue"]).is_none())
+            && (!is_client || ancestor(n, &["omp.queue"]).is_none())
         {
             data.chips.push("排队中 · 〔图片〕".into());
         }
         if let Some(act @ ("approve" | "deny")) = p["actions"]["click"].as_str()
             && let Some(request) = ancestor(n, &["omp.approval"])
-            && (!s.live.client
+            && (!is_client
                 || binding["approval"].as_str().is_some_and(|token| {
                     !token.is_empty()
                         && request["id"]
@@ -835,7 +914,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 }))
             && interactive()
         {
-            sample["actions"][act] = n["id"].clone();
+            insert_action(&mut meta, act, &n["id"]);
         }
         if first < rows.len() {
             let id = n["id"].as_str().unwrap_or_default();
@@ -850,24 +929,31 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         }
     }
     data.mounted_messages += answer_tails.len();
-    data.index = std::mem::take(&mut s.live.timeline.index);
-    data.index.reconcile(ids, same_document);
-    data.index.tail.update(&rows);
-    *data.rows.borrow_mut() = rows;
-    if let Some((name, target)) = tool {
-        sample["file"] = target.into();
-        sample["prompt"] = if name == "write" && !target.is_empty() {
-            format!("允许写入 {target} 吗？")
-        } else {
-            format!("允许执行 {name} 吗？")
-        }
-        .into();
+    Projected {
+        data,
+        meta,
+        rows,
+        ids,
+        editor,
+        draft,
+        tool,
+        model_trigger,
     }
-    if model_trigger && sample["actions"]["status.model"].is_null() {
-        sample["model_blocked"] = true.into();
-    }
+}
+
+fn sync_composer(
+    s: &mut State,
+    message: &Value,
+    input_changed: bool,
+    editor: &Value,
+    draft: &Value,
+    old_picker: Option<String>,
+    old_props: Option<Value>,
+) -> Option<Value> {
+    let binding = &message["binding"];
+    let current = &s.live.binding;
     // 同一个原生草稿回显不应重建 TextEdit，避免清掉组合输入、选区和撤销栈。
-    if !s.live.client
+    if !s.live.is_client()
         && (input_changed || message["sync_draft"] == true)
         && (!editor.is_null() || current["root"] != binding["root"])
         && !s.draft.is_composing()
@@ -886,32 +972,6 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     {
         ghost.clone_into(&mut s.ui.ghost);
     }
-    let reply = (message["sync_draft"] == true && s.live.client && s.live.completing.is_some())
-        .then(|| draft.clone());
-    if (data.panels.blocking() && s.live.tree.blocking_panel()) || data.panels.overlay_open() {
-        editor = Value::Null;
-        sample["actions"] = json!({});
-        sample["model_blocked"] = true.into();
-        s.ui.model_picker = None;
-    }
-    s.show_approval =
-        sample["actions"]["deny"].is_string() || sample["actions"]["approve"].is_string();
-    s.read_only = s.live.tree.suspended
-        || binding["window"] != s.live.key
-        || (s.live.client
-            && !s.show_approval
-            && binding["approval"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty()))
-        || (!s.show_approval
-            && editor.is_null()
-            && sample["actions"]["stop"].is_null()
-            && !data.panels.present()
-            && !data
-                .rows
-                .borrow()
-                .iter()
-                .any(|l| matches!(l, Line::Message(_))));
     if editor.is_null() {
         s.ui.suggestions.clear();
         s.ui.completion = None;
@@ -925,20 +985,67 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     {
         s.controls.model_effort = None;
     }
-    if editor != s.live.editor {
+    if editor != &s.live.editor {
         s.controls.completion_pointer = Default::default();
         s.controls.pressed_item = None;
     }
+    (message["sync_draft"] == true && s.live.is_client() && s.live.completing.is_some())
+        .then(|| draft.clone())
+}
+
+fn sync_approval_and_readonly(
+    s: &mut State,
+    tree: &crate::mounted::Surface,
+    binding: &Value,
+    data: &Timeline,
+    meta: &mut super::LiveMeta,
+    editor: &mut Value,
+) {
+    if (data.panels.blocking() && tree.blocking_panel()) || data.panels.overlay_open() {
+        *editor = Value::Null;
+        meta.actions.clear();
+        meta.model_blocked = true;
+        s.ui.model_picker = None;
+    }
+    s.show_approval = meta.actions.contains_key("deny") || meta.actions.contains_key("approve");
+    s.read_only = tree.suspended
+        || binding["window"] != s.live.key
+        || (s.live.is_client()
+            && !s.show_approval
+            && binding["approval"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()))
+        || (!s.show_approval
+            && editor.is_null()
+            && !meta.actions.contains_key("stop")
+            && !data.panels.present()
+            && !data
+                .rows
+                .borrow()
+                .iter()
+                .any(|l| matches!(l, Line::Message(_))));
+}
+
+fn sync_surface_meta(
+    s: &mut State,
+    tree: &crate::mounted::Surface,
+    message: &Value,
+    binding: &Value,
+    data: &mut Timeline,
+    meta: super::LiveMeta,
+    editor: Value,
+    reply: Option<Value>,
+) {
     if let Some(crate::Intent::Panel(target)) = s.intent.as_ref()
-        && !s.live.awaiting
-        && s.live.tree.panel_action(&target.id).as_ref() != Some(target)
+        && !s.live.is_awaiting()
+        && tree.panel_action(&target.id).as_ref() != Some(target)
     {
         s.intent = None;
     }
-    if s.live.tree.suspended {
+    if tree.suspended {
         s.intent = None;
         s.live.completing = None;
-        s.live.edit_waiting = false;
+        s.live.clear_edit_waiting();
     }
     s.live.editor = editor;
     if let Some(reply) = reply {
@@ -962,8 +1069,97 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             .collect();
     }
     data.folds.retain(&data.rows.borrow());
+    s.live.meta = meta;
+}
+
+/// 只从上游的节点角色和动作字段获取语义，绝不按回复顺序判断作者。
+pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::Targets> {
+    let mut targets = effects::Targets::requested(message);
+    let patched = text_patch(s, message)?;
+    if matches!(patched, Projection::Updated) {
+        return Ok(targets);
+    }
+    let mut tree = std::mem::take(&mut s.live.tree);
+    let nodes = match patched {
+        Projection::Full => match tree.update(message) {
+            Ok(nodes) => nodes,
+            Err(err) => {
+                s.live.tree = tree;
+                return Err(err);
+            }
+        },
+        Projection::Applied => tree.rows(),
+        Projection::Updated => unreachable!(),
+    };
+    stash_draft_if_switching(s, message);
+    let same_document = s.live.binding["host"] == message["binding"]["host"]
+        && s.live.binding["root"] == message["binding"]["root"]
+        && s.live.surface == message["sf"];
+    if !same_document {
+        crate::shell::invalidate_reading(&mut s.ui);
+        s.controls.expanded.clear();
+        s.ui.copying = None;
+        s.ui.feedback.clear();
+    }
+    s.ui.bind(message);
+    s.live.clear_guide();
+    let binding = &message["binding"];
+    let input_changed = &s.live.binding != binding;
+    let same_root = ["host", "root", "window"]
+        .iter()
+        .all(|&key| s.live.binding[key] == binding[key]);
+    reset_turn_state(s, message, input_changed);
+    let old_picker = s.ui.model_picker.take();
+    let old_props = s.ui.model_props.take();
+    s.ui.model_chart = None;
+    s.ui.models.clone_from(&s.ui.available_models);
+    let previous = s.ui.mention.take();
+    s.ui.completion = None;
+    s.ui.suggestions.clear();
+    s.ui.ghost.clear();
+    s.ui.context_label.clear();
+    s.ui.context_limit.clear();
+    let Projected {
+        mut data,
+        mut meta,
+        rows,
+        ids,
+        mut editor,
+        draft,
+        tool,
+        model_trigger,
+    } = project_rows(s, &nodes, binding, same_root, previous, &mut targets);
+    data.index = std::mem::take(&mut s.live.timeline.index);
+    data.index.reconcile(ids, same_document);
+    data.index.tail.update(&rows);
+    *data.rows.borrow_mut() = rows;
+    if let Some((name, target)) = tool {
+        meta.approval_file = Some(target.to_owned());
+        meta.approval_prompt = Some(if name == "write" && !target.is_empty() {
+            format!("允许写入 {target} 吗？")
+        } else {
+            format!("允许执行 {name} 吗？")
+        });
+    }
+    if model_trigger && !meta.actions.contains_key("status.model") {
+        meta.model_blocked = true;
+    }
+    let reply = sync_composer(
+        s,
+        message,
+        input_changed,
+        &editor,
+        draft,
+        old_picker,
+        old_props,
+    );
+    drop(nodes);
+    sync_approval_and_readonly(s, &tree, binding, &data, &mut meta, &mut editor);
+    sync_surface_meta(
+        s, &tree, message, binding, &mut data, meta, editor, reply,
+    );
+    s.live.tree = tree;
     s.live.timeline = data;
-    s.sample = sample;
     Ok(targets)
 }
 
@@ -1036,6 +1232,7 @@ impl Timeline {
     }
 
     /// 只计已分派到正文的助手段，单独核对思考区域不会再产生回复副本。
+    #[cfg(any(feature = "snapshot", feature = "test-harness"))]
     pub(super) fn answers(&self) -> usize {
         self.rows
             .borrow()
@@ -1069,7 +1266,7 @@ mod rich_projection_tests {
     #[test]
     fn rich_timeline_edits_and_rebind_preserve_source_segments() {
         let mut s = State::default();
-        s.live.client = true;
+        s.live.origin = super::super::Origin::Client;
         let first = " 首段 **原样**  \n\n";
         bind(&mut s, &snapshot("root", first, "末😀", true)).unwrap();
         let original_key = s.live.timeline.sources[&2].key("末😀".len());
@@ -1107,7 +1304,7 @@ mod rich_projection_tests {
     #[test]
     fn rich_diagnostic_is_one_row_and_does_not_survive_a_host_removal() {
         let mut s = State::default();
-        s.live.client = true;
+        s.live.origin = super::super::Origin::Client;
         let mut frame = snapshot("root", "正文", "尾段", true);
         let nodes = frame["nodes"].as_array_mut().unwrap();
         nodes.extend([
@@ -1130,5 +1327,43 @@ mod rich_projection_tests {
         );
         assert_eq!(s.live.timeline.rows.borrow().len(), 3);
         assert_eq!(s.live.timeline.messages().1, ["正文", "尾段恢复"]);
+    }
+
+    #[test]
+    fn needs_link_rescan_handles_split_tokens_and_skips_plain_prose() {
+        let base = "参考 https://a.com 完成。\n\n继续";
+        assert!(!needs_link_rescan(&format!("{base}输出"), base.len(), true));
+        assert!(needs_link_rescan(
+            "ht",
+            1,
+            false
+        ) == false);
+        assert!(needs_link_rescan("http://", 2, false));
+        assert!(needs_link_rescan("www.example.com", 2, false));
+        assert!(needs_link_rescan("https://example.com/path", 20, true));
+        assert!(needs_link_rescan("[t](https://example.com)", 3, false));
+        assert!(needs_link_rescan("```\nhttps://a.com\n```", 16, false));
+    }
+
+    #[test]
+    fn text_patch_extracts_split_url_tokens_across_chunks() {
+        let mut s = State::default();
+        s.live.origin = super::super::Origin::Client;
+        bind(&mut s, &snapshot("root", "前缀", "ht", true)).unwrap();
+        assert!(s.live.timeline.link_rows.is_empty());
+        patch(&mut s, 1, json!([["text", "b", "append", "tp://example.com/"]]));
+        let urls = |s: &State| -> Vec<String> {
+            s.live
+                .timeline
+                .link_rows
+                .values()
+                .flat_map(|list| list.iter().map(|l| l.url().to_owned()))
+                .collect()
+        };
+        assert_eq!(urls(&s), ["http://example.com/"]);
+        patch(&mut s, 2, json!([["text", "b", "append", "docs"]]));
+        assert_eq!(urls(&s), ["http://example.com/docs"]);
+        patch(&mut s, 3, json!([["text", "b", "append", " 普通后续文字"]]));
+        assert_eq!(urls(&s), ["http://example.com/docs"]);
     }
 }

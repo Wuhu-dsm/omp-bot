@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 const PILL: &str = "omp-file:";
 #[cfg(feature = "native")]
-pub(crate) const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
+pub(crate) use native::IMAGE_LIMIT;
 
 const FILE: Icon = Icon {
     name: "attachment-file",
@@ -27,7 +27,6 @@ pub(crate) struct View {
     viewer: Option<Viewer>,
     highlighted: Option<u64>,
     nonvisual: bool,
-    #[cfg(feature = "native")]
     hover: bool,
     #[cfg(feature = "native")]
     native: native::Import,
@@ -46,7 +45,6 @@ struct Item {
     invalid: Option<String>,
 }
 
-#[cfg(feature = "native")]
 #[derive(Clone)]
 pub(crate) struct Picture {
     pub id: String,
@@ -195,7 +193,7 @@ pub(crate) fn attach(s: &mut State, path: &str, tx: &mut Tx) -> bool {
     super::dismiss(s, tx);
     tx.focus("editor", false);
     #[cfg(feature = "native")]
-    if s.live.client {
+    if s.live.is_client() {
         native::enqueue(s, native::Source::Known(path.to_owned()), tx);
         return true;
     }
@@ -1005,7 +1003,6 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
 }
 
 #[cfg(feature = "native")]
-#[cfg(feature = "native")]
 pub(crate) fn gallery(s: &State, group: usize, pictures: &[Picture]) -> El {
     let p = palette(s.ui.dark);
     let mut grid = col()
@@ -1110,7 +1107,6 @@ pub(crate) fn drop_target(_: &State, node: El) -> El {
 }
 
 // The scoped View is replaced on root change; keep its serial so old editor undo never revives authority.
-#[cfg(feature = "native")]
 pub(crate) fn root_changed(s: &mut View) {
     let number = s.number;
     #[cfg(feature = "native")]

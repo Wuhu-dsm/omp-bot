@@ -1,8 +1,11 @@
 //! OMP TSP v1 的桌面端。只保存挂载树，不从屏幕文字推断模型状态或审批结论。
-use crate::surface::{
-    Node, Surface, accepts_input, malformed,
-    mounted_panel::{PanelAction, PanelControl},
-    string,
+use omp_protocol::{
+    ipc::valid_window_id,
+    surface::{
+        Node, Surface, accepts_input, malformed,
+        mounted_panel::{PanelAction, PanelControl},
+        string,
+    },
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -10,6 +13,9 @@ use std::io::{self, Write};
 
 const START: &[u8] = b"\x1b_tsp;";
 const END: &[u8] = b"\x1b\\";
+const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+const MAX_ACTIVE_CHUNKS: usize = 64;
 
 #[path = "window_events.rs"]
 mod window_events;
@@ -59,8 +65,24 @@ pub(crate) fn bound_header(verb: &str, binding: &Value) -> Option<String> {
         if (key != "approval" && value.is_empty()) || value.contains([';', '\x1b', '\r', '\n']) {
             return None;
         }
+        if key == "window" && !valid_window_id(value) {
+            return None;
+        }
         header.push_str(&format!(";{key}={value}"));
     }
+    Some(header)
+}
+
+pub(crate) fn bound_header_with_req(verb: &str, binding: &Value, req: &str) -> Option<String> {
+    if req.is_empty()
+        || !req
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let mut header = bound_header(verb, binding)?;
+    header.push_str(&format!(";req={req}"));
     Some(header)
 }
 
@@ -108,6 +130,9 @@ impl Wire {
         part.data.push_str(body);
         if more {
             if let Some(key) = chunk {
+                if !chunks.contains_key(key) && chunks.len() >= MAX_ACTIVE_CHUNKS {
+                    return false;
+                }
                 chunks.insert(key.to_owned(), part);
             }
             return false;
@@ -120,6 +145,9 @@ impl Wire {
 
     /// 保留跨读取边界的 APC 和 UTF-8 字符。每个完整帧单独回执，窗口可合并重绘。
     pub(crate) fn feed(&mut self, bytes: &[u8], input: &mut impl Write) -> io::Result<bool> {
+        if self.pending.len().saturating_add(bytes.len()) > MAX_PENDING_BYTES {
+            return Err(malformed());
+        }
         self.pending.extend_from_slice(bytes);
         let mut changed = false;
         let mut used = 0;
@@ -168,8 +196,14 @@ impl Wire {
             let joined;
             if let Some(id) = chunk {
                 let mut part = self.chunks.remove(id).unwrap_or_default();
+                if part.len().saturating_add(body.len()) > MAX_CHUNK_BYTES {
+                    return Err(malformed());
+                }
                 part.push_str(body);
                 if more {
+                    if self.chunks.len() >= MAX_ACTIVE_CHUNKS {
+                        return Err(malformed());
+                    }
                     self.chunks.insert(id.into(), part);
                     continue;
                 }
@@ -271,7 +305,11 @@ impl Wire {
         self.surface()?;
         let surface = self.surfaces.last_mut()?;
         let seq = surface.last?;
-        let mut result = json!({"window":"main","binding":binding,"sf":surface.id,
+        let window = binding["window"]
+            .as_str()
+            .filter(|w| valid_window_id(w))
+            .unwrap_or("main");
+        let mut result = json!({"window":window,"binding":binding,"sf":surface.id,
             "s":seq,"sync_draft":false});
         if let Some(previous) = self.published.replace(seq) {
             result["op"] = "patch".into();
@@ -336,31 +374,50 @@ impl Wire {
         refs: &str,
         rendered: Option<&str>,
     ) -> io::Result<Option<Submitted<'_>>> {
+        self.submit_rendered_files_with_req(intent, binding, input, refs, rendered, None)
+    }
+
+    pub(crate) fn submit_rendered_files_with_req(
+        &self,
+        intent: &Value,
+        binding: &Value,
+        input: &mut impl Write,
+        refs: &str,
+        rendered: Option<&str>,
+        req: Option<&str>,
+    ) -> io::Result<Option<Submitted<'_>>> {
         let captured = &intent["binding"];
         let event = &intent["event"];
         let Some(surface) = self.surface() else {
             return Ok(None);
         };
+        let valid_win = matches!(
+            (captured["window"].as_str(), intent["window"].as_str()),
+            (Some(cw), Some(iw)) if cw == iw && valid_window_id(cw)
+        );
         if captured != binding
-            || captured["window"] != "main"
-            || intent["window"] != "main"
+            || !valid_win
             || event["sf"] != surface.id
             || intent.get("level").is_some()
         {
             return Ok(None);
         }
-        let Some(header) = bound_header("e", captured) else {
+        let build_header = |verb: &str| match req {
+            Some(id) => bound_header_with_req(verb, captured, id),
+            None => bound_header(verb, captured),
+        };
+        let Some(header) = build_header("e") else {
             return Ok(None);
         };
         if intent.get("composer").is_some() {
             if captured["approval"] != "" || !refs.is_empty() || !intent["files"].is_null() {
                 return Ok(None);
             }
-            let Some(action) = surface.composer_action(intent) else {
+            let Some(action) = composer_events::composer_action(surface, intent) else {
                 return Ok(None);
             };
             if event["ev"] == "raw" {
-                let Some(raw_header) = bound_header("raw", captured) else {
+                let Some(raw_header) = build_header("raw") else {
                     return Ok(None);
                 };
                 packet(input, &raw_header, &event["raw"])?;
@@ -370,7 +427,7 @@ impl Wire {
             return Ok(Some(Submitted::Composer(action)));
         }
         let count = event.as_object().map_or(0, |fields| fields.len());
-        if refs.is_empty() && count == 3 && surface.window_event(event, captured) {
+        if refs.is_empty() && count == 3 && window_events::window_event(surface, event, captured) {
             packet(input, &header, event)?;
             return Ok(Some(Submitted::Legacy));
         }
@@ -384,7 +441,7 @@ impl Wire {
             if !surface.raw_permitted(raw) {
                 return Ok(None);
             }
-            let Some(raw_header) = bound_header("raw", captured) else {
+            let Some(raw_header) = build_header("raw") else {
                 return Ok(None);
             };
             packet(input, &raw_header, &event["raw"])?;
@@ -523,14 +580,24 @@ fn is_history_raw_key(raw: &str) -> bool {
     chars.next().is_none() && !ch.is_control() && ch != '\x7f'
 }
 
-impl Surface {
-    pub(crate) fn has_hotkeys_sheet(&self) -> bool {
+pub(crate) trait SurfaceExt {
+    fn has_hotkeys_sheet(&self) -> bool;
+    fn has_history_picker(&self) -> bool;
+    fn hotkeys_close_button(&self, node: &Node) -> bool;
+    fn raw_permitted(&self, raw: &str) -> bool;
+    fn panel_event(&self, event: &Value) -> Option<PanelAction>;
+    fn panel_resolved(&self, action: &PanelAction) -> bool;
+    fn permitted(&self, event: &Value, approval: &str, attached: bool) -> bool;
+}
+
+impl SurfaceExt for Surface {
+    fn has_hotkeys_sheet(&self) -> bool {
         self.nodes
             .values()
             .any(|node| hotkeys_sheet(&node.data) && self.visible(node))
     }
 
-    pub(crate) fn has_history_picker(&self) -> bool {
+    fn has_history_picker(&self) -> bool {
         self.nodes
             .values()
             .any(|node| history_picker(&node.data) && self.visible(node))
@@ -538,7 +605,7 @@ impl Surface {
 
     /// 严格匹配 OMP `reportSheetView` + `HotkeysSheet` 的关闭按钮层级：
     /// `overlay[role=omp.overlay.hotkeys] > col > row[role=omp.actions] > button[role=omp.btn, click=close]`。
-    pub(crate) fn hotkeys_close_button(&self, node: &Node) -> bool {
+    fn hotkeys_close_button(&self, node: &Node) -> bool {
         if node.data["k"] != "button"
             || node.data["p"]["role"] != "omp.btn"
             || node.data["p"]["actions"]["click"] != "close"
@@ -594,7 +661,7 @@ impl Surface {
         false
     }
 
-    pub(crate) fn panel_event(&self, event: &Value) -> Option<PanelAction> {
+    fn panel_event(&self, event: &Value) -> Option<PanelAction> {
         if event["ev"] != "toggle" && event["ev"] != "action" {
             return None;
         }
@@ -603,7 +670,7 @@ impl Surface {
     }
 
     /// 文本流或时钟的无关补帧不能当作点击成功。撤下按钮或原位展开以实际节点为准。
-    pub(crate) fn panel_resolved(&self, action: &PanelAction) -> bool {
+    fn panel_resolved(&self, action: &PanelAction) -> bool {
         use PanelControl::*;
         let Some(node) = self.nodes.get(&action.id) else {
             return matches!(action.control, Dismiss | Resume | Cancel);

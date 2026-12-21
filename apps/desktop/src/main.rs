@@ -8,13 +8,16 @@ mod metrics;
 mod rpc;
 mod sessions;
 mod startup;
-mod surface;
+mod stderr;
 mod wire;
 
-use serde_json::{Value, json};
+use omp_protocol::ipc::{
+    HostToUi, MAX_IPC_LINE_BYTES, UiToHost, read_bounded_line, write_json_line,
+};
+use serde_json::Value;
 use std::env;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::os::windows::{io::AsHandle, process::CommandExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -22,6 +25,8 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+const MAX_CONSECUTIVE_RECONNECTS: u32 = 3;
 
 enum Event {
     Intent(Value),
@@ -42,11 +47,41 @@ impl Event {
     }
 }
 
-fn deliver(out: &mut impl Write, message: &Value) -> io::Result<()> {
-    writeln!(out, "{message}")
+fn deliver(out: &mut impl Write, message: &HostToUi) -> io::Result<()> {
+    write_json_line(out, message)
 }
 
-fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<Child> {
+fn default_home() -> PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join("omp-bot/profile"))
+        .unwrap_or_else(|| env::temp_dir().join("omp-bot/profile"))
+}
+
+fn should_reconnect(
+    kind: io::ErrorKind,
+    has_root: bool,
+    healthy: bool,
+    consecutive: &mut u32,
+) -> bool {
+    if !has_root
+        || !matches!(
+            kind,
+            io::ErrorKind::TimedOut | io::ErrorKind::BrokenPipe | io::ErrorKind::UnexpectedEof
+        )
+    {
+        return false;
+    }
+    if healthy {
+        *consecutive = 0;
+    }
+    if *consecutive >= MAX_CONSECUTIVE_RECONNECTS {
+        return false;
+    }
+    *consecutive += 1;
+    true
+}
+
+fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<(Child, stderr::StderrTail)> {
     let mut command = Command::new(dir.join("rune-bin/rune-window.exe"));
     let temp = env::temp_dir();
     command
@@ -75,24 +110,41 @@ fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<Child> {
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     let output = child.stdout.take().unwrap();
+    let tail = stderr::StderrTail::spawn(child.stderr.take().unwrap(), None);
+    let diag_tail = tail.clone();
     thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+        let mut reader = BufReader::new(output);
+        while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_IPC_LINE_BYTES) {
+            let Ok(message) = serde_json::from_str::<UiToHost>(&line) else {
+                eprintln!("rune-window sent malformed IPC frame");
                 break;
             };
-            if event["kind"] == "closed" {
-                break;
+            match message {
+                UiToHost::Closed { .. } => break,
+                UiToHost::Error { message, .. } => {
+                    let clean = stderr::sanitize(message.as_deref().unwrap_or("unknown"), None);
+                    eprintln!("rune-window error: {clean}");
+                }
+                UiToHost::Intent { .. } => {
+                    if let Ok(event) = serde_json::to_value(message)
+                        && sender.send(Event::Intent(event)).is_err()
+                    {
+                        return;
+                    }
+                }
+                UiToHost::Applied { .. } | UiToHost::Loaded { .. } => {}
             }
-            if event["kind"] == "intent" && sender.send(Event::Intent(event)).is_err() {
-                return;
-            }
+        }
+        let summary = diag_tail.summary();
+        if !summary.is_empty() {
+            eprintln!("rune-window stderr tail: {summary}");
         }
         let _ = sender.send(Event::Closed);
     });
-    Ok(child)
+    Ok((child, tail))
 }
 
 fn connect(host: &mut host::Host, sender: SyncSender<Event>) -> io::Result<()> {
@@ -130,7 +182,7 @@ fn run(
 ) -> io::Result<()> {
     let home = env::var_os("OMP_BOT_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\Codex\work\omp-bot\profile"));
+        .unwrap_or_else(default_home);
     let model = env::var("OMP_BOT_MODEL").unwrap_or_else(|_| "cn:deepseek-v4-flash".into());
     let mut catalog = catalog::Catalog::new(&model, env::var("OMP_BOT_MODELS").ok().as_deref())?;
     let port = env::var("OMP_BOT_PORT")
@@ -150,6 +202,7 @@ fn run(
     let mut resume: Option<String> = None;
     let mut checkpoint = None;
     let mut resume_files = None;
+    let mut consecutive_reconnects = 0u32;
     loop {
         let mut host = host::start(
             dir,
@@ -173,16 +226,20 @@ fn run(
             resume.as_deref(),
             resume_files.take(),
         );
+        if result.is_err() {
+            let summary = host.stderr_summary();
+            if !summary.is_empty() {
+                eprintln!("omp stderr tail: {summary}");
+            }
+        }
         match result {
             Err(ref e)
-                if (resume.is_none() || bridge.checkpoint.is_some())
-                    && bridge.root().is_some()
-                    && matches!(
-                        e.kind(),
-                        io::ErrorKind::TimedOut
-                            | io::ErrorKind::BrokenPipe
-                            | io::ErrorKind::UnexpectedEof
-                    ) =>
+                if should_reconnect(
+                    e.kind(),
+                    bridge.root().is_some(),
+                    bridge.was_healthy(),
+                    &mut consecutive_reconnects,
+                ) =>
             {
                 // 仅重建原根的读取通道，丢弃所有未结算调用。旧宿主释放资料锁后才能启动替代进程。
                 resume = bridge.root().map(str::to_owned);
@@ -191,7 +248,10 @@ fn run(
                 catalog.active = bridge.model().to_owned();
                 deliver(
                     ui,
-                    &json!({"op":"notice","text":"连接已断开。正在核对原会话，消息不会自动重发。","readonly":true}),
+                    &HostToUi::notice(
+                        "连接已断开。正在核对原会话，消息不会自动重发。",
+                        true,
+                    ),
                 )?;
             }
             _ => return result,
@@ -268,7 +328,7 @@ fn main() -> io::Result<()> {
     let path = env::current_exe()?;
     let dir = path.parent().unwrap();
     let (sender, events) = mpsc::sync_channel(64);
-    let mut child = window(dir, sender.clone())?;
+    let (mut child, ui_stderr) = window(dir, sender.clone())?;
     let mut ui = child.stdin.take().unwrap();
     let result = run(dir, &events, sender, &mut ui);
     if let Err(ref err) = result {
@@ -283,12 +343,7 @@ fn main() -> io::Result<()> {
             }
             _ => "OMP 连接已断开，请重新打开并核对历史。消息不会自动重发。",
         };
-        if deliver(
-            &mut ui,
-            &json!({"op":"notice","text":message,"readonly":true}),
-        )
-        .is_ok()
-        {
+        if deliver(&mut ui, &HostToUi::notice(message, true)).is_ok() {
             while let Ok(event) = events.recv() {
                 if matches!(event, Event::Closed) {
                     break;
@@ -296,8 +351,34 @@ fn main() -> io::Result<()> {
             }
         }
     }
-    let _ = deliver(&mut ui, &json!({"op":"quit"}));
+    let _ = deliver(&mut ui, &HostToUi::quit());
     drop(ui);
-    child.wait()?;
+    let status = child.wait()?;
+    if !status.success() {
+        let summary = ui_stderr.summary();
+        if !summary.is_empty() {
+            eprintln!("rune-window exited ({status}): {summary}");
+        }
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_is_bounded_and_resets_after_healthy_session() {
+        let mut count = 0;
+        assert!(should_reconnect(io::ErrorKind::BrokenPipe, true, false, &mut count));
+        assert!(should_reconnect(io::ErrorKind::TimedOut, true, false, &mut count));
+        assert!(should_reconnect(io::ErrorKind::UnexpectedEof, true, false, &mut count));
+        assert_eq!(count, 3);
+        assert!(!should_reconnect(io::ErrorKind::BrokenPipe, true, false, &mut count));
+        // 健康运行后清零计数。
+        assert!(should_reconnect(io::ErrorKind::BrokenPipe, true, true, &mut count));
+        assert_eq!(count, 1);
+        assert!(!should_reconnect(io::ErrorKind::PermissionDenied, true, true, &mut count));
+        assert!(!should_reconnect(io::ErrorKind::BrokenPipe, false, true, &mut count));
+    }
 }

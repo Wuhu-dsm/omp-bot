@@ -1,4 +1,35 @@
 use super::*;
+use omp_protocol::surface::Surface;
+use std::sync::mpsc;
+
+fn mock_connection(
+    reply_fn: impl Fn(Value) -> io::Result<Value> + Send + 'static,
+) -> (Connection, mpsc::Receiver<Value>) {
+    let (ask, outgoing) = mpsc::channel::<(u64, Vec<u8>)>();
+    let (rep_tx, rep_rx) = mpsc::channel::<(u64, io::Result<Value>)>();
+    let (obs_tx, obs_rx) = mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        while let Ok((id, bytes)) = outgoing.recv() {
+            let Ok(req) = serde_json::from_slice::<Value>(&bytes) else {
+                let _ = rep_tx.send((id, Err(io::ErrorKind::InvalidData.into())));
+                continue;
+            };
+            let _ = obs_tx.send(req.clone());
+            let mut reply = reply_fn(req);
+            if let Ok(Value::Object(map)) = &mut reply {
+                map.insert("id".into(), id.into());
+            }
+            if rep_tx.send((id, reply)).is_err() {
+                break;
+            }
+        }
+    });
+    (Connection::mock(ask, rep_rx), obs_rx)
+}
+
+fn mock_static_grant(grant: Value) -> Connection {
+    mock_connection(move |_| Ok(json!({"binding": grant.clone(), "rejected": 0}))).0
+}
 
 #[test]
 fn stop_prefers_an_enabled_target_and_retains_busy_until_hidden() -> io::Result<()> {
@@ -36,7 +67,7 @@ fn agent_rows_are_bound_to_the_list_root_and_only_show_public_fields() -> io::Re
 fn unresponsive_grant_is_bounded_and_not_retried() {
     let (ask, received) = mpsc::channel();
     let (_silent, replies) = mpsc::channel();
-    let mut pipe = Connection { ask, replies };
+    let mut pipe = Connection::mock(ask, replies);
     assert_eq!(pipe.inspect().unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(received.try_iter().count(), 1);
 }
@@ -95,15 +126,8 @@ fn edit_ack_follows_authoritative_patch_and_stale_input_writes_nothing() -> io::
     let catalog = crate::catalog::Catalog::new("model", None)?;
     let mut bridge = Bridge::new(Path::new(""), &catalog, false);
     bridge.root = Some("r".into());
-    let (ask, _held) = mpsc::channel();
-    let (ready, replies) = mpsc::channel();
-    bridge.connection = Some(Connection { ask, replies });
     let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
-    for _ in 0..3 {
-        ready
-            .send(Ok(json!({"binding":grant,"rejected":0})))
-            .unwrap();
-    }
+    bridge.connection = Some(mock_static_grant(grant.clone()));
     let mut input = Vec::new();
     let init = json!({"sf":"s","s":1,"ops":[["add","input","s",null,{"id":"input","k":"editor","p":{
         "sendable":true,"cursor":0,"text":""
@@ -154,9 +178,9 @@ fn targeted_actions_require_the_original_mount_and_never_write_to_tsp() -> io::R
     let mut bridge = Bridge::new(Path::new(""), &catalog, false);
     bridge.root = Some("root".into());
     let grant = json!({"host":"host","epoch":"3","root":"root","window":"main","approval":""});
-    let (ask, requests) = mpsc::channel();
-    let (tx, replies) = mpsc::channel();
-    bridge.connection = Some(Connection { ask, replies });
+    let (ask, requests) = mpsc::channel::<(u64, Vec<u8>)>();
+    let (tx, replies) = mpsc::channel::<(u64, io::Result<Value>)>();
+    bridge.connection = Some(Connection::mock(ask, replies));
     let mut input = Vec::new();
     let init = json!({"sf":"s","s":1,"ops":[["add","entry","s",null,{"id":"entry","k":"editor","p":{"sendable":true,"text":"","cursor":0}}]]});
     bridge.wire.feed(
@@ -199,7 +223,22 @@ fn targeted_actions_require_the_original_mount_and_never_write_to_tsp() -> io::R
         if moved {
             snapshot["binding"]["epoch"] = "4".into();
         }
-        tx.send(Ok(snapshot)).unwrap();
+        let tx = tx.clone();
+        let (ask, req_rx) = mpsc::channel::<(u64, Vec<u8>)>();
+        let (rep_tx, rep_rx) = mpsc::channel::<(u64, io::Result<Value>)>();
+        bridge.connection = Some(Connection::mock(ask, rep_rx));
+        let snap_for_thread = snapshot.clone();
+        std::thread::spawn(move || {
+            let (id, bytes) = req_rx.recv().unwrap();
+            let command: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(command["op"], "binding");
+            assert_eq!(command["desktop"], true);
+            assert_eq!(command["id"], id);
+            let mut reply = snap_for_thread;
+            reply["id"] = id.into();
+            let _ = rep_tx.send((id, Ok(reply)));
+            drop(tx);
+        });
         let mut out = Vec::new();
         bridge.desktop(&usage, &grant, "usage", &mut out)?;
         let response: Value = serde_json::from_slice(&out)?;
@@ -212,39 +251,45 @@ fn targeted_actions_require_the_original_mount_and_never_write_to_tsp() -> io::R
         }
         assert_eq!(bridge.submitted, 0);
         assert_eq!(bridge.side_open, 0);
-        let command: Value = serde_json::from_slice(&requests.try_recv().unwrap())?;
-        assert_eq!(command, json!({"op":"binding","desktop":true}));
-        assert!(requests.try_recv().is_err());
     }
     let mut forged = page.clone();
     forged["event"]["action"] = json!({"kind":"follow","id":"topic","refs":"@private"});
     forged["event"]["ev"] = "side".into();
+    let (conn, obs) = mock_connection(|_| unreachable!("forged action must not send RPC"));
+    bridge.connection = Some(conn);
     let mut ui = Vec::new();
     bridge.desktop(&forged, &grant, "side", &mut ui)?;
     assert_eq!(serde_json::from_slice::<Value>(&ui)?["accepted"], false);
-    assert!(requests.try_recv().is_err());
+    assert!(obs.try_recv().is_err());
     for stale in [true, false] {
         let mut response =
             json!({"binding":grant,"accepted":true,"result":{"rows":[{"text":"授权记录"}]}});
         if stale {
             response["binding"]["epoch"] = "1".into();
         }
-        tx.send(Ok(json!({"binding":grant,"rejected":0}))).unwrap();
-        tx.send(Ok(response)).unwrap();
+        let g = grant.clone();
+        let (conn, obs) = mock_connection(move |req| match req["op"].as_str() {
+            Some("binding") => Ok(json!({"binding": g, "rejected": 0})),
+            Some("messages") => Ok(response.clone()),
+            _ => unreachable!(),
+        });
+        bridge.connection = Some(conn);
         ui.clear();
         bridge.send(&page, &mut input, &mut ui)?;
         assert!(input.is_empty());
-        let read_request = || serde_json::from_slice::<Value>(&requests.try_recv().unwrap());
-        assert_eq!(read_request()?["op"], "binding");
-        assert_eq!(
-            read_request()?,
-            json!({"op":"messages","binding":grant,"action":page["event"]["action"]})
-        );
-        assert!(requests.try_recv().is_err());
+        let first_req = obs.try_recv().unwrap();
+        let second_req = obs.try_recv().unwrap();
+        assert_eq!(first_req["op"], "binding");
+        assert_eq!(second_req["op"], "messages");
+        assert_eq!(second_req["binding"], grant);
+        assert_eq!(second_req["action"], page["event"]["action"]);
+        assert!(second_req["id"].is_u64() && second_req["id"] != first_req["id"]);
+        assert!(obs.try_recv().is_err());
         let ack: Value = serde_json::from_slice(&ui)?;
         assert_eq!(ack["accepted"], !stale);
         assert_eq!(ack["result"]["rows"][0]["text"] == "授权记录", !stale);
     }
+    let _ = requests;
     Ok(())
 }
 
@@ -255,15 +300,8 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
     let mut bridge = Bridge::new(Path::new(""), &catalog, false);
     bridge.root = Some("r".into());
     bridge.list_due = false;
-    let (ask, _held) = mpsc::channel();
-    let (ready, replies) = mpsc::channel();
-    bridge.connection = Some(Connection { ask, replies });
     let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
-    for _ in 0..16 {
-        ready
-            .send(Ok(json!({"binding":grant,"rejected":0})))
-            .unwrap();
-    }
+    bridge.connection = Some(mock_static_grant(grant.clone()));
 
     let mut input = Vec::new();
     let mut ui = Vec::new();
@@ -375,7 +413,7 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
     assert!(bridge.sent.is_some(), "ghost repaint is not acceptance");
     ui.clear();
     input.clear();
-    bridge.sent.as_mut().unwrap().sent -= RPC_TIMEOUT;
+    bridge.sent.current_mut().unwrap().sent -= RPC_TIMEOUT;
     bridge.poll(&mut ui)?;
     let result = read(&ui)?;
     assert_eq!(result[0]["op"], "ack");
@@ -409,15 +447,8 @@ fn complete_activation_obeys_command_receipts_and_never_bypasses_send_policy() -
     let mut bridge = Bridge::new(Path::new(""), &catalog, false);
     bridge.root = Some("r".into());
     bridge.list_due = false;
-    let (ask, _held) = mpsc::channel();
-    let (ready, replies) = mpsc::channel();
-    bridge.connection = Some(Connection { ask, replies });
     let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
-    for _ in 0..8 {
-        ready
-            .send(Ok(json!({"binding":grant,"rejected":0})))
-            .unwrap();
-    }
+    bridge.connection = Some(mock_static_grant(grant.clone()));
     let init = json!({"sf":"s","s":1,"ops":[
         ["add","ed","s",null,{"id":"ed","k":"editor","p":{"text":"/","cursor":1,"sendable":true}}],
         ["add","pop","s",null,{"id":"pop","k":"overlay","p":{"role":"omp.autocomplete","anchor":{"caret":"ed"}},"c":[
@@ -477,15 +508,8 @@ fn resync_quarantines_bad_frames_and_never_replays_actions() -> io::Result<()> {
     let mut bridge = Bridge::new(&home, &catalog, false);
     bridge.root = Some("root".into());
     bridge.list_due = false;
-    let (ask, _wait) = mpsc::channel();
-    let (ready, replies) = mpsc::channel();
-    bridge.connection = Some(Connection { ask, replies });
     let grant = json!({"host":"host","epoch":"live","root":"root","window":"main","approval":""});
-    for _ in 0..15 {
-        ready
-            .send(Ok(json!({"binding":grant,"rejected":0})))
-            .unwrap();
-    }
+    bridge.connection = Some(mock_static_grant(grant.clone()));
     let open = |seq: u64| {
         let frame = json!({"sf":"s","s":seq,"ops":[["add","e","s",null,{"id":"e","k":"editor","p":{"sendable":true}}]]});
         format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{frame}\x1b\\")
@@ -557,15 +581,8 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
     let catalog = crate::catalog::Catalog::new("model", None)?;
     let mut bridge = Bridge::new(Path::new(""), &catalog, false);
     bridge.root = Some("r".into());
-    let (ask, _held) = mpsc::channel();
-    let (ready, replies) = mpsc::channel();
-    bridge.connection = Some(Connection { ask, replies });
     let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
-    for _ in 0..20 {
-        ready
-            .send(Ok(json!({"binding":grant,"rejected":0})))
-            .unwrap();
-    }
+    bridge.connection = Some(mock_static_grant(grant.clone()));
     let mut input = Vec::new();
     let mut ui = Vec::new();
     let init = json!({"sf":"s","s":1,"ops":[["add","ed","s",null,{"id":"ed","k":"editor","p":{"sendable":true,"cursor":0,"text":"/hotkeys"}}]]});
@@ -642,9 +659,11 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
         &mut input,
         &mut ui,
     )?;
+    let raw_sent = String::from_utf8_lossy(&input);
     assert!(
-        String::from_utf8_lossy(&input)
-            .contains("raw;host=host;root=r;window=main;epoch=valid;approval=;\"\\u0012\"")
+        raw_sent.contains("raw;host=host;root=r;window=main;epoch=valid;approval=;req=r-")
+            && raw_sent.contains(";\"\\u0012\""),
+        "{raw_sent}"
     );
     let mount_hp = json!({"sf":"s","s":5,"ops":[
         ["add","hp","s",null,{"id":"hp","k":"picker","p":{"noun":"prompts","query":"","cursor":0,"selected":"1","items":[{"id":"1","label":"alpha"},{"id":"2","label":"beta"}]}}]
@@ -710,4 +729,69 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
     assert_eq!(updates[0]["keep"], true);
     assert_eq!(updates[1]["sync_draft"], true);
     Ok(())
+}
+
+#[test]
+fn explicit_receipts_settle_only_matching_req_id() -> io::Result<()> {
+    let catalog = crate::catalog::Catalog::new("model", None)?;
+    let mut bridge = Bridge::new(Path::new(""), &catalog, false);
+    bridge.root = Some("r".into());
+    bridge.list_due = false;
+    let grant = json!({"host":"host","epoch":"valid","root":"r","window":"second-1","approval":""});
+    let g1 = grant.clone();
+    bridge.connection = Some(mock_connection(move |_| {
+        Ok(json!({
+            "binding": g1,
+            "rejected": 0,
+            "receipts": [
+                {"req": "r-999", "status": "rejected", "reason": "stale"},
+                {"req": "r-1", "status": "rejected", "reason": "ownership"}
+            ]
+        }))
+    }).0);
+    let mut input = Vec::new();
+    let init = json!({"sf":"s","s":1,"ops":[["add","ed","s",null,{"id":"ed","k":"editor","p":{"sendable":true,"cursor":0,"text":""}}]]});
+    bridge.wire.feed(
+        format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(),
+        &mut input,
+    )?;
+    bridge.wire.view(&grant).unwrap();
+    input.clear();
+    let mut ui = Vec::new();
+    let send_ev = json!({"window":"second-1","binding":grant,"event":{"ev":"send","id":"ed","sf":"s","text":"hello"}});
+    bridge.send(&send_ev, &mut input, &mut ui)?;
+    assert!(String::from_utf8_lossy(&input).contains(";window=second-1;epoch=valid;approval=;req=r-1;"));
+    bridge.poll(&mut ui)?;
+    let updates = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(bridge.sent.is_none());
+    assert_eq!(updates[0]["op"], "ack");
+    assert_eq!(updates[0]["accepted"], false);
+    assert_eq!(updates[1]["op"], "notice");
+    Ok(())
+}
+
+#[test]
+fn unrelated_req_rejection_does_not_reject_current_receipt() {
+    let mut tracker = ReceiptTracker::default();
+    let req = tracker.next_req_id();
+    assert_eq!(req, "r-1");
+    tracker.insert(Receipt {
+        req,
+        binding: json!({"window":"main"}),
+        prompts: 0,
+        rejected: 0,
+        action: "send".into(),
+        sent: Instant::now(),
+        edit: None,
+        expected: None,
+        panel: None,
+        composer: None,
+        explicit: None,
+    });
+    tracker.apply_snapshot(&json!({"receipts":[{"req":"r-999","status":"rejected","reason":"stale"}]}));
+    assert_eq!(tracker.current().unwrap().explicit, None);
+    tracker.apply_snapshot(&json!({"receipts":[{"req":"r-1","status":"accepted"}]}));
+    assert_eq!(tracker.current().unwrap().explicit, Some(ExplicitReceipt::Accepted));
 }

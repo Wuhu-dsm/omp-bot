@@ -1,8 +1,6 @@
 //! 选择授权来自挂载的工作区清单或 Rune 的系统选文件、拖放、剪贴板。正文只含编号。
-mod policy;
-
 use base64::{Engine, engine::general_purpose::STANDARD};
-use policy::{Kind, Stamp, directories, kind, regular, stamp};
+use omp_protocol::policy::{Kind, Stamp, directories, kind, regular, stamp};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -342,6 +340,7 @@ impl Files {
                 .create_new(true)
                 .open(&path)?;
             file.write_all(&data)?;
+            file.sync_all()?;
             let written = stamp(&file)?;
             drop(file);
             let (mut file, after_close) = regular(&path)?;
