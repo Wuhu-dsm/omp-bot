@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import time
 
 from PIL import Image
 
@@ -91,6 +92,9 @@ def compact_title(ui, origin):
         if key == 'sidebar':
             assert opened['focus'] == 'sidebar'
             ui.action('text', text='不得写入遮挡中的草稿')
+        elif key == FIELD:
+            # Wait past modal fade-in before capturing the settled frosted frame.
+            time.sleep(0.35)
         ui.action('shot', name=f'narrow-{key}')
         ui.action('escape')
         restored = controls(ui, [*pinned, *BASE], missing=['sidebar', FIELD, HINTS, DRAWER])
@@ -191,7 +195,7 @@ def confirmation(ui, name):
     geometry = state['geometry']
     assert set(geometry) == set(CONFIRM_CONTROLS) and state['focus'] == CANCEL, state
     popup = geometry[POPUP]
-    buttons = (DENY, CONFIRM, CONFIRM_WEBVIEW)
+    buttons = (CANCEL, DENY, CONFIRM, CONFIRM_WEBVIEW)
     for key in buttons:
         assert contains(popup, geometry[key]), (name, key, popup, geometry[key])
     for index, left in enumerate(buttons):

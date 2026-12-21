@@ -343,6 +343,7 @@ mod tests {
         let popup = rt.presented("m25-link-popup").expect("popup rect").0;
         assert!((popup[2] - (MIN_DRAWER - 16.)).abs() < 0.5, "popup={popup:?}");
         let keys = [
+            "m25-link-cancel-external",
             "m25-link-deny",
             "m25-link-confirm",
             "m25-link-confirm-webview",
