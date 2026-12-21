@@ -217,7 +217,7 @@ def verify(package, output):
             key('f', ctrl=True)
             accepted = ready(lambda s: s['draft'] == '首行 about\n甲乙\U0001f431丙丁\n尾行')
             assert accepted['completion']['cursor'] == 8
-            key('a', logo=True)
+            key('a', ctrl=True)
             key('Backspace')
             ready(lambda s: not s['draft'])
             assert not server.calls

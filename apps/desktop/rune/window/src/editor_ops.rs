@@ -793,7 +793,7 @@ impl EditorOps {
     }
 }
 
-/// 识别对齐锁定版 OMP `2447d2b` 的 M2.1 按键（`Ctrl+C`/`Ctrl+D` 由 `controls::editor_key` 处理）。
+/// 识别对齐锁定版 OMP `2447d2b` 的 M2.1 按键（`Ctrl+C`/`Ctrl+D` 由 `controls::editor_key` 处理；2026-12-22 裁决桌面端 `Ctrl+A` 覆盖为全选，行首保留 `Home`）。
 pub(crate) fn classify(ev: &KeyEvent) -> Option<EditAction> {
     let m = ev.mods;
     let ctrl = m.ctrl;
@@ -844,7 +844,7 @@ pub(crate) fn classify(ev: &KeyEvent) -> Option<EditAction> {
 
     if ctrl && !alt {
         return match ch {
-            'a' | 'A' | '\u{01}' => Some(EditAction::CursorLineStart { extend: shift }),
+            'a' | 'A' | '\u{01}' if !shift => Some(EditAction::SelectAll),
             'b' | 'B' | '\u{02}' => Some(EditAction::CursorLeft { extend: shift }),
             'f' | 'F' | '\u{06}' => Some(EditAction::CursorRight { extend: shift }),
             'e' | 'E' | '\u{05}' => Some(EditAction::CursorLineEnd { extend: shift }),
