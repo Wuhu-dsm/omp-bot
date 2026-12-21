@@ -53,6 +53,18 @@ P07 与 P10 用同一配置、工作量和终点对照。只移除 UI，参考�
 - **F06 可编辑会话应用侧 QPC（独立 `native,test-harness` 窗口）**：以下按 `<200 ms` 匹配延迟与 `<100 ms` 帧间隔过滤（未含跨测试步骤长停顿）：`present_interval`（`n=457`）p50 `4.17 ms` / p95 `12.50 ms` / p99 `29.17 ms` / max `95.83 ms`；`key_to_present`（`n=24`）p50 `7.96 ms` / p95 `20.21 ms` / p99 `184.73 ms` / max `184.73 ms`；`key_to_draw`（`n=27`）p50 `5.81 ms` / p95 `177.39 ms` / max `187.46 ms`；`draw_interval`（`n=587`）p50 `4.13 ms` / p95 `7.21 ms`（放宽至 `<500 ms` 时 `key_to_present n=27, p95=361.19 ms, max=483.46 ms`，`present_interval n=463, p99=116.84 ms, max=275.00 ms`）。注：独立无宿主 `harness_qpc` 段因只读脏检查未重绘，`presents_recorded=0`（仅 `20/20` `attempt=Unchanged`）。
 - **W4 6 轮进程重启诊断（万条会话）**：UI 私有工作集 `[529.11, 516.20, 518.89, 516.69, 519.34, 515.70]` MiB（首尾差 `-13.41 MiB`，非同进程 20 轮开关弹窗泄漏测试）。
 
+## 非 ETW `P06` 修复与 60 秒收稳复测（`1b6fb0b`，2026-12-22）
+
+针对 `cbb94cd` 的 `629.98 MiB` 缺口定位到三项主因：1) `omp-bot.exe` 与 `rune-window.exe` 同时保留万条对话展开的 ~65,000 个已 `settle` TSP 节点（`serde_json::Value` `BTreeMap` 空余槽位约 ~192 MiB/进程），未复用 OMP 已有 `gone` 驱逐（`reconcile.ts#forget`）与 `desktop-messages` 分页；2) `apps/desktop/src/bridge.rs` 在每次 `refresh()` 时无条件执行 `surface.clone()`（流式 30 Hz 导致 `omp-bot.exe` 额外暴涨 +82–110 MiB）；3) `rune-window` `Index` 在挂载头被驱逐时需使已完成的 `Archive` 失效以防消息断层。
+
+修复提交 `ff23058`（合入 `1b6fb0b`，`vendor/oh-my-pi` 维持 `2b3d554`）移除 `Surface.clone()`，在 `omp-bot` 按 `KEEP_SETTLED_MAIN=128` / `EVICT_SETTLED_HIGH=160` 驱逐已 `settle` 的 `main` 顶层块并以 `bound_header("e", &grant)` 分批回传 `gone`（含在途帧过滤/重映射与 `evicted_prompts` 精确计数），并在 `rune-window` `index.rs` 头部驱逐时置 `archive.finished = false`（保留已有行防闪烁）。在 `RTX 5070 Ti 2560×1440 @ 240 Hz` 同机复测（`D:/Codex/outputs/omp-m2-final-r6/local-perf/report.json`，`HTTP #6` `msgs=787` 真实 20 s 30 Hz 流式写入后静置 60 s、采样 10 s `n=63`，`exit_code=0`，`stderr_bytes=126`）：
+
+- **空闲加载后（`idle_5_10s`，`n=32`）**：UI 私有工作集中位数 `172.44 MiB`（`omp-bot` `17.51` + `rune-window` `154.93`，GPU 专用 `91.77 MiB`）。
+- **连续滚轮 20 s（`scroll_20s`，`n=125`）**：中位数 `165.25 MiB`（`omp-bot` `17.51` + `rune-window` `147.79`，GPU 专用 `94.27 MiB`）。
+- **真实 30 Hz 流式 20 s（`stream_30hz_20s`，`n=131`）**：中位数 `166.64 MiB`（max `185.11`；`omp-bot` `18.41` + `rune-window` `148.23`，GPU 专用 `97.65 MiB`）。
+- **停流静置 60 s 后 10 s（`settle_after_60s_10s`，`n=63`）**：中位数 **`153.79 MiB`**（`min=153.79 / max=153.79`；`omp-bot` **`18.42 MiB`** 较 `r5` `328.93` 下降 `94.4%`、`rune-window` **`135.37 MiB`** 较 `r5` `309.96` 下降 `56.3%`，GPU 专用 `75.20 MiB`，宿主 `omp.exe` 降至 `429.68 MiB`），较 `r5` `629.98 MiB` 总计下降 **`75.6%`**，低于 `200 MiB` 预算 **`46.21 MiB`**。加载瞬时峰值：`ui_peak=432.74`、`launcher_peak=164.26`、`rune_peak=336.04 MiB`。
+- **正式 `m2-perf-v2` 尚待完成项**：1) 当前 shell 为 `Medium Mandatory Level`（`BUILTIN\Administrators` 为 deny-only，不在 `Performance Log Users`），`D:/Codex/cache/omp-m1/metrology/PresentMon-2.6.1-x64.exe`（支持 `--v1_metrics --qpc_time`）退出码 `6`；2) 仓内尚无 `m2-perf-v2` 自动采集器（缺 `display.rs`/`QueryDisplayConfig`、WinEvent `windows.jsonl`、DXGI `SwapChainAddress`/`vision.jsonl`、W2/W4 `reference` 桩、60 s `scroll.jsonl`/`input.jsonl` 及生产 `rune-window.exe` 侧信道遥测），故 `P04`/`P05`/`P06`/`P08` 正式 G4 判定仍保持「待验」。
+
 ## 放行后的回归线
 
 G5 将通过复测的 Rune 构建、硬件和样本锁为首版基线。后续相同场景同时对照绝对预算和同机基线。建议内存或时延中位数恶化超过 10% 且超过原六轮极差时，在同机交替重跑基线与待测版。若仍越线则阻塞。CPU 用绝对预算，功能错误直接阻塞。硬件、驱动、OMP、负载或框架升级时保留旧值和重建理由，不用新值覆盖一次失败。
