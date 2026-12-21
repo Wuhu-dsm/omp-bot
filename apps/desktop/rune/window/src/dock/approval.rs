@@ -151,7 +151,7 @@ pub fn approval(s: &State) -> El {
         .focus_ring(0., 0., Color::TRANSPARENT)
         .on_mount(|s: &mut State, tx: &mut Tx| {
             if controls::active(s) {
-                tx.focus("approval", true);
+                tx.focus("approval", false);
             }
         })
         .on_key_preview(approval_key)

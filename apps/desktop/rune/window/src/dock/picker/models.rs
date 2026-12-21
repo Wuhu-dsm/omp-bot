@@ -415,7 +415,8 @@ fn highlight_at(s: &mut State, tx: &mut Tx, node: &str, id: String, index: usize
     }
     clear_other_preview(s, &id);
     s.controls.model_plot = false;
-    tx.focus("picker-filter", true);
+    let ring = crate::shell::keep_ring(tx);
+    tx.focus("picker-filter", ring);
     tx.scroll_into_view_in("picker-options", format!("picker-item-{index}"));
     if s.ui.model_props.is_some() && props(s)["selected"] != id.as_str() && controls::active(s) {
         s.intent = Some(Intent::Complete(node.to_owned(), id.clone()));
@@ -460,7 +461,8 @@ fn set_scope(s: &mut State, tx: &mut Tx, scope: &str) {
         s.controls.provider.clear();
         s.controls.provider.push_str(scope);
         query_changed(s, tx);
-        tx.focus("picker-filter", true);
+        let ring = crate::shell::keep_ring(tx);
+        tx.focus("picker-filter", ring);
     }
 }
 
@@ -829,7 +831,8 @@ fn model_row(s: &State, model: &Model<'_>, i: usize, selected: bool, columns: &C
 
 fn toggle_plot(s: &mut State, tx: &mut Tx) {
     s.controls.model_plot = !s.controls.model_plot;
-    tx.focus("picker-filter", true);
+    let ring = crate::shell::keep_ring(tx);
+    tx.focus("picker-filter", ring);
 }
 
 pub(super) fn width(s: &State) -> f32 {

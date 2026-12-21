@@ -151,13 +151,14 @@ fn close(s: &mut State, tx: &mut Tx) {
     tx.instant();
     s.live.agents.current = None;
     if !s.read_only {
+        let ring = crate::shell::keep_ring(tx);
         tx.focus(
             if s.show_approval {
                 "approval"
             } else {
                 "editor"
             },
-            true,
+            ring,
         );
     }
 }

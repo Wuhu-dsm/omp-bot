@@ -109,6 +109,7 @@ pub(crate) fn close_unclaimed_picker(s: &mut State) {
 
 pub(crate) fn dismiss(s: &mut State, _: &mut Tx) {
     s.controls.menu = None;
+    s.controls.menu_ring = false;
     s.controls.filter = Default::default();
     s.controls.provider.clear();
     s.controls.model_highlight = None;
@@ -120,8 +121,9 @@ pub(crate) fn dismiss(s: &mut State, _: &mut Tx) {
 
 fn close(s: &mut State, tx: &mut Tx) {
     if let Some(menu) = s.controls.menu {
+        let ring = crate::shell::restore_ring(tx, s.controls.menu_ring);
         dismiss(s, tx);
-        tx.focus(menu.key(), true);
+        tx.focus(menu.key(), ring);
     }
 }
 
@@ -138,6 +140,11 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, menu: Menu) {
         crate::shell::show_context(s, tx);
         return;
     }
+    let ring = if s.controls.menu.is_some() {
+        crate::shell::restore_ring(tx, s.controls.menu_ring)
+    } else {
+        crate::shell::keep_ring(tx)
+    };
     dismiss(s, tx);
     if menu == Menu::ModelList
         && controls::active(s)
@@ -152,13 +159,14 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, menu: Menu) {
         s.intent = Some(Intent::Action("status.model", id));
     }
     s.controls.menu = Some(menu);
+    s.controls.menu_ring = ring;
     tx.focus(
         if menu.search() {
             "picker-filter"
         } else {
             "picker-choice"
         },
-        true,
+        ring,
     );
 }
 
@@ -316,12 +324,11 @@ fn meter(s: &State) -> El {
     let ink = palette(s.ui.dark).secondary;
     let mut ring = circle(ink.alpha(0.18));
     if let Some(used) = s.ui.status.context_fraction().filter(|&v| v > 0.) {
+        let used = used.clamp(0., 1.);
         let mut fill = circle(ink);
         if used < 1. {
             let circumference = std::f32::consts::TAU * RADIUS;
-            fill = fill
-                .border_dash(circumference * used, circumference)
-                .rotate(-std::f32::consts::FRAC_PI_2);
+            fill = fill.border_dash(circumference * used, circumference * (1. - used));
         }
         ring = ring.child(fill.inert());
     }

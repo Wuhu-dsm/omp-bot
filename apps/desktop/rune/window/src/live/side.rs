@@ -242,6 +242,7 @@ struct Root {
     opened: Option<u64>,
     feedback: Option<&'static str>,
     return_focus: Option<String>,
+    overlay_ring: bool,
 }
 impl Root {
     fn topic(&self, id: &str) -> Option<&Topic> {

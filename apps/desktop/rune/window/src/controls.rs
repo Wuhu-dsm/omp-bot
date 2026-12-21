@@ -7,6 +7,7 @@ use rune_conversation::{Action, Key as Chord, composer};
 pub(crate) struct Controls {
     /// 一次只挂载一个输入器弹层，查询内容仅在当前弹层可见。
     pub menu: Option<crate::dock::Menu>,
+    pub menu_ring: bool,
     /// 打开模型窗口后立即退出时，只清理本窗口请求的选择器。
     pub pending_picker: Option<String>,
     pub model_highlight: Option<String>,
@@ -94,7 +95,8 @@ pub(crate) fn submit(s: &mut State) {
 /// 折叠后把键盘焦点交还仍可见的控件。
 pub(crate) fn fold(s: &mut State, tx: &mut Tx) {
     s.choice.folded = !s.choice.folded;
-    tx.focus(if s.choice.folded { "fold" } else { "approval" }, true);
+    let ring = crate::shell::keep_ring(tx);
+    tx.focus(if s.choice.folded { "fold" } else { "approval" }, ring);
 }
 
 /// 数字只选择。焦点移至另一行后，首次回车只选中该行，下一次才提交。

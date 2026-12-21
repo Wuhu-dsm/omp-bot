@@ -125,7 +125,8 @@ pub(super) fn overview(s: &mut State, tx: &mut Tx) {
             },
             |topic| format!("side-overview-{}", topic.id),
         );
-    tx.focus(target, true);
+    let ring = crate::shell::keep_ring(tx);
+    tx.focus(target, ring);
 }
 pub(crate) fn toggle_detail(s: &mut State, tx: &mut Tx) {
     if editing(s) || links::active(s) {
@@ -245,8 +246,10 @@ pub(super) fn ask_confirm(s: &mut State, tx: &mut Tx) {
     };
     view.delete_confirm = None;
     view.side_menu = None;
+    let ring = crate::shell::keep_ring(tx);
     view.confirm = Some(Confirmation { target, text });
-    tx.focus("side-confirm-cancel", true);
+    view.overlay_ring = ring;
+    tx.focus("side-confirm-cancel", ring);
 }
 pub(super) fn ask_delete(s: &mut State, tx: &mut Tx, id: &str) {
     if !writable(s) || editing(s) {
@@ -263,19 +266,22 @@ pub(super) fn ask_delete(s: &mut State, tx: &mut Tx, id: &str) {
     view.confirm = None;
     view.side_menu = None;
     view.files = None;
+    let ring = crate::shell::keep_ring(tx);
     view.delete_confirm = Some(target);
-    tx.focus("side-delete-cancel", true);
+    view.overlay_ring = ring;
+    tx.focus("side-delete-cancel", ring);
 }
 pub(super) fn cancel_delete(s: &mut State, tx: &mut Tx) {
     let view = &mut s.live.side.current;
     let prev = view.delete_confirm.take();
+    let ring = crate::shell::restore_ring(tx, std::mem::take(&mut view.overlay_ring));
     if overviewing(s) {
         let target = prev
             .map(|item| format!("side-overview-{}", item.id))
             .unwrap_or_else(|| "side-overview-main".into());
-        tx.focus(target, true);
+        tx.focus(target, ring);
     } else {
-        tx.focus("side-delete", true);
+        tx.focus("side-delete", ring);
     }
 }
 pub(super) fn confirm_delete(s: &mut State, _tx: &mut Tx) {
@@ -306,19 +312,23 @@ pub(super) fn toggle_menu(s: &mut State, tx: &mut Tx, menu: SideMenu) {
             tx.focus(editor_key(id), false);
         }
     } else {
+        let ring = crate::shell::keep_ring(tx);
         view.side_menu = Some(menu);
+        view.overlay_ring = ring;
         tx.focus(
             match menu {
                 SideMenu::Model => "side-model-follow",
                 SideMenu::Permission => "side-permission-readonly",
             },
-            true,
+            ring,
         );
     }
 }
 pub(super) fn cancel_confirm(s: &mut State, tx: &mut Tx) {
-    s.live.side.current.confirm = None;
-    tx.focus("side-inject", true);
+    let view = &mut s.live.side.current;
+    view.confirm = None;
+    let ring = crate::shell::restore_ring(tx, std::mem::take(&mut view.overlay_ring));
+    tx.focus("side-inject", ring);
 }
 pub(super) fn inject(s: &mut State, tx: &mut Tx) {
     if !writable(s) {
@@ -328,6 +338,7 @@ pub(super) fn inject(s: &mut State, tx: &mut Tx) {
     let Some(confirmation) = view.confirm.take() else {
         return;
     };
+    let ring = crate::shell::restore_ring(tx, std::mem::take(&mut view.overlay_ring));
     let eligible = view.selected() == Some(confirmation.target.id.as_str())
         && view.topic(&confirmation.target.id).is_some_and(|topic| {
             topic.turn == confirmation.target.turn
@@ -336,7 +347,7 @@ pub(super) fn inject(s: &mut State, tx: &mut Tx) {
     if eligible {
         dispatch(s, Action::Inject(confirmation.target));
     }
-    tx.focus("side-close", true);
+    tx.focus("side-close", ring);
 }
 
 pub(super) fn tab_key(id: &str) -> String {

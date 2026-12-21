@@ -61,6 +61,7 @@ struct Viewer {
     images: Vec<Preview>,
     index: usize,
     origin: String,
+    origin_ring: bool,
 }
 
 fn available(s: &State) -> bool {
@@ -340,7 +341,8 @@ pub(crate) fn modal(s: &State) -> bool {
 
 fn nonvisual(s: &mut State, tx: &mut Tx) {
     s.ui.attachment_view.nonvisual = true;
-    tx.focus("keep-image-draft", true);
+    let ring = crate::shell::keep_ring(tx);
+    tx.focus("keep-image-draft", ring);
 }
 
 fn remove(s: &mut State, tx: &mut Tx, id: &str) {
@@ -737,17 +739,20 @@ fn open(s: &mut State, tx: &mut Tx, images: Vec<Preview>, index: usize, origin: 
     if images.get(index).is_none() || s.show_approval {
         return;
     }
+    let ring = crate::shell::keep_ring(tx);
     s.ui.attachment_view.viewer = Some(Viewer {
         images,
         index,
         origin,
+        origin_ring: ring,
     });
-    tx.focus("close-image-preview", true);
+    tx.focus("close-image-preview", ring);
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
     if let Some(viewer) = s.ui.attachment_view.viewer.take() {
-        tx.focus(viewer.origin, true);
+        let ring = crate::shell::restore_ring(tx, viewer.origin_ring);
+        tx.focus(viewer.origin, ring);
     } else if std::mem::take(&mut s.ui.attachment_view.nonvisual) {
         tx.focus("editor", false);
     }
@@ -984,7 +989,6 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                             .child(
                                 action("keep-image-draft", "保留草稿", false)
                                     .autofocus()
-                                    .focus_ring_always()
                                     .on_press(close),
                             )
                             .child(

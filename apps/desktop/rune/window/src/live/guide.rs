@@ -119,7 +119,7 @@ impl Guide {
             .center()
             .fill(Color::srgb(0xf8f9fb))
             .focusable(true)
-            .on_mount(|_: &mut State, tx: &mut rune::Tx| tx.focus("guide", true))
+            .on_mount(|_: &mut State, tx: &mut rune::Tx| tx.focus("guide", false))
             .on_key_preview(|s: &mut State, ev, tx| {
                 if tx.key_repeat() {
                     return false;

@@ -31,6 +31,7 @@ pub(crate) struct View {
     selected: Option<Area>,
     hovered: Option<Area>,
     from_editor: bool,
+    pub(super) return_ring: bool,
 }
 
 struct Location {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::live::surface;
+use rune_kit_core::ScrollBar;
 
 fn button(s: &State, item: El, key: &str, title: &str, enabled: bool) -> El {
     let item = action(s, item.key(key), title);
@@ -376,7 +377,14 @@ fn reader(s: &State, p: Palette, id: &str, draft: &Draft, topic: Option<&Topic>)
                 .child(label("这段问答单独保留，不会打断主回复。", 12., 400., p.muted).wrap()),
         );
     }
-    let mut body = col().grow(1.).shrink().min_h(0.).w_full().child(pane);
+    let mut body = col()
+        .grow(1.)
+        .shrink()
+        .min_h(0.)
+        .w_full()
+        .child(pane.scroll_bar_styled(rune_kit_core::ScrollBarStyle::scroll_view(
+            &rune_kit_core::Kit::neutral(s.ui.dark),
+        )));
     if draft.offset.is_some() {
         let key = reader_key(id);
         body = body.child(
@@ -1110,7 +1118,8 @@ pub(crate) fn tabs(s: &State, p: Palette) -> El {
             move |s, tx| {
                 if !editing(s) {
                     show(s, tx, &tab, false);
-                    tx.focus(tab_key(&tab), true);
+                    let ring = crate::shell::keep_ring(tx);
+                    tx.focus(tab_key(&tab), ring);
                 }
             },
         ));

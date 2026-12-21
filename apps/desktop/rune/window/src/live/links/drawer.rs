@@ -174,22 +174,24 @@ pub(super) fn history(s: &State, hints: Option<&Hints>, height: f32) -> El {
 }
 
 pub(super) fn escape(s: &mut State, tx: &mut Tx) {
-    if let Some((_, Panel::Reader(reader))) = s.live.links.open.as_mut() {
+    if let Some((origin, Panel::Reader(reader))) = s.live.links.open.as_mut() {
         if let Some(popup) = reader.popup.take() {
             reader.webview_error = None;
+            let ring = crate::shell::restore_ring(tx, std::mem::take(&mut reader.popup_ring));
             tx.focus(
                 match popup {
                     Popup::History => "m25-link-add",
                     Popup::Contents => "m25-link-toc",
                     Popup::External | Popup::Failed => "m25-link-external",
                 },
-                true,
+                ring,
             );
             return;
         }
         if reader.expanded && s.ui.stage() > NARROW {
             reader.expanded = false;
-            tx.focus("m25-link-expand", true);
+            let ring = crate::shell::restore_ring(tx, origin.ring);
+            tx.focus("m25-link-expand", ring);
             return;
         }
     }
@@ -278,7 +280,8 @@ pub(super) fn reader(s: &mut State) -> Option<&mut Reader> {
 pub(super) fn focus_tab(reader: &Reader, tx: &mut Tx, focus: &str) {
     let tab = reader.current();
     let [x, y] = tab.offsets[tab.raw as usize];
-    tx.focus(focus, true);
+    let ring = crate::shell::keep_ring(tx);
+    tx.focus(focus, ring);
     tx.scroll_into_view_in("m25-tabs-scroll", format!("m25-tab-{}", tab.id));
     tx.scroll_to_instant(DOCUMENT, x, y);
 }
@@ -288,6 +291,7 @@ fn switch(s: &mut State, tx: &mut Tx, id: usize) {
     if let Some(index) = reader.tabs.iter().position(|tab| tab.id == id) {
         reader.active = index;
         reader.popup = None;
+        reader.popup_ring = false;
         reader.webview_error = None;
         let show_web = reader.current().webview;
         focus_tab(reader, tx, &format!("m25-tab-{id}"));
@@ -306,6 +310,7 @@ fn adjacent(s: &mut State, tx: &mut Tx, delta: isize) {
     {
         reader.active = index;
         reader.popup = None;
+        reader.popup_ring = false;
         reader.webview_error = None;
         let show_web = reader.current().webview;
         focus_tab(reader, tx, &format!("m25-tab-{}", reader.current().id));
@@ -364,16 +369,18 @@ fn mode(s: &mut State, tx: &mut Tx, raw: bool) {
 }
 
 fn popup(s: &mut State, tx: &mut Tx, next: Popup, target: &str) {
+    let ring = crate::shell::keep_ring(tx);
     let Some(reader) = reader(s) else { return };
     if reader.popup == Some(next) {
         escape(s, tx);
         return;
     }
     reader.popup = Some(next);
+    reader.popup_ring = ring;
     if next != Popup::Failed {
         reader.webview_error = None;
     }
-    tx.focus(target, true);
+    tx.focus(target, ring);
     hide_webview(s);
 }
 
@@ -988,7 +995,9 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
                     .on_press(move |s: &mut State, tx: &mut Tx| {
                         if let Some(reader) = reader(s) {
                             reader.popup = None;
-                            tx.focus(DOCUMENT, true);
+                            reader.popup_ring = false;
+                            let ring = crate::shell::keep_ring(tx);
+                            tx.focus(DOCUMENT, ring);
                             tx.scroll_key_to(format!("m25-source/b{i}"), 12.);
                         }
                     }),
@@ -1081,38 +1090,45 @@ pub(super) fn accept_external(s: &mut State) -> Option<&Address> {
         return None;
     }
     reader.popup = None;
+    reader.popup_ring = false;
     Some(&reader.current().link.address)
 }
 
 pub(super) fn open_current_in_browser(s: &mut State, tx: &mut Tx) {
+    let ring = crate::shell::keep_ring(tx);
     let Some(address) = reader(s).map(|r| r.current().link.address.clone()) else {
         return;
     };
     if let Some(reader) = reader(s) {
         reader.popup = None;
+        reader.popup_ring = false;
         reader.webview_error = None;
     }
     if launch(&address) {
-        tx.focus("m25-link-external", true);
+        tx.focus("m25-link-external", ring);
     } else if let Some(reader) = reader(s) {
         reader.popup = Some(Popup::Failed);
-        tx.focus("m25-link-cancel-external", true);
+        reader.popup_ring = ring;
+        tx.focus("m25-link-cancel-external", ring);
     }
 }
 
 pub(super) fn confirm(s: &mut State, tx: &mut Tx) {
+    let ring = crate::shell::keep_ring(tx);
     let Some(address) = accept_external(s) else {
         return;
     };
     if launch(address) {
-        tx.focus("m25-link-external", true);
+        tx.focus("m25-link-external", ring);
     } else if let Some(reader) = reader(s) {
         reader.popup = Some(Popup::Failed);
-        tx.focus("m25-link-cancel-external", true);
+        reader.popup_ring = ring;
+        tx.focus("m25-link-cancel-external", ring);
     }
 }
 
 pub(super) fn confirm_webview(s: &mut State, tx: &mut Tx) {
+    let ring = crate::shell::keep_ring(tx);
     let Some(address) = accept_external(s).cloned() else {
         return;
     };
@@ -1120,7 +1136,8 @@ pub(super) fn confirm_webview(s: &mut State, tx: &mut Tx) {
         if let Some(reader) = reader(s) {
             reader.webview_error = Some("当前窗口不支持内嵌网页视图，请在系统浏览器打开。".to_owned());
             reader.popup = Some(Popup::Failed);
-            tx.focus("m25-link-cancel-external", true);
+            reader.popup_ring = ring;
+            tx.focus("m25-link-cancel-external", ring);
         }
         return;
     };
@@ -1159,7 +1176,7 @@ pub(super) fn confirm_webview(s: &mut State, tx: &mut Tx) {
                 tab.webview = true;
                 tab.raw = false;
                 reader.webview_error = None;
-                tx.focus(DOCUMENT, true);
+                tx.focus(DOCUMENT, ring);
             }
         }
         Err(reason) => {
@@ -1167,7 +1184,8 @@ pub(super) fn confirm_webview(s: &mut State, tx: &mut Tx) {
                 reader.tabs[reader.active].webview = false;
                 reader.webview_error = Some(reason);
                 reader.popup = Some(Popup::Failed);
-                tx.focus("m25-link-cancel-external", true);
+                reader.popup_ring = ring;
+                tx.focus("m25-link-cancel-external", ring);
             }
         }
     }
