@@ -1,6 +1,6 @@
 # M2.2 至 M2.7 界面与交互拍板汇总
 
-本地已忽略路径 `out/prototypes/m2/index.html` 保留 M2.2 已签收的 R2 输入补全稿。**M2.3 至 M2.7 只以本地已忽略路径 `out/prototypes/m2-3/index.html`（R8 最终稿）为设计基线**。五个切片共用一个离线文件，默认打开 M2.3，顶部切换切片。评审栏、离线示例和模拟操作不进入产品。未覆盖的既有界面对照 `dev` 的 `10ffa85`，操作语义与快捷键对照锁定的 OMP `3057c1a`（历史设计期为 `660d847`）和[输入契约](interaction.md)。设计签收不改变 [Rune 验收状态](native-selection/acceptance.md#m2-完整对话与输入体验)。
+本地已忽略路径 `out/prototypes/m2/index.html` 保留 M2.2 已签收的 R2 输入补全稿。**M2.3 至 M2.7 只以本地已忽略路径 `out/prototypes/m2-3/index.html`（R8 最终稿）为设计基线**。五个切片共用一个离线文件，默认打开 M2.3，顶部切换切片。评审栏、离线示例和模拟操作不进入产品。未覆盖的既有界面对照 `dev` 的 `10ffa85`，操作语义与快捷键对照锁定的 OMP `6cdb7ad`（历史设计期为 `660d847`、`3057c1a`）和[输入契约](interaction.md)。设计签收不改变 [Rune 验收状态](native-selection/acceptance.md#m2-完整对话与输入体验)。
 
 | 冻结件 | SHA-256 |
 | --- | --- |
