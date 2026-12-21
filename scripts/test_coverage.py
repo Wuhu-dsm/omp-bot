@@ -22,7 +22,6 @@ class InventoryTests(unittest.TestCase):
 
     def test_view_requires_single_valid_owner(self):
         views = c.read(c.DOCS / 'views.md')
-        self.assertEqual(len(self.items['views']), 207)
         expected = {
             'ui/overlays/panels/hotkeys-sheet.tsx': 'M2.1',
             'ui/overlays/pickers/history-search.tsx': 'M2.1',
@@ -86,6 +85,15 @@ class InventoryTests(unittest.TestCase):
             table = table.replace(line, '| ' + ' | '.join(row) + ' |')
         return table
 
+    def test_settings_tab_heading_order_is_checked(self):
+        settings = c.read(c.DOCS / 'settings.md')
+        parts = settings.split('\n### ')
+        self.assertGreaterEqual(len(parts), 3)
+        parts[1], parts[2] = parts[2], parts[1]
+        swapped = '\n### '.join(parts)
+        with self.assertRaisesRegex(ValueError, '设置页签标题'):
+            c.inventory(self.slices, self.catalog, swapped, c.read(c.DOCS / 'views.md'))
+
     def test_slice_requires_closure_in_its_linked_evidence(self):
         key = 'M1.1'
         evidence = '| M1.1 | 无 | 无 | 原输入与复验记录 | dev 对照 | Rune 实景 | 光标与过渡 |'
@@ -95,7 +103,11 @@ class InventoryTests(unittest.TestCase):
         original = c.read
         for bad in ('', evidence.replace(key, 'M1.2'), evidence.replace(' 无 ', ' 未解决 ', 1),
                     evidence.replace(' 原输入与复验记录 ', ' 待验 '), evidence.replace(' Rune 实景 ', ' — '),
-                    evidence + '\n' + evidence, evidence.replace('光标与过渡', '待验')):
+                    evidence.replace(' Rune 实景 ', ' 失败 '), evidence.replace(' Rune 实景 ', ' 阻塞 '),
+                    evidence.replace(' Rune 实景 ', ' 待补 '), evidence.replace(' Rune 实景 ', ' 无 '),
+                    evidence.replace(' Rune 实景 ', ' TBD '), evidence.replace(' Rune 实景 ', ' 未验 '),
+                    evidence.replace(' Rune 实景 ', ' 待验（缺真机） '),
+                    evidence + '\n' + evidence, evidence.replace('光标与过渡', 'pending')):
             with self.subTest(bad=bad), patch.object(c, 'read', side_effect=lambda path:
                     bad if path.name == 'm1-startup.md' else original(path)):
                 with self.assertRaisesRegex(ValueError, key):
@@ -146,6 +158,17 @@ class InventoryTests(unittest.TestCase):
                     record.write_text(header.replace(field + ' 无', field + ' ' + entry) + rows, encoding='utf8')
                     with self.subTest(field=field, entry=entry), self.assertRaisesRegex(ValueError, field):
                         c.release('M1', states, first, record)
+            for bad_build in ('—', 'TBD', '待定', '未验', ''):
+                record.write_text(f'构建 {bad_build}\n遗留技术债 无\n剩余问题 无\n' + rows, encoding='utf8')
+                with self.subTest(build=bad_build), self.assertRaisesRegex(ValueError, '构建'):
+                    c.release('M1', states, first, record)
+            record.write_text(header + '| 遗留技术债 | 重大未解决 |\n' + rows, encoding='utf8')
+            with self.assertRaisesRegex(ValueError, '遗留技术债'):
+                c.release('M1', states, first, record)
+            for bad_proof in ('', '—', '待验', '失败', '阻塞', '无', 'TBD', '未验'):
+                record.write_text(header + rows.replace('| `F01` | 通过 | 样例记录 |', f'| `F01` | 通过 | {bad_proof} |'), encoding='utf8')
+                with self.subTest(proof=bad_proof), self.assertRaisesRegex(ValueError, 'F01'):
+                    c.release('M1', states, c.checklist('M1', self.slices, self.specials, self.items), record)
             record.write_text(header + rows.replace('| `F01` | 通过', '| `F01` | 待验'), encoding='utf8')
             with self.assertRaisesRegex(ValueError, 'F01'):
                 c.release('M1', states, c.checklist('M1', self.slices, self.specials, self.items), record)

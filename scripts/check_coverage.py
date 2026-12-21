@@ -19,6 +19,10 @@ LABELS = dict(commands='命令', aliases='别名', subcommands='子命令', keys
 COUNTS = dict(commands=95, aliases=11, subcommands=164, keys=102, status=29, tools=30, hidden=4,
               special=4, extension=35, nodes=52, ops=12, events=26, rpc=78, views=207, settings=717, panels=544)
 TABS = ('appearance', 'model', 'interaction', 'context', 'memory', 'files', 'shell', 'tools', 'tasks', 'providers')
+TAB_TITLES = {
+    'appearance': '外观', 'model': '模型', 'interaction': '交互', 'context': '上下文', 'memory': '记忆',
+    'files': '文件', 'shell': '命令行与运行时', 'tools': '工具', 'tasks': '任务', 'providers': '供应商',
+}
 SLICES = (2, 4, 7, 5, 6, 5, 5, 5, 7, 3)
 STAGES = [f'M{i}' for i in range(1, len(SLICES))]
 
@@ -51,6 +55,17 @@ def compare(title, expected, actual):
         raise ValueError(f'{title} 缺少 {sorted(missing)[:8]}，多出 {sorted(extra)[:8]}')
 
 
+UNFINISHED_WORDS = ('—', '-', '无', '待验', '未验', '阻塞', '失败', '待补', '待定', 'tbd', 'todo', 'pending', 'n/a', '略', '跳过', '待确认', 'ok')
+UNFINISHED_PREFIXES = ('待验', '未验', '阻塞', '失败', '待补', '待定')
+
+
+def _is_missing_proof(item):
+    cleaned = item.strip()
+    low = cleaned.lower()
+    return (not cleaned or low in UNFINISHED_WORDS
+            or any(cleaned.startswith(prefix) for prefix in UNFINISHED_PREFIXES))
+
+
 def closed(key, evidence):
     """切片证据必须同时给出清理和 UI 对照，不能用另一切片或整期结论代替。"""
     entries = [r for r in rows(evidence) if len(r) == 7 and r[0] == key]
@@ -59,7 +74,7 @@ def closed(key, evidence):
     _, debt, problems, *proof = entries[0]
     if (debt, problems) != ('无', '无'):
         raise ValueError(f'{key} 遗留技术债或剩余问题未闭环')
-    if any(not item or item in ('—', '无', '待验', '阻塞', '失败', '待补') for item in proof):
+    if any(_is_missing_proof(item) for item in proof):
         raise ValueError(f'{key} 缺少复验、dev 对照、Rune 实景或交互证据')
 
 
@@ -130,6 +145,10 @@ def inventory(slices, catalog, settings, views):
                 raise ValueError(f'{name} 与主命令归属不一致')
     panels, rest = settings.split('## 十个页签逐项盘点')[1].split('## 另有')
     for tab, block in zip(TABS, panels.split('\n### ')[1:], strict=True):
+        heading = block.splitlines()[0].strip()
+        expected_title = TAB_TITLES[tab]
+        if not heading.startswith(expected_title):
+            raise ValueError(f'设置页签标题与预期顺序不符：{tab} 应为 {expected_title}，实际 {heading}')
         for row in rows(block):
             if row[0].startswith('`'):
                 name = names(row[0])[0]
@@ -230,15 +249,19 @@ def release(stage, slices, required, record):
     if not record.is_file():
         raise ValueError(f'缺少 {record}，请用 --list={stage} 展开清单')
     text = read(record)
-    if not re.search(r'^构建 +[^—\s].*$', text, re.M):
-        raise ValueError('放行记录缺少 构建')
+    build_match = re.search(r'^构建 +(.+?)\s*$', text, re.M)
+    if not build_match or _is_missing_proof(build_match[1]):
+        raise ValueError('放行记录缺少有效 构建')
     for field in ('遗留技术债', '剩余问题'):
         entries = [line.strip() for line in text.splitlines() if line.lstrip().startswith(field)]
         if entries != [f'{field} 无']:
             raise ValueError(f'{stage} 禁止放行，{field} 须有唯一且已清零的记录')
+        conflicting = [r for r in rows(text) if len(r) >= 2 and r[0] == field and r[1] != '无']
+        if conflicting:
+            raise ValueError(f'{stage} 禁止放行，表格存在未清零 {field} 记录')
     passed = []
     for row in rows(text):
-        if len(row) == 3 and row[1] == '通过' and row[2] not in ('', '—', '待验'):
+        if len(row) == 3 and row[1] == '通过' and not _is_missing_proof(row[2]):
             passed.append(row[0].strip('`'))
     unique('放行记录', passed)
     compare('通过且有证据的条目', required, passed)

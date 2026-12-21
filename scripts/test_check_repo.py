@@ -53,20 +53,30 @@ class RepoCheck(unittest.TestCase):
 
     def test_links(self):
         self.write('README.md', '[中文](docs/guide.md?test#%E5%A4%8D%E9%AA%8C%E6%AD%A5%E9%AA%A4)\n'
-                   '[外链](https://example.org/unknown) [源码](x.py#L1) [目录](docs/)')
+                   '[外链](https://example.org/unknown) [源码](x.py#L1) [目录](docs/)\n'
+                   '[尖括号](<docs/guide.md>) [引用][ref]\n\n[ref]: docs/guide.md')
         self.write('x.py', 'pass')
         self.verify()
+        self.write('docs/guide.md', '## 复验步骤\n## 改名\n## 改名')
+        self.write('README.md', '[重名锚点](docs/guide.md#改名-1)')
+        self.verify()
         self.write('docs/guide.md', '## 改名')
-        self.write('README.md', '[越界](x.py#L2) [越界](../secret) [大小写](docs/Guide.md)')
-        self.verify('AGENTS.md:1', '复验步骤', 'x.py#L2', '../secret', 'Guide.md')
+        self.write('README.md', '[越界](x.py#L2) [坏锚点](x.py#bogus) [越界](../secret) '
+                   '[大小写](docs/Guide.md) [尖括号失](<docs/no file.md>) [引用失][bad]\n\n[bad]: missing.md')
+        self.verify('AGENTS.md:1', '复验步骤', 'x.py#L2', 'x.py#bogus', '../secret', 'Guide.md', 'no file.md', 'missing.md')
 
     def test_commands_are_not_executed(self):
         self.write('run.py', "raise RuntimeError()\np.add_argument('--control', action='store_true')\n"
-                   "p.add_argument('replay')")
-        self.write('README.md', '```sh\npython3 run.py --control data\n```')
+                   "p.add_argument('--opt', nargs='?')\n"
+                   "p.add_argument('replay', nargs='?')")
+        self.write('README.md', '```sh\npython3 run.py --control data\n```\n'
+                   '`py -3 -X utf8 -B run.py --opt foo "my dir/a.txt"`\n'
+                   '`py -3 -X utf8 run.py --opt`')
         self.verify()
-        self.write('README.md', '`py -3 -X utf8 run.py --contrlo`\n`python3 lost.py`')
-        self.verify('README.md:1', '--contrlo', 'replay', 'lost.py')
+        self.write('README.md', '`py -3 -X utf8 run.py --contrlo`\n`python3 lost.py`\n'
+                   '说明 `py -3`: py -3 -X utf8 -B ghost.py\n'
+                   '`bun --no-install test --isolate ./no-dir/a.test.ts`')
+        self.verify('README.md:1', '--contrlo', 'lost.py', 'ghost.py', 'no-dir/a.test.ts')
 
     def native(self):
         self.write(PROVE, "p.add_argument('--ownership', action='store_true')\n"
@@ -95,6 +105,8 @@ class RepoCheck(unittest.TestCase):
     def test_control_alone_is_not_protection(self):
         self.native()
         self.verify()
+        self.write(MATRIX, f'<!-- `py -3 -X utf8 {PROVE} --switch-control --ownership` -->')
+        self.verify(MATRIX)
         self.write(MATRIX, f'`py -3 -X utf8 {PROVE} --switch-control`。另见 `--ownership`。')
         self.verify('--ownership')
         (self.root / MATRIX).unlink()
@@ -107,16 +119,22 @@ class RepoCheck(unittest.TestCase):
         self.write('.gitignore', 'node_modules/\n')
         self.write('node_modules/demo/package.json', '{"dependencies":{"electron":"*"}}')
         self.verify()
-        self.write('apps/desktop/src/renderer/index.tsx', '')
-        self.write('apps/desktop/package.json', '{"devDependencies":{"electron":"45.7.0"}}')
-        self.write('app/Cargo.toml', '[target.\'cfg(windows)\'.dependencies]\nui={package="wry",version="1"}')
-        self.verify('renderer', 'electron', 'wry')
+        self.write('apps/desktop/src/Renderer/index.tsx', '')
+        self.write('apps/desktop/package.json', '{"peerDependencies":{"electron":"45.7.0"}}')
+        self.write('app/Cargo.toml', '[dev-dependencies]\nWry="1"\n[build-dependencies]\ncef="1"\n'
+                   '[target.\'cfg(windows)\'.dev-dependencies]\nui={package="tauri",version="1"}')
+        self.write('fix.patch', 'diff --git a/x b/x')
+        self.verify('Renderer', 'electron', 'Wry', 'cef', 'tauri', 'fix.patch')
+        (self.root / 'fix.patch').unlink()
+        self.write('apps/desktop/package.json', '{"overrides":{"electron":"45.7.0"}}')
+        self.verify('electron')
 
     def test_prototype_boundary(self):
         self.native()
         self.write('.gitignore', 'out/\n')
         self.write('out/prototypes/m2-2/index.html', '<!doctype html>')
-        self.write('apps/desktop/src/main.rs', 'const S: &str = "js_prototypes/example";')
+        self.write('apps/desktop/src/main.rs', '// old out/prototypes/m2-2/index.html\n'
+                   '/* prototypes/m2-2 */\nconst S: &str = "js_prototypes/example";')
         self.verify()
         self.write('prototypes/m2-2/index.html', '<!doctype html>')
         self.write('prototypes/m2-2/package.json', '{}')
@@ -133,18 +151,38 @@ class RepoCheck(unittest.TestCase):
         allowed = 'apps/desktop/rune/window/src/live/webview.rs'
         self.write(
             allowed,
-            '// 绝不注册 add_WebMessageReceived 或 AddHostObjectToScript\n'
+            '// 绝不注册 add_WebMessageReceived (34) 或 AddHostObjectToScript (49)\n'
+            '/* 也不调用 PostWebMessageAsJson */\n'
+            'let x = 1; // never call add_WebMessageReceived\n'
             'const DLL: &str = "EmbeddedBrowserWebView.dll";\n'
-            'const FN: &[u8] = b"CreateWebViewEnvironmentWithOptionsInternal\\0";\n',
+            'const FN: &[u8] = b"CreateWebViewEnvironmentWithOptionsInternal\\0";\n'
+            'unsafe { let _ = slot(wv, 7); }\n',
         )
         self.verify()
-        self.write('apps/desktop/rune/window/src/live/other.rs', 'const D: &str = "EmbeddedBrowserWebView.dll";')
-        self.verify('other.rs', 'WebView2 动态加载仅允许隔离在')
-        (self.root / 'apps/desktop/rune/window/src/live/other.rs').unlink()
-        self.write(allowed, 'fn bad() { let _ = "add_WebMessageReceived"; }\n')
-        self.verify(allowed, '禁止调用或暴露 add_WebMessageReceived')
-        self.write(allowed, 'fn bad() { let _ = "SetVirtualHostNameToFolderMapping"; }\n')
-        self.verify(allowed, '禁止调用或暴露 SetVirtualHostNameToFolderMapping')
+        for bad_path, body in (
+            ('apps/desktop/rune/window/src/live/other.rs', 'const D: &str = "embeddedbrowserwebview.dll";'),
+            ('apps/helper/wv.rs', 'const D: &str = concat!("Embedded", "BrowserWebView.dll");'),
+            ('apps/desktop/native.cpp', 'LoadLibraryW(L"EmbeddedBrowserWebView.dll");'),
+        ):
+            self.write(bad_path, body)
+            self.verify(bad_path, 'WebView2 动态加载仅允许隔离在')
+            (self.root / bad_path).unlink()
+        for api in (
+            'AddHostObjectToScript',
+            'add_WebMessageReceived',
+            'PostWebMessageAsJson',
+            'PostWebMessageAsString',
+            'SetVirtualHostNameToFolderMapping',
+            'webview2loader.dll',
+        ):
+            self.write(allowed, f'fn bad() {{ let _ = "{api}"; }}\n')
+            self.verify(allowed, f'禁止调用或暴露 {api}')
+        self.write(allowed, 'fn bad() { let _ = concat!("AddHost", "ObjectToScript"); }\n')
+        self.verify(allowed, '禁止调用或暴露 AddHostObjectToScript')
+        for bad_slot in ('34', '35', '36', '37', '49', '50'):
+            self.write(allowed, f'fn bad() {{ unsafe {{ slot(wv, {bad_slot}); }} }}\n')
+            self.verify(allowed, f'禁止调用禁用 COM 槽位 {bad_slot}')
+        self.write(allowed, 'const DLL: &str = "EmbeddedBrowserWebView.dll";\n')
         self.write('app/Cargo.toml', '[dependencies]\nwebview2-com="0.1"\n')
         self.verify('webview2-com')
 
@@ -159,6 +197,16 @@ class RepoCheck(unittest.TestCase):
         subprocess.run(['git', 'rm', '--cached', '-q', 'out/prototypes/m2-2/index.html'],
                        cwd=self.root, check=True)
         self.verify()
+
+    def test_locked_fork_sha_drift_is_rejected(self):
+        self.native()
+        sha = '3057c1a60c0e5e4b3c41f4fbb4dbc1629cc5ae26'
+        subprocess.run(['git', 'update-index', '--add', '--cacheinfo', f'160000,{sha},vendor/oh-my-pi'],
+                       cwd=self.root, check=True)
+        self.write('README.md', f'锁定 [Fork 提交 {sha[:7]}](https://example.invalid/{sha})')
+        self.verify()
+        self.write('README.md', '锁定 [Fork 提交 2447d2b](https://example.invalid/2447d2b)')
+        self.verify('README.md:1', '2447d2b', '3057c1a')
 
 
 if __name__ == '__main__':
