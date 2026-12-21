@@ -128,6 +128,18 @@ class RepoCheck(unittest.TestCase):
         self.write('apps/desktop/src/main.rs', 'const P: &str = "prototypes\\\\m2-2\\\\index.html";')
         self.verify('apps/desktop/src/main.rs', '原生桌面禁止引用原型目录')
 
+    def test_tracked_ignored_prototype_is_rejected(self):
+        self.native()
+        self.write('.gitignore', 'out/\n')
+        self.write('out/prototypes/m2-2/index.html', '<!doctype html>')
+        self.verify()
+        subprocess.run(['git', 'add', '-f', 'out/prototypes/m2-2/index.html'], cwd=self.root, check=True)
+        self.verify('out/prototypes/m2-2/index.html', '已被 .gitignore 忽略但仍被跟踪',
+                    '一次性 Web 原型请放入已忽略的 out/prototypes/<slice>/')
+        subprocess.run(['git', 'rm', '--cached', '-q', 'out/prototypes/m2-2/index.html'],
+                       cwd=self.root, check=True)
+        self.verify()
+
 
 if __name__ == '__main__':
     unittest.main()
