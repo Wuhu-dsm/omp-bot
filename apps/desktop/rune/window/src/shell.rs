@@ -219,13 +219,17 @@ impl Ui {
             self.model_chart = None;
             self.ghost.clear();
             self.last_title.clear();
-            self.feedback.clear();
-            self.copying = None;
+            #[cfg(feature = "native")]
+            {
+                self.feedback.clear();
+                self.copying = None;
+            }
             id.clone_into(&mut self.current);
         }
         if let Some(status) = msg.get("status") {
             self.status.update(status);
         }
+        #[cfg(feature = "native")]
         if let Some(git) = msg["git"].as_bool() {
             self.git = Some(git);
         }
