@@ -69,13 +69,15 @@ pub(super) fn more(s: &State, p: Palette, target: RowMenu) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| {
             dock::dismiss(s, tx);
             s.ui.hovered_session = None;
+            let ring = crate::shell::keep_ring(tx);
+            s.ui.row_menu_ring = ring;
             tx.focus(
                 if target.value(s).is_some() {
                     "sidebar-copy"
                 } else {
                     "sidebar-menu"
                 },
-                true,
+                ring,
             );
             s.ui.row_menu = Some(target.clone());
         })
@@ -85,7 +87,8 @@ pub(in crate::shell) fn cancel(s: &mut State, tx: &mut Tx) -> bool {
     let Some(target) = s.ui.row_menu.take() else {
         return false;
     };
-    tx.focus(target.key(), true);
+    let ring = crate::shell::restore_ring(tx, std::mem::take(&mut s.ui.row_menu_ring));
+    tx.focus(target.key(), ring);
     true
 }
 

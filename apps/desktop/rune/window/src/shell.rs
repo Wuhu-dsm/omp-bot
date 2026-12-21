@@ -49,6 +49,14 @@ pub struct Suggestion {
     pub disabled: bool,
     pub command: Option<String>,
 }
+pub(crate) fn keep_ring(tx: &Tx) -> bool {
+    tx.focus_visible() || tx.by_keys()
+}
+
+pub(crate) fn restore_ring(tx: &Tx, saved: bool) -> bool {
+    tx.focus_visible() || (saved && tx.by_keys())
+}
+
 pub(super) struct Ui {
     // ── Layout & appearance ──
     pub width: f32,
@@ -76,6 +84,7 @@ pub(super) struct Ui {
     pub last_title: String,
     pub overview: bool,
     row_menu: Option<sidebar::RowMenu>,
+    row_menu_ring: bool,
     hovered_session: Option<String>,
     project_closed: bool,
     loose_closed: bool,
@@ -152,6 +161,7 @@ impl Default for Ui {
             collapsed: false,
             sidebar: 252.,
             row_menu: None,
+            row_menu_ring: false,
             hovered_session: None,
             project: String::new(),
             model: String::new(),
@@ -403,13 +413,16 @@ fn open(s: &mut State, panel: Panel, tx: &mut Tx) {
         tx.focus("search-field", false);
     }
     if matches!(panel, Panel::Resources | Panel::Usage | Panel::Context) {
-        tx.focus("status-close", false);
+        let ring = keep_ring(tx);
+        s.ui.status.return_ring = ring;
+        tx.focus("status-close", ring);
     }
     if matches!(panel, Panel::Models | Panel::Agents) {
         tx.focus("catalog-search", false);
     }
     if panel == Panel::Explore {
-        tx.focus("explore-return", true);
+        let ring = keep_ring(tx);
+        tx.focus("explore-return", ring);
     }
     if panel == Panel::Drawer {
         s.ui.overview = false;
@@ -444,10 +457,11 @@ fn close(s: &mut State, tx: &mut Tx) {
     }
     #[cfg(feature = "native")]
     setup::leave(s);
+    let ring = restore_ring(tx, s.ui.status.return_ring);
     match s.ui.panel.take() {
-        Some(Panel::Resources) => return tx.focus("memoryTrigger", true),
-        Some(Panel::Usage) if !s.ui.status.from_editor() => return tx.focus("usageTrigger", true),
-        Some(Panel::Context) => return tx.focus("contextTrigger", true),
+        Some(Panel::Resources) => return tx.focus("memoryTrigger", ring),
+        Some(Panel::Usage) if !s.ui.status.from_editor() => return tx.focus("usageTrigger", ring),
+        Some(Panel::Context) => return tx.focus("contextTrigger", ring),
         _ => {}
     }
     if !s.read_only && !s.show_approval {

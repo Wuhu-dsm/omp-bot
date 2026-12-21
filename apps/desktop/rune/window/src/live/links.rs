@@ -92,6 +92,7 @@ struct Origin {
     owner: Owner,
     focus: Option<ReturnFocus>,
     anchor: Position,
+    ring: bool,
 }
 
 struct Hints {
@@ -151,6 +152,7 @@ struct Reader {
     active: usize,
     next: usize,
     popup: Option<Popup>,
+    popup_ring: bool,
     webview_error: Option<String>,
     width: Option<f32>,
     expanded: bool,
@@ -163,6 +165,7 @@ impl Reader {
             active: 0,
             next: 0,
             popup: None,
+            popup_ring: false,
             webview_error: None,
             width: None,
             expanded: false,
@@ -356,6 +359,7 @@ fn origin(s: &State, tx: &Tx) -> Origin {
         } else {
             Position::Offset(scroll.offset)
         },
+        ring: crate::shell::keep_ring(tx),
     }
 }
 
@@ -396,9 +400,10 @@ fn close(s: &mut State, tx: &mut Tx) {
     if !origin.owner.current(s) {
         return;
     }
+    let ring = crate::shell::restore_ring(tx, origin.ring);
     match origin.focus {
-        Some(ReturnFocus::Element(key)) => tx.return_focus(key, true),
-        Some(ReturnFocus::Link(scope, url)) => tx.focus_in(scope, url, true),
+        Some(ReturnFocus::Element(key)) => tx.return_focus(key, ring),
+        Some(ReturnFocus::Link(scope, url)) => tx.focus_in(scope, url, ring),
         None => tx.blur(),
     }
     match origin.anchor {
@@ -412,6 +417,7 @@ fn close(s: &mut State, tx: &mut Tx) {
 
 fn save_reader(s: &mut State, owner: Owner, mut reader: Reader) {
     reader.popup = None;
+    reader.popup_ring = false;
     reader.webview_error = None;
     reader.expanded = false;
     for tab in &mut reader.tabs {
@@ -572,8 +578,9 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
             Some((origin, Panel::Hints(_))) => origin,
             None => origin(s, tx),
         };
+        let ring = crate::shell::restore_ring(tx, origin.ring);
         s.live.links.open = Some((origin, Panel::Hints(hints)));
-        tx.focus("m25-links-close", true);
+        tx.focus("m25-links-close", ring);
     }
 }
 

@@ -238,7 +238,15 @@ fn grid(
     const SIDE: usize = 16;
     let gap = if narrow { 2. } else { 3. };
     let cell = ((width - 3. - (SIDE - 1) as f32 * gap) / SIDE as f32).max(0.);
-    let mut grid = col().w(width).padding(1.5).gap(gap);
+    let mut grid = col()
+        .w(width)
+        .padding(1.5)
+        .gap(gap)
+        .on_hover_change(|s: &mut State, over, _| {
+            if !over {
+                s.ui.status.hovered = None;
+            }
+        });
     let step = data.limit as f64 / (SIDE * SIDE) as f64;
     let mut occupied = 0.;
     let mut used = areas
@@ -275,8 +283,11 @@ fn grid(
             )
             .key(format!("context-cell-{}", y * SIDE + x))
             .cursor(Cursor::Pointer)
-            .help(area.label())
-            .on_hover_change(move |s: &mut State, over, _| hover_area(s, area, over))
+            .on_hover_change(move |s: &mut State, over, _| {
+                if over {
+                    hover_area(s, area, true);
+                }
+            })
             .on_press(move |s: &mut State| select_area(s, area));
             let tile = if active == Some(area) {
                 tile.border(1., p.secondary)

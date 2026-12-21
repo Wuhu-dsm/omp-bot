@@ -241,7 +241,8 @@ pub(super) fn activate(s: &mut State, link: &Destination, tx: &mut Tx) {
         Destination::File(path) => {
             if let Some(index) = s.ui.files.iter().position(|f| f == path) {
                 open(s, Panel::Drawer, tx);
-                tx.focus_when_shown(format!("workspace-file-{index}"), true);
+                let ring = crate::shell::keep_ring(tx);
+                tx.focus_when_shown(format!("workspace-file-{index}"), ring);
                 tx.scroll_into_view(format!("workspace-file-{index}"));
             }
         }

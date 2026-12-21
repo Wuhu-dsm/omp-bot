@@ -60,10 +60,11 @@ struct Editing {
     id: String,
     document: TextEdit,
     atoms: usize,
+    ring: bool,
 }
 
 impl Editing {
-    fn from_item(item: &Item) -> Option<Self> {
+    fn from_item(item: &Item, ring: bool) -> Option<Self> {
         let mut content = String::new();
         let mut marks = Vec::new();
         for segment in item.segments.as_ref()? {
@@ -86,6 +87,7 @@ impl Editing {
             id: item.id.clone(),
             document,
             atoms,
+            ring,
         })
     }
 
@@ -198,7 +200,8 @@ pub(crate) fn snapshot(s: &mut State, tx: &mut Tx, data: &Value) {
     {
         v.editing = None;
         v.alert = Some("这条消息已离开队列，未保存修改。");
-        tx.focus("editor", true);
+        let ring = crate::shell::keep_ring(tx);
+        tx.focus("editor", ring);
     }
 }
 
@@ -227,8 +230,9 @@ fn preview(data: &Value) -> Option<Pixels> {
 pub(crate) fn reply(s: &mut State, tx: &mut Tx, action: &Action, result: &Value) {
     let ok = result["ok"] == true;
     if ok && let Action::Edit { id, .. } = action {
-        s.live.queue.editing = None;
-        tx.focus(format!("queue-edit-{id}"), true);
+        let saved = s.live.queue.editing.take().is_some_and(|e| e.ring);
+        let ring = crate::shell::restore_ring(tx, saved);
+        tx.focus(format!("queue-edit-{id}"), ring);
     }
     snapshot(s, tx, &result["snapshot"]);
     if !ok {
@@ -242,14 +246,15 @@ pub(crate) fn reply(s: &mut State, tx: &mut Tx, action: &Action, result: &Value)
         return;
     }
     s.live.queue.alert = None;
+    let ring = crate::shell::keep_ring(tx);
     match action {
-        Action::Remove(_) => tx.focus("queue-undo", true),
+        Action::Remove(_) => tx.focus("queue-undo", ring),
         Action::Restore(id) => {
             s.live.queue.collapsed = false;
             s.live.queue.dismissed_undo = None;
-            tx.focus(format!("queue-remove-{id}"), true);
+            tx.focus(format!("queue-remove-{id}"), ring);
         }
-        Action::Dequeue | Action::Clear => tx.focus("editor", true),
+        Action::Dequeue | Action::Clear => tx.focus("editor", ring),
         _ => {}
     }
 }
@@ -573,7 +578,8 @@ fn save(s: &mut State) -> bool {
 
 fn cancel(s: &mut State, tx: &mut Tx) {
     if let Some(edit) = s.live.queue.editing.take() {
-        tx.focus(format!("queue-edit-{}", edit.id), true);
+        let ring = crate::shell::restore_ring(tx, edit.ring);
+        tx.focus(format!("queue-edit-{}", edit.id), ring);
     }
 }
 
@@ -746,8 +752,9 @@ fn item_row(s: &State, style: CardStyle, item: &Item, enabled: bool) -> El {
                         && s.live.queue.editing.is_none()
                         && let Some(item) = s.live.queue.items.iter().find(|item| item.id == target)
                     {
-                        s.live.queue.editing = Editing::from_item(item);
-                        tx.focus("queue-field", true);
+                        let ring = crate::shell::keep_ring(tx);
+                        s.live.queue.editing = Editing::from_item(item, ring);
+                        tx.focus("queue-field", ring);
                     }
                 },
             ))

@@ -390,7 +390,7 @@ pub(super) fn mounted_meter(
                 }
                 if drag.phase == Phase::Down {
                     drag.data = active as f32;
-                    tx.focus("model-effort", true);
+                    tx.focus("model-effort", false);
                 }
                 let next = if drag.phase == Phase::Up && (drag.cancelled || drag.escaped) {
                     drag.data as usize
