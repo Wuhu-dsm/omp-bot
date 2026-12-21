@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import check_coverage as c
-from m0 import omp_source
+from desktop import omp_source
 
 
 class InventoryTests(unittest.TestCase):

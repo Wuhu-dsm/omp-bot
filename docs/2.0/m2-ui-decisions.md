@@ -25,7 +25,7 @@
 1. **`@` 补全弹窗**：在弹窗顶部加 7 分类范围条（文件、模型 `@m:`、会话或代理 `@chat:`、Git `@git:`、集成 `@int:`、SSH `@ssh:`、密钥 `@s:`），支持 `Tab` 正向切换、`Shift+Tab` 反向切换。每行展示图标、高亮匹配前缀、灰字说明和可选右侧状态，`^模型` 候选支持 `Shift+←/→` 调节思考等级。
 2. **鼠标点击语义**：单击候选等同 `Tab`（仅插入输入框），双击命令候选等同 `Enter`（直接执行），防止误发。
 3. **整句回复预测**：接入 OMP 原生 `composer-prediction-controller.ts`，空框显示淡色建议，`Tab` 或行末 `→` 采纳，采纳和拒绝均回传，开关跟随 OMP 配置。
-4. **打字单词预测**：解除 [host.rs](../../apps/desktop/src/host.rs#L158-L161) 的硬编码关闭，接入 `predict_word` 与 `predict_word_feedback`。关窗退出时由桌面端主动回收隔离的 `predict` 守护进程，确保无残留。
+4. **打字单词预测与整句预测开关**：本机词预测默认使用 OMP 本地引擎（接入 `predict_word` 与 `predict_word_feedback`，不下载权重）；[host.rs](../../apps/desktop/src/host.rs#L152-L163) 默认写入 `composer.predictions: false`，仅保持额外计费的整句模型预测为按需显式开启（与 [M2.2 契约](interaction.md#m22-补全与预测) 一致，用户可在专用资料目录 `agent/config.yml` 中设为 `true` 并重启生效）。关窗退出时由桌面端主动回收隔离的 `predict` 守护进程，确保无残留。
 5. **`omp predict` 引擎对比页（`predict-cli.tsx`）**：桌面端不做界面，仅保留 CLI 入口。
 
 ## M2.3 至 M2.7 共用约束

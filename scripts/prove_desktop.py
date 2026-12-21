@@ -332,7 +332,7 @@ def foreground_input(package, output, *, source=None):
     """使用交付窗口和独立回环宿主。系统按键前逐次校验 HWND、前台和修饰键。"""
     native = Path(__file__).resolve().parents[1] / 'experiments/native-selection'
     sys.path.insert(0, str(native / 'rune'))
-    from native_package import configure
+    from desktop.native_package import configure
     configure()
     os.environ.update(M0_ROOT=str(package / 'omp'), M0_TYPES_ROOT=str(package / 'omp'))
     if source is not None:

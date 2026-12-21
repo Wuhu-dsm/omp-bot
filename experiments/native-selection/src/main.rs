@@ -119,7 +119,7 @@ fn main() -> io::Result<()> {
         .env_remove("WIN_PROOF_TRACE")
         .env_remove("WIN_PROOF_TIMEOUT_SECS")
         .env_remove("WIN_PROOF_RPC_IO")
-        .env("M0_RPC_FD", &name)
+        .env("OMP_RPC_PIPE", &name)
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

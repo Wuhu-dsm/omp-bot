@@ -160,6 +160,116 @@ class RepoCheck(unittest.TestCase):
                        cwd=self.root, check=True)
         self.verify()
 
+    def test_cargo_dev_build_deps_and_lockfile_scanning(self):
+        self.native()
+        self.write('app/Cargo.toml', '[dev-dependencies]\ntest_ui = { package = "wry", version = "1" }\n')
+        self.verify('app/Cargo.toml', 'wry')
+        self.write('app/Cargo.toml', '[build-dependencies]\ncef = "1"\n')
+        self.verify('app/Cargo.toml', 'cef')
+        self.write('app/Cargo.toml', '[workspace.dependencies]\nwebkit2gtk = "1"\n')
+        self.verify('app/Cargo.toml', 'webkit2gtk')
+        self.write('app/Cargo.toml', '[target.\'cfg(windows)\'.dev-dependencies]\nwebview2-sys = "0.1"\n')
+        self.verify('app/Cargo.toml', 'webview2-sys')
+        self.write('app/Cargo.toml', '[dependencies]\nrune = "1"\n')
+        self.write('app/Cargo.lock', '[[package]]\nname = "wasm-bindgen"\nversion = "0.2.0"\n')
+        self.verify()
+        self.write('app/Cargo.lock', '[[package]]\nname = "webview2-com"\nversion = "0.1.0"\n')
+        self.verify('app/Cargo.lock', '锁文件包含禁用依赖 webview2-com')
+        (self.root / 'app/Cargo.lock').unlink()
+        self.write('apps/desktop/rune/window/snapshot.lock', '[[package]]\nname = "js-sys"\nversion = "0.3.0"\n')
+        self.verify()
+        self.write('apps/desktop/rune/window/snapshot.lock', '[[package]]\nname = "tauri-runtime-wry"\nversion = "1"\n')
+        self.verify('snapshot.lock', '锁文件包含禁用依赖 tauri-runtime-wry')
+
+    def test_rust_nested_comments_and_raw_strings(self):
+        self.native()
+        allowed = 'apps/desktop/rune/window/src/live/webview.rs'
+        self.write(
+            allowed,
+            '/* 外层 /* 内层 add_WebMessageReceived */ 仍是注释 SetVirtualHostNameToFolderMapping */\n'
+            'const IDENT_CHECK: &str = "https://example.com /* not a comment */";\n'
+            'const DLL: &str = "EmbeddedBrowserWebView.dll";\n',
+        )
+        self.verify()
+        self.write(
+            allowed,
+            'const RAW: &str = r#"/* keep */ "add_WebMessageReceived""#;\n'
+            'const ID: () = { let r#type = 1; let _ = r#type; };\n',
+        )
+        self.verify(allowed, '禁止调用或暴露 add_WebMessageReceived')
+        self.write(
+            allowed,
+            'const ESC: &str = "prefix\\"/*still string*/PostWebMessageAsJson";\n',
+        )
+        self.verify(allowed, '禁止调用或暴露 PostWebMessageAsJson')
+        (self.root / allowed).unlink()
+        self.write(
+            'apps/desktop/rune/window/src/live/other.rs',
+            '/* /* EmbeddedBrowserWebView.dll */ */\n'
+            'const CH: char = \'"\';\n',
+        )
+        self.verify()
+        self.write(
+            'apps/desktop/rune/window/src/live/other.rs',
+            'const RAW: &str = r##"/* EmbeddedBrowserWebView.dll */"##;\n',
+        )
+        self.verify('other.rs', 'WebView2 动态加载仅允许隔离在')
+
+    def test_run_rpc_mode_prohibition(self):
+        self.native()
+        self.write('apps/desktop/src/client.ts', '// 禁止调用 runRpcMode()\n/* import { runRpcMode } from "./rpc-mode"; */\n')
+        self.verify()
+        self.write('apps/desktop/src/client.ts', 'import { runRpcMode } from "./rpc-mode";\n')
+        self.verify('apps/desktop/src/client.ts', 'runRpcMode')
+        self.write('apps/desktop/src/client.ts', 'export function start() { return runRpcMode(opts); }\n')
+        self.verify('apps/desktop/src/client.ts', 'runRpcMode')
+        (self.root / 'apps/desktop/src/client.ts').unlink()
+        rpc = 'vendor/oh-my-pi/packages/coding-agent/src/rpc.ts'
+        self.write(rpc, '// 不复用 runRpcMode()\nexport function startRpc() {}\n')
+        self.verify()
+        self.write(rpc, 'import {\n  runRpcMode,\n} from "./modes/rpc/rpc-mode";\n')
+        self.verify(rpc, 'runRpcMode')
+
+    def test_cross_crate_path_attr_in_rune(self):
+        self.native()
+        self.write('apps/desktop/rune/window/src/good.rs',
+                   '// #[path = "../../../src/surface.rs"]\n'
+                   '#[path = "../../src/shared.rs"]\nmod shared;\n'
+                   '#[path = "local/sub.rs"]\nmod sub;\n')
+        self.verify()
+        self.write('apps/desktop/rune/window/src/bad.rs',
+                   '#[path = "../../../src/surface.rs"]\nmod surface;\n')
+        self.verify('apps/desktop/rune/window/src/bad.rs', '禁止跨 crate #[path = "../../../src/surface.rs"]')
+
+    def test_live_mod_listen_and_update_no_bare_panic(self):
+        self.native()
+        live = 'apps/desktop/rune/window/src/live/mod.rs'
+        self.write(
+            live,
+            'fn helper() { let _ = Some(1).unwrap(); }\n'
+            'fn update(v: Option<&str>) {\n'
+            '    let s = "/* } */ .unwrap() assert!(false)";\n'
+            '    let _ = v.unwrap_or(s);\n'
+            '}\n'
+            'fn listen(msg: Option<&str>) {\n'
+            '    let Some(m) = msg else { return; };\n'
+            '    // m.expect("ignored comment")\n'
+            '    let _ = m;\n'
+            '}\n',
+        )
+        self.verify()
+        self.write(
+            live,
+            'fn update(v: Option<&str>) {\n'
+            '    assert_eq!(v, Some("ok"));\n'
+            '    let _ = v.unwrap();\n'
+            '}\n'
+            'fn listen(v: Option<&str>) {\n'
+            '    let _ = v.expect("bad");\n'
+            '}\n',
+        )
+        self.verify('fn update', 'assert_eq!', '.unwrap(', 'fn listen', '.expect(')
+
 
 if __name__ == '__main__':
     unittest.main()

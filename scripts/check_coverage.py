@@ -182,7 +182,7 @@ def registered():
 
 def upstream(items):
     """实际对账时读取固定提交，子模块工作树中的临时修改不会冒充已提交代码。"""
-    from m0.omp_source import git, revision, UPSTREAM
+    from desktop.omp_source import git, revision, UPSTREAM
 
     commit = revision()
     agent = 'packages/coding-agent/src/'
