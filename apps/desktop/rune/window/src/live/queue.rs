@@ -369,7 +369,7 @@ pub(crate) fn submit(s: &mut State, tx: &mut Tx) -> bool {
     }
     let text = crate::dock::paste::outbound(&s.draft);
     let has_payload = !s.ui.attachments.is_empty() || !super::surface::draft_chips(s).is_empty();
-    if text.trim() == "/retry" && !has_payload {
+    if omp_protocol::commands::is_retry(&text) && !has_payload {
         if !s.live.queue.retrying {
             let target = s.live.queue.retry_target;
             dispatch(s, Action::Retry { target });

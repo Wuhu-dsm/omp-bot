@@ -55,6 +55,21 @@
 | Fork 锁定已推送提交、README 声明不漂移 | `scripts/m0/omp_source.py`、`scripts/check_repo.py`（`LOCKED_FORK_RE` 核对子模块 SHA） | 语义等价仍靠 `--upstream` 与行为测试 |
 | 文档链接、命令与参数、必选输入保护命令 | `scripts/check_repo.py`（`check_link`、`commands`、`nargs` 解析、剥离 HTML 注释） | 非 Python/Bun 命令（如 `cargo`、`git`）不执行静态检查 |
 | 切片闭环与放行零债、设置页签顺序 | `scripts/check_coverage.py`（严格占位词拦截、表格冲突检查、页签标题核对） | 无法核实截图是否真是本版真机窗口 |
-| 输入归属与防串发 | `ownership.ts`、`wire.rs`、`experiments/native-selection/prove.py --switch-control --ownership` | 无自动 CI，须按验收矩阵手跑 |
+| 输入归属与防串发 | `ownership.ts`、`wire.rs`、`omp-protocol::commands`、`experiments/native-selection/prove.py --switch-control --ownership` | 无自动 CI，须按验收矩阵手跑 |
+| 禁桌面端引入网络/数据库/异步运行时 crate | `scripts/check_repo.py`（`FORBIDDEN_DESKTOP_CRATES` 扫 `apps/desktop/` 下 `Cargo.toml`、`Cargo.lock`、`snapshot.lock`） | 仅按依赖名拦截，仍需人工审查变相自建协议 |
+| Rust 直读 OMP 磁盘存储白名单 | `scripts/check_repo.py`（剥离注释与 `#[cfg(test)]`/`#[cfg(all(test, ...))]` 后锁 `models.yml`/`config.yml`、`sessions` 与 `.jsonl` 白名单） | 动态拼路径仍靠人工复核 |
+| `rune-window` 禁分散解析命令前缀 | `scripts/check_repo.py`（禁 `apps/desktop/rune/window/src/` 非测试代码直接用 `strip_prefix`/`starts_with`/`==`/`matches!`/`match` 解析命令字面量，统一走 `omp_protocol::commands`） | 字符串数组间接遍历仍靠人工复核 |
 | 离线构建与性能证据防篡改 | `scripts/prove_m2_perf.py`（`display.raw` 标识、累计漂移、尾段上界、`--resume` 文件重验与阈值重算、诊断退出码 `3`） | 仍须实体显示器与 G5 人工复核 |
 | 先同步基线、真机截图、简体中文、密钥不入库 | 无自动强制（仅文档规则 / 人工复核） | 如重复违规再评估 Git Hook 或 CI 扫描 |
+
+### 过渡期护栏退场台账
+
+以下过渡期护栏仅保留当前列出的唯一职责，**禁止扩写**；到达退场节点须删除或替换为 OMP 原生入口。
+
+| 路径 | 唯一允许职责 | 退场里程碑 |
+| --- | --- | --- |
+| `apps/desktop/src/wire.rs`、`apps/desktop/protocol/src/commands.rs` | 命令放行与前缀判定单一来源 | M7.1 / M7.2 |
+| `apps/desktop/src/bridge.rs` | `local_write`、500 ms 审批延迟与单 `write` 白名单 | M3.3 |
+| `apps/desktop/src/sessions.rs` | 直读 JSONL 供列表、`usageToday` 与 `Checkpoint`（在线路径退场后仅保留离线只读） | M4.2 |
+| `apps/desktop/src/host.rs`、`apps/desktop/src/catalog.rs` | `localtest`、`models.yml`、`config.yml` 与 `--tools write`/`--no-tools` | M5.1 / M5.2 |
+| `apps/desktop/src/attachments.rs`、`apps/desktop/protocol/src/policy.rs` | `omp-import-*` 隔离暂存与句柄/USN 校验 | OMP 原生支持隔离暂存与句柄校验前保留 |

@@ -15,6 +15,28 @@ from urllib.parse import unquote, urlsplit
 MATRIX = 'docs/2.0/native-selection/testing.md'
 PROVE = 'experiments/native-selection/prove.py'
 WEB = {'wry', 'webview2-com', 'webview2-sys', 'webkit2gtk', 'tauri-runtime-wry', 'cef', 'tauri', 'libcef'}
+FORBIDDEN_DESKTOP_CRATES = {
+    'reqwest', 'hyper', 'ureq', 'tungstenite', 'tokio-tungstenite',
+    'rusqlite', 'sqlx', 'tokio',
+}
+OMP_CONFIG_FILE_RE = re.compile(r'\b(?:models|config)\.yml\b')
+OMP_CONFIG_ALLOW = {'apps/desktop/src/host.rs', 'apps/desktop/protocol/src/policy.rs'}
+OMP_SESSION_DIR_RE = re.compile(r'\bjoin\s*\(\s*"sessions"\s*\)|"[^"\n]*sessions[/\\]')
+OMP_SESSION_DIR_ALLOW = {'apps/desktop/src/sessions.rs', 'apps/desktop/src/host.rs'}
+OMP_JSONL_RE = re.compile(r'\.jsonl\b')
+OMP_JSONL_ALLOW = {
+    'apps/desktop/src/sessions.rs',
+    'apps/desktop/rune/src/bin/check.rs',
+    'apps/desktop/rune/window/src/resource.rs',
+}
+RUNE_WINDOW_SRC = 'apps/desktop/rune/window/src/'
+CMD_LITERAL = r'(?:"(?:/btw|/btw |/queue |/retry|/resume |/exit|/quit|/q|/new|=>|->)"|\'\?\')'
+CMD_PREFIX_CALL_RE = re.compile(rf'\.(?:strip_prefix|starts_with)\s*\(\s*({CMD_LITERAL})')
+CMD_EQ_RE = re.compile(rf'(?:==|!=)\s*({CMD_LITERAL})|({CMD_LITERAL})\s*(?:==|!=)')
+CMD_LITERAL_RE = re.compile(CMD_LITERAL)
+CMD_MATCHES_RE = re.compile(r'\bmatches!\s*\(')
+CMD_MATCH_ARM_RE = re.compile(rf'(?:^|[\s{{|,(])({CMD_LITERAL})\s*(?:\||=>|if\b)', re.M)
+CFG_ATTR_RE = re.compile(r'#\s*\[\s*cfg\s*\(')
 WEBVIEW_MODULE = 'apps/desktop/rune/window/src/live/webview.rs'
 LIVE_MOD = 'apps/desktop/rune/window/src/live/mod.rs'
 VENDOR_RPC = 'vendor/oh-my-pi/packages/coding-agent/src/rpc.ts'
@@ -110,7 +132,7 @@ def strip_rust_code(text, *, mask_strings=False):
             while i < n:
                 c = text[i]
                 if c == '\\' and i + 1 < n:
-                    out.append(text[i:i + 2] if not mask_strings else ('\n' if text[i + 1] == '\n' else '  '))
+                    out.append(text[i:i + 2] if not mask_strings else (' \n' if text[i + 1] == '\n' else '  '))
                     i += 2
                 elif c == '"':
                     out.append('"')
@@ -202,6 +224,158 @@ def collapse_concats(code):
         parts = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', match[1])
         return '"' + ''.join(parts) + '"' if parts else match[0]
     return CONCAT_RE.sub(join, code)
+
+
+def is_rust_test_file(path):
+    name = Path(path).name
+    return name == 'tests.rs' or name.endswith('_tests.rs') or name == 'parity.rs'
+
+
+def _split_top_level_args(expr):
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(expr):
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        elif ch == ',' and depth == 0:
+            parts.append(expr[start:i])
+            start = i + 1
+    parts.append(expr[start:])
+    return parts
+
+
+def _is_cfg_test_only(expr):
+    expr = expr.strip()
+    if expr == 'test':
+        return True
+    if expr.startswith('all(') and expr.endswith(')'):
+        return any(_is_cfg_test_only(part) for part in _split_top_level_args(expr[4:-1]))
+    return False
+
+
+def strip_rust_cfg_test(text):
+    """剥离注释与仅在 test 下编译的 #[cfg(test)] / #[cfg(all(test, ...))] 项。"""
+    code = strip_rust_code(text)
+    masked = strip_rust_code(text, mask_strings=True)
+    chars = list(code)
+    n = len(masked)
+    pos = 0
+    while match := CFG_ATTR_RE.search(masked, pos):
+        start = match.start()
+        idx = match.end() - 1
+        paren = 0
+        while idx < n:
+            c = masked[idx]
+            if c == '(':
+                paren += 1
+            elif c == ')':
+                paren -= 1
+                if paren == 0:
+                    expr = masked[match.end():idx]
+                    idx += 1
+                    break
+            idx += 1
+        else:
+            break
+        while idx < n and masked[idx].isspace():
+            idx += 1
+        if idx >= n or masked[idx] != ']':
+            pos = idx
+            continue
+        idx += 1
+        if not _is_cfg_test_only(expr):
+            pos = idx
+            continue
+        while True:
+            while idx < n and masked[idx].isspace():
+                idx += 1
+            if idx < n and masked[idx] == '#':
+                probe = idx + 1
+                while probe < n and masked[probe].isspace():
+                    probe += 1
+                if probe < n and masked[probe] == '[':
+                    bracket = 0
+                    idx = probe
+                    while idx < n:
+                        if masked[idx] == '[':
+                            bracket += 1
+                        elif masked[idx] == ']':
+                            bracket -= 1
+                            if bracket == 0:
+                                idx += 1
+                                break
+                        idx += 1
+                    continue
+            break
+        brace = -1
+        end = None
+        p_depth = b_depth = 0
+        while idx < n:
+            c = masked[idx]
+            if c == '(':
+                p_depth += 1
+            elif c == ')':
+                p_depth = max(0, p_depth - 1)
+            elif c == '[':
+                b_depth += 1
+            elif c == ']':
+                b_depth = max(0, b_depth - 1)
+            elif c == ';' and p_depth == 0 and b_depth == 0:
+                end = idx + 1
+                break
+            elif c == '{' and p_depth == 0 and b_depth == 0:
+                brace = idx
+                break
+            idx += 1
+        if brace != -1:
+            depth = 0
+            scan = brace
+            while scan < n:
+                c = masked[scan]
+                if c == '{':
+                    depth += 1
+                elif c == '}':
+                    depth -= 1
+                    if depth == 0:
+                        end = scan + 1
+                        break
+                scan += 1
+        if end is None:
+            pos = idx
+            continue
+        for k in range(start, end):
+            if chars[k] != '\n':
+                chars[k] = ' '
+        pos = end
+    return ''.join(chars)
+
+
+def find_command_routing_hits(code):
+    """检测 rune-window 非测试代码中的命令前缀直接解析表达式。"""
+    masked = strip_rust_code(code, mask_strings=True)
+    hits = [match[1] for match in CMD_PREFIX_CALL_RE.finditer(code)]
+    hits.extend(match[1] or match[2] for match in CMD_EQ_RE.finditer(code))
+    for match in CMD_MATCHES_RE.finditer(masked):
+        idx = match.end() - 1
+        paren = 0
+        comma = None
+        while idx < len(masked):
+            c = masked[idx]
+            if c == '(':
+                paren += 1
+            elif c == ')':
+                paren -= 1
+                if paren == 0:
+                    if comma is not None:
+                        pat = code[comma + 1:idx]
+                        hits.extend(m[0] for m in CMD_LITERAL_RE.finditer(pat))
+                    break
+            elif c == ',' and paren == 1 and comma is None:
+                comma = idx
+            idx += 1
+    hits.extend(match[1] for match in CMD_MATCH_ARM_RE.finditer(code))
+    return sorted(set(hits))
 
 
 def extract_rust_fn_bodies(masked_code, names):
@@ -492,6 +666,18 @@ def check_native(files):
                     hits = sorted({m[0].strip() for m in BARE_PANIC_RE.finditer(body)})
                     if hits:
                         yield f'{path} fn {fn_name} 禁止使用裸 panic/断言：{", ".join(hits)}'
+            if lower.endswith('.rs') and not is_rust_test_file(path):
+                prod_code = collapse_concats(strip_rust_cfg_test(text))
+                if OMP_CONFIG_FILE_RE.search(prod_code) and path not in OMP_CONFIG_ALLOW:
+                    yield f'{path} 禁止直接访问 OMP models.yml/config.yml（仅允许 {", ".join(sorted(OMP_CONFIG_ALLOW))}）'
+                if OMP_SESSION_DIR_RE.search(prod_code) and path not in OMP_SESSION_DIR_ALLOW:
+                    yield f'{path} 禁止直接拼接或访问 OMP sessions 目录（仅允许 {", ".join(sorted(OMP_SESSION_DIR_ALLOW))}）'
+                if OMP_JSONL_RE.search(prod_code) and path not in OMP_JSONL_ALLOW:
+                    yield f'{path} 禁止直接读取或写入 .jsonl 会话文件（仅允许 {", ".join(sorted(OMP_JSONL_ALLOW))}）'
+                if path.startswith(RUNE_WINDOW_SRC):
+                    cmd_hits = find_command_routing_hits(prod_code)
+                    if cmd_hits:
+                        yield f'{path} 禁止在 rune-window 直接解析命令前缀（请改用 omp_protocol::commands）：{", ".join(cmd_hits)}'
         if lower.endswith(NATIVE_SCAN_EXTS) and not lower.startswith('vendor/') and path != WEBVIEW_MODULE:
             code = collapse_concats(strip_comments(path, read(path))).lower()
             if Path(path).name.lower() == 'webview.rs' or any(mark in code for mark in WEBVIEW_MARKERS):
@@ -502,6 +688,7 @@ def check_native(files):
                 if 'electron' in package.get(key, {}):
                     yield f'{path} 原生桌面禁止引入 electron（{key}）'
         if path.endswith('/Cargo.toml') or path == 'Cargo.toml':
+            is_desktop = path.startswith('apps/desktop/')
             manifest = tomllib.loads(read(path))
             tables = [manifest, manifest.get('workspace', {}), *manifest.get('target', {}).values()]
             for table in tables:
@@ -512,14 +699,20 @@ def check_native(files):
                         crate = dep.get('package', name) if isinstance(dep, dict) else name
                         if crate.lower() in WEB:
                             yield f'{path} 原生桌面禁用 {crate}（{section}），请按 Rust + Rune 接入'
+                        if is_desktop and crate.lower() in FORBIDDEN_DESKTOP_CRATES:
+                            yield f'{path} 原生桌面禁用网络/数据库/异步运行时依赖 {crate}（{section}），请由 OMP 负责'
         if path.endswith('/Cargo.lock') or path == 'Cargo.lock' or (
             path.startswith('apps/desktop/') and path.endswith('/snapshot.lock')
         ):
+            is_desktop_lock = path.startswith('apps/desktop/')
             lock = tomllib.loads(read(path))
             for pkg in lock.get('package', []):
                 crate = pkg.get('name')
-                if isinstance(crate, str) and crate.lower() in WEB:
-                    yield f'{path} 锁文件包含禁用依赖 {crate}，请按 Rust + Rune 接入'
+                if isinstance(crate, str):
+                    if crate.lower() in WEB:
+                        yield f'{path} 锁文件包含禁用依赖 {crate}，请按 Rust + Rune 接入'
+                    if is_desktop_lock and crate.lower() in FORBIDDEN_DESKTOP_CRATES:
+                        yield f'{path} 锁文件包含禁用网络/数据库/异步运行时依赖 {crate}，请由 OMP 负责'
     vendor_rpc = Path(VENDOR_RPC)
     if vendor_rpc.is_file():
         code = strip_c_comments(read(VENDOR_RPC))

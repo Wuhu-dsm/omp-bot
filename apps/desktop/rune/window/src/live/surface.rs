@@ -410,8 +410,7 @@ fn stash_draft_if_switching(s: &mut State, message: &Value) {
         }
         if !s.draft.text.is_empty()
             && !s.draft.is_composing()
-            && !matches!(s.draft.text.trim(), "/new" | "/quit" | "/q" | "/exit")
-            && !s.draft.text.starts_with("/resume ")
+            && !omp_protocol::commands::is_session_switch(&s.draft.text)
         {
             s.ui.drafts
                 .insert(s.ui.current.clone(), std::mem::take(&mut s.draft));

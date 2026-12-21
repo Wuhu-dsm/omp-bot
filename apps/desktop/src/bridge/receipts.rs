@@ -109,7 +109,7 @@ impl ReceiptTracker {
 }
 
 pub(crate) fn is_session_switch(action: &str) -> bool {
-    action == "/new" || wire::exit(action) || action.starts_with("/resume ")
+    omp_protocol::commands::is_session_switch(action)
 }
 
 pub(crate) fn history_snapshot(surface: &Surface) -> Option<Value> {

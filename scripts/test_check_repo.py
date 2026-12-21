@@ -318,6 +318,78 @@ class RepoCheck(unittest.TestCase):
         )
         self.verify('fn update', 'assert_eq!', '.unwrap(', 'fn listen', '.expect(')
 
+    def test_forbidden_desktop_network_db_crates(self):
+        self.native()
+        self.write('tools/Cargo.toml', '[dependencies]\ntokio = "1"\nreqwest = "0.12"\n')
+        self.write('apps/desktop/Cargo.toml', '[dependencies]\nomp-protocol = { path = "protocol" }\n')
+        self.write('apps/desktop/Cargo.lock', '[[package]]\nname = "serde_json"\nversion = "1"\n')
+        self.write('apps/desktop/rune/window/snapshot.lock', '[[package]]\nname = "rune"\nversion = "0.1"\n')
+        self.verify()
+        self.write('apps/desktop/Cargo.toml', '[dependencies]\nhttp = { package = "reqwest", version = "0.12" }\n'
+                   '[dev-dependencies]\nrusqlite = "0.32"\n')
+        self.write('apps/desktop/protocol/Cargo.toml', '[build-dependencies]\ntokio = "1"\n')
+        self.write('apps/desktop/Cargo.lock', '[[package]]\nname = "tokio-tungstenite"\nversion = "0.24"\n')
+        self.write('apps/desktop/rune/window/snapshot.lock', '[[package]]\nname = "sqlx"\nversion = "0.8"\n')
+        self.verify('apps/desktop/Cargo.toml', 'reqwest', 'rusqlite',
+                    'apps/desktop/protocol/Cargo.toml', 'tokio',
+                    'apps/desktop/Cargo.lock', 'tokio-tungstenite',
+                    'apps/desktop/rune/window/snapshot.lock', 'sqlx')
+
+    def test_omp_disk_storage_allowlist_in_rust(self):
+        self.native()
+        self.write('apps/desktop/src/host.rs',
+                   'fn setup(p: &std::path::Path) { let _ = (p.join("agent/models.yml"), p.join("agent/config.yml"), p.join("sessions")); }\n')
+        self.write('apps/desktop/protocol/src/policy.rs',
+                   'fn blocked(n: &str) -> bool { n == "config.yml" || n == "models.yml" }\n')
+        self.write('apps/desktop/src/sessions.rs',
+                   'fn read(p: &std::path::Path) { let _ = (p.join("sessions"), "a.jsonl"); }\n')
+        self.write('apps/desktop/rune/src/bin/check.rs', 'const F: &str = "W2.jsonl";\n')
+        self.write('apps/desktop/rune/window/src/resource.rs', 'const F: &str = "W3.jsonl";\n')
+        self.write('apps/desktop/src/session_tests.rs',
+                   'fn test_file(p: &std::path::Path) { let _ = (p.join("sessions"), p.join("a.jsonl"), "models.yml"); }\n')
+        self.write('apps/desktop/rune/window/src/shell/sidebar/menu.rs',
+                   'fn prod() {}\n'
+                   '#[cfg(all(test, feature = "snapshot"))]\n#[test]\nfn fixture() {\n'
+                   '    let _ = "D:/tmp/a.jsonl";\n    let _ = "models.yml";\n}\n'
+                   '#[cfg(test)]\nmod tests { const F: &str = "sessions/x.jsonl"; }\n')
+        self.verify()
+        self.write('apps/desktop/src/extra.rs',
+                   'fn bad(p: &std::path::Path) { let _ = concat!("models", ".yml"); let _ = p.join("sessions"); let _ = "x.jsonl"; }\n')
+        self.verify('apps/desktop/src/extra.rs', 'models.yml/config.yml', 'sessions 目录', '.jsonl 会话文件')
+        (self.root / 'apps/desktop/src/extra.rs').unlink()
+        self.write('apps/desktop/rune/window/src/bad_cfg.rs',
+                   '#[cfg(not(test))]\nfn live() { let _ = "config.yml"; }\n')
+        self.verify('apps/desktop/rune/window/src/bad_cfg.rs', 'models.yml/config.yml')
+        (self.root / 'apps/desktop/rune/window/src/bad_cfg.rs').unlink()
+        self.write('apps/desktop/rune/window/src/bad_any.rs',
+                   '#[cfg(any(test, feature = "snapshot"))]\nfn live() { let _ = "a.jsonl"; }\n')
+        self.verify('apps/desktop/rune/window/src/bad_any.rs', '.jsonl 会话文件')
+
+    def test_rune_window_command_prefix_routing_boundary(self):
+        self.native()
+        self.write('apps/desktop/rune/window/src/controls.rs',
+                   'fn send(s: &str) -> (&str, String) {\n'
+                   '    let _ = s.split([\'/\', \'?\', \'#\']);\n'
+                   '    let _ = "可用 /btw 重新打开。";\n'
+                   '    ("/exit", format!("/resume {s}"))\n'
+                   '}\n'
+                   'fn icon(k: &str) -> &str { match k { "restore"=>"M4 7", _=>"" } }\n'
+                   '#[cfg(test)]\nmod tests { fn ok(s: &str) -> bool { s.starts_with("/resume ") } }\n')
+        self.write('apps/desktop/src/wire.rs',
+                   'fn allowed(s: &str) -> bool { s == "/new" || s.starts_with("/resume ") }\n')
+        self.verify()
+        for bad_body, expected in (
+            ('fn f(s: &str) -> bool { s.strip_prefix("/btw").is_some() }\n', '"/btw"'),
+            ('fn f(s: &str) -> bool { s.strip_prefix(\'?\').is_some() }\n', "'?'"),
+            ('fn f(s: &str) -> bool { s.starts_with("/resume ") }\n', '"/resume "'),
+            ('fn f(s: &str) -> bool { s.trim() == "/retry" }\n', '"/retry"'),
+            ('fn f(s: &str) -> bool { matches!(s, "/new" | "/quit" | "/q" | "/exit") }\n', '"/exit"'),
+            ('fn f(s: &str) -> bool { match s { "=>" | "->" => true, _ => false } }\n', '"=>"'),
+            ('fn f(s: &str) -> bool { matches!((")", s), (_, "/queue ")) }\n', '"/queue "'),
+        ):
+            self.write('apps/desktop/rune/window/src/live/bad_cmd.rs', bad_body)
+            self.verify('apps/desktop/rune/window/src/live/bad_cmd.rs', 'omp_protocol::commands', expected)
+
 
 if __name__ == '__main__':
     unittest.main()

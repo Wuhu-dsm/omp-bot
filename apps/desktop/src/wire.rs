@@ -478,9 +478,7 @@ impl Wire {
     }
 }
 
-pub(crate) fn exit(text: &str) -> bool {
-    matches!(text, "/exit" | "/quit" | "/q")
-}
+pub(crate) use omp_protocol::commands::{exit, plain, queue_prompt, side_prompt};
 
 /// 只有明确接入的原生操作可使用斜杠。恢复目标还须由 Bridge 核对资料目录。
 fn supported(text: &str) -> bool {
@@ -493,47 +491,6 @@ fn supported(text: &str) -> bool {
         || text
             .strip_prefix("/resume ")
             .is_some_and(crate::sessions::valid)
-}
-
-pub(crate) fn side_prompt(text: &str) -> bool {
-    text == "/btw"
-        || text.strip_prefix("/btw ").is_some_and(plain)
-        || text
-            .strip_prefix('?')
-            .is_some_and(|body| !body.starts_with('?') && plain(body))
-}
-
-pub(crate) fn queue_prompt(text: &str) -> bool {
-    ["/queue ", "=>", "->"]
-        .iter()
-        .any(|prefix| text.strip_prefix(prefix).is_some_and(plain))
-}
-
-/// 普通正文不能凭空创建文件授权或调用命令。
-pub(crate) fn plain(text: &str) -> bool {
-    let space = |c: char| c.is_whitespace() || c == '\u{feff}';
-    let value = text.trim_start_matches(space);
-    if value.is_empty()
-        || ["/", "!", "->", "=>", "agent://"]
-            .iter()
-            .any(|prefix| value.starts_with(prefix))
-        || value
-            .strip_prefix('?')
-            .is_some_and(|s| !s.is_empty() && !s.starts_with('?'))
-        || ["$", "$$"].iter().any(|p| {
-            value
-                .strip_prefix(p)
-                .is_some_and(|s| s.starts_with([' ', '\t', '\r', '\n']))
-        })
-    {
-        return false;
-    }
-    !value.match_indices('@').any(|(at, _)| {
-        let left = value[..at].chars().next_back();
-        let right = value[at + 1..].chars().next();
-        left.is_none_or(|ch| space(ch) || "([{<\"'`".contains(ch))
-            && right.is_some_and(|ch| !ch.is_whitespace() && ch != '@')
-    })
 }
 
 pub(crate) fn model_picker(n: &Value) -> bool {

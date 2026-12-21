@@ -57,14 +57,7 @@ pub(crate) fn main_submit(s: &mut State, _tx: &mut Tx) -> bool {
     if !s.live.is_client() || !controls::active(s) || s.show_approval || s.draft.is_composing() {
         return false;
     }
-    let body = s.draft.text.trim_start();
-    let command = body
-        .strip_prefix("/btw")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-        || body
-            .strip_prefix('?')
-            .is_some_and(|rest| !rest.starts_with('?') && !rest.trim().is_empty());
-    if !command {
+    if !omp_protocol::commands::is_side_command(&s.draft.text) {
         return false;
     }
     let text = crate::dock::paste::outbound(&s.draft);
