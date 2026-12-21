@@ -330,8 +330,11 @@ def native_controls(package, output):
 
 def foreground_input(package, output, *, source=None, harness=None):
     """使用交付窗口（或同提交的 native,test-harness 窗口）和独立回环宿主。系统按键前逐次校验 HWND、前台和修饰键。"""
-    native = Path(__file__).resolve().parents[1] / 'experiments/native-selection'
-    sys.path.insert(0, str(native / 'rune'))
+    root = Path(__file__).resolve().parents[1]
+    native = root / 'experiments/native-selection'
+    for extra in (native / 'rune', native, root / 'scripts/m0'):
+        if str(extra) not in sys.path:
+            sys.path.insert(0, str(extra))
     from desktop.native_package import configure
     configure()
     os.environ.update(M0_ROOT=str(package / 'omp'), M0_TYPES_ROOT=str(package / 'omp'))

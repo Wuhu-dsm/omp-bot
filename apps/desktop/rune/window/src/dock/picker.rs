@@ -726,7 +726,7 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
         Menu::Model => 328.,
         Menu::ModelList => models::width(s),
         Menu::Permission => 306.,
-        Menu::Attach => 188.,
+        Menu::Attach => 244.,
         Menu::Files => 328.,
         Menu::Context => unreachable!("上下文面板由 shell 打开"),
     };

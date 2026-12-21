@@ -883,6 +883,15 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
     }
 }
 
+fn plain_enter(event: &KeyEvent, tx: &Tx) -> bool {
+    event.key == Key::Enter
+        && !event.mods.alt
+        && !event.mods.ctrl
+        && !event.mods.logo
+        && !event.mods.shift
+        && !tx.key_repeat()
+}
+
 fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
     let show_history = popup == Popup::History;
     let width = (w - 16.).min(match popup {
@@ -1006,11 +1015,38 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
                     .justify_end()
                     .gap(6.)
                     .mt(8.)
-                    .child(button(s, "m25-link-deny", "取消", false).on_press(escape))
-                    .child(button(s, "m25-link-confirm", "打开浏览器", false).on_press(confirm))
+                    .child(
+                        button(s, "m25-link-deny", "取消", false)
+                            .on_press(escape)
+                            .on_key_preview(|s: &mut State, event, tx| {
+                                if plain_enter(event, tx) {
+                                    escape(s, tx);
+                                    return true;
+                                }
+                                false
+                            }),
+                    )
+                    .child(
+                        button(s, "m25-link-confirm", "打开浏览器", false)
+                            .on_press(confirm)
+                            .on_key_preview(|s: &mut State, event, tx| {
+                                if plain_enter(event, tx) {
+                                    confirm(s, tx);
+                                    return true;
+                                }
+                                false
+                            }),
+                    )
                     .child(
                         button(s, "m25-link-confirm-webview", "在抽屉打开", true)
-                            .on_press(confirm_webview),
+                            .on_press(confirm_webview)
+                            .on_key_preview(|s: &mut State, event, tx| {
+                                if plain_enter(event, tx) {
+                                    confirm_webview(s, tx);
+                                    return true;
+                                }
+                                false
+                            }),
                     ),
             ),
         Popup::Failed => {
