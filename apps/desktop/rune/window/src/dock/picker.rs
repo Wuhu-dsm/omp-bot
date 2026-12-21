@@ -5,7 +5,9 @@ mod models;
 #[cfg(all(test, feature = "snapshot"))]
 mod tests;
 
-pub(crate) use effort::{effort_meter, effort_slider};
+pub(crate) use effort::effort_meter;
+#[cfg(feature = "native")]
+pub(crate) use effort::effort_slider;
 pub(crate) use models::provider_logo;
 
 use super::{actionable, attach, caption, completion, tween};

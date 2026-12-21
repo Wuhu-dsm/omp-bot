@@ -1942,12 +1942,10 @@ fn editor_ctrl_k_eol_newline_append_merge_and_undo() {
 
     // 空 KillRange（文末）不写入 KillRing，也不修改文本。
     let len_before = rt.state.controls.editor.kill_ring.len();
-    let end = rt.state.draft.text.len();
     set_draft(&mut rt, "abc", 3, 3);
     key(&mut rt, Key::Command('k'), ctrl_mods());
     assert_eq!(rt.state.draft.text, "abc");
     assert_eq!(rt.state.controls.editor.kill_ring.len(), len_before);
-    let _ = end;
 }
 
 #[test]

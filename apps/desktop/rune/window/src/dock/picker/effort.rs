@@ -2,8 +2,10 @@ use crate::{
     State,
     skin::{MONO, palette},
 };
+#[cfg(feature = "native")]
+use rune::{Key, Tx};
 use rune::{
-    Color, Cursor, Drag, El, Family, Icon, Key, LoopSpec, Phase, Shadow, Tx, el, icon, row,
+    Color, Cursor, Drag, El, Family, Icon, LoopSpec, Phase, Shadow, el, icon, row,
 };
 
 use crate::dock::caption;
@@ -274,6 +276,7 @@ pub(crate) fn effort_meter(s: &State, levels: &[&str], current: &str) -> Option<
     paint(s, levels, current, current, None)
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn effort_slider(
     s: &State,
     levels: &[&str],

@@ -16,9 +16,10 @@ pub(crate) use files::{
 };
 pub(crate) use files::{
     View as FilesView, blocked as attachments_blocked, capture as capture_files, key as files_key,
-    modal as files_modal, overlay as files_overlay, root_changed as files_root_changed,
-    sync as sync_files,
+    modal as files_modal, overlay as files_overlay,
 };
+#[cfg(feature = "native")]
+pub(crate) use files::{root_changed as files_root_changed, sync as sync_files};
 pub(crate) use files::{attach, can_attach};
 pub(crate) use ghost::visible_ghost;
 mod picker;

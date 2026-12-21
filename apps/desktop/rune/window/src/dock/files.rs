@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const PILL: &str = "omp-file:";
-const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
+#[cfg(feature = "native")]
+pub(crate) const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
 
 const FILE: Icon = Icon {
     name: "attachment-file",
@@ -26,6 +27,7 @@ pub(crate) struct View {
     viewer: Option<Viewer>,
     highlighted: Option<u64>,
     nonvisual: bool,
+    #[cfg(feature = "native")]
     hover: bool,
     #[cfg(feature = "native")]
     native: native::Import,
@@ -44,6 +46,7 @@ struct Item {
     invalid: Option<String>,
 }
 
+#[cfg(feature = "native")]
 #[derive(Clone)]
 pub(crate) struct Picture {
     pub id: String,
@@ -1002,6 +1005,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
 }
 
 #[cfg(feature = "native")]
+#[cfg(feature = "native")]
 pub(crate) fn gallery(s: &State, group: usize, pictures: &[Picture]) -> El {
     let p = palette(s.ui.dark);
     let mut grid = col()
@@ -1106,6 +1110,7 @@ pub(crate) fn drop_target(_: &State, node: El) -> El {
 }
 
 // The scoped View is replaced on root change; keep its serial so old editor undo never revives authority.
+#[cfg(feature = "native")]
 pub(crate) fn root_changed(s: &mut View) {
     let number = s.number;
     #[cfg(feature = "native")]

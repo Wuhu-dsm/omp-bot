@@ -48,6 +48,7 @@ pub struct Suggestion {
     pub command: Option<String>,
 }
 pub(super) struct Ui {
+    #[cfg(feature = "native")]
     pub git: Option<bool>,
     pub files: Vec<String>,
     pub attachments: Vec<String>,
@@ -92,12 +93,15 @@ pub(super) struct Ui {
     pub sessions: Vec<SessionItem>,
     panel: Option<Panel>,
     pub overview: bool,
+    #[cfg(feature = "native")]
     pub drafts: std::collections::HashMap<String, TextEdit>,
     pub stream_height: f32,
     pub draft_room: f32,
     pub draft_rise: f32,
     probe_appearance: bool,
+    #[cfg(feature = "native")]
     pub copying: Option<(String, f64)>,
+    #[cfg(feature = "native")]
     pub feedback: std::collections::HashMap<String, bool>,
     project_closed: bool,
     loose_closed: bool,
@@ -111,6 +115,7 @@ pub(super) struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "native")]
             git: None,
             files: vec![],
             models: vec![],
@@ -155,12 +160,15 @@ impl Default for Ui {
             sessions: Vec::new(),
             panel: None,
             overview: true,
+            #[cfg(feature = "native")]
             drafts: Default::default(),
             stream_height: 592.,
             draft_room: 264.,
             draft_rise: 0.,
             probe_appearance: false,
+            #[cfg(feature = "native")]
             copying: None,
+            #[cfg(feature = "native")]
             feedback: Default::default(),
             project_closed: false,
             loose_closed: false,
@@ -174,6 +182,7 @@ impl Default for Ui {
 }
 
 impl Ui {
+    #[cfg(feature = "native")]
     pub fn bind(&mut self, msg: &Value) {
         if let Some(n) = msg["usageToday"].as_u64() {
             self.usage = Some(n);

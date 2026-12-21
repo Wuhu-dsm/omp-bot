@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 /// 抽屉顶部栏（44）+ 分割线（1）+ 控制栏（40）+ 分割线（1）的逻辑高度。
-pub(super) const DRAWER_BODY_TOP: f32 = 86.0;
+const DRAWER_BODY_TOP: f32 = 86.0;
 /// 非全宽/非窄窗时左侧留出 5 px，避免原生子窗口遮住抽屉调宽拖拽手柄。
 pub(super) const RESIZE_INSET: f32 = 5.0;
 
@@ -34,7 +34,7 @@ pub(super) fn allow_navigation(url: &str) -> bool {
 }
 
 /// 子框架导航策略：允许空白初始框架 `about:blank`，其余仍按公网 http/https 校验。
-pub(super) fn allow_frame_navigation(url: &str) -> bool {
+fn allow_frame_navigation(url: &str) -> bool {
     url.eq_ignore_ascii_case("about:blank") || super::links::allowed(url)
 }
 
@@ -1342,47 +1342,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn navigation_policy_allows_only_public_http_and_https_without_credentials() {
-        for allowed in [
-            "https://example.org/",
-            "https://example.org/docs?page=2#intro",
-            "http://example.org/path",
-            "HTTPS://EXAMPLE.ORG:443/a",
-        ] {
-            assert!(allow_navigation(allowed), "should allow {allowed}");
-            assert!(allow_frame_navigation(allowed), "frame should allow {allowed}");
-        }
+    fn frame_navigation_policy_adds_only_about_blank_on_top_of_links_allowed() {
+        // 完整公网/私网/协议拦截表见 links::tests，这里仅验证子框架额外放行 about:blank。
         assert!(allow_frame_navigation("about:blank"));
+        assert!(allow_frame_navigation("ABOUT:BLANK"));
         assert!(!allow_navigation("about:blank"));
-
+        assert!(allow_frame_navigation("https://example.org/docs"));
         for blocked in [
             "file:///C:/Windows/System32/drivers/etc/hosts",
-            "file:///D:/secret.txt",
-            "\\\\server\\share\\file",
-            "ipc://omp-bot",
-            "local://paste/1",
-            "secret://api_key",
-            "javascript:alert(1)",
-            "data:text/html,<script>alert(1)</script>",
-            "vbscript:msgbox(1)",
-            "edge://settings",
-            "http://localhost:8080/",
             "http://127.0.0.1:3000/",
-            "http://127.1/",
-            "http://0x7f000001/",
-            "http://10.0.0.5/",
-            "http://172.16.0.1/",
-            "http://192.168.1.1/",
-            "http://169.254.169.254/latest/meta-data/",
-            "http://[::1]/",
-            "http://[::ffff:127.0.0.1]/",
-            "http://printer.local/",
-            "http://internal.internal/",
             "https://user:pass@example.org/",
-            "https://example.org@evil.org/",
-            "https://example.org/?access_token=abc",
-            "https://example.org/?api_key=xyz",
-            "https://example.org/\n",
+            "javascript:alert(1)",
         ] {
             assert!(!allow_navigation(blocked), "should block {blocked}");
             assert!(!allow_frame_navigation(blocked), "frame should block {blocked}");

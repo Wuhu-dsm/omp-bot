@@ -87,6 +87,7 @@ pub(super) fn side_overview(s: &State, p: Palette) -> El {
     crate::live::side::overview_view(s, p)
 }
 
+#[cfg(feature = "native")]
 pub(super) fn overview(s: &State, p: Palette) -> El {
     let w = (s.ui.stage() - 24.).clamp(0., 356.);
     let h = (s.ui.height - 264.).clamp(0., 294.);
@@ -1046,7 +1047,7 @@ fn preferences(s: &State, p: Palette) -> El {
                 .fill(p.hover)
                 .child(glyph("search", 15., p.secondary))
                 .child(field(s, p, "settings-search", "搜索设置").on_input_change(
-                    |s: &mut State, _| {
+                    |#[cfg_attr(not(feature = "native"), allow(unused_variables))] s: &mut State, _| {
                         #[cfg(feature = "native")]
                         if !s.ui.search.text.is_empty() {
                             setup::leave(s);

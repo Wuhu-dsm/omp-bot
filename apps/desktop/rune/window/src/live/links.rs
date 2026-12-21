@@ -1463,8 +1463,8 @@ fn width(reader: &Reader, stage: f32) -> f32 {
 
 fn resize(p: Palette) -> El {
     el().key("m25-link-resize")
-        .absolute(-5., 0.)
-        .w(10.)
+        .absolute(-webview::RESIZE_INSET, 0.)
+        .w(webview::RESIZE_INSET * 2.)
         .h_full()
         .focusable(true)
         .focus_ring(2., -2., p.cyan)
@@ -1840,7 +1840,7 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
                 "内嵌网页未能加载".to_owned(),
                 reason,
             ),
-            _ => (
+            Some(webview::Status::Idle) | None => (
                 "内嵌网页视图已暂停".to_owned(),
                 tab.link.address.as_str().to_owned(),
             ),
@@ -2135,14 +2135,6 @@ fn confirm_webview(s: &mut State, tx: &mut Tx) {
     let Some(address) = accept_external(s).cloned() else {
         return;
     };
-    if !webview::allow_navigation(address.as_str()) {
-        if let Some(reader) = reader(s) {
-            reader.webview_error = Some("已拦截不安全的地址，不能在抽屉中打开。".to_owned());
-            reader.popup = Some(Popup::Failed);
-            tx.focus("m25-link-cancel-external", true);
-        }
-        return;
-    }
     let Some(hwnd) = window_hwnd(s) else {
         if let Some(reader) = reader(s) {
             reader.webview_error = Some("当前窗口不支持内嵌网页视图，请在系统浏览器打开。".to_owned());
@@ -2291,6 +2283,44 @@ mod tests {
         assert_eq!(tag(0, 27), "aa");
         assert_eq!(tag(25, 27), "az");
         assert_eq!(tag(26, 27), "ba");
+        #[cfg(feature = "snapshot")]
+        {
+            let mut rt = mounted();
+            let md = (0..27)
+                .map(|i| format!("[P{i}](https://example.org/p{i})"))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            rt.update(|s, tx| {
+                super::super::update(s, tx, serde_json::json!({
+                    "op": "bind", "s": 2, "sf": "surface",
+                    "binding": {"root": "r", "window": "main", "host": "loop", "epoch": 1},
+                    "nodes": [
+                        {"id": "editor", "parent": "surface", "k": "editor", "p": {"text": "", "sendable": true}},
+                        {"id": "answer", "parent": "surface", "k": "col", "p": {"role": "omp.assistant"}},
+                        {"id": "answer-md", "parent": "answer", "k": "md", "p": {"text": md}}
+                    ]
+                }));
+                tx.focus("editor", true);
+            });
+            for _ in 0..3 {
+                rt.frame(0.);
+            }
+            let shortcut = KeyEvent {
+                key: Key::Command('o'),
+                mods: rune::Mods::ALT,
+            };
+            rt.update(|s, tx| assert!(key(s, &shortcut, tx)));
+            rt.frame(0.);
+            rt.key(KeyEvent {
+                key: Key::Text("a".into()),
+                mods: rune::Mods::NONE,
+            });
+            rt.frame(0.);
+            match &rt.state.live.links.open {
+                Some((_, Panel::Hints(hints))) => assert_eq!(hints.typed, "a"),
+                _ => panic!("expected hints panel to remain open with buffered first letter"),
+            }
+        }
     }
 
     #[cfg(feature = "snapshot")]

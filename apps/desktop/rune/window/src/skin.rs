@@ -37,6 +37,7 @@ pub struct Palette {
     pub muted: Color,
     pub faint: Color,
     pub stock: Color,
+    #[cfg(feature = "native")]
     pub foil: Color,
     pub chrome: Color,
     pub hover: Color,
@@ -49,6 +50,7 @@ pub struct Palette {
     pub pink: Color,
     pub violet: Color,
     pub cyan: Color,
+    #[cfg(feature = "native")]
     pub cta_ink: Color,
     pub picked: Color,
     pub rule: Color,
@@ -63,6 +65,7 @@ pub fn palette(dark: bool) -> Palette {
             muted: c(0xa0a5b0),
             faint: c(0x878d99),
             stock: c(0x1b1d20),
+            #[cfg(feature = "native")]
             foil: c(0xbac4d2),
             chrome: c(0x20222a),
             hover: c(0xe7edf8).alpha(0.07),
@@ -75,6 +78,7 @@ pub fn palette(dark: bool) -> Palette {
             pink: c(0xc8a5f7),
             violet: c(0x56c6ea),
             cyan: c(0x56c6ea),
+            #[cfg(feature = "native")]
             cta_ink: c(0x1b1d20),
             picked: c(0xe7edf8).alpha(0.14),
             rule: c(0x383b43),
@@ -87,6 +91,7 @@ pub fn palette(dark: bool) -> Palette {
             muted: c(0x77604d),
             faint: c(0x887460),
             stock: c(0xf6eee2),
+            #[cfg(feature = "native")]
             foil: c(0x705f50),
             chrome: c(0xf8efe2),
             hover: c(0x3b2f25).alpha(0.052),
@@ -99,6 +104,7 @@ pub fn palette(dark: bool) -> Palette {
             pink: c(0x87476d),
             violet: c(0x337772),
             cyan: c(0x337772),
+            #[cfg(feature = "native")]
             cta_ink: c(0xf6eee2),
             picked: c(0x3b2f25).alpha(0.09),
             rule: c(0xdfd6c8),

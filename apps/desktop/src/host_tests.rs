@@ -1,10 +1,32 @@
 use super::*;
+use std::path::PathBuf;
+
+struct TempHome(PathBuf);
+
+impl TempHome {
+    fn create(tag: &str) -> io::Result<Self> {
+        let base = PathBuf::from(r"D:\Codex\tmp\omp-host-tests");
+        fs::create_dir_all(&base)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = base.join(format!("{tag}-{}-{nanos}", std::process::id()));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 #[test]
 fn lock_blocks_second_start_and_does_not_replace_live_config() -> io::Result<()> {
-    let home = env::temp_dir().join(format!("omp-host-test-{}", std::process::id()));
-    fs::create_dir(&home)?;
-    let lock = profile(&home, &Catalog::new("cn:试用模型", None)?, 7863)?;
+    let scratch = TempHome::create("omp-host-test")?;
+    let home = &scratch.0;
+    let lock = profile(home, &Catalog::new("cn:试用模型", None)?, 7863)?;
     let path = home.join("agent/models.yml");
     let original = fs::read(&path)?;
     let data: serde_json::Value = serde_json::from_slice(&original)?;
@@ -12,7 +34,7 @@ fn lock_blocks_second_start_and_does_not_replace_live_config() -> io::Result<()>
     assert_eq!(provider["apiKey"], "M0_LOCAL_KEY");
     assert_eq!(provider["baseUrl"], "http://127.0.0.1:7863/v1");
     assert_eq!(provider["models"][0]["id"], "cn:试用模型");
-    let second = profile(&home, &Catalog::new("other", None)?, 1234).unwrap_err();
+    let second = profile(home, &Catalog::new("other", None)?, 1234).unwrap_err();
     assert_eq!(second.kind(), io::ErrorKind::WouldBlock);
     assert_eq!(fs::read(&path)?, original);
     drop(lock);
@@ -22,9 +44,9 @@ fn lock_blocks_second_start_and_does_not_replace_live_config() -> io::Result<()>
     assert!(initial.contains("predictions: false"));
     assert!(initial.contains("modelFallback: false"));
     fs::write(&config, "setupVersion: 3\n")?;
-    drop(profile(&home, &Catalog::new("other", None)?, 1234)?);
+    drop(profile(home, &Catalog::new("other", None)?, 1234)?);
     assert_eq!(fs::read_to_string(&config)?, "setupVersion: 3\n");
-    fs::remove_dir_all(home)
+    Ok(())
 }
 
 #[test]
@@ -44,20 +66,17 @@ fn unmanaged_or_relative_home_cannot_replace_existing_settings() -> io::Result<(
         let error = profile(Path::new(path), &Catalog::new("demo", None)?, 7863).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
-    let home = env::temp_dir().join(format!("omp-existing-test-{}", std::process::id()));
-    fs::create_dir(&home)?;
+    let scratch = TempHome::create("omp-existing-test")?;
+    let home = &scratch.0;
     fs::create_dir(home.join("agent"))?;
     let path = home.join("agent/models.yml");
     fs::write(&path, "existing")?;
-    assert_eq!(
-        profile(&home, &Catalog::new("demo", None)?, 7863)
-            .unwrap_err()
-            .kind(),
-        io::ErrorKind::InvalidInput
-    );
+    let err = profile(home, &Catalog::new("demo", None)?, 7863).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert!(err.to_string().contains("不能使用已有的其他资料目录"), "{err}");
     assert_eq!(fs::read_to_string(path)?, "existing");
     assert_eq!(home.read_dir()?.count(), 1);
-    fs::remove_dir_all(home)
+    Ok(())
 }
 
 #[test]
