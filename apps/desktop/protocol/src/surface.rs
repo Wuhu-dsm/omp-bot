@@ -12,6 +12,8 @@ pub struct Surface {
     pub suspended: bool,
     /// 当前批的原始 TSP 操作。只投递一次，不作为下次重绑的状态。
     pub effects: Vec<Value>,
+    /// 已从本地挂载树驱逐的 `omp.user` 节点数，保证 `prompt_count()` 精确且只扫描保留窗口。
+    pub evicted_prompts: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -194,6 +196,88 @@ impl Surface {
         }
     }
 
+    pub fn prompt_count(&self) -> usize {
+        self.evicted_prompts
+            + self
+                .nodes
+                .values()
+                .filter(|n| n.data["p"]["role"] == "omp.user")
+                .count()
+    }
+
+    fn count_role_in_subtree(&self, id: &str, role: &str) -> usize {
+        let Some(node) = self.nodes.get(id) else {
+            return 0;
+        };
+        let self_hit = usize::from(node.data["p"]["role"] == role);
+        self_hit
+            + node
+                .children
+                .iter()
+                .map(|child| self.count_role_in_subtree(child, role))
+                .sum::<usize>()
+    }
+
+    /// 驱逐 `main` 下最早已 `settle` 的顶层历史块，仅保留最新 `keep` 个。
+    /// 返回 `(被驱逐节点 ID, 其后首个保留兄弟 ID)`，供上游 `gone` 与在途帧重映射使用。
+    pub fn evict_settled_main(
+        &mut self,
+        keep: usize,
+        high_water: usize,
+    ) -> Vec<(String, Option<String>)> {
+        if self.id == "main" {
+            return Vec::new();
+        }
+        let Some(main) = self.nodes.get("main") else {
+            return Vec::new();
+        };
+        let flags: Vec<(String, bool)> = main
+            .children
+            .iter()
+            .map(|id| {
+                let settled = self
+                    .nodes
+                    .get(id)
+                    .is_some_and(|n| n.data["settled"] == true);
+                (id.clone(), settled)
+            })
+            .collect();
+        let settled_count = flags.iter().filter(|(_, s)| *s).count();
+        if settled_count <= high_water {
+            return Vec::new();
+        }
+        let mut remaining_evict = settled_count.saturating_sub(keep);
+        let mut mark_evict = Vec::with_capacity(flags.len());
+        for (_, settled) in &flags {
+            if *settled && remaining_evict > 0 {
+                remaining_evict -= 1;
+                mark_evict.push(true);
+            } else {
+                mark_evict.push(false);
+            }
+        }
+        let mut next_surviving: Option<String> = None;
+        let mut evicted_rev = Vec::new();
+        for ((id, _), drop_it) in flags.iter().zip(mark_evict.iter()).rev() {
+            if *drop_it {
+                evicted_rev.push((id.clone(), next_surviving.clone()));
+            } else {
+                next_surviving = Some(id.clone());
+            }
+        }
+        evicted_rev.reverse();
+        let drop_set: std::collections::HashSet<&str> =
+            evicted_rev.iter().map(|(id, _)| id.as_str()).collect();
+        if let Some(main) = self.nodes.get_mut("main") {
+            main.children.retain(|id| !drop_set.contains(id.as_str()));
+        }
+        for (id, _) in &evicted_rev {
+            self.evicted_prompts += self.count_role_in_subtree(id, "omp.user");
+            self.remove(id);
+        }
+        evicted_rev
+    }
+
     /// settle 是稳定历史块的保留提示。子树变化后要等 OMP 再次确认。
     fn invalidate(&mut self, id: &str) {
         let mut current = Some(id.to_owned());
@@ -326,6 +410,51 @@ impl Surface {
             }
             _ => return Err(malformed()),
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evict_settled_main_keeps_tail_unsettled_and_prompt_count() -> io::Result<()> {
+        let mut surface = Surface::new("s:1");
+        surface.apply(&json!(["add","main","s:1",null,{"id":"main","k":"col","p":{}}]))?;
+        for i in 1..=6 {
+            let id = format!("m{i}");
+            let role = if i % 2 == 1 { "omp.user" } else { "omp.assistant" };
+            surface.apply(&json!(["add",id,"main",null,{"id":id,"k":"card","p":{"role":role},"c":[
+                {"id":format!("{id}/t"),"k":"md","p":{"text":format!("msg {i}")}}
+            ]}]))?;
+            if i != 3 {
+                surface.apply(&json!(["settle", id]))?;
+            }
+        }
+        // Only 5 settled (m1,m2,m4,m5,m6); high_water=5 does not evict yet.
+        assert!(surface.evict_settled_main(2, 5).is_empty());
+        // high_water=4 evicts first 3 settled (m1,m2,m4) and keeps m5,m6 + unsettled m3.
+        let evicted = surface.evict_settled_main(2, 4);
+        assert_eq!(
+            evicted,
+            vec![
+                ("m1".into(), Some("m3".into())),
+                ("m2".into(), Some("m3".into())),
+                ("m4".into(), Some("m5".into())),
+            ]
+        );
+        assert_eq!(surface.evicted_prompts, 1);
+        assert_eq!(surface.prompt_count(), 3);
+        assert!(!surface.nodes.contains_key("m1"));
+        assert!(!surface.nodes.contains_key("m1/t"));
+        assert!(surface.nodes.contains_key("m3"));
+        assert!(surface.nodes.contains_key("m5"));
+        assert!(surface.nodes.contains_key("m6"));
+        // Synthetic root named "main" is never evicted.
+        let mut synth = Surface::new("main");
+        synth.apply(&json!(["add","main","main",null,{"id":"x","k":"md","p":{}}])).ok();
+        assert!(synth.evict_settled_main(0, 0).is_empty());
         Ok(())
     }
 }

@@ -53,6 +53,8 @@ impl Wire {
         };
         packet(input, &header, event)?;
         let current = self.surfaces.pop().unwrap();
+        self.evicted.remove(&current.id);
+        self.pending_gone.remove(&current.id);
         self.lost.push(current.id);
         self.reset_view();
         Ok(true)
@@ -73,6 +75,8 @@ impl Wire {
         }
         self.chunks.clear();
         self.pending.clear();
+        self.evicted.clear();
+        self.pending_gone.clear();
         self.reset_view();
         for surface in self.surfaces.drain(..) {
             let id = surface.id;

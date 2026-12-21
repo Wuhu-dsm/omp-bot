@@ -289,7 +289,7 @@ fn serve(
             Ok(Event::Closed) => break,
             Ok(Event::End(_)) => return Err(io::ErrorKind::BrokenPipe.into()),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => bridge.poll(ui)?,
+            Err(mpsc::RecvTimeoutError::Timeout) => bridge.poll(&mut input, ui)?,
             Ok(Event::Intent(_)) => {} // 配置完成后不再接受引导输入。
         }
         if bridge.exiting() {

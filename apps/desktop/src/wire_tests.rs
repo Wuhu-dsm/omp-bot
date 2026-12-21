@@ -1686,3 +1686,77 @@ fn wire_enforces_framing_caps_and_multi_window_bindings() -> io::Result<()> {
     assert!(!multi.submit(&mismatch, &grant, &mut vec![])?);
     Ok(())
 }
+
+#[test]
+fn wire_evicts_settled_main_blocks_flushes_bound_gone_and_filters_in_flight_ops() -> io::Result<()>
+{
+    let mut wire = Wire::default();
+    let mut acks = Vec::new();
+    wire.feed(&framed("o", json!({"id":"s:1"})), &mut acks)?;
+    let mut ops = vec![json!(["add","main","s:1",null,{"id":"main","k":"col","p":{}}])];
+    for i in 1..=165 {
+        let id = format!("m{i}");
+        ops.push(json!(["add",id,"main",null,{"id":id,"k":"card","p":{"role":"omp.user"}}]));
+        ops.push(json!(["settle", id]));
+    }
+    wire.feed(&framed("f", json!({"sf":"s:1","s":1,"ops":ops})), &mut acks)?;
+    // 165 settled exceeds EVICT_SETTLED_HIGH (160) -> keep newest 128 (m38..m165), evict m1..m37.
+    let surface = wire.surface().unwrap();
+    assert_eq!(surface.evicted_prompts, 37);
+    assert_eq!(surface.prompt_count(), 165);
+    assert!(!surface.nodes.contains_key("m1"));
+    assert!(surface.nodes.contains_key("m38"));
+    assert!(surface.nodes.contains_key("m165"));
+    assert!(wire.has_pending_gone());
+
+    // Bind only emits surviving nodes (no pre-bind del noise).
+    let grant = json!({"host":"h","root":"r","window":"main","epoch":"e1","approval":""});
+    let bind = wire.view(&grant).unwrap();
+    assert_eq!(bind["op"], "bind");
+    assert_eq!(bind["nodes"].as_array().unwrap().len(), 129); // main + 128 surviving
+
+    // In-flight frame referencing evicted m1 (del/set/add-before) stays consistent without error.
+    let inflight = json!({"sf":"s:1","s":2,"ops":[
+        ["del","m1"],
+        ["set","m2",{"hidden":true}],
+        ["add","m166","main","m37",{"id":"m166","k":"card","p":{"role":"omp.assistant"}}],
+        ["add","m3","main",null,{"id":"m3","k":"card","p":{"role":"omp.assistant"}}],
+    ]});
+    wire.feed(&framed("f", inflight), &mut acks)?;
+    let patch = wire.view(&grant).unwrap();
+    assert_eq!(patch["op"], "patch");
+    // m1 del and m2 set skipped; m166 before remapped to m38; m3 re-added and removed from pending_gone.
+    assert_eq!(patch["ops"].as_array().unwrap().len(), 2);
+    assert_eq!(patch["ops"][0][1], "m166");
+    assert_eq!(patch["ops"][0][3], "m38");
+    assert_eq!(patch["ops"][1][1], "m3");
+
+    // flush_gone sends bound_header("e", &grant) excluding re-added m3.
+    let mut gone_out = Vec::new();
+    wire.flush_gone(&grant, &mut gone_out)?;
+    let sent = String::from_utf8(gone_out).unwrap();
+    assert!(sent.contains("e;host=h;root=r;window=main;epoch=e1;approval=;"));
+    assert!(sent.contains("\"ev\":\"gone\""));
+    assert!(sent.contains("\"m1\"") && sent.contains("\"m37\""));
+    assert!(!sent.contains("\"m3\""));
+    assert!(!wire.has_pending_gone());
+
+    // Post-bind eviction also emits del ops into patch changes for rune-window.
+    let mut more = Vec::new();
+    for i in 167..=205 {
+        let id = format!("m{i}");
+        more.push(json!(["add",id,"main",null,{"id":id,"k":"card","p":{"role":"omp.assistant"}}]));
+        more.push(json!(["settle", id]));
+    }
+    wire.feed(&framed("f", json!({"sf":"s:1","s":3,"ops":more})), &mut acks)?;
+    let patch2 = wire.view(&grant).unwrap();
+    let del_count = patch2["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|op| op[0] == "del")
+        .count();
+    assert!(del_count > 0);
+    assert!(wire.has_pending_gone());
+    Ok(())
+}

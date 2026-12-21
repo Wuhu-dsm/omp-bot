@@ -6,8 +6,8 @@ mod receipts;
 pub(crate) use connection::{Connection, RPC_TIMEOUT};
 use desktop::{agent_entries, deliver_value, local_write, permission};
 use receipts::{
-    ActionFlags, ExplicitReceipt, Receipt, ReceiptTracker, classify_action, history_snapshot,
-    is_session_switch, prompts, stop,
+    ActionFlags, ExplicitReceipt, Receipt, ReceiptTracker, SettleState, classify_action,
+    history_snapshot, is_session_switch, prompts, settle_pending, stop,
 };
 
 use crate::{
@@ -133,7 +133,7 @@ impl<'a> Bridge<'a> {
         self.agents = Some(agent_entries(identity, root)?);
         self.connection = Some(Connection::new(pipe));
         self.connected_at = Some(Instant::now());
-        self.refresh(ui)
+        self.refresh(None, ui)
     }
 
     pub(crate) fn feed(
@@ -143,7 +143,7 @@ impl<'a> Bridge<'a> {
         ui: &mut impl Write,
     ) -> io::Result<()> {
         match self.wire.feed(bytes, input) {
-            Ok(true) if self.connected() && !self.exiting => self.refresh(ui)?,
+            Ok(true) if self.connected() && !self.exiting => self.refresh(Some(input), ui)?,
             Ok(_) => {}
             Err(e)
                 if self.connected()
@@ -166,7 +166,7 @@ impl<'a> Bridge<'a> {
         Ok(())
     }
 
-    pub(crate) fn poll(&mut self, ui: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn poll(&mut self, input: &mut impl Write, ui: &mut impl Write) -> io::Result<()> {
         if self
             .restore_started
             .is_some_and(|started| started.elapsed() > Duration::from_secs(15))
@@ -175,9 +175,10 @@ impl<'a> Bridge<'a> {
         }
         if self.polling
             || self.sent.is_some()
+            || self.wire.has_pending_gone()
             || self.report_due.is_some_and(|due| Instant::now() >= due)
         {
-            self.refresh(ui)?;
+            self.refresh(Some(input), ui)?;
         }
         Ok(())
     }
@@ -204,7 +205,7 @@ impl<'a> Bridge<'a> {
         Ok((grant, rejected, snapshot))
     }
 
-    fn refresh(&mut self, ui: &mut impl Write) -> io::Result<()> {
+    fn refresh(&mut self, mut input: Option<&mut dyn Write>, ui: &mut impl Write) -> io::Result<()> {
         let (grant, rejected, mut snapshot) = self.desktop_snapshot()?;
         self.sent.apply_snapshot(&snapshot);
         let submitted = snapshot["queue"]["submitted"].as_u64().unwrap_or_default();
@@ -267,6 +268,9 @@ impl<'a> Bridge<'a> {
         if self.wire.surface().is_none() {
             return Ok(());
         }
+        if let Some(input) = input.as_deref_mut() {
+            self.wire.flush_gone(&grant, input)?;
+        }
         let request = grant["approval"].as_str().ok_or_else(permission)?;
         if request.is_empty() {
             self.mounted = None;
@@ -275,8 +279,23 @@ impl<'a> Bridge<'a> {
         }
 
         let (sync_draft, edit_ack, mut changed_model) = {
-            let surface = self.wire.surface().unwrap().clone();
-            self.settle_pending(&grant, rejected, submitted, side_open, &surface, ui)?
+            let surface = self.wire.surface().unwrap();
+            settle_pending(
+                SettleState {
+                    sent: &mut self.sent,
+                    files: &mut self.files,
+                    submitted: self.submitted,
+                    side_open: self.side_open,
+                    turn_completed: &mut self.turn_completed,
+                    list_due: &mut self.list_due,
+                },
+                &grant,
+                rejected,
+                submitted,
+                side_open,
+                surface,
+                ui,
+            )?
         };
         changed_model |= switched;
 
