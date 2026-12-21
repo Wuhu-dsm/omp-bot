@@ -26,7 +26,7 @@
 | P03 | W0，空闲 CPU | UI 进程组 CPU 时间增量除以 60 秒，≤ 单个逻辑核的 2%。带宿主全组另报 | 必过 | 通过：0.599%（R10 formal-v2 中位数，见[放行记录](../releases/M1.md)与[性能复验](../m1-perf.md#本次候选包)） |
 | P04 | W2，系统输入至含对应文字的首个系统呈现帧 | 每轮至少 100 次，P95 ≤ 50 ms，P99 ≤ 100 ms。中文组合输入另验 | 必过 | 待测 |
 | P05 | W2，当前显示模式下可见窗口连续滚动与流式更新 | 分别采 60 秒，实际呈现间隔 P95 ≤ 18 ms、P99 ≤ 34 ms。报告超过 50 ms 的次数 | 必过 | 待测 |
-| P06 | W2，万条对话 UI 私有工作集 | 停止流式 60 秒后 ≤ 200 MiB。记录首屏耗时、峰值、可见行和驻留资源数 | 必过 | 通过（前台 PDH 收口：`474758b` 实测 `159.13 MiB`，见下） |
+| P06 | W2，万条对话 UI 私有工作集 | 停止流式 60 秒后 ≤ 200 MiB。记录首屏耗时、峰值、可见行和驻留资源数 | 必过 | 通过（前台 PDH 收口：`474758b` `159.13 MiB`，`78ae954` `r8` `152.87 MiB`，见下） |
 | P07 | W1，全进程组私有工作集 | 1、3、5 根相对同轮纯宿主对照的增量分别 ≤ 120、160、200 MiB。三档绝对值及峰值全部报告 | 必过 | 待测 |
 | P08 | W4，回到起点后的 UI 内存 | 第 20 次比预热基线多出的私有工作集和私有提交量各 ≤ 该项基线的 5% 或 8 MiB，取较宽者。连续四段都增长须定位并复测 | 必过 | 待测 |
 | P09 | W1、W3、W4，峰值与显存 | 分别报私有提交量、独占和共享 GPU 内存、全组峰值、回落及残留进程。首测建立基线 | 记录 | 待测 |
@@ -66,6 +66,16 @@ P07 与 P10 用同一配置、工作量和终点对照。只移除 UI，参考�
 - **真实 30 Hz 流式 20 s（`stream_30hz_20s`，`n=131`）**：中位数 `155.45 MiB`（max `168.10`；`omp-bot` `21.71` + `rune-window` `133.73`，GPU 专用 `99.14 MiB`）。
 - **停流静置 60 s 后 10 s（`settle_after_60s_10s`，`n=63`）**：中位数 **`159.13 MiB`**（`min=159.13 / max=159.13`；`omp-bot` **`21.72 MiB`** 较 `r5` `328.93` 下降 `93.4%`、`rune-window` **`137.41 MiB`** 较 `r5` `309.96` 下降 `55.7%`，GPU 专用 `95.77 MiB`，宿主 `omp.exe` 降至 `476.31 MiB`），较 `r5` `629.98 MiB` 总计下降 **`74.7%`**，低于 `200 MiB` 预算 **`40.87 MiB`**。加载瞬时峰值：`ui_peak=447.99`、`launcher_peak=160.35`、`rune_peak=349.09 MiB`。（初版 `1b6fb0b` 的 `r6` 复测为 `153.79 MiB`，留档于 `r6/local-perf/report.json`。）
 - **可选诊断说明（非门禁）**：经用户裁决（2026-12-22），不再以提权 `PresentMon`/ETW `m2-perf-v2` 作为本阶段或后续阶段的放行门禁；若未来需排查隐性显示队列瓶颈，可按需在管理员终端运行 `D:/Codex/cache/omp-m1/metrology/PresentMon-2.6.1-x64.exe`（支持 `--v1_metrics --qpc_time`）或补充采集器后调用 `scripts/prove_m2_perf.py`（当前 `Medium Mandatory Level` 下退出码 `6`，仓内未建 `m2-perf-v2` 自动采集器）。
+
+## 体验修复与 `r8` 复测（`78ae954`，2026-12-22）
+
+在 `r8`（`78ae954`，`vendor/oh-my-pi` `6d4201c`，`ImageCache` 启用 `with_gpu_only(true)` 释放解码图 CPU 副本）复测同机 `P06`（`D:/Codex/outputs/omp-m2-final-r8/local-perf/report.json`，`FG True`，`http_calls=6, msgs=787, stream=true`，`settle_after_60s_10s n=63`）：
+
+- `idle_5_10s`（`n=31`）：`159.59 MiB`（`omp-bot` `20.36` + `rune-window` `139.24`，GPU `93.77 MiB`）。
+- `scroll_20s`（`n=125`）：`154.70 MiB`（`omp-bot` `20.36` + `rune-window` `134.39`，GPU `98.21 MiB`）。
+- `stream_30hz_20s`（`n=131`）：`152.62 MiB`（`omp-bot` `20.70` + `rune-window` `131.93`，GPU `101.58 MiB`）。
+- `settle_after_60s_10s`（`n=63`）：**`152.87 MiB`**（`min=152.87 / max=152.88`；`omp-bot` `20.70 MiB` + `rune-window` `132.16 MiB`，GPU `98.20 MiB`，宿主 `omp.exe` `452.91 MiB`），较 `r7`（`159.13 MiB`）再降 `6.26 MiB`，低于 `200 MiB` 预算 `47.13 MiB`；加载峰值 `ui_peak=464.10` / `launcher_peak=180.16` / `rune_peak=334.36 MiB`。
+- 另核实富内容 SVG DX12 会话（`D:/Codex/outputs/omp-m2-final-r8/foreground-ux12/ux12-report.json`）：`rune-window.exe` `WorkingSetSize` 为 `220.15 MB`，其中 `PrivateWorkingSetSize` 为 `115.07 MB`（约半数为共享 DLL/映射页；客户端内存面板 `metrics.rs` 当前展示 `WorkingSetSize`，文案为「当前工作集」）。
 
 ## 放行后的回归线
 
