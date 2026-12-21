@@ -63,7 +63,7 @@ fn copy_button(s: &State, i: usize, user: bool) -> El {
         let Some(i) = timeline.index.mounted(&key) else {
             return;
         };
-        let Some(Line::User(_, body) | Line::Answer(body)) = rows.get(i) else {
+        let Some(Line::User(_, body, _) | Line::Answer(body)) = rows.get(i) else {
             return;
         };
         let raw = if let Some(source) = timeline.sources.get(&i) {
@@ -102,7 +102,13 @@ fn copy_button(s: &State, i: usize, user: bool) -> El {
     })
 }
 
-fn question(s: &State, i: usize, key: &str, body: &str) -> El {
+fn question(
+    s: &State,
+    i: usize,
+    key: &str,
+    body: &str,
+    pills: &[std::ops::Range<usize>],
+) -> El {
     let p = palette(s.ui.dark);
     let row_key = s.live.timeline.index.key(i).unwrap_or_default().to_owned();
     let mark = crate::shell::reading_highlight(s, &row_key, body);
@@ -133,7 +139,7 @@ fn question(s: &State, i: usize, key: &str, body: &str) -> El {
         }
         let t = &s.live.timeline;
         let rows = t.rows.borrow();
-        if let Some(Line::User(_, body)) = t.index.mounted(&row_key).and_then(|i| rows.get(i)) {
+        if let Some(Line::User(_, body, _)) = t.index.mounted(&row_key).and_then(|i| rows.get(i)) {
             let _ = s.draft.paste(body);
             tx.focus("editor", false);
         }
@@ -143,14 +149,16 @@ fn question(s: &State, i: usize, key: &str, body: &str) -> El {
         .w_full()
         .items_end()
         .hover_group()
-        .child(conversation::marked_bubble(s, key, body, mark));
+        .child(conversation::marked_bubble(s, key, body, mark, pills));
     if let Some(links) = crate::live::links::message_links(s, i) {
         message = message.child(links);
     }
     message.child(
         row()
             .gap(2.)
-            .h(conversation::MESSAGE_GAP)
+            .h(24.)
+            .mt(4.)
+            .mb(4.)
             .center_y()
             .group_opacity(0., 1.)
             .child(copy_button(s, i, true))
@@ -172,12 +180,16 @@ fn receipt(s: &State, i: usize) -> El {
             .radius(6.)
             .hover_group();
         let icon = if selected {
-            button = button.fill(rune::Color::srgb(if s.ui.dark {
-                0x33353e
-            } else {
-                0xe8dfd0
-            }));
-            glyph(name, 14., p.active)
+            button = button.fill(p.active.alpha(0.14));
+            glyph(
+                if up {
+                    "thumb-up-fill"
+                } else {
+                    "thumb-down-fill"
+                },
+                14.,
+                p.active,
+            )
         } else {
             glyph(name, 14., p.secondary).group_color(p.ink)
         };
@@ -190,9 +202,10 @@ fn receipt(s: &State, i: usize) -> El {
                 "点踩 · 仅在当前窗口标记"
             },
         )
+        .preserve_focus_on_press(true)
         .child(icon)
         .on_press(move |s: &mut State| {
-            if selected {
+            if s.ui.feedback.get(&key) == Some(&up) {
                 s.ui.feedback.remove(&key);
             } else {
                 s.ui.feedback.insert(key.clone(), up);
@@ -307,7 +320,7 @@ fn mounted(s: &State, i: usize) -> El {
                     .color(p.ink),
             )
             .child(text(detail.as_str()).color(p.secondary)),
-        Line::User(key, body) => question(s, i, key, body),
+        Line::User(key, body, pills) => question(s, i, key, body, pills),
         Line::Answer(body) => answer(
             s,
             i,
@@ -376,6 +389,7 @@ pub(crate) fn render(s: &State) -> El {
                                         &format!("bubble-{}", row.key),
                                         &row.body,
                                         crate::shell::reading_highlight(s, &row.key, &row.body),
+                                        &[],
                                     );
                                     col()
                                         .w_full()

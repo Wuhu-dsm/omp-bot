@@ -49,13 +49,26 @@ impl Folds {
     }
 }
 
+pub(super) struct ThoughtSegment {
+    pub(super) id: String,
+    pub(super) text: String,
+    stream: bool,
+    key: rune_kit_core::markdown::StreamSourceKey,
+}
+
 pub(super) struct Thinking {
     id: String,
     collapsed: bool,
     live: bool,
     took: Option<u64>,
     rate: String,
-    segments: Vec<(String, bool)>,
+    segments: Vec<ThoughtSegment>,
+}
+
+impl Thinking {
+    pub(super) fn into_segments(self) -> Vec<ThoughtSegment> {
+        self.segments
+    }
 }
 
 pub(super) struct Diagnostic {
@@ -73,21 +86,40 @@ fn plain(p: &Value) -> String {
         .unwrap_or_else(|| span_text(p))
 }
 
-fn thinking(group: &[&Value]) -> Option<Line> {
+fn thinking(
+    group: &[&Value],
+    track: &mut impl FnMut(
+        &str,
+        &str,
+        &str,
+        bool,
+    ) -> (String, rune_kit_core::markdown::StreamSourceKey),
+) -> Option<Line> {
     let root = group[0];
+    let owner = root["id"].as_str()?;
     let mut segments = Vec::new();
     let mut elapsed = None;
     let mut rate = String::new();
-    for node in &group[1..] {
+    for (idx, node) in group[1..].iter().enumerate() {
         let p = &node["p"];
         match node["k"].as_str() {
             Some("md") => {
-                if let Some(text) = p["source"]
+                if let Some(raw) = p["source"]
                     .as_str()
                     .or_else(|| p["text"].as_str())
                     .filter(|s| !s.is_empty())
                 {
-                    segments.push((text.into(), p["stream"] == true && node["settled"] != true));
+                    let seg_id = node["id"]
+                        .as_str()
+                        .map_or_else(|| format!("{owner}:{idx}"), str::to_owned);
+                    let stream = p["stream"] == true && node["settled"] != true;
+                    let (text, key) = track(&seg_id, owner, raw, stream);
+                    segments.push(ThoughtSegment {
+                        id: seg_id,
+                        text,
+                        stream,
+                        key,
+                    });
                 }
             }
             Some("elapsed") => elapsed = p["stopped"].as_u64().or_else(|| p["age"].as_u64()),
@@ -96,7 +128,7 @@ fn thinking(group: &[&Value]) -> Option<Line> {
         }
     }
     Some(Line::Thinking(Thinking {
-        id: root["id"].as_str()?.into(),
+        id: owner.into(),
         collapsed: root["p"]["collapsed"] != false,
         live: role(root) == "omp.thinking.live",
         took: root["p"]["took"].as_u64().or(elapsed),
@@ -274,10 +306,18 @@ pub(super) fn chip(group: &[&Value]) -> Option<(String, String)> {
     Some((label, "附件".into()))
 }
 
-pub(super) fn project(group: &[&Value]) -> Option<Line> {
+pub(super) fn project(
+    group: &[&Value],
+    track: &mut impl FnMut(
+        &str,
+        &str,
+        &str,
+        bool,
+    ) -> (String, rune_kit_core::markdown::StreamSourceKey),
+) -> Option<Line> {
     let root = group[0];
     match role(root) {
-        "omp.thinking" | "omp.thinking.live" => thinking(group),
+        "omp.thinking" | "omp.thinking.live" => thinking(group, track),
         "omp.assistant.request" => request(group),
         "omp.marker.request" => {
             let text = group
@@ -415,7 +455,7 @@ pub(super) fn render(s: &State, index: usize, message: &Message) -> El {
     }
     card(s, index, &message.title, &message.body, toggle)
 }
-pub(super) fn thought(s: &State, i: usize, part: &Thinking) -> El {
+pub(super) fn thought(s: &State, _i: usize, part: &Thinking) -> El {
     let p = palette(s.ui.dark);
     let open = s.live.timeline.folds.thinking_open(part);
     let title = if part.live {
@@ -475,42 +515,48 @@ pub(super) fn thought(s: &State, i: usize, part: &Thinking) -> El {
     );
     let id = part.id.clone();
     let root = s.ui.current.clone();
-    let mut result = col().key(format!("line-{i}")).w_full().mb(12.).child(
-        action(
-            s,
-            head.radius(6.).self_start(),
-            if open {
-                "收起思考过程"
-            } else {
-                "展开思考过程"
-            },
-        )
-        .disabled(part.segments.is_empty())
-        .opacity(if part.segments.is_empty() { 0.45 } else { 1. })
-        .on_press(move |s: &mut State| {
-            if s.ui.current == root
-                && s.live
-                    .timeline
-                    .rows
-                    .borrow()
-                    .iter()
-                    .any(|r| matches!(r, Line::Thinking(t) if t.id == id))
-            {
-                s.live.timeline.folds.thinking.insert(id.clone(), !open);
-            }
-        }),
-    );
+    let mut result = col()
+        .key(format!("thought-{}", part.id))
+        .w_full()
+        .mb(12.)
+        .child(
+            action(
+                s,
+                head.key(format!("thought-head-{}", part.id))
+                    .radius(6.)
+                    .self_start(),
+                if open {
+                    "收起思考过程"
+                } else {
+                    "展开思考过程"
+                },
+            )
+            .disabled(part.segments.is_empty())
+            .opacity(if part.segments.is_empty() { 0.45 } else { 1. })
+            .on_press(move |s: &mut State| {
+                if s.ui.current == root
+                    && s.live
+                        .timeline
+                        .rows
+                        .borrow()
+                        .iter()
+                        .any(|r| matches!(r, Line::Thinking(t) if t.id == id))
+                {
+                    s.live.timeline.folds.thinking.insert(id.clone(), !open);
+                }
+            }),
+        );
     if open {
         let style = markdown_style(s)
             .text(p.secondary)
             .body_font(crate::skin::font(13.5, 400.).lh(13.5 * 1.58))
             .list(16., 4.);
         let mut prose = col().w_full().gap(4.).pl(16.).pt(4.).pb(8.);
-        for (i, (src, stream)) in part.segments.iter().enumerate() {
+        for seg in &part.segments {
             prose = prose.child(
-                rich::markdown(s, *stream, None)
-                    .render_str(&style, src)
-                    .key(format!("thought-{i}")),
+                rich::markdown(s, seg.stream, Some(seg.key))
+                    .render_str(&style, &seg.text)
+                    .key(format!("thought-seg-{}", seg.id)),
             );
         }
         result = result.child(prose);

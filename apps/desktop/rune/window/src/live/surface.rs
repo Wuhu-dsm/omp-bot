@@ -43,6 +43,7 @@ pub(super) struct Timeline {
     link_rows: BTreeMap<usize, Rc<[super::links::Link]>>,
     panels: panels::Panels,
     sources: HashMap<usize, Source>,
+    thinking_sources: HashMap<String, Source>,
     folds: messages::Folds,
     media: Option<Rc<rich::Media>>,
 }
@@ -183,7 +184,7 @@ pub(super) fn message_link_refs(s: &State, i: usize) -> Option<&Rc<[super::links
 }
 
 enum Line {
-    User(String, String),
+    User(String, String, Vec<std::ops::Range<usize>>),
     Answer(String),
     Item(String, String),
     FileMention(String, String),
@@ -196,6 +197,26 @@ enum Line {
 
 fn role(node: &Value) -> &str {
     node["p"]["role"].as_str().unwrap_or("")
+}
+
+fn user_pills(p: &Value, source: &str) -> Vec<std::ops::Range<usize>> {
+    let Some(marks) = p["marks"].as_array() else {
+        return Vec::new();
+    };
+    let mut pills = Vec::new();
+    for item in marks {
+        let (Some(from), Some(to)) = (item["from"].as_u64(), item["to"].as_u64()) else {
+            continue;
+        };
+        if let (Ok(start), Ok(end)) = (offset(source, from), offset(source, to))
+            && start < end
+            && source.is_char_boundary(start)
+            && source.is_char_boundary(end)
+        {
+            pills.push(start..end);
+        }
+    }
+    pills
 }
 
 fn span_text(p: &Value) -> String {
@@ -504,16 +525,28 @@ fn project_rows<'a>(
         None
     };
     let mut prior = HashMap::new();
+    let mut prior_thinking = HashMap::new();
     if same_root {
         let mut slots = std::mem::take(&mut s.live.timeline.sources);
+        let mut thinking_slots = std::mem::take(&mut s.live.timeline.thinking_sources);
         for (i, row) in std::mem::take(&mut *s.live.timeline.rows.borrow_mut())
             .into_iter()
             .enumerate()
         {
-            if let Line::Answer(body) = row
-                && let Some(src) = slots.remove(&i)
-            {
-                prior.insert(src.id.clone(), (src, body));
+            match row {
+                Line::Answer(body) => {
+                    if let Some(src) = slots.remove(&i) {
+                        prior.insert(src.id.clone(), (src, body));
+                    }
+                }
+                Line::Thinking(part) => {
+                    for seg in part.into_segments() {
+                        if let Some(src) = thinking_slots.remove(&seg.id) {
+                            prior_thinking.insert(seg.id, (src, seg.text));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -662,7 +695,15 @@ fn project_rows<'a>(
                 } else if p["kind"] == "image" {
                     data.chips.push("已附加图片".into());
                 }
-            } else if let Some(row) = messages::project(group) {
+            } else if let Some(row) =
+                messages::project(group, &mut |id, owner, text, stream| {
+                    let (src_meta, body) =
+                        Source::update(prior_thinking.remove(id), id, owner, text, stream);
+                    let key = src_meta.key(body.len());
+                    data.thinking_sources.insert(id.to_owned(), src_meta);
+                    (body, key)
+                })
+            {
                 rows.push(row);
                 ids.push(n["id"].as_str().unwrap_or_default().to_owned());
                 for &child in group {
@@ -783,7 +824,7 @@ fn project_rows<'a>(
                         data.mounted_messages += 1;
                         last_user = Some(&node["id"]);
                     }
-                    rows.push(Line::User(id.into(), source.into()));
+                    rows.push(Line::User(id.into(), source.into(), user_pills(p, source)));
                 }
                 Some((_, node)) => {
                     let stream =
@@ -1053,7 +1094,7 @@ fn sync_surface_meta(
     s.live.binding = binding.clone();
     s.live.surface = message["sf"].clone();
     if s.ui.last_title.is_empty()
-        && let Some(Line::User(_, text)) = data
+        && let Some(Line::User(_, text, _)) = data
             .rows
             .borrow()
             .iter()
@@ -1212,7 +1253,7 @@ impl Timeline {
         let mut texts = Vec::new();
         for line in self.rows.borrow().iter() {
             match line {
-                Line::User(_, text) => users.push(text.clone()),
+                Line::User(_, text, _) => users.push(text.clone()),
                 Line::Answer(text) => texts.push(text.clone()),
                 _ => {}
             }
