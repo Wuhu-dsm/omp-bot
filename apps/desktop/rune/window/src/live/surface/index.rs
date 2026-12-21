@@ -148,7 +148,7 @@ impl Author {
 
 pub(super) fn message(line: &Line) -> Option<(Author, &str)> {
     match line {
-        Line::User(_, body) => Some((Author::User, body)),
+        Line::User(_, body, _) => Some((Author::User, body)),
         Line::Answer(body) => Some((Author::Assistant, body)),
         _ => None,
     }
@@ -561,9 +561,9 @@ mod tests {
     fn cross_screen_copy_keeps_whole_hidden_raw_messages_and_partial_endpoints() {
         let t = Timeline::default();
         t.rows.borrow_mut().extend([
-            Line::User("p".into(), "前🙂选".into()),
+            Line::User("p".into(), "前🙂选".into(), Vec::new()),
             Line::Answer("**源格式**\n\n没有排版裁切".into()),
-            Line::User("q".into(), "后🙂未选".into()),
+            Line::User("q".into(), "后🙂未选".into(), Vec::new()),
         ]);
         let range = VirtualDocumentCopyRange {
             revision: 0,

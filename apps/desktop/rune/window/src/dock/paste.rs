@@ -38,7 +38,7 @@ const IMAGE_REF: rune::Icon = rune::Icon {
     view: 24.,
     body: r#"<path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M3 16l5-5 4 4 3-3 6 5M15 8h.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
-const SECRET_REF: rune::Icon = rune::Icon {
+pub(crate) const SECRET_REF: rune::Icon = rune::Icon {
     name: "paste-secret-ref",
     view: 24.,
     body: r#"<path d="M6 10h12q2 0 2 2v8q0 2-2 2H6q-2 0-2-2v-8q0-2 2-2zM7 10V7a5 5 0 0 1 10 0v3M12 15v2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>"#,

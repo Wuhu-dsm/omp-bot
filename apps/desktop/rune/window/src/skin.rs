@@ -305,6 +305,25 @@ pub(crate) fn send_face(
 
 /// 只嵌入本窗口实际绘制的轮廓。用 Rune 的 SVG 图标缓存，避免字体回退造成错位。
 pub fn glyph(name: &str, size: f32, color: Color) -> El {
+    match name {
+        "thumb-up-fill" => {
+            static ICON: Icon = Icon {
+                name: "thumb-up-fill",
+                view: 24.,
+                body: r#"<path fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M7 10 11 2q4-1 3 7h5q3 0 2.5 3l-1.4 7q-.4 2-2.6 2H7zM7 10H3v11h4z"/>"#,
+            };
+            return icon(&ICON, size).color(color);
+        }
+        "thumb-down-fill" => {
+            static ICON: Icon = Icon {
+                name: "thumb-down-fill",
+                view: 24.,
+                body: r#"<path fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M7 14l4 8q4 1 3-7h5q3 0 2.5-3l-1.4-7q-.4-2-2.6-2H7zM7 14H3V3h4z"/>"#,
+            };
+            return icon(&ICON, size).color(color);
+        }
+        _ => {}
+    }
     macro_rules! paths {
         ($($id:literal => $d:literal),+ $(,)?) => {
             match name {

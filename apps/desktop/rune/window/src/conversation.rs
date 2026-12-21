@@ -12,7 +12,7 @@ use rune::{
 use rune_conversation::follows;
 #[cfg(feature = "snapshot")]
 use rune_kit_core::Markdown;
-use rune_kit_core::{MarkdownStyle, markdown::Syntax};
+use rune_kit_core::{Kit, MarkdownStyle, ScrollBar, ScrollBarStyle, markdown::Syntax};
 
 const MESSAGE_SIZE: f32 = 14.;
 pub(crate) const LINE: f32 = MESSAGE_SIZE * 1.46;
@@ -109,7 +109,7 @@ pub(crate) fn markdown_style(s: &State) -> MarkdownStyle {
 /// 只根据真实排版判定是否折叠，未裁切的原文仍由 Rune 负责排版和选中。
 #[cfg(feature = "snapshot")]
 pub(crate) fn bubble(s: &State, key: &str, message: &str) -> El {
-    marked_bubble(s, key, message, None)
+    marked_bubble(s, key, message, None, &[])
 }
 
 pub(crate) fn marked_bubble(
@@ -117,6 +117,7 @@ pub(crate) fn marked_bubble(
     key: &str,
     message: &str,
     mark: Option<std::ops::Range<usize>>,
+    pills: &[std::ops::Range<usize>],
 ) -> El {
     let p = crate::skin::palette(s.ui.dark);
     let narrow = s.ui.width <= 600.;
@@ -125,17 +126,38 @@ pub(crate) fn marked_bubble(
     let id = std::rc::Rc::<str>::from(key);
     let measured = id.clone();
     let marked = mark.is_some();
-    let text =
-        rune::text(message.to_owned())
-            .key("raw-body")
-            .text_highlights(mark.map(|range| {
-                rune::TextHighlight::new(range, p.cyan.alpha(0.25)).key("reading-hit")
-            }))
-            .color(p.ink)
-            .font(message_font())
-            .wrap_anywhere()
-            .selectable(true)
-            .on_layout_tx(move |s: &mut State, rect, tx| {
+    let mut text = rune::text(message.to_owned())
+        .key("raw-body")
+        .text_highlights(mark.map(|range| {
+            rune::TextHighlight::new(range, p.cyan.alpha(0.25)).key("reading-hit")
+        }))
+        .color(p.ink)
+        .font(message_font())
+        .wrap_anywhere()
+        .selectable(true);
+    if !pills.is_empty() {
+        let mut pill_items = Vec::with_capacity(pills.len());
+        for range in pills {
+            let style = rune::PillStyle::new()
+                .fg(p.active)
+                .bg(p.active.alpha(0.11))
+                .radius(6.)
+                .pad_x(4.)
+                .margin_x(2.);
+            #[cfg(feature = "native")]
+            let style = if message
+                .get(range.clone())
+                .is_some_and(|s| s.starts_with("密钥") || s.starts_with("临时密钥"))
+            {
+                style.icon(&crate::dock::paste::SECRET_REF)
+            } else {
+                style
+            };
+            pill_items.push((range.clone(), style));
+        }
+        text = text.pills(pill_items);
+    }
+    let text = text.on_layout_tx(move |s: &mut State, rect, tx| {
                 let overflow = rect[3] > LIMIT + 1.;
                 if overflow == s.controls.expanded.contains_key(&measured) {
                     tx.live_only();
@@ -527,6 +549,7 @@ pub fn messages(s: &State, reduced_transparency: bool) -> El {
         }
         crate::live::links::observe_stream(s, pos, tx);
     });
+    let stream = stream.scroll_bar_styled(ScrollBarStyle::scroll_view(&Kit::neutral(s.ui.dark)));
     // 与输入区同帧调整边界，避免独立布局弹簧让箭头偏离实际裁切边。
     let viewport = col()
         .key("stream-pane")

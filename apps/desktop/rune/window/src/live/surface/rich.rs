@@ -7,7 +7,7 @@ use crate::{
     skin::{Frost, Glass, glass, glyph, palette},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rune::{El, Image, ImageCache, Tx, Waker, col, el, row, text};
+use rune::{El, Image, ImageCache, ImageLimits, Tx, Waker, col, el, row, text};
 use rune_kit_core::{
     AnsiLog, AnsiLogView, BarChart, InputEdit, InputTransform, Kit, LineChart, Markdown,
     MarkdownRenderers, Progress, markdown::StreamSourceKey,
@@ -27,7 +27,10 @@ thread_local! {
 impl Media {
     pub(super) fn new(wake: Waker) -> Self {
         Self {
-            images: Rc::new(ImageCache::new(wake)),
+            images: Rc::new(
+                ImageCache::new(wake)
+                    .with_default_limits(ImageLimits::new().with_gpu_only(true)),
+            ),
             renderers: Default::default(),
         }
     }
@@ -89,6 +92,9 @@ pub(super) fn markdown(s: &State, stream: bool, key: Option<StreamSourceKey>) ->
         .link_targets(crate::live::links::allowed)
         .on_link_tx(|s: &mut State, url, tx| crate::live::links::open(s, tx, url, url))
         .on_link_key("transcript-links");
+    if stream && !s.ui.reduced {
+        view = view.reveal_graphemes(0.14);
+    }
     if let Some(key) = key {
         view = view.stream_key(key);
     }
@@ -392,6 +398,12 @@ fn markup_edits(source: &str) -> Vec<InputEdit> {
                         at = start + end;
                         continue 'lines;
                     }
+                    if (starts_tag(tail, "script") || starts_tag(tail, "style"))
+                        && tag_end(tail).is_some()
+                    {
+                        // Unclosed raw-text element: skip body so inner backticks/tags don't trigger edits.
+                        break 'lines;
+                    }
                 }
                 i += 1;
             }
@@ -401,30 +413,32 @@ fn markup_edits(source: &str) -> Vec<InputEdit> {
     edits
 }
 
+fn tag_block_end(tail: &str, close: &[u8]) -> Option<usize> {
+    let head = tag_end(tail)?;
+    if tail[..head].trim_end_matches('>').trim_end().ends_with('/') {
+        return Some(head);
+    }
+    tail.as_bytes()[head..]
+        .windows(close.len())
+        .position(|value| value.eq_ignore_ascii_case(close))
+        .map(|pos| head + pos + close.len())
+}
+
 fn markup_block(tail: &str) -> Option<(&'static str, usize)> {
     if starts_tag(tail, "img") {
         return tag_end(tail).map(|n| ("omp-embed", n));
     }
     if starts_tag(tail, "iframe") {
-        let head = tag_end(tail)?;
-        let end = if tail[..head].trim_end_matches('>').trim_end().ends_with('/') {
-            head
-        } else {
-            head + 9
-                + tail.as_bytes()[head..]
-                    .windows(9)
-                    .position(|value| value.eq_ignore_ascii_case(b"</iframe>"))?
-        };
-        return Some(("omp-embed", end));
+        return tag_block_end(tail, b"</iframe>").map(|end| ("omp-embed", end));
     }
     if starts_tag(tail, "svg") {
-        let head = tag_end(tail)?;
-        let end = if tail[..head].ends_with("/>") {
-            head
-        } else {
-            head + 6 + tail[head..].find("</svg>")?
-        };
-        return Some(("omp-svg", end));
+        return tag_block_end(tail, b"</svg>").map(|end| ("omp-svg", end));
+    }
+    if starts_tag(tail, "script") {
+        return tag_block_end(tail, b"</script>").map(|end| ("js", end));
+    }
+    if starts_tag(tail, "style") {
+        return tag_block_end(tail, b"</style>").map(|end| ("css", end));
     }
     None
 }
@@ -868,6 +882,23 @@ mod tests {
         assert_eq!(edits.len(), 2);
         assert_eq!(&inline[edits[0].range.clone()], "<img alt='图'>");
         assert_eq!(&inline[edits[1].range.end..], " 末尾");
+        let with_script = "<svg viewBox='0 0 8 8'><path d='M0 0h8'/></svg>\n<script>const x = `<img src='a'><svg/>`; <!-- c --></script>\n<style>.a{color:red;}</style>";
+        let edits = markup_edits(with_script);
+        assert_eq!(edits.len(), 3);
+        assert!(edits[0].replacement.starts_with("\n\n```omp-svg\n"));
+        assert!(edits[1].replacement.starts_with("\n\n```js\n"));
+        assert!(edits[1].replacement.contains("<img src='a'>"));
+        assert!(edits[2].replacement.starts_with("\n\n```css\n"));
+        let upper_svg = "<svg viewBox='0 0 8 8'><path d='M0 0h8'/></SVG>";
+        let edits = markup_edits(upper_svg);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(&upper_svg[edits[0].range.clone()], upper_svg);
+        let self_close_svg = "<svg viewBox='0 0 8 8' / > 尾";
+        let edits = markup_edits(self_close_svg);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(&self_close_svg[edits[0].range.clone()], "<svg viewBox='0 0 8 8' / >");
+        let unclosed_script = "<SCRIPT>const s = '<svg/><img src=\"x\">';";
+        assert!(markup_edits(unclosed_script).is_empty());
     }
 
     #[test]
