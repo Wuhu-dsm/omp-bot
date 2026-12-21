@@ -1,6 +1,6 @@
 # 后期展望 · 多网关与移动端
 
-**调研稿，未立项。** 复核基线为 2.0 的 `c7c56ed` 和 OMP Fork `6cdb7ad`。本文不改变[桌面架构决议](../README.md)、M0–M9 排期或[验收状态](../native-selection/acceptance.md)。图中网关、移动客户端与跨机流程均为候选设计。
+**移动客户端已选定 [Flutter](mobile-flutter.md)，多网关方案仍在调研。** 图中的网关部署、手机接入和跨机流程均为候选设计，尚未立项。本次选型不改变[桌面架构决议](../README.md)、M0–M9 排期或[验收状态](../native-selection/acceptance.md)。下文网关调研沿用 2.0 的 `c7c56ed` 和 OMP Fork `6cdb7ad` 作为复核基线。
 
 建议先验证一种部署方式。**每台机器独立运行 OMP，桌面和手机按需选择网关。**电脑负责本地编程，常开机负责数字员工。切换网关只改变正在查看和操作的机器。要在电脑关机后沿原会话继续对话，还要解决历史可用性和写入权移交。
 
@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TB
     D["桌面客户端 · Rust + Rune"]
-    M["手机客户端 · iOS / Android"]
+    M["手机客户端 · Flutter · iOS / Android"]
     B["Bot 消息入口"]
     subgraph PC[" "]
         GA["开发电脑 · 网关 A"]
