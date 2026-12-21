@@ -35,6 +35,18 @@ impl Index {
                 self.next += 1;
             }
         } else {
+            // If head rows were evicted from the mounted window while Archive had finished,
+            // mark Archive stale (keeping existing rows visible until refetched) so scrolling
+            // up or searching bridges the newly evicted gap without dropping messages.
+            if same
+                && !self.ids.is_empty()
+                && ids.first() != self.ids.first()
+                && self.archive.finished
+            {
+                self.archive.finished = false;
+                self.archive.next = None;
+                self.archive.staging.clear();
+            }
             let old: HashMap<_, _> = self
                 .ids
                 .iter()
@@ -564,5 +576,16 @@ mod tests {
             clipboard(&t)(&range).as_deref(),
             Some("🙂选\n**源格式**\n\n没有排版裁切\n后🙂")
         );
+    }
+
+    #[test]
+    fn evicting_head_row_invalidates_finished_archive_without_dropping_rows() {
+        let mut index = Index::default();
+        index.reconcile(vec!["m1".into(), "m2".into(), "m3".into()], true);
+        index.archive.finished = true;
+        index.archive.rows = Rc::new(vec![user("m0")]);
+        index.reconcile(vec!["m2".into(), "m3".into()], true);
+        assert!(!index.archive.finished);
+        assert_eq!(index.archive.rows.len(), 1);
     }
 }

@@ -1,5 +1,5 @@
 //! 按 `req` ID 跟踪在途回执并解析 `binding.receipts` 显式回执状态。
-use super::{Bridge, RPC_TIMEOUT};
+use super::RPC_TIMEOUT;
 use crate::{
     deliver,
     wire::{self, ComposerReceipt, SurfaceExt},
@@ -151,11 +151,7 @@ pub(crate) fn stop(surface: &Surface) -> Option<&Node> {
 }
 
 pub(crate) fn prompts(surface: &Surface) -> usize {
-    surface
-        .nodes
-        .values()
-        .filter(|n| n.data["p"]["role"] == "omp.user")
-        .count()
+    surface.prompt_count()
 }
 
 pub(crate) fn format_rejection_notice(panel_timeout: bool, explicit_reason: Option<&str>) -> &'static str {
@@ -239,141 +235,144 @@ pub(super) fn classify_action<'a>(flags: ActionFlags<'a>) -> &'a str {
     }
 }
 
-impl Bridge<'_> {
-    pub(super) fn settle_pending(
-        &mut self,
-        grant: &Value,
-        rejected: u64,
-        submitted: u64,
-        side_open: u64,
-        surface: &Surface,
-        ui: &mut impl Write,
-    ) -> io::Result<(bool, Option<Value>, bool)> {
-        let mut sync_draft = false;
-        let mut edit_ack = None;
-        let mut changed_model = false;
-        let Some(r) = self.sent.current() else {
-            return Ok((sync_draft, edit_ack, changed_model));
-        };
-        let explicit_rejected = matches!(r.explicit, Some(ExplicitReceipt::Rejected(_)));
-        let explicit_accepted = matches!(r.explicit, Some(ExplicitReceipt::Accepted));
-        let (composer_resolved, draft_changed) = r
-            .composer
-            .as_ref()
-            .map_or((false, false), |receipt| receipt.resolved(surface));
-        let resolved = match r.action.as_str() {
-            "composer" => composer_resolved,
-            "panel" => r.panel.as_ref().is_some_and(|a| surface.panel_resolved(a)),
-            "edit" => r.edit.as_ref().is_some_and(|expected| {
-                expected["id"]
+pub(super) struct SettleState<'a> {
+    pub(super) sent: &'a mut ReceiptTracker,
+    pub(super) files: &'a mut crate::attachments::Files,
+    pub(super) submitted: u64,
+    pub(super) side_open: u64,
+    pub(super) turn_completed: &'a mut bool,
+    pub(super) list_due: &'a mut bool,
+}
+
+pub(super) fn settle_pending(
+    state: SettleState<'_>,
+    grant: &Value,
+    rejected: u64,
+    submitted: u64,
+    side_open: u64,
+    surface: &Surface,
+    ui: &mut impl Write,
+) -> io::Result<(bool, Option<Value>, bool)> {
+    let mut sync_draft = false;
+    let mut edit_ack = None;
+    let mut changed_model = false;
+    let Some(r) = state.sent.current() else {
+        return Ok((sync_draft, edit_ack, changed_model));
+    };
+    let explicit_rejected = matches!(r.explicit, Some(ExplicitReceipt::Rejected(_)));
+    let explicit_accepted = matches!(r.explicit, Some(ExplicitReceipt::Accepted));
+    let (composer_resolved, draft_changed) = r
+        .composer
+        .as_ref()
+        .map_or((false, false), |receipt| receipt.resolved(surface));
+    let resolved = match r.action.as_str() {
+        "composer" => composer_resolved,
+        "panel" => r.panel.as_ref().is_some_and(|a| surface.panel_resolved(a)),
+        "edit" => r.edit.as_ref().is_some_and(|expected| {
+            expected["id"]
+                .as_str()
+                .and_then(|id| surface.nodes.get(id))
+                .is_some_and(|n| {
+                    n.data["p"]["text"] == expected["text"]
+                        && n.data["p"]["cursor"] == expected["cursor"]
+                })
+        }),
+        "send" => prompts(surface) > r.prompts || stop(surface).is_some(),
+        "enqueue" => {
+            r.binding == *grant
+                && (submitted > state.submitted
+                    || side_open > state.side_open
+                    || prompts(surface) > r.prompts)
+        }
+        "btw" => r.binding == *grant && side_open > state.side_open,
+        "interrupt" => stop(surface).is_none() || explicit_accepted,
+        "approve" | "deny" => r.binding["approval"] != grant["approval"] || explicit_accepted,
+        "/hotkeys" => surface.has_hotkeys_sheet(),
+        "hotkeys.close" => !surface.has_hotkeys_sheet(),
+        "raw.history.open" => surface.has_history_picker(),
+        "history.close" | "history.activate" | "history.insert" => !surface.has_history_picker(),
+        "history.select" => history_snapshot(surface).is_some_and(|snap| {
+            r.expected
+                .as_ref()
+                .is_some_and(|item| snap["selected"] == *item)
+        }),
+        "history.clear" => history_snapshot(surface).is_some_and(|snap| snap["query"] == ""),
+        "raw.history.key" => history_snapshot(surface).as_ref() != r.expected.as_ref(),
+        "status.model" => surface.nodes.values().any(|n| wire::model_picker(&n.data)),
+        "activate" | "close" => !surface.nodes.values().any(|n| wire::model_picker(&n.data)),
+        "model.select" => r.expected.as_ref().is_some_and(|expected| {
+            r.binding == *grant
+                && expected["id"]
                     .as_str()
                     .and_then(|id| surface.nodes.get(id))
                     .is_some_and(|n| {
-                        n.data["p"]["text"] == expected["text"]
-                            && n.data["p"]["cursor"] == expected["cursor"]
+                        wire::model_picker(&n.data)
+                            && surface.visible(n)
+                            && n.data["p"]["selected"] == expected["item"]
                     })
-            }),
-            "send" => prompts(surface) > r.prompts || stop(surface).is_some(),
-            "enqueue" => {
-                r.binding == *grant
-                    && (submitted > self.submitted
-                        || side_open > self.side_open
-                        || prompts(surface) > r.prompts)
-            }
-            "btw" => r.binding == *grant && side_open > self.side_open,
-            "interrupt" => stop(surface).is_none() || explicit_accepted,
-            "approve" | "deny" => r.binding["approval"] != grant["approval"] || explicit_accepted,
-            "/hotkeys" => surface.has_hotkeys_sheet(),
-            "hotkeys.close" => !surface.has_hotkeys_sheet(),
-            "raw.history.open" => surface.has_history_picker(),
-            "history.close" | "history.activate" | "history.insert" => {
-                !surface.has_history_picker()
-            }
-            "history.select" => history_snapshot(surface).is_some_and(|snap| {
-                r.expected
-                    .as_ref()
-                    .is_some_and(|item| snap["selected"] == *item)
-            }),
-            "history.clear" => {
-                history_snapshot(surface).is_some_and(|snap| snap["query"] == "")
-            }
-            "raw.history.key" => history_snapshot(surface).as_ref() != r.expected.as_ref(),
-            "status.model" => surface.nodes.values().any(|n| wire::model_picker(&n.data)),
-            "activate" | "close" => !surface.nodes.values().any(|n| wire::model_picker(&n.data)),
-            "model.select" => r.expected.as_ref().is_some_and(|expected| {
-                r.binding == *grant
-                    && expected["id"]
-                        .as_str()
-                        .and_then(|id| surface.nodes.get(id))
-                        .is_some_and(|n| {
-                            wire::model_picker(&n.data)
-                                && surface.visible(n)
-                                && n.data["p"]["selected"] == expected["item"]
-                        })
-            }),
-            _ => explicit_accepted,
-        };
-        let overlay_wait = matches!(
-            r.action.as_str(),
-            "/hotkeys"
-                | "enqueue"
-                | "btw"
-                | "hotkeys.close"
-                | "raw.history.open"
-                | "history.close"
-                | "history.activate"
-                | "history.insert"
-                | "history.select"
-                | "history.clear"
-                | "raw.history.key"
-                | "model.select"
-                | "activate"
-                | "close"
-        );
-        let panel_timeout = (r.panel.is_some() || r.composer.is_some() || overlay_wait)
-            && !resolved
-            && r.sent.elapsed() >= RPC_TIMEOUT;
-        let refused = explicit_rejected
-            || rejected > r.rejected
-            || panel_timeout
-            || (r.edit.is_some() && !resolved && r.sent.elapsed() >= RPC_TIMEOUT);
-        if refused || resolved || r.binding != *grant {
-            let r = self.sent.take_current().unwrap();
-            self.files.release();
-            sync_draft = (draft_changed
-                || matches!(r.action.as_str(), "history.activate" | "history.insert"))
-                && resolved
-                && !refused;
-            changed_model |= r.action == "activate" && resolved && !refused;
-            let keep = refused
-                || !resolved
-                || (!matches!(r.action.as_str(), "send" | "enqueue" | "btw")
-                    && !is_session_switch(&r.action)
-                    && r.action != "/hotkeys");
-            let accepted = resolved && !refused;
-            if let Some(expected) = &r.edit {
-                edit_ack = Some(json!({
-                    "op":"ack","binding":r.binding,"edit":true,
-                    "accepted":accepted,"keep":true,"text":expected["text"]
-                }));
-            } else {
-                deliver(ui, &HostToUi::ack(r.binding, accepted, keep))?;
-            }
-            if refused {
-                let explicit_reason = match &r.explicit {
-                    Some(ExplicitReceipt::Rejected(reason)) => reason.as_deref(),
-                    _ => None,
-                };
-                let text = format_rejection_notice(panel_timeout, explicit_reason);
-                deliver(ui, &HostToUi::notice(text, false))?;
-            }
-            if r.action == "send" && resolved && !refused {
-                self.turn_completed = true;
-                if r.prompts == 0 {
-                    self.list_due = true;
-                }
+        }),
+        _ => explicit_accepted,
+    };
+    let overlay_wait = matches!(
+        r.action.as_str(),
+        "/hotkeys"
+            | "enqueue"
+            | "btw"
+            | "hotkeys.close"
+            | "raw.history.open"
+            | "history.close"
+            | "history.activate"
+            | "history.insert"
+            | "history.select"
+            | "history.clear"
+            | "raw.history.key"
+            | "model.select"
+            | "activate"
+            | "close"
+    );
+    let panel_timeout = (r.panel.is_some() || r.composer.is_some() || overlay_wait)
+        && !resolved
+        && r.sent.elapsed() >= RPC_TIMEOUT;
+    let refused = explicit_rejected
+        || rejected > r.rejected
+        || panel_timeout
+        || (r.edit.is_some() && !resolved && r.sent.elapsed() >= RPC_TIMEOUT);
+    if refused || resolved || r.binding != *grant {
+        let r = state.sent.take_current().unwrap();
+        state.files.release();
+        sync_draft = (draft_changed
+            || matches!(r.action.as_str(), "history.activate" | "history.insert"))
+            && resolved
+            && !refused;
+        changed_model |= r.action == "activate" && resolved && !refused;
+        let keep = refused
+            || !resolved
+            || (!matches!(r.action.as_str(), "send" | "enqueue" | "btw")
+                && !is_session_switch(&r.action)
+                && r.action != "/hotkeys");
+        let accepted = resolved && !refused;
+        if let Some(expected) = &r.edit {
+            edit_ack = Some(json!({
+                "op":"ack","binding":r.binding,"edit":true,
+                "accepted":accepted,"keep":true,"text":expected["text"]
+            }));
+        } else {
+            deliver(ui, &HostToUi::ack(r.binding, accepted, keep))?;
+        }
+        if refused {
+            let explicit_reason = match &r.explicit {
+                Some(ExplicitReceipt::Rejected(reason)) => reason.as_deref(),
+                _ => None,
+            };
+            let text = format_rejection_notice(panel_timeout, explicit_reason);
+            deliver(ui, &HostToUi::notice(text, false))?;
+        }
+        if r.action == "send" && resolved && !refused {
+            *state.turn_completed = true;
+            if r.prompts == 0 {
+                *state.list_due = true;
             }
         }
-        Ok((sync_draft, edit_ack, changed_model))
     }
+    Ok((sync_draft, edit_ack, changed_model))
 }

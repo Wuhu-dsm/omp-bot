@@ -415,7 +415,7 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
     ui.clear();
     input.clear();
     bridge.sent.current_mut().unwrap().sent -= RPC_TIMEOUT;
-    bridge.poll(&mut ui)?;
+    bridge.poll(&mut input, &mut ui)?;
     let result = read(&ui)?;
     assert_eq!(result[0]["op"], "ack");
     assert_eq!(result[0]["accepted"], false);
@@ -762,7 +762,7 @@ fn explicit_receipts_settle_only_matching_req_id() -> io::Result<()> {
     let send_ev = json!({"window":"second-1","binding":grant,"event":{"ev":"send","id":"ed","sf":"s","text":"hello"}});
     bridge.send(&send_ev, &mut input, &mut ui)?;
     assert!(String::from_utf8_lossy(&input).contains(";window=second-1;epoch=valid;approval=;req=r-1;"));
-    bridge.poll(&mut ui)?;
+    bridge.poll(&mut input, &mut ui)?;
     let updates = serde_json::Deserializer::from_slice(&ui)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;

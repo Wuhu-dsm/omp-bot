@@ -160,7 +160,7 @@ impl Bridge<'_> {
         if op == "messages" || op == "paste" {
             return Ok(());
         }
-        self.refresh(ui)
+        self.refresh(None, ui)
     }
 
     pub(super) fn desktop_files(
