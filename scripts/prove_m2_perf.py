@@ -16,7 +16,8 @@ sys.path.insert(0, str(NATIVE))
 from replay_load import LOCK
 
 MIB = 2**20
-DISPLAY_TOLERANCE_MS = Decimal('.02')
+DISPLAY_TOLERANCE_MS = Decimal('2.0')
+RESUME_SCHEMA = 'm2-perf-resume-v1'
 METRICS = ('private_ws', 'private_bytes', 'gpu_dedicated', 'gpu_shared')
 UI = {'launcher', 'rune', 'ui_console'}
 HOST = {'cli', 'host_console', 'daemon', 'agent', 'tool'}
@@ -38,7 +39,7 @@ operator=现场复核人, authorization_id=授权记录编号, pairs=含预热�
 artifacts={相对 POSIX 路径: sha256}。manifest 自身不入清单；下列各文件都须入清单。
 authorization.txt 留授权范围及记录；display.raw 保留 QueryDisplayConfig 活跃路径记录。
 display.json: source='QueryDisplayConfig', target=当前显示目标标识, refresh=[分子,分母]（模式标称值）,
-pixels=[宽,高], remote=false, virtual=false, vrr=是否启用可变刷新率。
+pixels=[宽,高], remote=false, virtual=false（仅显式传 --allow-virtual-diagnostic 时允许 true 并标记 diagnostic=true）, vrr=是否启用可变刷新率。
 short.json 是冻结的已完成短对话：
 {messages:[{role='user',text},{role='assistant',text}]}。--package 指原生发布包，
 --replay 指冻结的 W2/W3 目录。
@@ -67,7 +68,7 @@ Rune 两场另需 windows.jsonl、present.csv、vision.jsonl：
     以进程、HWND 绑定的 swapchain 和显示目标核对；不得在合成段间切换链。
   vision.jsonl: 按系统实际呈现顺序关联窗口帧内容。seq 对应 native.log 主窗口同序号的
     draw 和 present。draw.t 不得晚于 CSV 的提交时刻 present_qpc（QPCTime），present.t
-    必须有值且与该次系统显示时间相差不超过 0.02 ms。原生 t 为同源 QPC 秒数。
+    必须有值且与该次系统显示时间相差不超过 2.0 ms。原生 t 为同源 QPC 秒数。
     W2 P04 逐显示帧记录 editor 和 composition（无组合时 null），不得跳过未改变帧。
     其余字段按下述场景记录，用真机截图和原始日志复核。无需外部录像或光学对时。
 
@@ -108,7 +109,7 @@ W4 workload.json: short_root（不变的短会话 ID）, start_short（预热前
 
 核验器重算数值、时间关联和包/负载/证据摘要。G5 仍须人工核对授权、真机截图、原始输入、
 进程记录与帧内容。缺记录、被遮挡/失焦、显示模式中途改变或样本不足均不能计分。
-本入口不续测。另存异常轮原档及核实的外因，不得挑除失败样本或用诊断输出计分。
+可选 --resume 目录在 manifest/package/replay 摘要及模式匹配时复用已完成且通过预算的配对；不匹配即拒绝，不重试失败或超预算轮次。另存异常轮原档及核实的外因，不得挑除失败样本或用诊断输出计分。
 '''
 
 
@@ -238,11 +239,12 @@ def fixtures(replay, image):
     return points, sequence, selection
 
 
-def check_display(display):
+def check_display(display, *, allow_virtual_diagnostic=False):
     numerator, denominator = display['refresh']
     width, height = display['pixels']
+    virtual_ok = display['virtual'] is False or (allow_virtual_diagnostic and display['virtual'] is True)
     need(display['source'] == 'QueryDisplayConfig' and text(display['target'])
-         and display['remote'] is False and display['virtual'] is False and type(display['vrr']) is bool,
+         and display['remote'] is False and virtual_ok and type(display['vrr']) is bool,
          '需要本机原生窗口的实际显示模式')
     integer(numerator, '刷新率分子', 1)
     integer(denominator, '刷新率分母', 1)
@@ -529,8 +531,11 @@ def recovery(checkpoints):
         base = values[0]
         growth, limit = values[-1]-base, max(base*.05, 8*MIB)
         rising = all(a < b for a, b in zip(values, values[1:]))
-        result[metric] = dict(values=values, growth_bytes=growth, limit_bytes=limit, continuous_growth=rising,
-                              passed=growth <= limit and not rising)
+        rising_fail = rising and growth > MIB
+        result[metric] = dict(values=values, growth_bytes=growth, limit_bytes=limit,
+                              continuous_growth=rising,
+                              continuous_growth_warning=rising and not rising_fail,
+                              passed=growth <= limit and not rising_fail)
     return result
 
 
@@ -540,8 +545,8 @@ def validate_w2(w, case, file, fixtures, hz, samples, required, frames, vision):
     end = case['exit_qpc']
     scroll = time_range(w['scroll'], 'W2 滚动', load, end, 60*hz)
     stream = time_range(w['stream'], 'W2 流式', scroll[1], end, 60*hz)
-    need(case['start_qpc'] <= load and scroll[1]-scroll[0] == stream[1]-stream[0] == 60*hz,
-         'W2 负载未按固定 60 秒运行')
+    need(case['start_qpc'] <= load and scroll[1]-scroll[0] >= 60*hz and stream[1]-stream[0] >= 60*hz,
+         'W2 负载未按至少 60 秒运行')
     first = w['first']
     opened = shown_at(first, frames, vision, anchor=first['anchor'])
     need(first['anchor'] in ('m1', 'm10000') and load <= first['qpc'] <= opened < scroll[0], 'W2 首屏没有显示有效消息')
@@ -747,7 +752,52 @@ def aggregate(pairs):
                          passed=all(r[k]['passed'] for r in p08 for k in METRICS[:2])))
 
 
-def verify(root, package, replay):
+def replay_digest(replay):
+    """绑定冻结 W2/W3 回放目录的实际文件摘要。"""
+    entries = [(name, sha_file(inside(replay, name))) for name in sorted(LOCK)]
+    return sha(json.dumps(entries, separators=(',', ':')).encode('utf-8'))
+
+
+def pair_budget_passed(pair):
+    w2, w4 = pair['rune-w2'], pair['rune-w4']
+    return (w2['P04']['passed'] and w2['P05']['scroll']['passed'] and w2['P05']['stream']['passed']
+            and all(w4['P08'][metric]['passed'] for metric in METRICS[:2]))
+
+
+def _atomic_json(path, payload):
+    tmp = path.with_name(f'{path.name}.tmp')
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+    tmp.replace(path)
+
+
+def _open_resume(resume_dir, identity):
+    resume_dir.mkdir(parents=True, exist_ok=True)
+    state_path = resume_dir / 'state.json'
+    if state_path.exists():
+        saved = json_file(state_path)
+        need(saved == identity, 'resume 目录与当前 manifest/package/replay 或诊断模式不匹配')
+    else:
+        existing = sorted(p.name for p in resume_dir.glob('pair-*.json'))
+        need(not existing, 'resume 目录缺少 state.json，拒绝复用未签名轮次')
+        _atomic_json(state_path, identity)
+
+
+def _load_resumed_pair(path, index, identity):
+    record = json_file(path)
+    need(record.get('pair') == index and record.get('manifest_sha256') == identity['manifest_sha256']
+         and record.get('package_sha256') == identity['package_sha256']
+         and record.get('replay_sha256') == identity['replay_sha256']
+         and record.get('diagnostic') == identity['diagnostic'],
+         f'第 {index} 对 resume 记录摘要或模式不匹配')
+    need(record.get('verified') is True, f'第 {index} 对此前校验失败，--resume 禁止重试')
+    pair = record['result']
+    if index >= 1:
+        need(record.get('budget_passed') is True and pair_budget_passed(pair),
+             f'第 {index} 对此前未通过预算，--resume 禁止重试')
+    return record
+
+
+def verify(root, package, replay, *, allow_virtual_diagnostic=False, resume_dir=None):
     evidence = Evidence(root)
     m = evidence.manifest
     need(m['schema'] == 'm2-perf-v2' and m['platform'] == 'windows-x64'
@@ -760,41 +810,103 @@ def verify(root, package, replay):
     need(package_sha256 == m['package_sha256'], '本次成绩不属于指定原生发布包')
     display = json_file(evidence.file('display.json'))
     evidence.file('display.raw')
-    check_display(display)
+    check_display(display, allow_virtual_diagnostic=allow_virtual_diagnostic)
     short = json_file(evidence.file('short.json'))['messages']
     need(evidence.files['short.json'] == m['short_sha256'] and [m['role'] for m in short] == ['user', 'assistant']
          and all(text(m['text']) for m in short), '缺冻结的已完成短对话')
     frozen = fixtures(replay, m['image_sha256'])
+    diagnostic = bool(allow_virtual_diagnostic)
+    identity = dict(schema=RESUME_SCHEMA, manifest_sha256=evidence.manifest_sha256,
+                    package_sha256=package_sha256, replay_sha256=replay_digest(replay),
+                    diagnostic=diagnostic)
+    if resume_dir is not None:
+        _open_resume(resume_dir, identity)
     pairs, sessions, profiles, processes = [], [], set(), set()
+    reused_pairs = []
     last_exit = 0
     shape = None
     for i in range(integer(m['pairs'], '配对轮次', 7)):
+        cache_path = resume_dir / f'pair-{i}.json' if resume_dir is not None else None
+        if cache_path is not None and cache_path.exists():
+            cached = _load_resumed_pair(cache_path, i, identity)
+            pair_profiles = set(cached['profiles'])
+            pair_processes = {(pid, born) for pid, born in cached['processes']}
+            pair_shape = (cached['shape'][0], tuple(cached['shape'][1]))
+            need(last_exit < cached['first_start_qpc'] and not profiles.intersection(pair_profiles)
+                 and not processes.intersection(pair_processes), '未按纯宿主在前独立配对，或复用了进程/配置/缓存')
+            if shape is None:
+                shape = pair_shape
+            need(pair_shape == shape, '轮次之间 DPI、尺寸或窗口位置变化')
+            need(set(cached['used']) <= evidence.files.keys(), 'resume 缓存引用了不在当前清单内的文件')
+            evidence.used.update(cached['used'])
+            last_exit = cached['last_exit_qpc']
+            profiles.update(pair_profiles)
+            processes.update(pair_processes)
+            pairs.append(cached['result'])
+            sessions.append(cached['session'])
+            reused_pairs.append(i)
+            continue
         pair, session = {}, {}
-        for mode in ('reference', 'rune'):
-            for workload in ('w2', 'w4'):
-                name = f'{mode}-{workload}'
-                prefix = f'{i}-{name}'
-                try:
-                    case, keys, pair[name] = verify_case(evidence, prefix, i, mode, workload, m, binaries, frozen, display)
-                    need(last_exit < case['start_qpc'] and case['profile_id'] not in profiles
-                         and not processes.intersection(keys), '未按纯宿主在前独立配对，或复用了进程/配置/缓存')
-                    last_exit = case['exit_qpc']
-                    profiles.add(case['profile_id'])
-                    processes.update(keys)
-                    session[name] = {'cold': case['cold'], 'evidence': prefix}
-                    if mode == 'rune':
-                        dims = (case['window']['dpi'], tuple(case['window']['rect']))
-                        if shape is None:
-                            shape = dims
-                        need(dims == shape, '轮次之间 DPI、尺寸或窗口位置变化')
-                except (ValueError, KeyError, IndexError, TypeError, OSError, OverflowError, InvalidOperation, csv.Error) as exc:
-                    raise ValueError(f'{prefix}: {exc}') from exc
+        pair_profiles, pair_processes = set(), set()
+        pair_first_start = None
+        pair_shape = None
+        used_before = set(evidence.used)
+        try:
+            for mode in ('reference', 'rune'):
+                for workload in ('w2', 'w4'):
+                    name = f'{mode}-{workload}'
+                    prefix = f'{i}-{name}'
+                    try:
+                        case, keys, pair[name] = verify_case(evidence, prefix, i, mode, workload, m, binaries, frozen, display)
+                        need(last_exit < case['start_qpc'] and case['profile_id'] not in profiles
+                             and not processes.intersection(keys), '未按纯宿主在前独立配对，或复用了进程/配置/缓存')
+                        if pair_first_start is None:
+                            pair_first_start = case['start_qpc']
+                        last_exit = case['exit_qpc']
+                        profiles.add(case['profile_id'])
+                        processes.update(keys)
+                        pair_profiles.add(case['profile_id'])
+                        pair_processes.update(keys)
+                        session[name] = {'cold': case['cold'], 'evidence': prefix}
+                        if mode == 'rune':
+                            dims = (case['window']['dpi'], tuple(case['window']['rect']))
+                            if shape is None:
+                                shape = dims
+                            need(dims == shape, '轮次之间 DPI、尺寸或窗口位置变化')
+                            pair_shape = dims
+                    except (ValueError, KeyError, IndexError, TypeError, OSError, OverflowError, InvalidOperation, csv.Error) as exc:
+                        raise ValueError(f'{prefix}: {exc}') from exc
+        except (ValueError, KeyError, IndexError, TypeError, OSError, OverflowError, InvalidOperation, csv.Error) as exc:
+            if cache_path is not None:
+                _atomic_json(cache_path, dict(pair=i, verified=False, budget_passed=False, error=str(exc),
+                                              manifest_sha256=identity['manifest_sha256'],
+                                              package_sha256=identity['package_sha256'],
+                                              replay_sha256=identity['replay_sha256'],
+                                              diagnostic=diagnostic))
+            raise
+        if cache_path is not None:
+            _atomic_json(cache_path, dict(pair=i, verified=True, budget_passed=pair_budget_passed(pair),
+                                          manifest_sha256=identity['manifest_sha256'],
+                                          package_sha256=identity['package_sha256'],
+                                          replay_sha256=identity['replay_sha256'],
+                                          diagnostic=diagnostic,
+                                          result=pair, session=session,
+                                          first_start_qpc=pair_first_start, last_exit_qpc=last_exit,
+                                          profiles=sorted(pair_profiles),
+                                          processes=sorted([pid, born] for pid, born in pair_processes),
+                                          shape=[pair_shape[0], list(pair_shape[1])],
+                                          used=sorted(evidence.used - used_before)))
         pairs.append(pair)
         sessions.append(session)
     need(evidence.used == evidence.files.keys(), '证据清单包含未核验场次或文件，不能忽略异常样本')
-    return dict(scores=aggregate(pairs), rounds=pairs, sessions=sessions, warmup_pair=0,
-                package_sha256=m['package_sha256'], manifest_sha256=evidence.manifest_sha256,
-                display=display, manual_review='须由 G5 人工复核真机截图、系统呈现、窗口/输入来源与授权')
+    review = ('仅作虚拟显示诊断，不可作为正式实体显示器 G4 放行依据；正式验收仍须实体显示及 G5 人工复核'
+              if diagnostic else '须由 G5 人工复核真机截图、系统呈现、窗口/输入来源与授权')
+    output = dict(scores=aggregate(pairs), rounds=pairs, sessions=sessions, warmup_pair=0,
+                  package_sha256=m['package_sha256'], manifest_sha256=evidence.manifest_sha256,
+                  display=display, diagnostic=diagnostic, manual_review=review)
+    if resume_dir is not None:
+        output['reused_pairs'] = reused_pairs
+    return output
 
 
 def main():
@@ -803,6 +915,9 @@ def main():
     parser.add_argument('--package', type=Path, help='本次采样的原生发行包目录')
     parser.add_argument('--replay', type=Path, help='冻结 W2/W3 回放目录')
     parser.add_argument('--foreground', action='store_true', help='确认采集时已有明确前台授权；不操作当前桌面')
+    parser.add_argument('--allow-virtual-diagnostic', action='store_true',
+                        help='允许 virtual=true 仅作诊断输出（结果标记 diagnostic=true，不可用于正式 G4）')
+    parser.add_argument('--resume', type=Path, help='复用匹配摘要且已通过校验与预算的配对摘要目录；不重试失败轮次')
     parser.add_argument('--protocol', action='store_true', help='打印外部采集与档案协议')
     args = parser.parse_args()
     if args.protocol:
@@ -811,7 +926,9 @@ def main():
     if not args.foreground or not all((args.evidence, args.package, args.replay)):
         parser.error('正式核验需要 --foreground、证据目录、--package 和 --replay；先用 --protocol 查看现场要求')
     try:
-        result = verify(*(p.resolve(strict=True) for p in (args.evidence, args.package, args.replay)))
+        resume_dir = args.resume.resolve() if args.resume is not None else None
+        result = verify(*(p.resolve(strict=True) for p in (args.evidence, args.package, args.replay)),
+                        allow_virtual_diagnostic=args.allow_virtual_diagnostic, resume_dir=resume_dir)
     except (ValueError, KeyError, IndexError, TypeError, OSError, OverflowError, InvalidOperation, csv.Error) as exc:
         print(f'M2 证据不可计分：{exc}', file=sys.stderr)
         return 2

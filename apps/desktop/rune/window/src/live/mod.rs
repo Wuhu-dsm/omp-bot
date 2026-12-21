@@ -15,6 +15,7 @@ mod reveal;
 pub(crate) mod side;
 pub(crate) mod surface;
 pub(crate) mod viewport;
+mod webview;
 use crate::{Intent, State, view};
 use rune::{App, AppHandle, AppSpec, TextEdit, Tx, WindowSpec};
 use serde_json::{Value, json};
@@ -168,6 +169,7 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
         | (s.live.client && s.scenery.tick(tx))
         | crate::dock::completion_tick(s, tx)
         | links::sync(s)
+        | links::sync_webview(s, tx.window_visible())
         | copied;
     if s.live.awaiting || s.live.edit_waiting || s.read_only {
         return changed;
@@ -301,7 +303,10 @@ fn app(name: &'static str, title: &'static str) -> App<State> {
     })
     .args([])
     .keep_running()
-    .on_close(|s, _| emit(json!({"kind":"closed","window":s.live.key})));
+    .on_close(|s, _| {
+        links::close_webview(s);
+        emit(json!({"kind":"closed","window":s.live.key}));
+    });
     if client {
         #[cfg(windows)]
         let app = {

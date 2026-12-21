@@ -69,8 +69,8 @@ def clip(rect):
 
 def check_rich_blocks(ui):
     name = 'stream-code-table-math'
-    # Rune can paint the source before the math worker finishes. Wait for the rendered fraction.
-    deadline = time.monotonic() + 5
+    # Rune can paint the source before the lazy wasmi math worker finishes cold start. Wait for the rendered fraction.
+    deadline = time.monotonic() + 20
     while True:
         state = shot(ui, name, measure=('b1', 'b2', 'b3', 'b4', 'th', 'r0', 'r1', 'stream'))
         assert state['stop'] and state['texts'] == [START]

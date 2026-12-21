@@ -1,4 +1,4 @@
-use super::{State, surface};
+use super::{State, surface, webview};
 use crate::{
     dock,
     shell::{action, label},
@@ -261,6 +261,7 @@ struct Tab {
     link: Link,
     source: Option<Rc<str>>,
     raw: bool,
+    webview: bool,
     offsets: [[f32; 2]; 2],
 }
 
@@ -269,6 +270,7 @@ struct Reader {
     active: usize,
     next: usize,
     popup: Option<Popup>,
+    webview_error: Option<String>,
     width: Option<f32>,
     expanded: bool,
 }
@@ -280,6 +282,7 @@ impl Reader {
             active: 0,
             next: 0,
             popup: None,
+            webview_error: None,
             width: None,
             expanded: false,
         }
@@ -287,6 +290,7 @@ impl Reader {
 
     fn select(&mut self, link: Link, source: Option<Rc<str>>) {
         self.popup = None;
+        self.webview_error = None;
         if let Some(index) = self
             .tabs
             .iter()
@@ -297,6 +301,7 @@ impl Reader {
                 let tab = &mut self.tabs[index];
                 tab.link = link;
                 tab.source = source;
+                tab.webview = false;
                 tab.offsets = [[0.; 2]; 2];
             }
         } else {
@@ -306,6 +311,7 @@ impl Reader {
                 link,
                 source,
                 raw: false,
+                webview: false,
                 offsets: [[0.; 2]; 2],
             });
             self.next += 1;
@@ -341,6 +347,7 @@ pub(crate) struct View {
     visible: BTreeSet<(Which, usize)>,
     stream: ScrollPos,
     archive: Option<Archive>,
+    webview: Option<webview::Host>,
 }
 
 impl View {
@@ -471,11 +478,32 @@ fn origin(s: &State, tx: &Tx) -> Origin {
     }
 }
 
+fn hide_webview(s: &mut State) {
+    if let Some(host) = s.live.links.webview.as_mut() {
+        host.set_visible(false);
+    }
+}
+
+pub(super) fn close_webview(s: &mut State) {
+    if let Some(mut host) = s.live.links.webview.take() {
+        host.close(true);
+    }
+}
+
+fn drop_webview(s: &mut State) {
+    if let Some(mut host) = s.live.links.webview.take() {
+        host.close(false);
+    }
+}
+
 // 提示栏占用正文的高度。离开提示时，正文、输入框和命中区要在同一帧归位。
 fn take_panel(s: &mut State, tx: &mut Tx) -> Option<(Origin, Panel)> {
     let open = s.live.links.open.take();
     if matches!(open, Some((_, Panel::Hints(_)))) {
         tx.instant();
+    }
+    if matches!(open, Some((_, Panel::Reader(_)))) {
+        drop_webview(s);
     }
     open
 }
@@ -503,7 +531,11 @@ fn close(s: &mut State, tx: &mut Tx) {
 
 fn save_reader(s: &mut State, owner: Owner, mut reader: Reader) {
     reader.popup = None;
+    reader.webview_error = None;
     reader.expanded = false;
+    for tab in &mut reader.tabs {
+        tab.webview = false;
+    }
     if !reader.tabs.is_empty() {
         s.live.links.saved = Some((owner, reader));
     }
@@ -542,8 +574,99 @@ pub(super) fn sync(s: &mut State) -> bool {
         .is_some_and(|(origin, _)| !origin.owner.current(s) || !available(s));
     if stale {
         s.live.links.open = None;
+        drop_webview(s);
     }
     stale
+}
+
+pub(super) fn sync_webview(s: &mut State, window_visible: bool) -> bool {
+    if s.live.links.webview.is_none() {
+        return false;
+    }
+    let Some(hwnd) = window_hwnd(s) else {
+        drop_webview(s);
+        return true;
+    };
+    #[cfg(windows)]
+    let native_visible = s
+        .live
+        .window
+        .as_ref()
+        .and_then(|(_, w)| w.native_window())
+        .is_some_and(|w| w.is_visible() == Some(true) && w.is_minimized() != Some(true));
+    #[cfg(not(windows))]
+    let native_visible = false;
+    let should_close = {
+        let Some((origin, Panel::Reader(reader))) = s.live.links.open.as_ref() else {
+            return {
+                drop_webview(s);
+                true
+            };
+        };
+        !origin.owner.current(s)
+            || !available(s)
+            || reader.tabs.iter().all(|t| !t.webview)
+            || s.live
+                .links
+                .webview
+                .as_ref()
+                .is_some_and(|host| host.owner_hwnd() != hwnd)
+    };
+    if should_close {
+        drop_webview(s);
+        return true;
+    }
+    let (show, rect, target_url) = {
+        let stage = s.ui.stage();
+        let narrow = stage <= NARROW;
+        let Some((_, Panel::Reader(reader))) = s.live.links.open.as_ref() else {
+            return false;
+        };
+        let tab = reader.current();
+        let w = width(reader, stage);
+        let logical =
+            webview::drawer_body_rect(s.ui.width, s.ui.height, w, !narrow && !reader.expanded);
+        let rect = webview::logical_to_physical(logical, webview::Host::window_dpi(hwnd));
+        let show = window_visible
+            && native_visible
+            && tab.webview
+            && !tab.raw
+            && reader.popup.is_none()
+            && !s.ui.modal()
+            && !dock::files_modal(s);
+        let target_url = tab.webview.then(|| tab.link.address.as_str().to_owned());
+        (show, rect, target_url)
+    };
+    let Some(host) = s.live.links.webview.as_mut() else {
+        return false;
+    };
+    let changed = host.poll();
+    if let Some(url) = target_url {
+        host.navigate(&url);
+    }
+    host.set_bounds(rect);
+    let ready_to_show = show
+        && !matches!(
+            host.status(),
+            webview::Status::Blocked(_) | webview::Status::Failed(_)
+        );
+    host.set_visible(ready_to_show);
+    changed
+}
+
+#[cfg(windows)]
+fn window_hwnd(s: &State) -> Option<usize> {
+    s.live
+        .window
+        .as_ref()
+        .and_then(|(_, window)| window.native_window())
+        .map(|owner| u64::from(owner.id()) as usize)
+        .filter(|&hwnd| hwnd != 0)
+}
+
+#[cfg(not(windows))]
+fn window_hwnd(_: &State) -> Option<usize> {
+    None
 }
 
 pub(crate) fn observe_stream(s: &mut State, pos: ScrollPos, tx: &mut Tx) {
@@ -1109,6 +1232,7 @@ fn history(s: &State, hints: Option<&Hints>, height: f32) -> El {
 fn escape(s: &mut State, tx: &mut Tx) {
     if let Some((_, Panel::Reader(reader))) = s.live.links.open.as_mut() {
         if let Some(popup) = reader.popup.take() {
+            reader.webview_error = None;
             tx.focus(
                 match popup {
                     Popup::History => "m25-link-add",
@@ -1220,7 +1344,12 @@ fn switch(s: &mut State, tx: &mut Tx, id: usize) {
     if let Some(index) = reader.tabs.iter().position(|tab| tab.id == id) {
         reader.active = index;
         reader.popup = None;
+        reader.webview_error = None;
+        let show_web = reader.current().webview;
         focus_tab(reader, tx, &format!("m25-tab-{id}"));
+        if !show_web {
+            hide_webview(s);
+        }
     }
 }
 
@@ -1233,7 +1362,12 @@ fn adjacent(s: &mut State, tx: &mut Tx, delta: isize) {
     {
         reader.active = index;
         reader.popup = None;
+        reader.webview_error = None;
+        let show_web = reader.current().webview;
         focus_tab(reader, tx, &format!("m25-tab-{}", reader.current().id));
+        if !show_web {
+            hide_webview(s);
+        }
     }
 }
 
@@ -1252,17 +1386,27 @@ fn close_tab(s: &mut State, tx: &mut Tx, id: usize) {
     }
     reader.active = reader.active.min(reader.tabs.len() - 1);
     reader.popup = None;
+    reader.webview_error = None;
+    let has_web = reader.tabs.iter().any(|tab| tab.webview);
+    let current_web = reader.current().webview;
     focus_tab(reader, tx, &format!("m25-tab-{}", reader.current().id));
+    if !has_web {
+        drop_webview(s);
+    } else if !current_web {
+        hide_webview(s);
+    }
 }
 
 fn mode(s: &mut State, tx: &mut Tx, raw: bool) {
     let Some(reader) = reader(s) else { return };
     let tab = &mut reader.tabs[reader.active];
-    if tab.source.is_none() {
+    if raw && tab.source.is_none() {
         return;
     }
+    tab.webview = false;
     tab.raw = raw;
     reader.popup = None;
+    reader.webview_error = None;
     focus_tab(
         reader,
         tx,
@@ -1272,6 +1416,7 @@ fn mode(s: &mut State, tx: &mut Tx, raw: bool) {
             "m25-link-preview"
         },
     );
+    hide_webview(s);
 }
 
 fn popup(s: &mut State, tx: &mut Tx, next: Popup, target: &str) {
@@ -1281,7 +1426,11 @@ fn popup(s: &mut State, tx: &mut Tx, next: Popup, target: &str) {
         return;
     }
     reader.popup = Some(next);
+    if next != Popup::Failed {
+        reader.webview_error = None;
+    }
     tx.focus(target, true);
+    hide_webview(s);
 }
 
 fn directory(source: &str) -> impl Iterator<Item = (usize, u8, String)> {
@@ -1567,17 +1716,22 @@ fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
                 .radius(7.)
                 .border(1., p.line)
                 .child(
-                    button(s, "m25-link-preview", "预览", !tab.raw)
+                    button(s, "m25-link-preview", "预览", !tab.raw && !tab.webview)
                         .h(22.)
                         .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, false)),
                 )
                 .child(
-                    button(s, "m25-link-raw", "原文", tab.raw)
+                    button(s, "m25-link-raw", "原文", tab.raw && !tab.webview)
                         .h(22.)
                         .disabled(tab.source.is_none())
                         .opacity(if tab.source.is_some() { 1. } else { 0.48 })
                         .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, true)),
-                ),
+                )
+                .children(tab.webview.then(|| {
+                    button(s, "m25-link-webview-badge", "网页", true)
+                        .h(22.)
+                        .disabled(true)
+                })),
         )
         .child(
             icon(s, "m25-link-toc", "overview", "目录", has_headings).on_press(
@@ -1589,7 +1743,7 @@ fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
                 s,
                 "m25-link-external",
                 "external-link",
-                "在系统浏览器打开",
+                "打开外部链接（抽屉或系统浏览器）",
                 cfg!(windows),
             )
             .on_press(|s: &mut State, tx: &mut Tx| {
@@ -1668,6 +1822,54 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
         .pt(if tab.raw { 18. } else { 24. })
         .pb(if tab.raw { 32. } else { 34. })
         .gap(10.);
+    if tab.webview {
+        let (title, detail) = match s.live.links.webview.as_ref().map(webview::Host::status) {
+            Some(webview::Status::Loading(url)) => (
+                "正在隔离视图中加载网页…".to_owned(),
+                url,
+            ),
+            Some(webview::Status::Ready(url)) => (
+                "隔离网页视图已就绪".to_owned(),
+                url,
+            ),
+            Some(webview::Status::Blocked(url)) => (
+                "已拦截不安全的跳转地址".to_owned(),
+                url,
+            ),
+            Some(webview::Status::Failed(reason)) => (
+                "内嵌网页未能加载".to_owned(),
+                reason,
+            ),
+            _ => (
+                "内嵌网页视图已暂停".to_owned(),
+                tab.link.address.as_str().to_owned(),
+            ),
+        };
+        return body
+            .child(label(title, h1, 700., p.ink).wrap_anywhere())
+            .child(
+                label(detail, 13., 450., p.secondary)
+                    .wrap_anywhere()
+                    .selectable(true),
+            )
+            .child(
+                label("该视图使用独立临时目录，不暴露宿主 IPC、凭据或本地文件。", 12., 400., p.muted)
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .gap(6.)
+                    .pt(6.)
+                    .child(
+                        button(s, "m25-link-exit-webview", "返回预览", false)
+                            .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, false)),
+                    )
+                    .child(
+                        button(s, "m25-link-webview-browser", "在系统浏览器打开", true)
+                            .on_press(open_current_in_browser),
+                    ),
+            );
+    }
     let Some(source) = tab.source.as_deref() else {
         return body
             .child(label(tab.link.title.as_str(), h1, 700., p.ink).wrap_anywhere())
@@ -1676,7 +1878,7 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
                     .wrap_anywhere()
                     .selectable(true),
             )
-            .child(label("尚未访问网页。可在系统浏览器打开。", 14., 400., p.muted).wrap());
+            .child(label("尚未访问网页。可在抽屉隔离视图或系统浏览器打开。", 14., 400., p.muted).wrap());
     };
     body = body.child(label("链接所在的会话消息 · 离线", 12., 500., p.muted));
     if tab.raw {
@@ -1746,8 +1948,17 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
     let head = match popup {
         Popup::History => "打开历史链接",
         Popup::Contents => "目录",
-        Popup::External => "在系统浏览器打开？",
-        Popup::Failed => "未能打开系统浏览器",
+        Popup::External => "打开外部链接？",
+        Popup::Failed => {
+            if matches!(
+                s.live.links.open.as_ref(),
+                Some((_, Panel::Reader(Reader { webview_error: Some(_), .. })))
+            ) {
+                "未能打开内嵌网页"
+            } else {
+                "未能打开系统浏览器"
+            }
+        }
     };
     let close_key = if matches!(popup, Popup::External | Popup::Failed) {
         "m25-link-cancel-external"
@@ -1840,7 +2051,7 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
                     .py(6.),
             )
             .child(
-                label("系统浏览器将访问此地址。", 12., 400., p.muted)
+                label("将访问此地址。可在右侧抽屉的隔离视图打开，或交给系统浏览器。", 12., 400., p.muted)
                     .wrap()
                     .px(7.),
             )
@@ -1851,13 +2062,35 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
                     .gap(6.)
                     .mt(8.)
                     .child(button(s, "m25-link-deny", "取消", false).on_press(escape))
-                    .child(button(s, "m25-link-confirm", "打开浏览器", true).on_press(confirm)),
+                    .child(button(s, "m25-link-confirm", "打开浏览器", false).on_press(confirm))
+                    .child(
+                        button(s, "m25-link-confirm-webview", "在抽屉打开", true)
+                            .on_press(confirm_webview),
+                    ),
             ),
-        Popup::Failed => pane.child(
-            label("请检查是否已设置默认浏览器。", 13., 400., p.muted)
-                .px(7.)
-                .wrap(),
-        ),
+        Popup::Failed => {
+            let webview_err = match s.live.links.open.as_ref() {
+                Some((_, Panel::Reader(r))) => r.webview_error.as_deref(),
+                _ => None,
+            };
+            let detail = webview_err.unwrap_or("请检查是否已设置默认浏览器。");
+            let mut card = pane.child(label(detail, 13., 400., p.muted).px(7.).wrap());
+            if webview_err.is_some() {
+                card = card.child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(6.)
+                        .mt(8.)
+                        .child(button(s, "m25-link-deny", "关闭", false).on_press(escape))
+                        .child(
+                            button(s, "m25-link-fallback-browser", "打开浏览器", true)
+                                .on_press(open_current_in_browser),
+                        ),
+                );
+            }
+            card
+        }
     }
 }
 
@@ -1870,6 +2103,22 @@ fn accept_external(s: &mut State) -> Option<&Address> {
     Some(&reader.current().link.address)
 }
 
+fn open_current_in_browser(s: &mut State, tx: &mut Tx) {
+    let Some(address) = reader(s).map(|r| r.current().link.address.clone()) else {
+        return;
+    };
+    if let Some(reader) = reader(s) {
+        reader.popup = None;
+        reader.webview_error = None;
+    }
+    if launch(&address) {
+        tx.focus("m25-link-external", true);
+    } else if let Some(reader) = reader(s) {
+        reader.popup = Some(Popup::Failed);
+        tx.focus("m25-link-cancel-external", true);
+    }
+}
+
 fn confirm(s: &mut State, tx: &mut Tx) {
     let Some(address) = accept_external(s) else {
         return;
@@ -1879,6 +2128,75 @@ fn confirm(s: &mut State, tx: &mut Tx) {
     } else if let Some(reader) = reader(s) {
         reader.popup = Some(Popup::Failed);
         tx.focus("m25-link-cancel-external", true);
+    }
+}
+
+fn confirm_webview(s: &mut State, tx: &mut Tx) {
+    let Some(address) = accept_external(s).cloned() else {
+        return;
+    };
+    if !webview::allow_navigation(address.as_str()) {
+        if let Some(reader) = reader(s) {
+            reader.webview_error = Some("已拦截不安全的地址，不能在抽屉中打开。".to_owned());
+            reader.popup = Some(Popup::Failed);
+            tx.focus("m25-link-cancel-external", true);
+        }
+        return;
+    }
+    let Some(hwnd) = window_hwnd(s) else {
+        if let Some(reader) = reader(s) {
+            reader.webview_error = Some("当前窗口不支持内嵌网页视图，请在系统浏览器打开。".to_owned());
+            reader.popup = Some(Popup::Failed);
+            tx.focus("m25-link-cancel-external", true);
+        }
+        return;
+    };
+    let rect = {
+        let stage = s.ui.stage();
+        let narrow = stage <= NARROW;
+        let Some((_, Panel::Reader(reader))) = s.live.links.open.as_ref() else {
+            return;
+        };
+        let w = width(reader, stage);
+        let logical =
+            webview::drawer_body_rect(s.ui.width, s.ui.height, w, !narrow && !reader.expanded);
+        webview::logical_to_physical(logical, webview::Host::window_dpi(hwnd))
+    };
+    let result = if let Some(host) = s.live.links.webview.as_mut() {
+        if host.owner_hwnd() == hwnd {
+            host.set_bounds(rect);
+            host.navigate(address.as_str());
+            host.set_visible(true);
+            Ok(())
+        } else {
+            drop_webview(s);
+            webview::Host::open(hwnd, address.as_str(), rect).map(|host| {
+                s.live.links.webview = Some(host);
+            })
+        }
+    } else {
+        webview::Host::open(hwnd, address.as_str(), rect).map(|host| {
+            s.live.links.webview = Some(host);
+        })
+    };
+    match result {
+        Ok(()) => {
+            if let Some(reader) = reader(s) {
+                let tab = &mut reader.tabs[reader.active];
+                tab.webview = true;
+                tab.raw = false;
+                reader.webview_error = None;
+                tx.focus(DOCUMENT, true);
+            }
+        }
+        Err(reason) => {
+            if let Some(reader) = reader(s) {
+                reader.tabs[reader.active].webview = false;
+                reader.webview_error = Some(reason);
+                reader.popup = Some(Popup::Failed);
+                tx.focus("m25-link-cancel-external", true);
+            }
+        }
     }
 }
 

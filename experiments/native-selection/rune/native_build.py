@@ -19,6 +19,7 @@ FLAGS = ['--locked', '--offline', '--no-default-features', '--features', 'native
 EXE = 'rune-window.exe'
 TOOLS = {'snapshot', 'tooling', 'devtools', 'headless', 'test-hooks', 'hot', 'frame-profile',
          'memory-inspect', 'webgl', 'web-browser', 'web-audio', 'web-surface', 'web-video'}
+# M2.5 外链抽屉通过 LoadLibraryW 按需动态加载系统 EmbeddedBrowserWebView.dll，零新增 crate、零静态导入。
 WEB = ('wry', 'webkit', 'webview', 'web-sys', 'wasm-bindgen', 'electron', 'tauri', 'cef', 'libcef')
 
 
@@ -102,7 +103,7 @@ def inspect_exe(exe, dump):
     dlls = sorted(set(re.findall(r'(?im)^\s*([\w.-]+\.dll)\s*$', dump.lower())))
     require('kernel32.dll' in dlls and 'user32.dll' in dlls, '未取得原生窗口的 PE 导入表')
     for name in dlls:
-        require(not name.startswith(WEB + ('mshtml', 'ieframe', 'chrome', 'dbgeng'))
+        require(not name.startswith(WEB + ('mshtml', 'ieframe', 'chrome', 'dbgeng', 'embeddedbrowserwebview'))
                 and not re.match(r'(?:vcruntime|msvcp|ucrtbase).*d\.dll$', name), f'异常导入 {name}')
     data = exe.read_bytes().lower()
     require('comdlg32.dll' in dlls and b'getopenfilenamew' in data, '缺少原生文件选择器')

@@ -58,7 +58,7 @@ def dll_info(pid):
         handle.Close()
 
 
-def runtime(d):
+def runtime(d, *, allow_webview=False):
     """受测窗口和所有权记录必须指向同一 PID。静态导入与实际加载分别保留。"""
     assert d.proc.poll() is None and d.pid == d.proc.pid
     names = dll_info(d.pid)
@@ -66,6 +66,9 @@ def runtime(d):
     assert d.exe.name.lower() in names and 'user32.dll' in names
     assert not any(n.startswith(('mshtml', 'ieframe', 'chrome', 'webview2', 'electron', 'libcef'))
                    for n in names)
+    # 基线与未确认外链场景禁止加载 EmbeddedBrowserWebView.dll；仅 M2.5 确认抽屉模式按需允许。
+    if not allow_webview:
+        assert 'embeddedbrowserwebview.dll' not in names
     return names
 
 

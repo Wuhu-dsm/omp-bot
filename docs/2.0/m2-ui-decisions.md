@@ -66,8 +66,8 @@ R8 · 搜索与阅读：本地已忽略路径 `out/prototypes/m2-3/index.html?sl
 3. **`Alt+O` 链接提示与扩展链接浏览器（`link-browser.tsx`）**：可见链接支持按键字母标签提示，同时提供列表浮层查看已滚走的历史扩展链接，`Esc` 取消。
 4. **右侧阅读抽屉**。宽窗覆盖右侧，不改变正文宽度，窄窗占满工作区。支持页签、目录、预览与原文、放大与还原。关闭恢复原焦点和阅读位置。不做 `/open` 命令。外链可选择在系统浏览器打开，确认前不访问网络。离线稿的网页快照不代表已接入 WebView2。
 
-> [!WARNING]
-> **规则变更与隔离边界（`M2.5` 系统 WebView）**：[AGENTS.md](../../AGENTS.md) 原定「不引入 Web 渲染」，`F11` 检查 Web 依赖为 0。本次为用户明确批准的临时例外，实现 `M2.5` 时必须同步更新 `AGENTS.md`、`acceptance.md` 与 `scripts/check_repo.py`，并将 WebView 严格隔离在右侧外链抽屉内，禁止向外部网页暴露宿主 IPC、凭据或本地文件系统能力，主工作台仍保持纯 Rust + Rune。
+> [!NOTE]
+> **规则变更与隔离边界（`M2.5` 系统 WebView）**：经用户明确批准，已在 [AGENTS.md](../../AGENTS.md)、[架构决议](README.md)、[F11 验收项](native-selection/acceptance.md)、`scripts/check_repo.py`、`experiments/native-selection/rune/native_build.py` 与 `experiments/native-selection/rune/native_package.py` 同步窄化例外边界。`apps/desktop/rune/window/src/live/webview.rs` 仅在用户显式确认「在抽屉打开」后动态加载系统 Edge WebView2 Runtime（零新增 crate、零静态导入、独立临时目录、禁用 WebMessage/HostObject/DevTools/下载/权限/自动填充、导航前与 `NavigationStarting` 双重 URL 校验），主工作台仍保持纯 Rust + Rune。
 
 ## M2.6 排队、重试与即时命令
 
@@ -88,5 +88,5 @@ R8 · 侧问与历史：本地已忽略路径 `out/prototypes/m2-3/index.html?sl
 ## 后续实现前待办项
 
 - 保留 [M2.2 输入契约](interaction.md#m22-补全与预测)。从 M2.3 开始逐项记录原生实测。输入、绘制和阅读锚点归 Rune，附件引用、用量、队列和侧问记录归同根 OMP。原型不保存产品状态。
-- `M2.5` 实施前同步明确 `AGENTS.md`、`F11` 与 `scripts/check_repo.py` 的临时系统 WebView 例外边界。
+- `M2.5` 的 `AGENTS.md`、`README.md`、`F11`、`check_repo.py`、`native_build.py`、`native_package.py` 隔离边界已同步；待真机验证抽屉内嵌 WebView2 与退出无残留。
 - `M2.6` 实施前在 OMP Fork 设计带稳定 ID 的最小队列编辑、切换与撤回接口，避免复用纯文本匹配 RPC。

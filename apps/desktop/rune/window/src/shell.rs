@@ -854,7 +854,14 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
     if !narrow {
         columns = columns.child(sidebar::rail(s, p));
     }
-    let mut area = row().key("body").grow(1.).shrink().min_h(0.).w_full();
+    // 与顶部阅读栏、链接提示栏和流/输入区同帧切换位置，避免收起阅读栏后正文滞留竖向偏移。
+    let mut area = row()
+        .key("body")
+        .frame_motion(Anim::INSTANT)
+        .grow(1.)
+        .shrink()
+        .min_h(0.)
+        .w_full();
     let work = workspace(s, p, cx.system_reduced_transparency());
     #[cfg(feature = "native")]
     let work = if crate::live::side::showing(s) && crate::live::side::compact(s) {
@@ -948,4 +955,97 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(overlay);
     }
     root
+}
+
+#[cfg(all(test, feature = "native", feature = "snapshot"))]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn test_runtime() -> Runtime<State> {
+        let state = State {
+            sample: serde_json::json!({
+                "question": "阅读测试提问",
+                "answer": "阅读测试回答"
+            }),
+            ..State::default()
+        };
+        let mut rt = Runtime::new(state, crate::view, (960., 760.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(false);
+        rt.frame(0.);
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        rt
+    }
+
+    fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+        rt.presented(key)
+            .unwrap_or_else(|| panic!("missing element {key:?}"))
+            .0
+    }
+
+    #[test]
+    fn reading_header_dismissal_snaps_body_stream_and_composer() {
+        let mut rt = test_runtime();
+        let origin_body = rect(&rt, "body");
+        let origin_stream = rect(&rt, "stream");
+        let origin_composer = rect(&rt, "composer");
+        assert_eq!(origin_body[1], 44.);
+        assert_eq!(origin_stream[1], 44.);
+
+        // 打开阅读栏后，body、stream 和 composer 下移 44 px。
+        rt.update(|s, tx| panels::reading_search::start(s, tx));
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.presented("reading-top").is_some());
+        assert_eq!(rect(&rt, "body")[1], 88.);
+        assert_eq!(rect(&rt, "stream")[1], 88.);
+
+        // 与 conversation::bottom 点击路径一致：非 instant 事务内收起阅读栏。
+        rt.update(|s, tx| {
+            invalidate_reading(&mut s.ui);
+            tx.scroll_to_bottom_instant("stream");
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("reading-top").is_none());
+        assert_eq!(rect(&rt, "body"), origin_body);
+        assert_eq!(rect(&rt, "stream"), origin_stream);
+        assert_eq!(rect(&rt, "composer"), origin_composer);
+
+        // 在约 117 ms（reading55 复现时刻）同样保持零残差。
+        for _ in 0..6 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rect(&rt, "body"), origin_body);
+        assert_eq!(rect(&rt, "stream"), origin_stream);
+        assert_eq!(rect(&rt, "composer"), origin_composer);
+    }
+
+    #[test]
+    fn sidebar_collapse_stays_animated_with_instant_body() {
+        let mut rt = test_runtime();
+        let initial_sidebar = rect(&rt, "sidebar")[2];
+        assert_eq!(initial_sidebar, 252.);
+        assert_eq!(rect(&rt, "body")[0], initial_sidebar);
+
+        rt.update(|s, tx| toggle_sidebar(s, tx));
+        rt.frame(0.05);
+        let mid_sidebar = rect(&rt, "sidebar")[2];
+        assert!(
+            mid_sidebar > 1. && mid_sidebar < initial_sidebar - 1.,
+            "sidebar should still animate horizontally, got {mid_sidebar}"
+        );
+        assert!(
+            (rect(&rt, "body")[0] - mid_sidebar).abs() < 0.01,
+            "body should track animated sidebar width"
+        );
+
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rect(&rt, "sidebar")[2], 0.);
+        assert_eq!(rect(&rt, "body")[0], 0.);
+    }
 }

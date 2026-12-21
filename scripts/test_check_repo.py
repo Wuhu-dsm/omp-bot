@@ -128,6 +128,26 @@ class RepoCheck(unittest.TestCase):
         self.write('apps/desktop/src/main.rs', 'const P: &str = "prototypes\\\\m2-2\\\\index.html";')
         self.verify('apps/desktop/src/main.rs', '原生桌面禁止引用原型目录')
 
+    def test_isolated_webview_module_boundary(self):
+        self.native()
+        allowed = 'apps/desktop/rune/window/src/live/webview.rs'
+        self.write(
+            allowed,
+            '// 绝不注册 add_WebMessageReceived 或 AddHostObjectToScript\n'
+            'const DLL: &str = "EmbeddedBrowserWebView.dll";\n'
+            'const FN: &[u8] = b"CreateWebViewEnvironmentWithOptionsInternal\\0";\n',
+        )
+        self.verify()
+        self.write('apps/desktop/rune/window/src/live/other.rs', 'const D: &str = "EmbeddedBrowserWebView.dll";')
+        self.verify('other.rs', 'WebView2 动态加载仅允许隔离在')
+        (self.root / 'apps/desktop/rune/window/src/live/other.rs').unlink()
+        self.write(allowed, 'fn bad() { let _ = "add_WebMessageReceived"; }\n')
+        self.verify(allowed, '禁止调用或暴露 add_WebMessageReceived')
+        self.write(allowed, 'fn bad() { let _ = "SetVirtualHostNameToFolderMapping"; }\n')
+        self.verify(allowed, '禁止调用或暴露 SetVirtualHostNameToFolderMapping')
+        self.write('app/Cargo.toml', '[dependencies]\nwebview2-com="0.1"\n')
+        self.verify('webview2-com')
+
     def test_tracked_ignored_prototype_is_rejected(self):
         self.native()
         self.write('.gitignore', 'out/\n')

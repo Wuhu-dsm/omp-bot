@@ -189,7 +189,7 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 
 附件行可水平滚动，单个文件、图片或文本胶囊不拉伸填满整行。侧问的移除按钮只覆盖附件本身，不占用右侧空白。`Ctrl+C` 清掉最后一枚正文附件时不再提示移除，不触发退出。仍有独立附件时继续拦截退出并保留移除提示。
 
-保护卡的 1 px 边框计入布局。是否弹卡以及显示哪些首尾字符，均由锁定 OMP 的 `detectPastedSecrets` 和 `secretEnds` 决定。R8 演示串的第二段不符合 `secrets/patterns.ts` 的 JWT 规则。验收用系统 `Ctrl+V` 分别输入原演示串和首尾相同、等长且符合该格式的合成对照。前者记录与演示的差异；后者验证临时保护、命名和按原文粘贴。两组都不得提交消息。不能以键入代替粘贴或把对照组计为原样例通过。
+保护卡的 1 px 边框计入布局。是否弹卡以及显示哪些首尾字符，均由锁定 OMP 的 `detectPastedSecrets` 和 `secretEnds` 决定。R8 冻结 HTML 演示串（`sampleSecret`）的第二段不符合 `secrets/patterns.ts` 的 JWT 规则，记为夹具缺陷。M2.3 验收以系统 `Ctrl+V` 粘贴首尾相同、等长且符合该格式的合成 JWT 对照为通过判据，验证临时保护、命名和按原文粘贴；原演示串仅记录夹具差异，不放宽真实检测正则，也不作为阻塞项。两组都不得提交消息，且不能以键入代替粘贴。
 
 标题栏山形按钮单击切换本窗的风景和纯底，右键打开探索。设置里的「潮汐大道」也可用键盘进入探索。退出探索恢复切换前的背景。默认保留 `dev` 动态场景，风景上方使用 R8 全窗遮罩，普通会话和欢迎页不另加局部遮罩。关闭风景后海港不响应指针，欢迎页保留 π。切换背景、主题与抽屉均不改变草稿，不向 OMP 发送消息。窄窗以窗口宽度不超过 600 px 判定，不随抽屉挤压后的正文宽度变化。
 
@@ -203,9 +203,9 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 
 缩窗跨过 850 px 时，第一帧按新宽度隐藏常驻栏，不打开覆盖栏。标题、窗控、正文和输入区使用同一个客户区尺寸。放宽至 851 px 及以上时恢复常驻栏。窗口在同一侧调整大小不能重置手动开关或拖动选定的栏宽。分别在 100% 和 150% 下从 1440 × 880 缩到 450 × 620，再跨 850/851 和 600/601 px，核对第一帧的显示与点击区域。不得改变草稿、选区、队列或触发投递。
 
-**视觉还原目标约为定稿的 95%。** 按切片和状态分别对照布局、控件、文字、材质和交互。保留可复查的原图和逐项结论，说明实际核对的范围和未覆盖项。允许正常缩放下细微的字形栅格、亚像素取整和渐变色差。不能用大块空白、不同状态的均值或几何命中率代替还原度。缺少控件、叠字、遮挡正文、键鼠误触和失焦须单独修复。内容来源不同只能核对可比区域。未核对的状态记待验。离屏结果不能代替真机窗口和动态交互证据。
+**视觉还原按 AGENTS.md 逐项核对，不设主观百分比目标。** 按切片和状态分别对照布局、层级、尺寸、间距、控件、文字、材质和交互。保留可复查的原图和逐项结论，说明实际核对的范围和未覆盖项。无需逐像素 RGBA 相同；仅由渲染引擎造成且不影响观感和操作的微小差异（如正常缩放下的字形栅格、亚像素取整和渐变色差），记录后即可通过该项，不再反复微调。不能用大块空白、不同状态的均值或几何命中率代替还原度。缺少控件、叠字、遮挡正文、键鼠误触和失焦须单独修复。内容来源不同只能核对可比区域。未核对的状态记待验。离屏结果不能代替真机窗口和动态交互证据。
 
-逐像素诊断保留独立结果。以相同数据、主题、动效状态、客户区尺寸和缩放的原图为一组。用 `py -3 -X utf8 scripts/prove_m2_pixels.py 设计.png 原生.png 新证据目录` 比较全部 RGBA 通道。`result.json` 保存原图路径、摘要和差异范围。`diff.png` 的亮度是该像素的最大通道差。尺寸不同拒绝比较，任何非零差异仍原样记录，不改原稿、检查器或历史结果。
+逐像素诊断保留独立结果。以相同数据、主题、动效状态、客户区尺寸和缩放的原图为一组。用 `py -3 -X utf8 scripts/prove_m2_pixels.py 设计.png 原生.png 新证据目录` 比较全部 RGBA 通道，该工具默认仅作诊断（同尺寸退出码 `0`，尺寸不同退出码 `2`；显式加 `--strict-identical` 时有像素差退出码 `1`）。`result.json` 保存原图路径、摘要和差异范围，`diff.png` 的亮度是该像素的最大通道差，仅用于定位差异，不作为 RGBA 零差异门禁。
 
 - 粘贴保护弹窗打开时，在原插入点以锁图标和「待保护的密钥」展示待处理片段，只显示前后文，不展示未确认的原文。标记高 20 px，锁图标 15 px，间隔 4 px，文字 13 px，两侧各有 3 px 内边距和 1 px 外边距。标记整体换行，点击回到密钥名称。标记不写入草稿、撤销栈、历史或模型。确认与 `Esc` 仍由原挂载操作处理。切到不支持图片的模型时，默认焦点位于「保留草稿」，焦点边框清楚可辨，不能提交或移除附件。
 - 离开末尾超过 5 px 时，正文右下角显示 28 px 圆形向下箭头，右边距 20 px，底边距 3 px。悬停上移 1 px，按下缩至 94%，过渡 140 ms。减动效直接到终态。键盘和读屏名称保留「回到底部」。点击后恢复跟随末尾，不能清除草稿或发请求。正文代码卡保留原宽度和底色，卡内横向视口避开箭头及外扩 4 px 的焦点框。用 Rune `Markdown::code_frame` 保留原生语法、选择、复制和横向滚动。预留宽度只取决于列边距，显隐箭头时不改变换行、列宽或水平位置。
@@ -237,13 +237,25 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 
 **纯底与风景。** 玻璃层在纯底只做模糊，在风景开启时再应用 112% 饱和度。输入框、待发卡片、侧问、命令面板、附件和正文图表均随本窗切换。风景开关不改变草稿、焦点、滚动位置、会话或模型。用相同问答、相同待发原文对照 1440 × 880 与 500 × 620 的两套主题。分别核对纯底和风景，不用一种结果代替另一种。
 
-**M2.6 待发卡片。** 标题栏高 28 px，标题、数量和投递说明的行盒分别高 18、16、19 px，垂直居中。用 100% 和 150% 缩放分别核对说明文字的实际基线。卡片宽度不超过 430 px 时说明行盒高 16 px。收起后整卡高 40 px。首图按原比例覆盖 27 × 27 px，圆角 5 px，水平居中，竖向溢出部分的 36% 从上方裁掉。先排整图再按圆角框裁切。整图和圆角框各自按客户区坐标对齐设备像素，不能先取整边框再叠加小数偏移。`AgentSession` 持有接纳时的图片和投递顺序。Rune 只绘制同宿主 `queueSnapshot` 随稳定 ID 提供的预览，不重读原件。当前 `desktopQueuePreview` 最长边为 24 px，不能据此判定与原图采样一致。
+**M2.6 待发卡片。** 标题栏高 28 px，标题、数量和投递说明的行盒分别高 18、16、19 px，垂直居中。用 100% 和 150% 缩放分别核对说明文字的实际基线。卡片宽度不超过 430 px 时说明行盒高 16 px。收起后整卡高 40 px。首图按原比例覆盖 27 × 27 px，圆角 5 px，水平居中，竖向溢出部分的 36% 从上方裁掉，上述裁剪和圆角行为以目视核对为准，不要求跨引擎亚像素光栅逐像素一致。`AgentSession` 持有接纳时的图片和投递顺序。Rune 只绘制同宿主 `queueSnapshot` 随稳定 ID 提供的预览，不重读原件。当前 `desktopQueuePreview` 最长边为 24 px，放大清晰度与实际投递字节分开判断，不能据此要求与原图逐像素采样一致。
 
 用鼠标或 `Shift+Tab` 聚焦待发标题。宽或高只改 1 px、跨过侧栏断点、缩至 500 × 620 再还原时，仍挂载的控件保持键盘焦点。标题上按空格或 `Enter` 只切换一次收起状态，按住不重复。不得打开用量面板、移走草稿选区、改队列顺序或提前发送。焦点由 Rune 维护，不在窗口重排后重新指定。
 
 挂起首轮回环，依次提交两条同文和定稿第三条图文。收起、展开、重挂窗口并改名原图，请求数须保持 1，草稿和附件栏为空。放行后按顺序逐条投递，共 4 次请求和 4 条用户历史。仅末条带图。按历史引用取回的字节、末次模型收到的字节和定稿原图须相同。逐项对照两套主题、两种背景、宽窄窗的标题、图片、正文和整卡。缩略图清晰度与实际投递的文件字节分开判断。
 
-#### 第 30 版候选
+#### 第 55 版候选（当前唯一闭环表）
+
+**未放行。** 以下路径相对 `D:/Codex/outputs/omp-m2-pixel/`。`M2.1` 与 `M2.2` 的唯一 7 列闭环记录分别见上文「M2.1 离屏逐键对照」与「M2.2 切片复验」。下表为 `M2.3` 至 `M2.7` 当前唯一 7 列记录，按 R8-55 实测状态如实列出遗留技术债与剩余问题；R30 与 R18 均已转为 5 列历史归档表。
+
+| 切片 | 遗留技术债 | 剩余问题 | 原输入、处置和同路径复验 | dev 对照 | Rune 实景 | 交互与动效 |
+| --- | --- | --- | --- | --- | --- | --- |
+| M2.3 | 冻结 R8 HTML 样例 `sampleSecret` 第二段不符合 JWT 规则（夹具缺陷，见第 192 行；验收改以合法合成 JWT 对照为准） | 系统拖入、掩码与非视觉模型错误态仍待逐态复核；R8-54 独立 WebP 缩略图实验（`8c4d7a1c`）未合入，当前 `check55` 仍用 `3057c1a6` | 合成 JWT 对照（`m23-control-54`）通过，`states-54.log` 仅因冻结样例缺陷未弹卡；`logs/combined30.log` 与 `logs/attachments30.log` 验证 99/100/999/1000 行边界与非视觉拒绝图片 | `dev` 输入区与 R8 上方附件、原位标签 | `clean30/proof/add-local-pair.png`、`clean30/proof/remove-atom.png`、`glass18/cancelled.png` | 系统文件框取消保稿、退格同步移除标记和卡片；悬停与减少动效逐态对照待补 |
+| M2.4 | `prove_m24_rich.py` 原 5 s 硬超时已放宽至 20 s（避免并行时 `wasmi` 冷启误报），待复验 | 资源、缩放与动效同态对照待补；正式实体显示器 G4（P04/P05/P06/P08）证据仍缺 | `rich54.log` 在高并发下于 5 s 处超时，单独重放 `rich-replay54.log` 40 s 通过（`b2.h=43.5`）；`rich30/rich/verified.json` 验证 21,251 字节回复与两次流中重挂 | `dev` 消息、底栏与 R8 上下文面板 | `clean30/proof/context.png`、`clean30/proof/usage.png`、`glass18/diagnostic-open.png` | 诊断延迟、展开与复制已验；缩放与动效同态复核待补 |
+| M2.5 | WebView2 抽屉与仓库禁 Web 渲染及 F11 规则冲突（未接入，当前仅本地预览及确认后 `ShellExecuteW` 外开）；`shell.rs:857/909` 父容器未设 `Anim::INSTANT` 导致回底瞬态下移 `+13.15625 px` | R8-55 `logs/reading55.log` 失败（`result-127.json` 较 `origin` 下移 `+13.15625 px`）；`logs/audit-reading-55.log` 中 `recheck48.py:82` 断言 `m25-links.y==44` 已过时（R8 合同为 `88`）；实时外链抽屉未接入 | `live::links::tests` 在 R8-55 已通过（相对 R48/R49 修复）；`reading30/reading/verified.json` 与 `history30/reading.json` 覆盖 81,299 / 71,185 字节复制核对 | `dev` 阅读区与 R8 居中查找、右侧覆盖抽屉 | `clean30/proof/search-result.png`、`glass18/links.png`、`glass18/drawer.png` | 取消外链不启动外部进程；回底瞬态布局偏移待修后复验 |
+| M2.6 | OMP `3057c1a6` 的 `desktopQueuePreview` 上限为 24 px（展示框 27 × 27 px）；`8c4d7a1c` WebP 方案与 `queue.rs:205-225` 协议不兼容且未合入 | 跨窗口全套冲突顺序与设计动效待复核；`queue-card` 跨引擎像素差仅作诊断记录（`24/24` 几何一致，非缩略图元素双向边缘 100% 匹配） | `logs/queue30.log` 与 `clean30/cards/delivery.json` 验证排队、折叠、重试、暂停与恢复；`material-54/cards.csv`、`features54.csv` 保留差异诊断 | `dev` 消息输入与 R8 队列行 | `clean30/proof/queue-closed.png`、`glass18/queue.png`、`glass18/row-edit.png` | 逐行切换编辑不提前发送；标题焦点与动效全态待补 |
+| M2.7 | OMP 适配已发布于 `3057c1a6`；宿主尚无侧问独立切换模型/权限或删除历史主题入口（见第 219 行） | 尚缺全部折行、动效与真实模型的逐态复验 | `logs/side30.log` 与 `clean30/narrow/verified.json` 验证主线 4 条消息未变、500 px 覆盖与 1440 px 恢复双栏 | `dev` 对话区与 R8 侧问概览和详情 | `clean30/proof/narrow.png`、`clean30/proof/wide-side.png`、`glass18/side-result.png` | 侧问独立草稿与停止不打断主线；完整折行与动效待复核 |
+
+#### 第 30 版候选（历史归档）
 
 **未放行。** 以下路径相对 `D:/Codex/outputs/omp-m2-pixel/`。`clean30/proof/` 来自解压后的 Windows 原生窗口，125% 缩放。`draw30` 和 `flat30` 是同一源码的离屏诊断，不是真机证据。各 `--case` 接在 `py -3 -X utf8 scripts/prove_m2.py <证据根目录>/check30 <空输出目录>` 后。
 
@@ -253,20 +265,20 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 | M2.3 | `--case combined` 和 `--case attachments` 验证 99、100、999、1000 行边界。系统选择框同时选文本和截图，非视觉模型拒绝图片。取消后保留文本，退格同时移除正文标记和卡片。 | 适配已发布，无未发布改动 | 系统拖入、掩码和错误态尚未逐态匹配 | `logs/combined30.log`、`logs/attachments30.log`、`clean30/proof/add-local-pair.png`、`clean30/proof/remove-atom.png` |
 | M2.4 | `--case rich` 验证 21,251 字节回复、流中两次重挂、表格、公式、图像、诊断和历史恢复。没有嵌入网页请求。 | 适配已发布，无未发布改动 | 资源、缩放和动效的同态对照不全 | `rich30/rich/verified.json`、`clean30/proof/context.png`、`clean30/proof/usage.png` |
 | M2.5 | `--case reading` 验证预览、取消及恢复。万条消息整段复制 81,299 字节，正反向局部各 71,185 字节。均与冻结原文摘要相同。 | 用户许可的 WebView2 与桌面规则及 F11 冲突 | 实时外链抽屉未接入，不能以本地预览代替 | `history30/reading.json`、`reading30/reading/verified.json`、`clean30/proof/search-result.png` |
-| M2.6 | `--case delivery` 验证重试、暂停及恢复。生成中排队，折叠不提前发送。首轮结束只投递一次。 | 纯底饱和度已修正，反光边和字形仍有差异 | 同文案待发卡片未通过逐像素比对 | `logs/queue30.log`、`clean30/cards/delivery.json`、`clean30/proof/queue-closed.png` |
+| M2.6 | `--case delivery` 验证重试、暂停及恢复。生成中排队，折叠不提前发送。首轮结束只投递一次。 | 纯底饱和度已修正，反光边和字形仍有差异 | 同文案待发卡片存在跨引擎像素差（历史诊断记录，不要求零差异） | `logs/queue30.log`、`clean30/cards/delivery.json`、`clean30/proof/queue-closed.png` |
 | M2.7 | `--case side` 及实机侧问、追问均未改变主线四条消息。500 px 时覆盖，1440 px 时恢复双栏。 | 适配已发布，无未发布改动 | 尚缺全部折行、动效和真实模型的逐态复验 | `logs/side30.log`、`clean30/narrow/verified.json`、`clean30/proof/narrow.png`、`clean30/proof/wide-side.png` |
 
-**同文案反例。** 第 27 版纯底浅色待发卡片内部为 `#f8eede`，R8 为 `#f8eedf`。第 30 版相同位置恢复为 `#f8eedf`。宽窄两种尺寸下各验单条、三条与折叠。六张纯底浅色卡片的差异像素从 303,369 降至 98,203，纯底深色从 73,067 降至 73,063。风景浅色保持 272,265，深色保持 221,724。四组各含 313,728 个像素。24 对均未达到零差异。见 `material-27b/cards.csv`、`material-30/cards.csv` 和同目录的原图裁片与差异图。
+**同文案历史诊断。** 第 27 版纯底浅色待发卡片内部为 `#f8eede`，R8 为 `#f8eedf`。第 30 版相同位置恢复为 `#f8eedf`。宽窄两种尺寸下各验单条、三条与折叠。六张纯底浅色卡片的差异像素从 303,369 降至 98,203，纯底深色从 73,067 降至 73,063。风景浅色保持 272,265，深色保持 221,724。四组各含 313,728 个像素。按现行 `AGENTS.md` 不要求跨引擎 RGBA 零差异，24 对差异仅保留作定位诊断。见 `material-27b/cards.csv`、`material-30/cards.csv` 和同目录的原图裁片与差异图。
 
 **实机操作。** 一次排队期间连续切换两种宽度、两种主题和风景开关，八张原生截图见 `clean30/narrow/verified.json`。在 1440 × 880 欢迎页把鼠标从编辑区移到附件按钮。深浅色分别有 1,178 和 1,156 个像素发生变化。移出后均与原热区逐像素一致。按下另有变化，松开才打开菜单，Esc 关闭，零模型请求。见 `clean30/hover/verified.json` 和 `clean30/proof/direct-*.png`。减少动效的运行时检查见 `logs/rune-30.log`，不能代替真机逐态复核。
 
 **G2 仍有差异。** 风景和纯底各比了 58 对同尺寸窗口。R8 的 88 对主输入框、编辑视口、操作栏、附件、权限、上下文、麦克风、发送按钮的位置和尺寸一致。8 对侧问抽屉的位置和尺寸一致。整窗 116 对都存在差异。`dev` 的欢迎页是动态旅馆镜头，R8 是静态港口。模型、目录、会话和实时用量也不同。`draw30-vs-locked/` 和 `flat30-vs-plain/` 保留原图摘要、逐像素差异图、`frames.csv` 与 `geometry.csv`。异源内容不作为同输入验收。
 
-**G3、G4 待验。** 第 21 版的三次真实算术请求含重开通过，见 `logs/live21.log`。未追加真实请求。第 30 版 `demo-livediag30/outcome.json` 记录候选窗与光标同移 140 px、提前交付为零、双窗拦截 16 次失效输入。唯一活动输出是 GameViewer 虚拟适配器，144 Hz 不是 240 Hz。`logs/foreground30.log` 的前置检查拒绝计入正式结果。`display-initial/windows-panel.png` 和 `clean30/dxgi.json` 记录显示路径及采集权限。Windows 拒绝开启跟踪，未改刷新率。缺直连固定 60 Hz、VRR 关闭证明、ETL 和同步光学实拍。两项 `quick` 不计分。
+**G3、G4 待验。** 第 21 版的三次真实算术请求含重开通过，见 `logs/live21.log`。未追加真实请求。第 30 版 `demo-livediag30/outcome.json` 记录候选窗与光标同移 140 px、提前交付为零、双窗拦截 16 次失效输入。当时唯一活动输出是 GameViewer 虚拟适配器（144 Hz），`logs/foreground30.log` 的前置检查拒绝计入正式结果；`display-initial/windows-panel.png` 和 `clean30/dxgi.json` 记录显示路径及采集权限，Windows 拒绝开启跟踪。注：240 Hz、固定 60 Hz 锁定、关闭 VRR 与同步光学实拍要求已于 `d4806bd` / `ca7f70c` 移除；当前正式 G4 仍需实体显示器与 `m2-perf-v2` 证据（虚拟显示仅允许 `--allow-virtual-diagnostic` 诊断，不可作为正式 G4 放行依据）。两项 `quick` 不计分。
 
 **G5 待验。** `M2-R8-30-Windows-x64-candidate.zip` 的 SHA-256 为 `d95e60fb8dabdf89cc77dd8d3d65fd1731f29e4b6ac09219017ccc8de47dd8c3`。本机解压后逐一核对十个文件。空工作目录首次发送、退出和重开续谈通过。宿主与插件各自缺失或损坏时只读，不写用户资料。见 `clean30/bundle.json`。本机自测不能代替独立复测和人工复核。
 
-#### 第 18 版复验记录
+#### 第 18 版复验记录（历史归档，5 列）
 
 本轮从 `2.0` 的 `3166b6f0` 开始。对照 `dev` 的 `10ffa857`、M2.2 的 R2 和 M2.3 至 M2.7 的 R8。定稿文件 SHA-256 为 `0a86dfbb5269625b94f868ed1a088aa7b331951250be17165aef2fc7098777d5`。`out/r8-baseline` 的 45 个场景和 14 组高度样本只作参照，不能当成 Rune 结果。
 
@@ -274,13 +286,13 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 
 下表的 `--case` 均接在 `py -3 -X utf8 scripts/prove_m2.py <证据根目录>/check18 <空输出目录>` 后。M2.2 按 R2 重跑 `scripts/prove_m22_queries.py` 和 `scripts/prove_m22_composer.py`。中文空格路径、候选过期和七类引用分别见 `queries18/result.json` 与 `composer18/result.json`。查询不发送，不增加用户历史。`glass18/commands.png` 记录 `/q` 的四条候选，`command-cancel.png` 记录 Esc 保留草稿。上一版的 `glass17/draft.png` 有英文 `/dump` 说明，首次取图时菜单还没出现。等候选出现后复核 95 条锁定命令、技能入口与 `init` 的中文说明。`/dump` 提示剪贴板和临时文件副作用，未执行。见 `evidence18/command-menu.json`。预测反馈另验宿主。未用这些结果代替所有缩放和减少动效的对照。
 
-| 切片 | 遗留技术债 | 剩余问题 | 原输入、处置和同路径复验 | dev 对照 | Rune 实景 | 交互与动效 |
-| --- | --- | --- | --- | --- | --- | --- |
-| M2.3 | OMP 粘贴和文件接纳改动仅在本地 Fork | 系统拖入、掩码和非视觉模型仍缺完整真机逐态对照 | `--case combined` 验 99、100、999、1000 行，依次为原文、两个胶囊和一份本地文件。`--case attachments` 验原样粘贴、混排、无效项、预览、模型限制及带图重建。胶囊中的引用原样发送，未读未选文件，见 `scope-capsule18/verified.json` | `dev` 输入区与 R8 上方附件、原位标签 | `glass18/cancelled.png`、`busy-mixed.png`、`delivered.png`。离屏边界见 `surface18/window/paste-*.png`、`desk-attachments18/attachments/verified.json` | 系统框取消保留草稿，多选不提交。原件随后被替换，收到的仍是原图和原文。悬停和减少动效待对照 |
-| M2.4 | OMP 富内容和连接记录适配尚未发布 | 还缺全部资源与主题、缩放、动效的同态实测 | `--case rich` 处理 21,251 字节，流中两次重挂，只有一个请求，无 iframe 取数。`scripts/prove_messages.mts --rich-wait` 复核 59/60 秒、4/5 秒、恢复后消失、结算与图文标签，见 `evidence18/headers.tsv` | `dev` 消息、底栏与 R8 上下文面板 | `glass18/no-data.png`、`diagnostic-open.png`、`usage.png`。离屏见 `desk-rich18/rich/verified.json` | 请求详情可展开。`Ctrl+T` 与 `Alt+L` 的折叠序列另验。未用静帧代替动效 |
-| M2.5 | [定稿](m2-ui-decisions.md)要求外链抽屉内嵌系统 WebView，仓库仍禁止 Web 渲染 | 未接入网页内嵌，F11 的例外边界尚未统一。还缺不同缩放和动效的成组对照 | `--case reading` 预览、取消外部打开，不启动新进程。3 轮问答仍为 6 条记录，焦点、选区和草稿还原。见 `desk-read18/reading/verified.json`。万条历史另见 F04 | `dev` 阅读区与 R8 居中查找、右侧覆盖抽屉 | `glass18/links.png`、`drawer.png`、`back.png`。预览为消息中的本地来源，非网页 | 点击历史链接后 Esc 返回。取消未触发外部打开，不据此认定网页访问通过 |
-| M2.6 | OMP 按行寻址和重试归属改动尚未发布 | 跨窗口全套冲突顺序与设计动效待同态复核 | `--case delivery` 前三次请求只含原问题，第四次才含后续，历史仅两个用户回合。`scripts/prove_m26_queue.test.mts` 验同文异 ID、自动与手动重试、退避取消、提升、暂停和启动前失权。见 `delivery18/delivery/verified.json`、`evidence18/retry17.log` | `dev` 消息输入与 R8 队列行 | `glass18/queue.png`、`mode.png`、`row-edit.png`、`follow.png`、`delivered.png` | 逐行切换和编辑，不提前投递。改盘后放行的模型与历史各有同一份 617 字节原图，正文编辑一次，见 `glass18/verified.json`。独立重建另见 F07 |
-| M2.7 | 侧问历史和重试的原生改动尚未发布 | 还缺完整窄窗、折行、动效和真实模型复核 | `--case side` 的 15 个场景覆盖独立草稿、只停侧问、取消、确认一次、历史重开、附件原件、重试保留主题、转分支与窄窗互斥。见 `desk-side18/side/result.json` | `dev` 对话区与 R8 侧问概览和详情 | `glass18/side-result.png`、`side-draft.png`、`side-closed.png`。离屏行数边界见 `surface18/window/side-*.png` | 主会话两轮后发出一次侧问。关闭侧问后主历史四条逐项未变，见 `glass18/verified.json` |
+| 切片 | 历史遗留技术债 | 历史剩余问题 | 原输入、处置与复验 | 对照、实景与动效（历史归档） |
+| --- | --- | --- | --- | --- |
+| M2.3 | OMP 粘贴和文件接纳改动仅在本地 Fork（后续已发布于 `3057c1a6`） | 系统拖入、掩码和非视觉模型仍缺完整真机逐态对照 | `--case combined` 验 99、100、999、1000 行，依次为原文、两个胶囊和一份本地文件。`--case attachments` 验原样粘贴、混排、无效项、预览、模型限制及带图重建。胶囊中的引用原样发送，未读未选文件，见 `scope-capsule18/verified.json` | `dev` 输入区与 R8 上方附件、原位标签；`glass18/cancelled.png`、`busy-mixed.png`、`delivered.png`；离屏见 `surface18/window/paste-*.png`、`desk-attachments18/attachments/verified.json`。系统框取消保留草稿，多选不提交；悬停和减少动效待对照 |
+| M2.4 | OMP 富内容和连接记录适配尚未发布（后续已发布于 `3057c1a6`） | 还缺全部资源与主题、缩放、动效的同态实测 | `--case rich` 处理 21,251 字节，流中两次重挂，只有一个请求，无 iframe 取数。`scripts/prove_messages.mts --rich-wait` 复核 59/60 秒、4/5 秒、恢复后消失、结算与图文标签，见 `evidence18/headers.tsv` | `dev` 消息、底栏与 R8 上下文面板；`glass18/no-data.png`、`diagnostic-open.png`、`usage.png`；离屏见 `desk-rich18/rich/verified.json`。请求详情可展开，`Ctrl+T` 与 `Alt+L` 的折叠序列另验 |
+| M2.5 | [定稿](m2-ui-decisions.md)要求外链抽屉内嵌系统 WebView，仓库仍禁止 Web 渲染 | 未接入网页内嵌，F11 的例外边界尚未统一。还缺不同缩放和动效的成组对照 | `--case reading` 预览、取消外部打开，不启动新进程。3 轮问答仍为 6 条记录，焦点、选区和草稿还原。见 `desk-read18/reading/verified.json`。万条历史另见 F04 | `dev` 阅读区与 R8 居中查找、右侧覆盖抽屉；`glass18/links.png`、`drawer.png`、`back.png`（本地来源预览，非网页）。取消未触发外部打开 |
+| M2.6 | OMP 按行寻址和重试归属改动尚未发布（后续已发布于 `3057c1a6`） | 跨窗口全套冲突顺序与设计动效待同态复核 | `--case delivery` 前三次请求只含原问题，第四次才含后续，历史仅两个用户回合。`scripts/prove_m26_queue.test.mts` 验同文异 ID、自动与手动重试、退避取消、提升、暂停和启动前失权。见 `delivery18/delivery/verified.json`、`evidence18/retry17.log` | `dev` 消息输入与 R8 队列行；`glass18/queue.png`、`mode.png`、`row-edit.png`、`follow.png`、`delivered.png`。逐行切换和编辑不提前投递，独立重建另见 F07 |
+| M2.7 | 侧问历史和重试的原生改动尚未发布（后续已发布于 `3057c1a6`） | 还缺完整窄窗、折行、动效和真实模型复核 | `--case side` 的 15 个场景覆盖独立草稿、只停侧问、取消、确认一次、历史重开、附件原件、重试保留主题、转分支与窄窗互斥。见 `desk-side18/side/result.json` | `dev` 对话区与 R8 侧问概览和详情；`glass18/side-result.png`、`side-draft.png`、`side-closed.png`；离屏行数边界见 `surface18/window/side-*.png`。关闭侧问后主历史四条未变 |
 
 **系统文件框反例与复验。** 生成期间输入「下一项」，点击加号中的「选择文件」。`native13` 没有可用的系统入口。`native16` 能选中文件，但文件框挡住原窗时丢掉了有效回执。保持同一租约、原窗和文件重放，诊断副本记录返回两项，见 `evidence18/picker-before.log`。本版按原窗实际隐藏和最小化状态处理，不放宽换窗、失权和输入位置检查。取消后再选 `diagram.png` 和 `memo.txt`，编辑入队项并替换磁盘文件，放行前后请求从 1 变成 2，替换内容命中 0 次。`evidence18/win32-dialog18.log` 同时保留旧包被拒与新包通过的结果。
 
@@ -290,12 +302,12 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 | --- | --- | --- | --- |
 | F04 | 用 `live_history.check_reading` 点击与回车查第 5000 条。跨屏选取，摘要须与原文一致 | 两次命中 y=250.825。整段 81,299 字节，正反向局部各 71,185 字节，三次摘要匹配。见 `chat-screen18/result.json`、`native/reading-search.png` | 本组通过 |
 | F05 | 回到底部，按 W2 流式写入 1,800 次，核对末段和跟随，另验 W3 大资源 | 60 秒后第 1,901 帧跟随，末段 20,302 字节。原文对照另含 1,048,576 字节代码和 97,793 字节差异。见 `chat-screen18/native/tail-1800.png`、`desk-rich18/rich/verified.json`、`evidence18/W2-W3-content.json` | 本组通过，完整真机资源对照待验 |
-| F06 | `live_native.edit` 取消与提交中文合成，选择表情、跨行，双窗移交后拒绝旧输入 | 候选框与光标均移动 140 像素。合成期间 0 请求，双窗拒绝 16 个失效输入。见 `demo-liveeighteen/outcome.json`、`native/input-32.png`、`dual/readonly.png`。正式 `--foreground` 要求 240 Hz，见 `evidence18/real-18.log` | 144 Hz 补充观测通过，正式入口待验 |
+| F06 | `live_native.edit` 取消与提交中文合成，选择表情、跨行，双窗移交后拒绝旧输入 | 候选框与光标均移动 140 像素。合成期间 0 请求，双窗拒绝 16 个失效输入。见 `demo-liveeighteen/outcome.json`、`native/input-32.png`、`dual/readonly.png`。历史记录：当时 `--foreground` 要求 240 Hz（已于 `ca7f70c` 移除），见 `evidence18/real-18.log` | 144 Hz 补充观测通过，正式入口待验 |
 | F07 | `workflow_live.verify` 带图入队，生成中重建表面再放行 | 放行前 0 次。挂载路径改变，模型与历史各收到一份 138 字节图像。见 `queue-live18/workflows.json`、`native/queued.png`、`native/rebuilt.png`、`native/delivered.png` | 本组通过 |
 
 **门禁与清理。** G0 的 `python3 scripts/m0/run.py --control` 在 POSIX 复现两项原版反例，六文件类型和八组运行通过。另验 Windows 29 项严格类型，见 `evidence18/posix17.log`、`types-17.log`。G1 分跑 `experiments/native-selection/prove.py --switch-control` 和 `--ownership`。三轮直传均误入新根。保护路径三轮分别验证丢回执、换窗与审批，另验预测反馈。见 `evidence18/ctrl17.log`、`owner-17.log`。M1 跑 `scripts/prove_desktop.py` 默认、`--startup` 和 `--recovery`，拒绝零写入，批准一次，失联不补发。M2.1 两端重放 11、38、16 步，最终各发一次，与用户记录一致。证据见 `desktop18`、`startup18`、`recovery18`、`editor18`、`extended18`、`conflict18`、`overlay18` 下的 `result.json`。
 
-本轮遗留技术债是 25 个 OMP 文件的改动仍只在本地 Fork。父仓库不锁定未推送的提交。验收索引只用于复验，不能代替 G0 的可复现发布。剩余问题包括表内差异和 G2、G3 的原生逐态、动效、动态入口与真实模型证据。F11 的发布窗口审查涵盖 69 个依赖项和 24 个 DLL 导入，未引入 Web 渲染。G4 的 `scripts/prove_m1_perf.py --quick` 仅作诊断，空闲与聊天的 UI 私有工作集中位数分别为 99.71 和 106.22 MiB。聊天短样本高于 100 MiB，不能据此放行。正式 P01 至 P03 配对以及 P04、P05、P06、P08 的 60 Hz 实机、时序和资源样本仍缺，见 `evidence18/preflight.json`。G5 本机解压已验，仍缺独立复测和人工放行。本轮不合入 `2.0`。
+本轮遗留技术债是 25 个 OMP 文件的改动当时仍只在本地 Fork（后续已发布于 `3057c1a6`）。父仓库不锁定未推送的提交。验收索引只用于复验，不能代替 G0 的可复现发布。剩余问题包括表内差异和 G2、G3 的原生逐态、动效、动态入口与真实模型证据。F11 的发布窗口审查涵盖 69 个依赖项和 24 个 DLL 导入，未引入 Web 渲染。G4 的 `scripts/prove_m1_perf.py --quick` 仅作诊断，空闲与聊天的 UI 私有工作集中位数分别为 99.71 和 106.22 MiB。聊天短样本高于 100 MiB，不能据此放行。正式 P01 至 P03 配对以及 P04、P05、P06、P08 的实体显示器时序与资源样本仍缺（原 60 Hz 锁定、关闭 VRR 与光学对时要求已于 `d4806bd` / `ca7f70c` 移除），见 `evidence18/preflight.json`。G5 本机解压已验，仍缺独立复测和人工放行。本轮不合入 `2.0`。
 
 **G5 本机解压复验。** `M2-R8-18-Windows-x64-candidate.zip` 只含清单和 9 个运行文件。SHA-256 为 `bf87fd8d73e7a4c33444e2fb332dfc20af25147084819905482f00f794701a0e`。解压到空目录，另用空工作目录。隔离用户资料，PATH 只含 Windows 系统目录。回环首轮问答结束后退出，重开原根不补发。第二问的请求中，第一问、第一答和第二问各出现一次。退出后共 4 条历史、2 次请求、0 个残留进程、0 个转译缓存文件。另在解压副本上分别移开和损坏宿主、原生插件。4 次均有中文只读提示，未启动宿主，未创建会话资料，未发出请求。原件复原后 10 份摘要仍匹配。证据见 `g5-clean18/proof/result.json` 和 `01-start.png` 至 `10-broken-plugin-after.png`。仅本机解压通过，不代替干净环境的独立复测和人工签收。
 

@@ -1,12 +1,14 @@
 """M2 计分反例。只用内存和临时 CSV，不启动应用，不产出正式证据。"""
 import csv
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from prove_m2_perf import (MIB, Presents, aggregate, check_display, check_motion, input_latency, main,
-                           displayed_content, memory_rows, recovery, scroll_input, stable, validate_w4, window_evidence)
+from prove_m2_perf import (MIB, RESUME_SCHEMA, Presents, _load_resumed_pair, _open_resume, aggregate, check_display,
+                           check_motion, input_latency, main, displayed_content, memory_rows, recovery, scroll_input,
+                           stable, validate_w4, verify, window_evidence)
 
 
 class M2Performance(unittest.TestCase):
@@ -51,6 +53,9 @@ class M2Performance(unittest.TestCase):
                        dict(remote=True), dict(vrr=1), dict(source='callback')):
             with self.subTest(damage=damage), self.assertRaises(ValueError):
                 check_display(dict(display, **damage))
+        check_display(dict(display, virtual=True), allow_virtual_diagnostic=True)
+        with self.assertRaises(ValueError):
+            check_display(dict(display, remote=True), allow_virtual_diagnostic=True)
 
     def test_present_time_uses_system_display_not_submission_or_dropped_frames(self):
         path = self.present_csv([1000, 1016, 1024, 1076, 1092], drop=1024)
@@ -69,6 +74,33 @@ class M2Performance(unittest.TestCase):
             Presents(self.present_csv([100, 116], bad_interval=True), 7, 0x1234, 1000)
         with self.assertRaisesRegex(ValueError, '实际显示帧'):
             Presents(path, 7, 0x5678, 1000)
+
+    def test_display_tolerance_allows_rounding_but_rejects_large_mismatch(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'presents-rounding.csv'
+        with path.open('w', newline='', encoding='utf8') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['Application', 'ProcessID', 'SwapChainAddress', 'QPCTime', 'Dropped',
+                             'PresentMode', 'msUntilDisplayed', 'msBetweenDisplayChange'])
+            writer.writerow(['rune-window.exe', 7, '0x1234', 996, 0, 'Composed: Flip', 4, 0])
+            writer.writerow(['rune-window.exe', 7, '0x1234', 1012, 0, 'Composed: Flip', 4, 17.5])
+        frames = Presents(path, 7, 0x1234, 1000)
+        events = [dict(kind='draw', window='main', seq=1, t=0.994),
+                  dict(kind='present', window='main', seq=1, t=1.0015)]
+        displayed_content([dict(present_qpc=996, seq=1)], frames, events)
+        with self.assertRaisesRegex(ValueError, '呈现时间与系统显示不符'):
+            displayed_content([dict(present_qpc=996, seq=1)], frames,
+                              [events[0], dict(events[1], t=1.005)])
+        bad_path = Path(directory.name) / 'presents-5ms.csv'
+        with bad_path.open('w', newline='', encoding='utf8') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['Application', 'ProcessID', 'SwapChainAddress', 'QPCTime', 'Dropped',
+                             'PresentMode', 'msUntilDisplayed', 'msBetweenDisplayChange'])
+            writer.writerow(['rune-window.exe', 7, '0x1234', 996, 0, 'Composed: Flip', 4, 0])
+            writer.writerow(['rune-window.exe', 7, '0x1234', 1012, 0, 'Composed: Flip', 4, 21.0])
+        with self.assertRaisesRegex(ValueError, '显示序列缺行'):
+            Presents(bad_path, 7, 0x1234, 1000)
 
     def test_system_presentation_matches_visible_text_without_external_camera(self):
         frames = Presents(self.present_csv([1000, 1016, 1033], drop=1016), 7, 0x1234, 1000)
@@ -219,6 +251,62 @@ class M2Performance(unittest.TestCase):
         self.assertTrue(result['private_ws']['continuous_growth'])
         self.assertFalse(result['private_ws']['passed'])
         self.assertFalse(result['private_bytes']['passed'])
+        noise = recovery([dict(ui=dict(private_ws=dict(steady_bytes=100*MIB + i),
+                                       private_bytes=dict(steady_bytes=400*MIB + i * 1024)))
+                          for i in range(5)])
+        self.assertTrue(noise['private_ws']['continuous_growth'])
+        self.assertTrue(noise['private_ws']['continuous_growth_warning'])
+        self.assertTrue(noise['private_ws']['passed'])
+        self.assertTrue(noise['private_bytes']['continuous_growth_warning'])
+        self.assertTrue(noise['private_bytes']['passed'])
+        real_leak = recovery([dict(ui=dict(private_ws=dict(steady_bytes=100*MIB + i * ((MIB // 4) + 1)),
+                                           private_bytes=dict(steady_bytes=400*MIB)))
+                              for i in range(5)])
+        self.assertTrue(real_leak['private_ws']['continuous_growth'])
+        self.assertFalse(real_leak['private_ws']['continuous_growth_warning'])
+        self.assertFalse(real_leak['private_ws']['passed'])
+
+    def test_resume_validates_hashes_and_never_retries_failed_pairs(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        resume_dir = Path(directory.name) / 'summary'
+        identity = dict(schema=RESUME_SCHEMA, manifest_sha256='a'*64, package_sha256='b'*64,
+                        replay_sha256='c'*64, diagnostic=False)
+        _open_resume(resume_dir, identity)
+        with self.assertRaisesRegex(ValueError, '不匹配'):
+            _open_resume(resume_dir, dict(identity, replay_sha256='d'*64))
+        with self.assertRaisesRegex(ValueError, '不匹配'):
+            _open_resume(resume_dir, dict(identity, diagnostic=True))
+
+        passed_rank = dict(passed=True)
+        good_pair = {'rune-w2': dict(P04=passed_rank, P05=dict(scroll=passed_rank, stream=passed_rank)),
+                     'rune-w4': dict(P08=dict(private_ws=passed_rank, private_bytes=passed_rank))}
+        pair_path = resume_dir / 'pair-1.json'
+        pair_path.write_text(json.dumps(dict(
+            pair=1, verified=True, budget_passed=True, result=good_pair,
+            manifest_sha256=identity['manifest_sha256'], package_sha256=identity['package_sha256'],
+            replay_sha256=identity['replay_sha256'], diagnostic=False)), encoding='utf-8')
+        self.assertTrue(_load_resumed_pair(pair_path, 1, identity)['verified'])
+        with self.assertRaisesRegex(ValueError, '不匹配'):
+            _load_resumed_pair(pair_path, 1, dict(identity, package_sha256='e'*64))
+
+        failed_verify = resume_dir / 'pair-2.json'
+        failed_verify.write_text(json.dumps(dict(
+            pair=2, verified=False, budget_passed=False, error='boom',
+            manifest_sha256=identity['manifest_sha256'], package_sha256=identity['package_sha256'],
+            replay_sha256=identity['replay_sha256'], diagnostic=False)), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '禁止重试'):
+            _load_resumed_pair(failed_verify, 2, identity)
+
+        budget_fail = resume_dir / 'pair-3.json'
+        bad_pair = {'rune-w2': dict(P04=dict(passed=False), P05=dict(scroll=passed_rank, stream=passed_rank)),
+                    'rune-w4': dict(P08=dict(private_ws=passed_rank, private_bytes=passed_rank))}
+        budget_fail.write_text(json.dumps(dict(
+            pair=3, verified=True, budget_passed=False, result=bad_pair,
+            manifest_sha256=identity['manifest_sha256'], package_sha256=identity['package_sha256'],
+            replay_sha256=identity['replay_sha256'], diagnostic=False)), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '禁止重试'):
+            _load_resumed_pair(budget_fail, 3, identity)
 
     def test_only_p06_uses_median_and_warmup_never_counts(self):
         def pair(mib, passed):
@@ -240,6 +328,19 @@ class M2Performance(unittest.TestCase):
             with patch('sys.stderr'), self.assertRaises(SystemExit) as error:
                 main()
         self.assertEqual(error.exception.code, 2)
+
+    def test_cli_passes_virtual_diagnostic_flag_and_records_output(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('evidence', 'package', 'replay'):
+                (root / name).mkdir()
+            fake = dict(scores={'P04': {'passed': True}}, diagnostic=True)
+            with patch('prove_m2_perf.verify', return_value=fake) as mocked, \
+                 patch('sys.argv', ['proof', str(root / 'evidence'), '--package', str(root / 'package'),
+                                    '--replay', str(root / 'replay'), '--foreground', '--allow-virtual-diagnostic']), \
+                 patch('sys.stdout'):
+                self.assertEqual(main(), 0)
+            self.assertTrue(mocked.call_args.kwargs['allow_virtual_diagnostic'])
 
 
 if __name__ == '__main__':

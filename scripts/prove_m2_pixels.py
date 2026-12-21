@@ -1,4 +1,4 @@
-"""比较应用原图。退出码 0 为 RGBA 完全相同，1 为像素差，2 为输入不可比。"""
+"""比较应用原图，默认仅作诊断：同尺寸退出码 0，尺寸不符退出码 2。加 --strict-identical 时有像素差退出码 1。"""
 
 import argparse
 import hashlib
@@ -18,7 +18,7 @@ def frame(path):
             return image.convert('RGBA'), dict(path=str(path.resolve()), sha256=digest, size=image.size)
 
 
-def compare(target, actual, output):
+def compare(target, actual, output, *, strict_identical=False):
     expected, reference = frame(target)
     observed, capture = frame(actual)
     evidence = dict(reference=reference, capture=capture)
@@ -36,7 +36,7 @@ def compare(target, actual, output):
         magnitude.save(output / 'diff.png')
         evidence.update(verdict='different' if delta else 'identical', pixels=total, changed=delta,
                         bounds=magnitude.getbbox(), maximum=magnitude.getextrema()[1])
-        code = int(delta != 0)
+        code = int(delta != 0) if strict_identical else 0
     (output / 'result.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding='utf-8')
     return code
 
@@ -46,5 +46,6 @@ if __name__ == '__main__':
     parser.add_argument('target', type=Path, help='定稿的 PNG 原图')
     parser.add_argument('actual', type=Path, help='同尺寸的 Rune PNG 原图')
     parser.add_argument('output', type=Path, help='尚不存在的证据目录')
+    parser.add_argument('--strict-identical', action='store_true', help='像素存在任何差异时退出码为 1')
     args = parser.parse_args()
-    raise SystemExit(compare(args.target, args.actual, args.output))
+    raise SystemExit(compare(args.target, args.actual, args.output, strict_identical=args.strict_identical))

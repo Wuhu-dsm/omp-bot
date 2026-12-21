@@ -40,24 +40,36 @@ def verify_source(source, output):
         raise ValueError('窗口依赖锁不匹配')
 
 
+def _sync_bytes(path, data):
+    """内容未变时不覆写，保留 mtime 以免破坏 Cargo 增量编译。"""
+    if path.is_file() and path.read_bytes() == data:
+        return
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 @contextmanager
 def locked_project(source, output, temp=TEMP, *, binary='rune-window'):
-    """离屏和原生共用检查逻辑，临时清单只替换本地源码位置。"""
+    """离屏和原生共用检查逻辑，稳定临时目录只替换本地源码位置以保留 Cargo 增量缓存。"""
     verify_source(source, output)
-    with tempfile.TemporaryDirectory(prefix='rune-build-', dir=temp) as tmp:
-        folder = Path(tmp)
-        manifest = (PRODUCT / 'window/Cargo.toml').read_text(encoding='utf-8')
-        git = f'git = "https://github.com/anomalyco/rune", rev = "{REV}"'
-        for package in ('rune', 'rune-kit-core', 'rune-url'):
-            start = package + ' = { '
-            if manifest.count(start + git) != 1:
-                raise ValueError(f'{package} 必须引用锁定的 Rune 版本')
-            manifest = manifest.replace(start + git, start + f'path = "{source.as_posix()}/crates/{package}"')
-        manifest = manifest.replace('path = ".."', f'path = "{PRODUCT.as_posix()}"')
-        manifest += f'\n[[bin]]\nname = "{binary}"\npath = "{PRODUCT.as_posix()}/window/src/main.rs"\n'
-        (folder / 'Cargo.toml').write_text(manifest, encoding='utf-8')
-        shutil.copyfile(PRODUCT / 'window/snapshot.lock', folder / 'Cargo.lock')
-        yield folder
+    key = hashlib.sha256(
+        f'{binary}\0{source.resolve().as_posix()}\0{PRODUCT.resolve().as_posix()}'.encode('utf-8')
+    ).hexdigest()[:12]
+    folder = Path(temp) / f'rune-build-{binary}-{key}'
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = (PRODUCT / 'window/Cargo.toml').read_text(encoding='utf-8')
+    git = f'git = "https://github.com/anomalyco/rune", rev = "{REV}"'
+    for package in ('rune', 'rune-kit-core', 'rune-url'):
+        start = package + ' = { '
+        if manifest.count(start + git) != 1:
+            raise ValueError(f'{package} 必须引用锁定的 Rune 版本')
+        manifest = manifest.replace(start + git, start + f'path = "{source.as_posix()}/crates/{package}"')
+    manifest = manifest.replace('path = ".."', f'path = "{PRODUCT.as_posix()}"')
+    manifest += f'\n[[bin]]\nname = "{binary}"\npath = "{PRODUCT.as_posix()}/window/src/main.rs"\n'
+    _sync_bytes(folder / 'Cargo.toml', manifest.encode('utf-8'))
+    _sync_bytes(folder / 'Cargo.lock', (PRODUCT / 'window/snapshot.lock').read_bytes())
+    yield folder
 
 
 def build(source, output):

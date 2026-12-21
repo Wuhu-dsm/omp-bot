@@ -13,6 +13,16 @@ from urllib.parse import unquote, urlsplit
 MATRIX = 'docs/2.0/native-selection/testing.md'
 PROVE = 'experiments/native-selection/prove.py'
 WEB = {'wry', 'webview2-com', 'webview2-sys', 'webkit2gtk', 'tauri-runtime-wry', 'cef'}
+WEBVIEW_MODULE = 'apps/desktop/rune/window/src/live/webview.rs'
+WEBVIEW_MARKERS = ('EmbeddedBrowserWebView.dll', 'CreateWebViewEnvironmentWithOptionsInternal')
+FORBIDDEN_WEBVIEW_APIS = (
+    'AddHostObjectToScript',
+    'add_WebMessageReceived',
+    'PostWebMessageAsJson',
+    'PostWebMessageAsString',
+    'SetVirtualHostNameToFolderMapping',
+    'webview2loader.dll',
+)
 PROTOTYPE_EXTS = ('.html', '.htm', '.css', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx')
 PROTOTYPE_MANIFESTS = ('package.json', 'package-lock.json', 'bun.lock', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.toml')
 DESKTOP_CODE_EXTS = ('.rs', '.toml', '.json', '.py', '.mts', '.mjs', '.js', '.ts', '.tsx')
@@ -150,8 +160,16 @@ def check_native(files):
         ):
             yield f'{path} 一次性 Web 原型请放入已忽略的 out/prototypes/<slice>/，不要提交进仓库'
         if path.startswith('apps/desktop/') and path.endswith(DESKTOP_CODE_EXTS):
-            if PROTOTYPE_REF.search(read(path)):
+            text = read(path)
+            if PROTOTYPE_REF.search(text):
                 yield f'{path} 原生桌面禁止引用原型目录，请将确认后的规格用 Rust + Rune 实现'
+            code = re.sub(r'(?m)^\s*//.*$', '', text)
+            if path == WEBVIEW_MODULE:
+                for api in FORBIDDEN_WEBVIEW_APIS:
+                    if api.lower() in code.lower():
+                        yield f'{path} M2.5 隔离 WebView2 禁止调用或暴露 {api}'
+            elif Path(path).name == 'webview.rs' or any(mark in code for mark in WEBVIEW_MARKERS):
+                yield f'{path} WebView2 动态加载仅允许隔离在 {WEBVIEW_MODULE}'
         if path.endswith('/package.json') or path == 'package.json':
             package = json.loads(read(path))
             for key in ('dependencies', 'devDependencies', 'optionalDependencies'):
