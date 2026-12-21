@@ -40,10 +40,6 @@ struct BlobChunk {
     data: String,
 }
 
-const KEEP_SETTLED_MAIN: usize = 128;
-const EVICT_SETTLED_HIGH: usize = 160;
-const GONE_BATCH_SIZE: usize = 256;
-
 #[derive(Default)]
 pub(crate) struct Wire {
     pending: Vec<u8>,
@@ -55,81 +51,6 @@ pub(crate) struct Wire {
     published: Option<u64>,
     changes: Vec<Value>,
     lost: Vec<String>,
-    /// 各表面已驱逐顶层 `main` 块 -> 其后首个保留兄弟 ID（用于重映射在途帧）。
-    evicted: HashMap<String, HashMap<String, Option<String>>>,
-    /// 等待借当前有效 `grant` 以 `bound_header("e", grant)` 回传给 OMP 的 `gone` 批次。
-    pending_gone: HashMap<String, Vec<String>>,
-}
-
-fn resolve_surviving_before(
-    before: &str,
-    evicted: &HashMap<String, Option<String>>,
-) -> Option<String> {
-    let mut cur = before;
-    for _ in 0..=evicted.len() {
-        let Some(next) = evicted.get(cur) else {
-            return Some(cur.to_owned());
-        };
-        cur = next.as_deref()?;
-    }
-    None
-}
-
-/// 镜像 OMP `backend.ts#forget` 的在途帧收敛规则：跳过已驱逐节点操作，重映射 `before` 兄弟，
-/// 若已驱逐的块因状态变更被 `add` 重建，则将其移出驱逐集合。
-fn filter_evicted_op(
-    op: &mut Value,
-    evicted: &mut HashMap<String, Option<String>>,
-    pending_gone: &mut Vec<String>,
-) -> bool {
-    if evicted.is_empty() {
-        return true;
-    }
-    let Some(kind) = op[0].as_str() else {
-        return true;
-    };
-    match kind {
-        "del" | "settle" | "set" | "text" | "splice" => {
-            if op[1].as_str().is_some_and(|id| evicted.contains_key(id)) {
-                return false;
-            }
-        }
-        "add" => {
-            if op[2].as_str().is_some_and(|p| evicted.contains_key(p)) {
-                return false;
-            }
-            if let Some(id) = op[1].as_str()
-                && evicted.remove(id).is_some()
-            {
-                pending_gone.retain(|queued| queued != id);
-            }
-            if let Some(before) = op[3].as_str()
-                && evicted.contains_key(before)
-            {
-                op[3] = match resolve_surviving_before(before, evicted) {
-                    Some(next) => Value::String(next),
-                    None => Value::Null,
-                };
-            }
-        }
-        "move" => {
-            if op[1].as_str().is_some_and(|id| evicted.contains_key(id))
-                || op[2].as_str().is_some_and(|p| evicted.contains_key(p))
-            {
-                return false;
-            }
-            if let Some(before) = op[3].as_str()
-                && evicted.contains_key(before)
-            {
-                op[3] = match resolve_surviving_before(before, evicted) {
-                    Some(next) => Value::String(next),
-                    None => Value::Null,
-                };
-            }
-        }
-        _ => (),
-    }
-    true
 }
 
 pub(crate) fn packet(
@@ -311,8 +232,6 @@ impl Wire {
                 "o" | "x" => {
                     let id = string(&data["id"])?;
                     self.lost.retain(|v| v != id);
-                    self.evicted.remove(id);
-                    self.pending_gone.remove(id);
                     self.published = None;
                     self.changes.clear();
                     if let Some(current) = self.surfaces.last_mut() {
@@ -360,35 +279,27 @@ impl Wire {
                     } else {
                         Vec::new()
                     };
-                    let evicted_map = self.evicted.entry(sf.to_owned()).or_default();
-                    let gone_queue = self.pending_gone.entry(sf.to_owned()).or_default();
                     for mut op in raw_ops {
-                        if can_evict && !filter_evicted_op(&mut op, evicted_map, gone_queue) {
-                            continue;
-                        }
-                        surface.apply(&op)?;
-                        if active && self.published.is_some() {
+                        let applied = if can_evict {
+                            surface.apply_with_eviction(&mut op)?
+                        } else {
+                            surface.apply(&op)?;
+                            true
+                        };
+                        if applied && active && self.published.is_some() {
                             kept_ops.push(op);
                         }
                     }
                     surface.last = Some(s);
                     packet(input, "e", &json!({"ev":"ack","sf":sf,"s":s}))?;
                     if can_evict {
-                        let evicted_now =
-                            surface.evict_settled_main(KEEP_SETTLED_MAIN, EVICT_SETTLED_HIGH);
-                        for (id, next_surviving) in evicted_now {
-                            evicted_map.insert(id.clone(), next_surviving);
-                            gone_queue.push(id.clone());
-                            if self.published.is_some() {
-                                kept_ops.push(json!(["del", id]));
-                            }
+                        let evicted_ids = surface.evict_settled_main_queued(
+                            omp_protocol::surface::KEEP_SETTLED_MAIN,
+                            omp_protocol::surface::EVICT_SETTLED_HIGH,
+                        );
+                        if self.published.is_some() {
+                            kept_ops.extend(evicted_ids.into_iter().map(|id| json!(["del", id])));
                         }
-                    }
-                    if evicted_map.is_empty() {
-                        self.evicted.remove(&sf);
-                    }
-                    if gone_queue.is_empty() {
-                        self.pending_gone.remove(&sf);
                     }
                     if !active {
                         surface.effects.clear();
@@ -407,9 +318,7 @@ impl Wire {
     pub(crate) fn has_pending_gone(&self) -> bool {
         self.lost.is_empty()
             && !self.in_setup()
-            && self
-                .surface()
-                .is_some_and(|s| self.pending_gone.contains_key(&s.id))
+            && self.surface().is_some_and(Surface::has_pending_gone)
     }
 
     pub(crate) fn flush_gone(
@@ -420,20 +329,14 @@ impl Wire {
         if !self.lost.is_empty() || self.in_setup() {
             return Ok(());
         }
-        let Some(sf) = self.surface().map(|s| s.id.clone()) else {
-            return Ok(());
-        };
-        let Some(ids) = self.pending_gone.remove(&sf) else {
-            return Ok(());
-        };
-        if ids.is_empty() {
-            return Ok(());
-        }
         let Some(header) = bound_header("e", grant) else {
-            self.pending_gone.insert(sf, ids);
             return Ok(());
         };
-        for chunk in ids.chunks(GONE_BATCH_SIZE) {
+        let Some(surface) = self.surfaces.last_mut().filter(|s| s.last.is_some()) else {
+            return Ok(());
+        };
+        let sf = surface.id.clone();
+        for chunk in surface.take_pending_gone_chunks(omp_protocol::surface::GONE_BATCH_SIZE) {
             packet(input, &header, &json!({"ev":"gone","sf":sf,"ids":chunk}))?;
         }
         Ok(())
