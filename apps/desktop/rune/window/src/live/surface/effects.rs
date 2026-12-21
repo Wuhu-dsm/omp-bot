@@ -1,9 +1,8 @@
 //! 每批 TSP 动作只消费一次。节点 id 只在当前 OMP 表面内解析，不直接当作 Rune 控件名。
 use super::{HashMap, State, Value};
+use crate::conversation::LINE;
 use rune::Tx;
 use std::ops::Range;
-
-pub(crate) const LINE_HEIGHT: f32 = 25.2;
 
 pub(in crate::live) struct Targets(HashMap<String, Option<Range<usize>>>);
 
@@ -46,6 +45,7 @@ pub(in crate::live) fn apply(s: &mut State, tx: &mut Tx, targets: Targets) {
             if s.read_only
                 || s.show_approval
                 || s.ui.modal()
+                || crate::live::links::active(s)
                 || crate::dock::menu_open(s)
                 || s.draft.is_composing()
             {
@@ -69,18 +69,22 @@ pub(in crate::live) fn apply(s: &mut State, tx: &mut Tx, targets: Targets) {
         if op[0] == "reveal" {
             // 按本次提交后的真实高度定位，不用上一帧的坐标。只对显式跳转取消布局弹簧。
             tx.instant();
-            let key = format!("line-{}", rows.start);
+            let Some(key) = s.live.timeline.index.key(rows.start).map(str::to_owned) else {
+                continue;
+            };
             match how {
                 "nearest" => tx.scroll_into_view_in("stream", key),
-                "start" => tx.scroll_key_to(key, 0.),
+                "start" => tx.scroll_key_to(format!("{key}/reading-content"), 0.),
                 "end" => {
                     s.live.timeline.reveal_end = Some(rows.end - 1);
-                    tx.scroll_key_to("reveal-end", s.ui.stream_height);
+                    if let Some(key) = s.live.timeline.index.key(rows.end - 1) {
+                        tx.scroll_key_to(format!("{key}/reveal-end"), s.ui.stream_height);
+                    }
                 }
                 _ => (),
             }
         } else if op[0] == "scroll" {
-            let page = (s.ui.stream_height - LINE_HEIGHT).max(LINE_HEIGHT);
+            let page = (s.ui.stream_height - LINE).max(LINE);
             let dy = match how {
                 "start" => {
                     tx.scroll_to_instant("stream", 0., 0.);
@@ -90,8 +94,8 @@ pub(in crate::live) fn apply(s: &mut State, tx: &mut Tx, targets: Targets) {
                     tx.scroll_to_bottom_instant("stream");
                     continue;
                 }
-                "line-up" => -LINE_HEIGHT,
-                "line-down" => LINE_HEIGHT,
+                "line-up" => -LINE,
+                "line-down" => LINE,
                 "page-up" => -page,
                 "page-down" => page,
                 _ => continue,

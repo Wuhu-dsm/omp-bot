@@ -3,10 +3,18 @@ use super::State;
 use crate::mounted::{accepts_input, path_allows};
 mod effects;
 pub(super) use effects::apply;
+mod index;
+pub(crate) use index::{
+    Author, count as reading_count, incomplete as reading_incomplete, loading as reading_loading,
+    page, request as request_reading, request_top as request_reading_top,
+    revision as reading_revision, with_entry as with_reading_entry,
+};
 mod messages;
 mod panels;
 mod reading;
+pub(crate) mod rich;
 pub(crate) use panels::{editor_blocked, notices, panel_key, pause_bar, resume_button};
+pub(crate) use reading::rich_key;
 #[cfg(all(test, feature = "snapshot"))]
 mod message_tests;
 #[cfg(all(test, feature = "snapshot"))]
@@ -16,26 +24,172 @@ use rune::{Mark, MarkRange, TextEdit};
 use rune_conversation::replay::offset;
 
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Default)]
 pub(super) struct Timeline {
-    rows: Vec<Line>,
+    rows: std::rc::Rc<std::cell::RefCell<Vec<Line>>>,
+    index: index::Index,
+    mounted_messages: usize,
     reveal_end: Option<usize>,
     chips: Vec<String>,
     draft_chips: Vec<(String, String)>,
+    link_rows: BTreeMap<usize, Rc<[super::links::Link]>>,
     panels: panels::Panels,
+    sources: HashMap<usize, Source>,
+    folds: messages::Folds,
+    media: Option<Rc<rich::Media>>,
+}
+
+pub(crate) fn setup_rich(s: &mut State, wake: rune::Waker) {
+    s.live.timeline.media = Some(Rc::new(rich::Media::new(wake)));
+}
+
+struct Source {
+    id: String,
+    owner: String,
+    stream: bool,
+    tail: bool,
+    serial: u64,
+    epoch: u64,
+}
+
+impl Source {
+    fn key(&self, len: usize) -> rune_kit_core::markdown::StreamSourceKey {
+        rune_kit_core::markdown::StreamSourceKey::new(self.serial, self.epoch, len)
+    }
+
+    fn update(
+        old: Option<(Self, String)>,
+        id: &str,
+        owner: &str,
+        text: &str,
+        stream: bool,
+    ) -> (Self, String) {
+        static SERIAL: AtomicU64 = AtomicU64::new(1);
+        let (mut source, mut content) =
+            old.filter(|(s, _)| s.owner == owner).unwrap_or_else(|| {
+                (
+                    Self {
+                        id: id.into(),
+                        owner: owner.into(),
+                        stream,
+                        tail: true,
+                        serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+                        epoch: 1,
+                    },
+                    String::new(),
+                )
+            });
+        if let Some(tail) = text.strip_prefix(content.as_str()) {
+            content.push_str(tail);
+        } else {
+            // Reuse the buffer, but invalidate Rune's append-only proof on a TSP splice.
+            let common = content
+                .bytes()
+                .zip(text.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let common = text.floor_char_boundary(common);
+            content.truncate(common);
+            content.push_str(&text[common..]);
+            source.epoch = source.epoch.wrapping_add(1);
+        }
+        source.stream = stream;
+        source.tail = true;
+        (source, content)
+    }
+}
+
+pub(super) fn poll_reading(s: &mut State) {
+    index::poll(s);
+}
+
+pub(crate) fn reading_messages(s: &State) -> usize {
+    let t = &s.live.timeline;
+    t.index.archive.rows.len() + t.mounted_messages
+}
+
+pub(crate) fn reading_content_version(s: &State) -> u64 {
+    s.live.timeline.index.content
+}
+
+pub(crate) fn reading_lookup<R>(s: &State, key: &str, f: impl FnOnce(&str) -> R) -> Option<R> {
+    let t = &s.live.timeline;
+    if let Some(i) = t.index.mounted(key) {
+        let rows = t.rows.borrow();
+        return index::message(rows.get(i)?).map(|(_, body)| f(body));
+    }
+    t.index
+        .archive
+        .rows
+        .iter()
+        .find(|row| row.key == key)
+        .map(|row| f(&row.body))
+}
+
+pub(crate) fn reading_prompt(s: &State, anchor: &str, forward: bool) -> Option<String> {
+    let t = &s.live.timeline;
+    let archive = &t.index.archive.rows;
+    let i = archive
+        .iter()
+        .position(|r| r.key == anchor)
+        .or_else(|| t.index.mounted(anchor).map(|i| i + archive.len()));
+    let range = if forward {
+        i.map_or(0, |n| n + 1)..reading_count(s)
+    } else {
+        0..i.unwrap_or_else(|| reading_count(s))
+    };
+    let prompt = |i| {
+        with_reading_entry(s, i, |key, who, _| {
+            (who == Author::User).then(|| key.to_owned())
+        })
+        .flatten()
+    };
+    if forward {
+        range.filter_map(prompt).next()
+    } else {
+        range.rev().filter_map(prompt).next()
+    }
 }
 
 pub(crate) fn draft_chips(s: &State) -> &[(String, String)] {
     &s.live.timeline.draft_chips
 }
 
+pub(crate) fn links(s: &State) -> impl DoubleEndedIterator<Item = (usize, &Rc<[super::links::Link]>)> {
+    s.live.timeline.link_rows.iter().map(|(&i, links)| (i, links))
+}
+
+pub(crate) fn with_link_source<T>(
+    s: &State,
+    i: usize,
+    use_source: impl FnOnce(&str, &[super::links::Link]) -> T,
+) -> Option<T> {
+    let timeline = &s.live.timeline;
+    let rows = timeline.rows.borrow();
+    let (_, body) = index::message(rows.get(i)?)?;
+    Some(use_source(body, timeline.link_rows.get(&i)?.as_ref()))
+}
+
+pub(super) fn message_link_refs(s: &State, i: usize) -> Option<&Rc<[super::links::Link]>> {
+    s.live.timeline.link_rows.get(&i)
+}
+
 enum Line {
     User(String, String),
     Answer(String),
     Item(String, String),
+    FileMention(String, String),
+    Gallery(Vec<crate::dock::FilePicture>),
     Message(messages::Message),
+    Thinking(messages::Thinking),
+    Diagnostic(messages::Diagnostic),
+    Rich(rich::Block),
 }
 
 fn role(node: &Value) -> &str {
@@ -47,13 +201,7 @@ fn span_text(p: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|span| {
-            if span["href"].is_string() {
-                Some("〔图片〕")
-            } else {
-                span["t"].as_str()
-            }
-        })
+        .filter_map(|span| span["t"].as_str())
         .collect()
 }
 
@@ -110,23 +258,120 @@ pub(crate) fn original(edit: &TextEdit) -> String {
     let mut cursor = 0;
     for (range, original) in edit.pills() {
         text.push_str(&edit.text[cursor..range.start]);
-        text.push_str(original);
+        if crate::dock::attachment_pill(original) {
+            text.push_str(&edit.text[range.clone()]);
+        } else {
+            text.push_str(original);
+        }
         cursor = range.end;
     }
     text.push_str(&edit.text[cursor..]);
     text
 }
 
+enum Projection {
+    Full,
+    Applied,
+    Updated,
+}
+
+// A packet that only edits already projected answer bodies cannot affect tree structure,
+// approval, visibility, composer props or focus. All mixed batches use the full projector.
+fn text_patch(s: &mut State, msg: &Value) -> std::io::Result<Projection> {
+    if msg["op"] != "patch"
+        || msg["binding"] != s.live.binding
+        || msg["sf"] != s.live.surface
+        || msg["sync_draft"] == true
+        || s.live.tree.suspended
+        || s.live.guide.is_some()
+    {
+        return Ok(Projection::Full);
+    }
+    let t = &mut s.live.timeline;
+    let mut rows = t.rows.borrow_mut();
+    let Some(ops) = msg["ops"].as_array().filter(|ops| !ops.is_empty()) else {
+        return Ok(Projection::Full);
+    };
+    let mut edits = Vec::with_capacity(ops.len());
+    let mut append_only = true;
+    for op in ops {
+        if !matches!(op[0].as_str(), Some("text" | "splice")) {
+            return Ok(Projection::Full);
+        }
+        let Some(id) = op[1].as_str() else {
+            return Ok(Projection::Full);
+        };
+        let Some(i) = t.index.source_slot(id) else {
+            return Ok(Projection::Full);
+        };
+        if !matches!(rows.get(i), Some(Line::Answer(_)))
+            || s.live
+                .tree
+                .nodes
+                .get(id)
+                .is_some_and(|node| node.data["p"]["source"].is_string())
+        {
+            return Ok(Projection::Full);
+        }
+        append_only &= op[0] == "text" && op[2] == "append";
+        edits.push((id, i));
+    }
+    // Sequence numbers and text ranges are checked by the same applier as full projection.
+    s.live.tree.apply_patch(msg)?;
+    if edits.iter().any(|(id, _)| {
+        s.live
+            .tree
+            .nodes
+            .get(*id)
+            .and_then(|n| n.data["p"]["text"].as_str())
+            .is_none_or(str::is_empty)
+    }) {
+        // The packet was already applied; an emptied block changes the row count and needs
+        // normal projection of the updated tree, not a second application of the packet.
+        return Ok(Projection::Applied);
+    }
+    for (id, i) in edits {
+        if let Line::Answer(body) = &mut rows[i] {
+            let next = s.live.tree.nodes[id].data["p"]["text"]
+                .as_str()
+                .unwrap_or_default();
+            if append_only {
+                body.push_str(&next[body.len()..]);
+            } else {
+                if let Some(source) = t.sources.get_mut(&i) {
+                    source.epoch = source.epoch.wrapping_add(1);
+                }
+                next.clone_into(body);
+            }
+            if super::links::might_contain_links(body) {
+                t.link_rows.insert(i, super::links::extract(body));
+            } else {
+                t.link_rows.remove(&i);
+            }
+        }
+    }
+    t.index.content = t.index.content.wrapping_add(1);
+    s.ui.bind(msg);
+    Ok(Projection::Updated)
+}
+
 /// 只从上游的节点角色和动作字段获取语义，绝不按回复顺序判断作者。
 pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::Targets> {
     let mut targets = effects::Targets::requested(message);
-    let nodes = s.live.tree.update(message)?;
+    let nodes = match text_patch(s, message)? {
+        Projection::Full => s.live.tree.update(message)?,
+        Projection::Applied => s.live.tree.rows(),
+        Projection::Updated => return Ok(targets),
+    };
     if s.live.client
         && let Some(next) = message["binding"]["root"].as_str()
         && !s.ui.current.is_empty()
         && s.ui.current != next
     {
         // 仅暂存仍在输入框里的视图草稿。历史、已发送命令和文件选择不随草稿转移。
+        if !s.draft.is_composing() {
+            crate::dock::discard_file_pills(&mut s.draft);
+        }
         if !s.draft.text.is_empty()
             && !s.draft.is_composing()
             && !matches!(s.draft.text.trim(), "/new" | "/quit" | "/q" | "/exit")
@@ -136,6 +381,15 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 .insert(s.ui.current.clone(), std::mem::take(&mut s.draft));
         }
         s.draft = s.ui.drafts.remove(next).unwrap_or_default();
+    }
+    let same_document = s.live.binding["host"] == message["binding"]["host"]
+        && s.live.binding["root"] == message["binding"]["root"]
+        && s.live.surface == message["sf"];
+    if !same_document {
+        crate::shell::invalidate_reading(&mut s.ui);
+        s.controls.expanded.clear();
+        s.ui.copying = None;
+        s.ui.feedback.clear();
     }
     s.ui.bind(message);
     s.live.guide = None;
@@ -159,7 +413,18 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         s.live.completing = None;
     }
     if input_changed
-        || (s.live.surface != message["sf"] && matches!(s.intent, Some(crate::Intent::Panel(_))))
+        || (s.live.surface != message["sf"]
+            && matches!(
+                s.intent,
+                Some(
+                    crate::Intent::Panel(_)
+                        | crate::Intent::Queue(_)
+                        | crate::Intent::Usage(_)
+                        | crate::Intent::Side(_)
+                        | crate::Intent::Paste(_)
+                        | crate::Intent::Messages { .. }
+                )
+            ))
     {
         s.controls.pending_picker = None;
         s.live.edit_waiting = false;
@@ -192,21 +457,50 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     s.ui.completion = None;
     s.ui.suggestions.clear();
     s.ui.ghost.clear();
-    s.ui.context = None;
     s.ui.context_label.clear();
     s.ui.context_limit.clear();
-    let mut data = Timeline::default();
+    let same_root = ["host", "root", "window"]
+        .iter()
+        .all(|&key| current[key] == binding[key]);
+    let mut prior = HashMap::new();
+    if same_root {
+        let mut slots = std::mem::take(&mut s.live.timeline.sources);
+        for (i, row) in std::mem::take(&mut *s.live.timeline.rows.borrow_mut())
+            .into_iter()
+            .enumerate()
+        {
+            if let Line::Answer(body) = row
+                && let Some(src) = slots.remove(&i)
+            {
+                prior.insert(src.id.clone(), (src, body));
+            }
+        }
+    }
+    let mut data = Timeline {
+        media: s.live.timeline.media.take(),
+        folds: if same_root {
+            std::mem::take(&mut s.live.timeline.folds)
+        } else {
+            Default::default()
+        },
+        ..Timeline::default()
+    };
+    let mut answer_tails = HashMap::new();
+    let mut last_user = None;
+    let mut rows = Vec::new();
+    let mut ids = Vec::new();
     let mut sample = json!({"actions":{}});
     let mut model_trigger = false;
     let mut editor = Value::Null;
     let mut draft = &Value::Null;
     let mut tool = None;
     let mut consumed = 0;
+    let mut galleries = HashMap::new();
     for (index, &n) in nodes.iter().enumerate() {
         if index < consumed {
             continue;
         }
-        let first = data.rows.len();
+        let first = rows.len();
         let p = &n["p"];
         let interactive = || path_allows(n, |id| by_id.get(id).copied(), accepts_input);
         let visible = || path_allows(n, |id| by_id.get(id).copied(), |p| p["hidden"] != true);
@@ -215,10 +509,15 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 && (matches!(
                     role(n),
                     "omp.advisor"
+                        | "omp.btw.aside"
                         | "omp.skill"
                         | "omp.notice.info"
                         | "omp.error"
                         | "omp.errorBanner"
+                        | "omp.assistant.request"
+                        | "omp.thinking"
+                        | "omp.thinking.live"
+                        | "omp.marker.request"
                         | "omp.overlay.pause"
                         | "omp.overlay.hotkeys"
                         | "omp.hook.loader"
@@ -244,7 +543,40 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 continue;
             }
             let group = &nodes[index..end];
-            if role(n) == "omp.composer.chip" {
+            if role(n) == "omp.notice.info"
+                && ancestor(n, &["omp.status-block"]).is_some()
+                && let Some(spans) = group.iter().find_map(|node| node["p"]["spans"].as_array())
+                && spans.first().is_some_and(|span| span["t"] == "Read")
+                && let Some(path_index) = spans.iter().position(|span| span["s"] == "path")
+                && let Some(path) = spans[path_index]["t"].as_str()
+            {
+                let detail = spans
+                    .last()
+                    .and_then(|span| span["t"].as_str())
+                    .unwrap_or_default();
+                let detail = match detail {
+                    "image" => "图片".into(),
+                    "unknown lines" => "行数未知".into(),
+                    _ => detail
+                        .strip_prefix("skipped: binary, ")
+                        .map(|size| format!("已跳过 · 二进制文件 · {size}"))
+                        .or_else(|| {
+                            detail
+                                .strip_prefix("skipped: ")
+                                .map(|size| format!("已跳过 · {size}"))
+                        })
+                        .or_else(|| {
+                            detail
+                                .strip_suffix(" lines")
+                                .or_else(|| detail.strip_suffix(" line"))
+                                .map(|count| format!("{count} 行"))
+                        })
+                        .unwrap_or_else(|| detail.to_owned()),
+                };
+                rows.push(Line::FileMention(path.to_owned(), detail));
+                ids.push(n["id"].as_str().unwrap_or_default().to_owned());
+                targets.remember(n, &by_id, first..rows.len());
+            } else if role(n) == "omp.composer.chip" {
                 if ancestor(n, &["omp.composer.chips"]).is_some()
                     && ancestor(n, &["omp.editor", "omp.user", "omp.assistant"]).map(role)
                         == Some("omp.editor")
@@ -254,14 +586,46 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                     data.chips.push("已附加图片".into());
                 }
             } else if let Some(row) = messages::project(group) {
-                data.rows.push(row);
+                rows.push(row);
+                ids.push(n["id"].as_str().unwrap_or_default().to_owned());
                 for &child in group {
-                    targets.remember(child, &by_id, first..data.rows.len());
+                    targets.remember(child, &by_id, first..rows.len());
                 }
             } else {
                 data.panels.project(group);
             }
             continue;
+        }
+        if n["k"] == "image"
+            && visible()
+            && let Some(id) = p["blob"].as_str()
+        {
+            let group = ancestor(n, &["omp.reads.images", "omp.user.images"]).unwrap_or(n)["id"]
+                .as_str()
+                .unwrap_or_default();
+            let gallery = *galleries.entry(group).or_insert_with(|| {
+                let at = rows.len();
+                rows.push(Line::Gallery(Vec::new()));
+                at
+            });
+            if let Line::Gallery(pictures) = &mut rows[gallery] {
+                pictures.push(crate::dock::FilePicture {
+                    id: id.to_owned(),
+                    title: p["alt"]
+                        .as_str()
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or("图片")
+                        .to_owned(),
+                });
+            }
+            targets.remember(n, &by_id, gallery..gallery + 1);
+        }
+        if n["k"] == "attachment"
+            && visible()
+            && ancestor(n, &["omp.reads.files"]).is_some()
+            && let Some(name) = p["name"].as_str()
+        {
+            rows.push(Line::FileMention(name.to_owned(), "文件".into()));
         }
         let text = p["text"].as_str().unwrap_or("");
         if n["k"] == "editor" && p["sendable"] == true && interactive() {
@@ -327,27 +691,65 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         if n["k"] == "item" && s.ui.completion.is_some() && interactive() {
             super::composer::completion(&mut s.ui, n);
         }
-        if n["k"] == "md" && !text.is_empty() {
-            match ancestor(
-                n,
-                &[
-                    "omp.user",
-                    "omp.assistant",
-                    "omp.thinking",
-                    "omp.thinking.live",
-                    "omp.thinking.extension",
-                ],
-            )
-            .map(role)
+        let reply = ancestor(n, &["omp.user", "omp.assistant", "omp.assistant.rewound"]);
+        let thought_extension = ancestor(n, &["omp.thinking.extension"]).is_some();
+        if n["k"] == "md" && visible() && !thought_extension {
+            let id = n["id"].as_str().unwrap_or_default();
+            let source = p["source"].as_str().unwrap_or(text);
+            match reply
+                .filter(|_| !source.is_empty())
+                .map(|node| (role(node), node))
             {
-                Some("omp.user") => data
-                    .rows
-                    .push(Line::User(n["id"].as_str().unwrap().into(), text.into())),
-                Some("omp.assistant") => data.rows.push(Line::Answer(text.into())),
-                Some("omp.thinking.live") => {
-                    data.rows.push(Line::Item("思考中".into(), String::new()))
+                Some(("omp.user", node)) => {
+                    // 同一条消息的多个正文节点在树的深度优先顺序中相邻。
+                    if last_user != Some(&node["id"]) {
+                        data.mounted_messages += 1;
+                        last_user = Some(&node["id"]);
+                    }
+                    rows.push(Line::User(id.into(), source.into()));
                 }
-                _ => (),
+                Some((_, node)) => {
+                    let stream =
+                        p["stream"] == true && n["settled"] != true && node["settled"] != true;
+                    let owner = node["id"].as_str().unwrap_or_default();
+                    let (meta, body) = Source::update(prior.remove(id), id, owner, source, stream);
+                    if let Some(last) = answer_tails.insert(owner, first)
+                        && let Some(prev) = data.sources.get_mut(&last)
+                    {
+                        prev.tail = false;
+                    }
+                    data.sources.insert(first, meta);
+                    rows.push(Line::Answer(body));
+                }
+                None => (),
+            }
+            if rows.get(first).and_then(index::message).is_some()
+                && super::links::might_contain_links(source)
+            {
+                data.link_rows.insert(first, super::links::extract(source));
+            }
+        }
+        if s.live.client && visible() {
+            let inside_tool = ancestor(n, &["omp.tool.bash"]).is_some()
+                || n["parent"]
+                    .as_str()
+                    .and_then(|id| by_id.get(id))
+                    .is_some_and(|parent| parent["k"] == "tool");
+            let file_hint = n["k"] == "text"
+                && ancestor(n, &["omp.status-block"]).is_some()
+                && ancestor(n, &["omp.notice.info"]).is_some();
+            let semantic_text = !matches!(n["k"].as_str(), Some("text" | "seg"))
+                || file_hint
+                || matches!(role(n), "omp.assistant.spoken" | "omp.embed");
+            if (reply.is_some()
+                || inside_tool
+                || file_hint
+                || thought_extension
+                || n["k"] == "progress")
+                && semantic_text
+                && let Some(block) = rich::Block::project_node(n, thought_extension)
+            {
+                rows.push(Line::Rich(block));
             }
         }
         if n["k"] == "tool" {
@@ -356,7 +758,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                 .or_else(|| role(n).strip_prefix("omp.tool."))
                 .unwrap_or("工具");
             let target = p["target"].as_str().unwrap_or("");
-            data.rows.push(Line::Item(
+            rows.push(Line::Item(
                 format!("{name} · {}", status(&p["status"])),
                 target.into(),
             ));
@@ -366,7 +768,6 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         }
         match role(n) {
             "omp.composer.context" => {
-                s.ui.context = p["value"].as_f64().map(|v| v.clamp(0., 1.) as f32);
                 p["label"]
                     .as_str()
                     .unwrap_or_default()
@@ -395,10 +796,10 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
                     sample["actions"]["stop"] = n["id"].clone();
                 }
             }
-            "omp.assistant.abort" if s.live.client => data
-                .rows
-                .push(Line::Item("已停止生成".into(), String::new())),
-            "omp.fleet.receipt" => data.rows.push(Line::Item(
+            "omp.assistant.abort" if s.live.client => {
+                rows.push(Line::Item("已停止生成".into(), String::new()))
+            }
+            "omp.fleet.receipt" => rows.push(Line::Item(
                 format!("后台任务 · {}", status(&p["status"])),
                 p["ref"].as_str().unwrap_or("").into(),
             )),
@@ -408,9 +809,20 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         if p["spans"]
             .as_array()
             .is_some_and(|a| a.iter().any(|v| v["href"].is_string()))
-            && ancestor(n, &["omp.user", "omp.assistant", "omp.tool.bash"]).is_none()
+            && ancestor(
+                n,
+                &[
+                    "omp.user",
+                    "omp.assistant",
+                    "omp.assistant.rewound",
+                    "omp.tool.bash",
+                    "omp.status-block",
+                ],
+            )
+            .is_none()
+            && (!s.live.client || ancestor(n, &["omp.queue"]).is_none())
         {
-            data.chips.push(format!("排队中 · {}", span_text(p)));
+            data.chips.push("排队中 · 〔图片〕".into());
         }
         if let Some(act @ ("approve" | "deny")) = p["actions"]["click"].as_str()
             && let Some(request) = ancestor(n, &["omp.approval"])
@@ -425,10 +837,23 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
         {
             sample["actions"][act] = n["id"].clone();
         }
-        if first < data.rows.len() {
-            targets.remember(n, &by_id, first..data.rows.len());
+        if first < rows.len() {
+            let id = n["id"].as_str().unwrap_or_default();
+            ids.extend((first..rows.len()).enumerate().map(|(slot, _)| {
+                if slot == 0 {
+                    id.to_owned()
+                } else {
+                    format!("{id}#{slot}")
+                }
+            }));
+            targets.remember(n, &by_id, first..rows.len());
         }
     }
+    data.mounted_messages += answer_tails.len();
+    data.index = std::mem::take(&mut s.live.timeline.index);
+    data.index.reconcile(ids, same_document);
+    data.index.tail.update(&rows);
+    *data.rows.borrow_mut() = rows;
     if let Some((name, target)) = tool {
         sample["file"] = target.into();
         sample["prompt"] = if name == "write" && !target.is_empty() {
@@ -482,7 +907,11 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             && editor.is_null()
             && sample["actions"]["stop"].is_null()
             && !data.panels.present()
-            && !data.rows.iter().any(|l| matches!(l, Line::Message(_))));
+            && !data
+                .rows
+                .borrow()
+                .iter()
+                .any(|l| matches!(l, Line::Message(_))));
     if editor.is_null() {
         s.ui.suggestions.clear();
         s.ui.completion = None;
@@ -518,7 +947,11 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     s.live.binding = binding.clone();
     s.live.surface = message["sf"].clone();
     if s.ui.last_title.is_empty()
-        && let Some(Line::User(_, text)) = data.rows.iter().find(|r| matches!(r, Line::User(..)))
+        && let Some(Line::User(_, text)) = data
+            .rows
+            .borrow()
+            .iter()
+            .find(|r| matches!(r, Line::User(..)))
     {
         s.ui.last_title = text
             .lines()
@@ -528,9 +961,23 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
             .take(80)
             .collect();
     }
+    data.folds.retain(&data.rows.borrow());
     s.live.timeline = data;
     s.sample = sample;
     Ok(targets)
+}
+
+pub(crate) fn gallery_at(
+    s: &State,
+    index: usize,
+) -> Option<std::cell::Ref<'_, [crate::dock::FilePicture]>> {
+    std::cell::Ref::filter_map(s.live.timeline.rows.borrow(), |rows| {
+        match rows.get(index)? {
+            Line::Gallery(pictures) => Some(pictures.as_slice()),
+            _ => None,
+        }
+    })
+    .ok()
 }
 
 impl Timeline {
@@ -539,22 +986,25 @@ impl Timeline {
         if needle.is_empty() {
             return None;
         }
-        self.rows.iter().enumerate().find_map(|(i, line)| {
-            let (Line::User(_, body) | Line::Answer(body)) = line else {
+        self.rows.borrow().iter().enumerate().find_map(|(i, line)| {
+            let (_, body) = index::message(line)?;
+            if !body.to_lowercase().contains(&needle) {
                 return None;
-            };
-            body.to_lowercase()
-                .contains(&needle)
-                .then(|| (format!("line-{i}"), body.to_owned()))
+            }
+            Some((self.index.key(i)?.to_owned(), body.to_owned()))
         })
     }
     pub(super) fn empty(&self) -> bool {
-        self.rows.is_empty() && self.chips.is_empty() && !self.panels.present()
+        self.rows.borrow().is_empty()
+            && self.index.archive.rows.is_empty()
+            && self.chips.is_empty()
+            && !self.panels.present()
     }
 
     #[cfg(feature = "snapshot")]
     pub(super) fn has_request_error(&self) -> bool {
         self.rows
+            .borrow()
             .iter()
             .rev()
             .take_while(|line| !matches!(line, Line::User(..)))
@@ -562,13 +1012,13 @@ impl Timeline {
     }
 
     #[cfg(feature = "snapshot")]
-    pub(super) fn messages(&self) -> (Vec<&str>, Vec<&str>) {
+    pub(super) fn messages(&self) -> (Vec<String>, Vec<String>) {
         let mut users = Vec::new();
         let mut texts = Vec::new();
-        for line in &self.rows {
+        for line in self.rows.borrow().iter() {
             match line {
-                Line::User(_, text) => users.push(text.as_str()),
-                Line::Answer(text) => texts.push(text.as_str()),
+                Line::User(_, text) => users.push(text.clone()),
+                Line::Answer(text) => texts.push(text.clone()),
                 _ => {}
             }
         }
@@ -588,8 +1038,97 @@ impl Timeline {
     /// 只计已分派到正文的助手段，单独核对思考区域不会再产生回复副本。
     pub(super) fn answers(&self) -> usize {
         self.rows
+            .borrow()
             .iter()
             .filter(|r| matches!(r, Line::Answer(_)))
             .count()
+    }
+}
+
+#[cfg(all(test, feature = "snapshot"))]
+mod rich_projection_tests {
+    use super::*;
+
+    fn snapshot(root: &str, a: &str, b: &str, stream: bool) -> Value {
+        json!({"op":"bind","sf":"surface","s":1,
+        "binding":{"host":"host","root":root,"window":"main","epoch":1},
+        "nodes":[
+            {"id":"reply","k":"col","parent":"surface","p":{"role":"omp.assistant"}},
+            {"id":"thinking","k":"section","parent":"reply","p":{"role":"omp.thinking","collapsed":true,"took":1500}},
+            {"id":"thought","k":"md","parent":"thinking","p":{"text":"**独立思考**"}},
+            {"id":"a","k":"md","parent":"reply","p":{"text":a}},
+            {"id":"b","k":"md","parent":"reply","p":{"text":b,"stream":stream}}
+        ]})
+    }
+
+    fn patch(s: &mut State, from: u64, ops: Value) {
+        let frame = json!({"op":"patch","sf":"surface","from":from,"s":from+1,"binding":s.live.binding,"ops":ops});
+        bind(s, &frame).unwrap();
+    }
+
+    #[test]
+    fn rich_timeline_edits_and_rebind_preserve_source_segments() {
+        let mut s = State::default();
+        s.live.client = true;
+        let first = " 首段 **原样**  \n\n";
+        bind(&mut s, &snapshot("root", first, "末😀", true)).unwrap();
+        let original_key = s.live.timeline.sources[&2].key("末😀".len());
+        let thought_open = |s: &State| match &s.live.timeline.rows.borrow()[0] {
+            Line::Thinking(thought) => s.live.timeline.folds.thinking_open(thought),
+            _ => panic!("思考不是独立块"),
+        };
+        assert!(!thought_open(&s));
+        let timeline = &mut s.live.timeline;
+        timeline.folds.toggle_all(&timeline.rows.borrow());
+        assert!(thought_open(&s));
+        patch(&mut s, 1, json!([["text", "b", "append", "  \n"]]));
+        assert_eq!(
+            s.live.timeline.sources[&2].key("末😀  \n".len()).epoch,
+            original_key.epoch
+        );
+        patch(&mut s, 2, json!([["splice", "b", 1, 2, "尾🌸"]]));
+        assert_eq!(s.live.timeline.messages().1, [first, "末尾🌸  \n"]);
+        assert_ne!(
+            s.live.timeline.sources[&2].key("末尾🌸  \n".len()).epoch,
+            original_key.epoch
+        );
+        bind(&mut s, &snapshot("root", first, "末尾🌸  \n", false)).unwrap();
+        assert_eq!(s.live.timeline.messages().1, [first, "末尾🌸  \n"]);
+        assert!(!s.live.timeline.sources[&2].stream && thought_open(&s));
+        bind(&mut s, &snapshot("new-root", "新正文", "新结尾", false)).unwrap();
+        assert_eq!(s.live.timeline.messages().1, ["新正文", "新结尾"]);
+        assert!(!thought_open(&s));
+        assert_ne!(
+            s.live.timeline.sources[&2].key("新结尾".len()).source_id,
+            original_key.source_id
+        );
+    }
+
+    #[test]
+    fn rich_diagnostic_is_one_row_and_does_not_survive_a_host_removal() {
+        let mut s = State::default();
+        s.live.client = true;
+        let mut frame = snapshot("root", "正文", "尾段", true);
+        let nodes = frame["nodes"].as_array_mut().unwrap();
+        nodes.extend([
+            json!({"id":"request","k":"section","parent":"reply","p":{"role":"omp.assistant.request","collapsed":true}}),
+            json!({"id":"phase","k":"row","parent":"request","p":{}}),
+            json!({"id":"spin","k":"spinner","parent":"phase","p":{"role":"omp.assistant.request.spin","tone":"warning"}}),
+            json!({"id":"status","k":"text","parent":"phase","p":{"spans":[{"t":"no data 60s"}]}}),
+            json!({"id":"detail","k":"text","parent":"request","p":{"spans":[{"t":"request req-not-a-real-id"}]}}),
+        ]);
+        bind(&mut s, &frame).unwrap();
+        assert_eq!(s.live.timeline.rows.borrow().len(), 4);
+        assert!(matches!(
+            s.live.timeline.rows.borrow()[3],
+            Line::Diagnostic(_)
+        ));
+        patch(
+            &mut s,
+            1,
+            json!([["del", "request"], ["text", "b", "append", "恢复"]]),
+        );
+        assert_eq!(s.live.timeline.rows.borrow().len(), 3);
+        assert_eq!(s.live.timeline.messages().1, ["正文", "尾段恢复"]);
     }
 }

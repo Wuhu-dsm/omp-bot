@@ -1,5 +1,10 @@
-use crate::{State, skin::palette};
-use rune::{Color, Cursor, Drag, El, Icon, Key, LoopSpec, Phase, Tx, el, icon, row};
+use crate::{
+    State,
+    skin::{MONO, palette},
+};
+use rune::{
+    Color, Cursor, Drag, El, Family, Icon, Key, LoopSpec, Phase, Shadow, Tx, el, icon, row,
+};
 
 use crate::dock::caption;
 
@@ -8,6 +13,44 @@ const FLAME: Icon = Icon {
     view: 24.,
     body: r#"<path fill="currentColor" d="M12 0c2 7 7 8 7 14 0 1-.2 2-.7 3 2-.9 3.6-2.8 3.7-5 3.2 7-1.2 12-10 12S-1.2 19.8 2 13c.5 2 1.6 3.2 3 4C4 12 11 8 12 0z"/>"#,
 };
+
+const SPARK: Icon = Icon {
+    name: "thinking-effort-spark",
+    view: 24.,
+    body: r#"<path d="M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7Z" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linejoin="round"/>"#,
+};
+const CYCLE: Icon = Icon {
+    name: "thinking-effort-cycle",
+    view: 24.,
+    body: r#"<path d="M12 12C9 7 7 6 5.5 6a5.5 5.5 0 0 0 0 11C10 17 14 6 18.5 6a5.5 5.5 0 0 1 0 11c-2.5 0-4-2-6.5-5" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub(super) fn trigger_glyph(s: &State, level: &str) -> Option<El> {
+    static MAX: Icon = Icon {
+        name: "model-effort-max",
+        view: 24.,
+        body: r#"<path d="M11 2c6 5 3 8 5 10 1-1 2-2 2-4 5 7 2 14-6 14-6 0-10-6-6-13 0 3 1 4 2 4 3-3 4-6 3-11Z" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    };
+    static BRAIN: Icon = Icon {
+        name: "model-effort-brain",
+        view: 24.,
+        body: r#"<path d="M12 6a3.5 3.5 0 0 0-7-1 4 4 0 0 0-2 6.8A4 4 0 0 0 5 19a3.6 3.6 0 0 0 7-.8V6a3.5 3.5 0 0 1 7-1 4 4 0 0 1 2 6.8 4 4 0 0 1-2 7.2 3.6 3.6 0 0 1-7-.8M5 5l1 2M3 12l2-1m0 8 1-3M19 5l-1 2m3 5-2-1m0 8-1-3M12 9l-3-1m3 6 3-2" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    };
+    let source = match level {
+        "persistent" => &CYCLE,
+        "max" => &MAX,
+        "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" => &BRAIN,
+        _ => return None,
+    };
+    let color = Color::srgb(if s.ui.dark {
+        0xff9055
+    } else if matches!(level, "persistent" | "max") {
+        0xbd4919
+    } else {
+        0x975e00
+    });
+    Some(icon(source, 15.).color(color))
+}
 
 fn paint(
     s: &State,
@@ -23,14 +66,14 @@ fn paint(
     } else {
         (index + 1) as f32 / levels.len() as f32
     };
-    let (shade, light, seconds) = match current {
-        "low" => (0x55adad, 0x89c9ba, 0.),
-        "medium" => (0x3579bf, 0x51caca, 6.),
-        "high" => (0x6053d4, 0x419df4, 4.),
-        "xhigh" => (0x5558db, 0xaa51dc, 2.8),
-        "max" => (0x982aaa, 0xff6341, 1.9),
-        "persistent" => (0xb53609, 0xff8705, 1.2),
-        _ => (0x7c92a7, 0x9fb8c6, 0.),
+    let (shade, light, seconds, glow) = match current {
+        "low" => (0x55adad, 0x89c9ba, 0., Color::TRANSPARENT),
+        "medium" => (0x3579bf, 0x51caca, 6., Color::TRANSPARENT),
+        "high" => (0x6053d4, 0x419df4, 4., Color::srgb(0x4583ff).alpha(0.33)),
+        "xhigh" => (0x5558db, 0xaa51dc, 2.8, Color::srgb(0xce54fc).alpha(0.57)),
+        "max" => (0x982aaa, 0xff6341, 1.9, Color::srgb(0xfa507b).alpha(0.59)),
+        "persistent" => (0xb53609, 0xff8705, 1.2, Color::srgb(0xff6519).alpha(0.75)),
+        _ => (0x7c92a7, 0x9fb8c6, 0., Color::TRANSPARENT),
     };
     let p = palette(s.ui.dark);
     let a = Color::srgb(shade);
@@ -42,7 +85,22 @@ fn paint(
         .h_full()
         .radius(15.)
         .clip_rounded(15.)
+        .box_shadow(Shadow {
+            inset: true,
+            y: 1.,
+            blur: 3.,
+            color: Color::WHITE.alpha(0.27),
+            ..Shadow::default()
+        })
         .inert();
+    if seconds > 0. && !matches!(current, "medium") {
+        filled = filled.box_shadow(Shadow {
+            blur: 13.,
+            spread: 1.,
+            color: glow,
+            ..Shadow::default()
+        });
+    }
     filled = if persistent {
         filled.linear_gradient(
             std::f32::consts::FRAC_PI_2,
@@ -137,14 +195,19 @@ fn paint(
             filled = filled.child(fire).child(embers);
         }
     }
-    let mut ticks = row().absolute(0., 24.).w_full().h(2.).inert();
-    for _ in levels {
+    let mut ticks = row().absolute(0., 22.).w_full().h(3.).inert();
+    for i in 0..levels.len() {
+        let tick_color = if i <= index || s.ui.dark {
+            Color::WHITE
+        } else {
+            p.ink
+        };
         ticks = ticks.child(
             row()
                 .grow(1.)
                 .min_w(0.)
                 .center()
-                .child(el().size(2., 2.).radius(1.).fill(p.ink.alpha(0.50))),
+                .child(el().size(3., 3.).radius(1.5).fill(tick_color.alpha(0.52))),
         );
     }
     let mut badge = row()
@@ -156,11 +219,28 @@ fn paint(
         .px(9.)
         .h(20.)
         .radius(10.)
-        .fill(Color::srgb(0x120d1a).alpha(0.85));
-    if matches!(current, "max" | "persistent") {
-        badge = badge.child(icon(&FLAME, 11.).color(b));
-    }
-    badge = badge.child(caption(label, 12., 600., Color::WHITE).min_w(0.).truncate());
+        .fill(Color::srgb(0x120d1a).alpha(0.78))
+        .shadow(0., 5., Color::srgb(0x291830).alpha(0.25));
+    let emblem = match current {
+        "persistent" => &CYCLE,
+        "max" => &FLAME,
+        _ => &SPARK,
+    };
+    badge = badge.child(icon(emblem, 10.).color(if persistent || current == "max" {
+        Color::srgb(0xff9c68)
+    } else {
+        Color::WHITE
+    }));
+    badge = badge.child(
+        caption(label, 12., 600., Color::WHITE)
+            .font(
+                crate::skin::font(12., 600.)
+                    .family(Family::Named(MONO))
+                    .lh(20.),
+            )
+            .min_w(0.)
+            .truncate(),
+    );
     if let Some(detail) = detail {
         badge = badge.child(
             caption(format!("· {detail}"), 11.5, 400., Color::WHITE.alpha(0.78))
@@ -177,6 +257,13 @@ fn paint(
             .radius(15.)
             .center()
             .fill(p.ink.alpha(0.07))
+            .box_shadow(Shadow {
+                inset: true,
+                y: 1.,
+                blur: 3.,
+                color: p.ink.alpha(0.09),
+                ..Shadow::default()
+            })
             .child(filled)
             .child(ticks)
             .child(badge),
@@ -212,7 +299,7 @@ pub(crate) fn effort_slider(
             .range_step(1.)
             .cursor(Cursor::ResizeEw)
             .focusable(true)
-            .focus_ring(2., -2., palette(s.ui.dark).violet)
+            .focus_ring(1.5, -2., palette(s.ui.dark).glass_focus)
             .on_drag(move |s: &mut State, drag: &mut Drag, tx| {
                 if drag.phase == Phase::Down {
                     drag.data = active as f32;
@@ -266,14 +353,21 @@ pub(super) fn mounted_meter(
         .iter()
         .filter_map(|step| step["id"].as_str())
         .collect();
-    let meter = paint(s, &levels, current, label, Some(selector))?.key("model-effort");
+    let detail = (super::models::width(s) > 376.).then_some(selector);
+    let meter = paint(s, &levels, current, current, detail)?.key("model-effort");
     if !enabled || levels.len() < 2 {
         let reason = if !level["disabled"].is_null() || levels.len() < 2 {
             "此模型不支持调整思考档位"
         } else {
             "当前无法调整思考档位"
         };
-        return Some(meter.help(reason));
+        return Some(
+            meter
+                .role("slider")
+                .label(format!("思考档位：{label}"))
+                .help(reason)
+                .disabled(true),
+        );
     }
     let active = levels.iter().position(|step| *step == current)?;
     let levels: Vec<_> = levels.into_iter().map(str::to_owned).collect();
@@ -286,7 +380,7 @@ pub(super) fn mounted_meter(
             .range_step(1.)
             .cursor(Cursor::ResizeEw)
             .focusable(true)
-            .focus_ring(2., -2., palette(s.ui.dark).violet)
+            .focus_ring(1.5, -2., palette(s.ui.dark).glass_focus)
             .on_drag(move |s: &mut State, drag: &mut Drag, tx| {
                 if drag.w <= 0. {
                     return;

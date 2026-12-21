@@ -303,7 +303,7 @@ fn mounted_panel_frames() {
         .unwrap();
         let rt = e.runtime_mut();
         assert!(rt.state.intent.is_none(), "{name}");
-        let rows = &rt.state.live.timeline.rows;
+        let rows = rt.state.live.timeline.rows.borrow();
         assert_eq!(rt.state.live.timeline.answers(), 0);
         let key = match name {
             "advisor" | "advisor-open" => {
@@ -334,6 +334,7 @@ fn mounted_panel_frames() {
             }
             _ => panic!("未核对的组件 {name}"),
         };
+        drop(rows);
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("未显示 {key}"));
         rt.pointer_move(x, y);
         assert_eq!(rt.cursor(), Cursor::Pointer, "{key}");
@@ -434,10 +435,54 @@ fn hotkeys_sheet_renders_mounted_rows_only_and_routes_close_callback() {
     assert_eq!(rt.state.live.timeline.answers(), 0);
     assert!(rt.state.live.editor.is_null());
     assert!(!rt.state.read_only);
-    assert_eq!(rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups.len(), 2);
-    assert_eq!(rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups[0].title, "导航");
-    assert_eq!(rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups[1].title, "CustomGroup");
-    let first_key = &rt.state.live.timeline.panels.hotkeys.as_ref().unwrap().groups[0].rows[0].cells[0].1[0];
+    assert_eq!(
+        rt.state
+            .live
+            .timeline
+            .panels
+            .hotkeys
+            .as_ref()
+            .unwrap()
+            .groups
+            .len(),
+        2
+    );
+    assert_eq!(
+        rt.state
+            .live
+            .timeline
+            .panels
+            .hotkeys
+            .as_ref()
+            .unwrap()
+            .groups[0]
+            .title,
+        "导航"
+    );
+    assert_eq!(
+        rt.state
+            .live
+            .timeline
+            .panels
+            .hotkeys
+            .as_ref()
+            .unwrap()
+            .groups[1]
+            .title,
+        "CustomGroup"
+    );
+    let first_key = &rt
+        .state
+        .live
+        .timeline
+        .panels
+        .hotkeys
+        .as_ref()
+        .unwrap()
+        .groups[0]
+        .rows[0]
+        .cells[0]
+        .1[0];
     assert_eq!(first_key.text, "ctrl+alt+z");
     assert!(rt.find("hotkeys-sheet").is_some());
     assert!(rt.find("hotkeys-group-0").is_some());
@@ -459,7 +504,10 @@ fn hotkeys_sheet_renders_mounted_rows_only_and_routes_close_callback() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.);
-    assert_eq!(rt.state.intent.take(), Some(Intent::Action("close", close_id.into())));
+    assert_eq!(
+        rt.state.intent.take(),
+        Some(Intent::Action("close", close_id.into()))
+    );
 
     // Esc 发出同一 close 回调，并保持草稿不动。
     let escape = KeyEvent {
@@ -468,9 +516,19 @@ fn hotkeys_sheet_renders_mounted_rows_only_and_routes_close_callback() {
     };
     rt.update(|s, tx| {
         assert!(super::panel_key(s, &escape, tx));
-        assert_eq!(s.intent.take(), Some(Intent::Action("close", close_id.into())));
+        assert_eq!(
+            s.intent.take(),
+            Some(Intent::Action("close", close_id.into()))
+        );
         // 浮层开启期间吞掉全局面板快捷键，防止穿透。
-        assert!(super::panel_key(s, &KeyEvent { key: Key::Command('k'), mods: Mods::CTRL }, tx));
+        assert!(super::panel_key(
+            s,
+            &KeyEvent {
+                key: Key::Command('k'),
+                mods: Mods::CTRL
+            },
+            tx
+        ));
         assert!(s.intent.is_none());
     });
 
@@ -564,7 +622,8 @@ fn hotkeys_sheet_renders_mounted_rows_only_and_routes_close_callback() {
             })
             .headless_stepper(HeadlessStepperConfig::default().dark(dark))
             .unwrap();
-            app.runtime_mut().update(|s, tx| update(s, tx, shot_frame.clone()));
+            app.runtime_mut()
+                .update(|s, tx| update(s, tx, shot_frame.clone()));
             app.step_frames(20).unwrap();
             let (pic, _) = app.step_and_read_rgba().unwrap();
             fs::write(
@@ -619,13 +678,33 @@ fn history_picker_projects_hits_and_routes_select_activate_close() {
 
     // Down 跳过禁用项，选中 12。
     rt.update(|s, tx| {
-        assert!(super::panel_key(s, &KeyEvent { key: Key::Down, mods: Mods::NONE }, tx));
-        assert_eq!(s.intent.take(), Some(Intent::Complete("hp".into(), "12".into())));
+        assert!(super::panel_key(
+            s,
+            &KeyEvent {
+                key: Key::Down,
+                mods: Mods::NONE
+            },
+            tx
+        ));
+        assert_eq!(
+            s.intent.take(),
+            Some(Intent::Complete("hp".into(), "12".into()))
+        );
     });
     // Enter 激活当前选中项并记录草稿基准。
     rt.update(|s, tx| {
-        assert!(super::panel_key(s, &KeyEvent { key: Key::Enter, mods: Mods::NONE }, tx));
-        assert_eq!(s.intent.take(), Some(Intent::Activate("hp".into(), "10".into())));
+        assert!(super::panel_key(
+            s,
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Mods::NONE
+            },
+            tx
+        ));
+        assert_eq!(
+            s.intent.take(),
+            Some(Intent::Activate("hp".into(), "10".into()))
+        );
         assert_eq!(s.live.completing.as_ref().unwrap().text, "原草稿");
     });
     // sync_draft: true 接收 OMP 返回的正文并写入草稿。
@@ -703,7 +782,8 @@ fn history_picker_projects_hits_and_routes_select_activate_close() {
             })
             .headless_stepper(HeadlessStepperConfig::default().dark(dark))
             .unwrap();
-            app.runtime_mut().update(|s, tx| update(s, tx, shot_frame.clone()));
+            app.runtime_mut()
+                .update(|s, tx| update(s, tx, shot_frame.clone()));
             app.step_frames(20).unwrap();
             let (pic, _) = app.step_and_read_rgba().unwrap();
             fs::write(
@@ -761,7 +841,14 @@ fn ctrl_r_emits_raw_history_open_only_when_allowed() {
     // 允许状态：Command('r') / Command('R') / Text("r") 均发出 Intent::Raw("\x12")。
     for key in [Key::Command('r'), Key::Command('R'), Key::Text("r".into())] {
         rt.update(|s, tx| {
-            assert!(crate::shell::key(s, &KeyEvent { key, mods: Mods::CTRL }, tx));
+            assert!(crate::shell::key(
+                s,
+                &KeyEvent {
+                    key,
+                    mods: Mods::CTRL
+                },
+                tx
+            ));
             assert_eq!(s.intent.take(), Some(Intent::Raw("\x12".into())));
             assert_eq!(s.draft.text, "保留草稿");
         });
@@ -1022,7 +1109,11 @@ fn history_picker_forwards_raw_keys_and_ignores_invalid_or_repeated() {
     ] {
         rt.update(|s, tx| {
             assert!(super::panel_key(s, &ev, tx), "{ev:?}");
-            assert_eq!(s.intent.take(), Some(Intent::Raw(expected.into())), "{ev:?}");
+            assert_eq!(
+                s.intent.take(),
+                Some(Intent::Raw(expected.into())),
+                "{ev:?}"
+            );
         });
     }
 
@@ -1281,7 +1372,8 @@ fn history_and_hotkeys_narrow_scale_localize_age_and_allow_overview() {
     })
     .headless_stepper(HeadlessStepperConfig::default().size(480., 560.).scale(1.5))
     .unwrap();
-    e2.runtime_mut().update(|s, tx| update(s, tx, hotkeys_frame));
+    e2.runtime_mut()
+        .update(|s, tx| update(s, tx, hotkeys_frame));
     e2.step_frames(10).unwrap();
     let (pic2, _) = e2.step_and_read_rgba().unwrap();
     std::fs::write(
@@ -1298,6 +1390,9 @@ fn history_and_hotkeys_narrow_scale_localize_age_and_allow_overview() {
             },
             tx
         ));
-        assert_eq!(s.intent.take(), Some(Intent::Action("close", "close".into())));
+        assert_eq!(
+            s.intent.take(),
+            Some(Intent::Action("close", "close".into()))
+        );
     });
 }

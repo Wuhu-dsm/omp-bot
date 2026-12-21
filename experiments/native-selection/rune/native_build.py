@@ -40,7 +40,10 @@ def digest(path):
 
 def inputs():
     files = [PRODUCT / name for name in ('Cargo.toml', 'Cargo.lock', 'window/Cargo.toml', 'window/snapshot.lock')]
-    files.extend((HERE / 'window_test.py', HERE / 'native_build.py', ROOT / 'apps/desktop/src/surface.rs'))
+    files.extend((HERE / 'window_test.py', HERE / 'native_build.py'))
+    files.extend(ROOT / 'apps/desktop/src' / path for path in (
+        'surface.rs', 'mounted_panel.rs', 'attachments/policy.rs',
+    ))
     for src in ('src', 'window/src'):
         files.extend(file for file in sorted((PRODUCT / src).rglob('*')) if file.is_file())
     return {file.relative_to(ROOT).as_posix(): digest(file) for file in files}
@@ -102,6 +105,7 @@ def inspect_exe(exe, dump):
         require(not name.startswith(WEB + ('mshtml', 'ieframe', 'chrome', 'dbgeng'))
                 and not re.match(r'(?:vcruntime|msvcp|ucrtbase).*d\.dll$', name), f'异常导入 {name}')
     data = exe.read_bytes().lower()
+    require('comdlg32.dll' in dlls and b'getopenfilenamew' in data, '缺少原生文件选择器')
     for mark in ('omp_snapshot', 'omp_sample', 'omp_click', 'webview2loader.dll', 'libcef.dll',
                  'chrome_elf.dll', 'mshtml.dll', 'electron.exe'):
         require(mark.encode() not in data and mark.encode('utf-16le') not in data, f'异常分发标识 {mark}')

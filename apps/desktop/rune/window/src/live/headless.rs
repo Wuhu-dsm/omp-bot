@@ -30,6 +30,7 @@ fn decode_key_event(event: &Value) -> KeyEvent {
     };
     let key = match raw {
         "Enter" => Key::Enter,
+        "F5" => Key::Function(5),
         "Escape" => Key::Escape,
         "Backspace" => Key::Backspace,
         "Delete" => Key::Delete,
@@ -57,7 +58,7 @@ fn decode_key_event(event: &Value) -> KeyEvent {
     KeyEvent { key, mods }
 }
 
-fn input(rt: &mut Runtime<State>, event: &Value) {
+fn input(rt: &mut Runtime<State>, event: &Value, dir: &std::path::Path) {
     let kind = event["type"].as_str().unwrap();
     match kind {
         "key" => rt.key(decode_key_event(event)),
@@ -81,9 +82,41 @@ fn input(rt: &mut Runtime<State>, event: &Value) {
                 Mods::NONE
             },
         }),
+        "drag" | "drop" => {
+            let paths = event["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| {
+                    let name = value.as_str().unwrap();
+                    assert_eq!(
+                        std::path::Path::new(name)
+                            .file_name()
+                            .and_then(|f| f.to_str()),
+                        Some(name)
+                    );
+                    dir.join("input").join(name)
+                })
+                .collect();
+            let at = rt.find("editor-viewport").expect("没有输入区");
+            if kind == "drag" {
+                rt.drag_files(paths, Some(at));
+            } else {
+                rt.drop_files(paths, Some(at));
+            }
+        }
+        "drag-leave" => rt.drag_files_leave(),
         "click" | "hover" | "double-click" => {
             let key = event["key"].as_str().unwrap();
-            let (x, y) = rt.find(key).expect("没有该控件");
+            let (x, y) = if let Some(offset) = event["offset"].as_array() {
+                let ([x, y, _, _], _) = rt.presented(key).expect("没有该控件");
+                (
+                    x + offset[0].as_f64().unwrap() as f32,
+                    y + offset[1].as_f64().unwrap() as f32,
+                )
+            } else {
+                rt.find(key).expect("没有该控件")
+            };
             rt.pointer_move(x, y);
             if kind != "hover" {
                 rt.pointer_down(x, y);
@@ -111,6 +144,8 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
     let reader = thread::spawn(move || listen(handle, None));
     let config = HeadlessStepperConfig::default().dark(false).scale(1.);
     let mut app = primary.headless_stepper(config).expect("创建离屏绘制器");
+    let clipboard = rune::clipboard::memory();
+    app.runtime_mut().use_clipboard(&clipboard);
     app.step_frames(3).unwrap();
     for n in 1.. {
         let file = dir.join(format!("test-{n}.json"));
@@ -122,8 +157,32 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             break;
         }
         let event: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-        input(app.runtime_mut(), &event);
+        if event["type"] == "resize" {
+            let width = event["width"].as_u64().unwrap();
+            let height = event["height"].as_u64().unwrap();
+            assert!((320..=3840).contains(&width) && (240..=2160).contains(&height));
+            app.resize((width as f32, height as f32), app.scale())
+                .unwrap();
+        } else if event["type"] == "clipboard" {
+            let mut payload =
+                rune::ClipboardContent::new(event["text"].as_str().unwrap_or_default());
+            if event["png"] == true {
+                let bytes = fs::read(dir.join("input/clipboard.png")).unwrap();
+                payload = payload.with_image(rune::ClipboardImage::from_png(bytes).unwrap());
+            }
+            clipboard.set_content(payload);
+        } else {
+            input(app.runtime_mut(), &event, &dir);
+        }
         app.step_frames(3).unwrap();
+        if event["type"] == "text" {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while matches!(app.state().intent, Some(crate::Intent::Paste(_))) {
+                assert!(std::time::Instant::now() < deadline, "宿主未结算粘贴");
+                thread::sleep(Duration::from_millis(8));
+                app.step_frame().unwrap();
+            }
+        }
         if event["type"] == "shot" {
             app.step_frames(14).unwrap();
             let name = event["name"].as_str().unwrap();
@@ -175,6 +234,12 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "model-effort-confirm",
             "model-effort-select",
             "picker-files",
+            "system-file-picker",
+            "view-attachment-0",
+            "view-attachment-1",
+            "close-image-preview",
+            "keep-image-draft",
+            "usage-updated",
             "picker-choice",
             "picker-item-0",
             "picker-item-1",
@@ -196,6 +261,17 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
         .into_iter()
         .filter(|id| app.runtime_mut().find(id).is_some())
         .collect();
+        let mut geometry = serde_json::Map::new();
+        for key in event["measure"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if let Some((rect, _)) = app.runtime_mut().presented(key) {
+                geometry.insert(key.into(), json!(rect));
+            }
+        }
         let s = app.state();
         let (users, texts) = s.live.timeline.messages();
         let mut result = json!({
@@ -228,6 +304,19 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "hotkeysSheet":s.live.timeline.hotkeys_summary(),
             "historyPicker":s.live.timeline.history_summary(),
         });
+        result["geometry"] = Value::Object(geometry);
+        if event["commandCopy"] == true {
+            let mut copy = serde_json::Map::new();
+            for row in &s.ui.suggestions {
+                if let Some(command) = &row.command {
+                    copy.insert(command.clone(), json!([row.label, row.detail]));
+                }
+            }
+            result["completion"]["copy"] = Value::Object(copy);
+        }
+        if event["readClipboard"] == true {
+            result["clipboardContents"] = json!(clipboard.text().as_deref());
+        }
         if let Some(p) = &s.ui.model_props {
             result["selectedModel"] = p["selected"].clone();
             result["modelLevel"] = p["level"].clone();

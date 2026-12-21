@@ -73,9 +73,10 @@ def editor_row(frame, scale):
         return sum(frame.crop(rect).convert('L').histogram()[level:]) > 50 * scale**2
 
     if bright((60, 139, 105, 158), 150):
-        for y in (420, 695):
-            if bright((370, y-9, 443, y+9), 180):
-                return y - 28
+        # R8 的模型名在左侧工具栏，欢迎页和对话页的文字基线不同。
+        for y in (434, 681):
+            if bright((374, y-9, 444, y+9), 180):
+                return y - 33
     return None
 
 
@@ -253,14 +254,13 @@ class Window:
     def interact(self, start, folder):
         # 侧栏展开时，“新建会话”区域有亮色文字，收起后同一区域仅有深色背景。
         marker = (20, 54, 144, 84)
-        button = (60, 15, 8, 8)
         before, n1 = self.mark(marker, True)
-        ui.click(*self.own(), button)
+        ui.click(*self.own(), (186, 18, 8, 8))
         after, n2 = self.mark(marker, False)
         self.evidence.update(interactive_ms=(CLOCK()-start)*1000)
         # 保持原窗口尺寸，等待标题栏完成切换，避免第二次点击被识别为双击。
         time.sleep(1)
-        ui.click(*self.own(), button)
+        ui.click(*self.own(), (58, 18, 8, 8))
         restored, n3 = self.mark(marker, True)
         self.evidence.update(marker_counts=[n1, n2, n3])
         for name, image in [('before', before), ('after', after), ('restored', restored)]:

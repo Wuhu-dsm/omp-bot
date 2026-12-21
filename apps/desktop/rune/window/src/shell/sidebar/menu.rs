@@ -38,7 +38,7 @@ pub(super) fn circle(s: &State, p: Palette, key: &str, title: &str, visible: boo
             .label(title)
             .size(24., 24.)
             .center()
-            .radius(12.),
+            .radius(5.),
         title,
     )
     .group_opacity(if visible { 1. } else { 0. }, 1.)
@@ -54,7 +54,7 @@ pub(super) fn more(s: &State, p: Palette, target: RowMenu) -> El {
     } else {
         "会话操作"
     };
-    let mut dots = col().gap(2.).center();
+    let mut dots = row().gap(2.).center();
     for _ in 0..3 {
         dots = dots.child(
             el().size(2., 2.)
@@ -96,20 +96,21 @@ fn copy(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn card(p: Palette, width: f32) -> El {
-    col()
-        .w(width)
-        .radius(12.)
-        .border(1., p.border)
-        .fill(p.popover)
-        .shadow(8., 24., Color::BLACK.alpha(0.22))
-        .anchored_margin(8.)
-        .raise()
+fn card(s: &State, width: f32) -> El {
+    crate::skin::glass(
+        col().w(width),
+        s.ui.frost(),
+        width,
+        12.,
+        crate::skin::Glass::Popover,
+    )
+    .anchored_margin(8.)
+    .raise()
 }
 
 fn menu(s: &State, p: Palette, target: &RowMenu) -> El {
     let project = target == &RowMenu::Project;
-    let mut panel = card(p, 224.)
+    let mut panel = card(s, 224.)
         .key("sidebar-menu")
         .padding(6.)
         .gap(1.)
@@ -154,23 +155,24 @@ fn menu(s: &State, p: Palette, target: &RowMenu) -> El {
             ("trash", "删除"),
         ]
     };
+    let danger = Color::srgb(if s.ui.dark { 0xff7e85 } else { 0xac4338 });
     for &(icon, title) in items {
         if !project && matches!(icon, "copy" | "hide") {
             panel = panel.child(el().h(1.).mx(6.).my(4.).fill(p.line));
         }
-        let color = if icon == "trash" { p.pink } else { p.ink };
+        let color = if icon == "trash" { danger } else { p.ink };
         let mut item = row()
             .w_full()
-            .h(33.)
-            .px(10.)
+            .h(30.)
+            .px(8.)
             .center_y()
-            .gap(10.)
-            .radius(8.)
+            .gap(8.)
+            .radius(6.)
             .label(title)
             .child(glyph(
                 icon,
                 14.,
-                if icon == "trash" { p.pink } else { p.secondary },
+                if icon == "trash" { danger } else { p.secondary },
             ))
             .child(label(title, 13., 450., color));
         if icon == "copy" && target.value(s).is_some() {
@@ -231,7 +233,7 @@ pub(in crate::shell) fn overlay(s: &State, p: Palette, root: El) -> El {
     } else {
         s.ui.project.as_str()
     };
-    let mut preview = card(p, 286.)
+    let mut preview = card(s, 286.)
         .key("session-preview")
         .transition(Transition::none())
         .py(13.)

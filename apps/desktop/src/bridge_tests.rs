@@ -149,7 +149,108 @@ fn edit_ack_follows_authoritative_patch_and_stale_input_writes_nothing() -> io::
 }
 
 #[test]
-fn composer_receipts_follow_editor_and_picker_transitions_without_switching_model() -> io::Result<()> {
+fn targeted_actions_require_the_original_mount_and_never_write_to_tsp() -> io::Result<()> {
+    let catalog = crate::catalog::Catalog::new("model", None)?;
+    let mut bridge = Bridge::new(Path::new(""), &catalog, false);
+    bridge.root = Some("root".into());
+    let grant = json!({"host":"host","epoch":"3","root":"root","window":"main","approval":""});
+    let (ask, requests) = mpsc::channel();
+    let (tx, replies) = mpsc::channel();
+    bridge.connection = Some(Connection { ask, replies });
+    let mut input = Vec::new();
+    let init = json!({"sf":"s","s":1,"ops":[["add","entry","s",null,{"id":"entry","k":"editor","p":{"sendable":true,"text":"","cursor":0}}]]});
+    bridge.wire.feed(
+        format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(),
+        &mut input,
+    )?;
+    bridge.wire.view(&grant).unwrap();
+    input.clear();
+    let page = json!({"binding":grant,"window":"main","event":{"ev":"messages","sf":"s","action":{"cursor":null,"limit":5}}});
+    for op in ["messages", "paste", "queue", "side", "usage"] {
+        for (pointer, wrong) in [
+            ("/binding/host", "old-host"),
+            ("/binding/epoch", "1"),
+            ("/binding/window", "other"),
+            ("/binding/root", "other"),
+            ("/binding/approval", "old-request"),
+            ("/event/sf", "old"),
+            ("/window", "other"),
+        ] {
+            let mut stale = page.clone();
+            stale["event"]["ev"] = op.into();
+            if op == "usage" {
+                stale["event"]["action"] = json!({});
+            }
+            *stale.pointer_mut(pointer).unwrap() = wrong.into();
+            let mut ui = Vec::new();
+            bridge.desktop(&stale, &grant, op, &mut ui)?;
+            assert_eq!(serde_json::from_slice::<Value>(&ui)?["accepted"], false);
+            assert!(requests.try_recv().is_err(), "{op} {pointer}");
+        }
+    }
+    let usage = json!({"binding":grant,"window":"main","event":{"ev":"usage","sf":"s","action":{}}});
+    for (moved, data) in [
+        (false, json!({"models":[{"total":129}]})),
+        (true, json!({"models":[{"total":330}]})),
+        (false, Value::Null),
+    ] {
+        let mut snapshot = json!({"binding":grant,"rejected":0,"status":data,
+            "queue":{"submitted":48},"side":{"open":{"sequence":9}}});
+        if moved {
+            snapshot["binding"]["epoch"] = "4".into();
+        }
+        tx.send(Ok(snapshot)).unwrap();
+        let mut out = Vec::new();
+        bridge.desktop(&usage, &grant, "usage", &mut out)?;
+        let response: Value = serde_json::from_slice(&out)?;
+        if moved || data.is_null() {
+            assert_eq!(response["accepted"], false);
+            assert!(response.get("result").is_none());
+        } else {
+            assert_eq!(response["result"], data);
+            assert_eq!(response["keep"], true);
+        }
+        assert_eq!(bridge.submitted, 0);
+        assert_eq!(bridge.side_open, 0);
+        let command: Value = serde_json::from_slice(&requests.try_recv().unwrap())?;
+        assert_eq!(command, json!({"op":"binding","desktop":true}));
+        assert!(requests.try_recv().is_err());
+    }
+    let mut forged = page.clone();
+    forged["event"]["action"] = json!({"kind":"follow","id":"topic","refs":"@private"});
+    forged["event"]["ev"] = "side".into();
+    let mut ui = Vec::new();
+    bridge.desktop(&forged, &grant, "side", &mut ui)?;
+    assert_eq!(serde_json::from_slice::<Value>(&ui)?["accepted"], false);
+    assert!(requests.try_recv().is_err());
+    for stale in [true, false] {
+        let mut response =
+            json!({"binding":grant,"accepted":true,"result":{"rows":[{"text":"授权记录"}]}});
+        if stale {
+            response["binding"]["epoch"] = "1".into();
+        }
+        tx.send(Ok(json!({"binding":grant,"rejected":0}))).unwrap();
+        tx.send(Ok(response)).unwrap();
+        ui.clear();
+        bridge.send(&page, &mut input, &mut ui)?;
+        assert!(input.is_empty());
+        let read_request = || serde_json::from_slice::<Value>(&requests.try_recv().unwrap());
+        assert_eq!(read_request()?["op"], "binding");
+        assert_eq!(
+            read_request()?,
+            json!({"op":"messages","binding":grant,"action":page["event"]["action"]})
+        );
+        assert!(requests.try_recv().is_err());
+        let ack: Value = serde_json::from_slice(&ui)?;
+        assert_eq!(ack["accepted"], !stale);
+        assert_eq!(ack["result"]["rows"][0]["text"] == "授权记录", !stale);
+    }
+    Ok(())
+}
+
+#[test]
+fn composer_receipts_follow_editor_and_picker_transitions_without_switching_model() -> io::Result<()>
+{
     let catalog = crate::catalog::Catalog::new("model", None)?;
     let mut bridge = Bridge::new(Path::new(""), &catalog, false);
     bridge.root = Some("r".into());
@@ -159,7 +260,9 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
     bridge.connection = Some(Connection { ask, replies });
     let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
     for _ in 0..16 {
-        ready.send(Ok(json!({"binding":grant,"rejected":0}))).unwrap();
+        ready
+            .send(Ok(json!({"binding":grant,"rejected":0})))
+            .unwrap();
     }
 
     let mut input = Vec::new();
@@ -168,17 +271,27 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
         let payload = json!({"sf":"s","s":s,"ops":ops});
         format!("\x1b_tsp;f;{payload}\x1b\\")
     };
-    let init = frame(1, json!([
-        ["add","ed","s",null,{"id":"ed","k":"editor","p":{"text":"/s","cursor":2,"sendable":true}}],
-        ["add","pop","s",null,{"id":"pop","k":"overlay","p":{"role":"omp.autocomplete","anchor":{"caret":"ed"}},"c":[
-            {"id":"col","k":"col","c":[{"id":"list","k":"list","c":[{"id":"list/session","k":"item"}]}]}
-        ]}],
-        ["add","clock","s",null,{"id":"clock","k":"text","p":{"text":"tick"}}]
-    ]));
-    bridge.wire.feed(format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\{init}").as_bytes(), &mut input)?;
+    let init = frame(
+        1,
+        json!([
+            ["add","ed","s",null,{"id":"ed","k":"editor","p":{"text":"/s","cursor":2,"sendable":true}}],
+            ["add","pop","s",null,{"id":"pop","k":"overlay","p":{"role":"omp.autocomplete","anchor":{"caret":"ed"}},"c":[
+                {"id":"col","k":"col","c":[{"id":"list","k":"list","c":[{"id":"list/session","k":"item"}]}]}
+            ]}],
+            ["add","clock","s",null,{"id":"clock","k":"text","p":{"text":"tick"}}]
+        ]),
+    );
+    bridge.wire.feed(
+        format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\{init}").as_bytes(),
+        &mut input,
+    )?;
     bridge.wire.view(&grant).unwrap();
 
-    let read = |ui: &[u8]| serde_json::Deserializer::from_slice(ui).into_iter::<Value>().collect::<Result<Vec<_>,_>>();
+    let read = |ui: &[u8]| {
+        serde_json::Deserializer::from_slice(ui)
+            .into_iter::<Value>()
+            .collect::<Result<Vec<_>, _>>()
+    };
     let check = |ui: &[u8], sync: bool| -> io::Result<()> {
         let updates = read(ui)?;
         assert_eq!(updates[0]["op"], "ack");
@@ -195,15 +308,25 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
     input.clear();
     bridge.send(&complete, &mut input, &mut ui)?;
     assert!(!input.is_empty() && ui.is_empty());
-    bridge.feed(frame(2, json!([["set","clock",{"text":"tock"}]])).as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        frame(2, json!([["set","clock",{"text":"tock"}]])).as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     assert!(bridge.sent.is_some());
     assert_eq!(read(&ui)?[0]["sync_draft"], false);
     ui.clear();
     bridge.feed(
-        frame(3, json!([
-            ["set","ed",{"text":"/session ","cursor":9}],
-            ["del","list/session"],["add","list/list","list",null,{"id":"list/list","k":"item"}]
-        ])).as_bytes(), &mut input, &mut ui
+        frame(
+            3,
+            json!([
+                ["set","ed",{"text":"/session ","cursor":9}],
+                ["del","list/session"],["add","list/list","list",null,{"id":"list/list","k":"item"}]
+            ]),
+        )
+        .as_bytes(),
+        &mut input,
+        &mut ui,
     )?;
     check(&ui, true)?;
 
@@ -217,7 +340,15 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
     let arrow = json!({"window":"main","binding":grant,"composer":{"id":"ed","text":"^","cursor":1,"ghost":""},
         "event":{"sf":"s","ev":"raw","raw":"\x1b[A"}});
     bridge.send(&arrow, &mut input, &mut ui)?;
-    bridge.feed(frame(5, json!([["set","mention",{"selected":"model:localtest/b"}]])).as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        frame(
+            5,
+            json!([["set","mention",{"selected":"model:localtest/b"}]]),
+        )
+        .as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     check(&ui, false)?;
 
     ui.clear();
@@ -236,7 +367,11 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
         "event":{"sf":"s","ev":"raw","raw":"\t"}});
     bridge.send(&ghost, &mut input, &mut ui)?;
     assert!(String::from_utf8_lossy(&input).starts_with("\x1b_tsp;raw;"));
-    bridge.feed(frame(7, json!([["set","ed",{"ghost":"fresh prediction"}]])).as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        frame(7, json!([["set","ed",{"ghost":"fresh prediction"}]])).as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     assert!(bridge.sent.is_some(), "ghost repaint is not acceptance");
     ui.clear();
     input.clear();
@@ -252,9 +387,17 @@ fn composer_receipts_follow_editor_and_picker_transitions_without_switching_mode
     next["composer"]["ghost"] = "fresh prediction".into();
     ui.clear();
     bridge.send(&next, &mut input, &mut ui)?;
-    bridge.feed(frame(8, json!([
-        ["set","ed",{"text":"^localtest/b fresh prediction","cursor":29,"ghost":null}]
-    ])).as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        frame(
+            8,
+            json!([
+                ["set","ed",{"text":"^localtest/b fresh prediction","cursor":29,"ghost":null}]
+            ]),
+        )
+        .as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     check(&ui, true)?;
     assert!(bridge.checkpoint.is_none() && bridge.sent.is_none());
     Ok(())
@@ -271,7 +414,9 @@ fn complete_activation_obeys_command_receipts_and_never_bypasses_send_policy() -
     bridge.connection = Some(Connection { ask, replies });
     let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
     for _ in 0..8 {
-        ready.send(Ok(json!({"binding":grant,"rejected":0}))).unwrap();
+        ready
+            .send(Ok(json!({"binding":grant,"rejected":0})))
+            .unwrap();
     }
     let init = json!({"sf":"s","s":1,"ops":[
         ["add","ed","s",null,{"id":"ed","k":"editor","p":{"text":"/","cursor":1,"sendable":true}}],
@@ -283,10 +428,13 @@ fn complete_activation_obeys_command_receipts_and_never_bypasses_send_policy() -
     ]});
     let mut input = Vec::new();
     let mut ui = Vec::new();
-    bridge.wire.feed(format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(), &mut input)?;
+    bridge.wire.feed(
+        format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(),
+        &mut input,
+    )?;
     bridge.wire.view(&grant).unwrap();
     input.clear();
-    for item in ["list/resume","list/copy","list/hotkeys"] {
+    for item in ["list/resume", "list/copy", "list/hotkeys"] {
         let mut intent = json!({"window":"main","binding":grant,"composer":{"id":"ed","text":"/","cursor":1,"ghost":""},
             "event":{"sf":"s","ev":"activate","id":"list","item":item}});
         if item == "list/hotkeys" {
@@ -303,8 +451,14 @@ fn complete_activation_obeys_command_receipts_and_never_bypasses_send_policy() -
     let update = json!({"sf":"s","s":2,"ops":[["del","pop"],["set","ed",{"text":"","cursor":0}],
         ["add","hk","s",null,{"id":"hk","k":"overlay","p":{"role":"omp.overlay.hotkeys","modal":true}}]
     ]});
-    bridge.feed(format!("\x1b_tsp;f;{update}\x1b\\").as_bytes(), &mut input, &mut ui)?;
-    let replies = serde_json::Deserializer::from_slice(&ui).into_iter::<Value>().collect::<Result<Vec<_>,_>>()?;
+    bridge.feed(
+        format!("\x1b_tsp;f;{update}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
+    let replies = serde_json::Deserializer::from_slice(&ui)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(replies[0]["op"], "ack");
     assert_eq!(replies[0]["accepted"], true);
     assert_eq!(replies[0]["keep"], false);
@@ -438,7 +592,11 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
             ]}
         ]}]
     ]});
-    bridge.feed(format!("\x1b_tsp;f;{mount_hk}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        format!("\x1b_tsp;f;{mount_hk}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     let updates = serde_json::Deserializer::from_slice(&ui)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;
@@ -455,11 +613,19 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
     bridge.send(&close_hk, &mut input, &mut ui)?;
     assert!(bridge.sent.is_some());
     let unrelated = json!({"sf":"s","s":3,"ops":[["set","ed",{"text":""}]]});
-    bridge.feed(format!("\x1b_tsp;f;{unrelated}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        format!("\x1b_tsp;f;{unrelated}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     assert!(bridge.sent.is_some(), "无关帧不应提前确认 hotkeys.close");
     ui.clear();
     let del_hk = json!({"sf":"s","s":4,"ops":[["del","hk"]]});
-    bridge.feed(format!("\x1b_tsp;f;{del_hk}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        format!("\x1b_tsp;f;{del_hk}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     let updates = serde_json::Deserializer::from_slice(&ui)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;
@@ -471,12 +637,23 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
     // 3. Ctrl+R raw 触发并解析 history_picker，随后 select / raw Delete / activate(sync_draft=true)。
     input.clear();
     ui.clear();
-    bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"raw","sf":"s","raw":"\x12"}}), &mut input, &mut ui)?;
-    assert!(String::from_utf8_lossy(&input).contains("raw;host=host;root=r;window=main;epoch=valid;approval=;\"\\u0012\""));
+    bridge.send(
+        &json!({"window":"main","binding":grant,"event":{"ev":"raw","sf":"s","raw":"\x12"}}),
+        &mut input,
+        &mut ui,
+    )?;
+    assert!(
+        String::from_utf8_lossy(&input)
+            .contains("raw;host=host;root=r;window=main;epoch=valid;approval=;\"\\u0012\"")
+    );
     let mount_hp = json!({"sf":"s","s":5,"ops":[
         ["add","hp","s",null,{"id":"hp","k":"picker","p":{"noun":"prompts","query":"","cursor":0,"selected":"1","items":[{"id":"1","label":"alpha"},{"id":"2","label":"beta"}]}}]
     ]});
-    bridge.feed(format!("\x1b_tsp;f;{mount_hp}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        format!("\x1b_tsp;f;{mount_hp}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     let updates = serde_json::Deserializer::from_slice(&ui)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;
@@ -487,7 +664,11 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
     ui.clear();
     bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"select","sf":"s","id":"hp","item":"2"}}), &mut input, &mut ui)?;
     let sel_hp = json!({"sf":"s","s":6,"ops":[["set","hp",{"selected":"2"}]]});
-    bridge.feed(format!("\x1b_tsp;f;{sel_hp}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        format!("\x1b_tsp;f;{sel_hp}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     let updates = serde_json::Deserializer::from_slice(&ui)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;
@@ -495,9 +676,17 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
     assert_eq!(updates[0]["accepted"], true);
 
     ui.clear();
-    bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"raw","sf":"s","raw":"\x1b[3~"}}), &mut input, &mut ui)?;
+    bridge.send(
+        &json!({"window":"main","binding":grant,"event":{"ev":"raw","sf":"s","raw":"\x1b[3~"}}),
+        &mut input,
+        &mut ui,
+    )?;
     let del_item = json!({"sf":"s","s":7,"ops":[["set","hp",{"selected":"1","items":[{"id":"1","label":"alpha"}]}]]});
-    bridge.feed(format!("\x1b_tsp;f;{del_item}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    bridge.feed(
+        format!("\x1b_tsp;f;{del_item}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     let updates = serde_json::Deserializer::from_slice(&ui)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;
@@ -506,8 +695,13 @@ fn hotkeys_and_history_lifecycle_avoid_session_switch_and_track_resolution() -> 
 
     ui.clear();
     bridge.send(&json!({"window":"main","binding":grant,"event":{"ev":"activate","sf":"s","id":"hp","item":"1"}}), &mut input, &mut ui)?;
-    let close_hp = json!({"sf":"s","s":8,"ops":[["del","hp"],["set","ed",{"text":"alpha","cursor":5}]]});
-    bridge.feed(format!("\x1b_tsp;f;{close_hp}\x1b\\").as_bytes(), &mut input, &mut ui)?;
+    let close_hp =
+        json!({"sf":"s","s":8,"ops":[["del","hp"],["set","ed",{"text":"alpha","cursor":5}]]});
+    bridge.feed(
+        format!("\x1b_tsp;f;{close_hp}\x1b\\").as_bytes(),
+        &mut input,
+        &mut ui,
+    )?;
     let updates = serde_json::Deserializer::from_slice(&ui)
         .into_iter::<Value>()
         .collect::<Result<Vec<_>, _>>()?;

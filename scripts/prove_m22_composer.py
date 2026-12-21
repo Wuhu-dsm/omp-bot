@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from prove_desktop import Desktop, fixture, journal, read
+from prove_m2 import controls
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,6 +57,24 @@ def verify(package, output):
         def shot(name):
             ui.action('shot', name=name)
 
+        editor_layout = ('composer', 'editor-viewport', 'editor')
+
+        def prediction_position(name, accept, expected):
+            before = controls(ui, (*editor_layout, 'composer-ghost'))
+            shot(f'{name}-before')
+            key(accept)
+            accepted = ready(lambda s: s['draft'] == expected)
+            after = controls(ui, editor_layout, missing=['composer-ghost'])
+            shot(f'{name}-after')
+            for node in editor_layout:
+                a, b = before['geometry'][node], after['geometry'][node]
+                assert all(abs(x - y) < 0.1 for x, y in zip(a, b)), (name, node, a, b)
+            caret = len(expected.encode('utf8'))
+            assert accepted['range'] == [caret, caret]
+            assert accepted['completion']['cursor'] == len(expected.encode('utf-16-le')) // 2
+            assert before['focus'] == after['focus'] == 'editor'
+            return accepted
+
         def open_models():
             if 'picker-choice' not in ui.action('inspect')['controls']:
                 ui.action('click', key='modelTrigger')
@@ -89,6 +108,15 @@ def verify(package, output):
             assert ready(lambda s: not offered(s))['draft'] == '/'
             replace('/compac')
             ready(lambda s: offered(s) and s['completion']['commands'][0] == 'compact')
+            preedit = ui.action('preedit', text='zhong', measure=['completions', 'completion-list'])
+            assert preedit['composing'] and not offered(preedit)
+            assert not preedit['geometry'], ('slash-preedit', preedit['geometry'])
+            assert preedit['draft'] == '/compac' and preedit['focus'] == 'editor'
+            entered = key('Enter')
+            assert entered['composing'] and entered['draft'] == '/compac'
+            assert not entered['awaiting'] and not server.calls
+            ui.action('preedit', text='')
+            ready(lambda s: offered(s) and not s['composing'])
             key('Tab')
             assert ready(lambda s: s['draft'].strip() == '/compact')['root'] == origin
             print('动态指令、Esc 和 Tab 插入通过', len(commands), flush=True)
@@ -166,10 +194,17 @@ def verify(package, output):
 
             replace('please check the zq')
             ready(lambda s: s['completion']['ghost'])
-            shot('word-before')
-            key('ArrowRight')
-            ready(lambda s: s['draft'] == 'please check the zqorbit')
-            shot('word-after')
+            preedit = ui.action('preedit', text='zhong', measure=['composer-ghost'])
+            assert preedit['composing'] and not preedit['completion']['ghost']
+            assert not preedit['geometry'], ('word-preedit', preedit['geometry'])
+            moved = key('ArrowRight')
+            assert moved['composing'] and moved['draft'] == 'please check the zq'
+            assert not moved['awaiting'] and not server.calls
+            ui.action('preedit', text='')
+            replace('please check the z')
+            replace('please check the zq')
+            ready(lambda s: s['completion']['ghost'] and not s['composing'])
+            prediction_position('word', 'ArrowRight', 'please check the zqorbit')
             replace('please check the zq')
             ready(lambda s: s['completion']['ghost'])
             key('Tab')
@@ -191,7 +226,6 @@ def verify(package, output):
             replace('只提交本条回环请求')
             ui.action('enter')
             ready(lambda s: s['answers'] == 1 and s['completion']['ghost'])
-            shot('sentence-before')
             probe = (ROOT / 'vendor/oh-my-pi/packages/ai/src/prompts/thinking-probe.md').read_text(encoding='utf8')
             probes = 0
             for call in server.calls:
@@ -201,9 +235,7 @@ def verify(package, output):
             assert len(server.calls) == probes + 2
             assert '只提交本条回环请求' in str(server.calls[probes][-1])
             assert '<composer-prediction>' in str(server.calls[-1][-1])
-            key('Tab')
-            accepted = ready(lambda s: s['draft'] == '收到，可以继续。')
-            shot('sentence-after')
+            accepted = prediction_position('sentence', 'Tab', '收到，可以继续。')
             assert accepted['root'] == origin and len(server.calls) == probes + 2
             print('一次对话和一次整句预测，采纳未追加请求', flush=True)
             replace('第二条明确请求')

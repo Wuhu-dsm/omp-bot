@@ -20,7 +20,7 @@ from sample import record
 PRODUCT = ROOT / 'apps/desktop/rune'
 REV = '295c17c77be13f6477935de0b390af7b1debc760'
 TREE = '8196c4896d134e6a49760dc45836a7fe4a853342'
-LOCK_SHA256 = '875c4efc08fcaead0a1aa0827652ce4dcbd428aad5fdadf3db36d1b2861e8c6d'
+LOCK_SHA256 = 'e3dfffea253259124e123cc2146cb58f062fb9db3351dba27872eb2b70eea38e'
 CACHE = Path('D:/Codex/cache/omp-rune/target199')
 
 
@@ -48,7 +48,7 @@ def locked_project(source, output, temp=TEMP, *, binary='rune-window'):
         folder = Path(tmp)
         manifest = (PRODUCT / 'window/Cargo.toml').read_text(encoding='utf-8')
         git = f'git = "https://github.com/anomalyco/rune", rev = "{REV}"'
-        for package in ('rune', 'rune-kit-core'):
+        for package in ('rune', 'rune-kit-core', 'rune-url'):
             start = package + ' = { '
             if manifest.count(start + git) != 1:
                 raise ValueError(f'{package} 必须引用锁定的 Rune 版本')

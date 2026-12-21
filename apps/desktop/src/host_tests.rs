@@ -85,6 +85,43 @@ fn configured_model_ids_are_scoped_to_one_local_provider() -> io::Result<()> {
 }
 
 #[test]
+fn text_cards_count_selected_lines_without_returning_contents() -> io::Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let home = env::temp_dir().join(format!("omp-attachment-lines-{}", std::process::id()));
+    fs::create_dir(&home)?;
+    let root = home.join("workspace");
+    fs::create_dir(&root)?;
+    let mut files = crate::attachments::Files::default();
+    let path = root.join("example.rs");
+    fs::write(&path, "")?;
+    files.scan(&home, false)?;
+    for (text, expected) in [("", 0), ("首行", 1), ("甲\r\n\r\n乙\n", 3), ("尾\n\n", 2)] {
+        fs::write(&path, text)?;
+        let selected = files.inspect_file(&home, false, "example.rs").unwrap();
+        let encoded = STANDARD.encode(text);
+        let imported = files
+            .import_file(&home, false, "example.rs", &encoded)
+            .unwrap();
+        for entry in [selected, imported] {
+            assert_eq!(entry["lines"], expected);
+            assert_eq!(entry["size"], text.len());
+            assert!(entry.get("data").is_none());
+        }
+    }
+    for bad in [&b"\xFF"[..], b"abc\0"] {
+        fs::write(&path, bad)?;
+        assert!(files.inspect_file(&home, false, "example.rs").is_err());
+        assert!(
+            files
+                .import_file(&home, false, "example.rs", &STANDARD.encode(bad))
+                .is_err()
+        );
+    }
+    drop(files);
+    fs::remove_dir_all(home)
+}
+
+#[test]
 fn staged_files_reject_aliases_changes_and_unauthorized_names() -> io::Result<()> {
     let home = env::temp_dir().join(format!("omp-files-{}", std::process::id()));
     let root = home.join("workspace");
@@ -95,23 +132,33 @@ fn staged_files_reject_aliases_changes_and_unauthorized_names() -> io::Result<()
         "secret.txt",
         "config.toml",
         ".env",
-        "a.png",
+        "bad.png",
         "private.txt",
         "changed.txt",
         "linked.txt",
     ] {
         fs::write(root.join(name), "first")?;
     }
+    {
+        use image::ImageEncoder as _;
+        let out = fs::File::create(root.join("a.png"))?;
+        image::codecs::png::PngEncoder::new(out)
+            .write_image(&[0, 128, 255, 255], 1, 1, image::ExtendedColorType::Rgba8)
+            .unwrap();
+    }
+    fs::File::create(root.join("big.png"))?.set_len(20 * 1024 * 1024 + 1)?;
     fs::hard_link(root.join("linked.txt"), root.join("alias.txt"))?;
     let mut files = crate::attachments::Files::default();
     assert_eq!(files.scan(&home, false)?, ["changed.txt", "ok 文本.md"]);
     assert_eq!(
         files.scan(&home, true)?,
-        ["a.png", "changed.txt", "ok 文本.md"]
+        ["a.png", "bad.png", "big.png", "changed.txt", "ok 文本.md"]
     );
     fs::write(root.join("changed.txt"), "other")?;
     for name in [
         "changed.txt",
+        "bad.png",
+        "big.png",
         "../outside",
         "linked.txt",
         "alias.txt",
@@ -121,17 +168,80 @@ fn staged_files_reject_aliases_changes_and_unauthorized_names() -> io::Result<()
         ".env",
     ] {
         assert!(
-            files.select(&home, true, &json!([name])).is_none(),
+            files.select_verified(&home, true, &json!([name])).is_err(),
             "{name}"
         );
     }
-    assert!(files.select(&home, false, &json!(["a.png"])).is_none());
-    let refs = files
-        .select(&home, true, &json!(["ok 文本.md", "a.png"]))
+    assert!(
+        files
+            .select_verified(&home, false, &json!(["a.png"]))
+            .is_err()
+    );
+    assert!(
+        files
+            .select_verified(&home, true, &json!(["a.png", "changed.txt"]))
+            .is_err()
+    );
+    fs::remove_file(root.join("changed.txt"))?;
+    assert!(
+        !files
+            .scan(&home, true)?
+            .iter()
+            .any(|name| name == "changed.txt")
+    );
+    fs::write(root.join("changed.txt"), "replaced")?;
+    assert!(
+        files
+            .scan(&home, true)?
+            .iter()
+            .any(|name| name == "changed.txt")
+    );
+    assert!(
+        files
+            .select_verified(&home, true, &json!(["changed.txt"]))
+            .is_err()
+    );
+    let verified = files
+        .select_verified(&home, true, &json!(["ok 文本.md", "a.png"]))
         .unwrap();
-    assert_eq!(refs, "@\"ok 文本.md\" @\"a.png\"");
+    assert_eq!(verified.refs(), "@\"ok 文本.md\" @\"a.png\"");
+    assert_eq!(
+        verified
+            .render(
+                "看 #2 后读 #1",
+                &json!([
+                    {"start":4,"end":6,"id":"a.png"},
+                    {"start":14,"end":16,"id":"ok 文本.md"}
+                ])
+            )
+            .as_deref(),
+        Some("看 @\"a.png\" 后读 @\"ok 文本.md\"")
+    );
+    assert!(
+        verified
+            .render("#99", &json!([{"start":0,"end":3,"id":"secret.txt"}]))
+            .is_none()
+    );
+    files.hold(verified);
     assert!(fs::write(root.join("ok 文本.md"), "changed").is_err());
     files.release();
     fs::write(root.join("ok 文本.md"), "changed")?;
+    files.require_recheck();
+    assert!(
+        files
+            .select_verified(&home, true, &json!(["a.png"]))
+            .is_err()
+    );
+    files.inspect_file(&home, true, "a.png").unwrap();
+    assert!(
+        files
+            .select_verified(&home, true, &json!(["a.png"]))
+            .is_ok()
+    );
+    assert!(
+        files
+            .select_verified(&home, true, &json!(["ok 文本.md"]))
+            .is_err()
+    );
     fs::remove_dir_all(home)
 }

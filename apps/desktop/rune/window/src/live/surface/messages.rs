@@ -1,17 +1,144 @@
 //! 顾问和技能均由 OMP 决定展开状态。草稿、提示词和更新通知不计入助手正文。
-use super::{Line, State, panels, role, span_text};
+use super::{Line, State, panels, rich, role, span_text};
 use crate::{
-    shell::label,
-    skin::{glyph, palette},
+    conversation::{markdown_style, mono_font},
+    shell::{action, label},
+    skin::{Glass, glass, glyph, palette},
 };
-use rune::{El, col, row};
+use rune::{Color, El, Tx, col, row, text};
+use rune_kit_core::{Kit, Spinner};
 use serde_json::Value;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(super) struct Folds {
+    all_thinking: Option<bool>,
+    thinking: HashMap<String, bool>,
+    request: Option<(String, bool)>,
+}
+
+impl Folds {
+    pub(super) fn thinking_open(&self, part: &Thinking) -> bool {
+        self.thinking
+            .get(&part.id)
+            .copied()
+            .or(self.all_thinking)
+            .unwrap_or(!part.collapsed)
+    }
+
+    pub(super) fn retain(&mut self, rows: &[Line]) {
+        self.thinking.retain(|id, _| {
+            rows.iter()
+                .any(|line| matches!(line, Line::Thinking(part) if &part.id == id))
+        });
+        if self.request.as_ref().is_some_and(|(id, _)| {
+            !rows
+                .iter()
+                .any(|line| matches!(line, Line::Diagnostic(request) if &request.id == id))
+        }) {
+            self.request = None;
+        }
+    }
+
+    pub(super) fn toggle_all(&mut self, rows: &[Line]) {
+        let any_open = rows
+            .iter()
+            .any(|line| matches!(line, Line::Thinking(part) if self.thinking_open(part)));
+        self.thinking.clear();
+        self.all_thinking = Some(!any_open);
+    }
+}
+
+pub(super) struct Thinking {
+    id: String,
+    collapsed: bool,
+    live: bool,
+    took: Option<u64>,
+    rate: String,
+    segments: Vec<(String, bool)>,
+}
+
+pub(super) struct Diagnostic {
+    id: String,
+    collapsed: bool,
+    warning: bool,
+    head: String,
+    details: Vec<String>,
+}
+
+fn plain(p: &Value) -> String {
+    p["text"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| span_text(p))
+}
+
+fn thinking(group: &[&Value]) -> Option<Line> {
+    let root = group[0];
+    let mut segments = Vec::new();
+    let mut elapsed = None;
+    let mut rate = String::new();
+    for node in &group[1..] {
+        let p = &node["p"];
+        match node["k"].as_str() {
+            Some("md") => {
+                if let Some(text) = p["source"]
+                    .as_str()
+                    .or_else(|| p["text"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    segments.push((text.into(), p["stream"] == true && node["settled"] != true));
+                }
+            }
+            Some("elapsed") => elapsed = p["stopped"].as_u64().or_else(|| p["age"].as_u64()),
+            Some("rate") => rate = rich::rate(p),
+            _ => {}
+        }
+    }
+    Some(Line::Thinking(Thinking {
+        id: root["id"].as_str()?.into(),
+        collapsed: root["p"]["collapsed"] != false,
+        live: role(root) == "omp.thinking.live",
+        took: root["p"]["took"].as_u64().or(elapsed),
+        rate,
+        segments,
+    }))
+}
+
+fn request(group: &[&Value]) -> Option<Line> {
+    let root = group[0];
+    let head = group
+        .iter()
+        .find(|node| node["parent"] == root["id"] && node["k"] == "row")?;
+    let head_text = group
+        .iter()
+        .find(|node| node["parent"] == head["id"] && node["k"] == "text")?;
+    let details = group
+        .iter()
+        .filter(|node| {
+            node["parent"] == root["id"] && node["k"] == "text" && node["p"]["hidden"] != true
+        })
+        .map(|node| plain(&node["p"]))
+        .filter(|text| !text.is_empty())
+        .collect();
+    let warning = group
+        .iter()
+        .any(|node| role(node) == "omp.assistant.request.spin" && node["p"]["tone"] == "warning");
+    Some(Line::Diagnostic(Diagnostic {
+        id: root["id"].as_str()?.into(),
+        collapsed: root["p"]["collapsed"] != false,
+        warning,
+        head: plain(&head_text["p"]),
+        details,
+    }))
+}
 
 pub(super) struct Message {
     title: String,
     body: String,
     toggle: Option<String>,
     collapsed: bool,
+    transfer: bool,
 }
 
 fn advisor(group: &[&Value]) -> Message {
@@ -53,6 +180,7 @@ fn advisor(group: &[&Value]) -> Message {
             .filter(|_| group[0]["p"]["collapsible"] == true)
             .map(String::from),
         collapsed,
+        transfer: false,
     }
 }
 
@@ -109,7 +237,28 @@ pub(super) fn chip(group: &[&Value]) -> Option<(String, String)> {
 pub(super) fn project(group: &[&Value]) -> Option<Line> {
     let root = group[0];
     match role(root) {
+        "omp.thinking" | "omp.thinking.live" => thinking(group),
+        "omp.assistant.request" => request(group),
+        "omp.marker.request" => {
+            let text = group
+                .iter()
+                .filter(|n| n["k"] == "text")
+                .map(|n| plain(&n["p"]))
+                .find(|text| !text.is_empty())?;
+            Some(Line::Item("连接记录".into(), text))
+        }
         "omp.advisor" => Some(Line::Message(advisor(group))),
+        "omp.btw.aside" => {
+            let body =
+                group.iter().find(|n| role(n) == "omp.btw.aside.answer")?["p"]["text"].as_str()?;
+            Some(Line::Message(Message {
+                title: "来自侧问".into(),
+                body: body.into(),
+                toggle: None,
+                collapsed: false,
+                transfer: true,
+            }))
+        }
         "omp.error" => {
             let code = group
                 .iter()
@@ -153,7 +302,19 @@ pub(super) fn project(group: &[&Value]) -> Option<Line> {
                 body,
                 toggle,
                 collapsed,
+                transfer: false,
             }))
+        }
+        "omp.notice.info"
+            if group
+                .iter()
+                .any(|n| n["k"] == "icon" && n["p"]["name"] == "read") =>
+        {
+            group
+                .iter()
+                .find(|n| n["k"] == "text" && n["p"]["hidden"] != true)
+                .and_then(|n| rich::Block::project(n))
+                .map(Line::Rich)
         }
         "omp.notice.info"
             if group
@@ -199,12 +360,278 @@ pub(super) fn render(s: &State, index: usize, message: &Message) -> El {
             );
         panels::button(s, button, id, hint)
     });
+    if message.transfer {
+        let green = rune::Color::srgb(if s.ui.dark { 0x8acda7 } else { 0x2b6b4b });
+        return message_card(
+            s,
+            col()
+                .key(format!("line-{index}"))
+                .w_full()
+                .padding(12.)
+                .gap(6.)
+                .child(label(&message.title, 12., 600., green))
+                .child(super::rich::body(s, &message.body)),
+        );
+    }
     card(s, index, &message.title, &message.body, toggle)
 }
+pub(super) fn thought(s: &State, i: usize, part: &Thinking) -> El {
+    let p = palette(s.ui.dark);
+    let open = s.live.timeline.folds.thinking_open(part);
+    let title = if part.live {
+        "思考中"
+    } else {
+        "思考过程"
+    };
+    let mut head = row()
+        .max_w_frac(1.)
+        .min_h(34.)
+        .px(6.)
+        .ml(-6.)
+        .gap(7.)
+        .center_y()
+        .hover_group()
+        .child(
+            glyph("chevron-right", 13., p.muted)
+                .rotate(if open {
+                    std::f32::consts::FRAC_PI_2
+                } else {
+                    0.
+                })
+                .rotate_motion(crate::dock::tween(s, 0.14)),
+        )
+        .child(label(title, 14., 500., p.secondary).group_color(p.ink));
+    if part.live {
+        head = head.child(
+            Spinner::new()
+                .size(13.)
+                .color(p.muted)
+                .build(&Kit::neutral(s.ui.dark)),
+        );
+    }
+    if let Some(took) = part.took {
+        head = head.child(
+            label(rich::duration(took), 11., 400., p.muted)
+                .font(crate::skin::font(11., 400.).lh(16.).features("'tnum' 1")),
+        );
+    }
+    if !part.rate.is_empty() {
+        head = head.child(label(&part.rate, 11., 400., p.muted));
+    }
+    head = head.child(
+        text("Ctrl+T")
+            .font(mono_font(11., 16.))
+            .color(p.muted)
+            .px(5.)
+            .py(1.)
+            .radius(4.)
+            .fill(p.control)
+            .border(1., p.line)
+            .box_shadow(rune::Shadow {
+                y: 1.,
+                color: p.border,
+                ..Default::default()
+            }),
+    );
+    let id = part.id.clone();
+    let root = s.ui.current.clone();
+    let mut result = col().key(format!("line-{i}")).w_full().mb(12.).child(
+        action(
+            s,
+            head.radius(6.).self_start(),
+            if open {
+                "收起思考过程"
+            } else {
+                "展开思考过程"
+            },
+        )
+        .disabled(part.segments.is_empty())
+        .opacity(if part.segments.is_empty() { 0.45 } else { 1. })
+        .on_press(move |s: &mut State| {
+            if s.ui.current == root
+                && s.live
+                    .timeline
+                    .rows
+                    .borrow()
+                    .iter()
+                    .any(|r| matches!(r, Line::Thinking(t) if t.id == id))
+            {
+                s.live.timeline.folds.thinking.insert(id.clone(), !open);
+            }
+        }),
+    );
+    if open {
+        let style = markdown_style(s)
+            .text(p.secondary)
+            .body_font(crate::skin::font(13.5, 400.).lh(13.5 * 1.58))
+            .list(16., 4.);
+        let mut prose = col().w_full().gap(4.).pl(16.).pt(4.).pb(8.);
+        for (i, (src, stream)) in part.segments.iter().enumerate() {
+            prose = prose.child(
+                rich::markdown(s, *stream, None)
+                    .render_str(&style, src)
+                    .key(format!("thought-{i}")),
+            );
+        }
+        result = result.child(prose);
+    }
+    result
+}
+
+pub(super) fn diagnostic(s: &State, i: usize, request: &Diagnostic) -> El {
+    let p = palette(s.ui.dark);
+    let kit = Kit::neutral(s.ui.dark);
+    let tone = if request.warning {
+        Color::srgb(if s.ui.dark { 0xe5bf6f } else { 0x975e00 })
+    } else {
+        p.secondary
+    };
+    let open = s
+        .live
+        .timeline
+        .folds
+        .request
+        .as_ref()
+        .filter(|(id, _)| id == &request.id)
+        .map_or(!request.collapsed, |(_, open)| *open);
+    let head = row()
+        .key("request-diagnostic-head")
+        .min_h(31.)
+        .px(6.)
+        .ml(-6.)
+        .gap(8.)
+        .w_full()
+        .center_y()
+        .radius(7.)
+        .child(Spinner::new().color(tone).size(15.).build(&kit))
+        .child(
+            text(request.head.clone())
+                .font(crate::skin::font(13., 550.).lh(19.).features("'tnum' 1"))
+                .color(tone)
+                .grow(1.)
+                .min_w(0.)
+                .wrap_anywhere(),
+        )
+        .child(label("请求详情", 11., 400., p.muted))
+        .child(
+            glyph("chevron-right", 13., p.muted)
+                .rotate(if open {
+                    std::f32::consts::FRAC_PI_2
+                } else {
+                    0.
+                })
+                .rotate_motion(crate::dock::tween(s, 0.14)),
+        );
+    let id = request.id.clone();
+    let root = s.ui.current.clone();
+    let mut out = col()
+        .key(format!("line-{i}"))
+        .gap(5.)
+        .w_full()
+        .mt(12.)
+        .child(
+            action(
+                s,
+                head,
+                if open {
+                    "收起请求详情"
+                } else {
+                    "展开请求详情"
+                },
+            )
+            .on_press(move |s: &mut State| {
+                if s.ui.current == root
+                    && s.live
+                        .timeline
+                        .rows
+                        .borrow()
+                        .iter()
+                        .any(|r| matches!(r, Line::Diagnostic(v) if v.id == id))
+                {
+                    s.live.timeline.folds.request = Some((id.clone(), !open));
+                }
+            }),
+        );
+    if open {
+        let mut detail = col()
+            .key("request-diagnostic-details")
+            .w_full()
+            .px(14.)
+            .pt(10.)
+            .pb(12.)
+            .gap(6.);
+        for fact in &request.details {
+            detail = detail.child(
+                text(fact.clone())
+                    .font(mono_font(11.8, 17.7))
+                    .color(p.secondary)
+                    .wrap_anywhere()
+                    .selectable(true),
+            );
+        }
+        let id = request.id.clone();
+        let root = s.ui.current.clone();
+        detail = detail.child(
+            action(
+                s,
+                row()
+                    .key("request-diagnostic-copy")
+                    .gap(5.)
+                    .px(8.)
+                    .h(24.)
+                    .radius(6.)
+                    .fill(p.control)
+                    .border(1., p.border)
+                    .self_start()
+                    .center_y()
+                    .child(glyph("copy", 13., p.secondary))
+                    .child(label("复制诊断", 11.5, 400., p.ink)),
+                "复制诊断",
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                if s.ui.current == root
+                    && let Some(request) =
+                        s.live.timeline.rows.borrow().iter().find_map(|r| match r {
+                            Line::Diagnostic(v) if v.id == id => Some(v),
+                            _ => None,
+                        })
+                {
+                    let report = std::iter::once(request.head.as_str())
+                        .chain(request.details.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    copy_detail(s, tx, report);
+                }
+            }),
+        );
+        out = out.child(message_card(s, detail));
+    }
+    out
+}
+
+pub(super) fn copy_detail(s: &State, tx: &mut Tx, data: String) {
+    let root = s.ui.current.clone();
+    tx.copy_then(data, move |s: &mut State, result, _| {
+        if result.is_err() && s.ui.current == root {
+            s.live.notify("未能写入剪贴板，请重试。");
+        }
+    });
+}
+
+fn message_card(s: &State, pane: El) -> El {
+    glass(
+        pane,
+        s.ui.frost(),
+        s.conversation_width() - 2. * s.conversation_inset(),
+        12.,
+        Glass::Card,
+    )
+}
+
 pub(super) fn card(s: &State, index: usize, title: &str, body: &str, toggle: Option<El>) -> El {
     let p = palette(s.ui.dark);
     let mut head = row().w_full().center_y().gap(6.).child(
-        label(title, 14., 600., p.ink)
+        label(title, 13.5, 600., p.ink)
             .min_w(0.)
             .grow(1.)
             .wrap_anywhere(),
@@ -215,12 +642,10 @@ pub(super) fn card(s: &State, index: usize, title: &str, body: &str, toggle: Opt
     let mut item = col()
         .key(format!("line-{index}"))
         .w_full()
-        .padding(13.)
-        .gap(6.)
-        .radius(14.)
-        .mb(8.)
-        .fill(p.popover.alpha(0.68))
-        .border(1., p.border)
+        .px(14.)
+        .py(12.)
+        .gap(8.)
+        .mb(12.)
         .child(head);
     if !body.is_empty() {
         item = item.child(
@@ -229,5 +654,28 @@ pub(super) fn card(s: &State, index: usize, title: &str, body: &str, toggle: Opt
                 .selectable(true),
         );
     }
-    item
+    if title.starts_with("请求失败") && !body.is_empty() {
+        item = item.child(
+            action(
+                s,
+                row()
+                    .gap(5.)
+                    .padding(4.)
+                    .radius(6.)
+                    .center_y()
+                    .child(glyph("copy", 13., p.secondary))
+                    .child(label("复制错误", 12., 500., p.ink)),
+                "复制错误",
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                if let Some(Line::Item(title, body)) = s.live.timeline.rows.borrow().get(index)
+                    && title.starts_with("请求失败")
+                {
+                    let detail = format!("{title}\n{body}");
+                    copy_detail(s, tx, detail);
+                }
+            }),
+        );
+    }
+    message_card(s, item)
 }

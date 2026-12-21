@@ -3,8 +3,16 @@ use crate::{State, controls};
 use rune::text::{RichLayoutOptions, measure_byte_x_with, measure_line_metrics_with};
 use rune::{Color, El, LineHeightMode, Span, TextEdit, TextGeometryLine, TextStyle, text};
 
+pub(super) fn tint(dark: bool) -> Color {
+    Color::srgb(if dark { 0xa69eb8 } else { 0xaaaab0 })
+}
+
 /// 画面和采纳使用同一判断。宿主光标为 UTF-16，Rune 光标为 UTF-8 字节偏移。
 pub(crate) fn visible_ghost(s: &State) -> Option<&str> {
+    #[cfg(feature = "native")]
+    if super::paste::shield_draft(s) {
+        return None;
+    }
     let ghost = &s.ui.ghost;
     // 等待 OMP 采纳回显时仍画原预览，否则多行输入框会先收起再展开。
     #[cfg(feature = "native")]
@@ -67,7 +75,6 @@ pub(super) fn preview(
         .min_h(min.max(height))
         .color(Color::TRANSPARENT)
         .text_geometry(lines)
-        .child_exit_motion(rune::Anim::INSTANT)
         .child(
             text(display)
                 .key("composer-ghost")

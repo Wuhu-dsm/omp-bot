@@ -38,3 +38,4 @@ Thumbs.db
 
 # Coding agent intermediate artifacts
 attachments/
+!apps/desktop/src/attachments/

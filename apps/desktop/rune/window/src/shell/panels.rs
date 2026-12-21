@@ -2,6 +2,10 @@
 use super::*;
 use rune::{ScrollSpec, Transition, text_input};
 
+#[cfg(feature = "native")]
+#[path = "reading_search.rs"]
+pub(super) mod reading_search;
+
 #[path = "panel_icons.rs"]
 mod panel_icons;
 use panel_icons::symbol;
@@ -78,12 +82,17 @@ fn disabled(item: El, reason: &str) -> El {
     item.disabled(true).help(reason).cursor(Cursor::NotAllowed)
 }
 
+#[cfg(feature = "native")]
+pub(super) fn side_overview(s: &State, p: Palette) -> El {
+    crate::live::side::overview_view(s, p)
+}
+
 pub(super) fn overview(s: &State, p: Palette) -> El {
     let w = (s.ui.stage() - 24.).clamp(0., 356.);
     let h = (s.ui.height - 264.).clamp(0., 294.);
     let mut panel = col()
         .key("session-overview")
-        .absolute(s.ui.width - w - 12., 10.)
+        .absolute(s.ui.stage() - w - 12., 10.)
         .w(w)
         .max_h(h)
         .radius(13.)
@@ -213,8 +222,15 @@ enum Destination {
     #[cfg(feature = "native")]
     Passage(String, String),
     Settings(usize),
+    Tool(Panel),
     Theme,
     Sidebar,
+    Scenery,
+    Minimize,
+    #[cfg(feature = "native")]
+    Reading,
+    #[cfg(feature = "native")]
+    Links,
     Project,
 }
 struct ResultRow {
@@ -333,6 +349,64 @@ fn results(s: &State) -> Vec<ResultRow> {
         "Ctrl+B".into(),
         Destination::Sidebar,
     );
+    if chrome::compact(s) {
+        #[cfg(feature = "native")]
+        if !s.welcome() {
+            add(
+                2,
+                "search",
+                "搜索当前对话",
+                "",
+                "Alt+/".into(),
+                Destination::Reading,
+            );
+            if s.live.client
+                && s.live.attached()
+                && !crate::live::side::detail_open(s)
+                && crate::live::links::has_links(s)
+            {
+                add(
+                    2,
+                    "link",
+                    "查看链接",
+                    "",
+                    "Alt+O".into(),
+                    Destination::Links,
+                );
+            }
+        }
+        add(
+            2,
+            "minimize",
+            "最小化窗口",
+            "",
+            String::new(),
+            Destination::Minimize,
+        );
+    }
+    if chrome::compact_tools(s) {
+        add(
+            2,
+            "mountain",
+            "切换风景背景",
+            if ui.show_scenery {
+                "改用纯底"
+            } else {
+                "显示风景"
+            },
+            String::new(),
+            Destination::Scenery,
+        );
+        if !recent {
+            for (icon, label, panel) in [
+                ("mountain", "探索背景", Panel::Explore),
+                ("layers", "模型角色", Panel::Models),
+                ("agents", "子代理设置", Panel::Agents),
+            ] {
+                add(2, icon, label, "", String::new(), Destination::Tool(panel));
+            }
+        }
+    }
     if !recent {
         let (name, icon) = if ui.dark {
             ("切换到浅色主题", "sun")
@@ -393,9 +467,28 @@ fn activate(s: &mut State, link: &Destination, tx: &mut Tx) {
         Destination::Settings(page) => {
             go_page(s, *page, tx);
         }
-        Destination::Sidebar => {
-            s.ui.toggle_sidebar();
+        Destination::Tool(panel) => open(s, *panel, tx),
+        Destination::Scenery => {
+            s.ui.show_scenery = !s.ui.show_scenery;
             close(s, tx);
+        }
+        Destination::Minimize => {
+            close(s, tx);
+            tx.minimize();
+        }
+        #[cfg(feature = "native")]
+        Destination::Reading => {
+            close(s, tx);
+            reading_search::start(s, tx);
+        }
+        #[cfg(feature = "native")]
+        Destination::Links => {
+            close(s, tx);
+            crate::live::links::toggle(s, tx);
+        }
+        Destination::Sidebar => {
+            close(s, tx);
+            toggle_sidebar(s, tx);
         }
         Destination::Theme => {
             s.ui.dark = !s.ui.dark;
@@ -890,7 +983,7 @@ fn dismiss(s: &State, key: &str) -> El {
         .on_press(close)
 }
 
-fn preferences(s: &State, p: Palette, panel: Panel) -> El {
+fn preferences(s: &State, p: Palette) -> El {
     let ui = &s.ui;
     let small = ui.width < 720.;
     let (w, h) = if small {
@@ -905,11 +998,7 @@ fn preferences(s: &State, p: Palette, panel: Panel) -> El {
             },
         )
     };
-    let page = if panel == Panel::Usage {
-        6
-    } else {
-        ui.settings_page
-    };
+    let page = ui.settings_page;
     let mut card = dialog(
         s,
         p,
@@ -1485,7 +1574,8 @@ fn scene_card(s: &State, p: Palette, w: f32, i: usize) -> El {
             .child(label(description, 12., 400., p.secondary).wrap()),
     );
     if i == 0 {
-        card.help("当前背景")
+        action(s, card.key("explore-scenery"), "探索潮汐大道")
+            .on_press(|s: &mut State, tx: &mut Tx| open(s, Panel::Explore, tx))
     } else {
         disabled(card, "本版仅开放潮汐大道")
     }
@@ -1510,7 +1600,7 @@ fn field(s: &State, p: Palette, key: &str, hint: &str) -> El {
 fn drawer(s: &State, p: Palette) -> El {
     let ui = &s.ui;
     let w = ui.stage().min(980.);
-    let h = (ui.height - 64.).max(0.);
+    let h = (ui.height - 74.).max(0.);
     let head = row()
         .w_full()
         .h(40.)
@@ -1630,7 +1720,7 @@ fn drawer(s: &State, p: Palette) -> El {
     }
     col()
         .key("drawer-files")
-        .absolute(ui.width - w, 38.)
+        .absolute(ui.width - w, 44.)
         .size(w, h)
         .fill(if ui.dark {
             Color::srgb(0x0e0818)
@@ -1868,7 +1958,7 @@ fn roles(s: &State, p: Palette, agents: bool) -> El {
 }
 
 pub(super) fn view(s: &State, p: Palette, panel: Panel) -> El {
-    if matches!(panel, Panel::Resources | Panel::Quota) {
+    if matches!(panel, Panel::Resources | Panel::Usage | Panel::Context) {
         return status::popover(s, p, panel);
     }
     if panel == Panel::Drawer {
@@ -1878,13 +1968,29 @@ pub(super) fn view(s: &State, p: Palette, panel: Panel) -> El {
         Panel::Project => project(s, p),
         Panel::Agents | Panel::Models => roles(s, p, panel == Panel::Agents),
         Panel::Search => search(s, p),
+        #[cfg(feature = "native")]
+        Panel::ReadingSearch => reading_search::view(s, p),
         Panel::Explore => unreachable!("探索覆盖整个窗口"),
-        _ => preferences(s, p, panel),
+        _ => preferences(s, p),
     };
-    let scrim = if matches!(panel, Panel::Agents | Panel::Models) {
-        4.
-    } else {
-        1.5
+    let (scrim, blur) = match panel {
+        #[cfg(feature = "native")]
+        Panel::ReadingSearch => (
+            if s.ui.dark {
+                Color::srgb(0x03050b).alpha(0.31)
+            } else {
+                Color::srgb(0x2b2216).alpha(0.11)
+            },
+            0.,
+        ),
+        _ => (
+            Color::BLACK.alpha(if s.ui.dark { 0.48 } else { 0.24 }),
+            if matches!(panel, Panel::Agents | Panel::Models) {
+                4.
+            } else {
+                1.5
+            },
+        ),
     };
     el().key("panel-overlay")
         .absolute(0., 0.)
@@ -1894,8 +2000,8 @@ pub(super) fn view(s: &State, p: Palette, panel: Panel) -> El {
             el().absolute(0., 0.)
                 .w_full()
                 .h_full()
-                .fill(Color::BLACK.alpha(if s.ui.dark { 0.48 } else { 0.24 }))
-                .backdrop_blur(scrim)
+                .fill(scrim)
+                .backdrop_blur(blur)
                 .inert(),
         )
         .child(body)

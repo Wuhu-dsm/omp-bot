@@ -66,8 +66,8 @@ fn partial() {
         .join("\n\n");
     rt.update(|s, _| s.page = Some(Rc::new(RefCell::new(page))));
     rt.frame(0.);
-    let from = ("m4900", 32., 61.);
-    let to = ("m5101", 70., 88.);
+    let from = ("m4900", 25., 52.);
+    let to = ("m5101", 67., 77.);
     let txt = selected(&mut rt, from, to);
     let start = drawn.find("- 第 1 行").unwrap();
     let end = drawn.find("消息 05101").unwrap();
@@ -367,6 +367,95 @@ fn stream_navigation() {
     key(&mut rt, Key::Home, Mods::CTRL | Mods::CMD);
     assert!(rt.presented("m10000").is_some() && rt.presented("m1").is_none());
     assert_eq!(rt.presented_focus_key(), Some("editor"));
+ }
+
+#[test]
+fn jump_to_bottom_preserves_draft_and_restores_following() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        let mut answer = "一行历史内容\n\n".repeat(48);
+        answer.truncate(answer.len() - 2);
+        s.sample["answer"] = answer.into();
+    });
+    click(&mut rt, "editor");
+    let draft = "保留\n第二行";
+    set_draft(&mut rt, draft, "保留".len(), 0);
+    for _ in 0..16 {
+        rt.frame(1. / 60.);
+    }
+    let at_gap = |rt: &mut Runtime<State>, gap| {
+        let end = rt.scroll_max_f64("stream").unwrap().1;
+        assert!(end > gap);
+        rt.update(|_, tx| tx.scroll_to_y_f64("stream", end - gap));
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+    };
+    let assert_aligned = |rt: &Runtime<State>| {
+        let [sx, sy, sw, sh] = rt.presented("stream").unwrap().0;
+        let [x, y, w, h] = rt.presented("bottom").unwrap().0;
+        assert_eq!([w, h], [28., 28.]);
+        assert!((sx + sw - x - w - 20.).abs() < 0.01);
+        assert!(
+            (sy + sh - y - h - 3.).abs() < 0.01,
+            "stream {:?}, bottom {:?}, composer {:?}",
+            [sx, sy, sw, sh],
+            [x, y, w, h],
+            rt.presented("composer").unwrap().0
+        );
+        sh
+    };
+    at_gap(&mut rt, 5.);
+    assert!(rt.find("bottom").is_none());
+    at_gap(&mut rt, 5.5);
+    let settled_height = assert_aligned(&rt);
+
+    at_gap(&mut rt, 120.);
+    set_draft(&mut rt, "保留\n第二行\n第三行", "保留".len(), 0);
+    for _ in 0..4 {
+        assert_aligned(&rt);
+        rt.frame(1. / 60.);
+    }
+    assert!(assert_aligned(&rt) < settled_height);
+    set_draft(&mut rt, draft, "保留".len(), 0);
+    for _ in 0..4 {
+        assert_aligned(&rt);
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(assert_aligned(&rt), settled_height);
+
+    click(&mut rt, "bottom");
+    assert!(rt.find("bottom").is_none());
+    assert_eq!(rt.scroll_pinned("stream"), Some(true));
+    assert_eq!(rt.presented_focus_key(), Some("editor"));
+    assert_eq!(rt.state.draft.text, draft);
+    assert_eq!(
+        (rt.state.draft.anchor, rt.state.draft.focus),
+        ("保留".len(), 0)
+    );
+    assert!(rt.state.intent.is_none());
+
+    let before = rt.scroll_offset_f64("stream").unwrap().1;
+    rt.update(|s, _| {
+        s.sample["answer"] = format!("{}\n\n新一段", s.sample["answer"].as_str().unwrap()).into();
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let after = rt.scroll_offset_f64("stream").unwrap().1;
+    assert!(after > before);
+    assert_eq!(after, rt.scroll_max_f64("stream").unwrap().1);
+    assert!(rt.find("bottom").is_none());
+
+    at_gap(&mut rt, 30.);
+    rt.update(|_, tx| tx.focus("bottom", true));
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("bottom"));
+    key(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.scroll_pinned("stream"), Some(true));
+    assert_eq!(rt.presented_focus_key(), Some("stream"));
+    assert_eq!(rt.state.draft.text, draft);
+    assert!(rt.state.intent.is_none());
 }
 
 fn long_message() -> Runtime<State> {
@@ -394,7 +483,7 @@ fn long_bubble() {
     let height = bubble_height(&rt);
     println!("折叠高度 {height}");
     assert!(
-        (height - (6.5 * 15. * 1.58 + 24.)).abs() < 2.,
+        (height - (6.5 * 14. * 1.46 + 2. * (12. + 1.))).abs() < 0.02,
         "折叠高度不符合原型 {height}"
     );
     click(&mut rt, "question");
@@ -487,13 +576,12 @@ fn composer_geometry() {
         let [x, y, w, h] = rt.presented("composer").unwrap().0;
         let editor = rt.presented("editor").unwrap().0;
         let button = rt.presented("send").unwrap().0;
-        let inset = if w <= 400. { 8. } else { 12. };
+        let inset = 10.;
         println!("composer {width}x{height} {dark} {w}x{h} editor {editor:?} send {button:?}");
-        let short = height <= 510.;
-        assert_eq!(h, if short { 82. } else { 100. });
-        assert_eq!(button[2..], [34., 34.]);
-        assert_eq!(button[0] + 34. + inset, x + w);
-        assert_eq!(button[1] + 34. + if short { 7. } else { 11. }, y + h);
+        assert_eq!(h, 85.);
+        assert_eq!(button[2..], [32., 32.]);
+        assert_eq!(button[0] + 32. + inset, x + w);
+        assert_eq!(button[1] + 42., y + h);
         let field = rt
             .elements()
             .into_iter()
@@ -501,23 +589,51 @@ fn composer_geometry() {
             .unwrap();
         assert_eq!(editor[0], x + inset);
         assert_eq!(editor[2], w - inset * 2.);
-        assert_eq!(editor[0] + field.inset[0], x + inset + 7.);
-        assert_eq!(editor[1], y + if short { 9. } else { 17. });
+        assert_eq!(editor[0] + field.inset[0], x + inset + 8.);
+        assert_eq!(editor[1], y + 14.);
         click(&mut rt, "editor");
-        paste(&mut rt, &"测试\n".repeat(18));
-        for _ in 0..30 {
-            rt.frame(1. / 60.);
+        for (lines, room, expected) in [
+            (1, 264., 26.),
+            (2, 264., 44.),
+            (12, 264., 264.),
+            (13, 264., 264.),
+            (13, 111., 110.),
+            (13, 42., 26.),
+            (1, 264., 26.),
+        ] {
+            let text = format!("{}尾", "测试\n".repeat(lines - 1));
+            rt.update(|s, _| s.ui.draft_room = room);
+            set_draft(&mut rt, &text, text.len(), text.len());
+            for _ in 0..20 {
+                rt.frame(1. / 60.);
+            }
+            let expanded = rt.presented("composer").unwrap().0[3];
+            assert_eq!(expanded, h + expected - 26., "{lines} 行，可用 {room}");
+            assert_eq!(rt.state.draft.text, text);
+            assert_eq!(rt.state.draft.focus, text.len());
+            assert_eq!(rt.presented_focus_key(), Some("editor"));
         }
-        let expanded = rt.presented("composer").unwrap().0[3];
-        let height_limit = if short {
-            48.
-        } else if height <= 660. {
-            72.
-        } else {
-            140.
-        };
-        assert_eq!(expanded, h + height_limit - 30.);
     }
+}
+
+#[test]
+fn composer_wraps_at_rendered_width_and_retains_selection() {
+    let mut rt = dock_surface(400., 500., false, true);
+    click(&mut rt, "editor");
+    let wide = "中文自动折行".repeat(80);
+    set_draft(&mut rt, &wide, wide.len(), 0);
+    for _ in 0..15 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.presented("composer").unwrap().0[3], 323.);
+    assert_eq!(rt.state.draft.range(), (0, wide.len()));
+    assert_eq!(rt.state.draft.focus, 0);
+    paste(&mut rt, "替换");
+    for _ in 0..15 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.draft.text, "替换");
+    assert_eq!(rt.presented("composer").unwrap().0[3], 85.);
 }
 
 #[test]
@@ -573,16 +689,42 @@ fn composer_interaction_frames() {
 }
 
 #[test]
+fn reduced_motion_send_snaps_and_release_outside_cancels() {
+    let mut rt = dock_surface(960., 760., true, true);
+    click(&mut rt, "editor");
+    set_draft(&mut rt, "abc", 0, 2);
+    let (x, y) = rt.find("send").unwrap();
+    let hover = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("send"))
+            .unwrap()
+            .hover
+    };
+    rt.pointer_move(x, y);
+    rt.frame(1. / 240.);
+    assert_eq!(hover(&rt), 1.);
+    rt.pointer_down(x, y);
+    rt.frame(1. / 240.);
+    let width = rt.presented("send").unwrap().0[2];
+    assert!((width - 32. * 0.96).abs() < 0.01);
+    rt.pointer_move(1., 1.);
+    rt.pointer_up(1., 1.);
+    rt.frame(1. / 240.);
+    assert_eq!(rt.presented("send").unwrap().0[2], 32.);
+    assert_eq!(hover(&rt), 0.);
+    assert_eq!(rt.state.draft.text, "abc");
+    assert_eq!(rt.state.draft.range(), (0, 2));
+    assert_eq!(rt.presented_focus_key(), Some("editor"));
+    assert!(rt.state.intent.is_none());
+}
+
+#[test]
 fn composer_menu_navigation() {
     let mut rt = dock_surface(1280., 820., false, false);
     click(&mut rt, "editor");
     paste(&mut rt, "保留");
-    for id in [
-        "permissionTrigger",
-        "contextTrigger",
-        "attachBtn",
-        "modelTrigger",
-    ] {
+    for id in ["permissionTrigger", "attachBtn", "modelTrigger"] {
         click(&mut rt, id);
         assert!(rt.presented("composer-menu").is_some(), "{id}");
         assert_eq!(rt.presented_focus_key(), Some("picker-choice"));
@@ -612,11 +754,6 @@ fn composer_menu_navigation() {
     assert_eq!(rt.presented_focus_key(), Some("picker-choice"));
     click(&mut rt, "editor");
     assert!(rt.presented("composer-menu").is_none());
-    click(&mut rt, "contextTrigger");
-    rt.pointer_down(1., 1.);
-    rt.pointer_up(1., 1.);
-    rt.frame(1. / 60.);
-    assert!(!dock::menu_open(&rt.state));
     assert_eq!(rt.state.draft.text, "保留");
     assert!(rt.state.intent.is_none());
 }
@@ -636,11 +773,20 @@ fn welcome_targets_and_clipboard() {
     let targets = rt.presented("targets").unwrap().0;
     let edge = rt.presented("composer").unwrap().0;
     let host = rt.presented("hostTrigger").unwrap().0;
-    assert_eq!(targets[3], 40.);
-    assert_eq!(edge[1] - targets[1], 46.);
+    let outer = rt.presented("welcome-glass").unwrap().0;
+    assert_eq!(targets[3], 42.);
+    assert_eq!(edge[1], targets[1] + targets[3]);
+    assert_eq!(
+        outer,
+        [edge[0] - 5., targets[1], edge[2] + 10., 42. + edge[3] + 5.]
+    );
     assert_eq!(host[3], 30.);
-    assert_eq!(host[1] - targets[1], 5.);
+    assert_eq!(host[1] - targets[1], 6.);
+    click(&mut rt, "dictate");
+    assert_eq!(rt.state.ui.speech_hint, Some("dictate"));
+    assert!(rt.state.intent.is_none() && rt.state.draft.text.is_empty());
     click(&mut rt, "hostTrigger");
+    assert!(rt.state.ui.speech_hint.is_none());
     assert_eq!(rt.presented_focus_key(), Some("picker-choice"));
     key(&mut rt, Key::Enter, Mods::NONE);
     assert_eq!(rt.presented_focus_key(), Some("hostTrigger"));
@@ -657,6 +803,28 @@ fn welcome_targets_and_clipboard() {
     click(&mut rt, "attachBtn");
     click(&mut rt, "picker-choice");
     assert_eq!(rt.presented_focus_key(), Some("editor"));
+    assert!(rt.state.draft.text.is_empty() && rt.state.intent.is_none());
+
+    rt.update(|s, _| {
+        s.live.binding = serde_json::json!({"window":"main","approval":"","epoch":1});
+        s.live.surface = "chat".into();
+        s.live.editor = "composer".into();
+    });
+    click(&mut rt, "attachBtn");
+    click(&mut rt, "picker-choice");
+    assert!(rt.state.draft.text.is_empty());
+    rt.update(|s, tx| {
+        let Some(Intent::Paste(action)) = s.intent.take() else {
+            panic!("菜单粘贴未提交保护检查")
+        };
+        assert!(matches!(&action, dock::paste::Action::Start { raw: false, text, .. } if text == "来自剪贴板"));
+        dock::paste::reply(
+            s,
+            tx,
+            &action,
+            &serde_json::json!({"kind":"insert","parts":["来自剪贴板"],"private":false}),
+        );
+    });
     assert_eq!(rt.state.draft.text, "来自剪贴板");
     assert!(rt.state.intent.is_none());
 }
@@ -737,15 +905,15 @@ fn composer_explicit_files() {
     click(&mut rt, "picker-item-0");
     assert_eq!(rt.state.ui.attachments, ["笔记.md"]);
     assert_eq!(rt.presented_focus_key(), Some("editor"));
-    assert!(rt.state.intent.is_none() && rt.state.draft.text.is_empty());
-    assert_eq!(rt.presented("attachment-0").unwrap().0[2..], [164., 40.]);
+    assert!(rt.state.intent.is_none());
+    assert_eq!(rt.state.draft.text, "#1");
     let (x, y) = rt.find("attachment-0").unwrap();
     rt.pointer_move(x, y);
     for _ in 0..15 {
         rt.frame(1. / 60.);
     }
     click(&mut rt, "remove-attachment-0");
-    assert!(rt.state.ui.attachments.is_empty());
+    assert!(rt.state.ui.attachments.is_empty() && rt.state.draft.text.is_empty());
     click(&mut rt, "attachBtn");
     click(&mut rt, "picker-files");
     key(&mut rt, Key::Down, Mods::NONE);
@@ -758,7 +926,7 @@ fn composer_explicit_files() {
     key(&mut rt, Key::Enter, Mods::NONE);
     assert_eq!(
         rt.state.intent,
-        Some(Intent::SendWithFiles(String::new(), vec!["图.png".into()]))
+        Some(Intent::SendWithFiles("#2".into(), vec!["图.png".into()]))
     );
 }
 #[test]
@@ -779,12 +947,12 @@ fn composer_file_suggestions_require_explicit_accept() {
     key(&mut rt, Key::Tab, Mods::NONE);
     assert!(rt.state.intent.is_none());
     assert_eq!(rt.state.ui.attachments, ["笔记.md"]);
-    assert_eq!(rt.state.draft.text, "test@host 请看 🐱 ");
+    assert_eq!(rt.state.draft.text, "test@host 请看 🐱 #1");
     key(&mut rt, Key::Enter, Mods::NONE);
     assert_eq!(
         rt.state.intent,
         Some(Intent::SendWithFiles(
-            "test@host 请看 🐱 ".into(),
+            "test@host 请看 🐱 #1".into(),
             vec!["笔记.md".into()]
         ))
     );
@@ -935,7 +1103,10 @@ fn composer_frontier_only_previews_selectable_models_and_cancel_keeps_draft() {
         }
         assert!(rt.find("frontier-point-2").is_none());
         click(&mut rt, "frontier-point-1");
-        assert_eq!(rt.state.intent, Some(Intent::Complete("models".into(), "localtest/b".into())));
+        assert_eq!(
+            rt.state.intent,
+            Some(Intent::Complete("models".into(), "localtest/b".into()))
+        );
         rt.update(|s, _| s.intent = None);
         key(&mut rt, Key::Escape, Mods::NONE);
         assert_eq!(rt.state.ui.model, "本机模型");
@@ -1064,12 +1235,18 @@ fn editor_word_class_and_boundaries() {
     let mut pos = 0;
     while pos < sample.len() {
         let next = word_end_after(sample, pos);
-        assert!(next > pos && sample.is_char_boundary(next), "pos={pos} next={next}");
+        assert!(
+            next > pos && sample.is_char_boundary(next),
+            "pos={pos} next={next}"
+        );
         pos = next;
     }
     while pos > 0 {
         let prev = word_start_before(sample, pos);
-        assert!(prev < pos && sample.is_char_boundary(prev), "pos={pos} prev={prev}");
+        assert!(
+            prev < pos && sample.is_char_boundary(prev),
+            "pos={pos} prev={prev}"
+        );
         pos = prev;
     }
     assert_eq!(word_start_before("a\r\nb", 3), 1);
@@ -1088,11 +1265,20 @@ fn editor_non_conflicting_navigation_and_reverse_selection() {
     key(&mut rt, Key::Command('b'), Mods::ALT);
     assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "\n第二行");
     key(&mut rt, Key::Left, ctrl_mods());
-    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "don't\n第二行");
+    assert_eq!(
+        &rt.state.draft.text[rt.state.draft.focus..],
+        "don't\n第二行"
+    );
     key(&mut rt, Key::Left, Mods::ALT);
-    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "🐱👨‍👩‍👧‍👦 don't\n第二行");
+    assert_eq!(
+        &rt.state.draft.text[rt.state.draft.focus..],
+        "🐱👨‍👩‍👧‍👦 don't\n第二行"
+    );
     key(&mut rt, Key::Command('f'), Mods::ALT);
-    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], " don't\n第二行");
+    assert_eq!(
+        &rt.state.draft.text[rt.state.draft.focus..],
+        " don't\n第二行"
+    );
     key(&mut rt, Key::Right, ctrl_mods());
     assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "\n第二行");
     key(&mut rt, Key::Right, Mods::ALT);
@@ -1275,7 +1461,13 @@ fn editor_kill_ring_merge_limit_and_yank_pop() {
     key(&mut rt, Key::Delete, Mods::LOGO | Mods::ALT);
     assert_eq!(rt.state.draft.text, " delta");
     assert_eq!(
-        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        rt.state
+            .controls
+            .editor
+            .kill_ring
+            .entries()
+            .last()
+            .map(String::as_str),
         Some("alpha beta gamma")
     );
 
@@ -1286,7 +1478,13 @@ fn editor_kill_ring_merge_limit_and_yank_pop() {
     key(&mut rt, Key::Command('u'), ctrl_mods());
     assert_eq!(rt.state.draft.text, "first");
     assert_eq!(
-        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        rt.state
+            .controls
+            .editor
+            .kill_ring
+            .entries()
+            .last()
+            .map(String::as_str),
         Some("\nsecond")
     );
 
@@ -1296,7 +1494,13 @@ fn editor_kill_ring_merge_limit_and_yank_pop() {
     key(&mut rt, Key::Backspace, Mods::ALT);
     assert_eq!(rt.state.draft.text, "foo ");
     assert_eq!(
-        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        rt.state
+            .controls
+            .editor
+            .kill_ring
+            .entries()
+            .last()
+            .map(String::as_str),
         Some("bar baz")
     );
     set_draft(&mut rt, "one two three", 0, 0);
@@ -1304,7 +1508,13 @@ fn editor_kill_ring_merge_limit_and_yank_pop() {
     key(&mut rt, Key::Delete, Mods::ALT);
     assert_eq!(rt.state.draft.text, "three");
     assert_eq!(
-        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        rt.state
+            .controls
+            .editor
+            .kill_ring
+            .entries()
+            .last()
+            .map(String::as_str),
         Some("one two ")
     );
 
@@ -1315,7 +1525,10 @@ fn editor_kill_ring_merge_limit_and_yank_pop() {
         set_draft(&mut rt, &word, word.len(), word.len());
         key(&mut rt, Key::Command('w'), ctrl_mods());
     }
-    assert_eq!(rt.state.controls.editor.kill_ring.len(), editor_ops::KILL_RING_LIMIT);
+    assert_eq!(
+        rt.state.controls.editor.kill_ring.len(),
+        editor_ops::KILL_RING_LIMIT
+    );
     assert_eq!(rt.state.controls.editor.kill_ring.entries()[0], "w05");
     assert_eq!(rt.state.controls.editor.kill_ring.entries()[59], "w64");
 
@@ -1567,10 +1780,17 @@ fn editor_ctrl_a_line_start_and_super_a_select_all() {
     let second_start = text.find('\n').unwrap() + 1;
     set_draft(&mut rt, text, third_end, third_end);
     key(&mut rt, Key::Command('a'), ctrl_mods());
-    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (third_start, third_start));
+    assert_eq!(
+        (rt.state.draft.anchor, rt.state.draft.focus),
+        (third_start, third_start)
+    );
 
     set_draft(&mut rt, text, second_start + 6, second_start + 6);
-    key(&mut rt, Key::Text("\u{01}".into()), ctrl_mods() | Mods::SHIFT);
+    key(
+        &mut rt,
+        Key::Text("\u{01}".into()),
+        ctrl_mods() | Mods::SHIFT,
+    );
     assert_eq!(rt.state.draft.anchor, second_start + 6);
     assert_eq!(rt.state.draft.focus, second_start);
     assert_eq!(rt.state.draft.selected(), "second");
@@ -1578,11 +1798,17 @@ fn editor_ctrl_a_line_start_and_super_a_select_all() {
     // 撤销方向折叠：已有选区时 Ctrl+A 仍移动到逻辑行首。
     set_draft(&mut rt, text, second_start + 3, second_start + 8);
     key(&mut rt, Key::Text("a".into()), ctrl_mods());
-    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (second_start, second_start));
+    assert_eq!(
+        (rt.state.draft.anchor, rt.state.draft.focus),
+        (second_start, second_start)
+    );
 
     // Super+A 全选（Command 与 Text 两种形式），不修改草稿内容。
     key(&mut rt, Key::Command('a'), Mods::LOGO);
-    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (0, text.len()));
+    assert_eq!(
+        (rt.state.draft.anchor, rt.state.draft.focus),
+        (0, text.len())
+    );
     assert_eq!(rt.state.draft.selected(), text);
     key(&mut rt, Key::End, Mods::NONE);
     key(&mut rt, Key::Text("a".into()), Mods::LOGO);
@@ -1622,7 +1848,10 @@ fn editor_ctrl_b_left_pill_and_focus_scoped_shell_shortcuts() {
     key(&mut rt, Key::Command('b'), ctrl_mods());
     assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "\n次行\r\n末");
     key(&mut rt, Key::Command('b'), ctrl_mods());
-    assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "甲\n次行\r\n末");
+    assert_eq!(
+        &rt.state.draft.text[rt.state.draft.focus..],
+        "甲\n次行\r\n末"
+    );
 
     // 原子 Pill 在 Ctrl+B 下不被拆半。
     rt.update(|s, _| {
@@ -1645,17 +1874,29 @@ fn editor_ctrl_b_left_pill_and_focus_scoped_shell_shortcuts() {
     set_draft(&mut rt, "alpha beta", 5, 5);
     key(&mut rt, Key::Command('b'), ctrl_mods());
     assert_eq!(rt.state.draft.focus, 4);
-    assert_eq!(rt.state.ui.collapsed, initial_collapsed, "聚焦编辑框时 Ctrl+B 不得切换侧栏");
+    assert_eq!(
+        rt.state.ui.collapsed, initial_collapsed,
+        "聚焦编辑框时 Ctrl+B 不得切换侧栏"
+    );
     key(&mut rt, Key::Command('k'), ctrl_mods());
     assert_eq!(rt.state.draft.text, "alph");
-    assert!(rt.find("search-field").is_none(), "聚焦编辑框时 Ctrl+K 不得打开搜索");
+    assert!(
+        rt.find("search-field").is_none(),
+        "聚焦编辑框时 Ctrl+K 不得打开搜索"
+    );
 
     rt.update(|_, tx| tx.focus("send", true));
     rt.frame(0.);
     key(&mut rt, Key::Command('b'), ctrl_mods());
-    assert_eq!(rt.state.ui.collapsed, !initial_collapsed, "失焦后 Ctrl+B 应切换侧栏");
+    assert_eq!(
+        rt.state.ui.collapsed, !initial_collapsed,
+        "失焦后 Ctrl+B 应切换侧栏"
+    );
     key(&mut rt, Key::Command('k'), ctrl_mods());
-    assert!(rt.find("search-field").is_some(), "失焦后 Ctrl+K 应打开搜索");
+    assert!(
+        rt.find("search-field").is_some(),
+        "失焦后 Ctrl+K 应打开搜索"
+    );
 }
 
 #[test]
@@ -1675,7 +1916,13 @@ fn editor_ctrl_k_eol_newline_append_merge_and_undo() {
     key(&mut rt, Key::Command('k'), ctrl_mods());
     assert_eq!(rt.state.draft.text, "fithird");
     assert_eq!(
-        rt.state.controls.editor.kill_ring.entries().last().map(String::as_str),
+        rt.state
+            .controls
+            .editor
+            .kill_ring
+            .entries()
+            .last()
+            .map(String::as_str),
         Some("rst\nsecond\r\n")
     );
 
@@ -1789,8 +2036,14 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
         rt.state.controls.editor.clear_recall.len(),
         editor_ops::CLEAR_RECALL_LIMIT
     );
-    assert_eq!(rt.state.controls.editor.clear_recall.entries()[0], "cleared-103");
-    assert_eq!(rt.state.controls.editor.clear_recall.entries()[99], "cleared-004");
+    assert_eq!(
+        rt.state.controls.editor.clear_recall.entries()[0],
+        "cleared-103"
+    );
+    assert_eq!(
+        rt.state.controls.editor.clear_recall.entries()[99],
+        "cleared-004"
+    );
 
     // 多行未发送草稿：不在 row 0 时 Up 保持正常换行上移；在 row 0 时暂存草稿并回溯，Down 恢复草稿与撤销干净性。
     rt.update(|s, _| s.controls.editor = Default::default());
@@ -1841,13 +2094,25 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
     rt.update(|s, _| s.controls.editor.set_test_now(t0));
     key(&mut rt, Key::Command('c'), ctrl_mods());
     assert!(rt.state.intent.is_none());
-    rt.update(|s, _| s.controls.editor.set_test_now(t0 + Duration::from_millis(500)));
+    rt.update(|s, _| {
+        s.controls
+            .editor
+            .set_test_now(t0 + Duration::from_millis(500))
+    });
     key(&mut rt, Key::Command('c'), ctrl_mods());
     assert!(rt.state.intent.is_none(), "恰好 500ms 不应退出");
-    rt.update(|s, _| s.controls.editor.set_test_now(t0 + Duration::from_millis(1200)));
+    rt.update(|s, _| {
+        s.controls
+            .editor
+            .set_test_now(t0 + Duration::from_millis(1200))
+    });
     key(&mut rt, Key::Command('c'), ctrl_mods());
     assert!(rt.state.intent.is_none(), "超过 500ms 不应退出");
-    rt.update(|s, _| s.controls.editor.set_test_now(t0 + Duration::from_millis(1699)));
+    rt.update(|s, _| {
+        s.controls
+            .editor
+            .set_test_now(t0 + Duration::from_millis(1699))
+    });
     key(&mut rt, Key::Command('c'), ctrl_mods());
     assert_eq!(rt.state.intent, Some(Intent::Send("/exit".into())));
 
@@ -1859,7 +2124,11 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
     key(&mut rt, Key::Command('c'), ctrl_mods());
     assert_eq!(rt.state.draft.text, "");
     assert!(rt.state.intent.is_none());
-    rt.update(|s, _| s.controls.editor.set_test_now(t0 + Duration::from_millis(499)));
+    rt.update(|s, _| {
+        s.controls
+            .editor
+            .set_test_now(t0 + Duration::from_millis(499))
+    });
     key(&mut rt, Key::Text("c".into()), ctrl_mods());
     assert_eq!(rt.state.intent, Some(Intent::Send("/exit".into())));
 
@@ -1869,7 +2138,11 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
     rt.update(|s, _| s.controls.editor.set_test_now(t0));
     key(&mut rt, Key::Command('c'), ctrl_mods());
     key(&mut rt, Key::Command('a'), ctrl_mods());
-    rt.update(|s, _| s.controls.editor.set_test_now(t0 + Duration::from_millis(100)));
+    rt.update(|s, _| {
+        s.controls
+            .editor
+            .set_test_now(t0 + Duration::from_millis(100))
+    });
     key(&mut rt, Key::Command('c'), ctrl_mods());
     assert!(rt.state.intent.is_none());
 
@@ -1878,8 +2151,17 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
     click(&mut rt, "editor");
     rt.update(|s, _| s.controls.editor.set_test_now(t0));
     key(&mut rt, Key::Command('c'), ctrl_mods());
-    rt.update(|s, _| s.controls.editor.set_test_now(t0 + Duration::from_millis(100)));
-    repeat_with(&mut rt, rune::PhysicalKeyCode::KeyC, Key::Command('c'), ctrl_mods());
+    rt.update(|s, _| {
+        s.controls
+            .editor
+            .set_test_now(t0 + Duration::from_millis(100))
+    });
+    repeat_with(
+        &mut rt,
+        rune::PhysicalKeyCode::KeyC,
+        Key::Command('c'),
+        ctrl_mods(),
+    );
     assert!(rt.state.intent.is_none(), "长按 Ctrl+C 不得退出");
 
     for guard in [
@@ -1923,7 +2205,9 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
                 },
                 tx,
             );
-            s.controls.editor.set_test_now(t0 + Duration::from_millis(100));
+            s.controls
+                .editor
+                .set_test_now(t0 + Duration::from_millis(100));
             let _ = controls::editor_key(
                 s,
                 &KeyEvent {
@@ -1934,7 +2218,11 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
             );
         });
         if guard == "intent" {
-            assert_eq!(rt.state.intent, Some(Intent::Send("pending".into())), "guard={guard}");
+            assert_eq!(
+                rt.state.intent,
+                Some(Intent::Send("pending".into())),
+                "guard={guard}"
+            );
         } else {
             assert!(rt.state.intent.is_none(), "guard={guard}");
         }
@@ -1949,6 +2237,21 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
 }
 
 #[test]
+fn clear_last_inline_attachment_does_not_prompt_removal_or_exit() {
+    let mut rt = dock_surface(960., 760., true, false);
+    rt.update(|s, _| s.ui.files = vec!["笔记.md".into()]);
+    click(&mut rt, "attachBtn");
+    click(&mut rt, "picker-files");
+    click(&mut rt, "picker-item-0");
+    assert_eq!(rt.state.ui.attachments, ["笔记.md"]);
+    key(&mut rt, Key::Command('c'), ctrl_mods());
+    assert!(rt.state.draft.text.is_empty());
+    assert!(rt.state.ui.attachments.is_empty());
+    assert!(rt.state.controls.editor.notice().is_none());
+    assert!(rt.state.intent.is_none());
+}
+
+#[test]
 fn editor_ctrl_z_windows_suspend_noop() {
     let mut rt = dock_surface(960., 760., true, false);
     click(&mut rt, "editor");
@@ -1956,7 +2259,11 @@ fn editor_ctrl_z_windows_suspend_noop() {
     key(&mut rt, Key::Command('w'), ctrl_mods());
     assert_eq!(rt.state.draft.text, "alpha ");
 
-    for key_ev in [Key::Command('z'), Key::Text("z".into()), Key::Text("\u{1a}".into())] {
+    for key_ev in [
+        Key::Command('z'),
+        Key::Text("z".into()),
+        Key::Text("\u{1a}".into()),
+    ] {
         key(&mut rt, key_ev, ctrl_mods());
         assert_eq!(rt.state.draft.text, "alpha ");
         assert!(rt.state.intent.is_none());
@@ -2003,7 +2310,11 @@ fn editor_focus_loss_clears_transient_state() {
 
     // 重新聚焦后 100ms 内按一次 Ctrl+C 不得触发退出（计时已被失焦清理）。
     click(&mut rt, "editor");
-    rt.update(|s, _| s.controls.editor.set_test_now(t0 + Duration::from_millis(100)));
+    rt.update(|s, _| {
+        s.controls
+            .editor
+            .set_test_now(t0 + Duration::from_millis(100))
+    });
     key(&mut rt, Key::Command('c'), ctrl_mods());
     assert!(rt.state.intent.is_none());
 

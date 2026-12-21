@@ -121,12 +121,15 @@ class Model(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             stream = n == getattr(self.server, 'stream_at', 1) and not getattr(self.server, 'short_reply', False)
-            chunk(dict(role='assistant', content='正在生成' if stream else '收到'))
-            if stream:
+            if handler := getattr(self.server, 'respond', None):
+                handler(n, chunk)
+            elif stream:
+                chunk(dict(role='assistant', content='正在生成'))
                 for _ in range(35):
                     time.sleep(.4)
                     chunk(dict(content='。'))
             else:
+                chunk(dict(role='assistant', content='收到'))
                 chunk(dict(content='，可以继续。'))
             chunk({}, 'stop')
             self.wfile.write(b'data: [DONE]\n\n')
@@ -196,6 +199,10 @@ def native_controls(package, output):
             assert len(model.requests) == 1 and '/new' not in str(model.requests[0]['messages'][-1])
             print('原生补全仅插入，覆盖草稿后只发送确认过的正文', flush=True)
             hit('overview')
+            assert 'side-overview' in ui.action('inspect', measure=['side-overview'])['geometry']
+            assert ui.action('escape')['focus'] == 'editor'
+            restored = ui.action('shot', name='closed-overview', measure=['side-overview'])
+            assert 'side-overview' not in restored['geometry'] and restored['root'] == initial['root']
             hit('modelTrigger')
             visible('picker-choice')
             hit('picker-choice')
@@ -206,26 +213,48 @@ def native_controls(package, output):
             ready = ui.wait(lambda s: s['model'] == 'fake-2' and not s['picker'] and s['editable'], timeout=12)
             assert sorted(ready['files']) == ['document.txt', 'photo.png']
             assert len(model.requests) == 1
+            ui.action('text', text='@"secret.txt"')
+            hit('send')
+            refused = ui.wait(lambda s: '未发送' in s['notice'] and not s['awaiting'])
+            assert refused['draft'] == '@"secret.txt"' and len(model.requests) == 1
+            ui.action('key', key='a', logo=True)
+            ui.action('text', text='读附件 ')
             hit('attachBtn')
             visible('picker-files')
             hit('picker-files')
             visible('picker-item-0')
             ui.action('shot', name='picker')
             hit('picker-item-0')
-            assert ui.wait(lambda s: s['attachments'], timeout=8)['attachments'] == ['document.txt']
-            hit('editor')
-            ui.action('text', text='读附件 @pho')
+            selected = ui.wait(lambda s: s['attachments'], timeout=8)
+            assert selected['attachments'] == ['document.txt'] and selected['draft'] == '读附件 #1'
+            ui.action('text', text=' 并对照 @pho')
             visible('completion-0')
             hit('completion-0')
             state = ui.wait(lambda s: len(s['attachments']) == 2, timeout=8)
-            assert state['draft'].strip() == '读附件' and state['attachments'][-1] == 'photo.png'
+            assert state['draft'] == '读附件 #1 并对照 #2'
+            assert state['attachments'] == ['document.txt', 'photo.png']
+            ui.action('text', text=' 核对。')
             ui.action('shot', name='files')
+            visible('view-attachment-1')
+            hit('view-attachment-1')
+            visible('close-image-preview')
+            ui.action('shot', name='preview')
+            state = ui.action('escape')
+            assert state['focus'] == 'view-attachment-1'
+            (workspace / 'document.txt').write_text('附件内容 DOC-728 核验后', encoding='utf8')
+            hit('send')
+            denied = ui.wait(lambda s: '未通过核验' in s['notice'] and not s['awaiting'])
+            assert denied['attachments'] == ['document.txt', 'photo.png']
+            assert denied['draft'] == '读附件 #1 并对照 #2 核对。' and len(model.requests) == 1
+            visible('view-attachment-0')
+            hit('view-attachment-0')
+            ui.wait(lambda s: 'view-attachment-0' not in s['controls'])
             hit('send')
             state = ui.wait(lambda s: s['answers'] == 2 and not s['stop'] and not s['awaiting'], timeout=18)
             assert not state['attachments'] and not state['draft']
             assert len(model.requests) == 2 and model.requests[-1]['model'] == 'fake-2'
             content = str(model.requests[-1]['messages'])
-            assert 'DOC-728' in content and 'image_url' in content and 'NOT-TO-SEND' not in content
+            assert 'DOC-728 核验后' in content and 'image_url' in content and 'NOT-TO-SEND' not in content
             print('模型切换和工作区显式图文附件均由 OMP 回环请求确认', flush=True)
             origin = state['root']
             assert ui.action('text', text='保留本会话草稿')['draft'] == '保留本会话草稿'
@@ -237,13 +266,22 @@ def native_controls(package, output):
             assert restored['draft'] == '保留本会话草稿' and len(model.requests) == 2
             ui.action('shot', name='returned')
             print('新建后恢复原会话，原稿和两轮回复完好，未触发追加请求', flush=True)
-            for button, name in [('workerPoolBtn', 'resources'), ('quotaTrigger', 'quota')]:
+            for button, name in [('memoryTrigger', 'resources'), ('usageTrigger', 'quota')]:
                 hit(button)
                 active = ui.action('shot', name=name)
                 assert active['focus'] == 'status-close' and active['root'] == origin
                 if name == 'resources':
                     hit('memory-sort')
+                    rows = ui.action('inspect', measure=['memory-client', 'memory-host'])['geometry']
+                    assert rows['memory-client'][1] != rows['memory-host'][1]
                     ui.action('shot', name='ascending')
+                else:
+                    hit('usage-details')
+                    hit('usage-refresh')
+                    updated = visible('usage-updated')
+                    assert updated['root'] == origin and updated['draft'] == '保留本会话草稿'
+                    assert updated['range'] == active['range'] and not updated['awaiting']
+                    ui.action('shot', name='usage-details')
                 restored = ui.action('escape')
                 assert restored['focus'] == button and restored['draft'] == '保留本会话草稿'
                 assert restored['root'] == origin and len(model.requests) == 2

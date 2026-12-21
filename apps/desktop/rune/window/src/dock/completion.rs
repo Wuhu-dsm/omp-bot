@@ -194,6 +194,12 @@ fn accept(s: &mut State, tx: &mut Tx, index: usize, expect: Option<&str>, run: b
             let id = id.to_owned();
             let caret = s.draft.focus;
             if attach(s, &id, tx) {
+                #[cfg(feature = "native")]
+                if s.live.client {
+                    super::files::replace_on_pick(s, start..caret);
+                    reset(s, tx);
+                    return;
+                }
                 s.draft.set_selection(start, caret);
                 s.draft.insert("");
                 reset(s, tx);

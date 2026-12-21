@@ -8,7 +8,31 @@ use crate::{
 use rune::{Color, El, ScrollSpec, Shadow, Transition, Tx, col, el, row, text};
 
 pub fn approval(s: &State) -> El {
-    let p = palette(s.ui.dark);
+    // 审批卡沿用锁定版的选中、悬停与禁用色，不随阅读区换肤。
+    let c = Color::srgb;
+    let p = if s.ui.dark {
+        crate::skin::Palette {
+            ink: c(0xf5effa),
+            secondary: c(0xb9adc9),
+            hover: c(0xff60b8).alpha(0.09),
+            popover: c(0x170e29),
+            line: c(0xff80ce).alpha(0.13),
+            border: c(0xff80ce).alpha(0.19),
+            violet: c(0xb25cff),
+            ..palette(true)
+        }
+    } else {
+        crate::skin::Palette {
+            ink: c(0x1b1322),
+            secondary: c(0x58465d),
+            hover: c(0xf43f7f).alpha(0.06),
+            popover: c(0xfffaf8),
+            line: c(0x944062).alpha(0.11),
+            border: c(0x944062).alpha(0.16),
+            violet: c(0x9353f4),
+            ..palette(false)
+        }
+    };
     let active = controls::active(s);
     let folded = s.choice.folded;
     let short = s.ui.height <= 660.;

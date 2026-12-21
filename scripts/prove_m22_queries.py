@@ -4,7 +4,9 @@ import hashlib
 import json
 from pathlib import Path
 
+import check_coverage
 from prove_desktop import Desktop, fixture, journal, read
+from prove_m2 import controls
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE_BODY = 'M22_QUERY_FIXTURE_FILE_BODY_72C5'
@@ -57,17 +59,33 @@ def queries(ui):
         replace('/hotke')
         at('/hotke', when=lambda s: offered(s) and s['completion']['commands'][:1] == ['hotkeys'])
 
+    assert controls(ui, ['editor'])['root'] == origin
     ui.action('click', key='editor')
     replace('/')
     commands = at('/', when=lambda s: offered(s) and len(s['completion']['commands']) >= 13)['completion']['commands']
     assert {'model', 'new', 'hotkeys', 'reload', 'move'} <= set(commands)
-    ui.action('shot', name='commands')
+    menu = ui.action('shot', name='commands', commandCopy=True)['completion']['copy']
+    builtin = set(check_coverage.load()[2]['commands'])
+    assert builtin <= menu.keys(), sorted(builtin - menu.keys())
+    for command in builtin | {'init', 'skill:'}:
+        label, detail = menu[command]
+        assert label and any('一' <= char <= '鿿' for char in detail), (command, label, detail)
+    assert '1' in menu['skill:'][1], menu['skill:']
     assert ui.action('hover', key='completion-3')['completion']['highlight'] == 3
     assert key('ArrowUp')['completion']['highlight'] == 2
     dismiss('/')
     key('Escape')
     at('/', when=lambda s: s['focus'] is None and not offered(s))
     ui.action('click', key='editor')
+
+    replace('/q')
+    at('/q', when=lambda s: offered(s) and 'dump' in s['completion']['commands'])
+    shot = ui.action('shot', name='command-query', commandCopy=True, readClipboard=True)
+    query = shot['completion']['copy']
+    assert query['q'] == menu['quit'] and query['dump'] == menu['dump']
+    assert '剪贴板' in query['dump'][1] and '临时目录' in query['dump'][1], query['dump']
+    dismiss('/q')
+    assert ui.action('inspect', readClipboard=True)['clipboardContents'] == shot['clipboardContents']
 
     replace('/unknownzzq')
     empty = at('/unknownzzq', when=lambda s: 'completion-notice' in s['controls'])
@@ -77,6 +95,17 @@ def queries(ui):
         key(k)
         at('/unknownzzq', when=lambda s: 'completion-notice' in s['controls'])
     dismiss('/unknownzzq')
+
+    missing = '请查看 @zzz_missing'
+    replace(missing)
+    at(missing, when=lambda s: 'completion-notice' in s['controls'] and s['completion']['state'] != 'loading')
+    empty = ui.action('shot', name='mention-empty', measure=['completions', 'completion-notice'])
+    assert empty['geometry']['completions'] == empty['geometry']['completion-notice']
+    assert empty['geometry']['completions'][3] == 43
+    assert not any(k.startswith('mention-scope-') or k == 'completion-retry' for k in empty['controls'])
+    key('Enter')
+    at(missing, when=lambda s: 'completion-notice' in s['controls'] and s['focus'] == 'editor')
+    dismiss(missing)
     hotkeys_query()
     key('Tab')
     at('/hotkeys ', when=lambda s: s['hotkeysSheet'] is None)
@@ -183,7 +212,7 @@ def queries(ui):
     at('发射 :rocket', suffix, when=offered)
     key('Tab')
     at('发射 🚀', suffix)
-    return origin, len(commands)
+    return origin, len(commands), query
 
 
 def verify(package, output):
@@ -212,7 +241,7 @@ def verify(package, output):
         server.short_reply = True
         ui = Desktop(package, output / 'window', profile, 'fixture', server.server_port)
         try:
-            origin, commands = queries(ui)
+            origin, commands, query = queries(ui)
         finally:
             ui.close()
     assert not server.calls, '补全向回环模型发起了请求'
@@ -228,7 +257,7 @@ def verify(package, output):
 
     processes = read(output / 'window/processes.json')
     assert not processes['visible'] and not processes['remaining']
-    result = dict(files=manifest['files'], fork=manifest['omp_fork'], commands=commands,
+    result = dict(files=manifest['files'], fork=manifest['omp_fork'], commands=commands, query=query,
                   journal_files=len(paths), user_messages=0, calls=len(server.calls),
                   visible=processes['visible'], remaining=processes['remaining'])
     (output / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf8')

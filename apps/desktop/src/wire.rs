@@ -17,18 +17,29 @@ mod window_events;
 #[path = "composer_events.rs"]
 mod composer_events;
 
-pub(crate) use composer_events::{ComposerAction, ComposerReceipt};
+#[path = "paste_events.rs"]
+mod paste_events;
+
 use composer_events::editor_edit;
+pub(crate) use composer_events::{ComposerAction, ComposerReceipt};
 
 pub(crate) enum Submitted<'a> {
     Legacy,
     Composer(ComposerAction<'a>),
 }
 
+struct BlobChunk {
+    id: String,
+    mime: String,
+    data: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Wire {
     pending: Vec<u8>,
     chunks: HashMap<String, String>,
+    blob_chunks: HashMap<String, BlobChunk>,
+    image_blobs: Vec<Value>,
     surfaces: Vec<Surface>,
     setup: Option<String>,
     published: Option<u64>,
@@ -54,6 +65,59 @@ pub(crate) fn bound_header(verb: &str, binding: &Value) -> Option<String> {
 }
 
 impl Wire {
+    fn image_chunk(
+        chunks: &mut HashMap<String, BlobChunk>,
+        images: &mut Vec<Value>,
+        id: Option<&str>,
+        mime: Option<&str>,
+        chunk: Option<&str>,
+        more: bool,
+        body: &str,
+    ) -> bool {
+        let part = if let (Some(id), Some(mime)) = (id, mime) {
+            if id.is_empty()
+                || id.len() > 128
+                || !matches!(
+                    mime,
+                    "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml"
+                )
+            {
+                return false;
+            }
+            BlobChunk {
+                id: id.into(),
+                mime: mime.into(),
+                data: String::new(),
+            }
+        } else {
+            // TSP supplies blob metadata on the first APC chunk only.
+            let Some(part) = chunk.and_then(|key| chunks.remove(key)) else {
+                return false;
+            };
+            part
+        };
+        let mut part = part;
+        let limit = if part.mime == "image/svg+xml" {
+            256 * 1024
+        } else {
+            20usize * 1024 * 1024
+        };
+        if part.data.len().saturating_add(body.len()) > limit.div_ceil(3) * 4 {
+            return false;
+        }
+        part.data.push_str(body);
+        if more {
+            if let Some(key) = chunk {
+                chunks.insert(key.to_owned(), part);
+            }
+            return false;
+        }
+        let mut value = json!({"id":part.id,"mime":part.mime});
+        value["data"] = Value::String(part.data);
+        images.push(value);
+        true
+    }
+
     /// 保留跨读取边界的 APC 和 UTF-8 字符。每个完整帧单独回执，窗口可合并重绘。
     pub(crate) fn feed(&mut self, bytes: &[u8], input: &mut impl Write) -> io::Result<bool> {
         self.pending.extend_from_slice(bytes);
@@ -73,11 +137,13 @@ impl Wire {
             used += START.len() + end + END.len();
             let raw = std::str::from_utf8(&message[..end]).map_err(|_| malformed())?;
             let (verb, mut body) = raw.split_once(';').ok_or_else(malformed)?;
-            if !matches!(verb, "q" | "f" | "o" | "x") {
+            if !matches!(verb, "q" | "f" | "o" | "x" | "b") {
                 continue;
             }
             let mut chunk = None;
             let mut more = false;
+            let mut blob_id = None;
+            let mut blob_mime = None;
             while let Some((field, rest)) = body.split_once(';') {
                 let Some((key, value)) = field.split_once('=') else {
                     break;
@@ -88,9 +154,16 @@ impl Wire {
                 match key {
                     "c" => chunk = Some(value),
                     "m" => more = value == "1",
+                    "id" => blob_id = Some(value),
+                    "mime" => blob_mime = Some(value),
                     _ => (),
                 }
                 body = rest;
+            }
+            if verb == "b" {
+                changed |= Self::image_chunk(&mut self.blob_chunks, &mut self.image_blobs,
+                    blob_id, blob_mime, chunk, more, body);
+                continue;
             }
             let joined;
             if let Some(id) = chunk {
@@ -110,9 +183,9 @@ impl Wire {
                         input,
                         "r",
                         &json!({
-                            "r":"hello","v":1,"term":"omp-bot","features":["settle"],
+                            "r":"hello","v":1,"term":"omp-bot","features":["settle","blobs"],
                             "credits":12,"cols":132,"dark":false,
-                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list","item","picker","rule","section","table","spacer"]
+                            "kinds":["col","row","text","md","editor","button","kbd","tool","overlay","card","list","item","picker","rule","section","table","spacer","image","attachment"]
                         }),
                     )?,
                     Some("blobs") => packet(input, "r", &json!({"r":"blobs","have":[]}))?,
@@ -212,6 +285,9 @@ impl Wire {
                 result["effects"] = Value::Array(std::mem::take(&mut surface.effects));
             }
         }
+        if !self.image_blobs.is_empty() {
+            result["image_blobs"] = Value::Array(std::mem::take(&mut self.image_blobs));
+        }
         // patch 已携带原始操作。后续重挂或空更新不再触发前一批的焦点与滚动。
         surface.effects.clear();
         Some(result)
@@ -224,7 +300,21 @@ impl Wire {
         binding: &Value,
         input: &mut impl Write,
     ) -> io::Result<bool> {
-        Ok(self.submit_with_files(intent, binding, input, "")?.is_some())
+        Ok(self
+            .submit_with_files(intent, binding, input, "")?
+            .is_some())
+    }
+
+    pub(crate) fn accepts_files(&self, event: &Value, binding: &Value) -> bool {
+        self.surface().is_some_and(|surface| {
+            !surface.suspended
+                && event["sf"] == surface.id
+                && surface.permitted(
+                    &json!({"ev":"send","id":event["id"],"text":"file"}),
+                    binding["approval"].as_str().unwrap_or("invalid"),
+                    true,
+                )
+        })
     }
 
     /// attachments::Files 独占生成附件引用；用户正文不能自带类似引用。
@@ -234,6 +324,17 @@ impl Wire {
         binding: &Value,
         input: &mut impl Write,
         refs: &str,
+    ) -> io::Result<Option<Submitted<'_>>> {
+        self.submit_rendered_files(intent, binding, input, refs, None)
+    }
+
+    pub(crate) fn submit_rendered_files(
+        &self,
+        intent: &Value,
+        binding: &Value,
+        input: &mut impl Write,
+        refs: &str,
+        rendered: Option<&str>,
     ) -> io::Result<Option<Submitted<'_>>> {
         let captured = &intent["binding"];
         let event = &intent["event"];
@@ -274,10 +375,7 @@ impl Wire {
             return Ok(Some(Submitted::Legacy));
         }
         if refs.is_empty() && count == 3 && event["ev"] == "raw" {
-            if surface.suspended
-                || captured["approval"] != ""
-                || surface.blocking_panel()
-            {
+            if surface.suspended || captured["approval"] != "" || surface.blocking_panel() {
                 return Ok(None);
             }
             let Some(raw) = event["raw"].as_str() else {
@@ -310,7 +408,9 @@ impl Wire {
         } else {
             let mut event = event.clone();
             let text = string(&event["text"])?;
-            event["text"] = if text.trim().is_empty() {
+            event["text"] = if let Some(body) = rendered {
+                body.into()
+            } else if text.trim().is_empty() {
                 refs.into()
             } else {
                 format!("{text}\n{refs}").into()
@@ -329,6 +429,8 @@ pub(crate) fn exit(text: &str) -> bool {
 fn supported(text: &str) -> bool {
     let text = text.trim_end_matches(' ');
     plain(text)
+        || side_prompt(text)
+        || queue_prompt(text)
         || exit(text)
         || matches!(text, "/new" | "/hotkeys")
         || text
@@ -336,8 +438,22 @@ fn supported(text: &str) -> bool {
             .is_some_and(crate::sessions::valid)
 }
 
-/// 单对话阶段不接入本地命令、文件引用和排队。普通邮箱与变量名仍是正文。
-fn plain(text: &str) -> bool {
+pub(crate) fn side_prompt(text: &str) -> bool {
+    text == "/btw"
+        || text.strip_prefix("/btw ").is_some_and(plain)
+        || text
+            .strip_prefix('?')
+            .is_some_and(|body| !body.starts_with('?') && plain(body))
+}
+
+pub(crate) fn queue_prompt(text: &str) -> bool {
+    ["/queue ", "=>", "->"]
+        .iter()
+        .any(|prefix| text.strip_prefix(prefix).is_some_and(plain))
+}
+
+/// 普通正文不能凭空创建文件授权或调用命令。
+pub(crate) fn plain(text: &str) -> bool {
     let space = |c: char| c.is_whitespace() || c == '\u{feff}';
     let value = text.trim_start_matches(space);
     if value.is_empty()
@@ -530,11 +646,15 @@ impl Surface {
                     && node.data["k"] == "editor"
                     && props["sendable"] == true
                     && event["text"].as_str().is_some_and(|text| {
-                        if attached {
-                            text.trim().is_empty() || plain(text)
-                        } else {
-                            supported(text)
-                        }
+                        paste_events::projection(text)
+                            && if attached {
+                                text.trim().is_empty()
+                                    || plain(text)
+                                    || side_prompt(text)
+                                    || queue_prompt(text)
+                            } else {
+                                supported(text)
+                            }
                     })
             }
             Some("edit") if approval.is_empty() && !hotkeys_open && !history_open => {
@@ -566,7 +686,8 @@ impl Surface {
                     && model_picker(&node.data) =>
             {
                 event["item"].as_str().is_some_and(|id| {
-                    id.starts_with("localtest/") && composer_events::picker_item(props, id).is_some()
+                    id.starts_with("localtest/")
+                        && composer_events::picker_item(props, id).is_some()
                 })
             }
             Some("action")
@@ -576,7 +697,8 @@ impl Surface {
                     && !history_open
                     && model_picker(&node.data) =>
             {
-                let Some((id, level)) = event["value"].as_str()
+                let Some((id, level)) = event["value"]
+                    .as_str()
                     .and_then(|s| serde_json::from_str::<(String, String)>(s).ok())
                 else {
                     return false;
@@ -593,15 +715,11 @@ impl Surface {
                         || (!hotkeys_open && history_picker(&node.data))
                         || (!hotkeys_open && !history_open && model_picker(&node.data)))
             }
-            Some("action")
-                if matches!(event["act"].as_str(), Some("insert" | "clear")) =>
-            {
+            Some("action") if matches!(event["act"].as_str(), Some("insert" | "clear")) => {
                 approval.is_empty() && !hotkeys_open && history_picker(&node.data)
             }
             Some("action")
-                if !hotkeys_open
-                    && !history_open
-                    && props["actions"]["click"] == event["act"] =>
+                if !hotkeys_open && !history_open && props["actions"]["click"] == event["act"] =>
             {
                 match event["act"].as_str() {
                     Some("status.model") => {

@@ -65,7 +65,7 @@ fn preview_on_empty_draft_yields_to_controls_and_preedit() {
 
 #[test]
 fn ghost_wrap_does_not_create_editable_positions() {
-    let font = crate::skin::font(14., 400.).lh(24.);
+    let font = crate::skin::font(14., 400.).lh(22.);
     let (lines, height) = geometry(
         "",
         "补全建议\n下一行",
@@ -73,7 +73,7 @@ fn ghost_wrap_does_not_create_editable_positions() {
         font,
         80.,
     );
-    assert!(height >= 48.);
+    assert!(height >= 44.);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].range, 0..0);
     assert_eq!(lines[0].carets, [INPUT_INSET]);
