@@ -62,4 +62,84 @@ mod tests {
             assert!(s.intent.is_none());
         });
     }
+
+    #[test]
+    fn delete_confirm_guards_stale_turn_and_reply_clears_only_deleted_topic() {
+        let mut rt = mounted();
+        rt.update(|s, tx| {
+            s.draft.replace_text("主草稿不变");
+            s.live
+                .side
+                .current
+                .drafts
+                .get_mut("side")
+                .unwrap()
+                .edit
+                .replace_text("将被删");
+            ask_delete(s, tx, "side");
+            cancel_delete(s, tx);
+            confirm_delete(s, tx);
+            assert!(s.intent.is_none());
+
+            ask_delete(s, tx, "side");
+            s.live.side.current.topics[0].turn = "side:9".into();
+            confirm_delete(s, tx);
+            assert!(s.intent.is_none());
+
+            ask_delete(s, tx, "side");
+            confirm_delete(s, tx);
+            let Some(Intent::Side(sent)) = s.intent.take() else {
+                panic!("未发起删除")
+            };
+            assert_eq!(sent.request(), json!({"kind":"delete","id":"side","turn":"side:9"}));
+            reply(s, tx, &sent, &json!({"ok":true,"id":"side"}));
+        });
+        assert_eq!(rt.state.draft.text, "主草稿不变");
+        assert!(rt.state.live.side.current.topics.is_empty());
+        assert!(!rt.state.live.side.current.drafts.contains_key("side"));
+        assert!(rt.state.live.side.current.tabs.is_empty());
+        assert_eq!(rt.state.live.side.current.pane, Pane::Closed);
+    }
+
+    #[test]
+    fn side_model_and_permission_actions_emit_expected_requests() {
+        let mut rt = mounted();
+        rt.update(|s, tx| {
+            snapshot(
+                s,
+                tx,
+                &json!({
+                    "root":"main",
+                    "canAsk":true,
+                    "model":"alt-model",
+                    "sideModel":{"provider":"local","id":"alt","name":"alt-model","follow":false},
+                    "sidePermission":"none",
+                    "sideModels":[{"provider":"local","id":"alt","name":"alt-model"}],
+                    "topics":[]
+                }),
+            );
+            assert_eq!(s.live.side.current.side_permission, "none");
+            assert_eq!(
+                s.live.side.current.side_model.as_ref().map(|m| m.id.as_str()),
+                Some("alt")
+            );
+            let set_m = Action::SetModel {
+                provider: Some("local".into()),
+                model_id: Some("alt".into()),
+            };
+            assert_eq!(
+                set_m.request(),
+                json!({"kind":"set_model","provider":"local","modelId":"alt"})
+            );
+            let reset_m = Action::SetModel {
+                provider: None,
+                model_id: None,
+            };
+            assert_eq!(reset_m.request(), json!({"kind":"set_model"}));
+            assert_eq!(
+                Action::SetPermission("none").request(),
+                json!({"kind":"set_permission","mode":"none"})
+            );
+        });
+    }
 }

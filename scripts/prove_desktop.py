@@ -328,8 +328,8 @@ def native_controls(package, output):
     return dict(model='fake-2', attachments=2, new_and_resume=True, refused_writes=0, approved_writes=1)
 
 
-def foreground_input(package, output, *, source=None):
-    """使用交付窗口和独立回环宿主。系统按键前逐次校验 HWND、前台和修饰键。"""
+def foreground_input(package, output, *, source=None, harness=None):
+    """使用交付窗口（或同提交的 native,test-harness 窗口）和独立回环宿主。系统按键前逐次校验 HWND、前台和修饰键。"""
     native = Path(__file__).resolve().parents[1] / 'experiments/native-selection'
     sys.path.insert(0, str(native / 'rune'))
     from desktop.native_package import configure
@@ -346,7 +346,18 @@ def foreground_input(package, output, *, source=None):
     mode = display()
     subprocess.run(['cargo', 'build', '--locked', '--offline', '--release'], cwd=native, check=True)
     host = Path(os.environ['CARGO_TARGET_DIR']) / 'release/host.exe'
-    exe = package / 'rune-bin/rune-window.exe'
+    if harness is not None:
+        hdir = harness.resolve()
+        hmanifest = read(hdir / 'harness.json')
+        pmanifest = read(package / 'desktop.json')
+        if hmanifest.get('harness') is not True or hmanifest.get('omp_fork') != pmanifest.get('omp_fork'):
+            raise ValueError('harness 窗口与生产包 OMP 提交不一致或缺少 harness.json')
+        for name, expected in hmanifest['files'].items():
+            with (hdir / name).open('rb') as f:
+                assert hashlib.file_digest(f, 'sha256').hexdigest() == expected, name
+        exe = hdir / 'harness-bin/rune-window-harness.exe'
+    else:
+        exe = package / 'rune-bin/rune-window.exe'
     text = ime(host, exe, output)
     print('系统候选窗、表情选区、撤销和多行单次发送通过', flush=True)
     with Window(exe, output / 'dual', second=True, env={'OMP_FOCUS': '1'}) as window:
@@ -354,10 +365,10 @@ def foreground_input(package, output, *, source=None):
         result = switching(host, output / 'switching', Dual(window))
     assert display() == mode
     print('双窗移交、失权只读和过期输入拦截通过', flush=True)
-    return dict(display=mode, ime=text, dual=result)
+    return dict(display=mode, ime=text, dual=result, harness=harness is not None, window_exe=exe.name)
 
 
-def verify(package, output, live, *, foreground=False, startup=False, recovery=False, source=None):
+def verify(package, output, live, *, foreground=False, startup=False, recovery=False, source=None, harness=None):
     manifest = read(package / 'desktop.json')
     headless = not foreground
     if not __debug__ or manifest['headless'] is not headless or output.drive.lower() != 'd:':
@@ -388,7 +399,7 @@ def verify(package, output, live, *, foreground=False, startup=False, recovery=F
         with fixture() as server:
             log['updates'] = update_preferences(opened, output / 'preferences', server)
     elif foreground:
-        log['foreground'] = foreground_input(package, output, source=source)
+        log['foreground'] = foreground_input(package, output, source=source, harness=harness)
     elif live:
         key = os.environ['OMP_BOT_API_KEY']
         a, b = 100 + secrets.randbelow(800), 10 + secrets.randbelow(80)
@@ -467,6 +478,7 @@ if __name__ == '__main__':
     parser.add_argument('package', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--source', type=Path, help='OMP 源码目录，仅 --foreground 使用预编译包时用于定位 daemon/client.ts')
+    parser.add_argument('--harness', type=Path, help='同提交的 native,test-harness 目录（含 harness.json），用于 --foreground 而不污染生产 native 包')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--live', action='store_true', help='对本机 7863 模型发起三次合成算术请求')
     mode.add_argument('--startup', action='store_true', help='空配置引导、取消、进程内凭据与首轮对话')
@@ -474,4 +486,4 @@ if __name__ == '__main__':
     mode.add_argument('--foreground', action='store_true', help='仅限明确授权。原生包测试中文输入法和双窗焦点')
     args = parser.parse_args()
     verify(args.package.resolve(), args.output.resolve(), args.live, foreground=args.foreground,
-           startup=args.startup, recovery=args.recovery, source=args.source)
+           startup=args.startup, recovery=args.recovery, source=args.source, harness=args.harness)

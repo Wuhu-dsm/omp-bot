@@ -135,6 +135,7 @@ pub(crate) fn overview_view(s: &State, p: Palette) -> El {
         );
     for topic in &view.topics {
         let key = format!("side-overview-{}", topic.id);
+        let can_delete = writable(s) && topic.status() != Status::Running;
         let mut item = slot(
             &key,
             if topic.aside { "branch" } else { "message" },
@@ -157,9 +158,28 @@ pub(crate) fn overview_view(s: &State, p: Palette) -> El {
             item = item.fill(p.picked);
         }
         let id = topic.id.clone();
-        list = list.child(bound(s, item, &key, move |s, tx| {
-            show(s, tx, &id, !s.read_only)
-        }));
+        let delete_id = topic.id.clone();
+        let delete_key = format!("side-overview-delete-{}", topic.id);
+        let row_item = row()
+            .w_full()
+            .center_y()
+            .gap(2.)
+            .child(
+                bound(s, item, &key, move |s, tx| {
+                    show(s, tx, &id, !s.read_only)
+                })
+                .grow(1.)
+                .min_w(0.),
+            )
+            .children((!s.read_only && topic.status() != Status::Running).then(|| {
+                bound(
+                    s,
+                    icon(s, p, &delete_key, "trash", "删除该侧问", can_delete),
+                    &delete_key,
+                    move |s, tx| ask_delete(s, tx, &delete_id),
+                )
+            }));
+        list = list.child(row_item);
     }
     if view.topics.is_empty() {
         let empty = col().w_full().px(10.).py(8.).gap(5.);
@@ -202,7 +222,12 @@ pub(crate) fn overview_view(s: &State, p: Palette) -> El {
                     icon(s, p, "side-overview-close", "close", "关闭概览", true).on_press(close),
                 ),
         )
-        .child(list);
+        .child(list)
+        .children(
+            view.delete_confirm
+                .as_ref()
+                .map(|target| delete_confirm_inline(s, p, target)),
+        );
     col()
         .key("side-overview-layer")
         .absolute(0., 0.)
@@ -529,6 +554,10 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
         let results_h = (room - 26. - picker_chrome).clamp(0., 184.);
         room -= picker_chrome + results_h;
         dock = dock.child(file_picker(s, p, draft, filter, w, results_h));
+    } else if let Some(menu) = view.side_menu {
+        let menu_h = room.clamp(72., 200.);
+        room = (room - menu_h - 8.).max(0.);
+        dock = dock.child(side_menu_view(s, p, menu, w, menu_h));
     }
     let input = text_input(&draft.edit, font(14., 400.).lh(22.))
         .key(editor_key(id))
@@ -631,11 +660,28 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
                 tx.focus(editor_key(id), false);
             }
         }));
-    let tools = crate::dock::side_status(s, tools, w - 20., &view.model)
-        .children((w - 20. > 335.).then(|| {
-            crate::dock::speech_hint(s, "side-dictate", can_write && !draft.edit.is_composing())
-        }))
-        .child(send.ml(if w <= 410. { 2. } else { 4. }));
+    let side_model_label = view
+        .side_model
+        .as_ref()
+        .map_or(view.model.as_str(), |item| item.name.as_str());
+    let side_model_follow = view.side_model.as_ref().is_none_or(|item| item.follow);
+    let side_model_missing = view.side_model.as_ref().is_some_and(|item| item.missing);
+    let tools = crate::dock::side_status(
+        s,
+        tools,
+        w - 20.,
+        side_model_label,
+        side_model_follow,
+        side_model_missing,
+        view.side_permission != "none",
+        can_write,
+        |s, tx| toggle_menu(s, tx, SideMenu::Model),
+        |s, tx| toggle_menu(s, tx, SideMenu::Permission),
+    )
+    .children((w - 20. > 335.).then(|| {
+        crate::dock::speech_hint(s, "side-dictate", can_write && !draft.edit.is_composing())
+    }))
+    .child(send.ml(if w <= 410. { 2. } else { 4. }));
     if !draft.paths.is_empty() {
         let mut chips = row().gap(5.);
         for file in &draft.paths {
@@ -704,6 +750,213 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
             tx.live_only();
         });
     dock.child(frame.child(content.child(field).child(tools)))
+}
+
+fn side_menu_view(s: &State, p: Palette, menu: SideMenu, w: f32, max_h: f32) -> El {
+    let view = &s.live.side.current;
+    let mut list = col()
+        .key(match menu {
+            SideMenu::Model => "side-model-options",
+            SideMenu::Permission => "side-permission-options",
+        })
+        .w_full()
+        .min_h(0.)
+        .shrink()
+        .max_h((max_h - 34.).max(40.))
+        .scroll(ScrollSpec::default())
+        .gap(2.);
+    let option = |key: &str, title: &str, detail: &str, active: bool| {
+        let mut item = button(
+            s,
+            row().w_full().min_h(30.).px(8.).py(4.).gap(8.).center_y().radius(7.),
+            key,
+            title,
+            writable(s),
+        )
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .child(label(title, 12., if active { 600. } else { 400. }, p.ink).truncate())
+                .children((!detail.is_empty()).then(|| {
+                    label(detail, 11., 400., p.muted).wrap()
+                })),
+        );
+        if active {
+            item = item.fill(p.picked).child(glyph("check", 12., p.ink));
+        }
+        item
+    };
+    let heading = match menu {
+        SideMenu::Model => {
+            let follow_active = view.side_model.as_ref().is_none_or(|item| item.follow);
+            list = list.child(bound(
+                s,
+                option(
+                    "side-model-follow",
+                    "跟随主会话模型",
+                    "不改变主会话模型设置",
+                    follow_active,
+                ),
+                "side-model-follow",
+                |s, _| {
+                    dispatch(
+                        s,
+                        Action::SetModel {
+                            provider: None,
+                            model_id: None,
+                        },
+                    )
+                },
+            ));
+            for model in &view.side_models {
+                let key = format!("side-model-{}/{}", model.provider, model.id);
+                let active = view.side_model.as_ref().is_some_and(|item| {
+                    !item.follow && item.provider == model.provider && item.id == model.id
+                });
+                let provider = model.provider.clone();
+                let id = model.id.clone();
+                list = list.child(bound(
+                    s,
+                    option(&key, &model.name, &format!("{}/{}", model.provider, model.id), active),
+                    &key,
+                    move |s, _| {
+                        dispatch(
+                            s,
+                            Action::SetModel {
+                                provider: Some(provider.clone()),
+                                model_id: Some(id.clone()),
+                            },
+                        )
+                    },
+                ));
+            }
+            "侧问独立模型（不影响主会话）"
+        }
+        SideMenu::Permission => {
+            let readonly = view.side_permission != "none";
+            list = list
+                .child(bound(
+                    s,
+                    option(
+                        "side-permission-readonly",
+                        "只读工具",
+                        "可使用 read / grep / glob，与主线审批隔离",
+                        readonly,
+                    ),
+                    "side-permission-readonly",
+                    |s, _| dispatch(s, Action::SetPermission("readonly")),
+                ))
+                .child(bound(
+                    s,
+                    option(
+                        "side-permission-none",
+                        "纯问答（无工具）",
+                        "不向侧问提供任何工具",
+                        !readonly,
+                    ),
+                    "side-permission-none",
+                    |s, _| dispatch(s, Action::SetPermission("none")),
+                ));
+            "侧问独立权限（与主线隔离）"
+        }
+    };
+    let panel = col()
+        .key(match menu {
+            SideMenu::Model => "side-model-menu",
+            SideMenu::Permission => "side-permission-menu",
+        })
+        .w_full()
+        .padding(7.)
+        .gap(4.)
+        .child(label(heading, 11., 600., p.secondary).px(6.))
+        .child(list);
+    glass(panel, s.ui.frost(), w, 12., Glass::Popover)
+}
+
+fn delete_confirm_body(s: &State, p: Palette, target: &TurnTarget) -> El {
+    let topic = s.live.side.current.topic(&target.id);
+    let title = topic.map_or("该侧问", |item| item.title.as_str());
+    let allowed = writable(s)
+        && topic.is_some_and(|item| item.turn == target.turn && item.status() != Status::Running);
+    col()
+        .w_full()
+        .gap(6.)
+        .child(label("确认删除侧问历史？", 13., 600., p.ink))
+        .child(
+            label(
+                format!("仅移除「{title}」及其侧问记录，不影响主会话历史。"),
+                12.,
+                400.,
+                p.muted,
+            )
+            .w_full()
+            .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(6.)
+                .child(
+                    button(
+                        s,
+                        row()
+                            .h(27.)
+                            .px(9.)
+                            .center()
+                            .radius(6.)
+                            .child(label("取消", 12., 500., p.ink)),
+                        "side-delete-cancel",
+                        "取消",
+                        true,
+                    )
+                    .on_press(cancel_delete),
+                )
+                .child(bound(
+                    s,
+                    button(
+                        s,
+                        row()
+                            .h(27.)
+                            .px(9.)
+                            .center()
+                            .radius(6.)
+                            .fill(Color::srgb(if s.ui.dark { 0xb43c44 } else { 0xac4338 }))
+                            .child(label("删除", 12., 500., Color::srgb(0xffffff))),
+                        "side-delete-confirm-send",
+                        "删除",
+                        allowed,
+                    ),
+                    "side-delete-confirm-send",
+                    confirm_delete,
+                )),
+        )
+}
+
+fn delete_confirm_inline(s: &State, p: Palette, target: &TurnTarget) -> El {
+    col()
+        .key("side-delete-confirm")
+        .w_full()
+        .mt(6.)
+        .padding(10.)
+        .radius(10.)
+        .fill(p.hover)
+        .border(1., p.line)
+        .child(delete_confirm_body(s, p, target))
+}
+
+fn delete_confirm_view(s: &State, p: Palette, target: &TurnTarget) -> El {
+    let w = (width(s) - 18.).clamp(0., 304.);
+    let dialog = col()
+        .key("side-delete-confirm")
+        .absolute(width(s) - w - 9., DETAIL_HEAD + 6.)
+        .w(w)
+        .padding(14.)
+        .hit()
+        .on_press(|_: &mut State, tx: &mut Tx| tx.live_only())
+        .child(delete_confirm_body(s, p, target));
+    glass(dialog, s.ui.frost(), w, 12., Glass::Popover)
 }
 
 fn confirmation_view(s: &State, p: Palette, confirm: &Confirmation) -> El {
@@ -1015,6 +1268,15 @@ pub(crate) fn drawer(s: &State, p: Palette) -> El {
                     },
                 ));
         }
+        if topic.status() != Status::Running {
+            let delete_id = id.to_owned();
+            tools = tools.child(bound(
+                s,
+                icon(s, p, "side-delete", "trash", "删除该侧问", write),
+                "side-delete",
+                move |s, tx| ask_delete(s, tx, &delete_id),
+            ));
+        }
     }
     tools = tools
         .child(icon(s, p, "side-history", "clock", "查看侧问历史", true).on_press(overview))
@@ -1052,6 +1314,22 @@ pub(crate) fn drawer(s: &State, p: Palette) -> El {
         .child(tools)
         .child(reader(s, p, id, draft, topic))
         .child(composer(s, p, id, draft));
+    if let Some(target) = &view.delete_confirm {
+        panel = panel
+            .child(
+                el().key("side-confirm-shade")
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .fill(if s.ui.dark {
+                        Color::srgb(0x03050b).alpha(0.31)
+                    } else {
+                        Color::srgb(0x2b2216).alpha(0.11)
+                    })
+                    .on_press(cancel_delete),
+            )
+            .child(delete_confirm_view(s, p, target));
+    }
     if let Some(confirm) = &view.confirm {
         panel = panel
             .child(

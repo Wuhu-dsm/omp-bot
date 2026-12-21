@@ -97,7 +97,28 @@ def prepare(output):
     build_client(output)
 
 
-def finish(source, output, headless):
+def build_harness(source, output):
+    """独立构建 native,test-harness 测试窗口，保持生产 --features native 洁净。"""
+    cache = LOCAL / 'native-harness'
+    cache.mkdir(parents=True, exist_ok=True)
+    with locked_project(source, output, TEMP, binary='rune-window-harness') as project:
+        subprocess.run(['cargo', 'build', '--release', '--offline', '--locked', '--no-default-features',
+                        '--features', 'native,test-harness', '-j', '8'],
+                       cwd=project, check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(cache)))
+    (output / 'harness-bin').mkdir(exist_ok=True)
+    window = output / 'harness-bin/rune-window-harness.exe'
+    shutil.copyfile(cache / 'release/rune-window-harness.exe', window)
+    record = dict(harness=True, omp_fork=revision(),
+                  files={window.relative_to(output).as_posix(): digest(window)})
+    (output / 'harness.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf8')
+    print('前台测试窗口', window)
+    return window
+
+
+def finish(source, output, headless, *, harness=False):
+    if harness:
+        build_harness(source, output)
+        return
     if headless:
         cache = default_cache()
         # 冻结回放也使用这个缓存。两个入口必须各自链接，避免覆盖运行中的窗口。
@@ -122,7 +143,17 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--headless', action='store_true', help='仅供自动化。编译支持 Rune 离屏交互的测试窗口')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--headless', action='store_true', help='仅供自动化。编译支持 Rune 离屏交互的测试窗口')
+    mode.add_argument('--harness', action='store_true', help='独立编译 native,test-harness 前台测试窗口')
     args = parser.parse_args()
-    prepare(args.output.resolve())
-    finish(args.source.resolve(), args.output.resolve(), args.headless)
+    if args.harness:
+        configure()
+        out = args.output.resolve()
+        if out.is_relative_to(ROOT) or (require_d_drive() and out.drive.lower() != 'd:'):
+            raise ValueError('请指定仓库外新目录' + ('（D 盘）' if require_d_drive() else ''))
+        out.mkdir(parents=True)
+        finish(args.source.resolve(), out, False, harness=True)
+    else:
+        prepare(args.output.resolve())
+        finish(args.source.resolve(), args.output.resolve(), args.headless)

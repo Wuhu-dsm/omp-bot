@@ -54,6 +54,12 @@ pub(crate) enum Action {
     Retry(TurnTarget),
     Inject(TurnTarget),
     Branch(TurnTarget),
+    Delete(TurnTarget),
+    SetModel {
+        provider: Option<String>,
+        model_id: Option<String>,
+    },
+    SetPermission(&'static str),
 }
 impl Action {
     pub(crate) fn request(&self) -> Value {
@@ -62,10 +68,17 @@ impl Action {
                 return json!({"kind":"start","text":draft.text});
             }
             Self::Submit(draft) => return json!({"kind":"follow","id":draft.id,"text":draft.text}),
+            Self::SetModel {
+                provider: Some(provider),
+                model_id: Some(model_id),
+            } => return json!({"kind":"set_model","provider":provider,"modelId":model_id}),
+            Self::SetModel { .. } => return json!({"kind":"set_model"}),
+            Self::SetPermission(mode) => return json!({"kind":"set_permission","mode":mode}),
             Self::Stop(target) => ("stop", target),
             Self::Retry(target) => ("retry", target),
             Self::Inject(target) => ("inject", target),
             Self::Branch(target) => ("branch", target),
+            Self::Delete(target) => ("delete", target),
         };
         json!({"kind":kind,"id":target.id,"turn":target.turn})
     }
@@ -178,12 +191,31 @@ impl Draft {
         !(self.edit.text.trim().is_empty() && self.paths.is_empty())
     }
 }
-#[derive(PartialEq, Eq, Default)]
+#[derive(Debug, PartialEq, Eq, Default)]
 enum Pane {
     #[default]
     Closed,
     Overview,
     Detail,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SideModelChoice {
+    pub(crate) provider: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SideModelState {
+    pub(crate) provider: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) follow: bool,
+    pub(crate) missing: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SideMenu {
+    Model,
+    Permission,
 }
 struct Confirmation {
     target: TurnTarget,
@@ -198,6 +230,11 @@ struct Root {
     topics: Vec<Topic>,
     files: Option<TextEdit>,
     confirm: Option<Confirmation>,
+    delete_confirm: Option<TurnTarget>,
+    side_menu: Option<SideMenu>,
+    side_model: Option<SideModelState>,
+    side_permission: String,
+    side_models: Vec<SideModelChoice>,
     can_ask: bool,
     loading: bool,
     failed: bool,
@@ -240,6 +277,8 @@ pub(crate) fn snapshot(s: &mut State, tx: &mut Tx, data: &Value) {
         let mut leaving = std::mem::replace(&mut side.current, next);
         leaving.pane = Pane::Closed;
         leaving.confirm = None;
+        leaving.delete_confirm = None;
+        leaving.side_menu = None;
         leaving.files = None;
         leaving.topics = Vec::new();
         if !old.is_empty() && (!leaving.tabs.is_empty() || !leaving.drafts.is_empty()) {
@@ -257,6 +296,42 @@ pub(crate) fn snapshot(s: &mut State, tx: &mut Tx, data: &Value) {
         .as_str()
         .unwrap_or_default()
         .clone_into(&mut view.model);
+    view.side_model = data.get("sideModel").and_then(|value| {
+        Some(SideModelState {
+            provider: value["provider"].as_str()?.into(),
+            id: value["id"].as_str()?.into(),
+            name: value["name"].as_str()?.into(),
+            follow: value["follow"] == true,
+            missing: value["missing"] == true,
+        })
+    });
+    let permission = match data["sidePermission"].as_str() {
+        Some("none") => "none",
+        _ => "readonly",
+    };
+    view.side_permission.clear();
+    view.side_permission.push_str(permission);
+    view.side_models = data["sideModels"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some(SideModelChoice {
+                        provider: item["provider"].as_str()?.into(),
+                        id: item["id"].as_str()?.into(),
+                        name: item["name"].as_str()?.into(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if view.delete_confirm.as_ref().is_some_and(|target| {
+        view.topic(&target.id)
+            .is_none_or(|topic| topic.turn != target.turn || topic.status() == Status::Running)
+    }) {
+        view.delete_confirm = None;
+    }
     let open = &data["open"];
     let sequence = open["sequence"].as_u64();
     if sequence.is_some() && view.opened != sequence {
@@ -309,6 +384,40 @@ pub(crate) fn reply(s: &mut State, tx: &mut Tx, action: &Action, result: &Value)
         }
         Action::Inject(_) => view.feedback = Some("已带回主线。"),
         Action::Branch(_) => close(s, tx),
+        Action::Delete(target) => {
+            view.delete_confirm = None;
+            view.topics.retain(|topic| topic.id != target.id);
+            view.drafts.remove(&target.id);
+            let removed_index = view.tabs.iter().position(|tab| tab == &target.id);
+            if let Some(index) = removed_index {
+                view.tabs.remove(index);
+            }
+            if view.selected() == Some(target.id.as_str()) {
+                if let Some(next) = removed_index
+                    .and_then(|index| view.tabs.get(index.min(view.tabs.len().saturating_sub(1))))
+                    .cloned()
+                {
+                    view.selected = Some(next.clone());
+                    if view.pane == Pane::Detail {
+                        show(s, tx, &next, !s.read_only);
+                    }
+                } else {
+                    view.selected = None;
+                    if view.pane == Pane::Detail {
+                        close(s, tx);
+                    }
+                }
+            }
+            s.live.side.current.feedback = Some("已删除该侧问。");
+        }
+        Action::SetModel { .. } => {
+            view.side_menu = None;
+            view.feedback = Some("已切换侧问模型。");
+        }
+        Action::SetPermission(_) => {
+            view.side_menu = None;
+            view.feedback = Some("已切换侧问权限。");
+        }
         _ => {}
     }
 }

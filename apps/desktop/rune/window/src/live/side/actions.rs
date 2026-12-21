@@ -87,6 +87,8 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
     view.pane = Pane::Closed;
     view.files = None;
     view.confirm = None;
+    view.delete_confirm = None;
+    view.side_menu = None;
     if !s.show_approval && !s.read_only {
         let focus = view
             .return_focus
@@ -111,6 +113,8 @@ pub(super) fn overview(s: &mut State, tx: &mut Tx) {
     s.ui.collapsed |= s.ui.width <= 850.;
     let view = &mut s.live.side.current;
     view.confirm = None;
+    view.delete_confirm = None;
+    view.side_menu = None;
     view.files = None;
     view.pane = Pane::Overview;
     let target = view
@@ -167,6 +171,8 @@ pub(super) fn show(s: &mut State, tx: &mut Tx, id: &str, focus: bool) {
     view.selected = Some(id.into());
     view.pane = Pane::Detail;
     view.confirm = None;
+    view.delete_confirm = None;
+    view.side_menu = None;
     view.files = None;
     view.feedback = None;
     let draft = view.drafts.entry(id.into()).or_default();
@@ -237,15 +243,85 @@ pub(super) fn ask_confirm(s: &mut State, tx: &mut Tx) {
         return;
     }
     let view = &mut s.live.side.current;
-    let Some(topic) = view.selected().and_then(|id| view.topic(id)) else {
+    let Some((target, text)) = view
+        .selected()
+        .and_then(|id| view.topic(id))
+        .and_then(|topic| topic.transfer.as_ref().map(|text| (topic.target(), text.clone())))
+    else {
         return;
     };
-    let Some(text) = &topic.transfer else { return };
-    view.confirm = Some(Confirmation {
-        target: topic.target(),
-        text: text.clone(),
-    });
+    view.delete_confirm = None;
+    view.side_menu = None;
+    view.confirm = Some(Confirmation { target, text });
     tx.focus("side-confirm-cancel", true);
+}
+pub(super) fn ask_delete(s: &mut State, tx: &mut Tx, id: &str) {
+    if !writable(s) || editing(s) {
+        return;
+    }
+    let view = &mut s.live.side.current;
+    let Some(target) = view
+        .topic(id)
+        .filter(|topic| topic.status() != Status::Running)
+        .map(Topic::target)
+    else {
+        return;
+    };
+    view.confirm = None;
+    view.side_menu = None;
+    view.files = None;
+    view.delete_confirm = Some(target);
+    tx.focus("side-delete-cancel", true);
+}
+pub(super) fn cancel_delete(s: &mut State, tx: &mut Tx) {
+    let view = &mut s.live.side.current;
+    let prev = view.delete_confirm.take();
+    if overviewing(s) {
+        let target = prev
+            .map(|item| format!("side-overview-{}", item.id))
+            .unwrap_or_else(|| "side-overview-main".into());
+        tx.focus(target, true);
+    } else {
+        tx.focus("side-delete", true);
+    }
+}
+pub(super) fn confirm_delete(s: &mut State, _tx: &mut Tx) {
+    if !writable(s) || editing(s) {
+        return;
+    }
+    let Some(target) = s.live.side.current.delete_confirm.take() else {
+        return;
+    };
+    let eligible = s.live.side.current.topic(&target.id).is_some_and(|topic| {
+        topic.turn == target.turn && topic.status() != Status::Running
+    });
+    if eligible {
+        dispatch(s, Action::Delete(target));
+    }
+}
+pub(super) fn toggle_menu(s: &mut State, tx: &mut Tx, menu: SideMenu) {
+    if !writable(s) || editing(s) {
+        return;
+    }
+    let view = &mut s.live.side.current;
+    view.files = None;
+    view.confirm = None;
+    view.delete_confirm = None;
+    if view.side_menu == Some(menu) {
+        view.side_menu = None;
+        if let Some(id) = &view.selected {
+            tx.focus(editor_key(id), false);
+        }
+    } else {
+        view.side_menu = Some(menu);
+        tx.focus(
+            match menu {
+                SideMenu::Model => "side-model-follow",
+                SideMenu::Permission => "side-permission-readonly",
+            },
+            true,
+        );
+    }
 }
 pub(super) fn cancel_confirm(s: &mut State, tx: &mut Tx) {
     s.live.side.current.confirm = None;
@@ -288,8 +364,22 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape && event.mods == Mods::NONE {
+        if s.live.side.current.delete_confirm.is_some() {
+            cancel_delete(s, tx);
+            return true;
+        }
         if s.live.side.current.confirm.is_some() {
             cancel_confirm(s, tx);
+            return true;
+        }
+        if let Some(menu) = s.live.side.current.side_menu.take() {
+            tx.focus(
+                match menu {
+                    SideMenu::Model => "side-model",
+                    SideMenu::Permission => "side-permission",
+                },
+                true,
+            );
             return true;
         }
         if s.live.side.current.files.take().is_some() {
@@ -336,7 +426,11 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         tx.focus(key, true);
         return true;
     }
-    if !showing(s) || !focus.starts_with("side-") || current.confirm.is_some() {
+    if !showing(s)
+        || !focus.starts_with("side-")
+        || current.confirm.is_some()
+        || current.delete_confirm.is_some()
+    {
         return false;
     }
     if focus.starts_with("side-tab-")

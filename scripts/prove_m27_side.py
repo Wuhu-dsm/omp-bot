@@ -161,6 +161,7 @@ def compact_panel(ui, topic):
 
 
 def run(ui, server, profile, release_main, release_side, evidence):
+    seen_models = server.seen_models
     def prove(label, **facts):
         evidence['verified'][label] = facts
         print(f'M2.7 {label}: {json.dumps(facts, ensure_ascii=False)}', flush=True)
@@ -383,6 +384,88 @@ def run(ui, server, profile, release_main, release_side, evidence):
     assert history(main) == transferred and len(server.calls) == calls
     prove('窄窗覆盖、互斥及恢复', root=root, record=aside_path.name, requests=calls, narrow=narrow, wide=wide)
 
+    # M2.7 独立模型与权限（不影响主会话）+ 删除历史主题（概览与详情双入口，取消零写入）
+    prefs_path = main.with_suffix('') / 'btw-history' / 'settings.prefs'
+    hit(ui, 'side-model')
+    controls(ui, ['side-model-menu', 'side-model-follow', 'side-model-localtest/side-alt'])
+    hit(ui, 'side-model-localtest/side-alt')
+    ui.wait(lambda s: not s['awaiting'])
+    controls(ui, ['side-drawer'], missing=['side-model-menu'])
+    prefs = read(prefs_path)
+    assert prefs['model'] == {'provider': 'localtest', 'id': 'side-alt'}, prefs
+
+    hit(ui, 'side-permission')
+    controls(ui, ['side-permission-menu', 'side-permission-readonly', 'side-permission-none'])
+    hit(ui, 'side-permission-none')
+    ui.wait(lambda s: not s['awaiting'])
+    controls(ui, ['side-drawer'], missing=['side-permission-menu'])
+    prefs = read(prefs_path)
+    assert prefs['allowReadTools'] is False and prefs['model'] == {'provider': 'localtest', 'id': 'side-alt'}, prefs
+    ui.action('shot', name='side-independent-settings')
+
+    ALT_Q = 'M27-ALT-MODEL 独立模型且无工具'
+    side_text(ui, topic, ALT_Q)
+    models_before = len(seen_models)
+    hit(ui, 'side-send')
+    alt_call = request(server, calls + 1, ALT_Q)
+    calls += 1
+    assert seen_models[models_before:] == ['side-alt'], seen_models[models_before:]
+    alt_text = ' '.join(content(m) for m in alt_call)
+    assert 'read, grep, glob' not in alt_text, '无工具模式不应注入只读工具提示'
+    assert history(main) == transferred
+
+    MAIN_CHECK = 'M27-MAIN-MODEL-STILL-DEFAULT'
+    assert replace(ui, MAIN_CHECK)['draft'] == MAIN_CHECK
+    models_before = len(seen_models)
+    ui.action('enter')
+    request(server, calls + 1, MAIN_CHECK)
+    calls += 1
+    assert seen_models[models_before:] == ['fake-model'], seen_models[models_before:]
+    ui.wait(lambda s: not s['stop'] and not s['awaiting'])
+    post_main_check = history(main)
+
+    # 重置回跟随主会话 + 只读工具，确认持久化。
+    hit(ui, 'side-model')
+    hit(ui, 'side-model-follow')
+    ui.wait(lambda s: not s['awaiting'])
+    hit(ui, 'side-permission')
+    hit(ui, 'side-permission-readonly')
+    ui.wait(lambda s: not s['awaiting'])
+    prefs = read(prefs_path)
+    assert 'model' not in prefs and prefs['allowReadTools'] is True, prefs
+    prove('独立侧问模型与权限隔离', root=root, side_model='side-alt', main_model='fake-model', prefs=prefs)
+
+    # 详情抽屉删除 failed_id：先取消零副作用，再确认删除。
+    hit(ui, 'side-history')
+    open_topic(ui, failed_id)
+    detail(ui, failed_id, 'side-delete')
+    hit(ui, 'side-delete')
+    controls(ui, ['side-delete-confirm', 'side-delete-cancel', 'side-delete-confirm-send'])
+    hit(ui, 'side-delete-cancel')
+    controls(ui, ['side-drawer'], missing=['side-delete-confirm'])
+    assert failed_path.is_file() and history(main) == post_main_check
+    hit(ui, 'side-delete')
+    hit(ui, 'side-delete-confirm-send')
+    wait_for(lambda: not failed_path.exists(), f'删除 {failed_path.name}')
+    assert not failed_path.with_suffix('.title').exists() and not failed_path.with_suffix('.aside').exists()
+    assert aside_path.is_file() and note_path.is_file() and history(main) == post_main_check
+
+    # 概览删除 note_id：先取消零副作用，再确认删除，且不误伤 topic 或主线历史。
+    hit(ui, 'side-history')
+    controls(ui, ['side-overview', f'side-overview-delete-{note_id}', f'side-overview-{topic}'],
+             missing=[f'side-overview-{failed_id}'])
+    hit(ui, f'side-overview-delete-{note_id}')
+    controls(ui, ['side-delete-confirm', 'side-delete-cancel', 'side-delete-confirm-send'])
+    hit(ui, 'side-delete-cancel')
+    assert note_path.is_file()
+    hit(ui, f'side-overview-delete-{note_id}')
+    hit(ui, 'side-delete-confirm-send')
+    wait_for(lambda: not note_path.exists(), f'删除 {note_path.name}')
+    controls(ui, ['side-overview', f'side-overview-{topic}'], missing=[f'side-overview-{note_id}'])
+    assert aside_path.is_file() and history(main) == post_main_check
+    ui.action('shot', name='side-after-delete')
+    prove('详情与概览删除侧问历史隔离', root=root, deleted=[failed_path.name, note_path.name], kept=aside_path.name)
+
 
 def verify(package: Path, output: Path):
     if (not __debug__ or read(package / 'desktop.json')['headless'] is not True
@@ -411,12 +494,15 @@ def verify(package: Path, output: Path):
             emit(dict(content=SIDE_TAIL))
         else:
             answers = {3: TRANSFER, 4: NOTE_ANSWER, 5: 'M27-ASIDE-DRAFT-ANSWER', 6: NOTE_ANSWER, 8: RETRY_ANSWER}
-            emit(dict(role='assistant', content=answers[n]))
+            emit(dict(role='assistant', content=answers.get(n, 'M27-EXTRA-ANSWER')))
 
     with fixture() as server:
+        server.seen_models = []
+        server.check_auth = lambda _auth, model: server.seen_models.append(model)
         server.respond = respond
         server.offline_at = 7
-        ui = Desktop(package, output / 'window', profile, 'fixture', server.server_port)
+        ui = Desktop(package, output / 'window', profile, 'fixture', server.server_port,
+                     models=['fake-model', 'side-alt'])
         try:
             run(ui, server, profile, release_main, release_side, evidence)
         except (AssertionError, RuntimeError) as exc:
