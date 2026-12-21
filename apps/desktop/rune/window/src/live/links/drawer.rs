@@ -1002,6 +1002,7 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
             .child(
                 row()
                     .w_full()
+                    .flex_wrap()
                     .justify_end()
                     .gap(6.)
                     .mt(8.)
@@ -1099,10 +1100,10 @@ pub(super) fn confirm_webview(s: &mut State, tx: &mut Tx) {
         webview::logical_to_physical(logical, webview::Host::window_dpi(hwnd))
     };
     let result = if let Some(host) = s.live.links.webview.as_mut() {
-        if host.owner_hwnd() == hwnd {
+        if host.owner_hwnd() == hwnd && !host.needs_reopen() {
             host.set_bounds(rect);
-            host.navigate(address.as_str());
-            host.set_visible(true);
+            host.retry_navigate(address.as_str());
+            host.set_visible(webview::should_show_webview(true, &host.status()));
             Ok(())
         } else {
             drop_webview(s);

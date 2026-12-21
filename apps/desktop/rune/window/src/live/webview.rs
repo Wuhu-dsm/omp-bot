@@ -123,9 +123,37 @@ pub(super) enum Status {
     Failed(String),
 }
 
+/// 顶层自动导航策略：仅在目标地址变化时触发导航，避免对已失败或被拦截的同一地址循环重试。
+pub(super) fn should_navigate(target_url: Option<&str>, url: &str) -> bool {
+    target_url != Some(url)
+}
+
+/// 视图可见性策略：窗口、页签与弹窗条件满足且当前未处于拦截/失败状态时才显示原生子窗口。
+pub(super) fn should_show_webview(show: bool, status: &Status) -> bool {
+    show && !matches!(status, Status::Blocked(_) | Status::Failed(_))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum NewWindowAction {
+    Navigate(String),
+    Block(String),
+}
+
+/// 新窗请求策略：仅放行由用户手势触发且通过公网 http/https 校验的导航，其余一律拦截。
+pub(super) fn new_window_action(user_initiated: bool, uri: &str) -> NewWindowAction {
+    if user_initiated && allow_navigation(uri) {
+        NewWindowAction::Navigate(uri.to_owned())
+    } else {
+        NewWindowAction::Block(uri.to_owned())
+    }
+}
+
 #[cfg(windows)]
 mod win {
-    use super::{PhysicalRect, Status, allow_frame_navigation, allow_navigation, ephemeral_user_data_dir};
+    use super::{
+        NewWindowAction, PhysicalRect, Status, allow_frame_navigation, allow_navigation,
+        ephemeral_user_data_dir, new_window_action, should_navigate, should_show_webview,
+    };
     use std::{
         cell::RefCell,
         ffi::c_void,
@@ -813,7 +841,7 @@ mod win {
             );
         }
 
-        let (bounds, visible, navigate_to) = {
+        let (bounds, visible, navigate_to, status) = {
             let mut st = shared.borrow_mut();
             st.controller = ctrl;
             st.webview = wv;
@@ -821,16 +849,19 @@ mod win {
             st.tokens = tokens;
             st.applied_bounds = None;
             st.dirty = true;
-            (st.pending_bounds, st.visible, st.target_url.clone())
+            (st.pending_bounds, st.visible, st.target_url.clone(), st.status.clone())
         };
 
         if let Some(rect) = bounds {
             apply_bounds(&shared, rect);
         }
-        apply_visible(&shared, visible);
-        if let Some(url) = navigate_to {
+        if let Some(url) = navigate_to
+            && !matches!(status, Status::Blocked(_) | Status::Failed(_))
+        {
             navigate_now(&shared, &url);
         }
+        let show = should_show_webview(visible, &shared.borrow().status);
+        apply_visible(&shared, show);
         S_OK
     }
 
@@ -993,7 +1024,7 @@ mod win {
         if args.is_null() {
             return S_OK;
         }
-        // ICoreWebView2NewWindowRequestedEventArgs: 3=get_Uri, 6=put_Handled
+        // ICoreWebView2NewWindowRequestedEventArgs (WebView2.h 1.0.2849.39): 3=get_Uri, 6=put_Handled, 8=get_IsUserInitiated
         let put_handled: unsafe extern "system" fn(*mut c_void, i32) -> i32 =
             unsafe { slot(args, 6) };
         let _ = unsafe { put_handled(args, 1) };
@@ -1005,11 +1036,14 @@ mod win {
         } else {
             String::new()
         };
+        let get_user_initiated: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32 =
+            unsafe { slot(args, 8) };
+        let mut is_user = 0i32;
+        let user_initiated = unsafe { get_user_initiated(args, &mut is_user) } >= 0 && is_user != 0;
         let mut st = shared.borrow_mut();
-        if allow_navigation(&uri) {
-            st.pending_navigate = Some(uri);
-        } else {
-            st.status = Status::Blocked(uri);
+        match new_window_action(user_initiated, &uri) {
+            NewWindowAction::Navigate(target) => st.pending_navigate = Some(target),
+            NewWindowAction::Block(target) => st.status = Status::Blocked(target),
         }
         st.dirty = true;
         S_OK
@@ -1204,12 +1238,19 @@ mod win {
         }
 
         pub(in crate::live) fn navigate(&mut self, url: &str) {
-            if self.shared.borrow().target_url.as_deref() == Some(url)
-                && !matches!(self.shared.borrow().status, Status::Failed(_) | Status::Blocked(_))
-            {
+            if !should_navigate(self.shared.borrow().target_url.as_deref(), url) {
                 return;
             }
             navigate_now(&self.shared, url);
+        }
+
+        pub(in crate::live) fn retry_navigate(&mut self, url: &str) {
+            navigate_now(&self.shared, url);
+        }
+
+        pub(in crate::live) fn needs_reopen(&self) -> bool {
+            let st = self.shared.borrow();
+            st.webview.is_null() && matches!(st.status, Status::Failed(_))
         }
 
         pub(in crate::live) fn set_bounds(&mut self, rect: PhysicalRect) {
@@ -1304,6 +1345,26 @@ mod win {
             self.close(false);
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn test_host(target_url: &str) -> Host {
+        Host {
+            shared: Rc::new(RefCell::new(Shared {
+                target_url: Some(target_url.to_owned()),
+                ..Shared::default()
+            })),
+            user_data_dir: None,
+            com_owned: false,
+            closed: true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_status(host: &mut Host, status: Status) {
+        let mut st = host.shared.borrow_mut();
+        st.status = status;
+        st.dirty = false;
+    }
 }
 
 #[cfg(not(windows))]
@@ -1320,6 +1381,10 @@ mod win {
             0
         }
         pub(in crate::live) fn navigate(&mut self, _: &str) {}
+        pub(in crate::live) fn retry_navigate(&mut self, _: &str) {}
+        pub(in crate::live) fn needs_reopen(&self) -> bool {
+            false
+        }
         pub(in crate::live) fn set_bounds(&mut self, _: PhysicalRect) {}
         pub(in crate::live) fn set_visible(&mut self, _: bool) {}
         pub(in crate::live) fn poll(&mut self) -> bool {
@@ -1433,5 +1498,84 @@ mod tests {
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with("omp-bot-webview2-"))
         );
+    }
+
+    #[test]
+    fn navigation_visibility_and_popup_policies_prevent_loops_and_hijacks() {
+        assert!(!should_navigate(
+            Some("https://example.org/a"),
+            "https://example.org/a"
+        ));
+        assert!(should_navigate(
+            Some("https://example.org/a"),
+            "https://example.org/b"
+        ));
+        assert!(should_navigate(None, "https://example.org/a"));
+
+        assert!(should_show_webview(
+            true,
+            &Status::Loading("https://example.org/a".into())
+        ));
+        assert!(should_show_webview(
+            true,
+            &Status::Ready("https://example.org/a".into())
+        ));
+        assert!(should_show_webview(true, &Status::Idle));
+        assert!(!should_show_webview(
+            true,
+            &Status::Blocked("https://evil.example/".into())
+        ));
+        assert!(!should_show_webview(true, &Status::Failed("err".into())));
+        assert!(!should_show_webview(
+            false,
+            &Status::Ready("https://example.org/a".into())
+        ));
+        assert!(!should_show_webview(
+            false,
+            &Status::Loading("https://example.org/a".into())
+        ));
+
+        assert_eq!(
+            new_window_action(true, "https://example.org/next"),
+            NewWindowAction::Navigate("https://example.org/next".into())
+        );
+        assert_eq!(
+            new_window_action(false, "https://example.org/popup"),
+            NewWindowAction::Block("https://example.org/popup".into())
+        );
+        assert_eq!(
+            new_window_action(true, "http://127.0.0.1:8080/"),
+            NewWindowAction::Block("http://127.0.0.1:8080/".into())
+        );
+        assert_eq!(
+            new_window_action(true, "javascript:alert(1)"),
+            NewWindowAction::Block("javascript:alert(1)".into())
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn host_navigate_preserves_failed_and_blocked_until_new_url_or_retry() {
+        let mut host = win::test_host("https://example.org/a");
+        win::set_test_status(&mut host, Status::Failed("load failed".into()));
+        host.navigate("https://example.org/a");
+        assert_eq!(host.status(), Status::Failed("load failed".into()));
+        assert!(!host.poll());
+        assert!(host.needs_reopen());
+
+        win::set_test_status(&mut host, Status::Blocked("https://evil.example/".into()));
+        host.navigate("https://example.org/a");
+        assert_eq!(host.status(), Status::Blocked("https://evil.example/".into()));
+        assert!(!host.poll());
+        assert!(!host.needs_reopen());
+
+        host.navigate("https://example.org/b");
+        assert_eq!(host.status(), Status::Loading("https://example.org/b".into()));
+        assert!(host.poll());
+
+        win::set_test_status(&mut host, Status::Blocked("https://popup.example/".into()));
+        host.retry_navigate("https://example.org/b");
+        assert_eq!(host.status(), Status::Loading("https://example.org/b".into()));
+        assert!(host.poll());
     }
 }

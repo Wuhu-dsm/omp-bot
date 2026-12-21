@@ -526,11 +526,7 @@ pub(super) fn sync_webview(s: &mut State, window_visible: bool) -> bool {
         host.navigate(&url);
     }
     host.set_bounds(rect);
-    let ready_to_show = show
-        && !matches!(
-            host.status(),
-            webview::Status::Blocked(_) | webview::Status::Failed(_)
-        );
+    let ready_to_show = webview::should_show_webview(show, &host.status());
     host.set_visible(ready_to_show);
     changed
 }

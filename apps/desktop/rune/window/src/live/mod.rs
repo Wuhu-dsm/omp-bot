@@ -488,6 +488,7 @@ fn app(name: &'static str, title: &'static str) -> App<State> {
     })
     .args([])
     .keep_running()
+    .on_quit(|s, _| links::close_webview(s))
     .on_close(|s, _| {
         links::close_webview(s);
         emit(json!({"kind":"closed","window":s.live.key}));
