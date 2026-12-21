@@ -1,5 +1,7 @@
 # 工具、审批、扩展与多代理交互
 
+> 归档说明：本文件保留 OMP `v19.8.2` 早期调研快照，仅供追溯历史边界。当前版本能力与状态以 [capabilities.md](../../capabilities.md) 与 [acceptance.md](../../native-selection/acceptance.md) 为准。
+
 范围为 [OMP v19.8.2 的 coding-agent 源码](https://github.com/can1357/oh-my-pi/tree/v19.8.2/packages/coding-agent/src)。下文路径相对该目录，`../test` 指同包测试。本文是源码核查与验收设计，未运行文中场景。
 
 **判定单位是用户能完成的操作。** “直”指已有 RPC 入口或模型在同一 OMP 会话内调用原生工具。“改”指等价交互需要修改 OMP。“桌”指窗口、输入、设备或呈现工作。多项并列时分别描述哪一段能复用。受模型、账号、工作区、平台、设置、子代理深度、模式影响的能力，只在对应 TUI 条件成立时比较。能被模型调用不意味着人可以在桌面按钮上直接执行该工具。
@@ -179,6 +181,6 @@
 [HookUIContext](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/extensibility/hooks/types.ts#L70) 的 11 个成员也给 `CustomToolUIContext` 使用。先确认该调用方已实际收到 UI 上下文且 `hasUI` 成立。`rpc-mode.ts:2075,2157` 的工具注入和扩展启动分开。不应把扩展注册成功解释为每个钩子都已挂接。
 
 - **直**，`select`、`confirm`、`input`、`notify`、`setStatus`、`setEditorText`、`editor` 可以利用已有结构化传输，桌面负责选择、输入、取消、状态移除、替换草稿和全屏编辑。
-- **改**，`searchSelect` 需要动态结果，`getEditorText` 需要真实草稿，`theme` 需同步有效主题。`custom` 需要原上下文运行工厂和回调。工具的 `renderCall` 和 `renderResult` 若返回纯行对象，原生表面会降级，见[逐视图索引](views.md)。测局部参数尚未完整、执行中更新、异常、中止和重开。
+- **改**，`searchSelect` 需要动态结果，`getEditorText` 需要真实草稿，`theme` 需同步有效主题。`custom` 需要原上下文运行工厂和回调。工具的 `renderCall` 和 `renderResult` 若返回纯行对象，原生表面会降级，见[逐视图索引](../../views.md)。测局部参数尚未完整、执行中更新、异常、中止和重开。
 
-[返回总方案](README.md)
+[返回总方案](../../README.md)

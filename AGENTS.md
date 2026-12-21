@@ -30,7 +30,7 @@
 
 1. 在独立 worktree 记录 `$base = git rev-parse HEAD`。动手前逐项列出输入、预期、禁止的副作用和验证方法。行为变更先更新对应规格，写明场景、状态归属和接口。
 2. 修复先复现并保留反例。修复和迁移用同一输入对照前后结果。重复问题优先消除错误入口或补可执行检查，修改检查须验证应通过和应拦截的场景。
-3. 在根目录用 `git status --short` 查漏。暂存本次新增文件后执行 `git diff --name-status $base` 和 `git diff --check $base`。用 `py -3 -X utf8 scripts/check_repo.py` 做[静态检查](docs/repository-checks.md)，另逐项核对文档链接、命令及参数。
+3. 在根目录用 `git status --short` 查漏。暂存本次新增文件后执行 `git diff --name-status $base` 和 `git diff --check $base`。运行 `py -3 -X utf8 scripts/check_repo.py`（规则覆盖范围见[仓库检查](docs/repository-checks.md)）和 `py -3 -X utf8 -m unittest discover -s scripts -p 'test_*.py'`。
 4. 按最终差异和受影响行为取[验收矩阵](docs/2.0/native-selection/testing.md#检查命令与证据)的并集。脚本未覆盖的要求补回归或可重复的实测步骤与结果。改动后重跑相关检查，禁止跳过用例、放宽断言或删功能。单跑直传对照不能证明输入保护有效。
 
 测试隔离用户配置与会话，默认使用回环模型。窗口从创建起隐藏，不得抢占焦点，前台操作须明确授权。**涉及前端或界面变更时，验收证据必须附目标真机上实际运行原生窗口的真机截图。** 离屏截图、原型图、合成画面或仅日志均不能替代真机截图。缺少前台授权、真机或环境时记为待验，写明缺项、影响和复验条件，不得合入或宣称完成。输入法、真实双窗和显示性能按[实机方案](docs/2.0/native-selection/phase-6-live.md)另验。
@@ -44,3 +44,17 @@
 - **通过**须符合预期且证据可复查。**失败**保留证据，修复后沿原路径复验。未运行、缺授权、缺环境或证据不足记**待验**，说明缺项、影响和复验条件。
 - 全部通过后仅将本次改动合入本地 `2.0`，核对合入提交和文件清单。保留无关改动，冲突无法安全解决时报告阻塞。M1 至 M9 各期按[验收表](docs/2.0/native-selection/acceptance.md)对标本期全量、回归历史能力并交付可运行版本。逐期按[放行门禁](docs/2.0/native-selection/testing.md)通过 G0 至 G4，完成 G5 独立复测与人工复核。
 - 列出生产代码增删及净行数、模块影响、新增状态归属、上游兼容成本和清理结果，空项写「0」或「无」。清理被替代的路径，保留项说明原因和移除条件。切片和里程碑在验收文档中分列遗留技术债与剩余问题。
+
+## 规则与强制手段
+
+| 规则 | 实际强制手段 | 缺口与演进方向 |
+| --- | --- | --- |
+| 禁旧 `renderer/`、Electron、Web crate 及补丁文件 | `scripts/check_repo.py`（含 `dev/build-dependencies`、`peerDependencies`、`overrides`、大小写与 `.patch`）、`experiments/native-selection/rune/native_build.py` | 仅靠人工审查识别“变相复用旧逻辑” |
+| M2.5 WebView2 隔离（零宿主 IPC/主机对象） | `scripts/check_repo.py`（跨扩展扫描、注释剥离、`concat!` 折叠、禁用 API 及 COM 槽位 `34/35/36/37/49/50`）、`live_demo.py` 调用 `runtime()` | COM 实现仍需真机实测与独立代码复核 |
+| 不提交忽略文件与原型源码、不从桌面引用原型 | `scripts/check_repo.py`（`check_ignored_tracked()`、`PROTOTYPE_REF`） | 原型阶段是否先做 2–3 备选方案仍为人工裁量 |
+| Fork 锁定已推送提交、README 声明不漂移 | `scripts/m0/omp_source.py`、`scripts/check_repo.py`（`LOCKED_FORK_RE` 核对子模块 SHA） | 语义等价仍靠 `--upstream` 与行为测试 |
+| 文档链接、命令与参数、必选输入保护命令 | `scripts/check_repo.py`（`check_link`、`commands`、`nargs` 解析、剥离 HTML 注释） | 非 Python/Bun 命令（如 `cargo`、`git`）不执行静态检查 |
+| 切片闭环与放行零债、设置页签顺序 | `scripts/check_coverage.py`（严格占位词拦截、表格冲突检查、页签标题核对） | 无法核实截图是否真是本版真机窗口 |
+| 输入归属与防串发 | `ownership.ts`、`wire.rs`、`experiments/native-selection/prove.py --switch-control --ownership` | 无自动 CI，须按验收矩阵手跑 |
+| 离线构建与性能证据防篡改 | `scripts/prove_m2_perf.py`（`display.raw` 标识、累计漂移、尾段上界、`--resume` 文件重验与阈值重算、诊断退出码 `3`） | 仍须实体显示器与 G5 人工复核 |
+| 先同步基线、真机截图、简体中文、密钥不入库 | 无自动强制（仅文档规则 / 人工复核） | 如重复违规再评估 Git Hook 或 CI 扫描 |

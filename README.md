@@ -2,7 +2,7 @@
 
 Windows 桌面已锁定 **Rust + Rune**。每个切片的界面与交互均须复刻 `dev`（本轮 `10ffa85`），旧版的业务逻辑、状态、通信、存储和构建链均不复用。Bun 运行 OMP，每个活跃根会话只有一个写入宿主。已挂载控件通过 TSP 调用原回调，独立操作走同宿主 RPC。
 
-**最终目标**是让用户在 omp-bot 中完成 Oh My Pi TUI 的全部操作，获得等价体验。M0 已完成，[M1 单对话](docs/2.0/m1.md)已交付试用包。按用户决定，[M1 逐项记录](docs/2.0/releases/M1.md)中的前台计分和整期签收仍待验。
+**最终目标**是让用户在 omp-bot 中完成 Oh My Pi TUI 的全部操作，获得等价体验。M0 已完成，[M1 单对话](docs/2.0/m1.md)已于 2026-12-20 通过 G0–G5 签收（见 [M1 放行记录](docs/2.0/releases/M1.md)）。当前 M2 进度以[逐期验收表](docs/2.0/native-selection/acceptance.md#m2-完整对话与输入体验)为准。
 
 [路线图与覆盖图](docs/2.0/README.md#六按什么顺序落地) · [逐项能力清单](docs/2.0/capabilities.md) · [各 M 验收表](docs/2.0/native-selection/acceptance.md) · [放行检查](docs/repository-checks.md)
 
@@ -10,7 +10,7 @@ Windows 桌面已锁定 **Rust + Rune**。每个切片的界面与交互均须�
 
 在主仓库根目录执行 `git submodule update --init -- vendor/oh-my-pi`。首次克隆支持 `--recurse-submodules`。需保留适配提交历史供回归，避免浅克隆子模块。切换主项目版本后重新同步，日常构建不跟随远端分支头。
 
-当前构建基于 [Oh My Pi v19.8.6](https://github.com/can1357/oh-my-pi/tree/v19.8.6)，锁定 [Fork 提交 2447d2b](https://github.com/Wuhu-dsm/oh-my-pi/tree/2447d2b9ab069b336d4340afaf38923eb05acc7a)。Fork 的 [main](https://github.com/Wuhu-dsm/oh-my-pi/tree/main) 只跟踪上游，桌面适配统一提交到 [omp-bot](https://github.com/Wuhu-dsm/oh-my-pi/tree/omp-bot)。依赖按锁文件安装，未提交的子模块修改不进入构建。更新指针和升级流程见[版本与维护](docs/2.0/README.md#版本与维护)。
+当前构建基于 [Oh My Pi v19.8.6](https://github.com/can1357/oh-my-pi/tree/v19.8.6)，锁定 [Fork 提交 3057c1a](https://github.com/Wuhu-dsm/oh-my-pi/tree/3057c1a60c0e5e4b3c41f4fbb4dbc1629cc5ae26)。Fork 的 [main](https://github.com/Wuhu-dsm/oh-my-pi/tree/main) 只跟踪上游，桌面适配统一提交到 [omp-bot](https://github.com/Wuhu-dsm/oh-my-pi/tree/omp-bot)。依赖按锁文件安装，未提交的子模块修改不进入构建。更新指针和升级流程见[版本与维护](docs/2.0/README.md#版本与维护)。
 
 ## 运行单对话客户端
 
@@ -41,7 +41,7 @@ py -3 -B -X utf8 scripts/build_desktop.py $rune $dir
 
 ## 运行 Rune 演示
 
-本机已构建的验证包可双击 `D:\Codex\outputs\omp-m1\fork-0558c50-e6013b\启动 Rune.lnk`。它使用隔离的 OMP 和本地回环回复，支持发送和审批，关闭窗口后结束临时会话。
+本机早期 M0 阶段验证包保留在 `D:\Codex\outputs\omp-m1\fork-0558c50-e6013b\启动 Rune.lnk`（基于历史提交 `0558c50`，非当前 `3057c1a` 构建）。如需与当前代码一致的演示包，请按下方命令重新构建。
 
 重新构建时，在 Windows x64 仓库根目录使用 PowerShell。需要 [锁定的 Rune 源码和 Rust 环境](docs/2.0/native-selection/overview.md#构建与交互)、已缓存的 Cargo 依赖、Python 3.11 或更新版本、pywin32、Bun 1.4.5、npm 与 Git。输出目录须在 D 盘仓库外且尚不存在。
 

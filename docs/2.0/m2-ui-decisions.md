@@ -1,6 +1,6 @@
 # M2.2 至 M2.7 界面与交互拍板汇总
 
-本地已忽略路径 `out/prototypes/m2/index.html` 保留 M2.2 已签收的 R2 输入补全稿。**M2.3 至 M2.7 只以本地已忽略路径 `out/prototypes/m2-3/index.html`（R8 最终稿）为设计基线**。五个切片共用一个离线文件，默认打开 M2.3，顶部切换切片。评审栏、离线示例和模拟操作不进入产品。未覆盖的既有界面对照 `dev` 的 `10ffa85`，操作语义与快捷键对照锁定的 OMP `660d847` 和[输入契约](interaction.md)。设计签收不改变 [Rune 验收状态](native-selection/acceptance.md#m2-完整对话与输入体验)。
+本地已忽略路径 `out/prototypes/m2/index.html` 保留 M2.2 已签收的 R2 输入补全稿。**M2.3 至 M2.7 只以本地已忽略路径 `out/prototypes/m2-3/index.html`（R8 最终稿）为设计基线**。五个切片共用一个离线文件，默认打开 M2.3，顶部切换切片。评审栏、离线示例和模拟操作不进入产品。未覆盖的既有界面对照 `dev` 的 `10ffa85`，操作语义与快捷键对照锁定的 OMP `3057c1a`（历史设计期为 `660d847`）和[输入契约](interaction.md)。设计签收不改变 [Rune 验收状态](native-selection/acceptance.md#m2-完整对话与输入体验)。
 
 | 冻结件 | SHA-256 |
 | --- | --- |
@@ -25,7 +25,7 @@
 1. **`@` 补全弹窗**：在弹窗顶部加 7 分类范围条（文件、模型 `@m:`、会话或代理 `@chat:`、Git `@git:`、集成 `@int:`、SSH `@ssh:`、密钥 `@s:`），支持 `Tab` 正向切换、`Shift+Tab` 反向切换。每行展示图标、高亮匹配前缀、灰字说明和可选右侧状态，`^模型` 候选支持 `Shift+←/→` 调节思考等级。
 2. **鼠标点击语义**：单击候选等同 `Tab`（仅插入输入框），双击命令候选等同 `Enter`（直接执行），防止误发。
 3. **整句回复预测**：接入 OMP 原生 `composer-prediction-controller.ts`，空框显示淡色建议，`Tab` 或行末 `→` 采纳，采纳和拒绝均回传，开关跟随 OMP 配置。
-4. **打字单词预测**：解除 [host.rs](../../apps/desktop/src/host.rs#L158-L161) 的硬编码关闭，接入 `predict_word` 与 `predict_word_feedback`。关窗退出时由桌面端主动回收隔离的 `predict` 守护进程，确保无残留。
+4. **打字单词预测**：词预测使用本机引擎，与 [host.rs](../../apps/desktop/src/host.rs#L152-L160) 默认关闭的整句预测 `composer.predictions: false` 相互独立（整句预测另计模型用量，只由用户显式开启）。接入 `predict_word` 与 `predict_word_feedback` 时，关窗退出由桌面端主动回收隔离的 `predict` 守护进程，确保无残留。
 5. **`omp predict` 引擎对比页（`predict-cli.tsx`）**：桌面端不做界面，仅保留 CLI 入口。
 
 ## M2.3 至 M2.7 共用约束
@@ -64,7 +64,7 @@ R8 · 搜索与阅读：本地已忽略路径 `out/prototypes/m2-3/index.html?sl
 1. **搜索**。`Alt+/` 打开居中弹窗。顶部输入，中间分组结果，底部切换七种范围。加载时清空旧结果并在右上显示进度，无匹配时居中提示。只接受最后一次查询结果。方向键选项，`Enter` / `Shift+Enter` 前后跳转，`Esc` 还原原位置，`Ctrl+Enter` 停在命中处，不动草稿。
 2. **`/copy` 选择器浮层（`copy-selector.tsx`）**：用户裁决不做。保留常规跨屏文本选择和复制。
 3. **`Alt+O` 链接提示与扩展链接浏览器（`link-browser.tsx`）**：可见链接支持按键字母标签提示，同时提供列表浮层查看已滚走的历史扩展链接，`Esc` 取消。
-4. **右侧阅读抽屉**。宽窗覆盖右侧，不改变正文宽度，窄窗占满工作区。支持页签、目录、预览与原文、放大与还原。关闭恢复原焦点和阅读位置。不做 `/open` 命令。外链可选择在系统浏览器打开，确认前不访问网络。离线稿的网页快照不代表已接入 WebView2。
+4. **右侧阅读抽屉**。宽窗覆盖右侧，不改变正文宽度，窄窗占满工作区。支持页签、目录、预览与原文、放大与还原。关闭恢复原焦点和阅读位置。不做 `/open` 命令。外链确认前不访问网络，可选择在系统浏览器打开或按下方隔离边界在抽屉中打开。
 
 > [!NOTE]
 > **规则变更与隔离边界（`M2.5` 系统 WebView）**：经用户明确批准，已在 [AGENTS.md](../../AGENTS.md)、[架构决议](README.md)、[F11 验收项](native-selection/acceptance.md)、`scripts/check_repo.py`、`experiments/native-selection/rune/native_build.py` 与 `experiments/native-selection/rune/native_package.py` 同步窄化例外边界。`apps/desktop/rune/window/src/live/webview.rs` 仅在用户显式确认「在抽屉打开」后动态加载系统 Edge WebView2 Runtime（零新增 crate、零静态导入、独立临时目录、禁用 WebMessage/HostObject/DevTools/下载/权限/自动填充、导航前与 `NavigationStarting` 双重 URL 校验），主工作台仍保持纯 Rust + Rune。

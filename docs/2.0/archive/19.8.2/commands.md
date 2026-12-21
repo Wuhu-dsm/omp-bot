@@ -1,6 +1,8 @@
 # OMP 19.8.2 的斜杠命令逐项对照
 
-> 本册保留 19.8.2 的参数和路由调查。当前 19.8.6 按[逐项清单](capabilities.md)的 95 个主名验收。旧版 `/wrapped` 已移除，在 M8.7 单列处理。
+> 归档说明：本文件保留 OMP `v19.8.2` 早期调研快照，仅供追溯历史边界。当前版本能力与状态以 [capabilities.md](../../capabilities.md) 与 [acceptance.md](../../native-selection/acceptance.md) 为准。
+
+> 本册保留 19.8.2 的参数和路由调查。当前 19.8.6 按[逐项清单](../../capabilities.md)的 95 个主名验收。旧版 `/wrapped` 已移除，在 M8.7 单列处理。
 
 **96 个内置主名中，51 个能通过 RPC 的 `prompt` 进入内置文本处理器。这个数字既低估可做的操作，也高估完整的交互。** 例如 `/branch` 没有文本处理器，RPC 有 `branch`。反过来，`/advisor configure` 出现在目录里，却只返回“需要 TUI”的提示。把这些字符串原样发给模型还可能把指令、附件或凭据当成普通用户消息。
 
@@ -228,4 +230,4 @@
 | `/plugins` | 3 | `list`、`enable`、`disable` | 原文本，改生效反馈 |
 | `/skills` | 6 | `search`、`install`、`installed`、`update`、`learned`、`forget` | 改技能管理，桌面展示搜索、安装及来源 |
 
-[返回总方案](README.md) · [实测与覆盖检查](evidence.md)
+[返回总方案](../../README.md) · [实测与覆盖检查](../../evidence.md)

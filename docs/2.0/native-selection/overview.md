@@ -7,9 +7,9 @@
 ## 构建与交互
 
 - Windows x64，Rust 1.99.1 和 MSVC，固定 [Rune 295c17c](https://github.com/anomalyco/rune/tree/295c17c77be13f6477935de0b390af7b1debc760)。[构建入口](../../../experiments/native-selection/rune/native_build.py)核对源码树、依赖锁和导入项。原生窗口启用完整图像着色器，离屏工具单独构建。
-- 交互依据为本地 `dev` 的 `10ffa85`。核对 `apps/desktop/src/renderer/` 下的 `stream/index.tsx`、`composer/frame.tsx` 和 `dock/prompt.tsx`。Rune 负责窗口、绘制、输入、草稿和选区。
+- 交互依据为历史 `dev` 分支的 `10ffa85`（该分支已删除目录 `apps/desktop/src/renderer/` 下的 `stream/index.tsx`、`composer/frame.tsx` 和 `dock/prompt.tsx` 仅作视觉/交互参考，当前主分支禁止引入）。Rune 负责窗口、绘制、输入、草稿和选区。
 - Bun 1.4.5 运行 OMP 19.8.6。每个活跃根只有一个写入宿主。已挂载控件走 TSP，独立查询和定向操作走同宿主 RPC。会话、队列、历史、审批和代理状态由 OMP 决定。
-- [回环演示](../../../experiments/native-selection/rune/live_demo.py)用“演示审批”触发临时文件写入。[真实模型用例](../../../experiments/native-selection/rune/live_provider.py)对接本机 7863，密钥只经进程环境传递。真实入口不复用回环的固定答复。
+- [回环演示](../../../experiments/native-selection/rune/live_demo.py)用“演示审批”触发临时文件写入。[真实模型用例](../../../experiments/native-selection/rune/live_provider.py)（手工调用）对接本机 7863，密钥只经进程环境传递。[长对话定位校验](../../../experiments/native-selection/rune/live_history.py)（手工调用）用于 F04 阅读坐标复核。真实入口不复用回环的固定答复。
 
 ## 遗留技术债
 

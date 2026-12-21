@@ -1,12 +1,14 @@
 # 独立全屏应用、附属面板与终端边界
 
+> 归档说明：本文件保留 OMP `v19.8.2` 早期调研快照，仅供追溯历史边界。当前版本能力与状态以 [capabilities.md](../../capabilities.md) 与 [acceptance.md](../../native-selection/acceptance.md) 为准。
+
 基线为 [OMP v19.8.2 源码](https://github.com/can1357/oh-my-pi/tree/v19.8.2/packages/coding-agent/src)。下文路径均相对 `packages/coding-agent/src/`。本册按真实调用点静态核查，覆盖聊天之外的交互、选择器和实时看板。验收条目是后续需要运行的场景。本次未启动这些应用、执行仓库写操作、发送直播、上传文件或跑付费基准。
 
 **结论**　桌面端可以在 OMP 提供数据与操作后重现大部分工作流。仅扩展会话 RPC 还无法产生终端绘制帧、检测真实终端能力或直接展示任意扩展 JSX。全量对齐要分别验收业务结果、桌面交互、原终端互操作。保留原终端运行入口可以覆盖最后一类，不应把这个入口计作桌面原生界面已完成。
 
 ## 核查口径
 
-- 从 `cli-commands.ts` 的注册表沿 `commands/*.ts` 查到实际运行入口，再反查全屏容器、实时看板及面板的使用点。聊天入口另见 [命令表](commands.md) 和 [交互分册](interaction.md)。这里只列需交互、实时刷新或容易被误认作应用的附属入口，普通纯文本 CLI 不计入全屏清单。
+- 从 `cli-commands.ts` 的注册表沿 `commands/*.ts` 查到实际运行入口，再反查全屏容器、实时看板及面板的使用点。聊天入口另见 [命令表](commands.md) 和 [交互分册](../../interaction.md)。这里只列需交互、实时刷新或容易被误认作应用的附属入口，普通纯文本 CLI 不计入全屏清单。
 - 原生 RPC 以 `modes/rpc/rpc-types.ts` 和 `modes/rpc/rpc-mode.ts` 的实际派发为准，详见 [RPC 分册](rpc.md)。表中的“无”指没有对应的完整原生操作。已经有独立 CLI、可输出 JSON、能通过 `bash` 启动进程，均不能据此宣称已有会话 RPC。新增能力均为提议。
 - [ui/apps](https://github.com/can1357/oh-my-pi/tree/v19.8.2/packages/coding-agent/src/ui/apps) 有 **8 个应用目录、4 个公共文件**。下表 8 行各对应一个实际挂载的目录。另 4 个文件均未独立挂为应用。全屏、浮层、聊天小组件和命令行动态看板的生命周期各自不同。
 
@@ -25,7 +27,7 @@
 
 **挂载复核**　`ui/apps/fullscreen.tsx` 中 `presentFullscreen` 借用当前 shell，`withStandaloneShell` 拥有独立生命周期，`runStandalone` 组合两者。`standalone-picker.tsx` 提供搜索单选与文本输入，只在这里核到 `cleanse/picker.ts` 和 `cli/setup-cli.ts` 的调用。`viewer-frame.tsx` 的 ViewerFrameModel 由日志与原始流复用。`index.ts` 只重导出选择器和查看框架。不能只按导出表发现应用，也不能给这四个文件各造一个命令。
 
-**动态入口复核**　原版 `rpc-ui` 的两组受限或禁用扩展样本分别为 51 个 builtin 加 `/init`，以及 51 个 builtin 加 `/init` 和扩展 `/autoresearch`。第二组即使有 `--no-extensions` 仍出现该扩展。应对照 `sdk.ts` 的 `restrictToolNames` 分支与实际目录，不能写死数量。另一次普通配置观测到 56 项，见[运行实测](evidence.md)。目录样本只验证发现，未实际运行实验或验证面板。
+**动态入口复核**　原版 `rpc-ui` 的两组受限或禁用扩展样本分别为 51 个 builtin 加 `/init`，以及 51 个 builtin 加 `/init` 和扩展 `/autoresearch`。第二组即使有 `--no-extensions` 仍出现该扩展。应对照 `sdk.ts` 的 `restrictToolNames` 分支与实际目录，不能写死数量。另一次普通配置观测到 56 项，见[运行实测](../../evidence.md)。目录样本只验证发现，未实际运行实验或验证面板。
 
 ## 开始会话前、设置与编辑
 
@@ -34,7 +36,7 @@
 | `omp --resume` 及 `--from-claude`、`--from-codex`、`--from-agy` 的来源选择。见 `main.ts` 的 loadSessionPicker，`cli/session-picker.tsx` 的 selectSession | 已知路径用 `switch_session`。可查 `get_session_lease`，当前会话可 `set_session_name`。`resume` 续跑当前会话，`open_session` 还可能创建会话 | 在选定活动会话之前复用原枚举、项目/全局切换、历史搜索、会话家族树、置顶、重命名、删除、来源限制与外部导入。复用 `/resume` 对应的 SessionSelector 数据 | 搜索、树、确认、Esc 取消和退出。验收历史库不可读仍能选、外部来源不提供原生库专属修改、取消不空建会话、选定后只切换一次 |
 | 首次启动、`omp setup` 强制向导、启动闪屏。见 `commands/setup.ts`、`modes/setup.ts`、`ui/setup/wizard.tsx` | 部分账号、模型选择。没有向导进度 API | 复用 selectSetupScenes、runSetupWizard 的版本和适用条件。依序为供应商、模型、字形、输入框、主题、更新。终端能力、安装方式影响场景，Tern 跳过字形/输入框/主题。完整向导保存完成版本，`/setup` 和 `/providers` 仅打开供应商页，不改完成版本 | 桌面负责外观、动效偏好、首屏和跳过交互。验收首次、升级、强制重跑、无适用场景、仅供应商、低动态模式。无参数 `omp setup` 需双 TTY，不能向 RPC stdin 注入按键 |
 | `omp setup speech`、`omp setup python`，`cli/setup-cli.ts` | 无。语音会话和听写指令不能检查依赖 | 复用语音识别和语音合成两次本地模型选择、角色保存、下载与进度，Python 返回解释器及可用性。两组件的 `--json` 或 `--check` 用于报告，无组件时报错 | 桌面负责选择、进度、错误。验收仅检查不下载、取消选择、模型已存在、无本地候选、解释器未找到。非 TTY 安装可能直接采用配置值，不能代替交互选择 |
-| `omp config` 与 `/settings`，`commands/config.ts`、`commands/settings.ts` | 模型、思考、排队、压缩、重试等专用设置可复用。无通用配置界面 RPC | 复用原 list/get/set/reset/path/init-xdg 的校验、来源和写入语义，保留 list 的 global/project 范围及 get/list 额外覆盖层。详见 [设置分册](settings.md) | 设置视图、筛选、编辑、重启提示。验收来源覆盖与重置后的有效值。`omp config` 是 CLI，`commands/settings.ts` 声明配置项，没有注册 `omp settings` 应用 |
+| `omp config` 与 `/settings`，`commands/config.ts`、`commands/settings.ts` | 模型、思考、排队、压缩、重试等专用设置可复用。无通用配置界面 RPC | 复用原 list/get/set/reset/path/init-xdg 的校验、来源和写入语义，保留 list 的 global/project 范围及 get/list 额外覆盖层。详见 [设置分册](../../settings.md) | 设置视图、筛选、编辑、重启提示。验收来源覆盖与重置后的有效值。`omp config` 是 CLI，`commands/settings.ts` 声明配置项，没有注册 `omp settings` 应用 |
 | `omp login`、授权短提示与 `omp acp` 特例。见 `cli/login-cli.ts`、`cli/oauth-terminal.ts`、`cli/auth-broker-cli.ts`、`commands/secrets.ts`、`commands/acp.ts` | `get_login_providers`、`login`、`get_logout_accounts`、`logout`，已有打开网址、进度和普通 OAuth 回填。拒绝秘密输入及授权网址发出前的普通提问，风险确认例外 | 复用 OMP 供应商和凭据流程，补齐受保护输入或原终端授权回跳、取消和刷新。ACP 只有 terminal-auth 特例进入根交互模式，其余为协议服务 | 受保护输入控件、浏览器和取消。验收取消后账户不变、失败不暴露敏感输入、回调成功只刷新一次。短提示没有独立全屏入口 |
 | `omp predict`，`commands/predict.ts`、`cli/predict-cli.tsx` | `predict_word` 与 `predict_word_feedback` 服务普通输入框，前者仅返回后缀 | 复用每通道 WordCompletionProvider 和守护进程预测，导出 auto、ngram、smollm、macOS 另有 apple 的实际引擎、后缀、置信度、延迟、错误。对比模式不写学习反馈 | 并排预览、Tab 接受首通道、Enter 清空、Esc/Ctrl+C 退出。验收平台差异、超时和乱序结果、不写入对话历史或反馈 |
 
@@ -72,7 +74,7 @@
 | `omp stats`、`/stats`、`/trace`，`cli/stats-cli.ts`、`slash-commands/helpers/stats-dashboard.ts` | 可直接复用文本处理器启动或复用统计服务、打开仪表盘或取得会话追踪地址。`get_session_stats` 只返回单会话统计。嵌入时需由 OMP 返回实际地址并抑制重复外开，沿用既有数据同步、汇总与评估。CLI 的 JSON/summary 分支不打开面板 | 原版通过 Tern 或浏览器展示。桌面只需提供受限的页面容器或系统浏览器、前后台与关闭。验收端口已用、复用已有服务、无会话文件、关闭自有页面不杀掉别人的服务。评估类操作保持用户主动触发 |
 | `omp wrapped [year]`、`/wrapped`、季节性邀请，`cli/wrapped-cli.ts`、`modes/interactive-mode.ts`、`wrapped/{offer,play,share}.ts` | 无。复用同步、年度计算、资格、邀请标记、卡片顺序和隐私裁剪后的 GIF 导出，CLI 双 TTY。不得从当前会话统计外推全年 | 卡片动画、上一张/下一张、暂停、静音、收藏和保存提示。验收样本不足、跨年、同季不重复提示、末卡停止、含个人原文的卡片不能导出、并发保存以最后选择为准 |
 
-统计页另在 [packages/stats/src/client/app/nav.ts](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/stats/src/client/app/nav.ts) 注册了 12 个页面，覆盖概览、模型、供应商、成本、请求、错误、追踪、工具、挫折度、项目、增益和 Spotlight。该版本的页面依赖 Web。2.0 原生桌面需核对上游数据与操作入口，逐页验证中文展示和功能结果。尚未验证的部分列入 [M3 功能缺口](native-selection/acceptance.md)，不得以嵌入原网页销项。
+统计页另在 [packages/stats/src/client/app/nav.ts](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/stats/src/client/app/nav.ts) 注册了 12 个页面，覆盖概览、模型、供应商、成本、请求、错误、追踪、工具、挫折度、项目、增益和 Spotlight。该版本的页面依赖 Web。2.0 原生桌面需核对上游数据与操作入口，逐页验证中文展示和功能结果。尚未验证的部分列入 [M3 功能缺口](../../native-selection/acceptance.md)，不得以嵌入原网页销项。
 
 ## 五个动态看板与非全屏入口
 
@@ -92,4 +94,4 @@
 - `omp ps` 另有命令行 send、mode 与 logs 的跟随、过滤、行数和起点参数，不能据此在全屏面板声称每项均有按钮。`cli/gallery-cli.ts` 和 `cli/gallery-screenshot.ts` 渲染样例或输出截图，没有独立交互循环。两者都无需为了对齐 TUI 专门新增桌面操作。
 - 独立界面先确认原生入口在当前构建、平台、终端类型和会话身份下可达，再检查打开、操作、取消、关闭与重入。调用端不得把不可达的界面命令当普通提示发给模型，也不得为一项操作同时启动 CLI 与会话 RPC。涉及更改仓库、启动评估、分享或发布的验收，应在隔离测试环境显式触发并核对副作用次数。
 
-[返回总方案](README.md) · [逐视图索引](views.md) · [核查证据](evidence.md)
+[返回总方案](../../README.md) · [逐视图索引](../../views.md) · [核查证据](../../evidence.md)

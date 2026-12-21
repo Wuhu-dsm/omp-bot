@@ -5,7 +5,7 @@
 - **直** 表示已有 RPC 动作或事件可以直接用。交互场景以 `--mode rpc-ui` 为准，个别能力还需协商或主动订阅。
 - **改** 表示为了同等操作还需在 OMP 暴露原流程、元数据或结果。下表给出的缺口均为建议，未新增接口。
 - **桌** 表示桌面承担编辑、展示、输入设备、窗口和系统授权。各列可同时成立。省略「桌」的行仍由桌面渲染。
-- 常用证据为 [输入分派](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/controllers/input-controller.ts)、[交互宿主](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/interactive-mode.ts)、[RPC 类型](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/rpc-types.ts)和 [RPC 实际分派](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/rpc-mode.ts)。斜杠命令的逐条派发另见[命令表](commands.md)。
+- 常用证据为 [输入分派](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/controllers/input-controller.ts)、[交互宿主](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/interactive-mode.ts)、[RPC 类型](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/rpc-types.ts)和 [RPC 实际分派](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/rpc-mode.ts)。斜杠命令的逐条派发另见[命令表](archive/19.8.2/commands.md)。
 
 ## 1. 启动、重连与关闭
 
@@ -251,7 +251,7 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 | --- | --- | --- | --- | --- | --- | --- |
 | M2.3 | 冻结 R8 HTML 样例 `sampleSecret` 第二段不符合 JWT 规则（夹具缺陷，见第 192 行；验收改以合法合成 JWT 对照为准） | 系统拖入、掩码与非视觉模型错误态仍待逐态复核；R8-54 独立 WebP 缩略图实验（`8c4d7a1c`）未合入，当前 `check55` 仍用 `3057c1a6` | 合成 JWT 对照（`m23-control-54`）通过，`states-54.log` 仅因冻结样例缺陷未弹卡；`logs/combined30.log` 与 `logs/attachments30.log` 验证 99/100/999/1000 行边界与非视觉拒绝图片 | `dev` 输入区与 R8 上方附件、原位标签 | `clean30/proof/add-local-pair.png`、`clean30/proof/remove-atom.png`、`glass18/cancelled.png` | 系统文件框取消保稿、退格同步移除标记和卡片；悬停与减少动效逐态对照待补 |
 | M2.4 | `prove_m24_rich.py` 原 5 s 硬超时已放宽至 20 s（避免并行时 `wasmi` 冷启误报），待复验 | 资源、缩放与动效同态对照待补；正式实体显示器 G4（P04/P05/P06/P08）证据仍缺 | `rich54.log` 在高并发下于 5 s 处超时，单独重放 `rich-replay54.log` 40 s 通过（`b2.h=43.5`）；`rich30/rich/verified.json` 验证 21,251 字节回复与两次流中重挂 | `dev` 消息、底栏与 R8 上下文面板 | `clean30/proof/context.png`、`clean30/proof/usage.png`、`glass18/diagnostic-open.png` | 诊断延迟、展开与复制已验；缩放与动效同态复核待补 |
-| M2.5 | WebView2 抽屉与仓库禁 Web 渲染及 F11 规则冲突（未接入，当前仅本地预览及确认后 `ShellExecuteW` 外开）；`shell.rs:857/909` 父容器未设 `Anim::INSTANT` 导致回底瞬态下移 `+13.15625 px` | R8-55 `logs/reading55.log` 失败（`result-127.json` 较 `origin` 下移 `+13.15625 px`）；`logs/audit-reading-55.log` 中 `recheck48.py:82` 断言 `m25-links.y==44` 已过时（R8 合同为 `88`）；实时外链抽屉未接入 | `live::links::tests` 在 R8-55 已通过（相对 R48/R49 修复）；`reading30/reading/verified.json` 与 `history30/reading.json` 覆盖 81,299 / 71,185 字节复制核对 | `dev` 阅读区与 R8 居中查找、右侧覆盖抽屉 | `clean30/proof/search-result.png`、`glass18/links.png`、`glass18/drawer.png` | 取消外链不启动外部进程；回底瞬态布局偏移待修后复验 |
+| M2.5 | `9ca0410` 已在 `apps/desktop/rune/window/src/live/webview.rs` 实现零依赖隔离 Edge WebView2 抽屉（已同步 `AGENTS.md`、架构决议、F11 与检查脚本边界），并已在 `shell.rs:858-860` 为 `body` 补齐 `Anim::INSTANT` 修复回底 `+13.15625 px` 残余偏移 | 待本版重打包复验 `reading55` 回底偏移与真机 WebView2 抽屉打开/退出无残留（注：旧外部脚本 `recheck48.py:82` 断言 `y==44` 已过时，R8 合同为 `88`） | `live::links::tests` 在 R8-55 已通过；`shell::reading_header_dismissal_snaps_body_stream_and_composer` 单测已在 `9ca0410` 补充；`reading30/reading/verified.json` 与 `history30/reading.json` 覆盖 81,299 / 71,185 字节复制核对 | `dev` 阅读区与 R8 居中查找、右侧覆盖抽屉 | `clean30/proof/search-result.png`、`glass18/links.png`、`glass18/drawer.png`（WebView2 真机实景待补） | 取消外链不启动外部进程；本版重打包后复验回底与抽屉交互 |
 | M2.6 | OMP `3057c1a6` 的 `desktopQueuePreview` 上限为 24 px（展示框 27 × 27 px）；`8c4d7a1c` WebP 方案与 `queue.rs:205-225` 协议不兼容且未合入 | 跨窗口全套冲突顺序与设计动效待复核；`queue-card` 跨引擎像素差仅作诊断记录（`24/24` 几何一致，非缩略图元素双向边缘 100% 匹配） | `logs/queue30.log` 与 `clean30/cards/delivery.json` 验证排队、折叠、重试、暂停与恢复；`material-54/cards.csv`、`features54.csv` 保留差异诊断 | `dev` 消息输入与 R8 队列行 | `clean30/proof/queue-closed.png`、`glass18/queue.png`、`glass18/row-edit.png` | 逐行切换编辑不提前发送；标题焦点与动效全态待补 |
 | M2.7 | OMP 适配已发布于 `3057c1a6`；宿主尚无侧问独立切换模型/权限或删除历史主题入口（见第 219 行） | 尚缺全部折行、动效与真实模型的逐态复验 | `logs/side30.log` 与 `clean30/narrow/verified.json` 验证主线 4 条消息未变、500 px 覆盖与 1440 px 恢复双栏 | `dev` 对话区与 R8 侧问概览和详情 | `clean30/proof/narrow.png`、`clean30/proof/wide-side.png`、`glass18/side-result.png` | 侧问独立草稿与停止不打断主线；完整折行与动效待复核 |
 
@@ -264,7 +264,7 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 | M2.2 | 键鼠补全、七类引用、预测、切换档位通过。实际增减本地技能后重开，候选数依次为 1、2、1。未发请求或消息。 | 无 | 模型与动效尚未逐态匹配 R2 | `logs/composer30.log`、`logs/queries30.log`、`clean30/dynamic/actual.json`、`clean30/proof/slash-narrow.png` |
 | M2.3 | `--case combined` 和 `--case attachments` 验证 99、100、999、1000 行边界。系统选择框同时选文本和截图，非视觉模型拒绝图片。取消后保留文本，退格同时移除正文标记和卡片。 | 适配已发布，无未发布改动 | 系统拖入、掩码和错误态尚未逐态匹配 | `logs/combined30.log`、`logs/attachments30.log`、`clean30/proof/add-local-pair.png`、`clean30/proof/remove-atom.png` |
 | M2.4 | `--case rich` 验证 21,251 字节回复、流中两次重挂、表格、公式、图像、诊断和历史恢复。没有嵌入网页请求。 | 适配已发布，无未发布改动 | 资源、缩放和动效的同态对照不全 | `rich30/rich/verified.json`、`clean30/proof/context.png`、`clean30/proof/usage.png` |
-| M2.5 | `--case reading` 验证预览、取消及恢复。万条消息整段复制 81,299 字节，正反向局部各 71,185 字节。均与冻结原文摘要相同。 | 用户许可的 WebView2 与桌面规则及 F11 冲突 | 实时外链抽屉未接入，不能以本地预览代替 | `history30/reading.json`、`reading30/reading/verified.json`、`clean30/proof/search-result.png` |
+| M2.5 | `--case reading` 验证预览、取消及恢复。万条消息整段复制 81,299 字节，正反向局部各 71,185 字节。均与冻结原文摘要相同。 | 历史状态：当时 WebView2 例外尚未统一（`9ca0410` 已接入并同步边界） | 历史状态：当时实时外链抽屉未接入 | `history30/reading.json`、`reading30/reading/verified.json`、`clean30/proof/search-result.png` |
 | M2.6 | `--case delivery` 验证重试、暂停及恢复。生成中排队，折叠不提前发送。首轮结束只投递一次。 | 纯底饱和度已修正，反光边和字形仍有差异 | 同文案待发卡片存在跨引擎像素差（历史诊断记录，不要求零差异） | `logs/queue30.log`、`clean30/cards/delivery.json`、`clean30/proof/queue-closed.png` |
 | M2.7 | `--case side` 及实机侧问、追问均未改变主线四条消息。500 px 时覆盖，1440 px 时恢复双栏。 | 适配已发布，无未发布改动 | 尚缺全部折行、动效和真实模型的逐态复验 | `logs/side30.log`、`clean30/narrow/verified.json`、`clean30/proof/narrow.png`、`clean30/proof/wide-side.png` |
 
@@ -280,7 +280,7 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 
 #### 第 18 版复验记录（历史归档，5 列）
 
-本轮从 `2.0` 的 `3166b6f0` 开始。对照 `dev` 的 `10ffa857`、M2.2 的 R2 和 M2.3 至 M2.7 的 R8。定稿文件 SHA-256 为 `0a86dfbb5269625b94f868ed1a088aa7b331951250be17165aef2fc7098777d5`。`out/r8-baseline` 的 45 个场景和 14 组高度样本只作参照，不能当成 Rune 结果。
+本轮从 `2.0` 的 `3166b6f0` 开始。对照 `dev` 的 `10ffa857`、M2.2 的 R2 和 M2.3 至 M2.7 的 R8。定稿文件 SHA-256 为 `0a86dfbb5269625b94f868ed1a088aa7b331951250be17165aef2fc7098777d5`。历史记录提到的 `out/r8-baseline` 本机已清理，仅供追溯。
 
 证据根目录为 `D:/Codex/outputs/omp-m2-r8`。`native18/omp-bot.exe` 是 Rune `295c17c7`、本地 OMP `3057c1a6` 的隔离候选包。`check18` 仅替换窗口程序供离屏复验。两个包各核对 9 项 SHA-256，25 份变更后的宿主源码逐字节匹配。`glass18` 是本版发行窗口的真实截图。与 `native17` 相比，窗口以外八个运行文件的摘要都没变。后缀 17 的宿主日志仅用于同一宿主，见 `evidence18/scope.txt`。所有会话只用隔离资料和回环模型。`evidence18/matrix.md` 标出每个编号的判定，`evidence18/cases.tsv` 列出命令、预期和结果。
 
@@ -290,8 +290,8 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 | --- | --- | --- | --- | --- |
 | M2.3 | OMP 粘贴和文件接纳改动仅在本地 Fork（后续已发布于 `3057c1a6`） | 系统拖入、掩码和非视觉模型仍缺完整真机逐态对照 | `--case combined` 验 99、100、999、1000 行，依次为原文、两个胶囊和一份本地文件。`--case attachments` 验原样粘贴、混排、无效项、预览、模型限制及带图重建。胶囊中的引用原样发送，未读未选文件，见 `scope-capsule18/verified.json` | `dev` 输入区与 R8 上方附件、原位标签；`glass18/cancelled.png`、`busy-mixed.png`、`delivered.png`；离屏见 `surface18/window/paste-*.png`、`desk-attachments18/attachments/verified.json`。系统框取消保留草稿，多选不提交；悬停和减少动效待对照 |
 | M2.4 | OMP 富内容和连接记录适配尚未发布（后续已发布于 `3057c1a6`） | 还缺全部资源与主题、缩放、动效的同态实测 | `--case rich` 处理 21,251 字节，流中两次重挂，只有一个请求，无 iframe 取数。`scripts/prove_messages.mts --rich-wait` 复核 59/60 秒、4/5 秒、恢复后消失、结算与图文标签，见 `evidence18/headers.tsv` | `dev` 消息、底栏与 R8 上下文面板；`glass18/no-data.png`、`diagnostic-open.png`、`usage.png`；离屏见 `desk-rich18/rich/verified.json`。请求详情可展开，`Ctrl+T` 与 `Alt+L` 的折叠序列另验 |
-| M2.5 | [定稿](m2-ui-decisions.md)要求外链抽屉内嵌系统 WebView，仓库仍禁止 Web 渲染 | 未接入网页内嵌，F11 的例外边界尚未统一。还缺不同缩放和动效的成组对照 | `--case reading` 预览、取消外部打开，不启动新进程。3 轮问答仍为 6 条记录，焦点、选区和草稿还原。见 `desk-read18/reading/verified.json`。万条历史另见 F04 | `dev` 阅读区与 R8 居中查找、右侧覆盖抽屉；`glass18/links.png`、`drawer.png`、`back.png`（本地来源预览，非网页）。取消未触发外部打开 |
-| M2.6 | OMP 按行寻址和重试归属改动尚未发布（后续已发布于 `3057c1a6`） | 跨窗口全套冲突顺序与设计动效待同态复核 | `--case delivery` 前三次请求只含原问题，第四次才含后续，历史仅两个用户回合。`scripts/prove_m26_queue.test.mts` 验同文异 ID、自动与手动重试、退避取消、提升、暂停和启动前失权。见 `delivery18/delivery/verified.json`、`evidence18/retry17.log` | `dev` 消息输入与 R8 队列行；`glass18/queue.png`、`mode.png`、`row-edit.png`、`follow.png`、`delivered.png`。逐行切换和编辑不提前投递，独立重建另见 F07 |
+| M2.5 | 历史状态：[定稿](m2-ui-decisions.md)要求外链抽屉内嵌系统 WebView（后续已于 `9ca0410` 统一例外并接入） | 历史记录：当时未接入网页内嵌。当前仍待本版真机复验与多缩放/动效对照 | `--case reading` 预览、取消外部打开，不启动新进程。3 轮问答仍为 6 条记录，焦点、选区和草稿还原。见 `desk-read18/reading/verified.json`。万条历史另见 F04 | `dev` 阅读区与 R8 居中查找、右侧覆盖抽屉；`glass18/links.png`、`drawer.png`、`back.png`（本地来源预览，非网页）。取消未触发外部打开 |
+| M2.6 | OMP 按行寻址和重试归属改动尚未发布（后续已发布于 `3057c1a6`） | 跨窗口全套冲突顺序与设计动效待同态复核 | `--case delivery` 前三次请求只含原问题，第四次才含后续，历史仅两个用户回合。原历史单测 `scripts/prove_m26_queue.test.mts`（依赖未安装的 `@oh-my-pi/omptype`，已移除）曾验同文异 ID 与重试逻辑，现行回归走 `prove_m26_delivery.py` | `dev` 消息输入与 R8 队列行；`glass18/queue.png`、`mode.png`、`row-edit.png`、`follow.png`、`delivered.png`。逐行切换和编辑不提前投递，独立重建另见 F07 |
 | M2.7 | 侧问历史和重试的原生改动尚未发布（后续已发布于 `3057c1a6`） | 还缺完整窄窗、折行、动效和真实模型复核 | `--case side` 的 15 个场景覆盖独立草稿、只停侧问、取消、确认一次、历史重开、附件原件、重试保留主题、转分支与窄窗互斥。见 `desk-side18/side/result.json` | `dev` 对话区与 R8 侧问概览和详情；`glass18/side-result.png`、`side-draft.png`、`side-closed.png`；离屏行数边界见 `surface18/window/side-*.png`。关闭侧问后主历史四条未变 |
 
 **系统文件框反例与复验。** 生成期间输入「下一项」，点击加号中的「选择文件」。`native13` 没有可用的系统入口。`native16` 能选中文件，但文件框挡住原窗时丢掉了有效回执。保持同一租约、原窗和文件重放，诊断副本记录返回两项，见 `evidence18/picker-before.log`。本版按原窗实际隐藏和最小化状态处理，不放宽换窗、失权和输入位置检查。取消后再选 `diagram.png` 和 `memo.txt`，编辑入队项并替换磁盘文件，放行前后请求从 1 变成 2，替换内容命中 0 次。`evidence18/win32-dialog18.log` 同时保留旧包被拒与新包通过的结果。
@@ -428,7 +428,7 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 
 同版 [pi-tui](https://github.com/can1357/oh-my-pi/tree/v19.8.2/packages/tui) 已用一棵保留节点树驱动两种渲染。原生 Tern 通过 [TSP](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/wire/src/tsp.ts) 接收主文档、停驻区、浮层及更新，并把选择、动作、输入等送回原处理器。普通终端在进程内绘制行。两者都运行交互宿主。当前 `runRpcMode` 不会启动这棵树。
 
-1. **按入口区分**。采用[原交互宿主与 TSP](tsp.md)时优先走原节点处理器。需要独立于已挂载界面的业务动作时再评估 RPC。在仅有 TUI 的菜单上，先评估直接调用对应 OMP 交互入口，让原回调继续持有业务状态。不要将整个交互分派器翻译到桌面。
+1. **按入口区分**。采用[原交互宿主与 TSP](archive/19.8.2/tsp.md)时优先走原节点处理器。需要独立于已挂载界面的业务动作时再评估 RPC。在仅有 TUI 的菜单上，先评估直接调用对应 OMP 交互入口，让原回调继续持有业务状态。不要将整个交互分派器翻译到桌面。
 2. **如需复用复杂交互视图**，可单独验证 `packages/tui/src/host.ts:startHost`、`native/{connection,backend,reconcile}.ts` 和 `dispatch.ts`。同版 `TSP_KINDS` 有 52 种，需验证握手、支持的节点和特性、更新顺序、流控、二进制资源、输入焦点、关闭及重连。先试模型选择、计划审阅和一个有自定义视图的扩展。不得在同一日志上同时启动另一份会话充当弹窗。
 3. **仍有边界**。TSP 是终端表面协议。桌面仍需实现控件、原生事件、辅助功能和主题支持。[原生投影](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/tui/src/native/reconcile.ts#L35) 将 `canvas` 降为按宽度绘制的 `rows`，不传仅终端使用的 `term`。画面仍可能可读，但私有绘制、逐格鼠标语义、原始输入和任意扩展函数无法由 JSON 命令自动还原。兼容性要求若含这些行为，需要原终端执行环境作对照，单独声明其覆盖，不能计作纯 GUI 功能已完成。
 

@@ -1,6 +1,8 @@
 # 现成 RPC 的 78 个命令与事件边界
 
-[返回总方案](README.md) · [斜杠命令](commands.md) · [流程差异](workflows.md) · [实测记录](evidence.md)
+> 归档说明：本文件保留 OMP `v19.8.2` 早期调研快照，仅供追溯历史边界。当前版本能力与状态以 [capabilities.md](../../capabilities.md) 与 [acceptance.md](../../native-selection/acceptance.md) 为准。
+
+[返回总方案](../../README.md) · [斜杠命令](commands.md) · [流程差异](workflows.md) · [实测记录](../../evidence.md)
 
 以 [v19.8.2 协议文档](https://github.com/can1357/oh-my-pi/blob/e3b95344b3f24c7bbe42c9e482b05419cd337a00/docs/rpc.md)、[命令联合类型](https://github.com/can1357/oh-my-pi/blob/e3b95344b3f24c7bbe42c9e482b05419cd337a00/packages/coding-agent/src/modes/rpc/rpc-types.ts)、[实际分派](https://github.com/can1357/oh-my-pi/blob/e3b95344b3f24c7bbe42c9e482b05419cd337a00/packages/coding-agent/src/modes/rpc/rpc-mode.ts)和 [wire 定义](https://github.com/can1357/oh-my-pi/tree/e3b95344b3f24c7bbe42c9e482b05419cd337a00/packages/coding-agent/src/modes/rpc/wire)交叉核对。下文文件名相对 `packages/coding-agent/src/modes/rpc/`。**每行第一列都是已存在的命令**。只需第二列时无需改源码。第三列说明完整 TUI 操作中还需原生补充的部分或桌面的验收责任，不代表整行要重做。
 
@@ -62,7 +64,7 @@
 | 命令 | 可以直接复用 | 限制及验收 |
 |---|---|---|
 | `get_available_models` | 已发现模型 | 不代表全部账号、隐藏模型和角色设置 |
-| `get_model_picker` | 查询、限制行数、模型选择数据 | 完整模型中心见[设置](settings.md) |
+| `get_model_picker` | 查询、限制行数、模型选择数据 | 完整模型中心见[设置](../../settings.md) |
 | `set_model` | 供应商、模型、可选思考及 role | 与 TUI 临时选择和持久绑定分别验，不从名称推断作用域 |
 | `cycle_model` | 原生轮换 | 可空结果，桌面显示实际模型 |
 | `get_available_thinking_levels` | 查询当前可选等级 | 根据模型刷新，包括不支持思考的情况 |

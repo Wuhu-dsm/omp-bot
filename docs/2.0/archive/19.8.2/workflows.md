@@ -1,6 +1,8 @@
 # 从一次输入到会话恢复，哪些流程要进 Fork
 
-[总方案](README.md) · [原生命令](rpc.md) · [斜杠命令](commands.md) · [交互](interaction.md)
+> 归档说明：本文件保留 OMP `v19.8.2` 早期调研快照，仅供追溯历史边界。当前版本能力与状态以 [capabilities.md](../../capabilities.md) 与 [acceptance.md](../../native-selection/acceptance.md) 为准。
+
+[总方案](../../README.md) · [原生命令](rpc.md) · [斜杠命令](commands.md) · [交互](../../interaction.md)
 
 按 [InteractiveMode](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/interactive-mode.ts)、[CLI 启动](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/main.ts)、[扩展契约](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/extensibility/extensions/types.ts)、[RPC 分派](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/rpc-mode.ts)逐段比较。以下路径相对 `packages/coding-agent/src`。直、改、桌可以同时成立。例如审批的执行在 OMP，远程呈现可能需要增补字段，窗口交互仍属桌面。
 
@@ -12,7 +14,7 @@
 |---|---|---|
 | 工具及扩展 UI | `main.ts:2231,2686`，rpc-ui 多传 setToolUIContext，rpc 不启用同一工具 UI。`--no-ui` 又独立影响扩展 | **直**，用 rpc-ui 保留工具交互，验证 Ask 与扩展各自有回答端。启动扩展不能被握手阻塞 |
 | 可用工具与信任 | `--no-tools` 把 tools 变成完整受限集合并关闭发现。普通 `--tools` 与它不同。TUI 的目标恢复也拒绝受限会话 | **直**，同条件比较，不为跑通取消权限。受限环境还要开目标、计划、特殊工具属于**额外需求**，需改原生准入与工具注册，不能靠桌面伪造 |
-| 中性默认配置 | `applyProtocolDefaults` 与[38 个设置标记](settings.md)。作用域含任务、工作树、顾问、记忆、作业上限、顾问层级 | **直**，显式配置可用。要求开箱一致则**改**，由 OMP 选择匹配交互客户端的默认集合。分别核空配置与显式覆盖，勿把 38 个标记解释为 38 个已证实的值差异 |
+| 中性默认配置 | `applyProtocolDefaults` 与[38 个设置标记](../../settings.md)。作用域含任务、工作树、顾问、记忆、作业上限、顾问层级 | **直**，显式配置可用。要求开箱一致则**改**，由 OMP 选择匹配交互客户端的默认集合。分别核空配置与显式覆盖，勿把 38 个标记解释为 38 个已证实的值差异 |
 | 首次使用和身份 | 无可用模型可能在 ready 前退出。`session/auth-broker-config.ts:357` 交互宿主遇代理不可达立即失败，其他宿主重试并写标准错误 | **改**，先接原生设置和登录入口，出现配置问题允许返回选择，传递可恢复原因。**桌**提供取消、授权和重试 |
 | 会话模型恢复 | `allowSessionModelFallback` 只给交互模式。RPC 启动恢复缺模型可发 session-model-restore 并退出 | **直**，先启动可用空会话再 open/switch，显式选择替代模型。**改**，若需同款原生回退提示，复用恢复分支。未经选择不把原会话交给其他模型 |
 | 标题、暖启动、后台发现 | `PI_NO_TITLE`、autoTitle、deferHintCompression、deferInteractiveStartupWork、延迟加载、通知与启动前输入策略有差异 | **改**，要同款自动标题、重规划刷新、子代理标题、原生预热和启动提示就接回同一机制。`PI_RPC_EMIT_TITLE` 只控制窗口标题通知。**桌**显示进度并保留就绪前输入 |
@@ -48,7 +50,7 @@
 | 启动参数和切目录 | `main.ts`、`cli/args.ts`、`cli/flag-tables.ts` 支持 profile、配置覆盖、模型与角色、思考、服务层级、工具与审批、扩展/技能/规则、工作区、费用上限、外部会话导入 | **桌**以结构化选择建立启动上下文，路径来自本地授权。**改**，RPC 不接受 CLI 的 @file 参数，初始富文本按原生提交路径接。`--plan` 指角色模型，不能当作进入计划。`--goal`、`--restore` 在 `cli/args.ts:81–105` 要求交互终端，另接启动目标和 `task/restore.ts`，不可靠拼参数 |
 | 新建、继续、恢复、图谱、改名、归档、删除、跨目录 | 已有原生树、标签、分支、快照、模型恢复和租约。TUI 的选择器、`SessionManager` 与 `cli/session-picker.tsx` 已能查询候选 | **改**，补跨会话目录和检索、恢复运行中子代理、选择器动作及影响确认。**桌**负责多窗口、项目范围和结果浏览，不另建会话库。验证当前会话删除、重名、取消、切走再回来、外部文件变化、同一会话不双写 |
 | 重新编辑、回退、分叉和迁移 | `branch`、`fork`、`navigate_tree`、`/move`、`/wt` 各有不同作用。TUI 的提交前撤销与持久分支分开 | **改**，补齐富文本、媒体、引用、树选择和 TUI 携带在途工作分叉语义，沿用迁移钩子及撤销规则。**桌**只恢复编辑器和选择位置。测试未落盘消息、已落盘消息、未提交文件、活动作业与旧叶不变 |
-| 输入、路由、撤回、魔法词 | `modes/controllers/input-controller.ts`、`session/agent-session.ts`、`modes/rpc/rpc-mode.ts:dispatchOrderedUserInput` | **改**，对齐 masked 输入、来源、工具前缀、技能与富文本、附件位置、补全、预处理期间取消和未开始消息恢复。`emitInput` 的 source 区分 interactive 与 rpc，不能假定第三方钩子相同。**桌**负责 IME、编辑、图标与授权。详见[输入表](interaction.md) |
+| 输入、路由、撤回、魔法词 | `modes/controllers/input-controller.ts`、`session/agent-session.ts`、`modes/rpc/rpc-mode.ts:dispatchOrderedUserInput` | **改**，对齐 masked 输入、来源、工具前缀、技能与富文本、附件位置、补全、预处理期间取消和未开始消息恢复。`emitInput` 的 source 区分 interactive 与 rpc，不能假定第三方钩子相同。**桌**负责 IME、编辑、图标与授权。详见[输入表](../../interaction.md) |
 | 压缩、交接、预走模型与自动规划 | **直**，`compact`、`handoff`、`session/prewalk.ts`、`main.ts` 的 prewalk 和 plan-yolo 选项可复用 | **改**，补齐交互预览、阻塞原因、取消与结果。自动 plan-yolo 不等于人工审批。验证预走触发前后模型、上下文来源、降级、无可用目标模型、手工切换、仅触发一次 |
 | 规则、记忆、技能和顾问 | `session` 的规则注入、`autolearn/controller.ts`、记忆后端、顾问事件与交互命令，具体受设置及能力约束 | **改**，补记忆检查与管理、顾问原生配置、复核投影和历史、终止与补审语义。**桌**标明额外调用、数据范围、取消与更新。验证禁用、临时层覆盖、工作区切换与主轮完成后还有补审 |
 | 旁问、分支话题、反馈成规则、清理任务 | **直**，`rpc-btw.ts` 一次一个旁问，按 recordId 追问，可请求 inject 建议，话题与 TUI 共用历史 | **改**，补图片、原话题分支、注入确认，复用 `BtwController`、`TanCommandController`、`OmfgController` 和 `CleanseCommandController` 的各自流程。**桌**保留焦点/便笺/历史筛选。取消某条不得停止主轮 |
