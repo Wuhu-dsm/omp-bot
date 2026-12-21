@@ -81,7 +81,8 @@ def check_rich_blocks(ui):
             math = fraction.crop((center - 42, 0, center + 6, fraction.height))
         bar = []
         for y in range(math.height):
-            line = (math.getpixel((x, y)) < 100 for x in range(math.width))
+            # Sub-pixel fraction rule coverage can sit around lum ~143 over light bg (~224) while glyphs stay < 100.
+            line = (math.getpixel((x, y)) < 160 for x in range(math.width))
             if any(ink and sum(1 for _ in run) >= 26 for ink, run in groupby(line)):
                 bar.append(y)
         if bar:
@@ -147,22 +148,25 @@ def preserved(before, after):
 
 
 def shortcuts(ui):
-    keys = ('thought-0', 'editor', 'status-close', 'settings-close', 'theme')
-    present = controls(ui, ['thought-0', 'editor'], missing=['status-close'])
+    initial = ui.wait(lambda s: s['thoughts'] and s['thoughtBodies'], timeout=12)
+    thought_key = initial['thoughts'][0]
+    body_key = initial['thoughtBodies'][0]
+    keys = (thought_key, body_key, 'editor', 'status-close', 'settings-close', 'theme')
+    present = controls(ui, [thought_key, 'editor'], missing=[body_key, 'status-close'])
     assert present['stop']
     before = shot(ui, 'thought-open', measure=keys)
     ui.action('key', key='t', ctrl=True)
-    hidden = shot(ui, 'thought-after-ctrl-t', measure=keys)
-    preserved(before, hidden)
-    assert hidden['focus'] == before['focus'] == 'editor'
+    shown = shot(ui, 'thought-after-ctrl-t', measure=keys)
+    preserved(before, shown)
+    assert shown['focus'] == before['focus'] == 'editor'
     ui.action('key', key='l', alt=True)
     redrawn = shot(ui, 'thought-after-alt-l', measure=keys)
-    preserved(hidden, redrawn)
+    preserved(shown, redrawn)
     assert redrawn['focus'] == 'editor' and redrawn['overview'] == before['overview']
     ui.action('key', key='t', ctrl=True)
-    reopened = shot(ui, 'thought-after-second-ctrl-t', measure=keys)
-    preserved(before, reopened)
-    assert reopened['focus'] == 'editor'
+    closed = shot(ui, 'thought-after-second-ctrl-t', measure=keys)
+    preserved(before, closed)
+    assert closed['focus'] == 'editor'
     # The isolated profile starts dark. Rune's offscreen system theme is light.
     def icon(name, state):
         x, y, width, height = state['geometry']['theme']
@@ -170,9 +174,9 @@ def shortcuts(ui):
         with Image.open(ui.folder / f'{name}.png') as image:
             return ImageStat.Stat(image.convert('L').crop(bounds)).mean[0]
 
-    assert icon('thought-after-alt-l', redrawn) > icon('thought-after-ctrl-t', hidden) + 30
-    return [(name, sorted(set(state['geometry']) - {'theme'})) for name, state in
-            [('open', before), ('Ctrl+T', hidden), ('Alt+L', redrawn), ('Ctrl+T', reopened)]]
+    assert icon('thought-after-alt-l', redrawn) > icon('thought-after-ctrl-t', shown) + 30
+    return thought_key, body_key, [(name, sorted(set(state['geometry']) - {'theme'})) for name, state in
+            [('collapsed', before), ('Ctrl+T', shown), ('Alt+L', redrawn), ('Ctrl+T', closed)]]
 
 
 def within_stream(layout, key):
@@ -287,7 +291,7 @@ def verify(package: Path, output: Path):
             ui.ask(QUESTION)
             ui.wait(lambda s: s['stop'] and not s['awaiting'])
             assert replace(ui, DRAFT)['draft'] == DRAFT
-            shortcut_controls = shortcuts(ui)
+            thought_key, body_key, shortcut_controls = shortcuts(ui)
             assert len(server.calls) == 1
             gates[0].set()
             ui.wait(lambda s: s['texts'] == [START], timeout=15)
@@ -368,8 +372,10 @@ def verify(package: Path, output: Path):
                 gate.set()
             ui.close()
 
+    collapsed_keys = sorted(['editor', thought_key])
+    expanded_keys = sorted(['editor', thought_key, body_key])
     shortcut_ok = [shown for _, shown in shortcut_controls] == [
-        ['editor', 'thought-0'], ['editor'], ['editor'], ['editor', 'thought-0']]
+        collapsed_keys, expanded_keys, expanded_keys, collapsed_keys]
     proof = dict(package=manifest['omp_fork'], window=manifest['files']['rune-bin/rune-window.exe'],
                  requests=len(server.calls), iframe_fetches=embedded_visits,
                  rebuild_frames=[[before['frame'], media_frame], [long['frame'], long_frame]],

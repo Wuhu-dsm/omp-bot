@@ -1262,6 +1262,31 @@ impl Timeline {
     }
 
     #[cfg(feature = "snapshot")]
+    pub(super) fn thought_keys(&self) -> Vec<String> {
+        self.rows
+            .borrow()
+            .iter()
+            .filter_map(|line| match line {
+                Line::Thinking(part) => Some(format!("thought-{}", part.id())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "snapshot")]
+    pub(super) fn thought_body_keys(&self) -> Vec<String> {
+        self.rows
+            .borrow()
+            .iter()
+            .filter_map(|line| match line {
+                Line::Thinking(part) => Some(part.segment_keys()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    #[cfg(feature = "snapshot")]
     pub(super) fn hotkeys_summary(&self) -> Option<Value> {
         self.panels.hotkeys_summary()
     }

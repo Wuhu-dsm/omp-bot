@@ -304,6 +304,8 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             },
             "hotkeysSheet":s.live.timeline.hotkeys_summary(),
             "historyPicker":s.live.timeline.history_summary(),
+            "thoughts":s.live.timeline.thought_keys(),
+            "thoughtBodies":s.live.timeline.thought_body_keys(),
         });
         result["geometry"] = Value::Object(geometry);
         if event["commandCopy"] == true {

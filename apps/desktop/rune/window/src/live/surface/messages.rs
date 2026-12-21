@@ -66,6 +66,19 @@ pub(super) struct Thinking {
 }
 
 impl Thinking {
+    #[cfg(feature = "snapshot")]
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    #[cfg(feature = "snapshot")]
+    pub(super) fn segment_keys(&self) -> Vec<String> {
+        self.segments
+            .iter()
+            .map(|seg| format!("thought-seg-{}", seg.id))
+            .collect()
+    }
+
     pub(super) fn into_segments(self) -> Vec<ThoughtSegment> {
         self.segments
     }
