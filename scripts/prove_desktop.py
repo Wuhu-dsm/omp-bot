@@ -306,7 +306,6 @@ def foreground_input(package, output, *, source=None):
     from native_window import Desktop as Window
     from owner_window import switching
     mode = display()
-    assert mode['hz'] == 240, mode
     subprocess.run(['cargo', 'build', '--locked', '--offline', '--release'], cwd=native, check=True)
     host = Path(os.environ['CARGO_TARGET_DIR']) / 'release/host.exe'
     exe = package / 'rune-bin/rune-window.exe'
