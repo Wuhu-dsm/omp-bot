@@ -416,32 +416,95 @@ fn permission_face(s: &State, base: El, width: f32, color: Color) -> El {
 }
 
 #[cfg(feature = "native")]
-pub(crate) fn side_status(s: &State, mut tools: El, width: f32, model: &str) -> El {
-    let color = palette(s.ui.dark).secondary;
-    // 只复用外观和会话数据，不给侧问挂上主线切模、审批或用量面板回调。
-    if !model.is_empty() {
-        let face = row()
+pub(crate) fn side_status(
+    s: &State,
+    mut tools: El,
+    width: f32,
+    model: &str,
+    follow_main: bool,
+    model_missing: bool,
+    permission_readonly: bool,
+    can_write: bool,
+    open_model: impl Fn(&mut State, &mut Tx) + 'static,
+    open_permission: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let p = palette(s.ui.dark);
+    let color = if model_missing {
+        Color::srgb(if s.ui.dark { 0xff7e85 } else { 0xac4338 })
+    } else {
+        p.secondary
+    };
+    let model_label = if !model.is_empty() {
+        model
+    } else {
+        "未选模型"
+    };
+    let model_help = if model_missing {
+        format!("侧问独立模型不可用 · {model_label}")
+    } else if follow_main {
+        format!("侧问跟随主会话模型 · {model_label}（点击切换）")
+    } else {
+        format!("侧问独立模型 · {model_label}（不影响主会话）")
+    };
+    let model_btn = crate::shell::action(
+        s,
+        row()
             .key("side-model")
             .h(28.)
             .center()
             .radius(14.)
-            .max_w(181.)
-            .label(format!("侧问模型：{model}"))
-            .help(format!("侧问跟随当前会话模型 · {model}"));
-        tools = tools.child(model_face(s, face, model, width, color));
-    }
+            .max_w(181.),
+        &model_help,
+    )
+    .on_press(open_model);
+    let model_btn = if can_write {
+        model_btn
+    } else {
+        model_btn.disabled(true).cursor(Cursor::Default)
+    };
+    tools = tools.child(model_face(s, model_btn, model_label, width, color));
     tools = tools
         .children(rate(s, width, "side-session-rate"))
         .child(el().grow(1.).min_w(4.));
-    if !s.ui.permission.is_empty() {
-        let policy = row()
+    let perm_text = if permission_readonly {
+        "只读工具"
+    } else {
+        "无工具"
+    };
+    let perm_icon = if permission_readonly {
+        "shield-check"
+    } else {
+        "lock-keyhole"
+    };
+    let perm_help = if permission_readonly {
+        "侧问权限：只读工具（read/grep/glob，与主线隔离）"
+    } else {
+        "侧问权限：纯问答（无工具，与主线隔离）"
+    };
+    let compact = width <= 390.;
+    let mut policy = crate::shell::action(
+        s,
+        row()
             .key("side-permission")
             .h(28.)
+            .px(if compact { 4. } else { 9. })
+            .gap(if compact { 4. } else { 6. })
+            .min_w(30.)
             .center()
-            .label(format!("当前会话：{}，侧问仅使用只读工具", s.ui.permission))
-            .help(format!("当前会话：{} · 侧问仅使用只读工具", s.ui.permission));
-        tools = tools.child(permission_face(s, policy, width, color));
+            .radius(14.),
+        perm_help,
+    )
+    .child(glyph(perm_icon, 15., p.secondary).group_color(p.ink))
+    .on_press(open_permission);
+    if width > 450. {
+        policy = policy.child(caption(perm_text, 13., 400., p.secondary).group_color(p.ink));
     }
+    let policy = if can_write {
+        policy
+    } else {
+        policy.disabled(true).cursor(Cursor::Default)
+    };
+    tools = tools.child(policy);
     let hint = format!("当前会话 · {}", s.ui.status.context_hint());
     tools.child(
         el().key("side-context")
@@ -663,7 +726,7 @@ pub(super) fn popup(s: &State, menu: Menu) -> El {
         Menu::Model => 328.,
         Menu::ModelList => models::width(s),
         Menu::Permission => 306.,
-        Menu::Attach => 188.,
+        Menu::Attach => 244.,
         Menu::Files => 328.,
         Menu::Context => unreachable!("上下文面板由 shell 打开"),
     };
