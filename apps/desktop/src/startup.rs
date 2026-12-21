@@ -3,9 +3,9 @@ use crate::{
     Event,
     bridge::Connection,
     connect, deliver, host,
-    surface::malformed,
     wire::{Wire, bound_header, packet},
 };
+use omp_protocol::{ipc::HostToUi, surface::malformed};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -42,10 +42,9 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn create() -> io::Result<Self> {
-        let mut parent = env::temp_dir();
-        if !parent.starts_with(r"D:\") {
-            parent = PathBuf::from(r"D:\Codex\tmp");
-        }
+        let parent = env::var_os("OMP_BOT_TMP")
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir);
         fs::create_dir_all(&parent)?;
         let path = parent.join(format!("omp-setup-{}", nonce()?));
         fs::create_dir(&path)?;
@@ -197,17 +196,15 @@ impl Page {
 
     fn show(&self, ui: &mut impl Write, rev: &mut u64) -> io::Result<()> {
         *rev += 1;
-        let mut message = json!({"op":"setup","page":self.name,"rev":*rev,"names":self.names});
-        if self.name == "ready" {
-            message["canLogin"] = (!self.node.is_empty()).into();
-        }
-        if let Some(selected) = &self.selected {
-            message["selected"] = selected.clone().into();
-        }
-        if let Some((step, steps)) = self.progress {
-            message["step"] = step.into();
-            message["steps"] = steps.into();
-        }
+        let message = HostToUi::Setup {
+            page: self.name.into(),
+            rev: *rev,
+            names: self.names.clone(),
+            can_login: (self.name == "ready").then(|| !self.node.is_empty()),
+            selected: self.selected.clone(),
+            step: self.progress.map(|(step, _)| step),
+            steps: self.progress.map(|(_, steps)| steps),
+        };
         deliver(ui, &message)
     }
 }
@@ -358,8 +355,15 @@ pub(crate) fn configure(
 ) -> io::Result<Option<String>> {
     deliver(
         ui,
-        &json!({"op":"notice","setup":true,"readonly":true,"rev":0,"port":port,"model":model,
-        "text":"请输入本机模型密钥，或设置 OMP_BOT_API_KEY 后重新打开。"}),
+        &HostToUi::Notice {
+            text: "请输入本机模型密钥，或设置 OMP_BOT_API_KEY 后重新打开。".into(),
+            readonly: true,
+            setup: Some(true),
+            rev: Some(0),
+            port: Some(port),
+            model: Some(model.into()),
+            recover: None,
+        },
     )?;
     let mut rev = 0;
     let mut page = Page::new("notice");

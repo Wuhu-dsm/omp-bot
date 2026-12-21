@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "protocol"]
+exclude = ["rune", "rune/window"]
+
 [package]
 name = "omp-bot"
 version = "0.1.0"
@@ -7,6 +11,7 @@ publish = false
 [dependencies]
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+omp-protocol = { path = "protocol", features = ["windows-policy"] }
 serde_json = "1"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

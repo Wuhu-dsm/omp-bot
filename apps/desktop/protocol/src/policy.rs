@@ -1,9 +1,8 @@
-use std::path::Path;
-
+//! 附件类型允许清单、敏感文件名策略与 Windows 句柄核验。
 pub const IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
-const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
+pub const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Text,
     Png,
@@ -25,6 +24,71 @@ impl Kind {
     }
 }
 
+fn is_sensitive(lower: &str, stem: &str, ext: &str) -> bool {
+    if lower.contains("密钥") || lower.contains("密码") {
+        return true;
+    }
+    if matches!(ext, "env" | "pem" | "key" | "p12" | "pfx") {
+        return true;
+    }
+    if matches!(
+        lower,
+        "config.toml"
+            | "config.yml"
+            | "config.yaml"
+            | "config.json"
+            | "config.ini"
+            | "config.cfg"
+            | "token.json"
+            | "auth.json"
+            | "tokens.txt"
+            | "private.key"
+            | "private.pem"
+            | "private.txt"
+    ) {
+        return true;
+    }
+    if [
+        "private_key",
+        "private-key",
+        "private.key",
+        "private.pem",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "api_key",
+        "api-key",
+        "apikey",
+        "_token",
+        "token_",
+        "-token",
+        "token-",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern))
+    {
+        return true;
+    }
+    stem.split(|c: char| matches!(c, '.' | '_' | '-' | ' '))
+        .filter(|segment| !segment.is_empty())
+        .any(|segment| {
+            matches!(
+                segment,
+                "env"
+                    | "config"
+                    | "secret"
+                    | "secrets"
+                    | "passwd"
+                    | "password"
+                    | "passwords"
+                    | "credential"
+                    | "credentials"
+                    | "token"
+                    | "tokens"
+            ) || (segment.starts_with("secret") && segment != "secretary")
+        })
+}
+
 pub fn kind(name: &str) -> Option<Kind> {
     if name.starts_with(['.', ' '])
         || !name
@@ -34,26 +98,11 @@ pub fn kind(name: &str) -> Option<Kind> {
         return None;
     }
     let lower = name.to_lowercase();
-    if [
-        "config",
-        "secret",
-        "passwd",
-        "password",
-        "token",
-        "credential",
-        "private",
-        "id_rsa",
-        "api_key",
-        "apikey",
-        "密钥",
-        "密码",
-    ]
-    .iter()
-    .any(|s| lower.contains(s))
-    {
+    let (stem, ext) = lower.rsplit_once('.')?;
+    if is_sensitive(&lower, stem, ext) {
         return None;
     }
-    Some(match lower.rsplit_once('.')?.1 {
+    Some(match ext {
         "txt" | "md" | "markdown" | "rst" | "csv" | "tsv" | "js" | "ts" | "tsx" | "css"
         | "html" | "py" | "rs" | "cpp" | "c" | "java" => Kind::Text,
         "png" => Kind::Png,
@@ -64,18 +113,17 @@ pub fn kind(name: &str) -> Option<Kind> {
     })
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-policy"))]
 mod native {
-    use super::*;
     use std::{
         fs::{File, OpenOptions},
         io,
         os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-        path::{Component, PathBuf, Prefix},
+        path::{Component, Path, PathBuf, Prefix},
     };
     use windows_sys::Win32::Storage::FileSystem::*;
 
-    #[derive(Clone, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Stamp {
         volume: u32,
         index: u64,
@@ -85,7 +133,6 @@ mod native {
     }
 
     impl Stamp {
-        #[allow(dead_code)] // The Rune picker shares the read policy but never creates copies.
         pub fn same_file(&self, other: &Self) -> bool {
             self.volume == other.volume && self.index == other.index
         }
@@ -147,15 +194,24 @@ mod native {
             IO::DeviceIoControl,
             Ioctl::{FSCTL_READ_FILE_USN_DATA, READ_FILE_USN_DATA, USN_RECORD_V2},
         };
-        let request = READ_FILE_USN_DATA { MinMajorVersion: 2, MaxMajorVersion: 2 };
+        let request = READ_FILE_USN_DATA {
+            MinMajorVersion: 2,
+            MaxMajorVersion: 2,
+        };
         let mut record = USN_RECORD_V2::default();
         let mut bytes = 0;
-        let ok = unsafe { DeviceIoControl(
-            file.as_raw_handle(), FSCTL_READ_FILE_USN_DATA,
-            (&request as *const READ_FILE_USN_DATA).cast(), size_of_val(&request) as u32,
-            (&mut record as *mut USN_RECORD_V2).cast(), size_of_val(&record) as u32,
-            &mut bytes, std::ptr::null_mut(),
-        ) };
+        let ok = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                FSCTL_READ_FILE_USN_DATA,
+                (&request as *const READ_FILE_USN_DATA).cast(),
+                size_of_val(&request) as u32,
+                (&mut record as *mut USN_RECORD_V2).cast(),
+                size_of_val(&record) as u32,
+                &mut bytes,
+                std::ptr::null_mut(),
+            )
+        };
         (ok != 0 && record.MajorVersion == 2 && record.Usn != 0).then_some(record.Usn)
     }
 
@@ -193,6 +249,77 @@ mod native {
     }
 }
 
-#[cfg(windows)]
-#[allow(unused_imports)]
+#[cfg(all(windows, feature = "windows-policy"))]
 pub use native::{Stamp, directories, regular, stamp};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_benign_filenames_that_contain_sensitive_substrings() {
+        for name in [
+            "configure.md",
+            "tokenizer.py",
+            "reconfigure.ts",
+            "reconfigured.rs",
+            "monkey_patch.py",
+            "secretary.md",
+            "ok 文本.md",
+            "a.png",
+            "changed.txt",
+        ] {
+            assert!(kind(name).is_some(), "expected allow for {name}");
+        }
+    }
+
+    #[test]
+    fn blocks_sensitive_filenames_and_extensions() {
+        for name in [
+            ".env",
+            ".env.local",
+            "app.env",
+            "prod.env.txt",
+            "secret.txt",
+            "secret1.txt",
+            "my_secret.md",
+            "client-secret.txt",
+            "secrets.txt",
+            "config.toml",
+            "config.yml",
+            "config.yaml",
+            "config.json",
+            "config.ini",
+            "config.cfg",
+            "config_notes.md",
+            "passwd.txt",
+            "password.md",
+            "db_passwords.txt",
+            "credential.txt",
+            "aws_credentials.md",
+            "private_key.txt",
+            "private.key",
+            "private.pem",
+            "private.txt",
+            "id_rsa.txt",
+            "id_ed25519.txt",
+            "id_ecdsa.txt",
+            "api_key.txt",
+            "apikey.md",
+            "token.json",
+            "auth.json",
+            "tokens.txt",
+            "auth_token.txt",
+            "token_prod.txt",
+            "access-token.md",
+            "cert.pem",
+            "server.key",
+            "bundle.p12",
+            "cert.pfx",
+            "导出密钥.txt",
+            "账号密码.md",
+        ] {
+            assert!(kind(name).is_none(), "expected block for {name}");
+        }
+    }
+}

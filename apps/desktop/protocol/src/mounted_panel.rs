@@ -1,9 +1,9 @@
 //! Rune 和管道共用当前 TSP 节点的操作。只接锁定版组件的回调，不根据可见文案猜动作。
-use super::{Node, Surface};
+use crate::surface::{Node, Surface, path_allows};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum PanelControl {
+pub enum PanelControl {
     Toggle { collapsed: bool },
     Details { expanded: bool },
     Dismiss,
@@ -12,13 +12,13 @@ pub(crate) enum PanelControl {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PanelAction {
-    pub(crate) id: String,
-    pub(crate) control: PanelControl,
+pub struct PanelAction {
+    pub id: String,
+    pub control: PanelControl,
 }
 
 impl PanelAction {
-    pub(crate) fn event(&self, sf: &str) -> Value {
+    pub fn event(&self, sf: &str) -> Value {
         use PanelControl::*;
         let act = match self.control {
             Toggle { collapsed } => {
@@ -34,13 +34,13 @@ impl PanelAction {
 }
 
 impl Surface {
-    pub(crate) fn panel_parent(&self, node: &Node) -> Option<&Node> {
+    pub fn panel_parent(&self, node: &Node) -> Option<&Node> {
         self.nodes.get(node.data["parent"].as_str()?)
     }
 
     // 忙碌、只读或禁用的遮罩仍然可见，不能让底下的控件接收输入。
-    pub(crate) fn visible(&self, node: &Node) -> bool {
-        super::path_allows(
+    pub fn visible(&self, node: &Node) -> bool {
+        path_allows(
             &node.data,
             |id| Some(&self.nodes.get(id)?.data),
             |p| p["hidden"] != true,
@@ -48,7 +48,7 @@ impl Surface {
     }
 
     /// 命令等待及全局暂停只接受各自的退出操作。其余会话输入须等 OMP 撤下遮罩。
-    pub(crate) fn blocking_panel(&self) -> bool {
+    pub fn blocking_panel(&self) -> bool {
         self.nodes.values().any(|node| {
             matches!(
                 node.data["p"]["role"].as_str(),
@@ -57,7 +57,7 @@ impl Surface {
         })
     }
 
-    pub(crate) fn panel_action(&self, id: &str) -> Option<PanelAction> {
+    pub fn panel_action(&self, id: &str) -> Option<PanelAction> {
         use PanelControl::*;
         let node = self.nodes.get(id)?;
         if self.suspended || !self.interactive(node) {

@@ -1,4 +1,5 @@
-use super::{Wire, model_picker};
+use super::{SurfaceExt, Wire, model_picker};
+use omp_protocol::ipc::valid_window_id;
 use serde_json::Value;
 
 const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
@@ -51,7 +52,7 @@ impl Wire {
             return false;
         };
         if binding["approval"] != ""
-            || binding["window"] != "main"
+            || !binding["window"].as_str().is_some_and(valid_window_id)
             || surface_id.as_str() != Some(surface.id.as_str())
             || surface.suspended
             || !surface.interactive(editor)

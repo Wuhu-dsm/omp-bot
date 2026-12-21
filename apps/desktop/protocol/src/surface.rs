@@ -1,44 +1,42 @@
 //! 同时供 OMP 入口和 Rune 窗口使用的 TSP 挂载树。初次绑定后只传变动操作。
+pub use crate::mounted_panel;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io;
 
-#[path = "mounted_panel.rs"]
-pub(crate) mod mounted_panel;
-
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Surface {
-    pub(crate) id: String,
-    pub(crate) last: Option<u64>,
-    pub(crate) nodes: HashMap<String, Node>,
-    pub(crate) suspended: bool,
+pub struct Surface {
+    pub id: String,
+    pub last: Option<u64>,
+    pub nodes: HashMap<String, Node>,
+    pub suspended: bool,
     /// 当前批的原始 TSP 操作。只投递一次，不作为下次重绑的状态。
-    pub(crate) effects: Vec<Value>,
+    pub effects: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Node {
-    pub(crate) data: Value,
+pub struct Node {
+    pub data: Value,
     children: Vec<String>,
 }
 
-pub(crate) fn malformed() -> io::Error {
+pub fn malformed() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "OMP 表面数据无效")
 }
 
-pub(crate) fn string(v: &Value) -> io::Result<&str> {
+pub fn string(v: &Value) -> io::Result<&str> {
     v.as_str().ok_or_else(malformed)
 }
 
 /// disabled 也可携带文字原因。只有未设置或显式 false 才表示解除限制。
-pub(crate) fn accepts_input(props: &Value) -> bool {
+pub fn accepts_input(props: &Value) -> bool {
     ["hidden", "readonly", "busy", "disabled"]
         .into_iter()
         .all(|key| props[key].is_null() || props[key] == false)
 }
 
 /// 窗口按投影行查找祖先，写入端按原始挂载树查找。两端共用判定。
-pub(crate) fn path_allows<'a>(
+pub fn path_allows<'a>(
     node: &'a Value,
     lookup: impl Fn(&str) -> Option<&'a Value>,
     allows: fn(&Value) -> bool,
@@ -54,7 +52,7 @@ pub(crate) fn path_allows<'a>(
 }
 
 impl Surface {
-    pub(crate) fn interactive(&self, node: &Node) -> bool {
+    pub fn interactive(&self, node: &Node) -> bool {
         path_allows(
             &node.data,
             |id| Some(&self.nodes.get(id)?.data),
@@ -62,7 +60,7 @@ impl Surface {
         )
     }
 
-    pub(crate) fn new(id: &str) -> Self {
+    pub fn new(id: &str) -> Self {
         Self {
             id: id.into(),
             last: None,
@@ -72,8 +70,7 @@ impl Surface {
     }
 
     /// 旧回放的快照没有序号，不会接收增量。产品管道只接受有序、同一表面的更新。
-    #[allow(dead_code)] // 由窗口和跨端单测调用
-    pub(crate) fn update<'a>(&'a mut self, msg: &'a Value) -> io::Result<Vec<&'a Value>> {
+    pub fn update<'a>(&'a mut self, msg: &'a Value) -> io::Result<Vec<&'a Value>> {
         match self.apply_packet(msg)? {
             Some(rows) => Ok(rows.iter().collect()),
             None => Ok(self.rows()),
@@ -129,15 +126,14 @@ impl Surface {
         Ok(None)
     }
 
-    #[allow(dead_code)] // Used by the Rune client, not the bridge.
-    pub(crate) fn apply_patch(&mut self, msg: &Value) -> io::Result<()> {
+    pub fn apply_patch(&mut self, msg: &Value) -> io::Result<()> {
         if msg["op"] != "patch" {
             return Err(malformed());
         }
         self.apply_packet(msg).map(drop)
     }
 
-    pub(crate) fn rows(&self) -> Vec<&Value> {
+    pub fn rows(&self) -> Vec<&Value> {
         if self.nodes.is_empty() {
             return Vec::new();
         }
@@ -237,7 +233,7 @@ impl Surface {
         Ok(())
     }
 
-    pub(crate) fn apply(&mut self, op: &Value) -> io::Result<()> {
+    pub fn apply(&mut self, op: &Value) -> io::Result<()> {
         let kind = string(&op[0])?;
         let len = op.as_array().ok_or_else(malformed)?.len();
         match (kind, len) {
