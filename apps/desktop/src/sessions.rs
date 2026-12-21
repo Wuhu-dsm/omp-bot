@@ -39,14 +39,28 @@ fn first_user(row: &Value) -> Option<String> {
     )
 }
 
-/// 把 OMP 的 UTC ISO 时间转成毫秒。无法识别时返回空，交给调用方回退。
+fn leap_year(year: i32) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// 无法识别的 UTC 时间戳返回空，由调用方回退。
 fn iso_ms(text: &str) -> Option<u64> {
     let (date, rest) = text.split_once('T')?;
     let mut ymd = date.split('-');
     let year = ymd.next()?.parse::<i32>().ok()?;
     let month = ymd.next()?.parse::<u32>().ok()?;
     let day = ymd.next()?.parse::<u32>().ok()?;
-    if ymd.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if ymd.next().is_some() || day == 0 || day > days_in_month(year, month) {
         return None;
     }
     let time = rest.strip_suffix('Z')?;
@@ -55,11 +69,10 @@ fn iso_ms(text: &str) -> Option<u64> {
     let hour = parts.next()?.parse::<u64>().ok()?;
     let minute = parts.next()?.parse::<u64>().ok()?;
     let second = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+    if parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     let millis = format!("{frac:0<3}").get(..3)?.parse::<u64>().ok()?;
-    // 按公历把 UTC 日期换成 Unix 日序，避免为列表排序再引入时间库。
     let year = year - i32::from(month <= 2);
     let era = year.div_euclid(400);
     let yoe = (year - era * 400) as u32;
