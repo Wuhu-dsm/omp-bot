@@ -161,7 +161,7 @@ pub(crate) fn prompts(surface: &Surface) -> usize {
 pub(crate) fn format_rejection_notice(panel_timeout: bool, explicit_reason: Option<&str>) -> &'static str {
     if panel_timeout {
         "未收到面板更新，请核对当前状态。未重新发送。"
-    } else if matches!(explicit_reason, Some("stale" | "expired" | "ownership")) {
+    } else if matches!(explicit_reason, Some("stale_binding" | "wizard_expired")) {
         "原输入授权已失效，未重新发送。"
     } else if explicit_reason.is_some() {
         "请求已被宿主拒绝，未重新发送。"

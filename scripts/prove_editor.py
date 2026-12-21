@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from typing import NamedTuple
 
-from build_desktop import ROOT, RUNE, configure, digest, inventory, revision
+from build_desktop import ROOT, configure, digest, inventory, revision
+from desktop.native_package import M0, NATIVE, RUNE
 from prove_desktop import Desktop, journal, read
 
 
@@ -165,6 +167,9 @@ def desktop(package, output, lab, steps=STEPS, final=FINAL, shots=('select-two',
 
 
 def native(exe, output, lab, steps=STEPS, final=FINAL):
+    for folder in (M0, NATIVE):
+        if str(folder) not in sys.path:
+            sys.path.insert(0, str(folder))
     from ownership_test import captured
     from workflow_live import session
 
@@ -210,6 +215,9 @@ def verify(package, output, extended=False, conflicts=False):
     if files != manifest['files']:
         raise ValueError('离屏包文件与清单不符')
     os.environ['M0_ROOT'] = str(package / 'omp')
+    for folder in (M0, NATIVE):
+        if str(folder) not in sys.path:
+            sys.path.insert(0, str(folder))
     from harness import Lab
     from workflow_live import save
 

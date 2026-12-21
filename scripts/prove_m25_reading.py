@@ -40,12 +40,27 @@ POPUP = 'm25-link-popup'
 EXTERNAL = 'm25-link-external'
 DENY = 'm25-link-deny'
 CONFIRM = 'm25-link-confirm'
+CONFIRM_WEBVIEW = 'm25-link-confirm-webview'
 CANCEL = 'm25-link-cancel-external'
-CONFIRM_CONTROLS = (POPUP, DENY, CONFIRM, CANCEL)
+CONFIRM_CONTROLS = (POPUP, DENY, CONFIRM, CONFIRM_WEBVIEW, CANCEL)
 
 
 def inside(rect, viewport):
     return viewport[1] <= rect[1] + rect[3] / 2 < viewport[1] + viewport[3]
+
+
+def contains(outer, inner):
+    ox, oy, ow, oh = outer
+    ix, iy, iw, ih = inner
+    return (iw > 0 and ih > 0 and ix >= ox - 1e-3 and iy >= oy - 1e-3
+            and ix + iw <= ox + ow + 1e-3 and iy + ih <= oy + oh + 1e-3)
+
+
+def overlaps(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return (ax < bx + bw - 1e-3 and bx < ax + aw - 1e-3
+            and ay < by + bh - 1e-3 and by < ay + ah - 1e-3)
 
 
 def query(ui, value, *, select=False):
@@ -173,9 +188,17 @@ def search(ui, origin):
 def confirmation(ui, name):
     controls(ui, CONFIRM_CONTROLS)
     state = ui.action('shot', name=name, measure=CONFIRM_CONTROLS)
-    assert set(state['geometry']) == set(CONFIRM_CONTROLS) and state['focus'] == CANCEL, state
+    geometry = state['geometry']
+    assert set(geometry) == set(CONFIRM_CONTROLS) and state['focus'] == CANCEL, state
+    popup = geometry[POPUP]
+    buttons = (DENY, CONFIRM, CONFIRM_WEBVIEW)
+    for key in buttons:
+        assert contains(popup, geometry[key]), (name, key, popup, geometry[key])
+    for index, left in enumerate(buttons):
+        for right in buttons[index + 1:]:
+            assert not overlaps(geometry[left], geometry[right]), (name, left, right, geometry)
     ui.tree.sample()
-    return state['geometry']
+    return geometry
 
 
 def confirmation_content(ui, name, geometry):
@@ -228,13 +251,13 @@ def links(ui, origin):
     controls(ui, [DRAWER, DOCUMENT])
     keyboard = confirmation(ui, 'external-confirm')
     ui.action('click', key=DENY)
-    cancelled = controls(ui, [DRAWER, DOCUMENT, EXTERNAL], missing=[POPUP, DENY, CONFIRM])
+    cancelled = controls(ui, [DRAWER, DOCUMENT, EXTERNAL], missing=[POPUP, DENY, CONFIRM, CONFIRM_WEBVIEW])
     assert cancelled['focus'] == EXTERNAL and cancelled['draft'] == DRAFT
     ui.tree.sample()
     ui.action('click', key=EXTERNAL)
-    controls(ui, [POPUP, DENY, CONFIRM])
+    controls(ui, [POPUP, DENY, CONFIRM, CONFIRM_WEBVIEW])
     ui.action('escape')
-    controls(ui, [DRAWER, DOCUMENT, EXTERNAL], missing=[POPUP, DENY, CONFIRM])
+    controls(ui, [DRAWER, DOCUMENT, EXTERNAL], missing=[POPUP, DENY, CONFIRM, CONFIRM_WEBVIEW])
     ui.tree.sample()
     ui.action('escape')
     after = controls(ui, [*BASE, *buttons], missing=[DRAWER, DOCUMENT, 'bottom'])
@@ -250,7 +273,7 @@ def links(ui, origin):
     content = confirmation_content(ui, 'external-confirm', keyboard)
     assert content == confirmation_content(ui, 'pointer-link-confirm', mouse), '键鼠确认框内容不同'
     ui.action('click', key=DENY)
-    controls(ui, [DOCUMENT], missing=[POPUP, CONFIRM])
+    controls(ui, [DOCUMENT], missing=[POPUP, CONFIRM, CONFIRM_WEBVIEW])
     # The adjacent tab has the other URL. Its dialog must not compare equal.
     ui.action('click', key='m25-link-prev')
     ui.action('click', key=EXTERNAL)
@@ -258,7 +281,7 @@ def links(ui, origin):
     assert other == keyboard, other
     assert content != confirmation_content(ui, 'second-link-confirm', other), '不同链接显示了相同确认框内容'
     ui.action('escape')
-    controls(ui, [DOCUMENT], missing=[POPUP, CONFIRM])
+    controls(ui, [DOCUMENT], missing=[POPUP, CONFIRM, CONFIRM_WEBVIEW])
     ui.action('click', key='m25-link-close')
     final = controls(ui, [*BASE, *buttons], missing=[DRAWER, 'bottom'])
     assert final['geometry'] == tail['geometry'] and final['draft'] == DRAFT
@@ -288,7 +311,7 @@ def search_link(ui):
     ui.action('click', key=EXTERNAL)
     confirmation(ui, 'search-link-confirm')
     ui.action('click', key=DENY)
-    controls(ui, [DOCUMENT, *blocks], missing=[POPUP, CONFIRM])
+    controls(ui, [DOCUMENT, *blocks], missing=[POPUP, CONFIRM, CONFIRM_WEBVIEW])
     ui.action('click', key='m25-link-close')
     restored = controls(ui, BASE, missing=[DRAWER, DOCUMENT])
     assert restored['focus'] == origin['focus'] == 'editor', restored
@@ -300,7 +323,7 @@ def history_tools(ui):
     ui.action('click', key='editor-viewport')
     ui.action('key', key='End')
     ui.action('key', key='ArrowLeft', shift=True)
-    origin = controls(ui, BASE)
+    origin = controls(ui, BASE, missing=['bottom'])
     assert origin['range'][0] != origin['range'][1]
     ui.action('key', key='o', alt=True)
     bar = ('reading-top', 'reading-search-trigger', 'm25-links-toggle')
@@ -322,7 +345,7 @@ def history_tools(ui):
         same = controls(ui, list(anchor['geometry']), missing=[DOCUMENT, FIELD])
         assert same['geometry'] == anchor['geometry']
     ui.action('click', key='reading-restore')
-    restored = controls(ui, BASE, missing=[HINTS, TRAIL, FIELD])
+    restored = controls(ui, BASE, missing=[HINTS, TRAIL, FIELD, 'bottom'])
     assert restored['geometry'] == origin['geometry'] and restored['focus'] == 'editor'
     assert restored['draft'] == DRAFT and restored['range'] == origin['range']
 
@@ -335,7 +358,7 @@ def history_tools(ui):
         ui.action('enter')
         controls(ui, [target], missing=[FIELD, EXTERNAL if target == HINTS else HINTS, POPUP])
         ui.action('escape')
-        restored = controls(ui, BASE, missing=[DRAWER, HINTS, FIELD])
+        restored = controls(ui, BASE, missing=[DRAWER, HINTS, FIELD, 'bottom'])
         assert restored['focus'] == 'editor' and restored['geometry'] == origin['geometry']
         assert restored['range'] == origin['range'] and restored['draft'] == DRAFT
 

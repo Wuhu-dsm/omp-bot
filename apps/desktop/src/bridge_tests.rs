@@ -1,4 +1,5 @@
 use super::*;
+use crate::bridge::receipts::format_rejection_notice;
 use omp_protocol::surface::Surface;
 use std::sync::mpsc;
 
@@ -744,8 +745,8 @@ fn explicit_receipts_settle_only_matching_req_id() -> io::Result<()> {
             "binding": g1,
             "rejected": 0,
             "receipts": [
-                {"req": "r-999", "status": "rejected", "reason": "stale"},
-                {"req": "r-1", "status": "rejected", "reason": "ownership"}
+                {"req": "r-999", "status": "rejected", "reason": "stale_binding"},
+                {"req": "r-1", "status": "rejected", "reason": "stale_binding"}
             ]
         }))
     }).0);
@@ -769,7 +770,38 @@ fn explicit_receipts_settle_only_matching_req_id() -> io::Result<()> {
     assert_eq!(updates[0]["op"], "ack");
     assert_eq!(updates[0]["accepted"], false);
     assert_eq!(updates[1]["op"], "notice");
+    assert_eq!(updates[1]["text"], "原输入授权已失效，未重新发送。");
     Ok(())
+}
+
+#[test]
+fn format_rejection_notice_maps_host_receipt_reasons() {
+    assert_eq!(
+        format_rejection_notice(false, Some("stale_binding")),
+        "原输入授权已失效，未重新发送。"
+    );
+    assert_eq!(
+        format_rejection_notice(false, Some("wizard_expired")),
+        "原输入授权已失效，未重新发送。"
+    );
+    assert_eq!(
+        format_rejection_notice(false, Some("bad_frame")),
+        "请求已被宿主拒绝，未重新发送。"
+    );
+    assert_eq!(
+        format_rejection_notice(false, Some("unsupported_input")),
+        "请求已被宿主拒绝，未重新发送。"
+    );
+    assert_eq!(
+        format_rejection_notice(false, None),
+        "原输入授权已失效，未重新发送。"
+    );
+    for reason in [None, Some("stale_binding"), Some("bad_frame")] {
+        assert_eq!(
+            format_rejection_notice(true, reason),
+            "未收到面板更新，请核对当前状态。未重新发送。"
+        );
+    }
 }
 
 #[test]
@@ -790,7 +822,7 @@ fn unrelated_req_rejection_does_not_reject_current_receipt() {
         composer: None,
         explicit: None,
     });
-    tracker.apply_snapshot(&json!({"receipts":[{"req":"r-999","status":"rejected","reason":"stale"}]}));
+    tracker.apply_snapshot(&json!({"receipts":[{"req":"r-999","status":"rejected","reason":"stale_binding"}]}));
     assert_eq!(tracker.current().unwrap().explicit, None);
     tracker.apply_snapshot(&json!({"receipts":[{"req":"r-1","status":"accepted"}]}));
     assert_eq!(tracker.current().unwrap().explicit, Some(ExplicitReceipt::Accepted));
