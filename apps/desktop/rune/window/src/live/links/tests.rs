@@ -328,4 +328,48 @@ mod tests {
         crate::click(&mut rt, "m25-link-close");
         assert_eq!(rt.presented_focus_key(), Some("editor"));
     }
+
+    #[cfg(all(windows, feature = "snapshot"))]
+    #[test]
+    fn external_popup_buttons_fit_inside_min_drawer_without_overlap() {
+        let mut rt = mounted();
+        rt.update(|s, tx| {
+            open(s, tx, "https://example.org/docs", "Manual");
+            let r = reader(s).unwrap();
+            r.width = Some(MIN_DRAWER);
+            r.popup = Some(Popup::External);
+        });
+        rt.frame(0.);
+        let popup = rt.presented("m25-link-popup").expect("popup rect").0;
+        assert!((popup[2] - (MIN_DRAWER - 16.)).abs() < 0.5, "popup={popup:?}");
+        let keys = [
+            "m25-link-deny",
+            "m25-link-confirm",
+            "m25-link-confirm-webview",
+        ];
+        let rects = keys.map(|k| rt.presented(k).unwrap_or_else(|| panic!("missing {k}")).0);
+        for (key, r) in keys.iter().zip(rects.iter()) {
+            assert!(r[2] > 0. && r[3] > 0., "{key} empty: {r:?}");
+            assert!(
+                r[0] >= popup[0] - 0.5
+                    && r[1] >= popup[1] - 0.5
+                    && r[0] + r[2] <= popup[0] + popup[2] + 0.5
+                    && r[1] + r[3] <= popup[1] + popup[3] + 0.5,
+                "{key} {r:?} overflows popup {popup:?}"
+            );
+        }
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let (a, b) = (rects[i], rects[j]);
+                let overlap_x = a[0] < b[0] + b[2] - 0.5 && b[0] < a[0] + a[2] - 0.5;
+                let overlap_y = a[1] < b[1] + b[3] - 0.5 && b[1] < a[1] + a[3] - 0.5;
+                assert!(
+                    !(overlap_x && overlap_y),
+                    "{} {a:?} overlaps {} {b:?}",
+                    keys[i],
+                    keys[j]
+                );
+            }
+        }
+    }
 }
