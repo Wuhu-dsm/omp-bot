@@ -1,13 +1,13 @@
 # M2.2 至 M2.7 界面与交互拍板汇总
 
-本记录整理自 2026-12-20 的分叉规划会话，基于锁定版 `vendor/oh-my-pi` 提交 `2447d2b` 与 `dev` 视觉基准 `10ffa85`。对应 1:1 交互设计稿快照见 [out/prototypes/m2/index.html](../../out/prototypes/m2/index.html)（含 `m2-2` 至 `m2-7`；`A`/`B`/`C` 视图变体仍待用户在浏览器最终签收，签收后再写入 [acceptance.md](native-selection/acceptance.md) 并开始 Rune 实现）。
+本记录整理自 2026-12-20 的分叉规划会话，基于锁定版 `vendor/oh-my-pi` 提交 `2447d2b` 与 `dev` 视觉基准 `10ffa85`。对应 1:1 交互设计稿只留在已忽略的本地目录 `out/prototypes/<slice>/index.html`（含 `m2` 与 `m2-2` 至 `m2-7`；`A`/`B`/`C` 视图变体仍待用户在浏览器最终签收，签收后再写入 [acceptance.md](native-selection/acceptance.md) 并开始 Rune 实现）。选定方案、状态矩阵和交互约束以本文为准。
 
 > [!NOTE]
-> 按用户明确要求，本次将 `out/prototypes/` 快照一并纳入当前提交保存；桌面端代码 `apps/desktop/` 禁止引用 `out/prototypes/`，后续仍按 Rust + Rune 与原生契约落地。
+> `out/prototypes/` 是一次性工作区，不进入版本库。桌面端代码 `apps/desktop/` 禁止引用该目录，后续仍按 Rust + Rune 与原生契约落地。
 
 ## M2.2 输入补全、引用与预测
 
-设计稿快照：[out/prototypes/m2-2/index.html](../../out/prototypes/m2-2/index.html)
+设计稿：本地已忽略路径 `out/prototypes/m2-2/index.html`
 
 1. **`@` 补全弹窗**：在弹窗顶部加 7 分类范围条（文件、模型 `@m:`、会话或代理 `@chat:`、Git `@git:`、集成 `@int:`、SSH `@ssh:`、密钥 `@s:`），支持 `Tab` 正向切换、`Shift+Tab` 反向切换。每行展示图标、高亮匹配前缀、灰字说明和可选右侧状态，`^模型` 候选支持 `Shift+←/→` 调节思考等级。
 2. **鼠标点击语义**：单击候选等同 `Tab`（仅插入输入框），双击命令候选等同 `Enter`（直接执行），防止误发。
@@ -17,7 +17,7 @@
 
 ## M2.3 粘贴、拖放、附件与预览
 
-设计稿快照：[out/prototypes/m2-3/index.html](../../out/prototypes/m2-3/index.html)
+设计稿：本地已忽略路径 `out/prototypes/m2-3/index.html`
 
 1. **超长粘贴菜单**：达到 100 行弹 4 项菜单（包裹为 `<attachment>` 胶囊、保存为 `local://` 文件、折为行内胶囊、展开为可编辑原文），按 `Esc` 回退为行内胶囊且不丢字。超过 2,000 行跳过菜单直接存为 `local://` 文件。`Ctrl+Shift+V` 原样粘贴不折叠。
 2. **敏感密钥粘贴弹窗（`secret-paste-prompt.tsx`）**：检测到 API Key 或密码时弹出打码确认卡（首尾留字、中间打码）。空名回车为本会话临时保护，填名存为 `@s:名字`，可选「不是密钥，直接贴原文」。按 `Esc` 按普通文本贴入，不中止会话也不丢字。
@@ -27,7 +27,7 @@
 
 ## M2.4 富内容、状态栏与连接提示
 
-设计稿快照：[out/prototypes/m2-4/index.html](../../out/prototypes/m2-4/index.html)
+设计稿：本地已忽略路径 `out/prototypes/m2-4/index.html`
 
 1. **富内容与 SVG**：启用锁定版 Rune 自带的纯 Rust 渲染特性（代码高亮 `syntax`、表格 `table`、图表 `chart`、Mermaid 流程图 `mermaid`、公式 `math`、ANSI 颜色 `ansi-log`），并直接支持 SVG 原生渲染。`math` 引入的 `wasmi` 需在实现时实测体积与内存。
 2. **底部状态栏与自适应**：保留现有左侧底栏项，其余 29 种 OMP 状态段按配置按需展示。支持右键底栏勾选要展示的项。启用项过多时底栏须自适应（折叠、省略或横向收纳），不得破坏布局。
@@ -37,7 +37,7 @@
 
 ## M2.5 长对话、搜索、链接与抽屉
 
-设计稿快照：[out/prototypes/m2-5/index.html](../../out/prototypes/m2-5/index.html)
+设计稿：本地已忽略路径 `out/prototypes/m2-5/index.html`
 
 1. **消息内搜索条（`Alt+/`）**：聊天区顶部紧凑搜索条，显示命中数，`Enter` / `Shift+Enter` 前后跳转，`Esc` 回到搜索前位置，`Ctrl+Enter` 停在当前命中处，不动输入框草稿。
 2. **`/copy` 选择器浮层（`copy-selector.tsx`）**：用户裁决不做。保留常规跨屏文本选择和复制。
@@ -49,7 +49,7 @@
 
 ## M2.6 排队、重试与即时命令
 
-设计稿快照：[out/prototypes/m2-6/index.html](../../out/prototypes/m2-6/index.html)
+设计稿：本地已忽略路径 `out/prototypes/m2-6/index.html`
 
 1. **待发队列栏**：按用户提供的参考图实现，输入框上方放置可折叠圆角卡片，标题为「待发消息」+ 数量徽标 + 时机说明（例如「当前轮次结束后发送」）+ 折叠箭头。每行左侧显示消息正文，右侧提供 3 个图标动作（切换/提前发送箭头、编辑铅笔、撤回垃圾桶）。**不做**暂停投递和继续发送按钮。实现时需在 OMP Fork 补带稳定队列项 ID 的最小同宿主操作（防误删重名消息），并记录状态归属与上游兼容成本。
 2. **重试提示与运行中重发**：上一轮因工具错误失败后，在输入框上方显示 `F5 重试` 提示（可点击或按 `F5`）。运行中按 `F5` 或 `Alt+R` 中止并重试，草稿不变，本机通道只发一次、不静默重发。
@@ -57,7 +57,7 @@
 
 ## M2.7 侧问、旁注与侧问历史
 
-设计稿快照：[out/prototypes/m2-7/index.html](../../out/prototypes/m2-7/index.html)
+设计稿：本地已忽略路径 `out/prototypes/m2-7/index.html`
 
 1. **对话内侧问便笺卡（`btw-note.tsx`）**：`/btw 问题` 或 `? 问题` 在对话流中挂可折叠卡片，不打断主回复、不写入主历史。点标题将后续追问指向该便笺，卡片提供复制、折叠、停止、注入主线、转分支、打开历史。
 2. **生成中旁支回答卡（`btw-aside.tsx`）**：开启 `steeringTarget: aside` 时，AI 输出期间发送的消息走旁支回答，左侧带状态竖线（回答中强调色，转交主线后变绿），标出转交中、已转交或未转交，主线不重复显示。

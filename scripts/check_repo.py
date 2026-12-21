@@ -133,11 +133,19 @@ def check_docs(docs, files, dirs):
         yield f'{MATRIX} 输入验收须包含 {PROVE} --switch-control --ownership'
 
 
+def check_ignored_tracked():
+    """`.gitignore` 拦不住已经跟踪的路径。强制加入的忽略文件必须取消跟踪。"""
+    paths = subprocess.check_output(['git', 'ls-files', '-z', '-ci', '--exclude-standard'])
+    for path in paths.decode().split('\0'):
+        if path:
+            yield f'{path} 已被 .gitignore 忽略但仍被跟踪，请执行 git rm --cached -- {path}，不要提交忽略文件'
+
+
 def check_native(files):
     for path in sorted(files):
         if path.startswith('apps/desktop/src/renderer/'):
             yield f'{path} 原生桌面禁用旧 renderer，请按 Rust + Rune 接入'
-        if path.startswith('prototypes/') and (
+        if (path.startswith('prototypes/') or path.startswith('out/prototypes/')) and (
             Path(path).name in PROTOTYPE_MANIFESTS or path.endswith(PROTOTYPE_EXTS)
         ):
             yield f'{path} 一次性 Web 原型请放入已忽略的 out/prototypes/<slice>/，不要提交进仓库'
@@ -168,6 +176,7 @@ def main():
     if 'AGENTS.md' not in docs:
         sys.exit('请在含 AGENTS.md 的仓库根目录运行')
     errors = list(check_docs(docs, files, dirs))
+    errors.extend(check_ignored_tracked())
     native = 'docs/2.0' in dirs or 'scripts/m0/run.py' in files or PROVE in files
     if native:
         errors.extend(check_native(files))
