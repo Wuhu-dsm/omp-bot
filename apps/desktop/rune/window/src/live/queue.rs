@@ -255,9 +255,9 @@ pub(crate) fn reply(s: &mut State, tx: &mut Tx, action: &Action, result: &Value)
 }
 
 pub(crate) fn available(s: &State) -> bool {
-    s.live.client
+    s.live.is_client()
         && controls::active(s)
-        && !s.live.awaiting
+        && !s.live.is_awaiting()
         && !s.show_approval
         && s.live.binding["approval"] == ""
         && !s.ui.modal()
@@ -332,7 +332,7 @@ pub(crate) fn editor_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         && s.live.queue.restorable
     {
         if !tx.key_repeat()
-            && !s.live.edit_waiting
+            && !s.live.is_edit_waiting()
             && super::surface::original(&s.draft) == s.ui.editor_text
         {
             dispatch(
@@ -350,7 +350,7 @@ pub(crate) fn editor_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn running(s: &State) -> bool {
-    s.live.client && s.live.queue.root == s.ui.current && s.live.queue.running
+    s.live.is_client() && s.live.queue.root == s.ui.current && s.live.queue.running
 }
 
 pub(crate) fn interrupt(s: &mut State) -> bool {
@@ -358,7 +358,7 @@ pub(crate) fn interrupt(s: &mut State) -> bool {
 }
 
 pub(crate) fn submit(s: &mut State, tx: &mut Tx) -> bool {
-    if !s.live.client || !controls::active(s) || s.draft.is_composing() || s.show_approval {
+    if !s.live.is_client() || !controls::active(s) || s.draft.is_composing() || s.show_approval {
         return false;
     }
     if dock::files_modal(s) || dock::attachments_blocked(s) || dock::paste::deciding(s) {
@@ -764,7 +764,7 @@ fn item_row(s: &State, style: CardStyle, item: &Item, enabled: bool) -> El {
 
 pub(crate) fn card(s: &State) -> Option<El> {
     let v = &s.live.queue;
-    if !s.live.client || v.root != s.ui.current {
+    if !s.live.is_client() || v.root != s.ui.current {
         return None;
     }
     let undo = v
@@ -976,7 +976,7 @@ pub(crate) fn card(s: &State) -> Option<El> {
 }
 
 pub(crate) fn retry(s: &State) -> Option<El> {
-    if !s.live.client || s.live.queue.root != s.ui.current || !s.live.queue.retryable {
+    if !s.live.is_client() || s.live.queue.root != s.ui.current || !s.live.queue.retryable {
         return None;
     }
     let p = palette(s.ui.dark);

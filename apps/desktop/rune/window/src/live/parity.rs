@@ -42,7 +42,7 @@ fn mounted_frame(initial: Value) -> rune::Runtime<State> {
     let mut rt = rune::Runtime::new(
         State {
             live: Session {
-                client: true,
+                origin: super::Origin::Client,
                 key: "main",
                 ..Session::default()
             },
@@ -277,7 +277,7 @@ fn native_search_keys_restore_or_keep_the_reader_without_editing_the_draft() {
     let mut rt = mounted();
     rt.update(|s, tx| {
         // The real mounted TSP remains in use. This isolated Runtime has no RPC pipe.
-        s.live.client = false;
+        s.live.origin = super::Origin::Harness;
         s.draft.replace_text("不能提交的原稿");
         tx.scroll_to_y("stream", 0.);
         tx.focus("editor", false);
@@ -333,7 +333,7 @@ fn reading_counts_messages_not_parts_and_cycles_only_text_matches() {
     let mut rt = mounted_frame(initial);
     rt.update(|s, tx| {
         // 无 RPC 管道，用已挂载的正文和同名资料验证查询与视觉计数。
-        s.live.client = false;
+        s.live.origin = super::Origin::Harness;
         s.draft.replace_text("保留选区");
         s.draft.set_selection(0, "保留".len());
         tx.focus("editor", false);
@@ -380,7 +380,7 @@ fn reading_counts_messages_not_parts_and_cycles_only_text_matches() {
 #[test]
 fn late_reply_never_replaces_newer_or_readonly_draft() {
     let mut s = State::default();
-    s.live.client = true;
+    s.live.origin = super::Origin::Client;
     s.live.editor = json!("editor");
     s.read_only = false;
     s.draft.replace_text("/ne");
@@ -427,7 +427,7 @@ fn composer_welcome_slash_keeps_complete_rows_above_the_editor() {
         let mut rt = rune::Runtime::new(
             State {
                 live: Session {
-                    client: true,
+                    origin: super::Origin::Client,
                     key: "main".into(),
                     ..Default::default()
                 },
@@ -834,7 +834,7 @@ fn build(width: f32, height: f32, scale: f32) -> HeadlessStepper<State> {
     let mut engine = crate::skin::app(spec, || State {
         live: Session {
             key: "main",
-            client: true,
+            origin: super::Origin::Client,
             ..Default::default()
         },
         read_only: true,
@@ -949,7 +949,7 @@ fn usage_refresh_preserves_the_last_read_on_failure_and_rejects_a_closed_panel()
     let request = |rt: &mut rune::Runtime<State>| {
         crate::click(rt, "usage-refresh");
         assert!(matches!(rt.state.intent, Some(Intent::Usage(_))));
-        rt.state.live.awaiting = true;
+        rt.state.live.set_awaiting();
     };
     let reply = |rt: &mut rune::Runtime<State>, ok: bool, rate: f64| {
         rt.update(|s, tx| {
@@ -1181,7 +1181,7 @@ fn setup_controls_match_dev_and_clear_secrets_on_exit() {
         let mut e = crate::skin::app(spec, || State {
             live: Session {
                 key: "main",
-                client: true,
+                origin: super::Origin::Client,
                 ..Default::default()
             },
             read_only: true,
@@ -1343,7 +1343,7 @@ fn update_choices_follow_the_mounted_page_and_never_commit_on_navigation() {
     let notice =
         json!({"op":"notice","readonly":true,"setup":true,"rev":0,"port":7863,"model":"test"});
     e.runtime_mut().update(|s, tx| {
-        s.live.client = true;
+        s.live.origin = super::Origin::Client;
         s.read_only = true;
         update(s, tx, notice);
     });

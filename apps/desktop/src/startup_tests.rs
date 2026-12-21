@@ -236,7 +236,10 @@ fn only_matching_update_receipts_can_replace_a_locked_preference() -> io::Result
 fn temporary_profile_has_no_model_or_key_and_is_removed_on_drop() -> io::Result<()> {
     let scratch = Scratch::create()?;
     let home = scratch.0.clone();
-    assert!(home.starts_with(r"D:\"));
+    let expected_parent = env::var_os("OMP_BOT_TMP")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    assert!(home.starts_with(&expected_parent));
     assert!(home.read_dir()?.next().is_none());
     fs::create_dir(home.join("agent"))?;
     fs::write(home.join("agent/setup.yml"), "setupVersion: 3\n")?;

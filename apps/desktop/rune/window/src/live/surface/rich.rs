@@ -2,6 +2,7 @@
 use super::State;
 use crate::{
     conversation::{markdown_style, message_font, mono_font},
+    dock::IMAGE_LIMIT,
     shell::{action, label},
     skin::{Frost, Glass, glass, glyph, palette},
 };
@@ -13,8 +14,6 @@ use rune_kit_core::{
 };
 use serde_json::Value;
 use std::{cell::OnceCell, num::NonZeroU8, rc::Rc, sync::Arc};
-
-const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
 
 pub(super) struct Media {
     images: Rc<ImageCache>,
@@ -529,6 +528,8 @@ pub(super) fn text_value(value: &Value) -> String {
 pub(super) struct Block {
     kind: Kind,
     props: Value,
+    /// Derived Markdown/JSON source cached lazily on first render so frames do not re-format.
+    cached_source: OnceCell<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -579,7 +580,44 @@ impl Block {
         Some(Self {
             kind,
             props: props.clone(),
+            cached_source: OnceCell::new(),
         })
+    }
+
+    fn diff_source(p: &Value) -> String {
+        if let Some(source) = p["text"].as_str() {
+            return fence("diff", source);
+        }
+        use std::fmt::Write;
+        let mut source = String::new();
+        for hunk in p["hunks"].as_array().into_iter().flatten() {
+            let lines = || {
+                hunk["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+            };
+            let old = lines()
+                .filter(|line| !line.starts_with(['+', '\\']))
+                .count();
+            let new = lines()
+                .filter(|line| !line.starts_with(['-', '\\']))
+                .count();
+            let _ = writeln!(
+                source,
+                "@@ -{},{old} +{},{new} @@",
+                hunk["oldStart"], hunk["newStart"]
+            );
+            for line in lines() {
+                let _ = writeln!(source, "{line}");
+            }
+        }
+        fence("diff", &source)
+    }
+
+    fn cached_markdown(&self, build: impl FnOnce() -> String) -> &str {
+        self.cached_source.get_or_init(build).as_str()
     }
 
     pub(super) fn render(&self, s: &State, i: usize) -> El {
@@ -588,74 +626,50 @@ impl Block {
         let skin = palette(dark);
         let width = || s.conversation_width() - 2. * s.conversation_inset();
         let text = || p["text"].as_str().unwrap_or_default();
-        let docs = |language: &str, source: &str| {
-            segment(s, &fence(language, source), p["stream"] == true, None)
-        };
         let body = match self.kind {
             Kind::Markdown => segment(s, text(), p["stream"] == true, None),
             Kind::Code => {
-                let language = p["lang"]
-                    .as_str()
-                    .or_else(|| {
-                        p["path"]
-                            .as_str()
-                            .and_then(|path| path.rsplit_once('.').map(|(_, ext)| ext))
-                    })
-                    .unwrap_or_default();
-                let language = language
-                    .split_whitespace()
-                    .next()
-                    .filter(|s| {
-                        s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+'))
-                    })
-                    .unwrap_or_default();
-                docs(language, text())
+                let source = self.cached_markdown(|| {
+                    let language = p["lang"]
+                        .as_str()
+                        .or_else(|| {
+                            p["path"]
+                                .as_str()
+                                .and_then(|path| path.rsplit_once('.').map(|(_, ext)| ext))
+                        })
+                        .unwrap_or_default();
+                    let language = language
+                        .split_whitespace()
+                        .next()
+                        .filter(|s| {
+                            s.bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+')
+                            })
+                        })
+                        .unwrap_or_default();
+                    fence(language, text())
+                });
+                segment(s, source, p["stream"] == true, None)
             }
             Kind::Diff => {
-                if let Some(source) = p["text"].as_str() {
-                    docs("diff", source)
-                } else {
-                    use std::fmt::Write;
-                    let mut source = String::new();
-                    for hunk in p["hunks"].as_array().into_iter().flatten() {
-                        let lines = || {
-                            hunk["lines"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(Value::as_str)
-                        };
-                        let old = lines()
-                            .filter(|line| !line.starts_with(['+', '\\']))
-                            .count();
-                        let new = lines()
-                            .filter(|line| !line.starts_with(['-', '\\']))
-                            .count();
-                        let _ = writeln!(
-                            source,
-                            "@@ -{},{old} +{},{new} @@",
-                            hunk["oldStart"], hunk["newStart"]
-                        );
-                        for line in lines() {
-                            let _ = writeln!(source, "{line}");
-                        }
-                    }
-                    docs("diff", &source)
-                }
+                let source = self.cached_markdown(|| Self::diff_source(p));
+                segment(s, source, p["stream"] == true, None)
             }
             Kind::Ansi => ansi(dark, text()),
-            Kind::Math => body(
-                s,
-                &if p["display"] == false {
-                    format!("\\({}\\)", text())
-                } else {
-                    format!("$$\n{}\n$$", text())
-                },
-            ),
-            Kind::Chart => {
-                chart(s.ui.frost(), width(), p).unwrap_or_else(|| docs("json", &p.to_string()))
+            Kind::Math => {
+                let source = self.cached_markdown(|| {
+                    if p["display"] == false {
+                        format!("\\({}\\)", text())
+                    } else {
+                        format!("$$\n{}\n$$", text())
+                    }
+                });
+                body(s, source)
             }
+            Kind::Chart => chart(s.ui.frost(), width(), p).unwrap_or_else(|| {
+                let source = self.cached_markdown(|| fence("json", &p.to_string()));
+                segment(s, source, p["stream"] == true, None)
+            }),
             Kind::Web => link_card(
                 s.ui.frost(),
                 width(),
@@ -663,12 +677,19 @@ impl Block {
                 p["url"].as_str().unwrap_or_default(),
                 "会话内不加载网页",
             ),
-            Kind::Table => markdown(s, false, None)
-                .render_str(&markdown_style(s).text_width(width()), &table_source(p)),
-            Kind::Json => docs(
-                "json",
-                &serde_json::to_string_pretty(&p["value"]).unwrap_or_default(),
-            ),
+            Kind::Table => {
+                let source = self.cached_markdown(|| table_source(p));
+                markdown(s, false, None).render_str(&markdown_style(s).text_width(width()), source)
+            }
+            Kind::Json => {
+                let source = self.cached_markdown(|| {
+                    fence(
+                        "json",
+                        &serde_json::to_string_pretty(&p["value"]).unwrap_or_default(),
+                    )
+                });
+                segment(s, source, p["stream"] == true, None)
+            }
             Kind::Progress => Progress::new(p["value"].as_f64().map(|v| v.clamp(0., 1.) as f32))
                 .label(text_value(&p["label"]))
                 .show_value()

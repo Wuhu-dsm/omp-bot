@@ -49,7 +49,7 @@ fn native_message_frames() {
         AppSpec::without_init("omp-bot", (960., 760.), crate::view),
         || State {
             live: Session {
-                client: true,
+                origin: crate::live::Origin::Client,
                 key: "main",
                 ..Default::default()
             },

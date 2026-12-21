@@ -6,7 +6,8 @@ version = "0.1.0"
 
 [features]
 default = ["snapshot"]
-snapshot = ["rune/tooling"]
+test-harness = []
+snapshot = ["rune/tooling", "test-harness"]
 native = [
     "rune/retained-paint", "rune/partial-damage", "rune/uber-shaders", "rune/cpu-boot",
     "rune/jpeg", "rune/gif", "dep:rune-url", "dep:base64", "dep:windows-sys",

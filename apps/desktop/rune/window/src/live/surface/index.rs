@@ -181,7 +181,7 @@ pub(crate) fn incomplete(s: &State) -> bool {
 
 pub(crate) fn loading(s: &State) -> bool {
     let a = &s.live.timeline.index.archive;
-    s.live.client
+    s.live.is_client()
         && s.live.attached()
         && a.wanted
         && !a.finished
@@ -191,8 +191,9 @@ pub(crate) fn loading(s: &State) -> bool {
 }
 
 pub(super) fn poll(s: &mut State) {
+    let awaiting = s.live.is_awaiting();
     let a = &mut s.live.timeline.index.archive;
-    if a.pending && s.intent.is_none() && !s.live.awaiting {
+    if a.pending && s.intent.is_none() && !awaiting {
         a.pending = false;
         a.staging.clear();
         a.next = None;
@@ -200,16 +201,15 @@ pub(super) fn poll(s: &mut State) {
         a.failed = true;
         a.top = false;
     }
-    if !s.live.client
-        || s.page.is_some()
+    if !s.live.is_client()
+        || s.has_page()
         || !s.live.attached()
         || !s.live.binding["approval"]
             .as_str()
             .is_none_or(str::is_empty)
         || s.show_approval
         || s.read_only
-        || s.live.awaiting
-        || s.live.edit_waiting
+        || s.live.is_waiting()
         || s.intent.is_some()
         || crate::controls::stopping(s)
         || s.draft.is_composing()

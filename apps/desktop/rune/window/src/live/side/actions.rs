@@ -1,0 +1,399 @@
+use super::*;
+use crate::live::links;
+
+pub(super) fn visible(s: &State) -> bool {
+    enabled(s)
+        && !s.show_approval
+        && !s.ui.modal()
+        && !s.has_page()
+        && !s.live.tree.blocking_panel()
+}
+pub(crate) fn enabled(s: &State) -> bool {
+    s.live.is_client()
+        && s.live.attached()
+        && s.live.binding["root"].as_str() == Some(s.live.side.root.as_str())
+}
+pub(crate) fn compact(s: &State) -> bool {
+    s.ui.stage() <= COMPACT
+}
+pub(crate) fn width(s: &State) -> f32 {
+    let stage = s.ui.stage();
+    if compact(s) {
+        stage
+    } else {
+        (2. * (stage * 0.455 / 2.).round()).clamp(338., 544.)
+    }
+}
+pub(crate) fn detail_open(s: &State) -> bool {
+    s.live.side.current.pane == Pane::Detail && enabled(s)
+}
+pub(crate) fn showing(s: &State) -> bool {
+    s.live.side.current.pane == Pane::Detail && visible(s)
+}
+pub(crate) fn overviewing(s: &State) -> bool {
+    visible(s) && s.live.side.current.pane == Pane::Overview
+}
+pub(super) fn writable(s: &State) -> bool {
+    visible(s)
+        && !s.read_only
+        && !s.live.is_awaiting()
+        && s.intent.is_none()
+        && s.live.binding["approval"]
+            .as_str()
+            .is_none_or(str::is_empty)
+        && !s.live.tree.suspended
+}
+pub(super) fn editing(s: &State) -> bool {
+    s.live
+        .side
+        .current
+        .selected()
+        .and_then(|id| s.live.side.current.drafts.get(id))
+        .is_some_and(|d| d.edit.is_composing())
+}
+
+/// The main editor keeps its mounted callback (and any native image or paste atoms).
+pub(crate) fn main_submit(s: &mut State, _tx: &mut Tx) -> bool {
+    if !s.live.is_client() || !controls::active(s) || s.show_approval || s.draft.is_composing() {
+        return false;
+    }
+    let body = s.draft.text.trim_start();
+    let command = body
+        .strip_prefix("/btw")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        || body
+            .strip_prefix('?')
+            .is_some_and(|rest| !rest.starts_with('?') && !rest.trim().is_empty());
+    if !command {
+        return false;
+    }
+    let text = crate::dock::paste::outbound(&s.draft);
+    s.intent = Some(if s.ui.attachments.is_empty() {
+        Intent::Send(text)
+    } else {
+        Intent::SendWithFiles(text, crate::dock::capture_files(s))
+    });
+    true
+}
+
+pub(super) fn remember_focus(s: &mut State, tx: &mut Tx) {
+    let view = &mut s.live.side.current;
+    if view.pane == Pane::Closed {
+        view.return_focus = tx.focused().map(str::to_owned);
+    }
+}
+pub(super) fn close(s: &mut State, tx: &mut Tx) {
+    let view = &mut s.live.side.current;
+    view.pane = Pane::Closed;
+    view.files = None;
+    view.confirm = None;
+    if !s.show_approval && !s.read_only {
+        let focus = view
+            .return_focus
+            .take()
+            .filter(|key| !key.starts_with("side-"));
+        tx.focus(focus.unwrap_or_else(|| "editor".into()), false);
+    }
+}
+pub(crate) fn toggle_overview(s: &mut State, tx: &mut Tx) {
+    if overviewing(s) {
+        close(s, tx);
+    } else {
+        overview(s, tx);
+    }
+}
+pub(super) fn overview(s: &mut State, tx: &mut Tx) {
+    if !visible(s) || editing(s) || links::active(s) {
+        return;
+    }
+    remember_focus(s, tx);
+    crate::dock::dismiss(s, tx);
+    s.ui.collapsed |= s.ui.width <= 850.;
+    let view = &mut s.live.side.current;
+    view.confirm = None;
+    view.files = None;
+    view.pane = Pane::Overview;
+    let target = view
+        .topics
+        .iter()
+        .find(|topic| Some(topic.id.as_str()) != view.selected())
+        .or_else(|| view.topics.first())
+        .map_or_else(
+            || {
+                if s.read_only {
+                    "side-overview-main".into()
+                } else {
+                    "side-overview-new".into()
+                }
+            },
+            |topic| format!("side-overview-{}", topic.id),
+        );
+    tx.focus(target, true);
+}
+pub(crate) fn toggle_detail(s: &mut State, tx: &mut Tx) {
+    if editing(s) || links::active(s) {
+        return;
+    }
+    if showing(s) {
+        close(s, tx);
+        return;
+    }
+    let view = &s.live.side.current;
+    if let Some(id) = view
+        .selected()
+        .or_else(|| view.topics.first().map(|t| t.id.as_str()))
+        .map(str::to_owned)
+    {
+        show(s, tx, &id, !s.read_only);
+    } else if s.read_only {
+        overview(s, tx);
+    } else {
+        show(s, tx, NEW, true);
+    }
+}
+pub(super) fn show(s: &mut State, tx: &mut Tx, id: &str, focus: bool) {
+    if !visible(s) || editing(s) || links::active(s) {
+        return;
+    }
+    remember_focus(s, tx);
+    if focus || compact(s) {
+        crate::dock::dismiss(s, tx);
+    }
+    s.ui.collapsed |= s.ui.width <= 850.;
+    let view = &mut s.live.side.current;
+    if !view.tabs.iter().any(|tab| tab == id) {
+        view.tabs.push(id.into());
+    }
+    view.selected = Some(id.into());
+    view.pane = Pane::Detail;
+    view.confirm = None;
+    view.files = None;
+    view.feedback = None;
+    let draft = view.drafts.entry(id.into()).or_default();
+    let scroller = reader_key(id);
+    if let Some(offset) = draft.offset {
+        tx.scroll_to_instant(scroller, 0., offset);
+    }
+    if focus {
+        tx.focus(
+            if s.read_only {
+                tab_key(id)
+            } else {
+                editor_key(id)
+            },
+            false,
+        );
+    }
+    tx.scroll_into_view_in("side-tabs", tab_key(id));
+}
+pub(super) fn close_tab(s: &mut State, tx: &mut Tx) {
+    if editing(s) {
+        return;
+    }
+    let view = &mut s.live.side.current;
+    if let Some(index) = view
+        .tabs
+        .iter()
+        .position(|id| Some(id.as_str()) == view.selected())
+    {
+        view.tabs.remove(index);
+        if let Some(id) = view
+            .tabs
+            .get(index.min(view.tabs.len().saturating_sub(1)))
+            .cloned()
+        {
+            show(s, tx, &id, !s.read_only);
+            return;
+        }
+        view.selected = None;
+    }
+    close(s, tx);
+}
+pub(super) fn submit(s: &mut State, _: &mut Tx) {
+    if !writable(s) || editing(s) || !s.live.side.current.can_ask {
+        return;
+    }
+    let view = &mut s.live.side.current;
+    let Some(id) = view.selected() else { return };
+    let Some(draft) = view.drafts.get(id).filter(|d| d.has_input()) else {
+        return;
+    };
+    s.intent = Some(Intent::Side(Action::Submit(Submission {
+        id: id.into(),
+        text: draft.edit.text.clone(),
+        paths: draft.paths.clone(),
+        revision: draft.revision,
+    })));
+    view.feedback = None;
+}
+pub(super) fn dispatch(s: &mut State, action: Action) {
+    if writable(s) && !editing(s) {
+        s.live.side.current.feedback = None;
+        s.intent = Some(Intent::Side(action));
+    }
+}
+pub(super) fn ask_confirm(s: &mut State, tx: &mut Tx) {
+    if !writable(s) || editing(s) {
+        return;
+    }
+    let view = &mut s.live.side.current;
+    let Some(topic) = view.selected().and_then(|id| view.topic(id)) else {
+        return;
+    };
+    let Some(text) = &topic.transfer else { return };
+    view.confirm = Some(Confirmation {
+        target: topic.target(),
+        text: text.clone(),
+    });
+    tx.focus("side-confirm-cancel", true);
+}
+pub(super) fn cancel_confirm(s: &mut State, tx: &mut Tx) {
+    s.live.side.current.confirm = None;
+    tx.focus("side-inject", true);
+}
+pub(super) fn inject(s: &mut State, tx: &mut Tx) {
+    if !writable(s) {
+        return;
+    }
+    let view = &mut s.live.side.current;
+    let Some(confirmation) = view.confirm.take() else {
+        return;
+    };
+    let eligible = view.selected() == Some(confirmation.target.id.as_str())
+        && view.topic(&confirmation.target.id).is_some_and(|topic| {
+            topic.turn == confirmation.target.turn
+                && topic.transfer.as_ref() == Some(&confirmation.text)
+        });
+    if eligible {
+        dispatch(s, Action::Inject(confirmation.target));
+    }
+    tx.focus("side-close", true);
+}
+
+pub(super) fn tab_key(id: &str) -> String {
+    format!("side-tab-{id}")
+}
+pub(super) fn reader_key(id: &str) -> String {
+    format!("side-reader-{id}")
+}
+pub(super) fn editor_key(id: &str) -> String {
+    format!("{EDITOR}{id}")
+}
+pub(super) fn editor_scroll_key(id: &str) -> String {
+    format!("side-edit-scroll-{id}")
+}
+
+pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !visible(s) || editing(s) || links::active(s) {
+        return false;
+    }
+    if event.key == Key::Escape && event.mods == Mods::NONE {
+        if s.live.side.current.confirm.is_some() {
+            cancel_confirm(s, tx);
+            return true;
+        }
+        if s.live.side.current.files.take().is_some() {
+            tx.focus("side-files", true);
+            return true;
+        }
+        if overviewing(s) || showing(s) && tx.focused().is_some_and(|key| key.starts_with("side-"))
+        {
+            close(s, tx);
+            return true;
+        }
+    }
+    let Some(focus) = tx.focused() else {
+        return false;
+    };
+    let current = &s.live.side.current;
+    if overviewing(s)
+        && focus.starts_with("side-overview-")
+        && event.mods == Mods::NONE
+        && matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End)
+    {
+        let mut rows = vec!["side-overview-main".to_owned()];
+        if current.selected.is_some() {
+            rows.push("side-overview-return".into());
+        }
+        if !s.read_only {
+            rows.push("side-overview-new".into());
+        }
+        rows.extend(
+            current
+                .topics
+                .iter()
+                .map(|topic| format!("side-overview-{}", topic.id)),
+        );
+        let position = rows.iter().position(|row| row == focus);
+        let i = match event.key {
+            Key::Home => 0,
+            Key::End => rows.len() - 1,
+            Key::Down => position.map_or(0, |i| (i + 1) % rows.len()),
+            _ => position.map_or(rows.len() - 1, |i| (i + rows.len() - 1) % rows.len()),
+        };
+        let key = rows.swap_remove(i);
+        tx.scroll_into_view_in("side-overview-records", key.clone());
+        tx.focus(key, true);
+        return true;
+    }
+    if !showing(s) || !focus.starts_with("side-") || current.confirm.is_some() {
+        return false;
+    }
+    if focus.starts_with("side-tab-")
+        && event.mods == Mods::NONE
+        && let Some(index) = current
+            .tabs
+            .iter()
+            .position(|id| Some(id.as_str()) == current.selected())
+    {
+        let i = match event.key {
+            Key::Left => (index + current.tabs.len() - 1) % current.tabs.len(),
+            Key::Right => (index + 1) % current.tabs.len(),
+            Key::Home => 0,
+            Key::End => current.tabs.len() - 1,
+            _ => index,
+        };
+        if matches!(event.key, Key::Left | Key::Right | Key::Home | Key::End) {
+            let id = current.tabs[i].clone();
+            show(s, tx, &id, false);
+            tx.focus(tab_key(&id), true);
+            return true;
+        }
+    }
+    if event.mods.logo || event.mods.shift || tx.key_repeat() {
+        return false;
+    }
+    let ch = match &event.key {
+        Key::Command(ch) => ch.to_ascii_lowercase(),
+        Key::Text(text) if text.len() == 1 => text.chars().next().unwrap().to_ascii_lowercase(),
+        _ => return false,
+    };
+    if ch == 'i' && (event.mods.alt ^ event.mods.ctrl) {
+        ask_confirm(s, tx);
+        return true;
+    }
+    if event.mods != Mods::NONE || focus.starts_with(EDITOR) || focus == "side-file-filter" {
+        return false;
+    }
+    let Some(id) = current.selected() else {
+        return false;
+    };
+    if ch == 'f' && !s.read_only {
+        tx.focus(editor_key(id), false);
+        return true;
+    }
+    let Some(topic) = current.topic(id) else {
+        return false;
+    };
+    match ch {
+        'b' if topic.can_branch => dispatch(s, Action::Branch(topic.target())),
+        'x' if topic.status() == Status::Running => dispatch(s, Action::Stop(topic.target())),
+        'c' => {
+            let id = id.to_owned();
+            let i = topic.turns.len() - 1;
+            copy(s, tx, &id, i, true);
+        }
+        _ => return false,
+    }
+    true
+}

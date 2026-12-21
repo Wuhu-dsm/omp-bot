@@ -33,11 +33,10 @@ impl super::Session {
 }
 
 pub(super) fn edit_event(s: &State) -> Option<Value> {
-    if !s.live.client
+    if !s.live.is_client()
         || crate::dock::paste::shield_draft(s)
         || !crate::controls::active(s)
-        || s.live.awaiting
-        || s.live.edit_waiting
+        || s.live.is_waiting()
         || s.show_approval
         || s.ui.modal()
         || s.ui.model_picker.is_some()
@@ -71,7 +70,7 @@ pub(super) fn targets_editor(s: &State, intent: &Intent) -> bool {
             act @ ("dismiss-ghost" | "history-previous" | "history-next"),
             id,
             _,
-        ) => s.sample["actions"][*act] == *id,
+        ) => s.action_target(act) == Some(id.as_str()),
         Intent::Complete(id, _)
         | Intent::Activate(id, _)
         | Intent::Action(_, id)

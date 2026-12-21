@@ -43,9 +43,7 @@ fn chord(event: &KeyEvent, tx: &Tx) -> Chord {
 }
 
 fn action<'a>(s: &'a State, name: &str) -> Option<&'a str> {
-    s.sample["actions"][name]
-        .as_str()
-        .filter(|id| !id.is_empty())
+    s.action_target(name).filter(|id| !id.is_empty())
 }
 
 /// 仅显示本次原生请求实际提供的选项，按显示顺序分配数字快捷键。
@@ -162,7 +160,7 @@ pub(crate) fn stopping(s: &State) -> bool {
     if crate::live::queue::running(s) {
         return true;
     }
-    stop_target(s).is_some() || s.sample["stop_blocked"] == true
+    stop_target(s).is_some() || s.stop_blocked()
 }
 
 pub(crate) fn can_send(s: &State) -> bool {
@@ -344,7 +342,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             edit_action,
             Some(crate::editor_ops::EditAction::CursorRight { extend: false })
         ))
-        && s.live.client
+        && s.live.is_client()
         && can_edit_composer(s)
         && crate::dock::visible_ghost(s).is_some()
     {
@@ -352,7 +350,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.controls.editor.clear_transient();
             match ev.key {
                 Key::Escape => {
-                    if let Some(target) = s.sample["actions"]["dismiss-ghost"].as_str() {
+                    if let Some(target) = s.action_target("dismiss-ghost") {
                         let snapshot = serde_json::to_string(&(
                             &s.draft.text,
                             s.ui.editor_cursor,
@@ -375,7 +373,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     #[cfg(feature = "native")]
     if ev.key == Key::Tab
         && m == rune::Mods::NONE
-        && s.live.client
+        && s.live.is_client()
         && !crate::dock::paste::shield_draft(s)
         && can_edit_composer(s)
         && !stopping(s)
@@ -441,7 +439,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     #[cfg(feature = "native")]
-    if s.live.client
+    if s.live.is_client()
         && !crate::dock::paste::shield_draft(s)
         && m == rune::Mods::NONE
         && matches!(ev.key, Key::Up | Key::Down)
@@ -458,7 +456,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         } else {
             "history-next"
         };
-        if let Some(target) = s.sample["actions"][act].as_str()
+        if let Some(target) = s.action_target(act)
             && (s.draft.text.is_empty() || tx.input_at_visual_edge("editor", up) == Some(true))
         {
             if !tx.key_repeat() {
@@ -511,7 +509,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     #[cfg(feature = "native")]
-    let local_escape = if s.live.client {
+    let local_escape = if s.live.is_client() {
         s.draft.text.trim().is_empty()
     } else {
         s.controls.local_escape

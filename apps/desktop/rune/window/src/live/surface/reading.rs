@@ -8,7 +8,7 @@ use crate::{
 use rune::{El, GrowthSpec, Key, KeyEvent, Tx, WakeKey, col, row, text};
 
 pub(crate) fn rich_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.live.client
+    if !s.live.is_client()
         || s.show_approval
         || s.ui.modal()
         || s.draft.is_composing()

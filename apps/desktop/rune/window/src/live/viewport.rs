@@ -16,7 +16,7 @@ fn notify(s: &State, event: Value, seq: Option<u64>) {
 }
 
 pub(super) fn poll(s: &mut State, visible: bool) {
-    if !s.live.client || !s.live.attached() || s.live.tree.last.is_none() {
+    if !s.live.is_client() || !s.live.attached() || s.live.tree.last.is_none() {
         return;
     }
     let width = s.column_width();
@@ -45,7 +45,7 @@ pub(super) fn poll(s: &mut State, visible: bool) {
 }
 
 pub(crate) fn focus(s: &State) {
-    if s.live.client
+    if s.live.is_client()
         && s.live.attached()
         && !s.read_only
         && !s.show_approval
@@ -61,7 +61,7 @@ pub(crate) fn focus(s: &State) {
 }
 
 pub(super) fn lost(s: &mut State, message: &Value) {
-    if s.live.client
+    if s.live.is_client()
         && s.live.attached()
         && message["binding"] == s.live.binding
         && message["sf"] == s.live.surface

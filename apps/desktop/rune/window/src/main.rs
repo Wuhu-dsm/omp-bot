@@ -13,9 +13,10 @@ mod editor_ops;
 mod heavy;
 #[cfg(feature = "native")]
 mod live;
-#[cfg(feature = "native")]
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 #[path = "../../../src/surface.rs"]
 mod mounted;
+#[cfg(feature = "test-harness")]
 mod resource;
 #[cfg(all(test, feature = "snapshot"))]
 mod scale_tests;
@@ -26,11 +27,13 @@ mod skin;
 #[cfg(feature = "snapshot")]
 use rune::{AppSpec, Env, Runtime};
 use rune::{Color, Cx, El, TextEdit, TextStyle, text};
-use rune_conversation::{Pick, replay::Page};
-use serde_json::Value;
-use std::{cell::RefCell, rc::Rc};
+use rune_conversation::Pick;
 #[cfg(feature = "snapshot")]
-use std::{env, fs, path::PathBuf};
+use rune_conversation::replay::Page;
+#[cfg(feature = "snapshot")]
+use serde_json::Value;
+#[cfg(feature = "snapshot")]
+use std::{cell::RefCell, env, fs, path::PathBuf, rc::Rc};
 
 /// 点击时确定发送还是调用已挂载动作。后到的表面更新不能把停止事件变成一条消息。
 #[derive(Debug, PartialEq)]
@@ -69,15 +72,164 @@ struct State {
     live: live::Session,
     #[cfg(feature = "native")]
     pub(crate) paste: dock::paste::View,
+    #[cfg(feature = "snapshot")]
     sample: Value,
+    #[cfg(feature = "snapshot")]
     page: Option<Rc<RefCell<Page>>>,
     choice: Pick,
     draft: TextEdit,
+    #[cfg(feature = "snapshot")]
     query: TextEdit,
     intent: Option<Intent>,
+    #[cfg(feature = "snapshot")]
     far: bool,
     read_only: bool,
     show_approval: bool,
+}
+
+impl State {
+    pub(crate) fn has_page(&self) -> bool {
+        #[cfg(feature = "snapshot")]
+        {
+            self.page.is_some()
+        }
+        #[cfg(not(feature = "snapshot"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn is_far(&self) -> bool {
+        #[cfg(feature = "snapshot")]
+        {
+            self.far
+        }
+        #[cfg(not(feature = "snapshot"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn action_target(&self, name: &str) -> Option<&str> {
+        if self.live.attached() {
+            return self.live.meta.actions.get(name).map(String::as_str);
+        }
+        #[cfg(feature = "snapshot")]
+        {
+            if let Some(target) = self.live.meta.actions.get(name) {
+                return Some(target.as_str());
+            }
+            return self.sample["actions"][name].as_str();
+        }
+        #[cfg(not(feature = "snapshot"))]
+        self.live.meta.actions.get(name).map(String::as_str)
+    }
+
+    #[cfg(not(feature = "native"))]
+    pub(crate) fn action_target(&self, name: &str) -> Option<&str> {
+        #[cfg(feature = "snapshot")]
+        {
+            return self.sample["actions"][name].as_str();
+        }
+        #[cfg(not(feature = "snapshot"))]
+        {
+            let _ = name;
+            None
+        }
+    }
+
+    pub(crate) fn stop_blocked(&self) -> bool {
+        #[cfg(feature = "native")]
+        if self.live.attached() {
+            return self.live.meta.stop_blocked;
+        }
+        #[cfg(feature = "native")]
+        if self.live.meta.stop_blocked {
+            return true;
+        }
+        #[cfg(feature = "snapshot")]
+        if self.sample["stop_blocked"] == true {
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn model_blocked(&self) -> bool {
+        #[cfg(feature = "native")]
+        if self.live.attached() {
+            return self.live.meta.model_blocked;
+        }
+        #[cfg(feature = "native")]
+        if self.live.meta.model_blocked {
+            return true;
+        }
+        #[cfg(feature = "snapshot")]
+        if self.sample["model_blocked"] == true {
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn model_effort(&self) -> Option<&str> {
+        #[cfg(feature = "native")]
+        if self.live.attached() {
+            return self.live.meta.model_effort.as_deref();
+        }
+        #[cfg(feature = "native")]
+        if let Some(level) = self.live.meta.model_effort.as_deref() {
+            return Some(level);
+        }
+        #[cfg(feature = "snapshot")]
+        if let Some(level) = self.sample["model_effort"].as_str() {
+            return Some(level);
+        }
+        None
+    }
+
+    pub(crate) fn approval_prompt(&self) -> Option<&str> {
+        #[cfg(feature = "native")]
+        if self.live.attached() {
+            return self.live.meta.approval_prompt.as_deref();
+        }
+        #[cfg(feature = "native")]
+        if let Some(prompt) = self.live.meta.approval_prompt.as_deref() {
+            return Some(prompt);
+        }
+        #[cfg(feature = "snapshot")]
+        if let Some(prompt) = self.sample["prompt"].as_str() {
+            return Some(prompt);
+        }
+        None
+    }
+
+    pub(crate) fn approval_file(&self) -> Option<&str> {
+        #[cfg(feature = "native")]
+        if self.live.attached() {
+            return self.live.meta.approval_file.as_deref();
+        }
+        #[cfg(feature = "native")]
+        if let Some(file) = self.live.meta.approval_file.as_deref() {
+            return Some(file);
+        }
+        #[cfg(feature = "snapshot")]
+        if let Some(file) = self.sample["file"].as_str() {
+            return Some(file);
+        }
+        None
+    }
+
+    pub(crate) fn set_far(&mut self, far: bool) -> bool {
+        #[cfg(feature = "snapshot")]
+        {
+            std::mem::replace(&mut self.far, far) != far
+        }
+        #[cfg(not(feature = "snapshot"))]
+        {
+            let _ = far;
+            false
+        }
+    }
 }
 
 #[cfg(feature = "snapshot")]
@@ -111,11 +263,11 @@ fn label(content: impl Into<String>, size: f32, weight: f32, color: u32) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_cursor(rune::Cursor::Pointer);
     cx.disabled_cursor(rune::Cursor::NotAllowed);
-    #[cfg(feature = "native")]
+    #[cfg(all(feature = "native", feature = "test-harness"))]
     if let Some(page) = s.live.guide {
         return page.view();
     }
-    #[cfg(feature = "native")]
+    #[cfg(all(feature = "native", feature = "test-harness"))]
     if !s.live.resources.is_empty() {
         return s.live.resources.view();
     }

@@ -135,5 +135,64 @@ fn iso_ms_accepts_utc_stamps_and_rejects_impossible_dates() {
     assert_eq!(iso_ms("2026-04-31T00:00:00.000Z"), None);
     assert_eq!(iso_ms("2025-02-29T00:00:00.000Z"), None);
     assert_eq!(iso_ms("2026-12-20T10:00:60.000Z"), None);
-    assert_eq!(iso_ms("2026-12-20T10:00:00+00:00"), None);
+    assert_eq!(iso_ms("2026-12-20T10:00:00+00:00"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T18:00:00+08:00"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T05:00:00-05:00"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T15:30:00+0530"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T05:30:00-0430"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T10:00:00z"), Some(1_797_760_800_000));
+    assert_eq!(iso_ms("2026-12-20T10:00:00+24:00"), None);
+    assert_eq!(iso_ms("2026-12-20T10:00:00+08:60"), None);
+    assert_eq!(iso_ms("2026-12-20T10:00:00+8:00"), None);
+    assert_eq!(iso_ms("1969-12-31T23:59:59Z"), None);
+}
+
+#[test]
+fn usage_skips_malformed_rows_and_scans_past_256k_for_title() -> io::Result<()> {
+    let home = env::temp_dir().join(format!("omp-sessions-robust-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir(&home)?;
+    let folder = home.join("sessions");
+    fs::create_dir(&folder)?;
+    let cwd = home.join("workspace");
+    let id = "01a28fbf-2398-7555-b0b2-7ff0ddb0815d";
+    let path = folder.join(format!("time_{id}.jsonl"));
+    let mut file = File::create(&path)?;
+    writeln!(file, "{}", json!({"type":"session","id":id,"cwd":cwd}))?;
+    // 超过 256 KiB 的前置自定义元数据记录。
+    let pad = "x".repeat(300 * 1024);
+    writeln!(file, "{}", json!({"type":"custom","customType":"meta","data":pad}))?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"message","message":{"role":"user","content":"超大元数据后的标题"}})
+    )?;
+    let today = crate::metrics::midnight_ms().unwrap();
+    writeln!(file, "{{not valid json")?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"message","message":{"role":"assistant","stopReason":"stop","usage":{"totalTokens":10}}})
+    )?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"message","message":{"timestamp":today,"role":"assistant","stopReason":"stop","usage":{}}})
+    )?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"message","message":{"timestamp":today,"role":"assistant","stopReason":"stop","usage":{"totalTokens":42}}})
+    )?;
+    drop(file);
+
+    let rows = list(&home)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["title"], "超大元数据后的标题");
+
+    let mut usage = Usage::default();
+    let mut view = json!({});
+    usage.append(&home, &mut view)?;
+    assert_eq!(view["usageToday"], 42);
+    fs::remove_dir_all(home)
 }

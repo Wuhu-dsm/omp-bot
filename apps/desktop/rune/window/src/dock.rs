@@ -10,9 +10,10 @@ pub(crate) use completion::completion_key;
 pub(crate) use completion::{Pointer as CompletionPointer, tick as completion_tick};
 #[cfg(feature = "native")]
 pub(crate) use files::{
-    Picture as FilePicture, bind as files_bind, cancel_pending as files_cancel_pending,
-    clipboard as attachment_paste, discard_pills as discard_file_pills, gallery as file_gallery,
-    is_pill as attachment_pill, receive as files_receive, slots as file_slots,
+    IMAGE_LIMIT, Picture as FilePicture, bind as files_bind,
+    cancel_pending as files_cancel_pending, clipboard as attachment_paste,
+    discard_pills as discard_file_pills, gallery as file_gallery, is_pill as attachment_pill,
+    receive as files_receive, slots as file_slots,
 };
 pub(crate) use files::{
     View as FilesView, blocked as attachments_blocked, capture as capture_files, key as files_key,
