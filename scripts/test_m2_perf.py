@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from prove_m2_perf import (MIB, RESUME_SCHEMA, Presents, _load_resumed_pair, _open_resume, aggregate, check_display,
-                           check_motion, input_latency, main, displayed_content, memory_rows, recovery, scroll_input,
-                           stable, validate_w4, verify, window_evidence)
+                           check_motion, input_latency, main, displayed_content, memory_rows, pair_budget_passed,
+                           recovery, scroll_input, stable, validate_w4, window_evidence)
 
 
 class M2Performance(unittest.TestCase):
@@ -92,6 +92,31 @@ class M2Performance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '呈现时间与系统显示不符'):
             displayed_content([dict(present_qpc=996, seq=1)], frames,
                               [events[0], dict(events[1], t=1.005)])
+        with self.assertRaisesRegex(ValueError, '呈现时间与系统显示不符'):
+            displayed_content([dict(present_qpc=996, seq=1)], frames,
+                              [events[0], dict(events[1], t=0.995)])
+        # hz < 500 时不得将容差截断为 0。
+        low_path = Path(directory.name) / 'presents-400hz.csv'
+        with low_path.open('w', newline='', encoding='utf8') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['Application', 'ProcessID', 'SwapChainAddress', 'QPCTime', 'Dropped',
+                             'PresentMode', 'msUntilDisplayed', 'msBetweenDisplayChange'])
+            writer.writerow(['rune-window.exe', 7, '0x1234', 398, 0, 'Composed: Flip', 5, 0])
+            writer.writerow(['rune-window.exe', 7, '0x1234', 405, 0, 'Composed: Flip', 5, 17.5])
+        low_frames = Presents(low_path, 7, 0x1234, 400)
+        displayed_content([dict(present_qpc=398, seq=1)], low_frames,
+                          [dict(kind='draw', window='main', seq=1, t=0.99),
+                           dict(kind='present', window='main', seq=1, t=1.0025)])
+        # 累计漂移超限时须拒绝系统性偏移。
+        drift_path = Path(directory.name) / 'presents-drift.csv'
+        with drift_path.open('w', newline='', encoding='utf8') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['Application', 'ProcessID', 'SwapChainAddress', 'QPCTime', 'Dropped',
+                             'PresentMode', 'msUntilDisplayed', 'msBetweenDisplayChange'])
+            for i in range(40):
+                writer.writerow(['rune-window.exe', 7, '0x1234', 1000 + i * 16, 0, 'Composed: Flip', 4, 0 if i == 0 else 17.5])
+        with self.assertRaisesRegex(ValueError, '累计漂移'):
+            Presents(drift_path, 7, 0x1234, 1000)
         bad_path = Path(directory.name) / 'presents-5ms.csv'
         with bad_path.open('w', newline='', encoding='utf8') as stream:
             writer = csv.writer(stream)
@@ -265,6 +290,16 @@ class M2Performance(unittest.TestCase):
         self.assertTrue(real_leak['private_ws']['continuous_growth'])
         self.assertFalse(real_leak['private_ws']['continuous_growth_warning'])
         self.assertFalse(real_leak['private_ws']['passed'])
+        exact_1m = recovery([dict(ui=dict(private_ws=dict(steady_bytes=100*MIB + i * (MIB // 4)),
+                                          private_bytes=dict(steady_bytes=400*MIB)))
+                             for i in range(5)])
+        self.assertFalse(exact_1m['private_ws']['passed'])
+        sawtooth = recovery([dict(ui=dict(private_ws=dict(steady_bytes=w),
+                                          private_bytes=dict(steady_bytes=400*MIB),
+                                          gpu_dedicated=dict(steady_bytes=50*MIB + i * MIB)))
+                             for i, w in enumerate((100*MIB, 102*MIB, 104*MIB, 104*MIB - 1, 107*MIB))])
+        self.assertTrue(sawtooth['private_ws']['continuous_growth_warning'])
+        self.assertFalse(sawtooth['gpu_dedicated']['passed'])
 
     def test_resume_validates_hashes_and_never_retries_failed_pairs(self):
         directory = TemporaryDirectory()
@@ -307,6 +342,12 @@ class M2Performance(unittest.TestCase):
             replay_sha256=identity['replay_sha256'], diagnostic=False)), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, '禁止重试'):
             _load_resumed_pair(budget_fail, 3, identity)
+        forged_p05 = {'rune-w2': dict(P04=passed_rank, P05=dict(scroll=dict(p95_ms=99, p99_ms=99, passed=True), stream=passed_rank)),
+                      'rune-w4': dict(P08=dict(private_ws=passed_rank, private_bytes=passed_rank))}
+        forged_p08 = {'rune-w2': dict(P04=passed_rank, P05=dict(scroll=passed_rank, stream=passed_rank)),
+                      'rune-w4': dict(P08=dict(private_ws=dict(growth_bytes=99*MIB, limit_bytes=8*MIB, passed=True), private_bytes=passed_rank))}
+        self.assertFalse(pair_budget_passed(forged_p05))
+        self.assertFalse(pair_budget_passed(forged_p08))
 
     def test_only_p06_uses_median_and_warmup_never_counts(self):
         def pair(mib, passed):
@@ -330,17 +371,22 @@ class M2Performance(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
 
     def test_cli_passes_virtual_diagnostic_flag_and_records_output(self):
+        import io
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name in ('evidence', 'package', 'replay'):
                 (root / name).mkdir()
-            fake = dict(scores={'P04': {'passed': True}}, diagnostic=True)
+            fake = dict(scores={'P04': {'passed': True}}, diagnostic=True, manual_review='仅作虚拟显示诊断')
+            buf = io.StringIO()
             with patch('prove_m2_perf.verify', return_value=fake) as mocked, \
                  patch('sys.argv', ['proof', str(root / 'evidence'), '--package', str(root / 'package'),
                                     '--replay', str(root / 'replay'), '--foreground', '--allow-virtual-diagnostic']), \
-                 patch('sys.stdout'):
-                self.assertEqual(main(), 0)
+                 patch('sys.stdout', buf):
+                self.assertEqual(main(), 3)
             self.assertTrue(mocked.call_args.kwargs['allow_virtual_diagnostic'])
+            recorded = json.loads(buf.getvalue())
+            self.assertTrue(recorded['diagnostic'])
+            self.assertIn('虚拟显示诊断', recorded['manual_review'])
 
 
 if __name__ == '__main__':

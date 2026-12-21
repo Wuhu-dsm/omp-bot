@@ -124,7 +124,7 @@ def edit(h, ui):
     d.shot('emoji-selected')
     press(d.pid, hwnd, 8)
     check_text(d, body)
-    # OMP 2447d2b 默认键位下 Windows Ctrl+Z 为挂起无操作，不得撤销；撤销使用 Ctrl+-（VK_OEM_MINUS）。
+    # OMP 3057c1a 默认键位下 Windows Ctrl+Z 为挂起无操作，不得撤销；撤销使用 Ctrl+-（VK_OEM_MINUS）。
     press(d.pid, hwnd, ord('Z'), ctrl=True)
     h.pump(.15)
     after_z = d.apply('inspect')

@@ -50,8 +50,8 @@ def manifest(output, exe, args):
     from omp_source import DIRECT, revision
 
     files = [ROOT / 'apps/desktop/src/rpc.rs', *sorted(HERE.glob('*.py')), *sorted(HERE.glob('src/*.rs')), HERE / 'Cargo.toml',
-             HERE / 'Cargo.lock', M0 / 'package-lock.json', *sorted(HERE.glob('*.json')),
-             M0 / 'check.mts', M0 / 'composer-feedback.mts', *sorted(M0.glob('*.py'))]
+             HERE / 'Cargo.lock', HERE / 'workflow_idle.mts', M0 / 'package.json', M0 / 'package-lock.json',
+             *sorted(HERE.glob('*.json')), M0 / 'check.mts', M0 / 'composer-feedback.mts', *sorted(M0.glob('*.py'))]
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     record = dict(os=platform.platform(), cpu=platform.processor(), python=platform.python_version(),
                   commit=version('git', 'rev-parse', 'HEAD'), rust=version('rustc', '-V'),

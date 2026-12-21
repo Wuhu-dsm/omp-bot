@@ -132,6 +132,11 @@ def prepare(source, folder):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, dest)
             files.append(dest)
+    idle_mts = HERE.parent / 'workflow_idle.mts'
+    idle_dest = folder / 'driver' / idle_mts.relative_to(ROOT)
+    idle_dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(idle_mts, idle_dest)
+    files.append(idle_dest)
     from omp_source import revision
     compile_inputs = [M0 / 'omp_source.py', ROOT / 'apps/desktop/src/rpc.rs',
                       *sorted((HERE.parent / 'src').rglob('*.rs')), HERE.parent / 'Cargo.lock',

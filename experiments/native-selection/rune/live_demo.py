@@ -194,6 +194,8 @@ def smoke_run(h, ui, folder, status, counts):
             assert target.read_text(encoding='utf8').strip() == BODY
     send('审批之后继续对话')
     screen('continued', False)
+    from native_package import runtime
+    runtime(d)
     assert (counts['sent'], counts['approved'], counts['denied'], counts['blocked']) == (4, 1, 1, 0)
     ui.close_view()
 

@@ -38,6 +38,9 @@ def compare(target, actual, output, *, strict_identical=False):
                         bounds=magnitude.getbbox(), maximum=magnitude.getextrema()[1])
         code = int(delta != 0) if strict_identical else 0
     (output / 'result.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding='utf-8')
+    summary = {k: evidence[k] for k in ('verdict', 'pixels', 'changed', 'maximum') if k in evidence}
+    summary['result'] = str((output / 'result.json').resolve())
+    print(json.dumps(summary, ensure_ascii=False))
     return code
 
 

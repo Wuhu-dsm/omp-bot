@@ -308,9 +308,14 @@ class Presents:
         self.times = [row[0] for row in self.shown]
         need(len(self.shown) >= 2, '未找到目标窗口交换链的实际显示帧')
         strictly(self.times, '显示帧')
+        measured_sum = delta_sum = Decimal(0)
         for (before, _, _), (after, _, delta) in zip(self.shown, self.shown[1:]):
             measured = Decimal((after-before)*1000) / hz
             need(abs(measured - delta) <= DISPLAY_TOLERANCE_MS, '显示序列缺行或与系统帧间隔不符')
+            measured_sum += measured
+            delta_sum += delta
+        drift_limit = max(DISPLAY_TOLERANCE_MS, Decimal(len(self.shown)) * Decimal('0.1'))
+        need(abs(measured_sum - delta_sum) <= drift_limit, '显示帧间隔累计漂移超限')
 
     def display_time(self, qpc):
         row = self.submitted.get(qpc)
@@ -349,7 +354,7 @@ def displayed_content(rows, frames, events):
 
     # 回调可乱序；同一窗口的 draw 和 present 必须按 seq 配对。
     seen = {'draw': set(), 'present': set()}
-    tolerance = int(DISPLAY_TOLERANCE_MS * frames.hz / 1000)
+    tolerance = math.ceil(DISPLAY_TOLERANCE_MS * frames.hz / 1000)
     for event in events:
         kind = event['kind']
         if event.get('window') != 'main' or kind not in seen:
@@ -526,15 +531,18 @@ def memory_summary(steady, active, group):
 
 def recovery(checkpoints):
     result = {}
-    for metric in METRICS[:2]:
+    for metric in METRICS:
+        if not all(metric in c['ui'] for c in checkpoints):
+            continue
         values = [c['ui'][metric]['steady_bytes'] for c in checkpoints]
         base = values[0]
         growth, limit = values[-1]-base, max(base*.05, 8*MIB)
-        rising = all(a < b for a, b in zip(values, values[1:]))
-        rising_fail = rising and growth > MIB
+        steps_rising = sum(a < b for a, b in zip(values, values[1:]))
+        rising = steps_rising == len(values) - 1
+        rising_fail = rising and growth >= MIB
         result[metric] = dict(values=values, growth_bytes=growth, limit_bytes=limit,
                               continuous_growth=rising,
-                              continuous_growth_warning=rising and not rising_fail,
+                              continuous_growth_warning=(rising and not rising_fail) or (not rising and steps_rising >= 3 and growth > MIB),
                               passed=growth <= limit and not rising_fail)
     return result
 
@@ -545,8 +553,7 @@ def validate_w2(w, case, file, fixtures, hz, samples, required, frames, vision):
     end = case['exit_qpc']
     scroll = time_range(w['scroll'], 'W2 滚动', load, end, 60*hz)
     stream = time_range(w['stream'], 'W2 流式', scroll[1], end, 60*hz)
-    need(case['start_qpc'] <= load and scroll[1]-scroll[0] >= 60*hz and stream[1]-stream[0] >= 60*hz,
-         'W2 负载未按至少 60 秒运行')
+    need(case['start_qpc'] <= load, 'W2 打开时间早于进程启动')
     first = w['first']
     opened = shown_at(first, frames, vision, anchor=first['anchor'])
     need(first['anchor'] in ('m1', 'm10000') and load <= first['qpc'] <= opened < scroll[0], 'W2 首屏没有显示有效消息')
@@ -572,6 +579,8 @@ def validate_w2(w, case, file, fixtures, hz, samples, required, frames, vision):
              and abs(send-deadline)*30 <= hz, f'W2 第 {i} 条增量字节、序号或 30 Hz 轨迹不符')
     stop = integer(w['stop_qpc'], 'W2 停流 QPC', 1)
     need(max(stream[1], acks[-1]) <= stop < end, 'P06 稳态计时早于停流或最终 ACK')
+    need(stream[1] - stream[0] <= max(62 * hz, (acks[-1] - stream[0]) + 2 * hz),
+         'W2 流式计量窗尾段过长，不得用空闲帧稀释运动段')
     checkpoints = w['checkpoints']
     need([p['seq'] for p in checkpoints] == list(points), 'W2 首、修订、尾检查点不齐')
     for point, earliest, latest in zip(checkpoints, (load, acks[899], acks[-1]), (scroll[0], acks[-1], stop)):
@@ -758,10 +767,26 @@ def replay_digest(replay):
     return sha(json.dumps(entries, separators=(',', ':')).encode('utf-8'))
 
 
+def _rank_passed(row, p95_limit, p99_limit):
+    if 'p95_ms' in row and 'p99_ms' in row:
+        return bool(row.get('passed')) and row['p95_ms'] <= p95_limit and row['p99_ms'] <= p99_limit
+    return bool(row.get('passed'))
+
+
+def _recovery_passed(row):
+    if 'growth_bytes' in row and 'limit_bytes' in row:
+        rising = bool(row.get('continuous_growth'))
+        return (bool(row.get('passed')) and row['growth_bytes'] <= row['limit_bytes']
+                and not (rising and row['growth_bytes'] >= MIB))
+    return bool(row.get('passed'))
+
+
 def pair_budget_passed(pair):
     w2, w4 = pair['rune-w2'], pair['rune-w4']
-    return (w2['P04']['passed'] and w2['P05']['scroll']['passed'] and w2['P05']['stream']['passed']
-            and all(w4['P08'][metric]['passed'] for metric in METRICS[:2]))
+    return (_rank_passed(w2['P04'], 50, 100)
+            and _rank_passed(w2['P05']['scroll'], 18, 34)
+            and _rank_passed(w2['P05']['stream'], 18, 34)
+            and all(_recovery_passed(w4['P08'][metric]) for metric in METRICS[:2]))
 
 
 def _atomic_json(path, payload):
@@ -809,7 +834,9 @@ def verify(root, package, replay, *, allow_virtual_diagnostic=False, resume_dir=
     package_sha256, binaries = package_inventory(package)
     need(package_sha256 == m['package_sha256'], '本次成绩不属于指定原生发布包')
     display = json_file(evidence.file('display.json'))
-    evidence.file('display.raw')
+    raw_display = evidence.file('display.raw').read_text(encoding='utf-8', errors='replace')
+    need(re.search(r'(?:querydisplayconfig|displayconfig)', raw_display, re.I),
+         'display.raw 缺少 QueryDisplayConfig 原始标识')
     check_display(display, allow_virtual_diagnostic=allow_virtual_diagnostic)
     short = json_file(evidence.file('short.json'))['messages']
     need(evidence.files['short.json'] == m['short_sha256'] and [m['role'] for m in short] == ['user', 'assistant']
@@ -838,7 +865,9 @@ def verify(root, package, replay, *, allow_virtual_diagnostic=False, resume_dir=
                 shape = pair_shape
             need(pair_shape == shape, '轮次之间 DPI、尺寸或窗口位置变化')
             need(set(cached['used']) <= evidence.files.keys(), 'resume 缓存引用了不在当前清单内的文件')
-            evidence.used.update(cached['used'])
+            need(all(name.startswith(f'{i}-') for name in cached['used']), 'resume 缓存引用了不属于本轮次的文件')
+            for name in cached['used']:
+                evidence.file(name)
             last_exit = cached['last_exit_qpc']
             profiles.update(pair_profiles)
             processes.update(pair_processes)
@@ -933,6 +962,8 @@ def main():
         print(f'M2 证据不可计分：{exc}', file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+    if result.get('diagnostic'):
+        return 3
     return 0 if all(row['passed'] for row in result['scores'].values()) else 1
 
 
