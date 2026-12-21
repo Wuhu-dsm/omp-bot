@@ -4,7 +4,7 @@ Windows 桌面已锁定 **Rust + Rune**。每个切片的界面与交互均须�
 
 **最终目标**是让用户在 omp-bot 中完成 Oh My Pi TUI 的全部操作，获得等价体验。M0 已完成，[M1 单对话](docs/2.0/m1.md)已于 2026-12-20 通过 G0–G5 签收（见 [M1 放行记录](docs/2.0/releases/M1.md)）。当前 M2 进度以[逐期验收表](docs/2.0/native-selection/acceptance.md#m2-完整对话与输入体验)为准。
 
-[路线图与覆盖图](docs/2.0/README.md#六按什么顺序落地) · [逐项能力清单](docs/2.0/capabilities.md) · [各 M 验收表](docs/2.0/native-selection/acceptance.md) · [放行检查](docs/repository-checks.md)
+[路线图与覆盖图](docs/2.0/README.md#六按什么顺序落地) · [逐项能力清单](docs/2.0/capabilities.md) · [各 M 验收表](docs/2.0/native-selection/acceptance.md) · [放行检查](docs/repository-checks.md) · [后期展望（多网关与移动端调研）](docs/2.0/outlook/multi-gateway.md)
 
 ## 同步 Oh My Pi
 
