@@ -10,6 +10,11 @@ use std::{
 #[path = "../../../../../src/attachments/policy.rs"]
 mod policy;
 
+#[cfg(windows)]
+pub(crate) const IMAGE_LIMIT: usize = policy::IMAGE_LIMIT as usize;
+#[cfg(not(windows))]
+pub(crate) const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
+
 pub(super) enum Source {
     Known(String),
     Path(PathBuf),
@@ -139,7 +144,7 @@ pub(crate) fn replace_on_pick(s: &mut State, range: std::ops::Range<usize>) {
 }
 
 fn enqueue_all(s: &mut State, sources: impl IntoIterator<Item = Source>, tx: &mut Tx) {
-    if !available(s) || !s.live.client || !s.live.editor.is_string() {
+    if !available(s) || !s.live.is_client() || !s.live.editor.is_string() {
         return;
     }
     let scope = Scope::capture(s);
@@ -291,7 +296,7 @@ fn dialog(owner: usize, folder: Option<PathBuf>) -> Result<Vec<PathBuf>, &'stati
 
 #[cfg(windows)]
 pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
-    if !available(s) || !s.live.client || !tx.window_visible() {
+    if !available(s) || !s.live.is_client() || !tx.window_visible() {
         return;
     }
     let Some((app, window)) = s.live.window.clone() else {
@@ -340,7 +345,7 @@ pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn clipboard(s: &mut State, content: &rune::ClipboardContent, tx: &mut Tx) -> bool {
-    if !s.live.client {
+    if !s.live.is_client() {
         return false;
     }
     if let Some(image) = content.image() {
@@ -375,7 +380,7 @@ pub(crate) fn clipboard(s: &mut State, content: &rune::ClipboardContent, tx: &mu
 }
 
 pub(crate) fn drop_target(s: &State, node: El) -> El {
-    if !available(s) || !s.live.client {
+    if !available(s) || !s.live.is_client() {
         return node;
     }
     let node = if s.ui.attachment_view.hover {

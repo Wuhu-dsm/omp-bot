@@ -70,13 +70,13 @@ impl Guide {
 
     fn respond(s: &mut State, key: &str) {
         let Some(current) = s.live.guide else { return };
-        if s.live.awaiting
+        if s.live.is_awaiting()
             || (key == "\r" && current.next.is_none())
             || (key == "\u{1b}" && current.dismiss.is_none())
         {
             return;
         }
-        s.live.awaiting = true;
+        s.live.set_awaiting();
         emit(
             json!({"kind":"guide","window":s.live.key,"tag":s.live.tag,"sf":s.live.surface,"key":key}),
         );

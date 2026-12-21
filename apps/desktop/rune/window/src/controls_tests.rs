@@ -764,7 +764,7 @@ fn welcome_targets_and_clipboard() {
     let mut rt = dock_surface(960., 760., true, true);
     rt.update(|s, _| {
         s.ui.project = "workspace".into();
-        s.live.client = true;
+        s.live.origin = crate::live::Origin::Client;
         assert!(s.welcome());
     });
     for _ in 0..36 {

@@ -141,7 +141,8 @@ fn input(rt: &mut Runtime<State>, event: &Value, dir: &std::path::Path) {
 
 pub(super) fn run(primary: App<State>, dir: PathBuf) {
     let handle = primary.handle();
-    let reader = thread::spawn(move || listen(handle, None));
+    let client = std::env::var_os("OMP_CLIENT").is_some();
+    let reader = thread::spawn(move || listen(handle, None, client));
     let config = HeadlessStepperConfig::default().dark(false).scale(1.);
     let mut app = primary.headless_stepper(config).expect("创建离屏绘制器");
     let clipboard = rune::clipboard::memory();
@@ -282,12 +283,12 @@ pub(super) fn run(primary: App<State>, dir: PathBuf) {
             "requestFailed":s.live.timeline.has_request_error(),
             "frame":s.live.tree.last,
             "attached":s.live.attached(), "root":s.live.binding["root"],
-            "readonly":s.read_only, "awaiting":s.live.awaiting,
+            "readonly":s.read_only, "awaiting":s.live.is_awaiting(),
             "setup":s.live.setup.as_ref().map(|v| v.status()),
             "model":s.ui.model,"files":s.ui.files,"attachments":s.ui.attachments,
             "models":s.ui.models,"picker":s.ui.model_picker.is_some(),"controls":controls_present,
             "sessions":s.ui.sessions.iter().map(|r|&r.id).collect::<Vec<_>>(),
-            "editing":s.live.edit_waiting,"history":s.far,"overview":s.ui.overview,
+            "editing":s.live.is_edit_waiting(),"history":s.is_far(),"overview":s.ui.overview,
             "completion":{
                 "count":s.ui.mention.as_ref().and_then(|p| p["items"].as_array()).map_or(s.ui.suggestions.len(), Vec::len),
                 "commands":s.ui.suggestions.iter().filter_map(|row| row.command.as_deref()).collect::<Vec<_>>(),

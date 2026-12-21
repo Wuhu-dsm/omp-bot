@@ -17,7 +17,7 @@ fn mounted_inputs_recheck_ancestors_siblings_and_request_identity() {
     let mut s = State {
         live: Session {
             key: "main",
-            client: true,
+            origin: crate::live::Origin::Client,
             ..Default::default()
         },
         ..Default::default()
@@ -49,14 +49,14 @@ fn mounted_inputs_recheck_ancestors_siblings_and_request_identity() {
         super::bind(&mut s, &frame).unwrap();
         assert!(s.live.editor.is_null() && s.ui.model_picker.is_none());
         assert!(s.ui.completion.is_none() && s.ui.suggestions.is_empty());
-        assert!(s.sample["actions"]["status.model"].is_null() && !s.show_approval);
+        assert!(s.action_target("status.model").is_none() && !s.show_approval);
         crate::controls::send(&mut s);
         assert!(s.intent.is_none());
     }
     frame["nodes"][0]["p"] = json!({"busy":false});
     super::bind(&mut s, &frame).unwrap();
     assert_eq!(s.live.editor, "edit");
-    assert_eq!(s.sample["actions"]["status.model"], "model");
+    assert_eq!(s.action_target("status.model"), Some("model"));
     assert_eq!(s.ui.models, ["localtest/b"]);
     assert_eq!(s.ui.suggestions.len(), 1);
     assert_eq!(s.ui.suggestions[0].id, "list/q");
@@ -88,7 +88,7 @@ fn disabled_stop_never_becomes_send_and_an_independent_stop_remains_clickable() 
         State {
             live: Session {
                 key: "main",
-                client: true,
+                origin: crate::live::Origin::Client,
                 ..Default::default()
             },
             ..Default::default()
@@ -137,7 +137,7 @@ fn panel_controls_never_send_a_draft_or_rebind_a_stale_press() {
         State {
             live: Session {
                 key: "main",
-                client: true,
+                origin: crate::live::Origin::Client,
                 ..Default::default()
             },
             ..Default::default()
@@ -223,7 +223,7 @@ fn mounted_panel_frames() {
     let mut e = App::new_with(spec, || State {
         live: Session {
             key: "main",
-            client: true,
+            origin: crate::live::Origin::Client,
             ..Default::default()
         },
         read_only: true,
@@ -384,7 +384,7 @@ fn hotkeys_sheet_renders_mounted_rows_only_and_routes_close_callback() {
         State {
             live: Session {
                 key: "main",
-                client: true,
+                origin: crate::live::Origin::Client,
                 ..Default::default()
             },
             ..Default::default()
@@ -613,7 +613,7 @@ fn hotkeys_sheet_renders_mounted_rows_only_and_routes_close_callback() {
                 State {
                     live: Session {
                         key: "main",
-                        client: true,
+                        origin: crate::live::Origin::Client,
                         ..Default::default()
                     },
                     ui,
@@ -641,7 +641,7 @@ fn history_picker_projects_hits_and_routes_select_activate_close() {
         State {
             live: Session {
                 key: "main",
-                client: true,
+                origin: crate::live::Origin::Client,
                 ..Default::default()
             },
             ..Default::default()
@@ -773,7 +773,7 @@ fn history_picker_projects_hits_and_routes_select_activate_close() {
                 State {
                     live: Session {
                         key: "main",
-                        client: true,
+                        origin: crate::live::Origin::Client,
                         ..Default::default()
                     },
                     ui,
@@ -815,7 +815,7 @@ fn ctrl_r_emits_raw_history_open_only_when_allowed() {
     let mut app = App::new_with(spec, || State {
         live: Session {
             key: "main",
-            client: true,
+            origin: crate::live::Origin::Client,
             ..Default::default()
         },
         read_only: true,
@@ -902,10 +902,10 @@ fn ctrl_r_emits_raw_history_open_only_when_allowed() {
         assert!(s.intent.is_none());
         s.read_only = false;
 
-        s.live.awaiting = true;
+        s.live.set_awaiting();
         assert!(!crate::shell::key(s, &ctrl_r, tx));
         assert!(s.intent.is_none());
-        s.live.awaiting = false;
+        s.live.clear_awaiting();
 
         s.ui.overview = true;
         assert!(crate::shell::key(s, &ctrl_r, tx));
@@ -1036,7 +1036,7 @@ fn history_picker_forwards_raw_keys_and_ignores_invalid_or_repeated() {
     let mut app = App::new_with(spec, || State {
         live: Session {
             key: "main",
-            client: true,
+            origin: crate::live::Origin::Client,
             ..Default::default()
         },
         read_only: true,
@@ -1185,7 +1185,7 @@ fn history_picker_forwards_raw_keys_and_ignores_invalid_or_repeated() {
 
     // awaiting 期间吞掉按键但不产生新的 Intent::Raw。
     rt.update(|s, tx| {
-        s.live.awaiting = true;
+        s.live.set_awaiting();
         for key in [Key::Delete, Key::Backspace, Key::Text("a".into())] {
             assert!(super::panel_key(
                 s,
@@ -1197,7 +1197,7 @@ fn history_picker_forwards_raw_keys_and_ignores_invalid_or_repeated() {
             ));
             assert!(s.intent.is_none());
         }
-        s.live.awaiting = false;
+        s.live.clear_awaiting();
     });
 
     // IME 合成期间不转发按键。
@@ -1276,7 +1276,7 @@ fn history_and_hotkeys_narrow_scale_localize_age_and_allow_overview() {
         State {
             live: Session {
                 key: "main",
-                client: true,
+                origin: crate::live::Origin::Client,
                 ..Default::default()
             },
             ui,
@@ -1363,7 +1363,7 @@ fn history_and_hotkeys_narrow_scale_localize_age_and_allow_overview() {
         State {
             live: Session {
                 key: "main",
-                client: true,
+                origin: crate::live::Origin::Client,
                 ..Default::default()
             },
             ui,

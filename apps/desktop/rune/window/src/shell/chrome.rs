@@ -176,8 +176,15 @@ pub(super) fn titlebar(s: &State, p: Palette) -> El {
         .px(if tiny { 6. } else { 14. })
         .gap(7.)
         .clip_x();
-    if s.page.is_some() {
-        center = center.child(conversation::search(s).key("history-search"));
+    #[cfg(feature = "snapshot")]
+    let has_page = s.has_page();
+    #[cfg(not(feature = "snapshot"))]
+    let has_page = false;
+    if has_page {
+        #[cfg(feature = "snapshot")]
+        {
+            center = center.child(conversation::search(s).key("history-search"));
+        }
     } else {
         if !narrow && s.conversation_width() - nav_width > 580. {
             center = center
@@ -224,7 +231,7 @@ pub(super) fn titlebar(s: &State, p: Palette) -> El {
                         .on_press(panels::reading_search::start),
                 );
             }
-            if side_width == 0. && s.live.client && s.live.attached() {
+            if side_width == 0. && s.live.is_client() && s.live.attached() {
                 tools = tools.child(crate::live::links::trigger(s));
             }
         }
@@ -290,7 +297,7 @@ pub(super) fn titlebar(s: &State, p: Palette) -> El {
             })
             .on_press(side::toggle_detail),
         )
-    } else if s.live.client {
+    } else if s.live.is_client() {
         let enabled = crate::live::links::can_toggle_reader(s);
         (
             legacy(),

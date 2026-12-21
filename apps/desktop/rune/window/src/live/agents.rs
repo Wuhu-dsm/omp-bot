@@ -1,7 +1,9 @@
 //! 同根代理只由 RPC 列出，查看右栏不改变 OMP 的主会话焦点。
-use super::{State, emit, meter};
+use super::{State, emit, seconds};
 use crate::{controls, label};
-use rune::{Color, El, Key, KeyEvent, Runtime, TextEdit, TextStyle, Tx, col, el, row, text_input};
+#[cfg(feature = "test-harness")]
+use rune::Runtime;
+use rune::{Color, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text_input};
 use serde_json::{Value, json};
 use std::time::Instant;
 
@@ -38,7 +40,9 @@ impl Agents {
         let mut old = std::mem::take(&mut self.entries);
         let selected = self.current.and_then(|i| old.get(i)).map(|e| e.id.clone());
         for item in list {
-            let id = item["id"].as_str().unwrap();
+            let Some(id) = item["id"].as_str() else {
+                continue;
+            };
             let status = match item["status"].as_str() {
                 Some("running" | "working") => "进行中",
                 Some("idle") => "空闲",
@@ -62,6 +66,7 @@ impl Agents {
             .position(|e| Some(&e.id) == selected.as_ref());
     }
 
+    #[cfg(feature = "test-harness")]
     pub(super) fn observe(&self, rt: &Runtime<State>) -> Value {
         if self.entries.is_empty() {
             return Value::Null;
@@ -122,13 +127,15 @@ pub(super) fn command(s: &mut State, msg: &Value) {
     }
     let agents = &mut s.live.agents;
     if msg["op"] == "agents" {
-        agents.refresh(msg["entries"].as_array().unwrap());
+        if let Some(entries) = msg["entries"].as_array() {
+            agents.refresh(entries);
+        }
     } else if agents
         .pending
         .as_ref()
         .is_some_and(|(id, _)| msg["target"] == *id)
+        && let Some((target, text)) = agents.pending.take()
     {
-        let (target, text) = agents.pending.take().unwrap();
         if msg["accepted"] == true
             && let Some(agent) = agents
                 .entries
@@ -157,7 +164,11 @@ fn close(s: &mut State, tx: &mut Tx) {
 
 /// 只在用户明确点击或按发送键时冻结 RPC 目标，不写主编辑器。
 fn send(s: &mut State) {
-    if s.live.client || s.show_approval || !controls::active(s) || s.live.agents.pending.is_some() {
+    if s.live.is_client()
+        || s.show_approval
+        || !controls::active(s)
+        || s.live.agents.pending.is_some()
+    {
         return;
     }
     let Some(agent) = s.live.agents.selected() else {
@@ -169,7 +180,7 @@ fn send(s: &mut State) {
     let event = json!({"ev":"agent","sf":s.live.surface,"id":agent.id,"text":agent.draft.text});
     s.live.agents.pending = Some((agent.id.clone(), agent.draft.text.clone()));
     emit(json!({"kind":"intent","window":s.live.key,"tag":s.live.tag,
-        "binding":s.live.binding,"event":event,"t":meter::seconds(Instant::now())}));
+        "binding":s.live.binding,"event":event,"t":seconds(Instant::now())}));
 }
 
 fn submit(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {

@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const PILL: &str = "omp-file:";
-const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
+#[cfg(feature = "native")]
+pub(crate) use native::IMAGE_LIMIT;
 
 const FILE: Icon = Icon {
     name: "attachment-file",
@@ -192,7 +193,7 @@ pub(crate) fn attach(s: &mut State, path: &str, tx: &mut Tx) -> bool {
     super::dismiss(s, tx);
     tx.focus("editor", false);
     #[cfg(feature = "native")]
-    if s.live.client {
+    if s.live.is_client() {
         native::enqueue(s, native::Source::Known(path.to_owned()), tx);
         return true;
     }

@@ -39,14 +39,10 @@ pub fn approval(s: &State) -> El {
     let narrow = s.column_width() <= 560.;
     let inset = if narrow { 6. } else { 8. };
     let size = if short || narrow { 14. } else { 15. };
-    let title = s.sample["prompt"]
-        .as_str()
+    let title = s
+        .approval_prompt()
         .map(str::to_owned)
-        .or_else(|| {
-            s.sample["file"]
-                .as_str()
-                .map(|path| format!("允许写入 {path} 吗？"))
-        })
+        .or_else(|| s.approval_file().map(|path| format!("允许写入 {path} 吗？")))
         .unwrap_or_else(|| "是否允许本次操作？".to_owned());
     let mut heading = text(title)
         .font(crate::skin::font(size, 500.).lh(size * 1.52))
@@ -225,7 +221,7 @@ pub fn approval(s: &State) -> El {
             option = option.hover_fill(p.hover).press_fill(p.hover);
         }
         if active {
-            if let Some(id) = s.sample["actions"][action].as_str() {
+            if let Some(id) = s.action_target(action) {
                 option = super::bound_press(option, id, move |s, _, _| pick(s, i));
             }
         } else {

@@ -4,7 +4,7 @@ use rune::AppHandle;
 
 /// 已配置路径要等绑定完成且输入器可编辑；无密钥首启和失败提示需要用户看见窗口。
 pub(super) fn ready(s: &State) -> bool {
-    if !s.live.client || s.live.key != "main" {
+    if !s.live.is_client() || s.live.key != "main" {
         return false;
     }
     if s.live.setup.is_some() || (s.live.attached() && !s.read_only) {
@@ -15,10 +15,10 @@ pub(super) fn ready(s: &State) -> bool {
 
 /// 只在首次达到可展示状态时打开主窗口，之后的隐藏仍由原有 `show`/`hide` 处理。
 pub(super) fn after_update(s: &mut State, handle: &AppHandle<State>) {
-    if s.live.revealed || std::env::var_os("OMP_HEADLESS").is_some() || !ready(s) {
+    if s.live.is_revealed() || std::env::var_os("OMP_HEADLESS").is_some() || !ready(s) {
         return;
     }
-    s.live.revealed = true;
+    s.live.mark_revealed();
     if !handle.is_visible() {
         handle.open();
     }
@@ -34,7 +34,7 @@ mod tests {
     fn client() -> State {
         State {
             live: Session {
-                client: true,
+                origin: crate::live::Origin::Client,
                 key: "main",
                 ..Default::default()
             },
