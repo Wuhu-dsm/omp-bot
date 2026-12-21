@@ -48,12 +48,14 @@ fn deliver(out: &mut impl Write, message: &Value) -> io::Result<()> {
 
 fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<Child> {
     let mut command = Command::new(dir.join("rune-bin/rune-window.exe"));
+    let temp = env::temp_dir();
     command
         .arg("--native")
         .current_dir(dir)
         .env_clear()
-        // 清除系统环境后，DX12 驱动在缺少 ProgramData 时会尝试在安装目录写日志。
-        .env("ProgramData", env::temp_dir())
+        // 驱动读取 ProgramData，输入法还会展开 %SystemDrive%\ProgramData。缺失时会写入当前目录。
+        .env("ProgramData", &temp)
+        .env("SystemDrive", temp)
         .env("OMP_CLIENT", "1");
     // 窗口无需模型环境或用户的提供商配置。仅离屏构建读取 OMP_HEADLESS。
     for key in [
@@ -147,6 +149,7 @@ fn run(
     let approval = env::var("OMP_BOT_APPROVAL").as_deref() == Ok("write");
     let mut resume: Option<String> = None;
     let mut checkpoint = None;
+    let mut resume_files = None;
     loop {
         let mut host = host::start(
             dir,
@@ -162,7 +165,14 @@ fn run(
         if let Some(root) = &resume {
             bridge.recovered = Some(sessions::recovery(&home, root, checkpoint.as_ref()));
         }
-        let result = serve(events, ui, &mut host, &mut bridge, resume.as_deref());
+        let result = serve(
+            events,
+            ui,
+            &mut host,
+            &mut bridge,
+            resume.as_deref(),
+            resume_files.take(),
+        );
         match result {
             Err(ref e)
                 if (resume.is_none() || bridge.checkpoint.is_some())
@@ -176,6 +186,7 @@ fn run(
             {
                 // 仅重建原根的读取通道，丢弃所有未结算调用。旧宿主释放资料锁后才能启动替代进程。
                 resume = bridge.root().map(str::to_owned);
+                resume_files = Some(bridge.take_rechecked_files());
                 checkpoint = bridge.checkpoint.take();
                 catalog.active = bridge.model().to_owned();
                 deliver(
@@ -194,6 +205,7 @@ fn serve(
     host: &mut host::Host,
     bridge: &mut bridge::Bridge<'_>,
     resume: Option<&str>,
+    mut resume_files: Option<attachments::Files>,
 ) -> io::Result<()> {
     let mut input = host.child.stdin.take().unwrap();
     let start = Instant::now();
@@ -202,6 +214,12 @@ fn serve(
             Ok(event) if event.stale(host.source) => continue,
             Ok(Event::Connected(_, result)) => {
                 let (pipe, identity) = result?;
+                if let Some(root) = resume
+                    && identity["root"].as_str() == Some(root)
+                    && let Some(files) = resume_files.take()
+                {
+                    bridge.restore_files(files);
+                }
                 bridge.connect(pipe, &identity, resume, ui)?;
             }
             Ok(Event::Output(_, bytes)) => bridge.feed(&bytes, &mut input, ui)?,

@@ -74,6 +74,14 @@ impl Surface {
     /// 旧回放的快照没有序号，不会接收增量。产品管道只接受有序、同一表面的更新。
     #[allow(dead_code)] // 由窗口和跨端单测调用
     pub(crate) fn update<'a>(&'a mut self, msg: &'a Value) -> io::Result<Vec<&'a Value>> {
+        match self.apply_packet(msg)? {
+            Some(rows) => Ok(rows.iter().collect()),
+            None => Ok(self.rows()),
+        }
+    }
+
+    /// Apply the same ordered packet before an incremental client projects its changed rows.
+    fn apply_packet<'a>(&mut self, msg: &'a Value) -> io::Result<Option<&'a [Value]>> {
         self.effects.clear();
         let sf = string(&msg["sf"])?;
         match msg["op"].as_str() {
@@ -81,7 +89,7 @@ impl Surface {
                 let rows = msg["nodes"].as_array().ok_or_else(malformed)?;
                 *self = Self::new(sf);
                 let Some(seq) = msg["s"].as_u64() else {
-                    return Ok(rows.iter().collect());
+                    return Ok(Some(rows));
                 };
                 if let Some(value) = msg.get("suspended") {
                     self.suspended = value.as_bool().ok_or_else(malformed)?;
@@ -118,7 +126,15 @@ impl Surface {
             }
             _ => return Err(malformed()),
         }
-        Ok(self.rows())
+        Ok(None)
+    }
+
+    #[allow(dead_code)] // Used by the Rune client, not the bridge.
+    pub(crate) fn apply_patch(&mut self, msg: &Value) -> io::Result<()> {
+        if msg["op"] != "patch" {
+            return Err(malformed());
+        }
+        self.apply_packet(msg).map(drop)
     }
 
     pub(crate) fn rows(&self) -> Vec<&Value> {

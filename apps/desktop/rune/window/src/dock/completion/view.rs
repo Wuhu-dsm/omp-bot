@@ -1,8 +1,10 @@
 use super::{Matches, candidates, change_scope, enabled, entries, scope_strip};
 use crate::dock::{actionable, bound_press, caption};
-use crate::skin::{glyph, palette};
+use crate::skin::{Frost, Glass, glass, glyph, palette};
 use crate::{State, shell::Suggestion};
-use rune::{Align, Color, El, Icon, ScrollSpec, Side, Span, col, el, row};
+use rune::{
+    Align, BackdropBlur, Color, El, Icon, OverscrollBehavior, ScrollSpec, Side, Span, col, el, row,
+};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -15,7 +17,6 @@ struct Style {
     ink: Color,
     muted: Color,
     accent: Color,
-    shadow: Color,
 }
 
 impl Style {
@@ -30,7 +31,6 @@ impl Style {
                 ink: c(0xf2eef7),
                 muted: c(0xafa7bd),
                 accent,
-                shadow: Color::BLACK.alpha(0.24),
             }
         } else {
             Self {
@@ -40,16 +40,53 @@ impl Style {
                 ink: c(0x29292d),
                 muted: c(0x87868c),
                 accent,
-                shadow: c(0x2d2030).alpha(0.075),
             }
         }
     }
 
-    fn card(self, item: El, radius: f32) -> El {
-        item.radius(radius)
-            .fill(self.sheet)
+    fn command(self, dark: bool) -> Self {
+        let c = Color::srgb;
+        if dark {
+            Self {
+                sheet: c(0x1e2028),
+                hair: palette(dark).border,
+                selected: c(0xe7edf8).alpha(0.14),
+                ink: c(0xe8ecf4),
+                muted: c(0xa7acb7),
+                ..self
+            }
+        } else {
+            Self {
+                sheet: c(0xf0f2f6),
+                hair: Color::BLACK.alpha(0.15),
+                selected: Color::BLACK.alpha(0.08),
+                ink: c(0x393939),
+                muted: c(0x616161),
+                ..self
+            }
+        }
+    }
+
+    fn card(self, item: El, radius: f32, dark: bool) -> El {
+        let item = item
+            .radius(radius)
+            .fill(self.sheet.alpha(if dark { 0.97 } else { 0.978 }))
             .border(1., self.hair)
-            .shadow(4., 22., self.shadow)
+            .backdrop_blur(BackdropBlur::new(22.));
+        if dark {
+            item.shadow(4., 22., Color::BLACK.alpha(0.24))
+                .shadow(1., 4., Color::BLACK.alpha(0.10))
+        } else {
+            item.shadow(3., 9., Color::srgb(0x291f20).alpha(0.05))
+                .shadow(12., 35., Color::srgb(0x2d2030).alpha(0.045))
+        }
+    }
+
+    fn command_card(self, item: El, frost: Frost, width: f32) -> El {
+        glass(item, frost, width, 17., Glass::Popover)
+            .fill(self.sheet.alpha(if frost.dark { 0.72 } else { 0.74 }))
+            .border(1., self.hair)
+            .backdrop_blur(frost.blur(18.))
     }
 }
 
@@ -118,6 +155,13 @@ fn icon(name: &str, size: f32, color: Color, fallback: &str) -> El {
         }};
     }
     let glyph_name = match name {
+        "code" | "file-code" => shape!("completion-code", "m8 5-6 7 6 7m8-14 6 7-6 7"),
+        "cpu" => shape!(
+            "completion-cpu",
+            "M6 6h12v12H6zM10 10h4v4h-4zM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"
+        ),
+        "spark" | "swap" | "eraser" | "pin" | "overview" => name,
+        "bulb" | "lightbulb" | "skill" => "bulb",
         "keyboard" => shape!(
             "completion-keyboard",
             "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 13h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 16h8"
@@ -139,11 +183,12 @@ fn icon(name: &str, size: f32, color: Color, fallback: &str) -> El {
         ),
         "file" | "file-text" | "diff" | "export" | "news" => "file-text",
         "folder" | "folder-open" => "folder",
+        "folder-plus" => "folder-plus",
         "sliders" => "sliders",
         "settings" | "gear" => "settings",
         "terminal" | "square-terminal" | "shell" | "action" => "square-terminal",
         "plus" | "circle-plus" => "plus",
-        "cpu" | "model" | "brain" => "memory",
+        "model" | "brain" => "memory",
         "git" | "git-branch" | "branch" | "commit" | "git-pull-request" => "branch",
         "lock" | "key" | "lock-keyhole" => "lock-keyhole",
         "layers" | "stack" | "compress" => "layers",
@@ -154,7 +199,7 @@ fn icon(name: &str, size: f32, color: Color, fallback: &str) -> El {
         "clock" | "history" | "pause" => "clock",
         "copy" | "clipboard" => "copy",
         "close" | "exit" | "log-out" | "signOut" | "x" => "close",
-        "trash" | "trash-2" | "eraser" => "trash",
+        "trash" | "trash-2" => "trash",
         "alert" | "warning" => "warning",
         "arrow-left" => "arrow-left",
         "arrow-right" | "chevron-right" | "share" | "handoff" => "chevron-right",
@@ -162,7 +207,7 @@ fn icon(name: &str, size: f32, color: Color, fallback: &str) -> El {
         "shield" => "shield-check",
         "prompt" | "plan" | "session" => "overview",
         "jobs" | "stats" | "gauge" | "wave" | "broadcast" => "activity",
-        "skill" => "pencil",
+        "mic" | "microphone" => "mic",
         _ if name.starts_with("provider:") => "memory",
         _ => fallback,
     };
@@ -192,7 +237,7 @@ fn line(value: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
         .shrink()
 }
 
-fn marked(value: Cow<'_, str>, query: &str, hits: &Value, p: Style) -> El {
+fn marked(value: Cow<'_, str>, query: &str, hits: &Value, p: Style, size: f32) -> El {
     let mut spans: Vec<_> = hits
         .as_array()
         .into_iter()
@@ -211,7 +256,7 @@ fn marked(value: Cow<'_, str>, query: &str, hits: &Value, p: Style) -> El {
     {
         spans.push(Span::new(0, query.len()).bg(p.accent.alpha(0.16), 0.));
     }
-    let text = line(value.into_owned(), 13., 450., p.ink);
+    let text = line(value.into_owned(), size, 400., p.ink);
     if spans.is_empty() {
         text
     } else {
@@ -219,8 +264,27 @@ fn marked(value: Cow<'_, str>, query: &str, hits: &Value, p: Style) -> El {
     }
 }
 
+fn file_item(item: &Value) -> bool {
+    item["id"].as_str().is_some_and(|id| id.starts_with("file:"))
+}
+
+fn file_group(item: &Value) -> &'static str {
+    match item["facts"]["right"].as_str() {
+        Some("recent") => "最近打开",
+        Some("dirty") => "已修改",
+        _ => "项目目录",
+    }
+}
+
 fn fact(item: &Value) -> Cow<'_, str> {
     let right = plain(&item["facts"]["right"]);
+    if file_item(item) {
+        match right.as_ref() {
+            "dir" => return Cow::Borrowed("目录"),
+            "dirty" | "recent" => return Cow::Borrowed(file_group(item)),
+            _ => {}
+        }
+    }
     if right.is_empty() {
         plain(&item["facts"]["meta"])
     } else {
@@ -235,6 +299,7 @@ fn scope_header(
     props: &Value,
     selected: Option<&Value>,
     width: f32,
+    files_only: bool,
 ) -> El {
     let scopes = entries(props, "scopes");
     let active = props["scope"].as_str();
@@ -242,28 +307,31 @@ fn scope_header(
     let gap = if wide { 7. } else { 4. };
     let height: f32 = if wide { 40. } else { 34. };
     let buttons = SCOPE_ICONS.len() as f32;
-    let button_width = height.min(((width - gap * (buttons - 1.)) / buttons).max(0.));
-    let mut bar = row().w_full().h(height).center_y().gap(gap);
-    if width > 415. {
+    let show_preview = width > 415.;
+    let inset = if show_preview { 0. } else { 2. };
+    let button_width = height.min(((width - inset * 2. - gap * (buttons - 1.)) / buttons).max(0.));
+    let mut bar = row().w_full().h(height).center_y().gap(gap).px(inset);
+    let dark = s.ui.dark;
+    if show_preview {
         let current = scopes.iter().find(|scope| scope["id"].as_str() == active);
         let status = selected
             .map(fact)
             .filter(|v| !v.is_empty())
             .or_else(|| current.map(scope_label));
         let (head, icon) = if let Some(item) = selected {
-            (plain(&item["label"]), model_icon(item, 17., p.muted))
+            (plain(&item["label"]), model_icon(item, 18., p.ink))
         } else if let Some(scope) = current {
             (
                 scope_label(scope),
                 icon(
                     scope["icon"].as_str().unwrap_or_default(),
-                    17.,
-                    p.muted,
+                    18.,
+                    p.ink,
                     "file-text",
                 ),
             )
         } else {
-            (Cow::Borrowed("引用"), glyph("paperclip", 17., p.muted))
+            (Cow::Borrowed("引用"), glyph("paperclip", 18., p.ink))
         };
         let mut preview = row()
             .key("mention-preview")
@@ -271,21 +339,22 @@ fn scope_header(
             .min_w(0.)
             .grow(1.)
             .center_y()
-            .gap(8.)
-            .px(if wide { 14. } else { 10. })
+            .gap(9.)
+            .px(if wide { 15. } else { 10. })
             .child(icon)
-            .child(line(head.into_owned(), 13., 450., p.ink).grow(1.));
+            .child(line(head.into_owned(), if wide { 15. } else { 13. }, 400., p.ink).grow(1.));
         if wide && let Some(status) = status {
             preview = preview.child(line(status.into_owned(), 12., 400., p.muted).max_w_frac(0.36));
         }
-        bar = bar.child(p.card(preview, height * 0.5));
+        bar = bar.child(p.card(preview, height * 0.5, dark));
     } else {
         bar = bar.justify_between();
     }
     for (id, name, fallback) in SCOPE_ICONS {
         let scope = scopes.iter().find(|scope| scope["id"] == id);
-        let selected = active == Some(id);
         let live = scope.is_some_and(enabled);
+        let previewing = active.is_none() && files_only && id == "files" && live;
+        let selected = active == Some(id) || previewing;
         let name_of_icon = scope
             .and_then(|scope| scope["icon"].as_str())
             .unwrap_or(fallback);
@@ -302,17 +371,22 @@ fn scope_header(
             .h(height)
             .center()
             .label(name)
-            .help(if live {
+            .help(if previewing {
+                "正在显示文件，按 Tab 锁定分类".to_owned()
+            } else if live {
                 name.to_owned()
             } else {
                 format!("{name}不可用")
             })
             .child(icon(name_of_icon, 18., color, "file-text"));
-        button = p.card(button, height * 0.5);
+        button = p.card(button, height * 0.5, dark).a11y_selected(active == Some(id));
         button = if selected {
-            button.fill(p.ink).press_fill(p.ink.alpha(0.8))
+            button.fill(p.ink).press_fill(p.ink).press_scale(0.96)
         } else if live {
-            button.hover_fill(p.selected).press_fill(p.hair)
+            button
+                .hover_fill(p.selected)
+                .press_fill(p.hair)
+                .press_scale(0.96)
         } else {
             button
         };
@@ -333,57 +407,81 @@ fn scope_header(
     bar
 }
 
-fn notice(text: impl Into<String>, p: Style) -> El {
-    p.card(
-        row()
-            .key("completion-notice")
-            .role("status")
-            .w_full()
-            .h(43.)
-            .center_y()
-            .px(15.)
-            .child(line(text, 13., 400., p.muted)),
-        18.,
-    )
+const COMMAND_ROW: f32 = 32.;
+const COMMAND_INSET: f32 = 6.;
+
+fn command_details(row: El, detail: &str, status: &str, p: Style, width: f32) -> El {
+    let row = if width <= 300. && !status.is_empty() {
+        row.child(el().grow(1.))
+    } else {
+        row.child(line(detail, 13., 400., p.muted).grow(1.))
+    };
+    if status.is_empty() {
+        row
+    } else {
+        let max = if width <= 300. {
+            0.36
+        } else if width <= 475. {
+            0.26
+        } else {
+            0.38
+        };
+        row.child(line(status, 12., 400., p.muted).max_w_frac(max))
+    }
 }
 
-fn list_row(s: &State, item: &Suggestion, selected: bool, p: Style) -> El {
-    let name = item.label.trim_start_matches('/');
-    let color = if item.disabled { p.muted } else { p.ink };
+fn command_name_width(width: f32) -> f32 {
+    if width <= 475. { 0.51 } else { 0.60 }
+}
+
+fn list_row(item: &Suggestion, selected: bool, p: Style, width: f32) -> El {
+    let name = item.command.as_deref().unwrap_or(&item.label);
+    let icon_name = match item.command.as_deref() {
+        Some("advisor" | "modelpreset") => "spark",
+        Some("live") => "mic",
+        Some("clear") => "eraser",
+        Some("switch") => "swap",
+        Some("goal") => "pin",
+        Some("plan-review") => "overview",
+        Some("wt" | "worktree") => "folder-plus",
+        Some("git") => "git-branch",
+        _ => &item.icon,
+    };
     let fallback = match item.command.as_deref() {
         Some("new") => "plus",
         Some("hotkeys") => "sliders",
         Some("exit" | "quit" | "q") => "close",
         _ => "square-terminal",
     };
-    let mut content = row()
-        .child(icon(&item.icon, 14., color, fallback))
-        .child(
-            line(name, 13., 500., color).max_w_frac(if s.column_width() < 415. {
-                0.62
-            } else {
-                0.53
-            }),
-        )
-        .child(line(&item.detail, 13., 400., p.muted).grow(1.));
-    if (selected || s.draft.text.trim() != "/")
-        && let Some(command) = &item.command
-    {
-        content = content.child(line(format!("/{command}"), 12., 400., p.muted).max_w_frac(0.30));
-    }
-    if !item.status.is_empty() {
-        let status = match item.status.as_str() {
-            "off" => "已关闭",
-            "on" => "已开启",
-            "plan mode inactive" => "未开启计划模式",
-            other => other,
-        };
-        content = content.child(line(status, 12., 400., p.muted).max_w_frac(0.24));
-    }
-    content
+    let fg = if selected { p.ink } else { p.muted };
+    let status = match item.status.as_str() {
+        "off" => "已关闭",
+        "on" => "已开启",
+        "plan mode inactive" => "非计划模式",
+        other => other,
+    };
+    let name = single_line(Cow::Borrowed(name.trim_start_matches('/')));
+    let detail = single_line(Cow::Borrowed(&item.detail));
+    let status = single_line(Cow::Borrowed(status));
+    command_details(
+        row()
+            .child(icon(icon_name, 15., fg, fallback))
+            .child(line(name.into_owned(), 13., 400., p.ink).max_w_frac(command_name_width(width))),
+        &detail,
+        &status,
+        p,
+        width,
+    )
 }
 
-fn mention_row(props: &Value, item: &Value, p: Style, width: f32) -> El {
+fn mention_row(
+    props: &Value,
+    item: &Value,
+    p: Style,
+    width: f32,
+    slash: bool,
+    selected: bool,
+) -> El {
     let label = plain(&item["label"]);
     let query = props["query"].as_str().unwrap_or_default();
     let hits = if let Some(id) = item["id"].as_str() {
@@ -392,11 +490,23 @@ fn mention_row(props: &Value, item: &Value, p: Style, width: f32) -> El {
         &item["hits"]
     };
     let detail = plain(&item["detail"]);
-    let mut content = row()
-        .child(model_icon(item, 16., p.muted))
-        .child(marked(label, query, hits, p).max_w_frac(0.57))
-        .child(line(detail.into_owned(), 13., 400., p.muted).grow(1.));
-    if width > 415. {
+    let size = if !slash && width > 610. { 15. } else { 13. };
+    let icon_color = if slash && !selected { p.muted } else { p.ink };
+    let content = row()
+        .child(model_icon(item, if slash { 15. } else { 16. }, icon_color))
+        .child(marked(label, query, hits, p, size).max_w_frac(if slash {
+            command_name_width(width)
+        } else if width <= 415. {
+            0.62
+        } else {
+            0.53
+        }));
+    if slash {
+        return command_details(content, &detail, &fact(item), p, width);
+    }
+    let mut content =
+        content.child(line(detail.into_owned(), size.min(14.), 400., p.muted).grow(1.));
+    if width > 610. {
         let status = fact(item);
         if !status.is_empty() {
             content = content.child(line(status.into_owned(), 12., 400., p.muted).max_w_frac(0.24));
@@ -411,10 +521,12 @@ fn bind_row(
     list: &Matches<'_>,
     node: Option<&Rc<str>>,
     i: usize,
-    p: Style,
+    selected: bool,
 ) -> El {
     let live = list.enabled(i);
-    let item = actionable(s, item.press_fill(p.hair), live)
+    let item = actionable(s, item, live)
+        .role("option")
+        .a11y_selected(selected)
         .focusable(false)
         .preserve_focus_on_press(true);
     let Some(id) = list.id(i).filter(|_| live) else {
@@ -467,27 +579,77 @@ fn bind_row(
     })
 }
 
-fn slash_rows(height: f32) -> f32 {
-    ((height * 0.51 - 10.) / 28.).floor().clamp(1., 13.)
-}
-
 pub(in crate::dock) fn popup(s: &State) -> Option<El> {
     let list = candidates(s)?;
-    let p = Style::new(s);
-    let width = s.column_width();
+    let dark = s.ui.dark;
+    let slash = s.draft.text.trim_start().starts_with('/');
+    let mention = !slash && matches!(list, Matches::Mention(..));
+    let file = matches!(list, Matches::Files(..));
+    let mut p = Style::new(s);
+    let mut width = s.column_width();
+    if slash {
+        p = p.command(dark);
+        width = width.min(680.);
+    }
+    let inner_width = if slash { width - 2. } else { width };
     let selected = list.selected(s);
     let node = list.node().map(Rc::<str>::from);
-    let mention = matches!(list, Matches::Mention(..));
-    let file = matches!(list, Matches::Files(..));
+    let radius = if slash { 17. } else { 18. };
+    let panel = |item| {
+        if slash {
+            p.command_card(item, s.ui.frost(), width)
+        } else {
+            p.card(item, radius, dark)
+        }
+    };
+    let notice = |text: &str| {
+        row()
+            .key("completion-notice")
+            .role("status")
+            .w_full()
+            .h(if slash {
+                COMMAND_ROW + 2. * COMMAND_INSET
+            } else {
+                43.
+            })
+            .center_y()
+            .px(if slash { COMMAND_INSET + 12. } else { 16. })
+            .child(line(text, if slash { 13. } else { 14. }, 400., p.ink))
+    };
+    let message_panel = |item| {
+        if slash {
+            panel(item)
+        } else {
+            p.card(item, 20., dark)
+        }
+    };
     let mut popup = col()
         .key("completions")
         .w(width)
+        .min_h(0.)
         .gap(7.)
-        .anchored("composer", Side::Top, Align::Start, 7.)
+        .anchored_fit(
+            "composer",
+            Side::Top,
+            Align::Center,
+            if slash { 4. } else { 7. },
+        )
+        .anchored_flip(false)
         .anchored_margin(8.)
         .raise();
+    if slash {
+        popup = popup.anchored_in("conversation");
+    }
+    let mut file_sections = None;
     if let Matches::Mention(_, props) = &list {
         let items = entries(props, "items");
+        // 只给未分组的文件列表加标题，不改宿主索引，也不把缺少的历史补成一个组。
+        if mention && props["query"] == "" && !items.is_empty()
+            && items.iter().all(file_item)
+            && !entries(props, "order").iter().any(Value::is_object)
+        {
+            file_sections = Some(items);
+        }
         #[cfg(feature = "native")]
         let hovered = s
             .controls
@@ -497,7 +659,12 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
             .and_then(|id| items.iter().position(|item| item["id"] == id));
         #[cfg(not(feature = "native"))]
         let hovered = None;
-        if scope_strip(s) && !entries(props, "scopes").is_empty() {
+        if mention
+            && props["state"] != "error"
+            && (!items.is_empty() || props["query"] == "")
+            && !entries(props, "scopes").is_empty()
+            && scope_strip(s)
+        {
             popup = popup.child(scope_header(
                 s,
                 p,
@@ -505,6 +672,7 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
                 props,
                 hovered.or(selected).and_then(|i| items.get(i)),
                 width,
+                file_sections.is_some(),
             ));
         }
         if props["state"] == "error" {
@@ -512,7 +680,7 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
                 .iter()
                 .any(|action| action["id"] == "retry-completion" && enabled(action))
             {
-                return Some(popup.child(notice("未能加载候选项", p)));
+                return Some(popup.child(message_panel(notice("未能加载候选项"))));
             }
             let target = node.as_ref()?.to_string();
             let retry = actionable(
@@ -525,8 +693,8 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
                     .radius(10.)
                     .center()
                     .hover_fill(p.selected)
-                    .press_fill(p.hair)
-                    .child(line("重试", 13., 500., p.accent)),
+                    .press_scale(0.96)
+                    .child(line("重试", 13., 500., p.ink)),
                 true,
             )
             .focusable(false)
@@ -540,14 +708,16 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
                     tx.focus("editor", false);
                 }
             });
-            return Some(popup.child(notice("未能加载候选项", p).justify_between().child(retry)));
+            return Some(popup.child(message_panel(
+                notice("未能加载候选项").justify_between().child(retry),
+            )));
         }
         if let Some(message) = match props["state"].as_str() {
-            Some("loading") => Some(Cow::Borrowed("正在查找候选项…")),
-            _ if items.is_empty() => Some(Cow::Borrowed("没有匹配的结果")),
+            Some("loading") => Some("正在查找候选项…"),
+            _ if items.is_empty() => Some("没有匹配的结果"),
             _ => None,
         } {
-            return Some(popup.child(notice(message, p)));
+            return Some(popup.child(message_panel(notice(message))));
         }
         let level = &props["level"];
         if let Some(current) = level["value"].as_str() {
@@ -576,83 +746,138 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
                             .child(el().grow(1.))
                             .child(line("Shift+←/→", 12., 400., p.muted)),
                         18.,
+                        dark,
                     ),
                 );
             }
         }
     } else if list.len() == 0 {
-        return Some(popup.child(notice(
-            if file {
-                "没有匹配的项目文件"
-            } else {
-                "没有匹配的结果"
-            },
-            p,
-        )));
+        return Some(popup.child(message_panel(notice(if file {
+            "没有匹配的项目文件"
+        } else {
+            "没有匹配的结果"
+        }))));
     }
-    let height = if mention || file {
-        (s.ui.height * 0.43).min(280.)
-    } else {
-        28. * slash_rows(s.ui.height) + 10.
-    };
     let mut results = col()
         .key("completion-list")
+        .role("listbox")
+        .label(if slash {
+            "指令与技能"
+        } else {
+            "补全候选"
+        })
         .w_full()
-        .max_h(height)
+        .min_h(0.)
+        .shrink()
         .scroll(ScrollSpec::default())
-        .px(if mention { 7. } else { 0. })
-        .py(if mention { 7. } else { 4. });
+        .overscroll_behavior(OverscrollBehavior::Contain);
+    results = if slash {
+        results
+            .max_h(10. * COMMAND_ROW + 2. * COMMAND_INSET)
+            .scroll_margin(COMMAND_INSET)
+            .pl(COMMAND_INSET)
+            .pr(COMMAND_INSET + 1.)
+            .py(COMMAND_INSET)
+    } else {
+        results
+            .max_h((s.ui.height * 0.43).min(280.) - 2.)
+            .px(if mention { 7. } else { 0. })
+            .py(if mention { 7. } else { 4. })
+    };
+    let (left, right, gap) = match (slash, inner_width) {
+        (true, w) if w <= 475. => (8., 8., 7.),
+        (true, _) => (12., 10., 10.),
+        (false, w) if w <= 610. => (7., 7., 7.),
+        (false, _) => (11., 11., 10.),
+    };
     let mut order = match &list {
         Matches::Mention(_, props) => entries(props, "order").iter().peekable(),
         _ => [].iter().peekable(),
     };
+    let heading = |name: Cow<'_, str>| {
+        let color = if slash {
+            p.muted
+        } else {
+            Color::srgb(if dark { 0xa198b0 } else { 0x635466 })
+        };
+        line(name.into_owned(), 13., 550., color)
+            .role("heading")
+            .px(11.)
+            .pt(7.)
+            .pb(3.)
+            .h(30.)
+    };
+    let mut last_group = None;
     for i in 0..list.len() {
         let is_selected = selected == Some(i);
-        if let Matches::Mention(_, _) = &list {
-            while let Some(group) = order.next_if(|entry| entry.is_object()) {
-                let name = plain(&group["label"]);
-                results = results.child(line(name.into_owned(), 13., 550., p.muted).px(9.).h(24.));
+        if let Some(items) = file_sections {
+            let group = file_group(&items[i]);
+            if last_group != Some(group) {
+                results = results.child(heading(Cow::Borrowed(group)));
+                last_group = Some(group);
             }
-            order.next();
         }
-        let content = match &list {
-            Matches::List(_, rows) => list_row(s, &rows[i], is_selected, p),
-            Matches::Mention(_, props) => mention_row(props, &entries(props, "items")[i], p, width),
-            Matches::Files(_, paths) => row().child(glyph("file-text", 16., p.muted)).child(line(
-                paths[i].as_str(),
-                13.,
-                400.,
-                p.ink,
-            )),
-        };
-        let narrow = width <= 610.;
+        while let Some(group) = order.next_if(|entry| entry.is_object()) {
+            results = results.child(heading(plain(&group["label"])));
+        }
+        order.next();
+        let content =
+            match &list {
+                Matches::List(_, rows) => list_row(&rows[i], is_selected, p, inner_width),
+                Matches::Mention(_, props) => mention_row(
+                    props,
+                    &entries(props, "items")[i],
+                    p,
+                    inner_width,
+                    slash,
+                    is_selected,
+                ),
+                Matches::Files(_, paths) => row()
+                    .child(glyph("file-text", 16., p.muted))
+                    .child(line(paths[i].as_str(), 13., 400., p.ink)),
+            };
+        let live = list.enabled(i);
         let mut item = content
             .key(format!("completion-{i}"))
             .w_full()
-            .h(if mention || file { 34. } else { 28. })
+            .h(if slash { COMMAND_ROW } else { 34. })
             .center_y()
-            .px(if narrow { 7. } else { 11. })
-            .gap(if mention && !narrow { 10. } else { 8. });
-        if mention {
-            item = item.radius(11.);
-        }
+            .pl(left)
+            .pr(right)
+            .gap(gap)
+            .radius(if slash {
+                10.
+            } else if mention {
+                11.
+            } else {
+                0.
+            });
         if is_selected {
             item = item.fill(p.selected);
-        } else if (mention || file) && list.enabled(i) {
-            item = item.hover_fill(p.hair);
         }
-        results = results.child(bind_row(s, item, &list, node.as_ref(), i, p));
+        if !live {
+            item = item.opacity(if slash { 0.70 } else { 0.48 });
+        } else if slash {
+            item = item
+                .border(1., Color::TRANSPARENT)
+                .hover_border(p.ink.alpha(0.22))
+                .hover_fill(p.ink.alpha(0.05))
+                .press_fill(p.selected);
+        } else {
+            if !is_selected {
+                item = item.hover_fill(p.hair);
+            }
+            item = item.press_fill(p.hair);
+        }
+        results = results.child(bind_row(s, item, &list, node.as_ref(), i, is_selected));
     }
-    Some(popup.child(p.card(results, 18.).clip_rounded(18.)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::slash_rows;
-
-    #[test]
-    fn signed_sizes_fit_whole_slash_rows() {
-        assert_eq!(slash_rows(880.), 13.);
-        assert_eq!(slash_rows(620.), 10.);
-    }
+    Some(
+        popup.child(panel(
+            col()
+                .w_full()
+                .min_h(0.)
+                .shrink()
+                .child(results.clip_rounded(radius - 1.)),
+        )),
+    )
 }

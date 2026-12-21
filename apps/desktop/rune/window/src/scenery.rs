@@ -171,6 +171,24 @@ impl Scene {
         due
     }
 
+    pub(crate) fn plain(&self, dark: bool, reduced: bool, welcome: bool) {
+        let mut world = self.0.borrow_mut();
+        if world.view.dark != dark || !welcome {
+            world.pi = None;
+            world.last_pi = None;
+        }
+        if world.view.dark != dark {
+            world.atlas = None;
+        }
+        world.view.dark = dark;
+        world.view.welcome = welcome;
+        world.view.reduced = reduced;
+        world.view.explore = false;
+        world.press = None;
+        world.previous_x = None;
+        world.traffic.follow = None;
+    }
+
     pub fn backdrop(
         &self,
         width: f32,

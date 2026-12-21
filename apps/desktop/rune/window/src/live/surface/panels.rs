@@ -287,10 +287,9 @@ fn parse_hotkeys(group: &[&Value]) -> HotkeysSheet {
         .map(localize_hotkeys_head)
         .unwrap_or_else(|| "快捷键".into());
     let mut groups = Vec::new();
-    for &section in group
-        .iter()
-        .filter(|n| n["k"] == "section" && role(n) == "omp.hotkeys.group" && n["p"]["hidden"] != true)
-    {
+    for &section in group.iter().filter(|n| {
+        n["k"] == "section" && role(n) == "omp.hotkeys.group" && n["p"]["hidden"] != true
+    }) {
         let section_id = section["id"].as_str().unwrap_or_default();
         let title = section["p"]["head"]
             .as_str()
@@ -328,10 +327,7 @@ fn parse_hotkeys(group: &[&Value]) -> HotkeysSheet {
                 let cells = cols
                     .iter()
                     .map(|(col_id, _, _)| {
-                        let spans = cells_obj
-                            .get(col_id)
-                            .map(parse_spans)
-                            .unwrap_or_default();
+                        let spans = cells_obj.get(col_id).map(parse_spans).unwrap_or_default();
                         (col_id.clone(), spans)
                     })
                     .collect();
@@ -355,9 +351,7 @@ fn parse_hotkeys(group: &[&Value]) -> HotkeysSheet {
                 && n["p"]["actions"]["click"] == "close"
                 && n["parent"].as_str().is_some_and(|pid| {
                     group.iter().any(|p| {
-                        p["id"].as_str() == Some(pid)
-                            && p["k"] == "row"
-                            && role(p) == "omp.actions"
+                        p["id"].as_str() == Some(pid) && p["k"] == "row" && role(p) == "omp.actions"
                     })
                 })
         })
@@ -475,18 +469,14 @@ fn parse_history(root: &Value) -> Option<HistoryPicker> {
         items,
         can_insert: has_act("insert"),
         can_close: has_act("close"),
-        can_clear: actions.is_some_and(|list| {
-            list.iter()
-                .any(|a| a["id"] == "clear" && accepts_input(a))
-        }),
+        can_clear: actions
+            .is_some_and(|list| list.iter().any(|a| a["id"] == "clear" && accepts_input(a))),
     })
 }
 
 fn mono_font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
-        .family(Family::Named(
-            "Cascadia Mono, Consolas, DengXian, Microsoft YaHei UI",
-        ))
+        .family(Family::Named(crate::skin::MONO))
         .lh(size * 1.35)
 }
 
@@ -835,8 +825,16 @@ fn keycap_badge(s: &State, p: Palette, raw: &str) -> El {
         .center()
         .fill(face)
         .border(1., lip)
-        .shadow(0., 1.5, Color::BLACK.alpha(if s.ui.dark { 0.42 } else { 0.14 }))
-        .child(text(format_key_label(raw)).font(mono_font(11.5, 550.)).color(p.ink))
+        .shadow(
+            0.,
+            1.5,
+            Color::BLACK.alpha(if s.ui.dark { 0.42 } else { 0.14 }),
+        )
+        .child(
+            text(format_key_label(raw))
+                .font(mono_font(11.5, 550.))
+                .color(p.ink),
+        )
 }
 
 fn code_chip(p: Palette, raw: &str) -> El {
@@ -847,7 +845,11 @@ fn code_chip(p: Palette, raw: &str) -> El {
         .center()
         .fill(p.cyan.alpha(0.11))
         .border(1., p.cyan.alpha(0.24))
-        .child(text(raw.to_owned()).font(mono_font(11.5, 500.)).color(p.ink))
+        .child(
+            text(raw.to_owned())
+                .font(mono_font(11.5, 500.))
+                .color(p.ink),
+        )
 }
 
 fn hotkey_spans(s: &State, p: Palette, runs: &[SpanRun], is_key_col: bool) -> El {
@@ -891,11 +893,7 @@ fn hotkeys_overlay(s: &State, sheet: &HotkeysSheet) -> El {
     let compact = s.ui.stage() < 580.;
     let card_w = (s.ui.stage() - 48.).clamp(300., 760.);
     let card_max_h = (s.ui.height - 96.).clamp(220., 640.);
-    let key_col_w = if compact {
-        (card_w - 56.) * 0.42
-    } else {
-        228.
-    };
+    let key_col_w = if compact { (card_w - 56.) * 0.42 } else { 228. };
     let total_rows: usize = sheet.groups.iter().map(|g| g.rows.len()).sum();
     let close_id_dismiss = sheet.close.as_ref().map(|c| c.id.clone());
     let mut card = col()
@@ -906,7 +904,11 @@ fn hotkeys_overlay(s: &State, sheet: &HotkeysSheet) -> El {
         .border(1., p.cyan.alpha(0.22))
         .fill(p.popover)
         .backdrop_blur(20.)
-        .shadow(12., 34., Color::BLACK.alpha(if s.ui.dark { 0.46 } else { 0.20 }))
+        .shadow(
+            12.,
+            34.,
+            Color::BLACK.alpha(if s.ui.dark { 0.46 } else { 0.20 }),
+        )
         .clip_rounded(18.)
         .hit()
         .on_press(|_: &mut State, tx: &mut Tx| tx.live_only())
@@ -969,13 +971,12 @@ fn hotkeys_overlay(s: &State, sheet: &HotkeysSheet) -> El {
         .gap(16.)
         .scroll(ScrollSpec::default());
     if sheet.groups.is_empty() {
-        body = body.child(
-            row()
-                .w_full()
-                .py(24.)
-                .center()
-                .child(label("当前无已挂载快捷键", 13., 400., p.muted)),
-        );
+        body = body.child(row().w_full().py(24.).center().child(label(
+            "当前无已挂载快捷键",
+            13.,
+            400.,
+            p.muted,
+        )));
     }
     for (gi, group) in sheet.groups.iter().enumerate() {
         let mut sec = col()
@@ -1166,7 +1167,11 @@ fn history_overlay(s: &State, history: &HistoryPicker) -> El {
         .border(1., p.cyan.alpha(0.22))
         .fill(p.popover)
         .backdrop_blur(20.)
-        .shadow(12., 34., Color::BLACK.alpha(if s.ui.dark { 0.46 } else { 0.20 }))
+        .shadow(
+            12.,
+            34.,
+            Color::BLACK.alpha(if s.ui.dark { 0.46 } else { 0.20 }),
+        )
         .clip_rounded(16.)
         .hit()
         .on_press(|_: &mut State, tx: &mut Tx| tx.live_only())
@@ -1207,7 +1212,13 @@ fn history_overlay(s: &State, history: &HistoryPicker) -> El {
             .radius(7.)
             .center()
             .child(glyph("close", 13., p.secondary));
-        header.child(history_action_button(s, icon_btn, &history.id, "close", "关闭"))
+        header.child(history_action_button(
+            s,
+            icon_btn,
+            &history.id,
+            "close",
+            "关闭",
+        ))
     } else {
         header
     };
@@ -1252,7 +1263,9 @@ fn history_overlay(s: &State, history: &HistoryPicker) -> El {
             "清空搜索",
         ));
     }
-    card = card.child(query_bar).child(el().w_full().h(1.).fill(p.line));
+    card = card
+        .child(query_bar)
+        .child(el().w_full().h(1.).fill(p.line));
 
     let mut list = col()
         .key("history-list")
@@ -1264,13 +1277,12 @@ fn history_overlay(s: &State, history: &HistoryPicker) -> El {
         .gap(2.)
         .scroll(ScrollSpec::default());
     if history.items.is_empty() {
-        list = list.child(
-            row()
-                .w_full()
-                .py(28.)
-                .center()
-                .child(label(&history.empty, 13., 400., p.muted)),
-        );
+        list = list.child(row().w_full().py(28.).center().child(label(
+            &history.empty,
+            13.,
+            400.,
+            p.muted,
+        )));
     } else {
         for (i, item) in history.items.iter().enumerate() {
             let selected = history.selected.as_deref() == Some(item.id.as_str());
@@ -1300,7 +1312,10 @@ fn history_overlay(s: &State, history: &HistoryPicker) -> El {
             if item.enabled && history_available(s, &history.id) {
                 let picker_id = history.id.clone();
                 let item_id = item.id.clone();
-                let identity = format!("{}:{}:history-row:{item_id}", s.live.binding, s.live.tree.id);
+                let identity = format!(
+                    "{}:{}:history-row:{item_id}",
+                    s.live.binding, s.live.tree.id
+                );
                 let row_btn = action(s, row_el, &item.label).preserve_focus_on_press(true);
                 list = list.child(dock::bound_press(row_btn, &identity, move |s, _, _| {
                     if !history_available(s, &picker_id) {
@@ -1359,7 +1374,10 @@ fn history_overlay(s: &State, history: &HistoryPicker) -> El {
         footer = footer.child(if enabled {
             history_action_button(s, insert_btn, &history.id, "insert", "插入选中提示")
         } else {
-            insert_btn.disabled(true).cursor(Cursor::Default).opacity(0.45)
+            insert_btn
+                .disabled(true)
+                .cursor(Cursor::Default)
+                .opacity(0.45)
         });
     }
     if history.can_close {

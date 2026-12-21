@@ -1,11 +1,33 @@
-//! 与 dev 的 Vice 样式变量同名。透明层保留背景，文字只从当前配色取色。
-use rune::{Color, El, Icon, icon};
+//! R8 的语义色。保留 dev 控件使用的键名。
+use rune::{BackdropBlur, Color, El, Icon, Shadow, el, icon};
 
-/// Chromium 在本机的首个已安装西文字体及简体中文回退。
+const SANS: &str = "Geist, PingFang SC, Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC";
+pub(crate) const MONO: &str = "Ioskeley Mono, Cascadia Mono, Consolas, Microsoft YaHei UI";
+
+pub(crate) fn app(
+    mut spec: rune::AppSpec<crate::State>,
+    init: impl FnOnce() -> crate::State + 'static,
+) -> rune::App<crate::State> {
+    spec.fonts = &[
+        include_bytes!("fonts/Geist.ttf"),
+        include_bytes!("fonts/IoskeleyMono.ttf"),
+    ];
+    spec.families = (SANS, MONO);
+    let app = spec.with_init(init);
+    #[cfg(windows)]
+    let app = app.font_smoothing(rune::FontSmoothing::DirectWrite);
+    app
+}
+
 pub fn font(size: f32, weight: f32) -> rune::TextStyle {
-    rune::TextStyle::new(size, weight).family(rune::Family::Named(
-        "Segoe UI Variable Text, Segoe UI, DengXian, Microsoft YaHei UI",
-    ))
+    rune::TextStyle::new(size, weight).family(rune::Family::Named(SANS))
+}
+
+/// CSS 的 color-mix、brightness 和 contrast 使用 sRGB 通道。
+pub(crate) fn srgb(c: Color, transform: impl Fn(usize, f32) -> f32) -> Color {
+    let channels = c.alpha(1.).premul_srgb(1.);
+    let byte = |i| (transform(i, channels[i]).clamp(0., 1.) * 255.).round() as u8;
+    Color::srgb_u8(byte(0), byte(1), byte(2)).alpha(c.a)
 }
 
 #[derive(Clone, Copy)]
@@ -22,7 +44,8 @@ pub struct Palette {
     pub popover: Color,
     pub line: Color,
     pub border: Color,
-    pub focus: Color,
+    pub glass_focus: Color,
+    pub send_fg: Color,
     pub pink: Color,
     pub violet: Color,
     pub cyan: Color,
@@ -35,50 +58,242 @@ pub fn palette(dark: bool) -> Palette {
     let c = Color::srgb;
     if dark {
         Palette {
-            ink: c(0xf5effa),
-            secondary: c(0xb9adc9),
-            muted: c(0xa198b0),
-            faint: c(0x5e5274),
-            stock: c(0x151522),
-            foil: c(0x9fb9cc),
-            chrome: c(0x130b22),
-            hover: c(0xff60b8).alpha(0.09),
-            control: c(0x1e1334),
-            popover: c(0x170e29),
-            line: c(0xff80ce).alpha(0.13),
-            border: c(0xff80ce).alpha(0.19),
-            focus: c(0xc6d1e1),
-            pink: c(0xff4fa3),
-            violet: c(0xb25cff),
-            cyan: c(0x1ae8f6),
-            cta_ink: c(0x0b1519),
-            picked: c(0x2a2e3c),
-            rule: c(0x565a6f),
-            active: c(0x1ae8f6),
+            ink: c(0xe8ecf4),
+            secondary: c(0xbec3cd),
+            muted: c(0xa0a5b0),
+            faint: c(0x878d99),
+            stock: c(0x1b1d20),
+            foil: c(0xbac4d2),
+            chrome: c(0x20222a),
+            hover: c(0xe7edf8).alpha(0.07),
+            control: c(0x272932),
+            popover: c(0x171921),
+            line: c(0xe0e6f5).alpha(0.07),
+            border: c(0xe0e6f5).alpha(0.10),
+            glass_focus: c(0xa0a5b0),
+            send_fg: c(0x171921),
+            pink: c(0xc8a5f7),
+            violet: c(0x56c6ea),
+            cyan: c(0x56c6ea),
+            cta_ink: c(0x1b1d20),
+            picked: c(0xe7edf8).alpha(0.14),
+            rule: c(0x383b43),
+            active: c(0x56c6ea),
         }
     } else {
         Palette {
-            ink: c(0x1b1322),
-            secondary: c(0x58465d),
-            muted: c(0x635466),
-            faint: c(0xa494ab),
-            stock: c(0xf7efec),
-            foil: c(0x99675f),
-            chrome: c(0xfaf0ee),
-            hover: c(0xf43f7f).alpha(0.06),
-            control: c(0xf2e2df),
-            popover: c(0xfffaf8),
-            line: c(0x944062).alpha(0.11),
-            border: c(0x944062).alpha(0.16),
-            focus: c(0x604144),
-            pink: c(0xf43f7f),
-            violet: c(0x9353f4),
-            cyan: c(0x00a3b4),
-            cta_ink: Color::WHITE,
-            picked: c(0xe9dbd7),
-            rule: c(0xbaa19f),
-            active: c(0x00a3b4),
+            ink: c(0x3b2f25),
+            secondary: c(0x685444),
+            muted: c(0x77604d),
+            faint: c(0x887460),
+            stock: c(0xf6eee2),
+            foil: c(0x705f50),
+            chrome: c(0xf8efe2),
+            hover: c(0x3b2f25).alpha(0.052),
+            control: c(0xefe7da),
+            popover: c(0xfbf2e6),
+            line: c(0x43331f).alpha(0.07),
+            border: c(0x43331f).alpha(0.10),
+            glass_focus: c(0x796e63),
+            send_fg: c(0xf1e9dc),
+            pink: c(0x87476d),
+            violet: c(0x337772),
+            cyan: c(0x337772),
+            cta_ink: c(0xf6eee2),
+            picked: c(0x3b2f25).alpha(0.09),
+            rule: c(0xdfd6c8),
+            active: c(0x337772),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Frost {
+    pub dark: bool,
+    pub scenery: bool,
+}
+
+impl crate::shell::Ui {
+    pub(crate) fn frost(&self) -> Frost {
+        Frost {
+            dark: self.dark,
+            scenery: self.show_scenery,
+        }
+    }
+}
+
+impl Frost {
+    pub(crate) fn blur(self, radius: f32) -> BackdropBlur {
+        let blur = BackdropBlur::new(radius);
+        if self.scenery {
+            blur.saturate(1.12)
+        } else {
+            blur
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Glass {
+    Card,
+    Popover,
+    JumpBottom,
+    Composer { focused: bool },
+}
+
+/// 光边只接收绘制，不参加测量、命中或焦点遍历。
+pub(crate) fn glass(pane: El, frost: Frost, width: f32, radius: f32, kind: Glass) -> El {
+    let dark = frost.dark;
+    let p = palette(dark);
+    let c = Color::srgb;
+    let white = Color::WHITE;
+    let black = Color::BLACK;
+    let clear = Color::TRANSPARENT;
+    let jump = matches!(kind, Glass::JumpBottom);
+    let line = if matches!(kind, Glass::Composer { focused: true }) {
+        p.ink.alpha(0.22)
+    } else if dark {
+        p.border
+    } else if jump {
+        p.line
+    } else {
+        c(0x4f3a1d).alpha(0.16)
+    };
+    let (tint, glow, x, rx, ry, shine) = if dark {
+        (
+            c(0x1a1d24).alpha(0.70),
+            8.,
+            0.15,
+            0.95,
+            30.,
+            c(0xe3edff).alpha(6. / 255.),
+        )
+    } else {
+        (
+            c(0xf8eddc).alpha(0.64),
+            188.,
+            0.26,
+            0.92,
+            26.,
+            white.alpha(4. / 15.),
+        )
+    };
+    let rim = el()
+        .pin(Some(1.), Some(1.), Some(1.), Some(1.))
+        .radius(radius)
+        .inert();
+    let rim = if dark {
+        rim.border_linear_gradient(
+            1.,
+            164_f32.to_radians(),
+            [
+                (0., c(0xeff4ff).alpha(21. / 255.)),
+                (0.12, c(0xedf2ff).alpha(6. / 255.)),
+                (0.45, clear),
+                (0.95, clear),
+                (1., white.alpha(4. / 255.)),
+            ],
+        )
+    } else {
+        rim.border_linear_gradient(
+            1.,
+            170_f32.to_radians(),
+            [
+                (0., white.alpha(201. / 255.)),
+                (0.13, white.alpha(84. / 255.)),
+                (0.42, white.alpha(1. / 15.)),
+                (0.74, clear),
+                (1., white.alpha(71. / 255.)),
+            ],
+        )
+    };
+    let shadow = |y, blur, spread, color| Shadow {
+        y,
+        blur,
+        spread,
+        color,
+        ..Default::default()
+    };
+    let pane = pane
+        .radius(radius)
+        .fill(tint)
+        .radial_gradient([x, 0.], [width * rx, ry], [(0., shine), (1., clear)])
+        .border(1., line)
+        .backdrop_blur(frost.blur(if jump { 12. } else { 16. }))
+        .box_shadow(Shadow {
+            inset: true,
+            y: 1.,
+            color: white.alpha(glow / 255.),
+            ..Default::default()
+        })
+        .child(rim);
+    let (far, near) = match (kind, dark) {
+        (Glass::JumpBottom, _) => return pane.box_shadow(shadow(1., 3., 0., black.alpha(5. / 255.))),
+        (Glass::Card, true) => (
+            shadow(5., 18., -8., black.alpha(7. / 15.)),
+            shadow(1., 2., 0., black.alpha(0.2)),
+        ),
+        (Glass::Card, false) => (
+            shadow(5., 14., -8., c(0x4a361d).alpha(21. / 255.)),
+            shadow(1., 1., 0., c(0x342715).alpha(4. / 255.)),
+        ),
+        (Glass::Popover, true) => (
+            shadow(16., 32., -10., black.alpha(10. / 15.)),
+            shadow(4., 12., 0., black.alpha(0.4)),
+        ),
+        (Glass::Popover, false) => (
+            shadow(14., 26., -8., c(0x40301b).alpha(43. / 255.)),
+            shadow(4., 9., 0., c(0x332613).alpha(11. / 255.)),
+        ),
+        (Glass::Composer { .. }, true) => (
+            shadow(7., 18., -5., black.alpha(4. / 15.)),
+            shadow(1., 3., 0., black.alpha(0.2)),
+        ),
+        (Glass::Composer { .. }, false) => (
+            shadow(8., 18., -5., c(0x55452b).alpha(25. / 255.)),
+            shadow(2., 6., 0., c(0x4b3a1e).alpha(8. / 255.)),
+        ),
+    };
+    let pane = pane.box_shadow(far).box_shadow(near);
+    match kind {
+        Glass::Composer { focused: true } => pane.box_shadow(shadow(0., 0., 2., p.hover)),
+        Glass::Composer { focused: false } => {
+            pane.hover_border(p.border.alpha(if dark { 0.19 } else { 0.18 }))
+        }
+        Glass::Popover if dark => pane.box_shadow(shadow(1., 3., 0., black.alpha(8. / 15.))),
+        _ => pane,
+    }
+}
+
+pub(crate) fn send_face(
+    button: El,
+    ui: &crate::shell::Ui,
+    p: Palette,
+    stop: bool,
+    enabled: bool,
+) -> El {
+    let ready = stop || enabled;
+    let fg = if ready { p.send_fg } else { p.secondary };
+    let button = button
+        .size(32., 32.)
+        .center()
+        .radius(16.)
+        .fill(if ready { p.ink } else { p.hover })
+        .child(glyph(if stop { "stop" } else { "arrow-up" }, 15., fg));
+    if enabled {
+        let motion = if ui.reduced {
+            rune::Anim::INSTANT
+        } else {
+            rune::Curve::tween_proportional(0.12, rune::Easing::EASE).into()
+        };
+        button
+            .hover_brightness(1.08)
+            .hover_motion(motion, motion)
+            .press_scale(0.96)
+            .press_scale_snap_reduced_motion(true)
+            .press_motion(motion, motion)
+    } else {
+        button.saturate(0.76)
     }
 }
 
@@ -103,16 +318,28 @@ pub fn glyph(name: &str, size: f32, color: Color) -> El {
         "folder-plus"=>"M3 5Q3 3 5 3h5l3 3h7q2 0 2 2v11q0 2-2 2H5q-2 0-2-2zM12 10v7m-3.5-3.5h7",
         "box"=>"M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10",
         "plus"=>"M4 12h16M12 4v16",
+        "mic"=>"M9 5a3 3 0 1 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4",
         "chevron-down"=>"M6 9l6 6 6-6",
         "chevron-up"=>"M6 15l6-6 6 6",
         "chevron-right"=>"M9 6l6 6-6 6",
+        "chevron-left"=>"M15 6l-6 6 6 6",
+        "message"=>"M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3v-3q-1 0-1-2V6q0-2 2-2zM7 9h10m-10 4h6",
+        "command"=>"M9 9H6a3 3 0 1 1 3-3v12a3 3 0 1 1-3-3h12a3 3 0 1 1-3 3V6a3 3 0 1 1 3 3z",
+        "link"=>"M9 15l6-6m-5 0L8 9a5 5 0 0 0-3 1l-2 3a5 5 0 0 0 7 7l3-3m1-2h2a5 5 0 0 0 3-1l2-3a5 5 0 0 0-7-7l-3 3",
+        "review"=>"M4 3h16v18H4zM8 9h8m-8 5 2 2 5-5",
+        "external-link"=>"M10 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-5M14 3h7v7m0-7L10 14",
         "arrow-up"=>"M12 20V4m-8 8 8-8 8 8",
         "arrow-left"=>"M20 12H4m8 8-8-8 8-8",
+        "arrow-right"=>"M4 12h16m-8-8 8 8-8 8",
+        "retry"=>"M20 10a8 8 0 1 0-1 7m1-13v6h-6",
+        "refresh"=>"M20 6v5h-5M4 18v-5h5M5.5 9A7.5 7.5 0 0 1 18.5 6.8L20 11M18.5 15A7.5 7.5 0 0 1 5.5 17.2L4 13",
+        "image"=>"M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M3 16l5-5 4 4 3-3 6 5M15 8h.1",
         "sliders"=>"M21 4H9m-4 0H3m18 8h-2m-4 0H3m18 8H9m-4 0H3M9 2v4m6 4v4m-6 4v4",
         "arrow-down"=>"M12 4v16m-8-8 8 8 8-8",
         "activity"=>"M2 12h5l3-9 4 18 3-9h5",
         "corner-down-left"=>"M20 4v9q0 2-2 2H4l5 5m-5-5 5-5",
         "check"=>"M4 12l5 5L20 6",
+        "stop"=>"M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z",
         "search"=>"M17.6 10.8a6.8 6.8 0 1 1-13.6 0 6.8 6.8 0 0 1 13.6 0M16 16l5 5",
         "paperclip"=>"m21 11-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9.3 9.3a2 2 0 0 1-2.8-2.8L15 6",
         "lock-keyhole"=>"M6 10h12q2 0 2 2v8q0 2-2 2H6q-2 0-2-2v-8q0-2 2-2M7 10V7a5 5 0 0 1 10 0v3M12 15v2",
@@ -135,7 +362,11 @@ pub fn glyph(name: &str, size: f32, color: Color) -> El {
         "settings"=>"M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2.5M12 19.5V22M2 12h2.5m15 0H22M5 5l1.7 1.7M17.3 17.3 19 19M19 5l-1.7 1.7M6.7 17.3 5 19",
         "memory"=>"M3 4h18q1 0 1 1v10h-2v4H4v-4H2V5q0-1 1-1M6 8v3M10 8v3M14 8v3M18 8v3M4 15h16M8 15v4M12 15v4M16 15v4",
         "pencil"=>"M14 5l5 5M4 15L16.5 2.5a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-7 2z",
-        "pin"=>"M8 4h8l-1 5 3 4H6l3-4-1-5M12 13v8",
+        "pin"=>"M6 3h12l-2 4v4l3 3v1H5v-1l3-3V7zm6 12v6",
+        "spark"=>"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z",
+        "swap"=>"M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4",
+        "eraser"=>"m6 19-3-3a2 2 0 0 1 0-3L13 3a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8zm1-9 8 8m-6 3h13",
+        "bulb"=>"M9 14c0-3-3-3.5-3-7a6 6 0 1 1 12 0c0 3.5-3 4-3 7m-6 3h6m-5 4h4",
         "hide"=>"M3 3l18 18M9 10a3 3 0 0 0 5 5M6 6.5Q3 8 2 12q4 8 14 6M9 5q10-2 13 7l-3 4",
         "trash"=>"M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
         "clock"=>"M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 7v5l3 2",

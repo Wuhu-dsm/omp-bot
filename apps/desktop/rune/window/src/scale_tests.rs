@@ -148,10 +148,10 @@ fn scaled_hit_target() {
         }
         let button = engine.runtime_mut().presented("send").unwrap().0;
         let edge = engine.runtime_mut().presented("composer").unwrap().0;
-        assert_eq!(edge[3], 100.);
-        assert_eq!(button[2..], [34., 34.]);
-        assert!((button[0] + 46. - edge[0] - edge[2]).abs() < 0.01);
-        assert_eq!(button[1] + 45., edge[1] + edge[3]);
+        assert_eq!(edge[3], 85.);
+        assert_eq!(button[2..], [32., 32.]);
+        assert!((button[0] + 42. - edge[0] - edge[2]).abs() < 0.01);
+        assert_eq!(button[1] + 42., edge[1] + edge[3]);
         hit(&mut engine, "question", scale);
         for _ in 0..70 {
             engine.step_frame().unwrap();
@@ -224,7 +224,15 @@ fn scaled_hit_target() {
             snapshot(&mut engine, &scene("input-files"), level);
             hit(&mut engine, "completion-0", scale);
             assert_eq!(engine.state().ui.attachments, ["笔记.md", "概要.txt"]);
-            assert_eq!(engine.state().draft.text, "在这个会话继续。 ");
+            let draft = &engine.state().draft;
+            assert!(draft.text.contains("在这个会话继续。"));
+            assert_eq!(
+                draft
+                    .pills()
+                    .map(|(range, _)| &draft.text[range])
+                    .collect::<Vec<_>>(),
+                ["#1", "#2"]
+            );
             assert!(engine.state().intent.is_none());
             assert_eq!(engine.runtime_mut().presented_focus_key(), Some("editor"));
             engine.runtime_mut().update(|s, _| {

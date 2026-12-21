@@ -24,8 +24,17 @@ impl Pending {
     }
 }
 
+impl super::Session {
+    pub(crate) fn paste_editor(&self) -> Option<&str> {
+        self.editor
+            .as_str()
+            .filter(|_| self.binding["approval"] == "" && !self.tree.suspended)
+    }
+}
+
 pub(super) fn edit_event(s: &State) -> Option<Value> {
     if !s.live.client
+        || crate::dock::paste::shield_draft(s)
         || !crate::controls::active(s)
         || s.live.awaiting
         || s.live.edit_waiting
@@ -38,7 +47,6 @@ pub(super) fn edit_event(s: &State) -> Option<Value> {
             .any(|(range, original)| &s.draft.text[range] != original)
         || !s.ui.attachments.is_empty()
         || s.draft.has_extra_carets()
-        || crate::controls::stopping(s)
         || s.live.editor.is_null()
     {
         return None;
@@ -108,7 +116,7 @@ fn row(id: &str, p: &Value) -> Suggestion {
 fn command_copy(key: &str) -> Option<(&'static str, &'static str)> {
     Some(match key {
         "security" => ("安全检查", "配置、查看和比较 OMP 安全扫描"),
-        "setup" => ("配置供应商", "连接模型供应商"),
+        "setup" | "providers" => ("配置供应商", "连接模型供应商"),
         "plan-review" => ("审阅计划", "重新打开上一份计划，仅限计划模式"),
         "vibe" => ("快速模式", "切换快速模式，支持后台任务和只读工具"),
         "precise" => ("精确模式", "发现遗漏时自动继续"),
@@ -126,11 +134,11 @@ fn command_copy(key: &str) -> Option<(&'static str, &'static str)> {
         "usage" => ("使用情况和计费", "查看用量与剩余额度"),
         "init" => ("初始化", "为当前项目创建 AGENTS.md 文件"),
         "btw" => ("侧问", "另起一个问题，不打断当前回复"),
-        "move" => ("切换项目", "将当前会话移到另一个目录"),
-        "wt" => ("工作树", "在独立工作树中继续当前会话"),
+        "move" | "cd" => ("切换项目", "将当前会话移到另一个目录"),
+        "wt" | "worktree" => ("工作树", "在独立工作树中继续当前会话"),
         "fast" => ("快速", "切换到优先服务，可能增加用量"),
         "effort" => ("思考档位", "调整当前模型的推理深度"),
-        "model" => ("模型", "选择模型和思考档位"),
+        "model" | "models" => ("模型", "选择模型和思考档位"),
         "compact" => ("压缩上下文", "保留重要信息，腾出对话空间"),
         "plan" => ("计划模式", "先制定计划，确认后再修改文件"),
         "settings" => ("设置", "调整主题、输入和代理偏好"),
@@ -140,6 +148,70 @@ fn command_copy(key: &str) -> Option<(&'static str, &'static str)> {
         "context" => ("上下文", "查看用量分布和详细内容"),
         "agents" => ("代理中心", "配置代理的模型和顾问"),
         "help" => ("帮助", "查看使用说明"),
+        "ultrafast" => ("极速服务", "在支持的模型上切换极速服务"),
+        "slow" => ("低优先级服务", "切换弹性或低优先级服务"),
+        "skillful" => ("技能列表", "切换在本会话的系统提示中列出技能"),
+        "extended-context" => ("扩展上下文", "切换更长的上下文窗口"),
+        "computer" => ("电脑操作", "允许或停用本会话的电脑操作"),
+        "ratchet" => ("自动优化", "用评测反复改进模型工作流"),
+        "prewalk" => ("模型交接", "设置、重启或取消一次性交接"),
+        "modelpreset" => ("模型预设", "保存或切换角色模型和思考档位"),
+        "sampling" => ("采样参数", "查看或调整本会话的采样参数"),
+        "advisor" => ("顾问", "切换由第二个模型逐轮审阅并补充建议"),
+        "export" => ("导出会话", "将会话保存为 HTML 文件"),
+        "trace" => ("会话追踪", "在统计面板查看本次会话的运行轨迹"),
+        "dump" => ("复制会话记录", "复制到剪贴板，并将请求 JSON 写入临时目录"),
+        "share" => ("分享会话", "生成加密的会话链接"),
+        "collab" => ("发起协作", "通过中继实时共享当前会话"),
+        "join" => ("加入协作", "加入已共享的会话"),
+        "leave" => ("离开协作", "退出当前协作会话"),
+        "copy" => ("复制内容", "选择对话中的文字或代码进行复制"),
+        "open" => ("打开链接", "在浏览器中打开对话里的最后一个链接"),
+        "secrets" => ("密钥", "管理已保存和仅本会话可用的密钥"),
+        "todo" => ("待办事项", "查看或修改代理的任务清单"),
+        "session" => ("会话管理", "查看和管理当前会话"),
+        "jobs" => ("后台任务", "查看异步任务的进度和状态"),
+        "stats" => ("统计面板", "打开本地统计面板"),
+        "perf" => ("性能分析", "查看 CPU 占用与长时间停顿"),
+        "changelog" => ("更新日志", "查看版本更新记录"),
+        "tools" => ("可用工具", "列出代理目前可使用的工具"),
+        "extensions" | "status" => ("扩展管理", "打开扩展控制中心"),
+        "git" => ("版本控制", "查看变更、暂存文件或撰写提交说明"),
+        "local" => ("本地文件", "用编辑器打开会话中的 local:// 文件"),
+        "hub" | "subagents" => ("子代理", "查看运行中和已结束的子代理"),
+        "branch" | "rewind" => ("回退到消息", "保留旧分支，从之前的消息继续"),
+        "fork" => ("派生会话", "复制当前会话或在独立窗格中打开"),
+        "tree" => ("会话树", "浏览和切换会话分支"),
+        "login" => ("登录", "使用 OAuth 登录模型供应商"),
+        "logout" => ("退出登录", "退出供应商的 OAuth 登录"),
+        "commit" => ("提交更改", "只提交本代理和子代理所做的修改"),
+        "ssh" => ("SSH 主机", "添加、查看或移除远程主机"),
+        "fresh" => ("重置连接", "重置供应商的流状态，保留本地记录"),
+        "clear" => ("清空上下文", "清除对话上下文，保留当前会话"),
+        "delete" => ("删除会话", "删除当前会话并开始新会话"),
+        "reload" | "refresh" => ("重新加载", "重新加载插件和相关资源"),
+        "shake" => ("精简上下文", "移除工具结果和大段内容"),
+        "handoff" => ("移交会话", "生成摘要继续工作，或导出本地交接说明"),
+        "pin" => ("会话置顶", "切换会话在恢复列表中的置顶状态"),
+        "unpin" => ("取消置顶", "从恢复列表顶部移除置顶会话"),
+        "tan" => ("并行任务", "让后台代理独立处理另一项任务"),
+        "omfg" => ("生成纠偏规则", "根据反馈创建防止问题重复的规则"),
+        "cleanse" => ("修复项目问题", "让多个子代理并行诊断和修复项目"),
+        "retry" => ("重试", "重新执行上次失败的回复"),
+        "debug" => ("调试工具", "选择要使用的调试工具"),
+        "memory" => ("记忆管理", "查看和维护记忆"),
+        "rename" => ("重命名会话", "设置新标题，留空则自动生成"),
+        "add-dir" => ("添加目录", "为本会话添加工作区目录"),
+        "remove-dir" => ("移除目录", "从本会话的工作区移除目录"),
+        "dirs" => ("工作区目录", "列出本会话使用的目录"),
+        "restart" => ("重启 OMP", "按原参数重启并恢复会话和子代理"),
+        "marketplace" => ("插件市场", "管理插件来源和已安装的插件"),
+        "plugins" | "plugin" => ("插件管理", "查看和管理已安装的插件"),
+        "force" | "force:" => ("指定工具", "要求下一轮使用特定工具"),
+        "live" => ("实时语音", "开始实时语音对话"),
+        "record" => ("录制屏幕", "开始或停止录制可回放的屏幕文件"),
+        "pause" => ("暂停所有代理", "暂停主代理、子代理和顾问，直到恢复"),
+        "forget-approvals" => ("清除授权记录", "忘记已保存的所有文件和目录授权"),
         _ => return None,
     })
 }
@@ -166,7 +238,13 @@ pub(super) fn completion(ui: &mut Ui, node: &Value) {
         && !key.contains(char::is_whitespace)
     {
         item.command = Some(key.into());
-        if let Some((label, detail)) = command_copy(key) {
+        if key == "skill:"
+            && let Some((count, "skill" | "skills")) = item.detail.split_once(' ')
+            && let Ok(count) = count.parse::<usize>()
+        {
+            "选择技能".clone_into(&mut item.label);
+            item.detail = format!("共 {count} 项技能");
+        } else if let Some((label, detail)) = command_copy(key) {
             label.clone_into(&mut item.label);
             detail.clone_into(&mut item.detail);
         }

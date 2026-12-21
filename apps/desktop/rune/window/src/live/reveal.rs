@@ -28,7 +28,7 @@ pub(super) fn after_update(s: &mut State, handle: &AppHandle<State>) {
 mod tests {
     use super::ready;
     use crate::{State, live::Session};
-    use rune::{App, AppSpec, tooling::headless::HeadlessStepperConfig};
+    use rune::{AppSpec, tooling::headless::HeadlessStepperConfig};
     use serde_json::json;
 
     fn client() -> State {
@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn setup_and_timeout_reveal_the_existing_readonly_window() {
         let spec = AppSpec::without_init("omp-bot", (960., 760.), crate::view);
-        let mut app = App::new_with(spec, client)
+        let mut app = crate::skin::app(spec, client)
             .headless_stepper(HeadlessStepperConfig::default().dark(true))
             .unwrap();
         app.runtime_mut().update(|s, tx| {

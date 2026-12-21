@@ -30,11 +30,47 @@ pub(super) fn seconds(time: Instant) -> f64 {
     }
 }
 
+const TARGETS: [&str; 32] = [
+    "guide",
+    "m4900",
+    "m5101",
+    "skip",
+    "next",
+    "send",
+    "approve",
+    "deny",
+    "submit",
+    "fold",
+    "find",
+    "query",
+    "reading-search",
+    "reading-search-field",
+    "reading-search-results",
+    "reading-search-loading",
+    "reading-search-empty",
+    "reading-search-trail",
+    "bottom",
+    "stream",
+    "code-block",
+    "diff-block",
+    "code-0",
+    "diff-0",
+    "image-0",
+    "image-1",
+    "image-2",
+    "image-3",
+    "code-43691",
+    "diff-9999",
+    "line-0",
+    "line-1",
+];
+
 #[derive(Default)]
 struct Frames {
     content: VecDeque<Value>,
     encoded: VecDeque<(u64, f64, Option<f64>)>,
     last_state: Option<Value>,
+    last_targets: [Option<[f32; 4]>; TARGETS.len()],
     selection: Option<(u64, rune::VirtualDocumentCopyRange)>,
 }
 
@@ -90,41 +126,18 @@ impl Frames {
             "approval":s.show_approval,"draft":s.draft.text,"composing":s.draft.is_composing(),
             "caret":rt.window_ime_area(),"range":[s.draft.anchor,s.draft.focus],
             "far":s.far,"editor":editor,"focused":rt.has_focus(),"selection":s.choice.selected,
+            "reading":crate::shell::reading_status(s),
             "answers":s.live.timeline.answers(),"agents":s.live.agents.observe(rt),
             "query_text":s.query.text,"m1":rt.presented("m1").map(|item|item.0),
             "m5000":rt.presented("m5000").map(|item|item.0),"last":last});
-        if self.last_state.as_ref() != Some(&state) {
+        // 滚动状态先更新，浮层要到下一帧才卸载。两帧不能合并。
+        let targets = TARGETS.map(|name| rt.presented(name).map(|item| item.0));
+        if self.last_state.as_ref() != Some(&state) || targets != self.last_targets {
             let mut event = state.clone();
-            for target in [
-                "guide",
-                "m4900",
-                "m5101",
-                "skip",
-                "next",
-                "send",
-                "approve",
-                "deny",
-                "submit",
-                "fold",
-                "find",
-                "query",
-                "bottom",
-                "stream",
-                "code-block",
-                "diff-block",
-                "code-0",
-                "diff-0",
-                "image-0",
-                "image-1",
-                "image-2",
-                "image-3",
-                "code-43691",
-                "diff-9999",
-                "line-0",
-                "line-1",
-            ] {
-                event[target] = json!(rt.presented(target).map(|item| item.0));
+            for (name, bounds) in TARGETS.into_iter().zip(targets) {
+                event[name] = json!(bounds);
             }
+            self.last_targets = targets;
             event["t"] = seconds(Instant::now()).into();
             emit(event);
             self.last_state = Some(state);

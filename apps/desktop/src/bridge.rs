@@ -6,6 +6,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     fs::File,
     io::{self, BufRead, BufReader, Write},
     path::Path,
@@ -18,19 +19,19 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// 唯一的管道所有者。超时时抛弃整条连接，不把迟到的授权当成下一次的结果。
 pub(crate) struct Connection {
-    ask: Sender<&'static [u8]>,
+    ask: Sender<Cow<'static, [u8]>>,
     replies: Receiver<io::Result<Value>>,
 }
 
 impl Connection {
     pub(crate) fn new(stream: File) -> Self {
-        let (ask, next) = mpsc::channel::<&'static [u8]>();
+        let (ask, next) = mpsc::channel::<Cow<'static, [u8]>>();
         let (send, replies) = mpsc::channel();
         thread::spawn(move || {
             let mut stream = BufReader::new(stream);
             while let Ok(request) = next.recv() {
                 let answer = (|| -> io::Result<Value> {
-                    stream.get_mut().write_all(request)?;
+                    stream.get_mut().write_all(&request)?;
                     let mut line = String::new();
                     stream.read_line(&mut line)?;
                     if !line.ends_with('\n') {
@@ -48,11 +49,14 @@ impl Connection {
     }
 
     fn inspect(&mut self) -> io::Result<Value> {
-        self.query(b"{\"op\":\"binding\"}\n")
+        self.query(Cow::Borrowed(b"{\"op\":\"binding\"}\n"))
     }
 
     pub(crate) fn grant(&mut self) -> io::Result<(Value, u64)> {
-        let mut reply = self.inspect()?;
+        Self::authorization(&mut self.inspect()?)
+    }
+
+    fn authorization(reply: &mut Value) -> io::Result<(Value, u64)> {
         let grant = reply["binding"].take();
         let rejected = reply["rejected"].as_u64().ok_or_else(malformed)?;
         if !grant.is_null()
@@ -67,7 +71,7 @@ impl Connection {
         Ok((grant, rejected))
     }
 
-    fn query(&self, request: &'static [u8]) -> io::Result<Value> {
+    fn query(&self, request: Cow<'static, [u8]>) -> io::Result<Value> {
         self.ask
             .send(request)
             .map_err(|_| io::ErrorKind::BrokenPipe)?;
@@ -136,6 +140,10 @@ pub(crate) struct Bridge<'a> {
     report_due: Option<Instant>,
     list_due: bool,
     agents: Option<Vec<Value>>,
+    polling: bool,
+    submitted: u64,
+    side_open: u64,
+    branch: Option<Value>,
 }
 
 /// 只向当前根交付已登记代理的公开字段。
@@ -226,6 +234,10 @@ impl<'a> Bridge<'a> {
             report_due: None,
             list_due: true,
             agents: None,
+            polling: false,
+            submitted: 0,
+            side_open: 0,
+            branch: None,
         }
     }
     pub(crate) fn model(&self) -> &str {
@@ -233,6 +245,14 @@ impl<'a> Bridge<'a> {
     }
     pub(crate) fn root(&self) -> Option<&str> {
         self.root.as_deref()
+    }
+    pub(crate) fn take_rechecked_files(&mut self) -> crate::attachments::Files {
+        let mut files = std::mem::take(&mut self.files);
+        files.require_recheck();
+        files
+    }
+    pub(crate) fn restore_files(&mut self, files: crate::attachments::Files) {
+        self.files = files;
     }
     pub(crate) fn connected(&self) -> bool {
         self.connection.is_some()
@@ -298,7 +318,10 @@ impl<'a> Bridge<'a> {
         {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        if self.sent.is_some() || self.report_due.is_some_and(|due| Instant::now() >= due) {
+        if self.polling
+            || self.sent.is_some()
+            || self.report_due.is_some_and(|due| Instant::now() >= due)
+        {
             self.refresh(ui)?;
         }
         Ok(())
@@ -311,20 +334,35 @@ impl<'a> Bridge<'a> {
             .grant()
     }
 
+    fn desktop_snapshot(&self) -> io::Result<(Value, u64, Value)> {
+        let mut snapshot = self
+            .connection
+            .as_ref()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .query(Cow::Borrowed(b"{\"op\":\"binding\",\"desktop\":true}\n"))?;
+        let (grant, rejected) = Connection::authorization(&mut snapshot)?;
+        Ok((grant, rejected, snapshot))
+    }
+
     fn refresh(&mut self, ui: &mut impl Write) -> io::Result<()> {
-        let (grant, rejected) = self.inspect()?;
+        let (grant, rejected, mut snapshot) = self.desktop_snapshot()?;
+        let submitted = snapshot["queue"]["submitted"].as_u64().unwrap_or_default();
+        let side_open = snapshot["side"]["open"]["sequence"]
+            .as_u64()
+            .unwrap_or_default();
+        self.polling = snapshot["side"]["running"] == true || snapshot["queue"]["running"] == true;
         if self.sent.as_ref().is_some_and(|r| {
             r.composer.is_some()
                 && (r.binding != grant
                     || (self.wire.surface().is_none() && r.sent.elapsed() >= RPC_TIMEOUT))
         }) {
             let r = self.sent.take().unwrap();
-            deliver(ui, &json!({"op":"ack","binding":r.binding,"keep":true,"accepted":false}))?;
+            deliver(
+                ui,
+                &json!({"op":"ack","binding":r.binding,"keep":true,"accepted":false}),
+            )?;
         }
-        let switch = self
-            .sent
-            .as_ref()
-            .filter(|s| is_session_switch(&s.action));
+        let switch = self.sent.as_ref().filter(|s| is_session_switch(&s.action));
         if let Some(r) = &self.sent
             && r.sent.elapsed() > Duration::from_secs(15)
         {
@@ -337,19 +375,26 @@ impl<'a> Bridge<'a> {
         let root = grant["root"].as_str().ok_or_else(permission)?;
         let switched = Some(root) != self.root();
         if switched {
-            let action = switch.ok_or_else(permission)?;
-            if (action.action != "/new" && action.action.strip_prefix("/resume ") != Some(root))
-                || action.binding["host"] != grant["host"]
-                || action.binding["epoch"] == grant["epoch"]
-            {
-                return Err(permission());
+            if let Some(branch) = self.branch.take() {
+                if branch != grant {
+                    return Err(permission());
+                }
+            } else {
+                let action = switch.ok_or_else(permission)?;
+                if (action.action != "/new" && action.action.strip_prefix("/resume ") != Some(root))
+                    || action.binding["host"] != grant["host"]
+                    || action.binding["epoch"] == grant["epoch"]
+                {
+                    return Err(permission());
+                }
             }
             self.root = Some(root.to_owned());
+            self.files.change_root();
             let list = self
                 .connection
                 .as_ref()
                 .ok_or(io::ErrorKind::NotConnected)?
-                .query(b"{\"op\":\"list\"}\n")?;
+                .query(Cow::Borrowed(b"{\"op\":\"list\"}\n"))?;
             self.agents = Some(agent_entries(&list, root)?);
             self.wire.reset_view();
             self.checkpoint = None;
@@ -370,7 +415,9 @@ impl<'a> Bridge<'a> {
         let mut edit_ack = None;
         let mut changed_model = switched;
         if let Some(r) = &self.sent {
-            let (composer_resolved, draft_changed) = r.composer.as_ref()
+            let (composer_resolved, draft_changed) = r
+                .composer
+                .as_ref()
                 .map_or((false, false), |receipt| receipt.resolved(surface));
             let resolved = match r.action.as_str() {
                 "composer" => composer_resolved,
@@ -385,6 +432,13 @@ impl<'a> Bridge<'a> {
                         })
                 }),
                 "send" => prompts(surface) > r.prompts || stop(surface).is_some(),
+                "enqueue" => {
+                    r.binding == grant
+                        && (submitted > self.submitted
+                            || side_open > self.side_open
+                            || prompts(surface) > r.prompts)
+                }
+                "btw" => r.binding == grant && side_open > self.side_open,
                 "interrupt" => stop(surface).is_none(),
                 "approve" | "deny" => r.binding["approval"] != grant["approval"],
                 "/hotkeys" => surface.has_hotkeys_sheet(),
@@ -394,29 +448,36 @@ impl<'a> Bridge<'a> {
                     !surface.has_history_picker()
                 }
                 "history.select" => history_snapshot(surface).is_some_and(|snap| {
-                    r.expected.as_ref().is_some_and(|item| snap["selected"] == *item)
+                    r.expected
+                        .as_ref()
+                        .is_some_and(|item| snap["selected"] == *item)
                 }),
                 "history.clear" => {
                     history_snapshot(surface).is_some_and(|snap| snap["query"] == "")
                 }
-                "raw.history.key" => {
-                    history_snapshot(surface).as_ref() != r.expected.as_ref()
-                }
+                "raw.history.key" => history_snapshot(surface).as_ref() != r.expected.as_ref(),
                 "status.model" => surface.nodes.values().any(|n| wire::model_picker(&n.data)),
                 "activate" | "close" => {
                     !surface.nodes.values().any(|n| wire::model_picker(&n.data))
                 }
                 "model.select" => r.expected.as_ref().is_some_and(|expected| {
                     r.binding == grant
-                        && expected["id"].as_str().and_then(|id| surface.nodes.get(id))
-                            .is_some_and(|n| wire::model_picker(&n.data)
-                                && surface.visible(n) && n.data["p"]["selected"] == expected["item"])
+                        && expected["id"]
+                            .as_str()
+                            .and_then(|id| surface.nodes.get(id))
+                            .is_some_and(|n| {
+                                wire::model_picker(&n.data)
+                                    && surface.visible(n)
+                                    && n.data["p"]["selected"] == expected["item"]
+                            })
                 }),
                 _ => switched,
             };
             let overlay_wait = matches!(
                 r.action.as_str(),
                 "/hotkeys"
+                    | "enqueue"
+                    | "btw"
                     | "hotkeys.close"
                     | "raw.history.open"
                     | "history.close"
@@ -430,19 +491,22 @@ impl<'a> Bridge<'a> {
                     | "close"
             );
             let panel_timeout = (r.panel.is_some() || r.composer.is_some() || overlay_wait)
-                && !resolved && r.sent.elapsed() >= RPC_TIMEOUT;
+                && !resolved
+                && r.sent.elapsed() >= RPC_TIMEOUT;
             let refused = rejected > r.rejected
                 || panel_timeout
                 || (r.edit.is_some() && r.sent.elapsed() >= RPC_TIMEOUT);
             if refused || resolved || r.binding != grant {
-                sync_draft = (draft_changed || matches!(
-                    r.action.as_str(),
-                    "history.activate" | "history.insert"
-                )) && resolved && !refused;
+                // OMP owns the attachment snapshot at admission, even while an earlier turn streams.
+                self.files.release();
+                sync_draft = (draft_changed
+                    || matches!(r.action.as_str(), "history.activate" | "history.insert"))
+                    && resolved
+                    && !refused;
                 changed_model |= r.action == "activate" && resolved && !refused;
                 let keep = refused
                     || !resolved
-                    || (r.action != "send"
+                    || (!matches!(r.action.as_str(), "send" | "enqueue" | "btw")
                         && !is_session_switch(&r.action)
                         && r.action != "/hotkeys");
                 let accepted = resolved && !refused;
@@ -472,6 +536,13 @@ impl<'a> Bridge<'a> {
         }
 
         let mut view = self.wire.view(&grant).ok_or_else(malformed)?;
+        self.submitted = submitted;
+        self.side_open = side_open;
+        for key in ["queue", "side", "status"] {
+            if let Some(value) = snapshot.get_mut(key) {
+                view[key] = value.take();
+            }
+        }
         self.restore_started = None;
         if changed_model || view["op"] == "bind" {
             let surface = self.wire.surface().unwrap();
@@ -500,14 +571,12 @@ impl<'a> Bridge<'a> {
             let cwd = self.home.join("workspace");
             view["git"] = cwd.ancestors().any(|p| p.join(".git").exists()).into();
             view["models"] = json!(self.catalog.ids);
-            let files = self.files.scan(self.home, self.catalog.pictures())?;
-            if changed_model || self.recovered.is_some() {
-                view["files_reset"] = true.into();
-            }
-            if !files.is_empty() || changed_model {
-                view["files"] = json!(files);
+            view["files"] = json!(self.files.scan(self.home, self.catalog.pictures())?);
+            if self.recovered.is_some() {
+                view["files_recheck"] = true.into();
             }
         }
+        view["pictures"] = self.catalog.pictures().into();
         view["sync_draft"] = sync_draft.into();
         view["model"] = self.catalog.active.as_str().into();
         view["cwd"] = self
@@ -531,9 +600,6 @@ impl<'a> Bridge<'a> {
             };
         }
         if self.list_due || view["op"] == "bind" || (settled && self.report_due.is_none()) {
-            if settled && self.report_due.is_none() {
-                self.files.release();
-            }
             self.metrics.append(self.home, &mut view)?;
             self.list_due = false;
         }
@@ -553,6 +619,113 @@ impl<'a> Bridge<'a> {
         Ok(())
     }
 
+    fn desktop(
+        &mut self,
+        intent: &Value,
+        grant: &Value,
+        op: &str,
+        ui: &mut impl Write,
+    ) -> io::Result<()> {
+        let event = &intent["event"];
+        let action = &event["action"];
+        let refuse = |ui: &mut dyn Write| {
+            let mut writer = ui;
+            deliver(
+                &mut writer,
+                &json!({"op":"ack","binding":intent["binding"],"accepted":false,"keep":true}),
+            )
+        };
+        let Some(surface) = self.wire.surface() else {
+            return refuse(ui);
+        };
+        if self.sent.is_some()
+            || grant["root"].as_str() != self.root()
+            || intent["binding"] != *grant
+            || grant["window"] != "main"
+            || intent["window"] != "main"
+            || grant["approval"] != ""
+            || event["sf"] != surface.id
+            || surface.suspended
+            || surface.blocking_panel()
+            || surface.has_history_picker()
+            || surface.has_hotkeys_sheet()
+            || !action.is_object()
+            || action.get("refs").is_some()
+            || event
+                .as_object()
+                .is_none_or(|obj| obj.len() != if op == "paste" { 4 } else { 3 })
+            || (op == "paste"
+                && !self
+                    .wire
+                    .permits_paste(action, grant, &event["sf"], &event["id"]))
+            || intent.get("level").is_some()
+            || intent.get("composer").is_some()
+        {
+            return refuse(ui);
+        }
+        if op == "usage" {
+            if !intent["files"].is_null() || action.as_object().is_none_or(|obj| !obj.is_empty()) {
+                return refuse(ui);
+            }
+            // 本地只读快照。不能走 refresh：它还会处理投递回执、队列和会话切换。
+            let (current, _, snapshot) = self.desktop_snapshot()?;
+            if current != *grant || !snapshot["status"].is_object() {
+                return refuse(ui);
+            }
+            return deliver(
+                ui,
+                &json!({"op":"ack","binding":grant,"accepted":true,"keep":true,"result":snapshot["status"]}),
+            );
+        }
+        let mut request = json!({"op":op,"binding":grant,"action":action});
+        let files;
+        if !intent["files"].is_null() {
+            if op != "side" || !matches!(action["kind"].as_str(), Some("start" | "follow")) {
+                return refuse(ui);
+            }
+            let Ok(verified) =
+                self.files
+                    .select_verified(self.home, self.catalog.pictures(), &intent["files"])
+            else {
+                return refuse(ui);
+            };
+            files = verified;
+            request["action"]["refs"] = json!(files.refs());
+        }
+        let mut line = serde_json::to_vec(&request)?;
+        line.push(b'\n');
+        let mut reply = self
+            .connection
+            .as_ref()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .query(Cow::Owned(line))?;
+        if reply["accepted"] != true || reply["binding"] != *grant {
+            return refuse(ui);
+        }
+        if let Some(next) = reply.get("next") {
+            if op != "side"
+                || action["kind"] != "branch"
+                || next["host"] != grant["host"]
+                || next["root"] == grant["root"]
+                || next["window"] != grant["window"]
+                || next["epoch"] == grant["epoch"]
+                || next["approval"] != ""
+                || reply["result"]["root"] != next["root"]
+                || reply["result"]["ok"] != true
+            {
+                return Err(permission());
+            }
+            self.branch = Some(next.clone());
+        }
+        reply["op"] = "ack".into();
+        reply["keep"] = true.into();
+        deliver(ui, &reply)?;
+        if op == "messages" || op == "paste" {
+            return Ok(());
+        }
+        self.refresh(ui)
+    }
+
     pub(crate) fn send(
         &mut self,
         intent: &Value,
@@ -563,6 +736,11 @@ impl<'a> Bridge<'a> {
             return Ok(());
         }
         let (grant, rejected) = self.inspect()?;
+        if let Some(op @ ("queue" | "side" | "paste" | "messages" | "usage")) =
+            intent["event"]["ev"].as_str()
+        {
+            return self.desktop(intent, &grant, op, ui);
+        }
         if let Some("resize" | "visible" | "focus" | "gone") = intent["event"]["ev"].as_str() {
             if grant["root"].as_str() == self.root() && intent["files"].is_null() {
                 if intent["event"]["ev"] == "gone" {
@@ -579,11 +757,47 @@ impl<'a> Bridge<'a> {
             return Ok(());
         };
         let event = &intent["event"];
+        if event["ev"] == "desktop-files" {
+            let allowed = intent["window"] == "main"
+                && intent["binding"] == grant
+                && grant["root"].as_str() == self.root()
+                && self.sent.is_none()
+                && self.wire.accepts_files(event, &grant);
+            let mut entries = Vec::new();
+            let mut errors = Vec::new();
+            if allowed && let Some(items) = event["items"].as_array() {
+                let pictures = self.catalog.pictures();
+                for item in items.iter().take(32) {
+                    let Some(name) = item["name"].as_str() else {
+                        continue;
+                    };
+                    let result = if let Some(data) = item["data"].as_str() {
+                        self.files.import_file(self.home, pictures, name, data)
+                    } else {
+                        self.files.inspect_file(self.home, pictures, name)
+                    };
+                    match result {
+                        Ok(entry) => entries.push(entry),
+                        Err(error) => errors.push(json!({"name":error.name,"reason":error.reason})),
+                    }
+                }
+            }
+            return deliver(
+                ui,
+                &json!({"op":"files-result","binding":intent["binding"],"sf":event["sf"],
+                "request":event["request"],"accepted":allowed,"entries":entries,"errors":errors}),
+            );
+        }
         let send = event["ev"] == "send";
         let text = event["text"]
             .as_str()
             .unwrap_or_default()
             .trim_end_matches(' ');
+        let side = send && wire::side_prompt(text);
+        let enqueue = send
+            && !side
+            && (wire::queue_prompt(text)
+                || (stop(surface).is_some() && (wire::plain(text) || text.is_empty())));
         let act = event["act"].as_str().unwrap_or_default();
         let edit = event["ev"] == "edit";
         let raw = event["ev"] == "raw";
@@ -594,17 +808,15 @@ impl<'a> Bridge<'a> {
         let is_hotkeys_close = event["ev"] == "action"
             && act == "close"
             && target_node.is_some_and(|node| surface.hotkeys_close_button(node));
-        let is_history_node =
-            target_node.is_some_and(|node| wire::history_picker(&node.data));
-        let is_model_row = (picker || select)
-            && target_node.is_some_and(|node| wire::model_picker(&node.data));
+        let is_history_node = target_node.is_some_and(|node| wire::history_picker(&node.data));
+        let is_model_row =
+            (picker || select) && target_node.is_some_and(|node| wire::model_picker(&node.data));
         let is_history_event = (is_history_node
             && (select
                 || picker
                 || (event["ev"] == "action" && matches!(act, "close" | "insert" | "clear"))))
             || (raw && surface.has_history_picker());
-        let is_raw_escape_hotkeys =
-            raw && event["raw"] == "\x1b" && surface.has_hotkeys_sheet();
+        let is_raw_escape_hotkeys = raw && event["raw"] == "\x1b" && surface.has_hotkeys_sheet();
         let panel = surface.panel_event(event);
         let early = act == "approve"
             && grant == intent["binding"]
@@ -625,7 +837,8 @@ impl<'a> Bridge<'a> {
         };
         let allowed = (act != "approve" || (self.approval && local_write(surface, self.home)))
             && (!is_model_row
-                || model_id.and_then(|id| id.strip_prefix("localtest/"))
+                || model_id
+                    .and_then(|id| id.strip_prefix("localtest/"))
                     .is_some_and(|id| self.catalog.contains(id)));
         let eligible = allowed
             && target
@@ -638,32 +851,41 @@ impl<'a> Bridge<'a> {
                 || is_raw_escape_hotkeys
                 || is_history_event
                 || (send && text == "/hotkeys")
+                || side
+                || enqueue
+                || edit
                 || matches!(act, "approve" | "deny" | "interrupt")
                 || stop(surface).is_none());
-        let files = if intent["files"].is_null() {
-            Some(String::new())
-        } else if eligible && send {
-            self.files
-                .select(self.home, self.catalog.pictures(), &intent["files"])
+        let checked = if eligible && send && !intent["files"].is_null() {
+            Some(
+                self.files
+                    .select_verified(self.home, self.catalog.pictures(), &intent["files"]),
+            )
         } else {
             None
         };
-        let checkpoint = if eligible && send && !text.starts_with('/') {
-            files.as_ref().map(|refs| {
-                let actual = if refs.is_empty() {
-                    text.into()
-                } else {
-                    format!("{text}\n{refs}")
-                };
-                sessions::Checkpoint::capture(self.home, self.root().unwrap_or_default(), &actual)
-            })
-        } else {
-            None
-        };
-        let submitted = if let Some(refs) = &files
-            && eligible
-        {
-            self.wire.submit_with_files(intent, &grant, input, refs)?
+        let verified = checked.as_ref().and_then(|result| result.as_ref().ok());
+        let rendered =
+            verified.and_then(|files| files.render(event["text"].as_str()?, &intent["file_slots"]));
+        let files_ready =
+            intent["files"].is_null() && intent["file_slots"].is_null() || rendered.is_some();
+        let checkpoint = (eligible
+            && files_ready
+            && verified.is_none()
+            && send
+            && !side
+            && !enqueue
+            && !text.starts_with('/')
+            && !text.contains("omp-paste:"))
+        .then(|| sessions::Checkpoint::capture(self.home, self.root().unwrap_or_default(), text));
+        let submitted = if eligible && files_ready {
+            self.wire.submit_rendered_files(
+                intent,
+                &grant,
+                input,
+                verified.map_or("", |files| files.refs()),
+                rendered.as_deref(),
+            )?
         } else {
             None
         };
@@ -674,13 +896,21 @@ impl<'a> Bridge<'a> {
             );
         }
         if let Some(submitted) = submitted {
-            if let Some(mark) = checkpoint {
-                self.checkpoint = Some(mark);
-                self.report_due = Some(Instant::now() + Duration::from_millis(500));
+            if let Some(Ok(files)) = checked {
+                self.files.hold(files);
+            }
+            if send && !side {
+                // Rich selections are not recoverable from the bridge's file-name projection.
+                self.checkpoint = checkpoint;
+                if !enqueue {
+                    self.report_due = Some(Instant::now() + Duration::from_millis(500));
+                }
             }
             let (command, composer) = match submitted {
                 Submitted::Composer(ComposerAction::Command(command)) => (Some(command), None),
-                Submitted::Composer(ComposerAction::Change(change)) => (None, Some(change.receipt(surface))),
+                Submitted::Composer(ComposerAction::Change(change)) => {
+                    (None, Some(change.receipt(surface)))
+                }
                 Submitted::Legacy => (None, None),
             };
             if (send && wire::exit(text)) || command.is_some_and(wire::exit) {
@@ -691,6 +921,10 @@ impl<'a> Bridge<'a> {
                 command
             } else if composer.is_some() {
                 "composer"
+            } else if side {
+                "btw"
+            } else if enqueue {
+                "enqueue"
             } else if send {
                 if text.starts_with('/') { text } else { "send" }
             } else if raw {
@@ -753,17 +987,15 @@ impl<'a> Bridge<'a> {
                 ui,
                 &json!({"op":"ack","binding":intent["binding"],"keep":true,"accepted":false}),
             )?;
-            if send && eligible && !intent["files"].is_null() {
-                self.files.release();
+            if let Some(Err(error)) = checked {
+                deliver(
+                    ui,
+                    &json!({"op":"files-error","binding":grant,"sf":surface.id,
+                    "name":error.name,"reason":error.reason}),
+                )?;
             }
-            if eligible && files.is_none() && self.files.known(&intent["files"]) {
-                let mut update = self.wire.view(&grant).ok_or_else(malformed)?;
-                update["files_reset"] = true.into();
-                update["files"] = json!(self.files.scan(self.home, self.catalog.pictures())?);
-                deliver(ui, &update)?;
-            }
-            let message = if files.is_none() && eligible {
-                "附件已变化或不可用，请重新选择。"
+            let message = if !files_ready && eligible {
+                "附件未通过核验。正文和其他附件已保留。"
             } else if !allowed && act == "approve" {
                 "仅支持当前工作区内明确的单文件写入。"
             } else if early {

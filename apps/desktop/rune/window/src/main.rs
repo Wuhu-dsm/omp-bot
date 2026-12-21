@@ -38,6 +38,19 @@ enum Intent {
     #[cfg(feature = "native")]
     Panel(mounted::mounted_panel::PanelAction),
     #[cfg(feature = "native")]
+    Queue(live::queue::Action),
+    #[cfg(feature = "native")]
+    Usage(u64),
+    #[cfg(feature = "native")]
+    Side(live::side::Action),
+    #[cfg(feature = "native")]
+    Paste(dock::paste::Action),
+    #[cfg(feature = "native")]
+    Messages {
+        before: Option<String>,
+        limit: u32,
+    },
+    #[cfg(feature = "native")]
     Raw(String),
     Send(String),
     SendWithFiles(String, Vec<String>),
@@ -54,6 +67,8 @@ struct State {
     controls: controls::Controls,
     #[cfg(feature = "native")]
     live: live::Session,
+    #[cfg(feature = "native")]
+    pub(crate) paste: dock::paste::View,
     sample: Value,
     page: Option<Rc<RefCell<Page>>>,
     choice: Pick,
@@ -195,7 +210,8 @@ fn snapshot() {
     }
     // headless 特性没有启用命令行参数解析，不能经普通窗口入口请求截图。
     let output = env::var_os("OMP_SNAPSHOT").expect("只允许离屏运行");
-    let app = rune::App::new(AppSpec::new("omp-bot", (960.0, 760.0), State::sample, view));
+    let spec = AppSpec::without_init("omp-bot", (960.0, 760.0), view);
+    let app = skin::app(spec, State::sample);
     let scale = if env::var_os("OMP_LARGE").is_some() {
         1.5
     } else {

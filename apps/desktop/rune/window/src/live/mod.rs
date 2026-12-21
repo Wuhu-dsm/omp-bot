@@ -6,10 +6,13 @@ mod guide;
 mod headless;
 mod history;
 mod ime;
+pub(crate) mod links;
 mod meter;
 #[cfg(all(test, feature = "snapshot"))]
 mod parity;
+pub(crate) mod queue;
 mod reveal;
+pub(crate) mod side;
 pub(crate) mod surface;
 pub(crate) mod viewport;
 use crate::{Intent, State, view};
@@ -25,6 +28,8 @@ use std::{
 #[derive(Default)]
 pub(super) struct Session {
     pub(super) client: bool,
+    #[cfg(windows)]
+    pub(super) window: Option<(AppHandle<State>, rune::WindowHandle)>,
     pub(crate) setup: Option<crate::shell::setup::Setup>,
     notice: String,
     pub(super) demo: bool,
@@ -32,11 +37,14 @@ pub(super) struct Session {
     pub(super) blocked: bool,
     pub(super) guide: Option<guide::Guide>,
     pub(crate) agents: agents::Agents,
+    pub(crate) queue: queue::View,
+    pub(crate) side: side::View,
+    pub(crate) links: links::View,
     key: &'static str,
     tag: u64,
     pub(super) binding: Value,
     pub(super) surface: Value,
-    editor: Value,
+    pub(super) editor: Value,
     awaiting: bool,
     edit_waiting: bool,
     refused_edit: Option<String>,
@@ -128,15 +136,38 @@ pub(crate) fn emit(event: Value) {
     println!("{event}");
 }
 
+pub(crate) fn reading_input(s: &State, tx: &Tx, action: &'static str) {
+    if !s.live.client
+        && let Some(stamp) = tx.input_time()
+    {
+        emit(
+            json!({"kind":"reading-key","window":s.live.key,"tag":s.live.tag,
+            "action":action,"t":meter::seconds(stamp),"repeat":tx.key_repeat()}),
+        );
+    }
+}
+
+pub(crate) fn reading_scroll(s: &mut State, offset: f32) {
+    if !s.live.client {
+        s.live.history.offset = Some(offset);
+    }
+}
+
 fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
     viewport::poll(s, tx.window_visible());
-    let copied = s.ui.copying.is_some_and(|(_, due)| tx.clock() >= due);
+    let copied =
+        s.ui.copying
+            .as_ref()
+            .is_some_and(|(_, due)| tx.clock() >= *due);
     if copied {
         s.ui.copying = None;
     }
+    surface::poll_reading(s);
     let changed = history::tick(s, tx)
+        | crate::shell::poll_reading(s, tx)
         | (s.live.client && s.scenery.tick(tx))
         | crate::dock::completion_tick(s, tx)
+        | links::sync(s)
         | copied;
     if s.live.awaiting || s.live.edit_waiting || s.read_only {
         return changed;
@@ -175,8 +206,25 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
             }
             s.live.completing = Some(composer::Pending::capture(s));
         }
+        if matches!(
+            intent,
+            Intent::Queue(queue::Action::Dequeue | queue::Action::Clear)
+        ) {
+            s.live.completing = Some(composer::Pending::capture(s));
+        }
         let event = match intent {
             Intent::Panel(panel) => panel.event(&s.live.tree.id),
+            Intent::Queue(action) => {
+                json!({"ev":"queue","sf":s.live.surface,"action":action.request()})
+            }
+            Intent::Usage(_) => json!({"ev":"usage","sf":s.live.surface,"action":{}}),
+            Intent::Side(action) => {
+                json!({"ev":"side","sf":s.live.surface,"action":action.request()})
+            }
+            Intent::Paste(action) => json!({"ev":"paste","sf":s.live.surface,
+                "id":s.live.paste_editor(),"action":action.request()}),
+            Intent::Messages { before, limit } => json!({"ev":"messages","sf":s.live.surface,
+                "action":{"cursor":before,"limit":limit}}),
             Intent::Raw(raw) => json!({"ev":"raw","sf":s.live.surface,"raw":raw}),
             Intent::Action(act, id) => json!({"ev":"action","sf":s.live.surface,"id":id,"act":act}),
             Intent::ActionValue(act, id, value) => {
@@ -206,8 +254,16 @@ fn react(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
             outbound["composer"] = json!({"id":s.live.editor,"text":s.ui.editor_text,
                 "cursor":s.ui.editor_cursor,"ghost":ghost});
         }
-        if let Intent::SendWithFiles(_, files) = intent {
+        let files = match intent {
+            Intent::SendWithFiles(_, files) => files.as_slice(),
+            Intent::Side(action) => action.files(),
+            _ => &[],
+        };
+        if !files.is_empty() {
             outbound["files"] = json!(files);
+            if matches!(intent, Intent::SendWithFiles(..)) {
+                outbound["file_slots"] = crate::dock::file_slots(s).clone();
+            }
         }
         emit(outbound);
     }
@@ -219,20 +275,20 @@ fn app(name: &'static str, title: &'static str) -> App<State> {
     let demo = !client && std::env::var_os("OMP_DEMO").is_some();
     let mut spec = AppSpec::without_init(title, (960.0, 760.0), view);
     spec.poll = Some(react);
-    if client {
-        // 主对话失去编辑焦点后仍允许 Esc，先让选区、输入法和审批处理。
-        spec.on_key = Some(|s, key, tx| {
-            if crate::shell::key(s, key, tx) {
-                return true;
-            }
-            key.key == rune::Key::Escape
-                && !crate::dock::menu_open(s)
-                && !s.show_approval
-                && s.live.guide.is_none()
-                && crate::controls::editor_key(s, key, tx)
-        });
-    }
-    let app = App::new_with(spec, move || State {
+    spec.setup = Some(surface::setup_rich);
+    // 真实窗口及仪表走同一套阅读快捷键。
+    spec.on_key = Some(|s, key, tx| {
+        if crate::shell::key(s, key, tx) || (s.live.client && queue::key(s, key, tx)) {
+            return true;
+        }
+        s.live.client
+            && key.key == rune::Key::Escape
+            && !crate::dock::menu_open(s)
+            && !s.show_approval
+            && s.live.guide.is_none()
+            && crate::controls::editor_key(s, key, tx)
+    });
+    let app = crate::skin::app(spec, move || State {
         live: Session {
             key: name,
             demo,
@@ -247,7 +303,15 @@ fn app(name: &'static str, title: &'static str) -> App<State> {
     .keep_running()
     .on_close(|s, _| emit(json!({"kind":"closed","window":s.live.key})));
     if client {
-        app.titlebar(rune::Titlebar::new(38.).controls(false))
+        #[cfg(windows)]
+        let app = {
+            let handle = app.handle();
+            app.on_window(move |window| {
+                let pair = (handle.clone(), window.clone());
+                handle.update(move |s, _| s.live.window = Some(pair));
+            })
+        };
+        app.titlebar(rune::Titlebar::new(44.).controls(false))
     } else {
         meter::attach(app, name)
     }
@@ -289,6 +353,7 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
         "reader" => tx.focus("stream", false),
         "reset" => {
             s.draft = TextEdit::default();
+            crate::dock::sync_files(s, tx);
             s.intent = None;
             s.choice = Default::default();
             s.live.awaiting = false;
@@ -305,6 +370,7 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                 s.draft.set_caret(original.len());
             }
             if message["readonly"] == true {
+                crate::dock::files_cancel_pending(s);
                 crate::dock::dismiss(s, tx);
                 s.read_only = true;
                 s.live.edit_waiting = false;
@@ -319,7 +385,6 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             }
             let restore_focus = s.read_only || s.show_approval || surface::editor_blocked(s);
             let approving = s.show_approval;
-            let reset_attachments = message["files_reset"] == true && !s.ui.attachments.is_empty();
             let readonly = s.read_only;
             let Ok(targets) = surface::bind(s, &message) else {
                 s.read_only = true;
@@ -328,12 +393,17 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                 s.live.edit_waiting = false;
                 s.live.completing = None;
                 viewport::lost(s, &message);
+                crate::dock::paste::reconcile(s);
                 crate::dock::dismiss(s, tx);
                 return;
             };
-            if message["files_reset"] == true {
-                s.ui.attachments.clear();
+            if let Some(data) = message.get("queue") {
+                queue::snapshot(s, tx, data);
             }
+            if let Some(data) = message.get("side") {
+                side::snapshot(s, tx, data);
+            }
+            crate::dock::files_bind(s, tx, &message);
             if s.live.attached() && s.live.setup.take().is_some() {
                 crate::shell::end_setup(s, tx);
             }
@@ -347,13 +417,11 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                 if readonly {
                     s.live.notice.clear();
                 }
-                if reset_attachments {
-                    s.live.notify("工作区附件已刷新，请重新选择。正文已保留。");
-                }
                 if restore_focus
                     && !surface::editor_blocked(s)
                     && !s.show_approval
                     && !s.ui.modal()
+                    && !crate::dock::files_modal(s)
                     && !crate::dock::menu_open(s)
                 {
                     tx.focus("editor", false);
@@ -362,6 +430,7 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
             surface::apply(s, tx, targets);
         }
         "agents" | "agent-ack" => agents::command(s, &message),
+        "files-result" | "files-error" => crate::dock::files_receive(s, tx, &message),
         "ack" if message["edit"] == true => {
             if message["binding"] == s.live.binding && s.live.edit_waiting {
                 s.live.edit_waiting = false;
@@ -392,25 +461,50 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
                     s.live.completing = None;
                 }
                 // 回执只消费那次发送的原文，停止、审批与新输入不清稿。
-                if let Some(Intent::SendWithFiles(_, files)) = &s.intent
+                if let Some(Intent::SendWithFiles(sent, files)) = &s.intent
                     && !s.live.blocked
+                    && (!s.live.client || message["accepted"] == true)
                     && message["keep"] != true
-                    && s.ui.attachments == *files
+                    && *sent == surface::original(&s.draft)
+                    && s.ui.attachments.len() == files.len()
+                    && files.iter().all(|file| s.ui.attachments.contains(file))
                 {
                     s.ui.attachments.clear();
                 }
                 if let Some(Intent::Send(sent) | Intent::SendWithFiles(sent, _)) = &s.intent
                     && !s.live.blocked
+                    && (!s.live.client || message["accepted"] == true)
                     && message["keep"] != true
-                    && *sent == surface::original(&s.draft)
+                    && *sent == crate::dock::paste::outbound(&s.draft)
                 {
                     s.draft.replace_text("");
+                    crate::dock::sync_files(s, tx);
                     if s.live.client && !s.read_only && tx.focused() != Some("stream") {
                         tx.focus("editor", false);
                     }
                 }
-                s.intent = None;
                 s.live.awaiting = false;
+                let result = &message["result"];
+                let accepted = message["accepted"] == true;
+                match s.intent.take() {
+                    Some(Intent::Queue(action)) if accepted => {
+                        if matches!(action, queue::Action::Dequeue | queue::Action::Clear) {
+                            if result["ok"] == true {
+                                composer::accept(s, &result["editor"]);
+                            } else {
+                                s.live.completing = None;
+                            }
+                        }
+                        queue::reply(s, tx, &action, result);
+                    }
+                    Some(Intent::Side(action)) if accepted => side::reply(s, tx, &action, result),
+                    Some(Intent::Paste(action)) => {
+                        crate::dock::paste::reply(s, tx, &action, result)
+                    }
+                    Some(Intent::Messages { .. }) => surface::page(s, tx, result),
+                    Some(Intent::Usage(opening)) => s.ui.usage_reply(opening, accepted, result),
+                    _ => {}
+                }
             }
         }
         "paste" => {
@@ -422,6 +516,12 @@ fn update(s: &mut State, tx: &mut Tx, message: Value) {
         _ => emit(json!({"kind":"error","message":"不支持该验证操作"})),
     }
     if s.live.client {
+        if matches!(
+            message["op"].as_str(),
+            Some("bind" | "patch" | "reset" | "notice")
+        ) {
+            crate::dock::paste::reconcile(s);
+        }
         return;
     }
     emit(

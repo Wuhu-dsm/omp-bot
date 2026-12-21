@@ -18,8 +18,7 @@ pub(crate) struct Controls {
     pub highlighted: usize,
     pub filter: rune::TextEdit,
     pub provider: String,
-    /// 保持按下时的目标，鼠标松开时不得误触此后换上的操作。
-    pub pointer_stop: Option<String>,
+    /// 保存按下时的根和目标，松开不能触发新换上的操作。
     pub pressed_item: Option<(String, String)>,
     pub editor_focus: bool,
     /// 只保存已挂载且超出 6.5 行的气泡，布尔值表示用户是否展开。
@@ -159,18 +158,41 @@ pub(crate) fn stop_target(s: &State) -> Option<&str> {
 }
 
 pub(crate) fn stopping(s: &State) -> bool {
+    #[cfg(feature = "native")]
+    if crate::live::queue::running(s) {
+        return true;
+    }
     stop_target(s).is_some() || s.sample["stop_blocked"] == true
 }
 
 pub(crate) fn can_send(s: &State) -> bool {
+    #[cfg(feature = "native")]
+    if crate::dock::paste::deciding(s) {
+        return false;
+    }
     if stopping(s) {
+        #[cfg(feature = "native")]
+        if crate::live::queue::running(s) {
+            return crate::live::queue::available(s);
+        }
         // 停止是单独挂载的操作，编辑器只读时仍可用。忙碌或失权的按钮不能回退到发送。
         return stop_target(s).is_some() && !s.read_only && !s.show_approval && s.intent.is_none();
     }
     active(s)
         && !s.show_approval
         && s.ui.model_picker.is_none()
+        && !crate::dock::files_modal(s)
+        && !crate::dock::attachments_blocked(s)
         && (!s.draft.text.trim().is_empty() || !s.ui.attachments.is_empty())
+}
+
+pub(crate) fn usage(s: &mut State, tx: &mut Tx) -> bool {
+    if s.draft.text.trim() != "/usage" || s.draft.is_composing() || s.show_approval || s.read_only {
+        return false;
+    }
+    crate::dock::dismiss(s, tx);
+    crate::shell::show_usage(s, tx);
+    true
 }
 
 /// 输入法合成期间不提交草稿或停止操作。
@@ -178,17 +200,22 @@ pub(crate) fn send(s: &mut State) {
     if !can_send(s) || s.draft.is_composing() {
         return;
     }
+    #[cfg(feature = "native")]
+    if crate::live::queue::interrupt(s) {
+        return;
+    }
     if let Some(stop) = action(s, "stop") {
         s.intent = Some(Intent::Action("interrupt", stop.to_owned()));
     } else {
         #[cfg(feature = "native")]
-        let text = crate::live::surface::original(&s.draft);
+        let text = crate::dock::paste::outbound(&s.draft);
         #[cfg(not(feature = "native"))]
         let text = s.draft.text.clone();
-        s.intent = Some(if s.ui.attachments.is_empty() {
+        let files = crate::dock::capture_files(s);
+        s.intent = Some(if files.is_empty() {
             Intent::Send(text)
         } else {
-            Intent::SendWithFiles(text, s.ui.attachments.clone())
+            Intent::SendWithFiles(text, files)
         });
     }
 }
@@ -206,6 +233,10 @@ fn can_edit_composer(s: &State) -> bool {
 
 /// Rune 先处理输入法确认，再分派预览按键。换行、撤销和文本选择交给 TextEdit。
 pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    #[cfg(feature = "native")]
+    if crate::dock::paste::key(s, ev, tx) || crate::dock::paste::deciding(s) {
+        return true;
+    }
     // 与上游 app.exit 共用前删键。长按即使删空也不能关闭会话。
     let m = ev.mods;
     if m.ctrl
@@ -232,8 +263,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 },
                 None,
             );
-            s.controls.highlighted = 0;
-            s.controls.completion_hidden = false;
+            crate::dock::draft_changed(s, tx);
         } else if !tx.key_repeat() && !stopping(s) && s.ui.attachments.is_empty() {
             s.intent = Some(Intent::Send("/exit".into()));
         }
@@ -261,8 +291,10 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             tx.key_repeat(),
         );
         if outcome.mutated {
-            s.controls.highlighted = 0;
-            s.controls.completion_hidden = false;
+            crate::dock::draft_changed(s, tx);
+            if has_attachments && s.ui.attachments.is_empty() {
+                s.controls.editor.clear_transient();
+            }
         }
         if outcome.exit {
             s.intent = Some(Intent::Send("/exit".into()));
@@ -287,7 +319,21 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             | crate::editor_ops::JumpOutcome::NotArmed => {}
         }
     }
-    if crate::dock::completion_key(s, ev, tx) {
+    if ev.key == Key::Enter
+        && !m.alt
+        && !m.shift
+        && (!s.draft.return_inserts_newline() || m.ctrl || m.logo)
+        && !tx.key_repeat()
+        && s.intent.is_none()
+        && usage(s, tx)
+    {
+        return true;
+    }
+    #[cfg(feature = "native")]
+    let completion_allowed = !crate::dock::paste::shield_draft(s);
+    #[cfg(not(feature = "native"))]
+    let completion_allowed = true;
+    if completion_allowed && crate::dock::completion_key(s, ev, tx) {
         s.controls.editor.clear_transient();
         return true;
     }
@@ -330,6 +376,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Tab
         && m == rune::Mods::NONE
         && s.live.client
+        && !crate::dock::paste::shield_draft(s)
         && can_edit_composer(s)
         && !stopping(s)
         && s.ui.attachments.is_empty()
@@ -364,8 +411,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                         .clear_recall
                         .recall_up(&mut s.draft, &s.ui.current)
                     {
-                        s.controls.highlighted = 0;
-                        s.controls.completion_hidden = false;
+                        crate::dock::draft_changed(s, tx);
                         return true;
                     }
                 }
@@ -386,8 +432,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                         .clear_recall
                         .recall_down(&mut s.draft, &s.ui.current)
                     {
-                        s.controls.highlighted = 0;
-                        s.controls.completion_hidden = false;
+                        crate::dock::draft_changed(s, tx);
                         return true;
                     }
                 }
@@ -397,6 +442,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     #[cfg(feature = "native")]
     if s.live.client
+        && !crate::dock::paste::shield_draft(s)
         && m == rune::Mods::NONE
         && matches!(ev.key, Key::Up | Key::Down)
         && can_edit_composer(s)
@@ -423,6 +469,11 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    #[cfg(feature = "native")]
+    if crate::live::queue::editor_key(s, ev, tx) {
+        s.controls.editor.clear_transient();
+        return true;
+    }
     if let Some(action) = edit_action {
         if !can_edit_composer(s) {
             s.controls.editor.clear_transient();
@@ -433,8 +484,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             .editor
             .apply(&mut s.draft, &s.ui.current, action, ev);
         if outcome.mutated {
-            s.controls.highlighted = 0;
-            s.controls.completion_hidden = false;
+            crate::dock::draft_changed(s, tx);
         }
         if outcome.hide_completion {
             s.controls.completion_hidden = true;
@@ -449,6 +499,17 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let mut key = chord(ev, tx);
     key.composing = s.draft.is_composing();
+    #[cfg(feature = "native")]
+    if ev.key == Key::Enter
+        && !key.shift
+        && !key.alt
+        && !key.composing
+        && key.control_or_meta == s.draft.return_inserts_newline()
+        && !key.repeated
+        && crate::live::queue::submit(s, tx)
+    {
+        return true;
+    }
     #[cfg(feature = "native")]
     let local_escape = if s.live.client {
         s.draft.text.trim().is_empty()
