@@ -377,17 +377,19 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if let Some(menu) = s.live.side.current.side_menu.take() {
+            let ring = crate::shell::restore_ring(tx, std::mem::take(&mut s.live.side.current.overlay_ring));
             tx.focus(
                 match menu {
                     SideMenu::Model => "side-model",
                     SideMenu::Permission => "side-permission",
                 },
-                true,
+                ring,
             );
             return true;
         }
         if s.live.side.current.files.take().is_some() {
-            tx.focus("side-files", true);
+            let ring = crate::shell::restore_ring(tx, std::mem::take(&mut s.live.side.current.overlay_ring));
+            tx.focus("side-files", ring);
             return true;
         }
         if overviewing(s) || showing(s) && tx.focused().is_some_and(|key| key.starts_with("side-"))

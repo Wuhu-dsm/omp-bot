@@ -662,8 +662,9 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
             }
             let view = &mut s.live.side.current;
             if view.files.take().is_none() {
+                view.overlay_ring = crate::shell::keep_ring(tx);
                 view.files = Some(TextEdit::default());
-                tx.focus("side-file-filter", false);
+                tx.focus("side-file-filter", view.overlay_ring);
             } else if let Some(id) = &view.selected {
                 tx.focus(editor_key(id), false);
             }

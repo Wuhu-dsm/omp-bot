@@ -989,6 +989,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                             .child(
                                 action("keep-image-draft", "保留草稿", false)
                                     .autofocus()
+                                    .focus_ring_always()
                                     .on_press(close),
                             )
                             .child(
