@@ -1179,6 +1179,7 @@ mod win {
 
     pub(in crate::live) struct Host {
         shared: Rc<RefCell<Shared>>,
+        requested_tab_url: Option<String>,
         user_data_dir: Option<PathBuf>,
         com_owned: bool,
         closed: bool,
@@ -1227,6 +1228,7 @@ mod win {
             }
             Ok(Self {
                 shared,
+                requested_tab_url: Some(url.to_owned()),
                 user_data_dir: Some(user_data_dir),
                 com_owned,
                 closed: false,
@@ -1238,13 +1240,15 @@ mod win {
         }
 
         pub(in crate::live) fn navigate(&mut self, url: &str) {
-            if !should_navigate(self.shared.borrow().target_url.as_deref(), url) {
+            if !should_navigate(self.requested_tab_url.as_deref(), url) {
                 return;
             }
+            self.requested_tab_url = Some(url.to_owned());
             navigate_now(&self.shared, url);
         }
 
         pub(in crate::live) fn retry_navigate(&mut self, url: &str) {
+            self.requested_tab_url = Some(url.to_owned());
             navigate_now(&self.shared, url);
         }
 
@@ -1353,10 +1357,16 @@ mod win {
                 target_url: Some(target_url.to_owned()),
                 ..Shared::default()
             })),
+            requested_tab_url: Some(target_url.to_owned()),
             user_data_dir: None,
             com_owned: false,
             closed: true,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn queue_test_popup(host: &mut Host, uri: &str) {
+        host.shared.borrow_mut().pending_navigate = Some(uri.to_owned());
     }
 
     #[cfg(test)]
@@ -1577,5 +1587,14 @@ mod tests {
         host.retry_navigate("https://example.org/b");
         assert_eq!(host.status(), Status::Loading("https://example.org/b".into()));
         assert!(host.poll());
+
+        // User-initiated popup navigation must not be cancelled when sync_webview repeats the tab URL.
+        win::queue_test_popup(&mut host, "https://example.org/from-popup");
+        assert!(host.poll());
+        assert_eq!(host.status(), Status::Loading("https://example.org/from-popup".into()));
+        assert!(host.poll());
+        host.navigate("https://example.org/b");
+        assert_eq!(host.status(), Status::Loading("https://example.org/from-popup".into()));
+        assert!(!host.poll());
     }
 }
