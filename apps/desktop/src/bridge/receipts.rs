@@ -69,7 +69,10 @@ impl ReceiptTracker {
         self.current().is_some()
     }
 
-    #[cfg(test)]
+    pub(crate) fn pending_ids(&self) -> Vec<&str> {
+        self.active.keys().map(String::as_str).collect()
+    }
+
     pub(crate) fn is_none(&self) -> bool {
         !self.is_some()
     }

@@ -207,21 +207,25 @@ impl Panels {
                     .find(|n| n["k"] == "text")
                     .map(content)
                     .unwrap_or_default();
-                if message == "Sharing session..." {
+                let omp = &root["p"]["omp"];
+                if omp["state"] == "sharing"
+                    || omp["loaderKind"] == "sharing"
+                    || message == "Sharing session..."
+                {
                     message = "正在分享会话…".into();
                 }
                 self.loader = Some((root["id"].as_str().unwrap_or_default().into(), message));
             }
             "omp.overlay.pause" => {
-                let part = |name: &str| {
-                    group
-                        .iter()
-                        .find(|n| role(n) == name)
-                        .map(content)
-                        .unwrap_or_default()
+                let part_node = |name: &str| group.iter().find(|n| role(n) == name).copied();
+                let part = |name: &str| part_node(name).map(|n| content(&n)).unwrap_or_default();
+                let count = |name: &str| {
+                    let node = part_node(name)?;
+                    node["p"]["omp"]["count"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .or_else(|| content(&node).split_whitespace().last()?.parse::<usize>().ok())
                 };
-                let count =
-                    |name: &str| part(name).split_whitespace().last()?.parse::<usize>().ok();
                 let counts = match (
                     count("omp.pause.unsettled-turn-count"),
                     count("omp.pause.unfinished-job-count"),

@@ -238,8 +238,12 @@ pub(super) fn completion(ui: &mut Ui, node: &Value) {
     {
         item.command = Some(key.into());
         if key == "skill:"
-            && let Some((count, "skill" | "skills")) = item.detail.split_once(' ')
-            && let Ok(count) = count.parse::<usize>()
+            && let Some(count) = p["omp"]["skillCount"].as_u64().or_else(|| {
+                let (count, "skill" | "skills") = item.detail.split_once(' ')? else {
+                    return None;
+                };
+                count.parse::<u64>().ok()
+            })
         {
             "选择技能".clone_into(&mut item.label);
             item.detail = format!("共 {count} 项技能");
@@ -250,15 +254,24 @@ pub(super) fn completion(ui: &mut Ui, node: &Value) {
         item.disabled |= matches!(key, "open" | "copy");
     }
     if ui.editor_text.contains('#') {
-        let action = match key {
-            "Move cursor to message start" => Some(("移至草稿开头", "整篇", false)),
-            "Move cursor to message end" => Some(("移至草稿末尾", "整篇", false)),
-            "Move cursor to line start" => Some(("移至行首", "当前行", false)),
-            "Move cursor to line end" => Some(("移至行尾", "当前行", false)),
-            "Undo" => Some(("撤销", "请使用编辑器撤销", true)),
-            "Copy current line" => Some(("复制当前行", "请在编辑器中选择复制", true)),
-            "Copy whole prompt" => Some(("复制整篇", "请在编辑器中选择复制", true)),
-            _ => None,
+        let action = match p["omp"]["actionKind"].as_str() {
+            Some("cursor-message-start") => Some(("移至草稿开头", "整篇", false)),
+            Some("cursor-message-end") => Some(("移至草稿末尾", "整篇", false)),
+            Some("cursor-line-start") => Some(("移至行首", "当前行", false)),
+            Some("cursor-line-end") => Some(("移至行尾", "当前行", false)),
+            Some("undo") => Some(("撤销", "请使用编辑器撤销", true)),
+            Some("copy-line") => Some(("复制当前行", "请在编辑器中选择复制", true)),
+            Some("copy-prompt") => Some(("复制整篇", "请在编辑器中选择复制", true)),
+            _ => match key {
+                "Move cursor to message start" => Some(("移至草稿开头", "整篇", false)),
+                "Move cursor to message end" => Some(("移至草稿末尾", "整篇", false)),
+                "Move cursor to line start" => Some(("移至行首", "当前行", false)),
+                "Move cursor to line end" => Some(("移至行尾", "当前行", false)),
+                "Undo" => Some(("撤销", "请使用编辑器撤销", true)),
+                "Copy current line" => Some(("复制当前行", "请在编辑器中选择复制", true)),
+                "Copy whole prompt" => Some(("复制整篇", "请在编辑器中选择复制", true)),
+                _ => None,
+            },
         };
         if let Some((name, detail, disabled)) = action {
             name.clone_into(&mut item.label);

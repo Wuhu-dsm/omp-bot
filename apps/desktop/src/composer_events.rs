@@ -300,7 +300,9 @@ pub(super) fn composer_action<'a>(surface: &'a Surface, intent: &Value) -> Optio
                 if !ghost.is_empty()
                     && !other_popup(surface, None)
                     && !text.trim_start().starts_with('/')
-                    && !(ghost.ends_with(" more")
+                    && !field["omp"]["moreCount"].as_u64().is_some_and(|n| n > 0)
+                    && !(field["omp"]["moreCount"].is_null()
+                        && ghost.ends_with(" more")
                         && ghost
                             .trim_start()
                             .get(..4)
@@ -442,18 +444,32 @@ pub(super) fn composer_action<'a>(surface: &'a Surface, intent: &Value) -> Optio
         "select" => {
             // 不把 # 的剪贴板写入或历史撤销当作补全。
             let before = &text[..at];
+            let action_kind = item.data["p"]["omp"]["actionKind"].as_str();
+            let allowed_hash_action = match action_kind {
+                Some(kind) => matches!(
+                    kind,
+                    "cursor-message-end"
+                        | "cursor-message-start"
+                        | "cursor-line-start"
+                        | "cursor-line-end"
+                        | "pr"
+                        | "issue"
+                ),
+                None => {
+                    matches!(
+                        key,
+                        "Move cursor to message end"
+                            | "Move cursor to message start"
+                            | "Move cursor to line start"
+                            | "Move cursor to line end"
+                    ) || ["pr:%2F%2F", "issue:%2F%2F", "%2F", "\""]
+                        .iter()
+                        .any(|p| key.starts_with(p))
+                }
+            };
             if let Some((_, suffix)) = before.rsplit_once('#')
                 && !suffix.chars().any(char::is_whitespace)
-                && !matches!(
-                    key,
-                    "Move cursor to message end"
-                        | "Move cursor to message start"
-                        | "Move cursor to line start"
-                        | "Move cursor to line end"
-                )
-                && !["pr:%2F%2F", "issue:%2F%2F", "%2F", "\""]
-                    .iter()
-                    .any(|p| key.starts_with(p))
+                && !allowed_hash_action
             {
                 return None;
             }

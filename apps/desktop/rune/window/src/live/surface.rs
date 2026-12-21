@@ -588,7 +588,8 @@ fn project_rows<'a>(
             if role(n) == "omp.notice.info"
                 && ancestor(n, &["omp.status-block"]).is_some()
                 && let Some(spans) = group.iter().find_map(|node| node["p"]["spans"].as_array())
-                && spans.first().is_some_and(|span| span["t"] == "Read")
+                && (p["omp"]["fileMention"].is_object()
+                    || spans.first().is_some_and(|span| span["t"] == "Read"))
                 && let Some(path_index) = spans.iter().position(|span| span["s"] == "path")
                 && let Some(path) = spans[path_index]["t"].as_str()
             {
@@ -596,24 +597,59 @@ fn project_rows<'a>(
                     .last()
                     .and_then(|span| span["t"].as_str())
                     .unwrap_or_default();
-                let detail = match detail {
-                    "image" => "图片".into(),
-                    "unknown lines" => "行数未知".into(),
-                    _ => detail
-                        .strip_prefix("skipped: binary, ")
-                        .map(|size| format!("已跳过 · 二进制文件 · {size}"))
-                        .or_else(|| {
-                            detail
-                                .strip_prefix("skipped: ")
-                                .map(|size| format!("已跳过 · {size}"))
-                        })
-                        .or_else(|| {
-                            detail
-                                .strip_suffix(" lines")
-                                .or_else(|| detail.strip_suffix(" line"))
-                                .map(|count| format!("{count} 行"))
-                        })
-                        .unwrap_or_else(|| detail.to_owned()),
+                let meta = &p["omp"]["fileMention"];
+                let detail = if meta.is_object() {
+                    match meta["status"].as_str() {
+                        Some("read") if meta["isImage"] == true => "图片".into(),
+                        Some("read") if meta["unknownLines"] == true => "行数未知".into(),
+                        Some("read") if meta["lines"].is_u64() => {
+                            format!("{} 行", meta["lines"].as_u64().unwrap_or_default())
+                        }
+                        Some("skipped") => {
+                            let size = detail
+                                .strip_prefix("skipped: binary, ")
+                                .or_else(|| detail.strip_prefix("skipped: "))
+                                .map(str::to_owned)
+                                .or_else(|| {
+                                    meta["byteSize"]
+                                        .as_u64()
+                                        .map(|bytes| format!("{bytes} B"))
+                                })
+                                .unwrap_or_default();
+                            if meta["binary"] == true || meta["skipReason"] == "binary" {
+                                if size.is_empty() {
+                                    "已跳过 · 二进制文件".into()
+                                } else {
+                                    format!("已跳过 · 二进制文件 · {size}")
+                                }
+                            } else if size.is_empty() {
+                                "已跳过".into()
+                            } else {
+                                format!("已跳过 · {size}")
+                            }
+                        }
+                        _ => detail.to_owned(),
+                    }
+                } else {
+                    match detail {
+                        "image" => "图片".into(),
+                        "unknown lines" => "行数未知".into(),
+                        _ => detail
+                            .strip_prefix("skipped: binary, ")
+                            .map(|size| format!("已跳过 · 二进制文件 · {size}"))
+                            .or_else(|| {
+                                detail
+                                    .strip_prefix("skipped: ")
+                                    .map(|size| format!("已跳过 · {size}"))
+                            })
+                            .or_else(|| {
+                                detail
+                                    .strip_suffix(" lines")
+                                    .or_else(|| detail.strip_suffix(" line"))
+                                    .map(|count| format!("{count} 行"))
+                            })
+                            .unwrap_or_else(|| detail.to_owned()),
+                    }
                 };
                 rows.push(Line::FileMention(path.to_owned(), detail));
                 ids.push(n["id"].as_str().unwrap_or_default().to_owned());
@@ -1196,6 +1232,7 @@ impl Timeline {
     }
 
     /// 只计已分派到正文的助手段，单独核对思考区域不会再产生回复副本。
+    #[cfg(any(feature = "snapshot", feature = "test-harness"))]
     pub(super) fn answers(&self) -> usize {
         self.rows
             .borrow()

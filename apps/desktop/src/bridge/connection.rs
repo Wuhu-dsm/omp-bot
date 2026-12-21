@@ -13,7 +13,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
+        mpsc::{self, RecvTimeoutError, Sender, SyncSender},
     },
     thread,
     time::Duration,
@@ -166,7 +166,7 @@ impl Connection {
     #[cfg(test)]
     pub(crate) fn mock(
         ask: Sender<(u64, Vec<u8>)>,
-        replies: Receiver<(u64, io::Result<Value>)>,
+        replies: mpsc::Receiver<(u64, io::Result<Value>)>,
     ) -> Self {
         let waiters: Waiters = Arc::new(Mutex::new(HashMap::new()));
         let bg = Arc::clone(&waiters);

@@ -190,6 +190,20 @@ fn update_choices_require_the_live_enabled_list_and_its_exact_selection() -> io:
     ] {
         assert!(page(vec![op])?.is_none());
     }
+    // 新版 OMP 发出 omp.setup.auto-update 语义角色，即使路径变动也能识别。
+    let role_list = "main/0/scene/renamed/list";
+    let role_node = json!({"id":"updates","k":"col","p":{"role":"omp.setup.updates"},"c":[
+        {"id":"select","k":"col","p":{"role":"omp.select"},"c":[
+            {"id":role_list,"k":"list","p":{"role":"omp.setup.auto-update","selected":format!("{role_list}/auto")},"c":[
+                {"id":format!("{role_list}/auto"),"k":"item"},{"id":format!("{role_list}/notify"),"k":"item"}]}
+        ]}
+    ]});
+    let mut bytes = Vec::new();
+    packet(&mut bytes, "o", &json!({"id":"s:2","role":"omp.app.setup"}))?;
+    packet(&mut bytes, "f", &json!({"sf":"s:2","s":1,"ops":[["add","updates","s:2",null,role_node]]}))?;
+    let mut wire = Wire::default();
+    wire.feed(&bytes, &mut Vec::new())?;
+    assert_eq!(mounted(&wire, false).unwrap().selected.as_deref(), Some("auto"));
     Ok(())
 }
 

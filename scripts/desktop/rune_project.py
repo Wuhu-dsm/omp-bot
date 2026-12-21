@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = ROOT / 'apps/desktop/rune'
 REV = '295c17c77be13f6477935de0b390af7b1debc760'
 TREE = '8196c4896d134e6a49760dc45836a7fe4a853342'
-LOCK_SHA256 = 'e3dfffea253259124e123cc2146cb58f062fb9db3351dba27872eb2b70eea38e'
+LOCK_SHA256 = '4ea776d987e0c7f49123ae7a4c6359077bc474feb446144ab7aee357c0292ad4'
 DEFAULT_CACHE = Path('D:/Codex/cache/omp-rune/target199')
 DEFAULT_TEMP = Path('D:/Codex/tmp/omp-room-proof')
 

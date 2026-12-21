@@ -244,7 +244,9 @@ fn mounted(wire: &Wire, connected: bool) -> Option<Page> {
                 rows().find(|n| n["p"]["role"] == "omp.select" && n["parent"] == updates["id"])?;
             let list = surface
                 .nodes
-                .get("main/0/scene/body:auto-update/0/1/list")?;
+                .values()
+                .find(|n| n.data["p"]["role"] == "omp.setup.auto-update")
+                .or_else(|| surface.nodes.get("main/0/scene/body:auto-update/0/1/list"))?;
             if list.data["k"] != "list"
                 || list.data["parent"] != select["id"]
                 || !surface.interactive(list)

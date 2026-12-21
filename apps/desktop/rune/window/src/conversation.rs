@@ -107,6 +107,7 @@ pub(crate) fn markdown_style(s: &State) -> MarkdownStyle {
 }
 
 /// 只根据真实排版判定是否折叠，未裁切的原文仍由 Rune 负责排版和选中。
+#[cfg(feature = "snapshot")]
 pub(crate) fn bubble(s: &State, key: &str, message: &str) -> El {
     marked_bubble(s, key, message, None)
 }

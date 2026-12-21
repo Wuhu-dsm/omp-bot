@@ -14,8 +14,7 @@ mod heavy;
 #[cfg(feature = "native")]
 mod live;
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-#[path = "../../../src/surface.rs"]
-mod mounted;
+pub(crate) use omp_protocol::surface as mounted;
 #[cfg(feature = "test-harness")]
 mod resource;
 #[cfg(all(test, feature = "snapshot"))]

@@ -101,17 +101,22 @@ def main():
     with tempfile.TemporaryDirectory(prefix='omp-install-', dir=TEMP) as folder:
         control = args.switch_control or args.replay or not args.ownership
         install(Path(folder), output, control=control)
-        if args.switch_control or not any(vars(args).values()):
-            from host_test import verify
-            verify(exe, output, setup=True)
-            verify(exe, output, setup=False)
-        if args.switch_control:
-            from switch_control import reproduce
-            for n in range(1, 4):
-                reproduce(exe, output, n)
-        if args.replay:
-            import replay
-            replay.verify(exe, output)
+        if control:
+            os.environ['OMP_CONTROL_LEGACY_ENV'] = '1'
+        try:
+            if args.switch_control or not any(vars(args).values()):
+                from host_test import verify
+                verify(exe, output, setup=True)
+                verify(exe, output, setup=False)
+            if args.switch_control:
+                from switch_control import reproduce
+                for n in range(1, 4):
+                    reproduce(exe, output, n)
+            if args.replay:
+                import replay
+                replay.verify(exe, output)
+        finally:
+            os.environ.pop('OMP_CONTROL_LEGACY_ENV', None)
         if args.ownership:
             import ownership_test
             if control:

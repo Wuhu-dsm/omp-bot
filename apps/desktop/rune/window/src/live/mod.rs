@@ -24,11 +24,7 @@ use rune::{App, AppHandle, AppSpec, TextEdit, Tx, WindowSpec};
 use serde_json::{Value, json};
 #[cfg(feature = "test-harness")]
 use std::collections::HashMap;
-use std::{
-    io::{self, BufRead},
-    thread,
-    time::Instant,
-};
+use std::{io, thread, time::Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Origin {
@@ -312,7 +308,8 @@ pub(crate) fn can_open_history(s: &State) -> bool {
 }
 
 pub(crate) fn emit(event: Value) {
-    println!("{event}");
+    let mut out = io::stdout().lock();
+    let _ = omp_protocol::ipc::write_json_line(&mut out, &event);
 }
 
 fn emit_error(message: &str) {
@@ -874,7 +871,13 @@ fn dispatch_line(
 }
 
 fn listen(main: AppHandle<State>, other: Option<AppHandle<State>>, client: bool) {
-    for line in io::stdin().lock().lines().map_while(Result::ok) {
+    let mut input = io::stdin().lock();
+    loop {
+        let Ok(Some(line)) =
+            omp_protocol::ipc::read_bounded_line(&mut input, omp_protocol::ipc::MAX_IPC_LINE_BYTES)
+        else {
+            break;
+        };
         if !dispatch_line(&line, &main, other.as_ref(), client) {
             break;
         }

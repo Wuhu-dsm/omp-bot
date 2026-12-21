@@ -776,6 +776,7 @@ fn choose(s: &mut State, tx: &mut Tx, scope: usize) {
     tx.focus(FIELD, false);
 }
 
+#[cfg(all(feature = "native", feature = "test-harness"))]
 pub(crate) fn status(s: &State) -> serde_json::Value {
     let v = &s.ui.reading_search;
     serde_json::json!({

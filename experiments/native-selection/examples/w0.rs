@@ -1,7 +1,6 @@
 //! W0 纯宿主对端。只替换 Rune 二进制，沿用发布包的管道和原有挂载树。
 #![windows_subsystem = "windows"]
-#[path = "../../../apps/desktop/src/surface.rs"]
-mod surface;
+use omp_protocol::surface;
 use serde_json::{Value, json};
 use std::{
     env, fs,

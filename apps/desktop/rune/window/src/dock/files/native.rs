@@ -7,8 +7,7 @@ use std::{
 };
 
 #[cfg(windows)]
-#[path = "../../../../../src/attachments/policy.rs"]
-mod policy;
+use omp_protocol::policy;
 
 #[cfg(windows)]
 pub(crate) const IMAGE_LIMIT: usize = policy::IMAGE_LIMIT as usize;

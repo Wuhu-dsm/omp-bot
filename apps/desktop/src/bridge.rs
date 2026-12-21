@@ -190,11 +190,16 @@ impl<'a> Bridge<'a> {
     }
 
     fn desktop_snapshot(&self) -> io::Result<(Value, u64, Value)> {
+        let mut req = json!({"op":"binding","desktop":true});
+        let ids = self.sent.pending_ids();
+        if !ids.is_empty() {
+            req["receipts"] = json!(ids);
+        }
         let mut snapshot = self
             .connection
             .as_ref()
             .ok_or(io::ErrorKind::NotConnected)?
-            .query_json(json!({"op":"binding","desktop":true}))?;
+            .query_json(req)?;
         let (grant, rejected) = Connection::authorization(&mut snapshot)?;
         Ok((grant, rejected, snapshot))
     }
