@@ -192,8 +192,8 @@ def native_controls(package, output):
             hit('completion-0')
             selected = ui.wait(lambda s: s['draft'].strip() == '/new' and not s['awaiting'], timeout=10)
             assert not model.requests and selected['root'] == initial['root'] and selected['focus'] == 'editor'
-            assert ui.action('key', key='a', ctrl=True)['range'] == [0, 0]
-            ui.action('key', key='a', logo=True)
+            assert ui.action('key', key='Home')['range'] == [0, 0]
+            ui.action('key', key='a', ctrl=True)
             ui.ask('只发送这条消息')
             ui.wait(lambda s: not s['stop'] and 'pong' in s['texts'], timeout=18)
             assert len(model.requests) == 1 and '/new' not in str(model.requests[0]['messages'][-1])
@@ -217,7 +217,7 @@ def native_controls(package, output):
             hit('send')
             refused = ui.wait(lambda s: '未发送' in s['notice'] and not s['awaiting'])
             assert refused['draft'] == '@"secret.txt"' and len(model.requests) == 1
-            ui.action('key', key='a', logo=True)
+            ui.action('key', key='a', ctrl=True)
             ui.action('text', text='读附件 ')
             hit('attachBtn')
             visible('picker-files')
@@ -295,7 +295,7 @@ def native_controls(package, output):
             ui.action('key', key='Home')
             edited = ui.action('key', key='d', ctrl=True)
             assert edited['draft'] == '留本会话草稿' and edited['root'] == origin
-            ui.action('key', key='a', logo=True)
+            ui.action('key', key='a', ctrl=True)
             assert not ui.action('key', key='Backspace')['draft']
             ui.action('key', key='d', ctrl=True)
             assert ui.proc.wait(timeout=20) == 0 and len(model.requests) == 2

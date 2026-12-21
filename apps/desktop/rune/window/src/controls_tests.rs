@@ -1312,12 +1312,12 @@ fn editor_non_conflicting_navigation_and_reverse_selection() {
     key(&mut rt, Key::Command('e'), ctrl_mods());
     assert_eq!(&rt.state.draft.text[rt.state.draft.focus..], "\n第二行");
 
-    // OMP 2447d2b 键位：Ctrl+A 行首、Super+A 全选、Ctrl+Z 挂起无操作、Ctrl+- 撤销、Ctrl+Shift+Z 重做、Ctrl+Y yank。
+    // OMP 2447d2b 键位（2026-12-22 裁决桌面端 Ctrl+A 覆盖为全选，Home 行首）：Ctrl+Z 挂起无操作、Ctrl+- 撤销、Ctrl+Shift+Z 重做、Ctrl+Y yank。
     set_draft(&mut rt, "第一行\n甲乙丙", 0, 0);
     key(&mut rt, Key::End, Mods::NONE);
-    key(&mut rt, Key::Command('a'), ctrl_mods());
+    key(&mut rt, Key::Home, Mods::NONE);
     assert_eq!(rt.state.draft.focus, 0);
-    key(&mut rt, Key::Command('a'), Mods::LOGO);
+    key(&mut rt, Key::Command('a'), ctrl_mods());
     assert_eq!(rt.state.draft.selected(), "第一行\n甲乙丙");
     key(&mut rt, Key::Delete, Mods::NONE);
     assert_eq!(rt.state.draft.text, "");
@@ -1769,41 +1769,63 @@ fn shell_runtime() -> Runtime<State> {
 }
 
 #[test]
-fn editor_ctrl_a_line_start_and_super_a_select_all() {
+fn editor_ctrl_a_and_super_a_select_all_and_home_line_start() {
     let mut rt = dock_surface(960., 760., true, false);
     click(&mut rt, "editor");
 
-    // Ctrl+A 移动到逻辑行首（LF 与 CRLF），不跨越换行；Shift+Ctrl+A 反向扩选。
+    // 2026-12-22 用户裁决：Windows 桌面端 Win+A 被系统快速设置抢占，Ctrl+A 覆盖为全选；
+    // 行首移动保留 Home（LF 与 CRLF），不跨越换行；Shift+Home 反向扩选。
     let text = "首行\nsecond line\r\nthird";
     let third_end = text.len();
     let third_start = text.rfind('\n').unwrap() + 1;
     let second_start = text.find('\n').unwrap() + 1;
     set_draft(&mut rt, text, third_end, third_end);
-    key(&mut rt, Key::Command('a'), ctrl_mods());
+    key(&mut rt, Key::Home, Mods::NONE);
     assert_eq!(
         (rt.state.draft.anchor, rt.state.draft.focus),
         (third_start, third_start)
     );
 
     set_draft(&mut rt, text, second_start + 6, second_start + 6);
-    key(
-        &mut rt,
-        Key::Text("\u{01}".into()),
-        ctrl_mods() | Mods::SHIFT,
-    );
+    key(&mut rt, Key::Home, Mods::SHIFT);
     assert_eq!(rt.state.draft.anchor, second_start + 6);
     assert_eq!(rt.state.draft.focus, second_start);
     assert_eq!(rt.state.draft.selected(), "second");
 
-    // 撤销方向折叠：已有选区时 Ctrl+A 仍移动到逻辑行首。
-    set_draft(&mut rt, text, second_start + 3, second_start + 8);
-    key(&mut rt, Key::Text("a".into()), ctrl_mods());
-    assert_eq!(
-        (rt.state.draft.anchor, rt.state.draft.focus),
-        (second_start, second_start)
-    );
+    // Ctrl+A 全选（Command、大写、Text 与 \u{01}），已有选区或非末尾光标下均全选且不改草稿。
+    for ev_key in [
+        Key::Command('a'),
+        Key::Command('A'),
+        Key::Text("a".into()),
+        Key::Text("\u{01}".into()),
+    ] {
+        set_draft(&mut rt, text, second_start + 3, second_start + 8);
+        key(&mut rt, ev_key, ctrl_mods());
+        assert_eq!(
+            (rt.state.draft.anchor, rt.state.draft.focus),
+            (0, text.len())
+        );
+        assert_eq!(rt.state.draft.selected(), text);
+        assert_eq!(rt.state.draft.text, text);
+    }
 
-    // Super+A 全选（Command 与 Text 两种形式），不修改草稿内容。
+    // Shift+Ctrl+A 不得误触行首移动。
+    for ev_key in [
+        Key::Command('a'),
+        Key::Command('A'),
+        Key::Text("\u{01}".into()),
+    ] {
+        assert_eq!(
+            editor_ops::classify(&KeyEvent {
+                key: ev_key,
+                mods: ctrl_mods() | Mods::SHIFT,
+            }),
+            None
+        );
+    }
+
+    // Super+A 仍保留全选（Command 与 Text 两种形式），不修改草稿内容。
+    key(&mut rt, Key::End, Mods::NONE);
     key(&mut rt, Key::Command('a'), Mods::LOGO);
     assert_eq!(
         (rt.state.draft.anchor, rt.state.draft.focus),
@@ -2064,7 +2086,7 @@ fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
     assert!(rt.state.draft.focus < 7);
 
     // 将光标移到 row 0 并按 Up，触发回溯；多行条目以光标 0 打开以便再次 Up 继续回溯。
-    key(&mut rt, Key::Command('a'), ctrl_mods());
+    key(&mut rt, Key::Home, Mods::NONE);
     key(&mut rt, Key::Up, Mods::NONE);
     assert_eq!(rt.state.draft.text, "l0\nl1");
     assert_eq!(rt.state.draft.focus, 0);

@@ -29,7 +29,7 @@ def controls(ui, names, *, missing=(), timeout=12):
 def replace(ui, text):
     view = ui.action('click', key='editor-viewport', measure=['editor-viewport', 'editor'])
     assert view['focus'] == 'editor', view['geometry']
-    ui.action('key', key='a', logo=True)
+    ui.action('key', key='a', ctrl=True)
     if text:
         return ui.action('text', text=text)
     return ui.action('key', key='Backspace')

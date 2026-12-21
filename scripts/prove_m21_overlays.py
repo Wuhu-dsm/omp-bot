@@ -209,7 +209,7 @@ def verify(package, output):
 
             # Step F: 清空草稿后 Ctrl+R + Enter 仅插入剩余历史，不触发发送。
             ui.action('click', key='editor')
-            ui.action('key', key='a', logo=True)
+            ui.action('key', key='a', ctrl=True)
             assert ui.action('key', key='Backspace')['draft'] == ''
             ui.action('key', key='r', ctrl=True)
             reopened = ui.wait(lambda s: s['historyPicker'] is not None and not s['awaiting'], timeout=10)

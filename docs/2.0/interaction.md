@@ -67,11 +67,11 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 
 #### 2. 6 项键位冲突（`dev` `10ffa85` vs OMP `2447d2b`；2026-12-20 已裁决）
 
-在用户裁决前，Rune 保留 `dev` `10ffa85` 现有行为，不擅自改键。2026-12-20 用户已裁决：这 6 项统一遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`），详见第 5 节。
+在用户裁决前，Rune 保留 `dev` `10ffa85` 现有行为，不擅自改键。2026-12-20 用户已裁决：这 6 项统一遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`），详见第 5 节；2026-12-22 用户裁决因 Windows 系统快速设置抢占 `Win+A`，将桌面端 `Ctrl+A` 覆盖为全选（保留 `Home` 行首），详见第 6 节。
 
 | 按键 | `dev` `10ffa85` 语义 | OMP `2447d2b` 默认绑定 |
 | --- | --- | --- |
-| `Ctrl+A` | 全选草稿 | `tui.editor.cursorLineStart`（行首；全选为 `super+a`） |
+| `Ctrl+A` | 全选草稿 | `tui.editor.cursorLineStart`（行首；全选为 `super+a`；2026-12-22 裁决桌面端覆盖为全选，`Home` 行首） |
 | `Ctrl+B` | 切换侧栏 | `tui.editor.cursorLeft`（左移） |
 | `Ctrl+C` | 复制选区 | `app.clear`（清空草稿，双击退出；`tui.input.copy` 同键冲突） |
 | `Ctrl+K` | 打开全局搜索 | `tui.editor.deleteToLineEnd`（删至行尾） |
@@ -92,12 +92,17 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 
 #### 5. 2026-12-20 用户裁决与确认记录
 
-- 6 项键位遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`）：`Ctrl+A` 行首（`Super+A` 全选）、`Ctrl+B` 左移、`Ctrl+C` 清空草稿与双按退出、`Ctrl+K` 删至行尾、`Ctrl+Y` 粘回剪切环、`Ctrl+Z` Windows 平台挂起提示无操作（撤销使用 `Ctrl+-`/`Ctrl+_`，重做使用 `Ctrl+^`/`Ctrl+Shift+6`/`Ctrl+Shift+Z`）。
+- 6 项键位遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`）：`Ctrl+A` 行首（`Super+A` 全选；2026-12-22 已改为桌面端 `Ctrl+A` 全选、`Home` 行首，见第 6 节）、`Ctrl+B` 左移、`Ctrl+C` 清空草稿与双按退出、`Ctrl+K` 删至行尾、`Ctrl+Y` 粘回剪切环、`Ctrl+Z` Windows 平台挂起提示无操作（撤销使用 `Ctrl+-`/`Ctrl+_`，重做使用 `Ctrl+^`/`Ctrl+Shift+6`/`Ctrl+Shift+Z`）。
 - `hotkeys-sheet.tsx` 采用独立键帽表浮层。
 - 用户明确裁决不做 Vim 模式（保留原记录，标注“用户裁决排除”，不删历史条款）。
 - `F06` 前台中文输入法实机验证已获用户明确授权。
 - `M2.6` 队列确认按逐行编辑、切换、撤回实现（后续进入 `M2.6` 时补带稳定 ID 的最小同宿主操作）。
 - 当时签收 R2。M2.2 保留原稿，M2.3 至 M2.7 已由 [R8 最终稿](m2-ui-decisions.md)取代，原生验收单列。
+
+#### 6. 2026-12-22 用户裁决更新（Windows 桌面端 `Ctrl+A`）
+
+- Windows 系统快速设置会抢占 `Win+A`（`Super+A`），故桌面端编辑器覆盖 `Ctrl+A` 为全选草稿（同时保留 `Super+A` 全选兼容），行首移动保留 `Home`（`Shift+Home` 反向扩选），`Shift+Ctrl+A` 不再触发行首移动。其余 5 项原冲突键位不变。
+- OMP `2447d2b` 原生仍为 `Ctrl+A` 行首 / `Super+A` 全选，`scripts/prove_editor.py --conflicts` 的 `cnf-home-line-start` 与 `cnf-select-all` 已如实分别标注两端触发键。
 
 ### M2.2 补全与预测
 

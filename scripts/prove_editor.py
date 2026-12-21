@@ -98,12 +98,14 @@ CNF_W = '甲乙丁戊\U0001f431'
 CNF_POP = '甲乙丁戊\U0001f431丙\n'
 CNF_FINAL = '甲乙\U0001f431'
 # 覆盖 2026-12-20 用户裁决遵循 OMP 2447d2b 默认绑定的 6 项原冲突键位：
-# Ctrl+A 行首 / Super+A 全选、Ctrl+B 左移、Ctrl+K 删至行尾与换行、Ctrl+Y 粘回 + Alt+Y 轮换、
+# Ctrl+B 左移、Ctrl+K 删至行尾与换行、Ctrl+Y 粘回 + Alt+Y 轮换、
 # Ctrl+Z Windows 平台挂起无操作、Ctrl+C 单按清空草稿 + Up 召回。
-# Ctrl+C 仅按一次以避免触发 500ms 双按退出；Super+A 在非末尾触发并用粘贴覆盖验证全选生效。
+# 2026-12-22 用户裁决：Windows 桌面端 Win+A 被系统快速设置抢占，覆盖 Ctrl+A 为全选（同时保留 Super+A 全选）；
+# 行首移动使用 Home（两端一致）。OMP 2447d2b 原生仍为 Ctrl+A 行首 / Super+A 全选，cnf-select-all 如实区分两端触发键。
+# Ctrl+C 仅按一次以避免触发 500ms 双按退出；全选在非末尾触发并用粘贴覆盖验证生效。
 CONFLICT_STEPS = (
     Step('cnf-paste', f'\x1b[200~{CNF_DRAFT}\x1b[201~', dict(kind='text', text=CNF_DRAFT), CNF_DRAFT, 8, 8),
-    Step('cnf-ctrl-a', '\x01', dict(kind='key', key='a', ctrl=True), CNF_DRAFT, 4, 4),
+    Step('cnf-home-line-start', '\x1b[H', dict(kind='key', key='Home'), CNF_DRAFT, 4, 4),
     Step('cnf-ctrl-b-nl', '\x02', dict(kind='key', key='b', ctrl=True), CNF_DRAFT, 3, 3),
     Step('cnf-ctrl-b-cjk', '\x02', dict(kind='key', key='b', ctrl=True), CNF_DRAFT, 2, 2),
     Step('cnf-ctrl-k-eol', '\x0b', dict(kind='key', key='k', ctrl=True), CNF_K1, 2, 2),
@@ -114,7 +116,7 @@ CONFLICT_STEPS = (
     Step('cnf-alt-y', '\x1by', dict(kind='key', key='y', alt=True), CNF_POP, 7, 7),
     Step('cnf-ctrl-z', '\x1a', dict(kind='key', key='z', ctrl=True), CNF_POP, 7, 7),
     Step('cnf-ctrl-b-before-all', '\x02', dict(kind='key', key='b', ctrl=True), CNF_POP, 6, 6),
-    Step('cnf-super-a', '\x1b[97;9u', dict(kind='key', key='a', logo=True), CNF_POP, 0, 7),
+    Step('cnf-select-all', '\x1b[97;9u', dict(kind='key', key='a', ctrl=True), CNF_POP, 0, 7),
     Step('cnf-replace-sel', f'\x1b[200~{CNF_FINAL}\x1b[201~', dict(kind='text', text=CNF_FINAL), CNF_FINAL, 3, 3),
     Step('cnf-ctrl-c', '\x03', dict(kind='key', key='c', ctrl=True), '', 0, 0),
     Step('cnf-up-recall', '\x1b[A', dict(kind='key', key='ArrowUp'), CNF_FINAL, 3, 3),
@@ -223,7 +225,7 @@ def verify(package, output, extended=False, conflicts=False):
 
     if conflicts:
         steps, final, shots = CONFLICT_STEPS, CNF_FINAL, (
-            'cnf-alt-y', 'cnf-super-a', 'cnf-up-recall',
+            'cnf-alt-y', 'cnf-select-all', 'cnf-up-recall',
         )
         mode, label = 'conflicts', 'M2.1 conflicts'
     elif extended:
@@ -251,7 +253,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--extended', action='store_true', help='运行 M2.1 扩展键位逐键对照')
-    group.add_argument('--conflicts', action='store_true', help='运行遵循 OMP 2447d2b 默认键位的 6 项原冲突键位逐键对照')
+    group.add_argument('--conflicts', action='store_true', help='运行遵循 OMP 2447d2b 默认键位的 6 项原冲突键位逐键对照（桌面端 Ctrl+A 按 2026-12-22 裁决覆盖为全选）')
     args = parser.parse_args()
     verify(
         args.package.resolve(strict=True),
