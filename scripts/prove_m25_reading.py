@@ -245,8 +245,9 @@ def links(ui, origin):
     ui.action('key', key='a')
     wide = controls(ui, [DRAWER, DOCUMENT, 'm25-tab-0', 'm25-tab-1', 'm25-link-prev', *BASE])
     chat, drawer = (wide['geometry'][key] for key in ('stream', DRAWER))
-    assert chat[0] < drawer[0] < chat[0] + chat[2], wide['geometry']
-    assert all(wide['geometry'][key] == tail['geometry'][key] for key in BASE), wide['geometry']
+    # Wide window docks the right drawer side-by-side, squeezing the middle pane without overlay.
+    assert chat[0] + chat[2] <= drawer[0] + 0.5, wide['geometry']
+    assert chat[2] < tail['geometry']['stream'][2], wide['geometry']
     assert wide['focus'] == DOCUMENT and wide['draft'] == DRAFT
     ui.action('shot', name='reading-overlay')
 

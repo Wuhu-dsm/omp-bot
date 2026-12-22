@@ -1,5 +1,8 @@
 use super::*;
-use rune_kit_core::markdown::{Block, parse_cached};
+use rune_kit_core::{
+    Kit, Spinner,
+    markdown::{Block, parse_cached},
+};
 
 pub(super) fn keycap(p: Palette, value: &str) -> El {
     row()
@@ -200,26 +203,37 @@ pub(super) fn escape(s: &mut State, tx: &mut Tx) {
 
 pub(crate) enum Placement {
     Header(El),
+    Docked(El),
     Overlay(El),
+}
+
+pub(crate) fn docked_width(s: &State) -> f32 {
+    let Some((origin, Panel::Reader(reader))) = s.live.links.open.as_ref() else {
+        return 0.;
+    };
+    if !origin.owner.current(s) || !reader_available(s) {
+        return 0.;
+    }
+    let stage = s.ui.stage();
+    if reader.expanded || stage <= NARROW {
+        0.
+    } else {
+        width(reader, stage)
+    }
 }
 
 pub(crate) fn panel(s: &State) -> Option<Placement> {
     let (origin, panel) = s.live.links.open.as_ref()?;
-    if !origin.owner.current(s) || !available(s) {
+    if !origin.owner.current(s) {
         return None;
     }
     let p = palette(s.ui.dark);
     let stage = s.ui.stage();
-    let dialog = |pane: El| {
-        pane.key(SCOPE)
-            .frame_motion(rune::Anim::INSTANT)
-            .role("dialog")
-            .modal_tx(false, escape)
-            .modal_scope("body")
-            .key_layer(key)
-    };
     Some(match panel {
         Panel::Hints(hints) => {
+            if !available(s) {
+                return None;
+            }
             let tip = if hints.typed.is_empty() {
                 "按字母打开链接"
             } else {
@@ -258,9 +272,32 @@ pub(crate) fn panel(s: &State) -> Option<Placement> {
                         .child(history(s, Some(hints), (s.ui.height * 0.23).min(146.))),
                 )
                 .child(el().h(1.).w_full().fill(p.line).inert());
-            Placement::Header(dialog(header))
+            Placement::Header(
+                header
+                    .key(SCOPE)
+                    .frame_motion(rune::Anim::INSTANT)
+                    .role("dialog")
+                    .modal_tx(false, escape)
+                    .modal_scope("body")
+                    .key_layer(key),
+            )
         }
-        Panel::Reader(reader) => Placement::Overlay(dialog(drawer(s, p, reader, stage))),
+        Panel::Reader(reader) => {
+            if !reader_available(s) {
+                return None;
+            }
+            let docked = stage > NARROW && !reader.expanded;
+            let pane = drawer(s, p, reader, stage, docked)
+                .key(SCOPE)
+                .frame_motion(rune::Anim::INSTANT)
+                .role("complementary")
+                .key_layer(key);
+            if docked {
+                Placement::Docked(pane)
+            } else {
+                Placement::Overlay(pane)
+            }
+        }
     })
 }
 
@@ -268,7 +305,7 @@ pub(super) fn reader(s: &mut State) -> Option<&mut Reader> {
     let (origin, Panel::Reader(_)) = s.live.links.open.as_ref()? else {
         return None;
     };
-    if !origin.owner.current(s) || !available(s) {
+    if !origin.owner.current(s) || !reader_available(s) {
         return None;
     }
     let (_, Panel::Reader(reader)) = s.live.links.open.as_mut()? else {
@@ -349,10 +386,19 @@ fn close_tab(s: &mut State, tx: &mut Tx, id: usize) {
 fn mode(s: &mut State, tx: &mut Tx, raw: bool) {
     let Some(reader) = reader(s) else { return };
     let tab = &mut reader.tabs[reader.active];
-    if raw && tab.source.is_none() {
+    if raw && tab.source().is_none() {
         return;
     }
-    tab.webview = false;
+    let html_to_open = if !raw && tab.is_html() {
+        if let TabContent::Html { id, source, .. } = &tab.content {
+            Some((*id, Rc::clone(source)))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    tab.webview = html_to_open.is_some();
     tab.raw = raw;
     reader.popup = None;
     reader.webview_error = None;
@@ -365,7 +411,11 @@ fn mode(s: &mut State, tx: &mut Tx, raw: bool) {
             "m25-link-preview"
         },
     );
-    hide_webview(s);
+    if let Some((id, source)) = html_to_open {
+        open_html_webview(s, id, source, true);
+    } else {
+        hide_webview(s);
+    }
 }
 
 fn popup(s: &mut State, tx: &mut Tx, next: Popup, target: &str) {
@@ -398,7 +448,7 @@ pub(super) fn directory(source: &str) -> impl Iterator<Item = (usize, u8, String
 }
 
 fn drawer_limit(stage: f32) -> f32 {
-    (stage - 84.).max(MIN_DRAWER)
+    (stage - 340.).max(MIN_DRAWER)
 }
 
 pub(super) fn width(reader: &Reader, stage: f32) -> f32 {
@@ -407,7 +457,7 @@ pub(super) fn width(reader: &Reader, stage: f32) -> f32 {
     } else {
         reader
             .width
-            .unwrap_or((stage * 0.76).clamp(390., 930.))
+            .unwrap_or((2. * (stage * 0.40 / 2.).round()).clamp(340., 580.))
             .clamp(MIN_DRAWER, drawer_limit(stage))
     }
 }
@@ -462,7 +512,7 @@ fn resize(p: Palette) -> El {
         })
 }
 
-fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
+fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32, docked: bool) -> El {
     let w = width(reader, stage);
     let narrow = stage <= NARROW;
     let tab = reader.current();
@@ -474,7 +524,7 @@ fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
             row()
                 .key(format!("m25-tab-wrap-{id}"))
                 .h(27.)
-                .max_w(if w <= 455. { 165. } else { 210. })
+                .max_w(if w <= 455. { 145. } else { 210. })
                 .center_y()
                 .radius(14.)
                 .fill(if selected {
@@ -496,13 +546,17 @@ fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
                             .center_y()
                             .gap(5.)
                             .radius(14.),
-                        tab.link.title.as_str(),
+                        tab.title(),
                     )
-                    .label(tab.link.title.as_str())
-                    .child(glyph("file-text", 13., p.cyan))
+                    .label(tab.title())
+                    .child(glyph(
+                        if tab.is_html() { "code" } else { "file-text" },
+                        13.,
+                        p.cyan,
+                    ))
                     .child(
                         label(
-                            tab.link.title.as_str(),
+                            tab.title(),
                             12.,
                             400.,
                             if selected { p.ink } else { p.secondary },
@@ -618,89 +672,211 @@ fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
             })
         }))
         .child(icon(s, "m25-link-close", "close", "关闭阅读抽屉 (Esc)", true).on_press(close));
-    let has_headings = !tab.raw
-        && tab.source.as_deref().is_some_and(|src| {
+    let has_headings = !tab.is_html()
+        && !tab.raw
+        && tab.source().is_some_and(|src| {
             parse_cached(src).iter().any(
             |block| matches!(block, Block::Heading(_, heading) if !heading.text.trim().is_empty()),
         )
         });
-    let mut path = row()
-        .grow(1.)
-        .shrink()
-        .min_w(0.)
-        .gap(5.)
-        .center_y()
-        .help(tab.link.address.as_str());
-    if w > 570.
-        && let Some(host) = tab.link.address.0.host_str()
-    {
-        path = path
+    let controls = if let TabContent::Html { id: html_id, title, source } = &tab.content {
+        let blocked = s
+            .live
+            .links
+            .webview
+            .as_ref()
+            .filter(|_| tab.webview)
+            .map_or(0, webview::Host::blocked_count);
+        let copy_src = Rc::clone(source);
+        let copy_key = format!("m25-html-copy-{html_id:x}");
+        let copied = s.ui.copying.as_ref().is_some_and(|(k, _)| k == &copy_key);
+        let badge = row()
+            .h(22.)
+            .px(7.)
+            .gap(4.)
+            .center_y()
+            .radius(11.)
+            .fill(if blocked > 0 {
+                Color::srgb(0xe5bf6f).alpha(if s.ui.dark { 0.16 } else { 0.14 })
+            } else {
+                p.control
+            })
+            .border(1., p.line)
+            .child(glyph(
+                if blocked > 0 {
+                    "shield-alert"
+                } else {
+                    "shield-check"
+                },
+                12.,
+                if blocked > 0 {
+                    Color::srgb(if s.ui.dark { 0xe5bf6f } else { 0x8c5a00 })
+                } else {
+                    p.cyan
+                },
+            ))
+            .child(label(
+                if blocked > 0 {
+                    format!("已拦截 {blocked}")
+                } else {
+                    "离线沙箱".to_owned()
+                },
+                11.,
+                500.,
+                if blocked > 0 {
+                    Color::srgb(if s.ui.dark { 0xe5bf6f } else { 0x8c5a00 })
+                } else {
+                    p.secondary
+                },
+            ));
+        row()
+            .w_full()
+            .h(40.)
+            .pl(if w <= 455. { 7. } else { 12. })
+            .pr(if w <= 455. { 4. } else { 8. })
+            .gap(if w <= 455. { 4. } else { 6. })
+            .center_y()
+            .fill(p.popover)
             .child(
-                label(host, 12., 400., p.secondary)
-                    .max_w_frac(0.48)
-                    .truncate(),
-            )
-            .child(glyph("chevron-right", 12., p.faint));
-    }
-    let controls = row()
-        .w_full()
-        .h(40.)
-        .pl(if w <= 455. { 7. } else { 12. })
-        .pr(if w <= 455. { 4. } else { 8. })
-        .gap(if w <= 455. { 1. } else { 3. })
-        .center_y()
-        .fill(p.popover)
-        .child(
-            path.child(glyph("file-text", 13., p.cyan)).child(
-                label(tab.link.title.as_str(), 12., 400., p.ink)
+                row()
+                    .grow(1.)
                     .shrink()
                     .min_w(0.)
-                    .truncate(),
-            ),
-        )
-        .child(
-            row()
-                .px(2.)
-                .py(2.)
-                .gap(1.)
-                .center_y()
-                .radius(7.)
-                .border(1., p.line)
-                .child(
-                    button(s, "m25-link-preview", "预览", !tab.raw && !tab.webview)
-                        .h(22.)
-                        .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, false)),
-                )
-                .child(
-                    button(s, "m25-link-raw", "原文", tab.raw && !tab.webview)
-                        .h(22.)
-                        .disabled(tab.source.is_none())
-                        .opacity(if tab.source.is_some() { 1. } else { 0.48 })
-                        .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, true)),
-                )
-                .children(tab.webview.then(|| {
-                    button(s, "m25-link-webview-badge", "网页", true)
-                        .h(22.)
-                        .disabled(true)
-                })),
-        )
-        .child(
-            icon(s, "m25-link-toc", "overview", "目录", has_headings).on_press(
-                |s: &mut State, tx: &mut Tx| popup(s, tx, Popup::Contents, "m25-link-popup-close"),
-            ),
-        )
-        .child(
-            icon(
-                s,
-                "m25-link-external",
-                "external-link",
-                "打开外部链接（抽屉或系统浏览器）",
-                cfg!(windows),
+                    .gap(6.)
+                    .center_y()
+                    .child(glyph("code", 13., p.cyan))
+                    .child(
+                        label(title.as_str(), 12., 500., p.ink)
+                            .shrink()
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(badge),
             )
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                popup(s, tx, Popup::External, "m25-link-cancel-external")
-            }),
-        );
+            .child(
+                row()
+                    .px(2.)
+                    .py(2.)
+                    .gap(1.)
+                    .center_y()
+                    .radius(7.)
+                    .border(1., p.line)
+                    .child(
+                        button(s, "m25-link-preview", "沙箱页面", !tab.raw)
+                            .h(22.)
+                            .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, false)),
+                    )
+                    .child(
+                        button(s, "m25-link-raw", "源码", tab.raw)
+                            .h(22.)
+                            .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, true)),
+                    ),
+            )
+            .child(
+                icon(
+                    s,
+                    "m25-html-copy",
+                    if copied { "check" } else { "copy" },
+                    if copied { "已复制" } else { "复制源码" },
+                    true,
+                )
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    let root = s.ui.current.clone();
+                    let key = copy_key.clone();
+                    tx.copy_then(copy_src.to_string(), move |s: &mut State, result, tx| {
+                        if s.ui.current != root {
+                            return;
+                        }
+                        if result.is_ok() {
+                            let due = tx.clock() + 1.6;
+                            s.ui.copying = Some((key, due));
+                            tx.wake_at_key(rune::WakeKey::new(0x434f5059), due);
+                        } else {
+                            s.live.notice = "未能写入剪贴板，请重试。".into();
+                        }
+                    });
+                }),
+            )
+    } else {
+        let link = tab.link().unwrap();
+        let mut path = row()
+            .grow(1.)
+            .shrink()
+            .min_w(0.)
+            .gap(5.)
+            .center_y()
+            .help(link.address.as_str());
+        if w > 570.
+            && let Some(host) = link.address.0.host_str()
+        {
+            path = path
+                .child(
+                    label(host, 12., 400., p.secondary)
+                        .max_w_frac(0.48)
+                        .truncate(),
+                )
+                .child(glyph("chevron-right", 12., p.faint));
+        }
+        row()
+            .w_full()
+            .h(40.)
+            .pl(if w <= 455. { 7. } else { 12. })
+            .pr(if w <= 455. { 4. } else { 8. })
+            .gap(if w <= 455. { 1. } else { 3. })
+            .center_y()
+            .fill(p.popover)
+            .child(
+                path.child(glyph("file-text", 13., p.cyan)).child(
+                    label(link.title.as_str(), 12., 400., p.ink)
+                        .shrink()
+                        .min_w(0.)
+                        .truncate(),
+                ),
+            )
+            .child(
+                row()
+                    .px(2.)
+                    .py(2.)
+                    .gap(1.)
+                    .center_y()
+                    .radius(7.)
+                    .border(1., p.line)
+                    .child(
+                        button(s, "m25-link-preview", "预览", !tab.raw && !tab.webview)
+                            .h(22.)
+                            .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, false)),
+                    )
+                    .child(
+                        button(s, "m25-link-raw", "原文", tab.raw && !tab.webview)
+                            .h(22.)
+                            .disabled(tab.source().is_none())
+                            .opacity(if tab.source().is_some() { 1. } else { 0.48 })
+                            .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, true)),
+                    )
+                    .children(tab.webview.then(|| {
+                        button(s, "m25-link-webview-badge", "网页", true)
+                            .h(22.)
+                            .disabled(true)
+                    })),
+            )
+            .child(
+                icon(s, "m25-link-toc", "overview", "目录", has_headings).on_press(
+                    |s: &mut State, tx: &mut Tx| popup(s, tx, Popup::Contents, "m25-link-popup-close"),
+                ),
+            )
+            .child(
+                icon(
+                    s,
+                    "m25-link-external",
+                    "external-link",
+                    "打开外部链接（抽屉或系统浏览器）",
+                    cfg!(windows),
+                )
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    popup(s, tx, Popup::External, "m25-link-cancel-external")
+                }),
+            )
+    };
     let id = tab.id;
     let is_raw = tab.raw;
     let document = col()
@@ -726,11 +902,25 @@ fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
         })
         .child(document_body(s, p, tab, w));
     let mut drawer = col()
-        .absolute(s.ui.width - w, 0.)
         .w(w)
         .h_full()
         .label("阅读抽屉")
         .on_key_preview(|s: &mut State, event, tx| {
+            if event.key == Key::Escape
+                && !event.mods.alt
+                && !event.mods.ctrl
+                && !event.mods.logo
+                && !event.mods.shift
+                && !tx.key_repeat()
+                && s.live
+                    .links
+                    .open
+                    .as_ref()
+                    .is_some_and(|(_, panel)| matches!(panel, Panel::Reader(r) if r.popup.is_none()))
+            {
+                escape(s, tx);
+                return true;
+            }
             if !event.mods.alt
                 || event.mods.ctrl
                 || event.mods.logo
@@ -745,7 +935,13 @@ fn drawer(s: &State, p: Palette, reader: &Reader, stage: f32) -> El {
                 _ => return false,
             }
             true
-        })
+        });
+    if docked {
+        drawer = drawer.child(el().absolute(0., 0.).w(1.).h_full().fill(p.line).inert());
+    } else {
+        drawer = drawer.absolute(s.ui.width - w, 0.);
+    }
+    drawer = drawer
         .child(top)
         .child(el().h(1.).w_full().fill(p.line))
         .child(controls)
@@ -773,6 +969,90 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
         .pt(if tab.raw { 18. } else { 24. })
         .pb(if tab.raw { 32. } else { 34. })
         .gap(10.);
+    if let TabContent::Html { id: html_id, source, .. } = &tab.content {
+        if tab.raw {
+            return body.child(
+                text(source.as_ref())
+                    .font(font(12., 400.).family(Family::Named(MONO)).lh(20.4))
+                    .color(p.ink)
+                    .wrap_anywhere()
+                    .selectable(true),
+            );
+        }
+        let kit = Kit::neutral(s.ui.dark);
+        let status = if tab.webview {
+            s.live.links.webview.as_ref().map(webview::Host::status)
+        } else {
+            None
+        };
+        let fallback_err = match s.live.links.open.as_ref() {
+            Some((_, Panel::Reader(r))) => r.webview_error.as_deref(),
+            _ => None,
+        };
+        let retry_src = Rc::clone(source);
+        let copy_src = Rc::clone(source);
+        let html_id = *html_id;
+        return match status {
+            Some(webview::Status::Failed(reason)) => body
+                .items_center()
+                .pt(56.)
+                .gap(12.)
+                .child(glyph("shield-alert", 24., Color::srgb(if s.ui.dark { 0xf28b82 } else { 0xb3261e })))
+                .child(label(reason, 13., 500., p.ink).wrap())
+                .child(
+                    row()
+                        .gap(8.)
+                        .child(
+                            button(s, "m25-html-retry", "重试", false)
+                                .on_press(move |s: &mut State, _: &mut Tx| {
+                                    open_html_webview(s, html_id, Rc::clone(&retry_src), true);
+                                }),
+                        )
+                        .child(
+                            button(s, "m25-html-open-source", "查看源码", true)
+                                .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, true)),
+                        )
+                        .child(
+                            button(s, "m25-html-copy-fallback", "复制源码", false).on_press(
+                                move |_s: &mut State, tx: &mut Tx| {
+                                    tx.copy_then(copy_src.to_string(), |s: &mut State, result, _| {
+                                        if result.is_err() {
+                                            s.live.notice = "未能写入剪贴板，请重试。".into();
+                                        }
+                                    });
+                                },
+                            ),
+                        ),
+                ),
+            None => body
+                .items_center()
+                .pt(56.)
+                .gap(12.)
+                .child(glyph("shield-alert", 24., p.muted))
+                .child(label(fallback_err.unwrap_or("预览未启动"), 13., 500., p.ink).wrap())
+                .child(
+                    row()
+                        .gap(8.)
+                        .child(
+                            button(s, "m25-html-retry", "预览页面", true)
+                                .on_press(move |s: &mut State, _: &mut Tx| {
+                                    open_html_webview(s, html_id, Rc::clone(&retry_src), true);
+                                }),
+                        )
+                        .child(
+                            button(s, "m25-html-open-source", "查看源码", false)
+                                .on_press(|s: &mut State, tx: &mut Tx| mode(s, tx, true)),
+                        ),
+                ),
+            Some(webview::Status::LoadingHtml | webview::Status::ReadyHtml { .. } | _) => body
+                .items_center()
+                .pt(72.)
+                .gap(10.)
+                .child(Spinner::new().color(p.cyan).size(20.).build(&kit))
+                .child(label("加载中", 12., 400., p.muted)),
+        };
+    }
+    let link = tab.link().unwrap();
     if tab.webview {
         let (title, detail) = match s.live.links.webview.as_ref().map(webview::Host::status) {
             Some(webview::Status::Loading(url)) => (
@@ -791,9 +1071,11 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
                 "内嵌网页未能加载".to_owned(),
                 reason,
             ),
-            Some(webview::Status::Idle) | None => (
+            Some(webview::Status::LoadingHtml | webview::Status::ReadyHtml { .. })
+            | Some(webview::Status::Idle)
+            | None => (
                 "内嵌网页视图已暂停".to_owned(),
-                tab.link.address.as_str().to_owned(),
+                link.address.as_str().to_owned(),
             ),
         };
         return body
@@ -821,11 +1103,11 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
                     ),
             );
     }
-    let Some(source) = tab.source.as_deref() else {
+    let Some(source) = tab.source().map(Rc::as_ref) else {
         return body
-            .child(label(tab.link.title.as_str(), h1, 700., p.ink).wrap_anywhere())
+            .child(label(link.title.as_str(), h1, 700., p.ink).wrap_anywhere())
             .child(
-                label(tab.link.address.as_str(), 13., 450., p.secondary)
+                label(link.address.as_str(), 13., 450., p.secondary)
                     .wrap_anywhere()
                     .selectable(true),
             )
@@ -841,7 +1123,7 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
                 .selectable(true),
         )
     } else {
-        let source = Rc::clone(tab.source.as_ref().unwrap());
+        let source = Rc::clone(tab.source().unwrap());
         let style = MarkdownStyle::neutral(s.ui.dark)
             .body_font(font(14., 400.).lh(21.7))
             .text(p.ink)
@@ -869,7 +1151,7 @@ fn document_body(s: &State, p: Palette, tab: &Tab, w: f32) -> El {
                 .link_menu(false)
                 .link_targets(allowed)
                 .on_link_tx(move |s: &mut State, url, tx| {
-                    if !available(s) {
+                    if !reader_available(s) {
                         return;
                     }
                     let Some(address) = Address::parse(url) else {
@@ -962,7 +1244,7 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
                 .w_full()
                 .max_h((s.ui.height * 0.46).max(70.))
                 .scroll(ScrollSpec::default());
-            for (i, level, title) in directory(tab.source.as_deref().unwrap_or_default()) {
+            for (i, level, title) in directory(tab.source().map_or("", |s| s.as_ref())) {
                 list = list.child(
                     action(
                         s,
@@ -1007,7 +1289,7 @@ fn popup_view(s: &State, p: Palette, tab: &Tab, popup: Popup, w: f32) -> El {
         }
         Popup::External => pane
             .child(
-                label(tab.link.address.as_str(), 13., 500., p.ink)
+                label(tab.link().map_or("", |l| l.address.as_str()), 13., 500., p.ink)
                     .wrap_anywhere()
                     .px(7.)
                     .py(6.),
@@ -1091,12 +1373,12 @@ pub(super) fn accept_external(s: &mut State) -> Option<&Address> {
     }
     reader.popup = None;
     reader.popup_ring = false;
-    Some(&reader.current().link.address)
+    Some(&reader.current().link()?.address)
 }
 
 pub(super) fn open_current_in_browser(s: &mut State, tx: &mut Tx) {
     let ring = crate::shell::keep_ring(tx);
-    let Some(address) = reader(s).map(|r| r.current().link.address.clone()) else {
+    let Some(address) = reader(s).and_then(|r| r.current().link().map(|l| l.address.clone())) else {
         return;
     };
     if let Some(reader) = reader(s) {
@@ -1127,6 +1409,66 @@ pub(super) fn confirm(s: &mut State, tx: &mut Tx) {
     }
 }
 
+pub(super) fn open_html_webview(s: &mut State, html_id: u64, source: Rc<str>, retry: bool) {
+    let Some(hwnd) = window_hwnd(s) else {
+        if let Some(reader) = reader(s) {
+            reader.tabs[reader.active].webview = false;
+            reader.webview_error = Some("当前窗口不支持隔离预览".to_owned());
+        }
+        return;
+    };
+    let rect = {
+        let stage = s.ui.stage();
+        let narrow = stage <= NARROW;
+        let Some((_, Panel::Reader(reader))) = s.live.links.open.as_ref() else {
+            return;
+        };
+        let w = width(reader, stage);
+        let logical =
+            webview::drawer_body_rect(s.ui.width, s.ui.height, w, !narrow && !reader.expanded);
+        webview::logical_to_physical(logical, webview::Host::window_dpi(hwnd))
+    };
+    let bg = popover_rgb(s.ui.dark);
+    let result = if let Some(host) = s.live.links.webview.as_mut() {
+        if host.owner_hwnd() == hwnd && !host.needs_reopen() {
+            host.set_background(bg);
+            host.set_bounds(rect);
+            if retry {
+                host.retry_navigate_html(html_id, source);
+            } else {
+                host.navigate_html(html_id, source);
+            }
+            host.set_visible(webview::should_show_webview(true, &host.status()));
+            Ok(())
+        } else {
+            drop_webview(s);
+            webview::Host::open_html(hwnd, html_id, source, rect, bg).map(|host| {
+                s.live.links.webview = Some(host);
+            })
+        }
+    } else {
+        webview::Host::open_html(hwnd, html_id, source, rect, bg).map(|host| {
+            s.live.links.webview = Some(host);
+        })
+    };
+    match result {
+        Ok(()) => {
+            if let Some(reader) = reader(s) {
+                let tab = &mut reader.tabs[reader.active];
+                tab.webview = true;
+                tab.raw = false;
+                reader.webview_error = None;
+            }
+        }
+        Err(reason) => {
+            if let Some(reader) = reader(s) {
+                reader.tabs[reader.active].webview = false;
+                reader.webview_error = Some(reason);
+            }
+        }
+    }
+}
+
 pub(super) fn confirm_webview(s: &mut State, tx: &mut Tx) {
     let ring = crate::shell::keep_ring(tx);
     let Some(address) = accept_external(s).cloned() else {
@@ -1152,20 +1494,22 @@ pub(super) fn confirm_webview(s: &mut State, tx: &mut Tx) {
             webview::drawer_body_rect(s.ui.width, s.ui.height, w, !narrow && !reader.expanded);
         webview::logical_to_physical(logical, webview::Host::window_dpi(hwnd))
     };
+    let bg = popover_rgb(s.ui.dark);
     let result = if let Some(host) = s.live.links.webview.as_mut() {
         if host.owner_hwnd() == hwnd && !host.needs_reopen() {
+            host.set_background(bg);
             host.set_bounds(rect);
             host.retry_navigate(address.as_str());
             host.set_visible(webview::should_show_webview(true, &host.status()));
             Ok(())
         } else {
             drop_webview(s);
-            webview::Host::open(hwnd, address.as_str(), rect).map(|host| {
+            webview::Host::open(hwnd, address.as_str(), rect, bg).map(|host| {
                 s.live.links.webview = Some(host);
             })
         }
     } else {
-        webview::Host::open(hwnd, address.as_str(), rect).map(|host| {
+        webview::Host::open(hwnd, address.as_str(), rect, bg).map(|host| {
             s.live.links.webview = Some(host);
         })
     };

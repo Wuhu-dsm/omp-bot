@@ -14,12 +14,11 @@ mod panels;
 mod reading;
 pub(crate) mod rich;
 pub(crate) use panels::{editor_blocked, notices, panel_key, pause_bar, resume_button};
-pub(crate) use reading::rich_key;
+pub(crate) use reading::{observe_tail_scroll, render, rich_key, tail_stop_key};
 #[cfg(all(test, feature = "snapshot"))]
 mod message_tests;
 #[cfg(all(test, feature = "snapshot"))]
 mod panel_tests;
-pub(crate) use reading::render;
 use rune::{Mark, MarkRange, TextEdit};
 use rune_conversation::replay::offset;
 
@@ -1171,7 +1170,7 @@ pub(super) fn bind(s: &mut State, message: &Value) -> std::io::Result<effects::T
     } = project_rows(s, &nodes, binding, same_root, previous, &mut targets);
     data.index = std::mem::take(&mut s.live.timeline.index);
     data.index.reconcile(ids, same_document);
-    data.index.tail.update(&rows);
+    data.index.update_tail(&rows, same_document);
     *data.rows.borrow_mut() = rows;
     if let Some((name, target)) = tool {
         meta.approval_file = Some(target.to_owned());
@@ -1430,5 +1429,226 @@ mod rich_projection_tests {
         assert_eq!(urls(&s), ["http://example.com/docs"]);
         patch(&mut s, 3, json!([["text", "b", "append", " 普通后续文字"]]));
         assert_eq!(urls(&s), ["http://example.com/docs"]);
+    }
+
+    #[test]
+    fn multi_turn_send_does_not_flash_previous_turn_when_appending_reply_rows() {
+        use rune::{Env, Runtime};
+        let mut s = State::default();
+        s.live.origin = super::super::Origin::Client;
+        s.live.key = "main";
+        let frame = |seq: u64, nodes: Value| {
+            json!({
+                "op": "bind",
+                "sf": "surface",
+                "s": seq,
+                "binding": {"host":"host","root":"r1","window":"main","epoch":1},
+                "nodes": nodes
+            })
+        };
+        let mut rt = Runtime::new(s, crate::view, (960., 700.), Env::new(true, 1.));
+        let mut nodes = vec![
+            json!({"id":"ed","k":"editor","parent":"surface","p":{"sendable":true,"text":"","cursor":0}}),
+            json!({"id":"u1m","k":"col","parent":"surface","p":{"role":"omp.user"}}),
+            json!({"id":"u1","k":"md","parent":"u1m","p":{"text":"第一轮问题"}}),
+            json!({"id":"a1m","k":"col","parent":"surface","p":{"role":"omp.assistant"}}),
+            json!({"id":"a1","k":"md","parent":"a1m","p":{"text":"第一轮回答\n\n第2段\n\n第3段\n\n第4段\n\n第5段"}}),
+        ];
+        rt.update(|s, tx| {
+            s.ui.overview = false;
+            let targets = bind(s, &frame(1, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for _ in 0..6 {
+            rt.frame(1. / 60.);
+        }
+        // Send Q2
+        nodes.extend([
+            json!({"id":"u2m","k":"col","parent":"surface","p":{"role":"omp.user"}}),
+            json!({"id":"u2","k":"md","parent":"u2m","p":{"text":"第二轮问题"}}),
+        ]);
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(2, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        let mut settled_u2_y = None;
+        for f in 0..40 {
+            rt.frame(1. / 60.);
+            let u2 = rt.presented("line-2").expect("u2 mounted").0;
+            let expected = *settled_u2_y.get_or_insert(u2[1]);
+            assert!(
+                (u2[1] - expected).abs() < 0.01,
+                "Q2 f={f} flashed u2_y from {expected} to {}",
+                u2[1]
+            );
+            assert!(
+                (expected - 64.0).abs() < 0.01,
+                "Q2 f={f} expected pinned at stream top 64.0, got {expected}"
+            );
+        }
+        let settled_u2_y = settled_u2_y.unwrap();
+        let settled_latest_h = rt.presented("latest").expect("latest mounted").0[3];
+        assert!(settled_latest_h > 200., "expected tail spacer, got {settled_latest_h}");
+
+        // Thinking arrives for Q2
+        nodes.extend([
+            json!({"id":"a2m","k":"col","parent":"surface","p":{"role":"omp.assistant"}}),
+            json!({"id":"t2","k":"section","parent":"a2m","p":{"role":"omp.thinking.live","collapsed":true}}),
+            json!({"id":"t2m","k":"md","parent":"t2","p":{"text":"思考中","stream":true}}),
+        ]);
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(3, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for f in 0..4 {
+            rt.frame(1. / 60.);
+            let u2 = rt.presented("line-2").expect("u2 mounted").0;
+            assert!(
+                (u2[1] - settled_u2_y).abs() < 0.01,
+                "THINK f={f} jumped u2_y from {settled_u2_y} to {}",
+                u2[1]
+            );
+        }
+
+        // First answer token arrives for Q2
+        nodes.push(json!({"id":"a2","k":"md","parent":"a2m","p":{"text":"第二轮开始回答","stream":true}}));
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(4, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for f in 0..4 {
+            rt.frame(1. / 60.);
+            let u2 = rt.presented("line-2").expect("u2 mounted").0;
+            assert!(
+                (u2[1] - settled_u2_y).abs() < 0.01,
+                "ANS f={f} jumped u2_y from {settled_u2_y} to {}",
+                u2[1]
+            );
+        }
+
+        // Long answer overflowing viewport should transition cleanly back to following the bottom
+        let long_ans = (1..=40).map(|n| format!("第{n}段长回复内容")).collect::<Vec<_>>().join("\n\n");
+        nodes.pop();
+        nodes.push(json!({"id":"a2","k":"md","parent":"a2m","p":{"text": long_ans, "stream": true}}));
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(5, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for f in 0..4 {
+            rt.frame(1. / 60.);
+            if f >= 1 {
+                let stream = rt.presented("stream").expect("stream").0;
+                let a2 = rt.presented("line-4").expect("a2 mounted").0;
+                let latest = rt.presented("latest").expect("latest mounted").0;
+                let stream_bottom = stream[1] + stream[3] - 12.0;
+                assert!(
+                    (a2[1] + a2[3] - stream_bottom).abs() < 0.5,
+                    "LONG f={f} expected bottom {stream_bottom}, got {}",
+                    a2[1] + a2[3]
+                );
+                assert!(latest[3] < 0.5, "LONG f={f} expected collapsed spacer, got {}", latest[3]);
+            }
+        }
+
+        // Send Q3 after long answer: must land pinned at 64.0 from frame 0
+        nodes.extend([
+            json!({"id":"u3m","k":"col","parent":"surface","p":{"role":"omp.user"}}),
+            json!({"id":"u3","k":"md","parent":"u3m","p":{"text":"第三轮问题"}}),
+        ]);
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(6, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for f in 0..4 {
+            rt.frame(1. / 60.);
+            let u3 = rt.presented("line-5").expect("u3 mounted").0;
+            assert!(
+                (u3[1] - settled_u2_y).abs() < 0.01,
+                "Q3 f={f} flashed u3_y from {settled_u2_y} to {}",
+                u3[1]
+            );
+        }
+
+        // Opening an already-long existing session (!same_document) must open at the bottom, not pin the last prompt.
+        let mut s2 = State::default();
+        s2.live.origin = super::super::Origin::Client;
+        s2.live.key = "main";
+        let mut rt2 = Runtime::new(s2, crate::view, (960., 700.), Env::new(true, 1.));
+        rt2.update(|s, tx| {
+            s.ui.overview = false;
+            let targets = bind(s, &frame(1, Value::Array(nodes[..nodes.len() - 2].to_vec()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for _ in 0..3 {
+            rt2.frame(1. / 60.);
+        }
+        let stream2 = rt2.presented("stream").expect("stream2").0;
+        let a2_open = rt2.presented("line-4").expect("a2 open").0;
+        assert!(
+            (a2_open[1] + a2_open[3] - (stream2[1] + stream2[3] - 12.0)).abs() < 0.5,
+            "initial long session load must open at bottom"
+        );
+    }
+
+    #[test]
+    fn empty_session_turn_overflowing_in_steps_resumes_bottom_follow() {
+        use rune::{Env, Runtime};
+        let mut s = State::default();
+        s.live.origin = super::super::Origin::Client;
+        s.live.key = "main";
+        let frame = |seq: u64, nodes: Value| {
+            json!({
+                "op": "bind",
+                "sf": "surface",
+                "s": seq,
+                "binding": {"host":"host","root":"r1","window":"main","epoch":1},
+                "nodes": nodes
+            })
+        };
+        let mut rt = Runtime::new(s, crate::view, (960., 760.), Env::new(true, 1.));
+        let mut nodes = vec![
+            json!({"id":"ed","k":"editor","parent":"surface","p":{"sendable":true,"text":"","cursor":0}}),
+        ];
+        rt.update(|s, tx| {
+            s.ui.overview = false;
+            let targets = bind(s, &frame(1, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for _ in 0..3 { rt.frame(1. / 60.); }
+        // User asks Q1 in empty session + collapsed thinking arrives.
+        nodes.extend([
+            json!({"id":"u1m","k":"col","parent":"surface","p":{"role":"omp.user"}}),
+            json!({"id":"u1","k":"md","parent":"u1m","p":{"text":"检查流式富内容"}}),
+            json!({"id":"a1m","k":"col","parent":"surface","p":{"role":"omp.assistant"}}),
+            json!({"id":"t1","k":"section","parent":"a1m","p":{"role":"omp.thinking.live","collapsed":true}}),
+            json!({"id":"t1m","k":"md","parent":"t1","p":{"text":"先核对分式","stream":true}}),
+        ]);
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(2, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for _ in 0..4 { rt.frame(1. / 60.); }
+        let start = "分段起点\n\n| 通道 | 读数 |\n| :--- | ---: |\n| 温度 | 42 |\n| 速度 | 7 |\n\n```rust\nfn first() -> u32 { 42 }\n```\n\n```python\ndef second():\n";
+        nodes.push(json!({"id":"a1","k":"md","parent":"a1m","p":{"text": start, "stream": true}}));
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(3, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for _ in 0..4 { rt.frame(1. / 60.); }
+        eprintln!("AFTER START: room_armed={} tail={:?} target={} stream={:?}", rt.state.live.timeline.index.tail_room_active(), rt.state.live.timeline.index.tail_measured(), reading::tail_target(&rt.state), rt.presented("stream").map(|v| v.0));
+        // Simulate sibling row (thinking) expanding in the same frame as answer crossing viewport height.
+        let more = format!("{start}    return 1\n```\n\n{}\n\n{}", "段落\n\n".repeat(12), "<iframe title=\"网页\" src=\"https://example.invalid/\"></iframe>");
+        nodes[4] = json!({"id":"t1","k":"section","parent":"a1m","p":{"role":"omp.thinking.live","collapsed":false}});
+        nodes[5] = json!({"id":"t1m","k":"md","parent":"t1","p":{"text":"思考补充了更多行\n\n第二行\n\n第三行","stream":true}});
+        nodes.pop();
+        nodes.push(json!({"id":"a1","k":"md","parent":"a1m","p":{"text": more, "stream": true}}));
+        rt.update(|s, tx| {
+            let targets = bind(s, &frame(4, Value::Array(nodes.clone()))).unwrap();
+            apply(s, tx, targets);
+        });
+        for _ in 0..4 { rt.frame(1. / 60.); }
+        let stream = rt.presented("stream").expect("stream").0;
+        let a1 = rt.presented("line-2").expect("a1").0;
+        assert!((a1[1] + a1[3] - (stream[1] + stream[3] - 12.0)).abs() < 1.0, "expected bottom follow after sibling + answer crossed viewport");
     }
 }

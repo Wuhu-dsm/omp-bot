@@ -40,6 +40,13 @@ impl Targets {
 }
 
 pub(in crate::live) fn apply(s: &mut State, tx: &mut Tx, targets: Targets) {
+    if let Some(key) = s.live.timeline.index.take_pending_turn_scroll()
+        && !s.is_far()
+    {
+        let top_inset = if s.ui.width <= 600. { 14. } else { 20. };
+        tx.instant();
+        tx.scroll_key_to(format!("reading-rows/{key}"), top_inset);
+    }
     for op in std::mem::take(&mut s.live.tree.effects) {
         if op[0] == "focus" {
             if s.read_only

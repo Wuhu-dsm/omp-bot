@@ -5,7 +5,7 @@ mod policy;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use drawer::Placement;
+pub(crate) use drawer::{Placement, docked_width};
 pub(crate) use drawer::{panel, trigger};
 use drawer::*;
 pub(in crate::live) use extract::{extract, might_contain_links};
@@ -138,13 +138,51 @@ enum Popup {
     Failed,
 }
 
+enum TabContent {
+    Link {
+        link: Link,
+        source: Option<Rc<str>>,
+    },
+    Html {
+        id: u64,
+        title: String,
+        source: Rc<str>,
+    },
+}
+
 struct Tab {
     id: usize,
-    link: Link,
-    source: Option<Rc<str>>,
+    content: TabContent,
     raw: bool,
     webview: bool,
     offsets: [[f32; 2]; 2],
+}
+
+impl Tab {
+    fn title(&self) -> &str {
+        match &self.content {
+            TabContent::Link { link, .. } => link.title.as_str(),
+            TabContent::Html { title, .. } => title.as_str(),
+        }
+    }
+
+    fn source(&self) -> Option<&Rc<str>> {
+        match &self.content {
+            TabContent::Link { source, .. } => source.as_ref(),
+            TabContent::Html { source, .. } => Some(source),
+        }
+    }
+
+    fn link(&self) -> Option<&Link> {
+        match &self.content {
+            TabContent::Link { link, .. } => Some(link),
+            TabContent::Html { .. } => None,
+        }
+    }
+
+    fn is_html(&self) -> bool {
+        matches!(self.content, TabContent::Html { .. })
+    }
 }
 
 struct Reader {
@@ -178,13 +216,12 @@ impl Reader {
         if let Some(index) = self
             .tabs
             .iter()
-            .position(|t| t.link.address == link.address)
+            .position(|t| t.link().is_some_and(|existing| existing.address == link.address))
         {
             self.active = index;
-            if source.is_some() && self.tabs[index].source != source {
+            if source.is_some() && self.tabs[index].source() != source.as_ref() {
                 let tab = &mut self.tabs[index];
-                tab.link = link;
-                tab.source = source;
+                tab.content = TabContent::Link { link, source };
                 tab.webview = false;
                 tab.offsets = [[0.; 2]; 2];
             }
@@ -192,10 +229,36 @@ impl Reader {
             self.active = self.tabs.len();
             self.tabs.push(Tab {
                 id: self.next,
-                link,
-                source,
+                content: TabContent::Link { link, source },
                 raw: false,
                 webview: false,
+                offsets: [[0.; 2]; 2],
+            });
+            self.next += 1;
+        }
+    }
+
+    fn select_html(&mut self, html_id: u64, title: String, source: Rc<str>, show_source: bool) {
+        self.popup = None;
+        self.webview_error = None;
+        if let Some(index) = self.tabs.iter().position(|t| {
+            matches!(&t.content, TabContent::Html { id, .. } if *id == html_id)
+        }) {
+            self.active = index;
+            let tab = &mut self.tabs[index];
+            tab.raw = show_source;
+            tab.webview = !show_source;
+        } else {
+            self.active = self.tabs.len();
+            self.tabs.push(Tab {
+                id: self.next,
+                content: TabContent::Html {
+                    id: html_id,
+                    title,
+                    source,
+                },
+                raw: show_source,
+                webview: !show_source,
                 offsets: [[0.; 2]; 2],
             });
             self.next += 1;
@@ -318,7 +381,7 @@ pub(crate) fn leave_hints(s: &mut State, tx: &mut Tx) -> Option<String> {
     None
 }
 
-fn available(s: &State) -> bool {
+fn reader_available(s: &State) -> bool {
     s.live.is_client()
         && s.live.attached()
         && !s.has_page()
@@ -340,9 +403,22 @@ fn available(s: &State) -> bool {
         && s.ui.model_picker.is_none()
         && !dock::menu_open(s)
         && !(s.ui.width <= 850. && !s.ui.collapsed)
+}
+
+fn available(s: &State) -> bool {
+    reader_available(s)
         && !s.draft.is_composing()
         && !s.ui.search.is_composing()
         && !s.controls.filter.is_composing()
+}
+
+fn popover_rgb(dark: bool) -> [u8; 3] {
+    let ch = palette(dark).popover.alpha(1.).premul_srgb(1.);
+    [
+        (ch[0].clamp(0., 1.) * 255.).round() as u8,
+        (ch[1].clamp(0., 1.) * 255.).round() as u8,
+        (ch[2].clamp(0., 1.) * 255.).round() as u8,
+    ]
 }
 
 fn origin(s: &State, tx: &Tx) -> Origin {
@@ -453,12 +529,13 @@ pub(super) fn sync(s: &mut State) -> bool {
     {
         s.live.links.saved = None;
     }
-    let stale = s
-        .live
-        .links
-        .open
-        .as_ref()
-        .is_some_and(|(origin, _)| !origin.owner.current(s) || !available(s));
+    let stale = s.live.links.open.as_ref().is_some_and(|(origin, panel)| {
+        !origin.owner.current(s)
+            || match panel {
+                Panel::Reader(_) => !reader_available(s),
+                Panel::Hints(_) => !available(s),
+            }
+    });
     if stale {
         s.live.links.open = None;
         drop_webview(s);
@@ -491,7 +568,7 @@ pub(super) fn sync_webview(s: &mut State, window_visible: bool) -> bool {
             };
         };
         !origin.owner.current(s)
-            || !available(s)
+            || !reader_available(s)
             || reader.tabs.iter().all(|t| !t.webview)
             || s.live
                 .links
@@ -503,7 +580,7 @@ pub(super) fn sync_webview(s: &mut State, window_visible: bool) -> bool {
         drop_webview(s);
         return true;
     }
-    let (show, rect, target_url) = {
+    let (show, rect, target) = {
         let stage = s.ui.stage();
         let narrow = stage <= NARROW;
         let Some((_, Panel::Reader(reader))) = s.live.links.open.as_ref() else {
@@ -521,15 +598,25 @@ pub(super) fn sync_webview(s: &mut State, window_visible: bool) -> bool {
             && reader.popup.is_none()
             && !s.ui.modal()
             && !dock::files_modal(s);
-        let target_url = tab.webview.then(|| tab.link.address.as_str().to_owned());
-        (show, rect, target_url)
+        let target = tab.webview.then(|| match &tab.content {
+            TabContent::Link { link, .. } => webview::Target::Url(link.address.as_str().to_owned()),
+            TabContent::Html { id, source, .. } => webview::Target::Html {
+                id: *id,
+                html: Rc::clone(source),
+            },
+        });
+        (show, rect, target)
     };
+    let bg = popover_rgb(s.ui.dark);
     let Some(host) = s.live.links.webview.as_mut() else {
         return false;
     };
     let changed = host.poll();
-    if let Some(url) = target_url {
-        host.navigate(&url);
+    host.set_background(bg);
+    match target {
+        Some(webview::Target::Url(url)) => host.navigate(&url),
+        Some(webview::Target::Html { id, html }) => host.navigate_html(id, html),
+        None => {}
     }
     host.set_bounds(rect);
     let ready_to_show = webview::should_show_webview(show, &host.status());
@@ -589,7 +676,7 @@ pub(crate) fn saved_reader(s: &State) -> bool {
 }
 
 pub(crate) fn can_toggle_reader(s: &State) -> bool {
-    available(s) && (active(s) || saved_reader(s) || has_links(s))
+    reader_available(s) && (active(s) || saved_reader(s) || has_links(s))
 }
 
 pub(crate) fn toggle_reader(s: &mut State, tx: &mut Tx) {
@@ -642,7 +729,7 @@ fn show(s: &mut State, tx: &mut Tx, link: Link, source: Option<Rc<str>>) {
 }
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx, url: &str, title: &str) {
-    if !available(s) {
+    if !reader_available(s) {
         return;
     }
     let Some(address) = Address::parse(url) else {
@@ -676,7 +763,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx, url: &str, title: &str) {
 }
 
 pub(crate) fn open_source(s: &mut State, tx: &mut Tx, url: &str, title: String, source: Rc<str>) {
-    if available(s)
+    if reader_available(s)
         && let Some(address) = Address::parse(url)
     {
         let title = if title.is_empty() || title == url {
@@ -685,5 +772,31 @@ pub(crate) fn open_source(s: &mut State, tx: &mut Tx, url: &str, title: String, 
             title
         };
         show(s, tx, Link { address, title }, Some(source));
+    }
+}
+
+pub(crate) fn open_html(
+    s: &mut State,
+    tx: &mut Tx,
+    title: &str,
+    source: Rc<str>,
+    show_source: bool,
+) {
+    if !reader_available(s) {
+        return;
+    }
+    let html_id = surface::rich::html_content_id(&source);
+    let (origin, mut reader) = match take_panel(s, tx) {
+        Some((origin, Panel::Reader(reader))) => (origin, reader),
+        Some((origin, Panel::Hints(_))) => (origin, take_reader(s).unwrap_or_else(Reader::new)),
+        None => (origin(s, tx), take_reader(s).unwrap_or_else(Reader::new)),
+    };
+    reader.select_html(html_id, title.to_owned(), Rc::clone(&source), show_source);
+    focus_tab(&reader, tx, DOCUMENT);
+    s.live.links.open = Some((origin, Panel::Reader(reader)));
+    if show_source {
+        hide_webview(s);
+    } else {
+        open_html_webview(s, html_id, source, false);
     }
 }

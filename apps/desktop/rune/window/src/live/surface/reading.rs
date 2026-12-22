@@ -363,6 +363,7 @@ pub(crate) fn render(s: &State) -> El {
                 .w_full()
                 .selection_group(true)
                 .caret_browsing(true)
+                .instant_changes()
                 .growth(GrowthSpec::default())
                 .virtual_rows_key_with(
                     count,
@@ -420,11 +421,22 @@ pub(crate) fn render(s: &State) -> El {
                             if t.index.tail.contains(j) {
                                 let key = t.index.key(j).unwrap_or_default().to_owned();
                                 slot = slot.on_layout_tx(move |s: &mut State, rect, tx| {
+                                    let target = tail_target(s);
                                     let index = &mut s.live.timeline.index;
-                                    if index.key(j) != Some(key.as_str())
-                                        || !index.tail.measure(j, rect[3])
+                                    let prev = index.tail.measured().unwrap_or(0.);
+                                    if !index.mounted(&key).is_some_and(|slot| index.tail.contains(slot))
+                                        || !index.tail.measure(&key, rect[3])
                                     {
                                         tx.live_only();
+                                        return;
+                                    }
+                                    let now = index.tail.measured().unwrap_or(0.);
+                                    if index.tail_room_active() && prev > 0. && prev < target && now >= target {
+                                        let resume_follow = !index.tail.manual_scroll();
+                                        index.tail.disarm_room();
+                                        if resume_follow {
+                                            tx.scroll_to_bottom_instant("stream");
+                                        }
                                     }
                                 });
                             }
@@ -436,7 +448,7 @@ pub(crate) fn render(s: &State) -> El {
                 .virtual_rows_append_only()
                 .virtual_document_copy(t.index.revision, index::clipboard(t)),
         );
-    let mut footer = col().key("latest").w_full();
+    let mut footer = col().key("latest").frame_motion(rune::Anim::INSTANT).w_full();
     if let Some(retry) = crate::live::queue::retry(s) {
         footer = footer.child(row().mt(8.).child(retry));
     }
@@ -450,15 +462,32 @@ pub(crate) fn render(s: &State) -> El {
                 .child(label(chip, 13., 500., p.secondary).wrap()),
         );
     }
-    if let Some(height) = t.index.tail.measured() {
-        let padding = if s.conversation_width() <= 640. {
-            24.
-        } else {
-            32.
-        };
-        let room = (s.ui.stream_height - padding - height).max(0.);
+    let measured = if t.index.tail_room_active() {
+        Some(t.index.tail_measured().unwrap_or(0.))
+    } else {
+        t.index.tail_measured()
+    };
+    if let Some(height) = measured {
+        let room = (tail_target(s) - height).max(0.);
         footer = footer.min_h(room);
     }
     chat = chat.child(footer);
     chat
+}
+
+pub(crate) fn observe_tail_scroll(s: &mut State, pos: rune::ScrollPos) {
+    s.live.timeline.index.observe_tail_scroll(pos);
+}
+
+pub(crate) fn tail_stop_key(s: &State) -> &str {
+    s.live.timeline.index.tail_stop_key(tail_target(s))
+}
+
+pub(crate) fn tail_target(s: &State) -> f32 {
+    let padding = if s.conversation_width() <= 640. {
+        24.
+    } else {
+        32.
+    };
+    (s.ui.stream_height - padding).max(0.)
 }

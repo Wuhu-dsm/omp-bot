@@ -66,7 +66,6 @@ impl Index {
                 .collect();
             self.prefix = self.prefix.wrapping_add(1);
             self.revision = self.revision.wrapping_add(1);
-            self.tail = Tail::default();
             self.slots = ids
                 .iter()
                 .enumerate()
@@ -75,6 +74,39 @@ impl Index {
         }
         self.ids = ids;
         self.content = self.content.wrapping_add(1);
+    }
+
+    pub(super) fn update_tail(&mut self, rows: &[Line], same_document: bool) {
+        self.tail.update(rows, &self.keys, same_document);
+    }
+
+    pub(super) fn take_pending_turn_scroll(&mut self) -> Option<String> {
+        self.tail.pending_scroll.take()
+    }
+
+    pub(crate) fn tail_room_active(&self) -> bool {
+        self.tail.room_armed
+    }
+
+    pub(crate) fn observe_tail_scroll(&mut self, pos: rune::ScrollPos) {
+        if pos.source == rune::ScrollSource::Direct {
+            let at_bottom = pos.max[1] - pos.offset[1] <= 1.0;
+            self.tail.manual_scroll = !at_bottom;
+        } else if pos.max[1] - pos.offset[1] <= 1.0 {
+            self.tail.manual_scroll = false;
+        }
+    }
+
+    pub(crate) fn tail_stop_key(&self, target: f32) -> &str {
+        if self.tail.room_armed && self.tail.measured().is_none_or(|h| h < target) {
+            self.tail.first_key.as_deref().unwrap_or("")
+        } else {
+            ""
+        }
+    }
+
+    pub(crate) fn tail_measured(&self) -> Option<f32> {
+        self.tail.measured()
     }
 
     pub(super) fn source_slot(&self, id: &str) -> Option<usize> {
@@ -94,40 +126,90 @@ impl Index {
 pub(super) struct Tail {
     first: usize,
     count: usize,
-    heights: HashMap<usize, f32>,
+    room_armed: bool,
+    manual_scroll: bool,
+    first_key: Option<String>,
+    pending_scroll: Option<String>,
+    seen: u64,
+    heights: HashMap<String, (f32, u64)>,
     total: f32,
 }
 
+fn line_key_seq(key: &str) -> Option<usize> {
+    key.strip_prefix("line-")?.parse().ok()
+}
+
 impl Tail {
-    pub(super) fn update(&mut self, rows: &[Line]) {
-        let first = rows
-            .iter()
-            .rposition(|row| matches!(row, Line::User(..)))
-            .unwrap_or(0);
-        if self.first != first {
-            *self = Self {
-                first,
-                ..Self::default()
-            };
+    pub(super) fn update(&mut self, rows: &[Line], keys: &[String], same_document: bool) {
+        let user = rows.iter().rposition(|row| matches!(row, Line::User(..)));
+        let first = user.unwrap_or(0);
+        let first_key = keys.get(first).cloned();
+        if self.first_key != first_key {
+            let newer = same_document
+                && user.is_some()
+                && match (
+                    self.first_key.as_deref().and_then(line_key_seq),
+                    first_key.as_deref().and_then(line_key_seq),
+                ) {
+                    (Some(old), Some(new)) => new > old,
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+            self.heights.clear();
+            self.total = 0.;
+            self.pending_scroll = if newer { first_key.clone() } else { None };
+            self.room_armed = newer;
+            self.manual_scroll = false;
+            self.first_key = first_key;
         }
-        self.count = rows.len() - first;
+        if user.is_none() {
+            self.room_armed = false;
+        }
+        self.first = first;
+        self.count = rows.len().saturating_sub(first);
+        self.seen = self.seen.wrapping_add(1);
+        if !self.heights.is_empty() {
+            for key in keys.get(first..).into_iter().flatten() {
+                if let Some((_, stamp)) = self.heights.get_mut(key) {
+                    *stamp = self.seen;
+                }
+            }
+            let seen = self.seen;
+            self.heights.retain(|_, (_, stamp)| *stamp == seen);
+            self.total = self.heights.values().map(|(h, _)| *h).sum();
+        }
     }
 
     pub(super) fn contains(&self, i: usize) -> bool {
         (self.first..self.first + self.count).contains(&i)
     }
 
-    pub(super) fn measure(&mut self, i: usize, height: f32) -> bool {
-        if !self.contains(i) {
+    pub(super) fn measure(&mut self, key: &str, height: f32) -> bool {
+        if !height.is_finite() || height < 0. {
             return false;
         }
-        let old = self.heights.insert(i, height);
-        self.total += height - old.unwrap_or(0.);
-        old != Some(height)
+        if let Some((old, _)) = self.heights.get_mut(key) {
+            if (*old - height).abs() < 0.01 {
+                return false;
+            }
+            *old = height;
+        } else {
+            self.heights.insert(key.to_owned(), (height, self.seen));
+        }
+        self.total = self.heights.values().map(|(h, _)| *h).sum();
+        true
+    }
+
+    pub(super) fn disarm_room(&mut self) {
+        self.room_armed = false;
+    }
+
+    pub(super) fn manual_scroll(&self) -> bool {
+        self.manual_scroll
     }
 
     pub(super) fn measured(&self) -> Option<f32> {
-        (self.count > 0 && self.heights.len() == self.count).then_some(self.total)
+        (!self.heights.is_empty()).then_some(self.total)
     }
 }
 
@@ -587,5 +669,110 @@ mod tests {
         index.reconcile(vec!["m2".into(), "m3".into()], true);
         assert!(!index.archive.finished);
         assert_eq!(index.archive.rows.len(), 1);
+    }
+
+    #[test]
+    fn tail_spacer_does_not_collapse_to_none_when_appending_or_reconciling_current_turn() {
+        let mut index = Index::default();
+        let rows_t1 = vec![
+            Line::User("u1".into(), "Q1".into(), Vec::new()),
+            Line::Answer("A1".into()),
+        ];
+        index.reconcile(vec!["u1".into(), "a1".into()], true);
+        index.tail.update(&rows_t1, &index.keys, false);
+        let (k0, k1) = (index.key(0).unwrap().to_owned(), index.key(1).unwrap().to_owned());
+        index.tail.measure(&k0, 50.);
+        index.tail.measure(&k1, 200.);
+        assert_eq!(index.tail.measured(), Some(250.));
+        assert!(!index.tail.room_armed);
+
+        // User sends Q2 (row 2). Turn 2 starts and Q2 is measured.
+        let rows_q2 = vec![
+            Line::User("u1".into(), "Q1".into(), Vec::new()),
+            Line::Answer("A1".into()),
+            Line::User("u2".into(), "Q2".into(), Vec::new()),
+        ];
+        index.reconcile(vec!["u1".into(), "a1".into(), "u2".into()], true);
+        index.tail.update(&rows_q2, &index.keys, true);
+        assert!(index.tail.room_armed);
+        assert_eq!(index.tail.pending_scroll.as_deref(), Some(index.key(2).unwrap()));
+        let k2 = index.key(2).unwrap().to_owned();
+        index.tail.measure(&k2, 50.);
+        assert_eq!(index.tail.measured(), Some(50.));
+
+        // Thinking row (row 3) arrives BEFORE on_layout_tx measures it:
+        // Previously measured() returned None -> footer.min_h collapsed to 0 and flashed Q1/A1.
+        let rows_think = vec![
+            Line::User("u1".into(), "Q1".into(), Vec::new()),
+            Line::Answer("A1".into()),
+            Line::User("u2".into(), "Q2".into(), Vec::new()),
+            Line::Item("思考".into(), String::new()),
+        ];
+        index.reconcile(
+            vec!["u1".into(), "a1".into(), "u2".into(), "t2".into()],
+            true,
+        );
+        index.tail.update(&rows_think, &index.keys, true);
+        assert_eq!(
+            index.tail.measured(),
+            Some(50.),
+            "appending unmeasured thinking row must not collapse tail height to None"
+        );
+        let k3 = index.key(3).unwrap().to_owned();
+        index.tail.measure(&k3, 34.);
+        assert_eq!(index.tail.measured(), Some(84.));
+
+        // Non-append reconcile (e.g., transient diagnostic inserted before Q2 or removed)
+        // previously wiped self.tail = Tail::default(), collapsing footer.min_h to 0.
+        let rows_reconciled = vec![
+            Line::User("u1".into(), "Q1".into(), Vec::new()),
+            Line::Item("提示".into(), String::new()),
+            Line::Answer("A1".into()),
+            Line::User("u2".into(), "Q2".into(), Vec::new()),
+            Line::Item("思考".into(), String::new()),
+            Line::Answer("A2".into()),
+        ];
+        index.reconcile(
+            vec![
+                "u1".into(),
+                "n1".into(),
+                "a1".into(),
+                "u2".into(),
+                "t2".into(),
+                "a2".into(),
+            ],
+            true,
+        );
+        index.tail.update(&rows_reconciled, &index.keys, true);
+        assert_eq!(
+            index.tail.measured(),
+            Some(84.),
+            "non-append reconcile must preserve measured heights of current turn rows"
+        );
+
+        // Removing a row from the current turn drops only that row's height.
+        let rows_pruned = vec![
+            Line::User("u1".into(), "Q1".into(), Vec::new()),
+            Line::Item("提示".into(), String::new()),
+            Line::Answer("A1".into()),
+            Line::User("u2".into(), "Q2".into(), Vec::new()),
+            Line::Answer("A2".into()),
+        ];
+        index.reconcile(
+            vec!["u1".into(), "n1".into(), "a1".into(), "u2".into(), "a2".into()],
+            true,
+        );
+        index.tail.update(&rows_pruned, &index.keys, true);
+        assert_eq!(index.tail.measured(), Some(50.));
+
+        // Switching document clears tail measurements.
+        index.reconcile(vec!["new-u1".into()], false);
+        index.tail.update(
+            &[Line::User("new-u1".into(), "new".into(), Vec::new())],
+            &index.keys,
+            false,
+        );
+        assert_eq!(index.tail.measured(), None);
+        assert!(!index.tail.room_armed);
     }
 }
