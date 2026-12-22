@@ -24,8 +24,31 @@ pub(crate) fn width(s: &State) -> f32 {
         (2. * (stage * 0.455 / 2.).round()).clamp(338., 544.)
     }
 }
+pub(crate) fn composer_width(s: &State) -> f32 {
+    let inset = if narrow(s) { 10. } else { 20. };
+    width(s) - 2. * inset
+}
 pub(crate) fn detail_open(s: &State) -> bool {
     s.live.side.current.pane == Pane::Detail && enabled(s)
+}
+pub(crate) fn paste_visible(s: &State) -> bool {
+    let view = &s.live.side.current;
+    detail_open(s)
+        && view.files.is_none()
+        && view.side_menu.is_none()
+        && view.confirm.is_none()
+        && view.delete_confirm.is_none()
+}
+pub(crate) fn can_paste(s: &State) -> bool {
+    let view = &s.live.side.current;
+    writable(s)
+        && !editing(s)
+        && paste_visible(s)
+        && s.ui.model_picker.is_none()
+        && view
+            .selected()
+            .and_then(|id| view.drafts.get(id))
+            .is_some_and(|d| !d.edit.has_extra_carets())
 }
 pub(crate) fn showing(s: &State) -> bool {
     s.live.side.current.pane == Pane::Detail && visible(s)
@@ -82,7 +105,9 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
     view.confirm = None;
     view.delete_confirm = None;
     view.side_menu = None;
+    crate::dock::paste::reconcile_for(s, crate::dock::paste::Target::Side);
     if !s.show_approval && !s.read_only {
+        let view = &mut s.live.side.current;
         let focus = view
             .return_focus
             .take()
@@ -110,6 +135,8 @@ pub(super) fn overview(s: &mut State, tx: &mut Tx) {
     view.side_menu = None;
     view.files = None;
     view.pane = Pane::Overview;
+    crate::dock::paste::reconcile_for(s, crate::dock::paste::Target::Side);
+    let view = &s.live.side.current;
     let target = view
         .topics
         .iter()
@@ -174,6 +201,7 @@ pub(super) fn show(s: &mut State, tx: &mut Tx, id: &str, focus: bool) {
     if let Some(offset) = draft.offset {
         tx.scroll_to_instant(scroller, 0., offset);
     }
+    crate::dock::paste::reconcile_for(s, crate::dock::paste::Target::Side);
     if focus {
         tx.focus(
             if s.read_only {
@@ -210,7 +238,11 @@ pub(super) fn close_tab(s: &mut State, tx: &mut Tx) {
     close(s, tx);
 }
 pub(super) fn submit(s: &mut State, _: &mut Tx) {
-    if !writable(s) || editing(s) || !s.live.side.current.can_ask {
+    if !writable(s)
+        || editing(s)
+        || crate::dock::paste::deciding_for(s, crate::dock::paste::Target::Side)
+        || !s.live.side.current.can_ask
+    {
         return;
     }
     let view = &mut s.live.side.current;
@@ -220,7 +252,7 @@ pub(super) fn submit(s: &mut State, _: &mut Tx) {
     };
     s.intent = Some(Intent::Side(Action::Submit(Submission {
         id: id.into(),
-        text: draft.edit.text.clone(),
+        text: crate::dock::paste::outbound(&draft.edit),
         paths: draft.paths.clone(),
         revision: draft.revision,
     })));
@@ -366,6 +398,9 @@ pub(super) fn editor_scroll_key(id: &str) -> String {
 pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !visible(s) || editing(s) || links::active(s) {
         return false;
+    }
+    if crate::dock::paste::key_for(s, event, tx, crate::dock::paste::Target::Side) {
+        return true;
     }
     if event.key == Key::Escape && event.mods == Mods::NONE {
         if s.live.side.current.delete_confirm.is_some() {

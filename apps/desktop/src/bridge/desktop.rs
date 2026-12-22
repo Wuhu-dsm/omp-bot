@@ -9,6 +9,73 @@ use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::path::Path;
 
+const MAX_SIDE_PASTE_BYTES: usize = 4 * 1024 * 1024;
+const SIDE_PASTE_PREFIX: &str = "omp-paste:";
+
+fn side_paste_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                matches!(b, b'0'..=b'9' | b'a'..=b'f')
+            }
+        })
+}
+
+fn side_paste_token(value: &Value) -> bool {
+    value
+        .as_str()
+        .and_then(|s| s.strip_prefix(SIDE_PASTE_PREFIX))
+        .is_some_and(side_paste_uuid)
+}
+
+fn side_paste_text(value: &Value, allow_empty: bool) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| (allow_empty || !s.is_empty()) && s.len() <= MAX_SIDE_PASTE_BYTES)
+}
+
+pub(super) fn valid_side_paste(paste: &Value, surface_id: &Value) -> bool {
+    let Some(fields) = paste.as_object() else {
+        return false;
+    };
+    match paste["kind"].as_str() {
+        Some("start") => {
+            fields.len() == 7
+                && &paste["surface"] == surface_id
+                && paste["editor"].as_str().is_some_and(|s| {
+                    s.starts_with("side:") && s.len() <= 128 && !s.chars().any(char::is_control)
+                })
+                && paste["anchor"]
+                    .as_u64()
+                    .is_some_and(|n| n <= MAX_SIDE_PASTE_BYTES as u64)
+                && paste["focus"]
+                    .as_u64()
+                    .is_some_and(|n| n <= MAX_SIDE_PASTE_BYTES as u64)
+                && paste["raw"].is_boolean()
+                && side_paste_text(&paste["text"], false)
+        }
+        Some("answer") => {
+            fields.len() == 3
+                && fields.contains_key("name")
+                && paste["question"].as_str().is_some_and(side_paste_uuid)
+                && (paste["name"].is_null()
+                    || paste["name"].as_str().is_some_and(|name| {
+                        name.len() <= 64 && !name.chars().any(char::is_control)
+                    }))
+        }
+        Some("view" | "expand") => fields.len() == 2 && side_paste_token(&paste["token"]),
+        Some("update") => {
+            fields.len() == 4
+                && side_paste_token(&paste["token"])
+                && matches!(paste["mode"].as_str(), Some("capsule" | "local" | "wrap"))
+                && side_paste_text(&paste["text"], true)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn permission() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
@@ -98,6 +165,10 @@ impl Bridge<'_> {
                 && !self
                     .wire
                     .permits_paste(action, grant, &event["sf"], &event["id"]))
+            || (op == "side"
+                && action["kind"] == "paste"
+                && (action.as_object().is_none_or(|m| m.len() != 2)
+                    || !valid_side_paste(&action["paste"], &event["sf"])))
             || intent.get("level").is_some()
             || intent.get("composer").is_some()
         {
@@ -157,7 +228,7 @@ impl Bridge<'_> {
         reply["op"] = "ack".into();
         reply["keep"] = true.into();
         deliver_value(ui, reply)?;
-        if op == "messages" || op == "paste" {
+        if op == "messages" || op == "paste" || (op == "side" && action["kind"] == "paste") {
             return Ok(());
         }
         self.refresh(None, ui)

@@ -891,3 +891,105 @@ fn canonicalized_model_display_name_updates_active_and_pictures() -> io::Result<
     let _ = std::fs::remove_dir_all(&home);
     result
 }
+
+#[test]
+fn side_paste_validation_accepts_bounded_payloads_and_rejects_malformed_ones() -> io::Result<()> {
+    let sf = json!("s");
+    let uuid = "11111111-2222-4333-8444-5555555555ab";
+    let token = format!("omp-paste:{uuid}");
+    let max = "a".repeat(4 * 1024 * 1024);
+    let over = "a".repeat(4 * 1024 * 1024 + 1);
+
+    let valid = [
+        json!({"kind":"start","text":"hello","raw":false,"surface":"s","editor":"side:","anchor":0,"focus":0}),
+        json!({"kind":"start","text":max,"raw":true,"surface":"s","editor":"side:topic-1","anchor":4 * 1024 * 1024,"focus":5}),
+        json!({"kind":"answer","question":uuid,"name":null}),
+        json!({"kind":"answer","question":uuid,"name":""}),
+        json!({"kind":"answer","question":uuid,"name":"api-key"}),
+        json!({"kind":"view","token":token}),
+        json!({"kind":"expand","token":token}),
+        json!({"kind":"update","token":token,"mode":"capsule","text":""}),
+        json!({"kind":"update","token":token,"mode":"local","text":"body"}),
+        json!({"kind":"update","token":token,"mode":"wrap","text":max}),
+    ];
+    for payload in &valid {
+        assert!(desktop::valid_side_paste(payload, &sf), "should accept {payload}");
+    }
+
+    let invalid = [
+        json!({}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"s","editor":"side:a","anchor":0}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"s","editor":"side:a","anchor":0,"focus":0,"extra":1}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"other","editor":"side:a","anchor":0,"focus":0}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"s","editor":"editor","anchor":0,"focus":0}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"s","editor":"side:a\n","anchor":0,"focus":0}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"s","editor":format!("side:{}", "x".repeat(124)),"anchor":0,"focus":0}),
+        json!({"kind":"start","text":"","raw":false,"surface":"s","editor":"side:a","anchor":0,"focus":0}),
+        json!({"kind":"start","text":over,"raw":false,"surface":"s","editor":"side:a","anchor":0,"focus":0}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"s","editor":"side:a","anchor":4 * 1024 * 1024 + 1,"focus":0}),
+        json!({"kind":"start","text":"hi","raw":false,"surface":"s","editor":"side:a","anchor":0,"focus":4 * 1024 * 1024 + 1}),
+        json!({"kind":"start","text":"hi","raw":"no","surface":"s","editor":"side:a","anchor":0,"focus":0}),
+        json!({"kind":"answer","question":uuid}),
+        json!({"kind":"answer","question":uuid,"other":null}),
+        json!({"kind":"answer","question":"11111111-2222-4333-8444-5555555555aG","name":null}),
+        json!({"kind":"answer","question":uuid.to_ascii_uppercase(),"name":null}),
+        json!({"kind":"answer","question":uuid,"name":"bad\tname"}),
+        json!({"kind":"answer","question":uuid,"name":"k".repeat(65)}),
+        json!({"kind":"view","token":uuid}),
+        json!({"kind":"view","token":"omp-paste:bad"}),
+        json!({"kind":"expand","token":token,"extra":true}),
+        json!({"kind":"update","token":token,"mode":"secret","text":"body"}),
+        json!({"kind":"update","token":token,"mode":"capsule","text":over}),
+        json!({"kind":"update","token":token,"mode":"capsule"}),
+        json!({"kind":"delete","token":token}),
+    ];
+    for payload in &invalid {
+        assert!(!desktop::valid_side_paste(payload, &sf), "should reject {payload}");
+    }
+
+    let catalog = crate::catalog::Catalog::new("model", None)?;
+    let mut bridge = Bridge::new(Path::new(""), &catalog, false);
+    bridge.root = Some("root".into());
+    let grant = json!({"host":"host","epoch":"3","root":"root","window":"main","approval":""});
+    let mut input = Vec::new();
+    let init = json!({"sf":"s","s":1,"ops":[["add","entry","s",null,{"id":"entry","k":"editor","p":{"sendable":true,"text":"","cursor":0}}]]});
+    bridge.wire.feed(
+        format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(),
+        &mut input,
+    )?;
+    bridge.wire.view(&grant).unwrap();
+
+    // Invalid action shape (extra field on side action wrapper) and invalid nested paste must not send RPC.
+    for action in [
+        json!({"kind":"paste","paste":valid[0],"extra":1}),
+        json!({"kind":"paste","paste":invalid[4]}),
+    ] {
+        let intent = json!({"binding":grant,"window":"main","event":{"ev":"side","sf":"s","action":action}});
+        let (conn, obs) = mock_connection(|_| unreachable!("invalid side paste must not send RPC"));
+        bridge.connection = Some(conn);
+        let mut ui = Vec::new();
+        bridge.desktop(&intent, &grant, "side", &mut ui)?;
+        assert_eq!(serde_json::from_slice::<Value>(&ui)?["accepted"], false);
+        assert!(obs.try_recv().is_err());
+    }
+
+    // Valid side paste forwards once and skips TSP refresh (only one RPC call).
+    let g = grant.clone();
+    let (conn, obs) = mock_connection(move |req| {
+        assert_eq!(req["op"], "side");
+        assert_eq!(req["action"]["kind"], "paste");
+        Ok(json!({"binding":g,"accepted":true,"result":{"kind":"insert","parts":["ok"],"private":false}}))
+    });
+    bridge.connection = Some(conn);
+    let intent = json!({"binding":grant,"window":"main","event":{"ev":"side","sf":"s","action":{"kind":"paste","paste":valid[0]}}});
+    let mut ui = Vec::new();
+    bridge.desktop(&intent, &grant, "side", &mut ui)?;
+    let ack: Value = serde_json::from_slice(&ui)?;
+    assert_eq!(ack["accepted"], true);
+    assert_eq!(ack["keep"], true);
+    assert_eq!(ack["result"]["kind"], "insert");
+    let sent = obs.try_recv().unwrap();
+    assert_eq!(sent["op"], "side");
+    assert!(obs.try_recv().is_err(), "side paste must skip refresh");
+    Ok(())
+}
