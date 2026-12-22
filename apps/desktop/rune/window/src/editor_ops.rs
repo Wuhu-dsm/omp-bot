@@ -216,7 +216,6 @@ pub(crate) enum EditAction {
     CursorRight { extend: bool },
     CursorWordLeft { extend: bool },
     CursorWordRight { extend: bool },
-    CursorLineStart { extend: bool },
     CursorLineEnd { extend: bool },
     PageUp { extend: bool },
     PageDown { extend: bool },
@@ -352,12 +351,6 @@ impl EditorOps {
             EditAction::CursorWordRight { extend } => {
                 let target = word_end_after(&draft.text, draft.focus);
                 let to = snap_caret_out_of_pill(draft, target, true);
-                move_caret(draft, to, extend);
-                ApplyOutcome::default()
-            }
-            EditAction::CursorLineStart { extend } => {
-                let target = line_start(&draft.text, draft.focus);
-                let to = snap_caret_out_of_pill(draft, target, false);
                 move_caret(draft, to, extend);
                 ApplyOutcome::default()
             }

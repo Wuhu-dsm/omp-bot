@@ -9,7 +9,6 @@ pub const EVICT_SETTLED_HIGH: usize = 160;
 pub const GONE_BATCH_SIZE: usize = 256;
 const MAX_EVICTED_TOP: usize = 4096;
 const MAX_EVICTED_DESCENDANTS: usize = 16384;
-const MAX_CHAIN_WALK: usize = 64;
 
 #[derive(Clone, Debug)]
 struct EvictedEntry {
@@ -21,8 +20,9 @@ struct EvictedEntry {
 struct Eviction {
     top: HashMap<String, EvictedEntry>,
     top_order: VecDeque<String>,
-    descendants: HashSet<String>,
-    desc_order: VecDeque<String>,
+    descendants: HashMap<String, u64>,
+    desc_order: VecDeque<(String, u64)>,
+    next_desc_gen: u64,
     pending_gone: Vec<String>,
 }
 
@@ -39,42 +39,71 @@ impl Eviction {
         }
     }
 
+    fn remove_top(&mut self, id: &str) -> Option<EvictedEntry> {
+        let entry = self.top.remove(id)?;
+        self.top_order.retain(|queued| queued != id);
+        Some(entry)
+    }
+
     fn record_descendant(&mut self, id: String) {
-        if self.descendants.insert(id.clone()) {
-            self.desc_order.push_back(id);
-            while self.desc_order.len() > MAX_EVICTED_DESCENDANTS {
-                if let Some(old) = self.desc_order.pop_front() {
-                    self.descendants.remove(&old);
-                }
+        let generation = self.next_desc_gen;
+        self.next_desc_gen = self.next_desc_gen.wrapping_add(1);
+        self.descendants.insert(id.clone(), generation);
+        self.desc_order.push_back((id, generation));
+        while self.descendants.len() > MAX_EVICTED_DESCENDANTS {
+            let Some((old, old_gen)) = self.desc_order.pop_front() else {
+                break;
+            };
+            if self.descendants.get(&old) == Some(&old_gen) {
+                self.descendants.remove(&old);
             }
+        }
+        if self.desc_order.len() > MAX_EVICTED_DESCENDANTS.saturating_mul(2) {
+            self.desc_order
+                .retain(|(k, g)| self.descendants.get(k) == Some(g));
         }
     }
 
     fn contains(&self, id: &str) -> bool {
-        self.top.contains_key(id) || self.descendants.contains(id)
+        self.top.contains_key(id) || self.descendants.contains_key(id)
     }
 
-    fn resolve_before(&mut self, before: &str, nodes: &HashMap<String, Node>) -> Option<String> {
+    fn trace_before(
+        &self,
+        before: &str,
+        nodes: &HashMap<String, Node>,
+    ) -> (Option<String>, Vec<String>) {
         let mut visited = Vec::new();
-        let mut cur = before.to_owned();
+        let mut seen = HashSet::new();
+        let mut cur = before;
         let resolved = loop {
-            if visited.len() >= MAX_CHAIN_WALK {
+            let Some(entry) = self.top.get(cur) else {
+                break nodes.contains_key(cur).then(|| cur.to_owned());
+            };
+            if !seen.insert(cur) {
                 break None;
             }
-            let Some(entry) = self.top.get(&cur) else {
-                break nodes.contains_key(&cur).then_some(cur);
-            };
-            visited.push(cur.clone());
-            match &entry.next {
-                Some(next) => cur = next.clone(),
+            visited.push(cur.to_owned());
+            match entry.next.as_deref() {
+                Some(next) => cur = next,
                 None => break None,
             }
         };
+        (resolved, visited)
+    }
+
+    fn compress_before(&mut self, visited: Vec<String>, resolved: Option<&String>) {
         for id in visited {
             if let Some(entry) = self.top.get_mut(&id) {
-                entry.next = resolved.clone();
+                entry.next = resolved.cloned();
             }
         }
+    }
+
+    #[cfg(test)]
+    fn resolve_before(&mut self, before: &str, nodes: &HashMap<String, Node>) -> Option<String> {
+        let (resolved, visited) = self.trace_before(before, nodes);
+        self.compress_before(visited, resolved.as_ref());
         resolved
     }
 }
@@ -306,71 +335,14 @@ impl Surface {
                 .sum::<usize>()
     }
 
-    /// 驱逐 `main` 下最早已 `settle` 的顶层历史块，仅保留最新 `keep` 个。
-    /// 返回 `(被驱逐节点 ID, 其后首个保留兄弟 ID)`，供上游 `gone` 与在途帧重映射使用。
-    pub fn evict_settled_main(
-        &mut self,
-        keep: usize,
-        high_water: usize,
-    ) -> Vec<(String, Option<String>)> {
-        if self.id == "main" {
-            return Vec::new();
-        }
-        let Some(main) = self.nodes.get("main") else {
-            return Vec::new();
-        };
-        let flags: Vec<(String, bool)> = main
-            .children
-            .iter()
-            .map(|id| {
-                let settled = self
-                    .nodes
-                    .get(id)
-                    .is_some_and(|n| n.data["settled"] == true);
-                (id.clone(), settled)
-            })
-            .collect();
-        let settled_count = flags.iter().filter(|(_, s)| *s).count();
-        if settled_count <= high_water {
-            return Vec::new();
-        }
-        let mut remaining_evict = settled_count.saturating_sub(keep);
-        let mut mark_evict = Vec::with_capacity(flags.len());
-        for (_, settled) in &flags {
-            if *settled && remaining_evict > 0 {
-                remaining_evict -= 1;
-                mark_evict.push(true);
-            } else {
-                mark_evict.push(false);
-            }
-        }
-        let mut next_surviving: Option<String> = None;
-        let mut evicted_rev = Vec::new();
-        for ((id, _), drop_it) in flags.iter().zip(mark_evict.iter()).rev() {
-            if *drop_it {
-                evicted_rev.push((id.clone(), next_surviving.clone()));
-            } else {
-                next_surviving = Some(id.clone());
-            }
-        }
-        evicted_rev.reverse();
-        let drop_set: std::collections::HashSet<&str> =
-            evicted_rev.iter().map(|(id, _)| id.as_str()).collect();
-        if let Some(main) = self.nodes.get_mut("main") {
-            main.children.retain(|id| !drop_set.contains(id.as_str()));
-        }
-        for (id, _) in &evicted_rev {
-            self.evicted_prompts += self.count_role_in_subtree(id, "omp.user");
-            self.remove(id);
-        }
-        evicted_rev
-    }
-
     /// 镜像 OMP `backend.ts#forget` 的在途帧收敛规则：跳过已驱逐节点及子孙操作，
     /// 重映射 `before` 兄弟，并在被驱逐的顶层块因状态变更被 `add` 重建时扣除原 `evicted_prompts`。
+    /// 仅在 `self.apply(op)` 成功后提交驱逐元数据与 `op[3]` 改写。
     /// 返回 `Ok(true)` 表示已应用，`Ok(false)` 表示被驱逐集合安全跳过。
     pub fn apply_with_eviction(&mut self, op: &mut Value) -> io::Result<bool> {
-        if let Some(ev) = self.eviction.as_deref_mut()
+        let mut readd_id = None;
+        let mut remapped_before = None;
+        if let Some(ev) = self.eviction.as_deref()
             && let Some(kind) = op[0].as_str()
         {
             match kind {
@@ -383,20 +355,14 @@ impl Surface {
                     if op[2].as_str().is_some_and(|p| ev.contains(p)) {
                         return Ok(false);
                     }
-                    if let Some(id) = op[1].as_str()
-                        && let Some(entry) = ev.top.remove(id)
-                    {
-                        self.evicted_prompts = self.evicted_prompts.saturating_sub(entry.prompts);
-                        ev.pending_gone.retain(|queued| queued != id);
-                    }
-                    if let Some(before) = op[3].as_str()
-                        && ev.top.contains_key(before)
-                    {
-                        op[3] = match ev.resolve_before(before, &self.nodes) {
-                            Some(next) => Value::String(next),
-                            None => Value::Null,
-                        };
-                    }
+                    readd_id = op[1]
+                        .as_str()
+                        .filter(|id| ev.top.contains_key(*id))
+                        .map(str::to_owned);
+                    remapped_before = op[3]
+                        .as_str()
+                        .filter(|before| ev.top.contains_key(*before))
+                        .map(|before| ev.trace_before(before, &self.nodes));
                 }
                 "move" => {
                     if op[1].as_str().is_some_and(|id| ev.contains(id))
@@ -404,19 +370,35 @@ impl Surface {
                     {
                         return Ok(false);
                     }
-                    if let Some(before) = op[3].as_str()
-                        && ev.top.contains_key(before)
-                    {
-                        op[3] = match ev.resolve_before(before, &self.nodes) {
-                            Some(next) => Value::String(next),
-                            None => Value::Null,
-                        };
-                    }
+                    remapped_before = op[3]
+                        .as_str()
+                        .filter(|before| ev.top.contains_key(*before))
+                        .map(|before| ev.trace_before(before, &self.nodes));
                 }
                 _ => (),
             }
         }
-        self.apply(op)?;
+        let orig_before = remapped_before.as_ref().map(|(resolved, _)| {
+            let next = resolved.clone().map_or(Value::Null, Value::String);
+            std::mem::replace(&mut op[3], next)
+        });
+        if let Err(err) = self.apply(op) {
+            if let Some(orig) = orig_before {
+                op[3] = orig;
+            }
+            return Err(err);
+        }
+        if let Some(ev) = self.eviction.as_deref_mut() {
+            if let Some(id) = readd_id
+                && let Some(entry) = ev.remove_top(&id)
+            {
+                self.evicted_prompts = self.evicted_prompts.saturating_sub(entry.prompts);
+                ev.pending_gone.retain(|queued| queued != &id);
+            }
+            if let Some((resolved, visited)) = remapped_before {
+                ev.compress_before(visited, resolved.as_ref());
+            }
+        }
         Ok(true)
     }
 
@@ -661,17 +643,14 @@ mod tests {
             }
         }
         // Only 5 settled (m1,m2,m4,m5,m6); high_water=5 does not evict yet.
-        assert!(surface.evict_settled_main(2, 5).is_empty());
+        assert!(surface.evict_settled_main_queued(2, 5).is_empty());
         // high_water=4 evicts first 3 settled (m1,m2,m4) and keeps m5,m6 + unsettled m3.
-        let evicted = surface.evict_settled_main(2, 4);
-        assert_eq!(
-            evicted,
-            vec![
-                ("m1".into(), Some("m3".into())),
-                ("m2".into(), Some("m3".into())),
-                ("m4".into(), Some("m5".into())),
-            ]
-        );
+        let evicted = surface.evict_settled_main_queued(2, 4);
+        assert_eq!(evicted, vec!["m1", "m2", "m4"]);
+        let ev = surface.eviction.as_deref().unwrap();
+        assert_eq!(ev.top["m1"].next.as_deref(), Some("m3"));
+        assert_eq!(ev.top["m2"].next.as_deref(), Some("m3"));
+        assert_eq!(ev.top["m4"].next.as_deref(), Some("m5"));
         assert_eq!(surface.evicted_prompts, 1);
         assert_eq!(surface.prompt_count(), 3);
         assert!(!surface.nodes.contains_key("m1"));
@@ -682,7 +661,7 @@ mod tests {
         // Synthetic root named "main" is never evicted.
         let mut synth = Surface::new("main");
         synth.apply(&json!(["add","main","main",null,{"id":"x","k":"md","p":{}}])).ok();
-        assert!(synth.evict_settled_main(0, 0).is_empty());
+        assert!(synth.evict_settled_main_queued(0, 0).is_empty());
         Ok(())
     }
 
@@ -733,6 +712,125 @@ mod tests {
             ev.record_descendant(format!("d{i}"));
         }
         assert_eq!(ev.descendants.len(), MAX_EVICTED_DESCENDANTS);
+        Ok(())
+    }
+
+    #[test]
+    fn reevicted_top_id_does_not_drop_live_entry_from_stale_queue_slot() -> io::Result<()> {
+        let mut surface = Surface::new("s:1");
+        surface.apply(&json!(["add","main","s:1",null,{"id":"main","k":"col","p":{}}]))?;
+        surface.apply(&json!(["add","m1","main",null,{"id":"m1","k":"card","p":{"role":"omp.user"}}]))?;
+        surface.apply(&json!(["settle","m1"]))?;
+        surface.apply(&json!(["add","m2","main",null,{"id":"m2","k":"card","p":{"role":"omp.assistant"}}]))?;
+        surface.apply(&json!(["settle","m2"]))?;
+        surface.evict_settled_main_queued(1, 1);
+        assert_eq!(surface.evicted_prompts, 1);
+
+        // Re-add m1, then evict m1 a second time.
+        surface.apply_with_eviction(&mut json!(["add","m1","main","m2",{"id":"m1","k":"card","p":{"role":"omp.user"}}]))?;
+        surface.apply(&json!(["settle","m1"]))?;
+        surface.evict_settled_main_queued(1, 1);
+
+        let ev = surface.eviction.as_deref_mut().unwrap();
+        // Fill past MAX_EVICTED_TOP - 1 so the stale m1 queue slot reaches the front and pops.
+        for i in 0..(MAX_EVICTED_TOP - 1) {
+            ev.record_top(format!("f{i}"), None, 0);
+        }
+        assert!(ev.top.contains_key("m1"), "stale top_order slot must not evict live m1");
+        assert_eq!(ev.top.len(), MAX_EVICTED_TOP);
+        assert_eq!(ev.top_order.len(), ev.top.len());
+        Ok(())
+    }
+
+    #[test]
+    fn reevicted_descendant_does_not_drop_live_entry_from_stale_queue_slot() -> io::Result<()> {
+        let mut surface = Surface::new("s:1");
+        surface.apply(&json!(["add","main","s:1",null,{"id":"main","k":"col","p":{}}]))?;
+        surface.apply(&json!(["add","m1","main",null,{"id":"m1","k":"card","p":{"role":"omp.user"},"c":[
+            {"id":"m1/t","k":"md","p":{"text":"v1"}}
+        ]}]))?;
+        surface.apply(&json!(["settle","m1"]))?;
+        surface.apply(&json!(["add","m2","main",null,{"id":"m2","k":"card","p":{"role":"omp.assistant"}}]))?;
+        surface.apply(&json!(["settle","m2"]))?;
+        surface.evict_settled_main_queued(1, 1);
+
+        // Re-mount m1/t via re-add, then evict m1 (and m1/t) a second time.
+        surface.apply_with_eviction(&mut json!(["add","m1","main","m2",{"id":"m1","k":"card","p":{"role":"omp.user"},"c":[
+            {"id":"m1/t","k":"md","p":{"text":"v2"}}
+        ]}]))?;
+        surface.apply(&json!(["settle","m1"]))?;
+        surface.evict_settled_main_queued(1, 1);
+
+        let ev = surface.eviction.as_deref_mut().unwrap();
+        for i in 0..(MAX_EVICTED_DESCENDANTS - 1) {
+            ev.record_descendant(format!("fd{i}"));
+        }
+        assert!(ev.contains("m1/t"), "stale desc_order slot must not evict live m1/t");
+        assert_eq!(ev.descendants.len(), MAX_EVICTED_DESCENDANTS);
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_before_handles_long_chains_and_cycles_without_breaking_links() -> io::Result<()> {
+        let mut surface = Surface::new("s:1");
+        surface.apply(&json!(["add","main","s:1",null,{"id":"main","k":"col","p":{}}]))?;
+        surface.apply(&json!(["add","live","main",null,{"id":"live","k":"card","p":{}}]))?;
+        let mut ev = Eviction::default();
+        let chain_len = 80;
+        for i in 0..chain_len {
+            let next = if i + 1 == chain_len {
+                "live".to_owned()
+            } else {
+                format!("c{}", i + 1)
+            };
+            ev.record_top(format!("c{i}"), Some(next), 0);
+        }
+        assert_eq!(ev.resolve_before("c0", &surface.nodes), Some("live".into()));
+        assert_eq!(ev.top["c0"].next.as_deref(), Some("live"));
+        assert_eq!(ev.top["c1"].next.as_deref(), Some("live"));
+
+        // Cycles terminate cleanly and resolve to None.
+        ev.record_top("loop-a".into(), Some("loop-b".into()), 0);
+        ev.record_top("loop-b".into(), Some("loop-a".into()), 0);
+        assert_eq!(ev.resolve_before("loop-a", &surface.nodes), None);
+        assert_eq!(ev.top["loop-a"].next, None);
+        assert_eq!(ev.top["loop-b"].next, None);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_apply_with_eviction_leaves_eviction_state_and_op_unchanged() -> io::Result<()> {
+        let mut surface = Surface::new("s:1");
+        surface.apply(&json!(["add","main","s:1",null,{"id":"main","k":"col","p":{}}]))?;
+        surface.apply(&json!(["add","m1","main",null,{"id":"m1","k":"card","p":{"role":"omp.user"}}]))?;
+        surface.apply(&json!(["settle","m1"]))?;
+        surface.apply(&json!(["add","m2","main",null,{"id":"m2","k":"card","p":{"role":"omp.assistant"}}]))?;
+        surface.apply(&json!(["settle","m2"]))?;
+        surface.apply(&json!(["add","m3","main",null,{"id":"m3","k":"card","p":{"role":"omp.assistant"}}]))?;
+        surface.apply(&json!(["settle","m3"]))?;
+        surface.evict_settled_main_queued(1, 2);
+        // m1 -> m3, m2 -> m3 evicted; m3 survives.
+        assert_eq!(surface.evicted_prompts, 1);
+        // Point m1 -> m2 -> m3 so premature path compression on error would be observable.
+        surface.eviction.as_deref_mut().unwrap().top.get_mut("m1").unwrap().next =
+            Some("m2".to_owned());
+
+        // Malformed add targeting evicted m1 with remapped before=m1 must not mutate state.
+        let mut bad_add = json!(["add", "m1", "main", "m1", {"id": "wrong", "k": "card", "p": {}}]);
+        assert!(surface.apply_with_eviction(&mut bad_add).is_err());
+        assert_eq!(bad_add[3], "m1");
+        assert_eq!(surface.evicted_prompts, 1);
+        let ev = surface.eviction.as_deref().unwrap();
+        assert!(ev.top.contains_key("m1"));
+        assert!(ev.top_order.iter().any(|id| id == "m1"));
+        assert_eq!(ev.top["m1"].next.as_deref(), Some("m2"));
+        assert!(ev.pending_gone.iter().any(|id| id == "m1"));
+
+        // Malformed move with evicted before=m1 and missing target id must not mutate op[3] or links.
+        let mut bad_move = json!(["move", "missing", "main", "m1"]);
+        assert!(surface.apply_with_eviction(&mut bad_move).is_err());
+        assert_eq!(bad_move[3], "m1");
+        assert_eq!(surface.eviction.as_deref().unwrap().top["m1"].next.as_deref(), Some("m2"));
         Ok(())
     }
 }
