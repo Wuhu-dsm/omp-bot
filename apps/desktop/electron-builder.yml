@@ -1,0 +1,23 @@
+appId: com.ompbot.desktop
+productName: omp-bot
+asar: true
+asarUnpack:
+  - "**/node_modules/koffi/**"
+npmRebuild: false
+nodeGypRebuild: false
+files:
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
+  - package.json
+  - "!out/staged-runtime/**"
+  - "!**/*.map"
+extraResources:
+  - from: out/staged-runtime/omp
+    to: omp
+directories:
+  output: release
+win:
+  target:
+    - dir
+  signAndEditExecutable: false
