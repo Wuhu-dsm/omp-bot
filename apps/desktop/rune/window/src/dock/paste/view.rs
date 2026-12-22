@@ -11,25 +11,31 @@ fn reference_style(mark: &'static rune::Icon, ink: Color, selected: bool) -> Pil
         .margin_x(1.)
 }
 
-pub(super) fn reference_styles(s: &State, p: &Palette) -> impl Fn(&str) -> PillStyle + 'static {
+pub(super) fn reference_styles_for(
+    s: &State,
+    p: &Palette,
+    target: Target,
+) -> impl Fn(&str) -> PillStyle + 'static {
     let accent = p.active;
-    let hover = s.paste.hover.clone();
-    let highlighted = files::highlighted(s);
-    let picture_warn = files::picture_warning(s);
+    let view = paste_view(s, target);
+    let hover = view.hover.clone();
+    let highlighted = (target == Target::Main).then(|| files::highlighted(s)).flatten();
+    let picture_warn = (target == Target::Main).then(|| files::picture_warning(s)).flatten();
     let mut secret_refs = Vec::new();
     let mut revoked = Vec::new();
-    for (_, token) in s.draft.pills() {
-        if files::is_pill(token) {
-            if files::bound_file(s, token).is_none() {
-                revoked.push(token.to_owned());
+    if let Some(draft) = edit(s, target) {
+        for (_, token) in draft.pills() {
+            if target == Target::Main && files::is_pill(token) {
+                if files::bound_file(s, token).is_none() {
+                    revoked.push(token.to_owned());
+                }
+            } else if view
+                .chips
+                .get(token)
+                .is_some_and(|chip| chip.mode == Mode::Secret)
+            {
+                secret_refs.push(token.to_owned());
             }
-        } else if s
-            .paste
-            .chips
-            .get(token)
-            .is_some_and(|chip| chip.mode == Mode::Secret)
-        {
-            secret_refs.push(token.to_owned());
         }
     }
     move |token| {
@@ -40,9 +46,11 @@ pub(super) fn reference_styles(s: &State, p: &Palette) -> impl Fn(&str) -> PillS
                 &FILE_REF
             };
             (mark, accent, hover.as_deref() == Some(token))
-        } else if revoked.iter().any(|id| id == token) {
+        } else if target == Target::Main && revoked.iter().any(|id| id == token) {
             return PillStyle::default();
-        } else if let Some((number, image)) = files::reference_face(token) {
+        } else if target == Target::Main
+            && let Some((number, image)) = files::reference_face(token)
+        {
             let (mark, ink) = if image {
                 (&IMAGE_REF, picture_warn.unwrap_or(accent))
             } else {
@@ -56,23 +64,33 @@ pub(super) fn reference_styles(s: &State, p: &Palette) -> impl Fn(&str) -> PillS
     }
 }
 
-pub(super) fn pending_question(s: &State) -> Option<&Question> {
-    s.paste
+pub(super) fn pending_question(s: &State, target: Target) -> Option<&Question> {
+    let target_ok = match target {
+        Target::Main => !menu_open(s),
+        Target::Side => crate::live::side::paste_visible(s),
+    };
+    paste_view(s, target)
         .question
         .as_ref()
-        .filter(|_| deciding(s) && !menu_open(s))
+        .filter(|_| target_ok && deciding_for(s, target))
 }
 
-pub(in crate::dock) fn pending_preview(s: &State, p: &Palette, font: TextStyle) -> Option<El> {
-    let question = pending_question(s)?;
-    let (start, end) = s.draft.range();
+pub(crate) fn pending_preview_for(
+    s: &State,
+    p: &Palette,
+    font: TextStyle,
+    target: Target,
+) -> Option<El> {
+    let question = pending_question(s, target)?;
+    let draft = edit(s, target)?;
+    let (start, end) = draft.range();
     // 仅投影未被选中的文字。待确认片段是行内控件，不能进入文稿或复制文本。
-    let mut shown = String::with_capacity(s.draft.text.len() - (end - start));
-    shown.push_str(&s.draft.text[..start]);
-    shown.push_str(&s.draft.text[end..]);
+    let mut shown = String::with_capacity(draft.text.len() - (end - start));
+    shown.push_str(&draft.text[..start]);
+    shown.push_str(&draft.text[end..]);
 
-    let styles = reference_styles(s, p);
-    let pills = s.draft.pills().filter_map(|(range, token)| {
+    let styles = reference_styles_for(s, p, target);
+    let pills = draft.pills().filter_map(|(range, token)| {
         let visible = if range.end <= start {
             range
         } else if range.start >= end {
@@ -85,7 +103,7 @@ pub(in crate::dock) fn pending_preview(s: &State, p: &Palette, font: TextStyle) 
     // R8 的锁和字距固定，不能用随正文字号缩放的胶囊图标。
     let width = 2. * (1. + 3.) + 15. + 4. + 13. * PENDING_LABEL.chars().count() as f32;
     let mark = row()
-        .key("paste-pending")
+        .key(key_name(target, "paste-pending", "side-paste-pending"))
         .label(PENDING_LABEL)
         .center_y()
         .gap(4.)
@@ -100,15 +118,19 @@ pub(in crate::dock) fn pending_preview(s: &State, p: &Palette, font: TextStyle) 
             .press_on_return()
             .focus_ring(2., -2., p.active),
         &question.id,
-        |s, tx, id| {
-            if pending_question(s).is_some_and(|question| question.id == id) {
-                tx.focus("paste-name", false);
+        move |s, tx, id| {
+            if pending_question(s, target).is_some_and(|question| question.id == id) {
+                tx.focus(key_name(target, "paste-name", "side-paste-name"), false);
             }
         },
     );
     Some(
         text(shown)
-            .key("paste-draft-preview")
+            .key(key_name(
+                target,
+                "paste-draft-preview",
+                "side-paste-draft-preview",
+            ))
             .font(font)
             .color(p.ink)
             .pills(pills)
@@ -120,57 +142,82 @@ pub(in crate::dock) fn pending_preview(s: &State, p: &Palette, font: TextStyle) 
     )
 }
 
-pub(in crate::dock) fn editor(input: El, s: &State, p: &Palette) -> El {
+pub(in crate::dock) fn pending_preview(s: &State, p: &Palette, font: TextStyle) -> Option<El> {
+    pending_preview_for(s, p, font, Target::Main)
+}
+
+pub(crate) fn editor_for(input: El, s: &State, p: &Palette, target: Target) -> El {
     if !s.live.is_client() {
         return input;
     }
     input
-        .on_input_paste_handler(InputPasteHandler::new(paste))
-        .on_pill_press(|s: &mut State, token, _, tx| {
+        .on_input_paste_handler(InputPasteHandler::new(move |s, content, tx| {
+            paste_for(s, content, tx, target)
+        }))
+        .on_pill_press(move |s: &mut State, token, _, tx| {
             if !token.starts_with(TOKEN_PREFIX) {
                 return false;
             }
-            open(s, token, tx);
+            open_for(s, token, tx, target);
             true
         })
-        .pill_style(reference_styles(s, p))
-        .on_hover_offset(|s: &mut State, offset, _| {
+        .pill_style(reference_styles_for(s, p, target))
+        .on_hover_offset(move |s: &mut State, offset, _| {
             let id = offset.and_then(|at| {
-                s.draft
+                edit(s, target)?
                     .pills()
                     .find_map(|(range, id)| range.contains(&at).then_some(id))
             });
-            let attachment = id.and_then(files::number_of);
-            let paste = id.filter(|id| id.starts_with(TOKEN_PREFIX));
-            if s.paste.hover.as_deref() != paste {
-                s.paste.hover = paste.map(str::to_owned);
+            let attachment = (target == Target::Main)
+                .then(|| id.and_then(files::number_of))
+                .flatten();
+            let paste = id.filter(|id| id.starts_with(TOKEN_PREFIX)).map(str::to_owned);
+            let view = paste_view_mut(s, target);
+            if view.hover != paste {
+                view.hover = paste;
             }
-            files::highlight_pill(s, attachment);
+            if target == Target::Main {
+                files::highlight_pill(s, attachment);
+            }
         })
 }
 
-pub(in crate::dock) fn strip(s: &State) -> El {
+pub(in crate::dock) fn editor(input: El, s: &State, p: &Palette) -> El {
+    editor_for(input, s, p, Target::Main)
+}
+
+pub(crate) fn has_strip_for(s: &State, target: Target) -> bool {
+    let Some(draft) = edit(s, target) else {
+        return false;
+    };
+    let chips = &paste_view(s, target).chips;
+    draft
+        .pills()
+        .any(|(_, token)| chips.get(token).is_some_and(|c| c.mode != Mode::Secret))
+}
+
+pub(crate) fn strip_for(s: &State, target: Target) -> (El, bool) {
+    let strip_key = key_name(target, "paste-strip", "side-paste-strip");
+    let Some(draft) = edit(s, target) else {
+        return (el().key(strip_key).h(0.), false);
+    };
     let p = palette(s.ui.dark);
+    let view = paste_view(s, target);
     let mut strip = row();
     let mut found = false;
-    for (_, token) in s.draft.pills() {
-        let Some(chip) = s.paste.chips.get(token).filter(|c| c.mode != Mode::Secret) else {
+    for (_, token) in draft.pills() {
+        let Some(chip) = view.chips.get(token).filter(|c| c.mode != Mode::Secret) else {
             continue;
         };
         found = true;
-        let highlighted = s.paste.hover.as_deref() == Some(token);
+        let highlighted = view.hover.as_deref() == Some(token);
         let preview = if chip.mode == Mode::Local {
             files::file_face(&chip.label, p)
         } else {
             let preview = el().size(36., 36.).radius(7.).fill(p.hover).inert();
-            if let Some(view) = s
-                .paste
-                .inspector
-                .as_ref()
-                .filter(|view| view.token == token)
-            {
+            if let Some(inspected) = view.inspector.as_ref().filter(|v| v.token == token) {
                 let mut excerpt = String::new();
-                for (i, line) in view.body.text.lines().take(4).enumerate() {
+                for (i, line) in inspected.body.text.lines().take(4).enumerate() {
                     if i != 0 {
                         excerpt.push('\n');
                     }
@@ -208,8 +255,9 @@ pub(in crate::dock) fn strip(s: &State) -> El {
         } else {
             chip.facts()
         };
+        let tray_key = key_name(target, "paste-tray", "side-paste-tray");
         let item = files::tile(s, row(), highlighted)
-            .key(format!("paste-tray-{token}"))
+            .key(format!("{tray_key}-{token}"))
             .label(format!("查看 #{} {}", chip.number, chip.label))
             .help(format!("#{} · {} · {detail}", chip.number, chip.label))
             .center_y()
@@ -228,37 +276,53 @@ pub(in crate::dock) fn strip(s: &State) -> El {
             );
         let hover_id = token.to_owned();
         let item = item.on_hover_change(move |s: &mut State, inside, tx| {
+            let view = paste_view_mut(s, target);
             if inside {
-                s.paste.hover = Some(hover_id.clone());
-            } else if s.paste.hover.as_deref() == Some(hover_id.as_str()) {
-                s.paste.hover = None;
+                view.hover = Some(hover_id.clone());
+            } else if view.hover.as_deref() == Some(hover_id.as_str()) {
+                view.hover = None;
             } else {
                 tx.live_only();
             }
         });
         strip = strip.child(bound_press(
-            actionable(s, item, available(s) && !deciding(s)),
+            actionable(
+                s,
+                item,
+                available_for(s, target) && !deciding_for(s, target),
+            ),
             token,
-            |s, tx, token| open(s, token, tx),
+            move |s, tx, token| open_for(s, token, tx, target),
         ));
     }
     if found {
-        files::tray(s, "paste-strip", strip)
+        (files::tray(s, strip_key, strip), true)
     } else {
-        el().key("paste-strip").h(0.)
+        (el().key(strip_key).h(0.), false)
     }
 }
 
-pub(super) fn frame(s: &State, width: f32, align: Align) -> El {
-    let width = width.min((s.ui.width - 16.).max(0.));
+pub(in crate::dock) fn strip(s: &State) -> El {
+    strip_for(s, Target::Main).0
+}
+
+pub(super) fn frame_for(s: &State, width: f32, align: Align, target: Target) -> El {
+    let limit = match target {
+        Target::Main => (s.ui.width - 16.).max(0.),
+        Target::Side => crate::live::side::composer_width(s).max(0.),
+    };
+    let width = width.min(limit);
     glass(
-        col().key("paste-popup").w(width).padding(1.),
+        col()
+            .key(key_name(target, "paste-popup", "side-paste-popup"))
+            .w(width)
+            .padding(1.),
         s.ui.frost(),
         width,
         17.,
         Glass::Popover,
     )
-    .anchored("composer", Side::Top, align, 8.)
+    .anchored(anchor_key(target), Side::Top, align, 8.)
     .anchored_margin(8.)
     .raise()
 }
@@ -277,10 +341,13 @@ pub(super) fn button(
     strong: bool,
     enabled: bool,
 ) -> El {
+    let is_remove = matches!(key, "paste-remove" | "side-paste-remove");
+    let is_mode = matches!(key, "paste-mode" | "side-paste-mode");
+    let is_confirm = matches!(key, "paste-confirm" | "side-paste-confirm");
     let ink = if strong { p.stock } else { p.ink };
     let fill = if strong {
         p.active
-    } else if key == "paste-remove" {
+    } else if is_remove {
         Color::TRANSPARENT
     } else {
         p.ink.alpha(0.06)
@@ -297,11 +364,7 @@ pub(super) fn button(
             11.
         })
         .center()
-        .radius(if strong || key == "paste-mode" {
-            7.
-        } else {
-            10.
-        })
+        .radius(if strong || is_mode { 7. } else { 10. })
         .fill(fill)
         .hover_fill(if strong {
             mix(p.popover, p.ink, 0.86)
@@ -312,12 +375,12 @@ pub(super) fn button(
         .press_scale(0.97)
         .child(caption(
             label,
-            if key == "paste-mode" { 12. } else { 13. },
+            if is_mode { 12. } else { 13. },
             if strong { 550. } else { 400. },
             ink,
         ))
-        .children((key == "paste-mode").then(|| glyph("chevron-down", 12., p.secondary)));
-    let button = if key == "paste-confirm" {
+        .children(is_mode.then(|| glyph("chevron-down", 12., p.secondary)));
+    let button = if is_confirm {
         button.min_w(82.)
     } else {
         button

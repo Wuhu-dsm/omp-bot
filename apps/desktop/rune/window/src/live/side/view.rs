@@ -555,7 +555,12 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
         - bottom
         - 59.
         - if view.feedback.is_some() { 27. } else { 0. }
-        - if draft.paths.is_empty() { 0. } else { 28. };
+        - if draft.paths.is_empty() { 0. } else { 28. }
+        - if crate::dock::paste::has_strip_for(s, crate::dock::paste::Target::Side) {
+            61.
+        } else {
+            0.
+        };
     if let Some(filter) = &view.files {
         // 附件面板的边距、搜索框和间隔固定，过短时先缩列表。
         let picker_chrome = 7. * 2. + 4. + 27. + 8.;
@@ -607,6 +612,11 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
             }
         })
         .on_key_preview(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+            if crate::dock::paste::key_for(s, event, tx, crate::dock::paste::Target::Side)
+                || crate::dock::paste::deciding_for(s, crate::dock::paste::Target::Side)
+            {
+                return true;
+            }
             if event.key == Key::Enter && event.mods == Mods::NONE && !editing(s) {
                 if !tx.key_repeat() {
                     submit(s, tx);
@@ -615,6 +625,7 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
             }
             false
         });
+    let input = crate::dock::paste::editor_for(input, s, &p, crate::dock::paste::Target::Side);
     let can_attach = can_write && !s.ui.files.is_empty();
     let files = button(
         s,
@@ -648,7 +659,11 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
             "side-send",
             "发送侧问",
             false,
-            can_write && view.can_ask && draft.has_input() && !draft.edit.is_composing(),
+            can_write
+                && view.can_ask
+                && draft.has_input()
+                && !draft.edit.is_composing()
+                && !crate::dock::paste::deciding_for(s, crate::dock::paste::Target::Side),
         );
         bound(s, send, "side-send", submit)
     };
@@ -731,10 +746,27 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
         }
         content = content.child(row().w_full().scroll_x().scroll_x_wheel(true).child(chips));
     }
+    let (paste_strip, _) = crate::dock::paste::strip_for(s, crate::dock::paste::Target::Side);
+    let field_child = crate::dock::paste::pending_preview_for(
+        s,
+        &p,
+        font(14., 400.).lh(22.),
+        crate::dock::paste::Target::Side,
+    )
+    .map(|preview| {
+        preview
+            .w_full()
+            .px(8.)
+            .min_h(26.)
+            .frame_motion(Anim::INSTANT)
+            .line_height_mode(LineHeightMode::Absolute)
+            .wrap_anywhere()
+    })
+    .unwrap_or(input);
     let scroll_key = editor_scroll_key(id);
     let restore = scroll_key.clone();
     let watch = id.to_owned();
-    let field = crate::dock::grow(input, room)
+    let field = crate::dock::grow(field_child, room)
         .key(scroll_key)
         .on_mount(move |s: &mut State, tx: &mut Tx| {
             if let Some(draft) = s
@@ -758,7 +790,12 @@ fn composer(s: &State, p: Palette, id: &str, draft: &Draft) -> El {
             }
             tx.live_only();
         });
-    dock.child(frame.child(content.child(field).child(tools)))
+    let dock = dock.child(frame.child(content.child(paste_strip).child(field).child(tools)));
+    if let Some(popup) = crate::dock::paste::popup_for(s, crate::dock::paste::Target::Side) {
+        dock.child(popup)
+    } else {
+        dock
+    }
 }
 
 fn side_menu_view(s: &State, p: Palette, menu: SideMenu, w: f32, max_h: f32) -> El {

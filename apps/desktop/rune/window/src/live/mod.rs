@@ -635,7 +635,19 @@ fn handle_ack(s: &mut State, tx: &mut Tx, message: &Value) {
             }
             queue::reply(s, tx, &action, result);
         }
-        Some(Intent::Side(action)) if accepted => side::reply(s, tx, &action, result),
+        Some(Intent::Side(action)) => {
+            if let side::Action::Paste(paste_action) = &action {
+                crate::dock::paste::reply_for(
+                    s,
+                    tx,
+                    crate::dock::paste::Target::Side,
+                    paste_action,
+                    result,
+                );
+            } else if accepted {
+                side::reply(s, tx, &action, result);
+            }
+        }
         Some(Intent::Paste(action)) => crate::dock::paste::reply(s, tx, &action, result),
         Some(Intent::Messages { .. }) => surface::page(s, tx, result),
         Some(Intent::Usage(opening)) => s.ui.usage_reply(opening, accepted, result),

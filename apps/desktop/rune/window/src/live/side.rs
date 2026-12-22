@@ -5,8 +5,8 @@ mod tests;
 mod view;
 
 pub(crate) use actions::{
-    compact, detail_open, enabled, key, main_submit, overviewing, showing, toggle_detail,
-    toggle_overview, width,
+    can_paste, compact, composer_width, detail_open, enabled, key, main_submit, overviewing,
+    paste_visible, showing, toggle_detail, toggle_overview, width,
 };
 use actions::*;
 use view::copy;
@@ -60,6 +60,7 @@ pub(crate) enum Action {
         model_id: Option<String>,
     },
     SetPermission(&'static str),
+    Paste(crate::dock::paste::Action),
 }
 impl Action {
     pub(crate) fn request(&self) -> Value {
@@ -74,6 +75,7 @@ impl Action {
             } => return json!({"kind":"set_model","provider":provider,"modelId":model_id}),
             Self::SetModel { .. } => return json!({"kind":"set_model"}),
             Self::SetPermission(mode) => return json!({"kind":"set_permission","mode":mode}),
+            Self::Paste(paste) => return json!({"kind":"paste","paste":paste.request()}),
             Self::Stop(target) => ("stop", target),
             Self::Retry(target) => ("retry", target),
             Self::Inject(target) => ("inject", target),
@@ -243,6 +245,7 @@ struct Root {
     feedback: Option<&'static str>,
     return_focus: Option<String>,
     overlay_ring: bool,
+    paste: crate::dock::paste::View,
 }
 impl Root {
     fn topic(&self, id: &str) -> Option<&Topic> {
@@ -260,6 +263,35 @@ pub(crate) struct View {
     parked: HashMap<String, Root>,
     pressed: Option<(Value, Option<String>, String)>,
     composer_focused: bool,
+}
+
+pub(crate) fn selected_id(s: &State) -> Option<&str> {
+    s.live.side.current.selected()
+}
+pub(crate) fn paste_view(s: &State) -> &crate::dock::paste::View {
+    &s.live.side.current.paste
+}
+pub(crate) fn paste_view_mut(s: &mut State) -> &mut crate::dock::paste::View {
+    &mut s.live.side.current.paste
+}
+pub(crate) fn active_edit(s: &State) -> Option<&TextEdit> {
+    let view = &s.live.side.current;
+    view.drafts.get(view.selected()?).map(|draft| &draft.edit)
+}
+pub(crate) fn active_edit_mut(s: &mut State) -> Option<&mut TextEdit> {
+    let view = &mut s.live.side.current;
+    let id = view.selected.as_deref()?;
+    view.drafts.get_mut(id).map(|draft| &mut draft.edit)
+}
+pub(crate) fn bump_active_revision(s: &mut State) {
+    let view = &mut s.live.side.current;
+    if let Some(draft) = view
+        .selected
+        .as_deref()
+        .and_then(|id| view.drafts.get_mut(id))
+    {
+        draft.revision += 1;
+    }
 }
 
 pub(crate) fn snapshot(s: &mut State, tx: &mut Tx, data: &Value) {
@@ -281,13 +313,15 @@ pub(crate) fn snapshot(s: &mut State, tx: &mut Tx, data: &Value) {
         leaving.delete_confirm = None;
         leaving.side_menu = None;
         leaving.files = None;
+        leaving.paste.clear_transient();
         leaving.topics = Vec::new();
         if !old.is_empty() && (!leaving.tabs.is_empty() || !leaving.drafts.is_empty()) {
             side.parked.insert(old, leaving);
         }
         side.pressed = None;
+        crate::dock::paste::reconcile_for(s, crate::dock::paste::Target::Side);
     }
-    let view = &mut side.current;
+    let view = &mut s.live.side.current;
     let topics = data["topics"].as_array().expect("validated topics");
     view.topics = topics.iter().filter_map(Topic::from).collect();
     view.can_ask = data["canAsk"] == true;

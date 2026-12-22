@@ -1,15 +1,16 @@
 use super::*;
 use crate::dock::{bound_press, menu_open};
 
-pub(super) fn question_view(s: &State, p: &Palette, question: &Question) -> El {
-    let active = available(s);
+pub(super) fn question_view(s: &State, p: &Palette, question: &Question, target: Target) -> El {
+    let active = available_for(s, target);
     let selected = !question.plain;
+    let width = popup_width(s, target);
     let narrow = s.ui.width <= 600.;
-    let compact = s.column_width() < 430.;
+    let compact = width < 430.;
     let inset = if narrow { 13. } else { 20. };
     let field_inset = if narrow { 8. } else { 14. };
     let name = text_input(&question.name, font(14., 400.).lh(21.))
-        .key("paste-name")
+        .key(key_name(target, "paste-name", "side-paste-name"))
         .min_w(0.)
         .grow(1.)
         .single_line()
@@ -20,9 +21,15 @@ pub(super) fn question_view(s: &State, p: &Palette, question: &Question) -> El {
         .focus_ring(0., 0., Color::TRANSPARENT)
         .max_len(64)
         .on_input_paste_handler(InputPasteHandler::new(|_: &mut State, _, _| true))
-        .on_edit(|s: &mut State| &mut s.paste.question.as_mut().expect("mounted name field").name)
-        .on_input_change(|s: &mut State, _| {
-            if let Some(q) = &mut s.paste.question {
+        .on_edit(move |s: &mut State| {
+            &mut paste_view_mut(s, target)
+                .question
+                .as_mut()
+                .expect("mounted name field")
+                .name
+        })
+        .on_input_change(move |s: &mut State, _| {
+            if let Some(q) = &mut paste_view_mut(s, target).question {
                 q.error = false;
                 q.plain = false;
             }
@@ -57,7 +64,7 @@ pub(super) fn question_view(s: &State, p: &Palette, question: &Question) -> El {
                 .color(p.secondary),
         );
     let plain = row()
-        .key("paste-plain")
+        .key(key_name(target, "paste-plain", "side-paste-plain"))
         .label("不是密钥，按原文粘贴")
         .min_h(40.)
         .px(field_inset)
@@ -102,18 +109,18 @@ pub(super) fn question_view(s: &State, p: &Palette, question: &Question) -> El {
     } else {
         "保存"
     };
-    frame(s, s.column_width(), Align::End)
+    frame_for(s, width, Align::End, target)
         .role("dialog")
         .label("检测到疑似密钥")
-        .on_key_preview(|s: &mut State, event, tx| {
-            if s.paste
+        .on_key_preview(move |s: &mut State, event, tx| {
+            if paste_view(s, target)
                 .question
                 .as_ref()
                 .is_some_and(|q| q.name.is_composing())
             {
                 return false;
             }
-            if key(s, event, tx) {
+            if key_for(s, event, tx, target) {
                 return true;
             }
             if event.mods != Mods::NONE {
@@ -122,13 +129,13 @@ pub(super) fn question_view(s: &State, p: &Palette, question: &Question) -> El {
             match event.key {
                 Key::Enter => {
                     if !tx.key_repeat() {
-                        let plain = s.paste.question.as_ref().is_some_and(|q| q.plain);
-                        answer(s, plain);
+                        let plain = paste_view(s, target).question.as_ref().is_some_and(|q| q.plain);
+                        answer_for(s, plain, target);
                     }
                     true
                 }
                 Key::Up | Key::Down => {
-                    if let Some(q) = &mut s.paste.question {
+                    if let Some(q) = &mut paste_view_mut(s, target).question {
                         q.plain = event.key == Key::Down;
                     }
                     true
@@ -168,9 +175,9 @@ pub(super) fn question_view(s: &State, p: &Palette, question: &Question) -> El {
                 .child(bound_press(
                     actionable(s, plain, active).focus_ring(2., -2., p.active),
                     &question.id,
-                    |s, _, id| {
-                        if s.paste.question.as_ref().is_some_and(|q| q.id == id) {
-                            answer(s, true);
+                    move |s, _, id| {
+                        if paste_view(s, target).question.as_ref().is_some_and(|q| q.id == id) {
+                            answer_for(s, true, target);
                         }
                     },
                 )),
@@ -199,28 +206,41 @@ pub(super) fn question_view(s: &State, p: &Palette, question: &Question) -> El {
                         .min_w(0.),
                 )
                 .child(bound_press(
-                    button(s, p, "paste-confirm", cta, true, active),
+                    button(
+                        s,
+                        p,
+                        key_name(target, "paste-confirm", "side-paste-confirm"),
+                        cta,
+                        true,
+                        active,
+                    ),
                     &question.id,
-                    |s, _, id| {
-                        if let Some(q) = &s.paste.question
+                    move |s, _, id| {
+                        if let Some(q) = &paste_view(s, target).question
                             && q.id == id
                         {
                             let plain = q.plain;
-                            answer(s, plain);
+                            answer_for(s, plain, target);
                         }
                     },
                 )),
         )
 }
 
-pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -> El {
-    let active = available(s);
+pub(super) fn inspector(
+    s: &State,
+    p: &Palette,
+    view: &Inspector,
+    chip: &Chip,
+    target: Target,
+) -> El {
+    let active = available_for(s, target);
     let room = (s.ui.height * 0.44)
         .clamp(83., 420.)
         .min((s.ui.height - 116.).max(0.));
     let body = if view.editing {
         text_input(&view.body, monospace(13., 400., 21.45))
-            .key("paste-edit")
+            .key(key_name(target, "paste-edit", "side-paste-edit"))
             .label("编辑粘贴文本")
             .color(p.ink)
             .px(16.)
@@ -230,9 +250,8 @@ pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -
             .fill(p.ink.alpha(0.06))
             .focus_ring(2., -2., p.active)
             .wrap_anywhere()
-            .on_edit(|s: &mut State| {
-                &mut s
-                    .paste
+            .on_edit(move |s: &mut State| {
+                &mut paste_view_mut(s, target)
                     .inspector
                     .as_mut()
                     .expect("mounted paste editor")
@@ -241,7 +260,7 @@ pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -
     } else {
         let preview = view.body.text.as_str();
         col()
-            .key("paste-preview")
+            .key(key_name(target, "paste-preview", "side-paste-preview"))
             .w_full()
             .h(room)
             .scroll(rune::ScrollSpec::default())
@@ -255,20 +274,34 @@ pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -
                     .selectable(true),
             )
     };
-    let edit = icon_button(
+    let edit_btn = icon_button(
         s,
         p,
-        "paste-inspector-edit",
+        key_name(target, "paste-inspector-edit", "side-paste-inspector-edit"),
         "编辑原文",
         "pencil",
         active && view.editable && !view.editing,
     );
-    let close = icon_button(s, p, "paste-inspector-close", "关闭预览", "close", true);
-    let remove = button(s, p, "paste-remove", "移除", false, active);
+    let close = icon_button(
+        s,
+        p,
+        key_name(target, "paste-inspector-close", "side-paste-inspector-close"),
+        "关闭预览",
+        "close",
+        true,
+    );
+    let remove = button(
+        s,
+        p,
+        key_name(target, "paste-remove", "side-paste-remove"),
+        "移除",
+        false,
+        active,
+    );
     let expand = button(
         s,
         p,
-        "paste-expand",
+        key_name(target, "paste-expand", "side-paste-expand"),
         "展开到正文",
         false,
         active && !view.editing,
@@ -276,12 +309,19 @@ pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -
     let mode = button(
         s,
         p,
-        "paste-mode",
+        key_name(target, "paste-mode", "side-paste-mode"),
         chip.mode.label(),
         false,
         active && view.editable && !view.editing,
     );
-    let save = button(s, p, "paste-save", "保存", true, active);
+    let save = button(
+        s,
+        p,
+        key_name(target, "paste-save", "side-paste-save"),
+        "保存",
+        true,
+        active,
+    );
     let token = &view.token;
     let mut tools = row()
         .min_h(44.)
@@ -290,44 +330,43 @@ pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -
         .py(6.)
         .flex_wrap()
         .center_y()
-        .child(bound_press(remove, token, |s, tx, token| {
-            if available(s)
-                && let Some(range) = range(s, token)
+        .child(bound_press(remove, token, move |s, tx, token| {
+            if available_for(s, target)
+                && let Some(range) = range_for(s, token, target)
             {
-                s.draft.set_selection(range.start, range.end);
-                s.draft.insert("");
-                s.paste.inspector = None;
-                tx.focus("editor", false);
+                remove_range(s, range, target);
+                paste_view_mut(s, target).inspector = None;
+                focus_editor(s, tx, target);
             }
         }))
         .child(el().grow(1.));
     if view.editing {
-        tools = tools.child(bound_press(save, token, |s, _, token| {
-            save_edit(s, token, false)
+        tools = tools.child(bound_press(save, token, move |s, _, token| {
+            save_edit_for(s, token, false, target)
         }));
     } else {
         tools = tools
-            .child(bound_press(mode, token, |s, _, token| {
-                save_edit(s, token, true)
+            .child(bound_press(mode, token, move |s, _, token| {
+                save_edit_for(s, token, true, target)
             }))
-            .child(bound_press(expand, token, |s, _, token| {
-                if available(s) && range(s, token).is_some() {
-                    s.intent = Some(Intent::Paste(Action::Expand(token.into())));
+            .child(bound_press(expand, token, move |s, _, token| {
+                if available_for(s, target) && range_for(s, token, target).is_some() {
+                    s.intent = Some(emit_intent(target, Action::Expand(token.into())));
                 }
             }));
     }
-    frame(s, 550., Align::Start)
+    frame_for(s, 550., Align::Start, target)
         .role("dialog")
         .label("粘贴文本预览")
-        .on_key_preview(|s: &mut State, event, tx| {
-            if s.paste
+        .on_key_preview(move |s: &mut State, event, tx| {
+            if paste_view(s, target)
                 .inspector
                 .as_ref()
                 .is_some_and(|view| view.body.is_composing())
             {
                 return false;
             }
-            key(s, event, tx)
+            key_for(s, event, tx, target)
         })
         .child(
             row()
@@ -346,24 +385,24 @@ pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -
                 .children(
                     (s.ui.width >= 395.).then(|| caption(chip.facts(), 12., 400., p.secondary)),
                 )
-                .child(bound_press(edit, token, |s, tx, token| {
-                    if available(s)
-                        && let Some(view) = &mut s.paste.inspector
+                .child(bound_press(edit_btn, token, move |s, tx, token| {
+                    if available_for(s, target)
+                        && let Some(view) = &mut paste_view_mut(s, target).inspector
                         && view.token == token
                         && view.editable
                     {
                         view.editing = true;
-                        tx.focus("paste-edit", false);
+                        tx.focus(key_name(target, "paste-edit", "side-paste-edit"), false);
                     }
                 }))
-                .child(bound_press(close, token, |s, tx, token| {
-                    if s.paste
+                .child(bound_press(close, token, move |s, tx, token| {
+                    if paste_view(s, target)
                         .inspector
                         .as_ref()
                         .is_some_and(|view| view.token == token)
                     {
-                        s.paste.inspector = None;
-                        tx.focus("editor", false);
+                        paste_view_mut(s, target).inspector = None;
+                        focus_editor(s, tx, target);
                     }
                 })),
         )
@@ -373,34 +412,37 @@ pub(super) fn inspector(s: &State, p: &Palette, view: &Inspector, chip: &Chip) -
         .child(tools)
 }
 
-
-pub(in crate::dock) fn popup(s: &State) -> Option<El> {
-    if s.read_only
+pub(crate) fn popup_for(s: &State, target: Target) -> Option<El> {
+    let target_ok = match target {
+        Target::Main => !menu_open(s),
+        Target::Side => crate::live::side::paste_visible(s),
+    };
+    if !target_ok
+        || s.read_only
         || s.show_approval
         || s.ui.modal()
         || s.ui.model_picker.is_some()
-        || menu_open(s)
     {
         return None;
     }
     let p = palette(s.ui.dark);
-    if let Some(question) = pending_question(s) {
-        return Some(question_view(s, &p, question));
+    if let Some(question) = pending_question(s, target) {
+        return Some(question_view(s, &p, question, target));
     }
-    if let Some(view) = &s.paste.inspector
-        && range(s, &view.token).is_some()
-        && let Some(chip) = s.paste.chips.get(&view.token)
+    let view = paste_view(s, target);
+    if let Some(inspected) = &view.inspector
+        && range_for(s, &inspected.token, target).is_some()
+        && let Some(chip) = view.chips.get(&inspected.token)
     {
         return Some(
-            inspector(s, &p, view, chip).children(
-                s.paste
-                    .failure
+            inspector(s, &p, inspected, chip, target).children(
+                view.failure
                     .map(|note| caption(note, 12., 400., files::error_color(s.ui.dark)).px(9.)),
             ),
         );
     }
-    s.paste.failure.map(|note| {
-        frame(s, 348., Align::End).child(
+    view.failure.map(|note| {
+        frame_for(s, 348., Align::End, target).child(
             row()
                 .px(14.)
                 .py(8.)
@@ -414,4 +456,8 @@ pub(in crate::dock) fn popup(s: &State) -> Option<El> {
                 ),
         )
     })
+}
+
+pub(in crate::dock) fn popup(s: &State) -> Option<El> {
+    popup_for(s, Target::Main)
 }
