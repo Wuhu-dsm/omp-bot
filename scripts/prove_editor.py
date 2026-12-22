@@ -99,10 +99,10 @@ CNF_POP = '甲乙丁戊\U0001f431丙\n'
 CNF_FINAL = '甲乙\U0001f431'
 # 覆盖 2026-12-20 用户裁决遵循 OMP 2447d2b 默认绑定的 6 项原冲突键位：
 # Ctrl+B 左移、Ctrl+K 删至行尾与换行、Ctrl+Y 粘回 + Alt+Y 轮换、
-# Ctrl+Z Windows 平台挂起无操作、Ctrl+C 单按清空草稿 + Up 召回。
+# Ctrl+Z Windows 平台挂起无操作；OMP 原生 Ctrl+C 单按清空草稿 + Up 召回。
 # 2026-12-22 用户裁决：Windows 桌面端 Win+A 被系统快速设置抢占，覆盖 Ctrl+A 为全选（同时保留 Super+A 全选）；
-# 行首移动使用 Home（两端一致）。OMP 2447d2b 原生仍为 Ctrl+A 行首 / Super+A 全选，cnf-select-all 如实区分两端触发键。
-# Ctrl+C 仅按一次以避免触发 500ms 双按退出；全选在非末尾触发并用粘贴覆盖验证生效。
+# 行首移动使用 Home（两端一致）。桌面端同时覆盖 Ctrl+C 为复制选区（无选区时不清空草稿、不覆写剪贴板、不退出）。
+# OMP 2447d2b / 6d4201c 原生仍为 Ctrl+A 行首 / Super+A 全选 与 Ctrl+C 清空草稿/双击退出，两端差异分别核验。
 CONFLICT_STEPS = (
     Step('cnf-paste', f'\x1b[200~{CNF_DRAFT}\x1b[201~', dict(kind='text', text=CNF_DRAFT), CNF_DRAFT, 8, 8),
     Step('cnf-home-line-start', '\x1b[H', dict(kind='key', key='Home'), CNF_DRAFT, 4, 4),
@@ -149,10 +149,11 @@ def desktop(package, output, lab, steps=STEPS, final=FINAL, shots=('select-two',
         (profile / 'agent/config.yml').write_text(
             'spelling:\n  autocomplete: "off"\ncomposer:\n  predictions: false\n', encoding='utf8')
     trace = []
+    rune_steps = steps[:-2] if steps is CONFLICT_STEPS else steps
     with closing(Desktop(package, output / 'rune', profile, 'fixture', lab.server.server_port)) as ui:
         root = ui.wait(lambda s: s['editable'])['root']
         ui.action('click', key='editor')
-        for step in steps:
+        for step in rune_steps:
             state = ui.action(**step.rune)
             expected = [len(step.text[:i].encode()) for i in (step.anchor, step.focus)]
             assert state['draft'] == step.text and state['range'] == expected, (
@@ -162,6 +163,26 @@ def desktop(package, output, lab, steps=STEPS, final=FINAL, shots=('select-two',
             trace.append(dict(step=step.name, draft=state['draft'], utf8=state['range'], requests=len(lab.requests)))
             if step.name in shots:
                 ui.action('shot', name=step.name)
+        if steps is CONFLICT_STEPS:
+            # 桌面端 Ctrl+C 覆盖为复制：折叠光标不清空不退出，全选后复制保留草稿，空稿双按不退出。
+            end = len(final.encode())
+            no_sel = ui.action('key', key='c', ctrl=True, readClipboard=True)
+            assert no_sel['draft'] == final and no_sel['range'] == [end, end] and not lab.requests
+            assert no_sel['clipboardContents'] is None
+            ui.action('key', key='a', ctrl=True)
+            copied = ui.action('key', key='c', ctrl=True, readClipboard=True)
+            assert copied['draft'] == final and copied['range'] == [0, end] and not lab.requests
+            assert copied['clipboardContents'] == final
+            cleared = ui.action('key', key='Backspace')
+            assert cleared['draft'] == '' and cleared['range'] == [0, 0]
+            for idx in range(2):
+                stay = ui.action('key', key='c', ctrl=True, readClipboard=True)
+                assert stay['draft'] == '' and stay['editable'] and not stay['awaiting'] and not lab.requests
+                assert stay['clipboardContents'] == final
+                trace.append(dict(step=f'cnf-ctrl-c-empty-{idx}', draft='', utf8=[0, 0], requests=0))
+            restored = ui.action('text', text=final)
+            assert restored['draft'] == final and restored['range'] == [end, end]
+            trace.append(dict(step='cnf-ctrl-c-copy', draft=final, utf8=[0, end], clipboard=final, requests=0))
         ui.action('enter')
         sent = ui.wait(lambda s: s['editable'] and not s['stop'] and s['texts'] == ['pong'] and not s['draft'])
         assert sent['root'] == root and sent['users'] == [final]
@@ -253,7 +274,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--extended', action='store_true', help='运行 M2.1 扩展键位逐键对照')
-    group.add_argument('--conflicts', action='store_true', help='运行遵循 OMP 2447d2b 默认键位的 6 项原冲突键位逐键对照（桌面端 Ctrl+A 按 2026-12-22 裁决覆盖为全选）')
+    group.add_argument('--conflicts', action='store_true', help='运行遵循 OMP 2447d2b 默认键位的 6 项原冲突键位对照（桌面端 Ctrl+A 全选、Ctrl+C 复制按 2026-12-22 裁决覆盖）')
     args = parser.parse_args()
     verify(
         args.package.resolve(strict=True),

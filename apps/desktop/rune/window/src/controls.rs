@@ -269,7 +269,7 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    // 对齐 OMP `app.clear`（`Ctrl+C`）：清空草稿并入回溯环，500ms 内双击空闲空草稿请求退出。
+    // 2026-12-22 裁决：Windows 桌面端 `Ctrl+C` 覆盖为复制选区，不清空草稿也不触发双击退出。
     if m.ctrl
         && !m.logo
         && !m.shift
@@ -277,27 +277,23 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && (matches!(ev.key, Key::Command('c' | 'C'))
             || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("c") || t == "\u{03}"))
     {
-        if !can_edit_composer(s) {
-            s.controls.editor.clear_transient();
-            return true;
-        }
-        let can_exit = !stopping(s);
-        let has_attachments = !s.ui.attachments.is_empty();
-        let outcome = s.controls.editor.handle_ctrl_c(
-            &mut s.draft,
-            &s.ui.current,
-            can_exit,
-            has_attachments,
-            tx.key_repeat(),
-        );
-        if outcome.mutated {
-            crate::dock::draft_changed(s, tx);
-            if has_attachments && s.ui.attachments.is_empty() {
-                s.controls.editor.clear_transient();
+        s.controls.editor.clear_transient();
+        if !s.draft.is_composing() && !tx.key_repeat() {
+            let selected = s.draft.selected_all();
+            if !selected.is_empty() {
+                tx.copy(selected);
+            } else if !s.show_approval
+                && !s.ui.modal()
+                && s.ui.model_picker.is_none()
+                && !crate::dock::menu_open(s)
+                && let Some(selection) = tx.text_selection()
+                && !selection.text().is_empty()
+            {
+                let text = selection.text().to_owned();
+                #[cfg(feature = "native")]
+                crate::live::reading_input(s, tx, "copy-selection");
+                tx.copy_then(text, |_: &mut State, _, _| {});
             }
-        }
-        if outcome.exit {
-            s.intent = Some(Intent::Send("/exit".into()));
         }
         return true;
     }
@@ -396,49 +392,6 @@ pub(crate) fn editor_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.intent = Some(Intent::Raw("\t".into()));
         }
         return true;
-    }
-    if !m.ctrl && !m.alt && !m.logo && !m.shift && can_edit_composer(s) {
-        match ev.key {
-            Key::Up if !s.controls.editor.clear_recall.is_empty() => {
-                let at_top = s.draft.text.is_empty()
-                    || tx.input_at_visual_edge("editor", true).unwrap_or_else(|| {
-                        crate::editor_ops::at_logical_line_edge(&s.draft.text, s.draft.focus, true)
-                    });
-                if at_top {
-                    s.controls.editor.clear_transient();
-                    if s.controls
-                        .editor
-                        .clear_recall
-                        .recall_up(&mut s.draft, &s.ui.current)
-                    {
-                        crate::dock::draft_changed(s, tx);
-                        return true;
-                    }
-                }
-            }
-            Key::Down
-                if s.controls
-                    .editor
-                    .clear_recall
-                    .is_browsing(&s.draft, &s.ui.current) =>
-            {
-                let at_bottom = tx.input_at_visual_edge("editor", false).unwrap_or_else(|| {
-                    crate::editor_ops::at_logical_line_edge(&s.draft.text, s.draft.focus, false)
-                });
-                if at_bottom {
-                    s.controls.editor.clear_transient();
-                    if s.controls
-                        .editor
-                        .clear_recall
-                        .recall_down(&mut s.draft, &s.ui.current)
-                    {
-                        crate::dock::draft_changed(s, tx);
-                        return true;
-                    }
-                }
-            }
-            _ => {}
-        }
     }
     #[cfg(feature = "native")]
     if s.live.is_client()

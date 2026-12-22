@@ -67,13 +67,13 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 
 #### 2. 6 项键位冲突（`dev` `10ffa85` vs OMP `2447d2b`；2026-12-20 已裁决）
 
-在用户裁决前，Rune 保留 `dev` `10ffa85` 现有行为，不擅自改键。2026-12-20 用户已裁决：这 6 项统一遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`），详见第 5 节；2026-12-22 用户裁决因 Windows 系统快速设置抢占 `Win+A`，将桌面端 `Ctrl+A` 覆盖为全选（保留 `Home` 行首），详见第 6 节。
+在用户裁决前，Rune 保留 `dev` `10ffa85` 现有行为，不擅自改键。2026-12-20 用户已裁决：这 6 项统一遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`），详见第 5 节；2026-12-22 用户裁决因 Windows 系统快速设置抢占 `Win+A`，将桌面端 `Ctrl+A` 覆盖为全选（保留 `Home` 行首），并将桌面端 `Ctrl+C` 覆盖为复制选区（不再清空草稿或双击退出），详见第 6 节。
 
 | 按键 | `dev` `10ffa85` 语义 | OMP `2447d2b` 默认绑定 |
 | --- | --- | --- |
 | `Ctrl+A` | 全选草稿 | `tui.editor.cursorLineStart`（行首；全选为 `super+a`；2026-12-22 裁决桌面端覆盖为全选，`Home` 行首） |
 | `Ctrl+B` | 切换侧栏 | `tui.editor.cursorLeft`（左移） |
-| `Ctrl+C` | 复制选区 | `app.clear`（清空草稿，双击退出；`tui.input.copy` 同键冲突） |
+| `Ctrl+C` | 复制选区 | `app.clear`（清空草稿，双击退出；`tui.input.copy` 同键冲突；2026-12-22 裁决桌面端覆盖为复制选区，不清空草稿、不退出） |
 | `Ctrl+K` | 打开全局搜索 | `tui.editor.deleteToLineEnd`（删至行尾） |
 | `Ctrl+Y` | 重做 | `tui.editor.yank`（粘回剪切环） |
 | `Ctrl+Z` | 撤销 | `app.suspend`（挂起；撤销为 `ctrl+-` / `ctrl+_`） |
@@ -92,17 +92,18 @@ py -3 -B -X utf8 scripts/prove_editor.py "$dir\check" "$dir\editor"
 
 #### 5. 2026-12-20 用户裁决与确认记录
 
-- 6 项键位遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`）：`Ctrl+A` 行首（`Super+A` 全选；2026-12-22 已改为桌面端 `Ctrl+A` 全选、`Home` 行首，见第 6 节）、`Ctrl+B` 左移、`Ctrl+C` 清空草稿与双按退出、`Ctrl+K` 删至行尾、`Ctrl+Y` 粘回剪切环、`Ctrl+Z` Windows 平台挂起提示无操作（撤销使用 `Ctrl+-`/`Ctrl+_`，重做使用 `Ctrl+^`/`Ctrl+Shift+6`/`Ctrl+Shift+Z`）。
+- 6 项键位遵循 OMP `2447d2b` 默认绑定（不要参考 `dev` `10ffa85`）：`Ctrl+A` 行首（`Super+A` 全选；2026-12-22 已改为桌面端 `Ctrl+A` 全选、`Home` 行首，见第 6 节）、`Ctrl+B` 左移、`Ctrl+C` 清空草稿与双按退出（2026-12-22 已改为桌面端 `Ctrl+C` 复制选区、不清空草稿也不退出，见第 6 节）、`Ctrl+K` 删至行尾、`Ctrl+Y` 粘回剪切环、`Ctrl+Z` Windows 平台挂起提示无操作（撤销使用 `Ctrl+-`/`Ctrl+_`，重做使用 `Ctrl+^`/`Ctrl+Shift+6`/`Ctrl+Shift+Z`）。
 - `hotkeys-sheet.tsx` 采用独立键帽表浮层。
 - 用户明确裁决不做 Vim 模式（保留原记录，标注“用户裁决排除”，不删历史条款）。
 - `F06` 前台中文输入法实机验证已获用户明确授权。
 - `M2.6` 队列确认按逐行编辑、切换、撤回实现（后续进入 `M2.6` 时补带稳定 ID 的最小同宿主操作）。
 - 当时签收 R2。M2.2 保留原稿，M2.3 至 M2.7 已由 [R8 最终稿](m2-ui-decisions.md)取代，原生验收单列。
 
-#### 6. 2026-12-22 用户裁决更新（Windows 桌面端 `Ctrl+A`）
+#### 6. 2026-12-22 用户裁决更新（Windows 桌面端 `Ctrl+A` 与 `Ctrl+C`）
 
-- Windows 系统快速设置会抢占 `Win+A`（`Super+A`），故桌面端编辑器覆盖 `Ctrl+A` 为全选草稿（同时保留 `Super+A` 全选兼容），行首移动保留 `Home`（`Shift+Home` 反向扩选），`Shift+Ctrl+A` 不再触发行首移动。其余 5 项原冲突键位不变。
-- OMP `2447d2b` 原生仍为 `Ctrl+A` 行首 / `Super+A` 全选，`scripts/prove_editor.py --conflicts` 的 `cnf-home-line-start` 与 `cnf-select-all` 已如实分别标注两端触发键。
+- Windows 系统快速设置会抢占 `Win+A`（`Super+A`），故桌面端编辑器覆盖 `Ctrl+A` 为全选草稿（同时保留 `Super+A` 全选兼容），行首移动保留 `Home`（`Shift+Home` 反向扩选），`Shift+Ctrl+A` 不再触发行首移动。
+- M2 验收问题：桌面端 `Ctrl+C` 原先遵循 `app.clear` 清空草稿并在 500 ms 内双击空稿发送 `/exit`，导致复制操作误清草稿并退出应用。桌面端现覆盖 `Ctrl+C` 为复制（`tui.input.copy`）：输入框有非空选区时复制输入框选区（保留草稿与选区，不发请求）；无输入框选区且未被弹窗/审批/菜单遮挡时，若会话正文存在非空选区则复制正文选区；两者皆无选区时为空操作（不清空草稿、不覆写剪贴板、不显示退出提示、不发送 `/exit`）。清空草稿使用 `Ctrl+A` + `Backspace`/`Delete`（或 `Ctrl+U`/`Ctrl+K`）；退出保留窗口关闭、`Alt+F4`、`/exit`、`/quit` 及空稿 `Ctrl+D`。其余 4 项原冲突键位（`Ctrl+B`、`Ctrl+K`、`Ctrl+Y`、`Ctrl+Z`）不变。
+- OMP `2447d2b` / `6d4201c` 原生仍为 `Ctrl+A` 行首 / `Super+A` 全选与 `Ctrl+C` 清空草稿/双击退出；`scripts/prove_editor.py --conflicts` 已如实分别标注并验证两端行为差异。
 
 ### M2.2 补全与预测
 
@@ -192,7 +193,7 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 
 按 `Ctrl+-` 撤销尾文时保留编号和卡片。再撤销编号、清空草稿或删掉含编号的区间时，同次编辑即移除对应卡片和选择授权，不等待下一次键入。其他附件保持原编号。重做只能恢复已撤销的编号文字，不能恢复附件权限或显示可用的文件图标。重新选择同一文件产生新编号。上述编辑不触发发送。
 
-附件行可水平滚动，单个文件、图片或文本胶囊不拉伸填满整行。侧问的移除按钮只覆盖附件本身，不占用右侧空白。`Ctrl+C` 清掉最后一枚正文附件时不再提示移除，不触发退出。仍有独立附件时继续拦截退出并保留移除提示。
+附件行可水平滚动，单个文件、图片或文本胶囊不拉伸填满整行。侧问的移除按钮只覆盖附件本身，不占用右侧空白。`Ctrl+C` 只复制选区，不再清空正文附件或触发退出；通过 `Ctrl+A` + `Backspace` / `Ctrl+K` / `Ctrl+U` 移除最后一枚正文附件时不触发退出。
 
 保护卡的 1 px 边框计入布局。是否弹卡以及显示哪些首尾字符，均由锁定 OMP 的 `detectPastedSecrets` 和 `secretEnds` 决定。R8 冻结 HTML 演示串（`sampleSecret`）的第二段不符合 `secrets/patterns.ts` 的 JWT 规则，记为夹具缺陷。M2.3 验收以系统 `Ctrl+V` 粘贴首尾相同、等长且符合该格式的合成 JWT 对照为通过判据，验证临时保护、命名和按原文粘贴；原演示串仅记录夹具差异，不放宽真实检测正则，也不作为阻塞项。两组都不得提交消息，且不能以键入代替粘贴。
 
@@ -345,7 +346,7 @@ Windows 主窗、副窗和同输入回放使用相同的 DirectWrite 字形栅�
 | 注册 ID | 处理、差异与验收 |
 |---|---|
 | `app.interrupt` | 桌处理弹层和手势。直用 `abort`、`abort_retry`、`abort_bash`、`abort_branch_summary`、`abort_and_restore_queue`、`btw_cancel`。改补完整上下文停止，见第 3 节 |
-| `app.clear`、`app.exit` | 桌。清空草稿，退出可配置关闭确认、双击或询问。上键召回已清空草稿，退出确认和写失败单验。不能用 `clear_context` 清输入框 |
+| `app.clear`、`app.exit` | 桌。OMP 原生 `app.clear` 为清空草稿（上键召回）及双击退出；桌面端按 2026-12-22 裁决将 `Ctrl+C` 覆盖为 `tui.input.copy`（见第 6 节），清空草稿改用 `Ctrl+A` + `Backspace`/`Delete` 或 `Ctrl+U`/`Ctrl+K`。退出可配置关闭确认或空稿 `Ctrl+D`，退出确认和写失败单验。不能用 `clear_context` 清输入框 |
 | `app.suspend`、`app.display.reset` | 桌。Ctrl+Z 的作业控制需终端宿主，隐藏窗口不算进程挂起。Alt+L 对应重探外观并重绘，不修改会话 |
 | `app.thinking.cycle`、`app.thinking.toggle` | 直用 `cycle_thinking_level`、`set_thinking_level`。桌控制思考块可见性。Shift+Tab 优先处理打开的补全或待答问题。改补聚焦子代理的目标选择 |
 | `app.model.cycleForward`、`app.model.cycleBackward` | 改暴露 `InputController.cycleRoleModel → viewSession.cycleRoleModels` 的配置顺序和方向。直用 `cycle_model` 仅调用 `session.cycleModel()`，不能替代角色轮换 |
