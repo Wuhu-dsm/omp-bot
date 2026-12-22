@@ -37,7 +37,7 @@ Electron 45 Main 进程（多窗 / 权限 / 剪贴板 / 系统框 / 隔离 WebCo
 | --- | --- |
 | React 19 工作台 | 承载已签收的中文工作台界面与组件。持有窗口布局、滚动、选区、焦点、主题与未提交 IME 组合态。不维护第二套会话、队列、审批或计划业务状态机 |
 | Electron Main 进程 | 管理 `BrowserWindow`、输入来源校验、系统对话框、剪贴板、外链与 HTML 沙箱的独立临时 `WebContentsView`，以及启动和监视唯一共享 `utilityProcess` |
-| 共享 `utilityProcess` | 运行 `HostPoolManager` 与 `ReadOnlyCatalog`。通过 `Koffi` 管理 Windows Job Object、隐藏 ConPTY 或私有管道与对端 PID，执行纯 TS 协议解码、帧合并、有界 `gone` 历史驱逐与输入归属校验。其生命周期与窗口解耦，关窗时可按需保活后台作业，并为未来[多网关与移动端](outlook/multi-gateway.md)预留传输边界 |
+| 共享 `utilityProcess` | 运行 `HostPoolManager` 与 `ReadOnlyCatalog`。通过 `Koffi` 管理 Windows Job Object、隐藏 ConPTY 或私有管道与对端 PID，执行纯 TS 协议解码、帧合并、有界 `gone` 历史驱逐与输入归属校验。其生命周期与窗口解耦，关窗时可按需保活后台作业，并为未来多网关与移动端预留传输边界 |
 | 原版 OMP 交互宿主（`omp.exe`） | 每个并发活跃根会话一个独立可写实例，同根多窗共享。运行原始 `InteractiveMode`、会话日志、工具、审批、子代理、队列、模式与后台作业。启动前逐文件核对 SHA-256 |
 | OMP 原生 `__omp_worker_daemon` | 上游自带单用户后台进程（14 个共享模块），跨所有并发 `omp.exe` 自动共享 LSP、MCP、词预测、全文索引、Agent Mesh、供应商限流槽与机器级 `session-leases` |
 
@@ -119,18 +119,15 @@ flowchart TB
 
 1. **零改动优先原则**。3.0 从零差异原版 `v19.8.9` 起步，彻底清除 2.0 时期在 `vendor/oh-my-pi` 的 51 文件定制修改。Fork 仓库 `Wuhu-dsm/oh-my-pi` 的 `main` 只从上游快进同步，`omp-bot-3.0` 分支作为 3.0 追踪分支。
 2. **补丁准入与删除条件**。只有在 M0.1 或后续切片通过可复现实验证明原版 TSP、ConPTY 或原生命令存在无法在桌面边界绕过的缺口时，才允许在 `omp-bot-3.0` 提交最小、可独立撤销、可向上游提 PR 的传输或身份补丁，严禁 `.patch` 文件，严禁把中文文案、粘贴分档、状态展示或第二套控制器写入 Fork。一旦上游合入等价能力，立即删除对应补丁。
-3. **升级回归流程**。升级 OMP 版本前，先更新 `vendor/oh-my-pi` 指针与 `scripts/omp/package.json` 锁文件，运行 `py -3 -X utf8 scripts/check_coverage.py --upstream` 核对全部命令、键位、设置、视图与协议增删，再按[放行门禁](testing-gates.md)重跑 G0 至 G3 回归。历史版本对账方法见[调研证据与复核办法](evidence.md)。
+3. **升级回归流程**。升级 OMP 版本前，先更新 `vendor/oh-my-pi` 指针与 `scripts/omp/package.json` 锁文件，运行 `py -3 -X utf8 scripts/check_coverage.py --upstream` 核对全部命令、键位、设置、视图与协议增删，再按[放行门禁](testing-gates.md)重跑 G0 至 G3 回归。
 
 ## 按问题查阅 OMP 参考分册
 
-以下参考分册基于上游源码盘点并持续同步到当前锁定版本 `v19.8.9`。
+以下参考分册持续同步到当前锁定版本 `v19.8.9`，具体运行语义直接对照锁定子模块 `vendor/oh-my-pi`。
 
 | 要回答的问题 | 逐项清单 |
 | --- | --- |
 | 当前版本全量能力如何分配到切片 | [OMP 能力覆盖清单](capabilities.md) |
 | 设置、模型、供应商和账号有哪些路径 | [十个页签与全部设置路径](settings.md) |
-| 快捷键、冲突裁决与输入语义如何规定 | [快捷键、手势与输入契约](interaction.md) |
+| Windows 键位冲突裁决与输入契约 | [Windows 桌面键位与输入契约](interaction.md) |
 | 如何避免漏掉无注册名的原生界面 | [全部界面源文件索引](views.md) |
-| 上游版本如何对账与复核 | [调研证据与复核办法](evidence.md) |
-| 19.8.2 原始深度源码盘点（命令/协议/工具/流程/TSP/独立应用） | [命令](archive/19.8.2/commands.md)、[RPC](archive/19.8.2/rpc.md)、[工具](archive/19.8.2/tools.md)、[工作流](archive/19.8.2/workflows.md)、[TSP](archive/19.8.2/tsp.md)、[独立应用](archive/19.8.2/apps.md) |
-| 远期多网关与 Flutter 移动端规划 | [移动端 Flutter 选型](outlook/mobile-flutter.md)、[多网关调研](outlook/multi-gateway.md) |

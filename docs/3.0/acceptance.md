@@ -44,7 +44,7 @@
 
 ## M3 完整工具与交互
 
-[已签收 M3 定稿](ui/m3-ui-decisions.md) · [工具分册](archive/19.8.2/tools.md) · [工作流](archive/19.8.2/workflows.md) · 本期新增专项 F03 F13
+[已签收 M3 定稿](ui/m3-ui-decisions.md) · [能力索引](capabilities.md) · [输入归属](ownership.md) · 本期新增专项 F03 F13
 
 全部 5 个切片已在 `m3-ui-decisions.md` 签收定稿，直接进入实现与真机验收。
 
@@ -58,7 +58,7 @@
 
 ## M4 完整会话与工作台
 
-[已签收 M4 定稿](ui/m4-ui-decisions.md) · [会话工作流](archive/19.8.2/workflows.md) · [视图索引](views.md) · 本期新增专项 F02 F08 F10 P07 P09 P10
+[已签收 M4 定稿](ui/m4-ui-decisions.md) · [能力索引](capabilities.md) · [视图索引](views.md) · 本期新增专项 F02 F08 F10 P07 P09 P10
 
 全部 6 个切片已在 `m4-ui-decisions.md` 签收定稿，直接进入实现与真机验收。
 
@@ -73,7 +73,7 @@
 
 ## M5 模型与运行配置
 
-[全部设置路径](settings.md) · [启动与账号](archive/19.8.2/apps.md) · 本期新增专项 F15
+[全部设置路径](settings.md) · [视图索引](views.md) · 本期新增专项 F15
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 |
 | --- | --- | --- | --- | --- |
@@ -85,7 +85,7 @@
 
 ## M6 Agent 与高级工作流
 
-[3.0 架构决议](README.md) · [模式与回调](archive/19.8.2/workflows.md) · 本期新增专项 F09 F12
+[3.0 架构决议](README.md) · [输入归属](ownership.md) · 本期新增专项 F09 F12
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 |
 | --- | --- | --- | --- | --- |
@@ -97,7 +97,7 @@
 
 ## M7 命令与扩展生态
 
-[命令语义](archive/19.8.2/commands.md) · [扩展与钩子](archive/19.8.2/tools.md) · 本期新增专项 F14
+[能力索引](capabilities.md) · [视图索引](views.md) · 本期新增专项 F14
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 |
 | --- | --- | --- | --- | --- |
@@ -109,7 +109,7 @@
 
 ## M8 系统集成与特殊能力
 
-[独立应用与非全屏入口](archive/19.8.2/apps.md) · [TSP 边界](archive/19.8.2/tsp.md) · 本期新增专项 F16 P11
+[视图索引](views.md) · [能力索引](capabilities.md) · 本期新增专项 F16 P11
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 |
 | --- | --- | --- | --- | --- |

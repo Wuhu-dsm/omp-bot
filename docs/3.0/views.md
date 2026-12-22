@@ -1,6 +1,6 @@
 # 从界面源码反查功能
 
-[总方案](README.md) · [交互细节](interaction.md) · [工具逐项](archive/19.8.2/tools.md) · [独立应用](archive/19.8.2/apps.md) · [工作流](archive/19.8.2/workflows.md)
+[总方案](README.md) · [能力索引](capabilities.md) · [输入契约](interaction.md)
 
 清单以 [上游 coding-agent/src](https://github.com/can1357/oh-my-pi/tree/c6884ae630a67e6ab7d59ebdab70db0f51e171da/packages/coding-agent/src) 为根。反查全部 208 个 `.tsx` 文件，目录加文件名再加扩展名即源码路径。189 个在 `ui`，19 个在其外。每个文件只列一次。组件数量不等于功能数量，同一操作可能跨多个文件，未挂载的视图也不自动成为需求。**直**、**改**、**桌**分别表示现有 RPC、OMP 需补、桌面职责。具体静态判断以各分册中的调用方为准。
 

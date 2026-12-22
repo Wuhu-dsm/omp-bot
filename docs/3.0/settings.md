@@ -1,6 +1,6 @@
 # 设置、模型与账号的可行性清单
 
-[总方案](README.md) · [RPC 对照](archive/19.8.2/rpc.md) · [桌面交互](interaction.md)
+[总方案](README.md) · [能力索引](capabilities.md) · [输入契约](interaction.md)
 
 以 [19.8.9 设置宿主](https://github.com/can1357/oh-my-pi/blob/c6884ae630a67e6ab7d59ebdab70db0f51e171da/packages/coding-agent/src/config/settings-ui.ts)的实际返回为准。在隔离配置下读取 `orderedSettings()` 与 `createSettingsHost().entries` 的元数据。前者 721 个设置，后者 548 个不同路径，分布在 10 个页签。其中 66 项有可见性条件，4 项标识为凭据。数量包括受条件限制的行，不能用一张截图枚举。末尾另列 173 个无通用设置行的路径，涵盖其他面板和配置文件使用的项。扩展安装后的插件页按运行时注册处理。
 
@@ -20,7 +20,7 @@
 | 功能 | 原生可用部分 | 完整对齐的缺口与测试 |
 |---|---|---|
 | 临时切模、轮换、思考强度、速度 | **直**，`get_model_picker`、`get_available_models`、`set_model`、`cycle_model`、思考与快慢命令 | **桌**渲染可用范围与实际生效值。**改**，补齐焦点子代理定向切模，遵循 `selector-controller.ts` 的主会话速度限制与延迟维护。换小窗口模型后验证下一轮 |
-| 模型中心、浏览器、角色和预设 | **直**，Picker、可携带角色的 `set_model`，部分带参命令见[命令册](archive/19.8.2/commands.md) | **改**，复用 `model-hub-state.ts`、`model-browser-state.ts`、`config/model-roles.ts`。返回启用/隐藏、排序、筛选、能力、上下文、供应商、模型标签、角色绑定、主辅模型、预设、降级链和持久作用域。核对临时选择不改默认、重开角色仍在 |
+| 模型中心、浏览器、角色和预设 | **直**，Picker、可携带角色的 `set_model`，带参命令见[能力索引](capabilities.md) | **改**，复用 `model-hub-state.ts`、`model-browser-state.ts`、`config/model-roles.ts`。返回启用/隐藏、排序、筛选、能力、上下文、供应商、模型标签、角色绑定、主辅模型、预设、降级链和持久作用域。核对临时选择不改默认、重开角色仍在 |
 | 初次登录、选供应商、配置自定义端点、手工密钥、移除 | **直**，可启动的会话内有 `get_login_providers`、`login`、`get_logout_accounts`、`logout`。登录可用的 OAuth 交互取决于提供方 | **改**，无可用模型时 CLI 可能在 ready 前退出。需要允许只进设置的同版原生入口，复用 `ui/setup`、`config/models-config.ts`、发现与验证逻辑。RPC `login` 拒绝 secret 型提供方追问。`logout` 省略动作，按 `slash-commands/helpers/logout.ts:150–170` 默认 `disconnect`，支持时会撤销上游授权。须补 `sign-out-local`，桌面不得混用两种确认。**桌**处理受信任浏览器和密钥表单，验证全新目录、取消、回调丢失、重复账号 |
 | 账号选择、会话固定、解绑、刷新、授权重置、余额 | **直**，`get_state.usageLimit`、`get_session_stats` 与部分文本命令各自只覆盖一部分 | **改**，`session-account-selector`、`reset-usage-selector`、`usage-dashboard` 和 `usage-row` 输出去敏账号、周期、订阅、热力图、完整报告、重置资格和操作结果。固定与撤销由 OMP 决定。**桌**显示单位、时区与状态。测同名多账号、被暂停、优先级回落和不可重置 |
 | 统计、年度回顾、实时服务、顾问配置 | **直**，部分 `/usage`、`/stats`、`/advisor` 文字输出 | **改**，复用原数据集、筛选、回顾资格与卡片进度、顾问选择和设置更新。**桌**播放、查看、复制、暂停和退出。不能把打开统计网页算成原生面板对齐 |

@@ -53,7 +53,7 @@
 
 ### 原生入口与边界
 
-按[工具分册](../archive/19.8.2/tools.md)和[当前架构](../README.md#三通道分工与反竞态原则)处理。锁定版 `packages/coding-agent/src/ui/transcript/tool-block.tsx` 以一次调用承载参数、进度、结果与展开状态，`read-group.tsx` 提供读取分组。`ui/tools/todo.tsx`、`task.tsx`、`ask.tsx` 分别提供清单、代理和提问呈现。时间线只消费当前 TSP 文档，已挂载操作回原控件。桌面仅保留显示位置、动画、临时选区和未提交输入。
+按锁定版 `vendor/oh-my-pi` 原生工具实现和[当前架构](../README.md#三通道分工与反竞态原则)处理。锁定版 `packages/coding-agent/src/ui/transcript/tool-block.tsx` 以一次调用承载参数、进度、结果与展开状态，`read-group.tsx` 提供读取分组。`ui/tools/todo.tsx`、`task.tsx`、`ask.tsx` 分别提供清单、代理和提问呈现。时间线只消费当前 TSP 文档，已挂载操作回原控件。桌面仅保留显示位置、动画、临时选区和未提交输入。
 
 代理跨面板查询或定向发送走同根宿主，按实例寻址。若 TSP 缺少原资源版本、稳定身份或可用操作，先核对原生来源，按实际调用补最小字段或只读查询，不解析显示文案、不另造控制器。资源全文和差异、表单结算、代理定向操作仍分别按 M3.2、M3.4 和 M6 复验。
 
@@ -102,7 +102,7 @@
 - 长输出独立滚动。贴底跟随，上翻保持位置。输出区聚焦时 `Home` 立即到顶部并停止跟随，`End` 回到底部并恢复跟随。回放只展示已有记录，沿用[柔显](#流式呈现柔显)；减动时直接显示新增内容。结束回放返回已知结果，切页或授权失效立即停止回放。不能重跑命令、发送按键或打开新终端。
 - 空输出、截断、仅存片段和读取失败分开显示。只能查找、复制实际可读的内容。退出状态以宿主为准，不从输出字样推断成功或失败。
 
-按[命令与终端边界](../archive/19.8.2/tools.md#6-异步作业终端与服务)，使用 OMP `ui/tools/bash.tsx` 的命令、输出范围、工作目录、耗时和退出信息，呈现语义参照 `ui/styles/tools/bash.ts`。缺全文时仅按原调用身份向同一宿主查询，不把交互式 PTY 引入 M3.2。
+按原生命令与终端边界，使用 OMP `ui/tools/bash.tsx` 的命令、输出范围、工作目录、耗时和退出信息，呈现语义参照 `ui/styles/tools/bash.ts`。缺全文时仅按原调用身份向同一宿主查询，不把交互式 PTY 引入 M3.2。
 
 ## M3.3 工具审批与敏感输入
 
@@ -125,7 +125,7 @@
 | 同路径并发、迟到、切窗和重连 | 每次只答复当前挂载的原请求。旧按钮和旧倒计时失效。结果未知时查询原请求。`/forget-approvals` 清除会话内及持久保存的文件、目录授权 | 不按路径匹配请求，不重发答复，不清除工具级会话授权 |
 | 敏感输入 | 按 `input.secret` 使用单独掩码输入框，停用普通编辑框。提交、取消、超时、断开及切换会话时清空输入；回执仅显示状态 | 不把原文写入草稿、聊天、读屏名称、剪贴板、持久存储或诊断 |
 
-准入、授权范围、记忆、插话、超时和结算归 OMP。对照 `tools/approval.ts`、`extensibility/extensions/wrapper.ts`、`ui/overlays/panels/approval-dialog.tsx` 与 `hook-dialogs.tsx`。桌面端只呈现原选项，管理展开、焦点和未提交输入。按[审批协议与缺口](../archive/19.8.2/tools.md#4-审批提问表单)复用宿主回调，校验[输入归属](../ownership.md)。离线预览不执行工具，不保存授权，不代替原生验收。
+准入、授权范围、记忆、插话、超时和结算归 OMP。对照 `tools/approval.ts`、`extensibility/extensions/wrapper.ts`、`ui/overlays/panels/approval-dialog.tsx` 与 `hook-dialogs.tsx`。桌面端只呈现原选项，管理展开、焦点和未提交输入。按原生审批协议复用宿主回调，校验[输入归属](../ownership.md)。离线预览不执行工具，不保存授权，不代替原生验收。
 
 ## M3.4 提问与表单
 
@@ -144,7 +144,7 @@
 | 多字段表单 | 单选下拉保持不变。多选列表按原顺序显示复选项，保留默认值、禁用态和逐项备注。点击、触摸或空格只切换当前项，再点可取消。例：「验收环境」默认桌面端，再点终端应同时选中两项。多项值按源顺序返回数组，全不选返回空数组 | 不要求按住 Ctrl 或 Shift，不把备注当作勾选，不把多选转成单个值。必填与格式提示依原生规则，不擅自拦截提交 |
 | 回显 | 只显示题数、问题、可读答案、附件、备注和必要状态。区分留空、未答、跳过、取消、拒绝与超时；密码脱敏。选择、搜索、确认和文本输入同样处理 | 不生成「查看提交数据」「查看返回值」或原始载荷，不把隐藏字段写入卡片、读屏文本或日志 |
 
-计时、选项语义、校验、回传类型和结算归 OMP。以 `modes/controllers/extension-ui-controller.ts`、`ui/overlays/panels/ask-dialog.tsx`、`ui/forms/html-form/model.ts` 的 `isDropdown` 与 `tools/html-form/data.ts` 为准。排队不计时；展示后按原请求计时，收起不等于取消。提交或取消后恢复编辑框焦点，保留原草稿。复用[原请求回调](../archive/19.8.2/tools.md#4-审批提问表单)并核对[输入归属](../ownership.md)。不从回显反推答案，不增加写入通道。离线原型不发送提问或答案，不代替原生验收。
+计时、选项语义、校验、回传类型和结算归 OMP。以 `modes/controllers/extension-ui-controller.ts`、`ui/overlays/panels/ask-dialog.tsx`、`ui/forms/html-form/model.ts` 的 `isDropdown` 与 `tools/html-form/data.ts` 为准。排队不计时；展示后按原请求计时，收起不等于取消。提交或取消后恢复编辑框焦点，保留原草稿。复用原请求宿主回调并核对[输入归属](../ownership.md)。不从回显反推答案，不增加写入通道。离线原型不发送提问或答案，不代替原生验收。
 
 ## M3.5 计划审阅
 
@@ -173,4 +173,4 @@
 
 压缩取消时保留批准结果，等待下一轮输入，不立即执行。压缩失败时显示原因，按宿主结果用原规划模型继续；没有可压缩内容时提示后沿用原上下文。三者都不生成成功摘要。
 
-[计划模式与审阅](../archive/19.8.2/workflows.md#2-模式不是五个独立开关)归 OMP。以 `modes/interactive-mode.ts`、`ui/overlays/panels/plan-review.tsx` 和 `plan-save.tsx` 为准。接续顺序按 `session/session-context.ts`，摘要与开合按 `ui/transcript/messages/summaries.tsx` 和 `ui/transcript/expansion.ts`。桌面端管呈现、选区和焦点；文档编辑、批注、另存和决定走当前挂载的 TSP 回调，核对[输入归属](../ownership.md)。普通 RPC 不能替代完整审阅。离线样例不写文件、不执行计划，[F13 原生验收](../acceptance.md#m3-完整工具与交互)另行取证。
+计划模式与审阅归 OMP。以 `modes/interactive-mode.ts`、`ui/overlays/panels/plan-review.tsx` 和 `plan-save.tsx` 为准。接续顺序按 `session/session-context.ts`，摘要与开合按 `ui/transcript/messages/summaries.tsx` 和 `ui/transcript/expansion.ts`。桌面端管呈现、选区和焦点；文档编辑、批注、另存和决定走当前挂载的 TSP 回调，核对[输入归属](../ownership.md)。普通 RPC 不能替代完整审阅。离线样例不写文件、不执行计划，[F13 原生验收](../acceptance.md#m3-完整工具与交互)另行取证。

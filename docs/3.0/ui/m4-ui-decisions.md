@@ -26,7 +26,7 @@
 
 ### 归属和验收
 
-沿用 [项目与会话工作流](../archive/19.8.2/workflows.md#3-一次会话里的其他完整流程) 和 [命令入口](../capabilities.md#m4-完整会话与工作台)。OMP 的 `modes/controllers/selector-controller.ts`、`ui/overlays/panels/move-overlay.tsx`、`cli/git-tui.tsx`、`cli/git-tui/state.ts` 和 `ui/apps/git` 决定目标、迁移及 Git 范围。桌面端只管理窗口、筛选、阅读位置与焦点。挂载控件走原回调，独立查询仍由同宿主提供。切根后按[输入归属](../ownership.md)拒绝过期事件。原生 Git 的写操作不投影到此抽屉，暂存、手动提交、撤销仍须从独立原生入口验收，不以只读原型代替。
+沿用锁定版 OMP 项目与会话工作流和[命令入口](../capabilities.md#m4-完整会话与工作台)。OMP 的 `modes/controllers/selector-controller.ts`、`ui/overlays/panels/move-overlay.tsx`、`cli/git-tui.tsx`、`cli/git-tui/state.ts` 和 `ui/apps/git` 决定目标、迁移及 Git 范围。桌面端只管理窗口、筛选、阅读位置与焦点。挂载控件走原回调，独立查询仍由同宿主提供。切根后按[输入归属](../ownership.md)拒绝过期事件。原生 Git 的写操作不投影到此抽屉，暂存、手动提交、撤销仍须从独立原生入口验收，不以只读原型代替。
 
 [原生验收](../acceptance.md#m4-完整会话与工作台)仍为待验。复测须覆盖深浅色、窄窗、键鼠、悬停、按下、焦点、禁用、减少动效、空态、非 Git、冲突、失联和读取失败，核对两个项目的同名文件、真实文件选择和实际写入范围。离线原件只在页面内演示，不能证明原生文件操作或会话迁移。
 
