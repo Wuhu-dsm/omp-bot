@@ -64,10 +64,17 @@ R8 · 搜索与阅读：本地已忽略路径 `out/prototypes/m2-3/index.html?sl
 1. **搜索**。`Alt+/` 打开居中弹窗。顶部输入，中间分组结果，底部切换七种范围。加载时清空旧结果并在右上显示进度，无匹配时居中提示。只接受最后一次查询结果。方向键选项，`Enter` / `Shift+Enter` 前后跳转，`Esc` 还原原位置，`Ctrl+Enter` 停在命中处，不动草稿。
 2. **`/copy` 选择器浮层（`copy-selector.tsx`）**：用户裁决不做。保留常规跨屏文本选择和复制。
 3. **`Alt+O` 链接提示与扩展链接浏览器（`link-browser.tsx`）**：可见链接支持按键字母标签提示，同时提供列表浮层查看已滚走的历史扩展链接，`Esc` 取消。
-4. **右侧阅读抽屉**。宽窗覆盖右侧，不改变正文宽度，窄窗占满工作区。支持页签、目录、预览与原文、放大与还原。关闭恢复原焦点和阅读位置。不做 `/open` 命令。外链确认前不访问网络，可选择在系统浏览器打开或按下方隔离边界在抽屉中打开。
+4. **右侧阅读抽屉**。宽窗（工作区宽度大于 640 px）在右侧并排停靠并挤压中间会话区，默认宽度更紧凑（按工作区宽度 40% 计算，限制在 340–580 px，且始终为中间会话区保留至少 340 px）；抽屉非模态，打开时中间会话区仍可滚动、选择、点击与输入；窄窗或点放大按钮时占满工作区。支持页签、目录、预览与原文、放大与还原。关闭恢复原焦点和阅读位置。不做 `/open` 命令。外链确认前不访问网络，可选择在系统浏览器打开或按下方隔离边界在抽屉中打开。
 
 > [!NOTE]
-> **规则变更与隔离边界（`M2.5` 系统 WebView）**：经用户明确批准，已在 [AGENTS.md](../../AGENTS.md)、[架构决议](README.md)、[F11 验收项](native-selection/acceptance.md)、`scripts/check_repo.py`、`experiments/native-selection/rune/native_build.py` 与 `experiments/native-selection/rune/native_package.py` 同步窄化例外边界。`apps/desktop/rune/window/src/live/webview.rs` 仅在用户显式确认「在抽屉打开」后动态加载系统 Edge WebView2 Runtime（零新增 crate、零静态导入、独立临时目录、禁用 WebMessage/HostObject/DevTools/下载/权限/自动填充、导航前与 `NavigationStarting` 双重 URL 校验），主工作台仍保持纯 Rust + Rune。
+> **规则变更与隔离边界（`M2.5` 系统 WebView）**：经用户明确批准，已在 [AGENTS.md](../../AGENTS.md)、[架构决议](README.md)、[F11 验收项](native-selection/acceptance.md)、`scripts/check_repo.py`、`experiments/native-selection/rune/native_build.py` 与 `experiments/native-selection/rune/native_package.py` 同步窄化例外边界。`apps/desktop/rune/window/src/live/webview.rs` 仅在用户显式确认「在抽屉打开」或点击 HTML 预览卡「预览页面」后动态加载系统 Edge WebView2 Runtime（零新增 crate、零静态导入、独立临时目录、禁用 WebMessage/HostObject/DevTools/下载/权限/自动填充、导航前与 `NavigationStarting` 双重 URL 校验），主工作台仍保持纯 Rust + Rune。
+>
+> **HTML 页面安全预览卡（R9 用户确认）**：原型 `out/prototypes/m2-html/index.html`（方案 A 紧凑卡，已签收）。
+> - 卡片采用方案 A 紧凑布局，**无标题下方小字**；流式未闭合 HTML 使用动效 `Spinner` + 简短「生成中」态并禁用「预览页面」。
+> - 点击「预览页面」才调用 `ICoreWebView2::NavigateToString` 打开右侧隔离抽屉（`沙箱页面` / `源码` 切换与复制），未点击前零 WebView2 进程启动；「查看源码」直接打开抽屉 `源码` 页签。
+> - 抽屉控制栏采用极简「离线沙箱」徽标（有拦截请求/跳转时显示「已拦截 N」），加载态以动效 `Spinner` +「加载中」表达，避免冗余文字。
+> - 沙箱策略：默认允许内联 `<script>` 与 `<style>`（等效无 `allow-same-origin` 的 `sandbox="allow-scripts"`），注入首位 CSP（`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'`）；仅放行宿主 `NavigateToString` 触发的单次初始 `about:blank` / `data:text/html` 文档加载，并同步抽屉主题背景色（`DefaultBackgroundColor`）；`WebResourceRequested` 拦截全部外网与本地子资源（返回 403 并计数）；禁止后续导航跳转与弹窗；`NavigateToString` 超过 2 MB 或运行时不可用时回退查看/复制源码；关闭抽屉或退出进程清理临时目录且无残留。
+> - 禁止副作用：不得放宽 `links::allowed` / `Address::parse`、不得暴露 WebMessage/HostObject/本地文件/凭据、不得将 HTML 作为外部 URL 交给系统浏览器、不得破坏既有 `markup_edits` 围栏语义。
 
 ## M2.6 排队、重试与即时命令
 

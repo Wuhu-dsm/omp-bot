@@ -516,11 +516,18 @@ fn stream_key(_s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn messages(s: &State, reduced_transparency: bool) -> El {
     let compact = s.ui.width <= 600.;
+    let top_inset = if compact { 14. } else { 20. };
+    #[cfg(feature = "native")]
+    let stop_key = if s.has_page() {
+        ""
+    } else {
+        crate::live::surface::tail_stop_key(s)
+    };
     let stream = col()
         .w_full()
         .key("stream")
         .frame_motion(Anim::INSTANT)
-        .pt(if compact { 14. } else { 20. })
+        .pt(top_inset)
         .pb(if compact { 10. } else { 12. })
         .px(if s.has_page() {
             s.conversation_inset()
@@ -530,7 +537,10 @@ pub fn messages(s: &State, reduced_transparency: bool) -> El {
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .scroll(ScrollSpec::stick_bottom())
+        .scroll(ScrollSpec::stick_bottom());
+    #[cfg(feature = "native")]
+    let stream = stream.stick_bottom_stop_at(stop_key, top_inset);
+    let stream = stream
         .focusable(true)
         .on_key_preview(|s: &mut State, ev, tx| {
             #[cfg(feature = "native")]
@@ -544,6 +554,7 @@ pub fn messages(s: &State, reduced_transparency: bool) -> El {
     #[cfg(feature = "native")]
     let stream = stream.on_scroll_offset_state(|s: &mut State, pos, tx| {
         crate::live::reading_scroll(s, pos.offset[1]);
+        crate::live::surface::observe_tail_scroll(s, pos);
         if !s.has_page() && pos.offset[1] <= 120. && pos.source == rune::ScrollSource::Direct {
             crate::live::surface::request_reading(s);
         }

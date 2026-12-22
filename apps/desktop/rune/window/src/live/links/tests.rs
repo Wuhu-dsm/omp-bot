@@ -195,8 +195,8 @@ mod tests {
         rt.frame(0.);
         rt.update(|s, _| {
             let tab = reader(s).unwrap().current();
-            assert_eq!(tab.link.address.as_str(), "https://example.org/docs");
-            assert!(tab.source.as_deref().unwrap().starts_with("# Details"));
+            assert_eq!(tab.link().unwrap().address.as_str(), "https://example.org/docs");
+            assert!(tab.source().unwrap().starts_with("# Details"));
             assert_eq!(s.draft.text, "未发送");
             assert!(s.intent.is_none());
         });
@@ -235,7 +235,7 @@ mod tests {
                     assert!(matches!(s.live.links.open, Some((_, Panel::Hints(_)))));
                 } else {
                     assert_eq!(
-                        reader(s).unwrap().current().link.address.as_str(),
+                        reader(s).unwrap().current().link().unwrap().address.as_str(),
                         "https://example.org/old"
                     );
                 }
@@ -271,11 +271,11 @@ mod tests {
         rt.update(|s, _| {
             let tab = reader(s).unwrap().current();
             assert_eq!(
-                tab.source.as_deref(),
+                tab.source().map(Rc::as_ref),
                 Some("# Earlier\n\n[Guide](https://example.org/old)")
             );
             assert_eq!(
-                directory(tab.source.as_deref().unwrap()).next(),
+                directory(tab.source().unwrap()).next(),
                 Some((0, 1, "Earlier".into()))
             );
         });
@@ -292,9 +292,9 @@ mod tests {
         crate::click(&mut rt, "m25-link-reader-toggle");
         rt.update(|s, _| {
             let tab = reader(s).unwrap().current();
-            assert_eq!(tab.link.address.as_str(), "https://example.org/old");
+            assert_eq!(tab.link().unwrap().address.as_str(), "https://example.org/old");
             assert!(tab.raw);
-            assert!(tab.source.as_deref().unwrap().starts_with("# Earlier"));
+            assert!(tab.source().unwrap().starts_with("# Earlier"));
             assert!(s.intent.is_none());
         });
     }
@@ -372,5 +372,94 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(feature = "snapshot")]
+    #[test]
+    fn html_card_opens_drawer_source_and_sandbox_fallback_without_external_launch() {
+        let mut rt = mounted();
+        let html = "<!DOCTYPE html><html><head><title>演示页</title></head><body><h1>Hello</h1><script>1</script></body></html>";
+        let html_id = surface::rich::html_content_id(html);
+        rt.update(|s, tx| {
+            s.ui.overview = false;
+            crate::live::update(s, tx, serde_json::json!({
+                "op": "bind", "s": 2, "sf": "surface",
+                "binding": {"root": "r", "window": "main", "host": "loop", "epoch": 1},
+                "nodes": [
+                    {"id": "editor", "parent": "surface", "k": "editor", "p": {"text": "", "sendable": true}},
+                    {"id": "answer", "parent": "surface", "k": "col", "p": {"role": "omp.assistant"}},
+                    {"id": "answer-md", "parent": "answer", "k": "md", "p": {"text": html}}
+                ]
+            }));
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let preview_key = format!("html-preview-{html_id:x}");
+        let source_key = format!("html-source-{html_id:x}");
+        assert!(rt.presented(&preview_key).is_some(), "expected scheme A preview button");
+        assert!(rt.presented(&source_key).is_some(), "expected scheme A source button");
+
+        crate::click(&mut rt, &source_key);
+        assert!(rt.presented("m25-html-copy").is_some());
+        assert!(rt.presented("m25-link-toc").is_none());
+        assert!(rt.presented("m25-link-external").is_none());
+        rt.update(|s, _| {
+            let tab = reader(s).unwrap().current();
+            assert!(tab.is_html());
+            assert!(tab.raw);
+            assert!(!tab.webview);
+            assert_eq!(tab.title(), "演示页");
+            assert!(s.intent.is_none());
+        });
+
+        // Clicking 沙箱页面 in headless Runtime (no HWND) falls back cleanly without launching browser.
+        crate::click(&mut rt, "m25-link-preview");
+        rt.update(|s, _| {
+            let r = reader(s).unwrap();
+            let tab = r.current();
+            assert!(tab.is_html());
+            assert!(!tab.raw);
+            assert!(!tab.webview);
+            assert!(r.webview_error.is_some());
+            assert!(s.intent.is_none());
+        });
+    }
+
+    #[cfg(feature = "snapshot")]
+    #[test]
+    fn docked_reader_drawer_squeezes_middle_pane_and_stays_non_modal() {
+        let mut rt = mounted();
+        rt.update(|s, _| s.ui.overview = false);
+        rt.frame(1. / 60.);
+        let before_stream = rt.presented("stream").expect("stream before").0;
+        let before_editor = rt.presented("editor-viewport").expect("editor before").0;
+
+        rt.update(|s, tx| open(s, tx, "https://example.org/docs", "Manual"));
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let stream = rt.presented("stream").expect("stream docked").0;
+        let drawer = rt.presented(SCOPE).expect("drawer docked").0;
+        assert!(
+            stream[0] + stream[2] <= drawer[0] + 0.5,
+            "drawer {drawer:?} must not overlap stream {stream:?}"
+        );
+        assert!(
+            stream[2] < before_stream[2],
+            "stream width {} must shrink from {}",
+            stream[2],
+            before_stream[2]
+        );
+        let editor = rt.presented("editor-viewport").expect("editor docked").0;
+        assert!(editor[2] < before_editor[2] && editor[0] + editor[2] <= drawer[0] + 0.5);
+
+        // Middle conversation pane stays interactive (click + typing + IME preedit do not close drawer).
+        crate::click(&mut rt, "editor-viewport");
+        assert_eq!(rt.presented_focus_key(), Some("editor"));
+        rt.ime(rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+        rt.frame(1. / 60.);
+        assert!(active(&rt.state), "IME preedit in middle pane must not close docked drawer");
+        assert!(rt.presented(SCOPE).is_some());
     }
 }

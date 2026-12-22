@@ -218,6 +218,13 @@ pub(super) fn titlebar(s: &State, p: Palette) -> El {
                 .shrink(),
         );
     }
+    #[cfg(feature = "native")]
+    let keys_width = if crate::live::links::docked_width(s) > 0. {
+        0.
+    } else {
+        caption_span(s)
+    };
+    #[cfg(not(feature = "native"))]
     let keys_width = caption_span(s);
     let mut tools = row().h(TITLE_HEIGHT).center_y().pr(8.).gap(2.);
     if !narrow {

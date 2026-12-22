@@ -10,7 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{El, Image, ImageCache, ImageLimits, Tx, Waker, col, el, row, text};
 use rune_kit_core::{
     AnsiLog, AnsiLogView, BarChart, InputEdit, InputTransform, Kit, LineChart, Markdown,
-    MarkdownRenderers, Progress, markdown::StreamSourceKey,
+    MarkdownRenderers, Progress, Spinner, markdown::StreamSourceKey,
 };
 use serde_json::Value;
 use std::{cell::OnceCell, num::NonZeroU8, rc::Rc, sync::Arc};
@@ -41,11 +41,62 @@ impl Media {
             let svg = self.images.clone();
             let html = self.images.clone();
             MarkdownRenderers::new()
-                .with_fence("svg", move |src, _| svg_image(&svg, src))
-                .with_fence("omp-svg", move |src, _| svg_image(&html, src))
+                .with_fence("svg", move |src, ctx| {
+                    if ctx.open {
+                        Some(svg_streaming_card(frost, ctx.available_width.unwrap_or(820.)))
+                    } else {
+                        svg_image(&svg, src)
+                    }
+                })
+                .with_fence("omp-svg", move |src, ctx| {
+                    if ctx.open {
+                        Some(svg_streaming_card(frost, ctx.available_width.unwrap_or(820.)))
+                    } else {
+                        svg_image(&html, src)
+                    }
+                })
                 .with_fence("omp-embed", {
                     let images = self.images.clone();
                     move |src, ctx| embed(&images, frost, ctx.available_width.unwrap_or(820.), src)
+                })
+                .with_fence("omp-html", move |src, ctx| {
+                    Some(html_card(
+                        frost,
+                        ctx.available_width.unwrap_or(820.),
+                        src,
+                        ctx.open,
+                    ))
+                })
+                .with_fence("omp-html-streaming", move |src, ctx| {
+                    Some(html_card(frost, ctx.available_width.unwrap_or(820.), src, true))
+                })
+                .with_fence("html", move |src, ctx| {
+                    if is_html_document(src) {
+                        Some(html_card(
+                            frost,
+                            ctx.available_width.unwrap_or(820.),
+                            src,
+                            ctx.open,
+                        ))
+                    } else if ctx.open && is_html_stream_prefix(src) {
+                        Some(html_card(frost, ctx.available_width.unwrap_or(820.), src, true))
+                    } else {
+                        None
+                    }
+                })
+                .with_fence("htm", move |src, ctx| {
+                    if is_html_document(src) {
+                        Some(html_card(
+                            frost,
+                            ctx.available_width.unwrap_or(820.),
+                            src,
+                            ctx.open,
+                        ))
+                    } else if ctx.open && is_html_stream_prefix(src) {
+                        Some(html_card(frost, ctx.available_width.unwrap_or(820.), src, true))
+                    } else {
+                        None
+                    }
                 })
                 .with_fence("chart", move |src, ctx| {
                     chart(
@@ -101,14 +152,73 @@ pub(super) fn markdown(s: &State, stream: bool, key: Option<StreamSourceKey>) ->
     view
 }
 
+fn strip_svg_preamble(mut src: &str) -> &str {
+    src = src.trim_start().trim_start_matches('\u{feff}');
+    for _ in 0..8 {
+        src = src.trim_start();
+        if let Some(rest) = src.strip_prefix("<?") {
+            let Some(end) = rest.find("?>") else {
+                break;
+            };
+            src = &rest[end + 2..];
+        } else if let Some(rest) = src.strip_prefix("<!--") {
+            let Some(end) = rest.find("-->") else {
+                break;
+            };
+            src = &rest[end + 3..];
+        } else {
+            break;
+        }
+    }
+    src.trim()
+}
+
+fn svg_has_drawable_shape(svg: &str) -> bool {
+    const SHAPES: &[&str] = &[
+        "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "image", "use",
+    ];
+    SHAPES.iter().any(|tag| contains_tag(svg, tag))
+}
+
+fn svg_streaming_card(frost: Frost, width: f32) -> El {
+    let p = palette(frost.dark);
+    let kit = Kit::neutral(frost.dark);
+    let body = row()
+        .w_full()
+        .px(14.)
+        .py(11.)
+        .gap(10.)
+        .center_y()
+        .child(
+            el().size(32., 32.)
+                .radius(8.)
+                .fill(p.control)
+                .border(1., p.line)
+                .center()
+                .child(Spinner::new().color(p.cyan).size(15.).build(&kit)),
+        )
+        .child(label("SVG", 13.5, 600., p.ink))
+        .child(
+            row()
+                .h(22.)
+                .px(8.)
+                .gap(5.)
+                .center_y()
+                .radius(11.)
+                .fill(p.picked)
+                .child(Spinner::new().color(p.cyan).size(10.).build(&kit))
+                .child(label("生成中", 11., 500., p.secondary)),
+        );
+    glass(body, frost, width, 12., Glass::Card)
+}
+
 fn svg_image(cache: &ImageCache, svg: &str) -> Option<El> {
-    let svg = svg.trim();
-    if svg.len() > IMAGE_LIMIT || !(svg.starts_with("<svg") || svg.starts_with("<?xml")) {
+    let svg = strip_svg_preamble(svg);
+    if svg.len() > IMAGE_LIMIT || !starts_tag(svg, "svg") || !svg_has_drawable_shape(svg) {
         return None;
     }
-    let root = &svg[svg.find("<svg")?..];
     // 栅格缓存按设备像素分配，不能把其宽度当成图中声明的 CSS 宽度。
-    let width = attribute(&root[..tag_end(root)?], "width")
+    let width = attribute(&svg[..tag_end(svg)?], "width")
         .map(str::trim)
         .and_then(|v| v.strip_suffix("px").unwrap_or(v).parse::<f32>().ok())
         .filter(|v| v.is_finite() && *v > 0.)
@@ -247,6 +357,269 @@ fn link_card(frost: Frost, width: f32, title: &str, url: &str, note: &str) -> El
             );
     }
     glass(card, frost, width, 12., Glass::Card)
+}
+
+pub(crate) fn html_content_id(source: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in source.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn contains_tag(src: &str, name: &str) -> bool {
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    while i + name.len() + 1 < bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1..i + 1 + name.len()].eq_ignore_ascii_case(name.as_bytes())
+            && bytes
+                .get(i + 1 + name.len())
+                .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn starts_doctype_html(src: &str) -> bool {
+    let trimmed = src.trim_start().trim_start_matches('\u{feff}');
+    trimmed
+        .get(..14)
+        .is_some_and(|p| p.eq_ignore_ascii_case("<!doctype html"))
+        && trimmed
+            .as_bytes()
+            .get(14)
+            .is_none_or(|b| b.is_ascii_whitespace() || *b == b'>')
+}
+
+fn is_html_stream_prefix(src: &str) -> bool {
+    let trimmed = src.trim_start().trim_start_matches('\u{feff}');
+    if trimmed.len() < 2 {
+        return false;
+    }
+    let prefix: String = trimmed.chars().take(24).collect::<String>().to_ascii_lowercase();
+    "<!doctype html".starts_with(&prefix)
+        || prefix.starts_with("<!doctype")
+        || "<html".starts_with(&prefix)
+        || prefix.starts_with("<html")
+}
+
+pub(super) fn is_html_document(src: &str) -> bool {
+    let trimmed = src.trim_start().trim_start_matches('\u{feff}');
+    if starts_doctype_html(trimmed) || starts_tag(trimmed, "html") {
+        return true;
+    }
+    (contains_tag(trimmed, "html")
+        && (contains_tag(trimmed, "head")
+            || contains_tag(trimmed, "body")
+            || contains_tag(trimmed, "script")
+            || contains_tag(trimmed, "style")))
+        || (contains_tag(trimmed, "head") && contains_tag(trimmed, "body"))
+}
+
+fn decode_html_entities(raw: &str) -> String {
+    raw.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
+
+pub(super) fn extract_html_title(src: &str) -> Option<String> {
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    while i + 7 < bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1..i + 6].eq_ignore_ascii_case(b"title")
+            && bytes
+                .get(i + 6)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+            && let Some(open_len) = tag_end(&src[i..])
+        {
+            let body_start = i + open_len;
+            let close = src.as_bytes()[body_start..]
+                .windows(8)
+                .position(|w| w.eq_ignore_ascii_case(b"</title>"))?;
+            let inner = decode_html_entities(&src[body_start..body_start + close]);
+            let collapsed = inner.split_whitespace().collect::<Vec<_>>().join(" ");
+            if collapsed.is_empty() {
+                return None;
+            }
+            return Some(collapsed.chars().take(80).collect());
+        }
+        i += 1;
+    }
+    None
+}
+
+fn html_card(frost: Frost, width: f32, source: &str, streaming: bool) -> El {
+    let p = palette(frost.dark);
+    let kit = Kit::neutral(frost.dark);
+    let title = extract_html_title(source).unwrap_or_else(|| "HTML 页面".to_owned());
+    let id = html_content_id(source);
+    let shared: Rc<str> = Rc::from(source);
+    let raw_for_copy = Rc::clone(&shared);
+    let raw_for_source = Rc::clone(&shared);
+    let raw_for_preview = shared;
+    let title_for_source = title.clone();
+    let title_for_preview = title.clone();
+    let narrow = width <= 455.;
+    let badge = if streaming {
+        el().size(32., 32.)
+            .radius(8.)
+            .fill(p.control)
+            .border(1., p.line)
+            .center()
+            .child(Spinner::new().color(p.cyan).size(15.).build(&kit))
+    } else {
+        el().size(32., 32.)
+            .radius(8.)
+            .fill(p.control)
+            .border(1., p.line)
+            .center()
+            .child(glyph("code", 15., p.cyan))
+    };
+    let mut header = row()
+        .gap(10.)
+        .center_y()
+        .min_w(0.)
+        .grow(1.)
+        .shrink()
+        .child(badge)
+        .child(
+            label(title.clone(), 13.5, 600., p.ink)
+                .min_w(0.)
+                .shrink()
+                .max_lines(1)
+                .truncate_fade(),
+        );
+    if streaming {
+        header = header.child(
+            row()
+                .h(22.)
+                .px(8.)
+                .gap(5.)
+                .center_y()
+                .radius(11.)
+                .fill(p.picked)
+                .child(Spinner::new().color(p.cyan).size(10.).build(&kit))
+                .child(label("生成中", 11., 500., p.secondary)),
+        );
+    }
+    let copy_btn = row()
+        .key(format!("html-copy-{id:x}"))
+        .role("button")
+        .label("复制源码")
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true)
+        .focus_ring(1.5, -2., p.glass_focus)
+        .radius(6.)
+        .size(28., 28.)
+        .center()
+        .fill(p.control)
+        .border(1., p.line)
+        .hover(p.hover)
+        .press(p.picked)
+        .child(glyph("copy", 13.5, p.secondary))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            let root = s.ui.current.clone();
+            let done_key = format!("html-copy-{id:x}");
+            tx.copy_then(raw_for_copy.to_string(), move |s: &mut State, result, tx| {
+                if s.ui.current != root {
+                    return;
+                }
+                if result.is_ok() {
+                    let due = tx.clock() + 1.6;
+                    s.ui.copying = Some((done_key, due));
+                    tx.wake_at_key(rune::WakeKey::new(0x434f5059), due);
+                } else {
+                    s.live.notice = "未能写入剪贴板，请重试。".into();
+                }
+            });
+        });
+    let source_btn = row()
+        .key(format!("html-source-{id:x}"))
+        .role("button")
+        .label("查看源码")
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true)
+        .focus_ring(1.5, -2., p.glass_focus)
+        .radius(6.)
+        .h(28.)
+        .px(10.)
+        .center_y()
+        .fill(p.control)
+        .border(1., p.border)
+        .hover(p.hover)
+        .press(p.picked)
+        .child(label("查看源码", 12., 400., p.ink))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            crate::live::links::open_html(s, tx, &title_for_source, Rc::clone(&raw_for_source), true);
+        });
+    let mut preview_btn = row()
+        .key(format!("html-preview-{id:x}"))
+        .role("button")
+        .label("预览页面")
+        .focus_ring(1.5, -2., p.glass_focus)
+        .radius(6.)
+        .h(28.)
+        .px(11.)
+        .gap(5.)
+        .center_y()
+        .disabled(streaming)
+        .opacity(if streaming { 0.48 } else { 1. })
+        .fill(if streaming { p.control } else { p.cyan })
+        .child(glyph(
+            "eye",
+            13.,
+            if streaming { p.muted } else { p.cta_ink },
+        ))
+        .child(label(
+            "预览页面",
+            12.,
+            500.,
+            if streaming { p.muted } else { p.cta_ink },
+        ));
+    if !streaming {
+        preview_btn = preview_btn
+            .cursor(rune::Cursor::Pointer)
+            .focusable(true)
+            .hover(p.cyan.alpha(0.86))
+            .press(p.cyan.alpha(0.74))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                crate::live::links::open_html(s, tx, &title_for_preview, Rc::clone(&raw_for_preview), false);
+            });
+    }
+    let actions = row()
+        .gap(6.)
+        .center_y()
+        .child(copy_btn)
+        .child(source_btn)
+        .child(preview_btn);
+    let body = if narrow {
+        col()
+            .w_full()
+            .px(14.)
+            .py(11.)
+            .gap(10.)
+            .child(header)
+            .child(row().w_full().justify_end().child(actions))
+    } else {
+        row()
+            .w_full()
+            .px(14.)
+            .py(11.)
+            .gap(12.)
+            .center_y()
+            .child(header)
+            .child(actions)
+    };
+    glass(body, frost, width, 12., Glass::Card)
 }
 
 fn starts_tag(src: &str, name: &str) -> bool {
@@ -388,6 +761,27 @@ fn markup_edits(source: &str) -> Vec<InputEdit> {
                     if let Some(comment) = tail.strip_prefix("<!--") {
                         at += i + comment.find("-->").map_or(tail.len(), |end| end + 7);
                         continue 'lines;
+                    }
+                    if starts_doctype_html(tail) || starts_tag(tail, "html") {
+                        let start = at + i;
+                        if let Some(close) = tail
+                            .as_bytes()
+                            .windows(7)
+                            .position(|w| w.eq_ignore_ascii_case(b"</html>"))
+                        {
+                            let end = close + 7;
+                            edits.push(InputEdit::new(
+                                start..start + end,
+                                format!("\n\n{}\n\n", fence("omp-html", &tail[..end])),
+                            ));
+                            at = start + end;
+                            continue 'lines;
+                        }
+                        edits.push(InputEdit::new(
+                            start..source.len(),
+                            format!("\n\n{}\n\n", fence("omp-html-streaming", tail)),
+                        ));
+                        break 'lines;
                     }
                     if let Some((kind, end)) = markup_block(tail) {
                         let start = at + i;
@@ -914,5 +1308,43 @@ mod tests {
         ] {
             assert!(data_image(&cache, src).is_none());
         }
+    }
+
+    #[test]
+    fn html_document_detection_and_unfenced_splitting_work_for_complete_and_streaming() {
+        let complete = "前面说明\n\n<!DOCTYPE html>\n<html><head><title>演示 &amp; 测试</title></head><body><h1>Hi</h1></body></html>\n\n后续";
+        let edits = markup_edits(complete);
+        assert_eq!(edits.len(), 1);
+        assert!(edits[0].replacement.starts_with("\n\n```omp-html\n"));
+        assert!(edits[0].replacement.contains("</html>"));
+        assert_eq!(
+            extract_html_title(&complete[edits[0].range.clone()]).as_deref(),
+            Some("演示 & 测试")
+        );
+
+        let streaming = "输出如下：\n<!doctype html><html><head><title>生成</title></head><body><div";
+        let edits = markup_edits(streaming);
+        assert_eq!(edits.len(), 1);
+        assert!(edits[0].replacement.starts_with("\n\n```omp-html-streaming\n"));
+        assert!(edits[0].range.end == streaming.len());
+
+        assert!(is_html_document("<!DOCTYPE html><html></html>"));
+        assert!(is_html_document("<html><body>ok</body></html>"));
+        assert!(!is_html_document("<img src='x'>"));
+        assert!(!is_html_document("<span>inline</span>"));
+        assert!(is_html_stream_prefix("<!DOC"));
+        assert!(is_html_stream_prefix("<ht"));
+        assert!(!is_html_stream_prefix("div"));
+    }
+
+    #[test]
+    fn svg_preamble_and_drawable_shape_guards_prevent_blank_placeholders() {
+        let commented = "<?xml version=\"1.0\"?>\n<!-- generated -->\n<svg viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>";
+        assert!(starts_tag(strip_svg_preamble(commented), "svg"));
+        assert!(svg_has_drawable_shape(commented));
+        let text_only = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><text x=\"10\" y=\"50\">Hi</text></svg>";
+        assert!(!svg_has_drawable_shape(text_only));
+        let cache = ImageCache::new(Arc::new(|| {}));
+        assert!(svg_image(&cache, text_only).is_none());
     }
 }

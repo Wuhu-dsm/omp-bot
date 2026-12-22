@@ -5,12 +5,152 @@
 //!
 //! COM 接口 IID 与虚表槽位均核对自本地只读参考 `WebView2.idl` / `WebView2.h`（1.0.2849.39）。
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 /// 抽屉顶部栏（44）+ 分割线（1）+ 控制栏（40）+ 分割线（1）的逻辑高度。
 const DRAWER_BODY_TOP: f32 = 86.0;
 /// 非全宽/非窄窗时左侧留出 5 px，避免原生子窗口遮住抽屉调宽拖拽手柄。
 pub(super) const RESIZE_INSET: f32 = 5.0;
+/// `ICoreWebView2::NavigateToString` 文档大小上限（2 MB）。
+pub(super) const MAX_HTML_UTF16_BYTES: usize = 2 * 1024 * 1024;
+/// HTML 沙箱默认 CSP：允许内联脚本/样式与 data:/blob: 媒体，严禁任何联网、表单提交、子框架或 base 篡改。
+const HTML_CSP_META: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none';\">";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Url(String),
+    Html { id: u64, html: Rc<str> },
+}
+
+fn find_opening_tag_end(html: &str, name: &str) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'<' {
+            // Do not look for <head> past <body> or <script>.
+            if name.eq_ignore_ascii_case("head") {
+                for stop in [b"body".as_slice(), b"script".as_slice()] {
+                    if i + stop.len() + 1 < bytes.len()
+                        && bytes[i + 1..i + 1 + stop.len()].eq_ignore_ascii_case(stop)
+                        && bytes
+                            .get(i + 1 + stop.len())
+                            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
+                    {
+                        return None;
+                    }
+                }
+            }
+            if i + name.len() + 1 < bytes.len()
+                && bytes[i + 1..i + 1 + name.len()].eq_ignore_ascii_case(name.as_bytes())
+                && bytes
+                    .get(i + 1 + name.len())
+                    .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+            {
+                let mut quote = None;
+                let mut j = i + 1 + name.len();
+                while j < bytes.len() {
+                    match (quote, bytes[j]) {
+                        (Some(q), b) if b == q => quote = None,
+                        (None, b @ (b'"' | b'\'')) => quote = Some(b),
+                        (None, b'>') => return Some(j + 1),
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                return None;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 将严格 CSP `<meta>` 注入文档首位（CSP 为最严叠加，后续标签无法放宽）。
+pub(super) fn inject_html_csp(html: &str) -> Result<String, String> {
+    let injected = if let Some(pos) = find_opening_tag_end(html, "head") {
+        let mut out = String::with_capacity(html.len() + HTML_CSP_META.len());
+        out.push_str(&html[..pos]);
+        out.push_str(HTML_CSP_META);
+        out.push_str(&html[pos..]);
+        out
+    } else if let Some(pos) = find_opening_tag_end(html, "html") {
+        let mut out = String::with_capacity(html.len() + HTML_CSP_META.len() + 13);
+        out.push_str(&html[..pos]);
+        out.push_str("<head>");
+        out.push_str(HTML_CSP_META);
+        out.push_str("</head>");
+        out.push_str(&html[pos..]);
+        out
+    } else if let Some(pos) = find_opening_tag_end(html, "!doctype") {
+        let mut out = String::with_capacity(html.len() + HTML_CSP_META.len() + 13);
+        out.push_str(&html[..pos]);
+        out.push_str("<head>");
+        out.push_str(HTML_CSP_META);
+        out.push_str("</head>");
+        out.push_str(&html[pos..]);
+        out
+    } else {
+        format!("<!doctype html><html><head>{HTML_CSP_META}</head><body>{html}</body></html>")
+    };
+    let utf16_bytes = injected.encode_utf16().count().saturating_mul(2).saturating_add(2);
+    if utf16_bytes > MAX_HTML_UTF16_BYTES {
+        return Err("页面超过 2 MB，请查看源码".to_owned());
+    }
+    Ok(injected)
+}
+
+/// HTML 沙箱资源策略：仅放行 about:blank、blob: 及非文档型 data: 子资源，其余全部拦截。
+pub(super) fn allow_sandbox_resource(uri: &str) -> bool {
+    let trimmed = uri.trim();
+    if trimmed.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    let Some((scheme, rest)) = trimmed.split_once(':') else {
+        return false;
+    };
+    if scheme.eq_ignore_ascii_case("blob") {
+        return true;
+    }
+    if scheme.eq_ignore_ascii_case("data") {
+        let meta = rest.split_once(',').map_or(rest, |(meta, _)| meta);
+        let essence = meta.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        return !essence.starts_with("text/html") && !essence.starts_with("application/xhtml");
+    }
+    false
+}
+
+/// 识别 `ICoreWebView2::NavigateToString` 触发的初始文档 URI（`about:blank` 或 `data:text/html`）。
+fn is_sandbox_initial_doc_uri(uri: &str) -> bool {
+    let trimmed = uri.trim();
+    if trimmed.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    trimmed.split_once(':').is_some_and(|(scheme, rest)| {
+        scheme.eq_ignore_ascii_case("data")
+            && rest
+                .split_once([',', ';'])
+                .map_or(rest, |(essence, _)| essence)
+                .trim()
+                .eq_ignore_ascii_case("text/html")
+    })
+}
+
+/// HTML 沙箱资源策略（含单次初始 `NavigateToString` 文档放行）。
+pub(super) fn allow_sandbox_resource_with_context(
+    uri: &str,
+    context: i32,
+    expect_initial_doc: bool,
+) -> bool {
+    if context == 1 && expect_initial_doc && is_sandbox_initial_doc_uri(uri) {
+        return true;
+    }
+    allow_sandbox_resource(uri)
+}
+
+/// HTML 沙箱导航策略：仅放行宿主 `NavigateToString` 触发的单次初始 `about:blank` 或 `data:text/html`。
+pub(super) fn allow_sandbox_navigation(uri: &str, expect_initial: bool) -> bool {
+    expect_initial && is_sandbox_initial_doc_uri(uri)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LogicalRect {
@@ -119,6 +259,8 @@ pub(super) enum Status {
     Idle,
     Loading(String),
     Ready(String),
+    LoadingHtml,
+    ReadyHtml { blocked: u32 },
     Blocked(String),
     Failed(String),
 }
@@ -151,8 +293,10 @@ pub(super) fn new_window_action(user_initiated: bool, uri: &str) -> NewWindowAct
 #[cfg(windows)]
 mod win {
     use super::{
-        NewWindowAction, PhysicalRect, Status, allow_frame_navigation, allow_navigation,
-        ephemeral_user_data_dir, new_window_action, should_navigate, should_show_webview,
+        NewWindowAction, PhysicalRect, Status, Target, allow_frame_navigation, allow_navigation,
+        allow_sandbox_navigation, allow_sandbox_resource_with_context, ephemeral_user_data_dir,
+        inject_html_csp, is_sandbox_initial_doc_uri, new_window_action, should_navigate,
+        should_show_webview,
     };
     use std::{
         cell::RefCell,
@@ -215,12 +359,27 @@ mod win {
         bottom: i32,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CoreWebView2Color {
+        a: u8,
+        r: u8,
+        g: u8,
+        b: u8,
+    }
+
     // 下列 IID 全部由 WebView2.idl 提取并经 uuid.bytes_le 核对。
     const IID_IUNKNOWN: Guid = Guid {
         data1: 0x00000000,
         data2: 0x0000,
         data3: 0x0000,
         data4: [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
+    const IID_CONTROLLER2: Guid = Guid {
+        data1: 0xc979903e,
+        data2: 0xd4ca,
+        data3: 0x4228,
+        data4: [0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab],
     };
     const IID_ENV_COMPLETED_HANDLER: Guid = Guid {
         data1: 0x4e8a3389,
@@ -276,6 +435,14 @@ mod win {
         data3: 0x41ca,
         data4: [0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24],
     };
+    const IID_WEB_RESOURCE_REQUESTED_HANDLER: Guid = Guid {
+        data1: 0xab00b74c,
+        data2: 0x15f1,
+        data3: 0x4646,
+        data4: [0x80, 0xe8, 0xe7, 0x63, 0x41, 0xd2, 0x5d, 0x71],
+    };
+    const COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL: i32 = 0;
+    const COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT: i32 = 1;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -500,11 +667,19 @@ mod win {
         new_window: i64,
         permission: i64,
         download: i64,
+        web_resource: i64,
+        web_resource_filter: bool,
     }
 
     struct Shared {
         alive: bool,
         owner_hwnd: usize,
+        sandbox_html: bool,
+        expect_sandbox_nav: bool,
+        expect_sandbox_resource: bool,
+        bg_color: [u8; 3],
+        blocked_requests: u32,
+        target: Option<Target>,
         target_url: Option<String>,
         current_url: Option<String>,
         pending_navigate: Option<String>,
@@ -516,6 +691,7 @@ mod win {
         dirty: bool,
         env: ComPtr,
         controller: ComPtr,
+        controller2: ComPtr,
         webview: ComPtr,
         webview4: ComPtr,
         tokens: Tokens,
@@ -526,6 +702,12 @@ mod win {
             Self {
                 alive: true,
                 owner_hwnd: 0,
+                sandbox_html: false,
+                expect_sandbox_nav: false,
+                expect_sandbox_resource: false,
+                bg_color: [0xfb, 0xf2, 0xe6],
+                blocked_requests: 0,
+                target: None,
                 target_url: None,
                 current_url: None,
                 pending_navigate: None,
@@ -537,6 +719,7 @@ mod win {
                 dirty: false,
                 env: ComPtr::null(),
                 controller: ComPtr::null(),
+                controller2: ComPtr::null(),
                 webview: ComPtr::null(),
                 webview4: ComPtr::null(),
                 tokens: Tokens::default(),
@@ -708,6 +891,13 @@ mod win {
         invoke: on_download_starting,
     };
 
+    static WEB_RESOURCE_VTBL: ComVtbl = ComVtbl {
+        query_interface: ev_qi,
+        add_ref: ev_add_ref,
+        release: ev_release,
+        invoke: on_web_resource_requested,
+    };
+
     unsafe extern "system" fn on_env_created(
         this: *mut c_void,
         hr: i32,
@@ -826,6 +1016,32 @@ mod win {
             make_ev_handler(&PERMISSION_VTBL, IID_PERMISSION_HANDLER, &shared),
             &mut tokens.permission,
         );
+        // ICoreWebView2::add_WebResourceRequested = slot [55], AddWebResourceRequestedFilter = slot [57]
+        register_event(
+            &wv,
+            55,
+            make_ev_handler(
+                &WEB_RESOURCE_VTBL,
+                IID_WEB_RESOURCE_REQUESTED_HANDLER,
+                &shared,
+            ),
+            &mut tokens.web_resource,
+        );
+        if tokens.web_resource != 0 {
+            let add_filter: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32 =
+                unsafe { slot(wv.as_raw(), 57) };
+            let star = wide("*");
+            if unsafe {
+                add_filter(
+                    wv.as_raw(),
+                    star.as_ptr(),
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                )
+            } >= 0
+            {
+                tokens.web_resource_filter = true;
+            }
+        }
         let wv4 = unsafe { wv.query_interface(&IID_WEBVIEW2_4) }.unwrap_or_else(ComPtr::null);
         if !wv4.is_null() {
             // ICoreWebView2_4::add_DownloadStarting = slot [75]
@@ -841,24 +1057,35 @@ mod win {
             );
         }
 
-        let (bounds, visible, navigate_to, status) = {
+        let ctrl2 = unsafe { ctrl.query_interface(&IID_CONTROLLER2) }.unwrap_or_else(ComPtr::null);
+        let (bounds, visible, bg_color, target, status) = {
             let mut st = shared.borrow_mut();
             st.controller = ctrl;
+            st.controller2 = ctrl2;
             st.webview = wv;
             st.webview4 = wv4;
             st.tokens = tokens;
             st.applied_bounds = None;
             st.dirty = true;
-            (st.pending_bounds, st.visible, st.target_url.clone(), st.status.clone())
+            (
+                st.pending_bounds,
+                st.visible,
+                st.bg_color,
+                st.target.clone(),
+                st.status.clone(),
+            )
         };
 
+        apply_background(&shared, bg_color);
         if let Some(rect) = bounds {
             apply_bounds(&shared, rect);
         }
-        if let Some(url) = navigate_to
-            && !matches!(status, Status::Blocked(_) | Status::Failed(_))
-        {
-            navigate_now(&shared, &url);
+        if !matches!(status, Status::Blocked(_) | Status::Failed(_)) {
+            match target {
+                Some(Target::Url(url)) => navigate_now(&shared, &url),
+                Some(Target::Html { id, html }) => navigate_html_now(&shared, id, &html),
+                None => {}
+            }
         }
         let show = should_show_webview(visible, &shared.borrow().status);
         apply_visible(&shared, show);
@@ -944,12 +1171,45 @@ mod win {
         } else {
             String::new()
         };
+        let mut st = shared.borrow_mut();
+        if st.sandbox_html {
+            let allowed = if is_frame {
+                false
+            } else {
+                allow_sandbox_navigation(&uri, st.expect_sandbox_nav)
+            };
+            if !allowed {
+                let put_cancel: unsafe extern "system" fn(*mut c_void, i32) -> i32 =
+                    unsafe { slot(args, 8) };
+                let _ = unsafe { put_cancel(args, 1) };
+                if !is_frame {
+                    let get_id: unsafe extern "system" fn(*mut c_void, *mut u64) -> i32 =
+                        unsafe { slot(args, 9) };
+                    let mut nav_id = 0u64;
+                    if unsafe { get_id(args, &mut nav_id) } >= 0 {
+                        st.blocked_nav_id = Some(nav_id);
+                    }
+                }
+                st.blocked_requests = st.blocked_requests.saturating_add(1);
+                if matches!(st.status, Status::ReadyHtml { .. }) {
+                    st.status = Status::ReadyHtml {
+                        blocked: st.blocked_requests,
+                    };
+                }
+                st.dirty = true;
+            } else if !is_frame {
+                st.expect_sandbox_nav = false;
+                st.blocked_nav_id = None;
+                st.status = Status::LoadingHtml;
+                st.dirty = true;
+            }
+            return S_OK;
+        }
         let allowed = if is_frame {
             allow_frame_navigation(&uri)
         } else {
             allow_navigation(&uri)
         };
-        let mut st = shared.borrow_mut();
         if !allowed {
             let put_cancel: unsafe extern "system" fn(*mut c_void, i32) -> i32 =
                 unsafe { slot(args, 8) };
@@ -995,6 +1255,24 @@ mod win {
         let _ = unsafe { get_ok(args, &mut ok) };
         let _ = unsafe { get_id(args, &mut nav_id) };
         let mut st = shared.borrow_mut();
+        if st.sandbox_html {
+            if ok != 0 {
+                st.expect_sandbox_nav = false;
+                st.expect_sandbox_resource = false;
+                st.blocked_nav_id = None;
+                st.status = Status::ReadyHtml {
+                    blocked: st.blocked_requests,
+                };
+            } else if st.blocked_nav_id == Some(nav_id) {
+                st.blocked_nav_id = None;
+            } else {
+                st.expect_sandbox_nav = false;
+                st.expect_sandbox_resource = false;
+                st.status = Status::Failed("沙箱页面渲染失败".to_owned());
+            }
+            st.dirty = true;
+            return S_OK;
+        }
         if ok != 0 {
             st.blocked_nav_id = None;
             let url = st
@@ -1041,6 +1319,16 @@ mod win {
         let mut is_user = 0i32;
         let user_initiated = unsafe { get_user_initiated(args, &mut is_user) } >= 0 && is_user != 0;
         let mut st = shared.borrow_mut();
+        if st.sandbox_html {
+            st.blocked_requests = st.blocked_requests.saturating_add(1);
+            if matches!(st.status, Status::ReadyHtml { .. }) {
+                st.status = Status::ReadyHtml {
+                    blocked: st.blocked_requests,
+                };
+            }
+            st.dirty = true;
+            return S_OK;
+        }
         match new_window_action(user_initiated, &uri) {
             NewWindowAction::Navigate(target) => st.pending_navigate = Some(target),
             NewWindowAction::Block(target) => st.status = Status::Blocked(target),
@@ -1078,6 +1366,122 @@ mod win {
             let _ = unsafe { put_handled(args, 1) };
         }
         S_OK
+    }
+
+    unsafe extern "system" fn on_web_resource_requested(
+        this: *mut c_void,
+        _sender: *mut c_void,
+        args: *mut c_void,
+    ) -> i32 {
+        let obj = unsafe { &*(this as *const ComHandler) };
+        let Some(shared) = obj.data.upgrade() else {
+            return S_OK;
+        };
+        if args.is_null() {
+            return S_OK;
+        }
+        let env_ptr = {
+            let st = shared.borrow();
+            if !st.sandbox_html || st.env.is_null() {
+                return S_OK;
+            }
+            st.env.as_raw()
+        };
+        // ICoreWebView2WebResourceRequestedEventArgs: 3=get_Request, 5=put_Response, 7=get_ResourceContext
+        let get_ctx: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32 =
+            unsafe { slot(args, 7) };
+        let mut resource_ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+        let _ = unsafe { get_ctx(args, &mut resource_ctx) };
+        let get_req: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
+            unsafe { slot(args, 3) };
+        let mut req_raw = null_mut();
+        if unsafe { get_req(args, &mut req_raw) } < 0 || req_raw.is_null() {
+            return S_OK;
+        }
+        let req = ComPtr::from_owned(req_raw);
+        // ICoreWebView2WebResourceRequest: 3=get_Uri
+        let get_uri: unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> i32 =
+            unsafe { slot(req.as_raw(), 3) };
+        let mut uri_ptr = null_mut();
+        let uri = if unsafe { get_uri(req.as_raw(), &mut uri_ptr) } >= 0 {
+            unsafe { take_cotask_string(uri_ptr) }
+        } else {
+            String::new()
+        };
+        let allowed = {
+            let mut st = shared.borrow_mut();
+            let ok = allow_sandbox_resource_with_context(
+                &uri,
+                resource_ctx,
+                st.expect_sandbox_resource,
+            );
+            if ok
+                && resource_ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
+                && st.expect_sandbox_resource
+                && is_sandbox_initial_doc_uri(&uri)
+            {
+                st.expect_sandbox_resource = false;
+            }
+            ok
+        };
+        if allowed {
+            return S_OK;
+        }
+        // ICoreWebView2Environment::CreateWebResourceResponse = slot [4]
+        let create_resp: unsafe extern "system" fn(
+            *mut c_void,
+            *mut c_void,
+            i32,
+            *const u16,
+            *const u16,
+            *mut *mut c_void,
+        ) -> i32 = unsafe { slot(env_ptr, 4) };
+        let reason = wide("Blocked");
+        let headers = wide("Content-Type: text/plain");
+        let mut resp_raw = null_mut();
+        if unsafe { create_resp(env_ptr, null_mut(), 403, reason.as_ptr(), headers.as_ptr(), &mut resp_raw) }
+            >= 0
+            && !resp_raw.is_null()
+        {
+            let resp = ComPtr::from_owned(resp_raw);
+            let put_resp: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 =
+                unsafe { slot(args, 5) };
+            let _ = unsafe { put_resp(args, resp.as_raw()) };
+        }
+        let mut st = shared.borrow_mut();
+        st.blocked_requests = st.blocked_requests.saturating_add(1);
+        if matches!(st.status, Status::ReadyHtml { .. }) {
+            st.status = Status::ReadyHtml {
+                blocked: st.blocked_requests,
+            };
+        }
+        st.dirty = true;
+        S_OK
+    }
+
+    fn apply_background(shared: &Rc<RefCell<Shared>>, rgb: [u8; 3]) {
+        let ctrl2_ptr = {
+            let mut st = shared.borrow_mut();
+            st.bg_color = rgb;
+            if st.controller2.is_null() {
+                return;
+            }
+            st.controller2.as_raw()
+        };
+        // ICoreWebView2Controller2::put_DefaultBackgroundColor = slot [27]
+        let put_bg: unsafe extern "system" fn(*mut c_void, CoreWebView2Color) -> i32 =
+            unsafe { slot(ctrl2_ptr, 27) };
+        let _ = unsafe {
+            put_bg(
+                ctrl2_ptr,
+                CoreWebView2Color {
+                    a: 255,
+                    r: rgb[0],
+                    g: rgb[1],
+                    b: rgb[2],
+                },
+            )
+        };
     }
 
     fn apply_bounds(shared: &Rc<RefCell<Shared>>, rect: PhysicalRect) {
@@ -1136,6 +1540,11 @@ mod win {
         }
         let wv_ptr = {
             let mut st = shared.borrow_mut();
+            st.sandbox_html = false;
+            st.expect_sandbox_nav = false;
+            st.expect_sandbox_resource = false;
+            st.blocked_requests = 0;
+            st.target = Some(Target::Url(url.to_owned()));
             st.target_url = Some(url.to_owned());
             if st.webview.is_null() {
                 st.status = Status::Loading(url.to_owned());
@@ -1154,6 +1563,49 @@ mod win {
         if unsafe { navigate(wv_ptr, target.as_ptr()) } < 0 {
             let mut st = shared.borrow_mut();
             st.status = Status::Failed("未能跳转到目标地址，可在系统浏览器打开。".to_owned());
+            st.dirty = true;
+        }
+    }
+
+    fn navigate_html_now(shared: &Rc<RefCell<Shared>>, id: u64, html: &Rc<str>) {
+        let injected = match inject_html_csp(html) {
+            Ok(doc) => doc,
+            Err(reason) => {
+                let mut st = shared.borrow_mut();
+                st.status = Status::Failed(reason);
+                st.dirty = true;
+                return;
+            }
+        };
+        let wv_ptr = {
+            let mut st = shared.borrow_mut();
+            st.sandbox_html = true;
+            st.expect_sandbox_nav = true;
+            st.expect_sandbox_resource = true;
+            st.blocked_requests = 0;
+            st.blocked_nav_id = None;
+            st.target = Some(Target::Html {
+                id,
+                html: Rc::clone(html),
+            });
+            st.target_url = None;
+            st.current_url = None;
+            st.status = Status::LoadingHtml;
+            st.dirty = true;
+            if st.webview.is_null() {
+                return;
+            }
+            st.webview.as_raw()
+        };
+        let content = wide(&injected);
+        // ICoreWebView2::NavigateToString = slot [6]
+        let navigate_to_string: unsafe extern "system" fn(*mut c_void, *const u16) -> i32 =
+            unsafe { slot(wv_ptr, 6) };
+        if unsafe { navigate_to_string(wv_ptr, content.as_ptr()) } < 0 {
+            let mut st = shared.borrow_mut();
+            st.expect_sandbox_nav = false;
+            st.expect_sandbox_resource = false;
+            st.status = Status::Failed("沙箱页面加载失败".to_owned());
             st.dirty = true;
         }
     }
@@ -1180,37 +1632,64 @@ mod win {
     pub(in crate::live) struct Host {
         shared: Rc<RefCell<Shared>>,
         requested_tab_url: Option<String>,
+        requested_html_id: Option<u64>,
         user_data_dir: Option<PathBuf>,
         com_owned: bool,
         closed: bool,
     }
 
     impl Host {
-        pub(in crate::live) fn open(hwnd: usize, url: &str, rect: PhysicalRect) -> Result<Self, String> {
+        fn open_with_target(
+            hwnd: usize,
+            target: Target,
+            rect: PhysicalRect,
+            bg_color: [u8; 3],
+        ) -> Result<Self, String> {
             if hwnd == 0 {
-                return Err("当前窗口不支持内嵌网页视图，请在系统浏览器打开。".to_owned());
+                return Err("当前窗口不支持内嵌网页视图".to_owned());
             }
-            if !allow_navigation(url) {
-                return Err("已拦截不安全的地址，不能在抽屉中打开。".to_owned());
-            }
+            let (sandbox_html, requested_tab_url, requested_html_id, initial_status, target_url) =
+                match &target {
+                    Target::Url(url) => {
+                        if !allow_navigation(url) {
+                            return Err("已拦截不安全的地址，不能在抽屉中打开。".to_owned());
+                        }
+                        (
+                            false,
+                            Some(url.clone()),
+                            None,
+                            Status::Loading(url.clone()),
+                            Some(url.clone()),
+                        )
+                    }
+                    Target::Html { id, html } => {
+                        inject_html_csp(html)?;
+                        (true, None, Some(*id), Status::LoadingHtml, None)
+                    }
+                };
             let create_env = load_create_env()?;
             let co_hr = unsafe { CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED) };
             let com_owned = if co_hr == S_OK || co_hr == S_FALSE {
                 true
             } else {
-                return Err("当前线程模式不支持内嵌网页视图，请在系统浏览器打开。".to_owned());
+                return Err("当前线程模式不支持内嵌网页视图".to_owned());
             };
             let user_data_dir = ephemeral_user_data_dir();
             if std::fs::create_dir_all(&user_data_dir).is_err() {
                 unsafe { CoUninitialize() };
-                return Err("无法创建隔离的网页缓存目录，请在系统浏览器打开。".to_owned());
+                return Err("无法创建隔离缓存目录".to_owned());
             }
             let shared = Rc::new(RefCell::new(Shared {
                 owner_hwnd: hwnd,
-                target_url: Some(url.to_owned()),
+                sandbox_html,
+                expect_sandbox_nav: sandbox_html,
+                expect_sandbox_resource: sandbox_html,
+                bg_color,
+                target: Some(target),
+                target_url,
                 pending_bounds: Some(rect),
                 visible: true,
-                status: Status::Loading(url.to_owned()),
+                status: initial_status,
                 ..Shared::default()
             }));
             let handler = make_hr_handler(&ENV_COMPLETED_VTBL, IID_ENV_COMPLETED_HANDLER, &shared);
@@ -1224,15 +1703,41 @@ mod win {
                 if com_owned {
                     unsafe { CoUninitialize() };
                 }
-                return Err("未能启动 Microsoft Edge WebView2 运行时，可在系统浏览器打开。".to_owned());
+                return Err("未能启动 Microsoft Edge WebView2 运行时".to_owned());
             }
             Ok(Self {
                 shared,
-                requested_tab_url: Some(url.to_owned()),
+                requested_tab_url,
+                requested_html_id,
                 user_data_dir: Some(user_data_dir),
                 com_owned,
                 closed: false,
             })
+        }
+
+        pub(in crate::live) fn open(
+            hwnd: usize,
+            url: &str,
+            rect: PhysicalRect,
+            bg_color: [u8; 3],
+        ) -> Result<Self, String> {
+            Self::open_with_target(hwnd, Target::Url(url.to_owned()), rect, bg_color)
+        }
+
+        pub(in crate::live) fn open_html(
+            hwnd: usize,
+            id: u64,
+            html: Rc<str>,
+            rect: PhysicalRect,
+            bg_color: [u8; 3],
+        ) -> Result<Self, String> {
+            Self::open_with_target(hwnd, Target::Html { id, html }, rect, bg_color)
+        }
+
+        pub(in crate::live) fn set_background(&mut self, rgb: [u8; 3]) {
+            if self.shared.borrow().bg_color != rgb {
+                apply_background(&self.shared, rgb);
+            }
         }
 
         pub(in crate::live) fn owner_hwnd(&self) -> usize {
@@ -1240,16 +1745,39 @@ mod win {
         }
 
         pub(in crate::live) fn navigate(&mut self, url: &str) {
-            if !should_navigate(self.requested_tab_url.as_deref(), url) {
+            if self.requested_html_id.is_none()
+                && !should_navigate(self.requested_tab_url.as_deref(), url)
+            {
                 return;
             }
+            self.requested_html_id = None;
             self.requested_tab_url = Some(url.to_owned());
             navigate_now(&self.shared, url);
         }
 
+        pub(in crate::live) fn navigate_html(&mut self, id: u64, html: Rc<str>) {
+            if self.requested_html_id == Some(id) {
+                return;
+            }
+            self.requested_tab_url = None;
+            self.requested_html_id = Some(id);
+            navigate_html_now(&self.shared, id, &html);
+        }
+
         pub(in crate::live) fn retry_navigate(&mut self, url: &str) {
+            self.requested_html_id = None;
             self.requested_tab_url = Some(url.to_owned());
             navigate_now(&self.shared, url);
+        }
+
+        pub(in crate::live) fn retry_navigate_html(&mut self, id: u64, html: Rc<str>) {
+            self.requested_tab_url = None;
+            self.requested_html_id = Some(id);
+            navigate_html_now(&self.shared, id, &html);
+        }
+
+        pub(in crate::live) fn blocked_count(&self) -> u32 {
+            self.shared.borrow().blocked_requests
         }
 
         pub(in crate::live) fn needs_reopen(&self) -> bool {
@@ -1298,12 +1826,13 @@ mod win {
                 return;
             }
             self.closed = true;
-            let (ctrl, wv, wv4, env, mut tokens) = {
+            let (ctrl, ctrl2, wv, wv4, env, mut tokens) = {
                 let mut st = self.shared.borrow_mut();
                 st.alive = false;
                 st.visible = false;
                 (
                     std::mem::replace(&mut st.controller, ComPtr::null()),
+                    std::mem::replace(&mut st.controller2, ComPtr::null()),
                     std::mem::replace(&mut st.webview, ComPtr::null()),
                     std::mem::replace(&mut st.webview4, ComPtr::null()),
                     std::mem::replace(&mut st.env, ComPtr::null()),
@@ -1320,6 +1849,21 @@ mod win {
                 unregister_event(&wv, 16, &mut tokens.nav_completed);
                 unregister_event(&wv, 45, &mut tokens.new_window);
                 unregister_event(&wv, 24, &mut tokens.permission);
+                if tokens.web_resource_filter {
+                    // ICoreWebView2::RemoveWebResourceRequestedFilter = slot [58]
+                    let rm_filter: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32 =
+                        unsafe { slot(wv.as_raw(), 58) };
+                    let star = wide("*");
+                    let _ = unsafe {
+                        rm_filter(
+                            wv.as_raw(),
+                            star.as_ptr(),
+                            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                        )
+                    };
+                    tokens.web_resource_filter = false;
+                }
+                unregister_event(&wv, 56, &mut tokens.web_resource);
             }
             unregister_event(&wv4, 76, &mut tokens.download);
             if !ctrl.is_null() {
@@ -1332,6 +1876,7 @@ mod win {
             }
             drop(wv4);
             drop(wv);
+            drop(ctrl2);
             drop(ctrl);
             drop(env);
             if self.com_owned {
@@ -1354,10 +1899,12 @@ mod win {
     pub(super) fn test_host(target_url: &str) -> Host {
         Host {
             shared: Rc::new(RefCell::new(Shared {
+                target: Some(Target::Url(target_url.to_owned())),
                 target_url: Some(target_url.to_owned()),
                 ..Shared::default()
             })),
             requested_tab_url: Some(target_url.to_owned()),
+            requested_html_id: None,
             user_data_dir: None,
             com_owned: false,
             closed: true,
@@ -1384,14 +1931,34 @@ mod win {
     pub(in crate::live) struct Host;
 
     impl Host {
-        pub(in crate::live) fn open(_: usize, _: &str, _: PhysicalRect) -> Result<Self, String> {
+        pub(in crate::live) fn open(
+            _: usize,
+            _: &str,
+            _: PhysicalRect,
+            _: [u8; 3],
+        ) -> Result<Self, String> {
             Err("此版本仅在 Windows 支持抽屉内嵌网页视图，请在系统浏览器打开。".to_owned())
         }
+        pub(in crate::live) fn open_html(
+            _: usize,
+            _: u64,
+            _: Rc<str>,
+            _: PhysicalRect,
+            _: [u8; 3],
+        ) -> Result<Self, String> {
+            Err("此版本仅在 Windows 支持隔离页面预览，请查看源码。".to_owned())
+        }
+        pub(in crate::live) fn set_background(&mut self, _: [u8; 3]) {}
         pub(in crate::live) fn owner_hwnd(&self) -> usize {
             0
         }
         pub(in crate::live) fn navigate(&mut self, _: &str) {}
+        pub(in crate::live) fn navigate_html(&mut self, _: u64, _: Rc<str>) {}
         pub(in crate::live) fn retry_navigate(&mut self, _: &str) {}
+        pub(in crate::live) fn retry_navigate_html(&mut self, _: u64, _: Rc<str>) {}
+        pub(in crate::live) fn blocked_count(&self) -> u32 {
+            0
+        }
         pub(in crate::live) fn needs_reopen(&self) -> bool {
             false
         }
@@ -1596,5 +2163,85 @@ mod tests {
         host.navigate("https://example.org/b");
         assert_eq!(host.status(), Status::Loading("https://example.org/from-popup".into()));
         assert!(!host.poll());
+    }
+
+    #[test]
+    fn html_sandbox_csp_and_resource_policy_block_all_external_and_local_access() {
+        let doc = inject_html_csp("<!doctype html><html><head><title>Demo</title></head><body><script>1</script></body></html>").unwrap();
+        let head_pos = doc.to_ascii_lowercase().find("<head>").unwrap();
+        let csp_pos = doc.find("Content-Security-Policy").unwrap();
+        let title_pos = doc.find("<title>").unwrap();
+        assert!(head_pos < csp_pos && csp_pos < title_pos, "CSP must be injected first in <head>");
+        assert!(doc.contains("default-src 'none'"));
+        assert!(doc.contains("script-src 'unsafe-inline'"));
+        assert!(doc.contains("connect-src 'none'"));
+        assert!(doc.contains("base-uri 'none'"));
+        assert!(doc.contains("frame-src 'none'"));
+        assert!(doc.contains("object-src 'none'"));
+
+        let frag = inject_html_csp("<div>hello</div>").unwrap();
+        assert!(frag.starts_with("<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\""));
+        assert!(frag.contains("<body><div>hello</div></body>"));
+
+        let no_head = inject_html_csp("<html lang=\"zh\"><body>hi</body></html>").unwrap();
+        assert!(no_head.starts_with("<html lang=\"zh\"><head><meta http-equiv=\"Content-Security-Policy\""));
+
+        let fake_head_in_script = "<html><body><script>const x = '<head>';</script></body></html>";
+        let injected_script = inject_html_csp(fake_head_in_script).unwrap();
+        assert!(injected_script.starts_with("<html><head><meta http-equiv=\"Content-Security-Policy\""));
+
+        let oversized = "a".repeat(MAX_HTML_UTF16_BYTES / 2 + 10);
+        assert!(inject_html_csp(&oversized).is_err());
+
+        for ok in [
+            "about:blank",
+            "ABOUT:BLANK",
+            "data:image/png;base64,iVBORw0KGgo=",
+            "data:image/svg+xml,<svg/>",
+            "data:font/woff2;base64,AAAA",
+            "blob:null/1234",
+        ] {
+            assert!(allow_sandbox_resource(ok), "should allow {ok}");
+        }
+        for denied in [
+            "https://example.org/app.js",
+            "http://127.0.0.1:8080/api",
+            "ws://example.org/sock",
+            "wss://example.org/sock",
+            "file:///C:/Windows/win.ini",
+            "local://secret",
+            "ftp://example.org/a",
+            "data:text/html,<script>alert(1)</script>",
+            "data:application/xhtml+xml,<html/>",
+            "javascript:alert(1)",
+        ] {
+            assert!(!allow_sandbox_resource(denied), "should deny {denied}");
+        }
+
+        assert!(allow_sandbox_navigation("about:blank", true));
+        assert!(allow_sandbox_navigation("data:text/html;charset=utf-8;base64,PGgxPkhpPC9oMT4=", true));
+        assert!(allow_sandbox_navigation("data:text/html,<h1>Hi</h1>", true));
+        assert!(!allow_sandbox_navigation("about:blank", false));
+        assert!(!allow_sandbox_navigation("data:text/html;charset=utf-8;base64,PGgxPkhpPC9oMT4=", false));
+        assert!(!allow_sandbox_navigation("https://example.org/", true));
+        assert!(!allow_sandbox_navigation("file:///C:/secret", true));
+        assert!(!allow_sandbox_navigation("data:application/xhtml+xml,<html/>", true));
+        assert!(allow_sandbox_resource_with_context(
+            "data:text/html;charset=utf-8;base64,PGgxPkhpPC9oMT4=",
+            1,
+            true
+        ));
+        assert!(!allow_sandbox_resource_with_context(
+            "data:text/html;charset=utf-8;base64,PGgxPkhpPC9oMT4=",
+            1,
+            false
+        ));
+        assert!(!allow_sandbox_resource_with_context(
+            "data:text/html;charset=utf-8;base64,PGgxPkhpPC9oMT4=",
+            8,
+            true
+        ));
+        assert!(should_show_webview(true, &Status::LoadingHtml));
+        assert!(should_show_webview(true, &Status::ReadyHtml { blocked: 2 }));
     }
 }

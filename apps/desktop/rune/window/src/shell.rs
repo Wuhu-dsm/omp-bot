@@ -314,6 +314,13 @@ impl State {
         if crate::live::side::showing(self) && !crate::live::side::compact(self) {
             return width - crate::live::side::width(self);
         }
+        #[cfg(feature = "native")]
+        {
+            let docked = crate::live::links::docked_width(self);
+            if docked > 0. {
+                return (width - docked).max(0.);
+            }
+        }
         width
     }
     pub(crate) fn conversation_inset(&self) -> f32 {
@@ -502,7 +509,7 @@ fn switch(s: &mut State, id: Option<&str>, tx: &mut Tx) {
 
 #[cfg(feature = "native")]
 pub(crate) fn reading_return_focus<'a>(s: &State, tx: &'a Tx) -> Option<&'a str> {
-    if tx.focus_within("global-search") {
+    if tx.focus_within("global-search") || tx.focus_within("reading-search") {
         Some(if s.read_only { "stream" } else { "editor" })
     } else {
         tx.focused()
@@ -959,20 +966,36 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pb(30.)
         .child(chrome::titlebar(s, p));
     #[cfg(feature = "native")]
-    let (stage, drawer) = {
+    let (stage, docked_drawer, overlay_drawer) = {
         use crate::live::links::{self, Placement};
         let stage = stage.children(panels::reading_search::header(s, p));
         match links::panel(s) {
-            Some(Placement::Header(hints)) => (stage.child(hints), None),
-            Some(Placement::Overlay(reader)) => (stage, Some(reader)),
-            None => (stage, None),
+            Some(Placement::Header(hints)) => (stage.child(hints), None, None),
+            Some(Placement::Docked(reader)) => (stage, Some(reader), None),
+            Some(Placement::Overlay(reader)) => (stage, None, Some(reader)),
+            None => (stage, None, None),
         }
     };
-    root = root
+    let main = col()
+        .key("workspace-main")
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .h_full()
         .child(columns.child(stage.child(area)))
         .child(status::bar(s, p).absolute(0., (height - 30.).max(0.)));
     #[cfg(feature = "native")]
-    if let Some(drawer) = drawer {
+    let frame = row()
+        .key("workspace-frame")
+        .w_full()
+        .h_full()
+        .child(main)
+        .children(docked_drawer);
+    #[cfg(not(feature = "native"))]
+    let frame = row().key("workspace-frame").w_full().h_full().child(main);
+    root = root.child(frame);
+    #[cfg(feature = "native")]
+    if let Some(drawer) = overlay_drawer {
         root = root.child(drawer);
     }
     root = root

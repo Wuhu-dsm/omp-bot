@@ -2,7 +2,7 @@
 
 每次开工前在基准分支执行 `git pull --ff-only`，再创建开发 worktree 并记录 `$base = git rev-parse HEAD`。
 
-桌面端使用 **Rust + Rune**，主工作台禁止 Electron、wry、CEF 及 Web 前端依赖。仅在用户批准的 M2.5 右侧外链抽屉内按需动态加载系统隔离的 Microsoft Edge WebView2（零宿主 IPC、凭据与本地文件暴露）。界面使用简体中文，技术标识符保留原文。
+桌面端使用 **Rust + Rune**，主工作台禁止 Electron、wry、CEF 及 Web 前端依赖。仅在用户批准的 M2.5 右侧抽屉内（外链及用户点击确认后的 HTML 页面预览）按需动态加载系统隔离的 Microsoft Edge WebView2（零宿主 IPC、凭据与本地文件暴露；HTML 沙箱零联网且默认允许内联脚本）。界面使用简体中文，技术标识符保留原文。
 
 ## 界面还原与验收
 
