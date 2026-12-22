@@ -59,6 +59,9 @@ pub(crate) fn reconcile_for(s: &mut State, target: Target) {
         let view = paste_view_mut(s, target);
         view.inspector = None;
         view.hover = None;
+        if target == Target::Side && !crate::live::side::paste_visible(s) {
+            view.failure = None;
+        }
     }
 }
 

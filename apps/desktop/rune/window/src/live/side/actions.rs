@@ -399,7 +399,8 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !visible(s) || editing(s) || links::active(s) {
         return false;
     }
-    if crate::dock::paste::key_for(s, event, tx, crate::dock::paste::Target::Side) {
+    if paste_visible(s) && crate::dock::paste::key_for(s, event, tx, crate::dock::paste::Target::Side)
+    {
         return true;
     }
     if event.key == Key::Escape && event.mods == Mods::NONE {
