@@ -2018,253 +2018,22 @@ fn editor_ctrl_y_yank_pop_undo_and_redo_keys() {
 }
 
 #[test]
-fn editor_ctrl_c_clear_recall_limit_and_double_tap_exit() {
-    use std::time::{Duration, Instant};
-
-    let mut rt = dock_surface(960., 760., true, false);
-    click(&mut rt, "editor");
-    let t0 = Instant::now();
-    rt.update(|s, _| s.controls.editor.set_test_now(t0));
-
-    // 清空非空草稿通过 undo_group 记录，撤销恢复文本与选区。
-    set_draft(&mut rt, "草稿一", 0, 6);
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert_eq!(rt.state.draft.text, "");
-    assert_eq!(rt.state.controls.editor.clear_recall.len(), 1);
-    assert_eq!(
-        rt.state.controls.editor.notice(),
-        Some(editor_ops::CTRL_C_EXIT_NOTICE)
-    );
-    assert!(rt.state.intent.is_none());
-    key(&mut rt, Key::Command('-'), ctrl_mods());
-    assert_eq!(rt.state.draft.text, "草稿一");
-    assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (0, 6));
-
-    // 纯空白草稿会被清空但不进入 clear_recall。
-    set_draft(&mut rt, "   \n  ", 0, 0);
-    key(&mut rt, Key::Text("\u{03}".into()), ctrl_mods());
-    assert_eq!(rt.state.draft.text, "");
-    assert_eq!(rt.state.controls.editor.clear_recall.len(), 1);
-
-    // 上限 100：再清空 104 条（共 105 条非空），仅保留最新 100 条。
-    for i in 0..104 {
-        let item = format!("cleared-{i:03}");
-        set_draft(&mut rt, &item, item.len(), item.len());
-        key(&mut rt, Key::Command('c'), ctrl_mods());
-    }
-    assert_eq!(
-        rt.state.controls.editor.clear_recall.len(),
-        editor_ops::CLEAR_RECALL_LIMIT
-    );
-    assert_eq!(
-        rt.state.controls.editor.clear_recall.entries()[0],
-        "cleared-103"
-    );
-    assert_eq!(
-        rt.state.controls.editor.clear_recall.entries()[99],
-        "cleared-004"
-    );
-
-    // 多行未发送草稿：不在 row 0 时 Up 保持正常换行上移；在 row 0 时暂存草稿并回溯，Down 恢复草稿与撤销干净性。
-    rt.update(|s, _| s.controls.editor = Default::default());
-    set_draft(&mut rt, "old-1", 5, 5);
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    set_draft(&mut rt, "l0\nl1", 5, 5);
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-
-    // 在干净草稿上输入 "unsent"（产生一个 undo 步骤），再换行成 "unsent\nline2"。
-    rt.update(|s, _| {
-        s.draft.replace_text("unsent");
-        s.draft.set_caret(6);
-        s.draft.insert("\nline2");
-        s.draft.set_caret(s.draft.text.len());
-    });
-    rt.frame(0.);
-    // 光标在第 1 行时 Up 仅正常上移，不触发回溯。
-    key(&mut rt, Key::Up, Mods::NONE);
-    assert_eq!(rt.state.draft.text, "unsent\nline2");
-    assert!(rt.state.draft.focus < 7);
-
-    // 将光标移到 row 0 并按 Up，触发回溯；多行条目以光标 0 打开以便再次 Up 继续回溯。
-    key(&mut rt, Key::Home, Mods::NONE);
-    key(&mut rt, Key::Up, Mods::NONE);
-    assert_eq!(rt.state.draft.text, "l0\nl1");
-    assert_eq!(rt.state.draft.focus, 0);
-    // 多行条目不在末行时 Down 仅正常下移，不跳回较新条目。
-    key(&mut rt, Key::Down, Mods::NONE);
-    assert_eq!(rt.state.draft.text, "l0\nl1");
-    assert!(rt.state.draft.focus >= 3);
-    // 回到 row 0 再按 Up 命中更早条目 old-1。
-    key(&mut rt, Key::Up, Mods::NONE);
-    key(&mut rt, Key::Up, Mods::NONE);
-    assert_eq!(rt.state.draft.text, "old-1");
-    // 两次 Down 经 "l0\nl1" 恢复未发草稿 "unsent\nline2"，且原撤销栈完好。
-    key(&mut rt, Key::Down, Mods::NONE);
-    assert_eq!(rt.state.draft.text, "l0\nl1");
-    key(&mut rt, Key::Down, Mods::NONE);
-    assert_eq!(rt.state.draft.text, "unsent\nline2");
-    key(&mut rt, Key::Command('-'), ctrl_mods());
-    assert_eq!(rt.state.draft.text, "unsent");
-
-    // 500ms 双击退出逻辑（无 sleep，使用可注入时钟）：
-    let mut rt = dock_surface(960., 760., true, false);
-    click(&mut rt, "editor");
-    let t0 = Instant::now();
-    // 500ms 与 >500ms 不退出，499ms 退出。
-    rt.update(|s, _| s.controls.editor.set_test_now(t0));
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert!(rt.state.intent.is_none());
-    rt.update(|s, _| {
-        s.controls
-            .editor
-            .set_test_now(t0 + Duration::from_millis(500))
-    });
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert!(rt.state.intent.is_none(), "恰好 500ms 不应退出");
-    rt.update(|s, _| {
-        s.controls
-            .editor
-            .set_test_now(t0 + Duration::from_millis(1200))
-    });
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert!(rt.state.intent.is_none(), "超过 500ms 不应退出");
-    rt.update(|s, _| {
-        s.controls
-            .editor
-            .set_test_now(t0 + Duration::from_millis(1699))
-    });
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert_eq!(rt.state.intent, Some(Intent::Send("/exit".into())));
-
-    // 非空草稿第一次清空，499ms 内第二次退出。
-    let mut rt = dock_surface(960., 760., true, false);
-    click(&mut rt, "editor");
-    set_draft(&mut rt, "bye", 3, 3);
-    rt.update(|s, _| s.controls.editor.set_test_now(t0));
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert_eq!(rt.state.draft.text, "");
-    assert!(rt.state.intent.is_none());
-    rt.update(|s, _| {
-        s.controls
-            .editor
-            .set_test_now(t0 + Duration::from_millis(499))
-    });
-    key(&mut rt, Key::Text("c".into()), ctrl_mods());
-    assert_eq!(rt.state.intent, Some(Intent::Send("/exit".into())));
-
-    // 中间插入其他按键会重置双击计时。
-    let mut rt = dock_surface(960., 760., true, false);
-    click(&mut rt, "editor");
-    rt.update(|s, _| s.controls.editor.set_test_now(t0));
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    key(&mut rt, Key::Command('a'), ctrl_mods());
-    rt.update(|s, _| {
-        s.controls
-            .editor
-            .set_test_now(t0 + Duration::from_millis(100))
-    });
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert!(rt.state.intent.is_none());
-
-    // 长按重复与各类守护条件均不得退出，附件不得被静默丢弃。
-    let mut rt = dock_surface(960., 760., true, false);
-    click(&mut rt, "editor");
-    rt.update(|s, _| s.controls.editor.set_test_now(t0));
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    rt.update(|s, _| {
-        s.controls
-            .editor
-            .set_test_now(t0 + Duration::from_millis(100))
-    });
-    repeat_with(
-        &mut rt,
-        rune::PhysicalKeyCode::KeyC,
-        Key::Command('c'),
-        ctrl_mods(),
-    );
-    assert!(rt.state.intent.is_none(), "长按 Ctrl+C 不得退出");
-
-    for guard in [
-        "stopping",
-        "read_only",
-        "intent",
-        "ime",
-        "approval",
-        "picker",
-        "menu",
-        "attachments",
-        "unfocused",
-    ] {
-        let mut rt = dock_surface(960., 760., true, false);
-        click(&mut rt, "editor");
-        rt.update(|s, _| {
-            s.controls.editor.set_test_now(t0);
-            match guard {
-                "stopping" => s.sample = serde_json::json!({"actions":{"stop":"stop-1"}}),
-                "read_only" => s.read_only = true,
-                "intent" => s.intent = Some(Intent::Send("pending".into())),
-                "approval" => s.show_approval = true,
-                "picker" => s.ui.model_picker = Some("layer/1".into()),
-                "menu" => s.controls.menu = Some(dock::Menu::Model),
-                "attachments" => s.ui.attachments.push("keep.md".into()),
-                "unfocused" => s.controls.editor_focus = false,
-                "ime" => {}
-                _ => unreachable!(),
-            }
-        });
-        if guard == "ime" {
-            rt.ime(rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
-            rt.frame(0.);
-        }
-        rt.update(|s, tx| {
-            let _ = controls::editor_key(
-                s,
-                &KeyEvent {
-                    key: Key::Command('c'),
-                    mods: ctrl_mods(),
-                },
-                tx,
-            );
-            s.controls
-                .editor
-                .set_test_now(t0 + Duration::from_millis(100));
-            let _ = controls::editor_key(
-                s,
-                &KeyEvent {
-                    key: Key::Command('c'),
-                    mods: ctrl_mods(),
-                },
-                tx,
-            );
-        });
-        if guard == "intent" {
-            assert_eq!(
-                rt.state.intent,
-                Some(Intent::Send("pending".into())),
-                "guard={guard}"
-            );
-        } else {
-            assert!(rt.state.intent.is_none(), "guard={guard}");
-        }
-        if guard == "attachments" {
-            assert_eq!(rt.state.ui.attachments, ["keep.md"], "附件不得被静默清空");
-            assert_eq!(
-                rt.state.controls.editor.notice(),
-                Some(editor_ops::CTRL_C_ATTACHMENTS_NOTICE)
-            );
-        }
-    }
-}
-
-#[test]
-fn clear_last_inline_attachment_does_not_prompt_removal_or_exit() {
+fn clear_last_inline_attachment_via_select_all_delete_does_not_exit() {
     let mut rt = dock_surface(960., 760., true, false);
     rt.update(|s, _| s.ui.files = vec!["笔记.md".into()]);
     click(&mut rt, "attachBtn");
     click(&mut rt, "picker-files");
     click(&mut rt, "picker-item-0");
     assert_eq!(rt.state.ui.attachments, ["笔记.md"]);
+    // Ctrl+C 不再清空草稿或附件。
     key(&mut rt, Key::Command('c'), ctrl_mods());
+    assert!(!rt.state.draft.text.is_empty());
+    assert_eq!(rt.state.ui.attachments, ["笔记.md"]);
+    assert!(rt.state.controls.editor.notice().is_none());
+    assert!(rt.state.intent.is_none());
+    // 全选后删除最后一枚正文附件也不提示移除或触发退出。
+    key(&mut rt, Key::Command('a'), ctrl_mods());
+    key(&mut rt, Key::Backspace, Mods::NONE);
     assert!(rt.state.draft.text.is_empty());
     assert!(rt.state.ui.attachments.is_empty());
     assert!(rt.state.controls.editor.notice().is_none());
@@ -2304,45 +2073,209 @@ fn editor_ctrl_z_windows_suspend_noop() {
 
 #[test]
 fn editor_focus_loss_clears_transient_state() {
-    use std::time::{Duration, Instant};
-
     let mut rt = dock_surface(960., 760., true, false);
     click(&mut rt, "editor");
-    let t0 = Instant::now();
-    set_draft(&mut rt, "keep-recall", 11, 11);
-    rt.update(|s, _| s.controls.editor.set_test_now(t0));
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert_eq!(rt.state.controls.editor.clear_recall.len(), 1);
+    set_draft(&mut rt, "keep-draft", 10, 10);
+    key(&mut rt, Key::Command('z'), ctrl_mods());
     assert_eq!(
         rt.state.controls.editor.notice(),
-        Some(editor_ops::CTRL_C_EXIT_NOTICE)
+        Some(editor_ops::SUSPEND_UNSUPPORTED_NOTICE)
     );
     key(&mut rt, Key::Text("]".into()), ctrl_mods());
     assert!(rt.state.controls.editor.is_jump_armed());
 
-    // 焦点移走时必须清理 jump 与 Ctrl+C 瞬态提示/计时，同时保留 clear_recall。
+    // 焦点移走时必须清理 jump 与瞬态提示，同时保留草稿。
     rt.update(|_, tx| tx.focus("modelTrigger", true));
     rt.frame(0.);
     assert!(!rt.state.controls.editor_focus);
     assert!(!rt.state.controls.editor.is_jump_armed());
     assert!(rt.state.controls.editor.notice().is_none());
-    assert_eq!(rt.state.controls.editor.clear_recall.len(), 1);
+    assert_eq!(rt.state.draft.text, "keep-draft");
 
-    // 重新聚焦后 100ms 内按一次 Ctrl+C 不得触发退出（计时已被失焦清理）。
+    // 重新聚焦后 切到 read_only 卸载编辑框也必须触发失焦清理。
     click(&mut rt, "editor");
-    rt.update(|s, _| {
-        s.controls
-            .editor
-            .set_test_now(t0 + Duration::from_millis(100))
-    });
-    key(&mut rt, Key::Command('c'), ctrl_mods());
-    assert!(rt.state.intent.is_none());
-
-    // 切到 read_only 卸载编辑框也必须触发失焦清理。
     key(&mut rt, Key::Text("]".into()), ctrl_mods());
     assert!(rt.state.controls.editor.is_jump_armed());
     rt.update(|s, _| s.read_only = true);
     rt.frame(0.);
     assert!(!rt.state.controls.editor_focus);
     assert!(!rt.state.controls.editor.is_jump_armed());
+}
+
+#[test]
+fn editor_ctrl_c_copies_selection_and_never_clears_or_exits() {
+    let mut rt = dock_surface(960., 760., true, false);
+    let clipboard = rune::clipboard::memory();
+    let clip_text = |c: &rune::clipboard::MemoryClipboard| c.text().as_deref().map(String::as_str).map(str::to_owned);
+    clipboard.set_text("原有剪贴板");
+    rt.use_clipboard(&clipboard);
+    click(&mut rt, "editor");
+
+    // 1. 编辑器内有选区（含多行中文、表情与反向选区）：Ctrl+C 复制选区，保留草稿与选区，无退出提示与意图。
+    let text = "首行\n甲\u{1f431}乙丙";
+    let start = "首行\n".len();
+    let end = start + "甲\u{1f431}乙".len();
+    for ev_key in [
+        Key::Command('c'),
+        Key::Command('C'),
+        Key::Text("c".into()),
+        Key::Text("\u{03}".into()),
+    ] {
+        clipboard.set_text("原有剪贴板");
+        set_draft(&mut rt, text, end, start);
+        key(&mut rt, ev_key, ctrl_mods());
+        assert_eq!(clip_text(&clipboard).as_deref(), Some("甲\u{1f431}乙"));
+        assert_eq!(rt.state.draft.text, text);
+        assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (end, start));
+        assert!(rt.state.controls.editor.notice().is_none());
+        assert!(rt.state.intent.is_none());
+    }
+
+    // 2. 光标折叠（无选区）时按一次或连续多次 Ctrl+C：不清空草稿、不覆写剪贴板、不触发 /exit。
+    clipboard.set_text("保留旧内容");
+    set_draft(&mut rt, "不要清空", 6, 6);
+    key(&mut rt, Key::Command('c'), ctrl_mods());
+    key(&mut rt, Key::Command('c'), ctrl_mods());
+    assert_eq!(clip_text(&clipboard).as_deref(), Some("保留旧内容"));
+    assert_eq!(rt.state.draft.text, "不要清空");
+    assert!(rt.state.controls.editor.notice().is_none());
+    assert!(rt.state.intent.is_none());
+
+    // 3. 空草稿连续按 Ctrl+C 多次均不得触发 /exit，也不覆写剪贴板。
+    set_draft(&mut rt, "", 0, 0);
+    for _ in 0..3 {
+        key(&mut rt, Key::Command('c'), ctrl_mods());
+    }
+    assert_eq!(clip_text(&clipboard).as_deref(), Some("保留旧内容"));
+    assert!(rt.state.controls.editor.notice().is_none());
+    assert!(rt.state.intent.is_none());
+
+    // 4. 重复按键与各类守护态下均不得清空草稿/附件或退出。
+    for guard in [
+        "stopping",
+        "read_only",
+        "intent",
+        "ime",
+        "approval",
+        "picker",
+        "menu",
+        "attachments",
+        "unfocused",
+    ] {
+        let mut rt = dock_surface(960., 760., true, false);
+        let clip = rune::clipboard::memory();
+        clip.set_text("guard-keep");
+        rt.use_clipboard(&clip);
+        click(&mut rt, "editor");
+        set_draft(&mut rt, "keep", 4, 4);
+        rt.update(|s, _| match guard {
+            "stopping" => s.sample = serde_json::json!({"actions":{"stop":"stop-1"}}),
+            "read_only" => s.read_only = true,
+            "intent" => s.intent = Some(Intent::Send("pending".into())),
+            "approval" => s.show_approval = true,
+            "picker" => s.ui.model_picker = Some("layer/1".into()),
+            "menu" => s.controls.menu = Some(dock::Menu::Model),
+            "attachments" => s.ui.attachments.push("keep.md".into()),
+            "unfocused" => s.controls.editor_focus = false,
+            "ime" => {}
+            _ => unreachable!(),
+        });
+        if guard == "ime" {
+            rt.ime(rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+            rt.frame(0.);
+        }
+        rt.update(|s, tx| {
+            for _ in 0..2 {
+                let _ = controls::editor_key(
+                    s,
+                    &KeyEvent {
+                        key: Key::Command('c'),
+                        mods: ctrl_mods(),
+                    },
+                    tx,
+                );
+            }
+        });
+        rt.frame(0.);
+        if guard == "intent" {
+            assert_eq!(rt.state.intent, Some(Intent::Send("pending".into())));
+        } else {
+            assert!(rt.state.intent.is_none(), "guard={guard}");
+        }
+        if guard == "attachments" {
+            assert_eq!(rt.state.ui.attachments, ["keep.md"], "附件不得被清空");
+        }
+        assert_eq!(rt.state.draft.text, "keep", "guard={guard}");
+        assert_eq!(clip_text(&clip).as_deref(), Some("guard-keep"), "guard={guard}");
+    }
+
+    // 5. 长按重复 Ctrl+C 不得退出，也不覆写剪贴板。
+    let mut rt = dock_surface(960., 760., true, false);
+    let clip = rune::clipboard::memory();
+    clip.set_text("repeat-keep");
+    rt.use_clipboard(&clip);
+    click(&mut rt, "editor");
+    set_draft(&mut rt, "selected", 0, 8);
+    repeat_with(
+        &mut rt,
+        rune::PhysicalKeyCode::KeyC,
+        Key::Command('c'),
+        ctrl_mods(),
+    );
+    repeat_with(
+        &mut rt,
+        rune::PhysicalKeyCode::KeyC,
+        Key::Command('c'),
+        ctrl_mods(),
+    );
+    assert!(rt.state.intent.is_none());
+    assert_eq!(rt.state.draft.text, "selected");
+    assert_eq!(clip_text(&clip).as_deref(), Some("repeat-keep"));
+}
+
+#[test]
+fn editor_ctrl_c_copies_stream_selection_when_editor_has_none() {
+    let mut rt = runtime();
+    let clipboard = rune::clipboard::memory();
+    let clip_text = |c: &rune::clipboard::MemoryClipboard| {
+        c.text()
+            .as_deref()
+            .map(String::as_str)
+            .map(str::to_owned)
+    };
+    clipboard.set_text("old");
+    rt.use_clipboard(&clipboard);
+    // 先在对话气泡内文字区域拖选正文（"请保留草稿。"；气泡内边距为 px=18+1, py=13+1）。
+    let [left, top, width, height] = rt.presented("question").unwrap().0;
+    let y = top + height * 0.5;
+    rt.pointer_move(left + 19., y);
+    rt.pointer_down(left + 19., y);
+    rt.pointer_move(left + width - 19., y);
+    rt.pointer_up(left + width - 19., y);
+    rt.frame(0.);
+    assert!(rt.text_selection().is_some(), "拖选气泡文字后应形成文本选区");
+
+    // 1. 流焦点下验证 Key::Text("\u{03}") + Ctrl 也能复制选区。
+    key(&mut rt, Key::Text("\u{03}".into()), ctrl_mods());
+    assert_eq!(clip_text(&clipboard).as_deref(), Some("请保留草稿。"));
+    assert!(rt.state.intent.is_none());
+
+    // 2. 将焦点交给编辑器（保持自身无选区）时，若流选区仍存在，Ctrl+C 应复制流选区且不清空/不退出；
+    //    若 Rune 在切焦点时清除了流选区，则 Ctrl+C 必须保持旧剪贴板不变且不退出。
+    clipboard.set_text("old");
+    rt.update(|s, tx| {
+        s.controls.editor_focus = true;
+        s.draft.set_caret(0);
+        tx.focus("editor", false);
+    });
+    rt.frame(0.);
+    let still_selected = rt.text_selection().is_some();
+    key(&mut rt, Key::Command('c'), ctrl_mods());
+    assert!(rt.state.intent.is_none());
+    assert_eq!(rt.state.draft.text, "");
+    if still_selected {
+        assert_eq!(clip_text(&clipboard).as_deref(), Some("请保留草稿。"));
+    } else {
+        assert_eq!(clip_text(&clipboard).as_deref(), Some("old"));
+    }
 }

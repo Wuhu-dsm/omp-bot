@@ -1,15 +1,9 @@
-//! 编辑器纯文本编辑原语：词边界、跳转、KillRing、清空回溯、分页、撤销/重做别名与挂起/拼写无操作。
+//! 编辑器纯文本编辑原语：词边界、跳转、KillRing、分页、撤销/重做别名与挂起/拼写无操作。
 //! 与窗口、宿主和协议解耦，仅依赖标准库与 `rune::TextEdit` 公开方法。
 
 use rune::{Key, KeyEvent, Mods, TextEdit};
-use std::collections::VecDeque;
-use std::time::{Duration, Instant};
 
 pub(crate) const KILL_RING_LIMIT: usize = 60;
-pub(crate) const CLEAR_RECALL_LIMIT: usize = 100;
-pub(crate) const CTRL_C_EXIT_WINDOW: Duration = Duration::from_millis(500);
-pub(crate) const CTRL_C_EXIT_NOTICE: &str = "再按一次 Ctrl+C 退出";
-pub(crate) const CTRL_C_ATTACHMENTS_NOTICE: &str = "请先移除附件再退出";
 pub(crate) const SUSPEND_UNSUPPORTED_NOTICE: &str = "当前平台不支持挂起（Ctrl+Z）";
 const COMPOSER_MAX_VISIBLE_LINES: usize = 7;
 
@@ -205,143 +199,13 @@ impl KillRing {
     }
 }
 
-#[derive(Clone, Debug)]
-struct StashedDraft {
-    edit: TextEdit,
-}
-
-impl StashedDraft {
-    fn capture(draft: &TextEdit) -> Self {
-        Self {
-            edit: draft.clone(),
-        }
-    }
-
-    fn restore(mut self, draft: &mut TextEdit) {
-        self.edit.focused = draft.focused;
-        *draft = self.edit;
-    }
-}
-
-#[derive(Clone, Debug)]
-struct RecallSession {
-    index: usize,
-    stashed: StashedDraft,
-    snapshot: Snapshot,
-}
-
-/// `Ctrl+C` 清空草稿回溯环（上限 100，对齐 OMP `composer.tsx:378,1857-1878,2011-2066`）。
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ClearRecall {
-    entries: VecDeque<String>,
-    active: Option<RecallSession>,
-}
-
-impl ClearRecall {
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn entries(&self) -> &VecDeque<String> {
-        &self.entries
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub(crate) fn push(&mut self, text: &str) {
-        if text.trim().is_empty() {
-            return;
-        }
-        self.entries.push_front(text.to_owned());
-        if self.entries.len() > CLEAR_RECALL_LIMIT {
-            self.entries.pop_back();
-        }
-    }
-
-    pub(crate) fn cancel(&mut self) {
-        self.active = None;
-    }
-
-    fn ensure_active(&mut self, draft: &TextEdit, root: &str) {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|session| !session.snapshot.matches_content(draft, root))
-        {
-            self.active = None;
-        }
-    }
-
-    pub(crate) fn is_browsing(&mut self, draft: &TextEdit, root: &str) -> bool {
-        self.ensure_active(draft, root);
-        self.active.is_some()
-    }
-
-    pub(crate) fn recall_up(&mut self, draft: &mut TextEdit, root: &str) -> bool {
-        self.ensure_active(draft, root);
-        if self.entries.is_empty() {
-            return false;
-        }
-        let (next_idx, stashed) = match self.active.take() {
-            Some(session) => {
-                if session.index + 1 >= self.entries.len() {
-                    self.active = Some(session);
-                    return true;
-                }
-                (session.index + 1, session.stashed)
-            }
-            None => (0, StashedDraft::capture(draft)),
-        };
-        let entry = self.entries[next_idx].clone();
-        let caret = if entry.contains('\n') { 0 } else { entry.len() };
-        draft.replace_text(entry);
-        draft.set_caret(caret);
-        self.active = Some(RecallSession {
-            index: next_idx,
-            stashed,
-            snapshot: Snapshot::capture(draft, root),
-        });
-        true
-    }
-
-    pub(crate) fn recall_down(&mut self, draft: &mut TextEdit, root: &str) -> bool {
-        self.ensure_active(draft, root);
-        let Some(session) = self.active.take() else {
-            return false;
-        };
-        if session.index == 0 {
-            session.stashed.restore(draft);
-            return true;
-        }
-        let next_idx = session.index - 1;
-        let entry = self.entries[next_idx].clone();
-        let caret = entry.len();
-        draft.replace_text(entry);
-        draft.set_caret(caret);
-        self.active = Some(RecallSession {
-            index: next_idx,
-            stashed: session.stashed,
-            snapshot: Snapshot::capture(draft, root),
-        });
-        true
-    }
-}
-
-/// 编辑器 M2.1 瞬态状态集合（对齐锁定版 OMP `2447d2b`）。
+/// 编辑器 M2.1 瞬态状态集合（对齐锁定版 OMP `2447d2b`；2026-12-22 裁决桌面端 `Ctrl+A` 全选、`Ctrl+C` 复制）。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EditorOps {
     pub(crate) kill_ring: KillRing,
-    pub(crate) clear_recall: ClearRecall,
     pub(crate) jump: Option<JumpState>,
     preferred_col: Option<(Snapshot, usize)>,
-    last_ctrl_c: Option<Instant>,
     notice: Option<&'static str>,
-    #[cfg(test)]
-    test_now: Option<Instant>,
 }
 
 /// 已识别的 M2.1 编辑动作（对齐锁定版 OMP `2447d2b` 默认键位，不含 `Ctrl+C`/`Ctrl+D` 应用级流程）。
@@ -370,12 +234,6 @@ pub(crate) enum EditAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CtrlCOutcome {
-    pub(crate) exit: bool,
-    pub(crate) mutated: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JumpOutcome {
     NotArmed,
     Consumed,
@@ -392,86 +250,12 @@ impl EditorOps {
     pub(crate) fn clear_transient(&mut self) {
         self.jump = None;
         self.preferred_col = None;
-        self.last_ctrl_c = None;
         self.notice = None;
         self.kill_ring.break_chain();
     }
 
     pub(crate) fn notice(&self) -> Option<&'static str> {
         self.notice
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_test_now(&mut self, now: Instant) {
-        self.test_now = Some(now);
-    }
-
-    fn now(&self) -> Instant {
-        #[cfg(test)]
-        if let Some(now) = self.test_now {
-            return now;
-        }
-        Instant::now()
-    }
-
-    /// 清空草稿（经 `undo_group` 记录）并将非空白文本写入 `clear_recall`（上限 100）。
-    pub(crate) fn clear_draft(&mut self, draft: &mut TextEdit, _root: &str) -> bool {
-        self.clear_recall.cancel();
-        if draft.text.is_empty() {
-            return false;
-        }
-        let cleared = draft.text.clone();
-        self.clear_recall.push(&cleared);
-        replace_range_recorded(draft, 0, draft.text.len(), "");
-        true
-    }
-
-    /// 对齐 OMP `input-controller.ts:2318-2366`（默认 `confirmClear = "off"`）：
-    /// 非空草稿先清空并入回溯环；空闲、无附件、非长按且距上次 `< 500ms` 时请求退出。
-    pub(crate) fn handle_ctrl_c(
-        &mut self,
-        draft: &mut TextEdit,
-        root: &str,
-        can_exit: bool,
-        has_attachments: bool,
-        repeat: bool,
-    ) -> CtrlCOutcome {
-        self.jump = None;
-        self.preferred_col = None;
-        self.kill_ring.break_chain();
-        if repeat {
-            return CtrlCOutcome {
-                exit: false,
-                mutated: false,
-            };
-        }
-        let now = self.now();
-        let prev = self.last_ctrl_c.take();
-        if let Some(prev) = prev
-            && draft.text.is_empty()
-            && can_exit
-            && !has_attachments
-            && now.saturating_duration_since(prev) < CTRL_C_EXIT_WINDOW
-        {
-            self.notice = None;
-            return CtrlCOutcome {
-                exit: true,
-                mutated: false,
-            };
-        }
-        let mutated = self.clear_draft(draft, root);
-        if can_exit && !has_attachments {
-            self.last_ctrl_c = Some(now);
-            self.notice = Some(CTRL_C_EXIT_NOTICE);
-        } else {
-            self.last_ctrl_c = None;
-            self.notice = if has_attachments && draft.text.is_empty() {
-                Some(CTRL_C_ATTACHMENTS_NOTICE)
-            } else {
-                None
-            };
-        }
-        CtrlCOutcome { exit: false, mutated }
     }
 
     pub(crate) fn is_jump_armed(&self) -> bool {
@@ -516,7 +300,6 @@ impl EditorOps {
         if !matches!(action, EditAction::PageUp { .. } | EditAction::PageDown { .. }) {
             self.preferred_col = None;
         }
-        self.last_ctrl_c = None;
         self.notice = None;
         if !matches!(
             action,
@@ -637,9 +420,6 @@ impl EditorOps {
                     start
                 };
                 let mutated = self.kill_range(draft, root, from, draft.focus, KillMerge::Prepend);
-                if mutated {
-                    self.clear_recall.cancel();
-                }
                 ApplyOutcome {
                     mutated,
                     hide_completion: false,
@@ -653,9 +433,6 @@ impl EditorOps {
                     end
                 };
                 let mutated = self.kill_range(draft, root, draft.focus, to, KillMerge::Append);
-                if mutated {
-                    self.clear_recall.cancel();
-                }
                 ApplyOutcome {
                     mutated,
                     hide_completion: false,
@@ -663,9 +440,6 @@ impl EditorOps {
             }
             EditAction::Yank => {
                 let mutated = self.kill_ring.yank(draft, root);
-                if mutated {
-                    self.clear_recall.cancel();
-                }
                 ApplyOutcome {
                     mutated,
                     hide_completion: false,
@@ -673,9 +447,6 @@ impl EditorOps {
             }
             EditAction::YankPop => {
                 let mutated = self.kill_ring.yank_pop(draft, root);
-                if mutated {
-                    self.clear_recall.cancel();
-                }
                 ApplyOutcome {
                     mutated,
                     hide_completion: false,
@@ -691,9 +462,6 @@ impl EditorOps {
                     None,
                 );
                 let mutated = draft.content_revision() != before;
-                if mutated {
-                    self.clear_recall.cancel();
-                }
                 ApplyOutcome {
                     mutated,
                     hide_completion: false,
@@ -709,9 +477,6 @@ impl EditorOps {
                     None,
                 );
                 let mutated = draft.content_revision() != before;
-                if mutated {
-                    self.clear_recall.cancel();
-                }
                 ApplyOutcome {
                     mutated,
                     hide_completion: false,
@@ -793,7 +558,7 @@ impl EditorOps {
     }
 }
 
-/// 识别对齐锁定版 OMP `2447d2b` 的 M2.1 按键（`Ctrl+C`/`Ctrl+D` 由 `controls::editor_key` 处理；2026-12-22 裁决桌面端 `Ctrl+A` 覆盖为全选，行首保留 `Home`）。
+/// 识别对齐锁定版 OMP `2447d2b` 的 M2.1 按键（`Ctrl+C`/`Ctrl+D` 由 `controls::editor_key` 处理；2026-12-22 裁决桌面端 `Ctrl+A` 覆盖为全选、`Ctrl+C` 覆盖为复制选区，行首保留 `Home`）。
 pub(crate) fn classify(ev: &KeyEvent) -> Option<EditAction> {
     let m = ev.mods;
     let ctrl = m.ctrl;
@@ -1221,16 +986,6 @@ fn word_boundary(text: &str, offset: usize, forward: bool) -> usize {
 
 fn in_bounds(index: isize, len: usize) -> Option<usize> {
     (0 <= index && (index as usize) < len).then_some(index as usize)
-}
-
-pub(crate) fn at_logical_line_edge(text: &str, offset: usize, top: bool) -> bool {
-    let lines = logical_lines(text);
-    let (row, _) = line_and_col(text, &lines, offset);
-    if top {
-        row == 0
-    } else {
-        row + 1 >= lines.len()
-    }
 }
 
 fn logical_lines(text: &str) -> Vec<(usize, usize)> {

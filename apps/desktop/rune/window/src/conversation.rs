@@ -412,7 +412,8 @@ fn stream_key(_s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     use rune::Key;
     let m = ev.mods;
     let copy = matches!(ev.key, Key::Command('c' | 'C'))
-        || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("c"));
+        || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("c"))
+        || (m.ctrl && !m.alt && !m.logo && matches!(&ev.key, Key::Text(t) if t == "\u{03}"));
     let copy_mods = if m.alt {
         !m.ctrl && !m.logo && !m.shift
     } else {

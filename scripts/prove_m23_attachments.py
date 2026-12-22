@@ -200,7 +200,10 @@ def file_edits(ui, server):
     fresh = controls(ui, ['attachment-0'])
     new_number = int(original['draft'].removeprefix('前文 #')) + 1
     assert fresh['draft'] == f"{redo['draft']}#{new_number}" and fresh['attachments'] == ['info.txt']
-    empty = ui.action('key', key='c', ctrl=True)
+    copied = ui.action('key', key='c', ctrl=True)
+    assert copied['draft'] == fresh['draft'] and copied['attachments'] == ['info.txt']
+    ui.action('key', key='a', ctrl=True)
+    empty = ui.action('key', key='Backspace')
     assert not empty['draft'] and not empty['attachments']
     choose_file(ui, 'image.png')
     image = controls(ui, ['view-attachment-0', 'attachment-0'])
