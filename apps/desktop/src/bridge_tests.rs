@@ -827,3 +827,67 @@ fn unrelated_req_rejection_does_not_reject_current_receipt() {
     tracker.apply_snapshot(&json!({"receipts":[{"req":"r-1","status":"accepted"}]}));
     assert_eq!(tracker.current().unwrap().explicit, Some(ExplicitReceipt::Accepted));
 }
+
+#[test]
+fn canonicalized_model_display_name_updates_active_and_pictures() -> io::Result<()> {
+    let base = Path::new(r"D:\Codex\tmp\omp-host-tests");
+    std::fs::create_dir_all(base)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let home = base.join(format!("bridge-model-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(home.join("workspace"))?;
+    std::fs::create_dir_all(home.join("sessions"))?;
+
+    let result = (|| -> io::Result<()> {
+        let catalog = crate::catalog::Catalog::new(
+            "cn:deepseek-v4-flash",
+            Some(r#"[{"id":"cn:deepseek-v4-flash","input":["text"]},{"id":"cn:minimax-m4","input":["text","image"]}]"#),
+        )?;
+        let mut bridge = Bridge::new(&home, &catalog, false);
+        bridge.root = Some("r".into());
+        let grant = json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""});
+        bridge.connection = Some(mock_static_grant(grant));
+        bridge.list_due = false;
+        let mut input = Vec::new();
+        let mut ui = Vec::new();
+        let init = json!({"sf":"s","s":1,"ops":[
+            ["add","bar","s",null,{"id":"bar","k":"row","p":{"role":"omp.composer.model"},"c":[
+                {"id":"bar/model/name","k":"text","p":{"spans":[{"t":"cn:MiniMax-m4"}]}}
+            ]}]
+        ]});
+        bridge.feed(
+            format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init}\x1b\\").as_bytes(),
+            &mut input,
+            &mut ui,
+        )?;
+        let msg: Value = serde_json::from_slice(&ui)?;
+        assert_eq!(bridge.model(), "cn:minimax-m4");
+        assert_eq!(msg["model"], "cn:minimax-m4");
+        assert_eq!(msg["pictures"], true);
+
+        // 歧义的大小写重名不得猜测切换。
+        let ambig = crate::catalog::Catalog::new("cn:Alpha", Some(r#"["cn:Alpha","cn:alpha"]"#))?;
+        let mut bridge2 = Bridge::new(&home, &ambig, false);
+        bridge2.root = Some("r".into());
+        bridge2.connection = Some(mock_static_grant(
+            json!({"host":"host","epoch":"valid","root":"r","window":"main","approval":""}),
+        ));
+        bridge2.list_due = false;
+        ui.clear();
+        let init2 = json!({"sf":"s","s":1,"ops":[
+            ["add","bar","s",null,{"id":"bar","k":"row","p":{"role":"omp.composer.model"},"c":[
+                {"id":"bar/model/name","k":"text","p":{"spans":[{"t":"cn:ALPHA"}]}}
+            ]}]
+        ]});
+        bridge2.feed(
+            format!("\x1b_tsp;o;{{\"id\":\"s\"}}\x1b\\\x1b_tsp;f;{init2}\x1b\\").as_bytes(),
+            &mut input,
+            &mut ui,
+        )?;
+        assert_eq!(bridge2.model(), "cn:Alpha");
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&home);
+    result
+}

@@ -29,7 +29,7 @@ Windows 桌面已锁定 **Rust + Rune**。每个切片的界面与交互均须�
 | `OMP_BOT_API_KEY` | 本机服务密钥。缺少时先显示欢迎页，可连接本机模型或取消退出。不要提交到仓库 |
 | `OMP_BOT_HOME` | 独立资料目录，默认 `D:\Codex\work\omp-bot\profile`。首次使用须为空或不存在，历史和附件工作区在此隔离 |
 | `OMP_BOT_PORT`、`OMP_BOT_MODEL` | 默认 `7863`、`cn:deepseek-v4-flash` |
-| `OMP_BOT_MODELS` | 可选的本机模型 JSON 数组，如 `["fake-model",{"id":"fake-2","input":["text","image"]}]`。使用服务实际提供的 ID，须包含当前模型。图片只向声明可接收图片的模型提供 |
+| `OMP_BOT_MODELS` | 可选的本机模型 JSON 数组，如 `["fake-model",{"id":"fake-2","input":["text","image"]}]`。未设置且 `OMP_BOT_MODEL` 为空或内置模型时，默认内置 `cn:deepseek-v4-flash`（仅文本）与 `cn:minimax-m4`（`["text","image"]`，多模态）供切换；设为其他自定义 `OMP_BOT_MODEL` 且未设 `OMP_BOT_MODELS` 时仍仅注册该单模型。使用服务实际提供的 ID，须包含当前模型。图片只向声明可接收图片的模型提供 |
 | `OMP_BOT_APPROVAL` | 默认无写工具。显式设为 `write` 后，写入需逐次选择 OMP 给出的审批选项 |
 
 输入 `/` 可查看本期允许的命令。补全只插入文字。通过输入器的附件入口选择专用 `workspace` 中支持的文件，正文里的路径不会触发读取。每次执行和切片都须[核对遗留项和 UI 证据](docs/repository-checks.md)，未清零不合入。

@@ -27,6 +27,21 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const MAX_CONSECUTIVE_RECONNECTS: u32 = 3;
+const DEFAULT_MODEL: &str = "cn:deepseek-v4-flash";
+const BUILTIN_MODELS: &str = r#"[{"id":"cn:deepseek-v4-flash","input":["text"]},{"id":"cn:minimax-m4","input":["text","image"]}]"#;
+
+fn resolve_catalog(
+    configured_model: Option<&str>,
+    configured_models: Option<&str>,
+) -> io::Result<catalog::Catalog> {
+    let model = configured_model.unwrap_or(DEFAULT_MODEL);
+    let models = match configured_models {
+        Some(value) => Some(value),
+        None if matches!(model, "cn:deepseek-v4-flash" | "cn:minimax-m4") => Some(BUILTIN_MODELS),
+        None => None,
+    };
+    catalog::Catalog::new(model, models)
+}
 
 enum Event {
     Intent(Value),
@@ -183,8 +198,10 @@ fn run(
     let home = env::var_os("OMP_BOT_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(default_home);
-    let model = env::var("OMP_BOT_MODEL").unwrap_or_else(|_| "cn:deepseek-v4-flash".into());
-    let mut catalog = catalog::Catalog::new(&model, env::var("OMP_BOT_MODELS").ok().as_deref())?;
+    let configured_model = env::var("OMP_BOT_MODEL").ok();
+    let configured_models = env::var("OMP_BOT_MODELS").ok();
+    let mut catalog = resolve_catalog(configured_model.as_deref(), configured_models.as_deref())?;
+    let model = catalog.active.clone();
     let port = env::var("OMP_BOT_PORT")
         .unwrap_or_else(|_| "7863".into())
         .parse::<u16>()
@@ -380,5 +397,48 @@ mod tests {
         assert_eq!(count, 1);
         assert!(!should_reconnect(io::ErrorKind::PermissionDenied, true, true, &mut count));
         assert!(!should_reconnect(io::ErrorKind::BrokenPipe, false, true, &mut count));
+    }
+
+    #[test]
+    fn builtin_models_enable_switching_and_multimodal_minimax() -> io::Result<()> {
+        let mut default = resolve_catalog(None, None)?;
+        assert_eq!(default.active, "cn:deepseek-v4-flash");
+        assert_eq!(default.ids, ["cn:deepseek-v4-flash", "cn:minimax-m4"]);
+        assert!(!default.pictures());
+        default.active = "cn:minimax-m4".into();
+        assert!(default.pictures());
+        assert_eq!(
+            default.models()[1]["input"],
+            serde_json::json!(["text", "image"])
+        );
+
+        let minimax_first = resolve_catalog(Some("cn:minimax-m4"), None)?;
+        assert_eq!(minimax_first.active, "cn:minimax-m4");
+        assert_eq!(minimax_first.ids, ["cn:minimax-m4", "cn:deepseek-v4-flash"]);
+        assert!(minimax_first.pictures());
+
+        let deepseek_first = resolve_catalog(Some("cn:deepseek-v4-flash"), None)?;
+        assert_eq!(deepseek_first.active, "cn:deepseek-v4-flash");
+        assert_eq!(
+            deepseek_first.ids,
+            ["cn:deepseek-v4-flash", "cn:minimax-m4"]
+        );
+        assert!(!deepseek_first.pictures());
+
+        let custom = resolve_catalog(Some("fake-model"), None)?;
+        assert_eq!(custom.active, "fake-model");
+        assert_eq!(custom.ids, ["fake-model"]);
+        assert!(!custom.pictures());
+
+        let overridden = resolve_catalog(
+            Some("cn:minimax-m4"),
+            Some(r#"[{"id":"cn:minimax-m4","input":["text"]}]"#),
+        )?;
+        assert_eq!(overridden.ids, ["cn:minimax-m4"]);
+        assert!(!overridden.pictures());
+
+        assert!(resolve_catalog(None, Some("not json")).is_err());
+        assert!(resolve_catalog(Some(""), None).is_err());
+        Ok(())
     }
 }

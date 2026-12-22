@@ -328,8 +328,23 @@ impl<'a> Bridge<'a> {
                     .iter()
                     .filter_map(|p| p["t"].as_str())
                     .collect::<String>();
-                if self.catalog.contains(&id) {
-                    self.catalog.active = id;
+                // OMP cleanModelName 会将品牌词规范为 DeepSeek/MiniMax 等大小写；优先精确匹配，否则仅在唯一时忽略 ASCII 大小写。
+                let matched = self
+                    .catalog
+                    .ids
+                    .iter()
+                    .find(|known| known.as_str() == id)
+                    .or_else(|| {
+                        let mut matches = self
+                            .catalog
+                            .ids
+                            .iter()
+                            .filter(|known| known.eq_ignore_ascii_case(&id));
+                        let first = matches.next()?;
+                        matches.next().is_none().then_some(first)
+                    });
+                if let Some(active) = matched {
+                    self.catalog.active = active.clone();
                 }
             }
             let cwd = self.home.join("workspace");
