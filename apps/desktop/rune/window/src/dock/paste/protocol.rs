@@ -56,10 +56,11 @@ pub(crate) fn reconcile_for(s: &mut State, target: Target) {
             .as_ref()
             .is_some_and(|view| range_for(s, &view.token, target).is_none());
     if invalid {
+        let clear_failure = target == Target::Side && !crate::live::side::paste_visible(s);
         let view = paste_view_mut(s, target);
         view.inspector = None;
         view.hover = None;
-        if target == Target::Side && !crate::live::side::paste_visible(s) {
+        if clear_failure {
             view.failure = None;
         }
     }
