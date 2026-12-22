@@ -4,7 +4,7 @@
 
 ## 一、锁定依赖栈
 
-以下版本以 Windows x64 实测兼容的稳定组合为基准，进入 M0 建仓时由 `apps/desktop/pnpm-lock.yaml` 锁定。
+以下版本以 Windows x64 实测兼容的稳定组合为基准，已由根目录 `pnpm-lock.yaml` 与 `pnpm-workspace.yaml` 锁定。
 
 | 模块 | 选型与基线版本 | 职责边界 |
 | --- | --- | --- |

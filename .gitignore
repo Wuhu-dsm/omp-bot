@@ -19,6 +19,8 @@ pnpm-debug.log*
 yarn-debug.log*
 .cache/
 coverage/
+test-results/
+playwright-report/
 
 # Environment & secrets
 .env

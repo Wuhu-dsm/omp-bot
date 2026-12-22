@@ -94,7 +94,8 @@ function isHeadlessTestMode(): boolean {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const timer = setTimeout(resolve, ms);
+    timer.unref();
   });
 }
 
@@ -397,7 +398,8 @@ function createMainWindow(): BrowserWindow {
     window: win,
     refreshing: false,
   };
-  windowsByWebContentsId.set(win.webContents.id, record);
+  const webContentsId = win.webContents.id;
+  windowsByWebContentsId.set(webContentsId, record);
 
   win.once("ready-to-show", () => {
     if (!isHeadlessTestMode() && !win.isDestroyed()) {
@@ -410,7 +412,7 @@ function createMainWindow(): BrowserWindow {
   });
 
   win.on("closed", () => {
-    windowsByWebContentsId.delete(win.webContents.id);
+    windowsByWebContentsId.delete(webContentsId);
   });
 
   if (rendererUrl) {
