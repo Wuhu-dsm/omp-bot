@@ -4,7 +4,7 @@
 
 桌面端采用 **Electron 45 + TypeScript + React 19 + Tailwind CSS 4 + shadcn/ui + Base UI**，以共享 `utilityProcess` 管理**多会话宿主池**，每个并发活跃根会话运行一个独立原版 Bun/OMP `InteractiveMode` 实例，由 OMP 原生 `__omp_worker_daemon` 共享 LSP、MCP、词预测、全文索引与会话租约。闲置会话按 LRU 自动休眠，点击历史会话先展示只读快照并在后台无闪烁唤醒。
 
-M0 至 M9 聚焦 Windows x64 桌面端；`utilityProcess` 宿主池与窗口生命周期解耦，为未来多网关与 Flutter 移动端预留清晰传输边界（历史调研档案留在 `2.0` 分支）。
+移动客户端（Android / iOS）已选定 **Flutter**，详见[移动端选型与 Android 真机对照](docs/3.0/outlook/mobile-flutter.md)。多网关与移动端尚未纳入 M0 至 M9 排期，但 3.0 适配层保持与窗口生命周期解耦，预留[多网关边界](docs/3.0/outlook/multi-gateway.md)。
 
 - [3.0 架构决议与路线图](docs/3.0/README.md)
 - [技术栈与安全隔离](docs/3.0/tech-stack.md)

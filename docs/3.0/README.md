@@ -37,7 +37,7 @@ Electron 45 Main 进程（多窗 / 权限 / 剪贴板 / 系统框 / 隔离 WebCo
 | --- | --- |
 | React 19 工作台 | 承载已签收的中文工作台界面与组件。持有窗口布局、滚动、选区、焦点、主题与未提交 IME 组合态。不维护第二套会话、队列、审批或计划业务状态机 |
 | Electron Main 进程 | 管理 `BrowserWindow`、输入来源校验、系统对话框、剪贴板、外链与 HTML 沙箱的独立临时 `WebContentsView`，以及启动和监视唯一共享 `utilityProcess` |
-| 共享 `utilityProcess` | 运行 `HostPoolManager` 与 `ReadOnlyCatalog`。通过 `Koffi` 管理 Windows Job Object、隐藏 ConPTY 或私有管道与对端 PID，执行纯 TS 协议解码、帧合并、有界 `gone` 历史驱逐与输入归属校验。其生命周期与窗口解耦，关窗时可按需保活后台作业，并为未来多网关与移动端预留传输边界 |
+| 共享 `utilityProcess` | 运行 `HostPoolManager` 与 `ReadOnlyCatalog`。通过 `Koffi` 管理 Windows Job Object、隐藏 ConPTY 或私有管道与对端 PID，执行纯 TS 协议解码、帧合并、有界 `gone` 历史驱逐与输入归属校验。其生命周期与窗口解耦，关窗时可按需保活后台作业，并为未来[多网关与移动端](outlook/multi-gateway.md)预留传输边界 |
 | 原版 OMP 交互宿主（`omp.exe`） | 每个并发活跃根会话一个独立可写实例，同根多窗共享。运行原始 `InteractiveMode`、会话日志、工具、审批、子代理、队列、模式与后台作业。启动前逐文件核对 SHA-256 |
 | OMP 原生 `__omp_worker_daemon` | 上游自带单用户后台进程（14 个共享模块），跨所有并发 `omp.exe` 自动共享 LSP、MCP、词预测、全文索引、Agent Mesh、供应商限流槽与机器级 `session-leases` |
 
@@ -131,3 +131,4 @@ flowchart TB
 | 设置、模型、供应商和账号有哪些路径 | [十个页签与全部设置路径](settings.md) |
 | Windows 键位冲突裁决与输入契约 | [Windows 桌面键位与输入契约](interaction.md) |
 | 如何避免漏掉无注册名的原生界面 | [全部界面源文件索引](views.md) |
+| 远期多网关与 Flutter 移动端规划 | [移动端 Flutter 选型](outlook/mobile-flutter.md)、[多网关调研](outlook/multi-gateway.md) |
