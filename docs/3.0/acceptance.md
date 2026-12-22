@@ -12,7 +12,7 @@
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 |
 | --- | --- | --- | --- | --- |
-| M0.1 | 原版 OMP `v19.8.9` 对齐、独立预打包校验与零改动 ConPTY + TSP 实证探针 | 锁定原版 `v19.8.9`（零 2.0 改动），`--upstream` 全量对账零漂移，独立包逐文件 SHA-256 校验通过；在 Windows 上实测原版经隐藏 ConPTY + `TERM_PROGRAM=tern` 跑通 TSP 握手、大 Diff 与图片负载（若 ConPTY 截断输出 APC，落盘实证反例并仅加最小可上游化驱动） | 待验 | — |
+| M0.1 | 原版 OMP `v19.8.9` 对齐、独立预打包校验与零改动 ConPTY + TSP 实证探针 | 锁定原版 `v19.8.9`（零 2.0 改动），`--upstream` 全量对账零漂移，独立包逐文件 SHA-256 校验通过；在 Windows 上实测原版经隐藏 ConPTY + `TERM_PROGRAM=tern` 跑通 TSP 握手、大 Diff 与图片负载（若 ConPTY 截断输出 APC，落盘实证反例并仅加最小可上游化驱动） | 通过 | [M0.1 实证报告](releases/M0.1-evidence.md) |
 | M0.2 | Electron 45 + `utilityProcess` 多会话宿主池、Koffi Job Object、纯 TS 协议核、输入归属与静态守卫 | 空壳包在 D 盘隔离目录启动与回收零残留；`packages/protocol` 离屏回放 TSP 帧、缺帧拒绝与有界 `gone` 驱逐通过；未保护对照复现串发，保护路径拒绝 100% 跨根、刷新、移交与重放事件；`check_repo.py` 与 Python 单测全通 | 待验 | — |
 
 ## M1 最小可用客户端

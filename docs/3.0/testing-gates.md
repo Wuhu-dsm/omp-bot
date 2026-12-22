@@ -11,7 +11,7 @@
 | 任意文档、脚本、子模块或边界代码 | `py -3 -X utf8 scripts/check_repo.py` 与 `py -3 -X utf8 -m unittest discover -s scripts -p 'test_*.py'` | 零断链、零未声明参数、零非法导入、零 Rust/Rune/`.patch`、零直读 OMP 磁盘文件、覆盖静态一致且全部单元测试通过 |
 | 变更 OMP 版本、能力清单或阶段开工 | `py -3 -X utf8 scripts/check_coverage.py --upstream` | 使用锁定 `scripts/omp/package-lock.json`（`19.8.9`）与 `vendor/oh-my-pi` 逐名比对命令、别名、子命令、键位、状态栏、工具、扩展 UI、TSP、RPC、视图与设置面板，零漂移 |
 | 切片收口与阶段放行核对 | `py -3 -X utf8 scripts/check_coverage.py --round M1.1` 与 `py -3 -X utf8 scripts/check_coverage.py --release=M1` | 本轮涉及切片的两栏债清零、四项证据齐全；阶段放行表中全部当期与累计条目均为受控终态且无待验或阻塞项 |
-| 桌面与 OMP 运行时打包 E2E（M0.1/M0.2 起建立） | `apps/desktop` 下的 `tsc --noEmit`、`vitest run`、`electron-vite build`、`electron-builder --win --dir`、锁定版 OMP 运行时校验与 Playwright 打包回环/输入归属驱动 | 协议回放、未保护直传对照 + 保护路径双验、多会话并发、休眠唤醒与干净目录解包运行全部通过（M0.1/M0.2 落地后补充精确命令并由 `check_repo.py` 自动校验） |
+| 桌面与 OMP 运行时打包 E2E（M0.1/M0.2 起建立） | M0.1 已落地 `py -3 -X utf8 scripts/omp/runtime_bundle.py pack --out <dir>`、`py -3 -X utf8 scripts/omp/runtime_bundle.py verify --dir <dir>` 与 `py -3 -X utf8 scripts/omp/probe_conpty_tsp.py --omp <omp.exe> --out <report.json>`；M0.2 起补充 `apps/desktop` 下的 `tsc --noEmit`、`vitest run`、`electron-vite build`、`electron-builder --win --dir` 与 Playwright 打包回环/输入归属驱动 | 独立运行时逐文件 SHA-256（含官方 `conpty.dll`/`OpenConsole.exe`）、零改动 ConPTY + TSP 全链路、协议回放、未保护直传对照 + 保护路径双验、多会话并发、休眠唤醒与干净目录解包运行全部通过 |
 
 ## 正式放行门禁（G0 至 G5）
 

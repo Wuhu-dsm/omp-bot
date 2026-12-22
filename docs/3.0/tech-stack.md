@@ -13,7 +13,7 @@
 | 输入、富内容与长列表 | CodeMirror `6`、`Streamdown 2.8+`（`@streamdown/code`、`@streamdown/cjk`、`@streamdown/math`、`@streamdown/mermaid`）、`katex`、`@tanstack/react-virtual 3.15+` | CodeMirror 6 处理多行编辑、字素光标、IME 与冲突键；Streamdown 负责流式富内容与柔显；TanStack Virtual 负责万条消息虚拟滚动与上翻保锚 |
 | 状态与边界校验 | Zustand `5.1+`、Zod `4.6+` | Zustand 只存渲染器视图状态与只读投影；Zod 在 `preload`/Main/`utilityProcess` 边界校验全部跨进程消息 |
 | Windows 原生桥与图片 | `koffi 3.5+`、`sharp 0.35+`（经 `asarUnpack` 释放） | 仅由 `utilityProcess` 调用极少量 Win32 API 与图片解码归一，禁止暴露给渲染器 |
-| OMP 独立运行包 | Bun `1.4.5` + 原版 `vendor/oh-my-pi`（`v19.8.9`，锁定 [OMP 提交 c6884ae](https://github.com/can1357/oh-my-pi/tree/c6884ae630a67e6ab7d59ebdab70db0f51e171da)） | 通过 `extraResources` 放到 `resources/omp`，启动前逐文件核对 `bundle.json` 的 SHA-256 |
+| OMP 独立运行包 | Bun `1.4.5` + 原版 `vendor/oh-my-pi`（`v19.8.9`，锁定 [OMP 提交 c6884ae](https://github.com/can1357/oh-my-pi/tree/c6884ae630a67e6ab7d59ebdab70db0f51e171da)）+ 微软官方 MIT `Microsoft.Windows.Console.ConPTY 1.24.260710001`（`conpty.dll` + `OpenConsole.exe`） | 通过 `extraResources` 放到 `resources/omp`，启动前逐文件核对 `bundle.json` 的 SHA-256；零改动原版经官方 `conpty.dll` 实现完整双向 TSP 透传 |
 | 自动测试 | Vitest `5.1+`、`@testing-library/react 16.3+`、`@playwright/test 1.66+` | 纯 TS 协议回放、React 组件交互、Electron 打包隐藏窗 E2E 回归 |
 
 ## 二、目录与模块隔离边界
@@ -40,7 +40,7 @@ apps/
 2. **协议核纯函数化**。`packages/protocol/src/` 不得引入任何 Electron、Node 原生模块或 OS 依赖，确保所有 TSP 帧合并、`SurfaceView` 驱逐、输入归属与回执状态机均可在 Vitest/Bun 下毫秒级确定性回放。
 3. **Koffi 最小权限面**。`koffi` 仅允许在 `apps/desktop/src/adapter/windows/` 内使用，只封装 Node/Electron 无法替代的四类 Win32 调用。
    - 挂起创建进程并加入专用 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），防止任何异常退出留下孤儿 `omp.exe` 或子进程树。
-   - 隐藏 ConPTY（`CreatePseudoConsole`）或本机命名管道句柄及对端 PID 校验（`GetNamedPipeServerProcessId` / `GetNamedPipeClientProcessId`）。
+   - 隐藏 ConPTY（显式加载经 `bundle.json` 校验的 `resources/omp/conpty/conpty.dll` 导出的 `CreatePseudoConsole`，避免 Windows 旧版系统 `conhost.exe` 吞没出站 APC 与截断长入站帧）或本机命名管道句柄及对端 PID 校验（`GetNamedPipeServerProcessId` / `GetNamedPipeClientProcessId`）。
    - Windows 进程内存与 CPU 计数器采样（`PrivateWorkingSetSize`、`WorkingSetSize`、`PagefileUsage`），供底栏内存展示与 G4 非 ETW 诊断使用。
    - 附件受限暂存期间的文件句柄与身份校验（直至 OMP 原生承接该能力）。
 4. **桌面层禁直读 OMP 内部存储**。`apps/desktop/src/` 与 `packages/protocol/src/` 禁止直接读写 OMP 的 `models.yml`、`config.yml`、`sessions/` 目录或 `.jsonl` 会话文件。会话列表、项目列表与只读快照统一经 `ReadOnlyCatalog` 调用 OMP 同包只读入口或原生索引，不另建第二套解析器或数据库。
@@ -59,5 +59,5 @@ apps/
 ## 四、进程打包与分发校验
 
 - `electron-builder` 将桌面源码打入 `app.asar`，仅将 `koffi` 与 `sharp` 经 `asarUnpack` 释放。
-- 独立预打包的 `omp.exe`、`pi-natives-win32-x64` 与 `bundle.json` 经 `extraResources` 置于 `resources/omp`。
-- `utilityProcess` 在首次拉起 `omp.exe` 前校验 `resources/omp/bundle.json` 中记录的每一个二进制与原生插件 SHA-256；校验失败时进入只读错误态，禁止启动宿主、禁止写入用户资料、禁止回退到系统 PATH 中的 `omp`。
+- 独立预打包的 `omp.exe`、`pi_natives.win32-x64.node`、微软官方签名 MIT `conpty/conpty.dll` 与 `conpty/OpenConsole.exe`（锁定于 `scripts/omp/conpty-lock.json`）以及 `bundle.json` 经 `extraResources` 置于 `resources/omp`。
+- `utilityProcess` 在首次拉起 `omp.exe` 前校验 `resources/omp/bundle.json` 中记录的每一个二进制、原生插件与 ConPTY 文件 SHA-256（同时拒绝未登记文件与符号链接）；校验失败时进入只读错误态，禁止启动宿主、禁止写入用户资料、禁止回退到系统 PATH 中的 `omp` 或系统 `conhost.exe`。

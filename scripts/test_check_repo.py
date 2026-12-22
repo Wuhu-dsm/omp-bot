@@ -53,6 +53,29 @@ class RepoCheck(unittest.TestCase):
         self.write('README.md', '`py -3 -X utf8 run.py --contrlo`\n`python3 lost.py`\n`py -3 -X utf8 run.py --round --control`')
         self.verify('--contrlo', 'lost.py', '--round')
 
+    def test_commands_and_argparse_subparsers(self):
+        self.write(
+            'cli.py',
+            "sub = p.add_subparsers(dest='cmd', required=True)\n"
+            "p_pack = sub.add_parser('pack')\n"
+            "p_pack.add_argument('--out', required=True)\n"
+            "p_verify = sub.add_parser('verify')\n"
+            "p_verify.add_argument('--dir', required=True)\n",
+        )
+        self.write(
+            'README.md',
+            '`py -3 -X utf8 cli.py pack --out build`\n'
+            '`py -3 -X utf8 cli.py verify --dir build`\n',
+        )
+        self.verify()
+        self.write(
+            'README.md',
+            '`py -3 -X utf8 cli.py pack --dir build`\n'
+            '`py -3 -X utf8 cli.py bogus --out build`\n'
+            '`py -3 -X utf8 cli.py`\n',
+        )
+        self.verify('未声明开关 --dir', '未声明子命令 bogus', '缺少子命令')
+
     def test_electron_and_renderer_isolation(self):
         self.enable_3_0()
         self.write('.gitignore', 'node_modules/\n')

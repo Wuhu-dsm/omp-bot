@@ -145,39 +145,89 @@ def split_args(text):
         return text.split()
 
 
-@cache
-def arguments(script):
-    """仅提取本仓库直接声明的 argparse 参数数量，不执行受检代码。"""
-    flags, required, optional = {}, [], 0
-    for call in ast.walk(ast.parse(read(script), filename=script)):
-        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == 'add_argument'):
-            continue
-        for arg in call.args:
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                options = {k.arg: k.value.value for k in call.keywords if isinstance(k.value, ast.Constant)}
-                if arg.value.startswith('-'):
-                    toggle = options.get('action') in ('store_true', 'store_false', 'count')
-                    flags[arg.value] = options.get('nargs', 0 if toggle else 1)
-                elif (nargs := options.get('nargs')) is None:
-                    required.append(arg.value)
-                elif nargs in ('?', '*'):
-                    optional += 1
-                elif nargs == '+':
-                    required.append(arg.value)
-                    optional += 999
-                elif isinstance(nargs, int):
-                    required.extend([arg.value] * nargs)
+def _record_argument(call, bucket):
+    flags, required, optional = bucket
+    for arg in call.args:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            options = {k.arg: k.value.value for k in call.keywords if isinstance(k.value, ast.Constant)}
+            if arg.value.startswith('-'):
+                toggle = options.get('action') in ('store_true', 'store_false', 'count')
+                flags[arg.value] = options.get('nargs', 0 if toggle else 1)
+            elif (nargs := options.get('nargs')) is None:
+                required.append(arg.value)
+            elif nargs in ('?', '*'):
+                optional += 1
+            elif nargs == '+':
+                required.append(arg.value)
+                optional += 999
+            elif isinstance(nargs, int):
+                required.extend([arg.value] * nargs)
     return flags, required, optional
 
 
+@cache
+def arguments(script):
+    """仅提取本仓库直接声明的 argparse 参数与子命令，不执行受检代码。"""
+    tree = ast.parse(read(script), filename=script)
+    root = ({}, [], 0)
+    subcommands = {}
+    parser_vars = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            func = node.value.func
+            if isinstance(func, ast.Attribute) and func.attr == 'add_parser' and node.value.args:
+                first = node.value.args[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    subcommands.setdefault(first.value, ({}, [], 0))
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            parser_vars[target.id] = first.value
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == 'add_parser' and node.args):
+            first = node.args[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                subcommands.setdefault(first.value, ({}, [], 0))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            func = node.value.func
+            if (isinstance(func, ast.Attribute)
+                    and func.attr in ('add_argument_group', 'add_mutually_exclusive_group')
+                    and isinstance(func.value, ast.Name) and func.value.id in parser_vars):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        parser_vars[target.id] = parser_vars[func.value.id]
+    for call in ast.walk(tree):
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                and call.func.attr == 'add_argument'):
+            continue
+        owner = call.func.value.id if isinstance(call.func.value, ast.Name) else None
+        if owner in parser_vars:
+            name = parser_vars[owner]
+            subcommands[name] = _record_argument(call, subcommands[name])
+        else:
+            root = _record_argument(call, root)
+    return root, subcommands
+
+
 def check_arguments(script, args):
-    flags, required, optional = arguments(script)
+    (flags, required, optional), subcommands = arguments(script)
+    flags, required = dict(flags), list(required)
     index = count = 0
+    sub_matched = False
     while index < len(args):
         arg = args[index]
         index += 1
         if not arg.startswith('-'):
+            if subcommands and not sub_matched:
+                if arg not in subcommands:
+                    yield f'未声明子命令 {arg}'
+                    return
+                sub_flags, sub_req, sub_opt = subcommands[arg]
+                flags.update(sub_flags)
+                required.extend(sub_req)
+                optional += sub_opt
+                sub_matched = True
+                continue
             count += 1
             continue
         flag, attached, value = arg.partition('=')
@@ -207,6 +257,8 @@ def check_arguments(script, args):
         )
         if invalid:
             yield f'开关 {flag} 参数数量有误'
+    if subcommands and not sub_matched:
+        yield f'缺少子命令 {sorted(subcommands)}'
     if not len(required) <= count <= len(required) + optional:
         yield f'位置参数应为 {required}'
 
