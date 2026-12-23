@@ -18,7 +18,7 @@
 | 日常改动 | `py -3 -X utf8 scripts/check_repo.py` | 包含 [静态覆盖检查](../scripts/check_coverage.py)。检查阶段、切片、功能与性能编号、重复项、数量、别名和子命令归属。无须安装 OMP |
 | 开始 M、变更依赖或正式放行 | `py -3 -X utf8 scripts/check_coverage.py --upstream` | 用 [Bun 枚举器](../scripts/m0/catalog.mts)读取锁定的原版发行包，从子模块读取同版源码，按名称、设置页签、类型、可见条件、凭据和 RPC 协议默认标记对账。需先初始化子模块，安装 Bun、npm 与 Git |
 | 展开工作清单 | `py -3 -X utf8 scripts/check_coverage.py --list=M1` | 在标准输出生成本期及前期累计的 Markdown 验收表，包含单项标识符、专项、动态入口和 G0–G5。替换阶段号即可查 M1 至 M9 |
-| 每轮执行结束 | `py -3 -X utf8 scripts/check_coverage.py --round M1.1 M1.2` | 传入本轮实际涉及的全部切片。逐个核对证据文件，即使切片仍在开发中也必须清零。此命令不改变验收状态 |
+| 切片收口和 M 收口 | `py -3 -X utf8 scripts/check_coverage.py --round M1.1 M1.2` | 传入本次收口涉及的全部切片。逐个核对证据文件，收口时必须清零。切片开发中只在证据文件登记未完成项，不要求此时清零。此命令本身仍要求所列切片的闭环记录齐备，开发中运行失败只表示尚未收口，不改变验收状态 |
 | 提交阶段验收 | `py -3 -X utf8 scripts/check_coverage.py --release=M1` | 读取 `docs/2.0/releases/M1.md`。当期和往期切片须通过并链接证据，表内须逐项通过、附本版证据，并注明构建。`遗留技术债 无` 和 `剩余问题 无` 各限一行，缺失、重复或未清零均阻止放行 |
 
 M1 起，每次执行按[放行门禁](2.0/native-selection/testing.md)清点、修复和复验。把下表放在验收表链接的本版证据文件内，每个切片一行。状态改为通过时，静态检查核对本切片记录唯一、两栏均为“无”、四项证据齐全。G5 仍须核实证据内容。没有改动界面的切片，写明所回归的现有界面和交互。
