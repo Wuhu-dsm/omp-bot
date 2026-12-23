@@ -69,6 +69,8 @@ class WindowsHost(Host):
                    PI_CODING_AGENT_DIR=lab.agent, OMP_DAEMON_DIR=getattr(lab, 'daemon', lab.root / 'daemon'),
                    WIN_PROOF_TRACE=self.trace, TERM='xterm-256color', TERM_PROGRAM='omp-m0')
         flags = ['--offline', '--session-dir', lab.sessions]
+        if os.environ.get('OMP_CONTROL_LEGACY_ENV') == '1':
+            env['OMP_CONTROL_LEGACY_ENV'] = '1'
         if timeout is not None:
             env['WIN_PROOF_TIMEOUT_SECS'] = str(timeout)
         if case in ('switch', 'ownership'):

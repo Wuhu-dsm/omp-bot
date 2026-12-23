@@ -7,6 +7,20 @@ import subprocess
 import tempfile
 
 
+DAEMON_CLIENT = Path('node_modules/@oh-my-pi/pi-coding-agent/src/daemon/client.ts')
+
+
+def daemon_source():
+    """定位包含 daemon/client.ts 的 OMP 源码目录，优先读取 OMP_DAEMON_SOURCE，其次 M0_ROOT。"""
+    raw = os.environ.get('OMP_DAEMON_SOURCE') or os.environ.get('M0_ROOT')
+    if not raw:
+        raise RuntimeError('缺少 daemon/client.ts 源码目录，请通过 OMP_DAEMON_SOURCE 或 --source 指定')
+    source = Path(raw).resolve()
+    if not (source / DAEMON_CLIENT).is_file():
+        raise RuntimeError(f'未找到 {DAEMON_CLIENT.as_posix()}：{source}；请通过 OMP_DAEMON_SOURCE 或 --source 指定源码目录')
+    return source
+
+
 def clean_predict(lab, pid):
     """仅向本轮临时目录中的原生守护发送探测请求。父进程环境不得改变其寻址。"""
     root = lab.root.resolve()
@@ -15,11 +29,13 @@ def clean_predict(lab, pid):
     daemon = getattr(lab, 'daemon', root / 'daemon').resolve()
     if daemon != root / 'daemon' or not daemon.is_dir():
         raise RuntimeError('仅支持临时会话独占的守护')
+    source = daemon_source()
     env = {k: os.environ[k] for k in ('PATH', 'SystemRoot', 'COMSPEC', 'PATHEXT', 'M0_ROOT')}
     env.update(HOME=lab.home, USERPROFILE=lab.home, APPDATA=lab.home / 'roaming',
                LOCALAPPDATA=lab.home / 'local', TEMP=lab.temp, TMP=lab.temp, TMPDIR=lab.temp,
                XDG_CACHE_HOME=lab.temp, BUN_INSTALL_CACHE_DIR=lab.temp / 'bun',
-               PI_CODING_AGENT_DIR=lab.agent, OMP_DAEMON_DIR=daemon)
+               PI_CODING_AGENT_DIR=lab.agent, OMP_DAEMON_DIR=daemon,
+               OMP_DAEMON_SOURCE=source)
     tool = Path(__file__).with_suffix('.mts')
     data = subprocess.check_output([shutil.which('bun'), tool, str(pid)], timeout=15, cwd=lab.cwd,
                                    env={k: str(v) for k, v in env.items()},

@@ -1,6 +1,6 @@
 # 调研证据与复核办法
 
-[返回总方案](README.md) · [原生 RPC 表](rpc.md) · [逐视图索引](views.md)
+[返回总方案](README.md) · [原生 RPC 表](archive/19.8.2/rpc.md) · [逐视图索引](views.md)
 
 ## 基线及证据等级
 
@@ -14,14 +14,14 @@
 
 | 从哪里枚举 | 本次核对结果 | 去哪里看 |
 |---|---|---|
-| [RPC schema](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/wire/rpc-wire.schema.json) 中 `x-rpc.commands` 和 `RpcAgentEvent` 的各分支 | 78 个命令在首列各有一行，35 个核心事件类型逐名命中。UI、宿主、语音等其他帧分列 | [协议](rpc.md) |
-| [内置命令表](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/slash-commands/builtin-registry.ts) 八组定义 | 96 主名、11 别名，按注册键反查无遗漏。13 仅共享处理器、38 双路径、45 仅 TUI。31 条带声明的子命令共 164 项，逐组保留顺序 | [命令](commands.md) |
-| `get_available_commands`、加载器和激活规则 | 另核文件、三个自带自定义命令及实验扩展。焦点、来宾、内联和特殊输入有各自入口。运行时覆盖同名命令时须重取来源 | [流程](workflows.md)和[命令](commands.md) |
+| [RPC schema](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/modes/rpc/wire/rpc-wire.schema.json) 中 `x-rpc.commands` 和 `RpcAgentEvent` 的各分支 | 78 个命令在首列各有一行，35 个核心事件类型逐名命中。UI、宿主、语音等其他帧分列 | [协议](archive/19.8.2/rpc.md) |
+| [内置命令表](https://github.com/can1357/oh-my-pi/blob/v19.8.2/packages/coding-agent/src/slash-commands/builtin-registry.ts) 八组定义 | 96 主名、11 别名，按注册键反查无遗漏。13 仅共享处理器、38 双路径、45 仅 TUI。31 条带声明的子命令共 164 项，逐组保留顺序 | [命令](archive/19.8.2/commands.md) |
+| `get_available_commands`、加载器和激活规则 | 另核文件、三个自带自定义命令及实验扩展。焦点、来宾、内联和特殊输入有各自入口。运行时覆盖同名命令时须重取来源 | [流程](archive/19.8.2/workflows.md)和[命令](archive/19.8.2/commands.md) |
 | 合并应用与 TUI 的按键定义，按动作 ID 去重。另取 `STATUS_LINE_SEGMENT_IDS` | 68 个应用动作加 34 个通用动作，共 102 个。29 个状态项逐名命中。局部键、鼠标、手势、悬浮及焦点规则单列 | [交互](interaction.md) |
-| `tools/builtin-names.ts`、`special-tools.ts`、`internal-urls/router.ts`、工具工厂和展示注册 | 30 个普通、4 个隐藏、4 个特殊工具，另列动态工具、命名空间及 21 个地址。41 个字面量展示键全命中，文件数与注册键数不同 | [工具](tools.md) |
-| `extensibility/extensions/types.ts` 的 `ExtensionUIContext` 顶层成员 | 35 项逐名命中，另列编辑器子接口、可执行工厂与回调边界 | [工具](tools.md) |
+| `tools/builtin-names.ts`、`special-tools.ts`、`internal-urls/router.ts`、工具工厂和展示注册 | 30 个普通、4 个隐藏、4 个特殊工具，另列动态工具、命名空间及 21 个地址。41 个字面量展示键全命中，文件数与注册键数不同 | [工具](archive/19.8.2/tools.md) |
+| `extensibility/extensions/types.ts` 的 `ExtensionUIContext` 顶层成员 | 35 项逐名命中，另列编辑器子接口、可执行工厂与回调边界 | [工具](archive/19.8.2/tools.md) |
 | `orderedSettings()` 与 `createSettingsHost().entries` | 713 个路径全部命中。540 个通用行含 64 个带条件、4 个凭据行，另有 173 个路径。38 项带 RPC 默认策略标记，不能推断有效值必然不同 | [设置](settings.md) |
-| 枚举 `src` 下全部 `.tsx` 文件，再按目录和文件名拼回相对路径 | 209 个不同路径逐一对应，无缺失或多余。包括 68 个浮层相关文件、8 个应用子目录及 `ui` 外的 19 个文件。另查非 JSX 的挂载和事件处理 | [视图](views.md)和[独立应用](apps.md) |
+| 枚举 `src` 下全部 `.tsx` 文件，再按目录和文件名拼回相对路径 | 209 个不同路径逐一对应，无缺失或多余。包括 68 个浮层相关文件、8 个应用子目录及 `ui` 外的 19 个文件。另查非 JSX 的挂载和事件处理 | [视图](views.md)和[独立应用](archive/19.8.2/apps.md) |
 
 这些核对能发现漏列名字，不能证明所有分支均运行成功。内置、外部、隐藏、条件启用及只在特定系统存在的能力要分组对照。对未来安装的第三方扩展，完整性单位是扩展所使用的 API 与运行环境。同版空配置的命令列表不能穷举用户将来安装的每个面板。
 
@@ -83,7 +83,7 @@
 | 范围 | 同路径复验和实测 | 证据 |
 | --- | --- | --- |
 | 注册表 | `py -3 -X utf8 scripts/check_coverage.py --upstream` 先拦下三个缺项。更新后逐名一致，717 个设置、544 行面板，未删除路径 | `before.log`、`upstream.log`、`catalog.json` |
-| 上游变化 | 将标签内的 openai-completions-cache-affinity、provider-image-budget、prompt-cache-fanout、conversation-flow 和 request-line 测试及其辅助文件放到隔离的同版适配包，执行 `bun --no-install test --isolate ./pi-ai/test ./pi-coding-agent/test`，107 项通过 | `targeted.log` |
+| 上游变化 | 将标签内的 openai-completions-cache-affinity、provider-image-budget、prompt-cache-fanout、conversation-flow 和 request-line 测试及其辅助文件放到隔离的同版适配包，在该适配包目录运行 `bun --no-install test`（参数 `--isolate ./pi-ai/test ./pi-coding-agent/test`），107 项通过 | `targeted.log` |
 | 宿主 | 按[验收矩阵](native-selection/testing.md#检查命令与证据)执行 WSL 控制组与八组用例，原版旧按钮误中、录制为空，保护版旧点击无写入且投影可回放。Windows 直传三轮复现误投，保护组三轮分别通过跨根、审批和丢回执检查。六个和十个文件严格类型检查通过 | `wsl.log`、`windows.log` |
 | 桌面 | 按[M1 复验](m1.md#复验)构建两包，基础交互、首启、更新偏好、失联恢复和脱敏通过。旧包发一条，新包恢复同根再发一条，共两次请求、四条消息。宿主和插件各自缺失或损坏均只读，未启动宿主 | `basic.log`、`startup.log`、`recovery.log`、`migration.py`、`migration.log`、`negative.log` |
 | 原生包 | `scripts/prove_m1_perf.py` 对发布包执行 `--quick --case chat`，核对十份打包源码和二进制，隔离桌面完成收发并退出。未进行前台性能计分，不改变 M1 放行状态 | `private/manifest.json`、`private/0-chat/chat.png`、`private.log` |

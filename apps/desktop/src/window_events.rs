@@ -1,25 +1,27 @@
 //! 环境变化没有业务回执。表面损坏时仅请求 OMP 重建，不重放输入。
 use super::*;
 
-impl Surface {
-    pub(super) fn window_event(&self, event: &Value, grant: &Value) -> bool {
-        match event["ev"].as_str() {
-            Some("resize") => matches!(event["cols"].as_u64(), Some(1..=65535)),
-            Some("visible") => event["visible"].is_boolean(),
-            Some("focus")
-                if !self.suspended && grant["approval"] == "" && !self.blocking_panel() =>
-            {
-                event["id"]
-                    .as_str()
-                    .and_then(|id| self.nodes.get(id))
-                    .is_some_and(|node| {
-                        node.data["k"] == "editor"
-                            && node.data["p"]["sendable"] == true
-                            && self.interactive(node)
-                    })
-            }
-            _ => false,
+pub(super) fn window_event(surface: &Surface, event: &Value, grant: &Value) -> bool {
+    match event["ev"].as_str() {
+        Some("resize") => matches!(event["cols"].as_u64(), Some(1..=65535)),
+        Some("visible") => event["visible"].is_boolean(),
+        Some("focus")
+            if !surface.suspended
+                && grant["approval"] == ""
+                && !surface.blocking_panel()
+                && !surface.has_hotkeys_sheet()
+                && !surface.has_history_picker() =>
+        {
+            event["id"]
+                .as_str()
+                .and_then(|id| surface.nodes.get(id))
+                .is_some_and(|node| {
+                    node.data["k"] == "editor"
+                        && node.data["p"]["sendable"] == true
+                        && surface.interactive(node)
+                })
         }
+        _ => false,
     }
 }
 
@@ -38,8 +40,10 @@ impl Wire {
         if self.published.is_none()
             || self.published != intent["seq"].as_u64()
             || grant != &intent["binding"]
-            || intent["window"] != "main"
-            || grant["window"] != "main"
+            || !matches!(
+                (intent["window"].as_str(), grant["window"].as_str()),
+                (Some(iw), Some(gw)) if iw == gw && valid_window_id(gw)
+            )
             || *event != json!({"ev":"gone","sf":current.id,"ids":[current.id]})
         {
             return Ok(false);
@@ -61,7 +65,10 @@ impl Wire {
         input: &mut impl Write,
     ) -> io::Result<()> {
         let header = bound_header("e", grant).ok_or_else(malformed)?;
-        if self.surfaces.is_empty() || !self.lost.is_empty() || grant["window"] != "main" {
+        if self.surfaces.is_empty()
+            || !self.lost.is_empty()
+            || !grant["window"].as_str().is_some_and(valid_window_id)
+        {
             return Err(malformed());
         }
         self.chunks.clear();

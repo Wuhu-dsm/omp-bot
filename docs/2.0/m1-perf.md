@@ -68,8 +68,8 @@
 在 Windows x64 的仓库根目录使用带 pywin32 和 Pillow 的 Python 3.13，计数器需支持 `Process V2` 与 `GPU Process Memory`。传入由 [Windows 构建脚本](../../scripts/build_desktop.py) 打出的原生包。输出必须是仓库外的 D 盘新目录。使用已配置的 D 盘 Cargo 缓存、编译目录和临时目录。
 
 ```powershell
-$package = 'D:\Codex\outputs\omp-m1-close\release'
-$out = 'D:\Codex\outputs\omp-m1-close\w0'
+$package = 'D:\Codex\outputs\omp-m1-r10\release'
+$out = 'D:\Codex\outputs\omp-m1-r10\w0'
 py -3 -X utf8 scripts/test_m1_perf.py
 py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-short" --quick
 py -3 -X utf8 scripts/prove_m1_perf.py $package "$out-empty" --case empty

@@ -8,21 +8,41 @@ use crate::{
 use rune::{Color, El, ScrollSpec, Shadow, Transition, Tx, col, el, row, text};
 
 pub fn approval(s: &State) -> El {
-    let p = palette(s.ui.dark);
+    // 审批卡沿用锁定版的选中、悬停与禁用色，不随阅读区换肤。
+    let c = Color::srgb;
+    let p = if s.ui.dark {
+        crate::skin::Palette {
+            ink: c(0xf5effa),
+            secondary: c(0xb9adc9),
+            hover: c(0xff60b8).alpha(0.09),
+            popover: c(0x170e29),
+            line: c(0xff80ce).alpha(0.13),
+            border: c(0xff80ce).alpha(0.19),
+            violet: c(0xb25cff),
+            ..palette(true)
+        }
+    } else {
+        crate::skin::Palette {
+            ink: c(0x1b1322),
+            secondary: c(0x58465d),
+            hover: c(0xf43f7f).alpha(0.06),
+            popover: c(0xfffaf8),
+            line: c(0x944062).alpha(0.11),
+            border: c(0x944062).alpha(0.16),
+            violet: c(0x9353f4),
+            ..palette(false)
+        }
+    };
     let active = controls::active(s);
     let folded = s.choice.folded;
     let short = s.ui.height <= 660.;
     let narrow = s.column_width() <= 560.;
     let inset = if narrow { 6. } else { 8. };
     let size = if short || narrow { 14. } else { 15. };
-    let title = s.sample["prompt"]
-        .as_str()
+    let title = s
+        .approval_prompt()
         .map(str::to_owned)
-        .or_else(|| {
-            s.sample["file"]
-                .as_str()
-                .map(|path| format!("允许写入 {path} 吗？"))
-        })
+        .or_else(|| s.approval_file().map(|path| format!("允许写入 {path} 吗？")))
         .unwrap_or_else(|| "是否允许本次操作？".to_owned());
     let mut heading = text(title)
         .font(crate::skin::font(size, 500.).lh(size * 1.52))
@@ -131,7 +151,7 @@ pub fn approval(s: &State) -> El {
         .focus_ring(0., 0., Color::TRANSPARENT)
         .on_mount(|s: &mut State, tx: &mut Tx| {
             if controls::active(s) {
-                tx.focus("approval", true);
+                tx.focus("approval", false);
             }
         })
         .on_key_preview(approval_key)
@@ -201,7 +221,7 @@ pub fn approval(s: &State) -> El {
             option = option.hover_fill(p.hover).press_fill(p.hover);
         }
         if active {
-            if let Some(id) = s.sample["actions"][action].as_str() {
+            if let Some(id) = s.action_target(action) {
                 option = super::bound_press(option, id, move |s, _, _| pick(s, i));
             }
         } else {

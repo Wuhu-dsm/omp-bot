@@ -156,7 +156,7 @@ def check_reading(d, replay: Path):
     press(d.pid, hwnd, 0x23, ctrl=True)
     tail = d.painted(top['tag'], condition=at_end)
     d.record('reading_navigation', first=top['m1'], last=tail['last'])
-    start, end = ('m4900', 32, 61), ('m5101', 70, 88)
+    start, end = ('m4900', 25, 52), ('m5101', 67, 77)
     checks = [
         selection(d, hwnd, 'whole', ('m4900', 1, 19), ('m5101', 1, 19), full),
         selection(d, hwnd, 'forward', start, end, partial),

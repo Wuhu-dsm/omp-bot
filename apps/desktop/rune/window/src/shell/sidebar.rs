@@ -5,32 +5,57 @@ pub(super) use menu::{RowMenu, cancel, overlay};
 use rune::{Drag, Phase, ScrollSpec};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+fn elapsed(updated: u64) -> Option<u64> {
+    (updated != 0).then(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            .saturating_sub(updated / 1000)
+    })
+}
+
 pub(super) fn age(updated: u64) -> String {
-    if updated == 0 {
-        return String::new();
+    match elapsed(updated) {
+        None => String::new(),
+        Some(seconds) => match seconds {
+            0..60 => "刚刚".into(),
+            60..3600 => format!("{} 分钟", seconds / 60),
+            3600..86400 => format!("{} 小时", seconds / 3600),
+            _ => format!("{} 天", seconds / 86400),
+        },
     }
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .saturating_sub(updated / 1000);
-    match seconds {
-        0..60 => "刚刚".into(),
-        60..3600 => format!("{} 分钟", seconds / 60),
-        3600..86400 => format!("{} 小时", seconds / 3600),
-        _ => format!("{} 天", seconds / 86400),
+}
+
+fn compact_age(updated: u64) -> String {
+    match elapsed(updated) {
+        None => String::new(),
+        Some(0..60) => "刚刚".into(),
+        Some(seconds) => match seconds {
+            60..3600 => format!("{}m", seconds / 60),
+            3600..86400 => format!("{}h", seconds / 3600),
+            _ => format!("{}d", seconds / 86400),
+        },
+    }
+}
+
+fn surface(s: &State, pane: El, p: Palette, overlay: bool) -> El {
+    if s.ui.show_scenery {
+        pane.fill(p.chrome.alpha(if overlay { 0.96 } else { 0.73 }))
+            .backdrop_blur(30.)
+    } else {
+        pane.fill(Color::srgb(if s.ui.dark { 0x17191e } else { 0xeee5d8 }))
     }
 }
 
 pub(super) fn session(s: &State, p: Palette, item: &SessionItem) -> El {
-    let active = item.id == s.ui.current && !s.welcome();
-    let busy = active && controls::stopping(s);
-    let dot = if busy { p.cyan } else { Color::srgb(0xb397ff) };
+    let current = item.id == s.ui.current;
+    let active = current && !s.welcome();
     let id = item.id.clone();
     let target = RowMenu::Session(id.clone());
     let open = s.ui.row_menu.as_ref() == Some(&target);
     let hovered = id.clone();
-    let mut entry = action(
+    action(
         s,
         row()
             .key(format!("session-{id}"))
@@ -38,9 +63,9 @@ pub(super) fn session(s: &State, p: Palette, item: &SessionItem) -> El {
             .h(34.)
             .radius(8.)
             .center_y()
-            .pl(15.)
-            .pr(8.)
-            .gap(7.),
+            .px(10.)
+            .gap(8.)
+            .fill(if active { p.picked } else { Color::TRANSPARENT }),
         "",
     )
     .label(item.label().to_owned())
@@ -56,39 +81,37 @@ pub(super) fn session(s: &State, p: Palette, item: &SessionItem) -> El {
         }
     })
     .child(
-        el().size(11., 11.)
-            .radius(6.)
-            .center()
-            .fill(dot.alpha(0.25))
-            .child(el().size(6.8, 6.8).radius(4.).fill(dot)),
+        el().size(6., 6.)
+            .radius(3.)
+            .fill(if current {
+                p.active
+            } else {
+                Color::TRANSPARENT
+            })
+            .inert(),
+    )
+    .child(
+        label(
+            item.label(),
+            13.,
+            400.,
+            if active { p.ink } else { p.secondary },
+        )
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .truncate()
+        .group_color(p.ink),
     )
     .child(
         row()
-            .grow(1.)
-            .shrink()
-            .min_w(0.)
-            .clip_x()
-            .mask_fade_x(0., 0.09)
-            .child(label(item.label(), 13.5, 400., p.secondary).group_color(p.ink)),
-    )
-    .child(
-        label(age(item.updated), 11.5, 400., p.muted)
-            .key(format!("age-{id}"))
             .min_w(24.)
-            .group_opacity(if open { 0. } else { 1. }, 0.),
+            .justify_end()
+            .group_opacity(if open { 0. } else { 1. }, 0.)
+            .child(label(compact_age(item.updated), 11., 400., p.muted).key(format!("age-{id}"))),
     )
-    .child(menu::more(s, p, target).ml(-31.))
-    .on_press(move |s: &mut State, tx: &mut Tx| switch(s, Some(&id), tx));
-    if active {
-        entry = entry.fill(p.picked.alpha(0.93)).border(1., p.rule).child(
-            el().absolute(0., 7.)
-                .size(2., 18.)
-                .radius(1.)
-                .fill(p.focus)
-                .inert(),
-        );
-    }
-    entry
+    .child(menu::more(s, p, target).ml(-32.))
+    .on_press(move |s: &mut State, tx: &mut Tx| switch(s, Some(&id), tx))
 }
 
 pub(super) fn rail(s: &State, p: Palette) -> El {
@@ -98,9 +121,14 @@ pub(super) fn rail(s: &State, p: Palette) -> El {
     } else {
         s.ui.sidebar.min(s.ui.maximum())
     };
-    let mut rail = col().key("sidebar").h_full().min_w(0.).clip_x();
+    let mut rail = col()
+        .key("sidebar")
+        .h_full()
+        .min_w(0.)
+        .clip_x()
+        .transition(rune::Transition::none());
     if narrow {
-        rail = rail.absolute(0., 0.).w(width);
+        rail = rail.absolute(0., 0.).w(width).focusable(true);
     } else {
         let motion = if s.ui.resizing {
             Anim::INSTANT
@@ -109,56 +137,45 @@ pub(super) fn rail(s: &State, p: Palette) -> El {
         };
         rail = rail.animated_width(if s.ui.collapsed { 0. } else { width }, motion);
     }
-    let mut body = col()
-        .w(width)
-        .h_full()
-        .pr(1.)
-        .fill(p.stock.alpha(if narrow { 0.97 } else { 0.83 }))
-        .backdrop_blur(5.)
-        .linear_gradient(
-            3.002,
-            [(0., p.foil.alpha(0.045)), (1., p.foil.alpha(0.005))],
-        )
-        .child(
-            el().absolute(width - 1., 0.)
-                .w(1.)
-                .h_full()
-                .fill(p.rule)
-                .inert(),
-        );
-    if !narrow && s.ui.collapsed {
-        body = body.inert();
+    let mut body = surface(s, col().w(width).h_full(), p, narrow);
+    if !narrow {
+        body = body.pb(30.);
+        body = if s.ui.collapsed {
+            body.pt(44.).inert()
+        } else {
+            body.child(chrome::navigation(s, p).w_full())
+        };
     }
     let new = action(
         s,
         row()
             .key("new-chat")
             .mx(12.)
-            .mt(12.)
+            .mt(4.)
             .mb(10.)
             .h(36.)
             .pl(13.)
             .gap(9.)
             .center_y()
-            .radius(10.)
-            .fill(p.control.alpha(0.90))
-            .border(1., p.border),
+            .radius(9.)
+            .fill(p.popover.alpha(0.72)),
         "新建会话  Ctrl+N",
     )
-    .child(glyph("plus", 14., p.ink))
-    .child(label("新建会话", 13.5, 500., p.ink))
+    .hover_fill(Color::srgb(if s.ui.dark { 0x33353e } else { 0xe8dfd0 }))
+    .child(glyph("plus", 13., p.ink))
+    .child(label("新建会话", 13.5, 450., p.ink))
     .on_press(|s: &mut State, tx: &mut Tx| switch(s, None, tx));
     let heading = row()
-        .h(35.)
-        .mt(2.)
+        .h(30.)
+        .pt(5.)
         .w_full()
         .center_y()
         .pl(10.)
         .pr(4.)
-        .child(label("项目", 13., 400., p.muted))
+        .child(label("项目", 12., 500., p.muted))
         .child(spacer())
         .child(
-            icon_button(s, "folder-plus", 14., "添加项目")
+            chrome::tool(s, p, "folder-plus", 13., "添加项目")
                 .size(24., 24.)
                 .on_press(|s: &mut State, tx: &mut Tx| open(s, Panel::Project, tx)),
         );
@@ -168,6 +185,8 @@ pub(super) fn rail(s: &State, p: Palette) -> El {
         .min_h(0.)
         .scroll(ScrollSpec::default())
         .px(10.)
+        .pt(2.)
+        .pb(12.)
         .child(heading);
     if !s.ui.project.is_empty() {
         let open = s.ui.row_menu == Some(RowMenu::Project);
@@ -185,21 +204,26 @@ pub(super) fn rail(s: &State, p: Palette) -> El {
                 .center_y(),
             &s.ui.project,
         )
-        .child(glyph(
-            if s.ui.project_closed {
-                "chevron-right"
-            } else {
-                "folder"
-            },
-            14.,
-            p.secondary,
-        ))
         .child(
-            label(&s.ui.project, 13., 600., p.secondary)
+            glyph(
+                if s.ui.project_closed {
+                    "chevron-right"
+                } else {
+                    "folder"
+                },
+                13.,
+                p.secondary,
+            )
+            .group_color(p.ink),
+        )
+        .child(
+            label(&s.ui.project, 13., 400., p.secondary)
+                .group_color(p.ink)
                 .truncate()
                 .shrink()
                 .min_w(0.),
         )
+        .hover_group()
         .on_press(|s: &mut State| s.ui.project_closed = !s.ui.project_closed);
         let plus = menu::circle(s, p, "project-new", "新建会话", open)
             .child(glyph("plus", 14., p.muted).group_color(p.ink))
@@ -220,44 +244,49 @@ pub(super) fn rail(s: &State, p: Palette) -> El {
         );
         if !s.ui.project_closed {
             for item in &s.ui.sessions {
-                list = list.child(session(s, p, item).mt(1.));
+                list = list.child(session(s, p, item));
             }
         }
     }
     let loose = row()
         .w_full()
         .h(30.)
-        .mt(10.)
+        .mt(8.)
+        .pt(5.)
         .center_y()
         .pr(4.)
         .child(
             action(
                 s,
-                row().h(28.).radius(6.).px(10.).gap(8.).center_y(),
+                row().h(24.).radius(6.).px(10.).gap(8.).center_y(),
                 "折叠或展开会话",
             )
-            .child(label("会话", 13., 400., p.muted))
-            .child(glyph(
-                if s.ui.loose_closed {
-                    "chevron-right"
-                } else {
-                    "chevron-down"
-                },
-                12.,
-                p.muted,
-            ))
+            .hover_group()
+            .child(label("会话", 12., 500., p.muted).group_color(p.ink))
+            .child(
+                glyph(
+                    if s.ui.loose_closed {
+                        "chevron-right"
+                    } else {
+                        "chevron-down"
+                    },
+                    11.,
+                    p.muted,
+                )
+                .group_opacity(if s.ui.loose_closed { 1. } else { 0. }, 1.),
+            )
             .on_press(|s: &mut State| s.ui.loose_closed = !s.ui.loose_closed),
         )
         .child(spacer())
         .child(
-            icon_button(s, "plus", 14., "新建会话")
+            chrome::tool(s, p, "plus", 13., "新建会话")
                 .size(24., 24.)
                 .on_press(|s: &mut State, tx: &mut Tx| switch(s, None, tx)),
         );
     list = list.child(loose);
     if s.ui.project.is_empty() && !s.ui.loose_closed {
         for item in &s.ui.sessions {
-            list = list.child(session(s, p, item).mt(1.));
+            list = list.child(session(s, p, item));
         }
     }
     let footer_button = |key: &str, icon: &str, title: &str, panel: Panel| {
@@ -273,17 +302,17 @@ pub(super) fn rail(s: &State, p: Palette) -> El {
                 .radius(7.),
             title,
         )
-        .child(glyph(icon, 14., p.muted))
-        .child(label(title, 13., 400., p.secondary))
+        .hover_group()
+        .child(glyph(icon, 13., p.secondary).group_color(p.ink))
+        .child(label(title, 13., 400., p.secondary).group_color(p.ink))
         .on_press(move |s: &mut State, tx: &mut Tx| open(s, panel, tx))
     };
     let footer = col()
-        .h(83.)
+        .h(82.)
         .w_full()
         .px(10.)
-        .pt(9.)
+        .pt(8.)
         .gap(2.)
-        .child(el().absolute(0., 0.).w_full().h(1.).fill(p.line).inert())
         .child(footer_button(
             "add-workspace",
             "folder-plus",
@@ -300,16 +329,16 @@ pub(super) fn rail(s: &State, p: Palette) -> El {
 }
 
 pub(super) fn divider(s: &State, p: Palette) -> El {
-    let w = s.ui.sidebar.min(s.ui.maximum());
     row()
         .key("width-handle")
-        .absolute(w - 4., 0.)
+        .absolute(-4., 0.)
         .w(9.)
         .h_full()
         .center()
         .cursor(Cursor::ResizeEw)
         .help("拖动调整侧栏宽度，双击还原")
         .focusable(true)
+        .focus_ring(1.5, -2., p.glass_focus)
         .hover_group()
         .child(
             el().h_full()
@@ -328,7 +357,7 @@ pub(super) fn divider(s: &State, p: Palette) -> El {
                 if d.cancelled {
                     s.ui.sidebar = d.data;
                 } else if d.clicks == 2 && d.dx.abs() < 4. {
-                    s.ui.sidebar = 268.;
+                    s.ui.sidebar = super::Ui::default_sidebar(s.ui.width);
                 }
             }
         })
@@ -339,7 +368,7 @@ pub(super) fn divider(s: &State, p: Palette) -> El {
                 Key::Right => s.ui.sidebar + step,
                 Key::Home => 216.,
                 Key::End => s.ui.maximum(),
-                Key::Enter => 268.,
+                Key::Enter => super::Ui::default_sidebar(s.ui.width),
                 _ => return false,
             }
             .clamp(216., s.ui.maximum());

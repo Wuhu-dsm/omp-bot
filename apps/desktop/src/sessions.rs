@@ -39,13 +39,136 @@ fn first_user(row: &Value) -> Option<String> {
     )
 }
 
+fn leap_year(year: i32) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+const ENTRY_SCAN_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// 无法识别的 RFC-3339 时间戳返回空，由调用方回退。支持 `Z`/`z`、`±HH:MM`、`±HHMM`。
+fn iso_ms(text: &str) -> Option<u64> {
+    let (date, rest) = text.split_once('T')?;
+    let mut ymd = date.split('-');
+    let year = ymd.next()?.parse::<i32>().ok()?;
+    let month = ymd.next()?.parse::<u32>().ok()?;
+    let day = ymd.next()?.parse::<u32>().ok()?;
+    if ymd.next().is_some() || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    let (time, offset_ms): (&str, i64) = if let Some(t) = rest.strip_suffix(['Z', 'z']) {
+        (t, 0)
+    } else if let Some(pos) = rest.rfind(['+', '-']) {
+        let sign: i64 = if rest.as_bytes()[pos] == b'+' { 1 } else { -1 };
+        let tz = &rest[pos + 1..];
+        let (hh, mm) = match tz.len() {
+            5 if tz.as_bytes()[2] == b':' => (&tz[..2], &tz[3..]),
+            4 => (&tz[..2], &tz[2..]),
+            _ => return None,
+        };
+        if !hh.bytes().all(|b| b.is_ascii_digit()) || !mm.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let oh = hh.parse::<i64>().ok()?;
+        let om = mm.parse::<i64>().ok()?;
+        if oh > 23 || om > 59 {
+            return None;
+        }
+        (&rest[..pos], sign * (oh * 3_600_000 + om * 60_000))
+    } else {
+        return None;
+    };
+    let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut parts = hms.split(':');
+    let hour = parts.next()?.parse::<u64>().ok()?;
+    let minute = parts.next()?.parse::<u64>().ok()?;
+    let second = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let millis = format!("{frac:0<3}").get(..3)?.parse::<u64>().ok()?;
+    let year = year - i32::from(month <= 2);
+    let era = year.div_euclid(400);
+    let yoe = (year - era * 400) as u32;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = i64::from(era) * 146097 + i64::from(doe) - 719468;
+    let wall_ms = days
+        .checked_mul(86_400_000)?
+        .checked_add((hour * 3_600_000 + minute * 60_000 + second * 1000 + millis) as i64)?;
+    let utc_ms = wall_ms.checked_sub(offset_ms)?;
+    u64::try_from(utc_ms).ok()
+}
+
+/// 取最后一条非激活记录的时间。切换会话写入的 `session_activation` 不参与排序。
+fn activity(file: &Path, fallback: u64) -> u64 {
+    let Ok(mut reader) = File::open(file) else {
+        return fallback;
+    };
+    let Ok(len) = reader.metadata().map(|m| m.len()) else {
+        return fallback;
+    };
+    let mut window = 64 * 1024;
+    loop {
+        let start = len.saturating_sub(window);
+        if reader.seek(SeekFrom::Start(start)).is_err() {
+            return fallback;
+        }
+        let mut buf = vec![0; (len - start) as usize];
+        if reader.read_exact(&mut buf).is_err() {
+            return fallback;
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let mut lines = text.split('\n');
+        if start > 0 {
+            lines.next();
+        }
+        let rows: Vec<&str> = lines.collect();
+        let mut reached_header = false;
+        for line in rows.iter().rev() {
+            let line = line.trim();
+            if !line.starts_with('{') {
+                continue;
+            }
+            let Ok(row) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            reached_header |= row["type"] == "session";
+            if row["type"] == "custom" && row["customType"] == "session_activation" {
+                continue;
+            }
+            if let Some(stamp) = row["timestamp"].as_str().and_then(iso_ms) {
+                return stamp;
+            }
+            return fallback;
+        }
+        if reached_header || window >= len {
+            return fallback;
+        }
+        window = window.saturating_mul(4);
+    }
+}
+
 fn entry(file: &Path, workspace: &Path) -> Option<Value> {
     let id = file.file_stem()?.to_str()?.rsplit('_').next()?;
     if !valid(id) || file.extension()? != "jsonl" || !fs::symlink_metadata(file).ok()?.is_file() {
         return None;
     }
     let reader = File::open(file).ok()?;
-    let updated = reader
+    let modified = reader
         .metadata()
         .ok()?
         .modified()
@@ -53,15 +176,16 @@ fn entry(file: &Path, workspace: &Path) -> Option<Value> {
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_millis() as u64;
+    let updated = activity(file, modified);
     let mut title = String::new();
     let mut verified = false;
-    // 只读头部预览；历史内容由 OMP 自己恢复。
-    for line in BufReader::new(reader.take(256 * 1024))
+    // 流式扫描头部以提取标题（上限 16 MiB，避免超大元数据行截断首条用户提问）。
+    for line in BufReader::new(reader.take(ENTRY_SCAN_LIMIT))
         .lines()
         .map_while(Result::ok)
     {
         let Ok(row) = serde_json::from_str::<Value>(&line) else {
-            break;
+            continue;
         };
         match row["type"].as_str() {
             Some("title") => {
@@ -114,7 +238,7 @@ pub(crate) fn list(home: &Path) -> io::Result<Vec<Value>> {
     Ok(entries(home)?.into_iter().map(|(_, item)| item).collect())
 }
 
-/// 只读上游的用量，按文件修改时间和长度缓存同一天未变的记录。
+/// 只读上游的用量，按会话活动时间和长度缓存同一天未变的记录。
 #[derive(Default)]
 pub(crate) struct Usage {
     day: u64,
@@ -129,17 +253,16 @@ impl Usage {
                 self.day = today;
                 self.cache.clear();
             }
-            let mut total = Some(0u64);
+            let mut total = 0u64;
             for (path, row) in &entries {
                 let updated = row["updated"].as_u64().unwrap_or_default();
-                if updated >= today {
-                    total = total
-                        .and_then(|n| self.count(path, updated).and_then(|m| n.checked_add(m)));
+                if updated >= today
+                    && let Some(m) = self.count(path, updated)
+                {
+                    total = total.saturating_add(m);
                 }
             }
-            if let Some(n) = total {
-                view["usageToday"] = n.into();
-            }
+            view["usageToday"] = total.into();
         }
         if let Some(sample) = crate::metrics::memory() {
             view["memoryPercent"] = (sample.total as f64 * 100. / sample.physical as f64).into();
@@ -167,13 +290,20 @@ impl Usage {
         }
         let offset = f.stream_position().ok()?;
         for line in BufReader::new(f.take(len - offset)).lines() {
-            let row: Value = serde_json::from_str(&line.ok()?).ok()?;
+            let Ok(text) = line else {
+                continue;
+            };
+            let Ok(row) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
             let m = &row["message"];
             if row["type"] == "message"
                 && m["role"] == "assistant"
-                && m["timestamp"].as_u64()? >= self.day
+                && let Some(ts) = m["timestamp"].as_u64()
+                && ts >= self.day
+                && let Some(tokens) = m["usage"]["totalTokens"].as_u64()
             {
-                n = n.checked_add(m["usage"]["totalTokens"].as_u64()?)?;
+                n = n.saturating_add(tokens);
             }
         }
         self.cache.insert(path.to_owned(), (updated, len, n));

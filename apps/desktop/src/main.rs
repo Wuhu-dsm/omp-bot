@@ -8,13 +8,16 @@ mod metrics;
 mod rpc;
 mod sessions;
 mod startup;
-mod surface;
+mod stderr;
 mod wire;
 
-use serde_json::{Value, json};
+use omp_protocol::ipc::{
+    HostToUi, MAX_IPC_LINE_BYTES, UiToHost, read_bounded_line, write_json_line,
+};
+use serde_json::Value;
 use std::env;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::os::windows::{io::AsHandle, process::CommandExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -22,6 +25,23 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+const MAX_CONSECUTIVE_RECONNECTS: u32 = 3;
+const DEFAULT_MODEL: &str = "cn:deepseek-v4-flash";
+const BUILTIN_MODELS: &str = r#"[{"id":"cn:deepseek-v4-flash","input":["text"]},{"id":"cn:minimax-m4","input":["text","image"]}]"#;
+
+fn resolve_catalog(
+    configured_model: Option<&str>,
+    configured_models: Option<&str>,
+) -> io::Result<catalog::Catalog> {
+    let model = configured_model.unwrap_or(DEFAULT_MODEL);
+    let models = match configured_models {
+        Some(value) => Some(value),
+        None if matches!(model, "cn:deepseek-v4-flash" | "cn:minimax-m4") => Some(BUILTIN_MODELS),
+        None => None,
+    };
+    catalog::Catalog::new(model, models)
+}
 
 enum Event {
     Intent(Value),
@@ -42,18 +62,50 @@ impl Event {
     }
 }
 
-fn deliver(out: &mut impl Write, message: &Value) -> io::Result<()> {
-    writeln!(out, "{message}")
+fn deliver(out: &mut impl Write, message: &HostToUi) -> io::Result<()> {
+    write_json_line(out, message)
 }
 
-fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<Child> {
+fn default_home() -> PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join("omp-bot/profile"))
+        .unwrap_or_else(|| env::temp_dir().join("omp-bot/profile"))
+}
+
+fn should_reconnect(
+    kind: io::ErrorKind,
+    has_root: bool,
+    healthy: bool,
+    consecutive: &mut u32,
+) -> bool {
+    if !has_root
+        || !matches!(
+            kind,
+            io::ErrorKind::TimedOut | io::ErrorKind::BrokenPipe | io::ErrorKind::UnexpectedEof
+        )
+    {
+        return false;
+    }
+    if healthy {
+        *consecutive = 0;
+    }
+    if *consecutive >= MAX_CONSECUTIVE_RECONNECTS {
+        return false;
+    }
+    *consecutive += 1;
+    true
+}
+
+fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<(Child, stderr::StderrTail)> {
     let mut command = Command::new(dir.join("rune-bin/rune-window.exe"));
+    let temp = env::temp_dir();
     command
         .arg("--native")
         .current_dir(dir)
         .env_clear()
-        // 清除系统环境后，DX12 驱动在缺少 ProgramData 时会尝试在安装目录写日志。
-        .env("ProgramData", env::temp_dir())
+        // 驱动读取 ProgramData，输入法还会展开 %SystemDrive%\ProgramData。缺失时会写入当前目录。
+        .env("ProgramData", &temp)
+        .env("SystemDrive", temp)
         .env("OMP_CLIENT", "1");
     // 窗口无需模型环境或用户的提供商配置。仅离屏构建读取 OMP_HEADLESS。
     for key in [
@@ -73,24 +125,41 @@ fn window(dir: &Path, sender: SyncSender<Event>) -> io::Result<Child> {
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     let output = child.stdout.take().unwrap();
+    let tail = stderr::StderrTail::spawn(child.stderr.take().unwrap(), None);
+    let diag_tail = tail.clone();
     thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+        let mut reader = BufReader::new(output);
+        while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_IPC_LINE_BYTES) {
+            let Ok(message) = serde_json::from_str::<UiToHost>(&line) else {
+                eprintln!("rune-window sent malformed IPC frame");
                 break;
             };
-            if event["kind"] == "closed" {
-                break;
+            match message {
+                UiToHost::Closed { .. } => break,
+                UiToHost::Error { message, .. } => {
+                    let clean = stderr::sanitize(message.as_deref().unwrap_or("unknown"), None);
+                    eprintln!("rune-window error: {clean}");
+                }
+                UiToHost::Intent { .. } => {
+                    if let Ok(event) = serde_json::to_value(message)
+                        && sender.send(Event::Intent(event)).is_err()
+                    {
+                        return;
+                    }
+                }
+                UiToHost::Applied { .. } | UiToHost::Loaded { .. } => {}
             }
-            if event["kind"] == "intent" && sender.send(Event::Intent(event)).is_err() {
-                return;
-            }
+        }
+        let summary = diag_tail.summary();
+        if !summary.is_empty() {
+            eprintln!("rune-window stderr tail: {summary}");
         }
         let _ = sender.send(Event::Closed);
     });
-    Ok(child)
+    Ok((child, tail))
 }
 
 fn connect(host: &mut host::Host, sender: SyncSender<Event>) -> io::Result<()> {
@@ -128,9 +197,11 @@ fn run(
 ) -> io::Result<()> {
     let home = env::var_os("OMP_BOT_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\Codex\work\omp-bot\profile"));
-    let model = env::var("OMP_BOT_MODEL").unwrap_or_else(|_| "cn:deepseek-v4-flash".into());
-    let mut catalog = catalog::Catalog::new(&model, env::var("OMP_BOT_MODELS").ok().as_deref())?;
+        .unwrap_or_else(default_home);
+    let configured_model = env::var("OMP_BOT_MODEL").ok();
+    let configured_models = env::var("OMP_BOT_MODELS").ok();
+    let mut catalog = resolve_catalog(configured_model.as_deref(), configured_models.as_deref())?;
+    let model = catalog.active.clone();
     let port = env::var("OMP_BOT_PORT")
         .unwrap_or_else(|_| "7863".into())
         .parse::<u16>()
@@ -147,6 +218,8 @@ fn run(
     let approval = env::var("OMP_BOT_APPROVAL").as_deref() == Ok("write");
     let mut resume: Option<String> = None;
     let mut checkpoint = None;
+    let mut resume_files = None;
+    let mut consecutive_reconnects = 0u32;
     loop {
         let mut host = host::start(
             dir,
@@ -162,25 +235,40 @@ fn run(
         if let Some(root) = &resume {
             bridge.recovered = Some(sessions::recovery(&home, root, checkpoint.as_ref()));
         }
-        let result = serve(events, ui, &mut host, &mut bridge, resume.as_deref());
+        let result = serve(
+            events,
+            ui,
+            &mut host,
+            &mut bridge,
+            resume.as_deref(),
+            resume_files.take(),
+        );
+        if result.is_err() {
+            let summary = host.stderr_summary();
+            if !summary.is_empty() {
+                eprintln!("omp stderr tail: {summary}");
+            }
+        }
         match result {
             Err(ref e)
-                if (resume.is_none() || bridge.checkpoint.is_some())
-                    && bridge.root().is_some()
-                    && matches!(
-                        e.kind(),
-                        io::ErrorKind::TimedOut
-                            | io::ErrorKind::BrokenPipe
-                            | io::ErrorKind::UnexpectedEof
-                    ) =>
+                if should_reconnect(
+                    e.kind(),
+                    bridge.root().is_some(),
+                    bridge.was_healthy(),
+                    &mut consecutive_reconnects,
+                ) =>
             {
                 // 仅重建原根的读取通道，丢弃所有未结算调用。旧宿主释放资料锁后才能启动替代进程。
                 resume = bridge.root().map(str::to_owned);
+                resume_files = Some(bridge.take_rechecked_files());
                 checkpoint = bridge.checkpoint.take();
                 catalog.active = bridge.model().to_owned();
                 deliver(
                     ui,
-                    &json!({"op":"notice","text":"连接已断开。正在核对原会话，消息不会自动重发。","readonly":true}),
+                    &HostToUi::notice(
+                        "连接已断开。正在核对原会话，消息不会自动重发。",
+                        true,
+                    ),
                 )?;
             }
             _ => return result,
@@ -194,6 +282,7 @@ fn serve(
     host: &mut host::Host,
     bridge: &mut bridge::Bridge<'_>,
     resume: Option<&str>,
+    mut resume_files: Option<attachments::Files>,
 ) -> io::Result<()> {
     let mut input = host.child.stdin.take().unwrap();
     let start = Instant::now();
@@ -202,6 +291,12 @@ fn serve(
             Ok(event) if event.stale(host.source) => continue,
             Ok(Event::Connected(_, result)) => {
                 let (pipe, identity) = result?;
+                if let Some(root) = resume
+                    && identity["root"].as_str() == Some(root)
+                    && let Some(files) = resume_files.take()
+                {
+                    bridge.restore_files(files);
+                }
                 bridge.connect(pipe, &identity, resume, ui)?;
             }
             Ok(Event::Output(_, bytes)) => bridge.feed(&bytes, &mut input, ui)?,
@@ -211,7 +306,7 @@ fn serve(
             Ok(Event::Closed) => break,
             Ok(Event::End(_)) => return Err(io::ErrorKind::BrokenPipe.into()),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => bridge.poll(ui)?,
+            Err(mpsc::RecvTimeoutError::Timeout) => bridge.poll(&mut input, ui)?,
             Ok(Event::Intent(_)) => {} // 配置完成后不再接受引导输入。
         }
         if bridge.exiting() {
@@ -250,7 +345,7 @@ fn main() -> io::Result<()> {
     let path = env::current_exe()?;
     let dir = path.parent().unwrap();
     let (sender, events) = mpsc::sync_channel(64);
-    let mut child = window(dir, sender.clone())?;
+    let (mut child, ui_stderr) = window(dir, sender.clone())?;
     let mut ui = child.stdin.take().unwrap();
     let result = run(dir, &events, sender, &mut ui);
     if let Err(ref err) = result {
@@ -265,12 +360,7 @@ fn main() -> io::Result<()> {
             }
             _ => "OMP 连接已断开，请重新打开并核对历史。消息不会自动重发。",
         };
-        if deliver(
-            &mut ui,
-            &json!({"op":"notice","text":message,"readonly":true}),
-        )
-        .is_ok()
-        {
+        if deliver(&mut ui, &HostToUi::notice(message, true)).is_ok() {
             while let Ok(event) = events.recv() {
                 if matches!(event, Event::Closed) {
                     break;
@@ -278,8 +368,77 @@ fn main() -> io::Result<()> {
             }
         }
     }
-    let _ = deliver(&mut ui, &json!({"op":"quit"}));
+    let _ = deliver(&mut ui, &HostToUi::quit());
     drop(ui);
-    child.wait()?;
+    let status = child.wait()?;
+    if !status.success() {
+        let summary = ui_stderr.summary();
+        if !summary.is_empty() {
+            eprintln!("rune-window exited ({status}): {summary}");
+        }
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_is_bounded_and_resets_after_healthy_session() {
+        let mut count = 0;
+        assert!(should_reconnect(io::ErrorKind::BrokenPipe, true, false, &mut count));
+        assert!(should_reconnect(io::ErrorKind::TimedOut, true, false, &mut count));
+        assert!(should_reconnect(io::ErrorKind::UnexpectedEof, true, false, &mut count));
+        assert_eq!(count, 3);
+        assert!(!should_reconnect(io::ErrorKind::BrokenPipe, true, false, &mut count));
+        // 健康运行后清零计数。
+        assert!(should_reconnect(io::ErrorKind::BrokenPipe, true, true, &mut count));
+        assert_eq!(count, 1);
+        assert!(!should_reconnect(io::ErrorKind::PermissionDenied, true, true, &mut count));
+        assert!(!should_reconnect(io::ErrorKind::BrokenPipe, false, true, &mut count));
+    }
+
+    #[test]
+    fn builtin_models_enable_switching_and_multimodal_minimax() -> io::Result<()> {
+        let mut default = resolve_catalog(None, None)?;
+        assert_eq!(default.active, "cn:deepseek-v4-flash");
+        assert_eq!(default.ids, ["cn:deepseek-v4-flash", "cn:minimax-m4"]);
+        assert!(!default.pictures());
+        default.active = "cn:minimax-m4".into();
+        assert!(default.pictures());
+        assert_eq!(
+            default.models()[1]["input"],
+            serde_json::json!(["text", "image"])
+        );
+
+        let minimax_first = resolve_catalog(Some("cn:minimax-m4"), None)?;
+        assert_eq!(minimax_first.active, "cn:minimax-m4");
+        assert_eq!(minimax_first.ids, ["cn:minimax-m4", "cn:deepseek-v4-flash"]);
+        assert!(minimax_first.pictures());
+
+        let deepseek_first = resolve_catalog(Some("cn:deepseek-v4-flash"), None)?;
+        assert_eq!(deepseek_first.active, "cn:deepseek-v4-flash");
+        assert_eq!(
+            deepseek_first.ids,
+            ["cn:deepseek-v4-flash", "cn:minimax-m4"]
+        );
+        assert!(!deepseek_first.pictures());
+
+        let custom = resolve_catalog(Some("fake-model"), None)?;
+        assert_eq!(custom.active, "fake-model");
+        assert_eq!(custom.ids, ["fake-model"]);
+        assert!(!custom.pictures());
+
+        let overridden = resolve_catalog(
+            Some("cn:minimax-m4"),
+            Some(r#"[{"id":"cn:minimax-m4","input":["text"]}]"#),
+        )?;
+        assert_eq!(overridden.ids, ["cn:minimax-m4"]);
+        assert!(!overridden.pictures());
+
+        assert!(resolve_catalog(None, Some("not json")).is_err());
+        assert!(resolve_catalog(Some(""), None).is_err());
+        Ok(())
+    }
 }

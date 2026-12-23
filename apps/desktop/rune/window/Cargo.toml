@@ -6,15 +6,31 @@ version = "0.1.0"
 
 [features]
 default = ["snapshot"]
-snapshot = ["rune/tooling"]
-native = ["rune/retained-paint", "rune/partial-damage", "rune/uber-shaders", "rune/cpu-boot"]
+test-harness = []
+snapshot = ["rune/tooling", "test-harness"]
+native = [
+    "rune/retained-paint", "rune/partial-damage", "rune/uber-shaders", "rune/cpu-boot",
+    "rune/jpeg", "rune/gif", "dep:rune-url", "dep:base64", "dep:windows-sys",
+    "omp-protocol/windows-policy",
+    "rune-kit-core/syntax", "rune-kit-core/table", "rune-kit-core/chart",
+    "rune-kit-core/mermaid", "rune-kit-core/math", "rune-kit-core/ansi-log"
+]
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
+omp-protocol = { path = "../../protocol" }
 rune-conversation = { path = ".." }
 serde_json = "1"
+rune-url = { git = "https://github.com/anomalyco/rune", rev = "295c17c77be13f6477935de0b390af7b1debc760", optional = true }
 rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "295c17c77be13f6477935de0b390af7b1debc760", default-features = false, features = ["markdown"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "295c17c77be13f6477935de0b390af7b1debc760", default-features = false, features = [
     "text-full", "text-edit", "virtual-list", "embedded-fonts", "png", "svg", "webp", "layer-effects", "wgsl-compiler"
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl",
+    "Win32_UI_Controls_Dialogs"
 ] }
 
 [profile.dev]

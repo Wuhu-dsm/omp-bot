@@ -49,7 +49,7 @@ fn native_message_frames() {
         AppSpec::without_init("omp-bot", (960., 760.), crate::view),
         || State {
             live: Session {
-                client: true,
+                origin: crate::live::Origin::Client,
                 key: "main",
                 ..Default::default()
             },
@@ -147,7 +147,7 @@ fn native_message_frames() {
             "stopped" => {
                 assert_eq!(texts, [answer]);
                 assert!(
-                    matches!(&timeline.rows[..],[Line::User(..),Line::Answer(_),Line::User(..),Line::Item(title,_)] if title=="已停止生成")
+                    matches!(&timeline.rows.borrow()[..],[Line::User(..),Line::Answer(_),Line::User(..),Line::Item(title,_)] if title=="已停止生成")
                 );
             }
             "again" => {

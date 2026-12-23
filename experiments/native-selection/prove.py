@@ -50,8 +50,8 @@ def manifest(output, exe, args):
     from omp_source import DIRECT, revision
 
     files = [ROOT / 'apps/desktop/src/rpc.rs', *sorted(HERE.glob('*.py')), *sorted(HERE.glob('src/*.rs')), HERE / 'Cargo.toml',
-             HERE / 'Cargo.lock', M0 / 'package-lock.json', *sorted(HERE.glob('*.json')),
-             M0 / 'check.mts', *sorted(M0.glob('*.py'))]
+             HERE / 'Cargo.lock', HERE / 'workflow_idle.mts', M0 / 'package.json', M0 / 'package-lock.json',
+             *sorted(HERE.glob('*.json')), M0 / 'check.mts', M0 / 'composer-feedback.mts', *sorted(M0.glob('*.py'))]
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     record = dict(os=platform.platform(), cpu=platform.processor(), python=platform.python_version(),
                   commit=version('git', 'rev-parse', 'HEAD'), rust=version('rustc', '-V'),
@@ -79,12 +79,9 @@ def install(root, output, *, control=False):
 
 
 def check_types(root, output, *, protected):
-    """受保护构建另检查输入驱动、本机推理和离线模型发现。"""
-    driver = Path('pi-tui/src/driver')
-    extra = [driver / 'index.ts', driver / 'ownership.ts'] if protected else []
-    if protected:
-        extra.append(Path('pi-ai/src/providers/openai-completions.ts'))
-        extra.append(Path('pi-coding-agent/src/config/model-registry.ts'))
+    """受保护构建逐一检查 POSIX 基线以外的 Fork 源码。"""
+    from omp_source import POSIX, revision, source_files
+    extra = [name for name, _, _ in source_files(POSIX, revision())] if protected else []
     command(output, ['bun', M0 / 'check.mts', *extra], root)
 
 
@@ -104,17 +101,22 @@ def main():
     with tempfile.TemporaryDirectory(prefix='omp-install-', dir=TEMP) as folder:
         control = args.switch_control or args.replay or not args.ownership
         install(Path(folder), output, control=control)
-        if args.switch_control or not any(vars(args).values()):
-            from host_test import verify
-            verify(exe, output, setup=True)
-            verify(exe, output, setup=False)
-        if args.switch_control:
-            from switch_control import reproduce
-            for n in range(1, 4):
-                reproduce(exe, output, n)
-        if args.replay:
-            import replay
-            replay.verify(exe, output)
+        if control:
+            os.environ['OMP_CONTROL_LEGACY_ENV'] = '1'
+        try:
+            if args.switch_control or not any(vars(args).values()):
+                from host_test import verify
+                verify(exe, output, setup=True)
+                verify(exe, output, setup=False)
+            if args.switch_control:
+                from switch_control import reproduce
+                for n in range(1, 4):
+                    reproduce(exe, output, n)
+            if args.replay:
+                import replay
+                replay.verify(exe, output)
+        finally:
+            os.environ.pop('OMP_CONTROL_LEGACY_ENV', None)
         if args.ownership:
             import ownership_test
             if control:
@@ -122,6 +124,9 @@ def main():
                 materialize(Path(folder), DIRECT, revision())
                 check_types(Path(folder), output, protected=True)
             ownership_test.verify(exe, output)
+            feedback = Path(folder) / 'composer-feedback.mts'
+            shutil.copyfile(M0 / feedback.name, feedback)
+            command(output, ['bun', '--no-install', feedback.name], Path(folder))
     print('所选 Windows 宿主复验已完成。未包含原生界面。')
 
 

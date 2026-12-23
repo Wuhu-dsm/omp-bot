@@ -1,37 +1,113 @@
-//! 文件和指令共用 dev 输入器键位。指令须由已挂载的 TSP 候选插入，不在本地执行。
-use super::{actionable, attach, caption};
-use crate::{
-    Intent, State, controls,
-    skin::{glyph, palette},
-};
-use rune::{Align, Color, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, row};
+//! 候选由已挂载的 OMP 控件处理；本地文件补全只用于附件入口和独立样本。
+mod view;
+pub(super) use view::popup;
 
-pub(super) fn reset(s: &mut State, _: &mut Tx) {
+use super::attach;
+use crate::{Intent, State, controls, shell::Suggestion};
+use rune::{Key, KeyEvent, Tx};
+use serde_json::Value;
+#[cfg(feature = "native")]
+use std::rc::Rc;
+
+pub(super) fn reset(s: &mut State, tx: &mut Tx) {
+    if s.ui.completion.is_some() {
+        tx.scroll_to_instant("completion-list", 0., 0.);
+    }
     s.controls.highlighted = 0;
     s.controls.completion_hidden = false;
+    #[cfg(feature = "native")]
+    {
+        s.controls.completion_pointer = Pointer::default();
+    }
 }
 
 enum Matches<'a> {
-    Commands(&'a str, &'a [crate::shell::Suggestion]),
+    List(&'a str, &'a [Suggestion]),
+    Mention(&'a str, &'a Value),
     Files(usize, Vec<&'a String>),
 }
 
 impl Matches<'_> {
     fn len(&self) -> usize {
         match self {
-            Self::Commands(_, rows) => rows.len(),
+            Self::List(_, rows) => rows.len(),
+            Self::Mention(_, props) => entries(props, "items").len(),
             Self::Files(_, rows) => rows.len(),
         }
     }
+
     fn id(&self, index: usize) -> Option<&str> {
         match self {
-            Self::Commands(_, rows) => rows.get(index).map(|item| item.id.as_str()),
-            Self::Files(_, rows) => rows.get(index).map(|s| s.as_str()),
+            Self::List(_, rows) => rows.get(index).map(|item| item.id.as_str()),
+            Self::Mention(_, props) => entries(props, "items").get(index)?["id"].as_str(),
+            Self::Files(_, rows) => rows.get(index).map(|path| path.as_str()),
         }
     }
-    fn selected(&self, s: &State) -> usize {
-        s.controls.highlighted.min(self.len().saturating_sub(1))
+
+    fn enabled(&self, index: usize) -> bool {
+        self.id(index).is_some()
+            && match self {
+                Self::List(_, rows) => !rows[index].disabled,
+                Self::Mention(_, props) => {
+                    !matches!(props["state"].as_str(), Some("error" | "loading"))
+                        && enabled(&entries(props, "items")[index])
+                }
+                Self::Files(..) => true,
+            }
     }
+
+    fn selected(&self, s: &State) -> Option<usize> {
+        let index = s.controls.highlighted.min(self.len().saturating_sub(1));
+        if self.enabled(index) {
+            Some(index)
+        } else {
+            (0..self.len()).find(|&i| self.enabled(i))
+        }
+    }
+
+    fn node(&self) -> Option<&str> {
+        match self {
+            Self::List(node, _) | Self::Mention(node, _) => Some(node),
+            Self::Files(..) => None,
+        }
+    }
+
+    fn can_run(&self, s: &State, index: usize) -> bool {
+        #[cfg(feature = "native")]
+        if s.live.is_client()
+            && let Self::List(_, rows) = self
+            && let Some(command @ ("hotkeys" | "new" | "exit" | "quit" | "q")) =
+                rows.get(index).and_then(|item| item.command.as_deref())
+        {
+            return s.draft.focus == s.draft.text.len()
+                && s.draft
+                    .text
+                    .strip_prefix('/')
+                    .is_some_and(|typed| command.starts_with(typed));
+        }
+        let _ = (s, index);
+        false
+    }
+}
+
+fn entries<'a>(props: &'a Value, key: &str) -> &'a [Value] {
+    props[key].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn enabled(props: &Value) -> bool {
+    crate::mounted::accepts_input(props)
+}
+
+// The mounted picker uses the same role for @, ^, and GitHub # shortcuts.
+// Only @ has a scope strip; use the actual draft at the mounted caret.
+fn scope_strip(s: &State) -> bool {
+    let head = &s.draft.text[..s.draft.focus];
+    let token = head.split_whitespace().next_back().unwrap_or_default();
+    !token.starts_with(['^', '#', '/']) && !head.starts_with('/')
+        || head
+            .rmatch_indices("@\"")
+            .next()
+            .is_some_and(|(at, _)| !head[at + 2..].contains('"'))
 }
 
 pub(super) fn files<'a>(s: &'a State, query: &str) -> Vec<&'a String> {
@@ -50,6 +126,7 @@ fn candidates(s: &State) -> Option<Matches<'_>> {
         || s.controls.completion_hidden
         || s.controls.menu.is_some()
         || s.ui.model_picker.is_some()
+        || controls::stopping(s)
     {
         return None;
     }
@@ -58,21 +135,21 @@ fn candidates(s: &State) -> Option<Matches<'_>> {
         return None;
     }
     let value = &s.draft.text;
-    if value.trim_start().starts_with('/') {
-        if b != value.len()
-            || value != &s.ui.editor_text
-            || value.encode_utf16().count() != s.ui.editor_cursor
-            || !s.ui.attachments.is_empty()
-            || controls::stopping(s)
-        {
-            return None;
-        }
-        return Some(Matches::Commands(
-            s.ui.completion.as_deref()?,
-            &s.ui.suggestions,
-        ));
+    if s.ui.attachments.is_empty()
+        && value == &s.ui.editor_text
+        && value[..a].encode_utf16().count() == s.ui.editor_cursor
+        && let Some(node) = s.ui.completion.as_deref()
+    {
+        return Some(match s.ui.mention.as_ref() {
+            Some(props) => Matches::Mention(node, props),
+            None => Matches::List(node, &s.ui.suggestions),
+        });
     }
-    if controls::stopping(s) {
+    if value.trim_start().starts_with('/') {
+        return None;
+    }
+    #[cfg(feature = "native")]
+    if s.live.is_client() && s.ui.attachments.is_empty() {
         return None;
     }
     let (left, token) = value[..a].rsplit_once('@')?;
@@ -85,23 +162,42 @@ fn candidates(s: &State) -> Option<Matches<'_>> {
     Some(Matches::Files(left.len(), files(s, token)))
 }
 
-fn accept(s: &mut State, tx: &mut Tx, index: usize, expect: Option<&str>) {
+fn accept(s: &mut State, tx: &mut Tx, index: usize, expect: Option<&str>, run: bool) {
     let Some(list) = candidates(s) else { return };
-    let Some(id) = list.id(index) else { return };
-    if expect.is_some_and(|value| value != id) {
+    let Some(id) = list
+        .id(index)
+        .filter(|id| expect.is_none_or(|expected| *id == expected))
+    else {
+        return;
+    };
+    if !list.enabled(index) {
         return;
     }
-    let id = id.to_owned();
     match list {
-        Matches::Commands(node, _) => {
-            s.intent = Some(Intent::Complete(node.to_owned(), id));
+        Matches::List(node, _) => {
+            s.intent = Some(if run && list.can_run(s, index) {
+                Intent::Activate(node.to_owned(), id.to_owned())
+            } else {
+                Intent::Complete(node.to_owned(), id.to_owned())
+            });
             s.controls.completion_hidden = true;
-            // 入口已核对焦点与菜单。回执到达时不抢用户刚切到的控件。
+            tx.focus("editor", false);
+        }
+        Matches::Mention(node, _) => {
+            s.intent = Some(Intent::Activate(node.to_owned(), id.to_owned()));
+            s.controls.completion_hidden = true;
             tx.focus("editor", false);
         }
         Matches::Files(start, _) => {
-            let caret = s.draft.range().0;
+            let id = id.to_owned();
+            let caret = s.draft.focus;
             if attach(s, &id, tx) {
+                #[cfg(feature = "native")]
+                if s.live.is_client() {
+                    super::files::replace_on_pick(s, start..caret);
+                    reset(s, tx);
+                    return;
+                }
                 s.draft.set_selection(start, caret);
                 s.draft.insert("");
                 reset(s, tx);
@@ -110,171 +206,389 @@ fn accept(s: &mut State, tx: &mut Tx, index: usize, expect: Option<&str>) {
     }
 }
 
+fn change_scope(s: &mut State, node: &str, scope: &str) {
+    if let Some(Matches::Mention(current, props)) = candidates(s)
+        && current == node
+        && scope_strip(s)
+        && entries(props, "scopes")
+            .iter()
+            .any(|row| row["id"] == scope && enabled(row))
+    {
+        s.intent = Some(Intent::ActionValue(
+            "scope",
+            node.to_owned(),
+            scope.to_owned(),
+        ));
+    }
+}
+
+fn next_scope(props: &Value, backward: bool) -> Option<&str> {
+    let scopes = entries(props, "scopes");
+    let mut ids = scopes
+        .iter()
+        .filter(|row| enabled(row))
+        .filter_map(|row| row["id"].as_str());
+    let active = props["scope"].as_str();
+    if backward {
+        let last = ids.clone().next_back()?;
+        ids.rev()
+            .skip_while(|id| Some(*id) != active)
+            .nth(1)
+            .or(Some(last))
+    } else {
+        let first = ids.next()?;
+        if Some(first) == active {
+            ids.next()
+        } else {
+            ids.skip_while(|id| Some(*id) != active)
+                .nth(1)
+                .or(Some(first))
+        }
+    }
+    .filter(|id| Some(*id) != active)
+}
+
+fn move_selection(list: &Matches<'_>, current: usize, backward: bool) -> usize {
+    let count = list.len();
+    (1..count)
+        .map(|step| {
+            if backward {
+                (current + count - step) % count
+            } else {
+                (current + step) % count
+            }
+        })
+        .find(|&index| list.enabled(index))
+        .unwrap_or(current)
+}
+
 pub(crate) fn completion_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = ev.mods;
-    if mods.ctrl || mods.cmd || mods.logo || mods.alt || mods.shift {
-        return false;
-    }
-    if !matches!(
-        ev.key,
-        Key::Escape | Key::Down | Key::Up | Key::Tab | Key::Enter
-    ) {
+    if mods.ctrl || mods.cmd || mods.logo || mods.alt {
         return false;
     }
     let Some(list) = candidates(s) else {
         return false;
     };
-    let count = list.len();
     let current = list.selected(s);
-    match ev.key {
-        Key::Escape => s.controls.completion_hidden = true,
-        Key::Down | Key::Up if count > 0 => {
-            let index = if ev.key == Key::Down {
-                (current + 1) % count
-            } else {
-                (current + count - 1) % count
-            };
-            s.controls.highlighted = index;
-            tx.scroll_into_view_in("completion-list", format!("completion-{index}"));
-        }
-        Key::Tab | Key::Enter if count > 0 => {
+    if let Matches::Mention(node, props) = &list {
+        if ev.key == Key::Tab
+            && scope_strip(s)
+            && (current.is_some() || s.ui.ghost.is_empty())
+            && let Some(scope) = next_scope(props, mods.shift)
+        {
             if !tx.key_repeat() {
-                accept(s, tx, current, None);
+                s.intent = Some(Intent::ActionValue(
+                    "scope",
+                    (*node).to_owned(),
+                    scope.to_owned(),
+                ));
+            }
+            return true;
+        }
+        #[cfg(feature = "native")]
+        if s.live.is_client() && props["state"] != "loading" && props["state"] != "error" {
+            let models = entries(props, "items").iter().any(model);
+            let selected_model = current
+                .and_then(|i| entries(props, "items").get(i))
+                .is_some_and(|item| item["id"] == props["selected"] && model(item));
+            let raw = match (&ev.key, mods.shift) {
+                (Key::Up, false) if models => Some("\x1b[A"),
+                (Key::Down, false) if models => Some("\x1b[B"),
+                (Key::Left, true) if selected_model => Some("\x1b[1;2D"),
+                (Key::Right, true) if selected_model => Some("\x1b[1;2C"),
+                _ => None,
+            };
+            if let Some(raw) = raw {
+                if mods.shift
+                    && let Some(step) = props["level"]["value"].as_str()
+                {
+                    let steps = entries(&props["level"], "steps");
+                    let edge = if ev.key == Key::Left {
+                        steps.first()
+                    } else {
+                        steps.last()
+                    };
+                    if !enabled(&props["level"]) || edge.is_some_and(|s| s["id"] == step) {
+                        return true;
+                    }
+                }
+                if !mods.shift && list.len() < 2 {
+                    return true;
+                }
+                if let Some(index) = current.filter(|_| !mods.shift) {
+                    reveal(tx, move_selection(&list, index, ev.key == Key::Up));
+                }
+                s.controls.completion_pointer = Pointer::default();
+                s.intent = Some(Intent::Raw(raw.to_owned()));
+                return true;
             }
         }
+    }
+    if mods.shift {
+        return false;
+    }
+    match ev.key {
+        Key::Escape => {
+            if let Matches::Mention(node, _) = list {
+                s.intent = Some(Intent::Action("close", node.to_owned()));
+            }
+            s.controls.completion_hidden = true;
+        }
+        Key::Down | Key::Up if current.is_some() => {
+            let index = move_selection(&list, current.unwrap(), ev.key == Key::Up);
+            s.controls.highlighted = index;
+            reveal(tx, index);
+        }
+        Key::Tab | Key::Enter if current.is_some() => {
+            if !tx.key_repeat() {
+                accept(s, tx, current.unwrap(), None, ev.key == Key::Enter);
+            }
+        }
+        Key::Enter | Key::Tab | Key::Up | Key::Down => return true,
         _ => return false,
+    }
+    #[cfg(feature = "native")]
+    {
+        s.controls.completion_pointer = Pointer::default();
     }
     true
 }
 
-pub(super) fn popup(s: &State) -> Option<El> {
-    let matches = candidates(s)?;
-    let p = palette(s.ui.dark);
-    let files = matches!(matches, Matches::Files(..));
-    let count = matches.len();
-    let width = s.column_width().min(if files { 592. } else { 840. });
-    let mut card = col()
-        .key("completions")
-        .w(width)
-        .radius(if files { 12. } else { 16. })
-        .border(1., p.border)
-        .fill(p.popover)
-        .shadow(8., 24., Color::BLACK.alpha(0.22))
-        .anchored(
-            "composer",
-            Side::Top,
-            Align::Start,
-            if files { 8. } else { 6. },
-        )
-        .anchored_margin(8.)
-        .raise();
-    if files {
-        let status = if count > 0 {
-            format!("{count} 项")
-        } else {
-            "没有匹配的项目文件".into()
-        };
-        card = card
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(7.)
-                    .px(11.)
-                    .py(8.)
-                    .child(glyph("file-text", 15., p.violet))
-                    .child(caption("项目文件补全", 13., 600., p.ink))
-                    .child(el().grow(1.))
-                    .child(
-                        caption(status, 12., 400., p.secondary)
-                            .min_w(0.)
-                            .truncate()
-                            .shrink(),
-                    ),
-            )
-            .child(el().w_full().h(1.).fill(p.line));
+fn reveal(tx: &mut Tx, index: usize) {
+    tx.scroll_into_view_in("completion-list", format!("completion-{index}"));
+}
+
+#[cfg(feature = "native")]
+fn model(item: &Value) -> bool {
+    enabled(item)
+        && item["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("model:"))
+}
+
+#[cfg(feature = "native")]
+#[derive(Default)]
+pub(crate) struct Pointer {
+    pressed: Option<Target>,
+    pending: Option<(Target, f64)>,
+    held: bool,
+    hovered: Option<Rc<str>>,
+}
+
+#[cfg(feature = "native")]
+#[derive(PartialEq)]
+struct Target {
+    root: String,
+    binding: Value,
+    surface: Value,
+    node: Rc<str>,
+    item: Rc<str>,
+    text: String,
+    caret: usize,
+}
+
+#[cfg(feature = "native")]
+impl Target {
+    fn capture(s: &State, node: Rc<str>, item: Rc<str>) -> Self {
+        Self {
+            root: s.ui.current.clone(),
+            binding: s.live.binding.clone(),
+            surface: s.live.surface.clone(),
+            node,
+            item,
+            text: s.draft.text.clone(),
+            caret: s.draft.focus,
+        }
     }
-    let height = (s.ui.height * 0.44).min(if files { 352. } else { 296. });
-    let mut list = col()
-        .key("completion-list")
-        .w_full()
-        .max_h((height - if files { 76. } else { 2. }).max(36.))
-        .scroll(ScrollSpec::default())
-        .px(if files { 4. } else { 0. })
-        .py(if files { 4. } else { 6. });
-    if count == 0 && !files {
-        list = list.child(
-            caption("没有匹配的指令", 13., 400., p.secondary)
-                .py(12.)
-                .px(16.),
-        );
+
+    fn current(&self, s: &State) -> Option<usize> {
+        if self.root != s.ui.current
+            || self.binding != s.live.binding
+            || self.surface != s.live.surface
+            || self.text != s.draft.text
+            || self.caret != s.draft.focus
+        {
+            return None;
+        }
+        let list = candidates(s)?;
+        if list.node() != Some(self.node.as_ref()) {
+            return None;
+        }
+        (0..list.len()).find(|&i| list.id(i) == Some(self.item.as_ref()) && list.enabled(i))
     }
-    for i in 0..count {
-        let selected = i == matches.selected(s);
-        let mut item = row().key(format!("completion-{i}")).w_full().center_y();
-        item = match &matches {
-            Matches::Files(_, paths) => item
-                .px(10.)
-                .py(6.)
-                .min_h(36.)
-                .radius(9.)
-                .gap(9.)
-                .child(glyph("file-text", 14., p.secondary))
-                .child(
-                    caption(paths[i].as_str(), 13., 400., p.ink)
-                        .min_w(0.)
-                        .shrink()
-                        .wrap_anywhere(),
-                ),
-            Matches::Commands(_, rows) => {
-                let entry = &rows[i];
-                item.px(16.)
-                    .py(7.)
-                    .min_h(35.)
-                    .gap(10.)
-                    .child(glyph("square-terminal", 16., p.ink.alpha(0.78)))
-                    .child(caption(
-                        entry.label.trim_start_matches('/'),
-                        13.5,
-                        500.,
-                        p.ink,
-                    ))
-                    .child(
-                        caption(&entry.detail, 13., 400., p.secondary)
-                            .min_w(0.)
-                            .truncate()
-                            .shrink(),
-                    )
+}
+
+#[cfg(feature = "native")]
+pub(crate) fn tick(s: &mut State, tx: &mut Tx) -> bool {
+    let Some((target, due)) = s.controls.completion_pointer.pending.as_ref() else {
+        return false;
+    };
+    let Some(index) = target.current(s).filter(|_| tx.focused() == Some("editor")) else {
+        s.controls.completion_pointer.pending = None;
+        return false;
+    };
+    if tx.clock() < *due || s.controls.completion_pointer.held {
+        return false;
+    }
+    s.controls.completion_pointer.pending = None;
+    accept(s, tx, index, None, false);
+    s.intent.is_some()
+}
+
+#[cfg(feature = "native")]
+fn mount_press(
+    mut item: rune::El,
+    node: Rc<str>,
+    id: Rc<str>,
+    index: usize,
+    run_on_double: bool,
+) -> rune::El {
+    if run_on_double {
+        let node = node.clone();
+        let id = id.clone();
+        item = item.on_double_press(move |s: &mut State, tx: &mut Tx| {
+            if tx.press_clicks() != 2 {
+                return;
             }
-        };
-        let id = matches.id(i)?;
-        let item = if selected {
-            item.fill(p.picked)
-        } else {
-            item.hover_fill(p.hover)
-        };
-        let button = actionable(s, item, true)
-            .focusable(false)
-            .preserve_focus_on_press(true);
-        list = list.child(super::bound_press(button, id, move |s, tx, id| {
-            accept(s, tx, i, Some(id))
-        }));
+            let pointer = &mut s.controls.completion_pointer;
+            let pressed = pointer.pressed.take();
+            let pending = pointer.pending.take();
+            if pressed.as_ref().is_some_and(|target| {
+                pending.as_ref().is_some_and(|(first, _)| first == target)
+                    && target.node == node
+                    && target.item == id
+                    && target.current(s) == Some(index)
+            }) {
+                accept(s, tx, index, Some(&id), true);
+            }
+        });
     }
-    if count > 0 || !files {
-        card = card.child(list);
+    let down_node = node.clone();
+    let down_id = id.clone();
+    item.on_pressing_change(move |s: &mut State, down, tx| {
+        if down {
+            let pressed = Target::capture(s, down_node.clone(), down_id.clone());
+            let pointer = &mut s.controls.completion_pointer;
+            if pointer
+                .pending
+                .as_ref()
+                .is_some_and(|(first, _)| first != &pressed)
+            {
+                pointer.pending = None;
+            }
+            pointer.pressed = Some(pressed);
+        } else if s.controls.completion_pointer.pending.is_some() {
+            tx.wake_at(tx.clock());
+        }
+        s.controls.completion_pointer.held = down;
+        tx.live_only();
+    })
+    .on_press(move |s: &mut State, tx: &mut Tx| {
+        let clicks = tx.press_clicks();
+        if clicks == 0 {
+            if candidates(s).is_some_and(|list| list.node() == Some(node.as_ref())) {
+                s.controls.completion_pointer = Pointer::default();
+                accept(s, tx, index, Some(&id), false);
+            }
+            return;
+        }
+        let pointer = &s.controls.completion_pointer;
+        if !pointer.pressed.as_ref().is_some_and(|target| {
+            target.item == id && target.node == node && target.current(s) == Some(index)
+        }) {
+            return;
+        }
+        if !run_on_double {
+            s.controls.completion_pointer = Pointer::default();
+            accept(s, tx, index, Some(&id), false);
+        } else if clicks == 1 {
+            // If a second press is held, leave the insertion pending until Rune evaluates it.
+            let due = tx.clock() + tx.double_click_interval();
+            let pointer = &mut s.controls.completion_pointer;
+            pointer.pending = pointer.pressed.take().map(|target| (target, due));
+            tx.wake_at(due);
+        }
+    })
+}
+
+#[cfg(feature = "native")]
+fn effort_slider(
+    s: &State,
+    node: &Rc<str>,
+    props: &Value,
+    steps: &[&str],
+    current: &str,
+) -> Option<rune::El> {
+    let model = props["selected"].as_str()?;
+    if !s.live.is_client()
+        || !enabled(&props["level"])
+        || !entries(props, "items")
+            .iter()
+            .any(|item| item["id"] == model && self::model(item))
+    {
+        return None;
     }
-    if files {
-        card = card.child(el().w_full().h(1.).fill(p.line)).child(
-            caption(
-                "↑ ↓  选择    Tab  补全    Enter  补全    Esc  关闭",
-                12.,
-                400.,
-                p.secondary,
-            )
-            .px(11.)
-            .py(8.)
-            .wrap(),
-        );
+    let node = Rc::clone(node);
+    let model = Rc::<str>::from(model);
+    let down_node = Rc::clone(&node);
+    let down_model = Rc::clone(&model);
+    Some(
+        super::picker::effort_slider(s, steps, current, move |s, tx, value| {
+            let Some(pressed) = s.controls.completion_pointer.pressed.take() else {
+                return;
+            };
+            if pressed.node != node || pressed.item != model || pressed.current(s).is_none() {
+                return;
+            }
+            let Some(Matches::Mention(_, props)) = candidates(s) else {
+                return;
+            };
+            let level = &props["level"];
+            if props["selected"] == model.as_ref()
+                && enabled(level)
+                && entries(level, "steps")
+                    .iter()
+                    .any(|step| step["id"] == value)
+                && level["value"] != value
+            {
+                s.intent = Some(Intent::ActionValue(
+                    "level",
+                    node.to_string(),
+                    value.to_owned(),
+                ));
+                tx.focus("editor", false);
+            }
+        })?
+        .focusable(false)
+        .preserve_focus_on_press(true)
+        .on_pressing_change(move |s: &mut State, down, tx| {
+            if down {
+                let pressed = Target::capture(s, Rc::clone(&down_node), Rc::clone(&down_model));
+                s.controls.completion_pointer.pending = None;
+                s.controls.completion_pointer.pressed = Some(pressed);
+            }
+            tx.live_only();
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_scope;
+    use serde_json::json;
+
+    #[test]
+    fn keyboard_scope_cycle_skips_unavailable_categories() {
+        let mut props = json!({"scopes": [
+            {"id": "files"}, {"id": "models", "disabled": "unavailable"}, {"id": "git"}
+        ]});
+        assert_eq!(next_scope(&props, false), Some("files"));
+        assert_eq!(next_scope(&props, true), Some("git"));
+        props["scope"] = "files".into();
+        assert_eq!(next_scope(&props, false), Some("git"));
+        assert_eq!(next_scope(&props, true), Some("git"));
+        props["scope"] = "git".into();
+        assert_eq!(next_scope(&props, false), Some("files"));
     }
-    Some(card)
 }

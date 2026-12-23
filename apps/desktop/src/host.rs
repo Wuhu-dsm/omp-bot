@@ -1,5 +1,5 @@
 //! 单对话宿主。锁只防止同一资料目录被重复打开，历史和会话租约归 OMP。
-use crate::{catalog::Catalog, rpc};
+use crate::{catalog::Catalog, rpc, stderr};
 use serde_json::json;
 use std::env;
 use std::fs::{self, File};
@@ -25,8 +25,17 @@ pub struct Host {
     pub(crate) source: Source,
     pub child: Child,
     pub pending: Option<rpc::Pending>,
+    stderr: Option<stderr::StderrTail>,
     _job: job::Job,
     _writer: File,
+}
+
+impl Host {
+    pub(crate) fn stderr_summary(&self) -> String {
+        self.stderr
+            .as_ref()
+            .map_or_else(String::new, stderr::StderrTail::summary)
+    }
 }
 
 impl Drop for Host {
@@ -39,16 +48,36 @@ impl Drop for Host {
     }
 }
 
+fn is_system_root_dir(name: &std::ffi::OsStr) -> bool {
+    let lower = name.to_string_lossy().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "windows" | "program files" | "program files (x86)"
+    )
+}
+
 fn validate_home(home: &Path) -> io::Result<()> {
     let mut components = home.components();
-    if !matches!(components.next(), Some(Component::Prefix(prefix)) if prefix.kind() == Prefix::Disk(b'D'))
+    let is_local_disk = matches!(
+        components.next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    let root_ok = components.next() == Some(Component::RootDir);
+    let first_normal = components.next();
+    let bad_root = matches!(first_normal, Some(Component::Normal(name)) if is_system_root_dir(name));
+    if !is_local_disk
+        || !root_ok
         || !home.is_absolute()
         || home.file_name().is_none()
+        || first_normal.is_none()
+        || bad_root
+        || matches!(first_normal, Some(Component::ParentDir))
         || components.any(|part| part == Component::ParentDir)
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "请选择 D 盘独立资料目录",
+            "请选择本地磁盘上的独立资料目录",
         ));
     }
     Ok(())
@@ -149,14 +178,12 @@ fn profile(home: &Path, catalog: &Catalog, port: u16) -> io::Result<File> {
     fs::write(home.join("agent/models.yml"), provider.to_string())?;
     let settings = home.join("agent/config.yml");
     if !settings.try_exists()? {
-        // Rune 不使用终端行内补全。避免空闲 predict 单元在窗口关闭后继续保活 15 分钟。
+        // 词预测使用本机引擎。整句预测另计模型用量，只由用户显式开启。
         fs::write(
             settings,
             r#"input:
   bareExitOnEmptySession: false
   continueShortcuts: []
-spelling:
-  autocomplete: "off"
 composer:
   predictions: false
 retry:
@@ -253,6 +280,10 @@ pub fn start(
     }
     let mut cmd = command(bundle)?;
     let writer = profile(home, catalog, port)?;
+    let skills = home.join("agent/skills");
+    if skills.is_dir() {
+        cmd.arg("--skill").arg(skills);
+    }
     if let Some(auto) = update_choice(&home.join(UPDATES))? {
         cmd.env("OMP_BOT_UPDATE_AUTO", auto.to_string());
     }
@@ -273,13 +304,13 @@ pub fn start(
         .arg(format!("localtest/{}", catalog.active))
         .env("OMP_SKIP_SETUP", "1")
         .env("M0_LOCAL_KEY", key);
-    launch(cmd, home, writer)
+    launch(cmd, home, writer, Some(key.to_owned()))
 }
 
 /// 空配置单独启动，不加载已有账户、模型或会话。
 pub(crate) fn wizard(bundle: &Path, home: &Path, scratch: &Path, token: &str) -> io::Result<Host> {
     let mut cmd = command(bundle)?;
-    cmd.arg("--no-tools").env("WIN_PROOF_WIZARD", token);
+    cmd.arg("--no-tools").env("OMP_WIZARD_TOKEN", token);
     let writer = lock(scratch)?;
     validate_home(home)?;
     if home.join(".omp-bot.lock").try_exists()? {
@@ -291,7 +322,7 @@ pub(crate) fn wizard(bundle: &Path, home: &Path, scratch: &Path, token: &str) ->
             )?;
         }
     }
-    launch(cmd, scratch, writer)
+    launch(cmd, scratch, writer, Some(token.to_owned()))
 }
 
 fn command(bundle: &Path) -> io::Result<Command> {
@@ -314,7 +345,12 @@ fn command(bundle: &Path) -> io::Result<Command> {
     Ok(cmd)
 }
 
-fn launch(mut cmd: Command, home: &Path, writer: File) -> io::Result<Host> {
+fn launch(
+    mut cmd: Command,
+    home: &Path,
+    writer: File,
+    secret: Option<String>,
+) -> io::Result<Host> {
     let (pipe, pending) = rpc::create()?;
     let tmp = home.join("tmp");
     cmd.arg("--session-dir")
@@ -345,15 +381,20 @@ fn launch(mut cmd: Command, home: &Path, writer: File) -> io::Result<Host> {
         .env("OMP_DAEMON_IDLE_GRACE_MS", "50")
         .env("TERM", "xterm-256color")
         .env("TERM_PROGRAM", "omp-bot")
-        .env("M0_RPC_FD", pipe)
+        .env("OMP_RPC_PIPE", pipe)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let (guard, child) = job::Job::spawn(&mut cmd)?;
+        .stderr(Stdio::piped());
+    let (guard, mut child) = job::Job::spawn(&mut cmd)?;
+    let tail = child
+        .stderr
+        .take()
+        .map(|err| stderr::StderrTail::spawn(err, secret));
     Ok(Host {
         source: Source::next(),
         child,
         pending: Some(pending),
+        stderr: tail,
         _job: guard,
         _writer: writer,
     })

@@ -70,13 +70,13 @@ impl Guide {
 
     fn respond(s: &mut State, key: &str) {
         let Some(current) = s.live.guide else { return };
-        if s.live.awaiting
+        if s.live.is_awaiting()
             || (key == "\r" && current.next.is_none())
             || (key == "\u{1b}" && current.dismiss.is_none())
         {
             return;
         }
-        s.live.awaiting = true;
+        s.live.set_awaiting();
         emit(
             json!({"kind":"guide","window":s.live.key,"tag":s.live.tag,"sf":s.live.surface,"key":key}),
         );
@@ -119,7 +119,7 @@ impl Guide {
             .center()
             .fill(Color::srgb(0xf8f9fb))
             .focusable(true)
-            .on_mount(|_: &mut State, tx: &mut rune::Tx| tx.focus("guide", true))
+            .on_mount(|_: &mut State, tx: &mut rune::Tx| tx.focus("guide", false))
             .on_key_preview(|s: &mut State, ev, tx| {
                 if tx.key_repeat() {
                     return false;

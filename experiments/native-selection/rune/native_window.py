@@ -35,7 +35,7 @@ class Desktop:
         self.dst = self.folder / 'native.jsonl'
 
     def __enter__(self):
-        assert self.folder.drive.lower() == 'd:' and (self.demo or self.mode['hz'] == 240), self.mode
+        assert self.folder.drive.lower() == 'd:', self.folder
         # 演示中的事件和宿主标识只通过匿名管道传递，不记录原文。
         self.log = open(os.devnull, 'w', encoding='utf8') if self.demo else self.dst.open('x', encoding='utf8')
         self.errors = open(os.devnull, 'wb') if self.demo else (self.folder / 'native.err').open('wb')

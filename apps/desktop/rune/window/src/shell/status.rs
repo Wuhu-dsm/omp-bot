@@ -1,23 +1,337 @@
-//! dev 的三处独立入口。只展示最近一次桌面采样，不在绘制帧内扫描进程或请求模型。
+//! Desktop process samples and the authorized OMP root's last reported status.
+mod context;
+mod popover;
+#[cfg(test)]
+mod tests;
+mod usage;
+use context::*;
+pub(in crate::shell) use popover::popover;
+use popover::*;
+use usage::*;
+
 use super::*;
-use rune::{ScrollSpec, Transition};
+use crate::skin::{Glass, font, glass};
+use rune::{Align, Icon, OverscrollBehavior, ScrollSpec, Side, Transition, icon};
+
+#[derive(Default)]
+pub(crate) struct View {
+    received: bool,
+    active: Option<(String, String)>,
+    context: Option<Context>,
+    session: Option<Totals>,
+    models: Vec<ModelUsage>,
+    spend: Option<Spend>,
+    quotas: Vec<Quota>,
+    rate: Option<f64>,
+    location: Option<Location>,
+    details: bool,
+    opening: u64,
+    read_at: Option<Result<rune::LocalTime, ()>>,
+    memory_ascending: Option<bool>,
+    selected: Option<Area>,
+    hovered: Option<Area>,
+    from_editor: bool,
+    pub(super) return_ring: bool,
+}
+
+struct Location {
+    branch: Option<String>,
+}
+
+struct Context {
+    used: u64,
+    limit: u64,
+    threshold: Option<u64>,
+    categories: Vec<(Category, u64)>,
+}
+
+struct Totals {
+    input: u64,
+    output: u64,
+    total: u64,
+    cache_read: u64,
+    cache_write: u64,
+    cost: f64,
+    requests: u64,
+    incomplete: bool,
+}
+
+struct ModelUsage {
+    provider: String,
+    model: String,
+    usage: Totals,
+}
+
+struct Spend {
+    total: f64,
+    days: Vec<f64>,
+    incomplete: bool,
+}
+
+struct QuotaWindow {
+    label: String,
+    remaining: f64,
+    resets_in_minutes: Option<u64>,
+    weekly: bool,
+}
+
+struct Quota {
+    provider: String,
+    model: String,
+    windows: Vec<QuotaWindow>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Category(usize);
+
+const CATEGORIES: [(&str, &str, u32); 10] = [
+    ("system-prompt", "系统提示", 0x778ba7),
+    ("instruction-files", "指令文件", 0x61711a),
+    ("skills", "技能", 0xb4a04f),
+    ("built-in-tools", "内置工具", 0x229cae),
+    ("custom-tools", "自定义工具", 0x337772),
+    ("user-messages", "用户与开发者消息", 0x528bf5),
+    ("assistant-messages", "助手回复", 0x337772),
+    ("assistant-thinking", "助手思考", 0xcf7dc6),
+    ("tool-calls", "工具调用", 0xf2784b),
+    ("tool-output", "工具输出", 0x975e00),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Category(Category),
+    Unclassified,
+    Reserve,
+    Free,
+}
+
+impl Area {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Category(Category(i)) => CATEGORIES[i].1,
+            Self::Unclassified => "未分类上下文",
+            Self::Reserve => "自动压缩预留",
+            Self::Free => "可用空间",
+        }
+    }
+
+    fn color(self, p: Palette, dark: bool) -> Color {
+        match self {
+            Self::Category(Category(1)) if dark => Color::srgb(0x40dc99),
+            Self::Category(Category(4 | 6)) => p.active,
+            Self::Category(Category(9)) if dark => Color::srgb(0xe5bf6f),
+            Self::Category(Category(i)) => Color::srgb(CATEGORIES[i].2),
+            Self::Unclassified => p.secondary,
+            Self::Reserve => p.hover,
+            Self::Free => p.ink.alpha(0.11),
+        }
+    }
+}
+
+impl Context {
+    fn read(value: &Value) -> Option<Self> {
+        let limit = value["limit"].as_u64().filter(|n| *n > 0)?;
+        let used = value["used"].as_u64()?;
+        let categories = array(&value["categories"])
+            .filter_map(|entry| {
+                let name = entry["id"].as_str()?;
+                let i = CATEGORIES.iter().position(|v| v.0 == name)?;
+                Some((Category(i), entry["tokens"].as_u64()?))
+            })
+            .collect();
+        Some(Self {
+            limit,
+            used,
+            threshold: value["threshold"]
+                .as_u64()
+                .filter(|n| *n > 0 && *n <= limit),
+            categories,
+        })
+    }
+
+    fn free(&self) -> u64 {
+        self.threshold
+            .unwrap_or(self.limit)
+            .saturating_sub(self.used)
+    }
+
+    fn areas(&self) -> impl Iterator<Item = (Area, u64)> + '_ {
+        let attributed = self.categories.iter().map(|(_, n)| n).sum::<u64>();
+        self.categories
+            .iter()
+            .map(|&(id, n)| (Area::Category(id), n))
+            .chain((self.used > attributed).then(|| (Area::Unclassified, self.used - attributed)))
+            .chain(
+                self.threshold
+                    .filter(|&threshold| threshold < self.limit)
+                    .map(|threshold| (Area::Reserve, self.limit - threshold)),
+            )
+            .chain(std::iter::once((Area::Free, self.free())))
+    }
+}
+
+impl Totals {
+    fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            input: value["input"].as_u64()?,
+            output: value["output"].as_u64()?,
+            total: value["total"].as_u64()?,
+            cache_read: value["cacheRead"].as_u64()?,
+            cache_write: value["cacheWrite"].as_u64()?,
+            cost: nonnegative(&value["cost"])?,
+            requests: value["requests"].as_u64()?,
+            incomplete: value["incomplete"] == true,
+        })
+    }
+}
+
+fn array(value: &Value) -> std::slice::Iter<'_, Value> {
+    value.as_array().map_or(&[][..], Vec::as_slice).iter()
+}
+
+fn nonnegative(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|n| n.is_finite() && *n >= 0.)
+}
+
+impl View {
+    pub(super) fn update(&mut self, value: &Value) {
+        self.received = true;
+        self.active = value["active"]["provider"]
+            .as_str()
+            .zip(value["active"]["model"].as_str())
+            .map(|(provider, model)| (provider.into(), model.into()));
+        self.context = Context::read(&value["context"]);
+        self.session = Totals::read(&value["session"]);
+        self.models = array(&value["models"])
+            .filter_map(|entry| {
+                Some(ModelUsage {
+                    provider: entry["provider"].as_str()?.into(),
+                    model: entry["model"].as_str()?.into(),
+                    usage: Totals::read(entry)?,
+                })
+            })
+            .collect();
+        self.spend = nonnegative(&value["spend"]["total"]).map(|total| Spend {
+            total,
+            days: array(&value["spend"]["days"])
+                .filter_map(nonnegative)
+                .collect(),
+            incomplete: value["spend"]["incomplete"] == true,
+        });
+        self.quotas = array(&value["quotas"])
+            .filter_map(|entry| {
+                let windows: Vec<_> = array(&entry["windows"])
+                    .filter_map(|window| {
+                        Some(QuotaWindow {
+                            label: window["label"].as_str()?.into(),
+                            remaining: nonnegative(&window["remaining"]).filter(|&n| n <= 1.)?,
+                            resets_in_minutes: window["resetsInMinutes"].as_u64(),
+                            weekly: window["weekly"] == true,
+                        })
+                    })
+                    .collect();
+                if windows.is_empty() {
+                    return None;
+                }
+                Some(Quota {
+                    provider: entry["provider"].as_str()?.into(),
+                    model: entry["model"].as_str()?.into(),
+                    windows,
+                })
+            })
+            .collect();
+        self.rate = nonnegative(&value["rate"]).filter(|&v| v > 0.);
+        self.location = value["location"].as_object().map(|location| Location {
+            branch: location
+                .get("branch")
+                .and_then(Value::as_str)
+                .map(String::from),
+        });
+    }
+
+    fn active_quota(&self) -> Option<&Quota> {
+        let (provider, model) = self.active.as_ref()?;
+        self.quotas
+            .iter()
+            .find(|quota| &quota.provider == provider && &quota.model == model)
+    }
+
+    pub fn rate(&self) -> Option<f64> {
+        self.rate
+    }
+
+    pub fn context_fraction(&self) -> Option<f32> {
+        self.context
+            .as_ref()
+            .map(|c| (c.used as f32 / c.limit as f32).min(1.))
+    }
+
+    pub fn context_hint(&self) -> String {
+        self.context.as_ref().map_or_else(
+            || "查看上下文 · 暂无数据".into(),
+            |c| {
+                format!(
+                    "上下文 · {} / {} Token · {}",
+                    compact(c.used),
+                    compact(c.limit),
+                    percent(c.used, c.limit)
+                )
+            },
+        )
+    }
+
+    pub fn show_location(&self) -> bool {
+        !self.received || self.location.is_some()
+    }
+
+    pub fn branch(&self) -> Option<&str> {
+        self.location.as_ref()?.branch.as_deref()
+    }
+
+    pub(super) fn begin(&mut self, from_editor: bool) {
+        self.opening += 1;
+        self.read_at = None;
+        self.details = false;
+        self.selected = None;
+        self.hovered = None;
+        self.from_editor = from_editor;
+    }
+
+    pub(super) fn from_editor(&self) -> bool {
+        self.from_editor
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Resources {
-    physical: u64,
-    rows: Vec<(u32, String, u64)>,
-    ascending: bool,
+    client: Option<u64>,
+    host: Option<u64>,
+    helpers: Option<u64>,
 }
 
 impl Resources {
     pub(super) fn update(&mut self, value: &Value) {
-        self.physical = value["physical"].as_u64().unwrap_or(0);
-        self.rows = serde_json::from_value(value["rows"].clone()).unwrap_or_default();
-        self.sort();
+        *self = Self::default();
+        for row in array(&value["rows"]) {
+            let Some(bytes) = row[2].as_u64() else {
+                continue;
+            };
+            let bucket = match row[1].as_str() {
+                Some("desktop" | "window") => &mut self.client,
+                Some("omp") => &mut self.host,
+                Some("helper") => &mut self.helpers,
+                _ => continue,
+            };
+            *bucket = Some(bucket.unwrap_or_default() + bytes);
+        }
     }
-    fn sort(&mut self) {
-        self.rows
-            .sort_by_key(|(pid, _, bytes)| (if self.ascending { *bytes } else { !*bytes }, *pid));
+
+    fn total(&self) -> Option<u64> {
+        let bytes = [self.client, self.host, self.helpers];
+        bytes
+            .iter()
+            .any(Option::is_some)
+            .then(|| bytes.into_iter().flatten().sum())
     }
 }
 
@@ -25,275 +339,259 @@ fn size(bytes: u64) -> String {
     if bytes >= 1 << 30 {
         format!("{:.1} GB", bytes as f64 / (1_u64 << 30) as f64)
     } else {
-        format!("{:.1} MB", bytes as f64 / (1_u64 << 20) as f64)
+        format!("{:.0} MB", bytes as f64 / (1_u64 << 20) as f64)
+    }
+}
+
+fn compact(n: u64) -> String {
+    let (divisor, suffix) = match n {
+        0..1_000 => return n.to_string(),
+        1_000..1_000_000 => (1_000., 'K'),
+        _ => (1_000_000., 'M'),
+    };
+    let mut text = format!("{:.1}", n as f64 / divisor);
+    if text.ends_with(".0") {
+        text.truncate(text.len() - 2);
+    }
+    text.push(suffix);
+    text
+}
+
+fn exact(n: u64) -> String {
+    let mut text = n.to_string();
+    let len = text.len();
+    let groups = (len - 1) / 3;
+    text.reserve(groups);
+    for index in 1..=groups {
+        text.insert(len - 3 * index, ',');
+    }
+    text
+}
+
+fn count(n: u64, incomplete: bool, format: impl FnOnce(u64) -> String) -> String {
+    if !incomplete {
+        format(n)
+    } else if n == 0 {
+        "—".into()
+    } else {
+        format!("{}*", format(n))
+    }
+}
+
+fn recorded_cost(n: f64, incomplete: bool) -> String {
+    if !incomplete {
+        money(n)
+    } else if n == 0. {
+        "—".into()
+    } else {
+        format!("{}*", money(n))
+    }
+}
+
+fn money(n: f64) -> String {
+    if n == 0. || n >= 0.1 {
+        format!("${n:.2}")
+    } else if n < 0.001 {
+        "<$0.001".into()
+    } else {
+        format!("${n:.3}")
+    }
+}
+
+fn percent(n: u64, total: u64) -> String {
+    if total == 0 {
+        "—".into()
+    } else if n == 0 {
+        "0%".into()
+    } else if (n as f64 / total as f64) < 0.001 {
+        "<0.1%".into()
+    } else {
+        format!("{:.1}%", n as f64 * 100. / total as f64)
+    }
+}
+
+fn or_empty<T>(data: Option<T>, format: impl FnOnce(T) -> String) -> String {
+    data.map_or_else(|| "—".into(), format)
+}
+
+fn measure(body: impl Into<String>, size: f32, weight: f32, ink: Color) -> El {
+    text(body.into())
+        .font(font(size, weight).lh(size * 1.5).features("'tnum' 1"))
+        .color(ink)
+}
+
+fn clipped(body: impl Into<String>, size: f32, weight: f32, ink: Color) -> El {
+    let body = body.into();
+    measure(body.clone(), size, weight, ink)
+        .help(body)
+        .shrink()
+        .min_w(0.)
+        .truncate()
+}
+
+fn provider_mark(provider: &str, p: Palette) -> El {
+    match dock::provider_logo(provider) {
+        Some(logo) => icon(logo, 15.).color(p.ink),
+        None => glyph("box", 15., p.active),
     }
 }
 
 pub(super) fn bar(s: &State, p: Palette) -> El {
-    let narrow = s.ui.width <= 540.;
-    let memory =
-        s.ui.memory
-            .map_or_else(|| "—".into(), |v| format!("{v:.1}%"));
-    let tokens = s.ui.usage.map_or_else(|| "—".into(), |v| v.to_string());
+    let narrow = s.ui.width <= 600. || s.ui.panel == Some(Panel::Drawer);
     let trigger = |id: &str, title: &str, panel: Panel| {
-        let motion = ease(s, 0.12);
         action(
             s,
-            row().key(id).h(20.).px(6.).gap(6.).center_y().radius(4.),
+            row()
+                .key(id)
+                .h(20.)
+                .px(if narrow { 4. } else { 6. })
+                .gap(5.)
+                .center_y()
+                .radius(4.),
             title,
         )
-        .hover_group()
-        .hover_motion(motion, motion)
         .fill(if s.ui.panel == Some(panel) {
             p.picked
         } else {
             Color::TRANSPARENT
         })
-        .on_press(move |s: &mut State, tx: &mut Tx| open(s, panel, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.ui.status.begin(false);
+            open(s, panel, tx);
+        })
     };
-    let caption = |v: &str| label(v, 11.5, 400., p.secondary).group_color(p.ink);
-    let divider = |pad: f32| el().size(1., 20.).mr(pad).fill(p.rule).inert();
-    let mut quota = row()
-        .center_y()
-        .child(divider(if s.ui.width <= 500. { 1. } else { 5. }))
-        .child(trigger("quotaTrigger", "供应商使用量", Panel::Quota).child(caption("使用量")));
-    if !narrow {
-        quota = quota.child(
-            trigger("quota-info", "本机服务未报告订阅额度", Panel::Quota)
-                .h(21.)
-                .child(glyph("warning", 15., p.secondary).group_color(p.ink)),
-        );
+    let mut usage = trigger("usageTrigger", "模型用量", Panel::Usage).child(label(
+        "用量",
+        11.5,
+        400.,
+        p.secondary,
+    ));
+    let rail = s.ui.width - s.ui.stage();
+    if !narrow && rail > 0. {
+        usage = usage.w(rail - 12.).pr(16.).gap(3.).justify_between();
     }
-    row()
+    // Only known weekly windows fit in the bar. The panel carries the model scope and other windows.
+    let status = &s.ui.status;
+    let quotas = if narrow {
+        status.active_quota().map_or(&[][..], std::slice::from_ref)
+    } else {
+        &status.quotas
+    };
+    let mut providers = [None; 4];
+    let mut count = 0;
+    for quota in quotas {
+        let Some(week) = quota.windows.iter().find(|window| window.weekly) else {
+            continue;
+        };
+        let provider = quota.provider.as_str();
+        if providers[..count].contains(&Some(provider)) {
+            continue;
+        }
+        providers[count] = Some(provider);
+        count += 1;
+        let remaining = format!("{:.0}%", week.remaining * 100.);
+        usage = usage.child(
+            row()
+                .center_y()
+                .gap(6.)
+                .help(format!(
+                    "{} · {} · 7 天剩余 {remaining}",
+                    quota.provider, quota.model
+                ))
+                .child(provider_mark(provider, p))
+                .child(measure(
+                    remaining,
+                    11.5,
+                    500.,
+                    if count == 1 { p.ink } else { p.secondary },
+                )),
+        );
+        if count == providers.len() {
+            break;
+        }
+    }
+    let memory = or_empty(s.ui.resources.total(), size);
+    let cluster = row()
         .key("status")
-        .w_full()
-        .h(26.)
-        .pt(1.)
+        .h(30.)
         .center_y()
         .px(if narrow { 4. } else { 12. })
-        .gap(if narrow { 1. } else { 6. })
-        .fill(p.chrome.alpha(0.56))
-        .backdrop_blur(8.)
-        .child(el().absolute(0., 0.).w_full().h(1.).fill(p.line).inert())
+        .gap(if narrow { 3. } else { 6. })
+        .child(usage)
         .child(
-            trigger("workerPoolBtn", "资源占用", Panel::Resources)
-                .child(glyph("memory", 15., p.secondary).group_color(p.ink))
-                .child(caption("内存"))
-                .child(label(memory, 11.5, 500., p.ink)),
-        )
-        .child(quota)
-        .child(
-            row().center_y().child(divider(5.)).child(
-                trigger("todayTokenBtn", "用量统计", Panel::Usage)
-                    .gap(5.)
-                    .child(el().size(6., 6.).radius(3.).fill(p.active))
-                    .child(caption("今日"))
-                    .child(label(tokens, 11.5, 500., p.ink)),
-            ),
-        )
+            trigger("memoryTrigger", "客户端和宿主内存", Panel::Resources)
+                .child(glyph("memory", 15., p.secondary))
+                .child(label("内存", 11.5, 400., p.secondary))
+                .child(measure(memory, 11.5, 500., p.ink)),
+        );
+    if s.ui.show_scenery {
+        cluster
+            .corners([0., 13., 0., 0.])
+            .fill(p.chrome.alpha(0.73))
+            .backdrop_blur(20.)
+    } else {
+        cluster
+    }
 }
 
-pub(super) fn popover(s: &State, p: Palette, panel: Panel) -> El {
-    let ui = &s.ui;
-    let quota = panel == Panel::Quota;
-    let data = &ui.resources;
-    let narrow = ui.width <= 450.;
-    let gutter = if narrow { 13. } else { 17. };
-    let left = if quota {
-        (ui.width - 480.).clamp(8., 110.)
-    } else if narrow {
-        8.
+
+fn figure_column(divided: bool, line: Color) -> El {
+    let column = col().grow(1.).min_w(0.);
+    if divided {
+        column.child(el().absolute(0., 0.).w(1.).h_full().fill(line).inert())
     } else {
-        12.
-    };
-    let width = if quota {
-        (ui.width - 16.).min(460.)
-    } else {
-        (ui.width - left * 2.).min(458.)
-    };
-    let count = data.rows.len();
-    let height = if quota {
-        86.
-    } else {
-        (154. + 30. * count.max(1) as f32)
-            .min(ui.height - if ui.height <= 410. { 42. } else { 79. })
-    };
-    let card = col()
-        .key(if quota { "quota-view" } else { "resource-view" })
-        .absolute(left, (ui.height - height - 33.).max(0.))
-        .size(width, height)
-        .border(1., p.border)
-        .radius(16.)
-        .fill(p.popover)
-        .shadow(10., 30., Color::BLACK.alpha(0.26))
-        .modal_tx(true, close)
-        .transition(if ui.reduced {
-            Transition::none()
-        } else {
-            Transition::opacity()
-        });
-    let mut header = row().h(45.).px(gutter).center_y().gap(8.);
-    if !quota {
-        header = header.child(glyph("activity", 17., p.violet));
+        column
     }
-    header = header
-        .child(label(
-            if quota { "使用量" } else { "资源占用" },
-            14.,
-            600.,
-            p.ink,
-        ))
-        .child(spacer());
-    if !quota {
-        header = header.child(label(
-            if count == 0 {
-                "— 个进程".into()
-            } else {
-                format!("{count} 个进程")
-            },
-            12.,
-            400.,
-            p.secondary,
-        ));
-    }
-    let card = card.child(
-        header.child(
-            icon_button(s, "close", 16., "关闭 (Esc)")
-                .key("status-close")
-                .size(27., 27.)
-                .on_press(close),
-        ),
-    );
-    if quota {
-        return card.child(label("暂无可查询的使用量", 13., 400., p.secondary).mx(gutter));
-    }
-    let total = data.rows.iter().map(|r| r.2).sum::<u64>();
-    let total_label = if count == 0 {
-        "—".to_owned()
-    } else {
-        size(total)
+}
+
+fn spend_note(spend: Option<&Spend>, p: Palette) -> El {
+    let Some(spend) = spend else {
+        return label("暂无费用记录", 12., 400., p.muted);
     };
-    let mut meter = row()
-        .w_full()
-        .h(6.)
-        .clip_rounded(4.)
-        .fill(p.control)
-        .gap(2.);
-    let mut rows = col()
-        .key("process-rows")
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .scroll(ScrollSpec::default());
-    for (pid, role, bytes) in &data.rows {
-        let (title, color) = match role.as_str() {
-            "window" => ("Rune 窗口", p.cyan),
-            "desktop" => ("桌面主进程", p.cyan),
-            "omp" => ("OMP 宿主", p.violet),
-            _ => ("辅助进程", p.muted),
-        };
-        if total > 0 {
-            meter = meter.child(
-                el().grow(*bytes as f32 / total as f32)
-                    .h(6.)
-                    .fill(color)
-                    .help(format!("{title} · {}", size(*bytes))),
-            );
+    let max = spend.days.iter().copied().fold(0., f64::max);
+    if max <= 0. {
+        return label("暂无逐日费用", 12., 400., p.muted);
+    }
+    let mut bars = row().w_full().h(21.).gap(2.).items_end();
+    for &cost in &spend.days {
+        bars = bars.child(
+            el().grow(1.)
+                .min_w(0.)
+                .h(if cost > 0. {
+                    ((cost / max) as f32 * 21.).max(2.)
+                } else {
+                    0.
+                })
+                .radius(1.)
+                .fill(p.active.mix(p.ink, 0.32).alpha(0.78)),
+        );
+    }
+    bars.inert()
+}
+
+fn model_title(provider: &str, model: &str) -> String {
+    format!("{provider} · {model}")
+}
+
+#[cfg(feature = "native")]
+impl Ui {
+    pub(crate) fn usage_reply(&mut self, opening: u64, accepted: bool, result: &Value) {
+        if self.panel != Some(Panel::Usage) || opening != self.status.opening {
+            return;
         }
-        rows = rows.child(
-            row()
-                .key(format!("pid-{pid}"))
-                .w_full()
-                .h(30.)
-                .px(gutter)
-                .center_y()
-                .gap(7.)
-                .hover_fill(p.hover)
-                .child(el().size(6., 6.).radius(3.).fill(color))
-                .child(label(title, 13., 400., p.ink).shrink().truncate())
-                .child(spacer())
-                .child(label(pid.to_string(), 12., 400., p.secondary).w(62.))
-                .child(label(size(*bytes), 12., 500., p.ink).w(76.)),
-        );
+        self.status.read_at = Some(if accepted && result.is_object() {
+            self.status.update(result);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            Ok(rune::LocalTime::at(now.as_millis() as i64))
+        } else {
+            Err(())
+        });
     }
-    if count == 0 {
-        rows = rows.child(
-            label("暂无应用内存采样", 12., 400., p.secondary)
-                .mx(gutter)
-                .mt(4.),
-        );
-    }
-    let physical = if data.physical > 0 {
-        size(data.physical)
-    } else {
-        "—".into()
-    };
-    card.child(
-        col()
-            .w_full()
-            .px(gutter)
-            .gap(8.)
-            .child(
-                row()
-                    .h(34.)
-                    .center_y()
-                    .gap(8.)
-                    .child(label(
-                        total_label,
-                        if narrow { 21. } else { 24. },
-                        550.,
-                        p.ink,
-                    ))
-                    .child(label("应用内存", 12., 400., p.secondary))
-                    .child(spacer())
-                    .child(label(
-                        format!("系统内存 {physical}"),
-                        11.5,
-                        400.,
-                        p.secondary,
-                    )),
-            )
-            .child(meter),
-    )
-    .child(
-        row()
-            .w_full()
-            .h(36.)
-            .mt(9.)
-            .px(gutter)
-            .center_y()
-            .gap(7.)
-            .child(label("进程名称", 12., 400., p.secondary))
-            .child(spacer())
-            .child(label("PID", 12., 400., p.secondary).w(62.))
-            .child(
-                action(
-                    s,
-                    row()
-                        .key("memory-sort")
-                        .w(76.)
-                        .h(26.)
-                        .center_y()
-                        .gap(4.)
-                        .radius(5.),
-                    "反向排列内存占用",
-                )
-                .child(
-                    glyph("arrow-down", 13., p.secondary).rotate(if data.ascending {
-                        std::f32::consts::PI
-                    } else {
-                        0.
-                    }),
-                )
-                .child(label("内存", 12., 400., p.secondary))
-                .on_press(|s: &mut State| {
-                    let data = &mut s.ui.resources;
-                    data.ascending = !data.ascending;
-                    data.sort();
-                }),
-            ),
-    )
-    .child(el().w_full().h(1.).fill(p.line))
-    .child(rows)
-    .pb(10.)
+}
+
+#[cfg(feature = "native")]
+fn can_refresh(s: &State) -> bool {
+    s.live.is_client() && s.live.attached() && !s.show_approval && controls::active(s)
 }
