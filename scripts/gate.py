@@ -66,21 +66,31 @@ def check_ignored_tracked(root: Path) -> list[str]:
 def find_vcvars64() -> Path | None:
     if sys.platform != 'win32' or shutil.which('cl.exe'):
         return None
-    direct = Path(r'D:\VSBuildTools\BuildTools\VC\Auxiliary\Build\vcvars64.bat')
-    if direct.exists():
-        return direct
-    vswhere = Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')) / (
-        'Microsoft Visual Studio/Installer/vswhere.exe'
-    )
-    if vswhere.exists():
+    env_override = os.environ.get('VCVARS64')
+    if env_override and Path(env_override).is_file():
+        return Path(env_override)
+    for pf_var in ('ProgramFiles(x86)', 'ProgramFiles'):
+        base = os.environ.get(pf_var)
+        if not base:
+            continue
+        vswhere = Path(base) / 'Microsoft Visual Studio/Installer/vswhere.exe'
+        if not vswhere.is_file():
+            continue
         proc = subprocess.run(
             [str(vswhere), '-latest', '-products', '*', '-property', 'installationPath'],
             capture_output=True, text=True, check=False,
         )
         if proc.stdout.strip():
             cand = Path(proc.stdout.strip()) / 'VC/Auxiliary/Build/vcvars64.bat'
-            if cand.exists():
+            if cand.is_file():
                 return cand
+    for fallback in (
+        Path(r'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'),
+        Path(r'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'),
+        Path(r'D:\VSBuildTools\BuildTools\VC\Auxiliary\Build\vcvars64.bat'),
+    ):
+        if fallback.is_file():
+            return fallback
     return None
 
 

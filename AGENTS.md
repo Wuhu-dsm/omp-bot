@@ -6,8 +6,7 @@
 
 ```text
 omp-bot/
-├─ Cargo.toml                      # Rust workspace: crates/supervisor, crates/protocol, crates/app
-├─ .cargo/config.toml              # 离线构建配置，指向本地验证 Rune checkout
+├─ Cargo.toml                      # Rust workspace: crates/supervisor, crates/protocol, crates/app (锁定 anomalyco/rune rev)
 ├─ package.json                    # Bun workspace/scripts: runtime/* -> vendor/oh-my-pi
 ├─ crates/
 │  ├─ supervisor/                  # 进程生命周期、Worker 池、winsqlite3 MTP、ApprovalArbiter、LSP 上限、IPC（严禁依赖 rune* / procwatch）
@@ -17,6 +16,7 @@ omp-bot/
 │  ├─ omp-compat/                  # 零改上游 OMP 兼容层（installGlobal 隔离、LSP 并发上限 2-3、GC/dispose 包装）
 │  └─ omp-worker/                  # 双模 Bun Worker（Full Mode Worker + spawns:"" Batch Worktree Repo Worker）
 ├─ scripts/
+│  ├─ setup.py                     # 跨机器一键拉取子模块、Bun/Cargo/Rune 依赖并编译原生 addon
 │  ├─ gate.py                      # 全仓唯一门禁入口 (--fast / --pr / --milestone)
 │  ├─ test_gate.py                 # 门禁脚本单测
 │  └─ bench_4_0.py                 # 隔离 4.0 基准测试套件（多仓/Worktree/Hot-Cold/LSP/SQLite-MTP）
@@ -52,7 +52,7 @@ omp-bot/
 
 - **三档唯一门禁**：`scripts/gate.py` 是全仓唯一门禁入口。日常改代码跑 `py -3 -X utf8 scripts/gate.py --fast` 与改动 crate 的 `cargo test --locked --offline`；切片合入前跑 `--pr`；里程碑收口跑 `--milestone`。
 - **四层测试金字塔与防膨胀**：
-  - 每个 crate 最多 1 个集成测试入口 `tests/suite/main.rs`；禁止新增 `prove_*.py`、`check_*.py`、`verify_*.py` 或 `experiments/`；顶层脚本仅允许 `scripts/gate.py`、`scripts/test_gate.py`、`scripts/bench_4_0.py`。
+  - 每个 crate 最多 1 个集成测试入口 `tests/suite/main.rs`；禁止新增 `prove_*.py`、`check_*.py`、`verify_*.py` 或 `experiments/`；顶层脚本仅允许 `scripts/setup.py`、`scripts/gate.py`、`scripts/test_gate.py`、`scripts/bench_4_0.py`。
   - 全仓真实无模型 `fn l3_*` 冒烟硬封顶 `<= 3` 条；生产源码单文件 `> 500` 行告警、`> 800` 行阻断。
 - **离屏与真机边界**：Agent 只做 L1/L2 离屏回归与无头验证，禁止启动或操作可见测试窗口、模拟系统输入或代用户手测。L4 真机手测（IME、多窗焦点、托盘、WebView2 实际交互与高刷观感）留给用户本人并标记待验。
 - **真实测量纪律（无估算数据）**：禁止用估算、插值或 post-`Bun.gc(true)` 瞬时波谷冒充稳态物理内存；Windows 内存必须分列报告 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet`（`Win32_PerfRawData_PerfProc_Process` + `procwatch`），基准统一由 `scripts/bench_4_0.py` 在隔离目录实测产生。

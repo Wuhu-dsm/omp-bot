@@ -21,7 +21,7 @@ thiserror = "2.0"
 libloading = "0.9"
 tempfile = "3.27"
 
-# Rune (dev HEAD fe9b5cfd5409a32d66958d3ecad4645197ae2c75, patched via .cargo/config.toml)
+# Rune (dev HEAD fe9b5cfd5409a32d66958d3ecad4645197ae2c75, hydrated via `scripts/setup.py`)
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
     "full-runtime",
     "virtual-list",

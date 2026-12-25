@@ -10,7 +10,7 @@ import tomllib
 
 from .rust_strip import collapse_concats, strip_comments, strip_rust_cfg_test
 
-ALLOWED_TOP_SCRIPTS = {'gate.py', 'test_gate.py', 'bench_4_0.py'}
+ALLOWED_TOP_SCRIPTS = {'gate.py', 'test_gate.py', 'bench_4_0.py', 'setup.py'}
 STRAY_PREFIXES = ('prove_', 'check_', 'verify_', 'gate')
 STRAY_SUFFIXES = ('.py', '.mts', '.sh', '.ps1')
 CRATE_DIRS = ('crates/supervisor', 'crates/protocol', 'crates/app')

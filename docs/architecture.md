@@ -177,8 +177,7 @@
 
 ```text
 omp-bot/
-├─ Cargo.toml                      # Rust workspace: crates/protocol, crates/supervisor, crates/app
-├─ .cargo/config.toml              # 离线 [patch] 指向验证过的本地 Rune checkout
+├─ Cargo.toml                      # Rust workspace: crates/protocol, crates/supervisor, crates/app (锁定 anomalyco/rune rev)
 ├─ package.json                    # Bun workspace/scripts: runtime/* -> vendor/oh-my-pi
 ├─ crates/
 │  ├─ protocol/                    # Plane A/B 线协议、8 类 RenderBlock、SwitchGate、<=512 KiB Blob 分块
@@ -188,6 +187,7 @@ omp-bot/
 │  ├─ omp-compat/                  # 零改上游 OMP 兼容层（installGlobal 隔离、Hot/Cold、LSP 并发上限 2-3、异步 Lease）
 │  └─ omp-worker/                  # 双模 Bun Worker（Full Mode Worker + spawns:"" Batch Worktree Repo Worker）
 ├─ scripts/
+│  ├─ setup.py                     # 跨机器一键拉取子模块、Bun/Cargo/Rune 依赖并编译原生 addon
 │  ├─ gate.py                      # 全仓唯一门禁入口 (--fast / --pr / --milestone)
 │  ├─ test_gate.py                 # 门禁脚本单测
 │  ├─ bench_4_0.py                 # 隔离 4.0 基准测试套件入口（多仓/Worktree/Hot-Cold/LSP/SQLite-MTP）

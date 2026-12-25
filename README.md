@@ -29,15 +29,21 @@
 
 ## 常用开发与验证命令
 
-### 1. 同步只读子模块与编译 Native 插件
+### 1. 新机器一键拉取依赖与编译 Native 插件
 
 ```powershell
-git submodule update --init --recursive
-bun install
-bun --cwd=vendor/oh-my-pi run build:native
+# 自动同步 vendor/oh-my-pi 只读子模块、安装 Bun 依赖、编译 pi_natives.*.node、
+# 拉取锁定版本的 anomalyco/rune 与 Cargo 依赖至本地缓存，并运行快速门禁校验
+py -3 -X utf8 scripts/setup.py
+
+# 仅检查环境就绪状态（不改动文件）
+py -3 -X utf8 scripts/setup.py --check
+
+# 若处于离线环境且本机已有 Rune 检出，可生成本地忽略的 .cargo/config.toml 覆盖：
+# py -3 -X utf8 scripts/setup.py --rune-path <本地 rune 目录>
 ```
 
-> 严格禁止修改 `vendor/oh-my-pi/` 内任何源码文件；`git -C vendor/oh-my-pi status --short` 必须始终为空。
+> 严格禁止修改 `vendor/oh-my-pi/` 内任何源码文件；`git -C vendor/oh-my-pi status --short` 必须始终为空。`Cargo` 缓存就绪后，`scripts/gate.py --pr` 与 `cargo test --locked --offline` 可在主仓库与所有 `git worktree` 中完全离线运行。
 
 ### 2. 运行门禁（唯一验证入口）
 

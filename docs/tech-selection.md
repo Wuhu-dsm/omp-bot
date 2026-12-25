@@ -32,7 +32,7 @@
 
 ### 1.3 Rune 桌面 UI 框架基线（`anomalyco/rune`）
 
-- **已验证提交**：`anomalyco/rune` `dev` HEAD **`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`**（`#11932`，2026-12-23，`crates` tree SHA `f055e44285cd222079d614efd2d0d8475484607c`），通过 `.cargo/config.toml` `[patch."https://github.com/anomalyco/rune"]` 映射到本地离线检出 `D:\Codex\work\omp-rune\fe9b5cf`。
+- **已验证提交**：`anomalyco/rune` `dev` HEAD **`fe9b5cfd5409a32d66958d3ecad4645197ae2c75`**（`#11932`，2026-12-23，`crates` tree SHA `f055e44285cd222079d614efd2d0d8475484607c`）。`Cargo.toml` 直接按锁定 `rev` 引用上游仓库，新机器执行 `py -3 -X utf8 scripts/setup.py` 自动拉入 Cargo 全局缓存后即可离线构建（亦支持 `--rune-path` 生成本地 gitignored `.cargo/config.toml`）。
 - **已接入核心 Crate 与精确 Cargo Features**：
   - `rune`：Edition `2024`，启用 `full-runtime`、`virtual-list`、`text-edit`、`text-full`、`retained-paint`、`partial-damage`、`uber-shaders`、`cpu-boot`、`layer-effects`、`wgsl-compiler`、`svg`、`png`、`webp`、`jpeg`、`gif`、`embedded-fonts`、`json`、`headless`；提供 `El::virtual_items` / `El::virtual_rows` / `El::virtual_rows_key_with` / `El::virtual_rows_version` / `El::virtual_rows_append_only`。
   - `rune-kit` / `rune-kit-core`：精确启用 Cargo features `syntax`、`markdown`、`mermaid`、`math`、`ansi-log`、`chart`、`code-editor`、`table`（注：`diff`、`scroll_bar`、`tree`、`overlays`、`controls`、`feedback` 为 `crates/rune-kit-core/src/lib.rs` 导出模块而非 Cargo feature）。
@@ -69,7 +69,7 @@
   ```
 - **严格隔离条件**：
   - 每次运行创建独立 `tempfile.TemporaryDirectory(prefix="omp_bench_4_0_")`，并将 `OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP`、`TMP` 全部指向临时目录内部。
-  - `PI_NATIVES_DIR` 指向 `D:\AI-STUDY\omp-bot\vendor\oh-my-pi\packages\natives\native`（由 `vendor/oh-my-pi` `@ 37662072` 构建的 `pi_natives.win32-x64.node`）。
+  - `PI_NATIVES_DIR` 指向 `vendor/oh-my-pi/packages/natives/native`（由 `vendor/oh-my-pi` `@ 37662072` 构建的 `pi_natives.win32-x64.node`）。
   - 通过目录指纹前后对比验证真实宿主机 `~/.omp/` 未被基准进程读写（`user_omp_untouched = true`, `user_omp_changed_files = []`）。
   - Windows 内存统一通过 `Win32_PerfRawData_PerfProc_Process` 分列采集 `WorkingSetPrivate`、`PrivateUsage`（对应 `PrivateBytes`）与 `WorkingSet` 三列，且 `Cold-MTP` 采样前强制静置 `2,000 ms`（禁止采信 `Bun.gc(true)` 瞬时波谷）。
 - **实测总结果**：`overall_passed = true`（exit code `0`，执行时间戳 `2026-12-25T10:27:47Z`）。

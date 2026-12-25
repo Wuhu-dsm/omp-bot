@@ -26,7 +26,7 @@
 
 ## 2. 唯一门禁入口：`scripts/gate.py`
 
-全仓 `scripts/` 顶层仅允许 `gate.py`、`test_gate.py`、`bench_4_0.py`。严禁新增 `prove_*`、`check_*`、`verify_*`、`gate*` 脚本或 `experiments/`。
+全仓 `scripts/` 顶层仅允许 `setup.py`、`gate.py`、`test_gate.py`、`bench_4_0.py`。严禁新增 `prove_*`、`check_*`、`verify_*`、`gate*` 脚本或 `experiments/`。
 
 | 档位 | 何时执行 | 观测参考线（非报错线） | 内容 |
 | --- | --- | ---: | --- |

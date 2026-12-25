@@ -286,6 +286,29 @@ class GateChecksTest(unittest.TestCase):
             self.assertTrue(any('HEAD' in e and '!= locked SHA' in e for e in errors))
             self.assertTrue(any('2 local commit(s) ahead' in e for e in errors))
 
+    def test_setup_script_allowed_and_helpers(self):
+        import setup as setup_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s = self._write(root, 'scripts/setup.py', 'print(1)\n')
+            errors, _warnings = gate.check_anti_bloat(root, {s})
+            self.assertEqual(errors, [])
+
+            cargo = root / 'Cargo.toml'
+            cargo.write_text(
+                'rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }\n',
+                encoding='utf-8',
+            )
+            self.assertEqual(
+                setup_mod.parse_locked_rune_rev(cargo),
+                'fe9b5cfd5409a32d66958d3ecad4645197ae2c75',
+            )
+            patch_toml = setup_mod.build_local_rune_patch_toml(root / 'local-rune')
+            self.assertIn('[patch."https://github.com/anomalyco/rune"]', patch_toml)
+            self.assertIn('/crates/rune"', patch_toml)
+            self.assertIn('/crates/procwatch"', patch_toml)
+
 
 if __name__ == '__main__':
     unittest.main()
