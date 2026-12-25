@@ -1,9 +1,10 @@
-"""Temporary `kimi-code` API key auth DB injection & validation for portable packages.
+"""Temporary provider API key auth DB injection & validation for portable packages.
 
-Policy (docs/decisions.md, until M5.1/M5.2 config UI lands): load `KIMI_API_KEY`
-locally from `.env.local` / `.env` (or process env) and write a single unsealed
-`api_key` row (`salt = NULL`) into `<pkg>/data/agent/auth.db`. Never copy
-`~/.omp/agent/agent.db`, never echo secrets, and never commit credentials to Git.
+Policy (docs/decisions.md, until M5.1/M5.2 config UI lands): load supported keys
+(`XAI_OAUTH_TOKEN`, `XAI_API_KEY`, `KIMI_API_KEY`) locally from `.env.local` / `.env`
+(or process env) and write unsealed `api_key` rows (`salt = NULL`) into
+`<pkg>/data/agent/auth.db`. Never touch `~/.omp/`, never echo secrets, and never
+commit credentials to Git.
 """
 from __future__ import annotations
 
@@ -16,7 +17,13 @@ import re
 import sqlite3
 import sys
 
-KIMI_PROVIDER = "kimi-code"
+# Priority order determines default OMP_DEFAULT_MODEL when multiple keys are configured.
+PROVIDER_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("XAI_OAUTH_TOKEN", "xai-oauth", "xai-oauth/grok-4.6"),
+    ("XAI_API_KEY", "xai", "xai/grok-4.6"),
+    ("KIMI_API_KEY", "kimi-code", "kimi-code/k3.2-flash"),
+)
+ALLOWED_PROVIDERS: frozenset[str] = frozenset(provider for _, provider, _ in PROVIDER_SPECS)
 AUTH_TABLES = (
     "auth_schema_version",
     "auth_credentials",
@@ -73,9 +80,10 @@ INSERT OR REPLACE INTO auth_change_revision (id, revision) VALUES (1, 1);
 
 
 @dataclass(frozen=True)
-class KimiAuthReport:
+class AuthReport:
     injected: bool
-    source_kind: str
+    providers: tuple[str, ...]
+    default_model: str | None
     row_count: int
     warning: str | None
 
@@ -87,30 +95,65 @@ def _clear_agent_auth_files(target_agent_dir: Path) -> None:
             p.unlink()
 
 
-def inject_kimi_api_key(target_agent_dir: Path, api_key: str) -> KimiAuthReport:
-    key = api_key.strip()
-    if not key:
-        raise RuntimeError("kimi-code API key must not be empty")
+def pick_default_model(providers: tuple[str, ...] | list[str]) -> str | None:
+    present = set(providers)
+    for _, provider, default_model in PROVIDER_SPECS:
+        if provider in present:
+            return default_model
+    return None
+
+
+def validate_default_model(default_model: str | None, providers: tuple[str, ...] | list[str]) -> str:
+    raw = (default_model or "").strip()
+    slash = raw.find("/")
+    if slash <= 0 or slash == len(raw) - 1:
+        raise RuntimeError(f"invalid --default-model (expected provider/modelId): {raw!r}")
+    provider = raw[:slash].strip()
+    model_id = raw[slash + 1 :].strip()
+    if not provider or not model_id:
+        raise RuntimeError(f"invalid --default-model (expected provider/modelId): {raw!r}")
+    if providers and provider not in set(providers):
+        raise RuntimeError(f"--default-model provider {provider!r} not in injected providers {list(providers)}")
+    return provider
+
+
+def inject_provider_api_keys(target_agent_dir: Path, entries: dict[str, str]) -> AuthReport:
+    ordered: list[tuple[str, str]] = []
+    for _, provider, _ in PROVIDER_SPECS:
+        val = entries.get(provider, "").strip()
+        if val:
+            ordered.append((provider, val))
+    for provider in entries:
+        if provider not in ALLOWED_PROVIDERS:
+            raise RuntimeError(f"unsupported auth provider: {provider}")
+    if not ordered:
+        raise RuntimeError("at least one non-empty provider API key is required")
+
     target_agent_dir.mkdir(parents=True, exist_ok=True)
     _clear_agent_auth_files(target_agent_dir)
     dst_db = target_agent_dir / "auth.db"
     conn = sqlite3.connect(str(dst_db))
     try:
         conn.executescript(MINIMAL_AUTH_SCHEMA)
-        payload = json.dumps({"key": key}, separators=(",", ":"))
-        conn.execute(
+        conn.executemany(
             "INSERT INTO auth_credentials (provider, credential_type, data, salt, disabled_cause, identity_key) "
             "VALUES (?, 'api_key', ?, NULL, NULL, NULL)",
-            (KIMI_PROVIDER, payload),
+            [(provider, json.dumps({"key": key}, separators=(",", ":"))) for provider, key in ordered],
         )
         conn.commit()
     finally:
         conn.close()
-    return KimiAuthReport(
-        True,
-        "api_key",
-        1,
-        "injected kimi-code api_key is stored in plaintext inside data/agent/auth.db; use only for local testing or controlled sharing",
+
+    providers = tuple(provider for provider, _ in ordered)
+    return AuthReport(
+        injected=True,
+        providers=providers,
+        default_model=pick_default_model(providers),
+        row_count=len(ordered),
+        warning=(
+            f"injected {', '.join(providers)} credential(s) are stored in plaintext inside "
+            "data/agent/auth.db; use only for local testing or controlled sharing"
+        ),
     )
 
 
@@ -162,70 +205,110 @@ def parse_dotenv_key(dotenv_path: Path, key: str) -> str | None:
     return value
 
 
-def resolve_kimi_api_key_from_dotenv(
+def resolve_dotenv_provider_keys(
     repo_root: Path,
     env_file: Path | None = None,
-) -> tuple[str | None, Path | None]:
+) -> tuple[dict[str, str], list[str]]:
+    """Return `(provider -> key, source_filenames)` without echoing secret values."""
     if env_file is not None:
         if not env_file.is_file():
             raise RuntimeError(f"env file not found: {env_file}")
-        found = parse_dotenv_key(env_file, "KIMI_API_KEY")
-        return (found, env_file) if found else (None, env_file)
-    for name in (".env.local", ".env"):
+        found: dict[str, str] = {}
+        for env_key, provider, _ in PROVIDER_SPECS:
+            val = parse_dotenv_key(env_file, env_key)
+            if val:
+                found[provider] = val
+        return found, [env_file.name] if found else []
+
+    merged: dict[str, str] = {}
+    sources: list[str] = []
+    # Load base `.env` first so `.env.local` overrides matching keys.
+    for name in (".env", ".env.local"):
         cand = repo_root / name
-        if cand.is_file():
-            found = parse_dotenv_key(cand, "KIMI_API_KEY")
-            if found:
-                return found, cand
-    return None, None
+        if not cand.is_file():
+            continue
+        hit = False
+        for env_key, provider, _ in PROVIDER_SPECS:
+            val = parse_dotenv_key(cand, env_key)
+            if val:
+                merged[provider] = val
+                hit = True
+        if hit:
+            sources.append(name)
+    return merged, sources
 
 
-def resolve_kimi_auth_for_pack(
+def resolve_auth_for_pack(
     *,
     repo_root: Path,
     target_agent_dir: Path,
     env_file: Path | None = None,
-    no_kimi_auth: bool = False,
+    no_auth: bool = False,
     environ: dict[str, str] | None = None,
-) -> tuple[KimiAuthReport, str]:
-    """Resolve temporary kimi-code auth injection (`no_kimi_auth > dotenv > env:KIMI_API_KEY`).
+) -> tuple[AuthReport, str]:
+    """Resolve temporary provider auth injection (`no_auth > dotenv > ambient env`).
 
     Returns `(report, redacted_source_label)`. Never includes secret values in the label.
     """
     env = os.environ if environ is None else environ
-    if no_kimi_auth:
-        return KimiAuthReport(False, "none", 0, None), "disabled"
-    dotenv_key, dotenv_path = resolve_kimi_api_key_from_dotenv(repo_root, env_file)
-    if env_file is not None and not dotenv_key:
-        raise RuntimeError(f"KIMI_API_KEY missing or empty in {env_file}")
-    if dotenv_key and dotenv_path is not None:
-        return inject_kimi_api_key(target_agent_dir, dotenv_key), f"dotenv:{dotenv_path.name}"
-    ambient_kimi = env.get("KIMI_API_KEY", "").strip()
-    if ambient_kimi:
-        return inject_kimi_api_key(target_agent_dir, ambient_kimi), "env:KIMI_API_KEY"
-    raise RuntimeError(
-        "KIMI_API_KEY not found in .env.local, .env, or environment; "
-        "copy .env.example to .env.local and fill in KIMI_API_KEY, or pass --no-kimi-auth"
-    )
+    if no_auth:
+        return AuthReport(False, (), None, 0, None), "disabled"
+
+    entries, sources = resolve_dotenv_provider_keys(repo_root, env_file)
+    if env_file is not None and not entries:
+        keys = ", ".join(k for k, _, _ in PROVIDER_SPECS)
+        raise RuntimeError(f"none of [{keys}] found in {env_file}")
+
+    env_used: list[str] = []
+    if env_file is None and not entries:
+        for env_key, provider, _ in PROVIDER_SPECS:
+            val = env.get(env_key, "").strip()
+            if val:
+                entries[provider] = val
+                env_used.append(env_key)
+
+    if not entries:
+        keys = ", ".join(k for k, _, _ in PROVIDER_SPECS)
+        raise RuntimeError(
+            f"none of [{keys}] found in .env.local, .env, or environment; "
+            "copy .env.example to .env.local and fill in a key, or pass --no-auth"
+        )
+
+    report = inject_provider_api_keys(target_agent_dir, entries)
+    src_parts = [f"dotenv:{'+'.join(sources)}"] if sources else []
+    if env_used:
+        src_parts.append(f"env:{'+'.join(env_used)}")
+    label = f"{','.join(src_parts)}[{','.join(report.providers)}]"
+    return report, label
 
 
-def verify_auth_db(pkg_dir: Path, *, expect_kimi: bool) -> list[str]:
+def verify_auth_db(
+    pkg_dir: Path,
+    *,
+    expect_auth: bool,
+    expected_providers: tuple[str, ...] = (),
+) -> list[str]:
     auth_db = pkg_dir / "data" / "agent" / "auth.db"
-    if not expect_kimi:
+    if not expect_auth:
         if auth_db.exists():
-            raise RuntimeError(f"--no-kimi-auth package must not contain auth.db: {auth_db}")
+            raise RuntimeError(f"--no-auth package must not contain auth.db: {auth_db}")
         return []
     if not auth_db.is_file():
         raise RuntimeError(f"expected injected auth.db missing: {auth_db}")
     conn = sqlite3.connect(str(auth_db))
     conn.execute("PRAGMA query_only = ON")
     try:
-        providers = [r[0] for r in conn.execute("SELECT DISTINCT provider FROM auth_credentials").fetchall()]
+        providers = sorted(r[0] for r in conn.execute("SELECT DISTINCT provider FROM auth_credentials").fetchall())
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     finally:
         conn.close()
-    if providers != [KIMI_PROVIDER]:
-        raise RuntimeError(f"auth.db must contain ONLY [{KIMI_PROVIDER}], got {providers}")
+    unknown = [p for p in providers if p not in ALLOWED_PROVIDERS]
+    if unknown:
+        raise RuntimeError(f"auth.db contains unexpected provider(s): {unknown}")
+    if expected_providers and providers != sorted(expected_providers):
+        raise RuntimeError(f"auth.db providers {providers} != expected {sorted(expected_providers)}")
+    if not providers:
+        raise RuntimeError("auth.db contains no credential rows")
     extra_tables = sorted(t for t in tables if t not in AUTH_TABLES and t != "sqlite_sequence")
     if extra_tables:
         raise RuntimeError(f"auth.db leaked unrelated tables: {extra_tables}")
@@ -233,23 +316,24 @@ def verify_auth_db(pkg_dir: Path, *, expect_kimi: bool) -> list[str]:
 
 
 def _cli_main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Local kimi-code auth DB helper (value redacted).")
+    parser = argparse.ArgumentParser(description="Local provider auth DB helper (value redacted).")
     parser.add_argument("--seed-ui-qa", type=Path, required=True, help="Target ephemeral agent dir")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--env-file", type=Path, default=None)
-    parser.add_argument("--required", action="store_true", help="Fail if KIMI_API_KEY is not found")
+    parser.add_argument("--required", action="store_true", help="Fail if no supported key is found")
     args = parser.parse_args(argv)
 
-    key, src = resolve_kimi_api_key_from_dotenv(args.repo_root, args.env_file)
-    if not key:
+    entries, sources = resolve_dotenv_provider_keys(args.repo_root, args.env_file)
+    if not entries:
         if args.required:
+            keys = ", ".join(k for k, _, _ in PROVIDER_SPECS)
             where = str(args.env_file) if args.env_file is not None else f"{args.repo_root / '.env.local'} or .env"
-            raise RuntimeError(f"KIMI_API_KEY missing or empty in {where}")
+            raise RuntimeError(f"none of [{keys}] found in {where}")
         print("API_KEY_NONE")
         return 0
-    inject_kimi_api_key(args.seed_ui_qa, key)
-    label = src.name if src is not None else "dotenv"
-    print(f"API_KEY_SOURCE={label}")
+    report = inject_provider_api_keys(args.seed_ui_qa, entries)
+    src = "+".join(sources) if sources else "dotenv"
+    print(f"API_KEY_SOURCE={src}[{','.join(report.providers)}]")
     return 0
 
 

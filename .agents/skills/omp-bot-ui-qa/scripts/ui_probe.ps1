@@ -385,7 +385,7 @@ try {
     if ($DefaultModel -ne "") { Set-ScopedEnv "OMP_DEFAULT_MODEL" $DefaultModel; Write-Host "[MODEL] OMP_DEFAULT_MODEL=$DefaultModel" }
     if ($ClearEnvProviders) {
         foreach ($k in $AmbientProviderEnvKeys) { Set-ScopedEnv $k $null }
-        foreach ($k in @("KIMI_API_KEY", "KIMI_CODE_GLOBAL_API_KEY", "KIMI_CODE_BASE_URL")) { Set-ScopedEnv $k $null }
+        foreach ($k in @("KIMI_API_KEY", "KIMI_CODE_GLOBAL_API_KEY", "KIMI_CODE_BASE_URL", "XAI_OAUTH_TOKEN", "XAI_BASE_URL")) { Set-ScopedEnv $k $null }
     }
     if ($NoDotEnv -and ($EnvFile -ne "" -or $UseDotEnv)) {
         throw "Conflicting flags: -NoDotEnv cannot be combined with -EnvFile or -UseDotEnv."

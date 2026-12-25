@@ -2,10 +2,11 @@
 """Build a portable win32-x64 Catboy (omp-bot 4.0) bundle under dist/.
 
 Temporary packaging policy (docs/decisions.md, until M5.1/M5.2 config UI lands):
-read `KIMI_API_KEY` locally from `.env.local` / `.env` (or process env), inject
-ONLY that `kimi-code` `api_key` row into `<pkg>/data/agent/auth.db`, and default
-`OMP_DEFAULT_MODEL=kimi-code/k3.2-flash` in `Catboy.cmd`. Never touch `~/.omp/`
-and never commit `dist/` or credentials to Git.
+read supported keys (`XAI_OAUTH_TOKEN`, `XAI_API_KEY`, `KIMI_API_KEY`) locally
+from `.env.local` / `.env` (or process env), inject unsealed `api_key` rows into
+`<pkg>/data/agent/auth.db`, and default `OMP_DEFAULT_MODEL` in `Catboy.cmd`
+(`xai-oauth/grok-4.6` > `xai/grok-4.6` > `kimi-code/k3.2-flash`). Never touch
+`~/.omp/` and never commit `dist/` or credentials to Git.
 """
 from __future__ import annotations
 
@@ -25,14 +26,13 @@ if str(PACK_DIR) not in sys.path:
     sys.path.insert(0, str(PACK_DIR))
 
 from auth_inject import (  # noqa: E402
-    KIMI_PROVIDER,
-    KimiAuthReport,
-    resolve_kimi_auth_for_pack,
+    AuthReport,
+    resolve_auth_for_pack,
+    validate_default_model,
     verify_auth_db,
 )
 
 REPO_ROOT = PACK_DIR.parents[1]
-DEFAULT_MODEL = "kimi-code/k3.2-flash"
 AMBIENT_PROVIDER_ENV_KEYS = (
     "OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL",
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
@@ -77,15 +77,21 @@ def _run(cmd: list[str], *, cwd: Path, use_msvc: bool = False, env: dict[str, st
         raise RuntimeError(f"command failed (exit {proc.returncode}): {' '.join(cmd)}")
 
 
-def verify_packaged_bundle(pkg_dir: Path, *, expect_kimi: bool, default_model: str) -> dict[str, object]:
-    providers = verify_auth_db(pkg_dir, expect_kimi=expect_kimi)
+def verify_packaged_bundle(
+    pkg_dir: Path,
+    *,
+    expect_auth: bool,
+    expected_providers: tuple[str, ...],
+    default_model: str | None,
+) -> dict[str, object]:
+    providers = verify_auth_db(pkg_dir, expect_auth=expect_auth, expected_providers=expected_providers)
     auth_db = pkg_dir / "data" / "agent" / "auth.db"
 
     with tempfile.TemporaryDirectory(prefix="omp-pack-verify-") as tmp:
         tmp_root = Path(tmp)
         agent_dir = tmp_root / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
-        if expect_kimi:
+        if expect_auth:
             shutil.copy2(auth_db, agent_dir / "auth.db")
         env = os.environ.copy()
         scrub_set = set(AMBIENT_PROVIDER_ENV_KEYS)
@@ -104,7 +110,7 @@ def verify_packaged_bundle(pkg_dir: Path, *, expect_kimi: bool, default_model: s
             "TMPDIR": str(tmp_root / "tmp"),
             "PI_NATIVES_DIR": str(pkg_dir / "runtime" / "native"),
         })
-        if expect_kimi:
+        if expect_auth and default_model:
             env["OMP_DEFAULT_MODEL"] = default_model
         else:
             env.pop("OMP_DEFAULT_MODEL", None)
@@ -160,13 +166,14 @@ def verify_packaged_bundle(pkg_dir: Path, *, expect_kimi: bool, default_model: s
                 raise RuntimeError(f"bundled worker RPC id={rid} failed: {by_id.get(rid)}; stderr={proc.stderr.strip()}")
         probe_res = by_id[1].get("result") or {}
         open_res = by_id[2].get("result") or {}
-        if expect_kimi and (not probe_res.get("configured") or probe_res.get("provider") != KIMI_PROVIDER):
-            raise RuntimeError(f"bundled probe_auth did not resolve kimi-code: {by_id[1]}")
+        expected_provider = validate_default_model(default_model, providers) if expect_auth else None
+        if expect_auth and (not probe_res.get("configured") or probe_res.get("provider") != expected_provider):
+            raise RuntimeError(f"bundled probe_auth did not resolve {expected_provider}: {by_id[1]}")
         if open_res.get("temperature") != "hot" or not open_res.get("sessionFile"):
             raise RuntimeError(f"bundled open_session did not boot hot session: {by_id[2]}")
         open_auth = open_res.get("auth") or {}
-        if expect_kimi and (not open_auth.get("configured") or open_auth.get("provider") != KIMI_PROVIDER):
-            raise RuntimeError(f"bundled open_session auth mismatch: {by_id[2]}")
+        if expect_auth and (not open_auth.get("configured") or open_auth.get("provider") != expected_provider):
+            raise RuntimeError(f"bundled open_session auth mismatch (expected {expected_provider}): {by_id[2]}")
         if (by_id[3].get("result") or {}).get("ok") is not True:
             raise RuntimeError(f"bundled evict_cold returned non-ok: {by_id[3]}")
         if (by_id[4].get("result") or {}).get("ok") is not True:
@@ -206,13 +213,14 @@ def build_catboy_cmd(default_model: str | None) -> str:
     )
 
 
-def build_readme(commit_sha: str, bun_ver: str, auth_report: KimiAuthReport, default_model: str) -> str:
+def build_readme(commit_sha: str, bun_ver: str, auth_report: AuthReport, default_model: str | None) -> str:
     ts = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+    prov_list = ", ".join(auth_report.providers)
     auth_note = (
-        f"- 临时内置 `kimi-code` 凭据（`data\\agent\\auth.db`，仅含 `kimi-code` 记录，类型 `{auth_report.source_kind}`），"
+        f"- 临时内置 `{prov_list}` 凭据（`data\\agent\\auth.db`，类型 `api_key`），"
         f"并在 `Catboy.cmd` 默认设置 `OMP_DEFAULT_MODEL={default_model}`，直至 M5.1/M5.2 配置界面落地后移除。\n"
         if auth_report.injected else
-        "- 本包未注入默认凭据（`--no-kimi-auth`），请在欢迎页配置 Provider / API Key 或设置环境变量。\n"
+        "- 本包未注入默认凭据（`--no-auth`），请在欢迎页配置 Provider / API Key 或设置环境变量。\n"
     )
     warn_line = f"- 注意：{auth_report.warning}\n" if auth_report.warning else ""
     return (
@@ -229,7 +237,7 @@ def build_readme(commit_sha: str, bun_ver: str, auth_report: KimiAuthReport, def
         "- 默认将数据库 (`mtp.db`)、会话记录、配置与缓存保存在本目录的 `data\\` 下，不会读写 `%USERPROFILE%\\.omp\\`。\n"
         f"{auth_note}"
         f"{warn_line}"
-        "- 若需更新内置凭据，请将 `KIMI_API_KEY=...` 写入仓库根目录 `.env.local`（参考 `.env.example`），然后运行 `bun run package:portable`。\n"
+        "- 若需更新内置凭据，请将 `XAI_API_KEY`、`XAI_OAUTH_TOKEN` 或 `KIMI_API_KEY` 写入仓库根目录 `.env.local`（参考 `.env.example`），然后运行 `bun run package:portable`。\n"
     )
 
 
@@ -248,9 +256,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--name", default="catboy-dev4.0-wave1-win32-x64", help="Output package directory/zip base name")
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist", help="Destination dist directory")
     parser.add_argument("--target-dir", type=Path, default=None, help="Optional Cargo target dir (CARGO_TARGET_DIR)")
-    parser.add_argument("--default-model", default=DEFAULT_MODEL, help="Default OMP_DEFAULT_MODEL for Catboy.cmd")
-    parser.add_argument("--env-file", type=Path, default=None, help="Explicit .env file containing KIMI_API_KEY")
-    parser.add_argument("--no-kimi-auth", action="store_true", help="Disable temporary kimi-code auth injection")
+    parser.add_argument("--default-model", default="", help="Override default OMP_DEFAULT_MODEL for Catboy.cmd")
+    parser.add_argument("--env-file", type=Path, default=None, help="Explicit .env file with XAI_API_KEY / XAI_OAUTH_TOKEN / KIMI_API_KEY")
+    parser.add_argument("--no-auth", "--no-kimi-auth", dest="no_auth", action="store_true", help="Disable temporary auth injection")
     parser.add_argument("--skip-build", action="store_true", help="Reuse existing release omp-app.exe")
     parser.add_argument("--skip-zip", action="store_true", help="Skip creating .zip archive")
     parser.add_argument("--skip-verify", action="store_true", help="Skip post-package worker verification")
@@ -299,22 +307,25 @@ def main(argv: list[str] | None = None) -> int:
         cwd=REPO_ROOT,
     )
 
-    auth_report, auth_source_label = resolve_kimi_auth_for_pack(
+    auth_report, auth_source_label = resolve_auth_for_pack(
         repo_root=REPO_ROOT,
         target_agent_dir=pkg_dir / "data" / "agent",
         env_file=args.env_file,
-        no_kimi_auth=args.no_kimi_auth,
+        no_auth=args.no_auth,
     )
-    print(f"[AUTH] {auth_source_label}")
+    default_model = (args.default_model.strip() or auth_report.default_model) if auth_report.injected else None
+    if auth_report.injected:
+        validate_default_model(default_model, auth_report.providers)
+    print(f"[AUTH] {auth_source_label} default_model={default_model or 'none'}")
 
     commit_sha = _git_output(["rev-parse", "HEAD"], REPO_ROOT)
     (pkg_dir / "Catboy.cmd").write_text(
-        build_catboy_cmd(args.default_model if auth_report.injected else None),
+        build_catboy_cmd(default_model),
         encoding="utf-8",
         newline="",
     )
     (pkg_dir / "README.txt").write_text(
-        build_readme(commit_sha, bun_ver, auth_report, args.default_model),
+        build_readme(commit_sha, bun_ver, auth_report, default_model),
         encoding="utf-8",
     )
 
@@ -322,7 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[WARN] {auth_report.warning}", file=sys.stderr)
 
     if not args.skip_verify:
-        v = verify_packaged_bundle(pkg_dir, expect_kimi=auth_report.injected, default_model=args.default_model)
+        v = verify_packaged_bundle(
+            pkg_dir,
+            expect_auth=auth_report.injected,
+            expected_providers=auth_report.providers,
+            default_model=default_model,
+        )
         print(f"[VERIFY] {json.dumps(v, ensure_ascii=False)}")
 
     if not args.skip_zip:
@@ -331,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         size_mb = zip_path.stat().st_size / (1024 * 1024)
         print(f"[ZIP] {zip_path} ({size_mb:.1f} MiB)")
 
-    print(f"[PASS] Packaged {pkg_dir} (commit={commit_sha[:7]}, kimi_auth={auth_report.source_kind}, rows={auth_report.row_count})")
+    print(f"[PASS] Packaged {pkg_dir} (commit={commit_sha[:7]}, providers={','.join(auth_report.providers) or 'none'}, rows={auth_report.row_count})")
     return 0
 
 

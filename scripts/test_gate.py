@@ -395,24 +395,43 @@ class GateChecksTest(unittest.TestCase):
             api_agent = root / 'pkg' / 'data' / 'agent'
             api_agent.mkdir(parents=True)
             (api_agent / 'auth.db-wal').write_bytes(b'stale')
-            api_rep = auth.inject_kimi_api_key(api_agent, 'sk-kimi-unit-test')
-            self.assertEqual(api_rep.source_kind, 'api_key')
+            rep_multi = auth.inject_provider_api_keys(
+                api_agent, {'kimi-code': 'sk-kimi-test', 'xai': 'xai-unit-test'},
+            )
+            self.assertEqual(rep_multi.providers, ('xai', 'kimi-code'))
+            self.assertEqual(rep_multi.default_model, 'xai/grok-4.6')
             self.assertFalse((api_agent / 'auth.db-wal').exists())
-            self.assertEqual(auth.verify_auth_db(root / 'pkg', expect_kimi=True), ['kimi-code'])
+            self.assertEqual(
+                auth.verify_auth_db(root / 'pkg', expect_auth=True, expected_providers=('xai', 'kimi-code')),
+                ['kimi-code', 'xai'],
+            )
             dst = sqlite3.connect(str(api_agent / 'auth.db'))
-            rows = dst.execute('SELECT provider, credential_type, data, salt FROM auth_credentials').fetchall()
+            rows = dst.execute(
+                'SELECT provider, credential_type, data, salt FROM auth_credentials ORDER BY provider'
+            ).fetchall()
+            dst.execute("INSERT INTO auth_credentials (provider, credential_type, data) VALUES ('bad', 'api_key', '{}')")
+            dst.commit()
             dst.close()
-            self.assertEqual(rows, [('kimi-code', 'api_key', '{"key":"sk-kimi-unit-test"}', None)])
+            self.assertEqual(
+                rows,
+                [
+                    ('kimi-code', 'api_key', '{"key":"sk-kimi-test"}', None),
+                    ('xai', 'api_key', '{"key":"xai-unit-test"}', None),
+                ],
+            )
             with self.assertRaises(RuntimeError):
-                auth.verify_auth_db(root / 'pkg', expect_kimi=False)
+                auth.verify_auth_db(root / 'pkg', expect_auth=True)
+            with self.assertRaises(RuntimeError):
+                auth.verify_auth_db(root / 'pkg', expect_auth=False)
 
-            cmd_txt = pkg.build_catboy_cmd('kimi-code/k3.2-flash')
-            self.assertIn('OMP_DEFAULT_MODEL=kimi-code/k3.2-flash', cmd_txt)
+            cmd_txt = pkg.build_catboy_cmd('xai/grok-4.6')
+            self.assertIn('OMP_DEFAULT_MODEL=xai/grok-4.6', cmd_txt)
             self.assertIn('"%~dp0omp-app.exe"', cmd_txt)
             self.assertNotIn('cd /d "%~dp0"', cmd_txt)
             self.assertIn('\r\n', cmd_txt)
             self.assertNotIn('\r\r\n', cmd_txt)
 
+            # Dotenv merge: .env supplies kimi-code, .env.local overrides kimi-code and adds xai.
             env_base = root / '.env'
             env_local = root / '.env.local'
             env_base.write_text(
@@ -420,69 +439,73 @@ class GateChecksTest(unittest.TestCase):
                 encoding='utf-8',
             )
             self.assertEqual(auth.parse_dotenv_key(env_base, 'KIMI_API_KEY'), 'sk-base"key')
-            self.assertEqual(auth.resolve_kimi_api_key_from_dotenv(root), ('sk-base"key', env_base))
-
-            env_local.write_text("KIMI_API_KEY='sk-local-priority'  # comment\n", encoding='utf-8')
-            self.assertEqual(auth.resolve_kimi_api_key_from_dotenv(root), ('sk-local-priority', env_local))
+            env_local.write_text(
+                "KIMI_API_KEY='sk-local-priority'  # comment\nXAI_API_KEY=xai-local-key\n",
+                encoding='utf-8',
+            )
+            merged, srcs = auth.resolve_dotenv_provider_keys(root)
+            self.assertEqual(merged, {'kimi-code': 'sk-local-priority', 'xai': 'xai-local-key'})
+            self.assertEqual(srcs, ['.env', '.env.local'])
 
             blank_env = root / '.env.blank'
-            blank_env.write_text('KIMI_API_KEY=\nOTHER=1\n', encoding='utf-8')
+            blank_env.write_text('KIMI_API_KEY=\nXAI_API_KEY= # fill in\nXAI_OAUTH_TOKEN=\t# tab\n', encoding='utf-8')
             self.assertIsNone(auth.parse_dotenv_key(blank_env, 'KIMI_API_KEY'))
-            for comment_line in (
-                'KIMI_API_KEY= # fill in here\n',
-                'KIMI_API_KEY=\t# tab comment\n',
-                'KIMI_API_KEY=#comment\n',
-            ):
-                comment_env = root / '.env.comment'
-                comment_env.write_text(comment_line, encoding='utf-8')
-                self.assertIsNone(auth.parse_dotenv_key(comment_env, 'KIMI_API_KEY'), comment_line)
-            tab_export = root / '.env.tabexp'
-            tab_export.write_text('export\tKIMI_API_KEY=sk-tab-exp\n', encoding='utf-8')
-            self.assertEqual(auth.parse_dotenv_key(tab_export, 'KIMI_API_KEY'), 'sk-tab-exp')
+            self.assertIsNone(auth.parse_dotenv_key(blank_env, 'XAI_API_KEY'))
+            self.assertIsNone(auth.parse_dotenv_key(blank_env, 'XAI_OAUTH_TOKEN'))
+            edge_env = root / '.env.edge'
+            edge_env.write_text("export\tXAI_API_KEY='xai-hash#ok' # note\n", encoding='utf-8')
+            self.assertEqual(auth.parse_dotenv_key(edge_env, 'XAI_API_KEY'), 'xai-hash#ok')
             bad_env = root / '.env.bad'
-            bad_env.write_text('KIMI_API_KEY="sk-secret-never-echo\n', encoding='utf-8')
+            bad_env.write_text('XAI_API_KEY="xai-secret-never-echo\n', encoding='utf-8')
             with self.assertRaises(RuntimeError) as bad_ctx:
-                auth.parse_dotenv_key(bad_env, 'KIMI_API_KEY')
-            self.assertNotIn('sk-secret-never-echo', str(bad_ctx.exception))
-            hash_env = root / '.env.hash'
-            hash_env.write_text("KIMI_API_KEY='sk-hash#inside' # outer\n", encoding='utf-8')
-            self.assertEqual(auth.parse_dotenv_key(hash_env, 'KIMI_API_KEY'), 'sk-hash#inside')
-            with self.assertRaises(RuntimeError):
-                auth.resolve_kimi_api_key_from_dotenv(root, root / 'missing.env')
+                auth.parse_dotenv_key(bad_env, 'XAI_API_KEY')
+            self.assertNotIn('xai-secret-never-echo', str(bad_ctx.exception))
+            for bad_model in ('', 'grok-4.6', '/grok-4.6', 'xai/', 'kimi-code/k3.2-flash'):
+                with self.assertRaises(RuntimeError):
+                    auth.validate_default_model(bad_model, ('xai',))
+            self.assertEqual(auth.validate_default_model('xai/grok-4.6', ('xai',)), 'xai')
 
-            # Precedence: no_kimi_auth > dotenv > env:KIMI_API_KEY > fail-closed error
             out_dir = root / 'out_agent'
-            rep, lbl = auth.resolve_kimi_auth_for_pack(
-                repo_root=root, target_agent_dir=out_dir, no_kimi_auth=True, environ={'KIMI_API_KEY': 'sk-amb'},
+            rep_off, lbl_off = auth.resolve_auth_for_pack(
+                repo_root=root, target_agent_dir=out_dir, no_auth=True, environ={'XAI_API_KEY': 'xai-amb'},
             )
-            self.assertFalse(rep.injected)
-            self.assertEqual(lbl, 'disabled')
+            self.assertFalse(rep_off.injected)
+            self.assertEqual(lbl_off, 'disabled')
 
-            rep, lbl = auth.resolve_kimi_auth_for_pack(
-                repo_root=root, target_agent_dir=out_dir, environ={'KIMI_API_KEY': 'sk-amb'},
+            # Dotenv hit must NOT sweep ambient shell secrets into plaintext auth.db.
+            rep_pack, lbl_pack = auth.resolve_auth_for_pack(
+                repo_root=root, target_agent_dir=out_dir, environ={'XAI_OAUTH_TOKEN': 'tok-amb'},
             )
-            self.assertEqual((rep.source_kind, lbl), ('api_key', 'dotenv:.env.local'))
+            self.assertEqual(rep_pack.providers, ('xai', 'kimi-code'))
+            self.assertEqual(rep_pack.default_model, 'xai/grok-4.6')
+            self.assertEqual(lbl_pack, 'dotenv:.env+.env.local[xai,kimi-code]')
+            self.assertNotIn('tok-amb', lbl_pack)
 
             with self.assertRaises(RuntimeError):
-                auth.resolve_kimi_auth_for_pack(
-                    repo_root=root, target_agent_dir=out_dir, env_file=blank_env, environ={},
+                auth.resolve_auth_for_pack(
+                    repo_root=root, target_agent_dir=out_dir, env_file=blank_env, environ={'XAI_API_KEY': 'xai-amb'},
                 )
+            with self.assertRaises(RuntimeError):
+                auth.resolve_dotenv_provider_keys(root, root / 'missing.env')
 
             empty_root = root / 'empty'
             empty_root.mkdir()
-            rep, lbl = auth.resolve_kimi_auth_for_pack(
-                repo_root=empty_root, target_agent_dir=out_dir, environ={'KIMI_API_KEY': 'sk-amb'},
+            rep_env, lbl_env = auth.resolve_auth_for_pack(
+                repo_root=empty_root, target_agent_dir=out_dir, environ={'XAI_OAUTH_TOKEN': 'tok-amb'},
             )
-            self.assertEqual((rep.source_kind, lbl), ('api_key', 'env:KIMI_API_KEY'))
+            self.assertEqual(rep_env.providers, ('xai-oauth',))
+            self.assertEqual(rep_env.default_model, 'xai-oauth/grok-4.6')
+            self.assertEqual(lbl_env, 'env:XAI_OAUTH_TOKEN[xai-oauth]')
             with self.assertRaises(RuntimeError):
-                auth.resolve_kimi_auth_for_pack(repo_root=empty_root, target_agent_dir=out_dir, environ={})
+                auth.resolve_auth_for_pack(repo_root=empty_root, target_agent_dir=out_dir, environ={})
 
             cli_out = root / 'cli_agent'
             buf = io.StringIO()
             with redirect_stdout(buf):
                 rc = auth._cli_main(['--seed-ui-qa', str(cli_out), '--repo-root', str(root), '--required'])
             self.assertEqual(rc, 0)
-            self.assertEqual(buf.getvalue().strip(), 'API_KEY_SOURCE=.env.local')
+            self.assertEqual(buf.getvalue().strip(), 'API_KEY_SOURCE=.env+.env.local[xai,kimi-code]')
+            self.assertNotIn('xai-local-key', buf.getvalue())
             self.assertNotIn('sk-local-priority', buf.getvalue())
 
             buf2 = io.StringIO()
