@@ -62,7 +62,7 @@ omp-bot/
   - 日常回归仍以 L1/L2 离屏与无头验证为主，普通开发 Agent 与 `omp-bot-cr` **禁止启动可见窗口**。
   - **涉及可见前端 UI 的切片**合入前须由专职子 Agent `omp-bot-ui-qa` 执行 L3.5 真机 WebP 截图、全流程 E2E、12 维非像素级审核与 Clean 返工闭环（单一权威源见 [.agents/skills/omp-bot-ui-qa/SKILL.md](.agents/skills/omp-bot-ui-qa/SKILL.md) / [.agents/agents/omp-bot-ui-qa.md](.agents/agents/omp-bot-ui-qa.md)）；返工上限 2 轮（同缺陷 2 次无改善提前熔断交人审）。
   - **无可见 UI 变更的需求**（如纯底座 `M0.*`、后端/协议/Worker/脚本/文档变更）**直接跳过 L3.5**，在 `docs/acceptance.md` 标为 `不涉及 UI`。
-  - **L4 用户终验**（真实中文 IME 组合中切窗、跨显示器 DPI 拖曳、高刷流畅度主观观感、系统托盘与通知体验）仍留给用户本人并标记待验。
+  - **L4 用户终验**（真实中文 IME 组合中切窗、跨显示器 DPI 拖曳、高刷流畅度主观观感、系统托盘与通知体验）仍留给用户本人并标记待验；**每个切片合入或交付验收前须在 [docs/manual-acceptance/](docs/manual-acceptance/README.md) 对应里程碑文件 `m<N>.md` 中维护一张独立人工验收表**（并在 [docs/acceptance.md](docs/acceptance.md) 挂链）。
 - **真实测量纪律（无估算数据）**：禁止用估算、插值或 post-`Bun.gc(true)` 瞬时波谷冒充稳态物理内存；Windows 内存必须分列报告 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet`（`Win32_PerfRawData_PerfProc_Process` + `procwatch`），基准统一由 `scripts/bench_4_0.py` 在隔离目录实测产生。
 - **同错即停**：未做基于假设的有效修改前，同一命令连续 2 次相同根因报错立刻停跑查根因。
 - **提交与合入前**：核对 `git status --short`、`git diff --name-status $base`、`git diff --check $base`，跑 `py -3 -X utf8 scripts/gate.py --pr` 并对照 [.agents/skills/omp-bot-cr/SKILL.md](.agents/skills/omp-bot-cr/SKILL.md) 审查（涉及前端的切片须同步核查 `docs/acceptance.md` 的 WebP 真机截图、`UI 审核通过（Clean）` 或返工熔断移交状态）；全部通过后再合入本地 `dev4.0`。汇报须给出命令、预期、实测与增删行数，空项写「0」或「无」。
@@ -81,6 +81,7 @@ omp-bot/
 | 已拍板产品/UI/WebView2 决策与 4.0 架构裁决 | [docs/decisions.md](docs/decisions.md) |
 | `ui-reference/` 对齐矩阵、交互状态、组件化与原型门禁 | [docs/ui-spec.md](docs/ui-spec.md) |
 | M0–M9 功能验收总表与 F01–F17 用例 | [docs/acceptance.md](docs/acceptance.md) |
+| 各切片 L4 人工验收表索引与模板 | [docs/manual-acceptance/README.md](docs/manual-acceptance/README.md) |
 | 四层测试金字塔、门禁规则与 L4 手测清单 | [docs/testing.md](docs/testing.md) |
 | `vendor/oh-my-pi` 只读锁版本台账（零上游改动） | [docs/fork-ledger.md](docs/fork-ledger.md) |
 | 代码评审红线（提交与合入前必跑） | [.agents/skills/omp-bot-cr/SKILL.md](.agents/skills/omp-bot-cr/SKILL.md) |
