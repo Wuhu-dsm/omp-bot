@@ -1,6 +1,6 @@
 # AGENTS.md
 
-每次开工前核对基准分支 `dev4.0` 并创建开发 worktree（仅在落后远端时 `git pull --ff-only`），记录 `$base = git rev-parse HEAD`。
+每次开工前核对基准分支 `dev4.0`（仅在落后远端时 `git pull --ff-only`）并记录 `$base = git rev-parse HEAD`；日常单线程小改动可直接在本分支或当前干净工作区修改，仅在并发任务或高风险改动时按需创建开发 worktree。
 
 ## 1. 项目结构
 
@@ -67,7 +67,7 @@ omp-bot/
 - **同错即停**：未做基于假设的有效修改前，同一命令连续 2 次相同根因报错立刻停跑查根因。
 - **提交与合入前**：核对 `git status --short`、`git diff --name-status $base`、`git diff --check $base`，跑 `py -3 -X utf8 scripts/gate.py --pr` 并对照 [.agents/skills/omp-bot-cr/SKILL.md](.agents/skills/omp-bot-cr/SKILL.md) 审查（涉及前端的切片须同步核查 `docs/acceptance.md` 的 WebP 真机截图、`UI 审核通过（Clean）` 或返工熔断移交状态）；全部通过后再合入本地 `dev4.0`。汇报须给出命令、预期、实测与增删行数，空项写「0」或「无」。
 - **提效与防返工纪律**：
-  - 开发 worktree 优先用 `py -3 -X utf8 scripts/setup.py --worktree <目录> --branch <分支>` 一键就绪（含共享 `vendor/oh-my-pi`、`pi_natives` 与 4 条 `node_modules` 链接）；启动分钟级 L3.5 真机采集或打包前先过 3 秒预检（依赖链接完整 + `.env.local` 或未过期鉴权）。
+  - 按需创建 worktree（并发或高风险改动）时用 `py -3 -X utf8 scripts/setup.py --worktree <目录> --branch <分支>` 一键就绪（含共享 `vendor/oh-my-pi`、`pi_natives` 与 4 条 `node_modules` 链接）；启动分钟级 L3.5 真机采集或打包前先过 3 秒预检（依赖链接完整 + `.env.local` 或未过期鉴权）。
   - CR 坚持 `diff-first`，跳过 `scripts/gate.py --fast` 已覆盖的机械检查并按改动规模选模型；无依赖的 CR、跨模型审计与打包准备应并行派发。
   - 收工前一次性跑完目标产物的端到端最小验真（如打包脚本内置的外部 `cwd` `probe_auth` + `open_session` + `evict_cold` + `shutdown`）；日常小切片免跑双轮跨模型审计，留给里程碑收口或高风险底座变更。
 
