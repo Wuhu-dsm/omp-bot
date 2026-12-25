@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use omp_protocol::{
     BlockStatus, RenderBlock, RenderBlockCategory, TurnProjection, WorkerConnectionState,
 };
-use rune::{El, GrowthSpec, ScrollSpec, col, el, row, spacer, text};
+use rune::{Cursor, El, GrowthSpec, ScrollSpec, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, Markdown};
 
 use super::OmpAppShell;
 use super::approval_card::build_error_notice;
-use super::tokens::ShellTokens;
+use super::tokens::{ShellIcons, ShellTokens};
 
 pub fn category_badge(cat: RenderBlockCategory) -> &'static str {
     match cat {
@@ -35,6 +35,7 @@ fn status_label(status: BlockStatus) -> &'static str {
 
 fn render_block(
     tok: &ShellTokens,
+    icons: &ShellIcons,
     kit: &Kit,
     block: &RenderBlock,
     body_override: Option<&str>,
@@ -50,46 +51,66 @@ fn render_block(
                 .child(Markdown::new(content).build(kit))
         }
         RenderBlockCategory::Thinking => {
-            let header_text = if thinking_collapsed {
-                "思考过程（已折叠 · Ctrl+T 展开）"
+            let chev = if thinking_collapsed {
+                icons.chevron_right.as_ref()
             } else {
-                "思考过程（Ctrl+T 收起）"
+                icons.chevron_down.as_ref()
             };
+            let chev_el = chev
+                .map(|ic| icon(ic, 13.0).color(tok.muted))
+                .unwrap_or_else(|| {
+                    text(if thinking_collapsed { ">" } else { "v" })
+                        .font(tok.small_style())
+                        .color(tok.muted)
+                });
+            let status_txt = match block.status {
+                BlockStatus::Streaming => "思考中…",
+                BlockStatus::Error => "已中断",
+                _ => "完成",
+            };
+            let kbd_badge = el()
+                .px(5.0)
+                .py(2.0)
+                .radius(4.0)
+                .fill(tok.control)
+                .border(1.0, tok.border)
+                .child(text("Ctrl+T").font(tok.mono_small_style()).color(tok.ink));
+            let head = row()
+                .key(format!("thinking-toggle-{}", block.block_id))
+                .role("button")
+                .label(if thinking_collapsed { "展开思考过程" } else { "收起思考过程" })
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .min_h(34.0)
+                .px(6.0)
+                .gap(7.0)
+                .radius(6.0)
+                .items_center()
+                .hover_fill(tok.hover)
+                .press_fill(tok.picked)
+                .on_press(|s: &mut OmpAppShell| s.toggle_thinking_collapsed())
+                .child(chev_el)
+                .child(text("思考过程").font(tok.body_style()).color(tok.secondary))
+                .child(text(status_txt).font(tok.small_style()).color(tok.muted))
+                .child(kbd_badge);
             let mut card = col()
                 .key(format!("blk-{}", block.block_id))
                 .w_full()
-                .px(12.0)
-                .py(8.0)
-                .gap(6.0)
-                .radius(10.0)
-                .fill(tok.control)
-                .border(1.0, tok.border)
-                .child(
-                    row()
-                        .key(format!("thinking-toggle-{}", block.block_id))
-                        .role("button")
-                        .label(header_text)
-                        .focusable(true)
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .radius(6.0)
-                        .hover_fill(tok.hover)
-                        .press_scale(0.99)
-                        .on_press(|s: &mut OmpAppShell| s.toggle_thinking_collapsed())
-                        .child(text(header_text).font(tok.small_style()).color(tok.muted))
-                        .child(
-                            text(status_label(block.status))
-                                .font(tok.small_style())
-                                .color(tok.faint),
-                        ),
-                );
+                .items_start()
+                .child(head);
             if !thinking_collapsed && !body.is_empty() {
                 card = card.child(
-                    text(body.to_string())
-                        .font(tok.small_style())
-                        .color(tok.secondary)
-                        .wrap(),
+                    el()
+                        .w_full()
+                        .pl(20.0)
+                        .pt(2.0)
+                        .pb(6.0)
+                        .child(
+                            text(body.to_string())
+                                .font(tok.label_style())
+                                .color(tok.secondary)
+                                .wrap(),
+                        ),
                 );
             }
             card
@@ -122,6 +143,7 @@ fn render_block(
 
 pub fn render_turn_row(
     tok: &ShellTokens,
+    icons: &ShellIcons,
     kit: &Kit,
     turn: &TurnProjection,
     block_bodies: &HashMap<String, String>,
@@ -131,16 +153,17 @@ pub fn render_turn_row(
         return row()
             .key(format!("turn-{}", turn.entry_id))
             .w_full()
-            .py(6.0)
+            .py(7.0)
             .justify_end()
             .child(
                 el()
-                    .max_w(560.0)
-                    .px(14.0)
-                    .py(10.0)
-                    .radius(16.0)
+                    .max_w(580.0)
+                    .px(17.0)
+                    .py(11.0)
+                    .radius(21.0)
                     .fill(tok.user_bubble)
-                    .border(1.0, tok.border)
+                    .border(1.0, tok.line)
+                    .box_shadow(tok.bubble_shadow())
                     .child(
                         text(turn.preview_text.clone())
                             .font(tok.body_style())
@@ -168,6 +191,7 @@ pub fn render_turn_row(
             let body = block_bodies.get(&block.block_id).map(String::as_str);
             assistant_col = assistant_col.child(render_block(
                 tok,
+                icons,
                 kit,
                 block,
                 body,
@@ -195,33 +219,42 @@ pub fn build_transcript_area(
         .gap(10.0);
 
     if let Some(err) = last_error {
-        area = area.child(build_error_notice(tok, err));
+        area = area.child(
+            col()
+                .w_full()
+                .px(16.0)
+                .pt(6.0)
+                .items_center()
+                .child(build_error_notice(tok, err)),
+        );
     }
 
     if needs_reconcile || disconnect_reason.is_some() {
         let reason = disconnect_reason.unwrap_or("连接中断");
         area = area.child(
-            row()
-                .key("disconnect-banner").w_full().max_w(720.0).px(14.0).py(10.0).radius(12.0)
-                .fill(tok.popover).border(1.0, tok.err).items_center().justify_between().gap(10.0)
-                .child(text(format!("工作进程已断开（{reason}）：需先核对本地 MTP 历史后才可继续发送")).font(tok.small_style()).color(tok.err).wrap())
-                .child(
-                    row().key("reconnect-reconcile").role("button").label("核对历史并重连").focusable(true)
-                        .px(12.0).py(6.0).radius(8.0).fill(tok.primary_button)
-                        .hover_brightness(1.08).press_scale(0.97)
-                        .on_press(|s: &mut OmpAppShell| s.reconcile_active_session())
-                        .child(text("核对历史并重连").font(tok.small_style()).color(tok.cta_ink)),
-                ),
+            col().w_full().px(16.0).pt(6.0).items_center().child(
+                row()
+                    .key("disconnect-banner").w_full().max_w(736.0).px(14.0).py(10.0).radius(12.0)
+                    .fill(tok.popover).border(1.0, tok.err).items_center().justify_between().gap(10.0)
+                    .child(text(format!("工作进程已断开（{reason}）：需先核对本地 MTP 历史后才可继续发送")).font(tok.small_style()).color(tok.err).min_w(0.0).shrink().wrap())
+                    .child(
+                        row().key("reconnect-reconcile").role("button").label("核对历史并重连").focusable(true)
+                            .shrink_by(0.0).px(12.0).py(6.0).radius(8.0).fill(tok.primary_button)
+                            .hover_brightness(1.08).press_scale(0.97)
+                            .on_press(|s: &mut OmpAppShell| s.reconcile_active_session())
+                            .child(text("核对历史并重连").font(tok.small_style()).color(tok.cta_ink)),
+                    ),
+            ),
         );
     }
 
     let list = col()
         .key("transcript-scroll")
         .w_full()
-        .max_w(760.0)
+        .max_w(820.0)
         .grow(1.0)
         .min_h(0.0)
-        .px(16.0)
+        .px(24.0)
         .scroll(ScrollSpec { stick_bottom: true })
         .child(
             col()
@@ -239,6 +272,7 @@ pub fn build_transcript_area(
                         let turn = &s.active_turns()[idx];
                         render_turn_row(
                             &t,
+                            s.icons(),
                             &kit,
                             turn,
                             s.block_bodies(),

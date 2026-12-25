@@ -1,5 +1,5 @@
 use omp_protocol::{SessionSummary, SupervisorEvent, UsageSnapshot};
-use rune::{Align, Color, Cursor, El, OwnedIcon, Side, SurfaceFit, Tx, col, el, icon, row, spacer, text};
+use rune::{Align, BackdropBlur, Color, Cursor, El, OwnedIcon, Side, SurfaceFit, Tx, col, el, icon, row, spacer, text};
 
 use super::approval_card::PendingApprovalCard;
 use super::assets::BrandAssets;
@@ -8,7 +8,7 @@ use super::transcript::{apply_connection_state, record_block_updated, record_tur
 use super::welcome::build_landscape_popover;
 use super::{OmpAppShell, ShellScreen};
 
-pub const TOPBAR_HEIGHT: f32 = 40.0;
+pub const TOPBAR_HEIGHT: f32 = 44.0;
 pub const STATUS_BAR_HEIGHT: f32 = 30.0;
 pub const SIDEBAR_AUTOCOLLAPSE_WIDTH: f32 = 760.0;
 
@@ -20,10 +20,14 @@ pub fn build_status_bar(tok: &ShellTokens, model_label: &str, usage: &UsageSnaps
     } else {
         format!("用量 · {model_label} · {} / {} tok", usage.input_tokens, usage.output_tokens)
     };
-    let memory_text = format!("客户端 {client_mib} MiB · 宿主 {host_mib} MiB");
+    let memory_text = if host_mib > 0 {
+        format!("客户端 {client_mib} MiB · 宿主 {host_mib} MiB")
+    } else {
+        format!("客户端 {client_mib} MiB · 宿主 待机")
+    };
     row()
         .key("status-bar").w_full().h(STATUS_BAR_HEIGHT).px(14.0).gap(14.0).items_center()
-        .fill(tok.status_bar).border_sides([1.0, 0.0, 0.0, 0.0], tok.rule)
+        .fill(tok.status_bar).border_sides([1.0, 0.0, 0.0, 0.0], tok.line)
         .child(text(usage_text).key("status-bar-usage").font(tok.small_style()).color(tok.secondary).min_w(0.0).shrink().truncate())
         .child(text(memory_text).key("status-bar-memory").font(tok.mono_small_style()).color(tok.muted).min_w(0.0).shrink().truncate())
         .child(spacer())
@@ -69,7 +73,8 @@ pub fn build_topbar(
     sidebar_visible: bool,
     picker_open: bool,
     trailing_inset: f32,
-    title: String,
+    crumb_proj: String,
+    crumb_title: String,
 ) -> El {
     let landscape_color = if tok.landscape != LandscapeId::None || picker_open { tok.accent } else { tok.secondary };
     let theme_icon = if tok.dark { icons.sun.as_ref() } else { icons.moon.as_ref() };
@@ -90,7 +95,7 @@ pub fn build_topbar(
         );
     let mut bar = row()
         .key("shell-topbar").w_full().h(TOPBAR_HEIGHT)
-        .pl(12.0).pr(12.0 + trailing_inset.max(0.0)).gap(8.0).items_center().window_drag();
+        .pl(14.0).pr(12.0 + trailing_inset.max(0.0)).gap(8.0).items_center().window_drag();
     if !sidebar_visible {
         bar = bar
             .child(build_home_button(tok, home_icon))
@@ -99,7 +104,21 @@ pub fn build_topbar(
                     .on_press(|s: &mut OmpAppShell| s.toggle_sidebar()),
             );
     }
-    bar.child(text(title).font(tok.small_style()).color(tok.secondary).min_w(0.0).shrink().truncate())
+    let mut crumb = row().min_w(0.0).shrink().gap(7.0).items_center();
+    if !crumb_proj.is_empty() {
+        crumb = crumb
+            .child(text(crumb_proj).font(tok.label_style()).color(tok.muted).shrink_by(0.0))
+            .child(text("/").font(tok.label_style()).color(tok.faint).shrink_by(0.0));
+    }
+    crumb = crumb.child(
+        text(crumb_title)
+            .font(tok.label_style())
+            .color(tok.ink)
+            .min_w(0.0)
+            .shrink()
+            .truncate(),
+    );
+    bar.child(crumb)
         .child(spacer())
         .child(controls)
 }
@@ -113,7 +132,7 @@ pub fn build_sidebar(
     active_session_id: &str,
     screen: ShellScreen,
 ) -> El {
-    let mut list = col().w_full().gap(3.0);
+    let mut list = col().w_full().gap(2.0);
     if sessions.is_empty() {
         list = list.child(text("暂无会话").font(tok.small_style()).color(tok.muted).px(10.0).py(6.0));
     } else {
@@ -121,29 +140,38 @@ pub fn build_sidebar(
             let sid = sess.session_id.clone();
             let rid = sess.root_id.clone();
             let active = sid == active_session_id && screen == ShellScreen::Conversation;
+            let indicator = if active {
+                el().size(6.0, 6.0).radius(999.0).fill(tok.accent).shrink_by(0.0)
+            } else {
+                el().size(6.0, 6.0).shrink_by(0.0)
+            };
             list = list.child(
                 row()
                     .key(format!("sidebar-session-{sid}")).role("button").label(sess.title.clone())
-                    .focusable(true).cursor(Cursor::Pointer).w_full().px(10.0).py(6.0).radius(8.0)
+                    .focusable(true).cursor(Cursor::Pointer).w_full().h(34.0).px(10.0).gap(8.0).items_center().radius(8.0)
                     .fill(if active { tok.picked } else { Color::TRANSPARENT })
                     .hover_fill(tok.hover).press_fill(tok.picked).press_scale(0.98)
                     .on_press(move |s: &mut OmpAppShell| s.select_sidebar_session(&rid, &sid))
-                    .child(text(sess.title.clone()).font(tok.small_style()).color(if active { tok.ink } else { tok.secondary }).min_w(0.0).shrink().truncate()),
+                    .child(indicator)
+                    .child(text(sess.title.clone()).font(tok.label_style()).color(if active { tok.ink } else { tok.secondary }).min_w(0.0).shrink().truncate()),
             );
         }
     }
     let mut new_btn = row()
         .key("sidebar-new-session").role("button").label("新建会话")
-        .focusable(true).cursor(Cursor::Pointer).w_full().h(34.0).px(10.0).gap(6.0).items_center()
-        .radius(10.0).fill(tok.popover.alpha(if tok.dark { 0.45 } else { 0.85 }))
-        .border(1.0, tok.border).hover_fill(tok.hover).hover_border(tok.border_strong).press_scale(0.97)
+        .focusable(true).cursor(Cursor::Pointer).w_full().h(36.0).px(13.0).gap(9.0).items_center()
+        .radius(9.0).fill(tok.popover.alpha(0.72))
+        .hover_fill(tok.control_hover).press_scale(0.97)
         .on_press(|s: &mut OmpAppShell| s.start_new_session());
+    if tok.high_contrast {
+        new_btn = new_btn.border(1.0, tok.border);
+    }
     if let Some(ic) = &icons.plus { new_btn = new_btn.child(icon(ic, 14.0).color(tok.ink)); }
-    new_btn = new_btn.child(text("新建会话").font(tok.small_style()).color(tok.ink));
+    new_btn = new_btn.child(text("新建会话").font(tok.label_style()).color(tok.ink));
 
-    col()
+    let mut side = col()
         .key("shell-sidebar").w(width).h_full().px(12.0).pb(12.0).gap(8.0)
-        .fill(tok.chrome).border_sides([0.0, 1.0, 0.0, 0.0], tok.rule)
+        .fill(tok.rail_surface)
         .child(
             row().w_full().h(TOPBAR_HEIGHT).items_center().justify_between().window_drag()
                 .child(build_home_button(tok, home_icon))
@@ -153,9 +181,16 @@ pub fn build_sidebar(
                 ),
         )
         .child(new_btn)
-        .child(text("会话").font(tok.small_style()).color(tok.muted).pt(6.0).px(4.0))
+        .child(text("会话").font(tok.small_style()).color(tok.muted).pt(6.0).px(10.0))
         .child(list)
-        .child(spacer())
+        .child(spacer());
+    if tok.landscape != LandscapeId::None {
+        side = side.backdrop_blur(BackdropBlur::new(24.0));
+    }
+    if tok.high_contrast {
+        side = side.border_sides([0.0, 1.0, 0.0, 0.0], tok.border);
+    }
+    side
 }
 
 pub struct ShellChromeInput<'a> {
@@ -182,8 +217,8 @@ pub struct ShellChromeInput<'a> {
 pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
     let tok = input.tok;
     let home_icon = input.assets.home_icon();
-    let title = match input.screen {
-        ShellScreen::Welcome => format!("{} / 新建会话", input.target_label),
+    let (crumb_proj, crumb_title) = match input.screen {
+        ShellScreen::Welcome => (input.target_label.clone(), "新建会话".into()),
         ShellScreen::Conversation => input
             .sessions
             .iter()
@@ -194,12 +229,14 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
                     .and_then(|n| n.to_str())
                     .filter(|n| !n.is_empty())
                     .unwrap_or(&s.repo_root);
-                format!("{repo} / {}", s.title)
+                (repo.to_string(), s.title.clone())
             })
-            .unwrap_or_else(|| "当前会话".into()),
+            .unwrap_or_else(|| (String::new(), "当前会话".into())),
     };
+    let has_scenery = tok.landscape != LandscapeId::None;
     let backdrop = input.assets.landscape_image(tok.landscape).map(|img| {
         let mut bg = el()
+            .key("scenery-backdrop")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .pixels_fit(img.pixels(), SurfaceFit::Fill);
         if let Some(sh) = BrandAssets::landscape_shader(tok.landscape, input.focused, input.time_secs) {
@@ -207,14 +244,20 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
         }
         bg
     });
+    let scrim = has_scenery.then(|| {
+        el()
+            .key("scenery-scrim")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(tok.scenery_scrim)
+    });
     let mut workspace = col()
         .key("shell-workspace")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(tok.stock)
-        .children(backdrop)
+        .fill(if has_scenery { Color::TRANSPARENT } else { tok.stock })
+        .children(scrim)
         .child(build_topbar(
             tok,
             home_icon,
@@ -222,7 +265,8 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
             input.sidebar_visible,
             input.picker_open,
             input.trailing_inset,
-            title,
+            crumb_proj,
+            crumb_title,
         ))
         .child(input.main_body);
     if let Some(composer_el) = input.composer_el {
@@ -244,6 +288,7 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .children(backdrop)
         .children(sidebar)
         .child(workspace);
     let status = build_status_bar(

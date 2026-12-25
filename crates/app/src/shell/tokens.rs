@@ -10,6 +10,9 @@ const ICON_LOCK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const ICON_LOCAL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7v2h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7H4Z"/></svg>"#;
 const ICON_FOLDER_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4 5h5.2a2 2 0 0 1 1.4.58L12.03 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 4v9h16V9H4Z"/></svg>"#;
 const ICON_PLUS_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 5a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H6a1 1 0 1 1 0-2h5V6a1 1 0 0 1 1-1Z"/></svg>"#;
+const ICON_BRANCH_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M7 3a3 3 0 0 1 1 5.83v6.34a3.001 3.001 0 1 1-2 0V8.83A3 3 0 0 1 7 3Zm0 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm0 12a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm10-12a3 3 0 1 1-1 5.83V12a4 4 0 0 1-4 4H9v-2h3a2 2 0 0 0 2-2v-1.17A3 3 0 0 1 17 5Zm0 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg>"#;
+const ICON_CHEVRON_RIGHT_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M9.3 6.3a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4l-5 5a1 1 0 1 1-1.4-1.4L13.58 12 9.3 7.7a1 1 0 0 1 0-1.4Z"/></svg>"#;
+const ICON_CHEVRON_DOWN_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M6.3 9.3a1 1 0 0 1 1.4 0L12 13.58l4.3-4.29a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 0-1.42Z"/></svg>"#;
 
 pub struct ShellIcons {
     pub sidebar: Option<OwnedIcon>,
@@ -21,6 +24,9 @@ pub struct ShellIcons {
     pub local: Option<OwnedIcon>,
     pub folder: Option<OwnedIcon>,
     pub plus: Option<OwnedIcon>,
+    pub branch: Option<OwnedIcon>,
+    pub chevron_right: Option<OwnedIcon>,
+    pub chevron_down: Option<OwnedIcon>,
 }
 
 impl ShellIcons {
@@ -35,6 +41,9 @@ impl ShellIcons {
             local: OwnedIcon::from_restricted_svg("ui-local", ICON_LOCAL_SVG).ok(),
             folder: OwnedIcon::from_restricted_svg("ui-folder", ICON_FOLDER_SVG).ok(),
             plus: OwnedIcon::from_restricted_svg("ui-plus", ICON_PLUS_SVG).ok(),
+            branch: OwnedIcon::from_restricted_svg("ui-branch", ICON_BRANCH_SVG).ok(),
+            chevron_right: OwnedIcon::from_restricted_svg("ui-chevron-right", ICON_CHEVRON_RIGHT_SVG).ok(),
+            chevron_down: OwnedIcon::from_restricted_svg("ui-chevron-down", ICON_CHEVRON_DOWN_SVG).ok(),
         }
     }
 }
@@ -145,8 +154,10 @@ pub struct ShellTokens {
     pub high_contrast: bool,
     pub stock: Color,
     pub chrome: Color,
+    pub rail_surface: Color,
     pub status_bar: Color,
     pub control: Color,
+    pub control_hover: Color,
     pub popover: Color,
     pub hover: Color,
     pub picked: Color,
@@ -159,6 +170,7 @@ pub struct ShellTokens {
     pub line: Color,
     pub border: Color,
     pub border_strong: Color,
+    pub glass_border: Color,
     pub rule: Color,
     pub glass_focus: Color,
     pub accent: Color,
@@ -166,6 +178,7 @@ pub struct ShellTokens {
     pub primary_button: Color,
     pub user_bubble: Color,
     pub surface_card: Color,
+    pub scenery_scrim: Color,
     pub ok: Color,
     pub warn: Color,
     pub err: Color,
@@ -180,8 +193,10 @@ impl ShellTokens {
                 high_contrast,
                 stock: Color::srgb(0x1b1d20),
                 chrome: Color::srgb(0x20222a),
+                rail_surface: Color::srgb(0x17191e),
                 status_bar: Color::srgb(0x17191e),
                 control: Color::srgb(0x272932),
+                control_hover: Color::srgb(0x33353e),
                 popover: Color::srgb(0x171921),
                 hover: Color::srgb(0xe7edf8).alpha(0.07),
                 picked: Color::srgb(0xe7edf8).alpha(0.14),
@@ -193,17 +208,19 @@ impl ShellTokens {
                 send_fg: Color::srgb(0x171921),
                 line: Color::srgb(0xe0e6f5).alpha(0.07),
                 border: Color::srgb(0xe0e6f5).alpha(0.10),
-                border_strong: Color::srgb(0xe0e6f5).alpha(0.28),
+                border_strong: Color::srgb(0xe0e6f5).alpha(0.19),
+                glass_border: Color::srgb(0xe0e6f5).alpha(0.10),
                 rule: Color::srgb(0x383b43),
                 glass_focus: Color::srgb(0xa0a5b0),
                 accent: Color::srgb(0x56c6ea),
                 secondary_accent: Color::srgb(0xc8a5f7),
                 primary_button: Color::srgb(0xe8ecf4),
-                user_bubble: Color::srgb(0x252834),
-                surface_card: Color::srgb(0x1d2029).alpha(0.92),
-                ok: Color::srgb(0x4cc38a),
-                warn: Color::srgb(0xeab16b),
-                err: Color::srgb(0xf26d6d),
+                user_bubble: Color::srgb(0x272932).alpha(0.73),
+                surface_card: Color::srgb(0x1a1d24).alpha(0.70),
+                scenery_scrim: Color::srgb(0x12141a).alpha(0.66),
+                ok: Color::srgb(0x40dc99),
+                warn: Color::srgb(0xe5bf6f),
+                err: Color::srgb(0xff7e85),
             }
         } else {
             Self {
@@ -212,30 +229,34 @@ impl ShellTokens {
                 high_contrast,
                 stock: Color::srgb(0xf6eee2),
                 chrome: Color::srgb(0xf8efe2),
+                rail_surface: Color::srgb(0xeee5d8),
                 status_bar: Color::srgb(0xeee5d8),
                 control: Color::srgb(0xefe7da),
+                control_hover: Color::srgb(0xe8dfd0),
                 popover: Color::srgb(0xfbf2e6),
                 hover: Color::srgb(0x3b2f25).alpha(0.052),
                 picked: Color::srgb(0x3b2f25).alpha(0.09),
                 ink: Color::srgb(0x3b2f25),
                 secondary: Color::srgb(0x685444),
                 muted: Color::srgb(0x77604d),
-                faint: Color::srgb(0x766350),
+                faint: Color::srgb(0x887460),
                 cta_ink: Color::srgb(0xf6eee2),
                 send_fg: Color::srgb(0xf1e9dc),
                 line: Color::srgb(0x43331f).alpha(0.07),
                 border: Color::srgb(0x43331f).alpha(0.10),
-                border_strong: Color::srgb(0x43331f).alpha(0.28),
+                border_strong: Color::srgb(0x43331f).alpha(0.18),
+                glass_border: Color::srgb(0x4f3a1d).alpha(0.16),
                 rule: Color::srgb(0xdfd6c8),
                 glass_focus: Color::srgb(0x796e63),
                 accent: Color::srgb(0x337772),
                 secondary_accent: Color::srgb(0x87476d),
                 primary_button: Color::srgb(0x3b2f25),
-                user_bubble: Color::srgb(0xefe5d6),
-                surface_card: Color::srgb(0xfbf2e6).alpha(0.94),
-                ok: Color::srgb(0x2f7a4d),
-                warn: Color::srgb(0x9a6418),
-                err: Color::srgb(0xb5383d),
+                user_bubble: Color::srgb(0xefe7da).alpha(0.73),
+                surface_card: Color::srgb(0xf8eddc).alpha(0.64),
+                scenery_scrim: Color::srgb(0xf6eee2).alpha(0.61),
+                ok: Color::srgb(0x61711a),
+                warn: Color::srgb(0x975e00),
+                err: Color::srgb(0xac4338),
             }
         };
 
@@ -267,7 +288,7 @@ impl ShellTokens {
                 t.chrome = Color::srgb(0xfff6d9);
                 t.accent = Color::srgb(0x396818);
                 t.secondary_accent = Color::srgb(0x936010);
-                t.primary_button = Color::srgb(0x3d6e1b);
+                t.primary_button = Color::srgb(0x467e20);
             }
             LandscapeId::Wild => {
                 t.stock = Color::srgb(0xedfbf5);
@@ -281,7 +302,7 @@ impl ShellTokens {
                 t.chrome = Color::srgb(0xddefff);
                 t.accent = Color::srgb(0xb73241);
                 t.secondary_accent = Color::srgb(0x216da1);
-                t.primary_button = Color::srgb(0xb73241);
+                t.primary_button = Color::srgb(0xcc3c41);
             }
             LandscapeId::Frontier => {
                 t.stock = Color::srgb(0xfff2dd);
@@ -292,9 +313,16 @@ impl ShellTokens {
             }
         }
 
+        if landscape != LandscapeId::None {
+            t.status_bar = t.chrome;
+            t.rail_surface = t.chrome.alpha(0.76);
+            t.scenery_scrim = t.stock.alpha(if t.dark { 0.62 } else { 0.56 });
+        }
+
         if high_contrast {
             t.border = t.ink;
             t.border_strong = t.ink;
+            t.glass_border = t.ink;
             t.glass_focus = t.accent;
         }
         t
@@ -312,6 +340,10 @@ impl ShellTokens {
         TextStyle::new(14.0, 400.0).lh(22.0)
     }
 
+    pub fn label_style(&self) -> TextStyle {
+        TextStyle::new(13.0, 400.0).lh(18.0)
+    }
+
     pub fn small_style(&self) -> TextStyle {
         TextStyle::new(12.0, 400.0).lh(17.0)
     }
@@ -321,36 +353,48 @@ impl ShellTokens {
     }
 
     pub fn mono_small_style(&self) -> TextStyle {
-        TextStyle::new(12.0, 400.0).mono().lh(17.0)
+        TextStyle::new(11.0, 400.0).mono().lh(15.0)
     }
 
     pub fn tray_fill(&self) -> Color {
-        if self.dark {
-            Color::srgb(0x161820).alpha(0.86)
-        } else {
-            Color::srgb(0xf3ebde).alpha(0.88)
-        }
+        self.surface_card
     }
 
     pub fn elevated_shadow(&self) -> [Shadow; 2] {
         if self.dark {
             [
-                Shadow { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: Color::srgb(0x000000).alpha(0.28), inset: false },
-                Shadow { x: 0.0, y: 6.0, blur: 18.0, spread: -2.0, color: Color::srgb(0x000000).alpha(0.42), inset: false },
+                Shadow { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: Color::srgb(0x000000).alpha(0.20), inset: false },
+                Shadow { x: 0.0, y: 7.0, blur: 18.0, spread: -5.0, color: Color::srgb(0x000000).alpha(0.28), inset: false },
             ]
         } else {
             [
-                Shadow { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: Color::srgb(0x3b2f25).alpha(0.05), inset: false },
-                Shadow { x: 0.0, y: 4.0, blur: 16.0, spread: -2.0, color: Color::srgb(0x3b2f25).alpha(0.08), inset: false },
+                Shadow { x: 0.0, y: 2.0, blur: 6.0, spread: 0.0, color: Color::srgb(0x4b3a1e).alpha(0.04), inset: false },
+                Shadow { x: 0.0, y: 8.0, blur: 18.0, spread: -5.0, color: Color::srgb(0x55452b).alpha(0.10), inset: false },
             ]
         }
     }
 
     pub fn subtle_shadow(&self) -> Shadow {
         if self.dark {
-            Shadow { x: 0.0, y: 3.0, blur: 12.0, spread: -1.0, color: Color::srgb(0x000000).alpha(0.36), inset: false }
+            Shadow { x: 0.0, y: 5.0, blur: 18.0, spread: -8.0, color: Color::srgb(0x000000).alpha(0.42), inset: false }
         } else {
-            Shadow { x: 0.0, y: 2.0, blur: 10.0, spread: -1.0, color: Color::srgb(0x3b2f25).alpha(0.07), inset: false }
+            Shadow { x: 0.0, y: 5.0, blur: 14.0, spread: -8.0, color: Color::srgb(0x4a361d).alpha(0.09), inset: false }
+        }
+    }
+
+    pub fn bubble_shadow(&self) -> Shadow {
+        if self.dark {
+            Shadow { x: 0.0, y: 2.0, blur: 6.0, spread: 0.0, color: Color::srgb(0x000000).alpha(0.18), inset: false }
+        } else {
+            Shadow { x: 0.0, y: 2.0, blur: 6.0, spread: 0.0, color: Color::srgb(0x21180d).alpha(0.04), inset: false }
+        }
+    }
+
+    pub fn glass_glow(&self) -> Shadow {
+        if self.dark {
+            Shadow { x: 0.0, y: 1.0, blur: 0.0, spread: 0.0, color: Color::srgb(0xffffff).alpha(0.035), inset: true }
+        } else {
+            Shadow { x: 0.0, y: 1.0, blur: 0.0, spread: 0.0, color: Color::srgb(0xffffff).alpha(0.74), inset: true }
         }
     }
 }

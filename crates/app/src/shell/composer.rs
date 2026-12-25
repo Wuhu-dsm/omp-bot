@@ -1,4 +1,4 @@
-use rune::{Cursor, El, Key, KeyEvent, auto_grow, col, icon, row, spacer, text, text_input};
+use rune::{BackdropBlur, Color, Cursor, El, Key, KeyEvent, auto_grow, col, icon, row, spacer, text, text_input};
 use rune_edit::TextEdit;
 
 use super::OmpAppShell;
@@ -68,21 +68,21 @@ pub fn build_composer(
             .focusable(true)
             .cursor(Cursor::Pointer)
             .shrink_by(0.0)
-            .h(30.0)
+            .h(32.0)
             .px(12.0)
             .center()
             .radius(999.0)
-            .fill(tok.err)
-            .hover_brightness(1.08)
+            .fill(tok.control)
+            .hover_fill(tok.control_hover)
             .press_scale(0.95)
             .on_press(|s: &mut OmpAppShell| s.abort_active_turn())
             .child(
                 text("中断")
                     .font(tok.small_style())
-                    .color(tok.cta_ink),
+                    .color(tok.err),
             )
     } else {
-        let fg = if can_send { tok.cta_ink } else { tok.muted };
+        let fg = if can_send { tok.send_fg } else { tok.secondary };
         let glyph = if status.read_only {
             icons
                 .lock
@@ -103,11 +103,10 @@ pub fn build_composer(
             .help(if status.read_only { "只读会话" } else { "发送 (Enter)" })
             .focusable(can_send)
             .shrink_by(0.0)
-            .size(30.0, 30.0)
+            .size(32.0, 32.0)
             .center()
             .radius(999.0)
-            .fill(if can_send { tok.primary_button } else { tok.control })
-            .border(1.0, if can_send { tok.primary_button } else { tok.border })
+            .fill(if can_send { tok.primary_button } else { tok.hover })
             .child(glyph);
         if can_send {
             btn = btn
@@ -116,7 +115,7 @@ pub fn build_composer(
                 .press_scale(0.95)
                 .on_press(|s: &mut OmpAppShell| s.submit_active_prompt());
         } else {
-            btn = btn.opacity(0.52).disabled(true).cursor(Cursor::NotAllowed);
+            btn = btn.opacity(0.74).disabled(true).cursor(Cursor::Default);
         }
         btn
     };
@@ -124,19 +123,20 @@ pub fn build_composer(
     let footer = row()
         .w_full()
         .items_center()
-        .gap(8.0)
+        .gap(6.0)
         .child(
             row()
                 .min_w(0.0)
                 .shrink()
-                .px(9.0)
-                .py(4.0)
+                .h(28.0)
+                .px(10.0)
+                .items_center()
                 .radius(999.0)
-                .fill(tok.control)
+                .fill(Color::TRANSPARENT)
                 .border(1.0, tok.border)
                 .child(
                     text(status.model_label.clone())
-                        .font(tok.small_style())
+                        .font(tok.label_style())
                         .color(tok.secondary)
                         .truncate(),
                 ),
@@ -144,37 +144,55 @@ pub fn build_composer(
         .child(spacer())
         .child(
             text(status.permission_label.clone())
-                .font(tok.small_style())
-                .color(tok.muted)
-                .shrink_by(0.0),
+                .font(tok.label_style())
+                .color(tok.secondary)
+                .shrink_by(0.0)
+                .px(4.0),
         )
         .child(action_btn);
 
     let [s1, s2] = tok.elevated_shadow();
+    let blur = if tok.landscape != super::tokens::LandscapeId::None {
+        BackdropBlur::new(16.0).saturate(1.12)
+    } else {
+        BackdropBlur::new(16.0)
+    };
     let card = col()
         .key("composer-card")
         .w_full()
         .px(14.0)
-        .py(10.0)
-        .gap(10.0)
-        .radius(15.0)
+        .pt(12.0)
+        .pb(9.0)
+        .gap(8.0)
+        .radius(24.0)
         .fill(tok.surface_card)
-        .border(1.0, tok.border_strong)
-        .hover_border(tok.accent)
+        .backdrop_blur(blur)
+        .border(1.0, tok.glass_border)
+        .hover_border(tok.border_strong)
+        .focus_within_ring(2.0, 0.0, tok.hover)
+        .box_shadow(tok.glass_glow())
         .box_shadow(s1)
         .box_shadow(s2)
         .child(grown)
         .child(footer);
 
+    if pre_submit_pills.is_none() && !status.read_only {
+        return card.max_w(736.0);
+    }
+
     let mut tray = col()
         .key("composer-tray")
         .w_full()
-        .max_w(720.0)
-        .padding(6.0)
-        .gap(6.0)
-        .radius(20.0)
+        .max_w(736.0)
+        .px(2.0)
+        .pt(4.0)
+        .pb(2.0)
+        .gap(4.0)
+        .radius(26.0)
         .fill(tok.tray_fill())
-        .border(1.0, tok.border)
+        .backdrop_blur(blur)
+        .border(1.0, tok.glass_border)
+        .box_shadow(tok.glass_glow())
         .box_shadow(tok.subtle_shadow());
 
     if status.read_only {
@@ -182,9 +200,9 @@ pub fn build_composer(
             row()
                 .key("composer-readonly-banner")
                 .w_full()
-                .px(10.0)
+                .px(12.0)
                 .py(4.0)
-                .radius(10.0)
+                .radius(12.0)
                 .items_center()
                 .justify_between()
                 .child(
@@ -199,7 +217,7 @@ pub fn build_composer(
     }
 
     if let Some(pills) = pre_submit_pills {
-        tray = tray.child(row().w_full().px(8.0).pt(2.0).child(pills));
+        tray = tray.child(row().w_full().px(10.0).py(2.0).child(pills));
     }
 
     tray.child(card)
@@ -230,7 +248,7 @@ pub fn build_composer_dock(input: ComposerDockInput<'_>) -> El {
         placeholder: if input.read_only {
             "只读会话不可输入…".into()
         } else if input.is_welcome {
-            "输入问题开始对话（Enter 发送，Shift+Enter 换行）…".into()
+            "输入你的问题…".into()
         } else {
             "输入后续问题…".into()
         },

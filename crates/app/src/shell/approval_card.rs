@@ -177,7 +177,7 @@ pub fn build_error_notice(tok: &ShellTokens, message: &str) -> El {
     row()
         .key("error-notice-banner")
         .w_full()
-        .max_w(720.0)
+        .max_w(736.0)
         .px(14.0)
         .py(8.0)
         .radius(12.0)

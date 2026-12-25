@@ -121,6 +121,7 @@ impl BrandAssets {
         dark: bool,
         landscape: LandscapeId,
         hovered: bool,
+        pointer_uv: [f32; 2],
         animate: bool,
         time_secs: f32,
     ) -> ElementShader {
@@ -128,11 +129,13 @@ impl BrandAssets {
         let backdrop_strength = if landscape == LandscapeId::None { 0.0 } else { 0.85 };
         let dark_flag = if dark { 1.0 } else { 0.0 };
         let hover_weight = if hovered { 1.0 } else { 0.0 };
+        let uv_x = pointer_uv[0].clamp(0.0, 1.0);
+        let uv_y = pointer_uv[1].clamp(0.0, 1.0);
         let uniforms = ShaderUniforms::new()
             .vec4([prism[0][0], prism[0][1], prism[0][2], dark_flag])
             .vec4([prism[1][0], prism[1][1], prism[1][2], backdrop_strength])
             .vec4([prism[2][0], prism[2][1], prism[2][2], 1.0])
-            .vec4([time_secs, 0.5, 0.45, hover_weight]);
+            .vec4([time_secs, uv_x, uv_y, hover_weight]);
         ElementShader::new(&ShaderSpec::new(CATBOY_WGSL))
             .uniforms(uniforms)
             .clock(animate)

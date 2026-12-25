@@ -237,6 +237,7 @@ impl OmpAppShell {
     pub fn validate_external_url(raw: &str) -> Result<Url, rune_url::ParseError> { Url::parse(raw) }
     pub fn memory_rss_bytes() -> u64 { procwatch::memory_usage().resident.unwrap_or(0) }
     pub fn tokens(&self) -> ShellTokens { ShellTokens::resolve(self.dark, self.landscape, self.high_contrast) }
+    pub fn icons(&self) -> &ShellIcons { &self.icons }
     pub fn is_sidebar_visible(&self, viewport_width: f32) -> bool {
         if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH {
             self.sidebar_narrow_open
@@ -258,7 +259,18 @@ impl OmpAppShell {
     pub fn open_auth_prompt(&mut self) { self.welcome.auth_prompt_open = true; }
     pub fn cancel_auth_prompt(&mut self) { self.welcome.auth_prompt_open = false; self.last_error = None; }
     pub fn clear_last_error(&mut self) { self.last_error = None; }
-    pub fn set_catboy_hovered(&mut self, hovered: bool) { self.welcome.catboy_hovered = hovered; }
+    pub fn set_catboy_hovered(&mut self, hovered: bool) {
+        self.welcome.catboy_hovered = hovered;
+        if !hovered {
+            self.welcome.catboy_pointer_uv = [0.5, 0.45];
+        }
+    }
+    pub fn set_catboy_pointer_uv(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if w > 1.0 && h > 1.0 {
+            self.welcome.catboy_pointer_uv = [(x / w).clamp(0.0, 1.0), (y / h).clamp(0.0, 1.0)];
+        }
+    }
+    pub fn catboy_pointer_uv(&self) -> [f32; 2] { self.welcome.catboy_pointer_uv }
 
     pub fn active_composer(&self) -> &TextEdit {
         static EMPTY: std::sync::LazyLock<TextEdit> = std::sync::LazyLock::new(|| TextEdit::new(""));
@@ -428,7 +440,7 @@ impl OmpAppShell {
         let target = &self.targets[self.selected_target_idx];
         let is_welcome = self.screen == ShellScreen::Welcome;
         let sidebar_visible = self.is_sidebar_visible(viewport_width);
-        let sidebar_width = if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { (viewport_width * 0.62).clamp(160.0, 232.0) } else { 232.0 };
+        let sidebar_width = if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { (viewport_width * 0.62).clamp(160.0, 252.0) } else { 252.0 };
         let approval_el = self.pending_approval.as_ref().map(|c| build_approval_card(&tok, c, self.now_ms()));
         let pre_submit = is_welcome.then(|| build_pre_submit_pills(&tok, &self.icons, target));
         let composer_el = build_composer_dock(ComposerDockInput {

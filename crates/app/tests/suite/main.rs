@@ -401,6 +401,8 @@ fn m1_2_multiline_ime_guard_drafts_streaming_blocks_and_abort_resend() {
     assert_eq!(shared.lock().unwrap().prompt_calls[0].text, "line1\nline2中文");
     assert_eq!(rt.state.screen(), ShellScreen::Conversation);
     assert!(rt.state.is_active_streaming());
+    assert!(rt.find("composer-card").is_some());
+    assert!(rt.find("composer-tray").is_none(), "conversation composer must not wrap in welcome composer-tray");
 
     // Stream 8-category RenderBlocks into El::virtual_rows.
     let gate = rt.state.windows().get("main").unwrap().clone();
@@ -715,6 +717,14 @@ fn cr_error_notice_renders_and_dismisses_in_welcome_and_conversation() {
     });
     let mut rt = launch_headless(shell);
 
+    // Before initial auth probe completes, welcome must not prematurely flash the unconfigured banner.
+    assert!(rt.find("welcome-auth-banner").is_none());
+    rt.state.probe_initial_auth();
+    rt.frame(0.016);
+    assert!(rt.state.auth_prompt_open());
+    rt.click("auth-cancel");
+    rt.frame(0.016);
+
     rt.click("welcome-open-auth");
     rt.frame(0.016);
     rt.state.auth_key_edit_mut().insert("sk-bad-123");
@@ -753,6 +763,15 @@ fn cr_error_notice_renders_and_dismisses_in_welcome_and_conversation() {
     assert_eq!(rt.state.last_error(), Some("disconnected; reconcile required"));
     assert!(rt.find("error-notice-banner").is_some());
     assert!(has_text(&rt, "提示：disconnected; reconcile required"));
+
+    // Narrow 640x480 must keep >= 16dp horizontal padding on conversation error banner.
+    rt.set_viewport((640.0, 480.0), 1.0);
+    rt.frame(0.016);
+    let (err_rect, _) = rt.presented("error-notice-banner").expect("narrow error banner presented");
+    assert!(err_rect[0] >= 15.5, "error banner left edge must keep >=16dp inset at 640dp: {err_rect:?}");
+    assert!(err_rect[0] + err_rect[2] <= 640.0 - 15.5, "error banner right edge must keep >=16dp inset at 640dp: {err_rect:?}");
+    rt.set_viewport((1280.0, 820.0), 1.0);
+    rt.frame(0.016);
 
     rt.click("error-notice-close");
     rt.frame(0.016);
@@ -1262,4 +1281,35 @@ fn round1_clean_chrome_narrow_viewport_worker_ready_and_landscape_popover() {
         assert!(banner[1] + banner[3] + 11.0 <= tray[1], "auth banner must keep >=12dp gap above composer at {w}x{h}: banner={banner:?} tray={tray:?}");
         assert!(send[0] + send[2] <= w + 0.5, "send button must stay inside viewport width at {w}x{h}: send={send:?}");
     }
+
+    // 4. HTML-baseline fidelity assertions via real UI interactions:
+    //    - status bar shows "宿主 待机" when host RSS is 0;
+    //    - clicking every landscape in the popover syncs status_bar with chrome and renders backdrop + scrim;
+    //    - Catboy pointer UV tracks local movement and resets on hover leave.
+    rt.set_viewport((1280.0, 820.0), 1.0);
+    rt.frame(0.016);
+    assert!(has_text(&rt, "宿主 待机"));
+    assert!(!has_text(&rt, "宿主 0 MiB"));
+    for scene in omp_app::shell::tokens::LandscapeId::ALL_SCENES {
+        rt.click("landscape-picker-toggle");
+        rt.frame(0.016);
+        rt.click(&format!("landscape-{}", scene.id_str()));
+        rt.frame(0.016);
+        let tok = rt.state.tokens();
+        assert_eq!(tok.status_bar, tok.chrome, "landscape {scene:?} must sync status_bar with chrome");
+        assert!(rt.find("scenery-backdrop").is_some(), "landscape {scene:?} must render scenery-backdrop");
+        assert!(rt.find("scenery-scrim").is_some(), "landscape {scene:?} must render scenery-scrim");
+    }
+    rt.click("landscape-picker-toggle");
+    rt.frame(0.016);
+    rt.click("landscape-none");
+    rt.frame(0.016);
+    assert!(rt.find("scenery-scrim").is_none());
+
+    rt.state.set_catboy_hovered(true);
+    rt.state.set_catboy_pointer_uv(216.0, 48.0, 270.0, 160.0);
+    assert!((rt.state.catboy_pointer_uv()[0] - 0.8).abs() < 0.01);
+    assert!((rt.state.catboy_pointer_uv()[1] - 0.3).abs() < 0.01);
+    rt.state.set_catboy_hovered(false);
+    assert!((rt.state.catboy_pointer_uv()[0] - 0.5).abs() < 0.01);
 }

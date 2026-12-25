@@ -1,23 +1,27 @@
 {
   "name": "m1_full_flow",
-  "description": "Wave 1 (M1.1-M1.4) Round 1 full-flow real-device capture: auth probe (kimi-code/k3.2-flash), hover/hover-out, landscape popover, dark theme & caption contrast, logical 640x480 dp & physical 640x480 resize, live Chinese prompt/reply, narrow conversation, MTP relaunch restore, graceful WM_CLOSE & clean exit.",
+  "description": "Wave 1 (M1.1-M1.4) HTML-prototype-baseline full-flow real-device capture: auth probe (kimi-code/k3.2-flash), off-center Catboy hover lean/spotlight, landscape popover & live Neon scenery with scrim/frosted sidebar/status bar tint, dark no-bg base theme, logical 640x480 dp narrow layout, live Chinese prompt/reply with inline thinking disclosure and clean conversation composer, narrow conversation, MTP relaunch restore, graceful WM_CLOSE & clean exit.",
   "steps": [
     { "action": "launch" },
-    { "action": "wait_ms", "ms": 4500 },
+    { "action": "wait_ms", "ms": 6500 },
     { "action": "capture_webp", "file": "m1-1-welcome-light.webp" },
 
-    { "action": "hover", "rx": 0.591, "ry": 0.415, "ms": 400 },
+    { "action": "hover", "rx": 0.635, "ry": 0.375, "ms": 450 },
     { "action": "capture_webp", "file": "m1-1-welcome-hover.webp" },
 
     { "action": "hover", "rx": 0.88, "ry": 0.415, "ms": 300 },
 
-    { "action": "click", "rx": 0.847, "ry": 0.024 },
+    { "action": "click", "rx": 0.847, "ry": 0.027 },
     { "action": "wait_ms", "ms": 350 },
     { "action": "capture_webp", "file": "m1-1-landscape-popover.webp" },
 
-    { "action": "key", "keys": "Escape" },
-    { "action": "wait_ms", "ms": 200 },
-    { "action": "click", "rx": 0.872, "ry": 0.024 },
+    { "action": "click", "rx": 0.770, "ry": 0.146 },
+    { "action": "wait_ms", "ms": 500 },
+    { "action": "capture_webp", "file": "m1-1-welcome-scenery-neon.webp" },
+
+    { "action": "click", "rx": 0.872, "ry": 0.027 },
+    { "action": "wait_ms", "ms": 250 },
+    { "action": "click", "rx": 0.872, "ry": 0.027 },
     { "action": "wait_ms", "ms": 350 },
     { "action": "capture_webp", "file": "m1-1-welcome-dark.webp" },
 
@@ -25,16 +29,12 @@
     { "action": "wait_ms", "ms": 400 },
     { "action": "capture_webp", "file": "m1-1-welcome-narrow-640dp.webp" },
 
-    { "action": "resize", "width": 640, "height": 480, "physical": true },
-    { "action": "wait_ms", "ms": 400 },
-    { "action": "capture_webp", "file": "m1-1-welcome-narrow.webp" },
-
     { "action": "resize", "width": 1280, "height": 820 },
     { "action": "wait_ms", "ms": 350 },
-    { "action": "click", "rx": 0.872, "ry": 0.024 },
+    { "action": "click", "rx": 0.872, "ry": 0.027 },
     { "action": "wait_ms", "ms": 250 },
 
-    { "action": "click", "rx": 0.591, "ry": 0.600 },
+    { "action": "click", "rx": 0.591, "ry": 0.620 },
     { "action": "wait_ms", "ms": 150 },
     { "action": "type_text", "text": "你好，请用一句话回复收到" },
     { "action": "wait_ms", "ms": 200 },
