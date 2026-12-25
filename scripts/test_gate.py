@@ -354,6 +354,83 @@ class GateChecksTest(unittest.TestCase):
             flagged = [lines[int(e.split(':')[1]) - 1].split('|')[1].strip() for e in ui_errors]
             self.assertEqual(flagged, ['M1.2', 'M1.3', 'M1.4', 'M1.5'])
 
+    def test_package_portable_injects_only_kimi_code_auth(self):
+        import sqlite3
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            'package_portable',
+            Path(__file__).resolve().parent / 'pack' / 'package_portable.py',
+        )
+        pkg = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = pkg
+        spec.loader.exec_module(pkg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / 'src_agent'
+            src_dir.mkdir()
+            src_db = src_dir / 'agent.db'
+            (src_dir / 'kimi-device-id').write_text('dev-test-123\n', encoding='utf-8')
+            conn = sqlite3.connect(str(src_db))
+            conn.executescript(pkg.MINIMAL_AUTH_SCHEMA)
+            conn.execute('CREATE TABLE user_secrets (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+            conn.execute("INSERT INTO user_secrets VALUES ('s1', 'top-secret')")
+            conn.execute(
+                "INSERT INTO auth_credentials (provider, credential_type, data, salt, disabled_cause) VALUES "
+                "('openai-codex', 'oauth', '{\"access\":\"other\"}', 'salt-other', NULL), "
+                "('kimi-code', 'oauth', '{\"access\":\"dead\"}', 'salt-dead', 'oauth refresh failed'), "
+                "('kimi-code', 'oauth', '{\"access\":\"sealed\"}', 'salt-kimi', NULL)"
+            )
+            conn.commit()
+            conn.close()
+            before_bytes = src_db.read_bytes()
+
+            out_agent = root / 'pkg_agent'
+            report = pkg.inject_kimi_from_source_db(src_db, out_agent)
+            self.assertTrue(report.injected)
+            self.assertEqual(report.row_count, 1)
+            self.assertEqual(report.source_kind, 'oauth')
+            self.assertTrue(report.copied_device_id)
+            self.assertEqual(src_db.read_bytes(), before_bytes)
+            self.assertEqual((out_agent / 'kimi-device-id').read_text(encoding='utf-8').strip(), 'dev-test-123')
+
+            dst = sqlite3.connect(str(out_agent / 'auth.db'))
+            active_rows = dst.execute('SELECT provider, salt, disabled_cause FROM auth_credentials').fetchall()
+            tables = {r[0] for r in dst.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            dst.close()
+            self.assertEqual(active_rows, [('kimi-code', 'salt-kimi', None)])
+            self.assertNotIn('user_secrets', tables)
+
+            only_disabled = root / 'only_disabled.db'
+            c_dis = sqlite3.connect(str(only_disabled))
+            c_dis.executescript(pkg.MINIMAL_AUTH_SCHEMA)
+            c_dis.execute(
+                "INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause) "
+                "VALUES ('kimi-code', 'oauth', '{}', 'revoked')"
+            )
+            c_dis.commit()
+            c_dis.close()
+            with self.assertRaises(RuntimeError) as ctx:
+                pkg.inject_kimi_from_source_db(only_disabled, root / 'disabled_out')
+            self.assertIn('1 disabled row(s) skipped', str(ctx.exception))
+
+            api_agent = root / 'api_agent'
+            api_agent.mkdir()
+            (api_agent / 'kimi-device-id').write_text('stale-dev\n', encoding='utf-8')
+            (api_agent / 'auth.db-wal').write_bytes(b'stale')
+            api_rep = pkg.inject_kimi_api_key(api_agent, 'sk-kimi-unit-test')
+            self.assertEqual(api_rep.source_kind, 'api_key')
+            self.assertFalse((api_agent / 'kimi-device-id').exists())
+            self.assertFalse((api_agent / 'auth.db-wal').exists())
+            dst2 = sqlite3.connect(str(api_agent / 'auth.db'))
+            rows = dst2.execute('SELECT provider, credential_type, data, salt FROM auth_credentials').fetchall()
+            dst2.close()
+            self.assertEqual(rows, [('kimi-code', 'api_key', '{"key":"sk-kimi-unit-test"}', None)])
+
+            cmd_txt = pkg.build_catboy_cmd('kimi-code/k3.2-flash')
+            self.assertIn('OMP_DEFAULT_MODEL=kimi-code/k3.2-flash', cmd_txt)
+
 
 if __name__ == '__main__':
     unittest.main()

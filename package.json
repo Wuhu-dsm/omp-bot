@@ -15,6 +15,7 @@
   },
   "scripts": {
     "check:types": "bun --cwd=runtime/omp-compat run check:types && bun --cwd=runtime/omp-worker run check:types",
-    "smoke:worker": "bun runtime/omp-worker/src/cli.ts --smoke"
+    "smoke:worker": "bun runtime/omp-worker/src/cli.ts --smoke",
+    "package:portable": "py -3 -X utf8 scripts/pack/package_portable.py"
   }
 }

@@ -12,6 +12,7 @@
 | Supervisor 解耦与 MTP 读平面 | **`crates/supervisor` 无 Rune 依赖 + `winsqlite3.dll` MTP** | `crates/supervisor` 严禁依赖 `rune`、`rune-*` 或 `procwatch`，通过 `SupervisorFrontendBoundary` trait / 本地 IPC 与 `crates/app` 解耦。冷切与列表读平面通过 `libloading` 动态加载系统 `winsqlite3.dll`（WAL + 预处理语句缓存）实现 `< 16 ms` SQLite MTP 投影查询，`--locked --offline` 编译零 C 工具链依赖。 |
 | Bot 扩展接缝 | **保留 3 处零成本接缝，本期零 Bot 实现** | 本期不实现任何 Bot 业务，仅在底座保留：（1）`crates/supervisor` 无 Rune 依赖边界；（2）`ApprovalArbiter` 审批仲裁边界（含 `500 ms` 可见防误触与 `SwitchGate` 校验）；（3）`SessionStartMeta` 可选会话启动元数据（本地桌面启动为 `None`）。 |
 | 门禁与测试体系 | **L1–L4 分层验证 + L3.5 真机 UI 审核 + 唯一 `scripts/gate.py` + 原型先行门禁** | 自动化侧含 L1 单测、L2 离屏 UI、L3 硬封顶 `<= 3` 条冒烟与隔离基准；可见 UI 切片合入前经 L3.5 `omp-bot-ui-qa` 真机 WebP 审核（非像素级比对、全流程 E2E 资产复用、返工上限 2 轮熔断交人审、细则见 [.agents/skills/omp-bot-ui-qa/SKILL.md](../.agents/skills/omp-bot-ui-qa/SKILL.md)）；L4 留给用户终验。`scripts/gate.py` 提供 `--fast` / `--pr` / `--milestone` 三档校验（见 [测试规格与门禁](testing.md)）。强制执行 **HTML + JS 原型先行门禁**（见 [UI 规格](ui-spec.md)）。 |
+| 便携打包临时鉴权注入 | **暂定默认注入 `kimi-code` 凭据，直至 M5.1/M5.2 配置功能落地（2026-12-26）** | 在 M5.1/M5.2 供应商与模型配置界面落地前，所有便携包构建统一经 `bun run package:portable`（`scripts/pack/package_portable.py`）默认仅抽取 `provider = 'kimi-code'` 凭据写入 `dist/<pkg>/data/agent/auth.db`（附带 `kimi-device-id`，剥离其他所有提供商与会话历史），并在 `Catboy.cmd` 注入默认 `OMP_DEFAULT_MODEL=kimi-code/k3.2-flash`。严禁将 `dist/` 或任何凭据文件提交入库；待 M5.1/M5.2 支持配置功能后移除此临时默认注入。 |
 | M0–M9 验收状态 | **全部清零重置（`待验`）** | 放弃全部历史 2.0 验收记录与证据，M0–M9 按 4.0 架构、4.0 基准与新门禁从头验收（详见 [功能验收表](acceptance.md)）。 |
 
 ## 2. 桌面技术栈、品牌与动效
