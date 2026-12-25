@@ -3,6 +3,9 @@
     [Parameter(Mandatory = $true)][string]$FlowJson,
     [Parameter(Mandatory = $true)][string]$OutDir,
     [string]$SeedAuthFrom = "",
+    [string]$EnvFile = "",
+    [switch]$UseDotEnv,
+    [switch]$NoDotEnv,
     [switch]$ClearEnvProviders,
     [int]$WebpQuality = 92,
     [switch]$Lossless,
@@ -116,6 +119,28 @@ function Seed-ReadOnlyAuthDb([string]$SourceDb, [string]$TargetAgentDir) {
     }
     $devIdSrc = Join-Path (Split-Path -Parent $SourceDb) "kimi-device-id"
     if (Test-Path $devIdSrc) { Copy-Item -Path $devIdSrc -Destination (Join-Path $TargetAgentDir "kimi-device-id") -Force }
+}
+
+function Seed-KimiApiKeyFromDotEnv([string]$TargetAgentDir, [string]$RepoRoot, [string]$ExplicitEnvFile, [switch]$Required) {
+    $helper = Join-Path $RepoRoot "scripts\pack\auth_inject.py"
+    if (-not (Test-Path $helper)) {
+        if ($Required) { throw "auth_inject.py not found: $helper" }
+        return ""
+    }
+    $pyArgs = @("-3", "-X", "utf8", $helper, "--seed-ui-qa", $TargetAgentDir, "--repo-root", $RepoRoot)
+    if ($ExplicitEnvFile -ne "") { $pyArgs += @("--env-file", $ExplicitEnvFile) }
+    if ($Required) { $pyArgs += "--required" }
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $out = (& py @pyArgs 2>&1 | Out-String).Trim()
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($exitCode -ne 0) { throw "Dotenv kimi-code auth injection failed: $out" }
+    if ($out -match 'API_KEY_SOURCE=(.+)') { return $Matches[1].Trim() }
+    return ""
 }
 
 function Find-MainWindow([int]$TargetPid) {
@@ -349,8 +374,25 @@ try {
     Set-ScopedEnv "USERPROFILE" $tmpRoot; Set-ScopedEnv "TEMP" $workTempDir
     Set-ScopedEnv "TMP" $workTempDir; Set-ScopedEnv "TMPDIR" $workTempDir
     if ($DefaultModel -ne "") { Set-ScopedEnv "OMP_DEFAULT_MODEL" $DefaultModel; Write-Host "[MODEL] OMP_DEFAULT_MODEL=$DefaultModel" }
-    if ($ClearEnvProviders) { foreach ($k in $AmbientProviderEnvKeys) { Set-ScopedEnv $k $null } }
-    if ($SeedAuthFrom -ne "") { Seed-ReadOnlyAuthDb -SourceDb $SeedAuthFrom -TargetAgentDir $agentDir; Write-Host "[AUTH] Ephemeral auth.db (+wal/shm) copied" }
+    if ($ClearEnvProviders) {
+        foreach ($k in $AmbientProviderEnvKeys) { Set-ScopedEnv $k $null }
+        foreach ($k in @("KIMI_API_KEY", "KIMI_CODE_GLOBAL_API_KEY", "KIMI_CODE_BASE_URL")) { Set-ScopedEnv $k $null }
+    }
+    if ($NoDotEnv -and ($EnvFile -ne "" -or $UseDotEnv)) {
+        throw "Conflicting flags: -NoDotEnv cannot be combined with -EnvFile or -UseDotEnv."
+    }
+    if ($EnvFile -ne "" -or $UseDotEnv) {
+        $srcLabel = Seed-KimiApiKeyFromDotEnv -TargetAgentDir $agentDir -RepoRoot $scriptRepoRoot -ExplicitEnvFile $EnvFile -Required
+        Write-Host "[AUTH] Ephemeral api_key auth.db created from $srcLabel (value redacted)"
+    } elseif ($SeedAuthFrom -ne "") {
+        $srcLabel = if (-not $NoDotEnv) { Seed-KimiApiKeyFromDotEnv -TargetAgentDir $agentDir -RepoRoot $scriptRepoRoot -ExplicitEnvFile "" } else { "" }
+        if ($srcLabel -ne "") {
+            Write-Host "[AUTH] Ephemeral api_key auth.db created from $srcLabel (value redacted, preferred over -SeedAuthFrom)"
+        } else {
+            Seed-ReadOnlyAuthDb -SourceDb $SeedAuthFrom -TargetAgentDir $agentDir
+            Write-Host "[AUTH] Ephemeral auth.db (+wal/shm) copied"
+        }
+    }
 
     foreach ($step in $flow.steps) {
         switch ([string]$step.action) {

@@ -151,7 +151,7 @@ impl WorkerClient {
         let cli_path = resolve_worker_cli(&config.repo_root)?;
         let bun_bin = resolve_bun_bin(&config.repo_root);
         let mut cmd = Command::new(&bun_bin);
-        cmd.arg(&cli_path).arg("--stdio").current_dir(&config.repo_root)
+        cmd.arg("--no-env-file").arg(&cli_path).arg("--stdio").current_dir(&config.repo_root)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .env("OMP_MAX_CONCURRENT_LSP", max_lsp.to_string());
         for (k, v) in [

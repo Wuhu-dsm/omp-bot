@@ -31,6 +31,9 @@ from auth_inject import (  # noqa: E402, F401
     KimiAuthReport,
     inject_kimi_api_key,
     inject_kimi_from_source_db,
+    parse_dotenv_key,
+    resolve_kimi_api_key_from_dotenv,
+    resolve_kimi_auth_for_pack,
     verify_auth_db,
 )
 
@@ -142,7 +145,7 @@ def verify_packaged_bundle(pkg_dir: Path, *, expect_kimi: bool, default_model: s
             {"id": 4, "method": "shutdown", "params": {}},
         ]
         proc = subprocess.run(
-            [str(bun_exe), str(worker_cli), "--stdio"],
+            [str(bun_exe), "--no-env-file", str(worker_cli), "--stdio"],
             input="\n".join(json.dumps(r) for r in reqs) + "\n",
             capture_output=True,
             text=True,
@@ -235,7 +238,7 @@ def build_readme(commit_sha: str, bun_ver: str, auth_report: KimiAuthReport, def
         "- 默认将数据库 (`mtp.db`)、会话记录、配置与缓存保存在本目录的 `data\\` 下，不会读写 `%USERPROFILE%\\.omp\\`。\n"
         f"{auth_note}"
         f"{warn_line}"
-        "- 若需重新打包并在重新 `/login kimi-code` 后更新内置凭据，在仓库根目录运行 `bun run package:portable`。\n"
+        "- 若需更新内置凭据，可将 `KIMI_API_KEY=...` 写入仓库根目录 `.env.local`（参考 `.env.example`）或重新 `/login kimi-code`，然后运行 `bun run package:portable`。\n"
     )
 
 
@@ -256,7 +259,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target-dir", type=Path, default=None, help="Optional Cargo target dir (CARGO_TARGET_DIR)")
     parser.add_argument("--default-model", default=DEFAULT_MODEL, help="Default OMP_DEFAULT_MODEL for Catboy.cmd")
     parser.add_argument("--auth-source", type=Path, default=Path.home() / ".omp" / "agent" / "agent.db")
-    parser.add_argument("--kimi-api-key", default=os.environ.get("OMP_PACK_KIMI_API_KEY", ""))
+    parser.add_argument("--env-file", type=Path, default=None, help="Explicit .env file containing KIMI_API_KEY")
+    parser.add_argument("--kimi-api-key", default="", help="Direct kimi-code API key (prefer .env.local or OMP_PACK_KIMI_API_KEY)")
     parser.add_argument("--no-kimi-auth", action="store_true", help="Disable temporary kimi-code auth injection")
     parser.add_argument("--skip-build", action="store_true", help="Reuse existing release omp-app.exe")
     parser.add_argument("--skip-zip", action="store_true", help="Skip creating .zip archive")
@@ -306,12 +310,15 @@ def main(argv: list[str] | None = None) -> int:
         cwd=REPO_ROOT,
     )
 
-    if args.no_kimi_auth:
-        auth_report = KimiAuthReport(False, "none", 0, False, None)
-    elif args.kimi_api_key.strip():
-        auth_report = inject_kimi_api_key(pkg_dir / "data" / "agent", args.kimi_api_key)
-    else:
-        auth_report = inject_kimi_from_source_db(args.auth_source, pkg_dir / "data" / "agent")
+    auth_report, auth_source_label = resolve_kimi_auth_for_pack(
+        repo_root=REPO_ROOT,
+        target_agent_dir=pkg_dir / "data" / "agent",
+        source_db=args.auth_source,
+        cli_api_key=args.kimi_api_key,
+        env_file=args.env_file,
+        no_kimi_auth=args.no_kimi_auth,
+    )
+    print(f"[AUTH] {auth_source_label}")
 
     commit_sha = _git_output(["rev-parse", "HEAD"], REPO_ROOT)
     (pkg_dir / "Catboy.cmd").write_text(

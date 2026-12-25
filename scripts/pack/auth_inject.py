@@ -7,11 +7,15 @@ Policy (docs/decisions.md, until M5.1/M5.2 config UI lands): inject ONLY active
 """
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 
 KIMI_PROVIDER = "kimi-code"
@@ -89,7 +93,7 @@ def _clear_agent_auth_files(target_agent_dir: Path) -> None:
 def inject_kimi_api_key(target_agent_dir: Path, api_key: str) -> KimiAuthReport:
     key = api_key.strip()
     if not key:
-        raise RuntimeError("--kimi-api-key must not be empty")
+        raise RuntimeError("kimi-code API key must not be empty")
     target_agent_dir.mkdir(parents=True, exist_ok=True)
     _clear_agent_auth_files(target_agent_dir)
     dst_db = target_agent_dir / "auth.db"
@@ -105,7 +109,116 @@ def inject_kimi_api_key(target_agent_dir: Path, api_key: str) -> KimiAuthReport:
         conn.commit()
     finally:
         conn.close()
-    return KimiAuthReport(True, "api_key", 1, False, None)
+    return KimiAuthReport(
+        True,
+        "api_key",
+        1,
+        False,
+        "injected kimi-code api_key is stored in plaintext inside data/agent/auth.db; use only for local testing or controlled sharing",
+    )
+
+
+def parse_dotenv_key(dotenv_path: Path, key: str) -> str | None:
+    """Read one KEY=VALUE entry from a .env file without logging or echoing its value."""
+    text = dotenv_path.read_text(encoding="utf-8-sig")
+    value: str | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = re.sub(r"^export\s+", "", line)
+        eq = line.find("=")
+        if eq <= 0:
+            continue
+        if line[:eq].strip() != key:
+            continue
+        rhs = line[eq + 1 :].strip()
+        if not rhs or rhs.startswith("#"):
+            value = None
+        elif rhs[0] in ("'", '"'):
+            quote = rhs[0]
+            chars: list[str] = []
+            i = 1
+            closed = False
+            while i < len(rhs):
+                ch = rhs[i]
+                if quote == '"' and ch == "\\" and i + 1 < len(rhs):
+                    nxt = rhs[i + 1]
+                    if nxt in ('"', "\\"):
+                        chars.append(nxt)
+                        i += 2
+                        continue
+                if ch == quote:
+                    rest = rhs[i + 1 :].strip()
+                    if rest and not rest.startswith("#"):
+                        raise RuntimeError(f"invalid trailing characters after quoted {key} in {dotenv_path.name}")
+                    closed = True
+                    break
+                chars.append(ch)
+                i += 1
+            if not closed:
+                raise RuntimeError(f"unterminated quote for {key} in {dotenv_path.name}")
+            value = "".join(chars).strip() or None
+        else:
+            comment_idx = rhs.find(" #")
+            if comment_idx >= 0:
+                rhs = rhs[:comment_idx]
+            tab_comment_idx = rhs.find("\t#")
+            if tab_comment_idx >= 0:
+                rhs = rhs[:tab_comment_idx]
+            value = rhs.strip() or None
+    return value
+
+
+def resolve_kimi_api_key_from_dotenv(
+    repo_root: Path,
+    env_file: Path | None = None,
+) -> tuple[str | None, Path | None]:
+    if env_file is not None:
+        if not env_file.is_file():
+            raise RuntimeError(f"env file not found: {env_file}")
+        found = parse_dotenv_key(env_file, "KIMI_API_KEY")
+        return (found, env_file) if found else (None, env_file)
+    for name in (".env.local", ".env"):
+        cand = repo_root / name
+        if cand.is_file():
+            found = parse_dotenv_key(cand, "KIMI_API_KEY")
+            if found:
+                return found, cand
+    return None, None
+
+
+def resolve_kimi_auth_for_pack(
+    *,
+    repo_root: Path,
+    target_agent_dir: Path,
+    source_db: Path,
+    cli_api_key: str = "",
+    env_file: Path | None = None,
+    no_kimi_auth: bool = False,
+    environ: dict[str, str] | None = None,
+) -> tuple[KimiAuthReport, str]:
+    """Resolve temporary kimi-code auth injection in strict precedence order.
+
+    Returns `(report, redacted_source_label)`. Never includes secret values in the label.
+    """
+    env = os.environ if environ is None else environ
+    if no_kimi_auth:
+        return KimiAuthReport(False, "none", 0, False, None), "disabled"
+    if cli_api_key.strip():
+        return inject_kimi_api_key(target_agent_dir, cli_api_key), "cli:--kimi-api-key"
+    pack_env_key = env.get("OMP_PACK_KIMI_API_KEY", "").strip()
+    if pack_env_key:
+        return inject_kimi_api_key(target_agent_dir, pack_env_key), "env:OMP_PACK_KIMI_API_KEY"
+    dotenv_key, dotenv_path = resolve_kimi_api_key_from_dotenv(repo_root, env_file)
+    if env_file is not None and not dotenv_key:
+        raise RuntimeError(f"KIMI_API_KEY missing or empty in {env_file}")
+    if dotenv_key and dotenv_path is not None:
+        return inject_kimi_api_key(target_agent_dir, dotenv_key), f"dotenv:{dotenv_path.name}"
+    ambient_kimi = env.get("KIMI_API_KEY", "").strip()
+    if ambient_kimi:
+        return inject_kimi_api_key(target_agent_dir, ambient_kimi), "env:KIMI_API_KEY"
+    return inject_kimi_from_source_db(source_db, target_agent_dir), f"source_db:{source_db.name}"
 
 
 def inject_kimi_from_source_db(source_db: Path, target_agent_dir: Path) -> KimiAuthReport:
@@ -213,3 +326,32 @@ def verify_auth_db(pkg_dir: Path, *, expect_kimi: bool) -> list[str]:
     if extra_tables:
         raise RuntimeError(f"auth.db leaked unrelated tables: {extra_tables}")
     return providers
+
+
+def _cli_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Local kimi-code auth DB helper (value redacted).")
+    parser.add_argument("--seed-ui-qa", type=Path, required=True, help="Target ephemeral agent dir")
+    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--env-file", type=Path, default=None)
+    parser.add_argument("--required", action="store_true", help="Fail if KIMI_API_KEY is not found")
+    args = parser.parse_args(argv)
+
+    key, src = resolve_kimi_api_key_from_dotenv(args.repo_root, args.env_file)
+    if not key:
+        if args.required:
+            where = str(args.env_file) if args.env_file is not None else f"{args.repo_root / '.env.local'} or .env"
+            raise RuntimeError(f"KIMI_API_KEY missing or empty in {where}")
+        print("API_KEY_NONE")
+        return 0
+    inject_kimi_api_key(args.seed_ui_qa, key)
+    label = src.name if src is not None else "dotenv"
+    print(f"API_KEY_SOURCE={label}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(_cli_main())
+    except (RuntimeError, OSError, UnicodeDecodeError, sqlite3.Error) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1)
