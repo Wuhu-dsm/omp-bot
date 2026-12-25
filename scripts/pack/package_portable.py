@@ -452,12 +452,12 @@ def main(argv: list[str] | None = None) -> int:
             "--target=bun",
             f"--outdir={pkg_dir / 'runtime' / 'omp-worker'}",
             "--entry-naming=cli.js",
-            "--external:onnxruntime-node",
-            "--external:omp-legacy-pi-modules",
+            "--external=onnxruntime-node",
+            "--external=omp-legacy-pi-modules",
         ],
         cwd=REPO_ROOT,
     )
-    (pkg_dir / "runtime" / "omp-worker" / "src" / "cli.ts").write_text('import "../cli.js";\r\n', encoding="utf-8")
+    (pkg_dir / "runtime" / "omp-worker" / "src" / "cli.ts").write_text('import "../cli.js";\r\n', encoding="utf-8", newline="")
 
     if args.no_kimi_auth:
         auth_report = KimiAuthReport(False, "none", 0, False, None, None)
@@ -470,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     (pkg_dir / "Catboy.cmd").write_text(
         build_catboy_cmd(args.default_model if auth_report.injected else None),
         encoding="utf-8",
+        newline="",
     )
     (pkg_dir / "README.txt").write_text(
         build_readme(commit_sha, bun_ver, auth_report, args.default_model),
