@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | M0 | 4.0 底座与契约冻结 | 纯只读锁定 `vendor/oh-my-pi`（`3766207235cff9469925705895436938820722e6`）；落地 `crates/protocol`（8 类 `RenderBlock`、`SwitchGate`、Blob 分块、`SessionStartMeta`）、`crates/supervisor`（无 Rune 依赖、`winsqlite3.dll` MTP `< 16 ms`、`ApprovalArbiter` 500 ms 守卫、WorkerPool 与全局 `2–3` 并发 LSP 限制）、`runtime/omp-compat` + `runtime/omp-worker`（双模 Worker 与 5 处全局冲突绕过）及 4.0 隔离基准验证。 |
 | M1 | 最小可用客户端与品牌壳层 | 打通 `crates/app` ↔ `crates/supervisor` ↔ `runtime/omp-worker` 真实端到端链路；落地 `00-brand-shell` Catboy 欢迎页、30 px 全宽底栏、三款图标、单写宿主 `SwitchGate` 归属、连续模型对话、停止、拒绝与重启续聊。 |
-| M2 | 完整对话与输入体验 | M2.1–M2.7：多行伸缩编辑框、补全/七类引用/预测、长文本胶囊与 `local://` 附件、8 类 `RenderBlock` 富内容与 60 s 连接状态行、万条虚拟化（`El::virtual_rows`）+ 搜索/阅读抽屉 + `crates/app/src/webview.rs` 外链隔离、稳定 ID 队列与重试、侧问旁注（排除 R9 HTML 预览卡与 Vim/Emacs）。 |
+| M2 | 完整对话与输入体验 | M2.1–M2.7：多行伸缩编辑框、全量 M2.2 补全/七类引用/预测、长文本胶囊与 `local://` 附件、8 类 `RenderBlock`/SVG 预览切换/60 s 状态行、万条虚拟化（`El::virtual_rows`）+ 搜索与双平台原生 WebView 抽屉、稳定 ID 队列与重试、侧问旁注（排除 R9 与 Vim/Emacs，详见 [用户决策](decisions.md)）。 |
 | M3 | 完整工具与交互 | M3.1–M3.5：全部内置/隐藏/特殊/Vibe/MCP/扩展工具投影为 8 类 `RenderBlock`、柔显与自动收拢、资源审阅与行间批注、审批绑定 `ApprovalArbiter`（500 ms 防误触）、Ask 逐题表单、Plan 审阅与冲突处理。 |
 | M4 | 完整会话与工作台 | M4.1–M4.6：支撑 **3–5 个并行仓库**与 **单仓 10+ 并行 Worktree**（`BatchWorktree` `spawns: ""` + `FullRepo` 双模调度）、`Hot`/`Cold-MTP` 无漏内存回收与瞬时重建、`winsqlite3.dll` MTP `< 16 ms` 会话切换、只读 Git 审阅、快速恢复、会话树分叉回退、多窗只读接管、上下文压缩及记忆导出。**M4.1（R6）与 M4.2（A）当前为 `TextDecisionOnly`，视觉细节若有歧义须先补齐并确认 HTML + JS 原型再编码。** |
 | M5 | 模型与运行配置 | M5.1（当前 `Draft` 草案，须定稿签收后再编码）与 M5.2–M5.5（当前 `Unprototyped`）：首次向导、OAuth/密钥、Model Hub/预设、十页签设置与额度用量。严格受原型先行门禁约束。 |

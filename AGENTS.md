@@ -11,7 +11,7 @@ omp-bot/
 ├─ crates/
 │  ├─ supervisor/                  # 进程生命周期、Worker 池、winsqlite3 MTP、ApprovalArbiter、LSP 上限、IPC（严禁依赖 rune* / procwatch）
 │  ├─ protocol/                    # Plane A/B 线协议、8 类 RenderBlock、SwitchGate、<=512 KiB Blob 分块、SessionStartMeta
-│  └─ app/                         # Rust + Rune UI 壳（WindowMap、El::virtual_rows、rune-kit、M2.5 隔离 WebView2）
+│  └─ app/                         # Rust + Rune UI 壳（WindowMap、El::virtual_rows、rune-kit、双平台原生 WebView 抽屉）
 ├─ runtime/
 │  ├─ omp-compat/                  # 零改上游 OMP 兼容层（installGlobal 隔离、LSP 并发上限 2-3、GC/dispose 包装）
 │  └─ omp-worker/                  # 双模 Bun Worker（Full Mode Worker + spawns:"" Batch Worktree Repo Worker）
@@ -35,7 +35,7 @@ omp-bot/
 1. **桌面技术栈与最新 Rune 基线**：
    - 使用 **Rust + Rune**（对齐 `anomalyco/rune` `dev` HEAD `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`，`#11932`，2026-12-23），优先复用 `rune-kit` / `rune-kit-core`（`markdown`、`syntax`、`mermaid`、`math`、`ansi-log`、`chart`、`code-editor`、`table`）、`El::virtual_items` / `El::virtual_rows`、`rune-edit`、`rune-headless`、`rune-url` 与 `procwatch`。
    - 全仓禁止 `wry`、`webview2-com`、`webview2-sys`、`webkit2gtk`、`tauri`、`cef`、`libcef`、`electron`；`crates/` 禁止网络/异步运行时 crate（`reqwest`、`hyper`、`ureq`、`tungstenite`、`tokio-tungstenite`、`tokio`）。
-   - 仅 M2.5 外链预览抽屉可在 `crates/app/src/webview.rs` 按需动态加载系统隔离的 Edge WebView2（零宿主 IPC、凭据与本地文件暴露；禁 `AddHostObjectToScript`、`add_WebMessageReceived`、`PostWebMessage*`、`SetVirtualHostNameToFolderMapping`、`webview2loader.dll` 及 COM 槽位 `34/35/36/37/49/50`）。界面使用简体中文，技术标识符保留原文。
+   - 仅 M2.4/M2.5 预览抽屉可在 `crates/app/src/webview.rs` 按平台加载系统原生 WebView（Windows Edge WebView2 / macOS `WKWebView` 骨架），细则见 [docs/decisions.md](docs/decisions.md)；继续禁 `AddHostObjectToScript`、`add_WebMessageReceived`、`PostWebMessage*`、`SetVirtualHostNameToFolderMapping`、`webview2loader.dll` 及 COM 槽位 `34/35/36/37/49/50`，保持零宿主 IPC 与零凭据暴露。界面使用简体中文，技术标识符保留原文。
 2. **HTML + JS Prototype-First Gate（硬门禁）**：
    - **凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，实际代码再用 Rust 复刻，未确认原型前不得开工。**
    - `crates/app/src/` 中除基础骨架（`main.rs`、`lib.rs`、`webview.rs`、`shell.rs`）外，任何新增功能文件/模块必须映射到 [docs/ui-spec.md](docs/ui-spec.md) `## 原型状态矩阵（Prototype Gate）` 中状态为 `Signed` 或 `TextDecisionOnly` 的切片；`Draft` 与 `Unprototyped` 切片严禁提前编写 Rust 实现。

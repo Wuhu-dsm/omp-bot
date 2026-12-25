@@ -7,7 +7,7 @@
 - **原生 Rust 单进程底座**：
   - `crates/protocol/`：Plane A/B 通信契约、8 类稳定 `RenderBlock` 投影、`SwitchGate` 五元输入归属校验、`<= 512 KiB` Blob 分块及零成本 Bot 会话启动元数据 `SessionStartMeta`。
   - `crates/supervisor/`：Worker 池调度（`FullRepo` / `BatchWorktree`）、基于 Win32 `winsqlite3.dll` 的 `< 16 ms` SQLite MTP 读平面、`ApprovalArbiter`（含 `500 ms` 可见防误触）与全局 `2–3` 并发 LSP 租约淘汰。**严格零 `rune` / `rune-*` / `procwatch` 依赖**，为未来 Bot 接入保留纯粹边界。
-  - `crates/app/`：Rust + Rune 原生桌面 UI 壳层，`El::virtual_rows` 虚拟滚动、`rune-kit` 富内容渲染、`rune-edit` 编辑器、`procwatch` 监控，以及 M2.5 严格隔离的 Edge WebView2 外链抽屉边界（`crates/app/src/webview.rs`）。
+  - `crates/app/`：Rust + Rune 原生桌面 UI 壳层，`El::virtual_rows` 虚拟滚动、`rune-kit` 富内容渲染、`rune-edit` 编辑器、`procwatch` 监控，以及 M2.4/M2.5 双平台原生 WebView 抽屉（`crates/app/src/webview.rs`）。
 - **零修改双模 Bun 运行时**：
   - `runtime/omp-compat/`：外置全局门面作用域隔离（`AgentLifecycle` / `AgentRegistry` / `MCPManager`）、`Hot`/`Cold-MTP` 生命周期与防抖 GC、LSP 并发上限、异步租约探测与 8 类 `RenderBlock` 投影。
   - `runtime/omp-worker/`：`FullRepo`（单活跃仓库独立进程）与 `BatchWorktree`（`spawns: ""` 单进程托管 `10+` 并行 Worktree）双模 Worker，并直接复用上游 `__omp_worker_daemon` 14 个共享模块。
@@ -19,7 +19,7 @@
 | --- | --- |
 | [技术架构](docs/architecture.md) | 4.0 进程拓扑、Plane A/B 读/写平面、多仓库/Worktree/Hot-Cold/LSP 治理与 3 处 Bot 接缝 |
 | [技术选型](docs/tech-selection.md) | Rust + Rune 底座选型、OMP 公开 API 验证清单与 4.0 隔离基准实测结果 |
-| [用户决策](docs/decisions.md) | 4.0 架构治理裁决、品牌动效规范、M2.5 WebView2 隔离边界与明确排除清单 |
+| [用户决策](docs/decisions.md) | 4.0 架构治理裁决、品牌动效规范、双平台原生 WebView 边界与明确排除清单 |
 | [路线图](docs/roadmap.md) | M0–M9 4.0 里程碑规划、Stage 0–4 演进顺序与 HTML + JS 原型先行门禁 |
 | [功能验收表](docs/acceptance.md) | M0–M9 切片验收条件、F01–F17 用例与 L3.5 真机 WebP 截图/UI 审核状态 |
 | [UI 规格](docs/ui-spec.md) | `ui-reference/` 对齐、Prototype Gate 状态矩阵、显式交互态规范与 Rune 组件映射 |

@@ -35,8 +35,8 @@
 | M2.1 | `rune-edit` 编辑、光标、选区、分词、跳转、删除、剪切环、撤销重做、历史、快捷键帮助（排除 Vim/Emacs） | 逐键对照长按、组合键、中文候选、表情、焦点、窄窗与缩放，取消搜索恢复原稿 | 待验 | — | 待验 |
 | M2.2 | 补全、路径与七类引用、命令候选、预测与反馈、提示历史、空/错/只读 | 键鼠选同候选，含空格路径/中文/无匹配/过期；预测采纳拒绝均回传不跳行 | 待验 | — | 待验 |
 | M2.3 | 长文本/原样粘贴、胶囊、`local://`、文件、图片、拖放、密钥弹窗、非视觉拦截 | 99/100/999/1000 行与单行 1000/1001 字符、末尾 `\n`、侧问粘贴、解码失败、密钥打码 | 待验 | — | 待验 |
-| M2.4 | 流式思考、8 类 `RenderBlock` 富内容/SVG/HTML 代码块、30 px 底栏、上下文环、60 s 连接状态行 | 增量与最终历史一致，超长块/错误/重同步不漏段；HTML 统一按代码块渲染（无 R9 预览卡）；底栏左仅用量内存 | 待验 | — | 待验 |
-| M2.5 | `El::virtual_rows` 万条锚定、跟随、跨屏选择、居中搜索、链接提示、右侧非模态抽屉与 `crates/app/src/webview.rs` 外链隔离 | 万条并发流式锚点不漂移；宽窗右抽屉挤压正文且正文可操作；外链 WebView2 仅在用户确认后按隔离槽位加载且零越权/零残留 | 待验 | — | 待验 |
+| M2.4 | 流式思考、8 类 `RenderBlock` 富内容、SVG 预览切换、超链接、30 px 底栏、上下文环、60 s 连接状态行 | 增量与最终历史一致，不漏段；SVG 默认预览且可切代码；HTML 仍按普通代码块渲染；超链接直开右侧抽屉 WebView（非 HTML 的 `local://` 走阅读抽屉）；底栏左仅用量内存 | 待验 | — | 待验 |
+| M2.5 | `El::virtual_rows` 万条锚定、跟随、跨屏选择、居中搜索、链接提示、右侧非模态抽屉与 `webview.rs` | 万条流式锚点不漂移；宽窗抽屉挤压正文且正文可操作；点击超链接直开抽屉且退出零残留（边界见 [decisions.md](decisions.md)，macOS 仅骨架未实测） | 待验 | — | 待验 |
 | M2.6 | 中断、重试、引导、后续消息、队列栏（提前发送/编辑/撤回）、`/usage`（排除暂停/继续按钮） | 忙闲、关自动重试下手动重试仅发 1 次、带图重建与撤回不误删重名消息；队列项绑定稳定 ID | 待验 | — | 待验 |
 | M2.7 | 侧问、便笺、追问、确认注入、侧问历史与取消 | 概览详情互斥、独立草稿、并行不互停、未确认不入主历史、确认仅写一次 | 待验 | — | 待验 |
 
@@ -138,7 +138,7 @@
 | F08 | M4 | 同根双窗、编辑框上沿「接管编辑」、发送与重连 | 单写 Worker 单输入权，只读窗零写入，未知结果先查 MTP/宿主记录 | 待验 | 待验 |
 | F09 | M6 | 作业未完关末窗后重看 | 作业恰好完成一次，审批/草稿/队列不丢 | 待验 | 待验 |
 | F10 | M4 | `Hot` -> `Cold-MTP` 回收与退出重开后按原文件恢复追加 | 完整 `dispose()` 释放内存，`Cold-MTP -> Hot` 重建 `EditStore`，根 ID 与历史一致且只追加 1 条，邻根不变 | 待验 | 待验 |
-| F11 | M1 | 原生界面、依赖隔离与上游只读审查 | 简体中文、无 Electron/wry/CEF/Web UI、`crates/supervisor` 零 `rune*`/`procwatch`、WebView2 仅限 `crates/app/src/webview.rs` 隔离槽位、`vendor/oh-my-pi` 0 修改 | 通过（L1/L2/L3；L3.5 浅/深/霓虹港真机已核，待 `/login kimi-code` 统一收口；L4 待手测）：`py -3 -X utf8 scripts/gate.py --pr` 静态闸门 + `test_gate.py` + `vendor/oh-my-pi` 只读锁 + `crates/supervisor` 零 `rune*`/`procwatch` | 待人工接管（已达返工上限）：![浅色界面](evidence/m1/m1-1-welcome-light.webp) [深色界面](evidence/m1/m1-1-welcome-dark.webp) [霓虹港实景](evidence/m1/m1-1-welcome-scenery-neon.webp)（`welcome.rs:352` 修复后待随 M1.2 一并重拍闭环） |
+| F11 | M1 | 原生界面、依赖隔离与上游只读审查 | 简体中文、无 Electron/wry/CEF/Web UI、`crates/supervisor` 零 `rune*`/`procwatch`、原生 WebView 仅限 `crates/app/src/webview.rs`（边界见 [decisions.md](decisions.md)）、`vendor/oh-my-pi` 0 修改 | 通过（L1/L2/L3；L3.5 浅/深/霓虹港真机已核，待 `/login kimi-code` 统一收口；L4 待手测）：`py -3 -X utf8 scripts/gate.py --pr` 静态闸门 + `test_gate.py` + `vendor/oh-my-pi` 只读锁 + `crates/supervisor` 零 `rune*`/`procwatch` | 待人工接管（已达返工上限）：![浅色界面](evidence/m1/m1-1-welcome-light.webp) [深色界面](evidence/m1/m1-1-welcome-dark.webp) [霓虹港实景](evidence/m1/m1-1-welcome-scenery-neon.webp)（`welcome.rs:352` 修复后待随 M1.2 一并重拍闭环） |
 | F12 | M6 | 生成中切代理、定向发送、审批、回草稿 | 零串发，主草稿完好，含真实模型验证 | 待验 | 待验 |
 | F13 | M3 | 计划、工具卡、审批与恢复 | 批准前不执行，拒绝/崩溃不重写入 | 待验 | 待验 |
 | F14 | M7 | 多仓、Worktree、历史、分叉、队列、任务、代理、LSP 上限与命令 | 列表不预启写 Worker，机器级 LSP `<= 3` 并发且退出 0 残留，隔离目录有日志 | 待验 | 待验 |

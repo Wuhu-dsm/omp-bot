@@ -13,7 +13,7 @@
 | crates/app (Rust + Rune 桌面壳)                                                    |
 |  - WindowMap (每窗口单调 SwitchGate)                                               |
 |  - OmpAppShell / El::virtual_rows / rune-kit / rune-edit / rune-headless / procwatch |
-|  - crates/app/src/webview.rs (仅 M2.5 按需隔离 Edge WebView2 外链抽屉占位边界)     |
+|  - crates/app/src/webview.rs (M2.4/M2.5 双平台原生 WebView 抽屉边界)                 |
 +-----------------------------------------+-----------------------------------------+
                                           | SupervisorFrontendBoundary (Trait / Local IPC)
                                           | (crates/protocol: Plane A/B, RenderBlock, SwitchGate)
@@ -182,7 +182,7 @@ omp-bot/
 ├─ crates/
 │  ├─ protocol/                    # Plane A/B 线协议、8 类 RenderBlock、SwitchGate、<=512 KiB Blob 分块
 │  ├─ supervisor/                  # 进程生命周期、Worker 池、winsqlite3 MTP、ApprovalArbiter、LSP 上限（严禁 rune* / procwatch）
-│  └─ app/                         # Rust + Rune UI 壳、WindowMap、El::virtual_rows、rune-kit、M2.5 隔离 WebView2 边界
+│  └─ app/                         # Rust + Rune UI 壳、WindowMap、El::virtual_rows、rune-kit、双平台原生 WebView 抽屉
 ├─ runtime/
 │  ├─ omp-compat/                  # 零改上游 OMP 兼容层（installGlobal 隔离、Hot/Cold、LSP 并发上限 2-3、异步 Lease）
 │  └─ omp-worker/                  # 双模 Bun Worker（Full Mode Worker + spawns:"" Batch Worktree Repo Worker）

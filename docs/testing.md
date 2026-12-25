@@ -53,7 +53,7 @@
    - `crates/supervisor/` 严禁在 `Cargo.toml`、`Cargo.lock`（`omp-supervisor` 依赖树）或 `crates/supervisor/src/` 生产源码中依赖/导入 `rune`、`rune-*` 或 `procwatch`。
    - `crates/app/` 与 `crates/protocol/` 严禁依赖或加载 `rusqlite`、`sqlx`、`libsqlite3*` 或 `winsqlite3`（SQLite MTP 专属 `crates/supervisor/`）。
    - 全仓禁止 `wry`、`webview2-com`、`webview2-sys`、`webkit2gtk`、`tauri`、`tauri-runtime-wry`、`cef`、`libcef`、`electron`；`crates/` 禁止 `reqwest`、`hyper`、`ureq`、`tungstenite`、`tokio-tungstenite`、`tokio`。
-5. **M2.5 WebView2 隔离**：`embeddedbrowserwebview.dll` 与 `webview.rs` 仅限 `crates/app/src/webview.rs`；全部 `crates/` 禁止 `AddHostObjectToScript`、`add_WebMessageReceived`、`PostWebMessageAsJson`、`PostWebMessageAsString`、`SetVirtualHostNameToFolderMapping`、`webview2loader.dll` 及 COM 槽位 `34/35/36/37/49/50`。
+5. **M2.4/M2.5 原生 WebView 隔离**：`embeddedbrowserwebview.dll` 与 `webview.rs` 仅限 `crates/app/src/webview.rs`；全部 `crates/` 禁止 `AddHostObjectToScript`、`add_WebMessageReceived`、`PostWebMessageAsJson`、`PostWebMessageAsString`、`SetVirtualHostNameToFolderMapping`、`webview2loader.dll` 及 COM 槽位 `34/35/36/37/49/50`。
 6. **防膨胀与文件行数闸门**：禁跨 crate `#[path = ".../src/..."]` 逃出所属 crate 目录；`crates/*/tests/*.rs` 须为空且 `tests/*/main.rs <= 1`；全仓 `fn l3_* <= 3`；生产代码文件 `> 500` 行告警、`> 800` 行阻断。
 7. **8 份核心文档完整、本地链接有效与 UI 审核截图卡控**：`docs/roadmap.md`、`docs/architecture.md`、`docs/tech-selection.md`、`docs/decisions.md`、`docs/ui-spec.md`、`docs/acceptance.md`、`docs/testing.md`、`docs/fork-ledger.md` 必须齐全，所有本地 Markdown 链接必须指向真实文件或目录；`docs/acceptance.md` 第 6 列（`真机截图与 UI 审核`）凡以 `UI 审核通过` 开头，必须在该列内链接至少 1 张仓库内非忽略（`git ls-files --cached --others --exclude-standard`，合入前须 `git add` 跟踪）且位于 `docs/evidence/` 下的 `.webp`/`.png` 截图。
 
