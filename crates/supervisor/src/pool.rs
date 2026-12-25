@@ -54,6 +54,37 @@ impl WorkerPoolManager {
         Self::default()
     }
 
+    /// Acquire or reuse a worker for read-only auth probing without pinning it to a workspace repo.
+    /// The first subsequent session placement adopts an idle unbound probe worker instead of spawning a second Bun process.
+    pub fn acquire_probe_worker(&mut self, now_ms: u64) -> String {
+        if let Some(id) = self
+            .workers
+            .values()
+            .find(|w| w.repo_root.is_empty())
+            .or_else(|| self.workers.values().next())
+            .map(|w| w.worker_id.clone())
+        {
+            if let Some(worker) = self.workers.get_mut(&id) {
+                worker.last_used_ms = now_ms;
+            }
+            return id;
+        }
+        self.next_worker_seq += 1;
+        let worker_id = format!("full-{}", self.next_worker_seq);
+        self.workers.insert(
+            worker_id.clone(),
+            WorkerDescriptor {
+                worker_id: worker_id.clone(),
+                repo_root: String::new(),
+                mode: WorkerMode::FullRepo,
+                pid: None,
+                active_sessions: BTreeSet::new(),
+                last_used_ms: now_ms,
+            },
+        );
+        worker_id
+    }
+
     /// Acquire or reuse a worker for `(repo_root, session_id)`.
     /// Sessions requiring subagent spawns or process-global extensions use `WorkerMode::FullRepo`;
     /// parallel worktree sessions (`spawns: ""`) coalesce onto a shared `WorkerMode::BatchWorktree`.
@@ -83,10 +114,20 @@ impl WorkerPoolManager {
                     w.active_sessions.is_empty() || w.active_sessions.contains(session_id)
                 }
             })
-            .map(|w| w.worker_id.clone());
+            .map(|w| w.worker_id.clone())
+            .or_else(|| {
+                self.workers
+                    .values()
+                    .find(|w| w.repo_root.is_empty() && w.active_sessions.is_empty())
+                    .map(|w| w.worker_id.clone())
+            });
 
         if let Some(worker_id) = existing_id {
             if let Some(worker) = self.workers.get_mut(&worker_id) {
+                if worker.repo_root.is_empty() {
+                    worker.repo_root = repo_root.to_string();
+                    worker.mode = target_mode;
+                }
                 worker.active_sessions.insert(session_id.to_string());
                 worker.last_used_ms = now_ms;
             }

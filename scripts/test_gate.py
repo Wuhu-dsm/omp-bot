@@ -430,6 +430,41 @@ class GateChecksTest(unittest.TestCase):
 
             cmd_txt = pkg.build_catboy_cmd('kimi-code/k3.2-flash')
             self.assertIn('OMP_DEFAULT_MODEL=kimi-code/k3.2-flash', cmd_txt)
+            self.assertIn('"%~dp0omp-app.exe"', cmd_txt)
+            self.assertNotIn('cd /d "%~dp0"', cmd_txt)
+            self.assertIn('\r\n', cmd_txt)
+            self.assertNotIn('\r\r\n', cmd_txt)
+
+            # Uncheckpointed WAL-mode DB with active writer must extract cleanly without mutating source.
+            wal_dir = root / 'wal_src'
+            wal_dir.mkdir()
+            wal_db = wal_dir / 'agent.db'
+            wal_conn = sqlite3.connect(str(wal_db))
+            wal_conn.execute('PRAGMA journal_mode=WAL')
+            wal_conn.execute('PRAGMA wal_autocheckpoint=0')
+            wal_conn.executescript(pkg.MINIMAL_AUTH_SCHEMA)
+            wal_conn.execute(
+                "INSERT INTO auth_credentials (provider, credential_type, data, salt) "
+                "VALUES ('kimi-code', 'api_key', '{\"key\":\"sk-wal-frame\"}', NULL)"
+            )
+            wal_conn.commit()
+            wal_file = Path(f'{wal_db}-wal')
+            self.assertTrue(wal_file.is_file() and wal_file.stat().st_size > 0)
+            wal_before = wal_db.read_bytes()
+            try:
+                wal_pkg = root / 'wal_pkg'
+                wal_rep = pkg.inject_kimi_from_source_db(wal_db, wal_pkg / 'data' / 'agent')
+                self.assertTrue(wal_rep.injected)
+                self.assertEqual(pkg.verify_auth_db(wal_pkg, expect_kimi=True), ['kimi-code'])
+                c_wal_out = sqlite3.connect(str(wal_pkg / 'data' / 'agent' / 'auth.db'))
+                self.assertEqual(
+                    c_wal_out.execute('SELECT data FROM auth_credentials').fetchall(),
+                    [('{"key":"sk-wal-frame"}',)],
+                )
+                c_wal_out.close()
+                self.assertEqual(wal_db.read_bytes(), wal_before)
+            finally:
+                wal_conn.close()
 
 
 if __name__ == '__main__':

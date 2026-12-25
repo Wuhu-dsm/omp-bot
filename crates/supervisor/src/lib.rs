@@ -142,12 +142,9 @@ impl SupervisorEngine {
     }
 
     fn ensure_auth_probe_worker(&mut self, cfg: &WorkerRuntimeConfig) -> Result<String, String> {
-        let now = now_ms_u64();
-        let repo_root = cfg.repo_root.to_string_lossy();
-        let placement = self.pool.place_session(&repo_root, "__auth_probe__", true, now);
-        self.pool.release_session(&placement.worker_id, "__auth_probe__", now);
-        self.ensure_worker_spawned(&placement.worker_id, cfg)?;
-        Ok(placement.worker_id)
+        let worker_id = self.pool.acquire_probe_worker(now_ms_u64());
+        self.ensure_worker_spawned(&worker_id, cfg)?;
+        Ok(worker_id)
     }
 
     fn ensure_worker_spawned(&mut self, worker_id: &str, cfg: &WorkerRuntimeConfig) -> Result<(), String> {

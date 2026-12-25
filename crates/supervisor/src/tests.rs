@@ -797,3 +797,31 @@ fn probe_auth_preserves_status_and_reuses_worker_without_ghost_session() {
     engine.handle_inbound(&p0.worker_id, crate::mtp_codec::WorkerInbound::RpcCompleted { method: "open_session".into(), session_id: "s-p".into(), result: Ok(serde_json::json!({})) });
     assert!(engine.poll_events().iter().any(|e| matches!(e, SupervisorEvent::WorkerReady { auth, .. } if auth.configured && auth.provider.as_deref() == Some("openai"))));
 }
+
+#[test]
+fn auth_probe_worker_is_adopted_by_first_external_workspace_session() {
+    let dir = tempdir().expect("tempdir");
+    let mut engine = SupervisorEngine::open(&dir.path().join("adopt.db"), 3).unwrap();
+    let probe_wid = engine.pool.acquire_probe_worker(1);
+    assert_eq!(engine.pool.worker_count(), 1);
+    assert_eq!(engine.pool.acquire_probe_worker(2), probe_wid);
+    assert_eq!(engine.pool.worker_count(), 1);
+
+    let gate = SwitchGate::new("win-1", "root-ext", 1, 1);
+    engine.open_or_attach_session(&gate, OpenSessionSpec {
+        session_id: "s-ext".into(),
+        root_id: "root-ext".into(),
+        repo_root: "C:/external-user-repo".into(),
+        cwd: "C:/external-user-repo".into(),
+        session_file: None,
+        mode: WorkerMode::FullRepo,
+        title: "External".into(),
+        read_only: false,
+        start_meta: None,
+    }).unwrap();
+
+    assert_eq!(engine.pool.worker_count(), 1);
+    let adopted = engine.pool.get_worker(&probe_wid).expect("probe worker adopted");
+    assert_eq!(adopted.repo_root, "C:/external-user-repo");
+    assert!(adopted.active_sessions.contains("s-ext"));
+}

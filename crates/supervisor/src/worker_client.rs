@@ -149,7 +149,7 @@ impl WorkerClient {
             std::fs::create_dir_all(dir).map_err(|e| format!("create_dir_all {}: {e}", dir.display()))?;
         }
         let cli_path = resolve_worker_cli(&config.repo_root)?;
-        let bun_bin = std::env::var("OMP_BUN_BIN").unwrap_or_else(|_| "bun".into());
+        let bun_bin = resolve_bun_bin(&config.repo_root);
         let mut cmd = Command::new(&bun_bin);
         cmd.arg(&cli_path).arg("--stdio").current_dir(&config.repo_root)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
@@ -322,15 +322,44 @@ impl WorkerRegistry {
     }
 }
 
-fn resolve_worker_cli(repo_root: &Path) -> Result<PathBuf, String> {
+fn resolve_bun_bin_with(override_bin: Option<std::ffi::OsString>, repo_root: &Path) -> PathBuf {
+    if let Some(bin) = override_bin.filter(|v| !v.is_empty()) {
+        return PathBuf::from(bin);
+    }
+    let bundled = if cfg!(windows) {
+        repo_root.join("bun/bun.exe")
+    } else {
+        repo_root.join("bun/bun")
+    };
+    if bundled.is_file() {
+        return bundled;
+    }
+    PathBuf::from("bun")
+}
+
+fn resolve_bun_bin(repo_root: &Path) -> PathBuf {
+    resolve_bun_bin_with(std::env::var_os("OMP_BUN_BIN"), repo_root)
+}
+
+fn resolve_worker_cli_with(override_cli: Option<std::ffi::OsString>, repo_root: &Path) -> Result<PathBuf, String> {
     for cand in [
-        std::env::var_os("OMP_WORKER_CLI").map(PathBuf::from),
+        override_cli.filter(|v| !v.is_empty()).map(PathBuf::from),
+        Some(repo_root.join("runtime/omp-worker/cli.js")),
         Some(repo_root.join("runtime/omp-worker/src/cli.ts")),
         Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/omp-worker/src/cli.ts")),
-    ].into_iter().flatten() {
-        if cand.is_file() { return Ok(cand.canonicalize().unwrap_or(cand)); }
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if cand.is_file() {
+            return Ok(cand.canonicalize().unwrap_or(cand));
+        }
     }
-    Err("unable to locate runtime/omp-worker/src/cli.ts".into())
+    Err("unable to locate runtime/omp-worker/cli.js or runtime/omp-worker/src/cli.ts".into())
+}
+
+fn resolve_worker_cli(repo_root: &Path) -> Result<PathBuf, String> {
+    resolve_worker_cli_with(std::env::var_os("OMP_WORKER_CLI"), repo_root)
 }
 
 fn read_stdout_loop(stdout: std::process::ChildStdout, shared: Arc<SharedRpcState>) {
@@ -367,4 +396,50 @@ fn read_stdout_loop(stdout: std::process::ChildStdout, shared: Arc<SharedRpcStat
         }
     }
     if !shared.shutting_down.load(Ordering::Acquire) { shared.push_inbound(WorkerInbound::Disconnected { reason }); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resolve_bun_bin_with, resolve_worker_cli_with};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("omp-sup-wc-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn resolves_portable_bundle_cli_js_and_bundled_bun() {
+        let root = temp_dir("portable");
+        let bun_rel = if cfg!(windows) { "bun/bun.exe" } else { "bun/bun" };
+        std::fs::create_dir_all(root.join("bun")).unwrap();
+        std::fs::create_dir_all(root.join("runtime/omp-worker")).unwrap();
+        std::fs::write(root.join(bun_rel), b"").unwrap();
+        std::fs::write(root.join("runtime/omp-worker/cli.js"), b"").unwrap();
+
+        assert_eq!(resolve_bun_bin_with(None, &root), root.join(bun_rel));
+        assert_eq!(
+            resolve_worker_cli_with(None, &root).unwrap(),
+            root.join("runtime/omp-worker/cli.js").canonicalize().unwrap()
+        );
+        assert_eq!(resolve_bun_bin_with(Some(OsString::from("custom-bun")), &root), PathBuf::from("custom-bun"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolves_dev_repo_cli_ts_and_falls_back_to_path_bun() {
+        let root = temp_dir("dev");
+        std::fs::create_dir_all(root.join("runtime/omp-worker/src")).unwrap();
+        std::fs::write(root.join("runtime/omp-worker/src/cli.ts"), b"").unwrap();
+
+        assert_eq!(resolve_bun_bin_with(None, &root), PathBuf::from("bun"));
+        assert_eq!(
+            resolve_worker_cli_with(None, &root).unwrap(),
+            root.join("runtime/omp-worker/src/cli.ts").canonicalize().unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
