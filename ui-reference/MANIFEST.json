@@ -1,0 +1,1070 @@
+{
+  "generated_at": "2026-12-25T08:50:10.671516+00:00",
+  "total_files": 152,
+  "files": [
+    {
+      "path": "00-brand-shell/welcome/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\index.html",
+      "bytes": 6822,
+      "sha256": "183e8503e339bf4b6ff61a8f0e8de3a57062535a8d1deefe50b1fdd4969039cc",
+      "note": "Catboy 欢迎页交互总览"
+    },
+    {
+      "path": "00-brand-shell/welcome/catboy.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\catboy.svg",
+      "bytes": 22067,
+      "sha256": "61291ab59f94b3842ee19675a89ad62805f27c3901dcd927e42ad903963f3b70",
+      "note": "浅色猫脸矢量"
+    },
+    {
+      "path": "00-brand-shell/welcome/dark-coat/catboy-dark.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\dark-coat\\catboy-dark.svg",
+      "bytes": 22067,
+      "sha256": "2cb86ec776a99adf2d15b67fb1176962cc585bce3b5b10c38ec9de0d45bd4906",
+      "note": "深色毛色与 WGSL"
+    },
+    {
+      "path": "00-brand-shell/welcome/dark-coat/catboy.wgsl",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\dark-coat\\catboy.wgsl",
+      "bytes": 5619,
+      "sha256": "f5a2ed531e40a5ffb841c7c30e3187bb63a61cb2f8fe74f028059a2682a49ba6",
+      "note": "深色毛色与 WGSL"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-0.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-0.png",
+      "bytes": 806816,
+      "sha256": "1b271903913e32cddb9e47b2826e807c6e1b535484dae047b04e91e11ab4d4fc",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-1.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-1.png",
+      "bytes": 851884,
+      "sha256": "c75f5bf6c7a1f8fdb16b5f2a01b001272c4ca52f5ff7426ea6ef2d4c6dee01bf",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-2.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-2.png",
+      "bytes": 1087273,
+      "sha256": "6e6f23d296ab7655a7ca6c0cfca05b72df18cf242a2f34dbad750d02508d6a9b",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-3.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-3.png",
+      "bytes": 1104447,
+      "sha256": "c95e9c8b7525a19faa73b042f3aca67c55bf4bdeae0d1ea00d8f372299bdda16",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-4.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-4.png",
+      "bytes": 1142609,
+      "sha256": "63db6ae0b4d7fd4940c15c6b9675013be9542b2438c941b2e905dd31f261a395",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-5.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-5.png",
+      "bytes": 909555,
+      "sha256": "a7dc384799ad2b19d17e3605c93f17735359fd16af51e98cef9ef98b102d6837",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-6.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-6.png",
+      "bytes": 1149812,
+      "sha256": "3289296063dcb0c9a9a61850a51b9ae74c08276a6a001c2e1ad2d5d71485215c",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-7.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-7.png",
+      "bytes": 70936,
+      "sha256": "8dde0485894bbab8b03d4bd47c9b5334235bf6b0c1c3fed42595d8fab4264058",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-8.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-8.png",
+      "bytes": 69097,
+      "sha256": "20ff1ffcbe6cc494562606dea702d965ac7d2a6aeee55a122b0b6b648a0b2d5b",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/catboy-9.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\catboy-9.png",
+      "bytes": 806758,
+      "sha256": "bed0845c4fa322fb02777a5dfd1eddf744f7c0d72efdf6a4b8461f4c4c27c22a",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/farm.webp",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\farm.webp",
+      "bytes": 2344092,
+      "sha256": "28bc0740db510e05650309a0bbfe8186f02b655210e2a65e2aafb4a32b37df28",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/frames.json",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\frames.json",
+      "bytes": 1043,
+      "sha256": "f343332fd01d86c3aa1cdaf3c36c2b73bb3068ccb2761acf9cb4fd6402324051",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/welcome/full-width-status/neon.webp",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\full-width-status\\neon.webp",
+      "bytes": 793274,
+      "sha256": "5a678e82574c586b171116aa00a1267ef8e78ba020077d04694d361ffa0c9b0e",
+      "note": "全宽 30px 底栏九态静帧与动效"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-app.ico",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\branding\\catboy-app.ico",
+      "bytes": 70902,
+      "sha256": "3e9e6d987c2735d3046cff3086ef81ee40af6e8e07af97c8aa2cee4f1d681f79",
+      "note": "仓库现行品牌图标"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-app.svg",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\branding\\catboy-app.svg",
+      "bytes": 3322,
+      "sha256": "74f13b809a37a0e84d4e833b6aaa1871726f0189069c89caf3abed612eb2652d",
+      "note": "仓库现行品牌图标"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-app.png",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\branding\\catboy-app.png",
+      "bytes": 30516,
+      "sha256": "36a5aaec261e5dbfd039b8c424e6bf2e030027b8cd634df9864a8f2dde305ebe",
+      "note": "仓库现行品牌图标"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-tray.svg",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\branding\\catboy-tray.svg",
+      "bytes": 1154,
+      "sha256": "501a54cbc588b204ed4d161ac5ee76a9229feea8c525828fde8f48df11207acd",
+      "note": "仓库现行品牌图标"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-tray-48.png",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\branding\\catboy-tray-48.png",
+      "bytes": 1750,
+      "sha256": "8aff4481b7af5c46a576fdee23d25855f397011deac391373dc3d17bdc99f29c",
+      "note": "仓库现行品牌图标"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-home.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\icons\\catboy-home.svg",
+      "bytes": 932,
+      "sha256": "7728c451ac69da5046b5429077a3c93065379263a00d8e93be4187371c7d91cd",
+      "note": "Catboy 定稿图标套件"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-tray.ico",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\icons\\catboy-tray.ico",
+      "bytes": 9253,
+      "sha256": "e1498750dc2c26a885c7ea798c50273201813888563eef42313c43ec7854cc3c",
+      "note": "Catboy 定稿图标套件"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-app-1024.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\icons\\catboy-app-1024.png",
+      "bytes": 158671,
+      "sha256": "c1802df71140914cac1e4ae484cf97b7ee972db8aa2d8ea86a2fb76985aeae81",
+      "note": "Catboy 定稿图标套件"
+    },
+    {
+      "path": "00-brand-shell/icons/catboy-icons.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\icons\\catboy-icons.png",
+      "bytes": 54548,
+      "sha256": "1beb84c46b586c098483af84d9870f9d8085f25dde22ec8a14a2793f22b73ae5",
+      "note": "Catboy 定稿图标套件"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/farm.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\farm.png",
+      "bytes": 2003051,
+      "sha256": "f36800dc3ff211f7fc3fda4128bf7d6a07b6d66878ee59f940bf7261ba072d62",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/frontier.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\frontier.png",
+      "bytes": 2047625,
+      "sha256": "1b4113a47c7dbd96aa74c35df04ea913c467f8754eab2f29fe76dfeafe8646ff",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/generation-prompts.txt",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\generation-prompts.txt",
+      "bytes": 8278,
+      "sha256": "54cae805941487095118d67f76081aa151c6c93208df1aed45c8a22a7c456e80",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/lunar.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\lunar.png",
+      "bytes": 1730982,
+      "sha256": "830926246fb1e796fb5ed49eed4464c603ecb0b98543f4222afcaf6ad9967eb2",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/mushroom.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\mushroom.png",
+      "bytes": 1719437,
+      "sha256": "7d5c671392f5e7b718b76b582faff5573735e1f2970b85a30761d64d65cef71b",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/neon.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\neon.png",
+      "bytes": 1599292,
+      "sha256": "eee9cd2cfc56faeadb4f0de2bbe3d5ada8972e3c65369073deb62577101b88e8",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/rooftops.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\rooftops.png",
+      "bytes": 2129155,
+      "sha256": "9cfdcbc29ab5a6e4521a036536ac036e8a5da0883cb4b58278dab1616dd5a44d",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/wild.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\originals\\wild.png",
+      "bytes": 1950001,
+      "sha256": "e49baf4cb084d8c373d67d0c1fcf16e65697aa7928c67307193777a6894e923b",
+      "note": "七景原始 PNG 与提示词"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-0.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\rendered-1440p\\landscape-0.png",
+      "bytes": 3006246,
+      "sha256": "1a9973769f00a8fd72e4bddc09067f6d9e769d033c8d2158f1471f08d395693a",
+      "note": "七景 1440p 离屏渲染"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-1.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\rendered-1440p\\landscape-1.png",
+      "bytes": 3101236,
+      "sha256": "63210e6484d10d37412c091bb52c6b62d68d5d3e500ec4ce6ba0d7375e82c69d",
+      "note": "七景 1440p 离屏渲染"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-2.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\rendered-1440p\\landscape-2.png",
+      "bytes": 4158289,
+      "sha256": "40b0938f64aaa642c6cd6d52a736b1340847b5826e657356f96b041cd013cd81",
+      "note": "七景 1440p 离屏渲染"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-3.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\rendered-1440p\\landscape-3.png",
+      "bytes": 4168040,
+      "sha256": "b58d8208ce2171ec247e727a87e12e0609797deadea9ae17b470ae28084be38c",
+      "note": "七景 1440p 离屏渲染"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-4.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\rendered-1440p\\landscape-4.png",
+      "bytes": 4182660,
+      "sha256": "38d6fdd403edae63404be32a10235d3a14352ce18bad3d73f7eecdd7d25d71ec",
+      "note": "七景 1440p 离屏渲染"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-5.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\rendered-1440p\\landscape-5.png",
+      "bytes": 3221912,
+      "sha256": "2e8804ddf2a53928b9ad5404ede4aad7dde94d44a925b8bbe6d5dd4d87674678",
+      "note": "七景 1440p 离屏渲染"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-6.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\rendered-1440p\\landscape-6.png",
+      "bytes": 4214867,
+      "sha256": "0d0f4f450140a8501712bafe5d1675660bb3a057289bb7fdb2896048a3feb019",
+      "note": "七景 1440p 离屏渲染"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/both-sides.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\both-sides.png",
+      "bytes": 826008,
+      "sha256": "70795397b9a25de86af505c85d982daa00cb5cdb2c961b481f1ad5bcd994866d",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/chat-light.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\chat-light.png",
+      "bytes": 397550,
+      "sha256": "dd72ba8b426ae3c4b349530a4cc5b49caae5ec4bf668f1bd4b7627be118fc329",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/chat.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\chat.png",
+      "bytes": 339011,
+      "sha256": "06ffd1cebe95aa7c7509a4a315e937143b933b0683cbb0bc946cd057f32afe51",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/dark-gallery.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\dark-gallery.png",
+      "bytes": 391864,
+      "sha256": "d0e4417a82e30329d94c2893bdf6a245b8eb0d4c609d6436de7b7c3090e0a1e9",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/dark-workbench.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\dark-workbench.png",
+      "bytes": 838998,
+      "sha256": "b079bf581b2914dd0df83746a9bbf4fe49c5aef8ce257ab8e301ce106bd84d46",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/light-gallery-top.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\light-gallery-top.png",
+      "bytes": 619154,
+      "sha256": "73edc7d62139cd9908005b0f24c14d56b338ed6b25b02d1754ea2b5fec7228ea",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/light-workbench.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\light-workbench.png",
+      "bytes": 1171248,
+      "sha256": "5ef386e9eefd9bf42f9b596e8eb36be8ed18763d023d13f8556a53ed9c42aa20",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-0.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\palette-0.png",
+      "bytes": 840847,
+      "sha256": "852baa3479b3dd604442958a506349ac457c23bba14784a51e33cac3902cadf3",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-1.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\palette-1.png",
+      "bytes": 901974,
+      "sha256": "712b977e4d59fbe066290ed745883b96c0d0187e8cdcc2bd82a18ae7bce6e75a",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-2.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\palette-2.png",
+      "bytes": 1153793,
+      "sha256": "55f0b82ba055d67bc69138ff46e2c31d87b33d1e921898367af9cc5cb8c42a3a",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-3.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\palette-3.png",
+      "bytes": 1169650,
+      "sha256": "dd7754230a75817bd112c3676bf20360dbbfdcd1c3986891762bd8290b16a245",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-4.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\palette-4.png",
+      "bytes": 1202839,
+      "sha256": "94bd20861260b609e87a05921a4d2f16ba485859f7f372f7cbd0692944397d8d",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-5.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\palette-5.png",
+      "bytes": 950625,
+      "sha256": "ce87cb88d0e13faa8ae633c42ac25cf37595bc76657084f49cf6d1528abd6579",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-6.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\palette-6.png",
+      "bytes": 1204389,
+      "sha256": "f4c0b0cae19edf40a53d1dbed431a91e1f13d05b0d3b26d329e7f91460a1b489",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/plain.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\plain.png",
+      "bytes": 70151,
+      "sha256": "ac1cba24629d20cb8b16f2360f13708bbfd1ccfef6f353d7d249edbb4cd23dbf",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-0.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\solid-0.png",
+      "bytes": 229760,
+      "sha256": "4a4ebe4b3e2632a9487bb66d171fb02bcd35227e6b7f7b53673026f950e9ddee",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-1.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\solid-1.png",
+      "bytes": 287505,
+      "sha256": "30355097feab2c3d8a072faaf71ab99178e959e163ac11d7ae8cdd8e330213f9",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-2.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\solid-2.png",
+      "bytes": 393129,
+      "sha256": "97b5e21fbd010cc5ff5d5c9418c1dad1c0eef630ef194e2451999199f093e1fa",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-3.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\solid-3.png",
+      "bytes": 425025,
+      "sha256": "d963d404267cff6d6881871e3f8e082be32d5720507027878bbed2d14b5b2d92",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-4.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\solid-4.png",
+      "bytes": 430370,
+      "sha256": "d2d188cfedd9083b2162ea3294f012fce8099edfe66202592ce301feddce0e9c",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-5.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\solid-5.png",
+      "bytes": 274739,
+      "sha256": "2c3a5225fe82c5431fe9ed7526696ba104d0c4fca763962f6f6efc7a38860870",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-6.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\frames\\solid-6.png",
+      "bytes": 509796,
+      "sha256": "100fefcf6e9fe12874f337f8f5b1b276dbc35cffb954db54c62b519012d77e65",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/palette.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\palette.html",
+      "bytes": 5195,
+      "sha256": "eb794d239c030c56caca8ea7d86b8256aa02b33e0e23351b2bfc281ef944b61f",
+      "note": "七景配色离线预览页"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/farm.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\farm.webp",
+      "bytes": 1569640,
+      "sha256": "7b8437dcf523c21bfea10f0dd539f62f036aad88d22fad43e3a54c5281ac4b2e",
+      "note": "应用内七景贴图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/frontier.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\frontier.webp",
+      "bytes": 1564020,
+      "sha256": "9935446d96decf132fc91ea73d3276c5c63911a908194ac9b30c27a65ca64acc",
+      "note": "应用内七景贴图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/lunar.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\lunar.webp",
+      "bytes": 1099976,
+      "sha256": "3b7a8eb39b8c2bbd5cf92e27f9619e1aa471770fc7ec41daef34dc795329cbfe",
+      "note": "应用内七景贴图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/mushroom.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\mushroom.webp",
+      "bytes": 1185022,
+      "sha256": "63ee1b99ee781a1fe3e7c6ae55e432a4a05c5a36941b69f82dffe70cb8dce611",
+      "note": "应用内七景贴图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/neon.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\neon.webp",
+      "bytes": 1106950,
+      "sha256": "d19f41c9086dff306e5f22f18f2a4a2f7126b561ff95be21afebab55542f1fe6",
+      "note": "应用内七景贴图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/rooftops.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\rooftops.webp",
+      "bytes": 1517982,
+      "sha256": "721404154ee4436059352fb7bdb06a697bbccc99114f3a4b616d163d91213029",
+      "note": "应用内七景贴图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/wild.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\wild.webp",
+      "bytes": 1542402,
+      "sha256": "12d6db37780c9db957a1507bd6803c6ff11fc67236a7a48f155ad6ea88ee5d93",
+      "note": "应用内七景贴图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/farm.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\previews\\farm.webp",
+      "bytes": 100942,
+      "sha256": "bbf392b881be69e2eb93e98ec9350fafc0559a750a7083f5337c56e0e7e815b6",
+      "note": "应用内七景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/frontier.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\previews\\frontier.webp",
+      "bytes": 90424,
+      "sha256": "47c0e10ffebe5dca2b3fb5ee283f0e7aa3ff15fa218d799f33c595a14f8c783b",
+      "note": "应用内七景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/lunar.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\previews\\lunar.webp",
+      "bytes": 42098,
+      "sha256": "2abffe7304135d7a0724d1aa91928f7ffb5567e3419469158daa80ee4dfd85e8",
+      "note": "应用内七景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/mushroom.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\previews\\mushroom.webp",
+      "bytes": 43044,
+      "sha256": "95ff73fc846ffe1accfe526f87da1d112fa7165b91bff94dc65585134e33fb42",
+      "note": "应用内七景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/neon.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\previews\\neon.webp",
+      "bytes": 47546,
+      "sha256": "2d5b44583c550ee075d391a929d3d98bf1fb8d27fdb8e91de7733eb7d5e0654a",
+      "note": "应用内七景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/rooftops.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\previews\\rooftops.webp",
+      "bytes": 78382,
+      "sha256": "16ffb9c10319d8f98c69ce55741b690dd8aaf83599962bbf009a498efb968372",
+      "note": "应用内七景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/wild.webp",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\previews\\wild.webp",
+      "bytes": 94848,
+      "sha256": "7ab532cd88efa46f320a84eb1cd3ab4a0b4f23d645435d423c48ba2c7f25c0c1",
+      "note": "应用内七景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/landscape.wgsl",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\landscape.wgsl",
+      "bytes": 8944,
+      "sha256": "f0144befab0e40a3b2177f77d6dc4663cd183df7679471254da6bb75e0025a4c",
+      "note": "仓库现行 WGSL/矢量"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/catboy.wgsl",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\catboy.wgsl",
+      "bytes": 5619,
+      "sha256": "f5a2ed531e40a5ffb841c7c30e3187bb63a61cb2f8fe74f028059a2682a49ba6",
+      "note": "仓库现行 WGSL/矢量"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/catboy.svg",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\scenery\\catboy.svg",
+      "bytes": 22067,
+      "sha256": "61291ab59f94b3842ee19675a89ad62805f27c3901dcd927e42ad903963f3b70",
+      "note": "仓库现行 WGSL/矢量"
+    },
+    {
+      "path": "00-brand-shell/theme-colors.json",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\theme-colors.json",
+      "bytes": 6258,
+      "sha256": "c8005ae847ae92206d5f022728800120b3c59e6cfab9bf1ccd0191d4b663ad7c",
+      "note": "深浅基色与七景联动色值"
+    },
+    {
+      "path": "00-brand-shell/fonts/Geist.ttf",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\fonts\\Geist.ttf",
+      "bytes": 65532,
+      "sha256": "ac48de7ef1faa0a8dc131ac40077267c8ff1d23b18bc8aba0271136ca7578bae",
+      "note": "仓库现行内置字体"
+    },
+    {
+      "path": "00-brand-shell/fonts/IoskeleyMono.ttf",
+      "source": "d:\\AI-STUDY\\omp-bot\\apps\\desktop\\rune\\window\\src\\fonts\\IoskeleyMono.ttf",
+      "bytes": 2115976,
+      "sha256": "9da8a835ac6423720f58a18f1c0142e65c86f94f9d82013d8354e43fcbc3bd49",
+      "note": "仓库现行内置字体"
+    },
+    {
+      "path": "00-brand-shell/fonts/OFL.txt",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\implementation\\m2-integration-5dd6fce\\apps\\desktop\\rune\\window\\src\\fonts\\OFL.txt",
+      "bytes": 13601,
+      "sha256": "0c1a7518d9ff640ef2eefe61953ed91001efe1235a49a954a1c17e2e81c87b6a",
+      "note": "字体许可"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/checks.txt",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\checks.txt",
+      "bytes": 141,
+      "sha256": "49b1d0a1435127aff3f334c0c429c8f10534d86e1b3af0b13740793a6cd80b6a",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/dark/approval.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\dark\\approval.png",
+      "bytes": 186914,
+      "sha256": "7e304afaf5148314ac46513d1537f8d151863f836facdd3d1f2862bad65c410f",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/dark/conversation.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\dark\\conversation.png",
+      "bytes": 208265,
+      "sha256": "e0510d5650072e7a72bfba43433332fce9573157fc78f8fb09a89d348e4ef566",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/dark/history.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\dark\\history.png",
+      "bytes": 407279,
+      "sha256": "6c4a309c6e44737bef514bb3995512f5779a262fc22872d08c24e8ce49530c20",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/dark/large.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\dark\\large.png",
+      "bytes": 355424,
+      "sha256": "61c2f9ef71c3cefcbb6e0e0068105f5c09e970122474a90231a5d2b367f87970",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/frames.json",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\frames.json",
+      "bytes": 745,
+      "sha256": "5ceed35a586a64d8250ef479e27feb433323a8bcbd646d70c455cf8e997d7a6d",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/light/approval.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\light\\approval.png",
+      "bytes": 336915,
+      "sha256": "5218a81607dc97ac3efe134fce243e343e8bfb450c20c09b77d1e8820179e76d",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/light/conversation.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\light\\conversation.png",
+      "bytes": 379032,
+      "sha256": "5cf8f5d68447f8c47f1a06a7447dfd304bcbb1883674696d02f7847de816b095",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/light/history.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\light\\history.png",
+      "bytes": 585213,
+      "sha256": "99440488584c9abed350761c12200e67911d74afeb39ab15293913604190b4f7",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/post-rune/light/large.png",
+      "source": "D:\\Codex\\outputs\\omp-g-baseline-post-rune\\light\\large.png",
+      "bytes": 665898,
+      "sha256": "66d48f6121f9212a5ad01d392c81cde918bc120da8c2f799bf7827ebc584a7ca",
+      "note": "CP0 Rune fe9b5cfd 深浅双主题离屏基准帧"
+    },
+    {
+      "path": "M0-M1-baseline/e2e/omp-g-sdk-e2e-initial.png",
+      "source": "D:\\Codex\\outputs\\omp-g-sdk-e2e-initial.png",
+      "bytes": 533410,
+      "sha256": "4a19a5edc51c61bc8bb127ac338b657a74ba704ae810a2fbd01abc7f60efb90a",
+      "note": "CP3 方案 G-SDK 真二进制 E2E 渲染帧"
+    },
+    {
+      "path": "M0-M1-baseline/e2e/omp-g-sdk-e2e-reply.png",
+      "source": "D:\\Codex\\outputs\\omp-g-sdk-e2e-reply.png",
+      "bytes": 311173,
+      "sha256": "eab41cff3ae1ce9c53356e3c77676804fcb2356082d519ce31be7af32a9b2e26",
+      "note": "CP3 方案 G-SDK 真二进制 E2E 渲染帧"
+    },
+    {
+      "path": "M2-conversation/assets/bg-dark.webp",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\assets\\bg-dark.webp",
+      "bytes": 139462,
+      "sha256": "e10a9ffac9d597b0bdb76ea5df6fcd95ec776ff4e094024c03429546231b39a5",
+      "note": "M2 公共样式与模型脚本"
+    },
+    {
+      "path": "M2-conversation/assets/bg-light.webp",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\assets\\bg-light.webp",
+      "bytes": 244764,
+      "sha256": "0d92c4d3cf2e6bc84544e4863402b9e78c8eab4f84eaa35995347a3793061455",
+      "note": "M2 公共样式与模型脚本"
+    },
+    {
+      "path": "M2-conversation/assets/models.css",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\assets\\models.css",
+      "bytes": 14084,
+      "sha256": "f10290115bfb2e2a3c7064cb12502bc9ddd5c9934a73c68917b96d0f641aee47",
+      "note": "M2 公共样式与模型脚本"
+    },
+    {
+      "path": "M2-conversation/assets/models.js",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\assets\\models.js",
+      "bytes": 15997,
+      "sha256": "92ae0f28722f4d452d12b700f5bd22b1bc933f58bea0dc74e324a867e178c936",
+      "note": "M2 公共样式与模型脚本"
+    },
+    {
+      "path": "M2-conversation/assets/shell.css",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\assets\\shell.css",
+      "bytes": 20579,
+      "sha256": "731fd13cc6fb8b2028a3e426c8d03382ae3aeadde3c58a87633564668155885f",
+      "note": "M2 公共样式与模型脚本"
+    },
+    {
+      "path": "M2-conversation/assets/shell.js",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\assets\\shell.js",
+      "bytes": 19048,
+      "sha256": "6e932d284ab6128c01fcd0e48a7ae7302ee5e69bb5b90ea0e8d69adbc0302833",
+      "note": "M2 公共样式与模型脚本"
+    },
+    {
+      "path": "M2-conversation/m2/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2\\index.html",
+      "bytes": 5709,
+      "sha256": "33e8bf7d8940f06393f04efbd5e3b8dd78f8e664e5d5b342bc371580a4f9e17a",
+      "note": "M2 冻结原型总入口"
+    },
+    {
+      "path": "M2-conversation/m2-2/catalog.js",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\catalog.js",
+      "bytes": 10951,
+      "sha256": "ad038590a7fed5089d5aad7a88ce038d1d93242505e0934164a7d129866edf14",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/commands.js",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\commands.js",
+      "bytes": 2423,
+      "sha256": "9ab7a9af8fd8e58d3b35208322df4a4afb9703a996f8aedfd0b357c3634b5450",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\index.html",
+      "bytes": 582,
+      "sha256": "e5c144685df2029029d25317a7136c6e903fdbcc67ef079259ce898d345bac7e",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/anthropic.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\anthropic.svg",
+      "bytes": 440,
+      "sha256": "27781173e5756520d9b47b4c0a7a97c1bddfe151cfcdbca18eb629d25e0a11ed",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/deepseek.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\deepseek.svg",
+      "bytes": 2166,
+      "sha256": "39b33b000f6d1b34a6410ba4927db691db7bd3ac944cd55ed36e4e4c4207889e",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/gemini.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\gemini.svg",
+      "bytes": 2838,
+      "sha256": "3253c996d037406d24c1ed998e3e1eba2b772ba90ba7aac9fae7cda169f64a46",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/minimax.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\minimax.svg",
+      "bytes": 1572,
+      "sha256": "bf19313f9455424701026e9952437a61b412f5a6a17dcd1276acc85e1e822c5b",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/moonshot.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\moonshot.svg",
+      "bytes": 4100,
+      "sha256": "5d72e0ad92fcbbfdc65ef2044e997c6053d40e8abc16dd75b423bfa2105f6470",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/openai-codex.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\openai-codex.svg",
+      "bytes": 1771,
+      "sha256": "0c1495095ea8c4ae1922e49c54fd6c07d50bfe0516765f1aaf670f2746a7b178",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/openai.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\openai.svg",
+      "bytes": 1759,
+      "sha256": "ca5384f7e34c75225eb1cd106e58abe6fe3e0d13974d8fc271c758390efd14ba",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/logos/xai.svg",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\logos\\xai.svg",
+      "bytes": 444,
+      "sha256": "baae52345cd882cbbdd95c90acd0bf1b93cf396a1b58da0eff52e6c0691af485",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/picker.css",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\picker.css",
+      "bytes": 12241,
+      "sha256": "795b643dc515f02b6cfb2c2a8923ea27de6c8f7d8f958bd5e02ea09a95659e3d",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-2/picker.js",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-2\\picker.js",
+      "bytes": 18503,
+      "sha256": "d5c2ec391ba555c2d93bd5f21bf7f022a083f78f8c8bf5cba726ed87cee1c229",
+      "note": "M2.2 R2 补全/引用/模型选择"
+    },
+    {
+      "path": "M2-conversation/m2-3/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m2-3\\index.html",
+      "bytes": 1936190,
+      "sha256": "0a86dfbb5269625b94f868ed1a088aa7b331951250be17165aef2fc7098777d5",
+      "note": "M2.3-M2.7 R8 最终定稿"
+    },
+    {
+      "path": "M2-conversation/m2-ui-decisions.md",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\records\\local-2.0\\docs\\2.0\\m2-ui-decisions.md",
+      "bytes": 15848,
+      "sha256": "fa61f18a5d9f5b411cfad773f7cb8c1bfc3452ba06a79398b022762c9dcc2098",
+      "note": "M2 界面设计决议（最新 local-2.0 版）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m23-nonvisual-confirm.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m23-nonvisual-confirm.png",
+      "bytes": 379046,
+      "sha256": "6aac3360fc8633412204e1dd5ee7eae4fc5b24aa213fe41b917da065abf9ed1f",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m24-context-grid-hover.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m24-context-grid-hover.png",
+      "bytes": 604085,
+      "sha256": "a0f127caec41238e50f4337e71fdc6e305de9a908bdb264c79431c549fec08d6",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m24-context-overview.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m24-context-overview.png",
+      "bytes": 603995,
+      "sha256": "3017b81d34ab128fac7836017617bdbfea4bdea5236438007a37fa187042122e",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m24-memory-working-set.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m24-memory-working-set.png",
+      "bytes": 660767,
+      "sha256": "739dcf863a5ec98d5615bdae6b8f0b25fb4ede152d2d013e31c2d4770a66963e",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m24-usage-overview.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m24-usage-overview.png",
+      "bytes": 409145,
+      "sha256": "daccbb97d277e3f7f235fa264b3c595a8a3435c4da627d6ac62e0ab0d76d8058",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m24-usage-refreshed.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m24-usage-refreshed.png",
+      "bytes": 589517,
+      "sha256": "5a8f71edc54fcbb7c41763152afee371fa30d0b08db684dfb01c804c6662d92b",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m25-reader-closed.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m25-reader-closed.png",
+      "bytes": 741396,
+      "sha256": "5afa43a895111c009c97fa3e6f78f3796d05e77ae54f6635a65ee7b7a70591db",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m25-reader-directory.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m25-reader-directory.png",
+      "bytes": 428841,
+      "sha256": "76e03c88e9a7734699d37d1bb66d204ba52be5c901217aecd6dbc62e5c5d375b",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m25-reader-original.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m25-reader-original.png",
+      "bytes": 419619,
+      "sha256": "0d52bccacee76bdaa7323f25a5e40c956124639a265f0b56122f1e862a505ff0",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m25-two-reader-tabs.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m25-two-reader-tabs.png",
+      "bytes": 416259,
+      "sha256": "8d8768aae1e5b3f763525f290d8dffeca91cf795d478c6b4b9d757b6179350ba",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m26-cancelled.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m26-cancelled.png",
+      "bytes": 371800,
+      "sha256": "5a5f6d147e547180401c16673bb1c8fe6931f832ff9b881471a20193c79dadbe",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/m27-side-no-tools.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\m27-side-no-tools.png",
+      "bytes": 607764,
+      "sha256": "d3cfc25ab1b0b58fda70a78dec3dbb4970aa02a357d73215ab8e68b20443342a",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/queue-command-queued.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\queue-command-queued.png",
+      "bytes": 235028,
+      "sha256": "a84855360be1c285776b7d27e17798456a0c3e1a8004a2d5c83244d4344c44ce",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/side-menu.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\side-menu.png",
+      "bytes": 517301,
+      "sha256": "e3298779bf8cac54cceaf1595915189db20c592c778727984a84adaca422b1f3",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/svg-light.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\svg-light.png",
+      "bytes": 693262,
+      "sha256": "40ca9cadd477f1309a99c7f0c2aaf229abbbca4bbcae1ccaf32a8a2220bde043",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/svg-preview.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\svg-preview.png",
+      "bytes": 537582,
+      "sha256": "3ad11f117f12fef3cfded0a1c7be90e3a5181ace8abec87e37bc6d0071a50fb7",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M2-conversation/screenshots-a97c1cd/svg-source.png",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\screenshots\\a97c1cd\\svg-source.png",
+      "bytes": 538458,
+      "sha256": "e056ca160a1fd2fe9ceb8b2f3c2aa729960def87fd6d16a457d25af3fdf49a5e",
+      "note": "M2 历史控件参考截图（SVG/附件/阅读/侧问/队列）"
+    },
+    {
+      "path": "M3-tools/m3-1-tool-stream/signed-r3.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-1\\signed-r3.html",
+      "bytes": 1616647,
+      "sha256": "d9a67abe26abcd23e0ad7a40debb468d7aede3829878fe86712bf42748cb5252",
+      "note": "M3.1 R3 布局与操作定稿"
+    },
+    {
+      "path": "M3-tools/m3-1-tool-stream/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-1\\index.html",
+      "bytes": 1626731,
+      "sha256": "bc5af3345f10b741f6baabf8ef26f8774221cec3e29641c91c2b9a5ac57517f1",
+      "note": "M3.1 R4 柔显定稿 (?flow=soft&replay=1)"
+    },
+    {
+      "path": "M3-tools/m3-2-resource-review/signed-r2.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-2\\signed-r2.html",
+      "bytes": 2129030,
+      "sha256": "f20c1d88298952db1c793e814d13d347bb67170475c87a5ad2dad403d291e509",
+      "note": "M3.2 R2 资源抽屉/行间批注/只读终端定稿"
+    },
+    {
+      "path": "M3-tools/m3-2-resource-review/themes.webm",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-2\\themes.webm",
+      "bytes": 72541,
+      "sha256": "35dc94a6c9690381a8f67ff74e2dffb9c6273f826f2196110e8f26693b5f6487",
+      "note": "M3.2 视频预览样例资源"
+    },
+    {
+      "path": "M3-tools/m3-3-approval/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-3\\index.html",
+      "bytes": 1510358,
+      "sha256": "266c40f7afff09610d8d3cb42eaa4893ede95e6b4f797d2c8cd45a7889de414d",
+      "note": "M3.3 R2 授权文案修正版（最新）"
+    },
+    {
+      "path": "M3-tools/m3-3-approval/signed-r2.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-3\\signed-r2.html",
+      "bytes": 1510290,
+      "sha256": "2a38053bde46a8d8f3aa6ba6e6e214e452c1efbf5baaef7931f41b0f03baf454",
+      "note": "M3.3 R2 原签收稿"
+    },
+    {
+      "path": "M3-tools/m3-4-ask-forms/signed-r2.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-4\\signed-r2.html",
+      "bytes": 1551259,
+      "sha256": "1b532bae1c8b9e474240ba195263bd8c543719223c44d09d52c8288df735b108",
+      "note": "M3.4 R2 逐题切换 B 定稿"
+    },
+    {
+      "path": "M3-tools/m3-5-plan-review/signed-r3.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m3-5\\signed-r3.html",
+      "bytes": 1539519,
+      "sha256": "e704ed2596dd9ac9bf6928fd67880beddc52efc57e306997be5a5f78b9576c25",
+      "note": "M3.5 R3 计划审阅定稿"
+    },
+    {
+      "path": "M3-tools/m3-ui-decisions.md",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\records\\signed-design\\docs\\2.0\\m3-ui-decisions.md",
+      "bytes": 25717,
+      "sha256": "0ee77779d658e5ba5e5bab7216a667fba9770014e993b3ba2c511d2cd5174ec5",
+      "note": "M3 工具与交互完整设计决议"
+    },
+    {
+      "path": "M4-workbench/m4-1-workspace-r1-draft/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\drafts\\m4-1-r1\\index.html",
+      "bytes": 1545369,
+      "sha256": "e8c66e995ec959b45cc7d292dab2d7bdee34420c428daa09c4b3d4089444747d",
+      "note": "M4.1 R1 参考原型（R6 无 HTML 存档，最终以 m4-ui-decisions.md R6 决议为准）"
+    },
+    {
+      "path": "M4-workbench/m4-3-session-tree/signed-b.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m4-3\\signed-b.html",
+      "bytes": 3531312,
+      "sha256": "fb4bc72b30527d87ae554689d7625f10b6766e89d220e00772bec4380a0ed9e0",
+      "note": "M4.3 会话树与回退 B 定稿"
+    },
+    {
+      "path": "M4-workbench/m4-4-multi-window/signed-a.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m4-4\\signed-a.html",
+      "bytes": 1457774,
+      "sha256": "d4794c5aacacf484f3dc198ae6a9df809573cee3efebffec74c702ca23574ee2",
+      "note": "M4.4 多窗口与会话恢复 A 定稿"
+    },
+    {
+      "path": "M4-workbench/m4-5-context/signed-a.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m4-5\\signed-a.html",
+      "bytes": 3584858,
+      "sha256": "38ab6307c46135d15dc8adf55547c6ca5ad720a2415f771ad3db02d52a856b0b",
+      "note": "M4.5 上下文管理浮层 A 定稿"
+    },
+    {
+      "path": "M4-workbench/m4-6-memory-export/signed-a.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\prototypes\\m4-6\\signed-a.html",
+      "bytes": 3998477,
+      "sha256": "9715b68c5706688709baee9e43de6304b7f7d7369d7cb902b6941743c6ae44fc",
+      "note": "M4.6 记忆与导出居中弹窗 A 定稿"
+    },
+    {
+      "path": "M4-workbench/m4-ui-decisions.md",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\records\\signed-design\\docs\\2.0\\m4-ui-decisions.md",
+      "bytes": 27567,
+      "sha256": "6fcd2399e70bd256f612981818d5c1f97463fb9f583cd53249662748265e1d0e",
+      "note": "M4 完整设计决议（含 M4.1 R6 与 M4.2 A 定稿规格）"
+    },
+    {
+      "path": "M5-setup-draft/m5-1-onboarding/index.html",
+      "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\design\\drafts\\m5-1\\index.html",
+      "bytes": 4303440,
+      "sha256": "ba9a258a2f0b45d2060e8b01d1971cd80d74d54967209a591a0f84982c0de479",
+      "note": "M5.1 首配与账号现存草案"
+    }
+  ]
+}

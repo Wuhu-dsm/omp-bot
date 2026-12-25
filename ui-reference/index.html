@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>omp-bot 桌面 UI 参考资源（按阶段分组）</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #161920; --card: #1f242e; --card-alt: #252b37;
+      --ink: #ecf0f7; --muted: #9aa5b8; --line: #343d4e;
+      --accent: #7cc7ff; --badge-bg: #263547; --badge-ink: #9ad4ff;
+      --warn-bg: #3b2f1f; --warn-ink: #f3c87a;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6eee2; --card: #fbf5ec; --card-alt: #f2e7d7;
+        --ink: #32271e; --muted: #6c5b4c; --line: #d4c4b2;
+        --accent: #1d645f; --badge-bg: #dcebe8; --badge-ink: #1a5853;
+        --warn-bg: #f4e3c5; --warn-ink: #7d4e12;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink);
+      font: 15px/1.6 "Microsoft YaHei UI", system-ui, sans-serif;
+    }
+    main { max-width: 1180px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 40px) 56px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between;
+      align-items: baseline; gap: 12px; padding-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    h1 { margin: 0; font-size: clamp(24px, 3.2vw, 32px); font-weight: 660; }
+    .meta { color: var(--muted); font-size: 13px; }
+    .meta a { color: var(--accent); text-underline-offset: 3px; }
+    section { margin-top: 28px; }
+    .stage-head {
+      display: flex; flex-wrap: wrap; align-items: baseline;
+      gap: 10px; margin-bottom: 12px;
+    }
+    h2 { margin: 0; font-size: 19px; font-weight: 640; }
+    .tag {
+      font-size: 12px; padding: 2px 8px; border-radius: 999px;
+      background: var(--badge-bg); color: var(--badge-ink); font-weight: 500;
+    }
+    .tag.draft { background: var(--warn-bg); color: var(--warn-ink); }
+    .thumbs {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px; margin-bottom: 14px;
+    }
+    figure {
+      margin: 0; border: 1px solid var(--line); border-radius: 10px;
+      overflow: hidden; background: var(--card);
+    }
+    figure img { display: block; width: 100%; height: auto; }
+    figcaption { padding: 7px 11px; font-size: 13px; color: var(--muted); }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+      gap: 10px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .card-title { font-weight: 600; font-size: 15px; }
+    .card-desc { font-size: 13px; color: var(--muted); flex: 1; }
+    .links { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; margin-top: 4px; }
+    .links a { color: var(--accent); text-decoration: none; }
+    .links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    code {
+      font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      background: var(--card-alt); padding: 1px 5px; border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>omp-bot 桌面 UI 参考资源</h1>
+        <div class="meta">按里程碑阶段分组 · 仅收录当前最新有效版本 · 不含已覆盖历史稿</div>
+      </div>
+      <div class="meta">
+        <a href="README.md">目录说明</a> · <a href="MANIFEST.json">SHA-256 清单</a>
+      </div>
+    </header>
+
+    <section id="brand">
+      <div class="stage-head">
+        <h2>00 · 品牌壳层与七套风景</h2>
+        <span class="tag">定稿 · fd33933 / 87118e2</span>
+      </div>
+      <div class="thumbs">
+        <figure>
+          <a href="00-brand-shell/welcome/full-width-status/catboy-0.png"><img src="00-brand-shell/welcome/full-width-status/catboy-0.png" alt="深色霓虹港欢迎页"></a>
+          <figcaption>深色工作台 · 霓虹港（全宽 30 px 底栏）</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/welcome/full-width-status/catboy-3.png"><img src="00-brand-shell/welcome/full-width-status/catboy-3.png" alt="浅色春日农场欢迎页"></a>
+          <figcaption>浅色工作台 · 春日农场（全宽 30 px 底栏）</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/icons/catboy-icons.png"><img src="00-brand-shell/icons/catboy-icons.png" alt="Catboy 三款图标"></a>
+          <figcaption>三款图标（18pt 左上角、桌面 ICO、托盘 ICO）</figcaption>
+        </figure>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-title">Catboy 欢迎页与动效</div>
+          <div class="card-desc">九态静帧、霓虹港/农场呼吸眨眼动效、深浅 SVG 与猫脸 WGSL。</div>
+          <div class="links">
+            <a href="00-brand-shell/welcome/index.html">打开预览页</a>
+            <a href="00-brand-shell/welcome/catboy.svg">浅色 SVG</a>
+            <a href="00-brand-shell/welcome/dark-coat/catboy-dark.svg">深色 SVG</a>
+            <a href="00-brand-shell/welcome/dark-coat/catboy.wgsl">WGSL</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">七套风景与配色</div>
+          <div class="card-desc">七景原画 PNG、1440p 渲染图、应用内 WebP、着色器与色值表。</div>
+          <div class="links">
+            <a href="00-brand-shell/scenery/preview/palette.html">七景配色预览</a>
+            <a href="00-brand-shell/theme-colors.json">theme-colors.json</a>
+            <a href="00-brand-shell/scenery/app-webp/landscape.wgsl">landscape.wgsl</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">三款图标与内置字体</div>
+          <div class="card-desc">仓库现行 ICO/SVG/PNG 图标套件，以及 Geist 与 IoskeleyMono 字体。</div>
+          <div class="links">
+            <a href="00-brand-shell/icons/catboy-icons.png">图标预览</a>
+            <a href="00-brand-shell/icons/catboy-home.svg">左上角 SVG</a>
+            <a href="00-brand-shell/icons/catboy-app.ico">桌面 ICO</a>
+            <a href="00-brand-shell/icons/catboy-tray.ico">托盘 ICO</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="m0-m1">
+      <div class="stage-head">
+        <h2>M0–M1 · Rune 离屏基准与 G-SDK 实测帧</h2>
+        <span class="tag">CP0 / CP3 基线 · fe9b5cfd</span>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-title">深色主题离屏基准</div>
+          <div class="card-desc">Rune 升级后冻结的深色对话、历史、审批与长内容基准帧。</div>
+          <div class="links">
+            <a href="M0-M1-baseline/post-rune/dark/conversation.png">对话</a>
+            <a href="M0-M1-baseline/post-rune/dark/history.png">历史</a>
+            <a href="M0-M1-baseline/post-rune/dark/approval.png">审批</a>
+            <a href="M0-M1-baseline/post-rune/dark/large.png">长内容</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">浅色主题离屏基准</div>
+          <div class="card-desc">Rune 升级后冻结的浅色对话、历史、审批与长内容基准帧。</div>
+          <div class="links">
+            <a href="M0-M1-baseline/post-rune/light/conversation.png">对话</a>
+            <a href="M0-M1-baseline/post-rune/light/history.png">历史</a>
+            <a href="M0-M1-baseline/post-rune/light/approval.png">审批</a>
+            <a href="M0-M1-baseline/post-rune/light/large.png">长内容</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">方案 G-SDK 真二进制 E2E 帧</div>
+          <div class="card-desc">CP3 真实桌面二进制连本地回环 SSE 的初始态与回复态渲染帧。</div>
+          <div class="links">
+            <a href="M0-M1-baseline/e2e/omp-g-sdk-e2e-initial.png">初始态</a>
+            <a href="M0-M1-baseline/e2e/omp-g-sdk-e2e-reply.png">回复态</a>
+            <a href="M0-M1-baseline/post-rune/frames.json">frames.json</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="m2">
+      <div class="stage-head">
+        <h2>M2 · 完整对话与输入体验</h2>
+        <span class="tag">定稿 · R2 / R8</span>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-title">M2.2 补全、引用与模型选择</div>
+          <div class="card-desc">R2 交互稿（与 R8 冲突处以 R8 为准），含 <code>/</code> <code>@</code> <code>^</code> 面板与预测。</div>
+          <div class="links">
+            <a href="M2-conversation/m2-2/index.html">打开 R2 原型</a>
+            <a href="M2-conversation/m2/index.html">M2 切片总入口</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M2.3–M2.7 五切片最终稿（R8）</div>
+          <div class="card-desc">粘贴附件、富内容与状态栏（HTML 直接按代码块组件渲染）、搜索与抽屉、待发队列、侧问与旁注。</div>
+          <div class="links">
+            <a href="M2-conversation/m2-3/index.html?slice=3">M2.3 粘贴</a>
+            <a href="M2-conversation/m2-3/index.html?slice=4">M2.4 富内容</a>
+            <a href="M2-conversation/m2-3/index.html?slice=5">M2.5 阅读</a>
+            <a href="M2-conversation/m2-3/index.html?slice=6">M2.6 队列</a>
+            <a href="M2-conversation/m2-3/index.html?slice=7">M2.7 侧问</a>
+            <a href="M2-conversation/m2-ui-decisions.md">M2 设计决议</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="m3">
+      <div class="stage-head">
+        <h2>M3 · 完整工具与交互</h2>
+        <span class="tag">定稿 · M3.1–M3.5</span>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-title">M3.1 工具记录与流式柔显</div>
+          <div class="card-desc">R3 布局与操作，配合 R4 流式柔显入场与自动收拢。</div>
+          <div class="links">
+            <a href="M3-tools/m3-1-tool-stream/signed-r3.html">R3 布局定稿</a>
+            <a href="M3-tools/m3-1-tool-stream/index.html?flow=soft&amp;replay=1">R4 柔显回放</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M3.2 资源审阅、行间批注与终端</div>
+          <div class="card-desc">R2 定稿：资源抽屉、行间批注、本轮改动差异与只读终端输出。</div>
+          <div class="links">
+            <a href="M3-tools/m3-2-resource-review/signed-r2.html">R2 总览</a>
+            <a href="M3-tools/m3-2-resource-review/signed-r2.html?scene=patch">改动差异</a>
+            <a href="M3-tools/m3-2-resource-review/signed-r2.html?scene=log">只读终端</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M3.3 工具审批与敏感输入</div>
+          <div class="card-desc">R2 方案 B 按需展开与整行底栏（含授权文案修正版）。</div>
+          <div class="links">
+            <a href="M3-tools/m3-3-approval/index.html">R2 最新修正版</a>
+            <a href="M3-tools/m3-3-approval/signed-r2.html">R2 原签收稿</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M3.4 交互表单（Ask）</div>
+          <div class="card-desc">R2 逐题切换 B 定稿：自填、多选、跳过与回显。</div>
+          <div class="links">
+            <a href="M3-tools/m3-4-ask-forms/signed-r2.html">打开 R2 定稿</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M3.5 计划审阅与冲突处理</div>
+          <div class="card-desc">R3 定稿：计划审阅抽屉与居中冲突确认弹窗。</div>
+          <div class="links">
+            <a href="M3-tools/m3-5-plan-review/signed-r3.html">R3 定稿</a>
+            <a href="M3-tools/m3-5-plan-review/signed-r3.html?scene=conflict">冲突场景</a>
+            <a href="M3-tools/m3-ui-decisions.md">M3 设计决议</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="m4">
+      <div class="stage-head">
+        <h2>M4 · 完整会话与工作台</h2>
+        <span class="tag">定稿 · M4.1–M4.6</span>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-title">M4.1 项目与工作区 / M4.2 会话恢复</div>
+          <div class="card-desc">M4.1 R6 与 M4.2 A 无 HTML 存档，最终规范以 M4 决议为准；保留 M4.1 R1 草稿辅助理解。</div>
+          <div class="links">
+            <a href="M4-workbench/m4-ui-decisions.md">M4 完整决议</a>
+            <a href="M4-workbench/m4-1-workspace-r1-draft/index.html">M4.1 R1 草稿</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M4.3 会话树与消息回退</div>
+          <div class="card-desc">定稿 B：居中单列表会话树、消息原位回退与分叉返回。</div>
+          <div class="links">
+            <a href="M4-workbench/m4-3-session-tree/signed-b.html">会话树</a>
+            <a href="M4-workbench/m4-3-session-tree/signed-b.html?scene=bubbles">消息操作</a>
+            <a href="M4-workbench/m4-3-session-tree/signed-b.html?scene=origin">返回原会话</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M4.4 多窗口与会话恢复</div>
+          <div class="card-desc">定稿 A：编辑框上沿只读接管、换根隔离、断线保护与退出协商。</div>
+          <div class="links">
+            <a href="M4-workbench/m4-4-multi-window/signed-a.html">默认单窗</a>
+            <a href="M4-workbench/m4-4-multi-window/signed-a.html?layout=pair">双窗并排</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M4.5 上下文管理</div>
+          <div class="card-desc">定稿 A：编辑框圆环浮层、16×16 分布格与固定阅读高度。</div>
+          <div class="links">
+            <a href="M4-workbench/m4-5-context/signed-a.html">总览</a>
+            <a href="M4-workbench/m4-5-context/signed-a.html?scene=compact">压缩场景</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">M4.6 记忆、设置与导出</div>
+          <div class="card-desc">定稿 A：居中弹窗，含十类设置、生效规则、会话笔记、导出与分享。</div>
+          <div class="links">
+            <a href="M4-workbench/m4-6-memory-export/signed-a.html?variant=A">方案 A 定稿</a>
+            <a href="M4-workbench/m4-6-memory-export/signed-a.html?variant=A&amp;scene=preferences">外观与记忆设置</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="m5">
+      <div class="stage-head">
+        <h2>M5 · 模型与运行配置</h2>
+        <span class="tag draft">草案 · 待签收</span>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-title">M5.1 首配向导与账号管理</div>
+          <div class="card-desc">现存交互草案，尚未进入正式签收。</div>
+          <div class="links">
+            <a href="M5-setup-draft/m5-1-onboarding/index.html">打开 M5.1 草案</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

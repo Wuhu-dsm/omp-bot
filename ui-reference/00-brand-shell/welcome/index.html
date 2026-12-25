@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catboy 欢迎页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #17162f; --ink: #f2f3f9; --muted: #c5c8da;
+      --control: #211f42; --edge: #494768; --accent: #49e3ef;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; background: var(--page);
+      color: var(--ink); font: 15px/1.5 "Microsoft YaHei UI", system-ui, sans-serif;
+    }
+    main { max-width: 1280px; margin: auto; padding: 22px clamp(14px,4vw,42px) 32px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: baseline; }
+    h1 { margin: 0; font-size: clamp(24px, 3.5vw, 34px); font-weight: 650; letter-spacing: -.025em; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    nav, .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .tools { gap: 16px; }
+    nav { margin: 14px 0; }
+    button {
+      display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 9px;
+      background: var(--control); border: 1px solid var(--edge); color: inherit; font: inherit; cursor: pointer;
+    }
+    button[aria-pressed="true"] { border-color: var(--accent); }
+    button span { width: 9px; height: 9px; border-radius: 50%; background: var(--dot); }
+    button[hidden] { display: none; }
+    figure { margin: 0; }
+    figure a { display: block; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; }
+    img { width: 100%; height: auto; display: block; }
+    figcaption {
+      color: var(--muted); padding-top: 7px; display: flex; flex-wrap: wrap;
+      justify-content: space-between; gap: 7px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Catboy 欢迎页</h1>
+      <div class="tools">
+        <a id="art-source" href="dark-coat/catboy-dark.svg">深色矢量稿</a>
+        <a href="dark-coat/catboy.wgsl">Shader 源码</a>
+      </div>
+    </header>
+    <nav id="scenes" aria-label="欢迎页背景和主题"></nav>
+    <figure>
+      <a id="frame-link" href="full-width-status/catboy-0.png" title="查看原始尺寸">
+        <img id="frame" width="1280" height="820" src="full-width-status/catboy-0.png" alt="霓虹港深色主题的 Catboy 欢迎页">
+      </a>
+      <figcaption>
+        <span id="caption" aria-live="polite">霓虹港 · 深色</span>
+        <div class="tools">
+          <span id="mode">Rune 离屏截图</span>
+          <button id="motion-toggle" type="button" aria-pressed="true">暂停动效</button>
+        </div>
+      </figcaption>
+    </figure>
+  </main>
+  <script>
+    const gallery = [
+      { name: "霓虹港", dark: true, page: "#17162f", control: "#211f42", accent: "#49e3ef" },
+      { name: "月球表面", dark: true, page: "#181e26", control: "#252e39", accent: "#a2d6ff" },
+      { name: "暮色穹顶", dark: true, page: "#151b31", control: "#212c47", accent: "#f6c579" },
+      { name: "春日农场", dark: false, page: "#fff9e6", control: "#fff6d9", accent: "#396818" },
+      { name: "风之旷野", dark: false, page: "#edfbf5", control: "#d9f6ef", accent: "#006653" },
+      { name: "蘑菇浅滩", dark: false, page: "#f3faff", control: "#ddefff", accent: "#b73241" },
+      { name: "西部牧场", dark: false, page: "#fff2dd", control: "#f9e5c9", accent: "#983b24" },
+      { name: "无背景 · 深色", dark: true, page: "#1b1d20", control: "#20222a", accent: "#90d8ff" },
+      { name: "无背景 · 浅色", dark: false, page: "#f6eee2", control: "#fbf2e6", accent: "#337772" },
+    ];
+    const bar = document.getElementById("scenes");
+    const frame = document.getElementById("frame");
+    const link = document.getElementById("frame-link");
+    const motionToggle = document.getElementById("motion-toggle");
+    const mode = document.getElementById("mode");
+    const clips = new Map([[0, "full-width-status/neon.webp"], [3, "full-width-status/farm.webp"]]);
+    let playing = true;
+    let current = 0;
+    const buttons = gallery.map((scene, index) => {
+      const button = document.createElement("button");
+      const dot = document.createElement("span");
+      dot.style.setProperty("--dot", scene.accent);
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot, scene.name);
+      button.addEventListener("click", () => select(index));
+      bar.append(button);
+      return button;
+    });
+
+    function select(index) {
+      current = index;
+      const scene = gallery[index];
+      const style = document.documentElement.style;
+      style.colorScheme = scene.dark ? "dark" : "light";
+      style.setProperty("--page", scene.page);
+      style.setProperty("--control", scene.control);
+      style.setProperty("--accent", scene.accent);
+      style.setProperty("--ink", scene.dark ? "#f2f3f9" : "#3b2f25");
+      style.setProperty("--muted", scene.dark ? "#c5c8da" : "#685444");
+      style.setProperty("--edge", scene.dark ? "#556077" : "#c2b5a6");
+      const caption = index < 7 ? scene.name + (scene.dark ? " · 深色" : " · 浅色") : scene.name;
+      const art = document.getElementById("art-source");
+      art.href = scene.dark ? "dark-coat/catboy-dark.svg" : "catboy.svg";
+      art.textContent = scene.dark ? "深色矢量稿" : "浅色矢量稿";
+      const coat = scene.dark ? "烟紫灰" : "奶油色";
+      document.getElementById("caption").textContent = caption + " · " + coat;
+      frame.alt = caption + "的 Catboy 欢迎页";
+      const still = "full-width-status/catboy-" + index + ".png";
+      const clip = clips.get(index);
+      const moving = Boolean(clip && playing);
+      link.href = still;
+      frame.src = moving ? clip : still;
+      mode.textContent = moving ? "Rune 离屏动效" : "Rune 离屏截图";
+      motionToggle.hidden = !clip;
+      motionToggle.setAttribute("aria-pressed", String(moving));
+      motionToggle.textContent = moving ? "暂停动效" : "播放动效";
+      buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+    }
+
+    motionToggle.addEventListener("click", () => {
+      playing = !playing;
+      select(current);
+    });
+
+    bar.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        select((current + (event.key === "ArrowRight" ? 1 : gallery.length - 1)) % gallery.length);
+        buttons[current].focus();
+      }
+    });
+    select(0);
+  </script>
+</body>
+</html>

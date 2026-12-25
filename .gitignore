@@ -40,4 +40,4 @@ Thumbs.db
 /.cargo/config.toml
 
 # Local UI reference prototypes & visual assets
-/ui-reference/
+# /ui-reference/

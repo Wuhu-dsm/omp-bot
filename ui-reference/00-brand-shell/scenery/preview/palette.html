@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>七景配色 · omp-bot</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--base,#17162f);color:var(--ink,#f2f6ff);font:14px/1.55 'Microsoft YaHei UI',sans-serif}
+main{max-width:1360px;margin:auto;padding:24px clamp(12px,3vw,40px)}
+header,footer,nav,section,aside,button{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}
+small{font:600 11px/1.8 system-ui;letter-spacing:.13em;color:var(--accent)}
+h1{font-size:24px;font-weight:650;letter-spacing:1px;margin:0}#tone{font-size:14px;font-weight:400;letter-spacing:0;opacity:.8}
+nav{margin:16px 0;gap:8px}
+button{border:1px solid color-mix(in srgb,currentColor 18%,transparent);cursor:pointer;color:inherit;background:transparent;font:inherit;border-radius:12px;padding:8px 14px;gap:9px}
+nav button{flex:auto;justify-content:center}
+button[aria-pressed=true]{color:var(--accent);border-color:currentColor;background:color-mix(in srgb,currentColor 9%,transparent)}
+button:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+i{display:inline-block;width:13px;height:13px;border-radius:50%;box-shadow:0 0 0 1px #8885}
+article {display:flex;justify-content:center}article img{width:100%;max-width:min(1280px,calc((100vh - 233px)*1.56));display:block;border-radius:13px;box-shadow:0 0 0 1px #90909d45,0 14px 36px #0001}
+article a{display:flex;width:100%;justify-content:center;cursor:zoom-in}
+footer{padding-top:18px;font-size:13px}footer a{color:var(--accent);text-underline-offset:3px}
+#swatches{display:flex;gap:6px}#swatches i{width:22px;height:22px;border-radius:6px}
+@media(max-width:840px),(max-height:620px){article img{max-width:100%}nav{gap:5px}button{font-size:13px;padding:6px 10px}main{padding-top:12px}}
+</style></head>
+<body><main>
+<header><div><small>OMP-BOT　 /　 七景配色</small><section><h1 id="title" aria-live="polite"></h1><span id="tone"></span><span id="swatches"></span></section></div>
+<aside aria-label="显示状态"><button id="welcome">欢迎页 · 输入焦点</button><button id="solid">双侧栏 · 减少透明度</button></aside></header>
+<nav id="bar" aria-label="切换场景"></nav>
+<article><a id="full" title="查看原始分辨率" target="_blank" rel="noopener"><img id="frame" alt="原生工作台离屏画面"></a></article>
+<footer><span>Rune 离屏定帧 · 1280 × 820　左右键切换，点击画面看原图</span><section>
+<a href="frames/plain.png">关闭背景</a><a href="frames/both-sides.png">透明双栏</a><a href="frames/dark-gallery.png">深色设置</a><a href="frames/light-gallery-top.png">浅色设置</a>
+</section></footer></main>
+<script>
+const data=[["霓虹港","深蓝紫 · 霓虹青与玫红","#17162f","#211f42","#49e3ef","#ff80bd","#52def2"],["月球表面","石墨灰 · 冰川蓝与银白","#181e26","#252e39","#a2d6ff","#e3eefa","#92cfff"],["暮色穹顶","暗夜靛蓝 · 古铜金","#151b31","#212c47","#f6c579","#f99d79","#eab16b"],["春日农场","奶油白 · 嫩草绿","#fff9e6","#fff6d9","#396818","#936010","#467e20"],["风之旷野","淡青白 · 翡翠绿","#edfbf5","#d9f6ef","#006653","#186f93","#007961"],["蘑菇浅滩","天空蓝白 · 珊瑚红","#f3faff","#ddefff","#b73241","#216da1","#cc3c41"],["西部牧场","暖沙米色 · 赤陶红","#fff2dd","#f9e5c9","#983b24","#86551e","#af4b2c"]];
+const get=id=>document.getElementById(id);
+let current=0, solid=false;
+function chip(color,title){
+ const el=document.createElement('i');el.style.background=color;el.title=title+' '+color;return el
+}
+const list=data.map(([name,,base,side,accent,alt,button],n)=>{
+ const el=document.createElement("button");el.append(chip(button,name),name);el.onclick=()=>show(n);get("bar").append(el);return el
+});
+function show(n){
+ current=(n+data.length)%data.length;
+ const [name,tone,base,side,accent,alt,button]=data[current];
+ const root=document.body.style;
+ root.setProperty("--base",base);root.setProperty("--ink",current<3?"#e8ecf4":"#3b2f25");root.setProperty("--accent",accent);
+ get("title").textContent=name;get("tone").textContent=tone;
+ get("swatches").replaceChildren(chip(side,"侧栏"),chip(accent,"强调"),chip(alt,"辅助"),chip(button,"发送"));
+ list.forEach((el,i)=>el.setAttribute("aria-pressed",String(i===current)));
+ get("welcome").setAttribute("aria-pressed",String(!solid));get("solid").setAttribute("aria-pressed",String(solid));
+ get("frame").alt=name+(solid?" · 实色双栏":" · 输入焦点");
+ const url="frames/"+(solid?"solid-":"palette-")+current+".png";
+ get("frame").src=url;get("full").href=url;
+}
+get("welcome").onclick=()=>{solid=false;show(current)};
+get("solid").onclick=()=>{solid=true;show(current)};
+document.addEventListener("keydown",ev=>{
+ if(ev.key==="ArrowRight"||ev.key==="ArrowLeft"){ev.preventDefault();show(current+(ev.key==="ArrowRight"?1:-1));list[current].focus()}
+});
+show(0);
+</script></body></html>
