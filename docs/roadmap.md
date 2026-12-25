@@ -18,7 +18,7 @@
 | M5 | 模型与运行配置 | M5.1（当前 `Draft` 草案，须定稿签收后再编码）与 M5.2–M5.5（当前 `Unprototyped`）：首次向导、OAuth/密钥、Model Hub/预设、十页签设置与额度用量。严格受原型先行门禁约束。 |
 | M6 | Agent 与高级工作流 | M6.1–M6.5（当前 `Unprototyped`）：Agent Hub、后台作业、Todo、Goal/Vibe/Precise/全局暂停/定时与协作，原生对接 `BatchWorktree` / `FullRepo` 与上游 `__omp_worker_daemon` 14 模块。严格受原型先行门禁约束。 |
 | M7 | 命令与扩展生态 | M7.1–M7.5（当前 `Unprototyped`）：全量内置/文件/技能命令、市场插件、MCP 管理与扩展 UI。严格受原型先行门禁约束。 |
-| M8 | 系统集成与特殊能力 | M8.1–M8.6（当前 `Unprototyped`）：PTY、外部编辑器、语音/STT/Live、录制直播、统计看板与纯行扩展（严格受原型先行门禁约束）；M8.7 `/wrapped` 年度回顾阻塞待裁决。 |
+| M8 | 系统集成与特殊能力 | M8.1–M8.6（当前 `Unprototyped`）：PTY、外部编辑器、语音/STT/Live、录制直播、统计看板与纯行扩展（严格受原型先行门禁约束）。 |
 | M9 | 全量对标与发布 | M9.1–M9.3：跨阶段组合与 F01–F17 全量重验、多仓库/10+ Worktree/Hot-Cold/LSP/MTP 长期稳态复核、安装升级回退与正式签收。 |
 
 ### 能力覆盖矩阵
@@ -48,4 +48,4 @@
 ## 范围之外
 
 - Android / iOS 移动端已选定 Flutter，多网关及远程 Bot 接入仅预留 3 处零成本底座接缝（`crates/supervisor` 无 Rune 边界、`ApprovalArbiter`、`SessionStartMeta`），不在 M0–M9 内实施 Bot 业务。
-- 明确排除的功能（Vim/Emacs、`/copy`、`/open`、暂停/继续发送按钮、R9 HTML 预览卡与离线沙箱、`omp predict` UI、提权 ETW 门禁等）见 [用户决策](decisions.md)。
+- 明确排除的功能（Vim/Emacs、`/copy`、`/open`、`/wrapped` 年度回顾、暂停/继续发送按钮、R9 HTML 预览卡与离线沙箱、`omp predict` UI、提权 ETW 门禁等）见 [用户决策](decisions.md)。

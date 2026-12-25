@@ -41,4 +41,4 @@
 | `omp predict` 引擎对比页 | 不做桌面 UI | 仅保留 CLI 入口；整句预测默认关闭（`composer.predictions: false`）。 |
 | 提权 `PresentMon` / ETW 性能门禁 | 永久不作门禁（2026-12-22） | 仅作可选专项诊断；正式与日常内存严格分列 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet` 三列。 |
 | 移动端（Flutter）与多网关 | 暂不纳入 M0–M9 | 移动端已选定 Flutter，多网关待后续扩展。 |
-| `/wrapped` 年度回顾 | 待裁决（M8.7 阻塞） | 上游已移除，需决定恢复等价能力或正式排除。 |
+| `/wrapped` 年度回顾 | 不做（2026-12-25） | 上游已移除，已从 M8（原 M8.7）正式移出并排除。 |

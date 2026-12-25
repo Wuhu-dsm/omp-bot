@@ -2,7 +2,7 @@
 
 [路线图](roadmap.md) · [技术架构](architecture.md) · [技术选型](tech-selection.md) · [测试规格与门禁](testing.md) · [UI 规格](ui-spec.md)
 
-本表是 4.0 阶段全局唯一验收状态总表。**M0–M9 全部切片及 L4 真机项已按 4.0 架构（`crates/supervisor` + `crates/protocol` + `crates/app` + `runtime/omp-compat/` + `runtime/omp-worker/` + 只读 `vendor/oh-my-pi`）清零重置为 `待验`（M8.7 为 `阻塞`）**，不再沿用任何历史 2.0 验收记录。所有涉及未定稿界面的切片受 [UI 规格](ui-spec.md#原型状态矩阵prototype-gate) 的 HTML + JS 原型先行门禁约束。
+本表是 4.0 阶段全局唯一验收状态总表。**M0–M9 全部切片及 L4 真机项已按 4.0 架构（`crates/supervisor` + `crates/protocol` + `crates/app` + `runtime/omp-compat/` + `runtime/omp-worker/` + 只读 `vendor/oh-my-pi`）清零重置为 `待验`**，不再沿用任何历史 2.0 验收记录。所有涉及未定稿界面的切片受 [UI 规格](ui-spec.md#原型状态矩阵prototype-gate) 的 HTML + JS 原型先行门禁约束。
 
 ## M0 4.0 底座与契约冻结
 
@@ -109,7 +109,6 @@
 | M8.4 | 直播、发布、录制、回放、剪辑、时序、尺寸与脱敏 | 先完成 HTML+JS 原型确认；原播放器回放非空、脱敏准确，直播独立验证 | 待验 | — |
 | M8.5 | 统计、追踪、性能、调试、日志、独立看板与基准 | 先完成 HTML+JS 原型确认；筛选/导出/暂停/退出返焦点正常 | 待验 | — |
 | M8.6 | 纯行扩展、指针、画布、特殊媒体与非结构化终端交互 | 先完成 HTML+JS 原型确认；真窗口命中/重排/原回调一致，无通用占位卡 | 待验 | — |
-| M8.7 | 历史差异 `/wrapped` 年度回顾 | 上游已移除，需裁决恢复等价或正式排除 | 阻塞 | — |
 
 ## M9 全量对标与发布
 
