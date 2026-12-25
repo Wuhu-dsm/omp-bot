@@ -1,0 +1,18 @@
+{
+  "name": "@omp-bot/omp-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/worker.ts",
+  "types": "./src/worker.ts",
+  "scripts": {
+    "check:types": "bun check --no-script -p tsconfig.json",
+    "smoke": "bun src/cli.ts --smoke"
+  },
+  "dependencies": {
+    "@oh-my-pi/pi-coding-agent": "link:../../vendor/oh-my-pi/packages/coding-agent",
+    "@oh-my-pi/pi-natives": "link:../../vendor/oh-my-pi/packages/natives",
+    "@oh-my-pi/pi-utils": "link:../../vendor/oh-my-pi/packages/utils",
+    "@omp-bot/omp-compat": "workspace:*"
+  }
+}

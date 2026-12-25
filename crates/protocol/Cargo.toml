@@ -1,0 +1,13 @@
+[package]
+name = "omp-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wire schemas, 8 RenderBlock categories, SwitchGate, Blob chunking, and Bot session metadata for omp-bot 4.0."
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

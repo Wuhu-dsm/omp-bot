@@ -1,0 +1,20 @@
+{
+  "name": "omp-bot",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "runtime/*"
+  ],
+  "dependencies": {
+    "@oh-my-pi/omptype": "link:./vendor/oh-my-pi/packages/omptype",
+    "@oh-my-pi/pi-agent-core": "link:./vendor/oh-my-pi/packages/agent",
+    "@oh-my-pi/pi-ai": "link:./vendor/oh-my-pi/packages/ai",
+    "@oh-my-pi/pi-coding-agent": "link:./vendor/oh-my-pi/packages/coding-agent",
+    "@oh-my-pi/pi-natives": "link:./vendor/oh-my-pi/packages/natives",
+    "@oh-my-pi/pi-utils": "link:./vendor/oh-my-pi/packages/utils"
+  },
+  "scripts": {
+    "check:types": "bun --cwd=runtime/omp-compat run check:types && bun --cwd=runtime/omp-worker run check:types",
+    "smoke:worker": "bun runtime/omp-worker/src/cli.ts --smoke"
+  }
+}

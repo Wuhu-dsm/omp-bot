@@ -1,0 +1,19 @@
+[package]
+name = "omp-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rust + Rune desktop shell skeleton for omp-bot 4.0."
+
+[dependencies]
+omp-protocol = { workspace = true }
+omp-supervisor = { workspace = true }
+procwatch = { workspace = true }
+rune = { workspace = true }
+rune-edit = { workspace = true }
+rune-headless = { workspace = true }
+rune-kit = { workspace = true }
+rune-kit-core = { workspace = true }
+rune-url = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

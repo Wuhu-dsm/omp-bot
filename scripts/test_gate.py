@@ -1,0 +1,291 @@
+"""Unit tests for scripts/gate.py 4.0 invariants."""
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate
+
+
+class GateChecksTest(unittest.TestCase):
+    def _write(self, root: Path, rel: str, content: str) -> str:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding='utf-8')
+        return rel
+
+    def _seed_prototype_docs(self, root: Path, matrix_rows: str) -> set[str]:
+        clause = gate.PROTOTYPE_GATE_CLAUSE + '。'
+        files = {
+            self._write(root, 'AGENTS.md', f'# AGENTS\n\n{clause}\n'),
+            self._write(root, 'docs/roadmap.md', f'# Roadmap\n\n{clause}\n'),
+            self._write(root, 'docs/testing.md', f'# Testing\n\n{clause}\n'),
+            self._write(
+                root,
+                'docs/ui-spec.md',
+                (
+                    f'# UI Spec\n\n{clause}\n\n'
+                    '## 原型状态矩阵（Prototype Gate）\n\n'
+                    '| 切片 | 原型状态 | 源码模块前缀 | 参考资产 |\n'
+                    '| --- | --- | --- | --- |\n'
+                    f'{matrix_rows}\n'
+                ),
+            ),
+        }
+        return files
+
+    def test_webview_forbidden_api_and_slot_across_crates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad1 = self._write(
+                root,
+                gate.WEBVIEW_MODULE,
+                'fn x() { let _ = slot(v, 34); AddHostObjectToScript(); }',
+            )
+            bad2 = self._write(
+                root,
+                'crates/protocol/src/other.rs',
+                'fn y() { let _ = register_event(h, 50, cb); PostWebMessageAsJson(); }',
+            )
+            errors = gate.check_native_and_deps(root, {bad1, bad2})
+            self.assertTrue(any('AddHostObjectToScript' in e for e in errors))
+            self.assertTrue(any('slot(v, 34' in e for e in errors))
+            self.assertTrue(any('PostWebMessageAsJson' in e for e in errors))
+            self.assertTrue(any('register_event(h, 50' in e for e in errors))
+
+    def test_webview_marker_outside_drawer_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = self._write(
+                root,
+                'crates/app/src/other.rs',
+                'const D: &str = concat!("EmbeddedBrowser", "WebView.dll");',
+            )
+            errors = gate.check_native_and_deps(root, {bad})
+            self.assertTrue(any('WebView2 loading is allowed only' in e for e in errors))
+
+    def test_crate_boundaries_and_banned_crates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sup_toml = self._write(
+                root,
+                'crates/supervisor/Cargo.toml',
+                '[dependencies]\nrune-kit = "0.1"\nprocwatch = "0.1"\n',
+            )
+            sup_rs = self._write(
+                root,
+                'crates/supervisor/src/bad.rs',
+                'use rune::El;\nfn f() { let _ = procwatch::memory_usage(); }\n',
+            )
+            app_toml = self._write(
+                root,
+                'crates/app/Cargo.toml',
+                '[dependencies]\nrusqlite = "0.32"\ntokio = "1"\nwry = "0.1"\n',
+            )
+            app_rs = self._write(
+                root,
+                'crates/app/src/bad_db.rs',
+                'const DLL: &str = concat!("win", "sqlite3");\n',
+            )
+            proto_rs = self._write(
+                root,
+                'crates/protocol/src/bad_db.rs',
+                'use sqlx::Row;\n',
+            )
+            rpc_ts = self._write(
+                root,
+                'runtime/omp-worker/src/bad.ts',
+                'import { runRpcMode } from "x";\n',
+            )
+            pkg = self._write(
+                root,
+                'package.json',
+                '{"dependencies": {"electron": "30.0.0"}}',
+            )
+            lock = self._write(
+                root,
+                'Cargo.lock',
+                (
+                    '[[package]]\nname = "omp-supervisor"\ndependencies = ["rune 0.1.0"]\n'
+                    '[[package]]\nname = "omp-app"\ndependencies = ["winsqlite3 0.1.0"]\n'
+                    '[[package]]\nname = "tokio"\n'
+                ),
+            )
+            files = {sup_toml, sup_rs, app_toml, app_rs, proto_rs, rpc_ts, pkg, lock}
+            errors = gate.check_native_and_deps(root, files)
+            self.assertTrue(any('crates/supervisor/Cargo.toml' in e and 'rune-kit' in e for e in errors))
+            self.assertTrue(any('crates/supervisor/Cargo.toml' in e and 'procwatch' in e for e in errors))
+            self.assertTrue(any('crates/supervisor/src/bad.rs' in e for e in errors))
+            self.assertTrue(any('crates/app/Cargo.toml' in e and 'rusqlite' in e for e in errors))
+            self.assertTrue(any('crates/app/Cargo.toml' in e and 'tokio' in e for e in errors))
+            self.assertTrue(any('crates/app/Cargo.toml' in e and 'wry' in e for e in errors))
+            self.assertTrue(any('crates/app/src/bad_db.rs' in e for e in errors))
+            self.assertTrue(any('crates/protocol/src/bad_db.rs' in e for e in errors))
+            self.assertTrue(any('runRpcMode' in e for e in errors))
+            self.assertTrue(any('electron' in e for e in errors))
+            self.assertTrue(any('omp-supervisor must not depend on rune' in e for e in errors))
+            self.assertTrue(any('omp-app must not depend on winsqlite3' in e for e in errors))
+
+    def test_cargo_lock_transitive_rune_via_protocol_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lock = self._write(
+                root,
+                'Cargo.lock',
+                (
+                    '[[package]]\nname = "omp-supervisor"\nversion = "0.1.0"\n'
+                    'dependencies = ["omp-protocol 0.1.0"]\n\n'
+                    '[[package]]\nname = "omp-protocol"\nversion = "0.1.0"\n'
+                    'dependencies = ["helper-bridge 0.1.0"]\n\n'
+                    '[[package]]\nname = "helper-bridge"\nversion = "0.1.0"\n'
+                    'dependencies = ["rune-kit 0.1.0", "procwatch 0.1.0"]\n\n'
+                    '[[package]]\nname = "omp-app"\nversion = "0.1.0"\n'
+                    'dependencies = ["omp-protocol 0.1.0"]\n'
+                ),
+            )
+            errors = gate.check_native_and_deps(root, {lock})
+            self.assertTrue(any(
+                'omp-supervisor must not depend on rune-kit' in e
+                and 'omp-supervisor -> omp-protocol -> helper-bridge -> rune-kit' in e
+                for e in errors
+            ))
+            self.assertTrue(any('omp-supervisor must not depend on procwatch' in e for e in errors))
+
+    def test_app_allows_supervisor_sqlite_error_type(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ok = self._write(
+                root,
+                'crates/app/src/lib.rs',
+                'use omp_supervisor::{SqliteError, SupervisorFrontendBoundary};\npub fn f() {}\n',
+            )
+            self.assertEqual(gate.check_native_and_deps(root, {ok}), [])
+
+    def test_cfg_test_stripped_for_boundary_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ok = self._write(
+                root,
+                'crates/app/src/sample.rs',
+                'fn prod() {}\n#[cfg(test)]\nmod t { fn f() { let _ = "winsqlite3"; } }\n',
+            )
+            self.assertEqual(gate.check_native_and_deps(root, {ok}), [])
+
+    def test_anti_bloat_stray_scripts_tests_and_sizes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            f1 = self._write(root, 'scripts/prove_extra.py', 'print(1)\n')
+            f2 = self._write(root, 'crates/supervisor/tests/extra.rs', 'fn a() {}\n')
+            f3 = self._write(
+                root,
+                'crates/protocol/src/l3_bad.rs',
+                'fn l3_a() {}\nfn l3_b() {}\nfn l3_c() {}\nfn l3_d() {}\n',
+            )
+            f4 = self._write(root, 'crates/app/src/new_huge.rs', '\n'.join(['// x'] * 801))
+            f5 = self._write(root, 'crates/app/src/warn_me.rs', '\n'.join(['// x'] * 505))
+            errors, warnings = gate.check_anti_bloat(root, {f1, f2, f3, f4, f5})
+            self.assertTrue(any('unexpected top-level scripts' in e for e in errors))
+            self.assertTrue(any('stray verification' in e for e in errors))
+            self.assertTrue(any('consolidate tests/*.rs' in e for e in errors))
+            self.assertTrue(any('hard cap <= 3' in e for e in errors))
+            self.assertTrue(any('new_huge.rs' in e for e in errors))
+            self.assertTrue(any('warn_me.rs' in w for w in warnings))
+
+    def test_docs_8_core_docs_and_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {self._write(root, d, '# ok\n') for d in gate.CORE_DOCS}
+            files.add(self._write(root, 'README.md', '[good](docs/roadmap.md) [bad](docs/missing.md)\n'))
+            errors = gate.check_docs(root, files)
+            self.assertEqual(len(errors), 1)
+            self.assertIn('docs/missing.md', errors[0])
+
+            missing_files = files - {'docs/tech-selection.md'}
+            errors2 = gate.check_docs(root, missing_files)
+            self.assertTrue(any('docs/tech-selection.md: missing required core doc' in e for e in errors2))
+
+    def test_prototype_gate_matrix_and_clauses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = self._seed_prototype_docs(
+                root,
+                (
+                    '| M2.2 对话流 | Signed | `crates/app/src/conversation/` | `M2-conversation/` |\n'
+                    '| M4.1 多根概览 | TextDecisionOnly | `crates/app/src/overview` | `M4-workbench/` |\n'
+                    '| M5.1 引导向导 | Draft | `crates/app/src/onboarding/` | `M5-setup-draft/` |\n'
+                    '| M6.1 扩展面板 | Unprototyped | `crates/app/src/extensions/` | - |'
+                ),
+            )
+            # Foundation + Signed + TextDecisionOnly pass
+            files.add(self._write(root, 'crates/app/src/main.rs', 'fn main() {}'))
+            files.add(self._write(root, 'crates/app/src/lib.rs', 'pub fn x() {}'))
+            files.add(self._write(root, 'crates/app/src/webview.rs', 'pub fn w() {}'))
+            files.add(self._write(root, 'crates/app/src/shell.rs', 'pub fn s() {}'))
+            files.add(self._write(root, 'crates/app/src/conversation/mod.rs', 'pub fn c() {}'))
+            files.add(self._write(root, 'crates/app/src/overview.rs', 'pub fn o() {}'))
+            self.assertEqual(gate.check_prototype_gate(root, files), [])
+
+            # Draft, Unprototyped, Unregistered, and tracked HTML fail
+            files.add(self._write(root, 'crates/app/src/onboarding/mod.rs', 'pub fn d() {}'))
+            files.add(self._write(root, 'crates/app/src/extensions/view.rs', 'pub fn u() {}'))
+            files.add(self._write(root, 'crates/app/src/rogue.rs', 'pub fn r() {}'))
+            files.add(self._write(root, 'docs/mock.html', '<html></html>'))
+            errors = gate.check_prototype_gate(root, files)
+            self.assertTrue(any('onboarding/mod.rs' in e and 'Draft' in e for e in errors))
+            self.assertTrue(any('extensions/view.rs' in e and 'Unprototyped' in e for e in errors))
+            self.assertTrue(any('rogue.rs' in e and 'not mapped' in e for e in errors))
+            self.assertTrue(any('docs/mock.html' in e for e in errors))
+
+    def test_prototype_gate_rejects_ui_reference_import_and_missing_clause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = self._seed_prototype_docs(root, '| M2.2 | Signed | `crates/app/src/conv/` | `M2/` |')
+            self._write(root, 'docs/roadmap.md', '# Roadmap without clause\n')
+            bad_rs = self._write(root, 'crates/app/src/lib.rs', 'const P: &str = "ui-reference/index.html";')
+            bad_ts = self._write(root, 'runtime/omp-worker/src/a.ts', 'const p = "ui-reference/00-brand-shell";')
+            files |= {bad_rs, bad_ts}
+            proto_errors = gate.check_prototype_gate(root, files)
+            dep_errors = gate.check_native_and_deps(root, files)
+            self.assertTrue(any('docs/roadmap.md: missing mandatory' in e for e in proto_errors))
+            self.assertTrue(any('crates/app/src/lib.rs' in e and 'ui-reference/' in e for e in dep_errors))
+            self.assertTrue(any('runtime/omp-worker/src/a.ts' in e and 'ui-reference/' in e for e in dep_errors))
+
+    def test_fork_ledger_readonly_submodule_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'vendor/oh-my-pi/.git').mkdir(parents=True)
+            files = {
+                self._write(root, 'README.md', f'omp-bot @ {gate.LOCKED_OMP_SHA}\n'),
+                self._write(root, 'docs/fork-ledger.md', f'locked: {gate.LOCKED_OMP_SHA}\n'),
+            }
+
+            def fake_run(cmd, **_kwargs):
+                if cmd[-2:] == ['status', '--short']:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=' M dirty.ts\n', stderr='')
+                if cmd[-2:] == ['rev-parse', 'HEAD']:
+                    return subprocess.CompletedProcess(cmd, 0, stdout='deadbeef' * 5 + '\n', stderr='')
+                if cmd[-1] == 'refs/remotes/upstream/main':
+                    return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+                if cmd[-1] == 'upstream/main..HEAD':
+                    return subprocess.CompletedProcess(cmd, 0, stdout='2\n', stderr='')
+                return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+
+            with mock.patch.object(
+                gate.subprocess,
+                'check_output',
+                return_value=f'160000 {gate.LOCKED_OMP_SHA} 0\tvendor/oh-my-pi\n',
+            ), mock.patch.object(gate.subprocess, 'run', side_effect=fake_run):
+                errors = gate.check_fork_ledger(root, files)
+
+            self.assertTrue(any('strictly read-only and clean' in e for e in errors))
+            self.assertTrue(any('HEAD' in e and '!= locked SHA' in e for e in errors))
+            self.assertTrue(any('2 local commit(s) ahead' in e for e in errors))
+
+
+if __name__ == '__main__':
+    unittest.main()

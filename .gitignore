@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.bun-cache/
+
+# Build & TypeScript outputs
+dist/
+build/
+out/
+release/
+target/
+*.tsbuildinfo
+
+# Logs & caches
+__pycache__/
+*.py[cod]
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+.cache/
+coverage/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Coding agent intermediate artifacts
+/attachments/
+
+# Local UI reference prototypes & visual assets
+/ui-reference/

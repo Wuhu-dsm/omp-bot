@@ -1,0 +1,8 @@
+[patch."https://github.com/anomalyco/rune"]
+rune = { path = "D:/Codex/work/omp-rune/fe9b5cf/crates/rune" }
+rune-kit = { path = "D:/Codex/work/omp-rune/fe9b5cf/crates/rune-kit" }
+rune-kit-core = { path = "D:/Codex/work/omp-rune/fe9b5cf/crates/rune-kit-core" }
+rune-edit = { path = "D:/Codex/work/omp-rune/fe9b5cf/crates/rune-edit" }
+rune-headless = { path = "D:/Codex/work/omp-rune/fe9b5cf/crates/rune-headless" }
+rune-url = { path = "D:/Codex/work/omp-rune/fe9b5cf/crates/rune-url" }
+procwatch = { path = "D:/Codex/work/omp-rune/fe9b5cf/crates/procwatch" }

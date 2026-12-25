@@ -1,0 +1,54 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "omp-bot",
+      "dependencies": {
+        "@oh-my-pi/omptype": "link:./vendor/oh-my-pi/packages/omptype",
+        "@oh-my-pi/pi-agent-core": "link:./vendor/oh-my-pi/packages/agent",
+        "@oh-my-pi/pi-ai": "link:./vendor/oh-my-pi/packages/ai",
+        "@oh-my-pi/pi-coding-agent": "link:./vendor/oh-my-pi/packages/coding-agent",
+        "@oh-my-pi/pi-natives": "link:./vendor/oh-my-pi/packages/natives",
+        "@oh-my-pi/pi-utils": "link:./vendor/oh-my-pi/packages/utils",
+      },
+    },
+    "runtime/omp-compat": {
+      "name": "@omp-bot/omp-compat",
+      "version": "0.1.0",
+      "dependencies": {
+        "@oh-my-pi/pi-agent-core": "link:../../vendor/oh-my-pi/packages/agent",
+        "@oh-my-pi/pi-coding-agent": "link:../../vendor/oh-my-pi/packages/coding-agent",
+        "@oh-my-pi/pi-natives": "link:../../vendor/oh-my-pi/packages/natives",
+        "@oh-my-pi/pi-utils": "link:../../vendor/oh-my-pi/packages/utils",
+      },
+    },
+    "runtime/omp-worker": {
+      "name": "@omp-bot/omp-worker",
+      "version": "0.1.0",
+      "dependencies": {
+        "@oh-my-pi/pi-coding-agent": "link:../../vendor/oh-my-pi/packages/coding-agent",
+        "@oh-my-pi/pi-natives": "link:../../vendor/oh-my-pi/packages/natives",
+        "@oh-my-pi/pi-utils": "link:../../vendor/oh-my-pi/packages/utils",
+        "@omp-bot/omp-compat": "workspace:*",
+      },
+    },
+  },
+  "packages": {
+    "@oh-my-pi/omptype": ["@oh-my-pi/omptype@link:./vendor/oh-my-pi/packages/omptype", {}],
+
+    "@oh-my-pi/pi-agent-core": ["@oh-my-pi/pi-agent-core@link:./vendor/oh-my-pi/packages/agent", {}],
+
+    "@oh-my-pi/pi-ai": ["@oh-my-pi/pi-ai@link:./vendor/oh-my-pi/packages/ai", {}],
+
+    "@oh-my-pi/pi-coding-agent": ["@oh-my-pi/pi-coding-agent@link:./vendor/oh-my-pi/packages/coding-agent", { "bin": { "omp": "src/cli.ts" } }],
+
+    "@oh-my-pi/pi-natives": ["@oh-my-pi/pi-natives@link:./vendor/oh-my-pi/packages/natives", {}],
+
+    "@oh-my-pi/pi-utils": ["@oh-my-pi/pi-utils@link:./vendor/oh-my-pi/packages/utils", {}],
+
+    "@omp-bot/omp-compat": ["@omp-bot/omp-compat@workspace:runtime/omp-compat"],
+
+    "@omp-bot/omp-worker": ["@omp-bot/omp-worker@workspace:runtime/omp-worker"],
+  }
+}

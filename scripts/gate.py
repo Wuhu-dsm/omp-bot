@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""omp-bot 4.0 unified verification gate (--fast, --pr, --milestone)."""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_lib.deps_checks import (  # noqa: F401
+    ALLOWED_TOP_SCRIPTS,
+    BANNED_NET_ASYNC_CRATES,
+    BANNED_SQLITE_CRATES,
+    BANNED_WEB_CRATES,
+    CRATE_DIRS,
+    WEBVIEW_MODULE,
+    check_anti_bloat,
+    check_native_and_deps,
+    is_production_code,
+    is_rust_test_file,
+)
+from gate_lib.docs_checks import (  # noqa: F401
+    ALLOWED_APP_STATUSES,
+    CORE_DOCS,
+    FOUNDATION_APP_MODULES,
+    LOCKED_OMP_SHA,
+    PROTOTYPE_GATE_CLAUSE,
+    PROTOTYPE_GATE_DOCS,
+    VALID_PROTOTYPE_STATUSES,
+    check_docs,
+    check_fork_ledger,
+    check_prototype_gate,
+)
+from gate_lib.rust_strip import (  # noqa: F401
+    collapse_concats,
+    strip_c_comments,
+    strip_comments,
+    strip_rust_cfg_test,
+    strip_rust_code,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+FAST_WARN_S = 5.0
+PR_WARN_S = 60.0
+
+
+class GateFailure(Exception):
+    pass
+
+
+def list_repo_files(root: Path) -> set[str]:
+    out = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=root)
+    return {p for p in out.decode().split('\0') if p and (root / p).is_file() and not (root / p).is_symlink()}
+
+
+def check_ignored_tracked(root: Path) -> list[str]:
+    out = subprocess.check_output(['git', 'ls-files', '-z', '-ci', '--exclude-standard'], cwd=root)
+    return [f'{p}: ignored file is tracked (run git rm --cached)' for p in out.decode().split('\0') if p]
+
+
+def find_vcvars64() -> Path | None:
+    if sys.platform != 'win32' or shutil.which('cl.exe'):
+        return None
+    direct = Path(r'D:\VSBuildTools\BuildTools\VC\Auxiliary\Build\vcvars64.bat')
+    if direct.exists():
+        return direct
+    vswhere = Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')) / (
+        'Microsoft Visual Studio/Installer/vswhere.exe'
+    )
+    if vswhere.exists():
+        proc = subprocess.run(
+            [str(vswhere), '-latest', '-products', '*', '-property', 'installationPath'],
+            capture_output=True, text=True, check=False,
+        )
+        if proc.stdout.strip():
+            cand = Path(proc.stdout.strip()) / 'VC/Auxiliary/Build/vcvars64.bat'
+            if cand.exists():
+                return cand
+    return None
+
+
+def run_cargo(args: list[str], cwd: Path) -> None:
+    vcvars = find_vcvars64()
+    if vcvars is not None:
+        cmd = f'call "{vcvars}" >nul && {subprocess.list2cmdline(["cargo", *args])}'
+        proc = subprocess.run(cmd, cwd=cwd, shell=True, check=False)
+    else:
+        proc = subprocess.run(['cargo', *args], cwd=cwd, check=False)
+    if proc.returncode != 0:
+        raise GateFailure(f'cargo {" ".join(args)} failed (exit {proc.returncode})')
+
+
+def run_fast(root: Path) -> list[str]:
+    t0 = time.monotonic()
+    files = list_repo_files(root)
+    bloat_errors, warnings = check_anti_bloat(root, files)
+    errors = [
+        *check_ignored_tracked(root),
+        *check_native_and_deps(root, files),
+        *bloat_errors,
+        *check_docs(root, files),
+        *check_fork_ledger(root, files),
+        *check_prototype_gate(root, files),
+    ]
+    for w in warnings:
+        print(f'[WARN] {w}')
+    if errors:
+        raise GateFailure('\n'.join(errors))
+    elapsed = time.monotonic() - t0
+    print(f'[PASS] --fast ({len(files)} files checked in {elapsed:.2f}s)')
+    if elapsed > FAST_WARN_S:
+        print(f'[WARN] --fast exceeded {FAST_WARN_S:.1f}s guideline ({elapsed:.2f}s)', file=sys.stderr)
+    return warnings
+
+
+def run_pr(root: Path) -> None:
+    run_fast(root)
+    t0 = time.monotonic()
+    unit = subprocess.run(
+        [sys.executable, '-X', 'utf8', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'],
+        cwd=root, check=False,
+    )
+    if unit.returncode != 0:
+        raise GateFailure(f'script unit tests failed (exit {unit.returncode})')
+    bun_bin = shutil.which('bun') or 'bun'
+    for pkg_dir in ('runtime/omp-compat', 'runtime/omp-worker'):
+        if (root / pkg_dir / 'package.json').is_file():
+            proc = subprocess.run([bun_bin, '--cwd', pkg_dir, 'run', 'check:types'], cwd=root, check=False)
+            if proc.returncode != 0:
+                raise GateFailure(f'{pkg_dir} strict TypeScript check failed (exit {proc.returncode})')
+    run_cargo(['test', '--locked', '--offline', '--manifest-path', 'Cargo.toml', '--', '--skip', 'l3_'], cwd=root)
+    elapsed = time.monotonic() - t0
+    print(f'[PASS] --pr completed in {elapsed:.2f}s')
+    if elapsed > PR_WARN_S:
+        print(f'[WARN] --pr exceeded {PR_WARN_S:.1f}s guideline ({elapsed:.2f}s)', file=sys.stderr)
+
+
+def run_milestone(root: Path, *, require_l3: bool) -> None:
+    run_pr(root)
+    files = list_repo_files(root)
+    l3_count = sum(
+        len(re.findall(r'\bfn\s+l3_[A-Za-z0-9_]+\s*\(', (root / p).read_text(encoding='utf-8-sig')))
+        for p in files if p.startswith('crates/') and p.endswith('.rs')
+    )
+    if l3_count == 0:
+        if require_l3:
+            raise GateFailure('L3 smoke tests required but 0 `fn l3_*` found')
+        print('[INFO] L3 smoke pending L3 wiring (0 `fn l3_*` found)')
+        return
+    run_cargo(['test', '--locked', '--offline', '--manifest-path', 'Cargo.toml', '--', 'l3_'], cwd=root)
+    print(f'[PASS] --milestone L3 smoke ({l3_count} test(s))')
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--fast', action='store_true', help='Static invariants, boundaries, submodule, prototype gate, links')
+    mode.add_argument('--pr', action='store_true', help='Fast + test_gate.py + runtime typechecks + cargo test (skip l3_)')
+    mode.add_argument('--milestone', action='store_true', help='PR + capped l3_ smoke tests')
+    parser.add_argument('--require-l3', action='store_true', help='Fail --milestone if 0 l3_ tests exist')
+    args = parser.parse_args()
+    try:
+        if args.fast:
+            run_fast(REPO_ROOT)
+        elif args.pr:
+            run_pr(REPO_ROOT)
+        else:
+            run_milestone(REPO_ROOT, require_l3=args.require_l3)
+    except GateFailure as exc:
+        print(f'[FAIL]\n{exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
