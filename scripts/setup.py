@@ -28,6 +28,12 @@ RUNE_PATCH_CRATES = (
     'rune-url',
     'procwatch',
 )
+REQUIRED_NODE_MODULES = (
+    'node_modules',
+    'vendor/oh-my-pi/node_modules',
+    'runtime/omp-compat/node_modules',
+    'runtime/omp-worker/node_modules',
+)
 
 
 class SetupError(Exception):
@@ -118,6 +124,85 @@ def _check_local_cargo_config_paths() -> list[str]:
     return missing
 
 
+def missing_runtime_paths(root: Path) -> list[str]:
+    missing = [rel for rel in REQUIRED_NODE_MODULES if not (root / rel).is_dir()]
+    natives = root / 'vendor' / 'oh-my-pi' / 'packages' / 'natives' / 'native'
+    if not natives.is_dir() or not any(natives.glob('pi_natives.*.node')):
+        missing.append('vendor/oh-my-pi/packages/natives/native/pi_natives.*.node')
+    return missing
+
+
+def _unlink_dir(dst: Path) -> None:
+    if not os.path.lexists(dst):
+        return
+    if sys.platform == 'win32':
+        subprocess.run(['cmd', '/c', 'rmdir', str(dst)], capture_output=True, check=False)
+    else:
+        dst.unlink()
+
+
+def _link_dir(dst: Path, src: Path) -> None:
+    if os.path.lexists(dst):
+        if dst.is_dir() and not dst.is_symlink():
+            return
+        raise SetupError(f'link destination already exists: {dst}')
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == 'win32':
+        proc = subprocess.run(
+            ['cmd', '/c', 'mklink', '/J', str(dst), str(src)],
+            capture_output=True,
+            text=True,
+            errors='replace',
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise SetupError(f'failed to create junction {dst} -> {src}: {proc.stderr.strip() or proc.stdout.strip()}')
+    else:
+        os.symlink(src, dst, target_is_directory=True)
+
+
+def run_create_worktree(dest_raw: str, branch: str, base_ref: str) -> int:
+    if not dest_raw.strip():
+        raise SetupError('--worktree must not be empty')
+    if not branch.strip():
+        raise SetupError('--branch must not be empty')
+    dest = Path(dest_raw).expanduser().resolve()
+    if os.path.lexists(dest):
+        raise SetupError(f'worktree destination already exists: {dest}')
+    missing_src = missing_runtime_paths(REPO_ROOT)
+    if missing_src:
+        raise SetupError(f'source repo missing prerequisites: {", ".join(missing_src)} (run setup.py first)')
+    base_sha = _capture(['git', 'rev-parse', '--verify', '--end-of-options', base_ref])
+    if not base_sha:
+        raise SetupError(f'cannot resolve --base ref: {base_ref}')
+    print(f'[INFO] BASE={base_sha}')
+    _run(['git', 'worktree', 'add', '-b', branch, str(dest), base_sha])
+    created_links: list[Path] = []
+    try:
+        wt_sub = dest / 'vendor' / 'oh-my-pi'
+        _run(['git', 'clone', '--shared', '--no-checkout', str(SUBMODULE_DIR), str(wt_sub)])
+        _run(['git', '-C', str(wt_sub), 'checkout', '--detach', LOCKED_OMP_SHA])
+        for addon in _find_native_addons():
+            dst_addon = wt_sub / 'packages' / 'natives' / 'native' / addon.name
+            dst_addon.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(addon, dst_addon)
+        for rel in REQUIRED_NODE_MODULES:
+            link_path = dest / rel
+            _link_dir(link_path, REPO_ROOT / rel)
+            created_links.append(link_path)
+        wt_missing = missing_runtime_paths(dest)
+        if wt_missing:
+            raise SetupError(f'worktree post-check failed; missing: {", ".join(wt_missing)}')
+    except Exception:
+        for link_path in reversed(created_links):
+            _unlink_dir(link_path)
+        subprocess.run(['git', 'worktree', 'remove', '--force', str(dest)], cwd=REPO_ROOT, capture_output=True, check=False)
+        subprocess.run(['git', 'branch', '-D', branch], cwd=REPO_ROOT, capture_output=True, check=False)
+        raise
+    print(f'[PASS] worktree ready: {dest} (branch={branch}, base={base_sha[:7]})')
+    return 0
+
+
 def run_check() -> int:
     ok = True
     rune_rev = parse_locked_rune_rev(REPO_ROOT / 'Cargo.toml')
@@ -139,14 +224,11 @@ def run_check() -> int:
         print(f'[MISS] {exc}')
         ok = False
 
-    for label, path in (
-        ('root node_modules', REPO_ROOT / 'node_modules'),
-        ('vendor/oh-my-pi node_modules', SUBMODULE_DIR / 'node_modules'),
-    ):
-        if path.is_dir():
-            print(f'[OK]   {label}: present')
+    for rel in REQUIRED_NODE_MODULES:
+        if (REPO_ROOT / rel).is_dir():
+            print(f'[OK]   {rel}: present')
         else:
-            print(f'[MISS] {label}: missing')
+            print(f'[MISS] {rel}: missing')
             ok = False
 
     addons = _find_native_addons()
@@ -252,8 +334,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument('--skip-verify', action='store_true', help='Skip running scripts/gate.py after setup.')
     parser.add_argument('--verify-pr', action='store_true', help='Run scripts/gate.py --pr instead of --fast.')
+    parser.add_argument('--worktree', help='Create a ready-to-run dev worktree (shared submodule + junctions + native addon).')
+    parser.add_argument('--branch', default='', help='New branch name required with --worktree.')
+    parser.add_argument('--base', default='HEAD', help='Base ref for --worktree (default: HEAD).')
     args = parser.parse_args(argv)
     try:
+        if args.worktree is not None:
+            if args.check:
+                raise SetupError('--worktree cannot be combined with --check')
+            return run_create_worktree(args.worktree, args.branch, args.base)
         if args.check:
             return run_check()
         return run_setup(args)

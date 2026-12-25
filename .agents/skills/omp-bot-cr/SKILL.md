@@ -7,7 +7,7 @@ description: Review omp-bot 4.0 changes before commit, merge, or PR, or when ask
 
 Review the diff against real files and `file:line` evidence. Do not launch the desktop app (real-device UI capture belongs strictly to `omp-bot-ui-qa`) or add verification scripts to justify a finding.
 
-Read the touched files, `Cargo.toml`, `crates/app/Cargo.toml`, `crates/supervisor/Cargo.toml`, `docs/fork-ledger.md`, and `docs/ui-spec.md` before reporting. Classify each issue as `P0 阻断`, `P1 必改`, or `P2 建议`.
+**Diff-first workflow (fast & focused).** Start with `git diff --stat $base` and `git diff $base`, then open only targeted context lines needed to verify logic, concurrency, or boundary risks. Once `scripts/gate.py --fast` passes, do **not** re-run or manually re-audit mechanical checks it already enforces (banned crates, SQLite/Rune imports, submodule cleanliness, `.patch` scan, stray script names, file-size warnings). Open `Cargo.toml` / `crates/*/Cargo.toml`, `docs/fork-ledger.md`, or `docs/ui-spec.md` only when the diff touches `Cargo.toml`, `crates/*/Cargo.toml`, `vendor/`, or `crates/app/src/`. When pairing CR with independent read-only audits or packaging prep, dispatch them in parallel and size the reviewer model to the diff scope (lighter model for localized script/doc diffs, stronger model for multi-crate or concurrency changes). Classify each issue as `P0 阻断`, `P1 必改`, or `P2 建议`.
 
 ## 1. Rune 生态优先与技术栈红线
 

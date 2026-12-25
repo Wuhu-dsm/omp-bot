@@ -318,6 +318,26 @@ class GateChecksTest(unittest.TestCase):
             self.assertIn('/crates/rune"', patch_toml)
             self.assertIn('/crates/procwatch"', patch_toml)
 
+            # missing_runtime_paths catches all 4 REQUIRED_NODE_MODULES, empty natives dir, and non-dir files.
+            missing = setup_mod.missing_runtime_paths(root)
+            for rel in setup_mod.REQUIRED_NODE_MODULES:
+                self.assertIn(rel, missing)
+            self.assertIn('vendor/oh-my-pi/packages/natives/native/pi_natives.*.node', missing)
+            for rel in setup_mod.REQUIRED_NODE_MODULES:
+                (root / rel).mkdir(parents=True, exist_ok=True)
+            nat = root / 'vendor' / 'oh-my-pi' / 'packages' / 'natives' / 'native'
+            nat.mkdir(parents=True, exist_ok=True)
+            self.assertEqual(
+                setup_mod.missing_runtime_paths(root),
+                ['vendor/oh-my-pi/packages/natives/native/pi_natives.*.node'],
+            )
+            (nat / 'pi_natives.win32-x64.node').write_bytes(b'')
+            self.assertEqual(setup_mod.missing_runtime_paths(root), [])
+            bad_file = root / 'not-a-dir'
+            bad_file.write_text('x', encoding='utf-8')
+            with self.assertRaises(setup_mod.SetupError):
+                setup_mod._link_dir(bad_file, root / 'node_modules')
+
     def test_acceptance_ui_evidence_requires_image_in_review_column(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -92,6 +92,17 @@ $scriptRepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\..\..")
 if (Test-Path (Join-Path $exeWorkDir "runtime\omp-worker\src\cli.ts")) { $launchCwd = $exeWorkDir }
 elseif (Test-Path (Join-Path $scriptRepoRoot "runtime\omp-worker\src\cli.ts")) { $launchCwd = $scriptRepoRoot }
 else { $mutex.ReleaseMutex(); $mutex.Dispose(); throw "Cannot locate runtime\omp-worker\src\cli.ts" }
+if (-not (Test-Path (Join-Path $launchCwd "runtime\omp-worker\cli.js"))) {
+    $missingDeps = @()
+    try {
+        foreach ($rel in @("runtime\omp-compat\node_modules", "runtime\omp-worker\node_modules")) {
+            if (-not (Test-Path (Join-Path $launchCwd $rel) -PathType Container)) { $missingDeps += $rel }
+        }
+        $natDir = if ($env:PI_NATIVES_DIR) { $env:PI_NATIVES_DIR } else { Join-Path $launchCwd "vendor\oh-my-pi\packages\natives\native" }
+        if (-not (Test-Path $natDir -PathType Container) -or -not (Get-ChildItem -Path $natDir -Filter "pi_natives.*.node" -File -ErrorAction SilentlyContinue)) { $missingDeps += "pi_natives.*.node" }
+        if ($missingDeps.Count -gt 0) { throw "Preflight failed under ${launchCwd}; missing: $($missingDeps -join ', '). Run scripts/setup.py --check or --worktree." }
+    } catch { $mutex.ReleaseMutex(); $mutex.Dispose(); throw }
+}
 
 $tmpRoot = Join-Path $env:TEMP ("omp-ui-qa-" + [guid]::NewGuid().ToString("N"))
 $agentDir = Join-Path $tmpRoot "agent"
