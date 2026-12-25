@@ -1,11 +1,11 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use omp_protocol::{
     BlockStatus, RenderBlock, RenderBlockCategory, TurnProjection, WorkerConnectionState,
 };
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, Markdown};
+use rune::{BackdropBlur, Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, spacer, text};
+use rune_kit::{Kit, Markdown, ScrollBar, ScrollBarStyle};
 
 use super::OmpAppShell;
 use super::approval_card::build_error_notice;
@@ -48,7 +48,7 @@ fn render_block(
             el()
                 .key(format!("blk-{}", block.block_id))
                 .w_full()
-                .child(Markdown::new(content).build(kit))
+                .child(Markdown::new(content).selectable(true).build(kit))
         }
         RenderBlockCategory::Thinking => {
             let chev = if thinking_collapsed {
@@ -75,6 +75,7 @@ fn render_block(
                 .fill(tok.control)
                 .border(1.0, tok.border)
                 .child(text("Ctrl+T").font(tok.mono_small_style()).color(tok.ink));
+            let block_id = block.block_id.clone();
             let head = row()
                 .key(format!("thinking-toggle-{}", block.block_id))
                 .role("button")
@@ -88,7 +89,7 @@ fn render_block(
                 .items_center()
                 .hover_fill(tok.hover)
                 .press_fill(tok.picked)
-                .on_press(|s: &mut OmpAppShell| s.toggle_thinking_collapsed())
+                .on_press(move |s: &mut OmpAppShell| s.toggle_thinking_block(&block_id))
                 .child(chev_el)
                 .child(text("思考过程").font(tok.body_style()).color(tok.secondary))
                 .child(text(status_txt).font(tok.small_style()).color(tok.muted))
@@ -109,7 +110,8 @@ fn render_block(
                             text(body.to_string())
                                 .font(tok.label_style())
                                 .color(tok.secondary)
-                                .wrap(),
+                                .wrap()
+                                .selectable(true),
                         ),
                 );
             }
@@ -134,11 +136,15 @@ fn render_block(
                         .child(text(status_label(block.status)).font(tok.small_style()).color(status_color)),
                 );
             if !body.is_empty() {
-                box_el = box_el.child(text(body.to_string()).font(tok.mono_style()).color(tok.secondary).wrap());
+                box_el = box_el.child(text(body.to_string()).font(tok.mono_style()).color(tok.secondary).wrap().selectable(true));
             }
             box_el
         }
     }
+}
+
+pub fn turn_row_key(turn: &TurnProjection) -> String {
+    format!("turn-{}-{}", turn.turn_seq, turn.entry_id)
 }
 
 pub fn render_turn_row(
@@ -147,11 +153,12 @@ pub fn render_turn_row(
     kit: &Kit,
     turn: &TurnProjection,
     block_bodies: &HashMap<String, String>,
-    thinking_collapsed: bool,
+    expanded_thinking: &HashSet<String>,
 ) -> El {
+    let row_key = turn_row_key(turn);
     if turn.role == "user" {
         return row()
-            .key(format!("turn-{}", turn.entry_id))
+            .key(row_key)
             .w_full()
             .py(7.0)
             .justify_end()
@@ -168,13 +175,14 @@ pub fn render_turn_row(
                         text(turn.preview_text.clone())
                             .font(tok.body_style())
                             .color(tok.ink)
-                            .wrap(),
+                            .wrap()
+                            .selectable(true),
                     ),
             );
     }
 
     let mut assistant_col = col()
-        .key(format!("turn-{}", turn.entry_id))
+        .key(row_key)
         .w_full()
         .py(6.0)
         .gap(8.0);
@@ -185,10 +193,11 @@ pub fn render_turn_row(
         } else {
             turn.preview_text.clone()
         };
-        assistant_col = assistant_col.child(Markdown::new(preview).build(kit));
+        assistant_col = assistant_col.child(Markdown::new(preview).selectable(true).build(kit));
     } else {
         for block in &turn.blocks {
             let body = block_bodies.get(&block.block_id).map(String::as_str);
+            let thinking_collapsed = !expanded_thinking.contains(&block.block_id);
             assistant_col = assistant_col.child(render_block(
                 tok,
                 icons,
@@ -204,8 +213,13 @@ pub fn render_turn_row(
 
 pub fn build_transcript_area(
     tok: &ShellTokens,
+    icons: &ShellIcons,
+    scroll_key: &str,
     turns: &[TurnProjection],
     turn_version: u64,
+    is_streaming: bool,
+    far_from_bottom: bool,
+    pending_user_prompt: Option<&str>,
     needs_reconcile: bool,
     disconnect_reason: Option<&str>,
     last_error: Option<&str>,
@@ -248,14 +262,17 @@ pub fn build_transcript_area(
         );
     }
 
-    let list = col()
-        .key("transcript-scroll")
+    let show_waiting = is_streaming
+        && (pending_user_prompt.is_some()
+            || turns.last().is_none_or(|t| t.role == "user" || t.blocks.is_empty()));
+    let mut content = col()
+        .key("transcript-content")
         .w_full()
         .max_w(820.0)
-        .grow(1.0)
-        .min_h(0.0)
         .px(24.0)
-        .scroll(ScrollSpec { stick_bottom: true })
+        .pt(16.0)
+        .pb(20.0)
+        .selection_group(true)
         .child(
             col()
                 .key("transcript-rows")
@@ -265,7 +282,7 @@ pub fn build_transcript_area(
                 .virtual_rows::<OmpAppShell>(
                     turns.len(),
                     72.0,
-                    |s, idx| Cow::Owned(format!("turn-{}", s.active_turns()[idx].entry_id)),
+                    |s, idx| Cow::Owned(turn_row_key(&s.active_turns()[idx])),
                     |s, idx| {
                         let t = s.tokens();
                         let kit = t.rune_kit();
@@ -276,13 +293,92 @@ pub fn build_transcript_area(
                             &kit,
                             turn,
                             s.block_bodies(),
-                            s.is_thinking_collapsed(),
+                            s.expanded_thinking(),
                         )
                     },
                 ),
         );
+    if let Some(prompt_text) = pending_user_prompt.filter(|s| !s.is_empty()) {
+        content = content.child(
+            row()
+                .key("pending-user-bubble")
+                .w_full()
+                .py(7.0)
+                .justify_end()
+                .child(
+                    el()
+                        .max_w(580.0)
+                        .px(17.0)
+                        .py(11.0)
+                        .radius(21.0)
+                        .fill(tok.user_bubble)
+                        .border(1.0, tok.line)
+                        .box_shadow(tok.bubble_shadow())
+                        .child(text(prompt_text.to_string()).font(tok.body_style()).color(tok.ink).wrap().selectable(true)),
+                ),
+        );
+    }
+    if show_waiting {
+        content = content.child(
+            row()
+                .key("stream-waiting")
+                .w_full()
+                .h(34.0)
+                .px(6.0)
+                .items_center()
+                .child(text("正在等待模型响应…").font(tok.body_style()).color(tok.muted)),
+        );
+    }
+    let bar_style = ScrollBarStyle::from_kit(&tok.rune_kit())
+        .inside()
+        .always_visible()
+        .thumb(tok.border_strong.alpha(0.65))
+        .thumb_hover(tok.secondary);
+    let list = col()
+        .key(scroll_key.to_string())
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .scroll(ScrollSpec::stick_bottom())
+        .on_scroll_tail_gap_if(24.0, |s: &mut OmpAppShell, far| s.set_transcript_far_from_bottom(far))
+        .child(content)
+        .scroll_bar_styled(bar_style);
 
-    area.child(list)
+    area = area.child(list);
+    if far_from_bottom {
+        let jump_key = scroll_key.to_string();
+        let arrow = icons
+            .arrow_down
+            .as_ref()
+            .map(|ic| icon(ic, 15.0).color(tok.secondary))
+            .unwrap_or_else(|| text("↓").font(tok.small_style()).color(tok.secondary));
+        area = area.child(
+            row()
+                .key("transcript-jump-bottom")
+                .role("button")
+                .label("回到底部")
+                .help("回到底部")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .pin(None, None, Some(20.0), Some(14.0))
+                .size(28.0, 28.0)
+                .center()
+                .radius(999.0)
+                .fill(tok.popover.alpha(0.86))
+                .backdrop_blur(BackdropBlur::new(12.0))
+                .border(1.0, tok.line)
+                .box_shadow(tok.subtle_shadow())
+                .hover_fill(tok.control_hover)
+                .press_scale(0.94)
+                .on_press(move |s: &mut OmpAppShell, tx: &mut Tx| {
+                    s.set_transcript_far_from_bottom(false);
+                    tx.scroll_to_bottom(jump_key.clone());
+                })
+                .child(arrow),
+        );
+    }
+    area
 }
 
 pub fn record_turn_started(
@@ -312,6 +408,7 @@ pub fn record_turn_started(
 pub fn record_block_updated(
     turns: &mut Vec<TurnProjection>,
     block_bodies: &mut HashMap<String, String>,
+    expanded_thinking: &mut HashSet<String>,
     session_id: String,
     turn_seq: u32,
     block: RenderBlock,
@@ -331,7 +428,7 @@ pub fn record_block_updated(
         .iter_mut()
         .find(|t| t.role != "user" && t.turn_seq == turn_seq)
     {
-        if turn.entry_id != block.entry_id {
+        if !block.entry_id.is_empty() && turn.entry_id != block.entry_id {
             let old_entry_id = std::mem::replace(&mut turn.entry_id, block.entry_id.clone());
             for b in &mut turn.blocks {
                 if b.entry_id == old_entry_id {
@@ -340,6 +437,9 @@ pub fn record_block_updated(
                     b.block_id = format!("{}:{}", block.entry_id, b.segment_id);
                     if let Some(body) = block_bodies.remove(&old_bid) {
                         block_bodies.entry(b.block_id.clone()).or_insert(body);
+                    }
+                    if expanded_thinking.remove(&old_bid) {
+                        expanded_thinking.insert(b.block_id.clone());
                     }
                 }
             }

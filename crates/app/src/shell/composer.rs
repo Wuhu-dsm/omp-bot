@@ -1,4 +1,4 @@
-use rune::{BackdropBlur, Color, Cursor, El, Key, KeyEvent, auto_grow, col, icon, row, spacer, text, text_input};
+use rune::{BackdropBlur, Color, Cursor, El, Key, KeyEvent, Tx, auto_grow, col, icon, row, spacer, text, text_input};
 use rune_edit::TextEdit;
 
 use super::OmpAppShell;
@@ -32,24 +32,26 @@ pub fn build_composer(
         .placeholder(status.placeholder.clone(), tok.faint)
         .read_only(locked)
         .on_edit(|s: &mut OmpAppShell| s.active_composer_mut())
-        .on_input_key(|s: &mut OmpAppShell, ev, _| {
+        .on_input_key(|s: &mut OmpAppShell, ev, tx: &mut Tx| {
             if s.active_composer().is_composing() {
                 return false;
             }
             if ev.key == Key::Enter && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl && !ev.mods.cmd {
                 if !s.is_active_read_only() && !s.is_active_streaming() {
                     s.submit_active_prompt();
+                    if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
                 }
                 return true;
             }
             false
         })
-        .on_submit(|s: &mut OmpAppShell, _| {
+        .on_submit(|s: &mut OmpAppShell, tx: &mut Tx| {
             if s.active_composer().is_composing() {
                 return;
             }
             if !s.is_active_read_only() && !s.is_active_streaming() {
                 s.submit_active_prompt();
+                if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
             }
         });
 
@@ -113,7 +115,10 @@ pub fn build_composer(
                 .cursor(Cursor::Pointer)
                 .hover_brightness(1.08)
                 .press_scale(0.95)
-                .on_press(|s: &mut OmpAppShell| s.submit_active_prompt());
+                .on_press(|s: &mut OmpAppShell, tx: &mut Tx| {
+                    s.submit_active_prompt();
+                    if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
+                });
         } else {
             btn = btn.opacity(0.74).disabled(true).cursor(Cursor::Default);
         }
@@ -254,11 +259,12 @@ pub fn build_composer_dock(input: ComposerDockInput<'_>) -> El {
         },
     };
     let mut dock = col()
+        .key("composer-dock")
         .w_full()
         .gap(8.0)
         .items_center();
     if !input.embedded {
-        dock = dock.px(16.0).pb(14.0);
+        dock = dock.px(16.0).pt(10.0).pb(14.0);
     }
     dock.children(input.approval)
         .child(build_composer(input.tok, input.icons, input.draft, &status, input.pre_submit_pills))

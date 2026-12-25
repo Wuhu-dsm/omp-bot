@@ -173,6 +173,16 @@ export class SessionTurnTracker {
 		if (this.#subscribedSession === session && this.#unsubscribe) return;
 		this.detach();
 		this.#subscribedSession = session;
+		if (this.#lastSeenUserEntryId === undefined) {
+			const entries = session.sessionManager.getEntries();
+			for (let i = entries.length - 1; i >= 0; i--) {
+				const e = entries[i]!;
+				if (e.type === "message" && e.message.role === "user") {
+					this.#lastSeenUserEntryId = e.id;
+					break;
+				}
+			}
+		}
 		this.#unsubscribe = session.subscribe(event => this.#handleEvent(session, event));
 	}
 

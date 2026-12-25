@@ -146,20 +146,51 @@ export class DualModeWorkerHost {
 	async openSession(params: OpenWorkerSessionParams): Promise<WorkerSessionRecord> {
 		const isBatch = params.mode === "batch_worktree";
 		const spawns = isBatch ? "" : (params.spawns ?? "*");
+		const readOnly = params.readOnly ?? false;
+		const enableMCP = params.enableMCP ?? false;
+		const enableLsp = params.enableLsp ?? false;
+		const hasUI = params.hasUI ?? false;
+		const existing = this.#sessions.get(params.sessionId);
+		if (existing && existing.handle.temperature !== "cold_mtp" && existing.handle.result !== null) {
+			const sameConfig =
+				existing.cwd === params.cwd &&
+				existing.mode === params.mode &&
+				existing.agentDir === params.agentDir &&
+				existing.sessionDir === params.sessionDir &&
+				(existing.authFile ?? undefined) === (params.authFile ?? undefined) &&
+				(!params.sessionFile || existing.sessionFile === params.sessionFile) &&
+				existing.readOnly === readOnly &&
+				existing.spawns === spawns &&
+				existing.enableMCP === enableMCP &&
+				existing.enableLsp === enableLsp &&
+				existing.hasUI === hasUI;
+			if (sameConfig) {
+				if (params.authConfig) {
+					await this.runScoped(params.sessionId, () =>
+						configureSessionAuth(existing.handle.result!.session, existing.authFile, params.authConfig!),
+					);
+				}
+				existing.turnTracker.ensureSubscribed(existing.handle.result.session);
+				return existing;
+			}
+			this.#denyAllPendingApprovals(existing);
+			existing.turnTracker.detach();
+			await this.lifecycle.evictToColdMtp(params.sessionId);
+			try { existing.authStorage.close(); } catch { /* ignore */ }
+		}
 		const bindProcessState = !isBatch;
 		const agentId = `root:${params.sessionId}`;
 		const built = await this.#buildSessionOptions({
 			sessionId: params.sessionId, cwd: params.cwd, agentDir: params.agentDir,
 			sessionDir: params.sessionDir, sessionFile: params.sessionFile, mode: params.mode,
-			spawns, bindProcessState, agentId, hasUI: params.hasUI ?? false,
-			enableMCP: params.enableMCP ?? false, authFile: params.authFile, authConfig: params.authConfig,
+			spawns, bindProcessState, agentId, hasUI,
+			enableMCP, authFile: params.authFile, authConfig: params.authConfig,
 		});
 		const handle = await this.lifecycle.openHot(params.sessionId, built.options);
 		const record: WorkerSessionRecord = {
 			sessionId: params.sessionId, mode: params.mode, cwd: params.cwd, agentDir: params.agentDir,
 			sessionDir: params.sessionDir, sessionFile: built.sessionFile, agentId, bindProcessState,
-			spawns, enableMCP: params.enableMCP ?? false, enableLsp: params.enableLsp ?? false,
-			hasUI: params.hasUI ?? false, authFile: params.authFile, readOnly: params.readOnly ?? false,
+			spawns, enableMCP, enableLsp, hasUI, authFile: params.authFile, readOnly,
 			paused: false, queuedTurns: [], worktree: params.worktree, startMeta: params.startMeta,
 			authStorage: built.authStorage, turnTracker: new SessionTurnTracker(params.sessionId, this.#emit),
 			pendingApprovals: new Map<string, PendingApprovalEntry>(), handle,

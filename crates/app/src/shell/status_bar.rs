@@ -1,11 +1,12 @@
 use omp_protocol::{SessionSummary, SupervisorEvent, UsageSnapshot};
 use rune::{Align, BackdropBlur, Color, Cursor, El, OwnedIcon, Side, SurfaceFit, Tx, col, el, icon, row, spacer, text};
 
-use super::approval_card::PendingApprovalCard;
+use super::approval_card::{PendingApprovalCard, build_approval_card};
 use super::assets::BrandAssets;
+use super::composer::{ComposerDockInput, build_composer_dock};
 use super::tokens::{LandscapeId, ShellIcons, ShellTokens};
-use super::transcript::{apply_connection_state, record_block_updated, record_turn_started};
-use super::welcome::build_landscape_popover;
+use super::transcript::{apply_connection_state, build_transcript_area, record_block_updated, record_turn_started};
+use super::welcome::{WelcomeViewInput, build_landscape_popover, build_pre_submit_pills, build_welcome_view};
 use super::{OmpAppShell, ShellScreen};
 
 pub const TOPBAR_HEIGHT: f32 = 44.0;
@@ -322,6 +323,51 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
     root
 }
 
+impl OmpAppShell {
+    pub fn build_shell_view_with_viewport(&self, scale: f32, focused: bool, viewport_width: f32, viewport_height: f32, trailing_inset: f32) -> El {
+        self.last_viewport_width.set(viewport_width);
+        let tok = self.tokens();
+        let time_secs = (self.frame_time_ms as f32) / 1000.0;
+        let model_label = self.welcome.auth_status.model_id.clone().unwrap_or_else(|| "未选择模型".into());
+        let target = &self.targets[self.selected_target_idx];
+        let is_welcome = self.screen == ShellScreen::Welcome;
+        let sidebar_visible = self.is_sidebar_visible(viewport_width);
+        let sidebar_width = if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { (viewport_width * 0.62).clamp(160.0, 252.0) } else { 252.0 };
+        let approval_el = self.pending_approval.as_ref().map(|c| build_approval_card(&tok, c, self.now_ms()));
+        let pre_submit = is_welcome.then(|| build_pre_submit_pills(&tok, &self.icons, target));
+        let composer_el = build_composer_dock(ComposerDockInput {
+            tok: &tok, icons: &self.icons, draft: self.active_composer(), approval: approval_el,
+            pre_submit_pills: pre_submit, read_only: self.read_only, is_streaming: self.is_streaming,
+            needs_reconcile: self.needs_reconcile, is_welcome, embedded: is_welcome, model_label: model_label.clone(),
+        });
+        let available_h = (viewport_height - TOPBAR_HEIGHT - STATUS_BAR_HEIGHT).max(0.0);
+        let (main_body, dock_composer) = match self.screen {
+            ShellScreen::Welcome => (
+                build_welcome_view(WelcomeViewInput {
+                    tok: &tok, assets: &self.assets, scale, state: &self.welcome,
+                    focused, time_secs, last_error: self.last_error.as_deref(), composer_el, available_h,
+                }),
+                None,
+            ),
+            ShellScreen::Conversation => (
+                build_transcript_area(
+                    &tok, &self.icons, &self.transcript_scroll_key(), &self.active_turns, self.turn_version,
+                    self.is_streaming, self.transcript_far_from_bottom, self.pending_user_prompt.as_deref(),
+                    self.needs_reconcile, self.disconnect_reason.as_deref(), self.last_error.as_deref(),
+                ),
+                Some(composer_el),
+            ),
+        };
+        compose_shell_root(ShellChromeInput {
+            tok: &tok, assets: &self.assets, icons: &self.icons, sidebar_visible, sidebar_width,
+            picker_open: self.landscape_picker_open, trailing_inset, sessions: &self.active_sessions,
+            active_session_id: &self.active_session_id, screen: self.screen, target_label: target.label.clone(),
+            model_label, usage: &self.usage, client_rss_bytes: Self::memory_rss_bytes(), focused, time_secs,
+            main_body, composer_el: dock_composer,
+        })
+    }
+}
+
 pub(crate) fn apply_supervisor_event(shell: &mut OmpAppShell, ev: SupervisorEvent) -> bool {
     let now_u64 = shell.now_ms();
     let now_i64 = now_u64 as i64;
@@ -361,6 +407,7 @@ pub(crate) fn apply_supervisor_event(shell: &mut OmpAppShell, ev: SupervisorEven
         }
         SupervisorEvent::TurnStarted { session_id, turn_seq, entry_id, user_text, .. } => {
             record_turn_started(&mut shell.active_turns, session_id, turn_seq, entry_id, user_text, now_i64);
+            shell.pending_user_prompt = None;
             shell.is_streaming = true;
             shell.turn_version = shell.turn_version.wrapping_add(1);
             true
@@ -373,6 +420,7 @@ pub(crate) fn apply_supervisor_event(shell: &mut OmpAppShell, ev: SupervisorEven
             record_block_updated(
                 &mut shell.active_turns,
                 &mut shell.block_bodies,
+                &mut shell.expanded_thinking,
                 session_id,
                 turn_seq,
                 block,
@@ -385,6 +433,7 @@ pub(crate) fn apply_supervisor_event(shell: &mut OmpAppShell, ev: SupervisorEven
         }
         SupervisorEvent::TurnCompleted { error, usage, .. } => {
             shell.is_streaming = false;
+            shell.pending_user_prompt = None;
             if let Some(u) = usage {
                 shell.usage = u;
             }
@@ -425,6 +474,9 @@ pub(crate) fn apply_supervisor_event(shell: &mut OmpAppShell, ev: SupervisorEven
             );
             if clear_app {
                 shell.pending_approval = None;
+            }
+            if !shell.is_streaming {
+                shell.pending_user_prompt = None;
             }
             true
         }

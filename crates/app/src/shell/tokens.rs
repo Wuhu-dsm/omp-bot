@@ -6,6 +6,7 @@ const ICON_MOON_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 const ICON_SUN_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1Zm0 17a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0v-2a1 1 0 0 1 1-1ZM4.93 4.93a1 1 0 0 1 1.41 0l1.42 1.41a1 1 0 0 1-1.42 1.42L4.93 6.34a1 1 0 0 1 0-1.41Zm11.31 11.31a1 1 0 0 1 1.42 0l1.41 1.42a1 1 0 0 1-1.41 1.41l-1.42-1.41a1 1 0 0 1 0-1.42ZM2 12a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2H3a1 1 0 0 1-1-1Zm17 0a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2h-2a1 1 0 0 1-1-1ZM6.34 16.24a1 1 0 0 1 1.42 1.42l-1.42 1.41a1 1 0 1 1-1.41-1.41l1.41-1.42Zm11.32-11.31a1 1 0 0 1 1.41 1.41l-1.41 1.42a1 1 0 1 1-1.42-1.42l1.42-1.41Z"/></svg>"#;
 const ICON_LANDSCAPE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M3 18.5 9.2 7.8a1 1 0 0 1 1.72 0l3.08 5.28 2.18-2.9a1 1 0 0 1 1.63.03L21 15.6V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-.5Zm2.74-.5h12.8l-1.56-2.8-2.06 2.75a1 1 0 0 1-1.66-.1L10.06 10.6 5.74 18Z"/></svg>"#;
 const ICON_SEND_UP_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4.5a1 1 0 0 1 .72.3l5.5 5.6a1 1 0 1 1-1.44 1.4L13 7.96V19a1 1 0 1 1-2 0V7.96l-3.78 3.84a1 1 0 1 1-1.44-1.4l5.5-5.6a1 1 0 0 1 .72-.3Z"/></svg>"#;
+const ICON_ARROW_DOWN_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 19.5a1 1 0 0 1-.72-.3l-5.5-5.6a1 1 0 1 1 1.44-1.4L11 16.04V5a1 1 0 1 1 2 0v11.04l3.78-3.84a1 1 0 1 1 1.44 1.4l-5.5 5.6a1 1 0 0 1-.72.3Z"/></svg>"#;
 const ICON_LOCK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M7 10V8a5 5 0 0 1 10 0v2h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h1Zm2-2a3 3 0 0 1 6 0v2H9V8Zm-3 4v7h12v-7H6Z"/></svg>"#;
 const ICON_LOCAL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7v2h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7H4Z"/></svg>"#;
 const ICON_FOLDER_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4 5h5.2a2 2 0 0 1 1.4.58L12.03 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 4v9h16V9H4Z"/></svg>"#;
@@ -20,6 +21,7 @@ pub struct ShellIcons {
     pub sun: Option<OwnedIcon>,
     pub landscape: Option<OwnedIcon>,
     pub send_up: Option<OwnedIcon>,
+    pub arrow_down: Option<OwnedIcon>,
     pub lock: Option<OwnedIcon>,
     pub local: Option<OwnedIcon>,
     pub folder: Option<OwnedIcon>,
@@ -37,6 +39,7 @@ impl ShellIcons {
             sun: OwnedIcon::from_restricted_svg("ui-sun", ICON_SUN_SVG).ok(),
             landscape: OwnedIcon::from_restricted_svg("ui-landscape", ICON_LANDSCAPE_SVG).ok(),
             send_up: OwnedIcon::from_restricted_svg("ui-send-up", ICON_SEND_UP_SVG).ok(),
+            arrow_down: OwnedIcon::from_restricted_svg("ui-arrow-down", ICON_ARROW_DOWN_SVG).ok(),
             lock: OwnedIcon::from_restricted_svg("ui-lock", ICON_LOCK_SVG).ok(),
             local: OwnedIcon::from_restricted_svg("ui-local", ICON_LOCAL_SVG).ok(),
             folder: OwnedIcon::from_restricted_svg("ui-folder", ICON_FOLDER_SVG).ok(),

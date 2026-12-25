@@ -734,4 +734,100 @@ describe("M-W2 DualModeWorkerHost Wave 1 RPC & lifecycle", () => {
 			await pump.catch(() => {});
 		}
 	}, { timeout: 25_000 });
+
+	it("keeps live session intact on duplicate openSession and seeds lastSeenUserEntryId when reopening from disk", async () => {
+		const events: WorkerPushEvent[] = [];
+		const host1 = new DualModeWorkerHost({ gcDebounceMs: 20, onEvent: ev => events.push(ev) });
+		let sessionFile = "";
+		let firstUserEntryId = "";
+		try {
+			const rec1 = await host1.openSession({
+				sessionId: "reopen-s",
+				cwd: repoDir,
+				agentDir,
+				sessionDir,
+				mode: "full_repo",
+				authConfig: { provider: "anthropic", apiKey: "sk-test", modelId: "claude-sonnet-4-5" },
+			});
+			const rec1Dup = await host1.openSession({
+				sessionId: "reopen-s",
+				cwd: repoDir,
+				agentDir,
+				sessionDir,
+				mode: "full_repo",
+				authConfig: { provider: "anthropic", apiKey: "sk-test", modelId: "claude-sonnet-4-5" },
+			});
+			expect(rec1Dup).toBe(rec1);
+			const rec1Ro = await host1.openSession({
+				sessionId: "reopen-s",
+				cwd: repoDir,
+				agentDir,
+				sessionDir,
+				mode: "full_repo",
+				readOnly: true,
+			});
+			expect(rec1Ro).not.toBe(rec1);
+			expect(rec1Ro.readOnly).toBe(true);
+			const rec1Rw = await host1.openSession({
+				sessionId: "reopen-s",
+				cwd: repoDir,
+				agentDir,
+				sessionDir,
+				mode: "full_repo",
+				readOnly: false,
+				authConfig: { provider: "anthropic", apiKey: "sk-test", modelId: "claude-sonnet-4-5" },
+			});
+			expect(rec1Rw.readOnly).toBe(false);
+			const session1 = rec1Rw.handle.result!.session;
+			session1.agent.streamFn = () => {
+				const stream = createAssistantMessageEventStream();
+				queueMicrotask(() => {
+					const partial = makeAssistantMessage("first reply", "stop");
+					stream.push({ type: "start", partial });
+					stream.push({ type: "done", reason: "stop", message: partial });
+				});
+				return stream;
+			};
+			host1.sendPrompt({ sessionId: "reopen-s", clientTurnId: "ct-r1", text: "first prompt" });
+			await waitForEvent(events, e => e.event === "turn_completed");
+			firstUserEntryId = String(events.find(e => e.event === "turn_user_entry")?.payload.entryId ?? "");
+			sessionFile = rec1Rw.sessionFile ?? session1.sessionFile ?? "";
+			expect(firstUserEntryId.length).toBeGreaterThan(0);
+			expect(sessionFile.length).toBeGreaterThan(0);
+		} finally {
+			await host1.shutdown();
+		}
+
+		const events2: WorkerPushEvent[] = [];
+		const host2 = new DualModeWorkerHost({ gcDebounceMs: 20, onEvent: ev => events2.push(ev) });
+		try {
+			const rec2 = await host2.openSession({
+				sessionId: "reopen-s",
+				cwd: repoDir,
+				agentDir,
+				sessionDir,
+				sessionFile,
+				mode: "full_repo",
+				authConfig: { provider: "anthropic", apiKey: "sk-test", modelId: "claude-sonnet-4-5" },
+			});
+			const session2 = rec2.handle.result!.session;
+			session2.agent.streamFn = () => {
+				const stream = createAssistantMessageEventStream();
+				queueMicrotask(() => {
+					const partial = makeAssistantMessage("second reply", "stop");
+					stream.push({ type: "start", partial });
+					stream.push({ type: "done", reason: "stop", message: partial });
+				});
+				return stream;
+			};
+			host2.sendPrompt({ sessionId: "reopen-s", clientTurnId: "ct-r2", text: "second prompt" });
+			await waitForEvent(events2, e => e.event === "turn_completed");
+			const secondUserEv = events2.find(e => e.event === "turn_user_entry");
+			expect(secondUserEv).toBeDefined();
+			expect(String(secondUserEv?.payload.entryId)).not.toBe(firstUserEntryId);
+			expect(String(secondUserEv?.payload.userText)).toBe("second prompt");
+		} finally {
+			await host2.shutdown();
+		}
+	});
 });

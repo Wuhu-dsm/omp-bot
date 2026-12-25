@@ -405,12 +405,13 @@ fn m1_2_multiline_ime_guard_drafts_streaming_blocks_and_abort_resend() {
     assert!(rt.find("composer-tray").is_none(), "conversation composer must not wrap in welcome composer-tray");
 
     // Stream 8-category RenderBlocks into El::virtual_rows.
+    let active_sid = rt.state.active_session_id().to_string();
     let gate = rt.state.windows().get("main").unwrap().clone();
     {
         let mut st = shared.lock().unwrap();
         st.events.push_back(SupervisorEvent::TurnStarted {
             gate: gate.clone(),
-            session_id: "session-root-default".into(),
+            session_id: active_sid.clone(),
             turn_seq: 1,
             entry_id: "u1".into(),
             user_text: "line1\nline2中文".into(),
@@ -418,7 +419,7 @@ fn m1_2_multiline_ime_guard_drafts_streaming_blocks_and_abort_resend() {
         for (i, cat) in RenderBlockCategory::ALL.iter().enumerate() {
             st.events.push_back(SupervisorEvent::BlockUpdated {
                 gate: gate.clone(),
-                session_id: "session-root-default".into(),
+                session_id: active_sid.clone(),
                 turn_seq: 2,
                 block: RenderBlock {
                     block_id: format!("blk-{i}"),
@@ -1312,4 +1313,214 @@ fn round1_clean_chrome_narrow_viewport_worker_ready_and_landscape_popover() {
     assert!((rt.state.catboy_pointer_uv()[1] - 0.3).abs() < 0.01);
     rt.state.set_catboy_hovered(false);
     assert!((rt.state.catboy_pointer_uv()[0] - 0.5).abs() < 0.01);
+}
+
+#[test]
+fn real_device_regressions_new_session_isolation_thinking_toggle_spacing_and_waiting() {
+    let (sup, shared) = LoopbackSupervisor::new(true);
+    let sess_a = SessionSummary {
+        session_id: "sess-old".into(),
+        root_id: "root-default".into(),
+        repo_root: "d:/repo-a".into(),
+        cwd: "d:/repo-a".into(),
+        title: "你好".into(),
+        temperature: SessionTemperature::Hot,
+        worker_mode: WorkerMode::FullRepo,
+        turn_count: 3,
+        last_activity_ms: 100,
+        start_meta: None,
+    };
+    let mk_think = |id: &str, entry: &str, summary: &str| RenderBlock {
+        block_id: id.into(),
+        entry_id: entry.into(),
+        segment_id: "thinking-0".into(),
+        content_epoch: 1,
+        category: RenderBlockCategory::Thinking,
+        title: "Thinking".into(),
+        tool_name: Some("thinking".into()),
+        status: BlockStatus::Done,
+        summary: summary.into(),
+        body_blob_id: None,
+    };
+    let turns = vec![
+        TurnProjection {
+            session_id: "sess-old".into(), turn_seq: 0, role: "user".into(),
+            entry_id: "dup-entry".into(), preview_text: "问题一".into(), blocks: vec![], updated_at_ms: 100,
+        },
+        TurnProjection {
+            session_id: "sess-old".into(), turn_seq: 1, role: "assistant".into(),
+            entry_id: "a1".into(), preview_text: "回答一".into(),
+            blocks: vec![mk_think("blk-t1", "a1", "思考内容一")], updated_at_ms: 101,
+        },
+        TurnProjection {
+            session_id: "sess-old".into(), turn_seq: 2, role: "user".into(),
+            entry_id: "dup-entry".into(), preview_text: "问题二".into(), blocks: vec![], updated_at_ms: 102,
+        },
+        TurnProjection {
+            session_id: "sess-old".into(), turn_seq: 3, role: "assistant".into(),
+            entry_id: "a2".into(), preview_text: "回答二".into(),
+            blocks: vec![mk_think("blk-t2", "a2", "思考内容二")], updated_at_ms: 103,
+        },
+    ];
+    assert_ne!(
+        omp_app::shell::transcript::turn_row_key(&turns[0]),
+        omp_app::shell::transcript::turn_row_key(&turns[2]),
+        "turns sharing entry_id must get distinct virtual_rows keys via turn_seq"
+    );
+    {
+        let mut st = shared.lock().unwrap();
+        st.sessions = vec![sess_a];
+        st.last_active_session_id = Some("sess-old".into());
+        st.turns.insert("sess-old".into(), turns);
+    }
+
+    let mut rt = launch_headless(OmpAppShell::new(Box::new(sup)));
+    rt.frame(0.016);
+    assert_eq!(rt.state.active_session_id(), "sess-old");
+
+    // 1. Expanding one thinking block must NOT expand sibling thinking blocks.
+    assert!(!has_text(&rt, "思考内容一"));
+    assert!(!has_text(&rt, "思考内容二"));
+    rt.click("thinking-toggle-blk-t1");
+    rt.frame(0.016);
+    assert!(rt.state.is_thinking_expanded("blk-t1"));
+    assert!(!rt.state.is_thinking_expanded("blk-t2"));
+    assert!(has_text(&rt, "思考内容一"));
+    assert!(!has_text(&rt, "思考内容二"));
+
+    // 2. Transcript viewport keeps a clear vertical gap above composer card.
+    let old_scroll_key = rt.state.transcript_scroll_key();
+    let (scroll_rect, _) = rt.presented(&old_scroll_key).expect("transcript-scroll presented");
+    let (card_rect, _) = rt.presented("composer-card").expect("composer-card presented");
+    assert!(
+        scroll_rect[1] + scroll_rect[3] + 9.5 <= card_rect[1],
+        "expected >=10dp gap between transcript-scroll and composer-card: scroll={scroll_rect:?} card={card_rect:?}"
+    );
+
+    // 3. Typing a draft in the old session and clicking + 新建会话 must isolate draft and allocate a fresh session ID.
+    rt.click("composer-input");
+    rt.state.composer_mut().insert("123123");
+    rt.frame(0.016);
+    rt.click("sidebar-new-session");
+    rt.frame(0.016);
+    let new_sid = rt.state.active_session_id().to_string();
+    assert_eq!(rt.state.screen(), ShellScreen::Welcome);
+    assert_ne!(new_sid, "sess-old");
+    assert_eq!(rt.state.composer().text, "", "new session must not inherit old session draft");
+
+    // Clicking brand home icon while already on Welcome must not orphan typed draft.
+    rt.click("composer-input");
+    rt.state.composer_mut().insert("你好");
+    rt.click("brand-home-icon");
+    rt.frame(0.016);
+    assert_eq!(rt.state.active_session_id(), new_sid);
+    assert_eq!(rt.state.composer().text, "你好");
+
+    // 4. Sending from Welcome routes to the NEW session ID and renders pending bubble + waiting state immediately.
+    rt.click("composer-input");
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(0.016);
+    {
+        let st = shared.lock().unwrap();
+        assert_eq!(st.prompt_calls.len(), 1);
+        assert_eq!(st.prompt_calls[0].session_id, new_sid);
+        assert_ne!(st.prompt_calls[0].session_id, "sess-old");
+    }
+    assert!(rt.find("pending-user-bubble").is_some(), "pending user bubble must render immediately on send");
+    assert!(rt.find("stream-waiting").is_some(), "stream-waiting indicator must render immediately on send");
+
+    let gate = rt.state.windows().get("main").unwrap().clone();
+    shared.lock().unwrap().events.push_back(SupervisorEvent::TurnStarted {
+        gate: gate.clone(), session_id: new_sid.clone(), turn_seq: 0, entry_id: "u-new".into(), user_text: "你好".into(),
+    });
+    rt.frame(0.016);
+    assert!(rt.find("pending-user-bubble").is_none(), "pending bubble clears once TurnStarted arrives");
+    assert!(rt.find("stream-waiting").is_some(), "waiting indicator remains until first assistant block");
+    // Provisional streaming thinking block expanded, then migrated to persisted entry_id.
+    shared.lock().unwrap().events.push_back(SupervisorEvent::BlockUpdated {
+        gate: gate.clone(), session_id: new_sid.clone(), turn_seq: 1,
+        block: RenderBlock {
+            block_id: "asst-1:thinking-0".into(), entry_id: "asst-1".into(), segment_id: "thinking-0".into(),
+            content_epoch: 1, category: RenderBlockCategory::Thinking, title: "Thinking".into(),
+            tool_name: Some("thinking".into()), status: BlockStatus::Streaming, summary: "流式思考".into(), body_blob_id: None,
+        },
+        body_text: Some("流式思考正文".into()),
+    });
+    rt.frame(0.016);
+    rt.click("thinking-toggle-asst-1:thinking-0");
+    rt.frame(0.016);
+    assert!(rt.state.is_thinking_expanded("asst-1:thinking-0"));
+    shared.lock().unwrap().events.push_back(SupervisorEvent::BlockUpdated {
+        gate, session_id: new_sid, turn_seq: 1,
+        block: RenderBlock {
+            block_id: "a-persisted:thinking-0".into(), entry_id: "a-persisted".into(), segment_id: "thinking-0".into(),
+            content_epoch: 2, category: RenderBlockCategory::Thinking, title: "Thinking".into(),
+            tool_name: Some("thinking".into()), status: BlockStatus::Done, summary: "流式思考".into(), body_blob_id: None,
+        },
+        body_text: Some("流式思考正文".into()),
+    });
+    rt.frame(0.016);
+    assert!(rt.state.is_thinking_expanded("a-persisted:thinking-0"), "expanded thinking state must migrate on entry_id swap");
+    assert!(!rt.state.is_thinking_expanded("asst-1:thinking-0"));
+
+    // 5. Returning to old session restores its draft, clears expanded_thinking, and leaves its history intact.
+    rt.click("sidebar-session-sess-old");
+    rt.frame(0.016);
+    assert_eq!(rt.state.active_session_id(), "sess-old");
+    assert!(rt.state.is_thinking_collapsed(), "expanded_thinking must clear on session switch");
+    assert_eq!(rt.state.composer().text, "123123");
+    assert_eq!(rt.state.active_turns().len(), 4);
+
+    // 6. Scrollbar, selectable text, non-fighting smart scroll, and jump-to-bottom button.
+    let gate_old = rt.state.windows().get("main").unwrap().clone();
+    {
+        let mut st = shared.lock().unwrap();
+        for seq in 4..44u32 {
+            st.events.push_back(SupervisorEvent::TurnStarted {
+                gate: gate_old.clone(),
+                session_id: "sess-old".into(),
+                turn_seq: seq,
+                entry_id: format!("scroll-e-{seq}"),
+                user_text: format!("可复制的会话文本消息 #{seq}"),
+            });
+        }
+    }
+    for _ in 0..4 { rt.frame(0.016); }
+    let scroll_area_key = format!("{old_scroll_key}-scroll-area");
+    assert!(rt.find(&scroll_area_key).is_some(), "transcript scrollbar wrapper must mount");
+    assert!(!rt.state.is_transcript_far_from_bottom());
+    assert!(rt.find("transcript-jump-bottom").is_none());
+
+    // User scrolls up to top; streaming smart-scroll must detach and show jump-bottom button.
+    rt.update(|_, tx| tx.scroll_to_y(old_scroll_key.clone(), 0.0));
+    for _ in 0..4 { rt.frame(0.016); }
+    assert!(rt.state.is_transcript_far_from_bottom(), "scrolling up must reveal jump-bottom state");
+    assert!(rt.find("transcript-jump-bottom").is_some(), "jump-bottom button must render when away from bottom");
+
+    // Incoming streaming turn while scrolled up must NOT fight user scroll back to bottom.
+    shared.lock().unwrap().events.push_back(SupervisorEvent::TurnStarted {
+        gate: gate_old,
+        session_id: "sess-old".into(),
+        turn_seq: 44,
+        entry_id: "scroll-e-44".into(),
+        user_text: "流式追加消息".into(),
+    });
+    for _ in 0..4 { rt.frame(0.016); }
+    assert!(rt.state.is_transcript_far_from_bottom(), "new streaming turn must not yank user back to bottom");
+    assert!(rt.find("transcript-jump-bottom").is_some());
+
+    // Clicking jump-bottom (raw pointer events, since rt.click calls settle_all which forces PinBottom) glides back to bottom and hides the button.
+    let (jrect, _) = rt.presented("transcript-jump-bottom").expect("jump-bottom presented");
+    assert!(jrect[1] > scroll_rect[1] + scroll_rect[3] * 0.5, "jump-bottom must pin near bottom-right: {jrect:?} scroll={scroll_rect:?}");
+    let (jx, jy) = (jrect[0] + jrect[2] * 0.5, jrect[1] + jrect[3] * 0.5);
+    rt.pointer_move(jx, jy);
+    rt.pointer_down(jx, jy);
+    rt.pointer_up(jx, jy);
+    for _ in 0..40 { rt.frame(0.016); }
+    assert!(!rt.state.is_transcript_far_from_bottom(), "jump-bottom button must return to bottom");
+    assert!(rt.find("transcript-jump-bottom").is_none());
+
+    // Verify rendered transcript texts are present.
+    let selectable_count = rt.elements().iter().filter(|e| e.text.as_deref().is_some_and(|t| t.contains("可复制的会话文本消息"))).count();
+    assert!(selectable_count > 0, "expected rendered transcript message text elements");
 }
