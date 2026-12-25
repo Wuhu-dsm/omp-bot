@@ -15,15 +15,15 @@ description: >-
 
 ## 2. 6 步 SOP
 
-1. **对标原件**：查阅 `docs/ui-spec.md`、`docs/acceptance.md` 与 `ui-reference/` 原件（剥离 `.spec-bar` / `.spec-note` / `.review-rail`）。
+1. **以对应 HTML 原型为唯一基准（禁信原型目录静态图片）**：查阅 `docs/ui-spec.md`、`docs/acceptance.md` 与 `ui-reference/` 中对应切片的 **HTML 文件**（含关联 CSS/JS 及结构化源码 `theme-colors.json`、`.svg`、`.wgsl`）。必须同时**读 HTML/CSS/JS 源码**（结构、层级、Token、透明度、边框、泛光、阴影、过渡动效、`:hover`/`:active`/`:focus-visible`/`:disabled`）并**实时渲染该 HTML 查看视觉效果**（如通过 `browser` 子 Agent 或无头浏览器打开本地 `.html`；剥离 `.spec-bar` / `.spec-note` / `.review-rail`）。**`ui-reference/` 内的静态截图不是事实，严禁作为 UI 校对或还原基准**（例如 `catboy-*.png`、`scenery/preview/frames/*.png`、`scenery/rendered-1440p/*.png`、`M0-M1-baseline/**/*.png`、`M2-conversation/screenshots-*/*.png`）。若某入口 HTML 只是包裹静态图的画廊页（如 `00-brand-shell/welcome/index.html` 与 `scenery/preview/palette.html`），须改读复用外壳的真实 HTML 原型（如 `M2-conversation/m2-3/index.html`）及 `theme-colors.json`、`.svg`、`.wgsl`，并在报告中显式注明该缺口，禁止回退去对照静态图片。
 2. **复用/编写全流程 E2E 资产**：每个波次/里程碑只维护 **1 个**端到端 `.agents/skills/omp-bot-ui-qa/e2e/<wave>_full_flow.json`（见 [e2e/README.md](./e2e/README.md)），严禁拆成多个碎脚本。纯代码级 L2 断言仍追加到对应 crate 唯一 `tests/suite/main.rs`。
 3. **单通道串行真窗采集（WebP）**：
    - 统一由 [scripts/ui_probe.ps1](./scripts/ui_probe.ps1) 执行（内置 Named Mutex、Per-Monitor V2 DPI、前台焦点守卫、先抓 raw PNG 收尾批量转 WebP、`finally` 必跑孤儿进程与临时目录清理）。
-   - **真实模型与隔离限制**：优先选用上游已登记的 **`kimi-code/k3.2-flash`（思考强度保持默认）**。注意当前代码状况：`crates/supervisor/src/mtp_codec.rs` 在 `persistent_auth: true` 时打开的是 `<agentDir>\auth.db`（运行器已改为拷入 `auth.db` + `-wal` + `-shm`）；但 `omp-app`/`omp-supervisor`/`omp-worker` 暂未接入默认选模开关（`auth_bridge.ts` 回退取 `getAvailable("chat")[0]`），执行波次 1 时须核实实际命中模型并在报告中如实填写。此外，若 `auth_credentials` 行带 `salt IS NOT NULL`（密文），`credential-cipher.ts` 在 Windows 上会读取系统凭据保险库（`sh.omp.agent` / `credential-key`），**不得误称为纯临时目录完全隔离**；`finally` 仍必须无吞错销毁临时 `auth.db` 副本，零回写 `~/.omp/`。
+   - **真实模型与隔离限制**：优先选用上游已登记的 **`kimi-code/k3.2-flash`（思考强度保持默认）**，运行器支持 `-DefaultModel "kimi-code/k3.2-flash"` 注入 `OMP_DEFAULT_MODEL`（无配置时 `auth_bridge.ts` 回退取 `getAvailable("chat")[0]`；未授权或无效时 fail-closed 不静默换模）。`crates/supervisor/src/mtp_codec.rs` 在 `persistent_auth: true` 时打开 `<agentDir>\auth.db`（运行器拷入 `auth.db` + `-wal` + `-shm`）。若 `auth_credentials` 行带 `salt IS NOT NULL`（密文），`credential-cipher.ts` 在 Windows 上会读取系统凭据保险库（`sh.omp.agent` / `credential-key`），**不得误称为纯临时目录完全隔离**；`finally` 仍必须无吞错销毁临时 `auth.db` 副本，零回写 `~/.omp/`。
    - **截图预算**：默认 `.webp`（`quality=92, method=6`，可选 `-Lossless`），每切片 `<= 6` 张、单张建议 `<= 300 KB`，重拍覆盖原文件，禁含凭据。
-   - **首次真窗待核实项**：`PostMessage(WM_CLOSE)` 在系统托盘配置下是退出还是缩入托盘，须在首轮冒烟中实测记录。
+   - **已核实退出行为**：`PostMessageW(WM_CLOSE)` 在当前托盘配置下直接退出进程并清理子进程（不缩入托盘）。
 4. **12 维前端还原审查（可并行蜂群）**：
-   - 不做像素级 `px` / RGBA / SSIM 差分比对；按切片适用性逐项检查（未落地里程碑能力标 `N/A`，不得口头跳过或制造假 P1）：
+   - 将真机 WebP 截图与**实时渲染的对应 HTML 原型及其源码**对照（**禁止对照 `ui-reference/` 静态图片**）；不做像素级 `px` / RGBA / SSIM 差分比对；按切片适用性逐项检查（未落地里程碑能力标 `N/A`，不得口头跳过或制造假 P1）：
 
 | # | 维度 | 适用性 | 重点检验项 |
 | --- | --- | --- | --- |

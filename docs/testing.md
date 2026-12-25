@@ -47,7 +47,7 @@
 3. **HTML + JS Prototype-First Gate（可机检门禁）**：
    - 必须原样在 `AGENTS.md`、`docs/roadmap.md`、`docs/ui-spec.md`、`docs/testing.md` 四处包含强制条款：
      `凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，实际代码再用 Rust 复刻，未确认原型前不得开工。`
-   - 解析 [docs/ui-spec.md](ui-spec.md) 的 `## 原型状态矩阵（Prototype Gate）`（`| 切片 | 原型状态 | 源码模块前缀 | 参考资产 |`）：任何位于 `crates/app/src/` 的非基础文件/模块（`main.rs`、`lib.rs`、`webview.rs`、`shell.rs` 之外）必须仅映射到状态为 `Signed` 或 `TextDecisionOnly` 的切片；若映射到 `Draft`、`Unprototyped` 或未登记，或表中存在非法状态，`--fast` 直接失败。
+   - 解析 [docs/ui-spec.md](ui-spec.md) 的 `## 原型状态矩阵（Prototype Gate）`（`| 切片 | 原型状态 | 源码模块前缀 | 参考资产 |`）：任何位于 `crates/app/src/` 的非基础文件/模块（`main.rs`、`lib.rs`、`webview.rs`、`shell.rs` 之外）必须仅映射到状态为 `Signed` 或 `TextDecisionOnly` 的切片；若映射到 `Draft`、`Unprototyped` 或未登记，或表中存在非法状态，`--fast` 直接失败。`参考资产` 列禁止引用 `.png`/`.webp`/`.jpg`/`.jpeg`/`.gif` 静态图片，`Signed` 行必须引用至少 1 个 `.html` 原型文件。
    - `crates/` 与 `runtime/` 代码禁止引用 `ui-reference/` 或 `prototypes/`，且 `ui-reference/` 与 `vendor/` 之外严禁跟踪原型 HTML/JS 文件。
 4. **Crate 边界与依赖黑名单**：
    - `crates/supervisor/` 严禁在 `Cargo.toml`、`Cargo.lock`（`omp-supervisor` 依赖树）或 `crates/supervisor/src/` 生产源码中依赖/导入 `rune`、`rune-*` 或 `procwatch`。

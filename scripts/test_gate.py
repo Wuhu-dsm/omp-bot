@@ -215,9 +215,9 @@ class GateChecksTest(unittest.TestCase):
             files = self._seed_prototype_docs(
                 root,
                 (
-                    '| M2.2 对话流 | Signed | `crates/app/src/conversation/` | `M2-conversation/` |\n'
-                    '| M4.1 多根概览 | TextDecisionOnly | `crates/app/src/overview` | `M4-workbench/` |\n'
-                    '| M5.1 引导向导 | Draft | `crates/app/src/onboarding/` | `M5-setup-draft/` |\n'
+                    '| M2.2 对话流 | Signed | `crates/app/src/conversation/` | `M2-conversation/index.html` |\n'
+                    '| M4.1 多根概览 | TextDecisionOnly | `crates/app/src/overview` | `M4-workbench/m4-ui-decisions.md` |\n'
+                    '| M5.1 引导向导 | Draft | `crates/app/src/onboarding/` | `M5-setup-draft/index.html` |\n'
                     '| M6.1 扩展面板 | Unprototyped | `crates/app/src/extensions/` | - |'
                 ),
             )
@@ -244,7 +244,14 @@ class GateChecksTest(unittest.TestCase):
     def test_prototype_gate_rejects_ui_reference_import_and_missing_clause(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            files = self._seed_prototype_docs(root, '| M2.2 | Signed | `crates/app/src/conv/` | `M2/` |')
+            files = self._seed_prototype_docs(
+                root,
+                (
+                    '| M2.2 | Signed | `crates/app/src/conv/` | `M2/index.html` |\n'
+                    '| M2.3 | Signed | `crates/app/src/nohtml/` | `M2/` |\n'
+                    '| M2.4 | Draft | `crates/app/src/imgref/` | `ui-reference/catboy-8.png` |'
+                ),
+            )
             self._write(root, 'docs/roadmap.md', '# Roadmap without clause\n')
             bad_rs = self._write(root, 'crates/app/src/lib.rs', 'const P: &str = "ui-reference/index.html";')
             bad_ts = self._write(root, 'runtime/omp-worker/src/a.ts', 'const p = "ui-reference/00-brand-shell";')
@@ -252,6 +259,8 @@ class GateChecksTest(unittest.TestCase):
             proto_errors = gate.check_prototype_gate(root, files)
             dep_errors = gate.check_native_and_deps(root, files)
             self.assertTrue(any('docs/roadmap.md: missing mandatory' in e for e in proto_errors))
+            self.assertTrue(any('M2.3' in e and 'prototype .html' in e for e in proto_errors))
+            self.assertTrue(any('M2.4' in e and 'must not cite static images' in e for e in proto_errors))
             self.assertTrue(any('crates/app/src/lib.rs' in e and 'ui-reference/' in e for e in dep_errors))
             self.assertTrue(any('runtime/omp-worker/src/a.ts' in e and 'ui-reference/' in e for e in dep_errors))
 

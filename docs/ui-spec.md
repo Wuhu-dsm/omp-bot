@@ -6,19 +6,19 @@
 
 > **强制红线**：凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，实际代码再用 Rust 复刻，未确认原型前不得开工。
 
-1. **先读原件，再写代码**：本地已忽略目录 `ui-reference/` 按阶段归集全部视觉与交互原件（总览见 `ui-reference/index.html`，目录说明见 `ui-reference/README.md`）。动工前须先核对原件结构、尺寸参数与交互态，严禁把画廊包装页、`.spec-bar`、`.spec-note` 或 `.review-rail` 评审栏带入产品画面。
-2. **并排核图与 L3.5 真机 12 维审核**：涉及可见前端 UI 的切片合入前由 `omp-bot-ui-qa` 采集真机 WebP 并按 [.agents/skills/omp-bot-ui-qa/SKILL.md](../.agents/skills/omp-bot-ui-qa/SKILL.md) 执行 12 维核图与 Clean 闭环（返工上限 2 轮；无可见 UI 变更豁免）；严禁将复合缩略预览卡降级为纯文字横条，或擅自增画原稿没有的条/按钮。
+1. **先读 HTML 原型并实时渲染，再写代码**：本地已忽略目录 `ui-reference/` 的 **HTML 文件**（及关联 CSS/JS、`theme-colors.json`、`.svg`、`.wgsl` 结构化源码）是唯一 UI 设计事实（总览见 `ui-reference/index.html`）。动工与验收须读取对应 HTML 源码并实时渲染核对视觉（严禁将 `.spec-bar`、`.spec-note`、`.review-rail` 评审栏带入产品画面）。**`ui-reference/` 内的静态截图（`catboy-*.png`、`frames/*.png`、`rendered-1440p/*.png`、`M0-M1-baseline/**/*.png`、`screenshots-*/*.png`）不是事实，严禁作为校对基准**。若入口 HTML 仅为包裹截图的画廊页（如 `00-brand-shell/welcome/index.html` 与 `scenery/preview/palette.html`），须改读复用外壳的真实 HTML 原型及结构化 Token/SVG/WGSL 源码。
+2. **HTML 实时渲染对照与 L3.5 真机 12 维审核**：涉及可见前端 UI 的切片合入前由 `omp-bot-ui-qa` 采集真机 WebP，对照对应 HTML 原型源码与实时渲染视觉按 [.agents/skills/omp-bot-ui-qa/SKILL.md](../.agents/skills/omp-bot-ui-qa/SKILL.md) 执行 12 维审核与 Clean 闭环（返工上限 2 轮；无可见 UI 变更豁免）；严禁将复合缩略预览卡降级为纯文字横条，或擅自增画原稿没有的条/按钮。
 3. **非像素级比对放行**：不在具体 `px` 或 RGBA 数值上斤斤计较，仅由渲染引擎造成的抗锯齿/字形微差记录一句即通过；但上述组件交互形式、材质/透明度/边框/泛光/景深、过渡动效与 Hover/Click 反馈必须保真。
 4. **统一动效与高对比度兜底**：桌面运行时使用统一动效，不提供减弱动效设置开关；但原型中的 `@media (forced-colors: active)` 高对比度边框与高亮焦点语义须保留，确保高对比度下状态文字、焦点环与选中态完整可读。
 5. **生产代码禁引原型**：`crates/app/` 生产代码不得引用 `ui-reference/` 路径或任何离线样例数据、模拟时钟与场景开关。
 
 ## 原型状态矩阵（Prototype Gate）
 
-`scripts/gate.py --fast` 自动解析下表。**`原型状态` 列仅允许使用 `Signed`、`TextDecisionOnly`、`Draft`、`Unprototyped` 四种枚举值**；任何处于 `Draft` 或 `Unprototyped` 的切片，严禁在 `crates/app` 中提前建立对应业务功能模块。
+`scripts/gate.py --fast` 自动解析下表。**`原型状态` 列仅允许使用 `Signed`、`TextDecisionOnly`、`Draft`、`Unprototyped` 四种枚举值**；任何处于 `Draft` 或 `Unprototyped` 的切片，严禁在 `crates/app` 中提前建立对应业务功能模块。**`参考资产` 列禁止引用 `.png`/`.webp`/`.jpg`/`.jpeg`/`.gif` 静态图片；`Signed` 行必须引用至少 1 个 `.html` 原型文件。**
 
 | 切片 | 原型状态 | 源码模块前缀 | 参考资产 |
 | --- | --- | --- | --- |
-| 00 Brand Shell | Signed | `crates/app/src/shell` | `ui-reference/00-brand-shell/` |
+| 00 Brand Shell | Signed | `crates/app/src/shell` | `ui-reference/M2-conversation/m2-3/index.html`（复用外壳原型）、`ui-reference/00-brand-shell/theme-colors.json`、`ui-reference/00-brand-shell/welcome/dark-coat/catboy.wgsl`（注：`00-brand-shell/welcome/index.html` 仅为截图画廊页，不作壳层事实） |
 | M2.1 | Signed | `crates/app/src/composer` | `ui-reference/M2-conversation/m2-3/index.html`（沿用 R8 共用编辑框） |
 | M2.2 | Signed | `crates/app/src/completion` | `ui-reference/M2-conversation/m2-2/index.html`、`ui-reference/M2-conversation/m2-3/index.html` |
 | M2.3 | Signed | `crates/app/src/attachments` | `ui-reference/M2-conversation/m2-3/index.html?slice=3` |

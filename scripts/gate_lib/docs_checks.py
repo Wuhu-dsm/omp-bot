@@ -26,6 +26,7 @@ PROTOTYPE_MATRIX_HEADER_RE = re.compile(r'^##\s+原型状态矩阵（Prototype G
 VALID_PROTOTYPE_STATUSES = {'Signed', 'TextDecisionOnly', 'Draft', 'Unprototyped'}
 ALLOWED_APP_STATUSES = {'Signed', 'TextDecisionOnly'}
 PROTO_FILE_EXTS = ('.html', '.htm', '.js', '.jsx')
+PROTOTYPE_IMAGE_EXT_RE = re.compile(r'\.(?:png|webp|jpg|jpeg|gif)(?=$|[^A-Za-z0-9_])', re.I)
 HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 
 
@@ -187,6 +188,15 @@ def _parse_prototype_matrix(ui_spec_text: str) -> tuple[list[tuple[str, str, lis
         if status not in VALID_PROTOTYPE_STATUSES:
             errors.append(f'docs/ui-spec.md: invalid Prototype Gate status `{status}` for `{slice_name}`')
             continue
+        ref_assets = cells[3]
+        if PROTOTYPE_IMAGE_EXT_RE.search(ref_assets):
+            errors.append(
+                f'docs/ui-spec.md: Prototype Gate reference for `{slice_name}` must not cite static images; use prototype .html'
+            )
+        if status == 'Signed' and '.html' not in ref_assets.lower():
+            errors.append(
+                f'docs/ui-spec.md: Signed slice `{slice_name}` must cite at least one prototype .html file in 参考资产'
+            )
         raw_prefixes = cells[2].replace('`', '').replace('\\', '/')
         prefixes = [
             tok.strip()

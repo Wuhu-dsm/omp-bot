@@ -39,7 +39,7 @@ omp-bot/
 2. **HTML + JS Prototype-First Gate（硬门禁）**：
    - **凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，实际代码再用 Rust 复刻，未确认原型前不得开工。**
    - `crates/app/src/` 中除基础骨架（`main.rs`、`lib.rs`、`webview.rs`、`shell.rs`）外，任何新增功能文件/模块必须映射到 [docs/ui-spec.md](docs/ui-spec.md) `## 原型状态矩阵（Prototype Gate）` 中状态为 `Signed` 或 `TextDecisionOnly` 的切片；`Draft` 与 `Unprototyped` 切片严禁提前编写 Rust 实现。
-   - `crates/` 与 `runtime/` 代码严禁引用 `ui-reference/`，也不得在 `ui-reference/` 之外提交跟踪任何原型 HTML/JS 文件。验收时须并排核图，禁止把复合组件降级为文字横条；桌面使用统一动效，不跟随系统减弱动效。
+   - `crates/` 与 `runtime/` 代码严禁引用 `ui-reference/`，也不得在 `ui-reference/` 之外提交跟踪任何原型 HTML/JS 文件。验收时须以对应原型 HTML（源码及实时渲染视觉）为唯一基准，严禁将 `ui-reference/` 静态图片当作事实；禁止把复合组件降级为文字横条；桌面使用统一动效，不跟随系统减弱动效。
 3. **架构边界（Single Native Process + Dual-Mode Zero-Edit Worker）**：
    - `crates/supervisor` 严禁依赖 `rune`、`rune-*` 或 `procwatch`，仅通过 trait / Local IPC 边界（`SupervisorFrontendBoundary`）与 `crates/app` 通信。
    - `crates/app` 与 `crates/protocol` 严禁依赖或加载 `rusqlite`、`sqlx`、`libsqlite3*` 或 `winsqlite3`；SQLite MTP 投影与 `< 16 ms` 读平面仅存在于 `crates/supervisor`（经 `libloading` 绑定系统 `winsqlite3.dll`）。
