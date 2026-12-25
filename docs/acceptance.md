@@ -8,8 +8,8 @@
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 |
 | --- | --- | --- | --- | --- |
-| M0.1 | 只读上游锁定、协议契约与 Supervisor 边界 | `vendor/oh-my-pi` 0 修改文件/0 补丁锁定 `3766207235cff9469925705895436938820722e6`；`crates/protocol` 覆盖 8 类 `RenderBlock`、`SwitchGate`、`<= 512 KiB` Blob 分块与 `SessionStartMeta`；`crates/supervisor` 零 `rune*`/`procwatch` 依赖且 `winsqlite3.dll` MTP 切换 p95 `< 16 ms` | 待验 | — |
-| M0.2 | 双模 Worker、隔离基准与 Rune 离屏壳层 | `runtime/omp-worker` 跑通 `FullRepo` 与 `BatchWorktree`（`spawns: ""` 10+ worktree 隔离、5 处全局冲突绕过）、`Hot`/`Cold-MTP` 完整 `dispose()` 与新建 `EditStore`、全局 LSP `2–3` 上限；`crates/app` `rune-headless` 离屏窗口与 `SwitchGate` 输入归属反例通过 | 待验 | — |
+| M0.1 | 只读上游锁定、协议契约与 Supervisor 边界 | `vendor/oh-my-pi` 0 修改文件/0 补丁锁定 `3766207235cff9469925705895436938820722e6`；`crates/protocol` 覆盖 8 类 `RenderBlock`、`SwitchGate`、`<= 512 KiB` Blob 分块与 `SessionStartMeta`；`crates/supervisor` 零 `rune*`/`procwatch` 依赖且 `winsqlite3.dll` MTP 切换 p95 `< 16 ms` | 通过（L1/L2/L3 + 4.0 隔离基准实证） | `py -3 -X utf8 scripts/gate.py --milestone --require-l3` 通过（`--fast` 0.76s / `--pr` 5.70s / L3 19.89s）；`omp-protocol` 8 项单测（`maps_full_upstream_tool_surface_into_8_categories`、`switch_gate_rejects_stale_window_root_seq_or_epoch`、`blob_chunking_respects_512kib_bound_and_roundtrips`、`wave1_session_io_and_supervisor_events_roundtrip` 等）；`omp-supervisor` 13 项单测 + `l3_worker_handshake_and_render_blocks`；`bench_4_0.py` Workload D `winsqlite3 3.34.1` 2400 turns/12000 blocks 切换 `p50=0.2835 ms`、`p95=0.2949 ms`、`user_omp_untouched=true` |
+| M0.2 | 双模 Worker、隔离基准与 Rune 离屏壳层 | `runtime/omp-worker` 跑通 `FullRepo` 与 `BatchWorktree`（`spawns: ""` 10+ worktree 隔离、5 处全局冲突绕过）、`Hot`/`Cold-MTP` 完整 `dispose()` 与新建 `EditStore`、全局 LSP `2–3` 上限；`crates/app` `rune-headless` 离屏窗口与 `SwitchGate` 输入归属反例通过 | 通过（L1/L2/L3 + 4.0 隔离基准实证） | `bun --cwd=runtime/omp-worker test`（10 pass / 83 expect）+ `bun run smoke:worker`；`l3_multi_worktree_isolation_and_lsp_cap`、`l3_hot_cold_mtp_dispose_and_rehydrate`；`omp-app` 2 项单测 + 10 项 `rune-headless` L2 用例；`bench_4_0.py` `overall_passed=true`、`user_omp_untouched=true`：Workload A 10 `batch_worktree` 单进程 `WorkingSetPrivate=213.9 MiB` / `PrivateUsage=507.24 MiB` / `WorkingSet=250.74 MiB`（4 `full_repo` `WorkingSetPrivate=201.84–202.65 MiB` / `PrivateUsage=512.34–522.74 MiB` / `WorkingSet=239.85–240.57 MiB`，`warm_reuse_count=20/20`），Workload B R20 `Hot 280.37/580.80/320.40 MiB -> Cold-MTP 252.95/565.54/292.98 MiB`（R5→R20 漂移 `11.84 / 4.88 MiB`、`4/4` `edit_store_verified=true`），Workload C LSP `max_observed_os_lsp_pids=3`（5 次驱逐 0 存活、退出 0 孤儿） |
 
 ## M1 最小可用客户端与品牌壳层
 
@@ -17,10 +17,10 @@
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 |
 | --- | --- | --- | --- | --- |
-| M1.1 | 启动、Catboy 欢迎页、30 px 底栏、三款图标、无配置与错误提示 | 空配置可取消或配置到可发，取消零请求，只启动一个可写 `omp-worker`；底栏全宽 30 px 左侧仅用量与内存，18 pt 左上角猫脸点击回欢迎页 | 待验 | — |
-| M1.2 | 真实对话、草稿、中文 IME 合成、换行、发送、增量、停止、再发 | 连续问答两轮引用上轮，`Enter` 发 / `Shift+Enter` 换行，IME 组合期不触发快捷键与发送，停止后可再发 | 待验 | — |
-| M1.3 | `ApprovalArbiter` 基础确认、运行中、拒绝、失联、重连、只读 | `500 ms` 可见防误触生效，拒绝无副作用，未支持交互阻断，失联先查 MTP/宿主记录不重发 | 待验 | — |
-| M1.4 | 退出、重启、MTP 秒开与同根续聊 | 隔离目录启动构建产物，退出无残留进程与孤儿 worktree/LSP，重启依托 MTP 秒开并同根续聊不丢不重 | 待验 | — |
+| M1.1 | 启动、Catboy 欢迎页、30 px 底栏、三款图标、无配置与错误提示 | 空配置可取消或配置到可发，取消零请求，只启动一个可写 `omp-worker`；底栏全宽 30 px 左侧仅用量与内存，18 pt 左上角猫脸点击回欢迎页 | 通过（L1/L2/L3 离屏及回环实证；L4 真机待用户手测） | `omp-app` L2 `m1_1_welcome_status_bar_icons_and_empty_config_cancel`、`cr_error_notice_renders_and_dismisses_in_welcome_and_conversation`；`omp-supervisor` L1 `single_writable_host_lock_forces_duplicate_open_read_only_and_rejects_prompt` + L3 `l3_worker_handshake_and_render_blocks`；`runtime/omp-worker` `worker.test.ts`（unconfigured `check_auth` -> `AuthRequiredError`）；L4 真机交互（窗口启动、多窗焦点/托盘迁移与高刷观感）`待用户真机手测` |
+| M1.2 | 真实对话、草稿、中文 IME 合成、换行、发送、增量、停止、再发 | 连续问答两轮引用上轮，`Enter` 发 / `Shift+Enter` 换行，IME 组合期不触发快捷键与发送，停止后可再发 | 通过（L1/L2/L3 离屏及回环实证；L4 真机待用户手测） | `omp-app` L2 `m1_2_multiline_ime_guard_drafts_streaming_blocks_and_abort_resend`、`challenger_empty_whitespace_ime_shift_return_and_499_vs_500ms_guard`、`challenger_regression_streaming_entry_id_migration_avoids_duplicate_blocks`；`omp-supervisor` L1 `handle_inbound_separates_user_and_assistant_turns_and_reconciles_without_duplicates`、`challenger_blob_524288_vs_524289_boundary_and_epoch_fencing`；`runtime/omp-worker` `worker.test.ts`（流式 8 类块、524288/524289 分块、mid-turn `abort_turn` 不阻塞）；L4 真机手测（中文 IME 实时组合中切窗、高刷流式/排版观感）`待用户真机手测` |
+| M1.3 | `ApprovalArbiter` 基础确认、运行中、拒绝、失联、重连、只读 | `500 ms` 可见防误触生效，拒绝无副作用，未支持交互阻断，失联先查 MTP/宿主记录不重发 | 通过（L1/L2/L3 离屏及回环实证；L4 真机待用户手测） | `omp-app` L2 `m1_3_approval_500ms_guard_switch_gate_disconnect_and_readonly`、`challenger_regression_reconcile_waits_for_reconnected_event_before_unlocking`、`cr_clicking_unattached_sidebar_session_attaches_before_prompt`；`omp-supervisor` L1 `approval_arbiter_enforces_500ms_guard_and_fail_closed_switch`、`disconnect_blocks_send_prompt_until_reconcile_after_reconnect`、`poll_events_fences_stale_switch_gate`；`runtime/omp-worker` `worker.test.ts`（`ExtensionUIContext.approve` + 未支持交互弹窗 fail-closed）；L4 真机窗口审批与重连交互 `待用户真机手测` |
+| M1.4 | 退出、重启、MTP 秒开与同根续聊 | 隔离目录启动构建产物，退出无残留进程与孤儿 worktree/LSP，重启依托 MTP 秒开并同根续聊不丢不重 | 通过（L1/L2/L3 离屏及回环实证；L4 真机待用户手测） | `omp-app` L2 `m1_4_restart_opens_last_root_from_mtp_and_resumes_without_duplication`、`cr_restore_uses_last_active_session_id_and_session_file_and_renders_turns`；`omp-supervisor` L1 `incremental_mtp_turn_upsert_and_kv_state_restart_recovery`、`persists_session_file_last_active_and_parses_host_rss_bytes_and_async_reconcile` + L3 3 项（0 残留 Bun/LSP/worktree、`~/.omp/` 零变动）；`runtime/omp-worker` `worker.test.ts` + `smoke:worker`；L4 真机退出清理与托盘/多窗重启交互 `待用户真机手测` |
 
 ## M2 完整对话与输入体验
 
@@ -124,7 +124,7 @@
 
 | ID | 全验 | 核心场景 | 通过条件 | 状态 |
 | --- | --- | --- | --- | --- |
-| F01 | M1 | 无终端首启、取消登录、发一句、查代理 | 单写 Worker，取消零请求，输入后目标日志与请求各 1，不触碰 `~/.omp/` | 待验 |
+| F01 | M1 | 无终端首启、取消登录、发一句、查代理 | 单写 Worker，取消零请求，输入后目标日志与请求各 1，不触碰 `~/.omp/` | 通过（L1/L2/L3 离屏及回环实证；L4 真机待用户手测）：`omp-app` `m1_1_*`–`m1_4_*` + `omp-supervisor` L3 `l3_worker_handshake_and_render_blocks` + `worker.test.ts` + `bench_4_0.py`（`user_omp_untouched=true`）；L4 真机窗口实测 `待用户真机手测` |
 | F02 | M4 | 切根、切回（A→B→A）、多仓/10+ Worktree 切换、刷新与失权后延迟发送 | 旧 `SwitchGate` 与过期 `epoch` 事件零副作用，新输入仅在目标根生效 1 次；MTP 切换 p95 `< 16 ms` | 待验 |
 | F03 | M3 | 双审批同路径、旧答复重放、拒绝、重复答复与 500 ms 防误触 | `ApprovalArbiter` 500 ms 内拒绝批准，旧答复拒收，两次拒绝零写入，允许一次仅写一次 | 待验 |
 | F04 | M2 | 万条消息上翻、跨屏选择、搜索与复制 | `El::virtual_rows` 锚点不漂移，命中与复制一致，回底继续跟随 | 待验 |
@@ -134,7 +134,7 @@
 | F08 | M4 | 同根双窗、编辑框上沿「接管编辑」、发送与重连 | 单写 Worker 单输入权，只读窗零写入，未知结果先查 MTP/宿主记录 | 待验 |
 | F09 | M6 | 作业未完关末窗后重看 | 作业恰好完成一次，审批/草稿/队列不丢 | 待验 |
 | F10 | M4 | `Hot` -> `Cold-MTP` 回收与退出重开后按原文件恢复追加 | 完整 `dispose()` 释放内存，`Cold-MTP -> Hot` 重建 `EditStore`，根 ID 与历史一致且只追加 1 条，邻根不变 | 待验 |
-| F11 | M1 | 原生界面、依赖隔离与上游只读审查 | 简体中文、无 Electron/wry/CEF/Web UI、`crates/supervisor` 零 `rune*`/`procwatch`、WebView2 仅限 `crates/app/src/webview.rs` 隔离槽位、`vendor/oh-my-pi` 0 修改 | 待验 |
+| F11 | M1 | 原生界面、依赖隔离与上游只读审查 | 简体中文、无 Electron/wry/CEF/Web UI、`crates/supervisor` 零 `rune*`/`procwatch`、WebView2 仅限 `crates/app/src/webview.rs` 隔离槽位、`vendor/oh-my-pi` 0 修改 | 通过（L1/L2/L3 离屏及回环实证；L4 真机待用户手测）：`py -3 -X utf8 scripts/gate.py --pr` 与 `--milestone --require-l3` 通过（95 文件静态闸门 + 12 项 `test_gate.py` + `vendor/oh-my-pi` 只读锁 + `crates/supervisor` 零 `rune*`/`procwatch`）；L4 真机界面观感 `待用户真机手测` |
 | F12 | M6 | 生成中切代理、定向发送、审批、回草稿 | 零串发，主草稿完好，含真实模型验证 | 待验 |
 | F13 | M3 | 计划、工具卡、审批与恢复 | 批准前不执行，拒绝/崩溃不重写入 | 待验 |
 | F14 | M7 | 多仓、Worktree、历史、分叉、队列、任务、代理、LSP 上限与命令 | 列表不预启写 Worker，机器级 LSP `<= 3` 并发且退出 0 残留，隔离目录有日志 | 待验 |

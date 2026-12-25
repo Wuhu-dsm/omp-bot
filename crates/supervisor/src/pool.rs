@@ -31,10 +31,19 @@ pub struct SessionPlacement {
     pub temperature: SessionTemperature,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WritableClaim {
+    root_id: String,
+    session_id: String,
+    owner_id: String,
+}
+
 /// Manages `FullRepo` (1 per repo / exclusive session) and `BatchWorktree` (`spawns: ""`) workers.
 #[derive(Debug, Default)]
 pub struct WorkerPoolManager {
     workers: HashMap<String, WorkerDescriptor>,
+    writable_by_root: HashMap<String, WritableClaim>,
+    writable_by_session: HashMap<String, WritableClaim>,
     next_worker_seq: u64,
     warm_reuse_hits: u64,
     total_placements: u64,
@@ -153,6 +162,72 @@ impl WorkerPoolManager {
 
     pub fn get_worker(&self, worker_id: &str) -> Option<&WorkerDescriptor> {
         self.workers.get(worker_id)
+    }
+
+    /// Enforce single-writable-host per `(root_id, session_id)` for `owner_id`.
+    /// Returns `false` if another owner or another session already holds writable ownership.
+    pub fn claim_writable_session(&mut self, root_id: &str, session_id: &str, owner_id: &str) -> bool {
+        if let Some(existing) = self.writable_by_root.get(root_id) {
+            if existing.session_id != session_id || existing.owner_id != owner_id {
+                return false;
+            }
+        }
+        if let Some(existing) = self.writable_by_session.get(session_id) {
+            if existing.root_id != root_id || existing.owner_id != owner_id {
+                return false;
+            }
+        }
+        let claim = WritableClaim {
+            root_id: root_id.to_string(),
+            session_id: session_id.to_string(),
+            owner_id: owner_id.to_string(),
+        };
+        self.writable_by_root.insert(root_id.to_string(), claim.clone());
+        self.writable_by_session.insert(session_id.to_string(), claim);
+        true
+    }
+
+    pub fn release_writable_session(&mut self, root_id: &str, session_id: &str, owner_id: &str) -> bool {
+        let root_matches = self
+            .writable_by_root
+            .get(root_id)
+            .is_some_and(|c| c.session_id == session_id && c.owner_id == owner_id);
+        let sess_matches = self
+            .writable_by_session
+            .get(session_id)
+            .is_some_and(|c| c.root_id == root_id && c.owner_id == owner_id);
+        if !root_matches && !sess_matches {
+            return false;
+        }
+        if root_matches {
+            self.writable_by_root.remove(root_id);
+        }
+        if sess_matches {
+            self.writable_by_session.remove(session_id);
+        }
+        true
+    }
+
+    pub fn release_writable_for_owner(&mut self, owner_id: &str) {
+        self.writable_by_root.retain(|_, c| c.owner_id != owner_id);
+        self.writable_by_session.retain(|_, c| c.owner_id != owner_id);
+    }
+
+    pub fn is_writable_by(&self, root_id: &str, session_id: &str, owner_id: &str) -> bool {
+        self.writable_by_root
+            .get(root_id)
+            .is_some_and(|c| c.session_id == session_id && c.owner_id == owner_id)
+            && self
+                .writable_by_session
+                .get(session_id)
+                .is_some_and(|c| c.root_id == root_id && c.owner_id == owner_id)
+    }
+
+    pub fn writable_owner(&self, root_id: &str, session_id: &str) -> Option<&str> {
+        self.writable_by_root
+            .get(root_id)
+            .or_else(|| self.writable_by_session.get(session_id))
+            .map(|c| c.owner_id.as_str())
     }
 }
 

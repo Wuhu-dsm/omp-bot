@@ -1,0 +1,295 @@
+{
+  "sourceCommit": "5dd6fceca6454b2a5d4ed8d4e2910d079f1dcf2f",
+  "baseSource": "apps/desktop/rune/window/src/skin.rs#palette",
+  "sceneSource": "apps/desktop/rune/window/src/scenery/gallery.rs#GALLERY",
+  "sceneColorDerivation": "apps/desktop/rune/window/src/skin.rs#Frost::palette",
+  "baseWithoutBackground": {
+    "dark": {
+      "ink": {
+        "srgb": "#e8ecf4",
+        "alpha": 1.0
+      },
+      "secondary": {
+        "srgb": "#bec3cd",
+        "alpha": 1.0
+      },
+      "muted": {
+        "srgb": "#a0a5b0",
+        "alpha": 1.0
+      },
+      "faint": {
+        "srgb": "#878d99",
+        "alpha": 1.0
+      },
+      "stock": {
+        "srgb": "#1b1d20",
+        "alpha": 1.0
+      },
+      "foil": {
+        "srgb": "#bac4d2",
+        "alpha": 1.0
+      },
+      "chrome": {
+        "srgb": "#20222a",
+        "alpha": 1.0
+      },
+      "hover": {
+        "srgb": "#e7edf8",
+        "alpha": 0.07
+      },
+      "control": {
+        "srgb": "#272932",
+        "alpha": 1.0
+      },
+      "popover": {
+        "srgb": "#171921",
+        "alpha": 1.0
+      },
+      "line": {
+        "srgb": "#e0e6f5",
+        "alpha": 0.07
+      },
+      "border": {
+        "srgb": "#e0e6f5",
+        "alpha": 0.1
+      },
+      "glass_focus": {
+        "srgb": "#a0a5b0",
+        "alpha": 1.0
+      },
+      "primary": {
+        "srgb": "#e8ecf4",
+        "alpha": 1.0
+      },
+      "send_fg": {
+        "srgb": "#171921",
+        "alpha": 1.0
+      },
+      "pink": {
+        "srgb": "#c8a5f7",
+        "alpha": 1.0
+      },
+      "violet": {
+        "srgb": "#56c6ea",
+        "alpha": 1.0
+      },
+      "cyan": {
+        "srgb": "#56c6ea",
+        "alpha": 1.0
+      },
+      "cta_ink": {
+        "srgb": "#1b1d20",
+        "alpha": 1.0
+      },
+      "picked": {
+        "srgb": "#e7edf8",
+        "alpha": 0.14
+      },
+      "rule": {
+        "srgb": "#383b43",
+        "alpha": 1.0
+      },
+      "active": {
+        "srgb": "#56c6ea",
+        "alpha": 1.0
+      }
+    },
+    "light": {
+      "ink": {
+        "srgb": "#3b2f25",
+        "alpha": 1.0
+      },
+      "secondary": {
+        "srgb": "#685444",
+        "alpha": 1.0
+      },
+      "muted": {
+        "srgb": "#77604d",
+        "alpha": 1.0
+      },
+      "faint": {
+        "srgb": "#887460",
+        "alpha": 1.0
+      },
+      "stock": {
+        "srgb": "#f6eee2",
+        "alpha": 1.0
+      },
+      "foil": {
+        "srgb": "#705f50",
+        "alpha": 1.0
+      },
+      "chrome": {
+        "srgb": "#f8efe2",
+        "alpha": 1.0
+      },
+      "hover": {
+        "srgb": "#3b2f25",
+        "alpha": 0.052
+      },
+      "control": {
+        "srgb": "#efe7da",
+        "alpha": 1.0
+      },
+      "popover": {
+        "srgb": "#fbf2e6",
+        "alpha": 1.0
+      },
+      "line": {
+        "srgb": "#43331f",
+        "alpha": 0.07
+      },
+      "border": {
+        "srgb": "#43331f",
+        "alpha": 0.1
+      },
+      "glass_focus": {
+        "srgb": "#796e63",
+        "alpha": 1.0
+      },
+      "primary": {
+        "srgb": "#3b2f25",
+        "alpha": 1.0
+      },
+      "send_fg": {
+        "srgb": "#f1e9dc",
+        "alpha": 1.0
+      },
+      "pink": {
+        "srgb": "#87476d",
+        "alpha": 1.0
+      },
+      "violet": {
+        "srgb": "#337772",
+        "alpha": 1.0
+      },
+      "cyan": {
+        "srgb": "#337772",
+        "alpha": 1.0
+      },
+      "cta_ink": {
+        "srgb": "#f6eee2",
+        "alpha": 1.0
+      },
+      "picked": {
+        "srgb": "#3b2f25",
+        "alpha": 0.09
+      },
+      "rule": {
+        "srgb": "#dfd6c8",
+        "alpha": 1.0
+      },
+      "active": {
+        "srgb": "#337772",
+        "alpha": 1.0
+      }
+    }
+  },
+  "landscapes": [
+    {
+      "id": "neon",
+      "label": "霓虹港",
+      "mode": "dark",
+      "stock": "#17162f",
+      "chrome": "#211f42",
+      "accent": "#49e3ef",
+      "secondaryAccent": "#ff80bd",
+      "primaryButton": "#52def2",
+      "welcomePrism": [
+        "#ff52ab",
+        "#8e62ff",
+        "#12edef"
+      ]
+    },
+    {
+      "id": "lunar",
+      "label": "月球表面",
+      "mode": "dark",
+      "stock": "#181e26",
+      "chrome": "#252e39",
+      "accent": "#a2d6ff",
+      "secondaryAccent": "#e3eefa",
+      "primaryButton": "#92cfff",
+      "welcomePrism": [
+        "#e6f2ff",
+        "#86b8f7",
+        "#64dcff"
+      ]
+    },
+    {
+      "id": "rooftops",
+      "label": "暮色穹顶",
+      "mode": "dark",
+      "stock": "#151b31",
+      "chrome": "#212c47",
+      "accent": "#f6c579",
+      "secondaryAccent": "#f99d79",
+      "primaryButton": "#eab16b",
+      "welcomePrism": [
+        "#ffe1a1",
+        "#da843b",
+        "#f2bc74"
+      ]
+    },
+    {
+      "id": "farm",
+      "label": "春日农场",
+      "mode": "light",
+      "stock": "#fff9e6",
+      "chrome": "#fff6d9",
+      "accent": "#396818",
+      "secondaryAccent": "#936010",
+      "primaryButton": "#467e20",
+      "welcomePrism": [
+        "#91c82d",
+        "#429329",
+        "#087450"
+      ]
+    },
+    {
+      "id": "wild",
+      "label": "风之旷野",
+      "mode": "light",
+      "stock": "#edfbf5",
+      "chrome": "#d9f6ef",
+      "accent": "#006653",
+      "secondaryAccent": "#186f93",
+      "primaryButton": "#007961",
+      "welcomePrism": [
+        "#32c28a",
+        "#00886b",
+        "#0864a1"
+      ]
+    },
+    {
+      "id": "mushroom",
+      "label": "蘑菇浅滩",
+      "mode": "light",
+      "stock": "#f3faff",
+      "chrome": "#ddefff",
+      "accent": "#b73241",
+      "secondaryAccent": "#216da1",
+      "primaryButton": "#cc3c41",
+      "welcomePrism": [
+        "#ff905e",
+        "#dd3748",
+        "#9f2766"
+      ]
+    },
+    {
+      "id": "frontier",
+      "label": "西部牧场",
+      "mode": "light",
+      "stock": "#fff2dd",
+      "chrome": "#f9e5c9",
+      "accent": "#983b24",
+      "secondaryAccent": "#86551e",
+      "primaryButton": "#af4b2c",
+      "welcomePrism": [
+        "#f5a034",
+        "#b94f26",
+        "#883524"
+      ]
+    }
+  ]
+}

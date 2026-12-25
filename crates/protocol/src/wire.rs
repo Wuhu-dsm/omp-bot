@@ -17,6 +17,16 @@ pub struct SessionStartMeta {
     pub policy_profile: Option<String>,
 }
 
+impl SessionStartMeta {
+    pub fn is_local_desktop(&self) -> bool {
+        self.source.is_none()
+            && self.channel_id.is_none()
+            && self.thread_id.is_none()
+            && self.requester.is_none()
+            && self.policy_profile.is_none()
+    }
+}
+
 /// Worker hosting mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,6 +73,25 @@ pub struct TurnProjection {
     pub updated_at_ms: i64,
 }
 
+impl TurnProjection {
+    /// Insert or update a `RenderBlock` by `(entry_id, segment_id)` or `block_id`,
+    /// rejecting stale updates with a lower `content_epoch`.
+    pub fn upsert_block(&mut self, block: RenderBlock) -> bool {
+        if let Some(existing) = self.blocks.iter_mut().find(|b| {
+            (b.entry_id == block.entry_id && b.segment_id == block.segment_id)
+                || b.block_id == block.block_id
+        }) {
+            if block.content_epoch < existing.content_epoch {
+                return false;
+            }
+            *existing = block;
+            return true;
+        }
+        self.blocks.push(block);
+        true
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalScope {
@@ -89,6 +118,22 @@ pub struct ApprovalDecision {
     pub scope: ApprovalScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+impl ApprovalDecision {
+    pub fn deny(
+        gate: SwitchGate,
+        request_id: impl Into<String>,
+        reason: Option<String>,
+    ) -> Self {
+        Self {
+            gate,
+            request_id: request_id.into(),
+            approved: false,
+            scope: ApprovalScope::Deny,
+            reason,
+        }
+    }
 }
 
 /// Plane A control/UI fast-path messages (never carries multi-megabyte raw blobs).
@@ -119,6 +164,19 @@ pub enum PlaneAMessage {
     ApprovalResolve {
         decision: ApprovalDecision,
     },
+}
+
+impl PlaneAMessage {
+    pub fn gate(&self) -> &SwitchGate {
+        match self {
+            Self::SwitchWindow { gate }
+            | Self::SessionList { gate, .. }
+            | Self::SessionTail { gate, .. }
+            | Self::BlockDelta { gate, .. } => gate,
+            Self::ApprovalPrompt { request } => &request.gate,
+            Self::ApprovalResolve { decision } => &decision.gate,
+        }
+    }
 }
 
 /// Plane B async heavy/bulk transfer messages.

@@ -1,11 +1,16 @@
 pub mod blob;
 pub mod gate;
 pub mod render_block;
+pub mod session_io;
 pub mod wire;
 
 pub use blob::{BlobChunk, BlobError, MAX_BLOB_CHUNK_BYTES, chunk_blob, reassemble_blob};
 pub use gate::SwitchGate;
 pub use render_block::{BlockStatus, RenderBlock, RenderBlockCategory, classify_tool_category};
+pub use session_io::{
+    ApprovalPromptDetail, AuthConfigInput, AuthStatus, OpenSessionSpec, PromptSubmission,
+    SupervisorEvent, TurnAbortRequest, UsageSnapshot, WorkerConnectionState,
+};
 pub use wire::{
     ApprovalDecision, ApprovalRequest, ApprovalScope, PlaneAMessage, PlaneBMessage,
     SessionStartMeta, SessionSummary, SessionTemperature, TurnProjection, WorkerMode,
@@ -195,5 +200,190 @@ mod tests {
         assert!(!json.contains("start_meta"));
         let decoded: SessionSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, empty);
+        assert!(SessionStartMeta::default().is_local_desktop());
+    }
+
+    #[test]
+    fn auth_config_input_redacts_secret_in_debug_and_validates_fields() {
+        let cfg = AuthConfigInput {
+            provider: "anthropic".into(),
+            api_key: "sk-secret-value-12345".into(),
+            model_id: Some("claude-sonnet".into()),
+        };
+        assert!(cfg.is_valid());
+        let dbg = format!("{cfg:?}");
+        assert!(!dbg.contains("sk-secret-value-12345"));
+        assert!(dbg.contains("<redacted>"));
+
+        let blank = AuthConfigInput {
+            provider: "  ".into(),
+            api_key: "sk-abc".into(),
+            model_id: None,
+        };
+        assert!(!blank.is_valid());
+
+        let status = AuthStatus {
+            configured: false,
+            provider: None,
+            model_id: None,
+            reason: Some("missing credentials".into()),
+        };
+        let status_json = serde_json::to_string(&status).unwrap();
+        assert!(!status_json.contains("provider"));
+        let decoded_status: AuthStatus = serde_json::from_str(&status_json).unwrap();
+        assert_eq!(decoded_status, status);
+    }
+
+    #[test]
+    fn wave1_session_io_and_supervisor_events_roundtrip() {
+        let gate = SwitchGate::new("win-1", "root-a", 4, 2);
+        let spec = OpenSessionSpec {
+            session_id: "s-1".into(),
+            root_id: "root-a".into(),
+            repo_root: "d:/repo".into(),
+            cwd: "d:/repo".into(),
+            session_file: None,
+            mode: WorkerMode::FullRepo,
+            title: "Main".into(),
+            read_only: false,
+            start_meta: None,
+        };
+        let spec_json = serde_json::to_string(&spec).unwrap();
+        assert!(!spec_json.contains("start_meta"));
+        assert!(!spec_json.contains("session_file"));
+        assert_eq!(serde_json::from_str::<OpenSessionSpec>(&spec_json).unwrap(), spec);
+
+        let prompt = PromptSubmission {
+            gate: gate.clone(),
+            session_id: "s-1".into(),
+            client_turn_id: "ct-1".into(),
+            text: "hello".into(),
+            model_override: None,
+        };
+        assert_eq!(
+            serde_json::from_str::<PromptSubmission>(&serde_json::to_string(&prompt).unwrap())
+                .unwrap(),
+            prompt
+        );
+
+        let abort = TurnAbortRequest {
+            gate: gate.clone(),
+            session_id: "s-1".into(),
+            reason: "user_stop".into(),
+        };
+        assert_eq!(
+            serde_json::from_str::<TurnAbortRequest>(&serde_json::to_string(&abort).unwrap())
+                .unwrap(),
+            abort
+        );
+
+        let req = ApprovalRequest {
+            gate: gate.clone(),
+            request_id: "req-1".into(),
+            tool_call_id: "call-1".into(),
+            tool_name: "bash".into(),
+            summary: "Run tests".into(),
+            requested_at_ms: 1_234,
+        };
+        let events = vec![
+            SupervisorEvent::WorkerReady {
+                session_id: "s-1".into(),
+                worker_id: "w-1".into(),
+                pid: 4242,
+                epoch: 2,
+                auth: AuthStatus {
+                    configured: true,
+                    provider: Some("openai".into()),
+                    model_id: Some("gpt-5".into()),
+                    reason: None,
+                },
+            },
+            SupervisorEvent::AuthChecked {
+                session_id: "s-1".into(),
+                auth: AuthStatus::default(),
+            },
+            SupervisorEvent::TurnStarted {
+                gate: gate.clone(),
+                session_id: "s-1".into(),
+                turn_seq: 1,
+                entry_id: "e-1".into(),
+                user_text: "hi".into(),
+            },
+            SupervisorEvent::approval_prompted(req, "Run cargo test", Some("cargo test".into()), true),
+            SupervisorEvent::ApprovalCleared {
+                gate: gate.clone(),
+                request_id: "req-1".into(),
+                decision: ApprovalDecision::deny(gate.clone(), "req-1", Some("switched".into())),
+            },
+            SupervisorEvent::TurnCompleted {
+                gate: gate.clone(),
+                session_id: "s-1".into(),
+                turn_seq: 1,
+                aborted: false,
+                error: None,
+                usage: Some(UsageSnapshot {
+                    input_tokens: 10,
+                    output_tokens: 20,
+                    cache_read_tokens: 5,
+                    cost_usd_micros: 42,
+                    context_percent_tenths: 125,
+                    host_rss_bytes: 64 * 1024 * 1024,
+                }),
+            },
+            SupervisorEvent::ConnectionStateChanged {
+                session_id: "s-1".into(),
+                state: WorkerConnectionState::Disconnected {
+                    reason: "eof".into(),
+                },
+            },
+        ];
+
+        for ev in &events {
+            let encoded = serde_json::to_string(ev).unwrap();
+            let decoded: SupervisorEvent = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(&decoded, ev);
+        }
+        assert!(events[0].gate().is_none());
+        assert_eq!(events[3].gate(), Some(&gate));
+        assert_eq!(events[6].session_id(), Some("s-1"));
+    }
+
+    #[test]
+    fn turn_projection_upsert_block_enforces_monotonic_content_epoch() {
+        let mut turn = TurnProjection {
+            session_id: "s-1".into(),
+            turn_seq: 0,
+            role: "assistant".into(),
+            entry_id: "e-0".into(),
+            preview_text: "hi".into(),
+            blocks: Vec::new(),
+            updated_at_ms: 100,
+        };
+        let b1 = RenderBlock {
+            block_id: "b-1".into(),
+            entry_id: "e-0".into(),
+            segment_id: "seg-0".into(),
+            content_epoch: 2,
+            category: RenderBlockCategory::MarkdownText,
+            title: "Reply".into(),
+            tool_name: None,
+            status: BlockStatus::Streaming,
+            summary: "hel".into(),
+            body_blob_id: None,
+        };
+        assert!(turn.upsert_block(b1.clone()));
+        let mut stale = b1.clone();
+        stale.content_epoch = 1;
+        stale.summary = "old".into();
+        assert!(!turn.upsert_block(stale));
+        assert_eq!(turn.blocks[0].summary, "hel");
+
+        let mut newer = b1;
+        newer.content_epoch = 3;
+        newer.status = BlockStatus::Done;
+        newer.summary = "hello".into();
+        assert!(turn.upsert_block(newer));
+        assert_eq!(turn.blocks.len(), 1);
+        assert_eq!(turn.blocks[0].status, BlockStatus::Done);
     }
 }

@@ -1,0 +1,200 @@
+use omp_protocol::{ApprovalDecision, ApprovalPromptDetail, ApprovalScope};
+use omp_supervisor::APPROVAL_VISIBLE_GUARD_MS;
+use rune::{El, col, el, row, spacer, text};
+
+use super::OmpAppShell;
+use super::tokens::ShellTokens;
+
+#[derive(Debug, Clone)]
+pub struct PendingApprovalCard {
+    pub detail: ApprovalPromptDetail,
+    pub shown_at_ms: u64,
+}
+
+impl PendingApprovalCard {
+    pub fn allow_ready(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.shown_at_ms) >= APPROVAL_VISIBLE_GUARD_MS
+    }
+
+    pub fn remaining_guard_ms(&self, now_ms: u64) -> u64 {
+        let elapsed = now_ms.saturating_sub(self.shown_at_ms);
+        APPROVAL_VISIBLE_GUARD_MS.saturating_sub(elapsed)
+    }
+
+    pub fn into_decision(&self, approved: bool) -> ApprovalDecision {
+        ApprovalDecision {
+            gate: self.detail.request.gate.clone(),
+            request_id: self.detail.request.request_id.clone(),
+            approved,
+            scope: if approved {
+                ApprovalScope::AllowOnce
+            } else {
+                ApprovalScope::Deny
+            },
+            reason: (!approved).then(|| "用户拒绝".into()),
+        }
+    }
+}
+
+pub fn build_approval_card(
+    tok: &ShellTokens,
+    card: &PendingApprovalCard,
+    now_ms: u64,
+) -> El {
+    let allow_ready = card.allow_ready(now_ms);
+    let remaining = card.remaining_guard_ms(now_ms);
+    let title = format!("请求执行工具：{}", card.detail.request.tool_name);
+    let allow_label = if allow_ready {
+        "仅允许本次".to_string()
+    } else {
+        format!("仅允许本次（{remaining} ms）")
+    };
+
+    let mut box_el = col()
+        .key("approval-card")
+        .w_full()
+        .max_w(720.0)
+        .padding(14.0)
+        .gap(10.0)
+        .radius(14.0)
+        .fill(tok.popover)
+        .border(1.0, tok.border_strong)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    text(title)
+                        .font(tok.body_style())
+                        .color(tok.ink),
+                )
+                .child(
+                    text("需要确认")
+                        .font(tok.small_style())
+                        .color(tok.warn),
+                ),
+        )
+        .child(
+            text(card.detail.compact_summary.clone())
+                .font(tok.body_style())
+                .color(tok.secondary)
+                .wrap(),
+        );
+
+    if let Some(cmd) = &card.detail.shell_command {
+        box_el = box_el.child(
+            el()
+                .w_full()
+                .px(10.0)
+                .py(8.0)
+                .radius(8.0)
+                .fill(tok.control)
+                .border(1.0, tok.border)
+                .child(
+                    text(cmd.clone())
+                        .font(tok.mono_style())
+                        .color(tok.ink)
+                        .wrap(),
+                ),
+        );
+    }
+
+    let mut allow_btn = row()
+        .key("approval-allow-once")
+        .role("button")
+        .label("仅允许本次")
+        .focusable(allow_ready)
+        .px(14.0)
+        .py(8.0)
+        .radius(10.0)
+        .fill(tok.primary_button)
+        .border(1.0, tok.border_strong)
+        .child(
+            text(allow_label)
+                .font(tok.body_style())
+                .color(tok.cta_ink),
+        );
+
+    if allow_ready {
+        allow_btn = allow_btn
+            .hover_brightness(0.92)
+            .press_scale(0.97)
+            .on_press(|s: &mut OmpAppShell| {
+                s.resolve_active_approval(true);
+            });
+    } else {
+        allow_btn = allow_btn.opacity(0.46).disabled(true);
+    }
+
+    let deny_btn = row()
+        .key("approval-deny")
+        .role("button")
+        .label("拒绝")
+        .focusable(true)
+        .px(14.0)
+        .py(8.0)
+        .radius(10.0)
+        .fill(tok.control)
+        .border(1.0, tok.border)
+        .hover_fill(tok.hover)
+        .hover_border(tok.border_strong)
+        .press_scale(0.97)
+        .on_press(|s: &mut OmpAppShell| {
+            s.resolve_active_approval(false);
+        })
+        .child(
+            text("拒绝")
+                .font(tok.body_style())
+                .color(tok.ink),
+        );
+
+    box_el.child(
+        row()
+            .w_full()
+            .gap(10.0)
+            .items_center()
+            .child(allow_btn)
+            .child(deny_btn)
+            .child(spacer()),
+    )
+}
+
+pub fn build_error_notice(tok: &ShellTokens, message: &str) -> El {
+    row()
+        .key("error-notice-banner")
+        .w_full()
+        .max_w(720.0)
+        .px(14.0)
+        .py(8.0)
+        .radius(12.0)
+        .fill(tok.popover)
+        .border(1.0, tok.err)
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .child(
+            text(format!("提示：{message}"))
+                .font(tok.small_style())
+                .color(tok.err)
+                .wrap(),
+        )
+        .child(
+            row()
+                .key("error-notice-close")
+                .role("button")
+                .label("关闭")
+                .focusable(true)
+                .px(10.0)
+                .py(4.0)
+                .radius(8.0)
+                .fill(tok.control)
+                .border(1.0, tok.border)
+                .hover_fill(tok.hover)
+                .hover_border(tok.border_strong)
+                .press_scale(0.96)
+                .on_press(|s: &mut OmpAppShell| s.clear_last_error())
+                .child(text("关闭").font(tok.small_style()).color(tok.ink)),
+        )
+}
+

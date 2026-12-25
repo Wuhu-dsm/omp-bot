@@ -9,9 +9,10 @@ use omp_protocol::{
 use serde::Serialize;
 
 use crate::mtp_codec::{
-    SCHEMA_SQL, category_to_str, mode_to_str, percentile, status_to_str, str_to_category,
-    str_to_mode, str_to_status, str_to_temp, temp_to_str,
+    SCHEMA_SQL, category_to_str, percentile, status_to_str, str_to_category, str_to_mode,
+    str_to_status, str_to_temp, temp_to_str,
 };
+use crate::mtp_ops::MtpOpsStmts;
 use crate::winsqlite::{RawDb, SQLITE_ROW, SqliteError, sqlite3_stmt};
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,8 +29,8 @@ pub struct MtpBenchStats {
     pub mean_ms: f64,
 }
 
-struct PreparedCache {
-    upsert_session: NonNull<sqlite3_stmt>,
+pub(crate) struct PreparedCache {
+    pub(crate) upsert_session: NonNull<sqlite3_stmt>,
     upsert_turn: NonNull<sqlite3_stmt>,
     upsert_block: NonNull<sqlite3_stmt>,
     delete_trailing_blocks: NonNull<sqlite3_stmt>,
@@ -46,8 +47,9 @@ unsafe impl Send for PreparedCache {}
 
 /// Real SQLite MTP (Materialized Transcript Projection) store backed by dynamic `winsqlite3.dll`.
 pub struct MtpStore {
-    db: RawDb,
-    stmts: PreparedCache,
+    pub(crate) db: RawDb,
+    pub(crate) stmts: PreparedCache,
+    pub(crate) ops_stmts: MtpOpsStmts,
 }
 
 impl MtpStore {
@@ -125,8 +127,9 @@ impl MtpStore {
                 "UPDATE sessions SET temperature = ?2 WHERE session_id = ?1",
             )?,
         };
+        let ops_stmts = MtpOpsStmts::prepare(&db)?;
 
-        Ok(Self { db, stmts })
+        Ok(Self { db, stmts, ops_stmts })
     }
 
     pub fn sqlite_version(&self) -> String {
@@ -155,63 +158,49 @@ impl MtpStore {
         summary: &SessionSummary,
         turns: &[TurnProjection],
     ) -> Result<(), SqliteError> {
-        let meta_json = summary
-            .start_meta
-            .as_ref()
-            .and_then(|m| serde_json::to_string(m).ok());
-
-        let s = self.stmts.upsert_session;
-        self.db.reset(s);
-        self.db.bind_text(s, 1, &summary.session_id)?;
-        self.db.bind_text(s, 2, &summary.root_id)?;
-        self.db.bind_text(s, 3, &summary.repo_root)?;
-        self.db.bind_text(s, 4, &summary.cwd)?;
-        self.db.bind_text(s, 5, &summary.title)?;
-        self.db.bind_text(s, 6, temp_to_str(summary.temperature))?;
-        self.db.bind_text(s, 7, mode_to_str(summary.worker_mode))?;
-        self.db.bind_i64(s, 8, i64::from(summary.turn_count))?;
-        self.db.bind_i64(s, 9, summary.last_activity_ms)?;
-        self.db.bind_opt_text(s, 10, meta_json.as_deref())?;
-        self.db.step(s)?;
-
-        let t_stmt = self.stmts.upsert_turn;
-        let b_stmt = self.stmts.upsert_block;
-        let del_stmt = self.stmts.delete_trailing_blocks;
-
+        self.upsert_session_summary(summary)?;
         for turn in turns {
-            self.db.reset(t_stmt);
-            self.db.bind_text(t_stmt, 1, &turn.session_id)?;
-            self.db.bind_i64(t_stmt, 2, i64::from(turn.turn_seq))?;
-            self.db.bind_text(t_stmt, 3, &turn.role)?;
-            self.db.bind_text(t_stmt, 4, &turn.entry_id)?;
-            self.db.bind_text(t_stmt, 5, &turn.preview_text)?;
-            self.db.bind_i64(t_stmt, 6, turn.updated_at_ms)?;
-            self.db.step(t_stmt)?;
-
-            for (idx, block) in turn.blocks.iter().enumerate() {
-                self.db.reset(b_stmt);
-                self.db.bind_text(b_stmt, 1, &turn.session_id)?;
-                self.db.bind_i64(b_stmt, 2, i64::from(turn.turn_seq))?;
-                self.db.bind_i64(b_stmt, 3, idx as i64)?;
-                self.db.bind_text(b_stmt, 4, &block.block_id)?;
-                self.db.bind_text(b_stmt, 5, &block.entry_id)?;
-                self.db.bind_text(b_stmt, 6, &block.segment_id)?;
-                self.db.bind_i64(b_stmt, 7, block.content_epoch as i64)?;
-                self.db.bind_text(b_stmt, 8, category_to_str(block.category))?;
-                self.db.bind_text(b_stmt, 9, &block.title)?;
-                self.db.bind_opt_text(b_stmt, 10, block.tool_name.as_deref())?;
-                self.db.bind_text(b_stmt, 11, status_to_str(block.status))?;
-                self.db.bind_text(b_stmt, 12, &block.summary)?;
-                self.db.bind_opt_text(b_stmt, 13, block.body_blob_id.as_deref())?;
-                self.db.step(b_stmt)?;
-            }
-
-            self.db.reset(del_stmt);
-            self.db.bind_text(del_stmt, 1, &turn.session_id)?;
-            self.db.bind_i64(del_stmt, 2, i64::from(turn.turn_seq))?;
-            self.db.bind_i64(del_stmt, 3, turn.blocks.len() as i64)?;
-            self.db.step(del_stmt)?;
+            self.write_single_turn(turn)?;
         }
+        Ok(())
+    }
+
+    pub(crate) fn write_single_turn(&self, turn: &TurnProjection) -> Result<(), SqliteError> {
+        let t_stmt = self.stmts.upsert_turn;
+        self.db.reset(t_stmt);
+        self.db.bind_text(t_stmt, 1, &turn.session_id)?;
+        self.db.bind_i64(t_stmt, 2, i64::from(turn.turn_seq))?;
+        self.db.bind_text(t_stmt, 3, &turn.role)?;
+        self.db.bind_text(t_stmt, 4, &turn.entry_id)?;
+        self.db.bind_text(t_stmt, 5, &turn.preview_text)?;
+        self.db.bind_i64(t_stmt, 6, turn.updated_at_ms)?;
+        self.db.step(t_stmt)?;
+
+        let b_stmt = self.stmts.upsert_block;
+        for (idx, block) in turn.blocks.iter().enumerate() {
+            self.db.reset(b_stmt);
+            self.db.bind_text(b_stmt, 1, &turn.session_id)?;
+            self.db.bind_i64(b_stmt, 2, i64::from(turn.turn_seq))?;
+            self.db.bind_i64(b_stmt, 3, idx as i64)?;
+            self.db.bind_text(b_stmt, 4, &block.block_id)?;
+            self.db.bind_text(b_stmt, 5, &block.entry_id)?;
+            self.db.bind_text(b_stmt, 6, &block.segment_id)?;
+            self.db.bind_i64(b_stmt, 7, block.content_epoch as i64)?;
+            self.db.bind_text(b_stmt, 8, category_to_str(block.category))?;
+            self.db.bind_text(b_stmt, 9, &block.title)?;
+            self.db.bind_opt_text(b_stmt, 10, block.tool_name.as_deref())?;
+            self.db.bind_text(b_stmt, 11, status_to_str(block.status))?;
+            self.db.bind_text(b_stmt, 12, &block.summary)?;
+            self.db.bind_opt_text(b_stmt, 13, block.body_blob_id.as_deref())?;
+            self.db.step(b_stmt)?;
+        }
+
+        let del_stmt = self.stmts.delete_trailing_blocks;
+        self.db.reset(del_stmt);
+        self.db.bind_text(del_stmt, 1, &turn.session_id)?;
+        self.db.bind_i64(del_stmt, 2, i64::from(turn.turn_seq))?;
+        self.db.bind_i64(del_stmt, 3, turn.blocks.len() as i64)?;
+        self.db.step(del_stmt)?;
         Ok(())
     }
 
@@ -406,5 +395,6 @@ impl Drop for MtpStore {
         self.db.finalize(self.stmts.query_tail_blocks);
         self.db.finalize(self.stmts.list_sessions);
         self.db.finalize(self.stmts.update_temperature);
+        self.ops_stmts.finalize(&self.db);
     }
 }

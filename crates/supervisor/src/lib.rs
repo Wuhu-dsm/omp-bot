@@ -1,36 +1,76 @@
 pub mod approval;
 pub mod mtp;
 mod mtp_codec;
+pub mod mtp_ops;
 pub mod pool;
 pub mod winsqlite;
+pub mod worker_client;
+
+#[cfg(test)]
+mod tests;
 
 pub use approval::{APPROVAL_VISIBLE_GUARD_MS, ApprovalArbiter, ApprovalError, ArbiterRouter};
 pub use mtp::{MtpBenchStats, MtpStore};
+pub use mtp_codec::BlobStore;
 pub use pool::{
     DEFAULT_MAX_CONCURRENT_LSP, LspAcquireOutcome, LspCapTracker, LspServerSlot, PoolError,
     SessionPlacement, WorkerDescriptor, WorkerPoolManager,
 };
 pub use winsqlite::SqliteError;
+pub use worker_client::{FrontendWaker, WorkerRuntimeConfig};
 
-use omp_protocol::{ApprovalDecision, ApprovalRequest, SessionSummary, SwitchGate, TurnProjection};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use mtp_codec::{
+    WorkerInbound, build_open_params, spec_from_summary, summary_from_spec,
+};
+use mtp_ops::SessionTurnState;
+use omp_protocol::{
+    ApprovalDecision, ApprovalRequest, AuthConfigInput, AuthStatus, OpenSessionSpec,
+    PromptSubmission, SessionSummary, SupervisorEvent, SwitchGate, TurnAbortRequest,
+    TurnProjection, WorkerConnectionState, WorkerMode,
+};
+use serde_json::json;
+use worker_client::{WorkerClient, WorkerRegistry};
 
 /// Decoupled boundary between `crates/app` (Rune UI) and `crates/supervisor` (process/MTP engine).
 /// `crates/supervisor` has strictly zero dependency on `rune`, `rune-*`, or `procwatch`.
 pub trait SupervisorFrontendBoundary: Send {
     fn list_sessions(&mut self, limit: usize) -> Result<Vec<SessionSummary>, SqliteError>;
     fn switch_session(
-        &mut self,
-        gate: &SwitchGate,
-        session_id: &str,
-        tail_turns: usize,
+        &mut self, gate: &SwitchGate, session_id: &str, tail_turns: usize,
     ) -> Result<Option<(SessionSummary, Vec<TurnProjection>)>, SqliteError>;
     fn submit_approval(&mut self, request: ApprovalRequest, shown_at_ms: u64);
     fn resolve_approval(
-        &mut self,
-        active_gate: &SwitchGate,
-        decision: ApprovalDecision,
-        now_ms: u64,
+        &mut self, active_gate: &SwitchGate, decision: ApprovalDecision, now_ms: u64,
     ) -> Result<ApprovalDecision, ApprovalError>;
+
+    fn set_waker(&mut self, waker: Option<FrontendWaker>);
+    fn last_active_session_id(&mut self) -> Result<Option<String>, SqliteError>;
+    fn session_file_for(&mut self, session_id: &str) -> Result<Option<String>, SqliteError>;
+    fn open_or_attach_session(&mut self, gate: &SwitchGate, spec: OpenSessionSpec) -> Result<SessionSummary, String>;
+    fn check_auth(&mut self, session_id: &str) -> Result<(), String>;
+    fn configure_auth(&mut self, session_id: &str, auth: AuthConfigInput) -> Result<(), String>;
+    fn send_prompt(&mut self, req: PromptSubmission) -> Result<(), String>;
+    fn abort_turn(&mut self, req: TurnAbortRequest) -> Result<(), String>;
+    fn reconcile_after_reconnect(&mut self, session_id: &str) -> Result<Vec<TurnProjection>, String>;
+    fn poll_events(&mut self) -> Vec<SupervisorEvent>;
+    fn get_blob(&self, blob_id: &str) -> Option<Vec<u8>>;
+    fn shutdown(&mut self) -> Result<(), String>;
+}
+
+pub(crate) struct SessionRuntimeState {
+    pub(crate) summary: SessionSummary,
+    pub(crate) gate: SwitchGate,
+    pub(crate) worker_id: Option<String>,
+    pub(crate) read_only: bool,
+    pub(crate) session_file: Option<String>,
+    pub(crate) connection_state: WorkerConnectionState,
+    pub(crate) needs_reconcile: bool,
+    pub(crate) auth: AuthStatus,
+    pub(crate) turns: SessionTurnState,
 }
 
 /// Unified supervisor state coordinating worker pool, LSP cap, approval arbiter, and MTP store.
@@ -39,18 +79,112 @@ pub struct SupervisorEngine {
     pub lsp: LspCapTracker,
     pub arbiter: ArbiterRouter,
     pub mtp: MtpStore,
+    runtime_config: Option<WorkerRuntimeConfig>,
+    max_lsp: usize,
+    pub(crate) workers: WorkerRegistry,
+    pub(crate) sessions: HashMap<String, SessionRuntimeState>,
+    pub(crate) pending_events: VecDeque<SupervisorEvent>,
+    blobs: Arc<Mutex<BlobStore>>,
+    waker: Option<FrontendWaker>,
 }
 
 impl SupervisorEngine {
     pub fn open(db_path: &std::path::Path, max_lsp: usize) -> Result<Self, Box<dyn std::error::Error>> {
-        let lsp = LspCapTracker::new(max_lsp)?;
-        let mtp = MtpStore::open(db_path)?;
+        Self::open_inner(db_path, max_lsp, None)
+    }
+
+    pub fn open_with_config(
+        db_path: &std::path::Path,
+        max_lsp: usize,
+        runtime_config: WorkerRuntimeConfig,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::open_inner(db_path, max_lsp, Some(runtime_config))
+    }
+
+    fn open_inner(
+        db_path: &std::path::Path,
+        max_lsp: usize,
+        runtime_config: Option<WorkerRuntimeConfig>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             pool: WorkerPoolManager::new(),
-            lsp,
+            lsp: LspCapTracker::new(max_lsp)?,
             arbiter: ArbiterRouter::new(),
-            mtp,
+            mtp: MtpStore::open(db_path)?,
+            runtime_config,
+            max_lsp,
+            workers: WorkerRegistry::default(),
+            sessions: HashMap::new(),
+            pending_events: VecDeque::new(),
+            blobs: Arc::new(Mutex::new(BlobStore::default())),
+            waker: None,
         })
+    }
+
+    pub(crate) fn connected_worker(&self, session_id: &str) -> Result<&WorkerClient, String> {
+        let st = self.sessions.get(session_id).ok_or_else(|| format!("unknown session {session_id}"))?;
+        let wid = st.worker_id.as_deref().ok_or_else(|| format!("no worker attached to {session_id}"))?;
+        self.workers.get_connected(wid)
+    }
+
+    fn ensure_worker_spawned(&mut self, worker_id: &str, cfg: &WorkerRuntimeConfig) -> Result<(), String> {
+        if let Some(pid) = self.workers.ensure_spawned(worker_id, cfg, self.max_lsp, self.waker.clone(), Arc::clone(&self.blobs))? {
+            let _ = self.pool.set_worker_pid(worker_id, pid);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn handle_inbound(&mut self, worker_id: &str, msg: WorkerInbound) {
+        match msg {
+            WorkerInbound::RpcCompleted { method, session_id, result } => {
+                self.handle_rpc_completed(worker_id, &method, &session_id, result, now_ms_i64());
+            }
+            WorkerInbound::TurnStarted { session_id, turn_seq, entry_id, user_text } => {
+                let Some(st) = self.sessions.get_mut(&session_id) else { return; };
+                let mtp_seq = st.turns.on_turn_started(&mut self.mtp, &session_id, turn_seq, &entry_id, &user_text, now_ms_i64());
+                self.pending_events.push_back(SupervisorEvent::TurnStarted {
+                    gate: st.gate.clone(), session_id, turn_seq: mtp_seq, entry_id, user_text,
+                });
+            }
+            WorkerInbound::TurnUserEntry { session_id, turn_seq, entry_id, user_text } => {
+                let Some(st) = self.sessions.get_mut(&session_id) else { return; };
+                st.turns.on_user_entry(&mut self.mtp, turn_seq, &entry_id, &user_text, now_ms_i64());
+            }
+            WorkerInbound::BlockUpdated { session_id, turn_seq, block, body_text } => {
+                let Some(st) = self.sessions.get_mut(&session_id) else { return; };
+                let mtp_seq = st.turns.on_block_updated(&mut self.mtp, &session_id, turn_seq, &block, now_ms_i64());
+                self.pending_events.push_back(SupervisorEvent::BlockUpdated {
+                    gate: st.gate.clone(), session_id, turn_seq: mtp_seq, block, body_text,
+                });
+            }
+            WorkerInbound::TurnCompleted { session_id, turn_seq, entry_id, aborted, error, usage } => {
+                let Some(st) = self.sessions.get_mut(&session_id) else { return; };
+                let mtp_seq = st.turns.on_turn_completed(&mut self.mtp, turn_seq, entry_id, now_ms_i64());
+                self.pending_events.push_back(SupervisorEvent::TurnCompleted {
+                    gate: st.gate.clone(), session_id, turn_seq: mtp_seq, aborted, error, usage,
+                });
+            }
+            WorkerInbound::ApprovalRequested {
+                session_id, request_id, tool_call_id, tool_name, summary,
+                shell_command, allows_session_grant, requested_at_ms,
+            } => {
+                let Some(st) = self.sessions.get(&session_id) else { return; };
+                let req = ApprovalRequest {
+                    gate: st.gate.clone(), request_id, tool_call_id,
+                    tool_name, summary: summary.clone(), requested_at_ms,
+                };
+                self.arbiter.submit_for_session(&session_id, req.clone(), now_ms_u64());
+                self.pending_events.push_back(SupervisorEvent::approval_prompted(
+                    req, summary, shell_command, allows_session_grant,
+                ));
+            }
+            WorkerInbound::Disconnected { reason } => self.handle_worker_disconnect(worker_id, &reason),
+            WorkerInbound::Error { session_id, message } => {
+                self.pending_events.push_back(SupervisorEvent::ConnectionStateChanged {
+                    session_id, state: WorkerConnectionState::Error { message },
+                });
+            }
+        }
     }
 }
 
@@ -59,17 +193,18 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
         self.mtp.list_sessions(limit)
     }
 
-    fn switch_session(
-        &mut self,
-        gate: &SwitchGate,
-        session_id: &str,
-        tail_turns: usize,
-    ) -> Result<Option<(SessionSummary, Vec<TurnProjection>)>, SqliteError> {
-        // Any pending approvals for THIS window from older SwitchGates fail closed immediately on switch;
-        // pending approvals in OTHER windows remain untouched.
-        let _ = self
-            .arbiter
-            .fail_close_window_gate(gate, "window switched before approval");
+    fn switch_session(&mut self, gate: &SwitchGate, session_id: &str, tail_turns: usize) -> Result<Option<(SessionSummary, Vec<TurnProjection>)>, SqliteError> {
+        for dec in self.arbiter.fail_close_window_gate(gate, "window switched before approval") {
+            if let Some(sid) = self.arbiter.take_session(&dec.request_id) {
+                self.forward_approval_to_worker(&sid, &dec.request_id, false, "deny");
+            }
+        }
+        if self.pool.writable_owner(&gate.root_id, session_id) != Some(gate.window_id.as_str()) {
+            self.pool.release_writable_for_owner(&gate.window_id);
+        }
+        if let Some(st) = self.sessions.get_mut(session_id) {
+            if st.gate.window_id == gate.window_id { st.gate = gate.clone(); }
+        }
         self.mtp.query_session_switch(session_id, tail_turns)
     }
 
@@ -77,327 +212,153 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
         self.arbiter.submit_request(request, shown_at_ms);
     }
 
-    fn resolve_approval(
-        &mut self,
-        active_gate: &SwitchGate,
-        decision: ApprovalDecision,
-        now_ms: u64,
-    ) -> Result<ApprovalDecision, ApprovalError> {
-        self.arbiter.resolve(active_gate, decision, now_ms)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use omp_protocol::{
-        ApprovalScope, BlockStatus, RenderBlock, RenderBlockCategory, SessionTemperature,
-        WorkerMode,
-    };
-    use tempfile::tempdir;
-
-    fn make_sample_turns(session_id: &str, count: u32) -> Vec<TurnProjection> {
-        (0..count)
-            .map(|seq| {
-                let blocks = vec![
-                    RenderBlock {
-                        block_id: format!("{session_id}-t{seq}-b0"),
-                        entry_id: format!("entry-{seq}"),
-                        segment_id: "seg-0".into(),
-                        content_epoch: 1,
-                        category: RenderBlockCategory::Thinking,
-                        title: "Reasoning".into(),
-                        tool_name: Some("think".into()),
-                        status: BlockStatus::Done,
-                        summary: format!("Plan step {seq}"),
-                        body_blob_id: None,
-                    },
-                    RenderBlock {
-                        block_id: format!("{session_id}-t{seq}-b1"),
-                        entry_id: format!("entry-{seq}"),
-                        segment_id: "seg-1".into(),
-                        content_epoch: 1,
-                        category: RenderBlockCategory::FileRead,
-                        title: "Read file".into(),
-                        tool_name: Some("read".into()),
-                        status: BlockStatus::Done,
-                        summary: "src/main.rs".into(),
-                        body_blob_id: None,
-                    },
-                    RenderBlock {
-                        block_id: format!("{session_id}-t{seq}-b2"),
-                        entry_id: format!("entry-{seq}"),
-                        segment_id: "seg-2".into(),
-                        content_epoch: 1,
-                        category: RenderBlockCategory::FileEdit,
-                        title: "Edit file".into(),
-                        tool_name: Some("edit".into()),
-                        status: BlockStatus::Done,
-                        summary: "Updated handler".into(),
-                        body_blob_id: None,
-                    },
-                    RenderBlock {
-                        block_id: format!("{session_id}-t{seq}-b3"),
-                        entry_id: format!("entry-{seq}"),
-                        segment_id: "seg-3".into(),
-                        content_epoch: 1,
-                        category: RenderBlockCategory::MarkdownText,
-                        title: "Assistant".into(),
-                        tool_name: None,
-                        status: BlockStatus::Done,
-                        summary: format!("Completed turn {seq}"),
-                        body_blob_id: None,
-                    },
-                ];
-                TurnProjection {
-                    session_id: session_id.to_string(),
-                    turn_seq: seq,
-                    role: if seq % 2 == 0 { "user" } else { "assistant" }.into(),
-                    entry_id: format!("entry-{seq}"),
-                    preview_text: format!("Turn {seq} preview"),
-                    blocks,
-                    updated_at_ms: 1_700_000_000_000 + i64::from(seq),
-                }
-            })
-            .collect()
+    fn resolve_approval(&mut self, active_gate: &SwitchGate, decision: ApprovalDecision, now_ms: u64) -> Result<ApprovalDecision, ApprovalError> {
+        self.resolve_approval_and_forward(active_gate, decision, now_ms)
     }
 
-    #[test]
-    fn approval_arbiter_enforces_500ms_guard_and_fail_closed_switch() {
-        let mut router = ArbiterRouter::new();
-        let gate = SwitchGate::new("win-1", "root-1", 5, 1);
-        router.submit_request(
-            ApprovalRequest {
-                gate: gate.clone(),
-                request_id: "req-1".into(),
-                tool_call_id: "call-1".into(),
-                tool_name: "bash".into(),
-                summary: "Run cargo test".into(),
-                requested_at_ms: 1_000,
-            },
-            1_000,
-        );
-
-        let too_early = router.resolve(
-            &gate,
-            ApprovalDecision {
-                gate: gate.clone(),
-                request_id: "req-1".into(),
-                approved: true,
-                scope: ApprovalScope::AllowOnce,
-                reason: None,
-            },
-            1_499,
-        );
-        assert!(matches!(
-            too_early,
-            Err(ApprovalError::VisibleGuardActive {
-                remaining_ms: 1,
-                ..
-            })
-        ));
-        assert_eq!(router.pending_count(), 1);
-
-        // Stale gate fails closed
-        let next_gate = gate.next_switch("root-2");
-        let closed = router.fail_close_for_gate(&next_gate, "switched session");
-        assert_eq!(closed.len(), 1);
-        assert!(!closed[0].approved);
-        assert_eq!(closed[0].scope, ApprovalScope::Deny);
-        assert_eq!(router.pending_count(), 0);
-
-        // After 500 ms on active gate, approval succeeds
-        router.submit_request(
-            ApprovalRequest {
-                gate: next_gate.clone(),
-                request_id: "req-2".into(),
-                tool_call_id: "call-2".into(),
-                tool_name: "edit".into(),
-                summary: "Edit file".into(),
-                requested_at_ms: 2_000,
-            },
-            2_000,
-        );
-        let ok = router
-            .resolve(
-                &next_gate,
-                ApprovalDecision {
-                    gate: next_gate.clone(),
-                    request_id: "req-2".into(),
-                    approved: true,
-                    scope: ApprovalScope::AllowOnce,
-                    reason: None,
-                },
-                2_500,
-            )
-            .expect("approval allowed after 500 ms");
-        assert!(ok.approved);
+    fn set_waker(&mut self, waker: Option<FrontendWaker>) {
+        self.waker = waker.clone();
+        self.workers.set_waker_all(waker);
     }
 
-    #[test]
-    fn worker_pool_and_lsp_cap_enforce_batch_reuse_and_lru_eviction() {
-        let mut pool = WorkerPoolManager::new();
-        // 10 worktree sessions coalesce onto 1 BatchWorktree worker
-        let mut batch_ids = std::collections::HashSet::new();
-        for i in 0..10 {
-            let placed = pool.place_session("d:/repo-0", &format!("wt-{i}"), false, 100 + i);
-            assert_eq!(placed.mode, WorkerMode::BatchWorktree);
-            batch_ids.insert(placed.worker_id);
-        }
-        assert_eq!(batch_ids.len(), 1);
-
-        // LSP cap=3 evicts LRU when 4th server is acquired
-        let mut lsp = LspCapTracker::new(3).unwrap();
-        assert!(lsp.acquire("rust-analyzer:r0", "d:/r0", Some(101), 10).evicted.is_empty());
-        lsp.release_lease("rust-analyzer:r0", 11);
-        assert!(lsp.acquire("tsserver:r1", "d:/r1", Some(102), 20).evicted.is_empty());
-        assert!(lsp.acquire("pyright:r2", "d:/r2", Some(103), 30).evicted.is_empty());
-        let out = lsp.acquire("gopls:r3", "d:/r3", Some(104), 40);
-        assert_eq!(out.evicted.len(), 1);
-        assert_eq!(out.evicted[0].server_key, "rust-analyzer:r0");
-        assert_eq!(lsp.active_count(), 3);
+    fn last_active_session_id(&mut self) -> Result<Option<String>, SqliteError> {
+        self.mtp.get_setting("last_active_session_id")
     }
 
-    #[test]
-    fn winsqlite_mtp_store_ingests_2400_turns_and_switches_under_16ms() {
-        let dir = tempdir().expect("tempdir");
-        let db_path = dir.path().join("mtp.db");
-        let mut store = MtpStore::open(&db_path).expect("open winsqlite3 MTP store");
-        assert!(!store.sqlite_version().is_empty());
-
-        let mut session_ids = Vec::new();
-        let mut total_turns = 0usize;
-        let mut total_blocks = 0usize;
-
-        for idx in 0..12 {
-            let sid = format!("wt-session-{idx}");
-            let turns = make_sample_turns(&sid, 200);
-            total_turns += turns.len();
-            total_blocks += turns.iter().map(|t| t.blocks.len()).sum::<usize>();
-            let summary = SessionSummary {
-                session_id: sid.clone(),
-                root_id: format!("root-{idx}"),
-                repo_root: format!("d:/synthetic/repo-{}", idx % 4),
-                cwd: format!("d:/synthetic/wt-{idx}"),
-                title: format!("Worktree {idx}"),
-                temperature: if idx < 10 {
-                    SessionTemperature::Hot
-                } else {
-                    SessionTemperature::ColdMtp
-                },
-                worker_mode: WorkerMode::BatchWorktree,
-                turn_count: turns.len() as u32,
-                last_activity_ms: 1_700_000_000_000 + idx as i64,
-                start_meta: None,
-            };
-            store.ingest_session(&summary, &turns).expect("ingest");
-            session_ids.push(sid);
-        }
-
-        let stats = store
-            .run_switch_benchmark(&session_ids, 100, 30, total_turns, total_blocks)
-            .expect("benchmark");
-        assert_eq!(stats.session_count, 12);
-        assert_eq!(stats.total_turns, 2400);
-        assert_eq!(stats.total_blocks, 9600);
-        assert!(
-            stats.p95_ms < 16.0,
-            "expected Plane A p95 < 16 ms, got p50={:.3} ms p95={:.3} ms",
-            stats.p50_ms,
-            stats.p95_ms
-        );
+    fn session_file_for(&mut self, session_id: &str) -> Result<Option<String>, SqliteError> {
+        self.mtp.get_session_file(session_id)
     }
 
-    #[test]
-    fn switch_in_window_2_preserves_pending_approvals_in_window_1() {
-        let dir = tempdir().expect("tempdir");
-        let mut engine = SupervisorEngine::open(&dir.path().join("multi_win.db"), 3).unwrap();
-        let win1_gate = SwitchGate::new("win-1", "root-a", 1, 1);
-        let win2_old_gate = SwitchGate::new("win-2", "root-b", 1, 1);
-        let win2_new_gate = win2_old_gate.next_switch("root-c");
-
-        engine.submit_approval(
-            ApprovalRequest {
-                gate: win1_gate.clone(),
-                request_id: "req-win1".into(),
-                tool_call_id: "call-1".into(),
-                tool_name: "bash".into(),
-                summary: "win-1 command".into(),
-                requested_at_ms: 1_000,
-            },
-            1_000,
-        );
-        engine.submit_approval(
-            ApprovalRequest {
-                gate: win2_old_gate,
-                request_id: "req-win2-old".into(),
-                tool_call_id: "call-2".into(),
-                tool_name: "edit".into(),
-                summary: "win-2 stale edit".into(),
-                requested_at_ms: 1_100,
-            },
-            1_100,
-        );
-
-        let _ = engine
-            .switch_session(&win2_new_gate, "missing-session", 10)
-            .unwrap();
-
-        // win-2 stale approval was fail-closed, while win-1's pending approval remains intact.
-        assert_eq!(engine.arbiter.pending_count(), 1);
-        assert!(engine.arbiter.get_pending("req-win1").is_some());
-        assert!(engine.arbiter.get_pending("req-win2-old").is_none());
-
-        let resolved = engine
-            .resolve_approval(
-                &win1_gate,
-                ApprovalDecision {
-                    gate: win1_gate.clone(),
-                    request_id: "req-win1".into(),
-                    approved: true,
-                    scope: ApprovalScope::AllowOnce,
-                    reason: None,
-                },
-                1_600,
-            )
-            .expect("win-1 approval still resolves after win-2 switch");
-        assert!(resolved.approved);
-    }
-
-    #[test]
-    fn reingesting_turn_with_fewer_blocks_deletes_stale_trailing_blocks() {
-        let dir = tempdir().expect("tempdir");
-        let mut store = MtpStore::open(&dir.path().join("shrink.db")).unwrap();
-
-        let sid = "shrink-session";
-        let summary = SessionSummary {
-            session_id: sid.into(),
-            root_id: "root-shrink".into(),
-            repo_root: "d:/repo".into(),
-            cwd: "d:/repo".into(),
-            title: "Shrink".into(),
-            temperature: SessionTemperature::Hot,
-            worker_mode: WorkerMode::BatchWorktree,
-            turn_count: 1,
-            last_activity_ms: 1_700_000_000_000,
-            start_meta: None,
+    fn open_or_attach_session(&mut self, gate: &SwitchGate, spec: OpenSessionSpec) -> Result<SessionSummary, String> {
+        let existing = self.mtp.query_session_switch(&spec.session_id, 30).map_err(|e| e.to_string())?;
+        let read_only = spec.read_only || !self.pool.claim_writable_session(&spec.root_id, &spec.session_id, &gate.window_id);
+        let (summary, turns) = match existing {
+            Some((s, t)) => (s, t),
+            None => {
+                let s = summary_from_spec(&spec, now_ms_i64());
+                self.mtp.upsert_session_summary(&s).map_err(|e| e.to_string())?;
+                (s, Vec::new())
+            }
         };
+        let next_turn_seq = turns.last().map_or(0, |t| t.turn_seq.saturating_add(1));
+        let placement = self.pool.place_session(&spec.repo_root, &spec.session_id, spec.mode == WorkerMode::FullRepo, now_ms_u64());
+        let mut w_spec = spec.clone();
+        if let Some(sf) = &w_spec.session_file {
+            let _ = self.mtp.set_session_file(&spec.session_id, sf);
+        } else {
+            w_spec.session_file = self.sessions.get(&spec.session_id).and_then(|s| s.session_file.clone())
+                .or_else(|| self.mtp.get_session_file(&spec.session_id).ok().flatten());
+        }
+        let mut worker_attached = false;
+        if let Some(cfg) = self.runtime_config.clone() {
+            self.ensure_worker_spawned(&placement.worker_id, &cfg)?;
+            if let Ok(client) = self.workers.get_connected(&placement.worker_id) {
+                client.send_async_rpc("open_session", &spec.session_id, build_open_params(&cfg, &w_spec, read_only))?;
+                client.send_async_rpc("check_auth", &spec.session_id, json!({ "sessionId": spec.session_id }))?;
+                worker_attached = true;
+            }
+        }
+        self.sessions.insert(spec.session_id.clone(), SessionRuntimeState {
+            summary: summary.clone(), gate: gate.clone(), worker_id: worker_attached.then_some(placement.worker_id),
+            read_only, session_file: w_spec.session_file, connection_state: WorkerConnectionState::Connected,
+            needs_reconcile: false, auth: AuthStatus::default(), turns: SessionTurnState::new(next_turn_seq),
+        });
+        let _ = self.mtp.set_setting("last_active_session_id", &spec.session_id);
+        self.pending_events.push_back(SupervisorEvent::SessionOpened {
+            gate: gate.clone(), summary: summary.clone(), turns, read_only,
+        });
+        Ok(summary)
+    }
 
-        let initial_turns = make_sample_turns(sid, 1);
-        assert_eq!(initial_turns[0].blocks.len(), 4);
-        store.ingest_session(&summary, &initial_turns).unwrap();
+    fn check_auth(&mut self, session_id: &str) -> Result<(), String> {
+        self.connected_worker(session_id)?.send_async_rpc("check_auth", session_id, json!({ "sessionId": session_id }))?;
+        Ok(())
+    }
 
-        let mut shrunk_turn = initial_turns[0].clone();
-        shrunk_turn.blocks.truncate(2);
-        store.ingest_session(&summary, &[shrunk_turn]).unwrap();
+    fn configure_auth(&mut self, session_id: &str, auth: AuthConfigInput) -> Result<(), String> {
+        if !auth.is_valid() { return Err("provider and api_key must be non-empty".into()); }
+        let mut params = json!({ "sessionId": session_id, "provider": auth.provider, "apiKey": auth.api_key });
+        if let Some(m) = auth.model_id { params["modelId"] = json!(m); }
+        self.connected_worker(session_id)?.send_async_rpc("configure_auth", session_id, params)?;
+        Ok(())
+    }
 
-        let (_loaded_summary, loaded_turns) = store
-            .query_session_switch(sid, 10)
-            .unwrap()
-            .expect("session exists");
-        assert_eq!(loaded_turns.len(), 1);
-        assert_eq!(loaded_turns[0].blocks.len(), 2);
-        assert_eq!(loaded_turns[0].blocks[0].block_id, "shrink-session-t0-b0");
-        assert_eq!(loaded_turns[0].blocks[1].block_id, "shrink-session-t0-b1");
+    fn send_prompt(&mut self, req: PromptSubmission) -> Result<(), String> {
+        let st = self.sessions.get(&req.session_id).ok_or_else(|| format!("unknown session {}", req.session_id))?;
+        if !st.gate.accepts(&req.gate) { return Err("stale SwitchGate for send_prompt".into()); }
+        if st.read_only { return Err(format!("session {} is read-only", req.session_id)); }
+        if st.needs_reconcile || matches!(st.connection_state, WorkerConnectionState::Disconnected { .. }) {
+            return Err(format!("session {} is disconnected; reconcile_after_reconnect required", req.session_id));
+        }
+        let mut params = json!({ "sessionId": req.session_id, "clientTurnId": req.client_turn_id, "text": req.text });
+        if let Some(m) = req.model_override { params["modelOverride"] = json!(m); }
+        self.connected_worker(&req.session_id)?.send_async_rpc("send_prompt", &req.session_id, params)?;
+        Ok(())
+    }
+
+    fn abort_turn(&mut self, req: TurnAbortRequest) -> Result<(), String> {
+        let st = self.sessions.get(&req.session_id).ok_or_else(|| format!("unknown session {}", req.session_id))?;
+        if !st.gate.accepts(&req.gate) { return Err("stale SwitchGate for abort_turn".into()); }
+        self.connected_worker(&req.session_id)?.send_async_rpc("abort_turn", &req.session_id, json!({
+            "sessionId": req.session_id, "reason": req.reason
+        }))?;
+        Ok(())
+    }
+
+    fn reconcile_after_reconnect(&mut self, session_id: &str) -> Result<Vec<TurnProjection>, String> {
+        let st = self.sessions.get(session_id).ok_or_else(|| format!("unknown session {session_id}"))?;
+        let (summary, read_only, mut session_file, wid) = (st.summary.clone(), st.read_only, st.session_file.clone(), st.worker_id.clone());
+        if session_file.is_none() { session_file = self.mtp.get_session_file(session_id).ok().flatten(); }
+        if let (Some(cfg), Some(worker_id)) = (self.runtime_config.clone(), wid) {
+            if self.workers.get_connected(&worker_id).is_err() {
+                self.ensure_worker_spawned(&worker_id, &cfg)?;
+                let spec = spec_from_summary(&summary, session_file, read_only);
+                self.workers.get_connected(&worker_id)?.send_async_rpc(
+                    "open_session", session_id, build_open_params(&cfg, &spec, read_only),
+                )?;
+            }
+            self.workers.get_connected(&worker_id)?.send_async_rpc(
+                "get_session_history", session_id, json!({ "sessionId": session_id, "limit": 50 }),
+            )?;
+        } else {
+            if let Some(st) = self.sessions.get_mut(session_id) {
+                st.needs_reconcile = false;
+                st.connection_state = WorkerConnectionState::Reconnected;
+            }
+            self.pending_events.push_back(SupervisorEvent::ConnectionStateChanged {
+                session_id: session_id.into(), state: WorkerConnectionState::Reconnected,
+            });
+        }
+        Ok(self.mtp.query_session_switch(session_id, 30).map_err(|e| e.to_string())?.map(|(_, t)| t).unwrap_or_default())
+    }
+
+    fn poll_events(&mut self) -> Vec<SupervisorEvent> {
+        for (wid, items) in self.workers.drain_all() {
+            for item in items { self.handle_inbound(&wid, item); }
+        }
+        let mut out = Vec::new();
+        while let Some(ev) = self.pending_events.pop_front() {
+            if let Some(ev_gate) = ev.gate() {
+                let ok = match ev.session_id() {
+                    Some(sid) => self.sessions.get(sid).is_some_and(|st| st.gate.accepts(ev_gate)),
+                    None => self.sessions.values().any(|st| st.gate.accepts(ev_gate)),
+                };
+                if !ok { continue; }
+            }
+            out.push(ev);
+        }
+        out
+    }
+
+    fn get_blob(&self, blob_id: &str) -> Option<Vec<u8>> {
+        self.blobs.lock().ok().and_then(|b| b.get(blob_id))
+    }
+
+    fn shutdown(&mut self) -> Result<(), String> {
+        let _ = self.arbiter.fail_close_all("supervisor shutting down");
+        self.workers.shutdown_all()
     }
 }
+
+fn now_ms_u64() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
+fn now_ms_i64() -> i64 { now_ms_u64() as i64 }
