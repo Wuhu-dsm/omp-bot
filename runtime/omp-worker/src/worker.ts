@@ -24,11 +24,13 @@ import {
 } from "@omp-bot/omp-compat";
 import {
 	applyAuthCredentials,
+	applyPreferredDefaultModel,
 	AuthRequiredError,
 	checkSessionAuth,
 	configureSessionAuth,
 	openIsolatedAuthStorage,
 	resolveModelOverride,
+	resolvePreferredDefaultModel,
 	type AuthCheckResult,
 	type AuthConfigInput,
 } from "./auth_bridge";
@@ -168,6 +170,10 @@ export class DualModeWorkerHost {
 			await this.runScoped(params.sessionId, () =>
 				configureSessionAuth(handle.result!.session, record.authFile, params.authConfig!),
 			);
+		} else if (handle.result?.session) {
+			await this.runScoped(params.sessionId, () =>
+				applyPreferredDefaultModel(handle.result!.session),
+			);
 		}
 		return record;
 	}
@@ -258,8 +264,19 @@ export class DualModeWorkerHost {
 		if (rec.paused) throw new Error(`Session "${params.sessionId}" is paused`);
 		if (rec.turnTracker.activeTurn || session.isStreaming) throw new Error(`Session "${params.sessionId}" is busy`);
 		const auth = checkSessionAuth(session);
-		if (!auth.configured) throw new AuthRequiredError(auth.reason ?? "AuthRequiredError: No provider API key configured");
-		const overrideModel = params.modelOverride ? resolveModelOverride(session, params.modelOverride) : undefined;
+		if (!auth.configured) throw new AuthRequiredError(auth.reason ?? "AuthRequiredError: 尚未配置可用 API Key");
+		const overrideModel = params.modelOverride
+			? resolveModelOverride(session, params.modelOverride)
+			: (() => {
+				const pref = resolvePreferredDefaultModel(session.modelRegistry);
+				if (
+					pref.kind === "ok" &&
+					(session.model?.provider !== pref.model.provider || session.model?.id !== pref.model.id)
+				) {
+					return pref.model;
+				}
+				return undefined;
+			})();
 		rec.turnTracker.ensureSubscribed(session);
 		const clientTurnId = params.clientTurnId?.trim() || `turn-${Date.now()}-${++this.#turnSeq}`;
 		const turn = rec.turnTracker.beginTurn(clientTurnId);

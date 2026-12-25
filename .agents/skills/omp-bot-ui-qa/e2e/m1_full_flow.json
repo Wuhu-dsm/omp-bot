@@ -1,0 +1,60 @@
+{
+  "name": "m1_full_flow",
+  "description": "Wave 1 (M1.1-M1.4) Round 1 full-flow real-device capture: auth probe (kimi-code/k3.2-flash), hover/hover-out, landscape popover, dark theme & caption contrast, logical 640x480 dp & physical 640x480 resize, live Chinese prompt/reply, narrow conversation, MTP relaunch restore, graceful WM_CLOSE & clean exit.",
+  "steps": [
+    { "action": "launch" },
+    { "action": "wait_ms", "ms": 4500 },
+    { "action": "capture_webp", "file": "m1-1-welcome-light.webp" },
+
+    { "action": "hover", "rx": 0.591, "ry": 0.415, "ms": 400 },
+    { "action": "capture_webp", "file": "m1-1-welcome-hover.webp" },
+
+    { "action": "hover", "rx": 0.88, "ry": 0.415, "ms": 300 },
+
+    { "action": "click", "rx": 0.847, "ry": 0.024 },
+    { "action": "wait_ms", "ms": 350 },
+    { "action": "capture_webp", "file": "m1-1-landscape-popover.webp" },
+
+    { "action": "key", "keys": "Escape" },
+    { "action": "wait_ms", "ms": 200 },
+    { "action": "click", "rx": 0.872, "ry": 0.024 },
+    { "action": "wait_ms", "ms": 350 },
+    { "action": "capture_webp", "file": "m1-1-welcome-dark.webp" },
+
+    { "action": "resize", "width": 640, "height": 480 },
+    { "action": "wait_ms", "ms": 400 },
+    { "action": "capture_webp", "file": "m1-1-welcome-narrow-640dp.webp" },
+
+    { "action": "resize", "width": 640, "height": 480, "physical": true },
+    { "action": "wait_ms", "ms": 400 },
+    { "action": "capture_webp", "file": "m1-1-welcome-narrow.webp" },
+
+    { "action": "resize", "width": 1280, "height": 820 },
+    { "action": "wait_ms", "ms": 350 },
+    { "action": "click", "rx": 0.872, "ry": 0.024 },
+    { "action": "wait_ms", "ms": 250 },
+
+    { "action": "click", "rx": 0.591, "ry": 0.600 },
+    { "action": "wait_ms", "ms": 150 },
+    { "action": "type_text", "text": "你好，请用一句话回复收到" },
+    { "action": "wait_ms", "ms": 200 },
+    { "action": "key", "keys": "Enter" },
+    { "action": "wait_ms", "ms": 12000 },
+    { "action": "capture_webp", "file": "m1-2-conversation-reply.webp" },
+
+    { "action": "resize", "width": 640, "height": 480 },
+    { "action": "wait_ms", "ms": 400 },
+    { "action": "capture_webp", "file": "m1-2-conversation-narrow.webp" },
+
+    { "action": "resize", "width": 1280, "height": 820 },
+    { "action": "wait_ms", "ms": 250 },
+
+    { "action": "relaunch" },
+    { "action": "wait_ms", "ms": 4000 },
+    { "action": "capture_webp", "file": "m1-4-relaunch-restore.webp" },
+
+    { "action": "close_graceful" },
+    { "action": "assert_exited" },
+    { "action": "verify_clean_exit" }
+  ]
+}

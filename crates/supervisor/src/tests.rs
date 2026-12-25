@@ -782,3 +782,18 @@ fn challenger_blob_524288_vs_524289_boundary_and_epoch_fencing() {
     assert_eq!(polled.len(), 1);
     assert!(matches!(&polled[0], SupervisorEvent::TurnStarted { gate, entry_id, .. } if gate == &gate_e2 && entry_id == "post-rehydrate"));
 }
+#[test]
+fn probe_auth_preserves_status_and_reuses_worker_without_ghost_session() {
+    let dir = tempdir().expect("tempdir"); let mut engine = SupervisorEngine::open(&dir.path().join("probe.db"), 3).unwrap();
+    assert!(engine.check_auth("").unwrap_err().contains("未找到会话"));
+    assert!(engine.configure_auth("", AuthConfigInput { provider: "".into(), api_key: "".into(), model_id: None }).unwrap_err().contains("不能为空"));
+    let p0 = engine.pool.place_session("d:/repo", "__auth_probe__", true, 1);
+    engine.pool.release_session(&p0.worker_id, "__auth_probe__", 1);
+    assert_eq!(engine.pool.place_session("d:/repo", "s-p", true, 2).worker_id, p0.worker_id);
+    engine.handle_inbound(&p0.worker_id, crate::mtp_codec::WorkerInbound::RpcCompleted { method: "probe_auth".into(), session_id: "".into(), result: Ok(serde_json::json!({ "configured": true, "provider": "openai", "modelId": "gpt-5" })) });
+    assert!(engine.mtp.list_sessions(10).unwrap().is_empty());
+    let gate = SwitchGate::new("win-1", "root-p", 1, 1);
+    engine.open_or_attach_session(&gate, OpenSessionSpec { session_id: "s-p".into(), root_id: "root-p".into(), repo_root: "d:/repo".into(), cwd: "d:/repo".into(), session_file: None, mode: WorkerMode::FullRepo, title: "P".into(), read_only: false, start_meta: None }).unwrap();
+    engine.handle_inbound(&p0.worker_id, crate::mtp_codec::WorkerInbound::RpcCompleted { method: "open_session".into(), session_id: "s-p".into(), result: Ok(serde_json::json!({})) });
+    assert!(engine.poll_events().iter().any(|e| matches!(e, SupervisorEvent::WorkerReady { auth, .. } if auth.configured && auth.provider.as_deref() == Some("openai"))));
+}

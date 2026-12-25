@@ -8,7 +8,9 @@
     [switch]$Lossless,
     [int]$MaxWebpKB = 300,
     [int]$StartupTimeoutMs = 15000,
-    [int]$CloseTimeoutMs = 5000
+    [int]$CloseTimeoutMs = 5000,
+    [ValidateSet("message", "foreground")][string]$InputMode = "message",
+    [string]$DefaultModel = ""
 )
 
 Set-StrictMode -Version Latest
@@ -22,10 +24,13 @@ public static class OmpUiProbeWin32 {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-    public const uint PW_RENDERFULLCONTENT = 2, WM_CLOSE = 0x0010, GW_OWNER = 4;
+    public const uint PW_RENDERFULLCONTENT = 2, WM_CLOSE = 0x0010, GW_OWNER = 4, MK_LBUTTON = 1;
+    public const uint WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_CHAR = 0x0102;
+    public const uint WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_MOUSEWHEEL = 0x020A;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002, MOUSEEVENTF_LEFTUP = 0x0004, MOUSEEVENTF_WHEEL = 0x0800;
     public const int SW_RESTORE = 9, DWMWA_CLOAKED = 14;
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
@@ -40,9 +45,12 @@ public static class OmpUiProbeWin32 {
     [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int d, UIntPtr e);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "PostMessageW")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int sz);
+    public static IntPtr MakeLParam(int lo, int hi) { return new IntPtr((long)(((uint)(lo & 0xFFFF)) | (((uint)(hi & 0xFFFF)) << 16))); }
+    public static IntPtr MakeWheelWParam(int delta) { return new IntPtr((long)(((ulong)(uint)(delta & 0xFFFF)) << 16)); }
+    public static IntPtr MakeKeyLParam(uint scan, bool up) { return new IntPtr((long)(1u | (scan << 16) | (up ? 0xC0000000u : 0u))); }
 }
 "@
 
@@ -172,6 +180,7 @@ function Ensure-Foreground([IntPtr]$TargetHwnd) {
     Assert-ForegroundGuard -TargetHwnd $TargetHwnd
 }
 function Invoke-Unfocus([IntPtr]$TargetHwnd) {
+    if ([OmpUiProbeWin32]::GetForegroundWindow() -ne $TargetHwnd) { return }
     $shellHwnd = [OmpUiProbeWin32]::GetShellWindow()
     if ($shellHwnd -ne [IntPtr]::Zero) { [void][OmpUiProbeWin32]::SetForegroundWindow($shellHwnd); Start-Sleep -Milliseconds 150 }
     if ([OmpUiProbeWin32]::GetForegroundWindow() -eq $TargetHwnd) {
@@ -183,7 +192,7 @@ function Invoke-Unfocus([IntPtr]$TargetHwnd) {
         Start-Sleep -Milliseconds 150
         $still = ([OmpUiProbeWin32]::GetForegroundWindow() -eq $TargetHwnd)
         $helper.Close(); $helper.Dispose()
-        if ($still) { throw "Failed to remove foreground focus from HWND $TargetHwnd" }
+        if ($still) { Write-Warning "ForegroundLockTimeout blocked unfocus from HWND $TargetHwnd" }
     }
 }
 
@@ -197,7 +206,33 @@ function Resolve-ClientPoint([IntPtr]$TargetHwnd, $Step) {
     if ($cx -lt 0 -or $cy -lt 0 -or $cx -ge $cw -or $cy -ge $ch) { throw "Coordinate ($cx, $cy) escapes client (${cw}x${ch})" }
     $pt = New-Object OmpUiProbeWin32+POINT; $pt.X = $cx; $pt.Y = $cy
     if (-not [OmpUiProbeWin32]::ClientToScreen($TargetHwnd, [ref]$pt)) { throw "ClientToScreen failed" }
-    return $pt
+    return [pscustomobject]@{ CX = $cx; CY = $cy; X = $pt.X; Y = $pt.Y }
+}
+function Post-WinMsg([IntPtr]$TargetHwnd, [uint32]$Msg, [IntPtr]$Wp, [IntPtr]$Lp) {
+    if (-not [OmpUiProbeWin32]::PostMessage($TargetHwnd, $Msg, $Wp, $Lp)) { throw "PostMessage(0x$($Msg.ToString('X'))) failed" }
+}
+function Invoke-ResizeWindow([IntPtr]$TargetHwnd, $Step) {
+    $wr = New-Object OmpUiProbeWin32+RECT; $cr = New-Object OmpUiProbeWin32+RECT
+    if (-not [OmpUiProbeWin32]::GetWindowRect($TargetHwnd, [ref]$wr) -or -not [OmpUiProbeWin32]::GetClientRect($TargetHwnd, [ref]$cr)) { throw "GetWindowRect/GetClientRect failed" }
+    $isPhysical = ($null -ne $Step.PSObject.Properties["physical"] -and [bool]$Step.physical)
+    $dpi = [OmpUiProbeWin32]::GetDpiForWindow($TargetHwnd); if ($dpi -eq 0) { $dpi = 96 }
+    $chromeW = ($wr.Right - $wr.Left) - ($cr.Right - $cr.Left); $chromeH = ($wr.Bottom - $wr.Top) - ($cr.Bottom - $cr.Top)
+    $targetW = if ($isPhysical) { [int]$Step.width } else { [int][Math]::Round([double]$Step.width * $dpi / 96.0) + $chromeW }
+    $targetH = if ($isPhysical) { [int]$Step.height } else { [int][Math]::Round([double]$Step.height * $dpi / 96.0) + $chromeH }
+    if (-not [OmpUiProbeWin32]::MoveWindow($TargetHwnd, $wr.Left, $wr.Top, $targetW, $targetH, $true)) { throw "MoveWindow failed" }
+    Write-Host "[STEP] resize $($Step.width)x$($Step.height) -> ${targetW}x${targetH} px (dpi=$dpi, physical=$isPhysical)"
+    Start-Sleep -Milliseconds 180
+}
+function Send-KeyMessage([IntPtr]$TargetHwnd, [string]$Keys) {
+    $k = $Keys.Trim().ToLowerInvariant(); $shift = $k.StartsWith("shift+") -or $k.StartsWith("+")
+    $base = ($k -replace '^(shift\+|\+)', '').Trim('{}')
+    $map = @{ "enter" = @(0x0D, 0x1C); "escape" = @(0x1B, 0x01); "esc" = @(0x1B, 0x01); "tab" = @(0x09, 0x0F) }
+    if (-not $map.ContainsKey($base) -or ($shift -and $base -ne "enter")) { throw "Unsupported key in message InputMode: '$Keys'" }
+    $vk, $sc = $map[$base]
+    if ($shift) { Post-WinMsg $TargetHwnd ([OmpUiProbeWin32]::WM_KEYDOWN) ([IntPtr]0x10) ([OmpUiProbeWin32]::MakeKeyLParam(0x2A, $false)) }
+    Post-WinMsg $TargetHwnd ([OmpUiProbeWin32]::WM_KEYDOWN) ([IntPtr]$vk) ([OmpUiProbeWin32]::MakeKeyLParam($sc, $false)); Start-Sleep -Milliseconds 30
+    Post-WinMsg $TargetHwnd ([OmpUiProbeWin32]::WM_KEYUP) ([IntPtr]$vk) ([OmpUiProbeWin32]::MakeKeyLParam($sc, $true))
+    if ($shift) { Post-WinMsg $TargetHwnd ([OmpUiProbeWin32]::WM_KEYUP) ([IntPtr]0x10) ([OmpUiProbeWin32]::MakeKeyLParam(0x2A, $true)) }
 }
 function Resolve-SafeOutPath([string]$RelFile) {
     if ([string]::IsNullOrWhiteSpace($RelFile) -or [IO.Path]::IsPathRooted($RelFile)) { throw "Shot path must be relative: '$RelFile'" }
@@ -311,6 +346,7 @@ try {
     Set-ScopedEnv "OMP_DAEMON_DIR" $daemonDir; Set-ScopedEnv "HOME" $tmpRoot
     Set-ScopedEnv "USERPROFILE" $tmpRoot; Set-ScopedEnv "TEMP" $workTempDir
     Set-ScopedEnv "TMP" $workTempDir; Set-ScopedEnv "TMPDIR" $workTempDir
+    if ($DefaultModel -ne "") { Set-ScopedEnv "OMP_DEFAULT_MODEL" $DefaultModel; Write-Host "[MODEL] OMP_DEFAULT_MODEL=$DefaultModel" }
     if ($ClearEnvProviders) { foreach ($k in $AmbientProviderEnvKeys) { Set-ScopedEnv $k $null } }
     if ($SeedAuthFrom -ne "") { Seed-ReadOnlyAuthDb -SourceDb $SeedAuthFrom -TargetAgentDir $agentDir; Write-Host "[AUTH] Ephemeral auth.db (+wal/shm) copied" }
 
@@ -319,41 +355,38 @@ try {
             "launch" { Start-OmpWindow; Write-Host "[STEP] launch PID=$($script:proc.Id) HWND=$($script:hwnd)" }
             "relaunch" { Close-OmpWindowGraceful; Start-Sleep -Milliseconds 300; Start-OmpWindow; Write-Host "[STEP] relaunch PID=$($script:proc.Id)" }
             "wait_ms" { Start-Sleep -Milliseconds ([int]$step.ms) }
-            "resize" {
-                $r = New-Object OmpUiProbeWin32+RECT
-                if (-not [OmpUiProbeWin32]::GetWindowRect($script:hwnd, [ref]$r)) { throw "GetWindowRect failed" }
-                if (-not [OmpUiProbeWin32]::MoveWindow($script:hwnd, $r.Left, $r.Top, [int]$step.width, [int]$step.height, $true)) { throw "MoveWindow failed" }
-                Start-Sleep -Milliseconds 180
-            }
-            "focus" { Ensure-Foreground -TargetHwnd $script:hwnd }
+            "resize" { Invoke-ResizeWindow -TargetHwnd $script:hwnd -Step $step }
+            "focus" { if ($InputMode -eq "foreground") { Ensure-Foreground -TargetHwnd $script:hwnd } else { Write-Host "[WARN] focus skipped in message InputMode" } }
             "unfocus" { Invoke-Unfocus -TargetHwnd $script:hwnd }
             "hover" {
-                Ensure-Foreground -TargetHwnd $script:hwnd
                 $pt = Resolve-ClientPoint -TargetHwnd $script:hwnd -Step $step
-                [void][OmpUiProbeWin32]::SetCursorPos($pt.X, $pt.Y)
+                if ($InputMode -eq "message") { Post-WinMsg $script:hwnd ([OmpUiProbeWin32]::WM_MOUSEMOVE) ([IntPtr]::Zero) ([OmpUiProbeWin32]::MakeLParam($pt.CX, $pt.CY)) } else { Ensure-Foreground -TargetHwnd $script:hwnd; [void][OmpUiProbeWin32]::SetCursorPos($pt.X, $pt.Y) }
                 Start-Sleep -Milliseconds $(if ($null -ne $step.PSObject.Properties["ms"]) { [int]$step.ms } else { 220 })
             }
             "click" {
-                Ensure-Foreground -TargetHwnd $script:hwnd
                 $pt = Resolve-ClientPoint -TargetHwnd $script:hwnd -Step $step
-                [void][OmpUiProbeWin32]::SetCursorPos($pt.X, $pt.Y); Start-Sleep -Milliseconds 60
-                Assert-ForegroundGuard -TargetHwnd $script:hwnd
-                [OmpUiProbeWin32]::mouse_event([OmpUiProbeWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                Start-Sleep -Milliseconds 40
-                [OmpUiProbeWin32]::mouse_event([OmpUiProbeWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+                if ($InputMode -eq "message") {
+                    $lp = [OmpUiProbeWin32]::MakeLParam($pt.CX, $pt.CY)
+                    Post-WinMsg $script:hwnd ([OmpUiProbeWin32]::WM_MOUSEMOVE) ([IntPtr]::Zero) $lp; Start-Sleep -Milliseconds 40
+                    Post-WinMsg $script:hwnd ([OmpUiProbeWin32]::WM_LBUTTONDOWN) ([IntPtr][OmpUiProbeWin32]::MK_LBUTTON) $lp; Start-Sleep -Milliseconds 40
+                    Post-WinMsg $script:hwnd ([OmpUiProbeWin32]::WM_LBUTTONUP) ([IntPtr]::Zero) $lp
+                } else {
+                    Ensure-Foreground -TargetHwnd $script:hwnd; [void][OmpUiProbeWin32]::SetCursorPos($pt.X, $pt.Y); Start-Sleep -Milliseconds 60; Assert-ForegroundGuard -TargetHwnd $script:hwnd
+                    [OmpUiProbeWin32]::mouse_event([OmpUiProbeWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40
+                    [OmpUiProbeWin32]::mouse_event([OmpUiProbeWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+                }
                 Start-Sleep -Milliseconds 120
             }
             "scroll" {
-                Ensure-Foreground -TargetHwnd $script:hwnd
                 $pt = Resolve-ClientPoint -TargetHwnd $script:hwnd -Step $step
-                [void][OmpUiProbeWin32]::SetCursorPos($pt.X, $pt.Y)
-                [OmpUiProbeWin32]::mouse_event([OmpUiProbeWin32]::MOUSEEVENTF_WHEEL, 0, 0, [int]$step.delta, [UIntPtr]::Zero)
+                if ($InputMode -eq "message") { Post-WinMsg $script:hwnd ([OmpUiProbeWin32]::WM_MOUSEMOVE) ([IntPtr]::Zero) ([OmpUiProbeWin32]::MakeLParam($pt.CX, $pt.CY)); Post-WinMsg $script:hwnd ([OmpUiProbeWin32]::WM_MOUSEWHEEL) ([OmpUiProbeWin32]::MakeWheelWParam([int]$step.delta)) ([OmpUiProbeWin32]::MakeLParam($pt.X, $pt.Y)) } else { Ensure-Foreground -TargetHwnd $script:hwnd; [void][OmpUiProbeWin32]::SetCursorPos($pt.X, $pt.Y); [OmpUiProbeWin32]::mouse_event([OmpUiProbeWin32]::MOUSEEVENTF_WHEEL, 0, 0, [int]$step.delta, [UIntPtr]::Zero) }
                 Start-Sleep -Milliseconds 120
             }
-            "key" { Ensure-Foreground -TargetHwnd $script:hwnd; [System.Windows.Forms.SendKeys]::SendWait([string]$step.keys); Start-Sleep -Milliseconds 100 }
+            "key" { if ($InputMode -eq "message") { Send-KeyMessage -TargetHwnd $script:hwnd -Keys ([string]$step.keys) } else { Ensure-Foreground -TargetHwnd $script:hwnd; [System.Windows.Forms.SendKeys]::SendWait([string]$step.keys) }; Start-Sleep -Milliseconds 100 }
             "type_text" {
                 $txt = [string]$step.text
                 if ([string]::IsNullOrEmpty($txt)) { break }
+                if ($InputMode -eq "message") { foreach ($ch in $txt.ToCharArray()) { Post-WinMsg $script:hwnd ([OmpUiProbeWin32]::WM_CHAR) ([IntPtr][int]$ch) ([IntPtr]1) }; Start-Sleep -Milliseconds 120; break }
                 Ensure-Foreground -TargetHwnd $script:hwnd
                 $hadClip = $false; $prevData = $null
                 try {

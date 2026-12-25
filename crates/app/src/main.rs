@@ -71,10 +71,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = set_app_icon(APP_ICON_PNG.to_vec());
     let mut shell = OmpAppShell::new(Box::new(engine));
     shell.refresh_sessions(32)?;
+    shell.probe_initial_auth();
+    let initial_scheme = shell.color_scheme();
     let app = shell
         .into_app()
         .on_quit_cleanup(Duration::from_secs(5), on_quit_cleanup);
     let handle = app.handle();
+    handle.set_color_scheme(initial_scheme);
 
     let _tray = TrayIcon::from_png(TRAY_ICON_PNG).ok().and_then(|icon| {
         let mut spec = TraySpec::new("catboy", "Catboy", icon);

@@ -6,16 +6,14 @@ pub mod tokens;
 pub mod transcript;
 pub mod welcome;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use omp_protocol::{
-    AuthStatus, OpenSessionSpec, PromptSubmission, SessionSummary, SwitchGate, TurnAbortRequest,
-    TurnProjection, UsageSnapshot,
-};
+use omp_protocol::{AuthStatus, OpenSessionSpec, PromptSubmission, SessionSummary, SwitchGate, TurnAbortRequest, TurnProjection, UsageSnapshot};
 use omp_supervisor::{SqliteError, SupervisorFrontendBoundary};
-use rune::{App, AppSpec, Cx, El, KeyEvent, Tx, Waker};
+use rune::{App, AppSpec, ColorScheme, Cursor, Cx, El, KeyEvent, Titlebar, Tx, Waker};
 use rune_edit::TextEdit;
 use rune_url::Url;
 
@@ -23,11 +21,11 @@ use crate::WindowMap;
 use crate::webview::{NoopWebViewHost, WebViewHostBoundary};
 use approval_card::{PendingApprovalCard, build_approval_card};
 use assets::{APP_FAMILIES, APP_FONTS, BrandAssets};
-use composer::{ShellShortcut, build_composer_dock, match_shell_shortcut};
-use status_bar::{ShellChromeInput, apply_supervisor_event, compose_shell_root};
-use tokens::{LandscapeId, ShellTokens};
+use composer::{ComposerDockInput, ShellShortcut, build_composer_dock, match_shell_shortcut};
+use status_bar::{SIDEBAR_AUTOCOLLAPSE_WIDTH, STATUS_BAR_HEIGHT, ShellChromeInput, TOPBAR_HEIGHT, apply_supervisor_event, compose_shell_root};
+use tokens::{LandscapeId, ShellIcons, ShellTokens};
 use transcript::build_transcript_area;
-use welcome::{WelcomeViewState, WorkspaceTarget, build_auth_input, build_pre_submit_pills, build_welcome_view, default_model_for_provider};
+use welcome::{WelcomeViewInput, WelcomeViewState, WorkspaceTarget, build_auth_input, build_pre_submit_pills, build_welcome_view, default_model_for_provider};
 
 pub type SharedSupervisor = Arc<Mutex<Box<dyn SupervisorFrontendBoundary>>>;
 
@@ -39,10 +37,14 @@ pub struct OmpAppShell {
     windows: WindowMap,
     webview: Box<dyn WebViewHostBoundary>,
     assets: BrandAssets,
+    icons: ShellIcons,
     dark: bool,
     landscape: LandscapeId,
+    landscape_picker_open: bool,
     high_contrast: bool,
     sidebar_open: bool,
+    sidebar_narrow_open: bool,
+    last_viewport_width: Cell<f32>,
     thinking_collapsed: bool,
     screen: ShellScreen,
     active_window_id: String,
@@ -78,8 +80,10 @@ impl OmpAppShell {
             windows,
             webview: Box::new(NoopWebViewHost),
             assets: BrandAssets::new(Arc::new(|| {})),
-            dark: false, landscape: LandscapeId::None, high_contrast: false,
-            sidebar_open: true, thinking_collapsed: true, screen: ShellScreen::Welcome,
+            icons: ShellIcons::load(),
+            dark: false, landscape: LandscapeId::None, landscape_picker_open: false, high_contrast: false,
+            sidebar_open: true, sidebar_narrow_open: false, last_viewport_width: Cell::new(1280.0),
+            thinking_collapsed: true, screen: ShellScreen::Welcome,
             active_window_id: "main".into(), active_root_id: "root-default".into(), active_session_id: "session-default".into(),
             read_only: false, is_streaming: false, needs_reconcile: false, disconnect_reason: None,
             active_sessions: Vec::new(), attached_sessions: HashSet::new(), active_turns: Vec::new(),
@@ -102,14 +106,33 @@ impl OmpAppShell {
             s.supervisor.lock().unwrap_or_else(|e| e.into_inner()).set_waker(Some(waker));
         });
         spec.poll = Some(|s: &mut Self, time_secs: f64, _tx: &mut Tx| {
+            let prev_ms = s.now_ms();
             s.frame_time_ms = (time_secs.max(0.0) * 1000.0).round() as u64;
-            s.poll_supervisor()
+            let now_ms = s.now_ms();
+            let mut dirty = s.poll_supervisor();
+            if let Some(card) = &s.pending_approval {
+                let was_ready = card.allow_ready(prev_ms);
+                let now_ready = card.allow_ready(now_ms);
+                if was_ready != now_ready || !now_ready { dirty = true; }
+            }
+            dirty
         });
         spec.on_key = Some(Self::handle_global_key);
         spec
     }
 
-    pub fn into_app(self) -> App<Self> { Self::build_app_spec().with_state(self).on_key_capture(Self::handle_global_key) }
+    pub fn into_app(self) -> App<Self> {
+        let scheme = self.color_scheme();
+        Self::build_app_spec().with_state(self).color_scheme(scheme).titlebar(Titlebar::new(TOPBAR_HEIGHT)).on_key_capture(Self::handle_global_key)
+    }
+
+    pub fn color_scheme(&self) -> ColorScheme { if self.dark { ColorScheme::Dark } else { ColorScheme::Light } }
+
+    pub fn probe_initial_auth(&mut self) {
+        if self.active_sessions.is_empty() {
+            let _ = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).check_auth(&self.active_session_id);
+        }
+    }
     pub fn supervisor_handle(&self) -> SharedSupervisor { Arc::clone(&self.supervisor) }
 
     pub fn restore_last_session_from_mtp(&mut self) -> Result<(), SqliteError> {
@@ -214,8 +237,24 @@ impl OmpAppShell {
     pub fn validate_external_url(raw: &str) -> Result<Url, rune_url::ParseError> { Url::parse(raw) }
     pub fn memory_rss_bytes() -> u64 { procwatch::memory_usage().resident.unwrap_or(0) }
     pub fn tokens(&self) -> ShellTokens { ShellTokens::resolve(self.dark, self.landscape, self.high_contrast) }
+    pub fn is_sidebar_visible(&self, viewport_width: f32) -> bool {
+        if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH {
+            self.sidebar_narrow_open
+        } else {
+            self.sidebar_open
+        }
+    }
+    pub fn landscape_picker_open(&self) -> bool { self.landscape_picker_open }
+    pub fn toggle_landscape_picker(&mut self) { self.landscape_picker_open = !self.landscape_picker_open; }
+    pub fn close_landscape_picker(&mut self) { self.landscape_picker_open = false; }
     pub fn return_to_welcome(&mut self) { self.screen = ShellScreen::Welcome; }
-    pub fn toggle_sidebar(&mut self) { self.sidebar_open = !self.sidebar_open; }
+    pub fn toggle_sidebar(&mut self) {
+        if self.last_viewport_width.get() < SIDEBAR_AUTOCOLLAPSE_WIDTH {
+            self.sidebar_narrow_open = !self.sidebar_narrow_open;
+        } else {
+            self.sidebar_open = !self.sidebar_open;
+        }
+    }
     pub fn open_auth_prompt(&mut self) { self.welcome.auth_prompt_open = true; }
     pub fn cancel_auth_prompt(&mut self) { self.welcome.auth_prompt_open = false; self.last_error = None; }
     pub fn clear_last_error(&mut self) { self.last_error = None; }
@@ -263,10 +302,14 @@ impl OmpAppShell {
 
     pub fn submit_auth_configuration(&mut self) {
         let input = build_auth_input(&self.welcome);
+        if input.api_key.is_empty() {
+            self.last_error = Some("请输入有效的 API Key。".into());
+            return;
+        }
         let sup = Arc::clone(&self.supervisor);
         let res = sup.lock().unwrap_or_else(|e| e.into_inner()).configure_auth(&self.active_session_id, input);
         match res {
-            Ok(()) => { self.welcome.auth_prompt_open = false; self.poll_supervisor(); }
+            Ok(()) => { self.welcome.auth_prompt_open = false; self.last_error = None; self.poll_supervisor(); }
             Err(err) => self.last_error = Some(err),
         }
     }
@@ -358,6 +401,7 @@ impl OmpAppShell {
         match match_shell_shortcut(ev, self.active_composer().is_composing()) {
             Some(ShellShortcut::ToggleSidebar) => { self.toggle_sidebar(); true }
             Some(ShellShortcut::ToggleThinking) => { self.toggle_thinking_collapsed(); true }
+            Some(ShellShortcut::Escape) if self.landscape_picker_open => { self.landscape_picker_open = false; true }
             Some(ShellShortcut::Escape) if self.welcome.auth_prompt_open => { self.cancel_auth_prompt(); true }
             Some(ShellShortcut::Escape) if self.is_streaming => { self.abort_active_turn(); true }
             _ => false,
@@ -365,29 +409,53 @@ impl OmpAppShell {
     }
 
     pub fn view_entry(state: &Self, cx: &mut Cx<Self>) -> El {
-        cx.focus_ring(2.0, 2.0, state.tokens().accent);
-        state.build_shell_view_with_env(cx.env().scale, cx.window_focused())
+        let tok = state.tokens();
+        cx.focus_ring(2.0, 3.0, tok.accent);
+        cx.caption_color(tok.ink);
+        cx.press_cursor(Cursor::Pointer);
+        cx.disabled_cursor(Cursor::NotAllowed);
+        state.build_shell_view_with_viewport(cx.env().scale, cx.window_focused(), cx.window_width(), cx.window_height(), cx.chrome_insets().trailing)
     }
-    pub fn build_shell_view(&self) -> El { self.build_shell_view_with_env(1.0, true) }
 
-    pub fn build_shell_view_with_env(&self, scale: f32, focused: bool) -> El {
+    pub fn build_shell_view(&self) -> El { self.build_shell_view_with_env(1.0, true) }
+    pub fn build_shell_view_with_env(&self, scale: f32, focused: bool) -> El { self.build_shell_view_with_viewport(scale, focused, 1280.0, 820.0, 0.0) }
+
+    pub fn build_shell_view_with_viewport(&self, scale: f32, focused: bool, viewport_width: f32, viewport_height: f32, trailing_inset: f32) -> El {
+        self.last_viewport_width.set(viewport_width);
         let tok = self.tokens();
         let time_secs = (self.frame_time_ms as f32) / 1000.0;
         let model_label = self.welcome.auth_status.model_id.clone().unwrap_or_else(|| "未选择模型".into());
-        let main_body = match self.screen {
-            ShellScreen::Welcome => build_welcome_view(&tok, &self.assets, scale, &self.welcome, time_secs, self.last_error.as_deref()),
-            ShellScreen::Conversation => build_transcript_area(&tok, &self.active_turns, self.turn_version, self.needs_reconcile, self.disconnect_reason.as_deref(), self.last_error.as_deref()),
-        };
+        let target = &self.targets[self.selected_target_idx];
+        let is_welcome = self.screen == ShellScreen::Welcome;
+        let sidebar_visible = self.is_sidebar_visible(viewport_width);
+        let sidebar_width = if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { (viewport_width * 0.62).clamp(160.0, 232.0) } else { 232.0 };
         let approval_el = self.pending_approval.as_ref().map(|c| build_approval_card(&tok, c, self.now_ms()));
-        let pre_submit = (self.screen == ShellScreen::Welcome).then(|| build_pre_submit_pills(&tok, &self.targets[self.selected_target_idx]));
-        let composer_el = build_composer_dock(
-            &tok, self.active_composer(), approval_el, pre_submit, self.read_only,
-            self.is_streaming, self.needs_reconcile, self.screen == ShellScreen::Welcome, model_label.clone(),
-        );
+        let pre_submit = is_welcome.then(|| build_pre_submit_pills(&tok, &self.icons, target));
+        let composer_el = build_composer_dock(ComposerDockInput {
+            tok: &tok, icons: &self.icons, draft: self.active_composer(), approval: approval_el,
+            pre_submit_pills: pre_submit, read_only: self.read_only, is_streaming: self.is_streaming,
+            needs_reconcile: self.needs_reconcile, is_welcome, embedded: is_welcome, model_label: model_label.clone(),
+        });
+        let available_h = (viewport_height - TOPBAR_HEIGHT - STATUS_BAR_HEIGHT).max(0.0);
+        let (main_body, dock_composer) = match self.screen {
+            ShellScreen::Welcome => (
+                build_welcome_view(WelcomeViewInput {
+                    tok: &tok, assets: &self.assets, scale, state: &self.welcome,
+                    focused, time_secs, last_error: self.last_error.as_deref(), composer_el, available_h,
+                }),
+                None,
+            ),
+            ShellScreen::Conversation => (
+                build_transcript_area(&tok, &self.active_turns, self.turn_version, self.needs_reconcile, self.disconnect_reason.as_deref(), self.last_error.as_deref()),
+                Some(composer_el),
+            ),
+        };
         compose_shell_root(ShellChromeInput {
-            tok: &tok, assets: &self.assets, sidebar_open: self.sidebar_open, sessions: &self.active_sessions,
-            active_session_id: &self.active_session_id, screen: self.screen, model_label, usage: &self.usage,
-            client_rss_bytes: Self::memory_rss_bytes(), focused, time_secs, main_body, composer_el,
+            tok: &tok, assets: &self.assets, icons: &self.icons, sidebar_visible, sidebar_width,
+            picker_open: self.landscape_picker_open, trailing_inset, sessions: &self.active_sessions,
+            active_session_id: &self.active_session_id, screen: self.screen, target_label: target.label.clone(),
+            model_label, usage: &self.usage, client_rss_bytes: Self::memory_rss_bytes(), focused, time_secs,
+            main_body, composer_el: dock_composer,
         })
     }
 }

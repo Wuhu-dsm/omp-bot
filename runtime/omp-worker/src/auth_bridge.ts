@@ -1,4 +1,5 @@
-import { AuthStorage, type AgentSession, type ModelRegistry } from "@oh-my-pi/pi-coding-agent";
+import * as path from "node:path";
+import { AuthStorage, ModelRegistry, type AgentSession } from "@oh-my-pi/pi-coding-agent";
 import type { Api, Model } from "@oh-my-pi/pi-ai";
 
 export interface AuthConfigInput {
@@ -15,12 +16,20 @@ export interface AuthCheckResult {
 	reason?: string;
 }
 
+const NO_AUTH_MESSAGE = "尚未配置任何模型提供商的 API Key 或可用模型";
+
 export class AuthRequiredError extends Error {
-	constructor(message = "No provider API key or model configured") {
+	constructor(message = NO_AUTH_MESSAGE) {
 		super(message.startsWith("AuthRequiredError:") ? message : `AuthRequiredError: ${message}`);
 		this.name = "AuthRequiredError";
 	}
 }
+
+export type PreferredDefaultModelResult =
+	| { kind: "unset" }
+	| { kind: "ok"; model: Model<Api> }
+	| { kind: "invalid"; reason: string }
+	| { kind: "unauthorized"; model: Model<Api>; reason: string };
 
 export function isPersistentAuthFile(authFile: string | undefined): authFile is string {
 	return typeof authFile === "string" && authFile.trim().length > 0 && authFile.trim() !== ":memory:";
@@ -34,10 +43,62 @@ export async function openIsolatedAuthStorage(authFile?: string): Promise<AuthSt
 	return storage;
 }
 
-export function checkSessionAuth(session: AgentSession): AuthCheckResult {
-	const available = session.modelRegistry.getAvailable("chat");
-	const activeModel = session.model;
-	if (activeModel && session.modelRegistry.hasConfiguredAuth(activeModel)) {
+function createModelRegistryForAgentDir(authStorage: AuthStorage, agentDir: string): ModelRegistry {
+	const trimmed = agentDir.trim();
+	const modelsPath = trimmed ? path.join(trimmed, "models.yml") : undefined;
+	return new ModelRegistry(authStorage, modelsPath);
+}
+
+export function resolvePreferredDefaultModel(modelRegistry: ModelRegistry): PreferredDefaultModelResult {
+	const raw = process.env.OMP_DEFAULT_MODEL?.trim();
+	if (!raw) return { kind: "unset" };
+	const slashIdx = raw.indexOf("/");
+	if (slashIdx <= 0 || slashIdx === raw.length - 1) {
+		return {
+			kind: "invalid",
+			reason: `环境变量 OMP_DEFAULT_MODEL 格式无效（应为 provider/modelId）：${raw}`,
+		};
+	}
+	const provider = raw.slice(0, slashIdx).trim();
+	const modelId = raw.slice(slashIdx + 1).trim();
+	const model = modelRegistry.find(provider, modelId);
+	if (!model) {
+		return {
+			kind: "invalid",
+			reason: `环境变量 OMP_DEFAULT_MODEL 指定的模型不存在：${raw}`,
+		};
+	}
+	if (!modelRegistry.hasConfiguredAuth(model)) {
+		return {
+			kind: "unauthorized",
+			model,
+			reason: `环境变量 OMP_DEFAULT_MODEL 指定的模型未配置可用凭据：${model.provider}/${model.id}`,
+		};
+	}
+	return { kind: "ok", model };
+}
+
+function checkModelRegistryAuth(modelRegistry: ModelRegistry, activeModel?: Model<Api>): AuthCheckResult {
+	const available = modelRegistry.getAvailable("chat");
+	const preferred = resolvePreferredDefaultModel(modelRegistry);
+	if (preferred.kind === "ok") {
+		return {
+			configured: true,
+			provider: preferred.model.provider,
+			modelId: preferred.model.id,
+			availableModels: available.length,
+		};
+	}
+	if (preferred.kind === "invalid" || preferred.kind === "unauthorized") {
+		return {
+			configured: false,
+			provider: preferred.kind === "unauthorized" ? preferred.model.provider : undefined,
+			modelId: preferred.kind === "unauthorized" ? preferred.model.id : undefined,
+			availableModels: available.length,
+			reason: preferred.reason,
+		};
+	}
+	if (activeModel && modelRegistry.hasConfiguredAuth(activeModel)) {
 		return {
 			configured: true,
 			provider: activeModel.provider,
@@ -57,8 +118,31 @@ export function checkSessionAuth(session: AgentSession): AuthCheckResult {
 	return {
 		configured: false,
 		availableModels: 0,
-		reason: "No provider API key or model configured",
+		reason: NO_AUTH_MESSAGE,
 	};
+}
+
+export function checkSessionAuth(session: AgentSession): AuthCheckResult {
+	return checkModelRegistryAuth(session.modelRegistry, session.model);
+}
+
+export async function probeAuthFile(agentDir: string, authFile?: string): Promise<AuthCheckResult> {
+	const authStorage = await openIsolatedAuthStorage(authFile);
+	try {
+		const modelRegistry = createModelRegistryForAgentDir(authStorage, agentDir);
+		return checkModelRegistryAuth(modelRegistry);
+	} finally {
+		try { authStorage.close(); } catch { /* ignore */ }
+	}
+}
+
+export async function applyPreferredDefaultModel(session: AgentSession): Promise<Model<Api> | undefined> {
+	const preferred = resolvePreferredDefaultModel(session.modelRegistry);
+	if (preferred.kind !== "ok") return undefined;
+	if (session.model?.provider !== preferred.model.provider || session.model?.id !== preferred.model.id) {
+		await session.setModel(preferred.model);
+	}
+	return preferred.model;
 }
 
 export async function applyAuthCredentials(
@@ -69,10 +153,10 @@ export async function applyAuthCredentials(
 	const provider = input.provider.trim();
 	const apiKey = input.apiKey.trim();
 	if (!provider) {
-		throw new Error("configure_auth requires a non-empty provider");
+		throw new Error("configure_auth 需要非空的提供商名称（provider）");
 	}
 	if (!apiKey) {
-		throw new Error("configure_auth requires a non-empty apiKey");
+		throw new Error("configure_auth 需要非空的 API Key");
 	}
 	authStorage.keys.setRuntime(provider, apiKey);
 	if (isPersistentAuthFile(authFile)) {
@@ -116,17 +200,47 @@ export async function configureSessionAuth(
 	const model = resolveModelForProvider(session.modelRegistry, provider, input.modelId);
 	if (!model) {
 		throw new Error(
-			`No model found for provider "${provider}"${input.modelId ? ` (${input.modelId})` : ""}`,
+			`未找到提供商「${provider}」对应的模型${input.modelId ? `（${input.modelId}）` : ""}`,
 		);
 	}
 	await session.setModel(model);
 	return checkSessionAuth(session);
 }
 
+export async function configureAuthFile(
+	agentDir: string,
+	authFile: string | undefined,
+	input: AuthConfigInput,
+): Promise<AuthCheckResult> {
+	if (!isPersistentAuthFile(authFile)) {
+		throw new Error("当前未打开会话且未启用持久化认证文件，无法保存 API Key");
+	}
+	let selected: { provider: string; modelId: string };
+	const authStorage = await openIsolatedAuthStorage(authFile);
+	try {
+		const { provider } = await applyAuthCredentials(authStorage, authFile, input);
+		const modelRegistry = createModelRegistryForAgentDir(authStorage, agentDir);
+		const model = resolveModelForProvider(modelRegistry, provider, input.modelId);
+		if (!model) {
+			throw new Error(
+				`未找到提供商「${provider}」对应的模型${input.modelId ? `（${input.modelId}）` : ""}`,
+			);
+		}
+		selected = { provider: model.provider, modelId: model.id };
+	} finally {
+		try { authStorage.close(); } catch { /* ignore */ }
+	}
+	const probed = await probeAuthFile(agentDir, authFile);
+	if (probed.configured && !process.env.OMP_DEFAULT_MODEL?.trim()) {
+		return { ...probed, provider: selected.provider, modelId: selected.modelId };
+	}
+	return probed;
+}
+
 export function resolveModelOverride(session: AgentSession, modelOverride: string): Model<Api> {
 	const trimmed = modelOverride.trim();
 	if (!trimmed) {
-		throw new Error("modelOverride must not be empty");
+		throw new Error("modelOverride 不能为空");
 	}
 	let model: Model<Api> | undefined;
 	const slashIdx = trimmed.indexOf("/");
@@ -137,10 +251,10 @@ export function resolveModelOverride(session: AgentSession, modelOverride: strin
 		model = session.modelRegistry.find(session.model.provider, trimmed);
 	}
 	if (!model) {
-		throw new Error(`Unknown model override "${modelOverride}"`);
+		throw new Error(`未找到指定的模型「${modelOverride}」`);
 	}
 	if (!session.modelRegistry.hasConfiguredAuth(model)) {
-		throw new AuthRequiredError(`AuthRequiredError: No API key configured for ${model.provider}/${model.id}`);
+		throw new AuthRequiredError(`AuthRequiredError: 模型 ${model.provider}/${model.id} 尚未配置 API Key`);
 	}
 	return model;
 }

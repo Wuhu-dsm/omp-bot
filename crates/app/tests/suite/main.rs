@@ -304,9 +304,14 @@ fn m1_1_welcome_status_bar_icons_and_empty_config_cancel() {
     assert!(!rt.state.auth_prompt_open());
     assert_eq!(shared.lock().unwrap().prompt_calls.len(), 0);
 
-    // Open & configure auth -> ready without issuing prompt calls.
+    // Open & configure auth: empty key is rejected without silent fake key; real key succeeds.
     rt.click("welcome-open-auth");
     assert!(rt.state.auth_prompt_open());
+    rt.click("auth-confirm");
+    assert!(rt.state.auth_prompt_open());
+    assert_eq!(rt.state.last_error(), Some("请输入有效的 API Key。"));
+    assert_eq!(shared.lock().unwrap().auth_configs.len(), 0);
+    rt.state.auth_key_edit_mut().insert("sk-test-local-123");
     rt.click("auth-confirm");
     assert!(!rt.state.auth_prompt_open());
     assert!(rt.state.auth_status().configured);
@@ -490,6 +495,9 @@ fn m1_3_approval_500ms_guard_switch_gate_disconnect_and_readonly() {
         st.active_gates.insert("sess-a".into(), gate.clone());
         let _ = open_spec;
     }
+
+    // Advance virtual frame clock so virtual time dominates wall_now_ms() under parallel load.
+    rt.frame(1.0);
 
     // Submit approval req-1 at virtual t=0.
     let req1 = ApprovalRequest {
@@ -709,6 +717,7 @@ fn cr_error_notice_renders_and_dismisses_in_welcome_and_conversation() {
 
     rt.click("welcome-open-auth");
     rt.frame(0.016);
+    rt.state.auth_key_edit_mut().insert("sk-bad-123");
     rt.click("auth-confirm");
     rt.frame(0.016);
 
@@ -1185,4 +1194,72 @@ fn challenger_regression_reconcile_waits_for_reconnected_event_before_unlocking(
     });
     rt.frame(0.016);
     assert!(rt.find("disconnect-banner").is_none());
+}
+
+#[test]
+fn round1_clean_chrome_narrow_viewport_worker_ready_and_landscape_popover() {
+    let (sup, shared) = LoopbackSupervisor::new(true);
+    let shell = OmpAppShell::new(Box::new(sup));
+    let mut rt = launch_headless(shell);
+
+    // 1. Checked auth is NOT stomped by a subsequent WorkerReady(configured: false).
+    shared.lock().unwrap().events.push_back(SupervisorEvent::AuthChecked {
+        session_id: "session-default".into(),
+        auth: AuthStatus { configured: true, provider: Some("anthropic".into()), model_id: Some("claude-sonnet-4-5".into()), reason: None },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.auth_status().configured);
+    shared.lock().unwrap().events.push_back(SupervisorEvent::WorkerReady {
+        session_id: "session-default".into(),
+        worker_id: "w-1".into(),
+        pid: 4242,
+        epoch: 1,
+        auth: AuthStatus { configured: false, provider: None, model_id: None, reason: None },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.auth_status().configured);
+    assert!(!rt.state.auth_prompt_open());
+
+    // 2. Empty sidebar shows 暂无会话; landscape popover toggles, switches dark mode, and closes.
+    assert!(has_text(&rt, "暂无会话"));
+    assert!(rt.find("welcome-landscape-bar").is_none());
+    rt.click("landscape-picker-toggle");
+    rt.frame(0.016);
+    assert!(rt.state.landscape_picker_open());
+    assert!(rt.find("landscape-picker-popover").is_some());
+    rt.click("landscape-neon");
+    rt.frame(0.016);
+    assert!(!rt.state.landscape_picker_open());
+    assert!(rt.state.tokens().dark);
+    rt.click("landscape-picker-toggle");
+    rt.frame(0.016);
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(0.016);
+    assert!(!rt.state.landscape_picker_open());
+    rt.click("theme-mode-toggle");
+    rt.frame(0.016);
+    assert!(!rt.state.tokens().dark);
+
+    // 3. Unconfigured banner omits "或直接取消"; narrow 640x480 and 412x283 auto-collapse sidebar without overlap.
+    shared.lock().unwrap().events.push_back(SupervisorEvent::AuthChecked {
+        session_id: "session-default".into(),
+        auth: AuthStatus { configured: false, provider: None, model_id: None, reason: None },
+    });
+    rt.frame(0.016);
+    rt.click("auth-cancel");
+    rt.frame(0.016);
+    assert!(rt.find("welcome-auth-banner").is_some());
+    assert!(!has_text(&rt, "或直接取消"));
+
+    for (w, h) in [(640.0_f32, 480.0_f32), (412.0_f32, 283.0_f32)] {
+        rt.set_viewport((w, h), 1.0);
+        rt.frame(0.016);
+        assert!(rt.find("shell-sidebar").is_none(), "sidebar must auto-collapse at {w}x{h}");
+        assert!(rt.find("sidebar-expand-toggle").is_some());
+        let (banner, _) = rt.presented("welcome-auth-banner").expect("auth banner presented");
+        let (tray, _) = rt.presented("composer-tray").expect("composer tray presented");
+        let (send, _) = rt.presented("composer-send").expect("send btn presented");
+        assert!(banner[1] + banner[3] + 11.0 <= tray[1], "auth banner must keep >=12dp gap above composer at {w}x{h}: banner={banner:?} tray={tray:?}");
+        assert!(send[0] + send[2] <= w + 0.5, "send button must stay inside viewport width at {w}x{h}: send={send:?}");
+    }
 }

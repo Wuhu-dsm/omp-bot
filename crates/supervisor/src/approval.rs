@@ -300,16 +300,33 @@ impl SupervisorEngine {
                     let _ = self.mtp.set_session_file(session_id, sf);
                     if let Some(st) = self.sessions.get_mut(session_id) { st.session_file = Some(sf.into()); }
                 }
+                let rpc_auth = val.get("auth").filter(|v| v.is_object()).map(parse_auth_status);
+                if let Some(ref auth) = rpc_auth { self.last_auth = Some(auth.clone()); }
                 if let Some(st) = self.sessions.get_mut(session_id) {
                     st.connection_state = WorkerConnectionState::Connected;
-                    self.pending_events.push_back(SupervisorEvent::WorkerReady {
-                        session_id: session_id.into(), worker_id: worker_id.into(), pid, epoch: st.gate.epoch, auth: st.auth.clone(),
-                    });
+                    if let Some(auth) = rpc_auth {
+                        st.auth = auth;
+                        st.auth_checked = true;
+                    } else if !st.auth_checked {
+                        if let Some(ref known) = self.last_auth {
+                            st.auth = known.clone();
+                            st.auth_checked = true;
+                        }
+                    }
+                    if st.auth_checked {
+                        self.pending_events.push_back(SupervisorEvent::WorkerReady {
+                            session_id: session_id.into(), worker_id: worker_id.into(), pid, epoch: st.gate.epoch, auth: st.auth.clone(),
+                        });
+                    }
                 }
             }
-            ("check_auth" | "configure_auth", Ok(val)) => {
+            ("probe_auth" | "check_auth" | "configure_auth", Ok(val)) => {
                 let auth = parse_auth_status(&val);
-                if let Some(st) = self.sessions.get_mut(session_id) { st.auth = auth.clone(); }
+                self.last_auth = Some(auth.clone());
+                if let Some(st) = self.sessions.get_mut(session_id) {
+                    st.auth = auth.clone();
+                    st.auth_checked = true;
+                }
                 self.pending_events.push_back(SupervisorEvent::AuthChecked { session_id: session_id.into(), auth });
             }
             ("get_session_history", Ok(hist)) => match self.mtp.reconcile_history_entries(session_id, &hist, now_ms) {

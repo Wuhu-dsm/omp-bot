@@ -174,7 +174,10 @@ async function runSmoke(): Promise<void> {
 
 async function runStdioRpc(): Promise<void> {
 	process.env.PI_NATIVES_DIR ||= DEFAULT_NATIVES_DIR;
-	const { DualModeWorkerHost } = await import("./worker");
+	const [{ DualModeWorkerHost }, { configureAuthFile, probeAuthFile }] = await Promise.all([
+		import("./worker"),
+		import("./auth_bridge"),
+	]);
 	const maxLsp = Number(process.env.OMP_MAX_CONCURRENT_LSP ?? "3");
 	const emit = (ev: { event: string; sessionId: string; payload: Record<string, unknown> }) => {
 		process.stdout.write(`${JSON.stringify(ev)}\n`);
@@ -208,6 +211,7 @@ async function runStdioRpc(): Promise<void> {
 							sessionId: rec.sessionId, agentId: rec.agentId, mode: rec.mode,
 							temperature: rec.handle.temperature, readOnly: rec.readOnly,
 							sessionFile: rec.handle.lastOptions.sessionManager?.getSessionFile() ?? null,
+							auth: host.checkAuth(rec.sessionId),
 						},
 					});
 					break;
@@ -237,18 +241,34 @@ async function runStdioRpc(): Promise<void> {
 						result: host.enqueueTurn(String(params.sessionId), String(params.prompt ?? ""), (params.kind as "prompt" | "steer" | "follow_up") ?? "prompt"),
 					});
 					break;
+				case "probe_auth":
+					reply(req.id, {
+						result: await probeAuthFile(
+							typeof params.agentDir === "string" ? params.agentDir : "",
+							typeof params.authFile === "string" ? params.authFile : undefined,
+						),
+					});
+					break;
 				case "check_auth":
 					reply(req.id, { result: host.checkAuth(String(params.sessionId)) });
 					break;
-				case "configure_auth":
-					reply(req.id, {
-						result: await host.configureAuth(String(params.sessionId), {
-							provider: String(params.provider ?? ""),
-							apiKey: String(params.apiKey ?? ""),
-							modelId: typeof params.modelId === "string" ? params.modelId : undefined,
-						}),
-					});
+				case "configure_auth": {
+					const sid = String(params.sessionId ?? "");
+					const input = {
+						provider: String(params.provider ?? ""),
+						apiKey: String(params.apiKey ?? ""),
+						modelId: typeof params.modelId === "string" ? params.modelId : undefined,
+					};
+					const result = host.getSession(sid)
+						? await host.configureAuth(sid, input)
+						: await configureAuthFile(
+							typeof params.agentDir === "string" ? params.agentDir : "",
+							typeof params.authFile === "string" ? params.authFile : undefined,
+							input,
+						);
+					reply(req.id, { result });
 					break;
+				}
 				case "send_prompt":
 					reply(req.id, {
 						result: host.sendPrompt({

@@ -1,8 +1,8 @@
-use rune::{El, Key, KeyEvent, auto_grow, col, row, spacer, text, text_input};
+use rune::{Cursor, El, Key, KeyEvent, auto_grow, col, icon, row, spacer, text, text_input};
 use rune_edit::TextEdit;
 
 use super::OmpAppShell;
-use super::tokens::ShellTokens;
+use super::tokens::{ShellIcons, ShellTokens};
 
 #[derive(Debug, Clone)]
 pub struct ComposerStatus {
@@ -17,6 +17,7 @@ pub struct ComposerStatus {
 
 pub fn build_composer(
     tok: &ShellTokens,
+    icons: &ShellIcons,
     draft: &TextEdit,
     status: &ComposerStatus,
     pre_submit_pills: Option<El>,
@@ -63,9 +64,13 @@ pub fn build_composer(
             .key("composer-stop")
             .role("button")
             .label("中断")
+            .help("中断生成 (Esc)")
             .focusable(true)
+            .cursor(Cursor::Pointer)
+            .shrink_by(0.0)
+            .h(30.0)
             .px(12.0)
-            .py(6.0)
+            .center()
             .radius(999.0)
             .fill(tok.err)
             .hover_brightness(1.08)
@@ -77,28 +82,41 @@ pub fn build_composer(
                     .color(tok.cta_ink),
             )
     } else {
+        let fg = if can_send { tok.cta_ink } else { tok.muted };
+        let glyph = if status.read_only {
+            icons
+                .lock
+                .as_ref()
+                .map(|ic| icon(ic, 14.0).color(fg))
+                .unwrap_or_else(|| text("锁").font(tok.small_style()).color(fg))
+        } else {
+            icons
+                .send_up
+                .as_ref()
+                .map(|ic| icon(ic, 15.0).color(fg))
+                .unwrap_or_else(|| text("↑").font(tok.body_style()).color(fg))
+        };
         let mut btn = row()
             .key("composer-send")
             .role("button")
             .label(if status.read_only { "已锁定" } else { "发送" })
+            .help(if status.read_only { "只读会话" } else { "发送 (Enter)" })
             .focusable(can_send)
-            .px(12.0)
-            .py(6.0)
+            .shrink_by(0.0)
+            .size(30.0, 30.0)
+            .center()
             .radius(999.0)
             .fill(if can_send { tok.primary_button } else { tok.control })
-            .border(1.0, tok.border)
-            .child(
-                text(if status.read_only { "已锁定" } else { "发送" })
-                    .font(tok.small_style())
-                    .color(if can_send { tok.cta_ink } else { tok.muted }),
-            );
+            .border(1.0, if can_send { tok.primary_button } else { tok.border })
+            .child(glyph);
         if can_send {
             btn = btn
+                .cursor(Cursor::Pointer)
                 .hover_brightness(1.08)
                 .press_scale(0.95)
                 .on_press(|s: &mut OmpAppShell| s.submit_active_prompt());
         } else {
-            btn = btn.opacity(0.52).disabled(true);
+            btn = btn.opacity(0.52).disabled(true).cursor(Cursor::NotAllowed);
         }
         btn
     };
@@ -109,98 +127,123 @@ pub fn build_composer(
         .gap(8.0)
         .child(
             row()
-                .px(8.0)
+                .min_w(0.0)
+                .shrink()
+                .px(9.0)
                 .py(4.0)
-                .radius(8.0)
+                .radius(999.0)
                 .fill(tok.control)
                 .border(1.0, tok.border)
                 .child(
                     text(status.model_label.clone())
                         .font(tok.small_style())
-                        .color(tok.secondary),
+                        .color(tok.secondary)
+                        .truncate(),
                 ),
         )
         .child(spacer())
         .child(
             text(status.permission_label.clone())
                 .font(tok.small_style())
-                .color(tok.muted),
+                .color(tok.muted)
+                .shrink_by(0.0),
         )
         .child(action_btn);
 
-    let mut card = col()
+    let [s1, s2] = tok.elevated_shadow();
+    let card = col()
         .key("composer-card")
         .w_full()
-        .max_w(720.0)
         .px(14.0)
         .py(10.0)
-        .gap(8.0)
-        .radius(16.0)
+        .gap(10.0)
+        .radius(15.0)
         .fill(tok.surface_card)
         .border(1.0, tok.border_strong)
-        .hover_border(tok.accent);
+        .hover_border(tok.accent)
+        .box_shadow(s1)
+        .box_shadow(s2)
+        .child(grown)
+        .child(footer);
+
+    let mut tray = col()
+        .key("composer-tray")
+        .w_full()
+        .max_w(720.0)
+        .padding(6.0)
+        .gap(6.0)
+        .radius(20.0)
+        .fill(tok.tray_fill())
+        .border(1.0, tok.border)
+        .box_shadow(tok.subtle_shadow());
 
     if status.read_only {
-        card = card.child(
+        tray = tray.child(
             row()
                 .key("composer-readonly-banner")
                 .w_full()
                 .px(10.0)
-                .py(5.0)
-                .radius(8.0)
-                .fill(tok.control)
-                .border(1.0, tok.border)
+                .py(4.0)
+                .radius(10.0)
                 .items_center()
                 .justify_between()
                 .child(
                     text("只读 · 当前会话由其他窗口持有写入权限")
                         .font(tok.small_style())
-                        .color(tok.warn),
+                        .color(tok.warn)
+                        .min_w(0.0)
+                        .shrink()
+                        .wrap(),
                 ),
         );
     }
 
     if let Some(pills) = pre_submit_pills {
-        card = card.child(pills);
+        tray = tray.child(row().w_full().px(8.0).pt(2.0).child(pills));
     }
 
-    card.child(grown).child(footer)
+    tray.child(card)
 }
 
-pub fn build_composer_dock(
-    tok: &ShellTokens,
-    draft: &TextEdit,
-    approval: Option<El>,
-    pre_submit_pills: Option<El>,
-    read_only: bool,
-    is_streaming: bool,
-    needs_reconcile: bool,
-    is_welcome: bool,
-    model_label: String,
-) -> El {
+pub struct ComposerDockInput<'a> {
+    pub tok: &'a ShellTokens,
+    pub icons: &'a ShellIcons,
+    pub draft: &'a TextEdit,
+    pub approval: Option<El>,
+    pub pre_submit_pills: Option<El>,
+    pub read_only: bool,
+    pub is_streaming: bool,
+    pub needs_reconcile: bool,
+    pub is_welcome: bool,
+    pub embedded: bool,
+    pub model_label: String,
+}
+
+pub fn build_composer_dock(input: ComposerDockInput<'_>) -> El {
     let status = ComposerStatus {
-        read_only,
-        is_streaming,
-        needs_reconcile,
-        has_pending_approval: approval.is_some(),
-        model_label,
-        permission_label: if read_only { "只读".into() } else { "需确认".into() },
-        placeholder: if read_only {
+        read_only: input.read_only,
+        is_streaming: input.is_streaming,
+        needs_reconcile: input.needs_reconcile,
+        has_pending_approval: input.approval.is_some(),
+        model_label: input.model_label,
+        permission_label: if input.read_only { "只读".into() } else { "需确认".into() },
+        placeholder: if input.read_only {
             "只读会话不可输入…".into()
-        } else if is_welcome {
+        } else if input.is_welcome {
             "输入问题开始对话（Enter 发送，Shift+Enter 换行）…".into()
         } else {
             "输入后续问题…".into()
         },
     };
-    col()
+    let mut dock = col()
         .w_full()
-        .px(20.0)
-        .pb(14.0)
         .gap(8.0)
-        .items_center()
-        .children(approval)
-        .child(build_composer(tok, draft, &status, pre_submit_pills))
+        .items_center();
+    if !input.embedded {
+        dock = dock.px(16.0).pb(14.0);
+    }
+    dock.children(input.approval)
+        .child(build_composer(input.tok, input.icons, input.draft, &status, input.pre_submit_pills))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -32,7 +32,7 @@ use omp_protocol::{
     PromptSubmission, SessionSummary, SupervisorEvent, SwitchGate, TurnAbortRequest,
     TurnProjection, WorkerConnectionState, WorkerMode,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use worker_client::{WorkerClient, WorkerRegistry};
 
 /// Decoupled boundary between `crates/app` (Rune UI) and `crates/supervisor` (process/MTP engine).
@@ -70,6 +70,7 @@ pub(crate) struct SessionRuntimeState {
     pub(crate) connection_state: WorkerConnectionState,
     pub(crate) needs_reconcile: bool,
     pub(crate) auth: AuthStatus,
+    pub(crate) auth_checked: bool,
     pub(crate) turns: SessionTurnState,
 }
 
@@ -84,6 +85,7 @@ pub struct SupervisorEngine {
     pub(crate) workers: WorkerRegistry,
     pub(crate) sessions: HashMap<String, SessionRuntimeState>,
     pub(crate) pending_events: VecDeque<SupervisorEvent>,
+    pub(crate) last_auth: Option<AuthStatus>,
     blobs: Arc<Mutex<BlobStore>>,
     waker: Option<FrontendWaker>,
 }
@@ -116,15 +118,36 @@ impl SupervisorEngine {
             workers: WorkerRegistry::default(),
             sessions: HashMap::new(),
             pending_events: VecDeque::new(),
+            last_auth: None,
             blobs: Arc::new(Mutex::new(BlobStore::default())),
             waker: None,
         })
     }
 
     pub(crate) fn connected_worker(&self, session_id: &str) -> Result<&WorkerClient, String> {
-        let st = self.sessions.get(session_id).ok_or_else(|| format!("unknown session {session_id}"))?;
-        let wid = st.worker_id.as_deref().ok_or_else(|| format!("no worker attached to {session_id}"))?;
+        let st = self.sessions.get(session_id).ok_or_else(|| format!("未找到会话「{session_id}」"))?;
+        let wid = st.worker_id.as_deref().ok_or_else(|| format!("会话「{session_id}」尚未连接 Worker"))?;
         self.workers.get_connected(wid)
+    }
+
+    fn auth_probe_params(&self, session_id: &str, cfg: &WorkerRuntimeConfig) -> Value {
+        let mut params = json!({
+            "sessionId": session_id,
+            "agentDir": cfg.agent_dir,
+        });
+        if cfg.persistent_auth {
+            params["authFile"] = json!(cfg.agent_dir.join("auth.db"));
+        }
+        params
+    }
+
+    fn ensure_auth_probe_worker(&mut self, cfg: &WorkerRuntimeConfig) -> Result<String, String> {
+        let now = now_ms_u64();
+        let repo_root = cfg.repo_root.to_string_lossy();
+        let placement = self.pool.place_session(&repo_root, "__auth_probe__", true, now);
+        self.pool.release_session(&placement.worker_id, "__auth_probe__", now);
+        self.ensure_worker_spawned(&placement.worker_id, cfg)?;
+        Ok(placement.worker_id)
     }
 
     fn ensure_worker_spawned(&mut self, worker_id: &str, cfg: &WorkerRuntimeConfig) -> Result<(), String> {
@@ -261,7 +284,7 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
         self.sessions.insert(spec.session_id.clone(), SessionRuntimeState {
             summary: summary.clone(), gate: gate.clone(), worker_id: worker_attached.then_some(placement.worker_id),
             read_only, session_file: w_spec.session_file, connection_state: WorkerConnectionState::Connected,
-            needs_reconcile: false, auth: AuthStatus::default(), turns: SessionTurnState::new(next_turn_seq),
+            needs_reconcile: false, auth: AuthStatus::default(), auth_checked: false, turns: SessionTurnState::new(next_turn_seq),
         });
         let _ = self.mtp.set_setting("last_active_session_id", &spec.session_id);
         self.pending_events.push_back(SupervisorEvent::SessionOpened {
@@ -271,24 +294,44 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
     }
 
     fn check_auth(&mut self, session_id: &str) -> Result<(), String> {
-        self.connected_worker(session_id)?.send_async_rpc("check_auth", session_id, json!({ "sessionId": session_id }))?;
+        if self.sessions.contains_key(session_id) {
+            self.connected_worker(session_id)?.send_async_rpc("check_auth", session_id, json!({ "sessionId": session_id }))?;
+            return Ok(());
+        }
+        let cfg = self.runtime_config.clone().ok_or_else(|| format!("未找到会话「{session_id}」"))?;
+        let worker_id = self.ensure_auth_probe_worker(&cfg)?;
+        let params = self.auth_probe_params(session_id, &cfg);
+        self.workers.get_connected(&worker_id)?.send_async_rpc("probe_auth", session_id, params)?;
         Ok(())
     }
 
     fn configure_auth(&mut self, session_id: &str, auth: AuthConfigInput) -> Result<(), String> {
-        if !auth.is_valid() { return Err("provider and api_key must be non-empty".into()); }
-        let mut params = json!({ "sessionId": session_id, "provider": auth.provider, "apiKey": auth.api_key });
+        if !auth.is_valid() { return Err("提供商和 API Key 不能为空".into()); }
+        if self.sessions.contains_key(session_id) {
+            let mut params = json!({ "sessionId": session_id, "provider": auth.provider, "apiKey": auth.api_key });
+            if let Some(m) = auth.model_id { params["modelId"] = json!(m); }
+            self.connected_worker(session_id)?.send_async_rpc("configure_auth", session_id, params)?;
+            return Ok(());
+        }
+        let cfg = self.runtime_config.clone().ok_or_else(|| format!("未找到会话「{session_id}」"))?;
+        if !cfg.persistent_auth {
+            return Err("当前未打开会话且未启用持久化认证文件，无法保存 API Key".into());
+        }
+        let worker_id = self.ensure_auth_probe_worker(&cfg)?;
+        let mut params = self.auth_probe_params(session_id, &cfg);
+        params["provider"] = json!(auth.provider);
+        params["apiKey"] = json!(auth.api_key);
         if let Some(m) = auth.model_id { params["modelId"] = json!(m); }
-        self.connected_worker(session_id)?.send_async_rpc("configure_auth", session_id, params)?;
+        self.workers.get_connected(&worker_id)?.send_async_rpc("configure_auth", session_id, params)?;
         Ok(())
     }
 
     fn send_prompt(&mut self, req: PromptSubmission) -> Result<(), String> {
-        let st = self.sessions.get(&req.session_id).ok_or_else(|| format!("unknown session {}", req.session_id))?;
-        if !st.gate.accepts(&req.gate) { return Err("stale SwitchGate for send_prompt".into()); }
-        if st.read_only { return Err(format!("session {} is read-only", req.session_id)); }
+        let st = self.sessions.get(&req.session_id).ok_or_else(|| format!("未找到会话「{}」", req.session_id))?;
+        if !st.gate.accepts(&req.gate) { return Err("会话已切换（SwitchGate 过期），无法发送消息".into()); }
+        if st.read_only { return Err(format!("会话「{}」当前为只读（read-only）", req.session_id)); }
         if st.needs_reconcile || matches!(st.connection_state, WorkerConnectionState::Disconnected { .. }) {
-            return Err(format!("session {} is disconnected; reconcile_after_reconnect required", req.session_id));
+            return Err(format!("会话「{}」已断开连接，请先执行重连同步（reconcile_after_reconnect）", req.session_id));
         }
         let mut params = json!({ "sessionId": req.session_id, "clientTurnId": req.client_turn_id, "text": req.text });
         if let Some(m) = req.model_override { params["modelOverride"] = json!(m); }
@@ -297,8 +340,8 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
     }
 
     fn abort_turn(&mut self, req: TurnAbortRequest) -> Result<(), String> {
-        let st = self.sessions.get(&req.session_id).ok_or_else(|| format!("unknown session {}", req.session_id))?;
-        if !st.gate.accepts(&req.gate) { return Err("stale SwitchGate for abort_turn".into()); }
+        let st = self.sessions.get(&req.session_id).ok_or_else(|| format!("未找到会话「{}」", req.session_id))?;
+        if !st.gate.accepts(&req.gate) { return Err("会话已切换（SwitchGate 过期），无法中止当前轮次".into()); }
         self.connected_worker(&req.session_id)?.send_async_rpc("abort_turn", &req.session_id, json!({
             "sessionId": req.session_id, "reason": req.reason
         }))?;
@@ -306,7 +349,7 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
     }
 
     fn reconcile_after_reconnect(&mut self, session_id: &str) -> Result<Vec<TurnProjection>, String> {
-        let st = self.sessions.get(session_id).ok_or_else(|| format!("unknown session {session_id}"))?;
+        let st = self.sessions.get(session_id).ok_or_else(|| format!("未找到会话「{session_id}」"))?;
         let (summary, read_only, mut session_file, wid) = (st.summary.clone(), st.read_only, st.session_file.clone(), st.worker_id.clone());
         if session_file.is_none() { session_file = self.mtp.get_session_file(session_id).ok().flatten(); }
         if let (Some(cfg), Some(worker_id)) = (self.runtime_config.clone(), wid) {

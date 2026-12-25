@@ -1,5 +1,43 @@
-use rune::{Color, TextStyle};
+use rune::{Color, OwnedIcon, Shadow, TextStyle};
 use rune_kit::Kit;
+
+const ICON_SIDEBAR_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v12h4V6H5Zm6 0v12h8V6h-8Z"/></svg>"#;
+const ICON_MOON_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M14.75 3.1a9 9 0 1 0 6.15 14.3 7.5 7.5 0 0 1-9.3-9.3 7.5 7.5 0 0 1 3.15-5Z"/></svg>"#;
+const ICON_SUN_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0-5a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0V3a1 1 0 0 1 1-1Zm0 17a1 1 0 0 1 1 1v2a1 1 0 1 1-2 0v-2a1 1 0 0 1 1-1ZM4.93 4.93a1 1 0 0 1 1.41 0l1.42 1.41a1 1 0 0 1-1.42 1.42L4.93 6.34a1 1 0 0 1 0-1.41Zm11.31 11.31a1 1 0 0 1 1.42 0l1.41 1.42a1 1 0 0 1-1.41 1.41l-1.42-1.41a1 1 0 0 1 0-1.42ZM2 12a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2H3a1 1 0 0 1-1-1Zm17 0a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2h-2a1 1 0 0 1-1-1ZM6.34 16.24a1 1 0 0 1 1.42 1.42l-1.42 1.41a1 1 0 1 1-1.41-1.41l1.41-1.42Zm11.32-11.31a1 1 0 0 1 1.41 1.41l-1.41 1.42a1 1 0 1 1-1.42-1.42l1.42-1.41Z"/></svg>"#;
+const ICON_LANDSCAPE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M3 18.5 9.2 7.8a1 1 0 0 1 1.72 0l3.08 5.28 2.18-2.9a1 1 0 0 1 1.63.03L21 15.6V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-.5Zm2.74-.5h12.8l-1.56-2.8-2.06 2.75a1 1 0 0 1-1.66-.1L10.06 10.6 5.74 18Z"/></svg>"#;
+const ICON_SEND_UP_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4.5a1 1 0 0 1 .72.3l5.5 5.6a1 1 0 1 1-1.44 1.4L13 7.96V19a1 1 0 1 1-2 0V7.96l-3.78 3.84a1 1 0 1 1-1.44-1.4l5.5-5.6a1 1 0 0 1 .72-.3Z"/></svg>"#;
+const ICON_LOCK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M7 10V8a5 5 0 0 1 10 0v2h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h1Zm2-2a3 3 0 0 1 6 0v2H9V8Zm-3 4v7h12v-7H6Z"/></svg>"#;
+const ICON_LOCAL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7v2h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v9h16V7H4Z"/></svg>"#;
+const ICON_FOLDER_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4 5h5.2a2 2 0 0 1 1.4.58L12.03 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 4v9h16V9H4Z"/></svg>"#;
+const ICON_PLUS_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 5a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H6a1 1 0 1 1 0-2h5V6a1 1 0 0 1 1-1Z"/></svg>"#;
+
+pub struct ShellIcons {
+    pub sidebar: Option<OwnedIcon>,
+    pub moon: Option<OwnedIcon>,
+    pub sun: Option<OwnedIcon>,
+    pub landscape: Option<OwnedIcon>,
+    pub send_up: Option<OwnedIcon>,
+    pub lock: Option<OwnedIcon>,
+    pub local: Option<OwnedIcon>,
+    pub folder: Option<OwnedIcon>,
+    pub plus: Option<OwnedIcon>,
+}
+
+impl ShellIcons {
+    pub fn load() -> Self {
+        Self {
+            sidebar: OwnedIcon::from_restricted_svg("ui-sidebar", ICON_SIDEBAR_SVG).ok(),
+            moon: OwnedIcon::from_restricted_svg("ui-moon", ICON_MOON_SVG).ok(),
+            sun: OwnedIcon::from_restricted_svg("ui-sun", ICON_SUN_SVG).ok(),
+            landscape: OwnedIcon::from_restricted_svg("ui-landscape", ICON_LANDSCAPE_SVG).ok(),
+            send_up: OwnedIcon::from_restricted_svg("ui-send-up", ICON_SEND_UP_SVG).ok(),
+            lock: OwnedIcon::from_restricted_svg("ui-lock", ICON_LOCK_SVG).ok(),
+            local: OwnedIcon::from_restricted_svg("ui-local", ICON_LOCAL_SVG).ok(),
+            folder: OwnedIcon::from_restricted_svg("ui-folder", ICON_FOLDER_SVG).ok(),
+            plus: OwnedIcon::from_restricted_svg("ui-plus", ICON_PLUS_SVG).ok(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum LandscapeId {
@@ -154,7 +192,7 @@ impl ShellTokens {
                 cta_ink: Color::srgb(0x1b1d20),
                 send_fg: Color::srgb(0x171921),
                 line: Color::srgb(0xe0e6f5).alpha(0.07),
-                border: Color::srgb(0xe0e6f5).alpha(0.12),
+                border: Color::srgb(0xe0e6f5).alpha(0.10),
                 border_strong: Color::srgb(0xe0e6f5).alpha(0.28),
                 rule: Color::srgb(0x383b43),
                 glass_focus: Color::srgb(0xa0a5b0),
@@ -182,11 +220,11 @@ impl ShellTokens {
                 ink: Color::srgb(0x3b2f25),
                 secondary: Color::srgb(0x685444),
                 muted: Color::srgb(0x77604d),
-                faint: Color::srgb(0x887460),
+                faint: Color::srgb(0x766350),
                 cta_ink: Color::srgb(0xf6eee2),
                 send_fg: Color::srgb(0xf1e9dc),
                 line: Color::srgb(0x43331f).alpha(0.07),
-                border: Color::srgb(0x43331f).alpha(0.12),
+                border: Color::srgb(0x43331f).alpha(0.10),
                 border_strong: Color::srgb(0x43331f).alpha(0.28),
                 rule: Color::srgb(0xdfd6c8),
                 glass_focus: Color::srgb(0x796e63),
@@ -229,7 +267,7 @@ impl ShellTokens {
                 t.chrome = Color::srgb(0xfff6d9);
                 t.accent = Color::srgb(0x396818);
                 t.secondary_accent = Color::srgb(0x936010);
-                t.primary_button = Color::srgb(0x467e20);
+                t.primary_button = Color::srgb(0x3d6e1b);
             }
             LandscapeId::Wild => {
                 t.stock = Color::srgb(0xedfbf5);
@@ -243,7 +281,7 @@ impl ShellTokens {
                 t.chrome = Color::srgb(0xddefff);
                 t.accent = Color::srgb(0xb73241);
                 t.secondary_accent = Color::srgb(0x216da1);
-                t.primary_button = Color::srgb(0xcc3c41);
+                t.primary_button = Color::srgb(0xb73241);
             }
             LandscapeId::Frontier => {
                 t.stock = Color::srgb(0xfff2dd);
@@ -280,5 +318,39 @@ impl ShellTokens {
 
     pub fn mono_style(&self) -> TextStyle {
         TextStyle::new(12.5, 400.0).mono().lh(18.0)
+    }
+
+    pub fn mono_small_style(&self) -> TextStyle {
+        TextStyle::new(12.0, 400.0).mono().lh(17.0)
+    }
+
+    pub fn tray_fill(&self) -> Color {
+        if self.dark {
+            Color::srgb(0x161820).alpha(0.86)
+        } else {
+            Color::srgb(0xf3ebde).alpha(0.88)
+        }
+    }
+
+    pub fn elevated_shadow(&self) -> [Shadow; 2] {
+        if self.dark {
+            [
+                Shadow { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: Color::srgb(0x000000).alpha(0.28), inset: false },
+                Shadow { x: 0.0, y: 6.0, blur: 18.0, spread: -2.0, color: Color::srgb(0x000000).alpha(0.42), inset: false },
+            ]
+        } else {
+            [
+                Shadow { x: 0.0, y: 1.0, blur: 3.0, spread: 0.0, color: Color::srgb(0x3b2f25).alpha(0.05), inset: false },
+                Shadow { x: 0.0, y: 4.0, blur: 16.0, spread: -2.0, color: Color::srgb(0x3b2f25).alpha(0.08), inset: false },
+            ]
+        }
+    }
+
+    pub fn subtle_shadow(&self) -> Shadow {
+        if self.dark {
+            Shadow { x: 0.0, y: 3.0, blur: 12.0, spread: -1.0, color: Color::srgb(0x000000).alpha(0.36), inset: false }
+        } else {
+            Shadow { x: 0.0, y: 2.0, blur: 10.0, spread: -1.0, color: Color::srgb(0x3b2f25).alpha(0.07), inset: false }
+        }
     }
 }

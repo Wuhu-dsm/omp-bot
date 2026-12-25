@@ -1,6 +1,6 @@
 use omp_protocol::{ApprovalDecision, ApprovalPromptDetail, ApprovalScope};
 use omp_supervisor::APPROVAL_VISIBLE_GUARD_MS;
-use rune::{El, col, el, row, spacer, text};
+use rune::{Cursor, El, col, el, row, spacer, text};
 
 use super::OmpAppShell;
 use super::tokens::ShellTokens;
@@ -59,15 +59,21 @@ pub fn build_approval_card(
         .radius(14.0)
         .fill(tok.popover)
         .border(1.0, tok.border_strong)
+        .box_shadow(tok.subtle_shadow())
         .child(
             row()
                 .w_full()
+                .gap(8.0)
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .child(
                     text(title)
                         .font(tok.body_style())
-                        .color(tok.ink),
+                        .color(tok.ink)
+                        .min_w(0.0)
+                        .shrink()
+                        .wrap(),
                 )
                 .child(
                     text("需要确认")
@@ -79,6 +85,7 @@ pub fn build_approval_card(
             text(card.detail.compact_summary.clone())
                 .font(tok.body_style())
                 .color(tok.secondary)
+                .min_w(0.0)
                 .wrap(),
         );
 
@@ -118,13 +125,17 @@ pub fn build_approval_card(
 
     if allow_ready {
         allow_btn = allow_btn
+            .cursor(Cursor::Pointer)
             .hover_brightness(0.92)
             .press_scale(0.97)
             .on_press(|s: &mut OmpAppShell| {
                 s.resolve_active_approval(true);
             });
     } else {
-        allow_btn = allow_btn.opacity(0.46).disabled(true);
+        allow_btn = allow_btn
+            .opacity(0.46)
+            .disabled(true)
+            .cursor(Cursor::NotAllowed);
     }
 
     let deny_btn = row()
@@ -132,6 +143,7 @@ pub fn build_approval_card(
         .role("button")
         .label("拒绝")
         .focusable(true)
+        .cursor(Cursor::Pointer)
         .px(14.0)
         .py(8.0)
         .radius(10.0)
@@ -153,6 +165,7 @@ pub fn build_approval_card(
         row()
             .w_full()
             .gap(10.0)
+            .flex_wrap()
             .items_center()
             .child(allow_btn)
             .child(deny_btn)
@@ -170,6 +183,8 @@ pub fn build_error_notice(tok: &ShellTokens, message: &str) -> El {
         .radius(12.0)
         .fill(tok.popover)
         .border(1.0, tok.err)
+        .box_shadow(tok.subtle_shadow())
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(10.0)
@@ -177,6 +192,8 @@ pub fn build_error_notice(tok: &ShellTokens, message: &str) -> El {
             text(format!("提示：{message}"))
                 .font(tok.small_style())
                 .color(tok.err)
+                .min_w(0.0)
+                .shrink()
                 .wrap(),
         )
         .child(
@@ -185,6 +202,8 @@ pub fn build_error_notice(tok: &ShellTokens, message: &str) -> El {
                 .role("button")
                 .label("关闭")
                 .focusable(true)
+                .cursor(Cursor::Pointer)
+                .shrink_by(0.0)
                 .px(10.0)
                 .py(4.0)
                 .radius(8.0)

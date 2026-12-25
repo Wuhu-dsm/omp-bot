@@ -1,11 +1,11 @@
 use omp_protocol::{AuthConfigInput, AuthStatus, OpenSessionSpec, WorkerMode};
-use rune::{El, SurfaceFit, col, el, row, text, text_input};
+use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text, text_input};
 use rune_edit::TextEdit;
 
 use super::OmpAppShell;
 use super::approval_card::build_error_notice;
 use super::assets::BrandAssets;
-use super::tokens::{LandscapeId, ShellTokens};
+use super::tokens::{LandscapeId, ShellIcons, ShellTokens};
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceTarget {
@@ -51,14 +51,9 @@ impl WorkspaceTarget {
 }
 
 pub fn build_auth_input(state: &WelcomeViewState) -> AuthConfigInput {
-    let key = if state.auth_key_edit.text.trim().is_empty() {
-        "sk-local-configured".into()
-    } else {
-        state.auth_key_edit.text.trim().to_string()
-    };
     AuthConfigInput {
         provider: state.auth_provider.clone(),
-        api_key: key,
+        api_key: state.auth_key_edit.text.trim().to_string(),
         model_id: Some(state.auth_model.clone()),
     }
 }
@@ -74,6 +69,7 @@ pub fn default_model_for_provider(provider: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct WelcomeViewState {
     pub auth_status: AuthStatus,
+    pub auth_checked: bool,
     pub auth_prompt_open: bool,
     pub auth_provider: String,
     pub auth_model: String,
@@ -86,6 +82,7 @@ impl Default for WelcomeViewState {
     fn default() -> Self {
         Self {
             auth_status: AuthStatus::default(),
+            auth_checked: false,
             auth_prompt_open: false,
             auth_provider: "anthropic".into(),
             auth_model: "claude-sonnet-4-5".into(),
@@ -96,42 +93,51 @@ impl Default for WelcomeViewState {
     }
 }
 
-pub fn build_pre_submit_pills(tok: &ShellTokens, target: &WorkspaceTarget) -> El {
+pub fn build_pre_submit_pills(
+    tok: &ShellTokens,
+    icons: &ShellIcons,
+    target: &WorkspaceTarget,
+) -> El {
+    let mut local_pill = row().gap(5.0).px(6.0).py(3.0).radius(8.0).items_center();
+    if let Some(ic) = &icons.local {
+        local_pill = local_pill.child(icon(ic, 13.0).color(tok.secondary));
+    }
+    local_pill = local_pill.child(text("本机").font(tok.small_style()).color(tok.secondary));
+
+    let mut ws_pill = row()
+        .key("welcome-workspace-pill")
+        .role("button")
+        .label("切换工作区")
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .min_w(0.0)
+        .shrink()
+        .gap(5.0)
+        .px(7.0)
+        .py(3.0)
+        .radius(8.0)
+        .items_center()
+        .hover_fill(tok.hover)
+        .press_scale(0.97)
+        .on_press(|s: &mut OmpAppShell| s.cycle_welcome_target());
+    if let Some(ic) = &icons.folder {
+        ws_pill = ws_pill.child(icon(ic, 13.0).color(tok.secondary));
+    }
+    ws_pill = ws_pill.child(
+        text(format!("{} · {}", target.label, target.branch))
+            .font(tok.small_style())
+            .color(tok.ink)
+            .truncate(),
+    );
+
     row()
         .key("welcome-target-pills")
         .w_full()
-        .gap(8.0)
+        .gap(6.0)
+        .flex_wrap()
         .items_center()
-        .child(
-            row()
-                .px(8.0)
-                .py(4.0)
-                .radius(8.0)
-                .fill(tok.control)
-                .border(1.0, tok.border)
-                .child(text("本机").font(tok.small_style()).color(tok.secondary)),
-        )
-        .child(
-            row()
-                .key("welcome-workspace-pill")
-                .role("button")
-                .label("切换工作区")
-                .focusable(true)
-                .px(8.0)
-                .py(4.0)
-                .radius(8.0)
-                .fill(tok.control)
-                .border(1.0, tok.border)
-                .hover_fill(tok.hover)
-                .hover_border(tok.accent)
-                .press_scale(0.97)
-                .on_press(|s: &mut OmpAppShell| s.cycle_welcome_target())
-                .child(
-                    text(format!("{} · {}", target.label, target.branch))
-                        .font(tok.small_style())
-                        .color(tok.ink),
-                ),
-        )
+        .child(local_pill)
+        .child(ws_pill)
 }
 
 fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
@@ -143,7 +149,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
 
     let provider_pills = ["anthropic", "openai", "deepseek"]
         .into_iter()
-        .fold(row().gap(6.0).items_center(), |r, provider| {
+        .fold(row().gap(6.0).flex_wrap().items_center(), |r, provider| {
             let selected = state.auth_provider == provider;
             let p_owned = provider.to_string();
             r.child(
@@ -152,6 +158,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
                     .role("button")
                     .label(provider)
                     .focusable(true)
+                    .cursor(Cursor::Pointer)
                     .px(10.0)
                     .py(5.0)
                     .radius(8.0)
@@ -174,6 +181,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
         .placeholder("输入 API Key…", tok.faint)
         .on_edit(|s: &mut OmpAppShell| s.auth_key_edit_mut());
 
+    let [s1, s2] = tok.elevated_shadow();
     col()
         .key("auth-prompt-card")
         .w_full()
@@ -183,11 +191,14 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
         .radius(14.0)
         .fill(tok.popover)
         .border(1.0, tok.border_strong)
+        .box_shadow(s1)
+        .box_shadow(s2)
         .child(text("配置模型凭据").font(tok.body_style()).color(tok.ink))
         .child(
             text(reason.to_string())
                 .font(tok.small_style())
                 .color(tok.warn)
+                .min_w(0.0)
                 .wrap(),
         )
         .child(provider_pills)
@@ -205,6 +216,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
             row()
                 .w_full()
                 .gap(8.0)
+                .flex_wrap()
                 .justify_end()
                 .child(
                     row()
@@ -212,6 +224,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
                         .role("button")
                         .label("取消")
                         .focusable(true)
+                        .cursor(Cursor::Pointer)
                         .px(12.0)
                         .py(6.0)
                         .radius(8.0)
@@ -229,6 +242,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
                         .role("button")
                         .label("配置凭据")
                         .focusable(true)
+                        .cursor(Cursor::Pointer)
                         .px(12.0)
                         .py(6.0)
                         .radius(8.0)
@@ -241,113 +255,96 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
         )
 }
 
-pub fn build_welcome_view(
-    tok: &ShellTokens,
-    assets: &BrandAssets,
-    scale: f32,
-    state: &WelcomeViewState,
-    time_secs: f32,
-    last_error: Option<&str>,
-) -> El {
-    let catboy_img = assets.catboy_image(tok.dark, scale);
+pub struct WelcomeViewInput<'a> {
+    pub tok: &'a ShellTokens,
+    pub assets: &'a BrandAssets,
+    pub scale: f32,
+    pub state: &'a WelcomeViewState,
+    pub focused: bool,
+    pub time_secs: f32,
+    pub last_error: Option<&'a str>,
+    pub composer_el: El,
+    pub available_h: f32,
+}
+
+pub fn build_welcome_view(input: WelcomeViewInput<'_>) -> El {
+    let tok = input.tok;
+    let state = input.state;
+    let catboy_img = input.assets.catboy_image(tok.dark, input.scale);
     let catboy_shader = BrandAssets::catboy_shader(
         tok.dark,
         tok.landscape,
         state.catboy_hovered,
-        state.animate_shaders,
-        time_secs,
+        state.animate_shaders && input.focused,
+        input.time_secs,
     );
+    let (mascot_w, mascot_h) = if input.available_h >= 460.0 {
+        (270.0, 160.0)
+    } else if input.available_h >= 320.0 {
+        (202.0, 120.0)
+    } else {
+        (135.0, 80.0)
+    };
     let mascot = el()
         .key("welcome-catboy-art")
-        .size(270.0, 160.0)
+        .size(mascot_w, mascot_h)
         .pixels_fit(catboy_img.pixels(), SurfaceFit::Fit)
         .shader(catboy_shader)
         .on_hover_change(|s: &mut OmpAppShell, hovered, _| s.set_catboy_hovered(hovered));
 
-    let mut scene_bar = row()
-        .key("welcome-landscape-bar")
-        .gap(6.0)
-        .flex_wrap()
-        .justify_center()
-        .child(
-            row()
-                .key("landscape-none")
-                .role("button")
-                .label("无背景")
-                .focusable(true)
-                .px(8.0)
-                .py(4.0)
-                .radius(8.0)
-                .fill(if tok.landscape == LandscapeId::None { tok.picked } else { tok.control })
-                .border(1.0, if tok.landscape == LandscapeId::None { tok.accent } else { tok.border })
-                .hover_fill(tok.hover)
-                .hover_border(tok.accent)
-                .press_scale(0.97)
-                .on_press(|s: &mut OmpAppShell| s.set_landscape(LandscapeId::None))
-                .child(text("无背景").font(tok.small_style()).color(tok.ink)),
-        );
-
-    for scene in LandscapeId::ALL_SCENES {
-        let active = tok.landscape == scene;
-        scene_bar = scene_bar.child(
-            row()
-                .key(format!("landscape-{}", scene.id_str()))
-                .role("button")
-                .label(scene.label())
-                .focusable(true)
-                .px(8.0)
-                .py(4.0)
-                .radius(8.0)
-                .fill(if active { tok.picked } else { tok.control })
-                .border(1.0, if active { tok.accent } else { tok.border })
-                .hover_fill(tok.hover)
-                .hover_border(tok.accent)
-                .press_scale(0.97)
-                .on_press(move |s: &mut OmpAppShell| s.set_landscape(scene))
-                .child(text(scene.label()).font(tok.small_style()).color(tok.ink)),
-        );
-    }
-
-    let mut root = col()
+    let mut hero = col()
         .key("welcome-hero")
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+        .min_h(input.available_h.max(0.0))
         .center()
         .gap(14.0)
-        .px(20.0)
-        .child(mascot)
-        .child(scene_bar);
+        .px(16.0)
+        .py(14.0)
+        .child(mascot);
 
-    if let Some(err) = last_error {
-        root = root.child(build_error_notice(tok, err));
+    if let Some(err) = input.last_error {
+        hero = hero.child(build_error_notice(tok, err));
     }
 
     if state.auth_prompt_open {
-        root = root.child(build_auth_inline_card(tok, state));
+        hero = hero.child(build_auth_inline_card(tok, state));
     } else if !state.auth_status.configured {
         let notice = state
             .auth_status
             .reason
             .as_deref()
-            .unwrap_or("未检测到可用凭据，点击配置凭据或直接取消。");
-        root = root.child(
+            .unwrap_or("未检测到可用凭据，点击配置凭据。");
+        hero = hero.child(
             row()
                 .key("welcome-auth-banner")
+                .w_full()
+                .max_w(520.0)
                 .px(12.0)
                 .py(7.0)
                 .gap(10.0)
+                .flex_wrap()
                 .radius(10.0)
                 .fill(tok.popover)
                 .border(1.0, tok.border)
+                .box_shadow(tok.subtle_shadow())
                 .items_center()
-                .child(text(notice.to_string()).font(tok.small_style()).color(tok.secondary))
+                .justify_between()
+                .child(
+                    text(notice.to_string())
+                        .font(tok.small_style())
+                        .color(tok.secondary)
+                        .min_w(0.0)
+                        .shrink()
+                        .wrap(),
+                )
                 .child(
                     row()
                         .key("welcome-open-auth")
                         .role("button")
                         .label("配置凭据")
                         .focusable(true)
+                        .cursor(Cursor::Pointer)
+                        .shrink_by(0.0)
                         .px(10.0)
                         .py(4.0)
                         .radius(8.0)
@@ -360,5 +357,49 @@ pub fn build_welcome_view(
         );
     }
 
-    root
+    hero = hero.child(input.composer_el);
+
+    col()
+        .key("welcome-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(hero)
+}
+
+pub fn build_landscape_popover(tok: &ShellTokens) -> El {
+    let [s1, s2] = tok.elevated_shadow();
+    let mut panel = col()
+        .key("landscape-picker-popover")
+        .w(212.0).padding(6.0).gap(2.0).radius(12.0)
+        .fill(tok.popover).border(1.0, tok.border_strong)
+        .box_shadow(s1).box_shadow(s2)
+        .child(text("背景风景").font(tok.small_style()).color(tok.muted).px(8.0).py(4.0));
+    for scene in std::iter::once(LandscapeId::None).chain(LandscapeId::ALL_SCENES) {
+        let active = tok.landscape == scene;
+        let dot_color = if scene == LandscapeId::None {
+            tok.muted
+        } else {
+            ShellTokens::resolve(scene.is_dark().unwrap_or(tok.dark), scene, false).accent
+        };
+        let mode_hint = match scene.is_dark() { Some(true) => "深色", Some(false) => "浅色", None => "基色" };
+        panel = panel.child(
+            row()
+                .key(format!("landscape-{}", scene.id_str()))
+                .role("button").label(scene.label()).focusable(true).cursor(Cursor::Pointer)
+                .w_full().px(8.0).py(6.0).gap(8.0).radius(8.0).items_center()
+                .fill(if active { tok.picked } else { Color::TRANSPARENT })
+                .hover_fill(tok.hover).press_scale(0.98)
+                .on_press(move |s: &mut OmpAppShell, tx: &mut Tx| {
+                    s.set_landscape(scene);
+                    s.close_landscape_picker();
+                    tx.set_color_scheme(s.color_scheme());
+                })
+                .child(el().size(10.0, 10.0).radius(999.0).fill(dot_color).shrink_by(0.0))
+                .child(text(scene.label()).font(tok.small_style()).color(if active { tok.ink } else { tok.secondary }).grow(1.0).min_w(0.0).truncate())
+                .child(text(mode_hint).font(tok.small_style()).color(tok.faint).shrink_by(0.0)),
+        );
+    }
+    panel
 }
