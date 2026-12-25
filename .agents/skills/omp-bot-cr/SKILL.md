@@ -5,7 +5,7 @@ description: Review omp-bot 4.0 changes before commit, merge, or PR, or when ask
 
 # omp-bot 4.0 CR
 
-Review the diff against real files and `file:line` evidence. Do not launch the desktop app or add verification scripts to justify a finding.
+Review the diff against real files and `file:line` evidence. Do not launch the desktop app (real-device UI capture belongs strictly to `omp-bot-ui-qa`) or add verification scripts to justify a finding.
 
 Read the touched files, `Cargo.toml`, `crates/app/Cargo.toml`, `crates/supervisor/Cargo.toml`, `docs/fork-ledger.md`, and `docs/ui-spec.md` before reporting. Classify each issue as `P0 阻断`, `P1 必改`, or `P2 建议`.
 
@@ -44,6 +44,7 @@ Check root `Cargo.toml` and `crates/app/Cargo.toml` (`anomalyco/rune` `dev` `fe9
 - Any non-foundation file/module in `crates/app/src/` (beyond `main.rs`, `lib.rs`, `webview.rs`, `shell.rs`) MUST map to a `Signed` or `TextDecisionOnly` row in `docs/ui-spec.md` `## 原型状态矩阵（Prototype Gate）`. Coding against `Draft` or `Unprototyped` slices, flattening composite components, referencing `ui-reference/` from `crates/` or `runtime/`, or tracking prototype HTML/JS outside `ui-reference/` is `P0`.
 - Production files target `<= 400` lines; `> 500` lines require a `P1`/`P2` split note; `> 800` lines are `P0` blockers.
 - Reject `scripts/prove_*.py`, `check_*.py`, `verify_*.py`, `experiments/`, > 1 `tests/suite/main.rs` per crate, or `fn l3_*` > 3 across `crates/` (`P0`).
+- **L3.5 Real-Device UI QA Evidence**: Non-UI diffs (no user-visible UI/interaction change) skip this check. For visible UI diffs or `docs/acceptance.md` rows whose 6th column starts with `UI 审核通过`, verify compliance with [.agents/skills/omp-bot-ui-qa/SKILL.md](../omp-bot-ui-qa/SKILL.md) (WebP/PNG evidence under `docs/evidence/`, reusable `.agents/skills/omp-bot-ui-qa/e2e/` asset path, Clean summary or `待人工接管（已达返工上限）`, and zero leaked credentials). Missing evidence is `P1`.
 
 ## 5. Performance & 3-Column Windows Memory Evidence
 

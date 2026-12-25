@@ -21,9 +21,9 @@
 | [技术选型](docs/tech-selection.md) | Rust + Rune 底座选型、OMP 公开 API 验证清单与 4.0 隔离基准实测结果 |
 | [用户决策](docs/decisions.md) | 4.0 架构治理裁决、品牌动效规范、M2.5 WebView2 隔离边界与明确排除清单 |
 | [路线图](docs/roadmap.md) | M0–M9 4.0 里程碑规划、Stage 0–4 演进顺序与 HTML + JS 原型先行门禁 |
-| [功能验收表](docs/acceptance.md) | M0–M9 切片验收条件与 F01–F17 跨功能回归用例（全部重置 `待验`） |
+| [功能验收表](docs/acceptance.md) | M0–M9 切片验收条件、F01–F17 用例与 L3.5 真机 WebP 截图/UI 审核状态 |
 | [UI 规格](docs/ui-spec.md) | `ui-reference/` 对齐、Prototype Gate 状态矩阵、显式交互态规范与 Rune 组件映射 |
-| [测试规格与门禁](docs/testing.md) | 四层测试金字塔、`scripts/gate.py` 门禁规则与 L4 真机手测清单 |
+| [测试规格与门禁](docs/testing.md) | 四层测试金字塔、L3.5 `omp-bot-ui-qa` 真机全流程审核、`scripts/gate.py` 门禁与 L4 用户终验 |
 | [Fork 台账](docs/fork-ledger.md) | `vendor/oh-my-pi` 纯只读锁定记录与外部兼容层架构说明 |
 | `ui-reference/index.html` | 本地已忽略的视觉与交互参考资产总入口（详见 `ui-reference/README.md`） |
 

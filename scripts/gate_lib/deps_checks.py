@@ -56,7 +56,7 @@ def is_rust_test_file(path: str) -> bool:
 
 
 def is_production_code(path: str) -> bool:
-    if path.startswith('vendor/') or not path.endswith(('.rs', '.py', '.ts', '.tsx')):
+    if path.startswith('vendor/') or not path.endswith(('.rs', '.py', '.ts', '.tsx', '.ps1')):
         return False
     if '/tests/' in path or path.endswith('.test.ts'):
         return False

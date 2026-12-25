@@ -20,10 +20,14 @@ omp-bot/
 │  ├─ gate.py                      # 全仓唯一门禁入口 (--fast / --pr / --milestone)
 │  ├─ test_gate.py                 # 门禁脚本单测
 │  └─ bench_4_0.py                 # 隔离 4.0 基准测试套件（多仓/Worktree/Hot-Cold/LSP/SQLite-MTP）
-├─ docs/                           # 8 份扁平活文档
+├─ docs/                           # 8 份扁平活文档 + evidence/ 真机 WebP 审核截图
 ├─ ui-reference/                   # Gitignored 本地视觉与交互原型资产（保持完整，严禁代码直接引用）
 ├─ vendor/oh-my-pi/                # 纯只读上游子模块（upstream/main 3766207235cff9469925705895436938820722e6, 19.8.14）
-└─ .agents/skills/omp-bot-cr/    # 仓库级代码评审技能
+└─ .agents/
+   ├─ agents/omp-bot-ui-qa.md      # 定制真机 UI 审核与全流程 E2E 子 Agent 定义
+   └─ skills/
+      ├─ omp-bot-cr/               # 仓库级代码评审技能
+      └─ omp-bot-ui-qa/            # 真机 WebP 采集、12 维审核与全流程 E2E 资产（scripts/ + e2e/）
 ```
 
 ## 2. 全局红线
@@ -46,7 +50,7 @@ omp-bot/
    - `pi_natives.win32-x64.node` 必须直接由 `bun --cwd=vendor/oh-my-pi run build:native` 构建并通过 `PI_NATIVES_DIR` 加载（`*.node` 与 `node_modules` 均在子模块 `.gitignore` 中，必须保持 `git -C vendor/oh-my-pi status --short` 为空）。
 5. **预留 3 个零成本 Bot 接缝与归属隔离**：
    - 本阶段不实现 Bot，但必须保持 3 个零成本接缝：`crates/supervisor` 无 Rune 边界、`ApprovalArbiter`（携带 `(window, root_id, switch_seq, epoch, request_id, tool_call_id)` 与 `500 ms` 可见防误触，切根/移交/刷新后旧授权 fail-closed）、`SessionStartMeta { source, channel_id, thread_id, requester, policy_profile }`。
-   - 所有测试与基准运行必须在临时隔离目录（`OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP`/`TMP`）中执行，严禁读写 `~/.omp/`。
+   - 所有测试与基准运行必须在临时隔离目录（`OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP`/`TMP`）中执行，严禁读写 `~/.omp/`。**唯一受控例外**：仅 `omp-bot-ui-qa` 显式传入 `-SeedAuthFrom` 跑真实模型真机 E2E 时，可将源库（连同 `-wal`/`-shm`）**只读拷贝**为临时目录内的 `auth.db` 并在退出销毁（零回写 `~/.omp/`；若含密文行会依赖 Windows 系统凭据保险库，详见 [SKILL.md](.agents/skills/omp-bot-ui-qa/SKILL.md)）；`scripts/gate.py`、`cargo test` 与 `scripts/bench_4_0.py` 继续绝对禁止触碰 `~/.omp/`。
 
 ## 3. 执行、门禁与防内耗纪律
 
@@ -54,10 +58,14 @@ omp-bot/
 - **四层测试金字塔与防膨胀**：
   - 每个 crate 最多 1 个集成测试入口 `tests/suite/main.rs`；禁止新增 `prove_*.py`、`check_*.py`、`verify_*.py` 或 `experiments/`；顶层脚本仅允许 `scripts/setup.py`、`scripts/gate.py`、`scripts/test_gate.py`、`scripts/bench_4_0.py`。
   - 全仓真实无模型 `fn l3_*` 冒烟硬封顶 `<= 3` 条；生产源码单文件 `> 500` 行告警、`> 800` 行阻断。
-- **离屏与真机边界**：Agent 只做 L1/L2 离屏回归与无头验证，禁止启动或操作可见测试窗口、模拟系统输入或代用户手测。L4 真机手测（IME、多窗焦点、托盘、WebView2 实际交互与高刷观感）留给用户本人并标记待验。
+- **离屏与真机边界（L3.5 受控真窗 + L4 用户终验）**：
+  - 日常回归仍以 L1/L2 离屏与无头验证为主，普通开发 Agent 与 `omp-bot-cr` **禁止启动可见窗口**。
+  - **涉及可见前端 UI 的切片**合入前须由专职子 Agent `omp-bot-ui-qa` 执行 L3.5 真机 WebP 截图、全流程 E2E、12 维非像素级审核与 Clean 返工闭环（单一权威源见 [.agents/skills/omp-bot-ui-qa/SKILL.md](.agents/skills/omp-bot-ui-qa/SKILL.md) / [.agents/agents/omp-bot-ui-qa.md](.agents/agents/omp-bot-ui-qa.md)）；返工上限 2 轮（同缺陷 2 次无改善提前熔断交人审）。
+  - **无可见 UI 变更的需求**（如纯底座 `M0.*`、后端/协议/Worker/脚本/文档变更）**直接跳过 L3.5**，在 `docs/acceptance.md` 标为 `不涉及 UI`。
+  - **L4 用户终验**（真实中文 IME 组合中切窗、跨显示器 DPI 拖曳、高刷流畅度主观观感、系统托盘与通知体验）仍留给用户本人并标记待验。
 - **真实测量纪律（无估算数据）**：禁止用估算、插值或 post-`Bun.gc(true)` 瞬时波谷冒充稳态物理内存；Windows 内存必须分列报告 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet`（`Win32_PerfRawData_PerfProc_Process` + `procwatch`），基准统一由 `scripts/bench_4_0.py` 在隔离目录实测产生。
 - **同错即停**：未做基于假设的有效修改前，同一命令连续 2 次相同根因报错立刻停跑查根因。
-- **提交与合入前**：核对 `git status --short`、`git diff --name-status $base`、`git diff --check $base`，跑 `py -3 -X utf8 scripts/gate.py --pr` 并对照 [.agents/skills/omp-bot-cr/SKILL.md](.agents/skills/omp-bot-cr/SKILL.md) 审查；全部通过后再合入本地 `dev4.0`。汇报须给出命令、预期、实测与增删行数，空项写「0」或「无」。
+- **提交与合入前**：核对 `git status --short`、`git diff --name-status $base`、`git diff --check $base`，跑 `py -3 -X utf8 scripts/gate.py --pr` 并对照 [.agents/skills/omp-bot-cr/SKILL.md](.agents/skills/omp-bot-cr/SKILL.md) 审查（涉及前端的切片须同步核查 `docs/acceptance.md` 的 WebP 真机截图、`UI 审核通过（Clean）` 或返工熔断移交状态）；全部通过后再合入本地 `dev4.0`。汇报须给出命令、预期、实测与增删行数，空项写「0」或「无」。
 
 ## 4. 按需文档
 
@@ -72,3 +80,4 @@ omp-bot/
 | 四层测试金字塔、门禁规则与 L4 手测清单 | [docs/testing.md](docs/testing.md) |
 | `vendor/oh-my-pi` 只读锁版本台账（零上游改动） | [docs/fork-ledger.md](docs/fork-ledger.md) |
 | 代码评审红线（提交与合入前必跑） | [.agents/skills/omp-bot-cr/SKILL.md](.agents/skills/omp-bot-cr/SKILL.md) |
+| 真机 WebP 截图、全流程 E2E 与 12 维 UI 审核 | [.agents/skills/omp-bot-ui-qa/SKILL.md](.agents/skills/omp-bot-ui-qa/SKILL.md) · [.agents/agents/omp-bot-ui-qa.md](.agents/agents/omp-bot-ui-qa.md) |

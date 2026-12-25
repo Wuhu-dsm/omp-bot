@@ -29,6 +29,12 @@ PROTO_FILE_EXTS = ('.html', '.htm', '.js', '.jsx')
 HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
 
 
+def _extract_md_links(line: str, refs: dict[str, str]) -> list[str]:
+    urls = [*re.findall(r'\]\(<([^>]+)>\)', line), *re.findall(r'\]\(([^)<\s]+)\)', line)]
+    urls.extend(refs[k.lower()] for k in re.findall(r'\[[^\]]+\]\[([^\]]+)\]', line) if k.lower() in refs)
+    return urls
+
+
 def check_docs(root: Path, files: set[str]) -> list[str]:
     errors: list[str] = []
     for doc in CORE_DOCS:
@@ -40,9 +46,7 @@ def check_docs(root: Path, files: set[str]) -> list[str]:
         cleaned = HTML_COMMENT_RE.sub(lambda m: '\n' * m[0].count('\n'), (root / doc).read_text(encoding='utf-8-sig'))
         refs = {m[1].lower(): m[2] for m in re.finditer(r'^\[([^\]]+)\]:\s*<?([^>\s]+)>?', cleaned, re.M)}
         for lineno, line in enumerate(cleaned.splitlines(), 1):
-            urls = [*re.findall(r'\]\(<([^>]+)>\)', line), *re.findall(r'\]\(([^)<\s]+)\)', line)]
-            urls.extend(refs[k.lower()] for k in re.findall(r'\[[^\]]+\]\[([^\]]+)\]', line) if k.lower() in refs)
-            for url in urls:
+            for url in _extract_md_links(line, refs):
                 parsed = urlsplit(url)
                 if parsed.scheme or parsed.netloc:
                     continue
@@ -52,6 +56,46 @@ def check_docs(root: Path, files: set[str]) -> list[str]:
                 norm = posixpath.normpath(posixpath.join(posixpath.dirname(doc), target))
                 if norm not in files and norm not in dirs:
                     errors.append(f'{doc}:{lineno}: broken local link {url} -> {norm}')
+        if doc == 'docs/acceptance.md':
+            errors.extend(_check_acceptance_ui_evidence(cleaned, refs, files))
+    return errors
+
+
+def _check_acceptance_ui_evidence(cleaned: str, refs: dict[str, str], files: set[str]) -> list[str]:
+    errors: list[str] = []
+    ui_col: int | None = None
+    for lineno, line in enumerate(cleaned.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped.startswith('|'):
+            ui_col = None
+            continue
+        cells = [c.strip() for c in stripped.strip('|').split('|')]
+        if '真机截图与 UI 审核' in cells:
+            ui_col = cells.index('真机截图与 UI 审核')
+            continue
+        if ui_col is None or all(set(c.replace(':', '').replace('-', '').strip()) == set() for c in cells):
+            continue
+        if ui_col >= len(cells):
+            continue
+        status_cell = cells[ui_col]
+        if not status_cell.startswith('UI 审核通过'):
+            continue
+        has_valid_img = False
+        for url in _extract_md_links(status_cell, refs):
+            parsed = urlsplit(url)
+            if parsed.scheme or parsed.netloc:
+                continue
+            target = unquote(parsed.path)
+            if not target:
+                continue
+            norm = posixpath.normpath(posixpath.join('docs', target))
+            if norm.startswith('docs/evidence/') and norm.lower().endswith(('.webp', '.png')) and norm in files:
+                has_valid_img = True
+                break
+        if not has_valid_img:
+            errors.append(
+                f'docs/acceptance.md:{lineno}: UI review cell marked UI 审核通过 must link >= 1 non-ignored image under docs/evidence/ (*.webp/*.png)'
+            )
     return errors
 
 

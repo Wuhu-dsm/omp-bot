@@ -309,6 +309,42 @@ class GateChecksTest(unittest.TestCase):
             self.assertIn('/crates/rune"', patch_toml)
             self.assertIn('/crates/procwatch"', patch_toml)
 
+    def test_acceptance_ui_evidence_requires_image_in_review_column(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {self._write(root, d, '# ok\n') for d in gate.CORE_DOCS}
+            files.add(self._write(root, 'docs/evidence/m1/m1-1-welcome-light.webp', 'RIFF'))
+            files.add(self._write(root, 'docs/evidence/m1/m1-2-chat.png', 'PNG'))
+            self._write(root, 'docs/evidence/m1/ignored.webp', 'RIFF')  # intentionally excluded from `files`
+            self._write(
+                root,
+                'docs/acceptance.md',
+                (
+                    '# Acceptance\n\n'
+                    '| 切片 | 说明 | 条件 | 状态 | 证据 | 真机截图与 UI 审核 |\n'
+                    '| --- | --- | --- | --- | --- | --- |\n'
+                    '| M0.1 | base | ok | pass | - | 不涉及 UI |\n'
+                    '| M1.1 | welcome | ok | pass | 未 UI 审核通过 | 待真机审核 |\n'
+                    '| M1.2 | noimg | ok | pass | - | UI 审核通过（Clean） |\n'
+                    '| M1.3 | wrongdoc | ok | pass | - | UI 审核通过（Clean）[bad](roadmap.md) |\n'
+                    '| M1.4 | wrongcol | ok | pass | [img](evidence/m1/m1-1-welcome-light.webp) | UI 审核通过（Clean） |\n'
+                    '| M1.5 | unindexed | ok | pass | - | UI 审核通过（Clean）![x](evidence/m1/ignored.webp) |\n'
+                    '| M1.6 | webp | ok | pass | - | UI 审核通过（Clean）![shot](evidence/m1/m1-1-welcome-light.webp) |\n'
+                    '| M1.7 | png | ok | pass | - | UI 审核通过（Clean）![shot](evidence/m1/m1-2-chat.png) |\n'
+                    '| M1.8 | ref | ok | pass | - | UI 审核通过（Clean）![shot][s1] |\n\n'
+                    '[s1]: evidence/m1/m1-1-welcome-light.webp\n'
+                ),
+            )
+            errors = gate.check_docs(root, files)
+            ui_errors = [e for e in errors if 'UI review cell marked UI 审核通过' in e]
+            broken_errors = [e for e in errors if 'broken local link' in e]
+            self.assertEqual(len(broken_errors), 1)
+            self.assertIn('ignored.webp', broken_errors[0])
+            self.assertEqual(len(ui_errors), 4)
+            lines = (root / 'docs/acceptance.md').read_text(encoding='utf-8').splitlines()
+            flagged = [lines[int(e.split(':')[1]) - 1].split('|')[1].strip() for e in ui_errors]
+            self.assertEqual(flagged, ['M1.2', 'M1.3', 'M1.4', 'M1.5'])
+
 
 if __name__ == '__main__':
     unittest.main()
