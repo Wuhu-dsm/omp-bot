@@ -2,10 +2,10 @@
 """Build a portable win32-x64 Catboy (omp-bot 4.0) bundle under dist/.
 
 Temporary packaging policy (docs/decisions.md, until M5.1/M5.2 config UI lands):
-inject ONLY `provider = 'kimi-code'` credentials into `<pkg>/data/agent/auth.db`
-(plus `kimi-device-id` when present) and default `OMP_DEFAULT_MODEL=kimi-code/k3.2-flash`
-in `Catboy.cmd`. Never copy unrelated providers, never mutate `~/.omp/`, and never
-commit `dist/` or credentials to Git.
+read `KIMI_API_KEY` locally from `.env.local` / `.env` (or process env), inject
+ONLY that `kimi-code` `api_key` row into `<pkg>/data/agent/auth.db`, and default
+`OMP_DEFAULT_MODEL=kimi-code/k3.2-flash` in `Catboy.cmd`. Never touch `~/.omp/`
+and never commit `dist/` or credentials to Git.
 """
 from __future__ import annotations
 
@@ -24,15 +24,9 @@ PACK_DIR = Path(__file__).resolve().parent
 if str(PACK_DIR) not in sys.path:
     sys.path.insert(0, str(PACK_DIR))
 
-from auth_inject import (  # noqa: E402, F401
-    AUTH_TABLES,
+from auth_inject import (  # noqa: E402
     KIMI_PROVIDER,
-    MINIMAL_AUTH_SCHEMA,
     KimiAuthReport,
-    inject_kimi_api_key,
-    inject_kimi_from_source_db,
-    parse_dotenv_key,
-    resolve_kimi_api_key_from_dotenv,
     resolve_kimi_auth_for_pack,
     verify_auth_db,
 )
@@ -93,9 +87,6 @@ def verify_packaged_bundle(pkg_dir: Path, *, expect_kimi: bool, default_model: s
         agent_dir.mkdir(parents=True, exist_ok=True)
         if expect_kimi:
             shutil.copy2(auth_db, agent_dir / "auth.db")
-            dev_id = pkg_dir / "data" / "agent" / "kimi-device-id"
-            if dev_id.is_file():
-                shutil.copy2(dev_id, agent_dir / "kimi-device-id")
         env = os.environ.copy()
         scrub_set = set(AMBIENT_PROVIDER_ENV_KEYS)
         for k in list(env):
@@ -238,7 +229,7 @@ def build_readme(commit_sha: str, bun_ver: str, auth_report: KimiAuthReport, def
         "- 默认将数据库 (`mtp.db`)、会话记录、配置与缓存保存在本目录的 `data\\` 下，不会读写 `%USERPROFILE%\\.omp\\`。\n"
         f"{auth_note}"
         f"{warn_line}"
-        "- 若需更新内置凭据，可将 `KIMI_API_KEY=...` 写入仓库根目录 `.env.local`（参考 `.env.example`）或重新 `/login kimi-code`，然后运行 `bun run package:portable`。\n"
+        "- 若需更新内置凭据，请将 `KIMI_API_KEY=...` 写入仓库根目录 `.env.local`（参考 `.env.example`），然后运行 `bun run package:portable`。\n"
     )
 
 
@@ -258,9 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist", help="Destination dist directory")
     parser.add_argument("--target-dir", type=Path, default=None, help="Optional Cargo target dir (CARGO_TARGET_DIR)")
     parser.add_argument("--default-model", default=DEFAULT_MODEL, help="Default OMP_DEFAULT_MODEL for Catboy.cmd")
-    parser.add_argument("--auth-source", type=Path, default=Path.home() / ".omp" / "agent" / "agent.db")
     parser.add_argument("--env-file", type=Path, default=None, help="Explicit .env file containing KIMI_API_KEY")
-    parser.add_argument("--kimi-api-key", default="", help="Direct kimi-code API key (prefer .env.local or OMP_PACK_KIMI_API_KEY)")
     parser.add_argument("--no-kimi-auth", action="store_true", help="Disable temporary kimi-code auth injection")
     parser.add_argument("--skip-build", action="store_true", help="Reuse existing release omp-app.exe")
     parser.add_argument("--skip-zip", action="store_true", help="Skip creating .zip archive")
@@ -313,8 +302,6 @@ def main(argv: list[str] | None = None) -> int:
     auth_report, auth_source_label = resolve_kimi_auth_for_pack(
         repo_root=REPO_ROOT,
         target_agent_dir=pkg_dir / "data" / "agent",
-        source_db=args.auth_source,
-        cli_api_key=args.kimi_api_key,
         env_file=args.env_file,
         no_kimi_auth=args.no_kimi_auth,
     )

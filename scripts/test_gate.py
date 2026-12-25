@@ -354,79 +354,37 @@ class GateChecksTest(unittest.TestCase):
             flagged = [lines[int(e.split(':')[1]) - 1].split('|')[1].strip() for e in ui_errors]
             self.assertEqual(flagged, ['M1.2', 'M1.3', 'M1.4', 'M1.5'])
 
-    def test_package_portable_injects_only_kimi_code_auth(self):
+    def test_package_portable_api_key_auth_dotenv_and_cli(self):
+        import io
         import sqlite3
         import importlib.util
+        from contextlib import redirect_stdout
 
-        spec = importlib.util.spec_from_file_location(
-            'package_portable',
-            Path(__file__).resolve().parent / 'pack' / 'package_portable.py',
-        )
-        pkg = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = pkg
-        spec.loader.exec_module(pkg)
+        def load_mod(name: str, rel: str):
+            spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / 'pack' / rel)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        auth = load_mod('auth_inject', 'auth_inject.py')
+        pkg = load_mod('package_portable', 'package_portable.py')
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            src_dir = root / 'src_agent'
-            src_dir.mkdir()
-            src_db = src_dir / 'agent.db'
-            (src_dir / 'kimi-device-id').write_text('dev-test-123\n', encoding='utf-8')
-            conn = sqlite3.connect(str(src_db))
-            conn.executescript(pkg.MINIMAL_AUTH_SCHEMA)
-            conn.execute('CREATE TABLE user_secrets (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
-            conn.execute("INSERT INTO user_secrets VALUES ('s1', 'top-secret')")
-            conn.execute(
-                "INSERT INTO auth_credentials (provider, credential_type, data, salt, disabled_cause) VALUES "
-                "('openai-codex', 'oauth', '{\"access\":\"other\"}', 'salt-other', NULL), "
-                "('kimi-code', 'oauth', '{\"access\":\"dead\"}', 'salt-dead', 'oauth refresh failed'), "
-                "('kimi-code', 'oauth', '{\"access\":\"sealed\"}', 'salt-kimi', NULL)"
-            )
-            conn.commit()
-            conn.close()
-            before_bytes = src_db.read_bytes()
-
-            out_agent = root / 'pkg_agent'
-            report = pkg.inject_kimi_from_source_db(src_db, out_agent)
-            self.assertTrue(report.injected)
-            self.assertEqual(report.row_count, 1)
-            self.assertEqual(report.source_kind, 'oauth')
-            self.assertTrue(report.copied_device_id)
-            self.assertEqual(src_db.read_bytes(), before_bytes)
-            self.assertEqual((out_agent / 'kimi-device-id').read_text(encoding='utf-8').strip(), 'dev-test-123')
-
-            dst = sqlite3.connect(str(out_agent / 'auth.db'))
-            active_rows = dst.execute('SELECT provider, salt, disabled_cause FROM auth_credentials').fetchall()
-            tables = {r[0] for r in dst.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-            dst.close()
-            self.assertEqual(active_rows, [('kimi-code', 'salt-kimi', None)])
-            self.assertNotIn('user_secrets', tables)
-
-            only_disabled = root / 'only_disabled.db'
-            c_dis = sqlite3.connect(str(only_disabled))
-            c_dis.executescript(pkg.MINIMAL_AUTH_SCHEMA)
-            c_dis.execute(
-                "INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause) "
-                "VALUES ('kimi-code', 'oauth', '{}', 'revoked')"
-            )
-            c_dis.commit()
-            c_dis.close()
-            with self.assertRaises(RuntimeError) as ctx:
-                pkg.inject_kimi_from_source_db(only_disabled, root / 'disabled_out')
-            self.assertIn('1 disabled row(s) skipped', str(ctx.exception))
-
-            api_agent = root / 'api_agent'
-            api_agent.mkdir()
-            (api_agent / 'kimi-device-id').write_text('stale-dev\n', encoding='utf-8')
+            api_agent = root / 'pkg' / 'data' / 'agent'
+            api_agent.mkdir(parents=True)
             (api_agent / 'auth.db-wal').write_bytes(b'stale')
-            api_rep = pkg.inject_kimi_api_key(api_agent, 'sk-kimi-unit-test')
+            api_rep = auth.inject_kimi_api_key(api_agent, 'sk-kimi-unit-test')
             self.assertEqual(api_rep.source_kind, 'api_key')
-            self.assertFalse((api_agent / 'kimi-device-id').exists())
             self.assertFalse((api_agent / 'auth.db-wal').exists())
-            dst2 = sqlite3.connect(str(api_agent / 'auth.db'))
-            rows = dst2.execute('SELECT provider, credential_type, data, salt FROM auth_credentials').fetchall()
-            dst2.close()
+            self.assertEqual(auth.verify_auth_db(root / 'pkg', expect_kimi=True), ['kimi-code'])
+            dst = sqlite3.connect(str(api_agent / 'auth.db'))
+            rows = dst.execute('SELECT provider, credential_type, data, salt FROM auth_credentials').fetchall()
+            dst.close()
             self.assertEqual(rows, [('kimi-code', 'api_key', '{"key":"sk-kimi-unit-test"}', None)])
+            with self.assertRaises(RuntimeError):
+                auth.verify_auth_db(root / 'pkg', expect_kimi=False)
 
             cmd_txt = pkg.build_catboy_cmd('kimi-code/k3.2-flash')
             self.assertIn('OMP_DEFAULT_MODEL=kimi-code/k3.2-flash', cmd_txt)
@@ -435,70 +393,21 @@ class GateChecksTest(unittest.TestCase):
             self.assertIn('\r\n', cmd_txt)
             self.assertNotIn('\r\r\n', cmd_txt)
 
-            # Uncheckpointed WAL-mode DB with active writer must extract cleanly without mutating source.
-            wal_dir = root / 'wal_src'
-            wal_dir.mkdir()
-            wal_db = wal_dir / 'agent.db'
-            wal_conn = sqlite3.connect(str(wal_db))
-            wal_conn.execute('PRAGMA journal_mode=WAL')
-            wal_conn.execute('PRAGMA wal_autocheckpoint=0')
-            wal_conn.executescript(pkg.MINIMAL_AUTH_SCHEMA)
-            wal_conn.execute(
-                "INSERT INTO auth_credentials (provider, credential_type, data, salt) "
-                "VALUES ('kimi-code', 'api_key', '{\"key\":\"sk-wal-frame\"}', NULL)"
-            )
-            wal_conn.commit()
-            wal_file = Path(f'{wal_db}-wal')
-            self.assertTrue(wal_file.is_file() and wal_file.stat().st_size > 0)
-            wal_before = wal_db.read_bytes()
-            try:
-                wal_pkg = root / 'wal_pkg'
-                wal_rep = pkg.inject_kimi_from_source_db(wal_db, wal_pkg / 'data' / 'agent')
-                self.assertTrue(wal_rep.injected)
-                self.assertEqual(pkg.verify_auth_db(wal_pkg, expect_kimi=True), ['kimi-code'])
-                c_wal_out = sqlite3.connect(str(wal_pkg / 'data' / 'agent' / 'auth.db'))
-                self.assertEqual(
-                    c_wal_out.execute('SELECT data FROM auth_credentials').fetchall(),
-                    [('{"key":"sk-wal-frame"}',)],
-                )
-                c_wal_out.close()
-                self.assertEqual(wal_db.read_bytes(), wal_before)
-            finally:
-                wal_conn.close()
-
-    def test_dotenv_kimi_api_key_parsing_precedence_and_cli(self):
-        import io
-        import sqlite3
-        import importlib.util
-        from contextlib import redirect_stdout
-
-        spec = importlib.util.spec_from_file_location(
-            'auth_inject',
-            Path(__file__).resolve().parent / 'pack' / 'auth_inject.py',
-        )
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = mod
-        spec.loader.exec_module(mod)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
             env_base = root / '.env'
             env_local = root / '.env.local'
             env_base.write_text(
                 '\ufeff# base file\nexport KIMI_API_KEY="sk-base\\"key" # trailing\n',
                 encoding='utf-8',
             )
-            self.assertEqual(mod.parse_dotenv_key(env_base, 'KIMI_API_KEY'), 'sk-base"key')
-            key, src = mod.resolve_kimi_api_key_from_dotenv(root)
-            self.assertEqual((key, src), ('sk-base"key', env_base))
+            self.assertEqual(auth.parse_dotenv_key(env_base, 'KIMI_API_KEY'), 'sk-base"key')
+            self.assertEqual(auth.resolve_kimi_api_key_from_dotenv(root), ('sk-base"key', env_base))
 
             env_local.write_text("KIMI_API_KEY='sk-local-priority'  # comment\n", encoding='utf-8')
-            key, src = mod.resolve_kimi_api_key_from_dotenv(root)
-            self.assertEqual((key, src), ('sk-local-priority', env_local))
+            self.assertEqual(auth.resolve_kimi_api_key_from_dotenv(root), ('sk-local-priority', env_local))
 
             blank_env = root / '.env.blank'
             blank_env.write_text('KIMI_API_KEY=\nOTHER=1\n', encoding='utf-8')
-            self.assertIsNone(mod.parse_dotenv_key(blank_env, 'KIMI_API_KEY'))
+            self.assertIsNone(auth.parse_dotenv_key(blank_env, 'KIMI_API_KEY'))
             for comment_line in (
                 'KIMI_API_KEY= # fill in here\n',
                 'KIMI_API_KEY=\t# tab comment\n',
@@ -506,69 +415,59 @@ class GateChecksTest(unittest.TestCase):
             ):
                 comment_env = root / '.env.comment'
                 comment_env.write_text(comment_line, encoding='utf-8')
-                self.assertIsNone(mod.parse_dotenv_key(comment_env, 'KIMI_API_KEY'), comment_line)
+                self.assertIsNone(auth.parse_dotenv_key(comment_env, 'KIMI_API_KEY'), comment_line)
             tab_export = root / '.env.tabexp'
             tab_export.write_text('export\tKIMI_API_KEY=sk-tab-exp\n', encoding='utf-8')
-            self.assertEqual(mod.parse_dotenv_key(tab_export, 'KIMI_API_KEY'), 'sk-tab-exp')
+            self.assertEqual(auth.parse_dotenv_key(tab_export, 'KIMI_API_KEY'), 'sk-tab-exp')
             bad_env = root / '.env.bad'
             bad_env.write_text('KIMI_API_KEY="sk-secret-never-echo\n', encoding='utf-8')
             with self.assertRaises(RuntimeError) as bad_ctx:
-                mod.parse_dotenv_key(bad_env, 'KIMI_API_KEY')
+                auth.parse_dotenv_key(bad_env, 'KIMI_API_KEY')
             self.assertNotIn('sk-secret-never-echo', str(bad_ctx.exception))
             hash_env = root / '.env.hash'
             hash_env.write_text("KIMI_API_KEY='sk-hash#inside' # outer\n", encoding='utf-8')
-            self.assertEqual(mod.parse_dotenv_key(hash_env, 'KIMI_API_KEY'), 'sk-hash#inside')
+            self.assertEqual(auth.parse_dotenv_key(hash_env, 'KIMI_API_KEY'), 'sk-hash#inside')
             with self.assertRaises(RuntimeError):
-                mod.resolve_kimi_api_key_from_dotenv(root, root / 'missing.env')
+                auth.resolve_kimi_api_key_from_dotenv(root, root / 'missing.env')
 
-            # Precedence: no_kimi_auth > cli > OMP_PACK_KIMI_API_KEY > dotenv > ambient KIMI_API_KEY > source_db
+            # Precedence: no_kimi_auth > dotenv > env:KIMI_API_KEY > fail-closed error
             out_dir = root / 'out_agent'
-            rep, lbl = mod.resolve_kimi_auth_for_pack(
-                repo_root=root, target_agent_dir=out_dir, source_db=root / 'missing.db',
-                no_kimi_auth=True, environ={'KIMI_API_KEY': 'sk-amb'},
+            rep, lbl = auth.resolve_kimi_auth_for_pack(
+                repo_root=root, target_agent_dir=out_dir, no_kimi_auth=True, environ={'KIMI_API_KEY': 'sk-amb'},
             )
             self.assertFalse(rep.injected)
             self.assertEqual(lbl, 'disabled')
 
-            rep, lbl = mod.resolve_kimi_auth_for_pack(
-                repo_root=root, target_agent_dir=out_dir, source_db=root / 'missing.db',
-                environ={'KIMI_API_KEY': 'sk-amb'},
+            rep, lbl = auth.resolve_kimi_auth_for_pack(
+                repo_root=root, target_agent_dir=out_dir, environ={'KIMI_API_KEY': 'sk-amb'},
             )
             self.assertEqual((rep.source_kind, lbl), ('api_key', 'dotenv:.env.local'))
-            c = sqlite3.connect(str(out_dir / 'auth.db'))
-            self.assertEqual(
-                c.execute('SELECT provider, credential_type, data, salt FROM auth_credentials').fetchall(),
-                [('kimi-code', 'api_key', '{"key":"sk-local-priority"}', None)],
-            )
-            c.close()
 
             with self.assertRaises(RuntimeError):
-                mod.resolve_kimi_auth_for_pack(
-                    repo_root=root, target_agent_dir=out_dir, source_db=root / 'missing.db',
-                    env_file=blank_env, environ={},
+                auth.resolve_kimi_auth_for_pack(
+                    repo_root=root, target_agent_dir=out_dir, env_file=blank_env, environ={},
                 )
 
-            rep, lbl = mod.resolve_kimi_auth_for_pack(
-                repo_root=root, target_agent_dir=out_dir, source_db=root / 'missing.db',
-                environ={'OMP_PACK_KIMI_API_KEY': 'sk-pack-env'},
+            empty_root = root / 'empty'
+            empty_root.mkdir()
+            rep, lbl = auth.resolve_kimi_auth_for_pack(
+                repo_root=empty_root, target_agent_dir=out_dir, environ={'KIMI_API_KEY': 'sk-amb'},
             )
-            self.assertEqual((rep.source_kind, lbl), ('api_key', 'env:OMP_PACK_KIMI_API_KEY'))
+            self.assertEqual((rep.source_kind, lbl), ('api_key', 'env:KIMI_API_KEY'))
+            with self.assertRaises(RuntimeError):
+                auth.resolve_kimi_auth_for_pack(repo_root=empty_root, target_agent_dir=out_dir, environ={})
 
-            # CLI helper for ui_probe.ps1 must never echo the secret value to stdout.
             cli_out = root / 'cli_agent'
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = mod._cli_main(['--seed-ui-qa', str(cli_out), '--repo-root', str(root), '--required'])
+                rc = auth._cli_main(['--seed-ui-qa', str(cli_out), '--repo-root', str(root), '--required'])
             self.assertEqual(rc, 0)
             self.assertEqual(buf.getvalue().strip(), 'API_KEY_SOURCE=.env.local')
             self.assertNotIn('sk-local-priority', buf.getvalue())
 
-            # Empty repo returns API_KEY_NONE cleanly when not required.
-            empty_root = root / 'empty'
-            empty_root.mkdir()
             buf2 = io.StringIO()
             with redirect_stdout(buf2):
-                rc2 = mod._cli_main(['--seed-ui-qa', str(root / 'unused'), '--repo-root', str(empty_root)])
+                rc2 = auth._cli_main(['--seed-ui-qa', str(root / 'unused'), '--repo-root', str(empty_root)])
             self.assertEqual(rc2, 0)
             self.assertEqual(buf2.getvalue().strip(), 'API_KEY_NONE')
 

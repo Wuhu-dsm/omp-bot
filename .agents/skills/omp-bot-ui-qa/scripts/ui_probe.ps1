@@ -117,8 +117,6 @@ function Seed-ReadOnlyAuthDb([string]$SourceDb, [string]$TargetAgentDir) {
         $src = "$SourceDb$ext"
         if (Test-Path $src) { Copy-Item -Path $src -Destination (Join-Path $TargetAgentDir ("auth.db" + $ext)) -Force }
     }
-    $devIdSrc = Join-Path (Split-Path -Parent $SourceDb) "kimi-device-id"
-    if (Test-Path $devIdSrc) { Copy-Item -Path $devIdSrc -Destination (Join-Path $TargetAgentDir "kimi-device-id") -Force }
 }
 
 function Seed-KimiApiKeyFromDotEnv([string]$TargetAgentDir, [string]$RepoRoot, [string]$ExplicitEnvFile, [switch]$Required) {
