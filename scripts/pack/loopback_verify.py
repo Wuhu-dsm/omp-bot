@@ -1,6 +1,7 @@
 """Embedded stdlib Loopback SSE self-test for portable Catboy bundles."""
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -13,6 +14,7 @@ import threading
 import time
 
 from auth_inject import validate_default_model, verify_auth_db
+from worker_bundle import worker_command
 
 AMBIENT_PROVIDER_ENV_KEYS = (
     "OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL",
@@ -30,7 +32,7 @@ AMBIENT_PROVIDER_ENV_KEYS = (
 class LoopbackSseServer:
     """Minimal deterministic OpenAI-compatible SSE server on 127.0.0.1."""
 
-    def __init__(self) -> None:
+    def __init__(self, stream: Callable[[dict], Iterable[str]] | None = None) -> None:
         self._lock = threading.Lock()
         self._turn_seq = 0
         self._stop_event = threading.Event()
@@ -116,6 +118,21 @@ class LoopbackSseServer:
                 self.end_headers()
 
                 cid = f"chatcmpl-pack-{seq}"
+                if stream is not None:
+                    # The portable benchmark holds real, concurrent SDK turns at the SSE boundary.
+                    for part in stream(parsed):
+                        if not self._write_sse({
+                            "id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
+                            "choices": [{"index": 0, "delta": {"content": part}, "finish_reason": None}],
+                        }):
+                            return
+                    self._write_sse({
+                        "id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 48, "completion_tokens": 24, "total_tokens": 72},
+                    })
+                    self._write_sse("[DONE]")
+                    return
                 if is_slow:
                     self._write_sse({
                         "id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
@@ -146,7 +163,7 @@ class LoopbackSseServer:
                 body = (
                     f"Packaged worker turn #{seq} verified cleanly. "
                     f"Distinct payload marker={seq * 7919} ensures zero thinking-loop collisions "
-                    f"and proves multi-turn history preservation in the bundled cli.js runtime."
+                    f"and proves multi-turn history preservation in the packaged worker."
                 )
                 self._write_sse({
                     "id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
@@ -243,11 +260,8 @@ def run_packaged_loopback_self_test(
         sse.write_models_yml(agent_dir)
 
         env = _isolated_env(tmp_root, pkg_dir, agent_dir, default_model, expect_auth)
-        bun_exe = pkg_dir / "bun" / "bun.exe"
-        worker_cli = pkg_dir / "runtime" / "omp-worker" / "cli.js"
-
         proc = subprocess.Popen(
-            [str(bun_exe), "--no-env-file", str(worker_cli), "--stdio"],
+            worker_command(pkg_dir),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", bufsize=1,
             cwd=str(tmp_root / "workspace"), env=env,

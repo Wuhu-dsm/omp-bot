@@ -100,12 +100,17 @@ fn l25_m1_fullstack_journey() {
         .join("../..")
         .canonicalize()
         .expect("canonicalize repo root");
-    let natives_dir = repo_root.join("vendor/oh-my-pi/packages/natives/native");
-    assert!(
-        natives_dir.join("pi_natives.win32-x64.node").is_file(),
-        "missing native addon at {}",
-        natives_dir.display()
-    );
+    // Only take binaries from the bundle. The profile, model and workspaces stay isolated.
+    let (repo_root, natives_dir) = if let Some(path) = std::env::var_os("OMP_TEST_PORTABLE_ROOT") {
+        let pkg = PathBuf::from(path);
+        assert!(pkg.is_absolute() && omp_supervisor::worker_client::portable_worker_entry(&pkg).is_some());
+        assert!(std::env::var_os("OMP_WORKER_CLI").is_none(), "worker override would invalidate the package test");
+        (pkg.clone(), pkg.join("runtime/native"))
+    } else {
+        let native = repo_root.join("vendor/oh-my-pi/packages/natives/native");
+        assert!(native.join("pi_natives.win32-x64.node").is_file(), "missing native addon at {}", native.display());
+        (repo_root, native)
+    };
 
     let work_a = root.join("work-a");
     let work_b = root.join("work-b");

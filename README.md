@@ -65,9 +65,16 @@ py -3 -X utf8 scripts/gate.py --milestone
 # 4.0 隔离基准测试
 py -3 -X utf8 scripts/bench_4_0.py
 
-# 构建便携运行包（含嵌入式 Loopback SSE 端到端自检；默认优先使用 .env.local 中的 KIMI_API_KEY / kimi-code/k3.2-flash）
-bun run package:portable -- --clean-old
+# 默认把拆分的 ESM 模块和预编译字节码嵌入 omp-engine.exe，自动运行 Loopback SSE 自检
+$build = "catboy-bytecode-$(Get-Date -Format yyyyMMdd-HHmmss)"
+bun --no-env-file run package:portable -- --name $build
+
+# 可选，用同一 release 客户端生成旧 JS 对照包，再测两个包的实际 Worker
+bun --no-env-file run package:portable -- --name "$build-js" --worker-format js --no-auth --skip-build --skip-zip
+py -3 -X utf8 scripts/bench_4_0.py --portable "dist/$build" --compare "dist/$build-js" --report "dist/$build.json"
 ```
+
+解压到新目录后运行 `Catboy.cmd`。构建脚本按现有规则从 `.env.local` 等来源读取本地凭据，优先使用 `kimi-code/k3.2-flash`。**含凭据的包在 `data/agent/auth.db` 中保存明文密钥，仅限本人使用。** 对外分发请加 `--no-auth` 单独构建。打包时使用独立名称以免替换同名目录内的数据。测试方法见[便携包实测](docs/testing.md#便携包实测)。
 
 ## 隔离环境变量（严禁触碰 `~/.omp/`）
 

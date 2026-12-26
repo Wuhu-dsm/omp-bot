@@ -30,6 +30,7 @@ from auth_inject import (  # noqa: E402
     validate_default_model,
 )
 from loopback_verify import run_packaged_loopback_self_test  # noqa: E402
+from worker_bundle import ADDON, ENGINE, SCRIPT, build_command, stage_runtime  # noqa: E402
 
 REPO_ROOT = PACK_DIR.parents[1]
 
@@ -99,7 +100,13 @@ def clean_old_bundles(out_dir: Path, keep_name: str) -> list[str]:
     return removed
 
 
-def build_catboy_cmd(default_model: str | None) -> str:
+def build_catboy_cmd(default_model: str | None, worker_format: str = "bytecode") -> str:
+    entry = ENGINE if worker_format == "bytecode" else SCRIPT
+    bun_env = (
+        'set "OMP_BUN_BIN=%~dp0bun\\bun.exe"\r\n'
+        'set "PATH=%~dp0bun;%PATH%"\r\n'
+        if worker_format == "js" else 'set "OMP_BUN_BIN="\r\n'
+    )
     model_line = (
         f'if not defined OMP_DEFAULT_MODEL set "OMP_DEFAULT_MODEL={default_model}"\r\n'
         if default_model else ""
@@ -111,10 +118,8 @@ def build_catboy_cmd(default_model: str | None) -> str:
         'if not defined PI_CODING_AGENT_DIR set "PI_CODING_AGENT_DIR=%OMP_BOT_HOME%\\agent"\r\n'
         'if not defined OMP_DAEMON_DIR set "OMP_DAEMON_DIR=%OMP_BOT_HOME%\\daemon"\r\n'
         f"{model_line}\r\n"
-        'set "OMP_BUN_BIN=%~dp0bun\\bun.exe"\r\n'
-        'set "OMP_WORKER_CLI=%~dp0runtime\\omp-worker\\cli.js"\r\n'
-        'set "PI_NATIVES_DIR=%~dp0runtime\\native"\r\n'
-        'set "PATH=%~dp0bun;%PATH%"\r\n\r\n'
+        f'{bun_env}set "OMP_WORKER_CLI=%~dp0{entry}"\r\n'
+        'set "PI_NATIVES_DIR=%~dp0runtime\\native"\r\n\r\n'
         'if not exist "%OMP_BOT_HOME%" mkdir "%OMP_BOT_HOME%" >nul 2>nul\r\n\r\n'
         '"%~dp0omp-app.exe" %*\r\n'
         'set "EXIT_CODE=%ERRORLEVEL%"\r\n'
@@ -127,12 +132,14 @@ def build_catboy_cmd(default_model: str | None) -> str:
     )
 
 
-def build_readme(commit_sha: str, bun_ver: str, auth_report: AuthReport, default_model: str | None) -> str:
+def build_readme(commit_sha: str, bun_ver: str, auth_report: AuthReport, default_model: str | None,
+                 worker_format: str = "bytecode") -> str:
     ts = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
     prov_list = ", ".join(auth_report.providers)
+    worker = "omp-engine.exe（ESM 拆包及预编译字节码）" if worker_format == "bytecode" else "bun.exe + cli.js"
     auth_note = (
         f"- 临时内置 `{prov_list}` 凭据（`data\\agent\\auth.db`，类型 `api_key`），"
-        f"并在 `Catboy.cmd` 默认设置 `OMP_DEFAULT_MODEL={default_model}`，直至 M5.1/M5.2 配置界面落地后移除。\n"
+        f"并在 `Catboy.cmd` 默认设置 `OMP_DEFAULT_MODEL={default_model}`。本包含明文凭据，仅限本人使用，请勿转发。\n"
         if auth_report.injected else
         "- 本包未注入默认凭据（`--no-auth`），请在欢迎页配置 Provider / API Key 或设置环境变量。\n"
     )
@@ -145,8 +152,8 @@ def build_readme(commit_sha: str, bun_ver: str, auth_report: AuthReport, default
         "打包范围: 波次 1 (M0.1-M0.2 + M1.1-M1.4 · HTML 原型对齐复核版)\n\n"
         "启动方式\n--------\n"
         "1. 解压到任意目录后，双击 `Catboy.cmd` 或 `omp-app.exe` 启动，或在任意项目目录的终端执行 `<解压目录>\\Catboy.cmd` 以当前项目为默认工作区。\n"
-        "2. 请保持目录结构完整（不要单独移走 `omp-app.exe`，它会自动定位同级的 `bun\\`、`runtime\\` 与 `data\\`）。\n"
-        f"3. 本包已内置 Bun {bun_ver} 与 `pi_natives.win32-x64.node`，目标 Windows x64 机器无需预装 Bun 或 Node。\n\n"
+        "2. 请保持解压后的目录结构完整，应用会自动定位同级的 `runtime\\` 与 `data\\`。\n"
+        f"3. Worker 使用 {worker}，内置 Bun {bun_ver} 和 `pi_natives.win32-x64.node`，无需预装 Bun 或 Node。\n\n"
         "数据隔离与临时鉴权\n------------------\n"
         "- 默认将数据库 (`mtp.db`)、会话记录、配置与缓存保存在本目录的 `data\\` 下，不会读写 `%USERPROFILE%\\.omp\\`。\n"
         f"{auth_note}"
@@ -174,8 +181,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env-file", type=Path, default=None, help="Explicit .env file with XAI_API_KEY / XAI_OAUTH_TOKEN / KIMI_API_KEY")
     parser.add_argument("--no-auth", "--no-kimi-auth", dest="no_auth", action="store_true", help="Disable temporary auth injection")
     parser.add_argument("--skip-build", action="store_true", help="Reuse existing release omp-app.exe")
+    parser.add_argument("--worker-format", choices=("bytecode", "js"), default="bytecode",
+                        help="Use embedded split bytecode (default) or build the legacy JS bundle for comparison")
     parser.add_argument("--skip-zip", action="store_true", help="Skip creating .zip archive")
-    parser.add_argument("--skip-verify", action="store_true", help="Skip post-package worker verification")
     parser.add_argument("--clean-old", action="store_true", help="Prune stale dist/catboy-* bundles before packaging")
     args = parser.parse_args(argv)
 
@@ -183,7 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     if not bun_bin.is_file():
         raise RuntimeError("`bun` executable not found in PATH")
     bun_ver = subprocess.check_output([str(bun_bin), "--version"], text=True).strip()
-    natives_node = REPO_ROOT / "vendor" / "oh-my-pi" / "packages" / "natives" / "native" / "pi_natives.win32-x64.node"
+    native_package = REPO_ROOT / "vendor" / "oh-my-pi" / "packages" / "natives"
+    natives_node = native_package / "native" / ADDON
     if not natives_node.is_file():
         raise RuntimeError(f"native addon missing: {natives_node} (run `py -3 -X utf8 scripts/setup.py`)")
 
@@ -207,25 +216,10 @@ def main(argv: list[str] | None = None) -> int:
     pkg_dir = out_dir / args.name
     if pkg_dir.exists():
         shutil.rmtree(pkg_dir)
-    for rel in ("bun", "data/agent", "runtime/native", "runtime/omp-worker"):
-        (pkg_dir / rel).mkdir(parents=True, exist_ok=True)
-
+    (pkg_dir / "data/agent").mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe_src, pkg_dir / "omp-app.exe")
-    shutil.copy2(bun_bin, pkg_dir / "bun" / "bun.exe")
-    shutil.copy2(natives_node, pkg_dir / "runtime" / "native" / natives_node.name)
-
-    _run(
-        [
-            str(bun_bin), "build",
-            str(REPO_ROOT / "runtime" / "omp-worker" / "src" / "cli.ts"),
-            "--target=bun",
-            f"--outdir={pkg_dir / 'runtime' / 'omp-worker'}",
-            "--entry-naming=cli.js",
-            "--external=onnxruntime-node",
-            "--external=omp-legacy-pi-modules",
-        ],
-        cwd=REPO_ROOT,
-    )
+    stage_runtime(bun_bin, native_package, pkg_dir, args.worker_format)
+    _run(build_command(bun_bin, REPO_ROOT, pkg_dir, args.worker_format), cwd=REPO_ROOT)
 
     auth_report, auth_source_label = resolve_auth_for_pack(
         repo_root=REPO_ROOT,
@@ -240,26 +234,25 @@ def main(argv: list[str] | None = None) -> int:
 
     commit_sha = _git_output(["rev-parse", "HEAD"], REPO_ROOT)
     (pkg_dir / "Catboy.cmd").write_text(
-        build_catboy_cmd(default_model),
+        build_catboy_cmd(default_model, args.worker_format),
         encoding="utf-8",
         newline="",
     )
     (pkg_dir / "README.txt").write_text(
-        build_readme(commit_sha, bun_ver, auth_report, default_model),
+        build_readme(commit_sha, bun_ver, auth_report, default_model, args.worker_format),
         encoding="utf-8",
     )
 
     if auth_report.warning:
         print(f"[WARN] {auth_report.warning}", file=sys.stderr)
 
-    if not args.skip_verify:
-        v = verify_packaged_bundle(
-            pkg_dir,
-            expect_auth=auth_report.injected,
-            expected_providers=auth_report.providers,
-            default_model=default_model,
-        )
-        print(f"[VERIFY] {json.dumps(v, ensure_ascii=False)}")
+    v = verify_packaged_bundle(
+        pkg_dir,
+        expect_auth=auth_report.injected,
+        expected_providers=auth_report.providers,
+        default_model=default_model,
+    )
+    print(f"[VERIFY] {json.dumps(v, ensure_ascii=False)}")
 
     if not args.skip_zip:
         zip_path = args.out_dir.resolve() / f"{args.name}.zip"

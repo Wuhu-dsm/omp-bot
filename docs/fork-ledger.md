@@ -28,7 +28,7 @@
 | `EditStore` 不可逆关闭与冷热回收 | `session.dispose()`、`createAgentSession(...)`、`Bun.gc(true)`（防抖） | `runtime/omp-compat/src/lifecycle.ts` | `Hot -> Cold-MTP` 全量 `dispose()` 释放内存；`Cold-MTP -> Hot` 始终新建 `AgentSession`（绝不复用已关闭的 `EditStore`） |
 | 全局 LSP 并发上限（2–3） | 上游 `__omp_worker_daemon` `lsp` 模块 | `runtime/omp-compat/src/lsp-cap.ts`、`crates/supervisor/src/pool.rs` | 在上游 5 分钟 linger 之上强加机器级 `2–3` 并发 LRU 租约淘汰 |
 | 租约探测与 Worktree 清理 | `probeSessionLeases`（异步）、`removeSessionWorktree` | `runtime/omp-compat/src/storage-leases.ts`、`runtime/omp-worker/src/worker.ts` | 租约探测完全异步不阻塞 UI 线程，退出时零残留清理临时 Worktree |
-| 单文件打包宿主契约（`cli.js`） | `declareWorkerHostEntry`、`installWorkerInbox`、`isWorkerHostSelector`、`SESSION_LEASE_WORKER_ARG`、`TRANSCRIPT_INDEX_WORKER_ARG` | `runtime/omp-worker/src/cli.ts` | 便携单文件 `cli.js` 同步声明宿主身份、缓冲首条 `worker_threads` 消息并全量委派上游子选择器（含 `__omp_worker_daemon`），消除打包后 `10 s` 租约线程冻结 |
+| 打包宿主契约（`omp-engine.exe` / `cli.js`） | `declareWorkerHostEntry`、`installWorkerInbox`、`isWorkerHostSelector`、`SESSION_LEASE_WORKER_ARG`、`TRANSCRIPT_INDEX_WORKER_ARG` | `runtime/omp-worker/src/cli.ts` | 两种构建共用同一入口，同步声明宿主身份、缓冲首条 `worker_threads` 消息并全量委派上游子选择器（含 `__omp_worker_daemon`）。编译包从 `PI_NATIVES_DIR/<version>` 加载原生库。 |
 | 8 类 `RenderBlock` 投影 | 上游 30 内置 + 4 隐藏 + 4 特殊 + 5 Vibe + prelude + `mcp__*` | `runtime/omp-compat/src/render-projector.ts` | 无损投影至 `crates/protocol` 定义的 8 类稳定 `RenderBlockCategory` |
 
 ## 3. 历史 2.0 Fork 退役说明

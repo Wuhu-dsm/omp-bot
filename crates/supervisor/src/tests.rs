@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::mtp_codec::{FencedInbound, WorkerInbound, parse_push_event};
 use crate::session_actor::probe_external_session_lease;
 use crate::worker_client::{
-    WorkerLogSink, build_worker_env_plan, resolve_bun_bin_with, resolve_worker_cli_with,
+    WorkerLogSink, build_worker_env_plan, resolve_bun_bin_with, resolve_worker_cli_with, worker_command,
 };
 use omp_protocol::{
     ApprovalDecision, ApprovalRequest, ApprovalScope, BlockStatus, CommittedEntry,
@@ -643,6 +643,33 @@ fn worker_log_rotation_env_scrubbing_and_path_resolution() {
     assert_eq!(resolve_bun_bin_with(None, &root), root.join(bun_rel));
     assert_eq!(resolve_worker_cli_with(None, &root).unwrap(), root.join("runtime/omp-worker/cli.js").canonicalize().unwrap());
     assert_eq!(resolve_bun_bin_with(Some(OsString::from("custom-bun")), &root), PathBuf::from("custom-bun"));
+}
+
+#[test]
+fn worker_command_dispatches_compiled_and_script_entries() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("portable bundle");
+    let worker = root.join("runtime/omp-worker");
+    std::fs::create_dir_all(worker.join("src")).unwrap();
+    for file in ["omp-engine.exe", "cli.js", "src/cli.ts"] {
+        std::fs::write(worker.join(file), b"").unwrap();
+    }
+    let exe = resolve_worker_cli_with(None, &root).unwrap();
+    assert_eq!(exe, worker.join("omp-engine.exe").canonicalize().unwrap());
+    let compiled = worker_command(&exe, &root, Some("ignored-bun".into()));
+    assert_eq!(compiled.get_program(), exe);
+    assert_eq!(compiled.get_args().collect::<Vec<_>>(), ["--stdio"]);
+
+    for file in ["cli.js", "src/cli.ts"] {
+        let path = worker.join(file);
+        let script = resolve_worker_cli_with(Some(path.clone().into_os_string()), &root).unwrap();
+        assert_eq!(script, path.canonicalize().unwrap());
+        let cmd = worker_command(&script, &root, Some("custom-bun".into()));
+        assert_eq!(cmd.get_program(), "custom-bun");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [
+            std::ffi::OsStr::new("--no-env-file"), script.as_os_str(), std::ffi::OsStr::new("--stdio"),
+        ]);
+    }
 }
 
 #[test]

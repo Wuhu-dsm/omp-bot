@@ -374,6 +374,51 @@ class GateChecksTest(unittest.TestCase):
             flagged = [lines[int(e.split(':')[1]) - 1].split('|')[1].strip() for e in ui_errors]
             self.assertEqual(flagged, ['M1.2', 'M1.3', 'M1.4', 'M1.5'])
 
+    def test_compiled_worker_build_and_launch(self):
+        pack_dir = str(Path(__file__).resolve().parent / 'pack')
+        if pack_dir not in sys.path:
+            sys.path.insert(0, pack_dir)
+        import package_portable as pack
+        import worker_bundle as worker
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / '便携 包'
+            native = root / 'natives'
+            (native / 'native').mkdir(parents=True)
+            manifest = native / 'package.json'
+            manifest.write_text('{"version":"19.8.14"}', encoding='utf-8')
+            (native / 'native' / worker.ADDON).write_bytes(b'addon')
+            bun = root / 'bun.exe'
+            bun.write_bytes(b'bun')
+            cmd = worker.build_command(bun, root, pkg, 'bytecode')
+            for flag in ('--compile', '--splitting', '--bytecode', '--format=esm', '--windows-hide-console',
+                         '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig', f'--outfile={pkg / worker.ENGINE}'):
+                self.assertIn(flag, cmd)
+            worker.stage_runtime(bun, native, pkg, 'bytecode')
+            self.assertEqual((pkg / 'runtime/native/19.8.14' / worker.ADDON).read_bytes(), b'addon')
+            self.assertFalse((pkg / worker.BUN).exists())
+            with self.assertRaises(FileNotFoundError):
+                worker.worker_command(pkg)
+            engine = pkg / worker.ENGINE
+            engine.touch()
+            self.assertEqual(worker.worker_command(pkg), [str(engine), '--stdio'])
+            launch = pack.build_catboy_cmd(None)
+            self.assertIn(f'OMP_WORKER_CLI=%~dp0{worker.ENGINE}', launch)
+            self.assertNotIn('bun.exe', launch)
+            self.assertNotIn('cli.js', launch)
+            self.assertIn('PI_NATIVES_DIR=%~dp0runtime\\native', launch)
+            legacy = root / 'legacy'
+            worker.stage_runtime(bun, native, legacy, 'js')
+            (legacy / worker.SCRIPT).touch()
+            self.assertEqual(worker.worker_command(legacy), [
+                str(legacy / worker.BUN), '--no-env-file', str(legacy / worker.SCRIPT), '--stdio',
+            ])
+            self.assertIn('cli.js', pack.build_catboy_cmd(None, 'js'))
+            self.assertNotIn('--compile', worker.build_command(bun, root, legacy, 'js'))
+            manifest.write_text('{"version":"../outside"}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                worker.stage_runtime(bun, native, pkg, 'bytecode')
+
     def test_package_portable_api_key_auth_dotenv_and_cli(self):
         import io
         import sqlite3

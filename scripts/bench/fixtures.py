@@ -24,7 +24,10 @@ def run_git(cwd: Path, args: list[str], env: dict[str, str]) -> str:
     return res.stdout.strip()
 
 
-def write_realistic_transcript(path: Path, session_id: str, cwd: Path, turns: int = 200) -> int:
+def write_realistic_transcript(
+    path: Path, session_id: str, cwd: Path, turns: int = 200, *,
+    api: str = "anthropic-messages", provider: str = "anthropic", model: str = "claude-sonnet-4-5",
+) -> int:
     """Write a valid upstream v3 .jsonl transcript with `turns` user+assistant turns."""
     path.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
@@ -88,9 +91,9 @@ def write_realistic_transcript(path: Path, session_id: str, cwd: Path, turns: in
                         ),
                     },
                 ],
-                "api": "anthropic-messages",
-                "provider": "anthropic",
-                "model": "claude-sonnet-4-5",
+                "api": api,
+                "provider": provider,
+                "model": model,
                 "usage": {
                     "input": 250 + t,
                     "output": 120,

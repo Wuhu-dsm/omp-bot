@@ -40,6 +40,41 @@
 | `--pr` | 切片合入 `dev4.0` 前 | `<= 60 s` | `--fast` + `test_gate.py` + `runtime/omp-compat` & `runtime/omp-worker` `check:types` 与 `bun test` + `cargo test --locked --offline --manifest-path Cargo.toml -- --skip l3_`（覆盖 L1 + L2 + `l25_*`） |
 | `--milestone` | 里程碑收口 / 升级 OMP 或 Rune | `<= 10 min` | `--pr` + 全仓封顶 `<= 3` 条 `fn l3_*` 冒烟（`--require-l3` 可要求非零）+ 阶段出口真实基准 `scripts/bench_4_0.py`（支持 `--skip-bench` 仅复测 L3） |
 
+### 便携包实测
+
+Windows x64 在仓库根目录执行。先按 [README](../README.md) 生成默认包和 `--worker-format js` 对照包。测试读取包内程序与原生库，在临时目录生成独立配置、会话和本机 SSE 模型。不要把真实凭据复制到测试目录。可将 `TEMP`、`TMP`、`TMPDIR` 指向有足够空间的 D 盘目录。
+
+```powershell
+# $build 使用 README 生成包时的名称。用单包时去掉 --compare。
+py -3 -X utf8 scripts/bench_4_0.py --portable "dist/$build" --compare "dist/$build-js" --repeats 12 --waves 3 --report "dist/$build.json"
+
+# 针对包内 Worker 执行原有 L2.5 审批、流式和重启全流程
+$env:OMP_TEST_PORTABLE_ROOT = (Resolve-Path "dist/$build").Path
+try {
+    cargo test --release --locked --offline -p omp-app --test suite l25_m1_fullstack_journey
+} finally {
+    Remove-Item Env:OMP_TEST_PORTABLE_ROOT
+}
+```
+
+默认 `--suite all`，可按以下四种场景分别输出 JSON。无参数运行仍为 A–D 基准。两包对照会核对 `omp-app.exe` 和原生库 SHA-256，按轮交替启动顺序。调用方为同源 release 离屏程序 `crates/app/examples/portable_bench`，计时不含框架编译、模型公网和显示器合成。
+
+| 场景 | 起止点与校验 |
+| --- | --- |
+| `interaction` | 全新配置启动 Rune、鉴权、首问、同工作区新建和冷恢复、跨工作区首问、热问、重启续问、停止与重发、延迟 300 ms 与 75 段流。记录 Enter 到主请求、首个正文元素与完成。A→B→A 验证内容、0 命令和 Worker 数不变。 |
+| `parallel` | 1、4、10 个 FullRepo 会话各自冷启动，使用独立 root ID 和同一份空目录。所有 SSE 流同时保持打开，稳定 2 秒后采样。释放后再次采样，确认每条都落入对应会话，无重复主请求。 |
+| `idle` | 仅鉴权的 Worker 在空闲时退出，分别记录退出前后内存。 |
+| `cold` | 使用 `mtp_bench` 灌入 0、100、1,000 个只读历史会话，每会话 20 条记录。非空场景切换 100 次，验证正文与 0 Worker。 |
+
+四项补充测量需单独指定。
+
+- `--suite fresh-path --repeats 3` 为每次启动复制一套程序与原生库至新目录，排除复制耗时，不复制用户数据，也不清理操作系统页缓存。
+- `--suite startup-probe --repeats 3` 在新目录直接启动包内 Worker 两次，每次使用独立的回环模型配置和空历史，依次测进程创建、首次 `ping` 和 `probe_auth` 的耗时。此项独立诊断不使用 Rune，结果不计入首问。
+- `--suite reap` 同时完成 4 路问答，保留生产超时，轮询 Worker 退出并核对会话退冷，5 秒后再次采样。
+- `--suite recycle --waves 3` 直接用包内 Worker 的标准输入输出接口，在单个 BatchWorktree 进程加载 10 份各 200 轮的合成历史。逐轮校验 10 次驱逐和 10 次恢复，5/10/15/20 轮的热态和冷态均静置 2 秒，每次取 3 条 Windows 进程计数器快照。恢复后核对 4,000 条消息 ID 和各会话的答复内容。只计 Worker PID，独立记录每轮耗时和三列内存。源码 Workload B 另有 EditStore 校验，采样时间及请求路径不同，仍由原门禁单独判定。
+
+每个测量进程置于独立 Windows 作业对象中。并行、空闲及冷历史套件通过 `Win32_PerfRawData_PerfProc_Process` 采集作业内全部进程的 `WorkingSetPrivate`、`PrivateUsage`（PrivateBytes）和 `WorkingSet`。每个窗口取 3 次快照，前后成员一致才记录。同步保留宿主 `procwatch`，缺失值为 null。作业退出后必须无残留。报告中 `overall_passed` 为 true 才算完整，时间单位 ms，原始内存单位 bytes。历史和并行内存分别统计，禁止将共享页重复计入的 WorkingSet 总和当作独占物理内存。
+
 ## 3. `--fast` 自动强制的硬红线
 
 1. **禁止跟踪被忽略文件**：`git ls-files -z -ci --exclude-standard` 必须为空，确保 `ui-reference/`、`node_modules/`、`target/` 等本地资产不被误提交。
@@ -67,6 +102,6 @@
 1. **编码前 Beat 1.5（5 分钟前置表 + 6 轴快检）**：
    - 先更新 `docs/manual-acceptance/m<N>.md` 补全切片验收项、`验证层`（仅 4 类纯人工主观/物理项可标 `L4-ONLY`）与 `自动化用例 ID`；
    - 对高风险跨层切片（M2.6 队列、M3.3 审批、M4.1 多仓 Worktree、M4.4 多窗）按需发起 1 次只读 Challenger 边界反例梳理；
-   - 逐项核对 6 轴行为不变量：（1）多轮 `N >= 2` 不覆写；（2）`A -> B -> A` 纯只读切换与后台保留；（3）`< 1 s` 中断与真实工具审批；（4）持久化 == 实流 == 重启 MTP == `.jsonl`；（5）打包 `cli.js` 一致性；（6）0 孤儿 / 0 `~/.omp/` / `< 16 ms` 切换。
+   - 逐项核对 6 轴行为不变量，覆盖多轮 `N >= 2` 不覆写、`A -> B -> A` 纯只读切换与后台保留、`< 1 s` 中断与真实工具审批、持久化 == 实流 == 重启 MTP == `.jsonl`、打包 `omp-engine.exe` 与旧版 `cli.js` 一致性、0 孤儿 / 0 `~/.omp/` / `< 16 ms` 切换。
 2. **阶段锁**：讨论方案、对齐需求或记录决策时严格停留在文档，未经确认不动 `crates/` 与 `runtime/`。
 3. **同错即停与只复验受影响路径**：同一命令连续 2 次相同根因报错立刻停跑查根因；已通过且未受改动影响的用例不重复重跑。

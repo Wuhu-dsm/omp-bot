@@ -221,12 +221,8 @@ impl WorkerClient {
             std::fs::create_dir_all(dir).map_err(|e| format!("create_dir_all {}: {e}", dir.display()))?;
         }
         let cli_path = resolve_worker_cli(&config.repo_root)?;
-        let bun_bin = resolve_bun_bin(&config.repo_root);
-        let mut cmd = Command::new(&bun_bin);
-        cmd.arg("--no-env-file")
-            .arg(&cli_path)
-            .arg("--stdio")
-            .current_dir(&config.repo_root)
+        let mut cmd = worker_command(&cli_path, &config.repo_root, std::env::var_os("OMP_BUN_BIN"));
+        cmd.current_dir(&config.repo_root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -234,7 +230,7 @@ impl WorkerClient {
         for k in removals { cmd.env_remove(k); }
         for (k, v) in sets { cmd.env(k, v); }
 
-        let mut child = cmd.spawn().map_err(|e| format!("spawn bun worker: {e}"))?;
+        let mut child = cmd.spawn().map_err(|e| format!("spawn OMP worker {}: {e}", cli_path.display()))?;
         let pid = child.id();
         #[cfg(windows)]
         let job = {
@@ -422,18 +418,34 @@ pub(crate) fn resolve_bun_bin_with(override_bin: Option<std::ffi::OsString>, rep
     if bundled.is_file() { bundled } else { PathBuf::from("bun") }
 }
 
-fn resolve_bun_bin(repo_root: &Path) -> PathBuf { resolve_bun_bin_with(std::env::var_os("OMP_BUN_BIN"), repo_root) }
+/// The packaged engine embeds Bun, split modules and bytecode. Older bundles ship a script.
+pub fn portable_worker_entry(root: &Path) -> Option<PathBuf> {
+    let dir = root.join("runtime/omp-worker");
+    [dir.join("omp-engine.exe"), dir.join("cli.js")].into_iter().find(|p| p.is_file())
+}
+
+pub(crate) fn worker_command(entry: &Path, root: &Path, bun: Option<std::ffi::OsString>) -> Command {
+    let mut command = if entry.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
+        Command::new(entry)
+    } else {
+        let mut bun = Command::new(resolve_bun_bin_with(bun, root));
+        bun.arg("--no-env-file").arg(entry);
+        bun
+    };
+    command.arg("--stdio");
+    command
+}
 
 pub(crate) fn resolve_worker_cli_with(override_cli: Option<std::ffi::OsString>, repo_root: &Path) -> Result<PathBuf, String> {
     for cand in [
         override_cli.filter(|v| !v.is_empty()).map(PathBuf::from),
-        Some(repo_root.join("runtime/omp-worker/cli.js")),
+        portable_worker_entry(repo_root),
         Some(repo_root.join("runtime/omp-worker/src/cli.ts")),
         Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/omp-worker/src/cli.ts")),
     ].into_iter().flatten() {
         if cand.is_file() { return Ok(cand.canonicalize().unwrap_or(cand)); }
     }
-    Err("unable to locate runtime/omp-worker/cli.js or runtime/omp-worker/src/cli.ts".into())
+    Err("unable to locate omp-engine.exe, cli.js or src/cli.ts under runtime/omp-worker".into())
 }
 
 fn resolve_worker_cli(repo_root: &Path) -> Result<PathBuf, String> {

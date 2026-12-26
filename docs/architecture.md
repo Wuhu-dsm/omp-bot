@@ -1,5 +1,7 @@
 # omp-bot 4.0 架构设计（`dev4.0`）
 
+> 2026-12-27 保留现有中间层。便携包改用拆包和预编译字节码，详见第 2.4 节。
+
 > 本文档定义 `omp-bot` 4.0 的总体架构、零改上游多会话隔离、内存与存储治理、Plane A/B 双平面与 `< 16 ms` SQLite MTP 切屏、8 类 `RenderBlock` 工具投影契约、3 个零成本 Bot 接缝以及 4.0 仓库目录蓝图。
 
 ---
@@ -85,14 +87,22 @@
 - **Worktree 清理**：调用 `@oh-my-pi/pi-coding-agent/session/session-worktree` 的 `removeSessionWorktree(wt, moved)` 删除临时 Worktree 与非保留分支，确保 `git worktree list --porcelain` 零残留。
 - **双层出站事件与幂等/日志可观测性**：`turn_stream.ts` 严格分流瞬态 `live_delta` 与 `message_end` 确定性 `entry_committed`（带 `entryId`/`parentId`）；`worker.ts` 维护每会话 64 条 `requestId` 幂等去重、`evictColdWithStatus(sessionId, force)` 忙碌守卫、显式 `modelsPath` 传参，并通过 `session_ui.ts` 在 `hasUI === true` 时为每会话隔离初始化 `extensionRunner.initialize(...)`；`worker_client.rs` 将子进程 `stderr` 与 `> 2000 ms` 慢 RPC 滚动落盘至 `$OMP_BOT_HOME/logs/worker.log`，并通过 `WorkerRuntimeConfig::extra_env`/`scrub_ambient_providers` 隔离注入子进程环境（零 `std::env::set_var`）。
 
-### 2.4 只读上游 Host Contract（单文件打包 `cli.js` 四项硬契约）
+### 2.4 便携包启动与只读上游 Host Contract
 
-由于便携包将 `runtime/omp-worker/src/cli.ts` 打包为单文件 `runtime/omp-worker/cli.js`（不再携带源码树相对路径 `./lease-worker.ts` 等），凡作为上游只读宿主的 `cli.ts` 必须同时满足以下四项契约，否则打包后子 Worker 线程会静默失联并触发 `Atomics.wait(10_000)` 同步冻结：
+Windows x64 的默认构建使用 Bun `--compile --format=esm --splitting --bytecode`。Bun 将按需加载的模块和字节码嵌入 `runtime/omp-worker/omp-engine.exe`，启动时关闭 dotenv 和 bunfig 自动加载。Rust Supervisor 直接执行 `omp-engine.exe --stdio`。会话、工具、审批、MTP 与 Worker 池仍走原有代码，未增加备用进程或预建会话。编译版原生库按 `pi-natives/package.json` 的版本放在 `runtime/native/<version>/`，`PI_NATIVES_DIR` 指向 `runtime/native`。
 
-1. **入口身份声明**：在主路径（`--stdio` / `--smoke`）及全部子 Worker 入口分支同步调用 `declareWorkerHostEntry()`，使上游 `worker-host` 将 `process.argv[1]`（即 `cli.js`）识别为合法子 Worker 宿主而非回退源码路径；
+| 场景 | Worker 启动命令 | 入口与约束 |
+| --- | --- | --- |
+| 默认便携包 | `omp-engine.exe --stdio` | `Catboy.cmd` 指定包内入口。直接运行 `omp-app.exe` 时优先从程序所在目录发现同一入口。 |
+| 旧包或 `--worker-format js` | `bun.exe --no-env-file cli.js --stdio` | 包内 Bun，原生库仍在 `runtime/native/`。 |
+| 源码开发 | `bun --no-env-file src/cli.ts --stdio` | 继续使用只读子模块的原生库。显式 `OMP_WORKER_CLI` 可覆盖入口，`OMP_BUN_BIN` 只作用于脚本。 |
+
+三者共用 `runtime/omp-worker/src/cli.ts`。便携包不携带 `./lease-worker.ts` 等源码，必须保持以下四项契约。
+
+1. 在主路径（`--stdio` / `--smoke`）及全部子 Worker 入口分支同步调用 `declareWorkerHostEntry()`，由上游 `worker-host` 记录 `Bun.main`，子线程可以重新进入当前分发入口。
 2. **同步 Worker 邮箱挂载**：对 `__omp_worker_session_lease` 与 `__omp_worker_transcript_index` 等通过 `worker_threads` 启动的 ESM 子模块，必须先同步挂载 `installWorkerInbox(parentPort)` 缓存首批 `postMessage`，再以动态 `import(...)` 进入上游模块，防止异步加载窗口丢失首条握手消息；
 3. **全量 Selector 委派**：其余所有 `isWorkerHostSelector(arg) || arg === SHELL_PROCESS_SELECTOR`（含 `__omp_worker_daemon`、子代理与守护选择器）统一委派给 `@oh-my-pi/pi-coding-agent/cli`；
-4. **跨退避窗口实测**：`runtime/omp-worker/src/worker.test.ts` 与 `scripts/pack/loopback_verify.py` 必须直接对打包产物 `cli.js` 执行跨越上游 `STALL_MIN_MS`（`> 1000 ms`）的二次会话操作与子选择器探针，并断言 `$OMP_BOT_HOME/logs/worker.log` 零本地控制类 `[slow-rpc]`、`$OMP_BOT_HOME/.omp/logs/*.log` 零 `Session lease request timed out`。
+4. `runtime/omp-worker/src/worker.test.ts` 保留旧 JS 包选择器测试。`scripts/pack/loopback_verify.py` 对实际成品执行跨 `STALL_MIN_MS`（间隔 1.1 秒）的两轮问答、历史、中止、驱逐和关闭，检查零租约超时。用 `OMP_TEST_PORTABLE_ROOT` 运行 `l25_m1_fullstack_journey` 检查真实审批、重启历史和本地控制类慢 RPC。
 
 ---
 

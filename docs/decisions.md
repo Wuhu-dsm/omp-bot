@@ -6,6 +6,7 @@
 
 | 主题 | 决策 | 说明 |
 | --- | --- | --- |
+| Windows Worker 发布方式（2026-12-27） | **保留现有架构，默认 ESM 拆包 + 字节码预编译** | Rune、Rust Supervisor、双模 OMP SDK Worker 和协议保持不变。正式包内嵌 Bun 与模块，直接执行 `omp-engine.exe --stdio`。旧版 JS 仍支持对照与回退。终止 Pi Roam 迁移，不引入 ACP 或预热会话。 |
 | 目标架构 | **4.0 单体原生 Rust 进程 + 零修改双模 Bun Worker** | 主程序为原生 Rust 进程，内部拆分 `crates/supervisor`、`crates/protocol` 与 `crates/app`（[技术架构](architecture.md)）。后台通过 `runtime/omp-compat/` 与 `runtime/omp-worker/` 驱动双模 Bun Worker 池（`FullRepo` 单仓全能模式 + `BatchWorktree` `spawns: ""` 批处理工作树模式），并直接复用上游 `__omp_worker_daemon` 14 个共享模块。 |
 | OMP 对齐基线 | **`vendor/oh-my-pi` 纯只读锁定于 `upstream/main`** | 子模块锁定 `3766207235cff9469925705895436938820722e6`（`19.8.14` + Merge PR `#24243`）。**0 个修改的上游源码文件**、**0 个 `.patch` 文件**、**0 个本地超前提交**（详见 [Fork 台账](fork-ledger.md)）。所有兼容性垫片外置于 `runtime/omp-compat/` 与 `runtime/omp-worker/`。 |
 | Rune 框架基线 | **对齐 `anomalyco/rune` 最新 `dev` HEAD** | 桌面 UI 锁定 `anomalyco/rune` 最新已验证 `dev` 版本（Edition 2024），启用 `rune-kit` / `rune-kit-core`、`El::virtual_rows`、`rune-edit`、`rune-headless`、`rune-url` 与 `procwatch`（版本与 Cargo 特性矩阵见 [技术选型](tech-selection.md)）。 |

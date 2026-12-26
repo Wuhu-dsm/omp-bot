@@ -9,6 +9,7 @@ crates/supervisor (winsqlite3.dll MTP), inside a temporary directory with zero
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -28,6 +29,22 @@ from bench.workloads_cd import run_workload_c, run_workload_d
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--portable", type=Path, help="Run the release Rune + Supervisor suite using this package's Worker")
+    parser.add_argument("--compare", type=Path, help="Alternate with a second package built from the same source")
+    parser.add_argument("--suite", default="all", help="fresh-path, startup-probe, recycle and reap are opt-in",
+                        choices=("all", "interaction", "parallel", "idle", "cold", "fresh-path", "startup-probe", "recycle", "reap"))
+    parser.add_argument("--repeats", type=int, default=12, help="Independent session profiles per package")
+    parser.add_argument("--waves", type=int, default=3, help="Independent concurrency or recycling trials")
+    parser.add_argument("--report", type=Path, help="Save portable measurements and progress as JSON")
+    args = parser.parse_args()
+    if args.portable:
+        if min(args.repeats, args.waves) < 1:
+            parser.error("--repeats and --waves must be positive")
+        from bench.portable import run_portable
+        return run_portable(args)
+    if len(sys.argv) > 1:
+        parser.error("pass --portable <package directory> to use portable benchmark options")
     if not NATIVES_DIR.joinpath("pi_natives.win32-x64.node").exists():
         print(f"ERROR: missing native addon at {NATIVES_DIR}", file=sys.stderr)
         return 2

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use omp_app::OmpAppShell;
 use omp_app::shell::assets::{APP_ICON_PNG, TRAY_ICON_PNG};
+use omp_supervisor::worker_client::portable_worker_entry;
 use omp_supervisor::{
     DEFAULT_MAX_CONCURRENT_LSP, SupervisorEngine, SupervisorFrontendBoundary, WorkerRuntimeConfig,
 };
@@ -14,11 +15,7 @@ use rune::{QuitCleanup, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, set_a
 
 fn detect_portable_root(exe_path: Option<&Path>) -> Option<PathBuf> {
     let dir = exe_path?.parent()?;
-    if dir.join("runtime/omp-worker/cli.js").is_file() {
-        Some(dir.to_path_buf())
-    } else {
-        None
-    }
+    portable_worker_entry(dir).map(|_| dir.to_path_buf())
 }
 
 fn detect_runtime_root(exe_path: Option<&Path>, cwd: Option<&Path>) -> Option<PathBuf> {
@@ -29,7 +26,7 @@ fn detect_runtime_root(exe_path: Option<&Path>, cwd: Option<&Path>) -> Option<Pa
     .into_iter()
     .flatten()
     {
-        if candidate.join("runtime/omp-worker/cli.js").is_file()
+        if portable_worker_entry(&candidate).is_some()
             || candidate.join("runtime/omp-worker/src/cli.ts").is_file()
         {
             return Some(candidate);
@@ -201,13 +198,23 @@ mod tests {
 
     #[test]
     fn portable_bundle_resolves_from_exe_dir_even_under_external_cwd() {
-        let root = temp_dir("portable");
+        assert_portable_paths("portable", "cli.js");
+    }
+
+    #[test]
+    fn compiled_portable_resolves_from_exe_directory() {
+        assert_portable_paths("compiled portable", "omp-engine.exe");
+    }
+
+    fn assert_portable_paths(label: &str, entry: &str) {
+        let root = temp_dir(label);
         let pkg = root.join("catboy-pkg");
         let user_proj = root.join("user-proj");
         std::fs::create_dir_all(pkg.join("runtime/omp-worker")).unwrap();
         std::fs::create_dir_all(pkg.join("runtime/native")).unwrap();
-        std::fs::create_dir_all(&user_proj).unwrap();
-        std::fs::write(pkg.join("runtime/omp-worker/cli.js"), b"").unwrap();
+        std::fs::create_dir_all(user_proj.join("runtime/omp-worker/src")).unwrap();
+        std::fs::write(user_proj.join("runtime/omp-worker/src/cli.ts"), b"").unwrap();
+        std::fs::write(pkg.join("runtime/omp-worker").join(entry), b"").unwrap();
         let exe = pkg.join("omp-app.exe");
 
         let home = resolve_app_home_with(None, Some(&exe), Some(&user_proj), &root);

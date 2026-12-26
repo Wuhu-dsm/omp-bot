@@ -1,5 +1,7 @@
 # 路线图（4.0）
 
+> 2026-12-27 采用现有架构与 Worker 预编译。M0–M9 的里程碑与原型状态保持不变。
+
 **最终目标是用户在 Oh My Pi TUI 中能完成的操作、能获得的体验，在 omp-bot 原生 Windows 桌面端都能完成并获得。** 桌面采用 **Rust + Rune**、简体中文与统一动效，基于 **4.0 原生单进程底座（`crates/supervisor` + `crates/protocol` + `crates/app`）+ 零修改只读 `vendor/oh-my-pi` + 双模 Bun Worker 池（`runtime/omp-compat/` + `runtime/omp-worker/`）**（详见 [技术架构](architecture.md) 与 [技术选型](tech-selection.md)）。
 
 > **原型先行强制门禁**：凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，实际代码再用 Rust 复刻，未确认原型前不得开工。

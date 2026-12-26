@@ -1,5 +1,7 @@
 # 功能验收表（M0–M9 · 4.0）
 
+> 2026-12-27 [M1 便携包 Worker 启动专项](manual-acceptance/m1.md) · **不涉及 UI**。沿用 Rune、Rust Supervisor 与 OMP SDK，验证便携包拆包和字节码预编译，独立记录启动、交互和内存数据。[4.0 源码门禁复查](tech-selection.md#40-源码门禁复查)中既有 Workload B 仍超限，里程碑未通过。
+
 [路线图](roadmap.md) · [技术架构](architecture.md) · [技术选型](tech-selection.md) · [测试规格与门禁](testing.md) · [UI 规格](ui-spec.md)
 
 本表是 4.0 阶段全局唯一验收状态总表。4.0 架构下不沿用任何历史 2.0 验收记录；当前 `M0`（`M0.1`/`M0.2`）已通过 L1/L2/L3 + 4.0 隔离基准验证，**`M1`（`M1.1–M1.4` + `F01`/`F11`）已完成 Dual-Plane + L2.5 + L3.5a/L3.5b 双轨真机审核闭环（`Clean`）**，人工验收表见 [docs/manual-acceptance/m1.md](manual-acceptance/m1.md)（总索引见 [docs/manual-acceptance/README.md](manual-acceptance/README.md)），`M2–M9` 其余切片保持 `待验`。所有涉及未定稿界面的切片受 [UI 规格](ui-spec.md#原型状态矩阵prototype-gate) 的 HTML + JS 原型先行门禁约束。

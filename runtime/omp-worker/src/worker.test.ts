@@ -1427,6 +1427,22 @@ describe("M-W2 DualModeWorkerHost Wave 1 RPC & lifecycle", () => {
 		let daemonProc: ReturnType<typeof Bun.spawn> | undefined;
 		let indexWorker: import("node:worker_threads").Worker | undefined;
 		try {
+			// Without an available model, SDK startup waits on public model catalogs.
+			// Keep the lease timing independent of the network. This test sends no prompts.
+			await fs.writeFile(
+				path.join(isoAgentDir, "models.yml"),
+				[
+					"providers:",
+					"  loopback:",
+					"    baseUrl: http://127.0.0.1:19999/v1",
+					"    api: openai-completions",
+					"    auth: none",
+					"    models:",
+					"      - id: loopback-model",
+					"",
+				].join("\n"),
+				"utf8",
+			);
 			const build = Bun.spawnSync(
 				[
 					process.execPath,
@@ -1450,6 +1466,7 @@ describe("M-W2 DualModeWorkerHost Wave 1 RPC & lifecycle", () => {
 				OMP_BOT_HOME: isolatedRoot,
 				PI_CODING_AGENT_DIR: isoAgentDir,
 				OMP_DAEMON_DIR: isoDaemonDir,
+				OMP_DEFAULT_MODEL: "loopback/loopback-model",
 				TEMP: isoTmpDir,
 				TMP: isoTmpDir,
 				TMPDIR: isoTmpDir,
@@ -1572,8 +1589,9 @@ describe("M-W2 DualModeWorkerHost Wave 1 RPC & lifecycle", () => {
 				readOnly: false,
 			});
 			expect(open1.msg.error).toBeUndefined();
+			expect(open1.msg.result).toMatchObject({ auth: { configured: true, provider: "loopback", modelId: "loopback-model" } });
 			// A broken bundled lease-worker stalls synchronously for >= 10_000 ms (`Atomics.wait`);
-			// cold Defender scan on a freshly written bundle + native DLL in %TEMP% can take ~5s.
+			// allow for a cold bundle and native DLL on a freshly written path.
 			expect(open1.elapsedMs).toBeLessThan(8_500);
 
 			// Cross lease-client STALL_MIN_MS (1000ms) so any broken lease worker triggers a 10s retry stall.

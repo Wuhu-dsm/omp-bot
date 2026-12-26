@@ -93,10 +93,12 @@ $resolvedExe = (Resolve-Path $ExePath).Path
 $resolvedOut = [IO.Path]::GetFullPath((Resolve-Path $OutDir).Path)
 $exeWorkDir = Split-Path -Parent $resolvedExe
 $scriptRepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\..\.."))
-if (Test-Path (Join-Path $exeWorkDir "runtime\omp-worker\src\cli.ts")) { $launchCwd = $exeWorkDir }
+$hasBundledWorker = (Test-Path -LiteralPath (Join-Path $exeWorkDir "runtime\omp-worker\omp-engine.exe") -PathType Leaf) -or
+    (Test-Path -LiteralPath (Join-Path $exeWorkDir "runtime\omp-worker\cli.js") -PathType Leaf)
+if ($hasBundledWorker -or (Test-Path (Join-Path $exeWorkDir "runtime\omp-worker\src\cli.ts"))) { $launchCwd = $exeWorkDir }
 elseif (Test-Path (Join-Path $scriptRepoRoot "runtime\omp-worker\src\cli.ts")) { $launchCwd = $scriptRepoRoot }
-else { $mutex.ReleaseMutex(); $mutex.Dispose(); throw "Cannot locate runtime\omp-worker\src\cli.ts" }
-if (-not (Test-Path (Join-Path $launchCwd "runtime\omp-worker\cli.js"))) {
+else { $mutex.ReleaseMutex(); $mutex.Dispose(); throw "Cannot locate omp-engine.exe, cli.js or src\cli.ts under runtime\omp-worker" }
+if (-not $hasBundledWorker) {
     $missingDeps = @()
     try {
         foreach ($rel in @("runtime\omp-compat\node_modules", "runtime\omp-worker\node_modules")) {
@@ -368,6 +370,12 @@ try {
     Set-ScopedEnv "OMP_DAEMON_DIR" $daemonDir; Set-ScopedEnv "HOME" $tmpRoot
     Set-ScopedEnv "USERPROFILE" $tmpRoot; Set-ScopedEnv "TEMP" $workTempDir
     Set-ScopedEnv "TMP" $workTempDir; Set-ScopedEnv "TMPDIR" $workTempDir
+    if ($hasBundledWorker) {
+        # Exercise the portable runtime even when the developer shell exports a source override.
+        Set-ScopedEnv "OMP_WORKER_CLI" $null
+        Set-ScopedEnv "OMP_BUN_BIN" $null
+        Set-ScopedEnv "PI_NATIVES_DIR" (Join-Path $exeWorkDir "runtime\native")
+    }
     if ($ClearEnvProviders -or $LoopbackLlm) {
         foreach ($k in $AmbientProviderEnvKeys) { Set-ScopedEnv $k $null }
         foreach ($k in @("KIMI_API_KEY", "KIMI_CODE_GLOBAL_API_KEY", "KIMI_CODE_BASE_URL", "XAI_OAUTH_TOKEN", "XAI_BASE_URL", "OMP_DEFAULT_MODEL")) { Set-ScopedEnv $k $null }
