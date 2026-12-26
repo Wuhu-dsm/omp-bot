@@ -1,6 +1,10 @@
 pub mod approval_card;
 pub mod assets;
 pub mod composer;
+mod gallery;
+mod scenery;
+mod scenery_ui;
+mod scenery_controls;
 pub mod notifications;
 pub mod status_bar;
 pub mod tokens;
@@ -56,6 +60,7 @@ pub struct OmpAppShell {
     pub(crate) ui_state: UiStateStore,
     dark: bool,
     landscape: LandscapeId,
+    scenery: scenery::Scenery,
     landscape_picker_open: bool,
     high_contrast: bool,
     sidebar_open: bool,
@@ -116,6 +121,7 @@ impl OmpAppShell {
             ui_state: UiStateStore::new(ui_state_path),
             dark: false,
             landscape: LandscapeId::None,
+            scenery: scenery::Scenery::default(),
             landscape_picker_open: false,
             high_contrast: false,
             sidebar_open: true,
@@ -156,6 +162,7 @@ impl OmpAppShell {
             approval_guard_rendered_ready: false,
             last_error: None,
         };
+        shell.restore_appearance();
         let _ = shell.restore_last_session_from_mtp();
         shell
     }
@@ -171,7 +178,7 @@ impl OmpAppShell {
             s.boundary.set_waker(Some(waker));
             notifications::schedule_approval_guard_wakeup(s);
         });
-        spec.poll = Some(|s: &mut Self, time_secs: f64, _tx: &mut Tx| s.poll_tick(time_secs));
+        spec.poll = Some(|s, time, tx| { s.restore_reading_position(tx); s.poll_tick(time) });
         spec.on_key = Some(Self::handle_global_key);
         spec
     }
@@ -242,6 +249,7 @@ impl OmpAppShell {
         self.webview.close_for_window(window_id);
         let snap = self.boundary.get_session_view(session_id, tail_entries)?;
         apply_session_view_snapshot(self, snap, true);
+        self.leave_scenery_if_blocked();
         Ok(gate)
     }
 
@@ -289,22 +297,24 @@ impl OmpAppShell {
     pub fn auth_key_edit_mut(&mut self) -> &mut TextEdit { &mut self.welcome.auth_key_edit }
     pub fn validate_external_url(raw: &str) -> Result<Url, rune_url::ParseError> { Url::parse(raw) }
     pub fn memory_rss_bytes() -> u64 { procwatch::memory_usage().resident.unwrap_or(0) }
-    pub fn tokens(&self) -> ShellTokens { ShellTokens::resolve(self.dark, self.landscape, self.high_contrast) }
     pub fn icons(&self) -> &ShellIcons { &self.icons }
     pub fn is_sidebar_visible(&self, viewport_width: f32) -> bool {
         if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { self.sidebar_narrow_open } else { self.sidebar_open }
     }
-    pub fn landscape_picker_open(&self) -> bool { self.landscape_picker_open }
-    pub fn toggle_landscape_picker(&mut self) { self.landscape_picker_open = !self.landscape_picker_open; }
-    pub fn close_landscape_picker(&mut self) { self.landscape_picker_open = false; }
     pub fn return_to_welcome(&mut self) {
         if self.screen != ShellScreen::Welcome { self.start_new_session(); }
     }
     pub fn toggle_sidebar(&mut self) {
+        if self.scenery.drawer && self.last_viewport_width.get() < 1000.0 {
+            self.scenery.slide(self.landscape, false);
+            self.sidebar_open = true;
+            self.sidebar_narrow_open = self.last_viewport_width.get() < SIDEBAR_AUTOCOLLAPSE_WIDTH;
+            return;
+        }
         if self.last_viewport_width.get() < SIDEBAR_AUTOCOLLAPSE_WIDTH { self.sidebar_narrow_open = !self.sidebar_narrow_open; }
         else { self.sidebar_open = !self.sidebar_open; }
     }
-    pub fn open_auth_prompt(&mut self) { self.welcome.auth_prompt_open = true; }
+    pub fn open_auth_prompt(&mut self) { self.welcome.auth_prompt_open = true; self.leave_scenery_if_blocked(); }
     pub fn cancel_auth_prompt(&mut self) { self.welcome.auth_prompt_open = false; self.last_error = None; }
     pub fn clear_last_error(&mut self) {
         self.last_error = None;
@@ -401,13 +411,6 @@ impl OmpAppShell {
         self.active_session_id = next_sid;
     }
 
-    pub fn set_landscape(&mut self, id: LandscapeId) {
-        self.landscape = id;
-        if let Some(d) = id.is_dark() { self.dark = d; }
-    }
-
-    pub fn toggle_theme_mode(&mut self) { self.dark = !self.dark; self.landscape = LandscapeId::None; }
-
     pub fn toggle_thinking_block(&mut self, block_id: &str) {
         if !self.expanded_thinking.remove(block_id) { self.expanded_thinking.insert(block_id.to_string()); }
         self.turn_version = self.turn_version.wrapping_add(1);
@@ -438,6 +441,7 @@ impl OmpAppShell {
         self.frame_time_ms = (time_secs.max(0.0) * 1000.0).round() as u64;
         let now_ms = self.now_ms();
         let mut dirty = self.poll_supervisor();
+        dirty |= self.scenery.tick(time_secs);
         if let Some(card) = &self.pending_approval {
             let now_ready = card.allow_ready(now_ms);
             if self.approval_guard_rendered_ready != now_ready || !now_ready {
@@ -452,18 +456,20 @@ impl OmpAppShell {
 
     pub fn poll_supervisor(&mut self) -> bool {
         let changed = drain_notifications(self);
+        if changed { self.leave_scenery_if_blocked(); }
         self.ui_state.flush_if_due(self.now_ms());
         changed
     }
 
-    pub fn handle_global_key(&mut self, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    pub fn handle_global_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match match_shell_shortcut(ev, self.active_composer().is_composing()) {
             Some(ShellShortcut::ToggleSidebar) => { self.toggle_sidebar(); true }
             Some(ShellShortcut::ToggleThinking) => { self.toggle_thinking_collapsed(); true }
             Some(ShellShortcut::Escape) if self.landscape_picker_open => { self.landscape_picker_open = false; true }
             Some(ShellShortcut::Escape) if self.welcome.auth_prompt_open => { self.cancel_auth_prompt(); true }
+            Some(ShellShortcut::Escape) if self.scenery.zen || self.scenery.cinema() || self.scenery.drawer => self.scene_key(ev, tx),
             Some(ShellShortcut::Escape) if self.is_streaming => { self.abort_active_turn(); true }
-            _ => false,
+            _ => self.scene_key(ev, tx),
         }
     }
 

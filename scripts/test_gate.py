@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,16 +21,12 @@ class GateChecksTest(unittest.TestCase):
         return rel
 
     def _seed_prototype_docs(self, root: Path, matrix_rows: str) -> set[str]:
-        clause = gate.PROTOTYPE_GATE_CLAUSE + '。'
         files = {
-            self._write(root, 'AGENTS.md', f'# AGENTS\n\n{clause}\n'),
-            self._write(root, 'docs/roadmap.md', f'# Roadmap\n\n{clause}\n'),
-            self._write(root, 'docs/testing.md', f'# Testing\n\n{clause}\n'),
             self._write(
                 root,
                 'docs/ui-spec.md',
                 (
-                    f'# UI Spec\n\n{clause}\n\n'
+                    '# UI Spec\n\n'
                     '## 原型状态矩阵（Prototype Gate）\n\n'
                     '| 切片 | 原型状态 | 源码模块前缀 | 参考资产 |\n'
                     '| --- | --- | --- | --- |\n'
@@ -38,6 +35,111 @@ class GateChecksTest(unittest.TestCase):
             ),
         }
         return files
+
+    def test_isolated_environment(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            'TEST_API_KEY': 'ambient', 'OMP_WORKER_CLI': 'override', 'CARGO_HOME': 'cargo-cache',
+        }):
+            root = Path(tmp).resolve()
+            parent_home = Path.home()
+            child = gate.isolated_environment(root)
+            for key in ('HOME', 'USERPROFILE', 'OMP_BOT_HOME', 'PI_CODING_AGENT_DIR', 'OMP_DAEMON_DIR',
+                        'TEMP', 'TMP', 'TMPDIR', 'BUN_TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'XDG_CACHE_HOME'):
+                self.assertEqual(Path(child[key]).resolve(strict=True).parent, root, key)
+            subprocess.run([sys.executable, '-c', "from pathlib import Path; (Path.home()/'profile-probe').touch()"],
+                           env=child, check=True)
+            self.assertTrue((root / 'home/profile-probe').is_file())
+            self.assertEqual(Path.home(), parent_home)
+            self.assertNotIn('TEST_API_KEY', child)
+            self.assertNotIn('OMP_WORKER_CLI', child)
+            self.assertEqual(child['CARGO_HOME'], 'cargo-cache')
+
+    def test_execution_evidence(self):
+        source = {'kind': 'source', 'head': 'same', 'source_sha256': 'v1'}
+        markers = list(gate.CHECKPOINTS)
+        self.assertEqual(gate.result_scope('pr', source, source, markers, 'not_requested'), 'passed')
+        self.assertEqual(gate.result_scope('milestone', source, source, markers, 'skipped'), 'partial')
+        self.assertEqual(gate.result_scope('milestone', source, source, markers, 'passed'), 'passed')
+        for invalid in ([], markers[1:], markers[:-1], markers + markers):
+            with self.assertRaises(gate.GateFailure):
+                gate.result_scope('pr', source, source, invalid, 'not_requested')
+        with self.assertRaises(gate.GateFailure):
+            gate.result_scope('milestone', source, source, markers, 'failed')
+        with self.assertRaises(gate.GateFailure):
+            gate.result_scope('pr', source, dict(source, source_sha256='v2'), markers, 'not_requested')
+        lines = [f'test {name} ... ok' for name in gate.L3]
+        self.assertEqual(gate.require_tests('\n'.join(lines), gate.L3), list(gate.L3))
+        for bad in ('', 'running 0 tests', '\n'.join(lines[:-1]), '\n'.join(lines).replace('ok', 'ignored'),
+                    '\n'.join(lines + lines), 'test model_message ... ok'):
+            with self.assertRaises(gate.GateFailure):
+                gate.require_tests(bad, gate.L3)
+        with self.assertRaises(gate.GateFailure):
+            gate.require_tests('test m1_ui::restored ... ok', (gate.L25,))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+            subprocess.run(['git', '-c', 'user.name=gate', '-c', 'user.email=gate@example.invalid',
+                            'commit', '--allow-empty', '-qm', 'test'], cwd=root, check=True)
+            exe = root / self._write(root, 'pkg/app.exe', 'same')
+            self._write(root, 'pkg/runtime/engine.exe', 'v1')
+            old = gate.candidate(root, exe, portable=True)
+            self._write(root, 'pkg/runtime/engine.exe', 'v2')
+            new = gate.candidate(root, exe, portable=True)
+            self.assertNotEqual(old['package_sha256'], new['package_sha256'])
+            with self.assertRaises(gate.GateFailure):
+                gate.result_scope('pr', old, new, markers, 'not_requested')
+            self._write(root, 'runtime/untracked.ts', 'new')
+            self.assertNotEqual(new['source_sha256'], gate.candidate(root)['source_sha256'])
+
+    def test_benchmark_report(self):
+        import json
+        names = ('A_multi_repo_worktree', 'B_hot_cold_recycle', 'C_global_lsp_cap', 'D_sqlite_mtp_switch')
+        cases = {k: {'passed': True} for k in names}
+        report = {'benchmark': 'omp-bot-4.0', 'overall_passed': True, 'workloads': cases}
+        data = {}
+        gate.record_benchmark('build output\n' + json.dumps(report), data)
+        self.assertEqual(data['workloads'], dict.fromkeys(names, True))
+        for bad in ('', json.dumps(dict(report, overall_passed=False)),
+                    json.dumps(dict(report, workloads={k: cases[k] for k in names[:-1]}))):
+            with self.assertRaises(gate.GateFailure):
+                gate.record_benchmark(bad, {})
+        cases[names[1]] = {'passed': False, 'r5_to_r20_quiescent_drift': {'working_set_private_drift_mib': 18.89}}
+        with self.assertRaisesRegex(gate.GateFailure, 'B_hot_cold_recycle'):
+            gate.record_benchmark(json.dumps(report, indent=2), data)
+        self.assertFalse(data['workloads'][names[1]])
+        self.assertEqual(data['drift']['working_set_private_drift_mib'], 18.89)
+
+    def test_qa_sections(self):
+        import copy
+        import importlib.util
+        import json
+
+        qa = gate.REPO_ROOT / '.agents/skills/omp-bot-ui-qa'
+        spec = importlib.util.spec_from_file_location('qa_flow', qa / 'scripts/qa_flow.py')
+        flow = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(flow)
+        journey = json.loads((qa / 'e2e/m1_full_flow.json').read_text(encoding='utf-8-sig'))
+        self.assertEqual(flow.select_steps(journey, 'full'), journey['steps'])
+        for section in ('conversation', 'approval', 'scenery', 'recovery'):
+            selected = flow.select_steps(journey, section)
+            self.assertEqual(selected[0]['action'], 'launch')
+            self.assertEqual(selected[-1]['action'], 'verify_clean_exit')
+            self.assertLess(len(selected), len(journey['steps']))
+            if section != 'scenery':
+                self.assertFalse(any(step.get('key', '').startswith('landscape-') for step in selected))
+            if section == 'recovery':
+                self.assertEqual([s['checkpoint'] for s in selected if 'checkpoint' in s], gate.CHECKPOINTS)
+                self.assertEqual(sum(s['action'] == 'relaunch' for s in selected), 2)
+        for field, value in [('checkpoint', 'deny'), ('checkpoint', 'resume_same'), ('check', 'resume'),
+                             ('action', 'verify_clean_exit'), ('action', 'assert_exited'), ('part', 'dialog')]:
+            missing = copy.deepcopy(journey)
+            missing['steps'] = [s for s in missing['steps'] if s.get(field) != value]
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                flow.select_steps(missing, 'recovery')
+        fake = copy.deepcopy(journey)
+        next(s for s in fake['steps'] if s.get('checkpoint') == 'restore')['action'] = 'wait_ms'
+        with self.assertRaises(ValueError):
+            flow.select_steps(fake, 'full')
 
     def test_webview_forbidden_api_and_slot_across_crates(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,7 +311,7 @@ class GateChecksTest(unittest.TestCase):
             errors2 = gate.check_docs(root, missing_files)
             self.assertTrue(any('docs/tech-selection.md: missing required core doc' in e for e in errors2))
 
-    def test_prototype_gate_matrix_and_clauses(self):
+    def test_prototype_gate_matrix(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = self._seed_prototype_docs(
@@ -241,7 +343,7 @@ class GateChecksTest(unittest.TestCase):
             self.assertTrue(any('rogue.rs' in e and 'not mapped' in e for e in errors))
             self.assertTrue(any('docs/mock.html' in e for e in errors))
 
-    def test_prototype_gate_rejects_ui_reference_import_and_missing_clause(self):
+    def test_prototype_gate_rejects_ui_reference_import_and_missing_matrix(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = self._seed_prototype_docs(
@@ -252,13 +354,15 @@ class GateChecksTest(unittest.TestCase):
                     '| M2.4 | Draft | `crates/app/src/imgref/` | `ui-reference/catboy-8.png` |'
                 ),
             )
-            self._write(root, 'docs/roadmap.md', '# Roadmap without clause\n')
             bad_rs = self._write(root, 'crates/app/src/lib.rs', 'const P: &str = "ui-reference/index.html";')
             bad_ts = self._write(root, 'runtime/omp-worker/src/a.ts', 'const p = "ui-reference/00-brand-shell";')
             files |= {bad_rs, bad_ts}
             proto_errors = gate.check_prototype_gate(root, files)
             dep_errors = gate.check_native_and_deps(root, files)
-            self.assertTrue(any('docs/roadmap.md: missing mandatory' in e for e in proto_errors))
+            self.assertFalse(any('roadmap' in e for e in proto_errors))
+            self._write(root, 'docs/ui-spec.md', '# no matrix')
+            self.assertTrue(any('Prototype Gate' in e for e in gate.check_prototype_gate(root, files)))
+            self.assertTrue(gate.check_prototype_gate(root, files - {'docs/ui-spec.md'}))
             self.assertTrue(any('M2.3' in e and 'prototype .html' in e for e in proto_errors))
             self.assertTrue(any('M2.4' in e and 'must not cite static images' in e for e in proto_errors))
             self.assertTrue(any('crates/app/src/lib.rs' in e and 'ui-reference/' in e for e in dep_errors))
@@ -583,10 +687,12 @@ class GateChecksTest(unittest.TestCase):
                 (
                     '# M1\n\n'
                     '## M1.1 欢迎页\n\n'
-                    '| ID | 验收项 | 操作步骤 | 预期结果 | 验证层 | 自动化用例 ID | 结果 | 备注 |\n'
-                    '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
-                    '| M1.1-01 | 动效 | step | ok | L2 | m1_ui::welcome | 待验 | |\n'
-                    '| M1.1-02 | 高刷 | step | ok | L4-ONLY | - | 待验 | |\n\n'
+                    '| ID | 行为与预期 | 验证层 | 自动化用例 ID |\n'
+                    '| --- | --- | --- | --- |\n'
+                    '| M1.1-01 | 动效 | L2 | m1_ui::welcome |\n\n'
+                    '| ID | 行为与预期 | 验证层 | 结果 | 版本与说明 |\n'
+                    '| --- | --- | --- | --- | --- |\n'
+                    '| M1.1-02 | 高刷 | L4-ONLY | 待验 | |\n\n'
                     '## M1.2 对话\n\n'
                     '| ID | 验收项 | 操作步骤 | 预期结果 | 验证层 | 自动化用例 ID | 结果 | 备注 |\n'
                     '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
@@ -616,6 +722,18 @@ class GateChecksTest(unittest.TestCase):
             self.assertFalse(any('M1.1' in e for e in errors))
             self.assertFalse(any('M1.3' in e for e in errors))
             self.assertFalse(any('F01' in e for e in errors))
+
+            # Check unfinished and unlisted sections too. An image does not supply a missing binding.
+            with (root / 'docs/manual-acceptance/m1.md').open('a', encoding='utf-8') as f:
+                f.write('\n## M1.5 新行为\n| ID | 行为与预期 | 验证层 | 自动化用例 ID |\n'
+                        '| M1.5-01 | 发送 | L2 | - |\n| M1.5-01 | 重复 | L5 | demo |\n'
+                        '| M1.5-02 | 发送 | L4-ONLY | - |\n| M1.5-03 | 缺列 | L2 |\n')
+            with (root / 'docs/acceptance.md').open('a', encoding='utf-8') as f:
+                f.write('| M1.1-06 至 06b | range | ok | 通过 | - | 不涉及 UI |\n')
+            errors = '\n'.join(gate.check_docs(root, files))
+            for expected in ('duplicate case ID M1.5-01', 'M1.5-01 invalid 验证层', 'M1.5-01 must list',
+                             'M1.5-02 L4-ONLY', 'M1.5-03 malformed', 'invalid or duplicate slice ID'):
+                self.assertIn(expected, errors)
 
     def test_loopback_verify_prewrites_models_and_fails_fast_on_rpc_error(self):
         import importlib.util

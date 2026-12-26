@@ -254,7 +254,7 @@ fn m1_3_approval_500ms_guard_switch_gate_disconnect_and_readonly() {
 }
 
 #[test]
-fn m1_4_restart_opens_last_root_from_mtp_and_resumes_without_duplication() {
+fn m1_4_restores_last_root_and_history_from_mtp() {
     let dir = IsoTempDir::new("omp-app-m14-");
     let db_path = dir.path().join("mtp_restart.db");
     let ui_state_path = dir.path().join("ui_state.json");
@@ -487,7 +487,9 @@ fn challenger_empty_whitespace_ime_shift_return_and_499_vs_500ms_guard() {
     rt.frame(0.016);
     assert!(rt.focused_preedit().is_none());
 
-    rt.frame(1.0);
+    // The shell takes max(wall clock, frame time). Keep the simulated clock ahead
+    // of setup and scheduling time so 499/500 ms do not depend on host load.
+    rt.frame(5.0);
     let gate = rt.state.switch_window_session("main", "root-guard", "sess-guard", 30).unwrap();
     rt.state.enter_conversation();
     {
@@ -512,11 +514,15 @@ fn challenger_empty_whitespace_ime_shift_return_and_499_vs_500ms_guard() {
         st.submit_approval("sess-guard", 1, "req-499-exact", "tc-499-exact", "bash", "Exact 499 vs 500 check", None, Some("main"), shown_at);
     }
     rt.frame(0.0);
+    let shown = rt.state.pending_approval().unwrap().shown_at_ms;
     rt.frame(0.499);
+    assert_eq!(rt.state.now_ms() - shown, 499);
     rt.state.resolve_active_approval(true);
     assert_eq!(shared.lock().unwrap().approval_resolutions.len(), 1);
 
-    rt.frame(0.002);
+    rt.frame(0.001);
+    assert_eq!(rt.state.now_ms() - shown, 500);
+    rt.frame(0.0);
     rt.click("approval-allow-once");
     rt.frame(0.0);
     assert_eq!(shared.lock().unwrap().approval_resolutions.len(), 2);
@@ -675,6 +681,103 @@ fn round1_clean_chrome_narrow_viewport_worker_ready_and_landscape_popover() {
 }
 
 #[test]
+fn m1_2_copy_assistant_paragraphs() {
+    with_copy_session(|rt| {
+        assert_drag_copy(rt, "second answer", "third paragraph", "second answer\n\nthird paragraph");
+    });
+}
+
+#[test]
+fn m1_2_copy_across_roles() {
+    with_copy_session(|rt| {
+        // Markdown leaves a blank line at paragraph boundaries, including the start of a reply.
+        assert_drag_copy(rt, "first question", "second answer", "first question\n\nsecond answer");
+        assert_drag_copy(rt, "third paragraph", "追问", "third paragraph\n\n追问");
+    });
+}
+
+#[test]
+fn m1_2_copy_thinking_and_markdown() {
+    with_copy_session(|rt| {
+        assert_drag_copy(rt, "追问", "助手回复", "追问\n\n助手回复");
+        rt.click("landscape-picker-toggle");
+        rt.frame(0.016);
+        rt.click("landscape-neon");
+        rt.frame(0.016);
+        assert!(rt.find("scenery-scrim").is_some());
+        rt.click("thinking-toggle-reason");
+        for _ in 0..8 { rt.frame(0.016); }
+        assert_drag_copy(rt, "追问", "助手回复", "追问\n思考正文\n\n助手回复");
+        assert!(rt.state.is_thinking_expanded("reason"));
+    });
+}
+
+fn with_copy_session(check: impl FnOnce(&mut rune::Runtime<OmpAppShell>)) {
+    let (sup, shared) = LoopbackSupervisor::new(true);
+    {
+        let mut st = shared.lock().unwrap();
+        st.sessions = vec![sample_item(sample_summary("copy", "root", "选区", SessionTemperature::Hot, 100))];
+        st.last_active_session_id = Some("copy".into());
+        let block = |id: &str, category, body: &str| RenderBlock {
+            block_id: id.into(), entry_id: "a2".into(), segment_id: id.into(), content_epoch: 1,
+            category, title: String::new(), tool_name: None, status: BlockStatus::Done,
+            summary: body.into(), body_blob_id: None,
+        };
+        let reply = vec![
+            block("reason", RenderBlockCategory::Thinking, "思考正文"),
+            block("text", RenderBlockCategory::MarkdownText, "**助手回复**"),
+        ];
+        for (seq, id, role, body, blocks) in [
+            (0, "u1", "user", "first question", vec![]),
+            (1, "a1", "assistant", "second answer\n\nthird paragraph", vec![]),
+            (2, "u2", "user", "追问", vec![]),
+            (3, "a2", "assistant", "预览", reply),
+        ] {
+            st.emit_committed_entry("copy", CommittedEntry {
+                session_id: "copy".into(), seq, entry_id: id.into(), parent_id: None,
+                role: role.into(), preview_text: body.into(), blocks, created_at_ms: 100,
+            }, HashMap::new());
+        }
+    }
+    let mut rt = launch_headless(OmpAppShell::new(Box::new(sup)));
+    for _ in 0..4 { rt.frame(0.016); }
+    check(&mut rt);
+    assert_eq!(rt.state.active_session_id(), "copy");
+    assert!(shared.lock().unwrap().prompt_calls.is_empty());
+}
+
+fn assert_drag_copy(rt: &mut rune::Runtime<OmpAppShell>, from: &str, to: &str, expected: &str) {
+    let nodes = rt.elements();
+    let text_rect = |value: &str| nodes.iter().find(|e| e.text.as_deref() == Some(value))
+        .unwrap_or_else(|| panic!("missing text: {value}")).rect;
+    let a = text_rect(from);
+    let b = text_rect(to);
+    let start = (a[0] + 0.5, a[1] + a[3] / 2.0);
+    let end = (b[0] + b[2] - 0.5, b[1] + b[3] / 2.0);
+    for ((x0, y0), (x1, y1)) in [(start, end), (end, start)] {
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        rt.pointer_move(x0, y0);
+        rt.pointer_down(x0, y0);
+        for k in 1..=6 {
+            let f = k as f32 / 6.0;
+            rt.pointer_move(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x1, y1);
+        rt.frame(0.016);
+        rt.key(KeyEvent { key: Key::Command('c'), mods: Mods::CTRL | Mods::CMD });
+        rt.frame(0.016);
+        assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(expected), "Ctrl+C from y={y0}");
+        assert_eq!(rt.selected_text().as_deref(), Some(expected), "drag from y={y0}");
+        // The reverse drag must create a new selection, even if it copies the same bytes.
+        rt.update(|_, tx| tx.clear_text_selection());
+        rt.frame(0.016);
+        assert!(rt.selected_text().is_none());
+    }
+}
+
+#[test]
 fn real_device_regressions_new_session_isolation_thinking_toggle_spacing_and_waiting() {
     let (sup, shared) = LoopbackSupervisor::new(true);
     let mk_think = |id: &str, entry: &str, summary: &str| RenderBlock {
@@ -753,10 +856,33 @@ fn real_device_regressions_new_session_isolation_thinking_toggle_spacing_and_wai
         }
     }
     for _ in 0..4 { rt.frame(0.016); }
-    rt.update(|_, tx| tx.scroll_to_y(old_scroll_key.clone(), 0.0));
+    rt.update(|_, tx| tx.scroll_to_instant(old_scroll_key.clone(), 0.0, 240.0));
     for _ in 0..4 { rt.frame(0.016); }
     assert!(rt.state.is_transcript_far_from_bottom());
     assert!(rt.find("transcript-jump-bottom").is_some());
+    let delta = |epoch: u64, text: String| {
+        shared.lock().unwrap().emit_live_delta("sess-old", "stream-scroll", RenderBlock {
+            block_id: "live-scroll".into(), entry_id: "a-live".into(), segment_id: "text-0".into(),
+            content_epoch: epoch, category: RenderBlockCategory::MarkdownText, title: "Assistant".into(),
+            tool_name: None, status: BlockStatus::Streaming, summary: "增量".into(), body_blob_id: None,
+        }, Some(text));
+    };
+    let anchor = rt.scroll_offset_f64(&old_scroll_key).unwrap().1;
+    delta(1, "streaming".into());
+    for _ in 0..8 { rt.frame(0.016); }
+    assert!((rt.scroll_offset_f64(&old_scroll_key).unwrap().1 - anchor).abs() < 1.0);
+    assert!(rt.state.is_transcript_far_from_bottom());
+    let ([x, y, w, h], _) = rt.presented("transcript-jump-bottom").expect("jump button after delta");
+    rt.pointer_down(x + w * 0.5, y + h * 0.5);
+    rt.pointer_up(x + w * 0.5, y + h * 0.5);
+    for _ in 0..30 { rt.frame(0.016); }
+    assert!(rt.find("transcript-jump-bottom").is_none());
+    let bottom = rt.scroll_offset_f64(&old_scroll_key).unwrap().1;
+    assert!(bottom > anchor);
+    delta(2, "streaming more words ".repeat(100));
+    for _ in 0..30 { rt.frame(0.016); }
+    assert!(rt.scroll_offset_f64(&old_scroll_key).unwrap().1 > bottom);
+    assert!(!rt.state.is_transcript_far_from_bottom());
 }
 
 #[test]

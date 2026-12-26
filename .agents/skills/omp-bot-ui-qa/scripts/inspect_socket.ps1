@@ -1,8 +1,8 @@
 # Rune --inspect-socket (JSON-RPC 2.0 v2) + Loopback SSE + SQL/Log/SLA helpers for ui_probe.ps1
 
 Set-StrictMode -Version Latest
-
 $script:InspectNextId = 1
+$script:EggWatch = $null
 
 function Connect-InspectSocket {
     param(
@@ -48,17 +48,18 @@ function Invoke-InspectRpc {
     )
     $id = $script:InspectNextId++
     $req = @{ jsonrpc = "2.0"; id = $id; method = $Method; params = $Params }
-    $json = $req | ConvertTo-Json -Depth 12 -Compress
-    $Client.Writer.WriteLine($json)
+    $Client.Writer.WriteLine(($req | ConvertTo-Json -Depth 12 -Compress))
     $line = $Client.Reader.ReadLine()
-    if ([string]::IsNullOrWhiteSpace($line)) {
-        throw "Inspect pipe closed while awaiting reply for $Method (id=$id)"
-    }
+    if ([string]::IsNullOrWhiteSpace($line)) { throw "Inspect pipe closed while awaiting reply for $Method (id=$id)" }
     $resp = $line | ConvertFrom-Json
     if ($null -ne $resp.PSObject.Properties["error"] -and $null -ne $resp.error) {
         $code = $resp.error.code
         $msg = $resp.error.message
-        throw [System.InvalidOperationException]::new("Inspect RPC '$Method' failed ($code): $msg")
+        $err = [System.InvalidOperationException]::new("Inspect RPC '$Method' failed ($code): $msg")
+        if ($code -eq -32007 -and $null -ne $resp.error.PSObject.Properties["data"]) {
+            $err.Data["staleFrame"] = $resp.error.data.frame
+        }
+        throw $err
     }
     return $resp.result
 }
@@ -71,19 +72,20 @@ function Invoke-InspectActionWithRetry {
         [double]$TimeoutSec = 10.0,
         [bool]$AwaitFrame = $true
     )
-    for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        $tree = Invoke-InspectRpc -Client $Client -Method "tree" -Params @{}
-        $rev = [uint64]$tree.revision
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $target = Invoke-InspectRpc -Client $Client -Method "find" -Params @{ key = $Key }
+        $rev = [uint64]$target.revision
         try {
             return Invoke-InspectRpc -Client $Client -Method "action" -Params @{
                 revision = $rev; key = $Key; action = $Action; awaitFrame = $AwaitFrame; timeout = $TimeoutSec
             }
         } catch {
-            if ($_.Exception.Message -match '\(-32007\)' -and $attempt -lt 2) {
-                Start-Sleep -Milliseconds 60
-                continue
-            }
-            throw
+            # Rune rejects a stale revision before dispatch. Never retry an action with an unknown outcome.
+            $frame = $_.Exception.Data["staleFrame"]
+            $left = [Math]::Min($TimeoutSec, 2.0) - $timer.Elapsed.TotalSeconds
+            if ($null -eq $frame -or $left -le 0) { throw }
+            [void](Invoke-InspectRpc -Client $Client -Method "wait" -Params @{ frame = ([uint64]$frame + 1); timeout = $left })
         }
     }
 }
@@ -161,7 +163,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if ("[[BASH_DENY]]" in last_txt or "[[BASH_ALLOW]]" in last_txt) and last_role == "user":
             is_allow = "[[BASH_ALLOW]]" in last_txt
             target = allow_file if is_allow else deny_file
-            cmd = f'echo ok > "{target.replace(chr(92), "/")}"'
+            marker = os.path.basename(os.path.dirname(target))
+            cmd = f'echo {marker} >> "{target.replace(chr(92), "/")}"'
             tc_id = f"tc-{'allow' if is_allow else 'deny'}-{seq}"
             self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
                 "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": f"Preparing bash tool call #{seq}."}, "finish_reason": None}]})
@@ -172,7 +175,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
                 "usage": {"prompt_tokens": 20, "completion_tokens": 12, "total_tokens": 32}})
             self._sse("[DONE]"); return
-        if last_role == "tool":
+        if last_role == "user" and "[[RESUME_A]]" in last_txt:
+            body = "Continued original session A."
+            reasoning = "A follow-up"
+        elif last_role == "tool":
             outcome = "allow-once executed" if ("tc-allow-" in last_txt and "denied" not in last_txt.lower()) else "deny rejected"
             body = (f"Tool follow-up #{seq} ({outcome}) completed cleanly. Distinct marker={seq * 6553}. "
                     "Verified bash approval outcome without side-effect regressions across session switches or restarts.")
@@ -243,7 +249,14 @@ function Stop-LoopbackSseServer {
     if ($null -eq $Srv -or $null -eq $Srv.Process) { return }
     try {
         if (-not $Srv.Process.HasExited) { $Srv.Process.Kill(); [void]$Srv.Process.WaitForExit(2000) }
-    } catch {}
+        if (-not $Srv.Process.HasExited) { throw "Loopback did not exit" }
+    } finally { $Srv.Process.Dispose() }
+}
+
+function Invoke-QaHelper([ValidateSet("plan", "identity", "sql", "convert")][string]$Method, [string[]]$Values) {
+    $result = & py -3 -B -I -X utf8 -c "import sys; sys.path.insert(0,sys.argv[1]); import qa_flow; getattr(qa_flow,sys.argv[2])(*sys.argv[3:])" $PSScriptRoot $Method @Values
+    if ($LASTEXITCODE -ne 0) { throw "QA $Method failed (exit $LASTEXITCODE)" }
+    return $result
 }
 
 function Assert-MtpSqlState {
@@ -251,35 +264,13 @@ function Assert-MtpSqlState {
         [Parameter(Mandatory = $true)][string]$HomeDir,
         [int]$MinSessions = 1,
         [int]$MinEntries = 0,
-        [int]$MinBlocks = 0
+        [int]$MinBlocks = 0,
+        [ValidateSet("health","baseline","restore","resume","reopen","new")][string]$Check = "health"
     )
     $dbPath = Join-Path $HomeDir "mtp.db"
     if (-not (Test-Path $dbPath)) { throw "mtp.db not found at $dbPath" }
-    $py = @'
-import json, pathlib, sqlite3, sys
-db_uri = pathlib.Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
-min_s, min_e, min_b = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
-conn = sqlite3.connect(db_uri, uri=True)
-conn.execute("PRAGMA query_only = ON")
-try:
-    s_cnt = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
-    e_cnt = conn.execute("SELECT COUNT(*) FROM session_entries").fetchone()[0]
-    b_cnt = conn.execute("SELECT COUNT(*) FROM render_blocks").fetchone()[0]
-    bad_asst = conn.execute("SELECT COUNT(*) FROM session_entries WHERE entry_id LIKE 'asst-%'").fetchone()[0]
-    dup = conn.execute("SELECT COUNT(*) FROM (SELECT session_id, entry_id, COUNT(*) c FROM session_entries GROUP BY 1,2 HAVING c > 1)").fetchone()[0]
-finally:
-    conn.close()
-info = {"sessions": s_cnt, "entries": e_cnt, "blocks": b_cnt, "bad_asst": bad_asst, "duplicates": dup}
-print("[SQL]", json.dumps(info))
-assert s_cnt >= min_s, f"sessions {s_cnt} < {min_s}"
-assert e_cnt >= min_e, f"entries {e_cnt} < {min_e}"
-assert b_cnt >= min_b, f"blocks {b_cnt} < {min_b}"
-assert bad_asst == 0, f"found forbidden placeholder asst-* entryIds: {bad_asst}"
-assert dup == 0, f"found duplicate entryIds: {dup}"
-'@
-    $sqlOut = ($py | & py -3 - $dbPath "$MinSessions" "$MinEntries" "$MinBlocks" | Out-String).Trim()
-    if ($sqlOut) { Write-Host $sqlOut }
-    if ($LASTEXITCODE -ne 0) { throw "MTP SQL assertion failed" }
+    $result = Invoke-QaHelper sql @($dbPath, "$MinSessions", "$MinEntries", "$MinBlocks", $Check)
+    Write-Host $result
 }
 
 function Assert-CleanWorkerLogs {
@@ -293,7 +284,7 @@ function Assert-CleanWorkerLogs {
             $txt = Get-Content -Path $f -Raw -ErrorAction SilentlyContinue
             if (-not [string]::IsNullOrWhiteSpace($txt)) {
                 foreach ($pat in $badPatterns) {
-                    if ($txt -match [regex]::Escape($pat)) { throw "Fatal pattern '$pat' found in stderr log ($f): $txt" }
+                    if ($txt -match [regex]::Escape($pat)) { throw "Fatal marker '$pat' in application stderr" }
                 }
             }
         }
@@ -304,10 +295,10 @@ function Assert-CleanWorkerLogs {
         $lines = @(Get-Content -Path $wlog -ErrorAction SilentlyContinue)
         foreach ($ln in $lines) {
             foreach ($pat in $badPatterns) {
-                if ($ln -match [regex]::Escape($pat)) { throw "Fatal pattern '$pat' found in worker.log: $ln" }
+                if ($ln -match [regex]::Escape($pat)) { throw "Fatal marker '$pat' in worker.log" }
             }
             if ($ln -match $localSlowPattern) {
-                throw "Local control RPC exceeded slow-rpc threshold in worker.log: $ln"
+                throw "Local control RPC exceeded slow-rpc threshold in worker.log"
             }
         }
         Write-Host "[LOG] worker.log clean ($($lines.Count) line(s), 0 local slow-rpc)"
@@ -327,6 +318,35 @@ function Assert-CleanWorkerLogs {
         }
         Write-Host "[LOG] .omp/logs clean (0 lease timeout / module dispatch errors)"
     }
+}
+
+function Get-LandmarkEvents {
+    param($Client, [string]$Landmark)
+    # Project the prototype's landmark UV into the undocked Rune canvas.
+    $scene = Invoke-InspectRpc -Client $Client -Method "find" -Params @{ key = "scenery-backdrop" }
+    if ($scene.total -ne 1) { throw "Expected a single idle scenery-backdrop for $Landmark" }
+    $left, $top, $w, $h = $scene.match.rect
+    if ($w -le 0 -or $h -le 0) { throw "Empty scenery bounds for $Landmark" }
+    $u, $v = switch ($Landmark) {
+        "toussaint"    { 0.790, 0.350 }
+        "commonwealth" { 0.786, 0.355 }
+        "wulin"        { 0.824, 0.405 }
+        "unity"        { 0.802, 0.301 }
+        default { throw "Unknown scenery landmark: $Landmark" }
+    }
+    $sx = [Math]::Min(1.0, $w / $h * 941 / 1672)
+    $sy = [Math]::Min(1.0, $h / $w * 1672 / 941)
+    $ox = if ($Landmark -eq "unity") {
+        $beam = 0.79 + 0.12 * [Math]::Min(1.0, [Math]::Max(0.0, ($sx - 0.67) / 0.19))
+        [Math]::Min(1.0 - $sx, [Math]::Max(0.0, $u - $beam * $sx))
+    } else {
+        [Math]::Max((1.0 - $sx) / 2, [Math]::Min(1.0 - $sx, $u - 0.84 * $sx))
+    }
+    $x = $left + $w * ($u - $ox) / $sx
+    $y = $top + $h * ($v - (1.0 - $sy) * 0.46) / $sy
+    Write-Host ("[INSPECT] landmark {0} at ({1:F1}, {2:F1})" -f $Landmark, $x, $y)
+    @{ type = "move"; x = $x; y = $y }
+    @{ t = 0.08; type = "tap"; x = $x; y = $y }
 }
 
 function Invoke-InspectFlowStep {
@@ -361,6 +381,7 @@ function Invoke-InspectFlowStep {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $res = Invoke-InspectRpc -Client $Client -Method "wait" -Params $p
             $sw.Stop()
+            if ($p["key"] -eq "scenery-egg-active") { $script:EggWatch = [System.Diagnostics.Stopwatch]::StartNew() }
             if ($null -ne $Step.PSObject.Properties["max_ms"] -and $sw.ElapsedMilliseconds -gt [int]$Step.max_ms) {
                 throw "SLA exceeded on inspect_wait ($($sw.ElapsedMilliseconds)ms > $($Step.max_ms)ms)"
             }
@@ -394,8 +415,10 @@ function Invoke-InspectFlowStep {
             $evList = @()
             if ($null -ne $Step.PSObject.Properties["events"]) { $evList = @($Step.events) }
             elseif ($null -ne $Step.PSObject.Properties["event"]) { $evList = @($Step.event) }
+            elseif ($null -ne $Step.PSObject.Properties["landmark"]) { $evList = @(Get-LandmarkEvents $Client $Step.landmark) }
             $awaitF = if ($null -ne $Step.PSObject.Properties["awaitFrame"]) { [bool]$Step.awaitFrame } else { $true }
-            $res = Invoke-InspectRpc -Client $Client -Method "input" -Params @{ events = $evList; awaitFrame = $awaitF }
+            $paced = $null -ne $Step.PSObject.Properties["landmark"]
+            $res = Invoke-InspectRpc -Client $Client -Method "input" -Params @{ events = $evList; awaitFrame = $awaitF; paced = $paced }
             Write-Host "[INSPECT] input dispatched=$($res.dispatched) frame=$($res.frame)"
         }
         "inspect_find" {
@@ -423,6 +446,14 @@ function Invoke-InspectFlowStep {
             Write-Host "[INSPECT] resize $($res.width)x$($res.height) frame=$($res.frame)"
         }
         "inspect_snap" {
+            # Anchor consecutive animation samples to the first confirmed active frame.
+            if ($null -ne $Step.PSObject.Properties["egg_ms"]) {
+                $at = [int]$Step.egg_ms
+                if ($null -eq $script:EggWatch -or $at -lt 0 -or $at -gt 6500) { throw "Invalid egg sample at ${at}ms" }
+                $delay = $at - $script:EggWatch.ElapsedMilliseconds
+                if ($delay -gt 0) { Start-Sleep -Milliseconds $delay }
+                Write-Host "[INSPECT] egg sample +$($script:EggWatch.ElapsedMilliseconds)ms"
+            }
             $rel = [string]$Step.file
             if ([string]::IsNullOrWhiteSpace($rel) -or [IO.Path]::IsPathRooted($rel)) { throw "Shot path must be relative: $rel" }
             if (-not $rel.ToLower().EndsWith(".webp")) { $rel = "$rel.webp" }
@@ -432,16 +463,20 @@ function Invoke-InspectFlowStep {
             }
             $parent = Split-Path -Parent $dstWebp
             if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-            $rawPng = Join-Path $RawDir ([guid]::NewGuid().ToString("N") + ".png")
-            $res = Invoke-InspectRpc -Client $Client -Method "snap" -Params @{ path = $rawPng }
+            $rawPng = Join-Path $RawDir ("{0:D3}-{1}.png" -f $Shots.Count, [IO.Path]::GetFileNameWithoutExtension($dstWebp))
+            if ($null -ne $Step.PSObject.Properties["queue"] -and $Step.queue) {
+                # Notify without blocking the next keyframe on PNG encoding. The final snap waits for the writer.
+                $Client.Writer.WriteLine((@{ jsonrpc = "2.0"; method = "snap"; params = @{ path = $rawPng } } | ConvertTo-Json -Compress))
+            } else { $null = Invoke-InspectRpc -Client $Client -Method "snap" -Params @{ path = $rawPng } }
             $Shots.Add([pscustomobject]@{ src = $rawPng; dst = $dstWebp })
-            Write-Host "[CAP-SNAP] queued $dstWebp ($($res.width)x$($res.height))"
+            Write-Host "[CAP-SNAP] queued $dstWebp"
         }
         "assert_mtp_sql" {
             $ms = if ($null -ne $Step.PSObject.Properties["min_sessions"]) { [int]$Step.min_sessions } else { 1 }
             $me = if ($null -ne $Step.PSObject.Properties["min_entries"]) { [int]$Step.min_entries } else { 0 }
             $mb = if ($null -ne $Step.PSObject.Properties["min_blocks"]) { [int]$Step.min_blocks } else { 0 }
-            Assert-MtpSqlState -HomeDir $TmpRoot -MinSessions $ms -MinEntries $me -MinBlocks $mb
+            $check = if ($null -ne $Step.PSObject.Properties["check"]) { [string]$Step.check } else { "health" }
+            Assert-MtpSqlState -HomeDir $TmpRoot -MinSessions $ms -MinEntries $me -MinBlocks $mb -Check $check
         }
         "assert_clean_logs" {
             Assert-CleanWorkerLogs -HomeDir $TmpRoot -StderrFiles $StderrFiles
@@ -452,6 +487,10 @@ function Invoke-InspectFlowStep {
             $exists = Test-Path $target
             $want = [bool]$Step.exists
             if ($exists -ne $want) { throw "Sentinel '$($Step.which)' exists=$exists != expected $want ($target)" }
+            if ($want) {
+                $lines = @(Get-Content -LiteralPath $target -Encoding UTF8)
+                if ($lines.Count -ne 1 -or $lines[0] -cne (Split-Path -Leaf $TmpRoot)) { throw "Expected one matching sentinel line, got $($lines.Count)" }
+            }
             Write-Host "[ASSERT] sentinel $($Step.which) exists=$exists"
         }
         default { return $false }

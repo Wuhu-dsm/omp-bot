@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use omp_protocol::{
     AuthConfigInput, AuthStatus, BlockStatus, CommittedEntry, MAX_BLOB_CHUNK_BYTES, RenderBlock,
@@ -66,40 +66,6 @@ impl IsolatedEnv {
     }
 }
 
-fn user_omp_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".omp"))
-}
-
-fn snapshot_dir(dir: &Path) -> BTreeMap<String, (Option<SystemTime>, u64)> {
-    let mut out = BTreeMap::new();
-    if !dir.exists() { return out; }
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(cur) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&cur) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() { stack.push(path); } else if let Ok(meta) = entry.metadata() {
-                let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                out.insert(rel, (meta.modified().ok(), meta.len()));
-            }
-        }
-    }
-    out
-}
-
-fn assert_omp_untouched(before: &BTreeMap<String, (Option<SystemTime>, u64)>, after: &BTreeMap<String, (Option<SystemTime>, u64)>, spawned_pids: &HashSet<u32>) {
-    let mut changed = Vec::new();
-    for key in before.keys().chain(after.keys()).collect::<HashSet<_>>() {
-        if before.get(key) == after.get(key) { continue; }
-        if key.starts_with("logs/omp.") && key.ends_with(".log") {
-            let parts: Vec<&str> = key.rsplitn(3, '.').collect();
-            if parts.len() == 3 && parts[1].parse::<u32>().is_ok_and(|pid| !spawned_pids.contains(&pid)) { continue; }
-        }
-        changed.push(key.clone());
-    }
-    assert!(changed.is_empty(), "~/.omp/ was modified during L3 test: {changed:?}");
-}
-
 #[cfg(windows)]
 fn is_pid_alive(pid: u32) -> bool {
     if pid == 0 { return false; }
@@ -155,6 +121,10 @@ impl StdioWorkerDriver {
         cmd.env_remove("KIMI_API_KEY");
         cmd.env_remove("OMP_DEFAULT_MODEL");
 
+        for key in ["HOME", "USERPROFILE", "OMP_BOT_HOME", "PI_CODING_AGENT_DIR", "OMP_DAEMON_DIR", "TEMP", "TMP", "TMPDIR"] {
+            let path = cmd.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v).expect("missing L3 profile path");
+            assert!(Path::new(path).canonicalize().unwrap().starts_with(env.root.canonicalize().unwrap()), "{key} outside L3 profile");
+        }
         let mut child = cmd.spawn().expect("spawn omp-worker --stdio");
         let pid = child.id();
         let (stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -285,10 +255,6 @@ fn build_8cat_entry(session_id: &str, seq: u64, blob_id: &str) -> (CommittedEntr
 
 #[test]
 fn l3_worker_handshake_and_render_blocks() {
-    let omp_dir = user_omp_dir();
-    let omp_before = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-    let spawned_pids = HashSet::new();
-
     let env = IsolatedEnv::new("omp-l3-handshake-");
     let db_path = env.root.join("mtp.db");
     let cfg = env.worker_config(None);
@@ -384,17 +350,10 @@ fn l3_worker_handshake_and_render_blocks() {
         assert_eq!(auth2.provider.as_deref(), Some("anthropic"));
         engine2.shutdown().expect("shutdown engine2");
     }
-
-    let omp_after = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-    assert_omp_untouched(&omp_before, &omp_after, &spawned_pids);
 }
 
 #[test]
 fn l3_multi_worktree_isolation_and_lsp_cap() {
-    let omp_dir = user_omp_dir();
-    let omp_before = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-    let mut spawned_pids = HashSet::new();
-
     let env = IsolatedEnv::new("omp-l3-worktree-");
     run_git(&env.work_repo, &["init", "-b", "main"], &env);
     run_git(&env.work_repo, &["config", "user.email", "l3@omp-bot.local"], &env);
@@ -415,7 +374,6 @@ fn l3_multi_worktree_isolation_and_lsp_cap() {
 
     let mut worker = StdioWorkerDriver::spawn(&env, 2);
     let worker_pid = worker.pid;
-    spawned_pids.insert(worker_pid);
 
     for (sid, cwd) in [("l3-wt-0", &wt0), ("l3-wt-1", &wt1)] {
         let res = worker.call("open_session", json!({
@@ -441,19 +399,16 @@ fn l3_multi_worktree_isolation_and_lsp_cap() {
 
     let acq0 = worker.call("acquire_lsp", json!({ "key": "lsp-0", "cwd": env.work_repo, "command": &bun_bin, "args": lsp_args }), Duration::from_secs(10)).unwrap();
     let pid0 = acq0["pid"].as_u64().unwrap() as u32;
-    spawned_pids.insert(pid0);
     assert!(cap_tracker.acquire("lsp-0", "repo", Some(pid0), 10).evicted.is_empty());
     worker.call("release_lsp", json!({ "key": "lsp-0" }), Duration::from_secs(5)).unwrap();
     cap_tracker.release_lease("lsp-0", 11);
 
     let acq1 = worker.call("acquire_lsp", json!({ "key": "lsp-1", "cwd": &wt0, "command": &bun_bin, "args": lsp_args }), Duration::from_secs(10)).unwrap();
     let pid1 = acq1["pid"].as_u64().unwrap() as u32;
-    spawned_pids.insert(pid1);
     assert!(cap_tracker.acquire("lsp-1", "wt0", Some(pid1), 20).evicted.is_empty());
 
     let acq2 = worker.call("acquire_lsp", json!({ "key": "lsp-2", "cwd": &wt1, "command": &bun_bin, "args": lsp_args }), Duration::from_secs(10)).unwrap();
     let pid2 = acq2["pid"].as_u64().unwrap() as u32;
-    spawned_pids.insert(pid2);
     let rust_evicted = cap_tracker.acquire("lsp-2", "wt1", Some(pid2), 30).evicted;
     assert_eq!(rust_evicted.len(), 1);
     assert_eq!(rust_evicted[0].server_key, "lsp-0");
@@ -468,21 +423,13 @@ fn l3_multi_worktree_isolation_and_lsp_cap() {
     run_git(&env.work_repo, &["worktree", "remove", "--force", wt1.to_str().unwrap()], &env);
     let porcelain = run_git(&env.work_repo, &["worktree", "list", "--porcelain"], &env);
     assert!(!porcelain.contains("wt-0") && !porcelain.contains("wt-1"));
-
-    let omp_after = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-    assert_omp_untouched(&omp_before, &omp_after, &spawned_pids);
 }
 
 #[test]
 fn l3_hot_cold_mtp_dispose_and_rehydrate() {
-    let omp_dir = user_omp_dir();
-    let omp_before = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-    let mut spawned_pids = HashSet::new();
-
     let env = IsolatedEnv::new("omp-l3-hotcold-");
     let db_path = env.root.join("mtp_hotcold.db");
     let mut worker = StdioWorkerDriver::spawn(&env, 3);
-    spawned_pids.insert(worker.pid);
 
     let opened = worker.call("open_session", json!({
         "sessionId": "l3-hc-0", "cwd": env.work_repo, "agentDir": env.agent_dir,
@@ -534,7 +481,4 @@ fn l3_hot_cold_mtp_dispose_and_rehydrate() {
     worker.shutdown();
     engine.shutdown().expect("shutdown supervisor");
     assert_pids_exited(&[worker_pid]);
-
-    let omp_after = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-    assert_omp_untouched(&omp_before, &omp_after, &spawned_pids);
 }

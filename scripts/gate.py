@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gate_lib import candidate, isolated_environment
 from gate_lib.deps_checks import (  # noqa: F401
     ALLOWED_TOP_SCRIPTS,
     BANNED_NET_ASYNC_CRATES,
@@ -29,8 +34,6 @@ from gate_lib.docs_checks import (  # noqa: F401
     CORE_DOCS,
     FOUNDATION_APP_MODULES,
     LOCKED_OMP_SHA,
-    PROTOTYPE_GATE_CLAUSE,
-    PROTOTYPE_GATE_DOCS,
     VALID_PROTOTYPE_STATUSES,
     check_docs,
     check_fork_ledger,
@@ -94,18 +97,24 @@ def find_vcvars64() -> Path | None:
     return None
 
 
-def run_cargo(args: list[str], cwd: Path) -> None:
+def cargo_command(args: list[str]) -> str | list[str]:
     vcvars = find_vcvars64()
-    if vcvars is not None:
-        cmd = f'call "{vcvars}" >nul && {subprocess.list2cmdline(["cargo", *args])}'
-        proc = subprocess.run(cmd, cwd=cwd, shell=True, check=False)
-    else:
-        proc = subprocess.run(['cargo', *args], cwd=cwd, check=False)
+    cmd = ['cargo', *args]
+    return f'call "{vcvars}" >nul && {subprocess.list2cmdline(cmd)}' if vcvars else cmd
+
+
+def run_cargo(args: list[str], cwd: Path, env: dict[str, str] | None = None, *, capture: bool = False) -> str:
+    command = cargo_command(args)
+    proc = subprocess.run(command, cwd=cwd, shell=isinstance(command, str), env=env, check=False,
+                          stdout=subprocess.PIPE if capture else None, text=True, encoding='utf-8', errors='replace')
     if proc.returncode != 0:
+        if proc.stdout:
+            print(proc.stdout, file=sys.stderr)
         raise GateFailure(f'cargo {" ".join(args)} failed (exit {proc.returncode})')
+    return proc.stdout or ''
 
 
-def run_fast(root: Path) -> list[str]:
+def run_fast(root: Path, emit=print) -> list[str]:
     t0 = time.monotonic()
     files = list_repo_files(root)
     bloat_errors, warnings = check_anti_bloat(root, files)
@@ -118,85 +127,196 @@ def run_fast(root: Path) -> list[str]:
         *check_prototype_gate(root, files),
     ]
     for w in warnings:
-        print(f'[WARN] {w}')
+        emit(f'[WARN] {w}')
     if errors:
         raise GateFailure('\n'.join(errors))
     elapsed = time.monotonic() - t0
-    print(f'[PASS] --fast ({len(files)} files checked in {elapsed:.2f}s)')
+    emit(f'[INFO] {len(files)} files checked in {elapsed:.2f}s')
     if elapsed > FAST_WARN_S:
-        print(f'[WARN] --fast exceeded {FAST_WARN_S:.1f}s guideline ({elapsed:.2f}s)', file=sys.stderr)
+        emit(f'[WARN] --fast exceeded {FAST_WARN_S:.1f}s guideline ({elapsed:.2f}s)')
     return warnings
 
 
-def run_pr(root: Path) -> None:
-    run_fast(root)
+L25 = 'm1_fullstack::l25_m1_fullstack_journey'
+L3 = ('l3_worker_handshake_and_render_blocks', 'l3_multi_worktree_isolation_and_lsp_cap',
+      'l3_hot_cold_mtp_dispose_and_rehydrate')
+CHECKPOINTS = ['deny', 'allow_once', 'restore', 'resume_same', 'new_after_restart']
+
+
+def require_tests(output: str, expected: tuple[str, ...]) -> list[str]:
+    passed = re.findall(r'^test (\S+) \.\.\. ok$', output, re.M)
+    missing = [name for name in expected if passed.count(name) != 1]
+    if missing:
+        raise GateFailure('expected exactly one successful execution of ' + ', '.join(missing))
+    return passed
+
+
+def result_scope(mode: str, before: dict, after: dict, points: list[str], benchmark: str) -> str:
+    if before != after or before.get('kind') != 'source':
+        raise GateFailure('candidate changed during verification')
+    if mode != 'fast' and points != CHECKPOINTS:
+        raise GateFailure(f'L2.5 checkpoint mismatch: {points!r}, expected {CHECKPOINTS!r}')
+    if mode == 'milestone' and benchmark != 'passed':
+        if benchmark == 'skipped':
+            return 'partial'
+        raise GateFailure('A-D benchmark did not pass')
+    return 'passed'
+
+
+def record_benchmark(output: str, data: dict):
+    # Cargo can print build progress before the benchmark's JSON report.
+    start = re.search(r'(?m)^\{\s*"benchmark"\s*:\s*"omp-bot-4\.0"', output)
+    if not start:
+        raise GateFailure('missing A-D benchmark report')
+    report, _ = json.JSONDecoder().raw_decode(output[start.start():])
+    cases = report.get('workloads')
+    if not isinstance(cases, dict) or not all(isinstance(v, dict) for v in cases.values()):
+        raise GateFailure('invalid benchmark workloads')
+    required = {'A_multi_repo_worktree', 'B_hot_cold_recycle', 'C_global_lsp_cap', 'D_sqlite_mtp_switch'}
+    data['workloads'] = {k: v.get('passed') is True for k, v in cases.items()}
+    data['drift'] = cases.get('B_hot_cold_recycle', {}).get('r5_to_r20_quiescent_drift')
+    failed = {k for k, ok in data['workloads'].items() if not ok} | (required - cases.keys())
+    if failed or report.get('overall_passed') is not True:
+        raise GateFailure('benchmark failed or incomplete: ' + ', '.join(sorted(failed)))
+
+
+class Run:
+    def __init__(self, root: Path, mode: str, skip_bench: bool):
+        self.root = root
+        run_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:10]
+        target = Path(os.environ.get('CARGO_TARGET_DIR', root / 'target'))
+        self.out = Path(os.environ.get('OMP_GATE_OUTPUT', target / 'gate')) / run_id
+        self.out.mkdir(parents=True)
+        self.log = self.out / 'run.log'
+        self.data = dict(run_id=run_id, mode=mode, result='failed', stages=[], checkpoints=[],
+                         benchmark=('skipped' if skip_bench else 'not_run') if mode == 'milestone' else 'not_requested',
+                         log=str(self.log.resolve()))
+
+    def write(self, line: str):
+        print(line, flush=True)
+        with self.log.open('a', encoding='utf-8') as stream:
+            print(line, file=stream)
+
+    @contextmanager
+    def stage(self, name: str):
+        self.write(f'[START] {name}')
+        started = time.monotonic()
+        stage = {'name': name, 'result': 'failed'}
+        self.data['stages'].append(stage)
+        try:
+            yield
+            stage['result'] = 'passed'
+        finally:
+            stage['seconds'] = round(time.monotonic() - started, 2)
+            self.write(f'[{stage["result"].upper()}] {name} ({stage["seconds"]:.2f}s)')
+
+    def command(self, cmd, cwd: Path, env: dict[str, str]) -> str:
+        # Keep live output during cold builds and a private log for this run only.
+        lines = []
+        with self.log.open('a', encoding='utf-8') as log, subprocess.Popen(
+            cmd, cwd=cwd, shell=isinstance(cmd, str), env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+        ) as child:
+            for line in child.stdout:
+                line = re.sub(r'(?i)(bearer\s+|(?:api[_-]?key|token|secret|password)\s*[:=]\s*)\S+', r'\1[redacted]', line)
+                print(line, end='', flush=True)
+                log.write(line)
+                lines.append(line)
+        output = ''.join(lines)
+        if self.data['stages'][-1]['name'] == 'benchmark' and (not child.returncode or '"benchmark"' in output):
+            record_benchmark(output, self.data)
+        if child.returncode:
+            first = next((s.strip() for s in lines if re.search(
+                r'^(?:error[:\[]|FAIL[: ]|ERROR:|AssertionError|.* \.\.\. FAILED|\(fail\)|thread .*panicked)', s, re.I)), '')
+            raise GateFailure(f'exit {child.returncode} {first[:320]}')
+        return output
+
+    def finish(self):
+        dest = self.out / 'summary.json'
+        dest.write_text(json.dumps(self.data, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+        points = ','.join(self.data['checkpoints']) or '-'
+        self.write(f'[{self.data["result"].upper()}] --{self.data["mode"]} checkpoints={points} '
+                   f'benchmark={self.data["benchmark"]} {dest.resolve()}')
+
+
+def run_pr(run: Run, env: dict[str, str]):
     t0 = time.monotonic()
-    unit = subprocess.run(
-        [sys.executable, '-X', 'utf8', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'],
-        cwd=root, check=False,
-    )
-    if unit.returncode != 0:
-        raise GateFailure(f'script unit tests failed (exit {unit.returncode})')
-    bun_bin = shutil.which('bun') or 'bun'
-    for pkg_dir in ('runtime/omp-compat', 'runtime/omp-worker'):
-        pkg_path = root / pkg_dir
-        if (pkg_path / 'package.json').is_file():
-            for script_name, cmd in (
-                ('check:types', [bun_bin, 'run', 'check:types']),
-                ('test', [bun_bin, 'test']),
-            ):
-                proc = subprocess.run(cmd, cwd=pkg_path, check=False)
-                if proc.returncode != 0:
-                    raise GateFailure(f'{pkg_dir} {script_name} failed (exit {proc.returncode})')
-    run_cargo(['test', '--locked', '--offline', '--manifest-path', 'Cargo.toml', '--', '--skip', 'l3_'], cwd=root)
+    with run.stage('script tests'):
+        run.command([sys.executable, '-X', 'utf8', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'],
+                    run.root, env)
+    bun = shutil.which('bun') or 'bun'
+    for package in ('omp-compat', 'omp-worker'):
+        for args in (['run', 'check:types'], ['test']):
+            with run.stage(f'{package} {args[-1]}'):
+                run.command([bun, '--no-env-file', *args], run.root / 'runtime' / package, env)
+    with run.stage('Rust L1/L2/L2.5'):
+        checkpoint_file = Path(env['TEMP']) / 'l25-m1.checkpoints'
+        if checkpoint_file.exists():
+            raise GateFailure('unexpected previous checkpoint file in fresh profile')
+        try:
+            output = run.command(cargo_command(['test', '--locked', '--offline', '--', '--skip', 'l3_']),
+                                 run.root, dict(env, OMP_TEST_CHECKPOINTS='1'))
+        finally:
+            if checkpoint_file.is_file():
+                run.data['checkpoints'] = checkpoint_file.read_text(encoding='utf-8').splitlines()
+        run.data['rust_tests'] = require_tests(output, (L25,))
+        if run.data['checkpoints'] != CHECKPOINTS:
+            raise GateFailure(f'missing or out-of-order L2.5 checkpoints: {run.data["checkpoints"]!r}')
     elapsed = time.monotonic() - t0
-    print(f'[PASS] --pr completed in {elapsed:.2f}s')
+    run.write(f'[PASS] --pr completed in {elapsed:.2f}s')
     if elapsed > PR_WARN_S:
-        print(f'[WARN] --pr exceeded {PR_WARN_S:.1f}s guideline ({elapsed:.2f}s)', file=sys.stderr)
+        run.write(f'[WARN] --pr exceeded {PR_WARN_S:.1f}s guideline ({elapsed:.2f}s)')
 
 
-def run_milestone(root: Path, *, require_l3: bool, skip_bench: bool = False) -> None:
-    run_pr(root)
-    files = list_repo_files(root)
-    l3_count = sum(
-        len(re.findall(r'\bfn\s+l3_[A-Za-z0-9_]+\s*\(', (root / p).read_text(encoding='utf-8-sig')))
-        for p in files if p.startswith('crates/') and p.endswith('.rs')
-    )
-    if l3_count == 0:
-        if require_l3:
-            raise GateFailure('L3 smoke tests required but 0 `fn l3_*` found')
-        print('[INFO] L3 smoke pending L3 wiring (0 `fn l3_*` found)')
-    else:
-        run_cargo(['test', '--locked', '--offline', '--manifest-path', 'Cargo.toml', '--', 'l3_'], cwd=root)
-        print(f'[PASS] --milestone L3 smoke ({l3_count} test(s))')
-    if skip_bench:
-        print('[INFO] --skip-bench set; skipping scripts/bench_4_0.py')
+def run_milestone(run: Run, env: dict[str, str]):
+    with run.stage('L3'):
+        output = run.command(cargo_command(['test', '--locked', '--offline', '--', 'l3_']), run.root, env)
+        run.data['l3'] = require_tests(output, L3)
+    if run.data['benchmark'] == 'skipped':
+        run.write('[SKIP] A-D benchmark. This run only covers PR and L3.')
         return
-    bench = subprocess.run([sys.executable, '-X', 'utf8', 'scripts/bench_4_0.py'], cwd=root, check=False)
-    if bench.returncode != 0:
-        raise GateFailure(f'scripts/bench_4_0.py failed (exit {bench.returncode})')
-    print('[PASS] --milestone isolated 4.0 benchmark (scripts/bench_4_0.py)')
+    with run.stage('benchmark'):
+        run.data['benchmark'] = 'failed'
+        run.command([sys.executable, '-X', 'utf8', '-u', 'scripts/bench_4_0.py'], run.root, env)
+        run.data['benchmark'] = 'passed'
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--fast', action='store_true', help='Static invariants, boundaries, submodule, prototype gate, links')
-    mode.add_argument('--pr', action='store_true', help='Fast + test_gate.py + runtime typechecks & bun tests + cargo test (skip l3_)')
-    mode.add_argument('--milestone', action='store_true', help='PR + capped l3_ smoke tests + bench_4_0.py')
-    parser.add_argument('--require-l3', action='store_true', help='Fail --milestone if 0 l3_ tests exist')
-    parser.add_argument('--skip-bench', action='store_true', help='Skip scripts/bench_4_0.py during --milestone for fast L3 reruns')
+    modes = parser.add_mutually_exclusive_group(required=True)
+    for name, help_text in [('fast', 'Static invariants'), ('pr', 'Fast + Python, Bun and Rust L1/L2/L2.5'),
+                            ('milestone', 'PR + all three L3 smokes + A-D benchmark')]:
+        modes.add_argument('--' + name, action='store_const', const=name, dest='mode', help=help_text)
+    parser.add_argument('--require-l3', action='store_true', help=argparse.SUPPRESS)  # legacy, always required
+    parser.add_argument('--skip-bench', action='store_true', help='Partial milestone verification (PR + L3 only)')
     args = parser.parse_args()
+    if args.mode != 'milestone' and (args.skip_bench or args.require_l3):
+        parser.error('--skip-bench and --require-l3 apply only to --milestone')
+    run = Run(REPO_ROOT, args.mode, args.skip_bench)
     try:
-        if args.fast:
-            run_fast(REPO_ROOT)
-        elif args.pr:
-            run_pr(REPO_ROOT)
-        else:
-            run_milestone(REPO_ROOT, require_l3=args.require_l3, skip_bench=args.skip_bench)
-    except GateFailure as exc:
-        print(f'[FAIL]\n{exc}', file=sys.stderr)
+        with run.stage('fast'):
+            run.data['candidate'] = candidate(run.root)
+            run.data['warnings'] = run_fast(run.root, run.write)
+        if args.mode != 'fast':
+            with tempfile.TemporaryDirectory(prefix='omp-gate-', dir=run.out) as tmp:
+                env = isolated_environment(Path(tmp))
+                # Keep concurrent headless rendering from starving the timed Worker checks.
+                env.setdefault('RUST_TEST_THREADS', '4')
+                run.data['rust_test_threads'] = env['RUST_TEST_THREADS']
+                run_pr(run, env)
+                if args.mode == 'milestone':
+                    run_milestone(run, env)
+        run.data['result'] = result_scope(args.mode, run.data['candidate'], candidate(run.root),
+                                          run.data['checkpoints'], run.data['benchmark'])
+    except (GateFailure, OSError, ValueError, subprocess.SubprocessError) as exc:
+        stages = run.data['stages']
+        run.data['failure'] = next((s['name'] for s in stages if s['result'] == 'failed'), 'finalize')
+        run.data['error'] = str(exc)[:480]
+        last = next((s['name'] for s in reversed(stages) if s['result'] == 'passed'), '-')
+        run.write(f'[FAIL] {run.data["failure"]} after {last}: {exc}')
         return 1
+    finally:
+        run.finish()
     return 0
 
 

@@ -4,8 +4,6 @@
 
 ## 1. UI 还原与原型先行门禁（Prototype-First Gate）
 
-> **强制红线**：凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，实际代码再用 Rust 复刻，未确认原型前不得开工。
-
 1. **先读 HTML 原型并实时渲染，再写代码**：本地已忽略目录 `ui-reference/` 的 **HTML 文件**（及关联 CSS/JS、`theme-colors.json`、`.svg`、`.wgsl` 结构化源码）是唯一 UI 设计事实（总览见 `ui-reference/index.html`）。动工与验收须读取对应 HTML 源码并实时渲染核对视觉（严禁将 `.spec-bar`、`.spec-note`、`.review-rail` 评审栏带入产品画面）。**`ui-reference/` 内的静态截图（`catboy-*.png`、`frames/*.png`、`rendered-1440p/*.png`、`M0-M1-baseline/**/*.png`、`screenshots-*/*.png`）不是事实，严禁作为校对基准**。若入口 HTML 仅为包裹截图的画廊页（如 `00-brand-shell/welcome/index.html` 与 `scenery/preview/palette.html`），须改读复用外壳的真实 HTML 原型及结构化 Token/SVG/WGSL 源码。
 2. **HTML 实时渲染对照与 L3.5 真机 12 维审核**：涉及可见前端 UI 的切片合入前由 `omp-bot-ui-qa` 采集真机 WebP，对照对应 HTML 原型源码与实时渲染视觉按 [.agents/skills/omp-bot-ui-qa/SKILL.md](../.agents/skills/omp-bot-ui-qa/SKILL.md) 执行 12 维审核与 Clean 闭环（返工上限 2 轮；无可见 UI 变更豁免）；严禁将复合缩略预览卡降级为纯文字横条，或擅自增画原稿没有的条/按钮。
 3. **非像素级比对放行**：不在具体 `px` 或 RGBA 数值上斤斤计较，仅由渲染引擎造成的抗锯齿/字形微差记录一句即通过；但上述组件交互形式、材质/透明度/边框/泛光/景深、过渡动效与 Hover/Click 反馈必须保真。
@@ -58,23 +56,25 @@
 ## 3. 组件化与 Rune 4.0 映射规则
 
 1. **Token 化色板与字体约束**：
-   - 全部色值统一派生自 `ui-reference/00-brand-shell/theme-colors.json` 与 `ui-reference/M2-conversation/assets/shell.css` 语义 Token（`--ink`、`--secondary`、`--muted`、`--faint`、`--stock`、`--chrome`、`--hover`、`--picked`、`--control`、`--popover`、`--line`、`--border`、`--border-strong`、`--glass-focus`、`--active`、`--ok`、`--warn`、`--err` 及 7 套风景主题色板），禁止在 Rust 组件中散落硬编码色值。
+   - 全部色值统一派生自 `ui-reference/00-brand-shell/theme-colors.json` 与 `ui-reference/M2-conversation/assets/shell.css` 语义 Token（`--ink`、`--secondary`、`--muted`、`--faint`、`--stock`、`--chrome`、`--hover`、`--picked`、`--control`、`--popover`、`--line`、`--border`、`--border-strong`、`--glass-focus`、`--active`、`--ok`、`--warn`、`--err` 及 11 套风景主题色板），禁止在 Rust 组件中散落硬编码色值。
    - 字体沿用内置 `Geist`、`IoskeleyMono`（`ui-reference/00-brand-shell/fonts/`）与中文界面标准回退链（`Segoe UI Variable Text` / `Microsoft YaHei UI`）。
 2. **严格剥离原型包装壳**：
    - 复刻为 `crates/app` 组件时，必须彻底剥离原型 HTML 中的 `.spec-bar`、`.spec-note`、`.review-rail`、场景选择器（`#kind`/`#variant`）与 `data-preview` 演示辅助属性。
 3. **Rune 4.0 原生底座映射**：
    - **长对话 / 会话列表 / 会话树 / 搜索结果**：统一使用 `rune` 的 `El::virtual_rows` / `El::virtual_items` 承载万条级增量投影，严禁全量重建 DOM/Element 树。
-   - **主/侧问/批注输入框**：复用 `rune_edit::TextEdit`，强制单行最小 `26 px`、字号 `14 px`、行高 `22 px`、封顶 `12` 行自适应伸缩；中文 IME 组合期禁止拦截快捷键或触发提交。
+   - **主/侧问/批注输入框**复用 `rune_edit::TextEdit`，默认单行最小 `26 px`、字号 `14 px`、行高 `22 px`。主输入框单行最小 `27 px`，开启风景时字号 `15 px`、行高 `23 px`，按 `12` 行、窗口高度的 `26%` 和 `256 px` 三者中较小的上限自适应伸缩。中文 IME 组合期禁止拦截快捷键或触发提交。
    - **富文本、工具块、代码差异与图表**：映射至 `rune-kit` / `rune-kit-core` 已开启特性（`syntax`、`markdown`、`mermaid`、`math`、`ansi-log`、`chart`、`code-editor`、`table`）及内置模块（`diff`、`scroll_bar`、`tree`、`overlays`、`controls`、`feedback`）；所有上游工具通过 `crates/protocol` 8 类 `RenderBlockCategory` 投影。
    - **L2/L3.5a 测试与 WebView 模块隔离**：离屏回归采用 `rune-headless`（`#![forbid(unsafe_code)]`）；正式包开启 `a11y-tree`/`accessibility`，L3.5a `--inspect-socket` 自动化通过 opt-in feature `qa-tooling = ["rune/tooling"]` 接入（默认/发布构建不开启）；URL 解析走 `rune-url`（`#![no_std]`, `#![forbid(unsafe_code)]`）；M2.4/M2.5 原生 WebView 抽屉隔离于 `crates/app/src/webview.rs`（边界见 [用户决策](decisions.md)）。
 
 ## 4. Catboy 壳层、布局与 M2–M4 核心规格
 
-### 4.1 品牌壳层、底栏与七套风景（`00-brand-shell`）
+### 4.1 品牌壳层、底栏与十一套风景（`00-brand-shell`）
 - **欢迎页**：浅色奶油 / 深色烟紫配色，保留风景着色、猫脸呼吸与眨眼动效，省略 `omp-bot` 文字。项目与分支仅在欢迎页首条消息提交前选择。
 - **底部状态栏**：占窗口底部完整 `30 px`，不透明侧栏基色（无背景浅色 `#eee5d8` / 深色 `#17191e`）。左栏、正文和右抽屉均止于底栏上沿。左侧仅保留模型用量与内存（区分客户端与宿主；有历史冷启或空闲探针 Worker 20 s 退回时显 `宿主 待机`），右侧空白无入口。
 - **三款图标**：（1）`18 pt` 左上角主题着色猫脸（点击回欢迎页）；（2）彩色透明外角多尺寸桌面/窗口 ICO；（3）简化描边托盘 ICO（单击聚焦/还原主窗，退出撤下）。
-- **七套风景**：深色（霓虹港、月球表面、暮色穹顶）、浅色（春日农场、风之旷野、蘑菇浅滩、西部牧场），支持无背景基色与顶栏开关。
+- **十一景**沿用用户已确认的 `00 Brand Shell` 交互稿 `ui-reference/00-brand-shell/scenery/preview/games.html`。浅色有陶森特、联邦废土、春日农场、风之旷野、蘑菇浅滩、西部牧场，深色有庞镇夜雨、巴黎暮钟、霓虹港、月球表面、暮色穹顶。支持无背景基色与顶栏开关。
+- 窗口共用动态取景，两侧毛玻璃，透明会话正文保留渐变阅读遮罩。主题驱动猫脸耳饰、编辑框反光和按钮颜色，十一处地标可触发彩蛋。巴黎信仰之跃临时隐藏界面后恢复。文字编辑、审批和层叠浮窗优先处理输入。
+- 单击地标、点顶栏星形按钮或在欢迎页连点猫脸三次可触发彩蛋。离开输入框后，`←` / `→` 切景，`1` 到 `4` 直达四款游戏，`G` 打开全部风景，`F` 切换纯风景，`E` 触发彩蛋，空格暂停或继续，`Esc` 退出。窗口失焦时动效停钟，切景直接呈现新图。重启后保留当前风景、明暗偏好、动效开关和减少透明度设置。
 
 ### 4.2 全局快捷键与排除项
 - `Ctrl+B` 收放左侧栏；`Ctrl+K` 搜索会话/快速切换；`Alt+/` 居中阅读搜索弹窗；`Alt+O` 链接提示标签与历史扩展链接浏览器；`Ctrl+T` 折展思考过程；`Ctrl+Shift+V` 原样粘贴纯文本；`F5`/`Alt+R` 回复下方单次重试；`Alt+L` 重探外观重绘；`Esc` 关闭当前弹层/取消搜索并还原位置。

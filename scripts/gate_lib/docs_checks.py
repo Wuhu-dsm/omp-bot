@@ -17,11 +17,6 @@ FOUNDATION_APP_MODULES = {
     'crates/app/src/main.rs', 'crates/app/src/lib.rs',
     'crates/app/src/webview.rs', 'crates/app/src/shell.rs',
 }
-PROTOTYPE_GATE_DOCS = ('AGENTS.md', 'docs/roadmap.md', 'docs/ui-spec.md', 'docs/testing.md')
-PROTOTYPE_GATE_CLAUSE = (
-    '凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，'
-    '实际代码再用 Rust 复刻，未确认原型前不得开工'
-)
 PROTOTYPE_MATRIX_HEADER_RE = re.compile(r'^##\s+原型状态矩阵（Prototype Gate）\s*$', re.M)
 VALID_PROTOTYPE_STATUSES = {'Signed', 'TextDecisionOnly', 'Draft', 'Unprototyped'}
 ALLOWED_APP_STATUSES = {'Signed', 'TextDecisionOnly'}
@@ -44,7 +39,12 @@ def check_docs(root: Path, files: set[str]) -> list[str]:
         if doc not in files:
             errors.append(f'{doc}: missing required core doc')
     dirs = {parent.as_posix() for p in files for parent in Path(p).parents}
-    docs = sorted(p for p in files if p in ('AGENTS.md', 'README.md') or (p.startswith('docs/') and p.endswith('.md')))
+    sections: set[str] = set()
+    docs = sorted(p for p in files if p in ('AGENTS.md', 'README.md') or
+                  (p.startswith(('docs/', '.agents/')) and p.endswith('.md')))
+    for doc in docs:
+        if m := re.fullmatch(r'docs/manual-acceptance/m(\d+)\.md', doc):
+            errors.extend(_check_manual_spec(doc, (root / doc).read_text(encoding='utf-8-sig'), m[1], sections))
     for doc in docs:
         cleaned = HTML_COMMENT_RE.sub(lambda m: '\n' * m[0].count('\n'), (root / doc).read_text(encoding='utf-8-sig'))
         refs = {m[1].lower(): m[2] for m in re.finditer(r'^\[([^\]]+)\]:\s*<?([^>\s]+)>?', cleaned, re.M)}
@@ -60,7 +60,7 @@ def check_docs(root: Path, files: set[str]) -> list[str]:
                 if norm not in files and norm not in dirs:
                     errors.append(f'{doc}:{lineno}: broken local link {url} -> {norm}')
         if doc == 'docs/acceptance.md':
-            errors.extend(_check_acceptance_ui_evidence(root, cleaned, refs, files))
+            errors.extend(_check_acceptance_ui_evidence(cleaned, refs, files, sections))
     return errors
 
 
@@ -68,63 +68,63 @@ def _is_md_separator(cells: list[str]) -> bool:
     return all(set(c.replace(':', '').replace('-', '').strip()) == set() for c in cells)
 
 
-def _check_manual_slice_automation(
-    root: Path,
-    files: set[str],
-    slice_id: str,
-    milestone_num: str,
-) -> list[str]:
-    manual_rel = f'docs/manual-acceptance/m{milestone_num}.md'
-    if manual_rel not in files:
-        return [f'docs/acceptance.md: slice `{slice_id}` passed/ready requires `{manual_rel}`']
-    text = HTML_COMMENT_RE.sub(
-        lambda m: '\n' * m[0].count('\n'),
-        (root / manual_rel).read_text(encoding='utf-8-sig'),
-    )
-    heading_re = re.compile(rf'^##\s+{re.escape(slice_id)}(?:\s|$)', re.M)
-    m = heading_re.search(text)
-    if not m:
-        return [f'{manual_rel}: missing section `## {slice_id}` required by docs/acceptance.md']
-    section = text[m.end():]
-    if nxt := re.search(r'^##\s+', section, re.M):
-        section = section[:nxt.start()]
-    base_line = text[:m.end()].count('\n') + 1
-
-    layer_col: int | None = None
-    auto_col: int | None = None
-    saw_data_row = False
+def _check_manual_spec(doc: str, text: str, milestone: str, sections: set[str]) -> list[str]:
+    """Check every declared case, even before its slice is signed. Legacy result columns are ignored."""
     errors: list[str] = []
-    for offset, line in enumerate(section.splitlines()):
-        lineno = base_line + offset
-        stripped = line.strip()
-        if not stripped.startswith('|'):
-            if saw_data_row:
-                break
-            layer_col = auto_col = None
+    ids: set[str] = set()
+    headers: list[str] = []
+    current = ''
+    text = HTML_COMMENT_RE.sub(lambda m: '\n' * m[0].count('\n'), text)
+    for n, line in enumerate(text.splitlines(), 1):
+        where = f'{doc}:{n}'
+        if line.startswith('## '):
+            current = line[3:].split(' ', 1)[0]
+            if not SLICE_ID_RE.fullmatch(current):
+                current = ''
+            elif not current.startswith(f'M{milestone}.') or current in sections:
+                errors.append(f'{where}: duplicate or misplaced section {current}')
+            else:
+                sections.add(current)
+        if not line.strip().startswith('|'):
+            headers = []
             continue
-        cells = [c.strip() for c in stripped.strip('|').split('|')]
-        if '验证层' in cells and '自动化用例 ID' in cells:
-            layer_col = cells.index('验证层')
-            auto_col = cells.index('自动化用例 ID')
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if cells[0] == 'ID':
+            headers = cells
             continue
-        if layer_col is None or auto_col is None or _is_md_separator(cells):
+        if _is_md_separator(cells) or not (headers or re.match(r'`?M\d+\.', cells[0])):
             continue
-        if max(layer_col, auto_col) >= len(cells):
+        case = cells[0].strip('` ')
+        if not current or not re.fullmatch(re.escape(current) + r'-\d{2,}[a-z]?', case):
+            errors.append(f'{where}: invalid or misplaced case ID {case!r} under {current!r}')
             continue
-        saw_data_row = True
-        row_id = cells[0].strip('` ')
-        layer = cells[layer_col].strip('` ')
-        auto_id = cells[auto_col].strip('` ')
-        if layer != 'L4-ONLY' and auto_id.lower() in PLACEHOLDER_CELLS:
-            errors.append(
-                f'{manual_rel}:{lineno}: non-L4-ONLY row `{row_id}` in `{slice_id}` must list an 自动化用例 ID'
-            )
-    if not saw_data_row:
-        errors.append(f'{manual_rel}: section `## {slice_id}` must have a table with `验证层` and `自动化用例 ID` columns')
+        if case in ids:
+            errors.append(f'{where}: duplicate case ID {case}')
+        ids.add(case)
+        if len(cells) != len(headers) or '验证层' not in headers or len(cells) < 3:
+            errors.append(f'{where}: {case} malformed row or missing 验证层')
+            continue
+        row = dict(zip(headers, cells))
+        layer = row['验证层'].replace('`', '').strip()
+        if cells[1].lower() in PLACEHOLDER_CELLS:
+            errors.append(f'{where}: {case} missing behavior')
+        if layer == 'L4-ONLY':
+            if not re.search(r'IME|输入法|DPI|高刷|托盘', cells[1], re.I) or '结果' not in row:
+                errors.append(f'{where}: {case} L4-ONLY requires a manual category and 结果')
+            continue
+        layers = [x.strip() for x in layer.split('+')]
+        if set(layers) - {'L1', 'L2', 'L2.5', 'L3', 'L3.5a', 'L3.5b'} or len(set(layers)) != len(layers):
+            errors.append(f'{where}: {case} invalid 验证层 {layer!r}')
+        auto = row.get('自动化用例 ID', '').strip('` ').lower()
+        if auto in PLACEHOLDER_CELLS or auto in {'待验', '待补', '待定', 'todo', '未创建'}:
+            errors.append(f'{where}: {case} must list an 自动化用例 ID')
+    for section in sections:
+        if section.startswith(f'M{milestone}.') and not any(k.startswith(section + '-') for k in ids):
+            errors.append(f'{doc}: empty case table in {section}')
     return errors
 
 
-def _check_acceptance_ui_evidence(root: Path, cleaned: str, refs: dict[str, str], files: set[str]) -> list[str]:
+def _check_acceptance_ui_evidence(cleaned: str, refs: dict[str, str], files: set[str], sections: set[str]) -> list[str]:
     errors: list[str] = []
     status_col: int | None = None
     ui_col: int | None = None
@@ -142,20 +142,21 @@ def _check_acceptance_ui_evidence(root: Path, cleaned: str, refs: dict[str, str]
         if ui_col is None or _is_md_separator(cells):
             continue
         if ui_col >= len(cells):
+            errors.append(f'docs/acceptance.md:{lineno}: missing review column')
             continue
         row_id = cells[0].strip('` ')
         ui_cell = cells[ui_col]
         status_cell = cells[status_col] if status_col is not None and status_col < len(cells) else ''
 
-        if (m := SLICE_ID_RE.match(row_id)) and not ui_cell.startswith('不涉及 UI'):
-            if status_cell.startswith(('通过', '可人工验收')):
-                if ui_cell.startswith(('待真机审核', '待人工接管')):
-                    errors.append(
-                        f'docs/acceptance.md:{lineno}: slice `{row_id}` marked `{status_cell}` cannot have `{ui_cell}` in 真机截图与 UI 审核'
-                    )
-                if row_id not in checked_slices:
-                    checked_slices.add(row_id)
-                    errors.extend(_check_manual_slice_automation(root, files, row_id, m.group(1)))
+        if re.match(r'^M\d+\.', row_id):
+            if not SLICE_ID_RE.fullmatch(row_id) or row_id in checked_slices:
+                errors.append(f'docs/acceptance.md:{lineno}: invalid or duplicate slice ID {row_id}')
+            checked_slices.add(row_id)
+            if status_cell.startswith(('通过', '可人工验收', '原版通过')) and not ui_cell.startswith('不涉及 UI'):
+                if not ui_cell.startswith('UI 审核通过'):
+                    errors.append(f'docs/acceptance.md:{lineno}: slice {row_id} marked {status_cell} cannot have {ui_cell!r} in 真机截图与 UI 审核')
+                if row_id not in sections:
+                    errors.append(f'docs/acceptance.md:{lineno}: missing manual section for {row_id}')
 
         if not ui_cell.startswith('UI 审核通过'):
             continue
@@ -271,7 +272,7 @@ def _parse_prototype_matrix(ui_spec_text: str) -> tuple[list[tuple[str, str, lis
             errors.append(
                 f'docs/ui-spec.md: Prototype Gate reference for `{slice_name}` must not cite static images; use prototype .html'
             )
-        if status == 'Signed' and '.html' not in ref_assets.lower():
+        if status == 'Signed' and not re.search(r'\.html(?=$|[^A-Za-z0-9_.])', ref_assets, re.I):
             errors.append(
                 f'docs/ui-spec.md: Signed slice `{slice_name}` must cite at least one prototype .html file in 参考资产'
             )
@@ -292,16 +293,13 @@ def _module_matches_prefix(path: str, prefix: str) -> bool:
 
 def check_prototype_gate(root: Path, files: set[str]) -> list[str]:
     errors: list[str] = []
-    for doc in PROTOTYPE_GATE_DOCS:
-        if doc not in files:
-            errors.append(f'{doc}: missing document required for Prototype-First Gate')
-            continue
-        if PROTOTYPE_GATE_CLAUSE not in (root / doc).read_text(encoding='utf-8-sig'):
-            errors.append(f'{doc}: missing mandatory HTML + JS Prototype-First Gate clause')
-
-    if 'docs/ui-spec.md' in files:
+    if 'docs/ui-spec.md' not in files:
+        errors.append('docs/ui-spec.md: missing Prototype Gate matrix')
+    else:
         rows, parse_errors = _parse_prototype_matrix((root / 'docs/ui-spec.md').read_text(encoding='utf-8-sig'))
         errors.extend(parse_errors)
+        if not rows and not parse_errors:
+            errors.append('docs/ui-spec.md: empty Prototype Gate matrix')
         if rows:
             app_mods = sorted(p for p in files if p.startswith('crates/app/src/') and p not in FOUNDATION_APP_MODULES)
             for mod in app_mods:

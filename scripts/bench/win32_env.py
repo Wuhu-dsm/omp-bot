@@ -5,11 +5,12 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 from typing import Any
+
+from gate_lib import isolated_environment
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -125,38 +126,6 @@ def sample_win32_perf_proc(pids: list[int]) -> dict[int, dict[str, Any]]:
     return out
 
 
-def snapshot_dir_state(path: Path) -> dict[str, tuple[int, int]]:
-    if not path.exists():
-        return {}
-    entries: dict[str, tuple[int, int]] = {}
-    for root, _, files in os.walk(path):
-        for name in sorted(files):
-            p = Path(root) / name
-            try:
-                st = p.stat()
-                entries[str(p.relative_to(path)).replace("\\", "/")] = (st.st_mtime_ns, st.st_size)
-            except OSError:
-                pass
-    return entries
-
-
-def check_omp_dir_untouched(
-    before: dict[str, tuple[int, int]],
-    after: dict[str, tuple[int, int]],
-    spawned_pids: set[int],
-) -> tuple[bool, list[str]]:
-    changed: list[str] = []
-    for key in sorted(set(before.keys()) | set(after.keys())):
-        if before.get(key) == after.get(key):
-            continue
-        if key.startswith("logs/omp.") and key.endswith(".log"):
-            parts = key.rsplit(".", 2)
-            if len(parts) == 3 and parts[1].isdigit() and int(parts[1]) not in spawned_pids:
-                continue
-        changed.append(key)
-    return len(changed) == 0, changed
-
-
 def collect_system_info() -> dict[str, Any]:
     ps = (
         "$os = Get-CimInstance Win32_OperatingSystem; "
@@ -195,20 +164,7 @@ def collect_system_info() -> dict[str, Any]:
 
 
 def make_isolated_env(tmp_root: Path) -> dict[str, str]:
-    dirs = {
-        "OMP_BOT_HOME": tmp_root / "omp_bot_home",
-        "PI_CODING_AGENT_DIR": tmp_root / "pi_coding_agent",
-        "OMP_DAEMON_DIR": tmp_root / "omp_daemon",
-        "HOME": tmp_root / "home",
-        "USERPROFILE": tmp_root / "home",
-        "TEMP": tmp_root / "tmp",
-        "TMP": tmp_root / "tmp",
-    }
-    for d in dirs.values():
-        d.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    for k, v in dirs.items():
-        env[k] = str(v)
+    env = isolated_environment(tmp_root)
     env["PI_NATIVES_DIR"] = str(NATIVES_DIR)
     env["OMP_DAEMON_IDLE_GRACE_MS"] = "60000"
     env["OMP_MAX_CONCURRENT_LSP"] = "3"

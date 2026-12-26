@@ -1,5 +1,7 @@
 # 测试规格与门禁（omp-bot 4.0）
 
+> [Pi Roam 性能测试清单](proposals/pi-roam/performance.md)和[本机对照实测](proposals/pi-roam/results.md)是改造评估附件，暂未变更本页门禁。
+
 本制度在分层自动化金字塔（**L1 / L2 / L2.5 / L3 + 阶段出口基准**）之上衔接 **L3.5a/L3.5b 双轨真机 UI 审核**与 **L4 用户终验**，同时通过可机检的静态门禁守住 Crate 边界、只读上游子模块、防膨胀、验收表一致性及 HTML + JS 原型先行红线。
 
 ## 1. 测试分层与真机闭环（L1–L4）
@@ -12,15 +14,15 @@
    - Bun `bun test` / `check:types`：`runtime/omp-compat/src/compat.test.ts`（`stripHeavySessionOptions`、5 项 `installGlobal` 作用域隔离、`LspCap`）与 `runtime/omp-worker/src/worker.test.ts`（双层 `live_delta` / `entry_committed`、`requestId` 64 条去重、`evictColdWithStatus` 忙碌守卫、`modelsPath`、`hasUI` 门控 `extensionRunner.initialize`）。
    - **只测行为不测实现**：通过公开接口喂真实输入，禁止拿假 Mock 冒充跨层功能验真。
 2. **L2 离屏 UI 微交互回归（秒级，并发）**
-   - 使用 `rune-headless` + `LoopbackSupervisor` 仅验证**纯 UI 壳层微交互**（布局、窄窗 `640×480`、7 景与明暗切换、快捷键、IME 拦截），**禁止用 `LoopbackSupervisor` 替代跨层真实链路验证**。
+   - 使用 `rune-headless` + `LoopbackSupervisor` 仅验证**纯 UI 壳层微交互**（布局、窄窗 `640×480`、已确认场景与明暗切换、快捷键、IME 拦截），**禁止用 `LoopbackSupervisor` 替代跨层真实链路验证**。
    - **单一夹具 + 单入口**：每个 crate（`crates/supervisor`、`crates/protocol`、`crates/app`）最多 **1 个**集成测试入口 `tests/suite/main.rs`（可拆子模块如 `harness.rs` / `loopback_llm.rs` / `m1_ui.rs` / `m1_fullstack.rs`）。
 3. **L2.5 全栈无头旅程（核心新增，接入 `--pr`）**
    - 使用 `OmpAppShell (rune-headless)` ↔ **真实 `SupervisorEngine`（`winsqlite3`）** ↔ **真实 `omp-worker --stdio`** ↔ **本地 `127.0.0.1` Loopback SSE**（如 `l25_m1_fullstack_journey`）。
-   - 每个里程碑维护 1 条共享进程的端到端旅程，在隔离临时目录串行跑完该里程碑的 **6 轴行为不变量**：多轮 `N >= 2` 追问不覆写、`A -> new B -> A` 纯只读切会话与后台审批保留、`< 1 s` 流式中断、真实 `bash` 工具审批（`500 ms` 守卫 + 拒绝零副作用 + 放行 1 次）、重启 MTP 恢复与 `宿主 待机`、`0` 孤儿进程、`0` `~/.omp/` 写入。
+   - 共享进程优先扩现有旅程。只有启动条件或故障边界不兼容才新增独立旅程。M1 在原 A 追问前查零 Worker，追问时查一次主请求携带 A 且无 B，再次重启对照用户和助手的顺序、ID、正文与 MTP、JSONL。工具结果内部行单列。另测冷启新会话和首条消息可见性。
 4. **L3 真实隔离 Worker + `vendor/oh-my-pi` + `winsqlite3` 冒烟（全仓硬封顶 `<= 3` 条）**
    - 以 `fn l3_*` 命名，仅保留 `<= 3` 条高价值跨进程冒烟：
      1. `l3_worker_handshake_and_render_blocks`：隔离目录启动 `runtime/omp-worker` + `vendor/oh-my-pi`，校验握手、8 类 `RenderBlock` 投影与 Blob 分块。
-     2. `l3_multi_worktree_isolation_and_lsp_cap`：多 Worktree 隔离并发 + 全局 LSP 并发上限 + 退出后 0 孤儿进程、`~/.omp/` 零变动、临时 worktree 清理干净。
+     2. `l3_multi_worktree_isolation_and_lsp_cap`：多 Worktree 隔离并发 + 全局 LSP 并发上限 + 退出后 0 孤儿进程、子进程路径隔离、临时 worktree 清理干净。
      3. `l3_hot_cold_mtp_dispose_and_rehydrate`：`Hot -> Cold-MTP`（`session.dispose()`）释放后经 `winsqlite3` MTP 快速切回并以全新 `createAgentSession` 恢复。
 5. **阶段出口性能基准（`scripts/bench_4_0.py`）、双轨 L3.5 真机审核与 L4 用户终验**
    - 所有性能指标必须在隔离临时目录（`OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP`/`TMP` 全隔离，零碰 `~/.omp/`）下由真实 `bun` + 真实 `vendor/oh-my-pi`（`37662072` + 本仓构建的 `PI_NATIVES_DIR`）+ 真实 `crates/supervisor` `winsqlite3.dll` 实测产生，严禁估算数据。
@@ -36,9 +38,15 @@
 
 | 档位 | 何时执行 | 观测参考线（非报错线） | 内容 |
 | --- | --- | ---: | --- |
-| `--fast` | 每次改动 / 提交前 | `<= 5 s` | 静态不变量、Crate 边界、禁用库、WebView2 槽位、只读 `vendor/oh-my-pi` 锁、Prototype-First Gate、防膨胀与行数闸门、`docs/acceptance.md` 与 `docs/manual-acceptance/m<N>.md` 一致性（`通过`/`可人工验收` 切片禁挂 `待真机审核`/`待人工接管` 且非 `L4-ONLY` 行须绑定 `自动化用例 ID`；`不涉及 UI`、`F01–F17` 与 WIP 行豁免）、8 份核心文档链接（零编译） |
-| `--pr` | 切片合入 `dev4.0` 前 | `<= 60 s` | `--fast` + `test_gate.py` + `runtime/omp-compat` & `runtime/omp-worker` `check:types` 与 `bun test` + `cargo test --locked --offline --manifest-path Cargo.toml -- --skip l3_`（覆盖 L1 + L2 + `l25_*`） |
-| `--milestone` | 里程碑收口 / 升级 OMP 或 Rune | `<= 10 min` | `--pr` + 全仓封顶 `<= 3` 条 `fn l3_*` 冒烟（`--require-l3` 可要求非零）+ 阶段出口真实基准 `scripts/bench_4_0.py`（支持 `--skip-bench` 仅复测 L3） |
+| `--fast` | 开发与定位 | ≤5 s | 静态边界、只读上游、原型矩阵、文件与文档、规格及截图引用。无编译，不读旧的运行结果 |
+| `--pr` | 切片合入 | ≤60 s | 含 fast、Python 单测、两个 Bun 包的类型检查和测试、离线 Rust L1/L2/L2.5。必须实际通过 `m1_fullstack::l25_m1_fullstack_journey` 和五个检查点 |
+| `--milestone` | 里程碑或升级 | ≤10 min | 含 PR、上列三条 L3 的实际通过记录和 A–D 基准。兼容旧参数 `--require-l3`。加 `--skip-bench` 仅覆盖 PR 和 L3，结果为 `partial` |
+
+每次门禁在 `target/gate/<运行 ID>/` 写 `summary.json` 与 `run.log`，遵循 `CARGO_TARGET_DIR`，也可用 `OMP_GATE_OUTPUT` 指定本次 D 盘输出根。每阶段打印开始、结果与耗时。故障先看终端末尾的失败阶段、最近成功阶段和日志。只对本轮实际运行作结论。Rust 关键检查点由断言后写入全新隔离目录，日志和模型正文不能代填。机器结果不改规格或正式验收状态。
+
+L2.5 与[真窗运行器](../.agents/skills/omp-bot-ui-qa/e2e/README.md)共用五个标识。`deny` 核对零副作用，`allow_once` 核对一次追加，`restore` 核对重启历史，`resume_same` 核对原 A 追问及二次重启，`new_after_restart` 核对重启后新建。两条轨道各自出结果。真窗按实际章节报告，机器运行成功不能替代视觉审核、正式包实模或 L4 签收。
+
+候选标识包含 Git 提交及源码、未跟踪输入、锁文件和验证资产的摘要。QA 另记实际可执行文件和旅程，便携包包含其运行时。不同运行不得拼为一次成功，源码、QA 构建、包内 Worker 和正式包分开陈述。途中输入变化、漏跑、检查点缺失、日志异常和清理失败均不能判通过。指向其他构建的历史证据仅作对照。
 
 ### 便携包实测
 
@@ -85,8 +93,6 @@ try {
    - 当 `refs/remotes/upstream/main` 存在时，`git -C vendor/oh-my-pi rev-list --count upstream/main..HEAD` 必须为 `0`；
    - `crates/` 与 `runtime/` 禁止导入或调用 `runRpcMode`。
 3. **HTML + JS Prototype-First Gate（可机检门禁）**：
-   - 必须原样在 `AGENTS.md`、`docs/roadmap.md`、`docs/ui-spec.md`、`docs/testing.md` 四处包含强制条款：
-     `凡路线图中尚未确立对应视觉/交互设计的功能，开工前必须先用 HTML + JS 完成原型图与原型稿确认，实际代码再用 Rust 复刻，未确认原型前不得开工。`
    - 解析 [docs/ui-spec.md](ui-spec.md) 的 `## 原型状态矩阵（Prototype Gate）`（`| 切片 | 原型状态 | 源码模块前缀 | 参考资产 |`）：任何位于 `crates/app/src/` 的非基础文件/模块（`main.rs`、`lib.rs`、`webview.rs`、`shell.rs` 之外）必须仅映射到状态为 `Signed` 或 `TextDecisionOnly` 的切片；若映射到 `Draft`、`Unprototyped` 或未登记，或表中存在非法状态，`--fast` 直接失败。`参考资产` 列禁止引用 `.png`/`.webp`/`.jpg`/`.jpeg`/`.gif` 静态图片，`Signed` 行必须引用至少 1 个 `.html` 原型文件。
    - `crates/` 与 `runtime/` 代码禁止引用 `ui-reference/` 或 `prototypes/`，且 `ui-reference/` 与 `vendor/` 之外严禁跟踪原型 HTML/JS 文件。
 4. **Crate 边界与依赖黑名单**：
@@ -95,13 +101,10 @@ try {
    - 全仓禁止 `wry`、`webview2-com`、`webview2-sys`、`webkit2gtk`、`tauri`、`tauri-runtime-wry`、`cef`、`libcef`、`electron`；`crates/` 禁止 `reqwest`、`hyper`、`ureq`、`tungstenite`、`tokio-tungstenite`、`tokio`。
 5. **M2.4/M2.5 原生 WebView 隔离**：`embeddedbrowserwebview.dll` 与 `webview.rs` 仅限 `crates/app/src/webview.rs`；全部 `crates/` 禁止 `AddHostObjectToScript`、`add_WebMessageReceived`、`PostWebMessageAsJson`、`PostWebMessageAsString`、`SetVirtualHostNameToFolderMapping`、`webview2loader.dll` 及 COM 槽位 `34/35/36/37/49/50`。
 6. **防膨胀与文件行数闸门**：禁跨 crate `#[path = ".../src/..."]` 逃出所属 crate 目录；`crates/*/tests/*.rs` 须为空且 `tests/*/main.rs <= 1`；全仓 `fn l3_* <= 3`；生产代码文件 `> 500` 行告警、`> 800` 行阻断。
-7. **8 份核心文档完整、本地链接有效、UI 审核截图与验收表一致性卡控**：`docs/roadmap.md`、`docs/architecture.md`、`docs/tech-selection.md`、`docs/decisions.md`、`docs/ui-spec.md`、`docs/acceptance.md`、`docs/testing.md`、`docs/fork-ledger.md` 必须齐全，所有本地 Markdown 链接必须指向真实文件或目录；`docs/acceptance.md` 第 6 列（`真机截图与 UI 审核`）凡以 `UI 审核通过` 开头，必须在该列内链接至少 1 张仓库内非忽略且位于 `docs/evidence/` 下的 `.webp`/`.png` 截图；凡非 `不涉及 UI` 的里程碑切片（`M1.*–M9.*`）在 `状态` 标为 `通过` / `可人工验收` 时，第 6 列不得为 `待真机审核` / `待人工接管`，且 `docs/manual-acceptance/m<N>.md` 中对应切片所有非 `L4-ONLY` 行均须填有 `自动化用例 ID`。
+7. **规格与证据**。检查核心文档与本地链接。已建立的切片规格逐行检查编号归属和唯一性、验证层、非 L4 自动化用例 ID，兼容旧结果列。总表一行一个切片，UI 通过必须链接 `docs/evidence/` 下的受控截图并有对应规格。静态门禁只检查结构与引用，实际执行以当次运行结果为准。
 
-## 4. R2 四拍节奏、Beat 1.5 与反内耗纪律
+## 4. 失败处理与复验
 
-1. **编码前 Beat 1.5（5 分钟前置表 + 6 轴快检）**：
-   - 先更新 `docs/manual-acceptance/m<N>.md` 补全切片验收项、`验证层`（仅 4 类纯人工主观/物理项可标 `L4-ONLY`）与 `自动化用例 ID`；
-   - 对高风险跨层切片（M2.6 队列、M3.3 审批、M4.1 多仓 Worktree、M4.4 多窗）按需发起 1 次只读 Challenger 边界反例梳理；
-   - 逐项核对 6 轴行为不变量，覆盖多轮 `N >= 2` 不覆写、`A -> B -> A` 纯只读切换与后台保留、`< 1 s` 中断与真实工具审批、持久化 == 实流 == 重启 MTP == `.jsonl`、打包 `omp-engine.exe` 与旧版 `cli.js` 一致性、0 孤儿 / 0 `~/.omp/` / `< 16 ms` 切换。
-2. **阶段锁**：讨论方案、对齐需求或记录决策时严格停留在文档，未经确认不动 `crates/` 与 `runtime/`。
-3. **同错即停与只复验受影响路径**：同一命令连续 2 次相同根因报错立刻停跑查根因；已通过且未受改动影响的用例不重复重跑。
+按[开发约定](../AGENTS.md)选择出口。隔离在启动前完成，子进程显式指定临时家目录、工作数据和缓存路径，保留工具链安装路径。检查配置及沙箱内的副作用，不遍历真实 `~/.omp/`，也不把这些检查称作系统文件访问审计。
+
+首次异常保留动作、观察值、候选、最近成功点。区分产品不符、工具错误、环境阻塞、版本不符和缺证。先按单一假设验证最短路径与邻近回归。长编译先查进程、日志和已有超时。换命令、会话或工作区不重置同错计数。半次运行不可跨候选拼接，定向成功只覆盖实际路径。UI 复拍上限和权限见[独立 QA](../.agents/agents/omp-bot-ui-qa.md)。

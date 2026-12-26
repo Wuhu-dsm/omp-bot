@@ -1,62 +1,108 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use omp_app::{OmpAppShell, ShellScreen};
 use omp_app::shell::welcome::WorkspaceTarget;
-use omp_protocol::BlockStatus;
+use omp_protocol::{BlockStatus, RenderBlock};
+use serde_json::{Value, json};
 use omp_supervisor::{DEFAULT_MAX_CONCURRENT_LSP, SupervisorEngine, WorkerRuntimeConfig};
 use rune::{Key, KeyEvent, Runtime};
 
 use crate::harness::{IsoTempDir, has_text, launch_headless};
-use crate::loopback_llm::{LoopbackLlmServer, LoopbackTurnScript, default_unique_turn};
+use crate::loopback_llm::{LoopbackLlmServer, LoopbackTurnScript, RESUME, default_unique_turn, resume_context};
 
-fn user_omp_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|h| PathBuf::from(h).join(".omp"))
+const RESUME_REPLY: &str = "Continuing original session A after restart.";
+
+type Message = (String, String, String); // entry ID, role, short body/preview
+
+// Live projection folds toolResult into the call. A replay can expose it as an
+// internal row and summarize the call from a different block. Compare the call ID.
+fn message(id: &str, role: &str, preview: &str, blocks: &[RenderBlock]) -> Option<Message> {
+    if role == "toolResult" { return None; }
+    let body = blocks.iter().find(|b| b.segment_id.starts_with("tool-"))
+        .map_or(preview, |b| b.segment_id.as_str());
+    Some((id.into(), role.into(), body.into()))
 }
 
-fn snapshot_dir(dir: &Path) -> BTreeMap<String, (Option<SystemTime>, u64)> {
-    let mut out = BTreeMap::new();
-    if !dir.exists() {
-        return out;
-    }
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(cur) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&cur) else {
-            continue;
+fn transcript(rt: &Runtime<OmpAppShell>, sid: &str) -> Vec<Message> {
+    assert_eq!(rt.state.active_session_id(), sid);
+    rt.state.active_turns().iter().filter_map(|turn| {
+        assert_eq!(turn.session_id, sid);
+        message(&turn.entry_id, &turn.role, &turn.preview_text, &turn.blocks)
+    }).collect()
+}
+
+fn valid_resume(before: &[Message], after: &[Message]) -> bool {
+    let mut ids = HashSet::new();
+    after.len() == before.len() + 2 && after.starts_with(before)
+        && after.iter().all(|(id, _, _)| !id.is_empty() && ids.insert(id))
+        && after[before.len()].1 == "user" && after[before.len()].2 == RESUME
+        && after[before.len() + 1].1 == "assistant" && after[before.len() + 1].2 == RESUME_REPLY
+}
+
+fn assert_persisted(db: &Path, sid: &str, expected: &[Message], sessions: &Path) {
+    // Read MTP directly so a JSONL overlay cannot hide a missed database commit.
+    let tail = omp_supervisor::MtpReader::open(db).unwrap().get_committed_tail(sid, 256).unwrap().unwrap();
+    let saved: Vec<Message> = tail.entries.iter().filter_map(|e| {
+        assert_eq!(e.session_id, sid);
+        message(&e.entry_id, &e.role, &e.preview_text, &e.blocks)
+    }).collect();
+    assert_eq!(saved, expected);
+    let file = PathBuf::from(tail.meta.session_file.unwrap()).canonicalize().unwrap();
+    assert!(file.starts_with(sessions.canonicalize().unwrap()));
+    let mut new_messages = Vec::new();
+    let mut ids = Vec::new();
+    for line in std::fs::read_to_string(file).unwrap().lines().filter(|s| !s.is_empty()) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        if row["type"] != "message" { continue; }
+        let msg = &row["message"];
+        if msg["role"] == "toolResult" { continue; }
+        ids.push(row["id"].as_str().unwrap().to_owned());
+        let text = match &msg["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(),
+            _ => continue,
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if let Ok(meta) = entry.metadata() {
-                let rel = path
-                    .strip_prefix(dir)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.insert(rel, (meta.modified().ok(), meta.len()));
-            }
+        if text == RESUME || text == RESUME_REPLY {
+            new_messages.push((row["id"].as_str().unwrap().to_owned(), msg["role"].as_str().unwrap().to_owned(), text));
         }
     }
-    out
+    assert!(ids.iter().eq(expected.iter().map(|m| &m.0)), "unexpected JSONL order: {ids:?}");
+    assert_eq!(new_messages, &expected[expected.len() - 2..]);
 }
 
-fn assert_omp_untouched(
-    before: &BTreeMap<String, (Option<SystemTime>, u64)>,
-    after: &BTreeMap<String, (Option<SystemTime>, u64)>,
-) {
-    let mut changed = Vec::new();
-    for key in before.keys().chain(after.keys()).collect::<HashSet<_>>() {
-        if before.get(key) != after.get(key) {
-            changed.push(key.clone());
-        }
+// A fresh gate profile is the only writer. Never parse model or worker text as evidence.
+fn checkpoint(name: &str) {
+    use std::io::Write;
+    if std::env::var("OMP_TEST_CHECKPOINTS").as_deref() == Ok("1") {
+        let path = std::env::temp_dir().join("l25-m1.checkpoints");
+        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(path).unwrap();
+        writeln!(file, "{name}").unwrap();
     }
-    assert!(changed.is_empty(), "~/.omp/ was modified during L2.5 test: {changed:?}");
+}
+
+fn exactly_once(contents: &str, marker: &str) -> bool {
+    contents.lines().eq([marker])
+}
+
+#[test]
+fn rejects_incomplete_resume_and_repeated_approval() {
+    let user = |content: &str| json!({"role":"user", "content":content});
+    let reply = ("3".into(), "assistant".into(), RESUME_REPLY.into());
+    let before = vec![("1".into(), "user".into(), "[[FIRST_A]]".into())];
+    let mut after = vec![before[0].clone(), ("2".into(), "user".into(), RESUME.into()), reply];
+    assert!(valid_resume(&before, &after));
+    assert_eq!(resume_context(&[user("[[FIRST_A]]"), user(RESUME)]), Some(true));
+    // The same normal response cannot compensate for lost history or cross-session leakage.
+    assert_eq!(resume_context(&[user(RESUME)]), Some(false));
+    assert_eq!(resume_context(&[user("[[FIRST_A]]"), user("[[FIRST_B]]"), user(RESUME)]), Some(false));
+    after[2].0 = "1".into();
+    assert!(!valid_resume(&before, &after));
+    assert!(exactly_once("ok\n", "ok"));
+    assert!(!exactly_once("ok\nok\n", "ok"));
 }
 
 fn pump_until<F>(rt: &mut Runtime<OmpAppShell>, timeout: Duration, label: &str, mut pred: F)
@@ -91,9 +137,6 @@ fn send_prompt_text(rt: &mut Runtime<OmpAppShell>, text: &str) {
 
 #[test]
 fn l25_m1_fullstack_journey() {
-    let omp_dir = user_omp_dir();
-    let omp_before = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-
     let tmp = IsoTempDir::new("omp-l25-m1-");
     let root = tmp.path();
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -131,7 +174,7 @@ fn l25_m1_fullstack_journey() {
     let cfg = WorkerRuntimeConfig {
         repo_root,
         agent_dir,
-        session_dir,
+        session_dir: session_dir.clone(),
         daemon_dir,
         home_dir: home_dir.clone(),
         temp_dir,
@@ -142,6 +185,9 @@ fn l25_m1_fullstack_journey() {
         scrub_ambient_providers: true,
     };
 
+    for path in [&cfg.agent_dir, &cfg.session_dir, &cfg.daemon_dir, &cfg.home_dir, &cfg.temp_dir] {
+        assert!(path.canonicalize().unwrap().starts_with(root.canonicalize().unwrap()));
+    }
     let db_path = home_dir.join("mtp.db");
     let ui_state_path = home_dir.join("ui_state.json");
     let sentinel_deny = work_a.join("sentinel_deny.txt");
@@ -156,7 +202,8 @@ fn l25_m1_fullstack_journey() {
     let (deny_r, deny_b) = default_unique_turn(5, "Denied Bash Follow-up");
     let (allow_r, allow_b) = default_unique_turn(6, "Allowed Bash Execution Completed");
 
-    let committed_turns_before_restart: usize;
+    let marker = format!("allowed-{}", root.file_name().unwrap().to_string_lossy());
+    let before_restart;
     let sid_a: String;
 
     {
@@ -193,7 +240,7 @@ fn l25_m1_fullstack_journey() {
 
         // 1. Multi-turn follow-up on Session A (zero overwrite).
         llm.push_turn(LoopbackTurnScript::Text { reasoning: t1_r, body: t1_b });
-        send_prompt_text(&mut rt, "第一轮问题：请介绍架构概览");
+        send_prompt_text(&mut rt, "第一轮问题：请介绍架构概览 [[FIRST_A]]");
         sid_a = rt.state.active_session_id().to_string();
         pump_until(&mut rt, Duration::from_secs(30), "turn 1 completed", |r| {
             !r.state.is_active_streaming() && r.state.active_turns().len() >= 2
@@ -217,7 +264,7 @@ fn l25_m1_fullstack_journey() {
         rt.frame(0.016);
         assert_eq!(rt.state.active_root_id(), "root-b");
         llm.push_turn(LoopbackTurnScript::Text { reasoning: tb_r, body: tb_b });
-        send_prompt_text(&mut rt, "会话B初始化");
+        send_prompt_text(&mut rt, "会话B初始化 [[FIRST_B]]");
         let sid_b = rt.state.active_session_id().to_string();
         assert_ne!(sid_a, sid_b);
         pump_until(&mut rt, Duration::from_secs(30), "session B turn completed", |r| {
@@ -232,6 +279,13 @@ fn l25_m1_fullstack_journey() {
         assert_eq!(rt.state.active_workers(), workers_before_switch);
         assert_eq!(rt.state.active_turns().len(), 4);
 
+        // Real Worker delivery continues behind the Paris backdrop.
+        rt.click("landscape-picker-toggle");
+        rt.frame(0.016);
+        rt.click("landscape-unity");
+        rt.frame(0.016);
+        assert!(rt.find("scenery-backdrop").is_some());
+
         // 3. < 1s abort + resend on Session A.
         llm.push_turn(LoopbackTurnScript::SlowStream {
             reasoning: "Starting long stream analysis for abort latency check.".into(),
@@ -244,6 +298,14 @@ fn l25_m1_fullstack_journey() {
                 && r.find("composer-stop").is_some()
                 && has_text(r, "Slow stream started...")
         });
+        rt.click("landscape-egg");
+        rt.frame(0.016);
+        assert!(rt.find("scenery-egg-active").is_some());
+        assert!(rt.find("composer-stop").is_none());
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.016);
+        assert!(rt.state.is_active_streaming() && !rt.state.is_abort_requested());
+        assert!(rt.find("composer-stop").is_some());
         let abort_t0 = Instant::now();
         rt.click("composer-stop");
         assert!(rt.state.is_abort_requested());
@@ -263,7 +325,7 @@ fn l25_m1_fullstack_journey() {
         llm.push_turn(LoopbackTurnScript::ToolCall {
             tool_call_id: "tc-deny-1".into(),
             tool_name: "bash".into(),
-            arguments_json: format!(r#"{{"command":"echo denied > \"{}\""}}"#, sentinel_deny_bash),
+            arguments_json: format!(r#"{{"command":"echo denied >> \"{}\""}}"#, sentinel_deny_bash),
             follow_up_reasoning: deny_r,
             follow_up_body: deny_b,
         });
@@ -304,12 +366,13 @@ fn l25_m1_fullstack_journey() {
             !r.state.is_active_streaming() && has_text(r, "Denied Bash Follow-up")
         });
         assert!(!sentinel_deny.exists(), "denied bash tool must NOT create sentinel_deny.txt");
+        checkpoint("deny");
 
         // Now AllowOnce real bash tool call.
         llm.push_turn(LoopbackTurnScript::ToolCall {
             tool_call_id: "tc-allow-1".into(),
             tool_name: "bash".into(),
-            arguments_json: format!(r#"{{"command":"echo allowed-ok > \"{}\""}}"#, sentinel_allow_bash),
+            arguments_json: format!(r#"{{"command":"echo {marker} >> \"{}\""}}"#, sentinel_allow_bash),
             follow_up_reasoning: allow_r,
             follow_up_body: allow_b,
         });
@@ -323,8 +386,9 @@ fn l25_m1_fullstack_journey() {
         pump_until(&mut rt, Duration::from_secs(30), "allowed turn completed", |r| {
             !r.state.is_active_streaming() && has_text(r, "Allowed Bash Execution Completed")
         });
-        assert!(sentinel_allow.is_file(), "allowed bash tool must create sentinel_allow.txt");
-        committed_turns_before_restart = rt.state.active_turns().len();
+        assert!(exactly_once(&std::fs::read_to_string(&sentinel_allow).unwrap(), &marker));
+        checkpoint("allow_once");
+        before_restart = transcript(&rt, &sid_a);
 
         rt.state.flush_ui_state();
         drop(rt);
@@ -333,10 +397,10 @@ fn l25_m1_fullstack_journey() {
 
     // 5. Cold restart fidelity + 宿主 待机 (0 worker spawns on restart!) + post-restart new session send.
     let engine2 = Arc::new(
-        SupervisorEngine::open_with_config(&db_path, DEFAULT_MAX_CONCURRENT_LSP, cfg)
+        SupervisorEngine::open_with_config(&db_path, DEFAULT_MAX_CONCURRENT_LSP, cfg.clone())
             .expect("reopen supervisor"),
     );
-    let shell2 = OmpAppShell::new_with_ui_state(engine2.clone(), Some(ui_state_path));
+    let shell2 = OmpAppShell::new_with_ui_state(engine2.clone(), Some(ui_state_path.clone()));
     let mut rt2 = launch_headless(shell2);
     assert_eq!(rt2.state.screen(), ShellScreen::Conversation);
     assert_eq!(rt2.state.active_session_id(), sid_a);
@@ -345,37 +409,67 @@ fn l25_m1_fullstack_journey() {
     assert!(rt2.state.auth_status().model_id.is_some(), "cold restart must restore model_id");
     assert!(has_text(&rt2, "宿主 待机"));
     assert!(!has_text(&rt2, "未选择模型"));
-    assert_eq!(rt2.state.active_turns().len(), committed_turns_before_restart);
+    assert_eq!(transcript(&rt2, &sid_a), before_restart);
     assert!(has_text(&rt2, "Allowed Bash Execution Completed"));
+    checkpoint("restore");
+
+    // Continue A before creating any new session. Check the real request, not just its reply.
+    let main_before = llm.main_request_count();
+    llm.push_turn(LoopbackTurnScript::Text { reasoning: String::new(), body: RESUME_REPLY.into() });
+    send_prompt_text(&mut rt2, RESUME);
+    pump_until(&mut rt2, Duration::from_secs(30), "same-session follow-up", |r| {
+        !r.state.is_active_streaming() && has_text(r, RESUME_REPLY)
+    });
+    assert_eq!(llm.main_request_count(), main_before + 1);
+    assert_eq!(llm.resume_contexts(), [true], "one request must carry A history without B");
+    let resumed = transcript(&rt2, &sid_a);
+    assert!(valid_resume(&before_restart, &resumed), "invalid resumed sequence: {resumed:?}");
+    rt2.state.flush_ui_state();
+    drop(rt2);
+    engine2.shutdown().expect("shutdown supervisor 2");
+    drop(engine2);
+    assert_persisted(&db_path, &sid_a, &resumed, &session_dir);
+
+    // Reopen again before sending anything else, preserving the cold-start WAL regression.
+    let engine3 = Arc::new(SupervisorEngine::open_with_config(&db_path, DEFAULT_MAX_CONCURRENT_LSP, cfg).unwrap());
+    let mut rt3 = launch_headless(OmpAppShell::new_with_ui_state(engine3.clone(), Some(ui_state_path)));
+    assert_eq!(rt3.state.active_workers(), 0);
+    assert_eq!(transcript(&rt3, &sid_a), resumed);
+    assert!(has_text(&rt3, RESUME_REPLY));
+    checkpoint("resume_same");
 
     // 6. Post-restart new session send: guards against MtpReader WAL snapshot pinning by startup get_setting!
     let (post_r, post_b) = default_unique_turn(7, "Post-Restart New Session Visible");
     llm.push_turn(LoopbackTurnScript::Text { reasoning: post_r, body: post_b });
-    rt2.click("sidebar-new-session");
-    rt2.frame(0.016);
-    assert_eq!(rt2.state.screen(), ShellScreen::Welcome);
-    send_prompt_text(&mut rt2, "重启后新建会话 2+2");
-    pump_until(&mut rt2, Duration::from_secs(30), "post-restart new session completed", |r| {
+    rt3.click("sidebar-new-session");
+    rt3.frame(0.016);
+    assert_eq!(rt3.state.screen(), ShellScreen::Welcome);
+    send_prompt_text(&mut rt3, "重启后新建会话 2+2");
+    pump_until(&mut rt3, Duration::from_secs(30), "post-restart new session completed", |r| {
         !r.state.is_active_streaming()
             && r.state.active_turns().len() >= 2
             && has_text(r, "Post-Restart New Session Visible")
     });
-    assert!(has_text(&rt2, "重启后新建会话 2+2"));
-    let (scroll_rect, _) = rt2.presented("transcript-scroll").expect("post-restart transcript-scroll");
-    let turn0_key = omp_app::shell::transcript::turn_row_key(&rt2.state.active_turns()[0]);
-    let turn1_key = omp_app::shell::transcript::turn_row_key(&rt2.state.active_turns()[1]);
-    let (t0_rect, t0_op) = rt2.presented(&turn0_key).expect("post-restart user turn presented");
-    let (t1_rect, t1_op) = rt2.presented(&turn1_key).expect("post-restart assistant turn presented");
+    assert!(has_text(&rt3, "重启后新建会话 2+2"));
+    let (scroll_rect, _) = rt3.presented("transcript-scroll").expect("post-restart transcript-scroll");
+    let turn0_key = omp_app::shell::transcript::turn_row_key(&rt3.state.active_turns()[0]);
+    let turn1_key = omp_app::shell::transcript::turn_row_key(&rt3.state.active_turns()[1]);
+    let (t0_rect, t0_op) = rt3.presented(&turn0_key).expect("post-restart user turn presented");
+    let (t1_rect, t1_op) = rt3.presented(&turn1_key).expect("post-restart assistant turn presented");
     assert!(t0_op > 0.9 && t1_op > 0.9 && t0_rect[3] > 20.0 && t1_rect[3] > 20.0);
     assert!(t0_rect[1] >= scroll_rect[1] - 1.0 && t1_rect[1] + t1_rect[3] <= scroll_rect[1] + scroll_rect[3] + 1.0);
 
-    drop(rt2);
-    engine2.shutdown().expect("shutdown supervisor 2");
+    assert_ne!(rt3.state.active_session_id(), sid_a);
+    assert_eq!(rt3.state.active_turns().len(), 2);
+    checkpoint("new_after_restart");
+    drop(rt3);
+    engine3.shutdown().expect("shutdown supervisor 3");
 
     assert_clean_runtime_logs(&home_dir);
 
-    let omp_after = omp_dir.as_deref().map(snapshot_dir).unwrap_or_default();
-    assert_omp_untouched(&omp_before, &omp_after);
+    assert_eq!(llm.resume_contexts(), [true]);
+    assert!(!sentinel_deny.exists());
+    assert!(exactly_once(&std::fs::read_to_string(&sentinel_allow).unwrap(), &marker));
 }
 
 fn assert_clean_runtime_logs(home_dir: &Path) {

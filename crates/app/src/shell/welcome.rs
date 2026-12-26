@@ -1,11 +1,11 @@
 use omp_protocol::{AuthConfigInput, AuthStatus, OpenSessionSpec, WorkerMode};
-use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text, text_input};
+use rune::{Cursor, El, ScrollSpec, SurfaceFit, col, el, icon, row, text, text_input};
 use rune_edit::TextEdit;
 
 use super::OmpAppShell;
 use super::approval_card::build_error_notice;
 use super::assets::BrandAssets;
-use super::tokens::{LandscapeId, ShellIcons, ShellTokens};
+use super::tokens::{ShellIcons, ShellTokens};
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceTarget {
@@ -299,8 +299,7 @@ pub struct WelcomeViewInput<'a> {
     pub assets: &'a BrandAssets,
     pub scale: f32,
     pub state: &'a WelcomeViewState,
-    pub focused: bool,
-    pub time_secs: f32,
+    pub frame: super::scenery::SceneFrame<'a>,
     pub last_error: Option<&'a str>,
     pub composer_el: El,
     pub available_h: f32,
@@ -311,12 +310,7 @@ pub fn build_welcome_view(input: WelcomeViewInput<'_>) -> El {
     let state = input.state;
     let catboy_img = input.assets.catboy_image(tok.dark, input.scale);
     let catboy_shader = BrandAssets::catboy_shader(
-        tok.dark,
-        tok.landscape,
-        state.catboy_hovered,
-        state.catboy_pointer_uv,
-        state.animate_shaders && input.focused,
-        input.time_secs,
+        *tok, input.frame, state.catboy_hovered, state.catboy_pointer_uv,
     );
     let (mascot_w, mascot_h) = if input.available_h >= 460.0 {
         (270.0, 160.0)
@@ -325,7 +319,7 @@ pub fn build_welcome_view(input: WelcomeViewInput<'_>) -> El {
     } else {
         (135.0, 80.0)
     };
-    let mascot = el()
+    let mut mascot = el()
         .key("welcome-catboy-art")
         .role("img")
         .label("Catboy 徽标")
@@ -337,6 +331,14 @@ pub fn build_welcome_view(input: WelcomeViewInput<'_>) -> El {
             s.set_catboy_pointer_uv(ev.x, ev.y, ev.w, ev.h);
         });
 
+    if tok.landscape.scene().is_some() {
+        mascot = mascot.role("button").cursor(Cursor::Pointer).help("轻点三次，唤醒风景")
+            .on_press(OmpAppShell::pet);
+    }
+    let h = input.frame.viewport[1];
+    let shift = if tok.landscape.scene().is_some() && !state.auth_prompt_open {
+        (0.32 * h - 152.0).clamp(0.0, 0.13 * h)
+    } else { 0.0 };
     let mut hero = col()
         .key("welcome-hero")
         .w_full()
@@ -344,7 +346,7 @@ pub fn build_welcome_view(input: WelcomeViewInput<'_>) -> El {
         .center()
         .gap(14.0)
         .px(16.0)
-        .py(14.0)
+        .pt(14.0).pb(14.0 + shift)
         .child(mascot);
 
     if let Some(err) = input.last_error {
@@ -411,42 +413,4 @@ pub fn build_welcome_view(input: WelcomeViewInput<'_>) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(hero)
-}
-
-pub fn build_landscape_popover(tok: &ShellTokens) -> El {
-    let [s1, s2] = tok.elevated_shadow();
-    let mut panel = col()
-        .key("landscape-picker-popover")
-        .focus_return("landscape-picker-toggle")
-        .w(212.0).padding(6.0).gap(2.0).radius(14.0)
-        .fill(tok.popover)
-        .border(1.0, tok.border_strong)
-        .box_shadow(s1).box_shadow(s2)
-        .child(text("背景风景").font(tok.small_style()).color(tok.muted).px(8.0).py(4.0));
-    for scene in std::iter::once(LandscapeId::None).chain(LandscapeId::ALL_SCENES) {
-        let active = tok.landscape == scene;
-        let dot_color = if scene == LandscapeId::None {
-            tok.muted
-        } else {
-            ShellTokens::resolve(scene.is_dark().unwrap_or(tok.dark), scene, false).accent
-        };
-        let mode_hint = match scene.is_dark() { Some(true) => "深色", Some(false) => "浅色", None => "基色" };
-        panel = panel.child(
-            row()
-                .key(format!("landscape-{}", scene.id_str()))
-                .role("button").label(scene.label()).focusable(true).cursor(Cursor::Pointer)
-                .w_full().px(8.0).py(6.0).gap(8.0).radius(8.0).items_center()
-                .fill(if active { tok.picked } else { Color::TRANSPARENT })
-                .hover_fill(tok.hover).press_scale(0.98)
-                .on_press(move |s: &mut OmpAppShell, tx: &mut Tx| {
-                    s.set_landscape(scene);
-                    s.close_landscape_picker();
-                    tx.set_color_scheme(s.color_scheme());
-                })
-                .child(el().size(10.0, 10.0).radius(999.0).fill(dot_color).shrink_by(0.0))
-                .child(text(scene.label()).font(tok.small_style()).color(if active { tok.ink } else { tok.secondary }).grow(1.0).min_w(0.0).truncate())
-                .child(text(mode_hint).font(tok.small_style()).color(tok.faint).shrink_by(0.0)),
-        );
-    }
-    panel
 }

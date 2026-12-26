@@ -5,7 +5,7 @@ use omp_protocol::{
     BlockStatus, RenderBlock, RenderBlockCategory, TurnProjection, WorkerConnectionState,
 };
 use rune::{BackdropBlur, Cursor, El, GrowthSpec, ScrollSpec, Tx, VirtualFill, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, Markdown, ScrollBar, ScrollBarStyle};
+use rune_kit::{Kit, Markdown, MarkdownStyle, ScrollBar, ScrollBarStyle};
 
 use super::OmpAppShell;
 use super::approval_card::build_error_notice;
@@ -33,6 +33,28 @@ fn status_label(status: BlockStatus) -> &'static str {
     }
 }
 
+fn markdown(tok: &ShellTokens, kit: &Kit, md: Markdown) -> El {
+    let block = if tok.landscape.scene().is_none() {
+        md.build(kit)
+    } else {
+        md.render(&MarkdownStyle::from_kit(kit).strong_color(tok.accent).inline_code_text(tok.secondary_accent))
+    };
+    // Keep Markdown's selectable spans in the transcript group, across turn boundaries.
+    block.selection_group(false)
+}
+
+fn selectable_text(kit: &Kit, body: &str) -> El {
+    text(body.to_owned()).selectable(true).selection_color(kit.selection())
+}
+
+fn user_bubble(tok: &ShellTokens) -> El {
+    let bubble = col().max_w(580.0).min_w(0.0).px(17.0).py(11.0).radius(21.0)
+        .fill(tok.user_bubble).border(1.0, tok.line).box_shadow(tok.bubble_shadow());
+    if tok.landscape.scene().is_some() && tok.user_bubble.a < 1.0 {
+        bubble.backdrop_blur(BackdropBlur::new(12.0))
+    } else { bubble }
+}
+
 fn render_block(
     tok: &ShellTokens,
     icons: &ShellIcons,
@@ -49,7 +71,7 @@ fn render_block(
                 .key(format!("blk-{}", block.block_id))
                 .w_full()
                 .min_w(0.0)
-                .child(Markdown::new(content).key(format!("md-{}", block.block_id)).selectable(true).build(kit))
+                .child(markdown(tok,kit,Markdown::new(content).key(format!("md-{}", block.block_id)).selectable(true)))
         }
         RenderBlockCategory::Thinking => {
             let chev = if thinking_collapsed { icons.chevron_right.as_ref() } else { icons.chevron_down.as_ref() };
@@ -82,7 +104,7 @@ fn render_block(
                     col()
                         .key(format!("thinking-body-{}", block.block_id))
                         .w_full().min_w(0.0).pl(20.0).pt(2.0).pb(6.0)
-                        .child(text(body.to_string()).font(tok.label_style()).color(tok.secondary).w_full().min_w(0.0).wrap().selectable(true)),
+                        .child(selectable_text(kit, body).font(tok.label_style()).color(tok.secondary).w_full().min_w(0.0).wrap()),
                 );
             }
             card
@@ -106,7 +128,7 @@ fn render_block(
                         .child(text(status_label(block.status)).font(tok.small_style()).color(status_color).shrink_by(0.0)),
                 );
             if !body.is_empty() {
-                box_el = box_el.child(text(body.to_string()).font(tok.mono_style()).color(tok.secondary).w_full().min_w(0.0).wrap().selectable(true));
+                box_el = box_el.child(selectable_text(kit, body).font(tok.mono_style()).color(tok.secondary).w_full().min_w(0.0).wrap());
             }
             box_el
         }
@@ -130,10 +152,8 @@ pub fn render_turn_row(
         return row()
             .key(row_key).w_full().py(7.0).justify_end()
             .child(
-                col()
-                    .max_w(580.0).min_w(0.0).px(17.0).py(11.0).radius(21.0)
-                    .fill(tok.user_bubble).border(1.0, tok.line).box_shadow(tok.bubble_shadow())
-                    .child(text(turn.preview_text.clone()).font(tok.body_style()).color(tok.ink).min_w(0.0).wrap().selectable(true)),
+                user_bubble(tok)
+                    .child(selectable_text(kit, &turn.preview_text).font(tok.body_style()).color(tok.ink).min_w(0.0).wrap()),
             );
     }
 
@@ -141,10 +161,9 @@ pub fn render_turn_row(
     if turn.blocks.is_empty() {
         let preview = if turn.preview_text.is_empty() { "正在生成回复…" } else { turn.preview_text.as_str() };
         assistant_col = assistant_col.child(
-            Markdown::new(preview)
+            markdown(tok,kit,Markdown::new(preview)
                 .key(format!("md-preview-{}", turn.entry_id))
-                .selectable(true)
-                .build(kit),
+                .selectable(true)),
         );
     } else {
         for block in &turn.blocks {
@@ -210,14 +229,15 @@ pub fn build_transcript_area(inp: TranscriptAreaInput<'_>) -> El {
     let show_waiting = inp.is_streaming && !has_live_assistant;
     let mut content = col()
         .key("transcript-content")
-        .w_full().max_w(736.0).min_w(0.0).pt(16.0).pb(20.0).selection_group(true)
+        .on_layout(|s: &mut OmpAppShell, rect| s.scenery.text_rect = rect)
+        .w_full().max_w(if tok.landscape.scene().is_some() { 800.0 } else { 736.0 }).min_w(0.0).pt(16.0).pb(20.0).selection_group(true)
         .child(
             col()
                 .key(inp.rows_key.to_string())
                 .w_full()
                 .growth(GrowthSpec::default())
                 .virtual_fill(VirtualFill::Eager)
-                .virtual_rows_version(inp.turn_version)
+                .virtual_rows_version((inp.turn_version, tok.landscape as u8, tok.dark, tok.user_bubble.a.to_bits()))
                 .virtual_rows::<OmpAppShell>(
                     inp.turns.len(),
                     72.0,
@@ -230,15 +250,14 @@ pub fn build_transcript_area(inp: TranscriptAreaInput<'_>) -> El {
                     },
                 ),
         );
+    let kit = tok.rune_kit();
     if let Some(prompt_text) = inp.pending_user_prompt.filter(|s| !s.is_empty()) {
         content = content.child(
             row()
                 .key("pending-user-bubble").w_full().py(7.0).justify_end()
                 .child(
-                    col()
-                        .max_w(580.0).min_w(0.0).px(17.0).py(11.0).radius(21.0)
-                        .fill(tok.user_bubble).border(1.0, tok.line).box_shadow(tok.bubble_shadow())
-                        .child(text(prompt_text.to_string()).font(tok.body_style()).color(tok.ink).min_w(0.0).wrap().selectable(true)),
+                    user_bubble(tok)
+                        .child(selectable_text(&kit, prompt_text).font(tok.body_style()).color(tok.ink).min_w(0.0).wrap()),
                 ),
         );
     }
@@ -256,13 +275,17 @@ pub fn build_transcript_area(inp: TranscriptAreaInput<'_>) -> El {
                 .child(text(wait_text).font(tok.body_style()).color(tok.muted)),
         );
     }
-    let bar_style = ScrollBarStyle::from_kit(&tok.rune_kit())
+    let bar_style = ScrollBarStyle::from_kit(&kit)
         .inside().always_visible()
         .thumb(tok.border_strong.alpha(0.65)).thumb_hover(tok.secondary);
     let list = col()
         .key(inp.scroll_key.to_string())
         .w_full().grow(1.0).min_h(0.0).items_center()
         .scroll(ScrollSpec::stick_bottom())
+        .on_scroll_offset_state(|s: &mut OmpAppShell, pos, tx| {
+            s.scenery.scroll_y = pos.offset[1];
+            tx.live_only();
+        })
         .on_scroll_tail_gap_if(24.0, |s: &mut OmpAppShell, far| s.set_transcript_far_from_bottom(far))
         .child(col().key("transcript-inner").w_full().px(16.0).items_center().child(content))
         .scroll_bar_styled(bar_style);
@@ -395,5 +418,3 @@ pub fn apply_connection_state(
         }
     }
 }
-
-

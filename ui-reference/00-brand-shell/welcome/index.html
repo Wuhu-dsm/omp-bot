@@ -44,6 +44,7 @@
     <header>
       <h1>Catboy 欢迎页</h1>
       <div class="tools">
+        <a id="games" href="../scenery/preview/games.html">十一景互动 ↗</a>
         <a id="art-source" href="dark-coat/catboy-dark.svg">深色矢量稿</a>
         <a href="dark-coat/catboy.wgsl">Shader 源码</a>
       </div>
@@ -62,6 +63,7 @@
       </figcaption>
     </figure>
   </main>
+  <script src="../scenery/preview/game/themes.js"></script>
   <script>
     const gallery = [
       { name: "霓虹港", dark: true, page: "#17162f", control: "#211f42", accent: "#49e3ef" },
@@ -74,6 +76,7 @@
       { name: "无背景 · 深色", dark: true, page: "#1b1d20", control: "#20222a", accent: "#90d8ff" },
       { name: "无背景 · 浅色", dark: false, page: "#f6eee2", control: "#fbf2e6", accent: "#337772" },
     ];
+    gallery.push(...gameThemes.map((t,i)=>({ name: t.label, dark:t.mode==="dark", page:t.stock, control:t.chrome, accent:t.accent, id:t.id, frame:7+i })));
     const bar = document.getElementById("scenes");
     const frame = document.getElementById("frame");
     const link = document.getElementById("frame-link");
@@ -104,19 +107,23 @@
       style.setProperty("--ink", scene.dark ? "#f2f3f9" : "#3b2f25");
       style.setProperty("--muted", scene.dark ? "#c5c8da" : "#685444");
       style.setProperty("--edge", scene.dark ? "#556077" : "#c2b5a6");
-      const caption = index < 7 ? scene.name + (scene.dark ? " · 深色" : " · 浅色") : scene.name;
+      const caption = index < 7 || scene.id ? scene.name + (scene.dark ? " · 深色" : " · 浅色") : scene.name;
+      const games = document.getElementById("games");
+      const live = scene.id ?? classicThemes[index]?.id;
+      games.href = "../scenery/preview/games.html" + (live ? "#" + live : "");
+      games.textContent = live ? "进入" + scene.name + " ↗" : "十一景互动 ↗";
       const art = document.getElementById("art-source");
       art.href = scene.dark ? "dark-coat/catboy-dark.svg" : "catboy.svg";
       art.textContent = scene.dark ? "深色矢量稿" : "浅色矢量稿";
       const coat = scene.dark ? "烟紫灰" : "奶油色";
       document.getElementById("caption").textContent = caption + " · " + coat;
       frame.alt = caption + "的 Catboy 欢迎页";
-      const still = "full-width-status/catboy-" + index + ".png";
+      const still = scene.id ? "../scenery/preview/frames/palette-" + scene.frame + ".png" : "full-width-status/catboy-" + index + ".png";
       const clip = clips.get(index);
       const moving = Boolean(clip && playing);
       link.href = still;
       frame.src = moving ? clip : still;
-      mode.textContent = moving ? "Rune 离屏动效" : "Rune 离屏截图";
+      mode.textContent = scene.id ? "WebGL 2 原型实渲" : moving ? "Rune 离屏动效" : "Rune 离屏截图";
       motionToggle.hidden = !clip;
       motionToggle.setAttribute("aria-pressed", String(moving));
       motionToggle.textContent = moving ? "暂停动效" : "播放动效";

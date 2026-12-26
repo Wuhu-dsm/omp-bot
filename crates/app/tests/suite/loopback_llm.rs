@@ -31,12 +31,25 @@ pub enum LoopbackTurnScript {
     },
 }
 
+pub const RESUME: &str = "重启后请继续上个话题 [[RESUME_A]]";
+
+// Only retain the verdict for each targeted main request. The reply is scripted independently.
+pub fn resume_context(messages: &[Value]) -> Option<bool> {
+    let (last, prior) = messages.split_last()?;
+    if last["role"] != "user" || !last["content"].to_string().contains(RESUME) {
+        return None;
+    }
+    let seen = |marker: &str| prior.iter().any(|m| m["role"] == "user" && m["content"].to_string().contains(marker));
+    Some(seen("[[FIRST_A]]") && !seen("[[FIRST_B]]"))
+}
+
 #[derive(Default)]
 struct ServerScriptState {
     turns: VecDeque<LoopbackTurnScript>,
     pending_tool_follow_up: Option<(String, String)>,
     main_requests: usize,
     helper_requests: usize,
+    resume_contexts: Vec<bool>,
 }
 
 pub struct LoopbackLlmServer {
@@ -88,6 +101,10 @@ impl LoopbackLlmServer {
 
     pub fn push_turn(&self, script: LoopbackTurnScript) {
         self.state.lock().unwrap().turns.push_back(script);
+    }
+
+    pub fn resume_contexts(&self) -> Vec<bool> {
+        self.state.lock().unwrap().resume_contexts.clone()
     }
 
     pub fn main_request_count(&self) -> usize {
@@ -274,6 +291,9 @@ fn handle_connection(
     let script = {
         let mut st = state.lock().unwrap();
         st.main_requests += 1;
+        if let Some(valid) = parsed["messages"].as_array().and_then(|msgs| resume_context(msgs)) {
+            st.resume_contexts.push(valid);
+        }
         let call_num = st.main_requests;
         if is_tool_followup {
             let (reasoning, body) = st.pending_tool_follow_up.take().unwrap_or_else(|| {

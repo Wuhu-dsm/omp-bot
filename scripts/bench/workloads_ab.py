@@ -31,7 +31,7 @@ def run_workload_a(
     daemon_dir = Path(env["OMP_DAEMON_DIR"])
 
     daemon_proc = subprocess.Popen(
-        ["bun", str(UPSTREAM_CLI), "__omp_worker_daemon"],
+        ["bun", "--no-env-file", str(UPSTREAM_CLI), "__omp_worker_daemon"],
         cwd=str(REPO_ROOT),
         env=env,
         stdout=subprocess.PIPE,
@@ -47,7 +47,7 @@ def run_workload_a(
         while time.monotonic() < deadline:
             if (daemon_dir / "token").exists() and (daemon_dir / "daemon.db").exists():
                 probe_out = subprocess.check_output(
-                    ["bun", str(driver), "probe-daemon"],
+                    ["bun", "--no-env-file", str(driver), "probe-daemon"],
                     cwd=str(REPO_ROOT),
                     env=env,
                     text=True,
@@ -69,7 +69,7 @@ def run_workload_a(
         repo0_wts = [w for w in worktrees if w["repo_idx"] == 0]
         assert len(repo0_wts) == 10
 
-        batch_worker = BunRpcClient(["bun", str(WORKER_CLI), "--stdio"], cwd=REPO_ROOT, env=env)
+        batch_worker = BunRpcClient(["bun", "--no-env-file", str(WORKER_CLI), "--stdio"], cwd=REPO_ROOT, env=env)
         spawned_pids.add(batch_worker.pid)
         try:
             for wt in repo0_wts:
@@ -100,7 +100,7 @@ def run_workload_a(
         warm_reuse_count = 0
         try:
             for r_idx in range(4):
-                w = BunRpcClient(["bun", str(WORKER_CLI), "--stdio"], cwd=REPO_ROOT, env=env)
+                w = BunRpcClient(["bun", "--no-env-file", str(WORKER_CLI), "--stdio"], cwd=REPO_ROOT, env=env)
                 spawned_pids.add(w.pid)
                 full_workers[r_idx] = w
                 wt = next(item for item in worktrees if item["repo_idx"] == r_idx)
@@ -147,7 +147,7 @@ def run_workload_a(
         wt_manifest = tmp_root / "wt_cleanup.json"
         wt_manifest.write_text(json.dumps(worktrees), encoding="utf-8")
         cleanup_out = subprocess.check_output(
-            ["bun", str(driver), "cleanup-worktrees", str(wt_manifest)],
+            ["bun", "--no-env-file", str(driver), "cleanup-worktrees", str(wt_manifest)],
             cwd=str(REPO_ROOT),
             env=env,
             text=True,
@@ -234,7 +234,7 @@ def run_workload_b(
             }
         )
 
-    worker = BunRpcClient(["bun", str(driver), "host-stdio"], cwd=REPO_ROOT, env=env)
+    worker = BunRpcClient(["bun", "--no-env-file", str(driver), "host-stdio"], cwd=REPO_ROOT, env=env)
     spawned_pids.add(worker.pid)
 
     checkpoints: list[dict[str, Any]] = []

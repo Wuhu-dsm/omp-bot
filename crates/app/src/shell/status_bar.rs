@@ -6,7 +6,10 @@ use super::assets::BrandAssets;
 use super::composer::{ComposerDockInput, build_composer_dock};
 use super::tokens::{LandscapeId, ShellIcons, ShellTokens};
 use super::transcript::{TranscriptAreaInput, build_transcript_area};
-use super::welcome::{WelcomeViewInput, build_landscape_popover, build_pre_submit_pills, build_welcome_view};
+use super::scenery::{DRAWER, SceneFrame};
+use super::scenery_controls::{toolbar, panorama, filmstrip};
+use super::scenery_ui::{build_landscape_drawer, build_landscape_popover};
+use super::welcome::{WelcomeViewInput, build_pre_submit_pills, build_welcome_view};
 use super::{OmpAppShell, ShellScreen};
 
 pub const TOPBAR_HEIGHT: f32 = 44.0;
@@ -85,7 +88,7 @@ fn build_icon_button(
         .child(glyph)
 }
 
-pub fn build_topbar(
+fn build_topbar(
     tok: &ShellTokens,
     home_icon: Option<&OwnedIcon>,
     icons: &ShellIcons,
@@ -94,11 +97,14 @@ pub fn build_topbar(
     trailing_inset: f32,
     crumb_proj: &str,
     crumb_title: &str,
+    frame: SceneFrame,
 ) -> El {
+    let compact = frame.viewport[0] - trailing_inset - if frame.motion.drawer { DRAWER } else { 0.0 } < 800.0;
     let version = (
         tok.dark, tok.landscape as u8, tok.high_contrast,
         sidebar_visible, picker_open, trailing_inset.to_bits(),
         crumb_proj, crumb_title,
+        (compact,frame.motion.lit(),frame.motion.paused,frame.motion.drawer),
     );
     memo("shell-topbar", version, || {
         let landscape_color = if tok.landscape != LandscapeId::None || picker_open { tok.accent } else { tok.secondary };
@@ -107,6 +113,7 @@ pub fn build_topbar(
         let theme_fallback = if tok.dark { "日" } else { "月" };
         let controls = row()
             .key("topbar-controls").no_window_drag().shrink_by(0.0).gap(4.0).items_center()
+            .child(toolbar(tok,frame,compact))
             .child(
                 build_icon_button(tok, "landscape-picker-toggle", "切换背景风景", "背景风景", icons.landscape.as_ref(), "景", landscape_color, picker_open)
                     .on_press(|s: &mut OmpAppShell| s.toggle_landscape_picker()),
@@ -130,7 +137,7 @@ pub fn build_topbar(
                 );
         }
         let mut crumb = row().key("topbar-crumb").min_w(0.0).shrink().gap(7.0).items_center();
-        if !crumb_proj.is_empty() {
+        if !compact && !crumb_proj.is_empty() {
             crumb = crumb
                 .child(text(crumb_proj.to_string()).key("topbar-crumb-proj").font(tok.label_style()).color(tok.muted).shrink_by(0.0))
                 .child(text("/").key("topbar-crumb-sep").font(tok.label_style()).color(tok.faint).shrink_by(0.0));
@@ -152,7 +159,7 @@ fn activity_badge(tok: &ShellTokens, activity: &SessionActivityState) -> Option<
     }
 }
 
-pub fn build_sidebar(
+fn build_sidebar(
     tok: &ShellTokens,
     home_icon: Option<&OwnedIcon>,
     icons: &ShellIcons,
@@ -160,6 +167,8 @@ pub fn build_sidebar(
     sessions: &[SessionListItem],
     active_session_id: &str,
     screen: ShellScreen,
+    assets: &BrandAssets,
+    frame: SceneFrame,
 ) -> El {
     let mut list = col().key("sidebar-list").w_full().gap(2.0);
     if sessions.is_empty() {
@@ -214,11 +223,13 @@ pub fn build_sidebar(
     new_btn = new_btn.child(text("新建会话").font(tok.label_style()).color(tok.ink));
 
     let mut side = col()
-        .key("shell-sidebar").w(width).h_full().px(12.0).pb(12.0).gap(8.0)
+        .key("shell-sidebar").w(width).shrink_by(0.0).h_full().px(14.0).pb(10.0).gap(8.0)
         .fill(tok.rail_surface)
         .child(
             row().key("sidebar-header").w_full().h(TOPBAR_HEIGHT).items_center().justify_between().window_drag()
                 .child(build_home_button(tok, home_icon))
+                .child(text("Catboy").font(rune::TextStyle::new(16.0,630.0)).color(tok.ink).pl(5.0))
+                .child(spacer())
                 .child(
                     build_icon_button(tok, "sidebar-collapse-toggle", "收起侧边栏", "收起侧边栏 (Ctrl+B)", icons.sidebar.as_ref(), "栏", tok.secondary, false)
                         .on_press(|s: &mut OmpAppShell| s.toggle_sidebar()),
@@ -226,14 +237,23 @@ pub fn build_sidebar(
         )
         .child(new_btn)
         .child(text("会话").key("sidebar-section-label").font(tok.small_style()).color(tok.muted).pt(6.0).px(10.0))
-        .child(list)
-        .child(spacer());
-    if tok.landscape != LandscapeId::None { side = side.backdrop_blur(BackdropBlur::new(24.0)); }
+        .child(col().key("session-list-scroll").grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec::default()).child(list))
+        .child(filmstrip(tok,assets,frame));
+    if tok.landscape != LandscapeId::None && !frame.solid {
+        side = side.backdrop_blur(BackdropBlur::new(24.0).saturate(1.12))
+            .gradient(tok.stock.alpha(0.19), tok.stock.alpha(0.0))
+            .border_sides([0.0,1.0,0.0,0.0],tok.line);
+        if frame.motion.lit() {
+            let glow = Color::srgb(tok.landscape.scene().unwrap().prism[0]);
+            side = side.border_sides([0.0,2.0,0.0,0.0],glow.alpha(0.36))
+                .box_shadow(rune::Shadow { x: -12.0, y: 0.0, blur: 44.0, spread: 0.0, color: glow.alpha(0.19), inset: true });
+        }
+    }
     if tok.high_contrast { side = side.border_sides([0.0, 1.0, 0.0, 0.0], tok.border); }
     side
 }
 
-pub struct ShellChromeInput<'a> {
+struct ShellChromeInput<'a> {
     pub tok: &'a ShellTokens,
     pub assets: &'a BrandAssets,
     pub icons: &'a ShellIcons,
@@ -250,13 +270,13 @@ pub struct ShellChromeInput<'a> {
     pub client_rss_bytes: u64,
     pub host_rss_bytes: u64,
     pub active_workers: usize,
-    pub focused: bool,
-    pub time_secs: f32,
+    pub frame: SceneFrame<'a>,
+    pub drawer: Option<El>,
     pub main_body: El,
     pub composer_el: Option<El>,
 }
 
-pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
+fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
     let tok = input.tok;
     let home_icon = input.assets.home_icon();
     let (crumb_proj, crumb_title) = match input.screen {
@@ -276,23 +296,10 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
             .unwrap_or_else(|| (String::new(), "当前会话".into())),
     };
     let has_scenery = tok.landscape != LandscapeId::None;
-    let backdrop = input.assets.landscape_image(tok.landscape).map(|img| {
-        let mut bg = el()
-            .key("scenery-backdrop")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .pixels_fit(img.pixels(), SurfaceFit::Fill);
-        if let Some(sh) = BrandAssets::landscape_shader(tok.landscape, input.focused, input.time_secs) {
-            bg = bg.shader(sh);
-        }
-        bg
-    });
-    let scrim = has_scenery.then(|| {
-        el()
-            .key("scenery-scrim")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(tok.scenery_scrim)
-            .shader(BrandAssets::scrim_shader(tok.dark))
-    });
+    let frame = input.frame;
+    let scrim = has_scenery.then(|| el().key("scenery-scrim")
+        .pin(Some(0.0), Some(0.0), Some(0.0), None).h(110.0).inert()
+        .gradient(tok.scenery_scrim, tok.stock.alpha(0.0)));
     let mut workspace = col()
         .key("shell-workspace")
         .grow(1.0)
@@ -310,6 +317,7 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
             input.trailing_inset,
             &crumb_proj,
             &crumb_title,
+            frame,
         ))
         .child(input.main_body);
     if let Some(composer_el) = input.composer_el {
@@ -325,16 +333,23 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
             input.sessions,
             input.active_session_id,
             input.screen,
+            input.assets,
+            frame,
         )
     });
+    let overlay = frame.viewport[0] < 760.0;
+    let drawer = input.drawer.map(|d| if overlay { d.pin(None, Some(0.0), Some(0.0), None) } else { d });
+    let veil = (overlay && drawer.is_some()).then(|| el().key("drawer-veil")
+        .pin(Some(0.0),Some(0.0),Some(0.0),Some(0.0)).fill(Color::srgb(0x0c1119).alpha(0.26))
+        .on_background_press(OmpAppShell::toggle_drawer));
     let top_area = row()
         .key("shell-top-area")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .children(backdrop)
         .children(sidebar)
-        .child(workspace);
+        .child(workspace)
+        .children(veil).children(drawer);
     let status = build_status_bar(
         tok,
         &input.model_label,
@@ -344,54 +359,69 @@ pub fn compose_shell_root(input: ShellChromeInput<'_>) -> El {
         input.active_workers,
     );
 
-    let mut root = col()
-        .key("shell-root")
-        .w_full()
-        .h_full()
-        .fill(tok.stock)
-        .child(top_area)
-        .child(status);
-
-    if input.picker_open {
-        root = root
-            .child(
-                el()
-                    .key("landscape-picker-backdrop")
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .on_press(|s: &mut OmpAppShell| s.close_landscape_picker()),
-            )
-            .child(
-                build_landscape_popover(tok)
-                    .anchored("landscape-picker-toggle", Side::Bottom, Align::End, 6.0),
-            );
-    }
-    root
+    col().key("shell-chrome").w_full().h_full().child(top_area).child(status)
 }
 
 impl OmpAppShell {
     pub fn build_shell_view_with_viewport(&self, scale: f32, focused: bool, viewport_width: f32, viewport_height: f32, trailing_inset: f32) -> El {
         self.last_viewport_width.set(viewport_width);
         let tok = self.tokens();
-        let time_secs = (self.frame_time_ms as f32) / 1000.0;
+        let frame = self.scene_frame(focused, viewport_width, viewport_height);
+        let mut root = col().key("shell-root").w_full().h_full().fill(tok.stock);
+        if let Some(img) = self.assets.landscape_image(tok.landscape) {
+            let bg = el().key(if frame.motion.lit() { "scenery-egg-active" } else { "scenery-backdrop" })
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels_fit(img.pixels(), SurfaceFit::Fill)
+                .shader(self.assets.landscape_shader(&tok, frame, &img));
+            root = root.child(bg)
+                .on_pointer_move_local(|s: &mut Self, pt, tx| {
+                    let was_hot = s.scenery.hot();
+                    let hidden = s.scenery.hide_tools;
+                    s.scenery.track(pt.window_x, pt.window_y);
+                    if !hidden && was_hot == s.scenery.hot() { tx.live_only(); }
+                })
+                .on_hover_change(|s: &mut Self, inside, _| s.scenery.inside = inside)
+                .on_background_press(Self::scene_press);
+            if frame.motion.hot() { root = root.cursor(Cursor::Pointer); }
+        }
+        if !frame.immersive {
+            root = root.child(self.chrome(tok, frame, scale, trailing_inset));
+        } else if self.scenery.zen && (!self.scenery.hide_tools || self.landscape_picker_open) {
+            root = root.child(panorama(&tok, frame));
+        }
+        if self.landscape_picker_open {
+            let edge = if self.scenery.zen { Side::Top } else { Side::Bottom };
+            root = root.child(el().key("landscape-picker-backdrop")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_background_press(Self::close_landscape_picker))
+                .child(build_landscape_popover(&tok,&self.assets,viewport_width,viewport_height)
+                    .anchored("landscape-picker-toggle", edge, Align::End, 6.0));
+        }
+        root
+    }
+
+    fn chrome(&self, tok: ShellTokens, frame: SceneFrame, scale: f32, trailing_inset: f32) -> El {
+        let [viewport_width, viewport_height] = frame.viewport;
+        let drawer = self.scenery.drawer.then(|| build_landscape_drawer(self,tok,viewport_height-STATUS_BAR_HEIGHT));
+        let trailing_inset = if drawer.is_some() && viewport_width >= 760.0 { 0.0 } else { trailing_inset };
         let model_label = self.welcome.auth_status.model_id.clone().unwrap_or_else(|| "未选择模型".into());
         let target = &self.targets[self.selected_target_idx];
         let is_welcome = self.screen == ShellScreen::Welcome;
-        let sidebar_visible = self.is_sidebar_visible(viewport_width);
-        let sidebar_width = if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { (viewport_width * 0.62).clamp(160.0, 252.0) } else { 252.0 };
+        let sidebar_visible = self.is_sidebar_visible(viewport_width) && (drawer.is_none() || viewport_width >= 1000.0);
+        let sidebar_width = if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { (viewport_width * 0.62).clamp(160.0, 252.0) } else { (viewport_width * 0.20).clamp(226.0, 252.0) };
         let approval_el = self.pending_approval.as_ref().map(|c| build_approval_card(&tok, c, self.now_ms()));
         let pre_submit = is_welcome.then(|| build_pre_submit_pills(&tok, &self.icons, target));
         let composer_el = build_composer_dock(ComposerDockInput {
             tok: &tok, icons: &self.icons, draft: self.active_composer(), approval: approval_el,
             pre_submit_pills: pre_submit, read_only: self.read_only, is_streaming: self.is_streaming,
             abort_requested: self.abort_requested, needs_reconcile: self.needs_reconcile,
-            is_welcome, embedded: is_welcome, model_label: model_label.clone(),
+            is_welcome, embedded: is_welcome, model_label: model_label.clone(), frame,
         });
         let available_h = (viewport_height - TOPBAR_HEIGHT - STATUS_BAR_HEIGHT).max(0.0);
         let (main_body, dock_composer) = match self.screen {
             ShellScreen::Welcome => (
                 build_welcome_view(WelcomeViewInput {
                     tok: &tok, assets: &self.assets, scale, state: &self.welcome,
-                    focused, time_secs, last_error: self.last_error.as_deref(), composer_el, available_h,
+                    frame, last_error: self.last_error.as_deref(), composer_el, available_h,
                 }),
                 None,
             ),
@@ -419,10 +449,8 @@ impl OmpAppShell {
             picker_open: self.landscape_picker_open, trailing_inset, sessions: &self.session_items,
             active_session_id: &self.active_session_id, screen: self.screen, target_label: target.label.clone(),
             model_label, usage: &self.usage, client_rss_bytes: Self::memory_rss_bytes(),
-            host_rss_bytes: self.host_rss_bytes, active_workers: self.active_workers, focused, time_secs,
+            host_rss_bytes: self.host_rss_bytes, active_workers: self.active_workers, frame, drawer,
             main_body, composer_el: dock_composer,
         })
     }
 }
-
-

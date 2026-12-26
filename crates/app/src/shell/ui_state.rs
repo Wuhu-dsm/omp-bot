@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use super::{LandscapeId, OmpAppShell};
+
 use serde::{Deserialize, Serialize};
 
 pub const UI_STATE_DEBOUNCE_MS: u64 = 250;
@@ -8,6 +10,8 @@ pub const UI_STATE_DEBOUNCE_MS: u64 = 250;
 pub struct UiState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_active_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    appearance: Option<Appearance>,
 }
 
 /// Lightweight debounced frontend UI state (`ui_state.json`), strictly separate from `mtp.db`.
@@ -76,5 +80,48 @@ impl UiStateStore {
             let _ = std::fs::write(path, json);
         }
         self.dirty = false;
+    }
+}
+
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Appearance {
+    landscape: String,
+    dark: bool,
+    paused: bool,
+    solid: bool,
+    last_light: String,
+    last_dark: String,
+}
+
+impl OmpAppShell {
+    pub(super) fn restore_appearance(&mut self) {
+        let Some(a) = self.ui_state.state.appearance.as_ref() else { return };
+        self.landscape = LandscapeId::from_str_id(&a.landscape);
+        self.dark = self.landscape.is_dark().unwrap_or(a.dark);
+        let m = &mut self.scenery;
+        m.paused = a.paused;
+        m.solid = a.solid;
+        let light = LandscapeId::from_str_id(&a.last_light);
+        let dark = LandscapeId::from_str_id(&a.last_dark);
+        if light.is_dark() == Some(false) { m.last_light = light; }
+        if dark.is_dark() == Some(true) { m.last_dark = dark; }
+        m.last = if self.landscape != LandscapeId::None { self.landscape }
+            else if self.dark { m.last_dark } else { m.last_light };
+    }
+
+    pub(super) fn save_appearance(&mut self) {
+        let m = &self.scenery;
+        self.ui_state.state.appearance = Some(Appearance {
+            landscape: self.landscape.id_str().into(),
+            dark: self.dark,
+            paused: m.paused,
+            solid: m.solid,
+            last_light: m.last_light.id_str().into(),
+            last_dark: m.last_dark.id_str().into(),
+        });
+        self.ui_state.dirty_since_ms = self.now_ms();
+        self.ui_state.dirty = true;
     }
 }

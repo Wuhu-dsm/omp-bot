@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-25T08:50:10.671516+00:00",
-  "total_files": 152,
+  "generated_at": "2026-12-26T10:14:25.617588+00:00",
+  "total_files": 195,
   "files": [
     {
       "path": "00-brand-shell/welcome/index.html",
       "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\catboy\\index.html",
-      "bytes": 6822,
-      "sha256": "183e8503e339bf4b6ff61a8f0e8de3a57062535a8d1deefe50b1fdd4969039cc",
-      "note": "Catboy 欢迎页交互总览"
+      "bytes": 7380,
+      "sha256": "a630eafa0b7ef54b3bdb81e6e7daae5413061e90a1cf3b039d0d4443f6dd6255",
+      "note": "Catboy 欢迎页与十一景工作台入口"
     },
     {
       "path": "00-brand-shell/welcome/catboy.svg",
@@ -446,9 +446,9 @@
     {
       "path": "00-brand-shell/scenery/preview/palette.html",
       "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\backgrounds\\preview\\palette.html",
-      "bytes": 5195,
-      "sha256": "eb794d239c030c56caca8ea7d86b8256aa02b33e0e23351b2bfc281ef944b61f",
-      "note": "七景配色离线预览页"
+      "bytes": 6075,
+      "sha256": "b00bef91105e18bbd7a310900eea1c1a2432f2cbeee77c0e3324267c4b10e644",
+      "note": "十一景配色与交互稿入口"
     },
     {
       "path": "00-brand-shell/scenery/app-webp/farm.webp",
@@ -572,9 +572,9 @@
     {
       "path": "00-brand-shell/theme-colors.json",
       "source": "D:\\Codex\\outputs\\omp-bot-ui-handoff-87118e2\\archive\\theme-colors.json",
-      "bytes": 6258,
-      "sha256": "c8005ae847ae92206d5f022728800120b3c59e6cfab9bf1ccd0191d4b663ad7c",
-      "note": "深浅基色与七景联动色值"
+      "bytes": 7518,
+      "sha256": "9920e28ee289de8fac691d6071b2a2cfbff0cdeb46c764a3fb151d50d94f6a0b",
+      "note": "深浅基色、七景定稿与四款游戏原型色值"
     },
     {
       "path": "00-brand-shell/fonts/Geist.ttf",
@@ -1065,6 +1065,307 @@
       "bytes": 4303440,
       "sha256": "ba9a258a2f0b45d2060e8b01d1971cd80d74d54967209a591a0f84982c0de479",
       "note": "M5.1 首配与账号现存草案"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/commonwealth.webp",
+      "source": "00-brand-shell/scenery/originals/commonwealth.png",
+      "bytes": 482432,
+      "sha256": "08b47d28395efb316e09c35bd063bc59147f9eda0ee210d306ec162c067f7fe4",
+      "note": "原尺寸 WebP 纹理"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/commonwealth.webp",
+      "source": "00-brand-shell/scenery/originals/commonwealth.png",
+      "bytes": 81670,
+      "sha256": "cb480b322a469223e6517919a3cb933339ca15013fc594dac97bfba309229dcd",
+      "note": "游戏风景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/toussaint.webp",
+      "source": "00-brand-shell/scenery/originals/toussaint.png",
+      "bytes": 108542,
+      "sha256": "9444bcfc4e9d2c19a845cb63f121a5f039fbb5dd3c99f4b8a242d1520c3258e4",
+      "note": "游戏风景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/unity.webp",
+      "source": "00-brand-shell/scenery/originals/unity.png",
+      "bytes": 92348,
+      "sha256": "f9ccc607c65c5f418d0e8b07a44547c2753a27d32bcdcd187f19c68af7c7cdf6",
+      "note": "游戏风景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/previews/wulin.webp",
+      "source": "00-brand-shell/scenery/originals/wulin.png",
+      "bytes": 93888,
+      "sha256": "ed89ec70f79a40b8eee03a18901a0584955dd855a9a9c97ba71bb99b75c8321c",
+      "note": "游戏风景缩略图"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/toussaint.webp",
+      "source": "00-brand-shell/scenery/originals/toussaint.png",
+      "bytes": 594218,
+      "sha256": "731579837b66f16be25970cfe203af157c42b3c523d4c68969b43faa813cd9c2",
+      "note": "原尺寸 WebP 纹理"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/unity.webp",
+      "source": "00-brand-shell/scenery/originals/unity.png",
+      "bytes": 492806,
+      "sha256": "ca85fa235bab6f29908f1440c5b8426b4fb91f9b454beaa276331e959a704f6f",
+      "note": "原尺寸 WebP 纹理"
+    },
+    {
+      "path": "00-brand-shell/scenery/app-webp/wulin.webp",
+      "source": "00-brand-shell/scenery/originals/wulin.png",
+      "bytes": 548066,
+      "sha256": "21394da2acf2c1198aa526fa84f93eda2c563bbf9038bcc5deac57827b3f8a02",
+      "note": "原尺寸 WebP 纹理"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/commonwealth.png",
+      "source": "00-brand-shell/scenery/preview/game/commonwealth.md",
+      "bytes": 2578358,
+      "sha256": "37d9c85fc1060d241f6c1e60e16e9ff50c3f123ca4853d58df03a847dcc3e5ec",
+      "note": "内置 imagegen 生成的风景原画"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/toussaint.png",
+      "source": "00-brand-shell/scenery/preview/game/toussaint.md",
+      "bytes": 2861182,
+      "sha256": "29c90008a795b245ea2af3a6ac127dec4a9a8be7048242bc337477609019c41b",
+      "note": "内置 imagegen 生成的风景原画"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/unity.png",
+      "source": "00-brand-shell/scenery/preview/game/unity.md",
+      "bytes": 2528575,
+      "sha256": "7c7b8859cc18261a8b287b56e59090625e849be5837015c75c082b5464416443",
+      "note": "内置 imagegen 生成的风景原画"
+    },
+    {
+      "path": "00-brand-shell/scenery/originals/wulin.png",
+      "source": "00-brand-shell/scenery/preview/game/wulin.md",
+      "bytes": 2768759,
+      "sha256": "919d97b611644d8ceb3e738596d5dc2a34aacc64e075e4ee613c05a0f603c751",
+      "note": "内置 imagegen 生成的风景原画"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-10.png",
+      "source": "00-brand-shell/scenery/preview/games.html#unity",
+      "bytes": 1129385,
+      "sha256": "68017fd2bc5c986e25cb601e4b3927960dbc68b8e1b4a848833c27a0f48e98c1",
+      "note": "游戏风景 WebGL 2 原型实渲 · 输入焦点"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-7.png",
+      "source": "00-brand-shell/scenery/preview/games.html#toussaint",
+      "bytes": 1214282,
+      "sha256": "e9b0f4a477f0e7ec41ddc021b4b41185a230ac1a427b291de519b9e608eca1ec",
+      "note": "游戏风景 WebGL 2 原型实渲 · 输入焦点"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-8.png",
+      "source": "00-brand-shell/scenery/preview/games.html#commonwealth",
+      "bytes": 1065021,
+      "sha256": "8d4f4f413711ff9ca77dabc33fa37e20f7a487590c47b6f88fcaafb81f698bc3",
+      "note": "游戏风景 WebGL 2 原型实渲 · 输入焦点"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/palette-9.png",
+      "source": "00-brand-shell/scenery/preview/games.html#wulin",
+      "bytes": 1246021,
+      "sha256": "382bf2aa8ebafc86d9ed9d93299479a0a1340b974e6b38c18bec93e5280a9d22",
+      "note": "游戏风景 WebGL 2 原型实渲 · 输入焦点"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-10.png",
+      "source": "00-brand-shell/scenery/preview/games.html#unity",
+      "bytes": 875095,
+      "sha256": "1489888f4efe63f57abcbcd3eaaa441cced475305aca75e7cb51ff5769ea1143",
+      "note": "游戏风景 WebGL 2 原型实渲 · 双侧栏"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-7.png",
+      "source": "00-brand-shell/scenery/preview/games.html#toussaint",
+      "bytes": 878203,
+      "sha256": "a8ceeb997705522f81315df780a29f7e9910908748a4524e2bb029c0d8ed4002",
+      "note": "游戏风景 WebGL 2 原型实渲 · 双侧栏"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-8.png",
+      "source": "00-brand-shell/scenery/preview/games.html#commonwealth",
+      "bytes": 778461,
+      "sha256": "3176da45f3afcf9ecfcba37a1612e5d8847772c16ac14c30f9714edf04b74d8e",
+      "note": "游戏风景 WebGL 2 原型实渲 · 双侧栏"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/frames/solid-9.png",
+      "source": "00-brand-shell/scenery/preview/games.html#wulin",
+      "bytes": 933563,
+      "sha256": "8de6367bb85bc0b1ee4f03e848d260a7b286ae837040b9b0ac1df3ca076a03ec",
+      "note": "游戏风景 WebGL 2 原型实渲 · 双侧栏"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/README.md",
+      "source": "00-brand-shell/scenery/preview/game/README.md",
+      "bytes": 6053,
+      "sha256": "73ba1323c59a8be3c97c00b34315ce2c153e78e8ba056cd1160d4016d6b4b00c",
+      "note": "游戏风景 · 资料与设计说明"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/classics.js",
+      "source": "00-brand-shell/scenery/preview/game/classics.js",
+      "bytes": 16342,
+      "sha256": "2144009309b951267d56112895d70c06ad36a49cb3da66d9536b9f9cce4d0d81",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/commonwealth.js",
+      "source": "00-brand-shell/scenery/preview/game/commonwealth.js",
+      "bytes": 7219,
+      "sha256": "664fcbef22d1b0128a83276ce348a3bf720768ff0a5d366d834b04ac08dd741e",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/commonwealth.md",
+      "source": "00-brand-shell/scenery/preview/game/commonwealth.md",
+      "bytes": 5557,
+      "sha256": "452cf4433a4925011b9d2245395caf3a7b304fe54619f534d5537576e068f245",
+      "note": "游戏风景 · 资料与设计说明"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/engine.js",
+      "source": "00-brand-shell/scenery/preview/game/engine.js",
+      "bytes": 14697,
+      "sha256": "e554302d2f716e333a6cb539ca30c2fa790cc6c1df6fd49841076866803443a0",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/material.js",
+      "source": "00-brand-shell/scenery/preview/game/material.js",
+      "bytes": 13742,
+      "sha256": "e6f11e5918fe302241ec2df451dbfeb2efb70b2052d2a1bc788641b95a91526b",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/pack.mjs",
+      "source": "00-brand-shell/scenery/preview/game/pack.mjs",
+      "bytes": 2628,
+      "sha256": "ef51a6b80df40991e9299a836661ab2074e724a03f743d7f22bc62835d7a7928",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/sessions.js",
+      "source": "00-brand-shell/scenery/preview/game/sessions.js",
+      "bytes": 8267,
+      "sha256": "73ea068ebe7f35528624acae907f4d38a07a2b668ec7a3d27426623b24e31875",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/shell.css",
+      "source": "00-brand-shell/scenery/preview/game/shell.css",
+      "bytes": 21950,
+      "sha256": "72fa117d67b4e6a5dcecd1b64c43394772e5e896b73d9c479928db45ef0ce2e1",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/shell.html.in",
+      "source": "00-brand-shell/scenery/preview/game/shell.html.in",
+      "bytes": 7988,
+      "sha256": "318d746f3e5b64607ecb61ac9a7ee85df4ff4b25c349e4edbcc23bfad457c43e",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/themes.js",
+      "source": "00-brand-shell/scenery/preview/game/pack.mjs",
+      "bytes": 4184,
+      "sha256": "9c7856e28e9e7bfd7512266299193ef200bd8a8dc776998062e38f67b83ae18b",
+      "note": "十一景离线色值"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/toussaint.js",
+      "source": "00-brand-shell/scenery/preview/game/toussaint.js",
+      "bytes": 10748,
+      "sha256": "de21c3bb55f0a1358185c4cea6316c83e9c81f4c35ad3fec036fb45f7510db64",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/toussaint.md",
+      "source": "00-brand-shell/scenery/preview/game/toussaint.md",
+      "bytes": 4561,
+      "sha256": "cf08c7320ea204534cda35bbf0c05dc380783404ae6f4b5c1bc2a74de9a7b1f1",
+      "note": "游戏风景 · 资料与设计说明"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/unity.js",
+      "source": "00-brand-shell/scenery/preview/game/unity.js",
+      "bytes": 12460,
+      "sha256": "a3dcb4a3678cb4ae9fccb96540c6ab8c924fa7b50c9423392c3beb41087102ef",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/unity.md",
+      "source": "00-brand-shell/scenery/preview/game/unity.md",
+      "bytes": 6609,
+      "sha256": "36bbdb45ee9e0dc94d59c64619878f5804cbf15c3033bebc8b7d88bd308e02c6",
+      "note": "游戏风景 · 资料与设计说明"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/workbench.js",
+      "source": "00-brand-shell/scenery/preview/game/workbench.js",
+      "bytes": 13400,
+      "sha256": "a3b86ec82c7887bd07c1d0ef0cf0ae268a6420f74b063dac2d1bc5402cb8a4d7",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/wulin.js",
+      "source": "00-brand-shell/scenery/preview/game/wulin.js",
+      "bytes": 7070,
+      "sha256": "eae546193ccb3762ce82ae8cf6b2a9baedd2d760cfce12ff4d1b8d2df9ff2a15",
+      "note": "十一景工作台 · HTML 交互原型"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/game/wulin.md",
+      "source": "00-brand-shell/scenery/preview/game/wulin.md",
+      "bytes": 4923,
+      "sha256": "5eb40445592173f8ee409a94416bf5e63eb93b5bd1e16f9b95a5522ea89e803c",
+      "note": "游戏风景 · 资料与设计说明"
+    },
+    {
+      "path": "00-brand-shell/scenery/preview/games.html",
+      "source": "00-brand-shell/scenery/preview/game/pack.mjs",
+      "bytes": 17128385,
+      "sha256": "df399a0c64bd76c5781ee0eeb9ec135277312d6e84d234ed14620176a192d351",
+      "note": "十一景单文件工作台 · 原七景与四款游戏风景"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-10.png",
+      "source": "00-brand-shell/scenery/preview/games.html#unity",
+      "bytes": 4134070,
+      "sha256": "20f48e7661d9da725bd415abdc38ad04c4a5d18aab0ca39b3ca3f3b50e7c7da2",
+      "note": "游戏风景 WebGL 2 原型实渲 · 1440p"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-7.png",
+      "source": "00-brand-shell/scenery/preview/games.html#toussaint",
+      "bytes": 4714587,
+      "sha256": "d883c8012519b18a58717f4a51cdd47aadf5900967c2306486efe5f2b617aadd",
+      "note": "游戏风景 WebGL 2 原型实渲 · 1440p"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-8.png",
+      "source": "00-brand-shell/scenery/preview/games.html#commonwealth",
+      "bytes": 3921007,
+      "sha256": "9e717f89478bf97a5cdb9ed3e396633f978b7ad039691b7c102d0654363c62ea",
+      "note": "游戏风景 WebGL 2 原型实渲 · 1440p"
+    },
+    {
+      "path": "00-brand-shell/scenery/rendered-1440p/landscape-9.png",
+      "source": "00-brand-shell/scenery/preview/games.html#wulin",
+      "bytes": 4695896,
+      "sha256": "dfaa9ca55fa68c4bb70995532eb4e076b93ea566d17f593451de070ed03426cb",
+      "note": "游戏风景 WebGL 2 原型实渲 · 1440p"
     }
   ]
 }

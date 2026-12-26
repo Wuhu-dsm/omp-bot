@@ -51,104 +51,7 @@ impl ShellIcons {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum LandscapeId {
-    #[default]
-    None,
-    Neon,
-    Lunar,
-    Rooftops,
-    Farm,
-    Wild,
-    Mushroom,
-    Frontier,
-}
-
-impl LandscapeId {
-    pub const ALL_SCENES: [Self; 7] = [
-        Self::Neon,
-        Self::Lunar,
-        Self::Rooftops,
-        Self::Farm,
-        Self::Wild,
-        Self::Mushroom,
-        Self::Frontier,
-    ];
-
-    pub const fn id_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Neon => "neon",
-            Self::Lunar => "lunar",
-            Self::Rooftops => "rooftops",
-            Self::Farm => "farm",
-            Self::Wild => "wild",
-            Self::Mushroom => "mushroom",
-            Self::Frontier => "frontier",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::None => "无背景",
-            Self::Neon => "霓虹港",
-            Self::Lunar => "月球表面",
-            Self::Rooftops => "暮色穹顶",
-            Self::Farm => "春日农场",
-            Self::Wild => "风之旷野",
-            Self::Mushroom => "蘑菇浅滩",
-            Self::Frontier => "西部牧场",
-        }
-    }
-
-    pub const fn is_dark(self) -> Option<bool> {
-        match self {
-            Self::None => None,
-            Self::Neon | Self::Lunar | Self::Rooftops => Some(true),
-            Self::Farm | Self::Wild | Self::Mushroom | Self::Frontier => Some(false),
-        }
-    }
-
-    pub const fn shader_index(self) -> Option<usize> {
-        match self {
-            Self::None => None,
-            Self::Neon => Some(0),
-            Self::Lunar => Some(1),
-            Self::Rooftops => Some(2),
-            Self::Farm => Some(3),
-            Self::Wild => Some(4),
-            Self::Mushroom => Some(5),
-            Self::Frontier => Some(6),
-        }
-    }
-
-    pub const fn welcome_prism(self, dark: bool) -> [[f32; 3]; 3] {
-        match self {
-            Self::Neon => [[1.0, 0.322, 0.671], [0.557, 0.384, 1.0], [0.071, 0.929, 0.937]],
-            Self::Lunar => [[0.902, 0.949, 1.0], [0.525, 0.722, 0.969], [0.392, 0.863, 1.0]],
-            Self::Rooftops => [[1.0, 0.882, 0.631], [0.855, 0.518, 0.231], [0.949, 0.737, 0.455]],
-            Self::Farm => [[0.569, 0.784, 0.176], [0.259, 0.576, 0.161], [0.031, 0.455, 0.314]],
-            Self::Wild => [[0.196, 0.761, 0.541], [0.0, 0.533, 0.420], [0.031, 0.392, 0.631]],
-            Self::Mushroom => [[1.0, 0.565, 0.369], [0.867, 0.216, 0.282], [0.624, 0.153, 0.400]],
-            Self::Frontier => [[0.961, 0.627, 0.204], [0.725, 0.310, 0.149], [0.533, 0.208, 0.141]],
-            Self::None if dark => [[0.784, 0.647, 0.969], [0.337, 0.776, 0.918], [0.565, 0.847, 1.0]],
-            Self::None => [[0.980, 0.753, 0.678], [0.200, 0.467, 0.447], [0.576, 0.749, 0.898]],
-        }
-    }
-
-    pub fn from_str_id(raw: &str) -> Self {
-        match raw.trim() {
-            "neon" => Self::Neon,
-            "lunar" => Self::Lunar,
-            "rooftops" => Self::Rooftops,
-            "farm" => Self::Farm,
-            "wild" => Self::Wild,
-            "mushroom" => Self::Mushroom,
-            "frontier" => Self::Frontier,
-            _ => Self::None,
-        }
-    }
-}
+pub use super::gallery::LandscapeId;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ShellTokens {
@@ -185,6 +88,16 @@ pub struct ShellTokens {
     pub ok: Color,
     pub warn: Color,
     pub err: Color,
+}
+
+// 与 sRGB 调色板的颜色比例保持一致。Rune 的 Color::mix 在线性光空间混合。
+fn text_on(ink: u32, paper: u32, amount: f32) -> Color {
+    let channel = |shift: u32| {
+        let a = ((ink >> shift) & 255) as f32;
+        let b = ((paper >> shift) & 255) as f32;
+        (a + (b-a)*amount).round() as u8
+    };
+    Color::srgb_u8(channel(16),channel(8),channel(0))
 }
 
 impl ShellTokens {
@@ -263,63 +176,35 @@ impl ShellTokens {
             }
         };
 
-        match landscape {
-            LandscapeId::None => {}
-            LandscapeId::Neon => {
-                t.stock = Color::srgb(0x17162f);
-                t.chrome = Color::srgb(0x211f42);
-                t.accent = Color::srgb(0x49e3ef);
-                t.secondary_accent = Color::srgb(0xff80bd);
-                t.primary_button = Color::srgb(0x52def2);
-            }
-            LandscapeId::Lunar => {
-                t.stock = Color::srgb(0x181e26);
-                t.chrome = Color::srgb(0x252e39);
-                t.accent = Color::srgb(0xa2d6ff);
-                t.secondary_accent = Color::srgb(0xe3eefa);
-                t.primary_button = Color::srgb(0x92cfff);
-            }
-            LandscapeId::Rooftops => {
-                t.stock = Color::srgb(0x151b31);
-                t.chrome = Color::srgb(0x212c47);
-                t.accent = Color::srgb(0xf6c579);
-                t.secondary_accent = Color::srgb(0xf99d79);
-                t.primary_button = Color::srgb(0xeab16b);
-            }
-            LandscapeId::Farm => {
-                t.stock = Color::srgb(0xfff9e6);
-                t.chrome = Color::srgb(0xfff6d9);
-                t.accent = Color::srgb(0x396818);
-                t.secondary_accent = Color::srgb(0x936010);
-                t.primary_button = Color::srgb(0x467e20);
-            }
-            LandscapeId::Wild => {
-                t.stock = Color::srgb(0xedfbf5);
-                t.chrome = Color::srgb(0xd9f6ef);
-                t.accent = Color::srgb(0x006653);
-                t.secondary_accent = Color::srgb(0x186f93);
-                t.primary_button = Color::srgb(0x007961);
-            }
-            LandscapeId::Mushroom => {
-                t.stock = Color::srgb(0xf3faff);
-                t.chrome = Color::srgb(0xddefff);
-                t.accent = Color::srgb(0xb73241);
-                t.secondary_accent = Color::srgb(0x216da1);
-                t.primary_button = Color::srgb(0xcc3c41);
-            }
-            LandscapeId::Frontier => {
-                t.stock = Color::srgb(0xfff2dd);
-                t.chrome = Color::srgb(0xf9e5c9);
-                t.accent = Color::srgb(0x983b24);
-                t.secondary_accent = Color::srgb(0x86551e);
-                t.primary_button = Color::srgb(0xaf4b2c);
-            }
-        }
-
-        if landscape != LandscapeId::None {
-            t.status_bar = t.chrome;
-            t.rail_surface = t.chrome.alpha(0.76);
-            t.scenery_scrim = t.stock.alpha(if t.dark { 0.36 } else { 0.42 });
+        if let Some(scene) = landscape.scene() {
+            let [stock, chrome, ink, accent, alt, primary, fg] = scene.palette.map(Color::srgb);
+            t.stock = stock;
+            t.chrome = chrome;
+            t.ink = ink;
+            t.accent = accent;
+            t.secondary_accent = alt;
+            t.primary_button = primary;
+            t.send_fg = fg;
+            t.cta_ink = fg;
+            t.status_bar = chrome;
+            t.rail_surface = chrome.alpha(if dark { 0.62 } else { 0.67 });
+            t.scenery_scrim = stock.alpha(0.70);
+            t.secondary = text_on(scene.palette[2], scene.palette[1], 0.17);
+            t.muted = text_on(scene.palette[2], scene.palette[0], 0.17);
+            t.faint = text_on(scene.palette[2], scene.palette[0], 0.36);
+            t.hover = accent.alpha(0.09);
+            t.picked = accent.alpha(0.15);
+            t.line = ink.alpha(0.13);
+            t.rule = chrome.mix(ink, 0.13);
+            t.border = ink.alpha(0.21);
+            t.border_strong = ink.alpha(0.34);
+            t.glass_border = ink.alpha(0.13);
+            t.glass_focus = accent;
+            t.control = chrome.mix(stock, 0.35);
+            t.control_hover = chrome.mix(accent, 0.12);
+            t.surface_card = stock.alpha(if dark { 0.81 } else { 0.77 });
+            t.popover = stock.alpha(0.95);
+            t.user_bubble = chrome.alpha(0.82);
         }
 
         if high_contrast {
@@ -332,7 +217,13 @@ impl ShellTokens {
     }
 
     pub fn rune_kit(&self) -> Kit {
-        Kit::neutral(self.dark)
+        let mut kit = Kit::neutral(self.dark);
+        if self.landscape != LandscapeId::None {
+            kit.c.text_base = self.ink;
+            kit.c.text_muted = self.muted;
+            kit.c.text_accent = self.accent;
+        }
+        kit
     }
 
     pub fn body_style(&self) -> TextStyle {
@@ -340,7 +231,8 @@ impl ShellTokens {
     }
 
     pub fn composer_style(&self) -> TextStyle {
-        TextStyle::new(14.0, 400.0).lh(22.0)
+        if self.landscape == LandscapeId::None { TextStyle::new(14.0, 400.0).lh(22.0) }
+        else { TextStyle::new(15.0, 400.0).lh(23.0) }
     }
 
     pub fn label_style(&self) -> TextStyle {
@@ -360,7 +252,8 @@ impl ShellTokens {
     }
 
     pub fn tray_fill(&self) -> Color {
-        self.surface_card
+        if self.landscape == LandscapeId::None { return self.surface_card; }
+        self.chrome.alpha(if self.dark { 0.68 } else { 0.62 })
     }
 
     pub fn elevated_shadow(&self) -> [Shadow; 2] {

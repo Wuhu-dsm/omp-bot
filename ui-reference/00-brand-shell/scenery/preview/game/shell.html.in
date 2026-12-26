@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN" data-scene="unity">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'sha256-{{HASH}}'; base-uri 'none'; form-action 'none'">
+  <title>十一景 · omp-bot</title>
+  <link rel="icon" href="../../icons/catboy-app.png">
+  <link rel="stylesheet" href="game/shell.css">
+  <script defer src="../../../M2-conversation/assets/shell.js"></script>
+  <script defer src="game/themes.js"></script>
+  <script defer src="game/toussaint.js"></script>
+  <script defer src="game/commonwealth.js"></script>
+  <script defer src="game/wulin.js"></script>
+  <script defer src="game/unity.js"></script>
+  <script defer src="game/classics.js"></script>
+  <script defer src="game/material.js"></script>
+  <script defer src="game/engine.js"></script>
+  <script defer src="game/sessions.js"></script>
+  <script defer src="game/workbench.js"></script>
+</head>
+<body>
+  <div class="desk">
+    <img id="still" alt="" draggable="false">
+    <canvas id="land" aria-hidden="true"></canvas>
+    <button id="veil" title="关闭侧栏" hidden></button>
+    <aside id="sidebar" aria-label="工作区">
+      <div class="side-head">
+        <button class="brand" data-action="home" title="返回欢迎页"><i class="cat"></i>omp-bot</button>
+        <span class="gap"></span>
+        <button data-action="find" data-icon="search" title="搜索会话"></button>
+        <button data-action="side" data-icon="panel" title="收起侧边栏 (Ctrl+B)"></button>
+      </div>
+      <button class="create" data-action="home"><i data-icon="plus"></i>新建会话</button>
+      <div id="history">
+        <input type="search" id="search" aria-label="搜索会话" placeholder="搜索会话" hidden>
+        <div id="threads"></div>
+      </div>
+      <section id="film" aria-label="当前风景">
+        <div class="now">
+          <button data-action="drawer" class="scene-label" title="查看场景、配色与彩蛋">
+            <i id="sigil"></i>
+            <span><b class="place"></b><span class="game-name"></span></span>
+          </button>
+          <span class="gap"></span>
+          <button data-action="play"></button>
+          <button data-action="view" data-icon="expand" title="纯风景 (F)"></button>
+        </div>
+        <div class="strip" aria-label="快速切换游戏风景"></div>
+        <button class="all-scenes" data-action="picker" title="切换背景风景 (G)"><i data-icon="mountains"></i>全部风景<span>11</span><i class="gap"></i><i data-icon="chevron-right"></i></button>
+      </section>
+      <button class="setting" data-action="drawer"><i data-icon="settings"></i>外观设置<i class="gap"></i><i data-icon="chevron-right"></i></button>
+    </aside>
+    <main id="stage">
+      <div class="shade"></div>
+      <header>
+        <div class="compact">
+          <button data-action="home" title="返回欢迎页"><i class="cat"></i></button>
+          <button data-action="side" data-icon="panel" title="展开侧边栏 (Ctrl+B)"></button>
+        </div>
+        <div class="crumb"><span class="project">omp-bot</span><span>/</span><b id="heading">新建会话</b></div>
+        <div class="gap"></div>
+        <div class="actions">
+          <button data-action="egg" title="触发场景彩蛋 (E)"><i data-icon="stars"></i><span id="spell"></span></button>
+          <button data-action="view" data-icon="expand" title="纯风景 (F)"></button>
+          <button data-action="drawer" data-icon="drawer" title="外观设置"></button>
+          <span class="divider"></span>
+          <button data-action="picker" data-icon="mountains" title="切换背景风景 (G)"></button>
+          <button data-action="mode"></button>
+        </div>
+      </header>
+      <div id="workspace">
+        <div class="body">
+          <div id="chat" role="log" aria-label="对话预览" tabindex="0" hidden></div>
+          <button id="mascot" data-action="pet" title="摸摸 Catboy" aria-label="摸摸 Catboy">
+            <img draggable="false" alt="Catboy">
+          </button>
+          <div id="tray">
+            <div id="context">
+              <span><i data-icon="monitor"></i>本机</span>
+              <button data-menu="project"><i data-icon="folder"></i><span class="project">omp-bot</span><i data-icon="chevron-down"></i></button>
+              <button data-menu="branch"><i data-icon="branch"></i><span id="branch">dev4.0</span><i data-icon="chevron-down"></i></button>
+            </div>
+            <div id="editor">
+              <textarea rows="1" id="field" aria-label="消息输入框" placeholder="输入你的问题…" spellcheck="false"></textarea>
+              <div class="tools">
+                <button data-menu="prompt" data-icon="plus" title="插入示例提问"></button>
+                <button class="model" data-menu="model" title="预览模型选择"><i data-icon="box"></i><span id="model">Kimi K3.2 Flash</span><i data-icon="chevron-down"></i></button>
+                <span class="gap"></span>
+                <button data-menu="permission" title="预览审批模式"><i data-icon="shield-check"></i><span id="permission">需确认</span><i data-icon="chevron-down"></i></button>
+                <button id="send" data-action="send" data-icon="arrow-up" title="发送到本地预览 (Enter)" disabled></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside id="drawer" aria-label="外观设置" hidden>
+        <div class="drawer-head"><b>外观设置</b><span class="gap"></span><button data-action="dismiss" data-icon="close" title="关闭外观设置"></button></div>
+        <div class="drawer-body">
+          <button id="postcard" data-action="view" title="查看完整风景"><i data-icon="expand"></i></button>
+          <h2 class="place"></h2>
+          <p class="meta"><span class="game-name"></span> · <span id="tone"></span></p>
+          <div id="colors"></div>
+          <div class="view-choice" role="group" aria-label="预览界面">
+            <button data-action="welcome">欢迎页</button>
+            <button data-action="example">会话</button>
+          </div>
+          <h3>场景互动</h3>
+          <p id="detail"></p>
+          <button data-action="egg" class="clue"><i data-icon="stars"></i><span id="hint"></span></button>
+          <section class="switches">
+            <label>显示风景<input type="checkbox" id="wall" role="switch" checked></label>
+            <label>播放动效<input type="checkbox" id="motion" role="switch" checked></label>
+            <label>减少透明度<input type="checkbox" id="solid" role="switch"></label>
+          </section>
+          <div id="renderInfo"></div>
+          <p class="keys">← → 切换　G 全部风景　F 纯风景<br>空格 暂停或播放　E 彩蛋　Esc 返回</p>
+          <p class="note">HTML 交互原型 · 对话仅在本页预览</p>
+        </div>
+      </aside>
+    </main>
+    <nav id="zen" aria-label="纯风景控制">
+      <button data-action="prev" data-icon="chevron-left" title="上一景 (←)"></button>
+      <button class="place" data-action="picker" title="切换背景风景"></button>
+      <button data-action="next" data-icon="chevron-right" title="下一景 (→)"></button>
+      <span class="divider"></span>
+      <button data-action="play"></button>
+      <button data-action="egg" data-icon="stars" title="场景彩蛋 (E)"></button>
+      <button data-action="view" data-icon="shrink" title="返回工作台 (Esc)"></button>
+    </nav>
+  </div>
+  <footer>
+    <span><i data-icon="gauge"></i>用量 · <span id="usage">Kimi K3.2 Flash</span></span>
+    <span><i data-icon="memory"></i>客户端 — · 宿主 待机</span>
+  </footer>
+  <div id="pop" role="group" hidden></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

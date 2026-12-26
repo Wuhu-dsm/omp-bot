@@ -22,7 +22,7 @@
 | [用户决策](docs/decisions.md) | 4.0 架构治理裁决、Dual-Plane 重构决议、双平台原生 WebView 边界与排除清单 |
 | [路线图](docs/roadmap.md) | M0–M9 4.0 里程碑规划、Stage 0–4 演进顺序与 HTML + JS 原型先行门禁 |
 | [功能验收表](docs/acceptance.md) | M0–M9 切片验收条件、F01–F17 用例与 L3.5 真机 WebP 截图/UI 审核状态 |
-| [人工验收表索引](docs/manual-acceptance/README.md) | Beat 1.5 前置验收表、`验证层` / `自动化用例 ID` 映射与 `L4-ONLY` 清单 |
+| [验收规格索引](docs/manual-acceptance/README.md) | 行为预期、验证层、用例 ID 与 L4 人工项 |
 | [UI 规格](docs/ui-spec.md) | `ui-reference/` 对齐、Prototype Gate 状态矩阵、显式交互态规范与 Rune 组件映射 |
 | [测试规格与门禁](docs/testing.md) | L1/L2/L2.5/L3/L3.5a/L3.5b/L4 验证体系、`scripts/gate.py` 门禁与 6 轴不变量 |
 | [Fork 台账](docs/fork-ledger.md) | `vendor/oh-my-pi` 纯只读锁定记录与外部兼容层架构说明 |
@@ -55,7 +55,7 @@ py -3 -X utf8 scripts/gate.py --fast
 # PR 级门禁（--fast + test_gate.py + omp-compat/omp-worker check:types & bun test + Rust L1/L2/L2.5 离线全测）
 py -3 -X utf8 scripts/gate.py --pr
 
-# 里程碑收口门禁（--pr + L3 跨进程冒烟 + 隔离 4.0 基准 scripts/bench_4_0.py；支持 --skip-bench 仅复测 L3）
+# 里程碑包含 PR、L3 和隔离 A–D 基准。加 --skip-bench 仍跑 PR 和 L3，只能作为部分复验。
 py -3 -X utf8 scripts/gate.py --milestone
 ```
 

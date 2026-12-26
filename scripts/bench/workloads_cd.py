@@ -11,6 +11,7 @@ import threading
 import time
 from typing import Any
 
+from gate import run_cargo
 from .fixtures import BunRpcClient
 from .win32_env import REPO_ROOT, WORKER_CLI, snapshot_os_processes
 
@@ -67,18 +68,11 @@ while True:
             p.mkdir(parents=True, exist_ok=True)
             dirs.append(p)
 
-    cargo_res = subprocess.run(
-        ["cargo", "test", "--locked", "--offline", "-p", "omp-supervisor", "worker_pool_and_lsp_cap"],
-        cwd=str(REPO_ROOT),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    supervisor_parity_ok = "1 passed; 0 failed" in cargo_res.stdout
+    cargo_out = run_cargo(["test", "--locked", "--offline", "-p", "omp-supervisor", "worker_pool_and_lsp_cap"],
+                          cwd=REPO_ROOT, env=env, capture=True)
+    supervisor_parity_ok = "1 passed; 0 failed" in cargo_out
 
-    worker = BunRpcClient(["bun", str(WORKER_CLI), "--stdio"], cwd=REPO_ROOT, env=env)
+    worker = BunRpcClient(["bun", "--no-env-file", str(WORKER_CLI), "--stdio"], cwd=REPO_ROOT, env=env)
     worker_pid = worker.pid
     spawned_pids.add(worker_pid)
 
@@ -154,16 +148,10 @@ while True:
 
 
 def run_workload_d(tmp_root: Path, env: dict[str, str]) -> dict[str, Any]:
-    subprocess.run(
-        ["cargo", "build", "--locked", "--offline", "--release", "-p", "omp-supervisor", "--bin", "mtp_bench"],
-        cwd=str(REPO_ROOT),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    mtp_bin = REPO_ROOT / "target" / "release" / ("mtp_bench.exe" if os.name == "nt" else "mtp_bench")
+    run_cargo(["build", "--locked", "--offline", "--release", "-p", "omp-supervisor", "--bin", "mtp_bench"],
+              cwd=REPO_ROOT, env=env, capture=True)
+    target = REPO_ROOT / env.get("CARGO_TARGET_DIR", "target")
+    mtp_bin = target / "release" / ("mtp_bench.exe" if os.name == "nt" else "mtp_bench")
     db_path = tmp_root / "mtp_bench.db"
     proc = subprocess.run(
         [

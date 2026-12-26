@@ -1,8 +1,38 @@
-use rune::{BackdropBlur, Color, Cursor, El, Key, KeyEvent, Tx, auto_grow, col, icon, row, spacer, text, text_input};
+use rune::{BackdropBlur, Color, Cursor, El, Key, KeyEvent, Shadow, Tx, auto_grow, col, el, icon, row, spacer, text, text_input};
 use rune_edit::TextEdit;
 
 use super::OmpAppShell;
-use super::tokens::{ShellIcons, ShellTokens};
+use super::assets::BrandAssets;
+use super::scenery::SceneFrame;
+use super::tokens::{LandscapeId, ShellIcons, ShellTokens};
+
+const TRAY_FRACTION: f32 = 0.76;
+const TRAY_MAX: f32 = 746.0;
+const EDITOR_MAX: f32 = 800.0;
+
+fn glass_enabled(tok: &ShellTokens, frame: SceneFrame) -> bool {
+    !frame.solid && !tok.high_contrast && tok.landscape != LandscapeId::None
+}
+
+// 只把承载底色的装饰层送入着色器。正文、选区、光标和按钮仍由 Rune 原样绘制。
+fn composer_surface(panel: El, tok: &ShellTokens, frame: SceneFrame, focused: bool, tray: bool) -> El {
+    let slot = usize::from(tray);
+    let panel = panel.on_layout(move |s: &mut OmpAppShell, rect| s.scenery.glass_rects[slot] = rect);
+    if !glass_enabled(tok, frame) {
+        return panel.fill(if tray { tok.chrome } else { tok.stock });
+    }
+    let glass = el()
+        .key(if tray { "composer-tray-glass" } else { "composer-card-glass" })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert()
+        .radius(if tray { 26.0 } else { 23.0 })
+        .fill(if tray { tok.tray_fill() } else { tok.surface_card })
+        .shader(BrandAssets::glass_shader(*tok, frame, focused, tray));
+    panel
+        .backdrop_blur(BackdropBlur::new(16.0).saturate(1.12))
+        .box_shadow(tok.glass_glow())
+        .child(glass)
+}
 
 #[derive(Debug, Clone)]
 pub struct ComposerStatus {
@@ -22,19 +52,35 @@ pub fn build_composer(
     draft: &TextEdit,
     status: &ComposerStatus,
     pre_submit_pills: Option<El>,
+    frame: SceneFrame,
 ) -> El {
     let locked = status.read_only || status.needs_reconcile;
     let can_send = !locked && !status.is_streaming && !draft.text.trim().is_empty();
+    let compact = frame.viewport[0] < 760.0;
+    let narrow = frame.viewport[0] <= 490.0;
+    let tiny = frame.viewport[0] <= 350.0;
+    let lit = glass_enabled(tok, frame) && frame.motion.lit();
+    let flare = match tok.landscape {
+        LandscapeId::Toussaint => Color::srgb(0xf79159),
+        LandscapeId::Commonwealth => Color::srgb(0x6af498),
+        LandscapeId::Wulin => Color::srgb(0xfb643c),
+        LandscapeId::Unity => Color::srgb(0x91d6ff),
+        _ => tok.secondary_accent,
+    };
 
     let mut input = text_input(draft, tok.composer_style())
         .key("composer-input")
         .label(if status.read_only { "只读消息框" } else { "消息输入框" })
         .w_full()
-        .min_h(26.0)
+        .min_h(27.0)
         .color(tok.ink)
-        .placeholder(status.placeholder.clone(), tok.faint)
+        .caret(tok.accent, tok.accent.alpha(0.20))
+        .placeholder(status.placeholder.clone(), tok.muted)
         .read_only(locked)
         .on_edit(|s: &mut OmpAppShell| s.active_composer_mut())
+        .on_input_change(|s: &mut OmpAppShell, _| {
+            s.scenery.pulse();
+        })
         .on_input_key(|s: &mut OmpAppShell, ev, tx: &mut Tx| {
             if s.active_composer().is_composing() {
                 return false;
@@ -66,7 +112,7 @@ pub fn build_composer(
         input = input.opacity(0.62);
     }
 
-    let grown = auto_grow(input, 1, 12);
+    let grown = auto_grow(input, 1, 12).max_h((frame.viewport[1] * 0.26).clamp(27.0, 256.0));
 
     let action_btn = if status.is_streaming {
         let stop_bg = if tok.dark { Color::srgb(0x4a1d24) } else { Color::srgb(0xfde8e8) };
@@ -101,7 +147,7 @@ pub fn build_composer(
         }
         btn
     } else {
-        let fg = if can_send { tok.send_fg } else { tok.secondary };
+        let fg = if locked { tok.secondary } else { tok.send_fg };
         let glyph = if status.read_only {
             icons
                 .lock
@@ -112,7 +158,7 @@ pub fn build_composer(
             icons
                 .send_up
                 .as_ref()
-                .map(|ic| icon(ic, 15.0).color(fg))
+                .map(|ic| icon(ic, 18.0).color(fg))
                 .unwrap_or_else(|| text("↑").font(tok.body_style()).color(fg))
         };
         let mut btn = row()
@@ -122,15 +168,24 @@ pub fn build_composer(
             .help(if status.read_only { "只读会话" } else { "发送 (Enter)" })
             .focusable(can_send)
             .shrink_by(0.0)
-            .size(32.0, 32.0)
+            .size(33.0, 33.0)
             .center()
             .radius(999.0)
-            .fill(if can_send { tok.primary_button } else { tok.hover })
+            .fill(if locked { tok.hover } else { tok.primary_button })
             .child(glyph);
+        if !locked && glass_enabled(tok, frame) {
+            btn = btn
+                .box_shadow(Shadow { x: 0.0, y: 1.0, blur: 1.0, spread: 0.0, color: Color::srgb(0xffffff).alpha(0.34), inset: true })
+                .box_shadow(Shadow {
+                    x: 0.0, y: if lit { 0.0 } else { 2.0 },
+                    blur: if lit { 14.0 } else { 8.0 }, spread: 0.0,
+                    color: if lit { flare } else { tok.hover }, inset: false,
+                });
+        }
         if can_send {
             btn = btn
                 .cursor(Cursor::Pointer)
-                .hover_brightness(1.08)
+                .hover_brightness(1.13)
                 .press_scale(0.95)
                 .on_press(|s: &mut OmpAppShell, tx: &mut Tx| {
                     let from_welcome = s.screen() == super::ShellScreen::Welcome;
@@ -139,7 +194,7 @@ pub fn build_composer(
                     if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
                 });
         } else {
-            btn = btn.opacity(0.74).disabled(true).cursor(Cursor::Default);
+            btn = btn.opacity(0.73).disabled(true).cursor(Cursor::Default);
         }
         btn
     };
@@ -147,20 +202,20 @@ pub fn build_composer(
     let footer = row()
         .w_full()
         .items_center()
-        .gap(6.0)
+        .gap(if compact { 2.0 } else { 5.0 })
         .child(
             row()
                 .min_w(0.0)
                 .shrink()
-                .h(28.0)
-                .px(10.0)
+                .h(30.0)
+                .px(if tiny { 6.0 } else if narrow { 8.0 } else { 11.0 })
                 .items_center()
                 .radius(999.0)
                 .fill(Color::TRANSPARENT)
-                .border(1.0, tok.border)
+                .border(1.0, if lit { tok.accent.mix(flare, 0.5) } else { tok.border })
                 .child(
                     text(status.model_label.clone())
-                        .font(tok.label_style())
+                        .font(tok.small_style())
                         .color(tok.secondary)
                         .truncate(),
                 ),
@@ -176,48 +231,44 @@ pub fn build_composer(
         .child(action_btn);
 
     let [s1, s2] = tok.elevated_shadow();
-    let blur = if tok.landscape != super::tokens::LandscapeId::None {
-        BackdropBlur::new(16.0).saturate(1.12)
-    } else {
-        BackdropBlur::new(16.0)
-    };
+    let focus_border = if draft.focused { tok.accent } else { tok.glass_border };
+    let hover_border = if draft.focused || tok.high_contrast { tok.accent } else { tok.accent.alpha(0.52) };
     let card = col()
         .key("composer-card")
         .w_full()
-        .px(14.0)
-        .pt(12.0)
+        .px(12.0)
+        .pt(13.0)
         .pb(9.0)
-        .gap(8.0)
-        .radius(24.0)
-        .fill(tok.surface_card)
-        .backdrop_blur(blur)
-        .border(1.0, tok.glass_border)
-        .hover_border(tok.border_strong)
-        .focus_within_ring(2.0, 0.0, tok.hover)
-        .box_shadow(tok.glass_glow())
+        .gap(10.0)
+        .radius(23.0)
+        .border(1.0, focus_border)
+        .hover_border(hover_border)
+        .focus_within_ring(3.0, 0.0, tok.accent.alpha(0.09))
         .box_shadow(s1)
-        .box_shadow(s2)
-        .child(grown)
+        .box_shadow(s2);
+    let card = composer_surface(card, tok, frame, draft.focused, false)
+        .child(row().w_full().px(6.0).child(grown))
         .child(footer);
 
     if pre_submit_pills.is_none() && !status.read_only {
-        return card.max_w(736.0);
+        return card.max_w(EDITOR_MAX);
     }
 
-    let mut tray = col()
+    let tray = col()
         .key("composer-tray")
-        .w_full()
-        .max_w(736.0)
-        .px(2.0)
+        .px(3.0)
         .pt(4.0)
-        .pb(2.0)
+        .pb(3.0)
         .gap(4.0)
         .radius(26.0)
-        .fill(tok.tray_fill())
-        .backdrop_blur(blur)
         .border(1.0, tok.glass_border)
-        .box_shadow(tok.glass_glow())
         .box_shadow(tok.subtle_shadow());
+    let tray = if pre_submit_pills.is_some() {
+        tray.w(600.0).min_w_frac(TRAY_FRACTION).max_w_full()
+    } else {
+        tray.w_full().max_w(EDITOR_MAX)
+    };
+    let mut tray = composer_surface(tray, tok, frame, draft.focused, true);
 
     if status.read_only {
         tray = tray.child(
@@ -241,7 +292,8 @@ pub fn build_composer(
     }
 
     if let Some(pills) = pre_submit_pills {
-        tray = tray.child(row().w_full().px(10.0).py(2.0).child(pills));
+        let inset = if tiny { 0.0 } else if compact { 3.0 } else { 10.0 };
+        tray = tray.child(row().w_full().px(inset).child(pills));
     }
 
     tray.child(card)
@@ -249,6 +301,7 @@ pub fn build_composer(
 
 pub struct ComposerDockInput<'a> {
     pub tok: &'a ShellTokens,
+    pub frame: SceneFrame<'a>,
     pub icons: &'a ShellIcons,
     pub draft: &'a TextEdit,
     pub approval: Option<El>,
@@ -284,11 +337,15 @@ pub fn build_composer_dock(input: ComposerDockInput<'_>) -> El {
         .w_full()
         .gap(8.0)
         .items_center();
+    if input.is_welcome {
+        // 托盘宽度为 min(可用宽度, clamp(600px, 76%, 746px))。
+        dock = dock.max_w(TRAY_MAX / TRAY_FRACTION);
+    }
     if !input.embedded {
         dock = dock.px(16.0).pt(10.0).pb(14.0);
     }
     dock.children(input.approval)
-        .child(build_composer(input.tok, input.icons, input.draft, &status, input.pre_submit_pills))
+        .child(build_composer(input.tok, input.icons, input.draft, &status, input.pre_submit_pills, input.frame))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

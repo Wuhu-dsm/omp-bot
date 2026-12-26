@@ -199,7 +199,9 @@
         "#ff52ab",
         "#8e62ff",
         "#12edef"
-      ]
+      ],
+      "ink": "#e8ecf4",
+      "sendFg": "#17162f"
     },
     {
       "id": "lunar",
@@ -214,7 +216,9 @@
         "#e6f2ff",
         "#86b8f7",
         "#64dcff"
-      ]
+      ],
+      "ink": "#e8ecf4",
+      "sendFg": "#181e26"
     },
     {
       "id": "rooftops",
@@ -229,7 +233,9 @@
         "#ffe1a1",
         "#da843b",
         "#f2bc74"
-      ]
+      ],
+      "ink": "#e8ecf4",
+      "sendFg": "#151b31"
     },
     {
       "id": "farm",
@@ -244,7 +250,9 @@
         "#91c82d",
         "#429329",
         "#087450"
-      ]
+      ],
+      "ink": "#3b2f25",
+      "sendFg": "#ffffff"
     },
     {
       "id": "wild",
@@ -259,7 +267,9 @@
         "#32c28a",
         "#00886b",
         "#0864a1"
-      ]
+      ],
+      "ink": "#3b2f25",
+      "sendFg": "#ffffff"
     },
     {
       "id": "mushroom",
@@ -274,7 +284,9 @@
         "#ff905e",
         "#dd3748",
         "#9f2766"
-      ]
+      ],
+      "ink": "#3b2f25",
+      "sendFg": "#ffffff"
     },
     {
       "id": "frontier",
@@ -289,6 +301,80 @@
         "#f5a034",
         "#b94f26",
         "#883524"
+      ],
+      "ink": "#3b2f25",
+      "sendFg": "#ffffff"
+    },
+    {
+      "id": "toussaint",
+      "label": "陶森特",
+      "game": "巫师 3 · 血与酒",
+      "mode": "light",
+      "stock": "#fffaf0",
+      "chrome": "#f8eedb",
+      "ink": "#382725",
+      "accent": "#892849",
+      "secondaryAccent": "#2d6255",
+      "primaryButton": "#902545",
+      "sendFg": "#fff9ee",
+      "welcomePrism": [
+        "#ffcf7e",
+        "#a92d51",
+        "#519478"
+      ]
+    },
+    {
+      "id": "commonwealth",
+      "label": "联邦废土",
+      "game": "辐射 4",
+      "mode": "light",
+      "stock": "#f8f6e8",
+      "chrome": "#e5ebde",
+      "ink": "#182f2d",
+      "accent": "#105645",
+      "secondaryAccent": "#a13321",
+      "primaryButton": "#145c49",
+      "sendFg": "#f0ffde",
+      "welcomePrism": [
+        "#ffbe78",
+        "#c4492b",
+        "#60ed97"
+      ]
+    },
+    {
+      "id": "wulin",
+      "label": "庞镇夜雨",
+      "game": "影之刃零",
+      "mode": "dark",
+      "stock": "#111922",
+      "chrome": "#18232f",
+      "ink": "#faf2e7",
+      "accent": "#ffc28b",
+      "secondaryAccent": "#a7d5ec",
+      "primaryButton": "#ffa07b",
+      "sendFg": "#2c1914",
+      "welcomePrism": [
+        "#ffd397",
+        "#ff5934",
+        "#88d4ff"
+      ]
+    },
+    {
+      "id": "unity",
+      "label": "巴黎暮钟",
+      "game": "刺客信条 · 大革命",
+      "mode": "dark",
+      "stock": "#101a30",
+      "chrome": "#192840",
+      "ink": "#f8f5ed",
+      "accent": "#ffcf8a",
+      "secondaryAccent": "#a7daff",
+      "primaryButton": "#ebc486",
+      "sendFg": "#172538",
+      "welcomePrism": [
+        "#ffc276",
+        "#e48b56",
+        "#7fc6ff"
       ]
     }
   ]

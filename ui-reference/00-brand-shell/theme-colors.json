@@ -291,5 +291,63 @@
         "#883524"
       ]
     }
+  ],
+  "prototypeLandscapes": [
+    {
+      "id": "toussaint",
+      "label": "陶森特",
+      "game": "巫师 3 · 血与酒",
+      "mode": "light",
+      "stock": "#fffaf0",
+      "chrome": "#f8eedb",
+      "ink": "#382725",
+      "accent": "#892849",
+      "secondaryAccent": "#2d6255",
+      "primaryButton": "#902545",
+      "sendFg": "#fff9ee",
+      "welcomePrism": ["#ffcf7e", "#a92d51", "#519478"]
+    },
+    {
+      "id": "commonwealth",
+      "label": "联邦废土",
+      "game": "辐射 4",
+      "mode": "light",
+      "stock": "#f8f6e8",
+      "chrome": "#e5ebde",
+      "ink": "#182f2d",
+      "accent": "#105645",
+      "secondaryAccent": "#a13321",
+      "primaryButton": "#145c49",
+      "sendFg": "#f0ffde",
+      "welcomePrism": ["#ffbe78", "#c4492b", "#60ed97"]
+    },
+    {
+      "id": "wulin",
+      "label": "庞镇夜雨",
+      "game": "影之刃零",
+      "mode": "dark",
+      "stock": "#111922",
+      "chrome": "#18232f",
+      "ink": "#faf2e7",
+      "accent": "#ffc28b",
+      "secondaryAccent": "#a7d5ec",
+      "primaryButton": "#ffa07b",
+      "sendFg": "#2c1914",
+      "welcomePrism": ["#ffd397", "#ff5934", "#88d4ff"]
+    },
+    {
+      "id": "unity",
+      "label": "巴黎暮钟",
+      "game": "刺客信条 · 大革命",
+      "mode": "dark",
+      "stock": "#101a30",
+      "chrome": "#192840",
+      "ink": "#f8f5ed",
+      "accent": "#ffcf8a",
+      "secondaryAccent": "#a7daff",
+      "primaryButton": "#ebc486",
+      "sendFg": "#172538",
+      "welcomePrism": ["#ffc276", "#e48b56", "#7fc6ff"]
+    }
   ]
 }

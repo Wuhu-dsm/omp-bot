@@ -49,6 +49,11 @@
       display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 12px; margin-bottom: 14px;
     }
+    .thumbs.scenes { grid-template-columns: repeat(auto-fit,minmax(min(100%,232px),1fr)); }
+    .scenes a { display: block; overflow: hidden; }
+    .scenes a:focus-visible { outline-offset: -3px; }
+    .scenes img { transition: transform .25s; }
+    .scenes a:hover img { transform: scale(1.04); }
     figure {
       margin: 0; border: 1px solid var(--line); border-radius: 10px;
       overflow: hidden; background: var(--card);
@@ -88,7 +93,7 @@
 
     <section id="brand">
       <div class="stage-head">
-        <h2>00 · 品牌壳层与七套风景</h2>
+        <h2>00 · 品牌壳层与风景</h2>
         <span class="tag">定稿 · fd33933 / 87118e2</span>
       </div>
       <div class="thumbs">
@@ -117,10 +122,12 @@
           </div>
         </div>
         <div class="card">
-          <div class="card-title">七套风景与配色</div>
-          <div class="card-desc">七景原画 PNG、1440p 渲染图、应用内 WebP、着色器与色值表。</div>
+          <div class="card-title">风景与配色</div>
+          <div class="card-desc">七景定稿与四款游戏原型共用一个离线工作台。可预览欢迎页、会话与透明双栏。</div>
           <div class="links">
-            <a href="00-brand-shell/scenery/preview/palette.html">七景配色预览</a>
+            <a href="00-brand-shell/scenery/preview/games.html">十一景互动</a>
+            <a href="00-brand-shell/scenery/preview/games.html?view=chat#toussaint">会话 · 透明双栏</a>
+            <a href="00-brand-shell/scenery/preview/palette.html">十一景配色预览</a>
             <a href="00-brand-shell/theme-colors.json">theme-colors.json</a>
             <a href="00-brand-shell/scenery/app-webp/landscape.wgsl">landscape.wgsl</a>
           </div>
@@ -135,6 +142,56 @@
             <a href="00-brand-shell/icons/catboy-tray.ico">托盘 ICO</a>
           </div>
         </div>
+      </div>
+      <div class="stage-head" style="margin-top:22px">
+        <h2>十一景 · <a href="00-brand-shell/scenery/preview/games.html">打开统一工作台</a></h2>
+        <span class="tag draft">草案 · WebGL 2</span>
+      </div>
+      <div class="thumbs scenes">
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#toussaint"><img src="00-brand-shell/scenery/app-webp/previews/toussaint.webp" alt="从葡萄园眺望鲍克兰"></a>
+          <figcaption>巫师 3 · 血与酒　陶森特 · 浅色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#commonwealth"><img src="00-brand-shell/scenery/app-webp/previews/commonwealth.webp" alt="废土公路与红火箭维修站"></a>
+          <figcaption>辐射 4　联邦废土 · 浅色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#wulin"><img src="00-brand-shell/scenery/app-webp/previews/wulin.webp" alt="庞镇雨夜的客栈与红灯笼"></a>
+          <figcaption>影之刃零　庞镇夜雨 · 深色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#unity"><img src="00-brand-shell/scenery/app-webp/previews/unity.webp" alt="圣母院、塞纳河与木梁"></a>
+          <figcaption>刺客信条 · 大革命　巴黎暮钟 · 深色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#neon"><img src="00-brand-shell/scenery/app-webp/previews/neon.webp" alt="霓虹港"></a>
+          <figcaption>霓虹港 · 深色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#lunar"><img src="00-brand-shell/scenery/app-webp/previews/lunar.webp" alt="月球表面"></a>
+          <figcaption>月球表面 · 深色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#rooftops"><img src="00-brand-shell/scenery/app-webp/previews/rooftops.webp" alt="暮色穹顶"></a>
+          <figcaption>暮色穹顶 · 深色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#farm"><img src="00-brand-shell/scenery/app-webp/previews/farm.webp" alt="春日农场"></a>
+          <figcaption>春日农场 · 浅色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#wild"><img src="00-brand-shell/scenery/app-webp/previews/wild.webp" alt="风之旷野"></a>
+          <figcaption>风之旷野 · 浅色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#mushroom"><img src="00-brand-shell/scenery/app-webp/previews/mushroom.webp" alt="蘑菇浅滩"></a>
+          <figcaption>蘑菇浅滩 · 浅色</figcaption>
+        </figure>
+        <figure>
+          <a href="00-brand-shell/scenery/preview/games.html#frontier"><img src="00-brand-shell/scenery/app-webp/previews/frontier.webp" alt="西部牧场"></a>
+          <figcaption>西部牧场 · 浅色</figcaption>
+        </figure>
       </div>
     </section>
 

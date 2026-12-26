@@ -2,6 +2,7 @@
     [Parameter(Mandatory = $true)][string]$ExePath,
     [Parameter(Mandatory = $true)][string]$FlowJson,
     [Parameter(Mandatory = $true)][string]$OutDir,
+    [ValidateSet("full", "conversation", "approval", "recovery", "scenery")][string]$Section = "full",
     [string]$TempBase = "",
     [switch]$UseInspectSocket,
     [string]$InspectPipe = "",
@@ -65,30 +66,21 @@ public static class OmpUiProbeWin32 {
 
 [void][OmpUiProbeWin32]::SetProcessDpiAwarenessContext([IntPtr](-4))
 
-$AmbientProviderEnvKeys = @(
-    "OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL",
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
-    "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
-    "GROQ_API_KEY", "MISTRAL_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "DEEPSEEK_API_KEY",
-    "CEREBRAS_API_KEY", "TOGETHER_API_KEY", "FIREWORKS_API_KEY", "PERPLEXITY_API_KEY",
-    "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GH_TOKEN",
-    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_BEARER_TOKEN_BEDROCK",
-    "AZURE_OPENAI_API_KEY", "MINIMAX_API_KEY", "MOONSHOT_API_KEY", "ZAI_API_KEY",
-    "OMP_BOT_API_KEY", "CODEX_API_KEY"
-)
-
+if (($UseInspectSocket -or $LoopbackLlm) -and ($SeedAuthFrom -or $EnvFile -or $UseDotEnv)) {
+    throw "QA tooling and Loopback runs must not import credentials."
+}
 if (-not (Test-Path $ExePath)) { throw "ExePath not found: $ExePath" }
 if (-not (Test-Path $FlowJson)) { throw "FlowJson not found: $FlowJson" }
 & py -3 -c "from PIL import features; import sys; sys.exit(0 if features.check('webp') else 1)"
 if ($LASTEXITCODE -ne 0) { throw "Python Pillow WebP encoder unavailable" }
 
-$mutex = New-Object System.Threading.Mutex($false, "Local\omp-bot-ui-qa-single-instance")
-$hasMutex = $false
-try { $hasMutex = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $hasMutex = $true }
-if (-not $hasMutex) { $mutex.Dispose(); throw "Another ui_probe.ps1 instance is already running." }
-
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$flow = Get-Content -Path $FlowJson -Raw -Encoding UTF8 | ConvertFrom-Json
+$resolvedFlow = (Resolve-Path -LiteralPath $FlowJson).Path
+$Section = $Section.ToLowerInvariant()
+$flow = Invoke-QaHelper plan @($resolvedFlow, $Section) | ConvertFrom-Json
+if ($flow.name -eq "m1_full_flow" -and (-not $UseInspectSocket -or -not $LoopbackLlm)) {
+    throw "M1 inspect flow requires -UseInspectSocket -LoopbackLlm."
+}
 $resolvedExe = (Resolve-Path $ExePath).Path
 $resolvedOut = [IO.Path]::GetFullPath((Resolve-Path $OutDir).Path)
 $exeWorkDir = Split-Path -Parent $resolvedExe
@@ -97,23 +89,31 @@ $hasBundledWorker = (Test-Path -LiteralPath (Join-Path $exeWorkDir "runtime\omp-
     (Test-Path -LiteralPath (Join-Path $exeWorkDir "runtime\omp-worker\cli.js") -PathType Leaf)
 if ($hasBundledWorker -or (Test-Path (Join-Path $exeWorkDir "runtime\omp-worker\src\cli.ts"))) { $launchCwd = $exeWorkDir }
 elseif (Test-Path (Join-Path $scriptRepoRoot "runtime\omp-worker\src\cli.ts")) { $launchCwd = $scriptRepoRoot }
-else { $mutex.ReleaseMutex(); $mutex.Dispose(); throw "Cannot locate omp-engine.exe, cli.js or src\cli.ts under runtime\omp-worker" }
+else { throw "Cannot locate omp-engine.exe, cli.js or src\cli.ts under runtime\omp-worker" }
 if (-not $hasBundledWorker) {
-    $missingDeps = @()
-    try {
-        foreach ($rel in @("runtime\omp-compat\node_modules", "runtime\omp-worker\node_modules")) {
-            if (-not (Test-Path (Join-Path $launchCwd $rel) -PathType Container)) { $missingDeps += $rel }
-        }
-        $natDir = if ($env:PI_NATIVES_DIR) { $env:PI_NATIVES_DIR } else { Join-Path $launchCwd "vendor\oh-my-pi\packages\natives\native" }
-        if (-not (Test-Path $natDir -PathType Container) -or -not (Get-ChildItem -Path $natDir -Filter "pi_natives.*.node" -File -ErrorAction SilentlyContinue)) { $missingDeps += "pi_natives.*.node" }
-        if ($missingDeps.Count -gt 0) { throw "Preflight failed under ${launchCwd}; missing: $($missingDeps -join ', ')" }
-    } catch { $mutex.ReleaseMutex(); $mutex.Dispose(); throw }
+    foreach ($rel in @("runtime\omp-compat\node_modules", "runtime\omp-worker\node_modules")) {
+        if (-not (Test-Path (Join-Path $launchCwd $rel) -PathType Container)) { throw "Missing $rel" }
+    }
+    $natDir = Join-Path $launchCwd "vendor\oh-my-pi\packages\natives\native"
+    if (-not (Get-ChildItem -LiteralPath $natDir -Filter "pi_natives.*.node" -File)) { throw "Missing native addon" }
 }
 
+$runId = [guid]::NewGuid().ToString("N")
+if (Test-Path -LiteralPath (Join-Path $resolvedOut "summary.json")) {
+    $resolvedOut = (New-Item -ItemType Directory -Path (Join-Path $resolvedOut $runId)).FullName
+}
+$identityArgs = @($resolvedExe, $resolvedFlow, "$hasBundledWorker")
+$candidate = Invoke-QaHelper identity $identityArgs
+$track = if ($UseInspectSocket -and $LoopbackLlm) { "L3.5a" } elseif ($hasBundledWorker -and ($UseDotEnv -or $EnvFile -or $SeedAuthFrom)) { "L3.5b-smoke" } else { "probe" }
+$report = [ordered]@{
+    run_id = $runId; candidate = ($candidate | ConvertFrom-Json); track = $track
+    flow = $flow.name; section = $Section; planned = $flow.steps.Count; completed = 0
+    checkpoints = @(); result = "failed"; failure = $null; out_dir = $resolvedOut
+}
+$timer = [Diagnostics.Stopwatch]::StartNew(); $action = "prepare"
 $baseTemp = if ($TempBase -ne "") { New-Item -ItemType Directory -Force -Path $TempBase | Out-Null; [IO.Path]::GetFullPath($TempBase) } else { $env:TEMP }
-$tmpRoot = Join-Path $baseTemp ("omp-ui-qa-" + [guid]::NewGuid().ToString("N"))
-$agentDir = Join-Path $tmpRoot "agent"
-$sessionDir = Join-Path $tmpRoot "sessions"
+$tmpRoot = Join-Path $baseTemp ("omp-ui-qa-" + $runId)
+$agentDir = Join-Path $tmpRoot "agent"; $sessionDir = Join-Path $tmpRoot "sessions"
 $daemonDir = Join-Path $tmpRoot "daemon"
 $workTempDir = Join-Path $tmpRoot "tmp"
 $rawDir = Join-Path $workTempDir "raw"
@@ -231,9 +231,11 @@ function Close-OmpWindowGraceful {
             Write-Warning "WM_CLOSE did not exit PID $($p.Id) within ${CloseTimeoutMs}ms; forcing taskkill /T /F"
             & taskkill.exe /PID $p.Id /T /F | Out-Null
             [void]$p.WaitForExit(3000)
+            throw "Window required forced termination"
         }
     }
     $script:proc = $null; $script:hwnd = [IntPtr]::Zero
+    if ($p.ExitCode -ne 0) { throw "Application exited with code $($p.ExitCode)" }
 }
 
 function Ensure-Foreground([IntPtr]$TargetHwnd) {
@@ -316,26 +318,11 @@ function Convert-QueuedShotsToWebp {
     if ($script:shots.Count -eq 0) { return }
     $manifest = Join-Path $tmpRoot "shots.json"
     $script:shots | ConvertTo-Json -Depth 3 | Set-Content -Path $manifest -Encoding UTF8
-    $ll = if ($Lossless) { "1" } else { "0" }
-    $pyScript = @'
-import json, os, sys
-from PIL import Image
-items = json.load(open(sys.argv[1], encoding="utf-8-sig"))
-items = items if isinstance(items, list) else [items]
-q, ll, cap = int(sys.argv[2]), sys.argv[3] == "1", int(sys.argv[4])
-for it in items:
-    opts = {"lossless": True, "method": 6} if ll else {"quality": q, "method": 6}
-    with Image.open(it["src"]) as im:
-        im.convert("RGBA").save(it["dst"], format="WEBP", **opts)
-    kb = os.path.getsize(it["dst"]) / 1024
-    print(f"[SHOT] {it['dst']} ({kb:.1f} KB){' [OVER_BUDGET]' if kb > cap else ''}")
-'@
-    $pyScript | & py -3 - $manifest "$WebpQuality" $ll "$MaxWebpKB"
-    if ($LASTEXITCODE -ne 0) { throw "Batch WebP conversion failed" }
+    Invoke-QaHelper convert @($manifest, "$WebpQuality", "$([int]$Lossless.IsPresent)", "$MaxWebpKB") | ForEach-Object { Write-Host $_ }
 }
 function Test-NoOrphanProcesses {
     $orphans = @(); $byParent = @{}; $byPid = @{}
-    foreach ($p in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+    foreach ($p in (Get-CimInstance Win32_Process -ErrorAction Stop)) {
         $byPid[[int]$p.ProcessId] = $p; $ppid = [int]$p.ParentProcessId
         if (-not $byParent.ContainsKey($ppid)) { $byParent[$ppid] = New-Object System.Collections.Generic.List[object] }
         $byParent[$ppid].Add($p)
@@ -363,22 +350,25 @@ function Test-NoOrphanProcesses {
     if ($orphans.Count -gt 0) { throw "Orphan process(es) remain after exit: $($orphans -join ', ')" }
 }
 
+$mutex = New-Object System.Threading.Mutex($false, "Local\omp-bot-ui-qa-single-instance")
+$hasMutex = $false
+try { $hasMutex = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $hasMutex = $true }
+if (-not $hasMutex) { $mutex.Dispose(); throw "Another ui_probe.ps1 instance is already running." }
+
 $cleanupErrors = New-Object System.Collections.Generic.List[string]
 try {
     foreach ($d in @($agentDir, $sessionDir, $daemonDir, $workTempDir, $rawDir)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
     Set-ScopedEnv "OMP_BOT_HOME" $tmpRoot; Set-ScopedEnv "PI_CODING_AGENT_DIR" $agentDir
     Set-ScopedEnv "OMP_DAEMON_DIR" $daemonDir; Set-ScopedEnv "HOME" $tmpRoot
     Set-ScopedEnv "USERPROFILE" $tmpRoot; Set-ScopedEnv "TEMP" $workTempDir
-    Set-ScopedEnv "TMP" $workTempDir; Set-ScopedEnv "TMPDIR" $workTempDir
-    if ($hasBundledWorker) {
-        # Exercise the portable runtime even when the developer shell exports a source override.
-        Set-ScopedEnv "OMP_WORKER_CLI" $null
-        Set-ScopedEnv "OMP_BUN_BIN" $null
-        Set-ScopedEnv "PI_NATIVES_DIR" (Join-Path $exeWorkDir "runtime\native")
-    }
-    if ($ClearEnvProviders -or $LoopbackLlm) {
-        foreach ($k in $AmbientProviderEnvKeys) { Set-ScopedEnv $k $null }
-        foreach ($k in @("KIMI_API_KEY", "KIMI_CODE_GLOBAL_API_KEY", "KIMI_CODE_BASE_URL", "XAI_OAUTH_TOKEN", "XAI_BASE_URL", "OMP_DEFAULT_MODEL")) { Set-ScopedEnv $k $null }
+    foreach ($k in @("TMP", "TMPDIR", "BUN_TMPDIR")) { Set-ScopedEnv $k $workTempDir }
+    Set-ScopedEnv "OMP_WORKER_CLI" $null
+    Set-ScopedEnv "OMP_BUN_BIN" $null
+    Set-ScopedEnv "PI_NATIVES_DIR" $(if ($hasBundledWorker) { Join-Path $exeWorkDir "runtime\native" } else { $natDir })
+    if ($ClearEnvProviders -or $LoopbackLlm -or $UseInspectSocket) {
+        foreach ($k in [Environment]::GetEnvironmentVariables().Keys) {
+            if ($k -match '^(AWS_|GOOGLE_|AZURE_|OMP_DEFAULT_MODEL$)|_(API_KEY|TOKEN|API_BASE|BASE_URL)$') { Set-ScopedEnv $k $null }
+        }
     }
     if ($LoopbackLlm) {
         $script:loopbackSrv = Start-LoopbackSseServer -TmpRoot $tmpRoot -AgentDir $agentDir
@@ -387,6 +377,7 @@ try {
         Set-ScopedEnv "OMP_DEFAULT_MODEL" $DefaultModel; Write-Host "[MODEL] OMP_DEFAULT_MODEL=$DefaultModel"
     }
     if ($NoDotEnv -and ($EnvFile -ne "" -or $UseDotEnv)) { throw "Conflicting flags: -NoDotEnv with -EnvFile/-UseDotEnv." }
+    if ($SeedAuthFrom -and $NoDotEnv -and (Test-Path (Join-Path $scriptRepoRoot ".env.local"))) { throw "SeedAuthFrom requires absent .env.local" }
     if ($EnvFile -ne "" -or $UseDotEnv) {
         $srcLabel = Seed-KimiApiKeyFromDotEnv -TargetAgentDir $agentDir -RepoRoot $scriptRepoRoot -ExplicitEnvFile $EnvFile -Required
         Write-Host "[AUTH] Ephemeral auth.db from $srcLabel (redacted)"
@@ -397,9 +388,17 @@ try {
     }
 
     foreach ($step in $flow.steps) {
+        $action = [string]$step.action
         $handled = Invoke-InspectFlowStep -Step $step -Client $script:inspectClient -TmpRoot $tmpRoot -RawDir $rawDir -ResolvedOut $resolvedOut -Shots $script:shots -StderrFiles ($script:stderrFiles.ToArray()) -LoopbackSrv $script:loopbackSrv
-        if ($handled) { continue }
-        switch ([string]$step.action) {
+        if ($handled) {
+            $report.completed++
+            if ($null -ne $step.PSObject.Properties["checkpoint"]) {
+                $report.checkpoints += $step.checkpoint
+                Write-Host "[CHECKPOINT] $($step.checkpoint) ($($report.completed)/$($report.planned))"
+            }
+            continue
+        }
+        switch ($action) {
             "launch" { Start-OmpWindow; Write-Host "[STEP] launch PID=$($script:proc.Id) HWND=$($script:hwnd)" }
             "relaunch" { Close-OmpWindowGraceful; Start-Sleep -Milliseconds 300; Start-OmpWindow; Write-Host "[STEP] relaunch PID=$($script:proc.Id)" }
             "wait_ms" { Start-Sleep -Milliseconds ([int]$step.ms) }
@@ -446,50 +445,54 @@ try {
             "verify_clean_exit" { Test-NoOrphanProcesses }
             default { throw "Unknown flow action: $($step.action)" }
         }
+        $report.completed++
     }
     $script:flowSucceeded = $true
-} finally {
-    $diagExitCode = if ($null -ne $script:proc -and $script:proc.HasExited) { $script:proc.ExitCode } else { $null }
-    try { Close-OmpWindowGraceful } catch { $cleanupErrors.Add("close: $_") }
-    Stop-LoopbackSseServer -Srv $script:loopbackSrv
-    try { Test-NoOrphanProcesses } catch { $cleanupErrors.Add("orphan: $_") }
-    if (-not $script:flowSucceeded) {
-        if ($null -ne $diagExitCode) { Write-Host "[DIAG] omp-app exited prematurely with code=$diagExitCode (0x$($diagExitCode.ToString('X8')))" }
-        foreach ($sf in $script:stderrFiles) {
-            if (Test-Path $sf) {
-                $txt = Get-Content -Path $sf -Raw -ErrorAction SilentlyContinue
-                if (-not [string]::IsNullOrWhiteSpace($txt)) { Write-Host "[DIAG] stderr ($(Split-Path -Leaf $sf)):`n$txt" }
-            }
-        }
-        $wlogPath = Join-Path $tmpRoot "logs\worker.log"
-        if (Test-Path $wlogPath) {
-            $tail = (Get-Content -Path $wlogPath -Tail 25 -ErrorAction SilentlyContinue) -join "`n"
-            if (-not [string]::IsNullOrWhiteSpace($tail)) { Write-Host "[DIAG] worker.log tail:`n$tail" }
-        }
+} catch {
+    $reason = if ($LoopbackLlm) { ($_.Exception.Message -split "\r?\n")[0] } else { $_.Exception.GetType().Name }
+    $reason = $reason -replace '(?i)(bearer\s+|(?:api[_-]?key|token|secret|password)\s*[:=]\s*)\S+', '$1[redacted]'
+    $report.failure = "step $($report.completed + 1) $action - $($reason.Substring(0, [Math]::Min(300,$reason.Length)))"
+    if ($LoopbackLlm -and $script:inspectClient) {
+        try {
+            $shot = [pscustomobject]@{ action = "inspect_snap"; file = "failure.webp" }
+            [void](Invoke-InspectFlowStep -Step $shot -Client $script:inspectClient -TmpRoot $tmpRoot -RawDir $rawDir -ResolvedOut $resolvedOut -Shots $script:shots)
+        } catch { Write-Warning "Failed to acquire diagnostic frame" }
     }
-    if ($script:flowSucceeded) {
-        $wlogPath = Join-Path $tmpRoot "logs\worker.log"
-        if (Test-Path $wlogPath) {
-            $slowHits = @(Get-Content -Path $wlogPath -ErrorAction SilentlyContinue | Where-Object { $_ -match '\[(?:[^\]\r\n]*\s)?slow-rpc\]\s+method=(open_session|evict_cold|probe_auth|check_auth|configure_auth|abort_turn|resolve_approval|shutdown)\b' })
-            if ($slowHits.Count -gt 0) { $cleanupErrors.Add("worker_local_slow_rpc: $($slowHits[0])") }
+} finally {
+    try { Close-OmpWindowGraceful } catch { $cleanupErrors.Add("close: $_") }
+    try { Stop-LoopbackSseServer -Srv $script:loopbackSrv } catch { $cleanupErrors.Add("loopback") }
+    try { Test-NoOrphanProcesses } catch { $cleanupErrors.Add("orphan: $_") }
+    if ($script:everLaunched) {
+        try { Assert-CleanWorkerLogs -HomeDir $tmpRoot -StderrFiles ($script:stderrFiles.ToArray()) }
+        catch { $cleanupErrors.Add("logs: $_") }
+    }
+    if ($script:flowSucceeded -or $LoopbackLlm) {
+        if (-not $script:flowSucceeded -and $script:shots.Count -gt 1) {
+            $script:shots.RemoveRange(0, $script:shots.Count - 1)
         }
-        $ompLogDir = Join-Path $tmpRoot ".omp\logs"
-        if (Test-Path $ompLogDir) {
-            foreach ($pat in @("Session lease request timed out", "Cannot find module", "Usage: bun runtime/omp-worker")) {
-                $hits = @(Get-ChildItem -Path $ompLogDir -Filter "*.log" -File -ErrorAction SilentlyContinue | Select-String -SimpleMatch $pat)
-                if ($hits.Count -gt 0) { $cleanupErrors.Add("omp_log_anomaly($pat): found $($hits.Count) hit(s) in $ompLogDir") }
-            }
-        }
-        try { Convert-QueuedShotsToWebp } catch { $cleanupErrors.Add("webp: $_") }
+        try { Convert-QueuedShotsToWebp } catch { $cleanupErrors.Add("webp") }
     }
     Restore-ScopedEnv
-    if (Test-Path $tmpRoot) {
-        try { Remove-Item -Recurse -Force $tmpRoot -ErrorAction Stop }
-        catch { Start-Sleep -Milliseconds 250; try { Remove-Item -Recurse -Force $tmpRoot -ErrorAction Stop } catch { $cleanupErrors.Add("temp_cleanup: $_") } }
+    if (Test-Path -LiteralPath $tmpRoot) {
+        try {
+            $actual = (Get-Item -LiteralPath $tmpRoot -Force)
+            if ($actual.Parent.FullName -ne (Get-Item -LiteralPath $baseTemp).FullName -or $actual.Name -ne "omp-ui-qa-$runId" -or $actual.LinkType) {
+                throw "unexpected temporary path"
+            }
+            try { Remove-Item -LiteralPath $actual.FullName -Recurse -Force -ErrorAction Stop }
+            catch { Start-Sleep -Milliseconds 250; Remove-Item -LiteralPath $actual.FullName -Recurse -Force -ErrorAction Stop }
+        } catch { $cleanupErrors.Add("temp_cleanup") }
     }
-    if ($hasMutex) { try { $mutex.ReleaseMutex() } catch {} }
-    $mutex.Dispose()
+    if ($hasMutex) { [void]$mutex.ReleaseMutex() }; $mutex.Dispose()
 }
-
-if ($cleanupErrors.Count -gt 0) { throw "Post-flow error(s): $($cleanupErrors -join ' | ')" }
-Write-Host "[PASS] Flow completed: $($flow.name) ($($script:shots.Count) WebP shot(s))"
+try {
+    if ((Invoke-QaHelper identity $identityArgs) -cne $candidate) { $cleanupErrors.Add("candidate changed") }
+} catch { $cleanupErrors.Add("candidate unavailable") }
+$report.cleanup_errors = $cleanupErrors.ToArray()
+$report.shots = @($script:shots | Where-Object { Test-Path -LiteralPath $_.dst } | ForEach-Object { $_.dst })
+$report.seconds = [Math]::Round($timer.Elapsed.TotalSeconds, 2)
+if ($script:flowSucceeded -and $cleanupErrors.Count -eq 0 -and $report.completed -eq $report.planned) { $report.result = "passed" }
+$summary = Join-Path $resolvedOut "summary.json"
+$report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $summary -Encoding UTF8
+Write-Host "[$($report.result)] $track $($flow.name)/$Section $($report.completed)/$($report.planned) steps, $($report.shots.Count) WebP. $summary"
+if ($report.result -ne "passed") { throw "$($report.failure) $($cleanupErrors -join ' | ')" }

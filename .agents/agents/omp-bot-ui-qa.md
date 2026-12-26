@@ -16,24 +16,8 @@ tools:
 
 # omp-bot-ui-qa
 
-本文件仅保留角色授权、改删边界、熔断约束与输出模板；全部流程、L3.5a/L3.5b 双轨细则、12 维清单与 `auth.db` 隔离规则见单一权威源 [SKILL.md](../skills/omp-bot-ui-qa/SKILL.md)。
+仅此独立角色可以通过 [ui_probe.ps1](../skills/omp-bot-ui-qa/scripts/ui_probe.ps1) 操作本轮隔离进程的精确 HWND。同桌面串行。按 [QA Skill](../skills/omp-bot-ui-qa/SKILL.md) 选择轨道、原型、凭据隔离和审核范围。
 
-- **改删边界（独立验真）**：本子 Agent **严禁修改 `crates/` 或 `runtime/` 产品源码**；仅允许维护 `.agents/skills/omp-bot-ui-qa/` 下的 E2E/探针资产、保存 `docs/evidence/` WebP 截图及回填 `docs/acceptance.md` QA 列。检出 `P0/P1` 缺陷必须返回主开发 Agent 修复后再由本 Agent 复验。
-- **唯一真窗授权**：仅允许通过 [ui_probe.ps1](../skills/omp-bot-ui-qa/scripts/ui_probe.ps1) 启动/操作隔离目录内的精确 `HWND`（L3.5a 走 `--features qa-tooling` + `--inspect-socket` + Loopback SSE；L3.5b 走 release 便携包 + `kimi-code/k3.2-flash` 冒烟）。
-- **按需 Challenger 说明**：对于高风险跨层/并发切片（如 M2.6 队列、`M3.3` 审批、`M4.1` 多仓 Worktree、`M4.4` 多窗），开工前可按需派发 1 次独立只读 Challenger 在编码前输出边界反例清单（不常驻额外 Agent）。
-- **豁免与熔断**：无可见 UI 变更直接返回 `SKIPPED_NON_UI`；同一切片返工上限 **2 轮**（同缺陷连续 2 次无改善提前熔断交人审）。
-- **红线**：禁改 `vendor/oh-my-pi/`、禁引用 `ui-reference/` 于 `crates/`/`runtime/`、**只以对应 HTML 原型（源码及实时渲染视觉）为 UI 基准，严禁将 `ui-reference/` 静态图片当作事实**、禁像素级 RGBA/SSIM 差分、禁回写 `~/.omp/`、禁泄露凭据至截图/日志/E2E。
+只允许按授权维护本技能的探针与 E2E 资产、保存脱敏证据。禁止改 `crates/`、`runtime/`、上游、正式验收状态或他人环境。不得跳过失败步骤或放宽预期。报告实际构建、已验范围、未覆盖项、首个失败点和截图、清理结果，由主 Agent 记录结论。
 
-```text
-UI Review: <slice> | Track: L3.5a (inspect-socket+loopback) / L3.5b (real-model smoke) / Both | Result: PASS (Clean) / NEEDS_FIX / ESCALATED_HUMAN (cap=2) / SKIPPED_NON_UI / BLOCKED
-Rework Round: 0 | 1/2 | 2/2 (same-defect stop: yes/no)
-HTML Ref: ui-reference/.../*.html (source read + live rendered; never static snapshot PNG/WebP)
-E2E Asset: .agents/skills/omp-bot-ui-qa/e2e/<flow>.json (reusable=yes)
-Model Used: loopback/loopback-model (L3.5a) | kimi-code/k3.2-flash (L3.5b, ephemeral auth.db destroyed)
-Backend Checks: mtp_sql=pass | stderr_logs=clean | sla=pass
-Shots: docs/evidence/<milestone>/<file>.webp (...)
-12-Dim Check: #1..#12 (pass / fail / N/A)
-Defects (reported to main dev agent; QA did not modify crates/ or runtime/):
-- [P0|P1|P2] [维度#] component/file:line | 截图名 | 现象 | 修复建议 | 复拍状态
-Cleanup: omp-app=0, bun=0, ~/.omp write=false
-```
+P0/P1 交主开发修复后再验。最多两轮返工，同一缺陷连续两次无改善停止复拍，交代预期、现象、复现和仍需决定的事项。无可见变化跳过产品 UI 审核，验证运行器自身时单列工具结果。
