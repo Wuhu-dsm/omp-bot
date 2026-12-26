@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use omp_protocol::{
     BlockStatus, RenderBlock, RenderBlockCategory, TurnProjection, WorkerConnectionState,
 };
-use rune::{BackdropBlur, Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row, spacer, text};
+use rune::{BackdropBlur, Cursor, El, GrowthSpec, ScrollSpec, Tx, VirtualFill, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, Markdown, ScrollBar, ScrollBarStyle};
 
 use super::OmpAppShell;
@@ -45,74 +45,44 @@ fn render_block(
     match block.category {
         RenderBlockCategory::MarkdownText => {
             let content = if body.is_empty() { "…" } else { body };
-            el()
+            col()
                 .key(format!("blk-{}", block.block_id))
                 .w_full()
-                .child(Markdown::new(content).selectable(true).build(kit))
+                .min_w(0.0)
+                .child(Markdown::new(content).key(format!("md-{}", block.block_id)).selectable(true).build(kit))
         }
         RenderBlockCategory::Thinking => {
-            let chev = if thinking_collapsed {
-                icons.chevron_right.as_ref()
-            } else {
-                icons.chevron_down.as_ref()
-            };
+            let chev = if thinking_collapsed { icons.chevron_right.as_ref() } else { icons.chevron_down.as_ref() };
             let chev_el = chev
                 .map(|ic| icon(ic, 13.0).color(tok.muted))
-                .unwrap_or_else(|| {
-                    text(if thinking_collapsed { ">" } else { "v" })
-                        .font(tok.small_style())
-                        .color(tok.muted)
-                });
+                .unwrap_or_else(|| text(if thinking_collapsed { ">" } else { "v" }).font(tok.small_style()).color(tok.muted));
             let status_txt = match block.status {
                 BlockStatus::Streaming => "思考中…",
                 BlockStatus::Error => "已中断",
                 _ => "完成",
             };
             let kbd_badge = el()
-                .px(5.0)
-                .py(2.0)
-                .radius(4.0)
-                .fill(tok.control)
-                .border(1.0, tok.border)
+                .px(5.0).py(2.0).radius(4.0).fill(tok.control).border(1.0, tok.border)
                 .child(text("Ctrl+T").font(tok.mono_small_style()).color(tok.ink));
             let block_id = block.block_id.clone();
             let head = row()
                 .key(format!("thinking-toggle-{}", block.block_id))
                 .role("button")
                 .label(if thinking_collapsed { "展开思考过程" } else { "收起思考过程" })
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .min_h(34.0)
-                .px(6.0)
-                .gap(7.0)
-                .radius(6.0)
-                .items_center()
-                .hover_fill(tok.hover)
-                .press_fill(tok.picked)
+                .focusable(true).cursor(Cursor::Pointer).min_h(34.0).px(6.0).gap(7.0).radius(6.0).items_center()
+                .hover_fill(tok.hover).press_fill(tok.picked)
                 .on_press(move |s: &mut OmpAppShell| s.toggle_thinking_block(&block_id))
                 .child(chev_el)
                 .child(text("思考过程").font(tok.body_style()).color(tok.secondary))
                 .child(text(status_txt).font(tok.small_style()).color(tok.muted))
                 .child(kbd_badge);
-            let mut card = col()
-                .key(format!("blk-{}", block.block_id))
-                .w_full()
-                .items_start()
-                .child(head);
+            let mut card = col().key(format!("blk-{}", block.block_id)).w_full().items_start().child(head);
             if !thinking_collapsed && !body.is_empty() {
                 card = card.child(
-                    el()
-                        .w_full()
-                        .pl(20.0)
-                        .pt(2.0)
-                        .pb(6.0)
-                        .child(
-                            text(body.to_string())
-                                .font(tok.label_style())
-                                .color(tok.secondary)
-                                .wrap()
-                                .selectable(true),
-                        ),
+                    col()
+                        .key(format!("thinking-body-{}", block.block_id))
+                        .w_full().min_w(0.0).pl(20.0).pt(2.0).pb(6.0)
+                        .child(text(body.to_string()).font(tok.label_style()).color(tok.secondary).w_full().min_w(0.0).wrap().selectable(true)),
                 );
             }
             card
@@ -126,17 +96,17 @@ fn render_block(
                 BlockStatus::Done => tok.ok,
             };
             let mut box_el = col()
-                .key(format!("blk-{}", block.block_id)).w_full().px(12.0).py(8.0).gap(4.0).radius(10.0)
+                .key(format!("blk-{}", block.block_id)).w_full().min_w(0.0).px(12.0).py(8.0).gap(4.0).radius(10.0)
                 .fill(tok.control).border(1.0, tok.border)
                 .child(
-                    row().w_full().min_h(22.0).gap(8.0).items_center()
-                        .child(text(format!("[{badge}]")).font(tok.small_style()).color(tok.accent))
-                        .child(text(block.title.clone()).font(tok.small_style()).color(tok.ink))
+                    row().w_full().min_w(0.0).min_h(22.0).gap(8.0).items_center()
+                        .child(text(format!("[{badge}]")).font(tok.small_style()).color(tok.accent).shrink_by(0.0))
+                        .child(text(block.title.clone()).font(tok.small_style()).color(tok.ink).min_w(0.0).shrink().truncate())
                         .child(spacer())
-                        .child(text(status_label(block.status)).font(tok.small_style()).color(status_color)),
+                        .child(text(status_label(block.status)).font(tok.small_style()).color(status_color).shrink_by(0.0)),
                 );
             if !body.is_empty() {
-                box_el = box_el.child(text(body.to_string()).font(tok.mono_style()).color(tok.secondary).wrap().selectable(true));
+                box_el = box_el.child(text(body.to_string()).font(tok.mono_style()).color(tok.secondary).w_full().min_w(0.0).wrap().selectable(true));
             }
             box_el
         }
@@ -158,95 +128,66 @@ pub fn render_turn_row(
     let row_key = turn_row_key(turn);
     if turn.role == "user" {
         return row()
-            .key(row_key)
-            .w_full()
-            .py(7.0)
-            .justify_end()
+            .key(row_key).w_full().py(7.0).justify_end()
             .child(
-                el()
-                    .max_w(580.0)
-                    .px(17.0)
-                    .py(11.0)
-                    .radius(21.0)
-                    .fill(tok.user_bubble)
-                    .border(1.0, tok.line)
-                    .box_shadow(tok.bubble_shadow())
-                    .child(
-                        text(turn.preview_text.clone())
-                            .font(tok.body_style())
-                            .color(tok.ink)
-                            .wrap()
-                            .selectable(true),
-                    ),
+                col()
+                    .max_w(580.0).min_w(0.0).px(17.0).py(11.0).radius(21.0)
+                    .fill(tok.user_bubble).border(1.0, tok.line).box_shadow(tok.bubble_shadow())
+                    .child(text(turn.preview_text.clone()).font(tok.body_style()).color(tok.ink).min_w(0.0).wrap().selectable(true)),
             );
     }
 
-    let mut assistant_col = col()
-        .key(row_key)
-        .w_full()
-        .py(6.0)
-        .gap(8.0);
-
+    let mut assistant_col = col().key(row_key).w_full().py(6.0).gap(8.0);
     if turn.blocks.is_empty() {
-        let preview = if turn.preview_text.is_empty() {
-            "正在生成回复…".to_string()
-        } else {
-            turn.preview_text.clone()
-        };
-        assistant_col = assistant_col.child(Markdown::new(preview).selectable(true).build(kit));
+        let preview = if turn.preview_text.is_empty() { "正在生成回复…" } else { turn.preview_text.as_str() };
+        assistant_col = assistant_col.child(
+            Markdown::new(preview)
+                .key(format!("md-preview-{}", turn.entry_id))
+                .selectable(true)
+                .build(kit),
+        );
     } else {
         for block in &turn.blocks {
             let body = block_bodies.get(&block.block_id).map(String::as_str);
             let thinking_collapsed = !expanded_thinking.contains(&block.block_id);
             assistant_col = assistant_col.child(render_block(
-                tok,
-                icons,
-                kit,
-                block,
-                body,
-                thinking_collapsed,
+                tok, icons, kit, block, body, thinking_collapsed,
             ));
         }
     }
     assistant_col
 }
 
-pub fn build_transcript_area(
-    tok: &ShellTokens,
-    icons: &ShellIcons,
-    scroll_key: &str,
-    turns: &[TurnProjection],
-    turn_version: u64,
-    is_streaming: bool,
-    far_from_bottom: bool,
-    pending_user_prompt: Option<&str>,
-    needs_reconcile: bool,
-    disconnect_reason: Option<&str>,
-    last_error: Option<&str>,
-) -> El {
-    let mut area = col()
-        .key("transcript-area")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .items_center()
-        .gap(10.0);
+pub struct TranscriptAreaInput<'a> {
+    pub tok: &'a ShellTokens,
+    pub icons: &'a ShellIcons,
+    pub scroll_key: &'a str,
+    pub rows_key: &'a str,
+    pub turns: &'a [TurnProjection],
+    pub turn_version: u64,
+    pub is_streaming: bool,
+    pub is_hydrating: bool,
+    pub abort_requested: bool,
+    pub far_from_bottom: bool,
+    pub pending_user_prompt: Option<&'a str>,
+    pub needs_reconcile: bool,
+    pub disconnect_reason: Option<&'a str>,
+    pub last_error: Option<&'a str>,
+}
 
-    if let Some(err) = last_error {
-        area = area.child(
-            col()
-                .w_full()
-                .px(16.0)
-                .pt(6.0)
-                .items_center()
-                .child(build_error_notice(tok, err)),
-        );
+pub fn build_transcript_area(inp: TranscriptAreaInput<'_>) -> El {
+    let tok = inp.tok;
+    let icons = inp.icons;
+    let mut area = col().key("transcript-area").w_full().grow(1.0).min_h(0.0).items_center().gap(10.0);
+
+    if let Some(err) = inp.last_error {
+        area = area.child(col().key("transcript-error-wrap").w_full().px(16.0).pt(6.0).items_center().child(build_error_notice(tok, err)));
     }
 
-    if needs_reconcile || disconnect_reason.is_some() {
-        let reason = disconnect_reason.unwrap_or("连接中断");
+    if inp.needs_reconcile || inp.disconnect_reason.is_some() {
+        let reason = inp.disconnect_reason.unwrap_or("连接中断");
         area = area.child(
-            col().w_full().px(16.0).pt(6.0).items_center().child(
+            col().key("transcript-disconnect-wrap").w_full().px(16.0).pt(6.0).items_center().child(
                 row()
                     .key("disconnect-banner").w_full().max_w(736.0).px(14.0).py(10.0).radius(12.0)
                     .fill(tok.popover).border(1.0, tok.err).items_center().justify_between().gap(10.0)
@@ -262,115 +203,83 @@ pub fn build_transcript_area(
         );
     }
 
-    let show_waiting = is_streaming
-        && (pending_user_prompt.is_some()
-            || turns.last().is_none_or(|t| t.role == "user" || t.blocks.is_empty()));
+    let has_live_assistant = inp
+        .turns
+        .last()
+        .is_some_and(|t| t.role != "user" && !t.blocks.is_empty() && t.entry_id == "live-tail");
+    let show_waiting = inp.is_streaming && !has_live_assistant;
     let mut content = col()
         .key("transcript-content")
-        .w_full()
-        .max_w(820.0)
-        .px(24.0)
-        .pt(16.0)
-        .pb(20.0)
-        .selection_group(true)
+        .w_full().max_w(736.0).min_w(0.0).pt(16.0).pb(20.0).selection_group(true)
         .child(
             col()
-                .key("transcript-rows")
+                .key(inp.rows_key.to_string())
                 .w_full()
                 .growth(GrowthSpec::default())
-                .virtual_rows_version(turn_version)
+                .virtual_fill(VirtualFill::Eager)
+                .virtual_rows_version(inp.turn_version)
                 .virtual_rows::<OmpAppShell>(
-                    turns.len(),
+                    inp.turns.len(),
                     72.0,
                     |s, idx| Cow::Owned(turn_row_key(&s.active_turns()[idx])),
                     |s, idx| {
                         let t = s.tokens();
                         let kit = t.rune_kit();
                         let turn = &s.active_turns()[idx];
-                        render_turn_row(
-                            &t,
-                            s.icons(),
-                            &kit,
-                            turn,
-                            s.block_bodies(),
-                            s.expanded_thinking(),
-                        )
+                        render_turn_row(&t, s.icons(), &kit, turn, s.block_bodies(), s.expanded_thinking())
                     },
                 ),
         );
-    if let Some(prompt_text) = pending_user_prompt.filter(|s| !s.is_empty()) {
+    if let Some(prompt_text) = inp.pending_user_prompt.filter(|s| !s.is_empty()) {
         content = content.child(
             row()
-                .key("pending-user-bubble")
-                .w_full()
-                .py(7.0)
-                .justify_end()
+                .key("pending-user-bubble").w_full().py(7.0).justify_end()
                 .child(
-                    el()
-                        .max_w(580.0)
-                        .px(17.0)
-                        .py(11.0)
-                        .radius(21.0)
-                        .fill(tok.user_bubble)
-                        .border(1.0, tok.line)
-                        .box_shadow(tok.bubble_shadow())
-                        .child(text(prompt_text.to_string()).font(tok.body_style()).color(tok.ink).wrap().selectable(true)),
+                    col()
+                        .max_w(580.0).min_w(0.0).px(17.0).py(11.0).radius(21.0)
+                        .fill(tok.user_bubble).border(1.0, tok.line).box_shadow(tok.bubble_shadow())
+                        .child(text(prompt_text.to_string()).font(tok.body_style()).color(tok.ink).min_w(0.0).wrap().selectable(true)),
                 ),
         );
     }
-    if show_waiting {
+    if show_waiting || inp.abort_requested {
+        let wait_text = if inp.abort_requested {
+            "正在中断生成…"
+        } else if inp.is_hydrating {
+            "正在唤醒会话…"
+        } else {
+            "正在等待模型响应…"
+        };
         content = content.child(
             row()
-                .key("stream-waiting")
-                .w_full()
-                .h(34.0)
-                .px(6.0)
-                .items_center()
-                .child(text("正在等待模型响应…").font(tok.body_style()).color(tok.muted)),
+                .key("stream-waiting").w_full().h(34.0).px(6.0).items_center()
+                .child(text(wait_text).font(tok.body_style()).color(tok.muted)),
         );
     }
     let bar_style = ScrollBarStyle::from_kit(&tok.rune_kit())
-        .inside()
-        .always_visible()
-        .thumb(tok.border_strong.alpha(0.65))
-        .thumb_hover(tok.secondary);
+        .inside().always_visible()
+        .thumb(tok.border_strong.alpha(0.65)).thumb_hover(tok.secondary);
     let list = col()
-        .key(scroll_key.to_string())
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .items_center()
+        .key(inp.scroll_key.to_string())
+        .w_full().grow(1.0).min_h(0.0).items_center()
         .scroll(ScrollSpec::stick_bottom())
         .on_scroll_tail_gap_if(24.0, |s: &mut OmpAppShell, far| s.set_transcript_far_from_bottom(far))
-        .child(content)
+        .child(col().key("transcript-inner").w_full().px(16.0).items_center().child(content))
         .scroll_bar_styled(bar_style);
 
     area = area.child(list);
-    if far_from_bottom {
-        let jump_key = scroll_key.to_string();
-        let arrow = icons
-            .arrow_down
-            .as_ref()
+    if inp.far_from_bottom {
+        let jump_key = inp.scroll_key.to_string();
+        let arrow = icons.arrow_down.as_ref()
             .map(|ic| icon(ic, 15.0).color(tok.secondary))
             .unwrap_or_else(|| text("↓").font(tok.small_style()).color(tok.secondary));
         area = area.child(
             row()
-                .key("transcript-jump-bottom")
-                .role("button")
-                .label("回到底部")
-                .help("回到底部")
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .pin(None, None, Some(20.0), Some(14.0))
-                .size(28.0, 28.0)
-                .center()
-                .radius(999.0)
-                .fill(tok.popover.alpha(0.86))
-                .backdrop_blur(BackdropBlur::new(12.0))
-                .border(1.0, tok.line)
-                .box_shadow(tok.subtle_shadow())
-                .hover_fill(tok.control_hover)
-                .press_scale(0.94)
+                .key("transcript-jump-bottom").role("button").label("回到底部").help("回到底部")
+                .focusable(true).cursor(Cursor::Pointer).pin(None, None, Some(20.0), Some(14.0))
+                .size(28.0, 28.0).center().radius(999.0).fill(tok.popover.alpha(0.86))
+                .backdrop_blur(BackdropBlur::new(12.0)).border(1.0, tok.line).box_shadow(tok.subtle_shadow())
+                .hover_fill(tok.control_hover).press_scale(0.94)
                 .on_press(move |s: &mut OmpAppShell, tx: &mut Tx| {
                     s.set_transcript_far_from_bottom(false);
                     tx.scroll_to_bottom(jump_key.clone());

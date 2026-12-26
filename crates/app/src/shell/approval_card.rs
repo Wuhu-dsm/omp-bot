@@ -1,13 +1,14 @@
-use omp_protocol::{ApprovalDecision, ApprovalPromptDetail, ApprovalScope};
+use omp_protocol::{ApprovalScope, PendingApprovalView, ResolveApprovalCmd, SwitchGate};
 use omp_supervisor::APPROVAL_VISIBLE_GUARD_MS;
-use rune::{Cursor, El, col, el, row, spacer, text};
+use rune::{Cursor, El, col, row, spacer, text};
 
 use super::OmpAppShell;
 use super::tokens::ShellTokens;
 
 #[derive(Debug, Clone)]
 pub struct PendingApprovalCard {
-    pub detail: ApprovalPromptDetail,
+    pub view: PendingApprovalView,
+    pub gate: SwitchGate,
     pub shown_at_ms: u64,
 }
 
@@ -21,17 +22,21 @@ impl PendingApprovalCard {
         APPROVAL_VISIBLE_GUARD_MS.saturating_sub(elapsed)
     }
 
-    pub fn into_decision(&self, approved: bool) -> ApprovalDecision {
-        ApprovalDecision {
-            gate: self.detail.request.gate.clone(),
-            request_id: self.detail.request.request_id.clone(),
+    pub fn into_resolve_cmd(&self, gate: SwitchGate, approved: bool, decided_at_ms: u64) -> ResolveApprovalCmd {
+        ResolveApprovalCmd {
+            session_id: self.view.session_id.clone(),
+            worker_incarnation: self.view.worker_incarnation,
+            gate,
+            request_id: self.view.request_id.clone(),
+            tool_call_id: self.view.tool_call_id.clone(),
             approved,
             scope: if approved {
                 ApprovalScope::AllowOnce
             } else {
                 ApprovalScope::Deny
             },
-            reason: (!approved).then(|| "用户拒绝".into()),
+            shown_at_ms: self.shown_at_ms,
+            decided_at_ms,
         }
     }
 }
@@ -43,7 +48,7 @@ pub fn build_approval_card(
 ) -> El {
     let allow_ready = card.allow_ready(now_ms);
     let remaining = card.remaining_guard_ms(now_ms);
-    let title = format!("请求执行工具：{}", card.detail.request.tool_name);
+    let title = format!("请求执行工具：{}", card.view.tool_name);
     let allow_label = if allow_ready {
         "仅允许本次".to_string()
     } else {
@@ -53,7 +58,8 @@ pub fn build_approval_card(
     let mut box_el = col()
         .key("approval-card")
         .w_full()
-        .max_w(720.0)
+        .max_w(736.0)
+        .min_w(0.0)
         .padding(14.0)
         .gap(10.0)
         .radius(14.0)
@@ -82,17 +88,20 @@ pub fn build_approval_card(
                 ),
         )
         .child(
-            text(card.detail.compact_summary.clone())
+            text(card.view.compact_summary.clone())
                 .font(tok.body_style())
                 .color(tok.secondary)
+                .w_full()
                 .min_w(0.0)
                 .wrap(),
         );
 
-    if let Some(cmd) = &card.detail.shell_command {
+    if let Some(cmd) = &card.view.shell_command {
         box_el = box_el.child(
-            el()
+            col()
+                .key("approval-shell-cmd")
                 .w_full()
+                .min_w(0.0)
                 .px(10.0)
                 .py(8.0)
                 .radius(8.0)
@@ -100,9 +109,13 @@ pub fn build_approval_card(
                 .border(1.0, tok.border)
                 .child(
                     text(cmd.clone())
+                        .key("approval-shell-cmd-text")
                         .font(tok.mono_style())
                         .color(tok.ink)
-                        .wrap(),
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap()
+                        .selectable(true),
                 ),
         );
     }

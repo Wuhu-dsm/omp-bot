@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Rust + Rune desktop shell skeleton for omp-bot 4.0."
 
+[features]
+qa-tooling = ["rune/tooling"]
+
 [dependencies]
 omp-protocol = { workspace = true }
 omp-supervisor = { workspace = true }

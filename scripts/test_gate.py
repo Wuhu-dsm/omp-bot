@@ -398,11 +398,11 @@ class GateChecksTest(unittest.TestCase):
             rep_multi = auth.inject_provider_api_keys(
                 api_agent, {'kimi-code': 'sk-kimi-test', 'xai': 'xai-unit-test'},
             )
-            self.assertEqual(rep_multi.providers, ('xai', 'kimi-code'))
-            self.assertEqual(rep_multi.default_model, 'xai/grok-4.6')
+            self.assertEqual(rep_multi.providers, ('kimi-code', 'xai'))
+            self.assertEqual(rep_multi.default_model, 'kimi-code/k3.2-flash')
             self.assertFalse((api_agent / 'auth.db-wal').exists())
             self.assertEqual(
-                auth.verify_auth_db(root / 'pkg', expect_auth=True, expected_providers=('xai', 'kimi-code')),
+                auth.verify_auth_db(root / 'pkg', expect_auth=True, expected_providers=('kimi-code', 'xai')),
                 ['kimi-code', 'xai'],
             )
             dst = sqlite3.connect(str(api_agent / 'auth.db'))
@@ -476,9 +476,9 @@ class GateChecksTest(unittest.TestCase):
             rep_pack, lbl_pack = auth.resolve_auth_for_pack(
                 repo_root=root, target_agent_dir=out_dir, environ={'XAI_OAUTH_TOKEN': 'tok-amb'},
             )
-            self.assertEqual(rep_pack.providers, ('xai', 'kimi-code'))
-            self.assertEqual(rep_pack.default_model, 'xai/grok-4.6')
-            self.assertEqual(lbl_pack, 'dotenv:.env+.env.local[xai,kimi-code]')
+            self.assertEqual(rep_pack.providers, ('kimi-code', 'xai'))
+            self.assertEqual(rep_pack.default_model, 'kimi-code/k3.2-flash')
+            self.assertEqual(lbl_pack, 'dotenv:.env+.env.local[kimi-code,xai]')
             self.assertNotIn('tok-amb', lbl_pack)
 
             with self.assertRaises(RuntimeError):
@@ -504,7 +504,7 @@ class GateChecksTest(unittest.TestCase):
             with redirect_stdout(buf):
                 rc = auth._cli_main(['--seed-ui-qa', str(cli_out), '--repo-root', str(root), '--required'])
             self.assertEqual(rc, 0)
-            self.assertEqual(buf.getvalue().strip(), 'API_KEY_SOURCE=.env+.env.local[xai,kimi-code]')
+            self.assertEqual(buf.getvalue().strip(), 'API_KEY_SOURCE=.env+.env.local[kimi-code,xai]')
             self.assertNotIn('xai-local-key', buf.getvalue())
             self.assertNotIn('sk-local-priority', buf.getvalue())
 
@@ -513,6 +513,157 @@ class GateChecksTest(unittest.TestCase):
                 rc2 = auth._cli_main(['--seed-ui-qa', str(root / 'unused'), '--repo-root', str(empty_root)])
             self.assertEqual(rc2, 0)
             self.assertEqual(buf2.getvalue().strip(), 'API_KEY_NONE')
+
+            # clean_old_bundles removes stale catboy-* dirs/zips while keeping active bundle.
+            dist_dir = root / 'dist'
+            (dist_dir / 'catboy-old').mkdir(parents=True)
+            (dist_dir / 'catboy-old.zip').write_bytes(b'old')
+            (dist_dir / 'catboy-cur').mkdir(parents=True)
+            (dist_dir / 'catboy-cur.zip').write_bytes(b'cur')
+            (dist_dir / 'keep-other').mkdir(parents=True)
+            removed = pkg.clean_old_bundles(dist_dir, 'catboy-cur')
+            self.assertEqual(removed, ['catboy-old', 'catboy-old.zip'])
+            self.assertTrue((dist_dir / 'catboy-cur').is_dir())
+            self.assertTrue((dist_dir / 'catboy-cur.zip').is_file())
+            self.assertTrue((dist_dir / 'keep-other').is_dir())
+
+    def test_acceptance_consistency_and_manual_automation_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {self._write(root, d, '# ok\n') for d in gate.CORE_DOCS}
+            files.add(self._write(root, 'docs/evidence/m1/m1-1.webp', 'RIFF'))
+            files.add(self._write(
+                root,
+                'docs/manual-acceptance/m1.md',
+                (
+                    '# M1\n\n'
+                    '## M1.1 欢迎页\n\n'
+                    '| ID | 验收项 | 操作步骤 | 预期结果 | 验证层 | 自动化用例 ID | 结果 | 备注 |\n'
+                    '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+                    '| M1.1-01 | 动效 | step | ok | L2 | m1_ui::welcome | 待验 | |\n'
+                    '| M1.1-02 | 高刷 | step | ok | L4-ONLY | - | 待验 | |\n\n'
+                    '## M1.2 对话\n\n'
+                    '| ID | 验收项 | 操作步骤 | 预期结果 | 验证层 | 自动化用例 ID | 结果 | 备注 |\n'
+                    '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+                    '| M1.2-01 | 发送 | step | ok | L2.5 | - | 待验 | |\n'
+                ),
+            ))
+            self._write(
+                root,
+                'docs/acceptance.md',
+                (
+                    '# Acceptance\n\n'
+                    '| 切片 | 对标 | 条件 | 状态 | 证据 | 真机截图与 UI 审核 |\n'
+                    '| --- | --- | --- | --- | --- | --- |\n'
+                    '| M0.1 | base | ok | 通过（L1） | - | 不涉及 UI |\n'
+                    '| M1.1 | welcome | ok | 通过（L1/L2） | - | UI 审核通过（Clean）![shot](evidence/m1/m1-1.webp) |\n'
+                    '| M1.2 | chat | ok | 可人工验收 | - | 待真机审核 |\n'
+                    '| M1.3 | approval | ok | 待真机审核 | - | 待真机审核 |\n'
+                    '| F01 | flow | ok | 通过（L1） | - | 待人工接管 |\n'
+                ),
+            )
+            errors = gate.check_docs(root, files)
+            # M0.1 (不涉及 UI), M1.1 (Clean + auto ID + L4-ONLY allowed), M1.3 (WIP), F01 (exempt) pass;
+            # M1.2 triggers both 待真机审核 contradiction and missing 自动化用例 ID on M1.2-01.
+            self.assertTrue(any('M1.2' in e and '待真机审核' in e for e in errors))
+            self.assertTrue(any('M1.2-01' in e and '自动化用例 ID' in e for e in errors))
+            self.assertFalse(any('M0.1' in e for e in errors))
+            self.assertFalse(any('M1.1' in e for e in errors))
+            self.assertFalse(any('M1.3' in e for e in errors))
+            self.assertFalse(any('F01' in e for e in errors))
+
+    def test_loopback_verify_prewrites_models_and_fails_fast_on_rpc_error(self):
+        import importlib.util
+        import io
+        import json
+        import time
+
+        pack_dir = str(Path(__file__).resolve().parent / 'pack')
+        if pack_dir not in sys.path:
+            sys.path.insert(0, pack_dir)
+        auth = importlib.import_module('auth_inject')
+        lv = importlib.import_module('loopback_verify')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / 'pkg'
+            (pkg / 'bun').mkdir(parents=True)
+            (pkg / 'runtime' / 'omp-worker').mkdir(parents=True)
+            (pkg / 'runtime' / 'native').mkdir(parents=True)
+            (pkg / 'bun' / 'bun.exe').write_bytes(b'')
+            (pkg / 'runtime' / 'omp-worker' / 'cli.js').write_text('', encoding='utf-8')
+            auth.inject_provider_api_keys(pkg / 'data' / 'agent', {'kimi-code': 'sk-test'})
+
+            observed: dict[str, object] = {}
+
+            class FakeProc:
+                def __init__(self, _cmd, **_kwargs):
+                    import queue as q_mod
+                    self._q: q_mod.Queue[str | None] = q_mod.Queue()
+                    self.returncode = None
+                    env = _kwargs.get('env') or {}
+                    agent_dir = Path(env['PI_CODING_AGENT_DIR'])
+                    observed['models_exists_at_spawn'] = (agent_dir / 'models.yml').is_file()
+                    parent = self
+
+                    class FakeStdin:
+                        def write(self, data: str) -> None:
+                            for ln in data.splitlines():
+                                if not ln.strip():
+                                    continue
+                                req = json.loads(ln)
+                                rid, m = req['id'], req['method']
+                                if m == 'probe_auth':
+                                    pdir = Path(req['params']['agentDir'])
+                                    observed['probe_has_models'] = (pdir / 'models.yml').is_file()
+                                    parent._q.put(json.dumps({'id': rid, 'result': {'configured': True, 'provider': 'kimi-code'}}))
+                                elif m == 'open_session':
+                                    parent._q.put(json.dumps({'id': rid, 'result': {
+                                        'temperature': 'hot', 'sessionFile': 's.jsonl',
+                                        'auth': {'configured': True, 'provider': 'kimi-code'},
+                                    }}))
+                                elif m == 'send_prompt':
+                                    parent._q.put(json.dumps({'id': rid, 'error': '未找到指定的模型「loopback/loopback-model」'}))
+
+                        def flush(self) -> None:
+                            pass
+
+                    self.stdin = FakeStdin()
+                    self.stdout = self._iter_stdout()
+                    self.stderr = io.StringIO('')
+
+                def _iter_stdout(self):
+                    while True:
+                        item = self._q.get()
+                        if item is None:
+                            break
+                        yield item + '\n'
+
+                def poll(self):
+                    return self.returncode
+
+                def kill(self) -> None:
+                    self.returncode = -9
+                    self._q.put(None)
+
+                def wait(self, timeout=None) -> int:
+                    self._q.put(None)
+                    return self.returncode or 0
+
+            with mock.patch.object(lv.subprocess, 'Popen', side_effect=FakeProc):
+                t0 = time.monotonic()
+                with self.assertRaises(RuntimeError) as ctx:
+                    lv.run_packaged_loopback_self_test(
+                        pkg,
+                        expect_auth=True,
+                        expected_providers=('kimi-code',),
+                        default_model='kimi-code/k3.2-flash',
+                    )
+                elapsed = time.monotonic() - t0
+
+            self.assertTrue(observed.get('models_exists_at_spawn'))
+            self.assertFalse(observed.get('probe_has_models'))
+            self.assertIn('未找到指定的模型', str(ctx.exception))
+            self.assertLess(elapsed, 2.0)
 
 
 if __name__ == '__main__':

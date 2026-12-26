@@ -1,58 +1,152 @@
 {
   "name": "m1_full_flow",
-  "description": "Wave 1 (M1.1-M1.4) HTML-prototype-baseline full-flow real-device capture: auth probe (kimi-code/k3.2-flash), off-center Catboy hover lean/spotlight, landscape popover & live Neon scenery with scrim/frosted sidebar/status bar tint, dark no-bg base theme, logical 640x480 dp narrow layout, live Chinese prompt/reply with inline thinking disclosure and clean conversation composer, narrow conversation, MTP relaunch restore, graceful WM_CLOSE & clean exit.",
+  "description": "L3.5a deterministic full-flow E2E via Rune --inspect-socket + Loopback SSE (1:1 traced to docs/manual-acceptance/m1.md): M1.1 welcome/hover/landscape/theme/narrow-640dp, M1.2 multi-turn >160 chars + thinking + A->B->A read-only switch + <1s abort, M1.3 real bash approval (500ms guard + deny 0-side-effect + allow once), M1.4 MTP SQL/log check + cold restart (宿主 待机) + clean exit.",
   "steps": [
     { "action": "launch" },
-    { "action": "wait_ms", "ms": 6500 },
-    { "action": "capture_webp", "file": "m1-1-welcome-light.webp" },
+    { "action": "inspect_hello" },
+    { "action": "inspect_wait", "key": "welcome-catboy-art", "text": "loopback", "timeout": 15 },
+    { "action": "inspect_a11y" },
+    { "action": "inspect_snap", "file": "m1-1-welcome-light.webp" },
 
-    { "action": "hover", "rx": 0.635, "ry": 0.375, "ms": 450 },
-    { "action": "capture_webp", "file": "m1-1-welcome-hover.webp" },
-
-    { "action": "hover", "rx": 0.88, "ry": 0.415, "ms": 300 },
-
-    { "action": "click", "rx": 0.847, "ry": 0.027 },
-    { "action": "wait_ms", "ms": 350 },
-    { "action": "capture_webp", "file": "m1-1-landscape-popover.webp" },
-
-    { "action": "click", "rx": 0.770, "ry": 0.146 },
-    { "action": "wait_ms", "ms": 500 },
-    { "action": "capture_webp", "file": "m1-1-welcome-scenery-neon.webp" },
-
-    { "action": "click", "rx": 0.872, "ry": 0.027 },
-    { "action": "wait_ms", "ms": 250 },
-    { "action": "click", "rx": 0.872, "ry": 0.027 },
-    { "action": "wait_ms", "ms": 350 },
-    { "action": "capture_webp", "file": "m1-1-welcome-dark.webp" },
-
-    { "action": "resize", "width": 640, "height": 480 },
-    { "action": "wait_ms", "ms": 400 },
-    { "action": "capture_webp", "file": "m1-1-welcome-narrow-640dp.webp" },
-
-    { "action": "resize", "width": 1280, "height": 820 },
-    { "action": "wait_ms", "ms": 350 },
-    { "action": "click", "rx": 0.872, "ry": 0.027 },
-    { "action": "wait_ms", "ms": 250 },
-
-    { "action": "click", "rx": 0.591, "ry": 0.620 },
+    { "action": "inspect_input", "events": [{ "type": "move", "key": "welcome-catboy-art" }] },
     { "action": "wait_ms", "ms": 150 },
-    { "action": "type_text", "text": "你好，请用一句话回复收到" },
-    { "action": "wait_ms", "ms": 200 },
-    { "action": "key", "keys": "Enter" },
-    { "action": "wait_ms", "ms": 12000 },
-    { "action": "capture_webp", "file": "m1-2-conversation-reply.webp" },
+    { "action": "inspect_snap", "file": "m1-1-welcome-hover.webp" },
 
-    { "action": "resize", "width": 640, "height": 480 },
-    { "action": "wait_ms", "ms": 400 },
-    { "action": "capture_webp", "file": "m1-2-conversation-narrow.webp" },
+    { "action": "inspect_action", "key": "theme-mode-toggle" },
+    { "action": "wait_ms", "ms": 150 },
+    { "action": "inspect_snap", "file": "m1-1-welcome-dark.webp" },
 
-    { "action": "resize", "width": 1280, "height": 820 },
-    { "action": "wait_ms", "ms": 250 },
+    { "action": "inspect_action", "key": "theme-mode-toggle" },
+    { "action": "wait_ms", "ms": 150 },
+
+    { "action": "inspect_action", "key": "landscape-picker-toggle" },
+    { "action": "inspect_wait", "key": "landscape-picker-popover", "timeout": 5 },
+    { "action": "wait_ms", "ms": 350 },
+    { "action": "inspect_snap", "file": "m1-1-landscape-popover.webp" },
+
+    { "action": "inspect_action", "key": "landscape-neon" },
+    { "action": "wait_ms", "ms": 450 },
+    { "action": "inspect_snap", "file": "m1-1-welcome-scenery-neon.webp" },
+
+    { "action": "inspect_action", "key": "theme-mode-toggle" },
+    { "action": "wait_ms", "ms": 150 },
+
+    { "action": "inspect_resize", "width": 640, "height": 480 },
+    { "action": "inspect_wait", "key": "sidebar-expand-toggle", "timeout": 5 },
+    { "action": "inspect_snap", "file": "m1-1-welcome-narrow-640dp.webp" },
+
+    { "action": "inspect_resize", "width": 1280, "height": 820 },
+    { "action": "inspect_wait", "key": "sidebar-collapse-toggle", "timeout": 5 },
+
+    {
+      "action": "inspect_input",
+      "events": [
+        { "t": 0.0, "focus_key": "composer-input" },
+        { "t": 0.02, "type": "type", "text": "会话A第一轮：请输出架构说明", "every": 0.005 },
+        { "t": 0.25, "type": "key", "name": "Enter" }
+      ]
+    },
+    { "action": "inspect_wait", "text": "L3.5a Loopback Turn #1", "idle": true, "timeout": 20 },
+
+    {
+      "action": "inspect_input",
+      "events": [
+        { "t": 0.0, "focus_key": "composer-input" },
+        { "t": 0.02, "type": "type", "text": "会话A第二轮追问：确认历史未被覆盖", "every": 0.005 },
+        { "t": 0.30, "type": "key", "name": "Enter" }
+      ]
+    },
+    { "action": "inspect_wait", "text": "L3.5a Loopback Turn #2", "idle": true, "timeout": 20 },
+    { "action": "inspect_find", "text": "L3.5a Loopback Turn #1", "expect_matched": true },
+    { "action": "inspect_snap", "file": "m1-2-conversation-reply.webp" },
+
+    { "action": "inspect_resize", "width": 640, "height": 480 },
+    { "action": "inspect_wait", "key": "sidebar-expand-toggle", "idle": true, "timeout": 5 },
+    { "action": "inspect_snap", "file": "m1-2-conversation-narrow.webp" },
+    { "action": "inspect_resize", "width": 1280, "height": 820 },
+    { "action": "inspect_wait", "key": "sidebar-collapse-toggle", "idle": true, "timeout": 5 },
+
+    { "action": "inspect_action", "key": "sidebar-new-session", "max_ms": 500 },
+    { "action": "inspect_wait", "key": "welcome-catboy-art", "timeout": 5 },
+    {
+      "action": "inspect_input",
+      "events": [
+        { "t": 0.0, "focus_key": "composer-input" },
+        { "t": 0.02, "type": "type", "text": "会话B测试切换", "every": 0.005 },
+        { "t": 0.20, "type": "key", "name": "Enter" }
+      ]
+    },
+    { "action": "inspect_wait", "text": "L3.5a Loopback Turn #3", "idle": true, "timeout": 20 },
+
+    { "action": "inspect_action", "find": { "within": "shell-sidebar", "role": "button", "label": "会话A第一轮：请输出架构说明" }, "max_ms": 500 },
+    { "action": "inspect_wait", "text": "L3.5a Loopback Turn #2", "timeout": 5, "max_ms": 500 },
+
+    {
+      "action": "inspect_input",
+      "events": [
+        { "t": 0.0, "focus_key": "composer-input" },
+        { "t": 0.02, "type": "type", "text": "[[SLOW]] 请流式输出长文本", "every": 0.005 },
+        { "t": 0.25, "type": "key", "name": "Enter" }
+      ]
+    },
+    { "action": "inspect_wait", "key": "composer-stop", "timeout": 15 },
+    { "action": "inspect_action", "key": "composer-stop" },
+    { "action": "inspect_wait", "key": "composer-send", "timeout": 2, "max_ms": 1000 },
+
+    {
+      "action": "inspect_input",
+      "events": [
+        { "t": 0.0, "focus_key": "composer-input" },
+        { "t": 0.02, "type": "type", "text": "[[BASH_DENY]] 触发拒绝审批", "every": 0.005 },
+        { "t": 0.25, "type": "key", "name": "Enter" }
+      ]
+    },
+    { "action": "inspect_wait", "key": "approval-card", "timeout": 15 },
+    { "action": "inspect_snap", "file": "m1-3-approval-card.webp" },
+    { "action": "inspect_action", "key": "approval-deny" },
+    { "action": "inspect_wait", "key": "composer-send", "text": "deny rejected", "idle": true, "timeout": 15 },
+    { "action": "assert_sentinel", "which": "deny", "exists": false },
+
+    {
+      "action": "inspect_input",
+      "events": [
+        { "t": 0.0, "focus_key": "composer-input" },
+        { "t": 0.02, "type": "type", "text": "[[BASH_ALLOW]] 触发允许一次审批", "every": 0.005 },
+        { "t": 0.25, "type": "key", "name": "Enter" }
+      ]
+    },
+    { "action": "inspect_wait", "key": "approval-card", "timeout": 15 },
+    { "action": "wait_ms", "ms": 650 },
+    { "action": "inspect_action", "key": "approval-allow-once" },
+    { "action": "inspect_wait", "key": "composer-send", "text": "allow-once executed", "idle": true, "timeout": 20 },
+    { "action": "assert_sentinel", "which": "allow", "exists": true },
+
+    { "action": "assert_mtp_sql", "min_sessions": 2, "min_entries": 8, "min_blocks": 8 },
+    { "action": "assert_clean_logs" },
 
     { "action": "relaunch" },
-    { "action": "wait_ms", "ms": 4000 },
-    { "action": "capture_webp", "file": "m1-4-relaunch-restore.webp" },
+    { "action": "inspect_hello" },
+    { "action": "inspect_wait", "text": "宿主 待机", "idle": true, "timeout": 10, "max_ms": 5000 },
+    { "action": "inspect_find", "text": "Verified bash approval outcome", "min_total": 2 },
+    { "action": "inspect_snap", "file": "m1-4-relaunch-restore.webp" },
 
+    { "action": "inspect_action", "key": "sidebar-new-session", "max_ms": 500 },
+    { "action": "inspect_wait", "key": "welcome-catboy-art", "timeout": 5 },
+    {
+      "action": "inspect_input",
+      "events": [
+        { "t": 0.0, "focus_key": "composer-input" },
+        { "t": 0.02, "type": "type", "text": "2+2 重启后新会话", "every": 0.005 },
+        { "t": 0.25, "type": "key", "name": "Enter" }
+      ]
+    },
+    { "action": "inspect_wait", "key": "composer-send", "text": "L3.5a Loopback Turn #", "idle": true, "timeout": 20 },
+    { "action": "inspect_find", "within": "transcript-area", "text": "2+2 重启后新会话", "expect_matched": true },
+    { "action": "inspect_find", "within": "transcript-area", "text": "L3.5a Loopback Turn #", "expect_matched": true },
+    { "action": "inspect_snap", "file": "m1-4-relaunch-new-session.webp" },
+
+    { "action": "assert_mtp_sql", "min_sessions": 3, "min_entries": 10, "min_blocks": 10 },
+    { "action": "assert_clean_logs" },
     { "action": "close_graceful" },
     { "action": "assert_exited" },
     { "action": "verify_clean_exit" }

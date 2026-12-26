@@ -19,9 +19,9 @@ import sys
 
 # Priority order determines default OMP_DEFAULT_MODEL when multiple keys are configured.
 PROVIDER_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("KIMI_API_KEY", "kimi-code", "kimi-code/k3.2-flash"),
     ("XAI_OAUTH_TOKEN", "xai-oauth", "xai-oauth/grok-4.6"),
     ("XAI_API_KEY", "xai", "xai/grok-4.6"),
-    ("KIMI_API_KEY", "kimi-code", "kimi-code/k3.2-flash"),
 )
 ALLOWED_PROVIDERS: frozenset[str] = frozenset(provider for _, provider, _ in PROVIDER_SPECS)
 AUTH_TABLES = (

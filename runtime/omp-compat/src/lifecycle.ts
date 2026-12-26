@@ -1,5 +1,6 @@
 import {
 	createAgentSession,
+	SessionManager,
 	type CreateAgentSessionOptions,
 	type CreateAgentSessionResult,
 } from "@oh-my-pi/pi-coding-agent";
@@ -12,8 +13,83 @@ import {
 	type ApprovalRouterHooks,
 	type CompatSessionScope,
 } from "./scope";
+import { createIsolatedSessionStorage } from "./storage-leases";
 
 export type SessionTemperature = "hot" | "warm" | "cold_mtp";
+
+const HEAVY_SESSION_OPTION_KEYS = new Set<string>([
+	"sessionManager",
+	"settings",
+	"settingsManager",
+	"authStorage",
+	"modelRegistry",
+	"mcpManager",
+	"agentRegistry",
+	"asyncJobManager",
+	"localProtocolOptions",
+	"eventBus",
+	"subagentEventBus",
+	"customTools",
+	"extensions",
+	"topLevelExtensions",
+	"preloadedExtensions",
+	"preloadedPreparedExtensions",
+	"skills",
+	"rules",
+	"contextFiles",
+	"workspaceTree",
+	"promptTemplates",
+	"slashCommands",
+	"mcpTools",
+	"model",
+	"scopedModels",
+	"costGate",
+	"getApiKey",
+	"extensionRoots",
+	"parentHindsightSessionState",
+	"parentMnemopiSessionState",
+	"persistentThinkingSource",
+	"jobWidgetAuthor",
+	"jobCaptionWriter",
+	"telemetry",
+	"promptCacheMember",
+	"oauthAccountPools",
+	"prewalk",
+	"planYolo",
+	"resolveServiceTierByFamily",
+	"assertDispatchModel",
+	"onFirstChatDispatch",
+	"onPrewalkWarning",
+	"syncMCPTools",
+	"hydrateStartupModelCaches",
+	"promptFiles",
+	"inheritedSessionAgents",
+	"inheritedNamedSecrets",
+]);
+
+/**
+ * Strip heavy runtime objects (`sessionManager`, `settings`, `authStorage`, `modelRegistry`,
+ * `mcpManager`, `agentRegistry`, `asyncJobManager`, `localProtocolOptions`, etc.) from
+ * `lastOptions` after Cold-MTP eviction while preserving scalar configuration and path/mode metadata.
+ */
+export function stripHeavySessionOptions<T extends CreateAgentSessionOptions>(opts: T): T {
+	const stripped: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(opts as Record<string, unknown>)) {
+		if (HEAVY_SESSION_OPTION_KEYS.has(key)) continue;
+		if (
+			value === undefined ||
+			value === null ||
+			typeof value === "string" ||
+			typeof value === "number" ||
+			typeof value === "boolean"
+		) {
+			stripped[key] = value;
+		} else if (Array.isArray(value) && value.every(item => typeof item === "string")) {
+			stripped[key] = [...value];
+		}
+	}
+	return stripped as T;
+}
 
 export interface ManagedSessionHandle {
 	readonly sessionId: string;
@@ -92,10 +168,21 @@ export class HotColdLifecycleManager {
 		result.session.dispose = (disposeOptions?: Parameters<typeof rawDispose>[0]) =>
 			runInCompatScope(scope, () => rawDispose(disposeOptions));
 
+		const preservedOptions = { ...scopedOptions } as CreateAgentSessionOptions & {
+			sessionFile?: string;
+			sessionDir?: string;
+		};
+		if (!preservedOptions.sessionFile && result.session.sessionFile) {
+			preservedOptions.sessionFile = result.session.sessionFile;
+		}
+		if (!preservedOptions.sessionDir && result.session.sessionManager.getSessionDir) {
+			preservedOptions.sessionDir = result.session.sessionManager.getSessionDir();
+		}
+
 		if (existing) {
 			existing.result = result;
 			existing.temperature = "hot";
-			existing.lastOptions = scopedOptions;
+			existing.lastOptions = preservedOptions;
 			existing.rehydrateCount += 1;
 			return existing;
 		}
@@ -105,7 +192,7 @@ export class HotColdLifecycleManager {
 			scope,
 			temperature: "hot",
 			result,
-			lastOptions: scopedOptions,
+			lastOptions: preservedOptions,
 			warmTrimCount: 0,
 			disposeCount: 0,
 			rehydrateCount: 0,
@@ -129,7 +216,7 @@ export class HotColdLifecycleManager {
 	/**
 	 * Hot -> Cold-MTP eviction:
 	 * 1. `await session.dispose()` inside the session's own scope (sdk.ts:7014 safe)
-	 * 2. Drop all `AgentSession` references (`handle.result = null`)
+	 * 2. Drop all `AgentSession` references (`handle.result = null`) and strip heavy refs from `lastOptions`
 	 * 3. Dispose only this session's `CompatSessionScope`
 	 * 4. Schedule debounced `Bun.gc(true)`
 	 */
@@ -139,6 +226,7 @@ export class HotColdLifecycleManager {
 
 		const liveResult = handle.result;
 		handle.result = null;
+		handle.lastOptions = stripHeavySessionOptions(handle.lastOptions);
 		handle.temperature = "cold_mtp";
 
 		if (liveResult) {
@@ -169,10 +257,14 @@ export class HotColdLifecycleManager {
 		if (handle.result && handle.temperature === "hot") {
 			return handle;
 		}
-		const merged: CreateAgentSessionOptions = {
+		const merged = {
 			...handle.lastOptions,
 			...overrideOptions,
-		};
+		} as CreateAgentSessionOptions & { sessionFile?: string; sessionDir?: string };
+		if (!merged.sessionManager && merged.sessionFile) {
+			const storage = merged.sessionDir ? createIsolatedSessionStorage(merged.sessionDir) : undefined;
+			merged.sessionManager = await SessionManager.open(merged.sessionFile, merged.sessionDir, storage);
+		}
 		return await this.openHot(sessionId, merged);
 	}
 

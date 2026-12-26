@@ -1,30 +1,41 @@
 ---
 name: omp-bot-ui-qa
 description: >-
-  Run real-device Windows UI screenshots (WebP), reusable full-flow E2E JSON
-  assets, 12-dimension frontend fidelity reviews (non-pixel-level), and Clean
-  rework loops (max 2 rounds) for omp-bot 4.0 UI slices. Skip for non-UI tasks.
+  Run dual-track real-device Windows UI verification (L3.5a deterministic
+  --inspect-socket + Loopback SSE, L3.5b real-model kimi-code/k3.2-flash smoke),
+  reusable E2E JSON assets, WebP capture, 12-dimension prototype review, and
+  independent defect reporting (max 2 rework rounds). Skip for non-UI tasks.
 ---
 
-# omp-bot 4.0 真机截图、全流程 E2E 与 UI 审核（L3.5 · 单一权威源）
+# omp-bot 4.0 真机截图、双轨 E2E 与 UI 审核（L3.5a / L3.5b · 单一权威源）
 
-## 1. 适用与豁免
+## 1. 适用、豁免与职责分离
 
 - **必须执行**：涉及用户可见前端界面/交互变更的切片（`M1.*–M9.*` 对应 UI 项）。
 - **直接豁免**：无可见 UI 变更的需求（如 `M0.1`、`M0.2` 离屏底座、纯 `crates/supervisor` / `crates/protocol` / `runtime/` / `scripts/` / 文档改动），在 `docs/acceptance.md` 标为 `不涉及 UI`。
+- **独立验真与改删分离（硬红线）**：`omp-bot-ui-qa` **仅作为独立验收与取证者**。允许修改 `.agents/skills/omp-bot-ui-qa/` E2E/探针资产、`docs/evidence/` WebP 截图及 `docs/acceptance.md` QA 列，**严禁直接修改 `crates/` 或 `runtime/` 业务源码**；发现缺陷一律附 `file:line` 与截图报回主开发 Agent 修复后再复验（返工上限 **2 轮**，同缺陷连续 2 次无改善提前熔断交人审）。
 
-## 2. 6 步 SOP
+## 2. 双轨 L3.5 流程（L3.5a 主力真窗 + L3.5b 实模冒烟）
 
-1. **以对应 HTML 原型为唯一基准（禁信原型目录静态图片）**：查阅 `docs/ui-spec.md`、`docs/acceptance.md` 与 `ui-reference/` 中对应切片的 **HTML 文件**（含关联 CSS/JS 及结构化源码 `theme-colors.json`、`.svg`、`.wgsl`）。必须同时**读 HTML/CSS/JS 源码**（结构、层级、Token、透明度、边框、泛光、阴影、过渡动效、`:hover`/`:active`/`:focus-visible`/`:disabled`）并**实时渲染该 HTML 查看视觉效果**（如通过 `browser` 子 Agent 或无头浏览器打开本地 `.html`；剥离 `.spec-bar` / `.spec-note` / `.review-rail`）。**`ui-reference/` 内的静态截图不是事实，严禁作为 UI 校对或还原基准**（例如 `catboy-*.png`、`scenery/preview/frames/*.png`、`scenery/rendered-1440p/*.png`、`M0-M1-baseline/**/*.png`、`M2-conversation/screenshots-*/*.png`）。若某入口 HTML 只是包裹静态图的画廊页（如 `00-brand-shell/welcome/index.html` 与 `scenery/preview/palette.html`），须改读复用外壳的真实 HTML 原型（如 `M2-conversation/m2-3/index.html`）及 `theme-colors.json`、`.svg`、`.wgsl`，并在报告中显式注明该缺口，禁止回退去对照静态图片。
-2. **复用/编写全流程 E2E 资产**：每个波次/里程碑只维护 **1 个**端到端 `.agents/skills/omp-bot-ui-qa/e2e/<wave>_full_flow.json`（见 [e2e/README.md](./e2e/README.md)），严禁拆成多个碎脚本。纯代码级 L2 断言仍追加到对应 crate 唯一 `tests/suite/main.rs`。
-3. **3 秒预检 + 单通道串行真窗采集（WebP）**：
-   - **启动前预检**：先确认 `py -3 -X utf8 scripts/setup.py --check` 通过（`ui_probe.ps1` 也会自动拦截缺失的 `runtime/*/node_modules` 与 `pi_natives.*.node`）。跑真实模型前优先确认仓库根目录 `.env.local` 已填入 `KIMI_API_KEY`（无过期 OAuth 风险）；若只能走 `-SeedAuthFrom`，先确认源库凭据未过期且未被单次刷新令牌轮换失效，再启动分钟级采集。
-   - 统一由 [scripts/ui_probe.ps1](./scripts/ui_probe.ps1) 执行（内置 Named Mutex、Per-Monitor V2 DPI、前台焦点守卫、先抓 raw PNG 收尾批量转 WebP、`finally` 必跑孤儿进程与临时目录清理）。
-   - **真实模型与隔离限制**：优先选用上游已登记的 **`kimi-code/k3.2-flash`（思考强度保持默认）**，运行器支持 `-DefaultModel "kimi-code/k3.2-flash"` 注入 `OMP_DEFAULT_MODEL`（无配置时 `auth_bridge.ts` 回退取 `getAvailable("chat")[0]`；未授权或无效时 fail-closed 不静默换模）。`ui_probe.ps1` 支持 `-UseDotEnv` / `-EnvFile <path>`（经 `scripts/pack/auth_inject.py` 本地直读 `.env.local` / `.env` 中 `KIMI_API_KEY` 写入临时 `auth.db`，全程零回显不进对话上下文；`worker_client.rs` 已传 `--no-env-file` 阻断 Bun 自动加载 `.env.local`）。传入 `-SeedAuthFrom` 且未加 `-NoDotEnv` 时也会优先使用 `.env.local` / `.env` 中的 `KIMI_API_KEY` 替代易过期的 OAuth 行；未命中才退回只读拷入 `auth.db` + `-wal` + `-shm`。若 `auth_credentials` 行带 `salt IS NOT NULL`（密文），`credential-cipher.ts` 在 Windows 上会读取系统凭据保险库（`sh.omp.agent` / `credential-key`），**不得误称为纯临时目录完全隔离**；`finally` 仍必须无吞错销毁临时 `auth.db` 副本，零回写 `~/.omp/`。
-   - **截图预算**：默认 `.webp`（`quality=92, method=6`，可选 `-Lossless`），每切片 `<= 6` 张、单张建议 `<= 300 KB`，重拍覆盖原文件，禁含凭据。
-   - **已核实退出行为**：`PostMessageW(WM_CLOSE)` 在当前托盘配置下直接退出进程并清理子进程（不缩入托盘）。
-4. **12 维前端还原审查（可并行蜂群）**：
-   - 将真机 WebP 截图与**实时渲染的对应 HTML 原型及其源码**对照（**禁止对照 `ui-reference/` 静态图片**）；不做像素级 `px` / RGBA / SSIM 差分比对；按切片适用性逐项检查（未落地里程碑能力标 `N/A`，不得口头跳过或制造假 P1）：
+### 轨道 A：L3.5a 确定性真窗全流程 E2E（每次可见 UI 切片必跑）
+1. **构建与启动**：使用 `cargo build -p omp-app --features qa-tooling --locked --offline`（启用 Rune 第一方 `--inspect-socket`，正式发布包不开启该特性）。
+2. **驱动器**：调用 [ui_probe.ps1](./scripts/ui_probe.ps1)（配合 [inspect_socket.ps1](./scripts/inspect_socket.ps1)），传 `-UseInspectSocket -LoopbackLlm -TempBase <非系统盘临时目录>` 驱动 `.agents/skills/omp-bot-ui-qa/e2e/<wave>_full_flow.json`。
+3. **强制断言**：
+   - 使用语义 `.key(...)` 与确定性条件等待（`inspect_wait` / `inspect_action` / `inspect_input` / `inspect_find` / `inspect_a11y` / `inspect_resize` / `inspect_snap`），**禁止脆弱 `rx/ry` 坐标与 `wait_ms: 12000` 盲等**；
+   - 覆盖 `docs/manual-acceptance/m<N>.md` 对应切片的全部 `L3.5a` 条目（含 `>= 2` 轮超 160 字+思考回复、`A -> B -> A` 纯只读切换、`< 1 s` 流式中断、真实 `bash` 审批 `500 ms` 守卫 + 拒绝零副作用 + 放行 1 次、冷启 `宿主 待机`）；
+   - 必须通过 `assert_mtp_sql`（只读查 `mtp.db` 校验条目与零 `asst-*` 占位）、`assert_clean_logs`（核验进程 `stderr` 与 `$OMP_BOT_HOME/logs/worker.log` 无 panic/fatal、零本地控制类 `[slow-rpc]` 如 `open_session`/`evict_cold`/`probe_auth`/`abort_turn`/`resolve_approval`，且 `$OMP_BOT_HOME/.omp/logs/*.log` 零 `Session lease request timed out` / `Cannot find module` / `Usage: bun runtime/omp-worker`）、`assert_sentinel` 及 SLA `max_ms` 耗时校验。
+
+### 轨道 B：L3.5b 真实模型便携包冒烟（里程碑收口 / 发包前必跑）
+1. **对象**：正式 release 便携包 `omp-app.exe`（不启用 `qa-tooling`，经 `bun run package:portable` 构建并已通过嵌入式 Loopback 自检）。
+2. **模型与隔离**：优先使用 **`kimi-code/k3.2-flash`**（`-UseDotEnv` 本地直读 `.env.local` 中 `KIMI_API_KEY` 写入临时 `auth.db`，零回显；无 `.env.local` 时才可显式传 `-SeedAuthFrom` 只读拷贝并销毁；`finally` 必删临时 `auth.db`，零回写 `~/.omp/`；若源库含 `salt IS NOT NULL` 密文行会调用 Windows 系统凭据保险库，不得误称为纯目录隔离）。
+3. **范围**：仅跑 1–2 句实模冷启/流式/优雅退出冒烟 + `assert_clean_logs` + `verify_clean_exit`（`omp-app=0, bun=0`），验证真实 HTTPS/鉴权/线上 SSE 协议兼容，不再用实模跑海量长回归。
+
+## 3. 6 步 SOP
+
+1. **以对应 HTML 原型为唯一基准（禁信原型目录静态图片）**：查阅 `docs/ui-spec.md`、`docs/acceptance.md` 与 `ui-reference/` 中对应切片的 **HTML 文件**（含 CSS/JS、`theme-colors.json`、`.svg`、`.wgsl`）。必须同时**读 HTML/CSS/JS 源码**并**实时渲染该 HTML 查看视觉效果**（剥离 `.spec-bar` / `.spec-note` / `.review-rail`）。**`ui-reference/` 内的静态截图不是事实，严禁作为校对基准**。若入口 HTML 仅为画廊页（如 `00-brand-shell/welcome/index.html`、`scenery/preview/palette.html`），改读复用外壳的真实 HTML 原型（如 `M2-conversation/m2-3/index.html`）并在报告注明缺口。
+2. **复用全流程 E2E 资产**：每个里程碑只维护 **1 个** `.agents/skills/omp-bot-ui-qa/e2e/<wave>_full_flow.json`（见 [e2e/README.md](./e2e/README.md)），并与 `docs/manual-acceptance/m<N>.md` 1:1 追溯。
+3. **3 秒预检 + 单通道串行采集（WebP）**：确认 `py -3 -X utf8 scripts/setup.py --check` 通过；`ui_probe.ps1` 内置 Named Mutex、Per-Monitor V2 DPI、`-TempBase` 磁盘隔离、`RedirectStandardError`、`quality=92, method=6`（每切片 `<= 6` 张、单张建议 `<= 300 KB`，禁含凭据）与 `finally` 孤儿清理。
+4. **12 维前端还原审查（可并行蜂群读图）**：对照真机 WebP 截图与实时渲染 HTML 原型及其源码（不做像素级 RGBA/SSIM 差分；未落地里程碑标 `N/A`）：
 
 | # | 维度 | 适用性 | 重点检验项 |
 | --- | --- | --- | --- |
@@ -41,10 +52,10 @@ description: >-
 | 11 | 边界态、空错态、只读态与中文文案 | 按切片态必检（`60 s` 连接行随 M2.4） | 未配置/空/加载/流式/断线/只读接管/错误提示；简体中文（技术标识符保留原文），无占位符或凭据泄露 |
 | 12 | 层叠秩序、滚动条、DPI 与切态稳定性 | 每切片必检（`virtual_rows` 随 M2.5） | 浮层不被正文遮挡、无双滚动条、滚动锚点稳定、切页无白闪残影、`1x/1.25x/1.5x` SVG 与文本清晰 |
 
-5. **Clean 修复闭环与返工熔断**：`P0 阻断` / `P1 必改` 必须修复并复拍复审清零，`P2 建议` 可记录不阻断。互不重叠文件可**并行蜂群修复**后统一重编、串行复拍、并行复审。**返工上限 2 轮**（Round 0 首拍 -> Round 1 -> Round 2）；若 Round 2 仍有 `P0/P1` 或**同一缺陷连续 2 次无明显改善**，立即熔断标 `待人工接管（已达返工上限）` 并附截图交人审。
-6. **回填证据**：仅留最终 WebP 至 `docs/evidence/<milestone>/<slice>-<state>.webp`（`git add` 入库跟踪后合入），回填 `docs/acceptance.md` 第 6 列（`不涉及 UI` / `待验` / `待真机审核` / `整改中（P0/P1: N，第 R/2 轮）` / `待人工接管（已达返工上限）` / `UI 审核通过（Clean）`），确认 `omp-app=0, bun=0`。
+5. **缺陷回传与 Clean 复验（禁自改业务代码）**：出现 `P0 阻断` / `P1 必改` 时，整理缺陷清单（维度、文件定位或行为现象、截图路径）报回主开发 Agent 修复；待主开发 Agent 修复并过 `L2/L2.5` 后，再由本 QA 执行复拍复审（上限 2 轮，第 2 轮仍未过或同缺陷 2 次无改善即熔断标 `待人工接管（已达返工上限）`）。
+6. **回填证据**：仅留最终 WebP 至 `docs/evidence/<milestone>/<slice>-<state>.webp`（`git add` 入库跟踪后合入），回填 `docs/acceptance.md` 第 6 列，确认 `omp-app=0, bun=0`。
 
-## 3. 并行蜂群防冲突
+## 4. 并行防冲突
 
 - 同一桌面严禁并发运行多个 `ui_probe.ps1`（Named Mutex 也会强制拒绝）。
-- 并行仅用于：截图完成后的多切片/多维度读图审查、互不重叠 `crates/app/src/` 文件的 Clean 修复。
+- 仅在截图完成后可并行执行多切片/多维度的只读读图审查；禁止 QA 与主开发 Agent 在未同步重编的情况下交叉读写同一临时目录。

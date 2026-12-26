@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import {
 	type AuthStorage,
 	type CreateAgentSessionOptions,
@@ -35,68 +36,39 @@ import {
 	type AuthConfigInput,
 } from "./auth_bridge";
 import {
-	createSessionUIContext,
-	readSessionHistory,
-	SessionTurnTracker,
+	installSessionExtensionUI,
 	type PendingApprovalEntry,
 	type WorkerEventEmitter,
-} from "./turn_stream";
+} from "./session_ui";
+import { readSessionHistory, SessionTurnTracker } from "./turn_stream";
+
+const MAX_RECENT_REQUEST_IDS = 64;
 
 export type WorkerMode = "full_repo" | "batch_worktree";
 export interface SessionStartMeta {
-	source?: string;
-	channel_id?: string;
-	thread_id?: string;
-	requester?: string;
-	policy_profile?: string;
+	source?: string; channel_id?: string; thread_id?: string; requester?: string; policy_profile?: string;
 }
 export interface OpenWorkerSessionParams {
-	sessionId: string;
-	cwd: string;
-	agentDir: string;
-	sessionDir: string;
-	sessionFile?: string;
-	mode: WorkerMode;
-	spawns?: string;
-	enableMCP?: boolean;
-	enableLsp?: boolean;
-	hasUI?: boolean;
-	worktree?: SessionWorktree;
-	startMeta?: SessionStartMeta;
-	authFile?: string;
-	authConfig?: AuthConfigInput;
-	readOnly?: boolean;
+	sessionId: string; cwd: string; agentDir: string; sessionDir: string; sessionFile?: string;
+	mode: WorkerMode; spawns?: string; enableMCP?: boolean; enableLsp?: boolean; hasUI?: boolean;
+	worktree?: SessionWorktree; startMeta?: SessionStartMeta; authFile?: string;
+	authConfig?: AuthConfigInput; readOnly?: boolean;
 }
 export interface QueuedTurn { prompt: string; kind: "prompt" | "steer" | "follow_up"; enqueuedAtMs: number; }
 export interface WorkerSessionRecord {
-	readonly sessionId: string;
-	readonly mode: WorkerMode;
-	readonly cwd: string;
-	readonly agentDir: string;
-	readonly sessionDir: string;
-	sessionFile?: string;
-	readonly agentId: string;
-	readonly bindProcessState: boolean;
-	readonly spawns: string;
-	readonly enableMCP: boolean;
-	readonly enableLsp: boolean;
-	readonly hasUI: boolean;
-	readonly authFile?: string;
-	readonly readOnly: boolean;
-	paused: boolean;
-	readonly queuedTurns: QueuedTurn[];
-	worktree?: SessionWorktree;
-	startMeta?: SessionStartMeta;
-	authStorage: AuthStorage;
-	readonly turnTracker: SessionTurnTracker;
+	readonly sessionId: string; readonly mode: WorkerMode; readonly cwd: string;
+	readonly agentDir: string; readonly sessionDir: string; sessionFile?: string;
+	readonly agentId: string; readonly bindProcessState: boolean; readonly spawns: string;
+	readonly enableMCP: boolean; readonly enableLsp: boolean; readonly hasUI: boolean;
+	readonly authFile?: string; readonly readOnly: boolean; paused: boolean;
+	readonly queuedTurns: QueuedTurn[]; worktree?: SessionWorktree; startMeta?: SessionStartMeta;
+	authStorage: AuthStorage; readonly turnTracker: SessionTurnTracker;
 	readonly pendingApprovals: Map<string, PendingApprovalEntry>;
-	handle: ManagedSessionHandle;
+	readonly recentRequestIds: Set<string>; activeTurnPromise?: Promise<void>; handle: ManagedSessionHandle;
 }
 export interface DualModeWorkerConfig {
-	maxConcurrentLsp?: number;
-	gcDebounceMs?: number;
-	approvalHooks?: ApprovalRouterHooks;
-	onEvent?: WorkerEventEmitter;
+	maxConcurrentLsp?: number; gcDebounceMs?: number;
+	approvalHooks?: ApprovalRouterHooks; onEvent?: WorkerEventEmitter;
 }
 
 /**
@@ -131,7 +103,9 @@ export class DualModeWorkerHost {
 		const settings = await baseSettings.cloneForCwd(params.cwd);
 		const authStorage = await openIsolatedAuthStorage(params.authFile);
 		if (params.authConfig) await applyAuthCredentials(authStorage, params.authFile, params.authConfig);
-		const modelRegistry = new ModelRegistry(authStorage);
+		const trimmedAgentDir = params.agentDir.trim();
+		const modelsPath = trimmedAgentDir ? path.join(trimmedAgentDir, "models.yml") : undefined;
+		const modelRegistry = new ModelRegistry(authStorage, modelsPath);
 		// Shared BatchWorktree workers omit `localProtocolOptions` to avoid global override collisions.
 		const options: CreateAgentSessionOptions = {
 			cwd: params.cwd, agentDir: params.agentDir, spawns: params.spawns,
@@ -183,8 +157,8 @@ export class DualModeWorkerHost {
 		const built = await this.#buildSessionOptions({
 			sessionId: params.sessionId, cwd: params.cwd, agentDir: params.agentDir,
 			sessionDir: params.sessionDir, sessionFile: params.sessionFile, mode: params.mode,
-			spawns, bindProcessState, agentId, hasUI,
-			enableMCP, authFile: params.authFile, authConfig: params.authConfig,
+			spawns, bindProcessState, agentId, hasUI, enableMCP,
+			authFile: params.authFile, authConfig: params.authConfig,
 		});
 		const handle = await this.lifecycle.openHot(params.sessionId, built.options);
 		const record: WorkerSessionRecord = {
@@ -193,7 +167,8 @@ export class DualModeWorkerHost {
 			spawns, enableMCP, enableLsp, hasUI, authFile: params.authFile, readOnly,
 			paused: false, queuedTurns: [], worktree: params.worktree, startMeta: params.startMeta,
 			authStorage: built.authStorage, turnTracker: new SessionTurnTracker(params.sessionId, this.#emit),
-			pendingApprovals: new Map<string, PendingApprovalEntry>(), handle,
+			pendingApprovals: new Map<string, PendingApprovalEntry>(),
+			recentRequestIds: existing?.recentRequestIds ?? new Set<string>(), handle,
 		};
 		this.#sessions.set(params.sessionId, record);
 		this.#installSessionUI(record);
@@ -209,7 +184,9 @@ export class DualModeWorkerHost {
 		return record;
 	}
 
-	getSession(sessionId: string): WorkerSessionRecord | undefined { return this.#sessions.get(sessionId); }
+	getSession(sessionId: string): WorkerSessionRecord | undefined {
+		return this.#sessions.get(sessionId);
+	}
 
 	listSessions() {
 		return [...this.#sessions.values()].map(rec => ({
@@ -220,7 +197,9 @@ export class DualModeWorkerHost {
 		}));
 	}
 
-	runScoped<T>(sessionId: string, fn: () => T): T { return runInSessionScope(sessionId, fn); }
+	runScoped<T>(sessionId: string, fn: () => T): T {
+		return runInSessionScope(sessionId, fn);
+	}
 
 	pauseSession(sessionId: string): boolean {
 		const rec = this.#sessions.get(sessionId);
@@ -250,17 +229,36 @@ export class DualModeWorkerHost {
 		});
 	}
 
-	shrinkWarm(sessionId: string): boolean { return this.lifecycle.shrinkToWarm(sessionId); }
+	shrinkWarm(sessionId: string): boolean {
+		return this.lifecycle.shrinkToWarm(sessionId);
+	}
+
+	async evictColdWithStatus(sessionId: string, force = false): Promise<{ ok: boolean; reason?: string }> {
+		const rec = this.#sessions.get(sessionId);
+		if (!rec) return { ok: false, reason: "unknown_session" };
+		const busy = Boolean(
+			rec.turnTracker.activeTurn || rec.handle.result?.session.isStreaming || rec.pendingApprovals.size > 0,
+		);
+		if (busy && !force) {
+			return { ok: false, reason: "session_busy" };
+		}
+		if (busy && force) {
+			this.#denyAllPendingApprovals(rec);
+			if (rec.handle.result) {
+				await this.abortTurn(sessionId, "Evicted to cold_mtp");
+			}
+			if (rec.activeTurnPromise) {
+				await rec.activeTurnPromise.catch(() => {});
+			}
+		}
+		rec.turnTracker.detach();
+		const ok = await this.lifecycle.evictToColdMtp(sessionId);
+		try { rec.authStorage.close(); } catch { /* ignore */ }
+		return { ok };
+	}
 
 	async evictCold(sessionId: string): Promise<boolean> {
-		const rec = this.#sessions.get(sessionId);
-		if (rec) {
-			this.#denyAllPendingApprovals(rec);
-			rec.turnTracker.detach();
-		}
-		const ok = await this.lifecycle.evictToColdMtp(sessionId);
-		if (rec) { try { rec.authStorage.close(); } catch { /* ignore */ } }
-		return ok;
+		return (await this.evictColdWithStatus(sessionId, true)).ok;
 	}
 
 	async rehydrateHot(sessionId: string): Promise<WorkerSessionRecord> {
@@ -288,8 +286,20 @@ export class DualModeWorkerHost {
 		return await this.runScoped(sessionId, () => configureSessionAuth(rec.handle.result!.session, rec.authFile, input));
 	}
 
-	sendPrompt(params: { sessionId: string; clientTurnId?: string; text: string; modelOverride?: string }) {
+	sendPrompt(params: {
+		sessionId: string;
+		requestId?: string;
+		clientTurnId?: string;
+		text: string;
+		modelOverride?: string;
+	}) {
 		const rec = this.#requireLiveSession(params.sessionId);
+		const explicitRequestId = (params.requestId ?? params.clientTurnId)?.trim();
+		if (explicitRequestId && rec.recentRequestIds.has(explicitRequestId)) {
+			rec.recentRequestIds.delete(explicitRequestId);
+			rec.recentRequestIds.add(explicitRequestId);
+			return { accepted: true, deduplicated: true, requestId: explicitRequestId };
+		}
 		const session = rec.handle.result!.session;
 		if (rec.readOnly) throw new Error(`Session "${params.sessionId}" is read-only`);
 		if (rec.paused) throw new Error(`Session "${params.sessionId}" is paused`);
@@ -309,38 +319,61 @@ export class DualModeWorkerHost {
 				return undefined;
 			})();
 		rec.turnTracker.ensureSubscribed(session);
-		const clientTurnId = params.clientTurnId?.trim() || `turn-${Date.now()}-${++this.#turnSeq}`;
-		const turn = rec.turnTracker.beginTurn(clientTurnId);
+		const requestId = explicitRequestId || `turn-${Date.now()}-${++this.#turnSeq}`;
+		if (explicitRequestId) {
+			if (rec.recentRequestIds.size >= MAX_RECENT_REQUEST_IDS) {
+				const oldest = rec.recentRequestIds.values().next().value;
+				if (oldest !== undefined) rec.recentRequestIds.delete(oldest);
+			}
+			rec.recentRequestIds.add(explicitRequestId);
+		}
+		const turn = rec.turnTracker.beginTurn(requestId);
 		this.#emit({
 			event: "turn_started",
 			sessionId: params.sessionId,
-			payload: { turnSeq: turn.turnSeq, clientTurnId, entryId: turn.entryId, userText: params.text },
+			payload: {
+				turnSeq: turn.turnSeq,
+				requestId,
+				clientTurnId: requestId,
+				entryId: turn.entryId,
+				userText: params.text,
+			},
 		});
-		void this.runScoped(params.sessionId, async () => {
+		const turnPromise = this.runScoped(params.sessionId, async () => {
 			try {
 				if (overrideModel) await session.setModel(overrideModel);
 				await session.prompt(params.text, { throwOnDrop: true });
 			} catch (err) {
 				if (!turn.completed) turn.error = err instanceof Error ? err.message : String(err);
 			} finally {
-				rec.turnTracker.finalizeTurn(session, turn);
+				await rec.turnTracker.finalizeTurn(session, turn);
+				if (rec.activeTurnPromise === turnPromise) rec.activeTurnPromise = undefined;
 			}
 		});
-		return { accepted: true, turnSeq: turn.turnSeq, clientTurnId };
+		rec.activeTurnPromise = turnPromise;
+		return { accepted: true, deduplicated: false, turnSeq: turn.turnSeq, requestId, clientTurnId: requestId };
 	}
 
 	async abortTurn(sessionId: string, reason?: string): Promise<{ ok: boolean; aborted: boolean }> {
 		const rec = this.#requireLiveSession(sessionId);
 		const session = rec.handle.result!.session;
 		const turn = rec.turnTracker.activeTurn;
-		if (!turn && !session.isStreaming) return { ok: true, aborted: false };
-		if (turn) { turn.abortRequested = true; turn.aborted = true; }
+		if (!turn && !session.isStreaming && rec.pendingApprovals.size === 0) return { ok: true, aborted: false };
+		if (turn) {
+			turn.abortRequested = true;
+			turn.aborted = true;
+		}
 		this.#denyAllPendingApprovals(rec);
 		await this.runScoped(sessionId, () => session.abort({ reason: reason ?? "Interrupted by user" }));
 		return { ok: true, aborted: true };
 	}
 
-	resolveApproval(params: { sessionId: string; requestId: string; approved?: boolean; scope?: string }): { ok: boolean; answer?: ExtensionApprovalAnswer } {
+	resolveApproval(params: {
+		sessionId: string;
+		requestId: string;
+		approved?: boolean;
+		scope?: string;
+	}): { ok: boolean; answer?: ExtensionApprovalAnswer } {
 		const rec = this.#sessions.get(params.sessionId);
 		const entry = rec?.pendingApprovals.get(params.requestId);
 		if (!entry || entry.settled) return { ok: false };
@@ -371,8 +404,12 @@ export class DualModeWorkerHost {
 
 	async acquireLsp(params: LspAcquireParams) { return await this.lspCap.acquire(params); }
 	releaseLsp(key: string): void { this.lspCap.releaseLease(key); }
-	async probeLeasesAsync(ids: readonly string[], profileDir?: string) { return await probeSessionLeasesAsync(ids, profileDir); }
-	projectBlock(input: Parameters<typeof projectToolToRenderBlock>[0]): RenderBlock { return projectToolToRenderBlock(input); }
+	async probeLeasesAsync(ids: readonly string[], profileDir?: string) {
+		return await probeSessionLeasesAsync(ids, profileDir);
+	}
+	projectBlock(input: Parameters<typeof projectToolToRenderBlock>[0]): RenderBlock {
+		return projectToolToRenderBlock(input);
+	}
 
 	async shutdown(): Promise<void> {
 		for (const rec of this.#sessions.values()) {
@@ -404,13 +441,14 @@ export class DualModeWorkerHost {
 	#installSessionUI(rec: WorkerSessionRecord): void {
 		const res = rec.handle.result;
 		if (!res) return;
-		const ui = createSessionUIContext({
+		installSessionExtensionUI({
 			sessionId: rec.sessionId,
+			hasUI: rec.hasUI,
+			result: res,
 			emit: this.#emit,
 			pendingApprovals: rec.pendingApprovals,
 			lookupToolName: id => rec.turnTracker.toolNamesByCallId.get(id),
 			nextRequestId: () => `apr-${rec.sessionId}-${++this.#approvalSeq}`,
 		});
-		res.setToolUIContext(ui, true);
 	}
 }

@@ -6,6 +6,7 @@ use thiserror::Error;
 pub const SQLITE_OK: c_int = 0;
 pub const SQLITE_ROW: c_int = 100;
 pub const SQLITE_DONE: c_int = 101;
+pub const SQLITE_OPEN_READONLY: c_int = 0x0000_0001;
 pub const SQLITE_OPEN_READWRITE: c_int = 0x0000_0002;
 pub const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
 
@@ -164,6 +165,17 @@ impl WinSqliteApi {
     }
 }
 
+pub(crate) struct StmtResetGuard<'a> {
+    db: &'a RawDb,
+    stmt: NonNull<sqlite3_stmt>,
+}
+
+impl Drop for StmtResetGuard<'_> {
+    fn drop(&mut self) {
+        self.db.reset(self.stmt);
+    }
+}
+
 pub(crate) struct RawDb {
     api: WinSqliteApi,
     ptr: NonNull<sqlite3>,
@@ -174,17 +186,25 @@ unsafe impl Send for RawDb {}
 
 impl RawDb {
     pub fn open(path: &str) -> Result<Self, SqliteError> {
+        Self::open_with_flags(path, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, 5_000)
+    }
+
+    pub fn open_readonly(path: &str) -> Result<Self, SqliteError> {
+        let db = Self::open_with_flags(path, SQLITE_OPEN_READONLY, 1_000)?;
+        db.exec(
+            "PRAGMA query_only = ON;\
+             PRAGMA temp_store = MEMORY;\
+             PRAGMA cache_size = -16384;\
+             PRAGMA busy_timeout = 1000;",
+        )?;
+        Ok(db)
+    }
+
+    fn open_with_flags(path: &str, flags: c_int, busy_ms: c_int) -> Result<Self, SqliteError> {
         let api = WinSqliteApi::load_default()?;
         let c_path = CString::new(path).map_err(|_| SqliteError::InteriorNul)?;
         let mut db: *mut sqlite3 = ptr::null_mut();
-        let rc = unsafe {
-            (api.open_v2)(
-                c_path.as_ptr(),
-                &mut db,
-                SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
-                ptr::null(),
-            )
-        };
+        let rc = unsafe { (api.open_v2)(c_path.as_ptr(), &mut db, flags, ptr::null()) };
         if rc != SQLITE_OK || db.is_null() {
             let msg = if db.is_null() {
                 "sqlite3_open_v2 returned null".to_string()
@@ -200,7 +220,7 @@ impl RawDb {
                 message: msg,
             });
         }
-        unsafe { (api.busy_timeout)(db, 5_000) };
+        unsafe { (api.busy_timeout)(db, busy_ms) };
         Ok(Self {
             api,
             ptr: unsafe { NonNull::new_unchecked(db) },
@@ -263,6 +283,11 @@ impl RawDb {
             (self.api.reset)(stmt.as_ptr());
             (self.api.clear_bindings)(stmt.as_ptr());
         }
+    }
+
+    pub(crate) fn reset_guard(&self, stmt: NonNull<sqlite3_stmt>) -> StmtResetGuard<'_> {
+        self.reset(stmt);
+        StmtResetGuard { db: self, stmt }
     }
 
     pub fn finalize(&self, stmt: NonNull<sqlite3_stmt>) {

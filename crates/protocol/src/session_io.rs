@@ -3,8 +3,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApprovalDecision, ApprovalRequest, RenderBlock, SessionStartMeta, SessionSummary, SwitchGate,
-    TurnProjection, WorkerMode,
+    ApprovalDecision, ApprovalRequest, ApprovalScope, RenderBlock, SessionStartMeta, SessionSummary,
+    SwitchGate, TurnProjection, WorkerMode,
 };
 
 /// Provider/model readiness reported by the isolated worker runtime.
@@ -215,5 +215,229 @@ impl SupervisorEvent {
             Self::SessionOpened { summary, .. } => Some(&summary.session_id),
             Self::ApprovalPrompted { .. } | Self::ApprovalCleared { .. } => None,
         }
+    }
+}
+
+/// Non-blocking Command Plane payload to submit a user prompt (idempotent on `(session_id, request_id)`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendPromptCmd {
+    pub session_id: String,
+    pub root_id: String,
+    pub repo_root: String,
+    pub cwd: String,
+    pub title_hint: String,
+    pub mode: WorkerMode,
+    pub request_id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_meta: Option<SessionStartMeta>,
+}
+
+/// Non-blocking Command Plane payload to abort an active turn for a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbortTurnCmd {
+    pub session_id: String,
+    pub reason: String,
+}
+
+/// Non-blocking Command Plane payload to resolve a session-owned pending approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveApprovalCmd {
+    pub session_id: String,
+    pub worker_incarnation: u64,
+    pub gate: SwitchGate,
+    pub request_id: String,
+    pub tool_call_id: String,
+    pub approved: bool,
+    pub scope: ApprovalScope,
+    pub shown_at_ms: u64,
+    pub decided_at_ms: u64,
+}
+
+impl ResolveApprovalCmd {
+    /// Deny is always immediate; Allow requires the 500 ms anti-misclick guard on the active window.
+    pub fn is_guard_satisfied(&self) -> bool {
+        !self.approved
+            || self.scope == ApprovalScope::Deny
+            || SwitchGate::is_guard_elapsed(self.shown_at_ms, self.decided_at_ms)
+    }
+}
+
+/// Unified Command Plane enum dispatched non-blockingly through `CommandSink`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum SupervisorCommand {
+    SendPrompt(SendPromptCmd),
+    AbortTurn(AbortTurnCmd),
+    ResolveApproval(ResolveApprovalCmd),
+    ProbeAuth {
+        session_id: String,
+    },
+    ConfigureAuth {
+        session_id: String,
+        auth: AuthConfigInput,
+    },
+    ReconcileSession {
+        session_id: String,
+    },
+    ClearSessionError {
+        session_id: String,
+    },
+    SyncExternalJsonlHint {
+        session_id: String,
+    },
+    Shutdown,
+}
+
+impl SupervisorCommand {
+    pub fn session_id(&self) -> Option<&str> {
+        match self {
+            Self::SendPrompt(c) => Some(&c.session_id),
+            Self::AbortTurn(c) => Some(&c.session_id),
+            Self::ResolveApproval(c) => Some(&c.session_id),
+            Self::ProbeAuth { session_id }
+            | Self::ConfigureAuth { session_id, .. }
+            | Self::ReconcileSession { session_id }
+            | Self::ClearSessionError { session_id }
+            | Self::SyncExternalJsonlHint { session_id } => Some(session_id),
+            Self::Shutdown => None,
+        }
+    }
+}
+
+/// Lightweight invalidation notifications pushed from `SupervisorActor` to frontend windows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "notification", rename_all = "snake_case")]
+pub enum SupervisorNotification {
+    SessionsListChanged,
+    SessionViewChanged {
+        session_id: String,
+    },
+    AuthStatusChanged {
+        auth: AuthStatus,
+    },
+    HostTelemetryChanged {
+        host_rss_bytes: u64,
+        active_workers: usize,
+    },
+}
+
+impl SupervisorNotification {
+    pub fn session_id(&self) -> Option<&str> {
+        match self {
+            Self::SessionViewChanged { session_id } => Some(session_id),
+            Self::SessionsListChanged
+            | Self::AuthStatusChanged { .. }
+            | Self::HostTelemetryChanged { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_and_notification_dtos_roundtrip_and_redact_secrets() {
+        let gate = SwitchGate::new("win-1", "root-a", 3, 1);
+        let send = SupervisorCommand::SendPrompt(SendPromptCmd {
+            session_id: "s-1".into(),
+            root_id: "root-a".into(),
+            repo_root: "d:/repo".into(),
+            cwd: "d:/repo".into(),
+            title_hint: "Task".into(),
+            mode: WorkerMode::FullRepo,
+            request_id: "req-1".into(),
+            text: "hello".into(),
+            model_override: Some("kimi-code/k3.2-flash".into()),
+            start_meta: None,
+        });
+        let abort = SupervisorCommand::AbortTurn(AbortTurnCmd {
+            session_id: "s-1".into(),
+            reason: "user_stop".into(),
+        });
+        let resolve = ResolveApprovalCmd {
+            session_id: "s-1".into(),
+            worker_incarnation: 9,
+            gate,
+            request_id: "apr-1".into(),
+            tool_call_id: "call-1".into(),
+            approved: true,
+            scope: ApprovalScope::AllowOnce,
+            shown_at_ms: 1_000,
+            decided_at_ms: 1_500,
+        };
+        assert!(resolve.is_guard_satisfied());
+        let mut too_fast = resolve.clone();
+        too_fast.decided_at_ms = 1_499;
+        assert!(!too_fast.is_guard_satisfied());
+        too_fast.approved = false;
+        too_fast.scope = ApprovalScope::Deny;
+        assert!(too_fast.is_guard_satisfied());
+
+        let cfg = SupervisorCommand::ConfigureAuth {
+            session_id: "probe".into(),
+            auth: AuthConfigInput {
+                provider: "kimi-code".into(),
+                api_key: "sk-super-secret-key".into(),
+                model_id: Some("k3.2-flash".into()),
+            },
+        };
+        assert!(!format!("{cfg:?}").contains("sk-super-secret-key"));
+
+        let cmds = vec![
+            send,
+            abort,
+            SupervisorCommand::ResolveApproval(resolve),
+            SupervisorCommand::ProbeAuth {
+                session_id: "probe".into(),
+            },
+            cfg,
+            SupervisorCommand::ReconcileSession {
+                session_id: "s-1".into(),
+            },
+            SupervisorCommand::ClearSessionError {
+                session_id: "s-1".into(),
+            },
+            SupervisorCommand::SyncExternalJsonlHint {
+                session_id: "s-1".into(),
+            },
+            SupervisorCommand::Shutdown,
+        ];
+        for cmd in &cmds {
+            let json = serde_json::to_string(cmd).unwrap();
+            let decoded: SupervisorCommand = serde_json::from_str(&json).unwrap();
+            assert_eq!(&decoded, cmd);
+        }
+        assert_eq!(cmds[0].session_id(), Some("s-1"));
+        assert_eq!(cmds.last().unwrap().session_id(), None);
+
+        let notes = vec![
+            SupervisorNotification::SessionsListChanged,
+            SupervisorNotification::SessionViewChanged {
+                session_id: "s-1".into(),
+            },
+            SupervisorNotification::AuthStatusChanged {
+                auth: AuthStatus {
+                    configured: true,
+                    provider: Some("kimi-code".into()),
+                    model_id: Some("k3.2-flash".into()),
+                    reason: None,
+                },
+            },
+            SupervisorNotification::HostTelemetryChanged {
+                host_rss_bytes: 96 * 1024 * 1024,
+                active_workers: 1,
+            },
+        ];
+        for note in &notes {
+            let json = serde_json::to_string(note).unwrap();
+            let decoded: SupervisorNotification = serde_json::from_str(&json).unwrap();
+            assert_eq!(&decoded, note);
+        }
+        assert_eq!(notes[0].session_id(), None);
+        assert_eq!(notes[1].session_id(), Some("s-1"));
     }
 }

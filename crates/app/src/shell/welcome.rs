@@ -1,5 +1,5 @@
 use omp_protocol::{AuthConfigInput, AuthStatus, OpenSessionSpec, WorkerMode};
-use rune::{BackdropBlur, Color, Cursor, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, Cursor, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text, text_input};
 use rune_edit::TextEdit;
 
 use super::OmpAppShell;
@@ -60,6 +60,7 @@ pub fn build_auth_input(state: &WelcomeViewState) -> AuthConfigInput {
 
 pub fn default_model_for_provider(provider: &str) -> String {
     match provider {
+        "kimi-code" => "k3.2-flash".into(),
         "openai" => "gpt-5".into(),
         "deepseek" => "deepseek-chat".into(),
         _ => "claude-sonnet-4-5".into(),
@@ -109,7 +110,7 @@ pub fn build_pre_submit_pills(
     let mut ws_pill = row()
         .key("welcome-workspace-pill")
         .role("button")
-        .label("切换工作区")
+        .label(format!("切换工作区 {}", target.label))
         .focusable(true)
         .cursor(Cursor::Pointer)
         .min_w(0.0)
@@ -139,7 +140,7 @@ pub fn build_pre_submit_pills(
     let mut branch_pill = row()
         .key("welcome-branch-pill")
         .role("button")
-        .label("切换分支")
+        .label(format!("切换分支 {}", target.branch))
         .focusable(true)
         .cursor(Cursor::Pointer)
         .min_w(0.0)
@@ -184,7 +185,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
         .as_deref()
         .unwrap_or("尚未配置模型凭据，请先配置 API Key 或取消返回。");
 
-    let provider_pills = ["anthropic", "openai", "deepseek"]
+    let provider_pills = ["kimi-code", "anthropic", "openai", "deepseek"]
         .into_iter()
         .fold(row().gap(6.0).flex_wrap().items_center(), |r, provider| {
             let selected = state.auth_provider == provider;
@@ -211,6 +212,7 @@ fn build_auth_inline_card(tok: &ShellTokens, state: &WelcomeViewState) -> El {
 
     let key_input = text_input(&state.auth_key_edit, tok.mono_style())
         .key("auth-api-key-input")
+        .label("API Key 输入框")
         .w_full()
         .single_line()
         .secure()
@@ -325,6 +327,8 @@ pub fn build_welcome_view(input: WelcomeViewInput<'_>) -> El {
     };
     let mascot = el()
         .key("welcome-catboy-art")
+        .role("img")
+        .label("Catboy 徽标")
         .size(mascot_w, mascot_h)
         .pixels_fit(catboy_img.pixels(), SurfaceFit::Fit)
         .shader(catboy_shader)
@@ -415,10 +419,8 @@ pub fn build_landscape_popover(tok: &ShellTokens) -> El {
         .key("landscape-picker-popover")
         .focus_return("landscape-picker-toggle")
         .w(212.0).padding(6.0).gap(2.0).radius(14.0)
-        .fill(tok.popover.alpha(0.92))
-        .backdrop_blur(BackdropBlur::new(16.0))
-        .border(1.0, tok.glass_border)
-        .box_shadow(tok.glass_glow())
+        .fill(tok.popover)
+        .border(1.0, tok.border_strong)
         .box_shadow(s1).box_shadow(s2)
         .child(text("背景风景").font(tok.small_style()).color(tok.muted).px(8.0).py(4.0));
     for scene in std::iter::once(LandscapeId::None).chain(LandscapeId::ALL_SCENES) {

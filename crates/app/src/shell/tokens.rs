@@ -319,7 +319,7 @@ impl ShellTokens {
         if landscape != LandscapeId::None {
             t.status_bar = t.chrome;
             t.rail_surface = t.chrome.alpha(0.76);
-            t.scenery_scrim = t.stock.alpha(if t.dark { 0.62 } else { 0.56 });
+            t.scenery_scrim = t.stock.alpha(if t.dark { 0.36 } else { 0.42 });
         }
 
         if high_contrast {

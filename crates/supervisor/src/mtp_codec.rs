@@ -2,71 +2,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use omp_protocol::{
-    ApprovalScope, AuthStatus, BlobChunk, BlockStatus, MAX_BLOB_CHUNK_BYTES, OpenSessionSpec,
-    RenderBlock, RenderBlockCategory, SessionSummary, SessionTemperature, UsageSnapshot, WorkerMode,
-    reassemble_blob,
+    ApprovalScope, AuthStatus, BlobChunk, BlockStatus, CommittedEntry, MAX_BLOB_CHUNK_BYTES,
+    OpenSessionSpec, RenderBlock, RenderBlockCategory, SessionTemperature, UsageSnapshot,
+    WorkerMode, reassemble_blob,
 };
 use serde_json::{Value, json};
 
 use crate::worker_client::WorkerRuntimeConfig;
-
-pub(crate) const SCHEMA_SQL: &str = r#"
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA temp_store = MEMORY;
-PRAGMA cache_size = -16384;
-PRAGMA foreign_keys = ON;
-
-CREATE TABLE IF NOT EXISTS sessions (
-    session_id TEXT PRIMARY KEY,
-    root_id TEXT NOT NULL,
-    repo_root TEXT NOT NULL,
-    cwd TEXT NOT NULL,
-    title TEXT NOT NULL,
-    temperature TEXT NOT NULL,
-    worker_mode TEXT NOT NULL,
-    turn_count INTEGER NOT NULL,
-    last_activity_ms INTEGER NOT NULL,
-    start_meta_json TEXT
-);
-
-CREATE TABLE IF NOT EXISTS turns (
-    session_id TEXT NOT NULL,
-    turn_seq INTEGER NOT NULL,
-    role TEXT NOT NULL,
-    entry_id TEXT NOT NULL,
-    preview_text TEXT NOT NULL,
-    updated_at_ms INTEGER NOT NULL,
-    PRIMARY KEY (session_id, turn_seq)
-);
-
-CREATE TABLE IF NOT EXISTS render_blocks (
-    session_id TEXT NOT NULL,
-    turn_seq INTEGER NOT NULL,
-    block_idx INTEGER NOT NULL,
-    block_id TEXT NOT NULL,
-    entry_id TEXT NOT NULL,
-    segment_id TEXT NOT NULL,
-    content_epoch INTEGER NOT NULL,
-    category TEXT NOT NULL,
-    title TEXT NOT NULL,
-    tool_name TEXT,
-    status TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    body_blob_id TEXT,
-    PRIMARY KEY (session_id, turn_seq, block_idx)
-);
-
-CREATE TABLE IF NOT EXISTS kv_state (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_activity ON sessions (last_activity_ms DESC);
-CREATE INDEX IF NOT EXISTS idx_turns_session_seq ON turns (session_id, turn_seq DESC);
-CREATE INDEX IF NOT EXISTS idx_turns_session_entry ON turns (session_id, entry_id);
-CREATE INDEX IF NOT EXISTS idx_blocks_session_seq ON render_blocks (session_id, turn_seq DESC, block_idx ASC);
-"#;
 
 pub(crate) fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
@@ -175,31 +117,15 @@ impl BlobStore {
         if data.len() > MAX_BLOB_CHUNK_BYTES {
             return Err(format!("blob chunk {} exceeds 512 KiB ({})", chunk_index, data.len()));
         }
-        let chunk = BlobChunk {
-            blob_id: blob_id.clone(),
-            chunk_index,
-            total_chunks,
-            total_bytes,
-            mime_type,
-            data,
-        };
-        let slots = self
-            .pending
-            .entry(blob_id.clone())
-            .or_insert_with(|| vec![None; total_chunks as usize]);
+        let chunk = BlobChunk { blob_id: blob_id.clone(), chunk_index, total_chunks, total_bytes, mime_type, data };
+        let slots = self.pending.entry(blob_id.clone()).or_insert_with(|| vec![None; total_chunks as usize]);
         if slots.len() != total_chunks as usize {
             self.pending.remove(&blob_id);
             return Err("blob total_chunks mismatch".into());
         }
         slots[chunk_index as usize] = Some(chunk);
         if slots.iter().all(Option::is_some) {
-            let ready: Vec<BlobChunk> = self
-                .pending
-                .remove(&blob_id)
-                .unwrap_or_default()
-                .into_iter()
-                .flatten()
-                .collect();
+            let ready: Vec<BlobChunk> = self.pending.remove(&blob_id).unwrap_or_default().into_iter().flatten().collect();
             let bytes = reassemble_blob(&ready).map_err(|e| e.to_string())?;
             self.completed.insert(blob_id.clone(), bytes);
             return Ok(Some(blob_id));
@@ -230,8 +156,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     for (idx, quad) in bytes.chunks_exact(4).enumerate() {
         let is_last = (idx + 1) * 4 == bytes.len();
         let (a, b) = (val(quad[0])?, val(quad[1])?);
-        let c_pad = quad[2] == b'=';
-        let d_pad = quad[3] == b'=';
+        let (c_pad, d_pad) = (quad[2] == b'=', quad[3] == b'=');
         if (c_pad && !d_pad) || ((c_pad || d_pad) && !is_last) {
             return Err("invalid base64 padding".into());
         }
@@ -249,14 +174,45 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
+pub(crate) struct FencedInbound {
+    pub(crate) worker_id: String,
+    pub(crate) incarnation: u64,
+    pub(crate) seq: u64,
+    pub(crate) payload: WorkerInbound,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub(crate) enum WorkerInbound {
-    RpcCompleted { method: String, session_id: String, result: Result<Value, String> },
-    TurnStarted { session_id: String, turn_seq: u32, entry_id: String, user_text: String },
-    TurnUserEntry { session_id: String, turn_seq: u32, entry_id: String, user_text: String },
-    BlockUpdated { session_id: String, turn_seq: u32, block: RenderBlock, body_text: Option<String> },
+    RpcCompleted {
+        method: String,
+        session_id: String,
+        result: Result<Value, String>,
+    },
+    TurnStarted {
+        session_id: String,
+        request_id: String,
+        turn_seq: u32,
+        entry_id: String,
+        user_text: String,
+    },
+    LiveDelta {
+        session_id: String,
+        request_id: String,
+        turn_seq: u32,
+        block: RenderBlock,
+        body_text: Option<String>,
+    },
+    EntryCommitted {
+        session_id: String,
+        request_id: Option<String>,
+        entry: CommittedEntry,
+        block_bodies: HashMap<String, String>,
+    },
     TurnCompleted {
         session_id: String,
+        request_id: Option<String>,
         turn_seq: u32,
         entry_id: Option<String>,
         aborted: bool,
@@ -273,8 +229,13 @@ pub(crate) enum WorkerInbound {
         allows_session_grant: bool,
         requested_at_ms: u64,
     },
-    Disconnected { reason: String },
-    Error { session_id: String, message: String },
+    Disconnected {
+        reason: String,
+    },
+    Error {
+        session_id: String,
+        message: String,
+    },
 }
 
 pub(crate) fn parse_auth_status(val: &Value) -> AuthStatus {
@@ -287,15 +248,28 @@ pub(crate) fn parse_auth_status(val: &Value) -> AuthStatus {
 }
 
 pub(crate) fn build_open_params(cfg: &WorkerRuntimeConfig, spec: &OpenSessionSpec, read_only: bool) -> Value {
-    let mode = match spec.mode { WorkerMode::FullRepo => "full_repo", WorkerMode::BatchWorktree => "batch_worktree" };
+    let mode = match spec.mode {
+        WorkerMode::FullRepo => "full_repo",
+        WorkerMode::BatchWorktree => "batch_worktree",
+    };
     let mut p = json!({
-        "sessionId": spec.session_id, "cwd": spec.cwd,
-        "agentDir": cfg.agent_dir, "sessionDir": cfg.session_dir,
-        "mode": mode, "readOnly": read_only,
+        "sessionId": spec.session_id,
+        "cwd": spec.cwd,
+        "agentDir": cfg.agent_dir,
+        "sessionDir": cfg.session_dir,
+        "mode": mode,
+        "readOnly": read_only,
+        "hasUI": true,
     });
-    if let Some(sf) = &spec.session_file { p["sessionFile"] = json!(sf); }
-    if let Some(meta) = &spec.start_meta { p["startMeta"] = json!(meta); }
-    if cfg.persistent_auth { p["authFile"] = json!(cfg.agent_dir.join("auth.db")); }
+    if let Some(sf) = &spec.session_file {
+        p["sessionFile"] = json!(sf);
+    }
+    if let Some(meta) = &spec.start_meta {
+        p["startMeta"] = json!(meta);
+    }
+    if cfg.persistent_auth {
+        p["authFile"] = json!(cfg.agent_dir.join("auth.db"));
+    }
     p
 }
 
@@ -307,57 +281,64 @@ pub(crate) fn approval_scope_str(scope: ApprovalScope) -> &'static str {
     }
 }
 
-pub(crate) fn summary_from_spec(spec: &OpenSessionSpec, now_ms: i64) -> SessionSummary {
-    SessionSummary {
-        session_id: spec.session_id.clone(),
-        root_id: spec.root_id.clone(),
-        repo_root: spec.repo_root.clone(),
-        cwd: spec.cwd.clone(),
-        title: spec.title.clone(),
-        temperature: SessionTemperature::Hot,
-        worker_mode: spec.mode,
-        turn_count: 0,
-        last_activity_ms: now_ms,
-        start_meta: spec.start_meta.clone(),
-    }
-}
-
-pub(crate) fn spec_from_summary(s: &SessionSummary, session_file: Option<String>, read_only: bool) -> OpenSessionSpec {
-    OpenSessionSpec {
-        session_id: s.session_id.clone(),
-        root_id: s.root_id.clone(),
-        repo_root: s.repo_root.clone(),
-        cwd: s.cwd.clone(),
-        session_file,
-        mode: s.worker_mode,
-        title: s.title.clone(),
-        read_only,
-        start_meta: s.start_meta.clone(),
-    }
-}
-
 pub(crate) fn parse_push_event(val: &Value, blobs: &Mutex<BlobStore>) -> Option<WorkerInbound> {
     let event = val.get("event")?.as_str()?;
     let session_id = val.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
     let p = val.get("payload").unwrap_or(&Value::Null);
     match event {
-        "turn_started" => Some(WorkerInbound::TurnStarted {
-            session_id, turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32,
-            entry_id: p["entryId"].as_str().unwrap_or("").into(), user_text: p["userText"].as_str().unwrap_or("").into(),
-        }),
-        "turn_user_entry" => Some(WorkerInbound::TurnUserEntry {
-            session_id, turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32,
-            entry_id: p["entryId"].as_str().unwrap_or("").into(), user_text: p["userText"].as_str().unwrap_or("").into(),
-        }),
+        "turn_started" => {
+            let request_id = p.get("requestId").or_else(|| p.get("clientTurnId")).and_then(Value::as_str).unwrap_or("").into();
+            Some(WorkerInbound::TurnStarted {
+                session_id,
+                request_id,
+                turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32,
+                entry_id: p["entryId"].as_str().unwrap_or("").into(),
+                user_text: p["userText"].as_str().unwrap_or("").into(),
+            })
+        }
         "blob_chunk" => blobs.lock().ok().and_then(|mut s| s.ingest_chunk_json(p).err())
             .map(|message| WorkerInbound::Error { session_id, message }),
-        "block_updated" => {
+        "live_delta" | "block_updated" => {
             let block = serde_json::from_value::<RenderBlock>(p["block"].clone()).ok()?;
             let body_text = p.get("bodyText").and_then(Value::as_str).map(ToString::to_string);
             if body_text.as_ref().is_some_and(|t| t.len() > MAX_BLOB_CHUNK_BYTES) {
                 return Some(WorkerInbound::Error { session_id, message: "inline block body exceeds 512 KiB".into() });
             }
-            Some(WorkerInbound::BlockUpdated { session_id, turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32, block, body_text })
+            let request_id = p.get("requestId").or_else(|| p.get("clientTurnId")).and_then(Value::as_str).unwrap_or("").into();
+            Some(WorkerInbound::LiveDelta {
+                session_id,
+                request_id,
+                turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32,
+                block,
+                body_text,
+            })
+        }
+        "entry_committed" => {
+            let entry_id = p.get("entryId").and_then(Value::as_str)?.to_string();
+            let role = p.get("role").and_then(Value::as_str).unwrap_or("assistant").to_string();
+            let parent_id = p.get("parentId").and_then(Value::as_str).map(ToString::to_string);
+            let preview_text = p.get("previewText").and_then(Value::as_str).unwrap_or("").to_string();
+            let blocks: Vec<RenderBlock> = p.get("blocks").and_then(|b| serde_json::from_value(b.clone()).ok()).unwrap_or_default();
+            let mut block_bodies = HashMap::new();
+            if let Some(map) = p.get("blockBodies").and_then(Value::as_object) {
+                for (k, v) in map {
+                    if let Some(text) = v.as_str() {
+                        if text.len() > MAX_BLOB_CHUNK_BYTES {
+                            return Some(WorkerInbound::Error { session_id, message: "inline committed body exceeds 512 KiB".into() });
+                        }
+                        block_bodies.insert(k.clone(), text.to_string());
+                    }
+                }
+            }
+            let seq = p.get("seq").and_then(Value::as_u64).unwrap_or(0);
+            let created_at_ms = p.get("createdAtMs").and_then(Value::as_i64).unwrap_or(0);
+            let request_id = p.get("requestId").and_then(Value::as_str).map(ToString::to_string);
+            Some(WorkerInbound::EntryCommitted {
+                session_id: session_id.clone(),
+                request_id,
+                entry: CommittedEntry { session_id, seq, entry_id, parent_id, role, preview_text, blocks, created_at_ms },
+                block_bodies,
+            })
         }
         "approval_requested" => Some(WorkerInbound::ApprovalRequested {
             session_id,
@@ -380,10 +361,13 @@ pub(crate) fn parse_push_event(val: &Value, blobs: &Mutex<BlobStore>) -> Option<
                 host_rss_bytes: u["hostRssBytes"].as_u64().unwrap_or(0),
             });
             Some(WorkerInbound::TurnCompleted {
-                session_id, turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32,
+                session_id,
+                request_id: p.get("requestId").or_else(|| p.get("clientTurnId")).and_then(Value::as_str).map(ToString::to_string),
+                turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32,
                 entry_id: p.get("entryId").and_then(Value::as_str).map(ToString::to_string),
                 aborted: p["aborted"].as_bool().unwrap_or(false),
-                error: p.get("error").and_then(Value::as_str).map(ToString::to_string), usage,
+                error: p.get("error").and_then(Value::as_str).map(ToString::to_string),
+                usage,
             })
         }
         _ => None,

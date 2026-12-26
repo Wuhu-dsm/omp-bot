@@ -8,6 +8,7 @@ use super::tokens::{ShellIcons, ShellTokens};
 pub struct ComposerStatus {
     pub read_only: bool,
     pub is_streaming: bool,
+    pub abort_requested: bool,
     pub needs_reconcile: bool,
     pub has_pending_approval: bool,
     pub model_label: String,
@@ -27,7 +28,9 @@ pub fn build_composer(
 
     let mut input = text_input(draft, tok.composer_style())
         .key("composer-input")
+        .label(if status.read_only { "只读消息框" } else { "消息输入框" })
         .w_full()
+        .min_h(26.0)
         .color(tok.ink)
         .placeholder(status.placeholder.clone(), tok.faint)
         .read_only(locked)
@@ -38,7 +41,9 @@ pub fn build_composer(
             }
             if ev.key == Key::Enter && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl && !ev.mods.cmd {
                 if !s.is_active_read_only() && !s.is_active_streaming() {
+                    let from_welcome = s.screen() == super::ShellScreen::Welcome;
                     s.submit_active_prompt();
+                    if from_welcome && s.screen() == super::ShellScreen::Conversation { tx.settle(); }
                     if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
                 }
                 return true;
@@ -50,7 +55,9 @@ pub fn build_composer(
                 return;
             }
             if !s.is_active_read_only() && !s.is_active_streaming() {
+                let from_welcome = s.screen() == super::ShellScreen::Welcome;
                 s.submit_active_prompt();
+                if from_welcome && s.screen() == super::ShellScreen::Conversation { tx.settle(); }
                 if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
             }
         });
@@ -62,27 +69,37 @@ pub fn build_composer(
     let grown = auto_grow(input, 1, 12);
 
     let action_btn = if status.is_streaming {
-        row()
+        let stop_bg = if tok.dark { Color::srgb(0x4a1d24) } else { Color::srgb(0xfde8e8) };
+        let stop_hover = if tok.dark { Color::srgb(0x5c242d) } else { Color::srgb(0xfad4d4) };
+        let stop_fg = if tok.dark { Color::srgb(0xffb4b8) } else { tok.err };
+        let mut btn = row()
             .key("composer-stop")
             .role("button")
-            .label("中断")
-            .help("中断生成 (Esc)")
-            .focusable(true)
-            .cursor(Cursor::Pointer)
+            .label(if status.abort_requested { "中断中" } else { "中断" })
+            .help(if status.abort_requested { "正在中断生成…" } else { "中断生成 (Esc)" })
+            .focusable(!status.abort_requested)
             .shrink_by(0.0)
             .h(32.0)
             .px(12.0)
             .center()
             .radius(999.0)
-            .fill(tok.control)
-            .hover_fill(tok.control_hover)
-            .press_scale(0.95)
-            .on_press(|s: &mut OmpAppShell| s.abort_active_turn())
+            .fill(stop_bg)
+            .border(1.0, tok.err.alpha(0.45))
             .child(
-                text("中断")
+                text(if status.abort_requested { "中断中…" } else { "中断" })
                     .font(tok.small_style())
-                    .color(tok.err),
-            )
+                    .color(stop_fg),
+            );
+        if status.abort_requested {
+            btn = btn.opacity(0.72).disabled(true).cursor(Cursor::Default);
+        } else {
+            btn = btn
+                .cursor(Cursor::Pointer)
+                .hover_fill(stop_hover)
+                .press_scale(0.95)
+                .on_press(|s: &mut OmpAppShell| s.abort_active_turn());
+        }
+        btn
     } else {
         let fg = if can_send { tok.send_fg } else { tok.secondary };
         let glyph = if status.read_only {
@@ -116,7 +133,9 @@ pub fn build_composer(
                 .hover_brightness(1.08)
                 .press_scale(0.95)
                 .on_press(|s: &mut OmpAppShell, tx: &mut Tx| {
+                    let from_welcome = s.screen() == super::ShellScreen::Welcome;
                     s.submit_active_prompt();
+                    if from_welcome && s.screen() == super::ShellScreen::Conversation { tx.settle(); }
                     if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
                 });
         } else {
@@ -211,7 +230,7 @@ pub fn build_composer(
                 .items_center()
                 .justify_between()
                 .child(
-                    text("只读 · 当前会话由其他窗口持有写入权限")
+                    text("只读 · 当前会话正被其他进程写入（只读模式）")
                         .font(tok.small_style())
                         .color(tok.warn)
                         .min_w(0.0)
@@ -236,6 +255,7 @@ pub struct ComposerDockInput<'a> {
     pub pre_submit_pills: Option<El>,
     pub read_only: bool,
     pub is_streaming: bool,
+    pub abort_requested: bool,
     pub needs_reconcile: bool,
     pub is_welcome: bool,
     pub embedded: bool,
@@ -246,6 +266,7 @@ pub fn build_composer_dock(input: ComposerDockInput<'_>) -> El {
     let status = ComposerStatus {
         read_only: input.read_only,
         is_streaming: input.is_streaming,
+        abort_requested: input.abort_requested,
         needs_reconcile: input.needs_reconcile,
         has_pending_approval: input.approval.is_some(),
         model_label: input.model_label,

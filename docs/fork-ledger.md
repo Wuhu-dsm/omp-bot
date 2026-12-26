@@ -28,6 +28,7 @@
 | `EditStore` 不可逆关闭与冷热回收 | `session.dispose()`、`createAgentSession(...)`、`Bun.gc(true)`（防抖） | `runtime/omp-compat/src/lifecycle.ts` | `Hot -> Cold-MTP` 全量 `dispose()` 释放内存；`Cold-MTP -> Hot` 始终新建 `AgentSession`（绝不复用已关闭的 `EditStore`） |
 | 全局 LSP 并发上限（2–3） | 上游 `__omp_worker_daemon` `lsp` 模块 | `runtime/omp-compat/src/lsp-cap.ts`、`crates/supervisor/src/pool.rs` | 在上游 5 分钟 linger 之上强加机器级 `2–3` 并发 LRU 租约淘汰 |
 | 租约探测与 Worktree 清理 | `probeSessionLeases`（异步）、`removeSessionWorktree` | `runtime/omp-compat/src/storage-leases.ts`、`runtime/omp-worker/src/worker.ts` | 租约探测完全异步不阻塞 UI 线程，退出时零残留清理临时 Worktree |
+| 单文件打包宿主契约（`cli.js`） | `declareWorkerHostEntry`、`installWorkerInbox`、`isWorkerHostSelector`、`SESSION_LEASE_WORKER_ARG`、`TRANSCRIPT_INDEX_WORKER_ARG` | `runtime/omp-worker/src/cli.ts` | 便携单文件 `cli.js` 同步声明宿主身份、缓冲首条 `worker_threads` 消息并全量委派上游子选择器（含 `__omp_worker_daemon`），消除打包后 `10 s` 租约线程冻结 |
 | 8 类 `RenderBlock` 投影 | 上游 30 内置 + 4 隐藏 + 4 特殊 + 5 Vibe + prelude + `mcp__*` | `runtime/omp-compat/src/render-projector.ts` | 无损投影至 `crates/protocol` 定义的 8 类稳定 `RenderBlockCategory` |
 
 ## 3. 历史 2.0 Fork 退役说明
@@ -41,5 +42,5 @@
 1. **`scripts/gate.py --fast` 自动校验**：若 `git -C vendor/oh-my-pi status --short` 非空、仓库中存在任意 `*.patch`、`vendor/oh-my-pi` `HEAD` 与本文件锁定提交 `3766207235cff9469925705895436938820722e6` 不符、或存在任何超前上游的本地提交，门禁立即阻断。
 2. **未来升级上游提交前**：
    - 更新 `vendor/oh-my-pi` 至目标 `upstream/main` 提交并重新编译 `pi_natives.win32-x64.node`；
-   - 核对 `runtime/omp-compat/` 与 `runtime/omp-worker/` 所依赖的导出签名与符号路径；
+   - 核对 `runtime/omp-compat/` 与 `runtime/omp-worker/` 所依赖的导出签名、符号路径以及 `cli/worker-selectors.ts` 新增/变更的子 Worker 选择器（保持 [docs/architecture.md](architecture.md) 2.4 节四项 Host Contract 完整）；
    - 跑通 `py -3 -X utf8 scripts/gate.py --pr` 与 `py -3 -X utf8 scripts/bench_4_0.py` 后，再同步更新本台账锁定提交号。

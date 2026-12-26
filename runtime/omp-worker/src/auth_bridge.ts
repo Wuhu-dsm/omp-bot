@@ -1,5 +1,7 @@
 import * as path from "node:path";
-import { AuthStorage, ModelRegistry, type AgentSession } from "@oh-my-pi/pi-coding-agent";
+import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { Api, Model } from "@oh-my-pi/pi-ai";
 
 export interface AuthConfigInput {

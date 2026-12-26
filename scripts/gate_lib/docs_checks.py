@@ -28,6 +28,8 @@ ALLOWED_APP_STATUSES = {'Signed', 'TextDecisionOnly'}
 PROTO_FILE_EXTS = ('.html', '.htm', '.js', '.jsx')
 PROTOTYPE_IMAGE_EXT_RE = re.compile(r'\.(?:png|webp|jpg|jpeg|gif)(?=$|[^A-Za-z0-9_])', re.I)
 HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.S)
+SLICE_ID_RE = re.compile(r'^M(\d+)\.\d+$')
+PLACEHOLDER_CELLS = {'', '-', '—', '无', 'n/a', 'none', 'tbd'}
 
 
 def _extract_md_links(line: str, refs: dict[str, str]) -> list[str]:
@@ -58,31 +60,107 @@ def check_docs(root: Path, files: set[str]) -> list[str]:
                 if norm not in files and norm not in dirs:
                     errors.append(f'{doc}:{lineno}: broken local link {url} -> {norm}')
         if doc == 'docs/acceptance.md':
-            errors.extend(_check_acceptance_ui_evidence(cleaned, refs, files))
+            errors.extend(_check_acceptance_ui_evidence(root, cleaned, refs, files))
     return errors
 
 
-def _check_acceptance_ui_evidence(cleaned: str, refs: dict[str, str], files: set[str]) -> list[str]:
+def _is_md_separator(cells: list[str]) -> bool:
+    return all(set(c.replace(':', '').replace('-', '').strip()) == set() for c in cells)
+
+
+def _check_manual_slice_automation(
+    root: Path,
+    files: set[str],
+    slice_id: str,
+    milestone_num: str,
+) -> list[str]:
+    manual_rel = f'docs/manual-acceptance/m{milestone_num}.md'
+    if manual_rel not in files:
+        return [f'docs/acceptance.md: slice `{slice_id}` passed/ready requires `{manual_rel}`']
+    text = HTML_COMMENT_RE.sub(
+        lambda m: '\n' * m[0].count('\n'),
+        (root / manual_rel).read_text(encoding='utf-8-sig'),
+    )
+    heading_re = re.compile(rf'^##\s+{re.escape(slice_id)}(?:\s|$)', re.M)
+    m = heading_re.search(text)
+    if not m:
+        return [f'{manual_rel}: missing section `## {slice_id}` required by docs/acceptance.md']
+    section = text[m.end():]
+    if nxt := re.search(r'^##\s+', section, re.M):
+        section = section[:nxt.start()]
+    base_line = text[:m.end()].count('\n') + 1
+
+    layer_col: int | None = None
+    auto_col: int | None = None
+    saw_data_row = False
     errors: list[str] = []
+    for offset, line in enumerate(section.splitlines()):
+        lineno = base_line + offset
+        stripped = line.strip()
+        if not stripped.startswith('|'):
+            if saw_data_row:
+                break
+            layer_col = auto_col = None
+            continue
+        cells = [c.strip() for c in stripped.strip('|').split('|')]
+        if '验证层' in cells and '自动化用例 ID' in cells:
+            layer_col = cells.index('验证层')
+            auto_col = cells.index('自动化用例 ID')
+            continue
+        if layer_col is None or auto_col is None or _is_md_separator(cells):
+            continue
+        if max(layer_col, auto_col) >= len(cells):
+            continue
+        saw_data_row = True
+        row_id = cells[0].strip('` ')
+        layer = cells[layer_col].strip('` ')
+        auto_id = cells[auto_col].strip('` ')
+        if layer != 'L4-ONLY' and auto_id.lower() in PLACEHOLDER_CELLS:
+            errors.append(
+                f'{manual_rel}:{lineno}: non-L4-ONLY row `{row_id}` in `{slice_id}` must list an 自动化用例 ID'
+            )
+    if not saw_data_row:
+        errors.append(f'{manual_rel}: section `## {slice_id}` must have a table with `验证层` and `自动化用例 ID` columns')
+    return errors
+
+
+def _check_acceptance_ui_evidence(root: Path, cleaned: str, refs: dict[str, str], files: set[str]) -> list[str]:
+    errors: list[str] = []
+    status_col: int | None = None
     ui_col: int | None = None
+    checked_slices: set[str] = set()
     for lineno, line in enumerate(cleaned.splitlines(), 1):
         stripped = line.strip()
         if not stripped.startswith('|'):
-            ui_col = None
+            status_col = ui_col = None
             continue
         cells = [c.strip() for c in stripped.strip('|').split('|')]
         if '真机截图与 UI 审核' in cells:
             ui_col = cells.index('真机截图与 UI 审核')
+            status_col = cells.index('状态') if '状态' in cells else None
             continue
-        if ui_col is None or all(set(c.replace(':', '').replace('-', '').strip()) == set() for c in cells):
+        if ui_col is None or _is_md_separator(cells):
             continue
         if ui_col >= len(cells):
             continue
-        status_cell = cells[ui_col]
-        if not status_cell.startswith('UI 审核通过'):
+        row_id = cells[0].strip('` ')
+        ui_cell = cells[ui_col]
+        status_cell = cells[status_col] if status_col is not None and status_col < len(cells) else ''
+
+        if (m := SLICE_ID_RE.match(row_id)) and not ui_cell.startswith('不涉及 UI'):
+            if status_cell.startswith(('通过', '可人工验收')):
+                if ui_cell.startswith(('待真机审核', '待人工接管')):
+                    errors.append(
+                        f'docs/acceptance.md:{lineno}: slice `{row_id}` marked `{status_cell}` cannot have `{ui_cell}` in 真机截图与 UI 审核'
+                    )
+                if row_id not in checked_slices:
+                    checked_slices.add(row_id)
+                    errors.extend(_check_manual_slice_automation(root, files, row_id, m.group(1)))
+
+        if not ui_cell.startswith('UI 审核通过'):
             continue
         has_valid_img = False
-        for url in _extract_md_links(status_cell, refs):
+        for url in _extract_md_links(ui_cell, refs):
             parsed = urlsplit(url)
             if parsed.scheme or parsed.netloc:
                 continue

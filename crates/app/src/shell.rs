@@ -1,17 +1,23 @@
 pub mod approval_card;
 pub mod assets;
 pub mod composer;
+pub mod notifications;
 pub mod status_bar;
 pub mod tokens;
 pub mod transcript;
+pub mod ui_state;
 pub mod welcome;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, atomic::AtomicU64, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use omp_protocol::{AuthStatus, OpenSessionSpec, PromptSubmission, RenderBlockCategory, SessionSummary, SwitchGate, TurnAbortRequest, TurnProjection, UsageSnapshot};
+use omp_protocol::{
+    AuthStatus, RenderBlockCategory, SessionListItem, SupervisorCommand, SupervisorNotification,
+    SwitchGate, TurnProjection, UsageSnapshot,
+};
 use omp_supervisor::{SqliteError, SupervisorFrontendBoundary};
 use rune::{App, AppSpec, ColorScheme, Cursor, Cx, El, KeyEvent, Titlebar, Tx, Waker};
 use rune_edit::TextEdit;
@@ -22,21 +28,32 @@ use crate::webview::{NoopWebViewHost, WebViewHostBoundary};
 use approval_card::PendingApprovalCard;
 use assets::{APP_FAMILIES, APP_FONTS, BrandAssets};
 use composer::{ShellShortcut, match_shell_shortcut};
-use status_bar::{SIDEBAR_AUTOCOLLAPSE_WIDTH, TOPBAR_HEIGHT, apply_supervisor_event};
+use notifications::{
+    apply_session_view_snapshot, dispatch_abort_turn, dispatch_active_prompt,
+    dispatch_auth_configuration, dispatch_reconcile, dispatch_resolve_approval,
+    drain_notifications, restore_from_read_view,
+};
+use status_bar::{SIDEBAR_AUTOCOLLAPSE_WIDTH, TOPBAR_HEIGHT};
 use tokens::{LandscapeId, ShellIcons, ShellTokens};
-use welcome::{WelcomeViewState, WorkspaceTarget, build_auth_input, default_model_for_provider};
+use ui_state::UiStateStore;
+use welcome::{WelcomeViewState, WorkspaceTarget};
 
-pub type SharedSupervisor = Arc<Mutex<Box<dyn SupervisorFrontendBoundary>>>;
+pub type SharedBoundary = Arc<dyn SupervisorFrontendBoundary>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShellScreen { Welcome, Conversation }
+pub enum ShellScreen {
+    Welcome,
+    Conversation,
+}
 
 pub struct OmpAppShell {
-    pub(crate) supervisor: SharedSupervisor,
-    windows: WindowMap,
+    pub(crate) boundary: SharedBoundary,
+    pub(crate) notification_rx: mpsc::Receiver<SupervisorNotification>,
+    pub(crate) windows: WindowMap,
     webview: Box<dyn WebViewHostBoundary>,
     assets: BrandAssets,
     icons: ShellIcons,
+    pub(crate) ui_state: UiStateStore,
     dark: bool,
     landscape: LandscapeId,
     landscape_picker_open: bool,
@@ -45,56 +62,99 @@ pub struct OmpAppShell {
     sidebar_narrow_open: bool,
     last_viewport_width: Cell<f32>,
     expanded_thinking: HashSet<String>,
-    screen: ShellScreen,
-    active_window_id: String,
+    pub(crate) screen: ShellScreen,
+    pub(crate) active_window_id: String,
     pub(crate) active_root_id: String,
     pub(crate) active_session_id: String,
     pub(crate) read_only: bool,
     pub(crate) is_streaming: bool,
+    pub(crate) is_hydrating: bool,
+    pub(crate) abort_requested: bool,
     pub(crate) transcript_far_from_bottom: bool,
     pub(crate) pending_user_prompt: Option<String>,
     pub(crate) needs_reconcile: bool,
     pub(crate) disconnect_reason: Option<String>,
-    pub(crate) active_sessions: Vec<SessionSummary>,
-    attached_sessions: HashSet<String>,
-    welcome_sessions: HashMap<String, String>,
+    pub(crate) session_items: Vec<SessionListItem>,
+    pub(crate) welcome_sessions: HashMap<String, String>,
     pub(crate) active_turns: Vec<TurnProjection>,
     pub(crate) block_bodies: HashMap<String, String>,
     pub(crate) turn_version: u64,
-    drafts: HashMap<String, TextEdit>,
+    pub(crate) drafts: HashMap<String, TextEdit>,
     pub(crate) pending_approval: Option<PendingApprovalCard>,
     pub(crate) usage: UsageSnapshot,
+    pub(crate) host_rss_bytes: u64,
+    pub(crate) active_workers: usize,
     pub(crate) welcome: WelcomeViewState,
-    targets: Vec<WorkspaceTarget>,
-    selected_target_idx: usize,
-    client_turn_counter: u64,
+    pub(crate) targets: Vec<WorkspaceTarget>,
+    pub(crate) selected_target_idx: usize,
+    pub(crate) request_counter: u64,
     session_seq: u64,
     base_epoch_ms: u64,
     frame_time_ms: u64,
+    pub(crate) waker: Option<Waker>,
+    pub(crate) approval_wake_gen: Arc<AtomicU64>,
+    pub(crate) approval_guard_rendered_ready: bool,
     pub(crate) last_error: Option<String>,
 }
 
 impl OmpAppShell {
     pub fn new(supervisor: Box<dyn SupervisorFrontendBoundary>) -> Self {
+        Self::new_with_ui_state(Arc::from(supervisor), None)
+    }
+
+    pub fn new_with_ui_state(boundary: SharedBoundary, ui_state_path: Option<PathBuf>) -> Self {
         let mut windows = WindowMap::new();
         windows.switch_root("main", "root-default");
+        let notification_rx = boundary.subscribe_notifications();
         let mut shell = Self {
-            supervisor: Arc::new(Mutex::new(supervisor)),
+            boundary,
+            notification_rx,
             windows,
             webview: Box::new(NoopWebViewHost),
             assets: BrandAssets::new(Arc::new(|| {})),
             icons: ShellIcons::load(),
-            dark: false, landscape: LandscapeId::None, landscape_picker_open: false, high_contrast: false,
-            sidebar_open: true, sidebar_narrow_open: false, last_viewport_width: Cell::new(1280.0),
-            expanded_thinking: HashSet::new(), screen: ShellScreen::Welcome,
-            active_window_id: "main".into(), active_root_id: "root-default".into(), active_session_id: "session-default".into(),
-            read_only: false, is_streaming: false, transcript_far_from_bottom: false, pending_user_prompt: None, needs_reconcile: false, disconnect_reason: None,
-            active_sessions: Vec::new(), attached_sessions: HashSet::new(),
-            welcome_sessions: HashMap::from([("root-default".into(), "session-default".into())]), active_turns: Vec::new(),
-            block_bodies: HashMap::new(), turn_version: 1, drafts: HashMap::new(),
-            pending_approval: None, usage: UsageSnapshot::default(), welcome: WelcomeViewState::default(),
-            targets: vec![WorkspaceTarget::from_current_dir()], selected_target_idx: 0,
-            client_turn_counter: 0, session_seq: 0, base_epoch_ms: wall_now_ms(), frame_time_ms: 0, last_error: None,
+            ui_state: UiStateStore::new(ui_state_path),
+            dark: false,
+            landscape: LandscapeId::None,
+            landscape_picker_open: false,
+            high_contrast: false,
+            sidebar_open: true,
+            sidebar_narrow_open: false,
+            last_viewport_width: Cell::new(1280.0),
+            expanded_thinking: HashSet::new(),
+            screen: ShellScreen::Welcome,
+            active_window_id: "main".into(),
+            active_root_id: "root-default".into(),
+            active_session_id: "session-default".into(),
+            read_only: false,
+            is_streaming: false,
+            is_hydrating: false,
+            abort_requested: false,
+            transcript_far_from_bottom: false,
+            pending_user_prompt: None,
+            needs_reconcile: false,
+            disconnect_reason: None,
+            session_items: Vec::new(),
+            welcome_sessions: HashMap::from([("root-default".into(), "session-default".into())]),
+            active_turns: Vec::new(),
+            block_bodies: HashMap::new(),
+            turn_version: 1,
+            drafts: HashMap::new(),
+            pending_approval: None,
+            usage: UsageSnapshot::default(),
+            host_rss_bytes: 0,
+            active_workers: 0,
+            welcome: WelcomeViewState::default(),
+            targets: vec![WorkspaceTarget::from_current_dir()],
+            selected_target_idx: 0,
+            request_counter: 0,
+            session_seq: 0,
+            base_epoch_ms: wall_now_ms(),
+            frame_time_ms: 0,
+            waker: None,
+            approval_wake_gen: Arc::new(AtomicU64::new(0)),
+            approval_guard_rendered_ready: false,
+            last_error: None,
         };
         let _ = shell.restore_last_session_from_mtp();
         shell
@@ -106,82 +166,53 @@ impl OmpAppShell {
         spec.fonts = APP_FONTS;
         spec.families = APP_FAMILIES;
         spec.setup = Some(|s: &mut Self, waker: Waker| {
+            s.waker = Some(waker.clone());
             s.assets.rebind_waker(waker.clone());
-            s.supervisor.lock().unwrap_or_else(|e| e.into_inner()).set_waker(Some(waker));
+            s.boundary.set_waker(Some(waker));
+            notifications::schedule_approval_guard_wakeup(s);
         });
-        spec.poll = Some(|s: &mut Self, time_secs: f64, _tx: &mut Tx| {
-            let prev_ms = s.now_ms();
-            s.frame_time_ms = (time_secs.max(0.0) * 1000.0).round() as u64;
-            let now_ms = s.now_ms();
-            let mut dirty = s.poll_supervisor();
-            if let Some(card) = &s.pending_approval {
-                let was_ready = card.allow_ready(prev_ms);
-                let now_ready = card.allow_ready(now_ms);
-                if was_ready != now_ready || !now_ready { dirty = true; }
-            }
-            dirty
-        });
+        spec.poll = Some(|s: &mut Self, time_secs: f64, _tx: &mut Tx| s.poll_tick(time_secs));
         spec.on_key = Some(Self::handle_global_key);
         spec
     }
 
     pub fn into_app(self) -> App<Self> {
         let scheme = self.color_scheme();
-        Self::build_app_spec().with_state(self).color_scheme(scheme).titlebar(Titlebar::new(TOPBAR_HEIGHT)).on_key_capture(Self::handle_global_key)
+        Self::build_app_spec()
+            .with_state(self)
+            .color_scheme(scheme)
+            .titlebar(Titlebar::new(TOPBAR_HEIGHT))
+            .on_key_capture(Self::handle_global_key)
     }
 
-    pub fn color_scheme(&self) -> ColorScheme { if self.dark { ColorScheme::Dark } else { ColorScheme::Light } }
+    pub fn color_scheme(&self) -> ColorScheme {
+        if self.dark { ColorScheme::Dark } else { ColorScheme::Light }
+    }
 
     pub fn probe_initial_auth(&mut self) {
-        if self.active_sessions.is_empty() {
-            let _ = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).check_auth(&self.active_session_id);
-        }
-    }
-    pub fn supervisor_handle(&self) -> SharedSupervisor { Arc::clone(&self.supervisor) }
-
-    pub fn restore_last_session_from_mtp(&mut self) -> Result<(), SqliteError> {
-        let (sessions, preferred) = {
-            let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
-            (sup.list_sessions(32)?, sup.last_active_session_id().ok().flatten())
-        };
-        self.active_sessions = sessions;
-        let last = preferred
-            .and_then(|id| self.active_sessions.iter().find(|s| s.session_id == id).cloned())
-            .or_else(|| self.active_sessions.first().cloned());
-        if let Some(last) = last {
-            let gate = self.switch_window_session("main", &last.root_id, &last.session_id, 50)?;
-            let _ = self.attach_session_with_gate(&gate, &last.session_id);
-            self.screen = ShellScreen::Conversation;
+        if self.session_items.is_empty() || !self.welcome.auth_status.configured {
+            let _ = self.boundary.send_command(SupervisorCommand::ProbeAuth {
+                session_id: self.active_session_id.clone(),
+            });
             self.poll_supervisor();
         }
-        Ok(())
     }
 
-    fn attach_session_with_gate(&mut self, gate: &SwitchGate, session_id: &str) -> Result<(), String> {
-        if self.attached_sessions.contains(session_id) { return Ok(()); }
-        let mut sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
-        let session_file = sup.session_file_for(session_id).ok().flatten();
-        let mut spec = if let Some(s) = self.active_sessions.iter().find(|s| s.session_id == session_id) {
-            OpenSessionSpec {
-                session_id: s.session_id.clone(), root_id: s.root_id.clone(), repo_root: s.repo_root.clone(),
-                cwd: s.cwd.clone(), session_file: None, mode: s.worker_mode, title: s.title.clone(),
-                read_only: false, start_meta: s.start_meta.clone(),
-            }
-        } else {
-            self.targets[self.selected_target_idx].clone().into_open_spec(session_id.to_string(), session_id.to_string())
-        };
-        spec.session_file = session_file;
-        sup.open_or_attach_session(gate, spec)?;
-        self.attached_sessions.insert(session_id.to_string());
-        Ok(())
-    }
+    pub fn supervisor_handle(&self) -> SharedBoundary { Arc::clone(&self.boundary) }
+    pub fn set_test_waker(&mut self, waker: Waker) { self.waker = Some(waker); }
+    pub fn flush_ui_state(&mut self) { self.ui_state.flush_now(); }
+    pub fn restore_last_session_from_mtp(&mut self) -> Result<(), SqliteError> { restore_from_read_view(self) }
 
+    /// 100% read-only sidebar switch: 0 SQLite writes, 0 locks, 0 bun.exe spawns.
     pub fn select_sidebar_session(&mut self, root_id: &str, session_id: &str) {
+        if self.screen == ShellScreen::Conversation && self.active_session_id == session_id {
+            return;
+        }
         let wid = self.active_window_id.clone();
         match self.switch_window_session(&wid, root_id, session_id, 50) {
-            Ok(gate) => {
-                if let Err(err) = self.attach_session_with_gate(&gate, session_id) { self.last_error = Some(err); }
+            Ok(_) => {
                 self.screen = ShellScreen::Conversation;
+                self.ui_state.mark_last_active(session_id, self.now_ms());
                 self.poll_supervisor();
             }
             Err(err) => self.last_error = Some(err.to_string()),
@@ -189,26 +220,28 @@ impl OmpAppShell {
     }
 
     pub fn refresh_sessions(&mut self, limit: usize) -> Result<(), SqliteError> {
-        self.active_sessions = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).list_sessions(limit)?;
+        self.session_items = self.boundary.list_session_items(limit)?;
         Ok(())
     }
 
-    pub fn switch_window_session(&mut self, window_id: &str, root_id: &str, session_id: &str, tail_turns: usize) -> Result<SwitchGate, SqliteError> {
+    pub fn switch_window_session(
+        &mut self,
+        window_id: &str,
+        root_id: &str,
+        session_id: &str,
+        tail_entries: usize,
+    ) -> Result<SwitchGate, SqliteError> {
         let gate = self.windows.switch_root(window_id, root_id);
         self.active_window_id = window_id.to_string();
         self.active_root_id = root_id.to_string();
         self.active_session_id = session_id.to_string();
-        self.pending_approval = None; self.is_streaming = false; self.transcript_far_from_bottom = false;
-        self.pending_user_prompt = None; self.expanded_thinking.clear();
-        self.needs_reconcile = false; self.disconnect_reason = None;
+        self.expanded_thinking.clear();
+        self.transcript_far_from_bottom = false;
+        self.pending_user_prompt = None;
+        self.is_hydrating = false;
         self.webview.close_for_window(window_id);
-        let sup = Arc::clone(&self.supervisor);
-        let switched = sup.lock().unwrap_or_else(|e| e.into_inner()).switch_session(&gate, session_id, tail_turns)?;
-        match switched {
-            Some((_summary, turns)) => self.active_turns = turns,
-            None => self.active_turns.clear(),
-        }
-        self.turn_version = self.turn_version.wrapping_add(1);
+        let snap = self.boundary.get_session_view(session_id, tail_entries)?;
+        apply_session_view_snapshot(self, snap, true);
         Ok(gate)
     }
 
@@ -221,18 +254,30 @@ impl OmpAppShell {
     pub fn screen(&self) -> ShellScreen { self.screen }
     pub fn enter_conversation(&mut self) { self.screen = ShellScreen::Conversation; }
     pub fn sidebar_open(&self) -> bool { self.sidebar_open }
-    pub fn is_thinking_collapsed(&self) -> bool { self.active_turns.iter().flat_map(|t| &t.blocks).filter(|b| b.category == RenderBlockCategory::Thinking).all(|b| !self.expanded_thinking.contains(&b.block_id)) }
+    pub fn is_thinking_collapsed(&self) -> bool {
+        self.active_turns.iter().flat_map(|t| &t.blocks)
+            .filter(|b| b.category == RenderBlockCategory::Thinking)
+            .all(|b| !self.expanded_thinking.contains(&b.block_id))
+    }
     pub fn is_thinking_expanded(&self, block_id: &str) -> bool { self.expanded_thinking.contains(block_id) }
     pub fn expanded_thinking(&self) -> &HashSet<String> { &self.expanded_thinking }
-    pub fn transcript_scroll_key(&self) -> String { format!("transcript-scroll-{}", self.active_session_id) }
+    pub fn transcript_scroll_key(&self) -> String { "transcript-scroll".into() }
+    pub fn transcript_rows_key(&self) -> String { "transcript-rows".into() }
     pub fn is_active_read_only(&self) -> bool { self.read_only }
     pub fn is_active_streaming(&self) -> bool { self.is_streaming }
+    pub fn is_active_hydrating(&self) -> bool { self.is_hydrating }
+    pub fn is_abort_requested(&self) -> bool { self.abort_requested }
     pub fn is_transcript_far_from_bottom(&self) -> bool { self.transcript_far_from_bottom }
-    pub fn set_transcript_far_from_bottom(&mut self, far: bool) -> bool { let c = self.transcript_far_from_bottom != far; self.transcript_far_from_bottom = far; c }
+    pub fn set_transcript_far_from_bottom(&mut self, far: bool) -> bool {
+        let changed = self.transcript_far_from_bottom != far;
+        self.transcript_far_from_bottom = far;
+        changed
+    }
     pub fn active_root_id(&self) -> &str { &self.active_root_id }
     pub fn active_session_id(&self) -> &str { &self.active_session_id }
     pub fn active_turns(&self) -> &[TurnProjection] { &self.active_turns }
-    pub fn active_sessions(&self) -> &[SessionSummary] { &self.active_sessions }
+    pub fn session_items(&self) -> &[SessionListItem] { &self.session_items }
+    pub fn active_workers(&self) -> usize { self.active_workers }
     pub fn block_bodies(&self) -> &HashMap<String, String> { &self.block_bodies }
     pub fn auth_status(&self) -> &AuthStatus { &self.welcome.auth_status }
     pub fn auth_prompt_open(&self) -> bool { self.welcome.auth_prompt_open }
@@ -247,11 +292,7 @@ impl OmpAppShell {
     pub fn tokens(&self) -> ShellTokens { ShellTokens::resolve(self.dark, self.landscape, self.high_contrast) }
     pub fn icons(&self) -> &ShellIcons { &self.icons }
     pub fn is_sidebar_visible(&self, viewport_width: f32) -> bool {
-        if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH {
-            self.sidebar_narrow_open
-        } else {
-            self.sidebar_open
-        }
+        if viewport_width < SIDEBAR_AUTOCOLLAPSE_WIDTH { self.sidebar_narrow_open } else { self.sidebar_open }
     }
     pub fn landscape_picker_open(&self) -> bool { self.landscape_picker_open }
     pub fn toggle_landscape_picker(&mut self) { self.landscape_picker_open = !self.landscape_picker_open; }
@@ -260,20 +301,22 @@ impl OmpAppShell {
         if self.screen != ShellScreen::Welcome { self.start_new_session(); }
     }
     pub fn toggle_sidebar(&mut self) {
-        if self.last_viewport_width.get() < SIDEBAR_AUTOCOLLAPSE_WIDTH {
-            self.sidebar_narrow_open = !self.sidebar_narrow_open;
-        } else {
-            self.sidebar_open = !self.sidebar_open;
-        }
+        if self.last_viewport_width.get() < SIDEBAR_AUTOCOLLAPSE_WIDTH { self.sidebar_narrow_open = !self.sidebar_narrow_open; }
+        else { self.sidebar_open = !self.sidebar_open; }
     }
     pub fn open_auth_prompt(&mut self) { self.welcome.auth_prompt_open = true; }
     pub fn cancel_auth_prompt(&mut self) { self.welcome.auth_prompt_open = false; self.last_error = None; }
-    pub fn clear_last_error(&mut self) { self.last_error = None; }
+    pub fn clear_last_error(&mut self) {
+        self.last_error = None;
+        if self.screen == ShellScreen::Conversation {
+            let _ = self.boundary.send_command(SupervisorCommand::ClearSessionError {
+                session_id: self.active_session_id.clone(),
+            });
+        }
+    }
     pub fn set_catboy_hovered(&mut self, hovered: bool) {
         self.welcome.catboy_hovered = hovered;
-        if !hovered {
-            self.welcome.catboy_pointer_uv = [0.5, 0.45];
-        }
+        if !hovered { self.welcome.catboy_pointer_uv = [0.5, 0.45]; }
     }
     pub fn set_catboy_pointer_uv(&mut self, x: f32, y: f32, w: f32, h: f32) {
         if w > 1.0 && h > 1.0 {
@@ -282,19 +325,24 @@ impl OmpAppShell {
     }
     pub fn catboy_pointer_uv(&self) -> [f32; 2] { self.welcome.catboy_pointer_uv }
 
+    pub(crate) fn has_session_id(&self, sid: &str) -> bool {
+        self.session_items.iter().any(|s| s.summary.session_id == sid)
+    }
+
     fn allocate_session_id(&mut self, root_id: &str) -> String {
         let pid = std::process::id();
         loop {
             self.session_seq = self.session_seq.wrapping_add(1);
             let sid = format!("session-{root_id}-{}-{pid}-{}", wall_now_ms(), self.session_seq);
-            if !self.attached_sessions.contains(&sid) && !self.active_sessions.iter().any(|s| s.session_id == sid) { return sid; }
+            if !self.has_session_id(&sid) {
+                return sid;
+            }
         }
     }
 
-    fn ensure_welcome_session_id(&mut self, root_id: &str) -> String {
+    pub(crate) fn ensure_welcome_session_id(&mut self, root_id: &str) -> String {
         if let Some(sid) = self.welcome_sessions.get(root_id).cloned()
-            && !self.attached_sessions.contains(&sid)
-            && !self.active_sessions.iter().any(|s| s.session_id == sid)
+            && !self.has_session_id(&sid)
         {
             return sid;
         }
@@ -316,22 +364,34 @@ impl OmpAppShell {
         let target = self.targets[self.selected_target_idx].clone();
         let sid = self.allocate_session_id(&target.root_id);
         self.welcome_sessions.insert(target.root_id.clone(), sid.clone());
-        let gate = self.windows.switch_root(&self.active_window_id, &target.root_id);
-        let _ = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).switch_session(&gate, &sid, 0);
-        self.screen = ShellScreen::Welcome; self.active_root_id = target.root_id; self.active_session_id = sid;
-        self.read_only = false; self.needs_reconcile = false; self.disconnect_reason = None;
-        self.active_turns.clear(); self.expanded_thinking.clear(); self.pending_approval = None;
-        self.pending_user_prompt = None; self.is_streaming = false; self.transcript_far_from_bottom = false;
+        self.windows.switch_root(&self.active_window_id, &target.root_id);
+        self.screen = ShellScreen::Welcome;
+        self.active_root_id = target.root_id;
+        self.active_session_id = sid;
+        self.read_only = false;
+        self.needs_reconcile = false;
+        self.disconnect_reason = None;
+        self.last_error = None;
+        self.active_turns.clear();
+        self.block_bodies.clear();
+        self.expanded_thinking.clear();
+        self.pending_approval = None;
+        self.approval_wake_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.pending_user_prompt = None;
+        self.usage = UsageSnapshot::default();
+        self.is_streaming = false;
+        self.is_hydrating = false;
+        self.abort_requested = false;
+        self.transcript_far_from_bottom = false;
         self.turn_version = self.turn_version.wrapping_add(1);
     }
 
     pub fn cycle_welcome_target(&mut self) {
         if self.targets.is_empty() { return; }
-        if self.screen == ShellScreen::Welcome
-            && !self.attached_sessions.contains(&self.active_session_id)
-            && !self.active_sessions.iter().any(|s| s.session_id == self.active_session_id)
-        {
-            self.welcome_sessions.entry(self.active_root_id.clone()).or_insert_with(|| self.active_session_id.clone());
+        if self.screen == ShellScreen::Welcome && !self.has_session_id(&self.active_session_id) {
+            self.welcome_sessions
+                .entry(self.active_root_id.clone())
+                .or_insert_with(|| self.active_session_id.clone());
         }
         self.selected_target_idx = (self.selected_target_idx + 1) % self.targets.len();
         let next_root = self.targets[self.selected_target_idx].root_id.clone();
@@ -355,7 +415,8 @@ impl OmpAppShell {
 
     pub fn toggle_thinking_collapsed(&mut self) {
         let ids: Vec<String> = self.active_turns.iter().flat_map(|t| &t.blocks)
-            .filter(|b| b.category == RenderBlockCategory::Thinking).map(|b| b.block_id.clone()).collect();
+            .filter(|b| b.category == RenderBlockCategory::Thinking)
+            .map(|b| b.block_id.clone()).collect();
         if ids.is_empty() { self.expanded_thinking.clear(); }
         else if ids.iter().any(|id| !self.expanded_thinking.contains(id)) { self.expanded_thinking.extend(ids); }
         else { for id in ids { self.expanded_thinking.remove(&id); } }
@@ -364,107 +425,34 @@ impl OmpAppShell {
 
     pub fn select_auth_provider(&mut self, provider: &str) {
         self.welcome.auth_provider = provider.to_string();
-        self.welcome.auth_model = default_model_for_provider(provider);
+        self.welcome.auth_model = welcome::default_model_for_provider(provider);
     }
 
-    pub fn submit_auth_configuration(&mut self) {
-        let input = build_auth_input(&self.welcome);
-        if input.api_key.is_empty() {
-            self.last_error = Some("请输入有效的 API Key。".into());
-            return;
-        }
-        let sup = Arc::clone(&self.supervisor);
-        let res = sup.lock().unwrap_or_else(|e| e.into_inner()).configure_auth(&self.active_session_id, input);
-        match res {
-            Ok(()) => { self.welcome.auth_prompt_open = false; self.last_error = None; self.poll_supervisor(); }
-            Err(err) => self.last_error = Some(err),
-        }
-    }
+    pub fn submit_auth_configuration(&mut self) { dispatch_auth_configuration(self); }
+    pub fn submit_active_prompt(&mut self) { dispatch_active_prompt(self); }
+    pub fn abort_active_turn(&mut self) { dispatch_abort_turn(self); }
+    pub fn resolve_active_approval(&mut self, approved: bool) { dispatch_resolve_approval(self, approved); }
+    pub fn reconcile_active_session(&mut self) { dispatch_reconcile(self); }
 
-    pub fn submit_active_prompt(&mut self) {
-        if self.read_only || self.needs_reconcile || self.is_streaming { return; }
-        let text_val = self.active_composer().text.trim().to_string();
-        if text_val.is_empty() { return; }
-        if !self.welcome.auth_status.configured { self.welcome.auth_prompt_open = true; return; }
-        let sup = Arc::clone(&self.supervisor);
-        if self.screen == ShellScreen::Welcome {
-            let target = self.targets[self.selected_target_idx].clone();
-            let prev_sid = self.active_session_id.clone();
-            let sid = self.ensure_welcome_session_id(&target.root_id);
-            let gate = self.windows.switch_root(&self.active_window_id, &target.root_id);
-            let spec = target.into_open_spec(sid.clone(), text_val.chars().take(28).collect());
-            if let Err(err) = sup.lock().unwrap_or_else(|e| e.into_inner()).open_or_attach_session(&gate, spec) {
-                self.last_error = Some(err); return;
-            }
-            self.welcome_sessions.remove(&target.root_id);
-            if sid != prev_sid && let Some(draft) = self.drafts.remove(&prev_sid) { self.drafts.insert(sid.clone(), draft); }
-            self.active_root_id = target.root_id; self.active_session_id = sid.clone();
-            self.attached_sessions.insert(sid); self.screen = ShellScreen::Conversation;
-        }
-        let gate = self.windows.get(&self.active_window_id).cloned()
-            .unwrap_or_else(|| SwitchGate::new(&self.active_window_id, &self.active_root_id, 1, 1));
-        if !self.attached_sessions.contains(&self.active_session_id) {
-            let sid = self.active_session_id.clone();
-            if let Err(err) = self.attach_session_with_gate(&gate, &sid) { self.last_error = Some(err); return; }
-        }
-        self.client_turn_counter = self.client_turn_counter.wrapping_add(1);
-        let req = PromptSubmission {
-            gate, session_id: self.active_session_id.clone(),
-            client_turn_id: format!("ct-{}", self.client_turn_counter), text: text_val.clone(), model_override: None,
-        };
-        let send_res = sup.lock().unwrap_or_else(|e| e.into_inner()).send_prompt(req);
-        match send_res {
-            Ok(()) => {
-                *self.active_composer_mut() = TextEdit::new("");
-                self.is_streaming = true; self.pending_user_prompt = Some(text_val);
-                self.last_error = None; self.poll_supervisor();
-            }
-            Err(err) => self.last_error = Some(err),
-        }
-    }
-
-    pub fn abort_active_turn(&mut self) {
-        if !self.is_streaming { return; }
-        let Some(gate) = self.windows.get(&self.active_window_id).cloned() else { return; };
-        let req = TurnAbortRequest { gate, session_id: self.active_session_id.clone(), reason: "用户中断".into() };
-        let sup = Arc::clone(&self.supervisor);
-        let _ = sup.lock().unwrap_or_else(|e| e.into_inner()).abort_turn(req);
-        self.poll_supervisor();
-    }
-
-    pub fn resolve_active_approval(&mut self, approved: bool) {
-        let (Some(card), Some(gate)) = (self.pending_approval.clone(), self.windows.get(&self.active_window_id).cloned()) else { return; };
+    pub fn poll_tick(&mut self, time_secs: f64) -> bool {
+        self.frame_time_ms = (time_secs.max(0.0) * 1000.0).round() as u64;
         let now_ms = self.now_ms();
-        if approved && !card.allow_ready(now_ms) { return; }
-        let res = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).resolve_approval(&gate, card.into_decision(approved), now_ms);
-        match res {
-            Ok(_) => { self.pending_approval = None; self.poll_supervisor(); }
-            Err(err) => self.last_error = Some(err.to_string()),
-        }
-    }
-
-    pub fn reconcile_active_session(&mut self) {
-        let res = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).reconcile_after_reconnect(&self.active_session_id);
-        match res {
-            Ok(turns) => {
-                self.active_turns = turns;
-                self.turn_version = self.turn_version.wrapping_add(1);
-                self.poll_supervisor();
-                if self.needs_reconcile { self.disconnect_reason = Some("正在核对历史记录...".into()); }
+        let mut dirty = self.poll_supervisor();
+        if let Some(card) = &self.pending_approval {
+            let now_ready = card.allow_ready(now_ms);
+            if self.approval_guard_rendered_ready != now_ready || !now_ready {
+                self.approval_guard_rendered_ready = now_ready;
+                dirty = true;
             }
-            Err(err) => self.last_error = Some(err),
+        } else {
+            self.approval_guard_rendered_ready = false;
         }
+        dirty
     }
 
     pub fn poll_supervisor(&mut self) -> bool {
-        let events = self.supervisor.lock().unwrap_or_else(|e| e.into_inner()).poll_events();
-        if events.is_empty() { return false; }
-        let active_gate = self.windows.get(&self.active_window_id).cloned();
-        let mut changed = false;
-        for ev in events {
-            if let (Some(g), Some(ag)) = (ev.gate(), active_gate.as_ref()) && !ag.accepts(g) { continue; }
-            changed |= apply_supervisor_event(self, ev);
-        }
+        let changed = drain_notifications(self);
+        self.ui_state.flush_if_due(self.now_ms());
         changed
     }
 
@@ -485,11 +473,21 @@ impl OmpAppShell {
         cx.caption_color(tok.ink);
         cx.press_cursor(Cursor::Pointer);
         cx.disabled_cursor(Cursor::NotAllowed);
-        state.build_shell_view_with_viewport(cx.env().scale, cx.window_focused(), cx.window_width(), cx.window_height(), cx.chrome_insets().trailing)
+        state.build_shell_view_with_viewport(
+            cx.env().scale,
+            cx.window_focused(),
+            cx.window_width(),
+            cx.window_height(),
+            cx.chrome_insets().trailing,
+        )
     }
 
     pub fn build_shell_view(&self) -> El { self.build_shell_view_with_env(1.0, true) }
-    pub fn build_shell_view_with_env(&self, scale: f32, focused: bool) -> El { self.build_shell_view_with_viewport(scale, focused, 1280.0, 820.0, 0.0) }
+    pub fn build_shell_view_with_env(&self, scale: f32, focused: bool) -> El {
+        self.build_shell_view_with_viewport(scale, focused, 1280.0, 820.0, 0.0)
+    }
 }
 
-fn wall_now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
+pub(crate) fn wall_now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}

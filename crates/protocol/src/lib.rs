@@ -8,12 +8,15 @@ pub use blob::{BlobChunk, BlobError, MAX_BLOB_CHUNK_BYTES, chunk_blob, reassembl
 pub use gate::SwitchGate;
 pub use render_block::{BlockStatus, RenderBlock, RenderBlockCategory, classify_tool_category};
 pub use session_io::{
-    ApprovalPromptDetail, AuthConfigInput, AuthStatus, OpenSessionSpec, PromptSubmission,
-    SupervisorEvent, TurnAbortRequest, UsageSnapshot, WorkerConnectionState,
+    AbortTurnCmd, ApprovalPromptDetail, AuthConfigInput, AuthStatus, OpenSessionSpec,
+    PromptSubmission, ResolveApprovalCmd, SendPromptCmd, SupervisorCommand, SupervisorEvent,
+    SupervisorNotification, TurnAbortRequest, UsageSnapshot, WorkerConnectionState,
 };
 pub use wire::{
-    ApprovalDecision, ApprovalRequest, ApprovalScope, PlaneAMessage, PlaneBMessage,
-    SessionStartMeta, SessionSummary, SessionTemperature, TurnProjection, WorkerMode,
+    ApprovalDecision, ApprovalRequest, ApprovalScope, CommittedEntry, FencedEnvelope,
+    LiveTailSnapshot, PendingApprovalView, PlaneAMessage, PlaneBMessage, SessionActivityState,
+    SessionListItem, SessionStartMeta, SessionSummary, SessionTemperature, SessionViewSnapshot,
+    TurnProjection, WorkerFence, WorkerMode,
 };
 
 #[cfg(test)]

@@ -10,28 +10,31 @@
 
 ```text
 +-----------------------------------------------------------------------------------+
-| crates/app (Rust + Rune 桌面壳)                                                    |
-|  - WindowMap (每窗口单调 SwitchGate)                                               |
-|  - OmpAppShell / El::virtual_rows / rune-kit / rune-edit / rune-headless / procwatch |
+| crates/app (Rust + Rune 桌面壳 — 纯观察者 + 命令派发者，永不阻塞 UI 线程)          |
+|  - WindowViewState (active_session_id / view_seq / drafts / approval_shown_at_ms) |
+|  - OmpAppShell / El::virtual_rows / rune-kit / rune-edit / a11y-tree / opt-in qa-tooling |
 |  - crates/app/src/webview.rs (M2.4/M2.5 双平台原生 WebView 抽屉边界)                 |
-+-----------------------------------------+-----------------------------------------+
-                                          | SupervisorFrontendBoundary (Trait / Local IPC)
-                                          | (crates/protocol: Plane A/B, RenderBlock, SwitchGate)
-+-----------------------------------------v-----------------------------------------+
-| crates/supervisor (纯 Rust 进程与投影引擎 — 严禁依赖 rune* / procwatch)           |
-|  - WorkerPoolManager (FullRepo vs BatchWorktree 调度与热复用)                      |
-|  - LspCapTracker (全局 2-3 个并发 LSP 上限与 LRU 租约驱逐)                         |
-|  - ArbiterRouter / ApprovalArbiter (500 ms 可见防误触 + SwitchGate fail-closed)   |
-|  - MtpStore (libloading 动态加载系统 winsqlite3.dll WAL 投影与 < 16 ms 读平面)     |
++----------------------+-------------------------------------+----------------------+
+                       | Read Plane (非阻塞 < 1 ms)           | Command Plane (非阻塞 mpsc)
+                       | RO winsqlite3 WAL + LiveStateCache  | SendPrompt / Abort / ResolveApproval
++----------------------v-------------------------------------v----------------------+
+| crates/supervisor (纯 std::thread Actor 引擎 — 严禁依赖 rune* / procwatch / tokio) |
+|  - ReadView: 独立只读 winsqlite3 WAL 连接 + Arc<RwLock<LiveStateCache>> + jsonl 扫尾|
+|  - SessionActorMap: 每 session_id 独立状态机 (Desired + Observed + LiveTail)       |
+|  - SessionOpQueue: 每会话严格串行化 hydrate -> run_turn -> evict_cold -> remove    |
+|  - CurrentWorkers: (worker_id, incarnation, seq) 宿主机围栏，拒收僵尸 Worker 上报   |
+|  - WorkerPoolManager + LspCapTracker (2-3 上限) + IdleReaper (双条件空闲回收)       |
+|  - ApprovalStore / ApprovalArbiter (审批归属会话 + 500 ms 窗口可见守卫)            |
+|  - CommittedMtpWriter: 单写者 winsqlite3，按 OMP message_end entry_id 原子落盘     |
 +-------------------+---------------------------------------------+-----------------+
-                    | Stdio JSON-RPC / Local IPC                  | 共享复用
+                    | Stdio JSON-RPC + (incarnation, seq)         | 共享复用
 +-------------------v-------------------+         +---------------v-----------------+
 | runtime/omp-worker + runtime/omp-compat | <-----> | vendor/oh-my-pi                 |
 |  - DualModeWorkerHost:                |         |  __omp_worker_daemon (14 模块)  |
-|    1) Full Mode Worker (单仓/独占)     |         |  - lsp, disasm, blob, infer,    |
+|    1) Full Mode Worker (顺序复用/并发隔离) |      |  - lsp, disasm, blob, infer,    |
 |    2) Batch Worktree Mode (spawns:"") |         |    speech, predict, agents,     |
 |  - AsyncLocalStorage Scope 隔离       |         |    mutex, provider-slots, mcp,  |
-|  - HotColdLifecycleManager / LspCap   |         |    transcripts, perf, judgment, |
+|  - HotColdLifecycleManager (含剥离重对象) |       |    transcripts, perf, judgment, |
 +-------------------+-------------------+         |    session-leases               |
                     |                             +---------------------------------+
                     v
@@ -80,6 +83,16 @@
 - **上游 `__omp_worker_daemon`**：直接复用 `vendor/oh-my-pi/packages/coding-agent/src/cli.ts __omp_worker_daemon`，通过 `OMP_DAEMON_DIR`（测试隔离）与 `OMP_DAEMON_TCP` 控制端点，共享全部 **14 个后台模块**：
   `lsp`、`disasm`、`blob`、`infer`、`speech`、`predict`、`agents`、`mutex`、`provider-slots`、`mcp`、`transcripts`、`perf`、`judgment`、`session-leases`。
 - **Worktree 清理**：调用 `@oh-my-pi/pi-coding-agent/session/session-worktree` 的 `removeSessionWorktree(wt, moved)` 删除临时 Worktree 与非保留分支，确保 `git worktree list --porcelain` 零残留。
+- **双层出站事件与幂等/日志可观测性**：`turn_stream.ts` 严格分流瞬态 `live_delta` 与 `message_end` 确定性 `entry_committed`（带 `entryId`/`parentId`）；`worker.ts` 维护每会话 64 条 `requestId` 幂等去重、`evictColdWithStatus(sessionId, force)` 忙碌守卫、显式 `modelsPath` 传参，并通过 `session_ui.ts` 在 `hasUI === true` 时为每会话隔离初始化 `extensionRunner.initialize(...)`；`worker_client.rs` 将子进程 `stderr` 与 `> 2000 ms` 慢 RPC 滚动落盘至 `$OMP_BOT_HOME/logs/worker.log`，并通过 `WorkerRuntimeConfig::extra_env`/`scrub_ambient_providers` 隔离注入子进程环境（零 `std::env::set_var`）。
+
+### 2.4 只读上游 Host Contract（单文件打包 `cli.js` 四项硬契约）
+
+由于便携包将 `runtime/omp-worker/src/cli.ts` 打包为单文件 `runtime/omp-worker/cli.js`（不再携带源码树相对路径 `./lease-worker.ts` 等），凡作为上游只读宿主的 `cli.ts` 必须同时满足以下四项契约，否则打包后子 Worker 线程会静默失联并触发 `Atomics.wait(10_000)` 同步冻结：
+
+1. **入口身份声明**：在主路径（`--stdio` / `--smoke`）及全部子 Worker 入口分支同步调用 `declareWorkerHostEntry()`，使上游 `worker-host` 将 `process.argv[1]`（即 `cli.js`）识别为合法子 Worker 宿主而非回退源码路径；
+2. **同步 Worker 邮箱挂载**：对 `__omp_worker_session_lease` 与 `__omp_worker_transcript_index` 等通过 `worker_threads` 启动的 ESM 子模块，必须先同步挂载 `installWorkerInbox(parentPort)` 缓存首批 `postMessage`，再以动态 `import(...)` 进入上游模块，防止异步加载窗口丢失首条握手消息；
+3. **全量 Selector 委派**：其余所有 `isWorkerHostSelector(arg) || arg === SHELL_PROCESS_SELECTOR`（含 `__omp_worker_daemon`、子代理与守护选择器）统一委派给 `@oh-my-pi/pi-coding-agent/cli`；
+4. **跨退避窗口实测**：`runtime/omp-worker/src/worker.test.ts` 与 `scripts/pack/loopback_verify.py` 必须直接对打包产物 `cli.js` 执行跨越上游 `STALL_MIN_MS`（`> 1000 ms`）的二次会话操作与子选择器探针，并断言 `$OMP_BOT_HOME/logs/worker.log` 零本地控制类 `[slow-rpc]`、`$OMP_BOT_HOME/.omp/logs/*.log` 零 `Session lease request timed out`。
 
 ---
 
@@ -92,11 +105,16 @@
 1. **Hot -> Warm（轻量收缩）**：
    - `shrinkToWarm()` 仅标记温度为 `warm` 并清理 Worker 侧瞬态缓存，**严禁**调用 `session.dispose()` 或 `EditStore.close()`。
 2. **Hot / Warm -> Cold-MTP（完整淘汰与真实内存释放）**：
-   - `evictToColdMtp()` 在会话自身 `CompatSessionScope` 内执行 `await liveResult.session.dispose()`，将 `handle.result` 置 `null`；
+   - `evictToColdMtp()` 先校验会话忙碌态（流式运行中或存在待决审批时拒绝常规冷淘汰，强关路径须先 `abort` 并等待 `finalizeTurn`），再在会话自身 `CompatSessionScope` 内执行 `await liveResult.session.dispose()`，将 `handle.result` 置 `null`；
    - 通过 `stripHeavySessionOptions()` 剥离 `sessionManager`（含全部已解析消息历史）、`settings`、`authStorage`、`modelRegistry`、`mcpManager`、`agentRegistry`、`asyncJobManager`、`localProtocolOptions` 等重对象引用，仅保留轻量标量重启配置与 `sessionDir` / `sessionFile` 路径；
    - 销毁该会话的 `CompatSessionScope` 并调度防抖 `Bun.gc(true)`（默认 `150 ms` 防抖，禁止以 GC 瞬时波谷作为稳态基准）。
 3. **Cold-MTP -> Hot（全量重建，绝不复用已关闭 `EditStore`）**：
    - `rehydrateHot()` 始终重新构建 `SessionManager.open(...)`（或 `create(...)`）、`Settings`、`AuthStorage`、`ModelRegistry`，并调用 `createAgentSession(...)` 生成全新 `AgentSession` 与全新可用的 `EditStore`。
+4. **三档自适应调度与双条件空闲回收（`IdleReaper`）**：
+   - 严禁将两个同时活跃执行的 `FullRepo`（`bindProcessState: true` 或 `spawns: "*"`）热会话放入同一 Bun 进程并发运行；
+   - **同仓顺序使用**：切会话不启 Worker；在新会话发消息前，对同仓空闲旧会话执行 `evict_cold` + `pool.release_session`，将同一热 `FullRepo` Bun 进程无泄漏复用于新会话；
+   - **并行 Worktree**：走 `BatchWorktree`（`spawns: ""`, `bindProcessState: false`，单进程托管 10+ 会话）；
+   - **真并发多 `FullRepo`**：弹性启动独立 Worker，空闲满 TTL 后自动 `evict_cold`；当 Worker 内活跃会话归零且满空载 TTL（含空启鉴权探针 Worker 空闲 15–30 s）后优雅 `shutdown` 回到 `宿主 待机`；退出必须等待 stdout 读线程排空、JobObject 进程组终止与 `CurrentWorkers` 注销，60 s 内二次异常断连触发熔断。
 
 ### 3.2 全局 LSP 并发上限（2–3）与孤儿清理
 
@@ -125,22 +143,27 @@
   - `BlobChunk` 强制执行 `MAX_BLOB_CHUNK_BYTES = 512 * 1024`（`<= 512 KiB`）分块校验与重组（`chunk_blob` / `reassemble_blob`）；
   - 承担 `RehydrateRequest` 与 `TranscriptSyncComplete`。
 
-### 4.2 `winsqlite3.dll` SQLite MTP 读平面
+### 4.2 `winsqlite3.dll` 读写双连接、Committed Entry 与 Live Tail 分治
 
 `crates/supervisor/src/winsqlite.rs` 通过 `libloading 0.9` 动态加载 Windows 系统自带 `C:\Windows\System32\winsqlite3.dll`（实测版本 `3.34.1`），实现零 C 工具链、100% `--locked --offline` 构建：
 
-- 连接级配置：`PRAGMA journal_mode = WAL`、`PRAGMA synchronous = NORMAL`、`PRAGMA temp_store = MEMORY`、`PRAGMA cache_size = -16384`。
-- `MtpStore`（`crates/supervisor/src/mtp.rs`）维护 3 张投影表（`sessions`、`turns`、`render_blocks`）与降序覆盖索引，预编译 8 条 `sqlite3_stmt` 复用句柄。
-- 即使会话处于 `Cold-MTP`（Bun Worker 中无内存 `AgentSession`），UI 切屏仍直接从 `MtpStore::query_session_switch()` 读取 `SessionSummary` + 尾部窗口 `TurnProjection` + `RenderBlock`，在 12 Worktree × 200 Turn（2,400 Turns / 12,000 Blocks）规模下实测 **`p50 = 0.286 ms`、`p95 = 0.298 ms`**，远低于 `< 16 ms` 预算。
+- **读写双连接 WAL 隔离**：
+  - **Read Plane（`ReadView`）**：持有独立 `SQLITE_OPEN_READONLY` 连接 + `Arc<RwLock<LiveStateCache>>`。切会话仅调用 `get_session_view(session_id, tail_entries)`，**零 SQLite 写入、零锁变动、零 Bun Worker 唤醒**，永不被子进程拉起或写事务阻塞（2,400 Turns / 12,000 Blocks 实测 `p50 = 0.286 ms`、`p95 = 0.298 ms`）。
+  - **Command Plane（`SupervisorActor`）**：运行在独立纯 `std::thread` 上，独占 `SQLITE_OPEN_READWRITE` 写连接、每会话串行 `SessionOpQueue`、`WorkerPoolManager`、`CurrentWorkers` 与 `IdleReaper`。
+- **Committed Layer vs Ephemeral Live Tail**：
+  - **Committed Layer（SQLite `sessions` / `session_entries` / `render_blocks` / `block_bodies`）**：严格按 OMP `AgentSession` 的每条 `SessionEntry`（`user` / `assistant` / `toolResult`）在 `message_end` 拿到确定 `(entry_id, parent_id)` 时幂等原子落盘；记录 `.jsonl` 的 `(session_file, synced_bytes, synced_mtime_ms)`，支持纯 Rust 只读增量扫尾同步外部 CLI 写入而无需唤醒 Worker。
+  - **Ephemeral Live Tail（纯内存）**：未落盘的流式文本/思考增量与运行中工具输出仅存于 `SessionActor.live_tail`（映射到 `LiveStateCache`），**绝不将临时占位 ID（如 `asst-N`）写入 SQLite**；该条消息触发 `entry_committed` 落盘后原子摘除对应在途态，彻底消除多步工具调用的 `entry_id` 碰撞与切回重复块。
 
-### 4.3 `SwitchGate` 与审批 Fail-Closed 策略
+### 4.3 `(worker_id, incarnation, seq)` 围栏、会话审批与 `SwitchGate` 守卫
 
-- `SwitchGate`（`crates/protocol/src/gate.rs`）携带四元组 `(window_id, root_id, switch_seq, epoch)`，每次切会话递增 `switch_seq`，Worker 重启或冷重水合递增 `epoch`。
-- `WindowMap`（`crates/app/src/lib.rs`）与 `SupervisorEngine::switch_session()`（`crates/supervisor/src/lib.rs`）在切窗/切根时：
-  1. 立即关闭旧窗口隔离预览（`webview.close_for_window(window_id)`）；
-  2. 对所有绑定旧 `SwitchGate` 的待决审批执行 `fail_close_for_gate()`（强制返回 `approved: false, scope: ApprovalScope::Deny`）；
-  3. 仅放行完全匹配当前活动 `SwitchGate::accepts()` 的渲染增量与审批决议。
-- `ApprovalArbiter`（`crates/supervisor/src/approval.rs`）对所有批准操作（`approved: true`）强制执行 **`500 ms` 可见防误触保护（`APPROVAL_VISIBLE_GUARD_MS = 500`）**，拒绝（`Deny`）立即放行；Worker 崩溃、断开或超时一律 fail-closed。
+- **废除 `writable_by_root` 与后端 `st.gate` 丢事件**：
+  - 同仓库多会话互不抢写权；单进程多窗平等观测同一 `SessionActor` 并串行幂等提交（`request_id` 去重），仅跨独立 OS 进程写同一 `.jsonl` 冲突时进入硬只读。
+  - 每次 `WorkerClient::spawn` 由 Supervisor 宿主机分配单调递增的 `worker_incarnation: u64`（登记于 `CurrentWorkers`）并在 stdout 读线程绑定；任何旧/僵尸 Worker 的迟到事件或回调一律按 `incarnation != current` 丢弃。
+  - 后台运行中会话的事件完整更新 `LiveStateCache` 与侧栏徽标；前端窗口仅按 `active_session_id` 渲染当前视图，绝不丢弃后台会话状态。
+- **审批归属 `SessionActor` 与 `500 ms` 窗口防误触**：
+  - 待决审批存放在 `SessionActor.pending_approvals`，**切会话或切窗保持挂起、不向 Worker 发 `deny`、不破坏前会话状态**（与 `F09` 一致），侧栏显示待确认徽标。
+  - `SwitchGate`（`crates/protocol/src/gate.rs`）收敛为前端窗口上下文与审批防误触令牌 `(window_id, root_id, switch_seq, epoch)`：切回存在挂起审批的会话时重计本窗口 `shown_at_ms`；`ApprovalArbiter` 对批准操作（`approved: true`）强制校验 `(session_id, worker_incarnation, request_id, tool_call_id)`、当前窗口焦点一致及 **`500 ms` 可见防误触（`APPROVAL_VISIBLE_GUARD_MS = 500`）**，拒绝（`Deny`）立即可点；仅在 Worker 崩溃/断开、会话关闭或显式超时时自动 fail-closed。
+  - 切窗/切会话仍立即关闭旧窗口隔离 WebView 抽屉（`webview.close_for_window(window_id)`）。
 
 ---
 
@@ -167,8 +190,8 @@
 
 本阶段不实现 Bot 运行时，但在架构契约中保留以下 3 个零运行时开销接缝：
 
-1. **`crates/supervisor` 无 Rune 边界**：`SupervisorFrontendBoundary` trait 使 `crates/supervisor` 可被桌面 Rune 壳或未来的无头 Bot 适配器共同驱动，编译期零 UI 依赖。
-2. **`ApprovalArbiter` 审批仲裁接缝**：`crates/supervisor/src/approval.rs` 抽象 `ApprovalArbiter` trait，携带 `(window_id, root_id, switch_seq, epoch)`、`request_id`、`tool_call_id` 与 `500 ms` 可见防误触守卫，可由本地 UI 卡片或未来远程策略器实现并默认 fail-closed。
+1. **`crates/supervisor` 无 Rune 边界**：`ReadView` + `SupervisorFrontendBoundary`（Read/Command 双平面 trait）使 `crates/supervisor` 可被桌面 Rune 壳或未来的无头 Bot 适配器共同驱动，编译期零 UI 依赖。
+2. **`ApprovalArbiter` 审批仲裁接缝**：`crates/supervisor/src/approval.rs` 抽象 `ApprovalArbiter` trait，待决审批归属 `SessionActor` 并绑定 `(session_id, worker_incarnation, request_id, tool_call_id)` 与窗口 `SwitchGate` + `500 ms` 可见防误触守卫，可由本地 UI 卡片或未来远程策略器实现并默认断连/超时 fail-closed。
 3. **`SessionStartMeta` 会话来源元数据**：`crates/protocol/src/wire.rs` 与 `runtime/omp-worker/src/worker.ts` 均支持可选字段 `SessionStartMeta { source, channel_id, thread_id, requester, policy_profile }`；本地桌面启动时该字段为 `None`（`skip_serializing_if = "Option::is_none"`），零序列化与内存开销。
 
 ---
@@ -180,18 +203,19 @@ omp-bot/
 ├─ Cargo.toml                      # Rust workspace: crates/protocol, crates/supervisor, crates/app (锁定 anomalyco/rune rev)
 ├─ package.json                    # Bun workspace/scripts: runtime/* -> vendor/oh-my-pi
 ├─ crates/
-│  ├─ protocol/                    # Plane A/B 线协议、8 类 RenderBlock、SwitchGate、<=512 KiB Blob 分块
-│  ├─ supervisor/                  # 进程生命周期、Worker 池、winsqlite3 MTP、ApprovalArbiter、LSP 上限（严禁 rune* / procwatch）
-│  └─ app/                         # Rust + Rune UI 壳、WindowMap、El::virtual_rows、rune-kit、双平台原生 WebView 抽屉
+│  ├─ protocol/                    # Plane A/B 与 Read/Command/Notification DTO、8 类 RenderBlock、SwitchGate、<=512 KiB Blob 分块
+│  ├─ supervisor/                  # 纯 std::thread Dual-Plane Actor、ReadView/CommandSink、winsqlite3 RO/RW MTP、jsonl_sync、ApprovalArbiter、LSP 上限（严禁 rune* / procwatch / tokio）
+│  └─ app/                         # Rust + Rune UI 壳、shell/*（含 ui_state/notifications）、El::virtual_rows、rune-kit、a11y-tree、opt-in qa-tooling、双平台原生 WebView 抽屉
 ├─ runtime/
-│  ├─ omp-compat/                  # 零改上游 OMP 兼容层（installGlobal 隔离、Hot/Cold、LSP 并发上限 2-3、异步 Lease）
-│  └─ omp-worker/                  # 双模 Bun Worker（Full Mode Worker + spawns:"" Batch Worktree Repo Worker）
+│  ├─ omp-compat/                  # 零改上游 OMP 兼容层（installGlobal 隔离、stripHeavySessionOptions、LSP 并发上限 2-3、异步 Lease）
+│  └─ omp-worker/                  # 双模 Bun Worker（Full Mode + spawns:"" Batch Worktree；session_ui.ts hasUI、turn_stream.ts 双层事件）
 ├─ scripts/
 │  ├─ setup.py                     # 跨机器一键拉取子模块、Bun/Cargo/Rune 依赖并编译原生 addon
-│  ├─ gate.py                      # 全仓唯一门禁入口 (--fast / --pr / --milestone)
+│  ├─ gate.py                      # 全仓唯一门禁入口 (--fast / --pr / --milestone [--skip-bench])
 │  ├─ test_gate.py                 # 门禁脚本单测
 │  ├─ bench_4_0.py                 # 隔离 4.0 基准测试套件入口（多仓/Worktree/Hot-Cold/LSP/SQLite-MTP）
-│  └─ bench/                       # 基准子模块（win32_env / fixtures / workloads_ab / workloads_cd）
+│  ├─ bench/                       # 基准子模块（win32_env / fixtures / workloads_ab / workloads_cd）
+│  └─ pack/                        # 便携打包与 Loopback SSE 自检（package_portable.py / loopback_verify.py / auth_inject.py）
 ├─ docs/                           # 8 份扁平活文档
 ├─ ui-reference/                   # Gitignored 本地视觉与交互原型参考资产（保持完整，禁止代码直接引用）
 ├─ vendor/oh-my-pi/                # 纯只读上游子模块（upstream/main 3766207235cff9469925705895436938820722e6, 19.8.14）

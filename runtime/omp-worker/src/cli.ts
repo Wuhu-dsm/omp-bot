@@ -2,7 +2,17 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
-import type { OpenWorkerSessionParams } from "./worker";
+import {
+	SESSION_LEASE_WORKER_ARG,
+	TRANSCRIPT_INDEX_WORKER_ARG,
+} from "@oh-my-pi/pi-coding-agent/cli/worker-selectors";
+import {
+	declareWorkerHostEntry,
+	installWorkerInbox,
+	isWorkerHostSelector,
+	SHELL_PROCESS_SELECTOR,
+} from "@oh-my-pi/pi-utils/worker-host";
+import type { DualModeWorkerHost, OpenWorkerSessionParams } from "./worker";
 
 interface RpcRequest {
 	id: string | number;
@@ -174,15 +184,29 @@ async function runSmoke(): Promise<void> {
 
 async function runStdioRpc(): Promise<void> {
 	process.env.PI_NATIVES_DIR ||= DEFAULT_NATIVES_DIR;
-	const [{ DualModeWorkerHost }, { configureAuthFile, probeAuthFile }] = await Promise.all([
-		import("./worker"),
-		import("./auth_bridge"),
-	]);
+	const { configureAuthFile, probeAuthFile } = await import("./auth_bridge");
 	const maxLsp = Number(process.env.OMP_MAX_CONCURRENT_LSP ?? "3");
 	const emit = (ev: { event: string; sessionId: string; payload: Record<string, unknown> }) => {
 		process.stdout.write(`${JSON.stringify(ev)}\n`);
 	};
-	const host = new DualModeWorkerHost({ maxConcurrentLsp: Number.isFinite(maxLsp) ? maxLsp : 3, gcDebounceMs: 50, onEvent: emit });
+	// Lazy-load DualModeWorkerHost so lightweight startup RPCs (`ping`, `probe_auth`,
+	// `configure_auth`, `shutdown`) complete in <200ms without paying the full SDK import cost.
+	let hostInstance: DualModeWorkerHost | undefined;
+	let hostLoading: Promise<DualModeWorkerHost> | undefined;
+	const getHost = async (): Promise<DualModeWorkerHost> => {
+		if (hostInstance) return hostInstance;
+		if (!hostLoading) {
+			hostLoading = import("./worker").then(({ DualModeWorkerHost: HostCtor }) => {
+				hostInstance = new HostCtor({
+					maxConcurrentLsp: Number.isFinite(maxLsp) ? maxLsp : 3,
+					gcDebounceMs: 50,
+					onEvent: emit,
+				});
+				return hostInstance;
+			});
+		}
+		return hostLoading;
+	};
 	const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 	const reply = (id: string | number, payload: Record<string, unknown>) => {
 		process.stdout.write(`${JSON.stringify({ id, ...payload })}\n`);
@@ -202,45 +226,59 @@ async function runStdioRpc(): Promise<void> {
 			const params = req.params ?? {};
 			switch (req.method) {
 				case "ping":
-					reply(req.id, { result: { pid: process.pid, sessions: host.listSessions().length } });
+					reply(req.id, { result: { pid: process.pid, sessions: hostInstance ? hostInstance.listSessions().length : 0 } });
 					break;
 				case "open_session": {
+					const host = await getHost();
 					const rec = await host.openSession(params as unknown as OpenWorkerSessionParams);
 					reply(req.id, {
 						result: {
 							sessionId: rec.sessionId, agentId: rec.agentId, mode: rec.mode,
 							temperature: rec.handle.temperature, readOnly: rec.readOnly,
-							sessionFile: rec.handle.lastOptions.sessionManager?.getSessionFile() ?? null,
+							sessionFile: rec.sessionFile ?? null,
 							auth: host.checkAuth(rec.sessionId),
 						},
 					});
 					break;
 				}
 				case "list_sessions":
-					reply(req.id, { result: host.listSessions() });
+					reply(req.id, { result: hostInstance ? hostInstance.listSessions() : [] });
 					break;
-				case "evict_cold":
-					reply(req.id, { result: { ok: await host.evictCold(String(params.sessionId)) } });
+				case "evict_cold": {
+					const host = await getHost();
+					reply(req.id, {
+						result: await host.evictColdWithStatus(String(params.sessionId), Boolean(params.force)),
+					});
 					break;
+				}
 				case "rehydrate_hot": {
+					const host = await getHost();
 					const rec = await host.rehydrateHot(String(params.sessionId));
 					reply(req.id, { result: { sessionId: rec.sessionId, temperature: rec.handle.temperature, rehydrateCount: rec.handle.rehydrateCount } });
 					break;
 				}
-				case "shrink_warm":
+				case "shrink_warm": {
+					const host = await getHost();
 					reply(req.id, { result: { ok: host.shrinkWarm(String(params.sessionId)) } });
 					break;
-				case "pause_session":
+				}
+				case "pause_session": {
+					const host = await getHost();
 					reply(req.id, { result: { ok: host.pauseSession(String(params.sessionId)) } });
 					break;
-				case "resume_session":
+				}
+				case "resume_session": {
+					const host = await getHost();
 					reply(req.id, { result: { drained: host.resumeSession(String(params.sessionId)) } });
 					break;
-				case "enqueue_turn":
+				}
+				case "enqueue_turn": {
+					const host = await getHost();
 					reply(req.id, {
 						result: host.enqueueTurn(String(params.sessionId), String(params.prompt ?? ""), (params.kind as "prompt" | "steer" | "follow_up") ?? "prompt"),
 					});
 					break;
+				}
 				case "probe_auth":
 					reply(req.id, {
 						result: await probeAuthFile(
@@ -249,9 +287,11 @@ async function runStdioRpc(): Promise<void> {
 						),
 					});
 					break;
-				case "check_auth":
+				case "check_auth": {
+					const host = await getHost();
 					reply(req.id, { result: host.checkAuth(String(params.sessionId)) });
 					break;
+				}
 				case "configure_auth": {
 					const sid = String(params.sessionId ?? "");
 					const input = {
@@ -259,8 +299,8 @@ async function runStdioRpc(): Promise<void> {
 						apiKey: String(params.apiKey ?? ""),
 						modelId: typeof params.modelId === "string" ? params.modelId : undefined,
 					};
-					const result = host.getSession(sid)
-						? await host.configureAuth(sid, input)
+					const result = hostInstance?.getSession(sid)
+						? await hostInstance.configureAuth(sid, input)
 						: await configureAuthFile(
 							typeof params.agentDir === "string" ? params.agentDir : "",
 							typeof params.authFile === "string" ? params.authFile : undefined,
@@ -269,22 +309,28 @@ async function runStdioRpc(): Promise<void> {
 					reply(req.id, { result });
 					break;
 				}
-				case "send_prompt":
+				case "send_prompt": {
+					const host = await getHost();
 					reply(req.id, {
 						result: host.sendPrompt({
 							sessionId: String(params.sessionId),
+							requestId: typeof params.requestId === "string" ? params.requestId : undefined,
 							clientTurnId: typeof params.clientTurnId === "string" ? params.clientTurnId : undefined,
 							text: String(params.text ?? ""),
 							modelOverride: typeof params.modelOverride === "string" ? params.modelOverride : undefined,
 						}),
 					});
 					break;
-				case "abort_turn":
+				}
+				case "abort_turn": {
+					const host = await getHost();
 					reply(req.id, {
 						result: await host.abortTurn(String(params.sessionId), typeof params.reason === "string" ? params.reason : undefined),
 					});
 					break;
-				case "resolve_approval":
+				}
+				case "resolve_approval": {
+					const host = await getHost();
 					reply(req.id, {
 						result: host.resolveApproval({
 							sessionId: String(params.sessionId),
@@ -294,12 +340,16 @@ async function runStdioRpc(): Promise<void> {
 						}),
 					});
 					break;
-				case "get_session_history":
+				}
+				case "get_session_history": {
+					const host = await getHost();
 					reply(req.id, {
 						result: host.getSessionHistory(String(params.sessionId), typeof params.limit === "number" ? params.limit : undefined),
 					});
 					break;
+				}
 				case "acquire_lsp": {
+					const host = await getHost();
 					const res = await host.acquireLsp({
 						key: String(params.key), cwd: String(params.cwd), command: String(params.command),
 						args: Array.isArray(params.args) ? params.args.map(String) : [],
@@ -307,19 +357,21 @@ async function runStdioRpc(): Promise<void> {
 					reply(req.id, { result: { pid: res.entry.pid, reused: res.reused, evictedPids: res.evictedPids, activeCount: host.lspCap.activeCount() } });
 					break;
 				}
-				case "release_lsp":
+				case "release_lsp": {
+					const host = await getHost();
 					host.releaseLsp(String(params.key));
 					reply(req.id, { result: { activeCount: host.lspCap.activeCount() } });
 					break;
+				}
 				case "list_lsp":
-					reply(req.id, { result: host.lspCap.listActive() });
+					reply(req.id, { result: hostInstance ? hostInstance.lspCap.listActive() : [] });
 					break;
 				case "gc":
 					if (typeof Bun.gc === "function") Bun.gc(true);
 					reply(req.id, { result: { ok: true } });
 					break;
 				case "shutdown":
-					await host.shutdown();
+					if (hostInstance) await hostInstance.shutdown();
 					reply(req.id, { result: { ok: true } });
 					process.exit(0);
 					break;
@@ -330,15 +382,68 @@ async function runStdioRpc(): Promise<void> {
 			reply(req.id, { error: err instanceof Error ? err.message : String(err) });
 		}
 	}
-	await host.shutdown();
+	if (hostInstance) await hostInstance.shutdown();
 }
 
-const args = process.argv.slice(2);
-if (args.includes("--smoke")) {
-	await runSmoke();
-} else if (args.includes("--stdio")) {
-	await runStdioRpc();
-} else {
+function attachSyncWorkerInbox(): void {
+	if (!Bun.isMainThread) {
+		const wt = require("node:worker_threads") as typeof import("node:worker_threads");
+		if (wt.parentPort) installWorkerInbox(wt.parentPort);
+	}
+}
+
+function dispatchEntry(): void {
+	const args = process.argv.slice(2);
+	const firstArg = args[0];
+	if (firstArg === SESSION_LEASE_WORKER_ARG) {
+		process.env.PI_NATIVES_DIR ||= DEFAULT_NATIVES_DIR;
+		declareWorkerHostEntry();
+		attachSyncWorkerInbox();
+		void import("@oh-my-pi/pi-coding-agent/session/lease-worker").catch(err => {
+			console.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+			process.exit(1);
+		});
+		return;
+	}
+	if (firstArg === TRANSCRIPT_INDEX_WORKER_ARG) {
+		process.env.PI_NATIVES_DIR ||= DEFAULT_NATIVES_DIR;
+		declareWorkerHostEntry();
+		attachSyncWorkerInbox();
+		void import("@oh-my-pi/pi-coding-agent/session/transcript-index-worker").catch(err => {
+			console.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+			process.exit(1);
+		});
+		return;
+	}
+	if (isWorkerHostSelector(firstArg) || firstArg === SHELL_PROCESS_SELECTOR) {
+		process.env.PI_NATIVES_DIR ||= DEFAULT_NATIVES_DIR;
+		declareWorkerHostEntry();
+		void import("@oh-my-pi/pi-coding-agent/cli")
+			.then(ompCli => (Bun.isMainThread ? ompCli.runCli(args) : undefined))
+			.catch(err => {
+				console.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+				process.exit(1);
+			});
+		return;
+	}
+	if (args.includes("--smoke")) {
+		declareWorkerHostEntry();
+		void runSmoke().catch(err => {
+			console.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+			process.exit(1);
+		});
+		return;
+	}
+	if (args.includes("--stdio")) {
+		declareWorkerHostEntry();
+		void runStdioRpc().catch(err => {
+			console.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+			process.exit(1);
+		});
+		return;
+	}
 	console.error("Usage: bun runtime/omp-worker/src/cli.ts [--smoke | --stdio]");
 	process.exit(2);
 }
+
+dispatchEntry();

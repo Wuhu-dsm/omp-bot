@@ -139,10 +139,15 @@ def run_pr(root: Path) -> None:
         raise GateFailure(f'script unit tests failed (exit {unit.returncode})')
     bun_bin = shutil.which('bun') or 'bun'
     for pkg_dir in ('runtime/omp-compat', 'runtime/omp-worker'):
-        if (root / pkg_dir / 'package.json').is_file():
-            proc = subprocess.run([bun_bin, '--cwd', pkg_dir, 'run', 'check:types'], cwd=root, check=False)
-            if proc.returncode != 0:
-                raise GateFailure(f'{pkg_dir} strict TypeScript check failed (exit {proc.returncode})')
+        pkg_path = root / pkg_dir
+        if (pkg_path / 'package.json').is_file():
+            for script_name, cmd in (
+                ('check:types', [bun_bin, 'run', 'check:types']),
+                ('test', [bun_bin, 'test']),
+            ):
+                proc = subprocess.run(cmd, cwd=pkg_path, check=False)
+                if proc.returncode != 0:
+                    raise GateFailure(f'{pkg_dir} {script_name} failed (exit {proc.returncode})')
     run_cargo(['test', '--locked', '--offline', '--manifest-path', 'Cargo.toml', '--', '--skip', 'l3_'], cwd=root)
     elapsed = time.monotonic() - t0
     print(f'[PASS] --pr completed in {elapsed:.2f}s')
@@ -150,7 +155,7 @@ def run_pr(root: Path) -> None:
         print(f'[WARN] --pr exceeded {PR_WARN_S:.1f}s guideline ({elapsed:.2f}s)', file=sys.stderr)
 
 
-def run_milestone(root: Path, *, require_l3: bool) -> None:
+def run_milestone(root: Path, *, require_l3: bool, skip_bench: bool = False) -> None:
     run_pr(root)
     files = list_repo_files(root)
     l3_count = sum(
@@ -161,18 +166,26 @@ def run_milestone(root: Path, *, require_l3: bool) -> None:
         if require_l3:
             raise GateFailure('L3 smoke tests required but 0 `fn l3_*` found')
         print('[INFO] L3 smoke pending L3 wiring (0 `fn l3_*` found)')
+    else:
+        run_cargo(['test', '--locked', '--offline', '--manifest-path', 'Cargo.toml', '--', 'l3_'], cwd=root)
+        print(f'[PASS] --milestone L3 smoke ({l3_count} test(s))')
+    if skip_bench:
+        print('[INFO] --skip-bench set; skipping scripts/bench_4_0.py')
         return
-    run_cargo(['test', '--locked', '--offline', '--manifest-path', 'Cargo.toml', '--', 'l3_'], cwd=root)
-    print(f'[PASS] --milestone L3 smoke ({l3_count} test(s))')
+    bench = subprocess.run([sys.executable, '-X', 'utf8', 'scripts/bench_4_0.py'], cwd=root, check=False)
+    if bench.returncode != 0:
+        raise GateFailure(f'scripts/bench_4_0.py failed (exit {bench.returncode})')
+    print('[PASS] --milestone isolated 4.0 benchmark (scripts/bench_4_0.py)')
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--fast', action='store_true', help='Static invariants, boundaries, submodule, prototype gate, links')
-    mode.add_argument('--pr', action='store_true', help='Fast + test_gate.py + runtime typechecks + cargo test (skip l3_)')
-    mode.add_argument('--milestone', action='store_true', help='PR + capped l3_ smoke tests')
+    mode.add_argument('--pr', action='store_true', help='Fast + test_gate.py + runtime typechecks & bun tests + cargo test (skip l3_)')
+    mode.add_argument('--milestone', action='store_true', help='PR + capped l3_ smoke tests + bench_4_0.py')
     parser.add_argument('--require-l3', action='store_true', help='Fail --milestone if 0 l3_ tests exist')
+    parser.add_argument('--skip-bench', action='store_true', help='Skip scripts/bench_4_0.py during --milestone for fast L3 reruns')
     args = parser.parse_args()
     try:
         if args.fast:
@@ -180,7 +193,7 @@ def main() -> int:
         elif args.pr:
             run_pr(REPO_ROOT)
         else:
-            run_milestone(REPO_ROOT, require_l3=args.require_l3)
+            run_milestone(REPO_ROOT, require_l3=args.require_l3, skip_bench=args.skip_bench)
     except GateFailure as exc:
         print(f'[FAIL]\n{exc}', file=sys.stderr)
         return 1

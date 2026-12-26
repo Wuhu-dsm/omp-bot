@@ -1,147 +1,88 @@
 use super::*;
-use omp_protocol::{
-    ApprovalScope, BlockStatus, MAX_BLOB_CHUNK_BYTES, RenderBlock, RenderBlockCategory,
-    SessionTemperature, WorkerMode,
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use crate::mtp_codec::{FencedInbound, WorkerInbound, parse_push_event};
+use crate::session_actor::probe_external_session_lease;
+use crate::worker_client::{
+    WorkerLogSink, build_worker_env_plan, resolve_bun_bin_with, resolve_worker_cli_with,
 };
+use omp_protocol::{
+    ApprovalDecision, ApprovalRequest, ApprovalScope, BlockStatus, CommittedEntry,
+    MAX_BLOB_CHUNK_BYTES, RenderBlock, RenderBlockCategory, ResolveApprovalCmd, SendPromptCmd,
+    SessionActivityState, SessionSummary, SessionTemperature, SupervisorCommand, SwitchGate,
+    WorkerMode, chunk_blob,
+};
+use serde_json::json;
 use tempfile::tempdir;
 
-fn make_sample_turns(session_id: &str, count: u32) -> Vec<TurnProjection> {
-    (0..count)
-        .map(|seq| {
-            let blocks = vec![
-                RenderBlock {
-                    block_id: format!("{session_id}-t{seq}-b0"),
-                    entry_id: format!("entry-{seq}"),
-                    segment_id: "seg-0".into(),
-                    content_epoch: 1,
-                    category: RenderBlockCategory::Thinking,
-                    title: "Reasoning".into(),
-                    tool_name: Some("think".into()),
-                    status: BlockStatus::Done,
-                    summary: format!("Plan step {seq}"),
-                    body_blob_id: None,
-                },
-                RenderBlock {
-                    block_id: format!("{session_id}-t{seq}-b1"),
-                    entry_id: format!("entry-{seq}"),
-                    segment_id: "seg-1".into(),
-                    content_epoch: 1,
-                    category: RenderBlockCategory::FileRead,
-                    title: "Read file".into(),
-                    tool_name: Some("read".into()),
-                    status: BlockStatus::Done,
-                    summary: "src/main.rs".into(),
-                    body_blob_id: None,
-                },
-                RenderBlock {
-                    block_id: format!("{session_id}-t{seq}-b2"),
-                    entry_id: format!("entry-{seq}"),
-                    segment_id: "seg-2".into(),
-                    content_epoch: 1,
-                    category: RenderBlockCategory::FileEdit,
-                    title: "Edit file".into(),
-                    tool_name: Some("edit".into()),
-                    status: BlockStatus::Done,
-                    summary: "Updated handler".into(),
-                    body_blob_id: None,
-                },
-                RenderBlock {
-                    block_id: format!("{session_id}-t{seq}-b3"),
-                    entry_id: format!("entry-{seq}"),
-                    segment_id: "seg-3".into(),
-                    content_epoch: 1,
-                    category: RenderBlockCategory::MarkdownText,
-                    title: "Assistant".into(),
-                    tool_name: None,
-                    status: BlockStatus::Done,
-                    summary: format!("Completed turn {seq}"),
-                    body_blob_id: None,
-                },
-            ];
-            TurnProjection {
-                session_id: session_id.to_string(),
-                turn_seq: seq,
-                role: if seq % 2 == 0 { "user" } else { "assistant" }.into(),
-                entry_id: format!("entry-{seq}"),
-                preview_text: format!("Turn {seq} preview"),
-                blocks,
-                updated_at_ms: 1_700_000_000_000 + i64::from(seq),
-            }
-        })
-        .collect()
+fn make_sample_entries(session_id: &str, count: u32) -> (Vec<CommittedEntry>, HashMap<String, String>) {
+    let mut entries = Vec::with_capacity(count as usize);
+    let mut bodies = HashMap::new();
+    let mut prev: Option<String> = None;
+    for seq in 0..count {
+        let eid = format!("entry-{seq}");
+        let blocks = vec![
+            RenderBlock {
+                block_id: format!("{session_id}-t{seq}-b0"), entry_id: eid.clone(), segment_id: "seg-0".into(),
+                content_epoch: 1, category: RenderBlockCategory::Thinking, title: "Reasoning".into(),
+                tool_name: Some("think".into()), status: BlockStatus::Done, summary: format!("Plan {seq}"), body_blob_id: None,
+            },
+            RenderBlock {
+                block_id: format!("{session_id}-t{seq}-b1"), entry_id: eid.clone(), segment_id: "seg-1".into(),
+                content_epoch: 1, category: RenderBlockCategory::FileRead, title: "Read".into(),
+                tool_name: Some("read".into()), status: BlockStatus::Done, summary: "src/main.rs".into(), body_blob_id: None,
+            },
+            RenderBlock {
+                block_id: format!("{session_id}-t{seq}-b2"), entry_id: eid.clone(), segment_id: "seg-2".into(),
+                content_epoch: 1, category: RenderBlockCategory::FileEdit, title: "Edit".into(),
+                tool_name: Some("edit".into()), status: BlockStatus::Done, summary: "Updated".into(), body_blob_id: None,
+            },
+            RenderBlock {
+                block_id: format!("{session_id}-t{seq}-b3"), entry_id: eid.clone(), segment_id: "seg-3".into(),
+                content_epoch: 1, category: RenderBlockCategory::MarkdownText, title: "Assistant".into(),
+                tool_name: None, status: BlockStatus::Done, summary: format!("Done {seq}"), body_blob_id: None,
+            },
+        ];
+        for b in &blocks { bodies.insert(b.block_id.clone(), format!("body {}", b.block_id)); }
+        entries.push(CommittedEntry {
+            session_id: session_id.into(), seq: u64::from(seq), entry_id: eid.clone(),
+            parent_id: prev.replace(eid), role: if seq % 2 == 0 { "user" } else { "assistant" }.into(),
+            preview_text: format!("Turn {seq}"), blocks, created_at_ms: 1_700_000_000_000 + i64::from(seq),
+        });
+    }
+    (entries, bodies)
 }
 
-#[test]
-fn approval_arbiter_enforces_500ms_guard_and_fail_closed_switch() {
-    let mut router = ArbiterRouter::new();
-    let gate = SwitchGate::new("win-1", "root-1", 5, 1);
-    router.submit_request(
-        ApprovalRequest {
-            gate: gate.clone(),
-            request_id: "req-1".into(),
-            tool_call_id: "call-1".into(),
-            tool_name: "bash".into(),
-            summary: "Run cargo test".into(),
-            requested_at_ms: 1_000,
-        },
-        1_000,
-    );
+fn prompt_cmd(sid: &str, repo: &str, req_id: &str, mode: WorkerMode) -> SendPromptCmd {
+    SendPromptCmd {
+        session_id: sid.into(), root_id: format!("root-{sid}"), repo_root: repo.into(),
+        cwd: repo.into(), title_hint: sid.into(), mode, request_id: req_id.into(),
+        text: format!("hello {req_id}"), model_override: None, start_meta: None,
+    }
+}
 
-    let too_early = router.resolve(
-        &gate,
-        ApprovalDecision {
-            gate: gate.clone(),
-            request_id: "req-1".into(),
-            approved: true,
-            scope: ApprovalScope::AllowOnce,
-            reason: None,
-        },
-        1_499,
-    );
-    assert!(matches!(
-        too_early,
-        Err(ApprovalError::VisibleGuardActive { remaining_ms: 1, .. })
-    ));
-    assert_eq!(router.pending_count(), 1);
-
-    let next_gate = gate.next_switch("root-2");
-    let closed = router.fail_close_for_gate(&next_gate, "switched session");
-    assert_eq!(closed.len(), 1);
-    assert!(!closed[0].approved);
-    assert_eq!(closed[0].scope, ApprovalScope::Deny);
-    assert_eq!(router.pending_count(), 0);
-
-    router.submit_request(
-        ApprovalRequest {
-            gate: next_gate.clone(),
-            request_id: "req-2".into(),
-            tool_call_id: "call-2".into(),
-            tool_name: "edit".into(),
-            summary: "Edit file".into(),
-            requested_at_ms: 2_000,
-        },
-        2_000,
-    );
-    let ok = router
-        .resolve(
-            &next_gate,
-            ApprovalDecision {
-                gate: next_gate.clone(),
-                request_id: "req-2".into(),
-                approved: true,
-                scope: ApprovalScope::AllowOnce,
-                reason: None,
-            },
-            2_500,
-        )
-        .expect("approval allowed after 500 ms");
-    assert!(ok.approved);
+fn encode_b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((data.len() + 2) / 3) * 4);
+    for c in data.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if c.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 #[test]
 fn worker_pool_and_lsp_cap_enforce_batch_reuse_and_lru_eviction() {
     let mut pool = WorkerPoolManager::new();
-    let mut batch_ids = std::collections::HashSet::new();
+    let mut batch_ids = HashSet::new();
     for i in 0..10 {
         let placed = pool.place_session("d:/repo-0", &format!("wt-{i}"), false, 100 + i);
         assert_eq!(placed.mode, WorkerMode::BatchWorktree);
@@ -161,667 +102,1096 @@ fn worker_pool_and_lsp_cap_enforce_batch_reuse_and_lru_eviction() {
 }
 
 #[test]
-fn winsqlite_mtp_store_ingests_2400_turns_and_switches_under_16ms() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("mtp.db");
-    let mut store = MtpStore::open(&db_path).expect("open winsqlite3 MTP store");
-    assert!(!store.sqlite_version().is_empty());
+fn approval_arbiter_enforces_500ms_guard_and_fail_closed_switch() {
+    let mut router = ArbiterRouter::new();
+    let gate = SwitchGate::new("win-1", "root-1", 5, 1);
+    router.submit_request(ApprovalRequest {
+        gate: gate.clone(), request_id: "req-1".into(), tool_call_id: "call-1".into(),
+        tool_name: "bash".into(), summary: "Run cargo test".into(), requested_at_ms: 1_000,
+    }, 1_000);
 
+    let too_early = router.resolve(&gate, ApprovalDecision {
+        gate: gate.clone(), request_id: "req-1".into(), approved: true, scope: ApprovalScope::AllowOnce, reason: None,
+    }, 1_499);
+    assert!(matches!(too_early, Err(ApprovalError::VisibleGuardActive { remaining_ms: 1, .. })));
+    assert_eq!(router.pending_count(), 1);
+
+    let next_gate = gate.next_switch("root-2");
+    let closed = router.fail_close_for_gate(&next_gate, "switched session");
+    assert_eq!(closed.len(), 1);
+    assert!(!closed[0].approved);
+    assert_eq!(router.pending_count(), 0);
+}
+
+#[test]
+fn read_view_2400_entries_switch_under_16ms_with_zero_writes_and_zero_spawns() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("mtp_read_view.db");
     let mut session_ids = Vec::new();
-    let mut total_turns = 0usize;
-    let mut total_blocks = 0usize;
-
-    for idx in 0..12 {
-        let sid = format!("wt-session-{idx}");
-        let turns = make_sample_turns(&sid, 200);
-        total_turns += turns.len();
-        total_blocks += turns.iter().map(|t| t.blocks.len()).sum::<usize>();
-        let summary = SessionSummary {
-            session_id: sid.clone(),
-            root_id: format!("root-{idx}"),
-            repo_root: format!("d:/synthetic/repo-{}", idx % 4),
-            cwd: format!("d:/synthetic/wt-{idx}"),
-            title: format!("Worktree {idx}"),
-            temperature: if idx < 10 { SessionTemperature::Hot } else { SessionTemperature::ColdMtp },
-            worker_mode: WorkerMode::BatchWorktree,
-            turn_count: turns.len() as u32,
-            last_activity_ms: 1_700_000_000_000 + idx as i64,
-            start_meta: None,
-        };
-        store.ingest_session(&summary, &turns).expect("ingest");
-        session_ids.push(sid);
-    }
-
-    let stats = store
-        .run_switch_benchmark(&session_ids, 100, 30, total_turns, total_blocks)
-        .expect("benchmark");
-    assert_eq!(stats.session_count, 12);
-    assert_eq!(stats.total_turns, 2400);
-    assert_eq!(stats.total_blocks, 9600);
-    assert!(
-        stats.p95_ms < 16.0,
-        "expected Plane A p95 < 16 ms, got p50={:.3} ms p95={:.3} ms",
-        stats.p50_ms,
-        stats.p95_ms
-    );
-}
-
-#[test]
-fn switch_in_window_2_preserves_pending_approvals_in_window_1() {
-    let dir = tempdir().expect("tempdir");
-    let mut engine = SupervisorEngine::open(&dir.path().join("multi_win.db"), 3).unwrap();
-    let win1_gate = SwitchGate::new("win-1", "root-a", 1, 1);
-    let win2_old_gate = SwitchGate::new("win-2", "root-b", 1, 1);
-    let win2_new_gate = win2_old_gate.next_switch("root-c");
-
-    engine.submit_approval(
-        ApprovalRequest {
-            gate: win1_gate.clone(),
-            request_id: "req-win1".into(),
-            tool_call_id: "call-1".into(),
-            tool_name: "bash".into(),
-            summary: "win-1 command".into(),
-            requested_at_ms: 1_000,
-        },
-        1_000,
-    );
-    engine.submit_approval(
-        ApprovalRequest {
-            gate: win2_old_gate,
-            request_id: "req-win2-old".into(),
-            tool_call_id: "call-2".into(),
-            tool_name: "edit".into(),
-            summary: "win-2 stale edit".into(),
-            requested_at_ms: 1_100,
-        },
-        1_100,
-    );
-
-    let _ = engine.switch_session(&win2_new_gate, "missing-session", 10).unwrap();
-
-    assert_eq!(engine.arbiter.pending_count(), 1);
-    assert!(engine.arbiter.get_pending("req-win1").is_some());
-    assert!(engine.arbiter.get_pending("req-win2-old").is_none());
-
-    let resolved = engine
-        .resolve_approval(
-            &win1_gate,
-            ApprovalDecision {
-                gate: win1_gate.clone(),
-                request_id: "req-win1".into(),
-                approved: true,
-                scope: ApprovalScope::AllowOnce,
-                reason: None,
-            },
-            1_600,
-        )
-        .expect("win-1 approval still resolves after win-2 switch");
-    assert!(resolved.approved);
-}
-
-#[test]
-fn reingesting_turn_with_fewer_blocks_deletes_stale_trailing_blocks() {
-    let dir = tempdir().expect("tempdir");
-    let mut store = MtpStore::open(&dir.path().join("shrink.db")).unwrap();
-
-    let sid = "shrink-session";
-    let summary = SessionSummary {
-        session_id: sid.into(),
-        root_id: "root-shrink".into(),
-        repo_root: "d:/repo".into(),
-        cwd: "d:/repo".into(),
-        title: "Shrink".into(),
-        temperature: SessionTemperature::Hot,
-        worker_mode: WorkerMode::BatchWorktree,
-        turn_count: 1,
-        last_activity_ms: 1_700_000_000_000,
-        start_meta: None,
-    };
-
-    let initial_turns = make_sample_turns(sid, 1);
-    assert_eq!(initial_turns[0].blocks.len(), 4);
-    store.ingest_session(&summary, &initial_turns).unwrap();
-
-    let mut shrunk_turn = initial_turns[0].clone();
-    shrunk_turn.blocks.truncate(2);
-    store.ingest_session(&summary, &[shrunk_turn]).unwrap();
-
-    let (_loaded_summary, loaded_turns) = store
-        .query_session_switch(sid, 10)
-        .unwrap()
-        .expect("session exists");
-    assert_eq!(loaded_turns.len(), 1);
-    assert_eq!(loaded_turns[0].blocks.len(), 2);
-    assert_eq!(loaded_turns[0].blocks[0].block_id, "shrink-session-t0-b0");
-    assert_eq!(loaded_turns[0].blocks[1].block_id, "shrink-session-t0-b1");
-}
-
-#[test]
-fn incremental_mtp_turn_upsert_and_kv_state_restart_recovery() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("restart.db");
     {
-        let mut store = MtpStore::open(&db_path).unwrap();
-        store.set_setting("last_active_session_id", "s-restart").unwrap();
-        store.set_setting("theme_id", "catboy-dark").unwrap();
-        let summary = SessionSummary {
-            session_id: "s-restart".into(),
-            root_id: "root-r".into(),
-            repo_root: "d:/repo".into(),
-            cwd: "d:/repo".into(),
-            title: "Restart".into(),
-            temperature: SessionTemperature::Hot,
-            worker_mode: WorkerMode::FullRepo,
-            turn_count: 0,
-            last_activity_ms: 100,
-            start_meta: None,
-        };
-        store.upsert_session_summary(&summary).unwrap();
-        let turns = make_sample_turns("s-restart", 2);
-        store.upsert_turn(&turns[0]).unwrap();
-        store.upsert_turn(&turns[1]).unwrap();
+        let mut writer = MtpWriter::open(&db_path).unwrap();
+        for idx in 0..12 {
+            let sid = format!("wt-session-{idx}");
+            let (entries, bodies) = make_sample_entries(&sid, 200);
+            writer.ingest_committed_session(&SessionSummary {
+                session_id: sid.clone(), root_id: format!("root-{idx}"), repo_root: format!("d:/r/{}", idx % 4),
+                cwd: format!("d:/wt-{idx}"), title: format!("WT {idx}"), temperature: SessionTemperature::ColdMtp,
+                worker_mode: WorkerMode::BatchWorktree, turn_count: 200, last_activity_ms: 1_700_000_000_000 + idx,
+                start_meta: None,
+            }, None, &entries, &bodies).unwrap();
+            session_ids.push(sid);
+        }
+    }
+    let engine = SupervisorEngine::open(&db_path, 3).unwrap();
+    let rv = engine.read_view();
+    let before_meta = std::fs::metadata(&db_path).unwrap();
+
+    let mut samples_ms = Vec::new();
+    for i in 0..100 {
+        let sid = &session_ids[i % session_ids.len()];
+        let t0 = std::time::Instant::now();
+        let snap = rv.get_session_view(sid, 30).unwrap();
+        samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(snap.committed_entries.len(), 30);
+        assert_eq!(snap.block_bodies.len(), 120);
+    }
+    samples_ms.sort_by(|a, b| a.total_cmp(b));
+    let p95 = samples_ms[(samples_ms.len() as f64 * 0.95).ceil() as usize - 1];
+    assert!(p95 < 16.0, "ReadView p95={p95:.3} ms >= 16 ms");
+
+    let after_meta = std::fs::metadata(&db_path).unwrap();
+    assert_eq!(before_meta.len(), after_meta.len());
+    assert_eq!(rv.host_telemetry().1, 0);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn background_approval_survives_session_and_window_switches_with_500ms_guard() {
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("approval_f09.db"), 3).unwrap();
+    let win1_rx = engine.subscribe_notifications();
+    let win2_rx = engine.subscribe_notifications();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-a", "d:/repo-a", "req-a1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+
+    // Inject approval on worker full-1 incarnation 1
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::ApprovalRequested {
+            session_id: "s-a".into(), request_id: "apr-1".into(), tool_call_id: "tc-1".into(),
+            tool_name: "bash".into(), summary: "Run cargo test".into(), shell_command: Some("cargo test".into()),
+            allows_session_grant: true, requested_at_ms: 1_000,
+        },
+    }).unwrap();
+    sink.flush_for_test();
+
+    // Multi-window notification fanout: draining win1 does not steal win2 notifications!
+    let w1_notes: Vec<_> = win1_rx.try_iter().collect();
+    let w2_notes: Vec<_> = win2_rx.try_iter().collect();
+    assert!(!w1_notes.is_empty());
+    assert_eq!(w1_notes.len(), w2_notes.len());
+
+    // Simulate switching to s-b and back to s-a via pure ReadView (0 writes, 0 cancels).
+    let _ = rv.get_session_view("s-b", 30).unwrap();
+    let view_a = rv.get_session_view("s-a", 30).unwrap();
+    assert_eq!(view_a.pending_approvals.len(), 1);
+    assert!(matches!(view_a.activity, SessionActivityState::AwaitingApproval { count: 1 }));
+    let list = rv.list_sessions(10).unwrap();
+    assert!(list.iter().any(|item| item.summary.session_id == "s-a" && matches!(item.activity, SessionActivityState::AwaitingApproval { count: 1 })));
+
+    // 1) Wrong incarnation is rejected and keeps pending approval intact.
+    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+        session_id: "s-a".into(), worker_incarnation: 999, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
+        request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true, scope: ApprovalScope::AllowOnce,
+        shown_at_ms: 2_000, decided_at_ms: 3_000,
+    })).unwrap();
+    sink.flush_for_test();
+    assert_eq!(rv.get_session_view("s-a", 30).unwrap().pending_approvals.len(), 1);
+
+    // 2) Switch-back < 500 ms guard rejects Allow while retaining pending approval.
+    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+        session_id: "s-a".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
+        request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true, scope: ApprovalScope::AllowOnce,
+        shown_at_ms: 2_000, decided_at_ms: 2_499,
+    })).unwrap();
+    sink.flush_for_test();
+    assert_eq!(rv.get_session_view("s-a", 30).unwrap().pending_approvals.len(), 1);
+
+    // 3) >= 500 ms after switch-back succeeds and clears approval.
+    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+        session_id: "s-a".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
+        request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true, scope: ApprovalScope::AllowOnce,
+        shown_at_ms: 2_000, decided_at_ms: 2_500,
+    })).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-a", 30).unwrap().pending_approvals.is_empty());
+
+    // 4) Deny is immediate (0 ms).
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 2,
+        payload: WorkerInbound::ApprovalRequested {
+            session_id: "s-a".into(), request_id: "apr-2".into(), tool_call_id: "tc-2".into(),
+            tool_name: "bash".into(), summary: "rm".into(), shell_command: None, allows_session_grant: false, requested_at_ms: 3_000,
+        },
+    }).unwrap();
+    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+        session_id: "s-a".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
+        request_id: "apr-2".into(), tool_call_id: "tc-2".into(), approved: false, scope: ApprovalScope::Deny,
+        shown_at_ms: 3_000, decided_at_ms: 3_000,
+    })).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-a", 30).unwrap().pending_approvals.is_empty());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn incarnation_fencing_and_multi_step_entry_committed_zero_collision() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("fenced_entries.db");
+    {
+        let engine = SupervisorEngine::open(&db_path, 3).unwrap();
+        let sink = engine.command_sink();
+        let rv = engine.read_view();
+
+        sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-m", "d:/repo-m", "req-m1", WorkerMode::FullRepo))).unwrap();
+        // Duplicate request_id is deduplicated idempotently.
+        sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-m", "d:/repo-m", "req-m1", WorkerMode::FullRepo))).unwrap();
+        sink.flush_for_test();
+
+        // Stale incarnation (incarnation 99) is silently dropped.
+        sink.send_inbound_for_test(FencedInbound {
+            worker_id: "full-1".into(), incarnation: 99, seq: 1,
+            payload: WorkerInbound::Error { session_id: "s-m".into(), message: "zombie".into() },
+        }).unwrap();
+        sink.flush_for_test();
+        assert!(rv.get_session_view("s-m", 20).unwrap().last_error.is_none());
+
+        // Multi-step turn: user -> assistant(thinking+toolCall) -> toolResult -> assistant(final).
+        let steps = vec![
+            ("e-user", None, "user", vec![RenderBlock {
+                block_id: "e-user:text-0".into(), entry_id: "e-user".into(), segment_id: "text-0".into(),
+                content_epoch: 1, category: RenderBlockCategory::MarkdownText, title: "User".into(),
+                tool_name: None, status: BlockStatus::Done, summary: "run ls".into(), body_blob_id: None,
+            }], "run ls"),
+            ("e-asst-1", Some("e-user"), "assistant", vec![
+                RenderBlock {
+                    block_id: "e-asst-1:thinking-0".into(), entry_id: "e-asst-1".into(), segment_id: "thinking-0".into(),
+                    content_epoch: 1, category: RenderBlockCategory::Thinking, title: "Thinking".into(),
+                    tool_name: None, status: BlockStatus::Done, summary: "checking".into(), body_blob_id: None,
+                },
+                RenderBlock {
+                    block_id: "e-asst-1:tool-tc1".into(), entry_id: "e-asst-1".into(), segment_id: "tool-tc1".into(),
+                    content_epoch: 2, category: RenderBlockCategory::ShellExec, title: "bash".into(),
+                    tool_name: Some("bash".into()), status: BlockStatus::Done, summary: "ls".into(), body_blob_id: None,
+                },
+            ], "checking"),
+            ("e-tool-1", Some("e-asst-1"), "toolResult", vec![RenderBlock {
+                block_id: "e-tool-1:tool-tc1".into(), entry_id: "e-tool-1".into(), segment_id: "tool-tc1".into(),
+                content_epoch: 3, category: RenderBlockCategory::ShellExec, title: "bash".into(),
+                tool_name: Some("bash".into()), status: BlockStatus::Done, summary: "Cargo.toml".into(), body_blob_id: None,
+            }], "Cargo.toml"),
+            ("e-asst-2", Some("e-tool-1"), "assistant", vec![RenderBlock {
+                block_id: "e-asst-2:text-0".into(), entry_id: "e-asst-2".into(), segment_id: "text-0".into(),
+                content_epoch: 4, category: RenderBlockCategory::MarkdownText, title: "Assistant".into(),
+                tool_name: None, status: BlockStatus::Done, summary: "Found Cargo.toml".into(), body_blob_id: None,
+            }], "Found Cargo.toml"),
+        ];
+        for (idx, (eid, pid, role, blocks, text)) in steps.into_iter().enumerate() {
+            let mut bodies = HashMap::new();
+            for b in &blocks { bodies.insert(b.block_id.clone(), text.to_string()); }
+            sink.send_inbound_for_test(FencedInbound {
+                worker_id: "full-1".into(), incarnation: 1, seq: (idx + 1) as u64,
+                payload: WorkerInbound::EntryCommitted {
+                    session_id: "s-m".into(), request_id: Some("req-m1".into()),
+                    entry: CommittedEntry {
+                        session_id: "s-m".into(), seq: 0, entry_id: eid.into(),
+                        parent_id: pid.map(ToString::to_string), role: role.into(),
+                        preview_text: text.into(), blocks, created_at_ms: 1_700_000_000_100 + idx as i64,
+                    },
+                    block_bodies: bodies,
+                },
+            }).unwrap();
+        }
+        // Stale seq <= 4 must be dropped.
+        sink.send_inbound_for_test(FencedInbound {
+            worker_id: "full-1".into(), incarnation: 1, seq: 3,
+            payload: WorkerInbound::Error { session_id: "s-m".into(), message: "stale-seq".into() },
+        }).unwrap();
+        sink.send_inbound_for_test(FencedInbound {
+            worker_id: "full-1".into(), incarnation: 1, seq: 5,
+            payload: WorkerInbound::TurnCompleted {
+                session_id: "s-m".into(), request_id: Some("req-m1".into()), turn_seq: 1,
+                entry_id: Some("e-asst-2".into()), aborted: false, error: None, usage: None,
+            },
+        }).unwrap();
+        sink.flush_for_test();
+
+        let view = rv.get_session_view("s-m", 20).unwrap();
+        assert!(view.live_tail.is_none());
+        assert!(view.last_error.is_none());
+        assert_eq!(view.committed_entries.len(), 4);
+        assert_eq!(view.committed_entries.iter().map(|e| e.entry_id.as_str()).collect::<Vec<_>>(),
+            vec!["e-user", "e-asst-1", "e-tool-1", "e-asst-2"]);
+        assert_eq!(view.block_bodies.get("e-asst-2:text-0").map(String::as_str), Some("Found Cargo.toml"));
+        engine.shutdown().unwrap();
     }
 
-    let mut reopened = MtpStore::open(&db_path).unwrap();
-    assert_eq!(reopened.get_setting("last_active_session_id").unwrap().as_deref(), Some("s-restart"));
-    assert_eq!(reopened.get_setting("theme_id").unwrap().as_deref(), Some("catboy-dark"));
-    let (summary, turns) = reopened.query_session_switch("s-restart", 10).unwrap().unwrap();
-    assert_eq!(summary.turn_count, 2);
-    assert_eq!(turns.len(), 2);
-    assert_eq!(reopened.get_turn_by_entry_id("s-restart", "entry-0").unwrap().unwrap().turn_seq, 0);
-    assert_eq!(reopened.get_last_turn("s-restart").unwrap().unwrap().entry_id, "entry-1");
+    let reopened = SupervisorEngine::open(&db_path, 3).unwrap();
+    assert_eq!(reopened.read_view().get_session_view("s-m", 20).unwrap().committed_entries.len(), 4);
+    assert_eq!(reopened.read_view().last_active_session_id().unwrap().as_deref(), Some("s-m"));
+    reopened.shutdown().unwrap();
 }
 
 #[test]
-fn single_writable_host_lock_forces_duplicate_open_read_only_and_rejects_prompt() {
-    let dir = tempdir().expect("tempdir");
-    let mut engine = SupervisorEngine::open(&dir.path().join("lock.db"), 3).unwrap();
-    let gate1 = SwitchGate::new("win-1", "root-shared", 1, 1);
-    let gate2 = SwitchGate::new("win-2", "root-shared", 1, 1);
+fn draining_settled_guard_and_same_repo_reuse_vs_busy_elastic_scaling() {
+    // 1) Pool 3-tier reuse vs busy guard + Draining settled guard
+    let mut pool = WorkerPoolManager::new();
+    let p1 = pool.place_session("d:/repo-1", "s-1", true, 10);
+    pool.note_session_file(&p1.worker_id, "d:/sessions/s-1.jsonl");
+    assert_eq!(pool.current_workers().len(), 1);
+    assert!(matches!(pool.plan_full_repo_placement("d:/repo-1", "s-2", |_| true), FullRepoPlan::SpawnElastic));
+    assert!(matches!(
+        pool.plan_full_repo_placement("d:/repo-1", "s-2", |_| false),
+        FullRepoPlan::EvictAndReuse { ref worker_id, ref evict_sessions, .. }
+            if worker_id == &p1.worker_id && evict_sessions == &vec!["s-1".to_string()]
+    ));
 
-    let spec = OpenSessionSpec {
-        session_id: "s-lock".into(),
-        root_id: "root-shared".into(),
-        repo_root: "d:/repo".into(),
-        cwd: "d:/repo".into(),
-        session_file: None,
-        mode: WorkerMode::FullRepo,
-        title: "Lock".into(),
-        read_only: false,
-        start_meta: None,
+    let (inc, _) = pool.mark_draining(&p1.worker_id).unwrap();
+    assert!(pool.is_session_draining("s-1", None));
+    assert!(pool.is_session_draining("other", Some("d:/sessions/s-1.jsonl")));
+    assert!(!pool.is_current_incarnation(&p1.worker_id, inc));
+    assert!(pool.settle_draining_worker(&p1.worker_id, inc));
+    assert!(!pool.is_session_draining("s-1", Some("d:/sessions/s-1.jsonl")));
+
+    // 2) Full Actor Draining settled guard + same-repo reuse
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("reuse.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    // s-1 finishes turn -> idle -> s-2 in same repo evicts s-1 and reuses worker full-1!
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-1", "d:/repo-x", "r1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::TurnCompleted { session_id: "s-1".into(), request_id: Some("r1".into()), turn_seq: 1, entry_id: None, aborted: false, error: None, usage: None },
+    }).unwrap();
+    sink.flush_for_test();
+
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-2", "d:/repo-x", "r2", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    assert_eq!(rv.get_session_view("s-1", 10).unwrap().summary.unwrap().temperature, SessionTemperature::ColdMtp);
+    assert!(rv.get_session_view("s-2", 10).unwrap().live_tail.is_some());
+
+    // s-2 is busy (streaming), so s-3 in same repo scales elastically to full-2!
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-3", "d:/repo-x", "r3", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    assert_eq!(rv.host_telemetry().1, 2);
+    assert!(rv.get_session_view("s-2", 10).unwrap().live_tail.is_some());
+    assert!(rv.get_session_view("s-3", 10).unwrap().live_tail.is_some());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn actor_draining_settled_guard_blocks_hydrate_until_worker_settled() {
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("drain_guard.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    // Hydrate s-d onto full-1 (incarnation 1), finish turn, evict cold, mark full-1 Draining.
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-d", "d:/repo-d", "rd-1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::TurnCompleted { session_id: "s-d".into(), request_id: Some("rd-1".into()), turn_seq: 1, entry_id: None, aborted: false, error: None, usage: None },
+    }).unwrap();
+    sink.flush_for_test();
+    sink.mark_draining_for_test("full-1");
+    sink.flush_for_test();
+
+    // New prompt on s-d MUST stay queued (NOT Hydrating/Streaming) while full-1 is Draining!
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-d", "d:/repo-d", "rd-2", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    assert_ne!(rv.get_session_view("s-d", 10).unwrap().activity, SessionActivityState::Streaming);
+    assert!(rv.get_session_view("s-d", 10).unwrap().live_tail.is_none());
+
+    // Once full-1 settles, Actor immediately pumps queued Hydrate + SendPrompt onto fresh worker incarnation!
+    sink.settle_draining_for_test("full-1", 1);
+    sink.flush_for_test();
+    assert_eq!(rv.get_session_view("s-d", 10).unwrap().activity, SessionActivityState::Streaming);
+    assert!(rv.get_session_view("s-d", 10).unwrap().live_tail.is_some());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn idle_reaper_evicts_idle_session_and_never_evicts_busy_session() {
+    let dir = tempdir().unwrap();
+    let reaper = IdleReaperConfig {
+        session_idle_evict_ms: 40,
+        worker_idle_shutdown_ms: 40,
+        probe_idle_shutdown_ms: 20,
+        crash_window_ms: 60_000,
+        approval_timeout_ms: 60_000,
+        tick_interval_ms: 15,
     };
-    engine.open_or_attach_session(&gate1, spec.clone()).unwrap();
-    assert!(engine.pool.is_writable_by("root-shared", "s-lock", "win-1"));
-    assert!(!engine.pool.claim_writable_session("root-shared", "s-lock", "win-2"));
+    let engine = SupervisorEngine::open_with_reaper_config(&dir.path().join("reap.db"), 3, None, reaper).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-idle", "d:/repo-i", "ri-1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    // While live_tail is active, IdleReaper MUST NOT evict!
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(rv.get_session_view("s-idle", 10).unwrap().live_tail.is_some());
+    assert_eq!(rv.host_telemetry().1, 1);
 
-    // Second window opening the same root/session is forced read_only = true.
-    engine.open_or_attach_session(&gate2, spec).unwrap();
-    let events = engine.poll_events();
-    let opened = events.iter().find_map(|e| match e {
-        SupervisorEvent::SessionOpened { gate, read_only, .. } if gate.window_id == "win-2" => Some(*read_only),
-        _ => None,
-    });
-    assert_eq!(opened, Some(true));
+    // Finish turn with an active pending approval -> IdleReaper STILL MUST NOT evict!
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::ApprovalRequested {
+            session_id: "s-idle".into(), request_id: "apr-busy".into(), tool_call_id: "tc-busy".into(),
+            tool_name: "bash".into(), summary: "hold".into(), shell_command: None, allows_session_grant: false, requested_at_ms: u64::MAX / 2,
+        },
+    }).unwrap();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 2,
+        payload: WorkerInbound::TurnCompleted { session_id: "s-idle".into(), request_id: Some("ri-1".into()), turn_seq: 1, entry_id: None, aborted: false, error: None, usage: None },
+    }).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(rv.get_session_view("s-idle", 10).unwrap().pending_approvals.len(), 1);
+    assert_eq!(rv.get_session_view("s-idle", 10).unwrap().summary.unwrap().temperature, SessionTemperature::Hot);
 
-    let err = engine.send_prompt(PromptSubmission {
-        gate: gate2,
-        session_id: "s-lock".into(),
-        client_turn_id: "t1".into(),
-        text: "hello".into(),
-        model_override: None,
-    }).unwrap_err();
-    assert!(err.contains("read-only"));
+    // Deny approval -> now idle -> after 40 ms evicts to ColdMtp, and after 40 ms empty worker shuts down to 宿主 待机!
+    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+        session_id: "s-idle".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-idle", 1, 1),
+        request_id: "apr-busy".into(), tool_call_id: "tc-busy".into(), approved: false, scope: ApprovalScope::Deny,
+        shown_at_ms: 100, decided_at_ms: 100,
+    })).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if rv.host_telemetry().1 == 0
+            && rv.get_session_view("s-idle", 10).unwrap().summary.unwrap().temperature == SessionTemperature::ColdMtp
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(rv.host_telemetry(), (0, 0));
+    assert_eq!(rv.get_session_view("s-idle", 10).unwrap().summary.unwrap().temperature, SessionTemperature::ColdMtp);
+    engine.shutdown().unwrap();
 }
 
 #[test]
-fn base64_blob_reassembly_enforces_512kib_chunk_bound() {
+fn idle_reaper_shuts_down_probe_worker_after_probe_threshold() {
+    let dir = tempdir().unwrap();
+    let reaper = IdleReaperConfig {
+        session_idle_evict_ms: 180_000,
+        worker_idle_shutdown_ms: 60_000,
+        probe_idle_shutdown_ms: 25,
+        crash_window_ms: 60_000,
+        approval_timeout_ms: 60_000,
+        tick_interval_ms: 10,
+    };
+    let engine = SupervisorEngine::open_with_reaper_config(&dir.path().join("probe_reap.db"), 3, None, reaper).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+    sink.acquire_probe_for_test();
+    sink.flush_for_test();
+    assert_eq!(rv.host_telemetry().1, 1);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if rv.host_telemetry() == (0, 0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(rv.host_telemetry(), (0, 0));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn double_crash_within_60s_trips_circuit_breaker_until_reconcile() {
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("cb.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    // Crash 1 on full-1
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-c", "d:/repo-c", "rc-1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::Disconnected { reason: "crash 1".into() },
+    }).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-c", 10).unwrap().needs_reconcile);
+
+    // Reconcile & Crash 2 on full-2 within 60s
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-c", "d:/repo-c", "rc-2", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-2".into(), incarnation: 2, seq: 1,
+        payload: WorkerInbound::Disconnected { reason: "crash 2".into() },
+    }).unwrap();
+    sink.flush_for_test();
+
+    // 3rd prompt is blocked by circuit breaker until ReconcileSession clears it.
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-c", "d:/repo-c", "rc-3", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    let err = rv.get_session_view("s-c", 10).unwrap().last_error.unwrap_or_default();
+    assert!(err.contains("熔断"), "expected circuit breaker error, got {err}");
+
+    sink.send(SupervisorCommand::ReconcileSession { session_id: "s-c".into() }).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-c", 10).unwrap().last_error.is_none());
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn read_view_jsonl_sync_and_external_lease_probe() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("jsonl_ro.db");
+    let jsonl_path = dir.path().join("ext.jsonl");
+    let l0 = "{\"type\":\"session\",\"version\":3,\"id\":\"s-ext\",\"timestamp\":\"2026-12-25T10:00:00.000Z\",\"cwd\":\"d:/repo\"}\n";
+    let l1 = "{\"type\":\"message\",\"id\":\"e-1\",\"parentId\":null,\"timestamp\":\"2026-12-25T10:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"first\"}}\n";
+    std::fs::write(&jsonl_path, format!("{l0}{l1}")).unwrap();
+    let sf_str = jsonl_path.to_string_lossy().into_owned();
+
+    {
+        let mut writer = MtpWriter::open(&db_path).unwrap();
+        writer.upsert_session_meta(&SessionSummary {
+            session_id: "s-ext".into(), root_id: "r-ext".into(), repo_root: "d:/repo".into(),
+            cwd: "d:/repo".into(), title: "Ext".into(), temperature: SessionTemperature::ColdMtp,
+            worker_mode: WorkerMode::FullRepo, turn_count: 0, last_activity_ms: 100, start_meta: None,
+        }, Some(&sf_str)).unwrap();
+        crate::jsonl_sync::sync_external_jsonl_to_writer(&mut writer, "s-ext", &jsonl_path, 0, 0, 0).unwrap();
+    }
+
+    let engine = SupervisorEngine::open(&db_path, 3).unwrap();
+    let rv = engine.read_view();
+    let sink = engine.command_sink();
+
+    // External CLI appends a reply.
+    let l2 = "{\"type\":\"message\",\"id\":\"e-2\",\"parentId\":\"e-1\",\"timestamp\":\"2026-12-25T10:00:02.000Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"cli reply\"}]}}\n";
+    let mut f = std::fs::OpenOptions::new().append(true).open(&jsonl_path).unwrap();
+    f.write_all(l2.as_bytes()).unwrap();
+    f.flush().unwrap();
+
+    // ReadView returns overlaid snapshot immediately with 0 SQLite writes and triggers SyncExternalJsonlHint!
+    let snap = rv.get_session_view("s-ext", 20).unwrap();
+    assert_eq!(snap.committed_entries.len(), 2);
+    assert_eq!(snap.block_bodies.get("e-2:text-0").map(String::as_str), Some("cli reply"));
+    sink.flush_for_test();
+
+    // Lease probe detects foreign PID in .lock file and Actor sets external_read_only.
+    let lock_path = format!("{sf_str}.lock");
+    std::fs::write(&lock_path, format!("{{\"pid\":{}}}", std::process::id() + 9999)).unwrap();
+    assert!(probe_external_session_lease(Some(&sf_str), &HashSet::new()));
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-ext", "d:/repo", "req-ro", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-ext", 20).unwrap().external_read_only);
+
+    // Own PID is ignored.
+    std::fs::write(&lock_path, format!("{}", std::process::id())).unwrap();
+    assert!(!probe_external_session_lease(Some(&sf_str), &HashSet::new()));
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn worker_log_rotation_env_scrubbing_and_path_resolution() {
+    let dir = tempdir().unwrap();
+    let home = dir.path().join("home");
+    let sink = WorkerLogSink::new(&home);
+    for i in 0..20 { sink.write_line(&format!("stderr line {i}")); }
+    let log_text = std::fs::read_to_string(home.join("logs/worker.log")).unwrap();
+    assert!(log_text.contains("stderr line 19"));
+
+    let cfg = WorkerRuntimeConfig {
+        repo_root: dir.path().to_path_buf(), agent_dir: dir.path().join("agent"),
+        session_dir: dir.path().join("sessions"), daemon_dir: dir.path().join("daemon"),
+        home_dir: home.clone(), temp_dir: dir.path().join("tmp"), natives_dir: dir.path().join("nat"),
+        persistent_auth: true, default_model: Some("loopback/loopback-model".into()),
+        extra_env: vec![("CUSTOM_FLAG".into(), "1".into())], scrub_ambient_providers: true,
+    };
+    assert_eq!(AMBIENT_PROVIDER_ENV_KEYS.len(), 32);
+    let ambient = vec![
+        OsString::from("OPENAI_API_KEY"), OsString::from("CODEX_API_KEY"),
+        OsString::from("KIMI_API_KEY"), OsString::from("MY_AUTH_TOKEN"),
+        OsString::from("FOO_OAUTH_TOKEN"), OsString::from("BAR_API_BASE"),
+        OsString::from("BAZ_BASE_URL"), OsString::from("OMP_DEFAULT_MODEL"),
+        OsString::from("PATH"),
+    ];
+    let (removals, sets) = build_worker_env_plan(&cfg, 3, ambient);
+    for expected_removed in ["OPENAI_API_KEY", "CODEX_API_KEY", "KIMI_API_KEY", "MY_AUTH_TOKEN", "FOO_OAUTH_TOKEN", "BAR_API_BASE", "BAZ_BASE_URL", "OMP_DEFAULT_MODEL"] {
+        assert!(removals.iter().any(|k| k == expected_removed), "missing removal for {expected_removed}");
+    }
+    assert!(!removals.iter().any(|k| k == "PATH"));
+    assert!(sets.iter().any(|(k, v)| k == "OMP_DEFAULT_MODEL" && v == "loopback/loopback-model"));
+    assert!(sets.iter().any(|(k, v)| k == "CUSTOM_FLAG" && v == "1"));
+
+    // Portable & dev path resolution
+    let root = dir.path().join("portable");
+    let bun_rel = if cfg!(windows) { "bun/bun.exe" } else { "bun/bun" };
+    std::fs::create_dir_all(root.join("bun")).unwrap();
+    std::fs::create_dir_all(root.join("runtime/omp-worker")).unwrap();
+    std::fs::write(root.join(bun_rel), b"").unwrap();
+    std::fs::write(root.join("runtime/omp-worker/cli.js"), b"").unwrap();
+    assert_eq!(resolve_bun_bin_with(None, &root), root.join(bun_rel));
+    assert_eq!(resolve_worker_cli_with(None, &root).unwrap(), root.join("runtime/omp-worker/cli.js").canonicalize().unwrap());
+    assert_eq!(resolve_bun_bin_with(Some(OsString::from("custom-bun")), &root), PathBuf::from("custom-bun"));
+}
+
+#[test]
+fn base64_blob_reassembly_and_live_delta_entry_committed_parsing() {
     let mut store = BlobStore::default();
     let raw = b"hello blob world!".repeat(20);
-    let chunks = omp_protocol::chunk_blob("b-1", "text/plain", &raw, MAX_BLOB_CHUNK_BYTES).unwrap();
-    let b64 = encode_base64_for_test(&chunks[0].data);
+    let chunks = chunk_blob("b-1", "text/plain", &raw, MAX_BLOB_CHUNK_BYTES).unwrap();
     let done = store.ingest_chunk_json(&json!({
-        "blob_id": "b-1",
-        "chunk_index": 0,
-        "total_chunks": 1,
-        "total_bytes": raw.len(),
-        "mime_type": "text/plain",
-        "data_base64": b64,
+        "blob_id": "b-1", "chunk_index": 0, "total_chunks": 1, "total_bytes": raw.len(),
+        "mime_type": "text/plain", "data_base64": encode_b64(&chunks[0].data),
     })).unwrap();
     assert_eq!(done.as_deref(), Some("b-1"));
     assert_eq!(store.get("b-1").unwrap(), raw);
 
-    let oversized = vec![b'A'; MAX_BLOB_CHUNK_BYTES + 1];
-    let oversized_b64 = encode_base64_for_test(&oversized);
-    let err = store.ingest_chunk_json(&json!({
-        "blob_id": "b-big",
-        "chunk_index": 0,
-        "total_chunks": 1,
-        "total_bytes": oversized.len(),
-        "mime_type": "text/plain",
-        "data_base64": oversized_b64,
-    })).unwrap_err();
-    assert!(err.contains("512 KiB"));
-}
-
-#[test]
-fn disconnect_blocks_send_prompt_until_reconcile_after_reconnect() {
-    let dir = tempdir().expect("tempdir");
-    let mut engine = SupervisorEngine::open(&dir.path().join("reconcile.db"), 3).unwrap();
-    let gate = SwitchGate::new("win-1", "root-1", 1, 1);
-    engine.open_or_attach_session(&gate, OpenSessionSpec {
-        session_id: "s-disc".into(),
-        root_id: "root-1".into(),
-        repo_root: "d:/repo".into(),
-        cwd: "d:/repo".into(),
-        session_file: None,
-        mode: WorkerMode::FullRepo,
-        title: "Disc".into(),
-        read_only: false,
-        start_meta: None,
-    }).unwrap();
-    let _ = engine.poll_events();
-
-    let turns = make_sample_turns("s-disc", 1);
-    engine.mtp.upsert_turn(&turns[0]).unwrap();
-    if let Some(st) = engine.sessions.get_mut("s-disc") {
-        st.needs_reconcile = true;
-        st.connection_state = WorkerConnectionState::Disconnected { reason: "eof".into() };
-    }
-
-    let blocked = engine.send_prompt(PromptSubmission {
-        gate: gate.clone(),
-        session_id: "s-disc".into(),
-        client_turn_id: "t-2".into(),
-        text: "retry".into(),
-        model_override: None,
-    }).unwrap_err();
-    assert!(blocked.contains("reconcile_after_reconnect"));
-
-    let reconciled = engine.reconcile_after_reconnect("s-disc").unwrap();
-    assert_eq!(reconciled.len(), 1);
-    assert_eq!(reconciled[0].entry_id, "entry-0");
-
-    // Reconcile clears the disconnect block; without a spawned worker it now fails at worker lookup rather than disconnect.
-    let after_reconcile = engine.send_prompt(PromptSubmission {
-        gate,
-        session_id: "s-disc".into(),
-        client_turn_id: "t-2".into(),
-        text: "next".into(),
-        model_override: None,
-    }).unwrap_err();
-    assert!(!after_reconcile.contains("reconcile_after_reconnect"));
-}
-
-#[test]
-fn poll_events_fences_stale_switch_gate() {
-    let dir = tempdir().expect("tempdir");
-    let mut engine = SupervisorEngine::open(&dir.path().join("fence.db"), 3).unwrap();
-    let gate1 = SwitchGate::new("win-1", "root-1", 1, 1);
-    engine.open_or_attach_session(&gate1, OpenSessionSpec {
-        session_id: "s-fence".into(),
-        root_id: "root-1".into(),
-        repo_root: "d:/repo".into(),
-        cwd: "d:/repo".into(),
-        session_file: None,
-        mode: WorkerMode::FullRepo,
-        title: "Fence".into(),
-        read_only: false,
-        start_meta: None,
-    }).unwrap();
-    let _ = engine.poll_events();
-
-    let gate2 = gate1.next_switch("root-1");
-    let _ = engine.switch_session(&gate2, "s-fence", 10).unwrap();
-
-    engine.pending_events.push_back(SupervisorEvent::TurnStarted {
-        gate: gate1,
-        session_id: "s-fence".into(),
-        turn_seq: 0,
-        entry_id: "stale".into(),
-        user_text: "stale".into(),
-    });
-    engine.pending_events.push_back(SupervisorEvent::TurnStarted {
-        gate: gate2.clone(),
-        session_id: "s-fence".into(),
-        turn_seq: 1,
-        entry_id: "fresh".into(),
-        user_text: "fresh".into(),
-    });
-
-    let events = engine.poll_events();
-    assert_eq!(events.len(), 1);
-    match &events[0] {
-        SupervisorEvent::TurnStarted { gate, entry_id, .. } => {
-            assert_eq!(gate, &gate2);
-            assert_eq!(entry_id, "fresh");
-        }
-        other => panic!("unexpected event: {other:?}"),
-    }
-}
-
-fn encode_base64_for_test(data: &[u8]) -> String {
-    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(((data.len() + 2) / 3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = if chunk.len() > 1 { u32::from(chunk[1]) } else { 0 };
-        let b2 = if chunk.len() > 2 { u32::from(chunk[2]) } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TBL[((n >> 18) & 63) as usize] as char);
-        out.push(TBL[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { TBL[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TBL[(n & 63) as usize] as char } else { '=' });
-    }
-    out
-}
-
-#[test]
-fn handle_inbound_separates_user_and_assistant_turns_and_reconciles_without_duplicates() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("sep_turns.db");
-    let gate = SwitchGate::new("win-1", "root-sep", 1, 1);
-
-    {
-        let mut engine = SupervisorEngine::open(&db_path, 3).unwrap();
-        engine.open_or_attach_session(&gate, OpenSessionSpec {
-            session_id: "s-sep".into(), root_id: "root-sep".into(), repo_root: "d:/repo".into(),
-            cwd: "d:/repo".into(), session_file: None, mode: WorkerMode::FullRepo,
-            title: "Sep".into(), read_only: false, start_meta: None,
-        }).unwrap();
-        let _ = engine.poll_events();
-
-        engine.handle_inbound("w1", crate::mtp_codec::WorkerInbound::TurnStarted {
-            session_id: "s-sep".into(), turn_seq: 1, entry_id: "ct-1".into(), user_text: "hello".into(),
-        });
-        engine.handle_inbound("w1", crate::mtp_codec::WorkerInbound::TurnUserEntry {
-            session_id: "s-sep".into(), turn_seq: 1, entry_id: "usr-entry-1".into(), user_text: "hello".into(),
-        });
-        engine.handle_inbound("w1", crate::mtp_codec::WorkerInbound::BlockUpdated {
-            session_id: "s-sep".into(), turn_seq: 1,
-            block: RenderBlock {
-                block_id: "ct-1:text-0".into(), entry_id: "ct-1".into(), segment_id: "text-0".into(),
-                content_epoch: 1, category: RenderBlockCategory::MarkdownText, title: "Assistant".into(),
-                tool_name: None, status: BlockStatus::Streaming, summary: "hi".into(), body_blob_id: None,
-            },
-            body_text: Some("hi".into()),
-        });
-        engine.handle_inbound("w1", crate::mtp_codec::WorkerInbound::BlockUpdated {
-            session_id: "s-sep".into(), turn_seq: 1,
-            block: RenderBlock {
-                block_id: "asst-entry-1:text-0".into(), entry_id: "asst-entry-1".into(), segment_id: "text-0".into(),
-                content_epoch: 2, category: RenderBlockCategory::MarkdownText, title: "Assistant".into(),
-                tool_name: None, status: BlockStatus::Done, summary: "hi there".into(), body_blob_id: None,
-            },
-            body_text: Some("hi there".into()),
-        });
-        engine.handle_inbound("w1", crate::mtp_codec::WorkerInbound::TurnCompleted {
-            session_id: "s-sep".into(), turn_seq: 1, entry_id: Some("asst-entry-1".into()),
-            aborted: false, error: None, usage: None,
-        });
-    }
-
-    let mut reopened = MtpStore::open(&db_path).unwrap();
-    let (_summary, turns) = reopened.query_session_switch("s-sep", 10).unwrap().unwrap();
-    assert_eq!(turns.len(), 2);
-    assert_eq!(turns[0].role, "user");
-    assert_eq!(turns[0].entry_id, "usr-entry-1");
-    assert_eq!(turns[0].blocks[0].entry_id, "usr-entry-1");
-    assert_eq!(turns[0].blocks[0].block_id, "usr-entry-1:text-0");
-    assert_eq!(turns[1].role, "assistant");
-    assert_eq!(turns[1].entry_id, "asst-entry-1");
-    assert_eq!(turns[1].blocks.len(), 1);
-    assert_eq!(turns[1].blocks[0].entry_id, "asst-entry-1");
-
-    let hist = serde_json::json!({
-        "entries": [
-            { "type": "message", "entryId": "usr-entry-1", "role": "user", "textPreview": "hello", "blocks": [] },
-            { "type": "message", "entryId": "asst-entry-1", "role": "assistant", "textPreview": "hi there", "blocks": [] }
-        ]
-    });
-    reopened.reconcile_history_entries("s-sep", &hist, 200).unwrap();
-    let (_summary2, turns_after) = reopened.query_session_switch("s-sep", 10).unwrap().unwrap();
-    assert_eq!(turns_after.len(), 2);
-}
-
-#[test]
-fn persists_session_file_last_active_and_parses_host_rss_bytes_and_async_reconcile() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("session_file.db");
-    let gate = SwitchGate::new("win-1", "root-sf", 1, 1);
-
-    {
-        let mut engine = SupervisorEngine::open(&db_path, 3).unwrap();
-        engine.open_or_attach_session(&gate, OpenSessionSpec {
-            session_id: "s-sf".into(), root_id: "root-sf".into(), repo_root: "d:/repo".into(),
-            cwd: "d:/repo".into(), session_file: None, mode: WorkerMode::FullRepo,
-            title: "SF".into(), read_only: false, start_meta: None,
-        }).unwrap();
-        let _ = engine.poll_events();
-        engine.handle_inbound("w1", crate::mtp_codec::WorkerInbound::RpcCompleted {
-            method: "open_session".into(),
-            session_id: "s-sf".into(),
-            result: Ok(serde_json::json!({ "sessionFile": "/iso/sessions/s-sf.jsonl" })),
-        });
-        assert_eq!(engine.last_active_session_id().unwrap().as_deref(), Some("s-sf"));
-        assert_eq!(engine.session_file_for("s-sf").unwrap().as_deref(), Some("/iso/sessions/s-sf.jsonl"));
-
-        let blobs = Mutex::new(BlobStore::default());
-        let parsed = crate::mtp_codec::parse_push_event(&serde_json::json!({
-            "event": "turn_completed",
-            "sessionId": "s-sf",
-            "payload": {
-                "turnSeq": 1,
-                "aborted": false,
-                "usage": {
-                    "inputTokens": 10, "outputTokens": 20, "cacheReadTokens": 5,
-                    "costUsdMicros": 100, "contextPercentTenths": 50, "hostRssBytes": 98_765_432
-                }
-            }
-        }), &blobs).unwrap();
-        match parsed {
-            crate::mtp_codec::WorkerInbound::TurnCompleted { usage: Some(u), .. } => {
-                assert_eq!(u.host_rss_bytes, 98_765_432);
-            }
-            other => panic!("unexpected parsed event: {other:?}"),
-        }
-
-        // Async get_session_history completion reconciles and clears needs_reconcile.
-        engine.sessions.get_mut("s-sf").unwrap().needs_reconcile = true;
-        engine.handle_inbound("w1", crate::mtp_codec::WorkerInbound::RpcCompleted {
-            method: "get_session_history".into(),
-            session_id: "s-sf".into(),
-            result: Ok(serde_json::json!({ "entries": [
-                { "type": "message", "entryId": "e-hist-1", "role": "user", "textPreview": "hist", "blocks": [] }
-            ]})),
-        });
-        assert!(!engine.sessions.get("s-sf").unwrap().needs_reconcile);
-        let events = engine.poll_events();
-        assert!(events.iter().any(|e| matches!(e, SupervisorEvent::SessionOpened { turns, .. } if turns.len() == 1)));
-        assert!(events.iter().any(|e| matches!(e, SupervisorEvent::ConnectionStateChanged { state: WorkerConnectionState::Reconnected, .. })));
-    }
-
-    let mut reopened = SupervisorEngine::open(&db_path, 3).unwrap();
-    assert_eq!(reopened.last_active_session_id().unwrap().as_deref(), Some("s-sf"));
-    assert_eq!(reopened.session_file_for("s-sf").unwrap().as_deref(), Some("/iso/sessions/s-sf.jsonl"));
-    reopened.open_or_attach_session(&gate, OpenSessionSpec {
-        session_id: "s-sf".into(), root_id: "root-sf".into(), repo_root: "d:/repo".into(),
-        cwd: "d:/repo".into(), session_file: None, mode: WorkerMode::FullRepo,
-        title: "SF".into(), read_only: false, start_meta: None,
-    }).unwrap();
-    assert_eq!(reopened.sessions.get("s-sf").unwrap().session_file.as_deref(), Some("/iso/sessions/s-sf.jsonl"));
-}
-
-#[test]
-fn challenger_blob_524288_vs_524289_boundary_and_epoch_fencing() {
-    // 1. Exact 524_288 inline vs 524_289 (2-chunk) boundary across parse_push_event -> BlobStore
     let blobs = Mutex::new(BlobStore::default());
-    let inline_body = "A".repeat(MAX_BLOB_CHUNK_BYTES);
-    let inline_ev = crate::mtp_codec::parse_push_event(&serde_json::json!({
-        "event": "block_updated",
-        "sessionId": "s-b",
-        "payload": {
-            "turnSeq": 1,
-            "block": {
-                "block_id": "e1:text-0",
-                "entry_id": "e1",
-                "segment_id": "text-0",
-                "content_epoch": 1,
-                "category": "MarkdownText",
-                "title": "Assistant",
-                "tool_name": null,
-                "status": "done",
-                "summary": "inline",
-                "body_blob_id": null
-            },
-            "bodyText": inline_body
-        }
-    }), &blobs).expect("524_288 inline body must parse");
-    match inline_ev {
-        crate::mtp_codec::WorkerInbound::BlockUpdated { body_text, .. } => {
-            assert_eq!(body_text.as_deref().map(str::len), Some(MAX_BLOB_CHUNK_BYTES));
-        }
-        other => panic!("expected BlockUpdated, got {other:?}"),
-    }
+    let delta = parse_push_event(&json!({
+        "event": "live_delta", "sessionId": "s-1",
+        "payload": { "requestId": "req-1", "turnSeq": 1, "block": {
+            "block_id": "live:req-1:text-0", "entry_id": "live:req-1", "segment_id": "text-0",
+            "content_epoch": 1, "category": "MarkdownText", "title": "Assistant", "tool_name": null,
+            "status": "streaming", "summary": "hi", "body_blob_id": null
+        }, "bodyText": "hi" }
+    }), &blobs).unwrap();
+    assert!(matches!(delta, WorkerInbound::LiveDelta { request_id, .. } if request_id == "req-1"));
 
-    let oversized_inline = "A".repeat(MAX_BLOB_CHUNK_BYTES + 1);
-    let err_ev = crate::mtp_codec::parse_push_event(&serde_json::json!({
-        "event": "block_updated",
-        "sessionId": "s-b",
-        "payload": {
-            "turnSeq": 1,
-            "block": {
-                "block_id": "e1:text-0",
-                "entry_id": "e1",
-                "segment_id": "text-0",
-                "content_epoch": 2,
-                "category": "MarkdownText",
-                "title": "Assistant",
-                "tool_name": null,
-                "status": "done",
-                "summary": "oversized",
-                "body_blob_id": null
-            },
-            "bodyText": oversized_inline
-        }
-    }), &blobs).expect("oversized inline must emit error");
-    assert!(matches!(err_ev, crate::mtp_codec::WorkerInbound::Error { .. }));
-
-    let payload_524289 = vec![b'X'; MAX_BLOB_CHUNK_BYTES + 1];
-    let chunks = omp_protocol::chunk_blob("blob-524289", "text/plain", &payload_524289, MAX_BLOB_CHUNK_BYTES).unwrap();
-    assert_eq!(chunks.len(), 2);
-    for c in &chunks {
-        let ev = crate::mtp_codec::parse_push_event(&serde_json::json!({
-            "event": "blob_chunk",
-            "sessionId": "s-b",
-            "payload": {
-                "blob_id": c.blob_id,
-                "chunk_index": c.chunk_index,
-                "total_chunks": c.total_chunks,
-                "total_bytes": c.total_bytes,
-                "mime_type": c.mime_type,
-                "data_base64": encode_base64_for_test(&c.data),
-            }
-        }), &blobs);
-        assert!(ev.is_none(), "valid blob_chunk must not emit Error");
-    }
-    assert_eq!(blobs.lock().unwrap().get("blob-524289").as_deref(), Some(payload_524289.as_slice()));
-
-    // 2. 0ms Deny + stale window_id/root_id/switch_seq/epoch rejection + pre-eviction epoch fencing
-    let dir = tempdir().expect("tempdir");
-    let mut engine = SupervisorEngine::open(&dir.path().join("epoch_gate.db"), 3).unwrap();
-    let gate_e1 = SwitchGate::new("win-1", "root-1", 1, 1);
-    engine.open_or_attach_session(&gate_e1, OpenSessionSpec {
-        session_id: "s-ep".into(), root_id: "root-1".into(), repo_root: "d:/repo".into(),
-        cwd: "d:/repo".into(), session_file: None, mode: WorkerMode::FullRepo,
-        title: "Epoch".into(), read_only: false, start_meta: None,
-    }).unwrap();
-    let _ = engine.poll_events();
-
-    // 0 ms immediate Deny works
-    engine.arbiter.submit_for_session("s-ep", ApprovalRequest {
-        gate: gate_e1.clone(), request_id: "req-deny-0ms".into(), tool_call_id: "tc-0".into(),
-        tool_name: "bash".into(), summary: "deny 0ms".into(), requested_at_ms: 5000,
-    }, 5000);
-    let denied = engine.resolve_approval(&gate_e1, ApprovalDecision {
-        gate: gate_e1.clone(), request_id: "req-deny-0ms".into(),
-        approved: false, scope: ApprovalScope::Deny, reason: Some("now".into()),
-    }, 5000).expect("0ms deny must succeed immediately");
-    assert!(!denied.approved);
-    let _ = engine.poll_events();
-
-    // Stale window_id, root_id, switch_seq, and epoch must all fail closed
-    for (idx, stale_gate) in [
-        SwitchGate::new("win-2", "root-1", 1, 1),
-        SwitchGate::new("win-1", "root-2", 1, 1),
-        SwitchGate::new("win-1", "root-1", 2, 1),
-        gate_e1.next_epoch(),
-    ].into_iter().enumerate() {
-        let rid = format!("req-stale-{idx}");
-        engine.arbiter.submit_for_session("s-ep", ApprovalRequest {
-            gate: gate_e1.clone(), request_id: rid.clone(), tool_call_id: format!("tc-{idx}"),
-            tool_name: "bash".into(), summary: "stale".into(), requested_at_ms: 6000,
-        }, 6000);
-        let res = engine.resolve_approval(&stale_gate, ApprovalDecision {
-            gate: gate_e1.clone(), request_id: rid.clone(),
-            approved: true, scope: ApprovalScope::AllowOnce, reason: None,
-        }, 7000);
-        assert!(matches!(res, Err(ApprovalError::StaleGate { .. })), "gate {stale_gate:?} must fail closed");
-        assert!(engine.arbiter.get_pending(&rid).is_none(), "stale request must be evicted");
-    }
-
-    // Post-eviction epoch bump fences pre-eviction events in poll_events
-    let gate_e2 = gate_e1.next_epoch();
-    let _ = engine.switch_session(&gate_e2, "s-ep", 10).unwrap();
-    engine.pending_events.push_back(SupervisorEvent::TurnStarted {
-        gate: gate_e1, session_id: "s-ep".into(), turn_seq: 99, entry_id: "pre-evict".into(), user_text: "old".into(),
-    });
-    engine.pending_events.push_back(SupervisorEvent::TurnStarted {
-        gate: gate_e2.clone(), session_id: "s-ep".into(), turn_seq: 100, entry_id: "post-rehydrate".into(), user_text: "new".into(),
-    });
-    let polled = engine.poll_events();
-    assert_eq!(polled.len(), 1);
-    assert!(matches!(&polled[0], SupervisorEvent::TurnStarted { gate, entry_id, .. } if gate == &gate_e2 && entry_id == "post-rehydrate"));
-}
-#[test]
-fn probe_auth_preserves_status_and_reuses_worker_without_ghost_session() {
-    let dir = tempdir().expect("tempdir"); let mut engine = SupervisorEngine::open(&dir.path().join("probe.db"), 3).unwrap();
-    assert!(engine.check_auth("").unwrap_err().contains("未找到会话"));
-    assert!(engine.configure_auth("", AuthConfigInput { provider: "".into(), api_key: "".into(), model_id: None }).unwrap_err().contains("不能为空"));
-    let p0 = engine.pool.place_session("d:/repo", "__auth_probe__", true, 1);
-    engine.pool.release_session(&p0.worker_id, "__auth_probe__", 1);
-    assert_eq!(engine.pool.place_session("d:/repo", "s-p", true, 2).worker_id, p0.worker_id);
-    engine.handle_inbound(&p0.worker_id, crate::mtp_codec::WorkerInbound::RpcCompleted { method: "probe_auth".into(), session_id: "".into(), result: Ok(serde_json::json!({ "configured": true, "provider": "openai", "modelId": "gpt-5" })) });
-    assert!(engine.mtp.list_sessions(10).unwrap().is_empty());
-    let gate = SwitchGate::new("win-1", "root-p", 1, 1);
-    engine.open_or_attach_session(&gate, OpenSessionSpec { session_id: "s-p".into(), root_id: "root-p".into(), repo_root: "d:/repo".into(), cwd: "d:/repo".into(), session_file: None, mode: WorkerMode::FullRepo, title: "P".into(), read_only: false, start_meta: None }).unwrap();
-    engine.handle_inbound(&p0.worker_id, crate::mtp_codec::WorkerInbound::RpcCompleted { method: "open_session".into(), session_id: "s-p".into(), result: Ok(serde_json::json!({})) });
-    assert!(engine.poll_events().iter().any(|e| matches!(e, SupervisorEvent::WorkerReady { auth, .. } if auth.configured && auth.provider.as_deref() == Some("openai"))));
+    let committed = parse_push_event(&json!({
+        "event": "entry_committed", "sessionId": "s-1",
+        "payload": { "requestId": "req-1", "entryId": "ent-1", "parentId": null, "role": "assistant",
+            "previewText": "hi", "blocks": [], "blockBodies": { "ent-1:text-0": "hi" }, "createdAtMs": 123 }
+    }), &blobs).unwrap();
+    assert!(matches!(committed, WorkerInbound::EntryCommitted { entry, .. } if entry.entry_id == "ent-1"));
 }
 
 #[test]
-fn auth_probe_worker_is_adopted_by_first_external_workspace_session() {
-    let dir = tempdir().expect("tempdir");
-    let mut engine = SupervisorEngine::open(&dir.path().join("adopt.db"), 3).unwrap();
-    let probe_wid = engine.pool.acquire_probe_worker(1);
-    assert_eq!(engine.pool.worker_count(), 1);
-    assert_eq!(engine.pool.acquire_probe_worker(2), probe_wid);
-    assert_eq!(engine.pool.worker_count(), 1);
+fn abort_during_cold_to_hydrate_cancels_queued_prompt_immediately() {
+    use crate::session_actor::{ObservedState, SessionActor, SessionOp};
+    use omp_protocol::{AbortTurnCmd, LiveTailSnapshot};
 
-    let gate = SwitchGate::new("win-1", "root-ext", 1, 1);
-    engine.open_or_attach_session(&gate, OpenSessionSpec {
-        session_id: "s-ext".into(),
-        root_id: "root-ext".into(),
-        repo_root: "C:/external-user-repo".into(),
-        cwd: "C:/external-user-repo".into(),
-        session_file: None,
-        mode: WorkerMode::FullRepo,
-        title: "External".into(),
-        read_only: false,
-        start_meta: None,
+    // 1) Direct SessionActor check: while Hydrate is in-flight, cancelling queued SendPrompt drops Hydrating -> Idle.
+    let summary = SessionSummary {
+        session_id: "s-h".into(), root_id: "r-h".into(), repo_root: "d:/repo-h".into(),
+        cwd: "d:/repo-h".into(), title: "Hydrate Abort".into(), temperature: SessionTemperature::ColdMtp,
+        worker_mode: WorkerMode::FullRepo, turn_count: 0, last_activity_ms: 100, start_meta: None,
+    };
+    let mut actor = SessionActor::new(summary, None, 100);
+    assert!(actor.enqueue_prompt(prompt_cmd("s-h", "d:/repo-h", "req-h1", WorkerMode::FullRepo)));
+    assert!(matches!(actor.ops.start_next(), Some(SessionOp::Hydrate { .. })));
+    actor.observed = ObservedState::Hydrating { worker_id: "full-1".into(), incarnation: 1 };
+    assert_eq!(actor.activity_state(), SessionActivityState::Hydrating);
+
+    assert_eq!(actor.ops.cancel_queued_prompts(), 1);
+    actor.live_tail = None;
+    assert_eq!(actor.activity_state(), SessionActivityState::Idle);
+
+    // toolResult commit prunes matching live_tail tool block immediately.
+    actor.live_tail = Some(LiveTailSnapshot {
+        in_flight_request_id: Some("req-h2".into()),
+        blocks: vec![RenderBlock {
+            block_id: "live:req-h2:tool-tc1".into(), entry_id: "live:req-h2".into(),
+            segment_id: "tool-tc1".into(), content_epoch: 1, category: RenderBlockCategory::ShellExec,
+            title: "bash".into(), tool_name: Some("bash".into()), status: BlockStatus::Streaming,
+            summary: "echo hi".into(), body_blob_id: None,
+        }],
+        ..Default::default()
+    });
+    actor.on_entry_committed("toolResult", &[RenderBlock {
+        block_id: "ent-tr:tool-tc1".into(), entry_id: "ent-tr".into(),
+        segment_id: "tool-tc1".into(), content_epoch: 2, category: RenderBlockCategory::ShellExec,
+        title: "bash".into(), tool_name: Some("bash".into()), status: BlockStatus::Done,
+        summary: "hi".into(), body_blob_id: None,
+    }], 200, 200);
+    assert!(actor.live_tail.as_ref().unwrap().blocks.is_empty());
+
+    // 2) Full SupervisorEngine check: queued SendPrompt aborted before WorkerSettled is never dispatched.
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("abort_hydrate.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-ah", "d:/repo-ah", "r1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::TurnCompleted { session_id: "s-ah".into(), request_id: Some("r1".into()), turn_seq: 1, entry_id: None, aborted: false, error: None, usage: None },
     }).unwrap();
+    sink.flush_for_test();
+    sink.mark_draining_for_test("full-1");
+    sink.flush_for_test();
 
-    assert_eq!(engine.pool.worker_count(), 1);
-    let adopted = engine.pool.get_worker(&probe_wid).expect("probe worker adopted");
-    assert_eq!(adopted.repo_root, "C:/external-user-repo");
-    assert!(adopted.active_sessions.contains("s-ext"));
+    // Send prompt (queued behind Hydrate waiting on Draining), then abort immediately (< 5 ms).
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-ah", "d:/repo-ah", "r2", WorkerMode::FullRepo))).unwrap();
+    sink.send(SupervisorCommand::AbortTurn(AbortTurnCmd { session_id: "s-ah".into(), reason: "user_stop".into() })).unwrap();
+    sink.flush_for_test();
+
+    let view_before = rv.get_session_view("s-ah", 10).unwrap();
+    assert!(view_before.live_tail.is_none());
+    assert_eq!(view_before.activity, SessionActivityState::Idle);
+
+    // Even after Draining settles and Hydrate completes, cancelled prompt r2 is NOT dispatched!
+    sink.settle_draining_for_test("full-1", 1);
+    sink.flush_for_test();
+    let view_after = rv.get_session_view("s-ah", 10).unwrap();
+    assert!(view_after.live_tail.is_none());
+    assert_eq!(view_after.activity, SessionActivityState::Idle);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn last_auth_status_survives_cold_restart_with_zero_worker_spawns() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("auth_persist.db");
+
+    {
+        let engine = SupervisorEngine::open(&db_path, 3).unwrap();
+        let sink = engine.command_sink();
+        sink.acquire_probe_for_test();
+        sink.flush_for_test();
+        sink.send_inbound_for_test(FencedInbound {
+            worker_id: "full-1".into(), incarnation: 1, seq: 1,
+            payload: WorkerInbound::RpcCompleted {
+                method: "probe_auth".into(),
+                session_id: "__probe__".into(),
+                result: Ok(json!({
+                    "configured": true,
+                    "provider": "kimi-code",
+                    "modelId": "k3.2-flash",
+                })),
+            },
+        }).unwrap();
+        sink.flush_for_test();
+        let auth = engine.read_view().auth_status();
+        assert!(auth.configured);
+        assert_eq!(auth.provider.as_deref(), Some("kimi-code"));
+        assert_eq!(auth.model_id.as_deref(), Some("k3.2-flash"));
+        engine.shutdown().unwrap();
+    }
+
+    let reopened = SupervisorEngine::open(&db_path, 3).unwrap();
+    assert_eq!(reopened.read_view().host_telemetry().1, 0, "cold restart must keep 宿主 待机 (0 workers)");
+    let restored = reopened.read_view().auth_status();
+    assert!(restored.configured);
+    assert_eq!(restored.provider.as_deref(), Some("kimi-code"));
+    assert_eq!(restored.model_id.as_deref(), Some("k3.2-flash"));
+    reopened.shutdown().unwrap();
+}
+
+fn pragma_data_version(db: &crate::winsqlite::RawDb) -> i64 {
+    let stmt = db.prepare("PRAGMA data_version;").unwrap();
+    let rc = db.step(stmt).unwrap();
+    let val = if rc == crate::winsqlite::SQLITE_ROW { db.col_i64(stmt, 0) } else { 0 };
+    db.finalize(stmt);
+    val
+}
+
+#[test]
+fn challenger_read_view_concurrent_rw_writer_and_pragma_data_version_zero_writes() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("concurrent_rv.db");
+    let mut session_ids = Vec::new();
+    {
+        let mut writer = MtpWriter::open(&db_path).unwrap();
+        for idx in 0..12 {
+            let sid = format!("rv-s-{idx}");
+            let (entries, bodies) = make_sample_entries(&sid, 200);
+            writer.ingest_committed_session(&SessionSummary {
+                session_id: sid.clone(), root_id: format!("root-{idx}"), repo_root: "d:/r/conc".into(),
+                cwd: format!("d:/wt-{idx}"), title: format!("S {idx}"), temperature: SessionTemperature::ColdMtp,
+                worker_mode: WorkerMode::BatchWorktree, turn_count: 200, last_activity_ms: 1_700_000_000_000 + idx,
+                start_meta: None,
+            }, None, &entries, &bodies).unwrap();
+            session_ids.push(sid);
+        }
+    }
+
+    let engine = SupervisorEngine::open(&db_path, 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    let observer = crate::winsqlite::RawDb::open_readonly(&db_path.to_string_lossy()).unwrap();
+    let dv_initial = pragma_data_version(&observer);
+
+    // Concurrent RW writer commits 60 entries on s-writer while ReadView switches across 12 sessions.
+    let writer_db_path = db_path.clone();
+    let writer_handle = std::thread::spawn(move || {
+        let mut writer = MtpWriter::open(&writer_db_path).unwrap();
+        writer.upsert_session_meta(&SessionSummary {
+            session_id: "s-writer".into(), root_id: "root-writer".into(), repo_root: "d:/r/conc".into(),
+            cwd: "d:/r/conc".into(), title: "Writer".into(), temperature: SessionTemperature::Hot,
+            worker_mode: WorkerMode::FullRepo, turn_count: 0, last_activity_ms: 1_700_000_050_000,
+            start_meta: None,
+        }, None).unwrap();
+        for seq in 0..60_u64 {
+            let eid = format!("w-ent-{seq}");
+            let bid = format!("{eid}:text-0");
+            writer.upsert_committed_entry(&CommittedEntry {
+                session_id: "s-writer".into(), seq, entry_id: eid.clone(), parent_id: None,
+                role: "assistant".into(), preview_text: format!("write {seq}"),
+                blocks: vec![RenderBlock {
+                    block_id: bid.clone(), entry_id: eid, segment_id: "text-0".into(),
+                    content_epoch: 1, category: RenderBlockCategory::MarkdownText, title: "Assistant".into(),
+                    tool_name: None, status: BlockStatus::Done, summary: format!("write {seq}"), body_blob_id: None,
+                }],
+                created_at_ms: 1_700_000_100_000 + seq as i64,
+            }, &HashMap::from([(bid, format!("writer body {seq}"))]), None).unwrap();
+            std::thread::yield_now();
+        }
+    });
+
+    let mut samples_ms = Vec::with_capacity(120);
+    for i in 0..120 {
+        let sid = &session_ids[i % session_ids.len()];
+        let t0 = std::time::Instant::now();
+        let snap = rv.get_session_view(sid, 30).unwrap();
+        samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(snap.committed_entries.len(), 30);
+        assert_eq!(snap.block_bodies.len(), 120);
+    }
+    writer_handle.join().unwrap();
+    sink.flush_for_test();
+
+    samples_ms.sort_by(|a, b| a.total_cmp(b));
+    let p95 = samples_ms[(samples_ms.len() as f64 * 0.95).ceil() as usize - 1];
+    assert!(p95 < 16.0, "concurrent ReadView switch p95={p95:.3} ms >= 16 ms");
+    assert_eq!(rv.host_telemetry().1, 0, "ReadView switches must spawn 0 workers");
+
+    let dv_after_writes = pragma_data_version(&observer);
+    assert!(dv_after_writes > dv_initial, "writer commits must advance PRAGMA data_version");
+
+    // Once writer is idle, 50 ReadView switches must cause 0 SQLite writes (PRAGMA data_version & file sizes unchanged).
+    let db_len_before = std::fs::metadata(&db_path).unwrap().len();
+    let wal_path = dir.path().join("concurrent_rv.db-wal");
+    let wal_len_before = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+    for i in 0..50 {
+        let snap = rv.get_session_view(&session_ids[i % session_ids.len()], 30).unwrap();
+        assert_eq!(snap.committed_entries.len(), 30);
+    }
+    assert_eq!(pragma_data_version(&observer), dv_after_writes);
+    assert_eq!(std::fs::metadata(&db_path).unwrap().len(), db_len_before);
+    assert_eq!(std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0), wal_len_before);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn challenger_approval_store_499_vs_500ms_guard_and_disconnect_fail_closed() {
+    let mut store = ApprovalStore::default();
+    store.insert(SessionPendingApproval {
+        session_id: "s-1".into(), worker_incarnation: 3, request_id: "apr-1".into(),
+        tool_call_id: "tc-1".into(), tool_name: "bash".into(), compact_summary: "ls".into(),
+        shell_command: Some("ls".into()), allows_session_grant: true, requested_at_ms: 1_000,
+        window_shown_at_ms: HashMap::from([("win-1".into(), 1_000)]),
+    });
+    let gate = SwitchGate::new("win-1", "root-1", 2, 1);
+
+    // Switch-back resets window_shown_at_ms to 2_000, overriding stale cmd.shown_at_ms = 1_000.
+    store.note_window_shown("win-1", 2_000);
+    let too_early = store.resolve(&ResolveApprovalCmd {
+        session_id: "s-1".into(), worker_incarnation: 3, gate: gate.clone(),
+        request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true,
+        scope: ApprovalScope::AllowOnce, shown_at_ms: 1_000, decided_at_ms: 2_499,
+    }, Some(&gate));
+    assert_eq!(too_early, Err(ApprovalError::VisibleGuardActive { request_id: "apr-1".into(), remaining_ms: 1 }));
+    assert_eq!(store.len(), 1);
+
+    // Mismatched tool_call_id & stale SwitchGate rejected cleanly.
+    assert_eq!(store.resolve(&ResolveApprovalCmd {
+        session_id: "s-1".into(), worker_incarnation: 3, gate: gate.clone(),
+        request_id: "apr-1".into(), tool_call_id: "tc-wrong".into(), approved: true,
+        scope: ApprovalScope::AllowOnce, shown_at_ms: 2_000, decided_at_ms: 2_600,
+    }, Some(&gate)), Err(ApprovalError::ToolCallMismatch { request_id: "apr-1".into() }));
+    assert_eq!(store.resolve(&ResolveApprovalCmd {
+        session_id: "s-1".into(), worker_incarnation: 3, gate: gate.next_switch("root-2"),
+        request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true,
+        scope: ApprovalScope::AllowOnce, shown_at_ms: 2_000, decided_at_ms: 2_600,
+    }, Some(&gate)), Err(ApprovalError::StaleGate { request_id: "apr-1".into() }));
+
+    // Exact 500 ms succeeds.
+    assert!(store.resolve(&ResolveApprovalCmd {
+        session_id: "s-1".into(), worker_incarnation: 3, gate: gate.clone(),
+        request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true,
+        scope: ApprovalScope::AllowOnce, shown_at_ms: 2_000, decided_at_ms: 2_500,
+    }, Some(&gate)).is_ok());
+    assert!(store.is_empty());
+
+    // Deny is immediate at 0 ms.
+    store.insert(SessionPendingApproval {
+        session_id: "s-1".into(), worker_incarnation: 3, request_id: "apr-deny".into(),
+        tool_call_id: "tc-2".into(), tool_name: "bash".into(), compact_summary: "rm".into(),
+        shell_command: None, allows_session_grant: false, requested_at_ms: 3_000,
+        window_shown_at_ms: HashMap::from([("win-1".into(), 3_000)]),
+    });
+    assert!(store.resolve(&ResolveApprovalCmd {
+        session_id: "s-1".into(), worker_incarnation: 3, gate: gate.clone(),
+        request_id: "apr-deny".into(), tool_call_id: "tc-2".into(), approved: false,
+        scope: ApprovalScope::Deny, shown_at_ms: 3_000, decided_at_ms: 3_000,
+    }, Some(&gate)).is_ok());
+
+    // SupervisorEngine: session switches preserve approval, while worker disconnect/crash fail-closes it!
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("apr_disc.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-a", "d:/repo-a", "r-a1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::ApprovalRequested {
+            session_id: "s-a".into(), request_id: "apr-live".into(), tool_call_id: "tc-live".into(),
+            tool_name: "bash".into(), summary: "echo hi".into(), shell_command: None,
+            allows_session_grant: false, requested_at_ms: 4_000,
+        },
+    }).unwrap();
+    sink.flush_for_test();
+
+    // Switch s-a -> s-b -> s-a preserves approval.
+    let _ = rv.get_session_view("s-b", 10).unwrap();
+    assert_eq!(rv.get_session_view("s-a", 10).unwrap().pending_approvals.len(), 1);
+
+    // Worker disconnect fail-closes pending approval.
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 2,
+        payload: WorkerInbound::Disconnected { reason: "killed".into() },
+    }).unwrap();
+    sink.flush_for_test();
+    let after_disc = rv.get_session_view("s-a", 10).unwrap();
+    assert!(after_disc.pending_approvals.is_empty());
+    assert!(matches!(after_disc.activity, SessionActivityState::Disconnected { .. }));
+    assert!(after_disc.needs_reconcile);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn challenger_incarnation_fencing_draining_settled_race_and_request_id_lru() {
+    // 1) RequestIdLru cap=64 with LRU recency promotion
+    let mut lru = crate::session_actor::RequestIdLru::default();
+    for i in 0..64 {
+        assert!(lru.check_and_record(&format!("r-{i}")));
+    }
+    // Hit r-0 so it becomes MRU, making r-1 the LRU victim.
+    assert!(!lru.check_and_record("r-0"));
+    assert!(lru.check_and_record("r-64"));
+    assert!(!lru.contains("r-1"));
+    assert!(lru.contains("r-0"));
+    assert!(lru.contains("r-64"));
+
+    // 2) Rapid draining / wrong-incarnation settle / crash / reopen race on SupervisorEngine
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("race.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-r", "d:/repo-r", "q-1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::TurnCompleted {
+            session_id: "s-r".into(), request_id: Some("q-1".into()), turn_seq: 1,
+            entry_id: None, aborted: false, error: None, usage: None,
+        },
+    }).unwrap();
+    sink.flush_for_test();
+
+    // Mark full-1 draining; send q-2 while draining.
+    sink.mark_draining_for_test("full-1");
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-r", "d:/repo-r", "q-2", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-r", 10).unwrap().live_tail.is_none());
+
+    // Wrong-incarnation WorkerSettled & stale incarnation=1 inbound events MUST NOT unblock or mutate state!
+    sink.settle_draining_for_test("full-1", 99);
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 2,
+        payload: WorkerInbound::Error { session_id: "s-r".into(), message: "draining-ghost".into() },
+    }).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-r", 10).unwrap().live_tail.is_none());
+    assert!(rv.get_session_view("s-r", 10).unwrap().last_error.is_none());
+
+    // Real WorkerSettled(full-1, 1) unblocks q-2 onto fresh full-2 (incarnation 2).
+    sink.settle_draining_for_test("full-1", 1);
+    sink.flush_for_test();
+    assert_eq!(rv.get_session_view("s-r", 10).unwrap().activity, SessionActivityState::Streaming);
+
+    // Crash full-2 (inc 2), then verify stale inc 2 error is dropped after retire, then reconcile & reopen onto full-3 (inc 3).
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-2".into(), incarnation: 2, seq: 1,
+        payload: WorkerInbound::Disconnected { reason: "crash-2".into() },
+    }).unwrap();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-2".into(), incarnation: 2, seq: 2,
+        payload: WorkerInbound::Error { session_id: "s-r".into(), message: "post-crash-ghost".into() },
+    }).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-r", 10).unwrap().last_error.is_none());
+    assert!(rv.get_session_view("s-r", 10).unwrap().needs_reconcile);
+
+    sink.send(SupervisorCommand::ReconcileSession { session_id: "s-r".into() }).unwrap();
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-r", "d:/repo-r", "q-3", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    assert_eq!(rv.get_session_view("s-r", 10).unwrap().activity, SessionActivityState::Streaming);
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn challenger_jsonl_sync_partial_utf8_and_incomplete_line_while_cold_mtp() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("utf8_jsonl.db");
+    let jsonl_path = dir.path().join("utf8.jsonl");
+    let l0 = "{\"type\":\"session\",\"version\":3,\"id\":\"s-u8\",\"timestamp\":\"2026-12-25T10:00:00.000Z\",\"cwd\":\"d:/repo\"}\n";
+    let l1 = "{\"type\":\"message\",\"id\":\"e-1\",\"parentId\":null,\"timestamp\":\"2026-12-25T10:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"init\"}}\n";
+    std::fs::write(&jsonl_path, format!("{l0}{l1}")).unwrap();
+    let sf_str = jsonl_path.to_string_lossy().into_owned();
+
+    {
+        let mut writer = MtpWriter::open(&db_path).unwrap();
+        writer.upsert_session_meta(&SessionSummary {
+            session_id: "s-u8".into(), root_id: "r-u8".into(), repo_root: "d:/repo".into(),
+            cwd: "d:/repo".into(), title: "UTF8".into(), temperature: SessionTemperature::ColdMtp,
+            worker_mode: WorkerMode::FullRepo, turn_count: 0, last_activity_ms: 100, start_meta: None,
+        }, Some(&sf_str)).unwrap();
+        crate::jsonl_sync::sync_external_jsonl_to_writer(&mut writer, "s-u8", &jsonl_path, 0, 0, 0).unwrap();
+    }
+
+    let engine = SupervisorEngine::open(&db_path, 3).unwrap();
+    let rv = engine.read_view();
+    let sink = engine.command_sink();
+
+    // Split a 4-byte UTF-8 emoji '🚀' (F0 9F 9A 80) and 3-byte '世' mid-codepoint with no trailing newline.
+    let full_l2 = "{\"type\":\"message\",\"id\":\"e-2\",\"parentId\":\"e-1\",\"timestamp\":\"2026-12-25T10:00:02.000Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"你好🚀世界\"}]}}\n";
+    let full_bytes = full_l2.as_bytes();
+    let rocket_pos = full_l2.find('🚀').unwrap();
+    let split_at = rocket_pos + 2; // mid-4-byte UTF-8 sequence!
+
+    let mut f = std::fs::OpenOptions::new().append(true).open(&jsonl_path).unwrap();
+    f.write_all(&full_bytes[..split_at]).unwrap();
+    f.flush().unwrap();
+
+    // ReadView while ColdMtp MUST NOT panic or emit corrupt partial entry.
+    let mid_snap = rv.get_session_view("s-u8", 20).unwrap();
+    assert_eq!(mid_snap.committed_entries.len(), 1);
+    assert_eq!(mid_snap.committed_entries[0].entry_id, "e-1");
+
+    // Complete the split UTF-8 character and trailing newline.
+    f.write_all(&full_bytes[split_at..]).unwrap();
+    f.flush().unwrap();
+
+    let done_snap = rv.get_session_view("s-u8", 20).unwrap();
+    assert_eq!(done_snap.committed_entries.len(), 2);
+    assert_eq!(done_snap.committed_entries[1].entry_id, "e-2");
+    assert_eq!(done_snap.block_bodies.get("e-2:text-0").map(String::as_str), Some("你好🚀世界"));
+
+    sink.flush_for_test();
+    engine.shutdown().unwrap();
+}
+
+#[test]
+fn read_view_sees_new_entries_after_cold_restart_with_cached_settings() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("restart_wal_pin.db");
+
+    // 1) Simulate a prior run that wrote sessions + kv_state settings (`last_active_session_id` + `last_auth_status`).
+    {
+        let mut writer = MtpWriter::open(&db_path).unwrap();
+        let (entries, bodies) = make_sample_entries("s-prior", 2);
+        writer.ingest_committed_session(&SessionSummary {
+            session_id: "s-prior".into(), root_id: "root-default".into(), repo_root: "d:/repo".into(),
+            cwd: "d:/repo".into(), title: "你好".into(), temperature: SessionTemperature::ColdMtp,
+            worker_mode: WorkerMode::FullRepo, turn_count: 2, last_activity_ms: 1_700_000_000_100,
+            start_meta: None,
+        }, None, &entries, &bodies).unwrap();
+        writer.set_setting("last_active_session_id", "s-prior").unwrap();
+        writer.set_setting("last_auth_status", r#"{"configured":true,"provider":"kimi-code","model_id":"k3.2-flash"}"#).unwrap();
+    }
+
+    // 2) Cold restart: SupervisorEngine::open calls MtpReader::get_setting() on populated kv_state.
+    //    If get_setting or get_session_meta leaves a prepared statement un-reset (at SQLITE_ROW),
+    //    SQLite WAL pins MtpReader's read snapshot at startup and ALL subsequent writes are invisible!
+    let engine = SupervisorEngine::open(&db_path, 3).unwrap();
+    let sink = engine.command_sink();
+    let rv = engine.read_view();
+
+    // Read prior session first (exercises get_session_meta -> SQLITE_ROW as well).
+    let prior_view = rv.get_session_view("s-prior", 50).unwrap();
+    assert_eq!(prior_view.committed_entries.len(), 2);
+
+    // Now create a brand-new session and commit user "2+2" + assistant "4" after restart!
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-new-2plus2", "d:/repo", "req-new-1", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 1,
+        payload: WorkerInbound::EntryCommitted {
+            session_id: "s-new-2plus2".into(), request_id: Some("req-new-1".into()),
+            entry: CommittedEntry {
+                session_id: "s-new-2plus2".into(), seq: 0, entry_id: "u-2plus2".into(), parent_id: None,
+                role: "user".into(), preview_text: "2+2".into(), blocks: vec![], created_at_ms: 1_700_000_001_000,
+            },
+            block_bodies: HashMap::new(),
+        },
+    }).unwrap();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 2,
+        payload: WorkerInbound::EntryCommitted {
+            session_id: "s-new-2plus2".into(), request_id: Some("req-new-1".into()),
+            entry: CommittedEntry {
+                session_id: "s-new-2plus2".into(), seq: 1, entry_id: "a-4".into(), parent_id: Some("u-2plus2".into()),
+                role: "assistant".into(), preview_text: "4".into(),
+                blocks: vec![RenderBlock {
+                    block_id: "a-4:text-0".into(), entry_id: "a-4".into(), segment_id: "text-0".into(),
+                    content_epoch: 1, category: RenderBlockCategory::MarkdownText, title: "Assistant".into(),
+                    tool_name: None, status: BlockStatus::Done, summary: "4".into(), body_blob_id: None,
+                }],
+                created_at_ms: 1_700_000_001_100,
+            },
+            block_bodies: HashMap::from([("a-4:text-0".into(), "4".into())]),
+        },
+    }).unwrap();
+    sink.send_inbound_for_test(FencedInbound {
+        worker_id: "full-1".into(), incarnation: 1, seq: 3,
+        payload: WorkerInbound::TurnCompleted {
+            session_id: "s-new-2plus2".into(), request_id: Some("req-new-1".into()),
+            turn_seq: 1, entry_id: Some("a-4".into()), aborted: false, error: None,
+            usage: Some(omp_protocol::UsageSnapshot { input_tokens: 172, output_tokens: 43, ..Default::default() }),
+        },
+    }).unwrap();
+    sink.flush_for_test();
+
+    // ReadView MUST immediately see BOTH committed entries and block body (not empty snapshot!).
+    let view = rv.get_session_view("s-new-2plus2", 50).unwrap();
+    assert_eq!(view.committed_entries.len(), 2, "ReadView must see newly committed entries after restart");
+    assert_eq!(view.committed_entries[0].preview_text, "2+2");
+    assert_eq!(view.committed_entries[1].preview_text, "4");
+    assert_eq!(view.block_bodies.get("a-4:text-0").map(String::as_str), Some("4"));
+
+    // Also verify MtpReader directly sees new sessions via list_sessions after get_session_meta!
+    let mut reader = MtpReader::open(&db_path).unwrap();
+    let _ = reader.get_session_meta("s-prior").unwrap().expect("s-prior exists");
+    {
+        let mut writer = MtpWriter::open(&db_path).unwrap();
+        writer.upsert_session_meta(&SessionSummary {
+            session_id: "s-after-meta".into(), root_id: "root-default".into(), repo_root: "d:/repo".into(),
+            cwd: "d:/repo".into(), title: "After Meta".into(), temperature: SessionTemperature::ColdMtp,
+            worker_mode: WorkerMode::FullRepo, turn_count: 0, last_activity_ms: 1_700_000_009_000,
+            start_meta: None,
+        }, None).unwrap();
+    }
+    let listed = reader.list_sessions(32).unwrap();
+    assert!(
+        listed.iter().any(|s| s.session_id == "s-after-meta"),
+        "list_sessions must not be pinned to stale WAL snapshot by prior get_session_meta"
+    );
+
+    engine.shutdown().unwrap();
 }

@@ -2,11 +2,11 @@
 
 [路线图](roadmap.md) · [技术架构](architecture.md) · [技术选型](tech-selection.md) · [测试规格与门禁](testing.md) · [UI 规格](ui-spec.md)
 
-本表是 4.0 阶段全局唯一验收状态总表。4.0 架构下不沿用任何历史 2.0 验收记录；当前 `M0–M1`（含 `F01`/`F11`）已完成波次 1 L1/L2/L3 验证，M1 人工验收表见 [docs/manual-acceptance/m1.md](manual-acceptance/m1.md)（总索引见 [docs/manual-acceptance/README.md](manual-acceptance/README.md)），`M2–M9` 其余切片保持 `待验`。所有涉及未定稿界面的切片受 [UI 规格](ui-spec.md#原型状态矩阵prototype-gate) 的 HTML + JS 原型先行门禁约束。
+本表是 4.0 阶段全局唯一验收状态总表。4.0 架构下不沿用任何历史 2.0 验收记录；当前 `M0`（`M0.1`/`M0.2`）已通过 L1/L2/L3 + 4.0 隔离基准验证，**`M1`（`M1.1–M1.4` + `F01`/`F11`）已完成 Dual-Plane + L2.5 + L3.5a/L3.5b 双轨真机审核闭环（`Clean`）**，人工验收表见 [docs/manual-acceptance/m1.md](manual-acceptance/m1.md)（总索引见 [docs/manual-acceptance/README.md](manual-acceptance/README.md)），`M2–M9` 其余切片保持 `待验`。所有涉及未定稿界面的切片受 [UI 规格](ui-spec.md#原型状态矩阵prototype-gate) 的 HTML + JS 原型先行门禁约束。
 
-> **L3.5 真机截图与 UI 审核填报规范**（规则与 12 维清单单一权威源见 [.agents/skills/omp-bot-ui-qa/SKILL.md](../.agents/skills/omp-bot-ui-qa/SKILL.md)）：
+> **L3.5 真机截图与 UI 审核填报规范**（双轨 L3.5a/L3.5b 与 12 维清单单一权威源见 [.agents/skills/omp-bot-ui-qa/SKILL.md](../.agents/skills/omp-bot-ui-qa/SKILL.md)）：
 > - **状态枚举**：`不涉及 UI`（无可见 UI 变更）/ `待验` / `待真机审核` / `整改中（P0/P1: N，第 R/2 轮）` / `待人工接管（已达返工上限）` / `UI 审核通过（Clean）`
-> - **门禁卡控**：`scripts/gate.py --fast` 自动校验本表第 6 列以 `UI 审核通过` 开头的行，必须在该列内链接至少 1 张 `docs/evidence/` 下仓库内非忽略的 `.webp`/`.png` 截图（合入前须 `git add` 跟踪，禁含凭据）。
+> - **门禁卡控**：`scripts/gate.py --fast` 自动校验：（1）第 6 列以 `UI 审核通过` 开头的行必须链接 `>= 1` 张 `docs/evidence/` 下仓库内非忽略的 `.webp`/`.png` 截图；（2）非 `不涉及 UI` 的里程碑切片（`M1.*–M9.*`）若第 4 列 `状态` 为 `通过` / `可人工验收`，第 6 列不得仍为 `待真机审核` / `待人工接管`，且 `docs/manual-acceptance/m<N>.md` 中对应切片全部非 `L4-ONLY` 行均须填有 `自动化用例 ID`。
 
 ## M0 4.0 底座与契约冻结
 
@@ -21,10 +21,10 @@
 
 | 切片 | 对标范围 | 可复现的通过条件 | 状态 | 证据 | 真机截图与 UI 审核 |
 | --- | --- | --- | --- | --- | --- |
-| M1.1 | 启动、Catboy 欢迎页、30 px 底栏、三款图标、无配置与错误提示 | 空配置可取消或配置到可发，取消零请求，只启动一个可写 `omp-worker`；底栏全宽 30 px 左侧仅用量与内存，18 pt 左上角猫脸点击回欢迎页 | 通过（L1/L2/L3；HTML 原型复核修复已落地，L3.5 待 `/login kimi-code` 补拍；L4 待手测） | `omp-app` L2 11 项（含 HTML 原型对齐回归：全 7 景 `status_bar` 同步与 `scenery-scrim`、无背景 `--rail-surface`、`auth_checked` 防冷启闪条、`catboy_pointer_uv` 跟踪、禁用发送键 `Cursor::Default`、`宿主 待机`）；`omp-supervisor` L1 + L3；`runtime/omp-worker` `check:types`（3,578 文件 0 错）；[人工验收表](manual-acceptance/m1.md#m11-启动catboy-欢迎页30-px-底栏三款图标与无配置提示) | 待人工接管（已达返工上限）：按最新 HTML 原型唯一基准复核（`HTML Ref`: `ui-reference/M2-conversation/m2-3/index.html` 源码 + 无头实时渲染剥离 `.spec-bar` + `theme-colors.json` + `catboy.wgsl`；已注明 `welcome/index.html` 与 `palette.html` 为截图画廊页未作事实）；Round 2 实机 WebP（零凭据泄露）：![浅色欢迎](evidence/m1/m1-1-welcome-light.webp) [悬停](evidence/m1/m1-1-welcome-hover.webp) [风景浮层](evidence/m1/m1-1-landscape-popover.webp) [霓虹港实景](evidence/m1/m1-1-welcome-scenery-neon.webp) [深色](evidence/m1/m1-1-welcome-dark.webp) [640dp 窄窗](evidence/m1/m1-1-welcome-narrow-640dp.webp)；Round 2 检出的冷启探测前闪条（`welcome.rs:352`）与禁用光标已修复并过 L2，待宿主机 `/login kimi-code` 后统一重拍闭环；E2E 资产：`.agents/skills/omp-bot-ui-qa/e2e/m1_full_flow.json` |
-| M1.2 | 真实对话、草稿、中文 IME 合成、换行、发送、增量、停止、再发 | 连续问答两轮引用上轮，`Enter` 发 / `Shift+Enter` 换行，IME 组合期不触发快捷键与发送，停止后可再发 | 通过（L1/L2/L3；HTML 原型复核修复已落地，L3.5 待 `/login kimi-code` 补拍；L4 待手测） | `omp-app` L2 `m1_2_multiline_ime_guard_drafts_streaming_blocks_and_abort_resend`（已加对话态无外层 `composer-tray` 断言）、`cr_error_notice_renders_and_dismisses_in_welcome_and_conversation`（已加 640dp 窄窗报错横条 `>=16dp` 边距断言）；`omp-supervisor` L1；`runtime/omp-worker` `worker.test.ts`；[人工验收表](manual-acceptance/m1.md#m12-真实对话草稿中文-ime-合成换行发送增量停止与再发) | 待人工接管（已达返工上限）：按最新 HTML 原型唯一基准（`HTML Ref`: `ui-reference/M2-conversation/m2-3/index.html`）已完成单层毛玻璃对话输入框、行内 `思考过程` + `Ctrl+T` 徽标、`21 px` 气泡、侧栏选中圆点及窄窗报错 `px(16.0)` 边距修复；Round 2 实机因宿主机 `~/.omp/agent/agent.db` 中 `kimi-code` OAuth 刷新令牌已被先前 `3229c03` 临时副本轮换失效而自动登出，已销毁含账号 ID 的 3 张污染截图，待人工 `/login kimi-code` 后重拍 `m1_full_flow.json` 闭环 |
-| M1.3 | `ApprovalArbiter` 基础确认、运行中、拒绝、失联、重连、只读 | `500 ms` 可见防误触生效，拒绝无副作用，未支持交互阻断，失联先查 MTP/宿主记录不重发 | 通过（L1/L2/L3 离屏及回环实证；L4 真机待用户手测） | `omp-app` L2 `m1_3_approval_500ms_guard_switch_gate_disconnect_and_readonly`、`challenger_regression_reconcile_waits_for_reconnected_event_before_unlocking`、`cr_clicking_unattached_sidebar_session_attaches_before_prompt`；`omp-supervisor` L1 `approval_arbiter_enforces_500ms_guard_and_fail_closed_switch`、`disconnect_blocks_send_prompt_until_reconcile_after_reconnect`、`poll_events_fences_stale_switch_gate`；`runtime/omp-worker` `worker.test.ts`（`ExtensionUIContext.approve` + 未支持交互弹窗 fail-closed）；L4 真机窗口审批与重连交互 `待用户真机手测`；[人工验收表](manual-acceptance/m1.md#m13-approvalarbiter-基础确认运行中拒绝失联重连与只读) | 待真机审核（L1/L2 已过；单句实模 E2E 未自然触发审批卡，待命令型提示或 M3.3 补拍） |
-| M1.4 | 退出、重启、MTP 秒开与同根续聊 | 隔离目录启动构建产物，退出无残留进程与孤儿 worktree/LSP，重启依托 MTP 秒开并同根续聊不丢不重 | 通过（L1/L2/L3；L3.5 重启恢复与清理已验，待 `/login kimi-code` 补拍 Clean 回复；L4 待手测） | `omp-app` L2 `m1_4_restart_opens_last_root_from_mtp_and_resumes_without_duplication`、`cr_restore_uses_last_active_session_id_and_session_file_and_renders_turns`；`omp-supervisor` L1 + L3 3 项（0 残留 Bun/LSP/worktree、`~/.omp/` 零变动）；`runtime/omp-worker` `worker.test.ts` + `smoke:worker`；[人工验收表](manual-acceptance/m1.md#m14-退出重启mtp-秒开与同根续聊) | 待人工接管（已达返工上限）：Round 2 已实机确认 `WM_CLOSE` 优雅退出、`omp-app=0, bun=0`、`~/.omp/` 零写入及重启 MTP 秒开直达会话与 `宿主 待机`，因 M1.2 宿主机 `kimi-code` OAuth 刷新令牌失效，已清除含账号 ID 的 `m1-4-relaunch-restore.webp`，待 `/login kimi-code` 后重拍 `m1_full_flow.json` 闭环 |
+| M1.1 | 启动、Catboy 欢迎页、30 px 底栏、三款图标、无配置与错误提示 | 空配置可取消或配置到可发，取消零请求，空闲探针 Worker `20 s` 自动退出回 `宿主 待机`；底栏全宽 30 px 左侧仅用量与内存，18 pt 左上角猫脸点击回欢迎页 | 通过（L1/L2/L2.5/L3/L3.5a/L3.5b，L4 人工项见 `m1.md`） | `omp-app` L2 `m1_1_*` + L2.5 `l25_m1_fullstack_journey`；`omp-supervisor` L1 `idle_reaper_shuts_down_probe_worker_after_probe_threshold`；`runtime/omp-worker` `worker.test.ts`；L3.5a `m1_full_flow.json`（`a11y.audit issues=0`）+ L3.5b `kimi-code/k3.2-flash` 冒烟；[人工验收表](manual-acceptance/m1.md#m11-启动catboy-欢迎页30-px-底栏三款图标与无配置提示) | UI 审核通过（Clean）：[light](evidence/m1/m1-1-welcome-light.webp) · [hover](evidence/m1/m1-1-welcome-hover.webp) · [dark](evidence/m1/m1-1-welcome-dark.webp) · [popover](evidence/m1/m1-1-landscape-popover.webp) · [neon](evidence/m1/m1-1-welcome-scenery-neon.webp) · [640dp](evidence/m1/m1-1-welcome-narrow-640dp.webp) |
+| M1.2 | 真实对话、草稿、中文 IME 合成、换行、发送、增量、停止、再发 | 连续问答两轮引用上轮且 `entryId` 互异不覆写，`Enter` 发 / `Shift+Enter` 换行，IME 组合期不触发快捷键与发送，`< 1 s` 中断后可再发，`A -> B -> A` 纯只读切会话零写/零唤醒且保留后台状态 | 通过（L1/L2/L2.5/L3/L3.5a/L3.5b，L4 人工项见 `m1.md`） | `omp-app` L2 `m1_2_*`、`cr_error_notice_*` + L2.5 `l25_m1_fullstack_journey`；`omp-supervisor` L1 `read_view_2400_entries_*`；`runtime/omp-worker` `worker.test.ts`；L3.5a `m1_full_flow.json`（A→B→A 48ms/11ms、`<1s` 中断 11ms）+ L3.5b 实流；[人工验收表](manual-acceptance/m1.md#m12-真实对话草稿中文-ime-合成换行发送增量停止与再发) | UI 审核通过（Clean）：[reply](evidence/m1/m1-2-conversation-reply.webp) · [narrow](evidence/m1/m1-2-conversation-narrow.webp) |
+| M1.3 | `ApprovalArbiter` 基础确认、运行中、拒绝、失联、重连、只读 | `hasUI: true` 真实 `extensionRunner` 触发工具审批，待决审批归属 `SessionActor` 切会话不销毁、切回重计 `500 ms` 可见防误触，拒绝零副作用，未支持交互阻断，失联先查 MTP/宿主记录不重发 | 通过（L1/L2/L2.5/L3/L3.5a，L4 人工项见 `m1.md`） | `omp-app` L2 `m1_3_*`、`challenger_regression_reconcile_*` + L2.5 `l25_m1_fullstack_journey`；`omp-supervisor` L1 `approval_arbiter_*`、`background_approval_survives_*`；`runtime/omp-worker` `worker.test.ts`；L3.5a `m1_full_flow.json` 真实 `bash` 拒绝零副作用 + 500ms 守卫解锁允许一次；[人工验收表](manual-acceptance/m1.md#m13-approvalarbiter-基础确认运行中拒绝失联重连与只读) | UI 审核通过（Clean）：[approval](evidence/m1/m1-3-approval-card.webp) |
+| M1.4 | 退出、重启、MTP 秒开与同根续聊 | 隔离目录启动构建产物（含 `package_portable.py` 嵌入式 Loopback SSE 自检），退出无残留进程与孤儿 worktree/LSP，重启依托只读 `ReadView` 秒开回上次会话并保持 `宿主 待机`，同根续聊不丢不重 | 通过（L1/L2/L2.5/L3/L3.5a/L3.5b，L4 人工项见 `m1.md`） | `omp-app` L2 `m1_4_*`、`cr_restore_*` + L2.5 `l25_m1_fullstack_journey`；`omp-supervisor` L1 + L3 3 项；`package_portable.py` Loopback 自检；L3.5a `m1_full_flow.json` SQL/日志断言 + 冷重启 `宿主 待机` + 重启后新建会话实流 + L3.5b 退出零残留；[人工验收表](manual-acceptance/m1.md#m14-退出重启mtp-秒开与同根续聊) | UI 审核通过（Clean）：[restore](evidence/m1/m1-4-relaunch-restore.webp) · [new-session](evidence/m1/m1-4-relaunch-new-session.webp) |
 
 ## M2 完整对话与输入体验
 
@@ -61,7 +61,7 @@
 | M4.1 | 3–5 并行项目、10+ 并行 Worktree（`BatchWorktree` / `FullRepo`）、附加目录、切换迁移、只读 Git 审阅（须先确认补充原型若有歧义） | 两项目同名文件隔离正确，10+ worktree 单进程复用与卸载零残留；迁移失败不误清原目录；只读审阅不触发暂存/提交 | 待验 | — | 待验 |
 | M4.2 | 新建、恢复、导入（Claude/Codex/Antigravity）、无项目会话、搜索、排序、重命名、置顶、删除（须先确认补充原型若有歧义） | 列表由 MTP 驱动且不预启写宿主，损坏历史与删除路径回读一致，无项目隔离有效目录 | 待验 | — | 待验 |
 | M4.3 | 会话树、家族、图谱、分支切换、原位回退、标签、检查点、分叉与返回原会话 | 分支互不污染，中断与恢复后父链日志正确；用户气泡仅显时间/复制/「回退到这里」 | 待验 | — | 待验 |
-| M4.4 | 多根、多窗、只读观察、编辑框上沿「接管编辑」、刷新、断线保护、崩溃恢复与退出协商 | F02/F08/F10 全过，旧窗/过期 `SwitchGate` 输入拒收，各窗草稿独立 | 待验 | — | 待验 |
+| M4.4 | 多根、多窗、平等只读观测与串行幂等提交、跨 OS 进程只读保护、刷新、断线保护、崩溃恢复与退出协商 | F02/F08/F10 全过，单进程多窗平等观测且按 `request_id` 串行幂等提交，跨进程写冲突进入只读保护，旧 `worker_incarnation`/过期 `SwitchGate` 拒收，各窗草稿独立 | 待验 | — | 待验 |
 | M4.5 | 编辑框圆环浮层、16×16 分布格、清空、重置连接、压缩策略、图文与思考裁剪、交接与自动压缩 | 同窗外框四边固定；忙态/取消/失败/重开符合原行为，换模重算用量 | 待验 | — | 待验 |
 | M4.6 | 记忆、规则、16 KiB 笔记、诊断、同步、重建、队列、清理、脱敏导出与确认分享 | 清理前确认，分享可审阅脱敏，拒绝不上传 | 待验 | — | 待验 |
 
@@ -128,17 +128,17 @@
 
 | ID | 全验 | 核心场景 | 通过条件 | 状态 | 真机截图与 UI 审核 |
 | --- | --- | --- | --- | --- | --- |
-| F01 | M1 | 无终端首启、取消登录、发一句、查代理 | 单写 Worker，取消零请求，输入后目标日志与请求各 1，不触碰 `~/.omp/` | 通过（L1/L2/L3；L3.5 待 `/login kimi-code` 补拍 Clean 实模回复；L4 待手测）：`omp-app` `m1_1_*`–`m1_4_*` + `omp-supervisor` L3 `l3_worker_handshake_and_render_blocks` + `worker.test.ts` + `bench_4_0.py`（`user_omp_untouched=true`） | 待人工接管（已达返工上限）：![首启欢迎](evidence/m1/m1-1-welcome-light.webp) [霓虹港实景](evidence/m1/m1-1-welcome-scenery-neon.webp)（待宿主机 `/login kimi-code` 后补拍实模回复） |
-| F02 | M4 | 切根、切回（A→B→A）、多仓/10+ Worktree 切换、刷新与失权后延迟发送 | 旧 `SwitchGate` 与过期 `epoch` 事件零副作用，新输入仅在目标根生效 1 次；MTP 切换 p95 `< 16 ms` | 待验 | 待验 |
-| F03 | M3 | 双审批同路径、旧答复重放、拒绝、重复答复与 500 ms 防误触 | `ApprovalArbiter` 500 ms 内拒绝批准，旧答复拒收，两次拒绝零写入，允许一次仅写一次 | 待验 | 待验 |
+| F01 | M1 | 无终端首启、取消登录、发一句、查代理 | 空启探针 20 s 空闲退回 `宿主 待机`，取消零请求，输入后目标日志与请求各 1，不触碰 `~/.omp/` | 通过（L1/L2/L2.5/L3.5a/L3.5b） | UI 审核通过（Clean）：[welcome](evidence/m1/m1-1-welcome-light.webp) |
+| F02 | M4 | 切根、切回（A→B→A）、多仓/10+ Worktree 切换、刷新与失权后延迟发送 | 切会话为 100% 纯只读（0 SQLite 写、0 锁变动、0 Bun 唤醒、不破坏后台运行态与 `SessionActor` 挂起审批），旧 `worker_incarnation` 拒收且重计 `500 ms` 守卫；MTP 切换 p95 `< 16 ms` | 待验 | 待验 |
+| F03 | M3 | 双审批同路径、旧答复重放、拒绝、重复答复与 500 ms 防误触 | `ApprovalArbiter` 500 ms 内拒绝批准，旧 `worker_incarnation`/旧请求拒收，两次拒绝零写入，允许一次仅写一次 | 待验 | 待验 |
 | F04 | M2 | 万条消息上翻、跨屏选择、搜索与复制 | `El::virtual_rows` 锚点不漂移，命中与复制一致，回底继续跟随 | 待验 | 待验 |
 | F05 | M2 | 流式追加、尾段回写、8 类 `RenderBlock` 超长代码、图片、大 Diff、重建 | 无重复/缺段/截断/旧内容复活 | 待验 | 待验 |
 | F06 | M2 | 中文 IME 合成取消、表情、撤销、多行粘贴 | 候选框跟随、合成零请求、提交一次光标准确 | 待验 | 待验 |
 | F07 | M2 | 带图排队并在生成中重建表面再放行 | 队列（稳定 ID）与 `<= 512 KiB` 分块附件保留，图文各到达目标一次 | 待验 | 待验 |
-| F08 | M4 | 同根双窗、编辑框上沿「接管编辑」、发送与重连 | 单写 Worker 单输入权，只读窗零写入，未知结果先查 MTP/宿主记录 | 待验 | 待验 |
+| F08 | M4 | 同会话多窗并发观测与发送、跨 OS 进程只读锁定与重连 | 同进程多窗平等观测且串行幂等提交，跨进程写同一 `.jsonl` 冲突时只读零写入，未知结果先查 MTP/宿主记录 | 待验 | 待验 |
 | F09 | M6 | 作业未完关末窗后重看 | 作业恰好完成一次，审批/草稿/队列不丢 | 待验 | 待验 |
 | F10 | M4 | `Hot` -> `Cold-MTP` 回收与退出重开后按原文件恢复追加 | 完整 `dispose()` 释放内存，`Cold-MTP -> Hot` 重建 `EditStore`，根 ID 与历史一致且只追加 1 条，邻根不变 | 待验 | 待验 |
-| F11 | M1 | 原生界面、依赖隔离与上游只读审查 | 简体中文、无 Electron/wry/CEF/Web UI、`crates/supervisor` 零 `rune*`/`procwatch`、原生 WebView 仅限 `crates/app/src/webview.rs`（边界见 [decisions.md](decisions.md)）、`vendor/oh-my-pi` 0 修改 | 通过（L1/L2/L3；L3.5 浅/深/霓虹港真机已核，待 `/login kimi-code` 统一收口；L4 待手测）：`py -3 -X utf8 scripts/gate.py --pr` 静态闸门 + `test_gate.py` + `vendor/oh-my-pi` 只读锁 + `crates/supervisor` 零 `rune*`/`procwatch` | 待人工接管（已达返工上限）：![浅色界面](evidence/m1/m1-1-welcome-light.webp) [深色界面](evidence/m1/m1-1-welcome-dark.webp) [霓虹港实景](evidence/m1/m1-1-welcome-scenery-neon.webp)（`welcome.rs:352` 修复后待随 M1.2 一并重拍闭环） |
+| F11 | M1 | 原生界面、依赖隔离与上游只读审查 | 简体中文、无 Electron/wry/CEF/Web UI、`crates/supervisor` 零 `rune*`/`procwatch`/`tokio`、原生 WebView 仅限 `crates/app/src/webview.rs`（边界见 [decisions.md](decisions.md)）、`vendor/oh-my-pi` 0 修改 | 通过（`--pr` + L3.5a/L3.5b） | UI 审核通过（Clean）：[scenery](evidence/m1/m1-1-welcome-scenery-neon.webp) · [approval](evidence/m1/m1-3-approval-card.webp) |
 | F12 | M6 | 生成中切代理、定向发送、审批、回草稿 | 零串发，主草稿完好，含真实模型验证 | 待验 | 待验 |
 | F13 | M3 | 计划、工具卡、审批与恢复 | 批准前不执行，拒绝/崩溃不重写入 | 待验 | 待验 |
 | F14 | M7 | 多仓、Worktree、历史、分叉、队列、任务、代理、LSP 上限与命令 | 列表不预启写 Worker，机器级 LSP `<= 3` 并发且退出 0 残留，隔离目录有日志 | 待验 | 待验 |

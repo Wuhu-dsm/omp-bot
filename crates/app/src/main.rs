@@ -1,10 +1,15 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use omp_app::OmpAppShell;
 use omp_app::shell::assets::{APP_ICON_PNG, TRAY_ICON_PNG};
-use omp_supervisor::{DEFAULT_MAX_CONCURRENT_LSP, SupervisorEngine, WorkerRuntimeConfig};
+use omp_supervisor::{
+    DEFAULT_MAX_CONCURRENT_LSP, SupervisorEngine, SupervisorFrontendBoundary, WorkerRuntimeConfig,
+};
 use rune::{QuitCleanup, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, set_app_icon};
 
 fn detect_portable_root(exe_path: Option<&Path>) -> Option<PathBuf> {
@@ -106,6 +111,9 @@ fn resolve_worker_config_with(
         temp_dir: abs_home.join("tmp"),
         natives_dir,
         persistent_auth: true,
+        default_model: None,
+        extra_env: Vec::new(),
+        scrub_ambient_providers: false,
     })
 }
 
@@ -121,11 +129,10 @@ fn resolve_worker_config(home: &Path) -> Option<WorkerRuntimeConfig> {
 }
 
 fn on_quit_cleanup(s: &mut OmpAppShell, cleanup: QuitCleanup, _tx: &mut Tx) {
+    s.flush_ui_state();
     let sup = s.supervisor_handle();
     std::thread::spawn(move || {
-        if let Ok(mut guard) = sup.lock() {
-            let _ = guard.shutdown();
-        }
+        let _ = sup.shutdown();
         cleanup.finish();
     });
 }
@@ -140,7 +147,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let _ = set_app_icon(APP_ICON_PNG.to_vec());
-    let mut shell = OmpAppShell::new(Box::new(engine));
+    let boundary: Arc<dyn SupervisorFrontendBoundary> = Arc::new(engine);
+    let mut shell = OmpAppShell::new_with_ui_state(boundary, Some(home.join("ui_state.json")));
     shell.refresh_sessions(32)?;
     shell.probe_initial_auth();
     let initial_scheme = shell.color_scheme();

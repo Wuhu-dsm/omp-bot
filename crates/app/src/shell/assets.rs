@@ -12,6 +12,7 @@ pub const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/catboy-app.png");
 pub const TRAY_ICON_PNG: &[u8] = include_bytes!("../../assets/catboy-tray-48.png");
 pub const CATBOY_WGSL: &str = include_str!("../../assets/catboy.wgsl");
 pub const LANDSCAPE_WGSL: &str = include_str!("../../assets/landscape.wgsl");
+pub const SCRIM_WGSL: &str = include_str!("../../assets/scrim.wgsl");
 pub const GEIST_TTF: &[u8] = include_bytes!("../../assets/Geist.ttf");
 pub const IOSKELEY_MONO_TTF: &[u8] = include_bytes!("../../assets/IoskeleyMono.ttf");
 pub const APP_FONTS: &[&[u8]] = &[GEIST_TTF, IOSKELEY_MONO_TTF];
@@ -154,5 +155,15 @@ impl BrandAssets {
                 .uniforms(uniforms)
                 .clock(animate),
         )
+    }
+
+    pub fn scrim_shader(dark: bool) -> ElementShader {
+        let curve = if dark {
+            [0.72, 0.42, 0.10, 0.78]
+        } else {
+            [0.82, 0.56, 0.06, 0.72]
+        };
+        let uniforms = ShaderUniforms::new().vec4(curve);
+        ElementShader::new(&ShaderSpec::new(SCRIM_WGSL)).uniforms(uniforms)
     }
 }

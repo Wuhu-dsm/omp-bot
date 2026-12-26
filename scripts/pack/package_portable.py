@@ -2,10 +2,10 @@
 """Build a portable win32-x64 Catboy (omp-bot 4.0) bundle under dist/.
 
 Temporary packaging policy (docs/decisions.md, until M5.1/M5.2 config UI lands):
-read supported keys (`XAI_OAUTH_TOKEN`, `XAI_API_KEY`, `KIMI_API_KEY`) locally
+read supported keys (`KIMI_API_KEY`, `XAI_OAUTH_TOKEN`, `XAI_API_KEY`) locally
 from `.env.local` / `.env` (or process env), inject unsealed `api_key` rows into
 `<pkg>/data/agent/auth.db`, and default `OMP_DEFAULT_MODEL` in `Catboy.cmd`
-(`xai-oauth/grok-4.6` > `xai/grok-4.6` > `kimi-code/k3.2-flash`). Never touch
+(`kimi-code/k3.2-flash` > `xai-oauth/grok-4.6` > `xai/grok-4.6`). Never touch
 `~/.omp/` and never commit `dist/` or credentials to Git.
 """
 from __future__ import annotations
@@ -18,7 +18,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import zipfile
 
 PACK_DIR = Path(__file__).resolve().parent
@@ -29,21 +28,10 @@ from auth_inject import (  # noqa: E402
     AuthReport,
     resolve_auth_for_pack,
     validate_default_model,
-    verify_auth_db,
 )
+from loopback_verify import run_packaged_loopback_self_test  # noqa: E402
 
 REPO_ROOT = PACK_DIR.parents[1]
-AMBIENT_PROVIDER_ENV_KEYS = (
-    "OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL",
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
-    "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
-    "GROQ_API_KEY", "MISTRAL_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "DEEPSEEK_API_KEY",
-    "CEREBRAS_API_KEY", "TOGETHER_API_KEY", "FIREWORKS_API_KEY", "PERPLEXITY_API_KEY",
-    "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GH_TOKEN",
-    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_BEARER_TOKEN_BEDROCK",
-    "AZURE_OPENAI_API_KEY", "MINIMAX_API_KEY", "MOONSHOT_API_KEY", "ZAI_API_KEY",
-    "OMP_BOT_API_KEY", "CODEX_API_KEY",
-)
 
 
 def _git_output(args: list[str], cwd: Path) -> str:
@@ -84,105 +72,31 @@ def verify_packaged_bundle(
     expected_providers: tuple[str, ...],
     default_model: str | None,
 ) -> dict[str, object]:
-    providers = verify_auth_db(pkg_dir, expect_auth=expect_auth, expected_providers=expected_providers)
-    auth_db = pkg_dir / "data" / "agent" / "auth.db"
+    return run_packaged_loopback_self_test(
+        pkg_dir,
+        expect_auth=expect_auth,
+        expected_providers=expected_providers,
+        default_model=default_model,
+    )
 
-    with tempfile.TemporaryDirectory(prefix="omp-pack-verify-") as tmp:
-        tmp_root = Path(tmp)
-        agent_dir = tmp_root / "agent"
-        agent_dir.mkdir(parents=True, exist_ok=True)
-        if expect_auth:
-            shutil.copy2(auth_db, agent_dir / "auth.db")
-        env = os.environ.copy()
-        scrub_set = set(AMBIENT_PROVIDER_ENV_KEYS)
-        for k in list(env):
-            up = k.upper()
-            if up in scrub_set or up.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_API_BASE", "_BASE_URL")):
-                env.pop(k, None)
-        env.update({
-            "HOME": str(tmp_root),
-            "USERPROFILE": str(tmp_root),
-            "OMP_BOT_HOME": str(tmp_root),
-            "PI_CODING_AGENT_DIR": str(agent_dir),
-            "OMP_DAEMON_DIR": str(tmp_root / "daemon"),
-            "TEMP": str(tmp_root / "tmp"),
-            "TMP": str(tmp_root / "tmp"),
-            "TMPDIR": str(tmp_root / "tmp"),
-            "PI_NATIVES_DIR": str(pkg_dir / "runtime" / "native"),
-        })
-        if expect_auth and default_model:
-            env["OMP_DEFAULT_MODEL"] = default_model
-        else:
-            env.pop("OMP_DEFAULT_MODEL", None)
-        for sub in ("sessions", "daemon", "tmp", "workspace"):
-            (tmp_root / sub).mkdir(parents=True, exist_ok=True)
 
-        bun_exe = pkg_dir / "bun" / "bun.exe"
-        worker_cli = pkg_dir / "runtime" / "omp-worker" / "cli.js"
-        reqs = [
-            {"id": 1, "method": "probe_auth", "params": {"agentDir": str(agent_dir), "authFile": str(agent_dir / "auth.db")}},
-            {
-                "id": 2,
-                "method": "open_session",
-                "params": {
-                    "sessionId": "pack-verify-1",
-                    "cwd": str(tmp_root / "workspace"),
-                    "agentDir": str(agent_dir),
-                    "sessionDir": str(tmp_root / "sessions"),
-                    "authFile": str(agent_dir / "auth.db"),
-                    "mode": "full_repo",
-                    "readOnly": False,
-                    "startMeta": {
-                        "source": "desktop", "channel_id": "local", "thread_id": "pack-verify-1",
-                        "requester": "package-verify", "policy_profile": "default",
-                    },
-                },
-            },
-            {"id": 3, "method": "evict_cold", "params": {"sessionId": "pack-verify-1"}},
-            {"id": 4, "method": "shutdown", "params": {}},
-        ]
-        proc = subprocess.run(
-            [str(bun_exe), "--no-env-file", str(worker_cli), "--stdio"],
-            input="\n".join(json.dumps(r) for r in reqs) + "\n",
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            cwd=str(tmp_root / "workspace"),
-            env=env,
-            timeout=45,
-            check=False,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"bundled worker verification failed (exit {proc.returncode}): {proc.stderr.strip()}")
-        by_id: dict[int, dict[str, object]] = {}
-        for ln in proc.stdout.splitlines():
-            s = ln.strip()
-            if s.startswith("{"):
-                msg = json.loads(s)
-                if isinstance(msg.get("id"), int):
-                    by_id[msg["id"]] = msg
-        for rid in (1, 2, 3, 4):
-            if rid not in by_id or by_id[rid].get("error"):
-                raise RuntimeError(f"bundled worker RPC id={rid} failed: {by_id.get(rid)}; stderr={proc.stderr.strip()}")
-        probe_res = by_id[1].get("result") or {}
-        open_res = by_id[2].get("result") or {}
-        expected_provider = validate_default_model(default_model, providers) if expect_auth else None
-        if expect_auth and (not probe_res.get("configured") or probe_res.get("provider") != expected_provider):
-            raise RuntimeError(f"bundled probe_auth did not resolve {expected_provider}: {by_id[1]}")
-        if open_res.get("temperature") != "hot" or not open_res.get("sessionFile"):
-            raise RuntimeError(f"bundled open_session did not boot hot session: {by_id[2]}")
-        open_auth = open_res.get("auth") or {}
-        if expect_auth and (not open_auth.get("configured") or open_auth.get("provider") != expected_provider):
-            raise RuntimeError(f"bundled open_session auth mismatch (expected {expected_provider}): {by_id[2]}")
-        if (by_id[3].get("result") or {}).get("ok") is not True:
-            raise RuntimeError(f"bundled evict_cold returned non-ok: {by_id[3]}")
-        if (by_id[4].get("result") or {}).get("ok") is not True:
-            raise RuntimeError(f"bundled shutdown returned non-ok: {by_id[4]}")
-        return {
-            "providers_in_auth_db": providers,
-            "probe_auth": probe_res,
-            "open_session": {"temperature": open_res.get("temperature"), "auth": open_auth},
-        }
+def clean_old_bundles(out_dir: Path, keep_name: str) -> list[str]:
+    removed: list[str] = []
+    if not out_dir.is_dir():
+        return removed
+    keep_zip = f"{keep_name}.zip"
+    for item in sorted(out_dir.iterdir()):
+        if not item.name.startswith("catboy-"):
+            continue
+        if item.name in (keep_name, keep_zip):
+            continue
+        if item.is_dir():
+            shutil.rmtree(item)
+            removed.append(item.name)
+        elif item.is_file() and item.suffix.lower() == ".zip":
+            item.unlink()
+            removed.append(item.name)
+    return removed
 
 
 def build_catboy_cmd(default_model: str | None) -> str:
@@ -262,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-build", action="store_true", help="Reuse existing release omp-app.exe")
     parser.add_argument("--skip-zip", action="store_true", help="Skip creating .zip archive")
     parser.add_argument("--skip-verify", action="store_true", help="Skip post-package worker verification")
+    parser.add_argument("--clean-old", action="store_true", help="Prune stale dist/catboy-* bundles before packaging")
     args = parser.parse_args(argv)
 
     bun_bin = Path(shutil.which("bun") or "")
@@ -284,7 +199,12 @@ def main(argv: list[str] | None = None) -> int:
     if not exe_src.is_file():
         raise RuntimeError(f"release binary not found: {exe_src}")
 
-    pkg_dir = args.out_dir.resolve() / args.name
+    out_dir = args.out_dir.resolve()
+    if args.clean_old:
+        pruned = clean_old_bundles(out_dir, args.name)
+        if pruned:
+            print(f"[CLEAN] Pruned stale bundle(s): {', '.join(pruned)}")
+    pkg_dir = out_dir / args.name
     if pkg_dir.exists():
         shutil.rmtree(pkg_dir)
     for rel in ("bun", "data/agent", "runtime/native", "runtime/omp-worker"):
