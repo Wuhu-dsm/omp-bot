@@ -1,5 +1,7 @@
 # 5.0 技术架构落地方案
 
+> [当前交付范围](../../decisions.md#当前交付范围)优先。M0、M1 仅交付 macOS，Windows 相关任务与实测延期。
+
 [开发任务](backlog.md) · [路线图](roadmap.md) · [现行接口](contracts.md) · [存储说明](ownership.md) · [旧版复用](reuse.md) · [证据与缺口](readiness.md)
 
 **macOS 与 Windows 同期交付 Swift 原生桌面。每台设备运行一个用户级 TypeScript 服务和独立的 OMP 执行进程。** 桌面始终只连接一个本机服务。首版限定单用户、单配置域、单工作区。Bot、远程网关和多用户托管不在首版范围。

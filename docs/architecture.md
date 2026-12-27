@@ -1,5 +1,7 @@
 # 5.0 架构核查
 
+> [当前交付范围](decisions.md#当前交付范围)优先。M0、M1 仅交付 macOS，Windows 相关任务与实测延期。
+
 [目标架构](proposals/5.0/architecture.md) · [当前接口](proposals/5.0/contracts.md) · [存储与恢复](proposals/5.0/ownership.md) · [开发任务](proposals/5.0/backlog.md) · [验收结果](acceptance.md)
 
 **现有无界面链路符合讨论确定的进程分工与数据边界。可以进入服务和客户端协议开发。** 还不能以此承诺正式安装后能由系统自动重启、Windows 与 macOS 能力相同，或所有外部操作恰好发生一次。旧工程保留在 `dev4.0`。本分支只有两个 Bun 工作区，Swift 目前是独立编译的客户端样例。

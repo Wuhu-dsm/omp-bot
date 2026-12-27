@@ -1,5 +1,7 @@
 # 5.0 测试与门禁
 
+> [当前交付范围](decisions.md#当前交付范围)优先。M0、M1 仅交付 macOS，Windows 相关任务与实测延期。
+
 [架构核查](architecture.md) · [验收规格](manual-acceptance/README.md) · [正式结果](acceptance.md) · [上游台账](fork-ledger.md)
 
 ## 日常用法

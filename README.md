@@ -1,6 +1,6 @@
 # omp-bot 5.0
 
-macOS 和 Windows 同期开发的原生桌面客户端。当前分支提供可运行的**无界面验证链路**。已接通本机双工 IPC、持久任务、独立 OMP 执行、历史与故障恢复。正式桌面和系统托管入口仍待开发。
+macOS 原生桌面客户端。Windows 按[最新决策](docs/decisions.md#当前交付范围)延期。当前分支提供可运行的**无界面验证链路**。已接通本机双工 IPC、持久任务、独立 OMP 执行、历史与故障恢复。正式桌面和系统托管入口仍待开发。
 
 `Swift 客户端 → 本机 TypeScript Server ⇄ 独立 Runner → OMP SDK`
 
@@ -18,6 +18,6 @@ macOS 和 Windows 同期开发的原生桌面客户端。当前分支提供可�
 | 核对功能和原稿 | [验收总表](docs/acceptance.md) · [需求迁移](docs/proposals/5.0/reuse.md) · [原型矩阵](docs/ui-spec.md) |
 | 查历史验证依据 | [开发准备](docs/proposals/5.0/readiness.md) · [研究与验证索引](docs/proposals/5.0/README.md) |
 
-首轮可并行做 T01 公开协议、T02 正式服务启动和 T03 产品库迁移。Windows 真机验证待补，性能工作延期到 T30。功能回归使用隔离 SDK 和无认证的本机回环服务，不需要配置真实模型。
+首轮可并行做 T01 公开协议、T02 正式服务启动和 T03 产品库迁移。Windows 开发与验证延期，性能工作延期到 T30。功能回归使用隔离 SDK 和无认证的本机回环服务，不需要配置真实模型。
 
 `dev5.0` 只保留新架构。历史程序、打包脚本及旧版测试结果留在 `dev4.0`。产品资产位于 `assets/desktop/`，`ui-reference/` 为既有设计原件，不参与产品构建。

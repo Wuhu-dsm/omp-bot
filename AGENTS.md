@@ -1,5 +1,7 @@
 # omp-bot 5.0 开发约定
 
+[当前交付范围](docs/decisions.md#当前交付范围)优先于旧的双端计划。M0、M1 仅开发、验收 macOS。Windows 延期，保留需求与已有样例。每个 M 收尾时合并重复夹具，删除本轮临时产物，按同一候选逐项核对实际执行与反例。
+
 开工核对 `dev5.0`、上游跟踪关系、`git status --short`，记录 `base = git rev-parse HEAD`。仅在当前分支落后其远端、无本地冲突且能安全快进时执行 `git pull --ff-only`。并发或高风险任务用独立 worktree，只带回本次差异。保留他人的暂存、未提交与未跟踪文件。旧工程留在 `dev4.0`，不跨分支回写。
 
 ## 实施与复核
@@ -13,7 +15,7 @@
 
 - **分层**　Swift 原生桌面仅用公开双工 IPC。TypeScript Server 使用 Bun、Zod 和产品 SQLite，独占业务写。独立 Runner 经 `runtime/omp-adapter` 调用 OMP SDK。冷读只用适配包的只读入口，不改业务状态、锁或执行租约，不唤醒 Runner。按[存储与恢复约定](docs/proposals/5.0/ownership.md)保持受理先提交、同会话串行、执行代次隔离、未知结果禁止自动重发。审批归原尝试与调用，切回重新计满 500 ms。首版不接 Bot 或外部网关。
 - **上游只读**　版本与构建以[上游台账](docs/fork-ledger.md)为准。禁改 `vendor/oh-my-pi`、做补丁或私有上游提交、使用 `runRpcMode` 或改 `gen:rpc`。在独立导出目录用上游 `build:native`，通过 `PI_NATIVES_DIR` 加载。
-- **环境**　新增或下载软件先列名称与来源并等批准。进程启动前使用环境白名单，隔离 `OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP/TMP` 和缓存。禁止触碰真实 `~/.omp/` 与凭据，不加载本地环境文件。真实模型只留用户手动操作，不制作密钥入口。
-- **可见界面**　两端同期交付。原型先行，先读 HTML、JS 和实时渲染，按[矩阵](docs/ui-spec.md)核对 `Signed` 或 `TextDecisionOnly`。保全既有 `ui-reference/`，禁止将新增草稿入库或由产品引用原型。简体中文、统一动效，复合组件不降级为文字。仅隔离预览抽屉可用系统 WebView，禁止宿主桥与凭据暴露。
+- **环境**　新增或下载软件先列名称与来源并等批准。进程启动前使用环境白名单，隔离 `OMP_BOT_HOME`、`PI_CODING_AGENT_DIR`、`OMP_DAEMON_DIR`、`HOME`、`USERPROFILE`、`TEMP/TMP` 和缓存。禁止触碰真实 `~/.omp/` 与凭据，不加载本地环境文件。仅本轮获准单独调试 kimi-3.2-flash，限隔离合成数据。仅调试进程按名读取指定密钥，禁止导入整个环境文件、记录或打包密钥。门禁和真窗 QA 仍使用无认证回环。
+- **可见界面**　当前只交付 macOS。原型先行，先读 HTML、JS 和实时渲染，按[矩阵](docs/ui-spec.md)核对 `Signed` 或 `TextDecisionOnly`。保全既有 `ui-reference/`，禁止将新增草稿入库或由产品引用原型。简体中文、统一动效，复合组件不降级为文字。仅隔离预览抽屉可用系统 WebView，禁止宿主桥与凭据暴露。
 - **真窗**　常规开发和评审不开可见窗口。独立 [QA](.agents/agents/omp-bot-ui-qa.md) 只在对应阶段按授权操作，不改业务代码。L3.5a 真实窗口，L3.5b 正式包。L4 仅保留中文 IME 候选、跨屏 DPI、高刷主观流畅度和托盘物理手感。
 - **精简与实测**　生产源码超 500 行告警、超 800 行阻断。禁新增顶层脚本、`prove_*` / `check_*` / `verify_*` 或 `experiments/`。L3 产品冒烟最多三条。Windows 内存按 `WorkingSetPrivate`、`PrivateUsage`、`WorkingSet` 分列，禁估算、插值或用 GC 低点代替稳态。
