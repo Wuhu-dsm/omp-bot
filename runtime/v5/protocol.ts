@@ -60,10 +60,13 @@ const methods = z.discriminatedUnion("method", [
     before: z.number().int().positive().optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
+  request("runs.lookup", { request: name }),
+  request("runs.forget", { id: name }),
   request("runs.get", { id: name }),
   request("runs.cancel", { id: name }),
   request("approvals.focus", { conversation: name.nullable() }),
   request("sessions.list", {}),
+  request("sessions.page", page),
   request("sessions.snapshot", { conversation: name }),
   request("sessions.history", { ...page, conversation: name, leaf: entry.optional() }),
   request("sessions.search", {
@@ -228,6 +231,7 @@ export const failure = z.strictObject({
   ...envelope,
   error: z.strictObject({ code: z.literal(-32000), message: z.enum(errors) }),
 });
+const sessions = z.array(task.omit({ reason: true }));
 const results = {
   hello: z.strictObject({
     version: z.literal(1),
@@ -238,11 +242,14 @@ const results = {
   "runs.review": review,
   "runs.resolve": z.strictObject({ id: name, request: name, action, duplicate: z.boolean() }),
   "runs.list": z.array(task),
+  "runs.lookup": task.nullable(),
+  "runs.forget": z.strictObject({ cleared: z.boolean() }),
   "runs.get": task,
   "runs.cancel": task,
   "approvals.focus": z.strictObject({ conversation }),
   "sessions.checkout": admitted,
-  "sessions.list": z.array(task.omit({ reason: true })),
+  "sessions.list": sessions,
+  "sessions.page": z.strictObject({ items: sessions, next: z.string().nullable(), revision: count }),
   "sessions.snapshot": z.strictObject({ items: z.array(message), version: version.nullable() }),
   "sessions.history": history,
   "sessions.search": history,

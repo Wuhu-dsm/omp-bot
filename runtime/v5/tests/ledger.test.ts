@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ledger } from "../server/ledger.ts";
@@ -98,3 +99,271 @@ test("no acknowledgement on failed commit", () =>
     expect(l.hasWork()).toBe(false);
     expect(l.db.query("SELECT id FROM conversations").all()).toHaveLength(0);
   }));
+
+function legacy(check: (file: string, old: Database) => void) {
+  const root = mkdtempSync(join(tmpdir(), "v5-upgrade-"));
+  const file = join(root, "tasks.db");
+  const old = new Database(file, { create: true, strict: true });
+  try {
+    old.exec(`PRAGMA journal_mode=WAL;
+      CREATE TABLE controller(id INTEGER PRIMARY KEY, epoch INTEGER NOT NULL);
+      CREATE TABLE conversations(id TEXT PRIMARY KEY, sdk TEXT UNIQUE, file TEXT UNIQUE);
+      CREATE TABLE display_offsets(sdk TEXT PRIMARY KEY REFERENCES conversations(sdk), hint TEXT NOT NULL);
+      CREATE TABLE runs(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, request TEXT NOT NULL UNIQUE,
+        digest TEXT NOT NULL, input TEXT, conversation TEXT NOT NULL REFERENCES conversations(id), state TEXT NOT NULL,
+        worker TEXT, attempt TEXT UNIQUE, receipt TEXT, reason TEXT, kind TEXT NOT NULL DEFAULT 'prompt',
+        checkpoint TEXT, retryVersion TEXT);
+      CREATE TABLE decisions(call TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), attempt TEXT NOT NULL,
+        decision TEXT NOT NULL, epoch INTEGER NOT NULL, decided INTEGER NOT NULL);
+      CREATE TABLE resolutions(request TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), attempt TEXT NOT NULL UNIQUE,
+        action TEXT NOT NULL, reason TEXT, epoch INTEGER NOT NULL, decided INTEGER NOT NULL);
+      INSERT INTO controller VALUES(1,7);
+      INSERT INTO conversations VALUES('alpha','s1','s1.jsonl'), ('beta',NULL,NULL);
+      INSERT INTO display_offsets VALUES('s1','old');
+      INSERT INTO runs(id,request,digest,input,conversation,state,attempt) VALUES
+        ('u','q1','d1','inspect','alpha','uncertain','current'),
+        ('q','q2','d2','wait','alpha','queued',NULL),
+        ('f','q3','d3','failed','beta','failed','prior');
+      INSERT INTO decisions VALUES('tool','u','current','once',7,1);
+      INSERT INTO resolutions VALUES('retry','u','previous','retry','lost',6,2);`);
+    check(file, old);
+  } finally {
+    old.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("upgrade and reopen a populated unversioned ledger", () =>
+  legacy((file) => {
+    let ledger = new Ledger(file);
+    try {
+      const backup = file + ".pre-v1";
+      expect(statSync(backup).mode & 0o777).toBe(0o600);
+      const copy = new Database(backup, { readonly: true });
+      try {
+        expect(copy.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+        expect(copy.query("SELECT epoch FROM controller").get()).toEqual({ epoch: 7 });
+        expect(copy.query("SELECT input FROM runs ORDER BY seq").all()).toEqual([
+          { input: "inspect" }, { input: "wait" }, { input: "failed" },
+        ]);
+      } finally {
+        copy.close();
+      }
+      const saved = readFileSync(backup);
+      ledger.db.exec("DROP TABLE display_offsets");
+      ledger.close();
+      ledger = new Ledger(file);
+      expect(readFileSync(backup)).toEqual(saved);
+      expect(ledger.epoch).toBe(9);
+      expect(ledger.hint(binding)).toBeUndefined();
+      expect(ledger.db.query("PRAGMA user_version").get()).toEqual({ user_version: 1 });
+      expect(ledger.binding("alpha")).toEqual(binding);
+      expect(ledger.decision("current", "tool")).toBe("once");
+      expect(ledger.audit("u", "current")).toMatchObject({ retryCount: 1, priorDecisionCount: 1 });
+      expect(ledger.get("u")).toMatchObject({ attempt: "current", state: "uncertain", input: "inspect" });
+      expect(ledger.get("f")?.input).toBe("failed");
+      expect(ledger.runs({})).toHaveLength(3);
+      expect(ledger.claim("worker")).toBeNull();
+      ledger.resolve({ id: "u", request: "checked", token: "checked", action: "confirm" }, "current", "");
+      expect(ledger.claim("worker")).toMatchObject({ id: "q", input: "wait", binding });
+    } finally {
+      ledger.close();
+    }
+  }));
+
+test("roll back schema and work on interrupted upgrade", () =>
+  legacy((file, old) => {
+    old.exec(`CREATE TRIGGER stop BEFORE UPDATE ON controller BEGIN SELECT RAISE(ABORT,'interrupted'); END;`);
+    const schema = () => old.query("SELECT type,name,sql FROM sqlite_schema ORDER BY name").all();
+    const before = schema();
+    expect(() => new Ledger(file)).toThrow("interrupted");
+    expect(schema()).toEqual(before);
+    expect(old.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+    expect(old.query("SELECT epoch FROM controller").get()).toEqual({ epoch: 7 });
+    old.exec("DROP TRIGGER stop");
+    const db = new Ledger(file);
+    try {
+      expect(db.epoch).toBe(8);
+      expect(db.get("u")).toMatchObject({ input: "inspect", state: "uncertain", attempt: "current" });
+      expect(db.decision("current", "tool")).toBe("once");
+    } finally {
+      db.close();
+    }
+  }));
+
+test("refuse future and unrelated storage before writing", () => {
+  const root = mkdtempSync(join(tmpdir(), "v5-unknown-"));
+  try {
+    for (const version of [0, 1, 99]) {
+      const file = join(root, version + ".db");
+      const whole = new Database(file);
+      whole.exec(`CREATE TABLE personal(id INTEGER); INSERT INTO personal VALUES(9); PRAGMA user_version=${version};`);
+      whole.close();
+      const before = readFileSync(file);
+      expect(() => new Ledger(file)).toThrow("unsupported_schema");
+      expect(readFileSync(file)).toEqual(before);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("wait for the prior writer and back up its committed work", () =>
+  legacy((file, old) => {
+    old.exec("BEGIN IMMEDIATE; UPDATE runs SET input='changed' WHERE id='q'");
+    expect(() => new Ledger(file)).toThrow(/locked|busy/i);
+    old.exec("COMMIT");
+    const db = new Ledger(file);
+    try {
+      expect(db.get("q")?.input).toBe("changed");
+      const backup = new Database(file + ".pre-v1", { readonly: true });
+      try {
+        expect(backup.query("SELECT input FROM runs WHERE id='q'").get()).toEqual({ input: "changed" });
+      } finally {
+        backup.close();
+      }
+    } finally {
+      db.close();
+    }
+  }));
+
+test("forget only failed payloads without releasing idempotency keys", () =>
+  trial((l, restart) => {
+    const first = l.submit(a);
+    const before = Date.now();
+    l.finish(l.claim("worker")!, { state: "failed" });
+    const expiry = l.db.query<{ inputExpiresAt: number }, []>("SELECT inputExpiresAt FROM runs").get()!;
+    expect(expiry.inputExpiresAt).toBeGreaterThanOrEqual(before + 7 * 86400000);
+    expect(expiry.inputExpiresAt).toBeLessThanOrEqual(Date.now() + 7 * 86400000);
+    const second = l.submit(b);
+    const key = l.claim("worker")!;
+    l.authorize(key, binding);
+    expect(l.forget(key.id)).toEqual({ cleared: false });
+    l.lost(l.get(key.id)!);
+    const third = l.submit(c);
+    expect(l.forget(second.id)).toEqual({ cleared: false });
+    expect(l.forget(third.id)).toEqual({ cleared: false });
+    expect(l.forget(first.id)).toEqual({ cleared: true });
+    l = restart();
+    expect(l.forget(first.id)).toEqual({ cleared: false });
+    expect(l.get(first.id)).toMatchObject({ state: "failed", input: null });
+    expect(l.get(second.id)).toMatchObject({ state: "uncertain", input: b.text });
+    expect(l.get(third.id)).toMatchObject({ state: "queued", input: c.text });
+    expect(l.submit(a)).toMatchObject({ id: first.id, duplicate: true });
+    expect(() => l.submit({ ...a, text: "other" })).toThrow("request_conflict");
+  }));
+
+test("expire failed payloads at startup and while open", async () => {
+  const root = mkdtempSync(join(tmpdir(), "v5-expire-"));
+  const file = join(root, "tasks.db");
+  let db = new Ledger(file);
+  try {
+    const old = db.submit(a);
+    db.finish(db.claim("w")!, { state: "failed" });
+    const recent = db.submit(b);
+    db.finish(db.claim("w")!, { state: "failed" });
+    const pending = db.submit(c);
+    db.finish(db.claim("w")!, { state: "uncertain" });
+    db.db.run("UPDATE runs SET inputExpiresAt=1 WHERE id=?", [old.id]);
+    db.db.run("UPDATE runs SET inputExpiresAt=? WHERE id=?", [Date.now() + 500, recent.id]);
+    db.close();
+    db = new Ledger(file);
+    expect(db.get(old.id)?.input).toBeNull();
+    expect(db.get(recent.id)?.input).toBe(b.text);
+    const deadline = performance.now() + 4000;
+    while (db.get(recent.id)?.input && performance.now() < deadline) await Bun.sleep(20);
+    expect(db.get(recent.id)?.input).toBeNull();
+    expect(db.get(pending.id)?.input).toBe(c.text);
+    expect(db.submit(a)).toMatchObject({ id: old.id, duplicate: true });
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("page a stable conversation order across writes and reopen", () =>
+  trial((l, restart) => {
+    const names = Array.from({ length: 1003 }, (_, i) => "c" + i);
+    const ids = new Map<string, string>();
+    l.db.transaction(() => {
+      for (const name of [...names, "c10", "c80"])
+        ids.set(name, l.submit({ conversation: name, request: crypto.randomUUID(), text: "same" }).id);
+    })();
+    const expected = ["c80", "c10", ...names.reverse().filter((n) => n !== "c10" && n !== "c80")];
+    const changes = () => l.db.query("SELECT total_changes() AS n").get();
+    const before = changes();
+    const first = l.page({ limit: 63 });
+    expect(first.revision).toBe(1005);
+    expect(first.items).toHaveLength(63);
+    expect(l.list()).toEqual(first.items.slice(0, 32));
+    expect(changes()).toEqual(before);
+    l.submit({ conversation: "c11", request: "move", text: "new" });
+    l.submit({ conversation: "c1002", request: "seen", text: "new" });
+    l.submit({ conversation: "fresh", request: "fresh", text: "new" });
+    l.cancel(ids.get("c12")!);
+    l = restart();
+    const prior = changes();
+    const rows = [...first.items];
+    let cursor = first.next;
+    while (cursor && rows.length <= expected.length) {
+      const page = l.page({ cursor, limit: 73 });
+      expect(page.revision).toBe(1005);
+      expect(page.items.length).toBeGreaterThan(0);
+      rows.push(...page.items);
+      cursor = page.next;
+    }
+    expect(cursor).toBeNull();
+    expect(rows.map((row) => row.conversation)).toEqual(expected);
+    expect(rows.map((row) => row.id)).toEqual(expected.map((name) => ids.get(name)!));
+    expect(rows.find((row) => row.conversation === "c12")?.state).toBe("cancelled");
+    expect(l.page({ limit: 3 }).items.map((row) => row.conversation)).toEqual(["fresh", "c1002", "c11"]);
+    expect(changes()).toEqual(prior);
+  }));
+
+test("reject damaged or foreign conversation cursors", () =>
+  trial((l) => {
+    expect(l.page({})).toEqual({ items: [], next: null, revision: 0 });
+    l.submit(a);
+    l.submit(c);
+    expect(l.page({ limit: 2 }).next).toBeNull();
+    const first = l.page({ limit: 1 });
+    expect(first.next).toBeString();
+    for (const cursor of ["invalid", first.next + "0", "", "9.2.1"])
+      expect(() => l.page({ cursor })).toThrow("stale_cursor");
+    trial((other) => {
+      other.submit(a);
+      other.submit(c);
+      expect(() => other.page({ cursor: first.next! })).toThrow("stale_cursor");
+    });
+  }));
+
+test("recover a public task by request after restart", () =>
+  trial((db, restart) => {
+    expect(db.lookup(a.request)).toBeNull();
+    const { id } = db.submit(a);
+    db.claim("worker");
+    db = restart();
+    expect(db.lookup(a.request)).toEqual({ id, conversation: "alpha", seq: 1, state: "preparing", reason: null });
+    expect(db.lookup(id)).toBeNull();
+  }));
+
+test("refuse an incomplete stamped ledger without claiming its epoch", () => {
+  const root = mkdtempSync(join(tmpdir(), "v5-schema-"));
+  const file = join(root, "tasks.db");
+  try {
+    const first = new Ledger(file);
+    first.submit(a);
+    first.db.exec("DROP TABLE decisions");
+    first.close();
+    expect(() => new Ledger(file)).toThrow("unsupported_schema");
+    const inspect = new Database(file, { readonly: true });
+    try {
+      expect(inspect.query("SELECT epoch FROM controller").get()).toEqual({ epoch: 1 });
+      expect(inspect.query("SELECT input FROM runs").get()).toEqual({ input: a.text });
+    } finally {
+      inspect.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

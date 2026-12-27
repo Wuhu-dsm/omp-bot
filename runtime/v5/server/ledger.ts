@@ -1,6 +1,7 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding, Page } from "@omp-bot/omp-adapter/history";
+import { active, blocker, openStore, retentionMs } from "./migration.ts";
 
 import type { State, Submit, Decision, Resolution } from "../protocol.ts";
 import type { Key, Result, Prepare } from "../execution.ts";
@@ -32,8 +33,6 @@ export function receiptFor(task: Task, proof: Page["proof"]) {
   return proof.receipt;
 }
 
-const active = "('preparing','running','waiting','cancelling')";
-const blocker = "('queued','preparing','running','waiting','cancelling','uncertain')";
 export const publicTask = ({ id, conversation, state, reason, seq }: Task) => ({
   id,
   conversation,
@@ -47,71 +46,44 @@ export class Ledger {
   readonly db: Database;
   readonly epoch: number;
 
+  private expiry?: ReturnType<typeof setTimeout>;
+
   constructor(file: string) {
-    const db = (this.db = new Database(file, { create: true, strict: true }));
-    db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
-      CREATE TABLE IF NOT EXISTS controller (id INTEGER PRIMARY KEY CHECK(id=1), epoch INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS conversations (
-        id TEXT PRIMARY KEY, sdk TEXT UNIQUE, file TEXT UNIQUE
-      );
-      CREATE TABLE IF NOT EXISTS display_offsets (
-        sdk TEXT PRIMARY KEY REFERENCES conversations(sdk) ON DELETE CASCADE,
-        hint TEXT NOT NULL CHECK(length(hint)<=8192)
-      );
-      CREATE TABLE IF NOT EXISTS runs (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-        request TEXT NOT NULL UNIQUE, digest TEXT NOT NULL, input TEXT,
-        conversation TEXT NOT NULL REFERENCES conversations(id), state TEXT NOT NULL,
-        worker TEXT, attempt TEXT UNIQUE, receipt TEXT, reason TEXT
-      );
-      CREATE UNIQUE INDEX IF NOT EXISTS single_writer ON runs(conversation) WHERE state IN ${active};
-      CREATE INDEX IF NOT EXISTS fifo ON runs(conversation,seq) WHERE state IN ${blocker};
-      CREATE INDEX IF NOT EXISTS history ON runs(conversation,seq);
-      CREATE INDEX IF NOT EXISTS ready ON runs(seq) WHERE state='queued';
-      CREATE TABLE IF NOT EXISTS resolutions (
-        request TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), attempt TEXT NOT NULL UNIQUE,
-        action TEXT NOT NULL, reason TEXT, epoch INTEGER NOT NULL, decided INTEGER NOT NULL
-      );`);
-    this.migrate();
-    this.epoch = db
-      .query<{ epoch: number }, []>(
-        `INSERT INTO controller VALUES(1,1)
-      ON CONFLICT(id) DO UPDATE SET epoch=epoch+1 RETURNING epoch`,
-      )
-      .get()!.epoch;
+    const { db, epoch } = openStore(file);
+    this.db = db;
+    this.epoch = epoch;
+    this.expire();
   }
 
-  // A retry rotates the attempt. Preserve old approval rows against the stable run ID,
-  // never against a mutable foreign key. The upgrade and data copy commit together.
-  private migrate() {
-    const db = this.db;
-    const fields = (table: string) =>
-      db.query<{ name: string }, []>("PRAGMA table_info(" + table + ")").all();
-    db.transaction(() => {
-      const runs = fields("runs");
-      if (!runs.some((r) => r.name === "kind"))
-        db.exec("ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'prompt'");
-      if (!runs.some((r) => r.name === "checkpoint"))
-        db.exec("ALTER TABLE runs ADD COLUMN checkpoint TEXT");
-      if (!runs.some((r) => r.name === "retryVersion"))
-        db.exec("ALTER TABLE runs ADD COLUMN retryVersion TEXT");
-      const decisions = fields("decisions");
-      if (!decisions.some((d) => d.name === "run")) {
-        if (decisions.length) db.exec("ALTER TABLE decisions RENAME TO old_decisions");
-        db.exec(`CREATE TABLE decisions (
-          call TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES runs(id), attempt TEXT NOT NULL,
-          decision TEXT NOT NULL, epoch INTEGER NOT NULL, decided INTEGER NOT NULL
-        )`);
-        if (decisions.length)
-          db.exec(`INSERT INTO decisions
-          SELECT call,(SELECT id FROM runs WHERE runs.attempt=d.attempt),attempt,decision,epoch,decided
-          FROM old_decisions d;
-          DROP TABLE old_decisions;`);
-      }
-      db.exec("CREATE INDEX IF NOT EXISTS run_decisions ON decisions(run)");
-      db.exec("CREATE INDEX IF NOT EXISTS past_resolutions ON resolutions(run)");
-      db.exec("CREATE INDEX IF NOT EXISTS branch_moves ON runs(conversation) WHERE kind='checkout'");
-    }).immediate();
+  private expire() {
+    const now = Date.now();
+    let next: number | null;
+    try {
+      this.db.run("UPDATE runs SET input=NULL,inputExpiresAt=NULL WHERE state='failed' AND inputExpiresAt<=?", [now]);
+      next = this.db.query<{ next: number | null }, []>(
+        "SELECT min(inputExpiresAt) AS next FROM runs WHERE inputExpiresAt IS NOT NULL AND state='failed'",
+      ).get()!.next;
+    } catch {
+      console.error("failed input cleanup deferred");
+      next = now + 60000;
+    }
+    this.expiry = next === null
+      ? undefined
+      : setTimeout(() => this.expire(), Math.min(next - now, retentionMs)).unref();
+  }
+
+  forget(id: string) {
+    const result = this.db.run(
+      "UPDATE runs SET input=NULL,inputExpiresAt=NULL WHERE id=? AND state='failed' AND input IS NOT NULL",
+      [id],
+    );
+    return { cleared: result.changes === 1 };
+  }
+
+  lookup(request: string) {
+    return this.db.query<ReturnType<typeof publicTask>, [string]>(
+      "SELECT id,conversation,state,reason,seq FROM runs WHERE request=?",
+    ).get(request);
   }
 
   submit(intent: Submit, validate?: (version: string) => void) {
@@ -316,13 +288,37 @@ export class Ledger {
   }
 
   list(limit = 32) {
-    return this.db
-      .query(
-        `SELECT id,conversation,state,seq FROM runs WHERE seq IN (
-      SELECT max(seq) FROM runs GROUP BY conversation ORDER BY max(seq) DESC LIMIT ?
-    ) ORDER BY seq DESC`,
-      )
-      .all(limit);
+    return this.page({ limit }).items;
+  }
+
+  page({ limit = 32, cursor }: { limit?: number; cursor?: string }) {
+    const parts = cursor?.split(".");
+    const top = parts ? Number(parts[0]) : Number.MAX_SAFE_INTEGER;
+    const before = parts ? Number(parts[1]) : Number.MAX_SAFE_INTEGER;
+    if (!Number.isSafeInteger(top) || !Number.isSafeInteger(before) || before < 1 || before > top)
+      throw Error("stale_cursor");
+    const head = this.db.query<{ seq: number; id: string }, [number]>(
+      "SELECT seq,id FROM runs WHERE seq<=? ORDER BY seq DESC LIMIT 1",
+    ).get(top);
+    if (!head) {
+      if (cursor !== undefined) throw Error("stale_cursor");
+      return { revision: 0, items: [], next: null };
+    }
+    const revision = head.seq;
+    const token = (seq: number) => {
+      const key = revision + "." + seq;
+      return key + "." + createHash("sha256").update(key + "." + head.id).digest("base64url");
+    };
+    if (cursor !== undefined && cursor !== token(before)) throw Error("stale_cursor");
+    type Item = Pick<Task, "id" | "conversation" | "state" | "seq">;
+    const items = this.db.query<Item, [number, number, number]>(
+      `SELECT id,conversation,state,seq FROM runs r WHERE r.seq<? AND NOT EXISTS (
+        SELECT 1 FROM runs n WHERE n.conversation=r.conversation AND n.seq>r.seq AND n.seq<=?
+      ) ORDER BY r.seq DESC LIMIT ?`,
+    ).all(cursor === undefined ? revision + 1 : before, revision, limit + 1);
+    const next = items.length > limit ? token(items[limit - 1]!.seq) : null;
+    if (next) items.pop();
+    return { revision, items, next };
   }
 
   live() {
@@ -432,24 +428,27 @@ export class Ledger {
 
   finish({ id, attempt }: Key, result: Result) {
     if (result.state === "completed" && !result.receipt) throw Error("missing_receipt");
-    return (
-      this.db.run(
-        `UPDATE runs SET state=?,receipt=?,reason=?,
-      retryVersion=NULL,
-      checkpoint=CASE WHEN ?='uncertain' THEN checkpoint ELSE NULL END,
-      input=CASE WHEN ? IN ('completed','cancelled') THEN NULL ELSE input END
-      WHERE id=? AND attempt=? AND state IN ${active}`,
-        [
-          result.state,
-          result.receipt ?? null,
-          result.reason ?? null,
-          result.state,
-          result.state,
-          id,
-          attempt,
-        ],
-      ).changes === 1
+    const failed = result.state === "failed";
+    const saved = this.db.run(
+      `UPDATE runs SET state=?,receipt=?,reason=?,inputExpiresAt=?,
+        retryVersion=NULL,
+        checkpoint=CASE WHEN ?='uncertain' THEN checkpoint ELSE NULL END,
+        input=CASE WHEN ? IN ('completed','cancelled') THEN NULL ELSE input END
+        WHERE id=? AND attempt=? AND state IN ${active}`,
+      [
+        result.state,
+        result.receipt ?? null,
+        result.reason ?? null,
+        failed ? Date.now() + retentionMs : null,
+        result.state,
+        result.state,
+        id,
+        attempt,
+      ],
     );
+    if (saved.changes && failed && !this.expiry)
+      this.expiry = setTimeout(() => this.expire(), retentionMs).unref();
+    return saved.changes === 1;
   }
 
   /** Only after the prior writer is fenced. Never turn a possibly dispatched run into a retry. */
@@ -469,6 +468,7 @@ export class Ledger {
   }
 
   close() {
+    clearTimeout(this.expiry);
     this.db.close();
   }
 }

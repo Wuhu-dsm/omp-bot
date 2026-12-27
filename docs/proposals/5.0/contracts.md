@@ -4,7 +4,7 @@
 
 [架构边界](architecture.md) · [实施任务](backlog.md) · [存储分工](ownership.md)
 
-本页描述当前验证版。正式启动器、Swift 共享包及 `sessions.page` 分页均为后续计划。新客户端不能把这些计划当成已实现的方法。
+本页描述当前验证版。新增的分页、查询原意图与清除失败输入均需协商 `desktop`。
 
 ## v1 接口清单
 
@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | `hello` | 协议版本与 Server 代次 `epoch` | 只在新连接发起。握手失败断开。发送可选 `capabilities: ["desktop"]` 后只启用服务明确返回的能力。旧握手仍只返回版本和代次。 |
 | `sessions.list` | 最近 32 个会话的最新任务号、会话号、状态和顺序号 | 只读首屏。不能代替完整会话清单。 |
+| `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列，任务状态可更新。新增提交刷新后可见。 |
 | `sessions.snapshot` | `items`、`version` | 无绑定时返回空页和空版本。原文件不可读时返回错误。 |
 | `sessions.history` | 活动或预览路径上的一页记录、下一页游标与版本 | 只读。失效后从首页重取。 |
 | `sessions.search` | 字面命中、下一页游标与版本 | 只读。同一查询和范围才可续页。 |
@@ -23,6 +24,8 @@
 | `sessions.checkout` | 任务摘要与 `duplicate` | 调度写操作。要求目标和版本，丢失应答原样重发。 |
 | `runs.submit` | 任务摘要与 `duplicate` | 持久受理。同意图重发使用原 `request`。 |
 | `runs.list` | 按顺序号倒序的任务摘要数组 | 只读。使用 `before` 加载旧任务，重连后另刷新新项。 |
+| `runs.lookup` | 按 `request` 查任务摘要，未受理返回空 | 回执丢失先查询，不凭相同文本重发。 |
+| `runs.forget` | 对已失败的 `id` 返回 `cleared` | 仅主动清除该项投递原文，重复清除返回假。 |
 | `runs.get` | 单个任务摘要 | 只读。以任务号核对，不按正文猜测。 |
 | `runs.cancel` | 受理取消时的任务摘要 | 已停止的任务不重复派发。后续用任务查询确认。 |
 | `approvals.focus` | 当前连接可应答的会话或 `null` | 只改连接路由。切走使旧应答权失效。 |
@@ -54,7 +57,7 @@ Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.re
 | 顺序 | 客户端动作 | 服务给出的保证与限制 |
 | --- | --- | --- |
 | 建立连接 | 通过本机 IPC 发送 `hello`，协商 `version: 1`。使用独立的本机连接令牌。 | 返回协议版本与本次 Server 的 `epoch`。认证失败、非法帧、超过 64 个并发调用或写缓冲积压都可能断开连接。业务错误通过 `error.message` 给出原因。 |
-| 恢复视图 | `sessions.list` 取每个会话的最新任务，另用 `runs.list` 查找旧任务和待核对项。 | 当前首屏列表最多 32 个会话，未实现侧栏全量分页。任务列表按 `seq` 倒序，默认 32、最多 100。下一页用上一页最小 `seq` 作为 `before`，可选 `conversation` 过滤。新任务从第一页刷新。 |
+| 恢复视图 | `sessions.list` 取每个会话的最新任务，另用 `runs.list` 查找旧任务和待核对项。 | 旧接口最多 32 个会话。桌面端用 `sessions.page` 遍历，游标失效重新取首屏。任务列表按 `seq` 倒序，默认 32、最多 100。下一页用上一页最小 `seq` 作为 `before`，可选 `conversation` 过滤。新任务从第一页刷新。 |
 | 受理一次意图 | `runs.submit` 传 `conversation`、`request` 与 `text`。切过分支的会话还要传 `version`。 | 同一 `request` 在当前配置域内唯一。重发相同意图返回原任务与 `duplicate: true`，改变会话或输入报 `request_conflict`。当前版本只接收文本。 |
 | 订阅与核对 | 监听 `run.changed` 和 `message.delta`。使用 `runs.get` 查询 `id`，配合重新读取 SDK 快照。 | 已连接的受信客户端都能收到推送。没有持久化事件流。消息增量序号只在单次尝试内递增，重试会从头计数。遇断线、缺号、重试或终态时丢弃未确认片段，按任务状态和快照重建。 |
 | 取消 | `runs.cancel` 传任务 `id`。查询到终态后再结束等待。 | 排队可直接取消，准备、执行或审批时先转 `cancelling`。若完成证据已经产生，最终仍可能是 `completed`。取消不回滚外部操作，不能解除 `uncertain`。 |
@@ -91,6 +94,7 @@ Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.re
 
 | 方法 | 请求中用于定位的字段 | 行为 |
 | --- | --- | --- |
+| `sessions.page` | `items`、`next` 和首屏最大任务序号 `revision` | 可选 `limit` 和 `cursor`。按首屏上界选择每个会话的最新任务降序排列，任务状态可更新。新增提交刷新后可见。 |
 | `sessions.snapshot` | `conversation` | 快速切换，只取清空边界后的最近 50 条用户和助手文本，最多 192 KiB。大消息只作预览。返回的 `version` 是不透明的文件版本。 |
 | `sessions.history` | `conversation`，可选 `leaf`、`limit`、`cursor` | 首次返回当前路径的最后一页，页内从旧到新。后续用 `next` 作 `cursor`，把每页加到已有列表前面，直到 `next` 为 null。完整历史包括压缩前记录、摘要和清空分隔。锁定版本的 `shake-delta-v1` 只显示为 `contextReduction` 位置，不公开其内部编辑载荷。 |
 | `sessions.search` | `query`，可选 `conversation`、`leaf`、`limit`、`cursor` | 未指定会话时遍历本工作区所有有 SDK 绑定的会话，按产品会话 ID、各路径从新到旧返回，同一条记录仅返回一次。仅指定单会话时可预览指定分支。每一轮请求都带原查询。 |

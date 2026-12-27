@@ -19,7 +19,8 @@ test("migrate prior decisions and atomically resolve only the reviewed attempt",
     db.lost(db.get(first.id)!);
     // Exact previous decision schema. No old approval can depend on a mutable retry attempt.
     db.db.exec(
-      "DROP INDEX branch_moves; ALTER TABLE runs DROP COLUMN kind;" +
+      "PRAGMA user_version=0; PRAGMA application_id=0; DROP INDEX failed_expiry; ALTER TABLE runs DROP COLUMN inputExpiresAt;" +
+        "DROP INDEX branch_moves; ALTER TABLE runs DROP COLUMN kind;" +
         "ALTER TABLE runs DROP COLUMN retryVersion; ALTER TABLE runs DROP COLUMN checkpoint; ALTER TABLE decisions RENAME TO newer;" +
         "CREATE TABLE decisions(call TEXT PRIMARY KEY,attempt TEXT NOT NULL REFERENCES runs(attempt)," +
         "decision TEXT NOT NULL, epoch INTEGER NOT NULL, decided INTEGER NOT NULL);" +

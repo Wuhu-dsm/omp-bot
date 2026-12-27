@@ -141,6 +141,12 @@ export function serve(hooks: Hooks = {}) {
       }
       case "runs.list":
         return db.runs(q.params);
+      case "runs.lookup":
+        if (!client.desktop) throw Error("capability_required");
+        return db.lookup(q.params.request);
+      case "runs.forget":
+        if (!client.desktop) throw Error("capability_required");
+        return db.forget(q.params.id);
       case "runs.get": {
         const task = db.get(q.params.id);
         if (!task) throw Error("not_found");
@@ -174,6 +180,9 @@ export function serve(hooks: Hooks = {}) {
         }
         return { conversation: client.focus };
       }
+      case "sessions.page":
+        if (!client.desktop) throw Error("capability_required");
+        return db.page(q.params);
       case "sessions.list":
         return db.list();
       case "sessions.history":
