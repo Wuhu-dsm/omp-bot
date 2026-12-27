@@ -1,10 +1,13 @@
+import { extractText, extractAction, clipSummary, projectMessage } from "./projection";
+export { readSessionHistory, type HistoryEntryRecord } from "./projection";
+import { ASIDE_TYPE } from "./aside";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import type {
 	AgentSession,
 	AgentSessionEvent,
 	SessionEntry,
 } from "@oh-my-pi/pi-coding-agent";
-import { projectToolToRenderBlock, type BlockStatus, type RenderBlock } from "@omp-bot/omp-compat";
+import { projectToolToRenderBlock, type BlockStatus } from "@omp-bot/omp-compat";
 import {
 	createSessionUIContext,
 	type PendingApprovalEntry,
@@ -19,6 +22,8 @@ export interface WorkerUsageSnapshot {
 	inputTokens: number;
 	outputTokens: number;
 	cacheReadTokens: number;
+	cacheWriteTokens: number;
+	outputRateTenths: number;
 	costUsdMicros: number;
 	contextPercentTenths: number;
 	hostRssBytes: number;
@@ -37,18 +42,6 @@ export interface ActiveTurnState {
 	lastAssistant?: AssistantMessage;
 	completed: boolean;
 }
-export interface HistoryEntryRecord {
-	entryId: string;
-	parentId: string | null;
-	type: string;
-	timestamp: string;
-	role?: string;
-	textPreview?: string;
-	blocks?: RenderBlock[];
-	stopReason?: string;
-	errorMessage?: string;
-}
-
 export function splitTextIntoBlobChunks(
 	blobId: string,
 	text: string,
@@ -74,36 +67,6 @@ export function splitTextIntoBlobChunks(
 		});
 	}
 	return chunks;
-}
-
-function extractText(value: unknown): string {
-	if (typeof value === "string") return value;
-	const items = Array.isArray(value)
-		? value
-		: value && typeof value === "object" && "content" in value && Array.isArray(value.content)
-			? value.content
-			: null;
-	if (items) {
-		const parts = items
-			.filter((x): x is { type: string; text: unknown } =>
-				Boolean(x && typeof x === "object" && "type" in x && x.type === "text" && "text" in x),
-			)
-			.map(x => String(x.text));
-		if (parts.length > 0) return parts.join("\n");
-	}
-	if (value === undefined || value === null) return "";
-	try { return JSON.stringify(value, null, 2); } catch { return String(value); }
-}
-
-function extractAction(args: unknown): string | null {
-	return args && typeof args === "object" && "action" in args && typeof args.action === "string"
-		? args.action
-		: null;
-}
-
-function clipSummary(text: string, maxLen = 160): string {
-	const single = text.replace(/\s+/g, " ").trim();
-	return single.length <= maxLen ? single : `${single.slice(0, maxLen - 1)}…`;
 }
 
 export class SessionTurnTracker {
@@ -166,7 +129,10 @@ export class SessionTurnTracker {
 		const error = turn.error ?? (last?.stopReason === "error" ? last.errorMessage : undefined);
 		const stats = session.getSessionStatsWithoutAiu();
 		const ctx = session.getContextUsage();
+		const elapsed = (last?.duration ?? 0) - (last?.ttft ?? 0);
 		const usage: WorkerUsageSnapshot = {
+			outputRateTenths: elapsed > 0 && !aborted && !error ? Math.round(((last?.usage.output ?? 0) * 10000) / elapsed) : 0,
+			cacheWriteTokens: stats.tokens.cacheWrite,
 			inputTokens: stats.tokens.input,
 			outputTokens: stats.tokens.output,
 			cacheReadTokens: stats.tokens.cacheRead,
@@ -244,77 +210,17 @@ export class SessionTurnTracker {
 		entryId: string,
 		msg: Extract<SessionEntry, { type: "message" }>["message"],
 		turnSeq: number,
-	): { previewText: string; blocks: RenderBlock[]; blockBodies: Record<string, string> } {
-		const blocks: RenderBlock[] = [];
-		const blockBodies: Record<string, string> = {};
-		let previewText = "";
+	) {
+		return projectMessage(entryId, msg, {
+			chunk: body => this.#chunkBodyIfOversized(turnSeq, body),
+			nextEpoch: () => ++this.#epoch,
+			toolNames: this.toolNamesByCallId,
+		});
+	}
 
-		const pushBlock = (
-			segmentId: string,
-			toolName: string,
-			title: string,
-			status: BlockStatus,
-			bodyText: string,
-			action: string | null = null,
-		) => {
-			const { inlineBody, blobId } = this.#chunkBodyIfOversized(turnSeq, bodyText);
-			const block = projectToolToRenderBlock({
-				blockId: `${entryId}:${segmentId}`,
-				entryId,
-				segmentId,
-				contentEpoch: ++this.#epoch,
-				toolName,
-				action,
-				title,
-				status,
-				summary: clipSummary(bodyText),
-				bodyBlobId: blobId,
-			});
-			blocks.push(block);
-			if (inlineBody !== null && inlineBody.length > 0) {
-				blockBodies[block.block_id] = inlineBody;
-			}
-		};
-
-		if (msg.role === "user") {
-			const text = "content" in msg ? extractText(msg.content) : "";
-			previewText = clipSummary(text);
-			pushBlock("text-0", "user", "User", "done", text);
-			return { previewText, blocks, blockBodies };
-		}
-
-		if (msg.role === "assistant") {
-			const status: BlockStatus = msg.stopReason === "error" ? "error" : "done";
-			msg.content.forEach((part, idx) => {
-				if (part.type === "thinking") {
-					pushBlock(`thinking-${idx}`, "thinking", "Thinking", status, part.thinking);
-				} else if (part.type === "text") {
-					if (!previewText) previewText = clipSummary(part.text);
-					pushBlock(`text-${idx}`, "assistant", "Assistant", status, part.text);
-				} else if (part.type === "toolCall") {
-					this.toolNamesByCallId.set(part.id, part.name);
-					const argsText = extractText(part.arguments);
-					if (!previewText) previewText = clipSummary(`${part.name} ${argsText}`);
-					const toolStatus: BlockStatus = msg.stopReason === "error" ? "error" : "streaming";
-					pushBlock(`tool-${part.id}`, part.name, part.name, toolStatus, argsText, extractAction(part.arguments));
-				}
-			});
-			if (blocks.length === 0) {
-				const fallback = msg.errorMessage ?? (msg.stopReason === "aborted" ? "已中断" : "");
-				previewText = clipSummary(fallback);
-				pushBlock("text-0", "assistant", "Assistant", status, fallback);
-			}
-			return { previewText, blocks, blockBodies };
-		}
-
-		if (msg.role === "toolResult") {
-			const outText = extractText(msg.content);
-			previewText = clipSummary(outText);
-			pushBlock(`tool-${msg.toolCallId}`, msg.toolName, msg.toolName, msg.isError ? "error" : "done", outText);
-			return { previewText, blocks, blockBodies };
-		}
-
-		return { previewText, blocks, blockBodies };
+	async flushAside(session: AgentSession, key: string): Promise<void> {
+		await session.settleInFlightMessagePersistence();
+		this.#flushCommittedEntries(session, key, this.activeTurn);
 	}
 
 	#flushCommittedEntries(
@@ -328,9 +234,30 @@ export class SessionTurnTracker {
 		for (const entry of branch) {
 			if (this.#emittedEntryIds.has(entry.id)) continue;
 			this.#emittedEntryIds.add(entry.id);
+			if (entry.type === "custom_message" && entry.customType === ASIDE_TYPE) {
+				const body = extractText(entry.content);
+				const projected = this.#projectCommittedEntry(
+					entry.id,
+					{ role: "user", content: body, timestamp: Date.parse(entry.timestamp) },
+					turnSeq,
+				);
+				this.#emit({
+					event: "entry_committed",
+					sessionId: this.#sessionId,
+					payload: {
+						requestId,
+						entryId: entry.id,
+						parentId: entry.parentId ?? null,
+						role: "user",
+						...projected,
+						createdAtMs: Date.parse(entry.timestamp),
+					},
+				});
+				continue;
+			}
 			if (entry.type !== "message") continue;
 			const msg = entry.message;
-			if (msg.role !== "user" && msg.role !== "assistant" && msg.role !== "toolResult") continue;
+			if (msg.role !== "user" && msg.role !== "assistant" && msg.role !== "toolResult" && msg.role !== "fileMention") continue;
 			if (turn) {
 				if (msg.role === "user") turn.userEntryId = entry.id;
 				else if (msg.role === "assistant") {
@@ -398,7 +325,7 @@ export class SessionTurnTracker {
 						if (event.message.stopReason === "aborted") turn.aborted = true;
 					}
 				}
-				if (role === "user" || role === "assistant" || role === "toolResult") {
+				if (role === "user" || role === "assistant" || role === "toolResult" || role === "fileMention") {
 					this.#commitQueue = this.#commitQueue
 						.then(async () => {
 							await session.settleInFlightMessagePersistence();
@@ -440,53 +367,4 @@ export class SessionTurnTracker {
 			}
 		}
 	}
-}
-
-export function readSessionHistory(session: AgentSession, limit?: number): {
-	sessionId: string;
-	sessionFile: string | null;
-	entries: HistoryEntryRecord[];
-	totalEntries: number;
-} {
-	const branch: SessionEntry[] = session.sessionManager.getBranch();
-	const mapped: HistoryEntryRecord[] = branch.map(entry => {
-		if (entry.type !== "message") {
-			return { entryId: entry.id, parentId: entry.parentId, type: entry.type, timestamp: entry.timestamp };
-		}
-		const msg = entry.message;
-		const role = msg.role;
-		let textPreview = "";
-		const blocks: RenderBlock[] = [];
-		const mk = (seg: string, tool: string, title: string, text: string, status: BlockStatus = "done", action: string | null = null) =>
-			projectToolToRenderBlock({ blockId: `${entry.id}:${seg}`, entryId: entry.id, segmentId: seg, contentEpoch: 1, toolName: tool, action, title, status, summary: clipSummary(text) });
-		if (msg.role === "toolResult") {
-			const outText = extractText(msg.content);
-			textPreview = clipSummary(outText);
-			blocks.push(mk(`tool-${msg.toolCallId}`, msg.toolName, msg.toolName, outText, msg.isError ? "error" : "done"));
-		} else {
-			const content = "content" in msg ? msg.content : undefined;
-			if (typeof content === "string") {
-				textPreview = clipSummary(content);
-				blocks.push(mk("text-0", role === "assistant" ? "assistant" : "user", role === "assistant" ? "Assistant" : "User", content));
-			} else if (Array.isArray(content)) {
-				content.forEach((part, idx) => {
-					if (part.type === "text") {
-						if (!textPreview) textPreview = clipSummary(part.text);
-						blocks.push(mk(`text-${idx}`, role === "assistant" ? "assistant" : "user", role === "assistant" ? "Assistant" : "User", part.text));
-					} else if (part.type === "thinking") {
-						blocks.push(mk(`thinking-${idx}`, "thinking", "Thinking", part.thinking));
-					} else if (part.type === "toolCall") {
-						blocks.push(mk(`tool-${part.id}`, part.name, part.name, extractText(part.arguments), "done", extractAction(part.arguments)));
-					}
-				});
-			} else if ("command" in msg && typeof msg.command === "string") {
-				textPreview = clipSummary(msg.command);
-				blocks.push(mk("bash-0", "bash", "bash", msg.command));
-			}
-		}
-		const asst = msg.role === "assistant" ? (msg as AssistantMessage) : undefined;
-		return { entryId: entry.id, parentId: entry.parentId, type: entry.type, timestamp: entry.timestamp, role, textPreview, blocks, stopReason: asst?.stopReason, errorMessage: asst?.errorMessage };
-	});
-	const capped = limit && limit > 0 ? mapped.slice(-limit) : mapped;
-	return { sessionId: session.sessionId, sessionFile: session.sessionFile ?? null, entries: capped, totalEntries: mapped.length };
 }

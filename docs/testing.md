@@ -19,6 +19,9 @@
 3. **L2.5 全栈无头旅程（核心新增，接入 `--pr`）**
    - 使用 `OmpAppShell (rune-headless)` ↔ **真实 `SupervisorEngine`（`winsqlite3`）** ↔ **真实 `omp-worker --stdio`** ↔ **本地 `127.0.0.1` Loopback SSE**（如 `l25_m1_fullstack_journey`）。
    - 共享进程优先扩现有旅程。只有启动条件或故障边界不兼容才新增独立旅程。M1 在原 A 追问前查零 Worker，追问时查一次主请求携带 A 且无 B，再次重启对照用户和助手的顺序、ID、正文与 MTP、JSONL。工具结果内部行单列。另测冷启新会话和首条消息可见性。
+   - 在 M1 同一条旅程复用已打开的 A、B 会话。M3.3 两次拒绝同一路径、一次授权、会话授权与后续免询均检查实际文件。M4.4 两个 Rune 窗口共享 Supervisor，核对独立草稿、旧审批、连续发送与排队 ID 重放。重启后让独立进程在 Windows 以不共享写入的方式打开 A 的 JSONL，拒绝接管时比对原文件字节，解除占用后经确认重开且不发送，手动续问核对文件路径、前缀、追加量和主请求次数。使用对应的[工具规格](manual-acceptance/m3.md)与[会话规格](manual-acceptance/m4.md)检查点。离屏操作不计入真窗签收。
+   - `m2_fullstack::l25_m2_configured_steering` 让独立 Worker 读取 `steeringTarget: aside`。主流未结束时，打开概览无分流开关，`/usage` 就地处理，普通追问只发起一次侧问，主线无新增请求、排队项或追问记录。
+   - `m2_fullstack::l25_m2_conversation` 需要单独的无自动重试配置、可控慢流、图片与侧问并行、可预期的 400 响应和万条冷历史。依次核对主动补全、确认注入、队列重建、手动重试、分支、预测开关、提前发送和超过 512 KiB 的正文往返。与 M1 共享 Rune 驱动和回环服务，独立检查完整通过记录。两种包都在空缓存下自检离线预测。保留未采纳的建议立即退出，检查非空的 `ngram.snapshot` 和反馈、租约日志。`test_js_predictor_resolves_bundled_native_offline` 在含中文和空格的独立目录用实际 Bun 禁止安装，核对构建标记解析到唯一的包内原生库。
 4. **L3 真实隔离 Worker + `vendor/oh-my-pi` + `winsqlite3` 冒烟（全仓硬封顶 `<= 3` 条）**
    - 以 `fn l3_*` 命名，仅保留 `<= 3` 条高价值跨进程冒烟：
      1. `l3_worker_handshake_and_render_blocks`：隔离目录启动 `runtime/omp-worker` + `vendor/oh-my-pi`，校验握手、8 类 `RenderBlock` 投影与 Blob 分块。
@@ -39,12 +42,18 @@
 | 档位 | 何时执行 | 观测参考线（非报错线） | 内容 |
 | --- | --- | ---: | --- |
 | `--fast` | 开发与定位 | ≤5 s | 静态边界、只读上游、原型矩阵、文件与文档、规格及截图引用。无编译，不读旧的运行结果 |
-| `--pr` | 切片合入 | ≤60 s | 含 fast、Python 单测、两个 Bun 包的类型检查和测试、离线 Rust L1/L2/L2.5。必须实际通过 `m1_fullstack::l25_m1_fullstack_journey` 和五个检查点 |
+| `--pr` | 切片合入 | ≤60 s | 含 fast、Python 单测、两个 Bun 包的类型检查和测试、离线 Rust L1/L2/L2.5。必须实际通过 `m1_fullstack::l25_m1_fullstack_journey`、M1 五个检查点、`m2_fullstack::l25_m2_conversation` 和 `m2_fullstack::l25_m2_configured_steering` |
 | `--milestone` | 里程碑或升级 | ≤10 min | 含 PR、上列三条 L3 的实际通过记录和 A–D 基准。兼容旧参数 `--require-l3`。加 `--skip-bench` 仅覆盖 PR 和 L3，结果为 `partial` |
+
+用 `--base $base` 对照开工提交，包含已提交、暂存、未暂存和未跟踪的产品文件。不传时以 `HEAD` 为准。当前变更中的新规格和修改行自动关联，复用原行时传 `--cases M1.2-09,M1.2-10`。纯重构可传 `--no-behavior "提取同一格式化函数"`。删除 Case 或减少验证层另需 `--case-reason "原因"`。说明和实际范围写在 `case_scope`，由 CR 对照原需求、行为分支及反例复核。并发任务在独立工作区做差异检查。
+
+`--fast` 解析编号行，拒绝失效入口、错层、共享的裸测试名、空测试和明显的自比较。`--pr` 核对本轮 Python、Rust 通过记录和 Bun JUnit 的非零断言，具名检查点还要匹配隔离目录中的成功记录。`cases` 逐项列出 `passed` 和 `pending`。真窗、发包或更高档验证须在对应阶段另验，不计入源码的通过项。规格摘要 `spec_sha256` 变化将使旧结果失效。
 
 每次门禁在 `target/gate/<运行 ID>/` 写 `summary.json` 与 `run.log`，遵循 `CARGO_TARGET_DIR`，也可用 `OMP_GATE_OUTPUT` 指定本次 D 盘输出根。每阶段打印开始、结果与耗时。故障先看终端末尾的失败阶段、最近成功阶段和日志。只对本轮实际运行作结论。Rust 关键检查点由断言后写入全新隔离目录，日志和模型正文不能代填。机器结果不改规格或正式验收状态。
 
-L2.5 与[真窗运行器](../.agents/skills/omp-bot-ui-qa/e2e/README.md)共用五个标识。`deny` 核对零副作用，`allow_once` 核对一次追加，`restore` 核对重启历史，`resume_same` 核对原 A 追问及二次重启，`new_after_restart` 核对重启后新建。两条轨道各自出结果。真窗按实际章节报告，机器运行成功不能替代视觉审核、正式包实模或 L4 签收。
+M1 的 L2.5 与[真窗运行器](../.agents/skills/omp-bot-ui-qa/e2e/README.md)共用五个标识。`deny` 核对零副作用，`allow_once` 核对一次追加，`restore` 核对重启历史，`resume_same` 核对原 A 追问及二次重启，`new_after_restart` 核对重启后新建。两条轨道各自出结果。真窗按实际章节报告，机器运行成功不能替代视觉审核、正式包实模或 L4 签收。
+
+M2 的 [L2.5 真实旅程](../crates/app/tests/suite/m2_fullstack.rs)和[真窗完整流程](../.agents/skills/omp-bot-ui-qa/e2e/m2_full_flow.json)分别记录独立的检查点。门禁要求 M1 完整旅程、M2 主旅程和配置分流三条 L2.5 旅程均有本轮通过记录。M2 真窗覆盖编辑伸缩与还焦、补全切域、附件反例、富内容、页面资源、排队与注入后的恢复，按[行为规格](manual-acceptance/m2.md)分别核对动作后的断言和最终清理。
 
 候选标识包含 Git 提交及源码、未跟踪输入、锁文件和验证资产的摘要。QA 另记实际可执行文件和旅程，便携包包含其运行时。不同运行不得拼为一次成功，源码、QA 构建、包内 Worker 和正式包分开陈述。途中输入变化、漏跑、检查点缺失、日志异常和清理失败均不能判通过。指向其他构建的历史证据仅作对照。
 
@@ -56,14 +65,20 @@ Windows x64 在仓库根目录执行。先按 [README](../README.md) 生成默�
 # $build 使用 README 生成包时的名称。用单包时去掉 --compare。
 py -3 -X utf8 scripts/bench_4_0.py --portable "dist/$build" --compare "dist/$build-js" --repeats 12 --waves 3 --report "dist/$build.json"
 
-# 针对包内 Worker 执行原有 L2.5 审批、流式和重启全流程
+# 针对包内 Worker 执行 M1、M2 主旅程和配置分流三条 L2.5 旅程
 $env:OMP_TEST_PORTABLE_ROOT = (Resolve-Path "dist/$build").Path
 try {
-    cargo test --release --locked --offline -p omp-app --test suite l25_m1_fullstack_journey
+    cargo test --release --locked --offline -p omp-app --test suite l25_
 } finally {
     Remove-Item Env:OMP_TEST_PORTABLE_ROOT
 }
 ```
+
+Windows x64 的 `omp-app` 为主线程预留 4 MiB 栈空间，`m2_windows_stack_for_restored_rich_transcript` 检查 PE 文件的栈预留和初始提交。开发和测试配置仅为 `wasmi` 开启二级优化，以遵守 Rune 的单公式超时。`m2_formula_finishes_without_user_input` 要求静置时完成排版并显示公式图像。
+
+公式开销单独运行 `py -3 -X utf8 scripts/bench_4_0.py --portable "dist/$build" --suite math --waves 3 --report "dist/$build-math.json"`。每轮在同一离屏窗口依次显示相同正文的普通代码、公式、返回普通代码。公式完成后才开始静置，每阶段静置 3 秒后采样 3 次，按进程树分别报告 `WorkingSetPrivate`、`PrivateUsage` 和 `WorkingSet`。该项不混入 A–D，也不计入常规便携包对比。
+
+用 `--suite conversation --waves 3` 补测 M2 万条对话。独立进程预写两份各 10,000 条、每条 5 个块的 MTP 历史。检查尾页 50 条、Alt+/ 加载首末记录、100 次中文输入及删除、120 次滚轮移动、20 次往返切换与全量重读。每次只读切换必须零命令、零 Worker。初次展开和第 5、10、15、20 轮均静置 3 秒，再取 3 个进程树样本。输入可能调用单词预测，放在全部只读测量之后，单独核对命令类型和退出状态。输入和滚轮仅计事件至 Rune 离屏帧完成的耗时，保留逐次原值，物理显示与实际帧间隔另验。
 
 默认 `--suite all`，可按以下四种场景分别输出 JSON。无参数运行仍为 A–D 基准。两包对照会核对 `omp-app.exe` 和原生库 SHA-256，按轮交替启动顺序。调用方为同源 release 离屏程序 `crates/app/examples/portable_bench`，计时不含框架编译、模型公网和显示器合成。
 
@@ -74,7 +89,7 @@ try {
 | `idle` | 仅鉴权的 Worker 在空闲时退出，分别记录退出前后内存。 |
 | `cold` | 使用 `mtp_bench` 灌入 0、100、1,000 个只读历史会话，每会话 20 条记录。非空场景切换 100 次，验证正文与 0 Worker。 |
 
-四项补充测量需单独指定。
+除公式套件外，以下四项补充测量需单独指定。
 
 - `--suite fresh-path --repeats 3` 为每次启动复制一套程序与原生库至新目录，排除复制耗时，不复制用户数据，也不清理操作系统页缓存。
 - `--suite startup-probe --repeats 3` 在新目录直接启动包内 Worker 两次，每次使用独立的回环模型配置和空历史，依次测进程创建、首次 `ping` 和 `probe_auth` 的耗时。此项独立诊断不使用 Rune，结果不计入首问。

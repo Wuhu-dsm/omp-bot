@@ -82,7 +82,7 @@
 
 ### 2.3 共享 Daemon 与 Worktree 清理
 
-- **上游 `__omp_worker_daemon`**：直接复用 `vendor/oh-my-pi/packages/coding-agent/src/cli.ts __omp_worker_daemon`，通过 `OMP_DAEMON_DIR`（测试隔离）与 `OMP_DAEMON_TCP` 控制端点，共享全部 **14 个后台模块**：
+- **上游 `__omp_worker_daemon`**：由双模 Worker 直接进入上游 `daemon/server` 的 `startDaemonFromEnvironment()`，通过 `OMP_DAEMON_DIR`（测试隔离）与 `OMP_DAEMON_TCP` 控制端点，共享全部 **14 个后台模块**：
   `lsp`、`disasm`、`blob`、`infer`、`speech`、`predict`、`agents`、`mutex`、`provider-slots`、`mcp`、`transcripts`、`perf`、`judgment`、`session-leases`。
 - **Worktree 清理**：调用 `@oh-my-pi/pi-coding-agent/session/session-worktree` 的 `removeSessionWorktree(wt, moved)` 删除临时 Worktree 与非保留分支，确保 `git worktree list --porcelain` 零残留。
 - **双层出站事件与幂等/日志可观测性**：`turn_stream.ts` 严格分流瞬态 `live_delta` 与 `message_end` 确定性 `entry_committed`（带 `entryId`/`parentId`）；`worker.ts` 维护每会话 64 条 `requestId` 幂等去重、`evictColdWithStatus(sessionId, force)` 忙碌守卫、显式 `modelsPath` 传参，并通过 `session_ui.ts` 在 `hasUI === true` 时为每会话隔离初始化 `extensionRunner.initialize(...)`；`worker_client.rs` 将子进程 `stderr` 与 `> 2000 ms` 慢 RPC 滚动落盘至 `$OMP_BOT_HOME/logs/worker.log`，并通过 `WorkerRuntimeConfig::extra_env`/`scrub_ambient_providers` 隔离注入子进程环境（零 `std::env::set_var`）。
@@ -94,15 +94,15 @@ Windows x64 的默认构建使用 Bun `--compile --format=esm --splitting --byte
 | 场景 | Worker 启动命令 | 入口与约束 |
 | --- | --- | --- |
 | 默认便携包 | `omp-engine.exe --stdio` | `Catboy.cmd` 指定包内入口。直接运行 `omp-app.exe` 时优先从程序所在目录发现同一入口。 |
-| 旧包或 `--worker-format js` | `bun.exe --no-env-file cli.js --stdio` | 包内 Bun，原生库仍在 `runtime/native/`。 |
+| 旧包或 `--worker-format js` | `bun.exe --no-env-file cli.js --stdio` | 兼容包用 Bun 按需加载 ESM 分块。原生库仍在 `runtime/native/`，私有包清单让守护进程离线核对同一文件的构建标记。 |
 | 源码开发 | `bun --no-env-file src/cli.ts --stdio` | 继续使用只读子模块的原生库。显式 `OMP_WORKER_CLI` 可覆盖入口，`OMP_BUN_BIN` 只作用于脚本。 |
 
 三者共用 `runtime/omp-worker/src/cli.ts`。便携包不携带 `./lease-worker.ts` 等源码，必须保持以下四项契约。
 
 1. 在主路径（`--stdio` / `--smoke`）及全部子 Worker 入口分支同步调用 `declareWorkerHostEntry()`，由上游 `worker-host` 记录 `Bun.main`，子线程可以重新进入当前分发入口。
 2. **同步 Worker 邮箱挂载**：对 `__omp_worker_session_lease` 与 `__omp_worker_transcript_index` 等通过 `worker_threads` 启动的 ESM 子模块，必须先同步挂载 `installWorkerInbox(parentPort)` 缓存首批 `postMessage`，再以动态 `import(...)` 进入上游模块，防止异步加载窗口丢失首条握手消息；
-3. **全量 Selector 委派**：其余所有 `isWorkerHostSelector(arg) || arg === SHELL_PROCESS_SELECTOR`（含 `__omp_worker_daemon`、子代理与守护选择器）统一委派给 `@oh-my-pi/pi-coding-agent/cli`；
-4. `runtime/omp-worker/src/worker.test.ts` 保留旧 JS 包选择器测试。`scripts/pack/loopback_verify.py` 对实际成品执行跨 `STALL_MIN_MS`（间隔 1.1 秒）的两轮问答、历史、中止、驱逐和关闭，检查零租约超时。用 `OMP_TEST_PORTABLE_ROOT` 运行 `l25_m1_fullstack_journey` 检查真实审批、重启历史和本地控制类慢 RPC。
+3. 单词预测使用上游守护进程。`__omp_worker_daemon` 只加载 `daemon/server`。其余 `isWorkerHostSelector(arg) || arg === SHELL_PROCESS_SELECTOR` 分支统一委派给 `@oh-my-pi/pi-coding-agent/cli`。桌面 Worker 仅向自己的 PID 目录发出关闭请求。退出前等候反馈应答，在同一连接上确认租约释放请求已送达。
+4. `runtime/omp-worker/src/worker.test.ts` 保留旧 JS 包选择器测试。`scripts/pack/loopback_verify.py` 对实际成品执行跨 `STALL_MIN_MS`（间隔 1.1 秒）的两轮问答、历史、中止、驱逐和关闭，检查零租约超时。空缓存下显示单词预测后立即退出，检查持久化和清理日志。用 `OMP_TEST_PORTABLE_ROOT` 运行 `l25_m1_fullstack_journey` 与 `l25_m2_conversation` 检查真实审批、重启历史、离线预测和本地控制类慢 RPC。
 
 ---
 
@@ -176,6 +176,13 @@ Windows x64 的默认构建使用 Bun `--compile --format=esm --splitting --byte
   - 切窗/切会话仍立即关闭旧窗口隔离 WebView 抽屉（`webview.close_for_window(window_id)`）。
 
 ---
+
+### 4.4 对话输入、历史与预览
+
+- **输入与请求**。草稿、选区、候选、阅读锚点分别属于窗口和对应会话。补全对照会话、请求、文本修订号和选区，避免过期结果覆盖新输入。冷会话的显式查询可走轻量探针。切换会话只读快照，完整历史按需在后台读，搜索以最新查询为准。正文和大批量命中用虚拟行。少量命中用滚动列。只有绘制输入预测时才读取主框光标，避免其他弹窗的焦点变化触发额外的布局回滚。原样粘贴回调核对发起时的编辑框、草稿归属、修订号与选区，切会话或借用队列编辑框时丢弃过期请求。底栏在已有轮询中每秒最多采样一次客户端内存，不为采样单独唤醒。
+- **队列与附件**。Supervisor 保管待发项和实际图片字节，窗口按稳定 ID 获取正文、文件名和投递状态，通过进程内共享引用在后台解码小图，引用不序列化。重建同一进程中的窗口保留队列。编辑时单独保留原草稿及其在途附件，保存时只向该队列项追加新图片。按请求和序号发送分片，单片编码后预留 RPC 元数据空间。Worker 在目标会话内按序组装，只消费一次，拒收或释放会话时丢弃相应缓存。重试使用新的请求 ID，结果未知时先核对。
+- **消息与旁注**。实时块的正文引用按会话和当前尾部保留。提交后的正文随 MTP 事务落盘。对上游外置图片保留现成的 MTP 数据，缺失时由 Supervisor 只读解析 `blob:sha256:` 标识，仅允许隔离环境 `blobs` 目录下的规范文件名和最多 20 MiB 内容。侧问历史与主线分开，私有便笺留在会话资源目录。确认注入只追加一条有来源的自定义消息，主线流式时等该轮结束后再写入。分支检查已继承的注入记录。
+- **渲染与系统预览**。正文交给 Rune Markdown、图片解码器和公式客户端。用户点击网页链接后才为当前标签创建 `NativeView`。Windows 系统组件仅从 `crates/app/src/webview.rs` 加载，私有子模块 `webview/platform/abi.rs` 管理 COM 引用和回调。对照 SDK `1.0.2849.39` 的 `WebView2.h`，从 `IUnknown` 起计，请求事件和过滤器为 55、57。使用 [ICoreWebView2_11](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_11) 的会话方法 99 配置当前页。按 [WebView2 安全建议](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security) 禁用宿主对象和消息，禁止弹窗、授权和下载。每次创建独立临时用户目录，关闭后回收。本地 HTML 仅提供经过路径校验的只读资源。平台限制见[用户决策](decisions.md)。
 
 ## 5. 上游全量工具面 -> 8 类稳定 `RenderBlock` 映射契约
 

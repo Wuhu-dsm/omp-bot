@@ -96,21 +96,33 @@ def memory_case(exe: Path, pkg: Path, kind: str, count: int, worker: str) -> dic
     samples = []
     result = {"count": count, "samples": samples}
     with profile(pkg) as (base, model, env):
-        if kind == "cold" and count:
+        turns = 10_000 if kind == "conversation" else 20
+        if kind in ("cold", "conversation") and count:
             db = base / "home/mtp.db"
             seed = subprocess.run(
                 [exe.parent.parent / "mtp_bench.exe", "--db", db, "--sessions", str(count),
-                 "--turns", "20", "--iterations", "100", "--tail", "30"],
+                 "--turns", str(turns), "--iterations", "100", "--tail", "30"],
                 cwd=base, env=env, stdout=subprocess.PIPE, timeout=300, check=True,
             )
             result.update(seed=json.loads(seed.stdout), db_bytes=db.stat().st_size)
         mode = "parallel" if kind == "reap" else kind
-        with Driver(exe, pkg, base, env, mode, str(count), "20") as driver:
+        with Driver(exe, pkg, base, env, mode, str(count), str(turns)) as driver:
             def measure(phase: str, workers: int) -> None:
                 for _ in range(3):
                     samples.append(sample_tree(driver, phase, workers, worker))
 
-            if mode == "parallel":
+            if mode in ("math", "conversation"):
+                result["desktop_bytes"] = (pkg / "omp-app.exe").stat().st_size
+                phases = (("text", "math", "returned") if mode == "math" else
+                          ("tail", "history", "round5", "round10", "round15", "round20"))
+                for phase in phases:
+                    result[phase] = driver.read(phase)
+                    time.sleep(3)  # Same quiet window, including the sandbox's two-second idle release.
+                    measure(phase, 0)
+                    driver.resume()
+                if mode == "conversation":
+                    result["typing"] = driver.read("typing")
+            elif mode == "parallel":
                 held = driver.read("held")
                 started = held.pop("start")
                 requests = [model.request(f"QZHOLD{i:03}") for i in range(count)]
@@ -181,7 +193,7 @@ def run_portable(args: argparse.Namespace) -> int:
             raise ValueError(f"Different {same_file} binaries would invalidate the comparison")
     flags = ["build", "--release", "--locked", "--offline"]
     run_cargo([*flags, "-p", "omp-app", "--example", "portable_bench"], cwd=REPO_ROOT)
-    if args.suite in ("cold", "all"):
+    if args.suite in ("cold", "conversation", "all"):
         run_cargo([*flags, "-p", "omp-supervisor", "--bin", "mtp_bench"], cwd=REPO_ROOT)
     target = Path(os.environ.get("CARGO_TARGET_DIR", REPO_ROOT / "target"))
     exe = (REPO_ROOT / target / "release/examples/portable_bench.exe").resolve()
@@ -201,6 +213,8 @@ def run_portable(args: argparse.Namespace) -> int:
 
     save()
     for suite, mode, repeats, counts in (
+        ("math", "math", args.waves, [0]),
+        ("conversation", "conversation", args.waves, [2]),
         ("interaction", "interaction", args.repeats, [0]),
         ("parallel", "parallel", args.waves, [1, 4, 10]),
         ("idle", "probe", 1, [0]),
@@ -210,7 +224,7 @@ def run_portable(args: argparse.Namespace) -> int:
         ("fresh-path", "fresh-path", args.repeats, [0]),
         ("startup-probe", "startup-probe", args.repeats, [0]),
     ):
-        if suite in ("reap", "recycle", "fresh-path", "startup-probe") and args.suite == "all":
+        if suite in ("math", "conversation", "reap", "recycle", "fresh-path", "startup-probe") and args.suite == "all":
             continue
         if args.suite not in (suite, "all"):
             continue

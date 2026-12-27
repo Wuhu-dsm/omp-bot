@@ -141,6 +141,12 @@ fn parse_message_entry(
     val: &Value,
     seq: u64,
 ) -> Option<(CommittedEntry, HashMap<String, String>)> {
+    if val["type"]=="custom_message" && val["customType"]=="omp-bot-aside" {
+        let mut copy=val.clone();
+        copy["type"]=Value::String("message".into());
+        copy["message"]=serde_json::json!({"role":"user","content":val["content"]});
+        return parse_message_entry(session_id,&copy,seq)
+    }
     if val.get("type").and_then(Value::as_str) != Some("message") {
         return None;
     }
@@ -152,7 +158,7 @@ fn parse_message_entry(
     let created_at_ms = parse_timestamp_ms(val.get("timestamp"));
     let msg = val.get("message")?;
     let role = msg.get("role").and_then(Value::as_str)?;
-    if !matches!(role, "user" | "assistant" | "toolResult") {
+    if !matches!(role, "user" | "assistant" | "toolResult" | "fileMention") {
         return None;
     }
 
@@ -160,7 +166,74 @@ fn parse_message_entry(
     let mut bodies = HashMap::new();
     let mut preview_text = String::new();
 
+    let photo = |idx: usize, part: &Value, blocks: &mut Vec<RenderBlock>, bodies: &mut HashMap<String, String>| {
+        if part["type"] != "image" {
+            return;
+        }
+        let (Some(mime), Some(data)) = (part["mimeType"].as_str(), part["data"].as_str()) else { return };
+        if !mime.starts_with("image/") || data.is_empty() {
+            return;
+        }
+        let seg = format!("image-{idx}");
+        let block_id = format!("{entry_id}:{seg}");
+        // OMP persists large images as blob references. A reference is never
+        // a base64 body and must not replace bytes already committed to MTP.
+        let body_blob_id = if data.starts_with("blob:") {
+            if crate::blob_store::image_key(data).is_none() {
+                return;
+            }
+            Some(data.to_owned())
+        } else {
+            bodies.insert(block_id.clone(), format!("data:{mime};base64,{data}"));
+            None
+        };
+        blocks.push(RenderBlock {
+            block_id,
+            entry_id: entry_id.into(),
+            segment_id: seg,
+            content_epoch: 1,
+            category: RenderBlockCategory::MarkdownText,
+            title: "图片".into(),
+            tool_name: None,
+            status: BlockStatus::Done,
+            summary: "图片".into(),
+            body_blob_id,
+        });
+    };
     match role {
+        "fileMention" => {
+            for (i, file) in msg["files"].as_array()?.iter().enumerate() {
+                let Some(path) = file["path"].as_str() else { continue };
+                let summary = match file["skippedReason"].as_str() {
+                    Some("tooLarge") => "已跳过 · 文件过大".into(),
+                    Some(_) => "已跳过 · 不支持的格式".into(),
+                    None if file["image"].is_object() => "已读取 · 图片".into(),
+                    None => file["lineCount"]
+                        .as_u64()
+                        .map(|n| format!("已读取 · {n} 行"))
+                        .unwrap_or_else(|| "已读取".into()),
+                };
+                if preview_text.is_empty() {
+                    preview_text = clip_summary(&format!("{path} · {summary}"), 160);
+                }
+                let segment_id = format!("mention-{i}");
+                let block_id = format!("{entry_id}:{segment_id}");
+                bodies.insert(block_id.clone(), summary.clone());
+                blocks.push(RenderBlock {
+                    block_id,
+                    entry_id: entry_id.into(),
+                    segment_id,
+                    content_epoch: 1,
+                    category: RenderBlockCategory::FileRead,
+                    title: path.into(),
+                    tool_name: Some("read".into()),
+                    status: BlockStatus::Done,
+                    summary,
+                    body_blob_id: None,
+                });
+                photo(i, &file["image"], &mut blocks, &mut bodies);
+            }
+        }
         "user" => {
             let text = extract_text_value(msg.get("content"));
             preview_text = clip_summary(&text, 160);
@@ -202,6 +275,7 @@ fn parse_message_entry(
                                 summary, body_blob_id: None,
                             });
                         }
+                        "image" => photo(idx, part, &mut blocks, &mut bodies),
                         "thinking" => {
                             let text = part.get("thinking").and_then(Value::as_str).unwrap_or("");
                             let seg = format!("thinking-{idx}");
@@ -255,7 +329,9 @@ fn parse_message_entry(
             let block_id = format!("{entry_id}:{seg}");
             bodies.insert(block_id.clone(), text);
             blocks.push(RenderBlock {
-                block_id, entry_id: entry_id.to_string(), segment_id: seg, content_epoch: 1,
+                // Retain the stored block id. Match the live segment to fold into its call.
+                block_id, entry_id: entry_id.to_string(),
+                segment_id: if call_id.is_empty(){seg}else{format!("tool-{call_id}")}, content_epoch: 1,
                 category: classify_tool_category(tool_name, None), title: tool_name.to_string(),
                 tool_name: Some(tool_name.to_string()),
                 status: if is_err { BlockStatus::Error } else { BlockStatus::Done },
@@ -265,6 +341,16 @@ fn parse_message_entry(
         _ => return None,
     }
 
+    if role != "assistant"
+        && let Some(parts) = msg["content"].as_array()
+    {
+        for (idx, part) in parts.iter().enumerate() {
+            photo(idx, part, &mut blocks, &mut bodies)
+        }
+        if preview_text.is_empty() && blocks.len() > 1 {
+            preview_text = "图片".into()
+        }
+    }
     Some((
         CommittedEntry {
             session_id: session_id.to_string(),
@@ -294,7 +380,7 @@ fn extract_text_value(val: Option<&Value>) -> String {
                     .flatten()
             })
             .collect();
-        if !parts.is_empty() {
+        if !parts.is_empty() || arr.iter().any(|x| x["type"] == "image") {
             return parts.join("\n");
         }
     }
@@ -354,90 +440,4 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::Write;
-    use omp_protocol::{
-        BlockStatus, RenderBlockCategory, SessionSummary, SessionTemperature, WorkerMode,
-    };
-    use tempfile::tempdir;
-
-    use crate::jsonl_sync::{probe_and_parse_tail, sync_external_jsonl_to_writer};
-    use crate::mtp::{MtpReader, MtpWriter};
-
-    #[test]
-    fn incremental_jsonl_tail_overlay_and_actor_sync_with_zero_read_when_unchanged() {
-        let dir = tempdir().unwrap();
-        let jsonl_path = dir.path().join("sess.jsonl");
-        let db_path = dir.path().join("mtp.db");
-
-        let line0 = "{\"type\":\"session\",\"version\":3,\"id\":\"s-j\",\"timestamp\":\"2026-12-25T10:00:00.000Z\",\"cwd\":\"d:/repo\"}\n";
-        let line1 = "{\"type\":\"message\",\"id\":\"e-1\",\"parentId\":null,\"timestamp\":\"2026-12-25T10:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n";
-        std::fs::write(&jsonl_path, format!("{line0}{line1}")).unwrap();
-
-        let mut writer = MtpWriter::open(&db_path).unwrap();
-        let sf_str = jsonl_path.to_string_lossy().into_owned();
-        writer.upsert_session_meta(&SessionSummary {
-            session_id: "s-j".into(), root_id: "r".into(), repo_root: "d:/repo".into(),
-            cwd: "d:/repo".into(), title: "J".into(), temperature: SessionTemperature::ColdMtp,
-            worker_mode: WorkerMode::FullRepo, turn_count: 0, last_activity_ms: 100, start_meta: None,
-        }, Some(&sf_str)).unwrap();
-
-        let synced = sync_external_jsonl_to_writer(&mut writer, "s-j", &jsonl_path, 0, 0, 0).unwrap();
-        assert_eq!(synced, 1);
-
-        let mut reader = MtpReader::open(&db_path).unwrap();
-        let tail = reader.get_committed_tail("s-j", 10).unwrap().unwrap();
-        assert_eq!(tail.entries.len(), 1);
-        assert_eq!(tail.entries[0].entry_id, "e-1");
-        assert_eq!(tail.entries[0].role, "user");
-        assert_eq!(tail.block_bodies.get("e-1:text-0").map(String::as_str), Some("hello"));
-
-        // Unchanged (len, mtime_ms) skips reading .jsonl completely.
-        let unchanged = probe_and_parse_tail(
-            "s-j",
-            &jsonl_path,
-            tail.meta.synced_bytes,
-            tail.meta.synced_mtime_ms,
-            1,
-        )
-        .unwrap();
-        assert!(unchanged.is_none());
-
-        // External CLI appends assistant(thinking + toolCall) + toolResult + partial trailing fragment.
-        let line2 = "{\"type\":\"message\",\"id\":\"e-2\",\"parentId\":\"e-1\",\"timestamp\":\"2026-12-25T10:00:02.500Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"plan\"},{\"type\":\"toolCall\",\"id\":\"tc-1\",\"name\":\"bash\",\"arguments\":{\"command\":\"git status\"}}]}}\n";
-        let line3 = "{\"type\":\"message\",\"id\":\"e-3\",\"parentId\":\"e-2\",\"timestamp\":\"2026-12-25T10:00:03.000Z\",\"message\":{\"role\":\"toolResult\",\"toolCallId\":\"tc-1\",\"toolName\":\"bash\",\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"clean tree\"}]}}\n";
-        let partial = "{\"type\":\"message\",\"id\":\"e-4\"";
-        let mut f = std::fs::OpenOptions::new().append(true).open(&jsonl_path).unwrap();
-        f.write_all(format!("{line2}{line3}{partial}").as_bytes()).unwrap();
-        f.flush().unwrap();
-
-        // Read path overlay returns parsed delta with 0 SQLite writes.
-        let overlay = probe_and_parse_tail(
-            "s-j",
-            &jsonl_path,
-            tail.meta.synced_bytes,
-            tail.meta.synced_mtime_ms,
-            1,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(overlay.entries.len(), 2);
-        assert_eq!(overlay.entries[0].entry_id, "e-2");
-        assert_eq!(overlay.entries[0].blocks[0].category, RenderBlockCategory::Thinking);
-        assert_eq!(overlay.entries[0].blocks[1].category, RenderBlockCategory::ShellExec);
-        assert_eq!(overlay.entries[1].entry_id, "e-3");
-        assert_eq!(overlay.entries[1].role, "toolResult");
-        assert_eq!(overlay.entries[1].blocks[0].status, BlockStatus::Done);
-        assert_eq!(overlay.block_bodies.get("e-3:tool-result-tc-1").map(String::as_str), Some("clean tree"));
-        // Partial line excluded from cursor so SQLite still has only 1 entry.
-        assert!(!overlay.reset_from_start);
-        assert_eq!(reader.get_committed_tail("s-j", 10).unwrap().unwrap().entries.len(), 1);
-
-        // Truncated/rewritten file triggers reset_from_start = true.
-        std::fs::write(&jsonl_path, format!("{line0}{line1}")).unwrap();
-        let reset_overlay = probe_and_parse_tail("s-j", &jsonl_path, overlay.synced_bytes, overlay.synced_mtime_ms, 3).unwrap().unwrap();
-        assert!(reset_overlay.reset_from_start);
-        assert_eq!(reset_overlay.entries.len(), 1);
-    }
-}
-
+mod tests;

@@ -16,8 +16,29 @@ use omp_supervisor::{
 };
 use rune::{Env, Runtime};
 
+/// Exercise the same native adapter and entry point as the desktop package.
+pub fn worker_paths() -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::path::PathBuf;
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("canonicalize repo root");
+    // Only take binaries from the bundle. The profile, model and workspaces stay isolated.
+    if let Some(path) = std::env::var_os("OMP_TEST_PORTABLE_ROOT") {
+        let pkg = PathBuf::from(path);
+        assert!(pkg.is_absolute() && omp_supervisor::worker_client::portable_worker_entry(&pkg).is_some());
+        assert!(std::env::var_os("OMP_WORKER_CLI").is_none(), "worker override would invalidate the package test");
+        (pkg.clone(), pkg.join("runtime/native"))
+    } else {
+        let native = repo_root.join("vendor/oh-my-pi/packages/natives/native");
+        assert!(native.join("pi_natives.win32-x64.node").is_file(), "missing native addon at {}", native.display());
+        (repo_root, native)
+    }
+}
+
 #[derive(Default)]
 pub struct MockBackendState {
+    pub conversation: HashMap<String, omp_protocol::ConversationView>,
     pub sessions: Vec<SessionListItem>,
     pub committed: HashMap<String, Vec<CommittedEntry>>,
     pub block_bodies: HashMap<String, String>,
@@ -37,10 +58,12 @@ pub struct MockBackendState {
     pub fail_auth_once: Option<String>,
     pub commands: Vec<SupervisorCommand>,
     pub prompt_calls: Vec<SendPromptCmd>,
+    pub defer_admission: bool,
     pub abort_calls: Vec<AbortTurnCmd>,
     pub auth_configs: Vec<AuthConfigInput>,
     pub approval_resolutions: Vec<ResolveApprovalCmd>,
     pub reconcile_calls: Vec<String>,
+    pub defer_reconcile: bool,
     pub read_view_calls: Vec<String>,
     pub shutdown_count: usize,
     pub active_gates: HashMap<String, SwitchGate>,
@@ -171,6 +194,15 @@ impl MockBackendState {
         self.notify(SupervisorNotification::SessionViewChanged { session_id: sid.to_string() });
     }
 
+    pub fn finish_reconcile(&mut self, session_id: String) {
+        self.disconnected.insert(session_id.clone(), false);
+        self.needs_reconcile.insert(session_id.clone(), false);
+        self.disconnect_reason.insert(session_id.clone(), None);
+        self.set_activity(&session_id, SessionActivityState::Idle);
+        self.notify(SupervisorNotification::SessionsListChanged);
+        self.notify(SupervisorNotification::SessionViewChanged { session_id });
+    }
+
     pub fn emit_disconnected(&mut self, sid: &str, reason: &str) {
         self.disconnected.insert(sid.to_string(), true);
         self.needs_reconcile.insert(sid.to_string(), true);
@@ -241,6 +273,7 @@ impl SupervisorFrontendBoundary for LoopbackSupervisor {
         let pending_approvals = Self::pending_views_for(&st, session_id);
         let activity = item.as_ref().map(|i| i.activity.clone()).unwrap_or(SessionActivityState::Idle);
         Ok(SessionViewSnapshot {
+            conversation:st.conversation.get(session_id).cloned().unwrap_or_default(),
             summary: item.map(|i| i.summary),
             committed_entries: tail,
             block_bodies,
@@ -314,6 +347,11 @@ impl SupervisorFrontendBoundary for LoopbackSupervisor {
                     abort_requested: false,
                 });
                 let sid = c.session_id.clone();
+                if !st.defer_admission {
+                    st.notify(SupervisorNotification::PromptAdmission {
+                        session_id: sid.clone(), request_id: c.request_id.clone(), blocked: false,
+                    });
+                }
                 st.prompt_calls.push(c);
                 st.notify(SupervisorNotification::SessionsListChanged);
                 st.notify(SupervisorNotification::SessionViewChanged { session_id: sid });
@@ -370,12 +408,7 @@ impl SupervisorFrontendBoundary for LoopbackSupervisor {
             }
             SupervisorCommand::ReconcileSession { session_id } => {
                 st.reconcile_calls.push(session_id.clone());
-                st.disconnected.insert(session_id.clone(), false);
-                st.needs_reconcile.insert(session_id.clone(), false);
-                st.disconnect_reason.insert(session_id.clone(), None);
-                st.set_activity(&session_id, SessionActivityState::Idle);
-                st.notify(SupervisorNotification::SessionsListChanged);
-                st.notify(SupervisorNotification::SessionViewChanged { session_id });
+                if !st.defer_reconcile { st.finish_reconcile(session_id); }
                 Ok(())
             }
             SupervisorCommand::ClearSessionError { session_id } => {
@@ -383,7 +416,7 @@ impl SupervisorFrontendBoundary for LoopbackSupervisor {
                 st.notify(SupervisorNotification::SessionViewChanged { session_id });
                 Ok(())
             }
-            SupervisorCommand::SyncExternalJsonlHint { .. } => Ok(()),
+            SupervisorCommand::ReopenForEdit { .. } | SupervisorCommand::Composer(_) | SupervisorCommand::Queue{..} | SupervisorCommand::SyncExternalJsonlHint { .. } => Ok(()),
             SupervisorCommand::Shutdown => {
                 st.shutdown_count += 1;
                 Ok(())

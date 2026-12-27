@@ -225,6 +225,9 @@ def _isolated_env(tmp_root: Path, pkg_dir: Path, agent_dir: Path, default_model:
         "PI_CODING_AGENT_DIR": str(agent_dir), "OMP_DAEMON_DIR": str(tmp_root / "daemon"),
         "TEMP": str(tmp_root / "tmp"), "TMP": str(tmp_root / "tmp"), "TMPDIR": str(tmp_root / "tmp"),
         "PI_NATIVES_DIR": str(pkg_dir / "runtime" / "native"),
+        "BUN_INSTALL_CACHE_DIR": str(tmp_root / "modules"),
+        "BUN_RUNTIME_TRANSPILER_CACHE_PATH": str(tmp_root / "transpile"),
+        "BUN_CONFIG_REGISTRY": "http://127.0.0.1:1/", "npm_config_registry": "http://127.0.0.1:1/",
     })
     if expect_auth and default_model:
         env["OMP_DEFAULT_MODEL"] = default_model
@@ -413,6 +416,16 @@ def run_packaged_loopback_self_test(
             if evict_s >= 2.0:
                 raise RuntimeError(f"bundled evict_cold took {evict_s:.2f}s (>= 2.0s)")
 
+            # A private predictor is lazy, even on the welcome page. Exit with an
+            # unanswered offer to exercise rejection, persistence and lease release.
+            send_rpc(10, "composer_probe", {
+                "sessionId": "pack-welcome", "requestId": "word", "cwd": str(tmp_root / "workspace"),
+                "agentDir": str(agent_dir), "action": {"kind": "predict", "text": "pleas", "sentence": False},
+            })
+            word, _ = wait_msg(lambda m: m.get("id") == 10, "predict", fail_on_error_ids=(10,))
+            offer = word.get("result") or {}
+            if offer.get("suffix") != "e" or not offer.get("id"):
+                raise RuntimeError("bundled offline word prediction failed")
             send_rpc(9, "shutdown", {})
             shut_msg, _ = wait_msg(lambda m: m.get("id") == 9, "shutdown", fail_on_error_ids=(9,))
             if (shut_msg.get("result") or {}).get("ok") is not True:
@@ -422,10 +435,15 @@ def run_packaged_loopback_self_test(
                 stderr_txt = proc.stderr.read() if proc.stderr else ""
                 raise RuntimeError(f"bundled worker exited with {rc}: {stderr_txt.strip()}")
 
-            lease_timeouts = sum(
-                lf.read_text(encoding="utf-8", errors="replace").count("Session lease request timed out")
-                for lf in (tmp_root / ".omp" / "logs").glob("*.log")
-            )
+            logs = "\n".join(lf.read_text(encoding="utf-8", errors="replace")
+                             for lf in (tmp_root / ".omp/logs").glob("*.log"))
+            snapshot = agent_dir / "predict/ngram/ngram.snapshot"
+            if not snapshot.is_file() or not snapshot.stat().st_size:
+                raise RuntimeError("bundled predictor closed before persisting its feedback")
+            for marker in ("feedback dropped", "lease release failed", "persist failed"):
+                if f"text-predict: {marker}" in logs:
+                    raise RuntimeError(f"bundled predictor logged {marker}")
+            lease_timeouts = logs.count("Session lease request timed out")
             if lease_timeouts > 0:
                 raise RuntimeError(f"bundled worker logged {lease_timeouts} session lease timeout(s) in .omp/logs")
 
@@ -437,7 +455,7 @@ def run_packaged_loopback_self_test(
                     "turn1_entry_id": t1_entry, "turn1_s": round(t1_s, 3),
                     "turn2_entry_id": t2_entry, "turn2_s": round(t2_s, 3),
                     "abort_s": round(abort_s, 3), "evict_s": round(evict_s, 3),
-                    "lease_timeouts": lease_timeouts,
+                    "lease_timeouts": lease_timeouts, "prediction_persisted": True,
                     "history_entries": len(hist_entries),
                 },
             }

@@ -329,6 +329,11 @@ impl LiveTailSnapshot {
                 return false;
             }
             let block_id = block.block_id.clone();
+            // A growing block can cross the inline limit between two deltas.
+            // Do not let the previous inline prefix hide the newer blob.
+            if existing.block_id != block_id || block.body_blob_id.is_some() {
+                self.block_bodies.remove(&existing.block_id);
+            }
             *existing = block;
             if let Some(body) = body_text {
                 self.block_bodies.insert(block_id, body);
@@ -363,6 +368,8 @@ pub struct PendingApprovalView {
 /// Complete Read Plane view snapshot returned without SQLite writes or worker spawns.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionViewSnapshot {
+    #[serde(default)]
+    pub conversation: crate::ConversationView,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<SessionSummary>,
     #[serde(default)]
@@ -472,7 +479,7 @@ mod tests {
             live_tail: Some(live_tail),
             pending_approvals: vec![pending],
             activity: SessionActivityState::AwaitingApproval { count: 1 },
-            usage: UsageSnapshot { input_tokens: 100, output_tokens: 50, cache_read_tokens: 25, cost_usd_micros: 12, context_percent_tenths: 45, host_rss_bytes: 128 * 1024 * 1024 },
+            usage: UsageSnapshot { input_tokens: 100, output_tokens: 50, cache_read_tokens: 25, cache_write_tokens: 10, output_rate_tenths: 360, cost_usd_micros: 12, context_percent_tenths: 45, host_rss_bytes: 128 * 1024 * 1024 },
             ..Default::default()
         };
         assert_eq!(serde_json::from_str::<SessionViewSnapshot>(&serde_json::to_string(&snapshot).unwrap()).unwrap(), snapshot);

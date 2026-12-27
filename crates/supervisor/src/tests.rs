@@ -1,3 +1,6 @@
+mod viewer;
+mod windows;
+
 use super::*;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -60,6 +63,7 @@ fn make_sample_entries(session_id: &str, count: u32) -> (Vec<CommittedEntry>, Ha
 
 fn prompt_cmd(sid: &str, repo: &str, req_id: &str, mode: WorkerMode) -> SendPromptCmd {
     SendPromptCmd {
+        extras: Default::default(),
         session_id: sid.into(), root_id: format!("root-{sid}"), repo_root: repo.into(),
         cwd: repo.into(), title_hint: sid.into(), mode, request_id: req_id.into(),
         text: format!("hello {req_id}"), model_override: None, start_meta: None,
@@ -203,7 +207,7 @@ fn background_approval_survives_session_and_window_switches_with_500ms_guard() {
     assert!(list.iter().any(|item| item.summary.session_id == "s-a" && matches!(item.activity, SessionActivityState::AwaitingApproval { count: 1 })));
 
     // 1) Wrong incarnation is rejected and keeps pending approval intact.
-    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+    sink.post(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
         session_id: "s-a".into(), worker_incarnation: 999, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
         request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true, scope: ApprovalScope::AllowOnce,
         shown_at_ms: 2_000, decided_at_ms: 3_000,
@@ -212,7 +216,7 @@ fn background_approval_survives_session_and_window_switches_with_500ms_guard() {
     assert_eq!(rv.get_session_view("s-a", 30).unwrap().pending_approvals.len(), 1);
 
     // 2) Switch-back < 500 ms guard rejects Allow while retaining pending approval.
-    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+    sink.post(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
         session_id: "s-a".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
         request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true, scope: ApprovalScope::AllowOnce,
         shown_at_ms: 2_000, decided_at_ms: 2_499,
@@ -221,7 +225,7 @@ fn background_approval_survives_session_and_window_switches_with_500ms_guard() {
     assert_eq!(rv.get_session_view("s-a", 30).unwrap().pending_approvals.len(), 1);
 
     // 3) >= 500 ms after switch-back succeeds and clears approval.
-    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+    sink.post(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
         session_id: "s-a".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
         request_id: "apr-1".into(), tool_call_id: "tc-1".into(), approved: true, scope: ApprovalScope::AllowOnce,
         shown_at_ms: 2_000, decided_at_ms: 2_500,
@@ -237,7 +241,7 @@ fn background_approval_survives_session_and_window_switches_with_500ms_guard() {
             tool_name: "bash".into(), summary: "rm".into(), shell_command: None, allows_session_grant: false, requested_at_ms: 3_000,
         },
     }).unwrap();
-    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+    sink.post(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
         session_id: "s-a".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-a", 2, 1),
         request_id: "apr-2".into(), tool_call_id: "tc-2".into(), approved: false, scope: ApprovalScope::Deny,
         shown_at_ms: 3_000, decided_at_ms: 3_000,
@@ -465,7 +469,7 @@ fn idle_reaper_evicts_idle_session_and_never_evicts_busy_session() {
     assert_eq!(rv.get_session_view("s-idle", 10).unwrap().summary.unwrap().temperature, SessionTemperature::Hot);
 
     // Deny approval -> now idle -> after 40 ms evicts to ColdMtp, and after 40 ms empty worker shuts down to 宿主 待机!
-    sink.send(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
+    sink.post(SupervisorCommand::ResolveApproval(ResolveApprovalCmd {
         session_id: "s-idle".into(), worker_incarnation: 1, gate: SwitchGate::new("win-1", "root-s-idle", 1, 1),
         request_id: "apr-busy".into(), tool_call_id: "tc-busy".into(), approved: false, scope: ApprovalScope::Deny,
         shown_at_ms: 100, decided_at_ms: 100,
@@ -485,16 +489,33 @@ fn idle_reaper_evicts_idle_session_and_never_evicts_busy_session() {
 }
 
 #[test]
+fn m2_shutdown_clears_workers_from_cache_and_notification() {
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("closing.db"), 3).unwrap();
+    let read = engine.read_view();
+    let sink = engine.command_sink();
+    let notifications = engine.handle().subscribe_notifications();
+    sink.acquire_probe_for_test();
+    sink.flush_for_test();
+    assert_eq!(read.host_telemetry().1, 1);
+    engine.shutdown().unwrap();
+    assert_eq!(read.host_telemetry(), (0, 0));
+    let reports: Vec<_> = notifications.try_iter().filter_map(|event| match event {
+        SupervisorNotification::HostTelemetryChanged { host_rss_bytes, active_workers } => {
+            Some((host_rss_bytes, active_workers))
+        }
+        _ => None,
+    }).collect();
+    assert!(reports.iter().any(|&(_, workers)| workers == 1));
+    assert_eq!(reports.last(), Some(&(0, 0)));
+}
+
+#[test]
 fn idle_reaper_shuts_down_probe_worker_after_probe_threshold() {
     let dir = tempdir().unwrap();
-    let reaper = IdleReaperConfig {
-        session_idle_evict_ms: 180_000,
-        worker_idle_shutdown_ms: 60_000,
-        probe_idle_shutdown_ms: 25,
-        crash_window_ms: 60_000,
-        approval_timeout_ms: 60_000,
-        tick_interval_ms: 10,
-    };
+    let defaults = IdleReaperConfig::default();
+    assert_eq!(defaults.probe_idle_shutdown_ms, 20_000);
+    let reaper = IdleReaperConfig { probe_idle_shutdown_ms: 25, tick_interval_ms: 10, ..defaults };
     let engine = SupervisorEngine::open_with_reaper_config(&dir.path().join("probe_reap.db"), 3, None, reaper).unwrap();
     let sink = engine.command_sink();
     let rv = engine.read_view();
@@ -530,8 +551,8 @@ fn double_crash_within_60s_trips_circuit_breaker_until_reconcile() {
     sink.flush_for_test();
     assert!(rv.get_session_view("s-c", 10).unwrap().needs_reconcile);
 
-    // Reconcile & Crash 2 on full-2 within 60s
-    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-c", "d:/repo-c", "rc-2", WorkerMode::FullRepo))).unwrap();
+    // Crash a second independent session within 60s. A disconnected session cannot hydrate.
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-d", "d:/repo-d", "rc-2", WorkerMode::FullRepo))).unwrap();
     sink.flush_for_test();
     sink.send_inbound_for_test(FencedInbound {
         worker_id: "full-2".into(), incarnation: 2, seq: 1,
@@ -540,19 +561,33 @@ fn double_crash_within_60s_trips_circuit_breaker_until_reconcile() {
     sink.flush_for_test();
 
     // 3rd prompt is blocked by circuit breaker until ReconcileSession clears it.
-    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-c", "d:/repo-c", "rc-3", WorkerMode::FullRepo))).unwrap();
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-e", "d:/repo-e", "rc-3", WorkerMode::FullRepo))).unwrap();
     sink.flush_for_test();
-    let err = rv.get_session_view("s-c", 10).unwrap().last_error.unwrap_or_default();
+    let err = rv.get_session_view("s-e", 10).unwrap().last_error.unwrap_or_default();
     assert!(err.contains("熔断"), "expected circuit breaker error, got {err}");
 
     sink.send(SupervisorCommand::ReconcileSession { session_id: "s-c".into() }).unwrap();
     sink.flush_for_test();
-    assert!(rv.get_session_view("s-c", 10).unwrap().last_error.is_none());
+    assert!(!rv.get_session_view("s-c", 10).unwrap().needs_reconcile);
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-c", "d:/repo-c", "rc-4", WorkerMode::FullRepo))).unwrap();
+    sink.flush_for_test();
+    assert!(rv.get_session_view("s-c", 10).unwrap().live_tail.is_some());
     engine.shutdown().unwrap();
 }
 
 #[test]
 fn read_view_jsonl_sync_and_external_lease_probe() {
+    use std::process::{Command, Stdio};
+
+    // The same test binary can act as a separate writer in the private fixture directory.
+    // EOF releases it even if a parent assertion panics.
+    if std::env::var_os("OMP_TEST_LEASE_WRITER").is_some() {
+        let mut lease = std::fs::File::create_new("ext.jsonl.lock").unwrap();
+        writeln!(lease, "{{\"pid\":{}}}", std::process::id()).unwrap();
+        lease.flush().unwrap();
+        std::io::stdin().read_line(&mut String::new()).unwrap();
+        return;
+    }
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("jsonl_ro.db");
     let jsonl_path = dir.path().join("ext.jsonl");
@@ -581,7 +616,7 @@ fn read_view_jsonl_sync_and_external_lease_probe() {
     f.write_all(l2.as_bytes()).unwrap();
     f.flush().unwrap();
 
-    // ReadView returns overlaid snapshot immediately with 0 SQLite writes and triggers SyncExternalJsonlHint!
+    // ReadView returns overlaid snapshot immediately without triggering a command or SQLite write.
     let snap = rv.get_session_view("s-ext", 20).unwrap();
     assert_eq!(snap.committed_entries.len(), 2);
     assert_eq!(snap.block_bodies.get("e-2:text-0").map(String::as_str), Some("cli reply"));
@@ -589,12 +624,24 @@ fn read_view_jsonl_sync_and_external_lease_probe() {
 
     // Lease probe detects foreign PID in .lock file and Actor sets external_read_only.
     let lock_path = format!("{sf_str}.lock");
-    std::fs::write(&lock_path, format!("{{\"pid\":{}}}", std::process::id() + 9999)).unwrap();
+    let mut writer = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::read_view_jsonl_sync_and_external_lease_probe"])
+        .current_dir(dir.path()).env("OMP_TEST_LEASE_WRITER", "1")
+        .stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let ready = format!("{{\"pid\":{}}}", writer.id());
+    while std::fs::read_to_string(&lock_path).unwrap_or_default().trim() != ready {
+        assert!(writer.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(writer.try_wait().unwrap().is_none());
     assert!(probe_external_session_lease(Some(&sf_str), &HashSet::new()));
+    assert!(!probe_external_session_lease(Some(&sf_str), &HashSet::from([writer.id()])));
     sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s-ext", "d:/repo", "req-ro", WorkerMode::FullRepo))).unwrap();
     sink.flush_for_test();
     assert!(rv.get_session_view("s-ext", 20).unwrap().external_read_only);
 
+    assert!(writer.wait().unwrap().success()); // wait closes the child's stdin.
     // Own PID is ignored.
     std::fs::write(&lock_path, format!("{}", std::process::id())).unwrap();
     assert!(!probe_external_session_lease(Some(&sf_str), &HashSet::new()));
@@ -790,6 +837,7 @@ fn last_auth_status_survives_cold_restart_with_zero_worker_spawns() {
         sink.send_inbound_for_test(FencedInbound {
             worker_id: "full-1".into(), incarnation: 1, seq: 1,
             payload: WorkerInbound::RpcCompleted {
+                request_id: None,
                 method: "probe_auth".into(),
                 session_id: "__probe__".into(),
                 result: Ok(json!({
@@ -1221,4 +1269,217 @@ fn read_view_sees_new_entries_after_cold_restart_with_cached_settings() {
     );
 
     engine.shutdown().unwrap();
+}
+
+#[test]
+fn m2_rpc_failure_and_stale_end_cannot_release_the_queue() {
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("queue.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    for id in ["live", "next"] {
+        sink.send(SupervisorCommand::SendPrompt(prompt_cmd("s", "d:/repo", id, WorkerMode::FullRepo))).unwrap();
+    }
+    sink.flush_for_test();
+    let send = |seq, payload| {
+        sink.send_inbound_for_test(FencedInbound { worker_id: "full-1".into(), incarnation: 1, seq, payload })
+            .unwrap();
+        sink.flush_for_test();
+    };
+    let current =
+        || engine.read_view().get_session_view("s", 10).unwrap().live_tail.and_then(|t| t.in_flight_request_id);
+    send(
+        1,
+        WorkerInbound::RpcCompleted {
+            request_id: Some("other".into()),
+            method: "composer".into(),
+            session_id: "s".into(),
+            result: Err("busy".into()),
+        },
+    );
+    send(
+        2,
+        WorkerInbound::TurnCompleted {
+            session_id: "s".into(),
+            request_id: Some("old".into()),
+            turn_seq: 0,
+            entry_id: None,
+            aborted: false,
+            error: None,
+            usage: None,
+        },
+    );
+    assert_eq!(current().as_deref(), Some("live"));
+    send(
+        3,
+        WorkerInbound::TurnCompleted {
+            session_id: "s".into(),
+            request_id: Some("live".into()),
+            turn_seq: 1,
+            entry_id: None,
+            aborted: false,
+            error: None,
+            usage: None,
+        },
+    );
+    assert_eq!(current().as_deref(), Some("next"));
+    send(
+        4,
+        WorkerInbound::RpcCompleted {
+            request_id: Some("live".into()),
+            method: "send_prompt".into(),
+            session_id: "s".into(),
+            result: Err("late".into()),
+        },
+    );
+    assert_eq!(current().as_deref(), Some("next"));
+}
+
+#[test]
+fn m2_probe_unavailable_replies_without_creating_a_session() {
+    use omp_protocol::{ComposerAction, ComposerRequest, SupervisorNotification};
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("probe.db"), 3).unwrap();
+    let rx = engine.subscribe_notifications();
+    let sink = engine.command_sink();
+    let cmd = prompt_cmd("probe", "d:/repo", "search1", WorkerMode::FullRepo);
+    sink.send(SupervisorCommand::Composer(ComposerRequest {
+        target: Box::new(cmd),
+        action: ComposerAction::Complete { scope: "files".into(), query: "test".into() },
+    }))
+    .unwrap();
+    sink.flush_for_test();
+    let notes = rx.try_iter().collect::<Vec<_>>();
+    assert!(notes.iter().any(|e| matches!(e,SupervisorNotification::Composer(r) if
+        r.request_id=="search1"&&r.session_id=="probe"&&r.data["error"].is_string())));
+    assert!(engine.read_view().get_session_view("probe", 10).unwrap().summary.is_none());
+}
+
+#[test]
+fn m2_blob_boundaries_and_tail_rewrites() {
+    let mut tail = omp_protocol::LiveTailSnapshot::default();
+    let mut block = RenderBlock {
+        block_id: "live:v:text-0".into(),
+        entry_id: "live:v".into(),
+        segment_id: "text-0".into(),
+        content_epoch: 1,
+        category: RenderBlockCategory::MarkdownText,
+        title: "回复".into(),
+        tool_name: None,
+        status: BlockStatus::Streaming,
+        summary: "first".into(),
+        body_blob_id: None,
+    };
+    tail.upsert_block(block.clone(), Some("inline prefix".into()));
+    block.content_epoch = 2;
+    block.body_blob_id = Some("new".into());
+    assert!(tail.upsert_block(block.clone(), None));
+    assert!(tail.block_bodies.is_empty(), "old inline body shadows chunked rewrite");
+    block.content_epoch = 1;
+    assert!(!tail.upsert_block(block.clone(), Some("stale".into())));
+    assert!(tail.block_bodies.is_empty());
+    let mut store = BlobStore::default();
+    let part = |i: u64, text: &str| {
+        json!({"blob_id":"new","chunk_index":i,"total_chunks":2,
+        "total_bytes":6,"mime_type":"text/plain","data_base64":encode_b64(text.as_bytes())})
+    };
+    assert!(store.ingest_chunk_json(&part(1u64 << 32, "abc")).is_err());
+    assert!(store.ingest_chunk_json(&part(1, "def")).unwrap().is_none());
+    assert!(store.ingest_chunk_json(&part(1, "def")).unwrap().is_none());
+    assert!(store.ingest_chunk_json(&part(1, "xyz")).is_err());
+    assert!(store.ingest_chunk_json(&part(1, "def")).unwrap().is_none());
+    assert_eq!(store.ingest_chunk_json(&part(0, "abc")).unwrap().as_deref(), Some("new"));
+    assert_eq!(store.get("new").unwrap(), b"abcdef");
+    let blobs = Mutex::new(store);
+    let commit = json!({"event":"entry_committed","sessionId":"s","payload":{
+        "entryId":"v","requestId":"request-1","role":"assistant","blocks":[block]}});
+    let Some(WorkerInbound::EntryCommitted { block_bodies, .. }) = parse_push_event(&commit, &blobs) else {
+        panic!("missing completed entry")
+    };
+    assert_eq!(block_bodies["live:v:text-0"], "abcdef");
+    assert!(blobs.lock().unwrap().get("new").is_none());
+    assert!(
+        matches!(parse_push_event(&commit, &blobs), Some(WorkerInbound::Error { .. })),
+        "missing blob cannot silently commit a summary"
+    );
+    let mut live = BlobStore::default();
+    live.publish("s", "old", vec![1]);
+    live.publish("s", "new", vec![2]);
+    live.publish("elsewhere", "other", vec![3]);
+    live.retain_live("s", Some(&tail));
+    assert!(live.get("old").is_none());
+    assert_eq!(live.get("new"), Some(vec![2]));
+    live.retain_live("s", None);
+    assert!(live.get("new").is_none());
+    assert_eq!(live.get("other"), Some(vec![3]));
+}
+
+#[test]
+fn m2_late_commits_and_unrequested_model_replies_do_not_overwrite_a_new_turn() {
+    let dir = tempdir().unwrap();
+    let engine = SupervisorEngine::open(&dir.path().join("late.db"), 3).unwrap();
+    let sink = engine.command_sink();
+    sink.send(SupervisorCommand::SendPrompt(prompt_cmd("active", "d:/repo", "current", WorkerMode::FullRepo)))
+        .unwrap();
+    sink.flush_for_test();
+    let send = |seq, payload| {
+        sink.send_inbound_for_test(FencedInbound { worker_id: "full-1".into(), incarnation: 1, seq, payload })
+            .unwrap();
+        sink.flush_for_test();
+    };
+    send(
+        1,
+        WorkerInbound::LiveDelta {
+            session_id: "active".into(),
+            request_id: "current".into(),
+            turn_seq: 2,
+            block: RenderBlock {
+                block_id: "live:text-0".into(),
+                entry_id: "live".into(),
+                segment_id: "text-0".into(),
+                content_epoch: 1,
+                category: RenderBlockCategory::MarkdownText,
+                title: "Assistant".into(),
+                tool_name: None,
+                status: BlockStatus::Streaming,
+                summary: "当前内容".into(),
+                body_blob_id: None,
+            },
+            body_text: Some("当前内容".into()),
+            blob: None,
+        },
+    );
+    let view = || engine.read_view().get_session_view("active", 10).unwrap();
+    assert_eq!(view().live_tail.unwrap().blocks.len(), 1);
+    send(
+        2,
+        WorkerInbound::EntryCommitted {
+            session_id: "active".into(),
+            request_id: Some("previous".into()),
+            entry: CommittedEntry {
+                session_id: "active".into(),
+                seq: 0,
+                entry_id: "old".into(),
+                parent_id: None,
+                role: "assistant".into(),
+                preview_text: "迟到的回复".into(),
+                blocks: Vec::new(),
+                created_at_ms: 1,
+            },
+            block_bodies: HashMap::new(),
+        },
+    );
+    send(
+        3,
+        WorkerInbound::RpcCompleted {
+            request_id: Some("old-picker".into()),
+            method: "composer".into(),
+            session_id: "active".into(),
+            result: Ok(json!({"activeModel":"late/selection","vision":false})),
+        },
+    );
+    let snapshot = view();
+    let tail = snapshot.live_tail.unwrap();
+    assert_eq!(tail.block_bodies.get("live:text-0").map(String::as_str), Some("当前内容"));
+    assert!(snapshot.committed_entries.is_empty());
+    assert!(snapshot.conversation.model.is_none());
 }

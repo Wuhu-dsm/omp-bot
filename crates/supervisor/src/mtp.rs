@@ -74,7 +74,12 @@ impl MtpWriter {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(session_id, entry_id, block_idx) DO UPDATE SET
                    block_id = excluded.block_id, segment_id = excluded.segment_id, content_epoch = excluded.content_epoch,
-                   category = excluded.category, title = excluded.title, tool_name = excluded.tool_name,
+                   category = excluded.category,
+                   title = CASE WHEN excluded.title = '图片' AND excluded.segment_id GLOB 'image-[0-9]*'
+                                     AND render_blocks.block_id = excluded.block_id
+                                     AND render_blocks.segment_id = excluded.segment_id
+                                THEN render_blocks.title ELSE excluded.title END,
+                   tool_name = excluded.tool_name,
                    status = excluded.status, summary = excluded.summary, body_blob_id = excluded.body_blob_id",
             )?,
             delete_trailing_blocks: db.prepare("DELETE FROM render_blocks WHERE session_id = ?1 AND entry_id = ?2 AND block_idx >= ?3")?,
@@ -224,9 +229,9 @@ impl MtpWriter {
             self.db.bind_text(bs, 11, &block.summary)?; self.db.bind_opt_text(bs, 12, block.body_blob_id.as_deref())?;
             self.db.step(bs)?;
 
-            let body = block_bodies.get(&block.block_id).cloned().or_else(|| {
+            let body = block_bodies.get(&block.block_id).map(std::borrow::Cow::Borrowed).or_else(|| {
                 let bytes = blobs?.get(block.body_blob_id.as_deref()?)?;
-                Some(String::from_utf8_lossy(&bytes).into_owned())
+                Some(std::borrow::Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()))
             });
             if let Some(text) = body {
                 let _bbg = self.db.reset_guard(bbs);
@@ -308,7 +313,7 @@ impl MtpReader {
         if tail_entries == 0 {
             return Ok(Some(MtpCommittedTail { meta, entries: Vec::new(), block_bodies: HashMap::new() }));
         }
-        let mut entries = Vec::with_capacity(tail_entries);
+        let mut entries = Vec::with_capacity(tail_entries.min(4096));
         {
             let es = self.stmts.query_tail_entries;
             let _eg = self.db.reset_guard(es); self.db.bind_text(es, 1, session_id)?; self.db.bind_i64(es, 2, tail_entries as i64)?;

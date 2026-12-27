@@ -7,10 +7,13 @@
     { "action": "inspect_input", "event": { "focus": true } },
     { "action": "inspect_wait", "key": "welcome-catboy-art", "text": "loopback", "timeout": 15 },
     { "action": "inspect_a11y" },
+    { "checkpoint": "home_icon", "action": "inspect_find", "key": "brand-home-icon", "label": "返回欢迎页", "expect_matched": true },
+    { "checkpoint": "status", "action": "inspect_find", "key": "status-bar-memory", "text": "客户端", "expect_matched": true },
     { "part": "scenery", "action": "inspect_snap", "file": "m1-1-welcome-light.webp" },
 
     { "action": "inspect_input", "events": [{ "type": "move", "key": "welcome-catboy-art" }] },
     { "action": "wait_ms", "ms": 150 },
+    { "checkpoint": "mascot", "action": "inspect_find", "key": "welcome-catboy-art", "role": "img", "label": "Catboy 徽标", "expect_matched": true },
     { "action": "inspect_snap", "file": "m1-1-welcome-hover.webp" },
 
     { "action": "inspect_action", "key": "theme-mode-toggle" },
@@ -125,7 +128,7 @@
     { "action": "inspect_input", "event": { "focus": false }, "awaitFrame": false },
     { "action": "wait_ms", "ms": 1600 },
     { "action": "inspect_input", "event": { "focus": true } },
-    { "action": "inspect_find", "key": "scenery-egg-active", "expect_matched": true },
+    { "checkpoint": "egg_refocus", "action": "inspect_find", "key": "scenery-egg-active", "expect_matched": true },
     { "action": "inspect_wait", "key": "scenery-backdrop", "timeout": 6 },
 
     { "action": "inspect_action", "key": "landscape-picker-toggle" },
@@ -145,7 +148,7 @@
     { "action": "wait_ms", "ms": 150 },
 
     { "action": "inspect_resize", "width": 640, "height": 480 },
-    { "action": "inspect_wait", "key": "sidebar-expand-toggle", "timeout": 5 },
+    { "checkpoint": "narrow", "action": "inspect_wait", "key": "sidebar-expand-toggle", "timeout": 5 },
     { "action": "inspect_snap", "file": "m1-1-welcome-narrow-640dp.webp" },
 
     { "part": "setup", "action": "inspect_resize", "width": 1280, "height": 820 },
@@ -163,8 +166,8 @@
     { "part": "scenery", "action": "inspect_action", "key": "landscape-picker-toggle" },
     { "action": "inspect_wait", "key": "landscape-none", "timeout": 5 },
     { "action": "inspect_action", "key": "landscape-none" },
-    { "action": "inspect_find", "key": "scenery-backdrop", "expect_matched": false },
-    { "part": "dialog", "action": "inspect_wait", "text": "L3.5a Loopback Turn #1", "idle": true, "timeout": 20 },
+    { "checkpoint": "no_scenery", "action": "inspect_find", "key": "scenery-backdrop", "expect_matched": false },
+    { "checkpoint": "first_reply", "part": "dialog", "action": "inspect_wait", "text": "L3.5a Loopback Turn #1", "idle": true, "timeout": 20 },
 
     {
       "action": "inspect_input",
@@ -175,7 +178,7 @@
       ]
     },
     { "action": "inspect_wait", "text": "L3.5a Loopback Turn #2", "idle": true, "timeout": 20 },
-    { "action": "inspect_find", "text": "L3.5a Loopback Turn #1", "expect_matched": true },
+    { "checkpoint": "history", "action": "inspect_find", "text": "L3.5a Loopback Turn #1", "expect_matched": true },
     { "action": "inspect_snap", "file": "m1-2-conversation-reply.webp" },
 
     { "part": "scenery", "action": "inspect_action", "key": "landscape-picker-toggle" },
@@ -230,7 +233,7 @@
     { "action": "inspect_find", "key": "transcript-area", "expect_matched": false },
     { "action": "inspect_wait", "key": "transcript-area", "timeout": 10 },
     { "action": "inspect_wait", "key": "landscape-drawer", "timeout": 5 },
-    { "action": "inspect_find", "key": "composer-input", "text": "保留草稿e", "expect_matched": true },
+    { "checkpoint": "preserved_draft", "action": "inspect_find", "key": "composer-input", "text": "保留草稿e", "expect_matched": true },
     { "action": "inspect_find", "within": "transcript-area", "text": "L3.5a Loopback Turn #2", "expect_matched": true },
     { "action": "inspect_input", "events": [{ "focus_key": "composer-input" }, { "type": "key", "name": "a", "cmd": true }, { "type": "key", "name": "Backspace" }] },
     { "action": "inspect_find", "key": "composer-input", "text": "保留草稿e", "expect_matched": false },
@@ -265,7 +268,7 @@
     { "action": "inspect_wait", "text": "L3.5a Loopback Turn #3", "idle": true, "timeout": 20 },
 
     { "action": "inspect_action", "find": { "within": "shell-sidebar", "role": "button", "label": "会话A第一轮：请输出架构说明" }, "max_ms": 500 },
-    { "action": "inspect_wait", "text": "L3.5a Loopback Turn #2", "timeout": 5, "max_ms": 500 },
+    { "checkpoint": "switch_back", "action": "inspect_wait", "text": "L3.5a Loopback Turn #2", "timeout": 5, "max_ms": 500 },
 
     {
       "part": "conversation", "action": "inspect_input",
@@ -277,7 +280,7 @@
     },
     { "action": "inspect_wait", "key": "composer-stop", "timeout": 15 },
     { "action": "inspect_action", "key": "composer-stop" },
-    { "action": "inspect_wait", "key": "composer-send", "timeout": 2, "max_ms": 1000 },
+    { "checkpoint": "abort", "action": "inspect_wait", "key": "composer-send", "timeout": 2, "max_ms": 1000 },
 
     {
       "part": "approval", "action": "inspect_input",
@@ -304,7 +307,7 @@
     { "action": "inspect_wait", "key": "approval-card", "timeout": 15 },
     { "action": "wait_ms", "ms": 650 },
     { "action": "inspect_action", "key": "approval-allow-once" },
-    { "action": "inspect_wait", "key": "composer-send", "text": "allow-once executed", "idle": true, "timeout": 20 },
+    { "checkpoint": "approval_wait", "action": "inspect_wait", "key": "composer-send", "text": "allow-once executed", "idle": true, "timeout": 20 },
     { "checkpoint": "allow_once", "action": "assert_sentinel", "which": "allow", "exists": true },
 
     { "action": "assert_mtp_sql", "min_sessions": 2, "min_entries": 8, "min_blocks": 8, "check": "baseline" },
@@ -356,6 +359,6 @@
     { "action": "assert_exited" },
     { "part": "approval", "action": "assert_sentinel", "which": "deny", "exists": false },
     { "action": "assert_sentinel", "which": "allow", "exists": true },
-    { "part": "cleanup", "action": "verify_clean_exit" }
+    { "checkpoint": "clean_exit", "part": "cleanup", "action": "verify_clean_exit" }
   ]
 }

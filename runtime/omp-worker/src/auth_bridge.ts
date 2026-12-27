@@ -45,7 +45,7 @@ export async function openIsolatedAuthStorage(authFile?: string): Promise<AuthSt
 	return storage;
 }
 
-function createModelRegistryForAgentDir(authStorage: AuthStorage, agentDir: string): ModelRegistry {
+export function createModelRegistryForAgentDir(authStorage: AuthStorage, agentDir: string): ModelRegistry {
 	const trimmed = agentDir.trim();
 	const modelsPath = trimmed ? path.join(trimmed, "models.yml") : undefined;
 	return new ModelRegistry(authStorage, modelsPath);

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Mandatory = $true)][string]$ExePath,
     [Parameter(Mandatory = $true)][string]$FlowJson,
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -41,6 +41,7 @@ public static class OmpUiProbeWin32 {
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr lp);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -75,11 +76,11 @@ if (-not (Test-Path $FlowJson)) { throw "FlowJson not found: $FlowJson" }
 if ($LASTEXITCODE -ne 0) { throw "Python Pillow WebP encoder unavailable" }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$resolvedFlow = (Resolve-Path -LiteralPath $FlowJson).Path
-$Section = $Section.ToLowerInvariant()
+$resolvedFlow = (Resolve-Path -LiteralPath $FlowJson).Path; $Section = $Section.ToLowerInvariant()
 $flow = Invoke-QaHelper plan @($resolvedFlow, $Section) | ConvertFrom-Json
-if ($flow.name -eq "m1_full_flow" -and (-not $UseInspectSocket -or -not $LoopbackLlm)) {
-    throw "M1 inspect flow requires -UseInspectSocket -LoopbackLlm."
+$m2 = $flow.name -eq "m2_full_flow"
+if (($m2 -or $flow.name -eq "m1_full_flow") -and (-not $UseInspectSocket -or -not $LoopbackLlm)) {
+    throw "$($flow.name) requires -UseInspectSocket -LoopbackLlm."
 }
 $resolvedExe = (Resolve-Path $ExePath).Path
 $resolvedOut = [IO.Path]::GetFullPath((Resolve-Path $OutDir).Path)
@@ -287,40 +288,13 @@ function Send-KeyMessage([IntPtr]$TargetHwnd, [string]$Keys) {
     Post-WinMsg $TargetHwnd ([OmpUiProbeWin32]::WM_KEYUP) ([IntPtr]$vk) ([OmpUiProbeWin32]::MakeKeyLParam($sc, $true))
     if ($shift) { Post-WinMsg $TargetHwnd ([OmpUiProbeWin32]::WM_KEYUP) ([IntPtr]0x10) ([OmpUiProbeWin32]::MakeKeyLParam(0x2A, $true)) }
 }
-function Capture-RawPng([IntPtr]$TargetHwnd, [string]$RelFile) {
-    if ([string]::IsNullOrWhiteSpace($RelFile) -or [IO.Path]::IsPathRooted($RelFile)) { throw "Shot path must be relative: '$RelFile'" }
-    if (-not $RelFile.ToLower().EndsWith(".webp")) { $RelFile = "$RelFile.webp" }
-    $dstWebp = [IO.Path]::GetFullPath((Join-Path $resolvedOut $RelFile))
-    if (-not $dstWebp.StartsWith($resolvedOut.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw "Shot escapes OutDir: '$RelFile'" }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dstWebp) | Out-Null
-    $r = New-Object OmpUiProbeWin32+RECT
-    if (-not [OmpUiProbeWin32]::GetWindowRect($TargetHwnd, [ref]$r)) { throw "GetWindowRect failed" }
-    $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
-    if ($w -le 0 -or $h -le 0) { throw "Invalid bounds (${w}x${h})" }
-    $bmp = New-Object System.Drawing.Bitmap($w, $h)
-    $rawPng = Join-Path $rawDir ([guid]::NewGuid().ToString("N") + ".png")
-    try {
-        $g = [System.Drawing.Graphics]::FromImage($bmp); $hdc = $g.GetHdc()
-        $ok = [OmpUiProbeWin32]::PrintWindow($TargetHwnd, $hdc, [OmpUiProbeWin32]::PW_RENDERFULLCONTENT)
-        $g.ReleaseHdc($hdc); $g.Dispose()
-        if (-not $ok) {
-            Ensure-Foreground -TargetHwnd $TargetHwnd
-            $g2 = [System.Drawing.Graphics]::FromImage($bmp)
-            $g2.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
-            $g2.Dispose()
-        }
-        $bmp.Save($rawPng, [System.Drawing.Imaging.ImageFormat]::Png)
-        $script:shots.Add([pscustomobject]@{ src = $rawPng; dst = $dstWebp })
-        Write-Host "[CAP] queued $dstWebp (${w}x${h})"
-    } finally { $bmp.Dispose() }
-}
-function Convert-QueuedShotsToWebp {
-    if ($script:shots.Count -eq 0) { return }
-    $manifest = Join-Path $tmpRoot "shots.json"
-    $script:shots | ConvertTo-Json -Depth 3 | Set-Content -Path $manifest -Encoding UTF8
-    Invoke-QaHelper convert @($manifest, "$WebpQuality", "$([int]$Lossless.IsPresent)", "$MaxWebpKB") | ForEach-Object { Write-Host $_ }
-}
 function Test-NoOrphanProcesses {
+    if ($m2 -and (Test-Path -LiteralPath $workTempDir)) {
+        $preview = Get-PreviewResources $tmpRoot
+        if ($preview.browsers -or $preview.profiles) {
+            throw "Preview remains after exit: processes=$($preview.browsers) profiles=$($preview.profiles)"
+        }
+    }
     $orphans = @(); $byParent = @{}; $byPid = @{}
     foreach ($p in (Get-CimInstance Win32_Process -ErrorAction Stop)) {
         $byPid[[int]$p.ProcessId] = $p; $ppid = [int]$p.ParentProcessId
@@ -371,7 +345,8 @@ try {
         }
     }
     if ($LoopbackLlm) {
-        $script:loopbackSrv = Start-LoopbackSseServer -TmpRoot $tmpRoot -AgentDir $agentDir
+        $script:loopbackSrv = Start-LoopbackSseServer -TmpRoot $tmpRoot -AgentDir $agentDir -M2:$m2
+        if ($m2) { $launchCwd = New-LoopbackProject $tmpRoot $scriptRepoRoot $hasBundledWorker }
         Set-ScopedEnv "OMP_DEFAULT_MODEL" "loopback/loopback-model"
     } elseif ($DefaultModel -ne "") {
         Set-ScopedEnv "OMP_DEFAULT_MODEL" $DefaultModel; Write-Host "[MODEL] OMP_DEFAULT_MODEL=$DefaultModel"
@@ -390,15 +365,7 @@ try {
     foreach ($step in $flow.steps) {
         $action = [string]$step.action
         $handled = Invoke-InspectFlowStep -Step $step -Client $script:inspectClient -TmpRoot $tmpRoot -RawDir $rawDir -ResolvedOut $resolvedOut -Shots $script:shots -StderrFiles ($script:stderrFiles.ToArray()) -LoopbackSrv $script:loopbackSrv
-        if ($handled) {
-            $report.completed++
-            if ($null -ne $step.PSObject.Properties["checkpoint"]) {
-                $report.checkpoints += $step.checkpoint
-                Write-Host "[CHECKPOINT] $($step.checkpoint) ($($report.completed)/$($report.planned))"
-            }
-            continue
-        }
-        switch ($action) {
+        if (-not $handled) { switch ($action) {
             "launch" { Start-OmpWindow; Write-Host "[STEP] launch PID=$($script:proc.Id) HWND=$($script:hwnd)" }
             "relaunch" { Close-OmpWindowGraceful; Start-Sleep -Milliseconds 300; Start-OmpWindow; Write-Host "[STEP] relaunch PID=$($script:proc.Id)" }
             "wait_ms" { Start-Sleep -Milliseconds ([int]$step.ms) }
@@ -444,8 +411,12 @@ try {
             "close_graceful" { Close-OmpWindowGraceful }
             "verify_clean_exit" { Test-NoOrphanProcesses }
             default { throw "Unknown flow action: $($step.action)" }
-        }
+        } }
         $report.completed++
+        if ($null -ne $step.PSObject.Properties["checkpoint"]) {
+            $report.checkpoints += $step.checkpoint
+            Write-Host "[CHECKPOINT] $($step.checkpoint) ($($report.completed)/$($report.planned))"
+        }
     }
     $script:flowSucceeded = $true
 } catch {
@@ -454,8 +425,12 @@ try {
     $report.failure = "step $($report.completed + 1) $action - $($reason.Substring(0, [Math]::Min(300,$reason.Length)))"
     if ($LoopbackLlm -and $script:inspectClient) {
         try {
-            $shot = [pscustomobject]@{ action = "inspect_snap"; file = "failure.webp" }
-            [void](Invoke-InspectFlowStep -Step $shot -Client $script:inspectClient -TmpRoot $tmpRoot -RawDir $rawDir -ResolvedOut $resolvedOut -Shots $script:shots)
+            if ($action -eq "inspect_webview") {
+                Capture-RawPng $script:hwnd "failure.webp"
+            } else {
+                $shot = [pscustomobject]@{ action = "inspect_snap"; file = "failure.webp" }
+                [void](Invoke-InspectFlowStep -Step $shot -Client $script:inspectClient -TmpRoot $tmpRoot -RawDir $rawDir -ResolvedOut $resolvedOut -Shots $script:shots)
+            }
         } catch { Write-Warning "Failed to acquire diagnostic frame" }
     }
 } finally {
@@ -467,9 +442,6 @@ try {
         catch { $cleanupErrors.Add("logs: $_") }
     }
     if ($script:flowSucceeded -or $LoopbackLlm) {
-        if (-not $script:flowSucceeded -and $script:shots.Count -gt 1) {
-            $script:shots.RemoveRange(0, $script:shots.Count - 1)
-        }
         try { Convert-QueuedShotsToWebp } catch { $cleanupErrors.Add("webp") }
     }
     Restore-ScopedEnv
@@ -491,7 +463,10 @@ try {
 $report.cleanup_errors = $cleanupErrors.ToArray()
 $report.shots = @($script:shots | Where-Object { Test-Path -LiteralPath $_.dst } | ForEach-Object { $_.dst })
 $report.seconds = [Math]::Round($timer.Elapsed.TotalSeconds, 2)
-if ($script:flowSucceeded -and $cleanupErrors.Count -eq 0 -and $report.completed -eq $report.planned) { $report.result = "passed" }
+if ($script:flowSucceeded -and $cleanupErrors.Count -eq 0 -and $report.completed -eq $report.planned) {
+    $report.result = "passed"
+    if ($track -eq "L3.5a") { $report.cases = $flow.cases }
+}
 $summary = Join-Path $resolvedOut "summary.json"
 $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $summary -Encoding UTF8
 Write-Host "[$($report.result)] $track $($flow.name)/$Section $($report.completed)/$($report.planned) steps, $($report.shots.Count) WebP. $summary"

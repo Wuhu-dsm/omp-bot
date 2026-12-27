@@ -1,3 +1,9 @@
+import type { SideTopics } from "./aside";
+import { AttachmentInbox } from "./attachments";
+import { lookup } from "./completion";
+import { releasePredictions, releaseSessionPredictions } from "./predictions";
+import { effort, rememberRequest, runComposerAction, sessionInfo } from "./conversation";
+import type { ImageContent } from "@oh-my-pi/pi-ai";
 import * as path from "node:path";
 import {
 	type AuthStorage,
@@ -31,7 +37,6 @@ import {
 	configureSessionAuth,
 	openIsolatedAuthStorage,
 	resolveModelOverride,
-	resolvePreferredDefaultModel,
 	type AuthCheckResult,
 	type AuthConfigInput,
 } from "./auth_bridge";
@@ -41,8 +46,6 @@ import {
 	type WorkerEventEmitter,
 } from "./session_ui";
 import { readSessionHistory, SessionTurnTracker } from "./turn_stream";
-
-const MAX_RECENT_REQUEST_IDS = 64;
 
 export type WorkerMode = "full_repo" | "batch_worktree";
 export interface SessionStartMeta {
@@ -56,6 +59,7 @@ export interface OpenWorkerSessionParams {
 }
 export interface QueuedTurn { prompt: string; kind: "prompt" | "steer" | "follow_up"; enqueuedAtMs: number; }
 export interface WorkerSessionRecord {
+	side?:SideTopics;
 	readonly sessionId: string; readonly mode: WorkerMode; readonly cwd: string;
 	readonly agentDir: string; readonly sessionDir: string; sessionFile?: string;
 	readonly agentId: string; readonly bindProcessState: boolean; readonly spawns: string;
@@ -75,6 +79,7 @@ export interface DualModeWorkerConfig {
  * Dual-mode Bun Worker supporting `full_repo` and shared `batch_worktree` (`spawns: ""`) modes.
  */
 export class DualModeWorkerHost {
+	readonly inbox = new AttachmentInbox();
 	readonly lifecycle: HotColdLifecycleManager;
 	readonly lspCap: LspConcurrencyManager;
 	readonly #sessions = new Map<string, WorkerSessionRecord>();
@@ -148,6 +153,9 @@ export class DualModeWorkerHost {
 				return existing;
 			}
 			this.#denyAllPendingApprovals(existing);
+			this.inbox.discard(params.sessionId);
+			releaseSessionPredictions(params.sessionId);
+			await existing.side?.close();
 			existing.turnTracker.detach();
 			await this.lifecycle.evictToColdMtp(params.sessionId);
 			try { existing.authStorage.close(); } catch { /* ignore */ }
@@ -237,7 +245,7 @@ export class DualModeWorkerHost {
 		const rec = this.#sessions.get(sessionId);
 		if (!rec) return { ok: false, reason: "unknown_session" };
 		const busy = Boolean(
-			rec.turnTracker.activeTurn || rec.handle.result?.session.isStreaming || rec.pendingApprovals.size > 0,
+			rec.side?.running || rec.turnTracker.activeTurn || rec.handle.result?.session.isStreaming || rec.pendingApprovals.size > 0,
 		);
 		if (busy && !force) {
 			return { ok: false, reason: "session_busy" };
@@ -251,6 +259,10 @@ export class DualModeWorkerHost {
 				await rec.activeTurnPromise.catch(() => {});
 			}
 		}
+		this.inbox.discard(sessionId);
+		releaseSessionPredictions(sessionId);
+		await rec.side?.close();
+		rec.side = undefined;
 		rec.turnTracker.detach();
 		const ok = await this.lifecycle.evictToColdMtp(sessionId);
 		try { rec.authStorage.close(); } catch { /* ignore */ }
@@ -286,18 +298,45 @@ export class DualModeWorkerHost {
 		return await this.runScoped(sessionId, () => configureSessionAuth(rec.handle.result!.session, rec.authFile, input));
 	}
 
+	sessionInfo(sessionId: string) {
+		return sessionInfo(this.#requireLiveSession(sessionId).handle.result!.session);
+	}
+
+	async composer(p: Record<string, unknown>, probe = false) {
+		const sid = String(p.sessionId);
+		const action = p.action as Record<string, unknown>;
+		if (probe)
+			return lookup(sid, action, String(p.cwd), String(p.agentDir), undefined, typeof p.authFile === "string" ? p.authFile : undefined);
+		const rec = this.#requireLiveSession(sid);
+		return this.runScoped(sid, () => runComposerAction(rec, String(p.requestId), action, this.inbox, this.#emit));
+	}
+
+	async steer(sid: string, id: string, text: string, images: ImageContent[]) {
+		const rec = this.#requireLiveSession(sid);
+		const session = rec.handle.result!.session;
+		if (rec.readOnly) throw new Error("会话只读");
+		if (rec.recentRequestIds.has(id)) return { accepted: true };
+		if (!session.isStreaming || !rec.turnTracker.activeTurn) return { accepted: false };
+		if (images.length && !session.model?.input.includes("image")) throw new Error("当前模型不支持图片");
+		await this.runScoped(sid, () => session.steer(text, images));
+		rememberRequest(rec, id);
+		return { accepted: true };
+	}
+
 	sendPrompt(params: {
 		sessionId: string;
 		requestId?: string;
 		clientTurnId?: string;
 		text: string;
 		modelOverride?: string;
+		images?: ImageContent[];
+		thinking?: string;
+		retry?: boolean;
 	}) {
 		const rec = this.#requireLiveSession(params.sessionId);
 		const explicitRequestId = (params.requestId ?? params.clientTurnId)?.trim();
 		if (explicitRequestId && rec.recentRequestIds.has(explicitRequestId)) {
-			rec.recentRequestIds.delete(explicitRequestId);
-			rec.recentRequestIds.add(explicitRequestId);
+			rememberRequest(rec, explicitRequestId);
 			return { accepted: true, deduplicated: true, requestId: explicitRequestId };
 		}
 		const session = rec.handle.result!.session;
@@ -306,27 +345,11 @@ export class DualModeWorkerHost {
 		if (rec.turnTracker.activeTurn || session.isStreaming) throw new Error(`Session "${params.sessionId}" is busy`);
 		const auth = checkSessionAuth(session);
 		if (!auth.configured) throw new AuthRequiredError(auth.reason ?? "AuthRequiredError: 尚未配置可用 API Key");
-		const overrideModel = params.modelOverride
-			? resolveModelOverride(session, params.modelOverride)
-			: (() => {
-				const pref = resolvePreferredDefaultModel(session.modelRegistry);
-				if (
-					pref.kind === "ok" &&
-					(session.model?.provider !== pref.model.provider || session.model?.id !== pref.model.id)
-				) {
-					return pref.model;
-				}
-				return undefined;
-			})();
+		const overrideModel = params.modelOverride ? resolveModelOverride(session, params.modelOverride) : undefined;
+		if (params.images?.length && !(overrideModel ?? session.model)?.input.includes("image")) throw new Error("当前模型不支持图片");
 		rec.turnTracker.ensureSubscribed(session);
 		const requestId = explicitRequestId || `turn-${Date.now()}-${++this.#turnSeq}`;
-		if (explicitRequestId) {
-			if (rec.recentRequestIds.size >= MAX_RECENT_REQUEST_IDS) {
-				const oldest = rec.recentRequestIds.values().next().value;
-				if (oldest !== undefined) rec.recentRequestIds.delete(oldest);
-			}
-			rec.recentRequestIds.add(explicitRequestId);
-		}
+		if (explicitRequestId) rememberRequest(rec, explicitRequestId);
 		const turn = rec.turnTracker.beginTurn(requestId);
 		this.#emit({
 			event: "turn_started",
@@ -336,16 +359,30 @@ export class DualModeWorkerHost {
 				requestId,
 				clientTurnId: requestId,
 				entryId: turn.entryId,
-				userText: params.text,
+				userText: params.retry ? "" : params.text,
 			},
 		});
 		const turnPromise = this.runScoped(params.sessionId, async () => {
+			const prior = session.model;
+			const thinking = session.configuredThinkingLevel();
+			const level = effort(params.thinking);
 			try {
-				if (overrideModel) await session.setModel(overrideModel);
-				await session.prompt(params.text, { throwOnDrop: true });
+				if (overrideModel) await session.setModelTemporary(overrideModel, level, { ephemeral: true });
+				else if (level) session.setThinkingLevel(level);
+				if (params.retry) {
+					if (!(await session.retry())) throw new Error("当前回复无法重试，请核对会话历史");
+				} else {
+					await session.prompt(params.text, { throwOnDrop: true, images: params.images });
+				}
 			} catch (err) {
 				if (!turn.completed) turn.error = err instanceof Error ? err.message : String(err);
 			} finally {
+				try {
+					if (overrideModel && prior) await session.setModelTemporary(prior, thinking, { ephemeral: true });
+					else if (level) session.setThinkingLevel(thinking);
+				} catch {
+					turn.error ??= "恢复会话模型失败";
+				}
 				await rec.turnTracker.finalizeTurn(session, turn);
 				if (rec.activeTurnPromise === turnPromise) rec.activeTurnPromise = undefined;
 			}
@@ -412,8 +449,11 @@ export class DualModeWorkerHost {
 	}
 
 	async shutdown(): Promise<void> {
+		await releasePredictions();
 		for (const rec of this.#sessions.values()) {
+			this.inbox.discard(rec.sessionId);
 			this.#denyAllPendingApprovals(rec);
+			await rec.side?.close();
 			rec.turnTracker.detach();
 		}
 		await this.lspCap.shutdownAll();

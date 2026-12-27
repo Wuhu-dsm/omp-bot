@@ -68,6 +68,7 @@ def candidate(root: Path, exe: Path | None = None, flow: Path | None = None, por
     result = {
         'kind': 'package' if portable else 'qa-tooling' if exe else 'source',
         'head': git('rev-parse', 'HEAD'), 'source_sha256': _digest(root, inputs),
+        'spec_sha256': _digest(root, list((root / 'docs/manual-acceptance').glob('m[0-9]*.md'))),
         'config_sha256': hashlib.sha256('\0'.join(os.environ.get(k, '') for k in (
             'RUSTFLAGS', 'CARGO_BUILD_TARGET', 'CARGO_PROFILE_DEV_DEBUG', 'BUN_OPTIONS', 'RUST_TEST_THREADS',
         )).encode()).hexdigest(),

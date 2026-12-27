@@ -16,7 +16,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gate_lib import candidate, isolated_environment
+from gate_lib import candidate, cases, isolated_environment
 from gate_lib.deps_checks import (  # noqa: F401
     ALLOWED_TOP_SCRIPTS,
     BANNED_NET_ASYNC_CRATES,
@@ -114,15 +114,16 @@ def run_cargo(args: list[str], cwd: Path, env: dict[str, str] | None = None, *, 
     return proc.stdout or ''
 
 
-def run_fast(root: Path, emit=print) -> list[str]:
+def run_fast(root: Path, args: argparse.Namespace, emit=print):
     t0 = time.monotonic()
     files = list_repo_files(root)
+    specs = {}
     bloat_errors, warnings = check_anti_bloat(root, files)
     errors = [
         *check_ignored_tracked(root),
         *check_native_and_deps(root, files),
         *bloat_errors,
-        *check_docs(root, files),
+        *check_docs(root, files, specs),
         *check_fork_ledger(root, files),
         *check_prototype_gate(root, files),
     ]
@@ -130,17 +131,22 @@ def run_fast(root: Path, emit=print) -> list[str]:
         emit(f'[WARN] {w}')
     if errors:
         raise GateFailure('\n'.join(errors))
+    scope = cases.check_scope(root, args.base, specs, args.cases, args.no_behavior, args.case_reason)
+    plan = cases.bind(root, files, specs)
+    emit(f'[INFO] {len(plan)} automated Cases, {sum(map(len, plan.values()))} bindings')
     elapsed = time.monotonic() - t0
     emit(f'[INFO] {len(files)} files checked in {elapsed:.2f}s')
     if elapsed > FAST_WARN_S:
         emit(f'[WARN] --fast exceeded {FAST_WARN_S:.1f}s guideline ({elapsed:.2f}s)')
-    return warnings
+    return warnings, scope, plan
 
 
 L25 = 'm1_fullstack::l25_m1_fullstack_journey'
+L25_M2 = 'm2_fullstack::l25_m2_conversation'
+L25_REQUIRED = (L25, L25_M2, 'm2_fullstack::l25_m2_configured_steering')
 L3 = ('l3_worker_handshake_and_render_blocks', 'l3_multi_worktree_isolation_and_lsp_cap',
       'l3_hot_cold_mtp_dispose_and_rehydrate')
-CHECKPOINTS = ['deny', 'allow_once', 'restore', 'resume_same', 'new_after_restart']
+CHECKPOINTS = list(cases.M1_POINTS)
 
 
 def require_tests(output: str, expected: tuple[str, ...]) -> list[str]:
@@ -242,13 +248,23 @@ class Run:
 def run_pr(run: Run, env: dict[str, str]):
     t0 = time.monotonic()
     with run.stage('script tests'):
-        run.command([sys.executable, '-X', 'utf8', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'],
-                    run.root, env)
+        output = run.command([sys.executable, '-X', 'utf8', '-m', 'unittest', 'discover', '-v',
+                              '-s', 'scripts', '-p', 'test_*.py'], run.root, env)
+        run.data['python_tests'] = ['test_gate.py::' + name for name in
+            re.findall(r'^(\w+) \(test_gate\.[^)]*\) \.\.\. ok$', output, re.M)]
+    assertions = Path(env['TEMP']) / 'case-assertions'
+    assertions.mkdir()
+    env = dict(env, OMP_CASE_DIR=str(assertions))
     bun = shutil.which('bun') or 'bun'
+    run.data['bun_tests'] = []
     for package in ('omp-compat', 'omp-worker'):
-        for args in (['run', 'check:types'], ['test']):
-            with run.stage(f'{package} {args[-1]}'):
-                run.command([bun, '--no-env-file', *args], run.root / 'runtime' / package, env)
+        cwd = run.root / 'runtime' / package
+        with run.stage(f'{package} check:types'):
+            run.command([bun, '--no-env-file', 'run', 'check:types'], cwd, env)
+        with run.stage(f'{package} test'):
+            report = Path(env['TEMP']) / f'{package}.xml'
+            run.command([bun, '--no-env-file', 'test', '--reporter=junit', f'--reporter-outfile={report}'], cwd, env)
+            run.data['bun_tests'].extend(cases.bun_passes(report))
     with run.stage('Rust L1/L2/L2.5'):
         checkpoint_file = Path(env['TEMP']) / 'l25-m1.checkpoints'
         if checkpoint_file.exists():
@@ -259,11 +275,12 @@ def run_pr(run: Run, env: dict[str, str]):
         finally:
             if checkpoint_file.is_file():
                 run.data['checkpoints'] = checkpoint_file.read_text(encoding='utf-8').splitlines()
-        run.data['rust_tests'] = require_tests(output, (L25,))
+        run.data['rust_tests'] = require_tests(output, L25_REQUIRED)
+        run.data['assertions'] = sorted(p.name for p in assertions.iterdir() if p.is_file())
         if run.data['checkpoints'] != CHECKPOINTS:
             raise GateFailure(f'missing or out-of-order L2.5 checkpoints: {run.data["checkpoints"]!r}')
     elapsed = time.monotonic() - t0
-    run.write(f'[PASS] --pr completed in {elapsed:.2f}s')
+    run.write(f'[INFO] PR test stages completed in {elapsed:.2f}s')
     if elapsed > PR_WARN_S:
         run.write(f'[WARN] --pr exceeded {PR_WARN_S:.1f}s guideline ({elapsed:.2f}s)')
 
@@ -289,6 +306,10 @@ def main() -> int:
         modes.add_argument('--' + name, action='store_const', const=name, dest='mode', help=help_text)
     parser.add_argument('--require-l3', action='store_true', help=argparse.SUPPRESS)  # legacy, always required
     parser.add_argument('--skip-bench', action='store_true', help='Partial milestone verification (PR + L3 only)')
+    parser.add_argument('--base', default='HEAD', help='Compare with the commit recorded at task start')
+    parser.add_argument('--cases', default='', help='Existing Case IDs exercised by this change, comma separated')
+    parser.add_argument('--no-behavior', default='', metavar='REASON', help='Explain a behavior-preserving change')
+    parser.add_argument('--case-reason', default='', metavar='REASON', help='Explain removed Cases or layers')
     args = parser.parse_args()
     if args.mode != 'milestone' and (args.skip_bench or args.require_l3):
         parser.error('--skip-bench and --require-l3 apply only to --milestone')
@@ -296,7 +317,7 @@ def main() -> int:
     try:
         with run.stage('fast'):
             run.data['candidate'] = candidate(run.root)
-            run.data['warnings'] = run_fast(run.root, run.write)
+            run.data['warnings'], run.data['case_scope'], plan = run_fast(run.root, args, run.write)
         if args.mode != 'fast':
             with tempfile.TemporaryDirectory(prefix='omp-gate-', dir=run.out) as tmp:
                 env = isolated_environment(Path(tmp))
@@ -306,8 +327,14 @@ def main() -> int:
                 run_pr(run, env)
                 if args.mode == 'milestone':
                     run_milestone(run, env)
+                with run.stage('Case assertions'):
+                    tests = (run.data['rust_tests'] + run.data['bun_tests'] + run.data['python_tests']
+                             + run.data.get('l3', []))
+                    results = cases.verify(plan, tests, run.data['assertions'], args.mode == 'milestone')
         run.data['result'] = result_scope(args.mode, run.data['candidate'], candidate(run.root),
                                           run.data['checkpoints'], run.data['benchmark'])
+        if args.mode != 'fast':
+            run.data['cases'] = results
     except (GateFailure, OSError, ValueError, subprocess.SubprocessError) as exc:
         stages = run.data['stages']
         run.data['failure'] = next((s['name'] for s in stages if s['result'] == 'failed'), 'finalize')

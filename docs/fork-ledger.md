@@ -31,6 +31,19 @@
 | 打包宿主契约（`omp-engine.exe` / `cli.js`） | `declareWorkerHostEntry`、`installWorkerInbox`、`isWorkerHostSelector`、`SESSION_LEASE_WORKER_ARG`、`TRANSCRIPT_INDEX_WORKER_ARG` | `runtime/omp-worker/src/cli.ts` | 两种构建共用同一入口，同步声明宿主身份、缓冲首条 `worker_threads` 消息并全量委派上游子选择器（含 `__omp_worker_daemon`）。编译包从 `PI_NATIVES_DIR/<version>` 加载原生库。 |
 | 8 类 `RenderBlock` 投影 | 上游 30 内置 + 4 隐藏 + 4 特殊 + 5 Vibe + prelude + `mcp__*` | `runtime/omp-compat/src/render-projector.ts` | 无损投影至 `crates/protocol` 定义的 8 类稳定 `RenderBlockCategory` |
 
+### M2 对话适配与升级复核
+
+每个 `SessionActor` 持有自己的队列。`SendPromptCmd.request_id` 在排队、编辑、撤回和提前发送期间保持不变，重复正文不参与定位。Worker 接收操作后调用上游，无需修改 TUI 的文本队列。升级时对照以下入口和 [M2 行为规格](manual-acceptance/m2.md)复核。
+
+| 范围 | Worker 适配位置 | 上游变化可能影响的行为 |
+| --- | --- | --- |
+| 补全和模型 | `completion.ts`、`conversation.ts` | 命令注册表与动态扩展、引用源的查询和插入文本、模型角色与 Frontier 指标。`setModelTemporary` 按轮选模，完成或失败后还原原有模型和思考设置 |
+| 预测 | `predictions.ts` | 单词查询复用 `requestTextPrediction`，反馈按 `predict/protocol` 的单元键发送并等待应答，关闭前检查租约和私有守护进程。整句控制器仅在明确开启后请求，需要复核其对交互上下文、配置来源、展示与采纳回调的依赖 |
+| 附件 | `attachments.ts` | `resolveLocalRoot`、`registerNamedSecret` 与图片输入能力。保护值交给原会话，密钥补全只返回名称 |
+| 队列与大消息 | `worker.ts`、`projection.ts`、`turn_stream.ts` | `prompt`、`steer`、`retry` 的流式时序和重复请求处理，图片、文件提及与工具结果的消息结构。JSONL 只读投影识别 `blob:sha256:` 外置图片并保留实际投递字节 |
+| 用量与上下文 | `statistics.ts` | 会话总量来自 `getSessionStatsWithoutAiu`，模型明细按回复汇总并区分缓存读写。服务商未报额度时显示缺失状态。`computeSessionContextBreakdownWithSavings` 提供分类、自动压缩预留、可用量和阈值 |
+| 侧问 | `aside.ts`、`conversation.ts` | `cfgSteeringTarget` 提供生成中旁支回答的初始设置。`RpcBtwController` 的历史与取消、`sendCustomMessage` 的非触发写入、`forkFrom` 的分叉点和继承记录。按主题和答复版本核对幂等性 |
+
 ## 3. 历史 2.0 Fork 退役说明
 
 - 在 2.0 历史阶段曾维护过独立 Fork 分支及 22 个上游接缝改动与局部打包目录。4.0 重建后，该套内嵌修改模式已**完全退役并清零**：

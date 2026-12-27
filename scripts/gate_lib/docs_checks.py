@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NamedTuple
 import posixpath
 import re
 import subprocess
@@ -33,7 +34,13 @@ def _extract_md_links(line: str, refs: dict[str, str]) -> list[str]:
     return urls
 
 
-def check_docs(root: Path, files: set[str]) -> list[str]:
+class Case(NamedTuple):
+    behavior: str
+    layers: tuple[str, ...]
+    refs: tuple[str, ...]
+
+
+def check_docs(root: Path, files: set[str], cases: dict[str, Case] | None = None) -> list[str]:
     errors: list[str] = []
     for doc in CORE_DOCS:
         if doc not in files:
@@ -44,7 +51,7 @@ def check_docs(root: Path, files: set[str]) -> list[str]:
                   (p.startswith(('docs/', '.agents/')) and p.endswith('.md')))
     for doc in docs:
         if m := re.fullmatch(r'docs/manual-acceptance/m(\d+)\.md', doc):
-            errors.extend(_check_manual_spec(doc, (root / doc).read_text(encoding='utf-8-sig'), m[1], sections))
+            errors.extend(_check_manual_spec(doc, (root / doc).read_text(encoding='utf-8-sig'), m[1], sections, cases))
     for doc in docs:
         cleaned = HTML_COMMENT_RE.sub(lambda m: '\n' * m[0].count('\n'), (root / doc).read_text(encoding='utf-8-sig'))
         refs = {m[1].lower(): m[2] for m in re.finditer(r'^\[([^\]]+)\]:\s*<?([^>\s]+)>?', cleaned, re.M)}
@@ -68,7 +75,8 @@ def _is_md_separator(cells: list[str]) -> bool:
     return all(set(c.replace(':', '').replace('-', '').strip()) == set() for c in cells)
 
 
-def _check_manual_spec(doc: str, text: str, milestone: str, sections: set[str]) -> list[str]:
+def _check_manual_spec(doc: str, text: str, milestone: str, sections: set[str],
+                       cases: dict[str, Case] | None = None) -> list[str]:
     """Check every declared case, even before its slice is signed. Legacy result columns are ignored."""
     errors: list[str] = []
     ids: set[str] = set()
@@ -108,6 +116,10 @@ def _check_manual_spec(doc: str, text: str, milestone: str, sections: set[str]) 
         layer = row['验证层'].replace('`', '').strip()
         if cells[1].lower() in PLACEHOLDER_CELLS:
             errors.append(f'{where}: {case} missing behavior')
+        if cases is not None:
+            cell = row.get('自动化用例 ID', '')
+            refs = tuple(re.findall(r'`([^`]+)`', cell))
+            cases[case] = Case(cells[1], tuple(x.strip() for x in layer.split('+')), refs)
         if layer == 'L4-ONLY':
             if not re.search(r'IME|输入法|DPI|高刷|托盘', cells[1], re.I) or '结果' not in row:
                 errors.append(f'{where}: {case} L4-ONLY requires a manual category and 结果')

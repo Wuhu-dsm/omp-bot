@@ -91,7 +91,14 @@ export function createSessionUIContext(opts: {
 						resolve(answer);
 					},
 				};
-				const onAbort = () => entry.resolve("deny");
+				const onAbort = () => {
+					entry.resolve("deny");
+					opts.emit({
+						event: "approval_cancelled",
+						sessionId: opts.sessionId,
+						payload: { requestId, toolCallId },
+					});
+				};
 				opts.pendingApprovals.set(requestId, entry);
 				dialogOptions?.signal?.addEventListener("abort", onAbort, { once: true });
 				opts.emit({

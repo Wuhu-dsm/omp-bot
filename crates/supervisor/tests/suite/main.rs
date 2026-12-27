@@ -274,6 +274,7 @@ fn l3_worker_handshake_and_render_blocks() {
 
         // Unconfigured SendPrompt fails locally with AuthRequiredError (0 model calls).
         sink.send(SupervisorCommand::SendPrompt(SendPromptCmd {
+            extras: Default::default(),
             session_id: "l3-sess-1".into(), root_id: "root-l3-1".into(),
             repo_root: env.work_repo.to_string_lossy().into_owned(),
             cwd: env.work_repo.to_string_lossy().into_owned(),

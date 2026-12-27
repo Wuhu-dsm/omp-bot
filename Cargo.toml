@@ -70,3 +70,8 @@ rune-edit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d
 rune-headless = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-url = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 procwatch = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+
+# Rune's math sandbox has a 250 ms wall limit per formula. Keep the WASM
+# interpreter optimized even when exercising the development UI in parallel.
+[profile.dev.package.wasmi]
+opt-level = 2

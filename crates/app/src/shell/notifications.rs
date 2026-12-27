@@ -1,127 +1,64 @@
-use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 use omp_protocol::{
-    AbortTurnCmd, BlockStatus, SendPromptCmd, SessionActivityState, SessionListItem,
+    AbortTurnCmd, SendPromptCmd, SessionActivityState, SessionListItem,
     SessionSummary, SessionTemperature, SessionViewSnapshot, SupervisorCommand,
     SupervisorNotification, SwitchGate, TurnProjection, WorkerMode,
 };
 use omp_supervisor::SqliteError;
-use rune_edit::TextEdit;
 
 use super::approval_card::PendingApprovalCard;
 use super::welcome::build_auth_input;
 use super::{OmpAppShell, ShellScreen};
 
+pub(super) use super::projection::project_entries;
+
 pub(crate) fn apply_session_view_snapshot(
     shell: &mut OmpAppShell,
-    snap: SessionViewSnapshot,
+    mut snap: SessionViewSnapshot,
     reset_approval_guard: bool,
 ) {
     let now_u64 = shell.now_ms();
+    let was_streaming = shell.is_streaming;
     let now_i64 = now_u64 as i64;
     if let Some(summary) = &snap.summary {
         shell.active_root_id = summary.root_id.clone();
     }
 
-    let awaiting_tool_ids: HashSet<String> = snap
-        .pending_approvals
-        .iter()
-        .map(|view| format!("tool-{}", view.tool_call_id))
-        .collect();
-
-    let mut bodies = snap.block_bodies;
-    let mut turns: Vec<TurnProjection> = Vec::with_capacity(snap.committed_entries.len());
-    for mut entry in snap.committed_entries {
-        for block in &entry.blocks {
-            if !bodies.contains_key(&block.block_id)
-                && let Some(blob_id) = block.body_blob_id.as_deref()
-                && let Some(bytes) = shell.boundary.get_blob(blob_id)
-            {
-                bodies.insert(
-                    block.block_id.clone(),
-                    String::from_utf8_lossy(&bytes).into_owned(),
-                );
-            }
-        }
-        if entry.role == "toolResult" && !entry.blocks.is_empty() {
-            let mut remaining = Vec::new();
-            for res_blk in entry.blocks {
-                let target_id = if res_blk.segment_id.starts_with("tool-") {
-                    turns
-                        .iter_mut()
-                        .rev()
-                        .flat_map(|t| t.blocks.iter_mut().rev())
-                        .find(|b| b.segment_id == res_blk.segment_id)
-                        .map(|prev_blk| {
-                            prev_blk.status = res_blk.status;
-                            if prev_blk.summary.is_empty() && !res_blk.summary.is_empty() {
-                                prev_blk.summary = res_blk.summary.clone();
-                            }
-                            prev_blk.block_id.clone()
-                        })
-                } else {
-                    None
-                };
-                if let Some(prev_id) = target_id {
-                    let res_body = bodies
-                        .remove(&res_blk.block_id)
-                        .unwrap_or_else(|| res_blk.summary.clone());
-                    if !res_body.trim().is_empty() {
-                        match bodies.get_mut(&prev_id) {
-                            Some(prev_body) if !prev_body.trim().is_empty() => {
-                                if prev_body.trim() != res_body.trim() {
-                                    prev_body.push_str("\n\n");
-                                    prev_body.push_str(&res_body);
-                                }
-                            }
-                            _ => {
-                                bodies.insert(prev_id, res_body);
-                            }
-                        }
-                    }
-                } else {
-                    remaining.push(res_blk);
+    let (mut turns, mut bodies) = project_entries(shell, &mut snap);
+    shell.conversation = snap.conversation;
+    shell.synchronize_queue();
+    if !reset_approval_guard && let Some(first) = turns.first() {
+        // Keep a previously mounted prefix. Only the live tail and its overlap are replaced.
+        let prefix = shell.active_turns.partition_point(|t| t.turn_seq < first.turn_seq);
+        if prefix > 0 && shell.active_turns.get(prefix).is_some_and(|t| t.entry_id == first.entry_id) {
+            let mut prior = std::mem::take(&mut shell.active_turns);
+            let mut prior_bodies = std::mem::take(&mut shell.block_bodies);
+            for old in prior.drain(prefix..) {
+                for b in old.blocks {
+                    prior_bodies.remove(&b.block_id);
                 }
             }
-            if !remaining.is_empty() {
-                turns.push(TurnProjection {
-                    session_id: entry.session_id,
-                    turn_seq: entry.seq as u32,
-                    role: entry.role,
-                    entry_id: entry.entry_id,
-                    preview_text: entry.preview_text,
-                    blocks: remaining,
-                    updated_at_ms: entry.created_at_ms,
-                });
-            }
-            continue;
+            prior.append(&mut turns);
+            prior_bodies.extend(bodies);
+            turns = prior;
+            bodies = prior_bodies;
         }
-        for block in &mut entry.blocks {
-            if block.status == BlockStatus::Streaming
-                && awaiting_tool_ids.contains(&block.segment_id)
-            {
-                block.status = BlockStatus::AwaitingApproval;
-            }
-        }
-        turns.push(TurnProjection {
-            session_id: entry.session_id,
-            turn_seq: entry.seq as u32,
-            role: entry.role,
-            entry_id: entry.entry_id,
-            preview_text: entry.preview_text,
-            blocks: entry.blocks,
-            updated_at_ms: entry.created_at_ms,
-        });
     }
-
     if let Some(tail) = snap.live_tail {
         let active_tail = tail.in_flight_request_id.is_some()
             || tail.pending_user_text.is_some()
             || !tail.blocks.is_empty()
             || tail.abort_requested;
+        shell.connection.observe(
+            tail.in_flight_request_id.as_deref().unwrap_or_default(),
+            shell.conversation.turn_started_ms,
+            shell.conversation.last_progress_ms,
+            now_u64,
+            reset_approval_guard,
+        );
         shell.is_streaming = active_tail;
         shell.is_hydrating = false;
         shell.abort_requested = tail.abort_requested;
@@ -168,40 +105,35 @@ pub(crate) fn apply_session_view_snapshot(
         .get(&shell.active_window_id)
         .cloned()
         .unwrap_or_else(|| SwitchGate::new(&shell.active_window_id, &shell.active_root_id, 1, 1));
-    let mut reset_rendered_ready = false;
-    shell.pending_approval = snap.pending_approvals.into_iter().next().map(|view| {
-        let shown_at_ms = match &shell.pending_approval {
-            Some(prev)
-                if !reset_approval_guard
-                    && prev.view.request_id == view.request_id
-                    && prev.view.session_id == view.session_id =>
-            {
-                prev.shown_at_ms
-            }
-            _ => {
-                reset_rendered_ready = true;
-                now_u64
-            }
-        };
-        PendingApprovalCard {
-            view,
-            gate,
-            shown_at_ms,
-        }
+    let next = snap.pending_approvals.into_iter().next().filter(|view| {
+        !snap.external_read_only && !snap.needs_reconcile
+            && view.session_id == shell.active_session_id && gate.root_id == shell.active_root_id
     });
-    if shell.pending_approval.is_none() || reset_rendered_ready {
+    let unchanged = !reset_approval_guard && match (&shell.pending_approval, &next) {
+        (Some(card), Some(view)) => card.gate == gate && card.view == *view,
+        (None, None) => true,
+        _ => false,
+    };
+    if !unchanged {
+        shell.pending_approval = next.map(|view| PendingApprovalCard::new(view, gate, now_u64));
         shell.approval_guard_rendered_ready = false;
+        schedule_approval_guard_wakeup(shell);
     }
 
     shell.active_turns = turns;
     shell.block_bodies = bodies;
     shell.read_only = snap.external_read_only;
     shell.needs_reconcile = snap.needs_reconcile;
+    if shell.panels.kind == super::panels::Panel::Takeover && (!shell.read_only || shell.needs_reconcile) {
+        shell.panels = Default::default();
+    }
     shell.disconnect_reason = snap.disconnect_reason;
     shell.usage = snap.usage;
     shell.last_error = snap.last_error;
+    if !reset_approval_guard && was_streaming && !shell.is_streaming {
+        shell.predict_reply()
+    }
     shell.turn_version = shell.turn_version.wrapping_add(1);
-    schedule_approval_guard_wakeup(shell);
 }
 
 pub(crate) fn schedule_approval_guard_wakeup(shell: &OmpAppShell) {
@@ -251,8 +183,16 @@ pub(crate) fn drain_notifications(shell: &mut OmpAppShell) -> bool {
     let mut list_dirty = false;
     let mut active_view_dirty = false;
 
+    let mut receipts = Vec::new();
     for note in notes {
         match note {
+            SupervisorNotification::PromptAdmission { session_id, request_id, blocked } => {
+                receipts.push((session_id, request_id, blocked));
+            }
+            SupervisorNotification::Composer(reply) => {
+                shell.receive_composer(reply);
+                changed = true;
+            }
             SupervisorNotification::SessionsListChanged => {
                 list_dirty = true;
                 changed = true;
@@ -291,12 +231,17 @@ pub(crate) fn drain_notifications(shell: &mut OmpAppShell) -> bool {
         }
     }
 
+    // Restoring rejected drafts prepends each one to whatever the window
+    // has typed since submission. Visit the newest receipt first.
+    for (sid, id, blocked) in receipts.into_iter().rev() {
+        changed |= shell.finish_submission(&sid, &id, blocked);
+    }
     if list_dirty {
         if let Ok(items) = shell.boundary.list_session_items(32) {
             shell.session_items = items;
         }
     }
-    if active_view_dirty && shell.screen == ShellScreen::Conversation {
+    if active_view_dirty {
         let sid = shell.active_session_id.clone();
         if let Ok(snap) = shell.boundary.get_session_view(&sid, 50) {
             apply_session_view_snapshot(shell, snap, false);
@@ -320,7 +265,8 @@ pub(crate) fn restore_from_read_view(shell: &mut OmpAppShell) -> Result<(), Sqli
         .and_then(|id| shell.session_items.iter().find(|s| s.summary.session_id == id).cloned())
         .or_else(|| shell.session_items.first().cloned());
     if let Some(last) = last {
-        shell.switch_window_session("main", &last.summary.root_id, &last.summary.session_id, 50)?;
+        let window = shell.active_window_id.clone();
+        shell.switch_window_session(&window, &last.summary.root_id, &last.summary.session_id, 50)?;
         shell.screen = ShellScreen::Conversation;
         shell.poll_supervisor();
     }
@@ -328,29 +274,32 @@ pub(crate) fn restore_from_read_view(shell: &mut OmpAppShell) -> Result<(), Sqli
 }
 
 pub(crate) fn dispatch_active_prompt(shell: &mut OmpAppShell) {
-    if shell.read_only || shell.needs_reconcile || shell.is_streaming {
+    let queued = shell.is_streaming;
+    if shell.read_only || shell.needs_reconcile {
         return;
     }
-    let text_val = shell.active_composer().text.trim().to_string();
-    if text_val.is_empty() {
+    let key = shell.active_session_id.clone();
+    let Some((body, images)) = shell.prepare_message(&key) else { return };
+    let (text_val, model_override, thinking) = shell.per_turn(body.trim());
+    if text_val.is_empty() && images.is_empty() {
         return;
     }
     if !shell.welcome.auth_status.configured {
         shell.welcome.auth_prompt_open = true;
         return;
     }
-    let title_hint: String = text_val.chars().take(28).collect();
+    let title_hint: String = if text_val.is_empty() { "图片".into() } else { text_val.chars().take(28).collect() };
     let (sid, root_id, repo_root, cwd, title, mode, start_meta) = if shell.screen == ShellScreen::Welcome {
         let target = shell.targets[shell.selected_target_idx].clone();
         let prev_sid = shell.active_session_id.clone();
-        let sid = shell.ensure_welcome_session_id(&target.root_id);
+        let sid = if shell.has_session_id(&prev_sid) {
+            prev_sid.clone()
+        } else {
+            shell.ensure_welcome_session_id(&target.root_id)
+        };
         shell.windows.switch_root(&shell.active_window_id, &target.root_id);
         shell.welcome_sessions.remove(&target.root_id);
-        if sid != prev_sid
-            && let Some(draft) = shell.drafts.remove(&prev_sid)
-        {
-            shell.drafts.insert(sid.clone(), draft);
-        }
+        shell.move_draft(&prev_sid, &sid);
         shell.active_root_id = target.root_id.clone();
         shell.active_session_id = sid.clone();
         shell.screen = ShellScreen::Conversation;
@@ -384,27 +333,34 @@ pub(crate) fn dispatch_active_prompt(shell: &mut OmpAppShell) {
         (shell.active_session_id.clone(), shell.active_root_id.clone(), target.repo_root.clone(), target.cwd.clone(), title_hint, WorkerMode::FullRepo, None)
     };
 
-    shell.request_counter = shell.request_counter.wrapping_add(1);
     let cmd = SendPromptCmd {
+        extras: omp_protocol::PromptExtras { thinking, images, ..Default::default() },
         session_id: sid.clone(),
         root_id,
         repo_root,
         cwd,
         title_hint: title,
         mode,
-        request_id: format!("req-{}-{}", std::process::id(), shell.request_counter),
+        request_id: shell.request_id(),
         text: text_val.clone(),
-        model_override: None,
+        model_override,
         start_meta,
     };
+    let request_id=cmd.request_id.clone();
     let target_is_hot = shell
         .session_items
         .iter()
         .any(|s| s.summary.session_id == sid && s.is_hot);
     match shell.boundary.send_command(SupervisorCommand::SendPrompt(cmd)) {
         Ok(()) => {
-            *shell.active_composer_mut() = TextEdit::new("");
+            shell.move_draft(&sid, &format!("submission:{sid}:{request_id}"));
+            shell.reset_input_state();
+            if queued {
+                shell.poll_supervisor();
+                return;
+            }
             shell.is_streaming = true;
+            shell.connection.observe(&request_id, 0, 0, shell.now_ms(), true);
             shell.is_hydrating = !target_is_hot;
             shell.abort_requested = false;
             shell.pending_user_prompt = Some(text_val);
@@ -445,29 +401,6 @@ pub(crate) fn dispatch_abort_turn(shell: &mut OmpAppShell) {
         reason: "用户中断".into(),
     }));
     shell.poll_supervisor();
-}
-
-pub(crate) fn dispatch_resolve_approval(shell: &mut OmpAppShell, approved: bool) {
-    let (Some(card), Some(gate)) = (
-        shell.pending_approval.clone(),
-        shell.windows.get(&shell.active_window_id).cloned(),
-    ) else {
-        return;
-    };
-    let now_ms = shell.now_ms();
-    if approved && !card.allow_ready(now_ms) {
-        return;
-    }
-    let cmd = card.into_resolve_cmd(gate, approved, now_ms);
-    match shell.boundary.send_command(SupervisorCommand::ResolveApproval(cmd)) {
-        Ok(()) => {
-            shell.pending_approval = None;
-            shell.approval_guard_rendered_ready = false;
-            shell.approval_wake_gen.fetch_add(1, Ordering::SeqCst);
-            shell.poll_supervisor();
-        }
-        Err(err) => shell.last_error = Some(err),
-    }
 }
 
 pub(crate) fn dispatch_reconcile(shell: &mut OmpAppShell) {

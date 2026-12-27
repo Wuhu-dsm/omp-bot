@@ -101,57 +101,18 @@ where I: IntoIterator<Item = S>, S: AsRef<OsStr> {
 }
 
 #[cfg(windows)]
-mod win_job {
-    use std::ffi::c_void;
-    use std::ptr;
-    use libloading::{Library, Symbol};
+mod win_job;
 
-    #[repr(C)]
-    #[derive(Default)]
-    struct JobExtendedLimit {
-        per_proc_time: i64, per_job_time: i64, limit_flags: u32, min_ws: usize, max_ws: usize,
-        active_proc_limit: u32, affinity: usize, priority_class: u32, scheduling_class: u32,
-        io_counters: [u64; 6], proc_mem: usize, job_mem: usize, peak_proc_mem: usize, peak_job_mem: usize,
-    }
-    type CreateJobFn = unsafe extern "system" fn(*const c_void, *const u16) -> *mut c_void;
-    type SetInfoFn = unsafe extern "system" fn(*mut c_void, u32, *const c_void, u32) -> i32;
-    type AssignFn = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
-    type CloseFn = unsafe extern "system" fn(*mut c_void) -> i32;
+struct PendingRpc {
+    method:String,
+    session_id:String,
+    request_id:Option<String>,
+    sent_at:Instant,
+}
 
-    pub(crate) struct JobObject { _lib: Library, handle: *mut c_void, assign_fn: AssignFn, close_fn: CloseFn }
-    unsafe impl Send for JobObject {}
-    unsafe impl Sync for JobObject {}
-
-    impl JobObject {
-        pub(crate) fn new_kill_on_close() -> Result<Self, String> {
-            unsafe {
-                let lib = Library::new("kernel32.dll").map_err(|e| e.to_string())?;
-                let (create, set_info, assign_fn, close_fn) = {
-                    let create: Symbol<CreateJobFn> = lib.get(b"CreateJobObjectW\0").map_err(|e| e.to_string())?;
-                    let set_info: Symbol<SetInfoFn> = lib.get(b"SetInformationJobObject\0").map_err(|e| e.to_string())?;
-                    let assign: Symbol<AssignFn> = lib.get(b"AssignProcessToJobObject\0").map_err(|e| e.to_string())?;
-                    let close: Symbol<CloseFn> = lib.get(b"CloseHandle\0").map_err(|e| e.to_string())?;
-                    (*create, *set_info, *assign, *close)
-                };
-                let handle = create(ptr::null(), ptr::null());
-                if handle.is_null() { return Err("CreateJobObjectW returned null".into()); }
-                let mut info = JobExtendedLimit::default();
-                info.limit_flags = 0x2000;
-                if set_info(handle, 9, (&info as *const JobExtendedLimit).cast(), std::mem::size_of::<JobExtendedLimit>() as u32) == 0 {
-                    close_fn(handle);
-                    return Err("SetInformationJobObject failed".into());
-                }
-                Ok(Self { _lib: lib, handle, assign_fn, close_fn })
-            }
-        }
-        pub(crate) fn assign_process(&self, proc_handle: *mut c_void) -> Result<(), String> {
-            if unsafe { (self.assign_fn)(self.handle, proc_handle) } == 0 { Err("AssignProcessToJobObject failed".into()) } else { Ok(()) }
-        }
-    }
-    impl Drop for JobObject {
-        fn drop(&mut self) {
-            if !self.handle.is_null() { unsafe { (self.close_fn)(self.handle) }; self.handle = ptr::null_mut(); }
-        }
+impl PendingRpc{
+    fn finish(self,result:Result<Value,String>)->WorkerInbound{
+        WorkerInbound::RpcCompleted{method:self.method,session_id:self.session_id,request_id:self.request_id,result}
     }
 }
 
@@ -160,10 +121,9 @@ struct SharedRpcState {
     incarnation: u64,
     next_seq: AtomicU64,
     sync_waiters: Mutex<HashMap<u64, (String, Instant, mpsc::Sender<Result<Value, String>>)>>,
-    async_waiters: Mutex<HashMap<u64, (String, String, Instant)>>,
+    async_waiters: Mutex<HashMap<u64, PendingRpc>>,
     inbound_tx: Option<mpsc::Sender<FencedInbound>>,
     inbound: Mutex<VecDeque<FencedInbound>>,
-    blobs: Arc<Mutex<BlobStore>>,
     log: WorkerLogSink,
     connected: AtomicBool,
     shutting_down: AtomicBool,
@@ -215,7 +175,6 @@ impl WorkerClient {
         config: &WorkerRuntimeConfig,
         max_lsp: usize,
         inbound_tx: Option<mpsc::Sender<FencedInbound>>,
-        blobs: Arc<Mutex<BlobStore>>,
     ) -> Result<Self, String> {
         for dir in [&config.agent_dir, &config.session_dir, &config.daemon_dir, &config.home_dir, &config.temp_dir] {
             std::fs::create_dir_all(dir).map_err(|e| format!("create_dir_all {}: {e}", dir.display()))?;
@@ -252,7 +211,6 @@ impl WorkerClient {
             async_waiters: Mutex::new(HashMap::new()),
             inbound_tx,
             inbound: Mutex::new(VecDeque::new()),
-            blobs,
             log: log.clone(),
             connected: AtomicBool::new(true),
             shutting_down: AtomicBool::new(false),
@@ -294,7 +252,8 @@ impl WorkerClient {
         if !self.is_connected() { return Err("worker is disconnected".into()); }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut map) = self.shared.async_waiters.lock() {
-            map.insert(id, (method.to_string(), session_id.to_string(), Instant::now()));
+            map.insert(id, PendingRpc {method:method.to_owned(),session_id:session_id.to_owned(),
+                request_id:params.get("requestId").and_then(Value::as_str).map(str::to_owned),sent_at:Instant::now()});
         }
         if let Err(err) = self.write_rpc(id, method, params) {
             if let Ok(mut map) = self.shared.async_waiters.lock() { map.remove(&id); }
@@ -375,13 +334,12 @@ impl WorkerRegistry {
         cfg: &WorkerRuntimeConfig,
         max_lsp: usize,
         inbound_tx: Option<mpsc::Sender<FencedInbound>>,
-        blobs: Arc<Mutex<BlobStore>>,
     ) -> Result<Option<u32>, String> {
         if self.clients.get(worker_id).is_none_or(|w| !w.is_connected() || w.incarnation() != incarnation) {
             if let Some(mut old) = self.clients.remove(worker_id) {
                 let _ = old.shutdown_graceful();
             }
-            let client = WorkerClient::spawn(worker_id, incarnation, cfg, max_lsp, inbound_tx, blobs)?;
+            let client = WorkerClient::spawn(worker_id, incarnation, cfg, max_lsp, inbound_tx)?;
             let pid = client.pid();
             self.clients.insert(worker_id.to_string(), client);
             return Ok(Some(pid));
@@ -454,6 +412,7 @@ fn resolve_worker_cli(repo_root: &Path) -> Result<PathBuf, String> {
 
 fn read_stdout_loop(stdout: std::process::ChildStdout, shared: Arc<SharedRpcState>) {
     let mut reader = BufReader::new(stdout);
+    let blobs=Mutex::new(BlobStore::default());
     let mut line = String::new();
     let reason = loop {
         line.clear();
@@ -472,14 +431,15 @@ fn read_stdout_loop(stdout: std::process::ChildStdout, shared: Arc<SharedRpcStat
                             shared.log.write_line(&format!("[worker:{}#{} slow-rpc] method={method} elapsed_ms={elapsed}", shared.worker_id, shared.incarnation));
                         }
                         let _ = tx.send(res);
-                    } else if let Some((method, session_id, sent_at)) = shared.async_waiters.lock().ok().and_then(|mut m| m.remove(&id)) {
+                    } else if let Some(pending) = shared.async_waiters.lock().ok().and_then(|mut m| m.remove(&id)) {
+                        let PendingRpc{method,session_id,sent_at,..}=&pending;
                         let elapsed = sent_at.elapsed().as_millis();
-                        if elapsed > shared.rpc_slow_threshold_ms(&method) {
+                        if elapsed > shared.rpc_slow_threshold_ms(method) {
                             shared.log.write_line(&format!("[worker:{}#{} slow-rpc] method={method} session={session_id} elapsed_ms={elapsed}", shared.worker_id, shared.incarnation));
                         }
-                        shared.push_inbound(WorkerInbound::RpcCompleted { method, session_id, result: res });
+                        shared.push_inbound(pending.finish(res));
                     }
-                } else if let Some(ev) = parse_push_event(&val, &shared.blobs) {
+                } else if let Some(ev) = parse_push_event(&val, &blobs) {
                     shared.push_inbound(ev);
                 }
             }
@@ -489,8 +449,8 @@ fn read_stdout_loop(stdout: std::process::ChildStdout, shared: Arc<SharedRpcStat
     shared.connected.store(false, Ordering::Release);
     if let Ok(mut w) = shared.sync_waiters.lock() { for (_, (_, _, tx)) in w.drain() { let _ = tx.send(Err(reason.clone())); } }
     if let Ok(mut w) = shared.async_waiters.lock() {
-        for (_, (method, session_id, _)) in w.drain() {
-            shared.push_inbound(WorkerInbound::RpcCompleted { method, session_id, result: Err(reason.clone()) });
+        for (_, pending) in w.drain() {
+            shared.push_inbound(pending.finish(Err(reason.clone())));
         }
     }
     if !shared.shutting_down.load(Ordering::Acquire) { shared.push_inbound(WorkerInbound::Disconnected { reason }); }

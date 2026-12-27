@@ -107,6 +107,14 @@ impl SessionOpQueue {
         self.in_flight.take()
     }
 
+    // The history LRU is bounded. A request still waiting for delivery must
+    // stay unique even when a second window has submitted 64 newer turns.
+    pub(super) fn contains_prompt(&self, id: &str) -> bool {
+        self.in_flight.iter().chain(&self.queued).any(|op| {
+            matches!(op, SessionOp::SendPrompt(p) if p.request_id.trim() == id.trim())
+        })
+    }
+
     pub fn has_pending_prompt(&self) -> bool {
         matches!(self.in_flight, Some(SessionOp::SendPrompt(_)))
             || self.queued.iter().any(|op| matches!(op, SessionOp::SendPrompt(_)))
@@ -164,6 +172,7 @@ impl RequestIdLru {
 
 /// Per-session state machine owned exclusively by `SupervisorActor`.
 pub struct SessionActor {
+    pub(crate) conversation: conversation::ConversationState,
     pub summary: SessionSummary,
     pub session_file: Option<String>,
     pub desired: DesiredState,
@@ -194,6 +203,7 @@ impl SessionActor {
             observed,
             live_tail: None,
             ops: SessionOpQueue::default(),
+            conversation: Default::default(),
             recent_request_ids: RequestIdLru::default(),
             approvals: ApprovalStore::default(),
             external_read_only: false,
@@ -207,7 +217,8 @@ impl SessionActor {
     }
 
     pub fn is_busy_for_eviction(&self) -> bool {
-        !self.approvals.is_empty()
+        self.conversation.busy()
+            || !self.approvals.is_empty()
             || self.live_tail.is_some()
             || self.ops.has_queued_or_inflight()
             || matches!(self.observed, ObservedState::Hydrating { .. })
@@ -238,6 +249,8 @@ impl SessionActor {
 
     pub fn begin_live_turn(&mut self, request_id: &str, user_text: &str, now_ms: u64) {
         self.last_activity_ms = now_ms;
+        self.conversation.view.turn_started_ms = now_ms;
+        self.conversation.view.last_progress_ms = now_ms;
         self.last_error = None;
         self.live_tail = Some(LiveTailSnapshot {
             in_flight_request_id: (!request_id.is_empty()).then(|| request_id.to_string()),
@@ -263,11 +276,13 @@ impl SessionActor {
             tail.in_flight_request_id = Some(request_id.to_string());
         }
         tail.upsert_block(block, body_text);
+        self.conversation.view.last_progress_ms = now_ms;
     }
 
     pub fn on_entry_committed(&mut self, role: &str, blocks: &[RenderBlock], created_at_ms: i64, now_ms: u64) {
         self.last_activity_ms = now_ms;
         self.summary.turn_count = self.summary.turn_count.saturating_add(1);
+        self.conversation.view.last_progress_ms = now_ms;
         self.summary.last_activity_ms = self.summary.last_activity_ms.max(created_at_ms);
         if let Some(tail) = &mut self.live_tail {
             if role == "user" {
@@ -294,6 +309,7 @@ impl SessionActor {
 
     pub fn to_cached_state(&self) -> crate::read_view::CachedSessionState {
         crate::read_view::CachedSessionState {
+            conversation: self.conversation_view(),
             summary: self.summary.clone(),
             is_hot: self.observed.is_hot(),
             activity: self.activity_state(),
@@ -308,23 +324,16 @@ impl SessionActor {
     }
 
     pub fn enqueue_prompt(&mut self, cmd: SendPromptCmd) -> bool {
-        if !self.recent_request_ids.check_and_record(&cmd.request_id) {
+        if self.external_read_only || self.needs_reconcile
+            || cmd.request_id.trim().is_empty()
+            || self.ops.contains_prompt(&cmd.request_id)
+            || !self.recent_request_ids.check_and_record(&cmd.request_id)
+        {
             return false;
         }
-        if self.external_read_only {
-            self.last_error = Some(format!("会话「{}」正被其他进程写入，当前为只读模式", cmd.session_id));
-            return true;
-        }
-        self.desired = DesiredState::Hot {
-            root_id: cmd.root_id.clone(), repo_root: cmd.repo_root.clone(), cwd: cmd.cwd.clone(),
-            title: cmd.title_hint.clone(), mode: cmd.mode, start_meta: cmd.start_meta.clone(),
-        };
-        if !self.observed.is_hot() && !self.ops.has_hydrate_pending() {
-            self.ops.push(SessionOp::Hydrate {
-                root_id: cmd.root_id.clone(), repo_root: cmd.repo_root.clone(), cwd: cmd.cwd.clone(),
-                title: cmd.title_hint.clone(), mode: cmd.mode, start_meta: cmd.start_meta.clone(),
-            });
-        }
+        self.ensure_hot(&cmd);
+        // Submitting fresh work explicitly resumes follow-ups after an interrupted turn.
+        self.conversation.failed = None;
         self.ops.push(SessionOp::SendPrompt(cmd));
         true
     }
@@ -332,7 +341,12 @@ impl SessionActor {
     pub fn mark_hot(&mut self, worker_id: String, incarnation: u64, read_only: bool) {
         self.observed = ObservedState::Hot { worker_id, incarnation };
         self.summary.temperature = SessionTemperature::Hot;
-        if read_only { self.external_read_only = true; }
+        // ReopenForEdit leaves the lock in place throughout hydration.
+        // Only a successful writable open releases it.
+        self.external_read_only = read_only;
+        if read_only {
+            self.ops.cancel_queued_prompts();
+        }
         if matches!(self.ops.in_flight(), Some(SessionOp::Hydrate { .. })) {
             self.ops.complete_in_flight();
         }
@@ -349,12 +363,17 @@ impl SessionActor {
     pub fn mark_disconnected(&mut self, inc: u64, reason: &str) {
         let _ = self.approvals.fail_close_incarnation(inc);
         self.live_tail = None;
-        self.ops.clear_all();
+        self.conversation.disconnect();
+        self.complete_prompt(true, true);
+        self.ops.in_flight = None;
+        self.ops.queued.retain(|op| matches!(op, SessionOp::SendPrompt(_)));
         self.needs_reconcile = true;
         self.disconnect_reason = Some(reason.to_string());
         self.observed = ObservedState::Disconnected { reason: reason.to_string() };
     }
 }
+
+mod conversation;
 
 /// Detect cross-OS-process `.jsonl` lease/lock conflict without spawning Bun.
 /// Called ONLY on `open_session`/hydration — never during read-only session switches.

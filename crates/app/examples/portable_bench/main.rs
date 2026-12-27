@@ -62,6 +62,7 @@ struct Counts {
     lists: usize,
     read_ms: f64,
     commands: usize,
+    word_probes: usize,
 }
 struct Observed {
     engine: SupervisorEngine,
@@ -70,7 +71,7 @@ struct Observed {
 impl Observed {
     fn reset(&self) -> Value {
         let c = std::mem::take(&mut *self.c.lock().unwrap());
-        json!({"views":c.views,"lists":c.lists,"read_ms":c.read_ms,"commands":c.commands})
+        json!({"views":c.views,"lists":c.lists,"read_ms":c.read_ms,"commands":c.commands,"word_probes":c.word_probes})
     }
 }
 impl SupervisorFrontendBoundary for Observed {
@@ -90,8 +91,18 @@ impl SupervisorFrontendBoundary for Observed {
         c.read_ms += now() - ts;
         r
     }
+    fn read_history(&self, sid: &str, n: usize) -> Result<SessionViewSnapshot, SqliteError> {
+        self.engine.read_history(sid, n)
+    }
     fn send_command(&self, cmd: SupervisorCommand) -> Result<(), String> {
-        self.c.lock().unwrap().commands += 1;
+        let mut c = self.c.lock().unwrap();
+        c.commands += 1;
+        if let SupervisorCommand::Composer(req) = &cmd
+            && matches!(req.action, omp_protocol::ComposerAction::Predict { sentence: false, .. })
+        {
+            c.word_probes += 1;
+        }
+        drop(c);
         self.engine.send_command(cmd)
     }
     fn last_active_session_id(&self) -> Result<Option<String>, SqliteError> {
@@ -379,6 +390,8 @@ fn main() {
     assert!(omp_supervisor::worker_client::portable_worker_entry(&runtime).is_some());
     assert!(env::var_os("OMP_WORKER_CLI").is_none() && env::var_os("OMP_BUN_BIN").is_none());
     match a[3].as_str() {
+        "math" => memory_cases::math(&base, &runtime),
+        "conversation" => memory_cases::conversation(&base, &runtime, a[5].parse().unwrap()),
         "cold" => cold(&base, &runtime, a[4].parse().unwrap(), a[5].parse().unwrap()),
         "parallel" => parallel(&base, &runtime, a[4].parse().unwrap()),
         "start" | "restart" | "probe" => shell(&base, &runtime, &a[3], &a[4]),

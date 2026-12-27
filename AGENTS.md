@@ -5,8 +5,8 @@
 ## 怎么做、何时停
 
 - 按用户目标和最新修正明确交付物、允许范围和停止条件。讨论阶段只交方案。跨阶段或恢复长会话时重核目标，已授权的步骤直接继续。
-- 改行为前复用或补充[验收规格](docs/manual-acceptance/README.md)，写清动作、可观察结果、验证层与用例 ID。修缺陷先复现，再用反例确认测试能拦住原错。跨层路径用真实 Worker、Supervisor 与回环服务。
-- [唯一门禁](scripts/gate.py) 使用 `py -3 -X utf8 scripts/gate.py`。日常 `--fast` 和定向测试，合入 `--pr`，里程碑或上游升级 `--milestone`。同一候选同一出口只跑适用的最高档。`--milestone --skip-bench` 含 PR、L3，缺基准。规则见[测试规格](docs/testing.md)。
+- 改行为前从原需求和最新修正逐项提取可独立失败的结果，复用或补充[验收规格](docs/manual-acceptance/README.md)，写清动作、预期、验证层和真实断言入口。修缺陷保留修前失败与修后通过，新功能覆盖正常值和反例或边界。跨层用真实 Worker、Supervisor 与回环服务。
+- [唯一门禁](scripts/gate.py) 使用 `py -3 -X utf8 scripts/gate.py`。日常 `--fast` 和定向测试，合入 `--pr`，里程碑或上游升级 `--milestone`。同一候选同一出口只跑适用的最高档。`--milestone --skip-bench` 含 PR、L3，缺基准。传 `--base $base` 比对本次改动。改规格自动关联，复用未改的行传 `--cases ID[,ID]`。纯重构及删减说明见[测试规格](docs/testing.md)。
 - 失败保留首个失败点，先跑最短复现。同一根因无新假设不重跑，两次同错停该路径并查因，UI 返工最多两轮。继续独立事项。交付时区分已证实、失败、缺证和待用户签收，正式结论只在[验收总表](docs/acceptance.md)记录。
 - 提交或合入前对照目标，核对 `git status --short`、`git diff --name-status $base`、`git diff --check $base`、对应候选的 PR 结果和[项目 CR](.agents/skills/omp-bot-cr/SKILL.md)。通过后仅按授权合入本地 `dev4.0`。
 

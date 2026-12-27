@@ -17,13 +17,13 @@
 | 切片 | 原型状态 | 源码模块前缀 | 参考资产 |
 | --- | --- | --- | --- |
 | 00 Brand Shell | Signed | `crates/app/src/shell` | `ui-reference/M2-conversation/m2-3/index.html`（复用外壳原型；覆盖 `crates/app/src/shell/*` 全部子模块如 `ui_state.rs`/`notifications.rs`）、`ui-reference/00-brand-shell/theme-colors.json`、`ui-reference/00-brand-shell/welcome/dark-coat/catboy.wgsl`（注：`00-brand-shell/welcome/index.html` 仅为截图画廊页，不作壳层事实） |
-| M2.1 | Signed | `crates/app/src/composer` | `ui-reference/M2-conversation/m2-3/index.html`（沿用 R8 共用编辑框） |
-| M2.2 | Signed | `crates/app/src/completion` | `ui-reference/M2-conversation/m2-2/index.html`、`ui-reference/M2-conversation/m2-3/index.html` |
-| M2.3 | Signed | `crates/app/src/attachments` | `ui-reference/M2-conversation/m2-3/index.html?slice=3` |
-| M2.4 | Signed | `crates/app/src/transcript` | `ui-reference/M2-conversation/m2-3/index.html?slice=4`（已排除 R9 HTML 预览卡） |
-| M2.5 | Signed | `crates/app/src/reader` | `ui-reference/M2-conversation/m2-3/index.html?slice=5`、`crates/app/src/webview.rs` |
-| M2.6 | Signed | `crates/app/src/queue` | `ui-reference/M2-conversation/m2-3/index.html?slice=6` |
-| M2.7 | Signed | `crates/app/src/aside` | `ui-reference/M2-conversation/m2-3/index.html?slice=7` |
+| M2.1 | Signed | `crates/app/src/shell/composer`、`crates/app/src/shell/panels` | `ui-reference/M2-conversation/m2-3/index.html`（沿用 R8 共用编辑框） |
+| M2.2 | Signed | `crates/app/src/shell/completion` | `ui-reference/M2-conversation/m2-2/index.html`、`ui-reference/M2-conversation/m2-3/index.html` |
+| M2.3 | Signed | `crates/app/src/shell/attachments` | `ui-reference/M2-conversation/m2-3/index.html?slice=3` |
+| M2.4 | Signed | `crates/app/src/shell/transcript`、`crates/app/src/shell/connection`、`crates/app/src/shell/status_bar`、`crates/app/src/shell/rich`、`crates/app/src/shell/projection` | `ui-reference/M2-conversation/m2-3/index.html?slice=4`（已排除 R9 HTML 预览卡） |
+| M2.5 | Signed | `crates/app/src/shell/history`、`crates/app/src/shell/reader`、`crates/app/src/webview` | `ui-reference/M2-conversation/m2-3/index.html?slice=5` |
+| M2.6 | Signed | `crates/app/src/shell/queue` | `ui-reference/M2-conversation/m2-3/index.html?slice=6` |
+| M2.7 | Signed | `crates/app/src/shell/aside` | `ui-reference/M2-conversation/m2-3/index.html?slice=7` |
 | M3.1 | Signed | `crates/app/src/tools` | `ui-reference/M3-tools/m3-1-tool-stream/signed-r3.html`、`ui-reference/M3-tools/m3-1-tool-stream/index.html` |
 | M3.2 | Signed | `crates/app/src/resource_review` | `ui-reference/M3-tools/m3-2-resource-review/signed-r2.html` |
 | M3.3 | Signed | `crates/app/src/approval` | `ui-reference/M3-tools/m3-3-approval/index.html`、`ui-reference/M3-tools/m3-3-approval/signed-r2.html` |
@@ -81,11 +81,11 @@
 - 明确排除：Vim / Emacs 编辑键位、`/copy`、`/open`、`/wrapped` 年度回顾、暂停投递/继续发送队列按钮、R9 HTML 预览卡与 HTML 离线沙箱、`omp predict` 桌面 UI。
 
 ### 4.3 M2–M4 已签收/决议行为基线
-- **M2.2 补全、引用与预测（全量不删减）**：`/` 面板名称与说明 `13 px`、图标 `15 px`、状态 `12 px`、整行高 `32 px`，宽窄窗均显 10 条整行；`@` 七类引用（文件、`@m:`、`@chat:`、`@git:`、`@int:`、`@ssh:`、`@s:`）支持 `Tab`/`Shift+Tab` 切换；`^` 仅作当轮模型指定（`Shift+←/→` 调思考等级），底栏确认才切会话模型；预测共用 `14 px`/`22 px`，无 Tab 键帽，采纳不跳行不发送；含本机单词预测守护进程与退出清理（整句预测默认关、可显式开）。
-- **M2.3 粘贴、拖放与附件**：`< 100` 行且 `<= 1000` 字符直插，`100–999` 行或超 `1000` 字符折为缩略预览胶囊，`>= 1000` 行转 `local://`（末尾 `\n` 不额外计行）；敏感密钥弹窗首尾留字中间打码（空名回车临时保护，填名存 `@s:名字`，`Esc` 贴原文）；图片上限 `20 MiB`，非视觉模型新增图片居中拦截，切模型保留已有图片；麦克风按钮留原型外观与禁用提示（归属 M8.3）。
-- **M2.4 富内容与连接状态行**：复用 `rune-kit` 富内容及原生 SVG；SVG 代码块支持「预览 / 代码」切换渲染，默认预览；HTML 围栏与裸 HTML 文档统一按普通 `html` 代码块渲染（不做 R9 预览卡）；外链、本地 `.html` 与 `local://` 资源以超链接 UI 渲染，点击直接打开右侧抽屉 WebView（非 HTML 的 `local://` 走原生阅读抽屉）；连接状态行默认 `60 s` 无进展才显示转圈与阶段；内嵌 `<iframe>` 仅作外链提示卡，点击可打开抽屉。
-- **M2.5 搜索、链接与右侧抽屉**：`Alt+/` 居中搜索清空旧结果且仅接受最后一次查询；右侧阅读抽屉宽窗（工作区 `> 640 px`）并排非模态挤压正文（宽 40%、限 `340–580 px`、正文保底 `>= 340 px`），窄窗或放大占满工作区；抽屉 WebView 行为边界见 [用户决策](decisions.md)。
+- **M2.2 补全、引用与预测（全量不删减）**：`/` 面板名称与说明 `13 px`、图标 `15 px`、状态 `12 px`、整行高 `32 px`，宽窄窗均显 10 条整行。图标按命令区分，子命令沿用父图标。列表名称省略前导 `/`，无障碍名称和实际插入值保留 `/`；`@` 七类引用（文件、`@m:`、`@chat:`、`@git:`、`@int:`、`@ssh:`、`@s:`）支持 `Tab`/`Shift+Tab` 切换；`^` 仅作当轮模型指定（`Shift+←/→` 调思考等级），底栏确认才切会话模型；预测共用 `14 px`/`22 px`，无 Tab 键帽，采纳不跳行不发送；含本机单词预测守护进程与退出清理（整句预测默认关、可显式开）。
+- **M2.3 粘贴、拖放与附件**：`< 100` 行且 `<= 1000` 字符直插，`100–999` 行或超 `1000` 字符折为缩略预览胶囊，`>= 1000` 行转 `local://`（末尾 `\n` 不额外计行）；敏感密钥弹窗首尾留字中间打码（空名回车临时保护，填名存 `@s:名字`，`Esc` 贴原文）；图片上限 `20 MiB`，非视觉模型新增图片居中拦截，切模型保留已有图片。读取前按插入顺序分配 `#n`，失败胶囊保留文件名、编号和原因。上方提示失败项不会发送，支持定位、单项移除和一键移除失败项；麦克风按钮留原型外观与禁用提示（归属 M8.3）。
+- **M2.4 富内容与连接状态行**：复用 `rune-kit` 富内容及原生 SVG。五张缩略图同排等宽，单格宽高比 3∶4，间隙 `3 px`。点击图片打开 R8 大图预览，保留独立的原生窗口按钮。深底工具栏显示文件名和序号，缩放下拉框以适配尺寸为 100%，可选 50%、75%、100%、150% 和 200%。左右圆钮与方向键循环翻页，保留倍率，关闭后还焦原图。悬停时仅框内图片放大至 `1.075` 倍，移出还原；SVG 代码块支持「预览 / 代码」切换渲染，默认预览；HTML 围栏与裸 HTML 文档统一按普通 `html` 代码块渲染（不做 R9 预览卡）；外链、本地 `.html` 与 `local://` 资源以超链接 UI 渲染，点击直接打开右侧抽屉 WebView（非 HTML 的 `local://` 走原生阅读抽屉）；连接状态行默认 `60 s` 无进展才显示转圈与阶段；内嵌 `<iframe>` 仅作外链提示卡，点击可打开抽屉。
+- **M2.5 搜索、链接与右侧抽屉**：`Alt+/` 居中搜索清空旧结果且仅接受最后一次查询。摘要取命中段的可见文字，链接只显示命中的链接文字，代码保留字面符号；右侧阅读抽屉宽窗（工作区 `> 640 px`）并排非模态挤压正文（宽 40%、限 `340–580 px`、正文保底 `>= 340 px`），窄窗或放大占满工作区；抽屉 WebView 行为边界见 [用户决策](decisions.md)。
 - **M2.6 队列与重试**：输入框上方可折叠圆角队列卡片（「待发消息」+ 数量徽标 + 时机说明 + 折叠箭头），每行仅提前发送、编辑、撤回 3 个动作（按稳定队列项 ID）；生成中 `/usage` 或点用量直接打开面板不中断回复。
-- **M2.7 侧问与旁注**：概览与右侧详情互斥，详情独立草稿/选区/阅读位置，停止侧问不停止主回复；未确认不入主历史，确认仅写一次。
+- **M2.7 侧问与旁注**：概览与右侧详情互斥。操作区提供查看主会话、有打开标签时的返回侧问和可写时的新建侧问。生成中分流由 `steeringTarget` 控制，概览无开关。详情独立草稿/选区/阅读位置，停止侧问不停止主回复；未确认不入主历史，确认仅写一次。
 - **M3.1–M3.5 工具与审批**：8 类 `RenderBlock` 承载全量上游工具（原型已设计的工具做精修卡片，其余走默认折叠卡）；`34 px` 工具行与柔显入场（240/200 ms）及 260 ms 自动收拢；M3.2 资源抽屉占工作区 49%（`382–720 px`），支持 `a` 行间批注与 `A` 整文件批注；M3.3 审批默认只显「拒绝」与「允许一次」，强制 `500 ms` 可见防误触，绑定 `(window, root_id, switch_seq, epoch, request_id, tool_call_id)`；M3.4 逐题切换 Ask 表单；M3.5 计划审阅抽屉与居中冲突弹窗（宽 `<= 510 px`）。
 - **M4.1–M4.6 工作台与会话**：M4.1（R6 文本决议）右上概览与抽屉互斥、只读 Git 审阅不触发暂存/提交；M4.2（A 文本决议）单列快速打开选择器，支持无项目会话；M4.3 居中单列表会话树、用户消息原位回退、分叉后轻文字「返回原会话」；M4.4 编辑框上沿只读「接管编辑」条、断线保护核对与退出协商；M4.5 编辑框圆环浮层（上限 `606 × 668 px`、16×16 分布格、同窗外框定高）；M4.6 居中设置与记忆导出弹窗（最大 `884 × 626 px`，涵盖 10 类设置、生效规则、16 KiB 会话笔记、脱敏导出与确认分享）。

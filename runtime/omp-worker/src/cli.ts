@@ -183,6 +183,10 @@ async function runSmoke(): Promise<void> {
 }
 
 async function runStdioRpc(): Promise<void> {
+	const base = process.env.OMP_DAEMON_DIR || path.join(os.tmpdir(), "omp-bot-daemon");
+	const owned = path.join(base, "desktop-" + process.pid);
+	process.env.OMP_DAEMON_DIR = process.env.OMP_BOT_PRIVATE_DAEMON = owned;
+	delete process.env.OMP_DAEMON_TCP;
 	process.env.PI_NATIVES_DIR ||= DEFAULT_NATIVES_DIR;
 	const { configureAuthFile, probeAuthFile } = await import("./auth_bridge");
 	const maxLsp = Number(process.env.OMP_MAX_CONCURRENT_LSP ?? "3");
@@ -236,6 +240,7 @@ async function runStdioRpc(): Promise<void> {
 							sessionId: rec.sessionId, agentId: rec.agentId, mode: rec.mode,
 							temperature: rec.handle.temperature, readOnly: rec.readOnly,
 							sessionFile: rec.sessionFile ?? null,
+							...host.sessionInfo(rec.sessionId),
 							auth: host.checkAuth(rec.sessionId),
 						},
 					});
@@ -309,10 +314,44 @@ async function runStdioRpc(): Promise<void> {
 					reply(req.id, { result });
 					break;
 				}
+				case "attachment_chunk": {
+					(await getHost()).inbox.push(params);
+					reply(req.id, { result: true });
+					break;
+				}
+				case "composer_probe":
+				case "composer": {
+					const host = await getHost();
+					const result = async () => {
+						try {
+							const data = await host.composer(params, req.method === "composer_probe");
+							reply(req.id, { result: { requestId: params.requestId, ...data } });
+						} catch (err) {
+							const kind = (params.action as Record<string, unknown>)?.kind;
+							const message = kind === "secret" ? "密钥未保存，请检查名称或改用临时保护" : err instanceof Error ? err.message : "请求失败";
+							reply(req.id, { result: { requestId: params.requestId, error: message } });
+						}
+					};
+					const kind = (params.action as Record<string, unknown>)?.kind;
+					if (kind === "predict" || kind === "complete") void result();
+					else await result();
+					break;
+				}
+				case "steer":
 				case "send_prompt": {
 					const host = await getHost();
+					const sid = String(params.sessionId),
+						id = String(params.requestId);
+					const images = host.inbox.images(sid, id, params.images);
+					if (req.method === "steer") {
+						reply(req.id, { result: await host.steer(sid, id, String(params.text ?? ""), images) });
+						break;
+					}
 					reply(req.id, {
 						result: host.sendPrompt({
+							images,
+							retry: params.retry === true,
+							thinking: typeof params.thinking === "string" ? params.thinking : undefined,
 							sessionId: String(params.sessionId),
 							requestId: typeof params.requestId === "string" ? params.requestId : undefined,
 							clientTurnId: typeof params.clientTurnId === "string" ? params.clientTurnId : undefined,
@@ -395,6 +434,11 @@ function attachSyncWorkerInbox(): void {
 function dispatchEntry(): void {
 	const args = process.argv.slice(2);
 	const firstArg = args[0];
+	if (firstArg === "__omp_worker_daemon") {
+		declareWorkerHostEntry();
+		void import("@oh-my-pi/pi-coding-agent/daemon/server").then(m => m.startDaemonFromEnvironment());
+		return;
+	}
 	if (firstArg === SESSION_LEASE_WORKER_ARG) {
 		process.env.PI_NATIVES_DIR ||= DEFAULT_NATIVES_DIR;
 		declareWorkerHostEntry();

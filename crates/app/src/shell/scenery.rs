@@ -192,8 +192,8 @@ impl Scenery {
 
 impl OmpAppShell {
     pub fn tokens(&self) -> ShellTokens {
-        let mut tok = ShellTokens::resolve(self.dark, self.landscape, self.high_contrast);
-        if self.scenery.solid && self.landscape != LandscapeId::None {
+        let mut tok = ShellTokens::resolve(self.dark, self.landscape, self.high_contrast.get());
+        if self.reduced_transparency.get() || self.scenery.solid && self.landscape != LandscapeId::None {
             tok.popover = tok.stock;
             tok.rail_surface = tok.chrome;
             tok.user_bubble = tok.chrome;
@@ -211,7 +211,7 @@ impl OmpAppShell {
         let m = &self.scenery;
         let viewport = [w.max(1.0), h.max(1.0)];
         let immersive = (m.zen || m.cinema()) && !self.scenery_blocked();
-        let running = focused && !m.paused && (self.landscape != LandscapeId::None
+        let running = focused && !m.paused && !self.reduced_motion.get() && (self.landscape != LandscapeId::None
             || (self.screen == ShellScreen::Welcome && self.welcome.animate_shaders));
         m.running.set(running);
         m.workspace_hidden.set(immersive);
@@ -223,7 +223,7 @@ impl OmpAppShell {
             [x, width, (y + height).min(if bottom > 0.0 { bottom } else { h })]
         } else { [0.0; 3] };
         SceneFrame {
-            motion: m, viewport, running, solid: m.solid, reading, immersive,
+            motion: m, viewport, running, solid: m.solid || self.reduced_transparency.get(), reading, immersive,
             glass_rects: m.glass_rects,
         }
     }

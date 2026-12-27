@@ -27,7 +27,8 @@ def build_command(bun: Path, repo: Path, pkg: Path, worker_format: str) -> list[
         "--target=bun", "--external=onnxruntime-node", "--external=omp-legacy-pi-modules",
     ]
     if worker_format == "js":
-        return [*flags, f"--outdir={pkg / WORKER_DIR}", "--entry-naming=cli.js"]
+        # Keep the daemon's cold start below the SDK's respawn interval.
+        return [*flags, "--format=esm", "--splitting", f"--outdir={pkg / WORKER_DIR}", "--entry-naming=cli.js"]
     if worker_format != "bytecode":
         raise ValueError(f"Unknown worker format: {worker_format}")
     # Bun embeds the lazy ESM chunks and their bytecode in one executable.
@@ -39,18 +40,25 @@ def build_command(bun: Path, repo: Path, pkg: Path, worker_format: str) -> list[
 
 
 def stage_runtime(bun: Path, native_package: Path, pkg: Path, worker_format: str) -> None:
+    if worker_format not in ("bytecode", "js"):
+        raise ValueError(f"Unknown worker format: {worker_format}")
+    version = json.loads((native_package / "package.json").read_text(encoding="utf-8"))["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?", version):
+        raise ValueError("Invalid pi-natives package version")
     (pkg / WORKER_DIR).mkdir(parents=True, exist_ok=True)
     native = pkg / "runtime/native"
     if worker_format == "bytecode":
         # pi-natives' compiled loader looks in PI_NATIVES_DIR/<packageVersion>.
-        version = json.loads((native_package / "package.json").read_text(encoding="utf-8"))["version"]
-        if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?", version):
-            raise ValueError("Invalid pi-natives package version")
         native /= version
-    elif worker_format == "js":
+    else:
         (pkg / BUN).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(bun, pkg / BUN)
-    else:
-        raise ValueError(f"Unknown worker format: {worker_format}")
+        # The JS daemon's build stamp calls Bun.resolveSync. Point it at the
+        # staged addon so a cold cache never needs a registry or a second copy.
+        binding = pkg / "runtime/node_modules/@oh-my-pi/pi-natives"
+        binding.mkdir(parents=True, exist_ok=True)
+        manifest = {"name": "@oh-my-pi/pi-natives", "version": version, "private": True,
+                    "main": f"../../../native/{ADDON}"}
+        (binding / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
     native.mkdir(parents=True, exist_ok=True)
     shutil.copy2(native_package / "native" / ADDON, native / ADDON)

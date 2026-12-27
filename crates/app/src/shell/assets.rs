@@ -44,7 +44,7 @@ static GLASS: LazyLock<ShaderSpec> = LazyLock::new(|| ShaderSpec::new(include_st
 const COUNT: usize = LandscapeId::ALL_SCENES.len();
 
 struct AssetCacheInner {
-    cache: ImageCache,
+    cache: std::rc::Rc<ImageCache>,
     catboy_light: Option<Image>,
     catboy_dark: Option<Image>,
     landscapes: [Option<Image>; COUNT],
@@ -63,7 +63,7 @@ impl BrandAssets {
         Self {
             home_icon,
             inner: RefCell::new(AssetCacheInner {
-                cache: ImageCache::new(waker),
+                cache: std::rc::Rc::new(ImageCache::new(waker)),
                 catboy_light: None,
                 catboy_dark: None,
                 landscapes: [const { None }; COUNT],
@@ -75,13 +75,17 @@ impl BrandAssets {
 
     pub fn rebind_waker(&mut self, waker: Waker) {
         let mut inner = self.inner.borrow_mut();
-        inner.cache = ImageCache::new(waker);
+        inner.cache = std::rc::Rc::new(ImageCache::new(waker));
         inner.catboy_light = None;
         inner.catboy_dark = None;
         inner.landscapes.fill(None);
         inner.previews.fill(None);
         inner.cached_scale_bits = 0;
     }
+
+    pub fn media_cache(&self)->std::rc::Rc<ImageCache>{self.inner.borrow().cache.clone()}
+
+    pub fn load_media(&self,bytes:std::sync::Arc<[u8]>)->Image{self.inner.borrow().cache.load(bytes)}
 
     pub fn home_icon(&self) -> Option<&OwnedIcon> {
         self.home_icon.as_ref()

@@ -2,6 +2,7 @@ pub mod actor;
 pub mod approval;
 pub mod jsonl_sync;
 pub mod mtp;
+mod blob_store;
 mod mtp_codec;
 pub(crate) mod mtp_schema;
 pub mod pool;
@@ -14,7 +15,7 @@ pub mod worker_client;
 mod tests;
 
 pub use approval::{
-    APPROVAL_VISIBLE_GUARD_MS, ApprovalArbiter, ApprovalError, ApprovalStore, ArbiterRouter,
+    APPROVAL_VISIBLE_GUARD_MS, ApprovalArbiter, ApprovalError, ApprovalPresentation, ApprovalStore, ArbiterRouter,
     SessionPendingApproval,
 };
 pub use mtp::{MtpBenchStats, MtpCommittedTail, MtpReader, MtpSessionMeta, MtpWriter};
@@ -45,14 +46,26 @@ use read_view::ActorSignal;
 pub trait SupervisorFrontendBoundary: Send + Sync {
     fn list_session_items(&self, limit: usize) -> Result<Vec<SessionListItem>, SqliteError>;
     fn get_session_view(&self, session_id: &str, tail_entries: usize) -> Result<SessionViewSnapshot, SqliteError>;
+    /// Bulk reads are requested on a background thread, never on the switch path.
+    fn read_history(&self, session_id: &str, count: usize) -> Result<SessionViewSnapshot, SqliteError> {
+        self.get_session_view(session_id, count)
+    }
     fn last_active_session_id(&self) -> Result<Option<String>, SqliteError>;
     fn session_file_for(&self, session_id: &str) -> Result<Option<String>, SqliteError>;
     fn auth_status(&self) -> AuthStatus;
     fn host_telemetry(&self) -> (u64, usize);
     fn send_command(&self, cmd: SupervisorCommand) -> Result<(), String>;
+    fn submit_approval(&self, _shown: &ApprovalPresentation, cmd: omp_protocol::ResolveApprovalCmd) -> Result<(), String> {
+        self.send_command(SupervisorCommand::ResolveApproval(cmd))
+    }
+    fn watch_window(&self, waker: &FrontendWaker) {
+        self.set_waker(Some(waker.clone()));
+    }
     fn subscribe_notifications(&self) -> mpsc::Receiver<SupervisorNotification>;
     fn set_waker(&self, waker: Option<FrontendWaker>);
     fn get_blob(&self, blob_id: &str) -> Option<Vec<u8>>;
+    /// On-demand I/O for a visible history image. Call only off the UI thread.
+    fn read_stored_photo(&self, _reference: &str) -> Option<Vec<u8>> { None }
     fn shutdown(&self) -> Result<(), String>;
 }
 
@@ -110,6 +123,10 @@ impl SupervisorFrontendBoundary for SupervisorHandle {
         self.read_view.get_session_view(session_id, tail_entries)
     }
 
+    fn read_history(&self, session_id: &str, count: usize) -> Result<SessionViewSnapshot, SqliteError> {
+        self.read_view.read_history(session_id, count)
+    }
+
     fn last_active_session_id(&self) -> Result<Option<String>, SqliteError> {
         self.read_view.last_active_session_id()
     }
@@ -130,6 +147,14 @@ impl SupervisorFrontendBoundary for SupervisorHandle {
         self.command_sink.send(cmd)
     }
 
+    fn submit_approval(&self, shown: &ApprovalPresentation, cmd: omp_protocol::ResolveApprovalCmd) -> Result<(), String> {
+        self.command_sink.submit_approval(shown, cmd)
+    }
+
+    fn watch_window(&self, waker: &FrontendWaker) {
+        self.hub.watch_window(waker);
+    }
+
     fn subscribe_notifications(&self) -> mpsc::Receiver<SupervisorNotification> {
         self.hub.subscribe()
     }
@@ -140,6 +165,10 @@ impl SupervisorFrontendBoundary for SupervisorHandle {
 
     fn get_blob(&self, blob_id: &str) -> Option<Vec<u8>> {
         self.read_view.get_blob(blob_id)
+    }
+
+    fn read_stored_photo(&self, reference: &str) -> Option<Vec<u8>> {
+        self.read_view.read_stored_photo(reference)
     }
 
     fn shutdown(&self) -> Result<(), String> {
@@ -193,7 +222,8 @@ impl SupervisorEngine {
         let hub = Arc::new(NotificationHub::default());
         let (sig_tx, sig_rx) = mpsc::channel::<ActorSignal>();
         let command_sink = CommandSink::new(sig_tx.clone());
-        let read_view = ReadView::new(reader, Arc::clone(&cache), Arc::clone(&blobs), command_sink.clone());
+        let agent = runtime_config.as_ref().map(|cfg| cfg.agent_dir.clone());
+        let read_view = ReadView::new(reader, Arc::clone(&cache), Arc::clone(&blobs), db_path.into(), agent);
 
         let (blobs_a, cache_a, hub_a, sig_tx_a) = (
             Arc::clone(&blobs),
@@ -281,6 +311,9 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
     fn get_session_view(&self, session_id: &str, tail_entries: usize) -> Result<SessionViewSnapshot, SqliteError> {
         self.handle.get_session_view(session_id, tail_entries)
     }
+    fn read_history(&self, session_id: &str, count: usize) -> Result<SessionViewSnapshot, SqliteError> {
+        self.handle.read_history(session_id, count)
+    }
     fn last_active_session_id(&self) -> Result<Option<String>, SqliteError> {
         self.handle.last_active_session_id()
     }
@@ -296,6 +329,12 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
     fn send_command(&self, cmd: SupervisorCommand) -> Result<(), String> {
         self.handle.send_command(cmd)
     }
+    fn submit_approval(&self, shown: &ApprovalPresentation, cmd: omp_protocol::ResolveApprovalCmd) -> Result<(), String> {
+        self.handle.submit_approval(shown, cmd)
+    }
+    fn watch_window(&self, waker: &FrontendWaker) {
+        self.handle.hub.watch_window(waker);
+    }
     fn subscribe_notifications(&self) -> mpsc::Receiver<SupervisorNotification> {
         self.handle.subscribe_notifications()
     }
@@ -304,6 +343,9 @@ impl SupervisorFrontendBoundary for SupervisorEngine {
     }
     fn get_blob(&self, blob_id: &str) -> Option<Vec<u8>> {
         self.handle.get_blob(blob_id)
+    }
+    fn read_stored_photo(&self, reference: &str) -> Option<Vec<u8>> {
+        self.handle.read_stored_photo(reference)
     }
     fn shutdown(&self) -> Result<(), String> {
         self.handle.shutdown()

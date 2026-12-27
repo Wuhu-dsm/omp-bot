@@ -33,23 +33,39 @@ pub enum LoopbackTurnScript {
 
 pub const RESUME: &str = "重启后请继续上个话题 [[RESUME_A]]";
 
-// Only retain the verdict for each targeted main request. The reply is scripted independently.
-pub fn resume_context(messages: &[Value]) -> Option<bool> {
+pub const FOLLOW_UP: &str = "第二轮追问：确认历史未被覆盖";
+pub const FRESH: &str = "重启后新建会话 2+2";
+
+// Inspect the actual main request, independently of the scripted answer. Retain only verdicts.
+pub fn history_check(messages: &[Value]) -> Option<(&'static str, bool)> {
     let (last, prior) = messages.split_last()?;
-    if last["role"] != "user" || !last["content"].to_string().contains(RESUME) {
-        return None;
-    }
-    let seen = |marker: &str| prior.iter().any(|m| m["role"] == "user" && m["content"].to_string().contains(marker));
-    Some(seen("[[FIRST_A]]") && !seen("[[FIRST_B]]"))
+    if last["role"] != "user" { return None; }
+    let content = last["content"].to_string();
+    let prompt = [FOLLOW_UP, RESUME, FRESH].into_iter().find(|s| content.contains(s))?;
+    let seen = |role: &str, marker: &str| prior.iter()
+        .filter(|m| m["role"] == role && m["content"].to_string().contains(marker)).count();
+    let valid = if prompt == FRESH {
+        prior.iter().all(|m| !matches!(m["role"].as_str(), Some("user" | "assistant" | "tool")))
+    } else {
+        seen("user", "[[FIRST_A]]") == 1 && seen("assistant", "Architecture Overview") == 1
+            && seen("user", "[[FIRST_B]]") == 0
+    };
+    Some((prompt, valid))
 }
 
 #[derive(Default)]
 struct ServerScriptState {
+    last_messages: Vec<Value>,
+    side_queries: usize,
+    saw_note: bool,
+    release_main: bool,
+    fail_next: bool,
     turns: VecDeque<LoopbackTurnScript>,
     pending_tool_follow_up: Option<(String, String)>,
     main_requests: usize,
     helper_requests: usize,
-    resume_contexts: Vec<bool>,
+    prediction_requests: usize,
+    history_checks: Vec<(&'static str, bool)>,
 }
 
 pub struct LoopbackLlmServer {
@@ -100,17 +116,41 @@ impl LoopbackLlmServer {
     }
 
     pub fn push_turn(&self, script: LoopbackTurnScript) {
-        self.state.lock().unwrap().turns.push_back(script);
+        let mut state = self.state.lock().unwrap();
+        if matches!(&script, LoopbackTurnScript::SlowStream { .. }) {
+            state.release_main = false;
+        }
+        state.turns.push_back(script);
     }
 
-    pub fn resume_contexts(&self) -> Vec<bool> {
-        self.state.lock().unwrap().resume_contexts.clone()
+    pub fn history_for(&self, prompt: &str) -> Vec<bool> {
+        self.state.lock().unwrap().history_checks.iter()
+            .filter_map(|(key, valid)| (*key == prompt).then_some(*valid)).collect()
+    }
+
+    pub fn last_messages(&self) -> Vec<Value> {
+        self.state.lock().unwrap().last_messages.clone()
+    }
+    pub fn saw_note(&self) -> bool {
+        self.state.lock().unwrap().saw_note
+    }
+    pub fn side_queries(&self) -> usize {
+        self.state.lock().unwrap().side_queries
+    }
+    pub fn release_main(&self) {
+        self.state.lock().unwrap().release_main = true;
+    }
+    pub fn fail_next(&self) {
+        self.state.lock().unwrap().fail_next = true;
     }
 
     pub fn main_request_count(&self) -> usize {
         self.state.lock().unwrap().main_requests
     }
 
+    pub fn prediction_requests(&self) -> usize {
+        self.state.lock().unwrap().prediction_requests
+    }
     pub fn helper_request_count(&self) -> usize {
         self.state.lock().unwrap().helper_requests
     }
@@ -243,12 +283,74 @@ fn handle_connection(
     }
 
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if String::from_utf8_lossy(&body).contains("PRIVATE_MEMO_ONLY") {
+        state.lock().unwrap().saw_note = true;
+    }
     let want_stream = parsed.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let is_main = parsed
         .get("tools")
         .and_then(Value::as_array)
         .is_some_and(|a| !a.is_empty());
 
+    let last = parsed["messages"].as_array().and_then(|m| m.last()).cloned().unwrap_or_default();
+    let last_body = last["content"].to_string();
+    // The SDK forks the main conversation, including its tools. Classify
+    // the final prediction prompt first instead of counting it as a new turn.
+    if last_body.contains("<composer-prediction>") {
+        state.lock().unwrap().prediction_requests += 1;
+        if want_stream && write_sse_headers(&mut stream) {
+            emit_text_turn(&mut stream, conn_idx, "", "继续核对这次结果");
+        } else if !want_stream {
+            send_json(
+                &mut stream,
+                "200 OK",
+                &json!({"id":"prediction","object":"chat.completion",
+                "model":"loopback-model","choices":[{"index":0,"message":{"role":"assistant","content":"继续核对这次结果"},"finish_reason":"stop"}]}),
+            );
+        }
+        return;
+    }
+    if last_body.contains("[[SIDE_") {
+        let attempt = {
+            let mut script = state.lock().unwrap();
+            script.side_queries += 1;
+            script.side_queries
+        };
+        let slow = last_body.contains("[[SIDE_SLOW]]");
+        let answer = if slow && attempt == 2 {
+            "中断后侧问重试成功"
+        } else if last_body.contains("[[SIDE_B]]") {
+            "侧问追答完成"
+        } else {
+            "侧问独立回答"
+        };
+        if want_stream && write_sse_headers(&mut stream) {
+            if slow && attempt == 1 {
+                for _ in 0..80 {
+                    if stop.load(Ordering::Acquire)
+                        || !write_sse_data(
+                            &mut stream,
+                            &json!({
+                        "id":"side-1","object":"chat.completion.chunk","model":"loopback-model",
+                        "choices":[{"index":0,"delta":{"content":"…"},"finish_reason":null}]}),
+                        )
+                    {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(60));
+                }
+            }
+            emit_text_turn(&mut stream, conn_idx, "", answer);
+        } else if !want_stream {
+            send_json(
+                &mut stream,
+                "200 OK",
+                &json!({"id":"side-1","object":"chat.completion",
+                "model":"loopback-model","choices":[{"index":0,"message":{"role":"assistant","content":answer},"finish_reason":"stop"}]}),
+            );
+        }
+        return;
+    }
     if !is_main {
         state.lock().unwrap().helper_requests += 1;
         if want_stream {
@@ -291,8 +393,18 @@ fn handle_connection(
     let script = {
         let mut st = state.lock().unwrap();
         st.main_requests += 1;
-        if let Some(valid) = parsed["messages"].as_array().and_then(|msgs| resume_context(msgs)) {
-            st.resume_contexts.push(valid);
+        st.last_messages.push(last);
+        if std::mem::take(&mut st.fail_next) {
+            drop(st);
+            send_json(
+                &mut stream,
+                "400 Bad Request",
+                &json!({"error":{"message":"本轮可手动重试","type":"invalid_request_error"}}),
+            );
+            return;
+        }
+        if let Some(valid) = parsed["messages"].as_array().and_then(|msgs| history_check(msgs)) {
+            st.history_checks.push(valid);
         }
         let call_num = st.main_requests;
         if is_tool_followup {
@@ -338,6 +450,9 @@ fn handle_connection(
             );
             let mut waited = 0_u64;
             while waited < hold_ms && !stop.load(Ordering::Acquire) {
+                if state.lock().unwrap().release_main {
+                    break;
+                }
                 thread::sleep(Duration::from_millis(50));
                 waited += 50;
                 // Heartbeat empty delta or check if aborted

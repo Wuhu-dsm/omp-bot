@@ -104,10 +104,13 @@ pub enum WorkerConnectionState {
 
 /// Token, cost, context utilization, and host memory telemetry for a turn/session.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UsageSnapshot {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_rate_tenths: u32,
     pub cost_usd_micros: u64,
     pub context_percent_tenths: u16,
     pub host_rss_bytes: u64,
@@ -221,6 +224,8 @@ impl SupervisorEvent {
 /// Non-blocking Command Plane payload to submit a user prompt (idempotent on `(session_id, request_id)`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendPromptCmd {
+    #[serde(default)]
+    pub extras: crate::PromptExtras,
     pub session_id: String,
     pub root_id: String,
     pub repo_root: String,
@@ -270,6 +275,8 @@ impl ResolveApprovalCmd {
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum SupervisorCommand {
     SendPrompt(SendPromptCmd),
+    Composer(crate::ComposerRequest),
+    Queue { session_id:String, action:crate::QueueAction },
     AbortTurn(AbortTurnCmd),
     ResolveApproval(ResolveApprovalCmd),
     ProbeAuth {
@@ -281,6 +288,10 @@ pub enum SupervisorCommand {
     },
     ReconcileSession {
         session_id: String,
+    },
+    ReopenForEdit {
+        session_id: String,
+        root_id: String,
     },
     ClearSessionError {
         session_id: String,
@@ -294,11 +305,14 @@ pub enum SupervisorCommand {
 impl SupervisorCommand {
     pub fn session_id(&self) -> Option<&str> {
         match self {
+            Self::Composer(c) => Some(&c.target.session_id),
+            Self::Queue{session_id,..}=>Some(session_id),
             Self::SendPrompt(c) => Some(&c.session_id),
             Self::AbortTurn(c) => Some(&c.session_id),
             Self::ResolveApproval(c) => Some(&c.session_id),
             Self::ProbeAuth { session_id }
             | Self::ConfigureAuth { session_id, .. }
+            | Self::ReopenForEdit { session_id, .. }
             | Self::ReconcileSession { session_id }
             | Self::ClearSessionError { session_id }
             | Self::SyncExternalJsonlHint { session_id } => Some(session_id),
@@ -311,6 +325,10 @@ impl SupervisorCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "notification", rename_all = "snake_case")]
 pub enum SupervisorNotification {
+    /// Only the submitting window retains the draft. No body or attachment
+    /// travels back to the other windows.
+    PromptAdmission { session_id: String, request_id: String, blocked: bool },
+    Composer(crate::ComposerReply),
     SessionsListChanged,
     SessionViewChanged {
         session_id: String,
@@ -327,7 +345,9 @@ pub enum SupervisorNotification {
 impl SupervisorNotification {
     pub fn session_id(&self) -> Option<&str> {
         match self {
-            Self::SessionViewChanged { session_id } => Some(session_id),
+            Self::Composer(c)=>Some(&c.session_id),
+            Self::PromptAdmission { session_id, .. }
+            | Self::SessionViewChanged { session_id } => Some(session_id),
             Self::SessionsListChanged
             | Self::AuthStatusChanged { .. }
             | Self::HostTelemetryChanged { .. } => None,
@@ -343,6 +363,7 @@ mod tests {
     fn command_and_notification_dtos_roundtrip_and_redact_secrets() {
         let gate = SwitchGate::new("win-1", "root-a", 3, 1);
         let send = SupervisorCommand::SendPrompt(SendPromptCmd {
+            extras: Default::default(),
             session_id: "s-1".into(),
             root_id: "root-a".into(),
             repo_root: "d:/repo".into(),

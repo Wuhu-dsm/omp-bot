@@ -75,6 +75,9 @@ class GateChecksTest(unittest.TestCase):
                 gate.require_tests(bad, gate.L3)
         with self.assertRaises(gate.GateFailure):
             gate.require_tests('test m1_ui::restored ... ok', (gate.L25,))
+        prior = [f'test {name} ... ok' for name in (gate.L25, gate.L25_M2)]
+        with self.assertRaisesRegex(gate.GateFailure, 'l25_m2_configured_steering'):
+            gate.require_tests('\n'.join(prior), gate.L25_REQUIRED)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
@@ -90,6 +93,118 @@ class GateChecksTest(unittest.TestCase):
                 gate.result_scope('pr', old, new, markers, 'not_requested')
             self._write(root, 'runtime/untracked.ts', 'new')
             self.assertNotEqual(new['source_sha256'], gate.candidate(root)['source_sha256'])
+            before = gate.candidate(root)
+            self._write(root, 'docs/manual-acceptance/m2.md', 'case changed')
+            changed = gate.candidate(root)
+            self.assertNotEqual(before['spec_sha256'], changed['spec_sha256'])
+            with self.assertRaises(gate.GateFailure):
+                gate.result_scope('pr', before, changed, markers, 'not_requested')
+
+    def test_case_scope(self):
+        from gate_lib.cases import check_scope
+        from gate_lib.docs_checks import Case
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+            git('init', '-q')
+            spec = ('## M2.3 粘贴\n| ID | 行为与预期 | 验证层 | 自动化用例 ID |\n'
+                    '| M2.3-01 | 短文直插 | L2 | `short_input` |\n')
+            doc = self._write(root, 'docs/manual-acceptance/m2.md', spec)
+            self._write(root, 'crates/app/src/lib.rs', 'fn before() {}')
+            git('add', '.')
+            git('-c', 'user.name=gate', '-c', 'user.email=gate@example.invalid', 'commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD')
+            cases = {'M2.3-01': Case('短文直插', ('L2',), ('short_input',))}
+            def scope(ids='', reason='', reduction='', current=None):
+                return check_scope(root, base, cases if current is None else current, ids, reason, reduction)
+            self.assertEqual(scope()['ids'], [])
+            self._write(root, 'crates/app/tests/suite/main.rs', '#[test] fn test_only() {}')
+            self.assertEqual(scope()['ids'], [])
+            self._write(root, 'runtime/omp-worker/src/paste.ts', 'export const limit = 100;')
+            with self.assertRaisesRegex(ValueError, 'no Case'):
+                scope()
+            with self.assertRaisesRegex(ValueError, 'unknown'):
+                scope('M2.3-99')
+            self.assertEqual(scope('M2.3-01')['ids'], ['M2.3-01'])
+            with self.assertRaisesRegex(ValueError, 'placeholder'):
+                scope(reason='TODO')
+            self.assertEqual(scope(reason='提取常量，行为不变')['no_behavior'], '提取常量，行为不变')
+            git('add', '.')
+            with self.assertRaisesRegex(ValueError, 'no Case'):
+                scope()
+            git('-c', 'user.name=gate', '-c', 'user.email=gate@example.invalid', 'commit', '-qm', 'implementation')
+            with self.assertRaisesRegex(ValueError, 'no Case'):
+                scope()
+            self._write(root, doc, spec.replace('短文直插', '两行直插'))
+            revised = {'M2.3-01': Case('两行直插', ('L2',), ('short_input',))}
+            self.assertEqual(scope(current=revised)['ids'], ['M2.3-01'])
+            self._write(root, doc, spec.replace('L2', 'L4-ONLY'))
+            with self.assertRaisesRegex(ValueError, 'M2.3-01'):
+                scope(reason='仅整理', current={})
+            with self.assertRaisesRegex(ValueError, 'M2.3-01'):
+                scope(current={'M2.3-01': Case('人工', ('L4-ONLY',), ())})
+            self.assertIn('M2.3-01', scope(reason='仅整理', reduction='合并重复规格', current={})['reduced'])
+
+    def test_case_bindings(self):
+        from gate_lib.cases import bind
+        from gate_lib.docs_checks import Case
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            suite = self._write(root, 'crates/app/tests/suite/copy.rs',
+                                '#[test] fn drag() { case_eq!(copy, clipboard.text(), expected); }\n'
+                                '#[test] fn plain() { assert_eq!(read(), expected); }\n'
+                                '#[test] fn idle() { assert!(true); }\n'
+                                '#[test] fn fake_eq() { assert_eq!(x, x); }\n'
+                                '#[test] fn echo() { case_eq!(copy, true, true); }\n'
+                                'fn assert_message() { println!("ok"); }\n'
+                                '#[test] fn helper_only() { assert_message(); }\n'
+                                '#[test] fn empty() { /* assert!(ok()); */ }\n'
+                                '#[test] #[ignore] fn skipped() { assert!(ok()); }\n'
+                                '#[test] fn fake() { println!("assert_eq!(x,y)"); }\n')
+            def resolve(name, layer='L2'):
+                return bind(root, {suite}, {'M1.2-09': Case('复制全文', (layer,), (name,))})
+            self.assertIn('M1.2-09', resolve('drag#copy'))
+            with self.assertRaisesRegex(ValueError, 'plain'):
+                bind(root, {suite}, {k: Case('拖选', ('L2',), ('plain',)) for k in ('M1.2-08', 'M1.2-09')})
+            worker = self._write(root, 'runtime/omp-worker/src/x.test.ts',
+                                 'it("allow exactly once", () => { expectApprovalResult("allowed", result); });\n'
+                                 'it("deny", () => { expectApprovalResult("denied", result); });\n')
+            for name in ['allow', 'allow exactly once#denied', 'deny#allowed', 'deny']:
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'M1.3-03'):
+                    bind(root, {worker}, {'M1.3-03': Case('审批', ('L1',), ('x.test.ts::' + name,))})
+            for name, layer in [('missing', 'L2'), ('drag', 'L2'), ('plain#copy', 'L2'), ('drag#missing', 'L2'), ('drag#copy', 'L1'),
+                                ('fake_eq', 'L2'), ('echo#copy', 'L2'), ('helper_only', 'L2'),
+                                ('idle', 'L2'), ('empty', 'L2'), ('fake', 'L2'), ('skipped', 'L2')]:
+                with self.subTest(name=name, layer=layer), self.assertRaisesRegex(ValueError, 'M1.2-09'):
+                    resolve(name, layer)
+
+    def test_case_execution(self):
+        from gate_lib.cases import Binding, verify, bun_passes
+
+        plan = {'M1.2-09': [Binding('drag#copy', 'L2', 'drag', 'copy')]}
+        for tests, points in [([], ['drag#copy']), (['m::drag'], []), (['m::drag'], ['other#copy']),
+                              (['m::drag', 'n::drag'], ['drag#copy']), (['m::drag_ignored'], ['drag#copy'])]:
+            with self.subTest(tests=tests, points=points), self.assertRaisesRegex(ValueError, 'M1.2-09'):
+                verify(plan, tests, points)
+        self.assertEqual(verify(plan, ['m::drag'], ['drag#copy'])['M1.2-09']['result'], 'passed')
+        plan['M1.2-09'].append(Binding('flow.json#copy', 'L3.5a', 'flow.json', 'copy'))
+        self.assertEqual(verify(plan, ['m::drag'], ['drag#copy'])['M1.2-09']['result'], 'pending')
+        worker = 'x.test.ts::deny'
+        plan = {'M1.3-02': [Binding(worker + '#denied', 'L1', worker, 'denied')]}
+        for points in [[], ['x.test.ts#allowed'], ['x.test.ts#denied'] * 2]:
+            with self.assertRaisesRegex(ValueError, 'M1.3-02'):
+                verify(plan, [worker], points)
+        self.assertEqual(verify(plan, [worker], ['x.test.ts#denied'])['M1.3-02']['result'], 'passed')
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / 'results.xml'
+            report.write_text('<testsuite><testcase file="x.test.ts" name="ok" assertions="2"/>'
+                              '<testcase file="x.test.ts" name="empty" assertions="0"/>'
+                              '<testcase file="x.test.ts" name="ignored" assertions="1"><skipped/></testcase>'
+                              '<testcase file="x.test.ts" name="failed" assertions="2"><failure/></testcase>'
+                              '</testsuite>', encoding='utf-8')
+            self.assertEqual(bun_passes(report), ['x.test.ts::ok'])
 
     def test_benchmark_report(self):
         import json
@@ -128,7 +243,7 @@ class GateChecksTest(unittest.TestCase):
             if section != 'scenery':
                 self.assertFalse(any(step.get('key', '').startswith('landscape-') for step in selected))
             if section == 'recovery':
-                self.assertEqual([s['checkpoint'] for s in selected if 'checkpoint' in s], gate.CHECKPOINTS)
+                self.assertEqual([s['checkpoint'] for s in selected if s.get('checkpoint') in gate.CHECKPOINTS], gate.CHECKPOINTS)
                 self.assertEqual(sum(s['action'] == 'relaunch' for s in selected), 2)
         for field, value in [('checkpoint', 'deny'), ('checkpoint', 'resume_same'), ('check', 'resume'),
                              ('action', 'verify_clean_exit'), ('action', 'assert_exited'), ('part', 'dialog')]:
@@ -136,8 +251,68 @@ class GateChecksTest(unittest.TestCase):
             missing['steps'] = [s for s in missing['steps'] if s.get(field) != value]
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 flow.select_steps(missing, 'recovery')
+        cases = flow.case_points(qa / 'e2e/m1_full_flow.json', journey['steps'])
+        recovery = flow.case_points(qa / 'e2e/m1_full_flow.json', flow.select_steps(journey, 'recovery'))
+        self.assertIn('M1.1-06a', cases)
+        self.assertNotIn('M1.1-06a', recovery)
+        self.assertEqual(recovery['M1.4-02'], ['clean_exit'])
+        self.assertFalse(flow.case_points(qa / 'e2e/other.json', journey['steps']))
+        for update in [{'action': 'inspect_snap'}, {'expect_matched': None}, {'checkpoint': 'status'}]:
+            fake = copy.deepcopy(journey)
+            next(s for s in fake['steps'] if s.get('checkpoint') == 'mascot').update(update)
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                flow.select_steps(fake, 'full')
         fake = copy.deepcopy(journey)
         next(s for s in fake['steps'] if s.get('checkpoint') == 'restore')['action'] = 'wait_ms'
+        with self.assertRaises(ValueError):
+            flow.select_steps(fake, 'full')
+
+    def test_m2_case_points_require_real_checks_and_complete_recovery(self):
+        import copy
+        import importlib.util
+        import json
+
+        qa = gate.REPO_ROOT / '.agents/skills/omp-bot-ui-qa'
+        spec = importlib.util.spec_from_file_location('qa_flow', qa / 'scripts/qa_flow.py')
+        flow = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(flow)
+        path = qa / 'e2e/m2_full_flow.json'
+        journey = json.loads(path.read_text(encoding='utf-8-sig'))
+        steps = flow.select_steps(journey, 'full')
+        cases = flow.case_points(path, steps)
+        self.assertIn('history', cases['M2.1-02'])
+        self.assertIn('articles', cases['M2.5-03'])
+        self.assertIn('delivered', cases['M2.6-01'])
+        self.assertIn('restarted', cases['M2.7-02'])
+        for case, point in [('M2.2-05', 'command_icons'), ('M2.3-09', 'error_capsules'),
+                            ('M2.4-05', 'gallery_hover'), ('M2.5-07', 'clean_snippet'),
+                            ('M2.7-04', 'overview_actions')]:
+            self.assertIn(point, cases[case])
+            fake = copy.deepcopy(journey)
+            next(s for s in fake['steps'] if s.get('checkpoint') == point)['action'] = 'inspect_snap'
+            with self.subTest(point=point), self.assertRaises(ValueError):
+                flow.select_steps(fake, 'full')
+        self.assertEqual({point for refs in cases.values() for point in refs}, set(flow.flow_points(steps)))
+        with self.assertRaises(ValueError):
+            flow.select_steps(journey, 'recovery')
+        for point, changes in (
+            ('streaming', {'action': 'inspect_snap'}), ('history', {'action': 'wait_ms'}),
+            ('search', {'expect_total': None}), ('delivered', {'checkpoint': 'injected'}),
+            ('restarted', {'checkpoint': 'unchecked'}), ('m2_exit', {'action': 'inspect_snap'}),
+        ):
+            fake = copy.deepcopy(journey)
+            next(s for s in fake['steps'] if s.get('checkpoint') == point).update(changes)
+            with self.subTest(point=point), self.assertRaises(ValueError):
+                flow.select_steps(fake, 'full')
+        for field, value in [('action', 'relaunch'), ('checkpoint', 'pending'), ('state', 'restored'),
+                             ('page', 'session'), ('link', '查看详情'), ('action', 'assert_clean_logs')]:
+            fake = copy.deepcopy(journey)
+            fake['steps'] = [s for s in fake['steps'] if s.get(field) != value]
+            with self.subTest(missing=value), self.assertRaises(ValueError):
+                flow.select_steps(fake, 'full')
+        fake = copy.deepcopy(journey)
+        first, last = [i for i, s in enumerate(fake['steps']) if s.get('checkpoint') in {'cancelled', 'restarted'}]
+        fake['steps'][first], fake['steps'][last] = fake['steps'][last], fake['steps'][first]
         with self.assertRaises(ValueError):
             flow.select_steps(fake, 'full')
 
@@ -478,6 +653,34 @@ class GateChecksTest(unittest.TestCase):
             flagged = [lines[int(e.split(':')[1]) - 1].split('|')[1].strip() for e in ui_errors]
             self.assertEqual(flagged, ['M1.2', 'M1.3', 'M1.4', 'M1.5'])
 
+    def test_js_predictor_resolves_bundled_native_offline(self):
+        from pack import worker_bundle as worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / '离线 包'
+            native = root / 'natives'
+            self._write(native, 'package.json', '{"version":"19.8.14"}')
+            self._write(native, 'native/' + worker.ADDON, 'addon')
+            bun = root / 'bun.exe'
+            bun.write_bytes(b'bun')
+            worker.stage_runtime(bun, native, pkg, 'js')
+            # Use the SDK daemon's resolver from the packaged script, outside the project.
+            (pkg / worker.SCRIPT).write_text(
+                'console.log(Bun.resolveSync("@oh-my-pi/pi-natives", import.meta.dir));', encoding='utf-8',
+            )
+            env = gate.isolated_environment(root)
+            env['BUN_CONFIG_REGISTRY'] = env['npm_config_registry'] = 'http://127.0.0.1:1/'
+            result = subprocess.run(
+                ['bun', '--no-install', '--no-env-file', str(pkg / worker.SCRIPT)],
+                env=env, cwd=env['OMP_DAEMON_DIR'], capture_output=True, encoding='utf-8', timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            target = pkg / 'runtime/native' / worker.ADDON
+            self.assertEqual(Path(result.stdout.strip()).resolve(), target.resolve())
+            self.assertEqual(list(pkg.rglob('*.node')), [target])
+            self.assertIn('--splitting', worker.build_command(bun, root, pkg, 'js'))
+
     def test_compiled_worker_build_and_launch(self):
         pack_dir = str(Path(__file__).resolve().parent / 'pack')
         if pack_dir not in sys.path:
@@ -508,6 +711,19 @@ class GateChecksTest(unittest.TestCase):
             self.assertEqual(worker.worker_command(pkg), [str(engine), '--stdio'])
             launch = pack.build_catboy_cmd(None)
             self.assertIn(f'OMP_WORKER_CLI=%~dp0{worker.ENGINE}', launch)
+            if os.name == 'nt':
+                # Observe the real launcher's child cwd and engine path, without opening a GUI.
+                import shutil
+                external = root / 'external project'
+                external.mkdir()
+                launcher = pkg / 'Catboy.cmd'
+                launcher.write_bytes(launch.encode('ascii'))
+                shutil.copyfile(os.environ['ComSpec'], pkg / 'omp-app.exe')
+                (external / 'probe.cmd').write_bytes(b'@echo %CD%\r\n@echo %OMP_WORKER_CLI%\r\n')
+                child = subprocess.run([str(launcher), '/d', '/u', '/c', 'probe.cmd'], cwd=external,
+                                       env=gate.isolated_environment(root), creationflags=subprocess.CREATE_NO_WINDOW,
+                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=True)
+                self.assertEqual(child.stdout.decode('utf-16-le').splitlines(), [str(external), str(engine)])
             self.assertNotIn('bun.exe', launch)
             self.assertNotIn('cli.js', launch)
             self.assertIn('PI_NATIVES_DIR=%~dp0runtime\\native', launch)

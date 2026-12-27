@@ -1,4 +1,8 @@
 pub mod blob;
+mod conversation;
+mod base64;
+pub use base64::decode_base64;
+pub use conversation::*;
 pub mod gate;
 pub mod render_block;
 pub mod session_io;
@@ -328,6 +332,8 @@ mod tests {
                     input_tokens: 10,
                     output_tokens: 20,
                     cache_read_tokens: 5,
+                    cache_write_tokens: 3,
+                    output_rate_tenths: 520,
                     cost_usd_micros: 42,
                     context_percent_tenths: 125,
                     host_rss_bytes: 64 * 1024 * 1024,

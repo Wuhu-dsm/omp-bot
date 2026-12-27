@@ -145,11 +145,11 @@ def build_readme(commit_sha: str, bun_ver: str, auth_report: AuthReport, default
     )
     warn_line = f"- 注意：{auth_report.warning}\n" if auth_report.warning else ""
     return (
-        "Catboy (omp-bot 4.0) - Wave 1 便携运行包 (win32-x64)\n"
+        "Catboy (omp-bot 4.0) 便携运行包 (win32-x64)\n"
         "=================================================\n\n"
         f"构建基准: dev4.0 @ {commit_sha}\n"
         f"构建时间: {ts}\n"
-        "打包范围: 波次 1 (M0.1-M0.2 + M1.1-M1.4 · HTML 原型对齐复核版)\n\n"
+        "本包包含 M0–M2 的桌面对话、输入、附件、阅读抽屉、队列与侧问功能。网页预览需系统 WebView2 运行时。\n\n"
         "启动方式\n--------\n"
         "1. 解压到任意目录后，双击 `Catboy.cmd` 或 `omp-app.exe` 启动，或在任意项目目录的终端执行 `<解压目录>\\Catboy.cmd` 以当前项目为默认工作区。\n"
         "2. 请保持解压后的目录结构完整，应用会自动定位同级的 `runtime\\` 与 `data\\`。\n"

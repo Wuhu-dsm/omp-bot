@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use omp_protocol::{
-    ApprovalScope, AuthStatus, BlobChunk, BlockStatus, CommittedEntry, MAX_BLOB_CHUNK_BYTES,
+    ApprovalScope, AuthStatus, BlockStatus, CommittedEntry, MAX_BLOB_CHUNK_BYTES,
     OpenSessionSpec, RenderBlock, RenderBlockCategory, SessionTemperature, UsageSnapshot,
-    WorkerMode, reassemble_blob,
+    WorkerMode,
 };
 use serde_json::{Value, json};
 
@@ -92,87 +92,7 @@ pub(crate) fn str_to_category(s: &str) -> RenderBlockCategory {
     }
 }
 
-#[derive(Default)]
-pub struct BlobStore {
-    pending: HashMap<String, Vec<Option<BlobChunk>>>,
-    completed: HashMap<String, Vec<u8>>,
-}
-
-impl BlobStore {
-    pub fn get(&self, blob_id: &str) -> Option<Vec<u8>> {
-        self.completed.get(blob_id).cloned()
-    }
-
-    pub fn ingest_chunk_json(&mut self, payload: &Value) -> Result<Option<String>, String> {
-        let blob_id = payload["blob_id"].as_str().ok_or("missing blob_id")?.to_string();
-        let chunk_index = payload["chunk_index"].as_u64().ok_or("missing chunk_index")? as u32;
-        let total_chunks = payload["total_chunks"].as_u64().ok_or("missing total_chunks")? as u32;
-        let total_bytes = payload["total_bytes"].as_u64().ok_or("missing total_bytes")?;
-        let mime_type = payload["mime_type"].as_str().unwrap_or("application/octet-stream").to_string();
-        let b64 = payload["data_base64"].as_str().ok_or("missing data_base64")?;
-        if total_chunks == 0 || total_chunks > 4096 || chunk_index >= total_chunks {
-            return Err(format!("invalid blob chunk metadata {chunk_index}/{total_chunks}"));
-        }
-        let data = decode_base64(b64)?;
-        if data.len() > MAX_BLOB_CHUNK_BYTES {
-            return Err(format!("blob chunk {} exceeds 512 KiB ({})", chunk_index, data.len()));
-        }
-        let chunk = BlobChunk { blob_id: blob_id.clone(), chunk_index, total_chunks, total_bytes, mime_type, data };
-        let slots = self.pending.entry(blob_id.clone()).or_insert_with(|| vec![None; total_chunks as usize]);
-        if slots.len() != total_chunks as usize {
-            self.pending.remove(&blob_id);
-            return Err("blob total_chunks mismatch".into());
-        }
-        slots[chunk_index as usize] = Some(chunk);
-        if slots.iter().all(Option::is_some) {
-            let ready: Vec<BlobChunk> = self.pending.remove(&blob_id).unwrap_or_default().into_iter().flatten().collect();
-            let bytes = reassemble_blob(&ready).map_err(|e| e.to_string())?;
-            self.completed.insert(blob_id.clone(), bytes);
-            return Ok(Some(blob_id));
-        }
-        Ok(None)
-    }
-}
-
-pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
-    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if bytes.is_empty() {
-        return Ok(Vec::new());
-    }
-    if bytes.len() % 4 != 0 {
-        return Err("invalid base64 length".into());
-    }
-    let val = |c: u8| -> Result<u8, String> {
-        match c {
-            b'A'..=b'Z' => Ok(c - b'A'),
-            b'a'..=b'z' => Ok(c - b'a' + 26),
-            b'0'..=b'9' => Ok(c - b'0' + 52),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            _ => Err(format!("invalid base64 byte {c}")),
-        }
-    };
-    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for (idx, quad) in bytes.chunks_exact(4).enumerate() {
-        let is_last = (idx + 1) * 4 == bytes.len();
-        let (a, b) = (val(quad[0])?, val(quad[1])?);
-        let (c_pad, d_pad) = (quad[2] == b'=', quad[3] == b'=');
-        if (c_pad && !d_pad) || ((c_pad || d_pad) && !is_last) {
-            return Err("invalid base64 padding".into());
-        }
-        let c = if c_pad { 0 } else { val(quad[2])? };
-        let d = if d_pad { 0 } else { val(quad[3])? };
-        let triple = (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
-        out.push((triple >> 16) as u8);
-        if !c_pad {
-            out.push(((triple >> 8) & 0xff) as u8);
-        }
-        if !d_pad {
-            out.push((triple & 0xff) as u8);
-        }
-    }
-    Ok(out)
-}
+pub use crate::blob_store::BlobStore;
 
 #[derive(Debug, Clone)]
 pub(crate) struct FencedInbound {
@@ -185,7 +105,12 @@ pub(crate) struct FencedInbound {
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub(crate) enum WorkerInbound {
+    Aside {
+        session_id: String,
+        frame: Value,
+    },
     RpcCompleted {
+        request_id: Option<String>,
         method: String,
         session_id: String,
         result: Result<Value, String>,
@@ -203,6 +128,7 @@ pub(crate) enum WorkerInbound {
         turn_seq: u32,
         block: RenderBlock,
         body_text: Option<String>,
+        blob: Option<Vec<u8>>,
     },
     EntryCommitted {
         session_id: String,
@@ -218,6 +144,11 @@ pub(crate) enum WorkerInbound {
         aborted: bool,
         error: Option<String>,
         usage: Option<UsageSnapshot>,
+    },
+    ApprovalCancelled {
+        session_id: String,
+        request_id: String,
+        tool_call_id: String,
     },
     ApprovalRequested {
         session_id: String,
@@ -286,6 +217,7 @@ pub(crate) fn parse_push_event(val: &Value, blobs: &Mutex<BlobStore>) -> Option<
     let session_id = val.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
     let p = val.get("payload").unwrap_or(&Value::Null);
     match event {
+        "aside" => Some(WorkerInbound::Aside { session_id, frame: p.clone() }),
         "turn_started" => {
             let request_id = p.get("requestId").or_else(|| p.get("clientTurnId")).and_then(Value::as_str).unwrap_or("").into();
             Some(WorkerInbound::TurnStarted {
@@ -305,12 +237,22 @@ pub(crate) fn parse_push_event(val: &Value, blobs: &Mutex<BlobStore>) -> Option<
                 return Some(WorkerInbound::Error { session_id, message: "inline block body exceeds 512 KiB".into() });
             }
             let request_id = p.get("requestId").or_else(|| p.get("clientTurnId")).and_then(Value::as_str).unwrap_or("").into();
+            let blob=if let Some(id)=&block.body_blob_id {
+                let bytes=blobs.lock().ok()?.take(id);
+                if bytes.is_none() || body_text.is_some(){
+                    return Some(WorkerInbound::Error{session_id,message:"invalid live blob reference".into()})
+                }
+                bytes
+            } else {
+                None
+            };
             Some(WorkerInbound::LiveDelta {
                 session_id,
                 request_id,
                 turn_seq: p["turnSeq"].as_u64().unwrap_or(0) as u32,
                 block,
                 body_text,
+                blob,
             })
         }
         "entry_committed" => {
@@ -330,6 +272,19 @@ pub(crate) fn parse_push_event(val: &Value, blobs: &Mutex<BlobStore>) -> Option<
                     }
                 }
             }
+            // Committed data moves straight to the MTP writer, never into the
+            // shared live projection. Each reference consumes exactly one blob.
+            for block in &blocks {
+                let Some(id) = &block.body_blob_id else { continue };
+                let bytes = blobs.lock().ok()?.take(id);
+                let Some(text) = bytes.and_then(|b| String::from_utf8(b).ok()) else {
+                    return Some(WorkerInbound::Error {
+                        session_id,
+                        message: "invalid committed blob reference".into(),
+                    });
+                };
+                block_bodies.insert(block.block_id.clone(), text);
+            }
             let seq = p.get("seq").and_then(Value::as_u64).unwrap_or(0);
             let created_at_ms = p.get("createdAtMs").and_then(Value::as_i64).unwrap_or(0);
             let request_id = p.get("requestId").and_then(Value::as_str).map(ToString::to_string);
@@ -340,6 +295,11 @@ pub(crate) fn parse_push_event(val: &Value, blobs: &Mutex<BlobStore>) -> Option<
                 block_bodies,
             })
         }
+        "approval_cancelled" => Some(WorkerInbound::ApprovalCancelled {
+            session_id,
+            request_id: p["requestId"].as_str()?.into(),
+            tool_call_id: p["toolCallId"].as_str()?.into(),
+        }),
         "approval_requested" => Some(WorkerInbound::ApprovalRequested {
             session_id,
             request_id: p["requestId"].as_str().unwrap_or("").into(),
@@ -355,6 +315,8 @@ pub(crate) fn parse_push_event(val: &Value, blobs: &Mutex<BlobStore>) -> Option<
             let usage = (!u.is_null()).then(|| UsageSnapshot {
                 input_tokens: u["inputTokens"].as_u64().unwrap_or(0),
                 output_tokens: u["outputTokens"].as_u64().unwrap_or(0),
+                cache_write_tokens: u["cacheWriteTokens"].as_u64().unwrap_or(0),
+                output_rate_tenths: u["outputRateTenths"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
                 cache_read_tokens: u["cacheReadTokens"].as_u64().unwrap_or(0),
                 cost_usd_micros: u["costUsdMicros"].as_u64().unwrap_or(0),
                 context_percent_tenths: u["contextPercentTenths"].as_u64().unwrap_or(0) as u16,

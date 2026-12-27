@@ -1,6 +1,7 @@
 # Rune --inspect-socket (JSON-RPC 2.0 v2) + Loopback SSE + SQL/Log/SLA helpers for ui_probe.ps1
 
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot "preview_capture.ps1")
 $script:InspectNextId = 1
 $script:EggWatch = $null
 
@@ -93,138 +94,34 @@ function Invoke-InspectActionWithRetry {
 function Start-LoopbackSseServer {
     param(
         [Parameter(Mandatory = $true)][string]$TmpRoot,
-        [Parameter(Mandatory = $true)][string]$AgentDir
+        [Parameter(Mandatory = $true)][string]$AgentDir,
+        [switch]$M2
     )
-    $srvScript = @'
-import http.server, json, os, sys, threading, time
-port_file, deny_file, allow_file = sys.argv[1], sys.argv[2], sys.argv[3]
-lock = threading.Lock()
-seq_box = [0]
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    def log_message(self, fmt, *args): pass
-    def _send_json(self, code, obj):
-        raw = json.dumps(obj).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(raw); self.wfile.flush()
-    def _sse(self, obj):
-        line = f"data: {obj if isinstance(obj, str) else json.dumps(obj)}\n\n".encode("utf-8")
-        try: self.wfile.write(line); self.wfile.flush(); return True
-        except OSError: return False
-    def do_GET(self):
-        if self.path.endswith("/models"):
-            self._send_json(200, {"object": "list", "data": [{"id": "loopback-model", "object": "model"}]})
-        else:
-            self._send_json(404, {"error": "not found"})
-    def do_POST(self):
-        if not self.path.endswith("/chat/completions"):
-            self._send_json(404, {"error": "not found"}); return
-        n = int(self.headers.get("Content-Length") or "0")
-        parsed = json.loads((self.rfile.read(n) if n > 0 else b"{}").decode("utf-8", "replace"))
-        is_main = isinstance(parsed.get("tools"), list) and len(parsed["tools"]) > 0
-        if not is_main:
-            self._send_json(200, {
-                "id": "helper-1", "object": "chat.completion", "model": "loopback-model",
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "L35 Loopback Session"}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 4, "total_tokens": 12},
-            })
-            return
-        with lock:
-            seq_box[0] += 1
-            seq = seq_box[0]
-        msgs = parsed.get("messages") or []
-        last_role = (msgs[-1].get("role") if msgs else "")
-        last_txt = json.dumps(msgs[-1], ensure_ascii=False) if msgs else ""
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        cid = f"chatcmpl-l35-{seq}"
-        if "[[SLOW]]" in last_txt and last_role == "user":
-            self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-                "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": f"Slow stream #{seq} started."}, "finish_reason": None}]})
-            self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-                "choices": [{"index": 0, "delta": {"content": "Streaming slow response for <1s abort verification..."}, "finish_reason": None}]})
-            waited = 0.0
-            while waited < 8.0:
-                time.sleep(0.05); waited += 0.05
-                if not self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-                    "choices": [{"index": 0, "delta": {}, "finish_reason": None}]}):
-                    return
-            self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
-            self._sse("[DONE]"); return
-        if ("[[BASH_DENY]]" in last_txt or "[[BASH_ALLOW]]" in last_txt) and last_role == "user":
-            is_allow = "[[BASH_ALLOW]]" in last_txt
-            target = allow_file if is_allow else deny_file
-            marker = os.path.basename(os.path.dirname(target))
-            cmd = f'echo {marker} >> "{target.replace(chr(92), "/")}"'
-            tc_id = f"tc-{'allow' if is_allow else 'deny'}-{seq}"
-            self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-                "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": f"Preparing bash tool call #{seq}."}, "finish_reason": None}]})
-            self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-                "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": tc_id, "type": "function",
-                    "function": {"name": "bash", "arguments": json.dumps({"command": cmd})}}]}, "finish_reason": None}]})
-            self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
-                "usage": {"prompt_tokens": 20, "completion_tokens": 12, "total_tokens": 32}})
-            self._sse("[DONE]"); return
-        if last_role == "user" and "[[RESUME_A]]" in last_txt:
-            body = "Continued original session A."
-            reasoning = "A follow-up"
-        elif last_role == "tool":
-            outcome = "allow-once executed" if ("tc-allow-" in last_txt and "denied" not in last_txt.lower()) else "deny rejected"
-            body = (f"Tool follow-up #{seq} ({outcome}) completed cleanly. Distinct marker={seq * 6553}. "
-                    "Verified bash approval outcome without side-effect regressions across session switches or restarts.")
-            reasoning = f"Tool execution result observed in turn #{seq}."
-        else:
-            body = (f"L3.5a Loopback Turn #{seq}: multi-paragraph reply exceeding 160 characters to verify "
-                    f"Bubble layout, Markdown wrapping, inline thinking disclosure, and zero overwrite. "
-                    f"Unique signature={seq * 7919} | dual-plane ReadView/CommandSink validated.")
-            reasoning = f"Thinking block #{seq}: verifying collapsible disclosure and per-turn isolation."
-        self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-            "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": reasoning}, "finish_reason": None}]})
-        self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-            "choices": [{"index": 0, "delta": {"content": body}, "finish_reason": None}]})
-        self._sse({"id": cid, "object": "chat.completion.chunk", "model": "loopback-model",
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 30, "completion_tokens": 42, "total_tokens": 72}})
-        self._sse("[DONE]")
-
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-srv.daemon_threads = True
-with open(port_file, "w", encoding="utf-8") as f:
-    f.write(str(srv.server_address[1]))
-srv.serve_forever()
-'@
-    $pyFile = Join-Path $TmpRoot "loopback_sse_srv.py"
+    $pyFile = Join-Path $PSScriptRoot "loopback.py"
     $portFile = Join-Path $TmpRoot "loopback_port.txt"
     $denyFile = Join-Path $TmpRoot "sentinel_deny.txt"
     $allowFile = Join-Path $TmpRoot "sentinel_allow.txt"
-    Set-Content -Path $pyFile -Value $srvScript -Encoding UTF8
+    $inputTypes = if ($M2) { "[text, image]" } else { "[text]" }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "py"
-    $psi.Arguments = "-3 -X utf8 `"$pyFile`" `"$portFile`" `"$denyFile`" `"$allowFile`""
+    $psi.Arguments = "-3 -I -B -X utf8 `"$pyFile`" `"$portFile`" `"$denyFile`" `"$allowFile`""
+    if ($M2) { $psi.Arguments += " m2" }
+    $psi.WorkingDirectory = $TmpRoot
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $p = [System.Diagnostics.Process]::Start($psi)
     if ($null -eq $p) { throw "Failed to start Loopback SSE Python server" }
 
-    $deadline = (Get-Date).AddSeconds(5)
-    while (-not (Test-Path $portFile) -and (Get-Date) -lt $deadline) {
-        if ($p.HasExited) { throw "Loopback SSE server exited early ($($p.ExitCode))" }
-        Start-Sleep -Milliseconds 40
-    }
-    if (-not (Test-Path $portFile)) { throw "Loopback SSE server failed to write port file" }
-    $port = [int](Get-Content -Path $portFile -Raw).Trim()
-    $yml = @"
+    try {
+        $deadline = (Get-Date).AddSeconds(5)
+        while (-not (Test-Path $portFile) -and (Get-Date) -lt $deadline) {
+            if ($p.HasExited) { throw "Loopback SSE server exited early ($($p.ExitCode))" }
+            Start-Sleep -Milliseconds 40
+        }
+        if (-not (Test-Path $portFile)) { throw "Loopback SSE server failed to write port file" }
+        $port = [int](Get-Content -Path $portFile -Raw).Trim()
+        $yml = @"
 providers:
   loopback:
     baseUrl: http://127.0.0.1:$port/v1
@@ -234,26 +131,43 @@ providers:
       - id: loopback-model
         name: Loopback Model
         reasoning: true
-        input: [text]
+        input: $inputTypes
         contextWindow: 128000
         maxTokens: 4096
 "@
-    Set-Content -Path (Join-Path $AgentDir "models.yml") -Value $yml -Encoding UTF8
-    Set-Content -Path (Join-Path $AgentDir "config.yml") -Value "tools:`n  approvalMode: always-ask`n" -Encoding UTF8
-    Write-Host "[LOOPBACK] SSE listening on http://127.0.0.1:$port/v1"
-    return [pscustomobject]@{ Process = $p; Port = $port; DenyFile = $denyFile; AllowFile = $allowFile }
+        Set-Content -Path (Join-Path $AgentDir "models.yml") -Value $yml -Encoding UTF8
+        Set-Content -Path (Join-Path $AgentDir "config.yml") -Value "tools:`n  approvalMode: always-ask`n" -Encoding UTF8
+        Write-Host "[LOOPBACK] SSE listening on http://127.0.0.1:$port/v1"
+        return [pscustomobject]@{ Process = $p; Port = $port; DenyFile = $denyFile; AllowFile = $allowFile }
+    } catch {
+        Stop-LoopbackSseServer -Srv ([pscustomobject]@{ Process = $p })
+        throw
+    }
+}
+
+function New-LoopbackProject([string]$TmpRoot, [string]$ScriptRepoRoot, [bool]$HasBundledWorker) {
+    # Restrict document links and file completion to a disposable project.
+    $launchCwd = Join-Path $tmpRoot "project"
+    if (-not $hasBundledWorker) {
+        # Dev root discovery checks for cli.ts. Run the candidate itself with its installed imports.
+        $cli = "runtime\omp-worker\src\cli.ts"
+        Set-ScopedEnv "OMP_WORKER_CLI" (Join-Path $scriptRepoRoot $cli)
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $launchCwd (Split-Path -Parent $cli))
+        Copy-Item -LiteralPath (Join-Path $scriptRepoRoot $cli) -Destination (Join-Path $launchCwd $cli)
+    }
+    return $launchCwd
 }
 
 function Stop-LoopbackSseServer {
     param($Srv)
     if ($null -eq $Srv -or $null -eq $Srv.Process) { return }
     try {
-        if (-not $Srv.Process.HasExited) { $Srv.Process.Kill(); [void]$Srv.Process.WaitForExit(2000) }
+        if (-not $Srv.Process.HasExited) { $Srv.Process.Kill($true); [void]$Srv.Process.WaitForExit(2000) }
         if (-not $Srv.Process.HasExited) { throw "Loopback did not exit" }
     } finally { $Srv.Process.Dispose() }
 }
 
-function Invoke-QaHelper([ValidateSet("plan", "identity", "sql", "convert")][string]$Method, [string[]]$Values) {
+function Invoke-QaHelper([ValidateSet("plan", "identity", "sql", "convert", "m2", "photo", "gallery")][string]$Method, [string[]]$Values) {
     $result = & py -3 -B -I -X utf8 -c "import sys; sys.path.insert(0,sys.argv[1]); import qa_flow; getattr(qa_flow,sys.argv[2])(*sys.argv[3:])" $PSScriptRoot $Method @Values
     if ($LASTEXITCODE -ne 0) { throw "QA $Method failed (exit $LASTEXITCODE)" }
     return $result
@@ -349,6 +263,22 @@ function Get-LandmarkEvents {
     @{ t = 0.08; type = "tap"; x = $x; y = $y }
 }
 
+
+function Get-StableInspectNode($Client, [hashtable]$Selector) {
+    # Only the final bounds of a unique node can locate a tap or an animation sample.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $last = ""; $since = 0
+    do {
+        $res = Invoke-InspectRpc -Client $Client -Method "find" -Params $Selector
+        if (-not $res.matched -or $res.total -ne 1) { throw "Expected a unique element, found $($res.total)" }
+        $rect = $res.match.rect -join ","
+        if ($last -ne $rect) { $last = $rect; $since = $timer.ElapsedMilliseconds }
+        if ($timer.ElapsedMilliseconds - $since -ge 300) { return $res }
+        Start-Sleep -Milliseconds 50
+    } while ($timer.ElapsedMilliseconds -lt 2000)
+    throw "Element bounds did not stabilize"
+}
+
 function Invoke-InspectFlowStep {
     param(
         [Parameter(Mandatory = $true)]$Step,
@@ -416,6 +346,24 @@ function Invoke-InspectFlowStep {
             if ($null -ne $Step.PSObject.Properties["events"]) { $evList = @($Step.events) }
             elseif ($null -ne $Step.PSObject.Properties["event"]) { $evList = @($Step.event) }
             elseif ($null -ne $Step.PSObject.Properties["landmark"]) { $evList = @(Get-LandmarkEvents $Client $Step.landmark) }
+            elseif ($null -ne $Step.PSObject.Properties["link"]) { $evList = @(Get-TranscriptLinkTap $Client $Step.link) }
+            elseif ($null -ne $Step.PSObject.Properties["drop"] -or $null -ne $Step.PSObject.Properties["pick"]) {
+                $pick = $null -ne $Step.PSObject.Properties["pick"]
+                $names = @(if ($pick) { $Step.pick } else { $Step.drop })
+                if ($null -eq $LoopbackSrv -or $names.Count -eq 0) { throw "Attachment fixtures require Loopback files" }
+                $paths = @(foreach ($file in $names) {
+                    if ($file -cnotin @("photo.png", "broken.png", "oversize.png", "中文 路径.md") -and
+                            $file -cnotmatch '^gallery-[1-5]\.webp\z') {
+                        throw "Unknown drop fixture"
+                    }
+                    (Get-Item -LiteralPath (Join-Path $TmpRoot "project\$file") -ErrorAction Stop).FullName
+                })
+                if ($pick) {
+                    $evList = @(@{ type = "file-dialog"; paths = $paths })
+                } else {
+                    $evList = @(@{ drop_files = @{ key = "composer-input"; paths = $paths } })
+                }
+            }
             $awaitF = if ($null -ne $Step.PSObject.Properties["awaitFrame"]) { [bool]$Step.awaitFrame } else { $true }
             $paced = $null -ne $Step.PSObject.Properties["landmark"]
             $res = Invoke-InspectRpc -Client $Client -Method "input" -Params @{ events = $evList; awaitFrame = $awaitF; paced = $paced }
@@ -426,17 +374,42 @@ function Invoke-InspectFlowStep {
             foreach ($fld in @("key", "role", "text", "label", "within")) {
                 if ($null -ne $Step.PSObject.Properties[$fld] -and $Step.$fld) { $p[$fld] = [string]$Step.$fld }
             }
-            $res = Invoke-InspectRpc -Client $Client -Method "find" -Params $p
+            if ($null -ne $Step.PSObject.Properties["height"] -or ($null -ne $Step.PSObject.Properties["stable"] -and $Step.stable)) {
+                $res = Get-StableInspectNode $Client $p
+            } else {
+                $res = Invoke-InspectRpc -Client $Client -Method "find" -Params $p
+            }
             if ($null -ne $Step.PSObject.Properties["expect_matched"] -and ([bool]$Step.expect_matched -ne [bool]$res.matched)) {
                 throw "inspect_find matched=$($res.matched) != expected $($Step.expect_matched)"
             }
             if ($null -ne $Step.PSObject.Properties["min_total"] -and [int]$res.total -lt [int]$Step.min_total) {
                 throw "inspect_find total=$($res.total) < $($Step.min_total)"
             }
+            if ($null -ne $Step.PSObject.Properties["expect_total"] -and [int]$res.total -ne [int]$Step.expect_total) {
+                throw "inspect_find total=$($res.total) != $($Step.expect_total)"
+            }
+            if ($null -ne $Step.PSObject.Properties["focused"] -and (-not $res.matched -or [bool]$res.match.focused -ne [bool]$Step.focused)) {
+                throw "inspect_find expected focused=$($Step.focused)"
+            }
+            if ($null -ne $Step.PSObject.Properties["height"]) {
+                # auto_grow animates the editor inside a clipped scroll viewport.
+                $h = [double]$res.match.rect[3]
+                Write-Host "[INSPECT] height=$h"
+                if ($h -lt $Step.height[0] -or $h -gt $Step.height[1]) {
+                    throw "inspect_find height was $h outside [$($Step.height)]"
+                }
+            }
+            if ($null -ne $Step.PSObject.Properties["layout"]) {
+                Assert-PrototypeLayout $Client $Step.layout
+            }
             Write-Host "[INSPECT] find total=$($res.total) matched=$($res.matched)"
         }
         "inspect_a11y" {
             $res = Invoke-InspectRpc -Client $Client -Method "a11y.audit" -Params @{}
+            if ($null -ne $Step.PSObject.Properties["forbid_rule"]) {
+                $bad = @($res.issues | Where-Object { $_.rule -eq $Step.forbid_rule })
+                if ($bad.Count -gt 0) { throw "a11y $($Step.forbid_rule): $($bad.key -join ', ')" }
+            }
             Write-Host "[INSPECT] a11y.audit issues=$($res.count)"
         }
         "inspect_resize" {
@@ -446,6 +419,9 @@ function Invoke-InspectFlowStep {
             Write-Host "[INSPECT] resize $($res.width)x$($res.height) frame=$($res.frame)"
         }
         "inspect_snap" {
+            if ($null -ne $Step.PSObject.Properties["stable_key"]) {
+                [void](Get-StableInspectNode $Client @{ key = $Step.stable_key })
+            }
             # Anchor consecutive animation samples to the first confirmed active frame.
             if ($null -ne $Step.PSObject.Properties["egg_ms"]) {
                 $at = [int]$Step.egg_ms
@@ -470,6 +446,26 @@ function Invoke-InspectFlowStep {
             } else { $null = Invoke-InspectRpc -Client $Client -Method "snap" -Params @{ path = $rawPng } }
             $Shots.Add([pscustomobject]@{ src = $rawPng; dst = $dstWebp })
             Write-Host "[CAP-SNAP] queued $dstWebp"
+        }
+        "assert_m2" {
+            if ($null -eq $LoopbackSrv) { throw "M2 checks require Loopback" }
+            Write-Host (Invoke-QaHelper m2 @($TmpRoot, $Step.checkpoint))
+        }
+        "inspect_photo" {
+            if ($null -eq $LoopbackSrv) { throw "Photo checks require Loopback" }
+            if ($Step.state -in "gallery", "hover", "leave", "open", "closed") {
+                Assert-ConversationGallery $Client $TmpRoot $Step.state
+            } else {
+                Assert-ConversationPhoto $Client $TmpRoot $Step.state
+            }
+        }
+        "inspect_webview" {
+            $page = if ($Step.state -eq "open") { $Step.page } else { "" }
+            Assert-PreviewWindow $Step.state $TmpRoot $page
+            if ($page) {
+                $slot = Invoke-InspectRpc -Client $Client -Method "find" -Params @{ key = "reader-web"; label = "网页加载完成" }
+                Write-Host "[INSPECT] reader-web navigation label=$($slot.matched)"
+            }
         }
         "assert_mtp_sql" {
             $ms = if ($null -ne $Step.PSObject.Properties["min_sessions"]) { [int]$Step.min_sessions } else { 1 }

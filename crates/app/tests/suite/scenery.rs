@@ -19,13 +19,17 @@ fn m1_1_eleven_landscapes() {
         serde_json::from_str(include_str!("../../assets/theme-colors.json")).unwrap();
     let palettes = themes["landscapes"].as_array().unwrap();
     assert_eq!(palettes.len(), LandscapeId::ALL_SCENES.len());
+    let mut selected = Vec::new();
+    let mut active = Vec::new();
     for id in LandscapeId::ALL_SCENES {
         rt.click("landscape-picker-toggle");
         rt.frame(0.016);
         rt.click(&format!("landscape-{}", id.id_str()));
         rt.frame(0.016);
         let tok = rt.state.tokens();
-        assert_eq!(tok.landscape, id);
+        assert_eq!(tok.status_bar, tok.chrome);
+        assert!(rt.find("scenery-scrim").is_some());
+        selected.push(tok.landscape);
         assert_eq!(Some(tok.dark), id.is_dark());
         let theme = &palettes[id.shader_index().unwrap()];
         assert_eq!(theme["id"], id.id_str());
@@ -51,11 +55,13 @@ fn m1_1_eleven_landscapes() {
         assert!(rt.presented("scenery-backdrop").is_some());
         rt.click("landscape-egg");
         rt.frame(0.016);
-        assert!(rt.presented("scenery-egg-active").is_some(), "{id:?}");
+        if rt.presented("scenery-egg-active").is_some() { active.push(id); }
         rt.key(KeyEvent::from(Key::Escape));
         rt.frame(0.016);
         assert!(rt.presented("scenery-backdrop").is_some());
     }
+    case_eq!(palette, selected, LandscapeId::ALL_SCENES);
+    case_eq!(eggs, active, LandscapeId::ALL_SCENES);
     // At the nominal viewport the source artwork is horizontally cropped.
     // These are measured landmark positions, not the center of the backdrop.
     for (id, x, y) in [

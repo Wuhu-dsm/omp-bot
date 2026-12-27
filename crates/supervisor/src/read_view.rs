@@ -60,6 +60,18 @@ impl CommandSink {
     }
 
     pub fn send(&self, cmd: SupervisorCommand) -> Result<(), String> {
+        if matches!(cmd, SupervisorCommand::ResolveApproval(_)) {
+            return Err("请从当前窗口的审批卡答复".into());
+        }
+        self.post(cmd)
+    }
+
+    pub fn submit_approval(&self, shown: &crate::ApprovalPresentation, cmd: omp_protocol::ResolveApprovalCmd) -> Result<(), String> {
+        shown.validate(&cmd).map_err(|e| e.to_string())?;
+        self.post(SupervisorCommand::ResolveApproval(cmd))
+    }
+
+    pub(crate) fn post(&self, cmd: SupervisorCommand) -> Result<(), String> {
         self.tx.send(ActorSignal::Command(cmd)).map_err(|_| "supervisor actor is closed".to_string())
     }
 
@@ -94,6 +106,7 @@ impl CommandSink {
 
 #[derive(Debug, Clone)]
 pub struct CachedSessionState {
+    pub conversation: omp_protocol::ConversationView,
     pub summary: SessionSummary,
     pub is_hot: bool,
     pub activity: SessionActivityState,
@@ -120,6 +133,7 @@ pub struct NotificationHub {
     subscribers: Mutex<Vec<mpsc::Sender<SupervisorNotification>>>,
     primary_waker: Mutex<Option<crate::worker_client::FrontendWaker>>,
     extra_wakers: Mutex<Vec<crate::worker_client::FrontendWaker>>,
+    windows: Mutex<Vec<std::sync::Weak<dyn Fn() + Send + Sync>>>,
 }
 
 impl NotificationHub {
@@ -143,20 +157,34 @@ impl NotificationHub {
         }
     }
 
+    pub fn watch_window(&self, waker: &crate::FrontendWaker) {
+        if let Ok(mut windows) = self.windows.lock() {
+            let weak = Arc::downgrade(waker);
+            windows.retain(|w| w.strong_count() > 0 && !w.ptr_eq(&weak));
+            windows.push(weak);
+        }
+    }
+
     pub fn notify(&self, note: SupervisorNotification) {
         if let Ok(mut subs) = self.subscribers.lock() {
             subs.retain(|tx| tx.send(note.clone()).is_ok());
         }
+        // Wake outside the registry locks. A window may unsubscribe or close
+        // synchronously from its callback.
+        let mut wake = Vec::new();
         if let Ok(g) = self.primary_waker.lock() {
-            if let Some(w) = g.as_ref() {
-                w();
-            }
+            wake.extend(g.iter().cloned());
         }
         if let Ok(g) = self.extra_wakers.lock() {
-            for w in g.iter() {
-                w();
-            }
+            wake.extend(g.iter().cloned());
         }
+        if let Ok(mut windows) = self.windows.lock() {
+            windows.retain(|w| match w.upgrade() {
+                Some(callback) => { wake.push(callback); true }
+                None => false,
+            });
+        }
+        for callback in wake { callback(); }
     }
 
     pub fn publish_session(&self, cache: &RwLock<LiveStateCache>, sid: &str, state: Option<CachedSessionState>, list_changed: bool) {
@@ -189,7 +217,8 @@ pub struct ReadView {
     reader: Arc<Mutex<MtpReader>>,
     cache: Arc<RwLock<LiveStateCache>>,
     blobs: Arc<Mutex<BlobStore>>,
-    command_sink: CommandSink,
+    db_path: std::path::PathBuf,
+    agent: Option<std::path::PathBuf>,
 }
 
 impl ReadView {
@@ -197,13 +226,15 @@ impl ReadView {
         reader: MtpReader,
         cache: Arc<RwLock<LiveStateCache>>,
         blobs: Arc<Mutex<BlobStore>>,
-        command_sink: CommandSink,
+        db_path: std::path::PathBuf,
+        agent: Option<std::path::PathBuf>,
     ) -> Self {
         Self {
             reader: Arc::new(Mutex::new(reader)),
             cache,
             blobs,
-            command_sink,
+            db_path,
+            agent,
         }
     }
 
@@ -244,6 +275,13 @@ impl ReadView {
         Ok(items)
     }
 
+    /// Do not contend with the UI's short tail query or enqueue a write during a read.
+    pub fn read_history(&self, sid: &str, count: usize) -> Result<SessionViewSnapshot, SqliteError> {
+        let mut view = self.clone();
+        view.reader = Arc::new(Mutex::new(MtpReader::open(&self.db_path)?));
+        view.get_session_view(sid, count)
+    }
+
     pub fn get_session_view(&self, session_id: &str, tail_entries: usize) -> Result<SessionViewSnapshot, SqliteError> {
         let tail = {
             let mut r = self.reader.lock().map_err(|_| SqliteError::Sqlite {
@@ -267,6 +305,7 @@ impl ReadView {
                     disconnect_reason: ov.disconnect_reason,
                     usage: ov.usage,
                     last_error: ov.last_error,
+                    conversation: ov.conversation,
                 },
                 None => SessionViewSnapshot::default(),
             });
@@ -287,11 +326,6 @@ impl ReadView {
                     tail.meta.synced_mtime_ms,
                     start_seq,
                 ) {
-                    if !delta.entries.is_empty() || delta.reset_from_start {
-                        let _ = self.command_sink.send(SupervisorCommand::SyncExternalJsonlHint {
-                            session_id: session_id.to_string(),
-                        });
-                    }
                     if delta.reset_from_start {
                         entries = delta.entries;
                         block_bodies = delta.block_bodies;
@@ -304,7 +338,11 @@ impl ReadView {
                                 entries.push(e);
                             }
                         }
-                        block_bodies.extend(delta.block_bodies);
+                        // The journal and the committed tail may overlap. In particular,
+                        // upstream can truncate large strings during persistence.
+                        for (id, body) in delta.block_bodies {
+                            block_bodies.entry(id).or_insert(body);
+                        }
                     }
                     if tail_entries > 0 && entries.len() > tail_entries {
                         let excess = entries.len() - tail_entries;
@@ -314,7 +352,8 @@ impl ReadView {
             }
         }
 
-        let ov = overlay.unwrap_or_else(|| CachedSessionState {
+        let mut ov = overlay.unwrap_or_else(|| CachedSessionState {
+            conversation: Default::default(),
             summary: summary.clone(),
             is_hot: summary.temperature == SessionTemperature::Hot,
             activity: SessionActivityState::Idle,
@@ -327,6 +366,19 @@ impl ReadView {
             last_error: None,
         });
 
+        if ov.conversation.local_root.is_none()
+            && let Ok(mut r) = self.reader.lock()
+        {
+            ov.conversation.local_root = r.get_setting(&format!("local_root:{session_id}"))?;
+            if ov.conversation.local_root.is_none() {
+                ov.conversation.local_root = tail
+                    .meta
+                    .session_file
+                    .as_deref()
+                    .and_then(|s| s.strip_suffix(".jsonl"))
+                    .map(|s| Path::new(s).join("local").to_string_lossy().into_owned());
+            }
+        }
         Ok(SessionViewSnapshot {
             summary: Some(summary),
             committed_entries: entries,
@@ -339,6 +391,7 @@ impl ReadView {
             disconnect_reason: ov.disconnect_reason,
             usage: ov.usage,
             last_error: ov.last_error,
+            conversation: ov.conversation,
         })
     }
 
@@ -369,6 +422,10 @@ impl ReadView {
 
     pub fn host_telemetry(&self) -> (u64, usize) {
         self.cache.read().map(|c| (c.host_rss_bytes, c.active_workers)).unwrap_or((0, 0))
+    }
+
+    pub fn read_stored_photo(&self, reference: &str) -> Option<Vec<u8>> {
+        crate::blob_store::stored_photo(self.agent.as_deref()?, reference)
     }
 
     pub fn get_blob(&self, blob_id: &str) -> Option<Vec<u8>> {

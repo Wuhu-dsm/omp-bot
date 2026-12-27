@@ -7,7 +7,62 @@ use thiserror::Error;
 
 /// Minimum duration (in milliseconds) an approval card must remain visible before user
 /// acceptance is honored, preventing accidental click-through during UI transitions.
-pub const APPROVAL_VISIBLE_GUARD_MS: u64 = 500;
+pub const APPROVAL_VISIBLE_GUARD_MS: u64 = SwitchGate::APPROVAL_GUARD_MS;
+
+/// Window-local, deliberately neither serializable nor cloneable. Replacing the
+/// displayed card discards this clock without ever contacting the session actor.
+#[derive(Debug)]
+pub struct ApprovalPresentation {
+    gate: SwitchGate,
+    session_id: String,
+    worker_incarnation: u64,
+    allows_session_grant: bool,
+    started: std::time::Instant,
+    arbiter: std::cell::RefCell<ArbiterRouter>,
+}
+
+impl ApprovalPresentation {
+    pub fn new(gate: SwitchGate, view: &PendingApprovalView) -> Self {
+        let mut arbiter = ArbiterRouter::new();
+        arbiter.submit_request(ApprovalRequest {
+            gate: gate.clone(),
+            request_id: view.request_id.clone(),
+            tool_call_id: view.tool_call_id.clone(),
+            tool_name: view.tool_name.clone(),
+            summary: view.compact_summary.clone(),
+            requested_at_ms: view.requested_at_ms,
+        }, 0);
+        Self {
+            gate, session_id: view.session_id.clone(), worker_incarnation: view.worker_incarnation,
+            allows_session_grant: view.allows_session_grant,
+            started: std::time::Instant::now(), arbiter: std::cell::RefCell::new(arbiter),
+        }
+    }
+
+    pub(crate) fn validate(&self, cmd: &ResolveApprovalCmd) -> Result<(), ApprovalError> {
+        let request_id = &cmd.request_id;
+        if cmd.approved != (cmd.scope != ApprovalScope::Deny)
+            || cmd.scope == ApprovalScope::AllowSession && !self.allows_session_grant
+        {
+            return Err(ApprovalError::InvalidScope(request_id.clone()));
+        }
+        let mut arbiter = self.arbiter.borrow_mut();
+        if !self.gate.accepts(&cmd.gate) || self.session_id != cmd.session_id
+            || self.worker_incarnation != cmd.worker_incarnation
+            || !arbiter.get_pending(request_id).is_some_and(|r| r.tool_call_id == cmd.tool_call_id)
+        {
+            return Err(ApprovalError::StaleGate { request_id: request_id.clone() });
+        }
+        // Wall-clock changes or a future client timestamp cannot shorten the guard.
+        let elapsed = self.started.elapsed().as_millis() as u64;
+        let visible = elapsed.min(cmd.decided_at_ms.saturating_sub(cmd.shown_at_ms));
+        arbiter.resolve(&self.gate, ApprovalDecision {
+            gate: cmd.gate.clone(), request_id: request_id.clone(), approved: cmd.approved,
+            scope: cmd.scope, reason: None,
+        }, visible)?;
+        Ok(())
+    }
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ApprovalError {
@@ -19,6 +74,10 @@ pub enum ApprovalError {
     StaleIncarnation { request_id: String },
     #[error("tool_call_id mismatch for approval request {request_id}")]
     ToolCallMismatch { request_id: String },
+    #[error("approval is not the visible request: {0}")]
+    NotVisible(String),
+    #[error("scope not offered for approval: {0}")]
+    InvalidScope(String),
     #[error("visible guard active for {request_id}: {remaining_ms} ms remaining")]
     VisibleGuardActive {
         request_id: String,
@@ -142,23 +201,41 @@ impl ApprovalStore {
                 request_id: cmd.request_id.clone(),
             });
         }
-        if cmd.approved && cmd.scope != ApprovalScope::Deny {
+        if self.order.first() != Some(&cmd.request_id) {
+            return Err(ApprovalError::NotVisible(cmd.request_id.clone()));
+        }
+        if cmd.approved != (cmd.scope != ApprovalScope::Deny)
+            || cmd.scope == ApprovalScope::AllowSession && !entry.allows_session_grant
+        {
+            return Err(ApprovalError::InvalidScope(cmd.request_id.clone()));
+        }
+        if cmd.approved {
             let shown_at = entry
                 .window_shown_at_ms
                 .get(&cmd.gate.window_id)
                 .copied()
                 .unwrap_or(0)
                 .max(cmd.shown_at_ms);
-            let guard_until = shown_at.saturating_add(APPROVAL_VISIBLE_GUARD_MS);
-            if cmd.decided_at_ms < guard_until {
+            let remaining_ms = SwitchGate::remaining_guard_ms(shown_at, cmd.decided_at_ms);
+            if remaining_ms > 0 {
                 return Err(ApprovalError::VisibleGuardActive {
                     request_id: cmd.request_id.clone(),
-                    remaining_ms: guard_until - cmd.decided_at_ms,
+                    remaining_ms,
                 });
             }
         }
         self.order.retain(|id| id != &cmd.request_id);
         Ok(self.pending.remove(&cmd.request_id).expect("verified present"))
+    }
+
+    pub(crate) fn cancel(&mut self, id: &str, tool: &str, incarnation: u64) -> bool {
+        if !self.pending.get(id).is_some_and(|entry| {
+            entry.worker_incarnation == incarnation && entry.tool_call_id == tool
+        }) {
+            return false;
+        }
+        self.order.retain(|key| key != id);
+        self.pending.remove(id).is_some()
     }
 
     /// Fail-close approvals belonging to a retired/crashed worker incarnation.

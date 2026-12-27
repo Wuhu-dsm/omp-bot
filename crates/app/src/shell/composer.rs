@@ -1,3 +1,5 @@
+pub(super) mod edit;
+use super::{widgets,panels::Panel};
 use rune::{BackdropBlur, Color, Cursor, El, Key, KeyEvent, Shadow, Tx, auto_grow, col, el, icon, row, spacer, text, text_input};
 use rune_edit::TextEdit;
 
@@ -34,14 +36,28 @@ fn composer_surface(panel: El, tok: &ShellTokens, frame: SceneFrame, focused: bo
         .child(glass)
 }
 
+#[derive(Default)]
+pub struct ComposerAttachments {
+    pub styles: std::collections::HashMap<String, rune::PillStyle>,
+    pub tiles: Option<El>,
+    pub guide: Option<El>,
+    pub failed_only: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ComposerStatus {
+    pub aside_hint: Option<(&'static str, &'static str)>,
+    pub attachments_busy: bool,
+    pub pill_styles: std::collections::HashMap<String, rune::PillStyle>,
+    pub failed_only: bool,
     pub read_only: bool,
     pub is_streaming: bool,
     pub abort_requested: bool,
     pub needs_reconcile: bool,
     pub has_pending_approval: bool,
     pub model_label: String,
+    pub rate: u32,
+    pub context: u16,
     pub permission_label: String,
     pub placeholder: String,
 }
@@ -52,10 +68,11 @@ pub fn build_composer(
     draft: &TextEdit,
     status: &ComposerStatus,
     pre_submit_pills: Option<El>,
+    tiles: Option<El>,
     frame: SceneFrame,
 ) -> El {
     let locked = status.read_only || status.needs_reconcile;
-    let can_send = !locked && !status.is_streaming && !draft.text.trim().is_empty();
+    let can_send = !locked && !status.attachments_busy && !status.failed_only && !draft.text.trim().is_empty();
     let compact = frame.viewport[0] < 760.0;
     let narrow = frame.viewport[0] <= 490.0;
     let tiny = frame.viewport[0] <= 350.0;
@@ -68,7 +85,7 @@ pub fn build_composer(
         _ => tok.secondary_accent,
     };
 
-    let mut input = text_input(draft, tok.composer_style())
+    let mut input = OmpAppShell::interactive_pills(text_input(draft, tok.composer_style()), tok, status.pill_styles.clone())
         .key("composer-input")
         .label(if status.read_only { "只读消息框" } else { "消息输入框" })
         .w_full()
@@ -77,36 +94,20 @@ pub fn build_composer(
         .caret(tok.accent, tok.accent.alpha(0.20))
         .placeholder(status.placeholder.clone(), tok.muted)
         .read_only(locked)
+        .on_input_paste(|s:&mut OmpAppShell,c,tx|s.paste_input(s.active_session_id.clone(),c,tx))
         .on_edit(|s: &mut OmpAppShell| s.active_composer_mut())
         .on_input_change(|s: &mut OmpAppShell, _| {
-            s.scenery.pulse();
+            s.composer_changed();
         })
         .on_input_key(|s: &mut OmpAppShell, ev, tx: &mut Tx| {
-            if s.active_composer().is_composing() {
-                return false;
-            }
-            if ev.key == Key::Enter && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl && !ev.mods.cmd {
-                if !s.is_active_read_only() && !s.is_active_streaming() {
-                    let from_welcome = s.screen() == super::ShellScreen::Welcome;
-                    s.submit_active_prompt();
-                    if from_welcome && s.screen() == super::ShellScreen::Conversation { tx.settle(); }
-                    if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
-                }
-                return true;
+            if s.active_composer().is_composing(){return false}
+            if ev.key==Key::Enter&&!ev.mods.shift&&!ev.mods.alt&&!ev.mods.ctrl&&!ev.mods.cmd{
+                s.submit_ui(tx);
+                return true
             }
             false
         })
-        .on_submit(|s: &mut OmpAppShell, tx: &mut Tx| {
-            if s.active_composer().is_composing() {
-                return;
-            }
-            if !s.is_active_read_only() && !s.is_active_streaming() {
-                let from_welcome = s.screen() == super::ShellScreen::Welcome;
-                s.submit_active_prompt();
-                if from_welcome && s.screen() == super::ShellScreen::Conversation { tx.settle(); }
-                if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
-            }
-        });
+        .on_submit(OmpAppShell::submit_ui);
 
     if locked {
         input = input.opacity(0.62);
@@ -114,7 +115,7 @@ pub fn build_composer(
 
     let grown = auto_grow(input, 1, 12).max_h((frame.viewport[1] * 0.26).clamp(27.0, 256.0));
 
-    let action_btn = if status.is_streaming {
+    let action_btn = if !locked && status.is_streaming && !can_send && !status.attachments_busy {
         let stop_bg = if tok.dark { Color::srgb(0x4a1d24) } else { Color::srgb(0xfde8e8) };
         let stop_hover = if tok.dark { Color::srgb(0x5c242d) } else { Color::srgb(0xfad4d4) };
         let stop_fg = if tok.dark { Color::srgb(0xffb4b8) } else { tok.err };
@@ -164,8 +165,8 @@ pub fn build_composer(
         let mut btn = row()
             .key("composer-send")
             .role("button")
-            .label(if status.read_only { "已锁定" } else { "发送" })
-            .help(if status.read_only { "只读会话" } else { "发送 (Enter)" })
+            .label(if status.read_only { "已锁定" } else { status.aside_hint.map_or("发送", |h| h.0) })
+            .help(if status.read_only { "只读会话" } else { status.aside_hint.map_or("发送 (Enter)", |h| h.0) })
             .focusable(can_send)
             .shrink_by(0.0)
             .size(33.0, 33.0)
@@ -188,10 +189,7 @@ pub fn build_composer(
                 .hover_brightness(1.13)
                 .press_scale(0.95)
                 .on_press(|s: &mut OmpAppShell, tx: &mut Tx| {
-                    let from_welcome = s.screen() == super::ShellScreen::Welcome;
-                    s.submit_active_prompt();
-                    if from_welcome && s.screen() == super::ShellScreen::Conversation { tx.settle(); }
-                    if s.is_active_streaming() { tx.scroll_to_bottom(s.transcript_scroll_key()); }
+                    s.submit_ui(tx);
                 });
         } else {
             btn = btn.opacity(0.73).disabled(true).cursor(Cursor::Default);
@@ -204,7 +202,14 @@ pub fn build_composer(
         .items_center()
         .gap(if compact { 2.0 } else { 5.0 })
         .child(
-            row()
+            widgets::tool(tok, "composer-attach", "添加附件", &rune_kit::glyphs::PLUS)
+                .disabled(locked)
+                .on_press(OmpAppShell::select_files),
+        )
+        .child(
+            widgets::button(tok, "composer-model", &status.model_label)
+                .disabled(locked)
+                .on_press(OmpAppShell::open_models)
                 .min_w(0.0)
                 .shrink()
                 .h(30.0)
@@ -220,6 +225,15 @@ pub fn build_composer(
                         .truncate(),
                 ),
         )
+        .children((status.rate > 0).then(|| {
+            text(format!("{:.1} t/s", status.rate as f32 / 10.))
+                .key("output-speed")
+                .help("上一条回复的输出速度")
+                .font(tok.mono_small_style())
+                .color(tok.muted)
+                .shrink()
+                .truncate()
+        }))
         .child(spacer())
         .child(
             text(status.permission_label.clone())
@@ -227,6 +241,27 @@ pub fn build_composer(
                 .color(tok.secondary)
                 .shrink_by(0.0)
                 .px(4.0),
+        )
+        .child(
+            widgets::button(tok, "context-ring", "上下文")
+                .w(28.)
+                .help(format!("上下文已用 {:.1}%", status.context as f32 / 10.))
+                .child(
+                    rune_kit_core::ProgressCircle::new((status.context as f32 / 1000.).min(1.))
+                        .size(17.)
+                        .thickness(2.25)
+                        .label("上下文已用")
+                        .track_color(tok.border_strong)
+                        .color(if status.context >= 900 { tok.warn } else { tok.accent })
+                        .build(&tok.rune_kit()),
+                )
+                .on_press(|s: &mut OmpAppShell, tx: &mut Tx| s.show_panel(Panel::Context, tx)),
+        )
+        .child(
+            widgets::tool(tok, "composer-mic", "语音输入", &rune_kit::glyphs::MIC)
+                .help("语音输入暂不可用")
+                .disabled(true)
+                .opacity(0.48),
         )
         .child(action_btn);
 
@@ -247,6 +282,10 @@ pub fn build_composer(
         .box_shadow(s1)
         .box_shadow(s2);
     let card = composer_surface(card, tok, frame, draft.focused, false)
+        .children(tiles)
+        .children(status.aside_hint.map(|(_, hint)| {
+            text(hint).key("composer-side-hint").px(6.).font(tok.small_style()).color(tok.secondary).truncate()
+        }))
         .child(row().w_full().px(6.0).child(grown))
         .child(footer);
 
@@ -274,20 +313,21 @@ pub fn build_composer(
         tray = tray.child(
             row()
                 .key("composer-readonly-banner")
-                .w_full()
-                .px(12.0)
-                .py(4.0)
-                .radius(12.0)
-                .items_center()
-                .justify_between()
-                .child(
-                    text("只读 · 当前会话正被其他进程写入（只读模式）")
-                        .font(tok.small_style())
-                        .color(tok.warn)
-                        .min_w(0.0)
-                        .shrink()
-                        .wrap(),
-                ),
+                .w_full().min_w(0.).px(12.).py(4.).gap(6.).items_center()
+                .child(icon(&rune_kit::glyphs::EYE, 16.).color(tok.secondary))
+                .child(text("只读").font(tok.label_style()).color(tok.ink).shrink_by(0.))
+                .child(text("· 当前会话正被其他进程写入").font(tok.small_style())
+                    .color(tok.secondary).grow(1.).min_w(0.).truncate())
+                .children((!status.needs_reconcile).then(|| {
+                    widgets::button(tok, "composer-takeover", "接管编辑").radius(16.).px(12.)
+                        .fill(tok.accent.alpha(0.10)).border(1., tok.accent.alpha(0.24))
+                        .child(text("接管编辑").font(tok.label_style()).color(tok.accent))
+                        .on_press(|s: &mut OmpAppShell, tx: &mut Tx| {
+                            if s.is_active_read_only() && !s.needs_reconcile {
+                                s.show_panel(Panel::Takeover, tx);
+                            }
+                        })
+                })),
         );
     }
 
@@ -306,6 +346,9 @@ pub struct ComposerDockInput<'a> {
     pub draft: &'a TextEdit,
     pub approval: Option<El>,
     pub pre_submit_pills: Option<El>,
+    pub attachments: ComposerAttachments,
+    pub aside_hint: Option<(&'static str, &'static str)>,
+    pub attachments_busy: bool,
     pub read_only: bool,
     pub is_streaming: bool,
     pub abort_requested: bool,
@@ -313,16 +356,24 @@ pub struct ComposerDockInput<'a> {
     pub is_welcome: bool,
     pub embedded: bool,
     pub model_label: String,
+    pub rate: u32,
+    pub context: u16,
 }
 
 pub fn build_composer_dock(input: ComposerDockInput<'_>) -> El {
     let status = ComposerStatus {
+        aside_hint: input.aside_hint,
+        attachments_busy: input.attachments_busy,
+        pill_styles: input.attachments.styles,
+        failed_only: input.attachments.failed_only,
         read_only: input.read_only,
         is_streaming: input.is_streaming,
         abort_requested: input.abort_requested,
         needs_reconcile: input.needs_reconcile,
         has_pending_approval: input.approval.is_some(),
         model_label: input.model_label,
+        rate: input.rate,
+        context: input.context,
         permission_label: if input.read_only { "只读".into() } else { "需确认".into() },
         placeholder: if input.read_only {
             "只读会话不可输入…".into()
@@ -344,8 +395,15 @@ pub fn build_composer_dock(input: ComposerDockInput<'_>) -> El {
     if !input.embedded {
         dock = dock.px(16.0).pt(10.0).pb(14.0);
     }
-    dock.children(input.approval)
-        .child(build_composer(input.tok, input.icons, input.draft, &status, input.pre_submit_pills, input.frame))
+    let show_tray = input.attachments.tiles.is_some() || input.attachments.guide.is_some();
+    let composer = build_composer(
+        input.tok, input.icons, input.draft, &status, input.pre_submit_pills, input.attachments.tiles, input.frame,
+    );
+    let composer = if show_tray {
+        col().key("attachment-tray").w_full().items_center().gap(8.)
+            .children(input.attachments.guide).child(composer)
+    } else { composer };
+    dock.children(input.approval).child(composer)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,4 +435,21 @@ pub fn match_shell_shortcut(ev: &KeyEvent, composing: bool) -> Option<ShellShort
     None
 }
 
+impl OmpAppShell {
+    pub(super) fn reset_input_state(&mut self) {
+        self.cancel_pending_input();
+        self.panels = Default::default();
+        self.close_completion();
+        if let Some(e) = self.editing.get_mut(&self.active_session_id) {
+            e.reset()
+        }
+    }
 
+    pub(super) fn edit_key(&mut self, ev: &KeyEvent) -> bool {
+        let sid = self.active_session_id.clone();
+        let hist = if matches!(ev.key, Key::Up | Key::Down) { self.prompts() } else { Vec::new() };
+        let page = ((self.viewport_height.get() * 0.26).min(256.) / 22.).floor().max(2.) as usize - 1;
+        let draft = self.drafts.entry(sid.clone()).or_insert_with(|| TextEdit::new("").with_line_home_end(true));
+        self.editing.entry(sid).or_default().key(draft, ev, &hist, page)
+    }
+}

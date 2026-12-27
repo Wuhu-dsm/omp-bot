@@ -7,6 +7,12 @@ import { AuthRequiredError } from "./auth_bridge";
 import { MAX_BLOB_CHUNK_BYTES, splitTextIntoBlobChunks, type WorkerPushEvent } from "./turn_stream";
 import { DualModeWorkerHost } from "./worker";
 
+async function expectApprovalResult(point: "denied" | "allowed", status: string | undefined) {
+	expect(status).toBe(point === "denied" ? "error" : "done");
+	const dir = process.env.OMP_CASE_DIR;
+	if (dir) await fs.writeFile(path.join(dir, `worker.test.ts#${point}`), "", { flag: "wx" });
+}
+
 const PROVIDER_ENV_KEYS = [
 	"ANTHROPIC_API_KEY",
 	"OPENAI_API_KEY",
@@ -347,6 +353,10 @@ describe("M-W2 DualModeWorkerHost Wave 1 RPC & lifecycle", () => {
 			);
 			ac.abort();
 			expect(await abortedApprove).toBe("deny");
+			expect(pending.size).toBe(0);
+			expect(events.filter(e => e.event === "approval_cancelled")).toEqual([
+				{ event: "approval_cancelled", sessionId: "appr-s", payload: { requestId: "req-2", toolCallId: "tc-2" } },
+			]);
 		} finally {
 			await host.shutdown();
 		}
@@ -1284,7 +1294,7 @@ describe("M-W2 DualModeWorkerHost Wave 1 RPC & lifecycle", () => {
 				e => e.event === "entry_committed" && e.payload.requestId === "req-bash-deny" && e.payload.role === "toolResult",
 			);
 			expect(deniedToolResult).toBeDefined();
-			expect((deniedToolResult?.payload.blocks as Array<{ status: string }>)[0]?.status).toBe("error");
+			await expectApprovalResult("denied", (deniedToolResult?.payload.blocks as Array<{ status: string }>)[0]?.status);
 
 			events.length = 0;
 
@@ -1309,7 +1319,7 @@ describe("M-W2 DualModeWorkerHost Wave 1 RPC & lifecycle", () => {
 			expect(allowedToolResult).toBeDefined();
 			const allowedBlocks = allowedToolResult?.payload.blocks as Array<{ block_id: string; status: string }>;
 			const allowedBodies = allowedToolResult?.payload.blockBodies as Record<string, string>;
-			expect(allowedBlocks[0]?.status).toBe("done");
+			await expectApprovalResult("allowed", allowedBlocks[0]?.status);
 			expect(allowedBodies[allowedBlocks[0]!.block_id]).toContain("hello-approval");
 		} finally {
 			await host.shutdown();
