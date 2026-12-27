@@ -5,8 +5,9 @@ import { openSync, closeSync } from "node:fs";
 import { project } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
 import { acquire, childEnv, credential, type Options } from "../profile.ts";
-import { parallelism } from "../protocol.ts";
-import type { Command, Notice, Pending, Snapshot, Decision, Key, Result } from "../protocol.ts";
+import { parallelism } from "../execution.ts";
+import type { Decision } from "../protocol.ts";
+import type { Command, Notice, Pending, Snapshot, Key, Result } from "../execution.ts";
 import { Ledger, publicTask, receiptFor } from "./ledger.ts";
 import type { Hooks } from "./main.ts";
 

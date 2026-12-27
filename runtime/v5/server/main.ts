@@ -5,11 +5,12 @@ import { Reviews } from "./review.ts";
 import { Pages, current, sessionPath } from "@omp-bot/omp-adapter/history";
 import { channel } from "../channel.ts";
 import { credential, loadOptions, ownEndpoint } from "../profile.ts";
-import { api, type Pending, type Request, type Key } from "../protocol.ts";
+import { api, errors, event, failure, success, type Request } from "../protocol.ts";
+import type { Pending, Key } from "../execution.ts";
 import { Coordinator } from "./coordinator.ts";
 import { Ledger, publicTask } from "./ledger.ts";
 
-type Client = Parameters<Reviews["open"]>[0] & { send: (data: unknown) => boolean };
+type Client = Parameters<Reviews["open"]>[0] & { desktop: boolean; send: (data: unknown) => boolean };
 type Route = {
   key: Key;
   conversation: string;
@@ -19,6 +20,7 @@ type Route = {
   visible?: number;
 };
 export type Hooks = {
+  diagnostics?: boolean;
   afterSubmit?: () => void;
   afterAuthorize?: () => void;
   beforeFinish?: () => void;
@@ -42,7 +44,7 @@ export function serve(hooks: Hooks = {}) {
   const clients = new Set<Client>(),
     approvals = new Map<string, Route>();
   const initiators = new Map<string, Client>();
-  const notify = (method: string, params: unknown) => ({ jsonrpc: "2.0", method, params });
+  const notify = (method: string, params: unknown) => event.parse({ jsonrpc: "2.0", method, params });
 
   function route(r: Route) {
     if (r.owner || r.prompt.expires <= Date.now()) return;
@@ -53,7 +55,7 @@ export function serve(hooks: Hooks = {}) {
     r.token = randomUUID();
     r.owner = owner;
     r.visible = performance.now();
-    owner.send({
+    owner.send(event.parse({
       jsonrpc: "2.0",
       method: "approval.request",
       id: r.token,
@@ -63,7 +65,7 @@ export function serve(hooks: Hooks = {}) {
         description: r.prompt.description,
         expires: r.prompt.expires,
       },
-    });
+    }));
   }
   function clearApproval(id: string) {
     const r = approvals.get(id);
@@ -106,7 +108,7 @@ export function serve(hooks: Hooks = {}) {
       if (
         !r ||
         r.visible === undefined ||
-        performance.now() - r.visible < 500 ||
+        (q.result.decision === "once" && performance.now() - r.visible < 500) ||
         r.prompt.expires <= Date.now() ||
         !coordinator.decide(r.key, r.prompt.call, q.result.decision)
       ) {
@@ -114,6 +116,8 @@ export function serve(hooks: Hooks = {}) {
       } else clearApproval(r.key.id);
       return;
     }
+    if ((q.method === "service.status" || q.method === "runner.release") && (!hooks.diagnostics || client.desktop))
+      throw Error("forbidden");
     switch (q.method) {
       case "hello":
         throw Error("already_connected");
@@ -198,6 +202,16 @@ export function serve(hooks: Hooks = {}) {
           throw Error("history_unavailable");
         }
       }
+      case "service.info":
+        if (!client.desktop) throw Error("capability_required");
+        return {
+          configured: !!options.port,
+          running: coordinator.pid !== null,
+          stopping: false,
+          active: db.live().length,
+          model: options.port ? "loopback" : undefined,
+          memoryMiB: Math.round(process.memoryUsage.rss() / 1048576),
+        };
       case "service.status":
         return {
           epoch: db.epoch,
@@ -218,6 +232,7 @@ export function serve(hooks: Hooks = {}) {
     const timer = setTimeout(() => socket.destroy(), 3000);
     let outstanding = 0;
     const client: Client = {
+      desktop: false,
       send: channel(
         socket,
         (raw) => {
@@ -233,8 +248,13 @@ export function serve(hooks: Hooks = {}) {
               return;
             }
             clearTimeout(timer);
+            client.desktop = q.params.capabilities?.includes("desktop") === true;
+            if (client.desktop) client.focus = null;
             clients.add(client);
-            client.send({ jsonrpc: "2.0", id: q.id, result: { version: 1, epoch: db.epoch } });
+            const result = { version: 1, epoch: db.epoch,
+              ...(q.params.capabilities && { capabilities: client.desktop ? ["desktop"] : [] }),
+            };
+            client.send(success("hello", { jsonrpc: "2.0", id: q.id, result }));
             for (const r of approvals.values()) route(r);
             return;
           }
@@ -244,29 +264,11 @@ export function serve(hooks: Hooks = {}) {
           }
           void invoke(client, q)
             .then((result) => {
-              if ("method" in q) client.send({ jsonrpc: "2.0", id: q.id, result });
+              if ("method" in q) client.send(success(q.method, { jsonrpc: "2.0", id: q.id, result }));
             })
             .catch((e) => {
-              const allowed = [
-                "request_conflict",
-                "already_connected",
-                "busy",
-                "not_found",
-                "history_unavailable",
-                "version_required",
-                "not_uncertain",
-                "stale_review",
-                "unsafe_retry",
-                "stale_cursor",
-                "invalid_branch",
-                "attachment_unavailable",
-                "bad_offset",
-                "stale_version",
-                "read_busy",
-                "invalid_query",
-              ];
-              const message = e instanceof Error && allowed.includes(e.message) ? e.message : "unavailable";
-              client.send({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message } });
+              const message = e instanceof Error && errors.some(code => code === e.message) ? e.message : "unavailable";
+              client.send(failure.parse({ jsonrpc: "2.0", id: q.id, error: { code: -32000, message } }));
             })
             .finally(() => --outstanding);
         },

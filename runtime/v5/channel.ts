@@ -16,7 +16,7 @@ export function channel(socket: Socket, receive: (obj: unknown) => void, closed:
         const lf = chunk.indexOf(10, off);
         const part = chunk.subarray(off, lf < 0 ? chunk.length : lf);
         size += part.length;
-        if (size > maxFrame || chunks.length > 2048) throw Error("large_frame");
+        if (size >= maxFrame || chunks.length > 2048) throw Error("large_frame");
         if (lf < 0) {
           chunks.push(part);
           return;

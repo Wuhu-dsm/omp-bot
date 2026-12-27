@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { OmpAdapter } from "@omp-bot/omp-adapter";
 import { channel } from "../channel.ts";
 import { credential, loadOptions, ownEndpoint } from "../profile.ts";
-import { parallelism } from "../protocol.ts";
-import type { Command, Notice, Prepare, Snapshot, Decision, Result } from "../protocol.ts";
+import { parallelism } from "../execution.ts";
+import type { Decision } from "../protocol.ts";
+import type { Command, Notice, Prepare, Snapshot, Result } from "../execution.ts";
 
 const options = loadOptions(),
   { p } = options;

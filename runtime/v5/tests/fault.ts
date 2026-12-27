@@ -10,6 +10,7 @@ function barrier() {
 
 const hook = process.argv.at(-1);
 if (
+  hook !== "none" &&
   hook !== "afterSubmit" &&
   hook !== "beforeFinish" &&
   hook !== "afterAuthorize" &&
@@ -20,4 +21,4 @@ if (
   hook !== "afterFinish"
 )
   throw Error("bad hook");
-serve({ [hook]: barrier });
+serve({ diagnostics: true, ...(hook !== "none" && { [hook]: barrier }) });

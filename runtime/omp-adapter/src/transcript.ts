@@ -127,6 +127,7 @@ function summarize(item: Detail) {
   return {
     id: item.id,
     role: item.role,
+    category: item.category,
     canSelect: item.canSelect,
     text: prefix(item.text, 1024),
     truncated: true,

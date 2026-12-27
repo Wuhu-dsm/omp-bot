@@ -1,12 +1,9 @@
 import { z } from "zod";
-import type { Binding } from "@omp-bot/omp-adapter/history";
 
-export const parallelism = 4;
 export type End = "completed" | "failed" | "cancelled" | "uncertain";
-export type State = "resolved" | "queued" | "preparing" | "running" | "waiting" | "cancelling" | End;
+export type State = z.infer<typeof state>;
 export type Submit = { conversation: string; request: string } & (
-  | { text: string; version?: string }
-  | { target: string; version: string }
+  { text: string; version?: string } | { target: string; version: string }
 );
 export type Resolution = {
   id: string;
@@ -15,9 +12,8 @@ export type Resolution = {
   action: "confirm" | "abandon" | "retry";
   acceptReplayRisk?: boolean;
 };
-export type Key = { id: string; attempt: string };
-export type Decision = "once" | "deny";
-export type Result = { state: End; receipt?: string; reason?: string };
+const decision = z.enum(["once", "deny"]);
+export type Decision = z.infer<typeof decision>;
 
 const name = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
 const entry = z.string().min(1).max(256);
@@ -39,7 +35,11 @@ function request<T extends string, U extends z.ZodRawShape>(method: T, params: U
   return z.strictObject({ ...envelope, method: z.literal(method), params: z.strictObject(params) });
 }
 const methods = z.discriminatedUnion("method", [
-  request("hello", { version: z.literal(1), token: z.string().length(64) }),
+  request("hello", {
+    version: z.literal(1),
+    token: z.string().length(64),
+    capabilities: z.array(name).max(16).optional(),
+  }),
   request("runs.submit", {
     request: name,
     conversation: name,
@@ -75,6 +75,7 @@ const methods = z.discriminatedUnion("method", [
   request("sessions.branches", { ...page, conversation: name }),
   request("sessions.detail", part),
   request("attachments.read", { ...part, index: z.number().int().nonnegative() }),
+  request("service.info", {}),
   request("service.status", {}),
   request("runner.release", {}),
 ]);
@@ -83,36 +84,212 @@ export const api = z.union([
   z.strictObject({
     ...envelope,
     id: z.string().uuid(),
-    result: z.strictObject({ decision: z.enum(["once", "deny"]) }),
+    result: z.strictObject({ decision }),
   }),
 ]);
 export type Request = z.infer<typeof api>;
-export type Prepare = Key & {
-  conversation: string;
-  input: string;
-  binding: Binding | null;
-  checkout?: { target: string; version: string };
-  rewind?: string;
-  retryVersion?: string;
-};
-export type Pending = { call: string; description: string; expires: number };
-export type Snapshot = Key & {
-  phase: "preparing" | "ready" | "executing" | "ended";
-  binding?: Binding;
-  checkpoint?: string;
-  pending?: Pending;
-  hint?: string;
-  result?: Result;
-};
-export type Command =
-  | { op: "attach"; version: 1; token: string; epoch: number }
-  | { op: "prepare"; job: Prepare }
-  | ({ op: "execute" | "abort" | "ack" } & Key)
-  | ({ op: "decision"; call: string; decision: Decision } & Key)
-  | { op: "release" };
-export type Notice =
-  | { op: "attached"; worker: string; pid: number; epoch: number; resident: number; jobs: Snapshot[] }
-  | { op: "update"; job: Snapshot; resident: number }
-  | ({ op: "delta"; text: string; seq: number } & Key)
-  | { op: "offsets"; sdk: string; hint: string }
-  | { op: "closing" };
+
+const count = z.number().int().nonnegative();
+const positive = z.number().int().positive();
+const uuid = z.string().uuid();
+const state = z.enum([
+  "resolved",
+  "queued",
+  "preparing",
+  "running",
+  "waiting",
+  "cancelling",
+  "completed",
+  "failed",
+  "cancelled",
+  "uncertain",
+]);
+const task = z.strictObject({
+  id: name,
+  conversation: name,
+  state,
+  seq: positive,
+  reason: z.string().nullable(),
+});
+const admitted = task.extend({ duplicate: z.boolean() });
+const conversation = name.nullable();
+const category = z.enum([
+  "MarkdownText",
+  "Thinking",
+  "FileRead",
+  "FileEdit",
+  "ShellExec",
+  "WebAndSearch",
+  "AgentAndPlan",
+  "MemoryAndMeta",
+]);
+const publicPart = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("text"), text: z.string() }),
+  z.strictObject({ type: z.literal("toolCall"), id: z.string(), name: z.string(), arguments: z.unknown() }),
+  z.strictObject({
+    type: z.literal("attachment"),
+    index: count,
+    media: z.enum(["image", "audio", "artifact"]),
+    mimeType: z.string(),
+  }),
+  z.strictObject({ type: z.literal("video"), hasPreview: z.boolean(), originalStored: z.literal(false) }),
+  z.strictObject({ type: z.literal("unsupported") }),
+]);
+const message = z.strictObject({
+  thinking: z.string().optional(),
+  id: entry,
+  role: z.enum(["user", "assistant"]),
+  text: z.string(),
+  truncated: z.literal(true).optional(),
+});
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const chunk = z.strictObject({
+  offset: count,
+  total: positive,
+  next: positive.nullable(),
+  mimeType: z.string(),
+  sha256,
+  data: z.string().base64(),
+});
+const history = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      id: entry,
+      role: z.string(),
+      conversation: name,
+      version,
+      text: z.string(),
+      canSelect: z.boolean(),
+      active: z.boolean().optional(),
+      parts: z.array(publicPart).optional(),
+      category,
+      thinking: z.string().optional(),
+      truncated: z.literal(true).optional(),
+      bytes: positive.optional(),
+      sha256: sha256.optional(),
+      firstKeptEntryId: entry.optional(),
+      stop: z.string().optional(),
+      tool: z
+        .strictObject({ name: z.string().optional(), call: z.string().optional(), isError: z.boolean() })
+        .optional(),
+      execution: z
+        .strictObject({
+          exitCode: z.number().optional(),
+          cancelled: z.boolean().optional(),
+          truncated: z.boolean().optional(),
+        })
+        .optional(),
+    }),
+  ),
+  next: z.string().nullable(),
+  version,
+});
+const action = z.enum(["confirm", "abandon", "retry"]);
+const review = z.strictObject({
+  id: name,
+  conversation: name,
+  reason: z.string().nullable(),
+  kind: z.enum(["prompt", "checkout"]),
+  token: uuid,
+  validForMs: count,
+  version,
+  recentIds: z.array(entry),
+  input: z.string().optional(),
+  target: entry.optional(),
+  priorDecisionCount: count,
+  retryCount: count,
+  priorDecisions: z.array(z.strictObject({ decision, decided: positive, currentAttempt: z.boolean() })),
+  hasCompletionEvidence: z.boolean(),
+  canRetry: z.boolean(),
+  replayMayRepeatEffects: z.literal(true),
+});
+export const errors = [
+  "request_conflict",
+  "already_connected",
+  "busy",
+  "not_found",
+  "history_unavailable",
+  "version_required",
+  "not_uncertain",
+  "stale_review",
+  "unsafe_retry",
+  "stale_cursor",
+  "invalid_branch",
+  "attachment_unavailable",
+  "bad_offset",
+  "stale_version",
+  "read_busy",
+  "invalid_query",
+  "capability_required",
+  "forbidden",
+  "unavailable",
+] as const;
+export const failure = z.strictObject({
+  ...envelope,
+  error: z.strictObject({ code: z.literal(-32000), message: z.enum(errors) }),
+});
+const results = {
+  hello: z.strictObject({
+    version: z.literal(1),
+    epoch: positive,
+    capabilities: z.array(z.literal("desktop")).optional(),
+  }),
+  "runs.submit": admitted,
+  "runs.review": review,
+  "runs.resolve": z.strictObject({ id: name, request: name, action, duplicate: z.boolean() }),
+  "runs.list": z.array(task),
+  "runs.get": task,
+  "runs.cancel": task,
+  "approvals.focus": z.strictObject({ conversation }),
+  "sessions.checkout": admitted,
+  "sessions.list": z.array(task.omit({ reason: true })),
+  "sessions.snapshot": z.strictObject({ items: z.array(message), version: version.nullable() }),
+  "sessions.history": history,
+  "sessions.search": history,
+  "sessions.branches": history,
+  "sessions.detail": chunk,
+  "attachments.read": chunk,
+  "service.info": z.strictObject({
+    configured: z.boolean(),
+    running: z.boolean(),
+    stopping: z.boolean(),
+    active: count,
+    model: z.string().optional(),
+    memoryMiB: count.optional(),
+  }),
+  "service.status": z.strictObject({
+    epoch: positive,
+    pid: positive,
+    runnerPid: positive.nullable(),
+    resident: count,
+    indexHits: count,
+    changes: count,
+  }),
+  "runner.release": z.strictObject({ requested: z.literal(true) }),
+} satisfies Record<z.infer<typeof methods>["method"], z.ZodType>;
+
+const response = z.strictObject({ ...envelope, result: z.unknown() });
+export function success(method: keyof typeof results, value: unknown) {
+  const frame = response.parse(value);
+  return { ...frame, result: results[method].parse(frame.result) };
+}
+
+function push<T extends string, U extends z.ZodRawShape>(method: T, params: U) {
+  return z.strictObject({
+    jsonrpc: envelope.jsonrpc,
+    method: z.literal(method),
+    params: z.strictObject(params),
+  });
+}
+export const event = z.discriminatedUnion("method", [
+  push("run.changed", task.shape),
+  push("message.delta", { id: name, seq: positive, text: z.string() }),
+  push("approval.closed", { id: name, token: uuid }),
+  push("approval.rejected", { token: uuid }),
+  push("approval.request", {
+    id: name,
+    conversation: name,
+    description: z.string(),
+    expires: positive,
+  }).extend({ id: uuid }),
+]);

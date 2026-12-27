@@ -161,7 +161,7 @@ export class Lab {
   launch(cut?: Cut) {
     const entry = cut
       ? [join(import.meta.dir, "fault.ts"), cut]
-      : [join(import.meta.dir, "../server/main.ts")];
+      : [join(import.meta.dir, "fault.ts"), "none"];
     return Bun.spawn([process.execPath, "--no-env-file", ...entry], {
       env: childEnv(this.options),
       cwd: this.p.workspace,

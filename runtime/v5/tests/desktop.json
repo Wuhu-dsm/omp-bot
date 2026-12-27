@@ -1,0 +1,10 @@
+{
+  "hello": {"jsonrpc":"2.0","id":1,"result":{"version":1,"epoch":2,"capabilities":["desktop"]}},
+  "submitted": {"jsonrpc":"2.0","id":2,"result":{"id":"task-1","conversation":"a","seq":1,"state":"queued","reason":null,"duplicate":false}},
+  "changed": {"jsonrpc":"2.0","method":"run.changed","params":{"id":"task-1","conversation":"a","seq":1,"state":"completed","reason":null}},
+  "delta": {"jsonrpc":"2.0","method":"message.delta","params":{"id":"task-1","seq":1,"text":"示例"}},
+  "approval": {"jsonrpc":"2.0","id":"96379233-45f9-430c-93dc-d37ad29050a3","method":"approval.request","params":{"id":"task-1","conversation":"a","description":"读取 note.txt","expires":2000000000000}},
+  "closed": {"jsonrpc":"2.0","method":"approval.closed","params":{"id":"task-1","token":"96379233-45f9-430c-93dc-d37ad29050a3"}},
+  "rejected": {"jsonrpc":"2.0","method":"approval.rejected","params":{"token":"96379233-45f9-430c-93dc-d37ad29050a3"}},
+  "conflict": {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"request_conflict"}}
+}

@@ -76,8 +76,29 @@ export function canSelect(r: Row) {
   );
 }
 
-// Explicit allowlist. Never serialize raw SDK objects, model internals, opaque custom entries,
-// thinking/signatures, tool details or paths to the control channel.
+export function publicSummary(content: unknown) {
+  if (!Array.isArray(content)) return;
+  return content
+    .filter((p) => p?.type === "thinking" && p.summary === true && typeof p.thinking === "string")
+    .map((p) => p.thinking).join("\n") || undefined;
+}
+
+function category(role: string, tool?: string, args?: unknown) {
+  if (!tool && (role === "assistant" || role === "user")) return "MarkdownText";
+  const key = (tool ?? role).trim().toLowerCase();
+  if (key === "lsp") {
+    const action = args && typeof args === "object" && "action" in args ? String(args.action).trim().toLowerCase() : "";
+    return /^(rename|code_?action|apply_?edit|format|formatting|refactor)$/.test(action) ? "FileEdit" : "FileRead";
+  }
+  if (/^(think|thinking)$/.test(key)) return "Thinking";
+  if (/^(read|glob|grep|search|find|ast_grep|context_notes|filemention)$/.test(key)) return "FileRead";
+  if (/^(edit|write|ast_edit|checkpoint|rewind)$/.test(key)) return "FileEdit";
+  if (/^(bash|bashexecution|pythonexecution|eval|debug|security_scan|browser|computer|archive|commit|dsm|ratchet)$/.test(key)) return "ShellExec";
+  if (/^(web_search|github|gitlab|video_read)$/.test(key)) return "WebAndSearch";
+  if (/^(task|wait|todo|ask|goal|yield|resolve|reject|propose|new_context|vibe_.+)$/.test(key)) return "AgentAndPlan";
+  return "MemoryAndMeta";
+}
+
 export function display(row: Row) {
   const attachments: Attachment[] = [];
   const parts: Part[] = [];
@@ -145,7 +166,11 @@ export function display(row: Row) {
   const spill = role === "toolResult" ? msg?.details?.meta?.truncation?.artifactId : undefined;
   if (typeof spill === "string") attach("artifact", "text/plain", spill);
   const text = parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+  const call = parts.find((p) => p.type === "toolCall");
+  const thinking = role === "assistant" ? publicSummary(content) : undefined;
   const detail = {
+    category: thinking && !text && !call ? "Thinking" : category(role, call?.name ?? msg?.toolName, call?.arguments),
+    ...(thinking && { thinking }),
     id: row.id,
     role,
     text,

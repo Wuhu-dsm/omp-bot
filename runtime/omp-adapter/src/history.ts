@@ -1,11 +1,11 @@
-import { prefix, canSelect, isReduction } from "./entry.ts";
+import { prefix, canSelect, isReduction, publicSummary } from "./entry.ts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { sessionPath, current, stamp, scan, type Binding } from "./journal.ts";
 export { sessionPath, current, type Binding } from "./journal.ts";
 
-export type Message = { id: string; role: "user" | "assistant"; text: string; truncated?: true };
+export type Message = { id: string; role: "user" | "assistant"; text: string; thinking?: string; truncated?: true };
 export type Marker = { id: string; attempt: string; sdk: string; answer: string };
 export const checkoutType = "omp-bot.v5.checkout";
 export const completeType = "omp-bot.v5.completed";
@@ -46,7 +46,9 @@ function visible(row: Entry): Message | undefined {
   if (role !== "assistant" && role !== "user") return;
   const value = text(content);
   const message: Message = { id: row.id, role, text: prefix(value, 16384) };
-  if (message.text.length < value.length) message.truncated = true;
+  const thinking = role === "assistant" ? publicSummary(content) : undefined;
+  if (thinking) message.thinking = prefix(thinking, 4096);
+  if (message.text.length < value.length || thinking !== message.thinking) message.truncated = true;
   return message;
 }
 

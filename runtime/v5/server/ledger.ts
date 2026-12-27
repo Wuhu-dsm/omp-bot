@@ -2,7 +2,8 @@ import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import type { Binding, Page } from "@omp-bot/omp-adapter/history";
 
-import type { State, Submit, Decision, Key, Result, Resolution, Prepare } from "../protocol.ts";
+import type { State, Submit, Decision, Resolution } from "../protocol.ts";
+import type { Key, Result, Prepare } from "../execution.ts";
 
 export type Task = {
   id: string;

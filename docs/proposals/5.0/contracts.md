@@ -8,11 +8,11 @@
 
 ## v1 接口清单
 
-当前 `protocol.ts` 接受 18 个客户端请求方法。下表记录已有行为，供 T01 固定双端样例。连接成功后逐行传输 UTF-8 JSON 对象，协议字段为 `jsonrpc`、`id`、`method`、`params`。即使没有入参也传空对象。首帧是 `hello`。每个连接内给尚未结束的请求分配不同的序号，不假设响应按发出顺序返回。下表的“任务摘要”包含 `id`、`conversation`、`state`、`reason` 与 `seq`。
+[公开协议](../../../runtime/v5/protocol.ts)按方法校验响应、推送与错误。[互操作样例](../../../runtime/v5/tests/desktop.json)由 TypeScript 和 Swift 共用。执行消息单独定义在 [execution.ts](../../../runtime/v5/execution.ts)。连接成功后逐行传输 UTF-8 JSON 对象，协议字段为 `jsonrpc`、`id`、`method`、`params`。每帧含换行最多 512 KiB。即使没有入参也传空对象。首帧是 `hello`。每个连接内给尚未结束的请求分配不同的序号，不假设响应按发出顺序返回。下表的“任务摘要”包含 `id`、`conversation`、`state`、`reason` 与 `seq`。
 
 | 客户端请求 | 结果要点 | 写入与重试规则 |
 | --- | --- | --- |
-| `hello` | 协议版本与 Server 代次 `epoch` | 只在新连接发起。握手失败不能借旧连接的身份继续。 |
+| `hello` | 协议版本与 Server 代次 `epoch` | 只在新连接发起。握手失败断开。发送可选 `capabilities: ["desktop"]` 后只启用服务明确返回的能力。旧握手仍只返回版本和代次。 |
 | `sessions.list` | 最近 32 个会话的最新任务号、会话号、状态和顺序号 | 只读首屏。不能代替完整会话清单。 |
 | `sessions.snapshot` | `items`、`version` | 无绑定时返回空页和空版本。原文件不可读时返回错误。 |
 | `sessions.history` | 活动或预览路径上的一页记录、下一页游标与版本 | 只读。失效后从首页重取。 |
@@ -28,10 +28,13 @@
 | `approvals.focus` | 当前连接可应答的会话或 `null` | 只改连接路由。切走使旧应答权失效。 |
 | `runs.review` | 核对证据、近期审批、重试资格和短时票据 | 不改任务。重新核对使该连接上一次的票据失效。 |
 | `runs.resolve` | 任务号、决定号、动作和 `duplicate` | 决定与状态迁移同一事务。丢失应答只重发原决定。 |
-| `service.status` | 进程、代次、驻留数和读写计数 | 当前验证诊断用途。正式接口应缩小披露范围。 |
-| `runner.release` | `requested` | 当前验证控制用途。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
+| `service.info` | 配置、执行进程驻留、服务停止状态与在途数量 | 仅桌面连接。无模型时可浏览。 |
+| `service.status` | 进程、代次、驻留数和读写计数 | 仅测试构造的验证连接可用。 |
+| `runner.release` | `requested` | 仅测试构造的验证连接可用。有工作时报 `busy`。不能拿它模拟关窗或终止任务。 |
 
-Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.rejected`。另有反向请求 `approval.request`。客户端收到带 `method` 的帧时先按方向分派，不能把反向请求的 `id` 当作普通响应。后续产品化应把诊断和执行进程控制与普通客户端权限分开。
+Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.rejected`。另有反向请求 `approval.request`。客户端收到带 `method` 的帧时先按方向分派，不能把反向请求的 `id` 当作普通响应。普通客户端没有诊断或执行进程控制权限。
+
+历史记录按内容分为 `MarkdownText`、`Thinking`、`FileRead`、`FileEdit`、`ShellExec`、`WebAndSearch`、`AgentAndPlan`、`MemoryAndMeta`。任务消息里只有供应商明确标记 `summary: true` 的公开思考摘要可进入 `thinking`。原始推理、加密块和签名不进入展示协议。
 
 ### 失败时的客户端动作
 
@@ -43,6 +46,7 @@ Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.re
 | `stale_cursor`、`read_busy`、`busy` | 分别处理为重新分页、限制读取并发、等待已有写入落定。 |
 | `history_unavailable`、`attachment_unavailable`、`not_found` | 区分原文件不可用、资源不可用与未找到目标。不能静默创建空会话。 |
 | `invalid_branch`、`bad_offset`、`invalid_query` | 重新选择可见路径或修正参数。无效请求不自动重发。 |
+| `capability_required`、`forbidden` | 未协商或无权限，禁止自动回退重试。 |
 | `already_connected`、`unavailable` | 重复握手应修正连接状态。未分类错误先查原任务，再决定下一步。 |
 
 ## 从启动到恢复的客户端约定
@@ -77,7 +81,7 @@ Server 推送 `run.changed`、`message.delta`、`approval.closed`、`approval.re
 1. 每个连接通过 `approvals.focus` 声明当前会话。没有可应答窗口时传 `conversation: null`。尚未声明焦点的连接可以被分配任意会话的审批。正式客户端应在握手后立即同步焦点，先核对会话归属才展示。单纯读取快照不会改变焦点或审批。
 2. `approval.request` 的 RPC `id` 是该次应答令牌，`params.id` 才是任务号。另有 `conversation`、`description` 和毫秒时间戳 `expires`。优先分配给焦点匹配的发起者。切走、断线或原执行实例消失时丢弃旧令牌，不能跨连接回答。
 3. 以原 RPC `id` 回复 `result.decision` 为 `once` 或 `deny`。收到 `approval.closed` 关闭对应请求。收到 `approval.rejected` 不得自动补答。过期默认拒绝，已提交的同意只可重新投递给原进程中仍存在的同一尝试、同一回调。
-4. Server 从每次重新分配起保护 500 ms。真窗仍须从实际可见时起另行保证 500 ms，切回重计。当前断言证明服务端的时钟与旧令牌失效，未测绘制完成时刻。
+4. Server 从每次重新分配起对允许一次保护 500 ms，拒绝可立即生效。真窗仍须从实际可见时起另行保证 500 ms，切回重计。当前断言证明服务端的时钟与旧令牌失效，未测绘制完成时刻。
 
 对应 [IPC 实现](../../../runtime/v5/channel.ts)、[路由与审批](../../../runtime/v5/server/main.ts)、[任务接管](../../../runtime/v5/server/coordinator.ts)和[故障验证](../../../runtime/v5/tests/service.journey.test.ts)。
 

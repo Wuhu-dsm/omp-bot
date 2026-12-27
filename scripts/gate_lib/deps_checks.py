@@ -90,7 +90,7 @@ def import_boundaries(path: str, source: str):
     reject(re.search(r'@oh-my-pi/|packages/coding-agent|runtime-init\.ts|vendor/oh-my-pi', source)
            and path not in (ADAPTER_DIR + '/src/index.ts', V5 + '/profile.ts'), 'direct SDK access')
     reject(re.search(r'bun:sqlite|node:sqlite|\bproduct\.db\b', source)
-           and path not in (V5 + '/profile.ts', V5 + '/server/ledger.ts'), 'product storage boundary')
+           and path not in (V5 + '/profile.ts', V5 + '/server/ledger.ts', V5 + '/server/migration.ts'), 'product storage boundary')
     if path.startswith('clients/'):
         reject(re.search(r'(?i)\b(?:sqlite3?|OmpAdapter)\b|\.jsonl\b|runner\.(sock|token)|'
                          r'@omp-bot/|vendor/|runtime/', source), 'client must use public IPC')
@@ -104,8 +104,14 @@ def import_boundaries(path: str, source: str):
     if path.startswith(ADAPTER_DIR + '/'):
         reject(re.search(r'(?:@omp-bot/v5|runtime/v5|clients/)', source), 'reverse dependency')
         if path != ADAPTER_DIR + '/src/index.ts':
-            reject(re.search(r'\b(?:writeFile|appendFile|truncate|rm|unlink|rename|mkdir)(?:Sync)?\b', source),
-                   'read adapter cannot write')
+            readonly = re.sub(
+                r"""import\s*\{\s*(?:(?:constants|lstatSync|lstat|open|realpath|readdir|type \w+)[,\s]*)+\}"""
+                r"""\s*from\s*['"]node:fs(?:/promises)?['"]""", "", source,
+            )
+            reject(re.search(r"""['"](?:node:)?fs(?:/promises)?['"]""", readonly), 'read adapter filesystem imports')
+            reject(re.search(r'\b(?:writeFile|appendFile|truncate|rm|unlink|rename|mkdir|write)(?:Sync)?\s*\('
+                             r'|\bopen\s*\([^,]+,\s*(?!\s*constants\.O_RDONLY\b)|\bO_(?:WRONLY|RDWR|CREAT|TRUNC)\b',
+                             source), 'read adapter cannot write')
     reject(re.search(r'\b(?:import|require)\s*\(\s*(?![\s"\'])', source)
            and path != ADAPTER_DIR + '/src/index.ts', 'nonliteral import outside SDK adapter')
     for spec in IMPORT.findall(source):

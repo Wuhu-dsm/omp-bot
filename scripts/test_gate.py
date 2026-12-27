@@ -83,7 +83,12 @@ class GateChecksTest(unittest.TestCase):
         server = 'runtime/v5/server/main.ts'
         deps.import_boundaries(server, 'import { Pages } from "@omp-bot/omp-adapter/history"')
         deps.import_boundaries('runtime/v5/runner/main.ts', 'import "@omp-bot/omp-adapter"')
+        deps.import_boundaries('runtime/omp-adapter/src/entry.ts', 'const edit = /^(rename|format)$/')
         for path, source in [
+            ('runtime/omp-adapter/src/history.ts', 'import { rename as move } from "node:fs/promises"'),
+            ('runtime/omp-adapter/src/history.ts', 'import * as fs from "fs"'),
+            ('runtime/omp-adapter/src/history.ts', 'await handle.truncate(0)'),
+            ('runtime/omp-adapter/src/history.ts', 'await open(path, "w")'),
             (server, 'import "@omp-bot/omp-adapter"'),
             (server, 'await import("../runner/main.ts")'),
             (server, 'await import(other)'),
@@ -151,8 +156,8 @@ class GateChecksTest(unittest.TestCase):
                 docs.links({'a.md': f'# Hello\n[link]({ref})'}, {'a.md'})
 
     def test_contract_drift(self):
-        src = 'request("hello", schema)'
-        route = 'case "hello": const allowed = ["busy"];'
+        src = 'request("hello", schema)\nexport const errors = ["busy"] as const;'
+        route = 'case "hello": return;'
         doc = '## v1 接口清单\n| `hello` | OK |\nServer 推送\n### 失败时的客户端动作\n`busy`\n## 从启动'
         self.assertEqual(docs.contracts(src, route, doc)['methods'], 1)
         for a, b, c in [(src + src, route, doc), (src, route.replace('hello', 'gone'), doc),

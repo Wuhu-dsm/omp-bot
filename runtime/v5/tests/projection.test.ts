@@ -1,3 +1,4 @@
+import { Pages } from "@omp-bot/omp-adapter/history";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -199,4 +200,32 @@ test("preserve unicode paths and reject malformed bytes across parser batches", 
     write(entries);
     writeFileSync(path, Buffer.concat([readFileSync(path), Buffer.from("\n")]));
     await expect(t.list(() => [source], "history", {})).rejects.toThrow("history_unavailable");
+  }));
+
+test("classify eight public blocks and expose only marked summaries", () =>
+  trial(async (t, write, dir) => {
+    const rows = [answer("a", null, "正文")];
+    const summary = { ...answer("b", "a"), message: { role: "assistant", content: [
+      { type: "thinking", summary: true, thinking: "公开摘要", thinkingSignature: "PRIVATE_SIG" },
+      { type: "thinking", thinking: "PRIVATE_RAW" },
+      { type: "thinking", summary: false, thinking: "PRIVATE_TRACE" },
+      { type: "redactedThinking", summary: true, thinking: "PRIVATE_CIPHER" },
+    ] } };
+    const tools = ["read", "edit", "bash", "web_search", "task", "mcp__custom", "lsp", "lsp"].map((name, i) => ({
+      id: "call" + i, type: "message", parentId: i ? "call" + (i - 1) : "b",
+      message: { role: "assistant", content: [{ type: "toolCall", id: "tool" + i, name,
+        arguments: { action: i === 6 ? "code_action" : "references" } }] },
+    }));
+    write([...rows, summary, ...tools]);
+    const result = await t.list(() => [source], "history", {});
+    const records = result.items as { category: string; thinking?: string }[];
+    expect(records.map(x => x.category)).toEqual([
+      "MarkdownText", "Thinking", "FileRead", "FileEdit", "ShellExec", "WebAndSearch",
+      "AgentAndPlan", "MemoryAndMeta", "FileEdit", "FileRead",
+    ]);
+    expect(records[1]?.thinking).toBe("公开摘要");
+    expect(JSON.stringify(records)).not.toContain("PRIVATE");
+    const page = await new Pages(dir).read(source);
+    expect(page.items[1]).toMatchObject({ id: "b", thinking: "公开摘要" });
+    expect(JSON.stringify(page.items)).not.toContain("PRIVATE");
   }));

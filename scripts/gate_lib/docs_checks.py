@@ -85,7 +85,7 @@ def contracts(source: str, router: str, doc: str) -> dict:
     routes = re.findall(r'case "([\w.]+)"', router)
     require(methods and len(methods) == len(set(methods)) and Counter(methods) == Counter(protocol) == Counter(routes),
             'protocol, router and documented methods must match exactly')
-    errors = re.findall(r'"([a-z_]+)"', section(router, 'const allowed = [', '];'))
+    errors = re.findall(r'"([a-z_]+)"', section(source, 'export const errors = [', '] as const;'))
     actions = section(doc, '### 失败时的客户端动作', '## 从启动')
     require(errors and all('`' + e + '`' in actions for e in errors), 'undocumented business error')
     return dict(methods=len(methods), named_errors=len(errors))
