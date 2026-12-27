@@ -1,0 +1,338 @@
+{
+  "rawSHA256InScheduleOrder": "311150e83989150511f428775cf54303b97a39bd3fc1bb6cdf9d91edb8537dc6",
+  "trials": 12,
+  "results": {
+    "0": {
+      "n": 3,
+      "changed": 0,
+      "bytes": 0,
+      "rawOpenMs": [
+        87.0932,
+        53.3632,
+        63.5469
+      ],
+      "opened": {
+        "managerMs": {
+          "n": 3,
+          "median": 4.1141,
+          "p95": 6.6695,
+          "max": 6.6695
+        },
+        "sessionMs": {
+          "n": 3,
+          "median": 59.4327,
+          "p95": 80.4237,
+          "max": 80.4237
+        },
+        "totalMs": {
+          "n": 3,
+          "median": 63.5469,
+          "p95": 87.0932,
+          "max": 87.0932
+        }
+      },
+      "disposeMs": {
+        "n": 3,
+        "median": 12.3234,
+        "p95": 16.7417,
+        "max": 16.7417
+      },
+      "memory": {
+        "idle": {
+          "footprintMiB": 180.9856,
+          "trialFootprintsMiB": [
+            179.5793,
+            180.9856,
+            181.8606
+          ],
+          "byRoleMiB": {
+            "runner": 180.9856
+          },
+          "rssSumMiB": 206.6719,
+          "processCounts": [
+            1
+          ]
+        },
+        "live": {
+          "footprintMiB": 184.5794,
+          "trialFootprintsMiB": [
+            182.8762,
+            185.2981,
+            184.5794
+          ],
+          "byRoleMiB": {
+            "runner": 184.5794
+          },
+          "rssSumMiB": 216.1406,
+          "processCounts": [
+            1
+          ]
+        },
+        "disposed": {
+          "footprintMiB": 185.9544,
+          "trialFootprintsMiB": [
+            183.5481,
+            185.9544,
+            186.5325
+          ],
+          "byRoleMiB": {
+            "runner": 185.9544
+          },
+          "rssSumMiB": 203.5781,
+          "processCounts": [
+            1
+          ]
+        }
+      }
+    },
+    "100": {
+      "n": 3,
+      "changed": 3,
+      "bytes": 77647,
+      "rawOpenMs": [
+        54.371,
+        82.7052,
+        62.0905
+      ],
+      "opened": {
+        "managerMs": {
+          "n": 3,
+          "median": 5.3207,
+          "p95": 11.4215,
+          "max": 11.4215
+        },
+        "sessionMs": {
+          "n": 3,
+          "median": 56.7698,
+          "p95": 71.2838,
+          "max": 71.2838
+        },
+        "totalMs": {
+          "n": 3,
+          "median": 62.0905,
+          "p95": 82.7052,
+          "max": 82.7052
+        }
+      },
+      "disposeMs": {
+        "n": 3,
+        "median": 17.1414,
+        "p95": 24.3224,
+        "max": 24.3224
+      },
+      "memory": {
+        "idle": {
+          "footprintMiB": 178.4856,
+          "trialFootprintsMiB": [
+            178.4856,
+            180.5168,
+            178.0012
+          ],
+          "byRoleMiB": {
+            "runner": 178.4856
+          },
+          "rssSumMiB": 184.2969,
+          "processCounts": [
+            1
+          ]
+        },
+        "live": {
+          "footprintMiB": 183.4075,
+          "trialFootprintsMiB": [
+            183.4075,
+            184.7356,
+            182.8606
+          ],
+          "byRoleMiB": {
+            "runner": 183.4075
+          },
+          "rssSumMiB": 184.2812,
+          "processCounts": [
+            1
+          ]
+        },
+        "disposed": {
+          "footprintMiB": 184.5169,
+          "trialFootprintsMiB": [
+            184.5169,
+            185.2356,
+            183.2044
+          ],
+          "byRoleMiB": {
+            "runner": 184.5169
+          },
+          "rssSumMiB": 168.7031,
+          "processCounts": [
+            1
+          ]
+        }
+      }
+    },
+    "1000": {
+      "n": 3,
+      "changed": 3,
+      "bytes": 773797,
+      "rawOpenMs": [
+        84.7391,
+        80.7525,
+        49.2596
+      ],
+      "opened": {
+        "managerMs": {
+          "n": 3,
+          "median": 16.5316,
+          "p95": 17.8983,
+          "max": 17.8983
+        },
+        "sessionMs": {
+          "n": 3,
+          "median": 64.2209,
+          "p95": 66.8408,
+          "max": 66.8408
+        },
+        "totalMs": {
+          "n": 3,
+          "median": 80.7525,
+          "p95": 84.7391,
+          "max": 84.7391
+        }
+      },
+      "disposeMs": {
+        "n": 3,
+        "median": 17.0659,
+        "p95": 18.4187,
+        "max": 18.4187
+      },
+      "memory": {
+        "idle": {
+          "footprintMiB": 177.3137,
+          "trialFootprintsMiB": [
+            176.7512,
+            177.4387,
+            177.3137
+          ],
+          "byRoleMiB": {
+            "runner": 177.3137
+          },
+          "rssSumMiB": 246.8125,
+          "processCounts": [
+            1
+          ]
+        },
+        "live": {
+          "footprintMiB": 186.7981,
+          "trialFootprintsMiB": [
+            186.7981,
+            185.5794,
+            187.8137
+          ],
+          "byRoleMiB": {
+            "runner": 186.7981
+          },
+          "rssSumMiB": 204.0938,
+          "processCounts": [
+            1
+          ]
+        },
+        "disposed": {
+          "footprintMiB": 186.2981,
+          "trialFootprintsMiB": [
+            186.0325,
+            186.2981,
+            186.6575
+          ],
+          "byRoleMiB": {
+            "runner": 186.2981
+          },
+          "rssSumMiB": 201.8438,
+          "processCounts": [
+            1
+          ]
+        }
+      }
+    },
+    "10000": {
+      "n": 3,
+      "changed": 3,
+      "bytes": 7744297,
+      "rawOpenMs": [
+        113.7941,
+        113.0861,
+        105.0136
+      ],
+      "opened": {
+        "managerMs": {
+          "n": 3,
+          "median": 59.8547,
+          "p95": 60.3409,
+          "max": 60.3409
+        },
+        "sessionMs": {
+          "n": 3,
+          "median": 53.9394,
+          "p95": 62.2223,
+          "max": 62.2223
+        },
+        "totalMs": {
+          "n": 3,
+          "median": 113.0861,
+          "p95": 113.7941,
+          "max": 113.7941
+        }
+      },
+      "disposeMs": {
+        "n": 3,
+        "median": 21.022,
+        "p95": 22.1061,
+        "max": 22.1061
+      },
+      "memory": {
+        "idle": {
+          "footprintMiB": 177.8293,
+          "trialFootprintsMiB": [
+            178.4075,
+            176.2512,
+            177.8293
+          ],
+          "byRoleMiB": {
+            "runner": 177.8293
+          },
+          "rssSumMiB": 204.4062,
+          "processCounts": [
+            1
+          ]
+        },
+        "live": {
+          "footprintMiB": 222.0169,
+          "trialFootprintsMiB": [
+            222.72,
+            221.2513,
+            222.0169
+          ],
+          "byRoleMiB": {
+            "runner": 222.0169
+          },
+          "rssSumMiB": 254.8281,
+          "processCounts": [
+            1
+          ]
+        },
+        "disposed": {
+          "footprintMiB": 198.4231,
+          "trialFootprintsMiB": [
+            198.8294,
+            198.4231,
+            197.9075
+          ],
+          "byRoleMiB": {
+            "runner": 198.4231
+          },
+          "rssSumMiB": 211.8125,
+          "processCounts": [
+            1
+          ]
+        }
+      }
+    }
+  }
+}

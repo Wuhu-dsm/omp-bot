@@ -1,0 +1,182 @@
+import { test, expect } from "bun:test";
+import { mkdtempSync, writeFileSync, rmSync, appendFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Pages, project, indexed, completeType } from "@omp-bot/omp-adapter/history";
+
+test("validate graph and file identity", async () => {
+  const root = mkdtempSync(join(tmpdir(), "v5-read-"));
+  const b = { sdk: "sid", file: "s.jsonl" },
+    file = join(root, b.file);
+  const row = (id: string, parentId: string | null) => ({
+    type: "message",
+    id,
+    parentId,
+    message: { role: "assistant", content: [{ type: "text", text: "中文 " + id }], stopReason: "stop" },
+  });
+  const head = { type: "session", version: 3, id: b.sdk };
+  const dump = (rows: unknown[]) =>
+    writeFileSync(file, [head, ...rows].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  try {
+    dump([
+      row("a", null),
+      row("b", "a"),
+      {
+        type: "custom",
+        id: "r",
+        parentId: "b",
+        customType: completeType,
+        data: { id: "run", attempt: "x", sdk: "sid", answer: "b" },
+      },
+      { ...row("c", "a"), activeLeafId: "r" },
+    ]);
+    const pages = new Pages(root);
+    const before = statSync(file, { bigint: true }).mtimeNs;
+    expect((await pages.read(b)).items.map((m) => m.text)).toEqual(["中文 a", "中文 b"]);
+    expect((await project(root, b)).proof?.receipt).toBe("r");
+    expect(statSync(file, { bigint: true }).mtimeNs).toBe(before);
+    await expect(pages.read({ ...b, sdk: "other" })).rejects.toThrow("wrong_session");
+    await expect(pages.read({ ...b, file: "../s.jsonl" })).rejects.toThrow("bad_session_path");
+    appendFileSync(file, '{"type":');
+    await expect(pages.read(b)).rejects.toThrow("incomplete");
+    dump([row("n", "removed")]);
+    await expect(pages.read(b)).rejects.toThrow("broken_graph");
+    dump([row("new", null)]);
+    expect((await pages.read(b)).items[0]?.text).toBe("中文 new");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("accept the SDK title slot before the session header", async () => {
+  const root = mkdtempSync(join(tmpdir(), "v5-title-"));
+  const b = { sdk: "title-slot", file: "title.jsonl" },
+    file = join(root, b.file);
+  const slot = (pad: string) =>
+    JSON.stringify({ type: "title", v: 1, title: "会话", updatedAt: "2026-10-01", pad }) + "\n";
+  const title = slot(" ".repeat(256 - Buffer.byteLength(slot(""))));
+  const header = JSON.stringify({ type: "session", id: b.sdk, version: 3 }) + "\n";
+  try {
+    writeFileSync(file, title + header);
+    expect((await project(root, b)).items).toEqual([]);
+    for (const data of [
+      slot("") + header,
+      title,
+      title + header + header,
+      header + title,
+      title + title + header,
+    ]) {
+      writeFileSync(file, data);
+      await expect(project(root, b)).rejects.toThrow();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("keep offsets separate from history and recovery proof", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "v5-hint-"));
+  const b = { sdk: "sid", file: "h.jsonl" },
+    path = join(dir, b.file);
+  const lines = [
+    { type: "session", version: 3, id: b.sdk },
+    { type: "custom", id: "fill", parentId: null, data: { sample: ".".repeat(1024 * 1024) } },
+    {
+      type: "message",
+      id: "question",
+      parentId: "fill",
+      message: { role: "user", content: "PRIVATE_INPUT" },
+    },
+    {
+      type: "message",
+      id: "a",
+      parentId: "question",
+      message: { role: "assistant", content: "VISIBLE_ANSWER", stopReason: "stop" },
+    },
+    {
+      type: "custom",
+      id: "r",
+      parentId: "a",
+      customType: completeType,
+      data: { id: "run", attempt: "attempt", sdk: b.sdk, answer: "a" },
+    },
+    {
+      type: "message",
+      id: "aside",
+      parentId: "question",
+      activeLeafId: "r",
+      message: { role: "assistant", content: "OTHER" },
+    },
+  ];
+  const raw = lines.map((x) => JSON.stringify(x)).join("\n") + "\n";
+  try {
+    writeFileSync(path, raw);
+    const complete = await project(dir, b),
+      hint = complete.hint!;
+    expect(complete.proof?.receipt).toBe("r");
+    expect(hint).not.toContain("PRIVATE_INPUT");
+    expect(hint).not.toContain("VISIBLE_ANSWER");
+    const fast = await indexed(dir, b, hint);
+    expect(fast.items.map((i) => i.text)).toEqual(["PRIVATE_INPUT", "VISIBLE_ANSWER"]);
+    expect(fast.items).toEqual(complete.items);
+    expect(fast.proof).toBeUndefined();
+    await expect(indexed(dir, { ...b, sdk: "different" }, hint)).rejects.toThrow("stale_hint");
+    const invalid = hint.slice(0, -3) + "bad";
+    await expect(indexed(dir, b, invalid)).rejects.toThrow("invalid_hint");
+    const slow = new Pages(dir, () => invalid);
+    expect((await slow.read(b)).items).toEqual(complete.items);
+    expect(slow.hits).toBe(0);
+    const cache = new Pages(dir, () => hint);
+    await Promise.all([cache.read(b), cache.read(b), cache.read(b)]);
+    expect(cache.hits).toBe(1);
+    writeFileSync(path, raw.replace("VISIBLE_ANSWER", "REVISED_ANSWER"));
+    await expect(indexed(dir, b, hint)).rejects.toThrow("stale_hint");
+    expect((await cache.read(b)).items.at(-1)?.text).toBe("REVISED_ANSWER");
+    expect(cache.hits).toBe(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reject partial batch parsing and invalid bytes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "v5-chunk-"));
+  const b = { sdk: "batch", file: "batch.jsonl" },
+    path = join(dir, b.file);
+  const header = JSON.stringify({ type: "session", version: 3, id: b.sdk }) + "\n";
+  const large =
+    JSON.stringify({ type: "custom", id: "a", parentId: null, data: "隔离".repeat(52000) }) + "\n";
+  const message = JSON.stringify({
+    type: "message",
+    id: "b",
+    parentId: "a",
+    message: { role: "user", content: "中文" },
+  });
+  const good = header + large;
+  try {
+    writeFileSync(path, good + message + "\n");
+    expect((await project(dir, b)).items[0]?.text).toBe("中文");
+    for (const malformed of [
+      "\n",
+      message + "{}\n",
+      message + "\n{broken}\n",
+      message + "\n{\n",
+      message.replace("{", "{\n") + "\n",
+    ]) {
+      writeFileSync(path, good + malformed);
+      await expect(project(dir, b)).rejects.toThrow();
+    }
+    const bytes = Buffer.from(good + message + "\n");
+    bytes[bytes.indexOf("中文")] = 0xff;
+    writeFileSync(path, bytes);
+    await expect(project(dir, b)).rejects.toThrow();
+    writeFileSync(
+      path,
+      header +
+        JSON.stringify({ type: "custom", id: "a", parentId: null, data: "a".repeat(8 * 1024 * 1024) }) +
+        "\n",
+    );
+    await expect(project(dir, b)).rejects.toThrow("invalid_line");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

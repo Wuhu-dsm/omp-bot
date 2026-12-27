@@ -1,20 +1,17 @@
 ---
 name: omp-bot-ui-qa
-description: >-
-  Run dual-track real-device Windows UI verification (L3.5a deterministic
-  --inspect-socket + Loopback SSE, L3.5b real-model kimi-code/k3.2-flash smoke),
-  reusable E2E JSON assets, WebP capture, 12-dimension prototype review, and
-  independent defect reporting (max 2 rework rounds). Skip for non-UI tasks.
+description: Independently verify native omp-bot 5.0 desktop UI on macOS and Windows. Use only for authorized visible UI acceptance, never for headless work.
 ---
 
-# omp-bot 真窗验收
+# omp-bot 5.0 真窗验收
 
-遵守[独立 QA 权限](../../agents/omp-bot-ui-qa.md)。非可见变更免产品 UI 审核。验证运行器自身时只报告实际行为，不能签收产品。使用[现有运行器和动作手册](e2e/README.md)，同一桌面串行，独立 D 盘临时目录，禁交叉读写。先核对构建、依赖和对应[验收规格](../../../docs/manual-acceptance/README.md)。
+遵守[独立 QA 权限](../../agents/omp-bot-ui-qa.md)。当前只有无界面客户端，可见窗口、安装包与平台自动化尚待开发。非可见变更免产品 UI 审核。禁止调用旧工程探针和个人模型配置。
 
-## 按阶段选择
+## 验收阶段
 
-- **L3.5a** 在可见 UI 合入前使用 `cargo build -p omp-app --features qa-tooling --locked --offline`，以 Rune inspect + 本地 Loopback 验证分配给真窗的行为。语义定位、条件等待、SLA、只读 SQL、哨兵次数、日志和退出清理都按对应步骤核对。仅等待后可点不能证明提前点击被拦。跨章节影响不明或里程碑收口跑完整流程。禁止接入真实凭据。
-- **L3.5b** 里程碑收口及发包前使用通过内嵌 Loopback 的实际 release 便携包，禁开 `qa-tooling`。实模只跑 1–2 句，检查冷启、鉴权、流式、日志与退出。优先 `kimi-code/k3.2-flash`，其次 `xai-oauth/grok-4.6`、`xai/grok-4.6`。`-UseDotEnv` 只将本地 `.env.local` 的 `KIMI_API_KEY` 注入临时 `auth.db`，零回显。仅无该文件时可显式 `-SeedAuthFrom` 只读复制源库连同 `-wal` / `-shm`，密文行可能依赖 Windows 凭据保险库。严禁回写 `~/.omp/`。退出必须销毁临时库。
+- L3.5a 在隔离域使用同一候选的原生窗口、正式 IPC、TypeScript Server、独立 Runner、锁定 SDK 和本机无认证回环。验证正常操作、错误路径、重连与迟到事件。区分关闭窗口与停止服务。审批从真实可见起计时，切回重新等待 500 ms，拒绝时核对工具无副作用。
+- L3.5b 使用同一平台的实际分发包，先验隔离回环、安装、升级、回退和资源清理，禁带测试专用能力。真实模型仅由用户自验。不得运行需要真实账号的命令、读取授权或采集带敏感信息的记录。
+- 真窗与正式包分别核对两端。开发阶段若只有无界面协议证据，只记录真实范围。L4 四类人工体验见[验收索引](../../../docs/manual-acceptance/README.md)。
 
 ## 视觉审核
 
@@ -33,8 +30,8 @@ description: >-
 | 9 | 主题色板、对比度与高对比度兜底 | 色板每切片必检（`forced-colors` 接线后启用） | 浅色奶油/深色烟紫 + 已确认场景的 Token 一致无散落硬编码错色、文字对比度充足、高对比度语义可读 |
 | 10 | 键盘焦点、快捷键与可达性 | 每切片必检 | `:focus-visible` 清晰不被裁切、`Tab` 顺序合理、关闭浮层还焦、快捷键不冲突 |
 | 11 | 边界态、空错态、只读态与中文文案 | 按切片态必检（`60 s` 连接行随 M2.4） | 未配置/空/加载/流式/断线/只读接管/错误提示，简体中文（技术标识符保留原文），无占位符或凭据泄露 |
-| 12 | 层叠秩序、滚动条、DPI 与切态稳定性 | 每切片必检（`virtual_rows` 随 M2.5） | 浮层不被正文遮挡、无双滚动条、滚动锚点稳定、切页无白闪残影、`1x/1.25x/1.5x` SVG 与文本清晰 |
+| 12 | 层叠秩序、滚动条、DPI 与切态稳定性 | 每切片必检（虚拟列表 随 M2.5） | 浮层不被正文遮挡、无双滚动条、滚动锚点稳定、切页无白闪残影、`1x/1.25x/1.5x` SVG 与文本清晰 |
 
 ## 回传
 
-按角色约定返回范围和结果。正式证据每切片选至多 6 张无凭据 WebP（建议单张 ≤300 KB），放 `docs/evidence/<milestone>/`。首个失败点、必要脱敏画面与复现条件保留后清理。清理、日志、截图失败均不能判通过。验证资产修改后重验相应路径。主 Agent 汇总，L4 只引用用户原记录。
+按平台与构建报告范围、首错、反例及清理。每切片最多保留 6 张脱敏 WebP，建议单张不超过 300 KB。清理或证据采集失败均不能判通过。正式结论交由主开发写入[总表](../../../docs/acceptance.md)，L4 由用户确认。

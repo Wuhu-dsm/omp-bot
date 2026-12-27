@@ -1,0 +1,260 @@
+import { createServer, type Socket } from "node:net";
+import { randomUUID } from "node:crypto";
+import { OmpAdapter } from "@omp-bot/omp-adapter";
+import { channel } from "../channel.ts";
+import { credential, loadOptions, ownEndpoint } from "../profile.ts";
+import { parallelism } from "../protocol.ts";
+import type { Command, Notice, Prepare, Snapshot, Decision, Result } from "../protocol.ts";
+
+const options = loadOptions(),
+  { p } = options;
+if (
+  process.env.PI_CODING_AGENT_DIR !== p.agent ||
+  process.env.OMP_BOT_HOME !== p.bot ||
+  process.env.HOME !== p.home ||
+  process.env.OMP_DAEMON_DIR !== p.daemon
+)
+  throw Error("invalid_runner_profile");
+const endpoint = ownEndpoint(p, "runner");
+const secret = credential(p, "runner");
+const adapter = new OmpAdapter({
+  ...p,
+  sdkRoot: options.sdkRoot,
+  port: options.port,
+  offsets: (sdk, hint) => {
+    // The controller may be disconnected at completion. Keep at most one bounded
+    // offset list on the job until ACK. A later disposal may refresh it separately.
+    const job = [...jobs.values()].find(
+      ({ view }) => view.phase === "executing" && view.binding?.sdk === sdk,
+    );
+    if (job) job.view.hint = hint;
+    else current?.send({ op: "offsets", sdk, hint });
+  },
+});
+const worker = randomUUID();
+let epoch = 0,
+  closing = false,
+  idle: ReturnType<typeof setTimeout> | undefined;
+let current: { socket: Socket; send: (msg: Notice) => boolean } | undefined;
+type Job = {
+  input: Prepare;
+  view: Snapshot;
+  seq: number;
+  abort: boolean;
+  settle?: (answer: Decision) => void;
+};
+const jobs = new Map<string, Job>();
+
+function publish(job: Job) {
+  const pinned = new Set(
+    [...jobs.values()].filter((j) => j.view.phase !== "ended").map((j) => j.input.conversation),
+  );
+  adapter.trim(pinned, parallelism);
+  current?.send({ op: "update", job: job.view, resident: adapter.resident });
+}
+function complete(job: Job, result: Result) {
+  job.settle?.("deny");
+  job.view.phase = "ended";
+  job.view.result = result;
+  job.input.input = "";
+  // Prefer live redelivery. Without a controller only a durable successful
+  // outcome can be handed off to a later scan of the SDK journal.
+  publish(job);
+  if (!current) armIdle();
+}
+async function prepare(input: Prepare) {
+  if (closing) return;
+  const prior = jobs.get(input.id);
+  if (prior) {
+    publish(prior);
+    return;
+  }
+  if ([...jobs.values()].some((x) => x.input.conversation === input.conversation)) throw Error("busy");
+  clearTimeout(idle);
+  const job: Job = {
+    input,
+    seq: 0,
+    abort: false,
+    view: { id: input.id, attempt: input.attempt, phase: "preparing" },
+  };
+  jobs.set(input.id, job);
+  try {
+    // The reviewed evidence may have changed during a restart or while queued.
+    // A committed retry is scoped to the version that the reviewer actually saw.
+    if (input.rewind && !input.retryVersion) throw Error("stale_version");
+    job.view.binding = await adapter.prepare(
+      input.conversation,
+      input.binding,
+      input.retryVersion ?? input.checkout?.version,
+    );
+    job.view.checkpoint = await adapter.checkpoint(input.conversation, input.checkout, input.rewind);
+    if (job.abort) {
+      complete(job, { state: "cancelled" });
+      return;
+    }
+    job.view.phase = "ready";
+    publish(job);
+  } catch (e) {
+    console.error("prepare failed:", e instanceof Error ? e.name : "unknown");
+    const reason =
+      e instanceof Error && ["invalid_branch", "stale_version", "missing_checkpoint"].includes(e.message)
+        ? e.message
+        : "cannot_open_session";
+    complete(job, { state: input.rewind ? "uncertain" : "failed", reason });
+  }
+}
+function ask(job: Job, description: string): Promise<Decision> {
+  if (job.abort || job.settle || Buffer.byteLength(description) > 8192) return Promise.resolve("deny");
+  const expires = Date.now() + options.approvalMs;
+  job.view.pending = { call: randomUUID(), description, expires };
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => job.settle?.("deny"), options.approvalMs);
+    job.settle = (answer) => {
+      clearTimeout(timer);
+      delete job.view.pending;
+      delete job.settle;
+      publish(job);
+      resolve(!job.abort && Date.now() < expires && answer === "once" ? "once" : "deny");
+    };
+    publish(job);
+  });
+}
+async function execute(job: Job) {
+  if (job.view.phase !== "ready" || job.abort) return;
+  job.view.phase = "executing";
+  publish(job);
+  try {
+    const result = await adapter.execute(job.input, {
+      delta: (text) => {
+        const seq = ++job.seq;
+        if (Buffer.byteLength(text) < 64 * 1024)
+          current?.send({
+            op: "delta",
+            id: job.view.id,
+            attempt: job.view.attempt,
+            text,
+            seq,
+          });
+      },
+      approve: (description) => ask(job, description),
+    });
+    complete(job, result);
+  } catch (e) {
+    console.error("execution not confirmed:", e instanceof Error ? e.name : "unknown");
+    complete(job, { state: "uncertain", reason: "unconfirmed_turn" });
+  }
+}
+
+function idleEligible() {
+  if (jobs.size === 0) return true;
+  // Do not discard a pending approval, an issued permit or an ambiguous
+  // result. Successful receipts were read back from the journal in record().
+  return (
+    !current &&
+    [...jobs.values()].every(
+      ({ view }) =>
+        view.phase === "ended" &&
+        view.result?.state === "completed" &&
+        !!view.binding &&
+        !!view.result.receipt,
+    )
+  );
+}
+
+async function release() {
+  // Another Server may have attached between arming the timer and this tick.
+  if (closing || !idleEligible()) return;
+  closing = true;
+  current?.send({ op: "closing" });
+  try {
+    await adapter.dispose();
+  } finally {
+    process.exit(0);
+  }
+}
+function armIdle() {
+  clearTimeout(idle);
+  if (idleEligible()) idle = setTimeout(() => void release(), options.idleMs);
+}
+function command(cmd: Exclude<Command, { op: "attach" }>) {
+  if (cmd.op === "release") {
+    void release();
+    return;
+  }
+  if (cmd.op === "prepare") {
+    void prepare(cmd.job).catch(() => current?.socket.destroy());
+    return;
+  }
+  const job = jobs.get(cmd.id);
+  if (!job || job.input.attempt !== cmd.attempt) return;
+  switch (cmd.op) {
+    case "execute":
+      void execute(job);
+      break;
+    case "ack":
+      if (job.view.phase === "ended") {
+        jobs.delete(cmd.id);
+        armIdle();
+      }
+      break;
+    case "decision":
+      if (job.view.pending?.call === cmd.call) job.settle?.(cmd.decision);
+      break;
+    case "abort":
+      if (job.view.phase === "ended" || job.abort) return;
+      job.abort = true;
+      job.settle?.("deny");
+      if (job.view.phase === "ready") complete(job, { state: "cancelled" });
+      else if (job.view.phase === "executing")
+        void adapter.abort(job.input.conversation).catch(() => console.error("abort not confirmed"));
+      break;
+  }
+}
+
+createServer((socket) => {
+  const timeout = setTimeout(() => socket.destroy(), 3000);
+  let authenticated = false;
+  const send = channel(
+    socket,
+    (value) => {
+      const msg = value as Command;
+      if (!authenticated) {
+        if (
+          closing ||
+          msg.op !== "attach" ||
+          msg.version !== 1 ||
+          msg.token !== secret ||
+          !Number.isSafeInteger(msg.epoch) ||
+          msg.epoch < epoch ||
+          (msg.epoch === epoch && current)
+        ) {
+          socket.destroy();
+          return;
+        }
+        clearTimeout(timeout);
+        epoch = msg.epoch;
+        authenticated = true;
+        current?.socket.destroy();
+        current = { socket, send };
+        current.send({
+          op: "attached",
+          worker,
+          pid: process.pid,
+          epoch,
+          resident: adapter.resident,
+          jobs: [...jobs.values()].map((j) => j.view),
+        });
+      } else if (socket === current?.socket && msg.op !== "attach" && !closing) command(msg);
+    },
+    () => {
+      clearTimeout(timeout);
+      if (current?.socket === socket) {
+        current = undefined;
+        // Keep the original approval deadline. Start the disconnected grace
+        // period as well when the peer disappeared between completion and ACK.
+        if (jobs.size) armIdle();
+      }
+    },
+  );
+}).listen(endpoint);
+armIdle();

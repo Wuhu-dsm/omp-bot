@@ -1,25 +1,28 @@
-"""Modular invariant helpers for scripts/gate.py."""
+"""Shared gate utilities. Only pass explicitly safe variables to child processes."""
+from __future__ import annotations
 
 import hashlib
 import os
 import subprocess
 from pathlib import Path
 
+SDK = 'vendor/oh-my-pi'
+REVISION = '3766207235cff9469925705895436938820722e6'
+VERSION = '19.8.14'
+BUN = '1.5.0'
+SAFE_KEYS = (
+    'PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'SystemDrive',
+    'ProgramFiles', 'ProgramFiles(x86)', 'DEVELOPER_DIR', 'SDKROOT',
+    'VCToolsInstallDir', 'WindowsSdkDir', 'WindowsSDKVersion', 'INCLUDE', 'LIB', 'LIBPATH',
+)
+
 
 def isolated_environment(root: Path) -> dict[str, str]:
-    """Build a child-only profile. Resolve the installed toolchain before replacing HOME."""
     root = root.resolve(strict=True)
-    env = {
-        k: v for k, v in os.environ.items()
-        if not k.upper().endswith(('_API_KEY', '_AUTH_TOKEN', '_OAUTH_TOKEN', '_BASE_URL', '_API_BASE'))
-        and not k.upper().startswith(('OMP_', 'PI_', 'AWS_', 'AZURE_', 'GOOGLE_'))
-        and k.upper() not in ('GITHUB_TOKEN', 'GH_TOKEN', 'COPILOT_GITHUB_TOKEN')
-    }
-    for key, default in [('CARGO_HOME', '.cargo'), ('RUSTUP_HOME', '.rustup'), ('BUN_INSTALL', '.bun')]:
-        env.setdefault(key, str(Path.home() / default))
+    env = {key: os.environ[key] for key in SAFE_KEYS if key in os.environ}
     for folder, keys in (
-        ('home', ('HOME', 'USERPROFILE')), ('omp_bot_home', ('OMP_BOT_HOME',)),
-        ('pi_coding_agent', ('PI_CODING_AGENT_DIR',)), ('omp_daemon', ('OMP_DAEMON_DIR',)),
+        ('home', ('HOME', 'USERPROFILE')), ('bot', ('OMP_BOT_HOME',)),
+        ('agent', ('PI_CODING_AGENT_DIR',)), ('daemon', ('OMP_DAEMON_DIR',)),
         ('tmp', ('TEMP', 'TMP', 'TMPDIR', 'BUN_TMPDIR')),
         ('config', ('XDG_CONFIG_HOME',)), ('data', ('XDG_DATA_HOME',)),
         ('roaming', ('APPDATA',)), ('local', ('LOCALAPPDATA',)),
@@ -28,14 +31,26 @@ def isolated_environment(root: Path) -> dict[str, str]:
     ):
         path = root / folder
         path.mkdir(exist_ok=True)
-        if path.resolve().parent != root:
+        if path.is_symlink() or path.resolve() != path:
             raise ValueError(f'isolation path escapes profile: {path}')
         env.update(dict.fromkeys(keys, str(path)))
-    env['GIT_CONFIG_GLOBAL'] = str(root / 'home/.gitconfig')
-    return env
+    return dict(env, LANG='en_US.UTF-8', GIT_CONFIG_GLOBAL=str(root / 'home/.gitconfig'),
+                GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0', PYTHONDONTWRITEBYTECODE='1',
+                BUN_CONFIG_NO_INSTALL='1', BUN_CONFIG_NO_LOGS='1')
 
 
-def _file_hash(path: Path) -> str:
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ['git', *args], cwd=root, encoding='utf-8',
+    ).rstrip('\n')
+
+
+def paths(root: Path) -> set[str]:
+    entries = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
+    return {p for p in entries.split('\0') if p and (root / p).exists()}
+
+
+def file_hash(path: Path) -> str:
     content = hashlib.sha256()
     with path.open('rb') as src:
         for block in iter(lambda: src.read(1024 * 1024), b''):
@@ -43,45 +58,27 @@ def _file_hash(path: Path) -> str:
     return content.hexdigest()
 
 
-def _digest(base: Path, paths: list[Path]) -> str:
-    digest = hashlib.sha256()
-    for path in sorted(set(paths)):
-        digest.update(path.relative_to(base).as_posix().encode() + b'\0')
-        if not path.is_file():
-            digest.update(b'missing\0')
-            continue
-        digest.update(bytes.fromhex(_file_hash(path)))
-    return digest.hexdigest()
+def digest(root: Path, files: set[str]) -> str:
+    combined = hashlib.sha256()
+    for name in sorted(files):
+        path = root / name
+        if path.name.startswith('.env') or path.name in ('auth.db', 'credentials.json'):
+            raise ValueError('remove private configuration from the candidate')
+        if not path.is_file() or path.is_symlink() or path.resolve() != root.resolve() / name:
+            raise ValueError(f'invalid source path: {name}')
+        combined.update(name.encode() + b'\0' + bytes.fromhex(file_hash(path)))
+    return combined.hexdigest()
 
 
-def candidate(root: Path, exe: Path | None = None, flow: Path | None = None, portable: bool = False) -> dict:
-    """Identify this run's inputs, including dirty/untracked code. Never reuse another run."""
-    def git(*args):
-        return subprocess.check_output(['git', *args], cwd=root).decode().strip()
-
-    paths = git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-                'crates', 'runtime', 'scripts', '.agents/skills/omp-bot-ui-qa', 'Cargo.*', 'bun.*',
-                'package.json', 'tsconfig*.json', '.cargo', 'rust-toolchain*')
-    inputs = [root / p for p in paths.split('\0') if p and not p.endswith('.md') and not Path(p).name.startswith('.env')]
-    if not portable:
-        inputs += list((root / 'vendor/oh-my-pi/packages/natives/native').glob('pi_natives.*.node'))
-    result = {
-        'kind': 'package' if portable else 'qa-tooling' if exe else 'source',
-        'head': git('rev-parse', 'HEAD'), 'source_sha256': _digest(root, inputs),
-        'spec_sha256': _digest(root, list((root / 'docs/manual-acceptance').glob('m[0-9]*.md'))),
-        'config_sha256': hashlib.sha256('\0'.join(os.environ.get(k, '') for k in (
-            'RUSTFLAGS', 'CARGO_BUILD_TARGET', 'CARGO_PROFILE_DEV_DEBUG', 'BUN_OPTIONS', 'RUST_TEST_THREADS',
-        )).encode()).hexdigest(),
+def candidate(root: Path) -> dict:
+    files = paths(root) - {SDK}
+    specs = {p for p in files if p.startswith('docs/manual-acceptance/')}
+    sources = {p for p in files if p.startswith(('clients/', 'runtime/', 'scripts/', 'assets/'))
+               or p in ('package.json', 'bun.lock', '.gitmodules', 'bunfig.toml')}
+    return {
+        'head': git(root, 'rev-parse', 'HEAD'),
+        'sdk': git(root, 'ls-files', '--stage', '--', SDK),
+        'source_sha256': digest(root, sources),
+        'spec_sha256': digest(root, specs),
+        'docs_sha256': digest(root, {p for p in files - specs if p.endswith('.md')}),
     }
-    if exe:
-        result['exe_sha256'] = _file_hash(exe)
-    if portable:
-        # The runtime is delivered with the exe. Never walk the user's data/ or auth files.
-        runtime = exe.parent / 'runtime'
-        delivered = [p for p in runtime.rglob('*') if p.is_file() and not p.name.startswith('.env')]
-        if not delivered:
-            raise ValueError('missing portable runtime')
-        result['package_sha256'] = _digest(exe.parent, [exe, *delivered])
-    if flow:
-        result['flow_sha256'] = _file_hash(flow)
-    return result

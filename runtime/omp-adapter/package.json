@@ -1,0 +1,11 @@
+{
+  "name": "@omp-bot/omp-adapter",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./history": "./src/history.ts",
+    "./transcript": "./src/transcript.ts"
+  }
+}

@@ -1,0 +1,202 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Transcripts } from "@omp-bot/omp-adapter/transcript";
+import type { Page } from "./transcript.ts";
+
+const header = { type: "session", version: 3, id: "s" };
+const source = { conversation: "c", sdk: header.id, file: "s.jsonl" };
+const answer = (id: string, parentId: string | null, text = id) => ({
+  id,
+  parentId,
+  type: "message",
+  message: { role: "assistant", content: text, stopReason: "stop" },
+});
+const marker = (id: string, parentId: string) => ({ type: "custom", id, parentId, customType: "metadata" });
+
+async function trial(fn: (t: Transcripts, write: (rows: object[]) => void, dir: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "v5-projection-"));
+  try {
+    await fn(
+      new Transcripts(dir, dir),
+      (rows) => {
+        const body = [header, ...rows].map((r) => JSON.stringify(r)).join("\n");
+        writeFileSync(join(dir, source.file), body + "\n");
+      },
+      dir,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("collapse metadata tips and invalidate cursors after same length rewrites", () =>
+  trial(async (t, write) => {
+    const graph = (text: string) => [
+      answer("root", null),
+      answer("A", "root"),
+      marker("A-receipt", "A"),
+      marker("fork", "root"),
+      answer("B", "fork"),
+      marker("B-receipt", "B"),
+      marker("return", "A"),
+      answer("A2", "return", text),
+      marker("A2-receipt", "A2"),
+    ];
+    write(graph("Newest"));
+    const tips = (await t.list(() => [source], "branches", {})) as Page;
+    expect(tips.items.map((i) => i.id).sort()).toEqual(["A2", "B"]);
+    expect(tips.items.filter((i) => i.active).map((i) => i.id)).toEqual(["A2"]);
+    const first = (await t.list(() => [source], "history", { limit: 1 })) as Page;
+    expect(first.items[0]!.text).toBe("Newest");
+    expect(first.next).toBeTruthy();
+    write(graph("Change"));
+    await expect(t.list(() => [source], "history", { cursor: first.next! })).rejects.toThrow(
+      "stale_cursor",
+    );
+    expect((await t.list(() => [source], "search", { query: "Newest" })).items).toHaveLength(0);
+    expect((await t.list(() => [source], "search", { query: "Change" })).items).toHaveLength(1);
+  }));
+
+test("page by byte budget and reject malformed content without leaking internals", () =>
+  trial(async (t, write) => {
+    const rows: object[] = Array.from({ length: 70 }, (_, i) =>
+      answer("id" + i, i ? "id" + (i - 1) : null, "Match" + "汉".repeat(4096)),
+    );
+    rows.push({
+      type: "message",
+      parentId: "id69",
+      id: "last",
+      message: {
+        role: "user",
+        content: [
+          { type: "thinking", thinking: "PRIVATE" },
+          { type: "image", data: "blob:sha256:../unauthorized", mimeType: "image/png" },
+          { type: "unknown", data: "PRIVATE" },
+        ],
+      },
+    });
+    write(rows);
+    let cursor: string | undefined,
+      count = 0;
+    const ids = [];
+    do {
+      const p = (await t.list(() => [source], "search", { cursor, query: "match", limit: 100 })) as Page;
+      expect(Buffer.byteLength(JSON.stringify(p))).toBeLessThan(256 * 1024);
+      expect(p.items.length).toBeGreaterThan(0);
+      ids.push(...p.items.map((i) => i.id));
+      cursor = p.next ?? undefined;
+      if (++count > 70) throw Error("stalled");
+    } while (cursor);
+    expect(count).toBeGreaterThan(1);
+    expect(ids).toEqual(Array.from({ length: 70 }, (_, i) => "id" + (69 - i)));
+    const page = await t.list(() => [source], "history", { limit: 1 });
+    expect(JSON.stringify(page)).not.toMatch(/PRIVATE|unauthorized/);
+    const q = { id: "last", version: page.version };
+    await expect(t.part(source, { ...q, index: 0 })).rejects.toThrow("attachment_unavailable");
+    await expect(t.part(source, { ...q, offset: -1 })).rejects.toThrow("bad_offset");
+    await expect(t.part(source, { ...q, leaf: "missing" })).rejects.toThrow("invalid_branch");
+  }));
+
+test("match preview and search boundaries for split text and unicode", () =>
+  trial(async (t, write, dir) => {
+    const content = (text: string) => ({ type: "text", text });
+    const long = "字".repeat(16383) + "🌿suffix";
+    write([
+      { ...marker("padding", "root"), parentId: null, data: "x".repeat(1024 * 1024) },
+      {
+        type: "message",
+        id: "one",
+        parentId: "padding",
+        message: { role: "user", content: [content("part1"), content("part2")] },
+      },
+      answer("two", "one", long),
+    ]);
+    const full = (await t.list(() => [source], "history", {})) as Page;
+    const { project, indexed } = await import("@omp-bot/omp-adapter/history");
+    const preview = await project(dir, source);
+    expect(full.items[0]!.text).toBe("part1\npart2");
+    expect(preview.items[0]!.text).toBe(full.items[0]!.text);
+    expect((await indexed(dir, source, preview.hint!)).items).toEqual(preview.items);
+    expect((await t.list(() => [source], "search", { query: "part1part2" })).items).toHaveLength(0);
+    expect((await t.list(() => [source], "search", { query: "part1\npart2" })).items).toHaveLength(1);
+    expect(preview.items[1]!.text).toBe("字".repeat(16383));
+    expect(preview.items[1]!.truncated).toBe(true);
+    expect((await t.list(() => [source], "search", { query: "🌿suffix" })).items).toHaveLength(1);
+  }));
+
+test("share only concurrent scans of the same journal version", () =>
+  trial(async (_t, write, dir) => {
+    const { scan } = await import("../../omp-adapter/src/journal.ts");
+    write([answer("first", null)]);
+    const [left, right] = await Promise.all([scan(dir, source), scan(dir, source)]);
+    expect(left.graph === right.graph).toBe(true);
+    expect(left.bytes === right.bytes).toBe(true);
+    const next = await scan(dir, source);
+    expect(next.bytes === left.bytes).toBe(false);
+    const other = { ...source, file: "copy.jsonl" };
+    writeFileSync(join(dir, other.file), left.bytes);
+    const [ok, copy, bad] = await Promise.allSettled([
+      scan(dir, source),
+      scan(dir, other),
+      scan(dir, { ...source, sdk: "unrelated" }),
+    ]);
+    expect(ok.status).toBe("fulfilled");
+    expect(copy.status).toBe("fulfilled");
+    if (ok.status === "fulfilled" && copy.status === "fulfilled")
+      expect(ok.value.graph === copy.value.graph).toBe(false);
+    expect(bad.status).toBe("rejected");
+    const stale = scan(dir, source).catch(() => null);
+    write([answer("revision", null)]);
+    const live = await scan(dir, source);
+    const previous = await stale;
+    expect(previous === null || previous.version !== live.version).toBe(true);
+    expect(live.leaf).toBe("revision");
+    writeFileSync(join(dir, source.file), "{");
+    const rejected = await Promise.allSettled([scan(dir, source), scan(dir, source)]);
+    expect(rejected.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    write([answer("recovered", null)]);
+    expect((await scan(dir, source)).leaf).toBe("recovered");
+  }));
+
+test("preserve unicode paths and reject malformed bytes across parser batches", () =>
+  trial(async (t, write, dir) => {
+    const { project } = await import("@omp-bot/omp-adapter/history");
+    const { readFileSync } = await import("node:fs");
+    const text = '路径🌿 e\u0301 " line\n\\第二行';
+    const entries = [answer("原点🌿", null), answer("叶A", "原点🌿", text)];
+    let parent = "叶A";
+    const chain = Array.from({ length: 1600 }, (_, i) => {
+      const next = answer("节点" + i, parent, "中文🌿".repeat(40) + i);
+      parent = next.id;
+      return next;
+    });
+    write([...entries, ...chain, { ...answer("叶B", "原点🌿", "旁支"), activeLeafId: parent }]);
+    const active = await project(dir, source);
+    expect(active.items.at(-1)?.id).toBe(parent);
+    const found = (await t.list(() => [source], "search", { query: 'É "' })) as Page;
+    expect(found.items.map((i) => [i.id, i.text])).toEqual([["叶A", text]]);
+    const tips = (await t.list(() => [source], "branches", {})) as Page;
+    expect(tips.items.map((i) => [i.id, i.active])).toEqual([
+      [parent, true],
+      ["叶B", false],
+    ]);
+    const path = join(dir, source.file);
+    const raw = readFileSync(path);
+    expect(raw.byteLength).toBeGreaterThan(512 * 1024);
+    raw[raw.lastIndexOf("旁支")] = 0xff;
+    writeFileSync(path, raw);
+    await expect(project(dir, source)).rejects.toThrow();
+    for (const invalid of [
+      [...entries, answer("原点🌿", "叶A")],
+      [answer("自指", "自指")],
+      [answer("叶", "根"), answer("根", null)],
+    ]) {
+      write(invalid);
+      await expect(project(dir, source)).rejects.toThrow("broken_graph");
+    }
+    write(entries);
+    writeFileSync(path, Buffer.concat([readFileSync(path), Buffer.from("\n")]));
+    await expect(t.list(() => [source], "history", {})).rejects.toThrow("history_unavailable");
+  }));

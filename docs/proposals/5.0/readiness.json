@@ -1,0 +1,703 @@
+{
+  "scope": "single workspace, Apple M1, Bun and pinned SDK with synthetic loopback",
+  "readyFor": [
+    "TypeScript service",
+    "SDK adapter",
+    "shared Swift protocol"
+  ],
+  "releaseReady": false,
+  "windowsTested": false,
+  "realProviderRequiredForDevelopment": false,
+  "environment": {
+    "base": "df4177b0c718e2c416fbe36137c04fe7ac29e04d",
+    "priorStagedTree": "1f440563e219b2de5eb49c59439da041d23b0ce2",
+    "target": "dev5.0",
+    "host": {
+      "os": "macOS 27.3.1",
+      "arch": "arm64",
+      "chip": "Apple M1",
+      "logicalCPUs": 8,
+      "ramBytes": 8589934592
+    },
+    "bun": "1.5.0",
+    "swift": "6.4.4 -O",
+    "typescript": "7.0.2",
+    "zod": "4.6.7",
+    "rust": "nightly-2026-12-14",
+    "nativeProfile": "local",
+    "sdk": {
+      "version": "19.8.14",
+      "revision": "3766207235cff9469925705895436938820722e6",
+      "provider": "validation",
+      "api": "openai-completions",
+      "model": "loopback",
+      "realSDK": true,
+      "realProvider": false
+    },
+    "scope": {
+      "workspaces": 1,
+      "runnerProcesses": 1,
+      "window": false,
+      "bot": false,
+      "systemServiceInstalled": false,
+      "windowsTested": false
+    },
+    "isolation": [
+      "environment allow-list",
+      "separate fixture roots",
+      "macOS sandbox denied home and non-loopback networks",
+      "no credentials or network model"
+    ],
+    "timingUnits": "ms",
+    "sampleType": "proc_pid_rusage.ri_phys_footprint",
+    "memoryRawUnits": "bytes",
+    "memoryAggregateUnits": "MiB",
+    "forcedGC": false,
+    "quantiles": "nearest rank except conventional median",
+    "strictThresholdMs": 16,
+    "serviceUnavailableSeconds": 600,
+    "recoveryStopSignals": [
+      "SIGKILL"
+    ],
+    "offlineSDK": true,
+    "modelTraffic": "Isolated local loopback SSE only"
+  },
+  "sourcesSha256": {
+    "bun.lock": "92c723d7b4d5dacdf53b0c8d0e6e096a356b5e4f35b270965a5ec4aea6439050",
+    "docs/manual-acceptance/m50.md": "d243bd8dc04cafa6b1a0de13fbe1fbedb1d59031608d9bafc629d6e177b9b906",
+    "package.json": "d698ca47caae73732d024327313f7f3ce011a20dd2fcedb83329729442a202ec",
+    "runtime/omp-adapter/package.json": "8cec42081fb1e392769090995a7885da3b9065e164394a6c4488ecc3b140c8d9",
+    "runtime/omp-adapter/src/entry.ts": "daea86a8e261df5f4185e92c91fab32bde938d5a27241f556ca32b00204a072a",
+    "runtime/omp-adapter/src/history.ts": "9583bea45673c39f626500a652f8ea07dcffb7382b0a9248dfb126b1628c19ba",
+    "runtime/omp-adapter/src/index.ts": "143344b1120be8e3067844e34867b00f2c091014e1a062148e9b96927a54ff83",
+    "runtime/omp-adapter/src/journal.ts": "b45ae21308571c58891e79d9700b7ca44625cc9f1f3072f2ab783a602abd312e",
+    "runtime/omp-adapter/src/transcript.ts": "7cc9098d5f9d670acc193243b496773e9cc3cba242f3a5485a5482755bb75d80",
+    "runtime/omp-adapter/tests/archive.ts": "e6c91583c99b489cee0818af1b4fcb4c4a1f61eed1f52793486edaa259b6fa3c",
+    "runtime/omp-adapter/tests/corpus.ts": "be3ab8372473a20efc82e30e695e24a5e5824a3e0e9738dca68ce5562b8f0f81",
+    "runtime/v5/channel.ts": "0e43ef097d1ece24a3a229cb0bb44e386968300d9cbea87578fc1a8471dbbe70",
+    "runtime/v5/package.json": "29c2e47fe22d5661872071240cda44248870d03228e01f9b7a500532c7945808",
+    "runtime/v5/profile.ts": "7addc096cd295f864184a3a14728deb26a8ebbf4409a2c30c34a91ac1b24352a",
+    "runtime/v5/protocol.ts": "fde82e6055fb3bc74e17cf7f64a7d9b1b5d1e01896ef6bb391ff4240e7528b9d",
+    "runtime/v5/runner/main.ts": "68dadfd38df7393eb39cfdf4fcd299c700a76dbba8e3d881411908bed3461b25",
+    "runtime/v5/server/coordinator.ts": "423d638b5a02424290e754d0b9f2bd3743fb1df03053734a5fce390a4c057175",
+    "runtime/v5/server/ledger.ts": "d304df1be111b7ead9487b23f4ce65fafcf339de0e073d6f538f658fc5a1b667",
+    "runtime/v5/server/main.ts": "e6f1a2775b031e7e106432b21bba036c3c3781cfc447fc153e9eb2abbe0e8521",
+    "runtime/v5/server/review.ts": "130d14332d8262a67089e6444f4f7a67999528cbe91bf39c06dde0082cc09fa8",
+    "runtime/v5/tests/archive.journey.test.ts": "bf25775240055f8815c13eecbb2c2ee6f90128ed87b84142d6cc1f014ef27f89",
+    "runtime/v5/tests/archive.ts": "1a3f2bcdc9199071b3d35260f011680eaa9f077873601b9a512e6fa287558b72",
+    "runtime/v5/tests/branches.journey.test.ts": "dd45be55c31cf555fff088967669bdb48a9f9537b3944e3ef8b233077f5d134b",
+    "runtime/v5/tests/fault.ts": "349e5726436741d5d93ee8838d3ba4c6c735ce06e8332ed38cdc486f9ea87d8c",
+    "runtime/v5/tests/fixture.ts": "1cec77e87542ac3a0e76c0de1fe757f7e7ad877f52b78411499a69b8386490ef",
+    "runtime/v5/tests/footprint.ts": "85315e51e2ff1986de0038b7ed3c879740607c900e8e1e419bfa256c4db4c0b9",
+    "runtime/v5/tests/history.test.ts": "d361bcd672cccdfb8e49847409ca6a2d225a61435fd39d955b4a619e124b3365",
+    "runtime/v5/tests/ledger.test.ts": "c5c621183242c608f75adb0e1598fb2261d0fb636e90ba90415419efccf0fb48",
+    "runtime/v5/tests/loopback.ts": "24c3b41df69e7b2d87ba2c7c13506ab221495ea75c70e6cc71ffbfa877d69dff",
+    "runtime/v5/tests/measure.ts": "480ebace2c99eb91a1345f6cb3217c08eb4098a28950a0778818c9bf2d733338",
+    "runtime/v5/tests/mixed.ts": "7a721d67cb159c996e75e547ac61333a9fa7db9e5f01ed673990034e2e930943",
+    "runtime/v5/tests/offline.journey.test.ts": "e9713eea58bd2efd49ad47d929e64c6288dcd3b0b823a8a060eb8494cd9e1138",
+    "runtime/v5/tests/offline.ts": "34fa268e32f1edbc1938966923d67fd4ff16de8f5b6c2907ea999dbb91c6b341",
+    "runtime/v5/tests/projection.test.ts": "ffd05ed1e5b1df0abfc4a2b70cbff6c2841a5105fe2e099e23a5135fb8f114e3",
+    "runtime/v5/tests/recovery.journey.test.ts": "dbdeb7556b0435990222220073dc6123aa60440861949a28c6875c033c024525",
+    "runtime/v5/tests/recovery.test.ts": "0e26e37a5b55fff1bad53b1e416932e10564549097ab86dc197a038f1243d68b",
+    "runtime/v5/tests/service.journey.test.ts": "e5583cb7f5885655ae6a6c323afad4c13f79ca5fd9708dbd85331112318f18f5",
+    "runtime/v5/tests/stability.ts": "782c24802ef9aee110237d63ade4d498cc675581b6affc6c0fba9e78682ae34b",
+    "runtime/v5/tests/swift/Headless.swift": "fcf2b9fc0130a5038f5a0d3c90728dd7c28e1c9b3e606812286367062fc43e38",
+    "runtime/v5/tests/transcript.journey.test.ts": "0d8be7e50fe101cce25a2f3a831cff33d62cf2c0af162c44a8b3ba00024fcadb",
+    "runtime/v5/tests/transcript.ts": "93ff9d13ccdd53ca89a1c8f791f41b8af18157a3dbb0305efb4a4318c449f5e2",
+    "runtime/v5/tsconfig.json": "ae09784a1ecfab0cfaaab712d605d905bd4ac1e0fb5c315543bcfb4115ac11b4",
+    "scripts/gate.py": "589322538c85af17f6f3567cfe10c18c3bdc62c18881ea47a5d9be3939bbdaa4",
+    "scripts/gate_lib/cases.py": "a524ba78f6739902cc1b42a9a948644f945758b31f3ef50691504a9e3e41702e",
+    "scripts/test_gate.py": "294d9451981f8785c5c9ce43472cb811e977e9fbc55c2bc861c0207019c78a1d"
+  },
+  "cases": {
+    "tests": 80,
+    "assertions": 1163,
+    "seconds": 134.434262,
+    "layers": {
+      "L1": 16,
+      "L2.5": 64
+    }
+  },
+  "gates": {
+    "shuffled": [
+      {
+        "seed": 271108,
+        "tests": 80,
+        "assertions": 1163,
+        "seconds": 133.522917,
+        "layers": {
+          "L1": 16,
+          "L2.5": 64
+        }
+      },
+      {
+        "seed": 830921,
+        "tests": 80,
+        "assertions": 1163,
+        "seconds": 135.259792,
+        "layers": {
+          "L1": 16,
+          "L2.5": 64
+        }
+      },
+      {
+        "seed": 508043,
+        "tests": 80,
+        "assertions": 1163,
+        "seconds": 146.53372,
+        "layers": {
+          "L1": 16,
+          "L2.5": 64
+        }
+      }
+    ],
+    "fast": "passed",
+    "scripts": 27,
+    "tsc": "passed",
+    "earlierPR": "failed",
+    "stoppedAt": "Rust L1/L2/L2.5",
+    "earlier": {
+      "tests": 76,
+      "assertions": 1138,
+      "seconds": 116.768101,
+      "layers": {
+        "L1": 16,
+        "L2.5": 60
+      }
+    }
+  },
+  "offline": {
+    "idleMs": 15000,
+    "approvalMs": 40000,
+    "firstMs": 16.156208000000106,
+    "secondMs": 16155.437708000001,
+    "deadlineMs": 39980,
+    "deniedMs": 39996.273582999995,
+    "releasedMs": 55042.683542,
+    "checks": 38,
+    "absentMs": 600007.520792,
+    "wallMs": 601232,
+    "reconciledMs": 56.40775000001304,
+    "nextMs": 1237.5962500000605,
+    "receipts": 4,
+    "posts": 5,
+    "decisions": 0,
+    "memoryMiB": [
+      {
+        "startMs": 15301.543957999998,
+        "median": 210.20445251464844
+      },
+      {
+        "startMs": 33981.655291999996,
+        "median": 213.79822540283203
+      },
+      {
+        "startMs": 39996.471374999994,
+        "median": 214.75135040283203
+      }
+    ]
+  },
+  "cancellation": {
+    "queued": {
+      "ack": {
+        "n": 40,
+        "median": 0.32847900000069785,
+        "p95": 0.7835830000003625,
+        "p99": 3.94733400000041,
+        "p999": 3.94733400000041,
+        "max": 3.94733400000041
+      },
+      "done": {
+        "n": 40,
+        "median": 0.37539550000110466,
+        "p95": 1.4417090000001735,
+        "p99": 5.4539999999997235,
+        "p999": 5.4539999999997235,
+        "max": 5.4539999999997235
+      },
+      "atLeast1s": 0
+    },
+    "active": {
+      "ack": {
+        "n": 40,
+        "median": 0.24320799999986775,
+        "p95": 1.407333999999537,
+        "p99": 2.843417000000045,
+        "p999": 2.843417000000045,
+        "max": 2.843417000000045
+      },
+      "done": {
+        "n": 40,
+        "median": 16.76806299999953,
+        "p95": 18.108124999998836,
+        "p99": 24.904457999999067,
+        "p999": 24.904457999999067,
+        "max": 24.904457999999067
+      },
+      "atLeast1s": 0
+    },
+    "approval": {
+      "ack": {
+        "n": 40,
+        "median": 0.4442704999983107,
+        "p95": 1.4432919999999285,
+        "p99": 2.996291999999812,
+        "p999": 2.996291999999812,
+        "max": 2.996291999999812
+      },
+      "done": {
+        "n": 40,
+        "median": 16.769062499998654,
+        "p95": 18.101000000000568,
+        "p99": 24.875957999998718,
+        "p999": 24.875957999998718,
+        "max": 24.875957999998718
+      },
+      "atLeast1s": 0
+    }
+  },
+  "swiftRecovery": {
+    "swiftClients": 2,
+    "attempts": 2,
+    "distinctTasks": 1,
+    "observedUncertain": true,
+    "decisions": 1,
+    "decisionReissued": true,
+    "messages": 2,
+    "requests": 2
+  },
+  "transfer": {
+    "entries": 7,
+    "searchHits": 3,
+    "attachmentCount": 3,
+    "spillMatches": true,
+    "toolTextBytes": 600059,
+    "writes": 0,
+    "startedRunner": false,
+    "modelPosts": 0
+  },
+  "bindings": [
+    {
+      "id": "M50.1-01",
+      "layer": "L1",
+      "test": "ledger.test.ts::recover FIFO before admitting later work"
+    },
+    {
+      "id": "M50.1-02",
+      "layer": "L1",
+      "test": "ledger.test.ts::deduplicate and fence transitions"
+    },
+    {
+      "id": "M50.1-03",
+      "layer": "L1",
+      "test": "ledger.test.ts::preserve cancellation and quarantine uncertain runs"
+    },
+    {
+      "id": "M50.1-04",
+      "layer": "L1",
+      "test": "ledger.test.ts::no acknowledgement on failed commit"
+    },
+    {
+      "id": "M50.1-05",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::protect the local control endpoint"
+    },
+    {
+      "id": "M50.1-06",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::rediscover tasks after losing client state"
+    },
+    {
+      "id": "M50.1-07",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::deduplicate simultaneous retries across clients"
+    },
+    {
+      "id": "M50.2-01",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::recover committed queue and lost reply"
+    },
+    {
+      "id": "M50.2-02",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::finish after last client exits"
+    },
+    {
+      "id": "M50.2-03",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::reattach to a live SDK stream"
+    },
+    {
+      "id": "M50.2-04",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::finish offline and deliver once"
+    },
+    {
+      "id": "M50.2-05",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::reconcile a durable SDK completion"
+    },
+    {
+      "id": "M50.2-06",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::never replay an ambiguous effect"
+    },
+    {
+      "id": "M50.2-07",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::rebind live approval and reject stale answers"
+    },
+    {
+      "id": "M50.2-08",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::deny and expire without reading contents"
+    },
+    {
+      "id": "M50.2-09",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::cancel without disturbing other conversations"
+    },
+    {
+      "id": "M50.2-10",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::recover prepared owner across dispatch gap"
+    },
+    {
+      "id": "M50.2-11",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::drop authority when approval owner dies"
+    },
+    {
+      "id": "M50.2-12",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::advance FIFO after cancelling a live turn"
+    },
+    {
+      "id": "M50.2-13",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::cancel before initial authorization without poisoning the next run"
+    },
+    {
+      "id": "M50.2-14",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::recover the same committed approval once"
+    },
+    {
+      "id": "M50.2-15",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::recover a lost completion acknowledgement"
+    },
+    {
+      "id": "M50.2-16",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::revoke approval on focus change without mutating snapshots"
+    },
+    {
+      "id": "M50.2-17",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::reap only idle execution processes"
+    },
+    {
+      "id": "M50.2-18",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::keep the backlog through repeated server kills"
+    },
+    {
+      "id": "M50.2-19",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::requeue a lost preparation before any execution permit"
+    },
+    {
+      "id": "M50.2-20",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::keep an issued permit uncertain when both processes disappear"
+    },
+    {
+      "id": "M50.2-21",
+      "layer": "L2.5",
+      "test": "offline.journey.test.ts::release a disconnected runner only after every result is durable"
+    },
+    {
+      "id": "M50.2-22",
+      "layer": "L2.5",
+      "test": "offline.journey.test.ts::retain an unconfirmed result until acknowledged by the returning server"
+    },
+    {
+      "id": "M50.2-23",
+      "layer": "L2.5",
+      "test": "offline.journey.test.ts::do not let an orphan deadline interrupt new work after takeover"
+    },
+    {
+      "id": "M50.2-24",
+      "layer": "L2.5",
+      "test": "offline.journey.test.ts::start the grace period on loss of the receipt consumer"
+    },
+    {
+      "id": "M50.3-01",
+      "layer": "L1",
+      "test": "history.test.ts::validate graph and file identity"
+    },
+    {
+      "id": "M50.3-02",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::browse cold and resume the original branch"
+    },
+    {
+      "id": "M50.3-03",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::refuse missing SDK history"
+    },
+    {
+      "id": "M50.3-04",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::reject a changed file behind a hot SDK session"
+    },
+    {
+      "id": "M50.3-05",
+      "layer": "L2.5",
+      "test": "service.journey.test.ts::bound resident sessions while keeping active work"
+    },
+    {
+      "id": "M50.3-06",
+      "layer": "L1",
+      "test": "history.test.ts::accept the SDK title slot before the session header"
+    },
+    {
+      "id": "M50.3-07",
+      "layer": "L2.5",
+      "test": "archive.journey.test.ts::read a bounded page from large SDK files without running the agent"
+    },
+    {
+      "id": "M50.3-08",
+      "layer": "L1",
+      "test": "history.test.ts::keep offsets separate from history and recovery proof"
+    },
+    {
+      "id": "M50.3-09",
+      "layer": "L2.5",
+      "test": "archive.journey.test.ts::maintain the disposable tail index outside the read path"
+    },
+    {
+      "id": "M50.3-10",
+      "layer": "L1",
+      "test": "history.test.ts::reject partial batch parsing and invalid bytes"
+    },
+    {
+      "id": "M50.4-01",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::page the entire SDK archive with versioned cursors"
+    },
+    {
+      "id": "M50.4-02",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::compare complete search results with SDK and visible history"
+    },
+    {
+      "id": "M50.4-03",
+      "layer": "L2.5",
+      "test": "branches.journey.test.ts::fork navigate and resume both branches without contaminating context"
+    },
+    {
+      "id": "M50.4-04",
+      "layer": "L2.5",
+      "test": "branches.journey.test.ts::recover a durable branch move without another write"
+    },
+    {
+      "id": "M50.4-05",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::keep the full archive separate from compacted and reset model context"
+    },
+    {
+      "id": "M50.4-06",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::round trip tool output and inline and external SDK attachments"
+    },
+    {
+      "id": "M50.4-07",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::fail closed on invalid attachment references and corrupted bytes"
+    },
+    {
+      "id": "M50.4-08",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::match approved tool results after cold reopen"
+    },
+    {
+      "id": "M50.4-09",
+      "layer": "L1",
+      "test": "projection.test.ts::collapse metadata tips and invalidate cursors after same length rewrites"
+    },
+    {
+      "id": "M50.4-10",
+      "layer": "L1",
+      "test": "projection.test.ts::page by byte budget and reject malformed content without leaking internals"
+    },
+    {
+      "id": "M50.4-11",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::run SDK soft compaction before a cold follow up"
+    },
+    {
+      "id": "M50.4-12",
+      "layer": "L2.5",
+      "test": "branches.journey.test.ts::require the exact target in a recovered checkout receipt"
+    },
+    {
+      "id": "M50.4-13",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::recover SDK spills and recorded media without reopening source paths"
+    },
+    {
+      "id": "M50.4-14",
+      "layer": "L1",
+      "test": "projection.test.ts::match preview and search boundaries for split text and unicode"
+    },
+    {
+      "id": "M50.4-15",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::keep successful transcript and search terms out of product rows"
+    },
+    {
+      "id": "M50.4-16",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::reject a completion referring to an earlier turn"
+    },
+    {
+      "id": "M50.4-17",
+      "layer": "L2.5",
+      "test": "archive.journey.test.ts::enumerate every workspace search hit across a restart"
+    },
+    {
+      "id": "M50.4-18",
+      "layer": "L2.5",
+      "test": "branches.journey.test.ts::preserve SDK reductions across a branch round trip"
+    },
+    {
+      "id": "M50.4-19",
+      "layer": "L2.5",
+      "test": "archive.journey.test.ts::deliver the tail index with an offline completion"
+    },
+    {
+      "id": "M50.4-20",
+      "layer": "L2.5",
+      "test": "archive.journey.test.ts::recover offsets from the same validated receipt scan"
+    },
+    {
+      "id": "M50.4-21",
+      "layer": "L2.5",
+      "test": "archive.journey.test.ts::keep the queue live when index writes fail"
+    },
+    {
+      "id": "M50.4-22",
+      "layer": "L1",
+      "test": "projection.test.ts::share only concurrent scans of the same journal version"
+    },
+    {
+      "id": "M50.4-23",
+      "layer": "L2.5",
+      "test": "archive.journey.test.ts::keep snapshots serviceable under simultaneous cold queries"
+    },
+    {
+      "id": "M50.4-24",
+      "layer": "L2.5",
+      "test": "transcript.journey.test.ts::bind search cursors to the SDK spill versions"
+    },
+    {
+      "id": "M50.4-25",
+      "layer": "L1",
+      "test": "projection.test.ts::preserve unicode paths and reject malformed bytes across parser batches"
+    },
+    {
+      "id": "M50.5-01",
+      "layer": "L1",
+      "test": "recovery.test.ts::migrate prior decisions and atomically resolve only the reviewed attempt"
+    },
+    {
+      "id": "M50.5-02",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::resolve or abandon a quarantined task with a fresh review"
+    },
+    {
+      "id": "M50.5-03",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::retry in place without replaying a committed approval"
+    },
+    {
+      "id": "M50.5-04",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::survive both sides of the manual resolution commit"
+    },
+    {
+      "id": "M50.5-05",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::fence concurrent reviewers and changed evidence"
+    },
+    {
+      "id": "M50.5-06",
+      "layer": "L1",
+      "test": "recovery.test.ts::require a live review and the original position on the active path"
+    },
+    {
+      "id": "M50.5-07",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::retry an unconfirmed response on the same live runner"
+    },
+    {
+      "id": "M50.5-08",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::retire an old undelivered result after a manual retry"
+    },
+    {
+      "id": "M50.5-09",
+      "layer": "L1",
+      "test": "recovery.test.ts::bound review work and disclose past approvals across retries"
+    },
+    {
+      "id": "M50.5-10",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::require a separate decision after losing a retry in flight"
+    },
+    {
+      "id": "M50.5-11",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::do not repeat an approved tool after losing its final marker"
+    },
+    {
+      "id": "M50.5-12",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::block a manual retry when the missing receipt reappears"
+    },
+    {
+      "id": "M50.5-13",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::fence a committed retry when the reviewed journal is restored before dispatch"
+    },
+    {
+      "id": "M50.5-14",
+      "layer": "L2.5",
+      "test": "recovery.journey.test.ts::reject a plausible receipt outside the authorized branch"
+    }
+  ],
+  "performanceFollowup": {
+    "status": "stopped_by_request",
+    "workItem": "T30",
+    "longRunComplete": false,
+    "eightHourRunStarted": false,
+    "windowsMeasured": false,
+    "automaticRestart": false
+  },
+  "artifacts": [
+    {
+      "name": "omp-bot-dev5-m50-mac.zip",
+      "bytes": 868182,
+      "sha256": "adc482373cd7d29f738b2f18c0889103ba53b5b7ac44aa83f49d8066a5f76ee6",
+      "scope": "M50 and selected samples"
+    },
+    {
+      "name": "omp-bot-dev5-deferred-mac.zip",
+      "bytes": 824862,
+      "sha256": "016ddd5a3216f68e8ad55073764f23242eb4a3762aa1dd46b53c4e299772243d",
+      "scope": "raw completed batches and two incomplete measurement windows"
+    }
+  ]
+}

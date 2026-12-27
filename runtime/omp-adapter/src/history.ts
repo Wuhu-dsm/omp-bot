@@ -1,0 +1,221 @@
+import { prefix, canSelect, isReduction } from "./entry.ts";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { sessionPath, current, stamp, scan, type Binding } from "./journal.ts";
+export { sessionPath, current, type Binding } from "./journal.ts";
+
+export type Message = { id: string; role: "user" | "assistant"; text: string; truncated?: true };
+export type Marker = { id: string; attempt: string; sdk: string; answer: string };
+export const checkoutType = "omp-bot.v5.checkout";
+export const completeType = "omp-bot.v5.completed";
+export type Page = {
+  version: string;
+  items: Message[];
+  proof?: Marker & { receipt: string; checkout: boolean };
+  checkpointFound?: boolean;
+  hint?: string;
+};
+type Range = [string, number, number];
+export const indexThreshold = 1024 * 1024;
+const maxSpan = 1024 * 1024,
+  maxHint = 8192;
+const checksum = (raw: string) => createHash("sha256").update(raw).digest("hex");
+
+type Entry = {
+  type: string;
+  id: string;
+  parentId: string | null;
+  activeLeafId?: string | null;
+  message?: { role: string; content: unknown; stopReason?: string };
+  customType?: string;
+  data?: Marker;
+};
+function text(content: unknown) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((x) => x?.type === "text" && typeof x.text === "string")
+    .map((x) => x.text)
+    .join("\n");
+}
+
+function visible(row: Entry): Message | undefined {
+  if (row.type !== "message" || !row.message) return;
+  const { role, content } = row.message;
+  if (role !== "assistant" && role !== "user") return;
+  const value = text(content);
+  const message: Message = { id: row.id, role, text: prefix(value, 16384) };
+  if (message.text.length < value.length) message.truncated = true;
+  return message;
+}
+
+function encodeHint(b: Binding, version: string, ranges: Range[]) {
+  if (!ranges.length || ranges.at(-1)![2] - ranges[0]![1] > maxSpan) return;
+  const data = JSON.stringify([1, b.sdk, b.file, version, ranges]);
+  if (Buffer.byteLength(data) + 64 > maxHint) return;
+  return checksum(data) + data;
+}
+
+/** Strictly read-only adapter for v3 JSONL. Never import the agent, repair or open a SessionManager here. */
+export async function project(
+  directory: string,
+  binding: Binding,
+  checkpoint?: string | null,
+): Promise<Page> {
+  const path = sessionPath(directory, binding);
+  const { bytes, graph, version, leaf: active } = await scan(directory, binding);
+  let leaf = active;
+  const decode = new TextDecoder("utf-8", { fatal: true });
+  const items: Message[] = [],
+    ranges: Range[] = [];
+  let size = 0,
+    marker: Page["proof"],
+    proof: Page["proof"];
+  let checkout = false,
+    allowReceipt = true;
+  while (leaf !== null) {
+    const item = graph.get(leaf)!;
+    const row: Entry = JSON.parse(decode.decode(bytes.subarray(item.offset, item.end)));
+    if (
+      row.type === "custom" &&
+      (row.customType === completeType || row.customType === checkoutType) &&
+      allowReceipt
+    ) {
+      // The adapter appends a receipt to the exact committed answer or checkout.
+      // Never search past a newer malformed receipt for a coincidental old proof.
+      allowReceipt = false;
+      if (row.data?.sdk === binding.sdk && row.parentId === row.data.answer) {
+        checkout = row.customType === checkoutType;
+        marker = { ...row.data, receipt: row.id, checkout };
+      }
+    }
+    if (row.type === "message" || row.type === "compaction" || isReduction(row)) allowReceipt = false;
+    if (marker?.answer === row.id && canSelect(row) && (checkout || row.type === "message")) proof = marker;
+    const message = visible(row);
+    if (message) {
+      const length = Buffer.byteLength(JSON.stringify(message));
+      if (size + length > 192 * 1024 || items.length === 50) break;
+      items.push(message);
+      ranges.push([message.id, item.offset, item.end]);
+      size += length;
+    }
+    if (row.type === "reset_boundary") break;
+    leaf = item.parent;
+  }
+  if (current(path) !== version) throw Error("history_changed");
+  const hint = bytes.length >= indexThreshold ? encodeHint(binding, version, ranges.reverse()) : undefined;
+  let checkpointFound: boolean | undefined;
+  if (checkpoint) {
+    let cursor = active;
+    let passedAnswer = false;
+    while (cursor !== null && cursor !== checkpoint) {
+      if (cursor === proof?.answer) passedAnswer = true;
+      cursor = graph.get(cursor)!.parent;
+    }
+    checkpointFound = cursor === checkpoint;
+    // A valid-looking parent/answer pair on a different branch or before
+    // authorization cannot complete the current turn.
+    if (proof && !proof.checkout && (!checkpointFound || !passedAnswer)) proof = undefined;
+  }
+  return { version, items: items.reverse(), proof, hint, checkpointFound };
+}
+
+/** Optional, disposable display offsets. Never return a completion marker from this path. */
+export async function indexed(directory: string, b: Binding, hint: string): Promise<Page> {
+  if (hint.length > maxHint || hint.slice(0, 64) !== checksum(hint.slice(64))) throw Error("invalid_hint");
+  const [format, sdk, name, version, ranges] = JSON.parse(hint.slice(64)) as [
+    number,
+    string,
+    string,
+    string,
+    Range[],
+  ];
+  const path = sessionPath(directory, b);
+  if (
+    format !== 1 ||
+    sdk !== b.sdk ||
+    name !== b.file ||
+    version !== current(path) ||
+    !Array.isArray(ranges) ||
+    !ranges.length ||
+    ranges.length > 50
+  )
+    throw Error("stale_hint");
+  let end = 0;
+  for (const [id, a, b] of ranges) {
+    if (
+      typeof id !== "string" ||
+      !Number.isSafeInteger(a) ||
+      !Number.isSafeInteger(b) ||
+      a <= end ||
+      a >= b
+    )
+      throw Error("bad_offset");
+    end = b;
+  }
+  const from = ranges[0]![1],
+    length = end - from;
+  if (length > maxSpan) throw Error("large_span");
+  const f = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    if (stamp(await f.stat({ bigint: true })) !== version) throw Error("stale_hint");
+    const bytes = Buffer.allocUnsafe(length);
+    if ((await f.read(bytes, 0, length, from)).bytesRead !== length) throw Error("incomplete");
+    const decode = new TextDecoder("utf-8", { fatal: true });
+    const items = ranges.map(([id, a, b]) => {
+      const row = JSON.parse(decode.decode(bytes.subarray(a - from, b - from))) as Entry;
+      const message = visible(row);
+      if (!message || message.id !== id) throw Error("mismatched_entry");
+      return message;
+    });
+    if (current(path) !== version) throw Error("history_changed");
+    return { version, items };
+  } finally {
+    await f.close();
+  }
+}
+
+/** Concurrent readers share one validated page. No writes, cache fills stay in memory. */
+export class Pages {
+  private cache = new Map<string, Page>();
+  private loading = new Map<string, Promise<Page>>();
+  hits = 0;
+  constructor(
+    private directory: string,
+    private hint?: (binding: Binding) => string | undefined,
+  ) {}
+  private async load(b: Binding) {
+    try {
+      const hint = this.hint?.(b);
+      if (hint) {
+        const page = await indexed(this.directory, b, hint);
+        this.hits++;
+        return page;
+      }
+    } catch {
+      /* Only a full parse can replace an unusable offset cache. */
+    }
+    return project(this.directory, b);
+  }
+  async read(b: Binding) {
+    const key = JSON.stringify([b.sdk, b.file]);
+    const old = this.cache.get(key);
+    let page = old;
+    if (!page || current(sessionPath(this.directory, b)) !== page.version) {
+      this.cache.delete(key);
+      let pending = this.loading.get(key);
+      if (!pending) {
+        if (this.loading.size >= 4) throw Error("read_busy");
+        pending = this.load(b).finally(() => this.loading.delete(key));
+        this.loading.set(key, pending);
+      }
+      page = await pending;
+    }
+    const visible = { version: page.version, items: page.items };
+    this.cache.delete(key);
+    this.cache.set(key, visible);
+    if (this.cache.size > 32) this.cache.delete(this.cache.keys().next().value!);
+    return visible;
+  }
+}

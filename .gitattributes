@@ -1,9 +1,10 @@
 * text=auto eol=lf
-*.rs text eol=lf
+*.swift text eol=lf
 *.ts text eol=lf
-*.tsx text eol=lf
-*.toml text eol=lf
 *.json text eol=lf
 *.md text eol=lf
 *.py text eol=lf
-*.ps1 text eol=crlf
+*.wgsl text eol=lf
+*.ttf binary
+*.png binary
+*.webp binary

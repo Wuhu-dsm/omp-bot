@@ -2,20 +2,13 @@
   "name": "omp-bot",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
-    "runtime/*"
+    "runtime/omp-adapter",
+    "runtime/v5"
   ],
-  "dependencies": {
-    "@oh-my-pi/omptype": "link:./vendor/oh-my-pi/packages/omptype",
-    "@oh-my-pi/pi-agent-core": "link:./vendor/oh-my-pi/packages/agent",
-    "@oh-my-pi/pi-ai": "link:./vendor/oh-my-pi/packages/ai",
-    "@oh-my-pi/pi-coding-agent": "link:./vendor/oh-my-pi/packages/coding-agent",
-    "@oh-my-pi/pi-natives": "link:./vendor/oh-my-pi/packages/natives",
-    "@oh-my-pi/pi-utils": "link:./vendor/oh-my-pi/packages/utils"
-  },
   "scripts": {
-    "check:types": "bun --cwd=runtime/omp-compat run check:types && bun --cwd=runtime/omp-worker run check:types",
-    "smoke:worker": "bun runtime/omp-worker/src/cli.ts --smoke",
-    "package:portable": "py -3 -X utf8 scripts/pack/package_portable.py"
+    "check:types": "bun --no-env-file --cwd=runtime/v5 run check:types",
+    "test": "bun --no-env-file --cwd=runtime/v5 run test"
   }
 }

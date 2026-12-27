@@ -1,0 +1,303 @@
+import { spawn } from "node:child_process";
+import { connect, type Socket } from "node:net";
+import { join } from "node:path";
+import { openSync, closeSync } from "node:fs";
+import { project } from "@omp-bot/omp-adapter/history";
+import { channel } from "../channel.ts";
+import { acquire, childEnv, credential, type Options } from "../profile.ts";
+import { parallelism } from "../protocol.ts";
+import type { Command, Notice, Pending, Snapshot, Decision, Key, Result } from "../protocol.ts";
+import { Ledger, publicTask, receiptFor } from "./ledger.ts";
+import type { Hooks } from "./main.ts";
+
+export type Events = {
+  push: (event: string, params: unknown) => void;
+  pending: (key: Key, prompt: Pending | undefined) => void;
+  disconnected: () => void;
+};
+type Link = {
+  socket: Socket;
+  send: (cmd: Command) => boolean;
+  worker: string;
+  pid: number;
+  resident: number;
+};
+
+export class Coordinator {
+  private link?: Link;
+  private probing = false;
+  private pending?: ReturnType<typeof setTimeout>;
+  private launched = 0;
+  private closing = false;
+  private secret: string;
+  constructor(
+    private options: Options,
+    private db: Ledger,
+    private events: Events,
+    private hooks: Hooks,
+  ) {
+    this.secret = credential(options.p, "runner");
+  }
+
+  get pid() {
+    return this.link?.pid ?? null;
+  }
+  get resident() {
+    return this.link?.resident ?? 0;
+  }
+  get busy() {
+    return this.probing || this.closing;
+  }
+
+  private remember(sdk: string, hint: string) {
+    try {
+      this.db.storeHint(sdk, hint);
+    } catch {
+      /* A disposable index cannot affect receipt handling. */
+    }
+  }
+
+  /** Only a free runner lock proves that an unavailable endpoint has lost its owner. */
+  private async offline() {
+    const guard = acquire(this.options.p, "runner");
+    if (!guard) {
+      this.retry();
+      return;
+    }
+    try {
+      for (const task of this.db.live()) {
+        let recovered: Result | undefined, offsets: string | undefined;
+        const binding = this.db.binding(task.conversation);
+        if (binding && task.state !== "preparing") {
+          try {
+            const page = await project(this.options.p.sessions, binding, task.checkpoint);
+            const receipt = receiptFor(task, page.proof);
+            if (receipt) {
+              recovered = { state: "completed", receipt };
+              offsets = page.hint;
+            }
+          } catch {
+            /* Missing, changed or partial evidence never authorizes a retry. */
+          }
+        }
+        this.db.lost(task, recovered);
+        if (binding && offsets) this.remember(binding.sdk, offsets);
+        this.changed(task.id);
+      }
+    } finally {
+      guard.close();
+    }
+    if (!this.db.hasWork()) return;
+    if (Date.now() - this.launched > 1500) {
+      this.launched = Date.now();
+      const log = openSync(join(this.options.p.bot, "runner.log"), "a", 0o600);
+      try {
+        const child = spawn(
+          process.execPath,
+          [
+            "--no-env-file",
+            "--config=" + join(this.options.sdkRoot, "bunfig.toml"),
+            join(import.meta.dir, "../runner/main.ts"),
+          ],
+          {
+            env: childEnv(this.options),
+            cwd: this.options.p.workspace,
+            detached: true,
+            stdio: ["ignore", "ignore", log],
+            windowsHide: true,
+          },
+        );
+        child.on("error", () => console.error("runner launch failed"));
+        child.unref();
+      } finally {
+        closeSync(log);
+      }
+    }
+    this.retry();
+  }
+
+  private retry() {
+    if (!this.pending)
+      this.pending = setTimeout(() => {
+        this.pending = undefined;
+        this.start();
+      }, 60);
+  }
+
+  start() {
+    if (this.link || this.probing) return;
+    this.probing = true;
+    const socket = connect(this.options.p.internal);
+    let attached = false;
+    const handshake = setTimeout(() => socket.destroy(), 5000);
+    const send = channel(
+      socket,
+      (value) => {
+        const msg = value as Notice;
+        if (!attached) {
+          if (msg.op !== "attached" || msg.epoch !== this.db.epoch) {
+            socket.destroy();
+            return;
+          }
+          clearTimeout(handshake);
+          this.link = { socket, send, worker: msg.worker, pid: msg.pid, resident: msg.resident };
+          this.probing = false;
+          attached = true;
+          for (const task of this.db.live()) {
+            if (
+              task.worker !== msg.worker ||
+              !msg.jobs.some((j) => j.attempt === task.attempt && j.id === task.id)
+            ) {
+              this.db.lost(task);
+              this.changed(task.id);
+            }
+          }
+          for (const job of msg.jobs) this.update(job);
+          this.pump();
+          return;
+        }
+        if (this.link?.socket !== socket) return;
+        switch (msg.op) {
+          case "update":
+            this.link.resident = msg.resident;
+            this.update(msg.job);
+            this.pump();
+            break;
+          case "delta": {
+            if (this.db.streams(msg.id, msg.attempt, this.link.worker))
+              this.events.push("message.delta", { id: msg.id, seq: msg.seq, text: msg.text });
+            break;
+          }
+          case "offsets":
+            this.remember(msg.sdk, msg.hint);
+            break;
+          case "closing":
+            this.closing = true;
+            break;
+        }
+      },
+      () => {
+        clearTimeout(handshake);
+        if (attached) {
+          if (this.link?.socket !== socket) return;
+          this.link = undefined;
+          this.closing = false;
+          this.events.disconnected();
+          this.retry();
+        } else {
+          void this.offline()
+            .catch(() => {
+              console.error("runner recovery failed");
+              this.retry();
+            })
+            .finally(() => {
+              this.probing = false;
+              this.pump();
+            });
+        }
+      },
+    );
+    socket.once("connect", () =>
+      send({ op: "attach", version: 1, token: this.secret, epoch: this.db.epoch }),
+    );
+  }
+
+  private changed(id: string) {
+    this.events.push("run.changed", publicTask(this.db.get(id)!));
+  }
+  private update(view: Snapshot) {
+    const link = this.link,
+      { id, attempt } = view,
+      key = { id, attempt };
+    const task = this.db.get(id);
+    if (!link || !task) throw Error("owner_mismatch");
+    if (task.worker !== link.worker || task.attempt !== attempt) {
+      // Resolution may beat a reconnecting worker that missed the previous ACK.
+      // Dispose only a matching, already retired terminal result. In particular
+      // it cannot clear an approval or finish the new attempt.
+      if (view.phase === "ended" && view.result?.state === "uncertain" && this.db.wasRetried(key)) {
+        link.send({ op: "ack", ...key });
+        return;
+      }
+      throw Error("owner_mismatch");
+    }
+    if (view.phase === "ended" && view.result) {
+      this.events.pending(key, undefined);
+      this.hooks.beforeFinish?.();
+      if (this.db.finish(key, view.result)) {
+        this.hooks.afterFinish?.();
+        this.changed(id);
+      }
+      if (view.result.state === "completed" && view.binding && view.hint)
+        this.remember(view.binding.sdk, view.hint);
+      link.send({ op: "ack", ...key });
+      return;
+    }
+    if (task.state === "cancelling") {
+      link.send({ op: "abort", ...key });
+      return;
+    }
+    if (view.phase === "ready" && view.binding) {
+      if (task.state === "preparing") {
+        if (!this.db.authorize(key, view.binding, view.checkpoint)) return;
+        this.hooks.afterAuthorize?.();
+        this.changed(id);
+      } else if (task.state !== "running") return;
+      link.send({ op: "execute", ...key });
+    }
+    if (view.phase === "executing") {
+      if (task.state !== "running" && task.state !== "waiting") throw Error("execution_out_of_order");
+      if ((task.state === "waiting") !== !!view.pending) {
+        this.db.waiting(key, !!view.pending);
+        this.changed(id);
+      }
+      const decision = view.pending && this.db.decision(attempt, view.pending.call);
+      if (view.pending && decision) {
+        // Only redeliver to the very same live callback. Old client responses remain invalid.
+        link.send({ op: "decision", ...key, call: view.pending.call, decision });
+      } else this.events.pending(key, view.pending);
+    }
+  }
+
+  decide(key: Key, call: string, decision: Decision) {
+    if (!this.link || !this.db.decide(key, call, decision)) return false;
+    this.hooks.afterDecision?.();
+    this.link.send({ op: "decision", ...key, call, decision });
+    return true;
+  }
+
+  cancel(id: string) {
+    const task = this.db.cancel(id);
+    if (!task) throw Error("not_found");
+    if (task.attempt && task.state === "cancelling") {
+      this.events.pending({ id, attempt: task.attempt }, undefined);
+      this.link?.send({ op: "abort", id, attempt: task.attempt });
+    }
+    this.changed(id);
+    this.pump();
+    return publicTask(task);
+  }
+
+  pump() {
+    if (this.busy || this.pending) return;
+    if (!this.link) {
+      if (this.db.hasWork()) this.start();
+      return;
+    }
+    const link = this.link;
+    for (let slots = parallelism - this.db.live().length; slots > 0; slots--) {
+      const job = this.db.claim(link.worker);
+      if (!job) return;
+      if (!link.send({ op: "prepare", job })) return;
+      this.changed(job.id);
+    }
+  }
+
+  release() {
+    if (this.db.hasWork()) throw Error("busy");
+    if (this.link && !this.closing) {
+      this.closing = true;
+      this.link.send({ op: "release" });
+    }
+  }
+}

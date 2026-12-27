@@ -1,0 +1,762 @@
+{
+  "format": 1,
+  "stage": "macOS headless, Bun Server + Runner + pinned OMP SDK + loopback SSE",
+  "base": "df4177b0c718e2c416fbe36137c04fe7ac29e04d",
+  "omp": "3766207235cff9469925705895436938820722e6",
+  "platform": {
+    "macOS": "27.3.1",
+    "cpu": "Apple M1",
+    "arch": "arm64",
+    "ramGiB": 8,
+    "bun": "1.5.0",
+    "swift": "6.4.4",
+    "omp": "19.8.14",
+    "typescript": "7.0.2"
+  },
+  "coverage": {
+    "realModel": false,
+    "windows": false,
+    "gui": false,
+    "tests": 37,
+    "assertions": 545,
+    "elapsedSeconds": 47.941671,
+    "suites": 4
+  },
+  "units": {
+    "time": "ms from Swift or controller, prior to rendering",
+    "p95": "nearest rank",
+    "footprintMiB": "median of per-trial medians of summed ri_phys_footprint",
+    "atLeast16": "samples at or above 16 ms",
+    "position": "1-based for short reads, 0=first for archive reads"
+  },
+  "current": {
+    "list": {
+      "n": 40,
+      "median": 58.170416999993904,
+      "p95": 60.68254100000195,
+      "max": 64.782916
+    },
+    "initial32": {
+      "n": 80,
+      "median": 42.073271000001114,
+      "p95": 59.279667000009795,
+      "max": 60.17124999999942
+    },
+    "accept": {
+      "n": 40,
+      "median": 0.82675,
+      "p95": 2.98675,
+      "max": 3.221084
+    },
+    "first": {
+      "n": 40,
+      "median": 907.0504375,
+      "p95": 1152.814375,
+      "max": 1368.842416
+    },
+    "completed": {
+      "n": 40,
+      "median": 919.5050835,
+      "p95": 1168.987208,
+      "max": 1385.448916
+    },
+    "secondSession": {
+      "n": 40,
+      "median": 10.9989375,
+      "p95": 15.549583,
+      "max": 17.100083
+    },
+    "resume": {
+      "n": 40,
+      "median": 1292.588604,
+      "p95": 1333.068958,
+      "max": 1406.819542
+    },
+    "reattach": {
+      "n": 40,
+      "median": 53.53541700000278,
+      "p95": 54.20054199999868,
+      "max": 54.64483399999881
+    },
+    "short": {
+      "reads": {
+        "n": 20000,
+        "median": 0.0535,
+        "p95": 0.128584,
+        "max": 5.029834,
+        "atLeast16": 0
+      },
+      "coldReads": {
+        "n": 20000,
+        "median": 0.049209,
+        "p95": 0.101833,
+        "max": 1.853042,
+        "atLeast16": 0
+      },
+      "concurrentReads": {
+        "n": 20000,
+        "median": 0.049166,
+        "p95": 0.204208,
+        "max": 4.092667,
+        "atLeast16": 0
+      }
+    },
+    "archive": {
+      "100": {
+        "first": {
+          "n": 40,
+          "median": 1.9577499999999999,
+          "p95": 2.454375,
+          "max": 2.822667,
+          "atLeast16": 0
+        },
+        "cached": {
+          "n": 4000,
+          "median": 0.2373545,
+          "p95": 0.39125,
+          "max": 9.271417,
+          "atLeast16": 0
+        }
+      },
+      "1000": {
+        "first": {
+          "n": 40,
+          "median": 1.8825205,
+          "p95": 2.200125,
+          "max": 2.420083,
+          "atLeast16": 0
+        },
+        "cached": {
+          "n": 4000,
+          "median": 0.2138335,
+          "p95": 0.313167,
+          "max": 5.866375,
+          "atLeast16": 0
+        }
+      },
+      "10000": {
+        "first": {
+          "n": 40,
+          "median": 12.5263535,
+          "p95": 13.588083,
+          "max": 15.200208,
+          "atLeast16": 0
+        },
+        "cached": {
+          "n": 4000,
+          "median": 0.20947949999999999,
+          "p95": 0.309166,
+          "max": 4.6735,
+          "atLeast16": 0
+        }
+      }
+    },
+    "indexed": {
+      "first": {
+        "n": 40,
+        "median": 1.161104,
+        "p95": 1.792916,
+        "max": 2.17475,
+        "atLeast16": 0
+      },
+      "cached": {
+        "n": 4000,
+        "median": 0.209917,
+        "p95": 0.342709,
+        "max": 18.784541,
+        "atLeast16": 1
+      },
+      "build": {
+        "n": 40,
+        "median": 10.36104200000409,
+        "p95": 12.657874999989872,
+        "max": 14.260292000006302
+      },
+      "hintBytes": {
+        "n": 40,
+        "median": 1695.0,
+        "p95": 1695,
+        "max": 1695
+      }
+    },
+    "allShort": {
+      "n": 60000,
+      "median": 0.050708,
+      "p95": 0.131375,
+      "max": 5.029834,
+      "atLeast16": 0
+    },
+    "allArchive": {
+      "n": 24240,
+      "median": 0.217834,
+      "p95": 0.373208,
+      "max": 18.784541,
+      "atLeast16": 1
+    },
+    "footprintMiB": {
+      "cold": {
+        "n": 6,
+        "median": 28.891803741455078,
+        "p95": 29.063690185546875,
+        "max": 29.063690185546875,
+        "byProcess": {
+          "Swift": 1.7503433227539062,
+          "Server": 27.141460418701172
+        },
+        "trialMedians": [
+          28.86054229736328,
+          28.704315185546875,
+          28.313690185546875,
+          29.063690185546875,
+          29.032440185546875,
+          28.923065185546875
+        ]
+      },
+      "hot": {
+        "n": 6,
+        "median": 237.14309692382812,
+        "p95": 238.90869903564453,
+        "max": 238.90869903564453,
+        "byProcess": {
+          "Swift": 1.8753433227539062,
+          "Server": 27.321182250976562,
+          "Runner": 208.14188385009766
+        },
+        "trialMedians": [
+          238.90869903564453,
+          237.59622192382812,
+          237.20559692382812,
+          236.81497192382812,
+          237.08059692382812,
+          236.56499481201172
+        ]
+      },
+      "released": {
+        "n": 6,
+        "median": 34.92307662963867,
+        "p95": 36.251190185546875,
+        "max": 36.251190185546875,
+        "byProcess": {
+          "Swift": 4.523780822753906,
+          "Server": 30.399295806884766
+        },
+        "trialMedians": [
+          36.251190185546875,
+          35.04808807373047,
+          34.84496307373047,
+          34.78246307373047,
+          34.78246307373047,
+          35.001190185546875
+        ]
+      }
+    },
+    "outliers": [
+      {
+        "batch": 1,
+        "trial": 27,
+        "stream": "archive10000",
+        "indexEnabled": true,
+        "position": 40,
+        "ms": 18.784541
+      }
+    ],
+    "rotationMiB": {
+      "idle": {
+        "server": 26.76647186279297,
+        "runner": null,
+        "total": 26.76647186279297,
+        "trials": [
+          26.844573974609375,
+          26.73522186279297,
+          26.76647186279297
+        ]
+      },
+      "4": {
+        "server": 29.000823974609375,
+        "runner": 205.53253173828125,
+        "total": 234.53335571289062,
+        "trials": [
+          234.53335571289062,
+          235.2365264892578,
+          228.67400360107422
+        ]
+      },
+      "64": {
+        "server": 32.18834686279297,
+        "runner": 278.81385040283203,
+        "total": 310.8928451538086,
+        "trials": [
+          311.6115264892578,
+          310.8928451538086,
+          310.095947265625
+        ]
+      },
+      "128": {
+        "server": 33.06336975097656,
+        "runner": 281.2513732910156,
+        "total": 315.0334701538086,
+        "trials": [
+          315.736572265625,
+          313.5803451538086,
+          315.0334701538086
+        ]
+      },
+      "192": {
+        "server": 33.40711975097656,
+        "runner": 290.7357482910156,
+        "total": 323.7522430419922,
+        "trials": [
+          331.970947265625,
+          321.9397430419922,
+          323.7522430419922
+        ]
+      },
+      "256": {
+        "server": 34.67274475097656,
+        "runner": 317.2670211791992,
+        "total": 351.9397659301758,
+        "trials": [
+          372.0803451538086,
+          351.9397659301758,
+          328.6897430419922
+        ]
+      },
+      "quiet": {
+        "server": 35.62584686279297,
+        "runner": 295.9544982910156,
+        "total": 331.783447265625,
+        "trials": [
+          331.783447265625,
+          324.4710159301758,
+          332.8303451538086
+        ]
+      },
+      "released": {
+        "server": 35.87584686279297,
+        "runner": null,
+        "total": 35.87584686279297,
+        "trials": [
+          36.094573974609375,
+          34.26649475097656,
+          35.87584686279297
+        ]
+      }
+    },
+    "extendedMiB": {
+      "idle": {
+        "server": 26.84459686279297,
+        "runner": null,
+        "total": 26.84459686279297
+      },
+      "4": {
+        "server": 29.266494750976562,
+        "runner": 216.42320251464844,
+        "total": 245.689697265625
+      },
+      "64": {
+        "server": 32.20399475097656,
+        "runner": 276.03260040283203,
+        "total": 308.2365951538086
+      },
+      "128": {
+        "server": 33.73524475097656,
+        "runner": 293.3294982910156,
+        "total": 327.0647430419922
+      },
+      "192": {
+        "server": 34.11024475097656,
+        "runner": 301.4857711791992,
+        "total": 335.5960159301758
+      },
+      "256": {
+        "server": 32.68836975097656,
+        "runner": 289.2826919555664,
+        "total": 321.97106170654297
+      },
+      "320": {
+        "server": 32.70399475097656,
+        "runner": 289.5483169555664,
+        "total": 322.25231170654297
+      },
+      "384": {
+        "server": 33.48524475097656,
+        "runner": 299.4701919555664,
+        "total": 332.95543670654297
+      },
+      "448": {
+        "server": 36.90711975097656,
+        "runner": 352.6889419555664,
+        "total": 389.59606170654297
+      },
+      "512": {
+        "server": 37.67274475097656,
+        "runner": 317.5795669555664,
+        "total": 355.25231170654297
+      },
+      "576": {
+        "server": 38.26649475097656,
+        "runner": 323.1420669555664,
+        "total": 361.40856170654297
+      },
+      "640": {
+        "server": 39.64149475097656,
+        "runner": 324.1108169555664,
+        "total": 363.75231170654297
+      },
+      "704": {
+        "server": 37.32899475097656,
+        "runner": 338.2045669555664,
+        "total": 375.53356170654297
+      },
+      "768": {
+        "server": 35.90711975097656,
+        "runner": 346.3295669555664,
+        "total": 382.23668670654297
+      },
+      "832": {
+        "server": 36.17274475097656,
+        "runner": 352.79833984375,
+        "total": 388.97108459472656
+      },
+      "896": {
+        "server": 35.73524475097656,
+        "runner": 317.72021484375,
+        "total": 353.45545959472656
+      },
+      "960": {
+        "server": 35.79774475097656,
+        "runner": 317.40771484375,
+        "total": 353.20545959472656
+      },
+      "1024": {
+        "server": 35.00086975097656,
+        "runner": 317.37646484375,
+        "total": 352.37733459472656
+      },
+      "quiet": {
+        "server": 36.07899475097656,
+        "runner": 304.09521484375,
+        "total": 340.17420959472656
+      },
+      "released": {
+        "server": 36.28211975097656,
+        "runner": null,
+        "total": 36.28211975097656
+      }
+    }
+  },
+  "allArchiveCallsAtLeast16ms": 1,
+  "priorLineParser": {
+    "archiveStats": [
+      {
+        "count": 100,
+        "bytes": 62646,
+        "first": {
+          "n": 10,
+          "median": 1.8487915,
+          "p95": 2.10075,
+          "max": 2.10075
+        },
+        "cached": {
+          "n": 1000,
+          "median": 0.2404585,
+          "p95": 0.349125,
+          "max": 1.177834
+        },
+        "firstAtLeast16": 0,
+        "cachedAtLeast16": 0
+      },
+      {
+        "count": 1000,
+        "bytes": 624796,
+        "first": {
+          "n": 10,
+          "median": 2.1624995,
+          "p95": 2.561834,
+          "max": 2.561834
+        },
+        "cached": {
+          "n": 1000,
+          "median": 0.21802100000000002,
+          "p95": 0.306375,
+          "max": 1.00975
+        },
+        "firstAtLeast16": 0,
+        "cachedAtLeast16": 0
+      },
+      {
+        "count": 10000,
+        "bytes": 6264296,
+        "first": {
+          "n": 10,
+          "median": 13.579896,
+          "p95": 16.156125,
+          "max": 16.156125
+        },
+        "cached": {
+          "n": 1000,
+          "median": 0.210979,
+          "p95": 0.339375,
+          "max": 1.056417
+        },
+        "firstAtLeast16": 1,
+        "cachedAtLeast16": 0
+      }
+    ],
+    "indexed": {
+      "first": {
+        "n": 10,
+        "median": 1.210146,
+        "p95": 1.484458,
+        "max": 1.484458
+      },
+      "atLeast16": 0,
+      "build": {
+        "n": 10,
+        "median": 12.344708499997068,
+        "p95": 15.19016699999338,
+        "max": 15.19016699999338
+      },
+      "hintBytes": {
+        "n": 10,
+        "median": 1695,
+        "p95": 1695,
+        "max": 1695
+      }
+    }
+  },
+  "results": {
+    "M50.1-01": {
+      "test": "ledger.test.ts::recover FIFO before admitting later work",
+      "assertions": 28,
+      "elapsedSeconds": 0.05104
+    },
+    "M50.1-02": {
+      "test": "ledger.test.ts::deduplicate and fence transitions",
+      "assertions": 12,
+      "elapsedSeconds": 0.010069
+    },
+    "M50.1-03": {
+      "test": "ledger.test.ts::preserve cancellation and quarantine uncertain runs",
+      "assertions": 5,
+      "elapsedSeconds": 0.0104
+    },
+    "M50.1-04": {
+      "test": "ledger.test.ts::no acknowledgement on failed commit",
+      "assertions": 3,
+      "elapsedSeconds": 0.006759
+    },
+    "M50.1-05": {
+      "test": "service.journey.test.ts::protect the local control endpoint",
+      "assertions": 5,
+      "elapsedSeconds": 0.145664
+    },
+    "M50.1-06": {
+      "test": "service.journey.test.ts::rediscover tasks after losing client state",
+      "assertions": 6,
+      "elapsedSeconds": 1.212132
+    },
+    "M50.1-07": {
+      "test": "service.journey.test.ts::deduplicate simultaneous retries across clients",
+      "assertions": 7,
+      "elapsedSeconds": 1.204464
+    },
+    "M50.2-01": {
+      "test": "service.journey.test.ts::recover committed queue and lost reply",
+      "assertions": 9,
+      "elapsedSeconds": 1.247313
+    },
+    "M50.2-02": {
+      "test": "service.journey.test.ts::finish after last client exits",
+      "assertions": 4,
+      "elapsedSeconds": 1.185921
+    },
+    "M50.2-03": {
+      "test": "service.journey.test.ts::reattach to a live SDK stream",
+      "assertions": 7,
+      "elapsedSeconds": 1.191228
+    },
+    "M50.2-04": {
+      "test": "service.journey.test.ts::finish offline and deliver once",
+      "assertions": 5,
+      "elapsedSeconds": 1.129605
+    },
+    "M50.2-05": {
+      "test": "service.journey.test.ts::reconcile a durable SDK completion",
+      "assertions": 5,
+      "elapsedSeconds": 1.188328
+    },
+    "M50.2-06": {
+      "test": "service.journey.test.ts::never replay an ambiguous effect",
+      "assertions": 5,
+      "elapsedSeconds": 2.082173
+    },
+    "M50.2-07": {
+      "test": "service.journey.test.ts::rebind live approval and reject stale answers",
+      "assertions": 8,
+      "elapsedSeconds": 1.913883
+    },
+    "M50.2-08": {
+      "test": "service.journey.test.ts::deny and expire without reading contents",
+      "assertions": 8,
+      "elapsedSeconds": 3.543428
+    },
+    "M50.2-09": {
+      "test": "service.journey.test.ts::cancel without disturbing other conversations",
+      "assertions": 3,
+      "elapsedSeconds": 1.40103
+    },
+    "M50.2-10": {
+      "test": "service.journey.test.ts::recover prepared owner across dispatch gap",
+      "assertions": 5,
+      "elapsedSeconds": 1.208302
+    },
+    "M50.2-11": {
+      "test": "service.journey.test.ts::drop authority when approval owner dies",
+      "assertions": 3,
+      "elapsedSeconds": 1.189802
+    },
+    "M50.2-12": {
+      "test": "service.journey.test.ts::advance FIFO after cancelling a live turn",
+      "assertions": 3,
+      "elapsedSeconds": 1.149033
+    },
+    "M50.2-13": {
+      "test": "service.journey.test.ts::cancel before initial authorization without poisoning the next run",
+      "assertions": 3,
+      "elapsedSeconds": 1.326172
+    },
+    "M50.2-14": {
+      "test": "service.journey.test.ts::recover the same committed approval once",
+      "assertions": 7,
+      "elapsedSeconds": 1.774666
+    },
+    "M50.2-15": {
+      "test": "service.journey.test.ts::recover a lost completion acknowledgement",
+      "assertions": 5,
+      "elapsedSeconds": 1.414049
+    },
+    "M50.2-16": {
+      "test": "service.journey.test.ts::revoke approval on focus change without mutating snapshots",
+      "assertions": 6,
+      "elapsedSeconds": 2.466464
+    },
+    "M50.2-17": {
+      "test": "service.journey.test.ts::reap only idle execution processes",
+      "assertions": 5,
+      "elapsedSeconds": 3.803518
+    },
+    "M50.2-18": {
+      "test": "service.journey.test.ts::keep the backlog through repeated server kills",
+      "assertions": 91,
+      "elapsedSeconds": 1.697902
+    },
+    "M50.2-19": {
+      "test": "service.journey.test.ts::requeue a lost preparation before any execution permit",
+      "assertions": 7,
+      "elapsedSeconds": 2.621902
+    },
+    "M50.2-20": {
+      "test": "service.journey.test.ts::keep an issued permit uncertain when both processes disappear",
+      "assertions": 6,
+      "elapsedSeconds": 1.061008
+    },
+    "M50.3-01": {
+      "test": "history.test.ts::validate graph and file identity",
+      "assertions": 8,
+      "elapsedSeconds": 0.002661
+    },
+    "M50.3-02": {
+      "test": "service.journey.test.ts::browse cold and resume the original branch",
+      "assertions": 208,
+      "elapsedSeconds": 2.145348
+    },
+    "M50.3-03": {
+      "test": "service.journey.test.ts::refuse missing SDK history",
+      "assertions": 5,
+      "elapsedSeconds": 1.794856
+    },
+    "M50.3-04": {
+      "test": "service.journey.test.ts::reject a changed file behind a hot SDK session",
+      "assertions": 4,
+      "elapsedSeconds": 1.517608
+    },
+    "M50.3-05": {
+      "test": "service.journey.test.ts::bound resident sessions while keeping active work",
+      "assertions": 7,
+      "elapsedSeconds": 1.548817
+    },
+    "M50.3-06": {
+      "test": "history.test.ts::accept the SDK title slot before the session header",
+      "assertions": 6,
+      "elapsedSeconds": 0.001334
+    },
+    "M50.3-07": {
+      "test": "archive.journey.test.ts::read a bounded page from large SDK files without running the agent",
+      "assertions": 15,
+      "elapsedSeconds": 1.383782
+    },
+    "M50.3-08": {
+      "test": "history.test.ts::keep offsets separate from history and recovery proof",
+      "assertions": 14,
+      "elapsedSeconds": 0.006789
+    },
+    "M50.3-09": {
+      "test": "archive.journey.test.ts::maintain the disposable tail index outside the read path",
+      "assertions": 9,
+      "elapsedSeconds": 2.263442
+    },
+    "M50.3-10": {
+      "test": "history.test.ts::reject partial batch parsing and invalid bytes",
+      "assertions": 8,
+      "elapsedSeconds": 0.016581
+    }
+  },
+  "artifact": {
+    "name": "omp-bot-dev5-reliability-mac.zip",
+    "sha256": "63c5a35e7a67bea556cf410039b8f048f1d865fc9cb4565ab8a7dd67a4c7bfc3",
+    "files": {
+      "samples-1.json": "136c0c88b0dfe3154fcb1c93902a80c7eb3b291519fe833dc58690cc9f8aeb9d",
+      "samples-2.json": "1a6752b13b5763c5b84eac09dcce486c605171301456d86f48b8caaa63d6a2e4",
+      "combined.json": "c2328ace751c760fc8648fb5fdd070f6597725b883be9071d97b97487619534d",
+      "rotation.json": "f55eb5c4d4db1d931f5943d0f973ae41e115603fbbaedfdf6e63bc35c1fe68ab",
+      "extended.json": "72627c13d6604c67ead2892bfca3348562782dc8ceb6f739fd0818145b6541ab",
+      "prior-line-parser.json": "f4cddab824af3a731507413a529d3a3207eaf2e4ab5b835bb2aa8c6a6bd5570d",
+      "cases.json": "927bac7af6a75e65837906fe54ac48cdfb05c9fbc4b24f7022faef2c865bb805",
+      "junit.xml": "7c31c8db560a844d040002a484f560b214cc9fcd1bd96acc216dcbd57cb8932c",
+      "source-sha256.json": "4ee635abd18568408889f980889a2adf5c63f41103326b2769fd0ef7cbdbf36d",
+      "SHA256SUMS": "14bf5a21b7d0b2e883486a0877817c7bb9fe94526c4f0749904b84df2a80a024"
+    }
+  },
+  "sourceFiles": {
+    "bun.lock": "92c723d7b4d5dacdf53b0c8d0e6e096a356b5e4f35b270965a5ec4aea6439050",
+    "docs/manual-acceptance/m50.md": "7940a2ffcea8928c8235898c1aa42e6ad7725f191bf7e1b2875b707a687ccc54",
+    "package.json": "d698ca47caae73732d024327313f7f3ce011a20dd2fcedb83329729442a202ec",
+    "runtime/omp-adapter/package.json": "7b502d28fa94a91fc4cbd7f377544e0534b7d8694f0e5b0bc4f7eb6f8a1fac8f",
+    "runtime/omp-adapter/src/history.ts": "7612ce664b9a7e786dec5394a971088493fe59499a2672bc3a9431f7819cde39",
+    "runtime/omp-adapter/src/index.ts": "876bbd89e7274dc6d61966a4a4ee49bc1ba3e11bba1e920b8aab0f27d33a8782",
+    "runtime/omp-adapter/tests/archive.ts": "e6c91583c99b489cee0818af1b4fcb4c4a1f61eed1f52793486edaa259b6fa3c",
+    "runtime/v5/channel.ts": "0e43ef097d1ece24a3a229cb0bb44e386968300d9cbea87578fc1a8471dbbe70",
+    "runtime/v5/package.json": "29c2e47fe22d5661872071240cda44248870d03228e01f9b7a500532c7945808",
+    "runtime/v5/profile.ts": "7addc096cd295f864184a3a14728deb26a8ebbf4409a2c30c34a91ac1b24352a",
+    "runtime/v5/protocol.ts": "f059f924a2712886547e11b3e201c89e2bf28b2f064d4f03187dfcd282bc45f7",
+    "runtime/v5/runner/main.ts": "c71ae243e33b7a6643333c971066558b2a19487cf42f2adc33aa72be4e10b556",
+    "runtime/v5/server/coordinator.ts": "b5db2a0a7faa5d74b1a8ad96cb0b346b6413ba4b94ce11e5f276c994f2c8ba12",
+    "runtime/v5/server/ledger.ts": "b76d01c3fc7d10247fb465fe6c808113acc9f1059a61adc9508f88c3ac04c123",
+    "runtime/v5/server/main.ts": "d51292d622a87da93ada2d605f2924f2d861c1bdea47c30f7bb130c9a857ad96",
+    "runtime/v5/tests/archive.journey.test.ts": "60ee97f187299f3b386692df60f70a85380f0ef2df1417c0e94f1ab526fed2a5",
+    "runtime/v5/tests/archive.ts": "010d0ff2a54306df086de587ba8c0dc534cde36d872480e939f637f893f2ddc5",
+    "runtime/v5/tests/fault.ts": "7702677c00242036863aca07aaa42b565c963a24bbddfe298ce7d384842c9cf5",
+    "runtime/v5/tests/fixture.ts": "67347da90754a362d513eb0e4cdb840db7ac76c8faa70e9357efc140acf3db2d",
+    "runtime/v5/tests/history.test.ts": "d361bcd672cccdfb8e49847409ca6a2d225a61435fd39d955b4a619e124b3365",
+    "runtime/v5/tests/ledger.test.ts": "c5c621183242c608f75adb0e1598fb2261d0fb636e90ba90415419efccf0fb48",
+    "runtime/v5/tests/loopback.ts": "00d4bdf1c90709ae77595b61165dee346d6b63dc121bd52b62ea3a044de96374",
+    "runtime/v5/tests/measure.ts": "3af773f913bbfb0eb6a095c2e14c97f1ee6f6cc36a85705fa2c95d46bf2ee5b2",
+    "runtime/v5/tests/service.journey.test.ts": "224b6096fdde4a5d63181845cb13414cd82eda68f8544d25aadf5d5161fdd9e9",
+    "runtime/v5/tests/swift/Headless.swift": "4615672afe7e9855c6c285228cae12f0a97b82486f53bbe32bf49ba831dfb7ff",
+    "runtime/v5/tsconfig.json": "ae09784a1ecfab0cfaaab712d605d905bd4ac1e0fb5c315543bcfb4115ac11b4",
+    "scripts/gate.py": "589322538c85af17f6f3567cfe10c18c3bdc62c18881ea47a5d9be3939bbdaa4",
+    "scripts/gate_lib/cases.py": "a524ba78f6739902cc1b42a9a948644f945758b31f3ef50691504a9e3e41702e",
+    "scripts/test_gate.py": "294d9451981f8785c5c9ce43472cb811e977e9fbc55c2bc861c0207019c78a1d"
+  }
+}
