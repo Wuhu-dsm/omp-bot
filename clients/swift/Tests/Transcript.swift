@@ -217,6 +217,17 @@ func inspectScrolling(_ theme: DesktopAppearance) throws -> [String: Any] {
           let thumb = rail.subviews.first, !rail.isHidden, thumb.frame.width > 0, thumb.frame.width <= 8,
           abs(thumb.frame.maxY - rail.bounds.maxY) <= 1 else { throw ReadingFailure("missing thin scrollbar") }
     let grab = NSPoint(x: thumb.frame.midX, y: thumb.frame.midY)
+    let resting = thumb.alphaValue, frame = thumb.frame
+    let location = rail.convert(grab, to: nil)
+    for type in [NSEvent.EventType.mouseEntered, .mouseExited] {
+        guard let event = NSEvent.enterExitEvent(with: type, location: location, modifierFlags: [],
+                    timestamp: 0, windowNumber: reader.window.windowNumber, context: nil,
+                    eventNumber: 1, trackingNumber: 0, userData: nil) else { throw ReadingFailure("missing rail event") }
+        if type == .mouseEntered { rail.mouseEntered(with: event) } else { rail.mouseExited(with: event) }
+        try check(type == .mouseEntered ? thumb.alphaValue > resting : thumb.alphaValue == resting,
+                  "scrollbar hover missing or stuck")
+        try check(thumb.frame == frame && atTail(), "hover moved the scrollbar or its anchor")
+    }
     let up = NSPoint(x: grab.x, y: thumb.frame.height / 2 + 32)
     rail.mouseDown(with: reader.event(.leftMouseDown, rail.convert(grab, to: nil)))
     rail.mouseDragged(with: reader.event(.leftMouseDragged, rail.convert(up, to: nil)))

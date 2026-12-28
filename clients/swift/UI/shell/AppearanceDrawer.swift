@@ -38,6 +38,7 @@ struct AppearanceDrawer: View {
                     Text("深色").tag(true)
                 }
                 .labelsHidden().pickerStyle(.segmented)
+                .modifier(GlassFeedback(motion: motion, radius: 8))
             }
             .padding(.top, 15)
 
@@ -81,6 +82,7 @@ struct AppearanceDrawer: View {
             Text(title).frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch).controlSize(.small).frame(height: 34)
+        .modifier(GlassFeedback(motion: motion, radius: GlassMetrics.controlRadius))
     }
 
     private func binding(_ key: KeyPath<DesktopAppearance, Bool>, _ change: @escaping () -> Void) -> Binding<Bool> {

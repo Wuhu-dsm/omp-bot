@@ -36,6 +36,58 @@ final class InputText: NSTextView {
     var onSubmit: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
     private var displaced = ""
+    var animateCaret = false { didSet { if !animateCaret { stopCaret() } } }
+
+    private var caret: NSView? {
+        if #available(macOS 14.0, *) { return subviews.first { $0 is NSTextInsertionIndicator } }
+        return nil
+    }
+
+    private func stopCaret() {
+        caret?.layer?.removeAnimation(forKey: "catboy.caret")
+    }
+
+    // Only move AppKit's indicator. Text, selection, blink and IME geometry stay native.
+    private func edit(_ change: () -> Void) {
+        guard animateCaret, window?.isKeyWindow == true, window?.firstResponder === self, !hasMarkedText(),
+              selectedRanges.count == 1, selectedRange().length == 0,
+              let point = caret, let layer = point.layer else { change(); return }
+        let before = point.frame.origin
+        var x = before.x
+        if let move = layer.animation(forKey: "catboy.caret") as? CABasicAnimation {
+            if let live = layer.presentation() { x = live.frame.minX }
+            else { x += (move.fromValue as? NSNumber)?.doubleValue ?? 0 }
+            stopCaret()
+        }
+        change()
+        guard point === caret, before.y == point.frame.minY, before.x != point.frame.minX, !hasMarkedText(),
+              abs(before.x - point.frame.minX) < 28, abs(x - point.frame.minX) > 0.25 else { return }
+        let motion = CABasicAnimation(keyPath: "transform.translation.x")
+        motion.fromValue = x - point.frame.minX
+        motion.toValue = 0
+        motion.duration = 0.08
+        motion.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(motion, forKey: "catboy.caret")
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? String) ?? (string as? NSAttributedString)?.string
+        guard replacementRange.length == 0, text?.prefix(2).count == 1 else {
+            stopCaret()
+            super.insertText(string, replacementRange: replacementRange)
+            return
+        }
+        edit { super.insertText(string, replacementRange: replacementRange) }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        edit { super.deleteBackward(sender) }
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
+        stopCaret()
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -44,6 +96,7 @@ final class InputText: NSTextView {
     }
 
     override func resignFirstResponder() -> Bool {
+        stopCaret()
         let ok = super.resignFirstResponder()
         if ok { onFocus?(false) }
         return ok
@@ -64,6 +117,7 @@ final class InputText: NSTextView {
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        stopCaret()
         if !hasMarkedText() {
             let range = replacementRange.location == NSNotFound ? self.selectedRange() : replacementRange
             displaced = Range(range, in: self.string).map { String(self.string[$0]) } ?? ""
@@ -219,6 +273,7 @@ final class Composer: Plane, NSTextViewDelegate, @MainActor NSTextStorageDelegat
         bar.rootView = controls()
         input.textColor = p.ink
         input.insertionPointColor = p.accent
+        input.animateCaret = theme.animatesControls
         input.selectedTextAttributes = [.backgroundColor: p.accent.withAlphaComponent(0.28)]
         for pill in [machine, workspace, branch] { pill.apply(theme) }
         for button in [send, examples] { button.needsDisplay = true }

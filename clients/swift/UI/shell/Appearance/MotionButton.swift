@@ -2,7 +2,7 @@ import AppKit
 
 class MotionButton: NSButton {
     let theme: DesktopAppearance
-    private var hover: NSTrackingArea?
+    private var inside = false
     @objc dynamic var rollover: CGFloat = 0 { didSet { needsDisplay = true } }
     @objc dynamic private var press: CGFloat = 0 { didSet { needsDisplay = true } }
     var rolloverDuration: TimeInterval { GlassMotion.hoverDuration }
@@ -12,6 +12,8 @@ class MotionButton: NSButton {
         self.theme = theme
         super.init(frame: .zero)
         isBordered = false
+        addTrackingArea(.init(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+                              owner: self))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -19,7 +21,8 @@ class MotionButton: NSButton {
     override var isEnabled: Bool {
         didSet {
             if oldValue != isEnabled {
-                if !isEnabled { rollover = 0; press = 0 }
+                rollover = isEnabled && inside ? 1 : 0
+                if !isEnabled { press = 0 }
                 window?.invalidateCursorRects(for: self)
                 needsDisplay = true
             }
@@ -28,13 +31,11 @@ class MotionButton: NSButton {
 
     override func resetCursorRects() { addCursorRect(visibleRect, cursor: pointer) }
 
-    override func updateTrackingAreas() {
-        if let hover { removeTrackingArea(hover) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
-                                  owner: self)
-        hover = area
-        addTrackingArea(area)
-        super.updateTrackingAreas()
+    override func viewDidHide() {
+        super.viewDidHide()
+        inside = false
+        rollover = 0
+        press = 0
     }
 
     override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
@@ -61,10 +62,12 @@ class MotionButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        inside = true
         if isEnabled { feedback(rolloverDuration) { $0.rollover = 1 } }
     }
 
     override func mouseExited(with event: NSEvent) {
+        inside = false
         feedback(rolloverDuration) { $0.rollover = 0 }
     }
 
@@ -85,7 +88,14 @@ class MotionButton: NSButton {
         drawFace(dirtyRect)
     }
 
-    func drawFace(_ dirtyRect: NSRect) {}
+    func drawFace(_ dirtyRect: NSRect) {
+        if isEnabled && (rollover > 0 || isHighlighted) {
+            let tint = theme.palette.hover
+            (isHighlighted ? theme.palette.picked : tint.withAlphaComponent(tint.alphaComponent * rollover)).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+        }
+        super.draw(dirtyRect)
+    }
 }
 
 extension Landscape {

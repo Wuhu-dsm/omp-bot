@@ -456,17 +456,13 @@ final class Workspace: Plane {
         let chatWidth: CGFloat = look.hasScenery ? 800 : 736
         let col = min(available, chatWidth + (homeWidth - chatWidth) * welcome).rounded()
         let origin = left + (area - col) / 2
-        // Follow the text column. Only the row changes when the window tools need space.
-        let reading = TranscriptDocument.columnWidth(in: area, scenic: look.hasScenery)
-        let textLeft = left + ((area - reading) / 2).rounded(.down)
-        let homeLeft = left + (area - min(available, homeWidth).rounded()) / 2
-        let titleLeft = (textLeft + (homeLeft - textLeft) * welcome).rounded()
-        let lower = min(1, max(0, (heading.frame.maxX + 20 - titleLeft) / 16))
-        let extraRow = (22 * lower).rounded()
+        let collapsedTitle = leading + compact + 16
+        let titleLeft = narrow ? padding : (collapsedTitle + (rail + padding - collapsedTitle) * side).rounded()
+        let extraRow: CGFloat = narrow ? 22 : 0
         let top = 44 + extraRow
         strip.place(0, 0, w - right, top)
         breadcrumb.isHidden = shielded
-        breadcrumb.place(titleLeft, 9 + 30 * lower, x - titleLeft - 14, 21)
+        breadcrumb.place(titleLeft, narrow ? 39 : 9, x - titleLeft - 14, 21)
         let head = top + (error.isHidden ? 0 : 48)
         error.place(left + 16, top, area - 32, 38)
         let notice = card.height > 0 ? card.height + 8 : 0

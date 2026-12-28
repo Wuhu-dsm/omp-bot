@@ -18,14 +18,19 @@ private final class ReadingPane: NSScrollView {
 
 private final class ScrollRail: Plane {
     let thumb = Plane()
+    private let theme: DesktopAppearance
+    private static let restingAlpha: CGFloat = 0.43
     var onPosition: ((CGFloat) -> Void)?
     var onWheel: ((NSEvent) -> Void)?
     private var grab: CGFloat = 0
     private var travel: CGFloat { max(1, bounds.height - thumb.frame.height) }
     private var fraction: CGFloat { thumb.frame.minY / travel }
 
-    init() {
+    init(_ theme: DesktopAppearance) {
+        self.theme = theme
         super.init(frame: .zero)
+        addTrackingArea(.init(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+                              owner: self))
         setAccessibilityElement(true)
         setAccessibilityRole(.scrollBar)
         setAccessibilityLabel("会话滚动条")
@@ -34,11 +39,32 @@ private final class ScrollRail: Plane {
         setAccessibilityMaxValue(1)
         thumb.passesClicks = true
         thumb.wantsLayer = true
+        thumb.alphaValue = Self.restingAlpha
         thumb.layer?.cornerRadius = 2.5
         addSubview(thumb)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func mouseEntered(with event: NSEvent) { highlight(true) }
+    override func mouseExited(with event: NSEvent) { highlight(false) }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        thumb.alphaValue = Self.restingAlpha
+    }
+
+    private func highlight(_ active: Bool) {
+        let opacity: CGFloat = active ? 0.78 : Self.restingAlpha
+        guard theme.animatesControls, window?.isKeyWindow == true else {
+            thumb.alphaValue = opacity
+            return
+        }
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = GlassMotion.hoverDuration
+            thumb.animator().alphaValue = opacity
+        }
+    }
 
     override func accessibilityValue() -> Any? { NSNumber(value: Double(fraction)) }
 
@@ -78,7 +104,7 @@ final class TranscriptView: Plane {
     private let bubbles = CAShapeLayer()
     private let pane = ReadingPane()
     private let document: TranscriptDocument
-    private let rail = ScrollRail()
+    private let rail: ScrollRail
     private let jump: Action
     private var lines: [TranscriptLine] = []
     private var rendered: [TranscriptLine] = []
@@ -107,6 +133,7 @@ final class TranscriptView: Plane {
 
     init(_ theme: DesktopAppearance, pasteboard: NSPasteboard = .general) {
         self.theme = theme
+        rail = ScrollRail(theme)
         document = TranscriptDocument(theme, pasteboard: pasteboard)
         jump = Action(theme, "回到底部", icon: "arrow.down", style: .subtle)
         super.init(frame: .zero)
@@ -144,7 +171,7 @@ final class TranscriptView: Plane {
     required init?(coder: NSCoder) { nil }
 
     func apply() {
-        rail.thumb.layer?.backgroundColor = theme.palette.secondary.withAlphaComponent(0.43).cgColor
+        rail.thumb.layer?.backgroundColor = theme.palette.secondary.withAlphaComponent(1).cgColor
         jump.needsDisplay = true
         invalidate()
     }

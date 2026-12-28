@@ -153,9 +153,18 @@ struct ShellChecks {
                       path.lineBreakMode == .byTruncatingMiddle, "long project hid the conversation title")
         }
         let box = path.convert(path.bounds, to: view)
-        let expected = view.transcript.isHidden ? view.editor.frame.minX :
-            view.transcript.convert(view.transcript.readingRect, to: view).minX
-        try check(abs(box.minX - expected) <= 1, "title x \(box.minX) vs content \(expected) at \(view.bounds.width)")
+        let header = view.heading.convert(view.heading.bounds, to: view)
+        if view.bounds.width < 840 {
+            try check(box.minX == 12 && box.minY > header.maxY, "narrow path needs a left-aligned second row \(box)")
+        } else {
+            let rail = view.sidebar.frame
+            try check(box.minX >= header.maxX + 15 && box.minX >= rail.maxX && box.minY == 9,
+                      "title collided with the moving rail or left the top row \(box)")
+            if view.sidebar.isHidden || rail.minX == 0 {
+                let expected = view.sidebar.isHidden ? header.maxX + 16 : rail.maxX + 18
+                try check(abs(box.minX - expected) <= 1, "title x \(box.minX) vs leading \(expected) at \(view.bounds.width)")
+            }
+        }
         let controls = [view.heading as NSView] + strip.subviews.filter { $0 is NSButton }
         try check(controls.allSatisfy { !box.intersects($0.convert($0.bounds, to: view)) }
                   && strip.bounds.contains(path.frame) && box.height >= path.intrinsicContentSize.height,
@@ -237,7 +246,7 @@ struct ShellChecks {
         }
         for scene: String? in [nil, "unity"] {
             view.look.select(scene)
-            for width in [1440, 1160, 640] {
+            for width in [1440, 1160, 840, 839, 640] {
                 resize(view, width, 800)
                 for _ in 0..<2 {
                     try checkPath(view)
@@ -322,6 +331,8 @@ struct ShellChecks {
         try check(input.workspace.frame.maxX < input.branch.frame.minX &&
                   input.branch.frame.maxX <= input.bounds.maxX, "long labels")
         try check(!input.send.isEnabled && input.send.pointer == NSCursor.arrow, "disabled cursor")
+        try checkHover(input.send) { input.replace("光标停在发送上") }
+        try checkHover(input.bar.rootView.examples)
         try check(view.error.frame.minX == 16 && view.error.frame.maxX == 624 &&
                   view.error.frame.maxY < input.frame.minY, "banner margin")
         view.error.dismiss.performClick(nil)
@@ -417,7 +428,93 @@ struct ShellChecks {
         }
     }
 
+    @available(macOS 14.0, *)
+    static func checkCaret(_ look: DesktopAppearance) throws {
+        // AppKit only installs its own insertion indicator in a key window.
+        final class FocusedWindow: NSWindow { override var isKeyWindow: Bool { true } }
+        let host = FocusedWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 133),
+                                 styleMask: .titled, backing: .buffered, defer: false)
+        let editor = Composer(look, workspace: URL(fileURLWithPath: "/"), branch: "")
+        host.contentView = editor
+        editor.update(welcome: true, editable: true, ready: true, active: false, stopping: false,
+                      chatOnly: false, model: nil, placeholder: "")
+        editor.layoutSubtreeIfNeeded()
+        let input = editor.input
+        try check(host.makeFirstResponder(input) && !host.isVisible, "offscreen editor focus")
+        guard let point = input.subviews.first(where: { $0 is NSTextInsertionIndicator }), let layer = point.layer else {
+            throw InspectionFailure("missing AppKit insertion indicator")
+        }
+        func move() -> CABasicAnimation? { layer.animation(forKey: "catboy.caret") as? CABasicAnimation }
+        func startX() throws -> CGFloat {
+            guard let motion = move(), motion.keyPath == "transform.translation.x",
+                  let from = motion.fromValue as? NSNumber, (motion.toValue as? NSNumber) == 0,
+                  motion.duration > 0 && motion.duration < 0.15 else { throw InspectionFailure("missing caret travel") }
+            return point.frame.minX + from.doubleValue
+        }
+        // Advance the actual presentation layer without racing a busy test runner.
+        layer.speed = 0
+        layer.timeOffset = 1
+        CATransaction.flush()
+        let origin = point.frame.minX
+        input.keyDown(with: key(13, "w"))
+        let target = point.frame.minX
+        try check(input.string == "w" && input.selectedRange() == NSRange(location: 1, length: 0)
+                  && target > origin + 6, "delayed text or caret geometry")
+        if !look.animatesControls {
+            try check(move() == nil, "caret moved with reduced motion")
+            return
+        }
+        try check(abs(try startX() - origin) < 0.5, "insertion jumped")
+        CATransaction.flush()
+        layer.timeOffset += 0.02
+        CATransaction.flush()
+        guard let displayed = layer.presentation()?.frame.minX else { throw InspectionFailure("missing caret presentation") }
+        try check(displayed > origin && displayed < target, "missing intermediate caret")
+        input.keyDown(with: key(51, "\u{7f}"))
+        try check(input.string.isEmpty && input.selectedRange().location == 0 && point.frame.minX == origin,
+                  "delayed deletion")
+        try check(abs(try startX() - displayed) < 0.5, "backspace did not reverse at displayed caret")
+        input.insertText("W", replacementRange: input.selectedRange())
+        try check(abs(try startX() - displayed) < 0.5, "typing did not resume at displayed caret")
+        input.moveLeft(nil)
+        try check(move() == nil, "arrow key inherited travel")
+        input.insertText("W", replacementRange: input.selectedRange())
+        input.insertNewline(nil)
+        try check(move() == nil, "newline inherited travel")
+        input.insertText("W", replacementRange: input.selectedRange())
+        input.insertText("粘贴", replacementRange: input.selectedRange())
+        try check(move() == nil, "paste inherited travel")
+        editor.replace("W")
+        editor.layoutSubtreeIfNeeded()
+        input.deleteBackward(nil)
+        try check(move() != nil, "missing backspace travel")
+        input.deleteBackward(nil)
+        try check(move() == nil, "empty backspace inherited travel")
+        input.insertText("W", replacementRange: input.selectedRange())
+        input.setSelectedRange(NSRange(location: 0, length: 1))
+        try check(move() == nil, "selection inherited travel")
+        input.insertText("W", replacementRange: input.selectedRange())
+        try check(move() == nil, "replaced selection animated")
+        input.insertText("W", replacementRange: input.selectedRange())
+        input.setMarkedText("z", selectedRange: NSRange(location: 1, length: 0), replacementRange: input.selectedRange())
+        try check(input.hasMarkedText() && move() == nil, "caret moved during composition")
+        input.endComposition()
+        input.insertText("W", replacementRange: input.selectedRange())
+        try check(move() != nil, "missing travel after composition")
+        look.toggleMotion()
+        defer { if !look.motion { look.toggleMotion() } }
+        editor.apply()
+        try check(move() == nil, "motion not cancelled on pause")
+        input.insertText("W", replacementRange: input.selectedRange())
+        try check(point.superview === input && move() == nil, "disabled caret motion")
+        look.toggleMotion()
+        editor.apply()
+        input.insertText("W", replacementRange: input.selectedRange())
+        try check(move() != nil && host.makeFirstResponder(nil) && move() == nil, "caret kept moving after blur")
+    }
+
     static func composition(_ view: Workspace) throws -> [String] {
+        if #available(macOS 14.0, *) { try checkCaret(view.look) }
         view.update(try state())
         let editor = view.editor
         let input = editor.input
@@ -957,6 +1054,7 @@ extension ShellChecks {
         view.list([], titles: [:])
         try check(view.window?.title.hasPrefix("catboy · ") == true, "window brand")
         guard view.look.sceneID == "toussaint" else { return }
+        for button in buttons { try checkHover(button) }
         guard view.window?.makeFirstResponder(host) == true,
               let focus = view.window?.firstResponder as? NSView, focus.isDescendant(of: sidebar) else {
             throw InspectionFailure("sidebar cannot take focus")
@@ -1024,6 +1122,55 @@ extension ShellChecks {
         }
     }
 
+    static func checkHover(_ button: NSButton, enable: (() -> Void)? = nil) throws {
+        guard let window = button.window, !button.isHiddenOrHasHiddenAncestor, !button.visibleRect.isEmpty,
+              button.trackingAreas.contains(where: { $0.owner === button && $0.options.contains(.mouseEnteredAndExited) }) else {
+            throw InspectionFailure("hover target is hidden or not tracking")
+        }
+        func pointer(_ type: NSEvent.EventType) throws {
+            let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+            guard let event = NSEvent.enterExitEvent(with: type, location: button.convert(center, to: nil),
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 1, trackingNumber: 0, userData: nil) else { throw InspectionFailure("missing pointer event") }
+            if type == .mouseEntered { button.mouseEntered(with: event) } else { button.mouseExited(with: event) }
+        }
+        func pixels() throws -> [ArtVector] {
+            guard let image = button.bitmapImageRepForCachingDisplay(in: button.bounds) else {
+                throw InspectionFailure("missing hover surface")
+            }
+            button.cacheDisplay(in: button.bounds, to: image)
+            var sample = [ArtVector]()
+            for x in stride(from: 2, to: image.pixelsWide, by: 5) {
+                for y in stride(from: 2, to: image.pixelsHigh, by: 5) {
+                    if let pixel = image.colorAt(x: x, y: y) { sample.append(pixel.rgba) }
+                }
+            }
+            return sample
+        }
+        // Typing can enable Send without a second pointer entry.
+        var resumed: [ArtVector]?
+        if let enable {
+            let disabled = try pixels()
+            try pointer(.mouseEntered)
+            try check(!button.isEnabled && disabled == pixels(), "disabled control reacted to hover")
+            enable()
+            resumed = try pixels()
+            try pointer(.mouseExited)
+        }
+        let before = try pixels()
+        try pointer(.mouseEntered)
+        let during = try pixels()
+        if let resumed { try check(during == resumed, "stationary pointer lost hover on enable") }
+        let changed = zip(before, during).filter { a, b in
+            let d = a - b
+            return (d * d).sum() > 0.001
+        }.count
+        try check(button.isEnabled && changed > 4,
+                  "hover changed \(changed) samples for \(button.accessibilityLabel() ?? "button")")
+        try pointer(.mouseExited)
+        try check(try pixels() == before, "hover left a stale highlight")
+    }
+
     static func appearanceDrawer(_ view: Workspace) async throws -> [String] {
         resize(view, 640, 480)
         view.look.select("unity")
@@ -1058,6 +1205,11 @@ extension ShellChecks {
             throw InspectionFailure("missing postcard, theme or native switches")
         }
         preview.performClick(nil)
+        view.layoutSubtreeIfNeeded()
+        guard let bar = view.scenery.subviews.compactMap({ $0 as? ImmersiveControls }).first else {
+            throw InspectionFailure("missing scenery controls")
+        }
+        try checkHover(bar.choice)
         try check(view.scenery.immersive && view.handle(key(53, "\u{1b}")) && !view.scenery.immersive, "preview or Esc")
         try await view.scenery.ready()
         drawer.clue()
@@ -1109,6 +1261,9 @@ extension ShellChecks {
             }
         }
         try check(!view.look.motion && view.look.reduceTransparency, "motion / transparency did not take effect")
+        preview.scrollToVisible(preview.bounds)
+        view.layoutSubtreeIfNeeded()
+        try checkHover(preview)
         view.toggleInspector()
         view.layoutSubtreeIfNeeded()
         try check(!inspector.host.rootView.showingAppearance && !inspector.isHidden &&

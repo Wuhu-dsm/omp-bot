@@ -25,9 +25,6 @@ enum GlassMotion {
 struct GlassPress: ButtonStyle {
     let motion: Bool
     let radius: CGFloat
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var hover = State(initialValue: false)
 
     init(motion: Bool, radius: CGFloat = GlassMetrics.controlRadius) {
         self.motion = motion
@@ -35,16 +32,38 @@ struct GlassPress: ButtonStyle {
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = enabled && configuration.isPressed
-        let animate = motion && !reduceMotion
         configuration.label
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(.primary.opacity(pressed ? 0.14 : hover.wrappedValue && enabled ? 0.075 : 0)))
-            .scaleEffect(animate && pressed ? 1 - GlassMotion.compression : 1)
-            .animation(animate ? GlassMotion.press : nil, value: pressed)
-            .animation(animate ? .easeOut(duration: GlassMotion.hoverDuration) : nil, value: hover.wrappedValue)
+            .modifier(GlassFeedback(motion: motion, radius: radius, pressed: configuration.isPressed))
+    }
+}
+
+/// Every control owns its hover. The overlay stays visible over opaque inset backgrounds.
+struct GlassFeedback: ViewModifier {
+    let motion: Bool
+    let radius: CGFloat
+    var pressed = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var hover = State(initialValue: false)
+
+    func body(content: Content) -> some View {
+        let down = enabled && pressed
+        let active = enabled && hover.wrappedValue
+        let animate = enabled && motion && !reduceMotion
+        let tint = down ? 0.16 : active ? 0.085 : 0
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.primary.opacity(contrast == .increased ? tint * 1.45 : tint))
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .scaleEffect(animate && down ? 1 - GlassMotion.compression : 1)
+            .animation(animate ? GlassMotion.press : nil, value: down)
+            .animation(animate ? .easeOut(duration: GlassMotion.hoverDuration) : nil, value: active)
             .onHover { hover.wrappedValue = $0 }
+            .onDisappear { hover.wrappedValue = false }
     }
 }
 

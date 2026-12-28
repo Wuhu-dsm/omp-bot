@@ -25,7 +25,7 @@ macOS 原生桌面客户端。[新界面优先使用 SwiftUI](docs/architecture.
 | 确认讨论内容与现有实现的差距 | [架构核查](docs/architecture.md) · [技术方案](docs/proposals/5.0/architecture.md) · [接口清单](docs/proposals/5.0/contracts.md) |
 | 开始开发 | [阶段路线](docs/proposals/5.0/roadmap.md) · [T01–T31](docs/proposals/5.0/backlog.md) · [产品决策](docs/decisions.md) |
 | 准备隔离环境并验证 | [测试与门禁](docs/testing.md) · [上游版本](docs/fork-ledger.md) · [行为规格](docs/manual-acceptance/README.md) |
-| 核对功能和原稿 | [验收总表](docs/acceptance.md) · [需求迁移](docs/proposals/5.0/reuse.md) · [原型矩阵](docs/ui-spec.md) |
+| 核对界面与功能 | [验收总表](docs/acceptance.md) · [需求迁移](docs/proposals/5.0/reuse.md) · [Mac 界面标准](docs/ui-spec.md#macos-校对顺序) |
 | 查历史验证依据 | [开发准备](docs/proposals/5.0/readiness.md) · [研究与验证索引](docs/proposals/5.0/README.md) |
 
 里程碑结论以[验收总表](docs/acceptance.md)为准。性能工作延期到 T30。

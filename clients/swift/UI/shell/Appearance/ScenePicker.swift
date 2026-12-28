@@ -104,6 +104,10 @@ final class SceneTile: MotionButton {
             crop.fill()
             symbol("eye", at: NSRect(x: frame.midX - 10, y: frame.midY - 10, width: 20, height: 20))
         }
+        if !theme.animatesControls && isEnabled && rollover > 0 {
+            palette.shine.withAlphaComponent(0.10 * rollover).setFill()
+            crop.fill()
+        }
         NSGraphicsContext.restoreGraphicsState()
         if selected || focused {
             let strong = focused || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -132,19 +136,21 @@ final class SceneTile: MotionButton {
 @MainActor
 final class ImmersiveControls: NSView {
     private weak var scenery: SceneryView?
-    let choice = NSButton()
-    private let play = NSButton()
+    let choice: MotionButton
+    private let play: MotionButton
     private var timer: Timer?
 
     init(_ scenery: SceneryView) {
         self.scenery = scenery
+        choice = MotionButton(scenery.look)
+        play = MotionButton(scenery.look)
         super.init(frame: NSRect(x: 0, y: 0, width: 266, height: 42))
         wantsLayer = true
         layer?.cornerRadius = 13
         layer?.masksToBounds = true
-        func button(_ icon: String?, _ title: String, _ action: Selector, _ x: Int, _ view: NSButton = NSButton()) {
+        func button(_ icon: String?, _ title: String, _ action: Selector, _ x: Int, _ existing: MotionButton? = nil) {
+            let view = existing ?? MotionButton(scenery.look)
             view.title = ""
-            view.isBordered = false
             view.bezelStyle = .regularSquare
             view.image = icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: title) }
             view.toolTip = title

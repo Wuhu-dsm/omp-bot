@@ -37,7 +37,7 @@ final class ScenicButton: Action {
         scene.drawPreview(in: bounds, zoom: theme.animatesControls ? 1 + 0.09 * rollover : 1,
                           bias: 0.5, pressed: isHighlighted)
         let badge = NSRect(x: bounds.maxX - 34, y: isFlipped ? bounds.maxY - 34 : 8, width: 26, height: 26)
-        NSColor.black.withAlphaComponent(0.48).setFill()
+        NSColor.black.withAlphaComponent(0.48 + (isEnabled ? 0.25 * rollover : 0)).setFill()
         NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
         symbol("arrow.up.left.and.arrow.down.right", 12)?.tinted(.white).draw(in: badge.insetBy(dx: 6, dy: 6))
         NSGraphicsContext.restoreGraphicsState()
